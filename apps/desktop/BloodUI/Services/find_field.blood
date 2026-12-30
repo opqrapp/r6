@@ -1,0 +1,109 @@
+namespace outline
+
+priv const CHOSEONG: str = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+
+priv struct FindLiteral {
+    term: str
+    length: u64
+    lower: bool
+    whole: bool
+    initials: bool
+    letters: Vec<str> = []
+}
+
+priv struct FindField {
+    key: str
+    title: u64
+    offsets: Vec<u64> = []
+}
+
+priv fn fold_search(text: str, lower: bool) -> str needs { FindText } {
+    let bytes = Vec.filled<u8>(text.len(), 0)
+    let count = FindText.fold(std.bytes.of_str(text), lower, mut bytes)
+    if count > bytes.len() {
+        bytes = Vec.filled<u8>(count, 0)
+        if FindText.fold(std.bytes.of_str(text), lower, mut bytes) != count { return "" }
+    }
+    let .Ok(folded) = try std.text.from_utf8_slice(bytes[0..count]) else { return "" }
+    folded
+}
+
+priv fn find_literal(query: str, exact: bool, whole: bool) -> FindLiteral needs { FindText } {
+    let term = fold_search(query, !exact)
+    let initials = !whole
+    let hangul = true
+    let letters = Vec.new<str>()
+    for c in term.chars() {
+        if !(0xac00 <= c && c <= 0xd7a3) { hangul = false }
+        if whole { continue }
+        let letter = std.text.from_scalar(c)
+        if !CHOSEONG.contains(letter) { initials = false }
+        letters.push(move letter)
+    }
+    FindLiteral { length: units(term), term, lower: !exact && !initials && !hangul, whole, initials, letters }
+}
+
+priv fn find_text_field(text: str, literal: FindLiteral) -> FindField needs { FindText } {
+    let key = fold_search(text, literal.lower)
+    let title = key.len()
+    let first = ""
+    for pair in key.char_indices() {
+        let c = pair.1
+        if (10 <= c && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 {
+            title = pair.0
+            break
+        }
+        if !literal.initials { continue }
+        if 0xac00 <= c && c <= 0xd7a3 {
+            // A Hangul syllable and its compatibility initial occupy three UTF-8 bytes each.
+            let pos = ((c - 0xac00) / 588).to_u64() * 3
+            first.push(CHOSEONG[pos..pos + 3])
+        } else { std.text.push_scalar(mut first, c) }
+    }
+    if literal.initials {
+        first.push(key[title..key.len()])
+        key = move first
+    }
+    FindField { key, title }
+}
+
+priv fn search_neighbor(text: str, at: u64, before: bool) -> u64 needs { FindText } {
+    if (before && at == 0) || (!before && at == text.len()) { return 0 }
+    let index = if before { text.floor_char_boundary(at - 1) } else { at }
+    FindText.category(std.text.scalar_at(text, index))
+}
+
+priv fn starts_word(text: str, start: u64) -> bool needs { FindText } {
+    let .Some(bytes) = byte_span(text, Span { start, len: 0 }) else { return false }
+    let previous = search_neighbor(text, bytes.0, true)
+    previous == 0 || previous == 4 || (previous == 2 && search_neighbor(text, bytes.0, false) == 3)
+}
+
+priv fn find_first(key: str, literal: FindLiteral, from: u64) -> Option<u64> needs { FindText } {
+    let at = from
+    while at < key.len() {
+        let .Ok(pos) = try std.text.find_from(key, literal.term, at) else { return .None }
+        if !literal.whole || (search_neighbor(key, pos, true) == 0 &&
+           search_neighbor(key, pos + literal.term.len(), false) == 0) { return .Some(pos) }
+        if FindText.cancelled() { return .None }
+        // A rejected whole-word match may overlap another candidate.
+        at = pos + std.text.scalar_len(key.byte(pos))
+    }
+    .None
+}
+
+priv fn search_mapping(text: str, mut field: FindField, lower: bool) needs { FindText } {
+    // Most desktop rows are ASCII or precomposed Hangul, both one UTF-16 unit per grapheme.
+    for c in text.chars() {
+        if (c < 128 && c != 13) || (0xac00 <= c && c <= 0xd7a3) { continue }
+        let map = Vec.filled<u64>(2 * units(field.key), 0)
+        if FindText.map(std.bytes.of_str(text), lower, mut map) { field.offsets = move map }
+        break
+    }
+}
+
+priv fn search_highlight(field: FindField, start: u64, len: u64) -> Span {
+    if field.offsets.is_empty() { return Span { start, len } }
+    let first = field.offsets[start * 2]
+    Span { start: first, len: field.offsets[(start + len) * 2 - 1] - first }
+}

@@ -28,7 +28,9 @@ priv fn archive_panes(s: Shell) -> (Vec<u64>, Option<PaneArchive>) {
             tabs.push(tab.id)
             opened.push(tab.document)
         }
-        groups.push(SavedGroup { id: pane.id, tab: pane.tab, tabs, preview: .Some(pane.preview) })
+        // An empty workspace can leave an inactive pane with tabs but no selection.
+        let tab = if pane.tab == 0 && !tabs.is_empty() { tabs[0] } else { pane.tab }
+        groups.push(SavedGroup { id: pane.id, tab, tabs, preview: .Some(pane.preview) })
     }
     let sidebar = if s.sidebar <= 2 || s.sidebar == 6 { s.sidebar }
                   else if s.pinned { 0u64 } else { 1u64 }

@@ -1,0 +1,136 @@
+namespace outline
+
+priv fn workspace_index(entries: Vec<WorkspaceEntry>) -> Map<str, WorkspaceEntry> {
+    let index = Map.new<str, WorkspaceEntry>()
+    for entry in entries { index.insert(entry.id.clone(), entry.clone()) }
+    index
+}
+
+priv fn allows_parent(index: Map<str, WorkspaceEntry>, id: str, parent: Option<str>) -> bool {
+    let next = parent.clone()
+    for _ in 0..index.len() {
+        let .Some(key) = next else { return true }
+        if key == id { return false }
+        let .Some(entry) = index.get_view(key) else { return false }
+        if entry.kind != "folder" { return false }
+        next = entry.parent.clone()
+    }
+    next.is_none()
+}
+
+priv fn available_entry_name(base: str, names: Set<str>) -> str needs { Disk } fails { Issue } {
+    let key = disk_value(5, base)?
+    if !names.contains(key) { return base.clone() }
+    let index = 2u64
+    while names.contains("$key $index") { index += 1 }
+    "$base $index"
+}
+
+priv fn sibling_names(entries: Vec<WorkspaceEntry>, parent: Option<str>, skip: str)
+    -> Set<str> needs { Disk } fails { Issue } {
+    let names = Set.new<str>()
+    for item in entries {
+        if item.id != skip && item.parent == parent { let _ = names.insert(disk_value(5, item.name)?) }
+    }
+    names
+}
+
+priv fn check_destination(entries: Vec<WorkspaceEntry>, name: str, parent: Option<str>, id: str)
+    needs { Disk } fails { Issue } {
+    if !workspace_valid_name(name) || !allows_parent(workspace_index(entries), id, parent) { fail invalid_entry() }
+    let names = sibling_names(entries, parent, id)?
+    if names.contains(disk_value(5, name)?) { fail invalid_entry() }
+}
+
+priv fn workspace_text(text: str) -> WorkspaceRow needs { RankEntropy } {
+    WorkspaceRow { id: uuid(), depth: 0, content: [StoredPart { kind: "text", text: .Some(text.clone()) }] }
+}
+
+priv fn db_insert(space: Workspace, item: WorkspaceEntry, rows: Vec<WorkspaceRow>) -> LocalEdit
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    if !is_uuid(item.id) || (item.kind != "document" && !rows.is_empty()) ||
+       (item.kind == "file") != item.asset.is_some() { fail invalid_entry() }
+    if item.kind == "document" && item.parent.is_none() && db_table(space.db, "private_client")? {
+        if !workspace_valid_name(item.name) { fail invalid_entry() }
+    } else { check_destination(db_entries(space.db)?, item.name, item.parent, "")? }
+    if item.asset is .Some(id) { let _ = asset_path(space, id)? }
+    let sql = "INSERT INTO entries(id,parent,name,kind,revision,asset_id) VALUES(?,?,?,?,?,?)"
+    let _ = db_apply(space.db, sql, [.Some(item.id.clone()), item.parent.clone(), .Some(item.name.clone()),
+                                     .Some(item.kind.clone()), .Some("${item.revision}"), item.asset.clone()])?
+    if item.kind != "document" { return LocalEdit { id: item.id.clone() } }
+    if rows.is_empty() { return db_write_rows(space.db, item.id, [workspace_text("")])? }
+    db_write_rows(space.db, item.id, rows)?
+}
+
+priv fn check_write_assets(space: Workspace, edit: LocalEdit) needs { Disk, SQLite } fails { Issue } {
+    let checked = Set.new<str>()
+    for row in edit.rows {
+        for part in row.content {
+            if part.asset_id is .Some(id) && checked.insert(id.clone()) { let _ = asset_path(space, id)? }
+        }
+    }
+}
+
+// Persist the outbox under the same write lock as its edits. A handle opened
+// before another client rebound the package may not enqueue into that server.
+priv fn record_local(space: Workspace, edits: Vec<LocalEdit>) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if edits.is_empty() { return }
+    for edit in edits { check_write_assets(space, edit)? }
+    let .Some(binding) = sync_binding(space.db)? else { return }
+    if space.server.is_empty() || space.server != binding.server || space.remote != binding.workspace {
+        fail Issue { message: "워크스페이스가 다른 환경의 서버에 연결되어 저장을 중단했습니다." }
+    }
+    enqueue_sync(space.db, edits, binding.workspace, false)?
+}
+
+priv fn create_entry(space: Workspace, kind: str, name: str, parent: Option<str>,
+                     rows: Vec<WorkspaceRow>, asset: Option<str>) -> WorkspaceEntry
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    db_exec(space.db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(space.db)
+    let item = WorkspaceEntry { id: uuid(), kind: kind.clone(), name: name.clone(), parent: parent.clone(),
+                                revision: if kind == "document" { 1 } else { 0 }, asset: asset.clone() }
+    let folder = ensure_draft_parent(space, parent)?
+    let edit = db_insert(space, item, rows)?
+    if folder is .Some(creation) { record_local(space, [creation])? }
+    record_local(space, [edit])?
+    db_exec(space.db, "COMMIT")?
+    item
+}
+
+priv fn update_entry(space: Workspace, id: str, name: str, parent: Option<str>)
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    db_exec(space.db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(space.db)
+    let folder = ensure_draft_parent(space, parent)?
+    let entries = db_entries(space.db)?
+    let .Some(old) = workspace_index(entries).lookup(id) else { fail invalid_entry() }
+    check_destination(entries, name, parent, id)?
+    if old.kind == "folder" && parent.is_some() && space.personal_db != 0 {
+        if draft_folder(space.personal_db)? is .Some(draft) && !draft.deleted {
+            let index = workspace_index(entries)
+            index.insert(draft.id.clone(), WorkspaceEntry { id: draft.id.clone(), kind: "folder",
+                                                           name: draft.name.clone(), parent: draft.parent.clone() })
+            if !allows_parent(index, id, parent) { fail invalid_entry() }
+        }
+    }
+    if old.name != name || old.parent != parent {
+        let _ = db_apply(space.db, "UPDATE entries SET name=?,parent=? WHERE id=?",
+                         [.Some(name.clone()), parent.clone(), .Some(id.clone())])?
+        if folder is .Some(creation) { record_local(space, [creation])? }
+        record_local(space, [LocalEdit { id: id.clone(), previous_entry: .Some(old) }])?
+    } else if folder.is_some() { fail invalid_entry() }
+    db_exec(space.db, "COMMIT")?
+}
+
+priv fn replace_file(space: Workspace, id: str, asset: str) needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    db_exec(space.db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(space.db)
+    let _ = asset_path(space, asset)?
+    let file = db_one(space.db, "SELECT asset_id FROM entries WHERE id=? AND kind='file'", [.Some(id.clone())])?
+    if file.string(0)? != asset {
+        let _ = db_apply(space.db, "UPDATE entries SET asset_id=? WHERE id=?", [.Some(asset.clone()), .Some(id.clone())])?
+        record_local(space, [LocalEdit { id: id.clone() }])?
+    }
+    db_exec(space.db, "COMMIT")?
+}

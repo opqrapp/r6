@@ -1,0 +1,221 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum UpdatePhase {
+    Idle, Checking, Available, Downloading, Preparing, Downloaded, Ready, Scheduled, Restarting, Failed, Blocked
+}
+
+@derive(Copy, Eq)
+priv enum UpdateRequest { Check, Download, Restart, Skip }
+
+@derive(Eq, std.Json)
+priv struct UpdateVersion {
+    number: str = ""
+    build: str = ""
+    channel: str = ""
+}
+
+@derive(std.Json)
+priv struct UpdateHost {
+    product: str
+    version: str
+    build: str
+    beta: bool
+    server: u64
+    address: str
+}
+
+// The native driver owns Sparkle's reply blocks. The state machine never invokes
+// a callback while holding a Blood borrow, even when Sparkle answers synchronously.
+priv struct UpdateSession {
+    host: UpdateHost
+    phase: UpdatePhase = .Idle
+    message: str = ""
+    version: UpdateVersion = UpdateVersion {}
+    request: UpdateRequest = .Check
+    retry_download: bool = false
+    pending: bool = false
+    beta_pending: bool = false
+    decision: bool = false
+    prepared: bool = false
+    cancel: bool = false
+    received: u64 = 0
+    expected: u64 = 0
+    busy: bool = false
+    can_check: bool = false
+    allows_auto: bool = false
+    automatic: bool = false
+}
+
+priv fn update_feed(beta: bool) -> str {
+    let name = if beta { "preview" } else { "prod" }
+    "https://opqrapp.github.io/r6/$name/appcast.xml"
+}
+
+priv fn eligible_update(item: UpdateVersion, host: UpdateHost) -> bool {
+    if !item.channel.is_empty() && !(item.channel == "beta" && host.beta) { return false }
+    let current: Option<u64> = try std.num.parse_u64(host.build)
+    let newer: Option<u64> = try std.num.parse_u64(item.build)
+    (newer ?? 0) > (current ?? u64.MAX)
+}
+
+priv fn update_version_label(v: UpdateVersion) -> str {
+    if v.build.is_empty() { return "" }
+    let name = if v.channel == "beta" { "베타" } else { "정식" }
+    "$name ${v.number} · 빌드 ${v.build}"
+}
+
+priv fn update_progress(s: UpdateSession) -> Option<f64> {
+    if s.phase != .Downloading || s.expected == 0 || s.received > s.expected { return .None }
+    .Some(s.received.to_f64() / s.expected.to_f64())
+}
+
+priv fn update_can_skip(s: UpdateSession) -> bool {
+    s.phase == .Scheduled || (s.decision && (s.phase == .Downloaded || s.phase == .Ready || s.phase == .Blocked))
+}
+
+priv fn update_can_switch(s: UpdateSession) -> bool { !s.busy && !s.pending }
+priv fn update_can_subscribe(s: UpdateSession) -> bool { !s.busy && !s.beta_pending }
+
+priv fn update_pending(mut s: UpdateSession, pending: bool, beta: bool) {
+    s.pending = pending
+    s.beta_pending = pending && beta
+}
+
+priv fn clear_update_actions(mut s: UpdateSession) {
+    s.request = .Check
+    s.decision = false
+    s.prepared = false
+    s.cancel = false
+    s.received = 0
+    s.expected = 0
+    s.message = ""
+}
+
+priv fn reset_update(mut s: UpdateSession) {
+    clear_update_actions(mut s)
+    s.version = UpdateVersion {}
+    s.phase = .Idle
+}
+
+priv fn update_failure(mut s: UpdateSession, reason: str) {
+    s.retry_download = s.request == .Download || s.phase == .Downloading || s.phase == .Preparing
+    clear_update_actions(mut s)
+    s.phase = .Failed
+    s.message = reason.clone()
+}
+
+// Action numbers are shared with Native/Updates.m.
+priv const UPDATE_CHECK: u64 = 1
+priv const UPDATE_INSTALL: u64 = 2
+priv const UPDATE_DISMISS: u64 = 3
+priv const UPDATE_SKIP: u64 = 4
+priv const UPDATE_CANCEL: u64 = 5
+priv const UPDATE_CHANNEL: u64 = 6
+priv const UPDATE_AUTOMATIC: u64 = 7
+priv const UPDATE_HOLD: u64 = 8
+priv const UPDATE_ALERT: u64 = 9
+
+priv fn recheck_update(mut s: UpdateSession, action: UpdateRequest) -> u64 {
+    if s.busy || !s.can_check {
+        s.message = "업데이트 확인이 끝나면 다시 시도해 주세요."
+        return 0
+    }
+    s.phase = .Checking
+    s.message = ""
+    s.request = action
+    UPDATE_CHECK
+}
+
+priv fn restart_update(mut s: UpdateSession, dirty: bool) -> u64 {
+    if !s.decision { return 0 }
+    if dirty {
+        s.phase = .Blocked
+        s.message = "변경 사항을 먼저 저장하세요."
+        return 0
+    }
+    s.decision = false
+    s.message = ""
+    s.phase = .Restarting
+    UPDATE_INSTALL
+}
+
+priv fn skip_update(mut s: UpdateSession) -> u64 {
+    if !update_can_skip(s) { return 0 }
+    if !s.decision { return recheck_update(mut s, .Skip) }
+    reset_update(mut s)
+    update_pending(mut s, false, false)
+    UPDATE_SKIP
+}
+
+priv fn found_update(mut s: UpdateSession, item: UpdateVersion, stage: UpdatePhase, dirty: bool) -> u64 {
+    assert stage == .Available || stage == .Downloaded || stage == .Scheduled
+    if !eligible_update(item, s.host) {
+        reset_update(mut s)
+        return UPDATE_DISMISS
+    }
+    let changed = !s.version.build.is_empty() && s.version != item
+    let approved = if changed { UpdateRequest.Check } else { s.request }
+    clear_update_actions(mut s)
+    update_pending(mut s, stage != .Available, item.channel == "beta")
+    s.version = item.clone()
+    s.phase = stage
+    if changed { s.message = "받을 버전이 바뀌었습니다. 새 버전을 확인해 주세요." }
+    if stage == .Available {
+        if approved != .Download { return UPDATE_DISMISS }
+        s.phase = .Downloading
+        return UPDATE_INSTALL
+    }
+    s.decision = true
+    if stage == .Scheduled {
+        if approved == .Skip { return skip_update(mut s) }
+        if approved == .Restart {
+            let action = restart_update(mut s, dirty)
+            if action != 0 { return action }
+        }
+    }
+    UPDATE_HOLD
+}
+
+priv fn primary_update(mut s: UpdateSession, dirty: bool) -> u64 {
+    match s.phase {
+        .Available => recheck_update(mut s, .Download)
+        .Failed => {
+            let action = if s.retry_download { UpdateRequest.Download } else { UpdateRequest.Check }
+            recheck_update(mut s, action)
+        }
+        .Downloaded => {
+            if !s.decision { return 0 }
+            s.decision = false
+            s.message = ""
+            s.phase = .Preparing
+            UPDATE_INSTALL
+        }
+        .Scheduled => if s.decision { restart_update(mut s, dirty) } else { recheck_update(mut s, .Restart) }
+        .Ready | .Blocked => restart_update(mut s, dirty)
+        _ => 0
+    }
+}
+
+priv fn update_command(mut s: UpdateSession, op: u64, dirty: bool) -> u64 {
+    if op == 194 && s.phase == .Idle && !s.busy && s.can_check {
+        return recheck_update(mut s, .Check)
+    }
+    if op == 195 { return primary_update(mut s, dirty) }
+    if op == 196 && s.cancel && s.phase == .Downloading {
+        s.cancel = false
+        s.phase = .Available
+        return UPDATE_CANCEL
+    }
+    if op == 197 { return skip_update(mut s) }
+    if op == 198 && update_can_subscribe(s) {
+        s.host.beta = !s.host.beta
+        if !s.pending { reset_update(mut s) }
+        return UPDATE_CHANNEL
+    }
+    if op == 199 && s.allows_auto {
+        s.automatic = !s.automatic
+        return UPDATE_AUTOMATIC
+    }
+    0
+}

@@ -1,0 +1,86 @@
+namespace outline
+
+priv const WHEN_KEYS: [str; 27] = [
+    "editorTextFocus", "editorFocus", "textInputFocus", "inputFocus", "editorHasSelection",
+    "editorHasMultipleSelections", "editorReadonly", "sideBarFocus", "sideBarVisible",
+    "searchViewletVisible", "searchInputFocus", "panelFocus", "activePanel", "activeViewlet",
+    "activeEditor", "editorLangId", "resourceExtname", "workspaceFolderCount", "multipleEditorGroups",
+    "activeEditorGroupIndex", "isMac", "isWeb", "hasDocument", "canEdit", "inCodeBlock",
+    "hasMultipleTabs", "isPrivateTab"
+]
+
+priv fn known_when_key(key: str) -> bool {
+    for name in WHEN_KEYS { if key == name { return true } }
+    false
+}
+
+priv fn when_context(e: ShortcutEvent, personal: bool) -> Map<str, str> {
+    let panels = ["", "pins", "favorites", "search", "organizations", "inbox", "settings", "comments",
+                  "sharing", "publication", "workspaces", "palette", "more", "tabs", "settings", "settings"]
+    let visible = if e.sidebar < panels.len() { panels[e.sidebar].clone() } else { "" }
+    let editor = e.document != 0 && e.field == 0
+    let input = editor || e.field != 0
+    let search = e.field == 112
+    let side = search || (e.field != 0 && e.sidebar != 0)
+    let context = Map.new<str, str>()
+    context.insert("editorTextFocus", "$editor")
+    context.insert("editorFocus", "$editor")
+    context.insert("textInputFocus", "$input")
+    context.insert("inputFocus", "$input")
+    context.insert("editorHasSelection", "${e.selection}")
+    context.insert("editorHasMultipleSelections", "${e.multiple}")
+    context.insert("editorReadonly", "${!e.writable}")
+    context.insert("sideBarFocus", "$side")
+    context.insert("sideBarVisible", "${e.sidebar != 0}")
+    context.insert("searchViewletVisible", "${e.sidebar == 3}")
+    context.insert("searchInputFocus", "$search")
+    context.insert("panelFocus", "$side")
+    context.insert("activePanel", if side { visible.clone() } else { "" })
+    context.insert("activeViewlet", move visible)
+    context.insert("activeEditor", if e.document == 0 { "" } else { "outline" })
+    context.insert("editorLangId", e.language.clone())
+    context.insert("resourceExtname", if e.document == 0 { "" } else { ".r6" })
+    context.insert("workspaceFolderCount", if e.file { "0" } else { "1" })
+    context.insert("multipleEditorGroups", "${e.panes > 1}")
+    context.insert("activeEditorGroupIndex", "${e.group}")
+    context.insert("isMac", "true")
+    context.insert("isWeb", "false")
+    context.insert("hasDocument", "${e.document != 0}")
+    context.insert("canEdit", "${e.writable}")
+    context.insert("inCodeBlock", "${e.code}")
+    context.insert("hasMultipleTabs", "${e.tabs > 1}")
+    context.insert("isPrivateTab", "$personal")
+    context
+}
+
+priv fn when_value(term: WhenTerm, context: Map<str, str>) -> bool needs { Store } {
+    if term.op == "true" { return true }
+    let .Some(value) = context.get_view(term.key) else { return false }
+    if term.op == "flag" { return !value.is_empty() && value != "false" && value != "0" }
+    if term.op == "=" { return value == term.value }
+    if term.op == "/" || term.op == "i" {
+        return value.len() <= 512 && Store.shortcut_regex(std.bytes.of_str(term.value), term.op == "i",
+                                                           std.bytes.of_str(value)) == 2
+    }
+    let .Some(a) = when_number(value) else { return false }
+    let .Some(b) = when_number(term.value) else { return false }
+    if term.op == "<" { a < b } else if term.op == ">" { a > b }
+    else if term.op == "<=" { a <= b } else { a >= b }
+}
+
+priv fn when_matches(terms: Vec<WhenTerm>, context: Map<str, str>) -> bool needs { Store } {
+    if terms.is_empty() { return true }
+    let stack = Vec.new<bool>()
+    for term in terms {
+        if term.op == "!" {
+            let top = stack.len() - 1
+            stack[top] = !stack[top]
+        } else if term.op == "&&" || term.op == "||" {
+            let .Some(b) = stack.try_pop() else { return false }
+            let top = stack.len() - 1
+            stack[top] = if term.op == "&&" { stack[top] && b } else { stack[top] || b }
+        } else { stack.push(when_value(term, context)) }
+    }
+    assert stack.len() == 1
+    stack[0]
+}

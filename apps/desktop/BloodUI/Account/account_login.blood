@@ -1,0 +1,93 @@
+namespace outline
+
+@derive(std.Json)
+priv struct AccountLoginReply {
+    userID: str
+    sessionToken: str
+    expiresAt: str
+    googleProfile: Option<GoogleProfile> = .None
+}
+
+@derive(std.Json)
+priv struct GoogleStart { redirectURI: str, codeChallenge: str }
+
+@derive(std.Json)
+priv struct GoogleAttempt { attemptID: str, clientID: str, nonce: str, expiresAt: str }
+
+@derive(std.Json)
+priv struct GoogleFinish { attemptID: str, code: str, verifier: str }
+
+priv fn account_deadline(text: str) -> f64 fails { Issue } {
+    let .Ok(time) = try std.time.parse_rfc3339(text) else { fail invalid_account() }
+    (time.ns / 1000000000).to_f64() + (time.ns % 1000000000).to_f64() / 1000000000.0
+}
+
+priv fn account_credentials(bytes: [u8], now: f64) -> AccountCredentials fails { Issue } {
+    let reply = account_decode<AccountLoginReply>(bytes)?
+    let deadline = account_deadline(reply.expiresAt)?
+    if !account_uuid(reply.userID) || !login_token(std.bytes.of_str(reply.sessionToken)) || deadline <= now {
+        fail account_authentication()
+    }
+    AccountCredentials {
+        userID: reply.userID.clone(), sessionToken: reply.sessionToken.clone(), expiresAt: deadline - ACCOUNT_EPOCH,
+        googleProfile: std.mem.take(mut reply.googleProfile)
+    }
+}
+
+priv fn login_browser_issue() -> Issue { Issue { message: "로그인 브라우저를 열 수 없습니다. 기본 브라우저와 네트워크 설정을 확인하세요." } }
+
+priv fn login_callback(handle: u64, address: str, seconds: f64) -> str needs { AuthHost } fails { Issue } {
+    let out = Vec.filled<u8>(4096, 0)
+    let length = AuthHost.callback(handle, std.bytes.of_str(address), seconds, mut out)
+    if length == -5 { fail Issue { message: "로그인 시간이 지났습니다. 다시 시도하세요." } }
+    if length == -2 { fail Issue { code: -999, message: "로그인을 취소했습니다." } }
+    if length == -3 { fail account_authentication() }
+    if length <= 0 || length.to_u64() > out.len() { fail login_browser_issue() }
+    out.truncate(length.to_u64())
+    let .Ok(text) = try std.text.from_utf8(out) else { fail invalid_account() }
+    text
+}
+
+priv fn google_authenticate(api: AccountAPI) -> AccountCredentials needs { HTTP, AuthHost } fails { Issue } {
+    let seed = Vec.filled<u8>(64, 0)
+    if !AuthHost.random(mut seed) { fail account_authentication() }
+    let .Some(proof) = google_proof(seed) else { fail account_authentication() }
+    let handle = AuthHost.listener(std.bytes.of_str(proof.state))
+    if handle == 0 { fail login_browser_issue() }
+    defer { AuthHost.close(handle) }
+    let uri = login_callback(handle, "", 10.0)?
+    let start = GoogleStart { redirectURI: uri.clone(), codeChallenge: proof.challenge.clone() }
+    let data = account_http(api, "POST", "auth/google/start", std.json.encode(start))?
+    let attempt = account_decode<GoogleAttempt>(data)?
+    let seconds = account_deadline(attempt.expiresAt)? - AuthHost.now()
+    let url = google_url(LoginRequest {
+        attemptID: attempt.attemptID.clone(), clientID: attempt.clientID.clone(), nonce: attempt.nonce.clone(),
+        redirectURI: uri, state: proof.state.clone(), challenge: proof.challenge.clone()
+    })
+    if url.is_empty() { fail invalid_account() }
+    let code = login_callback(handle, url, std.num.min(seconds, 600.0))?
+    let finish = GoogleFinish { attemptID: attempt.attemptID.clone(), code, verifier: proof.verifier.clone() }
+    let reply = account_http(api, "POST", "auth/google/finish", std.json.encode(finish))?
+    account_credentials(reply, AuthHost.now())?
+}
+
+priv fn login_connection_lost(code: i64) -> bool {
+    code == -1009 || code == -1004 || code == -1005 || code == -1003 || code == -1006 || code == -1001
+}
+
+priv fn account_login(api: AccountAPI) -> SavedAccount needs { HTTP, AuthHost } fails { Issue } {
+    let credentials = if api.local {
+        let bytes = account_http(api, "POST", "auth/worktree", "")?
+        account_credentials(bytes, AuthHost.now())?
+    } else { google_authenticate(api)? }
+    let session = account_client(api, credentials)
+    if !api.user.is_empty() && session.user != api.user {
+        if (try account_end_session(session)) is .Err(_) {
+            fail Issue { message: "이전 문서의 계정과 다릅니다. 새 계정의 로그아웃 상태를 확인하세요." }
+        }
+        fail Issue { message: "이전에 열어 둔 문서가 있습니다. 같은 Google 계정으로 다시 로그인하세요." }
+    }
+    let profile = account_me(session)?
+    if credentials.expiresAt + ACCOUNT_EPOCH <= AuthHost.now() { fail account_authentication() }
+    SavedAccount { credentials, profile }
+}

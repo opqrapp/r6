@@ -1,0 +1,135 @@
+namespace outline
+
+priv fn invalid_rows() -> Issue { Issue { message: "행의 순서, 소속 또는 내용이 올바르지 않습니다." } }
+priv fn invalid_entry() -> Issue { Issue { message: "이름이 겹치거나 사용할 수 없는 이름 또는 폴더입니다." } }
+priv fn revision_conflict() -> Issue {
+    Issue { message: "다른 곳에서 문서가 변경되었습니다. 편집 중인 내용을 따로 보관해 주세요.", code: 409 }
+}
+
+// Older clients compared whole grapheme clusters. A separator followed by
+// a combining mark was accepted. Preserve only those stored labels for repair.
+priv fn stored_entry_name(name: str) -> bool {
+    if name == "." || name == ".." || name.trim().is_empty() { return false }
+    for pair in name.char_indices() {
+        let c = pair.1
+        if c < 32 || (c >= 127 && c <= 159) { return false }
+        if (c == 47 || c == 92) && std.text.next_grapheme(name, pair.0) == pair.0 + 1 { return false }
+    }
+    true
+}
+
+priv fn validate_entries(entries: Vec<WorkspaceEntry>) fails { Issue } {
+    let ids = Set.new<str>()
+    let folders = Map.new<str, Option<str>>()
+    for entry in entries {
+        if (try std.Uuid.parse(entry.id)) is .Err(_) || !ids.insert(entry.id.clone()) ||
+           !stored_entry_name(entry.name) { fail corrupt_data() }
+        if entry.kind == "folder" { folders.insert(entry.id.clone(), entry.parent.clone()) }
+        else if entry.kind != "document" && entry.kind != "file" { fail corrupt_data() }
+    }
+    let checked = Set.new<str>()
+    for entry in entries {
+        let path = Set.new<str>()
+        let parent = entry.parent.clone()
+        while parent is .Some(id) {
+            if checked.contains(id) { break }
+            if !path.insert(id.clone()) { fail corrupt_data() }
+            let .Some(next) = folders.lookup(id) else { fail corrupt_data() }
+            parent = move next
+        }
+        for id in path.items_view() { let _ = checked.insert(id.clone()) }
+    }
+}
+
+priv fn db_entries(db: u64) -> Vec<WorkspaceEntry> needs { SQLite } fails { Issue } {
+    let query = "SELECT id,parent,name,kind,revision,asset_id FROM entries ORDER BY rowid"
+    let records = db_query(db, query, [])?
+    let entries = Vec.with_capacity<WorkspaceEntry>(records.len())
+    for row in move records {
+        let item = WorkspaceEntry { id: row.string(0)?, parent: row.optional(1)?, name: row.string(2)?,
+                                    kind: row.string(3)?, revision: row.number(4)?, asset: row.optional(5)? }
+        if (item.kind == "file") != item.asset.is_some() || item.revision < 0 ||
+           (item.kind == "document") != (item.revision > 0) { fail corrupt_data() }
+        entries.push(move item)
+    }
+    validate_entries(entries)?
+    entries
+}
+
+priv struct StoredRow { id: str, parent: Option<str>, rank: str, json: str }
+
+priv fn read_record(row: DbRow) -> StoredRow fails { Issue } {
+    let record = StoredRow { id: row.string(0)?, parent: row.optional(1)?, rank: row.string(2)?, json: row.string(3)? }
+    if (try std.Uuid.parse(record.id)) is .Err(_) || !valid_rank(std.bytes.of_str(record.rank)) {
+        fail corrupt_data()
+    }
+    record
+}
+
+priv fn db_stored(db: u64, doc: str) -> Vec<StoredRow> needs { SQLite } fails { Issue } {
+    let query = "SELECT id,parent_id,rank,content FROM rows WHERE document_id=? ORDER BY parent_id,rank"
+    let stmt = db_statement(db, query)?
+    defer { let _ = sql_finalize(stmt) }
+    db_bind(db, stmt, [.Some(doc.clone())])?
+    let result = Vec.new<StoredRow>()
+    loop {
+        let step = sql_step(stmt)
+        if step == 0 { break }
+        if step != 1 { fail db_error(db) }
+        let record = read_record(db_record(stmt, 4)?)?
+        let n = result.len()
+        if n > 0 && result[n - 1].parent == record.parent && result[n - 1].rank == record.rank {
+            fail corrupt_data()
+        }
+        result.push(move record)
+    }
+    result
+}
+
+priv fn db_revision(db: u64, document: str) -> i64 needs { SQLite } fails { Issue } {
+    let query = "SELECT revision FROM entries WHERE kind='document' AND id=?"
+    let revision = db_one(db, query, [.Some(document.clone())])?.number(0)?
+    if revision <= 0 { fail corrupt_data() }
+    revision
+}
+
+priv fn db_decode_parts(data: str) -> Vec<StoredPart> fails { Issue } {
+    let .Ok(parts) = try std.json.decode<Vec<StoredPart>>(data) else { fail corrupt_data() }
+    parts
+}
+
+priv fn db_order(records: Vec<StoredRow>) -> Vec<ReadRow> fails { Issue } {
+    let index = Map.new<str, u64>()
+    for i in 0..records.len() { index.insert(records[i].id.clone(), i + 1) }
+    let parents = Vec.with_capacity<u64>(records.len())
+    for record in records {
+        if record.parent is .Some(id) {
+            let .Some(parent) = index.lookup(id) else { fail corrupt_data() }
+            parents.push(parent)
+        } else { parents.push(0) }
+    }
+    let order = Vec.filled<ReadRow>(records.len(), ReadRow { index: 0, depth: 0 })
+    if !row_preorder(parents, mut order) { fail corrupt_data() }
+    order
+}
+
+// Keep all reads inside the caller's snapshot. Checking references also
+// detects dangling links hidden by a damaged or incomplete asset table.
+priv fn db_rows(db: u64, document: str) -> Vec<WorkspaceRow> needs { SQLite } fails { Issue } {
+    let _ = db_revision(db, document)?
+    let records = db_stored(db, document)?
+    let order = db_order(records)?
+    let scoped = scoped_links(db)?
+    let refs = db_references(db, document)?
+    let rows = Vec.with_capacity<WorkspaceRow>(order.len())
+    for item in order {
+        let record = records[item.index]
+        let content = db_decode_parts(record.json)?
+        let expected = part_references(content)?
+        if scoped { expected.links = Set.new<str>() }
+        let actual = refs.remove(record.id) ?? RowReferences {}
+        if !same_references(expected, actual) { fail corrupt_data() }
+        rows.push(WorkspaceRow { id: record.id.clone(), depth: item.depth, content })
+    }
+    rows
+}

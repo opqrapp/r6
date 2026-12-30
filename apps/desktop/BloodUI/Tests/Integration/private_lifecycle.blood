@@ -1,0 +1,78 @@
+namespace outline
+
+// Observe the same worker hand-off as the production poll loop. Completion
+// schedules the next delayed refresh without blocking the caller.
+priv fn wait_private_poll(mut b: Backend) needs { Workers, SQLite, Disk, RankEntropy, FindText } fails { Issue } {
+    private_poll(mut b)?
+    let initial = b.private_sync.worker
+    verify_private_sync(initial != 0, "개인 문서 동기화 시작")?
+    let deadline = FindText.clock() + 8_000_000_000
+    while FindText.clock() < deadline {
+        private_poll(mut b)?
+        if initial != b.private_sync.worker { return }
+    }
+    fail worker_error()
+}
+
+priv fn test_private_lifecycle() needs { ServerFixture, HTTP, Workers, SQLite, Disk, RankEntropy, FindText } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = fixture_store(f, "원본", true)?
+    defer close_package(a)
+    let b = fixture_store(f, "기기2", true)?
+    defer close_package(b)
+    let profile = fixture_seed(f, f.token, a.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: profile.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+    let _ = create_entry(a, "document", "일반", .None, [workspace_text("공개")], .None)?
+    fixture_connect(mut a, binding, true)?
+    fixture_sync(a, api, true)?
+    fixture_connect(mut b, binding, false)?
+    fixture_sync(b, api, false)?
+    attach_personal(mut a, true, false)?
+    attach_personal(mut b, true, false)?
+    let item = create_personal(mut a, "개인 문서", .None, [workspace_text("원본")])?
+    let id = item.id.clone()
+    a.key = 1
+    b.key = 1
+    a.published = true
+    b.published = true
+    for device in [a.clone(), b.clone()] {
+        let session = Backend { next_id: fixture_worker(), phase: "ready", active: 1, spaces: [device.clone()], api: api.clone() }
+        defer private_stop(mut session)
+        wait_private_poll(mut session)?
+        let version = private_version(device.personal_db, id)?
+        verify_private_sync(version.local == 1 && version.remote == 1 && session.message.is_empty(), "기기 간 저장")?
+        session.paused = true
+        private_poll(mut session)?
+        verify_private_sync(session.private_sync.worker == 0 && session.private_sync.origin == 0, "일시 정지")?
+    }
+    let receiver = personal_store(b)?
+    verify_private_sync(db_rows(receiver.db, id)? == db_rows(a.personal_db, id)?, "내려받기")?
+    fixture_edit(receiver, id, 0, "오프라인")?
+    let version = private_version(a.personal_db, id)?
+    let remote = private_content(api, binding, id)?
+    verify_private_sync(remote.archive.isSaved == .Some(true), "개인 문서 저장 상태")?
+    let _ = update_private(api, binding, id, private_client(a.personal_db)?, version.remote, "close", [], true)?
+    b.key = 1
+    b.published = true
+    let current = Backend { phase: "ready", next_id: fixture_worker(), active: 1, spaces: [b.clone()], api: api.clone() }
+    defer private_stop(mut current)
+    wait_private_poll(mut current)?
+    let copies = db_entries(receiver.db)?
+    verify_private_sync(copies.len() == 1 && copies[0].id != id && private_revision(receiver.db, id)?.is_none() &&
+                        db_rows(receiver.db, copies[0].id)?[0].content[0].text == .Some("오프라인") &&
+                        current.changed && current.message.contains("편집한 내용"), "다른 기기 종료와 미전송 사본")?
+    private_wake(mut current)
+    verify_private_sync(current.private_sync.worker == 0 && !current.private_sync.notice.is_empty(), "즉시 다시 시도")?
+    current.offline = true
+    private_poll(mut current)?
+    verify_private_sync(current.private_sync.worker == 0 && current.message.is_empty(), "오프라인 전환")?
+}
+
+test "private server sync pauses, resumes and keeps an offline edit after another device closes the tab" {
+    provide { ServerFixture, HTTP, Workers, SQLite, Disk, RankEntropy, FindText } {
+        if (try test_private_lifecycle()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

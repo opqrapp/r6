@@ -1,0 +1,79 @@
+namespace outline
+
+// One result per browser round trip. Unrelated connections must not consume
+// the listener. Status 0 ignores a probe, 1 supplies a code, 2 cancels,
+// and 3 reports the provider's refusal without echoing the request.
+priv struct LoginResult { status: u64 = 0, code: str = "" }
+
+priv fn callback_query(query: str, state: str) -> LoginResult {
+    let found = false
+    let code: Option<str> = .None
+    let error: Option<str> = .None
+    for pair in query.split("&") {
+        let equal = if (try pair.find("=")) is .Ok(index) { index } else { pair.len() }
+        let name = ""
+        let value = ""
+        let start = std.num.min(equal + 1, pair.len())
+        if (try std.enc.push_percent_decode(mut name, pair[0..equal])) is .Err(_) ||
+           (try std.enc.push_percent_decode(mut value, pair[start..pair.len()])) is .Err(_) {
+            return LoginResult {}
+        }
+        if name == "state" {
+            if found || value != state { return LoginResult {} }
+            found = true
+        } else if name == "code" {
+            if code.is_some() || !login_token(std.bytes.of_str(value)) { return LoginResult {} }
+            code = .Some(move value)
+        } else if name == "error" {
+            if error.is_some() { return LoginResult {} }
+            error = .Some(move value)
+        }
+    }
+    if !found { return LoginResult {} }
+    if error is .Some(reason) {
+        if code.is_some() { return LoginResult {} }
+        return LoginResult { status: if reason == "access_denied" { 2 } else { 3 } }
+    }
+    if code is .Some(value) { return LoginResult { status: 1, code: value.clone() } }
+    LoginResult {}
+}
+
+priv fn callback_request(header: str, port: u64, state: str) -> LoginResult {
+    if header.len() > 16384 || state.is_empty() || port == 0 || port > 65535 { return LoginResult {} }
+    let lines = header.split("\r\n")
+    if lines.is_empty() { return LoginResult {} }
+    let host = false
+    for i in 1..lines.len() {
+        let line: view str = lines[i]
+        if !std.text.ascii_lower_str(line.to_owned()).starts_with("host:") { continue }
+        if host || std.text.trim(line[5..line.len()]) != "127.0.0.1:$port" { return LoginResult {} }
+        host = true
+    }
+    let parts = lines[0].split(" ")
+    if !host || parts.len() != 3 || parts[0] != "GET" || parts[2] != "HTTP/1.1" ||
+       !parts[1].starts_with("/callback?") || parts[1].contains("#") { return LoginResult {} }
+    callback_query(parts[1][10..parts[1].len()], state)
+}
+
+@export("r6_oauth_callback")
+pub fn oauth_callback(header: [u8], port: u64, expected: [u8], mut code: [u8]) -> u64 {
+    if header.len() > 16384 || expected.len() > 1024 { return 0 }
+    let .Ok(text) = try std.text.from_utf8_slice(header) else { return 0 }
+    let .Ok(state) = try std.text.from_utf8_slice(expected) else { return 0 }
+    let result = callback_request(text, port, state)
+    if result.code.len() >= code.len() { return 0 }
+    let used = write(result.code, mut code)
+    code[used] = 0
+    result.status
+}
+
+@export("r6_oauth_reply")
+pub fn oauth_reply(accepted: bool, name: [u8], mut output: [u8]) -> u64 {
+    let .Ok(product) = try std.text.from_utf8_slice(name) else { return 0 }
+    let status = if accepted { "200 OK" } else { "400 Bad Request" }
+    let body = if accepted { "이 탭을 닫고 ${product}로 돌아가세요." } else { "로그인 요청을 확인할 수 없습니다." }
+    let reply = "HTTP/1.1 $status\r\nConnection: close\r\nCache-Control: no-store\r\n"
+    reply.push("Content-Type: text/plain; charset=utf-8\r\nReferrer-Policy: no-referrer\r\n")
+    reply.push("Content-Length: ${body.len()}\r\n\r\n$body")
+    write(reply, mut output)
+}

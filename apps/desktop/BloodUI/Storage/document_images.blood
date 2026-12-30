@@ -1,0 +1,41 @@
+namespace outline
+
+priv shareable extern service DocumentImages {
+    fn ext(mime: [u8], name: [u8], mut out: [u8]) -> u64 = "dp_attachment_extension"
+    fn export_copy(source: [u8], target: [u8]) -> bool = "dp_attachment_export"
+    fn bytes(key: u64, mut out: [u8]) -> u64 = "dp_image_bytes"
+    fn check(data: [u8], kind: u64) -> u64 = "dp_image_check"
+    fn dimensions(path: [u8], mut info: [u64]) -> bool = "dp_document_size"
+    fn thumbnail(path: [u8]) -> u64 = "dp_document_thumbnail"
+}
+
+priv fn document_picture(part: StoredPart, document: u64, key: u64, info: [u64]) -> Option<Picture> {
+    if part.kind != "image" || info.len() != 3 || key == 0 || info[0] == 0 || info[1] == 0 ||
+       info[0] > 100_000 || info[1] > 100_000 || info[0] * info[1] > 128_000_000 { return .None }
+    let rotated = info[2] >= 5 && info[2] <= 8
+    .Some(Picture {
+        document, key, width: if rotated { info[1] } else { info[0] }, height: if rotated { info[0] } else { info[1] },
+        preferred: (part.width ?? 0).to_u64(), caption: part.caption.clone() ?? ""
+    })
+}
+
+priv fn cache_document_picture(mut doc: DesktopDocument, scalar: u64, handle: u64, key: u64, path: str)
+    needs { DocumentImages } {
+    if doc.pictures.contains(scalar) || scalar < DOCUMENT_TOKEN_START ||
+       scalar - DOCUMENT_TOKEN_START >= doc.symbols.parts.len() { return }
+    let info = Vec.filled<u64>(3, 0)
+    if !DocumentImages.dimensions(std.bytes.of_str(path), mut info) { return }
+    let .Some(photo) = document_picture(doc.symbols.parts[scalar - DOCUMENT_TOKEN_START], handle, key, info) else { return }
+    doc.pictures.insert(scalar, move photo)
+}
+
+priv fn document_picture_assets(doc: DesktopDocument) -> Map<u64, str> {
+    let assets = Map.new<u64, str>()
+    for scalar in doc.pictures.keys_view() {
+        let .Some(photo) = doc.pictures.get_view(scalar) else { continue }
+        if scalar < DOCUMENT_TOKEN_START || scalar - DOCUMENT_TOKEN_START >= doc.symbols.parts.len() { continue }
+        let part: view StoredPart = doc.symbols.parts[scalar - DOCUMENT_TOKEN_START]
+        if part.kind == "image" && part.asset_id is .Some(id) { assets.insert(photo.key, id.clone()) }
+    }
+    assets
+}

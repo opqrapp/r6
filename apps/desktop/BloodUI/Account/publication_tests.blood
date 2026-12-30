@@ -1,0 +1,162 @@
+namespace outline
+
+priv const OLD_ATTACHMENT: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv const NEW_ATTACHMENT: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+priv fn published_row(number: u64, depth: u64, move parts: Vec<StoredPart>) -> PublicationRow {
+    PublicationRow { id: "96A42BB9-BBFD-4DF3-9333-00112233445$number", depth, content: parts }
+}
+
+priv fn published_snapshot() -> PublicationSnapshot {
+    let header = published_row(1, 0, [StoredPart { kind: "text", text: .Some("기존") }])
+    let attachment = StoredPart { kind: "file", asset_id: .Some(OLD_ATTACHMENT), name: .Some("기록.pdf") }
+    let item = published_row(2, 0, [attachment])
+    let tail = published_row(3, 0, [StoredPart { kind: "link" }])
+    let files = Map.new<str, PublicationFile>()
+    files.insert(OLD_ATTACHMENT.clone(), PublicationFile { size: 1024 })
+    PublicationSnapshot { title: "제목", revision: "1", source: OLD_ATTACHMENT, rows: [header, item, tail], files }
+}
+
+priv fn publication_fixture(active: bool) -> PublicationState {
+    let current = published_snapshot()
+    let state = PublicationState { version: "", path: "", expiresAt: 0, locked: false }
+    if active {
+        state.version = "v1"
+        state.path = "/p/$OLD_ATTACHMENT"
+        state.posted = .Some(current.clone())
+    }
+    state.current = .Some(move current)
+    state
+}
+
+priv fn publication_command() -> PublicationCommand {
+    PublicationCommand { document: 33, server: "https://example.org/work", name: "제목", key: 5, now: 110 }
+}
+
+priv fn publication_followup(reply: PublicationReply, op: u64, text: str) -> PublicationCommand {
+    let cmd = publication_command()
+    let .Ok(draft) = try std.json.decode<PublicationDraft>(reply.draft) else { assert false; return cmd }
+    cmd.target = draft.key
+    cmd.key = draft.key + 1
+    cmd.draft = reply.draft.clone()
+    cmd.op = op
+    cmd.text = text.clone()
+    cmd
+}
+
+test "publication response validates origin-bound links, editions and deadlines" {
+    let state = publication_fixture(true)
+    assert valid_publication(state, true)
+    assert !valid_publication(state, false)
+    let command = publication_command()
+    let json = std.json.encode(state)
+    let .Ok(parsed) = try decode_publication(std.bytes.of_str(json), true) else { assert false; return }
+    let reply = publication_panel(parsed, command)
+    assert reply.rows[1].op == 241 && reply.rows[1].detail == "https://example.org/work/p/$OLD_ATTACHMENT"
+    assert reply.rows[1].a == command.document
+    assert (try decode_publication([], true)) is .Err(_)
+    for path in ["", "/p/", "/p/short", "/p/$OLD_ATTACHMENT/", "https://example.net/p/$OLD_ATTACHMENT",
+                 "/p/${std.text.repeat("A", 64)}", "/p/$OLD_ATTACHMENT?redirect"] {
+        state.path = path.clone()
+        assert !valid_publication(state, true)
+    }
+    state.path = "/p/$OLD_ATTACHMENT"
+    state.expiresAt = -1
+    assert !valid_publication(state, true)
+    state.expiresAt = 100
+    state.posted = .None
+    assert !valid_publication(state, true)
+    state.current = .None
+    assert valid_publication(state, false)
+    state.version = ""
+    assert !valid_publication(state, false)
+}
+
+test "publication snapshot rejects duplicate rows, impossible nesting, unused or oversized files and live links" {
+    let copy = published_snapshot()
+    assert valid_publication_snapshot(copy)
+    copy.rows[2].content[0].href = .Some("https://example.net")
+    assert !valid_publication_snapshot(copy)
+    copy.rows[2].content[0].href = .None
+    copy.rows[2].depth = 2
+    assert !valid_publication_snapshot(copy)
+    copy.rows[2].depth = 1
+    copy.rows[2].id = copy.rows[0].id.clone()
+    assert !valid_publication_snapshot(copy)
+    copy.rows[2].id = "x"
+    assert !valid_publication_snapshot(copy)
+    copy.rows.truncate(2)
+    copy.files.insert(OLD_ATTACHMENT.clone(), PublicationFile { size: 128u64 << 20 })
+    assert valid_publication_snapshot(copy)
+    copy.files.insert(NEW_ATTACHMENT.clone(), PublicationFile { size: 1 })
+    assert !valid_publication_snapshot(copy)
+    copy.rows[1].content[0].asset_id = .Some(NEW_ATTACHMENT)
+    copy.files = Map.new<str, PublicationFile>()
+    assert !valid_publication_snapshot(copy)
+    copy.files.insert(NEW_ATTACHMENT.clone(), PublicationFile { size: (128u64 << 20) + 1 })
+    assert !valid_publication_snapshot(copy)
+    copy.files.insert(NEW_ATTACHMENT.clone(), PublicationFile { size: 1 })
+    assert valid_publication_snapshot(copy)
+    copy.source = ""
+    assert !valid_publication_snapshot(copy)
+}
+
+test "publication review distinguishes edits, reordering and removed files from insertions" {
+    let current = published_snapshot()
+    let first = publication_review(current, .None)
+    assert !first.changed && first.count == 0 && first.removed.is_empty()
+    let earlier = Option.Some(current.clone())
+    current.revision = "2"
+    assert !publication_review(current, earlier).changed
+    current.title = "새 제목"
+    current.source = NEW_ATTACHMENT
+    let renamed = publication_review(current, earlier)
+    assert renamed.changed && renamed.count == 0
+    let reordered = current.clone()
+    let tail = reordered.rows[2].clone()
+    reordered.rows.truncate(2)
+    let .Ok(_) = try reordered.rows.insert(0, move tail) else { assert false; return }
+    let moved = publication_review(reordered, earlier)
+    assert moved.count == 3 && moved.posted.len() == 3 && moved.current.len() == 3
+    let nested = current.clone()
+    nested.rows.truncate(2)
+    nested.rows[1].depth = 1
+    let deleted = publication_review(nested, earlier)
+    assert deleted.count == 2 && deleted.removed.is_empty() && deleted.current.len() == 1
+    assert deleted.posted.contains(2) && deleted.posted.contains(1) && deleted.current.contains(1)
+    current.files = Map.new<str, PublicationFile>()
+    current.files.insert(NEW_ATTACHMENT.clone(), PublicationFile { size: 1024 })
+    current.rows[1].content[0].asset_id = .Some(NEW_ATTACHMENT)
+    let .Ok(_) = try current.rows.insert(0, published_row(4, 0, [])) else { assert false; return }
+    let replaced = publication_review(current, earlier)
+    assert replaced.changed && replaced.count == 2 && replaced.removed.ends_with("기록.pdf")
+    assert replaced.current.contains(0) && replaced.current.contains(2) && replaced.posted.contains(1)
+    assert replaced.posted.len() == 1 && replaced.current.len() == 2
+}
+
+test "publication paging preserves decomposed Korean, emoji, continuation and empty rows" {
+    let text = std.text.repeat("한글값 👨‍👩‍👧‍👧", 430)
+    let preview = published_snapshot()
+    preview.rows = [published_row(1, 0, [StoredPart { kind: "text", text: .Some(text.clone()) }]),
+                    published_row(2, 1, [])]
+    let draft = PublicationDraft { key: 1, version: "v1", source: OLD_ATTACHMENT }
+    let changed = Set.new<u64>()
+    let result = ""
+    for i in 0..3 {
+        let rows = Vec.new<PanelRow>()
+        assert publication_page(mut rows, mut draft, if i == 0 { 0 } else { 248 }, preview, changed)
+        let begin = if i == 0 { 1u64 } else { 2u64 }
+        let end = rows.len() - 1
+        assert end - begin <= 64
+        for j in begin..end { result.push(rows[j].title) }
+        if i != 2 { assert rows[end].op == 248 }
+        else { assert rows[end].title == " " && rows[end].detail == "2행 · 깊이 1" }
+        if i != 0 { assert rows[1].op == 249 && rows[2].detail.ends_with(" · 계속") }
+    }
+    assert result == text
+    let rows = Vec.new<PanelRow>()
+    assert !publication_page(mut rows, mut draft, 248, preview, changed)
+    for _ in 0..2 { assert publication_page(mut rows, mut draft, 249, preview, changed) }
+    assert draft.page.start == (PublicationCursor {}) && draft.page.previous.is_empty()
+    assert !publication_page(mut rows, mut draft, 249, preview, changed)
+}

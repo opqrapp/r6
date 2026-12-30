@@ -1,0 +1,153 @@
+namespace outline
+
+priv struct OriginalParts { text: str, parts: Vec<StoredPart> }
+
+priv struct DesktopDocument {
+    snapshot: str = ""
+    tree: Tree
+    revision: i64
+    session: u64 = 0
+    ids: Map<u64, str> = Map.new<u64, str>()
+    runs: Map<u64, Vec<Run>> = Map.new<u64, Vec<Run>>()
+    originals: Map<u64, OriginalParts> = Map.new<u64, OriginalParts>()
+    symbols: DocumentSymbols = DocumentSymbols {}
+    pictures: Map<u64, Picture> = Map.new<u64, Picture>()
+    excerpts: Vec<str> = []
+}
+
+priv fn bad_document() -> Issue { Issue { message: "문서의 행 또는 서식이 올바르지 않습니다." } }
+
+priv fn document_body(document: DesktopDocument) -> str {
+    if !document.snapshot.is_empty() { return document.snapshot.clone() }
+    save_document(document.tree, document.runs)
+}
+
+priv fn document_excerpt(doc: DesktopDocument, entry: WorkspaceEntry, heading: str) -> str {
+    if entry.revision != doc.revision || entry.kind != "document" { return "" }
+    for line in doc.excerpts { if !line.is_empty() && line != entry.name && line != heading { return line.clone() } }
+    ""
+}
+
+// Excerpts inspect the first four rows only and never include attachment names,
+// link destinations or private-use placeholder characters from the editor.
+priv fn row_excerpt(row: WorkspaceRow) -> str {
+    let text = ""
+    for j in 0..std.num.min(16u64, row.content.len()) {
+        let part: view StoredPart = row.content[j]
+        if part.kind != "text" { continue }
+        let .Some(value) = part.text else { continue }
+        let end = value.floor_char_boundary(std.num.min(512u64, value.len()))
+        text.push(value[0..end])
+        if text.len() >= 512 { break }
+    }
+    for pair in text.char_indices() {
+        if pair.1 == 10 || pair.1 == 13 { text = text[0..pair.0].clone(); break }
+    }
+    let trimmed = text.trim()
+    let end = 0u64
+    for _ in 0..64 {
+        if end == trimmed.len() { break }
+        end = std.text.next_grapheme(trimmed, end)
+    }
+    trimmed[0..end].clone()
+}
+
+priv fn document_excerpts(rows: Vec<WorkspaceRow>) -> Vec<str> {
+    let lines = Vec.new<str>()
+    for i in 0..std.num.min(4u64, rows.len()) { lines.push(row_excerpt(rows[i])) }
+    lines
+}
+
+// Preserve blank slots so a partial edit can replace just its own excerpt.
+priv fn update_excerpt(mut doc: DesktopDocument, index: u64, row: WorkspaceRow) {
+    if index < doc.excerpts.len() { doc.excerpts[index] = row_excerpt(row) }
+}
+
+priv fn desktop_document(rows: Vec<WorkspaceRow>, revision: i64) -> DesktopDocument fails { Issue } {
+    if rows.is_empty() { fail bad_document() }
+    let doc = DesktopDocument {
+        tree: Tree { rows: Vec.with_capacity<Row>(rows.len()), next_id: rows.len() + 1 },
+        revision, excerpts: document_excerpts(rows)
+    }
+    let seen = Set.new<str>()
+    let next_depth = 0u64
+    for row in rows {
+        if row.id.is_empty() || !seen.insert(row.id.clone()) || row.depth > next_depth { fail bad_document() }
+        next_depth = row.depth + 1
+        let id = doc.tree.rows.len() + 1
+        let style = 0u64
+        let language = ""
+        let first = 0u64
+        if !row.content.is_empty() && row.content[0].kind == "style" {
+            let header: view StoredPart = row.content[0]
+            style = header.style ?? 0
+            if style == 0 || !valid_style(style) ||
+               header != (StoredPart { kind: "style", style: .Some(style), language: header.language.clone() }) {
+                fail bad_document()
+            }
+            if header.language is .Some(key) {
+                if style != CODE_STYLE || !valid_language(key) { fail bad_document() }
+                language = key.clone()
+            }
+            first = 1
+        }
+        let parts = row.content[first..row.content.len()].to_vec()
+        let text = encode_symbols(mut doc.symbols, parts.view_of())?
+        let runs = stored_runs(parts)
+        if !runs.is_empty() { doc.runs.insert(id, move runs) }
+        if parts.len() != 1 || parts[0] != (StoredPart { kind: "text", text: .Some(text.clone()) }) {
+            doc.originals.insert(id, OriginalParts { text: text.clone(), parts })
+        }
+        if style == CODE_STYLE {
+            if text.contains("\u{2028}") { fail bad_document() }
+            text = code_lines(text)
+        }
+        if !valid_text(text, style) { fail bad_document() }
+        doc.tree.rows.push(Row { id, depth: row.depth, text, style, language })
+        doc.ids.insert(id, row.id.clone())
+    }
+    doc
+}
+
+priv fn export_document_row(doc: DesktopDocument, row: Row, id: str, runs: Vec<Run>) -> WorkspaceRow fails { Issue } {
+    if !valid_style(row.style) || !valid_text(row.text, row.style) { fail bad_document() }
+    if !row.language.is_empty() && (row.style != CODE_STYLE || !valid_language(row.language)) { fail bad_document() }
+    let text = if row.style == CODE_STYLE { row.text.replace("\u{2028}", "\n") } else { row.text.clone() }
+    let parts = if doc.originals.get_view(row.id) is .Some(saved) && saved.text == text {
+        saved.parts.clone()
+    } else { document_parts(doc.symbols, text) }
+    if !runs.is_empty() && decode_styles(row.text, encode_styles(runs.view_of())).is_none() { fail bad_document() }
+    let .Some(content) = format_parts(move parts, runs) else { fail bad_document() }
+    if row.style != 0 {
+        let header = StoredPart { kind: "style", style: .Some(row.style) }
+        if !row.language.is_empty() { header.language = .Some(row.language.clone()) }
+        let .Ok(_) = try content.insert(0, move header) else { fail bad_document() }
+    }
+    WorkspaceRow { id: id.clone(), depth: row.depth, content }
+}
+
+// An undo may rewind the editor's numeric ID allocator. Only inherit UUIDs
+// and retained part boundaries from rows still present in the last save.
+priv fn document_rows(mut doc: DesktopDocument, tree: Tree, runs: Map<u64, Vec<Run>>) -> Vec<WorkspaceRow>
+    needs { RankEntropy } fails { Issue } {
+    if tree.rows.is_empty() { fail bad_document() }
+    let rows = Vec.with_capacity<WorkspaceRow>(tree.rows.len())
+    let ids = Map.new<u64, str>()
+    let styles = 0u64
+    let next_depth = 0u64
+    for row in tree.rows {
+        if row.id == 0 || row.id == u64.MAX || ids.contains(row.id) || row.depth > next_depth { fail bad_document() }
+        next_depth = row.depth + 1
+        let id = if doc.ids.lookup(row.id) is .Some(original) { move original } else { uuid() }
+        let annotations = runs.lookup(row.id) ?? []
+        if !annotations.is_empty() { styles += 1 }
+        rows.push(export_document_row(doc, row, id, annotations)?)
+        ids.insert(row.id, move id)
+    }
+    if styles != runs.len() { fail bad_document() }
+    let previous = doc.originals.keys()
+    for id in previous { if !ids.contains(id) { let _ = doc.originals.remove(id) } }
+    doc.ids = move ids
+    doc.excerpts = document_excerpts(rows)
+    rows
+}

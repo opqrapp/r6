@@ -1,0 +1,89 @@
+namespace outline
+
+priv fn standalone_body(text: str) -> str {
+    let tree = Tree { rows: [Row { id: 1, depth: 0, text: text.clone() }], next_id: 2 }
+    save_document(tree, Map.new<u64, Vec<Run>>())
+}
+
+priv fn check_outline_channel(app: AppPaths, path: str, channel: u64) needs { Disk } fails { Issue } {
+    let b = Backend {}
+    let original = standalone_body("원본")
+    let edited = standalone_body("편집")
+    file_write(path, std.bytes.of_str(original), false)?
+    let ticket = standalone_action(mut b, app, 710, 0, 0, path)?
+    let id = find_number(ticket)?
+    assert id != 0 && standalone_action(mut b, app, 710, 0, 0, path)? == ticket
+    assert standalone_action(mut b, app, 713, id, 0, "")? == original
+    let .Some(source) = b.files.lookup(id) else { fail file_error() }
+    let copy = source.path
+    for other in [CHANNEL_DEV, CHANNEL_BETA, CHANNEL_PROD] {
+        if other == channel { continue }
+        let foreign = "${app.support}/${channel_bundle_id(other)}/Outlines/가.r6"
+        assert (try standalone_action(mut b, app, 714, 0, 0, foreign)).is_err()
+        assert (try standalone_action(mut b, app, 710, 0, 0, foreign)).is_err()
+        assert (try standalone_action(mut b, app, 39, id, foreign.len(), "$foreign$edited")).is_err()
+    }
+    assert (try standalone_action(mut b, app, 39, id, 0xffffffffffffffff, edited)).is_err()
+    assert (try standalone_action(mut b, app, 39, id, path.len(), "$path$edited")).is_err()
+    assert standalone_action(mut b, app, 713, id, 0, "")? == original && outline_read(app, path)? == original
+    let _ = standalone_action(mut b, app, 37, id, 0, edited)?
+    assert outline_read(app, copy)? == edited
+    if channel == CHANNEL_PROD {
+        assert copy == path && outline_read(app, path)? == edited
+        file_write(path, std.bytes.of_str(original), true)?
+        assert (try standalone_action(mut b, app, 37, id, 0, edited)).is_err()
+        assert standalone_action(mut b, app, 38, id, 0, "")? == original
+        return
+    }
+    assert copy != path && outline_read(app, path)? == original
+    assert editing_path(app, path)? == copy && editing_path(app, copy)? == copy
+    let external = StandaloneFile { path: path.clone(), data: original.clone() }
+    assert (try save_standalone(app, mut external, edited)).is_err()
+    let wrong = "$path.txt"
+    file_write(wrong, std.bytes.of_str(original), false)?
+    assert (try editing_path(app, wrong)).is_err()
+    let corrupt = "$path.r6"
+    file_write(corrupt, std.bytes.of_str("{}"), false)?
+    assert (try editing_path(app, corrupt)).is_err()
+    let exported = "$path-내보내기.r6"
+    let name = standalone_action(mut b, app, 39, id, exported.len(), "$exported$edited")?
+    assert standalone_action(mut b, app, 712, id, 0, "")? == name
+    let another = editing_path(app, exported)?
+    let .Some(saved) = b.files.lookup(id) else { fail file_error() }
+    assert saved.path == another && another != exported && outline_read(app, exported)? == edited
+    file_write(path, std.bytes.of_str(edited), true)?
+    let updated = editing_path(app, path)?
+    assert updated != copy && updated != another && outline_read(app, updated)? == edited
+    let _ = standalone_action(mut b, app, 711, id, 0, "")?
+    assert (try standalone_action(mut b, app, 713, id, 0, "")).is_err()
+}
+
+priv fn check_outline_files() needs { Disk, RankEntropy } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    for channel in [CHANNEL_DEV, CHANNEL_BETA, CHANNEL_PROD] {
+        let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(channel) }
+        let _ = app_folder(app, "Outlines")?
+        check_outline_channel(app, "$root/문서 $channel.r6", channel)?
+    }
+    let app = AppPaths { support: root.clone(), bundle: "${channel_bundle_id(CHANNEL_DEV)}.${uuid()}" }
+    let b = Backend {}
+    let first = standalone_action(mut b, app, 710, 0, 0, "")?
+    let second = standalone_action(mut b, app, 710, 0, 0, "")?
+    assert first != second && b.files.len() == 2
+    let key = find_number(first)?
+    let value = standalone_action(mut b, app, 713, key, 0, "")?
+    let .Some((tree, _)) = stored_document(value) else { fail bad_document() }
+    assert tree.rows.len() == 1 && tree.rows[0].text.is_empty()
+    assert (try standalone_action(mut b, app, 37, key, 0, value)).is_err()
+    let file = "$root/새 문서.r6"
+    let title = standalone_action(mut b, app, 39, key, file.len(), "$file$value")?
+    assert title == "새 문서.r6"
+    assert standalone_action(mut b, app, 710, 0, 0, file)? == first
+}
+
+test "standalone outlines isolate channels, keep originals, reuse snapshots and reject stale saves" {
+    provide { Disk, RankEntropy } {
+        if (try check_outline_files()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

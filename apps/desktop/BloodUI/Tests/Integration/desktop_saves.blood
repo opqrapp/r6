@@ -1,0 +1,125 @@
+namespace outline
+
+priv fn saved_layout(mut b: Backend, list: Vec<u64>, slots: Vec<u64>)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let settings = settings_map(call_desktop(mut b, 23)?)
+    let .Some(opened) = settings.lookup("opened") else { fail invalid_entry() }
+    let .Ok(handles) = try std.json.decode<Vec<u64>>(opened.encode()) else { fail invalid_entry() }
+    assert handles == list
+    let .Some(archive) = settings.lookup("archive") else { fail invalid_entry() }
+    let .Ok(locations) = try archive.get("locations") else { fail invalid_entry() }
+    let .Ok(items) = try std.json.decode<Vec<std.json.Value>>(locations.encode()) else { fail invalid_entry() }
+    assert items.len() == slots.len()
+    for i in 0..items.len() {
+        let .Ok(slot) = try items[i].get("slot") else { fail invalid_entry() }
+        assert slot.as_u64() == .Some(slots[i])
+    }
+    assert settings.lookup("family") == .Some(std.json.Value.Str("Menlo"))
+}
+
+priv fn check_saved_layout(mut b: Backend) needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let folder = named_item(call_desktop(mut b, 5, 0, 0, "자동 이름")?, "자동 이름")?.id
+    let left = named_item(call_desktop(mut b, 4, 0, folder)?, "제목 없음 1")?.id
+    let right = named_item(call_desktop(mut b, 4, 0, folder)?, "제목 없음 2")?.id
+    assert (try call_desktop(mut b, 4, 0, left)) is .Err(_)
+    let _ = call_desktop(mut b, 2, left)?
+    let _ = call_desktop(mut b, 2, right)?
+    let layout = settings_map(r#"{"font":19,"family":"Menlo","archive":{"locations":[{"slot":0},{"slot":2},{"slot":3},{"slot":7}]}}"#)
+    layout.insert("opened", preference_json("[$left,999999999,$right,$left]")?)
+    let _ = call_desktop(mut b, 24, right, 0, std.json.encode(layout))?
+    let sequence: Vec<u64> = [left,0,right,left]
+    saved_layout(mut b, sequence, [0,2,3])?
+    let _ = call_desktop(mut b, 3, left, 0, r#"{"version":2,"rows":[{"id":1,"parent":0,"style":0,"text":"수정한 문서"}]}"#)?
+    saved_layout(mut b, sequence, [2])?
+    let space = current_space(b)?
+    let doc = uuid_for(b, left)
+    let rows = db_rows(space.db, doc)?
+    rows[0].content = [StoredPart { kind: "text", text: .Some("외부 변경"), marks: .Some(1) }]
+    fixture_save(space, doc, rows.clone())?
+    assert (try call_desktop(mut b, 2, left)) is .Err(_)
+    assert (try call_desktop(mut b, 3, left, 0, "{}")) is .Err(_)
+    let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, 13)?) else { fail invalid_entry() }
+    assert state.stale.len() == 1 && state.stale[0] == left
+    let snapshot = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"복구할 내용"}]}"#
+    let title = "보존"
+    let snapshot_value = "$title$snapshot"
+    let copy = named_item(call_desktop(mut b, 625, left, title.len(), snapshot_value)?, title)?
+    assert copy.parent == folder && call_desktop(mut b, 2, copy.id)?.contains("복구할 내용")
+    let data = call_desktop(mut b, 17, left)?
+    let .Some((tree,runs)) = stored_document(data) else { fail bad_document() }
+    let .Some(styles) = runs.lookup(1) else { fail bad_document() }
+    assert tree.rows[0].text == "외부 변경" && styles[0].marks == 1
+    let _ = call_desktop(mut b, 3, left, 0, data)?
+    assert db_rows(space.db, doc)? == rows
+}
+
+test "desktop settings preserve pane slots and drop only outdated locations after a remote edit" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        let b = Backend {}
+        assert (try new_desktop_fixture(mut b)) is .Ok(_)
+        defer end_desktop_fixture(mut b)
+        if (try check_saved_layout(mut b)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+priv fn check_staged_save(mut b: Backend) needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let space = current_space(b)?
+    let rows: Vec<WorkspaceRow> = [workspace_text("유지"), workspace_text("수정")]
+    let item = create_entry(space, "document", "자동 저장", .None, rows, .None)?
+    let id = handle_for(mut b, space.key, item.id)
+    let original = call_desktop(mut b, 2, id)?
+    let update = r#"{"index":1,"text":"수정 완료"}"#
+    assert (try call_desktop(mut b, 652, id, 1, update)) is .Err(_)
+    assert (try call_desktop(mut b, 652, id, 2, r#"{"index":1,"text":"\ue000"}"#)) is .Err(_)
+    assert (try call_desktop(mut b, 652, id, 2, r#"{"index":1,"text":"두\n줄"}"#)) is .Err(_)
+    // Use a real write lock to keep the worker waiting while we poll.
+    db_exec(space.db, "BEGIN IMMEDIATE")?
+    let _ = call_desktop(mut b, 653, id, 2, update)?
+    assert call_desktop(mut b, 654, id)? == "pending"
+    assert (try call_desktop(mut b, 654, u64.MAX, 1)) is .Err(_)
+    assert (try call_desktop(mut b, 653, id, 2, update)) is .Err(_)
+    assert call_desktop(mut b, 2, id)? == original
+    db_exec(space.db, "COMMIT")?
+    let _ = call_desktop(mut b, 654, id, 1)?
+    let current = db_rows(space.db, item.id)?
+    assert current[0] == rows[0] && current[1].id == rows[1].id && current[1].content[0].text == .Some("수정 완료")
+    let saved = call_desktop(mut b, 2, id)?
+    assert saved.contains("수정 완료") && b.saving == 0
+    let other = r#"{"version":2,"rows":[{"id":3,"parent":0,"style":1,"text":"제목"}]}"#
+    db_exec(space.db,"CREATE TRIGGER deny_edit BEFORE DELETE ON rows BEGIN SELECT RAISE(ABORT, 'denied'); END;")?
+    let _ = call_desktop(mut b, 655, id, 0, other)?
+    assert (try call_desktop(mut b, 654, id, 1)) is .Err(_)
+    assert call_desktop(mut b, 2, id)? == saved && db_rows(space.db,item.id)? == current
+    let .Some(doc) = b.documents.lookup(id) else { fail invalid_entry() }
+    assert doc.excerpts[1] == "수정 완료"
+    assert doc.ids.lookup(2) == .Some(rows[1].id.clone()) && !doc.ids.contains(3)
+    db_exec(space.db, "DROP TRIGGER deny_edit")?
+    let _ = call_desktop(mut b, 655, id, 0, other)?
+    let _ = call_desktop(mut b, 654, id, 1)?
+    assert call_desktop(mut b, 2, id)? == other
+    assert (try call_desktop(mut b, 652, id, 3, r#"{"index":0,"text":"제목 변경"}"#)) is .Err(_)
+    fixture_save(space, item.id, rows.clone())?
+    assert (try call_desktop(mut b, 655, id, 0, other)) is .Err(_)
+    let _ = call_desktop(mut b, 17, id)?
+    let binding = SyncBinding { server: channel_origin(CHANNEL_DEV), workspace: space.id.clone() }
+    fixture_connect(mut b.spaces[0], binding, true)?
+    test_broadcast(space.db, [space.db], 1)?
+    assert pending_sync(space.db)?.is_none()
+    let _ = call_desktop(mut b, 653, id, 2, update)?
+    let _ = call_desktop(mut b, 654, id, 1)?
+    let .Some(payload) = pending_sync(space.db)? else { fail sync_invalid() }
+    let changes = decode_sync(payload)?.changes
+    assert changes.len() == 1 && changes[0].rows.len() == 1
+    assert changes[0].rows[0].id == rows[1].id && changes[0].rows[0].content[0].text == .Some("수정 완료")
+    test_broadcast(space.db, [space.db], 2)?
+    assert pending_sync(space.db)?.is_none() && db_rows(space.db,item.id)?[0] == rows[0]
+}
+
+test "desktop autosave returns pending under contention and publishes only committed identities and one-row changes" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        let b = Backend { next_id: fixture_worker() }
+        assert (try new_desktop_fixture(mut b)) is .Ok(_)
+        defer end_desktop_fixture(mut b)
+        if (try check_staged_save(mut b)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

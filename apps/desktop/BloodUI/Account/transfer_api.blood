@@ -1,0 +1,99 @@
+namespace outline
+
+@derive(std.Json)
+priv struct TransferRequest {
+    requestID: str
+    destination: str
+    @std.Json(omit_empty)
+    parent: Option<str> = .None
+    entries: Vec<str>
+    @std.Json(rename: "move")
+    moving: bool
+    sourceSeq: i64
+    destinationSeq: i64
+    @std.Json(rename: "private")
+    versions: Map<str, i64> = Map.new<str, i64>()
+    preview: bool = true
+    @std.Json(omit_empty)
+    token: Option<str> = .None
+    @std.Json(omit_empty)
+    approval: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct TransferReceipt {
+    token: str
+    names: Map<str, str>
+    ids: Map<str, str>
+    externalLinks: u64
+    sourceShared: Option<bool> = .None
+    sourceRetained: bool
+    approval: Option<str> = .None
+    approvalID: Option<str> = .None
+}
+
+priv fn changed_transfer() -> Issue { Issue { code: 409, message: account_transfer_message("changed") } }
+
+priv fn transfer_receipt(request: TransferRequest, bytes: [u8]) -> TransferReceipt fails { Issue } {
+    let result = account_decode<TransferReceipt>(bytes)?
+    if result.token.is_empty() || (request.token.is_some() && request.token != .Some(result.token.clone())) ||
+       result.ids.len() != result.names.len() { fail invalid_account() }
+    let unique = Set.new<str>()
+    for pair in result.ids.entries() {
+        if !is_uuid(pair.1) || !unique.insert(pair.1.clone()) || !result.names.contains(pair.0) { fail invalid_account() }
+    }
+    result
+}
+
+priv fn send_transfer(api: AccountAPI, source: str, request: TransferRequest) -> TransferReceipt
+        needs { HTTP } fails { Issue } {
+    let body = std.json.encode(request)
+    if !is_uuid(source) || !is_uuid(request.destination) || source == request.destination { fail invalid_account() }
+    if body.len() > (16u64 << 10) { fail account_size() }
+    let path = "workspaces/$source/transfers"
+    // The first POST may have committed. Reuse the exact request ID and bytes
+    // for one retry instead of duplicating the transfer.
+    for attempt in 0..2 {
+        let reply = try account_http(api, "POST", path, body)
+        if reply is .Ok(bytes) { return transfer_receipt(request, bytes)? }
+        let .Err(issue) = reply else { fail invalid_account() }
+        if issue.code == 403 { fail Issue { code: 403, message: "두 워크스페이스의 멤버만 이동하거나 복사할 수 있어요." } }
+        if issue.code == 413 { fail account_size() }
+        if issue.code >= 0 || request.preview { fail issue.clone() }
+        if attempt == 0 && (issue.code == -1005 || issue.code == -1001) { continue }
+        fail Issue { message: "서버 응답을 받지 못했어요. 다시 시도하기 전에 대상 폴더를 확인하세요." }
+    }
+    fail invalid_account()
+}
+
+priv fn transfer_ids(roots: Vec<WorkspaceEntry>) -> Vec<str> {
+    let ids = Vec.new<str>()
+    for root in roots { ids.push(root.id.clone()) }
+    ids.sort()
+    ids
+}
+
+priv fn prepare_transfer(plan: TransferPlan, proposed: TransferRequest, result: TransferReceipt)
+        -> TransferRequest fails { Issue } {
+    if proposed.parent != plan.parent || proposed.entries != transfer_ids(plan.roots) ||
+       result.ids.len() != plan.items.len() || result.sourceRetained ||
+       (result.externalLinks > 0) != !plan.links.is_empty() { fail changed_transfer() }
+    for entry in plan.items {
+        if !result.ids.contains(entry.id) { fail changed_transfer() }
+    }
+    if result.approval is .Some(state) {
+        if state != "required" && state != "pending" && state != "approved" { fail changed_transfer() }
+        if state == "pending" && result.approvalID.is_none() { fail changed_transfer() }
+    }
+    let confirmation = proposed.clone()
+    confirmation.token = .Some(result.token.clone())
+    confirmation.preview = false
+    if result.approval == .Some("required") { confirmation.approval = .Some("request") }
+    confirmation
+}
+
+priv fn transfer_scope(source: str, target: str, personal: str, moving: bool, shared: bool) -> str {
+    if source == target && !shared { return "공유 범위가 같아요" }
+    if target == personal { return if moving { "현재 나만 볼 수 있어요" } else { "사본은 현재 나만 볼 수 있어요" } }
+    if moving { "팀 전원이 편집할 수 있어요" } else { "팀 전원이 사본을 편집할 수 있어요" }
+}

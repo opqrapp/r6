@@ -1,0 +1,162 @@
+namespace outline
+
+priv struct SharedDocument {
+    owner: Workspace
+    guest: Workspace
+    sender: AccountAPI
+    receiver: AccountAPI
+    doc: str
+    personal: str
+    projection: SyncBinding
+}
+
+priv fn publish_guest(copy: SharedDocument) needs { Workers, SQLite, RankEntropy } fails { Issue } {
+    fixture_sync(copy.owner, copy.sender, true)?
+    fixture_sync(copy.guest, copy.receiver, true)?
+    fixture_sync(copy.owner, copy.sender, true)?
+    assert pending_sync(copy.guest.db)?.is_none() && pending_sync(copy.owner.db)?.is_none()
+}
+
+priv fn project_moves(copy: SharedDocument) needs { Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let owner = copy.owner
+    let guest = copy.guest
+    let doc = copy.doc
+    let initial = db_entries(guest.db)?
+    assert initial.len() == 1 && initial[0].id == doc && initial[0].parent.is_none()
+    let original = db_rows(guest.db, doc)?
+    assert current_replica(guest.db, original[0].id)? == current_replica(owner.db, original[0].id)?
+    fixture_edit(owner, doc, 0, "가같은나")?
+    fixture_edit(guest, doc, 0, "가같은나")?
+    let .Some(submitted) = pending_sync(guest.db)? else { fail sync_invalid() }
+    let receipt = sync_submit(copy.receiver, copy.projection, submitted)?
+    assert sync_submit(copy.receiver, copy.projection, submitted)? == receipt
+    publish_guest(copy)?
+    let split = db_rows(guest.db, doc)?
+    assert split == db_rows(owner.db, doc)? && split[0].content[0].text == .Some("가같은같은나")
+    split[2].content = [text_part("기")]
+    split.push(workspace_text("준"))
+    fixture_save(owner, doc, move split)?
+    fixture_edit(guest, doc, 2, "기준!")?
+    publish_guest(copy)?
+    let join = db_rows(guest.db, doc)?
+    assert join[3].content == [text_part("준!")]
+    join[2].content = [text_part("기준!")]
+    join.truncate(3)
+    fixture_save(owner, doc, move join)?
+    fixture_edit(guest, doc, 3, "준")?
+    publish_guest(copy)?
+    let local = db_rows(guest.db, doc)?
+    assert local == db_rows(owner.db, doc)? && local[2].content == [text_part("기준")]
+    local[0].content = [text_part("게스트 변경")]
+    local[1].content = [text_part("자식 변경")]
+    fixture_save(guest, doc, local.clone())?
+    local[0].content = [text_part("게스트 후속 변경")]
+    let child = workspace_text("새 자식")
+    child.depth = 1
+    if (try local.insert(2, child)) is .Err(_) { fail invalid_rows() }
+    fixture_save(guest, doc, move local)?
+    move_between(owner, original[0].id, doc, copy.personal)?
+    fixture_edit(owner, copy.personal, 1, "이동 뒤 비공개 수정")?
+    publish_guest(copy)?
+    let restored = db_rows(guest.db, doc)?
+    let hidden = db_rows(owner.db, copy.personal)?
+    assert db_rows(owner.db, doc)? == restored && restored.len() == 4
+    assert restored[0].id != original[0].id && restored[1].id != original[1].id
+    assert restored[0].depth == 0 && restored[1].depth == 1 && restored[2].depth == 1 && restored[3].depth == 0
+    assert restored[0].content == [text_part("게스트 후속 변경")] && restored[1].content == [text_part("자식 변경")]
+    assert restored[2].content == [text_part("새 자식")] && restored[3].content == [text_part("기준")]
+    assert hidden[1].id == original[0].id && hidden[1].content == [text_part("이동 뒤 비공개 수정")]
+    assert hidden[2] == original[1]
+}
+
+priv fn project_files(copy: SharedDocument) needs { Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let owner = copy.owner
+    let guest = copy.guest
+    let doc = copy.doc
+    let original = import_bytes(owner, "text/plain", std.bytes.of_str("비공개 파일 본문"))?
+    let file = create_entry(owner, "file", "비공개 파일", .None, [], .Some(original))?
+    let link = StoredPart { kind: "link", file_id: .Some(file.id.clone()), name: .Some("참조") }
+    let rows = db_rows(owner.db, doc)?
+    rows[3].content.push(link.clone())
+    fixture_save(owner, doc, move rows)?
+    publish_guest(copy)?
+    let local = db_rows(guest.db, doc)?
+    assert local[3].content[1] == link && db_entries(guest.db)?.len() == 1
+    let bytes = std.bytes.of_str("공동 검토용")
+    let asset = import_bytes(guest, "text/plain", bytes)?
+    let attachment = StoredPart { kind: "file", asset_id: .Some(asset.clone()), name: .Some("첨부.txt") }
+    local[3].content.push(attachment.clone())
+    fixture_save(guest, doc, local.clone())?
+    let edit = db_rows(owner.db, doc)?
+    edit[3].content[0].text = .Some("수정한 기준")
+    fixture_save(owner, doc, move edit)?
+    fixture_sync(guest, copy.receiver, true)?
+    fixture_sync(owner, copy.sender, true)?
+    fixture_sync(guest, copy.receiver, true)?
+    let shared = db_rows(owner.db, doc)?
+    let projected = db_rows(guest.db, doc)?
+    assert projected[3].content == [text_part("수정한 기준"), link.clone(), attachment.clone()]
+    assert shared[3].content[0] == projected[3].content[0] && shared[3].content[1] == link
+    let .Some(downloaded) = shared[3].content[2].asset_id else { fail missing_asset() }
+    assert downloaded != asset && file_read(asset_path(owner, downloaded)?, 100)? == bytes
+    let moved = projected[3].id.clone()
+    projected[3].content[0].text = .Some("링크 오프라인")
+    fixture_save(guest, doc, move projected)?
+    move_between(owner, moved, doc, copy.personal)?
+    publish_guest(copy)?
+    let restored = db_rows(guest.db, doc)?
+    let after = db_rows(owner.db, doc)?
+    let hidden = db_rows(owner.db, copy.personal)?
+    assert restored[3].id != moved && restored[3].content == [text_part("링크 오프라인"), link, attachment]
+    assert hidden[hidden.len() - 1] == shared[3] && restored[3].id == after[3].id
+    assert after[3].content[2].asset_id == .Some(downloaded.clone())
+}
+
+priv fn check_document_projection()
+    needs { ServerFixture, SQLite, Disk, RankEntropy, HTTP, Workers } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let owner = fixture_store(f, "소유자", true)?
+    defer close_package(owner)
+    let guest = fixture_store(f, "게스트", true)?
+    defer close_package(guest)
+    let owner_profile = fixture_seed(f, f.token, owner.id, "A")?
+    let token = uuid()
+    let invited = fixture_seed(f, token, "", "B")?
+    fixture_start(mut f)?
+    let sender = AccountAPI { server: f.server.clone(), token: f.token.clone(), user: owner_profile.user.clone() }
+    let receiver = AccountAPI { server: f.server.clone(), token, user: invited.user.clone() }
+    let hidden = create_entry(owner, "folder", "비공개 폴더", .None, [], .None)?
+    let child = workspace_text("기존 자식")
+    child.depth = 1
+    let tree: Vec<WorkspaceRow> = [workspace_text("공개 전 기록"), child, workspace_text("기준")]
+    let shared = create_entry(owner, "document", "함께 쓰기", .Some(hidden.id.clone()), tree, .None)?
+    let personal = create_entry(owner, "document", "비공개 문서", .None, [workspace_text("소유자 메모")], .None)?
+    let binding = SyncBinding { server: f.server.clone(), workspace: owner.id.clone() }
+    fixture_connect(mut owner, binding, true)?
+    fixture_sync(owner, sender, true)?
+    fixture_edit(owner, shared.id, 0, "가나")?
+    fixture_sync(owner, sender, true)?
+    let scope = ShareScope { workspace: owner.id.clone(), document: shared.id.clone() }
+    let _ = account_share(sender, scope, invited.email, "editor", .None)?
+    let entries = account_workspaces(receiver, "", false)?
+    assert entries.len() == 1 && entries[0].document == .Some(shared.id.clone()) && entries[0].id != owner.id
+    let account = WorkspaceAccount { user: invited.user.clone(), org: owner_profile.personal.clone(),
+                                     local_only: false, document: shared.id.clone() }
+    let projection = SyncBinding { server: f.server.clone(), workspace: entries[0].id.clone(), account: .Some(account) }
+    fixture_connect(mut guest, projection, false)?
+    fixture_sync(guest, receiver, true)?
+    let copy = SharedDocument { owner: owner.clone(), guest: guest.clone(), sender, receiver,
+                                doc: shared.id.clone(), personal: personal.id.clone(), projection }
+    project_moves(copy)?
+    project_files(copy)?
+    let page = sync_changes(copy.receiver, copy.projection, 0, false)?
+    let restricted = [owner.id.clone(), hidden.id.clone(), personal.id.clone(), "공개 전 기록", "비공개",
+                      "소유자 메모", sha_hex(std.bytes.of_str("비공개 파일 본문"))]
+    assert !page.more
+    for event in page.events { for secret in restricted { assert !event.payload.contains(secret) } }
+}
+
+test "live projection keeps concurrent moves and mentions scoped to one shared document" {
+    provide { ServerFixture, SQLite, Disk, RankEntropy, HTTP, Workers } { check_document_projection()? }
+}

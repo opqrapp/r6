@@ -1,0 +1,53 @@
+namespace outline
+
+test "account links keep channels separate and accept only canonical addresses" {
+    let scheme = "r6-dev-1234"
+    let key = std.text.repeat("a", 64)
+    let path = "$ACCOUNT_DOCUMENT/$key/$ACCOUNT_LINE"
+    for channel in [CHANNEL_PROD, CHANNEL_BETA, CHANNEL_DEV] {
+        let link = DocumentLink { document: ACCOUNT_DOCUMENT, key: key.clone(), row: ACCOUNT_LINE, server: channel }
+        let text = link_text(link, scheme)
+        let prod = parse_document_link(text, CHANNEL_PROD, scheme)
+        let dev = parse_document_link(text, CHANNEL_DEV, scheme)
+        if channel == CHANNEL_DEV {
+            assert text == "$scheme://open/$path" && dev == .Some(link.clone()) && prod.is_none()
+        } else {
+            assert dev.is_none() && prod == .Some(link.clone())
+            if channel == CHANNEL_BETA {
+                assert text == "r6://beta/$path"
+                assert parse_document_link("r6-beta://open/$path", CHANNEL_PROD, scheme) == prod
+            } else { assert text == "r6://open/$path" }
+        }
+    }
+    for prefix in ["r6://foo/", "r6://open@beta/", "r6://beta:443/", "r6-beta://beta/", "r6-dev://open/"] {
+        assert parse_document_link("$prefix$path", CHANNEL_PROD, scheme).is_none()
+    }
+    for suffix in ["?user=other", "#other", "/", "/more", " "] {
+        assert parse_document_link("r6://open/$path$suffix", CHANNEL_PROD, scheme).is_none()
+    }
+    assert invitation_link("r6://invitations", CHANNEL_PROD, scheme)
+    assert invitation_link("r6://beta/invitations", CHANNEL_PROD, scheme)
+    assert invitation_link("$scheme://invitations", CHANNEL_DEV, scheme)
+    assert !invitation_link("r6://invitations", CHANNEL_DEV, scheme)
+    assert !invitation_link("r6://beta/invitations", CHANNEL_BETA, scheme)
+    assert !invitation_link("r6://invitations?user=other", CHANNEL_PROD, scheme)
+}
+
+test "account document link maps one guest scope without disclosing either workspace id" {
+    let space = account_test_space()
+    let .Some(key) = document_locator(space, ACCOUNT_DOCUMENT) else { assert false; return }
+    let link = DocumentLink { document: ACCOUNT_DOCUMENT, key: key.clone() }
+    let text = link_text(link, "r6-dev")
+    assert !text.contains(ACCOUNT_SPACE) && !text.contains(ACCOUNT_ALICE)
+    assert parse_document_link(text, CHANNEL_DEV, "r6-dev") == .Some(link.clone())
+    let guest = space.clone()
+    guest.id = ACCOUNT_ALICE
+    guest.role = .Some("viewer")
+    guest.document = .Some(ACCOUNT_DOCUMENT)
+    guest.document_key = .Some(key)
+    assert (try link_destination(link, [guest.clone()])) is .Ok(_)
+    assert (try link_destination(link, [space, guest.clone()])) is .Err(_)
+    assert document_locator(guest, ACCOUNT_LINE).is_none()
+    guest.deleted = .Some(true)
+    assert (try link_destination(link, [guest])) is .Err(_)
+}

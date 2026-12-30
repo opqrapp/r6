@@ -1,0 +1,66 @@
+namespace outline
+
+@derive(std.Json, Eq)
+priv struct GoogleProfile {
+    name: Option<str> = .None
+    picture: Option<str> = .None
+}
+
+// Only in-memory jobs carry these credentials. Never persist a client or put it in a panel.
+@derive(std.Json, Eq)
+priv struct AccountAPI {
+    server: str = ""
+    user: str = ""
+    token: str = ""
+    google: Option<GoogleProfile> = .None
+    worktree: str = ""
+    local: bool = false
+}
+
+@derive(std.Json, Eq)
+priv struct AccountOrganization {
+    id: str
+    name: str
+    role: str
+}
+
+@derive(std.Json, Eq)
+priv struct AccountProfile {
+    @std.Json(rename: "userID")
+    user: str = ""
+    email: str = ""
+    @std.Json(rename: "personalOrganizationID")
+    personal: str = ""
+    organizations: Vec<AccountOrganization> = []
+}
+
+@derive(std.Json, Eq)
+priv struct AccountWorkspace {
+    id: str
+    @std.Json(rename: "organizationID")
+    org: str
+    name: str
+    published: bool
+    @std.Json(rename: "canMigrateLocalV2")
+    migrate: bool
+    revision: Option<i64> = .None
+    deleted: Option<bool> = .None
+    @std.Json(rename: "isDefault")
+    primary: Option<bool> = .None
+    @std.Json(rename: "canManage")
+    manage: Option<bool> = .None
+    role: Option<str> = .None
+    inherited: Option<bool> = .None
+    @std.Json(rename: "documentID")
+    document: Option<str> = .None
+    @std.Json(rename: "documentKey")
+    document_key: Option<str> = .None
+}
+
+@derive(std.Json, Eq)
+priv struct CollaborationAccess {
+    role: str
+    @std.Json(rename: "documentID")
+    document: Option<str> = .None
+    inherited: Option<bool> = .None
+}

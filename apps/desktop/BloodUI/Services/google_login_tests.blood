@@ -1,0 +1,43 @@
+namespace outline
+
+test "login proof uses an unpadded URL-safe S256 challenge and leaves the verifier out of the browser" {
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    let challenge = login_challenge(verifier)
+    assert challenge == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    let request = LoginRequest {
+        attemptID: "id", clientID: "example&scope=other", nonce: "n+#",
+        redirectURI: "http://127.0.0.1:1234/callback", state: "0011223344556677889900112233445566778899001", challenge
+    }
+    let url = google_url(request)
+    assert url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?client_id=example%26scope%3Dother&")
+    assert url.contains("&scope=openid%20email%20profile&") && !url.contains(verifier)
+    assert url.contains("&nonce=n%2B%23&") && url.ends_with("&code_challenge_method=S256")
+    request.redirectURI = "https://example.invalid/callback"
+    assert google_url(request).is_empty()
+}
+
+test "login callback accepts one loopback host, one state and exactly one provider result" {
+    let header = "GET /callback?state=s&code=4%2Ftest+raw HTTP/1.1\r\nHost: 127.0.0.1:1234"
+    let ok = callback_request(header, 1234, "s")
+    assert ok.status == 1 && ok.code == "4/test+raw"
+    assert callback_request(header, 4321, "s").status == 0
+    assert callback_request(header, 1234, "other").status == 0
+    assert callback_request("$header\r\nHost: 127.0.0.1:1234", 1234, "s").status == 0
+    let denied = "GET /callback?state=s&error=access_denied HTTP/1.1\r\nHost: 127.0.0.1:1234"
+    assert callback_request(denied, 1234, "s").status == 2
+    assert callback_query("state=s&error=server_error", "s").status == 3
+    for pair in ["state=s&code=a&code=b", "state=s&code=&error=access_denied", "state=s&code=a&state=s",
+                 "state=s&code=a&error=b", "state=s&error=a&error=b", "state=s&code=%0A", "code=missing"] {
+        assert callback_query(pair, "s").status == 0
+    }
+    let tiny = Vec.filled<u8>(1, 0)
+    assert oauth_callback(std.bytes.of_str(header), 1234, b"s", mut tiny) == 0
+}
+
+test "login session tokens must be printable and bounded" {
+    assert login_token(b"example")
+    assert !login_token(b"")
+    assert !login_token(b"not printable")
+    assert !login_token(b"line\n")
+    assert !login_token(Vec.filled<u8>(4097, 97))
+}

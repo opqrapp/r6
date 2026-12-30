@@ -1,0 +1,153 @@
+namespace outline
+
+// Compile the fixed catalog of patterns once per language and layout. Document
+// text is only ever input to the bounded matcher, never the pattern compiler.
+@derive(Copy, Eq)
+priv enum SyntaxOp { Accept, Take, Fork, Jump, Save, Begin, End, Boundary, Look, Backref, Delimiter }
+
+@derive(Copy)
+priv struct SyntaxStep {
+    op: SyntaxOp
+    set: SyntaxMask = SyntaxMask {}
+    arg: u64 = 0
+    limit: u64 = 1
+    lazy: bool = false
+    behind: bool = false
+    negative: bool = false
+}
+
+priv struct SyntaxCompiler {
+    code: Vec<SyntaxStep> = []
+    groups: u64 = 0
+    fold: bool
+}
+
+@derive(Copy)
+priv struct SyntaxStart { bytes: SyntaxMask = SyntaxMask {}, empty: bool = true }
+
+priv fn syntax_decimal(pattern: str, mut at: u64) -> u64 {
+    let value = 0u64
+    while at < pattern.len() {
+        let b = pattern.byte(at)
+        if b < 48 || b > 57 { break }
+        value = value * 10 + b.to_u64() - 48
+        at += 1
+    }
+    value
+}
+
+priv fn syntax_count(p: str, mut at: u64) -> (u64, u64, bool) {
+    let least = 1u64
+    let most = 1u64
+    if syntax_consume(p, mut at, 42) { least = 0; most = u64.MAX }
+    else if syntax_consume(p, mut at, 43) { most = u64.MAX }
+    else if syntax_consume(p, mut at, 63) { least = 0 }
+    else if syntax_consume(p, mut at, 123) {
+        least = syntax_decimal(p, mut at)
+        if syntax_consume(p, mut at, 44) {
+            most = if p.byte(at) == 125 { u64.MAX } else { syntax_decimal(p, mut at) }
+        } else { most = least }
+        assert syntax_consume(p, mut at, 125)
+    } else { return (1, 1, false) }
+    (least, most, syntax_consume(p, mut at, 63))
+}
+
+priv fn syntax_character(mut c: SyntaxCompiler, p: str, mut at: u64, b: u8) -> SyntaxStart {
+    let set = SyntaxMask {}
+    if b == 94 || b == 36 {
+        c.code.push(SyntaxStep { op: if b == 94 { .Begin } else { .End } })
+        return SyntaxStart {}
+    }
+    if b == 92 {
+        let escaped = p.byte(at)
+        at += 1
+        if escaped == 98 {
+            c.code.push(SyntaxStep { op: .Boundary })
+            return SyntaxStart {}
+        }
+        if escaped == 107 || escaped == 49 {
+            c.code.push(SyntaxStep { op: if escaped == 107 { .Delimiter } else { .Backref } })
+            return SyntaxStart { bytes: syntax_invert(set) }
+        }
+        set = syntax_escape(escaped, c.fold)
+    } else if b == 91 { set = syntax_class(p, mut at, c.fold) }
+    else if b == 46 { set = syntax_invert(set) }
+    else { syntax_add(mut set, b, c.fold) }
+    let (least, most, lazy) = syntax_count(p, mut at)
+    c.code.push(SyntaxStep { op: .Take, set, arg: least, limit: most, lazy })
+    SyntaxStart { bytes: set, empty: least == 0 }
+}
+
+priv fn syntax_group(mut c: SyntaxCompiler, p: str, mut at: u64) -> SyntaxStart {
+    let capture = !syntax_consume(p, mut at, 63)
+    let look = !capture && !syntax_consume(p, mut at, 58)
+    let behind = look && syntax_consume(p, mut at, 60)
+    let negative = look && syntax_consume(p, mut at, 33)
+    if look && !negative { assert syntax_consume(p, mut at, 61) }
+    let start = c.code.len()
+    c.code.push(SyntaxStep { op: .Jump, arg: start + 1 })
+    if capture {
+        c.groups += 1
+        assert c.groups <= 8
+        c.code.push(SyntaxStep { op: .Save, arg: c.groups * 2 })
+    }
+    let slot = c.groups * 2
+    let head = syntax_expression(mut c, p, mut at)
+    assert syntax_consume(p, mut at, 41)
+    if capture { c.code.push(SyntaxStep { op: .Save, arg: slot + 1 }) }
+    if look {
+        c.code.push(SyntaxStep { op: .Accept })
+        c.code[start] = SyntaxStep { op: .Look, arg: c.code.len(), behind, negative }
+        return SyntaxStart {}
+    }
+    let (least, most, lazy) = syntax_count(p, mut at)
+    assert least <= 1 && (most == 1 || most == u64.MAX)
+    if most > 1 {
+        assert !head.empty
+        c.code.push(SyntaxStep { op: .Fork, arg: start + 1, lazy: !lazy })
+    }
+    if least == 0 {
+        c.code[start] = SyntaxStep { op: .Fork, arg: c.code.len(), lazy }
+        head.empty = true
+    }
+    head
+}
+
+priv fn syntax_expression(mut c: SyntaxCompiler, p: str, mut at: u64) -> SyntaxStart {
+    let result = SyntaxStart { empty: false }
+    let exits = Vec.new<u64>()
+    loop {
+        let fork = c.code.len()
+        c.code.push(SyntaxStep { op: .Jump, arg: fork + 1 })
+        let empty = true
+        while at < p.len() && p.byte(at) != 41 && p.byte(at) != 124 {
+            let b = p.byte(at)
+            at += 1
+            let head = if b == 40 { syntax_group(mut c, p, mut at) }
+                       else { syntax_character(mut c, p, mut at, b) }
+            if empty {
+                result.bytes = syntax_union(result.bytes, head.bytes)
+                empty = head.empty
+            }
+        }
+        result.empty = result.empty || empty
+        if !syntax_consume(p, mut at, 124) { break }
+        exits.push(c.code.len())
+        c.code.push(SyntaxStep { op: .Jump })
+        c.code[fork] = SyntaxStep { op: .Fork, arg: c.code.len() }
+    }
+    for exit in exits { c.code[exit].arg = c.code.len() }
+    result
+}
+
+priv struct SyntaxPattern { slots: u64 = 2, code: Vec<SyntaxStep> = [], starts: SyntaxMask = SyntaxMask {} }
+
+priv fn syntax_pattern(pattern: str) -> SyntaxPattern {
+    let compiler = SyntaxCompiler { fold: pattern.starts_with("(?i)") }
+    let at = if compiler.fold { 4u64 } else { 0u64 }
+    let head = syntax_expression(mut compiler, pattern, mut at)
+    assert at == pattern.len()
+    compiler.code.push(SyntaxStep { op: .Accept })
+    let starts = if head.empty { syntax_invert(SyntaxMask {}) } else { head.bytes }
+    SyntaxPattern { code: compiler.code, starts, slots: compiler.groups * 2 + 2 }
+}

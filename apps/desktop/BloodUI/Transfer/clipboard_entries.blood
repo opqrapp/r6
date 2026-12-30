@@ -1,0 +1,175 @@
+namespace outline
+
+@derive(std.Json)
+priv struct ClipboardSelection { items: Vec<u64>, marker: str }
+
+priv fn capture_clipboard(b: Backend, space: Workspace, request: ClipboardSelection, cutting: bool)
+    -> DesktopClipboard needs { SQLite, Disk } fails { Issue } {
+    let marker = std.text.ascii_upper_str(request.marker)
+    if !is_uuid(marker) || request.items.is_empty() || request.items.len() > SYNC_MAX_ENTRIES { fail invalid_entry() }
+    let entries = db_explorer_entries(space)?
+    let index = workspace_index(entries)
+    let selected = Set.new<str>()
+    for key in request.items {
+        let id = uuid_for(b, key)
+        if space_for(b, key) != space.key || !index.contains(id) || !selected.insert(id) { fail invalid_entry() }
+    }
+    let clip = DesktopClipboard { store: space.id.clone(), marker, cutting }
+    for key in request.items {
+        let .Some(entry) = index.lookup(uuid_for(b, key)) else { fail invalid_entry() }
+        let ancestor = entry.parent.clone()
+        for _ in 0..entries.len() {
+            let .Some(id) = ancestor else { break }
+            if selected.contains(id) { break }
+            let .Some(parent) = index.get_view(id) else { fail corrupt_data() }
+            ancestor = parent.parent.clone()
+        }
+        if ancestor is .Some(id) {
+            if !selected.contains(id) { fail corrupt_data() }
+            continue
+        }
+        if b.documents.get_view(key) is .Some(doc) && doc.revision != entry.revision { fail revision_conflict() }
+        let rows = Vec.new<WorkspaceRow>()
+        if !cutting && entry.kind == "document" {
+            let db = if entry.personal || entry.draft { space.personal_db } else { space.db }
+            if db == 0 { fail invalid_entry() }
+            rows = db_rows(db, entry.id)?
+        }
+        clip.items.push(ClipboardItem { entry, rows })
+    }
+    if clip.items.is_empty() { fail invalid_entry() }
+    clip
+}
+
+priv fn clipboard_name(entry: WorkspaceEntry, names: Set<str>) -> str needs { Disk } fails { Issue } {
+    if !names.contains(disk_value(5, entry.name)?) { return entry.name.clone() }
+    let end = entry.name.len()
+    if entry.kind == "file" {
+        for pair in entry.name.char_indices() {
+            if pair.1 == 46 && pair.0 > 0 && pair.0 + 1 < entry.name.len() { end = pair.0 }
+        }
+    }
+    let base = "${entry.name[0..end]} 복사"
+    let suffix = entry.name[end..entry.name.len()]
+    let plain = "$base$suffix"
+    if !names.contains(disk_value(5, plain)?) { return plain }
+    for i in 2..names.len() + 3 {
+        let candidate = "$base $i$suffix"
+        if !names.contains(disk_value(5, candidate)?) { return candidate }
+    }
+    fail invalid_entry()
+}
+
+priv fn clipboard_rows(item: ClipboardItem) -> Vec<WorkspaceRow> needs { RankEntropy } {
+    let rows = item.rows.clone()
+    for i in 0..rows.len() { rows[i].id = uuid() }
+    rows
+}
+
+// Validate every source and reserve all names under the same write lock.
+// A failed later item must roll back earlier changes and the sync outbox.
+priv fn paste_ordinary(space: Workspace, clip: DesktopClipboard, parent: Option<str>)
+    -> Vec<str> needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    db_exec(space.db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(space.db)
+    let folder = ensure_draft_parent(space, parent)?
+    let entries = db_explorer_entries(space)?
+    validate_clipboard(clip, entries, parent)?
+    let names = sibling_names(entries, parent, "")?
+    let result = Vec.new<str>()
+    let edits = Vec.new<LocalEdit>()
+    for item in clip.items {
+        let source: view WorkspaceEntry = item.entry
+        if source.personal || source.draft { fail invalid_entry() }
+        if clip.cutting && source.parent == parent { result.push(source.id.clone()); continue }
+        let name = clipboard_name(source, names)?
+        if !workspace_valid_name(name) || !names.insert(disk_value(5, name)?) { fail invalid_entry() }
+        if source.asset is .Some(asset) { let _ = asset_path(space, asset)? }
+        if clip.cutting {
+            let sql = "UPDATE entries SET name=?,parent=? WHERE id=?"
+            if db_apply(space.db, sql, [.Some(name.clone()), parent.clone(), .Some(source.id.clone())])? != 1 {
+                fail revision_conflict()
+            }
+            edits.push(LocalEdit { id: source.id.clone(), previous_entry: .Some(source.to_owned()) })
+            result.push(source.id.clone())
+        } else {
+            let entry = WorkspaceEntry { id: uuid(), name, parent: parent.clone(), kind: source.kind.clone(),
+                                         asset: source.asset.clone(), revision: if source.kind == "document" { 1 } else { 0 } }
+            edits.push(db_insert(space, entry, clipboard_rows(item))?)
+            result.push(entry.id.clone())
+        }
+    }
+    if folder is .Some(edit) { record_local(space, [edit])? }
+    record_local(space, edits)?
+    db_exec(space.db, "COMMIT")?
+    result
+}
+
+priv fn paste_personal(mut b: Backend, space: Workspace, clip: DesktopClipboard, parent: Option<str>)
+    -> Vec<str> needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
+    let item: view ClipboardItem = clip.items[0]
+    let entries = db_explorer_entries(space)?
+    validate_clipboard(clip, entries, parent)?
+    if clip.cutting && item.entry.parent == parent { return [item.entry.id.clone()] }
+    let name = clipboard_name(item.entry, sibling_names(entries, parent, "")?)?
+    let id = item.entry.id.clone()
+    if clip.cutting {
+        let revision = update_personal(space, id, name, parent)?
+        let key = handle_for(mut b, space.key, id)
+        if b.documents.remove(key) is .Some(doc) {
+            doc.revision = revision
+            b.documents.insert(key, move doc)
+        }
+    } else {
+        let i = space_index(b, space.key)?
+        let copy = create_personal(mut b.spaces[i], name, parent, clipboard_rows(item))?
+        id = move copy.id
+    }
+    private_wake(mut b)
+    [move id]
+}
+
+priv fn explorer_clipboard(mut b: Backend, op: u64, target: u64, value: str)
+    -> str needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
+    if op == 64 { b.clipboard = DesktopClipboard {}; return "" }
+    let space = current_space(b)?
+    require_write(space, true)?
+    if !space.grant.is_empty() || db_table(space.db, "document_scope")? { fail invalid_entry() }
+    if op == 61 || op == 62 {
+        let .Ok(request) = try std.json.decode<ClipboardSelection>(value) else { fail invalid_entry() }
+        b.clipboard = capture_clipboard(b, space, request, op == 62)?
+        return ""
+    }
+    let clip = DesktopClipboard {}
+    if op == 63 {
+        if b.clipboard.marker.is_empty() || std.text.ascii_upper_str(value) != b.clipboard.marker {
+            fail Issue { message: "이 공간에서 항목을 다시 복사하세요." }
+        }
+        if b.clipboard.store != space.id { return "review" }
+        clip = b.clipboard.clone()
+    } else {
+        let .Ok(items) = try std.json.decode<Vec<u64>>(value) else { fail invalid_entry() }
+        clip = capture_clipboard(b, space, ClipboardSelection { items, marker: uuid() }, true)?
+    }
+    if clip.items.is_empty() { fail invalid_entry() }
+    let personal = false
+    for item in clip.items {
+        if !clip.cutting && item.entry.kind == "folder" {
+            fail Issue { message: "같은 공간의 컬렉션은 오려두기로 이동할 수 있습니다." }
+        }
+        if item.entry.personal || item.entry.draft { personal = true }
+    }
+    if personal && clip.items.len() != 1 {
+        fail Issue { message: "같은 공간의 개인 문서는 한 번에 하나씩 붙여넣을 수 있습니다." }
+    }
+    let parent: Option<str> = .None
+    if target != 0 {
+        let entry = attachment_item(b, space, target)?
+        parent = if entry.kind == "folder" { .Some(entry.id.clone()) } else { entry.parent.clone() }
+    }
+    let ids = if personal { paste_personal(mut b, space, clip, parent)? } else { paste_ordinary(space, clip, parent)? }
+    if op == 63 && clip.cutting { b.clipboard = DesktopClipboard {} }
+    let result = Vec.new<u64>()
+    for id in ids { result.push(handle_for(mut b, space.key, id)) }
+    std.json.encode(result)
+}

@@ -102,3 +102,83 @@ test "a recent style slides within its strip for 160ms while hit testing stays f
     advance_motion(mut app, 1160, true)
     assert !motion_active(app.motion)
 }
+
+test "selection toolbar fits each pane width and keeps the row toggle pinned as recent styles appear" {
+    let app = selection_fixture()
+    for file in [false, true] {
+        app.shell.file = file
+        let minimum = if file { 231u64 } else { 266u64 }
+        let fixed = if file { 5u64 } else { 6u64 }
+        for width in 180..=400 {
+            app.bounds = area(20.0, 10.0, width.to_f64(), 500.0)
+            app.shell.format.recent = []
+            let .Some(plain) = format_bar(app) else { assert false; return }
+            app.shell.format.recent = [1, 2]
+            let .Some(bar) = format_bar(app) else { assert false; return }
+            let count = if width >= minimum + 64 { 2u64 } else if width >= minimum + 32 { 1u64 } else { 0u64 }
+            assert bar.recent == count && bar.comment == !file
+            assert bar.rect.x >= app.bounds.x + 6.0 && bar.rect.x + bar.rect.w <= app.bounds.x + app.bounds.w - 6.0
+            assert bar.rect.x + bar.rect.w == plain.rect.x + plain.rect.w
+            if width >= minimum { assert bar.side >= 32.0 }
+            let frame = format_frame(app, bar)
+            assert frame.parts.len() == fixed + count + 1 && frame.parts[4].op == 148
+            if !file { assert frame.parts[5].op == 150 }
+            let right = bar.rect.x + 4.0
+            for i in 0..fixed + count {
+                let p = frame.parts[i]
+                assert p.x >= right && p.w == bar.side && p.h == bar.side
+                if i >= fixed { assert p.op == 41 && p.a == app.shell.format.recent[i - fixed] }
+                right = p.x + p.w
+            }
+            let toggle = frame.parts[fixed + count]
+            assert toggle.op == 285 && toggle.x >= right && toggle.w == 48.0 && toggle.h == 36.0
+            assert toggle.x + toggle.w + 4.0 == bar.rect.x + bar.rect.w
+        }
+    }
+}
+
+test "selection toolbar clears wrapped text near the top and remains pinned when the row moves" {
+    let app = selection_fixture()
+    app.layout.lines[0].range.len = 3
+    let next = app.layout.lines[0].clone()
+    next.range.start = 3
+    next.y += 42.0
+    app.layout.lines.push(move next)
+    app.scroll = 306.0
+    let .Some(below) = format_bar(app) else { assert false; return }
+    assert below.rect.y == app.bounds.y + 42.0 + 30.0 + 13.0
+    app.shell.format.anchor = .Some(below.rect)
+    app.shell.format.recent = [1, 2]
+    app.scroll -= 80.0
+    app.layout.lines[0].x += 212.0
+    let .Some(pinned) = format_bar(app) else { assert false; return }
+    assert pinned.rect.y == below.rect.y && pinned.rect.w == 366.0
+    assert pinned.rect.x + pinned.rect.w == below.rect.x + below.rect.w
+    app.scroll = 400.0
+    assert format_bar(app).is_none()
+}
+
+test "selection link error stays aligned to the clipped field above or below it in a split pane" {
+    let app = selection_fixture()
+    app.bounds = area(300.0, 50.0, 260.0, 150.0)
+    for top in [50.0f64, 156.0] {
+        app.shell.format.link = .Some(LinkAnchor {
+            rect: area(400.0, top, 44.0, 44.0), tab: 0, span: app.docs[1].input.saved.selection.span,
+            removable: true, error: true, width: 760.0
+        })
+        let frame = ShellFrame {}
+        draw_link(mut frame, app.shell, app.bounds)
+        let .Some(input) = frame.field else { assert false; return }
+        assert input.y == top + 10.0 && input.w > 0.0
+        assert frame.parts.len() == 3 && frame.parts[2].a == 1
+        let found = false
+        for draw in frame.draws {
+            if draw.text != "올바른 웹 주소를 입력하세요." { continue }
+            let .Some(error) = draw.clip else { assert false; return }
+            assert error.x == 306.0 && error.w == 248.0 && error.h == 24.0
+            assert error.y == (if top == 50.0 { top + 46.0 } else { top - 26.0 })
+            found = true
+        }
+        assert found
+    }
+}

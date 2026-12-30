@@ -1,0 +1,103 @@
+namespace outline
+
+priv fn matched_when(source: str, values: Map<str, str>) -> bool needs { Store } {
+    let .Ok(terms) = try compile_when(source) else { assert false; return false }
+    when_matches(terms, values)
+}
+
+test "when compiles constants, precedence, comparisons, escapes and aliases" {
+    provide { Store } {
+        let values = Map.new<str, str>()
+        values.insert("editorTextFocus", "true")
+        values.insert("editorReadonly", "false")
+        values.insert("editorHasSelection", "true")
+        values.insert("editorLangId", "swift")
+        values.insert("resourceExtname", ".MD")
+        values.insert("activePanel", "검색 패널")
+        values.insert("workspaceFolderCount", "0")
+        values.insert("activeEditorGroupIndex", "2")
+        values.insert("activeViewlet", "")
+        values.insert("isWeb", "false")
+        values.insert("isMac", "true")
+        for text in ["", " \t\n", "true", "!false", "editorTextFocus && !editorReadonly",
+                     "isMac || isWeb && editorReadonly", "!(isWeb||editorReadonly)&&editorHasSelection",
+                     "!canEdit && !activeViewlet && !workspaceFolderCount",
+                     "editorLangId == swift && activePanel == '검색 패널'",
+                     "resourceExtname === .MD && editorLangId !== 'Swift'",
+                     "editorReadonly == false && editorTextFocus != false",
+                     "editorLangId == true && editorLangId != 'true'",
+                     "activeViewlet == '' && canEdit != ''",
+                     "activeEditorGroupIndex >= 2 && activeEditorGroupIndex <= 2",
+                     "activeEditorGroupIndex > 1.5 && workspaceFolderCount < 1",
+                     r#"resourceExtname =~ /^\.md$/i"#, r#"!(editorLangId =~ /^(json|markdown)$/) && isMac"#,
+                     "editorLangId =~ /^sw.*/ && activePanel =~ /검색/", r#"activeEditorGroupIndex =~ /^\d+$/"#] {
+            assert matched_when(text, values)
+        }
+        for text in ["false", "(isMac || isWeb) && editorReadonly", "editorReadonly || isWeb || !editorTextFocus",
+                     "activeEditorGroupIndex > 2 || activeEditorGroupIndex < 2",
+                     "editorLangId > 1 || multipleEditorGroups <= 1",
+                     r#"resourceExtname =~ /^\.md$/"#, "activeEditor =~ /.*/"] {
+            assert !matched_when(text, values)
+        }
+        let .Ok(a) = try compile_when("editorTextFocus && !editorReadonly") else { assert false; return }
+        let .Ok(b) = try compile_when("editorTextFocus && (!editorReadonly)") else { assert false; return }
+        assert a == b
+        values.insert("editorTextFocus", "false")
+        assert !when_matches(a, values)
+        values.insert("workspaceFolderCount", "inf")
+        assert !matched_when("workspaceFolderCount > 0", values)
+        for key in WHEN_KEYS {
+            values.insert(key.clone(), "true")
+            assert matched_when(key, values)
+            values.insert(key.clone(), "false")
+            assert !matched_when(key, values)
+        }
+    }
+}
+
+test "when accepts ICU classes, escaped delimiters and literal brackets" {
+    provide { Store } {
+        let values = Map.new<str, str>()
+        values.insert("activePanel", "Jane's \\ panel")
+        assert matched_when(r#"activePanel == 'Jane\'s \\ panel'"#, values)
+        values.insert("activePanel", "a/b")
+        assert matched_when(r#"activePanel =~ /^a\/b$/"#, values)
+        values.insert("editorLangId", "c++")
+        assert matched_when(r#"editorLangId =~ /^[a-z0-9+#]+$/"#, values)
+        assert matched_when(r#"editorLangId =~ /^[[:alpha:]+]+$/"#, values)
+        values.insert("activePanel", "]+?(){}")
+        assert matched_when(r#"activePanel =~ /^[\]+?(){}]+$/"#, values)
+        values.insert("activePanel", "]+")
+        assert matched_when(r#"activePanel =~ /^[]+]+$/"#, values)
+        values.insert("activePanel", "))")
+        assert matched_when(r#"activePanel =~ /^\)+$/"#, values)
+        values.insert("activePanel", std.text.repeat("a", 513))
+        assert !matched_when("activePanel =~ /a/", values)
+    }
+}
+
+test "when rejects malformed conditions and bounds regex, depth, expansion and byte count" {
+    provide { Store } {
+        for text in [
+            "unknownKey", "true || fake", "editorTextFocus &&", "|| isWeb", "(isMac", "isMac)", "()",
+            "editorTextFocus | isMac", "isMac isWeb", "!!isWeb", "editorLangId = swift", "editorLangId ==",
+            "activePanel == '열림", "editorLangId == \"swift\"", "activeEditorGroupIndex >",
+            "workspaceFolderCount >= NaN", "activeEditorGroupIndex <= '2'", "activeEditorGroupIndex > 1e309",
+            "editorLangId =~ word", "editorLangId =~ /swift", "editorLangId =~ /swift/g", "editorLangId =~ /[/",
+            r#"editorLangId =~ /(a+)+$/"#, "editorLangId =~ /(a|aa)*/", "editorLangId =~ /(?=a)/",
+            r#"editorLangId =~ /[\]+]+a*/"#, "editorLangId =~ /([+])*/", "editorLangId =~ /[^]+](a)*/",
+            "editorLangId =~ /[[a]]+b+/", "editorLangId =~ /[[:alpha:]]+(a)*/",
+            r#"editorLangId =~ /(a)\1/"#, "editorLangId =~ /a{10000}/", "editorLangId =~ /.*.*/",
+            "editorLangId =~ /${std.text.repeat("a", 129)}/", std.text.repeat("!", 100000)
+        ] {
+            let .Err(error) = try compile_when(text) else { assert false; return }
+            assert error.message.contains("조건식")
+        }
+        let values = Map.new<str, str>()
+        let deepest = "${std.text.repeat("(", 16)}true${std.text.repeat(")", 16)}"
+        assert matched_when(deepest, values)
+        assert (try compile_when("($deepest)")).is_err()
+        let many = "${std.text.repeat("true||", 170)}true"
+        assert many.len() == 1024 && matched_when(many, values)
+    }
+}

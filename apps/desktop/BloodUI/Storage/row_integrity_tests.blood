@@ -1,0 +1,121 @@
+namespace outline
+
+test "row JSON keeps exact Unicode, sorted keys and control escapes while refusing overlapping delimiters" {
+    for value in ["", "가", "가", "e\u{301} 👩🏽‍💻 / 📝", std.text.repeat("긴 본문", 500), "\"\\\t"] {
+        let parts: Vec<StoredPart> = [StoredPart { kind: "text", text: .Some(value.clone()) }]
+        let encoded = std.json.encode(parts)
+        let .Ok(decoded) = try db_decode_parts(encoded) else { assert false; return }
+        assert decoded == parts && std.json.encode(decoded) == encoded
+        if value == "가" { assert encoded == r#"[{"text":"가","type":"text"}]"# }
+    }
+    let alternate = r#"[{"type":"text", "text":"\uAC00"}]"#
+    let .Ok(decoded) = try db_decode_parts(alternate) else { assert false; return }
+    assert decoded[0].text == .Some("가")
+    for data in [r#"[{"text":","type":"text"}]"#, r#"[{"text":"a"b","type":"text"}]"#,
+                 r#"[{"text":"\q","type":"text"}]"#, "[{\"text\":\"\n\",\"type\":\"text\"}]"] {
+        assert (try db_decode_parts(data)) is .Err(_)
+    }
+}
+
+priv fn invalid_parts(folder: str) -> Vec<Vec<StoredPart>> needs { RankEntropy } {
+    let code = StoredPart { kind: "style", style: .Some(CODE_STYLE) }
+    let quote = StoredPart { kind: "style", style: .Some(4) }
+    let lines = text_part("가\n나")
+    let bad: Vec<Vec<StoredPart>> = [
+        [StoredPart { kind: "style", style: .Some(1), language: .Some("swift") }],
+        [code.clone(), StoredPart { kind: "text", text: .Some("let x = 1"), language: .Some("swift") }],
+        [StoredPart { kind: "style" }], [StoredPart { kind: "style", style: .Some(0) }],
+        [StoredPart { kind: "style", style: .Some(2), text: .Some("숨김") }],
+        [StoredPart { kind: "text", style: .Some(4), text: .Some("") }],
+        [lines.clone()], [quote.clone(), lines], [quote.clone(), quote.clone()], [text_part("제목"), quote],
+        [StoredPart { kind: "file", asset_id: .Some(uuid()) }],
+        [StoredPart { kind: "link", file_id: .Some(folder.clone()) }],
+        [StoredPart { kind: "link", file_id: .Some(uuid()) }]
+    ]
+    for key in ["", "_js", "Swift", std.text.repeat("a", 33)] {
+        bad.push([StoredPart { kind: "style", style: .Some(CODE_STYLE), language: .Some(key.clone()) }])
+    }
+    for value in ["\r", "\u{2028}", "\u{2029}"] { bad.push([code.clone(), text_part(value)]) }
+    bad
+}
+
+priv fn check_row_rejections(space: Workspace, doc: WorkspaceEntry, folder: str, other: WorkspaceEntry)
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let initial = db_rows(space.db, doc.id)?
+    let other_rows = db_rows(space.db, other.id)?
+    let save = SaveRequest { id: doc.id.clone(), revision: doc.revision, rows: [] }
+    assert (try db_save(space, save)) is .Err(_)
+    save.rows = [initial[1].clone()]
+    assert (try db_save(space, save)) is .Err(_)
+    save.rows = [initial[0].clone(), initial[0].clone()]
+    assert (try db_save(space, save)) is .Err(_)
+    save.rows = other_rows.clone()
+    assert (try db_save(space, save)) is .Err(_)
+    for parts in invalid_parts(folder) {
+        save.rows = [WorkspaceRow { id: initial[0].id.clone(), depth: 0, content: parts.clone() }]
+        assert (try db_save(space, save)) is .Err(_)
+    }
+    save.partial = true
+    save.rows = []
+    assert (try db_save(space, save)) is .Err(_)
+    let changed = initial[1].clone()
+    changed.content = [text_part("가")]
+    for invalid in [changed.clone(), other_rows[0].clone(), workspace_text("없는 행")] {
+        save.rows = [changed.clone(), invalid.clone()]
+        assert (try db_save(space, save)) is .Err(_)
+    }
+    assert db_rows(space.db, doc.id)? == initial && db_revision(space.db, doc.id)? == doc.revision
+    save.rows = [changed.clone()]
+    assert db_save(space, save)? == doc.revision + 1
+    assert db_rows(space.db, doc.id)?[1] == changed
+}
+
+priv fn exercise_row_integrity() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let space = open_package("$root/기록.r6workspace", true, false)?
+    defer close_package(space)
+    let db = space.db
+    let asset = import_bytes(space, "image/png", std.bytes.of_str("원본"))?
+    let folder = create_entry(space, "folder", "회의", .None, [], .None)?
+    let sub = create_entry(space, "folder", "자료", .Some(folder.id.clone()), [], .None)?
+    let other = create_entry(space, "document", "후속", .None, [], .None)?
+    for bad in ["잘못된/경로", "정리/\u{301}검토", "분류\\\u{20dd}메모"] {
+        assert (try create_entry(space, "folder", bad, .None, [], .None)) is .Err(_)
+        assert (try update_entry(space, other.id, bad, .None)) is .Err(_)
+    }
+    assert (try create_entry(space, "document", "부모", .Some(other.id.clone()), [], .None)) is .Err(_)
+    assert (try update_entry(space, folder.id, "이동", .Some(sub.id.clone()))) is .Err(_)
+    let pinned = StoredPart { kind: "file", asset_id: .Some(asset.clone()), name: .Some("견적") }
+    let first = WorkspaceRow { id: uuid(), depth: 0, content: [text_part("지난번 "), pinned] }
+    let second = workspace_text("가")
+    second.depth = 1
+    let third = WorkspaceRow { id: uuid(), depth: 0, content: [
+        StoredPart { kind: "image", asset_id: .Some(asset.clone()), name: .Some("그림"), width: .Some(100) }
+    ] }
+    let doc = create_entry(space, "document", "회의록", .None, [first.clone(), second, third.clone()], .None)?
+    assert (try replace_file(space, doc.id, asset)) is .Err(_)
+    check_row_rejections(space, doc, folder.id, other)?
+    let old = db_rows(db, doc.id)?
+    let target = db_rows(db, other.id)?
+    db_exec(db, "CREATE TEMP TRIGGER reject_transfer BEFORE INSERT ON rows BEGIN SELECT RAISE(ABORT, '중단'); END")?
+    assert (try db_transfer_branch(space, first.id, doc.id, 2, other.id, 1, false)) is .Err(_)
+    db_exec(db, "DROP TRIGGER reject_transfer")?
+    assert db_rows(db, doc.id)? == old && db_revision(db, doc.id)? == 2
+    assert db_rows(db, other.id)? == target && db_revision(db, other.id)? == 1
+    let copy = db_transfer_branch(space, first.id, doc.id, 2, other.id, 1, true)?
+    assert copy != first.id && db_rows(db, other.id)?[1].content == first.content
+    assert db_transfer_branch(space, first.id, doc.id, 2, other.id, 2, false)? == first.id
+    assert db_rows(db, doc.id)? == [third] && db_rows(db, other.id)?[4] == old[1]
+    assert db_one(db, "SELECT count(*) FROM row_assets", [])?.number(0)? == 3
+    let _ = db_apply(db, "UPDATE assets SET path='../바깥' WHERE id=?", [.Some(asset.clone())])?
+    assert (try asset_path(space, asset)) is .Err(_)
+    let _ = db_apply(db, "UPDATE rows SET parent_id=id WHERE id=?", [.Some(first.id.clone())])?
+    assert (try db_rows(db, other.id)) is .Err(_)
+}
+
+test "row validation rejects malformed metadata, invalid references and partial transfers without changing either document" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try exercise_row_integrity()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

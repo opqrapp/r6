@@ -1,0 +1,63 @@
+namespace outline
+
+test "sqlite enforces workspace connection policy and strict typed columns" {
+    provide { SQLite } {
+        let db = 0u64
+        assert !sql_open(c":memory:", 0, mut db)
+        assert sql_open(c":memory:", 6, mut db)
+        defer { assert sql_close(db) }
+        assert schema_integer(db, c"PRAGMA foreign_keys") == .Some(1)
+        assert schema_integer(db, c"PRAGMA trusted_schema") == .Some(0)
+        assert schema_workspace(db)
+        assert sql_execute(db, c"INSERT INTO workspace VALUES('id','테스트',4)")
+        assert !sql_execute(db, c"INSERT INTO rows VALUES('r','missing',NULL,'8','[]')")
+        assert schema_sync(db) && schema_account(db) && schema_crdt(db) && schema_crdt(db)
+        assert schema_integer(db, c"SELECT version FROM workspace") == .Some(6)
+        assert schema_ranks(db) == 0
+        let query = sql_prepare(db, c"SELECT name, version, NULL, char(65,0,66) FROM workspace")
+        assert query != 0
+        defer { assert sql_finalize(query) }
+        assert sql_step(query) == 1
+        assert SQLite.kind(query, 0) != SQL_NULL && SQLite.kind(query, 2) == SQL_NULL
+        let .Some(name) = sql_text(query, 0) else { assert false; return }
+        let .Ok(label) = try name.to_str() else { assert false; return }
+        assert label == "테스트"
+        let value = 0i64
+        assert !sql_number(query, 0, mut value)
+        assert sql_number(query, 1, mut value) && value == 6
+        assert sql_text(query, 1).is_none() && sql_text(query, 3).is_none()
+        assert sql_step(query) == 0
+    }
+}
+
+test "sqlite resets all parameters and rolls back failed migrations without losing queue contents" {
+    provide { SQLite } {
+        let db = 0u64
+        assert sql_open(c":memory:", 6, mut db)
+        defer { assert sql_close(db) }
+        assert sql_execute(db, c"CREATE TABLE samples(k INTEGER, v TEXT) STRICT")
+        let insert = sql_prepare(db, c"INSERT INTO samples VALUES(?,?)")
+        assert insert != 0 && sql_arity(insert, 2) && !sql_arity(insert, 1)
+        assert sql_bind(insert, 1, .Some(c"42"), 2)
+        assert !sql_bind(insert, 2, .Some(c"a"), 3)
+        assert sql_bind(insert, 2, .Some(c"가"), 3) && sql_update(insert)
+        assert sql_changes(db) == 1
+        assert sql_bind(insert, 1, .Some(c"43"), 2)
+        assert sql_bind(insert, 2, .None, 0) && sql_update(insert)
+        assert sql_finalize(insert)
+        assert schema_integer(db, c"SELECT k FROM samples WHERE v IS NULL") == .Some(43)
+        assert sql_execute(db, std.ffi.cstr_static(r#"
+            CREATE TABLE workspace(version INTEGER);
+            INSERT INTO workspace VALUES(2);
+            CREATE TABLE rows(document_id TEXT, parent_id TEXT, position INTEGER);
+            INSERT INTO rows VALUES('a',NULL,0),('a',NULL,0);
+        "#))
+        assert schema_ranks(db) == 1
+        assert sql_execute(db, c"DELETE FROM rows; INSERT INTO rows VALUES('a', NULL,0); BEGIN IMMEDIATE")
+        assert schema_ranks(db) == 2
+        assert sql_execute(db, c"ROLLBACK")
+        assert schema_integer(db, c"SELECT version FROM workspace") == .Some(2)
+        assert schema_integer(db, c"SELECT position FROM rows") == .Some(0)
+        assert schema_integer(db, c"SELECT sum(k) FROM samples") == .Some(85)
+    }
+}

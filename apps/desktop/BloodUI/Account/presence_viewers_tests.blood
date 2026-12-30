@@ -1,0 +1,34 @@
+namespace outline
+
+test "presence history uses local calendar days across a year boundary" {
+    provide { AuthHost } {
+        let opened = AuthHost.local_date(std.bytes.of_str("2026-12-31 16:10"))
+        assert opened > 0
+        assert viewer_time(opened, opened) == "방금 열람"
+        assert viewer_time(opened, opened + 3599) == "59분 전 열람"
+        assert viewer_time(opened, opened + 3600) == "1시간 전 열람"
+        let next = AuthHost.local_date(std.bytes.of_str("2027-01-01 00:00"))
+        let later = AuthHost.local_date(std.bytes.of_str("2027-01-02 00:00"))
+        assert viewer_time(opened, next) == "어제 오후 4시 10분 열람"
+        assert viewer_time(opened, later) == "12월 31일 오후 4시 10분 열람"
+    }
+}
+
+test "presence follows an active window once per peer and ignores another document or self" {
+    let first = PresenceLocation { clientID: "1", userID: "j", documentID: "d", rowID: "a", endRowID: "a",
+                                   offset: 0, endOffset: 0, outline: false, activity: "idle" }
+    let second = first.clone()
+    second.userID = "m"
+    second.clientID = "2"
+    let current = first.clone()
+    current.clientID = "3"
+    current.activity = "viewing"
+    let me = first.clone()
+    me.userID = "me"
+    let other = second.clone()
+    other.activity = "editing"
+    other.documentID = "another"
+    let state = PresenceConnection { id: "d", peers: [first, second, other, current.clone(), me, current] }
+    let windows = participant_windows(state, "me")
+    assert windows.len() == 2 && windows[0] == 3 && windows[1] == 1
+}

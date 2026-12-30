@@ -1,0 +1,94 @@
+namespace outline
+
+priv struct AppPaths { support: str, bundle: str }
+
+priv fn app_paths() -> AppPaths needs { Disk, ChannelStorage } fails { Issue } {
+    let bundle = channel_value(0, []).unwrap_or("")
+    AppPaths { support: disk_value(2, "")?,
+               bundle: if bundle.is_empty() { channel_bundle_id(CHANNEL_DEV) } else { bundle } }
+}
+
+// 0 = installed channel, 1 = local development, 2 = sync development.
+priv fn worktree_mode(bundle: str) -> u64 {
+    let dev = channel_bundle_id(CHANNEL_DEV)
+    if !bundle.starts_with("${dev}.") { return 0 }
+    let suffix = bundle[dev.len() + 1..]
+    let sync = suffix.ends_with(".sync")
+    let id = if sync { suffix[0..suffix.len() - 5].clone() } else { suffix.clone() }
+    if !is_uuid(std.text.ascii_upper_str(id)) { return 0 }
+    if sync { 2 } else { 1 }
+}
+
+priv fn create_folder(path: str) needs { Disk } fails { Issue } {
+    if !Disk.change(0, std.bytes.of_str(path), []) { fail file_error() }
+}
+
+priv fn private_folder(path: str) -> str needs { Disk } fails { Issue } {
+    let .Ok(parent) = try std.path.parent(path) else { fail file_error() }
+    if disk_value(0, parent)? != parent && disk_value(10, parent)? != parent {
+        fail Issue { message: "다른 위치로 연결된 폴더를 사용할 수 없습니다. ${parent}" }
+    }
+    if file_stat(path)?.kind == 0 { create_folder(path)? }
+    if file_stat(path)?.kind != 1 { fail Issue { message: "앱 전용 폴더가 올바르지 않습니다. ${path}" } }
+    path.clone()
+}
+
+priv fn app_folder(app: AppPaths, area: str) -> str needs { Disk } fails { Issue } {
+    let root = private_folder("${app.support}/${app.bundle}")?
+    if area.is_empty() { return root }
+    private_folder("${root}/${area}")?
+}
+
+priv fn owns_path(app: AppPaths, path: str, area: str) -> bool fails { Issue } {
+    let base = app.support.split("/")
+    let parts = path.split("/")
+    if parts.len() <= base.len() { return false }
+    for i in 0..base.len() {
+        if std.text.lower(parts[i]) != std.text.lower(base[i]) { return false }
+    }
+    let owner = std.text.lower(parts[base.len()])
+    if owner.is_empty() || (channel_number(owner, false) == CHANNEL_UNKNOWN && worktree_mode(owner) == 0) {
+        return false
+    }
+    let n = parts.len() - base.len()
+    let legacy = area == "Workspaces" && worktree_mode(app.bundle) == 0 && n == 2
+        && std.text.lower(parts[base.len() + 1]).ends_with(".r6workspace")
+    if owner != std.text.lower(app.bundle) || (!legacy && (n < 3 || parts[base.len() + 1] != area)) {
+        fail Issue { message: "이 파일은 해당 버전의 앱에서 열어 주세요." }
+    }
+    true
+}
+
+priv fn reject_links(path: str) needs { Disk } fails { Issue } {
+    let info = file_stat(path)?
+    if info.kind == 3 || (info.kind == 2 && info.links != 1) {
+        fail Issue { message: "파일 링크 대신 독립된 사본을 선택하세요." }
+    }
+}
+
+priv fn check_path(app: AppPaths, path: str, area: str) -> bool needs { Disk } fails { Issue } {
+    if !path.starts_with("/") || path.contains("\0") { fail file_error() }
+    let .Ok(parent) = try std.path.parent(path) else { fail file_error() }
+    let .Ok(last) = try std.path.file_name(path) else { fail file_error() }
+    if last == ".." || last == "." { fail file_error() }
+    let physical_parent = if (try disk_value(10, parent)) is .Ok(value) { value } else { disk_value(0, parent)? }
+    let physical = std.path.join(physical_parent, last)
+    let logical = disk_value(1, path)?
+    let owned = owns_path(app, physical, area)?
+    if logical != physical && owns_path(app, logical, area)? && !owned {
+        fail Issue { message: "전용 폴더 밖으로 연결된 경로입니다." }
+    }
+    if !owned && area == "Workspaces" && worktree_mode(app.bundle) != 0 {
+        fail Issue { message: "이 개발 앱에서는 전용 폴더의 워크스페이스만 열거나 만들 수 있습니다." }
+    }
+    reject_links(path)?
+    owned
+}
+
+priv fn lease_package(path: str) -> i64 needs { Disk } fails { Issue } {
+    let fd = Disk.open(std.bytes.of_str(path), 3)
+    if fd < 0 {
+        fail Issue { message: "다른 앱에서 이 워크스페이스를 열고 있습니다. 해당 창을 닫고 다시 열어 주세요." }
+    }
+    fd
+}

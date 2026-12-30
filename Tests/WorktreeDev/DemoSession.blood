@@ -1,0 +1,125 @@
+namespace outline
+
+priv const DEMO_KEY: u64 = 0xffffffffffffffff
+priv const APPROVAL_KEY: u64 = 0xfffffffffffffffe
+
+@derive(std.Json)
+priv struct DemoPresentation {
+    document: u64 = 0
+    destination: u64 = 0
+    plan: u64 = 0
+    quote: u64 = 0
+    cursor: u64 = 0
+    source: str = ""
+    guide: str = ""
+    email: str = ""
+    accounts: Vec<str> = []
+    error: str = ""
+}
+
+priv fn seed_demo(key: u64, data: [u8]) -> DemoReady
+        needs { HTTP, SQLite, Disk, Workers, DemoFixture, Defaults, RankEntropy, AuthHost } fails { Issue } {
+    let task = account_decode<DemoTask>(data)?
+    if !task.input.account.is_empty() { return demo_peer(key, task)? }
+    if task.input.mode == "transfer" { return demo_transfer_case(key, task)? }
+    if task.input.mode == "demo" || task.input.mode == "requests" { return demo_collaboration(key, task)? }
+    fail invalid_account()
+}
+
+@export("r6_demo_worker")
+pub fn demo_worker(key: u64, bytes: [u8]) {
+    provide { HTTP, SQLite, Disk, Workers, DemoFixture, Defaults, RankEntropy, AuthHost } {
+        let payload = if key == APPROVAL_KEY {
+            match try demo_decide(bytes) {
+                .Ok(reply) => std.json.encode(reply)
+                .Err(issue) => std.json.encode(DemoReview { error: issue.message.clone() })
+            }
+        } else {
+            match try seed_demo(key, bytes) {
+                .Ok(reply) => std.json.encode(reply)
+                .Err(issue) => std.json.encode(DemoReady { error: issue.message.clone() })
+            }
+        }
+        Workers.finish(key, std.bytes.of_str(payload))
+    }
+}
+
+priv fn start_demo(mut b: Backend, input: DemoInput)
+        needs { Workers, ChannelStorage, Disk, Helper, RankEntropy } fails { Issue } {
+    initialize_host(mut b)?
+    if worktree_mode(b.library.app.bundle) != 2 || b.example || b.auth.started { fail invalid_account() }
+    if !input.account.is_empty() {
+        if !is_uuid(input.token) { fail invalid_account() }
+        b.api.worktree = input.token.clone()
+    }
+    b.auth.started = true
+    b.phase = "opening"
+    let task = DemoTask {
+        input: input.clone(), api: b.api.clone(), support: b.library.app.support.clone(),
+        bundle: b.library.app.bundle.clone(), suite: b.suite.clone()
+    }
+    worker_submit(DEMO_KEY, DEMO_KEY, std.json.encode(task))?
+}
+
+priv fn demo_cursor(document: DesktopDocument, input: DemoInput) -> u64 {
+    if document.tree.rows.len() < 3 { return 0 }
+    let rows = document.tree.rows
+    let start = units(rows[0].text) + units(rows[1].text) + 2
+    if input.mode == "requests" { return start }
+    if input.account.is_empty() { return start + units(rows[2].text) }
+    start + units(rows[2].text[0..publication_prefix(rows[2].text, 0, 3)])
+}
+
+priv fn install_demo(mut b: Backend, input: DemoInput, move ready: DemoReady) -> DemoPresentation
+        needs { Defaults, Disk, SQLite, RankEntropy, Workers, AuthHost } fails { Issue } {
+    if !ready.error.is_empty() { fail Issue { message: ready.error.clone() } }
+    if ready.api.server != b.api.server || ready.api.worktree != b.api.worktree ||
+       !account_profile_valid(ready.profile, ready.api.user) { fail invalid_account() }
+    b.api = move ready.api
+    b.profile = move ready.profile
+    b.auth.expiry = AuthHost.now() + 3590.0
+    b.auth.badge = badge_details(b.api, b.profile, "")
+    let library = load_library(b.library.app, b.api, b.suite)?
+    b.library = move library
+    b.available = move ready.list
+    rebuild_choices(mut b)?
+    let source = remote_key(b, ready.source)?
+    activate_choice(mut b, source)?
+    let doc = handle_for(mut b, source, ready.guide)
+    let _ = backend_open_document(mut b, doc, false)?
+    b.selected = doc
+    let result = DemoPresentation {
+        document: doc, source: ready.source.clone(), guide: ready.guide.clone(), email: b.profile.email.clone(),
+        accounts: move ready.accounts
+    }
+    if !ready.target.is_empty() {
+        result.destination = remote_key(b, ready.target)?
+        result.plan = handle_for(mut b, source, ready.plan)
+        result.quote = handle_for(mut b, source, ready.quote)
+    } else if input.scenario != "approval" && b.documents.get_view(doc) is .Some(document) {
+        result.cursor = demo_cursor(document, input)
+    }
+    result
+}
+
+priv fn demo_step(mut b: Backend, begin: bool, bytes: [u8]) -> str
+        needs { Defaults, Disk, SQLite, RankEntropy, Workers, AuthHost, ChannelStorage, Helper } fails { Issue } {
+    let input = account_decode<DemoInput>(bytes)?
+    if begin { start_demo(mut b, input)?; return "" }
+    let .Some(payload) = worker_collect(DEMO_KEY, false)? else { return "" }
+    let .Ok(ready) = try std.json.decode<DemoReady>(payload) else { fail invalid_account() }
+    std.json.encode(install_demo(mut b, input, move ready)?)
+}
+
+@export("r6_demo_step")
+pub fn native_demo_step(handle: u64, begin: bool, bytes: [u8], mut out: [u8]) -> u64 {
+    provide { Defaults, Disk, SQLite, RankEntropy, Workers, AuthHost, ChannelStorage, Helper } {
+        let text = std.hot.try_with_box_mut<Backend, str>(handle) { mut b =>
+            match try demo_step(mut b, begin, bytes) {
+                .Ok(result) => result
+                .Err(issue) => std.json.encode(DemoPresentation { error: issue.message.clone() })
+            }
+        } ?? "{}"
+        write(text, mut out)
+    }
+}

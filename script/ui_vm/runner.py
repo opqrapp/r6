@@ -29,13 +29,14 @@ fi
 
 
 def verifier():
-    source = HERE / "verify.swift"
+    source = HERE / "verify.m"
     target = ROOT / ".build/ui-vm/verify"
     target.parent.mkdir(parents=True, exist_ok=True)
     if not target.exists() or target.stat().st_mtime_ns < source.stat().st_mtime_ns:
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             binary = Path(tmp) / "verify"
-            sp.run(["xcrun", "swiftc", "-swift-version", "6", "-target", "arm64-apple-macos15.0",
+            sp.run(["xcrun", "clang", "-fobjc-arc", "-target", "arm64-apple-macos15.0",
+                    "-framework", "AppKit", "-framework", "SystemConfiguration",
                     source, "-o", binary], check=True, timeout=120)
             binary.replace(target)
     return target

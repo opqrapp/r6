@@ -1,0 +1,127 @@
+namespace outline
+
+priv fn test_document(rows: Vec<WorkspaceRow>) -> DesktopDocument {
+    let .Ok(doc) = try desktop_document(rows, 5) else {
+        assert false
+        return DesktopDocument { tree: Tree { rows: [], next_id: 1 }, revision: 0 }
+    }
+    doc
+}
+
+test "workspace content preserves rich spans, code breaks and page tokens at UTF-16 offsets" {
+    provide { RankEntropy } {
+        let href = "https://example.org/notes"
+        let header = StoredPart { kind: "style", style: .Some(3) }
+        let sentence = "정리 👩🏽‍💻 일정 www.example.org"
+        let link = StoredPart { kind: "link", file_id: .Some("자료"), name: .Some("페이지") }
+        let rows: Vec<WorkspaceRow> = [
+            WorkspaceRow { id: "A", depth: 0, content: [header.clone(), StoredPart { kind: "text", text: .Some(sentence.clone()) }] },
+            WorkspaceRow { id: "B", depth: 1, content: [
+                StoredPart { kind: "text", text: .Some("\u{e000}") }, link.clone(), StoredPart { kind: "text", text: .Some("가") }
+            ] },
+            WorkspaceRow { id: "C", depth: 0, content: [
+                StoredPart { kind: "style", style: .Some(CODE_STYLE), language: .Some("swift") },
+                StoredPart { kind: "text", text: .Some("one\ntwo") }
+            ] }
+        ]
+        let doc = test_document(rows)
+        assert doc.tree.rows[2].text == "one\u{2028}two" && doc.excerpts[0] == sentence
+        let tree = doc.tree.clone()
+        let styles = Map.new<u64, Vec<Run>>()
+        styles.insert(1, [Run { start: 3, len: 7, marks: 9, href: href.clone() },
+                          Run { start: 14, len: 15, marks: 16, href: "" }])
+        styles.insert(2, [Run { start: 2, len: 2, marks: 9, href: href.clone() }])
+        let .Ok(formatted) = try document_rows(mut doc, tree, styles) else { assert false; return }
+        assert formatted[0].content[0] == header
+        assert formatted[0].content[2] == (StoredPart { kind: "text", text: .Some("👩🏽‍💻"), marks: .Some(9), href: .Some(href.clone()) })
+        assert formatted[0].content[4].marks == .Some(16)
+        assert formatted[1].content[0] == rows[1].content[0] && formatted[1].content[1] == link
+        assert formatted[1].content[2].href == .Some(href.clone()) && formatted[2] == rows[2]
+        let opened = test_document(formatted)
+        let .Some(parsed) = rich_document(document_body(opened)) else { assert false; return }
+        assert parsed.0.rows[0].text == sentence && parsed.1.lookup(1) == styles.lookup(1)
+        let .Ok(plain) = try document_rows(mut opened, tree, Map.new<u64, Vec<Run>>()) else { assert false; return }
+        assert plain == rows
+        let .Ok(restored) = try document_rows(mut opened, tree, styles) else { assert false; return }
+        assert restored == formatted
+    }
+}
+
+test "workspace content reuses UUIDs for moves and retires deleted numeric row identities" {
+    provide { RankEntropy } {
+        let doc = test_document([
+            WorkspaceRow { id: "first", depth: 0, content: [StoredPart { kind: "text", text: .Some("A") }] },
+            WorkspaceRow { id: "second", depth: 0, content: [StoredPart { kind: "text", text: .Some("B") }] }
+        ])
+        let runs = Map.new<u64, Vec<Run>>()
+        let tree = Tree { rows: [doc.tree.rows[1].clone(), doc.tree.rows[0].clone()], next_id: 3 }
+        let .Ok(moved) = try document_rows(mut doc, tree, runs) else { assert false; return }
+        assert moved[0].id == "second" && moved[1].id == "first"
+        tree.rows.truncate(1)
+        assert (try document_rows(mut doc, tree, runs)).is_ok()
+        tree.rows.push(Row { id: 1, depth: 1, text: "fresh" })
+        let .Ok(next) = try document_rows(mut doc, tree, runs) else { assert false; return }
+        assert next[0].id == "second" && next[1].id != "first" && is_uuid(next[1].id)
+        let previous = next[1].id.clone()
+        tree.rows.push(Row { id: 1, depth: 1, text: "duplicate" })
+        assert (try document_rows(mut doc, tree, runs)).is_err() && doc.ids.lookup(1) == .Some(previous)
+    }
+}
+
+test "workspace content rejects malformed style and token metadata" {
+    for invalid in [
+        StoredPart { kind: "text", text: .Some("글"), marks: .Some(32) },
+        StoredPart { kind: "text", text: .Some("글"), href: .Some("file:///private") },
+        StoredPart { kind: "link", file_id: .Some("x"), marks: .Some(1) },
+        StoredPart { kind: "style", style: .Some(0) },
+        StoredPart { kind: "style", style: .Some(2), language: .Some("swift") },
+        StoredPart { kind: "image" }
+    ] {
+        let row = WorkspaceRow { id: "bad", depth: 0, content: [invalid.clone()] }
+        assert (try desktop_document([row], 0)).is_err()
+    }
+}
+
+test "workspace content releases failed paste symbols without reusing a published attachment" {
+    let image = StoredPart { kind: "image", asset_id: .Some("photo"), width: .Some(64) }
+    let changed = StoredPart { kind: "image", asset_id: .Some("photo"), width: .Some(120) }
+    let link = StoredPart { kind: "link", file_id: .Some("page") }
+    let source = ""
+    for c in 0xe000..0xf8fd { std.text.push_scalar(mut source, c.to_u32()) }
+    let original: Vec<StoredPart> = [image, StoredPart { kind: "text", text: .Some(source) }]
+    let symbols = DocumentSymbols {}
+    let .Ok(previous) = try insert_symbols(mut symbols, original.view_of()) else { assert false; return }
+    let first = StoredPart { kind: "text", text: .Some("\u{f8fd}") }
+    let second = StoredPart { kind: "text", text: .Some("\u{f8fe}") }
+    assert (try insert_symbols(mut symbols, [first.clone(), changed.clone(), link.clone()])).is_err()
+    let overflow = StoredPart { kind: "text", text: .Some("\u{f8fd}\u{f8fe}\u{f8ff}") }
+    assert (try insert_symbols(mut symbols, [overflow])).is_err()
+    let .Ok(added) = try insert_symbols(mut symbols, [link.clone(), second.clone()]) else { assert false; return }
+    assert document_parts(symbols, added) == [link, second]
+    assert document_parts(symbols, previous) == original
+    assert (try insert_symbols(mut symbols, [changed])).is_err()
+    assert (try insert_symbols(mut symbols, [first])).is_err()
+    let .Ok(again) = try insert_symbols(mut symbols, original.view_of()) else { assert false; return }
+    assert again == previous
+}
+
+test "workspace content uses preview-specific image keys and suppresses links without targets" {
+    let image = StoredPart { kind: "image", asset_id: .Some("asset"), width: .Some(320), caption: .Some("photo") }
+    let link = StoredPart { kind: "link", file_id: .Some("page"), name: .Some("original") }
+    let doc = test_document([WorkspaceRow { id: "row", depth: 0, content: [image.clone(), link] }])
+    let entries: Vec<WorkspaceEntry> = [WorkspaceEntry { id: "page", name: "renamed", kind: "document" }]
+    let .Some(photo) = document_picture(image, 23, 24, [1080, 1920, 6]) else { assert false; return }
+    assert photo.width == 1920 && photo.height == 1080 && photo.preferred == 320
+    assert document_picture(image, 23, 24, [100000, 100000, 0]).is_none()
+    doc.pictures.insert(0xe000, photo)
+    doc.session = 25
+    let targets = Map.new<str, u64>()
+    let preview = document_token_labels(mut doc, entries, targets)
+    assert preview.len() == 2 && preview[1].name == "renamed" && preview[1].target == 0
+    assert preview[0].session == 25 && preview[0].image.is_some()
+    assert document_picture_assets(doc).lookup(24) == .Some("asset")
+    targets.insert("page", 17)
+    doc.tree.rows[0].text = "\u{e001}"
+    let labels = document_token_labels(mut doc, entries, targets)
+    assert labels.len() == 1 && labels[0].target == 17 && doc.pictures.is_empty()
+}

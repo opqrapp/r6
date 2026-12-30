@@ -1,0 +1,131 @@
+namespace outline
+
+// Compiled only for the isolated worktree demo executable. The fixture
+// tool refuses catalogs that contain any real Google identity.
+priv shareable extern service DemoFixture {
+    fn seed(folder: [u8], token: [u8], name: [u8], mut out: [u8]) -> u64 = "dp_demo_seed"
+    fn quote(mut out: [u8]) -> u64 = "dp_demo_quote"
+}
+
+@derive(std.Json)
+priv struct DemoInput {
+    mode: str
+    scenario: str = ""
+    verify: bool = false
+    account: str = ""
+    workspace: str = ""
+    document: str = ""
+    token: str = ""
+}
+
+@derive(std.Json)
+priv struct DemoTask {
+    input: DemoInput
+    api: AccountAPI
+    support: str
+    bundle: str
+    suite: str
+}
+
+@derive(std.Json)
+priv struct DemoReady {
+    api: AccountAPI = AccountAPI {}
+    profile: AccountProfile = AccountProfile {}
+    list: Vec<AccountWorkspace> = []
+    source: str = ""
+    guide: str = ""
+    target: str = ""
+    plan: str = ""
+    quote: str = ""
+    accounts: Vec<str> = []
+    error: str = ""
+}
+
+priv fn demo_account(task: DemoTask, name: str) -> Backend
+        needs { Disk, SQLite, Defaults, HTTP, DemoFixture, RankEntropy } fails { Issue } {
+    if worktree_mode(task.bundle) != 2 || task.api.local || !valid_loopback(std.bytes.of_str(task.api.server)) ||
+       !is_uuid(task.api.worktree) { fail invalid_account() }
+    let app = AppPaths { support: task.support.clone(), bundle: task.bundle.clone() }
+    let folder = app_folder(app, "Server")?
+    let token = uuid()
+    let bytes = Vec.filled<u8>(1048576, 0)
+    let n = DemoFixture.seed(std.bytes.of_str(folder), std.bytes.of_str(token), std.bytes.of_str(name), mut bytes)
+    if n == 0 || n > bytes.len() { fail Issue { message: "데모 계정을 준비하지 못했습니다." } }
+    bytes.truncate(n)
+    let profile = account_decode<AccountProfile>(bytes)?
+    if !account_profile_valid(profile, profile.user) || profile.email != "$name@example.invalid" { fail invalid_account() }
+    let api = task.api.clone()
+    api.user = profile.user.clone()
+    api.token = token
+    let library = load_library(app, api, task.suite)?
+    let b = Backend { phase: "ready", library, profile: account_me(api)?, available: account_workspaces(api, "", false)?, api }
+    rebuild_choices(mut b)?
+    b
+}
+
+priv fn demo_refresh(mut b: Backend) needs { HTTP, Disk, SQLite } fails { Issue } {
+    b.profile = account_me(b.api)?
+    b.available = account_workspaces(b.api, "", false)?
+    rebuild_choices(mut b)?
+}
+
+priv fn demo_open(key: u64, mut b: Backend, id: str) -> Workspace
+        needs { Workers, HTTP, Disk, SQLite, RankEntropy } fails { Issue } {
+    let number = remote_key(b, id)?
+    if b.spaces[space_index(b, number)?].root.is_empty() {
+        let remote = remote_detail(b.available, id)?
+        let path = library_destination(b.library, remote.name)?
+        library_download(key, b.api, b.profile, remote, path)?
+        install_download(mut b, number, path)?
+    }
+    open_cached_space(mut b, number)?
+}
+
+priv fn demo_create(key: u64, mut b: Backend, name: str, org: str) -> Workspace
+        needs { Workers, HTTP, Disk, SQLite, RankEntropy } fails { Issue } {
+    if name.is_empty() {
+        let remote = account_default_workspace(b.api, b.profile.personal)?
+        cache_remote(mut b, remote)?
+        return demo_open(key, mut b, remote.id)?
+    }
+    let item = registration_copy(mut b.library, b.api, b.profile, name, org, "")?
+    let remote = resume_registration(b.api, b.profile, item)?
+    item.remoteID = .Some(remote.id.clone())
+    item.access = workspace_access(remote)
+    remember_copy(mut b.library, item)?
+    cache_remote(mut b, remote)?
+    demo_open(key, mut b, remote.id)?
+}
+
+priv fn demo_sync(key: u64, api: AccountAPI, space: Workspace)
+        needs { Workers, HTTP, Disk, SQLite, RankEntropy } fails { Issue } {
+    let .Some(binding) = sync_binding(space.db)? else { fail invalid_entry() }
+    let task = SyncTask {
+        api: api.clone(), binding, id: space.id.clone(), root: space.root.clone(), writable: true
+    }
+    let report = SyncReport {}
+    transfer_sync(key, space, task, mut report)?
+}
+
+priv fn demo_ready(b: Backend, source: str, guide: str) -> DemoReady {
+    DemoReady { api: b.api.clone(), profile: b.profile.clone(), list: b.available.clone(),
+                source: source.clone(), guide: guide.clone() }
+}
+
+priv fn demo_peer(key: u64, task: DemoTask) -> DemoReady
+        needs { Workers, HTTP, Disk, SQLite, RankEntropy, Defaults, DemoFixture } fails { Issue } {
+    let peer = task.input
+    if peer.account != "mina" && peer.account != "jun" && peer.account != "tae" && peer.account != "yuna" {
+        fail invalid_account()
+    }
+    if !is_uuid(peer.workspace) || !is_uuid(peer.document) { fail invalid_account() }
+    let b = demo_account(task, peer.account)?
+    defer { release_spaces(mut b) }
+    let remote = for item in b.available {
+        if item.id == peer.workspace || item.document == .Some(peer.document.clone()) { break item.id.clone() }
+    } else { "" }
+    if remote.is_empty() { fail Issue { message: "이 계정에는 공유된 문서가 없습니다. 초대 후 다시 열어 주세요." } }
+    let space = demo_open(key, mut b, remote)?
+    demo_sync(key, b.api, space)?
+    demo_ready(b, remote, peer.document)
+}

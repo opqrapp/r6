@@ -1,0 +1,230 @@
+namespace outline
+
+priv struct AuthState {
+    subtitle: str = ""
+    server: u64 = 0
+    branded: bool = false
+    pending: u64 = 0
+    portrait: u64 = 0
+    stage: str = ""
+    prompt: Option<LoginPrompt> = .None
+    badge: AccountBadge = AccountBadge {}
+    expiry: f64 = 0.0
+    locked: str = ""
+    started: bool = false
+    refresh: u64 = 0
+    presence: PresenceConnection = PresenceConnection {}
+    invitations: u64 = 0
+    remote: OrganizationSession = OrganizationSession {}
+    transfer: TransferSession = TransferSession {}
+}
+
+priv fn show_account_prompt(mut b: Backend, message: str) {
+    let busy = b.auth.pending != 0
+    let cancellable = b.auth.stage != "logout" && b.auth.stage != "save"
+    b.auth.prompt = .Some(LoginPrompt {
+        subtitle: b.auth.subtitle.clone(), branded: b.auth.branded, server: b.auth.server,
+        local: b.api.local, busy, cancellable
+    })
+    b.phase = if busy { "opening" } else if !b.auth.locked.is_empty() { "locked" } else { "failed" }
+    b.message = if message.is_empty() { "처음 로그인하면 개인 조직이 만들어집니다." } else { message.clone() }
+}
+
+priv fn start_account_task(mut b: Backend, move task: AccountTask, message: str) needs { Workers } fails { Issue } {
+    if b.auth.pending != 0 { fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." } }
+    let key = issue_id(mut b)
+    worker_submit(key, 1, std.json.encode(task))?
+    b.auth.pending = key
+    b.auth.stage = task.action.clone()
+    show_account_prompt(mut b, message)
+}
+
+priv fn start_account_login(mut b: Backend, restore: bool) needs { Workers, AuthHost } fails { Issue } {
+    let api = b.api.clone()
+    api.token = ""
+    api.google = .None
+    api.user = b.auth.locked.clone()
+    if restore {
+        let recent = account_recent(api)
+        if !recent.is_empty() {
+            api.user = recent
+            api.local = false
+            start_account_task(mut b, AccountTask { action: "restore", api }, "로그인 정보를 확인하고 있습니다.")?
+            return
+        }
+        if !api.local { show_account_prompt(mut b, ""); return }
+    }
+    let title = if api.local { "로컬 개발 계정을 열고 있습니다." } else { "브라우저에서 Google 계정을 선택하세요." }
+    start_account_task(mut b, AccountTask { action: "login", api }, title)?
+}
+
+priv fn start_account_picture(mut b: Backend) needs { Workers, AuthHost } {
+    if b.auth.portrait != 0 || b.auth.badge.portrait != 0 || b.api.local { return }
+    let .Some(profile) = b.api.google else { return }
+    let .Some(url) = profile.picture else { return }
+    if !account_picture_url(url) { return }
+    let task = AccountTask { action: "portrait", api: AccountAPI {}, data: url.clone() }
+    let key = issue_id(mut b)
+    AuthHost.picture_start(key)
+    if (try worker_submit(key, 1, std.json.encode(task))) is .Ok(_) { b.auth.portrait = key }
+}
+
+priv fn clear_account_session(mut b: Backend, keep_user: bool) needs { Workers, AuthHost } {
+    if b.auth.portrait != 0 { worker_cancel(b.auth.portrait); b.auth.portrait = 0 }
+    if b.auth.pending != 0 { worker_cancel(b.auth.pending); b.auth.pending = 0 }
+    if b.auth.refresh != 0 { worker_cancel(b.auth.refresh); b.auth.refresh = 0 }
+    stop_presence_visit(mut b)
+    organization_cancel(mut b)
+    b.auth.invitations = 0
+    AuthHost.picture_start(0)
+    b.auth.badge = AccountBadge {}
+    b.auth.expiry = 0.0
+    b.auth.stage = ""
+    b.auth.locked = if keep_user { b.api.user.clone() } else { "" }
+    b.api.token = ""
+    b.api.user = ""
+    b.api.google = .None
+    b.profile = AccountProfile {}
+    b.offline = false
+    b.changed = true
+}
+
+priv fn account_expire(mut b: Backend, keep_user: bool) needs { Workers, AuthHost } {
+    remember_user(b.api, "")
+    clear_account_session(mut b, keep_user)
+    let title = if keep_user && !b.api.local { "세션이 만료되었습니다. 같은 Google 계정으로 다시 로그인하세요." }
+                else { "세션이 만료되었습니다. 다시 로그인하세요." }
+    show_account_prompt(mut b, title)
+}
+
+priv fn account_panel(mut b: Backend, op: u64, a: u64, c: u64, value: str) -> str
+        needs { Workers, AuthHost } fails { Issue } {
+    if op == 1 {
+        if !b.auth.started {
+            start_account_login(mut b, true)?
+            b.auth.started = true
+        }
+    } else if op == 16 {
+        if b.auth.prompt.is_some() && b.auth.pending == 0 { start_account_login(mut b, false)? }
+    } else if op == 18 {
+        if b.auth.prompt is .Some(prompt) && prompt.busy && prompt.cancellable {
+            worker_cancel(b.auth.pending)
+            AuthHost.cancel()
+            b.auth.pending = 0
+            b.auth.stage = ""
+            show_account_prompt(mut b, "로그인을 취소했습니다.")
+        }
+    } else if op == 29 {
+        check_account_target(b.api, value)?
+        let task = AccountTask { action: "logout", api: b.api.clone() }
+        clear_account_session(mut b, false)
+        b.api.local = false
+        remember_user(b.api, "")
+        start_account_task(mut b, move task, "로그아웃하는 중입니다.")?
+    } else if op == 287 { return account_set_name(mut b, value)? }
+    else if op == 288 {
+        check_account_target(b.api, value)?
+        start_account_picture(mut b)
+    } else { fail invalid_account() }
+    ""
+}
+
+priv fn finish_account_login(mut b: Backend, stage: str, move result: AccountResult) -> bool
+        needs { Workers, AuthHost } fails { Issue } {
+    if result.error is .Some(issue) {
+        if issue.code == 401 { remember_user(b.api, "") }
+        show_account_prompt(mut b, issue.message)
+        return false
+    }
+    if stage == "logout" { show_account_prompt(mut b, ""); return false }
+    let .Some(saved) = result.saved else { fail invalid_account() }
+    let expiry = saved.credentials.expiresAt + ACCOUNT_EPOCH
+    if expiry <= AuthHost.now() || !saved_account_valid(saved, saved.credentials.userID) {
+        remember_user(b.api, "")
+        show_account_prompt(mut b, account_authentication().message)
+        return false
+    }
+    if !b.auth.locked.is_empty() && b.auth.locked != saved.credentials.userID { fail account_authentication() }
+    let api = account_client(b.api, saved.credentials)
+    if stage == "restore" { api.local = false }
+    if !api.local && stage != "save" && !result.offline {
+        // Commit only a result accepted on the main thread. Do not let a
+        // cancelled login persist its session after a different login starts.
+        let task = AccountTask { action: "save", api, label: b.auth.subtitle.clone(), data: std.json.encode(saved) }
+        remember_user(b.api, "")
+        start_account_task(mut b, move task, "로그인 정보를 확인하고 있습니다.")?
+        return false
+    }
+    b.api = move api
+    b.profile = saved.profile.clone()
+    b.offline = result.offline
+    b.auth.expiry = expiry
+    b.auth.locked = ""
+    b.auth.prompt = .None
+    b.auth.badge = saved_badge(b.api, b.profile)
+    if !b.api.local { remember_user(b.api, b.api.user) }
+    b.phase = "opening"
+    b.message = "워크스페이스를 열고 있습니다."
+    start_account_picture(mut b)
+    true
+}
+
+priv fn account_poll(mut b: Backend) -> bool needs { Workers, AuthHost } fails { Issue } {
+    if b.auth.expiry > 0.0 && b.auth.expiry <= AuthHost.now() {
+        account_expire(mut b, b.selected != 0)
+        return false
+    }
+    if b.auth.refresh != 0 {
+        let refreshed = try worker_collect(b.auth.refresh, false)
+        if refreshed is .Ok(.Some(data)) {
+            b.auth.refresh = 0
+            if (try std.json.decode<AccountResult>(data)) is .Ok(result) &&
+               result.saved is .Some(record) && record.profile == b.profile {
+                remember_user(b.api, b.api.user)
+            }
+        } else if refreshed is .Err(_) { b.auth.refresh = 0 }
+    }
+    if b.auth.portrait != 0 {
+        let photo = try worker_collect(b.auth.portrait, false)
+        if photo is .Ok(.Some(data)) {
+            if (try std.json.decode<AccountResult>(data)) is .Ok(reply) && reply.error.is_none() {
+                b.auth.badge.portrait = b.auth.portrait
+                b.changed = true
+            }
+            b.auth.portrait = 0
+        } else if photo is .Err(_) { b.auth.portrait = 0 }
+    }
+    if b.auth.pending == 0 { return false }
+    let result = try worker_collect(b.auth.pending, false)
+    if result is .Ok(.None) { return false }
+    b.auth.pending = 0
+    let stage = std.mem.take(mut b.auth.stage)
+    if result is .Err(issue) { show_account_prompt(mut b, issue.message); return false }
+    let .Ok(.Some(data)) = result else { fail invalid_account() }
+    let .Ok(reply) = try std.json.decode<AccountResult>(data) else {
+        show_account_prompt(mut b, invalid_account().message)
+        return false
+    }
+    finish_account_login(mut b, stage, move reply)?
+}
+
+priv fn refresh_profile(mut b: Backend, profile: AccountProfile) needs { Workers, AuthHost } fails { Issue } {
+    if !account_profile_valid(profile, b.api.user) { fail account_authentication() }
+    b.offline = false
+    if b.profile == profile { return }
+    b.profile = profile.clone()
+    b.access_revision += 1
+    b.changed = true
+    if b.api.local || b.auth.expiry == 0.0 { return }
+    if b.auth.refresh != 0 { worker_cancel(b.auth.refresh); b.auth.refresh = 0 }
+    remember_user(b.api, "")
+    let credentials = AccountCredentials {
+        userID: b.api.user.clone(), sessionToken: b.api.token.clone(), expiresAt: b.auth.expiry - ACCOUNT_EPOCH,
+        googleProfile: b.api.google.clone()
+    }
+    let data = std.json.encode(SavedAccount { credentials, profile: profile.clone() })
+    let task = AccountTask { action: "save", api: b.api.clone(), label: b.auth.subtitle.clone(), data }
+    let key = issue_id(mut b)
+    worker_submit(key, 1, std.json.encode(task))?
+    b.auth.refresh = key
+}

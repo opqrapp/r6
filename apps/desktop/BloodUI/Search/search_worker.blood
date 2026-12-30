@@ -1,0 +1,93 @@
+namespace outline
+
+@derive(std.Json)
+priv struct FindRead {
+    source: FindSource
+    version: FindVersion = FindVersion {}
+    reuse: Option<Vec<FindDocument>> = .None
+}
+
+@derive(std.Json)
+priv struct FindBatch {
+    reads: Vec<FindRead> = []
+    api: AccountAPI = AccountAPI {}
+    options: SearchOptions
+    home: str
+    selected: str
+    previous: u64 = 0
+    delay: u64 = 0
+}
+
+@derive(std.Json)
+priv struct FindBatchResult {
+    cache: Vec<FindRead> = []
+    results: FindResults = FindResults {}
+    failure: Option<Issue> = .None
+}
+
+priv fn search_read_source(mut docs: Vec<FindDocument>, mut cache: Vec<FindRead>, read: FindRead, api: AccountAPI)
+    needs { HTTP, Disk, SQLite, RankEntropy, FindText } fails { Issue } {
+    let source = read.source
+    if !source.online && read.reuse is .Some(items) {
+        for doc in items { docs.push(doc.clone()) }
+        return
+    }
+    let local = search_local(source)?
+    let remote = FindSnapshot {}
+    if source.online {
+        remote = search_download(api, source, local)?
+        find_remote_private(mut remote, local, source, api)?
+    } else if source.root.is_empty() { fail find_revoked() }
+    let start = docs.len()
+    merge_find_documents(mut docs, local, remote)
+    if cache.len() >= 4 || source.online || read.version.file.is_empty() || !fits_find_cache(local) { return }
+    let snapshot = Vec.new<FindDocument>()
+    for i in start..docs.len() { snapshot.push(docs[i].clone()) }
+    cache.push(FindRead { source: source.clone(), version: read.version.clone(), reuse: .Some(move snapshot) })
+}
+
+priv fn read_find_batch(key: u64, batch: FindBatch)
+    -> FindBatchResult needs { Workers, HTTP, Disk, SQLite, RankEntropy, FindText } fails { Issue } {
+    if !worker_delay(key, batch.delay) { fail find_changed() }
+    let result = FindBatchResult {}
+    let docs = Vec.new<FindDocument>()
+    let partial = false
+    for read in batch.reads {
+        if worker_cancelled(key) { fail find_changed() }
+        if (try search_read_source(mut docs, mut result.cache, read, batch.api)) is .Err(error) {
+            if error.code == 401 { fail error.clone() }
+            partial = true
+        }
+    }
+    match_documents(mut result.results, docs, batch.options, batch.home, batch.selected, batch.previous)?
+    if partial && result.results.notice.is_empty() { result.results.notice = "일부 공간의 검색 결과를 읽지 못했습니다." }
+    result
+}
+
+priv fn search_work(key: u64, payload: str) -> str needs { Workers, HTTP, Disk, SQLite, RankEntropy, FindText } {
+    let .Ok(batch) = try std.json.decode<FindBatch>(payload) else {
+        return std.json.encode(FindBatchResult { failure: .Some(worker_error()) })
+    }
+    let output = try read_find_batch(key, batch)
+    if output is .Err(error) { return std.json.encode(FindBatchResult { failure: .Some(error.clone()) }) }
+    let .Ok(page) = output else { return "" }
+    std.json.encode(page)
+}
+
+// On the network page the local prefix is immutable. A pending preview and
+// the next/previous controls refer to indices issued with that first page.
+priv fn append_find_batch(mut session: FindSession, move next: FindResults) fails { Issue } {
+    let previous = session.results.documents.len()
+    let limit = search_request(session.options)?.limit
+    session.results.more = next.more
+    session.results.error = next.error
+    if !next.notice.is_empty() { session.results.notice = move next.notice }
+    for doc in move next.documents { session.results.documents.push(move doc) }
+    for hit in move next.hits {
+        if session.results.hits.len() == limit { session.results.more = true; break }
+        hit.document += previous
+        session.results.hits.push(move hit)
+    }
+    session.pending = !session.online.is_empty() && !session.results.more && session.results.error == 0
+    session.ready = !session.pending || !session.results.hits.is_empty()
+}

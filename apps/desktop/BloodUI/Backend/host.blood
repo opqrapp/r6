@@ -1,0 +1,69 @@
+namespace outline
+
+priv shareable extern service Helper {
+    fn start(directory: [u8], key: [u8], local: bool, mut url: [u8]) -> u64 = "dp_helper_start"
+    fn stop() = "dp_helper_stop"
+    fn branded() -> bool = "dp_signin_available"
+}
+
+priv fn initialize_host(mut b: Backend) needs { Disk, ChannelStorage, RankEntropy, Helper } fails { Issue } {
+    if !b.library.app.support.is_empty() { return }
+    let app = app_paths()?
+    let bundle = channel_value(0, []) ?? ""
+    let product = channel_value(1, []) ?? "스페이서"
+    let display = channel_value(4, []) ?? ""
+    let mode = worktree_mode(bundle)
+    let channel = channel_number(bundle, mode != 0)
+    if channel == CHANNEL_UNKNOWN || (mode != 0 && display.is_empty()) {
+        fail Issue { message: "알 수 없는 앱 식별자입니다. $bundle" }
+    }
+    let address = ""
+    let requested = disk_value(9, "--blood-find-example")? == "1"
+    if requested && mode != 1 { fail invalid_entry() }
+    if mode != 0 && !requested {
+        let directory = app_folder(app, "Server")?
+        let token = uuid()
+        let output = Vec.filled<u8>(32, 0)
+        let n = Helper.start(std.bytes.of_str(directory), std.bytes.of_str(token), mode == 1, mut output)
+        if n == 0 || n > output.len() || !valid_loopback(output[0..n]) {
+            Helper.stop()
+            fail Issue { message: "워크트리 동기화 서버를 시작하지 못했습니다. 서버 폴더와 저장된 포트의 사용 여부를 확인하세요." }
+        }
+        output.truncate(n)
+        let .Ok(server) = try std.text.from_utf8(output) else { Helper.stop(); fail file_error() }
+        b.api.worktree = token
+        b.api.local = mode == 1
+        address = server
+    }
+    let preference = channel_value(2, []) ?? ""
+    let settings = channel_settings(channel, product, preference, mode != 0, display, address)
+    b.api.server = move settings.server
+    b.auth.server = settings.choice
+    b.auth.subtitle = move settings.subtitle
+    b.auth.branded = Helper.branded()
+    b.library.app = move app
+    b.example = requested
+}
+
+priv fn start_example_host(mut b: Backend) needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    if b.active != 0 { return }
+    let directory = app_folder(b.library.app, "Workspaces")?
+    let seed = find_example(directory)?
+    errdefer close_package(seed.space)
+    if db_binding(seed.space.db)?.is_some() { fail revision_conflict() }
+    seed.space.lease = lease_package(seed.space.root)?
+    let key = issue_id(mut b)
+    seed.space.key = key
+    b.example_titles = move seed.titles
+    b.selected = handle_for(mut b, key, seed.home)
+    b.active = key
+    b.spaces.push(move seed.space)
+    b.phase = "ready"
+    b.changed = true
+}
+
+priv fn example_allowed(op: u64) -> bool {
+    (op >= 1 && op <= 8) || op == 10 || op == 13 || op == 14 || op == 17 || (op >= 19 && op <= 21)
+    || op == 30 || op == 31 || (op >= 33 && op <= 36) || op == 45 || (op >= 50 && op <= 53)
+    || op == 625 || op == 627 || op == 628 || (op >= 640 && op <= 642) || (op >= 652 && op <= 655)
+}

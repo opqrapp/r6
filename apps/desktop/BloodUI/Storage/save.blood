@@ -1,0 +1,150 @@
+namespace outline
+
+priv fn validate_creation(kind: str, root: bool) fails { Issue } {
+    if kind == "folder" {
+        if !root { fail Issue { message: "컬렉션은 워크스페이스 최상위에만 만들 수 있습니다." } }
+    } else if kind == "document" {
+        if root { fail Issue { message: "문서를 만들 컬렉션을 선택해 주세요." } }
+    } else { fail Issue { message: "파일은 문서 안에 첨부해 주세요." } }
+}
+
+priv fn linked_title(parts: Vec<StoredPart>) -> str {
+    let text = ""
+    for part in parts {
+        if part.text is .Some(value) { text.push(value) }
+        if text.len() >= 4096 && std.text.grapheme_count(text) > 255 { break }
+    }
+    let end = 0u64
+    for _ in 0..255 {
+        if end == text.len() { break }
+        end = std.text.next_grapheme(text, end)
+    }
+    let title = ""
+    for c in text[0..end].chars() {
+        if (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 { break }
+        if c == 47 { title.push("／") }
+        else if c == 92 { title.push("＼") }
+        else if c < 32 || (c >= 127 && c <= 159) { title.push(" ") }
+        else { title.push_scalar(c) }
+    }
+    let result = title.trim()
+    if result == "." || result == ".." || result.is_empty() { return "제목 없음" }
+    result.clone()
+}
+
+priv fn update_page_title(db: u64, mut edit: LocalEdit) needs { SQLite, Disk } fails { Issue } {
+    let linked = "SELECT EXISTS(SELECT 1 FROM row_links WHERE file_id=?)"
+    if db_one(db, linked, [.Some(edit.id.clone())])?.number(0)? == 0 { return }
+    let query = "SELECT id,content FROM rows WHERE document_id=? AND parent_id IS NULL ORDER BY rank LIMIT 1"
+    let root = db_one(db, query, [.Some(edit.id.clone())])?
+    if !edit.layout_changed && edit.removed.is_empty() {
+        let first = root.string(0)?
+        let touched = for row in edit.rows { if row.id == first { break true } } else { false }
+        if !touched { return }
+    }
+    let base = linked_title(db_decode_parts(root.string(1)?)?)
+    let entries = db_entries(db)?
+    let .Some(old) = workspace_index(entries).lookup(edit.id) else { fail invalid_entry() }
+    if old.name == base { return }
+    let title = available_entry_name(base, sibling_names(entries, old.parent, edit.id)?)?
+    if title == old.name { return }
+    let _ = db_apply(db, "UPDATE entries SET name=? WHERE id=?", [.Some(title), .Some(edit.id.clone())])?
+    edit.previous_entry = .Some(old)
+}
+
+@derive(std.Json)
+priv struct SaveRequest {
+    id: str
+    revision: i64
+    rows: Vec<WorkspaceRow>
+    partial: bool = false
+    page: Option<WorkspaceEntry> = .None
+}
+
+priv fn insert_page(space: Workspace, page: WorkspaceEntry) -> LocalEdit
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let db = space.db
+    let personal = db_table(db, "private_client")?
+    if page.kind != "document" || page.revision != 1 || db_table(db, "document_scope")? ||
+       personal != (page.personal || page.draft) { fail invalid_entry() }
+    if personal {
+        if page.parent.is_some() || page.name.len() > 1024 { fail invalid_entry() }
+        if db_entries(db)?.len() >= 256 { fail Issue { message: "사용하지 않는 탭을 닫고 다시 시도하세요." } }
+    }
+    db_insert(space, page, [workspace_text(page.name)])?
+}
+
+priv fn record_link(space: Workspace, page: WorkspaceEntry, creation: LocalEdit, edit: LocalEdit)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let linked = false
+    for row in edit.rows {
+        for part in row.content { if part.file_id == .Some(page.id.clone()) { linked = true } }
+    }
+    if !linked { fail invalid_rows() }
+    if page.personal || page.draft {
+        let sql = "INSERT INTO draft_locations SELECT ?,parent FROM draft_locations WHERE id=?"
+        let _ = db_apply(space.db, sql, [.Some(page.id.clone()), .Some(edit.id.clone())])?
+        if page.personal { mark_saved(space.db, page.id)? }
+    }
+    record_local(space, [creation.clone()])?
+}
+
+priv fn db_save(space: Workspace, request: SaveRequest) -> i64 needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let db = space.db
+    let id = request.id
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    if db_revision(db, id)? != request.revision { fail revision_conflict() }
+    let creation: Option<LocalEdit> = .None
+    if request.page is .Some(page) { creation = .Some(insert_page(space, page)?) }
+    let edit = if request.partial { db_write_content(db, id, request.rows)? } else { db_write_rows(db, id, request.rows)? }
+    if edit.rows.is_empty() && edit.removed.is_empty() {
+        if creation.is_some() { fail invalid_rows() }
+        db_exec(db, "COMMIT")?
+        return request.revision
+    }
+    update_page_title(db, mut edit)?
+    if request.page is .Some(page) && creation is .Some(item) { record_link(space, page, item, edit)? }
+    let revision = db_bump(db, id)?
+    record_local(space, [edit])?
+    db_exec(db, "COMMIT")?
+    revision
+}
+
+priv fn db_transfer_branch(space: Workspace, row: str, source: str, revision: i64, target: str,
+                        target_revision: i64, copy: bool) -> str needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if source == target { fail invalid_rows() }
+    let db = space.db
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    if db_revision(db, source)? != revision || db_revision(db, target)? != target_revision { fail revision_conflict() }
+    let original = db_rows(db, source)?
+    let combined = db_rows(db, target)?
+    let before = combined.len()
+    let rest = Vec.new<WorkspaceRow>()
+    let depth: Option<u64> = .None
+    for item in move original {
+        if item.id == row { depth = .Some(item.depth) }
+        else if depth is .Some(level) && item.depth <= level { depth = .None }
+        if depth is .Some(level) {
+            item.depth -= level
+            if copy { item.id = uuid() }
+            combined.push(move item)
+        } else { rest.push(move item) }
+    }
+    if before == combined.len() { fail invalid_rows() }
+    let _ = desktop_document(combined, target_revision)?
+    let edits = Vec.new<LocalEdit>()
+    if !copy {
+        if rest.is_empty() { rest.push(workspace_text("")) }
+        let edit = db_write_rows(db, source, rest)?
+        update_page_title(db, mut edit)?
+        edits.push(move edit)
+        let _ = db_bump(db, source)?
+    }
+    edits.push(db_write_rows(db, target, combined)?)
+    let _ = db_bump(db, target)?
+    record_local(space, edits)?
+    db_exec(db, "COMMIT")?
+    combined[before].id.clone()
+}

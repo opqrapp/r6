@@ -45,9 +45,24 @@ test "a split keeps separate tab identities for the same document through moving
     assert shell_command(mut s, 101, copy, 0) && s.catalog.selected == 3
     assert shell_command(mut s, 101, 0, 0) && s.catalog.selected == 0
     assert shell_frame(s, 980.0, 620.0).panes.is_empty()
+    assert !shell_command(mut s, 107, 0, 0)
     assert !shell_command(mut s, 103, 1, 0)
     assert shell_command(mut s, 100, 2, 0) && s.catalog.selected == 2
     assert !shell_command(mut s, 100, 4, 0)
+}
+
+test "cycling without a selection starts at the first or last retained tab" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 100, 3, 0)
+    for op in [107u64, 108] {
+        s.panes[0].tab = 0
+        s.panes[0].document = 0
+        s.catalog.selected = 0
+        assert shell_command(mut s, op, 0, 0)
+        let index = if op == 107 { 0u64 } else { 1u64 }
+        assert s.panes[0].tab == s.panes[0].tabs[index].id
+        assert s.catalog.selected == s.panes[0].tabs[index].document
+    }
 }
 
 test "divider hit testing, compact fallback and zoom use the actual editor bounds" {

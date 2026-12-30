@@ -1,0 +1,90 @@
+namespace outline
+
+test "find enumerates occurrences within a row and limits the page, including an empty page" {
+    provide { FindText } {
+        let source = "예산\n첫째 예산, 예산입니다.\n둘째 예산입니다."
+        let page = search_fixture([source], FindRequest { term: "예산" })
+        let offsets = [0u64, 6, 10, 20]
+        assert page.hits.len() == offsets.len() && !page.more
+        for i in 0..offsets.len() {
+            let hit: view SearchOccurrence = page.hits[i]
+            assert hit.index == 0 && hit.occurrence == i && hit.ranges == [Span { start: offsets[i], len: 2 }]
+        }
+        let long = std.text.join(Vec.filled<str>(65, "예산"), " ")
+        let more = search_fixture([long], FindRequest { term: "예산", limit: 60 })
+        assert more.more && more.hits.len() == 60 && more.hits[59].occurrence == 59
+    }
+}
+
+test "find ranks whole documents by their best hit and keeps preferred rows in snapshot order" {
+    provide { FindText } {
+        let rows: Vec<SearchPart> = [SearchPart { document: 1, text: "회의록" }]
+        for _ in 0..31 { rows.push(SearchPart { document: 2, text: "오전 회의" }) }
+        rows.push(SearchPart { document: 3, text: "주간 회의 회의" })
+        rows.push(SearchPart { document: 3, text: "회의" })
+        rows.push(SearchPart { document: 4, text: "회의 전 준비" })
+        rows.push(SearchPart { document: 2, text: "회의", kind: FIND_COMMENT })
+        for mode in 0..3 {
+            let request = FindRequest { term: if mode == 1 { "ㅎㅇ" } else { "회의" }, regex: mode == 2, preferred: 3 }
+            let expected: Vec<u64> = [32, 32, 33]
+            if request.regex { expected.push(0) }
+            for i in 1..32 { expected.push(i) }
+            expected.push(35)
+            if !request.regex { expected.push(0) }
+            expected.push(34)
+            let first = match_workspace(rows, request)
+            assert first.more && first.hits.len() == 30
+            assert first.hits[0].occurrence == 0 && first.hits[1].occurrence == 1 && first.hits[2].occurrence == 0
+            request.limit = 60
+            let full = match_workspace(rows, request)
+            assert !full.more && full.hits.map { hit => hit.index } == expected
+            for i in 0..30 { assert first.hits[i].index == expected[i] }
+            request.first_only = true
+            let grouped = match_workspace(rows, request)
+            assert grouped.hits.map { hit => hit.index } == [32u64, 0, 1, 34]
+        }
+    }
+}
+
+test "find interleaves anchored comments between occurrences and preserves attachment ties on every page" {
+    provide { FindText } {
+        let rows: Vec<SearchPart> = [
+            SearchPart { document: 1, row: 1, text: "회의" },
+            SearchPart { document: 1, row: 2, text: "앞장 회의와 회의" },
+            SearchPart { document: 1, row: 2, text: "회의", kind: FIND_ATTACHMENT, offset: 9 },
+            SearchPart { document: 1, row: 2, text: "회의", kind: FIND_ATTACHMENT, offset: 9 },
+            SearchPart { document: 1, row: 2, text: "끝 회의", offset: 10 },
+            SearchPart { document: 1, row: 3, text: "회의" },
+            SearchPart { document: 1, row: 4, text: "회의" },
+            SearchPart { document: 1, row: 2, text: "회의", kind: FIND_COMMENT, offset: 5 },
+            SearchPart { document: 1, row: 2, text: "회의", kind: FIND_COMMENT, offset: 11 },
+            SearchPart { document: 1, row: 2, text: "회의", kind: FIND_COMMENT, offset: 0 },
+            SearchPart { document: 1, text: "회의", kind: FIND_COMMENT },
+            SearchPart { document: 1, text: "회의", kind: FIND_TITLE }
+        ]
+        let expected = [11u64, 0, 9, 1, 7, 1, 2, 3, 8, 4, 5, 6, 10]
+        for mode in 0..3 {
+            let request = FindRequest { term: if mode == 1 { "ㅎㅇ" } else { "회의" }, regex: mode == 2, preferred: 1 }
+            for limit in 0..expected.len() + 1 {
+                request.limit = limit
+                let page = match_workspace(rows, request)
+                assert page.hits.len() == limit && page.more == (limit < expected.len())
+                for i in 0..limit { assert page.hits[i].index == expected[i] }
+            }
+        }
+    }
+}
+
+test "one anchored comment may replace multiple trailing body matches at the page limit" {
+    provide { FindText } {
+        let rows: Vec<SearchPart> = [
+            SearchPart { document: 1, row: 2, text: "준비 뒤 회의 회의 회의 회의" },
+            SearchPart { document: 1, row: 2, text: "회의 회의", kind: FIND_COMMENT, offset: 2 }
+        ]
+        for regex in [true, false] {
+            let page = match_workspace(rows, FindRequest { term: "회의", limit: 3, regex })
+            assert page.more && page.hits.map { hit => hit.index } == [1u64, 1, 0]
+            assert page.hits.map { hit => hit.occurrence } == [0u64, 1, 0]
+        }
+    }
+}

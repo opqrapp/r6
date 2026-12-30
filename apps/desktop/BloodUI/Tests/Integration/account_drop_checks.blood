@@ -1,0 +1,166 @@
+namespace outline
+
+priv fn load_drop_preview(mut b: Backend, space: Workspace, window: u64)
+        -> Vec<Entry> needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
+    let page = sidebar_preview(mut b, 644, space.key, window)?
+    let .Ok(result) = try std.json.decode<SpacePreview>(page) else { fail invalid_entry() }
+    assert !result.pending && !result.entries.is_empty()
+    result.entries
+}
+
+priv fn check_drop_rejection(mut b: Backend, source: Workspace, target: Workspace, query: PanelRequest)
+        needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
+    let .Ok(drop) = try std.json.decode<SpaceDropRequest>(query.text) else { fail invalid_entry() }
+    let source_window = drop.window
+    let other = query.clone()
+    other.window = source_window
+    assert (try new_transfer_selection(b, other)) is .Err(_)
+    drop.window = query.window
+    other.window = query.window
+    other.text = std.json.encode(drop)
+    assert (try new_transfer_selection(b, other)) is .Err(_)
+    let selection = new_transfer_selection(b, query)?
+    let child = drop.items[1].id
+    let _ = b.editing.insert(child)
+    assert (try capture_transfer_drop(b, source, target, mut selection)) is .Err(_)
+    let _ = b.editing.remove(child)
+    let _ = sidebar_preview(mut b, 646, source.key, source_window)?
+    assert (try sidebar_preview(mut b, 645, source.key, source_window)) is .Err(_)
+    assert (try new_transfer_selection(b, query)) is .Err(_)
+    let refreshed = load_drop_preview(mut b, source, source_window)?
+    assert refreshed[0].id == drop.items[0].id
+    b.access_revision += 1
+    assert (try new_transfer_selection(b, query)) is .Err(_)
+    let _ = load_drop_preview(mut b, source, source_window)?
+    let _ = load_drop_preview(mut b, target, query.window)?
+}
+
+priv fn check_drop_review(mut b: Backend, source: Workspace, target: Workspace, query: PanelRequest,
+                          parent: WorkspaceEntry, folder: WorkspaceEntry)
+        needs { Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let captured = new_transfer_selection(b, query)?
+    capture_transfer_drop(b, source, target, mut captured)?
+    assert captured.initial.len() == 2 && captured.initial[0].kind == "folder" && captured.initial[1].kind == "document"
+    assert (try transfer_plan(b, source, target, captured)) is .Err(_)
+    let .Ok(drop) = try std.json.decode<SpaceDropRequest>(query.text) else { fail invalid_entry() }
+    let folder_drop = drop.clone()
+    folder_drop.folder = 0
+    folder_drop.items.truncate(1)
+    let request = query.clone()
+    request.text = std.json.encode(folder_drop)
+    let root = new_transfer_selection(b, request)?
+    capture_transfer_drop(b, source, target, mut root)?
+    b.auth.transfer.selection = root.clone()
+    let branch = transfer_plan(b, source, target, root)?
+    let rows = review_transfer(mut b, source, target, branch.clone())?
+    let .Ok(list) = try std.json.decode<PanelState>(rows) else { fail invalid_entry() }
+    assert list.rows.len() == 4 && list.rows[1].b == 2 && list.rows[2].b == 1
+    assert fixture_command(list, 188)?.title == "1개 복사"
+    if (try drop.items.remove(0)) is .Err(_) { fail invalid_entry() }
+    request.text = std.json.encode(drop)
+    captured = new_transfer_selection(b, request)?
+    capture_transfer_drop(b, source, target, mut captured)?
+    b.auth.transfer.selection = captured.clone()
+    let plan = transfer_plan(b, source, target, captured)?
+    assert plan.items.len() == 2 && plan.folder == "상위  ›  대상"
+    let review = review_transfer(mut b, source, target, plan.clone())?
+    let .Ok(panel) = try std.json.decode<PanelState>(review) else { fail invalid_entry() }
+    let confirm = fixture_command(panel, 188)?
+    assert confirm.title == "2개 복사" && confirm.detail == "원본은 유지됩니다."
+    assert b.auth.transfer.confirmation == confirm.a && confirm.a != 0
+    transfer_cancel(mut b)
+    assert b.auth.transfer.options.is_empty() && b.auth.transfer.review.is_none() && b.auth.transfer.confirmation == 0
+    b.auth.transfer.selection = captured.clone()
+    b.auth.transfer.review = .Some(plan.clone())
+    b.auth.transfer.committing = true
+    update_entry(target, parent.id, "상위 변경", .None)?
+    assert (try stage_transfer(mut b, source, target)) is .Err(_)
+    assert db_entries(source.db)?.len() == 3 && db_entries(target.db)?.len() == 2
+    update_entry(target, parent.id, "상위", .None)?
+    let result = stage_transfer(mut b, source, target)?
+    let .Ok(receipt) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }
+    assert receipt.transferredSpace == target.key && receipt.transferred.len() == plan.roots.len()
+    let entries = workspace_index(db_entries(target.db)?)
+    for i in 0..receipt.transferred.len() {
+        let id = receipt.transferred[i]
+        let .Some(item) = entries.lookup(uuid_for(b, id)) else { fail invalid_entry() }
+        assert space_for(b, id) == target.key && item.name == plan.roots[i].name && item.parent == .Some(folder.id.clone())
+    }
+    assert entries.len() == 4 && db_entries(source.db)?.len() == 3
+    captured.moving = true
+    b.auth.transfer.selection = captured.clone()
+    let moving = transfer_plan(b, source, target, captured)?
+    let message = review_transfer(mut b, source, target, moving.clone())?
+    let .Ok(state) = try std.json.decode<PanelState>(message) else { fail invalid_entry() }
+    let move_row = fixture_command(state, 189)?
+    assert move_row.title == "2개 이동" && move_row.detail == "원본이 제거됩니다."
+    assert moving.names.lookup(moving.roots[0].id) == .Some("${moving.roots[0].name} 복사")
+}
+
+priv fn drop_checks() needs { Workers, SQLite, Disk, RankEntropy, Defaults, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let source = open_package("$root/source.r6workspace", true, false)?
+    defer close_package(source)
+    let target = open_package("$root/target.r6workspace", true, false)?
+    defer close_package(target)
+    source.key = 1
+    target.key = 2
+    source.local_only = true
+    target.local_only = true
+    source.remote = ACCOUNT_ALICE
+    target.remote = ACCOUNT_BOB
+    target.org = ACCOUNT_TEAM
+    let first = create_entry(source, "folder", "폴더", .None, [], .None)?
+    let child = create_entry(source, "document", "하위", .Some(first.id.clone()), [workspace_text("안건")], .None)?
+    let _ = create_entry(source, "document", "다른 문서", .None, [workspace_text("기타")], .None)?
+    let parent = create_entry(target, "folder", "상위", .None, [], .None)?
+    let folder = create_entry(target, "folder", "대상", .Some(parent.id.clone()), [], .None)?
+    let suite = "r6.drop.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let b = Backend { profile: account_test_profile(), phase: "ready", next_id: 10, active: 3,
+                      spaces: [source.clone(), target.clone()], suite: suite.clone() }
+    let items = load_drop_preview(mut b, source, 51)?
+    let _ = load_drop_preview(mut b, target, 52)?
+    assert items.len() == 3 && items[0].kind == 2 && items[0].parent == 0
+    let folder_id = handle_for(mut b, target.key, folder.id)
+    let payload = SpaceDropRequest { source: source.key, items, folder: folder_id, moving: false, window: 51 }
+    let request = PanelRequest { window: 52, panel: 10, command: 253, target: target.key, text: std.json.encode(payload), ranges: [] }
+    check_drop_rejection(mut b, source, target, request)?
+    check_drop_review(mut b, source, target, request, parent, folder)?
+    let stale = new_transfer_selection(b, request)?
+    update_entry(source, child.id, "변경", .Some(first.id.clone()))?
+    assert (try capture_transfer_drop(b, source, target, mut stale)) is .Err(_)
+}
+
+test "account transfer captures each window preview, rechecks editors and preserves the two root receipt" {
+    provide { Workers, SQLite, Disk, RankEntropy, Defaults, WorktreeFixture } {
+        if (try drop_checks()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "account transfer distinguishes owner, inherited editor, guest and recovery copies" {
+    let profile = account_test_profile()
+    let remote = account_test_space()
+    let space = Workspace { id: ACCOUNT_DOCUMENT, name: remote.name.clone(), root: "", db: 0,
+                            key: 1, remote: remote.id.clone(), org: remote.org.clone() }
+    let b = Backend { profile: profile.clone(), spaces: [space], available: [remote.clone()] }
+    assert (try transfer_available(b, 1)) is .Ok(_)
+    b.spaces[0].recovery = true
+    assert (try transfer_available(b, 1)) is .Err(_)
+    remote.role = .Some("editor")
+    remote.inherited = .Some(true)
+    profile.organizations[0].role = "member"
+    assert may_transfer(profile, remote)
+    remote.inherited = .None
+    profile.organizations[0].role = "guest"
+    assert organization_allows(profile.organizations[0], workspace_access(remote)) && !may_transfer(profile, remote)
+    remote.document = .Some(ACCOUNT_DOCUMENT)
+    assert !may_transfer(profile, remote)
+    profile.organizations[0].role = "member"
+    assert !may_transfer(profile, remote)
+    remote.document = .None
+    remote.role = .Some("viewer")
+    profile.organizations[0].role = "admin"
+    assert !may_transfer(profile, remote)
+}

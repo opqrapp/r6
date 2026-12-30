@@ -1,0 +1,121 @@
+namespace outline
+
+priv fn search_demo_docs(items: Vec<ExampleDocument>) -> Vec<FindDocument> {
+    let docs = Vec.new<FindDocument>()
+    for item in items {
+        let doc = FindDocument {
+            workspace: "팀", id: item.name.clone(), title: item.name.clone(), path: "제품팀 › ${item.name}"
+        }
+        let .Ok(headings) = try index_find_rows(mut doc, item.rows, false) else { assert false; return [] }
+        if item.name == "피드백" {
+            for pair in example_comments() {
+                let row = item.rows[pair.0].id.clone()
+                let parent = headings.lookup(row) ?? ""
+                doc.parts.push(FindPiece { kind: FIND_COMMENT, text: pair.1.clone(), parent, thread: row.clone(),
+                                           message: row.clone(), anchor_length: 2, row })
+            }
+        }
+        docs.push(move doc)
+    }
+    docs
+}
+
+priv fn search_test_results(docs: Vec<FindDocument>, options: SearchOptions) -> FindResults needs { FindText } {
+    let results = FindResults {}
+    assert (try match_documents(mut results, docs, options, "팀", "회의록")).is_ok()
+    results
+}
+
+test "search backend preserves the seven example documents, ten occurrences and scope filters" {
+    provide { RankEntropy, FindText } {
+        let items = example_documents(uuid())
+        let docs = search_demo_docs(items)
+        let query = SearchOptions { term: example_seed().query, allHits: true }
+        let results = search_test_results(docs, query)
+        assert results.hits.len() == 10 && results.documents.len() == 7
+        let page = results_page(results, 31, false, false)
+        let names = ["회의록", "회의록", "주간 계획", "사용성 조사", "피드백", "자료실",
+                     "화면 문구", "화면 문구", "화면 문구", "개발 노트"]
+        let parents = ["맥", "웹", "디자인", "인터뷰", "지수", "디자인", "빈 화면", "상태 전환", "상태 전환", "성능"]
+        for i in 0..10 {
+            assert page.rows[i].detail == "제품팀 › ${names[i]} › ${parents[i]}"
+            assert page.rows[i].b == 31 && page.rows[i].a == i && page.rows[i].op == 510
+        }
+        assert page.rows[7].excerpt.ordinal == "1/2" && page.rows[8].excerpt.ordinal == "2/2"
+        assert page.identities[7] != page.identities[8] && page.rows[8].excerpt.matches == [15, 2]
+        for option in [(1u64, 0u64, 2u64), (4, 0, 8), (0, 1, 8), (0, 2, 1), (0, 3, 1)] {
+            let scoped = SearchOptions { term: "검색", allHits: true, flags: option.0, kind: option.1 }
+            assert search_test_results(docs, scoped).hits.len() == option.2
+        }
+        assert search_test_results(docs, SearchOptions { term: "검색" }).hits.len() == 7
+        assert search_test_results(docs, SearchOptions { term: "API", allHits: true }).hits.len() == 2
+        assert search_test_results(docs, SearchOptions { term: "API", flags: 2, allHits: true }).hits.len() == 1
+        for term in ["디자인 회의", "제품팀", "개발 노트"] {
+            assert search_test_results(docs, SearchOptions { term: term.clone() }).hits.is_empty()
+        }
+        items[0].rows[5].content[0].text = .Some("범위 정하기")
+        let next = search_test_results(search_demo_docs(items), query)
+        let fresh = results_page(next, 32, false, false)
+        assert fresh.rows.len() == 9 && fresh.identities[0] == page.identities[0]
+        assert fresh.identities[7] == page.identities[8] && fresh.identities[1] != page.identities[1]
+    }
+}
+
+test "search backend locates the selected occurrence and refuses a changed preview" {
+    provide { RankEntropy, FindText } {
+        let items = example_documents(uuid())
+        let docs = search_demo_docs(items)
+        let options = SearchOptions { term: "검색", allHits: true }
+        let session = FindSession { window: 1, ticket: 3, revision: 0, origin: 2, options: options.clone(),
+                                    results: search_test_results(docs, options) }
+        let home = test_document(items[0].rows)
+        let .Ok(first) = try find_preview_result(session, .Some(1), docs[0], home, 8, []) else { assert false; return }
+        assert first.line == 6 && first.start == 0 && first.length == 2 && first.marks.len() == 2
+        assert !first.marks[0].selected && first.marks[1].selected && first.detail.ends_with(" › 웹")
+        let feedback = test_document(items[3].rows)
+        let .Ok(comment) = try find_preview_result(session, .Some(4), docs[3], feedback, 9, []) else { assert false; return }
+        assert comment.detail.starts_with("댓글 · 검색창") && comment.line == 1 && comment.length == 2
+        let assets = test_document(items[4].rows)
+        let .Ok(file) = try find_preview_result(session, .Some(5), docs[4], assets, 10, []) else { assert false; return }
+        assert file.line == 2 && file.length == 1 && file.marks.len() == 1
+        docs[0].parts[5].text = "바뀜"
+        assert (try find_preview_result(session, .Some(1), docs[0], home, 8, [])).is_err()
+        assert (try find_preview_result(session, .Some(2), docs[0], home, 8, [])).is_err()
+        assert (try find_preview_result(session, .Some(10), docs[0], home, 8, [])).is_err()
+    }
+}
+
+test "search backend isolates windows, keeps Find Next and rejects expired access" {
+    let sessions = FindSessions {}
+    for i in 1..19 {
+        let state = FindSession { window: i, ticket: i + 20, revision: 4, origin: 2, options: SearchOptions { term: "책" } }
+        assert (try begin_find_session(mut sessions, move state)).is_ok()
+    }
+    assert sessions.windows.len() == 16 && (try find_session(sessions, 21, 4)).is_err()
+    assert (try poll_find_session(mut sessions, 4, 23, 4)).is_err()
+    assert (try poll_find_session(mut sessions, 3, 23, 5)).is_err()
+    sessions.windows[0].ready = true
+    let .Ok(page) = try poll_find_session(mut sessions, 3, 23, 4) else { assert false; return }
+    assert !page.is_empty()
+    let .Ok(empty) = try poll_find_session(mut sessions, 3, 23, 4) else { assert false; return }
+    assert empty.is_empty()
+    end_find_session(mut sessions, 3, 2)
+    assert (try find_session(sessions, 23, 4)).is_ok()
+    end_find_session(mut sessions, 3, 1)
+    assert (try find_session(sessions, 23, 4)).is_err()
+    let newer = FindSession { window: 4, ticket: 44, revision: 5, origin: 2, options: SearchOptions { term: "책" } }
+    assert (try begin_find_session(mut sessions, move newer)).is_ok()
+    assert sessions.windows.len() == 1 && (try find_session(sessions, 24, 4)).is_err()
+}
+
+test "search backend validates paths, hides parent names on document grants and refuses invalid options" {
+    let entries: Vec<WorkspaceEntry> = [WorkspaceEntry { id: "1", name: "상위", kind: "folder" },
+                   WorkspaceEntry { id: "2", name: "글", kind: "document", parent: .Some("1") },
+                   WorkspaceEntry { id: "3", name: "제외", kind: "document" }]
+    let .Ok(paths) = try search_paths("회사", "", entries) else { assert false; return }
+    let .Ok(limited) = try search_paths("회사", "2", entries) else { assert false; return }
+    assert paths.lookup("2") == .Some("회사 › 상위 › 글")
+    assert limited.len() == 1 && limited.lookup("2") == .Some("공유받은 문서 › 글")
+    assert (try search_request(SearchOptions { flags: 16 })).is_err()
+    assert (try search_request(SearchOptions { kind: 4 })).is_err()
+}

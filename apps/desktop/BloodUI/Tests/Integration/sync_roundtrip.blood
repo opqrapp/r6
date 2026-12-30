@@ -1,0 +1,166 @@
+namespace outline
+
+priv fn check_server_restart() needs { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = fixture_store(f, "A", true)?
+    defer close_package(a)
+    let owner = fixture_seed(f, f.token, a.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+    assert !sync_exists(api, binding)?
+    let bad = api.clone()
+    bad.token = "invalid"
+    assert (try sync_exists(bad, binding)) is .Err(issue) && issue.code == 401
+    let rows: Vec<WorkspaceRow> = [workspace_text("첫째"), workspace_text("둘째")]
+    let doc = create_entry(a, "document", "회의록", .None, rows, .None)?
+    fixture_connect(mut a, binding, true)?
+    let .Some(seed) = pending_sync(a.db)? else { fail sync_invalid() }
+    assert sync_submit(api, binding, seed)? == 1
+    fixture_stop(f)
+    fixture_edit(a, doc.id, 0, "오프라인 1")?
+    fixture_edit(a, doc.id, 0, "오프라인 2")?
+    let reopened = fixture_store(f, "A", false)?
+    defer close_package(reopened)
+    assert (try fixture_sync(reopened, api, true)) is .Err(issue) && issue.code < 0
+    assert sync_cursor(a.db)? == 0 && pending_sync(a.db)? == .Some(seed.clone())
+    fixture_start(mut f)?
+    assert f.server == api.server && sync_submit(api, binding, seed)? == 1
+    fixture_sync(reopened, api, true)?
+    assert sync_cursor(a.db)? == 3 && pending_sync(a.db)?.is_none()
+    let b = fixture_store(f, "B", true)?
+    defer close_package(b)
+    fixture_connect(mut b, binding, false)?
+    fixture_sync(b, api, false)?
+    let local = db_rows(a.db, doc.id)?
+    assert db_rows(b.db, doc.id)? == local && local[0].content[0].text == .Some("오프라인 2")
+    fixture_edit(a, doc.id, 0, "기기 A")?
+    fixture_edit(b, doc.id, 1, "연속 입력")?
+    fixture_edit(b, doc.id, 1, "기기 B")?
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, true)?
+    fixture_sync(a, api, true)?
+    let result = db_rows(a.db, doc.id)?
+    assert result[0].content[0].text == .Some("기기 A") && result[1].content[0].text == .Some("기기 B")
+    assert db_rows(b.db, doc.id)? == result && sync_cursor(a.db)? == 6 && sync_cursor(b.db)? == 6
+    check_live_files(a, b, api)?
+    check_live_pages(a, b, api)?
+    check_live_paste(a, b, api)?
+}
+
+test "live sync retries a lost POST receipt, reopens offline edits and merges distinct rows" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } { check_server_restart()? }
+}
+
+priv fn check_live_files(a: Workspace, b: Workspace, api: AccountAPI)
+    needs { Workers, Disk, SQLite, RankEntropy } fails { Issue } {
+    let data = Vec.filled<u8>(1048609, 65)
+    let asset = import_bytes(a, "application/pdf", data)?
+    let local = import_bytes(b, "application/pdf", data)?
+    assert local != asset
+    let folder = create_entry(a, "folder", "회의", .None, [], .None)?
+    let file = create_entry(a, "file", "자료", .Some(folder.id.clone()), [], .Some(asset.clone()))?
+    let branch = WorkspaceRow { id: uuid(), depth: 0, content: [
+        StoredPart { kind: "style", style: .Some(2) }, StoredPart { kind: "file", asset_id: .Some(asset) },
+        StoredPart { kind: "link", file_id: .Some(file.id.clone()) }
+    ] }
+    let code = WorkspaceRow { id: uuid(), depth: 1, content: [
+        StoredPart { kind: "style", style: .Some(CODE_STYLE), language: .Some("swift") },
+        StoredPart { kind: "text", text: .Some("시작\n\n\t본문\n") }
+    ] }
+    let src = create_entry(a, "document", "출발", .Some(folder.id.clone()), [branch.clone(), code.clone()], .None)?
+    let dest = create_entry(a, "document", "도착", .None, [], .None)?
+    update_entry(a, folder.id, "12월", .None)?
+    update_entry(a, file.id, "최종", .None)?
+    let _ = db_transfer_branch(a, branch.id, src.id, 1, dest.id, 1, false)?
+    fixture_edit(a, src.id, 0, "이동 후 바로 입력")?
+    let newer = import_bytes(a, "application/pdf", std.bytes.of_str("교체"))?
+    replace_file(a, file.id, newer)?
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, false)?
+    assert db_rows(a.db, src.id)? == db_rows(b.db, src.id)?
+    let target = db_rows(b.db, dest.id)?
+    assert target.len() == 3 && target[1].id == branch.id && target[2] == code
+    assert target[1].content[0].style == .Some(2)
+    assert target[1].content[1].asset_id == .Some(local.clone()) && target[1].content[2].file_id == .Some(file.id.clone())
+    let entries = workspace_index(db_entries(b.db)?)
+    let .Some(collection) = entries.get_view(folder.id) else { fail invalid_entry() }
+    let .Some(item) = entries.get_view(file.id) else { fail invalid_entry() }
+    let .Some(latest) = item.asset else { fail missing_asset() }
+    assert collection.name == "12월" && item.name == "최종" && item.parent.is_none()
+    assert file_read(asset_path(b, local)?, data.len())? == data
+    assert file_read(asset_path(b, latest)?, 42)? == std.bytes.of_str("교체")
+    assert pending_sync(b.db)?.is_none() && sync_cursor(a.db)? == sync_cursor(b.db)?
+}
+
+priv fn check_live_pages(a: Workspace, b: Workspace, api: AccountAPI)
+    needs { Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let doc = create_entry(a, "document", "페이지 원문", .None, [workspace_text(""), workspace_text("")], .None)?
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, false)?
+    let page = WorkspaceEntry { id: uuid(), name: "새 페이지", kind: "document", revision: 1 }
+    let source = db_rows(a.db, doc.id)?
+    source[0].content = [StoredPart { kind: "link", file_id: .Some(page.id.clone()), name: .Some(page.name.clone()) }]
+    let save = SaveRequest { id: doc.id.clone(), revision: 1, partial: true, rows: [source[0].clone()], page: .Some(page.clone()) }
+    assert db_save(a, save)? == 2
+    fixture_edit(a, page.id, 0, "설계 문서")?
+    fixture_edit(b, doc.id, 1, "동시 편집")?
+    fixture_sync(b, api, true)?
+    let before = sync_cursor(a.db)?
+    assert (try fixture_sync(a, api, false, [doc.id.clone()])) is .Err(issue) && issue.code == 423
+    assert sync_cursor(a.db)? == before && db_rows(a.db, doc.id)? == source
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, true)?
+    let result = db_rows(b.db, doc.id)?
+    assert db_rows(a.db, doc.id)? == result && result[0] == source[0] && result[1].content[0].text == .Some("동시 편집")
+    let .Some(first) = workspace_index(db_entries(b.db)?).lookup(page.id) else { fail invalid_entry() }
+    assert first.name == "설계 문서"
+    fixture_edit(b, page.id, 0, "새로운 설계")?
+    fixture_sync(b, api, true)?
+    fixture_sync(a, api, true)?
+    let .Some(second) = workspace_index(db_entries(a.db)?).lookup(page.id) else { fail invalid_entry() }
+    assert second.name == "새로운 설계"
+}
+
+priv fn offline_paste(space: Workspace, doc: str, name: str) -> Vec<WorkspaceRow>
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let rows = db_rows(space.db, doc)?
+    let run = Vec.new<WorkspaceRow>()
+    for i in 1..4 {
+        let row = workspace_text("$name$i")
+        run.push(row.clone())
+        assert (try rows.insert(i, move row)).is_ok()
+    }
+    fixture_save(space, doc, move rows)?
+    let .Some(payload) = pending_sync(space.db)? else { fail sync_invalid() }
+    let op = decode_sync(payload)?
+    let change = op.changes[0]
+    assert change.rows.len() == 3 && change.removed.is_empty()
+    for i in 0..3 { assert change.rows[i].id == run[i].id }
+    run
+}
+
+priv fn check_live_paste(a: Workspace, b: Workspace, api: AccountAPI)
+    needs { Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let doc = create_entry(a, "document", "형제 순서", .None, [workspace_text("첫"), workspace_text("끝")], .None)?
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, false)?
+    let original = db_rows(a.db, doc.id)?
+    let left = offline_paste(a, doc.id, "A")?
+    let right = offline_paste(b, doc.id, "B")?
+    right[0].content[0].text = .Some("B 수정")
+    fixture_edit(b, doc.id, 1, "B 수정")?
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, true)?
+    fixture_sync(a, api, true)?
+    let rows = db_rows(a.db, doc.id)?
+    assert rows == db_rows(b.db, doc.id)? && rows.len() == 8 && rows[0] == original[0] && rows[7] == original[1]
+    let i = if rows[1] == left[0] { 1u64 } else { 4u64 }
+    for offset in 0..3 { assert rows[i + offset] == left[offset] && rows[5 - i + offset] == right[offset] }
+    assert (try rows.insert(4, workspace_text("사이"))).is_ok()
+    fixture_save(a, doc.id, rows.clone())?
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, false)?
+    assert rows == db_rows(b.db, doc.id)? && sync_cursor(a.db)? == sync_cursor(b.db)?
+}

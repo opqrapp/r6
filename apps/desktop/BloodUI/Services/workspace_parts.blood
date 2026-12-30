@@ -1,0 +1,117 @@
+namespace outline
+
+// These fields match row JSON in SQLite and the sync protocol. Never discard
+// unknown metadata when a user changes formatting on an existing row.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+priv struct StoredPart {
+    @std.Json(omit_empty)
+    asset_id: Option<str> = .None
+    @std.Json(omit_empty)
+    caption: Option<str> = .None
+    @std.Json(omit_empty)
+    file_id: Option<str> = .None
+    @std.Json(omit_empty)
+    href: Option<str> = .None
+    @std.Json(omit_empty)
+    language: Option<str> = .None
+    @std.Json(omit_empty)
+    marks: Option<u64> = .None
+    @std.Json(omit_empty)
+    name: Option<str> = .None
+    @std.Json(omit_empty)
+    style: Option<u64> = .None
+    @std.Json(omit_empty)
+    text: Option<str> = .None
+    @std.Json(rename: "type")
+    kind: str
+    @std.Json(omit_empty)
+    width: Option<i64> = .None
+}
+
+priv fn stored_runs(parts: Vec<StoredPart>) -> Vec<Run> {
+    let runs = Vec.new<Run>()
+    let pos = 0u64
+    for part in parts {
+        if part.kind == "style" { continue }
+        let .Some(text) = part.text else { pos += 1; continue }
+        let end = pos + units(text)
+        append_run(mut runs, pos, end, part.marks ?? 0, part.href.clone() ?? "")
+        pos = end
+    }
+    runs
+}
+
+priv fn with_piece(part: StoredPart, move text: str, style: Option<Run>) -> StoredPart {
+    let result = part.clone()
+    result.text = .Some(move text)
+    result.href = .None
+    result.marks = .None
+    if style is .Some(run) {
+        if run.marks > 0 { result.marks = .Some(run.marks) }
+        if !run.href.is_empty() { result.href = .Some(run.href.clone()) }
+    }
+    result
+}
+
+priv fn join_piece(mut result: Vec<StoredPart>, move part: StoredPart) {
+    let last = result.len()
+    if last > 0 && result[last - 1].text.is_some() {
+        let prev = std.mem.take(mut result[last - 1].text)
+        let piece = std.mem.take(mut part.text)
+        if result[last - 1] == part {
+            let value = prev ?? ""
+            value.push(piece ?? "")
+            result[last - 1].text = .Some(move value)
+            return
+        }
+        result[last - 1].text = move prev
+        part.text = move piece
+    }
+    result.push(move part)
+}
+
+// Both streams advance once. A file, image, page link or escaped private-use
+// character takes exactly one UTF-16 unit. Unchanged parts keep their boundaries.
+priv fn format_parts(move parts: Vec<StoredPart>, runs: Vec<Run>) -> Option<Vec<StoredPart>> {
+    if stored_runs(parts) == runs { return .Some(move parts) }
+    let result = Vec.new<StoredPart>()
+    let offset = 0u64
+    let next = 0u64
+    for part in move parts {
+        if part.kind == "style" { result.push(move part); continue }
+        let .Some(text) = std.mem.take(mut part.text) else {
+            offset += 1
+            result.push(move part)
+            continue
+        }
+        if text.is_empty() {
+            part.text = .Some("")
+            result.push(move part)
+            continue
+        }
+        let end = offset + units(text)
+        let at = 0u64
+        while offset < end {
+            while next < runs.len() && runs[next].start + runs[next].len <= offset { next += 1 }
+            let limit = end
+            let style: Option<Run> = .None
+            if next < runs.len() {
+                let run = runs[next]
+                if run.start <= offset {
+                    limit = std.num.min(end, run.start + run.len)
+                    style = .Some(run.clone())
+                } else { limit = std.num.min(end, run.start) }
+            }
+            let first = at
+            while offset < limit {
+                let c = std.text.decode_char(text, at)
+                at += c.len
+                offset += if c.c > 0xffff { 2 } else { 1 }
+            }
+            if offset != limit { return .None }
+            join_piece(mut result, with_piece(part, text[first..at].clone(), style))
+        }
+    }
+    .Some(move result)
+}

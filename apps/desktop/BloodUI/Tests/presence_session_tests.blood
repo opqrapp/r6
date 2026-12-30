@@ -1,0 +1,73 @@
+namespace outline
+
+test "view, edit, compose and idle follow committed selection changes, not polling" {
+    let selection = LocalSelection {
+        row: 1, offset: 3, endRow: 1, endOffset: 3, viewport: 0, version: 7, dirty: false, composing: false
+    }
+    let state = PresenceSession {
+        selection: selection.clone(), seen: false, edited: false, interaction: 0.0, last_edit: 0.0
+    }
+    assert observe_selection(mut state, selection.clone(), 0.0)
+    assert presence_activity(state, 0.0) == 1
+    selection.version += 1
+    assert observe_selection(mut state, selection.clone(), 1.0)
+    assert presence_activity(state, 2.99) == 2
+    assert presence_activity(state, 3.0) == 1
+    selection.composing = true
+    assert observe_selection(mut state, selection.clone(), 9.0) && presence_activity(state, 40.0) == 2
+    assert observe_selection(mut state, selection.clone(), 68.0) && presence_activity(state, 69.0) == 0
+    selection.composing = false
+    selection.offset = 67108865
+    assert !observe_selection(mut state, selection.clone(), 72.0)
+}
+
+test "presence opens once per acknowledged visit and refreshes viewer lists only for editors" {
+    let visit = PresenceVisit { active: true, opened: false, next_list: 0.0, failures: 0 }
+    assert presence_request(visit, false, 0.0) == 1
+    assert presence_reply(mut visit, 1, 0.0, 1) == 0
+    assert presence_request(visit, false, 1.0) == 1
+    assert presence_reply(mut visit, 1, 1.0, 0) == 1250
+    assert presence_request(visit, true, 15.99) == 0
+    assert presence_request(visit, false, 16.0) == 0
+    assert presence_request(visit, true, 16.0) == 2
+    assert presence_reply(mut visit, 2, 16.0, 0) == 1250
+    assert presence_reply(mut visit, 0, 17.0, 1) == 0
+    assert presence_request(visit, true, 17.0) == 2
+    for delay in [1000u64, 2000, 4000, 8000, 16000, 16000] {
+        assert presence_reply(mut visit, 2, 18.0, 2) == delay
+    }
+    assert presence_reply(mut visit, 2, 20.0, 0) == 1250
+    assert presence_reply(mut visit, 0, 21.0, 2) == 1000
+}
+
+test "peer display keeps whole graphemes and clips crossed anchors within one row" {
+    let columns = PeerColumns {
+        first: 8, last: 2, pointer: 3, color: 0, selected: true, same_row: true, has_pointer: false
+    }
+    let label = "12345678901👩🏽‍💻"
+    assert project_presence(mut columns, "A", "${label}가@example.org") == label
+    assert columns.first == 2 && columns.pointer == 0
+    columns.same_row = false
+    columns.first = 8
+    columns.has_pointer = true
+    columns.pointer = 3
+    assert project_presence(mut columns, "A", "한글@example.org") == "한글"
+    assert columns.first == 8 && columns.pointer == 3 && columns.color == 0
+}
+
+
+test "background viewer lists never count as the first foreground visit" {
+    let visit = PresenceVisit { active: false, opened: false, next_list: 0.0, failures: 0 }
+    assert presence_request(visit, false, 0.0) == 0
+    assert presence_request(visit, true, 1.0) == 2
+    assert presence_reply(mut visit, 2, 1.0, 0) == 1250
+    visit.active = true
+    assert presence_request(visit, false, 2.0) == 1
+    assert presence_reply(mut visit, 1, 2.0, 0) == 1250
+    assert presence_request(visit, true, 3.0) == 0
+    assert presence_request(visit, true, 17.0) == 2
+    assert presence_reply(mut visit, 2, 17.0, 0) == 1250
+    assert presence_reply(mut visit, 0, 18.0, 1) == 0
+    assert presence_request(visit, false, 18.0) == 0
+    assert presence_request(visit, true, 18.0) == 2
+}

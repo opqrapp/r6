@@ -1,0 +1,90 @@
+namespace outline
+
+priv fn pin_header(space: Workspace, id: str) -> Option<PinHeader> needs { SQLite } fails { Issue } {
+    for db in [space.db, space.personal_db] {
+        if db == 0 { continue }
+        let rows = db_query(db, "SELECT document_id,content FROM rows WHERE id=?", [.Some(id.clone())])?
+        if rows.is_empty() { continue }
+        let .Ok(parts) = try db_decode_parts(rows[0].string(1)?) else { return .None }
+        let row = WorkspaceRow { id: id.clone(), content: parts, depth: 0 }
+        return .Some(PinHeader { owner: rows[0].string(0)?, title: navigation_title(row) })
+    }
+    .None
+}
+
+priv fn branch_key(b: Backend, space: Workspace, document: u64, row: u64)
+    -> str needs { Disk, SQLite } fails { Issue } {
+    let item = backend_entry(b, space, document)?
+    let .Some(doc) = b.documents.get_view(document) else { fail revision_conflict() }
+    let .Some(key) = doc.ids.lookup(row) else { fail revision_conflict() }
+    let .Some(header) = pin_header(space, key)? else { fail revision_conflict() }
+    if doc.revision != item.revision || header.owner != item.id { fail revision_conflict() }
+    key
+}
+
+priv fn pin_rows(mut b: Backend, space: Workspace, catalog: PinCatalog) -> str {
+    let result = Vec.new<PanelRow>()
+    let lines = Map.new<str,u64>()
+    let scanned = Set.new<u64>()
+    for pin in pin_destinations(catalog) {
+        let key = handle_for(mut b, space.key, pin.target.id)
+        let owner = 0u64
+        if pin.documentID is .Some(id) { owner = handle_for(mut b, space.key, id) }
+        let branch = 0u64
+        if pin.target.branch && owner != 0 {
+            if scanned.insert(owner) && b.documents.get_view(owner) is .Some(doc) {
+                for pair in doc.ids.entries() { lines.insert("${owner}:${pair.1}", pair.0) }
+            }
+            branch = lines.lookup("${owner}:${pin.target.id}") ?? 0
+        }
+        result.push(PanelRow { title: search_prefix(pin.title, 200), detail: pin.path.clone(),
+                               op: if pin.target.branch { 601 } else { 607 }, a: owner, b: key, branch })
+    }
+    std.json.encode(result)
+}
+
+priv fn backend_pins(mut b: Backend, op: u64, document: u64, row: u64)
+    -> str needs { Disk, SQLite, Defaults } fails { Issue } {
+    let space = current_space(b)?
+    if op >= 71 && op <= 74 && space_for(b, row) != space.key { fail invalid_entry() }
+    if op == 74 && space_for(b, document) != space.key { fail invalid_entry() }
+    let source = if op == 70 { branch_key(b, space, document, row)? } else { uuid_for(b, row) }
+    if op == 73 && backend_entry(b, space, row)?.kind != "document" { fail invalid_entry() }
+    let key = "r6.pins.${space.id}"
+    let migration = "r6.blood.pinMigration.${space.id}"
+    let legacy = setting_read(b.suite, migration) != "true"
+    let change = PinChange { stored: stored_strings(setting_read(b.suite, key)), favorites: [], documents: [],
+                             source: source.clone(), target: uuid_for(b, document) }
+    if legacy {
+        let saved = settings_map(setting_read(b.suite, "r6.blood.desktop.${space.id}"))
+        change.favorites = stored_strings((saved.lookup("favorites") ?? .Null).encode())
+    }
+    let entries = Map.new<str,PinEntry>()
+    for item in db_explorer_entries(space)? {
+        let doc = item.kind == "document"
+        if doc { change.documents.push(item.id.clone()) }
+        entries.insert(item.id.clone(), PinEntry { name: item.name.clone(), parent: item.parent.clone(), document: doc })
+    }
+    let missing = Issue { message: "즐겨찾기에 추가한 가지를 찾을 수 없습니다." }
+    let .Some(selection) = edited_pins(change, op) else {
+        if op == 71 { fail missing }
+        fail invalid_entry()
+    }
+    if legacy || (op != 69 && op != 71) {
+        setting_write(b.suite, key, std.json.encode(selection.stored), false)?
+        setting_write(b.suite, migration, "true", false)?
+    }
+    if op == 71 {
+        let .Some(header) = pin_header(space, source)? else { fail missing }
+        let target = handle_for(mut b, space.key, header.owner)
+        let _ = backend_open_document(mut b, target, false)?
+        let .Some(doc) = b.documents.get_view(target) else { fail revision_conflict() }
+        for pair in doc.ids.entries() { if pair.1 == source { return "[$target,${pair.0}]" } }
+        fail revision_conflict()
+    }
+    let headers = Map.new<str, PinHeader>()
+    for pin in selection.pins {
+        if pin.branch && pin_header(space, pin.id)? is .Some(header) { headers.insert(pin.id.clone(), move header) }
+    }
+    pin_rows(mut b, space, PinCatalog { entries, headers, pins: selection.pins.clone() })
+}

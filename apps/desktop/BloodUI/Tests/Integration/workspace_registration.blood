@@ -1,0 +1,76 @@
+namespace outline
+
+priv fn read_registration(item: WorkspaceCopy) -> (Option<SyncBinding>, Option<str>)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let space = open_package(item.path, false, true)?
+    defer close_package(space)
+    let binding = db_binding(space.db)?
+    let payload: Option<str> = if binding.is_some() { pending_sync(space.db)? } else { .None }
+    (binding, payload)
+}
+
+priv fn reject_replaced_registration(api: AccountAPI, mut library: Library, binding: SyncBinding)
+    needs { HTTP, AuthHost, SQLite, Disk, RankEntropy } fails { Issue } {
+    let group = organization_create(api, "등록 취소")?
+    let profile = account_me(api)?
+    let copy = registration_copy(mut library, api, profile, "교체한 공간", group.id, "")?
+    let replacement = copy.clone()
+    replacement.localID = uuid()
+    assert (try resume_registration(api, profile, replacement)) is .Err(_)
+    let store = open_package(copy.path, false, false)?
+    defer close_package(store)
+    enable_sync(store.db, binding, false)?
+    assert (try resume_registration(api, profile, copy)) is .Err(_)
+    assert account_workspaces(api, group.id, false)?.is_empty()
+    organization_delete(api, group.id)?
+}
+
+// Lose the HTTP reply, then lose the index update after binding the store.
+// Both retries must reuse the original request and the exact seed operation.
+priv fn exercise_registration(mut b: Backend)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, HTTP } fails { Issue } {
+    let copy = registration_copy(mut b.library, b.api, b.profile, "등록 복구", b.profile.personal, "")?
+    let registered = account_register(b.api, copy.organizationID, copy.name, copy.requestID)?
+    rebuild_choices(mut b)?
+    let key = space_handle(mut b, copy.requestID)
+    assert b.spaces[space_index(b, key)?].remote.is_empty()
+    assert (try call_desktop(mut b, 644, key, 1)) is .Err(_)
+    assert read_registration(copy)?.0.is_none()
+    let resumed = resume_registration(b.api, b.profile, copy)?
+    assert registered.id == resumed.id
+    let first = read_registration(copy)?
+    let .Some(binding) = first.0 else { fail invalid_entry() }
+    assert binding.workspace == registered.id && first.1.is_some()
+    let again = resume_registration(b.api, b.profile, copy)?
+    assert again.id == registered.id && read_registration(copy)? == first
+    let result = admin_request(mut b, 162, key, "")?
+    assert result.switched && current_space(b)?.remote == registered.id
+    let count = 0u64
+    for space in b.spaces {
+        if space.remote == registered.id { count += 1 }
+        assert space.key != key
+    }
+    assert count == 1
+    reject_replaced_registration(b.api, mut b.library, binding)?
+}
+
+priv fn live_registration() needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let suite = "com.opqrapp.r6.dev.${uuid()}"
+    let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+    let b = Backend { suite: suite.clone(), next_id: fixture_worker(), phase: "opening", library: Library { app: app.clone() } }
+    defer { stop_backend(mut b); WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    b.api = fixture_account(f, f.token, "Registration")?
+    b.profile = account_me(b.api)?
+    start_library(mut b, app)?
+    wait_for_catalog(mut b)?
+    exercise_registration(mut b)?
+}
+
+test "live workspace registration replays lost responses and refuses replaced copies before posting" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } {
+        if (try live_registration()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

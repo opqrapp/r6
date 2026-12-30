@@ -1,0 +1,98 @@
+namespace outline
+
+priv fn publication_change(reply: PublicationReply) -> PublicationRequest {
+    let .Ok(change) = try std.json.decode<PublicationRequest>(reply.mutation) else {
+        assert false
+        return PublicationRequest { action: "", version: "" }
+    }
+    change
+}
+
+test "publication periods and stale confirmations match the reviewed document" {
+    let state = publication_fixture(false)
+    let first = publication_panel(state, publication_command())
+    let unchanged = publication_panel(state, publication_followup(first, 159, "제목"))
+    assert unchanged.mutation == "{\"action\":\"create\",\"version\":\"\",\"source\":\"$OLD_ATTACHMENT\"}"
+    let bad = publication_panel(state, publication_followup(first, 242, "2000-01-01 00:00"))
+    assert bad.error == "지금보다 늦은 종료 시각을 입력하세요."
+    let wrong = publication_panel(state, publication_followup(first, 159, "제목 "))
+    assert wrong.error == "문서 이름을 다시 확인하세요."
+    let picked = publication_panel(state, publication_followup(first, 242, "일주일"))
+    let approve = publication_followup(picked, 159, "제목")
+    let reply = publication_panel(state, approve)
+    let update = publication_change(reply)
+    assert reply.revision == "1" && update.action == "create" && update.duration == .Some(604800)
+    assert update.source == .Some(OLD_ATTACHMENT) && update.expiresAt.is_none()
+    approve.target += 1
+    assert publication_panel(state, approve).error == "conflict"
+    approve.target -= 1
+    assert publication_panel(publication_fixture(true), approve).error == "conflict"
+    let changed = published_snapshot()
+    changed.source = NEW_ATTACHMENT
+    state.current = .Some(move changed)
+    assert publication_panel(state, approve).error == "conflict"
+}
+
+test "publication deadline must remain in the future until the final confirmation" {
+    let state = publication_fixture(true)
+    let first = publication_panel(state, publication_command())
+    let date = publication_followup(first, 242, "2050-04-20 15:01")
+    date.date = date.now + 1
+    let picked = publication_panel(state, date)
+    let request = publication_followup(picked, 247, "제목")
+    let change = publication_change(publication_panel(state, request))
+    assert change.action == "settings" && change.expiresAt == .Some(date.date)
+    assert change.source.is_none() && change.duration.is_none()
+    request.now = date.date
+    assert publication_panel(state, request).error == "종료 시각을 다시 선택하세요."
+    let hours = publication_panel(state, publication_followup(picked, 242, "1시간"))
+    let timed = publication_change(publication_panel(state, publication_followup(hours, 247, "제목")))
+    assert timed.duration == .Some(3600) && timed.expiresAt.is_none()
+    let day = publication_panel(state, publication_followup(hours, 242, "하루"))
+    assert publication_change(publication_panel(state, publication_followup(day, 247, "제목"))).duration == .Some(86400)
+}
+
+test "publication accepts a password only after the secure prompt and requires explicit removal" {
+    let state = publication_fixture(true)
+    state.locked = true
+    let first = publication_panel(state, publication_command())
+    assert publication_panel(state, publication_followup(first, 244, "")).error == "conflict"
+    let remove = publication_panel(state, publication_followup(first, 244, "해제"))
+    let forever = publication_panel(state, publication_followup(remove, 242, "무기한"))
+    let settings = publication_change(publication_panel(state, publication_followup(forever, 247, "제목")))
+    assert settings.action == "settings" && settings.password == .Some("") && settings.expiresAt == .Some(0)
+    let change = publication_panel(state, publication_followup(first, 243, ""))
+    assert publication_panel(state, publication_followup(change, 240, "임시 검사")).error == "conflict"
+    assert publication_panel(state, publication_followup(change, 159, "제목")).error == "conflict"
+    let prompt = publication_panel(state, publication_followup(change, 247, "제목"))
+    assert prompt.mutation.is_empty() && prompt.rows[1].op == 240 && prompt.revision.is_empty()
+    assert publication_panel(state, publication_followup(prompt, 160, "제목")).error == "conflict"
+    for invalid in ["", "  \t\r\n", "　", std.text.repeat("가", 86)] {
+        let rejected = publication_panel(state, publication_followup(prompt, 240, invalid))
+        assert !rejected.error.is_empty() && rejected.mutation.is_empty()
+    }
+    let secured = publication_panel(state, publication_followup(prompt, 240, "임시 검사"))
+    assert secured.draft.is_empty() && secured.rows.is_empty()
+    assert publication_change(secured).password == .Some("임시 검사")
+    let stop = publication_panel(state, publication_followup(change, 160, "제목"))
+    assert stop.mutation == "{\"action\":\"stop\",\"version\":\"v1\"}"
+}
+
+test "publication update and preview can switch between editions without carrying the page cursor" {
+    let state = publication_fixture(true)
+    let newer = published_snapshot()
+    newer.rows[0].content[0].text = .Some(std.text.repeat("새 내용", 310))
+    newer.source = NEW_ATTACHMENT
+    state.current = .Some(move newer)
+    let first = publication_panel(state, publication_command())
+    let page = publication_panel(state, publication_followup(first, 248, ""))
+    assert page.rows[page.rows.len() - 1].title == "[링크]"
+    let posted = publication_panel(state, publication_followup(page, 245, ""))
+    assert posted.rows[posted.rows.len() - 3].title == "기존"
+    assert posted.rows[posted.rows.len() - 3].detail == "1행 · 깊이 0 · 변경"
+    let current = publication_panel(state, publication_followup(posted, 246, ""))
+    assert current.rows[current.rows.len() - 1].op == 248
+    let update = publication_panel(state, publication_followup(current, 159, "제목"))
+    assert update.mutation == "{\"action\":\"update\",\"version\":\"v1\",\"source\":\"$NEW_ATTACHMENT\"}"
+    assert update.revision == "1"
+}

@@ -1,0 +1,71 @@
+namespace outline
+
+priv fn create_schema(db: u64, root: str) needs { SQLite, RankEntropy } fails { Issue } {
+    let .Ok(name) = try std.path.file_name(root) else { fail file_error() }
+    let title = name.clone()
+    let pos = name.len()
+    while pos > 1 {
+        pos -= 1
+        if name.byte(pos) != 46 { continue }
+        title = name[0..pos].clone()
+        break
+    }
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    if !schema_workspace(db) { fail db_error(db) }
+    let _ = db_apply(db, "INSERT INTO workspace VALUES(?,?,4)", [.Some(uuid()), .Some(title)])?
+    db_exec(db, "COMMIT")?
+}
+
+priv fn upgrade_package(db: u64, version: i64) needs { SQLite } fails { Issue } {
+    let _ = db_entries(db)?
+    if version <= 3 {
+        db_exec(db, "BEGIN IMMEDIATE")?
+        errdefer db_rollback(db)
+        if schema_ranks(db) != 0 { fail corrupt_data() }
+        db_exec(db, "COMMIT")?
+    }
+    db_exec(db, "CREATE INDEX IF NOT EXISTS link_target ON row_links(file_id)")?
+    if version != 1 && version != 4 && !schema_crdt(db) { fail db_error(db) }
+}
+
+// Only checked paths and trusted app directories enter here. Readers perform
+// their own validation inside the same transaction as their search snapshot.
+priv fn open_package(path: str, create: bool, reader: bool) -> Workspace
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    if !path.starts_with("/") || path.contains("\0") || (create && reader) { fail file_error() }
+    let .Ok(name) = try std.path.file_name(path) else { fail file_error() }
+    let parent = disk_value(10, directory_of(path))?
+    let root = std.path.join(parent, name)
+    if create { create_folder(root)? }
+    errdefer { if create { let _ = Disk.change(2, std.bytes.of_str(root), []) } }
+    let assets = "${root}/assets"
+    if create { create_folder(assets)? }
+    if file_stat(root)?.kind != 1 || file_stat(assets)?.kind != 1 { fail corrupt_data() }
+    let file = "${root}/workspace.sqlite"
+    reject_links(file)?
+    let db = db_open(file, create, reader)?
+    errdefer { let _ = sql_close(db) }
+    if create { create_schema(db, root)? }
+    let row = db_one(db, "SELECT id,name,version FROM workspace", [])?
+    let id = row.string(0)?
+    let title = row.string(1)?
+    let version = row.number(2)?
+    if version < 1 || version > 6 || title.is_empty() || (try std.Uuid.parse(id)) is .Err(_) { fail corrupt_data() }
+    if !reader { upgrade_package(db, version)? }
+    Workspace { id, name: title, root, db }
+}
+
+priv fn close_package(space: Workspace) needs { SQLite } {
+    if space.personal_db != 0 && space.personal_db != space.db { let _ = sql_close(space.personal_db) }
+    if space.db != 0 { let _ = sql_close(space.db) }
+}
+
+priv fn db_bump(db: u64, document: str) -> i64 needs { SQLite } fails { Issue } {
+    let current = db_revision(db, document)?
+    if current == 0x7fffffffffffffff { fail corrupt_data() }
+    let next = current + 1
+    let count = db_apply(db, "UPDATE entries SET revision=? WHERE id=?", [.Some("$next"), .Some(document.clone())])?
+    if count != 1 { fail revision_conflict() }
+    next
+}

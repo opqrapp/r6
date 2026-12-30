@@ -1,0 +1,40 @@
+namespace outline
+
+priv fn add_private_link(store: Workspace, source: WorkspaceEntry, page: WorkspaceEntry)
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let row = db_rows(store.db, source.id)?[0].clone()
+    row.content = [StoredPart { kind: "link", file_id: .Some(page.id.clone()), name: .Some(page.name.clone()) }]
+    let request = SaveRequest { id: source.id.clone(), revision: source.revision,
+                                partial: true, rows: [row], page: .Some(page.clone()) }
+    let _ = db_save(store, request)?
+}
+
+priv fn check_private_link() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/초안 페이지.r6workspace", true, false)?
+    defer close_package(space)
+    let folder = create_entry(space, "folder", "기획", .None, [], .None)?
+    let ordinary = create_entry(space, "document", "회의", .None, [], .None)?
+    let before = db_entries(space.db)?
+    let source = create_personal(mut space, "원본", .Some(folder.id.clone()), [])?
+    let store = personal_store(space)?
+    let page = WorkspaceEntry { id: uuid(), name: "세부 기획", kind: "document", personal: true, revision: 1 }
+    assert (try add_private_link(space, ordinary, page)) is .Err(_)
+    let stale = source.clone()
+    stale.revision += 1
+    assert (try add_private_link(store, stale, page)) is .Err(_)
+    assert !workspace_index(db_entries(store.db)?).contains(page.id)
+    add_private_link(store, source, page)?
+    let .Some(added) = workspace_index(db_explorer_entries(space)?).lookup(page.id) else { fail invalid_entry() }
+    assert added.personal && added.parent == .Some(folder.id.clone())
+    assert db_entries(space.db)? == before
+    assert db_rows(store.db, source.id)?[0].content[0].file_id == .Some(page.id.clone())
+    assert db_rows(store.db, added.id)?[0].content[0].text == .Some(page.name.clone())
+}
+
+test "workspace draft page and link commit together under the same private collection" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try check_private_link()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

@@ -6,6 +6,7 @@ extern void handleAttachmentEffect(HGInputView *view, uint64_t effect, NSString 
 extern void showEditorFonts(HGInputView *view, NSString *current);
 extern void showSidebarMenu(HGInputView *view, NSString *payload);
 extern void showCodeLanguages(HGInputView *view, NSString *payload);
+extern bool dp_invitation_link(const void *url);
 extern bool dp_outline_path(const uint8_t *path, size_t length);
 extern void *dp_file_choice(uint64_t target);
 extern bool dp_check_file_choice(const void *choice);
@@ -143,7 +144,7 @@ static char pollKey, queueKey, fontKey;
         return;
     }
     if (!url.isFileURL) {
-        if ([url.host isEqualToString:@"invitations"] || [url.path isEqualToString:@"/invitations"])
+        if (dp_invitation_link((__bridge const void *)url))
             [self send:(HGEvent){.op = 109, .a = 4} text:nil];
         else [self send:(HGEvent){.op = 233} text:url.absoluteString];
         return;

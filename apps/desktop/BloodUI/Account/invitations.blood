@@ -1,0 +1,139 @@
+namespace outline
+
+@derive(std.Json, Eq)
+priv struct OrganizationInvitation {
+    id: str
+    organizationID: str
+    organizationName: str
+    email: str
+    inviterEmail: str
+    message: Option<str> = .None
+    mailStatus: str
+    expiresAt: i64
+    replacesShares: bool
+}
+
+@derive(std.Json)
+priv struct InvitationDirectory { invitations: Vec<OrganizationInvitation> }
+
+@derive(std.Json)
+priv struct InvitationInput {
+    email: str
+    @std.Json(omit_empty)
+    message: Option<str> = .None
+}
+
+@derive(std.Json, Copy)
+priv struct InvitationDecision { replaceShares: bool }
+
+priv fn invitation_message(text: str) -> str fails { Issue } {
+    let normalized = text.replace("\r\n", "\n")
+    for c in normalized.chars() {
+        if c != 10 && (c < 32 || (c >= 127 && c <= 159)) {
+            fail Issue { message: "초대 메시지에 줄바꿈 외의 제어 문자를 넣을 수 없습니다." }
+        }
+    }
+    let value = account_trim(normalized)
+    let count = 0u64
+    for _ in value.chars() {
+        count += 1
+        if count > 240 { fail Issue { message: "초대 메시지는 240자까지 입력할 수 있습니다." } }
+    }
+    value
+}
+
+priv fn check_invitation(invite: OrganizationInvitation, group: str) fails { Issue } {
+    if !is_uuid(invite.id) || !is_uuid(invite.organizationID) ||
+       (!group.is_empty() && group != invite.organizationID) || !account_name_valid(invite.organizationName) ||
+       invite.inviterEmail.is_empty() || invite.inviterEmail.len() > 512 || invite.expiresAt <= 0 { fail invalid_account() }
+    for c in invite.inviterEmail.chars() { if account_control(c) { fail invalid_account() } }
+    let status = invite.mailStatus
+    if status != "sending" && status != "sent" && status != "failed" && status != "disabled" { fail invalid_account() }
+    let message = invite.message.clone() ?? ""
+    let .Ok(address) = try invitation_email(invite.email) else { fail invalid_account() }
+    let .Ok(note) = try invitation_message(message) else { fail invalid_account() }
+    if invite.email != address || message != note { fail invalid_account() }
+}
+
+priv fn organization_invitations(api: AccountAPI, group: str) -> Vec<OrganizationInvitation> needs { HTTP } fails { Issue } {
+    let path = if group.is_empty() { "invitations" } else { "${organization_path(group)?}/invitations" }
+    let bytes = match try account_http(api, "GET", path, "") {
+        .Ok(data) => data
+        .Err(issue) => {
+            // Servers predating invitations have no list endpoint.
+            if issue.code == 404 { return [] }
+            fail issue
+        }
+    }
+    let directory = account_decode<InvitationDirectory>(bytes)?
+    if directory.invitations.len() > 128 { fail invalid_account() }
+    let seen = Set.new<str>()
+    for invite in directory.invitations {
+        check_invitation(invite, group)?
+        if !seen.insert(invite.id.clone()) { fail invalid_account() }
+    }
+    std.mem.take(mut directory.invitations)
+}
+
+priv fn invitation_request(api: AccountAPI, method: str, path: str, body: str) -> Vec<u8> needs { HTTP } fails { Issue } {
+    match try account_http(api, method, path, body) {
+        .Ok(bytes) => bytes
+        .Err(issue) => {
+            let sending = path.ends_with("/invitations")
+            let reason = match issue.code {
+                400 => "이메일 주소를 확인하세요."
+                403 => "이 계정으로는 초대를 처리할 수 없습니다."
+                404 => if sending { "이 조직에서 초대할 수 없습니다. 조직과 서버 버전을 확인하세요." }
+                       else { "초대가 만료되었거나 취소되었습니다. 초대받은 계정인지 확인하세요." }
+                409 => if sending { "이미 조직에 참여했거나 이메일을 확인할 수 없습니다." }
+                       else { "초대나 공유 권한이 바뀌었습니다. 새로 고친 뒤 다시 확인하세요." }
+                507 => "조직, 멤버 또는 대기 중인 초대 수가 한도에 도달했습니다."
+                _ => { fail issue }
+            }
+            fail Issue { message: reason, code: issue.code }
+        }
+    }
+}
+
+priv fn sent_invitation(bytes: [u8], group: str, email: str) -> OrganizationInvitation fails { Issue } {
+    let sent = account_decode<OrganizationInvitation>(bytes)?
+    check_invitation(sent, group)?
+    if std.text.lower(sent.email) != std.text.lower(email) { fail invalid_account() }
+    sent
+}
+
+priv fn organization_invite(api: AccountAPI, group: str, email: str, message: str) -> OrganizationInvitation
+        needs { HTTP } fails { Issue } {
+    let path = organization_path(group)?
+    let text = invitation_message(message)?
+    let request = InvitationInput { email: invitation_email(email)? }
+    if !text.is_empty() { request.message = .Some(text.clone()) }
+    let bytes = invitation_request(api, "POST", "$path/invitations", std.json.encode(request))?
+    let result = sent_invitation(bytes, group, request.email)?
+    if (result.message.clone() ?? "") != text {
+        fail Issue { message: "이미 보낸 초대가 있습니다. 새 메시지는 전송되지 않았습니다." }
+    }
+    result
+}
+
+priv fn organization_respond(api: AccountAPI, invite: OrganizationInvitation, accept: bool) needs { HTTP } fails { Issue } {
+    check_invitation(invite, "")?
+    let path = "invitations/${invite.id}"
+    if accept {
+        let body = std.json.encode(InvitationDecision { replaceShares: invite.replacesShares })
+        let _ = invitation_request(api, "POST", "$path/accept", body)?
+    } else {
+        let _ = invitation_request(api, "DELETE", path, "")?
+    }
+}
+
+priv fn organization_resend(api: AccountAPI, invite: OrganizationInvitation, resend: bool) needs { HTTP } fails { Issue } {
+    check_invitation(invite, "")?
+    let path = "${organization_path(invite.organizationID)?}/invitations/${invite.id}"
+    if resend {
+        let bytes = invitation_request(api, "POST", "$path/resend", "")?
+        let _ = sent_invitation(bytes, invite.organizationID, invite.email)?
+    } else {
+        let _ = invitation_request(api, "DELETE", path, "")?
+    }
+}

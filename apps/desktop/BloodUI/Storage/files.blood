@@ -1,0 +1,108 @@
+namespace outline
+
+priv shareable extern service Disk {
+    fn stat(path: [u8], mut info: [i64]) -> i64 = "dp_disk_stat"
+    fn value(op: u64, path: [u8], mut out: [u8]) -> u64 = "dp_disk_value"
+    fn change(op: u64, path: [u8], data: [u8]) -> bool = "dp_disk_change"
+    fn open(path: [u8], mode: u64) -> i64 = "dp_disk_open"
+    fn read(fd: i64, mut bytes: [u8]) -> i64 = "dp_disk_read"
+    fn write(fd: i64, bytes: [u8]) -> bool = "dp_disk_write"
+    fn close(fd: i64, sync: bool) -> bool = "dp_disk_close"
+}
+
+priv struct FileInfo {
+    kind: i64
+    size: i64
+    links: i64
+    identity: str
+}
+priv struct FileDigest { size: i64, hash: str }
+
+priv fn file_error() -> Issue { Issue { message: "파일을 읽거나 저장할 수 없습니다. 경로와 접근 권한을 확인하세요." } }
+
+priv fn file_stat(path: str) -> FileInfo needs { Disk } fails { Issue } {
+    let info = Vec.filled<i64>(6, 0)
+    let kind = Disk.stat(std.bytes.of_str(path), mut info)
+    if kind < 0 { fail file_error() }
+    let identity = "${info[0]}-${info[1]}-${info[2]}-${info[4]}-${info[5]}"
+    FileInfo { kind, size: info[2], links: info[3], identity }
+}
+
+priv fn disk_value(op: u64, path: str) -> str needs { Disk } fails { Issue } {
+    let buffer = Vec.filled<u8>(1024, 0)
+    let n = Disk.value(op, std.bytes.of_str(path), mut buffer)
+    if n > 0x4000000 { fail file_error() }
+    if n > buffer.len() {
+        buffer = Vec.filled<u8>(n, 0)
+        if Disk.value(op, std.bytes.of_str(path), mut buffer) != n { fail file_error() }
+    }
+    buffer.truncate(n)
+    let .Ok(result) = try std.text.from_utf8(buffer) else { fail file_error() }
+    result
+}
+
+priv fn file_list(path: str) -> Vec<str> needs { Disk } fails { Issue } {
+    let data = disk_value(6, path)?
+    let .Ok(files) = try std.json.decode<Vec<str>>(data) else { fail file_error() }
+    files
+}
+
+priv fn file_remove(path: str) needs { Disk } {
+    let _ = Disk.change(1, std.bytes.of_str(path), [])
+}
+
+priv fn file_move(from: str, to: str) needs { Disk } fails { Issue } {
+    if !Disk.change(3, std.bytes.of_str(from), std.bytes.of_str(to)) { fail file_error() }
+}
+
+priv fn file_read(path: str, limit: u64) -> Vec<u8> needs { Disk } fails { Issue } {
+    let info = file_stat(path)?
+    if info.kind != 2 || info.links != 1 || info.size < 0 || info.size.to_u64() > limit { fail file_error() }
+    let fd = Disk.open(std.bytes.of_str(path), 0)
+    if fd < 0 { fail file_error() }
+    defer { let _ = Disk.close(fd, false) }
+    let data = Vec.filled<u8>(info.size.to_u64(), 0)
+    let offset = 0u64
+    while offset < data.len() {
+        let n = Disk.read(fd, mut data[offset..])
+        if n <= 0 { fail file_error() }
+        offset += n.to_u64()
+    }
+    let tail = Vec.filled<u8>(1, 0)
+    if Disk.read(fd, mut tail) != 0 { fail file_error() }
+    data
+}
+
+priv fn file_write(path: str, bytes: [u8], replace: bool) needs { Disk } fails { Issue } {
+    if replace {
+        if !Disk.change(4, std.bytes.of_str(path), bytes) { fail file_error() }
+        return
+    }
+    let fd = Disk.open(std.bytes.of_str(path), 1)
+    if fd < 0 { fail file_error() }
+    let ok = Disk.write(fd, bytes)
+    if !Disk.close(fd, true) || !ok {
+        file_remove(path)
+        fail file_error()
+    }
+}
+
+priv fn copy_digest(path: str, output: i64) -> FileDigest needs { Disk } fails { Issue } {
+    let fd = Disk.open(std.bytes.of_str(path), 0)
+    if fd < 0 { fail file_error() }
+    defer { let _ = Disk.close(fd, false) }
+    let chunk = Vec.filled<u8>(1048576, 0)
+    let size = 0i64
+    let hash = std.crypto.Sha256.new()
+    loop {
+        let n = Disk.read(fd, mut chunk)
+        if n == 0 { break }
+        if n < 0 || n > 0x7fffffffffffffff - size { fail file_error() }
+        size += n
+        hash.update(chunk[0..n.to_u64()])
+        if output >= 0 && !Disk.write(output, chunk[0..n.to_u64()]) { fail file_error() }
+    }
+    FileDigest { size, hash: std.enc.hex_str(hash.finish()) }
+}
+
+priv fn file_digest(path: str) -> FileDigest needs { Disk } fails { Issue } { copy_digest(path, -1)? }

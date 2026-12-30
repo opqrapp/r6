@@ -1,0 +1,122 @@
+namespace outline
+
+// All schema changes run on the connection that owns the transaction.
+// Versions 1/4 are local, 2/5 are synced, and 3/6 are account-bound.
+
+priv fn schema_workspace(db: u64) -> bool needs { SQLite } {
+    return sql_execute(db, std.ffi.cstr_static(r#"
+        CREATE TABLE workspace (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, version INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE assets (
+            id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, format TEXT NOT NULL,
+            size INTEGER NOT NULL CHECK(size >= 0), hash TEXT NOT NULL UNIQUE
+        ) STRICT;
+        CREATE TABLE entries (
+            id TEXT PRIMARY KEY, parent TEXT REFERENCES entries(id), name TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('folder','document','file')),
+            revision INTEGER NOT NULL, asset_id TEXT REFERENCES assets(id),
+            CHECK((kind='document' AND revision>0) OR (kind!='document' AND revision=0)),
+            CHECK((kind='file') = (asset_id IS NOT NULL))
+        ) STRICT;
+        CREATE UNIQUE INDEX sibling_names ON entries(ifnull(parent,''),name);
+        CREATE TABLE rows (
+            id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES entries(id),
+            parent_id TEXT, rank TEXT NOT NULL CHECK(length(rank) BETWEEN 1 AND 512 AND rank NOT GLOB '*[^0-9a-f]*' AND substr(rank,-1)<>'0'), content TEXT NOT NULL,
+            UNIQUE(document_id,id),
+            FOREIGN KEY(document_id,parent_id) REFERENCES rows(document_id,id) DEFERRABLE INITIALLY DEFERRED
+        ) STRICT;
+        CREATE INDEX row_order ON rows(document_id,parent_id,rank);
+        CREATE TABLE row_assets (
+            row_id TEXT REFERENCES rows(id) ON DELETE CASCADE,
+            asset_id TEXT REFERENCES assets(id), PRIMARY KEY(row_id,asset_id)
+        ) STRICT;
+        CREATE TABLE row_links (
+            row_id TEXT REFERENCES rows(id) ON DELETE CASCADE,
+            file_id TEXT REFERENCES entries(id), PRIMARY KEY(row_id,file_id)
+        ) STRICT;
+    "#))
+}
+
+priv fn schema_sync(db: u64) -> bool needs { SQLite } {
+    return sql_execute(db, std.ffi.cstr_static(r#"
+        CREATE TABLE sync_state (
+            server TEXT NOT NULL, workspace TEXT NOT NULL, cursor INTEGER NOT NULL CHECK(cursor>=0)
+        ) STRICT;
+        CREATE TABLE sync_versions (
+            entry TEXT PRIMARY KEY REFERENCES entries(id), operation TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE sync_outbox (
+            position INTEGER PRIMARY KEY, operation TEXT NOT NULL UNIQUE, payload TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE sync_pending (
+            entry TEXT REFERENCES entries(id), position INTEGER REFERENCES sync_outbox(position) ON DELETE CASCADE,
+            mergeable INTEGER NOT NULL, PRIMARY KEY(entry,position)
+        ) STRICT;
+        CREATE INDEX sync_position ON sync_pending(position);
+        UPDATE workspace SET version=5;
+    "#))
+}
+
+priv fn schema_account(db: u64) -> bool needs { SQLite } {
+    return sql_execute(db, std.ffi.cstr_static(r#"
+        CREATE TABLE account_binding (
+            user_id TEXT NOT NULL, organization_id TEXT NOT NULL,
+            local_only INTEGER NOT NULL CHECK(local_only IN (0,1))
+        ) STRICT;
+        UPDATE workspace SET version=6;
+    "#))
+}
+
+priv fn schema_crdt(db: u64) -> bool needs { SQLite } {
+    return sql_execute(db, std.ffi.cstr_static(r#"
+        CREATE TABLE IF NOT EXISTS sync_crdt (
+            row TEXT PRIMARY KEY, spans TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS sync_previous (
+            position INTEGER PRIMARY KEY REFERENCES sync_outbox(position) ON DELETE CASCADE,
+            changes TEXT NOT NULL
+        ) STRICT;
+    "#))
+}
+
+priv fn schema_integer(db: u64, query: std.ffi.CStr) -> Option<i64> needs { SQLite } {
+    let stmt = sql_prepare(db, query)
+    if stmt == 0 { return .None }
+    defer { let _ = sql_finalize(stmt) }
+    let value = 0i64
+    if sql_step(stmt) != 1 || !sql_number(stmt, 0, mut value) || sql_step(stmt) != 0 { return .None }
+    .Some(value)
+}
+
+// The caller acquires BEGIN IMMEDIATE before inspecting the version. Reject
+// inconsistent sibling positions before touching either table or pending edits.
+priv fn schema_ranks(db: u64) -> i32 needs { SQLite } {
+    let .Some(version) = schema_integer(db, c"SELECT version FROM workspace") else { return 1 }
+    if version < 1 || version > 6 { return 1 }
+    if version >= 4 { return 0 }
+    let invalid = schema_integer(db, std.ffi.cstr_static(r#"
+        SELECT EXISTS(SELECT 1 FROM rows GROUP BY document_id,parent_id
+          HAVING min(position)<>0 OR max(position)<>count(*)-1 OR count(DISTINCT position)<>count(*))
+    "#))
+    if invalid != .Some(0) { return 1 }
+    if !sql_execute(db, std.ffi.cstr_static(r#"
+        DROP INDEX IF EXISTS row_order;
+        ALTER TABLE rows ADD COLUMN rank TEXT NOT NULL DEFAULT '8' CHECK(length(rank) BETWEEN 1 AND 512 AND rank NOT GLOB '*[^0-9a-f]*' AND substr(rank,-1)<>'0');
+        UPDATE rows SET rank=printf('8%016x8',position);
+        ALTER TABLE rows DROP COLUMN position;
+        CREATE INDEX row_order ON rows(document_id,parent_id,rank);
+        UPDATE workspace SET version=version+3;
+    "#)) { return 2 }
+    if version != 1 && !sql_execute(db, c"ALTER TABLE sync_pending RENAME COLUMN content_only TO mergeable") {
+        return 2
+    }
+    let check = sql_prepare(db, c"PRAGMA foreign_key_check")
+    if check == 0 { return 2 }
+    defer { let _ = sql_finalize(check) }
+    match sql_step(check) {
+        0 => 0
+        1 => 1
+        _ => 2
+    }
+}

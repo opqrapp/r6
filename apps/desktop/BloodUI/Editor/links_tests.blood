@@ -1,0 +1,80 @@
+namespace outline
+
+test "automatic web links use UTF-16 ranges across Korean prose, emoji and attachment separators" {
+    let prefix = "👩🏽‍💻 참고 “"
+    let address = "Https://예시.한국/한글?x=가&next=www.example.com#위치"
+    let between = "”와 ("
+    let next = "wWw.한글.com/검색"
+    let links = automatic_links("$prefix$address$between$next)!", [])
+    assert links.len() == 2
+    assert links[0].start == units(prefix) && links[0].len == units(address)
+    assert links[0].href == address
+    assert links[1].start == units("$prefix$address$between") && links[1].len == units(next)
+    assert links[1].href == "https://$next"
+
+    let text = "https://a.com\u{e000}www.b.org\u{f8ff}https://c.net\u{fffc}"
+    let separated = automatic_links(text, [])
+    assert separated.len() == 3 && separated[1].href == "https://www.b.org"
+    for run in separated {
+        let value = substring(text, Span { start: run.start, len: run.len })
+        assert !has_tokens(value) && !value.contains("\u{fffc}")
+    }
+}
+
+test "automatic web links accept local addresses and reject malformed or oversized URLs" {
+    for url in ["http://localhost:8080", "http://127.0.0.1:80/", "https://[::1]:443", "https://a.co/a%20b"] {
+        let links = automatic_links(url, [])
+        assert links.len() == 1 && links[0].href == url
+    }
+    for bad in ["문장 끝.", "https://", "www.", "www.example", "example.org", "mailto:www.example.org",
+                "foo@www.example.com", "abc.www.example.com", "www.example.com@example.org",
+                "글자https://example.com", "ftp://www.example.com", "https://user:pass@example.org",
+                "https://example.org:0", "http://example.org:65536", "https://example.org/a%2",
+                "https://example.org/a\\b"] {
+        assert automatic_links(bad, []).is_empty()
+    }
+    let long = std.text.Builder.with_capacity(2070)
+    long.push_str("https://example.org/")
+    for _ in 0..2048 { long.push_str("a") }
+    assert automatic_links(long.finish(), []).is_empty()
+}
+
+test "a manual link, code or unlink mark on just the path suppresses that automatic address" {
+    let prefix = "📚 (www.example.org/"
+    let path = "기획🌱"
+    let next = "https://example.org/next"
+    let text = "$prefix$path). 참고 $next!"
+    let part = Span { start: units(prefix), len: units(path) }
+    let other = "https://other.example.org"
+    let s = ready_input(text)
+    assert select_input(mut s, part)
+    assert inline_command(mut s, 8, "") && link_at(s, 4).is_empty()
+    assert inline_command(mut s, 8, "") && inline_command(mut s, 1, "")
+    assert link_at(s, 4) == "https://www.example.org/$path"
+    assert inline_command(mut s, 16, other) && link_at(s, 4).is_empty()
+    assert link_at(s, part.start) == other
+    assert inline_command(mut s, 16, "")
+    assert link_at(s, 4).is_empty() && link_at(s, part.start).is_empty()
+    assert link_at(s, units("$prefix$path). 참고 ")) == next && s.base.text == text
+    let .Some(runs) = s.saved.runs.lookup(1) else { assert false; return }
+    assert runs.len() == 1 && runs[0].marks == 17 && runs[0].href.is_empty()
+    assert inline_command(mut s, 16, other) && link_at(s, part.start) == other
+    let .Some(relinked) = s.saved.runs.lookup(1) else { assert false; return }
+    assert relinked.len() == 1 && relinked[0].marks == 1
+}
+
+test "a caret follows a shared link across formatting but leaves the next destination alone" {
+    let s = ready_input("🎯기획안둘 끝")
+    let first = Span { start: 2, len: 3 }
+    let next = "https://example.org/second"
+    assert select_input(mut s, first) && inline_command(mut s, 16, "https://example.org/first")
+    assert select_input(mut s, Span { start: 2, len: 2 }) && inline_command(mut s, 1, "")
+    assert select_input(mut s, Span { start: 5, len: 1 }) && inline_command(mut s, 16, next)
+    for column in 2..5 {
+        assert select_input(mut s, caret_at(column))
+        assert caret_link_span(s, s.base.lines[0]) == first
+    }
+    assert inline_command(mut s, 16, "")
+    assert link_at(s, 2).is_empty() && link_at(s, 4).is_empty() && link_at(s, 5) == next
+    assert s.base.text == "🎯기획안둘 끝" && s.saved.selection.span == caret_at(4)
+}

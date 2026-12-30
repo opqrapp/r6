@@ -1,0 +1,184 @@
+namespace outline
+
+@derive(std.Json, Eq)
+priv struct WorkspaceCopy {
+    name: str
+    path: str
+    localID: str
+    organizationID: str
+    requestID: str
+    @std.Json(omit_empty)
+    remoteID: Option<str> = .None
+    @std.Json(omit_empty)
+    isDefault: Option<bool> = .None
+    @std.Json(omit_empty)
+    isRecovery: Option<bool> = .None
+    @std.Json(omit_empty)
+    access: Option<CollaborationAccess> = .None
+}
+
+priv struct Library {
+    app: AppPaths = AppPaths { support: "", bundle: "" }
+    root: str = ""
+    denied_key: str = ""
+    copies: Vec<WorkspaceCopy> = []
+    denied: Set<str> = Set.new<str>()
+}
+
+priv fn library_index(library: Library) -> str needs { Disk } fails { Issue } {
+    let path = "${library.root}/copies.json"
+    let _ = check_path(library.app, path, "Workspaces")?
+    let kind = file_stat(path)?.kind
+    if kind != 0 && kind != 2 { fail Issue { message: "워크스페이스 목록 파일을 확인해 주세요." } }
+    path
+}
+
+priv fn load_library(app: AppPaths, api: AccountAPI, suite: str) -> Library
+    needs { Disk, Defaults } fails { Issue } {
+    let directory = app_folder(app, "Workspaces")?
+    let digest = sha_hex(std.bytes.of_str("${api.server}\0${api.user}"))
+    let root = private_folder("$directory/$digest")?
+    let library = Library { app: app.clone(), root, denied_key: "r6.deniedWorkspaces.$digest" }
+    let blocked = setting_read(suite, library.denied_key)
+    if (try std.json.decode<Vec<str>>(blocked)) is .Ok(ids) {
+        for id in move ids { let _ = library.denied.insert(move id) }
+    }
+    let file = library_index(library)?
+    if file_stat(file)?.kind == 0 { return library }
+    let bytes = file_read(file, 0x1000000)?
+    let .Ok(data) = try std.text.from_utf8(bytes) else { fail corrupt_data() }
+    let .Ok(items) = try std.json.decode<Vec<WorkspaceCopy>>(data) else { fail corrupt_data() }
+    let primary: Option<str> = .None
+    for item in items {
+        if item.isDefault == .Some(true) { primary = item.remoteID.clone(); break }
+    }
+    if primary.is_some() {
+        for i in 0..items.len() {
+            if items[i].remoteID == primary && items[i].isRecovery.is_none() {
+                items[i].isRecovery = .Some(items[i].isDefault != .Some(true))
+            }
+        }
+    }
+    library.copies = move items
+    library
+}
+
+priv fn valid_space_name(value: str) -> bool {
+    let name = value.trim()
+    workspace_valid_name(name) && name.len() <= 180 && !name.starts_with(".") && !name.contains(":")
+}
+
+priv fn library_destination(library: Library, name: str) -> str needs { Disk, RankEntropy } fails { Issue } {
+    let directory = std.path.join(library.root, uuid())
+    let _ = check_path(library.app, directory, "Workspaces")?
+    create_folder(directory)?
+    let base = if valid_space_name(name) && name.len() <= 180 && fits_filename(name)? {
+        name.clone()
+    } else { "워크스페이스" }
+    "$directory/$base.r6workspace"
+}
+
+priv fn save_copies(mut library: Library, move items: Vec<WorkspaceCopy>) needs { Disk } fails { Issue } {
+    let file = library_index(library)?
+    let value = std.json.encode(items)
+    if value.len() > 0x1000000 { fail account_size() }
+    file_write(file, std.bytes.of_str(value), true)?
+    library.copies = move items
+}
+
+priv fn remember_copy(mut library: Library, copy: WorkspaceCopy) needs { Disk } fails { Issue } {
+    let _ = check_path(library.app, copy.path, "Workspaces")?
+    let items: Vec<WorkspaceCopy> = [copy.clone()]
+    for old in library.copies {
+        if old.path == copy.path { continue }
+        let item = old.clone()
+        if copy.isDefault == .Some(true) { item.isDefault = .None }
+        items.push(move item)
+    }
+    save_copies(mut library, move items)?
+}
+
+priv fn visible_copy(library: Library, item: WorkspaceCopy, profile: AccountProfile, include_recovery: bool = false)
+    -> bool needs { Disk } {
+    if !include_recovery && item.isRecovery == .Some(true) { return false }
+    if library.denied.contains(item.remoteID.clone() ?? "") { return false }
+    if (try check_path(library.app, item.path, "Workspaces")) is .Err(_) { return false }
+    let .Ok(info) = try file_stat(item.path) else { return false }
+    if info.kind != 1 { return false }
+    for group in profile.organizations {
+        if group.id == item.organizationID { return organization_allows(group, item.access) }
+    }
+    false
+}
+
+priv fn choose_binding(api: AccountAPI, profile: AccountProfile, remote: AccountWorkspace) -> SyncBinding fails { Issue } {
+    for group in profile.organizations {
+        if group.id != remote.org || !organization_allows(group, workspace_access(remote)) { continue }
+        let owner = WorkspaceAccount { user: api.user.clone(), org: group.id.clone(), local_only: api.local,
+                                       document: remote.document.clone() ?? "" }
+        return SyncBinding { server: api.server.clone(), workspace: remote.id.clone(), account: .Some(owner) }
+    }
+    fail Issue { code: 404, message: "워크스페이스를 찾을 수 없습니다." }
+}
+
+priv fn local_choice(item: WorkspaceCopy, api: AccountAPI) -> Workspace {
+    let space = Workspace { id: item.localID.clone(), name: item.name.clone(), root: item.path.clone(), db: 0,
+                            org: item.organizationID.clone(), request_id: item.requestID.clone(), server: api.server.clone(),
+                            remote: item.remoteID.clone() ?? "", local_only: api.local,
+                            default_space: item.isDefault == .Some(true), recovery: item.isRecovery == .Some(true) }
+    apply_grant(mut space, item.access)
+    space
+}
+
+priv fn apply_grant(mut space: Workspace, access: Option<CollaborationAccess>) {
+    if access is .Some(grant) {
+        space.grant = grant.document.clone() ?? ""
+        space.role = grant.role.clone()
+        space.shared = grant.role != "owner" && grant.inherited != .Some(true)
+        space.writable = grant.role != "viewer"
+        space.organize = space.writable && space.grant.is_empty()
+    }
+}
+
+// Match a remote choice only to its own package. Never fall back to a
+// different package in the same organization, even when both are empty.
+priv fn library_choices(library: Library, api: AccountAPI, profile: AccountProfile, available: Vec<AccountWorkspace>)
+    -> Vec<Workspace> needs { Disk } {
+    let copies = Map.new<str, WorkspaceCopy>()
+    let order = Vec.new<str>()
+    for item in library.copies {
+        if !visible_copy(library, item, profile) { continue }
+        let id = item.remoteID.clone() ?? item.requestID.clone()
+        if !copies.contains(id) { order.push(id.clone()) }
+        else if item.isDefault != .Some(true) { continue }
+        copies.insert(id, item.clone())
+    }
+    let result = Vec.new<Workspace>()
+    for remote in available {
+        if (try choose_binding(api, profile, remote)) is .Err(_) || library.denied.contains(remote.id) { continue }
+        let space = Workspace { id: "", name: remote.name.clone(), root: "", db: 0, org: remote.org.clone(),
+                                local_only: api.local, remote: remote.id.clone(), server: api.server.clone() }
+        if copies.remove(remote.id) is .Some(item) && item.organizationID == remote.org {
+            space = local_choice(item, api)
+        }
+        space.name = remote.name.clone()
+        space.published = remote.published
+        space.default_space = remote.primary ?? space.default_space
+        apply_grant(mut space, workspace_access(remote))
+        result.push(move space)
+    }
+    for id in order {
+        if copies.remove(id) is .Some(item) { result.push(local_choice(item, api)) }
+    }
+    result
+}
+
+priv fn fits_filename(name: str) -> bool needs { Disk } fails { Issue } {
+    if name.len() > 255 { return false }
+    let marks = 0u64
+    for mark in disk_value(11, name)?.chars() {
+        if std.text.combining_class(mark) == 0 { marks = 0 }
+        else { marks += 1; if marks >= 32 { return false } }
+    }
+    true
+}

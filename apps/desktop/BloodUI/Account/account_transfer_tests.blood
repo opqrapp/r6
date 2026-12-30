@@ -1,0 +1,98 @@
+namespace outline
+
+test "account transfer validates approval, exact reply identity and request field names" {
+    let source = WorkspaceEntry { id: ACCOUNT_DOCUMENT, kind: "document", name: "출시안" }
+    let target = WorkspaceEntry { id: ACCOUNT_SPACE, kind: "folder", name: "자료" }
+    let plan = TransferPlan {
+        source: ACCOUNT_ALICE, target: ACCOUNT_BOB, title: "테스트", roots: [source.clone()], items: [source],
+        links: Map.new<str, Vec<WorkspaceEntry>>(), names: Map.new<str, str>(), folder: target.name.clone(), parent: .Some(target.id.clone())
+    }
+    let proposal = TransferRequest {
+        requestID: ACCOUNT_LINE, destination: ACCOUNT_BOB, parent: plan.parent.clone(), entries: [ACCOUNT_DOCUMENT],
+        moving: true, sourceSeq: 3, destinationSeq: 5
+    }
+    let text = std.json.encode(proposal)
+    assert text.contains("\"move\":true") && text.contains("\"private\":{}")
+    assert !text.contains("\"token\"") && !text.contains("\"approval\"")
+    let receipt = TransferReceipt {
+        token: "same", names: Map.new<str, str>(), ids: Map.new<str, str>(), externalLinks: 0,
+        sourceRetained: false, approval: .Some("required")
+    }
+    receipt.names.insert(ACCOUNT_DOCUMENT.clone(), "출시안")
+    receipt.ids.insert(ACCOUNT_DOCUMENT.clone(), ACCOUNT_LINE.clone())
+    let .Ok(request) = try prepare_transfer(plan, proposal, receipt) else { assert false; return }
+    assert request.requestID == proposal.requestID && !request.preview && request.approval == .Some("request")
+    assert (try transfer_receipt(request, std.bytes.of_str(std.json.encode(receipt)))) is .Ok(_)
+    receipt.approval = .Some("pending")
+    assert (try prepare_transfer(plan, proposal, receipt)) is .Err(_)
+    receipt.approvalID = .Some(ACCOUNT_TEAM)
+    assert (try prepare_transfer(plan, proposal, receipt)) is .Ok(_)
+    receipt.token = "stale"
+    assert (try transfer_receipt(request, std.bytes.of_str(std.json.encode(receipt)))) is .Err(_)
+    receipt.token = "same"
+    receipt.ids.insert(ACCOUNT_TEAM.clone(), ACCOUNT_LINE.clone())
+    receipt.names.insert(ACCOUNT_TEAM.clone(), "복제")
+    assert (try transfer_receipt(request, std.bytes.of_str(std.json.encode(receipt)))) is .Err(_)
+}
+
+test "account transfer drop cannot cross package handles or substitute changed display fields" {
+    let b = Backend {}
+    let folder = handle_for(mut b, 1, ACCOUNT_SPACE)
+    let source = handle_for(mut b, 1, ACCOUNT_DOCUMENT)
+    let foreign = handle_for(mut b, 2, ACCOUNT_DOCUMENT)
+    let item = WorkspaceEntry { id: ACCOUNT_DOCUMENT, name: "출시안", parent: .Some(ACCOUNT_SPACE), kind: "document" }
+    let index = workspace_index([item])
+    let row = Entry { id: source, parent: folder, kind: 1, name: "출시안" }
+    assert (try transfer_drop_items(b, 1, [row.clone()], index)) is .Ok(_)
+    assert (try transfer_drop_items(b, 1, [row.clone(), row.clone()], index)) is .Err(_)
+    row.id = foreign
+    assert (try transfer_drop_items(b, 1, [row.clone()], index)) is .Err(_)
+    row.id = source
+    row.personal = true
+    assert (try transfer_drop_items(b, 1, [row.clone()], index)) is .Err(_)
+    row.personal = false
+    row.name = "다른 이름"
+    assert (try transfer_drop_items(b, 1, [row], index)) is .Err(_)
+}
+
+priv fn transfer_example() needs { Disk, RankEntropy, SQLite } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let source = open_package("$root/source.r6workspace", true, false)?
+    defer close_package(source)
+    source.key = 1
+    source.remote = ACCOUNT_ALICE
+    let target = open_package("$root/target.r6workspace", true, false)?
+    defer close_package(target)
+    target.key = 2
+    target.org = ACCOUNT_TEAM
+    target.remote = ACCOUNT_BOB
+    let b = Backend { profile: account_test_profile(), active: 1, phase: "ready" }
+    let item = create_entry(source, "document", "원고", .None, [workspace_text("내용")], .None)?
+    let folder = create_entry(target, "folder", "자료", .None, [], .None)?
+    let selection = TransferSelection { source: 1, target: 2, chose_folder: true, folder: .Some(folder.clone()), initial: [item.clone()] }
+    b.auth.transfer.selection = selection.clone()
+    let plan = transfer_plan(b, source, target, selection)?
+    let panel = review_transfer(mut b, source, target, plan.clone())?
+    let .Ok(state) = try std.json.decode<PanelState>(panel) else { fail invalid_account() }
+    assert state.rows[0].title.contains("자료") && state.rows[2].op == 188 && state.rows[2].a != 0
+    assert db_entries(target.db)?.len() == 1
+    let _ = create_entry(target, "document", "원고", .Some(folder.id.clone()), [workspace_text("기존")], .None)?
+    let fresh = transfer_plan(b, source, target, selection)?
+    assert !same_transfer(plan, fresh) && fresh.names.lookup(item.id) == .Some("원고 복사")
+    let ids = db_transfer(source, target, fresh.items, fresh.parent, fresh.names, false)?
+    let .Some(id) = ids.lookup(item.id) else { fail invalid_entry() }
+    assert db_rows(target.db, id)?[0].content == db_rows(source.db, item.id)?[0].content
+    assert db_entries(target.db)?.len() == 3 && db_entries(source.db)?.len() == 1
+    selection.moving = true
+    let moving = transfer_plan(b, source, target, selection)?
+    assert moving.names.lookup(item.id) == .Some("원고 복사 2")
+    let _ = db_transfer(source, target, moving.items, moving.parent, moving.names, true)?
+    assert db_entries(target.db)?.len() == 4 && db_entries(source.db)?.is_empty()
+}
+
+test "account transfer reviews a snapshot before copying and moving across two actual stores" {
+    provide { Disk, RankEntropy, SQLite } {
+        if (try transfer_example()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

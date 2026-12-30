@@ -1,0 +1,81 @@
+namespace outline
+
+priv fn outline_edits_in_place(app: AppPaths, path: str) -> bool needs { Disk } fails { Issue } {
+    check_path(app, path, "Outlines")? || app.bundle == channel_bundle_id(CHANNEL_PROD)
+}
+
+priv fn outline_read(app: AppPaths, path: str) -> str needs { Disk } fails { Issue } {
+    let _ = check_path(app, path, "Outlines")?
+    if !std.text.lower(path).ends_with(".r6") { fail file_error() }
+    let bytes = file_read(path, 67108864)?
+    let .Ok(data) = try std.text.from_utf8(bytes) else { fail bad_document() }
+    if stored_document(data).is_none() { fail bad_document() }
+    data
+}
+
+priv fn outline_destination(app: AppPaths, path: str, data: str) -> str needs { Disk } fails { Issue } {
+    let .Ok(name) = try std.path.file_name(path) else { fail file_error() }
+    let parent = disk_value(0, directory_of(path))?
+    let original = std.path.join(parent, name)
+    let hash = std.crypto.Sha256.new()
+    hash.update(std.bytes.of_str("$original\0"))
+    hash.update(std.bytes.of_str(data))
+    let key = std.enc.hex_str(hash.finish())
+    let folder = private_folder(std.path.join(app_folder(app, "Outlines")?, key))?
+    let copy = std.path.join(folder, name)
+    if !check_path(app, copy, "Outlines")? { fail file_error() }
+    copy
+}
+
+priv fn editing_path(app: AppPaths, original: str) -> str needs { Disk } fails { Issue } {
+    let data = outline_read(app, original)?
+    if outline_edits_in_place(app, original)? { return original.clone() }
+    let copy = outline_destination(app, original, data)?
+    if file_stat(copy)?.kind == 0 { file_write(copy, std.bytes.of_str(data), false)? }
+    copy
+}
+
+priv struct StandaloneFile { path: str, data: str }
+
+priv fn read_standalone(app: AppPaths, path: str) -> StandaloneFile needs { Disk } fails { Issue } {
+    if path.is_empty() {
+        let tree = Tree { rows: [Row { id: 1, depth: 0, text: "" }], next_id: 2 }
+        return StandaloneFile { path: "", data: save_document(tree, Map.new<u64, Vec<Run>>()) }
+    }
+    let target = editing_path(app, path)?
+    StandaloneFile { path: target.clone(), data: outline_read(app, target)? }
+}
+
+priv fn save_standalone(app: AppPaths, mut file: StandaloneFile, value: str) needs { Disk } fails { Issue } {
+    if file.path.is_empty() { fail Issue { message: "저장할 위치를 선택하세요." } }
+    if stored_document(value).is_none() { fail bad_document() }
+    if !outline_edits_in_place(app, file.path)? || outline_read(app, file.path)? != file.data {
+        fail Issue { message: "다른 곳에서 수정된 파일입니다. 다른 이름으로 저장하거나 저장된 버전을 다시 읽으세요." }
+    }
+    file_write(file.path, std.bytes.of_str(value), true)?
+    file.data = value.clone()
+}
+
+priv fn save_outline_as(app: AppPaths, mut file: StandaloneFile, path: str, value: str) -> str
+    needs { Disk } fails { Issue } {
+    if !std.text.lower(path).ends_with(".r6") || stored_document(value).is_none() { fail bad_document() }
+    let in_place = outline_edits_in_place(app, path)?
+    if file_stat(path)?.kind != 0 { fail file_error() }
+    let next = if in_place { path.clone() } else { outline_destination(app, path, value)? }
+    let exists = file_stat(next)?.kind != 0
+    if exists && outline_read(app, next)? != value {
+        fail Issue { message: "이 위치에 이미 편집한 사본이 있습니다. 다른 이름으로 저장하세요." }
+    }
+    file_write(path, std.bytes.of_str(value), false)?
+    if !in_place && !exists { file_write(next, std.bytes.of_str(value), false)? }
+    if outline_read(app, next)? != value { fail file_error() }
+    let .Ok(name) = try std.path.file_name(next) else { fail file_error() }
+    file.path = next
+    file.data = value.clone()
+    name
+}
+
+priv fn stored_document(value: str) -> Option<(Tree, Map<u64, Vec<Run>>)> {
+    if decode(value) is .Some(tree) { return .Some((tree, Map.new<u64, Vec<Run>>())) }
+    rich_document(value)
+}

@@ -1,0 +1,124 @@
+namespace outline
+
+priv struct DiscussionContext {
+    db: u64
+    document: str
+    handle: u64
+    personal: bool
+    name: str
+    revision: i64
+    writable: bool
+    log: CommentLog
+}
+
+priv fn discussion_item(b: Backend, space: Workspace, handle: u64) -> DiscussionContext
+    needs { SQLite } fails { Issue } {
+    if handle == 0 || space_for(b, handle) != space.key { fail invalid_entry() }
+    let document = uuid_for(b, handle)
+    let sql = "SELECT name,revision FROM entries WHERE kind='document' AND id=?"
+    let db = space.db
+    let rows = db_query(db, sql, [.Some(document.clone())])?
+    if rows.is_empty() && space.personal_db != 0 {
+        db = space.personal_db
+        rows = db_query(db, sql, [.Some(document.clone())])?
+    }
+    if rows.is_empty() { fail invalid_entry() }
+    let personal = db != space.db
+    let log = comment_log(db)?
+    if !log.document.is_empty() && log.document != document { fail invalid_entry() }
+    let author = log.local || (!b.api.user.is_empty() && b.api.user == log.user)
+    DiscussionContext { db, document, handle, personal, name: rows[0].string(0)?, revision: rows[0].number(1)?,
+                        writable: author && (personal || space.writable), log }
+}
+
+priv fn assert_discussion_write(b: Backend, item: DiscussionContext) needs { SQLite } fails { Issue } {
+    if !item.writable { fail Issue { message: "이 문서에 댓글을 쓸 수 없습니다." } }
+    if b.saving == item.handle || (b.documents.lookup(item.handle) is .Some(doc) && doc.revision != item.revision) ||
+       db_revision(item.db, item.document)? != item.revision || comment_log(item.db)?.scope != item.log.scope {
+        fail revision_conflict()
+    }
+}
+
+priv fn discussion_thread(db: u64, log: CommentLog, thread: str)
+    -> CommentConversation needs { SQLite } fails { Issue } {
+    if !is_uuid(thread) { fail invalid_entry() }
+    let found = comment_threads(db, log, "", thread)?
+    if found.is_empty() || found[0].state.deleted { fail Issue { message: "토의가 바뀌었습니다. 목록에서 다시 선택하세요." } }
+    found[0].clone()
+}
+
+priv fn discussion_read(db: u64, log: CommentLog, thread: str) -> bool needs { SQLite } fails { Issue } {
+    let sql = "UPDATE comment_log SET seen=1 WHERE scope=? AND thread=? AND seen=0"
+    db_apply(db, sql, [.Some(log.scope.clone()), .Some(thread.clone())])? > 0
+}
+
+priv fn retry_comments(db: u64, log: CommentLog) needs { SQLite } fails { Issue } {
+    if !db_table(db, "comment_log")? { return }
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    if comment_log(db)?.scope != log.scope { fail sync_conflict() }
+    let sql = "UPDATE comment_log SET delivery='pending' WHERE scope=? AND id=? AND seq=0 AND delivery='failed'"
+    for thread in comment_threads(db, log, "", "")? {
+        if thread.state.deleted { continue }
+        for i in 0..thread.stamps.len() {
+            if !thread.stamps[i].retry { continue }
+            let id = thread.records[i].post.id
+            if db_apply(db, sql, [.Some(log.scope.clone()), .Some(id.clone())])? != 1 { fail sync_conflict() }
+        }
+    }
+    db_exec(db, "COMMIT")?
+}
+
+priv fn discussion_person(directory: MentionDirectory, id: str) -> Option<MentionPerson> {
+    for person in directory.members { if person.userID == id { return .Some(person.clone()) } }
+    .None
+}
+
+priv fn discussion_recipients(session: DiscussionSession, item: DiscussionContext) -> Vec<MentionPick> {
+    if item.log.local || session.document != item.document { return [] }
+    let directory = session.people
+    let result = Vec.new<MentionPick>()
+    for person in move mention_choices(directory, mention_people(directory, .None)) {
+        if person.member.role != .Some("viewer") { result.push(move person) }
+    }
+    result
+}
+
+priv fn discussion_record(session: DiscussionSession, item: DiscussionContext, move post: CommentPost, time: f64)
+    -> CommentRecord fails { Issue } {
+    match check_post(post) {
+        COMMENT_VALID => {}
+        COMMENT_ANCHOR => { fail Issue { message: "댓글을 붙일 구절을 줄여 주세요." } }
+        COMMENT_BODY => { fail Issue { message: "댓글 내용을 확인하거나 길이를 줄여 주세요." } }
+        _ => { fail sync_invalid() }
+    }
+    if post.documentID != item.document || (item.log.local && !post.mentions.is_empty()) { fail sync_invalid() }
+    for id in post.mentions {
+        let .Some(person) = discussion_person(session.people, id) else { fail Issue { message: "멘션 대상을 다시 선택하세요." } }
+        let revision: Option<str> = if post.agentRevisions is .Some(agents) { agents.lookup(id) } else { .None }
+        if revision != person.agentRevision { fail Issue { message: "에이전트 설정이 바뀌었습니다. 다시 선택해 주세요." } }
+    }
+    let email = if discussion_person(session.people, item.log.user) is .Some(me) { me.email.clone() } else { "" }
+    let author = CommentAuthor { authorID: item.log.user.clone(), authorEmail: email, seq: 0, createdAt: time }
+    CommentRecord { post, author, delivery: if item.log.local { 0 } else { 1 }, seen: true }
+}
+
+priv fn commit_discussion(mut b: Backend, item: DiscussionContext, move post: CommentPost)
+    needs { SQLite, AuthHost, Workers } fails { Issue } {
+    let event = discussion_record(b.discussions, item, move post, AuthHost.now() - ACCOUNT_EPOCH)?
+    comment_schema(item.db)?
+    comment_insert(item.db, item.log, event)?
+    let revision = if item.personal { db_bump(item.db, item.document)? } else { item.revision }
+    db_exec(item.db, "COMMIT")?
+    if item.personal {
+        if b.documents.remove(item.handle) is .Some(doc) {
+            doc.revision = revision
+            b.documents.insert(item.handle, move doc)
+        }
+        private_wake(mut b)
+    } else {
+        b.discussions.dirty = true
+        discussion_wake(mut b.discussions)
+    }
+    b.changed = true
+}

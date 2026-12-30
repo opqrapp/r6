@@ -1,0 +1,102 @@
+namespace outline
+
+// Channel IDs match the account picker and native update callbacks.
+priv const CHANNEL_DEV: u64 = 0
+priv const CHANNEL_BETA: u64 = 1
+priv const CHANNEL_PROD: u64 = 2
+priv const CHANNEL_UNKNOWN: u64 = 3
+
+priv shareable extern service ChannelStorage {
+    fn read(field: u64, suite: [u8], mut output: [u8]) -> u64 = "dp_channel_read"
+    fn save(suite: [u8], value: [u8]) -> bool = "dp_channel_save"
+}
+
+priv struct ChannelSettings { server: str, subtitle: str, choice: u64 = 0 }
+
+priv fn channel_value(field: u64, suite: [u8]) -> Option<str> needs { ChannelStorage } {
+    let bytes = Vec.filled<u8>(1024, 0)
+    let n = ChannelStorage.read(field, suite, mut bytes)
+    if n > bytes.len() { return .None }
+    bytes.truncate(n)
+    let .Ok(value) = try std.text.from_utf8(bytes) else { return .None }
+    .Some(value)
+}
+
+priv fn channel_bundle_id(channel: u64) -> str {
+    match channel {
+        CHANNEL_DEV => "com.opqrapp.r6.dev"
+        CHANNEL_BETA => "com.opqrapp.r6.beta"
+        CHANNEL_PROD => "com.opqrapp.r6.prod"
+        _ => ""
+    }
+}
+
+priv fn channel_number(bundle: str, worktree: bool) -> u64 {
+    if worktree || bundle.is_empty() { return CHANNEL_DEV }
+    for id in CHANNEL_DEV..=CHANNEL_PROD {
+        if bundle == channel_bundle_id(id) { return id }
+    }
+    CHANNEL_UNKNOWN
+}
+
+priv fn channel_origin(id: u64) -> str {
+    match id {
+        CHANNEL_DEV => "http://127.0.0.1:8787"
+        CHANNEL_BETA => "https://r6-beta.exe.xyz"
+        CHANNEL_PROD => "https://r6-prod.exe.xyz"
+        _ => ""
+    }
+}
+
+priv fn channel_selection(id: u64, preference: str) -> u64 {
+    if id == CHANNEL_BETA || (id == CHANNEL_PROD && preference == "beta") { return CHANNEL_BETA }
+    if id == CHANNEL_PROD { return CHANNEL_PROD }
+    CHANNEL_DEV
+}
+
+// Only the production build offers a server choice. A worktree gets its
+// own validated helper address, or no address at all in the search demo.
+priv fn channel_settings(channel: u64, product: str, preference: str, worktree: bool,
+                         display: str, address: str) -> ChannelSettings {
+    if worktree {
+        if channel != CHANNEL_DEV || !valid_loopback(std.bytes.of_str(address)) {
+            return ChannelSettings { server: "", subtitle: display.clone() }
+        }
+        return ChannelSettings { server: address.clone(), subtitle: display.clone() }
+    }
+    if channel == CHANNEL_PROD {
+        let choice = channel_selection(channel, preference)
+        let subtitle = if choice == CHANNEL_BETA { "베타 서버" } else { "운영 서버" }
+        return ChannelSettings { server: channel_origin(choice), subtitle, choice }
+    }
+    let subtitle = if channel == CHANNEL_BETA { "$product Beta" } else { "$product Dev" }
+    ChannelSettings { server: channel_origin(channel), subtitle }
+}
+
+priv fn valid_loopback(server: [u8]) -> bool {
+    let prefix = "http://127.0.0.1:"
+    if server.len() <= prefix.len() || server.len() > prefix.len() + 5 { return false }
+    for i in 0..prefix.len() { if server[i] != prefix.byte(i) { return false } }
+    if server[prefix.len()] == 48 { return false }
+    let port = 0u64
+    for i in prefix.len()..server.len() {
+        if server[i] < 48 || server[i] > 57 { return false }
+        port = port * 10 + server[i].to_u64() - 48
+    }
+    port <= 65535
+}
+
+priv fn selected_channel(id: u64, suite: [u8]) -> u64 needs { ChannelStorage } {
+    let value = if id == CHANNEL_PROD { channel_value(2, suite) ?? "" } else { "" }
+    channel_selection(id, value)
+}
+
+priv fn change_channel(current: u64, next: u64, suite: [u8]) -> bool needs { ChannelStorage } {
+    if current == next || (next != CHANNEL_BETA && next != CHANNEL_PROD) ||
+       (current != CHANNEL_BETA && current != CHANNEL_PROD) { return false }
+    let value = if next == CHANNEL_BETA { "beta" } else { "prod" }
+    if ChannelStorage.save(suite, std.bytes.of_str(value)) { return true }
+    let restore = if current == CHANNEL_BETA { "beta" } else { "prod" }
+    let _ = ChannelStorage.save(suite, std.bytes.of_str(restore))
+    false
+}

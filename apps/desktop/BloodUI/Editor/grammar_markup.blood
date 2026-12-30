@@ -1,0 +1,160 @@
+namespace outline
+
+// Grammar definitions adapted from SwiftHighlight 1.0.0 (MIT).
+// See apps/desktop/Vendor/SyntaxGrammars/LICENSE.
+
+priv fn grammar_html() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_enter("<!--", "comment"),
+            SyntaxRule { source: r#"<!\[CDATA\["#, color: SYMBOL_INK, target: "cdata" },
+            syntax_enter(r#"<\?[\w-]*"#, "processing"),
+            syntax_enter(r#"(?i)<!DOCTYPE\b"#, "doctype"),
+            syntax_mark(r#"&(?:[A-Za-z][A-Za-z0-9]*|#\d+|#[xX]\h+);"#, NUMBER_INK),
+            SyntaxRule { source: r#"(</)([A-Za-z_][\w:.-]*)\s*(>)"#, captures: [SYMBOL_INK, TYPE_INK, SYMBOL_INK] },
+            syntax_mark(r#"\{\{[^}]*\}\}"#, SYMBOL_INK),
+            SyntaxRule { source: r#"(?i)(<)(script)\b"#, captures: [SYMBOL_INK, TYPE_INK], target: "scriptTag" },
+            SyntaxRule { source: r#"(?i)(<)(style)\b"#, captures: [SYMBOL_INK, TYPE_INK], target: "styleTag" },
+            SyntaxRule { source: r#"(<)([A-Za-z][\w:.-]*)"#, captures: [SYMBOL_INK, TYPE_INK], target: "tag" }
+        ] },
+        SyntaxState { name: "attributeDouble", color: STRING_INK, rules: [
+            syntax_mark(r#"&(?:[A-Za-z][A-Za-z0-9]*|#\d+|#[xX]\h+);"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] },
+        SyntaxState { name: "attributeSingle", color: STRING_INK, rules: [
+            syntax_mark(r#"&(?:[A-Za-z][A-Za-z0-9]*|#\d+|#[xX]\h+);"#, NUMBER_INK),
+            syntax_leave("'", 0)
+        ] },
+        SyntaxState { name: "cdata", color: STRING_INK, rules: [
+            syntax_leave(r#"\]\]>"#, SYMBOL_INK)
+        ] },
+        SyntaxState { name: "comment", color: COMMENT_INK, rules: [
+            syntax_leave("-->", 0)
+        ] },
+        SyntaxState { name: "doctype", color: KEYWORD_INK, rules: [
+            syntax_leave(">", 0)
+        ] },
+        SyntaxState { name: "processing", color: KEYWORD_INK, rules: [
+            syntax_leave(r#"\?>"#, 0)
+        ] },
+        SyntaxState { name: "scriptBody", rules: [
+            syntax_leave("(?i)(?=</script)", 0),
+            SyntaxRule { source: "", embed: "javascript", until: "(?i)(?=</script)" }
+        ] },
+        SyntaxState { name: "scriptTag", rules: [
+            SyntaxRule { source: ">", color: SYMBOL_INK, target: "scriptBody", replace: true },
+            syntax_leave("/?>", SYMBOL_INK),
+            syntax_mark(r#"[A-Za-z_:@#.\[(*][\w:.\-@#\[\]()*]*"#, PROPERTY_INK),
+            syntax_enter(r#"""#, "attributeDouble"),
+            syntax_enter("'", "attributeSingle")
+        ] },
+        SyntaxState { name: "styleBody", rules: [
+            syntax_leave("(?i)(?=</style)", 0),
+            SyntaxRule { source: "", embed: "css", until: "(?i)(?=</style)" }
+        ] },
+        SyntaxState { name: "styleTag", rules: [
+            SyntaxRule { source: ">", color: SYMBOL_INK, target: "styleBody", replace: true },
+            syntax_leave("/?>", SYMBOL_INK),
+            syntax_mark(r#"[A-Za-z_:@#.\[(*][\w:.\-@#\[\]()*]*"#, PROPERTY_INK),
+            syntax_enter(r#"""#, "attributeDouble"),
+            syntax_enter("'", "attributeSingle")
+        ] },
+        SyntaxState { name: "tag", rules: [
+            syntax_leave("/?>", SYMBOL_INK),
+            syntax_mark(r#"[A-Za-z_:@#.\[(*][\w:.\-@#\[\]()*]*"#, PROPERTY_INK),
+            syntax_enter(r#"""#, "attributeDouble"),
+            syntax_enter("'", "attributeSingle")
+        ] }
+    ]
+}
+
+priv fn grammar_xml() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_enter("<!--", "comment"),
+            SyntaxRule { source: r#"<!\[CDATA\["#, color: SYMBOL_INK, target: "cdata" },
+            syntax_enter(r#"<\?[\w-]*"#, "processing"),
+            syntax_enter(r#"(?i)<!DOCTYPE\b"#, "doctype"),
+            syntax_mark(r#"&(?:[A-Za-z][A-Za-z0-9]*|#\d+|#[xX]\h+);"#, NUMBER_INK),
+            SyntaxRule { source: r#"(</)([A-Za-z_][\w:.-]*)\s*(>)"#, captures: [SYMBOL_INK, TYPE_INK, SYMBOL_INK] },
+            SyntaxRule { source: r#"(<)([A-Za-z_][\w:.-]*)"#, captures: [SYMBOL_INK, TYPE_INK], target: "tag" }
+        ] },
+        SyntaxState { name: "attributeDouble", color: STRING_INK, rules: [
+            syntax_mark(r#"&(?:[A-Za-z][A-Za-z0-9]*|#\d+|#[xX]\h+);"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] },
+        SyntaxState { name: "attributeSingle", color: STRING_INK, rules: [
+            syntax_mark(r#"&(?:[A-Za-z][A-Za-z0-9]*|#\d+|#[xX]\h+);"#, NUMBER_INK),
+            syntax_leave("'", 0)
+        ] },
+        SyntaxState { name: "cdata", color: STRING_INK, rules: [
+            syntax_leave(r#"\]\]>"#, SYMBOL_INK)
+        ] },
+        SyntaxState { name: "comment", color: COMMENT_INK, rules: [
+            syntax_leave("-->", 0)
+        ] },
+        SyntaxState { name: "doctype", color: KEYWORD_INK, rules: [
+            syntax_leave(">", 0)
+        ] },
+        SyntaxState { name: "processing", color: KEYWORD_INK, rules: [
+            syntax_leave(r#"\?>"#, 0)
+        ] },
+        SyntaxState { name: "tag", rules: [
+            syntax_leave("/?>", SYMBOL_INK),
+            syntax_mark(r#"[A-Za-z_:@#.\[(*][\w:.\-@#\[\]()*]*"#, PROPERTY_INK),
+            syntax_enter(r#"""#, "attributeDouble"),
+            syntax_enter("'", "attributeSingle")
+        ] }
+    ]
+}
+
+priv fn grammar_css() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_enter(r#"""#, "double"),
+            syntax_enter("'", "single"),
+            syntax_mark("@[A-Za-z-]+", KEYWORD_INK),
+            syntax_mark(r#"--[A-Za-z_][\w-]*"#, PROPERTY_INK),
+            syntax_enter(r#"\{"#, "block"),
+            syntax_leave(r#"\}"#, 0),
+            syntax_mark(r#"\.[A-Za-z_-][\w-]*"#, PROPERTY_INK),
+            syntax_mark(r#"#[A-Za-z_-][\w-]*"#, NUMBER_INK),
+            syntax_mark("::?[A-Za-z-]+", KEYWORD_INK),
+            syntax_mark(r#"\[[^\]]*\]"#, PROPERTY_INK),
+            syntax_mark("&", KEYWORD_INK),
+            syntax_mark(r#"\b[a-z][\w-]*"#, TYPE_INK),
+            syntax_mark(r#"\d+(?:\.\d+)?%"#, NUMBER_INK)
+        ] },
+        SyntaxState { name: "block", rules: [
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_enter(r#"""#, "double"),
+            syntax_enter("'", "single"),
+            syntax_mark("@[A-Za-z-]+", KEYWORD_INK),
+            syntax_mark(r#"--[A-Za-z_][\w-]*"#, PROPERTY_INK),
+            syntax_enter(r#"\{"#, "block"),
+            syntax_leave(r#"\}"#, 0),
+            syntax_mark(r#"-?[A-Za-z_-][\w-]*(?=\s*:(?!:))"#, PROPERTY_INK),
+            syntax_mark(r#"#\h{3,8}\b"#, NUMBER_INK),
+            syntax_mark(r#"#[A-Za-z_-][\w-]*"#, NUMBER_INK),
+            syntax_mark(r#"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:%|[A-Za-z]+)?"#, NUMBER_INK),
+            syntax_mark(r#"!\s*important\b"#, KEYWORD_INK),
+            syntax_mark(r#"[A-Za-z_-][\w-]*(?=\()"#, FUNCTION_INK),
+            syntax_mark(r#"\.[A-Za-z_-][\w-]*"#, PROPERTY_INK),
+            syntax_mark("&", KEYWORD_INK),
+            syntax_mark(r#"::?[A-Za-z-]+(?![\w-]*\s*;)"#, KEYWORD_INK),
+            syntax_words("inherit initial unset revert none auto transparent currentColor", NUMBER_INK)
+        ] },
+        SyntaxState { name: "blockComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "double", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:\h{1,6}|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] },
+        SyntaxState { name: "single", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:\h{1,6}|.)"#, NUMBER_INK),
+            syntax_leave("'", 0)
+        ] }
+    ]
+}

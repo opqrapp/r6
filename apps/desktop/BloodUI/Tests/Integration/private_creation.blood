@@ -1,0 +1,45 @@
+namespace outline
+
+priv fn test_private_document_creation() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let directory = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+    let space = open_package("$directory/test.r6workspace", true, false)?
+    defer close_package(space)
+    let folder = create_entry(space, "folder", "문서 모음", .None, [], .None)?
+    let parent: Option<str> = .Some(folder.id.clone())
+    let file = "$directory/일정.txt"
+    let bytes = std.bytes.of_str("여름 워크숍 일정")
+    file_write(file, bytes, false)?
+    let asset = import_asset(space, file)?
+    let linked = create_entry(space, "file", "일정 원본", parent, [], .Some(asset.clone()))?
+    let before = db_entries(space.db)?
+    let doc = create_personal(mut space, "개인 문서", parent, [workspace_text("")])?
+    assert (try create_personal(mut space, doc.name, parent, [workspace_text("")])).is_err()
+    let store = personal_store(space)?
+    assert store.id != space.id && directory_of(store.root) == directory_of(space.root)
+    let copied = private_attachment(space, store, asset)?
+    assert copied != asset && import_asset(store, file)? == copied
+    let attached = StoredPart { kind: "file", asset_id: .Some(copied.clone()), name: .Some("일정.txt") }
+    let pointer = StoredPart { kind: "link", file_id: .Some(linked.id.clone()), name: .Some(linked.name.clone()) }
+    let rows: Vec<WorkspaceRow> = [workspace_text("여름 워크숍"), WorkspaceRow { id: uuid(), depth: 1, content: [attached] },
+                                   WorkspaceRow { id: uuid(), depth: 1, content: [pointer] }]
+    let document = desktop_document(rows, doc.revision)?
+    let .Some((tree, runs)) = stored_document(document_body(document)) else { fail bad_document() }
+    assert document_rows(mut document, tree, runs)? == rows
+    let write = SaveRequest { id: doc.id.clone(), revision: doc.revision, rows: rows.clone() }
+    let revision = db_save(store, write)?
+    let reader = open_package(space.root, false, true)?
+    defer close_package(reader)
+    attach_personal(mut reader, false, true)?
+    let .Some(restored) = workspace_index(db_explorer_entries(reader)?).lookup(doc.id) else { fail invalid_entry() }
+    assert restored.personal && restored.parent == parent && restored.revision == revision
+    assert db_rows(reader.personal_db, doc.id)? == rows && db_entries(reader.db)? == before
+    assert file_read(asset_path(personal_store(reader)?, copied)?, 4096)? == bytes
+    assert (try db_save(store, write)).is_err() && db_revision(store.db, doc.id)? == revision
+}
+
+test "private document creation protects sibling names, stale revisions and independent attachment storage" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try test_private_document_creation()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

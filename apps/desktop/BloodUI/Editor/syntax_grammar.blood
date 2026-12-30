@@ -1,0 +1,139 @@
+namespace outline
+
+// One keyword lookup covers consecutive word lists, in declaration order.
+// Other rules are tried in order and may paint captures, push a state, or
+// open an embedded language until its parent grammar recognizes the end.
+priv struct SyntaxRule {
+    source: str = ""
+    color: u64 = 0
+    captures: Vec<u64> = []
+    include: str = ""
+    target: str = ""
+    delimiter: u64 = 0
+    replace: bool = false
+    pop: bool = false
+    words: bool = false
+    embed: str = ""
+    until: str = ""
+    end_color: u64 = 0
+}
+
+priv struct SyntaxState {
+    name: str
+    color: u64 = 0
+    line: bool = false
+    rules: Vec<SyntaxRule>
+}
+
+priv fn syntax_mark(pattern: str, color: u64) -> SyntaxRule {
+    SyntaxRule { source: pattern.clone(), color }
+}
+
+priv fn syntax_leave(pattern: str, color: u64) -> SyntaxRule {
+    SyntaxRule { source: pattern.clone(), color, pop: true }
+}
+
+priv fn syntax_enter(pattern: str, target: str) -> SyntaxRule {
+    SyntaxRule { source: pattern.clone(), target: target.clone() }
+}
+
+priv fn syntax_words(text: str, color: u64) -> SyntaxRule {
+    SyntaxRule { source: text.clone(), color, words: true }
+}
+
+priv struct SyntaxEntry {
+    rule: SyntaxRule
+    pattern: SyntaxPattern
+    until: SyntaxPattern = SyntaxPattern {}
+    target: u64 = 0
+    words: Map<str, u64> = Map.new<str, u64>()
+}
+
+priv struct SyntaxMode {
+    color: u64
+    line: bool
+    entries: Vec<u64> = []
+}
+
+priv struct SyntaxGrammar {
+    modes: Vec<SyntaxMode> = []
+    entries: Vec<SyntaxEntry> = []
+    word: SyntaxMask
+    fold: bool
+}
+
+priv fn syntax_index(states: Vec<SyntaxState>, name: str) -> u64 {
+    for i in 0..states.len() { if states[i].name == name { return i } }
+    assert false
+    0
+}
+
+priv fn syntax_include(mut indices: Vec<u64>, states: Vec<SyntaxState>,
+                       compiled: Vec<Vec<u64>>, owner: u64, depth: u64) {
+    assert depth < states.len()
+    for i in 0..states[owner].rules.len() {
+        let rule: view SyntaxRule = states[owner].rules[i]
+        if rule.include.is_empty() {
+            if compiled[owner][i] != u64.MAX { indices.push(compiled[owner][i]) }
+        } else {
+            let parent = syntax_index(states, rule.include)
+            syntax_include(mut indices, states, compiled, parent, depth + 1)
+        }
+    }
+}
+
+priv fn syntax_grammar(id: str) -> SyntaxGrammar {
+    let word = syntax_word()
+    let identifier = r#"[A-Za-z_]\w*"#
+    match id {
+        "javascript" | "jsx" | "typescript" | "tsx" => {
+            syntax_add(mut word, 36, false)
+            identifier = r#"[A-Za-z_$][\w$]*"#
+        }
+        "css" => {
+            syntax_add(mut word, 45, false)
+            identifier = "[A-Za-z0-9_-]+"
+        }
+        "bash" => { identifier = "[A-Za-z0-9_]+" }
+        "markdown" => { word.high = word.high & (u64.MAX ^ (1u64 << 31)) }
+        "ruby" => { identifier = r#"[A-Za-z_]\w*[?!]?"# }
+        _ => {}
+    }
+    let grammar = SyntaxGrammar { word, fold: id == "sql" }
+    let states = syntax_definitions(id)
+    if states.is_empty() {
+        grammar.modes.push(SyntaxMode { color: 0, line: false })
+        return grammar
+    }
+    assert states[0].name == "root"
+    let compiled = Vec.new<Vec<u64>>()
+    for state in states {
+        let indices = Vec.filled<u64>(state.rules.len(), u64.MAX)
+        let i = 0u64
+        while i < state.rules.len() {
+            let r: view SyntaxRule = state.rules[i]
+            if !r.include.is_empty() { i += 1; continue }
+            indices[i] = grammar.entries.len()
+            let pattern = syntax_pattern(if r.words { identifier } else { r.source })
+            let entry = SyntaxEntry { rule: r.to_owned(), pattern }
+            if !r.target.is_empty() { entry.target = syntax_index(states, r.target) }
+            if !r.embed.is_empty() { entry.until = syntax_pattern(r.until) }
+            if r.words {
+                while i < state.rules.len() && state.rules[i].words {
+                    for keyword in state.rules[i].source.split(" ") {
+                        if !entry.words.contains(keyword) { entry.words.insert(keyword.clone(), state.rules[i].color) }
+                    }
+                    i += 1
+                }
+            } else { i += 1 }
+            grammar.entries.push(move entry)
+        }
+        compiled.push(move indices)
+    }
+    for i in 0..states.len() {
+        let mode = SyntaxMode { color: states[i].color, line: states[i].line }
+        syntax_include(mut mode.entries, states, compiled, i, 0)
+        grammar.modes.push(move mode)
+    }
+    grammar
+}

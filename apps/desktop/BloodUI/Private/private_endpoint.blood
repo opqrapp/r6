@@ -1,0 +1,113 @@
+namespace outline
+
+priv const PRIVATE_TAB_LIMIT: u64 = 256
+
+@derive(std.Json)
+priv struct PrivateHead {
+    id: str
+    revision: i64
+    otherOpen: bool
+    sealed: bool
+    sealedByMe: bool
+}
+
+@derive(std.Json)
+priv struct PrivatePresence {
+    clientID: str
+    open: Vec<str>
+    @std.Json(omit_empty)
+    folder: Option<DraftFolderWire> = .None
+}
+
+@derive(std.Json)
+priv struct PrivateIndex {
+    tabs: Vec<PrivateHead>
+    folder: Option<DraftFolderWire> = .None
+}
+
+priv struct PrivateListing {
+    tabs: Vec<PrivateHead>
+    folder: Option<DraftFolder> = .None
+}
+
+@derive(std.Json)
+priv struct PrivateDocument { id: str, revision: i64, data: str }
+
+@derive(std.Json)
+priv struct PrivateMutation {
+    clientID: str
+    base: i64
+    action: str
+    @std.Json(omit_empty)
+    data: Option<str> = .None
+    force: bool = false
+}
+
+@derive(std.Json)
+priv struct PrivateReceipt { id: str, revision: i64 }
+
+priv fn private_action(action: str) -> bool {
+    action == "write" || action == "close" || action == "seal" || action == "release" || action == "finish"
+}
+
+priv fn private_post(api: AccountAPI, binding: SyncBinding, path: str, body: str, maximum: u64)
+    -> Vec<u8> needs { HTTP } fails { Issue } {
+    let request = sync_request(api, binding, "POST", path, maximum)?
+    request.content_type = "application/json"
+    sync_send(request, std.bytes.of_str(body))?
+}
+
+priv fn decode_private_index(bytes: [u8]) -> PrivateListing fails { Issue } {
+    let .Ok(index) = try std.json.decode_bytes<PrivateIndex>(bytes) else { fail sync_invalid() }
+    if index.tabs.len() > PRIVATE_TAB_LIMIT { fail sync_invalid() }
+    let ids = Set.new<str>()
+    for item in index.tabs {
+        if !is_uuid(item.id) || !ids.insert(item.id.clone()) || item.revision <= 0 || (item.sealedByMe && !item.sealed) {
+            fail sync_invalid()
+        }
+    }
+    let reply = PrivateListing { tabs: index.tabs }
+    if index.folder is .Some(wire) { reply.folder = .Some(decode_folder(wire)?) }
+    reply
+}
+
+priv fn private_listing(api: AccountAPI, binding: SyncBinding, client: str, open: Vec<str>, folder: Option<DraftFolder>)
+    -> PrivateListing needs { HTTP } fails { Issue } {
+    if open.len() > PRIVATE_TAB_LIMIT { fail sync_too_large() }
+    let presence = PrivatePresence { clientID: client.clone(), open: open.clone() }
+    if folder is .Some(item) { presence.folder = .Some(encode_folder(item)) }
+    let bytes = private_post(api, binding, "private-tabs", std.json.encode(presence), 128 << 10)?
+    decode_private_index(bytes)?
+}
+
+priv fn private_content(api: AccountAPI, binding: SyncBinding, id: str)
+    -> PrivateContent needs { HTTP } fails { Issue } {
+    if !is_uuid(id) { fail sync_invalid() }
+    let bytes = sync_read(api, binding, "private-tabs/$id", 96 << 20)?
+    let .Ok(doc) = try std.json.decode_bytes<PrivateDocument>(bytes) else { fail sync_invalid() }
+    if doc.id != id || doc.revision <= 0 { fail sync_invalid() }
+    let data = private_bytes(doc.data)?
+    decode_private_content(data, doc.revision)?
+}
+
+priv fn private_expected(base: i64, action: str, force: bool, size: u64) -> i64 fails { Issue } {
+    if base < 0 || !private_action(action) || (action == "write") != (size != 0) ||
+       (force && action != "close") { fail sync_invalid() }
+    if size > SYNC_MAX_BYTES { fail sync_too_large() }
+    if action != "write" { return base }
+    if base == 0x7fffffffffffffff { fail sync_invalid() }
+    base + 1
+}
+
+priv fn update_private(api: AccountAPI, binding: SyncBinding, id: str, client: str,
+                       base: i64, action: str, bytes: [u8], force: bool)
+    -> i64 needs { HTTP } fails { Issue } {
+    if !is_uuid(id) || !is_uuid(client) { fail sync_invalid() }
+    let next = private_expected(base, action, force, bytes.len())?
+    let mutation = PrivateMutation { clientID: client.clone(), base, action: action.clone(), force }
+    if action == "write" { mutation.data = .Some(std.enc.base64_str(bytes, .Standard)) }
+    let response = private_post(api, binding, "private-tabs/$id", std.json.encode(mutation), 4096)?
+    let .Ok(receipt) = try std.json.decode_bytes<PrivateReceipt>(response) else { fail sync_invalid() }
+    if receipt.id != id || receipt.revision != next { fail sync_invalid() }
+    next
+}

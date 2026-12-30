@@ -51,3 +51,25 @@ test "outline command failure leaves the original groups and history intact" {
     assert edit_branches(mut s, 7) && s.saved.tree.rows[0].id == 3
     assert branch_newline(mut s) && !branch_mode(s)
 }
+
+test "moving nonadjacent groups up preserves both subtrees and history (271828183/260)" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "A" },
+        Row { id: 2, depth: 1, text: "B" },
+        Row { id: 3, depth: 1, text: "C" },
+        Row { id: 4, depth: 1, text: "D" },
+        Row { id: 5, depth: 0, text: "E" },
+        Row { id: 6, depth: 1, text: "F" },
+        Row { id: 7, depth: 1, text: "G" }
+    ], caret_at(0), [])
+    let s = doc.input.clone()
+    assert choose_branch(mut s, 2, false, false)
+    assert choose_branch(mut s, 4, false, true)
+    assert edit_branches(mut s, 7)
+    let moved = "E\nF\nG\nA\nC\nB\nD"
+    assert s.base.text == moved
+    let depths: Vec<u64> = [0, 1, 1, 0, 1, 1, 1]
+    for i in 0..depths.len() { assert s.saved.tree.rows[i].depth == depths[i] }
+    assert history_step(mut s, false) && s.base.text == doc.input.base.text
+    assert history_step(mut s, true) && s.base.text == moved
+}

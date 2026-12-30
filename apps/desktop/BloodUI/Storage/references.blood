@@ -1,0 +1,97 @@
+namespace outline
+
+priv struct RowReferences {
+    links: Set<str> = Set.new<str>()
+    assets: Set<str> = Set.new<str>()
+}
+
+priv fn same_references(a: RowReferences, b: RowReferences) -> bool {
+    if a.links.len() != b.links.len() || a.assets.len() != b.assets.len() { return false }
+    for id in a.links.items_view() { if !b.links.contains(id) { return false } }
+    for id in a.assets.items_view() { if !b.assets.contains(id) { return false } }
+    true
+}
+
+priv fn scoped_links(db: u64) -> bool needs { SQLite } fails { Issue } {
+    db_table(db, "document_scope")? || db_table(db, "private_client")?
+}
+
+priv fn db_references(db: u64, document: str) -> Map<str, RowReferences> needs { SQLite } fails { Issue } {
+    let query = r#"
+        SELECT a.row_id,a.asset_id,NULL FROM row_assets a JOIN rows r ON a.row_id=r.id
+          JOIN assets b ON b.id=a.asset_id WHERE r.document_id=?
+        UNION ALL
+        SELECT f.row_id,NULL,f.file_id FROM row_links f JOIN rows r ON f.row_id=r.id
+          JOIN entries e ON e.id=f.file_id WHERE r.document_id=? AND e.kind IN ('file','document')
+    "#
+    let refs = Map.new<str, RowReferences>()
+    for row in db_query(db, query, [.Some(document.clone()), .Some(document.clone())])? {
+        let id = row.string(0)?
+        let found = refs.remove(id) ?? RowReferences {}
+        if row.optional(1)? is .Some(asset) { let _ = found.assets.insert(asset.clone()) }
+        if row.optional(2)? is .Some(link) { let _ = found.links.insert(link.clone()) }
+        refs.insert(id, move found)
+    }
+    refs
+}
+
+priv fn valid_part_text(text: str, code: bool) -> bool {
+    for c in text.chars() {
+        if c == 9 || (c == 10 && code) { continue }
+        if c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 { return false }
+    }
+    true
+}
+
+priv fn part_references(parts: Vec<StoredPart>) -> RowReferences fails { Issue } {
+    let result = RowReferences {}
+    let code = false
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if (part.width ?? 1) <= 0 { fail invalid_rows() }
+        if part.kind == "style" {
+            let .Some(value) = part.style else { fail invalid_rows() }
+            if i != 0 || value == 0 || !valid_style(value) { fail invalid_rows() }
+            if part != (StoredPart { kind: "style", style: .Some(value), language: part.language.clone() }) {
+                fail invalid_rows()
+            }
+            code = value == CODE_STYLE
+            if part.language is .Some(key) && (!code || !valid_language(key)) { fail invalid_rows() }
+            continue
+        }
+        if part.style.is_some() || part.language.is_some() { fail invalid_rows() }
+        if part.kind == "text" {
+            let .Some(text) = part.text else { fail invalid_rows() }
+            if !valid_part_text(text, code) || part.file_id.is_some() || part.asset_id.is_some() { fail invalid_rows() }
+            if part.marks is .Some(bits) && (bits == 0 || bits > 31 || text.is_empty()) { fail invalid_rows() }
+            if part.href is .Some(url) && (text.is_empty() || !web_address(url)) { fail invalid_rows() }
+            continue
+        }
+        if part.text.is_some() || part.href.is_some() || part.marks.is_some() { fail invalid_rows() }
+        if part.kind == "link" {
+            let .Some(id) = part.file_id else { fail invalid_rows() }
+            if part.asset_id.is_some() || (try std.Uuid.parse(id)) is .Err(_) { fail invalid_rows() }
+            let _ = result.links.insert(id.clone())
+        } else {
+            if part.kind != "file" && part.kind != "audio" && part.kind != "image" { fail invalid_rows() }
+            let .Some(id) = part.asset_id else { fail invalid_rows() }
+            if part.file_id.is_some() || (try std.Uuid.parse(id)) is .Err(_) { fail invalid_rows() }
+            let _ = result.assets.insert(id.clone())
+        }
+    }
+    result
+}
+
+priv fn update_references(db: u64, row: str, refs: RowReferences) needs { SQLite } fails { Issue } {
+    let _ = db_apply(db, "DELETE FROM row_assets WHERE row_id=?", [.Some(row.clone())])?
+    let _ = db_apply(db, "DELETE FROM row_links WHERE row_id=?", [.Some(row.clone())])?
+    for asset in refs.assets.items_view() {
+        let _ = db_apply(db, "INSERT INTO row_assets VALUES(?,?)", [.Some(row.clone()), .Some(asset.clone())])?
+    }
+    if refs.links.is_empty() || scoped_links(db)? { return }
+    for file in refs.links.items_view() {
+        let query = "SELECT kind IN ('file','document') FROM entries WHERE id=?"
+        if db_one(db, query, [.Some(file.clone())])?.number(0)? != 1 { fail invalid_rows() }
+        let _ = db_apply(db, "INSERT INTO row_links VALUES(?,?)", [.Some(row.clone()), .Some(file.clone())])?
+    }
+}

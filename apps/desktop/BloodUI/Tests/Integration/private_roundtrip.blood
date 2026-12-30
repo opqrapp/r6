@@ -1,0 +1,151 @@
+namespace outline
+
+priv fn test_private_sync(space: Workspace, api: AccountAPI, open: Vec<str>)
+    -> PrivateReport needs { Workers, SQLite, RankEntropy } fails { Issue } {
+    let .Some(binding) = sync_binding(space.db)? else { fail sync_invalid() }
+    let task = PrivateTask { api: api.clone(), binding, id: space.id.clone(), root: space.root.clone(), open: open.clone() }
+    let key = fixture_worker()
+    worker_submit(key, 9, std.json.encode(task))?
+    let .Ok(report) = try std.json.decode<PrivateReport>(fixture_report(key)?) else { fail sync_invalid() }
+    if report.error is .Some(issue) { fail issue.clone() }
+    report
+}
+
+priv fn verify_private_sync(valid: bool, field: str) fails { Issue } {
+    if !valid { fail Issue { message: "개인 문서 동기화 확인 실패 · $field" } }
+}
+
+priv fn check_private_retry(space: Workspace, api: AccountAPI)
+    needs { Disk, SQLite, Workers, RankEntropy } fails { Issue } {
+    let owner = space.clone()
+    let store = personal_store(owner)?
+    for committed in [false, true] {
+        let item = create_personal(mut owner, "응답 유실", .None, [workspace_text("옛 내용")])?
+        let payload = private_payload(store, item.id, item.revision)?
+        let pending = PrivateVersion { sent: .Some(item.revision), digest: .Some(sha_hex(std.bytes.of_str(payload))) }
+        if committed { let _ = test_private_sync(owner, api, [])? }
+        record_private(store.db, item.id, .Some(pending))?
+        fixture_edit(store, item.id, 0, "추가 편집")?
+        let _ = test_private_sync(owner, api, [])?
+        if committed { let _ = test_private_sync(owner, api, [])? }
+        let expected = if committed { 2i64 } else { 1i64 }
+        let version = private_version(store.db, item.id)?
+        verify_private_sync(version.local == 2 && version.remote == expected, "응답 유실 ${version.local} ${version.remote} $expected")?
+        queue_private_close(store.db, item.id, "close")?
+        let _ = test_private_sync(owner, api, [])?
+    }
+}
+
+priv fn check_private_folders(a: Workspace, b: Workspace, api: AccountAPI)
+    needs { Disk, SQLite, Workers, RankEntropy } fails { Issue } {
+    let owner = a.clone()
+    let folder = create_entry(owner, "folder", "기획", .None, [], .None)?
+    let other = create_entry(owner, "folder", "보관", .None, [], .None)?
+    fixture_sync(owner, api, true)?
+    fixture_sync(b, api, false)?
+    let first = create_personal(mut owner, "개인 회의록", .Some(folder.id.clone()), [workspace_text("단서")])?
+    let second = create_personal(mut owner, "개인 회의록", .Some(other.id.clone()), [workspace_text("기록")])?
+    let _ = test_private_sync(owner, api, [])?
+    let _ = test_private_sync(b, api, [])?
+    let personal = personal_store(b)?
+    fixture_edit(personal, second.id, 0, "두 번째 기기의 수정")?
+    let _ = test_private_sync(b, api, [])?
+    let _ = test_private_sync(owner, api, [])?
+    let reopened = open_package(a.root, false, true)?
+    defer close_package(reopened)
+    attach_personal(mut reopened, false, true)?
+    for device in [reopened.clone(), b.clone()] {
+        let visible = workspace_index(db_explorer_entries(device)?)
+        let saved = saved_documents(device.personal_db)?
+        for item in [first.clone(), second.clone()] {
+            let .Some(copy) = visible.get_view(item.id) else { fail invalid_entry() }
+            verify_private_sync(copy.personal && copy.parent == item.parent && copy.name == item.name &&
+                                saved.contains(item.id), "동명 문서와 저장 위치")?
+        }
+        verify_private_sync(db_rows(device.personal_db, second.id)?[0].content[0].text ==
+                            .Some("두 번째 기기의 수정") && pending_sync(device.db)?.is_none(), "재열기")?
+    }
+}
+
+priv fn check_private_roundtrip() needs { ServerFixture, Disk, SQLite, Workers, RankEntropy, HTTP, FindText } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = fixture_store(f, "원본", true)?
+    defer close_package(a)
+    let b = fixture_store(f, "다른 기기", true)?
+    defer close_package(b)
+    let profile = fixture_seed(f, f.token, a.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: profile.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+    let _ = create_entry(a, "document", "일반 문서", .None, [workspace_text("공개")], .None)?
+    fixture_connect(mut a, binding, true)?
+    fixture_sync(a, api, true)?
+    fixture_connect(mut b, binding, false)?
+    fixture_sync(b, api, false)?
+    attach_personal(mut a, true, false)?
+    attach_personal(mut b, true, false)?
+    let sender = personal_store(a)?
+    let receiver = personal_store(b)?
+    let bytes = std.bytes.of_str("공유하지 않은 첨부")
+    let asset = import_bytes(sender, "text/plain", bytes)?
+    let file = WorkspaceRow { id: uuid(), depth: 1, content: [
+        StoredPart { kind: "file", name: .Some("계획.txt"), asset_id: .Some(asset.clone()) }
+    ] }
+    let line = workspace_text("여름 여행")
+    let tab = create_personal(mut a, "여행", .None, [line.clone(), file])?
+    let _ = test_private_sync(a, api, [tab.id.clone()])?
+    let presence = private_listing(api, binding, private_client(receiver.db)?, [], .None)?
+    verify_private_sync(presence.tabs.len() == 1 && presence.tabs[0].otherOpen, "다른 기기에서 열림")?
+    let source = FindSource { id: a.id.clone(), title: a.name.clone(), local: b.id.clone(), root: b.root.clone(),
+                              binding: .Some(binding.clone()), online: true }
+    let result = FindSnapshot {}
+    find_remote_private(mut result, FindSnapshot {}, source, api)?
+    verify_private_sync(result.listed && result.documents.len() == 1 && result.documents[0].personal &&
+                        result.documents[0].id == tab.id && result.documents[0].parts[1].text == "여름 여행" &&
+                        db_entries(receiver.db)?.is_empty(), "개인 문서 검색과 원본 분리")?
+    let job = FindFetch { source, api: api.clone(), document: tab.id.clone(), personal: true,
+                          revision: result.documents[0].private_revision, opening: true }
+    let key = fixture_worker()
+    worker_submit(key, 8, std.json.encode(job))?
+    let report = fixture_report(key)?
+    verify_private_sync(report.is_empty(), "개인 문서 열기 $report")?
+    let rows = db_rows(receiver.db, tab.id)?
+    let .Some(copy) = rows[1].content[0].asset_id else { fail missing_asset() }
+    verify_private_sync(rows[0] == line && copy != asset &&
+                        file_digest(asset_path(receiver, copy)?)?.hash == sha_hex(bytes), "첨부 복사")?
+    verify_private_sync(pending_sync(a.db)?.is_none() && db_entries(b.db)?.len() == 1, "일반 문서와 격리")?
+    fixture_edit(sender, tab.id, 0, "기기 A")?
+    fixture_edit(receiver, tab.id, 0, "기기 B")?
+    let thread = local_comment(receiver.db, tab.id, line.id, 1.0, "기기", "충돌 메모")?
+    let notes = draft_comments(receiver.db, tab.id)?
+    let reply = CommentPost { id: uuid(), threadID: thread.clone(), documentID: tab.id.clone(), body: .Some("답글") }
+    notes.push(DraftComment { operation: reply, createdAt: 2.0 })
+    replace_draft_comments(receiver.db, tab.id, notes)?
+    let _ = test_private_sync(a, api, [])?
+    let merged = test_private_sync(b, api, [])?
+    verify_private_sync(!merged.backup.is_empty() && db_entries(receiver.db)?.len() == 2, "충돌 사본")?
+    let backup = db_entries(receiver.db)?[1]
+    let copied = db_rows(receiver.db, backup.id)?[0]
+    let comments = comment_snapshot(receiver.db)?
+    verify_private_sync(copied.content[0].text == .Some("기기 B") && copied.id != line.id &&
+                        comments.messages.len() == 2 && comments.messages[0].row == copied.id &&
+                        comments.messages[0].thread != thread && comments.messages[0].body == "충돌 메모" &&
+                        comments.messages[0].thread == comments.messages[1].thread && comments.messages[1].body == "답글",
+                        "메모와 답글 연결")?
+    verify_private_sync(db_rows(receiver.db, tab.id)?[0].content[0].text == .Some("기기 A"), "원격 수정")?
+    fixture_edit(receiver, tab.id, 0, "닫기 전")?
+    queue_private_close(sender.db, tab.id, "close")?
+    let _ = test_private_sync(a, api, [])?
+    let closed = test_private_sync(b, api, [])?
+    verify_private_sync(!closed.backup.is_empty() && private_revision(receiver.db, tab.id)?.is_none(),
+                        "다른 기기의 종료")?
+    check_private_retry(a, api)?
+    check_private_folders(a, b, api)?
+}
+
+test "private server sync restores attachments, lost replies and concurrent edits across two devices" {
+    provide { ServerFixture, Disk, SQLite, Workers, RankEntropy, HTTP, FindText } {
+        if (try check_private_roundtrip()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

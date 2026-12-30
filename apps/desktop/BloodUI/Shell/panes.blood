@@ -80,9 +80,14 @@ priv fn open_tab(mut shell: Shell, doc: u64, pane: u64, duplicate: bool) -> bool
 
 priv fn cycle_tab(mut shell: Shell, back: bool) -> bool {
     let .Some(i) = pane_index(shell, shell.active) else { return false }
-    let .Some((_, j)) = tab_location(shell, shell.panes[i].tab) else { return false }
     let n = shell.panes[i].tabs.len()
-    let next = if back { (j + n - 1) % n } else { (j + 1) % n }
+    if n == 0 { return false }
+    let next = if shell.panes[i].tab == 0 {
+        if back { n - 1 } else { 0u64 }
+    } else {
+        let .Some((_, j)) = tab_location(shell, shell.panes[i].tab) else { return false }
+        if back { (j + n - 1) % n } else { (j + 1) % n }
+    }
     let tab = shell.panes[i].tabs[next].id
     select_tab(mut shell, tab)
 }

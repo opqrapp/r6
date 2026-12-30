@@ -1,0 +1,48 @@
+namespace outline
+
+// Row and comment cursors advance independently. Unsent edits and deletions
+// shadow the remote object even when it no longer exists in the local rows.
+priv fn local_find_part(local: FindSnapshot, remote: FindSnapshot, document: str, part: FindPiece) -> bool {
+    if remote.seq < 0 { return true }
+    if local.seq < 0 { return false }
+    if part.kind == FIND_COMMENT {
+        return local.comments >= remote.comments || local.pending_messages.contains(part.message)
+    }
+    local.seq >= remote.seq || local.pending_documents.contains(document)
+}
+
+priv fn merge_find_documents(mut output: Vec<FindDocument>, local: FindSnapshot, remote: FindSnapshot) {
+    let by_id = Map.new<str, u64>()
+    let personal = Map.new<str, u64>()
+    for pass in 0..2 {
+        let docs: view Vec<FindDocument> = if pass == 0 { local.documents } else { remote.documents }
+        for i in 0..docs.len() {
+            let doc: view FindDocument = docs[i]
+            if doc.personal {
+                if local.closing.contains(doc.id) { continue }
+                if pass == 0 {
+                    if doc.private_revision == 0 || !remote.listed { personal.insert(doc.id.clone(), i) }
+                } else if !personal.contains(doc.id) { personal.insert(doc.id.clone(), local.documents.len() + i) }
+                continue
+            }
+            for part in doc.parts {
+                if local_find_part(local, remote, doc.id, part) != (pass == 0) { continue }
+                if !by_id.contains(doc.id) {
+                    by_id.insert(doc.id.clone(), output.len())
+                    output.push(search_metadata(doc))
+                }
+                let .Some(index) = by_id.lookup(doc.id) else { continue }
+                output[index].parts.push(part.clone())
+            }
+        }
+    }
+    let ids = personal.keys()
+    ids.sort_by { a, b => std.text.cmp(a, b) }
+    for id in ids {
+        // A published document keeps its UUID after promotion from a private tab.
+        if by_id.contains(id) { continue }
+        let .Some(i) = personal.lookup(id) else { continue }
+        if i < local.documents.len() { output.push(local.documents[i].clone()) }
+        else { output.push(remote.documents[i - local.documents.len()].clone()) }
+    }
+}

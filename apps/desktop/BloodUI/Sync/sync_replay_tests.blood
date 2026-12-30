@@ -1,0 +1,104 @@
+namespace outline
+
+priv fn receive_sync(db: u64, event: SyncEvent, files: SyncFiles) needs { SQLite, RankEntropy } fails { Issue } {
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    apply_receipt(db, event, files)?
+    db_exec(db, "COMMIT")?
+}
+
+priv fn event_for(op: SyncOperation, seq: i64) -> SyncEvent fails { Issue } {
+    let payload = std.json.encode(op)
+    sync_event(SyncReceipt { seq, payload: payload.clone(), digest: sha_hex(std.bytes.of_str(payload)) })?
+}
+
+priv fn test_save_rows(db: u64, rows: Vec<WorkspaceRow>) needs { SQLite, RankEntropy } fails { Issue } {
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    let edit = db_write_rows(db, TEST_SYNC_DOC, rows)?
+    let _ = db_bump(db, TEST_SYNC_DOC)?
+    enqueue_sync(db, [edit], TEST_SYNC_DOC, false)?
+    db_exec(db, "COMMIT")?
+}
+
+priv fn test_broadcast(source: u64, databases: [u64], seq: i64) needs { SQLite, RankEntropy } fails { Issue } {
+    let .Some(payload) = pending_sync(source)? else { fail sync_invalid() }
+    let event = sync_event(SyncReceipt { seq, payload: payload.clone(), digest: sha_hex(std.bytes.of_str(payload)) })?
+    for db in databases { receive_sync(db, event, SyncFiles {})? }
+    assert pending_sync(source)? != .Some(payload.clone())
+}
+
+priv fn test_three_replicas() needs { SQLite, RankEntropy } fails { Issue } {
+    let a = test_sync_db()?
+    defer { assert sql_close(a) }
+    let b = test_sync_db()?
+    defer { assert sql_close(b) }
+    let c = test_sync_db()?
+    defer { assert sql_close(c) }
+    let stores = [a, b, c]
+    let seed = sample_sync_operation()
+    seed.changes[0].rows[0] = sample_sync_row("가나다라")
+    let event = event_for(seed, 1)?
+    for db in stores { receive_sync(db, event, SyncFiles {})? }
+    let rows = db_rows(a, TEST_SYNC_DOC)?
+    rows[0].content = [text_part("가A나다라!")]
+    test_save_rows(a, rows)?
+    rows[0].content = [text_part("가B나다라")]
+    test_save_rows(b, rows)?
+    rows[0].content = [text_part("가라")]
+    test_save_rows(c, rows)?
+    let prior = pending_sync(b)?
+    test_broadcast(a, stores, 2)?
+    assert pending_sync(b)? != prior
+    test_broadcast(b, stores, 3)?
+    test_broadcast(c, stores, 4)?
+    let merged = db_rows(a, TEST_SYNC_DOC)?
+    let text = merged[0].content[0].text
+    assert text == .Some("가AB라!") || text == .Some("가BA라!")
+    for db in stores {
+        assert db_rows(db, TEST_SYNC_DOC)? == merged && sync_cursor(db)? == 4
+        assert db_one(db, "SELECT count(*) FROM sync_previous", [])?.number(0)? == 0
+    }
+    let split = merged.clone()
+    split[0].content = [text_part("가")]
+    split.push(WorkspaceRow { id: uuid(), depth: 0, content: [text_part(if text == .Some("가AB라!") { "AB라!" } else { "BA라!" })] })
+    test_save_rows(a, split)?
+    let other = merged.clone()
+    other[0].content[0].text = .Some("${text ?? ""}?")
+    test_save_rows(b, other)?
+    test_broadcast(a, stores, 5)?
+    test_broadcast(b, stores, 6)?
+    let divided = db_rows(c, TEST_SYNC_DOC)?
+    assert divided.len() == 2 && divided[0].content[0].text == .Some("가")
+    assert divided[1].content[0].text == .Some("AB라!?") || divided[1].content[0].text == .Some("BA라!?")
+    for db in stores { assert db_rows(db, TEST_SYNC_DOC)? == divided }
+}
+
+test "three SQLite replicas converge through offline inserts, observed deletion and a concurrent split" {
+    provide { SQLite, RankEntropy } { test_three_replicas()? }
+}
+
+test "a bad predecessor or disconnected tree rolls back the document, cursor and durable local queue" {
+    provide { SQLite, RankEntropy } {
+        let db = test_sync_db()?
+        defer { assert sql_close(db) }
+        let seed = sample_sync_operation()
+        seed.changes[0].rows[0] = sample_sync_row("원본")
+        receive_sync(db, event_for(seed, 1)?, SyncFiles {})?
+        let rows = db_rows(db, TEST_SYNC_DOC)?
+        rows[0].content[0].text = .Some("원본 보존")
+        test_save_rows(db, rows)?
+        let pending = pending_sync(db)?
+        let version = sync_version(db, TEST_SYNC_DOC)?
+        let bad = seed.clone()
+        bad.seed = false
+        bad.operation = uuid()
+        bad.changes[0].base = .Some(uuid())
+        assert (try receive_sync(db, event_for(bad, 2)?, SyncFiles {})) is .Err(_)
+        bad.changes[0].base = .Some(seed.operation.clone())
+        bad.changes[0].rows[0].parent = .Some(uuid())
+        assert (try receive_sync(db, event_for(bad, 2)?, SyncFiles {})) is .Err(_)
+        assert db_rows(db, TEST_SYNC_DOC)? == rows
+        assert pending_sync(db)? == pending && sync_version(db, TEST_SYNC_DOC)? == version && sync_cursor(db)? == 1
+    }
+}

@@ -7,7 +7,10 @@ priv fn main_menu_state(app: Editor) -> u64 {
     let sidebar = stack_mode(s, false) != 0 || stack_mode(s, true) != 0
     let account = !s.catalog.account.is_empty() && !s.catalog.badge.key.is_empty()
     let tabs = false
-    if pane_index(s, s.active) is .Some(i) { tabs = s.panes[i].tabs.len() > 1 }
+    if pane_index(s, s.active) is .Some(i) {
+        let count = s.panes[i].tabs.len()
+        tabs = count > 1 || (count == 1 && s.panes[i].tab == 0)
+    }
     let pinned = false
     if selected_index(app) is .Some(i) && !app.docs[i].input.base.lines.is_empty() {
         let row = current_row(app)

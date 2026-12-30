@@ -1,0 +1,105 @@
+namespace outline
+
+@derive(std.Json)
+priv struct LibraryTask {
+    api: AccountAPI
+    profile: AccountProfile
+    action: str
+    id: str = ""
+    path: str = ""
+    name: str = ""
+    item: Option<WorkspaceCopy> = .None
+    target: Option<AccountWorkspace> = .None
+}
+
+@derive(std.Json)
+priv struct LibraryReply {
+    error: Option<Issue> = .None
+    choice: Option<AccountWorkspace> = .None
+    profile: Option<AccountProfile> = .None
+    list: Vec<AccountWorkspace> = []
+    trash: Vec<AccountWorkspace> = []
+    invites: u64 = 0
+    path: str = ""
+    refreshed: bool = false
+    preview: Vec<WorkspaceEntry> = []
+}
+
+priv fn library_refresh(api: AccountAPI, mut reply: LibraryReply) needs { HTTP } fails { Issue } {
+    let profile = account_me(api)?
+    let list = account_workspaces(api, "", false)?
+    let trash = Vec.new<AccountWorkspace>()
+    match try account_workspaces(api, "", true) {
+        .Ok(items) => { trash = move items }
+        .Err(error) => {
+            if error.code != 400 { fail error }
+            for item in list { if item.revision.is_some() { fail error } }
+        }
+    }
+    let reload = false
+    for item in list { if (try choose_binding(api, profile, item)) is .Err(_) { reload = true } }
+    for item in trash { if (try choose_binding(api, profile, item)) is .Err(_) { reload = true } }
+    if reload { profile = account_me(api)? }
+    for item in move trash {
+        if (try choose_binding(api, profile, item)) is .Ok(_) { reply.trash.push(move item) }
+    }
+    for item in move list {
+        if (try choose_binding(api, profile, item)) is .Ok(_) { reply.list.push(move item) }
+    }
+    if (try organization_invitations(api, "")) is .Ok(invites) { reply.invites = invites.len() }
+    reply.profile = .Some(move profile)
+    reply.refreshed = true
+}
+
+priv fn run_library_task(key: u64, task: LibraryTask, mut reply: LibraryReply)
+    needs { HTTP, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let action = task.action
+    if action == "initial" {
+        let remote = account_default_workspace(task.api, task.profile.personal)?
+        remote.primary = .Some(true)
+        let _ = choose_binding(task.api, task.profile, remote)?
+        reply.choice = .Some(move remote)
+        return
+    }
+    if action == "refresh" { library_refresh(task.api, mut reply)?; return }
+    if action == "register" {
+        let .Some(item) = task.item else { fail invalid_entry() }
+        reply.choice = .Some(resume_registration(task.api, task.profile, item)?)
+        reply.path = item.path.clone()
+        return
+    }
+    if action == "rename" || action == "trash" || action == "restore" {
+        let .Some(target) = task.target else { fail invalid_entry() }
+        if action == "rename" {
+            reply.choice = .Some(account_update_workspace(task.api, target, .Some(task.name.clone()), .None)?)
+        } else {
+            reply.choice = .Some(account_update_workspace(task.api, target, .None, .Some(action == "trash"))?)
+        }
+        library_refresh(task.api, mut reply)?
+        return
+    }
+    if action == "open" || action == "download" || action == "recover" || action == "preview" {
+        let remote = if action == "download" && task.target is .Some(value) {
+            value.clone()
+        } else { account_workspace(task.api, task.id)? }
+        let _ = choose_binding(task.api, task.profile, remote)?
+        if remote.id != task.id || remote.deleted == .Some(true) { fail revision_conflict() }
+        if action == "preview" && task.path.is_empty() { reply.preview = preview_download(task.api, task.profile, remote)? }
+        if action == "download" || action == "recover" {
+            library_download(key, task.api, task.profile, remote, task.path)?
+            reply.path = task.path.clone()
+        }
+        reply.choice = .Some(move remote)
+        return
+    }
+    fail invalid_entry()
+}
+
+priv fn library_work(key: u64, payload: str) -> str needs { Workers, HTTP, SQLite, Disk, RankEntropy } {
+    let .Ok(task) = try std.json.decode<LibraryTask>(payload) else {
+        return std.json.encode(LibraryReply { error: .Some(invalid_entry()) })
+    }
+    let reply = LibraryReply {}
+    if (try run_library_task(key, task, mut reply)) is .Err(error) { reply.error = .Some(error.clone()) }
+    std.json.encode(reply)
+}

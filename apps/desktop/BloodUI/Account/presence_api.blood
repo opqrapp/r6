@@ -1,0 +1,100 @@
+namespace outline
+
+// The server flattens participant identity onto the cursor. These three
+// fields are only accepted on replies, never submitted by the client.
+@derive(std.Json)
+priv struct PresenceLocation {
+    clientID: str
+    documentID: str
+    rowID: str
+    offset: u64
+    endRowID: str
+    endOffset: u64
+    outline: bool
+    activity: str
+    @std.Json(omit_empty)
+    viewport: Option<str> = .None
+    @std.Json(omit_empty)
+    pointerRowID: Option<str> = .None
+    @std.Json(omit_empty)
+    pointerOffset: Option<u64> = .None
+    @std.Json(omit_empty)
+    anchor: Option<SyncTextAnchor> = .None
+    @std.Json(omit_empty)
+    endAnchor: Option<SyncTextAnchor> = .None
+    @std.Json(omit_empty)
+    pointerAnchor: Option<SyncTextAnchor> = .None
+    @std.Json(omit_empty)
+    userID: str = ""
+    @std.Json(omit_empty)
+    email: str = ""
+    @std.Json(omit_empty)
+    role: str = ""
+}
+
+@derive(std.Json)
+priv struct DocumentViewer { userID: str, email: str, openedAt: i64 }
+
+@derive(std.Json)
+priv struct PresencePage {
+    participants: Vec<PresenceLocation>
+    viewers: Option<Vec<DocumentViewer>> = .None
+    role: str
+    inherited: bool = false
+    seq: i64
+}
+
+@derive(std.Json)
+priv struct PresenceRequest {
+    workspace: str
+    here: PresenceLocation
+    view: Option<str> = .None
+}
+
+priv fn valid_presence_anchor(anchor: Option<SyncTextAnchor>) -> bool {
+    let .Some(position) = anchor else { return true }
+    let .Some(key) = position.key else { return false }
+    key.len() >= 10 && key.len() <= 512 && key.ends_with("8") && valid_rank(std.bytes.of_str(key))
+}
+
+priv fn valid_presence_location(here: PresenceLocation) -> bool {
+    if !is_uuid(here.clientID) || !is_uuid(here.documentID) || !is_uuid(here.rowID) || !is_uuid(here.endRowID) ||
+       here.offset > SYNC_MAX_BYTES || here.endOffset > SYNC_MAX_BYTES || (here.pointerOffset ?? 0) > SYNC_MAX_BYTES ||
+       here.pointerRowID.is_some() != here.pointerOffset.is_some() ||
+       (here.pointerAnchor.is_some() && here.pointerRowID.is_none()) { return false }
+    if here.activity != "editing" && here.activity != "viewing" && here.activity != "idle" { return false }
+    if here.viewport is .Some(row) && !is_uuid(row) { return false }
+    if here.pointerRowID is .Some(row) && !is_uuid(row) { return false }
+    valid_presence_anchor(here.anchor) && valid_presence_anchor(here.endAnchor) && valid_presence_anchor(here.pointerAnchor)
+}
+
+priv fn checked_presence_page(api: AccountAPI, request: PresenceRequest, bytes: [u8]) -> PresencePage fails { Issue } {
+    let page = account_decode<PresencePage>(bytes)?
+    if page.seq < 0 || !collaboration_role(page.role) || (page.inherited && page.role != "editor") ||
+       page.participants.len() > 128 { fail invalid_account() }
+    let clients = Set.new<str>()
+    for peer in page.participants {
+        if !valid_presence_location(peer) || !valid_member(peer.userID, peer.email) || !collaboration_role(peer.role) ||
+           !clients.insert(peer.clientID.clone()) || peer.clientID == request.here.clientID ||
+           peer.documentID != request.here.documentID { fail invalid_account() }
+    }
+    if page.viewers is .Some(viewers) {
+        if request.view.is_none() || page.role == "viewer" || viewers.len() > 128 { fail invalid_account() }
+        let users = Set.new<str>()
+        for viewer in viewers {
+            if viewer.userID == api.user || !users.insert(viewer.userID.clone()) || !valid_member(viewer.userID, viewer.email) ||
+               viewer.openedAt < 1 || viewer.openedAt > 253402300799 { fail invalid_account() }
+        }
+    }
+    page
+}
+
+priv fn exchange_presence(api: AccountAPI, request: PresenceRequest) -> PresencePage needs { HTTP } fails { Issue } {
+    if !is_uuid(request.workspace) || !valid_presence_location(request.here) ||
+       !request.here.userID.is_empty() || !request.here.email.is_empty() || !request.here.role.is_empty() {
+        fail invalid_account()
+    }
+    let path = "workspaces/${request.workspace}/presence"
+    let data = account_http(api, "POST", path, std.json.encode(request.here), request.view)?
+    checked_presence_page(api, request, data)?
+}

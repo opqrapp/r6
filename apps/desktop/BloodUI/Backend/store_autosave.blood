@@ -1,0 +1,137 @@
+namespace outline
+
+@derive(std.Json)
+priv struct SaveTask {
+    root: str
+    local: str
+    binding: Option<SyncBinding>
+    request: SaveRequest
+    owner: Option<RankSpan> = .None
+}
+
+@derive(std.Json)
+priv struct SaveReply {
+    error: Option<Issue> = .None
+    revision: i64 = 0
+    owner: Option<RankSpan> = .None
+}
+
+priv struct StagedWrite {
+    key: u64
+    handle: u64
+    space: u64
+    version: u64
+    personal: bool
+    document: DesktopDocument
+}
+
+priv fn save_typing(space: Workspace, request: SaveRequest, owner: Option<RankSpan>)
+    -> SaveReply needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if owner is .Some(span) { remember_typing(space.db, request.id, request.revision, span)? }
+    else if typing_owner(space.db, request.id, request.revision)?.is_some() {
+        db_exec(space.db, "DELETE FROM temp.sync_typing")?
+    }
+    let revision = db_save(space, request)?
+    // Continuing a run is optional. Once COMMIT succeeds, a failure to read
+    // this connection-local hint must never turn the write into a retry.
+    let result = SaveReply { revision }
+    if (try typing_owner(space.db, request.id, revision)) is .Ok(next) { result.owner = next.clone() }
+    result
+}
+
+priv fn save_background(task: SaveTask) -> SaveReply needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let space = open_package(task.root, false, false)?
+    defer close_package(space)
+    if space.id != task.local || db_binding(space.db)? != task.binding { fail revision_conflict() }
+    if task.binding is .Some(link) {
+        space.server = link.server.clone()
+        space.remote = link.workspace.clone()
+    }
+    save_typing(space, task.request, task.owner)?
+}
+
+priv fn save_work(payload: str) -> str needs { Disk, SQLite, RankEntropy } {
+    let .Ok(task) = try std.json.decode<SaveTask>(payload) else {
+        return std.json.encode(SaveReply { error: .Some(bad_document()) })
+    }
+    match try save_background(task) {
+        .Ok(reply) => std.json.encode(reply)
+        .Err(issue) => std.json.encode(SaveReply { error: .Some(issue.clone()) })
+    }
+}
+
+priv fn collect_save(mut b: Backend, handle: u64, wait: bool) -> str needs { Workers } fails { Issue } {
+    if handle == 0 || b.saving != handle { fail revision_conflict() }
+    let .Some(pending) = b.write else { fail revision_conflict() }
+    let .Some(value) = worker_collect(pending.key, wait)? else { return "pending" }
+    let .Some(completed) = std.mem.replace(mut b.write, .None) else { fail revision_conflict() }
+    b.saving = 0
+    let .Ok(reply) = try std.json.decode<SaveReply>(value) else { fail worker_error() }
+    if reply.error is .Some(issue) { fail issue.clone() }
+    let .Some(open) = b.documents.get_view(handle) else { fail revision_conflict() }
+    if b.active != completed.space || (b.versions.lookup(handle) ?? 0) != completed.version ||
+       open.revision != completed.document.revision { fail revision_conflict() }
+    b.sync.typing = TypingSession { space: completed.space, handle, version: completed.version,
+                                    revision: reply.revision, owner: move reply.owner }
+    completed.document.revision = reply.revision
+    b.documents.insert(handle, move completed.document)
+    if completed.personal { private_wake(mut b) }
+    ""
+}
+
+priv fn contains_token(text: str) -> bool {
+    for c in text.chars() { if c >= 0xe000 && c <= 0xf8ff { return true } }
+    false
+}
+
+priv fn prepare_save(mut document: DesktopDocument, id: str, value: str, row: u64)
+    -> SaveRequest needs { RankEntropy } fails { Issue } {
+    if row == 0 {
+        let .Some((tree, runs)) = stored_document(value) else { fail bad_document() }
+        let rows = document_rows(mut document, tree, runs)?
+        document.tree = move tree
+        document.snapshot = value.clone()
+        document.runs = move runs
+        return SaveRequest { id: id.clone(), revision: document.revision, rows }
+    }
+    let .Ok(change) = try std.json.decode<TextSave>(value) else { fail invalid_rows() }
+    if change.index >= document.tree.rows.len() { fail invalid_rows() }
+    let current = document.tree.rows[change.index].clone()
+    let .Some(uuid) = document.ids.lookup(row) else { fail invalid_rows() }
+    if current.id != row || current.style != 0 || document.runs.contains(row) ||
+       contains_token(current.text) || contains_token(change.text) { fail invalid_rows() }
+    current.text = change.text.clone()
+    let updated = export_document_row(document, current, uuid, [])?
+    update_excerpt(mut document, change.index, updated)
+    document.tree.rows[change.index] = move current
+    document.snapshot = ""
+    SaveRequest { id: id.clone(), revision: document.revision, rows: [updated], partial: true }
+}
+
+priv fn backend_save(mut b: Backend, handle: u64, value: str, row: u64, background: bool)
+    needs { SQLite, Disk, Workers, RankEntropy } fails { Issue } {
+    if b.saving != 0 { fail revision_conflict() }
+    let space = current_space(b)?
+    require_write(space, false)?
+    let item = backend_entry(b, space, handle)?
+    let store = repository_for(space, item)?
+    let .Some(document) = b.documents.lookup(handle) else { fail invalid_entry() }
+    if document.revision != item.revision { fail revision_conflict() }
+    let request = prepare_save(mut document, item.id, value, row)?
+    let owner = typing_session(b, handle, document.revision)
+    if background {
+        let key = issue_id(mut b)
+        let task = SaveTask { root: store.root.clone(), local: store.id.clone(), binding: db_binding(store.db)?, request, owner }
+        worker_submit(key, 11, std.json.encode(task))?
+        b.saving = handle
+        b.write = .Some(StagedWrite { key, handle, space: b.active, version: b.versions.lookup(handle) ?? 0,
+                                      personal: item.personal, document })
+        return
+    }
+    let reply = save_typing(store, request, owner)?
+    document.revision = reply.revision
+    b.sync.typing = TypingSession { space: b.active, handle, version: b.versions.lookup(handle) ?? 0,
+                                    revision: reply.revision, owner: move reply.owner }
+    b.documents.insert(handle, move document)
+    if item.personal { private_wake(mut b) }
+}

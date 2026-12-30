@@ -1,0 +1,93 @@
+namespace outline
+
+// Read as an anonymous web visitor, independently of the account session.
+priv fn read_public_page(url: str, expected: str, status: i64) needs { HTTP } fails { Issue } {
+    let reply = http_send(HttpRequest { method: "GET", url: url.clone() }, [])?
+    let .Ok(page) = try std.text.from_utf8(reply.body) else { fail invalid_account() }
+    assert reply.status == status && page.contains(expected)
+}
+
+priv fn account_private_publication(mut store: Workspace, api: AccountAPI)
+        needs { Workers, Disk, SQLite, HTTP, AuthHost, RankEntropy } fails { Issue } {
+    let item = create_personal(mut store, "혼자 쓰는 문서", .None, [workspace_text("첫 행")])?
+    let personal = personal_store(store)?
+    let bytes = std.bytes.of_str("개인 문서의 원본 첨부")
+    let asset = import_bytes(personal, "text/plain", bytes)?
+    let part = StoredPart { kind: "file", asset_id: .Some(asset), name: .Some("안내.txt") }
+    let row = WorkspaceRow { id: uuid(), depth: 0, content: [part] }
+    fixture_save(personal, item.id, [row])?
+    let _ = test_private_sync(store, api, [])?
+    let version = private_version(personal.db, item.id)?
+    let path = "private-publications/${item.id}"
+    let state = account_publication(api, store.id, path, "")?
+    let .Some(source) = state.current else { fail invalid_account() }
+    assert source.revision == "${version.remote}" && source.title == item.name
+    assert source.rows[0].content[0].asset_id == .Some(sha_hex(bytes)) && source.files.len() == 1
+    assert !workspace_index(db_entries(store.db)?).contains(item.id)
+    let deadline = AuthHost.now().to_i64() + 86400
+    let publish = PublicationRequest { action: "create", version: "", source: .Some(source.source.clone()), expiresAt: .Some(deadline) }
+    let copy = account_publication(api, store.id, path, std.json.encode(publish))?
+    assert !copy.path.is_empty() && copy.expiresAt == deadline
+    let download = "${api.server}${copy.path}/assets/${source.source}/0/0"
+    let request = HttpRequest { method: "GET", url: download }
+    let reply = http_send(request, [])?
+    assert reply.status == 200 && reply.body.view_of() == bytes
+    let stop = PublicationRequest { action: "stop", version: copy.version.clone() }
+    let _ = account_publication(api, store.id, path, std.json.encode(stop))?
+    assert http_send(request, [])?.status == 404
+}
+
+priv fn account_publication_fixture()
+        needs { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy, AuthHost } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let store = fixture_store(f, "게시", true)?
+    defer close_package(store)
+    let profile = fixture_seed(f, f.token, store.id, "owner")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: profile.user.clone(), token: f.token.clone() }
+    let second = WorkspaceRow {
+        id: uuid(), depth: 1, content: [StoredPart { kind: "style", style: .Some(2) }, text_part("10시")]
+    }
+    let doc = create_entry(store, "document", "봄 워크숍", .None, [workspace_text("준비"), second], .None)?
+    let binding = choose_binding(api, profile, account_workspace(api, store.id)?)?
+    fixture_connect(mut store, binding, true)?
+    fixture_sync(store, api, true)?
+    let path = "publications/${doc.id}"
+    let first = account_publication(api, store.id, path, "")?
+    let .Some(original) = first.current else { fail invalid_account() }
+    assert first.path.is_empty() && original.rows.len() == 2 && original.rows[1].depth == 1
+    assert original.rows[1].content[0].style == .Some(2) && sync_version(store.db, doc.id)? == .Some(original.revision.clone())
+    let create = PublicationRequest { action: "create", version: "", source: .Some(original.source.clone()), duration: .Some(3600) }
+    let edition = account_publication(api, store.id, path, std.json.encode(create))?
+    assert !edition.locked && !edition.path.is_empty()
+    let url = "${api.server}${edition.path}"
+    fixture_edit(store, doc.id, 1, "11시")?
+    fixture_sync(store, api, true)?
+    let review = account_publication(api, store.id, path, "")?
+    let .Some(latest) = review.current else { fail invalid_account() }
+    let .Some(posted) = review.posted else { fail invalid_account() }
+    assert latest.source != original.source && posted.rows == original.rows
+    read_public_page(url, "10시", 200)?
+    let update = PublicationRequest { action: "update", version: edition.version.clone(), source: .Some(latest.source.clone()) }
+    let revised = account_publication(api, store.id, path, std.json.encode(update))?
+    assert revised.path == edition.path && revised.expiresAt == edition.expiresAt
+    read_public_page(url, "11시", 200)?
+    assert (try account_publication(api, store.id, path, std.json.encode(update))) is .Err(issue) && issue.code == 409
+    let secure = PublicationRequest {
+        action: "settings", version: revised.version.clone(), password: .Some("암호"), expiresAt: .Some(0)
+    }
+    let locked = account_publication(api, store.id, path, std.json.encode(secure))?
+    assert locked.locked && locked.path == edition.path && locked.expiresAt == 0
+    read_public_page(url, "게시 암호", 200)?
+    let stop = PublicationRequest { action: "stop", version: locked.version.clone() }
+    assert account_publication(api, store.id, path, std.json.encode(stop))?.path.is_empty()
+    read_public_page(url, "열 수 없습니다", 404)?
+    account_private_publication(mut store, api)?
+}
+
+test "live account publication freezes each edition and retires anonymous and private attachment URLs" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy, AuthHost } {
+        if (try account_publication_fixture()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

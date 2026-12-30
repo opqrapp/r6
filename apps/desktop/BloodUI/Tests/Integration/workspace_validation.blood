@@ -1,0 +1,79 @@
+namespace outline
+
+priv fn validate_workspace_action(b: Backend, cmd: u64, target: u64, name: str) -> bool needs { Disk } {
+    let query = PanelRequest { window: 0, panel: 10, command: cmd, target, text: name.clone(), ranges: [] }
+    (try admin_validate(b, 12, query)) is .Ok(_)
+}
+
+priv fn creation_menu(mut b: Backend, document: u64) -> Vec<PanelRow> fails { Issue } {
+    let .Ok(state) = try std.json.decode<PanelState>(creation_choices(mut b, document)?) else { fail invalid_entry() }
+    state.rows
+}
+
+priv fn check_workspace_actions() needs { Disk, RankEntropy } fails { Issue } {
+    let owner = AccountOrganization { id: uuid(), name: "내 조직", role: "admin" }
+    let team = AccountOrganization { id: uuid(), name: "기획", role: "admin" }
+    let member = AccountOrganization { id: uuid(), name: "개발", role: "member" }
+    let guest = AccountOrganization { id: uuid(), name: "공유", role: "guest" }
+    let profile = AccountProfile { user: uuid(), personal: owner.id.clone(),
+                                   organizations: [owner.clone(),team.clone(),member,guest] }
+    let b = Backend { profile: profile.clone(), selected: 12 }
+    let rows = creation_menu(mut b, 12)?
+    assert rows.len() == 2 && rows[0].b == 1 && rows[1].b == 2
+    assert rows[1].title == organization_title(profile, team) && rows[0].a != rows[1].a
+    let token = rows[1].a
+    assert creation_menu(mut b, 12)?[1].a == token
+    assert validate_workspace_action(b, 540, token, "새 작업")
+    b.profile.organizations = [owner.clone()]
+    assert !validate_workspace_action(b, 540, token, "새 작업")
+    assert creation_menu(mut b, 12)?.len() == 1 && !b.admin.actions.contains(token)
+    b.profile = profile.clone()
+    let fresh = creation_menu(mut b, 12)?[1].a
+    assert fresh != token && creation_menu(mut b, 13)?[1].a != fresh
+    assert !validate_workspace_action(b, 540, fresh, "재사용")
+
+    let remote = AccountWorkspace { id: uuid(), org: team.id.clone(), name: "회의", published: true,
+                                    migrate: false, manage: .Some(true), revision: .Some(3) }
+    b.available = [remote.clone()]
+    b.spaces = [Workspace { id: uuid(), org: team.id.clone(), remote: remote.id.clone(),
+                           name: remote.name.clone(), root: "", db: 0, key: 42 }]
+    let create = creation_menu(mut b, 12)?[1].a
+    assert !validate_workspace_action(b, 540, create, "회의")
+    let rename = menu_action(mut b, 541, remote.id)?
+    assert !validate_workspace_action(b, 541, rename, "../이름")
+    assert validate_workspace_action(b, 541, rename, "변경")
+    assert !validate_workspace_action(b, 542, rename, "휴지통")
+    b.available[0].revision = .Some(4)
+    assert !validate_workspace_action(b, 541, rename, "변경")
+    b.available = [remote.clone()]
+    let trash = menu_action(mut b, 542, remote.id)?
+    assert validate_workspace_action(b, 542, trash, "휴지통")
+    assert !validate_workspace_action(b, 542, trash, "삭제")
+    b.spaces[0].default_space = true
+    assert !validate_workspace_action(b, 542, trash, "휴지통")
+    b.spaces[0].default_space = false
+    b.available[0].revision = .Some(4)
+    assert !validate_workspace_action(b, 542, trash, "휴지통")
+
+    remote.deleted = .Some(true)
+    b.trash = [remote.clone()]
+    b.available = []
+    b.spaces = []
+    let restore = menu_action(mut b, 543, remote.id)?
+    assert validate_workspace_action(b, 543, restore, "복원")
+    assert !validate_workspace_action(b, 543, restore, "복구")
+    b.trash[0].revision = .Some(4)
+    assert !validate_workspace_action(b, 543, restore, "복원")
+    b.trash = [remote.clone()]
+    let other = creation_menu(mut b, 12)?[1].a
+    assert !validate_workspace_action(b, 540, other, "회의")
+    b.profile.organizations[1].role = "member"
+    assert !validate_workspace_action(b, 543, restore, "복원")
+    assert !validate_workspace_action(b, 540, other, "새 작업")
+}
+
+test "workspace actions bind organization permissions, document and current server revision" {
+    provide { Disk, RankEntropy } {
+        if (try check_workspace_actions()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

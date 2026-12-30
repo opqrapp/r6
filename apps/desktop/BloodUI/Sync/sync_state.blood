@@ -1,0 +1,87 @@
+namespace outline
+
+priv struct LocalEdit {
+    id: str
+    rows: Vec<SyncRow> = []
+    removed: Vec<str> = []
+    previous: Vec<SyncRow> = []
+    previous_entry: Option<WorkspaceEntry> = .None
+    layout_changed: bool = false
+}
+
+priv fn sync_binding(db: u64) -> Option<SyncBinding> needs { SQLite } fails { Issue } {
+    let binding = db_binding(db)?
+    if binding is .Some(remote) && remote.account is .Some(account) && account.local_only { return .None }
+    binding
+}
+
+priv fn sync_cursor(db: u64) -> i64 needs { SQLite } fails { Issue } {
+    if sync_binding(db)?.is_none() { return 0 }
+    let cursor = db_one(db, "SELECT cursor FROM sync_state", [])?.number(0)?
+    if cursor < 0 { fail corrupt_data() }
+    cursor
+}
+
+priv fn pending_sync(db: u64) -> Option<str> needs { SQLite } fails { Issue } {
+    if sync_binding(db)?.is_none() { return .None }
+    let rows = db_query(db, "SELECT payload FROM sync_outbox ORDER BY position LIMIT 1", [])?
+    if rows.is_empty() { return .None }
+    .Some(rows[0].string(0)?)
+}
+
+priv fn sync_version(db: u64, entry: str) -> Option<str> needs { SQLite } fails { Issue } {
+    let rows = db_query(db, "SELECT operation FROM sync_versions WHERE entry=?", [.Some(entry.clone())])?
+    if rows.is_empty() { return .None }
+    .Some(rows[0].string(0)?)
+}
+
+priv fn set_sync_version(db: u64, entry: str, operation: str) needs { SQLite } fails { Issue } {
+    let sql = "INSERT INTO sync_versions VALUES(?,?) ON CONFLICT(entry) DO UPDATE SET operation=excluded.operation"
+    let _ = db_apply(db, sql, [.Some(entry.clone()), .Some(operation.clone())])?
+}
+
+priv fn check_seed_size(db: u64) needs { SQLite } fails { Issue } {
+    let sql = "SELECT (SELECT count(*) FROM entries),coalesce(max(n),0),coalesce(sum(bytes),0) FROM "
+    sql.push("(SELECT count(*) AS n,sum(length(CAST(content AS BLOB))+64+length(rank)) AS bytes FROM rows GROUP BY document_id)")
+    let result = db_one(db, sql, [])?
+    if result.number(0)? > SYNC_MAX_ENTRIES.to_i64() || result.number(1)? > SYNC_MAX_ROWS.to_i64() ||
+       result.number(2)? > SYNC_MAX_BYTES.to_i64() { fail sync_too_large() }
+}
+
+// First publication and its complete seed commit atomically. Connecting an
+// existing nonempty package as a fresh download would overwrite local work.
+priv fn enable_sync(db: u64, binding: SyncBinding, publish: bool) needs { SQLite, RankEntropy } fails { Issue } {
+    if db_table(db, "private_client")? || !is_uuid(binding.workspace) || !sync_origin(binding.server) {
+        fail sync_invalid()
+    }
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    if db_binding(db)? is .Some(current) {
+        if current != binding { fail sync_conflict() }
+        db_exec(db, "COMMIT")?
+        return
+    }
+    let seed = publish
+    if binding.account is .Some(account) && account.local_only { seed = false }
+    if seed { check_seed_size(db)? }
+    let entries = db_entries(db)?
+    if !publish && !entries.is_empty() { fail sync_conflict() }
+    if !schema_sync(db) || !schema_crdt(db) { fail db_error(db) }
+    let _ = db_apply(db, "INSERT INTO sync_state VALUES(?,?,0)",
+                     [.Some(binding.server.clone()), .Some(binding.workspace.clone())])?
+    if binding.account is .Some(account) { db_install_account(db, account)? }
+    if seed {
+        let edits = Vec.with_capacity<LocalEdit>(entries.len())
+        for item in entries {
+            let edit = LocalEdit { id: item.id.clone() }
+            if item.kind == "document" {
+                let _ = db_rows(db, item.id)?
+                let records = db_stored(db, item.id)?
+                for location in db_order(records)? { edit.rows.push(old_sync_row(records[location.index])?) }
+            }
+            edits.push(move edit)
+        }
+        enqueue_sync(db, edits, binding.workspace, true)?
+    }
+    db_exec(db, "COMMIT")?
+}

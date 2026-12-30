@@ -1,0 +1,37 @@
+namespace outline
+
+// The last allocated interval belongs to exactly one writer. Never persist
+// it in the package. A copy opened by a different editor must allocate a
+// fresh interval, even when its contents and revision still match.
+priv fn typing_owner(db: u64, document: str, revision: i64) -> Option<RankSpan> needs { SQLite } fails { Issue } {
+    let exists = "SELECT EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE name='sync_typing')"
+    if db_one(db, exists, [])?.number(0)? == 0 { return .None }
+    let sql = "SELECT span FROM temp.sync_typing WHERE document=? AND revision=?"
+    let rows = db_query(db, sql, [.Some(document.clone()), .Some("$revision")])?
+    if rows.is_empty() { return .None }
+    let .Ok(span) = try std.json.decode<RankSpan>(rows[0].string(0)?) else { fail corrupt_data() }
+    if !valid_rank_span(span) { fail corrupt_data() }
+    .Some(move span)
+}
+
+priv fn remember_typing(db: u64, document: str, revision: i64, span: RankSpan) needs { SQLite } fails { Issue } {
+    if !valid_rank_span(span) { fail corrupt_data() }
+    db_exec(db, "CREATE TEMP TABLE IF NOT EXISTS sync_typing(document TEXT,revision INTEGER,span TEXT) STRICT")?
+    let sql = "INSERT OR REPLACE INTO temp.sync_typing(rowid,document,revision,span) VALUES(1,?,?,?)"
+    let _ = db_apply(db, sql, [.Some(document.clone()), .Some("$revision"), .Some(std.json.encode(span))])?
+}
+
+priv struct TypingSession {
+    space: u64 = 0
+    handle: u64 = 0
+    version: u64 = 0
+    revision: i64 = 0
+    owner: Option<RankSpan> = .None
+}
+
+priv fn typing_session(b: Backend, handle: u64, revision: i64) -> Option<RankSpan> {
+    let last = b.sync.typing
+    if last.space != b.active || last.handle != handle || last.version != (b.versions.lookup(handle) ?? 0) ||
+       last.revision != revision { return .None }
+    last.owner.clone()
+}

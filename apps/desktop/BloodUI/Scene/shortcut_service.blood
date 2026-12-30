@@ -1,6 +1,5 @@
 namespace outline
 
-@derive(std.Json)
 priv struct ShortcutItem {
     op: u64
     a: u64
@@ -19,21 +18,7 @@ priv struct ShortcutItem {
     showsID: bool = false
 }
 
-@derive(std.Json)
-priv struct ShortcutPage {
-    revision: u64
-    recovered: bool
-    keys: Vec<ShortcutItem>
-}
-
-@derive(std.Json)
-priv struct ShortcutSetup {
-    commands: Vec<PanelRow>
-    defaults: Vec<KeyBinding>
-    legacy: Vec<KeyBinding>
-}
-
-@derive(std.Json)
+@derive(Eq)
 priv struct ShortcutStroke {
     key: str = ""
     mods: u64 = 0
@@ -41,7 +26,6 @@ priv struct ShortcutStroke {
     second_mods: u64 = 0
 }
 
-@derive(std.Json)
 priv struct ShortcutChange {
     index: u64
     command: u64
@@ -50,48 +34,66 @@ priv struct ShortcutChange {
     preview: ShortcutPreview = ShortcutPreview {}
 }
 
-priv fn install_shortcuts(mut app: Editor, data: str) -> bool needs { Store } {
-    let .Ok(page) = try std.json.decode<ShortcutPage>(data) else { return false }
-    if page.revision == 0 || page.keys.len() > 2048 { return false }
+priv fn install_shortcuts(mut app: Editor, move bindings: ShortcutBindings, revision: u64) -> bool needs { Store } {
     let previous = selected_shortcut(app.shell)
-    app.shell.key_items = move page.keys
-    app.shell.key_revision = page.revision
-    app.shell.key_hint = if page.recovered { "일부 설정을 기본값으로 복구했습니다." } else { "" }
+    app.shell.key_items = binding_items(bindings)
+    app.shell.key_revision = revision
+    app.shell.key_hint = if bindings.recovered { "일부 설정을 기본값으로 복구했습니다." } else { "" }
+    app.shell.shortcuts = move bindings
     app.shell.recording = false
     app.shell.key_paused = false
     app.shell.waiting_key = .None
     app.shell.key_draft = .None
     app.menu_revision += 1
     let filter = app.shell.key_filter.clone()
-    request_shortcut_search(mut app.shell, filter, false, previous)
+    request_shortcut_search(mut app.shell, filter, previous)
 }
 
 priv fn load_shortcuts(mut app: Editor) needs { Store } {
-    let setup = ShortcutSetup {
-        commands: palette_actions(), defaults: default_keys(), legacy: app.shell.bindings.clone()
+    let revision = Store.shortcut_revision()
+    if app.shell.key_revision == revision { return }
+    let commands = shortcut_commands(palette_actions(), default_keys())
+    let data = shortcut_settings()
+    let bindings = restore_shortcuts(commands, data, Store.shortcut_sync())
+    if data.is_empty() && !app.shell.bindings.is_empty() {
+        migrate_shortcuts(mut bindings, app.shell.bindings)
+        if !bindings.rules.is_empty() {
+            let next = Store.shortcut_save(revision, std.bytes.of_str(shortcut_archive(bindings.rules)))
+            if next != 0 { revision = next }
+        }
     }
-    let (ok, data) = request(40, 0, 0, std.json.encode(setup))
-    if ok { let _ = install_shortcuts(mut app, data) }
-    else { app.shell.message = move data }
+    let _ = install_shortcuts(mut app, move bindings, revision)
 }
 
 priv fn refresh_shortcuts(mut app: Editor) -> bool needs { Store } {
-    if app.shell.key_revision == 0 { load_shortcuts(mut app); return app.shell.key_revision != 0 }
-    let (ok, data) = request(44, app.shell.key_revision, 0, "")
-    if !ok || data.is_empty() { return false }
+    if app.shell.key_revision == Store.shortcut_revision() { return false }
     // A different window replaced the row index while the condition was being edited.
     if app.shell.field == 261 { finish_shortcut_field(mut app.shell) }
-    install_shortcuts(mut app, data)
+    load_shortcuts(mut app)
+    true
 }
 
 priv fn save_shortcut(mut app: Editor, change: ShortcutChange) -> bool needs { Store } {
-    let (ok, data) = request(42, app.shell.key_revision, 0, std.json.encode(change))
-    if !ok {
-        app.shell.key_hint = data.clone()
-        app.shell.message = move data
+    if app.shell.key_revision != Store.shortcut_revision() {
+        app.shell.key_hint = "다른 창에서 단축키가 바뀌었습니다. 다시 선택하세요."
+        app.shell.message = app.shell.key_hint.clone()
         return false
     }
-    if !install_shortcuts(mut app, data) { return false }
+    let result = try edit_shortcuts(app.shell.shortcuts, change)
+    if result is .Err(issue) {
+        app.shell.key_hint = issue.message.clone()
+        app.shell.message = issue.message.clone()
+        return false
+    }
+    let .Ok(next) = result else { return false }
+    let data = shortcut_archive(next.rules)
+    let revision = Store.shortcut_save(app.shell.key_revision, std.bytes.of_str(data))
+    if revision == 0 {
+        app.shell.key_hint = "단축키 설정은 256 KB까지 저장할 수 있습니다."
+        app.shell.message = app.shell.key_hint.clone()
+        return false
+    }
+    if !install_shortcuts(mut app, move next, revision) { return false }
     app.shell.message = "단축키 설정을 저장했습니다."
     true
 }

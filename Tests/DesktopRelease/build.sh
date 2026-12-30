@@ -5,19 +5,16 @@ mkdir -p .build
 fixture=$(mktemp -d "$PWD/.build/desktop release.XXXXXXXX")
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture"/{script/desktop,apps,.build}
-cp script/{build_core,swift_sources}.sh "$fixture/script/"
+cp script/{build_core,desktop_resources}.sh "$fixture/script/"
 cp script/desktop/{build.sh,sparkle.sh,package.py,verify.py} "$fixture/script/desktop/"
 cp -R apps/desktop "$fixture/apps/"
 cp -R packages "$fixture/"
 for file in .build/Sparkle-*.tar.xz; do
   if [[ -f "$file" ]]; then cp "$file" "$fixture/.build/"; fi
 done
+export PATH="$PATH:$HOME/.blood/bin"
+keys=$(blood run Tests/DesktopRelease/test_key.blood)
 cd "$fixture"
-
-# Build one real bundle with a throwaway update key.
-keys=$(xcrun swift -e 'import CryptoKit
-let key = Curve25519.Signing.PrivateKey()
-print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentation.base64EncodedString())')
 read -r secret key <<< "$keys"
 unset GITHUB_EVENT_PATH
 build=./script/desktop/build.sh

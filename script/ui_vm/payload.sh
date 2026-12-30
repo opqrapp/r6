@@ -21,11 +21,11 @@ case "$1" in
     files+=(
       .build/{checks,r6-sync-server,r6-test-fixture}
       Tests/WorktreeDev/profiles.sh
-      script/swift_sources.sh
+      script/desktop_resources.sh
       apps/desktop/Info.plist
       apps/desktop/Resources/Brand/AppIconDev.icns
-      apps/desktop/Sources/Auth/GoogleSignIn.png
-      apps/desktop/Vendor/{SwiftHighlight,NanumSquareNeo}/LICENSE
+      apps/desktop/Resources/Brand/GoogleSignIn.png
+      apps/desktop/Vendor/{SyntaxGrammars,NanumSquareNeo}/LICENSE
     ) ;;
   audit) files+=(.build/editing-audit) ;;
   app)

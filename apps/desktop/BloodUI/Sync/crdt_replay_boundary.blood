@@ -1,0 +1,181 @@
+namespace outline
+
+priv fn replica_boundary(base: Map<str, ReplicaRow>, mine: Map<str, ReplicaRow>, document: str)
+    -> Option<SyncBoundary> needs { RankEntropy } fails { Issue } {
+    if base.len() + 1 != mine.len() && mine.len() + 1 != base.len() { return .None }
+    let previous = Vec.new<SyncRow>()
+    let next = Vec.new<SyncRow>()
+    for item in base.values_view() {
+        if item.document != document { return .None }
+        previous.push(item.row.clone())
+    }
+    for item in mine.values_view() {
+        if item.document != document { return .None }
+        next.push(item.row.clone())
+    }
+    recorded_boundary(previous, next)?
+}
+
+priv fn remote_boundary(db: u64, operation: SyncOperation) -> Option<SyncBoundary>
+    needs { SQLite, RankEntropy } fails { Issue } {
+    if operation.changes.len() != 1 { return .None }
+    let change = operation.changes[0]
+    if change.base.is_none() || change.removed.len() > 1 || change.rows.len() < 2 - change.removed.len() { return .None }
+    let updated = Vec.new<SyncRow>()
+    let ids = change.removed.clone()
+    for i in 0..2 - change.removed.len() {
+        if change.rows[i].crdt.is_none() { return .None }
+        updated.push(change.rows[i].clone())
+        ids.push(change.rows[i].id.clone())
+    }
+    if ids[0] == ids[1] { return .None }
+    let prior = Vec.new<SyncRow>()
+    for id in ids {
+        if current_replica(db, id)? is .Some(row) && row.document == change.id { prior.push(row.row.clone()) }
+    }
+    recorded_boundary(prior, updated)?
+}
+
+priv fn put_replica(mut rows: Map<str, ReplicaRow>, document: str, row: SyncRow) {
+    rows.insert(row.id.clone(), ReplicaRow { document: document.clone(), row: row.clone() })
+}
+
+priv fn move_local_boundary(db: u64, mut base: Map<str, ReplicaRow>, mut mine: Map<str, ReplicaRow>)
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let document = for item in base.values_view() { break item.document.clone() } else { return }
+    let .Some(boundary) = replica_boundary(base, mine, document)? else { return }
+    let .Some(first) = current_replica(db, boundary.head.id)? else { return }
+    if first.document != document { return }
+    let second = current_replica(db, boundary.tail.id)?
+    if boundary.split {
+        if second.is_some() || first.row.crdt.is_none() { return }
+        let .Some(rows) = divide_for_replay(boundary, first.row)? else { return }
+        put_replica(mut base, document, first.row)
+        for row in rows { put_replica(mut mine, document, row) }
+    } else {
+        let .Some(last) = second else { return }
+        if last.document != document { return }
+        let .Some(row) = combine_rows(boundary, first.row, last.row) else { return }
+        put_replica(mut base, document, first.row)
+        put_replica(mut base, document, last.row)
+        put_replica(mut mine, document, row)
+    }
+}
+
+// Two Returns keep both separators. Order their cuts before considering
+// sibling ranks, and keep the already published row's rank intact.
+priv fn both_split(db: u64, document: str, peer: SyncBoundary, local: SyncBoundary,
+                   mut base: Map<str, ReplicaRow>, mut mine: Map<str, ReplicaRow>)
+    -> Option<SyncBoundary> needs { SQLite, RankEntropy } fails { Issue } {
+    if !peer.split || !local.split || peer.head.id != local.head.id ||
+       peer.tail.id == local.tail.id || peer.tail.parent != local.tail.parent { return .None }
+    let .Some(remote) = divide_row(peer, local.whole)? else { return .None }
+    let a = local.cut.key ?? ""
+    let b = peer.cut.key ?? ""
+    let first = a < b || (a == b && local.tail.id < peer.tail.id)
+    let divided = if first { divide_for_replay(local, remote[0])? } else { divide_row(peer, local.head)? }
+    let .Some(pieces) = divided else { return .None }
+    let middle = pieces[1].clone()
+    let last = if first { remote[1].clone() } else { local.tail.clone() }
+    if first && middle.rank >= peer.tail.rank {
+        let low = if peer.tail.parent == .Some(peer.head.id.clone()) { "" } else { peer.head.rank.clone() }
+        let .Some(rank) = rank_base(low, peer.tail.rank, 1) else { return .None }
+        middle.rank = "${rank}8"
+    } else if !first && last.rank <= peer.tail.rank {
+        let sql = "SELECT rank FROM rows WHERE document_id=? AND parent_id IS ? AND rank>? ORDER BY rank LIMIT 1"
+        let next = db_query(db, sql, [.Some(document.clone()), peer.tail.parent.clone(), .Some(peer.tail.rank.clone())])?
+        let high = if next.is_empty() { "" } else { next[0].string(0)? }
+        let .Some(rank) = rank_base(peer.tail.rank, high, 1) else { return .None }
+        last.rank = "${rank}8"
+    }
+    for row in remote { put_replica(mut base, document, row) }
+    put_replica(mut mine, document, pieces[0])
+    put_replica(mut mine, document, middle)
+    put_replica(mut mine, document, last)
+    .Some(SyncBoundary { split: true, whole: if first { local.tail.clone() } else { local.head.clone() },
+                         head: if first { middle.clone() } else { pieces[0].clone() },
+                         tail: if first { last.clone() } else { middle.clone() }, cut: peer.cut.clone() })
+}
+
+priv fn crossing(division: SyncBoundary, join: SyncBoundary) -> Option<(SyncBoundary, SyncBoundary, SyncRow)> fails { Issue } {
+    if !division.split || join.split || division.whole != join.head { return .None }
+    let .Some(right) = joined_rows(division.tail, join.tail) else { return .None }
+    let .Some(next_join) = boundary_candidate(false, right, division.tail, join.tail, false) else { return .None }
+    let .Some(next_split) = boundary_candidate(true, join.whole, division.head, right, true) else { return .None }
+    let .Some(parts) = divide_row(next_split, join.whole)? else { return .None }
+    .Some((next_split.clone(), next_join.clone(), parts[0].clone()))
+}
+
+priv fn replica_part(rows: Map<str, ReplicaRow>, fallback: SyncRow) -> SyncRow {
+    if rows.lookup(fallback.id) is .Some(item) { return item.row.clone() }
+    fallback.clone()
+}
+
+priv fn move_peer_boundary(db: u64, mut current: Option<SyncBoundary>, mut base: Map<str, ReplicaRow>,
+                           mut mine: Map<str, ReplicaRow>) -> Option<str> needs { SQLite, RankEntropy } fails { Issue } {
+    let .Some(peer) = current else { return .None }
+    let selected = base.lookup(peer.head.id)
+    if selected.is_none() { selected = base.lookup(peer.tail.id) }
+    let .Some(first) = selected else { return .None }
+    let document = first.document.clone()
+    if replica_boundary(base, mine, document)? is .Some(local) {
+        if both_split(db, document, peer, local, mut base, mut mine)? is .Some(next) {
+            current = .Some(next.clone())
+            return .None
+        }
+        let pair = if peer.split { crossing(peer, local)? } else { crossing(local, peer)? }
+        if pair is .Some(parts) {
+            let rekey = peer.head.id.clone()
+            if peer.split {
+                put_replica(mut mine, document, parts.1.whole)
+                let _ = base.remove(peer.head.id)
+                let _ = mine.remove(peer.head.id)
+                put_replica(mut base, document, peer.tail)
+                current = .Some(parts.0.clone())
+            } else {
+                let right = parts.1.whole.clone()
+                if mine.lookup(peer.tail.id) is .Some(edited) {
+                    let .Some(joined) = combine_rows(parts.1, parts.1.head, edited.row) else { return .None }
+                    right = joined.clone()
+                }
+                let _ = base.remove(peer.tail.id)
+                let _ = mine.remove(peer.tail.id)
+                put_replica(mut mine, document, right)
+                put_replica(mut base, document, peer.whole)
+                put_replica(mut mine, document, parts.2)
+                current = .Some(parts.1.clone())
+            }
+            return .Some(move rekey)
+        }
+        if !peer.split && !local.split && peer.head.id == local.head.id && peer.tail.id == local.tail.id {
+            for id in [peer.head.id.clone(), peer.tail.id.clone()] {
+                let _ = base.remove(id)
+                if mine.lookup(id) is .Some(item) { base.insert(id.clone(), item.clone()) }
+            }
+            current = .None
+            return .None
+        }
+    }
+    for id in [peer.head.id.clone(), peer.tail.id.clone()] {
+        if base.contains(id) != mine.contains(id) { return .None }
+        if base.lookup(id) is .Some(old) && old.document != document { return .None }
+        if mine.lookup(id) is .Some(edit) && edit.document != document { return .None }
+    }
+    if peer.split {
+        if base.contains(peer.tail.id) { return .None }
+        let .Some(old) = base.lookup(peer.head.id) else { return .None }
+        let .Some(edit) = mine.lookup(peer.head.id) else { return .None }
+        let .Some(previous) = divide_row(peer, old.row)? else { return .None }
+        let .Some(updated) = divide_row(peer, edit.row)? else { return .None }
+        for row in previous { put_replica(mut base, document, row) }
+        for row in updated { put_replica(mut mine, document, row) }
+    } else {
+        let .Some(old) = combine_rows(peer, replica_part(base, peer.head), replica_part(base, peer.tail)) else { return .None }
+        let .Some(edit) = combine_rows(peer, replica_part(mine, peer.head), replica_part(mine, peer.tail)) else { return .None }
+        put_replica(mut base, document, old)
+        put_replica(mut mine, document, edit)
+        let _ = base.remove(peer.tail.id)
+        let _ = mine.remove(peer.tail.id)
+    }
+    .None
+}

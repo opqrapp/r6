@@ -1,0 +1,98 @@
+namespace outline
+
+priv fn worktree_wait_login(mut b: Backend)
+        needs { WorktreeFixture, Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost } fails { Issue } {
+    let _ = account_panel(mut b, 1, 0, 0, "")?
+    for _ in 0..1000 {
+        poll_backend(mut b)?
+        if b.phase == "ready" { return }
+        if b.phase == "failed" || b.phase == "locked" { fail Issue { message: b.message.clone() } }
+        WorktreeFixture.pause()
+    }
+    fail Issue { message: "워크스페이스를 열지 못했습니다." }
+}
+
+priv fn worktree_local_login(mut b: Backend)
+        needs { WorktreeFixture, Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost } fails { Issue } {
+    worktree_wait_login(mut b)?
+    let space = current_space(b)?
+    let .Some(binding) = db_binding(space.db)? else { fail invalid_account() }
+    let .Some(owner) = binding.account else { fail invalid_account() }
+    if !b.api.local || !owner.local_only || b.api.google.is_some() || b.auth.prompt.is_some() ||
+       owner.user != b.api.user || owner.org != b.profile.personal { fail invalid_account() }
+}
+
+priv fn worktree_edit(mut b: Backend)
+        needs { Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let space = current_space(b)?
+    let .Some(binding) = db_binding(space.db)? else { fail invalid_account() }
+    let .Some(owner) = binding.account else { fail invalid_account() }
+    if owner.user != b.api.user || owner.org != b.profile.personal { fail invalid_account() }
+    for item in db_entries(space.db)? {
+        if item.kind != "document" { continue }
+        let key = handle_for(mut b, space.key, item.id)
+        let _ = backend_open_document(mut b, key, false)?
+        let .Some(doc) = b.documents.lookup(key) else { fail invalid_entry() }
+        if doc.tree.rows.is_empty() { fail invalid_entry() }
+        let text = "첫 문서에 바로 입력한 메모"
+        doc.tree.rows[0].text = text.clone()
+        backend_save(mut b, key, document_body(doc), 0, false)?
+        let _ = backend_open_document(mut b, key, true)?
+        let .Some(reloaded) = b.documents.lookup(key) else { fail invalid_entry() }
+        if reloaded.tree.rows.is_empty() || reloaded.tree.rows[0].text != text { fail invalid_entry() }
+        return
+    }
+    fail invalid_entry()
+}
+
+priv fn worktree_logout(mut b: Backend)
+        needs { WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults, Helper, ChannelStorage,
+                DocumentImages, FindText } fails { Issue } {
+    let active = b.active
+    let key = account_badge_key(b.api)
+    let file = issue_id(mut b)
+    b.files.insert(file, read_standalone(b.library.app, "")?)
+    if (try backend_call(mut b, 29, 0, 0, key)) is .Ok(_) || b.active != active { fail invalid_account() }
+    let _ = b.files.remove(file)
+    let _ = backend_call(mut b, 29, 0, 0, key)?
+    if b.auth.prompt is .Some(prompt) && prompt.cancellable { fail invalid_account() }
+    for _ in 0..1000 {
+        let _ = account_poll(mut b)?
+        if b.auth.pending == 0 && b.api.user.is_empty() && b.active == 0 { return }
+        WorktreeFixture.pause()
+    }
+    fail Issue { message: "로그아웃을 확인하지 못했습니다." }
+}
+
+priv fn worktree_saved_login(mut b: Backend)
+        needs { WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults, Helper, ChannelStorage,
+                DocumentImages, FindText } fails { Issue } {
+    let api = b.api.clone()
+    let google = GoogleProfile { name: .Some("이하늘") }
+    let credentials = AccountCredentials {
+        userID: api.user.clone(), sessionToken: api.token.clone(), expiresAt: AuthHost.now() + 300.0 - ACCOUNT_EPOCH
+    }
+    let saved = SavedAccount { credentials, profile: b.profile.clone() }
+    account_save(api, saved, "검사")?
+    errdefer {
+        if (try account_forget(api)) is .Err(issue) { WorktreeFixture.report(std.bytes.of_str(issue.message)) }
+    }
+    let .Some(first) = account_read(api)? else { fail invalid_account() }
+    if first.credentials.googleProfile.is_some() { fail invalid_account() }
+    let other = api.clone()
+    other.user = uuid()
+    if account_read(other)?.is_some() { fail invalid_account() }
+    saved.credentials.googleProfile = .Some(google.clone())
+    account_save(api, saved, "검사")?
+    remember_user(api, api.user)
+    b.api.user = ""
+    b.api.token = ""
+    b.profile = AccountProfile {}
+    worktree_wait_login(mut b)?
+    if b.api.user != api.user || b.api.token != api.token || b.api.google != .Some(google.clone()) { fail invalid_account() }
+    worktree_edit(mut b)?
+    let .Some(restored) = account_read(api)? else { fail invalid_account() }
+    if restored.credentials.googleProfile != .Some(google) { fail invalid_account() }
+    worktree_logout(mut b)?
+    if !account_recent(api).is_empty() || account_read(api)?.is_some() { fail invalid_account() }
+}

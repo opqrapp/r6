@@ -1,0 +1,143 @@
+namespace outline
+
+priv fn submit_transfer(mut b: Backend, move task: TransferTask) needs { Workers } fails { Issue } {
+    let key = issue_id(mut b)
+    worker_submit(key, 7, std.json.encode(task))?
+    b.auth.transfer.job = key
+}
+
+priv fn transfer_available(b: Backend, key: u64) -> Workspace fails { Issue } {
+    let space = b.spaces[space_index(b, key)?].clone()
+    let remote = remote_detail(b.available, space.remote)?
+    if !space.organize || space.recovery || !space.grant.is_empty() || space.server != b.api.server ||
+       remote.name != space.name || remote.org != space.org || !may_transfer(b.profile, remote) {
+        fail changed_transfer()
+    }
+    space
+}
+
+priv fn transfer_open(mut b: Backend, key: u64) -> Workspace
+        needs { SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
+    let space = transfer_available(b, key)?
+    if !space.local_only && setting_read(b.suite, pause_key(space)?) == "true" { fail sync_busy() }
+    open_cached_space(mut b, key)?
+}
+
+priv fn transfer_authorize(mut b: Backend)
+        needs { Workers, Disk, RankEntropy } fails { Issue } {
+    let from = b.auth.transfer.selection.source
+    let to = b.auth.transfer.selection.target
+    if from == to || from == 0 || to == 0 { fail changed_transfer() }
+    let task = TransferTask { api: b.api.clone(), action: "authorize" }
+    for key in [from, to] {
+        let space = transfer_available(b, key)?
+        let place = TransferSpace { remote: space.remote.clone(), name: space.name.clone(), org: space.org.clone() }
+        if space.root.is_empty() {
+            if b.auth.transfer.committing { fail changed_transfer() }
+            place.download = library_destination(b.library, space.name)?
+            b.auth.transfer.downloads.insert(key, place.download.clone())
+        }
+        task.spaces.push(move place)
+    }
+    submit_transfer(mut b, move task)?
+}
+
+priv fn transfer_current(b: Backend, document: u64) -> bool {
+    let state = b.auth.transfer
+    b.phase == "ready" && b.active == state.active && document == state.document &&
+    state.access == b.access_revision && !b.offline && !b.api.user.is_empty() && b.api.user == b.profile.user
+}
+
+priv fn transfer_start(mut b: Backend, document: u64, query: PanelRequest)
+        -> str needs { Workers, Disk, RankEntropy, SQLite, ChannelStorage } fails { Issue } {
+    let active = current_space(b)?
+    if transfer_active(b) || b.offline || b.api.user.is_empty() || b.api.user != b.profile.user { fail sync_busy() }
+    let op = query.command
+    let start = TransferSession { active: b.active, access: b.access_revision, document }
+    if op == 233 {
+        let .Some(link) = parse_document_link(query.text, account_link_channel(b.api), account_scheme()) else {
+            fail invalid_account()
+        }
+        if link.server != b.auth.server { fail Issue { message: "문서 링크와 현재 동기화 서버가 다릅니다." } }
+        start.link = .Some(move link)
+        let task = TransferTask { api: b.api.clone(), action: "link", link: start.link.clone() }
+        b.auth.transfer = move start
+        submit_transfer(mut b, move task)?
+        return remote_rows([PanelRow { title: "불러오는 중…" }], true)
+    }
+    if b.paused { fail sync_busy() }
+    if op == 252 || op == 253 {
+        start.selection = new_transfer_selection(b, query)?
+        b.auth.transfer = move start
+    } else if op >= 188 && op <= 191 {
+        let moving = op == 189 || op == 191
+        let option = b.auth.transfer.options.lookup(query.target)
+        if op >= 190 && option.is_none() {
+            let _ = transfer_available(b, active.key)?
+            let entry = transfer_item(b, active.key, query.target, workspace_index(db_explorer_entries(active)?))?
+            b.auth.transfer = move start
+            return transfer_destination_rows(mut b, active, moving, entry)?
+        }
+        if !transfer_current(b, document) || moving != b.auth.transfer.selection.moving { fail changed_transfer() }
+        if op >= 190 && option is .Some(choice) {
+            select_transfer_option(mut b.auth.transfer.selection, choice)?
+            b.auth.transfer.review = .None
+        } else {
+            if b.auth.transfer.review.is_none() || query.target == 0 || query.target != b.auth.transfer.confirmation {
+                fail changed_transfer()
+            }
+            organization_confirm(query.text, transfer_verb(moving))?
+            b.auth.transfer.committing = true
+        }
+        b.auth.transfer.options = Map.new<u64, TransferOption>()
+        b.auth.transfer.confirmation = 0
+    } else { fail invalid_account() }
+    errdefer { transfer_cancel(mut b) }
+    transfer_authorize(mut b)?
+    remote_rows([PanelRow { title: "불러오는 중…" }], true)
+}
+
+priv fn accept_document_link(mut b: Backend, link: DocumentLink, reply: TransferReply)
+        -> str needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
+    let .Some(profile) = reply.profile else { fail invalid_account() }
+    let .Some(remote) = reply.remote else { fail invalid_account() }
+    if document_locator(remote, link.document) != .Some(link.key.clone()) { fail changed_transfer() }
+    refresh_profile(mut b, profile)?
+    b.auth.transfer.access = b.access_revision
+    cache_remote(mut b, remote)?
+    let key = space_handle(mut b, remote.id)
+    let space = b.spaces[space_index(b, key)?].clone()
+    if b.auth.transfer.downloads.lookup(key) is .Some(path) {
+        install_download(mut b, key, path)?
+    } else if space.root.is_empty() {
+        let path = library_destination(b.library, remote.name)?
+        let place = TransferSpace { remote: remote.id.clone(), name: remote.name.clone(), org: remote.org.clone(),
+                                    download: path.clone() }
+        b.auth.transfer.downloads.insert(key, move path)
+        let task = TransferTask { api: b.api.clone(), action: "link", link: .Some(link.clone()), spaces: [place] }
+        submit_transfer(mut b, move task)?
+        return ""
+    }
+    transfer_cancel(mut b)
+    std.json.encode(account_jump(mut b, key, link.document, link.row)?)
+}
+
+priv fn transfer_poll(mut b: Backend, document: u64)
+        -> str needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
+    errdefer { transfer_cancel(mut b) }
+    if !transfer_current(b, document) { fail changed_transfer() }
+    if b.auth.transfer.link.is_none() && b.paused { fail sync_busy() }
+    if b.auth.transfer.waiting > 0.0 { return resume_transfer(mut b)? }
+    let .Some(payload) = worker_collect(b.auth.transfer.job, false)? else { return "" }
+    b.auth.transfer.job = 0
+    let .Ok(reply) = try std.json.decode<TransferReply>(payload) else { fail invalid_account() }
+    if reply.error is .Some(issue) {
+        if issue.code == 401 { account_expire(mut b, b.selected != 0) }
+        fail issue.clone()
+    }
+    if b.auth.transfer.link.clone() is .Some(link) { return accept_document_link(mut b, link, reply)? }
+    if reply.receipt.is_some() { return accept_transfer(mut b, reply)? }
+    let downloads = std.mem.take(mut b.auth.transfer.downloads)
+    for pair in downloads.entries() { install_download(mut b, pair.0, pair.1)? }
+    resume_transfer(mut b)?
+}

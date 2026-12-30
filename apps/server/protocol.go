@@ -152,7 +152,7 @@ func validInlineLink(raw string) bool {
 
 func (p part) valid(index int, code bool, assets map[string]bool, files map[string]bool) bool {
 	if p.Type == "style" {
-		// Matches RowStyle in outline-swift. Normal rows omit this part.
+		// Matches the row style in packages/outline. Normal rows omit this part.
 		return index == 0 && p.Style != nil && *p.Style >= 1 && *p.Style <= codeStyle &&
 			(p.Language == nil || (*p.Style == codeStyle && codeLanguageID.MatchString(*p.Language))) &&
 			p == (part{Type: "style", Style: p.Style, Language: p.Language})

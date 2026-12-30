@@ -1,0 +1,103 @@
+namespace outline
+
+priv fn sync_origin(address: str) -> bool {
+    if !web_address(address) || address.contains("?") || address.contains("#") { return false }
+    if address.starts_with("https://") { return true }
+    for host in ["http://127.0.0.1", "http://localhost", "http://[::1]"] {
+        if address == host || address.starts_with("$host:") || address.starts_with("$host/") { return true }
+    }
+    false
+}
+
+priv fn sync_request(api: AccountAPI, binding: SyncBinding, method: str, path: str, max_bytes: u64)
+    -> HttpRequest fails { Issue } {
+    if api.server != binding.server || !sync_origin(binding.server) || !is_uuid(binding.workspace) ||
+       !login_token(std.bytes.of_str(api.token)) {
+        fail account_authentication()
+    }
+    if binding.account is .Some(account) && (account.local_only || account.user != api.user) {
+        fail account_authentication()
+    }
+    let url = "${binding.server}/v1/workspaces/${binding.workspace}/$path"
+    HttpRequest { method: method.clone(), url, token: api.token.clone(), worktree: api.worktree.clone(), max_bytes }
+}
+
+priv fn check_sync_status(status: i64) fails { Issue } {
+    if status >= 200 && status < 300 { return }
+    if status == 401 { fail account_authentication() }
+    if status == 409 { fail sync_conflict() }
+    if status == 413 { fail sync_too_large() }
+    if status == 507 {
+        fail Issue { message: "서버의 저장 한도를 초과했습니다. 이 Mac에 미전송 작업을 보관합니다.", code: status }
+    }
+    if status == 408 || status == 429 || (status >= 500 && status <= 599) {
+        fail Issue { message: "서버에 연결할 수 없습니다. 다시 시도합니다.", code: status }
+    }
+    fail Issue { message: "서버가 변경을 거부했습니다 (HTTP $status).", code: status }
+}
+
+priv fn sync_send(request: HttpRequest, body: [u8]) -> Vec<u8> needs { HTTP } fails { Issue } {
+    let reply = http_send(request, body)?
+    check_sync_status(reply.status)?
+    move reply.body
+}
+
+priv fn sync_read(api: AccountAPI, binding: SyncBinding, path: str, max_bytes: u64)
+    -> Vec<u8> needs { HTTP } fails { Issue } {
+    sync_send(sync_request(api, binding, "GET", path, max_bytes)?, [])?
+}
+
+priv fn sync_exists(api: AccountAPI, binding: SyncBinding) -> bool needs { HTTP } fails { Issue } {
+    let reply = http_send(sync_request(api, binding, "HEAD", "changes", 0)?, [])?
+    if reply.status == 404 { return false }
+    check_sync_status(reply.status)?
+    if reply.status != 204 { fail sync_invalid() }
+    true
+}
+
+priv fn sync_changes(api: AccountAPI, binding: SyncBinding, cursor: i64, poll: bool)
+    -> SyncPage needs { HTTP } fails { Issue } {
+    if cursor < 0 { fail sync_invalid() }
+    let wait = if poll { "20" } else { "0" }
+    let request = sync_request(api, binding, "GET", "changes?after=$cursor&wait=$wait", 134221824)?
+    request.poll = poll
+    let data = sync_send(request, [])?
+    sync_page(data, binding, cursor)?
+}
+
+@derive(std.Json, Copy)
+priv struct SyncSequence { seq: i64 }
+
+priv fn sync_submit(api: AccountAPI, binding: SyncBinding, payload: str)
+    -> i64 needs { HTTP } fails { Issue } {
+    if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
+    let request = sync_request(api, binding, "POST", "changes", 4096)?
+    let bytes = sync_send(request, std.bytes.of_str(payload))?
+    let .Ok(receipt) = try std.json.decode_bytes<SyncSequence>(bytes) else { fail sync_invalid() }
+    if receipt.seq <= 0 { fail sync_invalid() }
+    receipt.seq
+}
+
+priv fn verify_sync_asset(asset: SyncAsset, bytes: [u8]) fails { Issue } {
+    validate_sync_asset(asset)?
+    if bytes.len() != asset.size.to_u64() || sha_hex(bytes) != asset.hash { fail sync_invalid() }
+}
+
+priv fn upload_sync_asset(api: AccountAPI, binding: SyncBinding, asset: SyncAsset, bytes: [u8])
+    needs { HTTP } fails { Issue } {
+    verify_sync_asset(asset, bytes)?
+    let path = "assets/${asset.hash}"
+    let reply = http_send(sync_request(api, binding, "HEAD", path, 0)?, [])?
+    if reply.status != 404 { check_sync_status(reply.status)?; return }
+    let request = sync_request(api, binding, "PUT", path, 4096)?
+    request.content_type = "application/octet-stream"
+    let _ = sync_send(request, bytes)?
+}
+
+priv fn fetch_sync_asset(api: AccountAPI, binding: SyncBinding, asset: SyncAsset)
+    -> Vec<u8> needs { HTTP } fails { Issue } {
+    validate_sync_asset(asset)?
+    let bytes = sync_read(api, binding, "assets/${asset.hash}", std.num.max(4096u64, asset.size.to_u64()))?
+    verify_sync_asset(asset, bytes)?
+    bytes
+}

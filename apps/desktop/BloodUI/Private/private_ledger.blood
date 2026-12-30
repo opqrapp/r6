@@ -1,0 +1,88 @@
+namespace outline
+
+@derive(Eq, std.Json)
+priv struct PrivateVersion {
+    local: i64 = 0
+    remote: i64 = 0
+    pending: str = ""
+    sent: Option<i64> = .None
+    digest: Option<str> = .None
+}
+
+priv fn private_closing(version: PrivateVersion) -> bool {
+    version.pending == "close" || version.pending == "finish"
+}
+
+priv fn private_versions(db: u64, id: str) -> Map<str, PrivateVersion> needs { SQLite } fails { Issue } {
+    let result = Map.new<str, PrivateVersion>()
+    if !db_table(db, "private_versions")? { return move result }
+    let sql = "SELECT id,local,remote,pending,sent,digest FROM private_versions"
+    let args = Vec.new<Option<str>>()
+    if !id.is_empty() {
+        sql.push(" WHERE id=?")
+        args.push(.Some(id.clone()))
+    }
+    for row in db_query(db, sql, args.view_of())? {
+        let key = row.string(0)?
+        let pending = row.optional(3)?
+        if !is_uuid(key) || (pending is .Some(action) && !private_action(action)) { fail corrupt_data() }
+        let version = PrivateVersion { local: row.number(1)?, remote: row.number(2)?, pending: pending ?? "",
+                                      digest: row.optional(5)? }
+        if version.local < 0 || version.remote < 0 { fail corrupt_data() }
+        if version.digest.is_some() { version.sent = .Some(row.number(4)?) }
+        result.insert(move key, move version)
+    }
+    result
+}
+
+priv fn private_version(db: u64, id: str) -> PrivateVersion needs { SQLite } fails { Issue } {
+    private_versions(db, id)?.lookup(id) ?? PrivateVersion {}
+}
+
+priv fn private_revision(db: u64, id: str) -> Option<i64> needs { SQLite } fails { Issue } {
+    let rows = db_query(db, "SELECT revision FROM entries WHERE kind='document' AND id=?", [.Some(id.clone())])?
+    if rows.is_empty() { return .None }
+    .Some(rows[0].number(0)?)
+}
+
+priv fn record_private(db: u64, id: str, version: Option<PrivateVersion>) needs { SQLite } fails { Issue } {
+    if !is_uuid(id) { fail invalid_entry() }
+    let .Some(v) = version else {
+        let _ = db_apply(db, "DELETE FROM private_versions WHERE id=?", [.Some(id.clone())])?
+        return
+    }
+    if v.local < 0 || v.remote < 0 || (!v.pending.is_empty() && !private_action(v.pending)) ||
+       v.sent.is_some() != v.digest.is_some() { fail corrupt_data() }
+    let pending: Option<str> = if v.pending.is_empty() { Option<str>.None } else { .Some(v.pending.clone()) }
+    let sent: Option<str> = if v.sent is .Some(revision) { .Some("$revision") } else { Option<str>.None }
+    let sql = "INSERT OR REPLACE INTO private_versions VALUES(?,?,?,?,?,?)"
+    let _ = db_apply(db, sql, [.Some(id.clone()), .Some("${v.local}"), .Some("${v.remote}"), pending, sent, v.digest.clone()])?
+}
+
+priv fn pending_saved_documents(db: u64) -> Vec<WorkspaceEntry> needs { SQLite } fails { Issue } {
+    let saved = saved_documents(db)?
+    if saved.is_empty() { return [] }
+    let versions = private_versions(db, "")?
+    let pending = Vec.new<WorkspaceEntry>()
+    for entry in move db_entries(db)? {
+        if !saved.contains(entry.id) { continue }
+        if versions.get_view(entry.id) is .Some(version) && version.local == entry.revision { continue }
+        pending.push(move entry)
+    }
+    pending
+}
+
+priv fn record_private_close(db: u64, id: str, action: str) needs { SQLite } fails { Issue } {
+    if action != "close" && action != "finish" { fail invalid_entry() }
+    let version = private_version(db, id)?
+    version.pending = action.clone()
+    record_private(db, id, .Some(move version))?
+    delete_private_rows(db, id)?
+}
+
+priv fn queue_private_close(db: u64, id: str, action: str) needs { SQLite } fails { Issue } {
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    record_private_close(db, id, action)?
+    db_exec(db, "COMMIT")?
+}

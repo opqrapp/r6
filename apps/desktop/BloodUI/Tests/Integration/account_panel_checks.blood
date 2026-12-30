@@ -1,0 +1,149 @@
+namespace outline
+
+priv fn fixture_panel(mut b: Backend, panel: u64, op: u64, target: u64, text: str)
+        -> PanelState needs { WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                              ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let request = PanelRequest { window: 1, panel, command: op, target, text: text.clone(), ranges: [] }
+    let doc = b.selected
+    let data = backend_panel(mut b, 20, doc, panel, std.json.encode(request))?
+    for _ in 0..1000 {
+        if !data.is_empty() {
+            let .Ok(result) = try std.json.decode<PanelState>(data) else { fail invalid_account() }
+            if !result.pending { return result }
+        }
+        WorktreeFixture.pause()
+        data = backend_panel(mut b, 21, doc, panel, "")?
+    }
+    fail Issue { message: "패널 응답을 받지 못했습니다. $panel/$op" }
+}
+
+priv fn fixture_command(state: PanelState, op: u64) -> PanelRow fails { Issue } {
+    for row in state.rows { if row.op == op { return row.clone() } }
+    fail Issue { message: "명령을 찾지 못했습니다. $op · ${std.json.encode(state.rows)}" }
+}
+
+priv fn fixture_organization_panel(mut b: Backend)
+        needs { HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let initial = fixture_panel(mut b, 4, 0, 0, "")?
+    let create = fixture_command(initial, 154)?
+    let created = fixture_panel(mut b, 4, 154, create.a, "디자인")?
+    assert created.rows[0].title == "조직을 만들었습니다."
+    let current = fixture_panel(mut b, 4, 0, 0, "")?
+    let invite = fixture_command(current, 156)?
+    let .Some(action) = b.auth.remote.actions.lookup(invite.a) else { fail invalid_account() }
+    let .Some(group) = action.group else { fail invalid_account() }
+    let email = "guest@example.invalid"
+    let draft = fixture_panel(mut b, 4, 156, invite.a, email)?
+    let note = fixture_panel(mut b, 4, 207, fixture_command(draft, 207)?.a, "환영합니다")?
+    let send = fixture_command(note, 208)?
+    assert send.detail == email && organization_invitations(b.api, group.id)?.is_empty()
+    let sent = fixture_panel(mut b, 4, 208, send.a, "초대")?
+    assert sent.rows[0].title == "참여 초대를 만들었습니다."
+    let refreshed = fixture_panel(mut b, 4, 0, 0, "")?
+    let cancel = fixture_command(refreshed, 203)?
+    assert fixture_command(refreshed, 202)?.a == cancel.a
+    let stale = fixture_panel(mut b, 4, 203, send.a, "취소")?
+    assert stale.rows[0].title == "요청을 완료하지 못했습니다." && organization_invitations(b.api, group.id)?.len() == 1
+    let valid = fixture_panel(mut b, 4, 0, 0, "")?
+    let done = fixture_panel(mut b, 4, 203, fixture_command(valid, 203)?.a, "취소")?
+    assert done.rows[0].title == "초대를 취소했습니다." && organization_invitations(b.api, group.id)?.is_empty()
+}
+
+priv fn fixture_publication_panel(mut b: Backend, item: WorkspaceEntry)
+        needs { HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let space = current_space(b)?
+    let path = "publications/${item.id}"
+    let initial = fixture_panel(mut b, 9, 0, 0, "")?
+    let period = fixture_command(initial, 242)?
+    let draft = fixture_panel(mut b, 9, 242, period.a, "1시간")?
+    assert fixture_command(draft, 242)?.detail == "1시간"
+    let stale = fixture_panel(mut b, 9, 159, period.a, item.name)?
+    assert stale.rows[0].title == "요청을 완료하지 못했습니다."
+    assert account_publication(b.api, space.remote, path, "")?.path.is_empty()
+    let fresh = fixture_panel(mut b, 9, 0, 0, "")?
+    let ready = fixture_panel(mut b, 9, 242, fixture_command(fresh, 242)?.a, "1시간")?
+    let published = fixture_panel(mut b, 9, 159, fixture_command(ready, 159)?.a, item.name)?
+    let copy = fixture_command(published, 241)?
+    assert copy.a == b.selected && published.rows[0].title == "게시 설정을 적용했습니다."
+    read_public_page(copy.detail, "제품 회의", 200)?
+    let online = fixture_panel(mut b, 9, 0, 0, "")?
+    let stopped = fixture_panel(mut b, 9, 160, fixture_command(online, 160)?.a, item.name)?
+    assert stopped.rows[0].title == "게시를 중단했습니다."
+    read_public_page(copy.detail, "", 404)?
+}
+
+priv fn fixture_presence_panel(mut b: Backend, f: SyncFixture, item: WorkspaceEntry, row: str)
+        needs { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let space = current_space(b)?
+    let guest = fixture_account(f, uuid(), "viewer")?
+    let email = account_me(guest)?.email
+    let scope = ShareScope { workspace: space.remote.clone(), document: item.id.clone() }
+    let _ = account_share(b.api, scope, email, "viewer", .None)?
+    let choices = account_workspaces(guest, "", false)?
+    assert choices.len() == 1
+    let here = PresenceLocation { clientID: uuid(), documentID: item.id.clone(), rowID: row.clone(), endRowID: row.clone(),
+                                  offset: 1, endOffset: 2, outline: false, activity: "viewing" }
+    let _ = exchange_presence(guest, PresenceRequest { workspace: choices[0].id.clone(), here, view: .Some("open") })?
+    let doc = b.selected
+    let .Some(opened) = b.documents.lookup(doc) else { fail invalid_entry() }
+    let id = opened.tree.rows[0].id
+    let selection = LocalSelection { row: id, offset: 0, endRow: id, endOffset: 0, viewport: 0, version: 1,
+                                     dirty: false, composing: false }
+    let data = std.json.encode(selection)
+    for _ in 0..500 {
+        let _ = organization_panel(mut b, 28, doc, 0, data)?
+        if b.auth.presence.visit.opened { break }
+        WorktreeFixture.pause()
+    }
+    let state = fixture_panel(mut b, 17, 0, 0, "")?
+    let follow = fixture_command(state, 294)?
+    assert follow.title == email && follow.b == doc && follow.detail.contains("따라가기")
+    selection.following = follow.a
+    let _ = organization_panel(mut b, 28, doc, 0, std.json.encode(selection))?
+    let updated = fixture_panel(mut b, 17, 0, 0, "")?
+    assert fixture_command(updated, 294)?.detail.contains("따라가기 해제")
+    b.access_revision += 1
+    let stale = fixture_panel(mut b, 17, 0, 0, "")?
+    assert stale.rows.len() == 1 && stale.rows[0].title == "권한을 확인하는 중…"
+    let _ = organization_panel(mut b, 28, 0, 0, "")?
+    assert b.auth.presence.document == 0 && b.auth.presence.cursors.is_empty()
+}
+
+priv fn account_panel_checks()
+        needs { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let space = fixture_store(f, "패널", true)?
+    defer close_package(space)
+    let profile = fixture_seed(f, f.token, space.id, "owner")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: profile.user.clone(), token: f.token.clone() }
+    let row = workspace_text("회의 안건")
+    let item = create_entry(space, "document", "제품 회의", .None, [row.clone()], .None)?
+    fixture_connect(mut space, choose_binding(api, profile, account_workspace(api, space.id)?)?, true)?
+    fixture_sync(space, api, true)?
+    space.key = 1
+    space.published = true
+    let b = Backend { api, profile, active: space.key, spaces: [space.clone()], phase: "ready", next_id: fixture_worker() }
+    defer {
+        organization_cancel(mut b)
+        stop_presence_visit(mut b)
+    }
+    let doc = handle_for(mut b, space.key, item.id)
+    b.selected = doc
+    let _ = backend_open_document(mut b, doc, false)?
+    fixture_organization_panel(mut b)?
+    fixture_publication_panel(mut b, item)?
+    fixture_presence_panel(mut b, f, item, row.id)?
+}
+
+test "live account panel commands check organization targets, publication drafts and participant follow" {
+    provide { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+              ChannelStorage, DocumentImages, FindText } {
+        if (try account_panel_checks()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

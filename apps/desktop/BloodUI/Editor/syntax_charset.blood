@@ -1,0 +1,80 @@
+namespace outline
+
+// Grammar patterns distinguish ASCII characters and one class of non-ASCII
+// scalars. The matcher always advances over complete UTF-8 scalars.
+@derive(Copy)
+priv struct SyntaxMask { low: u64 = 0, high: u64 = 0, unicode: bool = false }
+
+priv fn syntax_has(mask: SyntaxMask, byte: u8) -> bool {
+    if byte >= 128 { return mask.unicode }
+    let bits = if byte < 64 { mask.low } else { mask.high }
+    (bits & (1u64 << (byte.to_u64() & 63))) != 0
+}
+
+priv fn syntax_union(a: SyntaxMask, b: SyntaxMask) -> SyntaxMask {
+    SyntaxMask { low: a.low | b.low, high: a.high | b.high, unicode: a.unicode || b.unicode }
+}
+
+priv fn syntax_invert(mask: SyntaxMask) -> SyntaxMask {
+    SyntaxMask { low: mask.low ^ u64.MAX, high: mask.high ^ u64.MAX, unicode: !mask.unicode }
+}
+
+priv fn syntax_word() -> SyntaxMask {
+    SyntaxMask { low: 0x03ff000000000000, high: 0x07fffffe87fffffe, unicode: true }
+}
+
+priv fn syntax_add(mut set: SyntaxMask, b: u8, fold: bool) {
+    assert b < 128
+    let bit = 1u64 << (b.to_u64() & 63)
+    if b < 64 { set.low = set.low | bit }
+    else {
+        set.high = set.high | bit
+        if fold && ((65 <= b && b <= 90) || (97 <= b && b <= 122)) {
+            set.high = set.high | (1u64 << ((b.to_u64() ^ 32) & 63))
+        }
+    }
+}
+
+priv fn syntax_escape(c: u8, fold: bool) -> SyntaxMask {
+    let set = SyntaxMask {}
+    match c {
+        119 => syntax_word()
+        100 => SyntaxMask { low: 0x03ff000000000000 }
+        104 => SyntaxMask { low: 0x03ff000000000000, high: 0x0000007e0000007e }
+        115 | 83 => {
+            let spaces = SyntaxMask { low: 0x100003e00 }
+            if c == 83 { syntax_invert(spaces) } else { spaces }
+        }
+        _ => {
+            let byte = if c == 110 { 10u8 } else if c == 116 { 9u8 } else { c }
+            syntax_add(mut set, byte, fold)
+            set
+        }
+    }
+}
+
+priv fn syntax_consume(p: str, mut at: u64, byte: u8) -> bool {
+    if at >= p.len() || p.byte(at) != byte { return false }
+    at += 1
+    true
+}
+
+priv fn syntax_class(p: str, mut at: u64, fold: bool) -> SyntaxMask {
+    let inverted = syntax_consume(p, mut at, 94)
+    let set = SyntaxMask {}
+    while at < p.len() && p.byte(at) != 93 {
+        let b = p.byte(at)
+        at += 1
+        if b == 92 {
+            set = syntax_union(set, syntax_escape(p.byte(at), fold))
+            at += 1
+        } else if at + 1 < p.len() && p.byte(at) == 45 && p.byte(at + 1) != 93 {
+            let end = p.byte(at + 1)
+            assert b <= end
+            for c in b..=end { syntax_add(mut set, c, fold) }
+            at += 2
+        } else { syntax_add(mut set, b, fold) }
+    }
+    assert syntax_consume(p, mut at, 93)
+    if inverted { syntax_invert(set) } else { set }
+}

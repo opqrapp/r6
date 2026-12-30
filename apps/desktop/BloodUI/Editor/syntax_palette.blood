@@ -1,0 +1,13 @@
+namespace outline
+
+// Packed light and dark sRGB, tagged to distinguish them from scene indices.
+priv const COMMENT_INK: u64 = 0x19caab8586675
+priv const KEYWORD_INK: u64 = 0x1ff8ac69a246b
+priv const STRING_INK: u64 = 0x1ffa385a43725
+priv const NUMBER_INK: u64 = 0x1b2b9ff3645ac
+priv const FUNCTION_INK: u64 = 0x1d4acff6542a2
+priv const TYPE_INK: u64 = 0x172d8ce006d6a
+priv const PROPERTY_INK: u64 = 0x183c5ff005dac
+priv const SYMBOL_INK: u64 = 0x1bdc7d646566c
+priv const INSERT_INK: u64 = 0x183dca015713a
+priv const DELETE_INK: u64 = 0x1ff949eaf252f

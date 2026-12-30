@@ -10,7 +10,7 @@ extern void record_picture(double x, double y, double w, double h);
 extern uint64_t test_init(void);
 extern bool test_open_outline(uint64_t, const uint8_t *, size_t);
 extern void dp_close_file(uint64_t);
-extern uint64_t test_desktop_service(void);
+extern void test_cleanup(void);
 extern bool test_saved_autosave(uint64_t id);
 static uint64_t app;
 static size_t labels, quads;
@@ -450,11 +450,12 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
 int main(void) {
     @autoreleasepool {
         assert(blood_thread_enter() == 0);
-        assert(test_desktop_service() == 1);
+        // The Blood service suite runs before this driver in core.sh.
         uint64_t code = hg_main();
         if (blood_last_trap_code()) fprintf(stderr,"%s\n",blood_last_trap_msg());
         assert(!blood_last_trap_code() && code == 73);
         blood_thread_leave();
+        test_cleanup();
         puts("Blood UI · 한글 · 실제 SQLite · 서식 · 탭과 분할 · 찾기 · 명령 팔레트 통합 통과");
     }
 }

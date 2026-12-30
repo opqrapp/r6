@@ -1,0 +1,114 @@
+namespace outline
+
+priv fn attachment_filename(label: str, mime: str) -> str needs { Disk, DocumentImages } fails { Issue } {
+    let safe = !label.is_empty() && label != "." && label != ".." && !label.contains("/") &&
+               !label.contains("\0") && fits_filename(label)?
+    let name = if safe { label.clone() } else { "첨부 파일" }
+    let bytes = Vec.filled<u8>(128, 0)
+    let count = DocumentImages.ext(std.bytes.of_str(mime), std.bytes.of_str(name), mut bytes)
+    if count > bytes.len() { fail invalid_entry() }
+    if count > 0 {
+        bytes.truncate(count)
+        let .Ok(ext) = try std.text.from_utf8(bytes) else { fail invalid_entry() }
+        if !workspace_valid_name(ext) { fail invalid_entry() }
+        if !fits_filename("$name.$ext")? { return "첨부 파일.$ext" }
+        name.push(".$ext")
+    }
+    name
+}
+
+priv fn stage_attachment(mut b: Backend, source: Workspace, move origin: AttachmentOrigin, name: str)
+    -> str needs { SQLite, Disk, RankEntropy, DocumentImages } fails { Issue } {
+    if b.attachments.previews.len() >= 64 { fail Issue { message: "다른 미리보기를 닫고 다시 시도하세요." } }
+    let original = asset_path(source, origin.asset)?
+    let mime = db_one(source.db, "SELECT format FROM assets WHERE id=?", [.Some(origin.asset.clone())])?.string(0)?
+    let filename = attachment_filename(name, mime)?
+    let folder = std.path.join(disk_value(3, "")?, uuid())
+    create_folder(folder)?
+    errdefer { let _ = Disk.change(2, std.bytes.of_str(folder), []) }
+    let target = std.path.join(folder, filename)
+    if !Disk.change(5, std.bytes.of_str(original), std.bytes.of_str(target)) { fail file_error() }
+    b.attachments.previews.insert(target.clone(), move origin)
+    target
+}
+
+priv fn preview_attachment(mut b: Backend, handle: u64, scalar: u64, explorer: bool)
+    -> str needs { SQLite, Disk, RankEntropy, DocumentImages } fails { Issue } {
+    let space = current_space(b)?
+    let item = attachment_item(b, space, handle)?
+    if explorer {
+        if item.kind != "file" { fail invalid_entry() }
+        let .Some(asset) = item.asset else { fail missing_asset() }
+        let origin = AttachmentOrigin { space: space.key, item: item.clone(), asset: asset.clone() }
+        return stage_attachment(mut b, space, move origin, item.name)?
+    }
+    let store = attachment_store(b, space, item, handle, false)?
+    let .Some(doc) = b.documents.get_view(handle) else { fail revision_conflict() }
+    let part = attachment_symbol(doc, scalar)?
+    let text = std.text.from_scalar(scalar.to_u32())
+    let present = for row in doc.tree.rows { if row.text.contains(text) { break true } } else { false }
+    if !present { fail missing_asset() }
+    let (owner, asset) = attached_asset(space, store, part)?
+    let session = doc.session
+    if session == 0 {
+        session = issue_id(mut b)
+        let .Some(existing) = b.documents.remove(handle) else { fail revision_conflict() }
+        existing.session = session
+        b.documents.insert(handle, move existing)
+    }
+    let origin = AttachmentOrigin { space: space.key, item, asset, scalar, session }
+    stage_attachment(mut b, owner, move origin, part.name ?? "")?
+}
+
+priv fn release_attachment(mut b: Backend, path: str) needs { Disk } {
+    if b.attachments.previews.remove(path).is_some() {
+        let _ = Disk.change(2, std.bytes.of_str(directory_of(path)), [])
+    }
+}
+
+priv fn reset_attachments(mut b: Backend) needs { Disk, Workers } {
+    let files = b.attachments.previews.keys()
+    for path in files { release_attachment(mut b, path) }
+    let tickets = b.attachments.pastes.keys()
+    for key in tickets { cancel_picture_paste(mut b, key) }
+}
+
+priv fn original_attachment(b: Backend, origin: AttachmentOrigin) -> str needs { Disk, SQLite } fails { Issue } {
+    let space = current_space(b)?
+    if space.key != origin.space { fail revision_conflict() }
+    let .Some(handle) = b.handles.lookup("${space.key}:${origin.item.id}") else { fail revision_conflict() }
+    let item = attachment_item(b, space, handle)?
+    if origin.item != item { fail Issue { message: "원래 첨부가 바뀌었습니다. 다시 선택해 주세요." } }
+    if item.kind == "file" && item.asset == .Some(origin.asset.clone()) { return asset_path(space, origin.asset)? }
+    let store = attachment_store(b, space, item, handle, false)?
+    let .Some(doc) = b.documents.get_view(handle) else { fail revision_conflict() }
+    if doc.session != origin.session { fail revision_conflict() }
+    let part = attachment_symbol(doc, origin.scalar)?
+    let (owner, asset) = attached_asset(space, store, part)?
+    if asset != origin.asset { fail revision_conflict() }
+    asset_path(owner, asset)?
+}
+
+priv fn export_attachment(mut b: Backend, value: str) needs { Disk, SQLite, DocumentImages } fails { Issue } {
+    let .Ok(paths) = try std.json.decode<Vec<str>>(value) else { fail invalid_entry() }
+    if paths.len() != 2 { fail invalid_entry() }
+    let .Some(origin) = b.attachments.previews.lookup(paths[0]) else { fail revision_conflict() }
+    defer release_attachment(mut b, paths[0])
+    let target = paths[1]
+    if target.is_empty() { return }
+    let source = original_attachment(b, origin)?
+    let in_place = outline_edits_in_place(b.library.app, target)?
+    let folder = disk_value(10, directory_of(target))?
+    for space in b.spaces {
+        for root in [space.root.clone(), space.personal_root.clone()] {
+            if !root.is_empty() && (folder == root || folder.starts_with("$root/")) {
+                fail Issue { message: "보관 중인 원본 밖에 저장하세요." }
+            }
+        }
+    }
+    let stat = file_stat(target)?
+    if stat.kind != 0 && (stat.kind != 2 || stat.links != 1 || (!in_place && std.text.lower(target).ends_with(".r6"))) {
+        fail Issue { message: "다른 파일이나 위치를 선택해 주세요." }
+    }
+    if !DocumentImages.export_copy(std.bytes.of_str(source), std.bytes.of_str(target)) { fail file_error() }
+}

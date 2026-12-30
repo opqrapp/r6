@@ -1,0 +1,80 @@
+namespace outline
+
+@derive(std.Json, Eq)
+priv struct ShareMember {
+    userID: str
+    email: str
+    role: str
+    inherited: Option<bool> = .None
+}
+
+@derive(std.Json)
+priv struct ShareScope { workspace: str, document: str = "" }
+
+@derive(std.Json)
+priv struct ShareGrant { scope: ShareScope, member: ShareMember }
+
+@derive(std.Json)
+priv struct ShareRoster { members: Vec<ShareMember> }
+
+@derive(std.Json)
+priv struct ShareInput {
+    email: str
+    role: str
+    @std.Json(omit_empty)
+    userID: Option<str> = .None
+}
+
+priv fn share_read_only(member: ShareMember) -> bool { member.role == "owner" || member.inherited == .Some(true) }
+
+priv fn share_path(scope: ShareScope) -> str fails { Issue } {
+    if !is_uuid(scope.workspace) { fail invalid_account() }
+    let path = "workspaces/${scope.workspace}"
+    if !scope.document.is_empty() {
+        if !is_uuid(scope.document) { fail invalid_account() }
+        path.push("/documents/${scope.document}")
+    }
+    path.push("/collaborators")
+    path
+}
+
+priv fn checked_collaborators(bytes: [u8]) -> Vec<ShareMember> fails { Issue } {
+    let result = account_decode<ShareRoster>(bytes)?
+    let seen = Set.new<str>()
+    if result.members.len() > 4096 { fail invalid_account() }
+    for member in result.members {
+        if !seen.insert(member.userID.clone()) || !valid_member(member.userID, member.email) ||
+           !collaboration_role(member.role) { fail invalid_account() }
+    }
+    std.mem.take(mut result.members)
+}
+
+priv fn account_collaborators(api: AccountAPI, scope: ShareScope) -> Vec<ShareMember> needs { HTTP } fails { Issue } {
+    checked_collaborators(account_http(api, "GET", share_path(scope)?, "")?)?
+}
+
+priv fn account_share(api: AccountAPI, scope: ShareScope, email: str, role: str, existing: Option<str>)
+        -> Vec<ShareMember> needs { HTTP } fails { Issue } {
+    if role != "viewer" && role != "editor" { fail invalid_account() }
+    if existing is .Some(user) && !is_uuid(user) { fail invalid_account() }
+    let body = std.json.encode(ShareInput { email: invitation_email(email)?, role: role.clone(), userID: existing.clone() })
+    let path = share_path(scope)?
+    match try account_http(api, "PUT", path, body) {
+        .Ok(bytes) => checked_collaborators(bytes)?
+        .Err(issue) => {
+            let reason = match issue.code {
+                404 => "공유 대상을 찾을 수 없습니다. 상대방이 같은 서버에 Google 계정으로 로그인했는지 확인하세요."
+                409 => "이미 상위 권한이 있거나 변경할 수 없는 계정입니다. 공유 범위와 계정을 확인하세요."
+                507 => "워크스페이스의 공유 수 또는 상대방이 공유받은 항목 수가 한도에 도달했습니다."
+                _ => { fail issue }
+            }
+            fail Issue { message: reason, code: issue.code }
+        }
+    }
+}
+
+priv fn account_unshare(api: AccountAPI, grant: ShareGrant) -> Vec<ShareMember> needs { HTTP } fails { Issue } {
+    if !is_uuid(grant.member.userID) || share_read_only(grant.member) { fail invalid_account() }
+    let path = share_path(grant.scope)?
+    checked_collaborators(account_http(api, "DELETE", "$path/${grant.member.userID}", "")?)?
+}

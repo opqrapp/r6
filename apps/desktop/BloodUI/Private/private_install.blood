@@ -1,0 +1,140 @@
+namespace outline
+
+priv fn private_copy_notes(db: u64, id: str, copy: str, rows: Map<str, str>) needs { SQLite, RankEntropy } fails { Issue } {
+    let comments = draft_comments(db, id)?
+    if comments.is_empty() { return }
+    let ids = Map.new<str, str>()
+    for item in comments { ids.insert(item.operation.id.clone(), uuid()) }
+    for i in 0..comments.len() {
+        let op = comments[i].operation.clone()
+        let .Some(message) = ids.lookup(op.id) else { fail sync_invalid() }
+        let .Some(thread) = ids.lookup(op.threadID) else { fail sync_invalid() }
+        op.id = move message
+        op.threadID = move thread
+        op.documentID = copy.clone()
+        if op.targetID is .Some(target) {
+            let .Some(mapped) = ids.lookup(target) else { fail sync_invalid() }
+            op.targetID = .Some(move mapped)
+        }
+        if std.mem.take(mut op.anchor) is .Some(anchor) {
+            for j in 0..anchor.segments.len() {
+                if rows.lookup(anchor.segments[j].rowID) is .Some(mapped) { anchor.segments[j].rowID = move mapped }
+            }
+            op.anchor = .Some(move anchor)
+        }
+        comments[i].operation = move op
+    }
+    replace_draft_comments(db, copy, comments)?
+}
+
+priv fn private_backup(store: Workspace, id: str) -> str needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let db = store.db
+    let rows = db_rows(db, id)?
+    let remap = Map.new<str, str>()
+    for i in 0..rows.len() {
+        let key = uuid()
+        remap.insert(rows[i].id.clone(), key.clone())
+        rows[i].id = move key
+    }
+    let names = sibling_names(db_entries(db)?, .None, "")?
+    let name = for i in 1..258 {
+        if !names.contains("제목 없음 $i") { break "제목 없음 $i" }
+    } else { fail sync_too_large() }
+    let entry = WorkspaceEntry { id: uuid(), kind: "document", revision: 1, name: name.clone() }
+    let _ = db_insert(store, entry, rows)?
+    install_draft_location(db, entry.id, draft_location(db, id)?)?
+    mark_saved(db, entry.id)?
+    private_copy_notes(db, id, entry.id, remap)?
+    name
+}
+
+priv fn private_install_assets(store: Workspace, archive: PrivateArchive, mut installed: TransferCopies)
+    -> Vec<WorkspaceRow> needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let map = Map.new<str, str>()
+    for file in archive.files {
+        let records = db_query(store.db, "SELECT id FROM assets WHERE hash=?", [.Some(file.asset.hash.clone())])?
+        if !records.is_empty() {
+            let id = records[0].string(0)?
+            let digest = file_digest(asset_path(store, id)?)?
+            if digest.hash != file.asset.hash || digest.size != file.asset.size { fail missing_asset() }
+            map.insert(file.id.clone(), move id)
+            continue
+        }
+        let bytes = private_bytes(file.bytes)?
+        verify_sync_asset(file.asset, bytes)?
+        let id = uuid()
+        let path = asset_location(store, id)?
+        file_write(path, bytes, false)?
+        installed.installed.push(move path)
+        let sql = "INSERT INTO assets(id,path,format,size,hash) VALUES(?,?,?,?,?)"
+        let _ = db_apply(store.db, sql, [.Some(id.clone()), .Some("assets/$id"), .Some(file.asset.format.clone()),
+                                         .Some("${file.asset.size}"), .Some(file.asset.hash.clone())])?
+        map.insert(file.id.clone(), move id)
+    }
+    let rows = archive.rows.clone()
+    for i in 0..rows.len() {
+        for j in 0..rows[i].content.len() {
+            let .Some(old) = rows[i].content[j].asset_id else { continue }
+            let .Some(id) = map.lookup(old) else { fail missing_asset() }
+            rows[i].content[j].asset_id = .Some(move id)
+        }
+    }
+    rows
+}
+
+// The remote version, rows, embedded files, comments and any conflicting
+// local copy must all become visible together.
+priv fn private_install(store: Workspace, id: str, content: PrivateContent, expected: PrivateVersion)
+    -> str needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let db = store.db
+    let installed = TransferCopies {}
+    errdefer cleanup_copies(installed)
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    let v = private_version(db, id)?
+    if expected != v || private_closing(v) || !db_table(db, "private_client")? { fail sync_conflict() }
+    if v.sent is .Some(sent) && v.digest == .Some(content.digest.clone()) {
+        record_private(db, id, .Some(PrivateVersion { local: sent, remote: content.revision }))?
+        db_exec(db, "COMMIT")?
+        return ""
+    }
+    if content.revision <= v.remote { db_rollback(db); return "" }
+    let backup = ""
+    let local = private_revision(db, id)?
+    if local is .Some(number) && v.local != number { backup = private_backup(store, id)? }
+    let rows = private_install_assets(store, content.archive, mut installed)?
+    let next = 1i64
+    if local.is_some() {
+        let sql = "UPDATE entries SET name=? WHERE id=?"
+        let _ = db_apply(db, sql, [.Some(content.archive.name.clone()), .Some(id.clone())])?
+        let _ = db_write_rows(db, id, rows)?
+        next = db_bump(db, id)?
+    } else {
+        let entry = WorkspaceEntry { id: id.clone(), name: content.archive.name.clone(), kind: "document", revision: 1 }
+        let _ = db_insert(store, entry, rows)?
+    }
+    install_draft_location(db, id, content.archive.location)?
+    mark_saved(db, id)?
+    let notes = content.archive.comments.clone() ?? []
+    replace_draft_comments(db, id, notes)?
+    let _ = desktop_document(rows, next)?
+    // Upgrade old payloads that lack a persisted save marker on the next push.
+    let local_ack = if content.archive.isSaved == .Some(true) { next } else { next - 1 }
+    record_private(db, id, .Some(PrivateVersion { local: local_ack, remote: content.revision }))?
+    db_exec(db, "COMMIT")?
+    backup
+}
+
+priv fn private_retire(store: Workspace, id: str, expected: PrivateVersion)
+    -> str needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let db = store.db
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    if private_version(db, id)? != expected { fail sync_conflict() }
+    let backup = ""
+    if private_revision(db, id)? is .Some(local) && local != expected.local { backup = private_backup(store, id)? }
+    delete_private_rows(db, id)?
+    record_private(db, id, .None)?
+    db_exec(db, "COMMIT")?
+    backup
+}

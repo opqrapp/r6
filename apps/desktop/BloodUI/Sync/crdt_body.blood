@@ -1,0 +1,166 @@
+namespace outline
+
+@derive(Copy)
+priv struct BodyCursor { part: u64 = 0, byte: u64 = 0, available: u64 = 0 }
+
+priv fn part_attributes(part: StoredPart) -> StoredPart {
+    StoredPart { kind: part.kind.clone(), style: part.style, language: part.language.clone(), marks: part.marks,
+                 href: part.href.clone(), asset_id: part.asset_id.clone(), file_id: part.file_id.clone(),
+                 name: part.name.clone(), width: part.width, caption: part.caption.clone() }
+}
+
+priv fn text_part(text: str) -> StoredPart { StoredPart { kind: "text", text: .Some(text.clone()) } }
+
+priv fn row_style(row: SyncRow) -> Option<StoredPart> {
+    if !row.content.is_empty() && row.content[0].kind == "style" { return .Some(row.content[0].clone()) }
+    .None
+}
+
+priv fn formatted_row(row: SyncRow) -> bool {
+    for part in row.content { if part.marks.is_some() || part.href.is_some() { return true } }
+    false
+}
+
+// Cache remaining scalar count. A single long part against fragmented
+// formatting on another device should never scan the same suffix twice.
+priv fn body_available(parts: Vec<StoredPart>, mut cursor: BodyCursor) -> u64 fails { Issue } {
+    while cursor.available == 0 {
+        if cursor.part >= parts.len() { fail sync_invalid() }
+        if parts[cursor.part].kind != "style" {
+            if parts[cursor.part].text is .Some(text) { for _ in text.chars() { cursor.available += 1 } }
+            else { cursor.available = 1 }
+        }
+        if cursor.available == 0 { cursor.part += 1 }
+    }
+    cursor.available
+}
+
+priv fn consume_body(parts: Vec<StoredPart>, mut cursor: BodyCursor, count: u64, move unit: Option<StoredPart>,
+                     mut result: Vec<StoredPart>) {
+    assert count > 0 && count <= cursor.available
+    if parts[cursor.part].text is .Some(text) {
+        let start = cursor.byte
+        if count == cursor.available { cursor.byte = text.len() }
+        else {
+            for _ in 0..count { cursor.byte += std.text.scalar_len(text.byte(cursor.byte)) }
+        }
+        if unit is .Some(attributes) {
+            let last = result.len()
+            if last != 0 && attributes.name.is_none() && attributes.width.is_none() && attributes.caption.is_none() &&
+               result[last - 1].text.is_some() && part_attributes(result[last - 1]) == attributes {
+                let prior = std.mem.take(mut result[last - 1].text) ?? ""
+                prior.push(text[start..cursor.byte])
+                result[last - 1].text = .Some(move prior)
+            } else {
+                let item = attributes.clone()
+                item.text = .Some(text[start..cursor.byte].clone())
+                result.push(move item)
+            }
+        }
+    } else if unit is .Some(attachment) { result.push(attachment.clone()) }
+    cursor.available -= count
+    if cursor.available == 0 { cursor.part += 1; cursor.byte = 0 }
+}
+
+priv fn take_body(parts: Vec<StoredPart>, mut cursor: BodyCursor, count: u64, keep: bool,
+                  mut result: Vec<StoredPart>) fails { Issue } {
+    let remaining = count
+    while remaining > 0 {
+        let step = std.num.min(remaining, body_available(parts, mut cursor)?)
+        let part: Option<StoredPart> = if keep { .Some(part_attributes(parts[cursor.part])) } else { .None }
+        consume_body(parts, mut cursor, step, move part, mut result)
+        remaining -= step
+    }
+}
+
+priv fn merge_attributes(base: StoredPart, left: StoredPart, right: StoredPart) -> StoredPart fails { Issue } {
+    if left.text.is_some() != right.text.is_some() || left.text.is_some() != base.text.is_some() {
+        fail sync_invalid()
+    }
+    let part = part_attributes(left)
+    if left.text.is_none() { return part }
+    let before = base.marks ?? 0
+    let a = left.marks ?? 0
+    let b = right.marks ?? 0
+    let marks = (a & b) | ((a | b) & ~before)
+    part.marks = if marks == 0 { .None } else { .Some(marks) }
+    if left.href == base.href ||
+       (right.href != base.href && (left.href ?? "") < (right.href ?? "")) {
+        part.href = right.href.clone()
+    }
+    part
+}
+
+priv fn merge_text(base: SyncRow, left: SyncRow, right: SyncRow, mut cursors: [BodyCursor],
+                   count: u64, mut result: Vec<StoredPart>) fails { Issue } {
+    let remaining = count
+    while remaining > 0 {
+        let step = std.num.min(remaining, body_available(base.content, mut cursors[0])?)
+        step = std.num.min(step, body_available(left.content, mut cursors[1])?)
+        step = std.num.min(step, body_available(right.content, mut cursors[2])?)
+        let unit = merge_attributes(base.content[cursors[0].part], left.content[cursors[1].part],
+                                    right.content[cursors[2].part])?
+        consume_body(left.content, mut cursors[1], step, .Some(move unit), mut result)
+        consume_body(base.content, mut cursors[0], step, .None, mut result)
+        consume_body(right.content, mut cursors[2], step, .None, mut result)
+        remaining -= step
+    }
+}
+
+priv fn style_order(style: Option<StoredPart>) -> (u64, str) {
+    if style is .Some(part) { return (part.style ?? 0, part.language.clone() ?? "") }
+    (0, "")
+}
+
+priv fn merged_style(base: SyncRow, local: SyncRow, peer: SyncRow, multiline: bool) -> Option<StoredPart> {
+    let old = row_style(base)
+    let left = row_style(local)
+    let right = row_style(peer)
+    let a = style_order(left)
+    let b = style_order(right)
+    if multiline && a.0 != CODE_STYLE { return right }
+    if multiline && b.0 != CODE_STYLE { return left }
+    if old == left { return right }
+    if old == right || a.0 > b.0 || (a.0 == b.0 && a.1 >= b.1) { return left }
+    right
+}
+
+priv fn merge_body(base: SyncRow, local: SyncRow, peer: SyncRow) -> (Vec<StoredPart>, Vec<RankSpan>) fails { Issue } {
+    if base.id != local.id || base.id != peer.id { fail sync_invalid() }
+    let runs = row_spans(base)
+    let left = runs.len()
+    for span in move row_spans(local) { runs.push(move span) }
+    let right = runs.len()
+    for span in move row_spans(peer) { runs.push(move span) }
+    let empty = MergeStep { index: 0, start: 0, count: 0, base: false, local: false, peer: false, keep: false }
+    let steps = Vec.filled<MergeStep>(runs.len() * 2, empty)
+    let size = merge_spans(mut runs, left, right, mut steps)
+    if size > steps.len() { fail sync_invalid() }
+    let formatted = formatted_row(base) || formatted_row(local) || formatted_row(peer)
+    let cursors = [BodyCursor {}, BodyCursor {}, BodyCursor {}]
+    let result = Vec.new<StoredPart>()
+    let spans = Vec.new<RankSpan>()
+    for i in 0..size {
+        let step = steps[i]
+        if formatted && step.base && step.local && step.peer {
+            merge_text(base, local, peer, mut cursors, step.count, mut result)?
+        } else {
+            if formatted && step.base { take_body(base.content, mut cursors[0], step.count, false, mut result)? }
+            if step.local { take_body(local.content, mut cursors[1], step.count, step.keep, mut result)? }
+            if step.peer { take_body(peer.content, mut cursors[2], step.count, step.keep && !step.local, mut result)? }
+        }
+        if step.keep {
+            let run = RankSpan { prefix: runs[step.index].prefix.clone(), start: step.start, count: step.count }
+            append_span(mut spans, move run)?
+        }
+    }
+    if result.is_empty() { result.push(text_part("")) }
+    let multiline = for part in result {
+        if part.text is .Some(text) && text.contains("\n") { break true }
+    } else { false }
+    if merged_style(base, local, peer, multiline) is .Some(style) {
+        if (try result.insert(0, style.clone())) is .Err(_) { fail sync_invalid() }
+    }
+    check_spans(spans, result)?
+    (move result, move spans)
+}

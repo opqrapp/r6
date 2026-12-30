@@ -8,7 +8,7 @@ deps = -MMD -MP -MF $(@:.o=.d)
 $(out)/renderer.o: $(mac)/metal_mac.m $(out)/clang.config $(ui)/Native.mk
 	xcrun clang $(flags) $(deps) -include $(ui)/Metal/HGFontSmoothing.h -c $< -o $@
 
-vpath %.m $(ui)/Native $(ui)/Metal
+vpath %.m $(ui)/Native $(ui)/Native/Backend $(ui)/Metal
 $(out)/%.o: %.m $(out)/clang.config $(ui)/Native.mk
 	xcrun clang $(flags) $(deps) -Wall -Werror -Wextra -c $< -o $@
 

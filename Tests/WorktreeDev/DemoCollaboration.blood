@@ -1,0 +1,119 @@
+namespace outline
+
+priv fn demo_row(text: str, depth: u64) -> WorkspaceRow needs { RankEntropy } {
+    let row = workspace_text(text)
+    row.depth = depth
+    row
+}
+
+priv fn demo_meeting() -> Vec<WorkspaceRow> needs { RankEntropy } {
+    [
+        workspace_text("제품 회의 · 월요일 오전 10시"),
+        demo_row("지난주 피드백", 1),
+        demo_row("첫 화면 시안 검토", 2),
+        demo_row("검색 결과를 더 빨리 찾는 방법", 2),
+        demo_row("이번 주에 결정할 일", 1),
+        demo_row("온보딩 문구 다듬기", 2),
+        demo_row("베타 테스트 일정 정하기", 2),
+        demo_row("다음 회의 전까지", 1),
+        demo_row("시안 검토", 2),
+        demo_row("사용성 테스트 참가자 모집", 2)
+    ]
+}
+
+priv fn demo_requests() -> Vec<WorkspaceRow> needs { RankEntropy } {
+    [
+        workspace_text("제품 출시 회의"),
+        workspace_text("이번 주 할 일"),
+        demo_row("첫 화면 시안 검토하기", 1),
+        demo_row("새 사용자를 위한 안내 문구 다듬기", 1),
+        demo_row("베타 테스트 일정 정하기", 1),
+        demo_row("사용성 테스트 참가자 모집하기", 1),
+        workspace_text("테스트 방법"),
+        demo_row("할 일에 커서를 놓고 보기 → 문서 토의 보기에서 준에게 할당하세요.", 1),
+        demo_row("입력란에 ‘할당’을 입력하고 Return을 누르세요.", 1),
+        demo_row("오른쪽 창에서 준의 인박스를 확인하세요.", 1),
+        demo_row("문서 토의에서 에이전트에게 요청을 선택하고 지시문을 쓰세요.", 1),
+        demo_row("Return으로 보내면 역할에 맞는 예시 답글이 달립니다.", 1)
+    ]
+}
+
+priv fn demo_join(api: AccountAPI, group: str, peer: Backend) needs { HTTP } fails { Issue } {
+    let invite = organization_invite(api, group, peer.profile.email, "")?
+    organization_respond(peer.api, invite, true)?
+}
+
+priv fn demo_team(mut b: Backend, task: DemoTask, team: AccountOrganization, accounts: Vec<str>)
+        needs { Disk, SQLite, HTTP, Defaults, DemoFixture, RankEntropy, AuthHost } fails { Issue } {
+    let members = organization_members(b.api, team.id)?
+    for name in accounts {
+        let peer = demo_account(task, name)?
+        let joined = for member in members { if member.userID == peer.api.user { break true } } else { false }
+        if !joined { demo_join(b.api, team.id, peer)? }
+    }
+    let agents = organization_agents(b.api, team)?
+    for pair in [("기획자", "demo-planner"), ("에디터", "demo-editor"), ("검토자", "demo-reviewer")] {
+        let exists = for agent in agents { if agent.name == pair.0 { break true } } else { false }
+        if exists { continue }
+        let draft = AgentDraft { name: pair.0.clone(), baseURL: "https://demo.invalid/v1", model: pair.1.clone() }
+        let input = agent_input(draft, "demo-only-local-token")?
+        let _ = organization_change_agent(b.api, team, .None, .Some(move input))?
+    }
+    demo_refresh(mut b)?
+}
+
+priv fn demo_collaboration(key: u64, task: DemoTask) -> DemoReady
+        needs { Workers, HTTP, Disk, SQLite, RankEntropy, Defaults, DemoFixture, AuthHost } fails { Issue } {
+    let b = demo_account(task, "mina")?
+    defer { release_spaces(mut b) }
+    let requests = task.input.mode == "requests"
+    let accounts: Vec<str> = if requests { ["jun", "yuna", "tae"] } else { ["jun"] }
+    let org = b.profile.personal.clone()
+    if requests {
+        let title = "제품팀 데모"
+        org = for group in b.profile.organizations {
+            if group.role == "admin" && group.id != b.profile.personal && group.name == title { break group.id.clone() }
+        } else { organization_create(b.api, title)?.id }
+        demo_refresh(mut b)?
+    }
+    // A second launch must preserve edits and deliberate membership changes.
+    let existing = for item in b.spaces {
+        if !item.default_space && item.org == org { break item.remote.clone() }
+    } else { "" }
+    // The first personal workspace can become the server default on the
+    // next refresh. Reuse that sample instead of duplicating the design team.
+    if !requests && existing.is_empty() {
+        for item in b.spaces {
+            if item.org == org && item.name == "디자인 팀" { existing = item.remote.clone(); break }
+        }
+    }
+    let (space, document) = if !existing.is_empty() {
+        let space = demo_open(key, mut b, existing)?
+        let document = for item in db_entries(space.db)? {
+            if item.kind == "document" { break item.id.clone() }
+        } else { fail invalid_entry() }
+        (space, document)
+    } else {
+        if requests {
+            let .Some(group) = managed_organization(b.profile, org) else { fail invalid_account() }
+            let team = group.clone()
+            demo_team(mut b, task, team, accounts)?
+        }
+        let name = if requests { "제품 출시 준비" } else { "디자인 팀" }
+        let space = demo_create(key, mut b, name, org)?
+        let rows = if requests { demo_requests() } else { demo_meeting() }
+        let title = if requests { "제품 회의 · 할당과 에이전트" } else { "다음 주 제품 회의" }
+        let document = create_entry(space, "document", title, .None, rows, .None)?.id
+        (space, document)
+    }
+    demo_sync(key, b.api, space)?
+    if existing.is_empty() && !requests {
+        let guest = demo_account(task, "jun")?
+        let scope = ShareScope { workspace: space.remote.clone(), document: document.clone() }
+        let _ = account_share(b.api, scope, guest.profile.email, "editor", .None)?
+    }
+    demo_refresh(mut b)?
+    let ready = demo_ready(b, space.remote, document)
+    ready.accounts = move accounts
+    ready
+}

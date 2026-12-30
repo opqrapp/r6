@@ -1,0 +1,75 @@
+namespace outline
+
+priv fn account_uuid(value: str) -> bool {
+    value.len() == 36 && (try std.Uuid.parse(value)) is .Ok(_)
+}
+
+priv fn managed_organization(profile: AccountProfile, id: str) -> Option<AccountOrganization> {
+    for org in profile.organizations {
+        if org.id == id && org.role == "admin" { return .Some(org.clone()) }
+    }
+    .None
+}
+
+priv fn account_profile_valid(profile: AccountProfile, user: str) -> bool {
+    if profile.user != user || !account_uuid(user) { return false }
+    if !profile.personal.is_empty() && managed_organization(profile, profile.personal).is_none() { return false }
+    let ids = Set.new<str>()
+    for org in profile.organizations {
+        if !account_uuid(org.id) || org.name.is_empty() || !ids.insert(org.id.clone()) { return false }
+        if org.role != "admin" && org.role != "member" && org.role != "guest" { return false }
+    }
+    true
+}
+
+priv fn account_me(api: AccountAPI) -> AccountProfile needs { HTTP } fails { Issue } {
+    let bytes = account_http(api, "GET", "me?sharing=1", "")?
+    let profile = account_decode<AccountProfile>(bytes)?
+    if !account_profile_valid(profile, api.user) { fail invalid_account() }
+    profile
+}
+
+// A short label is for display only. Operations always use the entire ID.
+priv fn short_id(id: str, others: Vec<str>) -> str {
+    if !account_uuid(id) { return id.clone() }
+    let count = 6u64
+    for other in others {
+        if other == id { continue }
+        while count < id.len() && other.starts_with(id[0..count]) { count += 1 }
+    }
+    id[0..count].clone()
+}
+
+priv fn organization_title(profile: AccountProfile, group: AccountOrganization) -> str {
+    let others = Vec.new<str>()
+    for org in profile.organizations {
+        if org.id != group.id && org.name == group.name { others.push(org.id.clone()) }
+    }
+    if others.is_empty() { return group.name.clone() }
+    let personal = profile.personal == group.id
+    let suffix = if personal { "나" } else { short_id(group.id, others) }
+    let title = if personal { "${group.name} (나)" } else { "${group.name} · $suffix" }
+    for org in profile.organizations {
+        if org.name == title { return "$suffix / ${group.name}" }
+    }
+    title
+}
+
+priv fn collaboration_role(role: str) -> bool {
+    role == "owner" || role == "editor" || role == "viewer"
+}
+
+priv fn workspace_access(workspace: AccountWorkspace) -> Option<CollaborationAccess> {
+    let .Some(role) = workspace.role else { return .None }
+    .Some(CollaborationAccess { role: role.clone(), document: workspace.document.clone(), inherited: workspace.inherited })
+}
+
+priv fn organization_allows(org: AccountOrganization, access: Option<CollaborationAccess>) -> bool {
+    let .Some(grant) = access else { return org.role == "admin" }
+    match org.role {
+        "admin" => grant.role == "owner"
+        "member" => grant.inherited == .Some(true) && grant.role == "editor" && grant.document.is_none()
+        "guest" => grant.role != "owner" && grant.inherited != .Some(true)
+        _ => false
+    }
+}

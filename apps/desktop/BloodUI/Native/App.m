@@ -1,7 +1,14 @@
 #import "InputView.h"
 
+#if defined(R6_BLOOD_DEMO) && !defined(R6_RELEASE)
+extern int dp_demo_prepare(void);
+extern void dp_demo_present(void *window, uint64_t handle);
+#endif
+
 #ifdef R6_RELEASE
 extern void dp_updates_start(uint64_t handle);
+extern void dp_updates_stop(void);
+extern bool canSwitchUpdateServer(void);
 extern bool dp_choose_server(uint64_t selection);
 static uint64_t requestedServer;
 void requestServerRestart(uint64_t selection) {
@@ -56,6 +63,9 @@ void requestServerRestart(uint64_t selection) {
     [_view refreshFocus];
     registerWorkspace(_view);
     [_view start];
+#if defined(R6_BLOOD_DEMO) && !defined(R6_RELEASE)
+    dp_demo_present((__bridge void *)_window, _view.handle);
+#endif
 #ifndef R6_RELEASE
     if (dp_find_example_active() && ![_view send:(HGEvent){.op = 630} text:nil]) {
         NSAlert *alert = [NSAlert new];
@@ -109,7 +119,7 @@ void requestServerRestart(uint64_t selection) {
     // Return through hg_main so Blood releases the editor before process exit.
     if (!flushWorkspaceWindows() || !flushFileWindows() || ![_view flushEdits]) return NSTerminateCancel;
 #ifdef R6_RELEASE
-    if (requestedServer && !dp_choose_server(requestedServer)) {
+    if (requestedServer && (!canSwitchUpdateServer() || !dp_choose_server(requestedServer))) {
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"서버를 변경할 수 없습니다.";
         alert.informativeText = @"계정 및 업데이트 상태를 확인하고 다시 시도하세요.";
@@ -164,6 +174,7 @@ void adjustLoginWindow(HGInputView *view) {
     [window makeFirstResponder:view];
 }
 
+#ifndef R6_NATIVE_CHECKS
 uint64_t hg_os_run(uint64_t handle, double width, double height, double minW, double minH) {
     NSCAssert(NSThread.isMainThread && handle != 0, @"AppKit needs a live editor on the main thread");
     NSApplication *app = NSApplication.sharedApplication;
@@ -179,6 +190,9 @@ uint64_t hg_os_run(uint64_t handle, double width, double height, double minW, do
     }
     app.delegate = delegate;
     [app run];
+#ifdef R6_RELEASE
+    dp_updates_stop();
+#endif
     app.delegate = nil;
     delegate.window.delegate = nil;
     delegate.window.contentView = nil;
@@ -191,11 +205,21 @@ int main(void) {
         NSString *identifier = bundle.bundleIdentifier;
         BOOL production = [identifier isEqualToString:@"com.opqrapp.r6.prod"];
 #ifdef R6_RELEASE
-        if (!production || [bundle objectForInfoDictionaryKey:@"R6StagedBuild"]) return EXIT_FAILURE;
+        if (!production || [bundle objectForInfoDictionaryKey:@"R6StagedBuild"]) {
+            fputs("배포 준비 중인 앱입니다. GitHub Releases에서 설치하세요.\n", stderr);
+            return EXIT_FAILURE;
+        }
 #else
         if (!identifier || production || [identifier isEqualToString:@"com.opqrapp.r6.beta"]) return EXIT_FAILURE;
 #endif
         if (blood_thread_enter() != 0) return EXIT_FAILURE;
+#if defined(R6_BLOOD_DEMO) && !defined(R6_RELEASE)
+        int demo = dp_demo_prepare();
+        if (demo <= 0) {
+            blood_thread_leave();
+            return demo == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+        }
+#endif
         uint64_t result = hg_main();
         if (blood_last_trap_code() != 0) {
             NSLog(@"Blood error: %s", blood_last_trap_msg());
@@ -205,3 +229,4 @@ int main(void) {
         return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 }
+#endif

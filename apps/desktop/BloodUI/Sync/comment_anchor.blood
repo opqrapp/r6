@@ -1,0 +1,127 @@
+namespace outline
+
+// The server and old logs use uppercase UUIDs and UTF-16 offsets. A quote
+// contains at most 64 visible rows, without the separators between them.
+priv const QUOTE_BYTES: u64 = 16384
+priv const BLANK_COMMENT_ROW: str = "빈 행"
+
+@derive(Eq, std.Json)
+priv struct CommentFragment {
+    rowID: str
+    start: u64
+    quote: str
+    prefix: str = ""
+    suffix: str = ""
+}
+
+@derive(Eq, std.Json)
+priv struct CommentAnchor {
+    segments: Vec<CommentFragment>
+    @std.Json(omit_empty)
+    withoutSelection: Option<bool> = .None
+    @std.Json(omit_empty)
+    emptyRow: Option<bool> = .None
+    @std.Json(omit_empty)
+    rowMention: Option<Vec<u64>> = .None
+}
+
+priv fn comment_text(value: str, require_word: bool) -> bool {
+    let content = false
+    for c in value.chars() {
+        if c == 9 || c == 10 { continue }
+        if c < 32 || (c >= 127 && c <= 159) { return false }
+        if c != 0x200b && !std.text.is_whitespace(c) { content = true }
+    }
+    !require_word || content
+}
+
+priv fn valid_anchor(anchor: CommentAnchor) -> bool {
+    let rows = anchor.segments
+    if rows.is_empty() || rows.len() > 64 { return false }
+    if anchor.emptyRow ?? false {
+        if !(anchor.withoutSelection ?? false) || rows.len() != 1 || rows[0].start != 0 ||
+           !rows[0].prefix.is_empty() || !rows[0].suffix.is_empty() || rows[0].quote != BLANK_COMMENT_ROW {
+            return false
+        }
+    }
+    let remaining = QUOTE_BYTES
+    let seen = Set.new<str>()
+    for row in rows {
+        if !is_uuid(row.rowID) || !seen.insert(row.rowID.clone()) || row.start > 67108864 ||
+           row.quote.is_empty() || row.quote.len() > remaining || row.prefix.len() > 128 ||
+           row.suffix.len() > 128 || !comment_text(row.quote, false) || !comment_text(row.prefix, false) ||
+           !comment_text(row.suffix, false) { return false }
+        remaining -= row.quote.len()
+    }
+    anchor.rowMention.is_none() || row_mention(anchor).is_some()
+}
+
+// Only complete graphemes are eligible. Keep the closest 16 on each side,
+// stopping before a whole grapheme would exceed 128 bytes.
+priv fn quote_range(row: str, text: str, span: Span) -> Option<CommentFragment> {
+    if span.len == 0 { return .None }
+    let (start, end) = byte_span(text, span)?
+    let at = 0u64
+    while at < start { at = std.text.next_grapheme(text, at) }
+    if at != start { return .None }
+    while at < end { at = std.text.next_grapheme(text, at) }
+    if at != end { return .None }
+    let a = start
+    let b = end
+    for _ in 0..16 {
+        if a == 0 { break }
+        let prev = std.text.prev_grapheme(text, a)
+        if start - prev > 128 { break }
+        a = prev
+    }
+    for _ in 0..16 {
+        if b == text.len() { break }
+        let next = std.text.next_grapheme(text, b)
+        if next - end > 128 { break }
+        b = next
+    }
+    .Some(CommentFragment { rowID: row.clone(), start: span.start, quote: text[start..end].clone(),
+                            prefix: text[a..start].clone(), suffix: text[end..b].clone() })
+}
+
+// Navigation highlights the chosen occurrence. The inbox and agent retain
+// the entire row, including any other occurrences of the same name.
+priv fn row_mention(anchor: CommentAnchor) -> Option<CommentFragment> {
+    let mark = anchor.rowMention?
+    if mark.len() != 2 || mark[1] < 2 || mark[1] > 513 || anchor.segments.len() != 1 ||
+       (anchor.withoutSelection ?? false) || (anchor.emptyRow ?? false) { return .None }
+    let row = anchor.segments[0]
+    if row.start != 0 || !row.prefix.is_empty() || !row.suffix.is_empty() { return .None }
+    let tag = quote_range(row.rowID, row.quote, Span { start: mark[0], len: mark[1] })?
+    if !tag.quote.starts_with("@") || std.text.next_grapheme(tag.quote, 0) != 1 { return .None }
+    for c in tag.quote.chars() {
+        if c == 0x200b || std.text.is_whitespace(c) { return .None }
+    }
+    .Some(move tag)
+}
+
+@derive(Eq, std.Json)
+priv struct QuoteSource { rowID: str, text: str, start: u64, len: u64 }
+
+priv fn capture_comment(rows: Vec<QuoteSource>) -> Option<CommentAnchor> {
+    if rows.is_empty() || rows.len() > 64 { return .None }
+    let caret = rows.len() == 1 && rows[0].len == 0
+    let anchor = CommentAnchor { segments: [] }
+    for row in rows {
+        let span = Span { start: row.start, len: row.len }
+        if caret {
+            let count = units(row.text)
+            if row.start > count { return .None }
+            anchor.withoutSelection = .Some(true)
+            if count == 0 {
+                anchor.emptyRow = .Some(true)
+                anchor.segments.push(CommentFragment { rowID: row.rowID.clone(), start: 0, quote: BLANK_COMMENT_ROW })
+                break
+            }
+            span = Span { start: 0, len: count }
+        }
+        let part = quote_range(row.rowID, row.text, span)?
+        anchor.segments.push(move part)
+    }
+    .Some(move anchor)
+}

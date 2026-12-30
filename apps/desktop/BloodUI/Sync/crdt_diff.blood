@@ -1,0 +1,170 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv struct AtomCursor { part: u64 = 0, byte: u64 = 0 }
+
+@derive(Copy)
+priv struct EditAtom { index: u64, scalar: u32 }
+
+@derive(Copy, Eq)
+priv struct RetainedRun { source: u64, target: u64, count: u64 }
+
+// Backward cursors count parts and bytes from the far end. Keep immutable
+// attachment metadata in place, never cloned once per character.
+priv fn next_atom(parts: Vec<StoredPart>, mut cursor: AtomCursor, backwards: bool) -> Option<EditAtom> {
+    while cursor.part < parts.len() {
+        let index = if backwards { parts.len() - 1 - cursor.part } else { cursor.part }
+        let part: view StoredPart = parts[index]
+        if part.kind == "style" { cursor.part += 1; continue }
+        let .Some(text) = part.text else {
+            cursor.part += 1
+            return .Some(EditAtom { index, scalar: 0x110000 })
+        }
+        if text.is_empty() { cursor.part += 1; continue }
+        let at = cursor.byte
+        if backwards {
+            at = text.len() - 1 - cursor.byte
+            while at != 0 && (text.byte(at) & 0xc0) == 0x80 { at -= 1 }
+        }
+        let c = std.text.decode_char(text, at)
+        cursor.byte += c.len
+        if cursor.byte == text.len() { cursor.byte = 0; cursor.part += 1 }
+        return .Some(EditAtom { index, scalar: c.c })
+    }
+    .None
+}
+
+// Formatting is a separate register. Replacing a mark or a URL must not
+// detach anchors or allocate a new ID for an otherwise unchanged letter.
+priv fn equal_atoms(old: Vec<StoredPart>, a: EditAtom, new: Vec<StoredPart>, b: EditAtom) -> bool {
+    if a.scalar != b.scalar { return false }
+    let x: view StoredPart = old[a.index]
+    let y: view StoredPart = new[b.index]
+    if a.scalar == 0x110000 { return x == y }
+    x.kind == y.kind && x.style == y.style && x.language == y.language && x.name == y.name &&
+        x.asset_id == y.asset_id && x.file_id == y.file_id && x.width == y.width && x.caption == y.caption
+}
+
+priv fn equal_run(old: Vec<StoredPart>, mut lhs: AtomCursor, new: Vec<StoredPart>, mut rhs: AtomCursor,
+                  limit: u64, backwards: bool) -> u64 {
+    let n = 0u64
+    while n < limit {
+        let x = lhs
+        let y = rhs
+        let .Some(a) = next_atom(old, mut x, backwards) else { break }
+        let .Some(b) = next_atom(new, mut y, backwards) else { break }
+        if !equal_atoms(old, a, new, b) { break }
+        lhs = x
+        rhs = y
+        n += 1
+    }
+    n
+}
+
+priv fn edit_window(parts: Vec<StoredPart>, at: AtomCursor, count: u64) -> Vec<EditAtom> {
+    let cursor = at
+    let items = Vec.with_capacity<EditAtom>(count)
+    for _ in 0..count {
+        let .Some(atom) = next_atom(parts, mut cursor, false) else { break }
+        items.push(atom)
+    }
+    items
+}
+
+// Myers' diagonal frontier. Store only one x-coordinate for each reachable
+// diagonal at each distance. The two 512-atom windows bound the trace.
+priv fn trace_matches(trace: Vec<Vec<u64>>, source: u64, target: u64, width: u64, height: u64) -> Vec<RetainedRun> {
+    let x = width
+    let y = height
+    let matches = Vec.new<RetainedRun>()
+    for step in 0..trace.len() {
+        let distance = trace.len() - 1 - step
+        let prev_x = 0u64
+        let prev_y = 0u64
+        if distance != 0 {
+            let diagonal = (x + distance - y) / 2
+            let prior: view Vec<u64> = trace[distance - 1]
+            let down = diagonal == 0 || (diagonal != distance && prior[diagonal - 1] < prior[diagonal])
+            let from = if down { diagonal } else { diagonal - 1 }
+            prev_x = prior[from]
+            prev_y = prev_x + distance - 1 - 2 * from
+        }
+        let count = std.num.min(x - prev_x, y - prev_y)
+        if count > 0 {
+            matches.push(RetainedRun { source: source + x - count, target: target + y - count, count })
+        }
+        x = prev_x
+        y = prev_y
+    }
+    matches.reverse()
+    matches
+}
+
+priv fn window_matches(old: Vec<StoredPart>, left: Vec<EditAtom>, source: u64,
+                       new: Vec<StoredPart>, right: Vec<EditAtom>, target: u64) -> Vec<RetainedRun> {
+    let trace = Vec.new<Vec<u64>>()
+    for distance in 0..=left.len() + right.len() {
+        let current = Vec.with_capacity<u64>(distance + 1)
+        for k in 0..=distance {
+            let x = 0u64
+            if distance > 0 {
+                let prior: view Vec<u64> = trace[distance - 1]
+                if k == 0 || (k != distance && prior[k - 1] < prior[k]) { x = prior[k] }
+                else { x = prior[k - 1] + 1 }
+            }
+            let y = x + distance - 2 * k
+            while x < left.len() && y < right.len() && equal_atoms(old, left[x], new, right[y]) {
+                x += 1
+                y += 1
+            }
+            current.push(x)
+            if x >= left.len() && y >= right.len() {
+                trace.push(move current)
+                return trace_matches(trace, source, target, left.len(), right.len())
+            }
+        }
+        trace.push(move current)
+    }
+    []
+}
+
+priv fn retained_runs(old: Vec<StoredPart>, new: Vec<StoredPart>) -> Vec<RetainedRun> {
+    let old_count = sync_atoms(old)
+    let new_count = sync_atoms(new)
+    let limit = std.num.min(old_count, new_count)
+    let left = AtomCursor {}
+    let right = AtomCursor {}
+    let head = equal_run(old, mut left, new, mut right, limit, false)
+    let back_a = AtomCursor {}
+    let back_b = AtomCursor {}
+    let tail = equal_run(old, mut back_a, new, mut back_b, limit - head, true)
+    let runs = Vec.new<RetainedRun>()
+    if head > 0 { runs.push(RetainedRun { source: 0, target: 0, count: head }) }
+    let source = head
+    let target = head
+    let end_a = old_count - tail
+    let end_b = new_count - tail
+    for _ in 0..32 {
+        if source >= end_a || target >= end_b { break }
+        let a = edit_window(old, left, std.num.min(512u64, end_a - source))
+        let b = edit_window(new, right, std.num.min(512u64, end_b - target))
+        let window = window_matches(old, a, source, new, b, target)
+        if a.len() == end_a - source && b.len() == end_b - target {
+            for item in window { runs.push(item) }
+            break
+        }
+        let used = window.len()
+        while used > 0 && window[used - 1].count < 8 { used -= 1 }
+        if used == 0 { break }
+        for i in 0..used { runs.push(window[i]) }
+        let last = window[used - 1]
+        while source < last.source + last.count { let _ = next_atom(old, mut left, false); source += 1 }
+        while target < last.target + last.count { let _ = next_atom(new, mut right, false); target += 1 }
+        let count = equal_run(old, mut left, new, mut right, std.num.min(end_a - source, end_b - target), false)
+        if count > 0 { runs.push(RetainedRun { source, target, count }) }
+        source += count
+        target += count
+    }
+    runs.push(RetainedRun { source: end_a, target: end_b, count: tail })
+    runs
+}

@@ -1,0 +1,61 @@
+namespace outline
+
+// HTTP runs on an isolated worker. Receive the result once so resizing
+// a buffer never repeats a non-idempotent operation on the server.
+priv shareable extern service HTTP {
+    fn send(metadata: [u8], body: [u8], mut info: [i64], mut mime: [u8]) -> u64 = "dp_http_send"
+    fn read(handle: u64, mut bytes: [u8]) -> bool = "dp_http_read"
+}
+
+@derive(std.Json)
+priv struct HttpRequest {
+    method: str
+    url: str
+    token: str = ""
+    worktree: str = ""
+    view: str = ""
+    roles: bool = false
+    max_bytes: u64 = 2097152
+    timeout: u64 = 35
+    poll: bool = false
+    content_type: str = "application/json"
+}
+
+priv struct HttpReply {
+    status: i64
+    content_type: str
+    body: Vec<u8>
+}
+
+priv fn invalid_account() -> Issue { Issue { message: "서버의 응답을 확인할 수 없습니다." } }
+
+priv fn account_authentication() -> Issue {
+    Issue { code: 401, message: "로그인 정보를 확인할 수 없습니다. Google로 다시 로그인하세요." }
+}
+
+priv fn account_size() -> Issue { Issue { code: 413, message: "계정 정보가 너무 큽니다." } }
+
+priv fn http_send(request: HttpRequest, body: [u8]) -> HttpReply needs { HTTP } fails { Issue } {
+    if request.max_bytes > (160u64 << 20) || body.len() > (160u64 << 20) { fail account_size() }
+    if !request.token.is_empty() && !login_token(std.bytes.of_str(request.token)) { fail account_authentication() }
+    let metadata = std.json.encode(request)
+    let info = Vec.filled<i64>(3, 0)
+    let mime = Vec.filled<u8>(512, 0)
+    let handle = HTTP.send(std.bytes.of_str(metadata), body, mut info, mut mime)
+    if handle == 0 {
+        if info[0] == 413 { fail account_size() }
+        if info[0] == 503 { fail Issue { code: 503, message: "워크트리 동기화 서버가 종료되었습니다. 앱을 다시 실행하세요." } }
+        if info[0] < 0 { fail Issue { code: info[0], message: "서버에 연결할 수 없습니다. 네트워크 연결을 확인하세요." } }
+        fail invalid_account()
+    }
+    if info[1] < 0 || info[1].to_u64() > request.max_bytes {
+        let empty = Vec.new<u8>()
+        let _ = HTTP.read(handle, mut empty)
+        fail invalid_account()
+    }
+    let bytes = Vec.filled<u8>(info[1].to_u64(), 0)
+    if !HTTP.read(handle, mut bytes) || info[2] < 0 || info[2].to_u64() > mime.len() { fail invalid_account() }
+    mime.truncate(info[2].to_u64())
+    let .Ok(content_type) = try std.text.from_utf8(mime) else { fail invalid_account() }
+    HttpReply { status: info[0], content_type, body: bytes }
+}

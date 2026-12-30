@@ -1,0 +1,128 @@
+namespace outline
+
+@derive(std.Json)
+priv struct PictureTask { input: u64, kind: u64, path: str }
+
+@derive(std.Json)
+priv struct PictureResult {
+    failure: Option<Issue> = .None
+    hash: str = ""
+    size: i64 = 0
+    mime: str = ""
+    name: str = ""
+}
+
+priv fn invalid_picture() -> Issue { Issue { message: "이미지를 읽을 수 없습니다. 다시 복사해 주세요." } }
+
+priv fn check_picture(data: [u8], kind: u64) needs { DocumentImages } fails { Issue } {
+    if data.is_empty() || data.len() > 128 << 20 || kind < 1 || kind > 3 { fail invalid_picture() }
+    let end = data.len()
+    if kind == 1 {
+        let trailer: [u8; 12] = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]
+        if end < trailer.len() { fail invalid_picture() }
+        for i in 0..trailer.len() {
+            if data[end - trailer.len() + i] != trailer[i] { fail invalid_picture() }
+        }
+    }
+    if kind == 2 && (end < 2 || data[end - 2] != 0xff || data[end - 1] != 0xd9) { fail invalid_picture() }
+    match DocumentImages.check(data, kind) {
+        1 => return
+        2 => fail Issue { message: "정지 이미지 한 장만 붙여넣을 수 있습니다." }
+        3 => fail Issue { message: "이미지가 너무 큽니다. 6,400만 픽셀 이하로 줄여 주세요." }
+        _ => fail invalid_picture()
+    }
+}
+
+// Stage the file without publishing it. Only the main thread can authorize
+// an import after comparing the original document session and revision.
+priv fn prepare_picture(key: u64, request: PictureTask)
+    -> PictureResult needs { Workers, Disk, DocumentImages } fails { Issue } {
+    let empty = Vec.new<u8>()
+    let size = DocumentImages.bytes(request.input, mut empty)
+    if size == 0 || size > 128 << 20 || worker_cancelled(key) { fail invalid_picture() }
+    let bytes = Vec.filled<u8>(size, 0)
+    if DocumentImages.bytes(request.input, mut bytes) != size { fail invalid_picture() }
+    check_picture(bytes, request.kind)?
+    if worker_cancelled(key) { fail sync_cancelled() }
+    let hash = sha_hex(bytes)
+    file_write(request.path, bytes, false)?
+    errdefer file_remove(request.path)
+    if worker_cancelled(key) { fail sync_cancelled() }
+    let ext = if request.kind == 1 { "png" } else if request.kind == 2 { "jpg" } else { "tiff" }
+    let mime = if request.kind == 2 { "image/jpeg" } else { "image/$ext" }
+    PictureResult { hash, size: size.to_i64(), mime, name: "붙여넣은 이미지.$ext" }
+}
+
+priv fn clipboard_work(key: u64, payload: str) -> str needs { Workers, Disk, DocumentImages } {
+    let .Ok(task) = try std.json.decode<PictureTask>(payload) else {
+        return std.json.encode(PictureResult { failure: .Some(worker_error()) })
+    }
+    let result = try prepare_picture(key, task)
+    if result is .Err(error) { return std.json.encode(PictureResult { failure: .Some(error.clone()) }) }
+    let .Ok(picture) = result else { return "" }
+    std.json.encode(picture)
+}
+
+priv fn begin_picture_paste(mut b: Backend, handle: u64, kind: u64, value: str)
+    -> str needs { Workers, Disk, SQLite, RankEntropy } fails { Issue } {
+    if kind < 1 || kind > 3 || b.attachments.pastes.len() >= 16 { fail invalid_picture() }
+    let .Ok(input) = try std.json.decode<u64>(value) else { fail invalid_picture() }
+    let space = current_space(b)?
+    let item = attachment_item(b, space, handle)?
+    let store = attachment_store(b, space, item, handle, true)?
+    let session = issue_id(mut b)
+    let .Some(doc) = b.documents.remove(handle) else { fail revision_conflict() }
+    if doc.session == 0 { doc.session = session }
+    let owner = doc.session
+    b.documents.insert(handle, move doc)
+    let asset = uuid()
+    let path = asset_location(store, asset)?
+    let task = PictureTask { input, kind, path: path.clone() }
+    let ticket = issue_id(mut b)
+    worker_submit(ticket, 5, std.json.encode(task))?
+    b.attachments.pastes.insert(ticket, PicturePaste { space: space.key, handle, item, revision: b.access_revision,
+                                                      session: owner, asset, path })
+    "$ticket"
+}
+
+priv fn validate_picture_paste(b: Backend, job: PicturePaste) -> Workspace needs { Disk, SQLite } fails { Issue } {
+    let space = current_space(b)?
+    if space.key != job.space || b.access_revision != job.revision ||
+       attachment_item(b, space, job.handle)? != job.item { fail revision_conflict() }
+    let .Some(doc) = b.documents.get_view(job.handle) else { fail revision_conflict() }
+    if doc.session != job.session { fail revision_conflict() }
+    attachment_store(b, space, job.item, job.handle, true)?
+}
+
+priv fn cancel_picture_paste(mut b: Backend, ticket: u64) needs { Workers, Disk } {
+    let .Some(job) = b.attachments.pastes.remove(ticket) else { return }
+    if job.part.is_none() {
+        worker_cancel(ticket)
+        file_remove(job.path)
+    }
+}
+
+priv fn poll_picture_paste(mut b: Backend, ticket: u64) -> str needs { Workers, Disk, SQLite } fails { Issue } {
+    let .Some(job) = b.attachments.pastes.lookup(ticket) else { fail revision_conflict() }
+    if job.part.is_some() { fail revision_conflict() }
+    errdefer cancel_picture_paste(mut b, ticket)
+    let .Some(data) = worker_collect(ticket, false)? else { return "" }
+    let .Ok(result) = try std.json.decode<PictureResult>(data) else { fail invalid_picture() }
+    if result.failure is .Some(error) { fail error.clone() }
+    let store = validate_picture_paste(b, job)?
+    if asset_location(store, job.asset)? != job.path { fail missing_asset() }
+    let digest = FileDigest { hash: result.hash, size: result.size }
+    let id = publish_asset(store, job.asset, job.path, result.mime, digest)?
+    job.part = .Some(StoredPart { kind: "image", asset_id: .Some(move id), name: .Some(result.name) })
+    b.attachments.pastes.insert(ticket, move job)
+    "ready"
+}
+
+priv fn consume_picture_paste(mut b: Backend, handle: u64, ticket: u64) -> str needs { SQLite, Disk } fails { Issue } {
+    let .Some(job) = b.attachments.pastes.lookup(ticket) else { fail revision_conflict() }
+    if handle != job.handle { fail revision_conflict() }
+    let .Some(part) = job.part else { fail revision_conflict() }
+    let _ = b.attachments.pastes.remove(ticket)
+    let _ = validate_picture_paste(b, job)?
+    attachment_token(mut b, handle, part)?
+}

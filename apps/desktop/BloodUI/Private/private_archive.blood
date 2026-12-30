@@ -1,0 +1,57 @@
+namespace outline
+
+// A lost receipt is matched against the bytes read from the server. Never
+// re-encode the downloaded archive before comparing its digest.
+@derive(std.Json)
+priv struct PrivateFile { asset: SyncAsset, bytes: str, id: str }
+
+@derive(std.Json)
+priv struct PrivateArchive {
+    @std.Json(omit_empty)
+    comments: Option<Vec<DraftComment>> = .None
+    files: Vec<PrivateFile>
+    @std.Json(omit_empty)
+    isSaved: Option<bool> = .None
+    @std.Json(omit_empty)
+    location: Option<DraftLocation> = .None
+    name: str
+    rows: Vec<WorkspaceRow>
+}
+
+priv struct PrivateContent {
+    archive: PrivateArchive
+    revision: i64
+    size: u64
+    digest: str
+}
+
+priv fn private_bytes(data: str) -> Vec<u8> fails { Issue } {
+    let .Ok(bytes) = try std.enc.base64_decode_vec(std.bytes.of_str(data), .Standard) else { fail sync_invalid() }
+    bytes
+}
+
+priv fn decode_private_content(data: [u8], revision: i64) -> PrivateContent fails { Issue } {
+    if data.len() > SYNC_MAX_BYTES { fail sync_too_large() }
+    let .Ok(archive) = try std.json.decode_bytes<PrivateArchive>(data) else { fail sync_invalid() }
+    if archive.rows.is_empty() || archive.rows.len() > SYNC_MAX_ROWS || archive.name.len() > 1024 ||
+       !workspace_valid_name(archive.name) { fail sync_invalid() }
+    let seen = Set.new<str>()
+    let references = Set.new<str>()
+    let depth = 0u64
+    for row in archive.rows {
+        if (try std.Uuid.parse(row.id)).is_err() || !seen.insert(row.id.clone()) || row.depth > depth { fail sync_invalid() }
+        depth = row.depth + 1
+        for part in row.content {
+            if part.asset_id is .Some(id) { let _ = references.insert(id.clone()) }
+        }
+    }
+    let hashes = Set.new<str>()
+    for file in archive.files {
+        if (try std.Uuid.parse(file.id)).is_err() || !references.remove(file.id) ||
+           !hashes.insert(file.asset.hash.clone()) { fail sync_invalid() }
+        let bytes = private_bytes(file.bytes)?
+        verify_sync_asset(file.asset, bytes)?
+    }
+    if !references.is_empty() { fail sync_invalid() }
+    PrivateContent { archive, revision, size: data.len(), digest: sha_hex(data) }
+}

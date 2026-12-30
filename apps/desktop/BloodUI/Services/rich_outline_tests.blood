@@ -1,0 +1,75 @@
+namespace outline
+
+test "service formatting maps repeated text by explicit offset and never splits a surrogate pair" {
+    let href = "https://example.org/회의"
+    let linked = Run { start: 1, len: 2, marks: 0, href: href.clone() }
+    let runs = remap_styles([linked], "가가가", "가가", Span { start: 0, len: 1 })
+    assert runs == [Run { start: 0, len: 2, marks: 0, href: href.clone() }]
+    let next = remap_styles(runs, "가가", "가🌷가", Span { start: 1, len: 0 })
+    assert next == [Run { start: 0, len: 4, marks: 0, href }]
+    let unknown = Span { start: u64.MAX, len: u64.MAX }
+    assert remap_styles(next, "가🌷가", "가🌷가!", unknown) == next
+    assert preserved_ends("가🌷가", "가🌸가", unknown) == (1, 1)
+    assert preserved_ends("가🌷가", "가🌸가", Span { start: 2, len: 1 }) == (1, 1)
+    assert preserved_ends("가🌷가", "🌷가", Span { start: 3, len: 1 }) == (0, 3)
+    assert preserved_ends("가🌷가", "각🌷가", unknown) == (0, 3)
+    assert remap_styles(next, "가🌷가", "", unknown).is_empty()
+}
+
+test "service and editor share a rich codec and reject malformed UTF-16 ranges" {
+    let fixture = r#"{"version":3,"rows":[{"id":9,"text":"🌷가","parent":0}],"formatting":{"9":[{"range":[0,2],"style":{"marks":3}}]}}"#
+    let .Some((tree, runs)) = stored_document(fixture) else { assert false; return }
+    assert tree.next_id == 10
+    let data = save_document(tree, runs)
+    let .Some(s) = document_input(data) else { assert false; return }
+    assert s.saved.runs.lookup(9) == .Some([Run { start: 0, len: 2, marks: 3, href: "" }])
+    for range in ["[0,0]", "[1,1]", "[0,1]", "[0,4]", "[18446744073709551615,2]"] {
+        let bad = std.text.replace(fixture, "[0,2]", range)
+        assert stored_document(bad).is_none()
+    }
+}
+
+test "rich documents preserve mixed link boundaries and reject invalid URLs and overlapping style ranges" {
+    for url in ["http://[::1]:80", "https://example.org/주소?q=hello%20world", "https://봄.한국"] {
+        assert web_address(url)
+    }
+    for url in ["https://a%20b", "https://a%09b", "https://a%5cb", "http:///a", "file:///tmp", "https://a\\b",
+                "https://a/%gg", "https://a:${std.text.repeat("9", 32)}", "https://a/${std.text.repeat("봄", 680)}"] {
+        assert !web_address(url)
+    }
+    let tree = Tree { rows: [Row { id: 1, depth: 0, text: "봄🌷소식" },
+                             Row { id: 2, depth: 0, text: "www.example.org" }], next_id: 3 }
+    let runs = Map.new<u64, Vec<Run>>()
+    let address = "https://example.org/회의"
+    runs.insert(1, [Run { start: 0, len: 1, marks: 31, href: address.clone() }, Run { start: 1, len: 3, marks: 1, href: "" }])
+    runs.insert(2, [Run { start: 0, len: 15, marks: 16, href: "" }])
+    let data = save_document(tree, runs)
+    let .Some((reopened, styles)) = stored_document(data) else { assert false; return }
+    assert encode(reopened) == encode(tree) && styles.lookup(1) == runs.lookup(1) && styles.lookup(2) == runs.lookup(2)
+    for bad in [data.replace("[1,3]", "[0,4]"), data.replace("[1,3]", "\"broken\""), data.replace("31", "32"),
+                data.replace(address, "https://a%20b"), data.replace("\"marks\":1}", "\"marks\":0}")] {
+        assert stored_document(bad).is_none()
+    }
+}
+
+test "outline copies retain Unicode and IDs at chunk boundaries through independent edits and reload" {
+    for count in [0u64, 1, 63, 64, 65, 127, 128, 129, 4097] {
+        let rows = Vec.new<Row>()
+        for i in 0..count {
+            rows.push(Row { id: i + 1, depth: i % 2, text: "원본 $i", style: i % 12 })
+        }
+        let original = Tree { rows, next_id: count + 1 }
+        let changed = original.clone()
+        if count == 0 { assert encode(original).is_empty(); continue }
+        for i in [0u64, 63, 64, count / 2, count - 1] {
+            if i < count { changed.rows[i].text = "수정 $i 값가👩🏽‍💻${std.text.repeat("목요일 발송", 300)}" }
+        }
+        let .Some(saved) = decode(encode(changed)) else { assert false; return }
+        assert saved.rows.len() == count
+        for i in 0..count {
+            assert original.rows[i].text == "원본 $i" && saved.rows[i].id == i + 1
+            assert saved.rows[i].text == changed.rows[i].text
+            assert saved.rows[i].depth == i % 2 && saved.rows[i].style == i % 12
+        }
+    }
+}

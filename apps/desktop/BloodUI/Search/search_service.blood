@@ -1,0 +1,167 @@
+namespace outline
+
+priv fn find_source_id(space: Workspace) -> str {
+    if space.remote.is_empty() { return space.id.clone() }
+    space.remote.clone()
+}
+
+priv fn find_space_title(b: Backend, space: Workspace) -> str needs { Disk } fails { Issue } {
+    if !space.grant.is_empty() { return "공유받은 문서" }
+    let name = disk_value(5, space.name)?
+    for other in b.spaces {
+        if other.key == space.key || disk_value(5, other.name)? != name { continue }
+        for group in b.profile.organizations {
+            if group.id == space.org { return "${organization_title(b.profile, group)} › ${space.name}" }
+        }
+        break
+    }
+    space.name.clone()
+}
+
+priv fn authorized_find_source(b: Backend, space: Workspace, current: bool)
+    -> FindSource needs { SQLite, Disk, Defaults } fails { Issue } {
+    let id = find_source_id(space)
+    let home = space.key == b.active
+    let source = FindSource { key: space.key, id, title: find_space_title(b, space)?, local: space.id.clone(),
+                              root: space.root.clone(), grant: space.grant.clone(), titles: !current }
+    if !home && (space.org.is_empty() || space.recovery) { fail find_revoked() }
+    if !space.server.is_empty() {
+        if b.library.denied.contains(space.remote) { fail find_revoked() }
+        if !space.root.is_empty() { let _ = check_path(b.library.app, space.root, "Workspaces")? }
+    }
+    if !space.org.is_empty() {
+        let member = for group in b.profile.organizations {
+            if group.id == space.org { break true }
+        } else { false }
+        if !member || b.api.user.is_empty() || b.profile.user != b.api.user ||
+           (!space.server.is_empty() && space.server != b.api.server) { fail find_revoked() }
+    }
+    if space.db != 0 {
+        source.binding = db_binding(space.db)?
+        if source.binding is .Some(link) {
+            if link.workspace != source.id || (!b.api.server.is_empty() && link.server != b.api.server) { fail find_revoked() }
+            if link.account is .Some(owner) && (owner.user != b.api.user || owner.org != space.org ||
+               owner.document != space.grant || owner.local_only != space.local_only) { fail find_revoked() }
+        }
+    } else if !space.remote.is_empty() {
+        let owner = WorkspaceAccount { user: b.api.user.clone(), org: space.org.clone(),
+                                       local_only: space.local_only, document: space.grant.clone() }
+        source.binding = .Some(SyncBinding { server: b.api.server.clone(), workspace: space.remote.clone(), account: .Some(owner) })
+    }
+    let paused = !home && !space.root.is_empty() && !space.server.is_empty() &&
+                 setting_read(b.suite, pause_key(space)?) == "true"
+    source.online = !home && !space.local_only && !b.offline && !paused && space.published && source.binding.is_some()
+    source
+}
+
+priv fn find_read_request(b: Backend, move source: FindSource) -> FindRead needs { SQLite, Disk } {
+    let request = FindRead { source }
+    if request.source.online || request.source.root.is_empty() { return move request }
+    let .Ok(i) = try space_index(b, request.source.key) else { return move request }
+    let .Ok(version) = try search_version(b.spaces[i]) else { return move request }
+    if cached_find(b.finding, request.source, version) is .Some(j) {
+        request.reuse = .Some(b.finding.cache[j].data.documents.clone())
+    }
+    request.version = move version
+    request
+}
+
+priv fn cancel_find_jobs(session: FindSession, panel_only: bool) needs { Workers } {
+    if !panel_only && session.worker != 0 { worker_cancel(session.worker) }
+    if session.preview is .Some(job) && job.generation != 0 { worker_cancel(job.generation) }
+}
+
+priv fn reset_search(mut b: Backend) needs { Workers } {
+    for session in b.finding.windows { cancel_find_jobs(session, false) }
+    b.finding = FindSessions { revision: b.access_revision }
+}
+
+priv fn cancel_search(mut b: Backend, window: u64, reason: u64) needs { Workers } {
+    for session in b.finding.windows {
+        if session.window == window { cancel_find_jobs(session, reason == 2); break }
+    }
+    end_find_session(mut b.finding, window, reason)
+}
+
+priv fn start_search(mut b: Backend, window: u64, preferred: u64, value: str)
+    -> str needs { Workers, Disk, SQLite, FindText, Defaults } fails { Issue } {
+    let .Ok(options) = try std.json.decode<SearchOptions>(value) else { fail invalid_entry() }
+    let _ = search_request(options)?
+    let space = current_space(b)?
+    if preferred != 0 && space_for(b, preferred) != space.key { fail invalid_entry() }
+    if b.finding.revision != b.access_revision { reset_search(mut b) }
+    cancel_search(mut b, window, 1)
+    if b.finding.windows.len() >= 16 { cancel_find_jobs(b.finding.windows[0], false) }
+    let ticket = issue_id(mut b)
+    let worker = issue_id(mut b)
+    let selected = uuid_for(b, preferred)
+    let current = options.flags & 1 != 0
+    let session = FindSession {
+        window, ticket, worker, origin: space.key, revision: b.access_revision, options: options.clone(),
+        home: find_source_id(space), selected: selected.clone(), network_at: FindText.clock() + 110_000_000
+    }
+    let batch = FindBatch { home: session.home.clone(), selected, options }
+    let home = authorized_find_source(b, space, current)?
+    batch.reads.push(find_read_request(b, move home))
+    if !current {
+        let seen = Set.new<str>()
+        let _ = seen.insert(session.home.clone())
+        for other in b.spaces {
+            if other.key == space.key || (!space.id.is_empty() && other.id == space.id) { continue }
+            let .Ok(source) = try authorized_find_source(b, other, false) else { continue }
+            if !seen.insert(source.id.clone()) { continue }
+            if source.online { session.online.push(move source) }
+            else { batch.reads.push(find_read_request(b, move source)) }
+        }
+    }
+    worker_submit(worker, 3, std.json.encode(batch))?
+    Workers.notify_find(worker, session.window, session.ticket)
+    errdefer worker_cancel(worker)
+    begin_find_session(mut b.finding, move session)?
+    "$ticket"
+}
+
+priv fn start_find_network(mut b: Backend, index: u64) needs { Workers, FindText } fails { Issue } {
+    let now = FindText.clock()
+    let worker = issue_id(mut b)
+    let session: view FindSession = b.finding.windows[index]
+    let delay = (session.network_at - std.num.min(now, session.network_at)) / 1_000_000
+    let batch = FindBatch { api: b.api.clone(), options: session.options.clone(), home: session.home.clone(),
+                            selected: "", previous: session.results.hits.len(), delay }
+    for source in session.online { batch.reads.push(FindRead { source: source.clone() }) }
+    worker_submit(worker, 3, std.json.encode(batch))?
+    Workers.notify_find(worker, session.window, session.ticket)
+    b.finding.windows[index].online.clear()
+    b.finding.windows[index].worker = worker
+}
+
+priv fn search_index_for(b: Backend, ticket: u64) -> u64 fails { Issue } {
+    let i = find_session(b.finding, ticket, b.access_revision)?
+    if b.phase != "ready" || b.active != b.finding.windows[i].origin { fail find_revoked() }
+    i
+}
+
+priv fn poll_search(mut b: Backend, window: u64, ticket: u64)
+    -> str needs { Workers, SQLite, Disk, FindText } fails { Issue } {
+    let i = search_index_for(b, ticket)?
+    if b.finding.windows[i].window != window { fail find_revoked() }
+    let worker = b.finding.windows[i].worker
+    if worker != 0 && !b.finding.windows[i].ready {
+        let .Some(data) = worker_collect(worker, false)? else { return "" }
+        b.finding.windows[i].worker = 0
+        let .Ok(result) = try std.json.decode<FindBatchResult>(data) else { fail worker_error() }
+        if result.failure is .Some(error) { fail error.clone() }
+        if !b.finding.windows[i].closed {
+            for item in move result.cache {
+                let .Ok(index) = try space_index(b, item.source.key) else { continue }
+                let .Ok(version) = try search_version(b.spaces[index]) else { continue }
+                let .Some(docs) = item.reuse else { continue }
+                let snapshot = FindSnapshot { documents: docs }
+                cache_find(mut b.finding, item.source, item.version, version, snapshot)
+            }
+        }
+        append_find_batch(mut b.finding.windows[i], move result.results)?
+        if b.finding.windows[i].pending { start_find_network(mut b, i)? }
+    }
+    poll_find_session(mut b.finding, window, ticket, b.access_revision)?
+}

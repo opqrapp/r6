@@ -1,0 +1,96 @@
+namespace outline
+
+priv const ACCOUNT_ALICE: str = "66A42BB9-BBFD-4DF3-9333-001122334450"
+priv const ACCOUNT_BOB: str = "66A42BB9-BBFD-4DF3-9333-001122334451"
+priv const ACCOUNT_TEAM: str = "22442BB9-BBFD-4DF3-9333-001122334455"
+priv const ACCOUNT_SPACE: str = "33442BB9-BBFD-4DF3-9333-001122334455"
+priv const ACCOUNT_DOCUMENT: str = "44442BB9-BBFD-4DF3-9333-001122334455"
+priv const ACCOUNT_LINE: str = "55442BB9-BBFD-4DF3-9333-001122334455"
+
+priv fn account_test_profile() -> AccountProfile {
+    let team = AccountOrganization { id: ACCOUNT_TEAM, name: "개발", role: "admin" }
+    AccountProfile { user: ACCOUNT_ALICE, email: "alice@example.invalid", organizations: [team] }
+}
+
+priv fn account_test_space() -> AccountWorkspace {
+    AccountWorkspace { id: ACCOUNT_SPACE, org: ACCOUNT_TEAM, name: "과제", published: true,
+                       migrate: false, role: .Some("owner") }
+}
+
+test "account login keeps fractional expiry and validates the saved user and token" {
+    let reply = AccountLoginReply { userID: ACCOUNT_ALICE, sessionToken: "session", expiresAt: "2001-01-01T00:00:02.125Z" }
+    let json = std.json.encode(reply)
+    let .Ok(auth) = try account_credentials(std.bytes.of_str(json), ACCOUNT_EPOCH) else { assert false; return }
+    assert auth.expiresAt == 2.125
+    assert (try account_credentials(std.bytes.of_str(json), ACCOUNT_EPOCH + 2.125)) is .Err(_)
+    let saved = SavedAccount { credentials: auth, profile: account_test_profile() }
+    assert saved_account_valid(saved, ACCOUNT_ALICE)
+    assert !saved_account_valid(saved, ACCOUNT_BOB)
+    let .Ok(copy) = try std.json.decode<SavedAccount>(std.json.encode(saved)) else { assert false; return }
+    assert copy.credentials.expiresAt == 2.125 && copy.profile == saved.profile
+    saved.credentials.sessionToken = "session\nheader"
+    assert !saved_account_valid(saved, ACCOUNT_ALICE)
+}
+
+test "account workspace pages reject repeated scopes and cursors and preserve restoring false" {
+    let spaces = Vec.new<AccountWorkspace>()
+    let ids = Set.new<str>()
+    let page = AccountWorkspacePage { workspaces: [account_test_space()], nextCursor: .Some("x") }
+    assert (try append_workspace_page(mut spaces, mut ids, page.clone(), ACCOUNT_TEAM, false, false, "")) is .Ok("x")
+    assert (try append_workspace_page(mut spaces, mut ids, page.clone(), ACCOUNT_TEAM, false, false, "x")) is .Err(_)
+    page.workspaces = []
+    assert (try append_workspace_page(mut spaces, mut ids, page, ACCOUNT_TEAM, false, false, "x")) is .Err(_)
+    assert spaces.len() == 1 && ids.len() == 1
+    let update = UpdateWorkspace { revision: 7, deleted: .Some(false) }
+    assert std.json.encode(update) == "{\"revision\":7,\"deleted\":false}"
+}
+
+test "account profile rejects duplicate or downgraded membership and stale guest grants" {
+    let profile = account_test_profile()
+    assert account_profile_valid(profile, ACCOUNT_ALICE)
+    profile.personal = ACCOUNT_TEAM
+    profile.organizations[0].role = "member"
+    assert !account_profile_valid(profile, ACCOUNT_ALICE)
+    profile.personal = ""
+    let group = profile.organizations[0].clone()
+    profile.organizations.push(group.clone())
+    assert !account_profile_valid(profile, ACCOUNT_ALICE)
+    let grant = CollaborationAccess { role: "editor", inherited: .Some(true) }
+    assert organization_allows(group, .Some(grant.clone()))
+    group.role = "guest"
+    assert !organization_allows(group, .Some(grant.clone()))
+    grant.inherited = .None
+    grant.document = .Some(ACCOUNT_DOCUMENT)
+    assert organization_allows(group, .Some(grant.clone()))
+    grant.role = "owner"
+    assert !organization_allows(group, .Some(grant))
+}
+
+test "account organization invitations use distinct targets and reject stale member roles" {
+    let profile = account_test_profile()
+    let group = profile.organizations[0].clone()
+    let invite = OrganizationInvitation {
+        id: ACCOUNT_DOCUMENT, organizationID: ACCOUNT_TEAM, organizationName: group.name.clone(),
+        email: "someone@example.invalid", inviterEmail: profile.email.clone(), expiresAt: 100, mailStatus: "sent",
+        replacesShares: true
+    }
+    assert (try check_invitation(invite, ACCOUNT_TEAM)) is .Ok(_)
+    assert (try check_invitation(invite, ACCOUNT_SPACE)) is .Err(_)
+    let incoming = OrganizationResult {}
+    invitation_rows(mut incoming, [invite.clone()])
+    assert incoming.rows.len() == 4 && incoming.rows[2].op == 200 && incoming.rows[3].op == 201
+    let owner = OrganizationMember { userID: ACCOUNT_ALICE, email: profile.email.clone(), role: "admin" }
+    let other = OrganizationMember { userID: ACCOUNT_BOB, email: profile.email.clone(), role: "member" }
+    let members: Vec<OrganizationMember> = [owner.clone(), other.clone()]
+    assert member_label(owner, members) != member_label(other, members)
+    let result = OrganizationResult {}
+    roster_rows(mut result, members, [invite], group, profile)
+    assert result.rows[0].op == 0 && result.rows[1].op == 204
+    assert result.rows[3].op == 202 && result.rows[4].op == 203 && result.rows[3].a == result.rows[4].a
+    assert result.rows[1].a != result.rows[3].a && result.actions[0].member == .Some(other)
+    assert (try verify_organization_action(result.actions[0], 204, profile)) is .Ok(_)
+    profile.organizations[0].role = "member"
+    assert (try verify_organization_action(result.actions[0], 204, profile)) is .Err(_)
+    assert (try invitation_message("  한\r\n글 ")) is .Ok("한\n글")
+    assert (try invitation_message(std.text.repeat("한💬", 121))) is .Err(_)
+}

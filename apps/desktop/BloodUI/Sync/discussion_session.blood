@@ -1,0 +1,166 @@
+namespace outline
+
+priv struct DiscussionAction {
+    command: u64
+    document: str
+    thread: str = ""
+    message: str = ""
+    content: str = ""
+    row: str = ""
+    ranges: Vec<CommentRange> = []
+    revision: i64 = 0
+    pick: Option<MentionPick> = .None
+}
+
+priv struct AgentSession {
+    key: u64 = 0
+    thread: str = ""
+    submitting: bool = false
+    page: Option<CommentRuns> = .None
+    error: str = ""
+    commands: Map<u64, str> = Map.new<u64, str>()
+}
+
+priv struct DiscussionSession {
+    space: u64 = 0
+    revision: u64 = 0
+    user: str = ""
+    unread: u64 = 0
+    dirty: bool = true
+    document: str = ""
+    people: MentionDirectory = MentionDirectory { members: [], names: [], excluded: "" }
+    actions: Map<u64, DiscussionAction> = Map.new<u64, DiscussionAction>()
+    agents: AgentSession = AgentSession {}
+    key: u64 = 0
+    waiting: bool = false
+    refresh: f64 = 0.0
+    retry: u64 = 1000
+    error: str = ""
+}
+
+priv fn stop_agent(mut session: DiscussionSession) needs { Workers } {
+    if session.agents.key != 0 { worker_cancel(session.agents.key) }
+    session.agents = AgentSession {}
+}
+
+priv fn discussion_stop(mut b: Backend) needs { Workers } {
+    if b.discussions.key != 0 { worker_cancel(b.discussions.key) }
+    stop_agent(mut b.discussions)
+    b.discussions = DiscussionSession {}
+}
+
+priv fn discussion_source(mut b: Backend, space: Workspace) needs { Workers } {
+    if b.discussions.space == space.key && b.discussions.revision == b.access_revision &&
+       b.discussions.user == b.api.user { return }
+    discussion_stop(mut b)
+    b.discussions.space = space.key
+    b.discussions.revision = b.access_revision
+    b.discussions.user = b.api.user.clone()
+}
+
+priv fn discussion_wake(mut session: DiscussionSession) needs { Workers } {
+    if session.key != 0 && session.waiting {
+        worker_cancel(session.key)
+        session.key = 0
+    }
+}
+
+priv fn discussion_document(mut session: DiscussionSession, document: str) needs { Workers } {
+    if session.document == document { return }
+    stop_agent(mut session)
+    if session.key != 0 { worker_cancel(session.key); session.key = 0 }
+    session.document = document.clone()
+    session.people = MentionDirectory { members: [], names: [], excluded: session.user.clone() }
+    session.refresh = 0.0
+}
+
+priv fn discussion_transfer(b: Backend, space: Workspace) -> SyncTask needs { SQLite } fails { Issue } {
+    let .Some(binding) = sync_binding(space.db)? else { fail sync_cancelled() }
+    let .Some(owner) = binding.account else { fail sync_cancelled() }
+    if owner.user != b.api.user || owner.document != space.grant ||
+       (!space.remote.is_empty() && binding.workspace != space.remote) { fail sync_cancelled() }
+    SyncTask { api: b.api.clone(), id: space.id.clone(), root: space.root.clone(), binding,
+               writable: space.writable, editing: [] }
+}
+
+priv fn discussion_denial(mut b: Backend, issue: Issue) fails { Issue } {
+    if issue.code == 401 { fail issue.clone() }
+    if issue.code == 403 || issue.code == 404 {
+        b.revoked = b.discussions.space
+        fail issue.clone()
+    }
+}
+
+priv fn discussion_changes(mut b: Backend, response: CommentResponse, now: f64) -> u64 fails { Issue } {
+    let transfer = response.transfer
+    if transfer.received {
+        b.changed = true
+        b.discussions.dirty = true
+    }
+    if response.people is .Some(directory) {
+        if directory != b.discussions.people { b.changed = true }
+        b.discussions.people = directory.clone()
+        b.discussions.refresh = now + 60.0
+    }
+    if transfer.error is .Some(issue) {
+        discussion_denial(mut b, issue)?
+        if issue.code == 423 { return 1000 }
+        let error = "댓글 동기화 대기 · ${issue.message}"
+        if b.discussions.error != error { b.changed = true }
+        b.discussions.error = error
+        let wait = if issue.code == 501 { 60000u64 } else { b.discussions.retry }
+        b.discussions.retry = std.num.min(60000u64, 2 * wait)
+        return wait
+    }
+    if !b.discussions.error.is_empty() { b.changed = true }
+    b.discussions.error = ""
+    b.discussions.retry = 1000
+    0
+}
+
+priv fn discussion_network(mut b: Backend, space: Workspace) needs { Workers, SQLite, AuthHost } fails { Issue } {
+    let now = AuthHost.now()
+    let poll = false
+    let delay = 0u64
+    if b.discussions.key != 0 {
+        let .Some(payload) = worker_collect(b.discussions.key, false)? else { return }
+        b.discussions.key = 0
+        let .Ok(response) = try std.json.decode<CommentResponse>(payload) else { fail worker_error() }
+        delay = discussion_changes(mut b, response, now)?
+        poll = delay == 0
+    }
+    let refresh = now >= b.discussions.refresh
+    let task = discussion_transfer(b, space)?
+    task.poll = poll && !refresh && (!task.writable || pending_comment(space.db, comment_log(space.db)?, false)?.is_none())
+    task.delay = delay
+    b.discussions.waiting = task.poll || delay > 0
+    if task.poll { task.writable = false }
+    let request = CommentRequest { task, refresh, document: b.discussions.document.clone() }
+    let key = issue_id(mut b)
+    worker_submit(key, 4, std.json.encode(request))?
+    b.discussions.key = key
+}
+
+priv fn discussion_count(mut b: Backend, db: u64) needs { SQLite } fails { Issue } {
+    if !b.discussions.dirty { return }
+    let count = 0u64
+    for conversation in comment_threads(db, comment_log(db)?, "", "")? {
+        if conversation.state.unread { count += 1 }
+    }
+    b.discussions.unread = count
+    b.discussions.dirty = false
+}
+
+priv fn discussion_poll(mut b: Backend) needs { Workers, SQLite, AuthHost } fails { Issue } {
+    if b.phase != "ready" || b.active == 0 { discussion_stop(mut b); return }
+    let space = current_space(b)?
+    if space.db == 0 { discussion_stop(mut b); return }
+    discussion_source(mut b, space)
+    if sync_enabled(b, space) && sync_binding(space.db)? is .Some(binding) && binding.account.is_some() {
+        poll_agents(mut b, space)?
+        discussion_network(mut b, space)?
+    } else if b.discussions.key != 0 || b.discussions.agents.key != 0 {
+        discussion_stop(mut b)
+    }
+    discussion_count(mut b, space.db)?
+}

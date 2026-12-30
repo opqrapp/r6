@@ -1,0 +1,136 @@
+namespace outline
+
+priv fn transfer_roundtrip_job(task: TransferTask) -> TransferReply needs { RankEntropy, Workers } fails { Issue } {
+    let key = fixture_worker()
+    worker_submit(key, 7, std.json.encode(task))?
+    let .Ok(result) = try std.json.decode<TransferReply>(fixture_report(key)?) else { fail worker_error() }
+    if result.error is .Some(issue) { fail issue.clone() }
+    result
+}
+
+priv fn transfer_edited_sync(api: AccountAPI, source: Workspace, binding: SyncBinding, document: str)
+        needs { Workers, RankEntropy } fails { Issue } {
+    let task = SyncTask {
+        api: api.clone(), id: source.id.clone(), root: source.root.clone(), binding: binding.clone(),
+        writable: true, editing: [document.clone()]
+    }
+    let key = fixture_worker()
+    worker_submit(key, 2, std.json.encode(task))?
+    let .Ok(report) = try std.json.decode<SyncReport>(fixture_report(key)?) else { fail worker_error() }
+    assert report.error is .Some(error) && error.code == 423
+}
+
+priv fn hold_pending_comment(commenter: Workspace, owner: AccountProfile, doc: str, row: str)
+        -> CommentPost needs { RankEntropy, SQLite } fails { Issue } {
+    let log = comment_log(commenter.db)?
+    comment_schema(commenter.db)?
+    let id = uuid()
+    let fragment = CommentFragment { rowID: row.clone(), start: 0, quote: "첨부" }
+    let anchor = CommentAnchor { segments: [fragment], withoutSelection: .Some(true) }
+    let post = CommentPost { id: id.clone(), threadID: id, documentID: doc.clone(), anchor: .Some(anchor),
+                             body: .Some("전송하지 못한 의견") }
+    let author = CommentAuthor { authorID: owner.user.clone(), authorEmail: owner.email.clone(), seq: 0, createdAt: 11.5 }
+    comment_insert(commenter.db, log, CommentRecord { post: post.clone(), author, delivery: 1 })?
+    post
+}
+
+priv fn live_transfer_fixture()
+        needs { ServerFixture, HTTP, Workers, RankEntropy, Disk, SQLite } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let source = fixture_store(f, "출발", true)?
+    defer close_package(source)
+    let target = fixture_store(f, "도착", true)?
+    defer close_package(target)
+    let owner = fixture_seed(f, f.token, source.id, "owner")?
+    let _ = fixture_seed(f, f.token, target.id, "owner")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+    let original = std.bytes.of_str("첨부 당시 파일")
+    let latest = std.bytes.of_str("바뀐 파일")
+    let pinned = import_bytes(source, "text/plain", original)?
+    let current = import_bytes(source, "text/plain", latest)?
+    let folder = create_entry(source, "folder", "자료", .None, [], .None)?
+    let file = create_entry(source, "file", "이동.txt", .Some(folder.id.clone()), [], .Some(current))?
+    let other = create_entry(source, "document", "다른 문서", .None, [workspace_text("참조")], .None)?
+    let row = WorkspaceRow { id: uuid(), depth: 0, content: [
+        StoredPart { kind: "file", asset_id: .Some(pinned), name: .Some("첨부.txt") },
+        StoredPart { kind: "link", file_id: .Some(file.id.clone()) },
+        StoredPart { kind: "link", file_id: .Some(other.id.clone()), name: .Some("새 페이지") }
+    ] }
+    let doc = create_entry(source, "document", "정리", .Some(folder.id.clone()), [row.clone()], .None)?
+    let binding = choose_binding(api, owner, account_workspace(api, source.id)?)?
+    let destination = choose_binding(api, owner, account_workspace(api, target.id)?)?
+    fixture_connect(mut source, binding, true)?
+    fixture_connect(mut target, destination, true)?
+    fixture_sync(source, api, true)?
+    fixture_sync(target, api, true)?
+    let peer = fixture_store(f, "오프라인", true)?
+    defer close_package(peer)
+    fixture_connect(mut peer, binding, false)?
+    fixture_sync(peer, api, false)?
+    let commenter = fixture_store(f, "댓글 대기", true)?
+    defer close_package(commenter)
+    fixture_connect(mut commenter, binding, false)?
+    fixture_sync(commenter, api, false)?
+    let pending = hold_pending_comment(commenter, owner, doc.id, row.id)?
+    let edited = workspace_text("전송 대기")
+    fixture_save(peer, doc.id, [edited.clone()])?
+    let personal = create_personal(mut source, "저장한 개인 문서", .None, [edited.clone()])?
+    let selection = TransferSelection {
+        initial: [folder.clone(), personal.clone()], moving: true, chose_folder: true, source: 1, target: 2
+    }
+    let b = Backend { phase: "ready", profile: owner.clone(), api: api.clone() }
+    let plan = transfer_plan(b, source, target, selection)?
+    let proposal = TransferRequest {
+        destination: target.id.clone(), entries: transfer_ids(plan.roots), moving: true,
+        requestID: uuid(), sourceSeq: sync_cursor(source.db)?, destinationSeq: sync_cursor(target.db)?
+    }
+    let task = TransferTask {
+        api: api.clone(), action: "transfer", root: source.root.clone(), local_id: source.id.clone(),
+        source: source.id.clone(), private_items: [personal.clone()], proposal: .Some(proposal.clone())
+    }
+    let review = transfer_roundtrip_job(task)?
+    let .Some(preview) = review.receipt else { fail invalid_account() }
+    let .Some(request) = review.request else { fail invalid_account() }
+    let final = prepare_transfer(plan, request, preview)?
+    check_transfer_versions(source, target, final)?
+    assert final.versions.contains(personal.id) && !final.preview
+    task.proposal = .Some(final.clone())
+    task.expected = .Some(preview.clone())
+    let result = transfer_roundtrip_job(task)?
+    let .Some(receipt) = result.receipt else { fail invalid_account() }
+    assert !receipt.sourceRetained && !result.retained && receipt.externalLinks == 1
+    assert same_transfer_names(preview.ids, receipt.ids)
+    let .Some(new_doc) = receipt.ids.lookup(doc.id) else { fail invalid_entry() }
+    let .Some(new_file) = receipt.ids.lookup(file.id) else { fail invalid_entry() }
+    let .Some(new_personal) = receipt.ids.lookup(personal.id) else { fail invalid_entry() }
+    transfer_edited_sync(api, source, binding, doc.id)?
+    assert sync_cursor(source.db)? == proposal.sourceSeq && db_rows(source.db, doc.id)? == [row.clone()]
+    fixture_sync(source, api, true)?
+    fixture_sync(target, api, true)?
+    assert remote_transfer_ready(source, target, final, receipt)?
+    let entries = db_explorer_entries(source)?
+    assert entries.len() == 1 && entries[0].id == other.id
+    let copy = db_rows(target.db, new_doc)?[0]
+    assert copy.id != row.id && copy.content.len() == 3
+    assert copy.content[1].file_id == .Some(new_file.clone()) && copy.content[2].text == .Some(other.name.clone())
+    let .Some(saved) = copy.content[0].asset_id else { fail missing_asset() }
+    let .Some(live) = workspace_index(db_entries(target.db)?).lookup(new_file) else { fail missing_asset() }
+    assert file_read(asset_path(target, saved)?, 1024)?.view_of() == original
+    assert file_read(asset_path(target, live.asset.clone() ?? "")?, 1024)?.view_of() == latest
+    assert db_rows(target.db, new_personal)?[0].content == edited.content
+    assert (try fixture_sync(peer, api, true)) is .Err(_)
+    assert sync_cursor(peer.db)? == proposal.sourceSeq && pending_sync(peer.db)?.is_some()
+    assert db_rows(peer.db, doc.id)? == [edited]
+    assert (try fixture_sync(commenter, api, true)) is .Err(_)
+    assert sync_cursor(commenter.db)? == proposal.sourceSeq
+    assert pending_comment(commenter.db, comment_log(commenter.db)?, true)? == .Some(pending)
+    assert workspace_index(db_entries(commenter.db)?).contains(doc.id)
+}
+
+test "live account workspace transfer preserves file revisions and concurrent edits on another replica" {
+    provide { ServerFixture, HTTP, Workers, RankEntropy, Disk, SQLite } {
+        if (try live_transfer_fixture()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

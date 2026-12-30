@@ -1,0 +1,192 @@
+namespace outline
+
+priv struct SyncBoundary {
+    split: bool
+    whole: SyncRow
+    head: SyncRow
+    tail: SyncRow
+    cut: SyncTextAnchor
+    inserted: u64 = 0
+}
+
+priv fn same_location(a: SyncRow, b: SyncRow) -> bool {
+    a.id == b.id && a.parent == b.parent && a.rank == b.rank
+}
+
+priv fn simple_text(row: SyncRow) -> Option<str> {
+    let start = if row_style(row).is_some() { 1u64 } else { 0u64 }
+    if row.content.len() <= start { return .None }
+    let value = ""
+    for i in start..row.content.len() {
+        let part = row.content[i]
+        let text = part.text?
+        if part_attributes(part) != (StoredPart { kind: "text", marks: part.marks, href: part.href.clone() }) {
+            return .None
+        }
+        value.push(text)
+    }
+    .Some(move value)
+}
+
+priv fn parts_together(first: SyncRow, second: SyncRow, skip: u64) -> Option<Vec<StoredPart>> {
+    let parts = Vec.new<StoredPart>()
+    let a = BodyCursor {}
+    let b = BodyCursor {}
+    let count = sync_atoms(second.content)
+    if skip > count { return .None }
+    if (try take_body(first.content, mut a, sync_atoms(first.content), true, mut parts)) is .Err(_) ||
+       (try take_body(second.content, mut b, skip, false, mut parts)) is .Err(_) ||
+       (try take_body(second.content, mut b, count - skip, true, mut parts)) is .Err(_) { return .None }
+    .Some(move parts)
+}
+
+priv fn boundary_candidate(split: bool, whole: SyncRow, head: SyncRow, tail: SyncRow, typing: bool)
+    -> Option<SyncBoundary> {
+    if !same_location(whole, head) || head.id == tail.id || row_style(head) != row_style(whole) ||
+       (tail.parent != .Some(head.id.clone()) && (tail.parent != head.parent || head.rank >= tail.rank)) {
+        return .None
+    }
+    let first = simple_text(head)?
+    let second = simple_text(tail)?
+    let all = simple_text(whole)?
+    if !all.starts_with(first) || all.len() == first.len() { return .None }
+    let suffix = all[first.len()..all.len()]
+    if !second.ends_with(suffix) || (second.len() != suffix.len() && (!split || !typing)) { return .None }
+    let length = sync_atoms(head.content)
+    let inserted = sync_atoms(tail.content) - (sync_atoms(whole.content) - length)
+    if formatted_row(whole) || formatted_row(head) || formatted_row(tail) {
+        let parts = parts_together(head, tail, inserted)?
+        if stored_runs(parts) != stored_runs(whole.content) { return .None }
+    }
+    let cut = if length == 0 { SyncTextAnchor { preferNext: true } } else { anchor_index(whole, length, false) }
+    .Some(SyncBoundary { split, whole: whole.clone(), head: head.clone(), tail: tail.clone(), cut, inserted })
+}
+
+// Additional edits in the same save are allowed only when there is a
+// unique row pair whose original suffix and formatting survive intact.
+priv fn find_boundary(old: Vec<SyncRow>, new: Vec<SyncRow>) -> Option<SyncBoundary> {
+    let split = old.len() < new.len()
+    let parts = if split { new } else { old }
+    let joined = if split { old } else { new }
+    if parts.len() != joined.len() + 1 || joined.is_empty() { return .None }
+    let ids = Map.new<str, u64>()
+    for i in 0..joined.len() { ids.insert(joined[i].id.clone(), i) }
+    let tail = parts.len()
+    for i in 0..parts.len() {
+        if ids.contains(parts[i].id) { continue }
+        if tail != parts.len() { return .None }
+        tail = i
+    }
+    if tail == parts.len() { return .None }
+    let found: Option<SyncBoundary> = .None
+    for i in 0..parts.len() {
+        if i == tail { continue }
+        let index = ids.lookup(parts[i].id)?
+        if !same_location(parts[i], joined[index]) { return .None }
+        if boundary_candidate(split, joined[index], parts[i], parts[tail], split) is .Some(boundary) {
+            if found.is_some() { return .None }
+            found = .Some(boundary.clone())
+        }
+    }
+    found
+}
+
+priv fn with_body(row: SyncRow, move parts: Vec<StoredPart>, move spans: Vec<RankSpan>) -> SyncRow {
+    if parts.is_empty() { parts.push(text_part("")) }
+    if row_style(row) is .Some(style) {
+        assert (try parts.insert(0, style.clone())) is .Ok(_)
+    }
+    SyncRow { id: row.id.clone(), parent: row.parent.clone(), rank: row.rank.clone(), content: parts, crdt: .Some(spans) }
+}
+
+priv fn divide_row(boundary: SyncBoundary, row: SyncRow) -> Option<Vec<SyncRow>> fails { Issue } {
+    if !same_location(row, boundary.whole) || row_style(row) != row_style(boundary.whole) ||
+       simple_text(row).is_none() { return .None }
+    let index = text_index(row, boundary.cut)
+    let count = sync_atoms(row.content)
+    if index > count { fail sync_invalid() }
+    let text = BodyCursor {}
+    let keys = SpanCursor { spans: row_spans(row) }
+    let rows = Vec.new<SyncRow>()
+    for i in 0..2 {
+        let step = if i == 0 { index } else { count - index }
+        let body = Vec.new<StoredPart>()
+        let spans = Vec.new<RankSpan>()
+        take_body(row.content, mut text, step, true, mut body)?
+        take_spans(mut keys, step, true, mut spans)?
+        if i == 0 { rows.push(with_body(boundary.head, move body, move spans)) }
+        else { rows.push(with_body(boundary.tail, move body, move spans)) }
+    }
+    .Some(move rows)
+}
+
+priv fn joined_rows(first: SyncRow, second: SyncRow) -> Option<SyncRow> {
+    if simple_text(first).is_none() || simple_text(second).is_none() { return .None }
+    let parts = parts_together(first, second, 0)?
+    let spans = Vec.new<RankSpan>()
+    for i in 0..2 {
+        let input = if i == 0 { row_spans(first) } else { row_spans(second) }
+        let prefix = if i == 0 { "4" } else { "c" }
+        for run in input {
+            if run.prefix.len() >= SPAN_PREFIX_LIMIT || spans.len() == SYNC_MAX_RUNS { return .None }
+            spans.push(RankSpan { prefix: "${prefix}${run.prefix}", start: run.start, count: run.count })
+        }
+    }
+    .Some(with_body(first, move parts, move spans))
+}
+
+priv fn combine_rows(boundary: SyncBoundary, first: SyncRow, second: SyncRow) -> Option<SyncRow> {
+    if !same_location(boundary.head, first) || !same_location(boundary.tail, second) ||
+       row_style(boundary.head) != row_style(first) || row_style(boundary.tail) != row_style(second) { return .None }
+    joined_rows(first, second)
+}
+
+priv fn normalized_boundary(boundary: SyncBoundary) -> Option<Vec<SyncRow>> needs { RankEntropy } fails { Issue } {
+    if !boundary.split {
+        let .Some(row) = joined_rows(boundary.head, boundary.tail) else { return .None }
+        return .Some([row.clone()])
+    }
+    let .Some(values) = divide_row(boundary, boundary.whole)? else { return .None }
+    let rows = values.clone()
+    if boundary.inserted != 0 {
+        let spans = row_spans(rows[1])
+        if spans.is_empty() || spans.len() >= SYNC_MAX_RUNS { return .None }
+        let owner = empty_owner()
+        let left = last_key(row_spans(rows[0]))
+        let right = scalar_key(spans[0], 0)
+        let .Ok(added) = try inserted_span(mut owner, boundary.inserted, left, right, "") else { return .None }
+        if (try spans.insert(0, added.clone())) is .Err(_) { fail sync_invalid() }
+        rows[1] = boundary.tail.clone()
+        rows[1].crdt = .Some(move spans)
+    }
+    .Some(move rows)
+}
+
+priv fn recorded_boundary(old: Vec<SyncRow>, new: Vec<SyncRow>) -> Option<SyncBoundary>
+    needs { RankEntropy } fails { Issue } {
+    let .Some(boundary) = find_boundary(old, new) else { return .None }
+    if boundary.inserted == 0 {
+        let .Some(values) = normalized_boundary(boundary)? else { return .None }
+        for row in values { if !new.contains(row) { return .None } }
+    } else {
+        let .Some(original) = divide_row(boundary, boundary.whole)? else { return .None }
+        let .Some(runs) = boundary.tail.crdt else { return .None }
+        if original[0] != boundary.head || runs.is_empty() || runs[0].count != boundary.inserted ||
+           scalar_key(runs[0], 0) <= (boundary.cut.key ?? "") { return .None }
+        let suffix = row_spans(original[1])
+        if runs.len() != suffix.len() + 1 { return .None }
+        for i in 0..suffix.len() { if suffix[i] != runs[i + 1] { return .None } }
+    }
+    .Some(boundary.clone())
+}
+
+priv fn divide_for_replay(boundary: SyncBoundary, row: SyncRow) -> Option<Vec<SyncRow>> fails { Issue } {
+    let .Some(values) = divide_row(boundary, row)? else { return .None }
+    if boundary.inserted == 0 { return .Some(values.clone()) }
+    let .Some(original) = divide_row(boundary, boundary.whole)? else { return .None }
+    let (parts, spans) = merge_body(original[1], boundary.tail, values[1])?
+    let rows = values.clone()
+    rows[1].content = move parts
+    rows[1].crdt = .Some(move spans)
+    .Some(move rows)
+}

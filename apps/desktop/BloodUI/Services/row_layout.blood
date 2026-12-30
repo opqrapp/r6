@@ -1,0 +1,68 @@
+namespace outline
+
+// Store references are one-based, with 0 reserved for a document root.
+// This lets the service keep SQLite UUIDs out of the ordering algorithms.
+@derive(Copy)
+priv struct RowPlace { depth: u64, previous: u64, parent: u64 }
+
+@derive(Copy)
+priv struct ReadRow { index: u64, depth: u64 }
+
+// Input is already sorted by parent and binary rank. Push the next sibling
+// before the first child to walk arbitrarily deep trees without recursion.
+priv fn row_preorder(parents: [u64], mut out: [ReadRow]) -> bool {
+    let size = parents.len()
+    if size == 0 || out.len() != size { return false }
+    let first = Vec.filled<u64>(size + 1, size)
+    let next = Vec.filled<u64>(size, size)
+    for step in 0..size {
+        let index = size - 1 - step
+        let parent = parents[index]
+        if parent > size { return false }
+        next[index] = first[parent]
+        first[parent] = index
+    }
+    let pending: Vec<ReadRow> = [ReadRow { index: first[0], depth: 0 }]
+    let used = 0u64
+    while !pending.is_empty() {
+        let .Some(row) = pending.try_pop() else { return false }
+        let i = row.index
+        if i >= size || used == size { return false }
+        out[used] = row
+        used += 1
+        if next[i] < size { pending.push(ReadRow { index: next[i], depth: row.depth }) }
+        if first[i + 1] < size { pending.push(ReadRow { index: first[i + 1], depth: row.depth + 1 }) }
+    }
+    // A disconnected cycle cannot be reached from a root.
+    used == size
+}
+
+// A row can retain its key only if it stayed under the same parent. Each
+// sibling list is handled independently, including precision exhaustion.
+priv fn assign_ranks(mut rows: [RowPlace], fresh: bool, mut ranks: [str]) -> bool needs { RankEntropy } {
+    let size = rows.len()
+    if size == 0 || size != ranks.len() || size > RANK_MAX { return false }
+    let path = Vec.new<u64>()
+    let groups = Vec.filled<Vec<u64>>(size + 1, [])
+    for i in 0..size {
+        let depth = rows[i].depth
+        if depth > path.len() { return false }
+        path.truncate(depth)
+        let parent = if depth == 0 { 0u64 } else { path[depth - 1] }
+        rows[i].parent = parent
+        if fresh { ranks[i] = initial_rank(groups[parent].len()) }
+        else if parent != rows[i].previous { ranks[i] = "" }
+        groups[parent].push(i)
+        path.push(i + 1)
+    }
+    if !fresh {
+        for indices in groups {
+            if indices.is_empty() { continue }
+            let old = Vec.with_capacity<str>(indices.len())
+            for i in indices { old.push(std.mem.take(mut ranks[i])) }
+            let .Some(next) = sibling_ranks(old) else { return false }
+            for j in 0..indices.len() { ranks[indices[j]] = std.mem.take(mut next[j]) }
+        }
+    }
+    true
+}

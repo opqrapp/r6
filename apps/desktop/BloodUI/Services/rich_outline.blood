@@ -1,0 +1,40 @@
+namespace outline
+
+// With repeated text, the caller's explicit edit wins when the unchanged ends
+// agree. Otherwise find both ends on scalar boundaries, never midway through UTF-16.
+priv fn preserved_ends(before: str, after: str, target: Span) -> (u64, u64) {
+    if byte_span(before, target) is .Some(bounds) {
+        let tail = before.len() - bounds.1
+        if bounds.0 + tail <= after.len() && after.starts_with(before[0..bounds.0]) &&
+           after.ends_with(before[bounds.1..before.len()]) {
+            return (target.start, units(before[bounds.1..before.len()]))
+        }
+    }
+    let limit = std.num.min(before.len(), after.len())
+    let first = 0u64
+    while first < limit && before.byte(first) == after.byte(first) { first += 1 }
+    first = before.floor_char_boundary(first)
+    let tail = 0u64
+    while tail < limit - first && before.byte(before.len() - 1 - tail) == after.byte(after.len() - 1 - tail) {
+        tail += 1
+    }
+    while tail > 0 && !before.is_char_boundary(before.len() - tail) { tail -= 1 }
+    (units(before[0..first]), units(before[before.len() - tail..before.len()]))
+}
+
+priv fn remap_styles(runs: Vec<Run>, before: str, after: str, target: Span) -> Vec<Run> {
+    let (start, suffix) = preserved_ends(before, after, target)
+    let old_end = units(before) - suffix
+    let new_end = units(after) - suffix
+    let edited = Vec.new<Run>()
+    copy_runs(mut edited, runs, 0, start, 0)
+    // Insertion exactly at a boundary does not extend a link.
+    for run in runs {
+        if run.start < start && old_end < run.start + run.len {
+            append_run(mut edited, start, new_end, run.marks, run.href)
+            break
+        }
+    }
+    copy_runs(mut edited, runs, old_end, old_end + suffix, new_end)
+    edited
+}

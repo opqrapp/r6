@@ -1,0 +1,144 @@
+namespace outline
+
+priv fn verify_search_sync(valid: bool, step: str) fails { Issue } {
+    if !valid { fail Issue { message: "서버 검색 확인 실패 · $step" } }
+}
+
+priv fn publish_for_search(mut space: Workspace, api: AccountAPI, profile: AccountProfile)
+    -> SyncBinding needs { SQLite, RankEntropy, Workers } fails { Issue } {
+    let owner = WorkspaceAccount { user: api.user.clone(), org: profile.personal.clone(), local_only: false }
+    let binding = SyncBinding { server: api.server.clone(), workspace: space.id.clone(), account: .Some(owner) }
+    fixture_connect(mut space, binding, true)?
+    fixture_sync(space, api, true)?
+    binding
+}
+
+priv fn verify_invited_results(owner: Workspace, host: AccountAPI, reader: AccountAPI, first: AccountProfile,
+                               second: AccountProfile) needs { SQLite, RankEntropy, Disk, Workers, HTTP, FindText } fails { Issue } {
+    let space = owner.clone()
+    let hidden = create_entry(space, "folder", "비공개 폴더", .None, [], .None)?
+    let row = workspace_text("공동 작업")
+    let shared = create_entry(space, "document", "협업", .Some(hidden.id.clone()), [row.clone()], .None)?
+    let _ = create_entry(space, "document", "비공개 문서", .None, [workspace_text("비공개 본문")], .None)?
+    let binding = publish_for_search(mut space, host, first)?
+    let anchor = CommentAnchor { segments: [CommentFragment { rowID: row.id.clone(), start: 0, quote: "공동", suffix: " 작업" }] }
+    let thread = uuid()
+    let reply = uuid()
+    let page = CommentPage { events: [], hasMore: false }
+    let post = CommentPost { id: thread.clone(), threadID: thread.clone(), documentID: shared.id.clone(),
+                             anchor: .Some(anchor), body: .Some("공동 질문") }
+    let _ = post_comment(host, binding, post, page)?
+    let response = CommentPost { id: reply.clone(), threadID: thread.clone(), documentID: shared.id.clone(), body: .Some("공동 답글") }
+    let _ = post_comment(host, binding, response, page)?
+    let scope = ShareScope { workspace: owner.id.clone(), document: shared.id.clone() }
+    let members = account_share(host, scope, second.email, "viewer", .None)?
+    let profile = account_me(reader)?
+    let invitation: Option<FindSource> = .None
+    for choice in account_workspaces(reader, "", false)? {
+        if choice.document != .Some(shared.id.clone()) { continue }
+        verify_search_sync(choice.id != owner.id, "공유 주소")?
+        invitation = .Some(FindSource { id: choice.id.clone(), title: choice.name.clone(), grant: shared.id.clone(),
+                                        online: true, titles: false, binding: .Some(choose_binding(reader, profile, choice)?) })
+    }
+    let .Some(source) = invitation else { fail sync_invalid() }
+    let received = search_download(reader, source, FindSnapshot {})?
+    verify_search_sync(received.documents.len() == 1, "비공개 문서 제외")?
+    let doc = received.documents[0]
+    verify_search_sync(doc.id == shared.id && doc.workspace == source.id && !doc.path.contains("비공개") &&
+                       doc.parts.len() == 3, "공유 경로와 댓글")?
+    let texts = Set.new<str>()
+    for part in doc.parts {
+        verify_search_sync(part.row == row.id && part.offset == 0, "댓글 원문 위치")?
+        if part.message == thread || part.message == reply {
+            verify_search_sync(part.thread == thread && part.kind == FIND_COMMENT, "댓글 묶음")?
+        } else { verify_search_sync(part.text == "공동 작업", "공유 원문")? }
+        texts.insert(part.text.clone())
+    }
+    verify_search_sync(texts.contains("공동 질문") && texts.contains("공동 답글") && texts.contains("공동 작업"), "공유 범위")?
+    for member in members {
+        if member.userID == reader.user {
+            let _ = account_unshare(host, ShareGrant { scope: scope.clone(), member: member.clone() })?
+        }
+    }
+    let .Err(denied) = try search_download(reader, source, FindSnapshot {}) else { fail sync_invalid() }
+    verify_search_sync(denied.code == 404, "공유 회수")?
+}
+
+priv fn verify_paged_search(other: Workspace, reader: AccountAPI, profile: AccountProfile)
+    needs { SQLite, RankEntropy, Disk, Workers, HTTP, FindText } fails { Issue } {
+    let space = other.clone()
+    let target = workspace_text("예산 검토 · 예산 확정")
+    let document = create_entry(space, "document", "예산안", .None, [target.clone()], .None)?
+    let rows = Vec.new<WorkspaceRow>()
+    for i in 0..1000 { rows.push(workspace_text("자료 $i")) }
+    let other_doc = create_entry(space, "document", "기록", .None, rows, .None)?
+    let binding = publish_for_search(mut space, reader, profile)?
+    let choice = remote_detail(account_workspaces(reader, "", false)?, space.id)?
+    let source = FindSource { id: choice.id.clone(), title: choice.name.clone(), titles: false, online: true, binding: .Some(binding) }
+    let path = std.path.join(directory_of(space.root), "열어 본 공간.r6workspace")
+    let snapshot = search_download(reader, source, FindSnapshot {})?
+    verify_search_sync(snapshot.documents.len() == 2 && file_stat(path)?.kind == 0, "검색만으로 복사하지 않음")?
+    let count = 0u64
+    for doc in snapshot.documents {
+        if doc.id != other_doc.id { continue }
+        for part in doc.parts {
+            verify_search_sync(count < rows.len() && rows[count].id == part.row && part.text == "자료 $count", "서버 행 순서")?
+            count += 1
+        }
+    }
+    verify_search_sync(count == 1000, "검색 페이지 수")?
+    let result = FindResults {}
+    match_documents(mut result, snapshot.documents, SearchOptions { term: "예산", allHits: true }, "", "")?
+    verify_search_sync(result.hits.len() == 2 && result.hits[1].occurrence == 1 &&
+                       result.documents[result.hits[1].document].id == document.id, "반복 검색어")?
+    source.root = path.clone()
+    let request = FindFetch { api: reader.clone(), source: source.clone(), profile: profile.clone(), remote: .Some(choice),
+                              document: document.id.clone(), personal: false, revision: 0, opening: true }
+    let key = fixture_worker()
+    worker_submit(key, 8, std.json.encode(request))?
+    let report = fixture_report(key)?
+    verify_search_sync(report.is_empty(), "선택한 문서 열기 $report")?
+    let opened = open_package(path, false, false)?
+    defer close_package(opened)
+    source.local = opened.id.clone()
+    opened.server = reader.server.clone()
+    opened.remote = source.id.clone()
+    verify_search_sync(db_rows(opened.db, document.id)? == [target], "열린 원문")?
+    let saved = search_local(source)?
+    verify_search_sync(saved.seq >= 0 && search_download(reader, source, saved)?.documents.is_empty(), "같은 버전")?
+    fixture_edit(opened, document.id, 0, "미전송 수정")?
+    let _ = create_entry(space, "document", "추가", .None, [workspace_text("다른 기기의 새 글")], .None)?
+    fixture_sync(space, reader, true)?
+    let local = search_local(source)?
+    let merged = Vec.new<FindDocument>()
+    merge_find_documents(mut merged, local, search_download(reader, source, local)?)
+    let texts = Set.new<str>()
+    for doc in merged {
+        for part in doc.parts { texts.insert(part.text.clone()) }
+    }
+    verify_search_sync(texts.contains("미전송 수정") && texts.contains("다른 기기의 새 글") &&
+                       !texts.contains("예산 검토 · 예산 확정"), "미전송 수정 유지")?
+}
+
+priv fn exercise_remote_search() needs { ServerFixture, Disk, SQLite, Workers, RankEntropy, HTTP, FindText } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let owner = fixture_store(f, "문서 소유자", true)?
+    defer close_package(owner)
+    let other = fixture_store(f, "다른 기기", true)?
+    defer close_package(other)
+    let first = fixture_seed(f, f.token, owner.id, "A")?
+    let token = uuid()
+    let second = fixture_seed(f, token, other.id, "B")?
+    fixture_start(mut f)?
+    let host = AccountAPI { server: f.server.clone(), user: first.user.clone(), token: f.token.clone() }
+    let reader = AccountAPI { server: f.server.clone(), user: second.user.clone(), token }
+    verify_invited_results(owner, host, reader, first, second)?
+    verify_paged_search(other, reader, second)?
+}
+
+test "search server handles a document grant with replies, revocation, paging, opening and pending edits" {
+    provide { ServerFixture, Disk, SQLite, Workers, RankEntropy, HTTP, FindText } {
+        if (try exercise_remote_search()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

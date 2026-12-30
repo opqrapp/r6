@@ -7,8 +7,6 @@ priv const FONT_SIZE: f64 = 18.0
 priv extern service GlyphMeasure {
     fn caption(bytes: [u8], size: f64, face: u64) -> f64 = "hg_os_caption_width";
     fn boundary(bytes: [u8], start: u64, length: u64, sentences: bool, mut result: [u64]) -> bool = "hg_os_boundary";
-    fn languages(mut output: [u8]) -> u64 = "dp_syntax_languages";
-    fn syntax(text: [u8], language: [u8], mut output: [u64]) -> u64 = "dp_syntax";
     fn equivalent(a: [u8], b: [u8]) -> bool = "hg_os_equivalent";
     fn hangul(family: [u8]) -> bool = "hg_os_hangul";
     fn create(bytes: [u8], size: f64, face: u64, spans: [u64], family: [u8],
@@ -67,6 +65,7 @@ priv struct Layout {
     resize: Option<ImageDrag> = .None
     hangul: bool = false
     languages: Vec<CodeLanguage> = []
+    syntax: SyntaxCache = SyntaxCache {}
 }
 
 priv fn empty_layout() -> Layout {
@@ -127,6 +126,7 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
             lines: Vec.with_capacity<Fragment>(capacity), height: layout.inset, width,
             inset: layout.inset, hover_row: layout.hover_row,
             languages: std.mem.take(mut layout.languages),
+            syntax: std.mem.replace(mut layout.syntax, SyntaxCache {}),
             family: layout.family.clone(), font_ready: layout.font_ready, hangul: layout.hangul,
             length, font, cache: Map.with_capacity<u64, CachedRow>(capacity)
         }
@@ -175,7 +175,7 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
             let shown = if style == CODE_STYLE { runs.clone() } else { automatic_links(text, runs) }
             if style != CODE_STYLE && next.hangul { shown = font_runs(text, shown) }
             shape_row(mut next, row, x, text, style, shown, labels)
-            if !language.is_empty() && runs.is_empty() { highlight_row(mut next.lines, first, text, language) }
+            if !language.is_empty() && runs.is_empty() { highlight_row(mut next, first, text, language) }
         }
         if style == CODE_STYLE {
             let title = code_title(next.languages, tree.rows[row.index].language)

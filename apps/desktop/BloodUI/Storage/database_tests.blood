@@ -1,0 +1,36 @@
+namespace outline
+
+priv fn exercise_database() needs { SQLite, RankEntropy } fails { Issue } {
+    let db = db_open(":memory:", true, false)?
+    defer { assert sql_close(db) }
+    assert schema_workspace(db)
+    let id = uuid()
+    assert is_uuid(id)
+    let count = db_apply(db, "INSERT INTO workspace VALUES(?,?,4)", [.Some(id.clone()), .Some("기록")])?
+    assert count == 1
+    assert db_workspace_id(db)? == id
+    assert db_binding(db)?.is_none()
+    let rows = db_query(db, "SELECT name, NULL, version FROM workspace", [])?
+    assert rows.len() == 1 && rows[0].string(0)? == "기록" && rows[0].optional(1)?.is_none()
+    assert rows[0].number(2)? == 4
+    assert (try rows[0].number(1)) is .Err(_)
+    assert (try db_one(db, "SELECT id FROM workspace WHERE 0", [])) is .Err(_)
+    assert (try db_one(db, "SELECT 1 UNION ALL SELECT 2", [])) is .Err(_)
+    assert (try db_one(db, "SELECT char(65,0,66)", [])) is .Err(_)
+    assert (try db_apply(db, "UPDATE workspace SET name=?", [.Some("a\0b")])) is .Err(_)
+    db_exec(db, "BEGIN IMMEDIATE")?
+    assert schema_sync(db)
+    let _ = db_apply(db, "INSERT INTO sync_state VALUES(?,?,0)", [.Some("https://example.org"), .Some("remote")])?
+    let account = WorkspaceAccount { user: "user", org: "team", local_only: false, document: uuid() }
+    db_install_account(db, account)?
+    let .Some(binding) = db_binding(db)? else { assert false; return }
+    assert binding.account == .Some(account)
+    db_rollback(db)
+    assert db_binding(db)?.is_none()
+}
+
+test "workspace database reads typed columns, scope and original UUID and rolls back account migration" {
+    provide { SQLite, RankEntropy } {
+        let .Ok(_) = try exercise_database() else { assert false; return }
+    }
+}

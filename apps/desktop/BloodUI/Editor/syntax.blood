@@ -5,48 +5,23 @@ namespace outline
 @derive(Copy, Eq)
 priv struct CodeInk { start: u64, len: u64, color: u64 }
 
-// The host uses the same color table as the original editor. The tag keeps
-// a light/dark pair distinct from an ordinary scene palette index.
+// The tag distinguishes light/dark color pairs from scene palette indices.
 priv const SYNTAX_PAIR: u64 = 0x1000000000000
-
-priv fn code_tokens(text: str, language: str) -> Vec<CodeInk> needs { GlyphMeasure } {
-    if text.is_empty() || language.is_empty() || text.len() > 3 * 131072 { return [] }
-    let length = units(text)
-    if length > 131072 { return [] }
-    let limit = std.num.min(length, 32768)
-    let words = Vec.filled<u64>(limit * 3, 0)
-    let count = GlyphMeasure.syntax(std.bytes.of_str(text), std.bytes.of_str(language), mut words)
-    if count == 0 || count > limit { return [] }
-    let tokens = Vec.with_capacity<CodeInk>(count)
-    let previous = 0u64
-    for i in 0..count {
-        let start = words[i * 3]
-        let len = words[i * 3 + 1]
-        let color = words[i * 3 + 2]
-        if start < previous || start >= length || len == 0 || len > length - start ||
-           color < SYNTAX_PAIR || color >= SYNTAX_PAIR * 2 { return [] }
-        tokens.push(CodeInk { start, len, color })
-        previous = start + len
-    }
-    tokens
-}
 
 // Clip once per shaped row, in source order, so wrapped comments and strings
 // keep the same ink after a soft wrap or an explicit line break.
-priv fn highlight_row(mut lines: Vec<Fragment>, first: u64, text: str, language: str)
-    needs { GlyphMeasure }
-{
-    let tokens = code_tokens(text, language)
+priv fn highlight_row(mut layout: Layout, first: u64, text: view str, language: str) {
+    let tokens = code_analysis(mut layout.syntax, text, language)
     let i = 0u64
-    for n in first..lines.len() {
-        let left = lines[n].range.start - lines[n].row.start
-        let right = left + lines[n].range.len
+    for n in first..layout.lines.len() {
+        let left = layout.lines[n].range.start - layout.lines[n].row.start
+        let right = left + layout.lines[n].range.len
         while i < tokens.len() && tokens[i].start < right {
             let t = tokens[i]
             let start = std.num.max(left, t.start)
             let end = std.num.min(right, t.start + t.len)
             if end > start {
-                lines[n].syntax.push(CodeInk { start: start - left, len: end - start, color: t.color })
+                layout.lines[n].syntax.push(CodeInk { start: start - left, len: end - start, color: t.color })
             }
             if t.start + t.len > right { break }
             i += 1

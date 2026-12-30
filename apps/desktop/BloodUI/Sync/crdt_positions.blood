@@ -1,0 +1,123 @@
+namespace outline
+
+priv fn row_spans(row: SyncRow) -> Vec<RankSpan> {
+    if row.crdt is .Some(runs) { return runs.clone() }
+    let count = sync_atoms(row.content)
+    if count == 0 { return [] }
+    [RankSpan { prefix: "8", start: 0, count }]
+}
+
+priv fn append_span(mut output: Vec<RankSpan>, move run: RankSpan) fails { Issue } {
+    if run.count == 0 { fail sync_invalid() }
+    let i = output.len()
+    if i != 0 {
+        let last = output[i - 1]
+        if last.prefix == run.prefix && last.start + last.count == run.start {
+            output[i - 1].count += run.count
+            return
+        }
+        if scalar_key(last, last.count - 1) >= scalar_key(run, 0) { fail sync_invalid() }
+    }
+    if i == SYNC_MAX_RUNS { fail sync_too_large() }
+    output.push(move run)
+}
+
+priv struct SpanCursor {
+    spans: Vec<RankSpan>
+    at: u64 = 0
+}
+
+priv fn first_key(cursor: SpanCursor) -> str {
+    if cursor.at == cursor.spans.len() { return "" }
+    scalar_key(cursor.spans[cursor.at], 0)
+}
+
+priv fn last_key(runs: Vec<RankSpan>) -> str {
+    if runs.is_empty() { return "" }
+    let last = runs[runs.len() - 1]
+    scalar_key(last, last.count - 1)
+}
+
+priv fn take_spans(mut cursor: SpanCursor, count: u64, keep: bool, mut result: Vec<RankSpan>) fails { Issue } {
+    let remaining = count
+    while remaining != 0 {
+        let i = cursor.at
+        if i == cursor.spans.len() { fail sync_invalid() }
+        let step = std.num.min(cursor.spans[i].count, remaining)
+        if step == 0 { fail sync_invalid() }
+        if keep {
+            let item = RankSpan { prefix: cursor.spans[i].prefix.clone(), start: cursor.spans[i].start, count: step }
+            append_span(mut result, move item)?
+        }
+        if step == cursor.spans[i].count { cursor.at += 1 }
+        else {
+            cursor.spans[i].start += step
+            cursor.spans[i].count -= step
+        }
+        remaining -= step
+    }
+}
+
+@derive(Eq, std.Json)
+priv struct SyncTextAnchor {
+    @std.Json(omit_empty)
+    key: Option<str> = .None
+    preferNext: bool
+}
+
+priv fn anchor_index(row: SyncRow, index: u64, prefer_next: bool) -> SyncTextAnchor {
+    let spans = row_spans(row)
+    let right = index == 0 || prefer_next
+    let target = if right { index } else { index - 1 }
+    for span in spans {
+        if target < span.count {
+            return SyncTextAnchor { key: .Some(scalar_key(span, target)), preferNext: right }
+        }
+        target -= span.count
+    }
+    if spans.is_empty() { return SyncTextAnchor { preferNext: false } }
+    SyncTextAnchor { key: .Some(last_key(spans)), preferNext: false }
+}
+
+priv fn text_index(row: SyncRow, anchor: SyncTextAnchor) -> u64 {
+    let .Some(key) = anchor.key else { return 0 }
+    let index = 0u64
+    for span in row_spans(row) {
+        let before = span_before(span, key)
+        index += before
+        if before < span.count {
+            if !anchor.preferNext && scalar_key(span, before) == key { index += 1 }
+            break
+        }
+    }
+    index
+}
+
+// UTF-16 cursor offsets round down inside a surrogate pair. A non-text
+// attachment takes one unit and one CRDT atom, while a row style takes none.
+priv fn atom_position(parts: Vec<StoredPart>, offset: u64, to_column: bool) -> u64 {
+    let count = 0u64
+    let pos = 0u64
+    for part in parts {
+        if part.kind == "style" { continue }
+        if count == offset { break }
+        if part.text is .Some(text) {
+            for c in text.chars() {
+                let width = if c > 0xffff { 2u64 } else { 1u64 }
+                let step = if to_column { 1u64 } else { width }
+                if step > offset - count { return pos }
+                count += step
+                pos += if to_column { width } else { 1u64 }
+            }
+        } else { count += 1; pos += 1 }
+    }
+    pos
+}
+
+priv fn sync_anchor(row: SyncRow, column: u64, prefer_next: bool) -> SyncTextAnchor {
+    anchor_index(row, atom_position(row.content, column, false), prefer_next)
+}
+
+priv fn sync_offset(row: SyncRow, anchor: SyncTextAnchor) -> u64 {
+    atom_position(row.content, text_index(row, anchor), true)
+}

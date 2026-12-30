@@ -1,0 +1,106 @@
+namespace outline
+
+priv struct VisibleComment {
+    document: str
+    thread: str
+    id: str
+    body: str
+    row: str
+    start: u64
+    len: u64
+}
+
+priv struct CommentSnapshot {
+    cursor: i64 = 0
+    pending: Set<str> = Set.new<str>()
+    messages: Vec<VisibleComment> = []
+}
+
+priv fn append_visible(conversation: CommentConversation, mut output: Vec<VisibleComment>) fails { Issue } {
+    let root = conversation.records[0].post
+    let .Some(anchor) = root.anchor else { fail corrupt_data() }
+    let first = row_mention(anchor) ?? anchor.segments[0].clone()
+    let len = units(first.quote)
+    for i in 0..conversation.stamps.len() {
+        let stamp = conversation.stamps[i]
+        let op = conversation.records[i].post
+        if !stamp.message || stamp.removed || op.targetID.is_some() { continue }
+        let .Some(text) = conversation.records[stamp.content].post.body else { fail corrupt_data() }
+        output.push(VisibleComment { document: root.documentID.clone(), thread: root.id.clone(), id: op.id.clone(),
+                                     body: text.clone(), row: first.rowID.clone(), start: first.start, len })
+    }
+}
+
+priv fn comment_cursor(db: u64, log: CommentLog) -> i64 needs { SQLite } fails { Issue } {
+    if !db_table(db, "comment_log")? { return 0 }
+    let sql = "SELECT coalesce(max(seq),0) FROM comment_log WHERE scope=? AND seq>0"
+    db_one(db, sql, [.Some(log.scope.clone())])?.number(0)?
+}
+
+// Pending deletions suppress stale search results even when every message
+// has disappeared from the visible thread.
+priv fn comment_snapshot(db: u64) -> CommentSnapshot needs { SQLite } fails { Issue } {
+    let log = comment_log(db)?
+    let result = CommentSnapshot {}
+    if !db_table(db, "comment_log")? { return result }
+    if !log.local {
+        result.cursor = comment_cursor(db, log)?
+        let sql = "SELECT event FROM comment_log WHERE scope=? AND seq=0"
+        for item in db_query(db, sql, [.Some(log.scope.clone())])? {
+            let record = comment_decode(item.string(0)?, log)?
+            let _ = result.pending.insert(record.post.targetID.clone() ?? record.post.id.clone())
+        }
+    }
+    for thread in comment_threads(db, log, "", "")? { append_visible(thread, mut result.messages)? }
+    result
+}
+
+priv fn draft_messages(comments: Vec<DraftComment>, document: str) -> Vec<VisibleComment> fails { Issue } {
+    let groups = CommentGroups {}
+    let ids = Set.new<str>()
+    for item in comments {
+        let post = item.operation
+        if check_post(post) != COMMENT_VALID || post.documentID != document || !post.mentions.is_empty() ||
+           !ids.insert(post.id.clone()) { fail sync_invalid() }
+        let author = CommentAuthor { seq: 0, authorID: document.clone(), authorEmail: "", createdAt: item.createdAt }
+        group_comment(mut groups, CommentRecord { post: post.clone(), author, seen: true })
+    }
+    let result = Vec.new<VisibleComment>()
+    for key in groups.order {
+        let records = groups.records.remove(key) ?? []
+        let thread = replay_comments(move records, document)?
+        append_visible(thread, mut result)?
+    }
+    result
+}
+
+priv fn draft_comments(db: u64, document: str) -> Vec<DraftComment> needs { SQLite } fails { Issue } {
+    let result = Vec.new<DraftComment>()
+    if !db_table(db, "private_client")? || !db_table(db, "comment_log")? { return result }
+    let log = comment_log(db)?
+    let sql = "SELECT event FROM comment_log WHERE scope=? AND document=? ORDER BY rowid"
+    for row in db_query(db, sql, [.Some(log.scope.clone()), .Some(document.clone())])? {
+        let event = comment_decode(row.string(0)?, log)?
+        if event.author.authorID != log.user || event.post.documentID != document { fail sync_invalid() }
+        result.push(DraftComment { operation: move event.post, createdAt: event.author.createdAt })
+    }
+    result
+}
+
+// The caller already owns the private-tab transaction. Validate the entire
+// reply chain first, before removing any previously committed comments.
+priv fn replace_draft_comments(db: u64, document: str, comments: Vec<DraftComment>) needs { SQLite } fails { Issue } {
+    let log = comment_log(db)?
+    if !log.local || !db_table(db, "private_client")? { fail sync_invalid() }
+    let _ = draft_messages(comments, document)?
+    if db_table(db, "comment_log")? {
+        let sql = "DELETE FROM comment_log WHERE scope=? AND document=?"
+        let _ = db_apply(db, sql, [.Some(log.scope.clone()), .Some(document.clone())])?
+    }
+    if comments.is_empty() { return }
+    comment_schema(db)?
+    for item in comments {
+        let author = CommentAuthor { seq: 0, authorID: log.user.clone(), authorEmail: "", createdAt: item.createdAt }
+        comment_insert(db, log, CommentRecord { post: item.operation.clone(), author })?
+    }
+}

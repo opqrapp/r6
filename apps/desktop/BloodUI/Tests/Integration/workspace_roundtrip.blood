@@ -1,0 +1,141 @@
+namespace outline
+
+priv fn wait_for_catalog(mut b: Backend)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    for _ in 0..1000 {
+        poll_backend(mut b)?
+        if b.startup == 0 && b.refresh == 0 && b.phase == "ready" { return }
+        WorktreeFixture.pause()
+    }
+    fail worker_error()
+}
+
+priv fn admin_request(mut b: Backend, cmd: u64, target: u64, text: str)
+    -> PanelState needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let doc = b.selected
+    let query = PanelRequest { window: 0, panel: 10, command: cmd, target, text: text.clone(), ranges: [] }
+    let data = call_desktop(mut b, 20, doc, 0, std.json.encode(query))?
+    for _ in 0..1000 {
+        if !data.is_empty() {
+            let .Ok(panel) = try std.json.decode<PanelState>(data) else { fail bad_document() }
+            if !panel.pending {
+                if !panel.rows.is_empty() && panel.rows[0].title == "요청을 완료하지 못했습니다." {
+                    fail Issue { message: "워크스페이스 $cmd · ${panel.rows[0].detail}" }
+                }
+                return panel
+            }
+        }
+        WorktreeFixture.pause()
+        data = call_desktop(mut b, 21, doc, 10, "")?
+    }
+    fail worker_error()
+}
+
+priv fn menu_action(mut b: Backend, command: u64, remote: str) -> u64 fails { Issue } {
+    let selected = b.selected
+    let _ = admin_rows(mut b, selected)
+    for key in b.admin.actions.keys_view() {
+        let .Some(item) = b.admin.actions.get_view(key) else { continue }
+        if item.command == command && item.remote is .Some(row) && row.id == remote { return key }
+    }
+    fail Issue { message: "워크스페이스 명령을 찾지 못했습니다. $command" }
+}
+
+priv fn verify_workspace_isolation(mut b: Backend)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let first = current_space(b)?
+    let folder = named_item(call_desktop(mut b, 5, 0, 0, "기존 컬렉션")?, "기존 컬렉션")?.id
+    let original = named_item(call_desktop(mut b, 4, 0, folder, "이전 문서")?, "이전 문서")?.id
+    let _ = call_desktop(mut b, 2, original)?
+    let _ = call_desktop(mut b, 3, original, 0, r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"첫 공간"}]}"#)?
+    let .Ok(menu) = try std.json.decode<PanelState>(call_desktop(mut b, 656, original)?) else { fail invalid_entry() }
+    assert menu.rows.len() == 1 && menu.rows[0].b == 1 && menu.rows[0].op == 546
+    let result = admin_request(mut b, 540, menu.rows[0].a, "  새 공간  ")?
+    let second = current_space(b)?
+    assert result.switched && first.key != second.key && first.id != second.id && first.root != second.root
+    assert first.remote != second.remote && second.name == "새 공간" && primary_key(b) == first.key
+    assert db_explorer_entries(second)?.is_empty()
+    let catalog = read_catalog(call_desktop(mut b, 1)?)?
+    assert catalog.activeSpace == second.key && catalog.selected == 0
+    for item in catalog.entries {
+        assert item.id == original && item.parent == u64.MAX && item.name != "이전 문서"
+    }
+    assert (try call_desktop(mut b, 4, 0, folder, "잘못된 곳")) is .Err(_)
+    assert (try call_desktop(mut b, 6, original, 0, "잘못된 변경")) is .Err(_)
+    let new_folder = named_item(call_desktop(mut b, 5, 0, 0, "새 컬렉션")?, "새 컬렉션")?.id
+    let new_document = named_item(call_desktop(mut b, 4, 0, new_folder, "새 문서")?, "새 문서")?.id
+    let _ = call_desktop(mut b, 2, new_document)?
+    let back = read_catalog(call_desktop(mut b, 60, original)?)?
+    assert back.activeSpace == first.key && back.selected == original
+    assert call_desktop(mut b, 2, original)?.contains("첫 공간")
+    assert backend_entry(b, first, folder)?.name == "기존 컬렉션"
+    for item in back.entries { assert item.name != "새 컬렉션" && item.name != "새 문서" }
+    let again = read_catalog(call_desktop(mut b, 60, new_document)?)?
+    assert again.selected == new_document && again.activeSpace == second.key
+    let _ = call_desktop(mut b, 19, 0, 0, "[$new_document]")?
+    let only = read_catalog(call_desktop(mut b, 1)?)?
+    assert only.entries.len() == 2 && only.entries[0].name == "새 컬렉션" && only.entries[1].name == "새 문서"
+    let local = preview_local(second, b.api)?
+    assert local == db_explorer_entries(second)?
+    if !b.api.local {
+        sync_stop(mut b, 0)
+        fixture_sync(second, b.api, true)?
+    }
+    let _ = admin_request(mut b, 544, 0, "")?
+    let rename = menu_action(mut b, 541, second.remote)?
+    let _ = admin_request(mut b, 541, rename, " 새 이름 ")?
+    assert current_space(b)?.name == "새 이름"
+    let app = b.library.app.clone()
+    let cache = load_library(app, b.api, b.suite)?
+    let cached = library_choices(cache, b.api, b.profile, [])
+    let visible = for item in cached { if item.name == "새 이름" && item.id == second.id { break true } } else { false }
+    assert visible
+    let trash = menu_action(mut b, 542, second.remote)?
+    let _ = admin_request(mut b, 542, trash, "휴지통")?
+    assert b.active == first.key && (try remote_key(b, second.remote)) is .Err(_)
+    let denied = load_library(app, b.api, b.suite)?
+    for item in library_choices(denied, b.api, b.profile, []) { assert item.id != second.id }
+    let restore = menu_action(mut b, 543, second.remote)?
+    let _ = admin_request(mut b, 543, restore, "복원")?
+    let restored = remote_key(b, second.remote)?
+    assert b.trash.is_empty() && b.spaces[space_index(b, restored)?].id == second.id
+    let _ = admin_request(mut b, 162, restored, "")?
+    let reopened = read_catalog(call_desktop(mut b, 1)?)?
+    assert reopened.entries.len() == 2 && reopened.entries[0].name == "새 컬렉션"
+}
+
+priv fn exercise_workspace_service(local: bool)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let suite = "com.opqrapp.r6.dev.${uuid()}"
+    let app = AppPaths { support: disk_value(10,f.directory)?, bundle: suite.clone() }
+    let b = Backend { suite: suite.clone(), next_id: fixture_worker(), phase: "opening", library: Library { app: app.clone() } }
+    defer { stop_backend(mut b); WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    if local {
+        let root = app_folder(app, "Server")?
+        let token = uuid()
+        let output = Vec.filled<u8>(32, 0)
+        let n = Helper.start(std.bytes.of_str(root), std.bytes.of_str(token), true, mut output)
+        if n == 0 || n > output.len() { fail worker_error() }
+        output.truncate(n)
+        let .Ok(server) = try std.text.from_utf8(output) else { fail invalid_account() }
+        b.api = AccountAPI { local: true, server, worktree: token }
+        worktree_local_login(mut b)?
+    } else {
+        fixture_start(mut f)?
+        b.api = fixture_account(f, f.token, "Workspace")?
+        b.profile = account_me(b.api)?
+        start_library(mut b, app)?
+    }
+    wait_for_catalog(mut b)?
+    verify_workspace_isolation(mut b)?
+}
+
+test "live workspace creation keeps the new sidebar empty, restores tabs and keeps identities across trash" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } {
+        for local in [true, false] {
+            if (try exercise_workspace_service(local)) is .Err(issue) { std.test.fail_msg("local=$local · ${issue.message}") }
+        }
+    }
+}

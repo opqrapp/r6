@@ -1,0 +1,10 @@
+// One ephemeral signing pair per isolated package test. Never use the Keychain.
+pub fn main() -> u8 needs { std.sys.Random, std.sys.Stdio } {
+    let .Ok(seed) = try std.crypto.ed25519_keygen() else { return 1 }
+    let key = std.crypto.ed25519_public(seed)
+    let secret = std.enc.base64_str(seed, .Standard)
+    let encoded = std.enc.base64_str(key, .Standard)
+    let line = "$secret $encoded\n"
+    let .Ok(_) = try std.sys.Stdio.write_out(std.bytes.of_str(line)) else { return 1 }
+    0
+}

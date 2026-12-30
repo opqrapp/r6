@@ -1,0 +1,131 @@
+namespace outline
+
+priv fn account_storage_paths(root: str) needs { WorktreeFixture, Disk, RankEntropy } fails { Issue } {
+    let dev = channel_bundle_id(CHANNEL_DEV)
+    let worktree = "${dev}.${uuid()}"
+    let apps = [dev.clone(), channel_bundle_id(CHANNEL_BETA), channel_bundle_id(CHANNEL_PROD),
+                worktree.clone(), "${worktree}.sync"]
+    for bundle in apps {
+        let app = AppPaths { support: root.clone(), bundle: bundle.clone() }
+        let package = "${app_folder(app, "Workspaces")?}/공간.r6workspace"
+        let outline = "${app_folder(app, "Outlines")?}/개요.r6"
+        assert check_path(app, package, "Workspaces")? && check_path(app, outline, "Outlines")?
+        let legacy = "${app_folder(app, "")?}/이전.r6workspace"
+        let external = "$root/외부.r6workspace"
+        if worktree_mode(bundle) == 0 {
+            assert check_path(app, legacy, "Workspaces")? && !check_path(app, external, "Workspaces")?
+        } else {
+            assert (try check_path(app, legacy, "Workspaces")) is .Err(_)
+            assert (try check_path(app, external, "Workspaces")) is .Err(_)
+        }
+        for other in apps {
+            if bundle == other { continue }
+            let peer = AppPaths { support: root.clone(), bundle: other.clone() }
+            assert (try check_path(peer, package, "Workspaces")) is .Err(_)
+            assert (try check_path(peer, legacy, "Workspaces")) is .Err(_)
+            assert (try check_path(peer, outline, "Outlines")) is .Err(_)
+        }
+    }
+    let app = AppPaths { support: root.clone(), bundle: dev }
+    let beta = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_BETA) }
+    let alias = "$root/바로가기"
+    let foreign = app_folder(beta, "Workspaces")?
+    assert WorktreeFixture.link(std.bytes.of_str(foreign), std.bytes.of_str(alias), false)
+    let target = "$alias/외부.r6workspace"
+    assert (try check_path(app, target, "Workspaces")) is .Err(_) && file_stat(target)?.kind == 0
+    let mixed = "$root/COM.OPQRAPP.R6.BETA/Workspaces/외부.r6workspace"
+    assert (try check_path(app, mixed, "Workspaces")) is .Err(_)
+    let file = "${app_folder(beta, "Outlines")?}/원본.r6"
+    file_write(file, std.bytes.of_str("원본"), false)?
+    for hard in [false, true] {
+        let path = if hard { "$root/하드 링크.r6" } else { "$root/바로가기.r6" }
+        assert WorktreeFixture.link(std.bytes.of_str(file), std.bytes.of_str(path), hard)
+        assert (try check_path(app, path, "Outlines")) is .Err(_)
+    }
+}
+
+priv fn account_storage_index(root: str, suite: str)
+        needs { WorktreeFixture, Disk, RankEntropy, Defaults } fails { Issue } {
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let beta = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_BETA) }
+    let profile = account_test_profile()
+    let api = AccountAPI { server: channel_origin(CHANNEL_DEV), user: profile.user.clone() }
+    let library = load_library(app, api, suite)?
+    let path = library_destination(library, "기존")?
+    create_folder(path)?
+    let visible = WorkspaceCopy {
+        name: "초안", path, localID: uuid(), organizationID: ACCOUNT_TEAM, requestID: uuid()
+    }
+    let hidden = visible.clone()
+    hidden.path = "${app_folder(beta, "Workspaces")?}/기존.r6workspace"
+    hidden.localID = uuid()
+    hidden.requestID = uuid()
+    create_folder(hidden.path)?
+    save_copies(mut library, [hidden.clone(), visible.clone()])?
+    let restored = load_library(app, api, suite)?
+    assert !visible_copy(restored, hidden, profile) && visible_copy(restored, visible, profile)
+    assert (try remember_copy(mut restored, hidden)) is .Err(_)
+    remember_copy(mut restored, visible)?
+    assert load_library(app, api, suite)?.copies == [visible.clone(), hidden.clone()]
+    let file = library_index(restored)?
+    let foreign = "${app_folder(beta, "Workspaces")?}/다른 목록"
+    file_write(foreign, file_read(file, 65536)?, false)?
+    assert Disk.change(2, std.bytes.of_str(file), [])
+    assert WorktreeFixture.link(std.bytes.of_str(foreign), std.bytes.of_str(file), false)
+    assert (try load_library(app, api, suite)) is .Err(_) && (try remember_copy(mut restored, visible)) is .Err(_)
+}
+
+priv fn account_storage_servers(root: str, suite: str)
+        needs { Disk, SQLite, RankEntropy, Defaults, ChannelStorage } fails { Issue } {
+    let id = std.bytes.of_str(suite)
+    let beta = "r6.updates.includesBeta"
+    assert selected_channel(CHANNEL_PROD, id) == CHANNEL_PROD
+    assert ChannelStorage.save(id, std.bytes.of_str("https://example.org"))
+    assert selected_channel(CHANNEL_PROD, id) == CHANNEL_PROD
+    let profile = account_test_profile()
+    profile.personal = ACCOUNT_TEAM
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_PROD) }
+    for channel in [CHANNEL_BETA, CHANNEL_PROD] {
+        let current = selected_channel(CHANNEL_PROD, id)
+        let previous = setting_read(suite, beta)
+        assert change_channel(current, channel, id) && setting_read(suite, beta) == previous
+        setting_write(suite, beta, if previous == "true" { "false" } else { "true" }, false)?
+        assert selected_channel(CHANNEL_PROD, id) == channel
+        assert selected_channel(CHANNEL_BETA, id) == CHANNEL_BETA && selected_channel(CHANNEL_DEV, id) == CHANNEL_DEV
+        assert !change_channel(channel, channel, id) && !change_channel(channel, CHANNEL_DEV, id)
+        let api = AccountAPI { server: channel_origin(channel), user: profile.user.clone() }
+        let library = load_library(app, api, suite)?
+        assert library.copies.is_empty()
+        let copy = registration_copy(mut library, api, profile, "초안", ACCOUNT_TEAM, "")?
+        let store = open_package(copy.path, false, false)?
+        defer close_package(store)
+        let title = if channel == CHANNEL_BETA { "베타" } else { "운영" }
+        let _ = create_entry(store, "document", title, .None, [workspace_text(title)], .None)?
+    }
+    for channel in [CHANNEL_BETA, CHANNEL_PROD] {
+        let api = AccountAPI { server: channel_origin(channel), user: profile.user.clone() }
+        let library = load_library(app, api, suite)?
+        assert library.copies.len() == 1
+        let store = open_package(library.copies[0].path, false, true)?
+        defer close_package(store)
+        let entries = db_entries(store.db)?
+        assert entries.len() == 1 && entries[0].name == (if channel == CHANNEL_BETA { "베타" } else { "운영" })
+    }
+}
+
+priv fn account_storage_checks()
+        needs { WorktreeFixture, Disk, SQLite, RankEntropy, Defaults, ChannelStorage } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.server.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    account_storage_paths(root)?
+    account_storage_index(root, suite)?
+    account_storage_servers(root, suite)?
+}
+
+test "account storage isolates bundled paths, linked files, pending copies, server and update preferences" {
+    provide { WorktreeFixture, Disk, SQLite, RankEntropy, Defaults, ChannelStorage } {
+        if (try account_storage_checks()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

@@ -1,0 +1,94 @@
+namespace outline
+
+// The service owns this value for one document and discards it on a switch.
+// Repeated polls of the same selection do not count as user interaction.
+priv struct PresenceSession {
+    selection: LocalSelection
+    seen: bool
+    edited: bool
+    interaction: f64
+    last_edit: f64
+}
+
+priv fn observe_selection(mut state: PresenceSession, move next: LocalSelection, now: f64) -> bool {
+    if !std.f64.is_finite(now) || now < 0.0 || next.row == 0 || next.endRow == 0 { return false }
+    let limit = 64u64 << 20
+    if next.offset > limit || next.endOffset > limit || (!next.composing && next.pointerRow != 0 && next.pointerOffset > limit) {
+        return false
+    }
+    if state.seen && next == state.selection { return true }
+    if next.composing || next.dirty || (state.seen && state.selection.version != next.version) {
+        state.edited = true
+        state.last_edit = now
+    }
+    state.interaction = now
+    state.selection = move next
+    state.seen = true
+    true
+}
+
+priv fn presence_activity(state: PresenceSession, now: f64) -> u64 {
+    if !state.seen || now - state.interaction >= 60.0 { return 0 }
+    if state.selection.composing || (state.edited && now - state.last_edit < 2.0) { return 2 }
+    1
+}
+
+// Opening is acknowledged once per visit. Only editors can refresh the
+// viewer list. An obsolete response must not acknowledge an opening.
+@derive(Copy)
+priv struct PresenceVisit {
+    active: bool
+    opened: bool
+    next_list: f64
+    failures: u64
+}
+
+priv fn presence_request(visit: PresenceVisit, edit: bool, now: f64) -> u64 {
+    if visit.active && !visit.opened { return 1 }
+    if edit && now >= visit.next_list { return 2 }
+    0
+}
+
+// request = 0 ordinary poll, 1 open, 2 list. A stale permission revision
+// retries immediately. Transport failures back off up to sixteen seconds.
+priv fn presence_reply(mut visit: PresenceVisit, request: u64, now: f64, response: u64) -> u64 {
+    if response != 0 {
+        visit.next_list = 0.0
+        if response == 1 { return 0 }
+        visit.failures = std.num.min(5u64, visit.failures + 1)
+        return 1000u64 << (visit.failures - 1)
+    }
+    if request == 1 { visit.opened = true }
+    if request != 0 { visit.next_list = now + 15.0 }
+    visit.failures = 0
+    1250
+}
+
+@derive(Copy)
+priv struct PeerColumns {
+    first: u64
+    last: u64
+    pointer: u64
+    color: u64
+    selected: bool
+    same_row: bool
+    has_pointer: bool
+}
+
+// Project the trailing edge first. A stale leading anchor on the same
+// row may have moved beyond it. Names are capped at twelve graphemes.
+priv fn project_presence(mut columns: PeerColumns, user: str, text: str) -> str {
+    if !columns.selected { columns.first = columns.last }
+    else if columns.same_row { columns.first = std.num.min(columns.first, columns.last) }
+    if !columns.has_pointer { columns.pointer = 0 }
+    columns.color = 0
+    for byte in std.bytes.of_str(user) { columns.color = (columns.color * 31 + byte.to_u64()) % 5 }
+    let end = 0u64
+    for _ in 0..12 {
+        if end == text.len() { break }
+        let next = std.text.next_grapheme(text, end)
+        if text[end..next] == "@" { break }
+        end = next
+    }
+    text[0..end].clone()
+}

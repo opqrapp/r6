@@ -2,13 +2,15 @@ Package {
     name: "outline"
     toolchain: "0.0.27"
     ffi: Ffi {
-        symbols: ["r6_*", "hg_*", "dp_*"]
+        symbols: ["r6_*", "hg_*", "dp_*", "arc4random_buf", "sqlite3_*"]
         macos: Link {
-            c_sources: ["Measure.m"]
-            c_flags: ["-fobjc-arc"]
-            frameworks: ["CoreText", "CoreFoundation", "AppKit"]
-            lib_dirs: ["."]
-            libs: ["DesktopSyntax"]
+            libs: ["sqlite3"]
+            c_sources: ["Measure.m", "ShortcutStorage.m", "FindText.m", "DocumentImages.m", "Updates.m", "ChannelStorage.m",
+                        "LoginListener.m", "AccountStorage.m", "AccountHTTP.m", "AccountHost.m", "AccountImage.m",
+                        "Attachments.m", "Files.m", "Helper.m", "Preferences.m", "Standalone.m", "Workers.m",
+                        "ImageFixture.m", "ServerFixture.m", "WorktreeFixture.m"]
+            c_flags: ["-fobjc-arc", "-DR6_BLOOD_TESTS", "-DR6_BLOOD_UNIT"]
+            frameworks: ["CoreText", "CoreFoundation", "AppKit", "ImageIO", "Network", "Security", "UniformTypeIdentifiers"]
         }
     }
 }

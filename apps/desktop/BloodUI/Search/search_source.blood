@@ -1,0 +1,148 @@
+namespace outline
+
+// All offsets are in original UTF-16 units. A file name and its caption share
+// one offset but have separate identities and independently searchable text.
+@derive(std.Json)
+priv struct FindPiece {
+    kind: u64
+    text: str
+    row: str = ""
+    offset: u64 = 0
+    caption: bool = false
+    parent: str = ""
+    thread: str = ""
+    message: str = ""
+    anchor_length: u64 = 0
+}
+
+@derive(std.Json)
+priv struct FindDocument {
+    workspace: str
+    id: str
+    title: str
+    path: str
+    sample: str = ""
+    personal: bool = false
+    private_revision: i64 = 0
+    parts: Vec<FindPiece> = []
+}
+
+priv struct FindSnapshot {
+    documents: Vec<FindDocument> = []
+    listed: bool = false
+    seq: i64 = -1
+    comments: i64 = -1
+    pending_documents: Set<str> = Set.new<str>()
+    pending_messages: Set<str> = Set.new<str>()
+    closing: Set<str> = Set.new<str>()
+}
+
+priv fn search_prefix(text: str, count: u64) -> str {
+    let end = 0u64
+    for _ in 0..count {
+        if end >= text.len() { break }
+        end = std.text.next_grapheme(text, end)
+    }
+    text[0..end].clone()
+}
+
+priv fn search_heading(row: WorkspaceRow) -> str {
+    let text = search_prefix(navigation_title(row), 120)
+    for pair in text.char_indices() {
+        let c = pair.1
+        if (10 <= c && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 { return text[0..pair.0].clone() }
+    }
+    text
+}
+
+priv fn search_paths(title: str, grant: str, entries: Vec<WorkspaceEntry>) -> Map<str, str> fails { Issue } {
+    let folders = Map.new<str, u64>()
+    for i in 0..entries.len() {
+        if entries[i].kind == "folder" { folders.insert(entries[i].id.clone(), i) }
+    }
+    let paths = Map.new<str, str>()
+    for entry in entries {
+        if entry.kind != "document" || (!grant.is_empty() && entry.id != grant) { continue }
+        let names: Vec<str> = [entry.name.clone()]
+        let budget = 1024u64
+        let next = entry.parent.clone()
+        // A document invitation must not disclose its parents.
+        while grant.is_empty() && next is .Some(id) {
+            let .Some(i) = folders.lookup(id) else { fail bad_document() }
+            let size = entries[i].name.len()
+            if names.len() >= 32 || size > budget { names.push("…"); break }
+            budget -= size
+            names.push(entries[i].name.clone())
+            next = entries[i].parent.clone()
+        }
+        let path = if grant.is_empty() { title.clone() } else { "공유받은 문서" }
+        for i in 0..names.len() {
+            path.push(" › ")
+            path.push(names[names.len() - 1 - i])
+        }
+        paths.insert(entry.id.clone(), move path)
+    }
+    paths
+}
+
+priv fn append_find_row(mut doc: FindDocument, row: WorkspaceRow, heading: str) {
+    let offset = 0u64
+    let text = ""
+    for part in row.content {
+        if part.kind == "style" { continue }
+        if part.kind == "text" {
+            if part.text is .Some(value) { text.push(value) }
+            continue
+        }
+        if !text.is_empty() {
+            let length = units(text)
+            doc.parts.push(FindPiece { kind: FIND_BODY, text, row: row.id.clone(), offset, parent: heading.clone() })
+            offset += length
+            text = ""
+        }
+        if part.name is .Some(name) && !name.is_empty() {
+            doc.parts.push(FindPiece { kind: FIND_ATTACHMENT, text: name.clone(), row: row.id.clone(), offset, parent: heading.clone() })
+        }
+        if part.caption != part.name && part.caption is .Some(value) && !value.is_empty() {
+            doc.parts.push(FindPiece { kind: FIND_ATTACHMENT, text: value.clone(), row: row.id.clone(), offset,
+                                       caption: true, parent: heading.clone() })
+        }
+        offset += 1
+    }
+    if !text.is_empty() { doc.parts.push(FindPiece { kind: FIND_BODY, text, row: row.id.clone(), offset, parent: heading.clone() }) }
+}
+
+priv fn index_find_rows(mut doc: FindDocument, rows: Vec<WorkspaceRow>, titles: bool) -> Map<str, str> fails { Issue } {
+    if titles { doc.parts.push(FindPiece { kind: FIND_TITLE, text: doc.title.clone() }) }
+    let ancestors = Vec.new<str>()
+    let headings = Map.new<str, str>()
+    for row in rows {
+        if row.id.is_empty() || row.depth > ancestors.len() || headings.contains(row.id) { fail bad_document() }
+        ancestors.truncate(row.depth)
+        let heading = search_heading(row)
+        headings.insert(row.id.clone(), heading.clone())
+        if row.depth == 0 { append_find_row(mut doc, row, "") }
+        else { append_find_row(mut doc, row, ancestors[row.depth - 1]) }
+        ancestors.push(move heading)
+    }
+    headings
+}
+
+priv fn search_part_key(piece: FindPiece) -> str {
+    if piece.kind == FIND_TITLE { return "title" }
+    if piece.kind == FIND_COMMENT { return "c/${piece.thread}/${piece.message}" }
+    if piece.kind == FIND_ATTACHMENT { return "a/${piece.row}/${piece.offset}/${piece.caption}" }
+    "r/${piece.row}/${piece.offset}"
+}
+
+priv fn search_item_key(doc: FindDocument, piece: FindPiece) -> str {
+    "${doc.workspace}/${doc.id}/${search_part_key(piece)}"
+}
+
+priv fn search_display_path(doc: FindDocument, piece: FindPiece, global: bool) -> str {
+    if global {
+        let suffix = " › ${doc.title}"
+        if doc.path.ends_with(suffix) { return doc.path[0..doc.path.len() - suffix.len()].clone() }
+    } else if !piece.parent.is_empty() { return "${doc.path} › ${piece.parent}" }
+    doc.path.clone()
+}

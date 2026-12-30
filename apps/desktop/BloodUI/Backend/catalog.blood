@@ -1,0 +1,122 @@
+namespace outline
+
+priv fn explorer_items(mut b: Backend, space: Workspace, move entries: Vec<WorkspaceEntry>)
+    -> Vec<Entry> needs { Defaults } {
+    entries.sort_by { left, right =>
+        if left.kind == "folder" && right.kind != "folder" { .Less }
+        else if left.kind != "folder" && right.kind == "folder" { .Greater }
+        else {
+            let order = Defaults.compare(std.bytes.of_str(left.name), std.bytes.of_str(right.name))
+            if order == 0 { left.id.cmp(right.id) } else { order.cmp(0) }
+        }
+    }
+    let items = Vec.with_capacity<Entry>(entries.len())
+    for item in entries {
+        let id = handle_for(mut b, space.key, item.id)
+        let parent = if item.parent is .Some(key) { handle_for(mut b, space.key, key) } else { 0u64 }
+        let kind = if item.kind == "document" { 1u64 } else if item.kind == "folder" { 2u64 } else { 3u64 }
+        let heading = b.example_titles.lookup(item.id) ?? ""
+        let excerpt = if b.documents.get_view(id) is .Some(doc) { document_excerpt(doc, item, heading) } else { "" }
+        items.push(Entry { id, parent, kind, name: item.name.clone(), heading, excerpt, personal: item.personal || item.draft })
+    }
+    items
+}
+
+priv fn explorer_spaces(mut b: Backend) -> Vec<ExplorerSpace> {
+    let result = Vec.new<ExplorerSpace>()
+    let groups = b.profile.organizations.clone()
+    for group in groups {
+        let title = organization_title(b.profile, group)
+        let personal = b.profile.personal == group.id
+        let organization = space_handle(mut b, group.id)
+        let start = result.len()
+        for space in b.spaces {
+            if space.org != group.id || space.recovery { continue }
+            let organize = space.organize && ((!space.remote.is_empty() && !space.root.is_empty()) || space.published)
+            let transfer = organize && !b.paused && !b.offline && group.role != "guest"
+            result.push(ExplorerSpace { id: space.key, organization, group: title.clone(), name: space.name.clone(),
+                                       personal, canTransfer: transfer, canOrganize: organize, shared: space.shared })
+        }
+        if start == result.len() {
+            let notice = if b.offline { "저장된 워크스페이스가 없습니다." } else { "워크스페이스가 없습니다." }
+            result.push(ExplorerSpace { id: 0, organization, group: title, name: notice, personal, canTransfer: false })
+        }
+    }
+    result
+}
+
+priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Disk, Defaults } fails { Issue } {
+    let space = current_space(b)?
+    let entries = db_explorer_entries(space)?
+    let items = explorer_items(mut b, space, move entries)
+    if selected != 0 { b.selected = selected }
+    let first = 0u64
+    let valid = false
+    for item in items {
+        if item.kind != 1 { continue }
+        if first == 0 { first = item.id }
+        if b.selected == item.id { valid = true }
+    }
+    if !valid { b.selected = first }
+    // Keep inactive tab titles available without presenting their files in the
+    // active workspace tree. The sentinel is not a selectable folder handle.
+    for cached in b.spaces {
+        if cached.db == 0 || cached.key == space.key { continue }
+        let retained = for handle in b.documents.keys_view() { if space_for(b, handle) == cached.key { break true } } else { false }
+        if !retained { continue }
+        if !cached.server.is_empty() { check_copy(cached, b.api.user)? }
+        for item in db_explorer_entries(cached)? {
+            let .Some(id) = b.handles.lookup("${cached.key}:${item.id}") else { continue }
+            if !b.documents.contains(id) { continue }
+            items.push(Entry { id, parent: 0xffffffffffffffff, kind: 1, name: "${item.name} · ${cached.name}",
+                               personal: item.personal || item.draft })
+        }
+    }
+    b.changed = false
+    let title = if b.example { "검색 예시 · ${space.name}" } else if space.recovery {
+        "${space.name} (비교용 사본)"
+    } else { space.name.clone() }
+    let spaces = explorer_spaces(mut b)
+    let active = if space.recovery || spaces.is_empty() { 0u64 } else { space.key }
+    let catalog = Catalog { workspace: title, selected: b.selected, entries: items, activeSpace: active, spaces,
+                            synced: sync_binding(space.db)?.is_some(), account: b.profile.email.clone(), badge: b.auth.badge.clone() }
+    std.json.encode(catalog)
+}
+
+priv fn backend_entry(b: Backend, space: Workspace, handle: u64) -> WorkspaceEntry needs { Disk, SQLite } fails { Issue } {
+    if space_for(b, handle) != space.key { fail invalid_entry() }
+    let id = uuid_for(b, handle)
+    for item in db_explorer_entries(space)? { if item.id == id { return item.clone() } }
+    fail invalid_entry()
+}
+
+priv fn require_write(space: Workspace, organize: bool) fails { Issue } {
+    if !space.writable || (organize && !space.organize) {
+        fail Issue { code: 403, message: "이 작업을 실행할 권한이 없습니다." }
+    }
+}
+
+priv fn repository_for(space: Workspace, item: WorkspaceEntry) -> Workspace fails { Issue } {
+    if item.personal || item.draft { return personal_store(space)? }
+    space.clone()
+}
+
+priv fn backend_open_document(mut b: Backend, handle: u64, reload: bool) -> str needs { Disk, SQLite } fails { Issue } {
+    let space = b.spaces[space_index(b, space_for(b, handle))?].clone()
+    if space.key != b.active && !b.documents.contains(handle) { fail invalid_entry() }
+    let item = backend_entry(b, space, handle)?
+    if item.kind != "document" { fail invalid_entry() }
+    if !reload && space.key == b.active && b.documents.get_view(handle) is .Some(existing) {
+        if existing.revision != item.revision { fail revision_conflict() }
+        b.selected = handle
+        return document_body(existing)
+    }
+    let store = repository_for(space, item)?
+    let document = desktop_document(db_rows(store.db, item.id)?, item.revision)?
+    let data = document_body(document)
+    let version = issue_id(mut b)
+    b.versions.insert(handle, version)
+    b.documents.insert(handle, move document)
+    if space.key == b.active { b.selected = handle }
+    data
+}

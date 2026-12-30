@@ -33,3 +33,13 @@ test "main menu state distinguishes tabs of the active pane and the current pinn
     assert split_pane(mut app.shell, 0)
     assert main_menu_state(app) & 112 == 16
 }
+
+test "the tab menu can return to a single retained tab from an empty workspace" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    assert show_empty_workspace(mut app.shell, true)
+    assert main_menu_state(app) & 32 != 0
+    assert shell_command(mut app.shell, 107, 0, 0)
+    assert app.shell.catalog.selected == 2
+    assert main_menu_state(app) & 32 == 0
+}

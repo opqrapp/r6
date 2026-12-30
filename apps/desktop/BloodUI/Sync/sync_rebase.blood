@@ -1,0 +1,169 @@
+namespace outline
+
+priv struct RebasePlan {
+    entries: Set<str> = Set.new<str>()
+    positions: Vec<i64> = []
+    legacy: bool = false
+}
+
+// Walk in causal order. A move from A to B makes subsequent edits in B
+// depend on an incoming edit to A, without disturbing earlier edits in B.
+priv fn rebase_plan(db: u64, op: SyncOperation) -> RebasePlan needs { SQLite } fails { Issue } {
+    let plan = RebasePlan {}
+    for change in op.changes { let _ = plan.entries.insert(change.id.clone()) }
+    let sql = r#"SELECT p.position,group_concat(p.entry),b.position IS NULL FROM sync_pending p
+        LEFT JOIN sync_previous b ON p.position=b.position GROUP BY p.position ORDER BY p.position"#
+    for item in db_query(db, sql, [])? {
+        let ids = item.string(1)?.split(",")
+        let affected = for id in ids { if plan.entries.contains(id) { break true } } else { false }
+        if !affected { continue }
+        for id in ids { let _ = plan.entries.insert(id.clone()) }
+        plan.positions.push(item.number(0)?)
+        if item.number(2)? == 1 { plan.legacy = true }
+    }
+    plan
+}
+
+priv fn pending_change(db: u64, position: i64) -> (SyncOperation, Vec<SyncChange>) needs { SQLite } fails { Issue } {
+    let sql = r#"SELECT o.payload,b.changes FROM sync_outbox o JOIN sync_previous b ON o.position=b.position
+                 WHERE o.position=?"#
+    let row = db_one(db, sql, [.Some("$position")])?
+    let op = decode_sync(row.string(0)?)?
+    let .Ok(prior) = try std.json.decode<Vec<SyncChange>>(row.string(1)?) else { fail corrupt_data() }
+    decode_sync_rows(mut prior)?
+    if op.seed || prior.is_empty() || op.changes.len() != prior.len() { fail sync_conflict() }
+    for i in 0..prior.len() {
+        if prior[i].kind != "document" || prior[i].base.is_none() || op.changes[i].id != prior[i].id {
+            fail sync_conflict()
+        }
+    }
+    (move op, move prior)
+}
+
+priv fn delete_sync_row(db: u64, id: str, document: str) needs { SQLite } fails { Issue } {
+    let sql = "DELETE FROM rows WHERE id=? AND document_id=?"
+    if db_apply(db, sql, [.Some(id.clone()), .Some(document.clone())])? != 1 { fail sync_conflict() }
+}
+
+priv fn install_document_changes(db: u64, changes: Vec<SyncChange>) needs { SQLite } fails { Issue } {
+    let sql = "UPDATE OR IGNORE entries SET parent=?,name=? WHERE id=? AND kind='document'"
+    for item in changes {
+        if db_apply(db, sql, [item.parent.clone(), .Some(item.name.clone()), .Some(item.id.clone())])? != 1 {
+            fail sync_conflict()
+        }
+        for id in item.removed { delete_sync_row(db, id, item.id)? }
+    }
+    for item in changes { for row in item.rows { db_apply_remote_row(db, item.id, row)? } }
+}
+
+priv fn rewind_pending(db: u64, positions: Vec<i64>) needs { SQLite } fails { Issue } {
+    db_exec(db, "PRAGMA defer_foreign_keys=ON")?
+    for i in 0..positions.len() {
+        let (local, prior) = pending_change(db, positions[positions.len() - 1 - i])?
+        for change in local.changes {
+            if sync_version(db, change.id)? != .Some(local.operation.clone()) { fail sync_conflict() }
+            let .Some(base) = change.base else { fail sync_conflict() }
+            set_sync_version(db, change.id, base)?
+        }
+        install_document_changes(db, prior)?
+        record_spans(db, prior)?
+    }
+}
+
+priv fn replace_pending(db: u64, position: i64, op: SyncOperation) needs { SQLite } fails { Issue } {
+    let payload = std.json.encode(op)
+    if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
+    let sql = "UPDATE sync_outbox SET operation=?,payload=? WHERE position=?"
+    let count = db_apply(db, sql, [.Some(op.operation.clone()), .Some(payload), .Some("$position")])?
+    if count != 1 { fail corrupt_data() }
+}
+
+priv fn replay_pending(db: u64, plan: RebasePlan, incoming: SyncOperation, move boundary: Option<SyncBoundary>)
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let scoped = db_table(db, "document_scope")?
+    let state = ReplayState { boundary }
+    for change in incoming.changes {
+        if scoped { for id in change.removed { let _ = state.removed.insert(id.clone()) } }
+        for row in change.rows { if row.crdt.is_none() { state.origins.insert(row.id.clone(), .None) } }
+    }
+    for position in plan.positions {
+        let (local, old) = pending_change(db, position)?
+        let (changes, prior) = merge_documents(db, old, local.changes, plan.entries, mut state)?
+        let next = outgoing(db, changes, local.workspace, false)?
+        install_document_changes(db, changes)?
+        replace_pending(db, position, next)?
+        let _ = db_apply(db, "DELETE FROM sync_pending WHERE position=?", [.Some("$position")])?
+        for change in changes {
+            let sql = "INSERT INTO sync_pending VALUES(?,?,0)"
+            let _ = db_apply(db, sql, [.Some(change.id.clone()), .Some("$position")])?
+            set_sync_version(db, change.id, next.operation)?
+        }
+        record_previous(db, prior, position, changes)?
+    }
+}
+
+priv fn prepare_legacy_queue(db: u64) -> bool needs { SQLite } fails { Issue } {
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    let positions = db_query(db, "SELECT position FROM sync_previous ORDER BY position", [])?
+    if positions.is_empty() { db_rollback(db); return false }
+    for record in positions {
+        let pos = record.number(0)?
+        let raw = db_one(db, "SELECT payload FROM sync_outbox WHERE position=?", [.Some("$pos")])?.string(0)?
+        let op = decode_sync(raw)?
+        let changed = false
+        for i in 0..op.changes.len() {
+            for j in 0..op.changes[i].rows.len() {
+                if op.changes[i].rows[j].crdt.is_none() { continue }
+                op.changes[i].rows[j].crdt = .None
+                changed = true
+            }
+        }
+        if changed { replace_pending(db, pos, op)? }
+    }
+    db_exec(db, "DELETE FROM sync_previous; DELETE FROM sync_crdt; COMMIT")?
+    true
+}
+
+priv fn preserves_ranks(db: u64, change: SyncChange) -> bool needs { SQLite } fails { Issue } {
+    let sql = "SELECT document_id,parent_id,rank FROM rows WHERE id=?"
+    for row in change.rows {
+        let prior = db_query(db, sql, [.Some(row.id.clone())])?
+        if prior.is_empty() { continue }
+        if prior[0].string(0)? != change.id || prior[0].optional(1)? != row.parent ||
+           prior[0].string(2)? != row.rank { return false }
+    }
+    true
+}
+
+// Old queues have no predecessor snapshots. Only disjoint rows with
+// unchanged layout can be replayed without guessing the original edit.
+priv fn rebase_legacy(db: u64, change: SyncChange, op: SyncOperation) -> str needs { SQLite, RankEntropy } fails { Issue } {
+    let previous = sync_version(db, change.id)?
+    let expected = change.base.clone()
+    let next = op.operation.clone()
+    let position = 0i64
+    let changed = Set.new<str>()
+    for row in change.rows { let _ = changed.insert(row.id.clone()) }
+    let sql = r#"SELECT p.position,p.mergeable,q.payload FROM sync_pending p
+        JOIN sync_outbox q ON p.position=q.position WHERE p.entry=? AND p.position>? ORDER BY p.position LIMIT 1"#
+    loop {
+        let rows = db_query(db, sql, [.Some(change.id.clone()), .Some("$position")])?
+        if rows.is_empty() { break }
+        if position == 0 && (op.changes.len() != 1 || change.kind != "document" || change.base.is_none() ||
+            changed.is_empty() || !change.removed.is_empty() || !preserves_ranks(db, change)?) { fail sync_conflict() }
+        position = rows[0].number(0)?
+        let local = decode_sync(rows[0].string(2)?)?
+        if rows[0].number(1)? != 1 || local.changes.len() != 1 || local.changes[0].id != change.id ||
+           local.changes[0].base != expected || local.changes[0].parent != change.parent ||
+           local.changes[0].name != change.name { fail sync_conflict() }
+        for row in local.changes[0].rows { if changed.contains(row.id) { fail sync_conflict() } }
+        expected = .Some(local.operation.clone())
+        local.changes[0].base = .Some(next.clone())
+        local.operation = uuid()
+        next = local.operation.clone()
+        replace_pending(db, position, local)?
+    }
+    if previous != expected { fail sync_conflict() }
+    next
+}

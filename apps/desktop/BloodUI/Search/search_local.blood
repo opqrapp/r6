@@ -1,0 +1,113 @@
+namespace outline
+
+priv fn search_append_comments(mut doc: FindDocument, headings: Map<str, str>, messages: Vec<VisibleComment>) {
+    for message in messages {
+        if message.document != doc.id { continue }
+        doc.parts.push(FindPiece { kind: FIND_COMMENT, text: message.body.clone(), row: message.row.clone(),
+                                   offset: message.start, anchor_length: message.len, thread: message.thread.clone(),
+                                   message: message.id.clone(), parent: headings.lookup(message.row) ?? "" })
+    }
+}
+
+priv fn search_local_document(source: FindSource, entry: WorkspaceEntry, move path: str, rows: Vec<WorkspaceRow>,
+                              messages: Vec<VisibleComment>, version: PrivateVersion) -> FindDocument fails { Issue } {
+    let doc = FindDocument { workspace: source.id.clone(), id: entry.id.clone(), title: entry.name.clone(),
+                             path, personal: entry.personal }
+    if entry.personal && version.local == entry.revision { doc.private_revision = version.remote }
+    let headings = index_find_rows(mut doc, rows, source.titles)?
+    search_append_comments(mut doc, headings, messages)
+    doc
+}
+
+priv fn search_documents(mut snapshot: FindSnapshot, space: Workspace, source: FindSource, personal: bool,
+                         entries: Vec<WorkspaceEntry>, paths: Map<str, str>)
+    needs { SQLite, FindText } fails { Issue } {
+    let db = if personal { space.personal_db } else { space.db }
+    if db == 0 { return }
+    let notes = comment_snapshot(db)?
+    let versions = Map.new<str, PrivateVersion>()
+    if personal {
+        versions = private_versions(db, "")?
+        for id in versions.keys_view() {
+            if versions.get_view(id) is .Some(v) && private_closing(v) { let _ = snapshot.closing.insert(id.clone()) }
+        }
+    } else if sync_binding(db)?.is_some() {
+        snapshot.seq = sync_cursor(db)?
+        snapshot.comments = notes.cursor
+        snapshot.pending_messages = move notes.pending
+        for row in db_query(db, "SELECT DISTINCT entry FROM sync_pending", [])? {
+            let _ = snapshot.pending_documents.insert(row.string(0)?)
+        }
+    }
+    let grouped = Map.new<str, Vec<VisibleComment>>()
+    for note in move notes.messages {
+        let id = note.document.clone()
+        let messages = grouped.take_or_default(id)
+        messages.push(move note)
+        grouped.insert(move id, move messages)
+    }
+    for entry in entries {
+        if entry.personal != personal || entry.kind != "document" || snapshot.closing.contains(entry.id) { continue }
+        let .Some(path) = paths.lookup(entry.id) else { continue }
+        if FindText.cancelled() { fail find_changed() }
+        let version = versions.lookup(entry.id) ?? PrivateVersion {}
+        let messages = grouped.remove(entry.id) ?? []
+        let rows = db_rows(db, entry.id)?
+        snapshot.documents.push(search_local_document(source, entry, move path, rows, messages, version)?)
+    }
+}
+
+priv fn check_search_binding(space: Workspace, source: FindSource) needs { SQLite } fails { Issue } {
+    if space.id != source.local || space.root != source.root { fail find_revoked() }
+    let binding = db_binding(space.db)?
+    if binding != source.binding { fail find_revoked() }
+    let grant = ""
+    if binding is .Some(link) && link.account is .Some(owner) { grant = owner.document.clone() }
+    if grant != source.grant { fail find_revoked() }
+}
+
+// All documents, versions and pending edits come from the same SQLite
+// snapshots. Each worker opens its own read-only connections.
+priv fn search_local(source: FindSource) -> FindSnapshot needs { Disk, SQLite, RankEntropy, FindText } fails { Issue } {
+    if source.root.is_empty() { return FindSnapshot {} }
+    let space = open_package(source.root, false, true)?
+    defer close_package(space)
+    db_exec(space.db, "BEGIN")?
+    defer db_rollback(space.db)
+    check_search_binding(space, source)?
+    if source.grant.is_empty() { attach_personal(mut space, false, true)? }
+    if space.personal_db != 0 { db_exec(space.personal_db, "BEGIN")? }
+    defer { if space.personal_db != 0 { db_rollback(space.personal_db) } }
+    let entries = db_explorer_entries(space)?
+    let paths = search_paths(source.title, source.grant, entries)?
+    let result = FindSnapshot {}
+    search_documents(mut result, space, source, false, entries, paths)?
+    if source.grant.is_empty() { search_documents(mut result, space, source, true, entries, paths)? }
+    result
+}
+
+priv fn search_file_identity(root: str) -> str needs { Disk } fails { Issue } {
+    if file_stat(root)?.kind != 1 { fail file_error() }
+    let file = "$root/workspace.sqlite"
+    let main = file_stat(file)?
+    let journal = file_stat("$file-wal")?
+    if main.kind != 2 || main.links != 1 || (journal.kind != 0 && journal.kind != 2) { fail file_error() }
+    "${main.identity}/${journal.identity}"
+}
+
+priv fn search_version(space: Workspace) -> FindVersion needs { SQLite, Disk } fails { Issue } {
+    let version = FindVersion { file: search_file_identity(space.root)? }
+    if space.db == 0 { return FindVersion {} }
+    version.changes = db_one(space.db, "PRAGMA data_version", [])?.number(0)?
+    version.writes = db_one(space.db, "SELECT total_changes()", [])?.number(0)?
+    if !space.grant.is_empty() { return version }
+    if space.personal_db == 0 {
+        let binding = db_binding(space.db)? ?? SyncBinding { server: "", workspace: "" }
+        if file_stat(personal_path(space, binding))?.kind != 0 { return FindVersion {} }
+        return version
+    }
+    version.private_file = search_file_identity(space.personal_root)?
+    version.private_changes = db_one(space.personal_db, "PRAGMA data_version", [])?.number(0)?
+    version.private_writes = db_one(space.personal_db, "SELECT total_changes()", [])?.number(0)?
+    version
+}

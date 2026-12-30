@@ -1,0 +1,105 @@
+namespace outline
+
+priv fn legacy_queue(space: Workspace, id: str, binding: SyncBinding)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let db = space.db
+    let .Some(first) = pending_sync(db)? else { fail sync_invalid() }
+    fixture_edit(space, id, 0, "가")?
+    fixture_edit(space, id, 0, "가나다")?
+    assert prepare_legacy_queue(db)? && pending_sync(db)? == .Some(first.clone())
+    for i in 1..4 {
+        let .Some(raw) = pending_sync(db)? else { fail sync_invalid() }
+        assert !prepare_legacy_queue(db)? && pending_sync(db)? == .Some(raw.clone())
+        let op = decode_sync(raw)?
+        validate_sync(op, binding)?
+        for item in op.changes { for row in item.rows { assert row.crdt.is_none() } }
+        test_broadcast(db, [db], i.to_i64())?
+    }
+    assert pending_sync(db)?.is_none()
+    fixture_edit(space, id, 0, "가👩🏽‍💻나다")?
+    let .Some(raw) = pending_sync(db)? else { fail sync_invalid() }
+    let row = decode_sync(raw)?.changes[0].rows[0]
+    assert row.crdt.is_some() && row.content[0].text == .Some("가👩🏽‍💻나다")
+}
+
+priv fn legacy_siblings(f: SyncFixture, conflict: bool, seed: bool)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let label = if conflict { "이전 중복" } else { "이전 구분자" }
+    let name = if seed { "$label 원본" } else { "$label 생성" }
+    let space = fixture_store(f, name, true)?
+    defer close_package(space)
+    let db = space.db
+    let binding = SyncBinding { server: "https://example.invalid", workspace: space.id.clone() }
+    let first = create_entry(space, "document", "한\u{301}\u{0F75}", .None, [], .None)?
+    if !seed {
+        fixture_connect(mut space, binding, true)?
+        test_broadcast(db, [db], 1)?
+    }
+    let second = create_entry(space, "document", "원래 이름", .None, [], .None)?
+    let old = if conflict { "한\u{0F71}\u{0F74}\u{301}" } else { "이전/\u{301}문서" }
+    assert (try update_entry(space, second.id, old, .None)) is .Err(_)
+    let _ = db_apply(db, "UPDATE entries SET name=? WHERE id=?", [.Some(old.clone()), .Some(second.id.clone())])?
+    if seed { fixture_connect(mut space, binding, true)? }
+    else {
+        let .Some(raw) = pending_sync(db)? else { fail sync_invalid() }
+        let creation = decode_sync(raw)?
+        creation.changes[0].name = old.clone()
+        let _ = db_apply(db, "UPDATE sync_outbox SET payload=?", [.Some(std.json.encode(creation))])?
+    }
+    let copy = fixture_store(f, name, false)?
+    defer close_package(copy)
+    fixture_connect(mut copy, binding, false)?
+    let .Some(rejected) = pending_sync(copy.db)? else { fail sync_invalid() }
+    assert (try repair_rejected_names(copy.db, rejected, conflict)) is .Err(_)
+    let target = if seed || conflict { "정정" } else { first.name.clone() }
+    if seed {
+        update_entry(copy, second.id, target, .None)?
+        update_entry(copy, first.id, "다른 문서", .None)?
+    } else {
+        update_entry(copy, first.id, "다른 문서", .None)?
+        update_entry(copy, second.id, target, .None)?
+    }
+    let sql = "SELECT payload FROM sync_outbox ORDER BY position"
+    let before = db_query(db, sql, [])?
+    assert before[0].string(0)? == rejected
+    assert repair_rejected_names(db, rejected, conflict)? && !repair_rejected_names(db, rejected, conflict)?
+    let after = db_query(db, sql, [])?
+    assert after.len() == 3
+    for j in 1..after.len() { assert before[j].string(0)? == after[j].string(0)? }
+    let fixed = decode_sync(after[0].string(0)?)?
+    let expected = if conflict { "다른 문서" } else { first.name.clone() }
+    for change in fixed.changes {
+        if change.id == first.id {
+            assert change.name == expected
+        } else if seed || conflict { assert change.name == target }
+        else { assert change.name.starts_with("이름 변경 중") }
+    }
+    for _ in 0..after.len() { test_broadcast(db, [db], sync_cursor(db)? + 1)? }
+    let entries = db_entries(db)?
+    assert entries[0].name == "다른 문서" && entries[1].name == target
+    assert pending_sync(db)?.is_none()
+}
+
+test "legacy sync downgrades an offline queue once and resumes atom edits after the server upgrades" {
+    provide { ServerFixture, SQLite, Disk, RankEntropy } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        let space = fixture_store(f, "구형", true)?
+        defer close_package(space)
+        let entry = create_entry(space, "document", "이전 버전", .None, [], .None)?
+        let binding = SyncBinding { server: "https://example.invalid", workspace: space.id.clone() }
+        fixture_connect(mut space, binding, true)?
+        legacy_queue(space, entry.id, binding)?
+    }
+}
+
+test "legacy sync repairs only the rejected bytes after a separator or normalized sibling collision" {
+    provide { ServerFixture, SQLite, Disk, RankEntropy } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        for conflict in [true, false] {
+            legacy_siblings(f, conflict, true)?
+            legacy_siblings(f, conflict, false)?
+        }
+    }
+}

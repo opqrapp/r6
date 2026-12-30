@@ -1,0 +1,188 @@
+namespace outline
+
+priv shareable extern service WorktreeFixture {
+    fn brand() -> bool = "dp_profile_brand"
+    fn isolated(support: [u8]) -> bool = "dp_profile_isolated"
+    fn seed(directory: [u8], token: [u8], account: [u8], mut out: [u8]) -> u64 = "dp_profile_seed"
+    fn link(source: [u8], destination: [u8], hard: bool) -> bool = "dp_profile_link"
+    fn clear(suite: [u8]) = "dp_profile_clear"
+    fn pause() = "dp_profile_pause"
+    fn report(message: [u8]) = "dp_profile_report"
+}
+
+priv fn worktree_identity(mut b: Backend, folder: str, name: str) needs { WorktreeFixture, RankEntropy } fails { Issue } {
+    let token = uuid()
+    let output = Vec.filled<u8>(65536, 0)
+    let n = WorktreeFixture.seed(std.bytes.of_str(folder), std.bytes.of_str(token), std.bytes.of_str(name), mut output)
+    if n == 0 || n > output.len() { fail invalid_account() }
+    let profile = account_decode<AccountProfile>(output[0..n])?
+    if profile.email != "$name@example.invalid" || !account_profile_valid(profile, profile.user) { fail invalid_account() }
+    b.api.user = profile.user.clone()
+    b.api.token = token
+    b.profile = move profile
+}
+
+priv fn worktree_register(mut b: Backend, name: str, original: str)
+        -> WorkspaceCopy needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
+    let copy = registration_copy(mut b.library, b.api, b.profile, name, b.profile.personal, original)?
+    let task = LibraryTask { action: "register", api: b.api.clone(), profile: b.profile.clone(), item: .Some(copy.clone()) }
+    let key = start_library_worker(mut b, task)?
+    let .Some(data) = worker_collect(key, true)? else { fail worker_error() }
+    let .Ok(reply) = try std.json.decode<LibraryReply>(data) else { fail invalid_account() }
+    if reply.error is .Some(issue) { fail issue.clone() }
+    let .Some(remote) = reply.choice else { fail invalid_account() }
+    if remote.org != b.profile.personal || remote.name != copy.name { fail invalid_account() }
+    copy.remoteID = .Some(remote.id.clone())
+    copy.access = workspace_access(remote)
+    remember_copy(mut b.library, copy)?
+    copy
+}
+
+priv fn worktree_sync(mut b: Backend, store: Workspace) needs { Workers, SQLite } fails { Issue } {
+    let .Some(binding) = sync_binding(store.db)? else { fail sync_invalid() }
+    let key = issue_id(mut b)
+    let task = SyncTask { api: b.api.clone(), id: store.id.clone(), root: store.root.clone(), binding, writable: true }
+    worker_submit(key, 2, std.json.encode(task))?
+    let .Some(data) = worker_collect(key, true)? else { fail worker_error() }
+    let .Ok(report) = try std.json.decode<SyncReport>(data) else { fail sync_invalid() }
+    if report.error is .Some(issue) { fail issue.clone() }
+}
+
+priv fn worktree_resume(mut b: Backend, store: Workspace)
+        needs { Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let .Some(binding) = sync_binding(store.db)? else { fail sync_invalid() }
+    let entries = db_entries(store.db)?
+    if entries.len() != 1 { fail invalid_entry() }
+    let folder = app_folder(b.library.app, "Workspaces")?
+    let peer = open_package("$folder/재개.r6workspace", true, false)?
+    defer close_package(peer)
+    enable_sync(peer.db, binding, false)?
+    worktree_sync(mut b, peer)?
+    let sender = store.clone()
+    sender.server = binding.server.clone()
+    sender.remote = binding.workspace.clone()
+    for name in ["일시 정지 후 재개", "다시 열어 자동 연결"] {
+        update_entry(sender, entries[0].id, name, .None)?
+        worktree_sync(mut b, sender)?
+        let old = db_entries(peer.db)?
+        if old.len() != 1 || old[0].name == name { fail sync_invalid() }
+        worktree_sync(mut b, peer)?
+        let updated = db_entries(peer.db)?
+        if updated.len() != 1 || updated[0].name != name || sync_cursor(peer.db)? != sync_cursor(sender.db)? {
+            fail sync_invalid()
+        }
+    }
+}
+
+priv fn worktree_copy(mut b: Backend, restart: bool)
+        needs { SQLite, Disk, Defaults, RankEntropy, Workers, WorktreeFixture, Helper } fails { Issue } {
+    let app = b.library.app.clone()
+    b.library = load_library(app, b.api, b.suite)?
+    if restart {
+        if b.library.copies.is_empty() { fail invalid_entry() }
+        let store = open_package(b.library.copies[0].path, false, false)?
+        defer close_package(store)
+        if pending_sync(store.db)?.is_none() { fail sync_invalid() }
+        worktree_sync(mut b, store)?
+        if pending_sync(store.db)?.is_some() || sync_cursor(store.db)? != 2 { fail sync_invalid() }
+        worktree_resume(mut b, store)?
+        return
+    }
+    let root = app_folder(app, "")?
+    let folder = app_folder(app, "Workspaces")?
+    let outside = "$root/Workspaces-other"
+    let shortcut = "$folder/외부 링크"
+    create_folder(outside)?
+    if !WorktreeFixture.link(std.bytes.of_str(outside), std.bytes.of_str(shortcut), false) { fail file_error() }
+    for path in [outside.clone(), shortcut.clone(), app.support.clone()] {
+        let foreign = "$path/외부.r6workspace"
+        if (try check_path(app, foreign, "Workspaces")) is .Ok(_) || file_stat(foreign)?.kind != 0 { fail file_error() }
+    }
+    let path = "$folder/기존.r6workspace"
+    let store = open_package(path, true, false)?
+    defer close_package(store)
+    for address in ["http://127.0.0.1:8787", "https://example.org", channel_origin(CHANNEL_BETA), channel_origin(CHANNEL_PROD)] {
+        let binding = SyncBinding { server: address.clone(), workspace: store.id.clone() }
+        if (try sync_request(b.api, binding, "HEAD", "changes", 0)) is .Ok(_) { fail invalid_account() }
+    }
+    let original = create_entry(store, "document", "원본", .None, [workspace_text("가져오기")], .None)?
+    let copy = worktree_register(mut b, "기존 자료 가져오기", path)?
+    let imported = open_package(copy.path, false, true)?
+    defer close_package(imported)
+    if db_binding(store.db)?.is_some() || store.id == imported.id || store.root == imported.root ||
+       !workspace_index(db_entries(imported.db)?).contains(original.id) || !workspace_index(db_entries(store.db)?).contains(original.id) {
+        fail invalid_entry()
+    }
+    let next = worktree_register(mut b, "재시작 확인", "")?
+    if b.api.local { return }
+    let active = open_package(next.path, false, false)?
+    defer close_package(active)
+    let .Some(remote) = next.remoteID else { fail invalid_account() }
+    active.server = b.api.server.clone()
+    active.remote = remote.clone()
+    active.org = next.organizationID.clone()
+    worktree_sync(mut b, active)?
+    Helper.stop()
+    let _ = create_entry(active, "document", "종료 중 작성", .None, [workspace_text("종료 중 작성")], .None)?
+    if pending_sync(active.db)?.is_none() || (try worktree_sync(mut b, active)) is .Ok(_) { fail sync_invalid() }
+}
+
+// A local-only helper never publishes the account's default workspace.
+// Exercise saved Google credentials against a separate disposable sync server.
+priv fn worktree_login_server(mut b: Backend)
+        needs { WorktreeFixture, RankEntropy, Disk, Helper } fails { Issue } {
+    Helper.stop()
+    let folder = app_folder(b.library.app, "LoginServer")?
+    let key = uuid()
+    let address = Vec.filled<u8>(32, 0)
+    let size = Helper.start(std.bytes.of_str(folder), std.bytes.of_str(key), false, mut address)
+    if size == 0 || size > address.len() || !valid_loopback(address[0..size]) { fail invalid_account() }
+    address.truncate(size)
+    let .Ok(server) = try std.text.from_utf8(address) else { fail invalid_account() }
+    b.api = AccountAPI { server, worktree: key }
+    worktree_identity(mut b, folder, "saved")?
+}
+
+priv fn run_worktree_profile(mut b: Backend)
+        needs { WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults, Helper, ChannelStorage,
+                DocumentImages, FindText } fails { Issue } {
+    let app = app_paths()?
+    let local = disk_value(9, "local")? == "1"
+    let product = channel_value(1, []) ?? ""
+    if product != "스페이서" || !WorktreeFixture.brand() {
+        fail Issue { message: "제품 이름과 앱 아이콘을 확인하세요." }
+    }
+    if !WorktreeFixture.isolated(std.bytes.of_str(app.support)) ||
+       worktree_mode(app.bundle) != (if local { 1u64 } else { 2u64 }) { fail invalid_account() }
+    initialize_host(mut b)?
+    errdefer { stop_backend(mut b) }
+    if b.api.local != local || b.auth.subtitle.is_empty() || b.api.worktree.is_empty() { fail invalid_account() }
+    let restart = disk_value(9, "--restart")? == "1"
+    if local && (restart || disk_value(9, "--local-login")? == "1") {
+        worktree_local_login(mut b)?
+        return
+    }
+    defer { WorktreeFixture.clear(std.bytes.of_str(app.bundle)) }
+    let directory = app_folder(app, "Server")?
+    worktree_identity(mut b, directory, "worktree")?
+    worktree_copy(mut b, restart)?
+    if local && disk_value(9, "--sync-keychain")? == "1" {
+        worktree_login_server(mut b)?
+        worktree_saved_login(mut b)?
+    }
+    stop_backend(mut b)
+}
+
+@export("r6_check_worktree")
+pub fn check_worktree(handle: u64) -> bool {
+    std.hot.try_with_box_mut<Backend, bool>(handle) { mut b =>
+        provide { WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults, Helper, ChannelStorage,
+                  DocumentImages, FindText } {
+            if (try run_worktree_profile(mut b)) is .Err(issue) {
+                WorktreeFixture.report(std.bytes.of_str(issue.message))
+                return false
+            }
+            true
+        }
+    } ?? false
+}

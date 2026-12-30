@@ -1,0 +1,160 @@
+namespace outline
+
+@derive(Eq)
+priv struct SyntaxFrame {
+    language: str
+    mode: u64 = 0
+    delimiter: str = ""
+    root: u64 = 0
+    opening: u64 = 0
+}
+
+priv struct SyntaxPaint {
+    tokens: Vec<CodeInk> = []
+    byte: u64 = 0
+    column: u64 = 0
+}
+
+// Pattern positions are UTF-8 byte offsets. Convert only ordered token edges
+// so each scalar is visited once even on lines with many colored spans.
+priv fn syntax_column(mut paint: SyntaxPaint, text: str, end: u64) -> u64 {
+    assert paint.byte <= end && end <= text.len()
+    while paint.byte < end {
+        paint.column += if text.byte(paint.byte) >= 240 { 2 } else { 1 }
+        paint.byte = syntax_next(text, paint.byte)
+    }
+    assert paint.byte == end
+    paint.column
+}
+
+priv fn syntax_emit(mut paint: SyntaxPaint, text: str, first: u64, end: u64, color: u64) {
+    if first >= end || color == 0 { return }
+    let start = syntax_column(mut paint, text, first)
+    let len = syntax_column(mut paint, text, end) - start
+    let n = paint.tokens.len()
+    if n > 0 {
+        let last = paint.tokens[n - 1]
+        if last.color == color && last.start + last.len == start {
+            paint.tokens[n - 1].len += len
+            return
+        }
+    }
+    paint.tokens.push(CodeInk { start, len, color })
+}
+
+priv fn syntax_paint(mut paint: SyntaxPaint, text: str, start: u64, end: u64,
+                    color: u64, captures: Vec<u64>, m: SyntaxMatch) {
+    let pos = start
+    for i in 0..captures.len() {
+        let left = m.slots[2 * i + 2]
+        let right = m.slots[2 * i + 3]
+        if captures[i] == 0 || left < pos || right <= left || right > end { continue }
+        syntax_emit(mut paint, text, pos, left, color)
+        syntax_emit(mut paint, text, left, right, captures[i])
+        pos = right
+    }
+    syntax_emit(mut paint, text, pos, end, color)
+}
+
+priv fn syntax_transition(mut stack: Vec<SyntaxFrame>, text: str, m: SyntaxMatch, entry: SyntaxEntry, index: u64) {
+    let last = stack.len() - 1
+    if entry.rule.pop {
+        if last > stack[last].root { stack.truncate(last) }
+        return
+    }
+    if entry.rule.replace {
+        stack[last].mode = entry.target
+        return
+    }
+    if stack.len() >= 128 { return }
+    let delimiter = if entry.rule.delimiter > 0 { syntax_capture(m, text, entry.rule.delimiter) } else { "" }
+    if !entry.rule.embed.is_empty() {
+        let name = if entry.rule.embed == r#"$2"# { syntax_capture(m, text, 2) } else { entry.rule.embed.clone() }
+        stack.push(SyntaxFrame { language: syntax_embedded(name), delimiter, root: last + 1, opening: index })
+    } else if !entry.rule.target.is_empty() {
+        let language = stack[last].language.clone()
+        let root = stack[last].root
+        stack.push(SyntaxFrame { language, mode: entry.target, delimiter, root })
+    }
+}
+
+priv fn syntax_scan(mut paint: SyntaxPaint, mut stack: Vec<SyntaxFrame>, mut m: SyntaxMatch,
+                   grammar: SyntaxGrammar, text: str, pos: u64, empty: u64) -> u64 {
+    let last = stack.len() - 1
+    let mode: view SyntaxMode = grammar.modes[stack[last].mode]
+    for index in mode.entries {
+        let entry: view SyntaxEntry = grammar.entries[index]
+        let end = syntax_match(mut m, entry.pattern, text, pos, stack[last].delimiter)
+        if end == u64.MAX {
+            if m.budget == 0 { break }
+            continue
+        }
+        if end == pos && empty >= 8 { continue }
+        let color = entry.rule.color
+        if entry.rule.words {
+            let found = if grammar.fold { entry.words.lookup(std.text.ascii_lower_str(text[pos..end].clone())) }
+                        else { entry.words.lookup(text[pos..end]) }
+            let .Some(ink) = found else { continue }
+            color = ink
+        }
+        if color == 0 {
+            color = if entry.rule.target.is_empty() { mode.color } else { grammar.modes[entry.target].color }
+        }
+        syntax_paint(mut paint, text, pos, end, color, entry.rule.captures, m)
+        syntax_transition(mut stack, text, m, entry, index)
+        return end
+    }
+    let next = syntax_next(text, pos)
+    if m.budget == 0 { next = text.len() }
+    else if syntax_has(grammar.word, text.byte(pos)) {
+        while next < text.len() && syntax_has(grammar.word, text.byte(next)) { next = syntax_next(text, next) }
+    }
+    syntax_emit(mut paint, text, pos, next, mode.color)
+    next
+}
+
+// The nearest embedded language ends at its parent's terminator even inside
+// a child string or comment. This keeps a Markdown fence local to its block.
+priv fn syntax_close(mut paint: SyntaxPaint, mut stack: Vec<SyntaxFrame>, mut m: SyntaxMatch,
+                    book: Map<str, SyntaxGrammar>, text: str, pos: u64, root: u64) -> u64 {
+    let .Some(parent) = book.get_view(stack[root - 1].language) else { assert false; return u64.MAX }
+    let entry: view SyntaxEntry = parent.entries[stack[root].opening]
+    let end = syntax_match(mut m, entry.until, text, pos, stack[root].delimiter)
+    if end != u64.MAX {
+        syntax_emit(mut paint, text, pos, end, entry.rule.end_color)
+        stack.truncate(root)
+    }
+    end
+}
+
+priv fn syntax_line(mut book: Map<str, SyntaxGrammar>, mut stack: Vec<SyntaxFrame>, text: str) -> Vec<CodeInk> {
+    let m = SyntaxMatch { budget: std.num.max(50000u64, text.len() * 128) }
+    let paint = SyntaxPaint {}
+    let pos = 0u64
+    let empty = 0u64
+    while pos < text.len() && paint.tokens.len() <= 32768 {
+        let last = stack.len() - 1
+        let root = stack[last].root
+        let end = u64.MAX
+        if root > 0 && empty < 8 { end = syntax_close(mut paint, mut stack, mut m, book, text, pos, root) }
+        if end == u64.MAX {
+            if !book.contains(stack[last].language) {
+                let name = stack[last].language.clone()
+                let grammar = syntax_grammar(name)
+                book.insert(move name, move grammar)
+            }
+            let .Some(grammar) = book.get_view(stack[last].language) else { assert false; return [] }
+            end = syntax_scan(mut paint, mut stack, mut m, grammar, text, pos, empty)
+        }
+        empty = if end == pos { empty + 1 } else { 0 }
+        pos = end
+    }
+    while stack.len() > 1 {
+        let last = stack.len() - 1
+        if last == stack[last].root { break }
+        let .Some(grammar) = book.get_view(stack[last].language) else { assert false; return [] }
+        if !grammar.modes[stack[last].mode].line { break }
+        stack.truncate(last)
+    }
+    paint.tokens
+}

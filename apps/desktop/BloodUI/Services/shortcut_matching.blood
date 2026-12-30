@@ -1,0 +1,138 @@
+namespace outline
+
+priv struct ShortcutFilter { mods: u64 = 0, name: str = "" }
+
+priv struct ShortcutQuery {
+    user: Option<bool> = .None
+    command: Option<str> = .None
+    exact: bool = false
+    terms: Vec<str> = []
+    strokes: Vec<ShortcutFilter> = []
+}
+
+priv fn shortcut_filters_for(phrase: str) -> Vec<ShortcutFilter> {
+    let keys = phrase.replace("⌃", "ctrl+").replace("⌥", "alt+").replace("⇧", "shift+").replace("⌘", "cmd+")
+    let strokes = Vec.new<ShortcutFilter>()
+    let current = ShortcutFilter {}
+    for word in shortcut_words(keys.replace("+", " ")) {
+        if !current.name.is_empty() {
+            if !strokes.is_empty() { return [] }
+            strokes.push(move current)
+            current = ShortcutFilter {}
+        }
+        let bit = shortcut_modifier(word)
+        if bit != 0 { current.mods |= bit; continue }
+        current.name = if word == "↩" { "enter" } else { word.clone() }
+        for i in 0..SHORTCUT_LABELS.len() {
+            if word == std.text.lower(SHORTCUT_LABELS[i]) { current.name = SHORTCUT_NAMES[i].clone(); break }
+        }
+    }
+    if current.name.is_empty() && current.mods == 0 { return [] }
+    strokes.push(move current)
+    strokes
+}
+
+priv fn shortcut_query(value: str) -> ShortcutQuery {
+    let result = ShortcutQuery {}
+    let words = shortcut_words(value)
+    for i in 0..words.len() {
+        let first = std.text.lower(words[i])
+        if !first.starts_with("@source:") { continue }
+        let extra = first.len() == 8 && i + 1 < words.len()
+        let who = if extra { std.text.lower(words[i + 1]) } else { first[8..first.len()].clone() }
+        if who != "user" && who != "default" && who != "system" { continue }
+        result.user = .Some(who == "user")
+        if extra { let _ = words.try_remove(i + 1) }
+        let _ = words.try_remove(i)
+        break
+    }
+    let raw = std.text.join(words, " ")
+    let phrase = std.text.lower(raw)
+    if phrase.starts_with("@command:") {
+        result.command = .Some(raw[9..raw.len()].trim())
+        return move result
+    }
+    if phrase.starts_with("@keybinding:") { phrase = phrase[12..phrase.len()].trim(); result.exact = true }
+    if phrase.len() >= 2 && phrase.starts_with("\"") && phrase.ends_with("\"") {
+        result.exact = true
+        phrase = phrase[1..phrase.len() - 1].clone()
+    }
+    result.terms = shortcut_words(phrase)
+    result.strokes = shortcut_filters_for(phrase)
+    result
+}
+
+priv fn stroke_matches(filter: ShortcutFilter, key: str, mods: u64, exact: bool) -> bool {
+    if key.is_empty() || (mods & filter.mods) != filter.mods { return false }
+    if exact && (filter.mods != mods || filter.name.is_empty()) { return false }
+    filter.name.is_empty() || filter.name == shortcut_key_name(key, false)
+}
+
+priv fn shortcut_matches_key(q: ShortcutQuery, stroke: ShortcutStroke) -> bool {
+    if q.strokes.is_empty() { return false }
+    let first = stroke_matches(q.strokes[0], stroke.key, stroke.mods, q.exact)
+    if q.strokes.len() == 2 {
+        return first && stroke_matches(q.strokes[1], stroke.second, stroke.second_mods, q.exact)
+    }
+    first || (!q.exact && stroke_matches(q.strokes[0], stroke.second, stroke.second_mods, false))
+}
+
+priv fn shortcut_text_matches(q: ShortcutQuery, cmd: ShortcutCommand, row: KeyAssignment, title: str) -> bool {
+    if q.user is .Some(user) && user != row.custom { return false }
+    if q.command is .Some(id) { return cmd.id == id }
+    if shortcut_matches_key(q, row.stroke) { return true }
+    if q.exact { return false }
+    if q.terms.is_empty() { return true }
+    let name = std.text.join(shortcut_words(title), "")
+    let source = if row.custom { "사용자" } else { "기본값" }
+    let details = std.text.lower("$name ${cmd.id} ${row.expression} $source")
+    for term in q.terms { if !details.contains(term) { return false } }
+    true
+}
+
+priv struct ShortcutOrder {
+    index: u64
+    assigned: bool
+    title: str
+    id: str
+    show: bool
+}
+
+priv fn shortcut_order(a: ShortcutOrder, b: ShortcutOrder) -> std.Ordering needs { Store } {
+    if a.assigned != b.assigned { return if a.assigned { .Less } else { .Greater } }
+    let order = Store.shortcut_compare(std.bytes.of_str(a.title), std.bytes.of_str(b.title))
+    if order == 0 { return .Less }
+    if order == 2 { return .Greater }
+    let order = std.text.cmp(a.id, b.id)
+    if order == .Equal { a.index.cmp(b.index) } else { order }
+}
+
+priv fn shortcut_matches(bindings: ShortcutBindings, value: str, precedence: bool) -> ShortcutMatches needs { Store } {
+    let lower = std.text.lower(value.trim())
+    let extra = lower == "@source:blood"
+    let q = shortcut_query(if extra { "" } else { value.clone() })
+    let results = Vec.new<ShortcutOrder>()
+    for i in 0..bindings.rows.len() {
+        let row: view KeyAssignment = bindings.rows[i]
+        let cmd: view ShortcutCommand = bindings.commands[row.command]
+        if !bindings.sync && cmd.sync_only { continue }
+        let extension = cmd.id.starts_with("r6.command.") || cmd.id == "file.downloadWorkspace"
+        if extra && !extension { continue }
+        if extension && (lower.is_empty() || lower == "@source:default") && !shortcut_customized(bindings, cmd.id) { continue }
+        let title = if cmd.category.is_empty() { cmd.title.clone() } else { "${cmd.category} › ${cmd.title}" }
+        if !shortcut_text_matches(q, cmd, row, title) { continue }
+        let show = q.command.is_some()
+        if !q.exact {
+            let id = std.text.lower(cmd.id)
+            for term in q.terms { if id.contains(term) { show = true; break } }
+        }
+        results.push(ShortcutOrder { index: i, assigned: !row.stroke.key.is_empty(), title, id: cmd.id.clone(), show })
+    }
+    if !precedence { results.sort_by { a, b => shortcut_order(a, b) } }
+    let rows = Vec.new<ShortcutMatch>()
+    for i in 0..results.len() {
+        let item: view ShortcutOrder = results[if precedence { results.len() - 1 - i } else { i }]
+        rows.push(ShortcutMatch { index: item.index, showsID: item.show })
+    }
+    ShortcutMatches { query: value.clone(), rows }
+}

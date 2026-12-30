@@ -1,0 +1,166 @@
+namespace outline
+
+priv fn test_edited(base: SyncRow, text: str) -> SyncRow needs { RankEntropy } fails { Issue } {
+    let owner = empty_owner()
+    edit_sync_row(base, sample_sync_row(text), mut owner)?
+}
+
+priv fn test_join(base: SyncRow, left: SyncRow, right: SyncRow) -> SyncRow fails { Issue } {
+    let (content, spans) = merge_body(base, left, right)?
+    let result = base.clone()
+    result.content = move content
+    result.crdt = .Some(move spans)
+    result
+}
+
+test "observed removal preserves concurrent atoms, replacement order and disjoint edits" {
+    provide { RankEntropy } {
+        let base = sample_sync_row("가나다라")
+        let a = test_edited(base, "가A나다라!")?
+        let b = test_edited(base, "가B나다라")?
+        let c = test_edited(base, "가라")?
+        let ab = test_join(base, a, b)?
+        let abc = test_join(base, ab, c)?
+        assert ab == test_join(base, b, a)? && test_join(base, a, a)? == a
+        assert abc == test_join(base, c, ab)? && abc == test_join(base, b, test_join(base, c, a)?)?
+        assert abc.content[0].text == .Some("가AB라!") || abc.content[0].text == .Some("가BA라!")
+        let end = test_edited(base, "가나다라?")?
+        let replaced = test_edited(base, "가끝")?
+        assert test_join(base, end, replaced)?.content == sample_sync_row("가끝?").content
+        let jamo = test_edited(base, "가나다라")?
+        assert test_join(base, end, jamo)?.content == sample_sync_row("가나다라?").content
+    }
+}
+
+test "editing inside prior runs preserves surviving IDs and never reuses erased IDs" {
+    provide { RankEntropy } {
+        let base = sample_sync_row("가나다라")
+        let owner = empty_owner()
+        let one = edit_sync_row(base, sample_sync_row("가1나다라"), mut owner)?
+        let two = edit_sync_row(one, sample_sync_row("가12나다라"), mut owner)?
+        let erased = edit_sync_row(two, sample_sync_row("가1나다라"), mut owner)?
+        let fresh = edit_sync_row(erased, sample_sync_row("가13나다라"), mut owner)?
+        assert row_spans(two).len() == 3 && row_spans(two)[1].count == 2
+        assert scalar_key(row_spans(two)[1], 1) != scalar_key(row_spans(fresh)[2], 0)
+        let emoji = sample_sync_row("가👩🏽‍💻다")
+        let prepend = test_edited(emoji, "한글가👩🏽‍💻다")?
+        let insertion = test_edited(emoji, "가👩🏽‍💻中다")?
+        let final = test_join(emoji, prepend, insertion)?
+        let end = units("가👩🏽‍💻中")
+        assert sync_offset(final, sync_anchor(insertion, end, false)) == end + 2
+        assert sync_offset(emoji, sync_anchor(emoji, 2, false)) == 1
+    }
+}
+
+test "concurrent marks and link changes keep original atom IDs and attachment metadata" {
+    provide { RankEntropy } {
+        let base = sample_sync_row("가👩🏽‍💻다라")
+        let a = base.clone()
+        a.content = [text_part("가👩🏽‍💻다"), text_part("라")]
+        a.content[0].marks = .Some(1)
+        let b = base.clone()
+        b.content = [text_part("가"), text_part("👩🏽‍💻"), text_part("다라")]
+        b.content[1].marks = .Some(4)
+        b.content[1].href = .Some("https://example.invalid/가")
+        let owner = empty_owner()
+        let bold = edit_sync_row(base, move a, mut owner)?
+        let link = edit_sync_row(base, move b, mut owner)?
+        let both = test_join(base, bold, link)?
+        assert both == test_join(base, link, bold)? && row_spans(both) == row_spans(base)
+        assert both.content.len() == 4 && both.content[1].text == .Some("👩🏽‍💻")
+        assert both.content[1].marks == .Some(5) && both.content[1].href == link.content[1].href
+        assert both.content[0].marks == .Some(1) && both.content[3].marks.is_none()
+        let photo = StoredPart { kind: "image", asset_id: .Some(TEST_SYNC_ID), caption: .Some("그림") }
+        let image = sample_sync_row("앞")
+        image.content.push(photo.clone())
+        image.content.push(text_part("뒤"))
+        let left = image.clone()
+        let right = image.clone()
+        left.content[0].marks = .Some(8)
+        right.content[2].marks = .Some(1)
+        let merged = test_join(image, left, right)?
+        assert merged.content[1] == photo && merged.content[0] == left.content[0] && merged.content[2] == right.content[2]
+    }
+}
+
+test "windowed matching retains thousands of untouched scalars between distant changes" {
+    provide { RankEntropy } {
+        let word = ""
+        for _ in 0..4096 { word.push("한") }
+        let base = sample_sync_row("a${word}${word}z")
+        let sides = test_edited(base, "A${word}${word}Z")?
+        let center = test_edited(base, "a${word}!${word}z")?
+        let result = test_join(base, sides, center)?
+        assert result.content[0].text == .Some("A${word}!${word}Z")
+    }
+}
+
+priv fn expanded_keys(row: SyncRow) -> Vec<str> {
+    let keys = Vec.new<str>()
+    for span in row_spans(row) {
+        for offset in 0..span.count { keys.push(scalar_key(span, offset)) }
+    }
+    keys
+}
+
+priv fn check_retained_keys(row: SyncRow, text: str) needs { RankEntropy } fails { Issue } {
+    let existing = expanded_keys(row)
+    let kept = Vec.new<str>()
+    for key in expanded_keys(test_edited(row, text)?) {
+        if existing.contains(key) { kept.push(key.clone()) }
+    }
+    assert kept == existing
+}
+
+test "sequence repeated replacements and deeply nested runs preserve IDs without crossing neighbors" {
+    provide { RankEntropy } {
+        for suffix in ["", "!"] {
+            let live = sample_sync_row(suffix)
+            let deleted = Set.new<str>()
+            let owner = empty_owner()
+            let head = ""
+            for i in 1..33 {
+                head.push("한글 ")
+                let tail = if i % 2 == 0 { "가" } else { "나" }
+                let before = expanded_keys(live)
+                let n = before.len() - suffix.len()
+                if n > 0 { let _ = deleted.insert(before[n - 1].clone()) }
+                live = edit_sync_row(live, sample_sync_row("$head$tail$suffix"), mut owner)?
+                let after = expanded_keys(live)
+                check_retained_keys(live, "$head!$tail$suffix")?
+                for j in 1..n { assert after[j - 1] == before[j - 1] }
+                if !suffix.is_empty() { assert after[after.len() - 1] == before[n] }
+                for key in after { assert !deleted.contains(key) }
+            }
+        }
+        let prefix = ""
+        for _ in 0..489 { prefix.push("8") }
+        let saved = RankSpan { prefix, start: 12, count: 4 }
+        let base = sample_sync_row("가나다라")
+        base.crdt = .Some([saved.clone()])
+        let next = test_edited(base, "가나다한글 나")?
+        let keys = expanded_keys(next)
+        for i in 0..3 { assert keys[i] == scalar_key(saved, i) }
+        assert !keys.contains(scalar_key(saved, 3))
+        check_retained_keys(next, "가나다!한글 나")?
+        check_retained_keys(next, "가나다한!글 나")?
+        let peer = edit_sync_row(base, sample_sync_row("가나다라?"), mut saved)?
+        let result = test_join(base, next, peer)?
+        assert result == test_join(base, peer, next)? && result.content[0].text == .Some("가나다한글 나?")
+        assert (try test_edited(base, "가나다!라")) is .Err(_)
+    }
+}
+
+test "sequence rejects malformed key runs, scalar count mismatches and overlaps before replay" {
+    let op = sample_sync_operation()
+    op.changes[0].rows[0] = sample_sync_row("가나다라")
+    let data = std.json.encode(op)
+    let valid = r#""rank":"8","crdt":[{"prefix":"8","start":0,"count":4}]"#
+    assert (try decode_sync(data.replace(r#""rank":"8""#, valid))) is .Ok(_)
+    for spans in [r#"[{"prefix":"8","start":0,"count":5}]"#, r#"[{"prefix":"g","start":0,"count":4}]"#,
+                  r#"[{"prefix":"8","start":-1,"count":4}]"#, r#"[{"prefix":"8","start":9223372036854775807,"count":4}]"#,
+                  r#"[{"prefix":"8","start":1,"count":2},{"prefix":"8","start":2,"count":2}]"#,
+                  r#"[{"prefix":"8","start":0,"count":9223372036854775807}]"#] {
+        assert (try decode_sync(data.replace(r#""rank":"8""#, "\"rank\":\"8\",\"crdt\":$spans"))) is .Err(_)
+    }
+}

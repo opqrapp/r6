@@ -11,5 +11,4 @@ priv const BROWSE_PICK: u64 = SYNTAX_PAIR | (0x2a4059u64 << 24) | 0xedf3fa
 priv const BROWSE_LINE: u64 = SYNTAX_PAIR | (0x393f47u64 << 24) | 0xeceef0
 priv const BROWSE_STRIPE: u64 = SYNTAX_PAIR | (0x7fade0u64 << 24) | 0x6591c6
 priv const BROWSE_SELECTED: u64 = SYNTAX_PAIR | (0xa6ccffu64 << 24) | 0x245188
-priv const BROWSE_SEARCH: u64 = SYNTAX_PAIR | (0x2d3238u64 << 24) | 0xebeef1
 priv const BROWSE_HOVER: u64 = SYNTAX_PAIR | (0x333942u64 << 24) | 0xf2f5f8

@@ -1,0 +1,132 @@
+namespace outline
+
+priv struct AttachmentOrigin {
+    space: u64
+    item: WorkspaceEntry
+    asset: str
+    session: u64 = 0
+    scalar: u64 = 0
+}
+
+priv struct PicturePaste {
+    space: u64
+    handle: u64
+    item: WorkspaceEntry
+    revision: u64
+    session: u64
+    asset: str
+    path: str
+    part: Option<StoredPart> = .None
+}
+
+priv struct Attachments {
+    previews: Map<str, AttachmentOrigin> = Map.new<str, AttachmentOrigin>()
+    pastes: Map<u64, PicturePaste> = Map.new<u64, PicturePaste>()
+}
+
+priv fn attachment_part(store: Workspace, asset: str, name: str) -> StoredPart needs { SQLite } fails { Issue } {
+    let mime = db_one(store.db, "SELECT format FROM assets WHERE id=?", [.Some(asset.clone())])?.string(0)?
+    let kind = if mime.starts_with("image/") { "image" } else if mime.starts_with("audio/") { "audio" } else { "file" }
+    StoredPart { kind, asset_id: .Some(asset.clone()), name: .Some(name.clone()) }
+}
+
+priv fn import_attachment(store: Workspace, path: str)
+    -> StoredPart needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if !path.starts_with("/") || path.contains("\0") { fail invalid_entry() }
+    let .Ok(name) = try std.path.file_name(path) else { fail invalid_entry() }
+    let asset = import_asset(store, path)?
+    attachment_part(store, asset, name)?
+}
+
+priv fn attachment_item(b: Backend, space: Workspace, handle: u64)
+    -> WorkspaceEntry needs { Disk, SQLite } fails { Issue } {
+    let item = backend_entry(b, space, handle)?
+    if !space.grant.is_empty() && space.grant != item.id { fail invalid_entry() }
+    item
+}
+
+priv fn attachment_store(b: Backend, space: Workspace, item: WorkspaceEntry, handle: u64, write: bool)
+    -> Workspace fails { Issue } {
+    let .Some(doc) = b.documents.get_view(handle) else { fail revision_conflict() }
+    if item.kind != "document" || doc.revision != item.revision || !is_uuid(item.id) { fail revision_conflict() }
+    if write && !item.personal && !item.draft { require_write(space, false)? }
+    repository_for(space, item)?
+}
+
+priv fn attachment_symbol(doc: DesktopDocument, scalar: u64) -> StoredPart fails { Issue } {
+    if scalar < DOCUMENT_TOKEN_START || scalar - DOCUMENT_TOKEN_START >= doc.symbols.parts.len() { fail missing_asset() }
+    doc.symbols.parts[scalar - DOCUMENT_TOKEN_START].clone()
+}
+
+priv fn attachment_token(mut b: Backend, handle: u64, part: StoredPart) -> str fails { Issue } {
+    let .Some(doc) = b.documents.remove(handle) else { fail revision_conflict() }
+    let result = try insert_symbols(mut doc.symbols, [part.clone()])
+    b.documents.insert(handle, move doc)
+    if result is .Ok(value) { return value.clone() }
+    let .Err(error) = result else { fail invalid_rows() }
+    fail move error
+}
+
+priv fn explorer_attachment(mut b: Backend, space: Workspace, item: WorkspaceEntry, handle: u64,
+                            target: u64, link: bool) -> str needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let store = attachment_store(b, space, item, handle, true)?
+    let origin = attachment_item(b, space, target)?
+    if origin.kind != "file" || !space.grant.is_empty() { fail invalid_entry() }
+    let .Some(asset) = origin.asset else { fail missing_asset() }
+    if link {
+        let part = StoredPart { kind: "link", file_id: .Some(origin.id.clone()), name: .Some(origin.name.clone()) }
+        return attachment_token(mut b, handle, part)?
+    }
+    let copy = if store.personal { private_attachment(space, store, asset)? } else { asset.clone() }
+    attachment_token(mut b, handle, attachment_part(store, copy, origin.name)?)?
+}
+
+priv fn attachment_labels(mut b: Backend, space: Workspace, item: WorkspaceEntry, handle: u64)
+    -> str needs { Disk, SQLite, DocumentImages } fails { Issue } {
+    let store = attachment_store(b, space, item, handle, false)?
+    let entries = db_explorer_entries(space)?
+    let .Some(doc) = b.documents.remove(handle) else { fail revision_conflict() }
+    if doc.session == 0 { doc.session = issue_id(mut b) }
+    let targets = Map.new<str, u64>()
+    let index = workspace_index(entries)
+    let seen = Set.new<u64>()
+    for row in doc.tree.rows {
+        for c in row.text.chars() {
+            let scalar = c.to_u64()
+            if scalar < DOCUMENT_TOKEN_START || scalar >= DOCUMENT_TOKEN_END || !seen.insert(scalar) { continue }
+            let .Ok(part) = try attachment_symbol(doc, scalar) else { continue }
+            if part.file_id is .Some(id) && index.contains(id) && (space.grant.is_empty() || space.grant == id) {
+                targets.insert(id.clone(), handle_for(mut b, space.key, id))
+            }
+            if part.kind != "image" || doc.pictures.contains(scalar) { continue }
+            let .Some(asset) = part.asset_id else { continue }
+            let .Ok(path) = try asset_path(store, asset) else { continue }
+            cache_document_picture(mut doc, scalar, handle, issue_id(mut b), path)
+        }
+    }
+    let labels = document_token_labels(mut doc, entries, targets)
+    b.documents.insert(handle, move doc)
+    std.json.encode(labels)
+}
+
+priv fn thumbnail_path(b: Backend, handle: u64, key: u64) -> str needs { SQLite, Disk } fails { Issue } {
+    if (try search_index_for(b, handle)) is .Ok(i) {
+        let session: view FindSession = b.finding.windows[i]
+        let .Some(asset) = session.assets.lookup(key) else { fail missing_asset() }
+        let space = b.spaces[space_index(b, session.asset_space)?]
+        let store = if session.asset_personal { personal_store(space)? } else { space.clone() }
+        return asset_path(store, asset)?
+    }
+    if b.phase != "ready" { fail invalid_entry() }
+    let space = b.spaces[space_index(b, space_for(b, handle))?]
+    let item = attachment_item(b, space, handle)?
+    let store = attachment_store(b, space, item, handle, false)?
+    let .Some(doc) = b.documents.get_view(handle) else { fail missing_asset() }
+    let .Some(asset) = document_picture_assets(doc).lookup(key) else { fail missing_asset() }
+    asset_path(store, asset)?
+}
+
+priv fn document_thumbnail(b: Backend, handle: u64, key: u64) -> u64 needs { Disk, SQLite, DocumentImages } {
+    let .Ok(path) = try thumbnail_path(b, handle, key) else { return 0 }
+    DocumentImages.thumbnail(std.bytes.of_str(path))
+}

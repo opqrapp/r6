@@ -1,0 +1,102 @@
+namespace outline
+
+@derive(std.Json)
+priv struct CommentRevision {
+    directory: MentionDirectory
+    previous: str
+    mentions: Vec<str>
+    ranges: Option<Vec<Vec<u64>>> = .None
+    revisions: Option<Map<str, str>> = .None
+}
+
+@derive(std.Json)
+priv struct CommentDraft {
+    body: str
+    mentions: Vec<str> = []
+    submittedRanges: Option<Vec<Vec<u64>>> = .None
+    agentRevisions: Option<Map<str, str>> = .None
+    conflict: bool = false
+}
+
+// Recover only picks which existed in the old body. Re-reading the directory
+// must not silently replace a previously selected agent revision.
+priv fn original_picks(revision: CommentRevision) -> Option<Vec<MentionPick>> {
+    let directory = revision.directory
+    if directory.members.len() != directory.names.len() { return .None }
+    let body = revision.previous
+    let .Some(marks) = revision.ranges else {
+        let picks = Vec.new<MentionPick>()
+        for pick in move legacy_mentions(directory, body, revision.mentions) {
+            if !mention_matches(body, pick.token).is_empty() { picks.push(move pick) }
+        }
+        return .Some(move picks)
+    }
+    if !valid_mention_ranges(body, marks, revision.mentions.len()) { return .None }
+    let members = Map.new<str, u64>()
+    for i in 0..directory.members.len() { members.insert(directory.members[i].userID.clone(), i) }
+    let seen = Map.new<str, Set<str>>()
+    let result = Vec.new<MentionPick>()
+    let pos = 0u64
+    let last = 0u64
+    for mark in marks {
+        let id = revision.mentions[mark[2]]
+        let .Some(index) = members.lookup(id) else { continue }
+        if id == directory.excluded { continue }
+        let (a, b) = byte_span(body[last..body.len()], Span { start: mark[0] - pos, len: mark[1] })?
+        let token = body[last + a..last + b].clone()
+        last += b
+        pos = mark[0] + mark[1]
+        let tokens = seen.remove(id) ?? Set.new<str>()
+        let added = tokens.insert(token.clone())
+        seen.insert(id.clone(), move tokens)
+        if !added { continue }
+        let member = directory.members[index].clone()
+        if member.agentRevision.is_some() {
+            member.agentRevision = .None
+            if revision.revisions is .Some(agents) { member.agentRevision = agents.lookup(id) }
+        }
+        result.push(MentionPick { member, token })
+    }
+    .Some(move result)
+}
+
+priv fn mention_offset(body: str) -> u64 {
+    let offset = 0u64
+    for c in body.chars() {
+        if c != 0x200b && !std.text.is_whitespace(c) { break }
+        offset += 1
+    }
+    offset
+}
+
+priv fn comment_draft(body: str, picks: Vec<MentionPick>, explicit: bool) -> CommentDraft {
+    let draft = CommentDraft { body: body.clone() }
+    let agents = Map.new<str, str>()
+    let ranges = Vec.new<Vec<u64>>()
+    let legacy = false
+    let leading = mention_offset(body)
+    for pick in picks {
+        // Only the directory pick is actionable, even when the following
+        // instruction repeats that spelling.
+        let hits: Vec<Span> = if explicit { [Span { start: 0, len: units(pick.token) }] }
+                   else { mention_matches(body, pick.token) }
+        if hits.is_empty() { continue }
+        let id = pick.member.userID
+        let index = for i in 0..draft.mentions.len() {
+            if draft.mentions[i] == id { break i }
+        } else { draft.mentions.len() }
+        if index == draft.mentions.len() { draft.mentions.push(id.clone()) }
+        if pick.member.agentRevision is .Some(version) {
+            if agents.lookup(id) is .Some(old) && old != version { draft.conflict = true }
+            agents.insert(id.clone(), version.clone())
+        }
+        if pick.token.contains(" ") { legacy = true }
+        for hit in hits { ranges.push([hit.start - leading, hit.len, index]) }
+    }
+    if !ranges.is_empty() && !legacy {
+        ranges.sort_by { a, b => a[0].cmp(b[0]) }
+        draft.submittedRanges = .Some(move ranges)
+    }
+    if !agents.is_empty() { draft.agentRevisions = .Some(move agents) }
+    draft
+}

@@ -1,0 +1,31 @@
+namespace outline
+
+priv struct ClipboardItem {
+    entry: WorkspaceEntry
+    rows: Vec<WorkspaceRow> = []
+}
+
+// The system clipboard contains only the marker. The capture expires on
+// workspace/account teardown or successful completion of a cut.
+priv struct DesktopClipboard {
+    store: str = ""
+    marker: str = ""
+    cutting: bool = false
+    items: Vec<ClipboardItem> = []
+}
+
+priv fn validate_clipboard(clip: DesktopClipboard, entries: Vec<WorkspaceEntry>, parent: Option<str>) fails { Issue } {
+    let index = workspace_index(entries)
+    for item in clip.items {
+        let source: view WorkspaceEntry = item.entry
+        if !clip.cutting { validate_creation(source.kind, parent.is_none())? }
+        let .Some(now) = index.get_view(source.id) else { fail revision_conflict() }
+        if now.kind != source.kind || now.personal != source.personal || now.draft != source.draft ||
+           now.asset != source.asset || (clip.cutting && (now.name != source.name || now.parent != source.parent)) {
+            fail Issue { message: "원본 항목이 바뀌었습니다. 다시 선택해 주세요." }
+        }
+        if !allows_parent(index, source.id, parent) {
+            fail Issue { message: "컬렉션을 자기 자신이나 하위 컬렉션으로 옮길 수 없습니다." }
+        }
+    }
+}

@@ -1,0 +1,178 @@
+namespace outline
+
+priv fn welcome_document(space: Workspace) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let lines: Vec<str> = [
+        "스페이서에 오신 것을 환영합니다.",
+        "떠오른 생각을 한 줄씩 적어 보세요. Return을 누르면 다음 항목이 생깁니다.",
+        "Tab으로 세부 내용을 넣고 Shift + Tab으로 한 단계 위로 옮길 수 있어요.",
+        "이번 주에 해 보고 싶은 일", "아침에 동네 한 바퀴 걷기", "읽고 싶은 책 한 권 고르기",
+        "이 문서를 자유롭게 고쳐 보세요. 변경 내용은 자동으로 저장됩니다."
+    ]
+    let rows = Vec.new<WorkspaceRow>()
+    for i in 0..lines.len() {
+        let row = workspace_text(lines[i])
+        if i != 0 && i != 3 && i != 6 { row.depth = 1 }
+        rows.push(move row)
+    }
+    let _ = create_entry(space, "document", "스페이서 소개", .None, rows, .None)?
+}
+
+priv fn registration_copy(mut library: Library, api: AccountAPI, profile: AccountProfile, name: str,
+                          group: str, source: str) -> WorkspaceCopy needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let title = name.trim()
+    if !valid_space_name(title) || managed_organization(profile, group).is_none() { fail invalid_entry() }
+    let path = library_destination(library, title)?
+    if !source.is_empty() {
+        let _ = check_path(library.app, source, "Workspaces")?
+        let lock = lease_package(source)?
+        defer { let _ = Disk.close(lock, false) }
+        let original = open_package(source, false, true)?
+        defer close_package(original)
+        if db_binding(original.db)?.is_some() { fail revision_conflict() }
+        if !Disk.change(5, std.bytes.of_str(source), std.bytes.of_str(path)) { fail file_error() }
+    }
+    let store = open_package(path, source.is_empty(), false)?
+    defer close_package(store)
+    if db_binding(store.db)?.is_some() { fail revision_conflict() }
+    if !source.is_empty() {
+        store.id = uuid()
+        let _ = db_apply(store.db, "UPDATE workspace SET id=?,name=?", [.Some(store.id.clone()), .Some(title.clone())])?
+    }
+    if !api.local { check_seed_size(store.db)? }
+    let item = WorkspaceCopy { name: title.clone(), path: store.root.clone(), localID: store.id.clone(),
+                               organizationID: group.clone(), requestID: uuid(), isRecovery: .Some(false) }
+    // A lost HTTP response must be retried with the same request ID.
+    remember_copy(mut library, item)?
+    item
+}
+
+priv fn resume_registration(api: AccountAPI, profile: AccountProfile, item: WorkspaceCopy) -> AccountWorkspace
+    needs { HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    if item.remoteID.is_some() || managed_organization(profile, item.organizationID).is_none() { fail invalid_entry() }
+    let lease = lease_package(item.path)?
+    defer { let _ = Disk.close(lease, false) }
+    let store = open_package(item.path, false, false)?
+    defer close_package(store)
+    if store.id != item.localID { fail revision_conflict() }
+    let existing = db_binding(store.db)?
+    let owner = WorkspaceAccount { user: api.user.clone(), org: item.organizationID.clone(), local_only: api.local }
+    if existing is .Some(prior) && (prior.server != api.server || prior.account != .Some(owner)) {
+        fail revision_conflict()
+    }
+    let remote = account_register(api, item.organizationID, item.name, item.requestID)?
+    let binding = choose_binding(api, profile, remote)?
+    if existing != .Some(binding.clone()) && (existing.is_some() || remote.published) { fail revision_conflict() }
+    enable_sync(store.db, binding, true)?
+    remote
+}
+
+priv fn populate_download(key: u64, api: AccountAPI, binding: SyncBinding, path: str)
+    needs { Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let space = open_package(path, true, false)?
+    defer close_package(space)
+    let .Some(account) = binding.account else { fail invalid_account() }
+    space.server = binding.server.clone()
+    space.remote = binding.workspace.clone()
+    space.org = account.org.clone()
+    space.grant = account.document.clone()
+    space.local_only = account.local_only
+    if api.local { welcome_document(space)? }
+    enable_sync(space.db, binding, api.local)?
+    if !api.local { sync_download(key, api, space)? }
+}
+
+priv fn library_download(key: u64, api: AccountAPI, profile: AccountProfile, remote: AccountWorkspace, path: str)
+    needs { Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let binding = choose_binding(api, profile, remote)?
+    if worker_cancelled(key) || file_stat(path)?.kind != 0 { fail revision_conflict() }
+    if api.local {
+        if remote.org != profile.personal || remote.primary == .Some(false) { fail invalid_account() }
+    } else if !remote.published || !sync_exists(api, binding)? {
+        fail Issue { message: "서버에 이 워크스페이스가 없습니다. 주소와 ID를 확인하세요." }
+    }
+    let .Ok(component) = try std.path.file_name(path) else { fail file_error() }
+    let folder = std.path.join(directory_of(path), ".download-${uuid()}")
+    create_folder(folder)?
+    defer { let _ = Disk.change(2, std.bytes.of_str(folder), []) }
+    let staged = std.path.join(folder, component)
+    populate_download(key, api, binding, staged)?
+    if worker_cancelled(key) || file_stat(path)?.kind != 0 { fail revision_conflict() }
+    file_move(staged, path)?
+}
+
+priv fn verified_copy(profile: AccountProfile, api: AccountAPI, remote: AccountWorkspace, path: str)
+    -> WorkspaceCopy needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let space = open_package(path, false, true)?
+    defer close_package(space)
+    if db_binding(space.db)? != .Some(choose_binding(api, profile, remote)?) { fail revision_conflict() }
+    WorkspaceCopy { name: remote.name.clone(), path: space.root.clone(), localID: space.id.clone(),
+                    requestID: uuid(), remoteID: .Some(remote.id.clone()), organizationID: remote.org.clone(),
+                    isDefault: remote.primary, isRecovery: .Some(false), access: workspace_access(remote) }
+}
+
+priv fn check_copy(space: Workspace, user: str) needs { SQLite } fails { Issue } {
+    if db_workspace_id(space.db)? != space.id { fail revision_conflict() }
+    let owner = WorkspaceAccount { user: user.clone(), org: space.org.clone(), local_only: space.local_only,
+                                   document: space.grant.clone() }
+    let expected = SyncBinding { server: space.server.clone(), workspace: space.remote.clone(), account: .Some(owner) }
+    let binding = db_binding(space.db)?
+    if binding is .Some(previous) && previous.account.is_none() {
+        fail Issue { message: "이 사본의 이전 계정을 확인할 수 없습니다. 미전송 편집은 보존됩니다." }
+    }
+    if binding != .Some(expected) { fail revision_conflict() }
+}
+
+// A recovery copy shares its remote ID with the primary package. Opening
+// from Finder must use the registered local path and preserve that distinction.
+priv fn requested_copy_key(mut b: Backend, path: str) -> u64 needs { Disk } fails { Issue } {
+    let _ = check_path(b.library.app, path, "Workspaces")?
+    let .Ok(name) = try std.path.file_name(path) else { fail invalid_entry() }
+    let root = std.path.join(disk_value(10, directory_of(path))?, name)
+    for space in b.spaces {
+        if space.root == root && !space.recovery && !b.library.denied.contains(space.remote) { return space.key }
+    }
+    for item in b.library.copies {
+        if item.path != root || item.isRecovery != .Some(true) || item.remoteID.is_none() { continue }
+        if !visible_copy(b.library, item, b.profile, true) { fail invalid_entry() }
+        for space in b.spaces {
+            if space.root == root && space.recovery && space.id == item.localID { return space.key }
+        }
+        let recovery = local_choice(item, b.api)
+        let key = issue_id(mut b)
+        recovery.key = key
+        b.spaces.push(move recovery)
+        return key
+    }
+    fail invalid_entry()
+}
+
+priv fn open_choice(app: AppPaths, api: AccountAPI, mut space: Workspace)
+    needs { SQLite, RankEntropy, Disk } fails { Issue } {
+    if space.remote.is_empty() || space.root.is_empty() || space.server != api.server || space.local_only != api.local {
+        fail invalid_entry()
+    }
+    let _ = check_path(app, space.root, "Workspaces")?
+    if space.db != 0 { check_copy(space, api.user)?; return }
+    let lease = lease_package(space.root)?
+    errdefer { let _ = Disk.close(lease, false) }
+    // A writable open upgrades old schemas. Check ownership before any write.
+    let reader = open_package(space.root, false, true)?
+    defer close_package(reader)
+    let prior = space.clone()
+    prior.db = reader.db
+    check_copy(prior, api.user)?
+    let package = open_package(space.root, false, false)?
+    let opened = space.clone()
+    opened.lease = lease
+    opened.db = package.db
+    errdefer close_package(opened)
+    if package.id != space.id { fail revision_conflict() }
+    check_copy(opened, api.user)?
+    if !space.recovery && space.grant.is_empty() { keep_personal_documents(mut opened)? }
+    space = move opened
+}
+
+priv fn release_choice(space: Workspace) needs { SQLite, Disk } {
+    close_package(space)
+    if space.lease >= 0 { let _ = Disk.close(space.lease, false) }
+}

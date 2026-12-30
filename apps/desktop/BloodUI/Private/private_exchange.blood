@@ -1,0 +1,134 @@
+namespace outline
+
+priv fn private_payload(store: Workspace, id: str, revision: i64)
+    -> str needs { SQLite, Disk } fails { Issue } {
+    let db = store.db
+    db_exec(db, "BEGIN")?
+    defer db_rollback(db)
+    if private_revision(db, id)? != .Some(revision) || !db_table(db, "private_client")? { fail sync_conflict() }
+    let name = db_one(db, "SELECT name FROM entries WHERE id=?", [.Some(id.clone())])?.string(0)?
+    let archive = PrivateArchive { name, location: draft_location(db, id)?, rows: db_rows(db, id)?, files: [] }
+    if archive.rows.len() > SYNC_MAX_ROWS { fail sync_too_large() }
+    if saved_documents(db)?.contains(id) { archive.isSaved = .Some(true) }
+    let comments = draft_comments(db, id)?
+    if !comments.is_empty() { archive.comments = .Some(move comments) }
+    let seen = Set.new<str>()
+    let remaining = SYNC_MAX_BYTES
+    for row in archive.rows {
+        for part in row.content {
+            let .Some(key) = part.asset_id else { continue }
+            if !seen.insert(key.clone()) { continue }
+            let record = db_one(db, "SELECT hash,size,format FROM assets WHERE id=?", [.Some(key.clone())])?
+            let asset = SyncAsset { hash: record.string(0)?, size: record.number(1)?, format: record.string(2)? }
+            validate_sync_asset(asset)?
+            if asset.size.to_u64() > remaining { fail sync_too_large() }
+            remaining -= asset.size.to_u64()
+            let data = file_read(asset_path(store, key)?, asset.size.to_u64())?
+            verify_sync_asset(asset, data)?
+            archive.files.push(PrivateFile { asset, bytes: std.enc.base64_str(data, .Standard), id: key.clone() })
+        }
+    }
+    let payload = std.json.encode(archive)
+    if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
+    payload
+}
+
+priv struct PrivatePeer {
+    key: u64
+    api: AccountAPI
+    binding: SyncBinding
+    primary: u64
+    store: Workspace
+    client: str
+}
+
+priv fn private_peer(key: u64, api: AccountAPI, space: Workspace)
+    -> PrivatePeer needs { Workers, SQLite, RankEntropy } fails { Issue } {
+    let .Some(binding) = sync_binding(space.db)? else { fail sync_cancelled() }
+    if binding.account is .Some(owner) && !owner.document.is_empty() { fail sync_invalid() }
+    check_worker(key, space.db, binding)?
+    let store = personal_store(space)?
+    let client = private_client(store.db)?
+    PrivatePeer { key, api: api.clone(), binding, primary: space.db, store, client }
+}
+
+priv fn private_check(peer: PrivatePeer) needs { SQLite, Workers } fails { Issue } {
+    check_worker(peer.key, peer.primary, peer.binding)?
+}
+
+// Never overwrite a newer local close or a different outstanding upload
+// when a response arrives after an edit or a concurrent command.
+priv fn private_receipt(db: u64, id: str, expected: PrivateVersion, next: Option<PrivateVersion>)
+    needs { SQLite } fails { Issue } {
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    if private_version(db, id)? != expected { fail sync_conflict() }
+    record_private(db, id, next)?
+    db_exec(db, "COMMIT")?
+}
+
+priv fn private_send(peer: PrivatePeer, id: str, local: i64)
+    -> PrivateVersion needs { Workers, Disk, SQLite, HTTP } fails { Issue } {
+    let db = peer.store.db
+    private_check(peer)?
+    if private_revision(db, id)? != .Some(local) { fail sync_busy() }
+    let expected = private_version(db, id)?
+    if private_closing(expected) { fail sync_conflict() }
+    if expected.local == local && expected.remote > 0 { return move expected }
+    let sending = expected.clone()
+    if expected.sent is .Some(sent) && sent != local {
+        let reply = try private_content(peer.api, peer.binding, id)
+        private_check(peer)?
+        if reply is .Ok(remote) && remote.revision != expected.remote {
+            if expected.digest != .Some(remote.digest.clone()) { fail sync_conflict() }
+            sending = PrivateVersion { local: sent, remote: remote.revision }
+        }
+        if reply is .Err(error) && (error.code != 404 || expected.remote != 0) { fail error.clone() }
+    }
+    let payload = private_payload(peer.store, id, local)?
+    let bytes = std.bytes.of_str(payload)
+    private_check(peer)?
+    if private_revision(db, id)? != .Some(local) { fail sync_busy() }
+    sending.sent = .Some(local)
+    sending.digest = .Some(sha_hex(bytes))
+    private_receipt(db, id, expected, .Some(sending.clone()))?
+    let remote = update_private(peer.api, peer.binding, id, peer.client, sending.remote, "write", bytes, false)?
+    private_check(peer)?
+    let version = PrivateVersion { local, remote }
+    private_receipt(db, id, sending, .Some(version.clone()))?
+    version
+}
+
+priv fn private_push(key: u64, api: AccountAPI, space: Workspace, id: str, local: i64)
+    -> PrivateVersion needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
+    let peer = private_peer(key, api, space)?
+    let version = private_send(peer, id, local)?
+    if version.local != local || version.remote <= 0 || private_revision(peer.store.db, id)? != .Some(local) {
+        fail sync_conflict()
+    }
+    version
+}
+
+priv fn private_pull(peer: PrivatePeer, id: str, expected: PrivateVersion)
+    -> str needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
+    if private_closing(expected) { fail sync_conflict() }
+    let reply = try private_content(peer.api, peer.binding, id)
+    private_check(peer)?
+    if private_revision(peer.primary, id)?.is_some() { return private_retire(peer.store, id, expected)? }
+    if reply is .Err(error) {
+        if error.code == 410 { return private_retire(peer.store, id, expected)? }
+        fail error.clone()
+    }
+    let .Ok(content) = reply else { fail sync_invalid() }
+    private_install(peer.store, id, content, expected)?
+}
+
+priv fn private_fetch(key: u64, api: AccountAPI, space: Workspace, id: str, revision: i64)
+    needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
+    let peer = private_peer(key, api, space)?
+    if private_revision(space.db, id)?.is_some() { fail sync_conflict() }
+    let state = private_version(peer.store.db, id)?
+    if private_closing(state) { fail sync_conflict() }
+    if private_revision(peer.store.db, id)? is .Some(local) && (state.local != local || revision <= state.remote) { return }
+    let _ = private_pull(peer, id, state)?
+}

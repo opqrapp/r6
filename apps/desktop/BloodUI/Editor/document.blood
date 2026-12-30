@@ -3,7 +3,7 @@ namespace outline
 @derive(Eq)
 priv struct Run { start: u64, len: u64, marks: u64, href: str }
 
-// The Swift .r6 reader writes NSRange as a two-element UTF-16 array and
+// The .r6 format stores NSRange as a two-element UTF-16 array and
 // associates sparse formatting with decimal row IDs, independently of order.
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
@@ -21,35 +21,50 @@ priv struct FileRun { range: Vec<u64>, style: FileStyle }
 @std.Json(deny_unknown_fields)
 priv struct RichDocument { version: u64, rows: Vec<FileRow>, formatting: Map<str, Vec<FileRun>> }
 
+priv fn decode_styles(text: str, move values: Vec<FileRun>) -> Option<Vec<Run>> {
+    let runs = Vec.new<Run>()
+    let previous = 0u64
+    for value in move values {
+        if value.range.len() != 2 { return .None }
+        let start = value.range[0]
+        let len = value.range[1]
+        let marks = value.style.marks
+        if start < previous || len == 0 || marks > 31 || !valid_span(text, Span { start, len }) {
+            return .None
+        }
+        let href = ""
+        if value.style.href is .Some(url) {
+            if !web_address(url) { return .None }
+            href = url.clone()
+        }
+        if marks == 0 && href.is_empty() { return .None }
+        runs.push(Run { start, len, marks, href })
+        previous = start + len
+    }
+    .Some(move runs)
+}
+
 priv fn load_runs(tree: Tree, move data: Map<str, Vec<FileRun>>) -> Option<Map<u64, Vec<Run>>> {
     if data.is_empty() || data.len() > tree.rows.len() { return .None }
     let result = Map.new<u64, Vec<Run>>()
     for row in tree.rows {
         let .Some(values) = data.remove("${row.id}") else { continue }
         if values.is_empty() { return .None }
-        let runs = Vec.new<Run>()
-        let previous = 0u64
-        for value in move values {
-            if value.range.len() != 2 { return .None }
-            let start = value.range[0]
-            let len = value.range[1]
-            let marks = value.style.marks
-            if start < previous || len == 0 || marks > 31 || !valid_span(row.text, Span { start, len }) {
-                return .None
-            }
-            let href = ""
-            if value.style.href is .Some(url) {
-                if !web_address(url) { return .None }
-                href = url.clone()
-            }
-            if marks == 0 && href.is_empty() { return .None }
-            runs.push(Run { start, len, marks, href })
-            previous = start + len
-        }
+        let runs = decode_styles(row.text, move values)?
         result.insert(row.id, move runs)
     }
     if !data.is_empty() { return .None }
     .Some(move result)
+}
+
+priv fn rich_document(data: str) -> Option<(Tree, Map<u64, Vec<Run>>)> {
+    let .Ok(doc) = try std.json.decode<RichDocument>(data) else { return .None }
+    if doc.version != 3 || doc.rows.is_empty() { return .None }
+    let version = if doc.rows[0].style.is_some() { 2u64 } else { 1u64 }
+    let plain = Document { version, rows: std.mem.take(mut doc.rows) }
+    let tree = decode(std.json.encode(plain))?
+    let runs = load_runs(tree, std.mem.take(mut doc.formatting))?
+    .Some((move tree, move runs))
 }
 
 priv fn document_input(data: str) -> Option<Input> {
@@ -57,12 +72,8 @@ priv fn document_input(data: str) -> Option<Input> {
     if decode(data) is .Some(tree) {
         s.saved.tree = tree.clone()
     } else {
-        let .Ok(doc) = try std.json.decode<RichDocument>(data) else { return .None }
-        if doc.version != 3 || doc.rows.is_empty() { return .None }
-        let version = if doc.rows[0].style.is_some() { 2u64 } else { 1u64 }
-        let plain = Document { version, rows: std.mem.take(mut doc.rows) }
-        let tree = decode(std.json.encode(plain))?
-        s.saved.runs = load_runs(tree, std.mem.take(mut doc.formatting))?
+        let (tree, runs) = rich_document(data)?
+        s.saved.runs = move runs
         s.saved.tree = move tree
     }
     s.base = project(s.saved.tree, [])
@@ -71,21 +82,28 @@ priv fn document_input(data: str) -> Option<Input> {
     .Some(move s)
 }
 
-priv fn document_data(s: Input) -> str {
-    let plain = encode(s.saved.tree)
-    if plain.is_empty() || s.saved.runs.is_empty() { return plain }
+priv fn encode_styles(runs: [Run]) -> Vec<FileRun> {
+    let values = Vec.new<FileRun>()
+    for run in runs {
+        let href: Option<str> = if run.href.is_empty() { .None } else { .Some(run.href.clone()) }
+        let style = FileStyle { marks: run.marks, href }
+        values.push(FileRun { range: [run.start, run.len], style })
+    }
+    values
+}
+
+priv fn document_data(s: Input) -> str { save_document(s.saved.tree, s.saved.runs) }
+
+priv fn save_document(tree: Tree, annotations: Map<u64, Vec<Run>>) -> str {
+    let plain = encode(tree)
+    if plain.is_empty() || annotations.is_empty() { return plain }
     let .Ok(doc) = try std.json.decode<Document>(plain) else { return "" }
     let formatting = Map.new<str, Vec<FileRun>>()
-    for row in s.saved.tree.rows {
-        let .Some(runs) = s.saved.runs.get_view(row.id) else { continue }
-        let values = Vec.new<FileRun>()
-        for run in runs.view_of() {
-            let href: Option<str> = if run.href.is_empty() { .None } else { .Some(run.href.clone()) }
-            let style = FileStyle { marks: run.marks, href }
-            values.push(FileRun { range: [run.start, run.len], style })
-        }
+    for row in tree.rows {
+        let .Some(runs) = annotations.get_view(row.id) else { continue }
+        let values = encode_styles(runs.view_of())
         formatting.insert("${row.id}", move values)
     }
-    if formatting.len() != s.saved.runs.len() { return "" }
+    if formatting.len() != annotations.len() { return "" }
     std.json.encode(RichDocument { version: 3, rows: std.mem.take(mut doc.rows), formatting })
 }

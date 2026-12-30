@@ -1,0 +1,151 @@
+namespace outline
+
+@derive(Eq, std.Json)
+priv struct FindVersion {
+    file: str = ""
+    changes: i64 = 0
+    writes: i64 = 0
+    private_file: str = ""
+    private_changes: i64 = 0
+    private_writes: i64 = 0
+}
+
+@derive(Eq, std.Json)
+priv struct FindSource {
+    key: u64 = 0
+    id: str
+    title: str
+    local: str = ""
+    root: str = ""
+    grant: str = ""
+    binding: Option<SyncBinding> = .None
+    online: bool = false
+    titles: bool = true
+}
+
+priv struct FindCache {
+    source: FindSource
+    version: FindVersion
+    data: FindSnapshot
+}
+
+priv struct FindPreviewJob {
+    space: u64
+    path: str = ""
+    index: u64
+    generation: u64
+    opening: bool = false
+}
+
+priv struct FindSession {
+    window: u64
+    ticket: u64
+    revision: u64
+    origin: u64
+    options: SearchOptions
+    worker: u64 = 0
+    selected: str = ""
+    home: str = ""
+    online: Vec<FindSource> = []
+    network_at: u64 = 0
+    closed: bool = false
+    results: FindResults = FindResults {}
+    ready: bool = false
+    pending: bool = false
+    preview: Option<FindPreviewJob> = .None
+    assets: Map<u64, str> = Map.new<u64, str>()
+    asset_space: u64 = 0
+    asset_personal: bool = false
+}
+
+priv struct FindSessions {
+    revision: u64 = 0
+    windows: Vec<FindSession> = []
+    cache: Vec<FindCache> = []
+}
+
+priv fn find_revoked() -> Issue { Issue { message: "검색 권한이 변경되었습니다. 다시 검색하세요.", code: 403 } }
+priv fn find_changed() -> Issue { Issue { message: "검색한 내용이 달라졌습니다. 다시 검색하세요.", code: 409 } }
+
+priv fn find_session(state: FindSessions, ticket: u64, revision: u64) -> u64 fails { Issue } {
+    if state.revision != revision || ticket == 0 { fail find_revoked() }
+    for i in 0..state.windows.len() {
+        if state.windows[i].ticket == ticket && state.windows[i].revision == revision { return i }
+    }
+    fail find_revoked()
+}
+
+priv fn clear_find_preview(mut session: FindSession) {
+    session.preview = .None
+    session.assets = Map.new<u64, str>()
+    session.asset_space = 0
+    session.asset_personal = false
+}
+
+priv fn end_find_session(mut state: FindSessions, window: u64, reason: u64) {
+    for i in 0..state.windows.len() {
+        if state.windows[i].window != window { continue }
+        // Closing the panel preserves the handle used by Find Next. IME
+        // composition invalidates the old ticket but can reuse the local catalog.
+        if reason == 2 { state.windows[i].closed = true; clear_find_preview(mut state.windows[i]) }
+        else { let _ = state.windows.try_remove(i) }
+        break
+    }
+    if reason == 2 || (reason != 1 && state.windows.is_empty()) { state.cache.clear() }
+}
+
+priv fn begin_find_session(mut state: FindSessions, move session: FindSession) fails { Issue } {
+    let _ = search_request(session.options)?
+    if session.ticket == 0 { fail find_changed() }
+    if session.revision != state.revision { state = FindSessions { revision: session.revision } }
+    end_find_session(mut state, session.window, 1)
+    if state.windows.len() >= 16 {
+        let oldest = 0u64
+        for i in 1..state.windows.len() {
+            if state.windows[i].ticket < state.windows[oldest].ticket { oldest = i }
+        }
+        let _ = state.windows.try_remove(oldest)
+    }
+    state.windows.push(move session)
+}
+
+priv fn poll_find_session(mut state: FindSessions, window: u64, ticket: u64, revision: u64) -> str fails { Issue } {
+    let i = find_session(state, ticket, revision)?
+    if state.windows[i].window != window { fail find_revoked() }
+    if !state.windows[i].ready { return "" }
+    let global = state.windows[i].options.flags & 1 == 0
+    let page = results_page(state.windows[i].results, ticket, global, state.windows[i].pending)
+    state.windows[i].ready = false
+    std.json.encode(page)
+}
+
+priv fn cached_find(state: FindSessions, source: FindSource, version: FindVersion) -> Option<u64> {
+    if source.root.is_empty() || version.file.is_empty() { return .None }
+    for i in 0..state.cache.len() {
+        if state.cache[i].source == source && state.cache[i].version == version { return .Some(i) }
+    }
+    .None
+}
+
+priv fn cache_find(mut state: FindSessions, source: FindSource, before: FindVersion, after: FindVersion,
+                   data: FindSnapshot) {
+    for i in 0..state.cache.len() {
+        if state.cache[i].source.id == source.id { let _ = state.cache.try_remove(i); break }
+    }
+    if state.cache.len() >= 4 || before.file.is_empty() || before != after || source.root.is_empty() || !fits_find_cache(data) { return }
+    state.cache.push(FindCache { source: source.clone(), version: after.clone(), data: data.clone() })
+}
+
+priv fn fits_find_cache(data: FindSnapshot) -> bool {
+    let count = 0u64
+    let bytes = 0u64
+    for doc in data.documents {
+        count += doc.parts.len()
+        if count > 50_000 { return false }
+        for part in doc.parts {
+            bytes += part.text.len()
+            if bytes > 16 << 20 { return false }
+        }
+    }
+    true
+}

@@ -1,0 +1,109 @@
+namespace outline
+
+priv fn fixture_account(f: SyncFixture, token: str, name: str) -> AccountAPI
+        needs { ServerFixture, HTTP } fails { Issue } {
+    let profile = fixture_seed(f, token, "", name)?
+    let api = AccountAPI { server: f.server.clone(), user: profile.user.clone(), token: token.clone() }
+    if account_me(api)?.user != profile.user { fail invalid_account() }
+    api
+}
+
+priv fn check_open_history(owner: AccountAPI, peer: AccountAPI, scope: ShareScope, row: str, received: str)
+        needs { HTTP, RankEntropy } fails { Issue } {
+    let location = PresenceLocation {
+        clientID: uuid(), documentID: scope.document.clone(), rowID: row.clone(), endRowID: row.clone(),
+        offset: 1, endOffset: 3, outline: false, activity: "viewing"
+    }
+    let request = PresenceRequest { workspace: received.clone(), here: location.clone(), view: .Some("open") }
+    let first = exchange_presence(peer, request)?
+    assert first.viewers.is_none() && first.role == "viewer"
+    location.clientID = uuid()
+    location.offset = 0
+    location.endOffset = 0
+    location.activity = "editing"
+    let view = PresenceRequest { workspace: scope.workspace.clone(), here: location, view: .Some("list") }
+    let history = exchange_presence(owner, view)?
+    let .Some(viewers) = history.viewers else { fail invalid_account() }
+    assert viewers.len() == 1 && viewers[0].userID == peer.user
+    assert history.participants.len() == 1
+    let other = history.participants[0]
+    assert other.userID == peer.user && other.offset == 1 && other.endOffset == 3
+}
+
+priv fn share_member(list: Vec<ShareMember>, id: str) -> ShareMember fails { Issue } {
+    for member in list { if member.userID == id { return member.clone() } }
+    fail invalid_account()
+}
+
+priv fn account_collaboration_fixture()
+        needs { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let source = fixture_store(f, "디자인 리뷰", true)?
+    defer close_package(source)
+    let profile = fixture_seed(f, f.token, source.id, "owner")?
+    fixture_start(mut f)?
+    let owner = AccountAPI { server: f.server.clone(), user: profile.user.clone(), token: f.token.clone() }
+    let peer = fixture_account(f, uuid(), "June")?
+    let email = account_me(peer)?.email
+    let parent = create_entry(source, "folder", "공개하지 않은 상위 폴더", .None, [], .None)?
+    let rows: Vec<WorkspaceRow> = [workspace_text("회의 안건"), workspace_text("일정"), workspace_text("다음 단계")]
+    rows[1].depth = 1
+    let item = create_entry(source, "document", "제품 회의", .Some(parent.id.clone()), rows, .None)?
+    let binding = choose_binding(owner, profile, account_workspace(owner, source.id)?)?
+    fixture_connect(mut source, binding, true)?
+    fixture_sync(source, owner, true)?
+    let scope = ShareScope { workspace: source.id.clone(), document: item.id.clone() }
+    let members = account_share(owner, scope, email, "viewer", .None)?
+    let member = share_member(members, peer.user)?
+    assert members.len() == 2 && member.role == "viewer" && !share_read_only(member)
+    let choices = account_workspaces(peer, "", false)?
+    assert choices.len() == 1
+    let guest = choices[0]
+    assert guest.id != source.id && guest.document == .Some(item.id.clone()) && guest.role == .Some("viewer")
+    assert guest.primary != .Some(true) && !may_transfer(account_me(peer)?, guest)
+    let store = fixture_store(f, "문서 보기", true)?
+    defer close_package(store)
+    let guest_binding = choose_binding(peer, account_me(peer)?, guest)?
+    fixture_connect(mut store, guest_binding, false)?
+    fixture_sync(store, peer, false)?
+    let documents = db_entries(store.db)?
+    assert documents.len() == 1 && documents[0].parent.is_none()
+    assert db_rows(store.db, item.id)? == rows
+    let whole = ShareScope { workspace: guest.id.clone() }
+    let people = account_collaborators(peer, whole)?
+    assert people.len() == 2 && share_member(people, owner.user)?.role == "owner"
+    check_open_history(owner, peer, scope, rows[0].id, guest.id)?
+    let .Some(digest) = document_locator(account_workspace(owner, source.id)?, item.id) else { fail invalid_account() }
+    let link = DocumentLink { document: item.id.clone(), key: digest, row: rows[1].id.clone() }
+    assert verify_document_link(peer, link)?.id == guest.id
+    let _ = account_share(owner, scope, email, "editor", .Some(peer.user.clone()))?
+    let editable = verify_document_link(peer, link)?
+    assert editable.role == .Some("editor") && editable.document.is_some()
+    fixture_edit(store, item.id, 1, "검토한 일정")?
+    fixture_sync(store, peer, true)?
+    fixture_sync(source, owner, true)?
+    assert db_rows(source.db, item.id)?[1].content == [text_part("검토한 일정")]
+    let _ = account_share(owner, scope, email, "viewer", .Some(peer.user.clone()))?
+    assert verify_document_link(peer, link)?.role == .Some("viewer")
+    let _ = account_unshare(owner, ShareGrant { scope, member })?
+    assert (try verify_document_link(peer, link)) is .Err(_)
+    assert account_workspaces(peer, "", false)?.is_empty()
+    let space = ShareScope { workspace: source.id.clone() }
+    let all = account_share(owner, space, email, "editor", .None)?
+    let expanded = verify_document_link(peer, link)?
+    assert expanded.id == source.id && expanded.role == .Some("editor") && expanded.document.is_none()
+    let full = fixture_store(f, "전체 공간", true)?
+    defer close_package(full)
+    fixture_connect(mut full, choose_binding(peer, account_me(peer)?, expanded)?, false)?
+    fixture_sync(full, peer, false)?
+    assert db_entries(full.db)?.len() == db_entries(source.db)?.len()
+    let _ = account_unshare(owner, ShareGrant { scope: space, member: share_member(all, peer.user)? })?
+    assert account_workspaces(peer, "", false)?.is_empty() && (try verify_document_link(peer, link)) is .Err(_)
+}
+
+test "live account collaboration restricts a guest to one document and refreshes permissions and links" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } {
+        if (try account_collaboration_fixture()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

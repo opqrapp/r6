@@ -1,0 +1,208 @@
+namespace outline
+
+priv struct KeyAssignment {
+    command: u64
+    stroke: ShortcutStroke
+    expression: str = ""
+    terms: Vec<WhenTerm> = []
+    custom: bool = false
+    menu: u64 = 0
+}
+
+priv struct ShortcutBindings {
+    commands: Vec<ShortcutCommand> = []
+    rows: Vec<KeyAssignment> = []
+    rules: Vec<ShortcutRule> = []
+    recovered: bool = false
+    sync: bool = false
+}
+
+priv fn shortcut_customized(bindings: ShortcutBindings, id: str) -> bool {
+    for rule in bindings.rules { if rule.id == id { return true } }
+    false
+}
+
+priv fn shortcut_code(stroke: ShortcutStroke) -> u64 {
+    if stroke.key.is_empty() { return 0 }
+    let code = std.text.scalar_at(stroke.key, 0).to_u64()
+    (if code < 256 { code } else { code << 16 }) | (stroke.mods << 8)
+}
+
+// A shared prefix must stay out of the native menu or AppKit could bypass
+// conditional rules. Only the last eligible binding owns a menu equivalent.
+priv fn assign_menu_keys(mut bindings: ShortcutBindings) {
+    let counts = Map.new<u64, u64>()
+    for row in bindings.rows {
+        let code = shortcut_code(row.stroke)
+        let count = counts.lookup(code) ?? 0
+        counts.insert(code, count + 1)
+    }
+    let seen = Set.new<u64>()
+    for j in 0..bindings.rows.len() {
+        let i = bindings.rows.len() - 1 - j
+        let cmd = bindings.rows[i].command
+        let code = shortcut_code(bindings.rows[i].stroke)
+        if code == 0 || !bindings.rows[i].expression.is_empty() || counts.lookup(code) != .Some(1) { continue }
+        if !seen.insert(cmd) || bindings.commands[cmd].fixed || !bindings.rows[i].stroke.second.is_empty() { continue }
+        if bindings.sync || !bindings.commands[cmd].sync_only { bindings.rows[i].menu = code }
+    }
+}
+
+priv fn default_shortcuts(commands: Vec<ShortcutCommand>, sync: bool) -> ShortcutBindings {
+    let bindings = ShortcutBindings { commands: commands.clone(), sync }
+    for i in 0..commands.len() {
+        bindings.rows.push(KeyAssignment { command: i, stroke: commands[i].stroke.clone() })
+    }
+    assign_menu_keys(mut bindings)
+    bindings
+}
+
+priv fn binding_items(bindings: ShortcutBindings) -> Vec<ShortcutItem> {
+    let items = Vec.new<ShortcutItem>()
+    for row in bindings.rows {
+        let cmd: view ShortcutCommand = bindings.commands[row.command]
+        let label = shortcut_label(row.stroke, true)
+        let exact = if label.is_empty() { "" } else { "\"${shortcut_label(row.stroke, false)}\"" }
+        let index = items.len()
+        items.push(ShortcutItem {
+            op: cmd.op, a: cmd.a, index, menu: row.menu, label, exactQuery: exact,
+            title: cmd.title.clone(), id: cmd.id.clone(), category: cmd.category.clone(),
+            expression: row.expression.clone(), fixed: cmd.fixed, custom: row.custom,
+            reset: shortcut_customized(bindings, cmd.id)
+        })
+    }
+    items
+}
+
+priv fn suppress_list_key(old: ShortcutBindings, key: ShortcutStroke, rules: Vec<ShortcutRule>, restoring: bool) -> bool {
+    for edit in old.rules { if edit.id == "app.keyboardShortcuts" && edit.removal { return false } }
+    for rule in rules {
+        if !rule.removal && rule.expression.is_empty() && overlapping_keys(key, rule.stroke) &&
+           (restoring || old.rules.contains(rule)) { return true }
+    }
+    false
+}
+
+priv fn build_shortcuts(old: ShortcutBindings, rules: Vec<ShortcutRule>, restoring: bool) -> ShortcutBindings
+    needs { Store } fails { ShortcutIssue } {
+    if rules.len() > 512 { fail ShortcutIssue { message: "사용자 규칙은 512개까지 저장할 수 있습니다." } }
+    let definitions = Map.new<str, u64>()
+    for i in 0..old.commands.len() { definitions.insert(old.commands[i].id.clone(), i) }
+    let removed = Set.new<str>()
+    let user = Vec.new<KeyAssignment>()
+    for rule in rules {
+        let id = rule.id.clone()
+        let index = definitions.lookup(id) ?? old.commands.len()
+        if index == old.commands.len() || old.commands[index].fixed {
+            fail ShortcutIssue { id: id.clone(), message: "‘$id’은 없거나 변경할 수 없는 명령입니다." }
+        }
+        let cmd: view ShortcutCommand = old.commands[index]
+        if rule.removal {
+            if cmd.stroke != rule.stroke || !rule.expression.is_empty() || !removed.insert(id.clone()) {
+                fail ShortcutIssue { id, message: "‘${cmd.title}’의 기본 키만 조건 없이 한 번 제거할 수 있습니다." }
+            }
+            continue
+        }
+        if rule.stroke != cmd.stroke {
+            let error = rejected_shortcut(rule.stroke)
+            if !error.is_empty() { fail ShortcutIssue { id, message: error } }
+        }
+        let parsed = match (try compile_when(rule.expression)) {
+            .Ok(terms) => move terms
+            .Err(issue) => { fail ShortcutIssue { id, message: issue.message.clone() } }
+        }
+        user.push(KeyAssignment { command: index, stroke: rule.stroke.clone(), custom: true,
+                                  expression: rule.expression.clone(), terms: parsed })
+    }
+    let active = Vec.new<KeyAssignment>()
+    let assigned = Set.new<u64>()
+    for i in 0..old.commands.len() {
+        let cmd: view ShortcutCommand = old.commands[i]
+        if cmd.stroke.key.is_empty() || removed.contains(cmd.id) { continue }
+        if cmd.id == "app.keyboardShortcuts" && suppress_list_key(old, cmd.stroke, rules, restoring) { continue }
+        active.push(KeyAssignment { command: i, stroke: cmd.stroke.clone() })
+        let _ = assigned.insert(i)
+    }
+    for row in user {
+        for prior in active {
+            if !overlapping_keys(prior.stroke, row.stroke) { continue }
+            let owner: view ShortcutCommand = old.commands[prior.command]
+            if !owner.fixed && prior.terms != row.terms { continue }
+            let cmd: view ShortcutCommand = old.commands[row.command]
+            let message = if prior.stroke == row.stroke {
+                "‘${cmd.title}’과 ‘${owner.title}’의 단축키와 조건이 같습니다."
+            } else { "‘${cmd.title}’의 첫 번째 키가 ‘${owner.title}’ 단축키와 겹칩니다." }
+            fail ShortcutIssue { id: cmd.id.clone(), message }
+        }
+        active.push(row.clone())
+        let _ = assigned.insert(row.command)
+    }
+    for i in 0..old.commands.len() {
+        if assigned.contains(i) { continue }
+        active.push(KeyAssignment { command: i, stroke: ShortcutStroke {}, custom: removed.contains(old.commands[i].id) })
+    }
+    if !rules.is_empty() && !Store.shortcut_fits(std.bytes.of_str(shortcut_archive(rules))) {
+        fail ShortcutIssue { message: "단축키 설정은 256 KB까지 저장할 수 있습니다." }
+    }
+    let result = ShortcutBindings {
+        sync: old.sync, commands: old.commands.clone(), rules: rules.clone(), rows: active
+    }
+    assign_menu_keys(mut result)
+    result
+}
+
+priv fn shortcut_reset(bindings: ShortcutBindings, index: u64) -> Vec<ShortcutRule> fails { ShortcutIssue } {
+    let base: view ShortcutCommand = bindings.commands[index]
+    if base.fixed { fail ShortcutIssue { message: "이 명령의 단축키는 변경할 수 없습니다." } }
+    for row in bindings.rows {
+        if row.command == index || !row.expression.is_empty() || !overlapping_keys(base.stroke, row.stroke) { continue }
+        let owner = bindings.commands[row.command].title.clone()
+        let key = shortcut_label(base.stroke, true)
+        fail ShortcutIssue { message: "‘$owner’ 명령과 기본 단축키 ${key}이 겹칩니다." }
+    }
+    bindings.rules.filter { rule => rule.id != base.id }
+}
+
+priv fn edit_shortcuts(bindings: ShortcutBindings, edit: ShortcutChange) -> ShortcutBindings
+    needs { Store } fails { ShortcutIssue } {
+    if edit.command == 268 { return build_shortcuts(bindings, [], false)? }
+    if edit.index >= bindings.rows.len() { fail ShortcutIssue { message: "명령을 다시 선택하세요." } }
+    let row: view KeyAssignment = bindings.rows[edit.index]
+    let base: view ShortcutCommand = bindings.commands[row.command]
+    if edit.command == 267 { return build_shortcuts(bindings, shortcut_reset(bindings, row.command)?, false)? }
+    if base.fixed { fail ShortcutIssue { message: "단축키가 바뀌었습니다. 목록에서 다시 선택하세요." } }
+    let next = ShortcutStroke {}
+    if edit.command == 261 { next = row.stroke.clone() }
+    else if edit.command >= 262 && edit.command <= 265 {
+        let .Some(stroke) = normalized_stroke(edit.stroke) else {
+            fail ShortcutIssue { message: "영문, 숫자 또는 기능 키를 누르세요." }
+        }
+        next = move stroke
+    } else if edit.command != 266 { fail ShortcutIssue { message: "명령을 다시 선택하세요." } }
+    let adding = edit.command == 264 || edit.command == 265
+    let expression = edit.expression.trim()
+    if !adding && row.stroke == next && row.expression == expression { return bindings.clone() }
+    let rules = bindings.rules.clone()
+    let index = rules.len()
+    let removal = ShortcutRule { id: base.id.clone(), stroke: base.stroke.clone(), removal: true }
+    if !adding && !row.stroke.key.is_empty() {
+        if row.custom {
+            let old = ShortcutRule { id: base.id.clone(), stroke: row.stroke.clone(), expression: row.expression.clone() }
+            for i in 0..rules.len() { if rules[i] == old { index = i; break } }
+            if rules.try_remove(index).is_none() { fail ShortcutIssue { message: "편집 중인 단축키를 찾을 수 없습니다." } }
+            if row.expression.is_empty() && overlapping_keys(row.stroke, base.stroke) && !rules.contains(removal) {
+                rules.push(removal.clone())
+            }
+        } else { rules.push(removal.clone()); index = rules.len() }
+    }
+    if !next.key.is_empty() {
+        if row.stroke.key.is_empty() && expression.is_empty() && next == base.stroke && rules.contains(removal) {
+            rules = rules.filter { rule => rule != removal }
+        } else {
+            let rule = ShortcutRule { id: base.id.clone(), stroke: next, expression }
+            let .Ok(_) = try rules.insert(index, move rule) else { fail ShortcutIssue { message: "명령을 다시 선택하세요." } }
+        }
+    }
+    if rules == bindings.rules { return bindings.clone() }
+    build_shortcuts(bindings, rules, false)?
+}

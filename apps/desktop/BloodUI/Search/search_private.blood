@@ -1,0 +1,55 @@
+namespace outline
+
+priv fn find_private_document(source: FindSource, id: str, content: PrivateContent) -> FindDocument fails { Issue } {
+    let name = content.archive.name
+    let doc = FindDocument { workspace: source.id.clone(), id: id.clone(), title: name.clone(), personal: true,
+                             private_revision: content.revision, path: "${source.title} › $name" }
+    let headings = index_find_rows(mut doc, content.archive.rows, source.titles)?
+    if content.archive.comments is .Some(notes) {
+        let messages = draft_messages(notes, id)?
+        search_append_comments(mut doc, headings, messages)
+    }
+    doc
+}
+
+// A search-only client never claims another device's editing presence.
+// Closing and locally changed tabs take precedence over any server answer.
+priv fn find_remote_private(mut remote: FindSnapshot, local: FindSnapshot, source: FindSource, api: AccountAPI)
+    needs { HTTP, RankEntropy, FindText } fails { Issue } {
+    if !source.grant.is_empty() { return }
+    let .Some(binding) = source.binding else { fail find_revoked() }
+    let listing = try private_listing(api, binding, uuid(), [], .None)
+    if listing is .Err(error) {
+        if error.code == 404 { return }
+        fail error.clone()
+    }
+    let .Ok(index) = listing else { fail sync_invalid() }
+    let known = Map.new<str, u64>()
+    for i in 0..local.documents.len() {
+        if local.documents[i].personal { known.insert(local.documents[i].id.clone(), i) }
+    }
+    let remaining = 256u64 << 20
+    let tabs = Vec.new<FindDocument>()
+    for head in index.tabs {
+        if FindText.cancelled() { fail find_changed() }
+        if local.closing.contains(head.id) { continue }
+        if known.lookup(head.id) is .Some(i) {
+            if local.documents[i].private_revision == 0 { continue }
+            if local.documents[i].private_revision == head.revision {
+                tabs.push(local.documents[i].clone())
+                continue
+            }
+        }
+        let fetched = try private_content(api, binding, head.id)
+        if fetched is .Err(error) {
+            if error.code == 410 { continue }
+            fail error.clone()
+        }
+        let .Ok(content) = fetched else { fail sync_invalid() }
+        if content.size > remaining { fail sync_too_large() }
+        remaining -= content.size
+        tabs.push(find_private_document(source, head.id, content)?)
+    }
+    for doc in move tabs { remote.documents.push(move doc) }
+    remote.listed = true
+}

@@ -1,0 +1,27 @@
+namespace outline
+
+test "document and branch pins migrate once, ignore corrupt preferences and move across kinds" {
+    let a = "C56A4180-65AA-42EC-A945-5FD21DEC0538"
+    let b = "B56A4180-65AA-42EC-A945-5FD21DEC0538"
+    let change = PinChange {
+        stored: ["branch:$a", "branch:$a", "doc:$b", "document:123", "branch:123456789012345678901234567890123456"],
+        favorites: [a.clone(), b.clone(), b.clone()], documents: [b.clone()],
+        source: a.clone(), target: b.clone()
+    }
+    let .Some(first) = edited_pins(change, 69) else { assert false; return }
+    assert first.stored == ["branch:$a", "document:$b"]
+    let .Some(reordered) = edited_pins(change, 74) else { assert false; return }
+    assert reordered.stored == ["document:$b", "branch:$a"]
+    assert edited_pins(change, 71).is_some()
+    change.stored = reordered.stored
+    change.favorites = []
+    let .Some(removed) = edited_pins(change, 72) else { assert false; return }
+    change.stored = removed.stored
+    assert change.stored == ["document:$b"]
+    assert edited_pins(change, 71).is_none() && edited_pins(change, 74).is_none()
+    let .Some(branch) = edited_pins(change, 70) else { assert false; return }
+    assert branch.stored == ["document:$b", "branch:$a"]
+    change.source = b.clone()
+    let .Some(empty) = edited_pins(change, 73) else { assert false; return }
+    assert empty.pins.is_empty()
+}

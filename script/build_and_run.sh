@@ -87,7 +87,7 @@ else
   stop_app "$bundle"
 fi
 binary="$bundle/Contents/MacOS/r6"
-source ./script/swift_sources.sh
+source ./script/desktop_resources.sh
 ./apps/desktop/BloodUI/build.sh
 
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"

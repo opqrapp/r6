@@ -1,0 +1,155 @@
+namespace outline
+
+priv fn accept_private_folder(peer: PrivatePeer, current: DraftFolder, remote: DraftFolder)
+    -> bool needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let db = peer.store.db
+    if remote.revision <= current.revision { return false }
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    let .Some(latest) = draft_folder(db)? else { fail sync_conflict() }
+    if latest.revision != current.revision { db_rollback(db); return false }
+    let sql = r#"
+        SELECT EXISTS(SELECT 1 FROM entries e LEFT JOIN draft_locations l ON e.id=l.id
+            LEFT JOIN private_versions v ON v.id=e.id
+            WHERE e.kind='document' AND l.id IS NULL AND v.id IS NULL)
+    "#
+    if remote.deleted && !latest.deleted && db_one(db, sql, [])?.number(0)? == 1 {
+        let roots = sibling_names(db_entries(peer.primary)?, .None, "")?
+        let replacement = DraftFolder { id: uuid(), name: available_entry_name("초안", roots)?,
+                                        deleted: false, pending: true, revision: remote.revision }
+        write_draft_folder(db, replacement)?
+    } else if latest != current && remote.id == latest.id && !remote.deleted {
+        latest.revision = remote.revision
+        write_draft_folder(db, latest)?
+    } else { write_draft_folder(db, remote)? }
+    db_exec(db, "COMMIT")?
+    true
+}
+
+priv fn refresh_private(peer: PrivatePeer, task: PrivateTask, mut report: PrivateReport)
+    -> Vec<PrivateHead> needs { Disk, Workers, SQLite, RankEntropy, HTTP } fails { Issue } {
+    let current = draft_folder(peer.store.db)?
+    let update: Option<DraftFolder> = .None
+    if task.folders && current is .Some(item) && item.pending { update = current.clone() }
+    let reply = try private_listing(peer.api, peer.binding, peer.client, task.open, update)
+    private_check(peer)?
+    if reply is .Err(error) {
+        if error.code != 400 || update.is_none() { fail error.clone() }
+        report.folders = false
+        let fallback = private_listing(peer.api, peer.binding, peer.client, task.open, .None)?
+        private_check(peer)?
+        return move fallback.tabs
+    }
+    let .Ok(list) = reply else { fail sync_invalid() }
+    if current is .Some(from) && list.folder is .Some(to) && accept_private_folder(peer, from, to)? {
+        report.changed = true
+        if draft_folder(peer.store.db)? is .Some(item) && item.pending { report.retry = true }
+    }
+    list.tabs
+}
+
+priv fn flush_private_close(peer: PrivatePeer, id: str, version: PrivateVersion)
+    -> str needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
+    if !private_closing(version) { fail sync_invalid() }
+    let closing = version.pending == "close"
+    let reply = try update_private(peer.api, peer.binding, id, peer.client, version.remote, version.pending, [], closing)
+    private_check(peer)?
+    if reply is .Err(issue) && issue.code != 410 {
+        if !closing || issue.code != 409 { fail issue.clone() }
+        let content = private_content(peer.api, peer.binding, id)?
+        private_check(peer)?
+        // A successful write can have lost its receipt just before a close.
+        // A different payload belongs to a newer edit and must be restored.
+        if version.digest == .Some(content.digest.clone()) {
+            let retry = version.clone()
+            retry.remote = content.revision
+            private_receipt(peer.store.db, id, version, .Some(move retry))?
+        } else {
+            private_receipt(peer.store.db, id, version, .None)?
+            return private_install(peer.store, id, content, PrivateVersion {})?
+        }
+        return ""
+    }
+    private_receipt(peer.store.db, id, version, .None)?
+    ""
+}
+
+priv fn private_reconcile(peer: PrivatePeer, id: str, head: Option<PrivateHead>, state: PrivateVersion)
+    -> str needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
+    if private_closing(state) { return flush_private_close(peer, id, state)? }
+    let published = private_revision(peer.primary, id)?.is_some()
+    let remote = 0i64
+    if head is .Some(item) {
+        remote = item.revision
+        if item.sealedByMe {
+            if published {
+                queue_private_close(peer.store.db, id, "finish")?
+                return flush_private_close(peer, id, private_version(peer.store.db, id)?)?
+            }
+            let _ = update_private(peer.api, peer.binding, id, peer.client, state.remote, "release", [], false)?
+            private_check(peer)?
+        } else if item.sealed { return "" }
+    }
+    if published { return private_retire(peer.store, id, state)? }
+    if remote != state.remote { return private_pull(peer, id, state)? }
+    let .Some(local) = private_revision(peer.store.db, id)? else { return "" }
+    if state.local == local { return "" }
+    let reply = try private_send(peer, id, local)
+    if reply is .Err(issue) {
+        private_check(peer)?
+        let latest = private_version(peer.store.db, id)?
+        if private_closing(latest) { fail sync_busy() }
+        if issue.code == 410 { return private_retire(peer.store, id, latest)? }
+        if issue.code == 409 { return private_pull(peer, id, latest)? }
+        fail issue.clone()
+    }
+    ""
+}
+
+priv fn synchronize_private(peer: PrivatePeer, task: PrivateTask, mut report: PrivateReport)
+    needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
+    let index = refresh_private(peer, task, mut report)?
+    let heads = Map.new<str, PrivateHead>()
+    let versions = private_versions(peer.store.db, "")?
+    let local = Map.new<str, i64>()
+    let ids = Set.new<str>()
+    for key in versions.keys_view() { let _ = ids.insert(key.clone()) }
+    for head in move index {
+        let _ = ids.insert(head.id.clone())
+        heads.insert(head.id.clone(), move head)
+    }
+    for item in db_entries(peer.store.db)? {
+        let _ = ids.insert(item.id.clone())
+        local.insert(item.id.clone(), item.revision)
+    }
+    let ordered = ids.items()
+    ordered.sort_by { a, b => std.text.cmp(a, b) }
+    let blocked = Set.new<str>()
+    for id in task.editing { let _ = blocked.insert(id.clone()) }
+    for id in ordered {
+        if blocked.contains(id) { continue }
+        let state = versions.lookup(id) ?? PrivateVersion {}
+        let head = heads.lookup(id)
+        let revision = local.lookup(id) ?? 0
+        if head is .Some(item) && item.revision == state.remote && !private_closing(state) && !item.sealedByMe &&
+           private_revision(peer.primary, id)?.is_none() {
+            if revision == state.local { continue }
+            if !item.sealed && task.oversized.lookup(id) == .Some(revision) {
+                report.oversized.insert(id.clone(), revision)
+                continue
+            }
+        }
+        private_check(peer)?
+        let reply = try private_reconcile(peer, id, head, state)
+        if reply is .Err(error) {
+            if error.code == 423 { continue }
+            if error.code < 0 || error.code == 401 || error.code == 403 { fail error.clone() }
+            if error.code == 413 && revision != 0 { report.oversized.insert(id.clone(), revision) }
+            report.error = .Some(error.clone())
+            continue
+        }
+        if reply is .Ok(name) && !name.is_empty() { report.backup = name.clone() }
+        if private_revision(peer.store.db, id)? != local.lookup(id) { report.changed = true }
+    }
+    if report.error.is_none() && !report.oversized.is_empty() { report.error = .Some(sync_too_large()) }
+}

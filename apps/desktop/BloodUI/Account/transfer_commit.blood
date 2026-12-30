@@ -1,0 +1,162 @@
+namespace outline
+
+priv fn start_exchange(mut b: Backend, source: Workspace, target: Workspace, plan: TransferPlan)
+        needs { SQLite, RankEntropy, Workers } fails { Issue } {
+    let task = TransferTask {
+        action: "transfer", api: b.api.clone(), source: source.remote.clone(),
+        local_id: source.id.clone(), root: source.root.clone()
+    }
+    if plan.request is .Some(request) {
+        check_transfer_versions(source, target, request)?
+        task.proposal = .Some(request.clone())
+        task.expected = plan.preview.clone()
+    } else {
+        task.proposal = .Some(TransferRequest {
+            requestID: uuid(), destination: target.remote.clone(), parent: plan.parent.clone(),
+            entries: transfer_ids(plan.roots), moving: b.auth.transfer.selection.moving,
+            sourceSeq: sync_cursor(source.db)?, destinationSeq: sync_cursor(target.db)?
+        })
+    }
+    for item in plan.items {
+        if !item.personal { continue }
+        if source.org != b.profile.personal { fail changed_transfer() }
+        task.private_items.push(item.clone())
+    }
+    submit_transfer(mut b, move task)?
+}
+
+priv fn complete_transfer(mut b: Backend, source: Workspace, target: Workspace, plan: TransferPlan,
+                          ids: Map<str, str>, retained: bool, refreshed: bool) -> str needs { Workers } fails { Issue } {
+    let moving = b.auth.transfer.selection.moving
+    let removed = moving && !retained
+    let message = "‘${plan.roots[0].name}’ ${transfer_verb(moving)} 완료"
+    if !refreshed { message = "전송 완료 · 대상 공간을 열어 결과를 확인하세요." }
+    if retained { message = "대상에 복사했지만 원본은 유지됩니다." }
+    let result = PanelState { rows: [PanelRow { title: message, detail: plan.title.clone() }],
+                              transferredSpace: target.key }
+    if removed && b.active != source.key { result.transferredFrom = source.key }
+    for root in plan.roots {
+        let .Some(id) = ids.lookup(root.id) else { fail invalid_account() }
+        result.transferred.push(handle_for(mut b, target.key, id))
+    }
+    if b.active != target.key {
+        result.rows.push(PanelRow { title: "대상 워크스페이스 열기", detail: plan.title.clone(), op: 162, a: target.key })
+    }
+    if removed && b.clipboard.cutting && b.clipboard.marker == b.auth.transfer.selection.clipboard {
+        b.clipboard = DesktopClipboard {}
+    }
+    b.changed = true
+    transfer_cancel(mut b)
+    std.json.encode(result)
+}
+
+priv fn remote_transfer_ready(source: Workspace, target: Workspace, request: TransferRequest, receipt: TransferReceipt)
+        -> bool needs { SQLite } fails { Issue } {
+    if sync_cursor(target.db)? <= request.destinationSeq { return false }
+    let inserted = workspace_index(db_entries(target.db)?)
+    for pair in receipt.ids.entries() { if !inserted.contains(pair.1) { return false } }
+    if !request.moving || receipt.sourceRetained { return true }
+    let removed = workspace_index(db_entries(source.db)?)
+    for id in receipt.ids.keys_view() {
+        if request.versions.contains(id) { continue }
+        if sync_cursor(source.db)? <= request.sourceSeq || removed.contains(id) { return false }
+    }
+    true
+}
+
+priv fn finish_remote_transfer(mut b: Backend, source: Workspace, target: Workspace, plan: TransferPlan, reply: TransferReply)
+        -> str needs { SQLite, Workers, AuthHost } fails { Issue } {
+    let .Some(request) = reply.request else { fail invalid_account() }
+    let .Some(receipt) = reply.receipt else { fail invalid_account() }
+    let retained = receipt.sourceRetained || reply.retained
+    let refreshed = (try remote_transfer_ready(source, target, request, receipt)) is .Ok(true)
+    if !refreshed && AuthHost.now() < b.auth.transfer.waiting { return "" }
+    complete_transfer(mut b, source, target, plan, receipt.ids, retained, refreshed)?
+}
+
+priv fn accept_transfer(mut b: Backend, reply: TransferReply)
+        -> str needs { SQLite, Workers, AuthHost, Disk, RankEntropy, Defaults } fails { Issue } {
+    let selection = b.auth.transfer.selection.clone()
+    let source = transfer_open(mut b, selection.source)?
+    let target = transfer_open(mut b, selection.target)?
+    let .Some(plan) = std.mem.take(mut b.auth.transfer.review) else { fail changed_transfer() }
+    let .Some(request) = reply.request else { fail invalid_account() }
+    let .Some(receipt) = reply.receipt else { fail invalid_account() }
+    if request.preview {
+        let current = transfer_plan(b, source, target, selection)?
+        if !same_transfer(plan, current) { fail changed_transfer() }
+        check_transfer_versions(source, target, request)?
+        let review = plan.clone()
+        review.request = .Some(prepare_transfer(plan, request, receipt)?)
+        review.preview = .Some(receipt.clone())
+        review.names = receipt.names.clone()
+        return review_transfer(mut b, source, target, move review)?
+    }
+    if request.approval == .Some("request") {
+        transfer_cancel(mut b)
+        let message = "관리자에게 ${transfer_verb(selection.moving)} 승인을 요청했습니다."
+        return remote_rows([PanelRow { title: message, detail: plan.title.clone() }])
+    }
+    // A receipt is authoritative. A lagging replica must not turn a completed
+    // operation into a second transaction on the next confirmation.
+    b.changed = true
+    let source_failed = request.moving && !receipt.sourceRetained && (try sync_start(mut b, source.key)) is .Err(_)
+    if (try sync_start(mut b, target.key)) is .Err(_) || source_failed {
+        return complete_transfer(mut b, source, target, plan, receipt.ids, receipt.sourceRetained || reply.retained, false)?
+    }
+    b.auth.transfer.review = .Some(plan.clone())
+    b.auth.transfer.received = .Some(reply.clone())
+    b.auth.transfer.waiting = AuthHost.now() + 8.0
+    finish_remote_transfer(mut b, source, target, plan, reply)?
+}
+
+priv fn stage_transfer(mut b: Backend, source: Workspace, target: Workspace)
+        -> str needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
+    let selection = b.auth.transfer.selection.clone()
+    if !selection.chose_folder { return transfer_folder_rows(mut b, target)? }
+    if selection.initial.is_empty() {
+        if !selection.drop.is_empty() { capture_transfer_drop(b, source, target, mut selection)? }
+        else { capture_transfer_paste(b, source, target, mut selection)? }
+        b.auth.transfer.selection = selection.clone()
+    }
+    let current = transfer_plan(b, source, target, selection)?
+    if b.auth.transfer.committing {
+        let .Some(review) = b.auth.transfer.review.clone() else { fail changed_transfer() }
+        if !same_transfer(review, current) || source.local_only != review.request.is_none() { fail changed_transfer() }
+        if source.local_only {
+            let ids = db_transfer(source, target, review.items, review.parent, review.names, selection.moving)?
+            return complete_transfer(mut b, source, target, review, ids, false, true)?
+        }
+        start_exchange(mut b, source, target, review)?
+    } else {
+        if source.local_only { return review_transfer(mut b, source, target, move current)? }
+        start_exchange(mut b, source, target, current)?
+        b.auth.transfer.review = .Some(move current)
+    }
+    ""
+}
+
+priv fn resume_transfer(mut b: Backend)
+        -> str needs { SQLite, Workers, AuthHost, Disk, RankEntropy, Defaults } fails { Issue } {
+    let from = b.auth.transfer.selection.source
+    let to = b.auth.transfer.selection.target
+    let source = transfer_open(mut b, from)?
+    let target = transfer_open(mut b, to)?
+    if b.auth.transfer.received.clone() is .Some(reply) {
+        let .Some(plan) = b.auth.transfer.review.clone() else { fail changed_transfer() }
+        return finish_remote_transfer(mut b, source, target, plan, reply)?
+    }
+    if !source.local_only && !b.auth.transfer.committing {
+        if b.auth.transfer.waiting == 0.0 {
+            sync_start(mut b, from)?
+            sync_start(mut b, to)?
+            b.auth.transfer.waiting = AuthHost.now() + 8.0
+        }
+        if pending_sync(source.db)?.is_some() || pending_sync(target.db)?.is_some() {
+            if AuthHost.now() < b.auth.transfer.waiting { return "" }
+            fail Issue { message: "동기화를 마친 뒤 다시 시도하세요." }
+        }
+        b.auth.transfer.waiting = 0.0
+    }
+    stage_transfer(mut b, source, target)?
+}

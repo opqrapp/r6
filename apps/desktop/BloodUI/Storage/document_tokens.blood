@@ -1,0 +1,138 @@
+namespace outline
+
+// Tokens remain immutable while undo may restore older trees. The same typed
+// part has one private-use scalar, even if a whole branch is duplicated.
+priv struct DocumentSymbols {
+    parts: Vec<StoredPart> = []
+    assigned: Map<str, u64> = Map.new<str, u64>()
+}
+
+priv const DOCUMENT_TOKEN_START: u64 = 0xe000
+priv const DOCUMENT_TOKEN_END: u64 = 0xf900
+
+priv fn stored_part_valid(part: StoredPart) -> bool {
+    if part.style.is_some() || part.language.is_some() || (part.width ?? 1) <= 0 { return false }
+    if part.kind == "text" {
+        if part.file_id.is_some() || part.asset_id.is_some() { return false }
+        let .Some(value) = part.text else { return false }
+        if part.marks.is_none() && part.href.is_none() { return true }
+        if value.is_empty() || part.marks == .Some(0) || (part.marks ?? 0) > 31 { return false }
+        if part.href is .Some(url) { return web_address(url) }
+        return true
+    }
+    if part.text.is_some() || part.marks.is_some() || part.href.is_some() { return false }
+    if part.kind == "link" { return part.asset_id.is_none() && !(part.file_id ?? "").is_empty() }
+    if part.kind != "file" && part.kind != "image" && part.kind != "audio" { return false }
+    part.file_id.is_none() && !(part.asset_id ?? "").is_empty()
+}
+
+priv fn allocate_symbol(mut symbols: DocumentSymbols, part: StoredPart) -> u64 fails { Issue } {
+    let key = std.json.encode(part)
+    if symbols.assigned.lookup(key) is .Some(scalar) { return scalar }
+    let scalar = DOCUMENT_TOKEN_START + symbols.parts.len()
+    if scalar >= DOCUMENT_TOKEN_END {
+        fail Issue { message: "이 문서에서 사용할 수 있는 첨부 문자 수를 초과했습니다." }
+    }
+    symbols.parts.push(part.clone())
+    symbols.assigned.insert(move key, scalar)
+    scalar
+}
+
+priv fn rollback_symbols(mut symbols: DocumentSymbols, checkpoint: u64) {
+    while symbols.parts.len() > checkpoint {
+        let .Some(part) = symbols.parts.try_pop() else { break }
+        let _ = symbols.assigned.remove(std.json.encode(part))
+    }
+}
+
+priv fn encode_symbols(mut symbols: DocumentSymbols, parts: [StoredPart]) -> str fails { Issue } {
+    let result = ""
+    for part in parts {
+        if !stored_part_valid(part) { fail Issue { message: "문서에 잘못된 텍스트나 첨부가 있습니다." } }
+        if part.text is .Some(text) {
+            let start = 0u64
+            for pair in text.char_indices() {
+                if pair.1 < 0xe000 || pair.1 >= 0xf900 { continue }
+                result.push(text[start..pair.0])
+                let raw = StoredPart { kind: "text", text: .Some(std.text.from_scalar(pair.1)) }
+                let scalar = allocate_symbol(mut symbols, raw)?
+                std.text.push_scalar(mut result, scalar.to_u32())
+                start = pair.0 + 3
+            }
+            result.push(text[start..text.len()])
+        } else {
+            let scalar = allocate_symbol(mut symbols, part)?
+            std.text.push_scalar(mut result, scalar.to_u32())
+        }
+    }
+    result
+}
+
+priv fn insert_symbols(mut symbols: DocumentSymbols, parts: [StoredPart]) -> str fails { Issue } {
+    let checkpoint = symbols.parts.len()
+    match (try encode_symbols(mut symbols, parts)) {
+        .Ok(text) => move text
+        .Err(issue) => { rollback_symbols(mut symbols, checkpoint); fail issue }
+    }
+}
+
+priv fn document_parts(symbols: DocumentSymbols, text: str) -> Vec<StoredPart> {
+    let parts = Vec.new<StoredPart>()
+    let plain = ""
+    let start = 0u64
+    for pair in text.char_indices() {
+        let scalar = pair.1.to_u64()
+        if scalar < DOCUMENT_TOKEN_START || scalar >= DOCUMENT_TOKEN_START + symbols.parts.len() { continue }
+        let part: view StoredPart = symbols.parts[scalar - DOCUMENT_TOKEN_START]
+        plain.push(text[start..pair.0])
+        start = pair.0 + 3
+        if part.text is .Some(value) { plain.push(value); continue }
+        if !plain.is_empty() {
+            parts.push(StoredPart { kind: "text", text: .Some(move plain) })
+            plain = ""
+        }
+        parts.push(part.to_owned())
+    }
+    plain.push(text[start..text.len()])
+    if !plain.is_empty() || parts.is_empty() { parts.push(StoredPart { kind: "text", text: .Some(move plain) }) }
+    parts
+}
+
+// Only labels and opaque handles leave the backend. In a read-only preview
+// targets is empty, so following a token cannot select a workspace.
+priv fn document_token_labels(mut doc: DesktopDocument, entries: Vec<WorkspaceEntry>, targets: Map<str,u64>)
+    -> Vec<Token> {
+    let index = Map.new<str, u64>()
+    for i in 0..entries.len() { index.insert(entries[i].id.clone(), i) }
+    let seen = Set.new<u64>()
+    let labels = Vec.new<Token>()
+    let pictures = Map.new<u64, Picture>()
+    for row in doc.tree.rows {
+        for c in row.text.chars() {
+            let scalar = c.to_u64()
+            if scalar < DOCUMENT_TOKEN_START || scalar >= DOCUMENT_TOKEN_END || !seen.insert(scalar) { continue }
+            let part_index = scalar - DOCUMENT_TOKEN_START
+            if part_index >= doc.symbols.parts.len() {
+                labels.push(Token { scalar, name: std.text.from_scalar(c), kind: 4, target: 0, session: doc.session })
+                continue
+            }
+            let part: view StoredPart = doc.symbols.parts[part_index]
+            let kind = if part.kind == "link" { 1u64 } else if part.kind == "text" { 4u64 } else { 3u64 }
+            let name = part.text.clone() ?? part.name.clone() ?? "첨부"
+            let target = 0u64
+            if part.file_id is .Some(link) && index.lookup(link) is .Some(i) {
+                if entries[i].kind == "file" { kind = 2 }
+                if kind != 2 || part.name.is_none() { name = entries[i].name.clone() }
+                target = targets.lookup(link) ?? 0
+            }
+            let image = doc.pictures.remove(scalar)
+            if image is .Some(photo) { pictures.insert(scalar, photo.clone()) }
+            labels.push(Token {
+                scalar, name, kind, target, session: doc.session, audio: part.kind == "audio", image,
+                preferred: (part.width ?? 0).to_u64(), caption: part.caption.clone() ?? ""
+            })
+        }
+    }
+    doc.pictures = move pictures
+    labels
+}

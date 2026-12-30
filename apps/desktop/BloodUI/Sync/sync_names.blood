@@ -1,0 +1,93 @@
+namespace outline
+
+@derive(std.Json)
+priv struct SubmittedName { id: str, name: str, parent: Option<str> = .None }
+
+priv fn submitted_name(name: str, parent: Option<str>) -> str needs { Disk } fails { Issue } {
+    let key = disk_value(5, name)?
+    let folder = parent ?? ""
+    "${folder}:$key"
+}
+
+priv fn submitted_names(db: u64, entries: Vec<WorkspaceEntry>, changes: Vec<SyncChange>)
+    -> Map<str, u64> needs { SQLite, Disk } fails { Issue } {
+    let names = Map.new<str, str>()
+    for item in entries { names.insert(item.id.clone(), submitted_name(item.name, item.parent)?) }
+    let query = r#"SELECT changes FROM sync_previous
+        WHERE position IN (SELECT min(position) FROM sync_pending GROUP BY entry) ORDER BY position DESC"#
+    for row in db_query(db, query, [])? {
+        let .Ok(values) = try std.json.decode<Vec<SubmittedName>>(row.string(0)?) else { fail corrupt_data() }
+        for value in values { names.insert(value.id.clone(), submitted_name(value.name, value.parent)?) }
+    }
+    for item in changes { names.insert(item.id.clone(), submitted_name(item.name, item.parent)?) }
+    let counts = Map.new<str, u64>()
+    for name in names.values_view() { counts.insert(name.clone(), (counts.lookup(name) ?? 0) + 1) }
+    counts
+}
+
+priv fn repair_previous_name(db: u64, change: SyncChange, base: str) needs { SQLite } fails { Issue } {
+    let sql = r#"SELECT position,changes FROM sync_previous WHERE position=(
+        SELECT position FROM sync_pending WHERE entry=? ORDER BY position LIMIT 1 OFFSET 1)"#
+    let rows = db_query(db, sql, [.Some(change.id.clone())])?
+    if rows.is_empty() { return }
+    let position = rows[0].number(0)?
+    let .Ok(prior) = try std.json.decode<Vec<SyncChange>>(rows[0].string(1)?) else { fail corrupt_data() }
+    decode_sync_rows(mut prior)?
+    for i in 0..prior.len() {
+        if prior[i].id == change.id && prior[i].base == .Some(base.clone()) {
+            prior[i].name = change.name.clone()
+            let update = "UPDATE sync_previous SET changes=? WHERE position=?"
+            let _ = db_apply(db, update, [.Some(std.json.encode(prior)), .Some("$position")])?
+            return
+        }
+    }
+}
+
+priv fn name_separator(text: str) -> bool { text.contains("/") || text.contains("\\") }
+
+// A request may be rewritten only after rejection and a fresh pull, when
+// there can be no unseen receipt for this exact payload.
+priv fn repair_rejected_names(db: u64, payload: str, conflict: bool)
+    -> bool needs { SQLite, RankEntropy, Disk } fails { Issue } {
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    let .Some(current) = pending_sync(db)? else { db_rollback(db); return false }
+    if current != payload { db_rollback(db); return false }
+    let op = decode_sync(payload)?
+    let entries = db_entries(db)?
+    let siblings = submitted_names(db, entries, op.changes)?
+    let titles = Map.new<str, str>()
+    for item in entries { titles.insert(item.id.clone(), item.name.clone()) }
+    let changed = false
+    let unresolved: Option<str> = .None
+    for i in 0..op.changes.len() {
+        let original = submitted_name(op.changes[i].name, op.changes[i].parent)?
+        if conflict {
+            if (siblings.lookup(original) ?? 0) <= 1 { continue }
+        } else if !name_separator(op.changes[i].name) { continue }
+        let .Some(name) = titles.lookup(op.changes[i].id) else { fail corrupt_data() }
+        let replacement = submitted_name(name, op.changes[i].parent)?
+        if name_separator(name) || replacement == original {
+            unresolved = .Some(op.changes[i].name.clone())
+            continue
+        }
+        if siblings.contains(replacement) {
+            let sql = "SELECT count(*) FROM sync_pending WHERE entry=?"
+            if db_one(db, sql, [.Some(op.changes[i].id.clone())])?.number(0)? <= 1 { fail sync_conflict() }
+            op.changes[i].name = "이름 변경 중 · ${uuid()}"
+        } else { op.changes[i].name = name.clone() }
+        repair_previous_name(db, op.changes[i], op.operation)?
+        changed = true
+    }
+    if unresolved is .Some(name) && (!changed || !conflict) {
+        fail Issue { message: "‘$name’ 이름을 바꾼 뒤 동기화를 다시 시도하세요." }
+    }
+    if changed {
+        let repaired = std.json.encode(op)
+        if repaired.len() > SYNC_MAX_BYTES { fail sync_too_large() }
+        let sql = "UPDATE sync_outbox SET payload=? WHERE operation=?"
+        if db_apply(db, sql, [.Some(repaired), .Some(op.operation.clone())])? != 1 { fail corrupt_data() }
+    }
+    db_exec(db, "COMMIT")?
+    changed
+}

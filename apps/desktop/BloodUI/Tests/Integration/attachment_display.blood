@@ -1,0 +1,117 @@
+namespace outline
+
+priv fn inserted_attachment(mut b: Backend, space: Workspace, name: str, path: str)
+    -> u64 needs { SQLite, Disk, RankEntropy, ChannelStorage, Defaults, Workers } fails { Issue } {
+    let item = create_entry(space, "document", name, .None, [workspace_text("")], .None)?
+    let handle = handle_for(mut b, space.key, item.id)
+    let _ = backend_open_document(mut b, handle, false)?
+    let input = InsertRequest { start: 0, len: 0, value: path.clone() }
+    let _ = backend_insert(mut b, 32, handle, 1, std.json.encode(input))?
+    handle
+}
+
+priv fn attachment_tokens(mut b: Backend, handle: u64)
+    -> Vec<Token> needs { Disk, SQLite, Workers, DocumentImages, Defaults, RankEntropy } fails { Issue } {
+    let data = attachment_service(mut b, 31, handle, 0, "")?
+    let .Ok(tokens) = try std.json.decode<Vec<Token>>(data) else { fail missing_asset() }
+    tokens
+}
+
+priv fn test_display_edit(mut b: Backend, handle: u64, token: Token, start: u64, op: u64, value: str)
+    -> str needs { Disk, SQLite, Workers, DocumentImages, Defaults, RankEntropy } fails { Issue } {
+    let edit = AttachmentEdit { op, start, session: token.session, scalar: token.scalar, value: value.clone() }
+    attachment_service(mut b, 36, handle, 1, std.json.encode(edit))?
+}
+
+priv fn test_preview_thumbnail(mut b: Backend, handle: u64, original: Picture)
+    needs { SQLite, Disk, DocumentImages, ImageFixture, Workers, RankEntropy, Defaults } fails { Issue } {
+    let ticket = issue_id(mut b)
+    let session = FindSession { ticket, window: 0, revision: b.access_revision, origin: b.active, options: SearchOptions {} }
+    begin_find_session(mut b.finding, move session)?
+    let preview = search_title_preview(mut b, handle, "$ticket")?
+    let .Ok(page) = try std.json.decode<PreviewPage>(preview) else { fail invalid_entry() }
+    let .Some(photo) = page.tokens[0].image else { fail missing_asset() }
+    assert photo.document == ticket && photo.key != original.key
+    assert ImageFixture.thumbnail(document_thumbnail(b, ticket, photo.key), 960, 480)
+    let _ = search_select(mut b, 641, ticket, 0)?
+    assert document_thumbnail(b, ticket, photo.key) == 0
+    assert ImageFixture.thumbnail(document_thumbnail(b, handle, original.key), 960, 480)
+}
+
+priv fn first_row_body(text: str) -> str {
+    let encoded = std.json.encode(text)
+    "{\"version\":1,\"rows\":[{\"id\":1,\"parent\":0,\"text\":$encoded}]}"
+}
+
+priv fn test_inline_display() needs { Disk, SQLite, RankEntropy, Workers, ChannelStorage, Defaults,
+                                      ImageFixture, DocumentImages } fails { Issue } {
+    let directory = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+    let space = open_package("$directory/test.r6workspace", true, false)?
+    defer close_package(space)
+    let b = Backend { phase: "ready" }
+    defer reset_attachments(mut b)
+    space.key = issue_id(mut b)
+    b.active = space.key
+    b.spaces.push(space.clone())
+    let key = 309u64
+    defer { let _ = ImageFixture.image(key, 0, 0, false) }
+    assert ImageFixture.image(key, 1, 1, true)
+    let path = "$directory/화면.png"
+    file_write(path, read_test_picture(key), false)?
+    let handle = inserted_attachment(mut b, space, "그림 자료", path)?
+    let id = uuid_for(b, handle)
+    let token = attachment_tokens(mut b, handle)?[0]
+    let .Some(photo) = token.image else { fail missing_asset() }
+    assert photo.document == handle && photo.width == 1200 && photo.height == 600 && photo.key > 0
+    assert token.name == "화면.png" && !token.audio && token.preferred == 0 && token.session != 0
+    assert document_thumbnail(b, handle, 0) == 0
+    test_preview_thumbnail(mut b, handle, photo)?
+    let original = std.text.from_scalar(token.scalar.to_u32())
+    let repeated = first_row_body("🌱$original$original")
+    backend_save(mut b, handle, repeated, 0, false)?
+    for width in ["481", "47"] {
+        assert (try test_display_edit(mut b, handle, token, 3, 295, width)).is_err()
+    }
+    assert (try test_display_edit(mut b, handle, token, 1, 295, "140")).is_err()
+    let replacement = test_display_edit(mut b, handle, token, 3, 295, "140")?
+    assert units(replacement) == 1 && replacement != original
+    let .Some((tree, _)) = stored_document(backend_open_document(mut b, handle, false)?) else { fail invalid_rows() }
+    assert tree.rows[0].text == "🌱$original$replacement"
+    assert (try test_display_edit(mut b, handle, token, 3, 296, "다른 위치")).is_err()
+    let resized = attachment_tokens(mut b, handle)?[1]
+    assert resized.preferred == 140 && resized.scalar != token.scalar
+    let _ = test_display_edit(mut b, handle, resized, 3, 296, "발표 자료")?
+    let caption = attachment_tokens(mut b, handle)?[1]
+    assert caption.caption == "발표 자료"
+    assert (try test_display_edit(mut b, handle, caption, 3, 297, " ")).is_err()
+    let _ = test_display_edit(mut b, handle, caption, 3, 297, "화면 예시")?
+    let parts = db_rows(space.db, id)?[0].content
+    assert parts.len() == 3 && parts[1].asset_id == parts[2].asset_id
+    assert parts[1].width.is_none() && parts[1].caption.is_none() && parts[1].name == .Some("화면.png")
+    assert parts[2].width == .Some(140) && parts[2].caption == .Some("발표 자료") && parts[2].name == .Some("화면 예시")
+    let renamed = attachment_tokens(mut b, handle)?[1]
+    let fields = AttachmentFields { name: "  새 이름  ", width: "481", caption: "  한국어 👋" }
+    assert (try test_display_edit(mut b, handle, renamed, 3, 620, std.json.encode(fields))).is_err()
+    assert db_rows(space.db, id)?[0].content == parts
+    fields.width = "165"
+    let _ = test_display_edit(mut b, handle, renamed, 3, 620, std.json.encode(fields))?
+    let edited = attachment_tokens(mut b, handle)?[1]
+    assert edited.name == "새 이름" && edited.preferred == 165 && edited.caption == "  한국어 👋"
+    let _ = test_display_edit(mut b, handle, edited, 3, 295, "")?
+    assert attachment_tokens(mut b, handle)?[1].preferred == 0
+    backend_save(mut b, handle, repeated, 0, false)?
+    let restored = attachment_tokens(mut b, handle)?
+    assert restored.len() == 1 && restored[0].caption.is_empty() && restored[0].scalar == token.scalar
+    let _ = backend_open_document(mut b, handle, true)?
+    assert attachment_tokens(mut b, handle)?[0].session != token.session
+    assert (try test_display_edit(mut b, handle, token, 3, 296, "이전 문서")).is_err()
+    backend_save(mut b, handle, first_row_body("지운 그림"), 0, false)?
+    assert attachment_tokens(mut b, handle)?.is_empty() && document_thumbnail(b, handle, photo.key) == 0
+}
+
+test "attachment display edits only the selected occurrence, restores history and isolates preview thumbnails" {
+    provide { Disk, SQLite, RankEntropy, Workers, ChannelStorage, Defaults, ImageFixture, DocumentImages } {
+        if (try test_inline_display()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

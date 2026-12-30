@@ -1,0 +1,104 @@
+namespace outline
+
+@derive(std.Json)
+priv struct AccountTask {
+    action: str
+    api: AccountAPI
+    label: str = ""
+    data: str = ""
+}
+
+@derive(std.Json)
+priv struct AccountResult {
+    saved: Option<SavedAccount> = .None
+    error: Option<Issue> = .None
+    offline: bool = false
+    data: str = ""
+}
+
+// A revoked token or invalid profile must never select a cached membership.
+priv fn account_restore(api: AccountAPI) -> AccountResult needs { HTTP, AuthHost, ChannelStorage } fails { Issue } {
+    let .Some(saved) = account_read(api)? else { fail account_authentication() }
+    if saved.credentials.expiresAt + ACCOUNT_EPOCH <= AuthHost.now() { fail account_authentication() }
+    let session = account_client(api, saved.credentials)
+    match try account_me(session) {
+        .Ok(profile) => {
+            saved.profile = profile.clone()
+            AccountResult { saved: .Some(move saved) }
+        }
+        .Err(issue) => {
+            if !login_connection_lost(issue.code) { fail issue }
+            AccountResult { saved: .Some(move saved), offline: true }
+        }
+    }
+}
+
+priv fn account_picture_url(address: str) -> bool {
+    if address.len() > 2048 || !std.text.ascii_lower_str(address).starts_with("https://") ||
+       address.contains("\\") || address.contains("@") { return false }
+    for c in address.chars() { if account_space(c) || account_control(c) { return false } }
+    let .Ok(url) = try std.url.parse(address) else { return false }
+    let suffix = ".googleusercontent.com"
+    if url.scheme != "https" || url.port.is_some() || !url.userinfo.is_empty() || url.fragment.is_some() ||
+       !url.host.starts_with("lh") || !url.host.ends_with(suffix) || url.host.len() <= suffix.len() + 2 {
+        return false
+    }
+    for i in 2..url.host.len() - suffix.len() {
+        if url.host.byte(i) < 48 || url.host.byte(i) > 57 { return false }
+    }
+    let authority = address[8..address.len()].clone()
+    let host = authority.split("?")
+    host[0].contains("/")
+}
+
+priv fn account_download_picture(key: u64, url: str) needs { HTTP, AuthHost } fails { Issue } {
+    if !account_picture_url(url) { fail invalid_account() }
+    // No bearer token or worktree credentials on third-party requests.
+    let reply = http_send(HttpRequest { method: "GET", url: url.clone(), timeout: 8 }, [])?
+    if reply.status != 200 || !std.text.ascii_lower_str(reply.content_type).starts_with("image/") ||
+       !AuthHost.picture_store(key, reply.body) { fail invalid_account() }
+}
+
+priv fn run_account_task(key: u64, task: AccountTask) -> AccountResult
+        needs { HTTP, AuthHost, ChannelStorage, Workers } fails { Issue } {
+    if worker_cancelled(key) { fail Issue { code: -999, message: "로그인을 취소했습니다." } }
+    let api = task.api
+    if task.action == "login" { return AccountResult { saved: .Some(account_login(api)?) } }
+    if task.action == "restore" { return account_restore(api)? }
+    if task.action == "save" {
+        let .Ok(saved) = try std.json.decode<SavedAccount>(task.data) else { fail invalid_account() }
+        account_save(api, saved, task.label)?
+        return AccountResult { saved: .Some(move saved) }
+    }
+    if task.action == "logout" {
+        let removal = try account_forget(api)
+        let ended = try account_end_session(api)
+        if removal is .Err(issue) { fail issue }
+        if ended is .Err(issue) && issue.code != 401 { fail issue }
+        return AccountResult {}
+    }
+    if task.action == "presence" {
+        let .Ok(request) = try std.json.decode<PresenceRequest>(task.data) else { fail invalid_account() }
+        let page = exchange_presence(api, request)?
+        return AccountResult { data: std.json.encode(page) }
+    }
+    if task.action == "leave" {
+        let _ = account_http(api, "DELETE", task.data, "")?
+        return AccountResult {}
+    }
+    if task.action == "portrait" {
+        account_download_picture(key, task.data)?
+        return AccountResult {}
+    }
+    fail invalid_account()
+}
+
+priv fn account_work(key: u64, payload: str) -> str needs { HTTP, AuthHost, ChannelStorage, Workers } {
+    let .Ok(task) = try std.json.decode<AccountTask>(payload) else {
+        return std.json.encode(AccountResult { error: .Some(invalid_account()) })
+    }
+    match try run_account_task(key, task) {
+        .Ok(result) => std.json.encode(result)
+        .Err(issue) => std.json.encode(AccountResult { error: .Some(issue.clone()) })
+    }
+}

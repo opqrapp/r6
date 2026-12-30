@@ -1,0 +1,100 @@
+namespace outline
+
+priv fn await_other_preview(mut b: Backend, index: u64, ticket: u64, opening: bool)
+    -> str needs { Workers, SQLite, Disk, RankEntropy, FindText, DocumentImages, Defaults } fails { Issue } {
+    let first = search_select(mut b, if opening { 510 } else { 53 }, ticket, index)?
+    if opening {
+        let .Ok(page) = try std.json.decode<PanelState>(first) else { fail invalid_entry() }
+        assert page.pending
+    } else { assert first.is_empty() }
+    let deadline = FindText.clock() + 4_000_000_000
+    while FindText.clock() < deadline {
+        let result = search_select(mut b, if opening { 510 } else { 640 }, ticket, index)?
+        if result.is_empty() { continue }
+        if opening {
+            let .Ok(page) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }
+            if page.pending { continue }
+        }
+        return result
+    }
+    fail worker_error()
+}
+
+priv fn exercise_other_preview() needs { Disk, SQLite, RankEntropy, FindText, Workers, DocumentImages, Defaults } fails { Issue } {
+    let directory = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+    let home = open_package("$directory/home.r6workspace", true, false)?
+    defer close_package(home)
+    let other = open_package("$directory/검색 대상.r6workspace", true, false)?
+    defer close_package(other)
+    let writer = open_package(other.root, false, false)?
+    defer close_package(writer)
+    let b = Backend { phase: "ready", next_id: fixture_worker() }
+    defer reset_search(mut b)
+    home.key = issue_id(mut b)
+    other.key = issue_id(mut b)
+    other.org = uuid()
+    b.api.user = uuid()
+    b.profile.user = b.api.user.clone()
+    b.profile.organizations = [AccountOrganization { name: "조직", id: other.org.clone(), role: "admin" }]
+    let current = create_entry(home, "document", "작업 중", .None, [workspace_text("다른 문서")], .None)?
+    b.active = home.key
+    b.spaces = [home.clone(), other.clone()]
+    let initial = handle_for(mut b, home.key, current.id)
+    let _ = backend_open_document(mut b, initial, false)?
+    let rows = Vec.new<WorkspaceRow>()
+    for i in 0..30 {
+        let row = workspace_text(if i == 14 { "한글 😀 한글" } else { "행 $i" })
+        if i > 0 { row.depth = 1 }
+        rows.push(move row)
+    }
+    let item = create_entry(other, "document", "타 공간의 문서", .None, rows, .None)?
+    let query = SearchOptions { term: "한글", allHits: true }
+    let ticket = find_number(start_search(mut b, 1, initial, std.json.encode(query))?)?
+    let deadline = FindText.clock() + 4_000_000_000
+    let raw = ""
+    while FindText.clock() < deadline {
+        raw = poll_search(mut b, 1, ticket)?
+        if !raw.is_empty() { break }
+    }
+    let .Ok(page) = try std.json.decode<SearchPage>(raw) else { fail worker_error() }
+    assert page.rows.len() == 2 && !page.pending && page.rows[1].excerpt.matches == [6, 2]
+    let value = await_other_preview(mut b, 1, ticket, false)?
+    let .Ok(preview) = try std.json.decode<PreviewPage>(value) else { fail invalid_entry() }
+    let .Some((tree, _)) = stored_document(preview.body) else { fail invalid_rows() }
+    assert tree.rows.len() == 30 && tree.rows[0].text == "행 0" && tree.rows[29].text == "행 29"
+    assert tree.rows[14].depth == 1 && preview.start == 6 && preview.length == 2
+    assert preview.marks.len() == 2 && preview.marks[0].row == 14 && !preview.marks[0].selected
+    assert preview.marks[1].selected && preview.marks[1].start == 6
+    assert b.selected == initial && b.documents.len() == 1 && b.active == home.key
+    let source = authorized_find_source(b, other, false)?
+    assert cached_find(b.finding, source, search_version(other)?).is_some()
+    let opened = await_other_preview(mut b, 1, ticket, true)?
+    let .Ok(chosen) = try std.json.decode<PanelState>(opened) else { fail invalid_entry() }
+    assert chosen.switched && chosen.jump != 0 && chosen.start == 6 && chosen.length == 2
+    assert uuid_for(b, chosen.jump) == item.id && space_for(b, chosen.jump) == other.key
+    let _ = b.documents.remove(chosen.jump)
+    fixture_edit(writer, item.id, 14, "외부 변경")?
+    assert cached_find(b.finding, source, search_version(other)?).is_none()
+    let .Err(error) = try await_other_preview(mut b, 1, ticket, false) else { fail invalid_entry() }
+    assert error.code == 409 && b.selected == initial && b.active == home.key
+    b.profile.organizations.clear()
+    assert (try search_select(mut b, 53, ticket, 1)).is_err()
+    let before = search_version(other)?
+    attach_personal(mut other, true, false)?
+    let personal = create_personal(mut other, "개인용", .None, [workspace_text("개인")])?
+    let changed = search_version(other)?
+    assert before != changed
+    let saved = search_local(source)?
+    cache_find(mut b.finding, source, changed, search_version(other)?, saved)
+    assert saved.documents.len() == 2 && cached_find(b.finding, source, search_version(other)?).is_some()
+    fixture_edit(personal_store(other)?, personal.id, 0, "개인 수정")?
+    assert cached_find(b.finding, source, search_version(other)?).is_none()
+    assert search_local(source)?.documents[1].parts[1].text == "개인 수정"
+}
+
+test "search backend previews the other workspace in full and invalidates external and private writes" {
+    provide { Disk, SQLite, RankEntropy, FindText, Workers, DocumentImages, Defaults } {
+        if (try exercise_other_preview()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

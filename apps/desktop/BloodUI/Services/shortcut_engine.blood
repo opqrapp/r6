@@ -1,0 +1,101 @@
+namespace outline
+
+priv fn restore_shortcuts(commands: Vec<ShortcutCommand>, data: str, sync: bool) -> ShortcutBindings needs { Store } {
+    let initial = default_shortcuts(commands, sync)
+    if data.is_empty() { return move initial }
+    let legacy = data.trim().starts_with("{")
+    let decoded = if legacy { dictionary_rules(commands, data) } else { shortcut_rules(data) }
+    let .Some(rules) = decoded else { initial.recovered = true; return move initial }
+    let repaired = false
+    let attempts = rules.len() + 1
+    for _ in 0..attempts {
+        let result = try build_shortcuts(initial, rules, true)
+        if result is .Ok(loaded) {
+            let bindings = loaded.clone()
+            bindings.recovered = repaired && !legacy
+            return move bindings
+        }
+        let .Err(error) = result else { break }
+        let count = rules.len()
+        rules = rules.filter { rule => rule.id != error.id }
+        if rules.len() == count { break }
+        repaired = true
+    }
+    initial.recovered = true
+    initial
+}
+
+priv fn migrate_shortcuts(mut bindings: ShortcutBindings, legacy: Vec<KeyBinding>) needs { Store } {
+    let names = ["", "editorFocus", "editorFocus && editorHasSelection", "editorFocus && inCodeBlock",
+                 "searchInputFocus", "editorFocus && canEdit", "editorFocus && editorReadonly",
+                 "hasMultipleTabs", "multipleEditorGroups", "inputFocus"]
+    if legacy.len() > bindings.commands.len() { return }
+    for old in legacy {
+        if old.condition >= names.len() { continue }
+        let index = for i in 0..bindings.rows.len() {
+            let item: view ShortcutCommand = bindings.commands[bindings.rows[i].command]
+            if old.op == item.op && old.a == item.a { break i }
+        } else { bindings.rows.len() }
+        if index >= bindings.rows.len() { continue }
+        let edit = ShortcutChange {
+            index, command: if old.key.is_empty() { 266 } else { 262 },
+            stroke: binding_stroke(old), expression: names[old.condition].clone()
+        }
+        if (try edit_shortcuts(bindings, edit)) is .Ok(next) { bindings = move next }
+    }
+}
+
+// An applicable chord suppresses a less specific single key. Re-evaluate
+// conditions on the second key stroke, preserving the last matching rule.
+priv fn resolve_shortcut(bindings: ShortcutBindings, event: ShortcutEvent, personal: bool) -> Option<(u64, u64)>
+    needs { Store } {
+    let key = normalized_stroke(event.stroke)?
+    let pending = false
+    let context = Map.new<str, str>()
+    for j in 0..bindings.rows.len() {
+        let row: view KeyAssignment = bindings.rows[bindings.rows.len() - 1 - j]
+        if row.stroke.key != key.key || row.stroke.mods != key.mods { continue }
+        if !row.terms.is_empty() {
+            if context.len() == 0 { context = when_context(event, personal) }
+            if !when_matches(row.terms, context) { continue }
+        }
+        if !row.stroke.second.is_empty() {
+            if key.second.is_empty() { return .Some((0, 1)) }
+            pending = true
+            if row.stroke.second != key.second || row.stroke.second_mods != key.second_mods { continue }
+        } else {
+            if pending { continue }
+            if !key.second.is_empty() { return .None }
+        }
+        let cmd: view ShortcutCommand = bindings.commands[row.command]
+        if cmd.fixed || (!bindings.sync && cmd.sync_only) { return .None }
+        return .Some((cmd.op, cmd.a))
+    }
+    .None
+}
+
+priv fn preview_binding(bindings: ShortcutBindings, edit: ShortcutChange) -> ShortcutPreview needs { Store } {
+    let result = ShortcutPreview {}
+    let .Some(proposed) = normalized_stroke(edit.stroke) else {
+        result.error = "영문, 숫자 또는 기능 키를 누르세요."
+        return move result
+    }
+    let count = 0u64
+    let first = ShortcutStroke {}
+    for row in bindings.rows {
+        if !bindings.sync && bindings.commands[row.command].sync_only { continue }
+        if !overlapping_keys(row.stroke, proposed) { continue }
+        if count == 0 { first = row.stroke.clone() }
+        count += 1
+    }
+    if count > 0 {
+        let key = if proposed.second.is_empty() { proposed.clone() } else { first.clone() }
+        let label = shortcut_label(key, true)
+        result.query = "\"${shortcut_label(key, false)}\""
+        result.link = if key.second.is_empty() && !first.second.is_empty() {
+            "첫 키가 ‘$label’인 명령 ${count}개 보기"
+        } else { "‘$label’ 단축키를 사용하는 명령 ${count}개 보기" }
+    }
+    if (try edit_shortcuts(bindings, edit)) is .Err(issue) { result.error = issue.message.clone() }
+    result
+}

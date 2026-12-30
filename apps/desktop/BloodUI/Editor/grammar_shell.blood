@@ -1,0 +1,177 @@
+namespace outline
+
+// Grammar definitions adapted from SwiftHighlight 1.0.0 (MIT).
+// See apps/desktop/Vendor/SyntaxGrammars/LICENSE.
+
+priv fn grammar_bash() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_mark(r#"(?<=^|[\s;|&(){}])#.*"#, COMMENT_INK),
+            SyntaxRule { source: r#"<<-?\s*(['"]?)([A-Za-z_]\w*)\1"#, color: SYMBOL_INK, target: "heredoc", delimiter: 2 },
+            syntax_enter(r#"\$'"#, "ansiString"),
+            syntax_enter(r#"""#, "double"),
+            syntax_enter("'", "single"),
+            syntax_enter("`", "backtick"),
+            SyntaxRule { source: r#"\$\(\("#, color: SYMBOL_INK, target: "arithmetic" },
+            SyntaxRule { source: r#"\$\("#, color: SYMBOL_INK, target: "subshell" },
+            SyntaxRule { source: r#"\$\{"#, color: SYMBOL_INK, target: "expansion" },
+            syntax_mark(r#"\$(?:[A-Za-z_]\w*|[0-9#?@*$!-])"#, PROPERTY_INK),
+            SyntaxRule { source: r#"^\s*([A-Za-z_]\w*)(?=\+?=)"#, captures: [PROPERTY_INK] },
+            SyntaxRule { source: r#"\b(function)\s+([A-Za-z_][\w-]*)"#, captures: [KEYWORD_INK, FUNCTION_INK] },
+            SyntaxRule { source: r#"^\s*([A-Za-z_][\w-]*)\s*(?=\(\)\s*\{?)"#, captures: [FUNCTION_INK] },
+            syntax_words("if then else elif fi case esac for select while until do done in function time coproc", KEYWORD_INK),
+            syntax_words("echo printf read cd pwd pushd popd export local declare typeset readonly unset set shift source alias unalias eval exec exit return break continue trap test type command builtin let mapfile readarray wait jobs kill bg fg getopts hash umask ulimit shopt enable logout disown suspend true false", FUNCTION_INK),
+            syntax_mark(r#"\b\d+\b"#, NUMBER_INK)
+        ] },
+        SyntaxState { name: "ansiString", color: STRING_INK, rules: [
+            syntax_mark(r#"\\(?:x\h{1,2}|u\h{1,4}|U\h{1,8}|[0-7]{1,3}|c.|.)"#, NUMBER_INK),
+            syntax_leave("'", 0)
+        ] },
+        SyntaxState { name: "arithmetic", rules: [
+            syntax_leave(r#"\)\)"#, SYMBOL_INK),
+            SyntaxRule { include: "root" }
+        ] },
+        SyntaxState { name: "backtick", color: STRING_INK, rules: [
+            syntax_leave("`", 0),
+            syntax_mark(r#"\\."#, NUMBER_INK)
+        ] },
+        SyntaxState { name: "double", color: STRING_INK, rules: [
+            SyntaxRule { source: r#"\$\(\("#, color: SYMBOL_INK, target: "arithmetic" },
+            SyntaxRule { source: r#"\$\("#, color: SYMBOL_INK, target: "subshell" },
+            SyntaxRule { source: r#"\$\{"#, color: SYMBOL_INK, target: "expansion" },
+            syntax_mark(r#"\$(?:[A-Za-z_]\w*|[0-9#?@*$!-])"#, PROPERTY_INK),
+            syntax_enter("`", "backtick"),
+            syntax_mark(r#"\\[$`"\\\n]"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] },
+        SyntaxState { name: "expansion", color: PROPERTY_INK, rules: [
+            syntax_leave(r#"\}"#, SYMBOL_INK),
+            SyntaxRule { source: r#"\$\{"#, color: SYMBOL_INK, target: "expansion" },
+            syntax_enter(r#"""#, "double"),
+            syntax_enter("'", "single")
+        ] },
+        SyntaxState { name: "heredoc", color: STRING_INK, rules: [
+            syntax_leave(r#"^\s*\k$"#, SYMBOL_INK)
+        ] },
+        SyntaxState { name: "parens", rules: [
+            syntax_enter(r#"\("#, "parens"),
+            syntax_leave(r#"\)"#, 0),
+            SyntaxRule { include: "root" }
+        ] },
+        SyntaxState { name: "single", color: STRING_INK, rules: [
+            syntax_leave("'", 0)
+        ] },
+        SyntaxState { name: "subshell", rules: [
+            syntax_leave(r#"\)"#, SYMBOL_INK),
+            syntax_enter(r#"\("#, "parens"),
+            SyntaxRule { include: "root" }
+        ] }
+    ]
+}
+
+priv fn grammar_docker() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_mark(r#"^\s*#\s*(?:syntax|escape|check)\s*=.*"#, KEYWORD_INK),
+            syntax_mark(r#"^\s*#.*"#, COMMENT_INK),
+            syntax_mark(r#"(?i)^\s*(?:FROM|RUN|CMD|LABEL|MAINTAINER|EXPOSE|ENV|ADD|COPY|ENTRYPOINT|VOLUME|USER|WORKDIR|ARG|ONBUILD|STOPSIGNAL|HEALTHCHECK|SHELL)\b"#, KEYWORD_INK),
+            syntax_mark(r#"(?i)\bAS\b(?=\s+\w)"#, KEYWORD_INK),
+            syntax_mark("--[A-Za-z-]+(?==)", PROPERTY_INK),
+            syntax_mark(r#"(?<=^|[\s;|&(){}])#.*"#, COMMENT_INK),
+            SyntaxRule { source: r#"<<-?\s*(['"]?)([A-Za-z_]\w*)\1"#, color: SYMBOL_INK, target: "heredoc", delimiter: 2 },
+            syntax_enter(r#"\$'"#, "ansiString"),
+            syntax_enter(r#"""#, "double"),
+            syntax_enter("'", "single"),
+            syntax_enter("`", "backtick"),
+            SyntaxRule { source: r#"\$\(\("#, color: SYMBOL_INK, target: "arithmetic" },
+            SyntaxRule { source: r#"\$\("#, color: SYMBOL_INK, target: "subshell" },
+            SyntaxRule { source: r#"\$\{"#, color: SYMBOL_INK, target: "expansion" },
+            syntax_mark(r#"\$(?:[A-Za-z_]\w*|[0-9#?@*$!-])"#, PROPERTY_INK),
+            SyntaxRule { source: r#"^\s*([A-Za-z_]\w*)(?=\+?=)"#, captures: [PROPERTY_INK] },
+            SyntaxRule { source: r#"\b(function)\s+([A-Za-z_][\w-]*)"#, captures: [KEYWORD_INK, FUNCTION_INK] },
+            SyntaxRule { source: r#"^\s*([A-Za-z_][\w-]*)\s*(?=\(\)\s*\{?)"#, captures: [FUNCTION_INK] },
+            syntax_words("if then else elif fi case esac for select while until do done in function time coproc", KEYWORD_INK),
+            syntax_words("echo printf read cd pwd pushd popd export local declare typeset readonly unset set shift source alias unalias eval exec exit return break continue trap test type command builtin let mapfile readarray wait jobs kill bg fg getopts hash umask ulimit shopt enable logout disown suspend true false", FUNCTION_INK),
+            syntax_mark(r#"\b\d+\b"#, NUMBER_INK)
+        ] },
+        SyntaxState { name: "ansiString", color: STRING_INK, rules: [
+            syntax_mark(r#"\\(?:x\h{1,2}|u\h{1,4}|U\h{1,8}|[0-7]{1,3}|c.|.)"#, NUMBER_INK),
+            syntax_leave("'", 0)
+        ] },
+        SyntaxState { name: "arithmetic", rules: [
+            syntax_leave(r#"\)\)"#, SYMBOL_INK),
+            SyntaxRule { include: "root" }
+        ] },
+        SyntaxState { name: "backtick", color: STRING_INK, rules: [
+            syntax_leave("`", 0),
+            syntax_mark(r#"\\."#, NUMBER_INK)
+        ] },
+        SyntaxState { name: "double", color: STRING_INK, rules: [
+            SyntaxRule { source: r#"\$\(\("#, color: SYMBOL_INK, target: "arithmetic" },
+            SyntaxRule { source: r#"\$\("#, color: SYMBOL_INK, target: "subshell" },
+            SyntaxRule { source: r#"\$\{"#, color: SYMBOL_INK, target: "expansion" },
+            syntax_mark(r#"\$(?:[A-Za-z_]\w*|[0-9#?@*$!-])"#, PROPERTY_INK),
+            syntax_enter("`", "backtick"),
+            syntax_mark(r#"\\[$`"\\\n]"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] },
+        SyntaxState { name: "expansion", color: PROPERTY_INK, rules: [
+            syntax_leave(r#"\}"#, SYMBOL_INK),
+            SyntaxRule { source: r#"\$\{"#, color: SYMBOL_INK, target: "expansion" },
+            syntax_enter(r#"""#, "double"),
+            syntax_enter("'", "single")
+        ] },
+        SyntaxState { name: "heredoc", color: STRING_INK, rules: [
+            syntax_leave(r#"^\s*\k$"#, SYMBOL_INK)
+        ] },
+        SyntaxState { name: "parens", rules: [
+            syntax_enter(r#"\("#, "parens"),
+            syntax_leave(r#"\)"#, 0),
+            SyntaxRule { include: "root" }
+        ] },
+        SyntaxState { name: "single", color: STRING_INK, rules: [
+            syntax_leave("'", 0)
+        ] },
+        SyntaxState { name: "subshell", rules: [
+            syntax_leave(r#"\)"#, SYMBOL_INK),
+            syntax_enter(r#"\("#, "parens"),
+            SyntaxRule { include: "root" }
+        ] }
+    ]
+}
+
+priv fn grammar_lua() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            SyntaxRule { source: r#"--\[(=*)\["#, target: "longComment", delimiter: 1 },
+            syntax_mark("--.*", COMMENT_INK),
+            SyntaxRule { source: r#"\[(=*)\["#, target: "longString", delimiter: 1 },
+            syntax_enter(r#"""#, "double"),
+            syntax_enter("'", "single"),
+            syntax_mark(r#"\b(?:0[xX][\h]*(?:\.\h*)?(?:[pP][+-]?\d+)?|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)\b"#, NUMBER_INK),
+            SyntaxRule { source: r#"\b(function)\s+([A-Za-z_][\w.:]*)"#, captures: [KEYWORD_INK, FUNCTION_INK] },
+            syntax_words("if then else elseif end for in while do repeat until break return goto", KEYWORD_INK),
+            syntax_words("function local", KEYWORD_INK),
+            syntax_words("and or not", SYMBOL_INK),
+            syntax_words("true false nil", NUMBER_INK),
+            syntax_words("self", PROPERTY_INK),
+            syntax_mark(r#"\b(?:assert|collectgarbage|dofile|error|getmetatable|ipairs|load|loadfile|next|pairs|pcall|print|rawequal|rawget|rawlen|rawset|require|select|setmetatable|tonumber|tostring|type|xpcall|unpack)\b"#, FUNCTION_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=\s*[({"'])"#, FUNCTION_INK),
+            syntax_mark(r#"(?<=[.:])[A-Za-z_]\w*"#, PROPERTY_INK)
+        ] },
+        SyntaxState { name: "double", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:x\h{2}|u\{\h+\}|\d{1,3}|z|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] },
+        SyntaxState { name: "longComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\]\k\]"#, 0)
+        ] },
+        SyntaxState { name: "longString", color: STRING_INK, rules: [
+            syntax_leave(r#"\]\k\]"#, 0)
+        ] },
+        SyntaxState { name: "single", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:x\h{2}|u\{\h+\}|\d{1,3}|z|.)"#, NUMBER_INK),
+            syntax_leave("'", 0)
+        ] }
+    ]
+}

@@ -1,0 +1,176 @@
+namespace outline
+
+priv struct SyncFiles {
+    ids: Map<str, str> = Map.new<str, str>()
+    staged: Set<str> = Set.new<str>()
+    draft_folder: str = ""
+}
+
+priv fn sync_asset_id(mut referenced: Set<str>, files: SyncFiles, hash: str) -> str fails { Issue } {
+    let .Some(id) = files.ids.lookup(hash) else { fail sync_invalid() }
+    let _ = referenced.insert(hash.clone())
+    id.clone()
+}
+
+priv fn install_sync_files(db: u64, assets: Vec<SyncAsset>, files: SyncFiles) needs { SQLite } fails { Issue } {
+    if assets.len() != files.ids.len() { fail sync_invalid() }
+    for asset in assets {
+        let .Some(id) = files.ids.lookup(asset.hash) else { fail sync_invalid() }
+        if files.staged.contains(id) {
+            let sql = "INSERT INTO assets(id,path,format,size,hash) VALUES(?,?,?,?,?)"
+            let _ = db_apply(db, sql, [.Some(id.clone()), .Some("assets/$id"), .Some(asset.format.clone()),
+                                        .Some("${asset.size}"), .Some(asset.hash.clone())])?
+        } else {
+            let row = db_one(db, "SELECT hash,size FROM assets WHERE id=?", [.Some(id.clone())])?
+            if row.string(0)? != asset.hash || row.number(1)? != asset.size { fail sync_invalid() }
+        }
+    }
+}
+
+priv fn pending_comments(db: u64, documents: Set<str>) -> bool needs { SQLite } fails { Issue } {
+    if !db_table(db, "comment_log")? { return false }
+    let log = comment_log(db)?
+    if log.local { return false }
+    let sql = "SELECT DISTINCT document FROM comment_log WHERE scope=? AND seq=0"
+    for row in db_query(db, sql, [.Some(log.scope.clone())])? { if documents.contains(row.string(0)?) { return true } }
+    false
+}
+
+priv fn receive_transferred(db: u64, op: SyncOperation) needs { SQLite } fails { Issue } {
+    if op.seed || !op.assets.is_empty() { fail sync_invalid() }
+    let plan = rebase_plan(db, op)?
+    if !plan.positions.is_empty() || pending_comments(db, plan.entries)? { fail sync_conflict() }
+    db_exec(db, "PRAGMA defer_foreign_keys=ON")?
+    for item in op.changes {
+        if item.kind != "removed" || !is_uuid(item.id) || item.base.is_none() ||
+           item.base == .Some(op.operation.clone()) || item.asset.is_some() || item.parent.is_some() ||
+           !item.rows.is_empty() || !item.removed.is_empty() { fail sync_invalid() }
+        if sync_version(db, item.id)? != item.base { fail sync_conflict() }
+        let sql = "DELETE FROM sync_crdt WHERE row IN (SELECT id FROM rows WHERE document_id=?)"
+        let _ = db_apply(db, sql, [.Some(item.id.clone())])?
+        let _ = db_apply(db, "DELETE FROM rows WHERE document_id=?", [.Some(item.id.clone())])?
+        let _ = db_apply(db, "DELETE FROM sync_versions WHERE entry=?", [.Some(item.id.clone())])?
+        if db_apply(db, "DELETE FROM entries WHERE id=?", [.Some(item.id.clone())])? != 1 { fail sync_conflict() }
+    }
+    if db_one(db, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)", [])?.number(0)? != 0 { fail sync_conflict() }
+}
+
+priv fn matching_folder(db: u64, op: SyncOperation, folder: str) -> bool needs { SQLite } fails { Issue } {
+    if folder.is_empty() || op.seed || op.changes.len() != 1 || op.changes[0].id != folder ||
+       op.changes[0].kind != "folder" || op.changes[0].base.is_some() || op.changes[0].parent.is_some() { return false }
+    let .Some(version) = sync_version(db, folder)? else { return false }
+    let rows = db_query(db, "SELECT payload FROM sync_outbox WHERE operation=?", [.Some(version.clone())])?
+    if rows.is_empty() { return false }
+    let expected = op.clone()
+    expected.operation = version.clone()
+    if decode_sync(rows[0].string(0)?)? != expected { return false }
+    if db_apply(db, "DELETE FROM sync_outbox WHERE operation=?", [.Some(version.clone())])? != 1 { fail corrupt_data() }
+    set_sync_version(db, folder, op.operation)?
+    true
+}
+
+priv fn apply_sync_entry(db: u64, change: SyncChange, asset: Option<str>) needs { SQLite } fails { Issue } {
+    let doc = change.kind == "document"
+    if (!doc && change.kind != "file" && change.kind != "folder") || (change.kind == "file") != asset.is_some() ||
+       (!doc && (!change.rows.is_empty() || !change.removed.is_empty())) { fail sync_invalid() }
+    let count = if change.base.is_none() {
+        let sql = "INSERT OR IGNORE INTO entries(id,parent,name,kind,revision,asset_id) VALUES(?,?,?,?,?,?)"
+        db_apply(db, sql, [.Some(change.id.clone()), change.parent.clone(), .Some(change.name.clone()),
+                           .Some(change.kind.clone()), .Some(if doc { "1" } else { "0" }), asset.clone()])?
+    } else {
+        let sql = "UPDATE OR IGNORE entries SET parent=?,name=?,asset_id=? WHERE id=? AND kind=?"
+        db_apply(db, sql, [change.parent.clone(), .Some(change.name.clone()), asset.clone(),
+                           .Some(change.id.clone()), .Some(change.kind.clone())])?
+    }
+    if count != 1 { fail sync_conflict() }
+}
+
+priv fn validate_sync_document(db: u64, id: str) needs { SQLite } fails { Issue } {
+    if db_rows(db, id)?.len() > SYNC_MAX_ROWS { fail sync_too_large() }
+}
+
+priv fn apply_sync_document(db: u64, item: SyncChange, files: SyncFiles, mut referenced: Set<str>)
+    needs { SQLite } fails { Issue } {
+    if item.rows.len() > SYNC_MAX_ROWS { fail sync_too_large() }
+    let seen = Set.new<str>()
+    for id in item.removed {
+        if !is_uuid(id) || !seen.insert(id.clone()) { fail sync_invalid() }
+        delete_sync_row(db, id, item.id)?
+    }
+    for input in item.rows {
+        if !is_uuid(input.id) || !seen.insert(input.id.clone()) || !valid_rank(std.bytes.of_str(input.rank)) {
+            fail sync_invalid()
+        }
+        let row = input.clone()
+        for i in 0..row.content.len() {
+            if input.content[i].asset_id is .Some(hash) {
+                row.content[i].asset_id = .Some(sync_asset_id(mut referenced, files, hash)?)
+            }
+        }
+        db_apply_remote_row(db, item.id, row)?
+    }
+    validate_sync_document(db, item.id)?
+    if item.base.is_some() { let _ = db_bump(db, item.id)? }
+}
+
+priv fn apply_remote(db: u64, op: SyncOperation, files: SyncFiles) needs { SQLite, RankEntropy } fails { Issue } {
+    let sql = "SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE operation=?)"
+    if db_one(db, sql, [.Some(op.operation.clone())])?.number(0)? != 0 { fail sync_conflict() }
+    if op.changes.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
+    for change in op.changes { if change.kind == "removed" { receive_transferred(db, op)?; return } }
+    if matching_folder(db, op, files.draft_folder)? { return }
+    install_sync_files(db, op.assets, files)?
+    let referenced = Set.new<str>()
+    let plan = rebase_plan(db, op)?
+    let replay = !plan.positions.is_empty() && !plan.legacy
+    let boundary: Option<SyncBoundary> = .None
+    if replay {
+        rewind_pending(db, plan.positions)?
+        boundary = remote_boundary(db, op)?
+    }
+    db_exec(db, "PRAGMA defer_foreign_keys=ON")?
+    let seen = Set.new<str>()
+    for item in op.changes {
+        if !seen.insert(item.id.clone()) || !is_uuid(item.id) || item.base == .Some(op.operation.clone()) ||
+           (op.seed && item.base.is_some()) { fail sync_invalid() }
+        if !plan.legacy && sync_version(db, item.id)? != item.base { fail sync_conflict() }
+        let asset: Option<str> = .None
+        if item.asset is .Some(hash) { asset = .Some(sync_asset_id(mut referenced, files, hash)?) }
+        apply_sync_entry(db, item, asset)?
+        if plan.legacy { set_sync_version(db, item.id, rebase_legacy(db, item, op)?)? }
+        else { set_sync_version(db, item.id, op.operation)? }
+    }
+    if db_entries(db)?.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
+    for item in op.changes {
+        if item.kind == "document" && (!item.rows.is_empty() || !item.removed.is_empty() || item.base.is_none()) {
+            apply_sync_document(db, item, files, mut referenced)?
+        }
+    }
+    if referenced.len() != files.ids.len() { fail sync_invalid() }
+    record_spans(db, op.changes)?
+    if !replay { return }
+    replay_pending(db, plan, op, move boundary)?
+    for entry in db_entries(db)? {
+        if entry.kind != "document" || !plan.entries.contains(entry.id) { continue }
+        validate_sync_document(db, entry.id)?
+        if !seen.contains(entry.id) { let _ = db_bump(db, entry.id)? }
+    }
+}
+
+// A POST receipt can skip other authors' events. Only a consecutive pull
+// with exactly matching bytes acknowledges the oldest pending operation.
+priv fn apply_receipt(db: u64, event: SyncEvent, files: SyncFiles) needs { SQLite, RankEntropy } fails { Issue } {
+    let .Some(binding) = sync_binding(db)? else { fail sync_invalid() }
+    validate_sync(event.operation, binding)?
+    let cursor = sync_cursor(db)?
+    if cursor == i64.MAX || event.seq != cursor + 1 { fail sync_invalid() }
+    let pending = pending_sync(db)?
+    if pending is .Some(payload) && payload == event.payload {
+        let sql = "DELETE FROM sync_outbox WHERE position=(SELECT min(position) FROM sync_outbox)"
+        if db_apply(db, sql, [])? != 1 { fail corrupt_data() }
+    } else {
+        if event.operation.seed && (pending.is_some() || !db_entries(db)?.is_empty()) { fail sync_conflict() }
+        apply_remote(db, event.operation, files)?
+    }
+    if db_apply(db, "UPDATE sync_state SET cursor=?", [.Some("${event.seq}")])? != 1 { fail corrupt_data() }
+}

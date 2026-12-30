@@ -15,16 +15,6 @@ priv struct CodeChoices {
     y: f64
 }
 
-priv fn code_languages() -> Vec<CodeLanguage> needs { GlyphMeasure } {
-    let bytes = Vec.filled<u8>(8192, 0)
-    let count = GlyphMeasure.languages(mut bytes)
-    if count == 0 || count > bytes.len() { return [] }
-    bytes.truncate(count)
-    let .Ok(data) = try std.text.from_utf8_slice(bytes) else { return [] }
-    let .Ok(result) = try std.json.decode<Vec<CodeLanguage>>(data) else { return [] }
-    result
-}
-
 priv fn code_title(items: Vec<CodeLanguage>, id: str) -> str {
     if id.is_empty() { return "일반 텍스트" }
     for item in items { if item.id == id { return item.title.clone() } }

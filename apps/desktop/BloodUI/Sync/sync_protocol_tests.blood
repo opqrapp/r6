@@ -1,0 +1,67 @@
+namespace outline
+
+priv const TEST_SYNC_ID: str = "00112233-4455-6677-8899-AABBCCDDEEFF"
+priv const TEST_SYNC_DOC: str = "550E8400-E29B-41D4-A716-446655440000"
+
+priv fn sample_sync_row(text: str) -> SyncRow {
+    SyncRow { id: TEST_SYNC_ID, rank: "8", content: [StoredPart { kind: "text", text: .Some(text.clone()) }] }
+}
+
+priv fn sample_sync_operation() -> SyncOperation {
+    let change = SyncChange { id: TEST_SYNC_DOC, kind: "document", name: "시작", removed: [],
+                              rows: [sample_sync_row("👩🏽‍💻 / 가\n")] }
+    SyncOperation { workspace: TEST_SYNC_DOC, operation: TEST_SYNC_ID, seed: true, changes: [change], assets: [] }
+}
+
+test "sync payload retains sorted Swift keys and validates the original bytes before conversion" {
+    let op = sample_sync_operation()
+    let payload = std.json.encode(op)
+    let expected = r#"{"assets":[],"changes":[{"id":"550E8400-E29B-41D4-A716-446655440000","kind":"document","name":"시작","removed":[],"rows":[{"content":[{"text":"👩🏽‍💻 / 가\n","type":"text"}],"id":"00112233-4455-6677-8899-AABBCCDDEEFF","rank":"8"}]}],"operation":"00112233-4455-6677-8899-AABBCCDDEEFF","seed":true,"workspace":"550E8400-E29B-41D4-A716-446655440000"}"#
+    assert payload == expected
+    let receipt = SyncReceipt { seq: 1, payload: payload.clone(), digest: sha_hex(std.bytes.of_str(payload)) }
+    assert sync_event(receipt.clone())?.operation == op
+    receipt.seq = 2
+    assert (try sync_event(receipt.clone())) is .Err(_)
+    receipt.seq = 1
+    receipt.payload.push(" ")
+    assert (try sync_event(receipt.clone())) is .Err(_)
+    receipt.digest = sha_hex(std.bytes.of_str(receipt.payload))
+    assert sync_event(move receipt)?.payload != payload
+}
+
+test "sync legacy positions cannot coexist with a rank or a CRDT and never change the receipt" {
+    let text = std.json.encode(sample_sync_operation())
+    let old = text.replace(r#""rank":"8""#, r#""position":1"#)
+    let event = sync_event(SyncReceipt { seq: 1, payload: old.clone(), digest: sha_hex(std.bytes.of_str(old)) })?
+    assert event.payload == old && event.operation.changes[0].rows[0].rank == "800000000000000018"
+    for bad in [r#""position":-1"#, r#""position":1,"rank":"8""#, r#""position":0,"crdt":[]"#,
+                r#""rank":"80""#, r#""rank":"a","crdt":[{"count":1,"prefix":"8","start":0}]"#] {
+        assert (try decode_sync(text.replace(r#""rank":"8""#, bad))) is .Err(_)
+    }
+}
+
+test "sync scope and receipt sequence reject another document, missing events and unbounded attachments" {
+    let account = WorkspaceAccount { user: "u", org: "o", local_only: false, document: TEST_SYNC_DOC }
+    let binding = SyncBinding { workspace: TEST_SYNC_DOC, server: "https://example.invalid", account: .Some(account) }
+    let op = sample_sync_operation()
+    validate_sync(op, binding)?
+    let payload = std.json.encode(op)
+    let receipt = SyncReceipt { seq: 1, payload: payload.clone(), digest: sha_hex(std.bytes.of_str(payload)) }
+    let page = SyncReply { events: [receipt], hasMore: true }
+    let json = std.json.encode(page)
+    assert sync_page(std.bytes.of_str(json), binding, 0)?.more
+    assert (try sync_page(std.bytes.of_str(json), binding, i64.MAX)) is .Err(_)
+    page.events.clear()
+    let empty = std.json.encode(page)
+    assert (try sync_page(std.bytes.of_str(empty), binding, 0)) is .Err(_)
+    op.changes[0].parent = .Some(TEST_SYNC_ID)
+    assert (try validate_sync(op, binding)) is .Err(_)
+    op.changes[0].parent = .None
+    let asset = SyncAsset { hash: sha_hex([]), size: 0, format: "application/octet-stream" }
+    verify_sync_asset(asset, [])?
+    assert (try verify_sync_asset(asset, [0])) is .Err(_)
+    op.assets = [asset.clone(), asset.clone()]
+    assert (try validate_sync(op, binding)) is .Err(_)
+    asset.size = SYNC_MAX_ASSET + 1
+    assert (try validate_sync_asset(asset)) is .Err(_)
+}

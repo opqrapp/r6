@@ -1,0 +1,153 @@
+namespace outline
+
+// Grammar definitions adapted from SwiftHighlight 1.0.0 (MIT).
+// See apps/desktop/Vendor/SyntaxGrammars/LICENSE.
+
+priv fn grammar_json() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_enter(r#"/\*\*(?![*/])"#, "docComment"),
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_mark("///.*", COMMENT_INK),
+            syntax_mark("//.*", COMMENT_INK),
+            syntax_mark(r#""(?:[^"\\]|\\.)*"(?=\s*:)"#, PROPERTY_INK),
+            syntax_enter(r#"""#, "string"),
+            syntax_mark(r#"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?"#, NUMBER_INK),
+            syntax_words("true false null", NUMBER_INK)
+        ] },
+        SyntaxState { name: "blockComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "docComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "string", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:u\h{4}|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] }
+    ]
+}
+
+priv fn grammar_yaml() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_mark(r#"(?<=^|\s)#.*"#, COMMENT_INK),
+            syntax_mark(r#"^(?:---|\.\.\.)(?=\s|$)"#, SYMBOL_INK),
+            syntax_mark(r#"^%\w+.*"#, KEYWORD_INK),
+            SyntaxRule {
+                source: r#"^(\s*)(-\s+)?("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*(:)(?=\s|$)"#,
+                captures: [0, KEYWORD_INK, PROPERTY_INK, SYMBOL_INK]
+            },
+            SyntaxRule {
+                source: r#"^(\s*)(-\s+)?([^\s#'"\-?:,\[\]{}&*!|>%@`][^#]*?|[\-?:][^\s#][^#]*?)\s*(:)(?=\s|$)"#,
+                captures: [0, KEYWORD_INK, PROPERTY_INK, SYMBOL_INK]
+            },
+            syntax_mark(r#"^\s*-(?=\s|$)"#, KEYWORD_INK),
+            syntax_mark(r#"&[^\s,\[\]{}]+"#, PROPERTY_INK),
+            syntax_mark(r#"\*[^\s,\[\]{}]+"#, PROPERTY_INK),
+            syntax_mark(r#"!!?[\w/.:-]*"#, TYPE_INK),
+            syntax_enter(r#"""#, "double"),
+            syntax_enter("'", "single"),
+            syntax_mark(r#"[|>][+-]?\d*(?=\s*(?:#.*)?$)"#, SYMBOL_INK),
+            syntax_mark(r#"(?<![\w.-])[-+]?(?:0x\h+|0o[0-7]+|\d[\d_]*(?:\.\d*)?(?:[eE][+-]?\d+)?|\.inf|\.nan)(?![\w.-])"#, NUMBER_INK),
+            syntax_mark(r#"(?<![\w.-])(?:true|false|True|False|TRUE|FALSE|yes|no|Yes|No|YES|NO|on|off|On|Off|ON|OFF|null|Null|NULL|~)(?![\w.-])"#, NUMBER_INK)
+        ] },
+        SyntaxState { name: "double", color: STRING_INK, rules: [
+            syntax_mark(r#"\\(?:x\h{2}|u\h{4}|U\h{8}|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] },
+        SyntaxState { name: "single", color: STRING_INK, rules: [
+            syntax_mark("''", NUMBER_INK),
+            syntax_leave("'", 0)
+        ] }
+    ]
+}
+
+priv fn grammar_toml() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_mark("#.*", COMMENT_INK),
+            SyntaxRule { source: r#"^\s*(\[\[?)\s*([^\]]+?)\s*(\]\]?)"#, captures: [SYMBOL_INK, TYPE_INK, SYMBOL_INK] },
+            syntax_mark(r#"(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*'))*(?=\s*=)"#, PROPERTY_INK),
+            syntax_enter(r#"""""#, "multiBasic"),
+            syntax_enter("'''", "multiLiteral"),
+            syntax_enter(r#"""#, "basic"),
+            syntax_enter("'", "literal"),
+            syntax_mark(r#"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?|\d{2}:\d{2}:\d{2}(?:\.\d+)?"#, NUMBER_INK),
+            syntax_mark(r#"(?<![\w.])[+-]?(?:0x[\h_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?|inf|nan)(?![\w.])"#, NUMBER_INK),
+            syntax_words("true false", NUMBER_INK)
+        ] },
+        SyntaxState { name: "basic", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:u\h{4}|U\h{8}|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] },
+        SyntaxState { name: "literal", color: STRING_INK, line: true, rules: [
+            syntax_leave("'", 0)
+        ] },
+        SyntaxState { name: "multiBasic", color: STRING_INK, rules: [
+            syntax_mark(r#"\\(?:u\h{4}|U\h{8}|.)"#, NUMBER_INK),
+            syntax_leave(r#""""(?!")"#, 0)
+        ] },
+        SyntaxState { name: "multiLiteral", color: STRING_INK, rules: [
+            syntax_leave("'''(?!')", 0)
+        ] }
+    ]
+}
+
+priv fn grammar_sql() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_mark("--.*", COMMENT_INK),
+            syntax_mark(r#"(?<=^|\s)#.*"#, COMMENT_INK),
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_enter("(?i)[en]?'", "single"),
+            SyntaxRule { source: r#"\$(\w*)\$"#, target: "dollarQuoted", delimiter: 1 },
+            syntax_mark(r#""(?:[^"]|"")*"|`[^`]*`|\[[A-Za-z_][^\]]*\]"#, PROPERTY_INK),
+            syntax_mark(r#"[:@$?]\w+|\$\d+|\?"#, PROPERTY_INK),
+            syntax_mark(r#"\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b"#, NUMBER_INK),
+            syntax_words("select from where insert into values update set delete create table drop alter add column index view primary key foreign references constraint unique check default join inner left right full outer cross natural on using and or not is in as between like ilike exists all any some distinct order by group having limit offset fetch first next rows only union intersect except case when then else end asc desc nulls last with recursive returning begin commit rollback transaction savepoint grant revoke to database schema if replace temporary temp trigger function procedure returns return declare language cascade restrict truncate explain analyze vacuum pragma over partition window range preceding following unbounded current row lateral conflict do nothing merge matched upsert sequence extension type enum domain materialized refresh concurrently collate escape filter within ignore respect qualify pivot unpivot top auto_increment autoincrement identity generated always stored virtual use show describe exec execute call loop while for foreach raise exception perform open close cursor deallocate prepare listen notify lock share nowait skip locked of without zone at interval cast convert", KEYWORD_INK),
+            syntax_words("int integer smallint bigint tinyint mediumint serial bigserial smallserial decimal numeric real double precision float money char character varchar nchar nvarchar text tinytext mediumtext longtext clob blob bytea binary varbinary boolean bool bit date time timestamp timestamptz datetime datetime2 year uuid json jsonb xml array hstore inet cidr macaddr point geometry geography tsvector tsquery varying unsigned signed string", TYPE_INK),
+            syntax_words("true false null unknown", NUMBER_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=\s*\()"#, FUNCTION_INK)
+        ] },
+        SyntaxState { name: "blockComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "dollarQuoted", color: STRING_INK, rules: [
+            syntax_leave(r#"\$\k\$"#, 0)
+        ] },
+        SyntaxState { name: "single", color: STRING_INK, rules: [
+            syntax_mark("''", NUMBER_INK),
+            syntax_mark(r#"\\."#, NUMBER_INK),
+            syntax_leave("'", 0)
+        ] }
+    ]
+}
+
+priv fn grammar_graphql() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_mark("#.*", COMMENT_INK),
+            syntax_enter(r#"""""#, "blockString"),
+            syntax_enter(r#"""#, "string"),
+            syntax_mark(r#"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"#, NUMBER_INK),
+            syntax_mark(r#"\$[A-Za-z_]\w*"#, PROPERTY_INK),
+            syntax_mark(r#"@[A-Za-z_]\w*"#, KEYWORD_INK),
+            SyntaxRule {
+                source: r#"\b(type|interface|union|enum|input|scalar|fragment|query|mutation|subscription)\s+([A-Za-z_]\w*)"#,
+                captures: [KEYWORD_INK, TYPE_INK]
+            },
+            syntax_words("query mutation subscription fragment on type interface union enum input scalar schema extend directive implements repeatable", KEYWORD_INK),
+            syntax_words("true false null", NUMBER_INK),
+            syntax_mark(r#"\b[A-Z]\w*"#, TYPE_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=\s*[(:])"#, PROPERTY_INK)
+        ] },
+        SyntaxState { name: "blockString", color: STRING_INK, rules: [
+            syntax_leave(r#"""""#, 0)
+        ] },
+        SyntaxState { name: "string", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:u\h{4}|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] }
+    ]
+}

@@ -1,0 +1,124 @@
+namespace outline
+
+priv fn split_test_row(space: Workspace, id: str, head: str, tail: str)
+    -> str needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let rows = db_rows(space.db, id)?
+    rows[0].content = [text_part(head)]
+    let next = workspace_text(tail)
+    if (try rows.insert(1, next.clone())) is .Err(_) { fail invalid_rows() }
+    fixture_save(space, id, move rows)?
+    next.id.clone()
+}
+
+priv fn join_test_row(space: Workspace, id: str, text: str) needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let rows = db_rows(space.db, id)?
+    rows[0].content = [text_part(text)]
+    if (try rows.remove(1)) is .Err(_) { fail invalid_rows() }
+    fixture_save(space, id, move rows)?
+}
+
+priv fn check_same_breaks(a: Workspace, b: Workspace, order: [Workspace], doc: str)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    fixture_save(a, doc, [workspace_text("abcdef")])?
+    let _ = settle_replicas(order, doc)?
+    let early = split_test_row(a, doc, "a", "bcdef")?
+    let late = split_test_row(b, doc, "abcd", "ef")?
+    fixture_edit(a, doc, 1, "bcdef!")?
+    fixture_edit(b, doc, 0, "ab+cd")?
+    let both = settle_replicas(order, doc)?
+    assert both.len() == 3 && both[1].id == early && both[2].id == late
+    assert both[0].content == [text_part("a")] && both[1].content == [text_part("b+cd")]
+    assert both[2].content == [text_part("ef!")]
+    fixture_save(a, doc, [workspace_text("abcd")])?
+    let _ = settle_replicas(order, doc)?
+    let _ = split_test_row(a, doc, "ab", "cd")?
+    let _ = split_test_row(b, doc, "ab", "cd")?
+    fixture_edit(a, doc, 1, "cdA")?
+    fixture_edit(b, doc, 1, "cdB")?
+    let same = settle_replicas(order, doc)?
+    assert same.len() == 3 && same[0].content == [text_part("ab")] && same[1].content == [text_part("")]
+    assert same[2].content == [text_part("cdAB")] || same[2].content == [text_part("cdBA")]
+    fixture_save(a, doc, [workspace_text("ab"), workspace_text("cd")])?
+    let _ = settle_replicas(order, doc)?
+    join_test_row(a, doc, "abcd")?
+    join_test_row(b, doc, "abcd")?
+    fixture_edit(a, doc, 0, "abcd!")?
+    fixture_edit(b, doc, 0, "+abcd")?
+    let joined = settle_replicas(order, doc)?
+    assert joined.len() == 1 && joined[0].content == [text_part("+abcd!")]
+}
+
+priv fn check_batched_breaks(a: Workspace, b: Workspace, c: Workspace, order: [Workspace], doc: str)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    fixture_save(a, doc, [workspace_text("다른 행"), workspace_text("도입🌞다라")])?
+    let split = settle_replicas(order, doc)?
+    split[0].content = [text_part("다른 행!")]
+    split[1].content = [text_part("도입🌞")]
+    split.push(workspace_text("다라"))
+    fixture_save(a, doc, move split)?
+    fixture_edit(b, doc, 1, "도입🌞다X라")?
+    fixture_edit(c, doc, 0, "?다른 행")?
+    let joined = settle_replicas(order, doc)?
+    assert joined.len() == 3 && joined[0].content == [text_part("?다른 행!")]
+    assert joined[1].content == [text_part("도입🌞")] && joined[2].content == [text_part("다X라")]
+    joined[0].content = [text_part("?다른 행!!")]
+    joined[1].content = [text_part("도입🌞다X라")]
+    joined.truncate(2)
+    fixture_save(a, doc, move joined)?
+    fixture_edit(b, doc, 2, "다XY라")?
+    let merged = settle_replicas(order, doc)?
+    assert merged.len() == 2 && merged[0].content == [text_part("?다른 행!!")]
+    assert merged[1].content == [text_part("도입🌞다XY라")]
+    for leading in [true, false] {
+        fixture_save(a, doc, [workspace_text("앞🌞다라"), workspace_text("끝")])?
+        let _ = settle_replicas(order, doc)?
+        let _ = split_test_row(a, doc, "앞🌞", "새 다라")?
+        join_test_row(b, doc, "앞🌞다라끝")?
+        fixture_edit(b, doc, 0, if leading { "앞X🌞다라끝" } else { "앞🌞다X라끝" })?
+        let actual = settle_replicas(order, doc)?
+        assert actual.len() == 2
+        assert actual[0].content == [text_part(if leading { "앞X🌞" } else { "앞🌞" })]
+        assert actual[1].content == [text_part(if leading { "새 다라끝" } else { "새 다X라끝" })]
+    }
+}
+
+priv fn check_breaks(a: Workspace, b: Workspace, c: Workspace, order: [Workspace], doc: str)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    fixture_save(a, doc, [workspace_text("A😀BC")])?
+    let _ = settle_replicas(order, doc)?
+    let _ = split_test_row(a, doc, "A😀", "BC")?
+    fixture_edit(b, doc, 0, "A😀B한C")?
+    fixture_edit(b, doc, 0, "A😀B한글C")?
+    let pieces = settle_replicas(order, doc)?
+    assert pieces.len() == 2 && pieces[0].content == [text_part("A😀")] && pieces[1].content == [text_part("B한글C")]
+    join_test_row(a, doc, "A😀B한글C")?
+    fixture_edit(b, doc, 1, "B글C")?
+    fixture_edit(b, doc, 0, "+A😀")?
+    fixture_edit(b, doc, 1, "B글C!")?
+    let combined = settle_replicas(order, doc)?
+    assert combined.len() == 1 && combined[0].content == [text_part("+A😀B글C!")]
+    check_same_breaks(a, b, order, doc)?
+    check_batched_breaks(a, b, c, order, doc)?
+}
+
+test "sync boundaries keep pending text and original row IDs in both arrival orders" {
+    provide { ServerFixture, SQLite, Disk, RankEntropy } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        let a = fixture_store(f, "처음", true)?
+        defer close_package(a)
+        let b = fixture_store(f, "다음", true)?
+        defer close_package(b)
+        let c = fixture_store(f, "마지막", true)?
+        defer close_package(c)
+        let doc = create_entry(a, "document", "경계", .None, [], .None)?
+        let binding = SyncBinding { server: "https://example.invalid", workspace: a.id.clone() }
+        fixture_connect(mut a, binding, true)?
+        fixture_connect(mut b, binding, false)?
+        fixture_connect(mut c, binding, false)?
+        let order = [a.clone(), b.clone(), c.clone()]
+        let _ = settle_replicas(order, doc.id)?
+        check_breaks(a, b, c, order, doc.id)?
+        check_breaks(a, b, c, [b.clone(), a.clone(), c.clone()], doc.id)?
+    }
+}

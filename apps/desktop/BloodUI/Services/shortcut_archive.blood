@@ -1,0 +1,91 @@
+namespace outline
+
+@derive(Eq)
+priv struct ShortcutRule {
+    id: str
+    stroke: ShortcutStroke
+    expression: str = ""
+    removal: bool = false
+}
+
+priv fn shortcut_archive(rules: Vec<ShortcutRule>) -> str {
+    let entries = Vec.new<Map<str, str>>()
+    for rule in rules {
+        let fields = Map.new<str, str>()
+        fields.insert("command", if rule.removal { "-${rule.id}" } else { rule.id.clone() })
+        fields.insert("key", shortcut_label(rule.stroke, false))
+        if !rule.expression.is_empty() { fields.insert("when", rule.expression.clone()) }
+        entries.push(move fields)
+    }
+    std.json.encode(entries)
+}
+
+priv fn shortcut_rules(data: str) -> Option<Vec<ShortcutRule>> {
+    let .Ok(fields) = try std.json.decode<Vec<Map<str, str>>>(data) else { return .None }
+    if fields.len() > 512 { return .None }
+    let rules = Vec.new<ShortcutRule>()
+    for row in fields {
+        for name in row.keys_view() {
+            if name != "command" && name != "key" && name != "when" { return .None }
+        }
+        let command = row.lookup("command")?
+        if command.is_empty() { return .None }
+        let removal = command.starts_with("-")
+        let id = if removal { command[1..command.len()].clone() } else { command.clone() }
+        let stroke = settings_stroke(row.lookup("key")?)?
+        let expression = (row.lookup("when") ?? "").trim()
+        rules.push(ShortcutRule { id, stroke, expression, removal })
+    }
+    .Some(move rules)
+}
+
+// Pre-list archives stored NSEvent.ModifierFlags, not Blood modifier bits.
+priv fn dictionary_key(value: std.json.Value) -> Option<(str, u64)> {
+    let .Ok(name) = try value.get("key") else { return .None }
+    let .Ok(flags) = try value.get("modifiers") else { return .None }
+    let key = name.as_str()?
+    let raw = flags.as_u64()?
+    if raw & 0x1e0000 != raw { return .None }
+    let mods = ((raw >> 20) & 1) | ((raw >> 16) & 2) | ((raw >> 17) & 4) | ((raw >> 15) & 8)
+    .Some((move key, mods))
+}
+
+priv fn dictionary_shortcut(value: std.json.Value) -> Option<ShortcutStroke> {
+    if value is .Null { return .Some(ShortcutStroke {}) }
+    let (key, mods) = dictionary_key(value)?
+    let stroke = ShortcutStroke { key, mods }
+    if (try value.get("second")) is .Ok(next) {
+        let (other, flags) = dictionary_key(next)?
+        stroke.second = move other
+        stroke.second_mods = flags
+    }
+    normalized_stroke(stroke)
+}
+
+priv fn dictionary_rules(commands: Vec<ShortcutCommand>, data: str) -> Option<Vec<ShortcutRule>> {
+    if data.len() > 65536 { return .None }
+    let .Ok(settings) = try std.json.decode<std.json.Value>(data) else { return .None }
+    let rules = Vec.new<ShortcutRule>()
+    for cmd in commands {
+        if cmd.fixed { continue }
+        let .Ok(value) = try settings.get(cmd.id) else { continue }
+        let .Some(stroke) = dictionary_shortcut(value) else { continue }
+        if stroke == cmd.stroke { continue }
+        if !cmd.stroke.key.is_empty() {
+            rules.push(ShortcutRule { id: cmd.id.clone(), stroke: cmd.stroke.clone(), removal: true })
+        }
+        if !stroke.key.is_empty() { rules.push(ShortcutRule { id: cmd.id.clone(), stroke }) }
+    }
+    .Some(move rules)
+}
+
+priv fn shortcut_settings() -> str needs { Store } {
+    let data = Vec.new<u8>()
+    let size = Store.shortcut_read(mut data)
+    if size == 0 { return "" }
+    if size > 2 * 1024 * 1024 { return "null" }
+    data = Vec.filled<u8>(size, 0)
+    if Store.shortcut_read(mut data) != size { return "null" }
+    let .Ok(text) = try std.text.from_utf8(data) else { return "null" }
+    text
+}

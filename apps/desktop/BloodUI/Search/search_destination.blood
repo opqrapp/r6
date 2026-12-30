@@ -1,0 +1,177 @@
+namespace outline
+
+@derive(std.Json)
+priv struct FindFetch {
+    source: FindSource
+    api: AccountAPI
+    profile: AccountProfile = AccountProfile {}
+    remote: Option<AccountWorkspace> = .None
+    document: str
+    personal: bool
+    revision: i64
+    opening: bool
+}
+
+priv fn fetch_search_destination(key: u64, job: FindFetch)
+    needs { Workers, Disk, SQLite, HTTP, RankEntropy } fails { Issue } {
+    if !job.opening && !worker_delay(key, 75) { fail find_changed() }
+    if job.remote is .Some(remote) {
+        library_download(key, job.api, job.profile, remote, job.source.root)?
+    }
+    let space = open_package(job.source.root, false, false)?
+    defer close_package(space)
+    if job.remote.is_none() { check_search_binding(space, job.source)? }
+    if !job.source.online { return }
+    let .Some(binding) = job.source.binding else { fail find_revoked() }
+    check_worker(key, space.db, binding)?
+    space.server = binding.server.clone()
+    space.remote = binding.workspace.clone()
+    space.grant = job.source.grant.clone()
+    if binding.account is .Some(account) { space.org = account.org.clone() }
+    if job.personal {
+        if !space.grant.is_empty() { fail find_revoked() }
+        attach_personal(mut space, true, false)?
+        private_fetch(key, job.api, space, job.document, job.revision)?
+    } else if job.remote.is_none() { sync_download(key, job.api, space)? }
+    check_worker(key, space.db, binding)?
+}
+
+priv fn search_fetch_work(key: u64, payload: str) -> str needs { Workers, Disk, SQLite, HTTP, RankEntropy } {
+    let .Ok(job) = try std.json.decode<FindFetch>(payload) else { return std.json.encode(worker_error()) }
+    if (try fetch_search_destination(key, job)) is .Err(issue) { return std.json.encode(issue) }
+    ""
+}
+
+priv fn find_destination(mut b: Backend, doc: FindDocument)
+    -> Workspace needs { Disk, SQLite, RankEntropy, Defaults } fails { Issue } {
+    let key = 0u64
+    for candidate in b.spaces {
+        if find_source_id(candidate) == doc.workspace {
+            if key != 0 { fail find_revoked() }
+            key = candidate.key
+        }
+    }
+    if key == 0 { fail find_revoked() }
+    let choice = b.spaces[space_index(b, key)?].clone()
+    let space = if choice.root.is_empty() { move choice } else { open_cached_space(mut b, key)? }
+    let source = authorized_find_source(b, space, false)?
+    if source.id != doc.workspace || (!source.grant.is_empty() && (source.grant != doc.id || doc.personal)) {
+        fail find_revoked()
+    }
+    if !space.root.is_empty() { check_search_binding(space, source)? }
+    space
+}
+
+priv fn find_busy(b: Backend, space: u64, id: str) -> bool {
+    let handle = b.handles.lookup("$space:$id") ?? 0
+    handle != 0 && (b.editing.contains(handle) || b.saving == handle)
+}
+
+priv fn find_start_fetch(mut b: Backend, session: u64, index: u64, opening: bool)
+    needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
+    let hit = b.finding.windows[session].results.hits[index]
+    let doc = search_metadata(b.finding.windows[session].results.documents[hit.document])
+    let space = find_destination(mut b, doc)?
+    if find_busy(b, space.key, doc.id) { fail sync_busy() }
+    let source = authorized_find_source(b, space, false)?
+    let job = FindFetch { source, api: b.api.clone(), document: doc.id, personal: doc.personal,
+                          revision: doc.private_revision, opening }
+    let path = ""
+    if space.root.is_empty() {
+        if !job.source.online { fail find_revoked() }
+        job.remote = .Some(remote_detail(b.available, space.remote)?)
+        job.profile = b.profile.clone()
+        path = library_destination(b.library, space.name)?
+        job.source.root = path.clone()
+    }
+    let generation = issue_id(mut b)
+    worker_submit(generation, 8, std.json.encode(job))?
+    Workers.notify_find(generation, b.finding.windows[session].window, b.finding.windows[session].ticket)
+    b.finding.windows[session].preview = .Some(FindPreviewJob { index, generation, opening, path, space: space.key })
+}
+
+priv fn find_completed_fetch(mut b: Backend, i: u64, index: u64, opening: bool)
+    -> bool needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
+    let .Some(job) = b.finding.windows[i].preview.clone() else { fail find_changed() }
+    if job.index != index || job.opening != opening { fail find_changed() }
+    let .Some(data) = worker_collect(job.generation, false)? else { return false }
+    b.finding.windows[i].preview = .None
+    if !data.is_empty() {
+        let .Ok(issue) = try std.json.decode<Issue>(data) else { fail worker_error() }
+        fail move issue
+    }
+    if !job.path.is_empty() { install_download(mut b, job.space, job.path)? }
+    true
+}
+
+priv struct LocatedFind {
+    handle: u64
+    entries: Vec<WorkspaceEntry>
+    now: FindDocument
+    doc: DesktopDocument
+    store: Workspace
+}
+
+// A search index is never enough to open a document. Resolve the current
+// grant, private ledger and row bytes again after any background transfer.
+priv fn read_find_target(mut b: Backend, space: Workspace, id: str, opening: bool)
+    -> LocatedFind needs { SQLite, Disk, Defaults } fails { Issue } {
+    if find_busy(b, space.key, id) { fail sync_busy() }
+    let source = authorized_find_source(b, space, false)?
+    check_search_binding(space, source)?
+    if !space.grant.is_empty() && space.grant != id { fail find_revoked() }
+    let entries = db_explorer_entries(space)?
+    let .Some(item) = workspace_index(entries).lookup(id) else { fail find_changed() }
+    if item.kind != "document" { fail find_changed() }
+    let store = if item.personal { personal_store(space)? } else { space.clone() }
+    let db = store.db
+    db_exec(db, "BEGIN")?
+    defer db_rollback(db)
+    if db_revision(db, id)? != item.revision { fail find_changed() }
+    let version = if item.personal { private_version(db, id)? } else { PrivateVersion {} }
+    if private_closing(version) { fail find_changed() }
+    let rows = db_rows(db, id)?
+    let messages = comment_snapshot(db)?.messages
+    let now = search_local_document(source, item, item.name.clone(), rows, messages, version)?
+    let handle = if opening { handle_for(mut b, space.key, id) } else { b.handles.lookup("${space.key}:$id") ?? 0 }
+    let doc = desktop_document(rows, item.revision)?
+    if handle != 0 && b.documents.get_view(handle) is .Some(existing) {
+        if existing.revision != item.revision { fail find_changed() }
+        if opening { doc = existing.to_owned() }
+    }
+    LocatedFind { handle, entries, now, doc, store }
+}
+
+priv fn render_find_result(mut b: Backend, session: Option<u64>, index: Option<u64>, move target: LocatedFind)
+    -> str needs { Disk, SQLite, DocumentImages } fails { Issue } {
+    let ticket = if session is .Some(i) { b.finding.windows[i].ticket } else { 0u64 }
+    target.doc.session = issue_id(mut b)
+    for i in 0..target.doc.symbols.parts.len() {
+        let part = target.doc.symbols.parts[i]
+        if part.kind != "image" { continue }
+        let .Some(id) = part.asset_id else { continue }
+        let .Ok(path) = try asset_path(target.store, id) else { continue }
+        cache_document_picture(mut target.doc, DOCUMENT_TOKEN_START + i, ticket, issue_id(mut b), path)
+    }
+    let tokens = document_token_labels(mut target.doc, target.entries, Map.new<str, u64>())
+    let .Some(i) = session else {
+        let empty = FindSession { window: 0, ticket: 0, revision: 0, origin: b.active, options: SearchOptions {} }
+        return std.json.encode(find_preview_result(empty, .None, target.now, target.doc, target.handle, move tokens)?)
+    }
+    let page = find_preview_result(b.finding.windows[i], index, target.now, target.doc, target.handle, move tokens)?
+    b.finding.windows[i].assets = document_picture_assets(target.doc)
+    b.finding.windows[i].asset_space = target.store.key
+    b.finding.windows[i].asset_personal = target.now.personal
+    std.json.encode(page)
+}
+
+priv fn commit_find_result(mut b: Backend, session: u64, index: u64, move target: LocatedFind) -> str fails { Issue } {
+    let lookup = find_lookup(target.now, target.doc)?
+    let spot = locate_result(b.finding.windows[session].results, index, target.now, lookup, target.doc)?
+    let key = target.store.key
+    let thread = if spot.thread.is_empty() { 0u64 } else { handle_for(mut b, key, spot.thread) }
+    if target.doc.session == 0 { target.doc.session = issue_id(mut b) }
+    b.documents.insert(target.handle, move target.doc)
+    std.json.encode(PanelState { switched: key != b.active, jump: target.handle, line: spot.line,
+                                 start: spot.start, length: spot.length, thread })
+}

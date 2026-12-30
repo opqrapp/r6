@@ -1,0 +1,81 @@
+namespace outline
+
+@derive(std.Json, Eq, Copy)
+priv struct PublicationCursor {
+    row: u64 = 0
+    byte: u64 = 0
+}
+
+@derive(std.Json)
+priv struct PublicationPage {
+    start: PublicationCursor = PublicationCursor {}
+    previous: Vec<PublicationCursor> = []
+}
+
+priv fn publication_text(row: PublicationRow) -> str {
+    let text = ""
+    for part in row.content {
+        if part.kind == "style" { continue }
+        if part.kind == "text" {
+            if part.text is .Some(value) { text.push(value) }
+        } else if part.kind == "link" {
+            text.push("[링크]")
+        } else {
+            if part.name is .Some(name) { text.push(name) }
+            if part.caption is .Some(caption) {
+                if part.name.is_some() { text.push(" · ") }
+                text.push(caption)
+            }
+        }
+    }
+    text
+}
+
+// A byte cursor always lands on a grapheme boundary. Keep the cursor, not
+// the preview text, in the draft between page requests.
+priv fn publication_lines(preview: PublicationSnapshot, cursor: PublicationCursor,
+                          changed: Set<u64>, mut rows: Vec<PanelRow>) -> Option<PublicationCursor> {
+    let pos = cursor
+    let limit = rows.len() + 64
+    while pos.row < preview.rows.len() && rows.len() < limit {
+        let row = preview.rows[pos.row]
+        let text = publication_text(row)
+        if pos.byte > text.len() || !text.is_char_boundary(pos.byte) { return .None }
+        let mark = if changed.contains(pos.row) { " · 변경" } else { "" }
+        while rows.len() < limit {
+            let end = publication_prefix(text, pos.byte, 12)
+            let suffix = if pos.byte > 0 { " · 계속" } else { "" }
+            let detail = "${pos.row + 1}행 · 깊이 ${row.depth}$mark$suffix"
+            let title = if end == pos.byte { " " } else { text[pos.byte..end].clone() }
+            rows.push(PanelRow { title, detail })
+            if end == text.len() {
+                pos.row += 1
+                pos.byte = 0
+                break
+            }
+            pos.byte = end
+        }
+    }
+    if pos.row < preview.rows.len() { return .Some(pos) }
+    .None
+}
+
+priv fn publication_page(mut rows: Vec<PanelRow>, mut draft: PublicationDraft, op: u64,
+                         preview: PublicationSnapshot, changed: Set<u64>) -> bool {
+    if op == 248 {
+        let skipped = Vec.new<PanelRow>()
+        let .Some(next) = publication_lines(preview, draft.page.start, changed, mut skipped) else { return false }
+        draft.page.previous.push(draft.page.start)
+        draft.page.start = next
+    } else if op == 249 {
+        let .Ok(last) = try draft.page.previous.pop() else { return false }
+        draft.page.start = last
+    }
+    let title = if draft.posted { "게시본 미리보기" } else { "현재 원본 미리보기" }
+    rows.push(PanelRow { title, detail: preview.title.clone() })
+    if !draft.page.previous.is_empty() { rows.push(PanelRow { title: "이전 내용", op: 249, a: draft.key }) }
+    if publication_lines(preview, draft.page.start, changed, mut rows).is_some() {
+        rows.push(PanelRow { title: "다음 내용", op: 248, a: draft.key })
+    }
+    true
+}

@@ -3,6 +3,8 @@
 #import "outline.h"
 #import <assert.h>
 
+extern bool test_workspace_account(uint64_t count);
+
 static NSArray *parts(uint64_t app) {
     uint8_t header[1];
     uint64_t length = hg_text(app,71,header,1);
@@ -38,11 +40,39 @@ static NSDictionary *findPart(uint64_t handle, NSInteger op, NSInteger arg) {
 
 static void clickPart(uint64_t handle, NSInteger op, NSInteger arg) {
     NSDictionary *p = findPart(handle,op,arg);
+    if (!p || ![p[@"enabled"] boolValue]) fprintf(stderr, "클릭 실패 op=%ld arg=%ld\n", (long)op, (long)arg);
     assert(p && [p[@"enabled"] boolValue]);
     double x = [p[@"x"] doubleValue] + [p[@"w"] doubleValue] * 0.5;
     double y = [p[@"y"] doubleValue] + [p[@"h"] doubleValue] * 0.5;
     assert(hg_action(handle,20,1,0,0,0,x,y,NULL,0));
     assert(hg_action(handle,22,0,0,0,0,x,y,NULL,0));
+}
+
+static void workspacePopoverChecks(uint64_t app) {
+    uint64_t document = hg_query(app,9), tab = hg_query(app,23);
+    uint64_t start = hg_query(app,0), length = hg_query(app,1);
+    assert(document && tab && !findPart(app,155,0));
+    for (uint64_t count = 1; count <= 2; ++count) {
+        assert(test_workspace_account(count));
+        assert(hg_action(app,30,0,0,0,0,0,0,NULL,0));
+        clickPart(app,155,0);
+        assert(hg_query(app,13) == 540 && hg_query(app,9) == document);
+        NSDictionary *picker = findPart(app,546,0);
+        assert(count == 1 ? !picker : [picker[@"enabled"] boolValue]);
+        assert([findPart(app,114,0)[@"enabled"] boolValue]);
+        NSDictionary *create = findPart(app,128,0);
+        assert(create && ![create[@"enabled"] boolValue]);
+        const char *name = "세미나";
+        assert(hg_action(app,3,0,0,UINT64_MAX,0,0,0,(const uint8_t *)name,strlen(name)));
+        create = findPart(app,128,0);
+        assert(create && [create[@"enabled"] boolValue] == (count == 1));
+        assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+        assert(!hg_query(app,13) && hg_query(app,9) == document && hg_query(app,23) == tab);
+        assert(hg_query(app,0) == start && hg_query(app,1) == length);
+    }
+    assert(test_workspace_account(0));
+    assert(hg_action(app,30,0,0,0,0,0,0,NULL,0));
+    assert(!findPart(app,155,0));
 }
 
 static void galleryChecks(uint64_t app) {
@@ -234,6 +264,7 @@ static uint64_t spaceTreeChecks(uint64_t app) {
 }
 
 uint64_t test_control_events(uint64_t app) {
+    workspacePopoverChecks(app);
     galleryChecks(app);
     modalChecks(app);
     paneMenuChecks(app);

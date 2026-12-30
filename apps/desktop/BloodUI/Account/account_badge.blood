@@ -1,0 +1,58 @@
+namespace outline
+
+priv fn account_badge_key(api: AccountAPI) -> str {
+    let hash = sha_hex(std.bytes.of_str("${api.server}\0${api.user}"))
+    "r6.accountBadge.$hash"
+}
+
+priv fn badge_details(api: AccountAPI, profile: AccountProfile, saved: str) -> AccountBadge {
+    if api.user.is_empty() || api.user != profile.user { return AccountBadge {} }
+    let name = account_clean(saved)
+    if name.is_empty() && api.google is .Some(google) && google.name is .Some(value) { name = account_clean(value) }
+    if name.is_empty() {
+        let email = profile.email
+        let at = if (try email.find("@")) is .Ok(i) && i > 0 { i } else { email.len() }
+        let prefix = publication_prefix(email[0..at], 0, 22)
+        name = account_clean(email[0..prefix])
+    }
+    if name.is_empty() { name = "나" }
+    let uppercase = std.text.upper(name[0..std.text.next_grapheme(name, 0)])
+    let initial = uppercase[0..std.text.next_grapheme(uppercase, 0)].clone()
+    let slot = 0u64
+    for byte in std.bytes.of_str(api.user) { slot = (slot + byte.to_u64()) % 12 }
+    AccountBadge { key: account_badge_key(api), name, initial, slot }
+}
+
+priv fn saved_badge(api: AccountAPI, profile: AccountProfile) -> AccountBadge needs { AuthHost } {
+    let key = account_badge_key(api)
+    let bytes = Vec.filled<u8>(512, 0)
+    let n = AuthHost.badge(std.bytes.of_str(key), [], mut bytes)
+    if n > bytes.len() && n <= 67108864 {
+        bytes = Vec.filled<u8>(n, 0)
+        n = AuthHost.badge(std.bytes.of_str(key), [], mut bytes)
+    }
+    if n > bytes.len() { return badge_details(api, profile, "") }
+    bytes.truncate(n)
+    let .Ok(value) = try std.text.from_utf8(bytes) else { return badge_details(api, profile, "") }
+    badge_details(api, profile, value)
+}
+
+priv fn check_account_target(api: AccountAPI, key: str) fails { Issue } {
+    if api.user.is_empty() || key != account_badge_key(api) {
+        fail Issue { message: "계정이 변경되었습니다. 사용자 메뉴를 다시 열어 주세요." }
+    }
+}
+
+priv fn account_set_name(mut b: Backend, value: str) -> str needs { AuthHost } fails { Issue } {
+    let .Ok(change) = try std.json.decode<NameChange>(value) else { fail invalid_account() }
+    check_account_target(b.api, change.key)?
+    let name = account_clean(change.name)
+    if name.is_empty() { fail Issue { message: "표시 이름을 확인하세요." } }
+    let empty = Vec.new<u8>()
+    let _ = AuthHost.badge(std.bytes.of_str(change.key), std.bytes.of_str(name), mut empty)
+    let badge = badge_details(b.api, b.profile, name)
+    badge.portrait = b.auth.badge.portrait
+    b.auth.badge = move badge
+    b.changed = true
+    std.json.encode(b.auth.badge)
+}

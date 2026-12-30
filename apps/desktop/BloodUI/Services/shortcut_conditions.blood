@@ -1,0 +1,190 @@
+namespace outline
+
+// Postfix form makes whitespace and redundant parentheses irrelevant to conflict
+// checks. Parse once at installation, then evaluate only matching first keys.
+@derive(Eq)
+priv struct WhenTerm { op: str, key: str = "", value: str = "" }
+
+priv struct WhenParser {
+    source: str
+    at: u64 = 0
+    terms: Vec<WhenTerm> = []
+}
+
+priv struct ShortcutIssue { message: str, id: str = "" }
+
+priv fn when_error(p: WhenParser, message: str) -> ShortcutIssue {
+    let position = 1u64
+    for _ in p.source[0..p.at].chars() { position += 1 }
+    ShortcutIssue { message: "조건식 ${position}번째 문자에서 $message" }
+}
+
+priv fn skip_when_space(mut p: WhenParser) {
+    while p.at < p.source.len() {
+        let ch = std.text.decode_char(p.source, p.at)
+        if !std.text.is_whitespace(ch.c) { break }
+        p.at += ch.len
+    }
+}
+
+priv fn take_when(mut p: WhenParser, token: str) -> bool {
+    if !p.source[p.at..p.source.len()].starts_with(token) { return false }
+    p.at += token.len()
+    skip_when_space(mut p)
+    true
+}
+
+priv fn when_word(mut p: WhenParser) -> str {
+    let first = p.at
+    while p.at < p.source.len() {
+        let char = std.text.decode_char(p.source, p.at)
+        let end = p.at + char.len
+        if !std.text.is_alphanumeric(char.c) && !"._:+#-".contains(p.source[p.at..end]) { break }
+        p.at = end
+    }
+    let result = p.source[first..p.at].clone()
+    skip_when_space(mut p)
+    result
+}
+
+priv fn when_literal(mut p: WhenParser, quote: str) -> str fails { ShortcutIssue } {
+    if !p.source[p.at..p.source.len()].starts_with(quote) { fail when_error(p, "정규식을 /로 감싸 주세요.") }
+    p.at += 1
+    let text = ""
+    let escaped = false
+    while p.at < p.source.len() {
+        let c = std.text.decode_char(p.source, p.at)
+        p.at += c.len
+        let char = p.source[p.at - c.len..p.at].clone()
+        if escaped {
+            if quote == "/" || (char != quote && char != "\\") { text.push("\\") }
+            escaped = false
+        } else if char == "\\" { escaped = true; continue }
+        else if char == quote { return move text }
+        text.push(char)
+    }
+    fail when_error(p, if quote == "/" { "정규식을 /로 닫아 주세요." } else { "문자열을 작은따옴표로 닫아 주세요." })
+}
+
+// ICU treats ] as a literal after [ or [^. A nested set is a member of its
+// parent. Reject backreferences, repeated groups and more than one quantifier.
+priv fn shortcut_pattern_error(pattern: str, insensitive: bool) -> str needs { Store } {
+    if pattern.is_empty() || pattern.len() > 128 { return "정규식은 1~128바이트로 입력해 주세요." }
+    let sets = Vec.new<u64>()
+    let group = false
+    let repeated = false
+    let escaped = false
+    let bracket = false
+    for scalar in pattern.chars() {
+        let token = ""
+        token.push_char(scalar)
+        let previous = bracket
+        bracket = !escaped && (token == "(" || token == ")")
+        if escaped {
+            if !r#"\/.^$|?*+()[]{}-dswDSWbtnr"#.contains(token) {
+                return "정규식에 지원하지 않는 이스케이프가 있습니다."
+            }
+            escaped = false
+            token = ""
+        } else if token == "\\" { escaped = true; continue }
+        if sets.try_pop() is .Some(position) {
+            if token == "^" && position == 0 { sets.push(1) }
+            else if token != "]" || position != 2 { sets.push(2) }
+        }
+        if token == "[" { sets.push(0) }
+        if !sets.is_empty() || token.is_empty() { continue }
+        if token == "(" {
+            if group { return "정규식 그룹은 하나만 사용할 수 있습니다." }
+            group = true
+        } else if "*+?".contains(token) {
+            if repeated || previous { return "정규식 반복은 단일 문자나 문자 집합에 한 번만 사용할 수 있습니다." }
+            repeated = true
+        } else if token == "{" || token == "}" { return "정규식에서 중괄호 반복을 사용할 수 없습니다." }
+    }
+    if !sets.is_empty() || Store.shortcut_regex(std.bytes.of_str(pattern), insensitive, []) == 0 {
+        return "정규식이 올바르지 않습니다."
+    }
+    ""
+}
+
+priv fn when_number(value: str) -> Option<f64> {
+    let .Ok(number) = try std.num.parse_f64(value) else { return .None }
+    if !std.f64.is_finite(number) { return .None }
+    .Some(number)
+}
+
+priv fn when_test(mut p: WhenParser, key: str) needs { Store } fails { ShortcutIssue } {
+    if take_when(mut p, "=~") {
+        let pattern = when_literal(mut p, "/")?
+        let insensitive = take_when(mut p, "i")
+        skip_when_space(mut p)
+        let error = shortcut_pattern_error(pattern, insensitive)
+        if !error.is_empty() { fail when_error(p, error) }
+        p.terms.push(WhenTerm { op: if insensitive { "i" } else { "/" }, key: key.clone(), value: pattern })
+        return
+    }
+    let equal = take_when(mut p, "===") || take_when(mut p, "==")
+    if equal || take_when(mut p, "!==") || take_when(mut p, "!=") {
+        let quoted = p.source[p.at..p.source.len()].starts_with("'")
+        let value = if quoted { when_literal(mut p, "'")? } else { when_word(mut p) }
+        skip_when_space(mut p)
+        if !quoted && value.is_empty() { fail when_error(p, "비교할 값이 필요합니다.") }
+        if !quoted && (value == "true" || value == "false") {
+            p.terms.push(WhenTerm { op: "flag", key: key.clone() })
+            if value == "false" { p.terms.push(WhenTerm { op: "!" }) }
+        } else { p.terms.push(WhenTerm { op: "=", key: key.clone(), value }) }
+        if !equal { p.terms.push(WhenTerm { op: "!" }) }
+        return
+    }
+    for op in ["<=", ">=", "<", ">"] {
+        if !take_when(mut p, op) { continue }
+        let .Some(number) = when_number(when_word(mut p)) else { fail when_error(p, "비교할 숫자가 필요합니다.") }
+        p.terms.push(WhenTerm { op: op.clone(), key: key.clone(), value: "$number" })
+        return
+    }
+    p.terms.push(WhenTerm { op: "flag", key: key.clone() })
+}
+
+priv fn when_clause(mut p: WhenParser, depth: u64) needs { Store } fails { ShortcutIssue } {
+    let negate = take_when(mut p, "!")
+    if take_when(mut p, "(") {
+        if depth == 16 { fail when_error(p, "괄호는 16단계까지만 중첩할 수 있습니다.") }
+        when_expression(mut p, depth + 1)?
+        if !take_when(mut p, ")") { fail when_error(p, "닫는 괄호가 필요합니다.") }
+    } else {
+        let key = when_word(mut p)
+        if key.is_empty() { fail when_error(p, "조건 키나 괄호가 필요합니다.") }
+        if key == "true" || key == "false" {
+            p.terms.push(WhenTerm { op: if (key == "true") != negate { "true" } else { "false" } })
+            return
+        }
+        if !known_when_key(key) { fail when_error(p, "알 수 없는 조건 키 ‘$key’입니다.") }
+        if negate { p.terms.push(WhenTerm { op: "flag", key }) }
+        else { when_test(mut p, key)? }
+    }
+    if negate { p.terms.push(WhenTerm { op: "!" }) }
+}
+
+priv fn when_expression(mut p: WhenParser, depth: u64) needs { Store } fails { ShortcutIssue } {
+    let first = true
+    loop {
+        when_clause(mut p, depth)?
+        while take_when(mut p, "&&") {
+            when_clause(mut p, depth)?
+            p.terms.push(WhenTerm { op: "&&" })
+        }
+        if !first { p.terms.push(WhenTerm { op: "||" }) }
+        if !take_when(mut p, "||") { break }
+        first = false
+    }
+}
+
+priv fn compile_when(source: str) -> Vec<WhenTerm> needs { Store } fails { ShortcutIssue } {
+    if source.len() > 1024 { fail ShortcutIssue { message: "조건식은 1,024바이트까지 입력할 수 있습니다." } }
+    let p = WhenParser { source: source.clone() }
+    skip_when_space(mut p)
+    if p.at == source.len() { return [] }
+    when_expression(mut p, 0)?
+    if p.at != p.source.len() { fail when_error(p, "&& 또는 || 연산자가 필요합니다.") }
+    p.terms
+}

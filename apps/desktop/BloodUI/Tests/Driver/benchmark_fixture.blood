@@ -1,0 +1,76 @@
+namespace outline
+
+priv fn sample_document(mut b: Backend, index: u64, viewport: bool)
+    -> u64 needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let store = current_space(b)?
+    let rows = Vec.new<WorkspaceRow>()
+    let name = "회의록 $index"
+    if viewport {
+        let sample = "가나다라마바사아자차카타파하"
+        let count = if index == 1 { 14u64 } else { 150u64 }
+        for i in 0..count {
+            let text = if index == 1 {
+                if i >= 12 { "" } else { "행$i${std.text.repeat(sample, i % 4)}" }
+            } else if i >= 147 { "" } else { std.text.repeat(sample, i % 6) }
+            let row = workspace_text(text)
+            if index != 1 { row.depth = i % 5 }
+            rows.push(move row)
+        }
+        name = "화면 복원 ${db_entries(store.db)?.len()}"
+    } else {
+        let body = std.text.repeat("다음 회의 준비", 5)
+        assert units(body) == 40
+        for i in 1..=10000 {
+            let row = workspace_text(body)
+            if i >= 3 && i <= 102 { row.depth = 1 }
+            rows.push(move row)
+        }
+    }
+    let doc = create_entry(store, "document", name, .None, rows, .None)?
+    b.changed = true
+    handle_for(mut b, store.key, doc.id)
+}
+
+priv fn sample_explorer(mut b: Backend) -> (u64,u64) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let store = current_space(b)?
+    let root = create_entry(store, "folder", "모음", .None, [], .None)?
+    let folder = create_entry(store, "folder", "자료 0000", .Some(root.id.clone()), [], .None)?
+    for i in 0..8 {
+        let _ = create_entry(store, "document", "문서 $i", .Some(folder.id.clone()), [], .None)?
+    }
+    db_exec(store.db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(store.db)
+    for i in 1..2000 {
+        let number = "$i"
+        let zeros = std.text.repeat("0", 4-number.len())
+        let name = "자료 $zeros$number"
+        let sql = "INSERT INTO entries(id,parent,name,kind,revision) VALUES(?,?,?,'folder',0)"
+        let _ = db_apply(store.db, sql, [.Some(uuid()),.Some(root.id.clone()),.Some(name)])?
+    }
+    db_exec(store.db, "COMMIT")?
+    b.changed = true
+    (handle_for(mut b, store.key, root.id), handle_for(mut b, store.key, folder.id))
+}
+
+@export("r6_test_document")
+pub fn make_sample(h: u64, index: u64, viewport: bool) -> u64 {
+    std.hot.try_with_box_mut<Backend,u64>(h) { mut b =>
+        provide { Disk, SQLite, RankEntropy } {
+            let .Ok(id) = try sample_document(mut b, index, viewport) else { return 0 }
+            id
+        }
+    } ?? 0
+}
+
+@export("r6_test_explorer")
+pub fn make_explorer(h: u64, mut output: [u64]) -> u64 {
+    if output.is_empty() { return 0 }
+    let .Some((root,child)) = std.hot.try_with_box_mut<Backend,Option<(u64,u64)>>(h) { mut b =>
+        provide { Disk, SQLite, RankEntropy } {
+            let value: Option<(u64,u64)> = try sample_explorer(mut b)
+            value
+        }
+    } ?? .None else { return 0 }
+    output[0] = child
+    root
+}

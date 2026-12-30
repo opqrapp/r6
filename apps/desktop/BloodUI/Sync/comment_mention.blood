@@ -1,0 +1,137 @@
+namespace outline
+
+@derive(Eq, std.Json)
+priv struct MentionPerson {
+    userID: str
+    email: str
+    @std.Json(omit_empty)
+    role: Option<str> = .None
+    @std.Json(omit_empty)
+    agentRevision: Option<str> = .None
+}
+
+@derive(Eq, std.Json)
+priv struct MentionPick { member: MentionPerson, token: str }
+
+@derive(Eq, std.Json)
+priv struct MentionDirectory {
+    members: Vec<MentionPerson>
+    // The host supplies canonical, case-insensitive keys without changing
+    // the original spelling used for tokens and UTF-16 ranges.
+    names: Vec<str>
+    excluded: str
+}
+
+priv fn mention_label(email: str, unique: bool) -> str {
+    let token = "@"
+    let at = 0u64
+    while at < email.len() {
+        let end = std.text.next_grapheme(email, at)
+        let part = email[at..end]
+        if unique && part == "@" { break }
+        if std.text.is_whitespace(std.text.decode_char(part, 0).c) { token.push("-") }
+        else { token.push(part) }
+        at = end
+    }
+    token
+}
+
+priv fn mention_people(directory: MentionDirectory, ids: Option<Vec<str>>) -> Vec<u64> {
+    let people = Vec.new<u64>()
+    for i in 0..directory.members.len() {
+        let person = directory.members[i]
+        if person.userID == directory.excluded || person.email.is_empty() { continue }
+        if ids is .Some(list) && !list.contains(person.userID) { continue }
+        people.push(i)
+    }
+    people
+}
+
+priv fn mention_choices(directory: MentionDirectory, people: Vec<u64>) -> Vec<MentionPick> {
+    let counts = Map.new<str, u64>()
+    for i in people {
+        let name = directory.names[i]
+        counts.insert(name.clone(), (counts.lookup(name) ?? 0) + 1)
+    }
+    let labels = Vec.new<MentionPick>()
+    for i in people {
+        let member = directory.members[i].clone()
+        let name = directory.names[i]
+        let unique = !name.is_empty() && (counts.lookup(name) ?? 0) == 1
+        let token = mention_label(member.email, unique)
+        labels.push(MentionPick { member, token })
+    }
+    labels
+}
+
+
+priv fn mention_boundary(body: str, start: u64, end: u64) -> bool {
+    if start != 0 && !std.text.is_whitespace(std.text.decode_char(body, std.text.prev_grapheme(body, start)).c) {
+        return false
+    }
+    if end == body.len() || std.text.is_whitespace(std.text.decode_char(body, end).c) { return true }
+    let next = std.text.next_grapheme(body, end)
+    let mark = body[end..next]
+    if !".,!?…:)]}".contains(mark) { return false }
+    // A departed @min.kim must never become a mention of @min.
+    if mark != "." || next == body.len() { return true }
+    !std.text.is_alphanumeric(std.text.decode_char(body, next).c) &&
+        !"_+-".contains(body[next..std.text.next_grapheme(body, next)])
+}
+
+priv fn mention_matches(body: str, token: str) -> Vec<Span> {
+    let hits = Vec.new<Span>()
+    if !token.starts_with("@") || token.len() > body.len() { return hits }
+    let len = units(token)
+    let at = 0u64
+    let pos = 0u64
+    while at <= body.len() - token.len() {
+        if body.byte(at) == 64 && body[at..body.len()].starts_with(token) {
+            let end = at + token.len()
+            if mention_boundary(body, at, end) { hits.push(Span { start: pos, len }) }
+            at = end
+            pos += len
+        } else {
+            let c = std.text.decode_char(body, at)
+            at += c.len
+            pos += if c.c > 0xffff { 2 } else { 1 }
+        }
+    }
+    hits
+}
+
+// Pre-range messages can use both a full email and a short spelling for
+// one recipient. Resolve full addresses first, then the remaining names.
+priv fn legacy_mentions(directory: MentionDirectory, body: str, ids: Vec<str>) -> Vec<MentionPick> {
+    let people = mention_people(directory, .Some(ids.clone()))
+    let labels = Vec.new<MentionPick>()
+    let remaining = Vec.new<u64>()
+    let picks = mention_choices(directory, people)
+    for i in 0..people.len() {
+        let person = picks[i].member
+        let address = "@${person.email}"
+        if !mention_matches(body, address).is_empty() {
+            labels.push(MentionPick { member: person.clone(), token: address.clone() })
+            if picks[i].token == address { continue }
+        }
+        remaining.push(people[i])
+    }
+    for label in move mention_choices(directory, remaining) { labels.push(move label) }
+    if !body.contains("@사용자") { return labels }
+    for i in people {
+        let member = directory.members[i]
+        if !member.email.contains("@") || !is_uuid(member.userID) { continue }
+        let found = for pick in labels {
+            if pick.member.userID == member.userID && !mention_matches(body, pick.token).is_empty() {
+                break true
+            }
+        } else { false }
+        if found { continue }
+        for prefix in ["@사용자 ", "@사용자-"] {
+            let token = prefix.clone()
+            token.push(member.userID[0..8])
+            if !mention_matches(body, token).is_empty() { labels.push(MentionPick { member: member.clone(), token }) }
+        }
+    }
+    labels
+}

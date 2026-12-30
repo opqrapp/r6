@@ -1,0 +1,140 @@
+namespace outline
+
+// Grammar definitions adapted from SwiftHighlight 1.0.0 (MIT).
+// See apps/desktop/Vendor/SyntaxGrammars/LICENSE.
+
+priv fn grammar_c() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            SyntaxRule {
+                source: r#"^\s*(#\s*(?:include|import|include_next))\s*(<[^>]*>|"[^"]*")"#,
+                captures: [KEYWORD_INK, STRING_INK]
+            },
+            syntax_mark(r#"^\s*#\s*(?:if|ifdef|ifndef|elif|elifdef|elifndef|else|endif|define|undef|pragma|error|warning|line|include|import)\b"#, KEYWORD_INK),
+            syntax_mark(r#"^\s*#\s*[A-Za-z_]\w*"#, KEYWORD_INK),
+            syntax_enter(r#"/\*\*(?![*/])"#, "docComment"),
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_mark("///.*", COMMENT_INK),
+            syntax_mark("//.*", COMMENT_INK),
+            syntax_enter(r#"(?:u8|[uUL])?""#, "string"),
+            syntax_mark(r#"(?:u8|[uUL])?'(?:\\(?:x\h+|[0-7]{1,3}|u\h{4}|U\h{8}|.)|[^'\\])'"#, STRING_INK),
+            syntax_mark(r#"\b(?:0[xX][\h_]+(?:\.[\h_]+)?(?:[pP][+-]?[\d_]+)?|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)(?:[A-Za-z_]\w*)?\b"#, NUMBER_INK),
+            syntax_words("break case continue default do else for goto if return switch while", KEYWORD_INK),
+            syntax_words("char double enum float int long short signed struct typedef union unsigned void bool _Bool _Complex _Imaginary", KEYWORD_INK),
+            syntax_words("auto const extern inline register restrict static volatile _Atomic _Noreturn _Thread_local thread_local constexpr _Alignas alignas", KEYWORD_INK),
+            syntax_words("sizeof alignof _Alignof typeof _Generic _Static_assert static_assert defined", SYMBOL_INK),
+            syntax_words("true false NULL nullptr", NUMBER_INK),
+            syntax_mark(r#"\b(?:u?int(?:8|16|32|64|ptr|max|_least(?:8|16|32|64)|_fast(?:8|16|32|64))_t|s?size_t|ptrdiff_t|wchar_t|char(?:8|16|32)_t|off_t|pid_t|FILE|va_list|max_align_t)\b"#, TYPE_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=\s*\()"#, FUNCTION_INK),
+            syntax_mark(r#"\b[A-Z][A-Z0-9_]*[A-Z0-9]\b(?!\s*\()"#, NUMBER_INK),
+            syntax_mark(r#"\b[A-Z]\w*"#, TYPE_INK),
+            syntax_mark(r#"(?<=\.)[A-Za-z_]\w*"#, PROPERTY_INK)
+        ] },
+        SyntaxState { name: "blockComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "docComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "string", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:u\{[\h]{1,8}\}|u[\h]{4}|U[\h]{8}|x[\h]{2}|[0-7]{1,3}|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] }
+    ]
+}
+
+priv fn grammar_cpp() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            SyntaxRule {
+                source: r#"^\s*(#\s*(?:include|import|include_next))\s*(<[^>]*>|"[^"]*")"#,
+                captures: [KEYWORD_INK, STRING_INK]
+            },
+            syntax_mark(r#"^\s*#\s*(?:if|ifdef|ifndef|elif|elifdef|elifndef|else|endif|define|undef|pragma|error|warning|line|include|import)\b"#, KEYWORD_INK),
+            syntax_mark(r#"^\s*#\s*[A-Za-z_]\w*"#, KEYWORD_INK),
+            syntax_enter(r#"/\*\*(?![*/])"#, "docComment"),
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_mark("///.*", COMMENT_INK),
+            syntax_mark("//.*", COMMENT_INK),
+            SyntaxRule { source: r#"(?:u8|[uUL])?R"([^()\\\s]{0,16})\("#, target: "rawString", delimiter: 1 },
+            syntax_enter(r#"(?:u8|[uUL])?""#, "string"),
+            syntax_mark(r#"(?:u8|[uUL])?'(?:\\(?:x\h+|[0-7]{1,3}|u\h{4}|U\h{8}|.)|[^'\\])'"#, STRING_INK),
+            syntax_mark(r#"\b(?:0[xX][\h_]+(?:\.[\h_]+)?(?:[pP][+-]?[\d_]+)?|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)(?:[A-Za-z_]\w*)?\b"#, NUMBER_INK),
+            SyntaxRule {
+                source: r#"\b(class|struct|union|enum(?:\s+class)?|namespace|concept)\s+([A-Za-z_]\w*)"#,
+                captures: [KEYWORD_INK, TYPE_INK]
+            },
+            syntax_words("break case continue default do else for goto if return switch while try catch throw co_await co_return co_yield", KEYWORD_INK),
+            syntax_words("char double enum float int long short signed struct typedef union unsigned void bool _Bool _Complex _Imaginary class namespace template typename using concept requires operator friend module import export wchar_t char8_t char16_t char32_t", KEYWORD_INK),
+            syntax_words("auto const extern inline register restrict static volatile _Atomic _Noreturn _Thread_local thread_local constexpr _Alignas alignas public private protected virtual override final explicit mutable noexcept consteval constinit", KEYWORD_INK),
+            syntax_words("sizeof alignof _Alignof typeof _Generic _Static_assert static_assert defined new delete decltype static_cast dynamic_cast const_cast reinterpret_cast typeid and or not xor bitand bitor compl and_eq or_eq xor_eq not_eq", SYMBOL_INK),
+            syntax_words("true false NULL nullptr", NUMBER_INK),
+            syntax_words("this", PROPERTY_INK),
+            syntax_mark(r#"\b(?:u?int(?:8|16|32|64|ptr|max|_least(?:8|16|32|64)|_fast(?:8|16|32|64))_t|s?size_t|ptrdiff_t|wchar_t|char(?:8|16|32)_t|off_t|pid_t|FILE|va_list|max_align_t)\b"#, TYPE_INK),
+            syntax_mark(r#"\bstd\b"#, TYPE_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=::)"#, TYPE_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=\s*\()"#, FUNCTION_INK),
+            syntax_mark(r#"\b[A-Z][A-Z0-9_]*[A-Z0-9]\b(?!\s*\()"#, NUMBER_INK),
+            syntax_mark(r#"\b[A-Z]\w*"#, TYPE_INK),
+            syntax_mark(r#"(?<=\.)[A-Za-z_]\w*"#, PROPERTY_INK)
+        ] },
+        SyntaxState { name: "blockComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "docComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "rawString", color: STRING_INK, rules: [
+            syntax_leave(r#"\)\k""#, 0)
+        ] },
+        SyntaxState { name: "string", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:u\{[\h]{1,8}\}|u[\h]{4}|U[\h]{8}|x[\h]{2}|[0-7]{1,3}|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] }
+    ]
+}
+
+priv fn grammar_objectivec() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            SyntaxRule {
+                source: r#"^\s*(#\s*(?:include|import|include_next))\s*(<[^>]*>|"[^"]*")"#,
+                captures: [KEYWORD_INK, STRING_INK]
+            },
+            syntax_mark(r#"^\s*#\s*(?:if|ifdef|ifndef|elif|elifdef|elifndef|else|endif|define|undef|pragma|error|warning|line|include|import)\b"#, KEYWORD_INK),
+            syntax_mark(r#"^\s*#\s*[A-Za-z_]\w*"#, KEYWORD_INK),
+            syntax_enter(r#"/\*\*(?![*/])"#, "docComment"),
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_mark("///.*", COMMENT_INK),
+            syntax_mark("//.*", COMMENT_INK),
+            syntax_enter(r#"@""#, "string"),
+            syntax_mark(r#"@(?:interface|implementation|end|protocol|property|synthesize|dynamic|class|selector|encode|optional|required|public|private|protected|package|try|catch|finally|throw|autoreleasepool|synchronized|import|available|compatibility_alias|defs)\b"#, KEYWORD_INK),
+            syntax_mark(r#"@(?=[\[{(\d])"#, KEYWORD_INK),
+            syntax_enter(r#"(?:u8|[uUL])?""#, "string"),
+            syntax_mark(r#"(?:u8|[uUL])?'(?:\\(?:x\h+|[0-7]{1,3}|u\h{4}|U\h{8}|.)|[^'\\])'"#, STRING_INK),
+            syntax_mark(r#"\b(?:0[xX][\h_]+(?:\.[\h_]+)?(?:[pP][+-]?[\d_]+)?|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)(?:[A-Za-z_]\w*)?\b"#, NUMBER_INK),
+            syntax_words("break case continue default do else for goto if return switch while in", KEYWORD_INK),
+            syntax_words("char double enum float int long short signed struct typedef union unsigned void bool _Bool _Complex _Imaginary id instancetype Class SEL IMP BOOL class namespace template typename using", KEYWORD_INK),
+            syntax_words("auto const extern inline register restrict static volatile _Atomic _Noreturn _Thread_local thread_local constexpr _Alignas alignas nonatomic atomic strong weak copy assign retain readonly readwrite getter setter nullable nonnull null_unspecified null_resettable _Nullable _Nonnull __nullable __nonnull __block __weak __strong __unsafe_unretained __autoreleasing __kindof __bridge __bridge_transfer __bridge_retained __covariant __contravariant public private protected virtual override", KEYWORD_INK),
+            syntax_words("sizeof alignof _Alignof typeof _Generic _Static_assert static_assert defined new delete", SYMBOL_INK),
+            syntax_words("true false NULL nullptr nil Nil YES NO", NUMBER_INK),
+            syntax_words("self super this _cmd", PROPERTY_INK),
+            syntax_mark(r#"\b(?:u?int(?:8|16|32|64|ptr|max|_least(?:8|16|32|64)|_fast(?:8|16|32|64))_t|s?size_t|ptrdiff_t|wchar_t|char(?:8|16|32)_t|off_t|pid_t|FILE|va_list|max_align_t)\b"#, TYPE_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=:)"#, FUNCTION_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=\s*\()"#, FUNCTION_INK),
+            syntax_mark(r#"\b[A-Z][A-Z0-9_]*[A-Z0-9]\b(?!\s*\()"#, NUMBER_INK),
+            syntax_mark(r#"\b[A-Z]\w*"#, TYPE_INK),
+            syntax_mark(r#"(?<=\.)[A-Za-z_]\w*"#, PROPERTY_INK)
+        ] },
+        SyntaxState { name: "blockComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "docComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "string", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:u\{[\h]{1,8}\}|u[\h]{4}|U[\h]{8}|x[\h]{2}|[0-7]{1,3}|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] }
+    ]
+}

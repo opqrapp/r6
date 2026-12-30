@@ -20,7 +20,7 @@ priv fn workspace_admin(mut app: Editor, op: u64, id: u64) -> bool needs { Store
 
 priv fn begin_workspace(mut app: Editor, owner: u64) -> bool needs { Store } {
     if app.panel_pending || app.switching || app.shell.file || overlay_mode(app.shell) { return false }
-    let (ok, data) = request(652, app.shell.catalog.selected, 0, "")
+    let (ok, data) = request(656, app.shell.catalog.selected, 0, "")
     if !ok { app.shell.message = move data; return false }
     let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
     if result.rows.is_empty() { return false }

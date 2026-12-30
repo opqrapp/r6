@@ -1,0 +1,96 @@
+namespace outline
+
+priv fn check_private_archive() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let directory = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+    let first = open_package("$directory/one", true, false)?
+    defer close_package(first)
+    let second = open_package("$directory/two", true, false)?
+    defer close_package(second)
+    attach_personal(mut first, true, false)?
+    attach_personal(mut second, true, false)?
+    let origin = personal_store(first)?
+    let target = personal_store(second)?
+    let asset = import_bytes(origin, "text/plain", std.bytes.of_str("예시"))?
+    let line = workspace_text("댓글")
+    let file = WorkspaceRow { id: uuid(), depth: 1, content: [
+        StoredPart { kind: "file", name: .Some("메모.txt"), asset_id: .Some(asset.clone()) }
+    ] }
+    let item = create_personal(mut first, "새 문서", .None, [line.clone(), file])?
+    let id = item.id
+    let _ = local_comment(origin.db, id, line.id, 1.0, "댓글", "내용")?
+    let payload = private_payload(origin, id, item.revision)?
+    let bytes = std.bytes.of_str(payload)
+    let content = decode_private_content(bytes, 1)?
+    assert content.size == bytes.len() && content.digest == sha_hex(bytes) && content.archive.files.len() == 1
+    assert content.archive.isSaved == .Some(true) && content.archive.comments.is_some()
+    let source = FindSource { id: second.id.clone(), title: second.name.clone() }
+    let result = find_private_document(source, id, content)?
+    assert result.private_revision == 1 && result.parts.len() == 4 && result.parts[3].text == "내용"
+    let backup = private_install(target, id, content, PrivateVersion {})?
+    assert backup.is_empty() && saved_documents(target.db)?.contains(id)
+    let received = private_version(target.db, id)?
+    assert received.local == 1 && received.remote == 1
+    let rows = db_rows(target.db, id)?
+    let .Some(mapped) = rows[1].content[0].asset_id else { fail invalid_rows() }
+    assert mapped != asset && file_digest(asset_path(target, mapped)?)?.hash == sha_hex(std.bytes.of_str("예시"))
+    assert comment_snapshot(target.db)?.messages[0].row == line.id
+    assert db_entries(first.db)?.is_empty() && db_entries(second.db)?.is_empty()
+    let _ = db_bump(target.db, id)?
+    let newer = content.clone()
+    newer.revision = 3
+    newer.archive.name = "이름 변경"
+    assert !private_install(target, id, newer, received)?.is_empty()
+    let entries = db_entries(target.db)?
+    assert entries.len() == 2 && entries[0].name == "이름 변경"
+    let copy = entries[1]
+    let duplicate = db_rows(target.db, copy.id)?
+    assert duplicate[0].id != line.id
+    let notes = draft_comments(target.db, copy.id)?
+    let visible = draft_messages(notes, copy.id)?
+    assert visible.len() == 1 && visible[0].row == duplicate[0].id && visible[0].body == "내용"
+    assert (try private_install(target, id, newer, received)).is_err()
+    let state = private_version(target.db, id)?
+    assert state.local == 3 && state.remote == 3
+    let lost = PrivateVersion { local: 3, remote: 3, sent: .Some(3), digest: .Some(content.digest.clone()) }
+    record_private(target.db, id, .Some(lost.clone()))?
+    newer.revision = 4
+    let _ = private_install(target, id, newer, lost)?
+    assert db_entries(target.db)?.len() == 2 && private_version(target.db, id)?.remote == 4
+    let broken = content.archive.clone()
+    broken.files[0].bytes = "QUJD"
+    assert (try decode_private_content(std.bytes.of_str(std.json.encode(broken)), 1)).is_err()
+    broken.files.clear()
+    assert (try decode_private_content(std.bytes.of_str(std.json.encode(broken)), 1)).is_err()
+    let invalid = content.clone()
+    invalid.revision = 5
+    invalid.archive.rows[0].depth = 2
+    let now = private_version(target.db, id)?
+    assert (try private_install(target, id, invalid, now)).is_err()
+    assert private_version(target.db, id)? == now && db_rows(target.db, id)? == rows
+    assert private_retire(target, id, now)?.is_empty() && private_revision(target.db, id)?.is_none()
+}
+
+test "private tabs preserve assets and comments, fork local changes and recognize lost receipts" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try check_private_archive()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "private tabs reject duplicate heads, invalid seals, overflowing writes and forced publication" {
+    provide { RankEntropy } {
+        let head = PrivateHead { id: uuid(), revision: 1, otherOpen: false, sealed: false, sealedByMe: false }
+        let list = PrivateIndex { tabs: [head.clone()] }
+        assert (try decode_private_index(std.bytes.of_str(std.json.encode(list)))).is_ok()
+        list.tabs.push(head.clone())
+        assert (try decode_private_index(std.bytes.of_str(std.json.encode(list)))).is_err()
+        list.tabs.truncate(1)
+        list.tabs[0].sealedByMe = true
+        assert (try decode_private_index(std.bytes.of_str(std.json.encode(list)))).is_err()
+        assert (try private_expected(1, "seal", true, 0)).is_err()
+        assert (try private_expected(0x7fffffffffffffff, "write", false, 1)).is_err()
+        assert (try private_expected(1, "write", false, SYNC_MAX_BYTES + 1)).is_err()
+        let .Ok(next) = try private_expected(1, "write", false, 2) else { assert false; return }
+        assert next == 2
+    }
+}

@@ -1,9 +1,8 @@
 namespace outline
 
-@derive(Copy, std.Json)
+@derive(Copy)
 priv struct ShortcutMatch { index: u64, showsID: bool }
 
-@derive(std.Json)
 priv struct ShortcutMatches { query: str, rows: Vec<ShortcutMatch> }
 
 priv fn selected_shortcut(s: Shell) -> Option<ShortcutItem> {
@@ -51,17 +50,18 @@ priv fn apply_shortcut_search(mut s: Shell, page: ShortcutMatches, previous: Opt
     true
 }
 
-priv fn request_shortcut_search(mut s: Shell, value: str, recorded: bool, previous: Option<ShortcutItem>) -> bool needs { Store } {
-    let options = flag(s.key_precedence) | 2 | (flag(recorded) << 2)
-    let (ok, data) = request(43, s.key_revision, options, value)
-    if !ok { s.message = move data; return false }
-    let .Ok(page) = try std.json.decode<ShortcutMatches>(data) else { return false }
+priv fn request_shortcut_search(mut s: Shell, value: str, previous: Option<ShortcutItem>) -> bool needs { Store } {
+    if s.key_revision != Store.shortcut_revision() {
+        s.message = "단축키 목록이 바뀌었습니다. 다시 검색하세요."
+        return false
+    }
+    let page = shortcut_matches(s.shortcuts, value, s.key_precedence)
     apply_shortcut_search(mut s, page, previous)
 }
 
 priv fn search_shortcuts(mut s: Shell, value: str) -> bool needs { Store } {
     let previous = selected_shortcut(s)
-    request_shortcut_search(mut s, value, false, previous)
+    request_shortcut_search(mut s, value, previous)
 }
 
 priv fn filter_shortcuts(mut app: Editor) -> bool needs { Store } {

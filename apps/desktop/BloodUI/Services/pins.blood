@@ -1,0 +1,141 @@
+namespace outline
+
+// Keep the original preference keys. A branch is identified by UUID even
+// after it has moved into a different document or a private tab.
+@derive(Eq)
+priv struct PinTarget { id: str, branch: bool }
+
+priv struct PinChange {
+    stored: Vec<str>
+    favorites: Vec<str>
+    documents: Vec<str>
+    source: str
+    target: str
+}
+
+priv struct PinSelection {
+    pins: Vec<PinTarget>
+    stored: Vec<str>
+}
+
+priv fn parse_pin(key: str) -> Option<PinTarget> {
+    let branch = key.starts_with("branch:")
+    if !branch && !key.starts_with("document:") { return .None }
+    let start = if branch { 7u64 } else { 9u64 }
+    let id = key[start..key.len()]
+    if id.len() != 36 { return .None }
+    let .Ok(_) = try std.Uuid.parse(id) else { return .None }
+    .Some(PinTarget { id: id.clone(), branch })
+}
+
+priv fn pin_key(pin: PinTarget) -> str {
+    if pin.branch { "branch:${pin.id}" } else { "document:${pin.id}" }
+}
+
+priv fn saved_targets(change: PinChange) -> Vec<PinTarget> {
+    let pins = Vec.new<PinTarget>()
+    let seen = Set.new<str>()
+    for key in change.stored {
+        let .Some(pin) = parse_pin(key) else { continue }
+        if seen.insert(key.clone()) { pins.push(move pin) }
+    }
+    if !change.favorites.is_empty() {
+        let valid = Set.new<str>()
+        for id in change.documents { let _ = valid.insert(id.clone()) }
+        for id in change.favorites {
+            if valid.contains(id) && seen.insert("document:$id") {
+                pins.push(PinTarget { id: id.clone(), branch: false })
+            }
+        }
+    }
+    pins
+}
+
+priv fn saved_pin_index(pins: Vec<PinTarget>, id: str, kind: Option<bool>) -> Option<u64> {
+    let match_doc: Option<u64> = .None
+    for i in 0..pins.len() {
+        if pins[i].id != id { continue }
+        if kind is .Some(branch) && pins[i].branch != branch { continue }
+        if pins[i].branch { return .Some(i) }
+        match_doc = .Some(i)
+    }
+    match_doc
+}
+
+priv fn edited_pins(change: PinChange, op: u64) -> Option<PinSelection> {
+    let pins = saved_targets(change)
+    let source = change.source.clone()
+    if op == 70 || op == 73 {
+        let branch = op == 70
+        if saved_pin_index(pins, source, .Some(branch)) is .Some(i) {
+            let .Ok(_) = try pins.remove(i) else { return .None }
+        } else {
+            let .Ok(_) = try std.Uuid.parse(source) else { return .None }
+            pins.push(PinTarget { id: source, branch })
+        }
+    } else if op == 72 || op == 74 {
+        let i = saved_pin_index(pins, source, .None)?
+        let index = if op == 74 { saved_pin_index(pins, change.target, .None)? } else { 0u64 }
+        let .Ok(pin) = try pins.remove(i) else { return .None }
+        if op == 74 {
+            let .Ok(_) = try pins.insert(index, move pin) else { return .None }
+        }
+    } else if op == 71 {
+        if saved_pin_index(pins, source, .Some(true)).is_none() { return .None }
+    } else if op != 69 { return .None }
+    let stored = Vec.new<str>()
+    for pin in pins { stored.push(pin_key(pin)) }
+    .Some(PinSelection { pins, stored })
+}
+
+priv struct PinEntry { name: str, parent: Option<str>, document: bool }
+
+priv struct PinHeader { owner: str, title: str }
+
+priv struct PinCatalog {
+    entries: Map<str, PinEntry>
+    headers: Map<str, PinHeader>
+    pins: Vec<PinTarget>
+}
+
+priv struct PinDestination { target: PinTarget, documentID: Option<str>, title: str, path: str }
+
+priv fn pin_path(entries: Map<str, PinEntry>, move parent: Option<str>) -> str {
+    let parts = Vec.new<str>()
+    while parts.len() < entries.len() {
+        let .Some(key) = parent else { break }
+        let .Some(folder) = entries.get_view(key) else { break }
+        parts.push(folder.name.clone())
+        parent = folder.parent.clone()
+    }
+    parts.reverse()
+    std.text.join(parts, "  ›  ")
+}
+
+// Re-resolve every branch by its stable ID on every request. Never substitute
+// a duplicate row with the same text for a moved or deleted pin.
+priv fn pin_destinations(catalog: PinCatalog) -> Vec<PinDestination> {
+    let result = Vec.new<PinDestination>()
+    for pin in catalog.pins {
+        let item = PinDestination { target: pin.clone(), documentID: .None, title: "대상 없음", path: "" }
+        let id = pin.id.clone()
+        if pin.branch {
+            let .Some(head) = catalog.headers.get_view(id) else { result.push(move item); continue }
+            id = head.owner.clone()
+            item.title = head.title.clone()
+        }
+        let .Some(entry) = catalog.entries.get_view(id) else {
+            item.title = "대상 없음"
+            result.push(move item)
+            continue
+        }
+        if entry.document {
+            if !pin.branch { item.title = entry.name.clone() }
+            let parent: Option<str> = if pin.branch { .Some(id.clone()) } else { entry.parent.clone() }
+            item.path = pin_path(catalog.entries, move parent)
+            item.documentID = .Some(move id)
+        } else { item.title = "대상 없음" }
+        result.push(move item)
+    }
+    result
+}

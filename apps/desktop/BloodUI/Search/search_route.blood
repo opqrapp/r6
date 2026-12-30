@@ -1,0 +1,68 @@
+namespace outline
+
+priv fn find_number(text: str) -> u64 fails { Issue } {
+    let .Ok(n) = try std.json.decode<u64>(text) else { fail invalid_entry() }
+    n
+}
+
+priv fn search_title_preview(mut b: Backend, handle: u64, value: str)
+    -> str needs { Workers, SQLite, Disk, RankEntropy, DocumentImages, Defaults } fails { Issue } {
+    let ticket = if value.is_empty() { 0u64 } else { find_number(value)? }
+    let session: Option<u64> = .None
+    if ticket != 0 {
+        let i = search_index_for(b, ticket)?
+        cancel_find_jobs(b.finding.windows[i], true)
+        clear_find_preview(mut b.finding.windows[i])
+        session = .Some(i)
+    }
+    let id = uuid_for(b, handle)
+    let owner = space_for(b, handle)
+    if id.is_empty() || owner == 0 { fail find_changed() }
+    let space = open_cached_space(mut b, owner)?
+    let target = read_find_target(mut b, space, id, false)?
+    render_find_result(mut b, session, .None, move target)?
+}
+
+priv fn search_select(mut b: Backend, op: u64, ticket: u64, index: u64)
+    -> str needs { Workers, SQLite, Disk, RankEntropy, DocumentImages, Defaults } fails { Issue } {
+    let i = search_index_for(b, ticket)?
+    if op == 642 { return "" }
+    if op == 641 {
+        cancel_find_jobs(b.finding.windows[i], true)
+        clear_find_preview(mut b.finding.windows[i])
+        return ""
+    }
+    if index >= b.finding.windows[i].results.hits.len() { fail find_changed() }
+    let opening = op == 510
+    let hit = b.finding.windows[i].results.hits[index]
+    let doc = search_metadata(b.finding.windows[i].results.documents[hit.document])
+    let other = doc.workspace != b.finding.windows[i].home
+    let continuation = op == 640 || (opening && b.finding.windows[i].preview is .Some(job) && job.opening)
+    if !continuation {
+        cancel_find_jobs(b.finding.windows[i], true)
+        clear_find_preview(mut b.finding.windows[i])
+        if other { find_start_fetch(mut b, i, index, opening)? }
+    }
+    if other {
+        if !continuation || !find_completed_fetch(mut b, i, index, opening)? {
+            if opening { return std.json.encode(PanelState { pending: true }) }
+            return ""
+        }
+    } else if continuation { fail find_changed() }
+    let space = if other { find_destination(mut b, doc)? } else { current_space(b)? }
+    if space.db == 0 || find_source_id(space) != doc.workspace { fail find_revoked() }
+    let target = read_find_target(mut b, space, doc.id, opening)?
+    if opening { return commit_find_result(mut b, i, index, move target)? }
+    render_find_result(mut b, .Some(i), .Some(index), move target)?
+}
+
+priv fn search_service(mut b: Backend, op: u64, a: u64, c: u64, value: str)
+    -> str needs { Workers, SQLite, Disk, RankEntropy, FindText, DocumentImages, Defaults } fails { Issue } {
+    if op == 52 { cancel_search(mut b, a, c); return "" }
+    if op == 50 { return start_search(mut b, a, c, value)? }
+    if op == 51 { return poll_search(mut b, a, c)? }
+    if op == 53 && c == 0 { return search_title_preview(mut b, a, value)? }
+    if op == 510 { return search_select(mut b, op, a, find_number(value)?)? }
+    if op == 53 || op == 640 || op == 641 || op == 642 { return search_select(mut b, op, c, a)? }
+    fail invalid_entry()
+}

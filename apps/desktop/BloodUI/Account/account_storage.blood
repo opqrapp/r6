@@ -1,0 +1,105 @@
+namespace outline
+
+priv shareable extern service AuthHost {
+    fn badge(key: [u8], name: [u8], mut out: [u8]) -> u64 = "dp_account_badge"
+    fn nfc(text: [u8], mut out: [u8]) -> u64 = "dp_account_nfc"
+    fn local_date(text: [u8]) -> i64 = "dp_account_local_date"
+    fn calendar(seconds: i64, now: i64, mut out: [i64]) -> bool = "dp_account_calendar"
+    fn deadline(seconds: i64, mut out: [u8]) -> u64 = "dp_account_deadline"
+    fn cancel() = "dp_account_cancel"
+    fn picture_start(key: u64) = "dp_account_picture_start"
+    fn picture_store(key: u64, bytes: [u8]) -> bool = "dp_account_picture_store"
+    fn now() -> f64 = "dp_account_now"
+    fn recent(key: [u8], user: [u8], update: bool, mut out: [u8]) -> u64 = "dp_account_recent"
+    fn keychain(op: u64, service: [u8], user: [u8], label: [u8], data: [u8], mut out: [u8]) -> i64 = "dp_account_keychain"
+    fn random(mut bytes: [u8]) -> bool = "dp_account_random"
+    fn listener(state: [u8]) -> u64 = "dp_account_listener"
+    fn callback(handle: u64, url: [u8], seconds: f64, mut out: [u8]) -> i64 = "dp_account_callback"
+    fn close(handle: u64) = "dp_account_close"
+}
+
+// The previous JSONEncoder persisted dates as seconds since Apple's reference
+// date, whereas the server sends RFC 3339. Keep saved accounts interoperable.
+priv const ACCOUNT_EPOCH: f64 = 978307200.0
+priv const ACCOUNT_BYTES: u64 = 2097152
+
+@derive(std.Json)
+priv struct AccountCredentials {
+    userID: str
+    sessionToken: str
+    expiresAt: f64
+    @std.Json(omit_empty)
+    googleProfile: Option<GoogleProfile> = .None
+}
+
+@derive(std.Json)
+priv struct SavedAccount {
+    credentials: AccountCredentials
+    profile: AccountProfile
+}
+
+priv fn account_client(api: AccountAPI, credentials: AccountCredentials) -> AccountAPI {
+    let session = api.clone()
+    session.user = credentials.userID.clone()
+    session.token = credentials.sessionToken.clone()
+    session.google = credentials.googleProfile.clone()
+    session
+}
+
+priv fn saved_account_valid(saved: SavedAccount, user: str) -> bool {
+    let auth = saved.credentials
+    user == auth.userID && login_token(std.bytes.of_str(auth.sessionToken)) &&
+        account_profile_valid(saved.profile, user) && std.f64.is_finite(auth.expiresAt)
+}
+
+priv fn account_recent(api: AccountAPI) -> str needs { AuthHost } {
+    let bytes = Vec.filled<u8>(36, 0)
+    let n = AuthHost.recent(std.bytes.of_str("r6.activeAccount.${api.server}"), [], false, mut bytes)
+    if n != 36 { return "" }
+    let .Ok(user) = try std.text.from_utf8(bytes) else { return "" }
+    if account_uuid(user) { user } else { "" }
+}
+
+priv fn remember_user(api: AccountAPI, user: str) needs { AuthHost } {
+    let empty = Vec.new<u8>()
+    let key = "r6.activeAccount.${api.server}"
+    let _ = AuthHost.recent(std.bytes.of_str(key), std.bytes.of_str(user), true, mut empty)
+}
+
+priv fn account_keychain(api: AccountAPI, op: u64, label: str, input: [u8],
+                         mut out: [u8]) -> u64 needs { AuthHost, ChannelStorage } fails { Issue } {
+    if api.server.is_empty() || !account_uuid(api.user) { fail account_authentication() }
+    let .Some(service) = account_service_name(api.server) else { fail account_authentication() }
+    let status = AuthHost.keychain(op, std.bytes.of_str(service), std.bytes.of_str(api.user), std.bytes.of_str(label), input, mut out)
+    if status < 0 {
+        fail Issue { code: status, message: "키체인에서 계정 정보를 관리할 수 없습니다. 접근 권한을 확인하세요 ($status)." }
+    }
+    if status.to_u64() > out.len() { fail account_authentication() }
+    status.to_u64()
+}
+
+priv fn account_read(api: AccountAPI) -> Option<SavedAccount> needs { AuthHost, ChannelStorage } fails { Issue } {
+    if api.local { return .None }
+    let data = Vec.filled<u8>(ACCOUNT_BYTES, 0)
+    let count = account_keychain(api, 0, "", [], mut data)?
+    if count == 0 { return .None }
+    let .Ok(record) = try std.json.decode_bytes<SavedAccount>(data[0..count]) else { fail account_authentication() }
+    if !saved_account_valid(record, api.user) { fail account_authentication() }
+    .Some(move record)
+}
+
+priv fn account_save(api: AccountAPI, saved: SavedAccount, label: str) needs { AuthHost, ChannelStorage } fails { Issue } {
+    if api.local { return }
+    if !saved_account_valid(saved, api.user) { fail account_authentication() }
+    let data = std.json.encode(saved)
+    if data.len() > ACCOUNT_BYTES { fail account_size() }
+    let empty = Vec.new<u8>()
+    let _ = account_keychain(api, 1, "$label 로그인", std.bytes.of_str(data), mut empty)?
+}
+
+priv fn account_forget(api: AccountAPI) needs { AuthHost, ChannelStorage } fails { Issue } {
+    remember_user(api, "")
+    if api.local { return }
+    let empty = Vec.new<u8>()
+    let _ = account_keychain(api, 2, "", [], mut empty)?
+}

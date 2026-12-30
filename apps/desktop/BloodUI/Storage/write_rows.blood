@@ -1,0 +1,110 @@
+namespace outline
+
+priv fn db_apply_remote_row(db: u64, document: str, row: SyncRow) needs { SQLite } fails { Issue } {
+    let refs = part_references(row.content)?
+    let sql = r#"INSERT INTO rows(id,document_id,parent_id,rank,content) VALUES(?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,rank=excluded.rank,content=excluded.content
+        WHERE rows.document_id=excluded.document_id"#
+    let count = db_apply(db, sql, [.Some(row.id.clone()), .Some(document.clone()), row.parent.clone(),
+                                   .Some(row.rank.clone()), .Some(std.json.encode(row.content))])?
+    if count != 1 { fail revision_conflict() }
+    update_references(db, row.id, refs)?
+}
+
+priv fn old_sync_row(record: StoredRow) -> SyncRow fails { Issue } {
+    SyncRow { id: record.id.clone(), parent: record.parent.clone(),
+              rank: record.rank.clone(), content: db_decode_parts(record.json)? }
+}
+
+priv fn db_write_row(db: u64, mut edit: LocalEdit, old: Option<StoredRow>, move row: SyncRow, shift: u64)
+    needs { SQLite } fails { Issue } {
+    let refs = part_references(row.content)?
+    let json = std.json.encode(row.content)
+    let changed = true
+    if old is .Some(previous) {
+        changed = previous.json != json
+        if !changed && previous.parent == row.parent && previous.rank == row.rank { return }
+        edit.previous.push(old_sync_row(previous)?)
+        if !changed && previous.parent == row.parent && shift != 0 {
+            let _ = db_run(db, shift, [.Some(row.rank.clone()), .Some(row.id.clone()), .Some(edit.id.clone())])?
+        } else {
+            let update = "UPDATE rows SET parent_id=?,rank=?,content=? WHERE id=? AND document_id=?"
+            let _ = db_apply(db, update, [row.parent.clone(), .Some(row.rank.clone()), .Some(json),
+                                          .Some(row.id.clone()), .Some(edit.id.clone())])?
+        }
+        if previous.parent != row.parent || previous.rank != row.rank { edit.layout_changed = true }
+    } else {
+        let insert = "INSERT INTO rows(id,document_id,parent_id,rank,content) VALUES(?,?,?,?,?)"
+        let _ = db_apply(db, insert, [.Some(row.id.clone()), .Some(edit.id.clone()), row.parent.clone(),
+                                       .Some(row.rank.clone()), .Some(json)])?
+    }
+    if changed && (old.is_some() || !refs.links.is_empty() || !refs.assets.is_empty()) {
+        update_references(db, row.id, refs)?
+    }
+    edit.rows.push(move row)
+}
+
+priv fn locate_rows(rows: Vec<WorkspaceRow>, existing: Map<str, StoredRow>) -> (Vec<RowPlace>, Vec<str>)
+    needs { RankEntropy } fails { Issue } {
+    let indices = Map.new<str, u64>()
+    for i in 0..rows.len() {
+        let id = rows[i].id
+        if (try std.Uuid.parse(id)) is .Err(_) || indices.contains(id) { fail invalid_rows() }
+        indices.insert(id.clone(), i + 1)
+    }
+    let places = Vec.with_capacity<RowPlace>(rows.len())
+    let ranks = Vec.with_capacity<str>(rows.len())
+    for row in rows {
+        let place = RowPlace { depth: row.depth, previous: 0, parent: 0 }
+        let rank = ""
+        if existing.get_view(row.id) is .Some(old) {
+            if old.parent is .Some(id) { place.previous = indices.lookup(id) ?? rows.len() + 1 }
+            rank = old.rank.clone()
+        }
+        ranks.push(rank)
+        places.push(place)
+    }
+    if !assign_ranks(mut places, existing.is_empty(), mut ranks) { fail invalid_rows() }
+    (move places, move ranks)
+}
+
+priv fn db_write_rows(db: u64, document: str, rows: Vec<WorkspaceRow>) -> LocalEdit
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let existing = Map.new<str, StoredRow>()
+    for old in move db_stored(db, document)? { existing.insert(old.id.clone(), move old) }
+    let (places, ranks) = locate_rows(rows, existing)?
+    let edit = LocalEdit { id: document.clone() }
+    let shift = db_statement(db, "UPDATE rows SET rank=? WHERE id=? AND document_id=?")?
+    defer { let _ = sql_finalize(shift) }
+    for i in 0..rows.len() {
+        let j = places[i].parent
+        let parent: Option<str> = if j == 0 { .None } else { .Some(rows[j - 1].id.clone()) }
+        let row = SyncRow { id: rows[i].id.clone(), parent, rank: ranks[i].clone(), content: rows[i].content.clone() }
+        let prior = existing.remove(row.id)
+        db_write_row(db, mut edit, prior, move row, shift)?
+    }
+    edit.removed = existing.keys()
+    std.slice.sort(mut edit.removed)
+    for id in edit.removed {
+        let .Some(old) = existing.lookup(id) else { fail corrupt_data() }
+        edit.previous.push(old_sync_row(old)?)
+        let _ = db_apply(db, "DELETE FROM rows WHERE id=? AND document_id=?", [.Some(id.clone()), .Some(document.clone())])?
+    }
+    edit
+}
+
+// Content-only saves load the old position under the revision lock. A stale
+// editor may neither reparent a row nor reinsert a row another writer removed.
+priv fn db_write_content(db: u64, document: str, rows: Vec<WorkspaceRow>) -> LocalEdit needs { SQLite } fails { Issue } {
+    if rows.is_empty() { fail invalid_rows() }
+    let seen = Set.new<str>()
+    let edit = LocalEdit { id: document.clone() }
+    for row in rows {
+        if !seen.insert(row.id.clone()) { fail invalid_rows() }
+        let query = "SELECT id,parent_id,rank,content FROM rows WHERE document_id=? AND id=?"
+        let old = read_record(db_one(db, query, [.Some(document.clone()), .Some(row.id.clone())])?)?
+        let next = SyncRow { id: row.id.clone(), parent: old.parent.clone(), rank: old.rank.clone(), content: row.content.clone() }
+        db_write_row(db, mut edit, .Some(old), move next, 0)?
+    }
+    edit
+}

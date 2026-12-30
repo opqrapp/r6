@@ -1,0 +1,106 @@
+namespace outline
+
+// Grammar definitions adapted from SwiftHighlight 1.0.0 (MIT).
+// See apps/desktop/Vendor/SyntaxGrammars/LICENSE.
+
+priv fn syntax_definitions(id: str) -> Vec<SyntaxState> {
+    match id {
+        "bash" => grammar_bash()
+        "blood" => grammar_blood()
+        "c" => grammar_c()
+        "cpp" => grammar_cpp()
+        "csharp" => grammar_csharp()
+        "css" => grammar_css()
+        "diff" => grammar_diff()
+        "docker" => grammar_docker()
+        "go" => grammar_go()
+        "graphql" => grammar_graphql()
+        "html" => grammar_html()
+        "java" => grammar_java()
+        "javascript" | "jsx" => grammar_javascript()
+        "json" => grammar_json()
+        "kotlin" => grammar_kotlin()
+        "lua" => grammar_lua()
+        "markdown" => grammar_markdown()
+        "objectivec" => grammar_objectivec()
+        "python" => grammar_python()
+        "ruby" => grammar_ruby()
+        "rust" => grammar_rust()
+        "sql" => grammar_sql()
+        "swift" => grammar_swift()
+        "toml" => grammar_toml()
+        "tsx" => grammar_tsx()
+        "typescript" => grammar_typescript()
+        "xml" => grammar_xml()
+        "yaml" => grammar_yaml()
+        _ => []
+    }
+}
+
+priv fn syntax_embedded(name: str) -> str {
+    match std.text.ascii_lower_str(name) {
+        "bash" | "shell" | "sh" | "zsh" | "ksh" | "fish" | "console" | "shellsession" | "shell-session" | "terminal" | "command" | "shellscript" | "env" | "dotenv" => "bash"
+        "blood" => "blood"
+        "c" => "c"
+        "cpp" | "c++" | "cplusplus" | "cxx" | "cc" | "hpp" => "cpp"
+        "csharp" | "cs" | "c#" | "dotnet" => "csharp"
+        "css" => "css"
+        "diff" | "patch" | "udiff" => "diff"
+        "docker" | "dockerfile" | "containerfile" => "docker"
+        "go" | "golang" => "go"
+        "graphql" | "gql" => "graphql"
+        "html" | "htm" | "xhtml" | "vue" | "svelte" | "erb" | "handlebars" | "hbs" | "liquid" | "jinja" | "django" => "html"
+        "java" | "jav" => "java"
+        "javascript" | "js" | "jsx" | "node" | "mjs" | "cjs" | "ecmascript" => "javascript"
+        "json" | "jsonc" | "json5" | "jsonl" | "ndjson" | "geojson" | "webmanifest" => "json"
+        "kotlin" | "kt" | "kts" => "kotlin"
+        "lua" | "luau" => "lua"
+        "markdown" | "md" | "mdown" | "mkd" | "mdx" | "gfm" | "commonmark" => "markdown"
+        "objectivec" | "objective-c" | "objc" | "obj-c" | "objective-c++" | "objc++" | "objectivecpp" => "objectivec"
+        "python" | "py" | "python3" | "py3" | "gyp" | "starlark" | "bzl" => "python"
+        "ruby" | "rb" | "jruby" | "macruby" | "rake" | "gemspec" | "podspec" => "ruby"
+        "rust" | "rs" => "rust"
+        "sql" | "mysql" | "postgres" | "postgresql" | "psql" | "pgsql" | "sqlite" | "plsql" | "tsql" | "mssql" | "mariadb" | "hql" | "bigquery" | "snowflake" => "sql"
+        "swift" | "swiftui" => "swift"
+        "toml" => "toml"
+        "tsx" | "typescriptreact" => "tsx"
+        "typescript" | "ts" | "mts" | "cts" => "typescript"
+        "xml" | "plist" | "svg" | "xsd" | "xsl" | "xslt" | "rss" | "atom" | "xaml" | "wsdl" => "xml"
+        "yaml" | "yml" => "yaml"
+        _ => ""
+    }
+}
+
+priv fn code_languages() -> Vec<CodeLanguage> {
+    [
+        CodeLanguage { id: "bash", title: "Bash" },
+        CodeLanguage { id: "blood", title: "Blood" },
+        CodeLanguage { id: "c", title: "C" },
+        CodeLanguage { id: "cpp", title: "C++" },
+        CodeLanguage { id: "csharp", title: "C#" },
+        CodeLanguage { id: "css", title: "CSS" },
+        CodeLanguage { id: "diff", title: "Diff" },
+        CodeLanguage { id: "docker", title: "Dockerfile" },
+        CodeLanguage { id: "go", title: "Go" },
+        CodeLanguage { id: "graphql", title: "GraphQL" },
+        CodeLanguage { id: "html", title: "HTML" },
+        CodeLanguage { id: "java", title: "Java" },
+        CodeLanguage { id: "javascript", title: "JavaScript" },
+        CodeLanguage { id: "json", title: "JSON" },
+        CodeLanguage { id: "jsx", title: "JSX" },
+        CodeLanguage { id: "kotlin", title: "Kotlin" },
+        CodeLanguage { id: "lua", title: "Lua" },
+        CodeLanguage { id: "markdown", title: "Markdown" },
+        CodeLanguage { id: "objectivec", title: "Objective-C" },
+        CodeLanguage { id: "python", title: "Python" },
+        CodeLanguage { id: "ruby", title: "Ruby" },
+        CodeLanguage { id: "rust", title: "Rust" },
+        CodeLanguage { id: "sql", title: "SQL" },
+        CodeLanguage { id: "swift", title: "Swift" },
+        CodeLanguage { id: "toml", title: "TOML" },
+        CodeLanguage { id: "tsx", title: "TSX" },
+        CodeLanguage { id: "typescript", title: "TypeScript" },
+        CodeLanguage { id: "xml", title: "XML" },
+        CodeLanguage { id: "yaml", title: "YAML" }
+    ]
+}

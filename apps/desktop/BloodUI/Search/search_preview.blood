@@ -1,0 +1,119 @@
+namespace outline
+
+priv struct FindLocation {
+    line: u64 = 0
+    start: u64 = 0
+    length: u64 = 0
+    thread: str = ""
+}
+
+// A lookup always belongs to the exact document revision used to paint its
+// preview. The same validation runs again on Return, before changing workspaces.
+priv struct FindLookup {
+    lines: Map<str, u64> = Map.new<str, u64>()
+    parts: Map<str, u64> = Map.new<str, u64>()
+}
+
+priv fn find_lookup(snapshot: FindDocument, doc: DesktopDocument) -> FindLookup fails { Issue } {
+    let index = FindLookup {}
+    for i in 0..doc.tree.rows.len() {
+        let .Some(id) = doc.ids.lookup(doc.tree.rows[i].id) else { fail find_changed() }
+        index.lines.insert(move id, i)
+    }
+    for i in 0..snapshot.parts.len() {
+        let key = search_part_key(snapshot.parts[i])
+        if index.parts.contains(key) { fail find_changed() }
+        index.parts.insert(move key, i)
+    }
+    index
+}
+
+priv fn checked_find_piece(now: FindDocument, lookup: FindLookup, part: FindPiece) -> Option<u64> {
+    let i = lookup.parts.lookup(search_part_key(part))?
+    if now.parts[i].text != part.text { return .None }
+    .Some(i)
+}
+
+priv fn locate_result(results: FindResults, selection: u64, now: FindDocument, lookup: FindLookup, doc: DesktopDocument)
+    -> FindLocation fails { Issue } {
+    if selection >= results.hits.len() { fail find_changed() }
+    let hit: view FindHit = results.hits[selection]
+    let old: view FindDocument = results.documents[hit.document]
+    if old.id != now.id || old.workspace != now.workspace || old.personal != now.personal ||
+       (old.private_revision > 0 && old.private_revision != now.private_revision) { fail find_changed() }
+    let piece: view FindPiece = old.parts[hit.part]
+    if piece.kind == FIND_TITLE {
+        if now.title != piece.text { fail find_changed() }
+        return FindLocation {}
+    }
+    let .Some(i) = checked_find_piece(now, lookup, piece) else { fail find_changed() }
+    let live: view FindPiece = now.parts[i]
+    let .Some(row) = lookup.lines.lookup(live.row) else {
+        if live.kind == FIND_COMMENT { return FindLocation { thread: live.thread.clone() } }
+        fail find_changed()
+    }
+    let line = doc.tree.rows[row].id
+    if live.kind == FIND_COMMENT {
+        return FindLocation { line, start: live.offset, length: live.anchor_length, thread: live.thread.clone() }
+    }
+    if live.kind == FIND_ATTACHMENT { return FindLocation { line, start: live.offset, length: 1 } }
+    if hit.ranges.is_empty() { fail find_changed() }
+    let first = hit.ranges[0].start
+    let last = hit.ranges[hit.ranges.len() - 1]
+    let end = last.start + last.len
+    if end < first || end > units(live.text) { fail find_changed() }
+    FindLocation { line, start: live.offset + first, length: end - first }
+}
+
+priv fn result_marks(results: FindResults, selection: u64, now: FindDocument, lookup: FindLookup) -> Vec<FindMark> {
+    let marks = Vec.new<FindMark>()
+    let checked = Map.new<u64, bool>()
+    if selection >= results.hits.len() { return move marks }
+    let origin = results.hits[selection].document
+    for i in 0..results.hits.len() {
+        let hit: view FindHit = results.hits[i]
+        if hit.document != origin { continue }
+        let piece: view FindPiece = results.documents[origin].parts[hit.part]
+        if piece.kind != FIND_BODY && piece.kind != FIND_ATTACHMENT { continue }
+        let .Some(row) = lookup.lines.lookup(piece.row) else { continue }
+        if !checked.contains(hit.part) {
+            checked.insert(hit.part, checked_find_piece(now, lookup, piece).is_some())
+        }
+        if checked.lookup(hit.part) != .Some(true) { continue }
+        if piece.kind == FIND_ATTACHMENT {
+            marks.push(FindMark { row, start: piece.offset, length: 1, selected: i == selection })
+        } else {
+            for span in hit.ranges {
+                marks.push(FindMark { row, start: piece.offset + span.start, length: span.len, selected: i == selection })
+            }
+        }
+    }
+    marks
+}
+
+priv fn find_preview_result(session: FindSession, selection: Option<u64>, now: FindDocument,
+                            doc: DesktopDocument, handle: u64, move labels: Vec<Token>) -> PreviewPage fails { Issue } {
+    let spot = FindLocation {}
+    let detail = now.title.clone()
+    let marks = Vec.new<FindMark>()
+    if selection is .Some(i) {
+        let lookup = find_lookup(now, doc)?
+        spot = locate_result(session.results, i, now, lookup, doc)?
+        marks = result_marks(session.results, i, now, lookup)
+        let hit: view FindHit = session.results.hits[i]
+        let origin: view FindDocument = session.results.documents[hit.document]
+        let part: view FindPiece = origin.parts[hit.part]
+        detail = search_display_path(origin, part, false)
+        if part.kind == FIND_COMMENT {
+            let offset = hit.ranges[0].start
+            let (body, _) = find_excerpt_span(part.text, offset - std.num.min(offset, 8), 180)
+            detail = if spot.line == 0 { "원문 위치가 없는 댓글 · $body" } else { "댓글 · $body" }
+        }
+    }
+    let body = document_body(doc)
+    if body.is_empty() { fail bad_document() }
+    PreviewPage {
+        title: now.title.clone(), detail: search_prefix(detail, 220), document: handle, body,
+        line: spot.line, start: spot.start, length: spot.length, tokens: labels, marks
+    }
+}

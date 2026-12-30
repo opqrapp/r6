@@ -5,13 +5,11 @@ mkdir -p .build
 fixture=$(mktemp -d "$PWD/.build/작업 폴더 [dev].XXXXXXXX")
 trap 'find "$fixture" -depth -delete' EXIT
 mkdir -p "$fixture"/{script,bin,apps/desktop,apps/server}
-cp script/{build_and_run,dev_worktree,server,stop_app,swift_sources}.sh "$fixture/script/"
+cp script/stop_app.m script/{build_and_run,dev_worktree,server,stop_app,desktop_resources}.sh "$fixture/script/"
 cp apps/desktop/Info.plist "$fixture/apps/desktop/"
 cp -R apps/desktop/Resources "$fixture/apps/desktop/"
-mkdir -p "$fixture/apps/desktop/Sources/Auth"
-cp apps/desktop/Sources/Auth/GoogleSignIn.png "$fixture/apps/desktop/Sources/Auth/"
 mkdir -p "$fixture/apps/desktop/Vendor"
-cp -R apps/desktop/Vendor/{SwiftHighlight,NanumSquareNeo} "$fixture/apps/desktop/Vendor/"
+cp -R apps/desktop/Vendor/{SyntaxGrammars,NanumSquareNeo} "$fixture/apps/desktop/Vendor/"
 cd "$fixture"
 
 # Use real Git directory resolution without registering any worktree in the checkout.
@@ -57,26 +55,16 @@ case "${0##*/}" in
   xcrun)
     if [[ $1 == --show-sdk-path ]]; then
       echo "$PWD"
-    elif [[ $1 == swiftc && $2 == -print-target-info ]]; then
-      echo swift6
-    elif [[ $1 == swiftc && $2 == -O ]]; then
-      [[ " $* " == *" -module-name SwiftHighlight -emit-library -static "* ]]
-      echo build >> highlights
-      while [[ $1 != -emit-module-path ]]; do shift; done
-      echo module > "$2"
-      [[ $3 == -o ]]
-      echo library > "$4"
-      if [[ ${PUBLISH_FIRST:-} == true ]]; then
-        echo concurrent > "$(dirname "$(dirname "$4")")/libSwiftHighlight.a"
-      fi
-    elif [[ $1 == swiftc ]]; then
-      while [[ $1 != -I ]]; do shift; done
-      [[ -s "$2/SwiftHighlight.swiftmodule" && $3 == "$2/libSwiftHighlight.a" && -s "$3" ]]
-      touch .build/r6
     else
-      [[ $1 == swift && $2 == -e && -f "$4/active" ]]
-      echo "$4" >> terminated
-      unlink "$4/active"
+      [[ $1 == clang && $5 == script/stop_app.m && $6 == -o ]]
+      cat > "$7" <<'STOP'
+#!/bin/bash
+set -euo pipefail
+[[ -f "$1/active" ]]
+echo "$1" >> terminated
+unlink "$1/active"
+STOP
+      chmod +x "$7"
     fi ;;
   go) [[ $1 == build && $2 == -o ]]; touch "$3" ;;
   codesign) [[ -e $4 ]]; echo "$4" >> signed ;;
@@ -112,7 +100,7 @@ check_dev_icon() {
   cmp apps/desktop/Resources/Brand/AppIconDev.icns "$resources/AppIcon.icns"
 }
 
-source ./script/swift_sources.sh
+source ./script/desktop_resources.sh
 expect_rejection copy_desktop_resources rejected invalid
 test ! -e rejected
 
@@ -134,7 +122,7 @@ check_dev_icon "$dev"
 for type in 0 1; do
   [[ $(value "$dev" "CFBundleDocumentTypes.$type.LSHandlerRank") == Alternate ]]
 done
-cmp apps/desktop/Vendor/SwiftHighlight/LICENSE "$dev/Contents/Resources/SwiftHighlight-LICENSE.txt"
+cmp apps/desktop/Vendor/SyntaxGrammars/LICENSE "$dev/Contents/Resources/SyntaxGrammars-LICENSE.txt"
 [[ $(value "$dev" ATSApplicationFontsPath) == Fonts/ ]]
 for font in apps/desktop/Vendor/NanumSquareNeo/*.otf; do
   cmp "$font" "$dev/Contents/Resources/Fonts/${font##*/}"
@@ -144,14 +132,7 @@ cmp apps/desktop/Vendor/NanumSquareNeo/LICENSE "$dev/Contents/Resources/NanumSqu
 [[ ! -e repository/r6-dev-id ]]
 
 "$build" --channel dev --build
-# Check the highlight cache separately. The legacy audit still imports it.
-build_swift_highlight
-[[ $(wc -l < highlights) -eq 1 ]]
-echo '// changed' >> apps/desktop/Vendor/SwiftHighlight/Sources/SwiftHighlight/Core/Scope.swift
-PUBLISH_FIRST=true build_swift_highlight
-[[ $(wc -l < highlights) -eq 2 ]]
-build_swift_highlight
-[[ $(cat "${highlight_flags[2]}") == concurrent ]]
+[[ ! -e "$dev/Contents/Resources/SwiftHighlight-LICENSE.txt" ]]
 
 for channel in beta prod; do
   expect_rejection "$build" --channel "$channel" --build

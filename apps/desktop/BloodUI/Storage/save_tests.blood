@@ -1,0 +1,89 @@
+namespace outline
+
+priv fn exercise_saves() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let first = open_package("$temp/first.r6workspace", true, false)?
+    defer close_package(first)
+    let second = open_package("$temp/second.r6workspace", true, false)?
+    defer close_package(second)
+    let folder = create_entry(first, "folder", "작업", .None, [], .None)?
+    let parent: Option<str> = .Some(folder.id.clone())
+    let source = create_entry(first, "document", "가", parent, [], .None)?
+    let other = create_entry(first, "document", "나", parent, [], .None)?
+    assert (try create_entry(first, "document", "가", parent, [], .None)) is .Err(_)
+    assert (try update_entry(first, folder.id, "작업", parent)) is .Err(_)
+    assert db_explorer_entries(second)?.is_empty()
+    assert (try create_entry(second, "document", "가", parent, [], .None)) is .Err(_)
+    let rows = db_rows(first.db, source.id)?
+    let request = SaveRequest { id: source.id.clone(), revision: 1, rows }
+    assert db_save(first, request)? == 1
+    request.rows.push(workspace_text("하위 행"))
+    request.rows[1].depth = 1
+    assert db_save(first, request)? == 2
+    assert (try db_save(first, request)) is .Err(_)
+    request.revision = 2
+    request.partial = true
+    let head = request.rows[0].id.clone()
+    let child = request.rows[1].id.clone()
+    request.rows = [request.rows[1].clone()]
+    request.rows[0].depth = 0
+    request.rows[0].content[0].text = .Some("고침")
+    assert db_save(first, request)? == 3
+    assert db_rows(first.db, source.id)?[1].depth == 1
+    request.revision = 3
+    request.rows[0].id = db_rows(first.db, other.id)?[0].id.clone()
+    assert (try db_save(first, request)) is .Err(_)
+    assert db_revision(first.db, source.id)? == 3
+    assert (try db_transfer_branch(first, head, source.id, 3, other.id, 2, false)) is .Err(_)
+    let moved = db_transfer_branch(first, head, source.id, 3, other.id, 1, false)?
+    assert moved == head && db_rows(first.db, other.id)?[2].id == child
+    assert db_rows(first.db, source.id)?.len() == 1
+    let copied = db_transfer_branch(first, head, other.id, 2, source.id, 4, true)?
+    assert copied != head && db_rows(first.db, other.id)?.len() == 3
+    assert db_rows(first.db, source.id)?[2].id != child
+    let personal = create_personal(mut first, "개인", parent, [])?
+    assert personal.personal && db_explorer_entries(first)?.len() == 4
+    assert db_entries(first.db)?.len() == 3 && db_explorer_entries(second)?.is_empty()
+    let reopened = open_package(first.root, false, true)?
+    defer close_package(reopened)
+    attach_personal(mut reopened, false, true)?
+    assert db_explorer_entries(reopened)? == db_explorer_entries(first)?
+}
+
+test "workspace writes retain row identity and hierarchy, reject stale edits and isolate personal and shared entries" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try exercise_saves()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}
+
+priv fn exercise_page_save() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/linked.r6workspace", true, false)?
+    defer close_package(space)
+    let entry = create_entry(space, "document", "문서", .None, [], .None)?
+    let page = WorkspaceEntry { id: uuid(), name: "페이지", kind: "document", revision: 1 }
+    let request = SaveRequest { id: entry.id.clone(), rows: [workspace_text("페이지")], revision: 1, page: .Some(page.clone()) }
+    assert (try db_save(space, request)) is .Err(_)
+    assert db_entries(space.db)?.len() == 1 && db_revision(space.db, entry.id)? == 1
+    request.rows[0].content = [StoredPart { kind: "link", file_id: .Some(page.id.clone()) }]
+    assert db_save(space, request)? == 2
+    let rename = SaveRequest { id: page.id.clone(), rows: [workspace_text("새/이름")], revision: 1 }
+    assert db_save(space, rename)? == 2
+    assert db_entries(space.db)?[1].name == "새／이름"
+    assert schema_sync(space.db) && schema_crdt(space.db)
+    let _ = db_apply(space.db, "INSERT INTO sync_state VALUES(?,?,0)", [.Some("https://example.invalid"), .Some(uuid())])?
+    let snapshot = db_rows(space.db, page.id)?
+    rename.revision = 2
+    rename.rows = [workspace_text("잘못 연결된 서버")]
+    assert (try db_save(space, rename)) is .Err(_)
+    assert db_rows(space.db, page.id)? == snapshot && db_revision(space.db, page.id)? == 2
+    assert pending_sync(space.db)?.is_none()
+}
+
+test "page creation and title edits roll back on missing links and a changed server binding" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try exercise_page_save()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

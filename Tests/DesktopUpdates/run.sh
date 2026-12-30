@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-mkdir -p .build
-xcrun swiftc -swift-version 6 -target arm64-apple-macos15.0 \
-    apps/desktop/Sources/Updates/UpdateSession.swift \
-    Tests/DesktopUpdates/main.swift \
-    -o .build/desktop-updates
-.build/desktop-updates
+export PATH="$PATH:$HOME/.blood/bin"
+stage=$(mktemp -d "${TMPDIR:-/tmp}/r6-updates.XXXXXXXX")
+trap 'find "$stage" -depth -delete' EXIT
+for file in packages/outline/*.blood; do
+    [[ $file == *_tests.blood ]] || cp "$file" "$stage/"
+done
+cp apps/desktop/BloodUI/{Core/package,Services/update_*}.blood "$stage/"
+(cd "$stage"; blood test --release)

@@ -1,0 +1,69 @@
+namespace outline
+
+priv fn reject_comment(db: u64, log: CommentLog, id: str) needs { SQLite } fails { Issue } {
+    let sql = "UPDATE comment_log SET delivery='failed' WHERE scope=? AND id=? AND seq=0 AND delivery='pending'"
+    if db_apply(db, sql, [.Some(log.scope.clone()), .Some(id.clone())])? != 1 { fail sync_conflict() }
+}
+
+// A receipt can follow events submitted by other users. Advance only by
+// replaying that contiguous sequence, never by copying the POST response.
+priv fn drain_comments(key: u64, db: u64, task: SyncTask, mut report: SyncReport)
+    needs { HTTP, Workers, SQLite } fails { Issue } {
+    if task.binding.account.is_none() { return }
+    let log = comment_log(db)?
+    if log.local { fail sync_cancelled() }
+    let receipt = 0i64
+    let poll = task.poll
+    loop {
+        check_worker(key, db, task.binding)?
+        let cursor = comment_cursor(db, log)?
+        let wait = poll && (!task.writable || pending_comment(db, log, false)?.is_none())
+        let page = pull_comments(task.api, task.binding, cursor, wait)?
+        poll = false
+        check_worker(key, db, task.binding)?
+        if comment_cursor(db, log)? != cursor { continue }
+        if !page.events.is_empty() {
+            receive_comments(db, log, page.events)?
+            report.received = true
+        }
+        if page.hasMore { continue }
+        let through = comment_cursor(db, log)?
+        if through < receipt { fail sync_invalid() }
+        if !task.writable { return }
+        let .Some(post) = pending_comment(db, log, true)? else {
+            if pending_comment(db, log, false)?.is_some() { fail sync_busy() }
+            return
+        }
+        check_worker(key, db, task.binding)?
+        match try post_comment(task.api, task.binding, post, page) {
+            .Ok(seq) => {
+                if seq <= through { fail sync_invalid() }
+                receipt = seq
+            }
+            .Err(issue) => {
+                if issue.code != 400 && issue.code != 409 && issue.code != 413 { fail issue }
+                check_worker(key, db, task.binding)?
+                reject_comment(db, log, post.id)?
+                report.received = true
+            }
+        }
+    }
+}
+
+// A search or initial download must not publish edits queued by an
+// inactive package. Active workspace sessions own all POSTs.
+priv fn sync_download(key: u64, api: AccountAPI, space: Workspace)
+    needs { Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let .Some(binding) = sync_binding(space.db)? else { fail sync_invalid() }
+    if !space.remote.is_empty() && space.remote != binding.workspace { fail sync_cancelled() }
+    if binding.account is .Some(owner) {
+        if (!space.org.is_empty() && space.org != owner.org) || owner.document != space.grant { fail sync_cancelled() }
+    }
+    let task = SyncTask { api: api.clone(), binding, id: space.id.clone(), root: space.root.clone(), editing: [] }
+    task.draft_folder = sync_draft_parent(space)?
+    let report = SyncReport {}
+    transfer_sync(key, space, task, mut report)?
+    if (try drain_comments(key, space.db, task, mut report)) is .Err(issue) {
+        if issue.code != 404 || !sync_exists(api, task.binding)? { fail issue }
+    }
+}

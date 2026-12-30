@@ -1,0 +1,85 @@
+namespace outline
+
+// Keep line-relative tokens and the outgoing lexical stack of the most
+// recently edited block. Unchanged rows already retain their shaped spans.
+priv struct SyntaxRow {
+    text: str
+    tokens: Vec<CodeInk>
+    end: u64
+}
+
+priv struct SyntaxBlock {
+    language: str = ""
+    rows: Vec<SyntaxRow> = []
+    states: Vec<Vec<SyntaxFrame>> = []
+}
+
+priv struct SyntaxCache {
+    book: Map<str, SyntaxGrammar> = Map.new<str, SyntaxGrammar>()
+    block: SyntaxBlock = SyntaxBlock {}
+}
+
+priv fn syntax_shared(old: SyntaxBlock, parts: Vec<str>) -> (u64, u64) {
+    let count = std.num.min(old.rows.len(), parts.len())
+    let first = 0u64
+    while first < count && old.rows[first].text == parts[first] { first += 1 }
+    let tail = 0u64
+    while tail < count - first && old.rows[old.rows.len() - 1 - tail].text == parts[parts.len() - 1 - tail] {
+        tail += 1
+    }
+    (first, tail)
+}
+
+priv fn syntax_reuse(old: SyntaxBlock, stack: Vec<SyntaxFrame>, first: u64, tail: u64,
+                     index: u64, remaining: u64) -> Option<u64> {
+    if index < first { return .Some(index) }
+    if remaining > tail { return .None }
+    let match_at = old.rows.len() - remaining
+    let prior = if match_at == 0 { 0u64 } else { old.rows[match_at - 1].end }
+    if old.states[prior] == stack { .Some(match_at) } else { .None }
+}
+
+priv fn code_analysis(mut cache: SyntaxCache, text: view str, language: str) -> Vec<CodeInk> {
+    if text.is_empty() || language.is_empty() || text.len() > 3 * 131072 || units(text) > 131072 { return [] }
+    if !cache.book.contains(language) {
+        let grammar = syntax_grammar(language)
+        if grammar.entries.is_empty() { return [] }
+        cache.book.insert(language.clone(), move grammar)
+    }
+    if cache.block.language != language { cache.block = SyntaxBlock {} }
+    let parts = Vec.new<str>()
+    let start = 0u64
+    for pair in text.char_indices() {
+        if pair.1 != 10 && pair.1 != 0x2028 { continue }
+        parts.push(text[start..pair.0].clone())
+        start = pair.0 + if pair.1 == 10 { 1 } else { 3 }
+    }
+    parts.push(text[start..text.len()].clone())
+    let (first, tail) = syntax_shared(cache.block, parts)
+    let stack: Vec<SyntaxFrame> = [SyntaxFrame { language: language.clone() }]
+    let block = SyntaxBlock { language: language.clone(), states: [stack.clone()] }
+    let output = Vec.new<CodeInk>()
+    let offset = 0u64
+    let state = 0u64
+    for i in 0..parts.len() {
+        let previous = syntax_reuse(cache.block, stack, first, tail, i, parts.len() - i)
+        let tokens = if previous is .Some(line) {
+            let end = cache.block.rows[line].end
+            if cache.block.states[end] != stack { stack = cache.block.states[end].clone() }
+            std.mem.take(mut cache.block.rows[line].tokens)
+        } else {
+            syntax_line(mut cache.book, mut stack, parts[i])
+        }
+        if output.len() + tokens.len() > 32768 { cache.block = SyntaxBlock {}; return [] }
+        for token in tokens { output.push(CodeInk { start: offset + token.start, ..token }) }
+        offset += units(parts[i]) + 1
+        if stack.len() == 1 && stack[0].mode == 0 { state = 0 }
+        else if block.states[state] != stack {
+            state = block.states.len()
+            block.states.push(stack.clone())
+        }
+        block.rows.push(SyntaxRow { text: std.mem.take(mut parts[i]), tokens, end: state })
+    }
+    cache.block = move block
+    output
+}

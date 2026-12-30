@@ -1,0 +1,150 @@
+namespace outline
+
+priv fn saved_documents(db: u64) -> Set<str> needs { SQLite } fails { Issue } {
+    let saved = Set.new<str>()
+    if db_table(db, "saved_private_documents")? {
+        for row in db_query(db, "SELECT id FROM saved_private_documents", [])? { let _ = saved.insert(row.string(0)?) }
+    }
+    saved
+}
+
+priv fn mark_saved(db: u64, id: str) needs { SQLite } fails { Issue } {
+    let _ = db_apply(db, "INSERT OR IGNORE INTO saved_private_documents VALUES(?)", [.Some(id.clone())])?
+}
+
+priv fn delete_private_rows(db: u64, id: str) needs { SQLite } fails { Issue } {
+    if !db_table(db, "private_client")? || db_binding(db)?.is_some() { fail invalid_entry() }
+    if db_table(db, "comment_log")? {
+        let _ = db_apply(db, "DELETE FROM comment_log WHERE scope=? AND document=?",
+                         [.Some(comment_log(db)?.scope), .Some(id.clone())])?
+    }
+    let _ = db_apply(db, "DELETE FROM rows WHERE document_id=?", [.Some(id.clone())])?
+    let _ = db_apply(db, "DELETE FROM entries WHERE id=? AND kind='document'", [.Some(id.clone())])?
+}
+
+priv fn attach_personal(mut space: Workspace, create: bool, reader: bool)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if space.personal_db != 0 || scoped_links(space.db)? { return }
+    let binding = db_binding(space.db)? ?? SyncBinding { server: "", workspace: "" }
+    let path = personal_path(space, binding)
+    let missing = file_stat(path)?.kind == 0
+    if missing && !create { return }
+    let other = open_package(path, missing, reader)?
+    errdefer close_package(other)
+    if db_binding(other.db)?.is_some() { fail corrupt_data() }
+    if !reader { install_draft_schema(other.db)? }
+    space.personal_root = other.root.clone()
+    space.personal_id = other.id.clone()
+    space.personal_db = other.db
+}
+
+priv fn personal_store(space: Workspace) -> Workspace fails { Issue } {
+    if space.personal_db == 0 { fail invalid_entry() }
+    Workspace { id: space.personal_id.clone(), root: space.personal_root.clone(), db: space.personal_db,
+                name: space.name.clone(), key: space.key, personal: true, local_only: true }
+}
+
+priv fn keep_personal_documents(mut space: Workspace) needs { SQLite, RankEntropy, Disk } fails { Issue } {
+    attach_personal(mut space, false, false)?
+    let db = space.personal_db
+    if db == 0 { return }
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    let saved = saved_documents(db)?
+    for document in db_entries(db)? {
+        if document.kind == "document" && !saved.contains(document.id) {
+            mark_saved(db, document.id)?
+            let _ = db_bump(db, document.id)?
+        }
+    }
+    db_exec(db, "COMMIT")?
+}
+
+priv fn db_explorer_entries(space: Workspace) -> Vec<WorkspaceEntry> needs { SQLite, Disk } fails { Issue } {
+    let ordinary = db_entries(space.db)?
+    let db = space.personal_db
+    if db == 0 || scoped_links(space.db)? { return ordinary }
+    let documents = db_entries(db)?
+    if documents.is_empty() { return ordinary }
+    let index = workspace_index(ordinary)
+    let fallback: Option<str> = .None
+    if draft_folder(db)? is .Some(folder) && !folder.deleted {
+        fallback = if index.get_view(folder.id) is .Some(item) && item.kind == "folder" {
+            .Some(folder.id.clone())
+        } else { folder.parent.clone() }
+    }
+    let locations = Map.new<str, Option<str>>()
+    if db_table(db, "draft_locations")? {
+        for row in db_query(db, "SELECT id,parent FROM draft_locations", [])? {
+            locations.insert(row.string(0)?, row.optional(1)?)
+        }
+    }
+    let used = Map.new<str, Set<str>>()
+    for item in ordinary {
+        let parent = item.parent.clone() ?? ""
+        let names = used.take_or_default(parent)
+        let _ = names.insert(disk_value(5, item.name)?)
+        used.insert(parent, move names)
+    }
+    for item in move documents {
+        if item.kind != "document" || index.contains(item.id) { continue }
+        let parent = locations.lookup(item.id) ?? fallback.clone()
+        if parent is .Some(id) {
+            if index.get_view(id) is .Some(folder) && folder.kind == "folder" { item.parent = .Some(id.clone()) }
+            else { item.parent = .None }
+        }
+        let key = item.parent.clone() ?? ""
+        let names = used.take_or_default(key)
+        item.name = available_entry_name(item.name, names)?
+        let _ = names.insert(disk_value(5, item.name)?)
+        used.insert(key, move names)
+        item.personal = true
+        ordinary.push(move item)
+    }
+    ordinary
+}
+
+priv fn set_draft_parent(db: u64, id: str, parent: Option<str>) needs { SQLite } fails { Issue } {
+    if draft_folder(db)? is .Some(folder) && !folder.deleted && parent == .Some(folder.id.clone()) {
+        install_draft_location(db, id, .None)?
+    } else { install_draft_location(db, id, .Some(DraftLocation { parent: parent.clone() }))? }
+}
+
+priv fn create_personal(mut space: Workspace, name: str, parent: Option<str>, rows: Vec<WorkspaceRow>)
+    -> WorkspaceEntry needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if name.len() > 1024 || scoped_links(space.db)? { fail invalid_entry() }
+    attach_personal(mut space, true, false)?
+    let personal = personal_store(space)?
+    let db = personal.db
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    if db_entries(db)?.len() >= 256 { fail Issue { message: "사용하지 않는 탭을 닫고 다시 시도하세요." } }
+    check_destination(db_explorer_entries(space)?, name, parent, "")?
+    let item = WorkspaceEntry { id: uuid(), kind: "document", name: name.clone(), revision: 1, personal: true }
+    let edit = db_insert(personal, item, rows)?
+    check_write_assets(personal, edit)?
+    set_draft_parent(db, item.id, parent)?
+    mark_saved(db, item.id)?
+    db_exec(db, "COMMIT")?
+    item.parent = parent.clone()
+    item
+}
+
+priv fn update_personal(space: Workspace, id: str, name: str, parent: Option<str>) -> i64
+    needs { SQLite, Disk } fails { Issue } {
+    let db = personal_store(space)?.db
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    let items = db_explorer_entries(space)?
+    let .Some(old) = workspace_index(items).lookup(id) else { fail invalid_entry() }
+    if !old.personal || name.len() > 1024 { fail invalid_entry() }
+    check_destination(items, name, parent, id)?
+    let revision = old.revision
+    if old.name != name || old.parent != parent {
+        let _ = db_apply(db, "UPDATE entries SET name=? WHERE id=?", [.Some(name.clone()), .Some(id.clone())])?
+        set_draft_parent(db, id, parent)?
+        revision = db_bump(db, id)?
+    }
+    db_exec(db, "COMMIT")?
+    revision
+}

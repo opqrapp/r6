@@ -1,0 +1,140 @@
+namespace outline
+
+priv enum DbValue { Null, Text(str), Number(i64) }
+pub struct DbRow { fields: Vec<DbValue> }
+
+priv fn corrupt_data() -> Issue {
+    Issue { message: "워크스페이스 형식이나 저장된 데이터가 올바르지 않습니다." }
+}
+
+priv fn db_error(db: u64) -> Issue needs { SQLite } {
+    let message = "워크스페이스를 읽거나 쓸 수 없습니다."
+    if db != 0 {
+        if (try SQLite.message(db).to_str()) is .Ok(reason) { message.push(" "); message.push(reason) }
+    }
+    Issue { message }
+}
+
+pub fn DbRow.optional(row: DbRow, col: u64) -> Option<str> fails { Issue } {
+    if col >= row.fields.len() { fail corrupt_data() }
+    match row.fields[col] {
+        .Null => .None
+        .Text(value) => .Some(value.clone())
+        _ => { fail corrupt_data() }
+    }
+}
+
+pub fn DbRow.string(row: DbRow, col: u64) -> str fails { Issue } {
+    let .Some(value) = row.optional(col)? else { fail corrupt_data() }
+    value
+}
+
+pub fn DbRow.number(row: DbRow, col: u64) -> i64 fails { Issue } {
+    if col >= row.fields.len() { fail corrupt_data() }
+    let .Number(value) = row.fields[col] else { fail corrupt_data() }
+    value
+}
+
+priv fn db_open(path: str, create: bool, reader: bool) -> u64 needs { SQLite } fails { Issue } {
+    if path.is_empty() || (create && reader) { fail corrupt_data() }
+    let mode = if reader { 1i32 } else if create { 6i32 } else { 2i32 }
+    let db = 0u64
+    let opened = provide { std.mem.Arena } {
+        let .Ok(file) = try std.ffi.CStr.from_str(path) else { fail corrupt_data() }
+        sql_open(file, mode, mut db)
+    }
+    if !opened {
+        let error = db_error(db)
+        if db != 0 { let _ = sql_close(db) }
+        fail error
+    }
+    db
+}
+
+priv fn db_exec(db: u64, sql: str) needs { SQLite } fails { Issue } {
+    let ok = provide { std.mem.Arena } {
+        let .Ok(statement) = try std.ffi.CStr.from_str(sql) else { fail corrupt_data() }
+        sql_execute(db, statement)
+    }
+    if !ok { fail db_error(db) }
+}
+
+priv fn db_statement(db: u64, sql: str) -> u64 needs { SQLite } fails { Issue } {
+    let stmt = provide { std.mem.Arena } {
+        let .Ok(query) = try std.ffi.CStr.from_str(sql) else { fail corrupt_data() }
+        sql_prepare(db, query)
+    }
+    if stmt == 0 { fail db_error(db) }
+    stmt
+}
+
+priv fn db_bind(db: u64, stmt: u64, values: [Option<str>]) needs { SQLite } fails { Issue } {
+    if !sql_arity(stmt, values.len()) { fail corrupt_data() }
+    provide { std.mem.Arena } {
+        for i in 0..values.len() {
+            let index = (i + 1).to_i32()
+            if values[i] is .Some(value) {
+                let .Ok(text) = try std.ffi.CStr.from_str(value) else { fail corrupt_data() }
+                if !sql_bind(stmt, index, .Some(text), value.len()) { fail db_error(db) }
+            } else if !sql_bind(stmt, index, .None, 0) { fail db_error(db) }
+        }
+    }
+}
+
+priv fn db_run(db: u64, stmt: u64, values: [Option<str>]) -> i64 needs { SQLite } fails { Issue } {
+    db_bind(db, stmt, values)?
+    if !sql_update(stmt) { fail db_error(db) }
+    sql_changes(db)
+}
+
+priv fn db_apply(db: u64, sql: str, values: [Option<str>]) -> i64 needs { SQLite } fails { Issue } {
+    let stmt = db_statement(db, sql)?
+    defer { let _ = sql_finalize(stmt) }
+    db_run(db, stmt, values)?
+}
+
+priv fn db_record(stmt: u64, count: u64) -> DbRow needs { SQLite } fails { Issue } {
+    let fields = Vec.with_capacity<DbValue>(count)
+    for i in 0..count {
+        let col = i.to_i32()
+        let kind = SQLite.kind(stmt, col)
+        if kind == SQL_INTEGER {
+            fields.push(.Number(SQLite.number(stmt, col)))
+        } else if kind == SQL_TEXT {
+            let .Some(bytes) = sql_text(stmt, col) else { fail corrupt_data() }
+            let .Ok(text) = try bytes.to_str() else { fail corrupt_data() }
+            fields.push(.Text(move text))
+        } else if kind == SQL_NULL { fields.push(.Null) }
+        else { fail corrupt_data() }
+    }
+    DbRow { fields }
+}
+
+priv fn db_query(db: u64, sql: str, values: [Option<str>]) -> Vec<DbRow> needs { SQLite } fails { Issue } {
+    let stmt = db_statement(db, sql)?
+    defer { let _ = sql_finalize(stmt) }
+    db_bind(db, stmt, values)?
+    let result = Vec.new<DbRow>()
+    let count = SQLite.columns(stmt).to_u64()
+    loop {
+        let step = sql_step(stmt)
+        if step == 0 { break }
+        if step != 1 { fail db_error(db) }
+        result.push(db_record(stmt, count)?)
+    }
+    result
+}
+
+priv fn db_one(db: u64, sql: str, values: [Option<str>]) -> DbRow needs { SQLite } fails { Issue } {
+    let stmt = db_statement(db, sql)?
+    defer { let _ = sql_finalize(stmt) }
+    db_bind(db, stmt, values)?
+    if sql_step(stmt) != 1 { fail corrupt_data() }
+    let row = db_record(stmt, SQLite.columns(stmt).to_u64())?
+    if sql_step(stmt) != 0 { fail corrupt_data() }
+    row
+}
+
+priv fn db_rollback(db: u64) needs { SQLite } {
+    let _ = sql_execute(db, c"ROLLBACK")
+}

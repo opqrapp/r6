@@ -1,0 +1,159 @@
+namespace outline
+
+priv fn read_spans(db: u64, id: str, parts: Vec<StoredPart>) -> Option<Vec<RankSpan>>
+    needs { SQLite } fails { Issue } {
+    let rows = db_query(db, "SELECT spans FROM sync_crdt WHERE row=?", [.Some(id.clone())])?
+    if rows.is_empty() { return .None }
+    let .Ok(spans) = try std.json.decode<Vec<RankSpan>>(rows[0].string(0)?) else { fail corrupt_data() }
+    check_spans(spans, parts)?
+    .Some(move spans)
+}
+
+priv fn stored_sync_row(db: u64, record: StoredRow) -> SyncRow needs { SQLite } fails { Issue } {
+    let content = db_decode_parts(record.json)?
+    let spans = read_spans(db, record.id, content)?
+    SyncRow { id: record.id.clone(), parent: record.parent.clone(), rank: record.rank.clone(), content, crdt: spans }
+}
+
+priv fn record_spans(db: u64, changes: Vec<SyncChange>) needs { SQLite } fails { Issue } {
+    let erase = "DELETE FROM sync_crdt WHERE row=?"
+    let save = "INSERT INTO sync_crdt(row,spans) VALUES(?,?) ON CONFLICT(row) DO UPDATE SET spans=excluded.spans"
+    for change in changes {
+        for id in change.removed { let _ = db_apply(db, erase, [.Some(id.clone())])? }
+    }
+    for change in changes {
+        for row in change.rows {
+            if row.crdt is .Some(spans) {
+                let _ = db_apply(db, save, [.Some(row.id.clone()), .Some(std.json.encode(spans))])?
+            } else if change.base.is_some() {
+                let _ = db_apply(db, erase, [.Some(row.id.clone())])?
+            }
+        }
+    }
+}
+
+priv fn record_previous(db: u64, previous: Vec<SyncChange>, position: i64, changes: Vec<SyncChange>)
+    needs { SQLite } fails { Issue } {
+    if previous.is_empty() { return }
+    let sql = r#"INSERT INTO sync_previous(position,changes) VALUES(?,?)
+                 ON CONFLICT(position) DO UPDATE SET changes=excluded.changes"#
+    let _ = db_apply(db, sql, [.Some("$position"), .Some(std.json.encode(previous))])?
+    record_spans(db, changes)?
+}
+
+priv fn adjacent_boundary(db: u64, boundary: SyncBoundary, document: str) -> bool needs { SQLite } fails { Issue } {
+    let sql = r#"SELECT NOT EXISTS(SELECT 1 FROM rows WHERE document_id=? AND parent_id IS ?
+                 AND rank>? AND rank<?)"#
+    let child = boundary.tail.parent == .Some(boundary.head.id.clone())
+    let lower = if child { "" } else { boundary.head.rank.clone() }
+    let row = db_one(db, sql, [.Some(document.clone()), boundary.tail.parent.clone(),
+                               .Some(lower), .Some(boundary.tail.rank.clone())])?
+    row.number(0)? == 1
+}
+
+priv fn prepare_edits(db: u64, edits: Vec<LocalEdit>) -> (Vec<SyncChange>, Vec<SyncChange>)
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let previous = Vec.new<SyncChange>()
+    let original = Map.new<str, SyncRow>()
+    let changes = Vec.new<SyncChange>()
+    let owner = empty_owner()
+    for edit in edits {
+        let base = sync_version(db, edit.id)?
+        let sql = "SELECT kind,parent,name,asset_id FROM entries WHERE id=?"
+        let entry = db_one(db, sql, [.Some(edit.id.clone())])?
+        let kind = entry.string(0)?
+        let parent = entry.optional(1)?
+        let name = entry.string(2)?
+        if kind == "document" && base.is_some() {
+            let prior = SyncChange { id: edit.id.clone(), base: base.clone(), kind: kind.clone(), parent: parent.clone(),
+                                     name: name.clone(), rows: [], removed: [] }
+            if edit.previous_entry is .Some(old) { prior.name = old.name.clone(); prior.parent = old.parent.clone() }
+            let seen = Set.new<str>()
+            for record in edit.previous {
+                let old = record.clone()
+                if old.crdt.is_none() { old.crdt = read_spans(db, old.id, old.content)? }
+                if original.contains(old.id) || !seen.insert(old.id.clone()) { fail corrupt_data() }
+                original.insert(old.id.clone(), old.clone())
+                prior.rows.push(move old)
+            }
+            for row in edit.rows { if !seen.contains(row.id) { prior.removed.push(row.id.clone()) } }
+            previous.push(move prior)
+        }
+        let continuing = edits.len() == 1 && !previous.is_empty() && !edit.rows.is_empty()
+        let revision = if continuing { db_revision(db, edit.id)? } else { 0i64 }
+        if continuing { owner = typing_owner(db, edit.id, revision - 1)? ?? empty_owner() }
+        let rows = Vec.new<SyncRow>()
+        if edits.len() == 1 && !previous.is_empty() && previous[0].removed.len() + edit.removed.len() == 1 &&
+           find_boundary(previous[0].rows, edit.rows) is .Some(boundary) && adjacent_boundary(db, boundary, edit.id)? {
+            rows = normalized_boundary(boundary)? ?? []
+        }
+        let prefix = rows.len()
+        for row in edit.rows {
+            if (prefix > 0 && rows[0].id == row.id) || (prefix > 1 && rows[1].id == row.id) { continue }
+            if original.lookup(row.id) is .Some(old) { rows.push(edit_sync_row(old, row.clone(), mut owner)?) }
+            else { rows.push(row.clone()) }
+        }
+        if rows.len() != edit.rows.len() { fail corrupt_data() }
+        if continuing && owner.count > 0 { remember_typing(db, edit.id, revision, owner)? }
+        changes.push(SyncChange { id: edit.id.clone(), kind, parent, name, base, asset: entry.optional(3)?,
+                                  rows, removed: edit.removed.clone() })
+    }
+    (move changes, move previous)
+}
+
+priv fn hash_asset(db: u64, move id: str, mut assets: Map<str, SyncAsset>) -> str needs { SQLite } fails { Issue } {
+    if assets.lookup(id) is .Some(found) { return found.hash.clone() }
+    let row = db_one(db, "SELECT hash,size,format FROM assets WHERE id=?", [.Some(id.clone())])?
+    let asset = SyncAsset { hash: row.string(0)?, size: row.number(1)?, format: row.string(2)? }
+    let hash = asset.hash.clone()
+    assets.insert(move id, move asset)
+    hash
+}
+
+// Assets have local UUIDs in rows and digests on the wire. The predecessor
+// remains in local coordinates to support replay without any downloads.
+priv fn outgoing(db: u64, changes: Vec<SyncChange>, workspace: str, seed: bool)
+    -> SyncOperation needs { SQLite, RankEntropy } fails { Issue } {
+    let assets = Map.new<str, SyncAsset>()
+    let wire = changes.clone()
+    for i in 0..changes.len() {
+        if changes[i].asset is .Some(id) { wire[i].asset = .Some(hash_asset(db, id.clone(), mut assets)?) }
+        for j in 0..changes[i].rows.len() {
+            let content: view Vec<StoredPart> = changes[i].rows[j].content
+            for k in 0..content.len() {
+                if content[k].asset_id is .Some(id) {
+                    let hash = hash_asset(db, id.clone(), mut assets)?
+                    wire[i].rows[j].content[k].asset_id = .Some(hash)
+                }
+            }
+        }
+    }
+    let list = Vec.new<SyncAsset>()
+    for asset in assets.values_view() { list.push(asset.clone()) }
+    list.sort_by { a, b => a.hash.cmp(b.hash) }
+    SyncOperation { workspace: workspace.clone(), operation: uuid(), seed, changes: wire, assets: list }
+}
+
+// Must share a transaction with the user's write. A failed queue update
+// therefore cannot leave durable edits without a predecessor or receipt.
+priv fn enqueue_sync(db: u64, edits: Vec<LocalEdit>, workspace: str, seed: bool)
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let (changes, previous) = prepare_edits(db, edits)?
+    let op = outgoing(db, changes, workspace, seed)?
+    let payload = std.json.encode(op)
+    if seed {
+        if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
+        for asset in op.assets { validate_sync_asset(asset)? }
+    }
+    let insert = "INSERT INTO sync_outbox(operation,payload) VALUES(?,?) RETURNING position"
+    let position = db_one(db, insert, [.Some(op.operation.clone()), .Some(payload)])?.number(0)?
+    record_previous(db, previous, position, changes)?
+    for edit in edits {
+        let can_merge = !seed && edits.len() == 1 && !edit.layout_changed && edit.removed.is_empty() &&
+                        !edit.rows.is_empty() && changes[0].base.is_some()
+        let flag = if can_merge { "1" } else { "0" }
+        let _ = db_apply(db, "INSERT INTO sync_pending VALUES(?,?,?)",
+                         [.Some(edit.id.clone()), .Some("$position"), .Some(flag)])?
+        set_sync_version(db, edit.id, op.operation)?
+    }
+}

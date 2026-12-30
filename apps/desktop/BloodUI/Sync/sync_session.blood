@@ -1,0 +1,159 @@
+namespace outline
+
+priv struct SyncSession {
+    typing: TypingSession = TypingSession {}
+    jobs: Map<u64, SyncJob> = Map.new<u64, SyncJob>()
+    status: str = ""
+}
+
+priv struct SyncJob {
+    key: u64 = 0
+    user: str = ""
+    revision: u64 = 0
+    editing: Set<str> = Set.new<str>()
+    poll: bool = false
+    blocked: bool = false
+    delay: u64 = 0
+    retry: u64 = 1000
+    status: str = "동기화 중"
+}
+
+priv fn retry_transport(code: i64) -> bool {
+    code < 0 || code == 408 || code == 429 || (code >= 500 && code < 600 && code != 507)
+}
+
+priv fn sync_result(mut job: SyncJob, report: SyncReport) {
+    job.key = 0
+    job.delay = 0
+    job.poll = false
+    let .Some(issue) = report.error else {
+        job.status = "동기화됨"
+        job.poll = true
+        job.retry = 1000
+        return
+    }
+    if issue.code == 423 {
+        job.status = "동기화 대기"
+        job.delay = 250
+    } else if retry_transport(issue.code) {
+        job.status = "오프라인"
+        job.delay = job.retry
+        job.retry = std.num.min(60000u64, job.retry * 2)
+    } else {
+        job.status = if issue.code == 409 { "동기화 충돌" } else { issue.message.clone() }
+        job.blocked = true
+    }
+}
+
+priv fn sync_stop(mut b: Backend, space: u64) needs { Workers } {
+    if space == 0 || space == b.sync.typing.space { b.sync.typing = TypingSession {} }
+    if space == 0 {
+        for id in b.sync.jobs.keys_view() {
+            if b.sync.jobs.lookup(id) is .Some(job) && job.key != 0 { worker_cancel(job.key) }
+        }
+        b.sync.jobs = Map.new<u64, SyncJob>()
+    } else if b.sync.jobs.remove(space) is .Some(job) && job.key != 0 { worker_cancel(job.key) }
+    if space == 0 || space == b.active { b.sync.status = if b.paused { "일시 정지" } else { "" } }
+}
+
+priv fn edited_documents(b: Backend, space: u64) -> Set<str> {
+    let result = Set.new<str>()
+    for id in b.editing.items_view() {
+        if space_for(b, id) == space { let _ = result.insert(uuid_for(b, id)) }
+    }
+    if b.saving != 0 && space_for(b, b.saving) == space { let _ = result.insert(uuid_for(b, b.saving)) }
+    result
+}
+
+priv fn edits_changed(previous: Set<str>, current: Set<str>) -> bool {
+    if previous.len() != current.len() { return true }
+    for id in previous.items_view() { if !current.contains(id) { return true } }
+    false
+}
+
+priv fn queued_edit(db: u64) -> bool needs { SQLite } fails { Issue } {
+    db_one(db, "SELECT EXISTS(SELECT 1 FROM sync_outbox)", [])?.number(0)? == 1
+}
+
+priv fn schedule_sync(mut b: Backend, space: Workspace, mut job: SyncJob, editing: Set<str>)
+    needs { Workers, SQLite } fails { Issue } {
+    let .Some(binding) = sync_binding(space.db)? else { fail sync_cancelled() }
+    if !space.remote.is_empty() && binding.workspace != space.remote { fail sync_cancelled() }
+    if binding.account is .Some(owner) && (owner.document != space.grant || owner.user != b.api.user) {
+        fail sync_cancelled()
+    }
+    let documents = Vec.new<str>()
+    for doc in editing.items_view() { documents.push(doc.clone()) }
+    // Polling is cancellable. Keep all POSTs in the following non-polling
+    // transfer so a newly queued local edit cannot cancel an upload.
+    if job.poll && space.writable && queued_edit(space.db)? {
+        job.poll = false
+        job.status = "동기화 대기"
+    }
+    let task = SyncTask { api: b.api.clone(), binding, id: space.id.clone(), root: space.root.clone(),
+                          editing: move documents, writable: space.writable && !job.poll, poll: job.poll, delay: job.delay }
+    task.draft_folder = sync_draft_parent(space)?
+    job.user = b.api.user.clone()
+    job.revision = b.access_revision
+    job.editing = editing.clone()
+    job.key = issue_id(mut b)
+    worker_submit(job.key, 2, std.json.encode(task))?
+}
+
+priv fn sync_enabled(b: Backend, space: Workspace) -> bool {
+    b.phase == "ready" && !b.paused && !b.offline && !b.api.token.is_empty() &&
+    space.db != 0 && !space.local_only && !space.recovery
+}
+
+priv fn sync_start(mut b: Backend, space: u64) needs { Workers, SQLite } fails { Issue } {
+    sync_stop(mut b, space)
+    let target = b.spaces[space_index(b, space)?].clone()
+    if !sync_enabled(b, target) || sync_binding(target.db)?.is_none() {
+        if b.offline && b.active == space { b.sync.status = "오프라인" }
+        return
+    }
+    let job = SyncJob {}
+    let editing = edited_documents(b, space)
+    schedule_sync(mut b, target, mut job, editing)?
+    if b.active == space { b.sync.status = job.status.clone() }
+    b.sync.jobs.insert(space, move job)
+}
+
+priv fn advance_sync(mut b: Backend, space: Workspace, mut job: SyncJob)
+    needs { Workers, SQLite } fails { Issue } {
+    if job.user != b.api.user { worker_cancel(job.key); fail sync_cancelled() }
+    let editing = edited_documents(b, space.key)
+    let stale = job.revision != b.access_revision
+    if job.blocked && !stale { return }
+    if stale || edits_changed(job.editing, editing) || (job.poll && space.writable && queued_edit(space.db)?) {
+        if job.key != 0 { worker_cancel(job.key) }
+        job = SyncJob {}
+    } else {
+        let .Some(payload) = worker_collect(job.key, false)? else { return }
+        let .Ok(report) = try std.json.decode<SyncReport>(payload) else { fail worker_error() }
+        if report.received { b.changed = true }
+        sync_result(mut job, report)
+        if report.error is .Some(issue) && (issue.code == 401 || issue.code == 403 || issue.code == 404) {
+            if issue.code != 401 { b.revoked = space.key }
+            fail issue
+        }
+    }
+    if !job.blocked { schedule_sync(mut b, space, mut job, editing)? }
+}
+
+priv fn sync_poll(mut b: Backend) needs { Workers, SQLite } fails { Issue } {
+    let active = Vec.new<u64>()
+    for id in b.sync.jobs.keys_view() { active.push(id) }
+    for id in active {
+        let .Ok(index) = try space_index(b, id) else { sync_stop(mut b, id); continue }
+        let space = b.spaces[index].clone()
+        if !sync_enabled(b, space) { sync_stop(mut b, id); continue }
+        let .Some(job) = b.sync.jobs.remove(id) else { continue }
+        errdefer { if job.key != 0 { worker_cancel(job.key) } }
+        advance_sync(mut b, space, mut job)?
+        if b.active == id { b.sync.status = job.status.clone() }
+        b.sync.jobs.insert(id, move job)
+    }
+    if b.offline { b.sync.status = "오프라인" }
+    if b.paused { b.sync.status = "일시 정지" }
+}

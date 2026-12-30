@@ -1,0 +1,102 @@
+namespace outline
+
+priv fn search_fixture(texts: Vec<str>, request: FindRequest) -> MatchPage needs { FindText } {
+    let rows = Vec.new<SearchPart>()
+    for i in 0..texts.len() {
+        rows.push(SearchPart { document: i + 1, text: texts[i].clone() })
+    }
+    match_workspace(rows, request)
+}
+
+priv fn search_ranges(text: str, term: str) -> Vec<Span> needs { FindText } {
+    let page = search_fixture([text.clone()], FindRequest { term: term.clone() })
+    let ranges = Vec.new<Span>()
+    for hit in page.hits { for span in hit.ranges { ranges.push(span) } }
+    ranges
+}
+
+test "find ranks exact title, prefix, word start, fuzzy subsequence and body" {
+    provide { FindText } {
+        let ranked = search_fixture(["본문\nprjset", "Project Settings", "Team prjset", "PRJSET Config",
+                                     "prjset", "Project Set"], FindRequest { term: "  PRJSET " })
+        assert ranked.hits.map { hit => hit.index } == [4u64, 3, 2, 5, 1, 0]
+        assert ranked.hits[4].ranges == [Span { start: 0, len: 2 }, Span { start: 3, len: 1 }, Span { start: 8, len: 3 }]
+        let tied = search_fixture(["axbyc", "abxxc", "a-b-c", "axByC"], FindRequest { term: "abc" })
+        assert tied.hits.map { hit => hit.index } == [2u64, 3, 1, 0]
+        let texts = Vec.filled<str>(50, "같은 행 1")
+        for term in ["", " ", " \t\n"] {
+            for regex in [true, false] {
+                let page = search_fixture(texts, FindRequest { term: term.clone(), regex })
+                assert page.hits.is_empty() && !page.more && page.error == 0
+            }
+        }
+        assert search_fixture(texts, FindRequest { term: "경로" }).hits.is_empty()
+        assert !search_fixture(texts, FindRequest { term: "같은 행", limit: 50 }).more
+        assert search_fixture(texts, FindRequest { term: "같은 행", limit: 0 }).more
+        assert search_fixture(texts, FindRequest { term: "같은 행", limit: u64.MAX }).hits.len() == 50
+        texts.push("같은 행")
+        let last = search_fixture(texts, FindRequest { term: "같은 행", limit: 1 })
+        assert last.more && last.hits[0].index == 50
+    }
+}
+
+test "find highlights original UTF-16 clusters after normalization, case folding and initial matching" {
+    provide { FindText } {
+        let text = "👩‍💻회의록 Cafe\u{301} İ"
+        for query in ["ㅎㅇ", "회의"] { assert search_ranges(text, query) == [Span { start: 5, len: 4 }] }
+        assert search_ranges(text, "fé") == [Span { start: 13, len: 3 }]
+        assert search_ranges(text, "i\u{307}") == [Span { start: 17, len: 1 }]
+        assert search_ranges("e\u{301}b \u{344}", "b") == [Span { start: 2, len: 1 }]
+        assert search_ranges(text, "💻") == [Span { start: 0, len: 5 }]
+        assert search_ranges("회의 안건", "ㅎㄱ") == [Span { start: 0, len: 1 }, Span { start: 4, len: 1 }]
+        let repeated = "회의 회의\n회의 ㅎㅇ"
+        let first = search_fixture([repeated.clone()], FindRequest { term: "ㅎㅇ", limit: 1 })
+        assert first.more && first.hits[0].ranges == [Span { start: 0, len: 2 }]
+        assert search_ranges(repeated, "ㅎㅇ") == [Span { start: 0, len: 2 }, Span { start: 3, len: 2 }, Span { start: 9, len: 2 }]
+        assert search_ranges("메모\n회의 안건", "ㅎㅇ").is_empty()
+        assert search_ranges("메모\n회의 안건", "회건").is_empty()
+        assert search_ranges("메모\n회의 안건", "회의") == [Span { start: 3, len: 2 }]
+        assert search_fixture([text], FindRequest { term: "ㅎㅇ", whole: true }).hits.is_empty()
+        let overlap = search_fixture(["xfoo-foo-foo"], FindRequest { term: "foo-foo", whole: true })
+        assert overlap.hits[0].ranges == [Span { start: 5, len: 7 }]
+        let words = "fooz foo_ foo\u{34f} \u{34f}foo 𐐀foo foo𐐀 foo2 foo ·foo!"
+        assert search_fixture([words], FindRequest { term: "foo", whole: true }).hits.len() == 2
+        let exact = search_fixture(["CAFÉ Cafe\u{301} café"], FindRequest { term: "Café", exact: true })
+        assert exact.hits[0].ranges == [Span { start: 5, len: 5 }]
+        let case = search_fixture(["Project Settings", "project settings"], FindRequest { term: "PS", exact: true })
+        assert case.hits.len() == 1 && case.hits[0].index == 0
+    }
+}
+
+test "find regex retains whitespace, multiline anchors, groups, boundaries and deadlines" {
+    provide { FindText } {
+        let space = search_fixture(["같은 행 1"], FindRequest { term: " 행 ", regex: true })
+        assert space.hits[0].ranges == [Span { start: 2, len: 3 }]
+        let lines: Vec<str> = ["# TODO 0\nTODO 1\nTodo 2", "TODO 3"]
+        let query = FindRequest { term: r#"^todo \d$"#, regex: true }
+        let matched = search_fixture(lines, query)
+        assert matched.hits.map { hit => hit.occurrence } == [0u64, 1, 0]
+        assert matched.hits[1].ranges == [Span { start: 16, len: 6 }]
+        query.limit = 2
+        assert search_fixture(lines, query).more
+        query.limit = 3
+        assert !search_fixture(lines, query).more
+        query.term = "(?<=ID:)42"
+        assert search_fixture(["👩‍💻 42 ID:42"], query).hits[0].ranges == [Span { start: 12, len: 2 }]
+        let raw: Vec<str> = ["xfoobar foobar foo FOO AA AA_ aa"]
+        query.whole = true
+        query.exact = true
+        query.term = "foo|foobar"
+        let result = search_fixture(raw, query)
+        assert result.hits.len() == 2 && result.hits[0].ranges == [Span { start: 8, len: 6 }]
+        assert result.hits[1].ranges == [Span { start: 15, len: 3 }]
+        query.term = r#"(A)\1"#
+        assert search_fixture(raw, query).hits[0].ranges == [Span { start: 23, len: 2 }]
+        query.term = "a)(?:b"
+        assert search_fixture(raw, query).error == FIND_INVALID
+        assert search_fixture(raw, FindRequest { term: "[", regex: true }).error == FIND_INVALID
+        assert search_fixture(raw, FindRequest { term: "^", regex: true }).error == FIND_EMPTY
+        assert search_fixture(raw, FindRequest { term: "missing", regex: true }).error == 0
+        assert pattern_hits([SearchPart { document: 1, text: "hello" }], query, ".*", 0).error == FIND_TIMEOUT
+    }
+}

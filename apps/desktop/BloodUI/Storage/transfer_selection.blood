@@ -1,0 +1,93 @@
+namespace outline
+
+priv fn db_transfer_selection(space: Workspace, roots: Vec<WorkspaceEntry>) -> Vec<WorkspaceEntry>
+    needs { SQLite, Disk } fails { Issue } {
+    if roots.is_empty() || scoped_links(space.db)? { fail invalid_entry() }
+    let entries = db_explorer_entries(space)?
+    let index = workspace_index(entries)
+    let children = Map.new<str, Vec<str>>()
+    for item in entries {
+        if item.parent is .Some(parent) {
+            let siblings = children.take_or_default(parent)
+            siblings.push(item.id.clone())
+            children.insert(parent.clone(), move siblings)
+        }
+    }
+    let result = roots.clone()
+    let seen = Set.new<str>()
+    let stack = Vec.new<str>()
+    for item in roots {
+        if !seen.insert(item.id.clone()) || index.lookup(item.id) != .Some(item.clone()) { fail revision_conflict() }
+        if item.draft { fail invalid_entry() }
+        if item.kind == "folder" { stack.push(item.id.clone()) }
+    }
+    while stack.try_pop() is .Some(folder) {
+        for id in children.take_or_default(folder) {
+            if !seen.insert(id.clone()) { continue }
+            let .Some(item) = index.lookup(id) else { fail corrupt_data() }
+            if item.personal || item.draft {
+                fail Issue { message: "개인 문서가 들어 있는 컬렉션입니다. 옮길 항목을 직접 선택하세요." }
+            }
+            if item.kind == "folder" { stack.push(id.clone()) }
+            result.push(move item)
+        }
+    }
+    if result.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
+    result
+}
+
+priv fn db_transfer_links(space: Workspace, items: Vec<WorkspaceEntry>) -> Map<str, Vec<WorkspaceEntry>>
+    needs { SQLite, Disk } fails { Issue } {
+    let selected = db_transfer_selection(space, items)?
+    let ids = workspace_index(selected)
+    let index = workspace_index(db_explorer_entries(space)?)
+    let links = Map.new<str, Vec<WorkspaceEntry>>()
+    for item in selected {
+        if item.kind != "document" { continue }
+        let targets = Set.new<str>()
+        if item.personal {
+            for row in db_rows(personal_store(space)?.db, item.id)? {
+                for part in row.content {
+                    if part.file_id is .Some(id) { let _ = targets.insert(id.clone()) }
+                }
+            }
+        } else {
+            let sql = "SELECT DISTINCT l.file_id FROM row_links l JOIN rows r ON r.id=l.row_id WHERE r.document_id=?"
+            for row in db_query(space.db, sql, [.Some(item.id.clone())])? { let _ = targets.insert(row.string(0)?) }
+        }
+        let missing = Vec.new<WorkspaceEntry>()
+        for id in targets.items_view() {
+            if !ids.contains(id) && index.lookup(id) is .Some(entry) { missing.push(move entry) }
+        }
+        if !missing.is_empty() {
+            missing.sort_by { a, b => a.name.cmp(b.name) }
+            links.insert(item.id.clone(), move missing)
+        }
+    }
+    links
+}
+
+priv fn db_check_removal(space: Workspace, items: Vec<WorkspaceEntry>) needs { SQLite } fails { Issue } {
+    let index = workspace_index(items)
+    for item in items {
+        let db = if item.personal { personal_store(space)?.db } else { space.db }
+        if item.kind == "document" && !comment_threads(db, comment_log(db)?, item.id, "")?.is_empty() {
+            fail Issue { message: "‘${item.name}’에 댓글이 남아 있습니다. 원본을 유지하려면 복사하세요." }
+        }
+        if item.personal { continue }
+        let query = "SELECT DISTINCT r.document_id FROM row_links l JOIN rows r ON r.id=l.row_id WHERE l.file_id=?"
+        for row in db_query(db, query, [.Some(item.id.clone())])? {
+            if !index.contains(row.string(0)?) {
+                fail Issue { message: "다른 문서에서 ‘${item.name}’을 연결하고 있습니다. 함께 선택하거나 복사하세요." }
+            }
+        }
+    }
+    if space.personal_db == 0 { return }
+    let query = r#"SELECT DISTINCT r.document_id,p.value ->> '$.file_id'
+        FROM rows r,json_each(r.content) p WHERE p.value ->> '$.type'='link'"#
+    for row in db_query(space.personal_db, query, [])? {
+        if !index.contains(row.string(0)?) && index.contains(row.string(1)?) {
+            fail Issue { message: "개인 문서에서 연결한 항목입니다. 함께 선택하거나 복사하세요." }
+        }
+    }
+}

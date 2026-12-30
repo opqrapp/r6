@@ -1,0 +1,119 @@
+namespace outline
+
+priv fn discussion_test_db() -> u64 needs { SQLite } fails { Issue } {
+    let db = db_open(":memory:", true, false)?
+    errdefer { let _ = sql_close(db) }
+    db_exec(db, "PRAGMA foreign_keys=ON")?
+    if !schema_workspace(db) { fail db_error(db) }
+    let _ = db_apply(db, "INSERT INTO workspace VALUES(?,'로컬',4)", [.Some(TEST_SYNC_ID)])?
+    let _ = db_apply(db, "INSERT INTO entries VALUES(?,NULL,'문서','document',1,NULL)", [.Some(TEST_SYNC_DOC)])?
+    db_apply_remote_row(db, TEST_SYNC_DOC, sample_sync_row("회의 내용"))?
+    db
+}
+
+priv fn test_discussion_query(mut b: Backend, op: u64, key: u64, text: str)
+    -> Vec<PanelRow> needs { Workers, AuthHost, SQLite, RankEntropy } fails { Issue } {
+    let query = PanelRequest { window: 0, panel: 7, command: op, target: key, text: text.clone(), ranges: [] }
+    let data = discussion_panel(mut b, b.selected, query)?
+    let .Ok(view) = try std.json.decode<PanelState>(data) else { fail sync_invalid() }
+    move view.rows
+}
+
+priv fn discussion_target(rows: Vec<PanelRow>, op: u64) -> u64 fails { Issue } {
+    for row in rows { if row.op == op { return row.a } }
+    fail invalid_entry()
+}
+
+priv fn exercise_discussion_panel() needs { Workers, AuthHost, SQLite, RankEntropy } fails { Issue } {
+    let db = discussion_test_db()?
+    defer { assert sql_close(db) }
+    let space = Workspace { id: TEST_SYNC_ID, name: "로컬", root: "", key: 1, db }
+    let b = Backend { next_id: 2, phase: "ready", spaces: [space], active: 1 }
+    b.selected = handle_for(mut b, 1, TEST_SYNC_DOC)
+    let list = test_discussion_query(mut b, 0, 0, "")?
+    assert list.len() == 1 && list[0].op == 150
+    let _ = db_bump(db, TEST_SYNC_DOC)?
+    assert (try test_discussion_query(mut b, 150, list[0].a, "이전 대상")) is .Err(_)
+    assert !db_table(db, "comment_log")?
+    let target = discussion_target(test_discussion_query(mut b, 0, 0, "")?, 150)?
+    let detail = test_discussion_query(mut b, 150, target, "첫 댓글")?
+    assert detail[1].detail == "회의 내용" && detail[2].title == "첫 댓글"
+    let thread = discussion_target(detail, 151)?
+    let edit = discussion_target(detail, 530)?
+    let stale = discussion_target(detail, 531)?
+    let changed = test_discussion_query(mut b, 530, edit, "바뀐 댓글")?
+    assert changed[2].title == "바뀐 댓글" && changed[2].detail == "나 · 수정됨"
+    assert (try test_discussion_query(mut b, 531, stale, "삭제")) is .Err(_)
+    let remove = discussion_target(changed, 531)?
+    assert (try test_discussion_query(mut b, 531, remove, "확인")) is .Err(_)
+    let _ = test_discussion_query(mut b, 151, thread, "답글")?
+    let resolved = test_discussion_query(mut b, 171, thread, "")?
+    assert discussion_target(resolved, 172)? == thread
+    assert (try test_discussion_query(mut b, 151, thread, "금지")) is .Err(_)
+    let _ = test_discussion_query(mut b, 172, thread, "")?
+    let after = test_discussion_query(mut b, 531, remove, "삭제")?
+    assert after[2].title == "답글"
+    let _ = test_discussion_query(mut b, 531, discussion_target(after, 531)?, "삭제")?
+    assert comment_snapshot(db)?.messages.is_empty()
+    assert db_revision(db, TEST_SYNC_DOC)? == 2
+}
+
+test "discussion panel enforces document revisions, current content, confirmation and resolved state" {
+    provide { Workers, AuthHost, SQLite, RankEntropy } { exercise_discussion_panel()? }
+}
+
+test "discussion panel isolates private comments and advances only the private document revision" {
+    provide { Workers, AuthHost, SQLite, RankEntropy } {
+        let shared = db_open(":memory:", true, false)?
+        defer { assert sql_close(shared) }
+        if !schema_workspace(shared) { fail db_error(shared) }
+        let _ = db_apply(shared, "INSERT INTO workspace VALUES(?,'공유',4)", [.Some(TEST_COMMENT_PEER)])?
+        let personal = discussion_test_db()?
+        defer { assert sql_close(personal) }
+        db_exec(personal, "CREATE TABLE private_client(id TEXT) STRICT")?
+        let space = Workspace { id: TEST_COMMENT_PEER, name: "공유", root: "", key: 1, db: shared, personal_db: personal }
+        let b = Backend { next_id: 2, phase: "ready", spaces: [space], active: 1 }
+        b.selected = handle_for(mut b, 1, TEST_SYNC_DOC)
+        let target = discussion_target(test_discussion_query(mut b, 0, 0, "")?, 150)?
+        let _ = test_discussion_query(mut b, 150, target, "개인 댓글")?
+        assert db_revision(personal, TEST_SYNC_DOC)? == 2 && !db_table(shared, "comment_log")?
+        let drafts = draft_comments(personal, TEST_SYNC_DOC)?
+        assert drafts.len() == 1 && drafts[0].operation.body == .Some("개인 댓글")
+        assert (try replace_draft_comments(personal, TEST_SYNC_DOC, [drafts[0].clone(), drafts[0].clone()])) is .Err(_)
+        assert draft_comments(personal, TEST_SYNC_DOC)? == drafts
+        replace_draft_comments(personal, TEST_SYNC_DOC, [])?
+        assert comment_snapshot(personal)?.messages.is_empty()
+    }
+}
+
+test "discussion selection keeps both UTF-16 ranges and consumes the submitted composer once" {
+    provide { Workers, SQLite, AuthHost, RankEntropy } {
+        let db = discussion_test_db()?
+        defer { assert sql_close(db) }
+        let space = Workspace { id: TEST_SYNC_ID, name: "로컬", root: "", key: 1, db }
+        let b = Backend { next_id: 2, phase: "ready", spaces: [space], active: 1 }
+        b.selected = handle_for(mut b, 1, TEST_SYNC_DOC)
+        let rows = db_rows(db, TEST_SYNC_DOC)?
+        rows[0].content = [text_part("한글")]
+        rows.push(WorkspaceRow { id: TEST_COMMENT_ID, depth: 1, content: [text_part("하위 문장")] })
+        let _ = db_write_rows(db, TEST_SYNC_DOC, rows)?
+        b.documents.insert(b.selected, desktop_document(rows, 1)?)
+        let selection: Vec<CommentRange> = [CommentRange { row: 1, start: 1, len: 1 },
+                                             CommentRange { row: 2, start: 0, len: 2 }]
+        let query = PanelRequest { window: 0, panel: 7, command: 0, target: 1, text: "", ranges: selection.clone() }
+        let list = discussion_rows(mut b, b.selected, query)?
+        query.target = discussion_target(list, 150)?
+        query.command = 150
+        query.text = "선택 검사"
+        query.ranges = []
+        assert (try discussion_rows(mut b, b.selected, query)) is .Err(_)
+        query.ranges = move selection
+        let result = discussion_rows(mut b, b.selected, query)?
+        assert result[1].detail == "글\n하위"
+        assert (try discussion_rows(mut b, b.selected, query)) is .Err(_)
+        let conversations = comment_threads(db, comment_log(db)?, TEST_SYNC_DOC, "")?
+        let .Some(anchor) = conversations[0].records[0].post.anchor else { fail sync_invalid() }
+        assert conversations.len() == 1 && anchor.segments.len() == 2 && anchor.segments[0].start == 1
+        assert !(anchor.withoutSelection ?? false)
+    }
+}

@@ -1,0 +1,81 @@
+namespace outline
+
+priv fn shortcut_example(id: str, op: u64, key: str) -> ShortcutCommand {
+    ShortcutCommand { id: id.clone(), title: id.clone(), op, stroke: settings_stroke(key) ?? ShortcutStroke {} }
+}
+
+test "shortcut search filters names, exact command IDs, sources and edited conditions" {
+    provide { Store } {
+        let plain = shortcut_example("pane.splitRight", 1, "cmd+d")
+        plain.title = "오른쪽 분할"
+        plain.category = "패널"
+        let shifted = shortcut_example("comment.add", 2, "shift+cmd+m")
+        shifted.title = "댓글 추가"
+        let removed = shortcut_example("test.removed", 3, "")
+        removed.title = "댓글 취소"
+        let bindings = default_shortcuts([plain.clone(), shifted, removed], false)
+        bindings.rows[2].custom = true
+        let ordered = shortcut_matches(bindings, "  ", false)
+        assert ordered.rows.len() == 3 && ordered.rows[2].index == 2
+        for term in ["패널 오른쪽분할", "패널 › 오른쪽 분할", "splitRIGHT", "@command:pane.splitRight",
+                     "@source:default splitRIGHT", "\"cmd+d\""] {
+            let rows = shortcut_matches(bindings, term, false)
+            assert rows.rows.len() == 1 && rows.rows[0].index == 0
+            assert rows.rows[0].showsID == std.text.lower(term).contains("splitright")
+        }
+        for term in ["댓글  추가", "@source:default 댓글", "댓글 @SOURCE: system", "⌘M", "cmd+m", "shift",
+                     "Command + Shift + M", "\"⇧⌘M\"", "@keybinding:shift+cmd+m", "@keybinding:shift+meta+m"] {
+            let rows = shortcut_matches(bindings, term, false)
+            assert rows.rows.len() == 1 && rows.rows[0].index == 1
+        }
+        assert shortcut_matches(bindings, "@source:user", false).rows[0].index == 2
+        for term in ["@command:pane.split", "@command:", "@keybinding:", "\"댓글\"", "\"cmd+m\"",
+                     "@keybinding:cmd+m", "@source:user \"cmd+d\"", "@source:user editorTextFocus"] {
+            assert shortcut_matches(bindings, term, false).rows.is_empty()
+        }
+        let edit = key_edit(bindings, plain.id, "cmd+d", 264, "editorTextFocus && canEdit")
+        apply_key(mut bindings, edit)
+        let other = key_edit(bindings, plain.id, "cmd+d", 264, "sideBarFocus")
+        apply_key(mut bindings, other)
+        let rows = shortcut_matches(bindings, "@source:user @command:pane.splitRight", true)
+        assert rows.rows.len() == 2 && rows.rows[0].showsID && rows.rows[0].index > rows.rows[1].index
+        assert shortcut_matches(bindings, "@source:user editorTextFocus", false).rows[0].index == rows.rows[1].index
+        assert shortcut_matches(bindings, "@source:user sideBarFocus", false).rows[0].index == rows.rows[0].index
+        assert shortcut_matches(bindings, "@source:user \"cmd+d\"", false).rows.len() == 2
+        let tied = plain.clone()
+        tied.id = "test.tie"
+        tied.stroke.key = "e"
+        let early = shortcut_example("test.first", 4, "cmd+f")
+        early.category = "메뉴"
+        let sorted = shortcut_matches(default_shortcuts([tied, plain, early], false), "", false)
+        for i in 0..3 { assert sorted.rows[i].index == 2 - i }
+    }
+}
+
+test "shortcut searches match a chord prefix, exact pair and partial second stroke" {
+    let chord = settings_stroke("cmd+j shift+cmd+d") ?? ShortcutStroke {}
+    assert shortcut_label(chord, false) == "cmd+j shift+cmd+d"
+    for term in ["\"cmd+j\"", "cmd+d", "@keybinding:\"cmd+j shift+cmd+d\"", "\"⌘J ⇧⌘D\"",
+                 "\"meta+j shift+meta+d\""] {
+        assert shortcut_matches_key(shortcut_query(term), chord)
+    }
+    for term in ["\"shift+cmd+d\"", "\"cmd+j cmd+d\"", "\"shift+cmd+d cmd+j\"", "\"cmd+j shift+cmd+d d\"",
+                 "\"cmd+j cmd+j\"", "\"cmd\""] {
+        assert !shortcut_matches_key(shortcut_query(term), chord)
+    }
+    let twice = settings_stroke("cmd+j cmd+j") ?? ShortcutStroke {}
+    assert shortcut_matches_key(shortcut_query("\"cmd+j cmd+j\""), twice)
+}
+
+test "shortcut key names round-trip through settings and menu symbols" {
+    for name in ["tab", "enter", "space", "escape", "backspace", "delete", "home", "end", "pageup", "pagedown",
+                 "up", "down", "left", "right", "f1", "f19", ",", "\\", "=", "-"] {
+        let value = "ctrl+shift+alt+cmd+$name"
+        let key = settings_stroke(value) ?? ShortcutStroke {}
+        assert shortcut_label(key, false) == value
+        let label = shortcut_label(key, true)
+        for term in ["\"$value\"", "\"$label\"", "control+option+$name"] {
+            assert shortcut_matches_key(shortcut_query(term), key)
+        }
+    }
+}

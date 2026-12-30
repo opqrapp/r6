@@ -1,0 +1,139 @@
+namespace outline
+
+priv fn space_handle(mut b: Backend, id: str) -> u64 {
+    let key = handle_for(mut b, 0, id)
+    key
+}
+
+priv fn release_spaces(mut b: Backend) needs { SQLite, Disk } {
+    for space in b.spaces { release_choice(space) }
+    b.spaces = []
+    b.active = 0
+    b.selected = 0
+    b.documents = Map.new<u64, DesktopDocument>()
+    b.editing = Set.new<u64>()
+    b.handles = Map.new<str, u64>()
+    b.uuids = Map.new<u64, str>()
+    b.owners = Map.new<u64, u64>()
+    b.clipboard = DesktopClipboard {}
+}
+
+priv fn rebuild_choices(mut b: Backend) needs { Disk, SQLite } fails { Issue } {
+    let fresh = library_choices(b.library, b.api, b.profile, b.available)
+    let retained = Set.new<u64>()
+    for i in 0..fresh.len() {
+        let id = if fresh[i].remote.is_empty() { fresh[i].request_id.clone() } else { fresh[i].remote.clone() }
+        let handle = space_handle(mut b, id)
+        fresh[i].key = handle
+        if !retained.insert(handle) { fail corrupt_data() }
+        for old in b.spaces {
+            if old.key != handle || old.db == 0 { continue }
+            if old.id != fresh[i].id || old.org != fresh[i].org || old.root != fresh[i].root ||
+               old.grant != fresh[i].grant { fail revision_conflict() }
+            fresh[i].db = old.db
+            fresh[i].lease = old.lease
+            fresh[i].personal_id = old.personal_id.clone()
+            fresh[i].personal_root = old.personal_root.clone()
+            fresh[i].personal_db = old.personal_db
+            fresh[i].selection = old.selection
+            break
+        }
+    }
+    for old in b.spaces {
+        if old.recovery {
+            fresh.push(old.clone())
+            let _ = retained.insert(old.key)
+        }
+        if retained.contains(old.key) { continue }
+        if old.key == b.active { fail account_authentication() }
+        for handle in b.documents.keys_view() {
+            if space_for(b, handle) == old.key { fail account_authentication() }
+        }
+    }
+    for old in b.spaces { if !retained.contains(old.key) { release_choice(old) } }
+    b.spaces = move fresh
+    b.changed = true
+}
+
+priv fn open_cached_space(mut b: Backend, key: u64) -> Workspace needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let index = space_index(b, key)?
+    if !b.spaces[index].server.is_empty() {
+        if b.library.denied.contains(b.spaces[index].remote) { fail account_authentication() }
+        open_choice(b.library.app, b.api, mut b.spaces[index])?
+    }
+    if b.spaces[index].db == 0 { fail invalid_entry() }
+    b.spaces[index].clone()
+}
+
+priv fn remote_detail(available: Vec<AccountWorkspace>, id: str) -> AccountWorkspace fails { Issue } {
+    for item in available { if item.id == id { return item.clone() } }
+    fail invalid_entry()
+}
+
+priv fn install_download(mut b: Backend, space: u64, path: str) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let index = space_index(b, space)?
+    let remote = remote_detail(b.available, b.spaces[index].remote)?
+    if !b.spaces[index].root.is_empty() { fail revision_conflict() }
+    let _ = check_path(b.library.app, path, "Workspaces")?
+    let copy = verified_copy(b.profile, b.api, remote, path)?
+    remember_copy(mut b.library, copy)?
+    rebuild_choices(mut b)?
+}
+
+priv fn pause_key(space: Workspace) -> str needs { Disk } fails { Issue } {
+    let .Ok(file) = try std.path.file_name(space.root) else { fail file_error() }
+    let path = std.path.join(disk_value(0, directory_of(space.root))?, file)
+    let digest = sha_hex(std.bytes.of_str("$path\0${space.id}\0${space.server}\0${space.remote}"))
+    "r6.sync.paused.$digest"
+}
+
+priv fn activate_choice(mut b: Backend, key: u64)
+    needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
+    let next = open_cached_space(mut b, key)?
+    if b.active != 0 && b.active != key {
+        let previous = space_index(b, b.active)?
+        b.spaces[previous].selection = b.selected
+        let retained = for id in b.documents.keys_view() { if space_for(b, id) == b.active { break true } } else { false }
+        if !retained { let prior = b.active; sync_stop(mut b, prior) }
+    }
+    reset_search(mut b)
+    reset_backend_previews(mut b)
+    private_stop(mut b)
+    discussion_stop(mut b)
+    organization_cancel(mut b)
+    b.active = key
+    b.selected = next.selection
+    if b.selected == 0 {
+        let saved = setting_read(b.suite, "r6.document.${next.id}")
+        if (try std.json.decode<str>(saved)) is .Ok(id) && is_uuid(id) { b.selected = handle_for(mut b, key, id) }
+    }
+    b.paused = false
+    if sync_binding(next.db)?.is_some() {
+        let label = pause_key(next)?
+        b.paused = setting_read(b.suite, label) == "true"
+    }
+    b.phase = "ready"
+    b.message = ""
+    b.changed = true
+    if !b.paused && !next.local_only && !next.remote.is_empty() { sync_start(mut b, key)? }
+}
+
+priv fn account_jump(mut b: Backend, key: u64, doc: str, row: str) -> PanelState
+    needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
+    let space = open_cached_space(mut b, key)?
+    let .Some(item) = workspace_index(db_entries(space.db)?).lookup(doc) else { fail invalid_entry() }
+    if item.kind != "document" || (!space.grant.is_empty() && space.grant != doc) { fail invalid_entry() }
+    let id = handle_for(mut b, key, doc)
+    let document = if b.documents.lookup(id) is .Some(opened) { opened }
+                   else { desktop_document(db_rows(space.db, doc)?, item.revision)? }
+    if document.revision != item.revision { fail revision_conflict() }
+    let line = 0u64
+    if !row.is_empty() {
+        for pair in document.ids.entries() { if pair.1 == row { line = pair.0; break } }
+    }
+    let changed = key != b.active
+    if changed { activate_choice(mut b, key)? }
+    b.documents.insert(id, move document)
+    b.selected = id
+    PanelState { switched: changed, jump: id, line }
+}

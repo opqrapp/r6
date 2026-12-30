@@ -1,0 +1,116 @@
+namespace outline
+
+priv fn transfer_kind(kind: str) -> u64 {
+    match kind { "document" => 1, "folder" => 2, "file" => 3, _ => 0 }
+}
+
+priv fn transfer_item(b: Backend, space: u64, handle: u64, entries: Map<str, WorkspaceEntry>)
+        -> WorkspaceEntry fails { Issue } {
+    if handle == 0 || space_for(b, handle) != space { fail changed_transfer() }
+    let .Some(entry) = entries.lookup(uuid_for(b, handle)) else { fail changed_transfer() }
+    entry
+}
+
+priv fn transfer_drop_items(b: Backend, source: u64, items: Vec<Entry>, index: Map<str, WorkspaceEntry>)
+        -> Vec<WorkspaceEntry> fails { Issue } {
+    if items.is_empty() || items.len() > 1024 { fail invalid_entry() }
+    let selected = Vec.new<WorkspaceEntry>()
+    let seen = Set.new<u64>()
+    for row in items {
+        let entry = transfer_item(b, source, row.id, index)?
+        if !seen.insert(row.id) || row.kind != transfer_kind(entry.kind) ||
+           row.name != entry.name || row.personal != (entry.personal || entry.draft) { fail changed_transfer() }
+        if entry.parent is .Some(parent) {
+            if space_for(b, row.parent) != source || uuid_for(b, row.parent) != parent { fail changed_transfer() }
+        } else if row.parent != 0 { fail changed_transfer() }
+        selected.push(move entry)
+    }
+    selected
+}
+
+priv fn transfer_folder_item(b: Backend, target: Workspace, handle: u64, paste: bool)
+        -> Option<WorkspaceEntry> needs { SQLite, Disk } fails { Issue } {
+    if handle == 0 { return .None }
+    let index = workspace_index(db_explorer_entries(target)?)
+    let item = transfer_item(b, target.key, handle, index)?
+    if paste && item.kind != "folder" {
+        let .Some(parent) = item.parent else { return .None }
+        let .Some(entry) = index.lookup(parent) else { fail changed_transfer() }
+        item = move entry
+    }
+    if item.personal || item.draft || item.kind != "folder" { fail changed_transfer() }
+    .Some(move item)
+}
+
+priv fn check_transfer_snapshot(selection: TransferSelection, handle: u64, item: WorkspaceEntry) fails { Issue } {
+    let .Some(old) = selection.preview.get_view(handle) else { fail changed_transfer() }
+    if !matches_preview(old, item) { fail changed_transfer() }
+}
+
+// A drag carries only displayed fields. Resolve the live records in the
+// source package, then expand before pruning redundant child selections.
+priv fn capture_transfer_drop(b: Backend, source: Workspace, target: Workspace, mut selection: TransferSelection)
+        needs { SQLite, Disk } fails { Issue } {
+    let .Ok(drop) = try std.json.decode<SpaceDropRequest>(selection.drop) else { fail invalid_entry() }
+    if drop.source != source.key || selection.moving != drop.moving { fail changed_transfer() }
+    let index = workspace_index(db_explorer_entries(source)?)
+    let selected = transfer_drop_items(b, source.key, drop.items, index)?
+    if source.key != b.active {
+        for i in 0..selected.len() { check_transfer_snapshot(selection, drop.items[i].id, selected[i])? }
+    }
+    let expanded = db_transfer_selection(source, selected)?
+    if expanded.len() > 1024 { fail account_size() }
+    check_transfer_editors(b, source.key, expanded)?
+    let included = workspace_index(expanded)
+    for item in move selected {
+        if !item.personal && item.parent is .Some(id) && included.contains(id) { continue }
+        selection.initial.push(move item)
+    }
+    selection.folder = transfer_folder_item(b, target, drop.folder, false)?
+    if target.key != b.active && selection.folder is .Some(folder) {
+        check_transfer_snapshot(selection, drop.folder, folder)?
+    }
+}
+
+priv fn capture_transfer_paste(b: Backend, source: Workspace, target: Workspace, mut selection: TransferSelection)
+        needs { SQLite, Disk } fails { Issue } {
+    let clip = b.clipboard
+    if clip.marker != selection.clipboard || clip.store != source.id || clip.items.is_empty() ||
+       clip.cutting != selection.moving || target.key != b.active { fail changed_transfer() }
+    validate_clipboard(clip, db_explorer_entries(source)?, .None)?
+    for item in clip.items { selection.initial.push(item.entry.clone()) }
+    selection.folder = transfer_folder_item(b, target, selection.paste_target, true)?
+}
+
+priv fn new_transfer_selection(b: Backend, query: PanelRequest) -> TransferSelection fails { Issue } {
+    if query.command == 252 {
+        let clip = b.clipboard
+        if !is_uuid(clip.marker) || clip.marker != std.text.ascii_upper_str(query.text) || clip.items.is_empty() {
+            fail changed_transfer()
+        }
+        for space in b.spaces {
+            if space.id != clip.store || space.key == b.active { continue }
+            return TransferSelection {
+                source: space.key, target: b.active, moving: clip.cutting, chose_folder: true,
+                clipboard: clip.marker.clone(), paste_target: query.target
+            }
+        }
+        fail changed_transfer()
+    }
+    if query.command != 253 { fail invalid_entry() }
+    let .Ok(drop) = try std.json.decode<SpaceDropRequest>(query.text) else { fail invalid_entry() }
+    if drop.source == query.target || drop.items.is_empty() || drop.items.len() > 1024 { fail invalid_entry() }
+    let selection = TransferSelection {
+        source: drop.source, target: query.target, moving: drop.moving, chose_folder: true, drop: query.text.clone()
+    }
+    // Capture both windows before authorization can replace an inactive preview.
+    if drop.source != b.active {
+        for item in drop.items {
+            selection.preview.insert(item.id, preview_snapshot(b, drop.source, drop.window, item.id)?)
+        }
+    }
+    if drop.folder != 0 && query.target != b.active {
+        selection.preview.insert(drop.folder, preview_snapshot(b, query.target, query.window, drop.folder)?)
+    }
+    selection
+}

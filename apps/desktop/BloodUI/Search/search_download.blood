@@ -1,0 +1,202 @@
+namespace outline
+
+@derive(std.Json)
+priv struct FindRemoteRow {
+    id: str
+    documentID: str
+    parent: Option<str> = .None
+    previous: Option<str> = .None
+    content: Vec<StoredPart>
+}
+
+@derive(std.Json)
+priv struct FindRemoteComment {
+    id: str
+    documentID: str
+    threadID: str
+    body: str
+    rowID: Option<str> = .None
+    start: Option<i64> = .None
+}
+
+@derive(std.Json)
+priv struct FindRemotePage {
+    workspace: str
+    seq: i64
+    commentSeq: i64
+    entries: Vec<WorkspaceEntry>
+    rows: Vec<FindRemoteRow>
+    comments: Vec<FindRemoteComment>
+    nextCursor: Option<str> = .None
+}
+
+priv struct FindDownload {
+    seq: i64 = -1
+    comments: i64 = -1
+    entries: Vec<WorkspaceEntry> = []
+    rows: Vec<FindRemoteRow> = []
+    messages: Vec<FindRemoteComment> = []
+    cursors: Set<str> = Set.new<str>()
+    remaining: u64 = 268435456
+}
+
+priv fn receive_find_page(mut buffer: FindDownload, source: FindSource, bytes: [u8]) -> str fails { Issue } {
+    if bytes.len() > buffer.remaining || bytes.len() > SYNC_MAX_BYTES + 4096 { fail sync_too_large() }
+    buffer.remaining -= bytes.len()
+    let .Ok(page) = try std.json.decode_bytes<FindRemotePage>(bytes) else { fail sync_invalid() }
+    if page.workspace != source.id || page.seq < 0 || page.commentSeq < 0 { fail sync_invalid() }
+    if buffer.seq >= 0 && (page.seq != buffer.seq || page.commentSeq != buffer.comments) { fail sync_conflict() }
+    buffer.seq = page.seq
+    buffer.comments = page.commentSeq
+    let next = page.nextCursor.clone() ?? ""
+    if page.nextCursor.is_some() {
+        if next.is_empty() || next.len() > 512 || !buffer.cursors.insert(next.clone()) ||
+           (page.entries.is_empty() && page.rows.is_empty() && page.comments.is_empty()) { fail sync_invalid() }
+    }
+    if (!page.entries.is_empty() && (!buffer.rows.is_empty() || !buffer.messages.is_empty())) ||
+       (!page.rows.is_empty() && !buffer.messages.is_empty()) { fail sync_invalid() }
+    for item in move page.entries {
+        if buffer.entries.len() >= SYNC_MAX_ENTRIES { fail sync_too_large() }
+        if !source.grant.is_empty() && (item.id != source.grant || item.parent.is_some() || item.kind != "document") {
+            fail find_revoked()
+        }
+        buffer.entries.push(move item)
+    }
+    for row in move page.rows { buffer.rows.push(move row) }
+    for message in move page.comments { buffer.messages.push(move message) }
+    next
+}
+
+// The server sends ID-ordered pages, including empty parent rows. Reconstruct
+// preorder once all pages have arrived. Older responses omit both links.
+priv fn find_remote_order(rows: Vec<FindRemoteRow>) -> Vec<(u64, u64)> fails { Issue } {
+    let ids = Set.new<str>()
+    let linked = false
+    for row in rows {
+        if !is_uuid(row.id) || !ids.insert(row.id.clone()) { fail sync_invalid() }
+        if row.parent.is_some() || row.previous.is_some() { linked = true }
+    }
+    let order = Vec.new<(u64, u64)>()
+    if !linked {
+        for i in 0..rows.len() { order.push((i, 0)) }
+        return move order
+    }
+    let slots = Map.new<str, u64>()
+    let roots = Vec.new<str>()
+    for i in 0..rows.len() {
+        let row: view FindRemoteRow = rows[i]
+        let parent = row.parent.clone() ?? ""
+        let previous = row.previous.clone() ?? ""
+        if !is_uuid(row.documentID) || (!parent.is_empty() && !is_uuid(parent)) ||
+           (!previous.is_empty() && !is_uuid(previous)) { fail sync_invalid() }
+        let slot = "${row.documentID}/$parent/$previous"
+        if slots.contains(slot) { fail sync_invalid() }
+        if parent.is_empty() && previous.is_empty() { roots.push(slot.clone()) }
+        slots.insert(move slot, i)
+    }
+    let stack = Vec.new<(str, u64)>()
+    for root in roots {
+        stack.push((root.clone(), 0))
+        while stack.try_pop() is .Some(item) {
+            let .Some(index) = slots.remove(item.0) else { continue }
+            let row: view FindRemoteRow = rows[index]
+            order.push((index, item.1))
+            let parent = row.parent.clone() ?? ""
+            stack.push(("${row.documentID}/$parent/${row.id}", item.1))
+            stack.push(("${row.documentID}/${row.id}/", item.1 + 1))
+        }
+    }
+    if !slots.is_empty() { fail sync_invalid() }
+    order
+}
+
+priv fn assemble_find_download(move buffer: FindDownload, source: FindSource) -> FindSnapshot fails { Issue } {
+    validate_entries(buffer.entries)?
+    let paths = search_paths(source.title, source.grant, buffer.entries)?
+    let result = FindSnapshot { seq: buffer.seq, comments: buffer.comments }
+    let indices = Map.new<str, u64>()
+    let headings = Map.new<str, (u64, str)>()
+    for item in buffer.entries {
+        let .Some(path) = paths.lookup(item.id) else { continue }
+        indices.insert(item.id.clone(), result.documents.len())
+        result.documents.push(FindDocument { workspace: source.id.clone(), id: item.id.clone(), title: item.name.clone(), path })
+    }
+    let order = find_remote_order(buffer.rows)?
+    let sequence = Vec.new<u64>()
+    let used = Set.new<u64>()
+    for pair in order {
+        let row: view FindRemoteRow = buffer.rows[pair.0]
+        let .Some(index) = indices.lookup(row.documentID) else { fail sync_invalid() }
+        if used.insert(index) { sequence.push(index) }
+        let content = WorkspaceRow { id: row.id.clone(), depth: pair.1, content: row.content.clone() }
+        let parent = ""
+        if row.parent is .Some(id) {
+            let .Some(title) = headings.get_view(id) else { fail sync_invalid() }
+            if title.0 != index { fail sync_invalid() }
+            parent = title.1.clone()
+        }
+        headings.insert(row.id.clone(), (index, search_heading(content)))
+        append_find_row(mut result.documents[index], content, parent)
+    }
+    let seen = Set.new<str>()
+    for message in move buffer.messages {
+        let .Some(index) = indices.lookup(message.documentID) else { fail sync_invalid() }
+        if !is_uuid(message.id) || !is_uuid(message.threadID) || !seen.insert(message.id.clone()) { fail sync_invalid() }
+        if used.insert(index) { sequence.push(index) }
+        let piece = FindPiece { kind: FIND_COMMENT, text: message.body, thread: message.threadID, message: message.id }
+        if message.rowID is .Some(row) && message.start is .Some(start) && start >= 0 && start <= 64 << 20 &&
+           headings.get_view(row) is .Some(title) && title.0 == index {
+            piece.row = row.clone()
+            piece.offset = start.to_u64()
+            piece.parent = title.1.clone()
+        }
+        result.documents[index].parts.push(move piece)
+    }
+    for i in 0..result.documents.len() {
+        if !source.titles { continue }
+        if used.insert(i) { sequence.push(i) }
+        let title = result.documents[i].title.clone()
+        result.documents[i].parts.push(FindPiece { kind: FIND_TITLE, text: title })
+    }
+    let docs = Vec.new<FindDocument>()
+    for i in sequence {
+        let doc = search_metadata(result.documents[i])
+        doc.parts = std.mem.take(mut result.documents[i].parts)
+        docs.push(move doc)
+    }
+    result.documents = move docs
+    result
+}
+
+priv fn search_download(api: AccountAPI, source: FindSource, known: FindSnapshot)
+    -> FindSnapshot needs { HTTP, FindText } fails { Issue } {
+    let .Some(binding) = source.binding else { fail find_revoked() }
+    for attempt in 0..2 {
+        let buffer = FindDownload {}
+        let cursor = ""
+        loop {
+            if FindText.cancelled() { fail find_changed() }
+            let path = "search-text"
+            if !cursor.is_empty() {
+                path.push("?after=")
+                std.enc.push_percent(mut path, cursor, .Component)
+            } else if known.seq >= 0 { path.push("?seq=${known.seq}&commentSeq=${known.comments}") }
+            let response = try sync_read(api, binding, path, SYNC_MAX_BYTES + 4096)
+            if response is .Err(error) {
+                if attempt == 0 && error.code == 409 { break }
+                fail error.clone()
+            }
+            let .Ok(bytes) = response else { fail sync_invalid() }
+            let page = try receive_find_page(mut buffer, source, bytes)
+            if page is .Err(error) {
+                if attempt == 0 && error.code == 409 { break }
+                fail error.clone()
+            }
+            let .Ok(next) = page else { fail sync_invalid() }
+            if known.seq == buffer.seq && known.comments == buffer.comments { return FindSnapshot {} }
+            if next.is_empty() { return assemble_find_download(move buffer, source)? }
+            cursor = move next
+        }
+    }
+    fail sync_conflict()
+}

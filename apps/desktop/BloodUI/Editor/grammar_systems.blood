@@ -1,0 +1,97 @@
+namespace outline
+
+// Grammar definitions adapted from SwiftHighlight 1.0.0 (MIT).
+// See apps/desktop/Vendor/SyntaxGrammars/LICENSE.
+
+priv fn grammar_go() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_enter(r#"/\*\*(?![*/])"#, "docComment"),
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_mark("///.*", COMMENT_INK),
+            syntax_mark("//.*", COMMENT_INK),
+            syntax_enter(r#"""#, "string"),
+            syntax_enter("`", "rawString"),
+            syntax_mark(r#"'(?:\\(?:x\h{2}|u\h{4}|U\h{8}|[0-7]{3}|.)|[^'\\])'"#, STRING_INK),
+            syntax_mark(r#"\b(?:0[xX][\h_]+(?:\.[\h_]+)?(?:[pP][+-]?[\d_]+)?|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)(?:[A-Za-z_]\w*)?\b"#, NUMBER_INK),
+            syntax_mark(r#"(?<![\w.])\.\d[\d_]*(?:[eE][+-]?\d+)?[A-Za-z]*\b"#, NUMBER_INK),
+            SyntaxRule { source: r#"\b(func)\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"#, captures: [KEYWORD_INK, FUNCTION_INK] },
+            SyntaxRule { source: r#"\b(type)\s+([A-Za-z_]\w*)"#, captures: [KEYWORD_INK, TYPE_INK] },
+            syntax_words("if else switch case default for range break continue return goto fallthrough defer go select", KEYWORD_INK),
+            syntax_words("func var const type struct interface map chan package import", KEYWORD_INK),
+            syntax_words("true false nil iota", NUMBER_INK),
+            syntax_words("bool byte complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 uintptr any comparable", TYPE_INK),
+            syntax_mark(r#"\b(?:append|cap|clear|close|complex|copy|delete|imag|len|make|max|min|new|panic|print|println|real|recover)(?=\s*\()"#, FUNCTION_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=\s*\()"#, FUNCTION_INK),
+            syntax_mark(r#"\b[A-Z]\w*"#, TYPE_INK),
+            syntax_mark(r#"(?<=\.)[A-Za-z_]\w*"#, PROPERTY_INK)
+        ] },
+        SyntaxState { name: "blockComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "docComment", color: COMMENT_INK, rules: [
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "rawString", color: STRING_INK, rules: [
+            syntax_leave("`", 0)
+        ] },
+        SyntaxState { name: "string", color: STRING_INK, line: true, rules: [
+            syntax_mark(r#"\\(?:u\{[\h]{1,8}\}|u[\h]{4}|U[\h]{8}|x[\h]{2}|[0-7]{1,3}|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] }
+    ]
+}
+
+priv fn grammar_rust() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_enter(r#"/\*[*!](?![*/])"#, "docComment"),
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_mark("//[/!].*", COMMENT_INK),
+            syntax_mark("//.*", COMMENT_INK),
+            syntax_mark(r#"#!?\[[^\]]*\]"#, KEYWORD_INK),
+            SyntaxRule { source: r#"b?r(#+)""#, target: "rawString", delimiter: 1 },
+            syntax_enter(r#"b?r""#, "rawStringPlain"),
+            syntax_enter(r#"b?""#, "string"),
+            syntax_mark(r#"b?'(?:\\(?:x\h{2}|u\{\h{1,6}\}|.)|[^'\\])'"#, STRING_INK),
+            syntax_mark(r#"'[A-Za-z_]\w*(?!')"#, PROPERTY_INK),
+            syntax_mark(r#"\b(?:0[xX][\h_]+(?:\.[\h_]+)?(?:[pP][+-]?[\d_]+)?|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)(?:[A-Za-z_]\w*)?\b"#, NUMBER_INK),
+            SyntaxRule { source: r#"\b(fn)\s+([A-Za-z_]\w*)"#, captures: [KEYWORD_INK, FUNCTION_INK] },
+            SyntaxRule {
+                source: r#"\b(struct|enum|trait|union|type|mod)\s+([A-Za-z_]\w*)"#,
+                captures: [KEYWORD_INK, TYPE_INK]
+            },
+            syntax_mark(r#"[A-Za-z_]\w*!(?=\s*[(\[{])"#, FUNCTION_INK),
+            syntax_words("if else match for while loop break continue return in await yield try", KEYWORD_INK),
+            syntax_words("fn let struct enum trait impl type mod use extern crate union macro_rules where const static", KEYWORD_INK),
+            syntax_words("pub mut ref move unsafe async dyn default", KEYWORD_INK),
+            syntax_words("as", SYMBOL_INK),
+            syntax_words("true false Some None Ok Err", NUMBER_INK),
+            syntax_words("self Self super", PROPERTY_INK),
+            syntax_words("i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str", TYPE_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=::)"#, TYPE_INK),
+            syntax_mark(r#"[A-Za-z_]\w*(?=\s*\()"#, FUNCTION_INK),
+            syntax_mark(r#"\b[A-Z][A-Z0-9_]*[A-Z0-9]\b(?!\s*\()"#, NUMBER_INK),
+            syntax_mark(r#"\b[A-Z]\w*"#, TYPE_INK),
+            syntax_mark(r#"(?<=\.)[A-Za-z_]\w*"#, PROPERTY_INK)
+        ] },
+        SyntaxState { name: "blockComment", color: COMMENT_INK, rules: [
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "docComment", color: COMMENT_INK, rules: [
+            syntax_enter(r#"/\*"#, "blockComment"),
+            syntax_leave(r#"\*/"#, 0)
+        ] },
+        SyntaxState { name: "rawString", color: STRING_INK, rules: [
+            syntax_leave(r#""\k"#, 0)
+        ] },
+        SyntaxState { name: "rawStringPlain", color: STRING_INK, rules: [
+            syntax_leave(r#"""#, 0)
+        ] },
+        SyntaxState { name: "string", color: STRING_INK, rules: [
+            syntax_mark(r#"\\(?:x\h{2}|u\{\h{1,6}\}|.)"#, NUMBER_INK),
+            syntax_leave(r#"""#, 0)
+        ] }
+    ]
+}

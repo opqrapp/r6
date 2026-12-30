@@ -1,0 +1,166 @@
+namespace outline
+
+@derive(std.Json, Eq)
+priv struct OrganizationAgent {
+    id: str
+    name: str
+    revision: str
+    baseURL: Option<str> = .None
+    model: Option<str> = .None
+    prompt: Option<str> = .None
+}
+
+// A token goes directly to the HTTP body. Never retain it in AgentDraft.
+@derive(std.Json)
+priv struct AgentInput {
+    name: str
+    baseURL: str
+    model: str
+    prompt: str
+    @std.Json(omit_empty)
+    token: Option<str> = .None
+    @std.Json(omit_empty)
+    revision: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct AgentDraft {
+    original: Option<OrganizationAgent> = .None
+    name: str = ""
+    baseURL: str = ""
+    model: str = ""
+    prompt: str = ""
+}
+
+@derive(std.Json)
+priv struct AgentDirectory { agents: Vec<OrganizationAgent> }
+
+@derive(std.Json)
+priv struct AgentTest { revision: str, text: str }
+
+@derive(std.Json)
+priv struct AgentAnswer { text: str }
+
+priv fn agent_valid(agent: OrganizationAgent, admin: bool) -> bool {
+    if !is_uuid(agent.id) || !is_uuid(agent.revision) || !account_name_valid(agent.name) ||
+       agent.name.contains("@") { return false }
+    if !admin { return agent.baseURL.is_none() && agent.model.is_none() && agent.prompt.is_none() }
+    let .Some(url) = agent.baseURL else { return false }
+    let .Some(model) = agent.model else { return false }
+    if agent.prompt is .Some(text) && text.len() > 8192 { return false }
+    !url.is_empty() && url.len() <= 1024 && !model.is_empty() && model.len() <= 256
+}
+
+priv fn agent_address(text: str) -> Option<str> {
+    if text.len() > 1024 || !text.starts_with("https://") || text.contains("\\") ||
+       text.starts_with("https:///") { return .None }
+    for c in text.chars() { if account_space(c) || account_control(c) { return .None } }
+    let .Ok(url) = try std.url.parse(text) else { return .None }
+    if url.host.is_empty() || !url.userinfo.is_empty() || url.query.is_some() || url.fragment.is_some() ||
+       url.port.is_some() { return .None }
+    let end = text.len()
+    while end > 8 && text.byte(end - 1) == 47 { end -= 1 }
+    .Some(text[0..end].clone())
+}
+
+priv fn agent_input(draft: AgentDraft, token: str) -> AgentInput needs { AuthHost } fails { Issue } {
+    let name = account_name(draft.name, true)?
+    let .Some(address) = agent_address(account_trim(draft.baseURL)) else {
+        fail Issue { message: "API 기본 주소에 공개 HTTPS 주소를 입력하세요. 예를 들어 https://api.openai.com/v1 형식입니다." }
+    }
+    let model = account_trim(draft.model)
+    let valid = !model.is_empty() && model.len() <= 256
+    for c in model.chars() { if account_space(c) || account_control(c) { valid = false; break } }
+    if !valid { fail Issue { message: "모델 ID는 공백 없이 256바이트 이내로 입력하세요." } }
+    if draft.prompt.len() > 8192 { fail Issue { message: "지침은 8,192바이트 이내로 입력하세요." } }
+    let value = AgentInput { name, baseURL: address.clone(), model, prompt: draft.prompt.clone() }
+    let secret = account_trim(token)
+    if draft.original is .Some(previous) {
+        if secret.is_empty() && previous.baseURL != .Some(address.clone()) {
+            fail Issue { message: "주소를 바꾸려면 API 토큰을 다시 입력하세요." }
+        }
+        value.revision = .Some(previous.revision.clone())
+    } else if secret.is_empty() { fail Issue { message: "API 토큰을 입력하세요." } }
+    if !secret.is_empty() {
+        if !login_token(std.bytes.of_str(secret)) {
+            fail Issue { message: "API 토큰은 공백 없이 영문, 숫자, 기호로 4,096자 이내로 입력하세요." }
+        }
+        value.token = .Some(move secret)
+    }
+    value
+}
+
+priv fn agent_request(api: AccountAPI, group: AccountOrganization, method: str, suffix: str, body: str)
+        -> Vec<u8> needs { HTTP } fails { Issue } {
+    if group.role != "admin" && (group.role != "member" || method != "GET") { fail invalid_account() }
+    let root = organization_path(group.id)?
+    match try account_http(api, method, "$root/agents$suffix", body) {
+        .Ok(bytes) => bytes
+        .Err(issue) => {
+            let reason = match issue.code {
+                404 => "에이전트를 찾을 수 없습니다. 조직을 새로 고치고 서버가 에이전트를 지원하는지 확인하세요."
+                403 => "조직 관리자만 에이전트를 관리할 수 있습니다."
+                400 => "에이전트의 이름과 공개 HTTPS 주소, 모델 ID, 토큰을 확인하세요."
+                409 => "같은 이름의 에이전트가 있거나 설정이 변경되었습니다. 목록을 새로 고쳐 주세요."
+                413 => "지침과 메시지 길이를 확인하세요."
+                502 => "모델에 연결하지 못했습니다. API 주소와 모델 ID, 토큰을 확인하세요."
+                503 => "서버에서 에이전트를 사용할 수 없습니다. 서버의 토큰 보관 설정을 확인하세요."
+                507 => "조직당 에이전트는 32개까지 추가할 수 있습니다."
+                _ => { fail issue }
+            }
+            fail Issue { message: reason, code: issue.code }
+        }
+    }
+}
+
+priv fn checked_agents(bytes: [u8], admin: bool) -> Vec<OrganizationAgent> fails { Issue } {
+    let page = account_decode<AgentDirectory>(bytes)?
+    if page.agents.len() > 32 { fail invalid_account() }
+    let seen = Set.new<str>()
+    for agent in page.agents {
+        if !seen.insert(agent.id.clone()) || !agent_valid(agent, admin) { fail invalid_account() }
+    }
+    std.mem.take(mut page.agents)
+}
+
+priv fn organization_agents(api: AccountAPI, group: AccountOrganization) -> Vec<OrganizationAgent>
+        needs { HTTP } fails { Issue } {
+    let bytes = agent_request(api, group, "GET", "", "")?
+    checked_agents(bytes, group.role == "admin")?
+}
+
+priv fn organization_change_agent(api: AccountAPI, group: AccountOrganization, previous: Option<OrganizationAgent>,
+                                  input: Option<AgentInput>) -> Vec<OrganizationAgent> needs { HTTP } fails { Issue } {
+    let method = "POST"
+    let suffix = ""
+    let revision: Option<str> = .None
+    if previous is .Some(agent) {
+        if !agent_valid(agent, true) { fail invalid_account() }
+        suffix = "/${agent.id}"
+        revision = .Some(agent.revision.clone())
+        method = "PUT"
+    }
+    let body = ""
+    if input is .Some(change) {
+        if change.revision != revision { fail invalid_account() }
+        body = std.json.encode(change)
+    } else {
+        let .Some(id) = revision else { fail invalid_account() }
+        suffix.push("?revision=$id")
+        method = "DELETE"
+    }
+    let bytes = agent_request(api, group, method, suffix, body)?
+    checked_agents(bytes, true)?
+}
+
+priv fn organization_test_agent(api: AccountAPI, group: AccountOrganization, agent: OrganizationAgent, message: str)
+        -> str needs { HTTP } fails { Issue } {
+    if !agent_valid(agent, true) { fail invalid_account() }
+    let text = account_trim(message)
+    if text.is_empty() || text.len() > 8192 { fail Issue { message: "테스트할 메시지를 8,192바이트 이내로 입력하세요." } }
+    let body = std.json.encode(AgentTest { text, revision: agent.revision.clone() })
+    let bytes = agent_request(api, group, "POST", "/${agent.id}/test", body)?
+    let answer = account_decode<AgentAnswer>(bytes)?
+    if answer.text.is_empty() { fail invalid_account() }
+    move answer.text
+}

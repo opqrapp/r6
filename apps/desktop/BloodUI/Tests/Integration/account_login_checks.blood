@@ -1,0 +1,92 @@
+namespace outline
+
+priv fn account_login_fixture()
+        needs { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost,
+                Defaults, Helper, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let api = fixture_account(f, f.token, "Login")?
+    let suite = "com.opqrapp.r6.dev.${uuid()}.sync"
+    let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+    let b = Backend { api: api.clone(), profile: account_me(api)?, library: Library { app }, suite: suite.clone(),
+                      next_id: fixture_worker(), auth: AuthState { subtitle: "테스트" } }
+    defer {
+        stop_backend(mut b)
+        WorktreeFixture.clear(std.bytes.of_str(suite))
+    }
+    worktree_saved_login(mut b)?
+    let .Err(issue) = try account_me(api) else { fail invalid_account() }
+    assert issue.code == 401
+}
+
+test "live account login restores Google profile and edits the first document before safe logout" {
+    provide { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost,
+              Defaults, Helper, ChannelStorage, DocumentImages, FindText } {
+        if (try account_login_fixture()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+priv shareable extern service ProfileImage {
+    fn png(mut out: [u8]) -> u64 = "dp_profile_png"
+    fn sample(key: u64) -> u64 = "dp_profile_sample"
+}
+
+test "account portrait centers a wide PNG into a 96 point circle and rejects stale replies" {
+    provide { ProfileImage, AuthHost } {
+        let png = Vec.filled<u8>(65536, 0)
+        let size = ProfileImage.png(mut png)
+        assert size > 0 && size <= png.len()
+        png.truncate(size)
+        AuthHost.picture_start(92)
+        assert !AuthHost.picture_store(91, png)
+        assert AuthHost.picture_store(92, png)
+        assert ProfileImage.sample(91) == 0 && ProfileImage.sample(92) == 2
+        AuthHost.picture_start(0)
+        assert ProfileImage.sample(92) == 0
+    }
+}
+
+test "account login distinguishes browser cancellation, local errors and noncancellable logout" {
+    let b = Backend {}
+    assert (try current_space(b)) is .Err(_)
+    show_account_prompt(mut b, "")
+    assert !b.message.is_empty() && b.auth.prompt is .Some(idle) && !idle.busy
+    b.auth.pending = 1
+    b.auth.stage = "login"
+    show_account_prompt(mut b, "브라우저 대기")
+    assert b.auth.prompt is .Some(waiting) && waiting.cancellable && waiting.busy
+    b.api.local = true
+    b.auth.pending = 0
+    show_account_prompt(mut b, "로컬 오류")
+    assert b.auth.prompt is .Some(local) && local.local && !local.busy && b.message == "로컬 오류"
+    b.auth.pending = 2
+    b.auth.stage = "logout"
+    show_account_prompt(mut b, "로그아웃 중")
+    assert b.auth.prompt is .Some(locked) && !locked.cancellable && locked.busy
+}
+
+test "account login parses a fractional deadline and optional Google profile fields" {
+    let profile = account_test_profile()
+    assert !account_profile_valid(profile, ACCOUNT_BOB)
+    let photo = GoogleProfile { name: .Some("홍길동"), picture: .Some("https://example.invalid/avatar") }
+    let reply = AccountLoginReply { userID: ACCOUNT_ALICE, sessionToken: "session",
+                                    expiresAt: "2026-01-01T00:00:00.123456Z", googleProfile: .Some(photo.clone()) }
+    let .Ok(base) = try account_deadline("2026-01-01T00:00:00Z") else { assert false; return }
+    let .Ok(auth) = try account_credentials(std.bytes.of_str(std.json.encode(reply)), base) else { assert false; return }
+    assert auth.expiresAt > base - ACCOUNT_EPOCH && auth.googleProfile == .Some(photo.clone())
+    let .Ok(name) = try std.json.decode<GoogleProfile>("{\"name\":\"홍길동\"}") else { assert false; return }
+    assert name.name == photo.name && name.picture.is_none()
+    assert login_connection_lost(-1009) && !login_connection_lost(-1202)
+}
+
+test "account server error codes are only valid with their corresponding HTTP status" {
+    let capacity = std.bytes.of_str("{\"error\":\"workspace-limit\"}")
+    let storage = std.bytes.of_str("{\"error\":\"storage-limit\"}")
+    let google = std.bytes.of_str("{\"error\":\"google-not-configured\"}")
+    assert account_http_failure(507, capacity).message.contains("워크스페이스 수")
+    assert account_http_failure(507, storage).message.contains("저장 공간")
+    assert account_http_failure(507, google).message == account_http_failure(507, []).message
+    assert account_http_failure(503, google).message.contains("OAuth")
+    assert account_http_failure(503, capacity).message == account_http_failure(503, []).message
+}

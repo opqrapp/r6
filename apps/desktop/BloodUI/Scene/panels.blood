@@ -1,7 +1,7 @@
 namespace outline
 
 @derive(std.Json)
-priv struct PanelState { rows: Vec<PanelRow>, pending: bool, switched: bool, jump: u64, line: u64,
+priv struct PanelState { rows: Vec<PanelRow> = [], pending: bool = false, switched: bool = false, jump: u64 = 0, line: u64 = 0,
     start: u64 = 0, length: u64 = 0, thread: u64 = 0
     activatedItem: u64 = 0, openedFile: u64 = 0
     transferredFrom: u64 = 0, transferredSpace: u64 = 0, transferred: Vec<u64> = []
@@ -258,13 +258,4 @@ priv fn prompt_title(op: u64) -> str {
         189 => "원본을 없애고 대상에 이동하려면 ‘이동’을 입력하세요"
         _ => organization_prompt(op)
     }
-}
-
-priv fn updates_panel(mut app: Editor, op: u64) -> bool needs { Store } {
-    let (ok, data) = request(25, op, 0, "")
-    if !ok { return false }
-    let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
-    if op == 0 && std.json.encode(result.rows) == std.json.encode(app.shell.rows) { return false }
-    app.shell.rows = move result.rows
-    true
 }

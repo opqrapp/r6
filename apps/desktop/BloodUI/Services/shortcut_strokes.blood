@@ -1,0 +1,170 @@
+namespace outline
+
+priv fn binding_stroke(key: KeyBinding) -> ShortcutStroke {
+    ShortcutStroke { key: key.key.clone(), mods: key.mods, second: key.second.clone(), second_mods: key.second_mods }
+}
+
+priv fn normalized_stroke(raw: ShortcutStroke) -> Option<ShortcutStroke> {
+    let result = raw.clone()
+    result.mods = normalized_mods(raw.key, raw.mods)?
+    result.key = std.text.lower(raw.key)
+    if raw.second.is_empty() { result.second_mods = 0 }
+    else {
+        result.second_mods = normalized_mods(raw.second, raw.second_mods)?
+        result.second = std.text.lower(raw.second)
+    }
+    .Some(move result)
+}
+
+priv fn normalized_mods(key: str, mods: u64) -> Option<u64> {
+    if mods > 15 || key.is_empty() || std.text.decode_char(key, 0).len != key.len() { return .None }
+    let lower = std.text.lower(key)
+    if lower.is_empty() || std.text.decode_char(lower, 0).len != lower.len() { return .None }
+    .Some(if key == lower { mods } else { mods | 2 })
+}
+
+priv fn shortcut_modifier(word: str) -> u64 {
+    if word == "command" || word == "cmd" || word == "meta" { return 1 }
+    if word == "shift" { return 2 }
+    if word == "option" || word == "alt" { return 4 }
+    if word == "control" || word == "ctrl" { return 8 }
+    0
+}
+
+priv const SPECIAL_KEYS: [str; 14] = [
+    "\t", "\r", " ", "\u{1b}", "\u{7f}", "\u{f728}", "\u{f729}", "\u{f72b}",
+    "\u{f72c}", "\u{f72d}", "\u{f700}", "\u{f701}", "\u{f702}", "\u{f703}"
+]
+priv const SHORTCUT_NAMES: [str; 14] = [
+    "tab", "enter", "space", "escape", "backspace", "delete", "home", "end",
+    "pageup", "pagedown", "up", "down", "left", "right"
+]
+priv const SHORTCUT_LABELS: [str; 14] = [
+    "Tab", "Return", "Space", "Esc", "⌫", "⌦", "Home", "End", "PageUp", "PageDown", "↑", "↓", "←", "→"
+]
+
+priv fn function_number(key: str) -> u64 {
+    if key.is_empty() { return 0 }
+    let code = std.text.scalar_at(key, 0).to_u64()
+    if code >= 0xf704 && code <= 0xf716 { code - 0xf703 } else { 0 }
+}
+
+priv fn shortcut_key_name(key: str, display: bool) -> str {
+    for i in 0..SPECIAL_KEYS.len() {
+        if SPECIAL_KEYS[i] == key {
+            return if display { SHORTCUT_LABELS[i].clone() } else { SHORTCUT_NAMES[i].clone() }
+        }
+    }
+    let number = function_number(key)
+    if number != 0 { return if display { "F$number" } else { "f$number" } }
+    if display { std.text.upper(key) } else { key.clone() }
+}
+
+priv fn shortcut_label(stroke: ShortcutStroke, display: bool) -> str {
+    let result = shortcut_part(stroke.key, stroke.mods, display)
+    if !stroke.second.is_empty() {
+        result.push(" ")
+        result.push(shortcut_part(stroke.second, stroke.second_mods, display))
+    }
+    result
+}
+
+priv fn shortcut_part(key: str, mods: u64, display: bool) -> str {
+    if key.is_empty() { return "" }
+    let result = ""
+    if display { result.push(stroke_label("", mods)) }
+    else {
+        if mods & 8 != 0 { result.push("ctrl+") }
+        if mods & 2 != 0 { result.push("shift+") }
+        if mods & 4 != 0 { result.push("alt+") }
+        if mods & 1 != 0 { result.push("cmd+") }
+    }
+    result.push(shortcut_key_name(key, display))
+    result
+}
+
+priv fn settings_key(name: str) -> Option<str> {
+    if name == "return" { return .Some("\r") }
+    if name == "esc" { return .Some("\u{1b}") }
+    if name.len() == 1 { return .Some(name.clone()) }
+    for i in 0..SHORTCUT_NAMES.len() {
+        if SHORTCUT_NAMES[i] == name { return .Some(SPECIAL_KEYS[i].clone()) }
+    }
+    if name.starts_with("f") {
+        for i in 1..20 {
+            if name == "f$i" { return .Some(std.text.from_scalar((0xf703 + i).to_u32())) }
+        }
+    }
+    .None
+}
+
+priv fn shortcut_words(text: str) -> Vec<str> {
+    let words = Vec.new<str>()
+    let start = 0u64
+    for pair in text.char_indices() {
+        if !std.text.is_whitespace(pair.1) { continue }
+        if pair.0 > start { words.push(text[start..pair.0].clone()) }
+        start = pair.0 + std.text.scalar_len(text.byte(pair.0))
+    }
+    if start < text.len() { words.push(text[start..text.len()].clone()) }
+    words
+}
+
+priv fn settings_stroke(value: str) -> Option<ShortcutStroke> {
+    let parts = shortcut_words(std.text.lower(value))
+    if parts.is_empty() || parts.len() > 2 { return .None }
+    let result = ShortcutStroke {}
+    for i in 0..parts.len() {
+        let fields = parts[i].split("+")
+        if fields.is_empty() { return .None }
+        let end = fields.len() - 1
+        let key = settings_key(fields[end])?
+        let mods = 0u64
+        for j in 0..end {
+            let bit = shortcut_modifier(fields[j])
+            if bit == 0 || mods & bit != 0 { return .None }
+            mods |= bit
+        }
+        if i == 0 { result.key = move key; result.mods = mods }
+        else { result.second = move key; result.second_mods = mods }
+    }
+    .Some(move result)
+}
+
+priv fn recordable_key(key: str) -> bool {
+    if function_number(key) != 0 { return true }
+    for value in SPECIAL_KEYS { if key == value { return true } }
+    key.len() == 1 && r#"abcdefghijklmnopqrstuvwxyz0123456789-=[],./;'\"#.contains(key)
+}
+
+priv fn reserved_key(key: str, mods: u64) -> bool {
+    if key == " " || (key == "\t" && mods & 1 != 0) { return mods != 0 }
+    if mods & 1 == 0 { return false }
+    (mods == 5 && key == "d") || (mods == 9 && (key == "q" || key == "f")) ||
+        (mods & 2 != 0 && "3456q".contains(key))
+}
+
+priv fn rejected_shortcut(stroke: ShortcutStroke) -> str {
+    let key = stroke.key.clone()
+    if !recordable_key(key) || (function_number(key) == 0 && stroke.mods & 9 == 0) {
+        return "첫 키에 ⌘ 또는 ⌃를 함께 누르거나 기능 키를 사용하세요."
+    }
+    if !stroke.second.is_empty() {
+        if !recordable_key(stroke.second) || stroke.second == "\u{1b}" ||
+           (stroke.second == "\r" && stroke.second_mods == 0) {
+            return "두 번째 키로 사용할 수 없는 조합입니다."
+        }
+        if reserved_key(stroke.second, stroke.second_mods) { return "macOS에서 사용하는 단축키입니다." }
+    }
+    if stroke.mods == 1 && (key == "[" || key == "]") {
+        return "본문 들여쓰기와 내어쓰기에 사용하는 단축키입니다."
+    }
+    if reserved_key(key, stroke.mods) { return "macOS에서 사용하는 단축키입니다." }
+    if key == "\r" || key == "\u{1b}" { return "입력 확정이나 취소에 사용하는 키입니다." }
+    ""
+}
+
+priv fn overlapping_keys(a: ShortcutStroke, b: ShortcutStroke) -> bool {
+    !a.key.is_empty() && a.key == b.key && a.mods == b.mods &&
+        (a.second.is_empty() || b.second.is_empty() || (a.second == b.second && a.second_mods == b.second_mods))
+}

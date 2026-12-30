@@ -1,0 +1,171 @@
+namespace outline
+
+priv fn stop_jobs(mut b: Backend) needs { Disk, Workers } {
+    for key in [b.startup, b.refresh, b.admin.worker] { if key != 0 { worker_cancel(key) } }
+    release_admin_leases(mut b.admin)
+    b.startup = 0
+    b.refresh = 0
+    b.admin = Administration {}
+    b.opening_search = .None
+    stop_presence_visit(mut b)
+    sync_stop(mut b, 0)
+    private_stop(mut b)
+    discussion_stop(mut b)
+    organization_cancel(mut b)
+    transfer_cancel(mut b)
+    reset_search(mut b)
+    reset_backend_previews(mut b)
+    reset_attachments(mut b)
+    b.clipboard = DesktopClipboard {}
+}
+
+priv fn stop_backend(mut b: Backend) needs { SQLite, Disk, Workers, AuthHost, Helper } {
+    let message = ""
+    if b.saving != 0 {
+        let id = b.saving
+        if (try collect_save(mut b, id, true)) is .Err(issue) { message = issue.message.clone() }
+    }
+    stop_jobs(mut b)
+    clear_account_session(mut b, false)
+    release_spaces(mut b)
+    Helper.stop()
+    // Do not recycle worker tickets while a cancelled queue may still complete.
+    b = Backend { next_id: b.next_id, message }
+}
+
+priv fn command_sync(mut b: Backend, retry: bool)
+    needs { Disk, SQLite, Workers, Defaults, AuthHost, RankEntropy } fails { Issue } {
+    if retry && (b.phase == "failed" || b.phase == "locked") {
+        if b.api.user.is_empty() { let _ = account_panel(mut b, 16, 0, 0, "")? }
+        else {
+            b.phase = "opening"
+            let app = b.library.app.clone()
+            start_library(mut b, app)?
+        }
+        return
+    }
+    let space = current_space(b)?
+    if sync_binding(space.db)?.is_none() { fail Issue { message: "이 워크스페이스는 이 Mac에만 저장됩니다." } }
+    discussion_stop(mut b)
+    private_stop(mut b)
+    stop_presence_visit(mut b)
+    b.paused = !retry && !b.paused
+    setting_write(b.suite, pause_key(space)?, if b.paused { "true" } else { "" }, false)?
+    if b.paused { sync_stop(mut b, space.key) }
+    else {
+        if b.offline { refresh_catalog(mut b)? }
+        sync_start(mut b, space.key)?
+    }
+}
+
+priv fn poll_backend(mut b: Backend)
+    needs { AuthHost, Workers, Disk, Defaults, RankEntropy, SQLite } fails { Issue } {
+    let ready = b.phase == "ready"
+    if account_poll(mut b)? {
+        let app = b.library.app.clone()
+        start_library(mut b, app)?
+    }
+    if ready && b.phase != "ready" { stop_jobs(mut b) }
+    let offline = b.offline
+    poll_library(mut b)?
+    if b.phase != "ready" { return }
+    if offline && !b.offline { let key = b.active; sync_start(mut b, key)? }
+    sync_poll(mut b)?
+    private_poll(mut b)?
+    discussion_poll(mut b)?
+}
+
+priv fn stale_documents(b: Backend) -> Vec<u64> needs { Disk, SQLite } fails { Issue } {
+    let result = Vec.new<u64>()
+    for space in b.spaces {
+        if space.db == 0 { continue }
+        if !space.server.is_empty() { check_copy(space, b.api.user)? }
+        let entries = workspace_index(db_explorer_entries(space)?)
+        for key in b.documents.keys_view() {
+            if space_for(b, key) != space.key || b.saving == key { continue }
+            let .Some(doc) = b.documents.get_view(key) else { continue }
+            if entries.get_view(uuid_for(b, key)) is .Some(entry) && entry.revision == doc.revision { continue }
+            result.push(key)
+        }
+    }
+    result
+}
+
+priv fn backend_state(mut b: Backend) -> str
+    needs { AuthHost, Workers, Disk, Defaults, RankEntropy, SQLite } fails { Issue } {
+    if (try poll_backend(mut b)) is .Err(issue) {
+        if issue.code == 401 {
+            stop_jobs(mut b)
+            account_expire(mut b, b.selected != 0)
+        } else if issue.code == 403 || issue.code == 404 || b.revoked != 0 {
+            b.message = "워크스페이스 접근 권한을 다시 확인해 주세요."
+            if (try space_index(b, b.revoked)) is .Ok(i) {
+                let _ = b.library.denied.insert(b.spaces[i].remote.clone())
+                if (try save_denied(b)) is .Err(error) { b.message.push(" ${error.message}") }
+            }
+            b.revoked = 0
+            stop_jobs(mut b)
+            b.phase = "locked"
+        } else if b.phase == "opening" {
+            b.phase = "failed"
+            b.message = issue.message.clone()
+        } else { fail issue.clone() }
+    }
+    let ready = b.phase == "ready"
+    let stale = if ready { stale_documents(b)? } else { [] }
+    let status = if !b.private_sync.notice.is_empty() { b.private_sync.notice.clone() } else { b.sync.status.clone() }
+    let writable = ready && current_space(b)?.writable
+    std.json.encode(State { phase: b.phase.clone(), portrait: b.auth.badge.portrait, login: b.auth.prompt.clone(),
+                            message: b.message.clone(), sync: status, writable, changed: b.changed || !stale.is_empty(),
+                            stale, unread: if ready { b.discussions.unread } else { 0 },
+                            invitations: if b.offline { 0 } else { b.auth.invitations } })
+}
+
+priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Workers } fails { Issue } {
+    let space = current_space(b)?
+    let entries = workspace_index(db_explorer_entries(space)?)
+    let keys = b.documents.keys()
+    let retained = Set.new<u64>()
+    for key in keys {
+        let owner = space_for(b, key)
+        if handles.contains(key) && (owner != space.key || entries.contains(uuid_for(b, key))) {
+            let _ = retained.insert(owner)
+        } else {
+            let _ = b.documents.remove(key)
+            let _ = b.versions.remove(key)
+            let _ = b.editing.remove(key)
+        }
+    }
+    for i in 0..b.spaces.len() {
+        let previous = b.spaces[i].clone()
+        if previous.db == 0 || previous.key == b.active || retained.contains(previous.key) || previous.recovery { continue }
+        sync_stop(mut b, previous.key)
+        release_choice(previous)
+        b.spaces[i].db = 0
+        b.spaces[i].lease = -1
+        b.spaces[i].personal_db = 0
+    }
+    private_wake(mut b)
+}
+
+priv fn backend_tabs(mut b: Backend, op: u64, id: u64, value: str) -> str
+    needs { SQLite, Defaults, Disk, Workers, RankEntropy } fails { Issue } {
+    if op == 60 {
+        let owner = space_for(b, id)
+        if b.active == owner || !b.documents.contains(id) || b.saving != 0 { fail invalid_entry() }
+        let space = open_cached_space(mut b, owner)?
+        let _ = backend_entry(b, space, id)?
+        activate_choice(mut b, owner)?
+        return backend_catalog(mut b, id)?
+    }
+    let .Ok(keys) = try std.json.decode<Vec<u64>>(value) else { fail invalid_entry() }
+    let handles = Set.new<u64>()
+    for key in keys { let _ = handles.insert(key) }
+    if op == 19 { retain_open(mut b, handles)? }
+    else {
+        let released = for key in b.editing.items_view() { if !handles.contains(key) { break true } } else { false }
+        if released { private_wake(mut b) }
+        b.editing = move handles
+    }
+    ""
+}

@@ -1,0 +1,125 @@
+namespace outline
+
+priv const FIND_TITLE: u64 = 0
+priv const FIND_BODY: u64 = 1
+priv const FIND_ATTACHMENT: u64 = 2
+priv const FIND_COMMENT: u64 = 3
+
+priv struct SearchPart {
+    document: u64
+    row: u64 = 0
+    offset: u64 = 0
+    kind: u64 = FIND_BODY
+    text: str
+}
+
+priv struct SearchOccurrence {
+    index: u64
+    occurrence: u64
+    ranges: Vec<Span>
+}
+
+priv struct MatchPage {
+    limit: u64
+    hits: Vec<SearchOccurrence> = []
+    more: bool = false
+    error: u64 = 0
+}
+
+priv struct SearchGroup {
+    indices: Vec<u64> = []
+    comments: bool = false
+}
+
+// The snapshot is already in outline order. Titles can arrive last and
+// comment threads can arrive separately from their containing row.
+priv fn order_comments(rows: Vec<SearchPart>, indices: Vec<u64>) -> Vec<u64> {
+    let by_row = Map.new<u64, Vec<u64>>()
+    for i in indices {
+        if rows[i].kind != FIND_COMMENT || rows[i].row == 0 { continue }
+        let key = rows[i].row
+        let group = by_row.remove(key) ?? []
+        group.push(i)
+        by_row.insert(key, move group)
+    }
+    let output = Vec.new<u64>()
+    let p = 0u64
+    while p < indices.len() {
+        let i = indices[p]
+        p += 1
+        if rows[i].kind == FIND_COMMENT { continue }
+        let row = rows[i].row
+        let .Some(comments) = by_row.remove(row) else { output.push(i); continue }
+        let parts: Vec<u64> = [i]
+        while p < indices.len() && rows[indices[p]].kind != FIND_COMMENT && rows[indices[p]].row == row {
+            parts.push(indices[p])
+            p += 1
+        }
+        for index in comments { parts.push(index) }
+        // Stable ties preserve attachment name, caption and conversation order.
+        parts.sort_by { a, b => rows[a].offset.cmp(rows[b].offset) }
+        for index in parts { output.push(index) }
+    }
+    for i in indices {
+        if rows[i].kind == FIND_COMMENT && (rows[i].row == 0 || by_row.contains(rows[i].row)) { output.push(i) }
+    }
+    assert output.len() == indices.len()
+    output
+}
+
+priv fn search_groups(rows: Vec<SearchPart>, preferred: u64, deadline: u64) -> Vec<SearchGroup> needs { FindText } {
+    let positions = Map.new<u64, u64>()
+    let groups = Vec.new<SearchGroup>()
+    if preferred != 0 {
+        positions.insert(preferred, 0)
+        groups.push(SearchGroup {})
+    }
+    for i in 0..rows.len() {
+        if i % 128 == 0 && (FindText.cancelled() || FindText.clock() >= deadline) { return [] }
+        let document = rows[i].document
+        let pos = positions.lookup(document) ?? groups.len()
+        if pos == groups.len() {
+            positions.insert(document, pos)
+            groups.push(SearchGroup {})
+        }
+        if rows[i].kind == FIND_TITLE {
+            let .Ok(_) = try groups[pos].indices.insert(0, i) else { assert false; return [] }
+        } else { groups[pos].indices.push(i) }
+        if rows[i].kind == FIND_COMMENT && rows[i].row != 0 { groups[pos].comments = true }
+    }
+    for i in 0..groups.len() {
+        if groups[i].comments { groups[i].indices = order_comments(rows, groups[i].indices) }
+    }
+    groups
+}
+
+// An anchored comment may precede a later occurrence in the same text part.
+priv fn search_precedes(item: SearchPart, last: SearchPart, start: u64) -> bool {
+    item.kind == FIND_COMMENT && item.row != 0 && last.kind == FIND_BODY &&
+        item.document == last.document && item.row == last.row && item.offset < last.offset + start
+}
+
+priv fn search_needs(page: MatchPage, rows: Vec<SearchPart>, index: u64) -> bool {
+    if !page.more { return true }
+    if page.hits.is_empty() { return false }
+    let last: view SearchOccurrence = page.hits[page.hits.len() - 1]
+    search_precedes(rows[index], rows[last.index], last.ranges[0].start)
+}
+
+priv fn append_search_hit(mut page: MatchPage, rows: Vec<SearchPart>, move hit: SearchOccurrence) {
+    let index = page.hits.len()
+    if rows[hit.index].kind == FIND_COMMENT {
+        while index > 0 {
+            let prior: view SearchOccurrence = page.hits[index - 1]
+            if !search_precedes(rows[hit.index], rows[prior.index], prior.ranges[0].start) { break }
+            index -= 1
+        }
+    }
+    if page.hits.len() == page.limit {
+        page.more = true
+        if index == page.limit { return }
+        let _ = page.hits.try_pop()
+    }
+    if index == page.hits.len() { page.hits.push(move hit); return }
+    let .Ok(_) = try page.hits.insert(index, move hit) else { assert false; return }
+}

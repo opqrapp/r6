@@ -1,0 +1,66 @@
+namespace outline
+
+priv fn account_decode<T: std.Json>(bytes: [u8]) -> T fails { Issue } {
+    let .Ok(value) = try std.json.decode_bytes<T>(bytes) else { fail invalid_account() }
+    value
+}
+
+priv fn account_transfer_message(code: str) -> str {
+    match code {
+        "transfer-guest" => "공간 전체를 외부인과 공유 중이라 옮길 수 없어요."
+        "transfer-shared" => "개별 공유 중인 문서가 있어요. 공유를 해제한 뒤 다시 시도하세요."
+        "transfer-published" => "웹에 게시 중인 문서가 있어요. 게시를 중단한 뒤 다시 시도하세요."
+        "transfer-comments" => "댓글이 있는 문서는 옮길 수 없어요."
+        "transfer-unpublished" => "첫 동기화를 마친 뒤 다시 시도하세요."
+        "transfer-referenced" => "다른 문서에서 연결한 항목이에요. 함께 선택하거나 복사하세요."
+        _ => "파일이나 접근 권한이 바뀌었어요. 다시 선택하세요."
+    }
+}
+
+priv fn account_http_failure(status: i64, body: [u8]) -> Issue {
+    if status == 401 { return account_authentication() }
+    if status == 404 { return Issue { code: 404, message: "워크스페이스를 찾을 수 없거나 접근 권한이 없습니다." } }
+    if status == 429 { return Issue { code: 429, message: "요청이 너무 많습니다. 잠시 후 다시 시도하세요." } }
+    if status == 409 || status == 503 || status == 507 {
+        let code = if (try std.json.decode_bytes<Map<str, str>>(body)) is .Ok(fields) {
+            fields.lookup("error") ?? ""
+        } else { "" }
+        if status == 503 && code == "google-not-configured" {
+            return Issue { code: status, message: "서버의 Google 로그인이 설정되지 않았습니다. OAuth 설정을 확인하세요." }
+        }
+        if status == 507 && code == "workspace-limit" {
+            return Issue { code: status, message: "조직에서 만들 수 있는 워크스페이스 수가 한도에 도달했습니다." }
+        }
+        if status == 507 && code == "storage-limit" {
+            return Issue { code: status, message: "서버의 저장 공간이 부족합니다." }
+        }
+        if status == 409 {
+            if code.starts_with("transfer-") { return Issue { code: status, message: account_transfer_message(code) } }
+            return Issue { code: status, message: "요청한 워크스페이스의 등록 정보가 일치하지 않습니다." }
+        }
+    }
+    Issue { code: status, message: "서버에서 요청을 처리하지 못했습니다 ($status)." }
+}
+
+// AccountAPI.server is selected from the current channel before login.
+// Only login routes can be called without credentials.
+priv fn account_http(api: AccountAPI, method: str, path: str, body: str,
+                     view: Option<str> = .None) -> Vec<u8> needs { HTTP } fails { Issue } {
+    if api.server.is_empty() || path.is_empty() || path.starts_with("/") || path.contains("..") ||
+       path.contains("#") { fail invalid_account() }
+    if body.len() > (64u64 << 10) { fail account_size() }
+    let login = path == "auth/google/start" || path == "auth/google/finish"
+    let local = path == "auth/worktree" && api.local && !api.worktree.is_empty()
+    if (login || local) != api.token.is_empty() { fail account_authentication() }
+    let request = HttpRequest {
+        method: method.clone(), url: "${api.server}/v1/$path", token: api.token.clone(), worktree: api.worktree.clone(),
+        roles: path == "me" || path.starts_with("me?"), view: view.clone() ?? "", timeout: 20
+    }
+    let reply = http_send(request, std.bytes.of_str(body))?
+    if reply.status < 200 || reply.status > 299 { fail account_http_failure(reply.status, reply.body) }
+    std.mem.take(mut reply.body)
+}
+
+priv fn account_end_session(api: AccountAPI) needs { HTTP } fails { Issue } {
+    let _ = account_http(api, "DELETE", "session", "")?
+}

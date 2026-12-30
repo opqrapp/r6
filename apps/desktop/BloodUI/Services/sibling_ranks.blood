@@ -1,0 +1,62 @@
+namespace outline
+
+// Keep the longest increasing subsequence separately for each parent. Equal
+// ranks replace the earlier tail, so tie-breaking matches the existing writer.
+priv fn rank_anchors(previous: Vec<str>) -> Option<Vec<str>> {
+    let tails = Vec.new<u64>()
+    let prior = Vec.filled<u64>(previous.len(), previous.len())
+    for i in 0..previous.len() {
+        if previous[i].is_empty() { continue }
+        if !valid_rank(std.bytes.of_str(previous[i])) { return .None }
+        let low = 0u64
+        let high = tails.len()
+        while low < high {
+            let mid = low + (high - low) / 2
+            if previous[tails[mid]] < previous[i] { low = mid + 1 }
+            else { high = mid }
+        }
+        if low > 0 { prior[i] = tails[low - 1] }
+        if low == tails.len() { tails.push(i) }
+        else { tails[low] = i }
+    }
+    let ranks = Vec.filled<str>(previous.len(), "")
+    if !tails.is_empty() {
+        let index = tails[tails.len() - 1]
+        while index < previous.len() {
+            ranks[index] = previous[index].clone()
+            index = prior[index]
+        }
+    }
+    .Some(move ranks)
+}
+
+priv fn fill_ranks(mut ranks: Vec<str>, start: u64, end: u64) -> bool needs { RankEntropy } {
+    assert start < end && end <= ranks.len()
+    let left = if start == 0 { "" } else { ranks[start - 1].clone() }
+    let right = if end == ranks.len() { "" } else { ranks[end].clone() }
+    let .Some(base) = rank_base(left, right, end - start) else { return false }
+    if start + 1 == end { ranks[start] = "${base}8"; return true }
+    for i in start..end {
+        let index = rank_hex(i - start)
+        ranks[i] = "${base}${index}8"
+    }
+    true
+}
+
+priv fn sibling_ranks(previous: Vec<str>) -> Option<Vec<str>> needs { RankEntropy } {
+    let ranks = rank_anchors(previous)?
+    let size = ranks.len()
+    let start = 0u64
+    while start < size {
+        if !ranks[start].is_empty() { start += 1; continue }
+        let end = start + 1
+        while end < size && ranks[end].is_empty() { end += 1 }
+        if !fill_ranks(mut ranks, start, end) {
+            // The gap exhausted its precision budget. Rebalance only this parent.
+            if !fill_ranks(mut ranks, 0, size) { return .None }
+            break
+        }
+        start = end
+    }
+    .Some(move ranks)
+}

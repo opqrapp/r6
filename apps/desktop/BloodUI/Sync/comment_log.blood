@@ -1,0 +1,183 @@
+namespace outline
+
+@derive(Eq, std.Json)
+priv struct DraftComment { operation: CommentPost, createdAt: f64 }
+
+@derive(Eq, std.Json)
+priv struct CommentAuthor {
+    seq: i64
+    authorID: str
+    authorEmail: str
+    isAgent: bool = false
+    createdAt: f64
+}
+
+priv struct CommentRecord {
+    post: CommentPost
+    author: CommentAuthor
+    delivery: u64 = 0
+    seen: bool = false
+}
+
+priv struct CommentLog { user: str, scope: str, document: str, local: bool }
+
+priv struct CommentConversation {
+    records: Vec<CommentRecord>
+    stamps: Vec<CommentStamp>
+    state: ThreadPreview
+}
+
+priv fn comment_log(db: u64) -> CommentLog needs { SQLite } fails { Issue } {
+    let id = db_workspace_id(db)?
+    let user = id.clone()
+    let server = ""
+    let workspace = ""
+    let org = ""
+    let document = ""
+    let local = true
+    if db_binding(db)? is .Some(binding) {
+        server = binding.server.clone()
+        workspace = binding.workspace.clone()
+        local = false
+        if binding.account is .Some(account) {
+            user = account.user.clone()
+            org = account.org.clone()
+            document = account.document.clone()
+            local = account.local_only
+        }
+    }
+    let fields: Vec<str> = [id, server, workspace, user.clone(), org, if local { "local" } else { "account" }]
+    if !document.is_empty() { fields.push(document.clone()) }
+    let scope = sha_hex(std.bytes.of_str(std.text.join(fields, "\0")))
+    CommentLog { user, scope, document, local }
+}
+
+priv fn comment_schema(db: u64) needs { SQLite } fails { Issue } {
+    if db_table(db, "comment_log")? { return }
+    db_exec(db, r#"
+        CREATE TABLE IF NOT EXISTS comment_log (
+            scope TEXT NOT NULL, id TEXT NOT NULL, thread TEXT NOT NULL, document TEXT NOT NULL,
+            seq INTEGER NOT NULL CHECK(seq>=0), event TEXT NOT NULL,
+            delivery TEXT NOT NULL CHECK(delivery IN ('sent','pending','failed')),
+            seen INTEGER NOT NULL CHECK(seen IN (0,1)), PRIMARY KEY(scope,id)
+        ) STRICT;
+        CREATE UNIQUE INDEX IF NOT EXISTS comment_seq ON comment_log(scope,seq) WHERE seq>0;
+        CREATE INDEX IF NOT EXISTS comment_thread ON comment_log(scope,thread);
+        CREATE INDEX IF NOT EXISTS comment_document ON comment_log(scope,document);
+        CREATE INDEX IF NOT EXISTS comment_outbox ON comment_log(scope) WHERE delivery='pending';
+    "#)?
+}
+
+priv fn comment_decode(text: str, log: CommentLog) -> CommentRecord fails { Issue } {
+    let .Ok(post) = try std.json.decode<CommentPost>(text) else { fail sync_invalid() }
+    let .Ok(author) = try std.json.decode<CommentAuthor>(text) else { fail sync_invalid() }
+    if author.seq < 0 || !is_uuid(author.authorID) || author.authorEmail.len() > 512 ||
+       !comment_text(author.authorEmail, false) || author.authorEmail.contains("\n") || author.authorEmail.contains("\t") ||
+       check_post(post) != COMMENT_VALID || (!log.document.is_empty() && post.documentID != log.document) {
+        fail sync_invalid()
+    }
+    CommentRecord { post, author }
+}
+
+// Comment operations and author metadata share one flat record in older
+// SQLite logs and on the wire. Never include local delivery flags.
+priv fn comment_encode(record: CommentRecord) -> str {
+    let body = std.json.encode(record.post)
+    let sender = std.json.encode(record.author)
+    "${body[0..body.len() - 1]},${sender[1..sender.len()]}"
+}
+
+priv fn comment_insert(db: u64, log: CommentLog, record: CommentRecord) needs { SQLite } fails { Issue } {
+    let sql = "INSERT INTO comment_log(scope,id,thread,document,seq,event,delivery,seen) VALUES(?,?,?,?,?,?,?,?)"
+    let op = record.post
+    let status = if record.delivery == 0 { "sent" } else if record.delivery == 1 { "pending" } else { "failed" }
+    let changed = db_apply(db, sql, [.Some(log.scope.clone()), .Some(op.id.clone()), .Some(op.threadID.clone()),
+                   .Some(op.documentID.clone()), .Some("${record.author.seq}"), .Some(comment_encode(record)),
+                   .Some(status), .Some(if log.user == record.author.authorID { "1" } else { "0" })])?
+    if changed != 1 { fail corrupt_data() }
+}
+
+priv fn local_comment(db: u64, document: str, row: str, created: f64, quote: str, body: str)
+    -> str needs { SQLite, RankEntropy } fails { Issue } {
+    let log = comment_log(db)?
+    if !log.local { fail sync_invalid() }
+    let id = uuid()
+    let anchor = CommentAnchor { segments: [CommentFragment { rowID: row.clone(), start: 0, quote: quote.clone() }] }
+    let post = CommentPost { id: id.clone(), threadID: id.clone(), documentID: document.clone(),
+                             anchor: .Some(anchor), body: .Some(body.clone()) }
+    if check_post(post) != COMMENT_VALID { fail sync_invalid() }
+    let author = CommentAuthor { seq: 0, authorID: log.user.clone(), authorEmail: "", createdAt: created }
+    comment_schema(db)?
+    comment_insert(db, log, CommentRecord { post, author })?
+    id
+}
+
+priv fn replay_comments(move records: Vec<CommentRecord>, user: str) -> CommentConversation fails { Issue } {
+    if records.is_empty() || records[0].post.anchor.is_none() { fail corrupt_data() }
+    let facts = Vec.with_capacity<CommentFact>(records.len())
+    let indices = Map.new<str, u64>()
+    let root = records[0].post
+    for i in 0..records.len() {
+        let item = records[i]
+        let op = item.post
+        if op.documentID != root.documentID || op.threadID != root.id || indices.contains(op.id) { fail corrupt_data() }
+        let target = if op.targetID is .Some(id) { indices.lookup(id) ?? records.len() } else { records.len() }
+        indices.insert(op.id.clone(), i)
+        let same = target < i && records[target].author.authorID == item.author.authorID
+        let assigned = (root.assignment ?? false) && op.mentions == root.mentions && op.agentRevisions.is_none()
+        facts.push(CommentFact { date: item.author.createdAt, sequence: item.author.seq, delivery: item.delivery,
+                   target, root: op.anchor.is_some(), has_target: op.targetID.is_some(), same_author: same,
+                   mine: item.author.authorID == user, mentioned: op.mentions.contains(user), assigned,
+                   has_body: op.body.is_some(), resolves: op.resolved.is_some(), resolved: op.resolved ?? false,
+                   deletes: op.deleted ?? false, seen: item.seen })
+    }
+    let stamps = Vec.filled<CommentStamp>(facts.len(), CommentStamp {})
+    let state = ThreadPreview {}
+    if !comment_thread(facts, mut stamps, mut state) { fail corrupt_data() }
+    CommentConversation { records, stamps, state }
+}
+
+priv struct CommentGroups {
+    order: Vec<str> = []
+    records: Map<str, Vec<CommentRecord>> = Map.new<str, Vec<CommentRecord>>()
+}
+
+priv fn group_comment(mut groups: CommentGroups, move record: CommentRecord) {
+    let id = record.post.threadID.clone()
+    let events = groups.records.remove(id) ?? []
+    if events.is_empty() { groups.order.push(id.clone()) }
+    events.push(move record)
+    groups.records.insert(id, move events)
+}
+
+priv fn comment_threads(db: u64, log: CommentLog, document: str, thread: str)
+    -> Vec<CommentConversation> needs { SQLite } fails { Issue } {
+    let result = Vec.new<CommentConversation>()
+    if !db_table(db, "comment_log")? { return result }
+    let sql = "SELECT event,delivery,seen FROM comment_log WHERE scope=?"
+    let values: Vec<Option<str>> = [.Some(log.scope.clone())]
+    if !document.is_empty() { sql.push(" AND document=?"); values.push(.Some(document.clone())) }
+    if !thread.is_empty() { sql.push(" AND thread=?"); values.push(.Some(thread.clone())) }
+    sql.push(" ORDER BY seq=0,seq,rowid")
+    let groups = CommentGroups {}
+    for row in db_query(db, sql, values)? {
+        let record = comment_decode(row.string(0)?, log)?
+        record.delivery = match row.string(1)? {
+            "sent" => 0u64
+            "pending" => 1u64
+            "failed" => 2u64
+            _ => { fail corrupt_data() }
+        }
+        record.seen = row.number(2)? != 0
+        group_comment(mut groups, move record)
+    }
+    for id in groups.order {
+        let events = groups.records.remove(id) ?? []
+        let conversation = replay_comments(move events, log.user)?
+        let visible = for item in conversation.stamps {
+            if item.message && !item.removed { break true }
+        } else { false }
+        if visible { result.push(move conversation) }
+    }
+    result
+}

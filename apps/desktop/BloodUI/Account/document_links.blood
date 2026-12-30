@@ -1,0 +1,112 @@
+namespace outline
+
+// A link is a locator. It never carries an account, server, private workspace
+// identifier or access token. The server must still authorize each open.
+@derive(std.Json, Eq)
+priv struct DocumentLink {
+    document: str
+    key: str
+    row: str = ""
+    server: u64 = CHANNEL_DEV
+}
+
+priv fn document_locator(remote: AccountWorkspace, document: str) -> Option<str> {
+    if !remote.published || remote.role.is_none() || remote.deleted == .Some(true) { return .None }
+    if remote.document is .Some(scoped) {
+        if scoped != document { return .None }
+        return remote.document_key.clone()
+    }
+    .Some(sha_hex(std.bytes.of_str("r6-doc-v1/${remote.id}/$document")))
+}
+
+priv fn valid_document_link(link: DocumentLink) -> bool {
+    is_uuid(link.document) && publication_digest(link.key) && (link.row.is_empty() || is_uuid(link.row))
+}
+
+priv fn link_text(link: DocumentLink, scheme: str) -> str {
+    let prefix = match link.server {
+        CHANNEL_PROD => "r6://open/"
+        CHANNEL_BETA => "r6://beta/"
+        _ => "$scheme://open/"
+    }
+    let tail = if link.row.is_empty() { "" } else { "/${link.row}" }
+    "$prefix${link.document}/${link.key}$tail"
+}
+
+priv fn parse_document_link(text: str, channel: u64, scheme: str) -> Option<DocumentLink> {
+    if text.len() > 256 { return .None }
+    let previous = "r6-beta://open/"
+    let legacy = channel == CHANNEL_PROD && text.starts_with(previous)
+    let server = if channel == CHANNEL_PROD && text.starts_with("r6://open/") { CHANNEL_PROD }
+        else if legacy || (channel == CHANNEL_PROD && text.starts_with("r6://beta/")) { CHANNEL_BETA }
+        else if channel == CHANNEL_DEV && text.starts_with("$scheme://open/") { CHANNEL_DEV }
+        else { return .None }
+    let parts = text.split("/")
+    if parts.len() != 5 && parts.len() != 6 { return .None }
+    let row = if parts.len() == 6 { parts[5].clone() } else { "" }
+    let link = DocumentLink { document: parts[3].clone(), key: parts[4].clone(), row, server }
+    let expected = if legacy { "r6://beta/${text[previous.len()..]}" } else { text.clone() }
+    if !valid_document_link(link) || link_text(link, scheme) != expected { return .None }
+    .Some(link)
+}
+
+priv fn invitation_link(text: str, channel: u64, scheme: str) -> bool {
+    if channel == CHANNEL_PROD { return text == "r6://invitations" || text == "r6://beta/invitations" }
+    channel == CHANNEL_DEV && text == "$scheme://invitations"
+}
+
+@export("r6_invitation_link")
+pub fn native_invitation_link(bytes: [u8]) -> bool {
+    if bytes.len() > 256 { return false }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return false }
+    provide { ChannelStorage } {
+        let .Some(bundle) = channel_value(0, []) else { return false }
+        invitation_link(text, channel_number(bundle, worktree_mode(bundle) != 0), channel_value(3, []) ?? "r6-dev")
+    }
+}
+
+priv fn copy_document_link(b: Backend, document: u64, row: u64) -> str needs { SQLite, ChannelStorage } fails { Issue } {
+    let space = current_space(b)?
+    let entry = organization_item(b, space, document)?
+    let .Some(cached) = b.documents.get_view(document) else { fail invalid_entry() }
+    if entry.personal || space.local_only || cached.revision != entry.revision {
+        fail Issue { message: "동기화된 일반 문서를 선택하세요." }
+    }
+    let line = if row == 0 { "" } else { cached.ids.lookup(row) ?? "" }
+    if row != 0 && line.is_empty() { fail invalid_entry() }
+    for remote in b.available {
+        if remote.id != space.remote { continue }
+        let .Some(key) = document_locator(remote, entry.id) else { fail invalid_entry() }
+        let link = DocumentLink { document: entry.id.clone(), key, row: line.clone(), server: b.auth.server }
+        if !valid_document_link(link) { fail invalid_entry() }
+        return link_text(link, account_scheme())
+    }
+    fail invalid_entry()
+}
+
+priv fn account_scheme() -> str needs { ChannelStorage } {
+    channel_value(3, []) ?? "r6-dev"
+}
+
+priv fn account_link_channel(api: AccountAPI) -> u64 needs { ChannelStorage } {
+    channel_number(channel_value(0, []) ?? "", !api.worktree.is_empty())
+}
+
+priv fn link_destination(link: DocumentLink, spaces: Vec<AccountWorkspace>) -> AccountWorkspace fails { Issue } {
+    let found: Option<AccountWorkspace> = .None
+    for space in spaces {
+        if document_locator(space, link.document) != .Some(link.key.clone()) { continue }
+        if found.is_some() { fail invalid_account() }
+        found = .Some(space.clone())
+    }
+    let .Some(remote) = found else {
+        fail Issue { message: "이 계정에서 열 수 없는 문서입니다. 소유자에게 초대를 요청하거나 로그인 계정을 확인하세요." }
+    }
+    remote
+}
+
+priv fn verify_document_link(api: AccountAPI, link: DocumentLink) -> AccountWorkspace needs { HTTP } fails { Issue } {
+    let remote = link_destination(link, account_workspaces(api, "", false)?)?
+    let _ = account_collaborators(api, ShareScope { workspace: remote.id.clone(), document: link.document.clone() })?
+    remote
+}

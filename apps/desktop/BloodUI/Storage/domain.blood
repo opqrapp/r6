@@ -1,0 +1,111 @@
+namespace outline
+
+@derive(Eq, std.Json)
+priv struct Issue { message: str, code: i64 = 0 }
+
+@derive(Eq, std.Json)
+priv struct WorkspaceEntry {
+    id: str
+    name: str
+    parent: Option<str> = .None
+    kind: str
+    revision: i64 = 0
+    asset: Option<str> = .None
+    personal: bool = false
+    draft: bool = false
+}
+
+@derive(Eq, std.Json)
+priv struct WorkspaceRow {
+    id: str
+    depth: u64
+    content: Vec<StoredPart>
+}
+
+@derive(Eq, std.Json)
+priv struct WorkspaceAccount {
+    user: str
+    org: str
+    local_only: bool
+    document: str = ""
+}
+
+@derive(Eq, std.Json)
+priv struct SyncBinding {
+    server: str
+    workspace: str
+    account: Option<WorkspaceAccount> = .None
+}
+
+// Connection handles belong to the thread that opened the store. Reopen
+// using root for readers, snapshots and writers on other executors.
+priv struct Workspace {
+    id: str
+    name: str
+    root: str
+    db: u64
+    personal_db: u64 = 0
+    personal_root: str = ""
+    personal_id: str = ""
+    key: u64 = 0
+    remote: str = ""
+    server: str = ""
+    org: str = ""
+    grant: str = ""
+    writable: bool = true
+    organize: bool = true
+    personal: bool = false
+    published: bool = false
+    local_only: bool = false
+    lease: i64 = -1
+    default_space: bool = false
+    recovery: bool = false
+    shared: bool = false
+    request_id: str = ""
+    role: str = ""
+    selection: u64 = 0
+}
+
+priv fn uuid() -> str needs { RankEntropy } {
+    let id = std.text.ascii_upper_str(rank_nonce())
+    "${id[0..8]}-${id[8..12]}-${id[12..16]}-${id[16..20]}-${id[20..32]}"
+}
+
+priv fn is_uuid(id: str) -> bool {
+    if id.len() != 36 { return false }
+    let .Ok(value) = try std.Uuid.parse(id) else { return false }
+    std.text.ascii_upper_str(value.text()) == id
+}
+
+priv fn sha_hex(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+priv fn workspace_valid_name(name: str) -> bool {
+    if name == "." || name == ".." || name.trim().is_empty() { return false }
+    for c in name.chars() {
+        if c == 47 || c == 92 || c < 32 || (c >= 127 && c <= 159) { return false }
+    }
+    true
+}
+
+priv fn navigation_title(row: WorkspaceRow) -> str {
+    let text = ""
+    for part in row.content {
+        if part.kind == "style" { continue }
+        if part.kind == "text" {
+            if part.text is .Some(value) { text.push(value) }
+        } else if part.caption is .Some(caption) { text.push(caption) }
+        else if part.name is .Some(name) { text.push(name) }
+        else { text.push("첨부") }
+    }
+    let label = text.trim()
+    if label.is_empty() { return "빈 행" }
+    if !row.content.is_empty() && row.content[0].style == .Some(CODE_STYLE) {
+        for pair in label.char_indices() {
+            let c = pair.1
+            if (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 {
+                return label[0..pair.0].trim().clone()
+            }
+        }
+    }
+    label.clone()
+}

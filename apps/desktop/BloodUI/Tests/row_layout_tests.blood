@@ -1,0 +1,36 @@
+namespace outline
+
+test "database traversal respects binary sibling order and rejects detached cycles" {
+    let order = Vec.filled<ReadRow>(5, ReadRow { index: 0, depth: 0 })
+    assert row_preorder([0, 0, 1, 1, 3], mut order)
+    assert order[0].index == 0 && order[0].depth == 0
+    assert order[1].index == 2 && order[1].depth == 1
+    assert order[2].index == 4 && order[2].depth == 2
+    assert order[3].index == 3 && order[3].depth == 1
+    assert order[4].index == 1 && order[4].depth == 0
+    assert !row_preorder([0, 0, 1, 5, 4], mut order)
+    assert !row_preorder([0, 0, 6, 1, 1], mut order)
+    assert !row_preorder([1, 1, 1, 1, 1], mut order)
+}
+
+test "layout preserves keys by parent, ranks new rows in preorder and rejects depth jumps" {
+    provide { RankEntropy } {
+        let root = RowPlace { depth: 0, previous: 0, parent: 0 }
+        let child = RowPlace { depth: 1, previous: 1, parent: 0 }
+        let rows = [root, child, child, root, child]
+        let keys = Vec.filled<str>(rows.len(), "")
+        assert assign_ranks(mut rows, true, mut keys)
+        assert rows[1].parent == 1 && rows[4].parent == 4
+        assert keys == ["8000000008", "8000000008", "8000000018", "8000000018", "8000000008"]
+        keys = ["1", "3", "9", "5", "4"]
+        assert assign_ranks(mut rows, false, mut keys)
+        assert keys[0..4] == ["1", "3", "9", "5"] && keys[4] != "4"
+        rows[1].depth = 2
+        assert !assign_ranks(mut rows, true, mut keys)
+        let pair = [root, root]
+        let empty = Vec.filled<str>(2, "")
+        assert !assign_ranks(mut pair, false, mut keys)
+        assert assign_ranks(mut pair, false, mut empty)
+        assert valid_rank(std.bytes.of_str(empty[0])) && empty[0] < empty[1]
+    }
+}

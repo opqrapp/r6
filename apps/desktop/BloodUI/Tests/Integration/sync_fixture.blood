@@ -1,0 +1,102 @@
+namespace outline
+
+priv shareable extern service ServerFixture {
+    fn perform(op: u64, input: [u8], mut output: [u8]) -> i64 = "dp_test_fixture"
+}
+
+@derive(std.Json)
+priv struct SyncFixture {
+    directory: str
+    token: str
+    server: str = ""
+}
+
+priv fn fixture_result(op: u64, args: Vec<str>) -> Vec<u8> needs { ServerFixture } fails { Issue } {
+    let output = Vec.filled<u8>(65536, 0)
+    let data = std.json.encode(args)
+    let n = ServerFixture.perform(op, std.bytes.of_str(data), mut output)
+    if n < 0 || n.to_u64() > output.len() { fail Issue { message: "시험 서버 작업을 완료하지 못했습니다 ($op)." } }
+    output.truncate(n.to_u64())
+    output
+}
+
+priv fn fixture_new() -> SyncFixture needs { ServerFixture } fails { Issue } {
+    let .Ok(fixture) = try std.json.decode_bytes<SyncFixture>(fixture_result(0, [])?) else { fail sync_invalid() }
+    fixture
+}
+
+priv fn fixture_seed(f: SyncFixture, token: str, workspace: str, account: str)
+    -> AccountProfile needs { ServerFixture } fails { Issue } {
+    let data = fixture_result(1, [f.token.clone(), token.clone(), workspace.clone(), account.clone()])?
+    let .Ok(profile) = try std.json.decode_bytes<AccountProfile>(data) else { fail sync_invalid() }
+    profile
+}
+
+priv fn fixture_start(mut f: SyncFixture) needs { ServerFixture } fails { Issue } {
+    let .Ok(url) = try std.text.from_utf8(fixture_result(2, [f.token.clone()])?) else { fail sync_invalid() }
+    if !url.starts_with("http://127.0.0.1:") { fail sync_invalid() }
+    f.server = url
+}
+
+priv fn fixture_stop(f: SyncFixture) needs { ServerFixture } {
+    assert (try fixture_result(3, [f.token.clone()])) is .Ok(_)
+}
+
+priv fn fixture_cleanup(f: SyncFixture) needs { ServerFixture } {
+    assert (try fixture_result(4, [f.token.clone()])) is .Ok(_)
+}
+
+priv fn fixture_store(f: SyncFixture, name: str, create: bool)
+    -> Workspace needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if !workspace_valid_name(name) { fail invalid_entry() }
+    open_package("${f.directory}/${name}.r6workspace", create, false)?
+}
+
+priv fn fixture_report(key: u64) -> str needs { Workers } fails { Issue } {
+    let .Some(payload) = worker_collect(key, true)? else { fail worker_error() }
+    payload
+}
+
+priv fn fixture_sync(space: Workspace, api: AccountAPI, publish: bool, editing: Vec<str> = [])
+    needs { Workers, SQLite, RankEntropy } fails { Issue } {
+    let .Some(binding) = sync_binding(space.db)? else { fail sync_invalid() }
+    let task = SyncTask { api: api.clone(), id: space.id.clone(), root: space.root.clone(), editing: editing.clone(),
+                          binding, writable: publish, draft_folder: sync_draft_parent(space)? }
+    let key = fixture_worker()
+    worker_submit(key, 2, std.json.encode(task))?
+    let .Ok(report) = try std.json.decode<SyncReport>(fixture_report(key)?) else { fail sync_invalid() }
+    if report.error is .Some(issue) { fail issue }
+}
+
+priv fn fixture_worker() -> u64 needs { RankEntropy } {
+    let bytes = rank_nonce()
+    let key = 1u64
+    for i in 0..7 { key = (key << 8) | bytes.byte(i).to_u64() }
+    key
+}
+
+priv fn fixture_connect(mut space: Workspace, binding: SyncBinding, publish: bool)
+    needs { SQLite, RankEntropy } fails { Issue } {
+    enable_sync(space.db, binding, publish)?
+    space.server = binding.server.clone()
+    space.remote = binding.workspace.clone()
+    if binding.account is .Some(owner) {
+        space.org = owner.org.clone()
+        space.grant = owner.document.clone()
+        space.local_only = owner.local_only
+    }
+}
+
+priv fn fixture_save(space: Workspace, id: str, move rows: Vec<WorkspaceRow>)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let save = SaveRequest { id: id.clone(), revision: db_revision(space.db, id)?, rows }
+    let _ = db_save(space, save)?
+}
+
+priv fn fixture_edit(space: Workspace, id: str, row: u64, text: str)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let rows = db_rows(space.db, id)?
+    if row >= rows.len() { fail sync_invalid() }
+    rows[row].content = [text_part(text)]
+    fixture_save(space, id, move rows)?
+}

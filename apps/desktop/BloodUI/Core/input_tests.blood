@@ -72,26 +72,12 @@ test "bounded undo and redo keep only the most recent changes" {
     assert !history_step(mut s, true) && s.saved.selection.span == caret_at(260)
 }
 
-test "host handles remain independent and too-small buffers do not receive partial data" {
-    let h = new_input()
-    let other = new_input()
-    assert !start_input(h, 0, 0)
-    assert append_input(h, 1, 0, 0, false, std.bytes.of_str("글"))
-    assert append_input(other, 1, 0, 0, false, std.bytes.of_str("옆"))
-    assert start_input(h, 0, 0) && start_input(other, 0, 0)
-    assert !append_input(h, 2, 0, 0, false, [])
-    assert send_input(h, 2, 1, 0, u64.MAX, 0, std.bytes.of_str("한"))
-    let info: Vec<u64> = [0,0,0,0,0,0,0,0,0,0,0]
-    assert input_info(h, mut info)
-    assert info[0] == 1 && info[2] == 0 && info[3] == 1 && info[7] == 6 && info[8] == 3
-    let bytes: Vec<u8> = [0,0,0,0,0,0]
-    let short: Vec<u8> = [0,0]
-    let saved: Vec<u8> = [0,0,0]
-    let lines: Vec<u64> = [0,0,0,0,0,0,0]
-    assert !read_input(h, mut bytes, mut short, mut lines)
-    assert bytes[0] == 0 && lines[0] == 0
-    assert read_input(h, mut bytes, mut saved, mut lines)
-    assert bytes == std.bytes.of_str("한글") && saved == std.bytes.of_str("글")
-    assert input_info(other, mut info) && info[2] == u64.MAX && info[4] == 0
-    assert close_input(h) && close_input(other)
+test "composing changes only the focused input and preserves its committed page" {
+    let first = ready_input("글")
+    let second = ready_input("옆")
+    assert input_event(mut first, 2, 1, 0, u64.MAX, 0, "한")
+    let .Some(mark) = first.mark else { assert false; return }
+    assert mark.selection == caret_at(1) && mark.range == Span { start: 0, len: 1 }
+    assert mark.page.text == "한글" && first.base.text == "글"
+    assert second.base.text == "옆" && second.mark.is_none() && second.prior.is_empty()
 }

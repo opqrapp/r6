@@ -1,0 +1,42 @@
+namespace outline
+
+test "CRDT span validation rejects reordered, overlapping and unbounded runs" {
+    let spans: Vec<RankSpan> = [RankSpan { prefix: "8", start: 0, count: 2 }, RankSpan { prefix: "8", start: 2, count: 3 }]
+    let parts: Vec<StoredPart> = [text_part("글자 5개")]
+    assert (try check_spans(spans, parts)).is_ok()
+    assert (try check_spans(spans, [text_part("123456")])).is_err()
+    for prefix in ["1", "g", ""] {
+        spans[1].prefix = prefix.clone()
+        assert (try check_spans(spans, parts)).is_err()
+    }
+    spans[1].prefix = "8"
+    spans[1].start = 1
+    assert (try check_spans(spans, parts)).is_err()
+    spans[1].start = RANK_MAX
+    assert (try check_spans(spans, parts)).is_err()
+    spans[1].count = 0
+    assert (try check_spans(spans, [text_part("12")])).is_err()
+    assert (try check_spans([], [])).is_ok()
+}
+
+test "merged spans drop only observed IDs and retain a concurrent insertion inside a deleted run" {
+    let runs: Vec<RankSpan> = [
+        RankSpan { prefix: "8", start: 0, count: 10 },
+        RankSpan { prefix: "8", start: 0, count: 2 },
+        RankSpan { prefix: "8", start: 6, count: 4 },
+        RankSpan { prefix: "8", start: 0, count: 4 },
+        RankSpan { prefix: "80000000381", start: 0, count: 1 },
+        RankSpan { prefix: "8", start: 4, count: 6 }
+    ]
+    let zero = MergeStep { index: 0, start: 0, count: 0, base: false, local: false, peer: false, keep: false }
+    let steps = Vec.filled<MergeStep>(12, zero)
+    let snapshot = runs.clone()
+    assert merge_spans(mut runs, 1, 3, mut steps) == 5
+    assert steps[0].keep && steps[0].count == 2
+    assert !steps[1].keep && steps[1].base && steps[1].peer && !steps[1].local
+    assert steps[2].keep && steps[2].index == 4 && steps[2].count == 1 && !steps[2].base
+    assert !steps[3].keep && steps[3].count == 2
+    assert steps[4].keep && steps[4].count == 4
+    let short = Vec.filled<MergeStep>(2, zero)
+    assert merge_spans(mut snapshot, 1, 3, mut short) == u64.MAX
+}

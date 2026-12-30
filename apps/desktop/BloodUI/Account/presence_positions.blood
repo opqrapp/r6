@@ -1,0 +1,80 @@
+namespace outline
+
+priv fn presence_anchor(db: u64, here: PresenceLocation, id: str, offset: u64, prefer: bool)
+        -> Option<SyncTextAnchor> needs { SQLite } {
+    let .Ok(.Some(copy)) = try current_replica(db, id) else { return .None }
+    if copy.document != here.documentID { return .None }
+    let anchor = sync_anchor(copy.row, offset, prefer)
+    if anchor.key.is_some() { return .Some(move anchor) }
+    .None
+}
+
+priv fn presence_activity_name(session: PresenceSession, now: f64) -> str {
+    match presence_activity(session, now) {
+        2 => "editing"
+        1 => "viewing"
+        _ => "idle"
+    }
+}
+
+priv fn has_remote_selection(here: PresenceLocation) -> bool {
+    here.outline || here.rowID != here.endRowID || here.offset != here.endOffset
+}
+
+priv fn presence_here(connection: PresenceConnection, document: DesktopDocument, db: u64, now: f64)
+        -> Option<PresenceLocation> needs { SQLite } {
+    let point = connection.session.selection
+    let row = document.ids.lookup(point.row)?
+    let end = document.ids.lookup(point.endRow)?
+    let here = PresenceLocation {
+        clientID: connection.client.clone(), documentID: connection.id.clone(), rowID: row, endRowID: end,
+        offset: point.offset, endOffset: point.endOffset, outline: false, viewport: document.ids.lookup(point.viewport),
+        activity: presence_activity_name(connection.session, now)
+    }
+    if !point.composing && point.pointerRow != 0 {
+        here.pointerRowID = document.ids.lookup(point.pointerRow)
+        if here.pointerRowID.is_some() { here.pointerOffset = .Some(point.pointerOffset) }
+    }
+    // Do not associate unsaved text or a marked composition with persisted atoms.
+    if !point.dirty {
+        here.endAnchor = presence_anchor(db, here, here.endRowID, here.endOffset, false)
+        if has_remote_selection(here) {
+            here.anchor = presence_anchor(db, here, here.rowID, here.offset, true)
+        }
+        if here.pointerRowID is .Some(pointer) {
+            here.pointerAnchor = presence_anchor(db, here, pointer, point.pointerOffset, false)
+        }
+    }
+    .Some(move here)
+}
+
+priv fn presence_column(db: u64, peer: PresenceLocation, id: str, offset: u64, anchor: Option<SyncTextAnchor>)
+        -> u64 needs { SQLite } {
+    let .Some(position) = anchor else { return offset }
+    let .Ok(.Some(copy)) = try current_replica(db, id) else { return offset }
+    if copy.document != peer.documentID { return offset }
+    sync_offset(copy.row, position)
+}
+
+priv fn presence_project(db: u64, peer: PresenceLocation, client: u64, index: Map<str, u64>)
+        -> Option<PeerSelection> needs { SQLite } {
+    if peer.activity == "idle" { return .None }
+    let row = index.lookup(peer.rowID)?
+    let end = index.lookup(peer.endRowID)?
+    let last = presence_column(db, peer, peer.endRowID, peer.endOffset, peer.endAnchor)
+    let selected = has_remote_selection(peer)
+    let first = if selected { presence_column(db, peer, peer.rowID, peer.offset, peer.anchor) } else { last }
+    let pointer = 0u64
+    let pointer_row = 0u64
+    if peer.pointerRowID is .Some(id) && index.lookup(id) is .Some(number) {
+        pointer_row = number
+        pointer = presence_column(db, peer, id, peer.pointerOffset ?? 0, peer.pointerAnchor)
+    }
+    let columns = PeerColumns { first, last, pointer, color: 0, selected, same_row: row == end, has_pointer: pointer_row != 0 }
+    let name = project_presence(mut columns, peer.userID, peer.email)
+    let view = if peer.viewport is .Some(id) { index.lookup(id) ?? 0 } else { 0 }
+    .Some(PeerSelection {
+        name, client, row, endRow: end, viewport: view, offset: columns.first, endOffset: columns.last,
+        pointerRow: pointer_row, pointerOffset: columns.pointer, outline: peer.outline, color: columns.color
+    })
+}

@@ -1,0 +1,131 @@
+namespace outline
+
+// UTF-16 offsets, lengths and palette entries captured from SwiftHighlight
+// before removing the old bridge. These are independent of the new scanner.
+priv fn expect_syntax(id: str, text: str, expected: Vec<(u64, u64, u64)>) {
+    let tokens = code_tokens(text, id)
+    assert tokens.len() == expected.len()
+    for i in 0..tokens.len() {
+        let (start, len, color) = expected[i]
+        assert tokens[i] == CodeInk { start, len, color }
+    }
+}
+
+test "reference colors and UTF-16 ranges in the 29 language menu entries" {
+    expect_syntax("bash", "echo \"hello\"", [(0, 4, FUNCTION_INK), (5, 7, STRING_INK)])
+    expect_syntax("blood", "pub fn greet() {}", [
+        (0, 3, KEYWORD_INK), (4, 2, KEYWORD_INK), (7, 5, FUNCTION_INK)
+    ])
+    expect_syntax("c", "int i = 0;", [(0, 3, KEYWORD_INK), (8, 1, NUMBER_INK)])
+    expect_syntax("cpp", "class Cat {};", [(0, 5, KEYWORD_INK), (6, 3, TYPE_INK)])
+    expect_syntax("csharp", "public class X {}", [(0, 6, KEYWORD_INK), (7, 5, KEYWORD_INK), (13, 1, TYPE_INK)])
+    expect_syntax("css", "p { color: red; }", [(0, 1, TYPE_INK), (4, 5, PROPERTY_INK)])
+    expect_syntax("diff", "-before\n+after\n", [(0, 7, DELETE_INK), (8, 6, INSERT_INK)])
+    expect_syntax("docker", "FROM alpine", [(0, 4, KEYWORD_INK)])
+    expect_syntax("go", "package main", [(0, 7, KEYWORD_INK)])
+    expect_syntax("graphql", "query { viewer { id } }", [(0, 5, KEYWORD_INK)])
+    expect_syntax("html", "<b>안녕</b>", [
+        (0, 1, SYMBOL_INK), (1, 1, TYPE_INK), (2, 1, SYMBOL_INK), (5, 2, SYMBOL_INK), (7, 1, TYPE_INK),
+        (8, 1, SYMBOL_INK)
+    ])
+    expect_syntax("java", "public class Test {}", [(0, 6, KEYWORD_INK), (7, 5, KEYWORD_INK), (13, 4, TYPE_INK)])
+    expect_syntax("javascript", "const answer = 42", [(0, 5, KEYWORD_INK), (15, 2, NUMBER_INK)])
+    expect_syntax("json", "{\"key\": true}", [(1, 5, PROPERTY_INK), (8, 4, NUMBER_INK)])
+    expect_syntax("jsx", "<App value={1} />", [
+        (0, 1, SYMBOL_INK), (1, 3, TYPE_INK), (5, 5, PROPERTY_INK), (12, 1, NUMBER_INK), (15, 2, SYMBOL_INK)
+    ])
+    expect_syntax("kotlin", "val name = 1", [(0, 3, KEYWORD_INK), (11, 1, NUMBER_INK)])
+    expect_syntax("lua", "local x = 1", [(0, 5, KEYWORD_INK), (10, 1, NUMBER_INK)])
+    expect_syntax("markdown", "# 제목", [(0, 4, KEYWORD_INK)])
+    expect_syntax("objectivec", "@interface Test", [(0, 10, KEYWORD_INK), (11, 4, TYPE_INK)])
+    expect_syntax("python", "def greet():\n  pass", [
+        (0, 3, KEYWORD_INK), (4, 5, FUNCTION_INK), (15, 4, KEYWORD_INK)
+    ])
+    expect_syntax("ruby", "def greet\nend", [(0, 3, KEYWORD_INK), (4, 5, FUNCTION_INK), (10, 3, KEYWORD_INK)])
+    expect_syntax("rust", "fn main() {}", [(0, 2, KEYWORD_INK), (3, 4, FUNCTION_INK)])
+    expect_syntax("sql", "SELECT * FROM tasks", [(0, 6, KEYWORD_INK), (9, 4, KEYWORD_INK)])
+    expect_syntax("swift", "let x = 1", [(0, 3, KEYWORD_INK), (8, 1, NUMBER_INK)])
+    expect_syntax("toml", "name = \"r6\"", [(0, 4, PROPERTY_INK), (7, 4, STRING_INK)])
+    expect_syntax("typescript", "type T = number", [(0, 4, KEYWORD_INK), (5, 1, TYPE_INK), (9, 6, TYPE_INK)])
+    expect_syntax("tsx", "const a = <p>사과</p>", [
+        (0, 5, KEYWORD_INK), (10, 1, SYMBOL_INK), (11, 1, TYPE_INK), (12, 1, SYMBOL_INK), (15, 2, SYMBOL_INK),
+        (17, 1, TYPE_INK), (18, 1, SYMBOL_INK)
+    ])
+    expect_syntax("xml", "<root />", [(0, 1, SYMBOL_INK), (1, 4, TYPE_INK), (6, 2, SYMBOL_INK)])
+    expect_syntax("yaml", "enabled: true", [(0, 7, PROPERTY_INK), (7, 1, SYMBOL_INK), (9, 4, NUMBER_INK)])
+}
+
+test "Blood declarations, escapes, interpolated and raw string reference ranges" {
+    expect_syntax("blood", "@export(\"r6_get\")\npub fn read() -> u64 { return 0x2Au64 } // 조회", [
+        (0, 7, KEYWORD_INK), (8, 8, STRING_INK), (18, 3, KEYWORD_INK), (22, 2, KEYWORD_INK),
+        (25, 4, FUNCTION_INK), (35, 3, TYPE_INK), (41, 6, KEYWORD_INK), (48, 7, NUMBER_INK),
+        (58, 5, COMMENT_INK)
+    ])
+    expect_syntax("blood", "let r#fn = 1.53e-2f32", [
+        (0, 3, KEYWORD_INK), (4, 4, PROPERTY_INK), (11, 10, NUMBER_INK)
+    ])
+    expect_syntax("blood", "\"안녕 👩🏽‍💻 $$name $$$$ $${say(Row { id: 3 })} 끝\"", [
+        (0, 12, STRING_INK), (12, 5, PROPERTY_INK), (17, 1, STRING_INK), (18, 2, NUMBER_INK),
+        (20, 1, STRING_INK), (21, 2, SYMBOL_INK), (23, 3, FUNCTION_INK), (27, 3, TYPE_INK),
+        (37, 1, NUMBER_INK), (41, 1, SYMBOL_INK), (42, 3, STRING_INK)
+    ])
+    expect_syntax("blood", "r##\"원문 \"# $$name\"##\nb\"$$x\" c\"$$y\" 'A'", [
+        (0, 18, STRING_INK), (19, 5, STRING_INK), (25, 5, STRING_INK), (31, 3, STRING_INK)
+    ])
+    expect_syntax("blood", "\"\"\"첫 줄\n// $$name\n끝\"\"\" // 주석", [
+        (0, 6, STRING_INK), (7, 8, STRING_INK), (16, 4, STRING_INK), (21, 5, COMMENT_INK)
+    ])
+    expect_syntax("blood", "\"입력 중\n$$name $${add(1", [
+        (0, 5, STRING_INK), (6, 5, PROPERTY_INK), (11, 1, STRING_INK), (12, 2, SYMBOL_INK),
+        (14, 3, FUNCTION_INK), (18, 1, NUMBER_INK)
+    ])
+}
+
+test "language-specific captures, nested delimiters and embedded language reference ranges" {
+    expect_syntax("markdown", "# 제목\n**굵게** *기울임* [link](https://example.org)\n```js\nconst answer = 42\n```", [
+        (0, 4, KEYWORD_INK), (5, 6, KEYWORD_INK), (12, 5, FUNCTION_INK), (18, 1, SYMBOL_INK),
+        (19, 4, STRING_INK), (23, 2, SYMBOL_INK), (25, 19, STRING_INK), (44, 1, SYMBOL_INK),
+        (46, 3, SYMBOL_INK), (49, 2, PROPERTY_INK), (52, 5, KEYWORD_INK), (67, 2, NUMBER_INK),
+        (70, 3, SYMBOL_INK)
+    ])
+    expect_syntax("html", "<script type=\"text/javascript\">let x = 42;</script><style>p { color: red; }</style>", [
+        (0, 1, SYMBOL_INK), (1, 6, TYPE_INK), (8, 4, PROPERTY_INK), (13, 17, STRING_INK), (30, 1, SYMBOL_INK),
+        (31, 3, KEYWORD_INK), (39, 2, NUMBER_INK), (42, 2, SYMBOL_INK), (44, 6, TYPE_INK), (50, 2, SYMBOL_INK),
+        (52, 5, TYPE_INK), (57, 1, SYMBOL_INK), (58, 1, TYPE_INK), (62, 5, PROPERTY_INK), (75, 2, SYMBOL_INK),
+        (77, 5, TYPE_INK), (82, 1, SYMBOL_INK)
+    ])
+    expect_syntax("swift", "let name = #\"한국어 \\#(String(1))\"# /* a /* b */ c */\nfunc f() -> Int { 0x2a }", [
+        (0, 3, KEYWORD_INK), (11, 6, STRING_INK), (17, 3, SYMBOL_INK), (20, 6, TYPE_INK), (27, 1, NUMBER_INK),
+        (29, 1, SYMBOL_INK), (30, 2, STRING_INK), (33, 17, COMMENT_INK), (51, 4, KEYWORD_INK),
+        (56, 1, FUNCTION_INK), (63, 3, TYPE_INK), (69, 4, NUMBER_INK)
+    ])
+    expect_syntax("javascript", "const view = /hello\\w+/g; let a = `a $${item.name}`;", [
+        (0, 5, KEYWORD_INK), (13, 11, STRING_INK), (26, 3, KEYWORD_INK), (34, 3, STRING_INK),
+        (37, 2, SYMBOL_INK), (44, 4, PROPERTY_INK), (48, 1, SYMBOL_INK), (49, 1, STRING_INK)
+    ])
+    expect_syntax("cpp", "auto v = R\"foo(A \"B\")foo\"; // 한글", [
+        (0, 4, KEYWORD_INK), (9, 16, STRING_INK), (27, 5, COMMENT_INK)
+    ])
+    expect_syntax("python", "def greet(name):\n    return f\"안녕 {name.upper()}\"", [
+        (0, 3, KEYWORD_INK), (4, 5, FUNCTION_INK), (21, 6, KEYWORD_INK), (28, 5, STRING_INK),
+        (33, 1, SYMBOL_INK), (39, 5, FUNCTION_INK), (46, 1, SYMBOL_INK), (47, 1, STRING_INK)
+    ])
+    expect_syntax("sql", "select * from test where a = $$tag$$한글$$tag$$;", [
+        (0, 6, KEYWORD_INK), (9, 4, KEYWORD_INK), (19, 5, KEYWORD_INK), (29, 12, STRING_INK)
+    ])
+    expect_syntax("rust", "let s = r##\"text \"##; /* nested /* comment */ */", [
+        (0, 3, KEYWORD_INK), (8, 12, STRING_INK), (22, 26, COMMENT_INK)
+    ])
+    expect_syntax("bash", "cat <<'EOF'\nHello $$USER\nEOF\necho hi", [
+        (4, 7, SYMBOL_INK), (12, 11, STRING_INK), (24, 3, SYMBOL_INK), (28, 4, FUNCTION_INK)
+    ])
+    expect_syntax("ruby", "s = \"안녕 #{user.name}\"\nclass X\nend", [
+        (4, 4, STRING_INK), (8, 2, SYMBOL_INK), (15, 4, FUNCTION_INK), (19, 1, SYMBOL_INK),
+        (20, 1, STRING_INK), (22, 5, KEYWORD_INK), (28, 1, TYPE_INK), (30, 3, KEYWORD_INK)
+    ])
+    expect_syntax("yaml", "---\nkey: true\nitems:\n  - \"한글\" # hello\nanswer: -1.5e3", [
+        (0, 3, SYMBOL_INK), (4, 3, PROPERTY_INK), (7, 1, SYMBOL_INK), (9, 4, NUMBER_INK),
+        (14, 5, PROPERTY_INK), (19, 1, SYMBOL_INK), (21, 3, KEYWORD_INK), (25, 4, STRING_INK),
+        (30, 7, COMMENT_INK), (38, 6, PROPERTY_INK), (44, 1, SYMBOL_INK), (46, 6, NUMBER_INK)
+    ])
+}

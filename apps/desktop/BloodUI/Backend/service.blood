@@ -1,0 +1,115 @@
+namespace outline
+
+priv fn open_search_panel(mut b: Backend, document: u64, request: PanelRequest)
+    -> str needs { Workers, SQLite, Disk, RankEntropy, FindText, DocumentImages, Defaults } fails { Issue } {
+    if request.command != 510 { fail invalid_entry() }
+    let value = search_service(mut b, 510, request.target, 0, request.text)?
+    let .Ok(state) = try std.json.decode<PanelState>(value) else { fail invalid_entry() }
+    if state.pending {
+        b.search_document = document
+        b.opening_search = .Some(request.clone())
+    } else if state.switched {
+        let key = space_for(b, state.jump)
+        activate_choice(mut b, key)?
+        b.selected = state.jump
+    }
+    value
+}
+
+priv fn backend_panel(mut b: Backend, op: u64, document: u64, panel: u64, data: str)
+    -> str needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults, ChannelStorage, DocumentImages, FindText }
+    fails { Issue } {
+    if op == 21 {
+        if panel == 3 {
+            let .Some(query) = std.mem.replace(mut b.opening_search, .None) else { return "" }
+            if b.search_document != document { return remote_rows([]) }
+            return open_search_panel(mut b, document, query)?
+        }
+        if panel == 10 && !transfer_active(b) {
+            if b.admin.worker == 0 { return "" }
+            return admin_poll(mut b, document)?
+        }
+        return organization_panel(mut b, op, document, panel, data)?
+    }
+    let .Ok(query) = try std.json.decode<PanelRequest>(data) else { fail invalid_entry() }
+    if b.auth.remote.changing || b.admin.worker != 0 || transfer_active(b) {
+        fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." }
+    }
+    b.opening_search = .None
+    if query.panel == 5 || query.panel == 7 { return discussion_panel(mut b, document, query)? }
+    if query.panel == 3 { return open_search_panel(mut b, document, query)? }
+    if query.panel == 10 {
+        let cmd = query.command
+        if !(cmd >= 188 && cmd <= 191) && cmd != 233 && cmd != 252 && cmd != 253 {
+            return begin_admin(mut b, document, query)?
+        }
+    }
+    organization_panel(mut b, op, document, panel, data)?
+}
+
+priv fn backend_call(mut b: Backend, op: u64, a: u64, c: u64, value: str) -> str
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText }
+    fails { Issue } {
+    if op == 14 {
+        stop_backend(mut b)
+        if !b.message.is_empty() { fail Issue { message: b.message.clone() } }
+        return ""
+    }
+    if op == 1 {
+        if b.phase == "idle" {
+            initialize_host(mut b)?
+            if b.example { start_example_host(mut b)? }
+            else { let _ = account_panel(mut b, 1, a, c, value)? }
+        }
+        return backend_catalog(mut b, 0)?
+    }
+    if b.example {
+        if op == 630 { return find_example_settings() }
+        if op == 23 || op == 24 || op == 28 { return "" }
+        if op == 69 { return "[]" }
+        if !example_allowed(op) && op != 703 { fail Issue { message: "검색 예시는 별도의 로컬 공간만 사용합니다." } }
+    }
+    if op == 13 { return backend_state(mut b)? }
+    if op == 15 || op == 16 { command_sync(mut b, op == 16)?; return "" }
+    if op == 18 { return account_panel(mut b, op, a, c, value)? }
+    if (op >= 37 && op <= 39) || (op >= 710 && op <= 714) {
+        return standalone_service(mut b, op, a, c, value)?
+    }
+    if op == 654 { return collect_save(mut b, a, c == 1)? }
+    if op == 702 || op == 703 { return attachment_service(mut b, op, a, c, value)? }
+    let _ = current_space(b)?
+    if op == 2 || op == 17 { return backend_open_document(mut b, a, op == 17)? }
+    if op == 3 || op == 652 || op == 653 || op == 655 {
+        let row = if op == 652 || op == 653 { c } else { 0u64 }
+        backend_save(mut b, a, value, row, op == 653 || op == 655)?
+        return ""
+    }
+    if (op >= 4 && op <= 8) || op == 12 || op == 625 { return backend_modify(mut b, op, a, c, value)? }
+    if op == 19 || op == 45 || op == 60 { return backend_tabs(mut b, op, a, value)? }
+    if op == 20 || op == 21 {
+        if op == 20 { return backend_panel(mut b, op, a, c, value)? }
+        return match try backend_panel(mut b, op, a, c, value) {
+            .Ok(data) => data
+            .Err(issue) => remote_error(issue)
+        }
+    }
+    if op == 23 || op == 24 { return backend_preferences(mut b, op == 24, a, value)? }
+    if op == 27 || op == 28 || op == 647 { return organization_panel(mut b, op, a, c, value)? }
+    if op == 29 {
+        if !b.files.is_empty() { fail Issue { message: "개요 파일 창을 닫은 후 로그아웃할 수 있습니다." } }
+        if b.saving != 0 { fail revision_conflict() }
+        let _ = account_panel(mut b, op, a, c, value)?
+        stop_jobs(mut b)
+        release_spaces(mut b)
+        return ""
+    }
+    if op == 287 || op == 288 { return account_panel(mut b, op, a, c, value)? }
+    if op == 30 || op == 32 { return backend_insert(mut b, op, a, c, value)? }
+    if op == 33 || op == 34 { return backend_branch(mut b, a, c, value, op == 34)? }
+    if (op >= 50 && op <= 53) || (op >= 640 && op <= 642) { return search_service(mut b, op, a, c, value)? }
+    if op >= 69 && op <= 74 { return backend_pins(mut b, op, a, c)? }
+    if op == 643 { return recovery_folder(b)? }
+    if op >= 644 && op <= 646 { return sidebar_preview(mut b, op, a, c)? }
+    if op == 656 { return creation_choices(mut b, a)? }
+    attachment_service(mut b, op, a, c, value)?
+}

@@ -1,0 +1,81 @@
+namespace outline
+
+priv fn new_desktop_fixture(mut b: Backend) needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    if b.active != 0 { fail invalid_entry() }
+    let temp = std.path.join(disk_value(10, disk_value(3, "")?)?, uuid())
+    create_folder(temp)?
+    errdefer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let store = open_package("$temp/fixture.r6workspace", true, false)?
+    errdefer close_package(store)
+    let _ = create_entry(store, "document", "제목 없음", .None, [], .None)?
+    b.suite = "r6.desktop-tests.${store.id}"
+    store.key = issue_id(mut b)
+    b.active = store.key
+    b.spaces.push(move store)
+    b.phase = "ready"
+    b.library.app = AppPaths { support: temp, bundle: channel_bundle_id(CHANNEL_DEV) }
+}
+
+@export("r6_test_init")
+pub fn desktop_fixture(h: u64) -> bool {
+    std.hot.try_with_box_mut<Backend, bool>(h) { mut b =>
+        provide { Disk, SQLite, RankEntropy } { (try new_desktop_fixture(mut b)) is .Ok(_) }
+    } ?? false
+}
+
+@export("r6_test_account")
+pub fn fixture_picker_account(h: u64, count: u64) -> bool {
+    std.hot.try_with_box_mut<Backend, bool>(h) { mut b =>
+        if b.active == 0 || count > 2 { return false }
+        b.profile = AccountProfile {}
+        b.changed = true
+        b.admin = Administration {}
+        b.api = AccountAPI {}
+        if count == 0 { return true }
+        provide { RankEntropy } {
+            let group = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+            b.api = AccountAPI { server: channel_origin(CHANNEL_DEV), user: uuid() }
+            b.profile = AccountProfile { user: b.api.user.clone(), personal: group.id.clone(),
+                                         email: "test@example.invalid", organizations: [group] }
+            if count == 2 { b.profile.organizations.push(AccountOrganization { id: uuid(), name: "기획", role: "admin" }) }
+        }
+        true
+    } ?? false
+}
+
+@export("r6_test_outline")
+pub fn fixture_outline(h: u64, id: u64, bytes: [u8]) -> bool {
+    std.hot.try_with_box_mut<Backend, bool>(h) { mut b =>
+        if b.active == 0 { return false }
+        let .Ok(data) = try std.text.from_utf8_slice(bytes) else { return false }
+        provide { Disk } {
+            let path = "${b.library.app.support}/test.r6"
+            if (try file_write(path, bytes, false)) is .Err(_) { return false }
+            b.files.insert(id, StandaloneFile { path, data: data.clone() })
+        }
+        true
+    } ?? false
+}
+
+@export("r6_test_saved")
+pub fn fixture_saved(h: u64, id: u64) -> bool {
+    std.hot.try_with_box<Backend, bool>(h) { b =>
+        provide { SQLite, Disk } {
+            let .Ok(space) = try current_space(b) else { return false }
+            let .Ok(item) = try backend_entry(b, space, id) else { return false }
+            let .Ok(rows) = try db_rows(space.db, item.id) else { return false }
+            item.revision == 3 && !b.editing.contains(id) && !rows.is_empty() &&
+                !rows[0].content.is_empty() && rows[0].content[0].text == .Some("본문")
+        }
+    } ?? false
+}
+
+@export("r6_test_resources")
+pub fn fixture_resources(h: u64, mut out: [u8]) -> u64 {
+    let data = std.hot.try_with_box<Backend,str>(h) { b =>
+        if !b.suite.starts_with("r6.desktop-tests.") { return "" }
+        let keys: Vec<str> = [b.suite.clone(), b.library.app.support.clone()]
+        std.json.encode(keys)
+    } ?? ""
+    write(data, mut out)
+}

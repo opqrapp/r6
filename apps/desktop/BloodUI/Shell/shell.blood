@@ -113,6 +113,7 @@ priv struct Shell {
     key_paused: bool = false
     key_row: u64 = 0
     key_revision: u64 = 0
+    shortcuts: ShortcutBindings = ShortcutBindings {}
     cap_widths: Map<str, f64> = Map.new<str, f64>()
     key_items: Vec<ShortcutItem> = []
     key_results: Vec<u64> = []

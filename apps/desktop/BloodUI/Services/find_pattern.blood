@@ -1,0 +1,84 @@
+namespace outline
+
+priv const FIND_INVALID: u64 = 1
+priv const FIND_TIMEOUT: u64 = 2
+priv const FIND_EMPTY: u64 = 3
+
+priv struct FindRequest {
+    term: str
+    limit: u64 = 30
+    preferred: u64 = 0
+    exact: bool = false
+    whole: bool = false
+    regex: bool = false
+    document_order: bool = false
+    first_only: bool = false
+}
+
+priv fn find_pattern(request: FindRequest) -> Option<str> needs { FindText } {
+    // Validate the original first so wrapping cannot turn an invalid group into a valid one.
+    if !FindText.valid(std.bytes.of_str(request.term), request.exact) { return .None }
+    if !request.whole { return .Some(request.term.clone()) }
+    let word = r#"[\p{L}\p{N}\p{M}\p{Pc}]"#
+    let pattern = "(?<!$word)(?:${request.term})(?!$word)"
+    if !FindText.valid(std.bytes.of_str(pattern), request.exact) { return .None }
+    .Some(move pattern)
+}
+
+priv fn pattern_hits(rows: Vec<SearchPart>, request: FindRequest, pattern: str, deadline: u64)
+    -> MatchPage needs { FindText } {
+    let page = MatchPage { limit: request.limit }
+    let empty = false
+    let groups = search_groups(rows, request.preferred, deadline)
+    if FindText.clock() >= deadline { return MatchPage { limit: request.limit, error: FIND_TIMEOUT } }
+    for group in groups {
+        for index in group.indices {
+            if FindText.cancelled() { return MatchPage { limit: request.limit } }
+            if FindText.clock() >= deadline { return MatchPage { limit: request.limit, error: FIND_TIMEOUT } }
+            if !search_needs(page, rows, index) { return move page }
+            let text: view str = rows[index].text
+            // A single anchored comment may displace several hits from the same body part.
+            let room = if rows[index].kind == FIND_COMMENT { page.limit } else { page.limit - page.hits.len() }
+            let capacity = if request.first_only { 1 } else { 1 + std.num.min(text.len(), room) }
+            let ranges = Vec.filled<u64>(1 + capacity * 2, 0)
+            let n = FindText.matches(std.bytes.of_str(pattern), request.exact, deadline, std.bytes.of_str(text), mut ranges)
+            if FindText.cancelled() { return MatchPage { limit: request.limit } }
+            if n > capacity { return MatchPage { limit: request.limit, error: FIND_TIMEOUT } }
+            if ranges[0] == 1 { empty = true }
+            for occurrence in 0..n {
+                let span = Span { start: ranges[occurrence * 2 + 1], len: ranges[occurrence * 2 + 2] }
+                append_search_hit(mut page, rows, SearchOccurrence { index, occurrence, ranges: [span] })
+                if !search_needs(page, rows, index) { break }
+            }
+            if request.first_only && n > 0 { break }
+        }
+    }
+    if page.hits.is_empty() && !page.more && empty { page.error = FIND_EMPTY }
+    page
+}
+
+priv fn match_workspace(rows: Vec<SearchPart>, request: FindRequest) -> MatchPage needs { FindText } {
+    let page = MatchPage { limit: request.limit }
+    let trimmed = request.term.trim()
+    if trimmed.is_empty() { return move page }
+    if request.regex {
+        let deadline = FindText.clock() + 1_000_000_000
+        let .Some(pattern) = find_pattern(request) else { page.error = FIND_INVALID; return move page }
+        return pattern_hits(rows, request, pattern, deadline)
+    }
+    let literal = find_literal(trimmed, request.exact, request.whole)
+    if literal.term.is_empty() { return move page }
+    let groups = search_groups(rows, request.preferred, u64.MAX)
+    let ranked = !request.document_order && !request.first_only
+    let order = if ranked { rank_groups(rows, groups, literal, request.preferred) } else { [] }
+    let count = if ranked { order.len() } else { groups.len() }
+    for i in 0..count {
+        let group = if ranked { order[i] } else { i }
+        for index in groups[group].indices {
+            if FindText.cancelled() { return MatchPage { limit: request.limit } }
+            if !search_needs(page, rows, index) { return move page }
+            if literal_hits(mut page, rows, index, literal, request.first_only) && request.first_only { break }
+        }
+    }
+    page
+}

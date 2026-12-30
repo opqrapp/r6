@@ -1,0 +1,168 @@
+namespace outline
+
+priv fn settle_replicas(order: [Workspace], document: str) -> Vec<WorkspaceRow>
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let stores = Vec.new<u64>()
+    for replica in order { stores.push(replica.db) }
+    for _ in 0..30 {
+        let empty = true
+        for db in stores {
+            if pending_sync(db)?.is_none() { continue }
+            empty = false
+            test_broadcast(db, stores, sync_cursor(db)? + 1)?
+        }
+        if empty { break }
+    }
+    let first = stores[0]
+    let cursor = sync_cursor(first)?
+    let rows = db_rows(first, document)?
+    for db in stores {
+        assert pending_sync(db)?.is_none() && sync_cursor(db)? == cursor && db_rows(db, document)? == rows
+        assert db_one(db, "SELECT count(*) FROM sync_previous", [])?.number(0)? == 0
+        for row in rows {
+            assert read_spans(db, row.id, row.content)? == read_spans(first, row.id, row.content)?
+        }
+    }
+    rows
+}
+
+priv fn move_between(space: Workspace, row: str, source: str, target: str)
+    needs { SQLite, RankEntropy, Disk } fails { Issue } {
+    let revision = db_revision(space.db, source)?
+    let destination = db_revision(space.db, target)?
+    assert db_transfer_branch(space, row, source, revision, target, destination, false)? == row
+}
+
+priv fn exercise_moves(a: Workspace, b: Workspace, c: Workspace, source: str, target: str)
+    needs { SQLite, RankEntropy, Disk } fails { Issue } {
+    let order = [a.clone(), b.clone(), c.clone()]
+    let reverse = [b.clone(), c.clone(), a.clone()]
+    fixture_edit(a, source, 0, "가A나다")?
+    fixture_edit(a, source, 0, "가AA나다")?
+    let rows = db_rows(b.db, source)?
+    rows[0].content = [StoredPart { kind: "style", style: .Some(2) }, text_part("가B나다")]
+    fixture_save(b, source, move rows)?
+    fixture_edit(c, source, 0, "가다")?
+    update_entry(c, source, "공동 회의록", .None)?
+    let merged = settle_replicas([c.clone(), a.clone(), b.clone()], source)?
+    let text = merged[0].content[1].text
+    assert merged[0].content[0].style == .Some(2) && (text == .Some("가AAB다") || text == .Some("가BAA다"))
+    assert db_one(b.db, "SELECT name FROM entries WHERE id=?", [.Some(source.clone())])?.string(0)? == "공동 회의록"
+    let id = merged[0].id
+    move_between(a, id, source, target)?
+    fixture_edit(a, target, 0, "도착")?
+    let offline = db_rows(b.db, source)?
+    offline[0].content[1].text = .Some("이동 중 편집")
+    fixture_save(b, source, move offline)?
+    let .Some(raw) = pending_sync(b.db)? else { fail sync_invalid() }
+    let plan = rebase_plan(a.db, decode_sync(raw)?)?
+    assert plan.entries.len() == 2 && plan.entries.contains(source) && plan.entries.contains(target)
+    let moved = settle_replicas(reverse, target)?
+    assert moved[0].content[0].text == .Some("도착") && moved[1].id == id
+    assert moved[1].content[1].text == .Some("이동 중 편집")
+    move_between(b, id, target, source)?
+    moved[1].content[1].text = .Some("따라간 편집")
+    fixture_save(c, target, move moved)?
+    let returned = settle_replicas(reverse, source)?
+    assert returned[1].id == id && returned[1].content[1].text == .Some("따라간 편집")
+    let flipped: Vec<WorkspaceRow> = [returned[1].clone(), returned[0].clone()]
+    flipped[1].depth = 1
+    returned[1].depth = 1
+    fixture_save(a, source, returned.clone())?
+    fixture_save(b, source, move flipped)?
+    let cycle = settle_replicas(order, source)?
+    assert cycle.len() == 2 && cycle[0].depth == 0 && cycle[1].depth == 1
+    for item in cycle { assert item.id == returned[0].id || item.id == returned[1].id }
+}
+
+priv fn exercise_deletion(a: Workspace, b: Workspace, c: Workspace, doc: str)
+    needs { SQLite, RankEntropy, Disk } fails { Issue } {
+    let order = [a.clone(), c.clone(), b.clone()]
+    let parent = workspace_text("부모")
+    let keep = workspace_text("유지")
+    fixture_save(a, doc, [parent.clone(), keep.clone()])?
+    let _ = settle_replicas(order, doc)?
+    let child = workspace_text("새 자식")
+    child.depth = 1
+    fixture_save(a, doc, [keep.clone()])?
+    fixture_save(c, doc, [parent, child.clone(), keep.clone()])?
+    let promoted = settle_replicas([c.clone(), b.clone(), a.clone()], doc)?
+    assert promoted.len() == 2 && promoted[0].depth == 0 && promoted[1].depth == 0
+    assert promoted[0].id == child.id || promoted[1].id == child.id
+    fixture_save(a, doc, [promoted[1].clone()])?
+    fixture_edit(c, doc, 0, "수정 보존")?
+    let kept = settle_replicas(order, doc)?
+    assert kept.len() == 2 && kept[0].content[0].text == .Some("수정 보존")
+    fixture_save(a, doc, [kept[1].clone()])?
+    fixture_save(b, doc, [kept[0].clone()])?
+    let blank = settle_replicas([b.clone(), a.clone(), c.clone()], doc)?
+    assert blank.len() == 1 && blank[0].content == [text_part("")]
+}
+
+priv fn exercise_replicas() needs { ServerFixture, SQLite, Disk, RankEntropy } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = fixture_store(f, "하나", true)?
+    defer close_package(a)
+    let b = fixture_store(f, "둘", true)?
+    defer close_package(b)
+    let c = fixture_store(f, "셋", true)?
+    defer close_package(c)
+    let rows: Vec<WorkspaceRow> = [workspace_text("가나다"), workspace_text("끝")]
+    let source = create_entry(a, "document", "공동 편집", .None, rows, .None)?
+    let target = create_entry(a, "document", "가지 이동", .None, [], .None)?
+    let binding = SyncBinding { server: "https://example.invalid", workspace: a.id.clone() }
+    fixture_connect(mut a, binding, true)?
+    fixture_connect(mut b, binding, false)?
+    fixture_connect(mut c, binding, false)?
+    let _ = settle_replicas([a.clone(), b.clone(), c.clone()], source.id)?
+    exercise_moves(a, b, c, source.id, target.id)?
+    exercise_deletion(a, b, c, source.id)?
+}
+
+test "sync convergence preserves moves, queued edits, row styles, titles, orphans and live deletes" {
+    provide { ServerFixture, SQLite, Disk, RankEntropy } { exercise_replicas()? }
+}
+
+priv fn fixture_autosave(space: Workspace, id: str, text: str, owner: Option<RankSpan>)
+    -> SaveReply needs { Workers, SQLite, RankEntropy } fails { Issue } {
+    let rows = db_rows(space.db, id)?
+    rows[0].content = [text_part(text)]
+    let request = SaveRequest { id: id.clone(), revision: db_revision(space.db, id)?, rows }
+    let task = SaveTask { root: space.root.clone(), local: space.id.clone(), binding: db_binding(space.db)?, request, owner: owner.clone() }
+    let key = fixture_worker()
+    worker_submit(key, 11, std.json.encode(task))?
+    let .Ok(result) = try std.json.decode<SaveReply>(fixture_report(key)?) else { fail sync_invalid() }
+    if result.error is .Some(issue) { fail issue.clone() }
+    result
+}
+
+test "sync typing preserves a writer across background saves and discards it after a session switch" {
+    provide { ServerFixture, Workers, SQLite, Disk, RankEntropy } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        let a = fixture_store(f, "원본", true)?
+        defer close_package(a)
+        let document = create_entry(a, "document", "문서", .None, [workspace_text("가다")], .None)?
+        let binding = SyncBinding { server: "https://example.invalid", workspace: a.id.clone() }
+        fixture_connect(mut a, binding, true)?
+        let first = fixture_autosave(a, document.id, "가A다", .None)?
+        let .Some(before) = first.owner else { fail sync_invalid() }
+        let b = Backend { active: 77 }
+        b.versions.insert(24, 1)
+        b.sync.typing = TypingSession { space: 77, handle: 24, version: 1, revision: first.revision, owner: first.owner.clone() }
+        assert typing_session(b, 24, first.revision + 1).is_none() && typing_session(b, 25, first.revision).is_none()
+        let next = fixture_autosave(a, document.id, "가AA다", typing_session(b, 24, first.revision))?
+        let .Some(after) = next.owner else { fail sync_invalid() }
+        assert after.prefix == before.prefix && after.count == 2
+        b.sync.typing.revision = next.revision
+        b.sync.typing.owner = next.owner.clone()
+        b.versions.insert(24, 2)
+        let stale = typing_session(b, 24, next.revision)
+        assert stale.is_none()
+        let switched = fixture_autosave(a, document.id, "가AAA다", stale)?
+        let .Some(fresh) = switched.owner else { fail sync_invalid() }
+        assert fresh.prefix != after.prefix && fresh.count == 1
+        assert !db_table(a.db, "sync_typing")?
+    }
+}

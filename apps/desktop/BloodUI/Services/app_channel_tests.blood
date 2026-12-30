@@ -1,0 +1,45 @@
+namespace outline
+
+test "channel selection respects bundle identities and never treats a saved URL as a server" {
+    let beta = channel_number("com.opqrapp.r6.beta", false)
+    let app = channel_settings(beta, "스페이서", "prod", false, "", "")
+    assert beta == CHANNEL_BETA && app.choice == 0 && app.subtitle == "스페이서 Beta"
+    assert app.server == "https://r6-beta.exe.xyz"
+    let prod = channel_number("com.opqrapp.r6.prod", false)
+    let switched = channel_settings(prod, "스페이서", "beta", false, "", "")
+    assert prod == CHANNEL_PROD && switched.choice == CHANNEL_BETA && switched.subtitle == "베타 서버"
+    assert switched.server == app.server && channel_origin(prod) == "https://r6-prod.exe.xyz"
+    for value in ["", "prod", "Beta", "https://r6-beta.exe.xyz", "https://example.invalid"] {
+        assert channel_selection(CHANNEL_PROD, value) == CHANNEL_PROD
+        assert channel_selection(CHANNEL_BETA, value) == CHANNEL_BETA
+        assert channel_selection(CHANNEL_DEV, value) == CHANNEL_DEV
+    }
+    let unknown = channel_number("com.example.unknown", false)
+    assert unknown == CHANNEL_UNKNOWN && channel_origin(unknown).is_empty()
+}
+
+test "channel origins bind worktrees to their own helper and keep search examples offline" {
+    let address = "http://127.0.0.1:41999"
+    let current = channel_number("com.opqrapp.r6.dev.abc.sync", true)
+    let app = channel_settings(current, "App", "beta", true, "App Test", address)
+    assert current == CHANNEL_DEV && app.subtitle == "App Test" && app.server == address && app.choice == 0
+    for target in ["", "http://127.0.0.1:41999/", "https://r6-prod.exe.xyz"] {
+        let detached = channel_settings(current, "App", "", true, "Example", target)
+        assert detached.server.is_empty() && detached.subtitle == "Example" && detached.choice == 0
+    }
+}
+
+test "channel loopback checks require a canonical nonzero UInt16 port" {
+    assert channel_number("", false) == CHANNEL_DEV
+    assert channel_number("com.opqrapp.r6.dev", false) == CHANNEL_DEV
+    assert channel_origin(CHANNEL_DEV) == "http://127.0.0.1:8787"
+    for port in ["1", "8787", "65535"] {
+        assert valid_loopback(std.bytes.of_str("http://127.0.0.1:$port"))
+    }
+    for port in ["", "0", "00", "01", "+1", " 2", "3/", "65536", "100000", "42\n"] {
+        assert !valid_loopback(std.bytes.of_str("http://127.0.0.1:$port"))
+    }
+    for url in ["http://localhost:42", "https://127.0.0.1:42", "http://127.0.0.2:42"] {
+        assert !valid_loopback(std.bytes.of_str(url))
+    }
+}

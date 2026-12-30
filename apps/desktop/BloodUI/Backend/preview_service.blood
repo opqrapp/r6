@@ -1,0 +1,135 @@
+namespace outline
+
+@derive(std.Json)
+priv struct EntrySnapshot { workspace: str, entries: Vec<WorkspaceEntry> }
+
+priv struct PreviewRead {
+    job: u64
+    space: u64
+    revision: u64
+    result: Option<SpacePreview> = .None
+    captured: Map<u64, WorkspaceEntry> = Map.new<u64, WorkspaceEntry>()
+}
+
+priv fn preview_download(api: AccountAPI, profile: AccountProfile, remote: AccountWorkspace)
+    -> Vec<WorkspaceEntry> needs { HTTP } fails { Issue } {
+    if !remote.published { fail invalid_entry() }
+    let binding = choose_binding(api, profile, remote)?
+    let result = try sync_read(api, binding, "entries", 33554432)
+    if result is .Err(error) {
+        if error.code == 404 { fail Issue { message: "메뉴에서 워크스페이스를 먼저 여세요." } }
+        fail error.clone()
+    }
+    let .Ok(bytes) = result else { fail invalid_account() }
+    let snapshot = account_decode<EntrySnapshot>(bytes)?
+    if snapshot.workspace != remote.id || snapshot.entries.len() > SYNC_MAX_ENTRIES { fail sync_invalid() }
+    validate_entries(snapshot.entries)?
+    snapshot.entries
+}
+
+priv fn preview_local(space: Workspace, api: AccountAPI) -> Vec<WorkspaceEntry>
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let reader = open_package(space.root, false, true)?
+    defer close_package(reader)
+    db_exec(reader.db, "BEGIN")?
+    defer db_rollback(reader.db)
+    if reader.id != space.id { fail revision_conflict() }
+    if !space.remote.is_empty() {
+        reader.server = api.server.clone()
+        reader.remote = space.remote.clone()
+        reader.org = space.org.clone()
+        reader.grant = space.grant.clone()
+        reader.local_only = api.local
+        check_copy(reader, api.user)?
+    }
+    attach_personal(mut reader, false, true)?
+    db_explorer_entries(reader)?
+}
+
+priv fn reset_backend_previews(mut b: Backend) needs { Workers } {
+    for pair in b.previews.entries() { if pair.1.job != 0 { worker_cancel(pair.1.job) } }
+    b.previews = Map.new<str, PreviewRead>()
+}
+
+priv fn finish_preview_read(mut b: Backend, space: Workspace, mut job: PreviewRead, move entries: Vec<WorkspaceEntry>)
+    needs { Defaults } fails { Issue } {
+    if entries.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
+    for item in entries {
+        let id = handle_for(mut b, space.key, item.id)
+        job.captured.insert(id, item.clone())
+    }
+    let result = explorer_items(mut b, space, move entries)
+    job.result = .Some(SpacePreview { entries: result })
+}
+
+priv fn sidebar_preview(mut b: Backend, op: u64, key: u64, window: u64) -> str
+    needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
+    let scope = "$window:$key"
+    if op == 644 || op == 646 {
+        if b.previews.remove(scope) is .Some(old) && old.job != 0 { worker_cancel(old.job) }
+        if op == 646 { return "" }
+    }
+    let space = b.spaces[space_index(b, key)?].clone()
+    if space.key == b.active || space.recovery { fail invalid_entry() }
+    if op == 644 {
+        if space.remote.is_empty() { fail Issue { message: "등록 대기 중 · 메뉴에서 다시 시도하세요." } }
+        let job = PreviewRead { job: 0, space: key, revision: b.access_revision }
+        if b.offline || space.db != 0 {
+            if space.root.is_empty() { fail Issue { message: "이 Mac에서 열 수 있는 사본이 없습니다." } }
+            let entries = if space.db == 0 { preview_local(space, b.api)? } else { db_explorer_entries(space)? }
+            finish_preview_read(mut b, space, mut job, move entries)?
+        } else {
+            let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "preview",
+                                     id: space.remote.clone(), path: space.root.clone() }
+            job.job = start_library_worker(mut b, task)?
+        }
+        b.previews.insert(scope.clone(), move job)
+    }
+    let .Some(job) = b.previews.remove(scope) else { fail invalid_entry() }
+    if job.revision != b.access_revision { worker_cancel(job.job); fail revision_conflict() }
+    if job.job != 0 && library_reply(job.job)? is .Some(reply) {
+        job.job = 0
+        if reply.error is .Some(error) { fail error.clone() }
+        let .Some(remote) = reply.choice else { fail invalid_entry() }
+        if remote.org != space.org || remote.id != space.remote || (remote.document.clone() ?? "") != space.grant {
+            fail revision_conflict()
+        }
+        let entries = if space.root.is_empty() { reply.preview.clone() } else { preview_local(space, b.api)? }
+        finish_preview_read(mut b, space, mut job, move entries)?
+    }
+    let data = if job.result is .Some(result) { std.json.encode(result) }
+               else { std.json.encode(SpacePreview { pending: true }) }
+    b.previews.insert(scope, move job)
+    data
+}
+
+priv fn preview_snapshot(b: Backend, space: u64, window: u64, handle: u64) -> WorkspaceEntry fails { Issue } {
+    let .Some(job) = b.previews.get_view("$window:$space") else { fail revision_conflict() }
+    if job.space != space || job.revision != b.access_revision || job.job != 0 { fail revision_conflict() }
+    let .Some(old) = job.captured.lookup(handle) else { fail revision_conflict() }
+    if space_for(b, handle) != space || old.id != uuid_for(b, handle) { fail revision_conflict() }
+    old
+}
+
+priv fn matches_preview(old: WorkspaceEntry, item: WorkspaceEntry) -> bool {
+    // A remote metadata-only preview omits the attachment and text revision.
+    old.id == item.id && old.kind == item.kind && old.parent == item.parent && old.name == item.name &&
+        old.personal == item.personal && old.draft == item.draft && (old.asset.is_none() || old.asset == item.asset)
+}
+
+priv fn resolve_preview(b: Backend, query: PanelRequest, space: Workspace) -> PanelState
+    needs { Disk, SQLite } fails { Issue } {
+    let id = find_number(query.text)?
+    if query.command == 255 { require_write(space, true)? }
+    if id == 0 && query.command == 255 { return PanelState { switched: true } }
+    let old = preview_snapshot(b, space.key, query.window, id)?
+    let item = backend_entry(b, space, id)?
+    if !matches_preview(old, item) { fail revision_conflict() }
+    if query.command == 255 {
+        if b.editing.contains(id) { fail revision_conflict() }
+        return PanelState { switched: true, activatedItem: id }
+    }
+    if item.kind == "file" { return PanelState { switched: true, openedFile: id } }
+    if item.kind != "document" { fail invalid_entry() }
+    PanelState { switched: true, jump: id }
+}

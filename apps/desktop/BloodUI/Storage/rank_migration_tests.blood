@@ -1,0 +1,130 @@
+namespace outline
+
+priv fn check_rank_upgrade(root: str, version: i64) needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let space = open_package("$root/v$version.r6workspace", true, false)?
+    defer close_package(space)
+    let asset = import_bytes(space, "text/plain", std.bytes.of_str("원본"))?
+    let file = WorkspaceRow { id: uuid(), depth: 1, content: [StoredPart { kind: "file", asset_id: .Some(asset) }] }
+    let rows: Vec<WorkspaceRow> = [workspace_text("가"), file, workspace_text("")]
+    let doc = create_entry(space, "document", "목록", .None, rows, .None)?
+    let db = space.db
+    if version > 1 {
+        let remote = SyncBinding { server: "https://example.org", workspace: space.id.clone() }
+        if version == 3 { remote.account = .Some(WorkspaceAccount { user: "사용자", org: "팀", local_only: false }) }
+        enable_sync(db, remote, true)?
+    }
+    let binding = db_binding(db)?
+    let payload = pending_sync(db)?
+    assert payload.is_some() == (version != 1)
+    db_exec(db, "DROP INDEX row_order")?
+    db_exec(db, "ALTER TABLE rows ADD COLUMN position INTEGER NOT NULL DEFAULT 0 CHECK(position>=0)")?
+    db_exec(db, "ALTER TABLE rows DROP COLUMN rank")?
+    db_exec(db, "CREATE INDEX row_order ON rows(document_id,parent_id,position)")?
+    if version > 1 { db_exec(db, "ALTER TABLE sync_pending RENAME COLUMN mergeable TO content_only")? }
+    db_exec(db, "UPDATE workspace SET version=$version")?
+
+    // A duplicate position must leave the old columns and the unacknowledged seed intact.
+    assert db_binding(db)? == binding
+    assert (try open_package(space.root, false, false)) is .Err(_)
+    assert db_one(db, "SELECT version FROM workspace", [])?.number(0)? == version
+    assert pending_sync(db)? == payload
+    let _ = db_apply(db, "UPDATE rows SET position=1 WHERE id=?", [.Some(rows[2].id.clone())])?
+    let migrated = open_package(space.root, false, false)?
+    defer close_package(migrated)
+    assert db_one(db, "SELECT version FROM workspace", [])?.number(0)? == version + 3
+    assert db_rows(migrated.db, doc.id)? == rows && db_revision(db, doc.id)? == doc.revision
+    let ranks = db_query(db, "SELECT rank FROM rows ORDER BY parent_id,rank", [])?
+    assert ranks.len() == 3 && ranks[0].string(0)? == "800000000000000008" && ranks[1].string(0)? == "800000000000000018"
+    assert ranks[2].string(0)? == ranks[0].string(0)?
+    assert db_binding(migrated.db)? == binding && pending_sync(migrated.db)? == payload
+    if version > 1 { assert db_one(db, "SELECT mergeable FROM sync_pending", [])?.number(0)? == 0 }
+    let reopened = open_package(space.root, false, false)?
+    defer close_package(reopened)
+    reopened.server = if version > 1 { "https://example.org" } else { "" }
+    if version > 1 { reopened.remote = space.id.clone() }
+    if version == 3 { reopened.org = "팀" }
+    let save = SaveRequest { id: doc.id.clone(), revision: doc.revision, rows: rows.clone() }
+    assert db_save(reopened, save)? == doc.revision && pending_sync(db)? == payload
+    let _ = db_apply(db, "UPDATE rows SET rank=? WHERE id=?", [.Some(ranks[0].string(0)?), .Some(rows[2].id.clone())])?
+    assert (try db_rows(reopened.db, doc.id)) is .Err(_)
+}
+
+priv fn exercise_rank_upgrades() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    for version in [1i64, 2, 3] { check_rank_upgrade(temp, version)? }
+}
+
+test "rank upgrades preserve v1 through v3 assets, positions, account and pending bytes on rollback and reopen" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try exercise_rank_upgrades()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}
+
+priv fn check_rebalance(mut space: Workspace) needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let rows = Vec.new<WorkspaceRow>()
+    for depth in [0u64, 1, 1, 0, 1, 1, 0] {
+        let row = workspace_text("본문")
+        row.depth = depth
+        rows.push(move row)
+    }
+    let doc = create_entry(space, "document", "서로 다른 부모", .None, rows, .None)?
+    let db = space.db
+    let tight = std.text.repeat("1", 511)
+    let query = "UPDATE rows SET rank=? WHERE id=?"
+    let _ = db_apply(db, query, [.Some(tight.clone()), .Some(rows[4].id.clone())])?
+    let _ = db_apply(db, query, [.Some("${tight}1"), .Some(rows[5].id.clone())])?
+    let remote = SyncBinding { server: "https://example.org", workspace: space.id.clone() }
+    enable_sync(db, remote, true)?
+    space.server = remote.server.clone()
+    space.remote = remote.workspace.clone()
+    test_broadcast(db, [db], 1)?
+    let added = workspace_text("사이")
+    added.depth = 1
+    let edited = rows.clone()
+    assert (try edited.insert(5, added.clone())).is_ok()
+    assert (try edited.remove(1)).is_ok()
+    edited[6].content[0].text = .Some("수정")
+    let request = SaveRequest { id: doc.id.clone(), revision: doc.revision, rows: edited.clone() }
+    assert db_save(space, request)? == doc.revision + 1
+    assert db_rows(db, doc.id)? == edited
+    let .Some(payload) = pending_sync(db)? else { fail corrupt_data() }
+    let op = decode_sync(payload)?
+    assert op.changes.len() == 1 && op.changes[0].removed == [rows[1].id.clone()]
+    let changed = op.changes[0].rows
+    assert changed.len() == 4
+    assert changed[0].id == rows[4].id && changed[1].id == added.id
+    assert changed[2].id == rows[5].id && changed[3].id == rows[6].id
+    assert db_one(db, "SELECT mergeable FROM sync_pending", [])?.number(0)? == 0
+}
+
+priv fn exercise_rank_writes() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/order.r6workspace", true, false)?
+    defer close_package(space)
+    let rows: Vec<WorkspaceRow> = [workspace_text("")]
+    for name in ["첫째", "둘째", "셋째"] {
+        let row = workspace_text(name)
+        row.depth = 1
+        rows.push(move row)
+    }
+    let doc = create_entry(space, "document", "순서", .None, rows, .None)?
+    let request = SaveRequest { id: doc.id.clone(), revision: doc.revision, rows: rows.clone() }
+    let added = workspace_text("추가")
+    added.depth = 1
+    assert (try request.rows.insert(1, move added)).is_ok()
+    db_exec(space.db, "CREATE TEMP TRIGGER reject_rewrite BEFORE UPDATE ON rows BEGIN SELECT RAISE(ABORT, 'rewrite'); END")?
+    request.revision = db_save(space, request)?
+    assert db_rows(space.db, doc.id)? == request.rows
+    request.rows = rows.clone()
+    assert db_save(space, request)? == doc.revision + 2 && db_rows(space.db, doc.id)? == rows
+    db_exec(space.db, "DROP TRIGGER reject_rewrite")?
+    check_rebalance(mut space)?
+}
+
+test "rank writes preserve stable siblings and include earlier removals when a later family is rebalanced" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try exercise_rank_writes()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

@@ -1,0 +1,88 @@
+namespace outline
+
+priv fn attachment_line(value: str) fails { Issue } {
+    for c in value.chars() {
+        if c == 0 || (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 {
+            fail Issue { message: "한 줄로 입력하세요." }
+        }
+    }
+}
+
+priv fn attachment_width(value: str) -> Option<i64> fails { Issue } {
+    if value.is_empty() { return .None }
+    let .Ok(width) = try std.json.decode<i64>(value) else { fail Issue { message: "너비는 48~480pt입니다." } }
+    if width < 48 || width > 480 { fail Issue { message: "너비는 48~480pt입니다." } }
+    .Some(width)
+}
+
+priv fn attachment_changes(part: StoredPart, edit: AttachmentEdit) -> StoredPart fails { Issue } {
+    let result = part.clone()
+    let value = edit.value.trim()
+    attachment_line(value)?
+    if edit.op == 620 {
+        let .Ok(fields) = try std.json.decode<AttachmentFields>(value) else { fail invalid_entry() }
+        attachment_line(fields.name)?
+        attachment_line(fields.width)?
+        attachment_line(fields.caption)?
+        if fields.name.trim().is_empty() { fail Issue { message: "표시 이름을 입력하세요." } }
+        result.name = .Some(fields.name.trim().clone())
+        result.width = attachment_width(fields.width.trim())?
+        result.caption = if fields.caption.is_empty() { .None } else { .Some(fields.caption.clone()) }
+    } else if edit.op == 295 { result.width = attachment_width(value)? }
+    else if edit.op == 296 { result.caption = if value.is_empty() { .None } else { .Some(value.clone()) } }
+    else if edit.op == 297 {
+        if value.is_empty() { fail Issue { message: "표시 이름을 입력하세요." } }
+        result.name = .Some(value.clone())
+    } else { fail invalid_entry() }
+    result
+}
+
+priv fn attached_asset(space: Workspace, store: Workspace, part: StoredPart) -> (Workspace, str)
+    needs { SQLite } fails { Issue } {
+    if part.kind == "link" {
+        if !space.grant.is_empty() || db_table(space.db, "document_scope")? { fail invalid_entry() }
+        if part.file_id is .Some(id) {
+            for file in db_entries(space.db)? {
+                if file.id == id && file.kind == "file" && file.asset is .Some(asset) { return (space.clone(), asset.clone()) }
+            }
+        }
+        fail Issue { message: "원본이 공유되지 않았거나 다른 파일로 바뀌었습니다." }
+    }
+    let .Some(asset) = part.asset_id else { fail missing_asset() }
+    (store.clone(), asset.clone())
+}
+
+// Edit one token in an isolated document copy. The old symbol stays valid
+// for other occurrences and for undo. A failed transaction installs nothing.
+priv fn edit_attachment(mut b: Backend, handle: u64, row: u64, value: str)
+    -> str needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
+    let .Ok(edit) = try std.json.decode<AttachmentEdit>(value) else { fail invalid_entry() }
+    let space = current_space(b)?
+    let item = attachment_item(b, space, handle)?
+    let store = attachment_store(b, space, item, handle, true)?
+    let .Some(doc) = b.documents.lookup(handle) else { fail revision_conflict() }
+    if edit.session == 0 || doc.session != edit.session { fail revision_conflict() }
+    let .Some(id) = doc.ids.lookup(row) else { fail invalid_rows() }
+    let part = attachment_symbol(doc, edit.scalar)?
+    let _ = attached_asset(space, store, part)?
+    let index = for i in 0..doc.tree.rows.len() {
+        if doc.tree.rows[i].id == row { break i }
+    } else { fail invalid_rows() }
+    let text = doc.tree.rows[index].text.clone()
+    let .Some((first, end)) = byte_span(text, Span { start: edit.start, len: 1 }) else { fail invalid_rows() }
+    if text[first..end] != std.text.from_scalar(edit.scalar.to_u32()) { fail Issue { message: "첨부가 바뀌었습니다." } }
+    let changed = attachment_changes(part, edit)?
+    if changed == part { return "" }
+    let replacement = insert_symbols(mut doc.symbols, [changed])?
+    if units(replacement) != 1 { fail invalid_rows() }
+    doc.tree.rows[index].text = "${text[0..first]}$replacement${text[end..text.len()]}"
+    doc.snapshot = ""
+    let runs = doc.runs.lookup(row) ?? []
+    let updated = export_document_row(doc, doc.tree.rows[index], id, runs)?
+    update_excerpt(mut doc, index, updated)
+    let request = SaveRequest { id: item.id.clone(), revision: item.revision, partial: true, rows: [updated] }
+    doc.revision = db_save(store, request)?
+    b.documents.insert(handle, move doc)
+    if store.personal { private_wake(mut b) }
+    replacement
+}

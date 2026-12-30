@@ -5,7 +5,22 @@ mkdir -p .build
 fixture=$(mktemp -d "$PWD/.build/structure.XXXXXXXX")
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/script"
-cp script/check_structure.sh script/swift_sources.sh "$fixture/script/"
+cp script/check_structure.sh apps/desktop/BloodUI/sources.sh "$fixture/script/"
+ui=apps/desktop/BloodUI
+source "$ui/sources.sh"
+desktop_sources "$ui"
+# Fixtures are shared with the component gallery. Keep the rest test-only.
+printf '%s\n' "${sources[@]}" | grep "^$ui/" | grep -v '/Tests/' | LC_ALL=C sort > "$fixture/build"
+find "$ui" -mindepth 2 -type f -name '*.blood' ! -path '*/Tests/*' ! -path '*/.*/*' |
+  LC_ALL=C sort > "$fixture/files"
+diff -u "$fixture/build" "$fixture/files"
+check_blood_basenames "${sources[@]}" "$ui"/Tests/{*_tests,Driver/*,Integration/*,PaneParity/*}.blood \
+  Tests/WorktreeDev/{Demo*,Transfers/demo}.blood
+if find apps/desktop packages Tests script -type f -iname '*.swift' ! -path '*/.*/*' | grep .; then
+  echo '데스크톱 소스와 검사는 Blood와 Objective-C로 관리하세요.' >&2
+  exit 1
+fi
+echo 'Blood 데스크톱 빌드 목록 검사 통과'
 
 # Isolate the baseline and feature history from the developer's repository.
 cd "$fixture"
@@ -50,21 +65,12 @@ grep -Fq 'Rule.blood: error: 401줄 (상한 400줄)' result
 grep -Fq 'New.swift: error: 401줄 (상한 400줄)' result
 echo '파일 길이 검사 통과'
 
-# Exercise the same source discovery as the app and both test executables.
-source ./script/swift_sources.sh
-mkdir -p 'apps/desktop/Sources/Feature A' apps/desktop/Tests/{Editor,EditingAudit}
-view='apps/desktop/Sources/Feature A/View.swift'
-touch "$view" apps/desktop/main.swift apps/desktop/Tests/{main,Editor/Check,EditingAudit/main}.swift
-collect_swift_sources app
-[[ ${#sources[@]} == 2 && ${sources[0]} == "$view" && ${sources[1]} == apps/desktop/main.swift ]]
-collect_swift_sources checks
-[[ ${#sources[@]} == 3 && ${sources[1]} == apps/desktop/Tests/Editor/Check.swift && ${sources[2]} == apps/desktop/Tests/main.swift ]]
-collect_swift_sources audit
-[[ ${#sources[@]} == 2 && ${sources[1]} == apps/desktop/Tests/EditingAudit/main.swift ]]
-touch apps/desktop/Tests/Editor/View.swift
-if collect_swift_sources checks 2>result; then
-  echo 'Expected duplicate Swift filenames to fail' >&2
+source ./script/sources.sh
+view='apps/desktop/Tests/Feature A/View.blood'
+check_blood_basenames "$view" apps/desktop/Tests/Standalone.blood
+if check_blood_basenames "$view" apps/desktop/Tests/Editor/view.blood 2>result; then
+  echo 'Expected duplicate Blood filenames to fail' >&2
   exit 1
 fi
-grep -Fq 'Editor/View.swift' result
-echo 'Swift 소스 수집 검사 통과'
+grep -Fq 'Editor/view.blood' result
+echo 'Blood 소스 이름 충돌 검사 통과'

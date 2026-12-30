@@ -1,0 +1,103 @@
+namespace outline
+
+@derive(Eq, std.Json)
+priv struct CommentPost {
+    id: str
+    threadID: str
+    documentID: str
+    @std.Json(omit_empty)
+    anchor: Option<CommentAnchor> = .None
+    @std.Json(omit_empty)
+    body: Option<str> = .None
+    mentions: Vec<str> = []
+    @std.Json(omit_empty)
+    mentionRanges: Option<Vec<Vec<u64>>> = .None
+    @std.Json(omit_empty)
+    agentRevisions: Option<Map<str, str>> = .None
+    @std.Json(omit_empty)
+    assignment: Option<bool> = .None
+    @std.Json(omit_empty)
+    resolved: Option<bool> = .None
+    @std.Json(omit_empty)
+    targetID: Option<str> = .None
+    @std.Json(omit_empty)
+    deleted: Option<bool> = .None
+}
+
+// The wire triples are UTF-16 start, length and recipient index. Repeated
+// mentions share one ID. Scan once even if the body consists only of tags.
+priv fn valid_mention_ranges(body: str, marks: Vec<Vec<u64>>, recipients: u64) -> bool {
+    if marks.is_empty() || recipients > 16 { return false }
+    let seen = Set.new<u64>()
+    let at = 0u64
+    let pos = 0u64
+    for mark in marks {
+        if mark.len() != 3 || mark[2] >= recipients || mark[0] < pos || mark[0] > body.len() ||
+           mark[1] < 2 || mark[1] > 513 { return false }
+        while at < body.len() && pos < mark[0] {
+            let c = std.text.decode_char(body, at)
+            pos += if c.c > 0xffff { 2 } else { 1 }
+            at += c.len
+        }
+        if pos != mark[0] || at == body.len() || body.byte(at) != 64 { return false }
+        let end = pos + mark[1]
+        while at < body.len() && pos < end {
+            let c = std.text.decode_char(body, at)
+            if c.c == 0x200b || std.text.is_whitespace(c.c) { return false }
+            pos += if c.c > 0xffff { 2 } else { 1 }
+            at += c.len
+        }
+        if pos != end { return false }
+        seen.insert(mark[2])
+    }
+    seen.len() == recipients
+}
+
+priv fn proper_assignment(op: CommentPost) -> bool {
+    let .Some(anchor) = op.anchor else { return false }
+    (op.assignment ?? false) && anchor.segments.len() == 1 && !(anchor.emptyRow ?? false) &&
+        comment_text(anchor.segments[0].quote, true) && op.mentions.len() == 1 && op.agentRevisions.is_none()
+}
+
+// Return a stable validation reason. The service preserves the user-visible
+// error for a bad anchor, body or recipient list and rejects other malformed events.
+priv const COMMENT_INVALID: u64 = 0
+priv const COMMENT_VALID: u64 = 1
+priv const COMMENT_ANCHOR: u64 = 2
+priv const COMMENT_BODY: u64 = 3
+priv const COMMENT_PEOPLE: u64 = 4
+
+priv fn check_post(op: CommentPost) -> u64 {
+    if !is_uuid(op.id) || !is_uuid(op.threadID) || !is_uuid(op.documentID) ||
+       (op.id == op.threadID) != op.anchor.is_some() { return COMMENT_ANCHOR }
+    if op.anchor is .Some(anchor) && !valid_anchor(anchor) { return COMMENT_ANCHOR }
+    if op.targetID is .Some(target) {
+        if !is_uuid(target) || target == op.id || op.anchor.is_some() || op.resolved.is_some() {
+            return COMMENT_INVALID
+        }
+    }
+    if op.deleted is .Some(deleted) && (!deleted || op.targetID.is_none()) { return COMMENT_INVALID }
+    if op.assignment.is_some() && !proper_assignment(op) { return COMMENT_INVALID }
+    if op.resolved.is_some() || op.deleted.is_some() {
+        if op.anchor.is_some() || op.body.is_some() || !op.mentions.is_empty() ||
+           op.mentionRanges.is_some() || op.agentRevisions.is_some() { return COMMENT_INVALID }
+        return COMMENT_VALID
+    }
+    let .Some(body) = op.body else { return COMMENT_BODY }
+    if body.len() > QUOTE_BYTES || !comment_text(body, true) { return COMMENT_BODY }
+    if op.mentions.len() > 16 { return COMMENT_PEOPLE }
+    let ids = Set.new<str>()
+    for id in op.mentions {
+        if !is_uuid(id) || !ids.insert(id.clone()) { return COMMENT_PEOPLE }
+    }
+    if op.mentionRanges is .Some(marks) && !valid_mention_ranges(body, marks, ids.len()) {
+        return COMMENT_INVALID
+    }
+    if op.agentRevisions is .Some(agents) {
+        if agents.is_empty() || agents.len() > ids.len() { return COMMENT_INVALID }
+        for id in agents.keys_view() {
+            if !ids.contains(id) || !is_uuid(agents.lookup(id) ?? "") { return COMMENT_INVALID }
+        }
+    }
+    COMMENT_VALID
+}

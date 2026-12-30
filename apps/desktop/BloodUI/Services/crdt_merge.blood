@@ -1,0 +1,60 @@
+namespace outline
+
+@derive(Copy)
+priv struct MergeStep {
+    index: u64
+    start: u64
+    count: u64
+    base: bool
+    local: bool
+    peer: bool
+    keep: bool
+}
+
+// Three cursors share one table of runs. A step either consumes a whole
+// remaining run or reaches the beginning of another one. The output needs
+// at most two steps per input run, independent of how much text it spans.
+priv fn merge_spans(mut runs: Vec<RankSpan>, local: u64, peer: u64, mut out: [MergeStep]) -> u64 {
+    let heads = [0u64, local, peer]
+    let stops = [local, peer, runs.len()]
+    let size = 0u64
+    while heads[1] < stops[1] || heads[2] < stops[2] {
+        if size == out.len() { return u64.MAX }
+        let first = runs.len()
+        let key = "g"
+        let keys = ["", "", ""]
+        for i in 0..3 {
+            if heads[i] == stops[i] { continue }
+            keys[i] = scalar_key(runs[heads[i]], 0)
+            if keys[i] < key {
+                first = heads[i]
+                key = keys[i].clone()
+            }
+        }
+        if first == runs.len() { return u64.MAX }
+        let count = runs[first].count
+        for i in 0..3 {
+            if heads[i] == stops[i] { continue }
+            let length = if keys[i] == key { runs[heads[i]].count } else { span_before(runs[first], keys[i]) }
+            count = std.num.min(count, length)
+        }
+        if count == 0 { return u64.MAX }
+        // An observed deletion removes only IDs in the causal base.
+        let before = keys[0] == key
+        let left = keys[1] == key
+        let right = keys[2] == key
+        out[size] = MergeStep { index: first, start: runs[first].start, count, base: before,
+                               local: left, peer: right, keep: !before || (left && right) }
+        size += 1
+        for i in 0..3 {
+            if keys[i] != key { continue }
+            let index = heads[i]
+            if runs[index].count == count { heads[i] += 1 }
+            else {
+                runs[index].start += count
+                runs[index].count -= count
+            }
+        }
+    }
+    size
+}

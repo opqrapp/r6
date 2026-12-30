@@ -1,0 +1,62 @@
+namespace outline
+
+priv fn db_workspace_id(db: u64) -> str needs { SQLite } fails { Issue } {
+    let id = db_one(db, "SELECT id FROM workspace", [])?.string(0)?
+    if (try std.Uuid.parse(id)) is .Err(_) { fail corrupt_data() }
+    id
+}
+
+priv fn db_table(db: u64, name: str) -> bool needs { SQLite } fails { Issue } {
+    let query = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)"
+    db_one(db, query, [.Some(name.clone())])?.number(0)? == 1
+}
+
+priv fn db_binding(db: u64) -> Option<SyncBinding> needs { SQLite } fails { Issue } {
+    let version = db_one(db, "SELECT version FROM workspace", [])?.number(0)?
+    if version == 1 || version == 4 { return .None }
+    if version < 2 || version > 6 { fail corrupt_data() }
+    let state = db_one(db, "SELECT server,workspace FROM sync_state", [])?
+    let binding = SyncBinding { server: state.string(0)?, workspace: state.string(1)? }
+    if version == 3 || version == 6 {
+        let row = db_one(db, "SELECT user_id,organization_id,local_only FROM account_binding", [])?
+        let owner = WorkspaceAccount { user: row.string(0)?, org: row.string(1)?, local_only: row.number(2)? != 0 }
+        if db_table(db, "document_scope")? {
+            owner.document = db_one(db, "SELECT document FROM document_scope", [])?.string(0)?
+            if !is_uuid(owner.document) { fail corrupt_data() }
+        }
+        binding.account = .Some(move owner)
+    }
+    .Some(move binding)
+}
+
+priv fn db_install_account(db: u64, account: WorkspaceAccount) needs { SQLite } fails { Issue } {
+    if account.user.is_empty() || account.org.is_empty() { fail corrupt_data() }
+    if !schema_account(db) { fail db_error(db) }
+    let local = if account.local_only { "1" } else { "0" }
+    let _ = db_apply(db, "INSERT INTO account_binding VALUES(?,?,?)",
+                     [.Some(account.user.clone()), .Some(account.org.clone()), .Some(local)])?
+    if account.document.is_empty() { return }
+    if account.local_only || !is_uuid(account.document) { fail corrupt_data() }
+    db_exec(db, "CREATE TABLE document_scope(document TEXT PRIMARY KEY) STRICT")?
+    let _ = db_apply(db, "INSERT INTO document_scope VALUES(?)", [.Some(account.document.clone())])?
+}
+
+priv fn directory_of(path: str) -> str {
+    let i = path.len()
+    while i > 1 && path.byte(i - 1) == 47 { i -= 1 }
+    while i > 0 && path.byte(i - 1) != 47 { i -= 1 }
+    if i == 0 { return "" }
+    if i == 1 { return "/" }
+    path[0..i - 1]
+}
+
+priv fn personal_path(space: Workspace, binding: SyncBinding) -> str {
+    let user = if binding.account is .Some(owner) { owner.user.clone() } else { "" }
+    let fields: Vec<str> = [space.id.clone(), binding.server.clone(), user, binding.workspace.clone()]
+    // Match Foundation JSONEncoder's default slash escaping for existing package names.
+    let original = std.json.encode(fields).replace("/", "\\/")
+    let digest = sha_hex(std.bytes.of_str(original))
+    let base = directory_of(space.root)
+    if base == "/" { return "/.private-$digest" }
+    "$base/.private-$digest"
+}

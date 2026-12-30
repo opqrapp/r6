@@ -1,0 +1,93 @@
+namespace outline
+
+test "rank format is identical to SQLite's 16-digit migration and rejects bad keys" {
+    assert legacy_rank(0) == "800000000000000008"
+    assert legacy_rank(0x7fffffffffffffff) == "87fffffffffffffff8"
+    assert initial_rank(RANK_MAX) == "8ffffffff8"
+    for key in ["", "0", "a0", "A", "23g", "1\u{0}f", "가", std.text.repeat("1", 513)] {
+        assert !valid_rank(std.bytes.of_str(key))
+    }
+    assert valid_rank(std.bytes.of_str(std.text.repeat("1", 512)))
+}
+
+test "runs in one gap never interleave even when one bound is a prefix" {
+    provide { RankEntropy } {
+        for (low, high) in [("1", "11"), ("01", "010001"), ("a99f", "aa"), ("fe", "ff")] {
+            let runs = Vec.new<Vec<str>>()
+            for _ in 0..2 {
+                let keys = Vec.filled<str>(34, "")
+                keys[0] = low.clone()
+                keys[33] = high.clone()
+                assert fill_ranks(mut keys, 1, 33)
+                for i in 1..34 {
+                    assert keys[i - 1] < keys[i] && valid_rank(std.bytes.of_str(keys[i]))
+                }
+                runs.push(move keys)
+            }
+            assert runs[0][32] < runs[1][1] || runs[1][32] < runs[0][1]
+        }
+    }
+}
+
+test "prepending and appending keep a constant key size" {
+    provide { RankEntropy } {
+        let first = "8"
+        let last = "8"
+        for _ in 0..2000 {
+            let .Some(lo) = rank_base("", first, 1) else { assert false; return }
+            let .Some(hi) = rank_base(last, "", 1) else { assert false; return }
+            let low = "${lo}8"
+            let high = "${hi}8"
+            assert low < first && high > last && low.len() == 41 && high.len() == 41
+            first = move low
+            last = move high
+        }
+    }
+}
+
+test "sibling ordering keeps old anchors and resets only when the gap is too tight" {
+    provide { RankEntropy } {
+        let ordered = sibling_ranks(["1", "8", "3", "6", "9"]) ?? []
+        assert ordered.len() == 5 && ordered[0] == "1" && ordered[2..5] == ["3", "6", "9"]
+        assert ordered[1] > "1" && ordered[1] < "3"
+        let tight = std.text.repeat("1", 511)
+        let right = "${tight}1"
+        assert rank_base(tight, right, 1).is_none()
+        let reset = sibling_ranks([tight.clone(), "", right.clone()]) ?? []
+        assert reset.len() == 3 && reset[0] < reset[1] && reset[1] < reset[2]
+        assert reset[0] != tight && reset[2] != right
+        assert sibling_ranks(["bad!", "", "a"]).is_none()
+    }
+}
+
+test "a shuffled sibling list is strictly sorted and preserves a longest subsequence" (seed: u64) {
+    let random = std.tape.fresh(seed)
+    let old = Vec.new<str>()
+    let best = Vec.new<u64>()
+    let count = 1 + random.pick(24)
+    let longest = 0u64
+    for i in 0..count {
+        let digit = random.pick(16)
+        old.push(if digit == 0 { "" } else { RANK_DIGITS[digit..digit + 1].clone() })
+        let length = 0u64
+        if digit != 0 {
+            length = 1
+            for j in 0..i {
+                if old[j] < old[i] { length = std.num.max(length, best[j] + 1) }
+            }
+        }
+        best.push(length)
+        longest = std.num.max(longest, length)
+    }
+    provide { RankEntropy } {
+        let ranks = sibling_ranks(old) ?? []
+        assert ranks.len() == count
+        let kept = 0u64
+        for i in 0..count {
+            assert valid_rank(std.bytes.of_str(ranks[i]))
+            if i > 0 { assert ranks[i - 1] < ranks[i] }
+            if old[i] == ranks[i] { kept += 1 }
+        }
+        assert kept == longest
+    }
+}

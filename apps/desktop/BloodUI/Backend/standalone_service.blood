@@ -1,0 +1,43 @@
+namespace outline
+
+priv fn standalone_service(mut b: Backend, op: u64, id: u64, offset: u64, value: str) -> str
+    needs { Disk, ChannelStorage } fails { Issue } {
+    standalone_action(mut b, app_paths()?, op, id, offset, value)?
+}
+
+priv fn standalone_action(mut b: Backend, app: AppPaths, op: u64, id: u64, offset: u64, value: str) -> str
+    needs { Disk } fails { Issue } {
+    if op == 710 {
+        let next = read_standalone(app, value)?
+        if !next.path.is_empty() {
+            for key in b.files.keys_view() {
+                if b.files.get_view(key) is .Some(file) && file.path == next.path { return "$key" }
+            }
+        }
+        let key = issue_id(mut b)
+        b.files.insert(key, move next)
+        return "$key"
+    }
+    if op == 711 { let _ = b.files.remove(id); return "" }
+    if op == 714 {
+        if !std.text.lower(value).ends_with(".r6") { fail file_error() }
+        let _ = check_path(app, value, "Outlines")?
+        return ""
+    }
+    let .Some(file) = b.files.remove(id) else { fail file_error() }
+    defer b.files.insert(id, move file)
+    if op == 712 {
+        if (try std.path.file_name(file.path)) is .Ok(name) { return name }
+        return ""
+    }
+    if op == 713 { return file.data.clone() }
+    if op == 37 { save_standalone(app, mut file, value)?; return "" }
+    if op == 38 {
+        file.data = outline_read(app, file.path)?
+        return file.data.clone()
+    }
+    if op == 39 && offset > 0 && offset < value.len() && std.text.is_char_boundary(value, offset) {
+        return save_outline_as(app, mut file, value[0..offset].clone(), value[offset..].clone())?
+    }
+    fail file_error()
+}

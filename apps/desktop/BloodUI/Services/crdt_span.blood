@@ -1,0 +1,110 @@
+namespace outline
+
+priv const SPAN_PREFIX_LIMIT: u64 = RANK_LIMIT - 9
+priv const SPLITTABLE_PREFIX: u64 = SPAN_PREFIX_LIMIT - 9 - 32
+
+@derive(Eq, std.Json)
+priv struct RankSpan { count: u64, prefix: str, start: u64 }
+
+priv fn valid_rank_span(span: RankSpan) -> bool {
+    if span.start > RANK_MAX || span.count == 0 || span.count - 1 > RANK_MAX - span.start { return false }
+    if span.prefix.is_empty() || span.prefix.len() > SPAN_PREFIX_LIMIT { return false }
+    let prefix = span.prefix.clone()
+    valid_rank(std.bytes.of_str("${prefix}8"))
+}
+
+priv fn scalar_key(span: RankSpan, offset: u64) -> str {
+    assert offset < span.count
+    let prefix = span.prefix.clone()
+    let index = rank_hex(span.start + offset)
+    "${prefix}${index}8"
+}
+
+// A later run can land between any two scalars of an old one.
+priv fn span_before(span: RankSpan, key: str) -> u64 {
+    if key <= scalar_key(span, 0) { return 0 }
+    if key > scalar_key(span, span.count - 1) { return span.count }
+    let low = 0u64
+    let high = span.count
+    while low < high {
+        let mid = low + (high - low) / 2
+        if scalar_key(span, mid) < key { low = mid + 1 }
+        else { high = mid }
+    }
+    low
+}
+
+// Alternating writers can't extend one another's runs. Try the longer
+// fractional edge first and preserve the left edge on ties.
+priv fn adjacent_fraction(left: str, right: str) -> Option<str> {
+    let edges = [left.clone(), right.clone()]
+    for advance in [left.len() >= right.len(), left.len() < right.len()] {
+        let edge: view str = edges[if advance { 0 } else { 1 }]
+        if edge.len() < 49 { continue }
+        let at = edge.len() - 49
+        let value = rank_fraction(edge[at..at + 8])
+        if (advance && value == RANK_MAX) || (!advance && value == 0) { continue }
+        let head = edge[0..at]
+        let next = rank_hex(if advance { value + 1 } else { value - 1 })
+        let prefix = "${head}${next}"
+        if left < prefix && (right.is_empty() || "${prefix}g" < right) { return .Some(move prefix) }
+    }
+    .None
+}
+
+priv fn gap_fraction(left: str, right: str, replacing: bool) -> Option<str> {
+    let gap = rank_gap(left, right)?
+    if gap.len() + 32 > SPAN_PREFIX_LIMIT { return .None }
+    if gap.len() + 40 > SPAN_PREFIX_LIMIT { return .Some(move gap) }
+    // A concurrent append must follow a replacement in the same gap.
+    if replacing { .Some("${gap}40000000") } else { .Some("${gap}80000000") }
+}
+
+// An author's range covers even deleted IDs. Extending either end must
+// never allocate one of those IDs again.
+priv fn extend_span(mut owner: RankSpan, count: u64, left: str, right: str) -> Option<u64> {
+    if owner.count == 0 { return .None }
+    let end = owner.start + owner.count
+    if scalar_key(owner, owner.count - 1) == left && end <= RANK_MAX - (count - 1) {
+        let added = RankSpan { prefix: owner.prefix.clone(), start: end, count }
+        if right.is_empty() || scalar_key(added, count - 1) < right {
+            owner.count += count
+            return .Some(end)
+        }
+    }
+    if scalar_key(owner, 0) == right && owner.start >= count {
+        let added = RankSpan { prefix: owner.prefix.clone(), start: owner.start - count, count }
+        if left < scalar_key(added, 0) {
+            owner.start -= count
+            owner.count += count
+            return .Some(owner.start)
+        }
+    }
+    .None
+}
+
+priv fn allocate_span(mut owner: RankSpan, count: u64, left: str, next: str, removed: str)
+    -> Option<u64> needs { RankEntropy } {
+    if count == 0 || count > RANK_MAX { return .None }
+    let right = if removed.is_empty() { next.clone() } else { removed.clone() }
+    let deep = left.len() > SPLITTABLE_PREFIX - 40
+    if !deep && extend_span(mut owner, count, left, right) is .Some(start) { return .Some(start) }
+    let candidate = if deep { gap_fraction(left, right, false) } else { adjacent_fraction(left, right) }
+    if candidate.is_none() {
+        candidate = if deep { adjacent_fraction(left, right) } else { gap_fraction(left, right, false) }
+    }
+    // Repeated replacements can exhaust the deleted interval. Cross only
+    // the deleted keys and keep both surviving neighbors intact.
+    let tight = if candidate is .Some(value) { value.len() + 32 > SPLITTABLE_PREFIX } else { true }
+    if tight && !removed.is_empty() && gap_fraction(left, next, true) is .Some(fresh) &&
+       (candidate.is_none() || fresh.len() + 32 <= SPLITTABLE_PREFIX) {
+        candidate = .Some(move fresh)
+    }
+    let .Some(base) = candidate else { return .None }
+    let nonce = rank_nonce()
+    let start = (RANK_MAX - count) / 2
+    let span = RankSpan { prefix: "${base}${nonce}", start, count }
+    if scalar_key(span, 0) <= left || (!next.is_empty() && scalar_key(span, count - 1) >= next) { return .None }
+    owner = move span
+    .Some(start)
+}

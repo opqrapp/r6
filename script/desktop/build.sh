@@ -16,7 +16,7 @@ public_key=$3
 [[ $(printf '%s' "$public_key" | base64 -D | base64) == "$public_key" ]] || usage
 
 ./script/desktop/sparkle.sh
-source ./script/swift_sources.sh
+source ./script/desktop_resources.sh
 
 stage=$(mktemp -d .build/desktop.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT

@@ -1,0 +1,122 @@
+namespace outline
+
+@derive(std.Json, Eq)
+priv struct DraftLocation {
+    @std.Json(omit_empty)
+    parent: Option<str> = .None
+}
+
+@derive(std.Json, Eq)
+priv struct DraftFolderWire {
+    id: str
+    name: str
+    @std.Json(omit_empty)
+    parent: Option<str> = .None
+    deleted: bool
+    revision: i64
+}
+
+@derive(Eq)
+priv struct DraftFolder {
+    id: str
+    name: str
+    parent: Option<str> = .None
+    deleted: bool
+    revision: i64
+    pending: bool = false
+}
+
+priv fn encode_folder(folder: DraftFolder) -> DraftFolderWire {
+    DraftFolderWire { id: folder.id.clone(), name: folder.name.clone(), parent: folder.parent.clone(),
+                      deleted: folder.deleted, revision: folder.revision }
+}
+
+priv fn decode_folder(wire: DraftFolderWire) -> DraftFolder fails { Issue } {
+    if !is_uuid(wire.id) || wire.revision < 0 || wire.name.len() > 1024 || !workspace_valid_name(wire.name) {
+        fail invalid_entry()
+    }
+    if wire.parent is .Some(key) && (key == wire.id || !is_uuid(key)) { fail invalid_entry() }
+    DraftFolder { id: wire.id.clone(), name: wire.name.clone(), parent: wire.parent.clone(),
+                  deleted: wire.deleted, revision: wire.revision }
+}
+
+priv fn private_client(db: u64) -> str needs { SQLite, RankEntropy } fails { Issue } {
+    db_exec(db, r#"
+        CREATE TABLE IF NOT EXISTS private_client (
+            slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS private_versions (
+            id TEXT PRIMARY KEY, local INTEGER NOT NULL CHECK(local>=0),
+            remote INTEGER NOT NULL CHECK(remote>=0), pending TEXT, sent INTEGER, digest TEXT
+        ) STRICT;
+    "#)?
+    let _ = db_apply(db, "INSERT OR IGNORE INTO private_client VALUES(1,?)", [.Some(uuid())])?
+    let client = db_one(db, "SELECT id FROM private_client", [])?.string(0)?
+    if !is_uuid(client) { fail corrupt_data() }
+    client
+}
+
+priv fn install_draft_schema(db: u64) needs { SQLite, RankEntropy } fails { Issue } {
+    if db_binding(db)?.is_some() { fail corrupt_data() }
+    let _ = private_client(db)?
+    db_exec(db, r#"
+        CREATE TABLE IF NOT EXISTS draft_folder (
+            slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL, name TEXT NOT NULL,
+            parent TEXT, deleted INTEGER NOT NULL CHECK(deleted IN (0,1)),
+            revision INTEGER NOT NULL CHECK(revision >= 0), pending INTEGER NOT NULL CHECK(pending IN (0,1))
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS draft_locations (
+            id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE, parent TEXT
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS saved_private_documents (
+            id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE
+        ) STRICT;
+        DROP INDEX IF EXISTS sibling_names;
+    "#)?
+}
+
+priv fn draft_folder(db: u64) -> Option<DraftFolder> needs { SQLite } fails { Issue } {
+    if !db_table(db, "draft_folder")? { return .None }
+    let data = db_query(db, "SELECT id,name,parent,deleted,revision,pending FROM draft_folder WHERE slot=1", [])?
+    if data.is_empty() { return .None }
+    let row = data[0]
+    let folder = decode_folder(DraftFolderWire { id: row.string(0)?, name: row.string(1)?, parent: row.optional(2)?,
+                                                 deleted: row.number(3)? == 1, revision: row.number(4)? })?
+    folder.pending = row.number(5)? == 1
+    .Some(folder)
+}
+
+priv fn write_draft_folder(db: u64, folder: DraftFolder) needs { SQLite } fails { Issue } {
+    let _ = decode_folder(encode_folder(folder))?
+    let _ = db_apply(db, "INSERT OR REPLACE INTO draft_folder VALUES(1,?,?,?,?,?,?)",
+        [.Some(folder.id.clone()), .Some(folder.name.clone()), folder.parent.clone(),
+         .Some(if folder.deleted { "1" } else { "0" }), .Some("${folder.revision}"), .Some(if folder.pending { "1" } else { "0" })])?
+}
+
+priv fn draft_location(db: u64, id: str) -> Option<DraftLocation> needs { SQLite } fails { Issue } {
+    if !db_table(db, "draft_locations")? { return .None }
+    let rows = db_query(db, "SELECT parent FROM draft_locations WHERE id=?", [.Some(id.clone())])?
+    if rows.is_empty() { return .None }
+    .Some(DraftLocation { parent: rows[0].optional(0)? })
+}
+
+priv fn install_draft_location(db: u64, id: str, location: Option<DraftLocation>) needs { SQLite } fails { Issue } {
+    if location is .Some(value) {
+        if value.parent is .Some(key) && !is_uuid(key) { fail invalid_entry() }
+        let _ = db_apply(db, "INSERT OR REPLACE INTO draft_locations VALUES(?,?)", [.Some(id.clone()), value.parent.clone()])?
+    } else {
+        let _ = db_apply(db, "DELETE FROM draft_locations WHERE id=?", [.Some(id.clone())])?
+    }
+}
+
+priv fn ensure_draft_parent(space: Workspace, parent: Option<str>) -> Option<LocalEdit>
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let .Some(id) = parent else { return .None }
+    if !db_query(space.db, "SELECT id FROM entries WHERE id=?", [.Some(id.clone())])?.is_empty() { return .None }
+    if space.personal_db == 0 || scoped_links(space.db)? { fail invalid_entry() }
+    let .Some(folder) = draft_folder(space.personal_db)? else { fail invalid_entry() }
+    if folder.id != id || folder.deleted { fail invalid_entry() }
+    let names = sibling_names(db_entries(space.db)?, .None, "")?
+    let item = WorkspaceEntry { id: id.clone(), name: available_entry_name("초안", names)?, kind: "folder" }
+    .Some(db_insert(space, item, [])?)
+}

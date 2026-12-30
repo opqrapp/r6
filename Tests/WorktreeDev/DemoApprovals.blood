@@ -1,0 +1,85 @@
+namespace outline
+
+@derive(std.Json, Eq)
+priv struct DemoApproval {
+    id: str
+    requester: str
+    destination: str
+    names: Vec<str>
+    @std.Json(rename: "move")
+    moving: bool
+    approved: bool
+}
+
+@derive(std.Json)
+priv struct DemoDecision {
+    source: str
+    admin: bool
+    item: Option<DemoApproval> = .None
+    action: str = ""
+    api: AccountAPI = AccountAPI {}
+}
+
+@derive(std.Json)
+priv struct DemoReview { items: Vec<DemoApproval> = [], error: str = "" }
+
+@derive(std.Json)
+priv struct DemoApprovalCommand { id: str, action: str }
+
+// The alert does not grant authority. Require the same live membership and
+// the exact reviewed record on every decision, then let the server decide.
+priv fn demo_validate_access(api: AccountAPI, profile: AccountProfile, remote: AccountWorkspace, admin: bool)
+        fails { Issue } {
+    if api.user != profile.user { fail account_authentication() }
+    for group in profile.organizations {
+        if group.id != remote.org { continue }
+        if admin && group.role == "admin" && remote.manage == .Some(true) { return }
+        if !admin && group.role == "member" && remote.inherited == .Some(true) { return }
+    }
+    fail Issue { message: "‘기획’ 공간과 권한을 확인한 후 다시 여세요." }
+}
+
+priv fn demo_decide(bytes: [u8]) -> DemoReview needs { HTTP } fails { Issue } {
+    let task = account_decode<DemoDecision>(bytes)?
+    let api = task.api
+    demo_validate_access(api, account_me(api)?, account_workspace(api, task.source)?, task.admin)?
+    let path = "workspaces/${task.source}/transfer-approvals"
+    let items = account_decode<Vec<DemoApproval>>(account_http(api, "GET", path, "")?)?
+    if items.len() > 96 { fail invalid_account() }
+    for item in items { if !is_uuid(item.id) || item.names.is_empty() { fail invalid_account() } }
+    let .Some(expected) = task.item else { return DemoReview { items } }
+    let permitted = if task.admin { task.action == "reject" || (task.action == "approve" && !expected.approved) }
+                    else { task.action == "cancel" }
+    if !permitted || !items.contains(expected) { fail changed_transfer() }
+    let body = DemoApprovalCommand { id: expected.id.clone(), action: task.action.clone() }
+    let _ = account_http(api, "POST", path, std.json.encode(body))?
+    DemoReview {}
+}
+
+priv fn demo_review(b: Backend, begin: bool, bytes: [u8]) -> str needs { Workers } fails { Issue } {
+    let task = account_decode<DemoDecision>(bytes)?
+    if current_space(b)?.remote != task.source { fail changed_transfer() }
+    demo_validate_access(b.api, b.profile, remote_detail(b.available, task.source)?, task.admin)?
+    if begin {
+        task.api = b.api.clone()
+        worker_submit(APPROVAL_KEY, DEMO_KEY, std.json.encode(task))?
+        return ""
+    }
+    worker_collect(APPROVAL_KEY, false)? ?? ""
+}
+
+@export("r6_demo_approval")
+pub fn native_demo_approval(handle: u64, begin: bool, bytes: [u8], mut out: [u8]) -> u64 {
+    provide { Workers } {
+        let text = std.hot.try_with_box_mut<Backend, str>(handle) { mut b =>
+            match try demo_review(b, begin, bytes) {
+                .Ok(result) => result
+                .Err(issue) => {
+                    worker_cancel(APPROVAL_KEY)
+                    std.json.encode(DemoReview { error: issue.message.clone() })
+                }
+            }
+        } ?? "{}"
+        write(text, mut out)
+    }
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-source ./script/swift_sources.sh
+source ./script/desktop_resources.sh
 
 # Run checks in real bundles with disposable Application Support and defaults.
 home=$(mktemp -d "$PWD/.build/profile.XXXXXXXX")

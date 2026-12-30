@@ -74,13 +74,3 @@ priv fn reopen_action(s: Shell) -> Option<PanelRow> {
     }
     .None
 }
-
-priv fn visit_button(mut f: ShellFrame, s: Shell, x: f64, back: bool) {
-    let rect = area(x, 7.0, 28.0, 30.0)
-    let enabled = visit_index(s, back).is_some()
-    let color = if enabled { INK } else { MUTED }
-    if enabled { selection_surface(mut f, rect, false) }
-    symbol(mut f, rect, if back { "chevron.left" } else { "chevron.right" }, 14.0, color)
-    part(mut f, Hit { rect, op: if back { 108 } else { 107 }, a: 1 },
-         if back { "뒤로" } else { "앞으로" }, BUTTON, false, enabled)
-}

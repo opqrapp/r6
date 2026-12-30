@@ -1,0 +1,146 @@
+namespace outline
+
+@derive(Copy)
+priv struct FindScore {
+    tier: u64
+    gap: u64 = 0
+    starts: u64 = 0
+    adjacent: u64 = 0
+    offset: u64
+    length: u64
+}
+
+priv fn score_order(a: FindScore, b: FindScore) -> std.Ordering {
+    if a.tier != b.tier { return a.tier.cmp(b.tier) }
+    if a.gap != b.gap { return a.gap.cmp(b.gap) }
+    if a.starts != b.starts { return b.starts.cmp(a.starts) }
+    if a.adjacent != b.adjacent { return b.adjacent.cmp(a.adjacent) }
+    if a.offset != b.offset { return a.offset.cmp(b.offset) }
+    a.length.cmp(b.length)
+}
+
+priv fn find_subsequence(text: str, mut field: FindField, literal: FindLiteral) -> Option<(FindScore, Vec<Span>)>
+    needs { FindText } {
+    let score = FindScore { tier: 3, offset: 0, length: units(field.key[0..field.title]) }
+    if literal.length > score.length { return .None }
+    let matches = Vec.new<Span>()
+    let cursor = 0u64
+    let end = 0u64
+    for letter in literal.letters {
+        if cursor >= field.title || FindText.cancelled() { return .None }
+        let pos = std.text.find_sub_in(field.key, cursor, field.title, letter)?
+        let start = end + units(field.key[cursor..pos])
+        if matches.is_empty() { score.offset = start }
+        else if pos == cursor { score.adjacent += 1 }
+        cursor = pos + letter.len()
+        end = start + units(letter)
+        matches.push(Span { start, len: end - start })
+    }
+    // Only matching rows need a UTF-16 map. Most workspace candidates miss.
+    search_mapping(text, mut field, literal.lower)
+    let ranges = Vec.new<Span>()
+    for item in matches {
+        let span = search_highlight(field, item.start, item.len)
+        if starts_word(text, span.start) { score.starts += 1 }
+        if !ranges.is_empty() {
+            let last = ranges.len() - 1
+            if ranges[last].start + ranges[last].len >= span.start {
+                ranges[last].len = span.start + span.len - ranges[last].start
+                continue
+            }
+        }
+        ranges.push(span)
+    }
+    score.gap = end - score.offset - literal.length
+    .Some((score, move ranges))
+}
+
+priv fn find_candidate(text: str, mut field: FindField, literal: FindLiteral, first: Option<u64>)
+    -> Option<(FindScore, Vec<Span>)> needs { FindText } {
+    let fuzzy = literal.letters.len() > 1 && literal.term.len() <= field.title
+    if first.is_none() && !fuzzy { return .None }
+    let pos = first ?? field.key.len()
+    let title = pos + literal.term.len() <= field.title
+    if !title && fuzzy {
+        if find_subsequence(text, mut field, literal) is .Some(result) { return .Some(move result) }
+    }
+    if first.is_none() { return .None }
+    search_mapping(text, mut field, literal.lower)
+    let offset = units(field.key[0..pos])
+    let span = search_highlight(field, offset, literal.length)
+    let tier: u64 = if title { 0 } else { 4 }
+    let size = if title { field.title } else { field.key.len() }
+    if pos != 0 { tier += 2 } else if literal.term.len() != size { tier += 1 }
+    let score = FindScore { tier, offset, length: units(field.key[0..field.title]),
+                            starts: if starts_word(text, span.start) { 1 } else { 0 } }
+    .Some((score, [span]))
+}
+
+priv fn literal_hits(mut page: MatchPage, rows: Vec<SearchPart>, index: u64, literal: FindLiteral, first_only: bool)
+    -> bool needs { FindText } {
+    let text: view str = rows[index].text
+    let field = find_text_field(text, literal)
+    let first = find_first(field.key, literal, 0)
+    let .Some(pos) = first else {
+        let .Some(result) = find_candidate(text, mut field, literal, first) else { return false }
+        append_search_hit(mut page, rows, SearchOccurrence { index, occurrence: 0, ranges: result.1.clone() })
+        return true
+    }
+    search_mapping(text, mut field, literal.lower)
+    let cursor = 0u64
+    let end = 0u64
+    let occurrence = 0u64
+    let previous = 0u64
+    while !FindText.cancelled() {
+        let offset = end + units(field.key[cursor..pos])
+        cursor = pos + literal.term.len()
+        end = offset + literal.length
+        let span = search_highlight(field, offset, literal.length)
+        if span.start >= previous {
+            append_search_hit(mut page, rows, SearchOccurrence { index, occurrence, ranges: [span] })
+            if first_only || !search_needs(page, rows, index) { break }
+            previous = span.start + span.len
+            occurrence += 1
+        }
+        let .Some(next) = find_first(field.key, literal, cursor) else { break }
+        pos = next
+    }
+    true
+}
+
+@derive(Copy)
+priv struct RankedGroup {
+    group: u64
+    score: FindScore
+    preferred: bool
+}
+
+// Rank whole documents by their best candidate, including rows beyond the
+// requested page. Keep the snapshot order within a document and between ties.
+priv fn rank_groups(rows: Vec<SearchPart>, groups: Vec<SearchGroup>, literal: FindLiteral, preferred: u64)
+    -> Vec<u64> needs { FindText } {
+    let ranks = Vec.new<RankedGroup>()
+    for i in 0..groups.len() {
+        let best: Option<FindScore> = .None
+        for index in groups[i].indices {
+            if FindText.cancelled() { return [] }
+            let text: view str = rows[index].text
+            let field = find_text_field(text, literal)
+            let first = find_first(field.key, literal, 0)
+            let .Some(candidate) = find_candidate(text, mut field, literal, first) else { continue }
+            if best is .Some(prior) && score_order(prior, candidate.0) != .Greater { continue }
+            best = .Some(candidate.0)
+            if candidate.0.tier == 0 { break }
+        }
+        if best is .Some(score) {
+            let primary = rows[groups[i].indices[0]].document == preferred
+            ranks.push(RankedGroup { group: i, score, preferred: primary })
+        }
+    }
+    ranks.sort_by { a, b =>
+        if a.preferred != b.preferred { return if a.preferred { .Less } else { .Greater } }
+        let order = score_order(a.score, b.score)
+        if order == .Equal { a.group.cmp(b.group) } else { order }
+    }
+    ranks.map { rank => rank.group }
+}

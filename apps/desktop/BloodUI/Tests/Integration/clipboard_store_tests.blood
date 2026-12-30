@@ -1,0 +1,125 @@
+namespace outline
+
+priv fn captured_entries(items: Vec<u64>, marker: str) -> str {
+    std.json.encode(ClipboardSelection { items: items.clone(), marker: marker.clone() })
+}
+
+priv fn one_copy(mut b: Backend, handle: u64, marker: str)
+    -> u64 needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
+    let result = explorer_clipboard(mut b, 63, handle, marker)?
+    let .Ok(keys) = try std.json.decode<Vec<u64>>(result) else { fail invalid_entry() }
+    if keys.len() != 1 { fail invalid_entry() }
+    keys[0]
+}
+
+priv fn test_clipboard_entries() needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
+    let directory = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+    let space = open_package("$directory/test.r6workspace", true, false)?
+    defer close_package(space)
+    let b = Backend { phase: "ready" }
+    space.key = issue_id(mut b)
+    b.active = space.key
+    b.spaces.push(space.clone())
+    let folder = create_entry(space, "folder", "보관", .None, [], .None)?
+    let parent: Option<str> = .Some(folder.id.clone())
+    let child = create_entry(space, "folder", "보관 하위", parent, [], .None)?
+    let row = workspace_text("원본")
+    let doc = create_entry(space, "document", "회의자료", parent, [row.clone()], .None)?
+    let asset = import_bytes(space, "text/plain", std.bytes.of_str("레거시 파일"))?
+    let file = create_entry(space, "file", "첨부.txt", .None, [], .Some(asset))?
+    let marker = uuid()
+    let root = handle_for(mut b, space.key, folder.id)
+    let sub = handle_for(mut b, space.key, child.id)
+    let handle = handle_for(mut b, space.key, doc.id)
+    let legacy = handle_for(mut b, space.key, file.id)
+    let collection = captured_entries([root, sub], marker)
+    let pair = captured_entries([handle, legacy], marker)
+    let single = captured_entries([handle], marker)
+    assert (try explorer_clipboard(mut b, 61, 0, captured_entries([handle, handle], marker))).is_err()
+    assert (try explorer_clipboard(mut b, 61, 0, captured_entries([handle], "주소"))).is_err()
+    let _ = explorer_clipboard(mut b, 61, 0, pair)?
+    assert (try explorer_clipboard(mut b, 63, root, uuid())).is_err()
+    assert (try explorer_clipboard(mut b, 63, root, marker)).is_err()
+    assert db_entries(space.db)?.len() == 4
+    let _ = explorer_clipboard(mut b, 61, 0, single)?
+    assert (try explorer_clipboard(mut b, 63, 0, marker)).is_err()
+    let names = Set.new<str>()
+    for _ in 0..3 {
+        let copy = one_copy(mut b, root, marker)?
+        let item = backend_entry(b, space, copy)?
+        assert item.parent == parent && item.name.starts_with("회의자료 복사") && names.insert(item.name.clone())
+        let rows = db_rows(space.db, item.id)?
+        assert rows.len() == 1 && rows[0].id != row.id && rows[0].content == row.content
+    }
+    let before = db_entries(space.db)?
+    let _ = explorer_clipboard(mut b, 61, 0, collection)?
+    assert b.clipboard.items.len() == 1 && b.clipboard.items[0].entry == folder
+    assert (try explorer_clipboard(mut b, 63, 0, marker)).is_err()
+    assert db_entries(space.db)? == before
+    let _ = explorer_clipboard(mut b, 62, 0, collection)?
+    assert (try explorer_clipboard(mut b, 63, sub, marker)).is_err()
+    let target = create_entry(space, "folder", "대상", .None, [], .None)?
+    let other = handle_for(mut b, space.key, target.id)
+    assert one_copy(mut b, other, marker)? == root
+    assert backend_entry(b, space, root)?.parent == .Some(target.id.clone())
+    assert backend_entry(b, space, sub)?.parent == parent
+    assert (try explorer_clipboard(mut b, 63, 0, marker)).is_err()
+    let _ = explorer_clipboard(mut b, 65, sub, "[$handle,$legacy]")?
+    assert backend_entry(b, space, handle)?.parent == .Some(child.id.clone())
+    assert backend_entry(b, space, legacy)?.parent == .Some(child.id.clone())
+    let _ = explorer_clipboard(mut b, 62, 0, single)?
+    let _ = explorer_clipboard(mut b, 65, other, "[$handle]")?
+    assert (try explorer_clipboard(mut b, 63, root, marker)).is_err()
+    assert backend_entry(b, space, handle)?.parent == .Some(target.id.clone())
+    let another = open_package("$directory/other.r6workspace", true, false)?
+    defer close_package(another)
+    another.key = issue_id(mut b)
+    b.active = another.key
+    b.spaces.push(another.clone())
+    assert explorer_clipboard(mut b, 63, 0, marker)? == "review"
+    assert db_entries(another.db)?.is_empty()
+    let _ = explorer_clipboard(mut b, 64, 0, "")?
+    assert b.clipboard.items.is_empty()
+}
+
+priv fn test_clipboard_personal() needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
+    let directory = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+    let space = open_package("$directory/personal.r6workspace", true, false)?
+    defer close_package(space)
+    let b = Backend { phase: "ready" }
+    space.key = issue_id(mut b)
+    let folder = create_entry(space, "folder", "컬렉션", .None, [], .None)?
+    let parent: Option<str> = .Some(folder.id.clone())
+    let common = create_entry(space, "document", "일반", parent, [workspace_text("일반 내용")], .None)?
+    let item = create_personal(mut space, "개인", parent, [workspace_text("개인 내용")])?
+    let handle = handle_for(mut b, space.key, item.id)
+    let root = handle_for(mut b, space.key, folder.id)
+    let other = handle_for(mut b, space.key, common.id)
+    b.active = space.key
+    b.spaces.push(space.clone())
+    let marker = uuid()
+    let _ = explorer_clipboard(mut b, 61, 0, captured_entries([handle, other], marker))?
+    assert (try explorer_clipboard(mut b, 63, root, marker)).is_err()
+    let _ = explorer_clipboard(mut b, 61, 0, captured_entries([handle], marker))?
+    let copy = one_copy(mut b, root, marker)?
+    let pasted = backend_entry(b, space, copy)?
+    assert pasted.personal && pasted.id != item.id && pasted.parent == parent
+    assert db_entries(space.db)?.len() == 2 && db_rows(space.personal_db, pasted.id)?[0].content[0].text == .Some("개인 내용")
+    b.spaces[0].writable = false
+    assert (try explorer_clipboard(mut b, 63, root, marker)).is_err()
+    assert db_entries(space.personal_db)?.len() == 2
+}
+
+test "clipboard entries preserve top-level selections and reject stale markers, cycles and invalid partial moves" {
+    provide { SQLite, Disk, RankEntropy, Workers } {
+        if (try test_clipboard_entries()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "clipboard entries keep personal copies private and recheck write access before pasting" {
+    provide { SQLite, Disk, RankEntropy, Workers } {
+        if (try test_clipboard_personal()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

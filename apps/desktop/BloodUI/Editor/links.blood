@@ -1,14 +1,18 @@
 namespace outline
 
+priv fn valid_url_text(text: str) -> bool {
+    for c in text.chars() {
+        if c == 92 || c < 32 || (c >= 127 && c <= 159) || std.text.is_whitespace(c) { return false }
+    }
+    true
+}
+
 priv fn web_address(url: str) -> bool {
-    if url.is_empty() || url.len() > 2048 { return false }
+    if url.is_empty() || url.len() > 2048 || !valid_url_text(url) { return false }
     let lower = std.text.ascii_lower_str(url)
     let start = if lower.starts_with("https://") { 8u64 }
                 else if lower.starts_with("http://") { 7u64 }
                 else { return false }
-    for c in url.chars() {
-        if c == 92 || c < 32 || (c >= 127 && c <= 159) || std.text.is_whitespace(c) { return false }
-    }
     let end = url.len()
     for i in start..url.len() {
         let b = url.byte(i)
@@ -18,6 +22,10 @@ priv fn web_address(url: str) -> bool {
     }
     let host = url[start..end]
     if host.is_empty() || host.contains("@") { return false }
+    if host.contains("%") {
+        let decoded = ""
+        if (try std.enc.push_percent_decode(mut decoded, host)) is .Err(_) || !valid_url_text(decoded) { return false }
+    }
     let at = 0u64
     if host.starts_with("[") {
         let .Ok(close) = try host.find("]") else { return false }

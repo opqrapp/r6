@@ -1,0 +1,158 @@
+namespace outline
+
+@derive(std.Json)
+priv struct CommentPage {
+    events: Vec<std.json.Value>
+    hasMore: bool
+    supportsMentionRanges: Option<bool> = .None
+    supportsAgents: Option<bool> = .None
+    supportsAgentEdits: Option<bool> = .None
+    supportsAssignments: Option<bool> = .None
+    supportsRowMentions: Option<bool> = .None
+}
+
+@derive(std.Json)
+priv struct WireAuthor {
+    seq: i64
+    authorID: str
+    authorEmail: str
+    isAgent: bool = false
+    createdAt: str
+}
+
+priv fn wire_comment(value: std.json.Value, log: CommentLog) -> CommentRecord fails { Issue } {
+    let data = std.json.encode(value)
+    let .Ok(author) = try std.json.decode<WireAuthor>(data) else { fail sync_invalid() }
+    let .Ok(post) = try std.json.decode<CommentPost>(data) else { fail sync_invalid() }
+    let .Ok(time) = try std.time.parse_rfc3339(author.createdAt) else { fail sync_invalid() }
+    let metadata = CommentAuthor { seq: author.seq, authorID: author.authorID.clone(), authorEmail: author.authorEmail.clone(),
+                                  isAgent: author.isAgent, createdAt: time.ns.to_f64() / 1000000000.0 - 978307200.0 }
+    let local = CommentRecord { post, author: metadata }
+    comment_decode(comment_encode(local), log)?
+}
+
+priv fn submitted_comment(post: CommentPost, page: CommentPage) -> str fails { Issue } {
+    let op = post.clone()
+    let agents = page.supportsAgents ?? false
+    let editable = page.supportsAgentEdits ?? false
+    if !(page.supportsMentionRanges ?? false) { op.mentionRanges = .None }
+    if !(page.supportsAssignments ?? false) { op.assignment = .None }
+    if !agents && op.agentRevisions.is_some() { fail sync_conflict() }
+    if std.mem.take(mut op.anchor) is .Some(anchor) {
+        if (anchor.emptyRow ?? false) && (!agents || !editable) { fail sync_conflict() }
+        let value = anchor.clone()
+        if !(page.supportsRowMentions ?? false) { value.rowMention = .None }
+        if !agents { value.withoutSelection = .None }
+        op.anchor = .Some(move value)
+    }
+    if check_post(op) != COMMENT_VALID { fail sync_invalid() }
+    let data = std.json.encode(op)
+    if editable && op.targetID.is_none() && op.agentRevisions.is_some() {
+        data = "${data[0..data.len() - 1]},\"agentEdits\":true}"
+    }
+    if data.len() > 131072 { fail sync_too_large() }
+    data
+}
+
+// Older servers omit optional capabilities from receipts. Preserve an
+// exact selection only when the echoed body has the same UTF-8 spelling.
+priv fn confirm_comment(mut op: CommentPost, pending: CommentPost) fails { Issue } {
+    if op.mentionRanges.is_none() && pending.mentionRanges.is_some() {
+        if op.body != pending.body || op.body.is_none() { fail sync_invalid() }
+        op.mentionRanges = pending.mentionRanges.clone()
+    }
+    if op.assignment.is_none() { op.assignment = pending.assignment }
+    if pending.anchor is .Some(prior) && std.mem.take(mut op.anchor) is .Some(current) {
+        let anchor = current.clone()
+        if anchor.withoutSelection.is_none() && (prior.withoutSelection ?? false) { anchor.withoutSelection = .Some(true) }
+        if anchor.rowMention.is_none() { anchor.rowMention = prior.rowMention.clone() }
+        op.anchor = .Some(move anchor)
+    }
+    if op != pending { fail sync_invalid() }
+}
+
+priv fn pending_comment(db: u64, log: CommentLog, ready: bool) -> Option<CommentPost> needs { SQLite } fails { Issue } {
+    if log.local || !db_table(db, "comment_log")? { return .None }
+    let sql = "SELECT id,event FROM comment_log c WHERE scope=? AND delivery='pending'"
+    if ready {
+        sql.push(r#" AND (NOT EXISTS(SELECT 1 FROM sync_pending WHERE entry=c.document)
+            OR (EXISTS(SELECT 1 FROM comment_log root WHERE root.scope=c.scope AND root.id=c.thread AND root.seq>0)
+                AND NOT EXISTS(SELECT 1 FROM comment_log prior
+                    WHERE prior.scope=c.scope AND prior.thread=c.thread AND prior.rowid<=c.rowid
+                    AND prior.delivery='pending' AND json_type(prior.event,'$.agentRevisions')='object'
+                    AND json_type(prior.event,'$.targetID') IS NULL)))"#)
+    }
+    sql.push(" ORDER BY rowid LIMIT 1")
+    let rows = db_query(db, sql, [.Some(log.scope.clone())])?
+    if rows.is_empty() { return .None }
+    let event = comment_decode(rows[0].string(1)?, log)?
+    if event.author.seq != 0 || event.author.authorID != log.user || rows[0].string(0)? != event.post.id {
+        fail corrupt_data()
+    }
+    .Some(move event.post)
+}
+
+priv fn insert_received_comment(db: u64, log: CommentLog, move event: CommentRecord) needs { SQLite } fails { Issue } {
+    let id = event.post.id.clone()
+    let sql = "SELECT event FROM comment_log WHERE scope=? AND id=?"
+    let rows = db_query(db, sql, [.Some(log.scope.clone()), .Some(id.clone())])?
+    if !rows.is_empty() {
+        let old = comment_decode(rows[0].string(0)?, log)?
+        if old.author.seq != 0 || old.author.authorID != log.user || event.author.authorID != log.user {
+            fail sync_invalid()
+        }
+        confirm_comment(mut event.post, old.post)?
+        let _ = db_apply(db, "DELETE FROM comment_log WHERE scope=? AND id=?", [.Some(log.scope.clone()), .Some(id)])?
+    }
+    let op = event.post
+    let query = "SELECT event FROM comment_log WHERE scope=? AND id=? AND thread=? AND document=? AND seq>0"
+    if op.anchor.is_none() {
+        let _ = db_one(db, query, [.Some(log.scope.clone()), .Some(op.threadID.clone()),
+                                    .Some(op.threadID.clone()), .Some(op.documentID.clone())])?
+    }
+    if op.targetID is .Some(target) {
+        let original = db_one(db, query, [.Some(log.scope.clone()), .Some(target.clone()),
+                                          .Some(op.threadID.clone()), .Some(op.documentID.clone())])?
+        let previous = comment_decode(original.string(0)?, log)?
+        if previous.author.authorID != event.author.authorID || previous.post.targetID.is_some() ||
+           previous.post.body.is_none() { fail sync_invalid() }
+    }
+    comment_insert(db, log, event)?
+}
+
+priv fn receive_comments(db: u64, log: CommentLog, events: Vec<std.json.Value>) needs { SQLite } fails { Issue } {
+    if events.is_empty() { return }
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    if comment_log(db)?.scope != log.scope { fail sync_conflict() }
+    comment_schema(db)?
+    let last = comment_cursor(db, log)?
+    for item in events {
+        let event = wire_comment(item, log)?
+        if last == i64.MAX || last + 1 != event.author.seq { fail sync_invalid() }
+        insert_received_comment(db, log, move event)?
+        last += 1
+    }
+    db_exec(db, "COMMIT")?
+}
+
+priv fn pull_comments(api: AccountAPI, binding: SyncBinding, cursor: i64, poll: bool)
+    -> CommentPage needs { HTTP } fails { Issue } {
+    let wait = if poll { "20" } else { "0" }
+    let request = sync_request(api, binding, "GET", "comments?after=$cursor&wait=$wait", 4194304)?
+    request.poll = poll
+    let data = sync_send(request, [])?
+    let .Ok(page) = try std.json.decode_bytes<CommentPage>(data) else { fail sync_invalid() }
+    if page.events.len() > 16 || (page.hasMore && page.events.is_empty()) { fail sync_invalid() }
+    page
+}
+
+priv fn post_comment(api: AccountAPI, binding: SyncBinding, post: CommentPost, page: CommentPage)
+    -> i64 needs { HTTP } fails { Issue } {
+    let data = submitted_comment(post, page)?
+    let request = sync_request(api, binding, "POST", "comments", 4096)?
+    let bytes = sync_send(request, std.bytes.of_str(data))?
+    let .Ok(receipt) = try std.json.decode_bytes<SyncSequence>(bytes) else { fail sync_invalid() }
+    if receipt.seq <= 0 { fail sync_invalid() }
+    receipt.seq
+}

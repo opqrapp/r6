@@ -118,16 +118,6 @@ priv fn pin_preview(mut s: Shell, id: u64) {
     }
 }
 
-@export("hg_tab_at")
-pub fn tab_at(h: u64, x: f64, y: f64) -> u64 {
-    std.hot.try_with_box<Editor, u64>(h) { app =>
-        if !app.ready || app.locked || app.shell.file { return 0 }
-        let frame = shell_frame(app.shell, app.width, app.height)
-        if shell_hit(frame, x, y) is .Some(g) && g.op == 126 { return g.a }
-        0
-    } ?? 0
-}
-
 @export("hg_drop_tab")
 pub fn drop_tab(h: u64, tab: u64, dest: u64, x: f64, y: f64) -> bool needs { Store, GlyphMeasure } {
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>

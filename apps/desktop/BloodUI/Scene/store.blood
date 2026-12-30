@@ -1,6 +1,15 @@
 namespace outline
 
 priv extern service Store {
+    fn update_session(op: u64, dirty: bool) -> u64 = "dp_update_session";
+    fn update_bytes(amount: u64, mut out: [u8]) -> u64 = "dp_update_bytes";
+    fn shortcut_sync() -> bool = "dp_shortcut_sync";
+    fn shortcut_revision() -> u64 = "dp_shortcut_revision";
+    fn shortcut_read(mut out: [u8]) -> u64 = "dp_shortcut_read";
+    fn shortcut_fits(data: [u8]) -> bool = "dp_shortcut_fits";
+    fn shortcut_save(expected: u64, data: [u8]) -> u64 = "dp_shortcut_save";
+    fn shortcut_compare(a: [u8], b: [u8]) -> u64 = "dp_shortcut_compare";
+    fn shortcut_regex(pattern: [u8], insensitive: bool, value: [u8]) -> u64 = "dp_shortcut_regex";
     fn call(op: u64, id: u64, parent: u64, data: [u8]) -> u64 = "dp_service";
     fn result(mut out: [u8]) -> u64 = "dp_result";
 }

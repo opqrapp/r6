@@ -1,0 +1,39 @@
+namespace outline
+
+test "row formatting preserves tokens, attachment metadata, empty fields and original boundaries" {
+    let text = StoredPart { kind: "text", text: .Some("정리 👩🏽‍💻 일정 www.example.org") }
+    let url = "https://example.org/notes"
+    let marks = Run { start: 3, len: 7, marks: 5, href: url.clone() }
+    let suppressed = Run { start: 14, len: 15, marks: 16, href: "" }
+    let styles: Vec<Run> = [marks, suppressed]
+    let .Some(parts) = format_parts([text.clone()], styles) else { assert false; return }
+    assert parts.len() == 4 && parts[0].text == .Some("정리 ")
+    assert parts[1].marks == .Some(5) && parts[1].href == .Some(url) && parts[1].text == .Some("👩🏽‍💻")
+    assert parts[2].text == .Some(" 일정 ") && parts[3].marks == .Some(16)
+    assert stored_runs(parts) == styles
+    assert format_parts(parts, []) == .Some([text])
+    let page = StoredPart { kind: "link", name: .Some("자료"), file_id: .Some("page") }
+    let symbol = StoredPart { kind: "text", text: .Some("\u{e000}") }
+    let decomposed = StoredPart { kind: "text", text: .Some("가") }
+    let source: Vec<StoredPart> = [symbol, page, decomposed.clone(), decomposed]
+    let styled: Vec<Run> = [Run { start: 2, len: 2, marks: 1, href: "" }]
+    assert format_parts(source.clone(), []) == .Some(source.clone())
+    let .Some(result) = format_parts(source.clone(), styled) else { assert false; return }
+    assert stored_runs(result) == styled && result[1] == source[1] && result[0] == source[0]
+    assert result[2].marks == .Some(1) && result[3].marks.is_none()
+}
+
+test "workspace part JSON uses the wire names and refuses corrupt edit metadata" {
+    let raw = r#"[{"type":"image","asset_id":"a","caption":"봄","width":42},{"type":"text","text":"🌷"}]"#
+    let body = "\u{e000}🌷"
+    let style = r#"[{"range":[1,2],"style":{"marks":1}}]"#
+    let .Ok(source) = try std.json.decode<Vec<StoredPart>>(raw) else { assert false; return }
+    let .Ok(styles) = try std.json.decode<Vec<FileRun>>(style) else { assert false; return }
+    let .Some(runs) = decode_styles(body, move styles) else { assert false; return }
+    let .Some(parts) = format_parts(move source, runs) else { assert false; return }
+    assert parts[0].asset_id == .Some("a") && parts[0].width == .Some(42) && parts[0].caption == .Some("봄")
+    assert std.json.encode(encode_styles(stored_runs(parts))) == style
+    let bad = std.text.replace(style, "1,2", "1,1")
+    let .Ok(broken) = try std.json.decode<Vec<FileRun>>(bad) else { assert false; return }
+    assert decode_styles(body, move broken).is_none()
+}

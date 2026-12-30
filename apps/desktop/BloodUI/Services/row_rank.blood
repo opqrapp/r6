@@ -1,0 +1,98 @@
+namespace outline
+
+// UTF-8 byte order matches SQLite BINARY and the sync wire format. A trailing
+// zero would give a fraction a second spelling.
+priv const RANK_LIMIT: u64 = 512
+priv const RANK_MAX: u64 = 0xffffffff
+priv const RANK_DIGITS: str = "0123456789abcdef"
+
+priv shareable extern service RankEntropy {
+    fn fill(mut bytes: [u8]) = "arc4random_buf"
+}
+
+// One v4 UUID per inserted run keeps two concurrent pastes together.
+priv fn rank_nonce() -> str needs { RankEntropy } {
+    let bytes = Vec.filled<u8>(16, 0)
+    RankEntropy.fill(mut bytes)
+    bytes[6] = (bytes[6] & 0x0f) | 0x40
+    bytes[8] = (bytes[8] & 0x3f) | 0x80
+    std.enc.hex_str(bytes)
+}
+
+priv fn valid_rank(key: [u8]) -> bool {
+    if key.is_empty() || key.len() > RANK_LIMIT || key[key.len() - 1] == 48 { return false }
+    for digit in key {
+        if (digit < 48 || digit > 57) && (digit < 97 || digit > 102) { return false }
+    }
+    true
+}
+
+priv fn rank_hex(value: u64) -> str {
+    assert value <= RANK_MAX
+    let bytes = Vec.filled<u8>(4, 0)
+    std.bytes.store_u32_be_slice(mut bytes, 0, value.to_u32())
+    std.enc.hex_str(bytes)
+}
+
+priv fn initial_rank(index: u64) -> str {
+    let digits = rank_hex(index)
+    "8${digits}8"
+}
+
+// Immutable old events use the same 16-digit position as the SQL migration.
+// A new document has a single creator and uses an 8-digit index.
+priv fn legacy_rank(value: u64) -> str {
+    let bytes = Vec.filled<u8>(8, 0)
+    std.bytes.store_u64_be_slice(mut bytes, 0, value)
+    let position = std.enc.hex_str(bytes)
+    "8${position}8"
+}
+
+priv fn rank_digit(byte: u8) -> u64 {
+    if byte < 97 { byte.to_u64() - 48 } else { byte.to_u64() - 87 }
+}
+
+priv fn rank_fraction(key: str) -> u64 {
+    let value = 0u64
+    for i in 0..8 {
+        value *= 16
+        if i < key.len() { value += rank_digit(key.byte(i)) }
+    }
+    value
+}
+
+// Empty bounds denote the beginning and end. Guard the 32-bit edge before
+// falling back to digit-by-digit bisection, including prefix intervals.
+priv fn rank_gap(left: str, right: str) -> Option<str> {
+    if left.is_empty() && right.is_empty() { return .Some("80000000") }
+    if left.is_empty() {
+        let head = rank_fraction(right)
+        if head > 0 { return .Some(rank_hex(head - 1)) }
+    } else if right.is_empty() {
+        let head = rank_fraction(left)
+        if head < RANK_MAX { return .Some(rank_hex(head + 1)) }
+    } else if left >= right { return .None }
+    let bounded = !right.is_empty()
+    let bytes = Vec.new<u8>()
+    for i in 0..RANK_LIMIT {
+        if bounded && i >= right.len() { return .None }
+        let lo = if i < left.len() { rank_digit(left.byte(i)) } else { 0 }
+        let hi = if bounded { rank_digit(right.byte(i)) } else { 16 }
+        if hi > lo + 1 {
+            bytes.push(RANK_DIGITS.byte((lo + hi) / 2))
+            return try std.text.from_utf8_slice(bytes)
+        }
+        bytes.push(RANK_DIGITS.byte(lo))
+        if lo < hi { bounded = false }
+    }
+    .None
+}
+
+priv fn rank_base(left: str, right: str, count: u64) -> Option<str> needs { RankEntropy } {
+    if count == 0 || count > RANK_MAX { return .None }
+    let gap = rank_gap(left, right)?
+    let suffix = if count == 1 { 33u64 } else { 41u64 }
+    if gap.len() + suffix > RANK_LIMIT { return .None }
+    let nonce = rank_nonce()
+    .Some("${gap}${nonce}")
+}

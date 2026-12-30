@@ -1,0 +1,73 @@
+namespace outline
+
+priv fn test_sync_db() -> u64 needs { SQLite } fails { Issue } {
+    let db = db_open(":memory:", true, false)?
+    errdefer { let _ = sql_close(db) }
+    db_exec(db, "PRAGMA foreign_keys=ON")?
+    if !schema_workspace(db) { fail db_error(db) }
+    let _ = db_apply(db, "INSERT INTO workspace VALUES(?,'오프라인',4)", [.Some(TEST_SYNC_ID)])?
+    if !schema_sync(db) || !schema_crdt(db) { fail db_error(db) }
+    let _ = db_apply(db, "INSERT INTO sync_state VALUES('https://example.invalid',?,0)", [.Some(TEST_SYNC_DOC)])?
+    return db
+}
+
+priv fn test_enqueue() needs { SQLite, RankEntropy } fails { Issue } {
+    let db = test_sync_db()?
+    defer { assert sql_close(db) }
+    let _ = db_apply(db, "INSERT INTO entries VALUES(?,NULL,'제목','document',1,NULL)", [.Some(TEST_SYNC_DOC)])?
+    let base = sample_sync_row("한글")
+    let initial = LocalEdit { id: TEST_SYNC_DOC, rows: [base.clone()] }
+    enqueue_sync(db, [initial], TEST_SYNC_DOC, true)?
+    let .Some(seed) = pending_sync(db)? else { assert false; return }
+    let op = decode_sync(seed)?
+    assert op.seed && op.changes[0].rows[0] == base
+    assert sync_version(db, TEST_SYNC_DOC)? == .Some(op.operation.clone())
+    let next = sample_sync_row("한글✨")
+    let change = LocalEdit { id: TEST_SYNC_DOC, rows: [next.clone()], previous: [base.clone()] }
+    db_exec(db, "BEGIN IMMEDIATE")?
+    enqueue_sync(db, [change.clone()], TEST_SYNC_DOC, false)?
+    let .Some(spans) = read_spans(db, TEST_SYNC_ID, next.content)? else { assert false; return }
+    assert spans.len() == 2 && spans[0].count == 2 && spans[1].count == 1
+    assert db_one(db, "SELECT count(*) FROM sync_previous", [])?.number(0)? == 1
+    assert db_one(db, "SELECT mergeable FROM sync_pending WHERE position=2", [])?.number(0)? == 1
+    assert pending_sync(db)? == .Some(seed.clone())
+    db_rollback(db)
+    assert read_spans(db, TEST_SYNC_ID, base.content)?.is_none()
+    assert pending_sync(db)? == .Some(seed.clone()) && sync_version(db, TEST_SYNC_DOC)? == .Some(op.operation.clone())
+    assert db_one(db, "SELECT count(*) FROM sync_previous", [])?.number(0)? == 0
+    enqueue_sync(db, [change], TEST_SYNC_DOC, false)?
+    let _ = db_apply(db, "DELETE FROM sync_outbox WHERE position=1", [])?
+    let .Some(text) = pending_sync(db)? else { assert false; return }
+    let queued = decode_sync(text)?
+    assert !queued.seed && queued.changes[0].base == .Some(op.operation.clone())
+    assert queued.changes[0].rows[0].content == next.content && queued.changes[0].rows[0].crdt.is_some()
+}
+
+test "SQLite outbox commits predecessors, spans and queue positions in one transaction" {
+    provide { SQLite, RankEntropy } { test_enqueue()? }
+}
+
+test "a line break transfers the same atom IDs across concurrent formatting and typing" {
+    provide { RankEntropy } {
+        let whole = sample_sync_row("가👩🏽‍💻다라")
+        whole.content[0].marks = .Some(1)
+        let head = sample_sync_row("가👩🏽‍💻")
+        head.content[0].marks = .Some(1)
+        let tail = sample_sync_row("다라")
+        tail.id = TEST_SYNC_DOC
+        tail.rank = "c"
+        tail.content[0].marks = .Some(1)
+        let .Some(boundary) = find_boundary([whole.clone()], [head.clone(), tail.clone()]) else { assert false; return }
+        let .Some(rows) = normalized_boundary(boundary)? else { assert false; return }
+        assert rows[0].crdt.is_some() && rows[1].crdt.is_some()
+        let .Some(joined) = combine_rows(boundary, rows[0], rows[1]) else { assert false; return }
+        assert joined.content == whole.content
+        assert recorded_boundary([whole.clone()], rows)?.is_some()
+        tail.content[0].text = .Some("새다라")
+        let .Some(typed) = find_boundary([whole.clone()], [head.clone(), tail.clone()]) else { assert false; return }
+        let .Some(next) = normalized_boundary(typed)? else { assert false; return }
+        assert next[1].content == tail.content && recorded_boundary([whole.clone()], next)?.is_some()
+        head.content[0].marks = .Some(2)
+        assert find_boundary([whole], [head, tail]).is_none()
+    }
+}

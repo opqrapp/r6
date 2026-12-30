@@ -1,0 +1,84 @@
+namespace outline
+
+priv fn new_link_page(space: Workspace, source: WorkspaceEntry, title: str, replaced: str)
+    -> WorkspaceEntry needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    require_write(space, true)?
+    if source.parent.is_none() { fail Issue { message: "컬렉션 안의 문서에서 새 페이지를 만들 수 있습니다." } }
+    let invalid = std.text.grapheme_count(title) > 255 || !"/page".starts_with(std.text.lower(replaced))
+    for c in title.chars() {
+        if (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 { invalid = true }
+    }
+    if invalid { fail Issue { message: "페이지 제목 또는 /page 위치를 다시 확인하세요." } }
+    check_destination(db_explorer_entries(space)?, title, source.parent, "")?
+    let personal = source.personal || source.draft
+    WorkspaceEntry { id: uuid(), name: title.clone(), parent: if personal { .None } else { source.parent.clone() },
+                     kind: "document", revision: 1, personal }
+}
+
+priv fn insert_document_part(mut doc: DesktopDocument, row: u64, span: Span, part: StoredPart)
+    -> WorkspaceRow fails { Issue } {
+    let .Some(index) = row_index(doc.tree, row) else { fail invalid_rows() }
+    let .Some(key) = doc.ids.lookup(row) else { fail invalid_rows() }
+    let text = doc.tree.rows[index].text.clone()
+    let token = insert_symbols(mut doc.symbols, [part.clone()])?
+    let updated = splice(text, span, token)
+    let runs = remap_styles(doc.runs.lookup(row) ?? [], text, updated, span)
+    doc.tree.rows[index].text = move updated
+    doc.snapshot = ""
+    if runs.is_empty() { let _ = doc.runs.remove(row) } else { doc.runs.insert(row, runs.clone()) }
+    let updated_row = export_document_row(doc, doc.tree.rows[index], key, runs)?
+    update_excerpt(mut doc, index, updated_row)
+    updated_row
+}
+
+priv fn backend_insert(mut b: Backend, op: u64, handle: u64, row: u64, data: str)
+    -> str needs { Disk, SQLite, RankEntropy, Defaults, Workers, ChannelStorage } fails { Issue } {
+    let space = current_space(b)?
+    let source = backend_entry(b, space, handle)?
+    let store = attachment_store(b, space, source, handle, true)?
+    let .Some(doc) = b.documents.lookup(handle) else { fail revision_conflict() }
+    let .Ok(input) = try std.json.decode<InsertRequest>(data) else { fail invalid_rows() }
+    let .Some(index) = row_index(doc.tree, row) else { fail invalid_rows() }
+    let span = Span { start: input.start, len: input.len }
+    let text = doc.tree.rows[index].text.clone()
+    let .Some((start,end)) = byte_span(text, span) else { fail invalid_rows() }
+    let page: Option<WorkspaceEntry> = .None
+    let selected = handle
+    let part = if op == 30 {
+        let created = new_link_page(space, source, input.value, text[start..end])?
+        selected = handle_for(mut b, space.key, created.id)
+        page = .Some(created.clone())
+        StoredPart { kind: "link", file_id: .Some(created.id.clone()) }
+    } else {
+        let _ = check_path(app_paths()?, input.value, "Outlines")?
+        import_attachment(store, input.value)?
+    }
+    let updated = insert_document_part(mut doc, row, span, part)?
+    doc.revision = db_save(store, SaveRequest { id: source.id.clone(), revision: doc.revision,
+                                                rows: [updated], partial: true, page })?
+    let body = document_body(doc)
+    b.documents.insert(handle, move doc)
+    if source.personal || source.draft { private_wake(mut b) }
+    let catalog = backend_catalog(mut b, selected)?
+    std.json.encode(InsertResult { body, catalog, selected })
+}
+
+priv fn backend_branch(mut b: Backend, handle: u64, target: u64, value: str, copy: bool)
+    -> str needs { Disk, SQLite, RankEntropy, Defaults, Workers } fails { Issue } {
+    let space = current_space(b)?
+    require_write(space, true)?
+    let source = backend_entry(b, space, handle)?
+    let destination = backend_entry(b, space, target)?
+    let store = attachment_store(b, space, source, handle, true)?
+    let personal = source.personal || source.draft
+    if handle == target || personal != (destination.personal || destination.draft) {
+        fail Issue { message: "같은 공개 범위의 다른 문서를 선택하세요." }
+    }
+    if b.documents.get_view(target) is .Some(other) && other.revision != destination.revision { fail revision_conflict() }
+    let .Some(doc) = b.documents.get_view(handle) else { fail invalid_entry() }
+    let row = find_number(value)?
+    let .Some(key) = doc.ids.lookup(row) else { fail invalid_rows() }
+    let _ = db_transfer_branch(store, key, source.id, source.revision, destination.id, destination.revision, copy)?
+    if personal { private_wake(mut b) }
+    backend_catalog(mut b, target)?
+}

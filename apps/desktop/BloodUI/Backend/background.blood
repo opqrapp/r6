@@ -1,0 +1,25 @@
+namespace outline
+
+// The native queue retains only private inputs and the completed response.
+// No service instance, view, or database handle crosses the thread boundary.
+@export("r6_worker_run")
+pub fn run_background(key: u64, kind: u64, bytes: [u8]) {
+    provide { Workers, HTTP, SQLite, Disk, RankEntropy, FindText, DocumentImages, AuthHost, ChannelStorage } {
+        let .Ok(payload) = try std.text.from_utf8_slice(bytes) else { return }
+        let response = match kind {
+            1 => account_work(key, payload)
+            2 => sync_work(key, payload)
+            3 => search_work(key, payload)
+            4 => comment_work(key, payload)
+            5 => clipboard_work(key, payload)
+            6 => organization_work(key, payload)
+            7 => transfer_work(key, payload)
+            8 => search_fetch_work(key, payload)
+            9 => private_work(key, payload)
+            10 => library_work(key, payload)
+            11 => save_work(payload)
+            _ => std.json.encode(worker_error())
+        }
+        Workers.finish(key, std.bytes.of_str(response))
+    }
+}

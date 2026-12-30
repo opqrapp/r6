@@ -1,0 +1,79 @@
+namespace outline
+
+priv struct PublicationReview {
+    changed: bool = false
+    count: u64 = 0
+    current: Set<u64> = Set.new<u64>()
+    posted: Set<u64> = Set.new<u64>()
+    removed: str = ""
+}
+
+priv fn publication_prefix(text: str, start: u64, count: u64) -> u64 {
+    let end = start
+    for _ in 0..count {
+        if end == text.len() { break }
+        end = std.text.next_grapheme(text, end)
+    }
+    end
+}
+
+priv fn removed_attachments(posted: PublicationSnapshot, current: PublicationSnapshot) -> str {
+    let missing = Set.new<str>()
+    for key in posted.files.keys_view() {
+        if !current.files.contains(key) { let _ = missing.insert(key.clone()) }
+    }
+    let count = missing.len()
+    if count == 0 { return "" }
+    let names = ""
+    let shown = 0u64
+    for row in posted.rows {
+        for part in row.content {
+            let .Some(key) = part.asset_id else { continue }
+            if !missing.remove(key) { continue }
+            let name = part.name.clone() ?? "첨부"
+            if shown > 0 { names.push(", ") }
+            names.push(name[0..publication_prefix(name, 0, 42)])
+            shown += 1
+            if shown == 2 || shown == count { break }
+        }
+        if shown == 2 || shown == count { break }
+    }
+    "원본에서 뺀 첨부 ${count}개가 아직 게시 중입니다.\n$names"
+}
+
+// Compare the order of surviving IDs. An inserted row must not mark every
+// row after it as changed. The server has already removed unused assets.
+priv fn publication_review(current: PublicationSnapshot, earlier: Option<PublicationSnapshot>) -> PublicationReview {
+    let result = PublicationReview {}
+    let .Some(posted) = earlier else { return result }
+    if current.source == posted.source { return result }
+    result.changed = true
+    result.removed = removed_attachments(posted, current)
+    let previous = Map.new<str, u64>()
+    let ids = Set.new<str>()
+    for row in current.rows { let _ = ids.insert(row.id.clone()) }
+    let kept = Vec.new<u64>()
+    for i in 0..posted.rows.len() {
+        let id = posted.rows[i].id
+        if ids.contains(id) {
+            previous.insert(id.clone(), i)
+            kept.push(i)
+        } else {
+            let _ = result.posted.insert(i)
+            result.count += 1
+        }
+    }
+    let next = 0u64
+    for i in 0..current.rows.len() {
+        let row = current.rows[i]
+        if previous.lookup(row.id) is .Some(index) {
+            let moved = kept[next] != index
+            next += 1
+            if !moved && row == posted.rows[index] { continue }
+            let _ = result.posted.insert(index)
+        }
+        let _ = result.current.insert(i)
+        result.count += 1
+    }
+    result
+}

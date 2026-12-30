@@ -1,0 +1,38 @@
+namespace outline
+
+priv fn workspace_seed(args: Vec<str>) -> Option<u64> {
+    let found: Option<u64> = .None
+    let standalone = false
+    for i in 0..args.len() {
+        let key = args[i]
+        if key == "--panes" || key == "--benchmark" || key == "--history-memory" || key == "--explorer-benchmark" {
+            standalone = true
+        }
+        if !key.starts_with("--workspace-seed") { continue }
+        if key != "--workspace-seed" || found.is_some() || i + 1 >= args.len() { return .None }
+        if i + 2 < args.len() && !args[i+2].starts_with("--") { return .None }
+        let parsed: Option<u64> = try std.num.parse_u64(args[i+1])
+        let .Some(value) = parsed else { return .None }
+        found = .Some(value)
+    }
+    if standalone && found.is_some() { return .None }
+    .Some(found ?? 812001)
+}
+
+@export("r6_check_seed")
+pub fn check_seed(args: [u8], mut output: [u64]) -> bool {
+    let .Ok(arguments) = try std.json.decode_bytes<Vec<str>>(args) else { return false }
+    let .Some(value) = workspace_seed(arguments) else { return false }
+    if output.is_empty() { return false }
+    output[0] = value
+    true
+}
+
+test "workspace seeds require one decimal value and a compatible check" {
+    assert workspace_seed(["--workspace-seed","42","--sync"]) == .Some(42)
+    assert workspace_seed(["--workspace-seed","42","43"]).is_none()
+    assert workspace_seed(["--workspace-seed=42"]).is_none()
+    assert workspace_seed(["--workspace-seed","42","--workspace-seed","43"]).is_none()
+    assert workspace_seed(["--panes","--workspace-seed","1"]).is_none()
+    assert workspace_seed([]) == .Some(812001)
+}

@@ -1,0 +1,170 @@
+namespace outline
+
+priv const SYNC_MAX_ASSET: i64 = 134217728
+priv const SYNC_MAX_BYTES: u64 = 67108864
+priv const SYNC_MAX_ENTRIES: u64 = 100000
+priv const SYNC_MAX_ROWS: u64 = 250000
+priv const SYNC_MAX_RUNS: u64 = 262144
+
+priv fn sync_invalid() -> Issue {
+    Issue { message: "서버의 응답이나 동기화 기록이 올바르지 않습니다." }
+}
+
+priv fn sync_too_large() -> Issue {
+    Issue { message: "동기화할 데이터가 한도를 넘었습니다. 큰 첨부 파일을 확인하거나 변경 내용을 나누어 저장해 주세요.", code: 413 }
+}
+
+priv fn sync_conflict() -> Issue { Issue { message: "다른 곳에서 변경되었습니다. 동기화 후 다시 시도하세요.", code: 409 } }
+
+// JSON field order is part of the receipt digest. Omit only absent options,
+// never a present empty string, an empty list, or a zero-length attachment.
+@derive(Eq, std.Json)
+priv struct SyncAsset { format: str, hash: str, size: i64 }
+
+@derive(Eq, std.Json)
+priv struct SyncRow {
+    content: Vec<StoredPart>
+    @std.Json(omit_empty)
+    crdt: Option<Vec<RankSpan>> = .None
+    id: str
+    @std.Json(omit_empty)
+    parent: Option<str> = .None
+    @std.Json(omit_empty)
+    position: Option<i64> = .None
+    rank: str = ""
+}
+
+@derive(Eq, std.Json)
+priv struct SyncChange {
+    @std.Json(omit_empty)
+    asset: Option<str> = .None
+    @std.Json(omit_empty)
+    base: Option<str> = .None
+    id: str
+    kind: str
+    name: str
+    @std.Json(omit_empty)
+    parent: Option<str> = .None
+    removed: Vec<str>
+    rows: Vec<SyncRow>
+}
+
+@derive(Eq, std.Json)
+priv struct SyncOperation {
+    assets: Vec<SyncAsset>
+    changes: Vec<SyncChange>
+    operation: str
+    seed: bool
+    workspace: str
+}
+
+@derive(std.Json)
+priv struct SyncReceipt { seq: i64, payload: str, digest: str }
+
+priv struct SyncEvent { seq: i64, payload: str, operation: SyncOperation }
+
+@derive(std.Json)
+priv struct SyncReply {
+    events: Vec<SyncReceipt>
+    hasMore: bool
+    supportsCRDT: Option<bool> = .None
+}
+
+priv struct SyncPage { events: Vec<SyncEvent>, more: bool, supports_crdt: bool }
+
+priv fn validate_sync_asset(asset: SyncAsset) -> () fails { Issue } {
+    if asset.hash.len() != 64 || asset.size < 0 || asset.format.is_empty() || asset.format.len() > 255 ||
+       asset.format.contains("\u{0}") { fail sync_invalid() }
+    for byte in std.bytes.of_str(asset.hash) {
+        if (byte < 48 || byte > 57) && (byte < 97 || byte > 102) { fail sync_invalid() }
+    }
+    if asset.size > SYNC_MAX_ASSET { fail sync_too_large() }
+}
+
+priv fn sync_atoms(content: Vec<StoredPart>) -> u64 {
+    let count = 0u64
+    for part in content {
+        if part.kind == "style" { continue }
+        if part.text is .Some(text) { for _ in text.chars() { count += 1 } }
+        else { count += 1 }
+    }
+    count
+}
+
+priv fn check_spans(spans: Vec<RankSpan>, content: Vec<StoredPart>) -> () fails { Issue } {
+    if spans.len() > SYNC_MAX_RUNS { fail sync_too_large() }
+    let remaining = sync_atoms(content)
+    let last = ""
+    for item in spans {
+        if !valid_rank_span(item) || item.count > remaining || last >= scalar_key(item, 0) { fail sync_invalid() }
+        last = scalar_key(item, item.count - 1)
+        remaining -= item.count
+    }
+    if remaining != 0 { fail sync_invalid() }
+}
+
+// Normalise old positions in memory. SyncEvent.payload must remain the exact
+// original string, including escapes, field order and pre-rank coordinates.
+priv fn decode_sync_rows(mut changes: Vec<SyncChange>) -> () fails { Issue } {
+    if changes.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
+    for i in 0..changes.len() {
+        if changes[i].rows.len() > SYNC_MAX_ROWS { fail sync_too_large() }
+        for j in 0..changes[i].rows.len() {
+            if changes[i].rows[j].position is .Some(value) {
+                if value < 0 || changes[i].rows[j].crdt.is_some() || !changes[i].rows[j].rank.is_empty() {
+                    fail sync_invalid()
+                }
+                changes[i].rows[j].rank = legacy_rank(value.to_u64())
+                changes[i].rows[j].position = .None
+            }
+            let row: view SyncRow = changes[i].rows[j]
+            if !valid_rank(std.bytes.of_str(row.rank)) { fail sync_invalid() }
+            if row.crdt is .Some(spans) { check_spans(spans, row.content)? }
+        }
+    }
+}
+
+priv fn decode_sync(payload: str) -> SyncOperation fails { Issue } {
+    if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
+    let .Ok(op) = try std.json.decode<SyncOperation>(payload) else { fail sync_invalid() }
+    decode_sync_rows(mut op.changes)?
+    op
+}
+
+priv fn validate_sync(op: SyncOperation, binding: SyncBinding) -> () fails { Issue } {
+    if op.workspace != binding.workspace || !is_uuid(op.operation) || (!op.seed && op.changes.is_empty()) {
+        fail sync_invalid()
+    }
+    let hashes = Set.new<str>()
+    for asset in op.assets {
+        if !hashes.insert(asset.hash.clone()) { fail sync_invalid() }
+        validate_sync_asset(asset)?
+    }
+    if binding.account is .Some(account) && !account.document.is_empty() {
+        if op.changes.len() != 1 || op.changes[0].id != account.document ||
+           op.changes[0].kind != "document" || op.changes[0].parent.is_some() { fail sync_invalid() }
+    }
+}
+
+priv fn sync_event(move receipt: SyncReceipt) -> SyncEvent fails { Issue } {
+    if receipt.seq <= 0 || receipt.payload.len() > SYNC_MAX_BYTES ||
+       receipt.digest != sha_hex(std.bytes.of_str(receipt.payload)) { fail sync_invalid() }
+    let operation = decode_sync(receipt.payload)?
+    if operation.seed != (receipt.seq == 1) { fail sync_invalid() }
+    SyncEvent { seq: receipt.seq, payload: move receipt.payload, operation }
+}
+
+priv fn sync_page(bytes: [u8], binding: SyncBinding, cursor: i64) -> SyncPage fails { Issue } {
+    let .Ok(reply) = try std.json.decode_bytes<SyncReply>(bytes) else { fail sync_invalid() }
+    if cursor < 0 || (reply.hasMore && reply.events.is_empty()) { fail sync_invalid() }
+    let events = Vec.with_capacity<SyncEvent>(reply.events.len())
+    let previous = cursor
+    for receipt in move reply.events {
+        if previous == i64.MAX || receipt.seq != previous + 1 { fail sync_invalid() }
+        let event = sync_event(move receipt)?
+        validate_sync(event.operation, binding)?
+        previous = event.seq
+        events.push(move event)
+    }
+    SyncPage { events, more: reply.hasMore, supports_crdt: reply.supportsCRDT ?? false }
+}

@@ -1,0 +1,163 @@
+namespace outline
+
+priv fn same_selection(a: Vec<CommentRange>, b: Vec<CommentRange>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].row != b[i].row || a[i].start != b[i].start || a[i].len != b[i].len { return false }
+    }
+    true
+}
+
+priv fn selected_row(b: Backend, handle: u64, key: u64) -> str {
+    let .Some(doc) = b.documents.lookup(handle) else { return "" }
+    doc.ids.lookup(key) ?? ""
+}
+
+priv fn comment_location(b: Backend, item: DiscussionContext, query: PanelRequest)
+    -> str needs { SQLite } fails { Issue } {
+    let row = if !query.ranges.is_empty() { query.ranges[0].row } else if query.command == 0 { query.target } else { 0u64 }
+    if row != 0 { return selected_row(b, item.handle, row) }
+    let sql = "SELECT id FROM rows WHERE document_id=? AND parent_id IS NULL ORDER BY rank LIMIT 1"
+    let rows = db_query(item.db, sql, [.Some(item.document.clone())])?
+    if rows.is_empty() { return "" }
+    rows[0].string(0)?
+}
+
+priv fn selection_changed() -> Issue {
+    Issue { message: "댓글 대상이 바뀌었습니다. 본문에서 구절을 다시 선택하세요." }
+}
+
+priv fn discussion_capture(b: Backend, item: DiscussionContext, action: DiscussionAction)
+    -> CommentAnchor needs { SQLite } fails { Issue } {
+    let count = std.num.max(1u64, action.ranges.len())
+    if count > 64 { fail selection_changed() }
+    let sources = Vec.new<QuoteSource>()
+    let sql = "SELECT content FROM rows WHERE id=? AND document_id=?"
+    for i in 0..count {
+        let source = QuoteSource { rowID: action.row.clone(), text: "", start: 0, len: 0 }
+        if !action.ranges.is_empty() {
+            let part = action.ranges[i]
+            source.rowID = selected_row(b, item.handle, part.row)
+            source.start = part.start
+            source.len = part.len
+        }
+        if source.rowID.is_empty() || (i == 0 && source.rowID != action.row) { fail selection_changed() }
+        let rows = db_query(item.db, sql, [.Some(source.rowID.clone()), .Some(item.document.clone())])?
+        if rows.is_empty() { fail selection_changed() }
+        for part in db_decode_parts(rows[0].string(0)?)? {
+            if part.kind == "style" { continue }
+            if part.kind == "text" { source.text.push(part.text.clone() ?? "") }
+            else { source.text.push("￼") }
+        }
+        sources.push(move source)
+    }
+    let .Some(anchor) = capture_comment(sources) else { fail selection_changed() }
+    if !valid_anchor(anchor) { fail Issue { message: "댓글을 붙일 구절을 줄여 주세요." } }
+    anchor
+}
+
+priv fn comment_recipient(session: DiscussionSession, item: DiscussionContext, recipient: MentionPick,
+                          value: str) -> CommentDraft fails { Issue } {
+    for person in discussion_recipients(session, item) {
+        if person == recipient { return comment_draft("${recipient.token} $value", [recipient.clone()], true) }
+    }
+    fail Issue { message: "멘션 대상을 다시 선택하세요." }
+}
+
+priv fn apply_draft(mut post: CommentPost, move draft: CommentDraft) fails { Issue } {
+    if draft.conflict { fail Issue { message: "에이전트를 다시 선택하세요." } }
+    post.body = .Some(move draft.body)
+    post.mentions = move draft.mentions
+    post.mentionRanges = move draft.submittedRanges
+    post.agentRevisions = move draft.agentRevisions
+}
+
+priv fn new_discussion(b: Backend, item: DiscussionContext, query: PanelRequest)
+    -> CommentPost needs { SQLite, RankEntropy } fails { Issue } {
+    let .Some(action) = b.discussions.actions.lookup(query.target) else { fail selection_changed() }
+    let value = account_trim(query.text)
+    if action.command != 150 || action.document != item.document || action.revision != item.revision ||
+       !same_selection(action.ranges, query.ranges) || value.is_empty() { fail selection_changed() }
+    let anchor = discussion_capture(b, item, action)?
+    let id = uuid()
+    let post = CommentPost { id: id.clone(), threadID: id, documentID: item.document.clone(), anchor: .Some(anchor.clone()) }
+    if query.command == 533 {
+        if value != "할당" || anchor.segments.len() != 1 || (anchor.emptyRow ?? false) {
+            fail Issue { message: "한 행을 선택한 뒤 ‘할당’을 입력하세요." }
+        }
+        let .Some(person) = action.pick else { fail invalid_entry() }
+        if person.member.agentRevision.is_some() { fail invalid_entry() }
+        post.assignment = .Some(true)
+        apply_draft(mut post, comment_recipient(b.discussions, item, person, "이 항목을 할당했습니다.")?)?
+    } else if action.pick is .Some(person) {
+        apply_draft(mut post, comment_recipient(b.discussions, item, person, value)?)?
+    } else { post.body = .Some(value) }
+    post
+}
+
+priv fn changed_message(session: DiscussionSession, item: DiscussionContext, thread: CommentConversation,
+                         query: PanelRequest, mut post: CommentPost) fails { Issue } {
+    let .Some(action) = session.actions.lookup(query.target) else { fail invalid_entry() }
+    if action.command != query.command || action.document != item.document || action.thread != post.threadID {
+        fail sync_conflict()
+    }
+    let value = account_trim(query.text)
+    if value.is_empty() { fail invalid_entry() }
+    if action.pick is .Some(person) {
+        if query.command != 532 || thread.state.resolved { fail sync_conflict() }
+        apply_draft(mut post, comment_recipient(session, item, person, value)?)?
+        return
+    }
+    for i in 0..thread.stamps.len() {
+        let stamp = thread.stamps[i]
+        let message = thread.records[i]
+        if !stamp.message || stamp.removed || message.post.id != action.message ||
+           message.author.authorID != item.log.user || stamp.delivery != COMMENT_SENT { continue }
+        let previous = thread.records[stamp.content].post
+        if previous.id != action.content { break }
+        post.targetID = .Some(action.message.clone())
+        if query.command == 531 {
+            if value != "삭제" { fail Issue { message: "삭제하려면 ‘삭제’를 입력하세요." } }
+            post.deleted = .Some(true)
+        } else {
+            if query.command != 530 { fail invalid_entry() }
+            let revision = CommentRevision { directory: session.people.clone(), previous: previous.body.clone() ?? "",
+                    mentions: previous.mentions.clone(), ranges: previous.mentionRanges.clone(),
+                    revisions: previous.agentRevisions.clone() }
+            let .Some(picks) = original_picks(revision) else { fail sync_conflict() }
+            apply_draft(mut post, comment_draft(value, picks, false))?
+        }
+        return
+    }
+    fail Issue { message: "댓글이 변경되었습니다. 내용을 다시 확인하세요." }
+}
+
+priv fn discussion_operation(b: Backend, item: DiscussionContext, query: PanelRequest, thread: str)
+    -> CommentPost needs { SQLite, RankEntropy } fails { Issue } {
+    assert_discussion_write(b, item)?
+    if query.command == 150 || query.command == 533 { return new_discussion(b, item, query)? }
+    let current = discussion_thread(item.db, item.log, thread)?
+    if current.records[0].post.documentID != item.document { fail sync_conflict() }
+    let post = CommentPost { id: uuid(), threadID: thread.clone(), documentID: item.document.clone() }
+    match query.command {
+        151 => {
+            if current.state.resolved { fail Issue { message: "답글을 남기려면 토의를 다시 여세요." } }
+            post.body = .Some(account_trim(query.text))
+        }
+        171 | 172 => { post.resolved = .Some(query.command == 171) }
+        530 | 531 | 532 => { changed_message(b.discussions, item, current, query, mut post)? }
+        _ => { fail invalid_entry() }
+    }
+    post
+}
+
+priv fn write_discussion(mut b: Backend, item: DiscussionContext, query: PanelRequest, thread: str)
+    -> str needs { SQLite, RankEntropy, AuthHost, Workers } fails { Issue } {
+    db_exec(item.db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(item.db)
+    let operation = discussion_operation(b, item, query, thread)?
+    let id = operation.threadID.clone()
+    commit_discussion(mut b, item, move operation)?
+    let _ = b.discussions.actions.remove(query.target)
+    id
+}

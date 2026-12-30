@@ -1,0 +1,175 @@
+namespace outline
+
+priv fn update_fixture(beta: bool) -> UpdateSession {
+    let host = UpdateHost { product: "스페이서", version: "0.1.3", build: "100", beta,
+                            server: 2, address: "https://example.invalid" }
+    UpdateSession { host, can_check: true }
+}
+
+priv fn update_candidate(build: str, channel: str) -> UpdateVersion {
+    UpdateVersion { number: "0.1.4", build: build.clone(), channel: channel.clone() }
+}
+
+priv fn approved_download() -> UpdateSession {
+    let s = update_fixture(true)
+    let stable = update_candidate("101", "")
+    assert found_update(mut s, stable, .Available, false) == UPDATE_DISMISS
+    assert s.phase == .Available && !s.decision
+    assert primary_update(mut s, false) == UPDATE_CHECK
+    assert primary_update(mut s, false) == 0
+    assert update_event(mut s, 1, 0, "", false) == 0
+    assert s.phase == .Checking && s.request == .Download
+    s
+}
+
+test "updates require another decision for a different build or channel" {
+    let stable = update_candidate("101", "")
+    let beta = update_candidate("101", "beta")
+    let newer = update_candidate("102", "")
+    let host = update_fixture(false).host
+    assert eligible_update(stable, host) && !eligible_update(beta, host)
+    host.beta = true
+    assert eligible_update(beta, host) && !eligible_update(update_candidate("101", "dev"), host)
+    host.build = "101"
+    assert !eligible_update(stable, host)
+    host.build = "102"
+    assert !eligible_update(beta, host)
+    host.build = "invalid"
+    assert !eligible_update(stable, host)
+    for item in [newer, beta] {
+        let s = approved_download()
+        assert found_update(mut s, item, .Available, false) == UPDATE_DISMISS
+        assert s.phase == .Available && !s.message.is_empty()
+        assert update_version_label(s.version) == update_version_label(item)
+        assert primary_update(mut s, false) == UPDATE_CHECK
+        assert found_update(mut s, item, .Available, false) == UPDATE_INSTALL
+        assert s.phase == .Downloading
+    }
+}
+
+test "updates separate download, preparation and restart and never double-reply" {
+    let s = approved_download()
+    assert found_update(mut s, update_candidate("101", ""), .Available, false) == UPDATE_INSTALL
+    let _ = update_event(mut s, 7, 0, "", false)
+    let _ = update_event(mut s, 9, 21, "", false)
+    assert update_progress(s).is_none() && s.received == 21
+    let _ = update_event(mut s, 8, 50, "", false)
+    assert (update_progress(s) ?? 0.0) == 0.42
+    let _ = update_event(mut s, 9, 29, "", false)
+    assert (update_progress(s) ?? 0.0) == 1.0 && s.phase == .Downloading
+    let _ = update_event(mut s, 10, 0, "", false)
+    assert update_command(mut s, 196, false) == 0 && primary_update(mut s, false) == 0
+    assert s.phase == .Preparing && !s.cancel && update_progress(s).is_none()
+    assert update_event(mut s, 11, 0, "", false) == UPDATE_HOLD
+    assert update_event(mut s, 11, 0, "", false) == 0 && s.phase == .Ready
+    assert primary_update(mut s, true) == 0 && s.phase == .Blocked && !s.message.is_empty()
+    assert primary_update(mut s, false) == UPDATE_INSTALL && s.phase == .Restarting
+    assert primary_update(mut s, false) == 0
+}
+
+test "updates survive overflows and cancelled or failed downloads" {
+    let s = approved_download()
+    let stable = update_candidate("101", "")
+    assert found_update(mut s, stable, .Available, false) == UPDATE_INSTALL
+    let _ = update_event(mut s, 7, 0, "", false)
+    let _ = update_event(mut s, 8, 1, "", false)
+    let _ = update_event(mut s, 9, 2, "", false)
+    assert update_progress(s).is_none()
+    let _ = update_event(mut s, 8, u64.MAX, "", false)
+    let _ = update_event(mut s, 9, u64.MAX, "", false)
+    assert update_progress(s).is_none()
+    assert update_command(mut s, 196, false) == UPDATE_CANCEL
+    assert update_command(mut s, 196, false) == 0
+    let _ = update_event(mut s, 9, 1, "", false)
+    let _ = update_event(mut s, 10, 0, "", false)
+    assert update_event(mut s, 11, 0, "", false) == 0
+    assert s.phase == .Available && !s.cancel
+    s.can_check = false
+    assert primary_update(mut s, false) == 0 && !s.message.is_empty() && s.phase == .Available
+    s.can_check = true
+    assert primary_update(mut s, false) == UPDATE_CHECK
+    update_failure(mut s, "연결 끊김")
+    assert s.phase == .Failed && s.message == "연결 끊김"
+    assert primary_update(mut s, false) == UPDATE_CHECK
+    assert found_update(mut s, stable, .Available, false) == UPDATE_INSTALL && s.phase == .Downloading
+}
+
+test "updates resume a scheduled installation only when the approved version matches" {
+    let stable = update_candidate("101", "")
+    let s = approved_download()
+    assert found_update(mut s, stable, .Scheduled, false) == UPDATE_HOLD
+    assert s.phase == .Scheduled && primary_update(mut s, false) == UPDATE_INSTALL
+    assert s.phase == .Restarting
+    for item in [stable.clone(), update_candidate("102", "")] {
+        let pending = update_fixture(true)
+        let _ = update_event(mut pending, 5, 0, std.json.encode(stable), false)
+        assert primary_update(mut pending, false) == UPDATE_CHECK && pending.phase == .Checking
+        let action = found_update(mut pending, item, .Scheduled, false)
+        if item != stable {
+            assert action == UPDATE_HOLD && pending.phase == .Scheduled
+            assert primary_update(mut pending, false) == UPDATE_INSTALL
+        } else { assert action == UPDATE_INSTALL }
+        assert pending.phase == .Restarting
+    }
+}
+
+test "updates skip only the selected version and release a pending reply once" {
+    let stable = update_candidate("101", "")
+    let beta = update_candidate("101", "beta")
+    let changed = update_fixture(true)
+    let _ = update_event(mut changed, 5, 0, std.json.encode(beta), false)
+    assert skip_update(mut changed) == UPDATE_CHECK
+    assert found_update(mut changed, stable, .Scheduled, false) == UPDATE_HOLD
+    assert changed.phase == .Scheduled && skip_update(mut changed) == UPDATE_SKIP
+    for stage in [UpdatePhase.Scheduled, UpdatePhase.Downloaded, UpdatePhase.Ready] {
+        let s = update_fixture(true)
+        if stage == .Scheduled {
+            let _ = update_event(mut s, 5, 0, std.json.encode(beta), false)
+            assert skip_update(mut s) == UPDATE_CHECK && s.phase == .Checking
+            assert found_update(mut s, beta, stage, false) == UPDATE_SKIP
+        } else {
+            assert found_update(mut s, beta, .Downloaded, false) == UPDATE_HOLD
+            if stage == .Ready {
+                assert primary_update(mut s, false) == UPDATE_INSTALL && s.phase == .Preparing
+                assert update_event(mut s, 11, 0, "", false) == UPDATE_HOLD
+            }
+            assert update_can_skip(s) && skip_update(mut s) == UPDATE_SKIP
+        }
+        assert skip_update(mut s) == 0 && s.phase == .Idle && !update_can_skip(s) && !s.pending
+    }
+}
+
+test "updates keep the chosen feed independent from server changes and guard pending downloads" {
+    let s = update_fixture(false)
+    assert !s.host.beta && !s.automatic && !s.allows_auto
+    assert update_feed(false) == "https://opqrapp.github.io/r6/prod/appcast.xml"
+    assert update_command(mut s, 198, false) == UPDATE_CHANNEL
+    let .Ok(host) = try std.json.decode<UpdateHost>(std.json.encode(s.host)) else { assert false; return }
+    assert host.beta && host.server == 2
+    assert update_feed(host.beta) == "https://opqrapp.github.io/r6/preview/appcast.xml"
+    assert update_can_switch(s) && !s.pending
+    for beta in [false, true] {
+        update_pending(mut s, true, beta)
+        assert s.pending && !update_can_switch(s) && s.beta_pending == beta
+        assert update_can_subscribe(s) != beta
+        if beta { assert update_command(mut s, 198, false) == 0 && s.host.beta }
+        update_pending(mut s, false, false)
+        assert update_can_switch(s) && !s.pending && update_can_subscribe(s)
+    }
+    assert update_command(mut s, 198, false) == UPDATE_CHANNEL && !s.host.beta
+    assert s.host.server == 2
+}
+
+test "updates release pending download and refuse old, unsigned or unselected candidates" {
+    let s = update_fixture(false)
+    assert found_update(mut s, update_candidate("101", "beta"), .Available, false) == UPDATE_DISMISS
+    assert s.phase == .Idle
+    assert update_command(mut s, 194, false) == UPDATE_CHECK
+    assert update_event(mut s, 14, 0, "", false) == UPDATE_ALERT && s.phase == .Idle
+    let _ = update_event(mut s, 6, 1, "", false)
+    assert !update_can_switch(s)
+    let _ = update_event(mut s, 13, 1, "", false)
+    assert update_can_switch(s)
+    let _ = update_event(mut s, 15, 0, "", false)
+    assert s.phase == .Idle && !s.decision
+}

@@ -1,0 +1,33 @@
+namespace outline
+
+// Keep the server's account order. Prefer the first active window for following.
+priv fn participant_windows(state: PresenceConnection, user: str) -> Vec<u64> {
+    let slots = Map.new<str, u64>()
+    let windows = Vec.new<u64>()
+    for i in 0..state.peers.len() {
+        let peer: view PresenceLocation = state.peers[i]
+        if peer.documentID != state.id || peer.userID == user { continue }
+        if slots.lookup(peer.userID) is .Some(slot) {
+            if state.peers[windows[slot]].activity == "idle" && peer.activity != "idle" {
+                windows[slot] = i
+            }
+        } else {
+            slots.insert(peer.userID.clone(), windows.len())
+            windows.push(i)
+        }
+    }
+    windows
+}
+
+priv fn viewer_time(opened: i64, now: i64) -> str needs { AuthHost } {
+    if opened >= now { return "방금 열람" }
+    let elapsed = now - opened
+    if elapsed < 60 { return "방금 열람" }
+    if elapsed < 3600 { return "${elapsed / 60}분 전 열람" }
+    let local = Vec.filled<i64>(5, 0)
+    if !AuthHost.calendar(opened, now, mut local) { return account_formatted_date(opened) }
+    if local[0] == 0 { return "${elapsed / 3600}시간 전 열람" }
+    let prefix = if local[0] == 1 { "어제" } else { "${local[1]}월 ${local[2]}일" }
+    let period = if local[3] < 12 { "오전" } else { "오후" }
+    "$prefix $period ${(local[3] + 11) % 12 + 1}시 ${local[4]}분 열람"
+}

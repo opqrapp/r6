@@ -1,0 +1,39 @@
+namespace outline
+
+// A demo can be reopened after moving one or both samples. Select only
+// entries still present at the source, without changing the guide tab.
+priv fn select_demo_files(mut app: Editor, destination: u64, plan: u64, quote: u64) -> bool needs { Store } {
+    if !app.ready || !known_space(app.shell, destination) { return false }
+    focus_tool(mut app.shell, 1)
+    let _ = reveal_space(mut app.shell, destination)
+    let _ = poll_space_previews(mut app)
+    let flags = 0u64
+    for id in [plan, quote] {
+        if entry_index(app.shell.catalog, id).is_none() { continue }
+        reveal_tree_item(mut app, id)
+        explorer_select(mut app.shell, id, flags)
+        flags = 4
+    }
+    true
+}
+
+@export("hg_demo_transfer")
+pub fn demo_transfer(h: u64, destination: u64, plan: u64, quote: u64) -> bool needs { Store, GlyphMeasure } {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        if !select_demo_files(mut app, destination, plan, quote) { return false }
+        reflow(mut app)
+        true
+    } ?? false
+}
+
+// --prepare exercises the same catalog and initial selection without a window.
+@export("hg_demo_verify")
+pub fn demo_verify(document: u64, destination: u64, plan: u64, quote: u64) -> bool needs { Store } {
+    let app = empty_editor()
+    if !start_store(mut app, false) || !app.ready || selected_index(app).is_none() { return false }
+    if destination != 0 {
+        if !select_demo_files(mut app, destination, plan, quote) { return false }
+        if !space_open(app.shell, destination) || app.shell.files.items != [plan, quote] { return false }
+    }
+    app.shell.catalog.selected == document
+}

@@ -1,0 +1,57 @@
+namespace outline
+
+test "span lookup locates existing scalars and later runs inserted between them" {
+    let span = RankSpan { prefix: "8", start: 0, count: 4 }
+    assert valid_rank_span(span)
+    assert scalar_key(span, 1) == "8000000018"
+    assert span_before(span, "7") == 0
+    assert span_before(span, "8000000018") == 1
+    assert span_before(span, "80000000181") == 2
+    assert span_before(span, "8000000038") == 3
+    assert span_before(span, "9") == 4
+    assert !valid_rank_span(RankSpan { prefix: "8", start: RANK_MAX, count: 2 })
+    assert !valid_rank_span(RankSpan { prefix: "x", start: 0, count: 1 })
+}
+
+test "an author can extend either end but never recycle an erased ID" {
+    provide { RankEntropy } {
+        let owner = RankSpan { prefix: "8", start: 10, count: 2 }
+        let first = scalar_key(owner, 0)
+        let end = scalar_key(owner, 1)
+        assert allocate_span(mut owner, 3, end, "", "") == .Some(12)
+        assert owner.count == 5
+        assert allocate_span(mut owner, 2, "", first, "") == .Some(8)
+        assert owner.start == 8 && owner.count == 7
+        let erased = scalar_key(owner, 6)
+        let last = scalar_key(owner, 5)
+        let .Some(_) = allocate_span(mut owner, 1, last, "", "") else { assert false; return }
+        assert scalar_key(owner, 0) > last && scalar_key(owner, 0) != erased
+    }
+}
+
+test "alternating writers can insert at one scalar boundary 3000 times" {
+    provide { RankEntropy } {
+        let left = "8000000008"
+        let right = "8000000018"
+        let writers = Vec.filled<RankSpan>(2, RankSpan { prefix: "", start: 0, count: 0 })
+        for i in 0..3000 {
+            let j = i % 2
+            let .Some(start) = allocate_span(mut writers[j], 1, left, right, "") else { assert false; return }
+            let key = scalar_key(writers[j], start - writers[j].start)
+            assert left < key && key < right && writers[j].prefix.len() < 64
+            right = move key
+        }
+    }
+}
+
+test "replacing an exhausted key crosses only removed IDs" {
+    provide { RankEntropy } {
+        let prefix = std.text.repeat("1", 490)
+        let owner = RankSpan { prefix: "", start: 0, count: 0 }
+        let left = "${prefix}000000008"
+        let removed = "${prefix}000000018"
+        let .Some(_) = allocate_span(mut owner, 4, left, "2", removed) else { assert false; return }
+        assert left < scalar_key(owner, 0) && scalar_key(owner, 3) < "2"
+        assert owner.prefix.len() <= SPLITTABLE_PREFIX
+    }
+}

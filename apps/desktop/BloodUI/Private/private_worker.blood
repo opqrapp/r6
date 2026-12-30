@@ -1,0 +1,127 @@
+namespace outline
+
+@derive(std.Json)
+priv struct PrivateTask {
+    api: AccountAPI
+    binding: SyncBinding
+    root: str
+    id: str
+    open: Vec<str> = []
+    editing: Vec<str> = []
+    delay: u64 = 0
+    folders: bool = true
+    oversized: Map<str, i64> = Map.new<str, i64>()
+}
+
+@derive(std.Json)
+priv struct PrivateReport {
+    error: Option<Issue> = .None
+    folders: bool = true
+    oversized: Map<str, i64> = Map.new<str, i64>()
+    changed: bool = false
+    backup: str = ""
+    retry: bool = false
+}
+
+priv struct PrivateSync {
+    worker: u64 = 0
+    origin: u64 = 0
+    access: u64 = 0
+    notice: str = ""
+    folders: bool = true
+    oversized: Map<str, i64> = Map.new<str, i64>()
+}
+
+priv fn run_private(key: u64, task: PrivateTask, mut report: PrivateReport)
+    needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
+    if !worker_delay(key, task.delay) { fail sync_cancelled() }
+    let space = open_package(task.root, false, false)?
+    defer close_package(space)
+    if space.id != task.id { fail sync_cancelled() }
+    check_worker(key, space.db, task.binding)?
+    attach_personal(mut space, true, false)?
+    let peer = private_peer(key, task.api, space)?
+    synchronize_private(peer, task, mut report)?
+}
+
+priv fn private_work(key: u64, payload: str) -> str needs { Workers, Disk, SQLite, RankEntropy, HTTP } {
+    let .Ok(task) = try std.json.decode<PrivateTask>(payload) else {
+        return std.json.encode(PrivateReport { error: .Some(worker_error()) })
+    }
+    let report = PrivateReport { folders: task.folders }
+    if (try run_private(key, task, mut report)) is .Err(issue) { report.error = .Some(issue.clone()) }
+    std.json.encode(report)
+}
+
+priv fn private_wake(mut b: Backend) needs { Workers } {
+    if b.private_sync.worker != 0 { worker_cancel(b.private_sync.worker) }
+    b.private_sync.worker = 0
+}
+
+priv fn private_stop(mut b: Backend) needs { Workers } {
+    private_wake(mut b)
+    if b.message == b.private_sync.notice { b.message = "" }
+    b.private_sync = PrivateSync {}
+}
+
+priv fn private_notice(error: Issue, empty: bool) -> str {
+    if error.code == 413 { return "개인 탭 동기화 보류 · 본문과 첨부의 전송 용량이 64 MiB를 넘었습니다." }
+    if error.code < 0 || error.code == 404 || error.code == 408 || error.code == 429 || error.code >= 500 {
+        if empty { return "" }
+        return "개인 탭 동기화 대기 · 이 Mac에 보관하고 다시 연결합니다."
+    }
+    "개인 탭 동기화 보류 · ${error.message}"
+}
+
+priv fn private_poll(mut b: Backend) needs { Workers, RankEntropy, Disk, SQLite } fails { Issue } {
+    if b.active == 0 || b.phase != "ready" || b.offline || b.paused || b.api.token.is_empty() || b.api.local {
+        private_stop(mut b)
+        return
+    }
+    if b.private_sync.origin != b.active || b.private_sync.access != b.access_revision { private_stop(mut b) }
+    let i = space_index(b, b.active)?
+    if !b.spaces[i].grant.is_empty() || b.spaces[i].local_only || !b.spaces[i].published {
+        private_stop(mut b)
+        return
+    }
+    let .Some(binding) = sync_binding(b.spaces[i].db)? else { private_stop(mut b); return }
+    let report: Option<PrivateReport> = .None
+    if b.private_sync.worker != 0 {
+        let .Some(data) = worker_collect(b.private_sync.worker, false)? else { return }
+        b.private_sync.worker = 0
+        let .Ok(value) = try std.json.decode<PrivateReport>(data) else { fail worker_error() }
+        report = .Some(move value)
+    }
+    attach_personal(mut b.spaces[i], true, false)?
+    let space = b.spaces[i]
+    let items = db_entries(space.personal_db)?
+    let delay = 0u64
+    if report is .Some(result) {
+        b.private_sync.folders = result.folders
+        b.private_sync.oversized = result.oversized.clone()
+        if result.changed { b.changed = true }
+        delay = if result.retry { 200 } else if items.is_empty() { 20000 } else { 8000 }
+        let notice = ""
+        if result.error is .Some(error) {
+            if error.code == 404 { delay = 60000 }
+            notice = private_notice(error, items.is_empty())
+        } else if !result.backup.is_empty() { notice = "다른 기기와 변경 사항이 겹쳐 ‘${result.backup}’에 편집한 내용을 보관했습니다." }
+        if b.private_sync.notice != notice && (b.message.is_empty() || b.message == b.private_sync.notice || !notice.is_empty()) {
+            b.message = notice.clone()
+            b.changed = true
+        }
+        b.private_sync.notice = move notice
+    }
+    let task = PrivateTask { api: b.api.clone(), binding, root: space.root.clone(), id: space.id.clone(), delay,
+                             folders: b.private_sync.folders, oversized: b.private_sync.oversized.clone() }
+    for item in items {
+        let .Some(handle) = b.handles.lookup("${space.key}:${item.id}") else { continue }
+        if b.documents.contains(handle) { task.open.push(item.id.clone()) }
+        if b.editing.contains(handle) || b.saving == handle { task.editing.push(item.id.clone()) }
+    }
+    let key = issue_id(mut b)
+    worker_submit(key, 9, std.json.encode(task))?
+    b.private_sync.origin = b.active
+    b.private_sync.access = b.access_revision
+    b.private_sync.worker = key
+}

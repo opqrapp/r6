@@ -4,11 +4,11 @@ cd -P "$(dirname "$0")/../.."
 mkdir -p .build
 fixture=$(mktemp -d "$PWD/.build/VM 검사.XXXXXXXX")
 trap 'find "$fixture" -depth -delete' EXIT
-mkdir -p "$fixture"/{.build,checks,audit,app,Tests/WorktreeDev,Tests/DesktopCommands,Tests/DesktopPresence,Tests/DesktopUpdates,Tests/WebLinks,script/ui_vm,apps/desktop}
+mkdir -p "$fixture"/{.build,checks,audit,app,Tests/WorktreeDev,Tests/DesktopUpdates,Tests/Structure,script/ui_vm,apps/desktop}
 cp script/ui-native "$fixture/script/"
 cp script/ui_vm/{payload,run}.sh "$fixture/script/ui_vm/"
 cp Tests/WorktreeDev/profiles.sh "$fixture/Tests/WorktreeDev/"
-cp script/swift_sources.sh "$fixture/script/"
+cp script/desktop_resources.sh "$fixture/script/"
 cp apps/desktop/Info.plist "$fixture/apps/desktop/"
 mkdir -p "$fixture"/{apps/desktop/Tests/EditingAudit,apps/server,Tests/UIVM,script/desktop,bin}
 cp script/test.sh "$fixture/script/checks-driver.sh"
@@ -18,8 +18,8 @@ cd "$fixture"
 fonts=(apps/desktop/Vendor/NanumSquareNeo/NanumSquareNeoOTF-{Rg,Bd,Eb}.otf)
 resources=(
   apps/desktop/Resources/Brand/AppIconDev.icns
-  apps/desktop/Sources/Auth/GoogleSignIn.png
-  apps/desktop/Vendor/{SwiftHighlight,NanumSquareNeo}/LICENSE
+  apps/desktop/Resources/Brand/GoogleSignIn.png
+  apps/desktop/Vendor/{SyntaxGrammars,NanumSquareNeo}/LICENSE
 )
 for path in "${fonts[@]}" "${resources[@]}"; do
   mkdir -p "${path%/*}"
@@ -60,7 +60,7 @@ payload=script/ui_vm/payload.sh
 /bin/bash "$payload" checks "$fixture/checks"
 checks_files=(
   run.sh .build/{checks,r6-sync-server,r6-test-fixture}
-  Tests/WorktreeDev/profiles.sh script/swift_sources.sh apps/desktop/Info.plist
+  Tests/WorktreeDev/profiles.sh script/desktop_resources.sh apps/desktop/Info.plist
   "${fonts[@]}" "${resources[@]}"
 )
 assert_files checks "${checks_files[@]}"
@@ -122,20 +122,24 @@ if ./script/ui-native app "$bundle" >>native.log 2>error; then exit 1; fi
 export PATH="$PWD/bin:$PATH"
 mkdir -p apps/desktop/BloodUI
 for path in apps/desktop/BloodUI/build.sh bin/{go,python3,xcrun} script/{check_structure,desktop/sign_checks}.sh \
-            Tests/WorktreeDev/{run,sign_checks}.sh Tests/{DesktopCommands,DesktopPresence,DesktopUpdates,WebLinks}/run.sh Tests/UIVM/payload.sh; do
+            Tests/WorktreeDev/{run,sign_checks}.sh Tests/{Structure,DesktopUpdates}/run.sh Tests/UIVM/payload.sh; do
   printf '#!/bin/bash\nexit 0\n' > "$path"
   chmod +x "$path"
 done
-cat > script/swift_sources.sh <<'MOCK'
-build_swift_highlight() { highlight_flags=(fake); }
-collect_swift_sources() { sources=(fake); }
+cat > apps/desktop/BloodUI/build.sh <<'MOCK'
+#!/bin/bash
+case "$1" in
+  --checks|--audit) echo build >> "$calls" ;;
+  --test) ;;
+  *) exit 1 ;;
+esac
 MOCK
 cat > script/ui-native <<'MOCK'
 #!/bin/bash
 echo "native $*" >> "$calls"
 exit 41
 MOCK
-printf '#!/bin/bash\necho build >> "$calls"\n' > script/build_core.sh
+printf '#!/bin/bash\nexit 0\n' > script/build_core.sh
 chmod +x script/ui-native script/build_core.sh
 for mode in checks audit; do
   driver=script/checks-driver.sh

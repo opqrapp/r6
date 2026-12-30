@@ -1,0 +1,73 @@
+namespace outline
+
+priv fn missing_asset() -> Issue { Issue { message: "첨부 파일이 없거나 손상되었습니다." } }
+
+priv fn asset_location(space: Workspace, id: str) -> str needs { Disk } fails { Issue } {
+    let folder = "${space.root}/assets"
+    if !is_uuid(id) || file_stat(space.root)?.kind != 1 || file_stat(folder)?.kind != 1 { fail missing_asset() }
+    "${folder}/${id}"
+}
+
+priv fn asset_path(space: Workspace, id: str) -> str needs { SQLite, Disk } fails { Issue } {
+    let path = asset_location(space, id)?
+    let row = db_one(space.db, "SELECT path,size FROM assets WHERE id=?", [.Some(id.clone())])?
+    let stat = file_stat(path)?
+    if row.string(0)? != "assets/${id}" || stat.kind != 2 || stat.links != 1 || stat.size != row.number(1)? {
+        fail missing_asset()
+    }
+    path
+}
+
+priv fn store_asset(space: Workspace, id: str, mime: str, digest: FileDigest) -> str
+    needs { Disk, SQLite } fails { Issue } {
+    let db = space.db
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    let _ = db_apply(db, "INSERT INTO assets(id,path,format,size,hash) VALUES(?,?,?,?,?) ON CONFLICT(hash) DO NOTHING",
+        [.Some(id.clone()), .Some("assets/${id}"), .Some(mime.clone()), .Some("${digest.size}"), .Some(digest.hash.clone())])?
+    let row = db_one(db, "SELECT id FROM assets WHERE hash=?", [.Some(digest.hash.clone())])?
+    let stored = row.string(0)?
+    let _ = asset_path(space, stored)?
+    db_exec(db, "COMMIT")?
+    stored
+}
+
+// Keep the original file on a duplicate hash. Verify its bytes before
+// reusing it, even if the metadata and file length are correct.
+priv fn publish_asset(space: Workspace, id: str, path: str, mime: str, digest: FileDigest) -> str
+    needs { Disk, SQLite } fails { Issue } {
+    let check = file_digest(path)?
+    if check.size != digest.size || check.hash != digest.hash { fail missing_asset() }
+    let stored = store_asset(space, id, mime, digest)?
+    if stored != id {
+        file_remove(path)
+        if file_digest(asset_path(space, stored)?)?.hash != digest.hash { fail missing_asset() }
+    }
+    stored
+}
+
+priv fn import_bytes(space: Workspace, mime: str, data: [u8]) -> str
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let id = uuid()
+    let path = asset_location(space, id)?
+    file_write(path, data, false)?
+    errdefer file_remove(path)
+    let digest = FileDigest { size: data.len().to_i64(), hash: sha_hex(data) }
+    publish_asset(space, id, path, mime, digest)?
+}
+
+priv fn import_asset(space: Workspace, path: str) -> str
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let stat = file_stat(path)?
+    if stat.kind != 2 || stat.links != 1 { fail missing_asset() }
+    let id = uuid()
+    let target = asset_location(space, id)?
+    let fd = Disk.open(std.bytes.of_str(target), 1)
+    if fd < 0 { fail file_error() }
+    errdefer file_remove(target)
+    let copy = try copy_digest(path, fd)
+    if !Disk.close(fd, true) { fail file_error() }
+    let .Ok(digest) = copy else { fail file_error() }
+    if stat.size != digest.size { fail missing_asset() }
+    publish_asset(space, id, target, disk_value(4, path)?, digest)?
+}

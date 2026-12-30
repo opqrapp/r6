@@ -1,0 +1,160 @@
+namespace outline
+
+priv const TEST_COMMENT_ID: str = "CEADBEEF-3344-4567-8123-FAFA1234DEAD"
+priv const TEST_COMMENT_PEER: str = "BAADBEEF-0123-4A67-8123-FAFA1234BEEF"
+
+priv fn example_comment() -> CommentPost {
+    let fragment = CommentFragment { rowID: TEST_SYNC_ID, start: 0, quote: "여기" }
+    let anchor = CommentAnchor { segments: [fragment], withoutSelection: .Some(true) }
+    CommentPost { id: TEST_COMMENT_ID, threadID: TEST_COMMENT_ID, documentID: TEST_SYNC_DOC,
+                  anchor: .Some(anchor), body: .Some("내용") }
+}
+
+priv fn example_sender() -> CommentAuthor {
+    CommentAuthor { authorID: TEST_SYNC_ID, authorEmail: "a@example.invalid", seq: 0, createdAt: 11.5 }
+}
+
+priv fn example_event(post: CommentPost, author: str, n: i64) -> std.json.Value fails { Issue } {
+    let body = std.json.encode(post)
+    let sender = WireAuthor { authorID: author.clone(), authorEmail: "a@example.invalid",
+                              seq: n, createdAt: "2024-02-04T12:34:56.000Z" }
+    let metadata = std.json.encode(sender)
+    let data = "${body[0..body.len() - 1]},${metadata[1..metadata.len()]}"
+    let .Ok(value) = try std.json.decode<std.json.Value>(data) else { fail sync_invalid() }
+    value
+}
+
+priv fn example_comment_log(db: u64) -> CommentLog needs { SQLite } fails { Issue } {
+    let account = WorkspaceAccount { user: TEST_SYNC_ID, org: TEST_SYNC_DOC, local_only: false }
+    db_install_account(db, account)?
+    let log = comment_log(db)?
+    comment_schema(db)?
+    let record = CommentRecord { post: example_comment(), author: example_sender(), delivery: 1 }
+    comment_insert(db, log, record)?
+    log
+}
+
+test "comment receipts never advance past a gap or acknowledge a different author's pending operation" {
+    provide { SQLite } {
+        let db = test_sync_db()?
+        defer { assert sql_close(db) }
+        let log = example_comment_log(db)?
+        let post = example_comment()
+        let root = example_event(post, TEST_SYNC_ID, 1)?
+        let reply = CommentPost { id: TEST_COMMENT_PEER, threadID: post.id.clone(), documentID: TEST_SYNC_DOC,
+                                  body: .Some("확인했습니다") }
+        assert pending_comment(db, log, true)? == .Some(post.clone())
+        assert (try receive_comments(db, log, [root.clone(), example_event(reply, TEST_COMMENT_PEER, 3)?])) is .Err(_)
+        assert (try receive_comments(db, log, [example_event(post, TEST_COMMENT_PEER, 1)?])) is .Err(_)
+        assert comment_cursor(db, log)? == 0 && pending_comment(db, log, true)? == .Some(post.clone())
+        receive_comments(db, log, [root, example_event(reply, TEST_COMMENT_PEER, 2)?])?
+        assert pending_comment(db, log, false)?.is_none() && comment_cursor(db, log)? == 2
+        let thread = discussion_thread(db, log, post.id)?
+        assert thread.state.unread && thread.state.latest == 1 && thread.state.preview == 1
+        assert discussion_read(db, log, post.id)? && !discussion_read(db, log, post.id)?
+        assert !discussion_thread(db, log, post.id)?.state.unread
+        let snapshot = comment_snapshot(db)?
+        assert snapshot.cursor == 2 && snapshot.messages.len() == 2 && snapshot.pending.is_empty()
+        assert snapshot.messages[1].body == "확인했습니다" && snapshot.messages[1].len == 2
+    }
+}
+
+test "failed comments retry against the same account and stay hidden from a rebound package" {
+    provide { SQLite } {
+        let db = test_sync_db()?
+        defer { assert sql_close(db) }
+        let log = example_comment_log(db)?
+        reject_comment(db, log, TEST_COMMENT_ID)?
+        assert pending_comment(db, log, false)?.is_none()
+        assert discussion_thread(db, log, TEST_COMMENT_ID)?.state.delivery == COMMENT_FAILED
+        retry_comments(db, log)?
+        assert pending_comment(db, log, false)? == .Some(example_comment())
+        assert comment_snapshot(db)?.pending.contains(TEST_COMMENT_ID)
+        let _ = db_apply(db, "UPDATE account_binding SET user_id=?", [.Some(TEST_COMMENT_PEER)])?
+        let switched = comment_log(db)?
+        assert switched.scope != log.scope && pending_comment(db, switched, false)?.is_none()
+        assert comment_snapshot(db)?.messages.is_empty()
+        assert (try retry_comments(db, log)) is .Err(_)
+    }
+}
+
+test "an older comment server may omit ranges and assignments without changing the stored selection" {
+    let post = example_comment()
+    post.mentions = [TEST_COMMENT_PEER]
+    post.assignment = .Some(true)
+    post.body = .Some("@연우 확인")
+    post.mentionRanges = .Some([[0, 3, 0]])
+    let page = CommentPage { events: [], hasMore: false }
+    let data = submitted_comment(post, page)?
+    let .Ok(legacy) = try std.json.decode<CommentPost>(data) else { assert false; return }
+    assert legacy.assignment.is_none() && legacy.mentionRanges.is_none()
+    confirm_comment(mut legacy, post)?
+    assert legacy == post
+    legacy.body = .Some("변경됨")
+    assert (try confirm_comment(mut legacy, post)) is .Err(_)
+}
+
+test "comments capture whole graphemes, preserve the selected occurrence and reject a half surrogate" {
+    let source = QuoteSource { rowID: TEST_SYNC_ID, text: "a👩🏽‍💻나", start: 1, len: units("👩🏽‍💻") }
+    let .Some(anchor) = capture_comment([source.clone()]) else { assert false; return }
+    assert valid_anchor(anchor) && anchor.segments[0].quote == "👩🏽‍💻"
+    source.len = 1
+    assert capture_comment([source.clone()]).is_none()
+    source.start = 0
+    source.len = 0
+    source.text = ""
+    let .Some(blank) = capture_comment([source]) else { assert false; return }
+    assert valid_anchor(blank) && blank.emptyRow == .Some(true)
+    let person = MentionPerson { userID: TEST_COMMENT_PEER, email: "담당자@example.invalid" }
+    let picked = MentionPick { member: person, token: "@담당자" }
+    let draft = comment_draft("@담당자 @담당자 확인", [picked], true)
+    assert draft.submittedRanges == .Some([[0, 4, 0]])
+    assert draft.mentions == [TEST_COMMENT_PEER]
+}
+
+test "sync retries only transient failures, caps backoff, and distinguishes conflict from an edit in progress" {
+    let job = SyncJob {}
+    for _ in 0..10 { sync_result(mut job, SyncReport { error: .Some(Issue { code: 503, message: "" }) }) }
+    assert job.delay == 60000 && !job.blocked && job.status == "오프라인"
+    sync_result(mut job, SyncReport { error: .Some(sync_busy()) })
+    assert job.delay == 250 && !job.blocked && job.status == "동기화 대기"
+    sync_result(mut job, SyncReport {})
+    assert job.poll && job.retry == 1000 && job.status == "동기화됨"
+    sync_result(mut job, SyncReport { error: .Some(sync_conflict()) })
+    assert job.blocked && job.status == "동기화 충돌"
+}
+
+test "agent edits require negotiated capabilities, a current message, and a bounded proposal" {
+    let root = example_comment()
+    root.body = .Some("@봇 첫 행 삭제")
+    root.mentions = [TEST_COMMENT_PEER]
+    root.mentionRanges = .Some([[0, 2, 0]])
+    let agents = Map.new<str, str>()
+    agents.insert(TEST_COMMENT_PEER.clone(), TEST_SYNC_DOC.clone())
+    root.agentRevisions = .Some(agents)
+    let page = CommentPage { events: [], hasMore: false, supportsAgents: .Some(true),
+                             supportsMentionRanges: .Some(true), supportsAgentEdits: .Some(true) }
+    assert submitted_comment(root, page)?.contains("\"agentEdits\":true")
+    page.supportsAgentEdits = .None
+    assert !submitted_comment(root, page)?.contains("agentEdits")
+    let thread = replay_comments([CommentRecord { post: root.clone(), author: example_sender() }], TEST_SYNC_ID)?
+    let run = CommentRun { id: TEST_SYNC_DOC, agentID: TEST_COMMENT_PEER, name: "봇", messageID: TEST_COMMENT_ID,
+                           base: TEST_SYNC_ID, preview: "첫 행 삭제\n하위 1개 포함", destructive: .Some(true) }
+    let session = DiscussionSession { user: TEST_SYNC_ID }
+    assert matches_run(session, run, thread)
+    let revised = MentionPerson { userID: TEST_COMMENT_PEER, email: "봇", agentRevision: .Some(TEST_SYNC_ID) }
+    session.people.members = [revised]
+    assert !matches_run(session, run, thread)
+    check_runs(CommentRuns { runs: [], proposals: .Some([run.clone()]) })?
+    assert (try check_runs(CommentRuns { runs: [], proposals: .Some([run.clone(), run.clone()]) })) is .Err(_)
+    for value in ["", "\t ", "단계\u{0}오류"] {
+        run.preview = value.clone()
+        assert (try check_runs(CommentRuns { runs: [], proposals: .Some([run.clone()]) })) is .Err(_)
+    }
+    let blank = capture_comment([QuoteSource { rowID: TEST_SYNC_ID, text: "", start: 0, len: 0 }])
+    root.anchor = blank.clone()
+    assert (try submitted_comment(root, page)) is .Err(_)
+    page.supportsAgentEdits = .Some(true)
+    let .Ok(echo) = try std.json.decode<CommentPost>(submitted_comment(root, page)?) else { fail sync_invalid() }
+    assert echo == root
+}

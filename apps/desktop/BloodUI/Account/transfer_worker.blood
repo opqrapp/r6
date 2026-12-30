@@ -1,0 +1,148 @@
+namespace outline
+
+@derive(std.Json)
+priv struct TransferSpace {
+    remote: str
+    name: str
+    org: str
+    download: str = ""
+}
+
+@derive(std.Json)
+priv struct TransferTask {
+    api: AccountAPI
+    action: str
+    spaces: Vec<TransferSpace> = []
+    link: Option<DocumentLink> = .None
+    root: str = ""
+    source: str = ""
+    local_id: str = ""
+    private_items: Vec<WorkspaceEntry> = []
+    proposal: Option<TransferRequest> = .None
+    expected: Option<TransferReceipt> = .None
+}
+
+@derive(std.Json)
+priv struct TransferReply {
+    error: Option<Issue> = .None
+    remote: Option<AccountWorkspace> = .None
+    profile: Option<AccountProfile> = .None
+    request: Option<TransferRequest> = .None
+    receipt: Option<TransferReceipt> = .None
+    retained: bool = false
+}
+
+priv fn may_transfer(profile: AccountProfile, remote: AccountWorkspace) -> bool {
+    if remote.document.is_some() || remote.role == .Some("viewer") || remote.deleted == .Some(true) { return false }
+    for group in profile.organizations {
+        if group.id == remote.org && group.role != "guest" && organization_allows(group, workspace_access(remote)) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn authorize_transfer(key: u64, task: TransferTask) -> TransferReply
+        needs { HTTP, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let profile = account_me(task.api)?
+    if task.spaces.len() != 2 || task.spaces[0].remote == task.spaces[1].remote { fail invalid_account() }
+    for previous in task.spaces {
+        require_organization(key)?
+        let current = account_workspace(task.api, previous.remote)?
+        if previous.org != current.org || previous.name != current.name || !may_transfer(profile, current) {
+            fail Issue { code: 403, message: "두 워크스페이스의 멤버만 이동하거나 복사할 수 있어요." }
+        }
+        if !previous.download.is_empty() {
+            library_download(key, task.api, profile, current, previous.download)?
+        }
+    }
+    TransferReply {}
+}
+
+priv fn transfer_private_space(task: TransferTask) -> Workspace
+        needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let space = open_package(task.root, false, false)?
+    errdefer close_package(space)
+    let .Some(binding) = sync_binding(space.db)? else { fail changed_transfer() }
+    let .Some(owner) = binding.account else { fail changed_transfer() }
+    if space.id != task.local_id || binding.workspace != task.source || binding.server != task.api.server ||
+       owner.user != task.api.user || !owner.document.is_empty() { fail changed_transfer() }
+    attach_personal(mut space, true, false)?
+    space
+}
+
+priv fn transfer_private_push(key: u64, task: TransferTask, mut proposal: TransferRequest)
+        needs { HTTP, Workers, Disk, SQLite, RankEntropy } fails { Issue } {
+    let space = transfer_private_space(task)?
+    defer close_package(space)
+    for item in task.private_items {
+        let version = private_push(key, task.api, space, item.id, item.revision)?
+        proposal.versions.insert(item.id.clone(), version.remote)
+    }
+}
+
+priv fn retire_transfer(task: TransferTask, proposal: TransferRequest)
+        needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let space = transfer_private_space(task)?
+    defer close_package(space)
+    let store = personal_store(space)?
+    for item in task.private_items {
+        let version = private_version(store.db, item.id)?
+        if proposal.versions.lookup(item.id) != .Some(version.remote) || version.local != item.revision ||
+           private_closing(version) { fail changed_transfer() }
+        let _ = private_retire(store, item.id, version)?
+    }
+}
+
+priv fn exchange_transfer(key: u64, task: TransferTask) -> TransferReply
+        needs { HTTP, Workers, Disk, SQLite, RankEntropy } fails { Issue } {
+    let .Some(request) = task.proposal else { fail invalid_account() }
+    let proposed = request.clone()
+    if proposed.preview && !task.private_items.is_empty() { transfer_private_push(key, task, mut proposed)? }
+    require_organization(key)?
+    let result = send_transfer(task.api, task.source, proposed)?
+    let retained = false
+    if !proposed.preview {
+        let .Some(expected) = task.expected else { fail invalid_account() }
+        if !same_transfer_names(expected.ids, result.ids) || !same_transfer_names(expected.names, result.names) {
+            fail invalid_account()
+        }
+        if proposed.approval == .Some("request") {
+            if result.approvalID.is_none() { fail invalid_account() }
+        } else if proposed.moving && !result.sourceRetained && !task.private_items.is_empty() {
+            // The remote transaction already succeeded. If private retirement
+            // fails, report the retained local copy instead of retrying a POST.
+            retained = worker_cancelled(key) || (try retire_transfer(task, proposed)) is .Err(_)
+        }
+    }
+    TransferReply { request: .Some(move proposed), receipt: .Some(move result), retained }
+}
+
+priv fn run_transfer_task(key: u64, task: TransferTask) -> TransferReply
+        needs { HTTP, Workers, Disk, SQLite, RankEntropy } fails { Issue } {
+    require_organization(key)?
+    if task.action == "link" && task.link is .Some(link) {
+        let profile = account_me(task.api)?
+        let remote = verify_document_link(task.api, link)?
+        let _ = choose_binding(task.api, profile, remote)?
+        if !task.spaces.is_empty() {
+            let previous: view TransferSpace = task.spaces[0]
+            if previous.remote != remote.id || previous.org != remote.org { fail changed_transfer() }
+            library_download(key, task.api, profile, remote, previous.download)?
+        }
+        return TransferReply { profile: .Some(move profile), remote: .Some(move remote) }
+    }
+    if task.action == "authorize" { return authorize_transfer(key, task)? }
+    if task.action == "transfer" { return exchange_transfer(key, task)? }
+    fail invalid_account()
+}
+
+priv fn transfer_work(key: u64, payload: str) -> str needs { HTTP, Workers, Disk, SQLite, RankEntropy } {
+    let .Ok(task) = try std.json.decode<TransferTask>(payload) else {
+        return std.json.encode(TransferReply { error: .Some(invalid_account()) })
+    }
+    match try run_transfer_task(key, task) {
+        .Ok(reply) => std.json.encode(reply)
+        .Err(issue) => std.json.encode(TransferReply { error: .Some(issue.clone()) })
+    }
+}

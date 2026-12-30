@@ -1,0 +1,129 @@
+namespace outline
+
+@derive(std.Json)
+priv struct PublicationCommand {
+    server: str
+    document: u64
+    name: str
+    op: u64 = 0
+    target: u64 = 0
+    text: str = ""
+    key: u64 = 0
+    draft: str = ""
+    now: i64 = 0
+    date: i64 = 0
+}
+
+@derive(std.Json)
+priv struct PublicationDraft {
+    key: u64
+    source: str
+    version: str
+    password: str = "keep"
+    expiresAt: Option<i64> = .None
+    duration: Option<i64> = .None
+    period: str = ""
+    awaiting: bool = false
+    posted: bool = false
+    page: PublicationPage = PublicationPage {}
+}
+
+@derive(std.Json)
+priv struct PublicationRequest {
+    action: str
+    version: str
+    @std.Json(omit_empty)
+    source: Option<str> = .None
+    @std.Json(omit_empty)
+    password: Option<str> = .None
+    @std.Json(omit_empty)
+    expiresAt: Option<i64> = .None
+    @std.Json(omit_empty)
+    duration: Option<i64> = .None
+}
+
+@derive(std.Json)
+priv struct PublicationReply {
+    rows: Vec<PanelRow> = []
+    draft: str = ""
+    mutation: str = ""
+    revision: str = ""
+    expiresAt: i64 = 0
+    error: str = ""
+}
+
+priv fn publication_period(mut draft: PublicationDraft, request: PublicationCommand) -> bool {
+    let duration = match request.text {
+        "1시간" => 3600i64
+        "하루" => 86400i64
+        "일주일" => 604800i64
+        _ => 0i64
+    }
+    if duration > 0 {
+        draft.duration = .Some(duration)
+        draft.expiresAt = .None
+    } else {
+        let unlimited = request.text == "무기한"
+        if !unlimited && request.date <= request.now { return false }
+        draft.expiresAt = .Some(if unlimited { 0 } else { request.date })
+        draft.duration = .None
+    }
+    draft.period = request.text.clone()
+    true
+}
+
+priv fn publication_password(text: str) -> bool {
+    if text.len() > 256 { return false }
+    for c in text.chars() {
+        if c != 0x200b && !std.text.is_whitespace(c) { return true }
+    }
+    false
+}
+
+priv fn publication_mutation(move draft: PublicationDraft, request: PublicationCommand,
+                             current: PublicationSnapshot) -> PublicationReply {
+    let op = request.op
+    let active = !draft.version.is_empty()
+    if (op == 240) != draft.awaiting || (!active && (op == 160 || op == 247)) {
+        return PublicationReply { error: "conflict" }
+    }
+    if op != 240 && request.text != request.name {
+        return PublicationReply { error: "문서 이름을 다시 확인하세요." }
+    }
+    let settings = draft.password != "keep" || draft.duration.is_some() || draft.expiresAt.is_some()
+    let action = if op == 160 { "stop" }
+                 else if !active { "create" }
+                 else if op == 159 && !settings { "update" }
+                 else if (op == 247 || op == 240) && settings { "settings" }
+                 else { return PublicationReply { error: "conflict" } }
+    let update = PublicationRequest { action: action.clone(), version: draft.version.clone() }
+    let reply = PublicationReply {}
+    if action == "create" || action == "update" {
+        update.source = .Some(current.source.clone())
+        reply.revision = current.revision.clone()
+    }
+    if action == "create" || action == "settings" {
+        let deadline = draft.expiresAt ?? 0
+        if deadline > 0 && deadline <= request.now {
+            return PublicationReply { error: "종료 시각을 다시 선택하세요." }
+        }
+        update.expiresAt = draft.expiresAt
+        update.duration = draft.duration
+        if draft.password == "remove" { update.password = .Some("") }
+        if op == 240 {
+            if draft.password != "change" || !publication_password(request.text) {
+                return PublicationReply { error: "공백만으로 된 암호는 사용할 수 없습니다. 256바이트 이내로 입력하세요." }
+            }
+            update.password = .Some(request.text.clone())
+        }
+    }
+    if draft.password == "change" && op != 240 && op != 160 {
+        draft.awaiting = true
+        reply.draft = std.json.encode(draft)
+        let detail = if active { "접근 설정 변경" } else { "문서 전체와 첨부 웹 게시" }
+        reply.rows.push(PanelRow { title: request.name.clone(), detail })
+        reply.rows.push(PanelRow { title: "암호 입력 후 적용…", detail: draft.period.clone(), op: 240, a: draft.key })
+        reply.rows.push(PanelRow { title: "취소", op: 146 })
+    } else { reply.mutation = std.json.encode(update) }
+    reply
+}

@@ -1,0 +1,88 @@
+namespace outline
+
+@derive(std.Json, Copy)
+priv struct PublicationFile { size: u64 }
+
+@derive(std.Json, Eq)
+priv struct PublicationRow {
+    id: str
+    depth: u64
+    content: Vec<StoredPart>
+}
+
+@derive(std.Json)
+priv struct PublicationSnapshot {
+    title: str
+    source: str
+    revision: str
+    rows: Vec<PublicationRow>
+    files: Map<str, PublicationFile>
+}
+
+@derive(std.Json)
+priv struct PublicationState {
+    version: str
+    path: str
+    locked: bool
+    expiresAt: i64
+    current: Option<PublicationSnapshot> = .None
+    posted: Option<PublicationSnapshot> = .None
+}
+
+priv fn publication_digest(value: str) -> bool {
+    if value.len() != 64 { return false }
+    for byte in std.bytes.of_str(value) {
+        if !(byte >= 48 && byte <= 57) && !(byte >= 97 && byte <= 102) { return false }
+    }
+    true
+}
+
+priv fn valid_publication_snapshot(snapshot: PublicationSnapshot) -> bool {
+    if snapshot.title.is_empty() || snapshot.revision.is_empty() || !publication_digest(snapshot.source) ||
+       snapshot.rows.is_empty() || snapshot.rows.len() > 250000 { return false }
+    let ids = Set.new<str>()
+    let used = Set.new<str>()
+    let max_depth = 0u64
+    for row in snapshot.rows {
+        if row.depth > max_depth || row.id.len() != 36 || !ids.insert(row.id.clone()) { return false }
+        let .Ok(_) = try std.Uuid.parse(row.id) else { return false }
+        max_depth = row.depth + 1
+        for part in row.content {
+            if (part.style ?? 0) > 11 { return false }
+            if part.kind == "text" || part.kind == "style" { continue }
+            if part.kind == "link" {
+                if part != (StoredPart { kind: "link" }) { return false }
+                continue
+            }
+            if part.kind != "image" && part.kind != "file" && part.kind != "audio" { return false }
+            let .Some(key) = part.asset_id else { return false }
+            if !publication_digest(key) { return false }
+            let .Some(file) = snapshot.files.lookup(key) else { return false }
+            if file.size > (128u64 << 20) { return false }
+            let _ = used.insert(key.clone())
+        }
+    }
+    used.len() == snapshot.files.len()
+}
+
+// The configured server has already been canonicalized by SyncEndpoint.
+// Only a relative publication path can contribute to the link we display.
+priv fn valid_publication(state: PublicationState, preview: bool) -> bool {
+    let active = !state.version.is_empty()
+    if state.expiresAt < 0 || active != !state.path.is_empty() ||
+       preview != state.current.is_some() || (preview && active) != state.posted.is_some() { return false }
+    if active && (!state.path.starts_with("/p/") || !publication_digest(state.path[3..state.path.len()])) {
+        return false
+    }
+    if state.current is .Some(current) && !valid_publication_snapshot(current) { return false }
+    if state.posted is .Some(posted) && !valid_publication_snapshot(posted) { return false }
+    true
+}
+
+priv fn decode_publication(input: [u8], preview: bool) -> PublicationState fails { Issue } {
+    let limit = if preview { 160u64 << 20 } else { 4096u64 }
+    if input.is_empty() || input.len() > limit { fail invalid_account() }
+    let .Ok(state) = try std.json.decode_bytes<PublicationState>(input) else { fail invalid_account() }
+    if !valid_publication(state, preview) { fail invalid_account() }
+    state
+}

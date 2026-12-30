@@ -1,0 +1,108 @@
+namespace outline
+
+priv shareable extern service ImageFixture {
+    fn image(key: u64, kind: u64, count: u64, large: bool) -> bool = "dp_fixture_image"
+    fn thumbnail(pointer: u64, width: u64, height: u64) -> bool = "dp_fixture_thumbnail"
+}
+
+priv fn read_test_picture(input: u64) -> Vec<u8> needs { DocumentImages } {
+    let empty = Vec.new<u8>()
+    let n = DocumentImages.bytes(input, mut empty)
+    let data = Vec.filled<u8>(n, 0)
+    assert DocumentImages.bytes(input, mut data) == n
+    data
+}
+
+test "attachment pictures reject mixed types, truncated data and multi-frame TIFF" {
+    provide { ImageFixture, DocumentImages } {
+        let key = 307u64
+        defer { let _ = ImageFixture.image(key, 0, 0, false) }
+        assert (try check_picture([], 1)).is_err()
+        for kind in 1..4 {
+            assert ImageFixture.image(key, kind, 1, false)
+            let bytes = read_test_picture(key)
+            assert (try check_picture(bytes, kind)).is_ok()
+            assert (try check_picture(bytes, if kind == 1 { 3 } else { 1 })).is_err()
+            if kind != 3 { assert (try check_picture(bytes[0..bytes.len() - 1], kind)).is_err() }
+        }
+        assert ImageFixture.image(key, 3, 2, false)
+        let rejected = try check_picture(read_test_picture(key), 3)
+        let .Err(issue) = rejected else { assert false; return }
+        assert issue.message.contains("한 장")
+    }
+}
+
+priv fn ready_picture(mut b: Backend, ticket: u64) needs { Workers, Disk, SQLite, FindText } fails { Issue } {
+    let deadline = FindText.clock() + 4_000_000_000
+    while FindText.clock() < deadline {
+        if poll_picture_paste(mut b, ticket)? == "ready" { return }
+    }
+    fail worker_error()
+}
+
+priv fn test_paste_pictures() needs { Disk, SQLite, RankEntropy, Workers, FindText, ImageFixture, DocumentImages } fails { Issue } {
+    let directory = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+    let space = open_package("$directory/test.r6workspace", true, false)?
+    defer close_package(space)
+    let b = Backend { phase: "ready" }
+    defer reset_attachments(mut b)
+    space.key = issue_id(mut b)
+    b.active = space.key
+    b.spaces.push(space.clone())
+    let row = workspace_text("")
+    let entry = create_entry(space, "document", "글", .None, [row.clone()], .None)?
+    let handle = handle_for(mut b, space.key, entry.id)
+    b.documents.insert(handle, desktop_document([row], entry.revision)?)
+    let key = 308u64
+    defer { let _ = ImageFixture.image(key, 0, 0, false) }
+    assert ImageFixture.image(key, 1, 1, false)
+    let cancelled = find_number(begin_picture_paste(mut b, handle, 1, "$key")?)?
+    cancel_picture_paste(mut b, cancelled)
+    assert (try poll_picture_paste(mut b, cancelled)).is_err()
+    let stale = find_number(begin_picture_paste(mut b, handle, 1, "$key")?)?
+    b.access_revision += 1
+    assert (try ready_picture(mut b, stale)).is_err()
+    assert db_one(space.db, "SELECT count(*) FROM assets", [])?.number(0)? == 0
+    let ext = ["png", "jpg", "tiff"]
+    let mime = ["image/png", "image/jpeg", "image/tiff"]
+    let ids = Set.new<str>()
+    let first = StoredPart { kind: "image" }
+    for kind in 1..4 {
+        assert ImageFixture.image(key, kind, 1, false)
+        let original = read_test_picture(key)
+        for pass in 0..2 {
+            let ticket = find_number(begin_picture_paste(mut b, handle, kind, "$key")?)?
+            ready_picture(mut b, ticket)?
+            assert (try consume_picture_paste(mut b, handle + 1, ticket)).is_err()
+            let token = consume_picture_paste(mut b, handle, ticket)?
+            assert (try consume_picture_paste(mut b, handle, ticket)).is_err()
+            let .Some(doc) = b.documents.get_view(handle) else { fail revision_conflict() }
+            let parts = document_parts(doc.symbols, token)
+            assert parts.len() == 1 && parts[0].name == .Some("붙여넣은 이미지.${ext[kind - 1]}")
+            let .Some(id) = parts[0].asset_id else { fail missing_asset() }
+            assert ids.insert(id.clone()) == (pass == 0)
+            let stored = db_one(space.db, "SELECT format FROM assets WHERE id=?", [.Some(id.clone())])?
+            assert stored.string(0)? == mime[kind - 1]
+            assert file_read(asset_path(space, id)?, 1 << 20)? == original
+            if kind == 1 { first = parts[0].clone() }
+        }
+    }
+    assert ids.len() == 3 && file_list("${space.root}/assets")?.len() == 3
+    let picture = WorkspaceRow { id: uuid(), depth: 0, content: [first] }
+    let item = create_entry(space, "document", "사진", .None, [picture.clone()], .None)?
+    let binding = SyncBinding { server: "https://example.local", workspace: space.id.clone() }
+    enable_sync(space.db, binding, true)?
+    let reader = open_package(space.root, false, true)?
+    defer close_package(reader)
+    assert db_rows(reader.db, item.id)? == [picture]
+    let .Some(pending) = pending_sync(reader.db)? else { fail sync_invalid() }
+    let operation = decode_sync(pending)?
+    assert operation.assets.len() == 1 && operation.assets[0].format == "image/png"
+}
+
+test "attachment pictures keep original bytes, deduplicate, expire cancelled jobs and enter the sync outbox" {
+    provide { Disk, SQLite, RankEntropy, Workers, FindText, ImageFixture, DocumentImages } {
+        if (try test_paste_pictures()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

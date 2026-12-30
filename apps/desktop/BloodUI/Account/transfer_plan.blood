@@ -1,0 +1,153 @@
+namespace outline
+
+// The review owns the exact entries, incoming link consequences, destination
+// and cursor pair. It contains no database handles or session credentials.
+priv struct TransferPlan {
+    source: str
+    target: str
+    title: str
+    roots: Vec<WorkspaceEntry>
+    items: Vec<WorkspaceEntry>
+    links: Map<str, Vec<WorkspaceEntry>>
+    names: Map<str, str>
+    folder: str
+    parent: Option<str> = .None
+    request: Option<TransferRequest> = .None
+    preview: Option<TransferReceipt> = .None
+}
+
+priv struct TransferSelection {
+    source: u64 = 0
+    target: u64 = 0
+    moving: bool = false
+    chose_folder: bool = false
+    folder: Option<WorkspaceEntry> = .None
+    initial: Vec<WorkspaceEntry> = []
+    including: Vec<WorkspaceEntry> = []
+    drop: str = ""
+    preview: Map<u64, WorkspaceEntry> = Map.new<u64, WorkspaceEntry>()
+    clipboard: str = ""
+    paste_target: u64 = 0
+}
+
+priv fn transfer_folder(folder: Option<WorkspaceEntry>, index: Map<str, WorkspaceEntry>, separator: str)
+        -> str fails { Issue } {
+    let .Some(entry) = folder else { return "최상위" }
+    if index.lookup(entry.id) != folder { fail changed_transfer() }
+    let names = Vec.new<str>()
+    let next = folder.clone()
+    while next is .Some(item) {
+        if names.len() >= index.len() || item.kind != "folder" || item.personal || item.draft { fail changed_transfer() }
+        names.push(item.name.clone())
+        let .Some(key) = item.parent else { break }
+        next = index.lookup(key)
+        if next.is_none() { fail changed_transfer() }
+    }
+    names.reverse()
+    std.text.join(names, separator)
+}
+
+priv fn copied_name(root: WorkspaceEntry, siblings: Vec<str>, used: Set<str>) -> str needs { Disk } fails { Issue } {
+    if !used.contains(disk_value(5, root.name)?) { return root.name.clone() }
+    let suffix = ""
+    let dot: Option<u64> = try std.text.rfind(root.name, ".")
+    if root.kind == "file" && dot is .Some(pos) &&
+       pos > 0 && pos + 1 < root.name.len() { suffix = root.name[pos..].clone() }
+    let stem = root.name[0..root.name.len() - suffix.len()].clone()
+    let taken = Set.new<str>()
+    for name in siblings {
+        if !name.ends_with(suffix) { continue }
+        let _ = taken.insert(disk_value(5, name[0..name.len() - suffix.len()])?)
+    }
+    let reserved = " 복사 ${taken.len() + 1}"
+    if root.personal && stem.len() + reserved.len() > 1024 {
+        stem = stem[0..stem.floor_char_boundary(1024 - reserved.len())].clone()
+    }
+    "${available_entry_name("$stem 복사", taken)?}$suffix"
+}
+
+priv fn transfer_names(roots: Vec<WorkspaceEntry>, parent: Option<str>, entries: Vec<WorkspaceEntry>)
+        -> Map<str, str> needs { Disk } fails { Issue } {
+    let siblings = Vec.new<str>()
+    for entry in entries { if entry.parent == parent { siblings.push(entry.name.clone()) } }
+    let used = sibling_names(entries, parent, "")?
+    let names = Map.new<str, str>()
+    for root in roots {
+        let name = copied_name(root, siblings, used)?
+        let _ = used.insert(disk_value(5, name)?)
+        siblings.push(name.clone())
+        names.insert(root.id.clone(), move name)
+    }
+    names
+}
+
+priv fn check_transfer_editors(b: Backend, source: u64, items: Vec<WorkspaceEntry>) fails { Issue } {
+    for item in items {
+        let .Some(key) = b.handles.lookup("$source:${item.id}") else { continue }
+        if b.editing.contains(key) || b.saving == key { fail sync_busy() }
+        if b.documents.get_view(key) is .Some(doc) && doc.revision != item.revision { fail revision_conflict() }
+    }
+}
+
+priv fn transfer_title(profile: AccountProfile, target: Workspace) -> str fails { Issue } {
+    for group in profile.organizations {
+        if group.id != target.org { continue }
+        let name = if group.id == profile.personal { "개인" } else { organization_title(profile, group) }
+        return "$name  ›  ${target.name}"
+    }
+    fail changed_transfer()
+}
+
+priv fn transfer_plan(b: Backend, source: Workspace, target: Workspace, selection: TransferSelection)
+        -> TransferPlan needs { SQLite, Disk } fails { Issue } {
+    if source.id == target.id || source.remote == target.remote || source.local_only != target.local_only ||
+       selection.initial.is_empty() || b.saving != 0 { fail changed_transfer() }
+    let roots = selection.initial.clone()
+    for item in selection.including { roots.push(item.clone()) }
+    let items = db_transfer_selection(source, roots)?
+    check_transfer_editors(b, source.key, items)?
+    if selection.moving { db_check_removal(source, items)? }
+    else {
+        let selected = workspace_index(roots)
+        for item in items { validate_creation(item.kind, selection.folder.is_none() && selected.contains(item.id))? }
+    }
+    let links = db_transfer_links(source, items)?
+    let count = items.len()
+    for entries in links.values_view() { count += entries.len() }
+    if count > 1024 { fail account_size() }
+    let entries = db_explorer_entries(target)?
+    let folder = transfer_folder(selection.folder, workspace_index(entries), "  ›  ")?
+    let parent: Option<str> = if selection.folder is .Some(item) { .Some(item.id.clone()) } else { .None }
+    let names = transfer_names(roots, parent, entries)?
+    let title = transfer_title(b.profile, target)?
+    TransferPlan { source: source.id.clone(), target: target.id.clone(), title, roots, items, links, names, folder, parent }
+}
+
+priv fn same_transfer_names(actual: Map<str, str>, expected: Map<str, str>) -> bool {
+    if actual.len() != expected.len() { return false }
+    for pair in expected.entries() {
+        if actual.lookup(pair.0) != .Some(pair.1.clone()) { return false }
+    }
+    true
+}
+
+priv fn same_transfer(plan: TransferPlan, current: TransferPlan) -> bool {
+    if current.source != plan.source || current.target != plan.target || current.title != plan.title ||
+       current.folder != plan.folder || current.parent != plan.parent || current.roots != plan.roots ||
+       current.items != plan.items || current.links.len() != plan.links.len() { return false }
+    for pair in plan.links.entries() {
+        if current.links.lookup(pair.0) != .Some(pair.1.clone()) { return false }
+    }
+    plan.request.is_some() || same_transfer_names(current.names, plan.names)
+}
+
+priv fn check_transfer_versions(source: Workspace, target: Workspace, request: TransferRequest)
+        needs { SQLite } fails { Issue } {
+    if source.local_only || target.local_only || sync_cursor(source.db)? != request.sourceSeq ||
+       sync_cursor(target.db)? != request.destinationSeq || pending_sync(source.db)?.is_some() ||
+       pending_sync(target.db)?.is_some() { fail changed_transfer() }
+    for pair in request.versions.entries() {
+        let version = private_version(personal_store(source)?.db, pair.0)?
+        if private_closing(version) || version.remote != pair.1 { fail changed_transfer() }
+    }
+}

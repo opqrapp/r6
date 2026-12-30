@@ -1,0 +1,53 @@
+namespace outline
+
+priv fn scratch_folder() -> str needs { Disk, RankEntropy } fails { Issue } {
+    let path = std.path.join(disk_value(10, disk_value(3, "")?)?, uuid())
+    create_folder(path)?
+    path
+}
+
+priv fn package_example() needs { Disk, RankEntropy, SQLite } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let dev = channel_bundle_id(CHANNEL_DEV)
+    let bundle = "${dev}.${uuid()}"
+    let app = AppPaths { support: temp.clone(), bundle: bundle.clone() }
+    let directory = app_folder(app, "Workspaces")?
+    let root = "${directory}/원고.r6workspace"
+    assert worktree_mode(bundle) == 1 && worktree_mode("${bundle}.sync") == 2
+    assert worktree_mode("${bundle}.local") == 0
+    assert check_path(app, root, "Workspaces")?
+    assert (try check_path(app, "${temp}/Elsewhere", "Workspaces")) is .Err(_)
+    assert (try check_path(app, "${temp}/${dev}/Outlines/name", "Outlines")) is .Err(_)
+    let space = open_package(root, true, false)?
+    defer close_package(space)
+    assert space.name == "원고" && db_entries(space.db)?.is_empty()
+    let lock = lease_package(root)?
+    defer { assert Disk.close(lock, false) }
+    assert (try lease_package(root)) is .Err(_)
+    let file = "${temp}/example.txt"
+    let bytes = std.bytes.of_str("가\0나다")
+    file_write(file, bytes, false)?
+    assert (try file_write(file, [], false)) is .Err(_)
+    assert (try file_read(file, 1)) is .Err(_)
+    assert file_read(file, 10)?.len() == 10
+    let asset = import_asset(space, file)?
+    assert import_bytes(space, "text/plain", bytes)? == asset
+    assert file_list("${root}/assets")?.len() == 1
+    let path = asset_path(space, asset)?
+    let reader = open_package(root, false, true)?
+    defer close_package(reader)
+    assert space.id == reader.id && asset_path(reader, asset)? == path
+    assert (try db_exec(reader.db, "DELETE FROM assets")) is .Err(_)
+    file_write(path, std.bytes.of_str("1234567890"), true)?
+    assert (try import_bytes(space, "text/plain", bytes)) is .Err(_)
+    assert file_list("${root}/assets")?.len() == 1
+    file_remove(path)
+    assert (try asset_path(space, asset)) is .Err(_)
+}
+
+test "isolated app folders enforce ownership, package locks, read-only snapshots and verified asset deduplication" {
+    provide { Disk, RankEntropy, SQLite } {
+        if (try package_example()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

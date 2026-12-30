@@ -1,0 +1,112 @@
+namespace outline
+
+priv fn settings_map(value: str) -> Map<str, std.json.Value> {
+    if (try std.json.decode<Map<str, std.json.Value>>(value)) is .Ok(data) { return data }
+    Map.new<str, std.json.Value>()
+}
+
+priv fn stored_strings(value: str) -> Vec<str> {
+    if (try std.json.decode<Vec<str>>(value)) is .Ok(data) { return data }
+    []
+}
+
+priv fn preference_json(value: str) -> std.json.Value fails { Issue } {
+    let .Ok(json) = try std.json.Value.parse(value) else { fail invalid_entry() }
+    json
+}
+
+@derive(std.Json)
+priv struct StoredFont { size: u64, family: str = "" }
+
+priv fn save_settings(mut b: Backend, space: Workspace, document: u64, value: str)
+    needs { Defaults, Disk, SQLite } fails { Issue } {
+    if value.len() >= 1048576 { fail invalid_entry() }
+    let .Ok(json) = try std.json.decode<Map<str, std.json.Value>>(value) else { fail invalid_entry() }
+    let available = Map.new<u64,str>()
+    for entry in db_explorer_entries(space)? {
+        let key = handle_for(mut b, space.key, entry.id)
+        available.insert(key, entry.id.clone())
+    }
+    let revisions = Map.new<str,i64>()
+    for key in ["favorites", "collapsed", "opened"] {
+        let stored = Vec.new<str>()
+        if json.lookup(key) is .Some(list) && (try std.json.decode<Vec<u64>>(list.encode())) is .Ok(handles) {
+            if key == "opened" && handles.len() > 128 { fail invalid_entry() }
+            for handle in handles {
+                if available.lookup(handle) is .Some(id) {
+                    if key == "opened" && b.documents.get_view(handle) is .Some(doc) {
+                        revisions.insert(id.clone(), doc.revision)
+                    }
+                    stored.push(move id)
+                } else if key == "opened" { stored.push("") }
+            }
+        }
+        json.insert(key.clone(), preference_json(std.json.encode(stored))?)
+    }
+    json.insert("locationRevisions", preference_json(std.json.encode(revisions))?)
+    if available.lookup(document) is .Some(id) {
+        setting_write(b.suite, "r6.document.${space.id}", std.json.encode(id), false)?
+        b.selected = document
+    }
+    if json.lookup("font") is .Some(font) && font.as_f64() is .Some(size) &&
+       size >= 12.0 && size <= 24.0 && std.f64.floor(size) == size {
+        let family = (json.lookup("family") ?? .Null).as_str() ?? ""
+        let stored = if size == 18.0 && family.is_empty() { "" }
+                     else { std.json.encode(StoredFont { size: size.to_u64(), family }) }
+        setting_write(b.suite, "r6.editor.font", stored, false)?
+    }
+    if json.lookup("replacements") is .Some(rules) {
+        setting_write(b.suite, "r6.editor.inputReplacements", rules.encode(), true)?
+    }
+    setting_write(b.suite, "r6.blood.desktop.${space.id}", std.json.encode(json), true)?
+}
+
+priv fn filter_locations(mut json: Map<str,std.json.Value>, valid: Set<u64>) fails { Issue } {
+    let .Some(data) = json.lookup("archive") else { return }
+    let archive = settings_map(data.encode())
+    let .Some(list) = archive.lookup("locations") else { return }
+    let .Ok(locations) = try std.json.decode<Vec<std.json.Value>>(list.encode()) else { return }
+    let kept = Vec.new<std.json.Value>()
+    for location in locations {
+        if (try location.get("slot")) is .Ok(item) && item.as_u64() is .Some(slot) && valid.contains(slot) {
+            kept.push(location.clone())
+        }
+    }
+    archive.insert("locations", preference_json(std.json.encode(kept))?)
+    json.insert("archive", preference_json(std.json.encode(archive))?)
+}
+
+priv fn backend_preferences(mut b: Backend, save: bool, document: u64, data: str)
+    -> str needs { SQLite, Disk, Defaults } fails { Issue } {
+    let space = current_space(b)?
+    if save { save_settings(mut b, space, document, data)?; return "" }
+    let json = settings_map(setting_read(b.suite, "r6.blood.desktop.${space.id}"))
+    let font = setting_read(b.suite, "r6.editor.font")
+    if (try std.json.decode<StoredFont>(font)) is .Ok(setting) {
+        json.insert("font", std.json.Value.from_u64(setting.size))
+        json.insert("family", .Str(setting.family.clone()))
+    } else if json.contains("family") {
+        json.insert("font", std.json.Value.from_u64(18))
+        json.insert("family", .Str(""))
+    }
+    let rules = setting_read(b.suite, "r6.editor.inputReplacements")
+    if (try std.json.Value.parse(rules)) is .Ok(value) { json.insert("replacements", move value) }
+    let entries = workspace_index(db_explorer_entries(space)?)
+    let revisions = settings_map((json.remove("locationRevisions") ?? .Null).encode())
+    let valid = Set.new<u64>()
+    for key in ["favorites", "collapsed", "opened"] {
+        let ids = stored_strings((json.lookup(key) ?? .Null).encode())
+        let handles = Vec.new<u64>()
+        for id in ids {
+            if entries.get_view(id) is .Some(item) && (key != "opened" || item.kind == "document") {
+                if key == "opened" && (revisions.lookup(id) ?? .Null).as_i64() == .Some(item.revision) {
+                    let _ = valid.insert(handles.len())
+                }
+                handles.push(handle_for(mut b, space.key, id))
+            } else if key == "opened" { handles.push(0) }
+        }
+        json.insert(key.clone(), preference_json(std.json.encode(handles))?)
+    }
+    filter_locations(mut json, valid)?
+    std.json.encode(json)
+}

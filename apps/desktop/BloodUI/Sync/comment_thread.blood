@@ -1,0 +1,136 @@
+namespace outline
+
+// Only indices and facts cross the boundary. Keep the immutable event bytes
+// on the host so a replay never changes spelling, timestamps or attachments.
+@derive(Copy)
+priv struct CommentFact {
+    date: f64
+    sequence: i64
+    delivery: u64
+    target: u64
+    root: bool
+    has_target: bool
+    same_author: bool
+    mine: bool
+    mentioned: bool
+    assigned: bool
+    has_body: bool
+    resolves: bool
+    resolved: bool
+    deletes: bool
+    seen: bool
+}
+
+@derive(Copy)
+priv struct CommentStamp {
+    message: bool = false
+    edit: bool = false
+    removed: bool = false
+    retry: bool = false
+    content: u64 = 0
+    activity: u64 = 0
+    delivery: u64 = 0
+}
+
+@derive(Copy)
+priv struct ThreadPreview {
+    deleted: bool = false
+    resolved: bool = false
+    assigned: bool = false
+    unread: bool = false
+    delivery: u64 = 0
+    preview: u64 = 0
+    latest: u64 = 0
+}
+
+priv const COMMENT_SENT: u64 = 0
+priv const COMMENT_FAILED: u64 = 2
+
+priv fn apply_comment(events: [CommentFact], i: u64, mut stamps: [CommentStamp],
+                      mut thread: ThreadPreview) -> bool {
+    let event = events[i]
+    if event.root != (i == 0) || event.delivery > COMMENT_FAILED { return false }
+    let failed = event.delivery == COMMENT_FAILED
+    if event.resolves {
+        if !failed { thread.resolved = event.resolved }
+    } else if event.has_target {
+        let target = event.target
+        if target >= i || !event.same_author || !stamps[target].message || events[target].has_target {
+            return false
+        }
+        // A peer deleted the target first. Preserve a local correction for
+        // copying, without resurrecting the reply or offering to retry it.
+        if stamps[target].removed {
+            if event.delivery != COMMENT_SENT && event.has_body {
+                if event.sequence != 0 || !event.mine { return false }
+                stamps[i] = CommentStamp { message: true, content: i, activity: i, delivery: event.delivery }
+            }
+            return true
+        }
+        stamps[target].delivery = event.delivery
+        if event.deletes && !failed {
+            stamps[target].removed = true
+            stamps[target].edit = false
+        } else if event.has_body {
+            if !event.mentioned { stamps[target].activity = target }
+            else if !events[stamps[target].content].mentioned { stamps[target].activity = i }
+            stamps[target].content = i
+            stamps[target].edit = true
+        }
+    } else {
+        if !event.has_body { return false }
+        stamps[i] = CommentStamp { message: true, content: i, activity: i, delivery: event.delivery }
+    }
+    stamps[i].retry = failed
+    if failed || thread.delivery == COMMENT_SENT { thread.delivery = event.delivery }
+    true
+}
+
+priv fn newer_comment(a: CommentFact, b: CommentFact) -> bool {
+    a.date > b.date || (a.date == b.date && a.sequence > b.sequence)
+}
+
+// Choose the newest activity and the preview independently. An unread
+// mention outranks an ordinary reply, but marking it read never moves the row.
+priv fn preview_comments(events: [CommentFact], stamps: [CommentStamp], mut result: ThreadPreview) {
+    result.assigned = !stamps[0].removed && events[stamps[0].content].assigned
+    result.deleted = stamps[0].removed
+    result.preview = events.len()
+    result.latest = events.len()
+    let participating = false
+    let priority = 0u64
+    for i in 0..events.len() {
+        let stamp = stamps[i]
+        if !stamp.message || stamp.removed { continue }
+        let committed = i == 0 || events[i].delivery == COMMENT_SENT
+        if committed { result.deleted = false }
+        if events[i].mine {
+            if committed { participating = true }
+            continue
+        }
+        let mentioned = events[stamp.content].mentioned
+        if !participating && !mentioned { continue }
+        let activity = events[stamp.activity]
+        if result.latest == events.len() || newer_comment(activity, events[result.latest]) {
+            result.latest = stamp.activity
+        }
+        let rank = if activity.seen { 0u64 } else if mentioned { 2u64 } else { 1u64 }
+        if result.preview == events.len() || rank > priority ||
+           (rank == priority && newer_comment(activity, events[stamps[result.preview].activity])) {
+            result.preview = i
+            priority = rank
+        }
+    }
+    result.unread = priority != 0
+}
+
+priv fn comment_thread(events: [CommentFact], mut stamps: [CommentStamp], mut result: ThreadPreview) -> bool {
+    if events.is_empty() || events.len() != stamps.len() { return false }
+    result = ThreadPreview {}
+    for i in 0..events.len() {
+        stamps[i] = CommentStamp {}
+        if !apply_comment(events, i, mut stamps, mut result) { return false }
+    }
+    preview_comments(events, stamps, mut result)
+    true
+}

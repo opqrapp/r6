@@ -1,0 +1,66 @@
+namespace outline
+
+// Grammar definitions adapted from SwiftHighlight 1.0.0 (MIT).
+// See apps/desktop/Vendor/SyntaxGrammars/LICENSE.
+
+priv fn grammar_markdown() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            SyntaxRule {
+                source: r#"^\s{0,3}(`{3,}|~{3,})[ \t]*([\w+#.-]*)[^`\n]*$"#,
+                captures: [SYMBOL_INK, PROPERTY_INK],
+                delimiter: 1,
+                embed: r#"$2"#,
+                until: r#"^\s{0,3}\k[`~]*\s*$"#,
+                end_color: SYMBOL_INK
+            },
+            syntax_mark(r#"^\s{0,3}#{1,6}(?:\s.*)?$"#, KEYWORD_INK),
+            syntax_mark(r#"^\s{0,3}(?:={3,}|-{3,}|\*{3,}|_{3,})\s*$"#, SYMBOL_INK),
+            SyntaxRule { source: r#"^\s{0,3}>\s?"#, color: SYMBOL_INK, target: "quote" },
+            syntax_mark(r#"^\s*(?:[-*+]|\d{1,9}[.)])(?=\s)"#, KEYWORD_INK),
+            syntax_mark(r#"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-*:?\s*$"#, SYMBOL_INK),
+            SyntaxRule { include: "inline" }
+        ] },
+        SyntaxState { name: "inline", rules: [
+            syntax_mark(r#"(`+)[^`](?:.*?[^`])?\1(?!`)|``"#, STRING_INK),
+            SyntaxRule {
+                source: r#"!?(\[)((?:[^\[\]\\]|\\.)*)(\])(\()([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:(\s+)("[^"]*"|'[^']*'))?(\))"#,
+                captures: [SYMBOL_INK, STRING_INK, SYMBOL_INK, SYMBOL_INK, STRING_INK, 0, STRING_INK, SYMBOL_INK]
+            },
+            SyntaxRule {
+                source: r#"!?(\[)((?:[^\[\]\\]|\\.)*)(\])(\[)([^\]]*)(\])"#,
+                captures: [SYMBOL_INK, STRING_INK, SYMBOL_INK, SYMBOL_INK, NUMBER_INK, SYMBOL_INK]
+            },
+            SyntaxRule {
+                source: r#"^\s{0,3}(\[)([^\]]+)(\]):\s*(\S+)"#,
+                captures: [SYMBOL_INK, NUMBER_INK, SYMBOL_INK, STRING_INK]
+            },
+            syntax_mark(r#"<(?:https?|ftp|mailto):[^\s>]+>|\bhttps?://[^\s<>()\[\]]*[^\s<>()\[\].,;:!?'"]"#, STRING_INK),
+            syntax_mark(r#"(\*\*|(?<![A-Za-z0-9])__)(?=\S)(?:[^*_\\]|\\.|\*(?!\*)|_(?!_))+?(?<=\S)\1"#, KEYWORD_INK),
+            syntax_mark(r#"(\*|(?<![A-Za-z0-9])_)(?=[^\s*_])(?:[^*_\\]|\\.)+?(?<=\S)\1(?!\w)"#, FUNCTION_INK),
+            syntax_mark(r#"~~(?=\S).+?(?<=\S)~~"#, COMMENT_INK),
+            syntax_mark(r#"</?[A-Za-z][\w-]*(?:\s[^<>]*)?/?>|<!--.*?-->"#, TYPE_INK),
+            syntax_mark(r#"\\[\\`*_{}\[\]()#+\-.!|<>~]"#, NUMBER_INK)
+        ] },
+        SyntaxState { name: "quote", color: COMMENT_INK, line: true, rules: [
+            SyntaxRule { include: "inline" }
+        ] }
+    ]
+}
+
+priv fn grammar_diff() -> Vec<SyntaxState> {
+    [
+        SyntaxState { name: "root", rules: [
+            syntax_mark(r#"^(?:diff|index|similarity|rename|copy|new file|deleted file|old mode|new mode|Only in|Binary files)\b.*"#, PROPERTY_INK),
+            syntax_mark(r#"^(?:\+\+\+|---)(?: .*|$)"#, PROPERTY_INK),
+            SyntaxRule { source: "^(@@[^@]*@@)(.*)", captures: [PROPERTY_INK, COMMENT_INK] },
+            syntax_mark(r#"^\+.*"#, INSERT_INK),
+            syntax_mark("^-.*", DELETE_INK),
+            syntax_mark("^!.*", PROPERTY_INK),
+            syntax_mark(r#"^\\ .*"#, COMMENT_INK),
+            syntax_mark("^[<].*", DELETE_INK),
+            syntax_mark("^[>].*", INSERT_INK),
+            syntax_mark(r#"^\*\*\*.*"#, PROPERTY_INK)
+        ] }
+    ]
+}

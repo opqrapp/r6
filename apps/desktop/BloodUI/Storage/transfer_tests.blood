@@ -1,0 +1,46 @@
+namespace outline
+
+priv fn exercise_transfer() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let source = open_package("$temp/A.r6workspace", true, false)?
+    defer close_package(source)
+    let target = open_package("$temp/B.r6workspace", true, false)?
+    defer close_package(target)
+    let folder = create_entry(source, "folder", "문서함", .None, [], .None)?
+    let parent: Option<str> = .Some(folder.id.clone())
+    let asset = import_bytes(source, "text/plain", std.bytes.of_str("첨부 파일"))?
+    let file = create_entry(source, "file", "첨부", parent, [], .Some(asset.clone()))?
+    let row = workspace_text("본문")
+    row.content.push(StoredPart { kind: "link", file_id: .Some(file.id.clone()) })
+    row.content.push(StoredPart { kind: "file", asset_id: .Some(asset) })
+    let doc = create_entry(source, "document", "노트", parent, [row.clone()], .None)?
+    let names = Map.new<str, str>()
+    assert (try db_check_removal(source, [file.clone()])) is .Err(_)
+    assert db_transfer_links(source, [doc.clone()])?.lookup(doc.id) == .Some([file.clone()])
+    let personal = create_personal(mut source, "개인", parent, [])?
+    assert (try db_transfer_selection(source, [folder.clone()])) is .Err(_)
+    let selected = db_transfer_selection(source, [personal.clone(), folder.clone()])?
+    assert selected.len() == 4
+    names.insert(doc.id.clone(), "첨부")
+    assert (try db_transfer(source, target, selected, .None, names, true)) is .Err(_)
+    assert db_explorer_entries(source)?.len() == 4 && db_entries(target.db)?.is_empty()
+    assert file_list("${target.root}/assets")?.is_empty()
+    names.insert(doc.id.clone(), "새 이름")
+    let mapped = db_transfer(source, target, selected, .None, names, true)?
+    assert db_explorer_entries(source)?.is_empty()
+    assert db_entries(target.db)?.len() == 4
+    let .Some(id) = mapped.lookup(doc.id) else { assert false; return }
+    let rows = db_rows(target.db, id)?
+    assert rows.len() == 1 && rows[0].id != row.id
+    assert rows[0].content[1].file_id == mapped.lookup(file.id)
+    let .Some(key) = rows[0].content[2].asset_id else { assert false; return }
+    assert file_list("${target.root}/assets")?.len() == 1
+    assert file_digest(asset_path(target, key)?)?.hash == sha_hex(std.bytes.of_str("첨부 파일"))
+}
+
+test "cross-space transfer checks private descendants, atomic rollback, references and immutable attachment bytes" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try exercise_transfer()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

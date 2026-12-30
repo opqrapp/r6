@@ -1,0 +1,155 @@
+namespace outline
+
+priv struct TransferOption {
+    action: str
+    destination: u64 = 0
+    item: Option<WorkspaceEntry> = .None
+}
+
+priv struct TransferSession {
+    active: u64 = 0
+    access: u64 = 0
+    document: u64 = 0
+    job: u64 = 0
+    waiting: f64 = 0.0
+    link: Option<DocumentLink> = .None
+    downloads: Map<u64, str> = Map.new<u64, str>()
+    selection: TransferSelection = TransferSelection {}
+    options: Map<u64, TransferOption> = Map.new<u64, TransferOption>()
+    review: Option<TransferPlan> = .None
+    received: Option<TransferReply> = .None
+    confirmation: u64 = 0
+    committing: bool = false
+}
+
+priv fn transfer_active(b: Backend) -> bool {
+    b.auth.transfer.job != 0 || b.auth.transfer.waiting > 0.0
+}
+
+priv fn transfer_cancel(mut b: Backend) needs { Workers } {
+    if b.auth.transfer.job != 0 { worker_cancel(b.auth.transfer.job) }
+    b.auth.transfer = TransferSession {}
+}
+
+priv fn transfer_verb(moving: bool) -> str { if moving { "이동" } else { "복사" } }
+
+priv fn transfer_option(mut b: Backend, title: str, detail: str, move option: TransferOption) -> PanelRow {
+    let key = issue_id(mut b)
+    b.auth.transfer.options.insert(key, move option)
+    PanelRow { title: title.clone(), detail: detail.clone(), op: if b.auth.transfer.selection.moving { 191 } else { 190 }, a: key }
+}
+
+priv fn transfer_destination_rows(mut b: Backend, source: Workspace, moving: bool, root: WorkspaceEntry)
+        -> str needs { SQLite, Disk } fails { Issue } {
+    let items = db_transfer_selection(source, [root.clone()])?
+    if moving { db_check_removal(source, items)? }
+    b.auth.transfer.selection = TransferSelection { source: source.key, moving, initial: [root.clone()] }
+    let verb = transfer_verb(moving)
+    let rows: Vec<PanelRow> = [PanelRow {
+        title: root.name.clone(), detail: "${items.len()}개 항목을 ${verb}할 워크스페이스를 선택하세요."
+    }]
+    for i in 0..b.spaces.len() {
+        let choice = b.spaces[i].clone()
+        if choice.remote == source.remote || !choice.organize || choice.recovery || !choice.grant.is_empty() { continue }
+        let .Ok(remote) = try remote_detail(b.available, choice.remote) else { continue }
+        if !may_transfer(b.profile, remote) { continue }
+        for j in 0..b.profile.organizations.len() {
+            if b.profile.organizations[j].id != choice.org { continue }
+            let group = organization_title(b.profile, b.profile.organizations[j])
+            let option = TransferOption { action: "destination", destination: choice.key }
+            rows.push(transfer_option(mut b, choice.name, group, move option))
+            break
+        }
+    }
+    if rows.len() == 1 { rows.push(PanelRow { title: "선택할 수 있는 다른 워크스페이스가 없습니다." }) }
+    remote_rows(move rows)
+}
+
+priv fn transfer_folder_rows(mut b: Backend, target: Workspace) -> str needs { SQLite, Disk } fails { Issue } {
+    let rows: Vec<PanelRow> = [PanelRow { title: target.name.clone(), detail: "대상 컬렉션 선택" }]
+    rows.push(transfer_option(mut b, "최상위", target.name, TransferOption { action: "folder" }))
+    let entries = db_explorer_entries(target)?
+    let index = workspace_index(entries)
+    for item in entries {
+        if item.kind != "folder" || item.personal || item.draft { continue }
+        let option = TransferOption { action: "folder", item: .Some(item.clone()) }
+        let path = transfer_folder(option.item, index, " / ")?
+        rows.push(transfer_option(mut b, path, "여기에 전송", move option))
+    }
+    remote_rows(move rows)
+}
+
+priv fn transfer_additions(mut b: Backend, mut rows: Vec<PanelRow>, plan: TransferPlan, source: Workspace)
+        needs { SQLite, Disk } fails { Issue } {
+    let shown = Set.new<str>()
+    let verb = transfer_verb(b.auth.transfer.selection.moving)
+    for item in plan.items {
+        let .Some(links) = plan.links.get_view(item.id) else { continue }
+        for link in links {
+            if link.draft || link.kind == "folder" || !shown.insert(link.id.clone()) { continue }
+            let option = TransferOption { action: "include", item: .Some(link.clone()) }
+            rows.push(transfer_option(mut b, "‘${link.name}’ 함께 $verb", "연결 유지", move option))
+        }
+    }
+    let extra = b.auth.transfer.selection.including.clone()
+    for item in extra {
+        let option = TransferOption { action: "exclude", item: .Some(item.clone()) }
+        rows.push(transfer_option(mut b, "‘${item.name}’ 제외", "추가한 항목", move option))
+    }
+    if !b.auth.transfer.selection.drop.is_empty() { return }
+    let selected = workspace_index(plan.items)
+    for item in db_explorer_entries(source)? {
+        if item.draft || selected.contains(item.id) || !shown.insert(item.id.clone()) { continue }
+        let option = TransferOption { action: "include", item: .Some(item.clone()) }
+        rows.push(transfer_option(mut b, item.name, "전송할 항목에 추가", move option))
+    }
+}
+
+priv fn review_transfer(mut b: Backend, source: Workspace, target: Workspace, move plan: TransferPlan)
+        -> str needs { SQLite, Disk } fails { Issue } {
+    let moving = b.auth.transfer.selection.moving
+    let shared = plan.preview is .Some(preview) && preview.sourceShared == .Some(true)
+    let scope = transfer_scope(source.org, target.org, b.profile.personal, moving, shared)
+    let title = "${plan.title}  ›  ${plan.folder}"
+    let rows: Vec<PanelRow> = [PanelRow { title, detail: scope }]
+    for item in plan.items {
+        let name = plan.names.lookup(item.id) ?? item.name.clone()
+        let detail = if name == item.name { "" } else { "새 이름 · $name" }
+        rows.push(PanelRow { title: item.name.clone(), detail, b: transfer_kind(item.kind) })
+        let .Some(links) = plan.links.get_view(item.id) else { continue }
+        for link in links {
+            let prefix = if moving { "" } else { "사본에서 " }
+            let kind = if link.kind == "document" { "페이지" } else { "파일" }
+            let text = "$prefix‘${link.name}’ $kind 링크가 끊겨요."
+            rows.push(PanelRow { title: text, detail: item.name.clone(), b: 4 })
+        }
+    }
+    let approval = if plan.preview is .Some(receipt) { receipt.approval.clone() ?? "" } else { "" }
+    if approval == "pending" {
+        rows.push(PanelRow { title: "관리자 승인 대기 중", detail: "승인 후 다시 시도하세요." })
+    } else {
+        if approval != "approved" { transfer_additions(mut b, mut rows, plan, source)? }
+        let key = issue_id(mut b)
+        b.auth.transfer.confirmation = key
+        let verb = transfer_verb(moving)
+        let label = if approval == "required" { "$verb 승인 요청" } else { "${plan.roots.len()}개 $verb" }
+        let detail = if moving { "원본이 제거됩니다." } else { "원본은 유지됩니다." }
+        rows.push(PanelRow { title: label, detail, op: if moving { 189 } else { 188 }, a: key })
+    }
+    b.auth.transfer.review = .Some(move plan)
+    remote_rows(move rows)
+}
+
+priv fn select_transfer_option(mut selection: TransferSelection, option: TransferOption) fails { Issue } {
+    if option.action == "destination" { selection.target = option.destination; return }
+    if option.action == "folder" { selection.chose_folder = true; selection.folder = option.item.clone(); return }
+    let .Some(item) = option.item else { fail changed_transfer() }
+    if option.action == "include" { selection.including.push(item.clone()); return }
+    if option.action != "exclude" { fail changed_transfer() }
+    for i in 0..selection.including.len() {
+        if selection.including[i] != item { continue }
+        if (try selection.including.remove(i)) is .Err(_) { fail changed_transfer() }
+        return
+    }
+    fail changed_transfer()
+}

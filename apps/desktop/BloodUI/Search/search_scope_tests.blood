@@ -1,0 +1,73 @@
+namespace outline
+
+priv fn search_scope_docs() -> Vec<FindDocument> {
+    let row = WorkspaceRow { id: "행", depth: 0, content: [text_part("한글 😀 한글"),
+        StoredPart { kind: "file", name: .Some("첨부파일.txt"), caption: .Some("문서 첨부") }] }
+    let first = FindDocument { workspace: "팀", id: "회의록", title: "회의록", path: "회사 › 기획 › 회의록" }
+    let next = FindDocument { workspace: "집", id: "회의록", title: "회의록", path: "집 › 회의록" }
+    assert (try index_find_rows(mut first, [row.clone()], true)).is_ok()
+    assert (try index_find_rows(mut next, [row.clone()], true)).is_ok()
+    first.parts.push(FindPiece { kind: FIND_COMMENT, text: "한글 토의", row: row.id.clone(), thread: "댓글", message: "답글" })
+    [first, next]
+}
+
+test "search backend disambiguates equal document IDs, title samples, captions, comments and anchored occurrences" {
+    provide { FindText } {
+        let docs = search_scope_docs()
+        for query in [SearchOptions { term: "회의록" }, SearchOptions { term: "ㅎㅇㄹ" },
+                      SearchOptions { term: "한글|회의록", flags: 8 }] {
+            let grouped = search_test_results(docs, query)
+            let page = results_page(grouped, 26, true, false)
+            assert page.rows.len() == 2 && page.identities[0] != page.identities[1]
+            assert page.rows[0].detail == "회사 › 기획" && page.rows[1].detail == "집"
+            for row in page.rows {
+                assert row.excerpt.kind == 4 && row.excerpt.sample == "한글 😀 한글" && row.excerpt.ordinal.is_empty()
+            }
+        }
+        for option in [SearchOptions { term: "회의록", flags: 1 }, SearchOptions { term: "회의록", kind: 1 },
+                       SearchOptions { term: "기획" }] {
+            assert search_test_results(docs, option).hits.is_empty()
+        }
+        let current = SearchOptions { term: "한글", flags: 1, kind: 1 }
+        let hits = search_test_results(docs, current)
+        assert hits.hits.len() == 2 && hits.hits[1].ranges == [Span { start: 6, len: 2 }]
+        let missing = FindResults {}
+        assert (try match_documents(mut missing, docs, current, "팀", "")).is_ok() && missing.hits.is_empty()
+        let all = search_test_results(docs, SearchOptions { term: "한글", kind: 1, allHits: true })
+        let page = results_page(all, 27, false, false)
+        assert all.hits.len() == 4 && page.rows[0].excerpt.ordinal == "1/2" && page.rows[2].excerpt.ordinal == "1/2"
+        let files = search_test_results(docs, SearchOptions { term: "첨부", kind: 3, flags: 1 })
+        assert files.hits.len() == 2 && files.documents[0].parts[1].caption
+        let labels = results_page(files, 28, false, false)
+        assert labels.identities[0] != labels.identities[1]
+        assert search_test_results(docs, SearchOptions { term: "ㅎㄱ", kind: 1, flags: 1 }).hits.len() == 2
+        assert search_test_results(docs, SearchOptions { term: "한글", kind: 2, flags: 1 }).hits.len() == 1
+        assert search_test_results(docs, SearchOptions { term: "한. ", kind: 1, flags: 9 }).hits.len() == 1
+        assert search_test_results(docs, SearchOptions { term: "(", flags: 8 }).error == FIND_INVALID
+    }
+}
+
+test "search backend appends remote batches without moving the selected local hit or exceeding the limit" {
+    provide { FindText } {
+        let docs = search_scope_docs()
+        let options = SearchOptions { term: "한글", limit: 1 }
+        let session = FindSession { window: 3, ticket: 7, revision: 0, origin: 1, options: options.clone() }
+        session.online.push(FindSource { id: "집", title: "사적인 공간" })
+        let local = search_test_results([docs[0].clone()], options)
+        let other = search_test_results([docs[1].clone()], options)
+        assert (try append_find_batch(mut session, move local)).is_ok() && session.pending
+        let first = results_page(session.results, 7, true, session.pending)
+        assert first.pending && first.rows.len() == 1
+        session.online.clear()
+        assert (try append_find_batch(mut session, move other)).is_ok() && !session.pending
+        let combined = results_page(session.results, 7, true, session.pending)
+        assert combined.rows.len() == 2 && combined.rows[1].a == 1 && combined.identities[0] == first.identities[0]
+        let full = docs[1].clone()
+        full.parts = [FindPiece { kind: FIND_BODY, row: "행", text: std.text.repeat("한글 ", 101) }]
+        session.options.allHits = true
+        let next = search_test_results([full], session.options)
+        assert next.hits.len() == 100 && next.more
+        assert (try append_find_batch(mut session, move next)).is_ok()
+        assert session.results.hits.len() == 100 && session.results.more
+    }
+}

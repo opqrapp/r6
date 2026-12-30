@@ -1,0 +1,181 @@
+namespace outline
+
+@derive(std.Json)
+priv struct SyncTask {
+    api: AccountAPI
+    binding: SyncBinding
+    id: str
+    root: str
+    editing: Vec<str> = []
+    writable: bool = false
+    poll: bool = false
+    delay: u64 = 0
+    draft_folder: str = ""
+}
+
+@derive(std.Json)
+priv struct SyncReport {
+    received: bool = false
+    error: Option<Issue> = .None
+}
+
+priv fn sync_cancelled() -> Issue { Issue { code: -999, message: "동기화가 취소되었습니다." } }
+priv fn sync_busy() -> Issue { Issue { code: 423, message: "편집이 끝난 후 원격 변경을 반영합니다." } }
+
+priv fn check_worker(key: u64, db: u64, binding: SyncBinding) needs { SQLite, Workers } fails { Issue } {
+    if worker_cancelled(key) { fail sync_cancelled() }
+    let .Some(active) = sync_binding(db)? else { fail sync_cancelled() }
+    if active != binding { fail sync_cancelled() }
+}
+
+priv fn sync_asset_path(space: Workspace, asset: SyncAsset) -> Option<str> needs { SQLite, Disk } fails { Issue } {
+    let rows = db_query(space.db, "SELECT id,size FROM assets WHERE hash=?", [.Some(asset.hash.clone())])?
+    if rows.is_empty() { return .None }
+    if rows[0].number(1)? != asset.size { fail missing_asset() }
+    .Some(asset_path(space, rows[0].string(0)?)?)
+}
+
+priv fn check_editing(db: u64, operation: SyncOperation, editing: Vec<str>) needs { SQLite } fails { Issue } {
+    if editing.is_empty() { return }
+    let plan = rebase_plan(db, operation)?
+    for doc in editing { if plan.entries.contains(doc) { fail sync_busy() } }
+}
+
+// Re-check cancellation while holding the writer lock, including after
+// a long merge. A workspace switch must not commit a stale worker's result.
+priv fn commit_remote(key: u64, db: u64, task: SyncTask, event: SyncEvent, files: SyncFiles)
+    needs { SQLite, RankEntropy, Workers } fails { Issue } {
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    check_worker(key, db, task.binding)?
+    if pending_sync(db)? != .Some(event.payload.clone()) { check_editing(db, event.operation, task.editing)? }
+    apply_receipt(db, event, files)?
+    if worker_cancelled(key) { fail sync_cancelled() }
+    db_exec(db, "COMMIT")?
+}
+
+priv fn sync_draft_parent(space: Workspace) -> str needs { SQLite } fails { Issue } {
+    if space.personal_db != 0 && draft_folder(space.personal_db)? is .Some(folder) && !folder.deleted {
+        return folder.id.clone()
+    }
+    ""
+}
+
+priv fn receive_remote(key: u64, space: Workspace, task: SyncTask, event: SyncEvent)
+    needs { SQLite, Workers, RankEntropy, Disk, HTTP } fails { Issue } {
+    let db = space.db
+    check_worker(key, db, task.binding)?
+    let files = SyncFiles { draft_folder: task.draft_folder.clone() }
+    if pending_sync(db)? is .Some(payload) && payload == event.payload {
+        commit_remote(key, db, task, event, files)?
+        return
+    }
+    check_editing(db, event.operation, task.editing)?
+    // A new asset gets an unguessable local ID. Never delete a reused
+    // attachment if another field in this event later fails validation.
+    errdefer {
+        for id in files.staged.items_view() { file_remove("${space.root}/assets/$id") }
+    }
+    for asset in event.operation.assets {
+        if sync_asset_path(space, asset)? is .Some(path) {
+            let info = file_digest(path)?
+            if info.hash != asset.hash || info.size != asset.size { fail missing_asset() }
+            let row = db_one(db, "SELECT id FROM assets WHERE hash=?", [.Some(asset.hash.clone())])?
+            files.ids.insert(asset.hash.clone(), row.string(0)?)
+        } else {
+            let bytes = fetch_sync_asset(task.api, task.binding, asset)?
+            let id = uuid()
+            let path = asset_location(space, id)?
+            file_write(path, bytes, false)?
+            let _ = files.staged.insert(id.clone())
+            files.ids.insert(asset.hash.clone(), move id)
+        }
+        check_worker(key, db, task.binding)?
+    }
+    commit_remote(key, db, task, event, files)?
+}
+
+priv fn send_queued(key: u64, space: Workspace, task: SyncTask, payload: str)
+    -> i64 needs { SQLite, Disk, Workers, HTTP } fails { Issue } {
+    let op = decode_sync(payload)?
+    validate_sync(op, task.binding)?
+    for asset in op.assets {
+        let .Some(path) = sync_asset_path(space, asset)? else { fail missing_asset() }
+        let bytes = file_read(path, SYNC_MAX_ASSET.to_u64())?
+        check_worker(key, space.db, task.binding)?
+        upload_sync_asset(task.api, task.binding, asset, bytes)?
+    }
+    check_worker(key, space.db, task.binding)?
+    sync_submit(task.api, task.binding, payload)?
+}
+
+priv fn transfer_sync(key: u64, space: Workspace, task: SyncTask, mut report: SyncReport)
+    needs { SQLite, Disk, RankEntropy, Workers, HTTP } fails { Issue } {
+    if space.id != task.id { fail sync_cancelled() }
+    let db = space.db
+    let poll = task.poll
+    let receipt = 0i64
+    let rejected = -1i64
+    let rejected_payload = ""
+    loop {
+        check_worker(key, db, task.binding)?
+        let cursor = sync_cursor(db)?
+        let page = sync_changes(task.api, task.binding, cursor, poll && pending_sync(db)?.is_none())?
+        poll = false
+        check_worker(key, db, task.binding)?
+        if sync_cursor(db)? != cursor { continue }
+        for event in page.events {
+            receive_remote(key, space, task, event)?
+            report.received = true
+        }
+        if page.more { continue }
+        let through = sync_cursor(db)?
+        if through < receipt { fail sync_invalid() }
+        if rejected == through && !repair_rejected_names(db, rejected_payload, true)? { fail sync_conflict() }
+        let .Some(first) = pending_sync(db)? else {
+            if through == 0 { fail sync_conflict() }
+            return
+        }
+        if !task.writable {
+            if through == 0 { fail sync_conflict() }
+            return
+        }
+        let payload = first.clone()
+        if !page.supports_crdt {
+            if task.binding.account is .Some(account) && !account.document.is_empty() { fail sync_invalid() }
+            if prepare_legacy_queue(db)? {
+                let .Some(next) = pending_sync(db)? else { fail sync_invalid() }
+                payload = next.clone()
+            }
+        }
+        rejected = -1
+        match try send_queued(key, space, task, payload) {
+            .Ok(sequence) => {
+                if sequence <= through { fail sync_invalid() }
+                receipt = sequence
+            }
+            .Err(issue) => {
+                if issue.code == 409 { rejected = through; rejected_payload = move payload }
+                else if issue.code == 400 {
+                    check_worker(key, db, task.binding)?
+                    if !repair_rejected_names(db, payload, false)? { fail issue }
+                } else { fail issue }
+            }
+        }
+    }
+}
+
+priv fn run_sync(key: u64, task: SyncTask, mut report: SyncReport)
+    needs { SQLite, Disk, RankEntropy, Workers, HTTP } fails { Issue } {
+    if !worker_delay(key, task.delay) { fail sync_cancelled() }
+    let space = open_package(task.root, false, false)?
+    defer close_package(space)
+    transfer_sync(key, space, task, mut report)?
+}
+
+priv fn sync_work(key: u64, payload: str) -> str needs { SQLite, Disk, RankEntropy, Workers, HTTP } {
+    let .Ok(task) = try std.json.decode<SyncTask>(payload) else { return std.json.encode(SyncReport { error: .Some(sync_invalid()) }) }
+    let report = SyncReport {}
+    if (try run_sync(key, task, mut report)) is .Err(issue) { report.error = .Some(issue.clone()) }
+    std.json.encode(report)
+}

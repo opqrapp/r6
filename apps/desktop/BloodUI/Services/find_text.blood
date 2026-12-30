@@ -1,0 +1,11 @@
+namespace outline
+
+priv shareable extern service FindText {
+    fn cancelled() -> bool = "dp_find_task_cancelled"
+    fn clock() -> u64 = "dp_find_clock"
+    fn fold(text: [u8], lower: bool, mut key: [u8]) -> u64 = "dp_find_fold"
+    fn map(text: [u8], lower: bool, mut spans: [u64]) -> bool = "dp_find_map"
+    fn category(c: u32) -> u64 = "dp_find_category"
+    fn valid(pattern: [u8], exact: bool) -> bool = "dp_find_valid"
+    fn matches(pattern: [u8], exact: bool, deadline: u64, text: [u8], mut out: [u64]) -> u64 = "dp_find_matches"
+}

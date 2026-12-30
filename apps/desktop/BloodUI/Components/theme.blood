@@ -34,7 +34,7 @@ priv const SHADE: u64 = 27
 priv const MATERIAL_POPUP: u64 = 28
 priv const BRANCH_SELECTION: u64 = 29
 
-// Brand roles match Sources/AppBrand.swift. Keep system selection and
+// Keep system selection and
 // control accent distinct from the warm inactive selection used for rows.
 priv const LIGHT_COLORS: [u64; 30] = [
     0xfffefb, 0xeee9dd, 0xe3ddd0, 0x342f30, 0x6c655e, 0x928b82,

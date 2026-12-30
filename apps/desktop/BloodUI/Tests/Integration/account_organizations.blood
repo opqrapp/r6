@@ -1,0 +1,104 @@
+namespace outline
+
+priv fn account_invitation_check(owner: AccountAPI, member: AccountAPI, group: str)
+        needs { HTTP } fails { Issue } {
+    let unknown = organization_invite(owner, group, "unknown@example.invalid", " \r\n ")?
+    let retry = organization_invite(owner, group, std.text.upper(unknown.email), "")?
+    assert unknown == retry && unknown.message.is_none() && unknown.mailStatus == "disabled"
+    assert organization_members(owner, group)?.len() == 1
+    assert organization_invitations(owner, group)? == [unknown.clone()]
+    assert organization_invitations(member, "")?.is_empty()
+    organization_resend(owner, unknown, false)?
+    let text = "${std.text.repeat("한💬", 119)}\n끝"
+    let message = " ${text.replace("\n", "\r\n")} "
+    let sent = organization_invite(owner, group, account_me(member)?.email, message)?
+    let received = organization_invitations(member, "")?
+    assert received.len() == 1 && received[0].id == sent.id && received[0].message == .Some(text)
+    organization_respond(member, sent, false)?
+    assert organization_invitations(owner, group)?.is_empty()
+    assert organization_invitations(member, "")?.is_empty() && organization_members(owner, group)?.len() == 1
+    assert (try organization_respond(member, sent, true)) is .Err(_)
+}
+
+priv fn join_fixture_team(owner: AccountAPI, peer: AccountAPI, group: str) needs { HTTP } fails { Issue } {
+    let profile = account_me(peer)?
+    let sent = organization_invite(owner, group, "  ${std.text.upper(profile.email)} ", "")?
+    let incoming = organization_invitations(peer, "")?
+    assert incoming.len() == 1 && incoming[0].id == sent.id && incoming[0].organizationID == group
+    for team in account_me(peer)?.organizations { assert team.id != group || team.role != "member" }
+    organization_respond(peer, incoming[0], true)?
+    let result = organization_members(owner, group)?
+    assert result.len() == 2 && result == organization_members(peer, group)?
+    assert result.contains(OrganizationMember { userID: peer.user.clone(), email: profile.email.clone(), role: "member" })
+    assert (try organization_invite(owner, group, profile.email, "")) is .Err(_)
+}
+
+priv fn verify_inherited_grant(peer: AccountAPI, workspace: str, group: str) needs { HTTP } fails { Issue } {
+    let item = account_workspace(peer, workspace)?
+    assert item.role == .Some("editor") && item.inherited == .Some(true) && item.document.is_none()
+    assert item.manage != .Some(true) && may_transfer(account_me(peer)?, item)
+    let scope = ShareScope { workspace: workspace.clone() }
+    assert share_read_only(share_member(account_collaborators(peer, scope)?, peer.user)?)
+    assert (try organization_delete(peer, group)) is .Err(_)
+    assert (try organization_invite(peer, group, "nobody@example.invalid", "")) is .Err(_)
+    assert (try account_register(peer, group, "금지", ACCOUNT_TEAM)) is .Err(_)
+    assert (try account_update_workspace(peer, item, .Some("금지"), .None)) is .Err(_)
+}
+
+priv fn organization_fixture()
+        needs { ServerFixture, HTTP, SQLite, Disk, RankEntropy, AuthHost, Workers } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let owner = fixture_account(f, f.token, "owner")?
+    let peer = fixture_account(f, uuid(), "member")?
+    let admin = account_me(owner)?
+    let original = account_me(peer)?
+    let personal = admin.personal
+    let roster = organization_members(owner, personal)?
+    assert roster.len() == 1 && roster[0].userID == owner.user && roster[0].role == "admin"
+    assert (try organization_delete(owner, personal)) is .Err(_)
+    assert (try organization_invite(owner, personal, original.email, "")) is .Err(_)
+    assert (try organization_create(owner, "  ")) is .Err(_)
+    let team = organization_create(owner, "  공동 연구  ")?
+    assert team.name == "공동 연구" && team.role == "admin" && account_me(owner)?.organizations.contains(team)
+    assert (try organization_create(owner, team.name)) is .Err(_)
+    account_invitation_check(owner, peer, team.id)?
+    assert (try organization_leave(owner, team.id)) is .Err(_)
+    let remote = account_register(owner, team.id, "연구 노트", uuid())?
+    assert (try organization_delete(owner, team.id)) is .Err(_)
+    let store = fixture_store(f, "연구 노트", true)?
+    defer close_package(store)
+    let doc = create_entry(store, "document", "공유 확인", .None, [workspace_text("연구")], .None)?
+    fixture_connect(mut store, choose_binding(owner, account_me(owner)?, remote)?, true)?
+    fixture_sync(store, owner, true)?
+    assert (try organization_members(peer, team.id)) is .Err(_)
+    let scope = ShareScope { workspace: remote.id.clone(), document: doc.id.clone() }
+    let _ = account_share(owner, scope, original.email, "viewer", .None)?
+    let before = account_workspaces(peer, "", false)?
+    assert before.len() == 1 && before[0].document == .Some(doc.id.clone())
+    let old = before[0].clone()
+    assert !may_transfer(account_me(peer)?, old)
+    join_fixture_team(owner, peer, team.id)?
+    verify_inherited_grant(peer, remote.id, team.id)?
+    assert (try account_workspace(peer, old.id)) is .Err(_)
+    let stale_profile = account_me(peer)?
+    assert (try choose_binding(peer, stale_profile, old)) is .Err(_)
+    let remaining = organization_remove(owner, team.id, peer.user)?
+    assert remaining == roster && account_me(peer)? == original
+    assert account_workspaces(peer, "", false)?.is_empty() && (try account_workspace(peer, remote.id)) is .Err(_)
+    join_fixture_team(owner, peer, team.id)?
+    organization_leave(peer, team.id)?
+    assert account_me(peer)? == original && organization_members(owner, team.id)? == roster
+    let published = account_workspace(owner, remote.id)?
+    let _ = account_update_workspace(owner, published, .None, .Some(true))?
+    organization_delete(owner, team.id)?
+    assert !account_me(owner)?.organizations.contains(team)
+    assert (try organization_invite(owner, team.id, original.email, "")) is .Err(issue) && issue.message.contains("조직")
+}
+
+test "live account organization invitations, replacement grants, inherited membership, removal and rejoin" {
+    provide { ServerFixture, HTTP, SQLite, Disk, RankEntropy, AuthHost, Workers } {
+        if (try organization_fixture()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

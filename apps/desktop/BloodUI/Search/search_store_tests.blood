@@ -1,0 +1,120 @@
+namespace outline
+
+priv fn exercise_find_example() needs { Disk, SQLite, RankEntropy, FindText } fails { Issue } {
+    let directory = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+    let sample = find_example(directory)?
+    let space = sample.space
+    defer close_package(space)
+    assert sample.titles.len() == 7 && sample.titles.lookup(sample.home) == .Some("디자인 회의")
+    assert db_binding(space.db)?.is_none()
+    let source = FindSource { id: space.id.clone(), title: space.name.clone(), local: space.id.clone(), root: space.root.clone() }
+    let before = search_version(space)?
+    let snapshot = search_local(source)?
+    assert snapshot.documents.len() == 7
+    let state = FindSessions {}
+    cache_find(mut state, source, before, search_version(space)?, snapshot)
+    assert cached_find(state, source, search_version(space)?) == .Some(0)
+    let rejected = source.clone()
+    rejected.grant = sample.home.clone()
+    assert (try search_local(rejected)).is_err() && cached_find(state, rejected, before).is_none()
+    let options = SearchOptions { term: "검색", allHits: true }
+    let result = FindResults {}
+    match_documents(mut result, snapshot.documents, options, space.id, sample.home)?
+    assert result.hits.len() == 10 && result.hits[4].document == 3
+    let page = results_page(result, 4, true, false)
+    assert page.rows[0].detail == "제품팀 › 제품" && page.rows[4].excerpt.kind == 2 && page.rows[5].excerpt.kind == 3
+    let rows = db_rows(space.db, sample.home)?
+    rows[5].content[0].text = .Some("범위 정하기")
+    db_exec(space.db, "BEGIN IMMEDIATE")?
+    let _ = db_write_rows(space.db, sample.home, rows)?
+    let _ = db_bump(space.db, sample.home)?
+    db_exec(space.db, "COMMIT")?
+    assert cached_find(state, source, search_version(space)?).is_none()
+    let fresh = search_local(source)?
+    let next = FindResults {}
+    match_documents(mut next, fresh.documents, options, space.id, sample.home)?
+    assert next.hits.len() == 9
+    let version = search_version(space)?
+    attach_personal(mut space, true, false)?
+    assert version != search_version(space)?
+    let personal = personal_store(space)?
+    let item = create_entry(personal, "document", "비공개", .None, [workspace_text("개인 검색")], .None)?
+    mark_saved(personal.db, item.id)?
+    assert pending_saved_documents(personal.db)?.len() == 1
+    let v = PrivateVersion { local: item.revision, remote: 9, pending: "release" }
+    record_private(personal.db, item.id, .Some(v.clone()))?
+    assert private_version(personal.db, item.id)? == v && pending_saved_documents(personal.db)?.is_empty()
+    let with_private = search_local(source)?
+    assert with_private.documents.len() == 8 && with_private.documents[7].private_revision == 9
+    let pulled = FindSnapshot { listed: true }
+    let merged = Vec.new<FindDocument>()
+    merge_find_documents(mut merged, with_private, pulled)
+    assert merged.len() == 7
+    queue_private_close(personal.db, item.id, "close")?
+    assert private_revision(personal.db, item.id)?.is_none()
+    let closing = search_local(source)?
+    assert closing.documents.len() == 7 && closing.closing.contains(item.id)
+    pulled.documents.push(with_private.documents[7].clone())
+    merged.clear()
+    merge_find_documents(mut merged, closing, pulled)
+    assert merged.len() == 7
+}
+
+test "search backend reads the actual example package and invalidates local and private snapshots" {
+    provide { Disk, SQLite, RankEntropy, FindText } {
+        if (try exercise_find_example()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}
+
+test "search backend merges unsent edits and comment deletions independently of server cursors" {
+    let before = FindDocument { workspace: "팀", id: "문서", title: "이름", path: "팀 › 이름", parts: [
+        FindPiece { kind: FIND_BODY, text: "수정본", row: "행" },
+        FindPiece { kind: FIND_COMMENT, text: "전송 전", message: "1" }
+    ] }
+    let after = search_metadata(before)
+    after.parts = [
+        FindPiece { kind: FIND_BODY, text: "이전 본문", row: "행" },
+        FindPiece { kind: FIND_COMMENT, text: "수정 전", message: "1" },
+        FindPiece { kind: FIND_COMMENT, text: "삭제됨", message: "2" },
+        FindPiece { kind: FIND_COMMENT, text: "새 댓글", message: "3" }
+    ]
+    let local = FindSnapshot { seq: 5, comments: 3, documents: [before] }
+    let remote = FindSnapshot { seq: 6, comments: 4, documents: [after] }
+    let _ = local.pending_messages.insert("1")
+    let _ = local.pending_messages.insert("2")
+    let _ = local.pending_documents.insert("문서")
+    let merged = Vec.new<FindDocument>()
+    merge_find_documents(mut merged, local, remote)
+    assert merged.len() == 1 && merged[0].parts.len() == 3
+    assert merged[0].parts[0].text == "수정본" && merged[0].parts[1].text == "전송 전"
+    assert merged[0].parts[2].text == "새 댓글"
+}
+
+test "search backend reconstructs paged preorder and rejects cycles, duplicate predecessors and switched grants" {
+    provide { RankEntropy } {
+        let id = uuid()
+        let entry = WorkspaceEntry { id: id.clone(), name: "문서", kind: "document" }
+        let source = FindSource { id: uuid(), title: "팀", grant: id.clone() }
+        let heading = FindRemoteRow { id: uuid(), documentID: id.clone(), content: workspace_text("상위").content }
+        let child = FindRemoteRow { id: uuid(), documentID: id.clone(), content: workspace_text("본문").content,
+                                    parent: .Some(heading.id.clone()) }
+        let last = FindRemoteRow { id: uuid(), documentID: id.clone(), content: [], previous: .Some(heading.id.clone()) }
+        let buffer = FindDownload { seq: 2, comments: 1, entries: [entry.clone()], rows: [child.clone(), last.clone(), heading.clone()] }
+        let .Ok(done) = try assemble_find_download(move buffer, source) else { assert false; return }
+        assert done.documents.len() == 1 && done.documents[0].parts[1].parent == "상위"
+        assert done.documents[0].path == "공유받은 문서 › 문서"
+        assert (try find_remote_order([heading.clone(), last.clone(), child.clone(), child.clone()])).is_err()
+        last.previous = .Some(last.id.clone())
+        assert (try find_remote_order([heading.clone(), last.clone()])).is_err()
+        let page = FindRemotePage { workspace: source.id.clone(), seq: 2, commentSeq: 1, entries: [entry],
+                                    rows: [], comments: [], nextCursor: .Some("next") }
+        let bytes = std.json.encode(page)
+        let target = FindDownload {}
+        assert (try receive_find_page(mut target, source, std.bytes.of_str(bytes))).is_ok()
+        assert (try receive_find_page(mut target, source, std.bytes.of_str(bytes))).is_err()
+        source.grant = uuid()
+        target = FindDownload {}
+        assert (try receive_find_page(mut target, source, std.bytes.of_str(bytes))).is_err()
+    }
+}

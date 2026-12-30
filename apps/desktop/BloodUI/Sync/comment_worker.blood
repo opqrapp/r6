@@ -1,0 +1,147 @@
+namespace outline
+
+@derive(std.Json)
+priv struct CommentPeople { members: Vec<MentionPerson>, agents: Option<Vec<OrganizationAgent>> = .None }
+
+priv fn comment_directory(task: SyncTask, document: str) -> MentionDirectory needs { HTTP, Disk } fails { Issue } {
+    let path = "members"
+    if !document.is_empty() {
+        if !is_uuid(document) { fail sync_invalid() }
+        path.push("?document=$document")
+    }
+    let bytes = sync_read(task.api, task.binding, path, 4194304)?
+    let .Ok(page) = try std.json.decode_bytes<CommentPeople>(bytes) else { fail sync_invalid() }
+    if page.members.len() > 1024 { fail sync_invalid() }
+    let directory = MentionDirectory { members: [], names: [], excluded: task.api.user.clone() }
+    let unique = Set.new<str>()
+    for member in move page.members {
+        if member.agentRevision.is_some() || !is_uuid(member.userID) || member.email.len() > 512 ||
+           !unique.insert(member.userID.clone()) { fail sync_invalid() }
+        for c in member.email.chars() { if account_control(c) { fail sync_invalid() } }
+        if member.role is .Some(role) && role != "editor" && role != "owner" && role != "viewer" { fail sync_invalid() }
+        directory.members.push(move member)
+    }
+    if !unique.contains(task.api.user) { fail sync_invalid() }
+    if page.agents is .Some(agents) {
+        if agents.len() > 32 { fail sync_invalid() }
+        for agent in agents {
+            if !agent_valid(agent, false) || !unique.insert(agent.id.clone()) { fail sync_invalid() }
+            directory.members.push(MentionPerson { userID: agent.id.clone(), email: agent.name.clone(),
+                                                  agentRevision: .Some(agent.revision.clone()) })
+        }
+    }
+    for person in directory.members {
+        let local = for pair in person.email.char_indices() {
+            if pair.1 == 64 { break person.email[0..pair.0].clone() }
+        } else { person.email.clone() }
+        directory.names.push(if local.is_empty() { "" } else { disk_value(5, disk_value(8, local)?)? })
+    }
+    directory
+}
+
+@derive(std.Json, Eq)
+priv struct CommentRun {
+    id: str
+    messageID: str
+    agentID: str
+    name: str
+    status: str = ""
+    preview: str = ""
+    destructive: Option<bool> = .None
+    base: str = ""
+}
+
+@derive(std.Json, Eq)
+priv struct CommentRuns { runs: Vec<CommentRun>, proposals: Option<Vec<CommentRun>> = .None }
+
+priv fn check_run(run: CommentRun, mut ids: Set<str>) fails { Issue } {
+    if !is_uuid(run.id) || !is_uuid(run.messageID) || !is_uuid(run.agentID) || !ids.insert(run.id.clone()) ||
+       run.name.is_empty() || run.name.len() > 180 { fail sync_invalid() }
+    for c in run.name.chars() { if account_control(c) { fail sync_invalid() } }
+}
+
+priv fn check_runs(page: CommentRuns) fails { Issue } {
+    let ids = Set.new<str>()
+    if page.runs.len() > 64 { fail sync_invalid() }
+    for run in page.runs {
+        check_run(run, mut ids)?
+        if run.status != "running" && run.status != "queued" && run.status != "failed" { fail sync_invalid() }
+    }
+    let .Some(proposals) = page.proposals else { return }
+    if proposals.len() > 64 { fail sync_invalid() }
+    let remaining = 1048576u64
+    for item in proposals {
+        check_run(item, mut ids)?
+        if item.destructive.is_none() || !is_uuid(item.base) || item.preview.len() > remaining ||
+           item.preview.len() > 65536 || !comment_text(item.preview, true) { fail sync_invalid() }
+        remaining -= item.preview.len()
+    }
+}
+
+@derive(std.Json)
+priv struct CommentRequest {
+    task: SyncTask
+    document: str
+    refresh: bool = false
+    thread: str = ""
+    action: str = ""
+    run: str = ""
+}
+
+@derive(std.Json)
+priv struct CommentResponse {
+    transfer: SyncReport = SyncReport {}
+    people: Option<MentionDirectory> = .None
+    page: Option<CommentRuns> = .None
+}
+
+priv fn request_runs(key: u64, db: u64, request: CommentRequest) -> CommentRuns
+    needs { Workers, HTTP, SQLite } fails { Issue } {
+    let task = request.task
+    if !is_uuid(request.document) || !is_uuid(request.thread) { fail sync_invalid() }
+    if !request.action.is_empty() {
+        if !task.writable || !is_uuid(request.run) ||
+           (request.action != "retry" && request.action != "apply" && request.action != "reject") { fail sync_invalid() }
+        let path = "agent-runs/${request.run}/${request.action}"
+        let _ = sync_send(sync_request(task.api, task.binding, "POST", path, 4096)?, [])?
+        check_worker(key, db, task.binding)?
+    }
+    let path = "agent-runs?document=${request.document}&thread=${request.thread}"
+    let bytes = sync_read(task.api, task.binding, path, 4194304)?
+    let .Ok(result) = try std.json.decode_bytes<CommentRuns>(bytes) else { fail sync_invalid() }
+    check_runs(result)?
+    result
+}
+
+priv fn process_comment(key: u64, request: CommentRequest, mut response: CommentResponse)
+    needs { Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let task = request.task
+    if !worker_delay(key, task.delay) { fail sync_cancelled() }
+    let space = open_package(task.root, false, false)?
+    defer close_package(space)
+    if space.id != task.id { fail sync_cancelled() }
+    check_worker(key, space.db, task.binding)?
+    if !request.thread.is_empty() {
+        response.page = .Some(request_runs(key, space.db, request)?)
+        return
+    }
+    if request.refresh { response.people = .Some(comment_directory(task, request.document)?) }
+    drain_comments(key, space.db, task, mut response.transfer)?
+}
+
+priv fn run_comment(key: u64, payload: str, mut response: CommentResponse)
+    needs { Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let .Ok(request) = try std.json.decode<CommentRequest>(payload) else { fail sync_invalid() }
+    if (try process_comment(key, request, mut response)) is .Err(issue) {
+        if issue.code == 404 && !worker_cancelled(key) && sync_exists(request.task.api, request.task.binding)? {
+            fail Issue { message: "서버가 댓글을 지원하지 않습니다.", code: 501 }
+        }
+        fail issue
+    }
+}
+
+priv fn comment_work(key: u64, payload: str) -> str needs { Workers, HTTP, SQLite, Disk, RankEntropy } {
+    let response = CommentResponse {}
+    if (try run_comment(key, payload, mut response)) is .Err(issue) { response.transfer.error = .Some(issue.clone()) }
+    std.json.encode(response)
+}

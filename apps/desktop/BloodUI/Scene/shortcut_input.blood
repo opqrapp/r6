@@ -1,6 +1,5 @@
 namespace outline
 
-@derive(std.Json)
 priv struct ShortcutEvent {
     stroke: ShortcutStroke
     field: u64
@@ -70,7 +69,9 @@ priv fn capture_shortcut(mut app: Editor, key: str, mods: u64) -> Hit needs { St
         if key.is_empty() { app.shell.prefix = ""; return consumed }
         let stroke = recorded_search_stroke(mut app.shell, key, mods)
         let previous = selected_shortcut(app.shell)
-        let _ = request_shortcut_search(mut app.shell, std.json.encode(stroke), true, previous)
+        let .Some(normal) = normalized_stroke(stroke) else { return consumed }
+        let query = "\"${shortcut_label(normal, false)}\""
+        let _ = request_shortcut_search(mut app.shell, query, previous)
         return consumed
     }
     let index = app.shell.key_row
@@ -146,18 +147,18 @@ priv fn shortcut_input(mut app: Editor, key: str, mods: u64) -> Option<Hit> need
         stroke.second_mods = mods
     }
     let event = shortcut_event(app, move stroke)
-    let (ok, data) = request(41, app.shell.key_revision, 0, std.json.encode(event))
-    if !ok { return .None }
-    let .Ok(pair) = try std.json.decode<Vec<u64>>(data) else { return .None }
-    if pair.len() != 2 {
+    let personal = !event.file && (if entry_index(app.shell.catalog, event.document) is .Some(i) {
+        app.shell.catalog.entries[i].personal
+    } else { false })
+    let .Some(pair) = resolve_shortcut(app.shell.shortcuts, event, personal) else {
         if previous.is_some() { return .Some(Hit { rect, op: 0 }) }
         return .None
     }
-    if pair[0] == 0 {
+    if pair.0 == 0 {
         app.shell.waiting_key = .Some(WaitingKey {
             key: key.clone(), mods, context: app.shell.key_context, doc: app.shell.catalog.selected,
             pane: app.shell.active, field: app.shell.field, candidates: []
         })
     }
-    .Some(Hit { rect, op: pair[0], a: pair[1] })
+    .Some(Hit { rect, op: pair.0, a: pair.1 })
 }

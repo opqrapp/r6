@@ -1,0 +1,190 @@
+namespace outline
+
+priv struct TransferCopies {
+    installed: Vec<str> = []
+    assets: Map<str, str> = Map.new<str, str>()
+}
+
+priv fn copy_tab_asset(source: Workspace, target: Workspace, key: str, mut copies: TransferCopies)
+    -> str needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let identifier = "${source.id}:$key"
+    if copies.assets.lookup(identifier) is .Some(existing) { return existing }
+    let data = db_one(source.db, "SELECT hash,size,format FROM assets WHERE id=?", [.Some(key.clone())])?
+    let hash = data.string(0)?
+    let size = data.number(1)?
+    let input = asset_path(source, key)?
+    let other = db_query(target.db, "SELECT id FROM assets WHERE hash=?", [.Some(hash.clone())])?
+    let id = uuid()
+    if other.is_empty() {
+        let output = asset_location(target, id)?
+        if !Disk.change(5, std.bytes.of_str(input), std.bytes.of_str(output)) { fail missing_asset() }
+        copies.installed.push(output.clone())
+        let sql = "INSERT INTO assets(id,path,format,size,hash) VALUES(?,?,?,?,?)"
+        let _ = db_apply(target.db, sql, [.Some(id.clone()), .Some("assets/$id"), .Some(data.string(2)?),
+                                         .Some("$size"), .Some(hash.clone())])?
+    } else {
+        id = other[0].string(0)?
+        if file_digest(input)?.hash != hash { fail missing_asset() }
+    }
+    let copied = file_digest(asset_path(target, id)?)?
+    if copied.size != size || copied.hash != hash { fail missing_asset() }
+    copies.assets.insert(identifier, id.clone())
+    id
+}
+
+priv fn cleanup_copies(copies: TransferCopies) needs { Disk } {
+    for path in copies.installed { file_remove(path) }
+}
+
+priv fn private_attachment(source: Workspace, target: Workspace, key: str)
+    -> str needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    if !db_table(target.db, "private_client")? { fail invalid_entry() }
+    let copies = TransferCopies {}
+    db_exec(target.db, "BEGIN IMMEDIATE")?
+    errdefer cleanup_copies(copies)
+    errdefer db_rollback(target.db)
+    let id = copy_tab_asset(source, target, key, mut copies)?
+    db_exec(target.db, "COMMIT")?
+    id
+}
+
+priv fn transfer_rows(source: Workspace, target: Workspace, items: Vec<WorkspaceEntry>, ids: Map<str, str>,
+                      mut copies: TransferCopies) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let titles = workspace_index(db_explorer_entries(source)?)
+    for item in items {
+        if item.kind != "document" { continue }
+        let .Some(id) = ids.lookup(item.id) else { fail invalid_entry() }
+        let repository = if item.personal { personal_store(source)? } else { Workspace { id: source.id.clone(), root: source.root.clone(), name: "", db: source.db } }
+        let rows = db_rows(repository.db, item.id)?
+        for i in 0..rows.len() {
+            rows[i].id = uuid()
+            for j in 0..rows[i].content.len() {
+                let part = rows[i].content[j].clone()
+                if part.file_id is .Some(link) {
+                    if ids.lookup(link) is .Some(replacement) { part.file_id = .Some(replacement) }
+                    else {
+                        let name = if titles.get_view(link) is .Some(entry) { entry.name.clone() }
+                                   else { part.name.clone() ?? "새 페이지" }
+                        part = StoredPart { kind: "text", text: .Some(name) }
+                    }
+                }
+                if part.asset_id is .Some(asset) {
+                    let copy = copy_tab_asset(repository, target, asset, mut copies)?
+                    part.asset_id = .Some(copy)
+                }
+                rows[i].content[j] = move part
+            }
+        }
+        let _ = db_write_rows(target.db, id, rows)?
+    }
+}
+
+priv fn occupied_name(parent: Option<str>, name: str) -> str needs { Disk } fails { Issue } {
+    let folder = parent.clone() ?? ""
+    let key = disk_value(5, name)?
+    "$folder:$key"
+}
+
+priv fn insert_transferred(source: Workspace, target: Workspace, items: Vec<WorkspaceEntry>,
+                           parent: Option<str>, names: Map<str, str>, mut copies: TransferCopies)
+    -> Map<str, str> needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let existing = db_explorer_entries(target)?
+    if parent is .Some(key) {
+        let .Some(folder) = workspace_index(existing).lookup(key) else { fail invalid_entry() }
+        if folder.kind != "folder" || folder.personal || folder.draft { fail invalid_entry() }
+    }
+    let ids = Map.new<str, str>()
+    for item in items { ids.insert(item.id.clone(), uuid()) }
+    let occupied = Set.new<str>()
+    for item in existing { let _ = occupied.insert(occupied_name(item.parent, item.name)?) }
+    db_exec(target.db, "PRAGMA defer_foreign_keys=ON")?
+    for item in items {
+        let .Some(id) = ids.lookup(item.id) else { fail invalid_entry() }
+        let title = names.lookup(item.id) ?? item.name.clone()
+        if !workspace_valid_name(title) { fail invalid_entry() }
+        let folder = parent.clone()
+        if item.parent is .Some(key) && ids.lookup(key) is .Some(mapped) { folder = .Some(mapped) }
+        if !occupied.insert(occupied_name(folder, title)?) {
+            fail Issue { message: "‘$title’ 이름을 이미 사용하고 있습니다. 다른 이름을 입력하세요." }
+        }
+        let file: Option<str> = .None
+        if item.asset is .Some(key) { file = .Some(copy_tab_asset(source, target, key, mut copies)?) }
+        let revision = if item.kind == "document" { "1" } else { "0" }
+        let _ = db_apply(target.db, "INSERT INTO entries(id,parent,name,kind,revision,asset_id) VALUES(?,?,?,?,?,?)",
+                         [.Some(id), folder, .Some(title), .Some(item.kind.clone()), .Some(revision), file])?
+    }
+    transfer_rows(source, target, items, ids, mut copies)?
+    ids
+}
+
+priv fn check_local_pair(source: Workspace, target: Workspace) needs { SQLite } fails { Issue } {
+    if sync_binding(source.db)?.is_some() || sync_binding(target.db)?.is_some() || scoped_links(target.db)? {
+        fail revision_conflict()
+    }
+    let first = db_binding(source.db)?
+    let second = db_binding(target.db)?
+    if first.is_none() && second.is_none() { return }
+    let .Some(a) = first else { fail revision_conflict() }
+    let .Some(b) = second else { fail revision_conflict() }
+    let .Some(owner) = a.account else { fail revision_conflict() }
+    let .Some(other) = b.account else { fail revision_conflict() }
+    if a.server != b.server || owner.user != other.user || a.workspace == b.workspace { fail revision_conflict() }
+}
+
+priv fn remove_transferred(db: u64, items: Vec<WorkspaceEntry>) needs { SQLite } fails { Issue } {
+    for item in items {
+        let schema = if item.personal { "personal" } else { "origin" }
+        let _ = db_apply(db, "DELETE FROM ${schema}.rows WHERE document_id=?", [.Some(item.id.clone())])?
+        if item.personal {
+            let _ = db_apply(db, "DELETE FROM personal.private_versions WHERE id=?", [.Some(item.id.clone())])?
+        }
+        let count = db_apply(db, "DELETE FROM ${schema}.entries WHERE id=? AND revision=?",
+                             [.Some(item.id.clone()), .Some("${item.revision}")])?
+        if count != 1 { fail revision_conflict() }
+    }
+}
+
+// ATTACH and rollback journals give destination inserts and source removals
+// one commit. Check every database identity after acquiring the write locks.
+priv fn db_transfer(source: Workspace, target: Workspace, items: Vec<WorkspaceEntry>, parent: Option<str>,
+                    names: Map<str, str>, moving: bool) -> Map<str, str>
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if source.id == target.id || source.root == target.root || items.is_empty() { fail invalid_entry() }
+    let db = target.db
+    let file = "${source.root}/workspace.sqlite"
+    reject_links(file)?
+    let _ = db_apply(db, "ATTACH DATABASE ? AS origin", [.Some(file)])?
+    defer { let _ = try db_exec(db, "DETACH DATABASE origin") }
+    let schemas: Vec<str> = ["main", "origin"]
+    let personal = for item in items { if item.personal { break true } } else { false }
+    if personal {
+        let private_file = "${personal_store(source)?.root}/workspace.sqlite"
+        reject_links(private_file)?
+        let _ = db_apply(db, "ATTACH DATABASE ? AS personal", [.Some(private_file)])?
+        schemas.push("personal")
+    }
+    defer { if personal { let _ = try db_exec(db, "DETACH DATABASE personal") } }
+    let copies = TransferCopies {}
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer cleanup_copies(copies)
+    errdefer db_rollback(db)
+    if db_one(db, "SELECT id FROM origin.workspace", [])?.string(0)? != source.id { fail revision_conflict() }
+    if personal && db_one(db, "SELECT id FROM personal.workspace", [])?.string(0)? != source.personal_id {
+        fail revision_conflict()
+    }
+    if moving {
+        for schema in schemas {
+            let mode = db_one(db, "PRAGMA ${schema}.journal_mode", [])?.string(0)?
+            if mode != "delete" && mode != "truncate" && mode != "persist" {
+                fail Issue { message: "이 저장 방식에서는 여러 워크스페이스의 변경을 한 번에 저장할 수 없습니다." }
+            }
+        }
+        db_check_removal(source, items)?
+    }
+    check_local_pair(source, target)?
+    if db_transfer_selection(source, items)? != items { fail revision_conflict() }
+    let ids = insert_transferred(source, target, items, parent, names, mut copies)?
+    if moving { remove_transferred(db, items)? }
+    db_exec(db, "COMMIT")?
+    ids
+}

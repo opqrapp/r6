@@ -1,0 +1,220 @@
+namespace outline
+
+priv fn admin_pending(mut b: Backend, task: LibraryTask) -> str needs { Workers } fails { Issue } {
+    b.admin.stage = task.action.clone()
+    b.admin.revision = b.access_revision
+    b.admin.active = b.active
+    b.admin.worker = start_library_worker(mut b, task)?
+    std.json.encode(PanelState { pending: true })
+}
+
+priv fn recovery_folder(b: Backend) -> str needs { SQLite, Disk } fails { Issue } {
+    let space = current_space(b)?
+    if space.local_only || sync_binding(space.db)?.is_none() {
+        fail Issue { message: "동기화된 워크스페이스에서 서버판을 가져올 수 있습니다." }
+    }
+    check_copy(space, b.api.user)?
+    if worktree_mode(b.library.app.bundle) == 0 { return "" }
+    app_folder(b.library.app, "Workspaces")?
+}
+
+priv fn recovery_path(b: Backend, path: str) -> str needs { Disk } fails { Issue } {
+    let _ = check_path(b.library.app, path, "Workspaces")?
+    if !std.text.lower(path).ends_with(".r6workspace") { fail invalid_entry() }
+    let directory = directory_of(path).clone()
+    for part in directory.split("/") {
+        if std.text.lower(part).ends_with(".r6workspace") {
+            fail Issue { message: "워크스페이스 폴더 밖에 새 .r6workspace 사본을 저장하세요." }
+        }
+    }
+    if file_stat(path)?.kind != 0 { fail Issue { message: "기존 파일을 덮어쓸 수 없습니다. 다른 이름이나 위치를 선택하세요." } }
+    path.clone()
+}
+
+priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> str
+    needs { SQLite, Disk, Workers, Defaults, RankEntropy } fails { Issue } {
+    if b.active == key || b.saving != 0 { fail invalid_entry() }
+    let next = open_cached_space(mut b, key)?
+    let result = if query.command == 254 || query.command == 255 { resolve_preview(b, query, next)? }
+                 else { PanelState { switched: true } }
+    activate_choice(mut b, key)?
+    std.json.encode(result)
+}
+
+priv fn begin_admin(mut b: Backend, document: u64, query: PanelRequest) -> str
+    needs { Disk, SQLite, Workers, RankEntropy, Defaults } fails { Issue } {
+    if b.admin.worker != 0 { fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." } }
+    if b.refresh != 0 { worker_cancel(b.refresh); b.refresh = 0 }
+    b.admin.document = document
+    b.admin.query = .Some(query.clone())
+    let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "refresh" }
+    let op = query.command
+    if op == 0 && (!b.available.is_empty() || b.offline) { return admin_rows(mut b, document) }
+    if op == 145 {
+        let _ = recovery_folder(b)?
+        if b.saving != 0 { fail revision_conflict() }
+        task.action = "recover"
+        task.id = current_space(b)?.remote
+        task.path = recovery_path(b, query.text)?
+    } else if op == 162 || op == 254 || op == 255 || op == 239 {
+        let key = query.target
+        if op == 239 {
+            key = requested_copy_key(mut b, query.text)?
+            if key == b.active { return admin_rows(mut b, document) }
+        }
+        let space = b.spaces[space_index(b, key)?].clone()
+        if key == b.active { fail invalid_entry() }
+        if b.offline {
+            if space.root.is_empty() || space.remote.is_empty() { fail invalid_entry() }
+            return switch_admin_target(mut b, query, key)?
+        }
+        if space.remote.is_empty() {
+            let found: Option<WorkspaceCopy> = for copy in b.library.copies {
+                if copy.requestID == space.request_id && copy.path == space.root { break .Some(copy.clone()) }
+            } else { .None }
+            let .Some(item) = found else { fail invalid_entry() }
+            task.action = "register"
+            task.item = .Some(item)
+        } else {
+            task.action = "open"
+            task.id = space.remote.clone()
+        }
+    } else if op >= 540 && op <= 543 { let _ = admin_validate(b, document, query)? }
+    else if op != 0 && op != 544 { fail invalid_entry() }
+    admin_pending(mut b, task)?
+}
+
+priv fn admin_after_refresh(mut b: Backend, query: PanelRequest, document: u64) -> str
+    needs { SQLite, Workers, RankEntropy, Disk } fails { Issue } {
+    if query.command == 0 || query.command == 544 { return admin_rows(mut b, document) }
+    let target = admin_validate(b, document, query)?
+    let title = query.text.trim().clone()
+    let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), name: title.clone(), action: "register" }
+    if query.command == 540 {
+        let copy = registration_copy(mut b.library, b.api, b.profile, title, target.group.id, "")?
+        task.item = .Some(copy)
+        rebuild_choices(mut b)?
+    } else {
+        let .Some(remote) = target.remote else { fail invalid_entry() }
+        if query.command == 542 {
+            if current_space(b)?.remote == remote.id {
+                let fallback = primary_key(b)
+                if fallback == 0 || fallback == b.active { fail invalid_entry() }
+                let _ = open_cached_space(mut b, fallback)?
+            }
+            prepare_trash(mut b, remote)?
+        }
+        task.action = if query.command == 541 { "rename" } else if query.command == 542 { "trash" } else { "restore" }
+        task.target = .Some(remote.clone())
+    }
+    admin_pending(mut b, task)?
+}
+
+priv fn remove_open_copies(mut b: Backend, remote: str) -> bool
+    needs { SQLite, Workers, Disk, Defaults, RankEntropy } fails { Issue } {
+    let switched = false
+    if current_space(b)?.remote == remote {
+        let key = primary_key(b)
+        activate_choice(mut b, key)?
+        switched = true
+    }
+    let remaining = Vec.new<Workspace>()
+    for space in b.spaces {
+        if space.remote != remote { remaining.push(space.clone()); continue }
+        if b.clipboard.store == space.id { b.clipboard = DesktopClipboard {} }
+        for handle in b.documents.keys() {
+            if space_for(b, handle) == space.key {
+                let _ = b.documents.remove(handle)
+                let _ = b.editing.remove(handle)
+                switched = true
+            }
+        }
+        release_choice(space)
+    }
+    b.spaces = move remaining
+    switched
+}
+
+priv fn admin_downloaded(mut b: Backend, reply: LibraryReply, remote: AccountWorkspace) -> u64
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let copy = verified_copy(b.profile, b.api, remote, reply.path)?
+    if b.admin.stage == "recover" {
+        let current = current_space(b)?
+        if current.remote != remote.id || current.id == copy.localID || b.saving != 0 { fail revision_conflict() }
+        copy.isRecovery = .Some(true)
+        copy.isDefault = .None
+        remember_copy(mut b.library, copy)?
+        let space = local_choice(copy, b.api)
+        space.key = issue_id(mut b)
+        let key = space.key
+        b.spaces.push(move space)
+        return key
+    }
+    if b.admin.stage == "register" {
+        for item in b.library.copies {
+            if item.path == copy.path && item.localID == copy.localID { copy.requestID = item.requestID.clone() }
+        }
+    }
+    remember_copy(mut b.library, copy)?
+    cache_remote(mut b, remote)?
+    remote_key(b, remote.id)?
+}
+
+priv fn accept_admin(mut b: Backend, query: PanelRequest, document: u64, reply: LibraryReply) -> str
+    needs { SQLite, Workers, AuthHost, RankEntropy, Defaults, Disk } fails { Issue } {
+    if reply.error is .Some(issue) {
+        if login_connection_lost(issue.code) {
+            b.offline = true
+            if query.command == 0 || query.command == 544 { return admin_rows(mut b, document) }
+        }
+        if b.admin.stage == "trash" {
+            let current = b.active
+            sync_start(mut b, current)?
+        }
+        fail issue.clone()
+    }
+    if reply.refreshed {
+        let switched = false
+        if b.admin.stage == "trash" && reply.choice is .Some(remote) { switched = remove_open_copies(mut b, remote.id)? }
+        apply_library_refresh(mut b, reply)?
+        if b.admin.stage == "refresh" { return admin_after_refresh(mut b, query, document)? }
+        if switched { return std.json.encode(PanelState { switched: true }) }
+        return admin_rows(mut b, document)
+    }
+    let .Some(remote) = reply.choice else { fail invalid_account() }
+    let key = 0u64
+    if !reply.path.is_empty() {
+        key = admin_downloaded(mut b, reply, remote)?
+        let _ = b.admin.actions.remove(query.target)
+    } else {
+        let desired = if query.command == 239 { requested_copy_key(mut b, query.text)? }
+                      else { remote_key(b, remote.id)? }
+        let space = b.spaces[space_index(b, desired)?].clone()
+        if space.org != remote.org || space.remote != remote.id { fail revision_conflict() }
+        cache_remote(mut b, remote)?
+        if space.recovery {
+            if space.grant != (remote.document.clone() ?? "") { fail revision_conflict() }
+            let index = space_index(b, desired)?
+            apply_grant(mut b.spaces[index], workspace_access(remote))
+        }
+        if space.root.is_empty() {
+            let path = library_destination(b.library, remote.name)?
+            let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "download",
+                                     id: remote.id.clone(), path, target: .Some(remote.clone()) }
+            return admin_pending(mut b, task)?
+        }
+        key = desired
+    }
+    switch_admin_target(mut b, query, key)?
+}
+
+priv fn admin_poll(mut b: Backend, document: u64) -> str
+    needs { SQLite, Workers, AuthHost, RankEntropy, Defaults, Disk } fails { Issue } {
+    if b.admin.worker == 0 || b.admin.document != document { fail invalid_entry() }
+    let .Some(reply) = library_reply(b.admin.worker)? else { return std.json.encode(PanelState { pending: true }) }
+    b.admin.worker = 0
+    defer { if b.admin.worker == 0 { release_admin_leases(mut b.admin) } }
+    if b.admin.active != b.active || b.admin.revision != b.access_revision { fail revision_conflict() }
+    let .Some(query) = b.admin.query.clone() else { fail invalid_entry() }
+    accept_admin(mut b, query, document, reply)?
+}

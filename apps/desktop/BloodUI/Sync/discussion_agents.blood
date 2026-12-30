@@ -1,0 +1,142 @@
+namespace outline
+
+priv fn discussion_agent_revision(thread: CommentConversation, run: CommentRun, user: str) -> Option<str> {
+    if thread.state.deleted || thread.state.resolved { return .None }
+    let revision: Option<str> = .None
+    for i in 0..thread.records.len() {
+        let record = thread.records[i]
+        let stamp = thread.stamps[i]
+        if !stamp.message || stamp.delivery != COMMENT_SENT { continue }
+        if record.post.id == run.id && record.author.isAgent && record.author.authorID == run.agentID { return .None }
+        if stamp.removed || stamp.edit || record.author.authorID != user || record.post.id != run.messageID { continue }
+        if record.post.agentRevisions is .Some(versions) { revision = versions.lookup(run.agentID) }
+    }
+    revision
+}
+
+priv fn matches_run(session: DiscussionSession, run: CommentRun, thread: CommentConversation) -> bool {
+    let .Some(revision) = discussion_agent_revision(thread, run, session.user) else { return false }
+    if session.people.members.is_empty() { return true }
+    let .Some(person) = discussion_person(session.people, run.agentID) else { return false }
+    person.agentRevision == .Some(revision)
+}
+
+priv fn has_agent(thread: CommentConversation, user: str) -> bool {
+    if thread.state.deleted || thread.state.resolved { return false }
+    for i in 0..thread.records.len() {
+        let record = thread.records[i]
+        let stamp = thread.stamps[i]
+        if stamp.message && !stamp.removed && !stamp.edit && stamp.delivery == COMMENT_SENT &&
+           record.author.authorID == user && record.post.agentRevisions.is_some() { return true }
+    }
+    false
+}
+
+priv fn schedule_agent(mut b: Backend, space: Workspace, delay: u64, action: str, run: str)
+    needs { SQLite, Workers } fails { Issue } {
+    let task = discussion_transfer(b, space)?
+    task.delay = delay
+    let request = CommentRequest { task, document: b.discussions.document.clone(),
+                                   thread: b.discussions.agents.thread.clone(), action: action.clone(), run: run.clone() }
+    let key = issue_id(mut b)
+    worker_submit(key, 4, std.json.encode(request))?
+    if b.discussions.agents.key != 0 { worker_cancel(b.discussions.agents.key) }
+    b.discussions.agents.key = key
+    b.discussions.agents.submitting = !action.is_empty()
+    b.discussions.agents.error = ""
+}
+
+priv fn poll_agents(mut b: Backend, space: Workspace) needs { SQLite, Workers } fails { Issue } {
+    if b.discussions.agents.key == 0 { return }
+    let .Some(payload) = worker_collect(b.discussions.agents.key, false)? else { return }
+    b.discussions.agents.key = 0
+    if b.discussions.agents.submitting { b.changed = true }
+    b.discussions.agents.submitting = false
+    let .Ok(response) = try std.json.decode<CommentResponse>(payload) else { fail worker_error() }
+    if response.transfer.error is .Some(issue) {
+        b.discussions.agents.page = .None
+        b.discussions.agents.error = "에이전트 상태를 확인하지 못했습니다. 새로 고침 후 결과를 확인하세요."
+        b.changed = true
+        if issue.code == 401 { fail issue }
+        return
+    }
+    let .Some(page) = response.page else { fail worker_error() }
+    if b.discussions.agents.page != response.page { b.changed = true }
+    b.discussions.agents.page = .Some(page.clone())
+    let delay = 0u64
+    if page.proposals is .Some(items) && !items.is_empty() { delay = 30000 }
+    for run in page.runs { if run.status != "failed" { delay = 2000; break } }
+    if delay > 0 { schedule_agent(mut b, space, delay, "", "")? }
+}
+
+priv fn agent_rows(mut b: Backend, space: Workspace, item: DiscussionContext, thread: CommentConversation,
+                   id: u64, mut rows: Vec<PanelRow>) needs { SQLite, Workers } fails { Issue } {
+    if item.log.local || !sync_enabled(b, space) || !has_agent(thread, item.log.user) {
+        stop_agent(mut b.discussions)
+        return
+    }
+    let root = thread.records[0].post.id
+    if b.discussions.agents.thread != root {
+        stop_agent(mut b.discussions)
+        b.discussions.agents.thread = root.clone()
+        schedule_agent(mut b, space, 0, "", "")?
+    }
+    if b.discussions.agents.submitting {
+        rows.push(PanelRow { title: "요청 처리 중", detail: "상태 새로 고침", op: 175, a: id })
+        return
+    }
+    rows.push(PanelRow { title: "에이전트 상태 새로 고침", detail: b.discussions.agents.error.clone(), op: 175, a: id })
+    b.discussions.agents.commands = Map.new<u64, str>()
+    let .Some(page) = b.discussions.agents.page.clone() else { return }
+    for run in page.runs {
+        if !matches_run(b.discussions, run, thread) { continue }
+        let key = handle_for(mut b, space.key, "실행/${run.id}")
+        b.discussions.agents.commands.insert(key, run.id.clone())
+        let status = if run.status == "queued" { "대기 중" } else if run.status == "running" { "작성 중" } else { "실패" }
+        let retry = run.status == "failed"
+        rows.push(PanelRow { title: "${run.name} · 답변 $status", detail: if retry { "다시 요청" } else { "" },
+                             op: if retry { 176 } else { 0 }, a: key })
+    }
+    let .Some(proposals) = page.proposals else { return }
+    for proposal in proposals {
+        if !matches_run(b.discussions, proposal, thread) { continue }
+        let key = handle_for(mut b, space.key, "제안/${proposal.id}")
+        b.discussions.agents.commands.insert(key, proposal.id.clone())
+        let impact = if proposal.destructive ?? false { "삭제·교체 포함" } else { "본문 변경" }
+        rows.push(PanelRow { title: "${proposal.name} · ${item.name}", detail: discussion_quote(thread) })
+        rows.push(PanelRow { title: "${item.name} · $impact 적용", detail: proposal.preview.clone(), op: 178, a: key })
+        rows.push(PanelRow { title: "${item.name} · 제안 거절", detail: proposal.preview.clone(), op: 179, a: key })
+    }
+}
+
+priv fn agent_command(mut b: Backend, item: DiscussionContext, query: PanelRequest,
+                      current: u64, thread: CommentConversation) needs { Workers, SQLite } fails { Issue } {
+    let space = current_space(b)?
+    if !sync_enabled(b, space) || b.discussions.agents.thread != thread.records[0].post.id ||
+       b.discussions.agents.submitting || item.log.local { fail sync_busy() }
+    if query.command == 175 { schedule_agent(mut b, space, 0, "", "")?; return }
+    assert_discussion_write(b, item)?
+    let .Some(page) = b.discussions.agents.page.clone() else { fail sync_busy() }
+    let .Some(id) = b.discussions.agents.commands.lookup(query.target) else { fail sync_busy() }
+    if query.command == 176 {
+        for run in page.runs {
+            if run.id != id || run.status != "failed" || !matches_run(b.discussions, run, thread) { continue }
+            schedule_agent(mut b, space, 0, "retry", id)?
+            return
+        }
+        fail sync_conflict()
+    }
+    if !space.organize || space.shared || current != item.handle || b.saving != 0 { fail sync_conflict() }
+    let .Some(proposals) = page.proposals else { fail sync_conflict() }
+    let apply = query.command == 178
+    for proposal in proposals {
+        if proposal.id != id || !matches_run(b.discussions, proposal, thread) { continue }
+        if query.text != (if apply { "적용" } else { "거절" }) { fail Issue { message: "확인 문구를 다시 입력하세요." } }
+        if apply && (b.sync.status != "동기화됨" || sync_version(item.db, item.document)? != .Some(proposal.base.clone())) {
+            fail Issue { message: "동기화 후 문서와 제안을 다시 확인하세요." }
+        }
+        schedule_agent(mut b, space, 0, if apply { "apply" } else { "reject" }, id)?
+        return
+    }
+    fail sync_conflict()
+}

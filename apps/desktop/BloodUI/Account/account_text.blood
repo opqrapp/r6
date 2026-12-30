@@ -1,0 +1,70 @@
+namespace outline
+
+priv fn account_space(c: std.text.Char) -> bool {
+    c == 0x200b || std.text.is_whitespace(c)
+}
+
+priv fn account_trim(text: str) -> str {
+    let start = text.len()
+    let end = 0u64
+    for point in text.char_indices() {
+        if account_space(point.1) { continue }
+        if start == text.len() { start = point.0 }
+        end = point.0
+    }
+    if start == text.len() { return "" }
+    text[start..end + std.text.decode_char(text, end).len].clone()
+}
+
+// Reject control and format characters in names, account IDs and addresses.
+priv fn account_control(c: std.text.Char) -> bool {
+    c < 32 || (c >= 127 && c <= 159) || c == 0xad || (c >= 0x600 && c <= 0x605) ||
+    c == 0x61c || c == 0x6dd || c == 0x70f || (c >= 0x890 && c <= 0x891) || c == 0x8e2 ||
+    c == 0x180e || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) ||
+    (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x206f) || c == 0xfeff ||
+    (c >= 0xfff9 && c <= 0xfffb) || c == 0x110bd || c == 0x110cd ||
+    (c >= 0x13430 && c <= 0x1343f) || (c >= 0x1bca0 && c <= 0x1bca3) ||
+    (c >= 0x1d173 && c <= 0x1d17a) || c == 0xe0001 || (c >= 0xe0020 && c <= 0xe007f)
+}
+
+priv fn account_clean(text: str) -> str {
+    let result = account_trim(text)
+    for c in result.chars() { if account_control(c) { return "" } }
+    result
+}
+
+priv fn account_name_valid(text: str) -> bool {
+    let name = account_clean(text)
+    !name.is_empty() && name.len() <= 180 && !name.starts_with(".") && !name.contains("/") &&
+        !name.contains("\\") && !name.contains(":")
+}
+
+priv fn account_name(text: str, agent: bool) -> str needs { AuthHost } fails { Issue } {
+    let bytes = Vec.filled<u8>(180, 0)
+    let n = AuthHost.nfc(std.bytes.of_str(account_trim(text)), mut bytes)
+    if n > 0 && n <= bytes.len() {
+        bytes.truncate(n)
+        if (try std.text.from_utf8(bytes)) is .Ok(name) && account_name_valid(name) && (!agent || !name.contains("@")) {
+            return name.clone()
+        }
+    }
+    if agent { fail Issue { message: "이름은 180바이트 이내로 입력하세요. 점으로 시작하거나 @, /, \\, : 기호를 쓸 수 없습니다." } }
+    fail Issue { message: "조직 이름은 180바이트 이내로 입력하세요. 점으로 시작하거나 /, \\, : 기호를 쓸 수 없습니다." }
+}
+
+priv fn valid_member(user: str, email: str) -> bool {
+    if !is_uuid(user) || email.is_empty() || email.len() > 512 { return false }
+    for c in email.chars() { if account_control(c) { return false } }
+    true
+}
+
+priv fn invitation_email(text: str) -> str fails { Issue } {
+    let address = account_trim(text)
+    let parts = address.split("@")
+    let valid = address.len() <= 512 && parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty()
+    for c in address.chars() {
+        if account_space(c) || account_control(c) { valid = false; break }
+    }
+    if !valid { fail Issue { message: "초대할 계정의 이메일 주소를 확인하세요." } }
+    address
+}

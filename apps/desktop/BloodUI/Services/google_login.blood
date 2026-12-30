@@ -1,0 +1,67 @@
+namespace outline
+
+// Google uses two independent random values. The verifier stays with the
+// process until the server redeems the code. Only its challenge goes in the URL.
+priv struct LoginProof { state: str, verifier: str, challenge: str }
+
+priv struct LoginRequest {
+    attemptID: str
+    clientID: str
+    nonce: str
+    redirectURI: str
+    state: str
+    challenge: str
+}
+
+priv fn login_challenge(verifier: str) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str(verifier))
+    std.enc.base64_str(digest, .UrlNoPad)
+}
+
+priv fn google_proof(random: [u8]) -> Option<LoginProof> {
+    if random.len() != 64 { return .None }
+    let state = std.enc.base64_str(random[0..32], .UrlNoPad)
+    let verifier = std.enc.base64_str(random[32..64], .UrlNoPad)
+    let challenge = login_challenge(verifier)
+    .Some(LoginProof { state, verifier, challenge })
+}
+
+priv fn login_parameter(mut query: str, key: str, value: str) {
+    if !query.is_empty() { query.push("&") }
+    std.url.push_query(mut query, key, value, .Percent)
+}
+
+priv fn google_url(request: LoginRequest) -> str {
+    if request.attemptID.is_empty() || request.attemptID.len() > 1024 ||
+       request.nonce.is_empty() || request.nonce.len() > 1024 ||
+       request.clientID.is_empty() || request.clientID.len() > 1024 ||
+       request.state.len() != 43 || request.challenge.len() != 43 { return "" }
+    let path = "/callback"
+    let uri: view str = request.redirectURI
+    if uri.len() <= path.len() || !uri.ends_with(path) { return "" }
+    let base = uri[0..uri.len() - path.len()]
+    if !valid_loopback(std.bytes.of_str(base)) { return "" }
+    let query = ""
+    login_parameter(mut query, "client_id", request.clientID)
+    login_parameter(mut query, "redirect_uri", request.redirectURI)
+    login_parameter(mut query, "response_type", "code")
+    login_parameter(mut query, "scope", "openid email profile")
+    login_parameter(mut query, "prompt", "select_account")
+    login_parameter(mut query, "state", request.state)
+    login_parameter(mut query, "nonce", request.nonce)
+    login_parameter(mut query, "code_challenge", request.challenge)
+    login_parameter(mut query, "code_challenge_method", "S256")
+    "https://accounts.google.com/o/oauth2/v2/auth?$query"
+}
+
+priv fn account_service_name(server: str) -> Option<str> needs { ChannelStorage } {
+    let bundle = channel_value(0, [])?
+    let id = if bundle.is_empty() { "com.opqrapp.r6.tests" } else { bundle.clone() }
+    .Some("$id.account.$server")
+}
+
+priv fn login_token(bytes: [u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 4096 { return false }
+    for byte in bytes { if byte < 33 || byte > 126 { return false } }
+    true
+}

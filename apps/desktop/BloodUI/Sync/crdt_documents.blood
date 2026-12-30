@@ -1,0 +1,234 @@
+namespace outline
+
+@derive(Eq)
+priv struct ReplicaRow { document: str, row: SyncRow }
+
+priv struct ReplicaDocument {
+    previous: Map<str, SyncRow> = Map.new<str, SyncRow>()
+    updated: Map<str, SyncRow> = Map.new<str, SyncRow>()
+    structural: bool = false
+}
+
+priv struct ReplayState {
+    removed: Set<str> = Set.new<str>()
+    replacements: Map<str, str> = Map.new<str, str>()
+    origins: Map<str, Option<SyncRow>> = Map.new<str, Option<SyncRow>>()
+    boundary: Option<SyncBoundary> = .None
+}
+
+priv fn same_placement(a: ReplicaRow, b: ReplicaRow) -> bool {
+    a.document == b.document && a.row.parent == b.row.parent && a.row.rank == b.row.rank
+}
+
+priv fn later_placement(a: ReplicaRow, b: ReplicaRow) -> bool {
+    if a.document != b.document { return a.document > b.document }
+    if a.row.parent != b.row.parent { return (a.row.parent ?? "") > (b.row.parent ?? "") }
+    a.row.rank > b.row.rank
+}
+
+priv fn join_replica(base: Option<ReplicaRow>, local: Option<ReplicaRow>, peer: Option<ReplicaRow>)
+    -> Option<ReplicaRow> fails { Issue } {
+    if peer == base { return local.clone() }
+    if local == base || local == peer { return peer.clone() }
+    let .Some(left) = local else { return peer.clone() }
+    let .Some(right) = peer else { return local.clone() }
+    let .Some(old) = base else {
+        if left.document != right.document { fail sync_conflict() }
+        return peer.clone()
+    }
+    let use_left = !same_placement(left, old) && (same_placement(right, old) || later_placement(left, right))
+    let result = if use_left { left.clone() } else { right.clone() }
+    let (content, spans) = merge_body(old.row, left.row, right.row)?
+    result.row.content = move content
+    result.row.crdt = .Some(move spans)
+    .Some(move result)
+}
+
+priv fn current_replica(db: u64, id: str) -> Option<ReplicaRow> needs { SQLite } fails { Issue } {
+    let sql = "SELECT id,parent_id,rank,content,document_id FROM rows WHERE id=?"
+    let items = db_query(db, sql, [.Some(id.clone())])?
+    if items.is_empty() { return .None }
+    let record = read_record(items[0])?
+    .Some(ReplicaRow { document: items[0].string(4)?, row: stored_sync_row(db, record)? })
+}
+
+priv fn replicas(db: u64, changes: Vec<SyncChange>, wire: bool) -> Map<str, ReplicaRow> needs { SQLite } fails { Issue } {
+    let index = Map.new<str, ReplicaRow>()
+    let assets = Map.new<str, str>()
+    for change in changes {
+        for input in change.rows {
+            if index.contains(input.id) { fail corrupt_data() }
+            let row = input.clone()
+            if wire {
+                for i in 0..input.content.len() {
+                    let .Some(hash) = input.content[i].asset_id else { continue }
+                    if !assets.contains(hash) {
+                        let asset = db_one(db, "SELECT id FROM assets WHERE hash=?", [.Some(hash.clone())])?.string(0)?
+                        assets.insert(hash.clone(), move asset)
+                    }
+                    row.content[i].asset_id = assets.lookup(hash)
+                }
+            }
+            index.insert(input.id.clone(), ReplicaRow { document: change.id.clone(), row })
+        }
+    }
+    index
+}
+
+priv fn row_difference(a: Map<str, SyncRow>, b: Map<str, SyncRow>) -> Vec<str> {
+    let ids = Vec.new<str>()
+    for id in a.keys_view() { if !b.contains(id) { ids.push(id.clone()) } }
+    ids.sort()
+    ids
+}
+
+priv fn sorted_replica(rows: Map<str, SyncRow>) -> Vec<SyncRow> {
+    let result = Vec.with_capacity<SyncRow>(rows.len())
+    for row in rows.values_view() { result.push(row.clone()) }
+    result.sort_by { a, b => a.id.cmp(b.id) }
+    result
+}
+
+// A grant can show a deletion when the owner moved a row out of scope.
+// Rebase any independent edit under a fresh ID and reuse it on later saves.
+priv fn mapped_id(mut state: ReplayState, id: str) -> str needs { RankEntropy } {
+    if !state.removed.contains(id) { return id.clone() }
+    if state.replacements.lookup(id) is .Some(prior) { return prior.clone() }
+    let fresh = uuid()
+    state.replacements.insert(id.clone(), fresh.clone())
+    fresh
+}
+
+priv fn map_replica_ids(mut state: ReplayState, mut rows: Map<str, ReplicaRow>) needs { RankEntropy } fails { Issue } {
+    if state.removed.is_empty() { return }
+    let mapped = Map.new<str, ReplicaRow>()
+    for value in rows.values_view() {
+        let item = value.clone()
+        let id = mapped_id(mut state, value.row.id)
+        if mapped.contains(id) { fail sync_invalid() }
+        item.row.id = id.clone()
+        if value.row.parent is .Some(parent) { item.row.parent = .Some(mapped_id(mut state, parent)) }
+        mapped.insert(move id, move item)
+    }
+    rows = move mapped
+}
+
+priv fn translate_origin(mut state: ReplayState, id: str, mut base: Option<ReplicaRow>, mut local: Option<ReplicaRow>,
+                         peer: Option<ReplicaRow>) needs { RankEntropy } fails { Issue } {
+    let .Some(origin) = state.origins.remove(id) else { return }
+    let .Some(old) = base else { return }
+    let .Some(current) = peer else { return }
+    let owner = empty_owner()
+    let previous = if origin is .Some(prior) { prior.clone() } else {
+        edit_sync_row(current.row, old.row.clone(), mut owner)?
+    }
+    base = .Some(ReplicaRow { document: old.document.clone(), row: previous.clone() })
+    let .Some(edit) = local else { return }
+    owner = empty_owner()
+    let next = edit_sync_row(previous, edit.row.clone(), mut owner)?
+    local = .Some(ReplicaRow { document: edit.document.clone(), row: next.clone() })
+    state.origins.insert(id.clone(), .Some(move next))
+}
+
+priv fn record_replica(mut documents: Map<str, ReplicaDocument>, item: ReplicaRow, old: bool, moved: bool) {
+    let draft = documents.remove(item.document) ?? ReplicaDocument {}
+    if old { draft.previous.insert(item.row.id.clone(), item.row.clone()) }
+    else { draft.updated.insert(item.row.id.clone(), item.row.clone()) }
+    if moved { draft.structural = true }
+    documents.insert(item.document.clone(), move draft)
+}
+
+priv fn merge_document_rows(db: u64, previous: Vec<SyncChange>, local: Vec<SyncChange>, mut state: ReplayState)
+    -> Map<str, ReplicaDocument> needs { SQLite, RankEntropy } fails { Issue } {
+    let base = replicas(db, previous, false)?
+    let mine = replicas(db, local, true)?
+    let rekey = move_peer_boundary(db, mut state.boundary, mut base, mut mine)?
+    map_replica_ids(mut state, mut base)?
+    map_replica_ids(mut state, mut mine)?
+    move_local_boundary(db, mut base, mut mine)?
+    let ids = Set.new<str>()
+    for id in base.keys_view() { let _ = ids.insert(id.clone()) }
+    for id in mine.keys_view() { let _ = ids.insert(id.clone()) }
+    let documents = Map.new<str, ReplicaDocument>()
+    for change in local { documents.insert(change.id.clone(), ReplicaDocument {}) }
+    for id in ids.items_view() {
+        let peer = current_replica(db, id)?
+        let before = base.remove(id)
+        let edit = mine.remove(id)
+        translate_origin(mut state, id, mut before, mut edit, peer)?
+        let next = join_replica(before, edit, peer)?
+        if next == peer { continue }
+        let moved = true
+        if next is .Some(a) && peer is .Some(b) { moved = !same_placement(a, b) }
+        if peer is .Some(row) { record_replica(mut documents, row, true, moved) }
+        if next is .Some(row) { record_replica(mut documents, row, false, moved) }
+    }
+    if rekey is .Some(id) { state.origins.insert(id.clone(), .None) }
+    documents
+}
+
+// A transfer must delete at the source before inserting at the destination.
+priv fn document_order(documents: Map<str, ReplicaDocument>, allowed: Set<str>) -> Vec<str> fails { Issue } {
+    let removed = Set.new<str>()
+    let destinations = Set.new<str>()
+    let ids = Vec.new<str>()
+    for id in documents.keys_view() {
+        if !allowed.contains(id) { fail sync_conflict() }
+        ids.push(id.clone())
+        let .Some(item) = documents.lookup(id) else { fail corrupt_data() }
+        for key in row_difference(item.previous, item.updated) { let _ = removed.insert(key.clone()) }
+    }
+    for id in ids {
+        let .Some(item) = documents.lookup(id) else { fail corrupt_data() }
+        for key in row_difference(item.updated, item.previous) {
+            if removed.contains(key) { let _ = destinations.insert(id.clone()); break }
+        }
+    }
+    ids.sort_by { a, b =>
+        if destinations.contains(a) == destinations.contains(b) { a.cmp(b) }
+        else if destinations.contains(a) { .Greater } else { .Less }
+    }
+    ids
+}
+
+priv fn merge_documents(db: u64, previous: Vec<SyncChange>, local: Vec<SyncChange>, allowed: Set<str>,
+                        mut state: ReplayState) -> (Vec<SyncChange>, Vec<SyncChange>)
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let documents = merge_document_rows(db, previous, local, mut state)?
+    let ids = document_order(documents, allowed)?
+    let before = Vec.new<SyncChange>()
+    let after = Vec.new<SyncChange>()
+    for id in ids {
+        let .Some(draft) = documents.remove(id) else { fail corrupt_data() }
+        let doc = draft.clone()
+        if doc.structural { repair_layout(db, id, mut doc)? }
+        let sql = "SELECT name,parent FROM entries WHERE id=? AND kind='document'"
+        let entry = db_one(db, sql, [.Some(id.clone())])?
+        let .Some(version) = sync_version(db, id)? else { fail sync_conflict() }
+        let prior = SyncChange { id: id.clone(), base: .Some(version.clone()), kind: "document",
+                                 name: entry.string(0)?, parent: entry.optional(1)?, rows: sorted_replica(doc.previous),
+                                 removed: row_difference(doc.updated, doc.previous) }
+        let next = SyncChange { id: id.clone(), base: .Some(version.clone()), kind: "document",
+                                name: prior.name.clone(), parent: prior.parent.clone(), rows: sorted_replica(doc.updated),
+                                removed: row_difference(doc.previous, doc.updated) }
+        for i in 0..local.len() {
+            if local[i].id != id { continue }
+            if local[i].name != previous[i].name && (previous[i].name == prior.name || local[i].name > prior.name) {
+                next.name = local[i].name.clone()
+            }
+            if local[i].parent != previous[i].parent && (previous[i].parent == prior.parent ||
+               (local[i].parent ?? "") > (prior.parent ?? "")) { next.parent = local[i].parent.clone() }
+            break
+        }
+        if ids.len() == 1 && recorded_boundary(prior.rows, next.rows)? is .Some(boundary) {
+            next.rows = []
+            for key in [boundary.head.id.clone(), boundary.tail.id.clone()] {
+                if doc.updated.remove(key) is .Some(row) { next.rows.push(row.clone()) }
+            }
+            for row in move sorted_replica(doc.updated) { next.rows.push(move row) }
+        }
+        before.push(move prior)
+        after.push(move next)
+    }
+    (move after, move before)
+}

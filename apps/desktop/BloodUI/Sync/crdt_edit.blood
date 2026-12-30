@@ -1,0 +1,35 @@
+namespace outline
+
+priv fn empty_owner() -> RankSpan { RankSpan { prefix: "", start: 0, count: 0 } }
+
+priv fn inserted_span(mut owner: RankSpan, count: u64, left: str, next: str, replaced: str)
+    -> RankSpan needs { RankEntropy } fails { Issue } {
+    if count == 0 || count > RANK_MAX { fail sync_too_large() }
+    let .Some(start) = allocate_span(mut owner, count, left, next, replaced) else {
+        fail Issue { message: "같은 곳을 여러 번 수정해 글자 순서를 기록할 수 없습니다. 수정한 줄의 내용을 새 줄로 옮겨 주세요." }
+    }
+    RankSpan { prefix: owner.prefix.clone(), start, count }
+}
+
+priv fn edit_sync_row(old: SyncRow, move next: SyncRow, mut owner: RankSpan)
+    -> SyncRow needs { RankEntropy } fails { Issue } {
+    if old.id != next.id { fail sync_invalid() }
+    let cursor = SpanCursor { spans: row_spans(old) }
+    let output = Vec.new<RankSpan>()
+    let source = 0u64
+    let target = 0u64
+    for run in retained_runs(old.content, next.content) {
+        let removed = if run.source > source { first_key(cursor) } else { "" }
+        take_spans(mut cursor, run.source - source, false, mut output)?
+        if run.target > target {
+            let added = inserted_span(mut owner, run.target - target, last_key(output), first_key(cursor), removed)?
+            append_span(mut output, move added)?
+        }
+        take_spans(mut cursor, run.count, true, mut output)?
+        source = run.source + run.count
+        target = run.target + run.count
+    }
+    check_spans(output, next.content)?
+    next.crdt = .Some(move output)
+    next
+}

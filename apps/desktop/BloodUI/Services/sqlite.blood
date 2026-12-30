@@ -1,0 +1,92 @@
+namespace outline
+
+// sqlite3* and sqlite3_stmt* are opaque words on the arm64 macOS target.
+// Only sqlite3 allocates or dereferences them. A connection stays on a single
+// executor and each statement is finalized before releasing that connection.
+priv shareable extern service SQLite {
+    fn open(file: std.ffi.CStr, mut db: u64, flags: i32, vfs: u64) -> i32 = "sqlite3_open_v2"
+    fn close(db: u64) -> i32 = "sqlite3_close"
+    fn timeout(db: u64, ms: i32) -> i32 = "sqlite3_busy_timeout"
+    fn message(db: u64) -> std.ffi.CStr = "sqlite3_errmsg"
+    fn execute(db: u64, sql: std.ffi.CStr, callback: u64, arg: u64, message: u64) -> i32 = "sqlite3_exec"
+    fn changes(db: u64) -> i64 = "sqlite3_changes64"
+    fn prepare(db: u64, sql: std.ffi.CStr, size: i32, mut stmt: u64, tail: u64) -> i32 = "sqlite3_prepare_v2"
+    fn release(stmt: u64) -> i32 = "sqlite3_finalize"
+    fn parameters(stmt: u64) -> i32 = "sqlite3_bind_parameter_count"
+    fn bind(stmt: u64, index: i32, value: Option<std.ffi.CStr>, bytes: i32, destructor: u64) -> i32 = "sqlite3_bind_text"
+    fn step(stmt: u64) -> i32 = "sqlite3_step"
+    fn reset(stmt: u64) -> i32 = "sqlite3_reset"
+    fn columns(stmt: u64) -> i32 = "sqlite3_column_count"
+    fn kind(stmt: u64, col: i32) -> i32 = "sqlite3_column_type"
+    fn bytes(stmt: u64, col: i32) -> i32 = "sqlite3_column_bytes"
+    fn number(stmt: u64, col: i32) -> i64 = "sqlite3_column_int64"
+    fn text(stmt: u64, col: i32) -> Option<std.ffi.CStr> = "sqlite3_column_text"
+}
+
+priv const SQL_ROW: i32 = 100
+priv const SQL_DONE: i32 = 101
+priv const SQL_INTEGER: i32 = 1
+priv const SQL_TEXT: i32 = 3
+priv const SQL_NULL: i32 = 5
+
+priv fn sql_open(file: std.ffi.CStr, mode: i32, mut db: u64) -> bool needs { SQLite } {
+    db = 0
+    if mode != 1 && mode != 2 && mode != 6 { return false }
+    // SQLITE_OPEN_NOFOLLOW is necessary even after the package path check.
+    if SQLite.open(file, mut db, mode | 0x01000000, 0) != 0 || db == 0 { return false }
+    if SQLite.timeout(db, 500) != 0 { return false }
+    sql_execute(db, c"PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")
+}
+
+priv fn sql_close(db: u64) -> bool needs { SQLite } { SQLite.close(db) == 0 }
+
+priv fn sql_execute(db: u64, statement: std.ffi.CStr) -> bool needs { SQLite } {
+    db != 0 && SQLite.execute(db, statement, 0, 0, 0) == 0
+}
+
+priv fn sql_changes(db: u64) -> i64 needs { SQLite } { SQLite.changes(db) }
+
+priv fn sql_prepare(db: u64, sql: std.ffi.CStr) -> u64 needs { SQLite } {
+    let stmt = 0u64
+    if db == 0 || SQLite.prepare(db, sql, -1, mut stmt, 0) != 0 { return 0 }
+    stmt
+}
+
+priv fn sql_finalize(stmt: u64) -> bool needs { SQLite } { SQLite.release(stmt) == 0 }
+
+priv fn sql_arity(stmt: u64, count: u64) -> bool needs { SQLite } {
+    stmt != 0 && SQLite.parameters(stmt).to_u64() == count
+}
+
+priv fn sql_bind(stmt: u64, index: i32, value: Option<std.ffi.CStr>, length: u64) -> bool needs { SQLite } {
+    if value is .Some(text) {
+        // Never let the first embedded NUL silently truncate the value.
+        if text.len() != length { return false }
+    } else if length != 0 { return false }
+    // SQLITE_TRANSIENT copies the complete UTF-8 text before returning.
+    SQLite.bind(stmt, index, value, -1, u64.MAX) == 0
+}
+
+priv fn sql_step(stmt: u64) -> i32 needs { SQLite } {
+    let result = SQLite.step(stmt)
+    if result == SQL_ROW { return 1 }
+    if result == SQL_DONE { return 0 }
+    -1
+}
+
+priv fn sql_update(stmt: u64) -> bool needs { SQLite } {
+    SQLite.step(stmt) == SQL_DONE && SQLite.reset(stmt) == 0
+}
+
+priv fn sql_number(stmt: u64, col: i32, mut output: i64) -> bool needs { SQLite } {
+    if SQLite.kind(stmt, col) != SQL_INTEGER { return false }
+    output = SQLite.number(stmt, col)
+    true
+}
+
+priv fn sql_text(stmt: u64, col: i32) -> Option<std.ffi.CStr> needs { SQLite } {
+    if SQLite.kind(stmt, col) != SQL_TEXT { return .None }
+    let text = SQLite.text(stmt, col)?
+    if text.len() != SQLite.bytes(stmt, col).to_u64() { return .None }
+    .Some(text)
+}

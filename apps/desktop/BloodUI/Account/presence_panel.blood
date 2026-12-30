@@ -1,0 +1,196 @@
+namespace outline
+
+priv fn empty_presence() -> PresenceSession {
+    let selection = LocalSelection { row: 0, offset: 0, endRow: 0, endOffset: 0, viewport: 0,
+                                     version: 0, dirty: false, composing: false }
+    PresenceSession { selection, seen: false, edited: false, interaction: 0.0, last_edit: 0.0 }
+}
+
+priv struct PresenceConnection {
+    document: u64 = 0
+    id: str = ""
+    client: str = ""
+    workspace: str = ""
+    job: u64 = 0
+    leaving: u64 = 0
+    request: u64 = 0
+    revision: u64 = 0
+    next: f64 = 0.0
+    status: str = "접속자를 확인하는 중…"
+    writable: bool = false
+    visit: PresenceVisit = PresenceVisit { active: true, opened: false, next_list: 0.0, failures: 0 }
+    session: PresenceSession = empty_presence()
+    clients: Map<str, u64> = Map.new<str, u64>()
+    peers: Vec<PresenceLocation> = []
+    cursors: Vec<PeerSelection> = []
+    viewers: Vec<DocumentViewer> = []
+    index: Map<str, u64> = Map.new<str, u64>()
+    version: i64 = 0
+}
+
+priv fn stop_presence_visit(mut b: Backend) needs { Workers } {
+    let connection = b.auth.presence
+    if connection.job != 0 { worker_cancel(connection.job) }
+    if connection.leaving != 0 { worker_cancel(connection.leaving) }
+    let key = 0u64
+    if !connection.client.is_empty() && !b.api.token.is_empty() {
+        let path = "workspaces/${connection.workspace}/presence/${connection.client}"
+        let task = AccountTask { action: "leave", api: b.api.clone(), data: path }
+        key = issue_id(mut b)
+        if (try worker_submit(key, 1, std.json.encode(task))) is .Err(_) { key = 0 }
+    }
+    b.auth.presence = PresenceConnection { leaving: key }
+}
+
+priv fn presence_collect(mut state: PresenceConnection, now: f64, revision: u64, writable: bool)
+        needs { Workers } fails { Issue } {
+    if state.job == 0 { return }
+    let .Some(payload) = worker_collect(state.job, false)? else { return }
+    state.job = 0
+    if state.revision != revision {
+        let _ = presence_reply(mut state.visit, state.request, now, 1)
+        state.next = now
+        state.peers.clear()
+        state.viewers.clear()
+        state.cursors.clear()
+        return
+    }
+    let .Ok(result) = try std.json.decode<AccountResult>(payload) else { fail invalid_account() }
+    if result.error is .Some(issue) {
+        if issue.code == 401 { fail account_authentication() }
+        state.peers.clear()
+        state.viewers.clear()
+        state.cursors.clear()
+        state.status = "접속자를 확인할 수 없습니다."
+        let delay = presence_reply(mut state.visit, state.request, now, 2)
+        state.next = now + delay.to_f64() / 1000.0
+        return
+    }
+    let .Ok(page) = try std.json.decode<PresencePage>(result.data) else { fail invalid_account() }
+    state.writable = writable && page.role != "viewer"
+    if !state.writable { state.viewers.clear() }
+    else if state.request != 0 { state.viewers = page.viewers ?? [] }
+    state.peers = std.mem.take(mut page.participants)
+    state.status = ""
+    let delay = presence_reply(mut state.visit, state.request, now, 0)
+    state.next = now + delay.to_f64() / 1000.0
+}
+
+priv fn queue_presence(mut b: Backend, space: Workspace, now: f64) needs { Workers, SQLite } fails { Issue } {
+    if b.auth.presence.job != 0 || now < b.auth.presence.next { return }
+    let .Some(doc) = b.documents.get_view(b.auth.presence.document) else { fail invalid_entry() }
+    let .Some(here) = presence_here(b.auth.presence, doc, space.db, now) else { fail invalid_entry() }
+    let op = presence_request(b.auth.presence.visit, space.writable, now)
+    let request = PresenceRequest { workspace: space.remote.clone(), here }
+    if op == 1 { request.view = .Some("open") }
+    if op == 2 { request.view = .Some("list") }
+    let job = AccountTask { action: "presence", api: b.api.clone(), data: std.json.encode(request) }
+    let key = issue_id(mut b)
+    worker_submit(key, 1, std.json.encode(job))?
+    b.auth.presence.job = key
+    b.auth.presence.request = op
+    b.auth.presence.revision = b.access_revision
+}
+
+priv fn update_peer_positions(mut b: Backend, space: Workspace) -> str needs { SQLite } {
+    let .Some(doc) = b.documents.get_view(b.auth.presence.document) else { return "" }
+    if b.auth.presence.peers.is_empty() || b.auth.presence.revision != b.access_revision { return "" }
+    if b.auth.presence.version != doc.revision {
+        b.auth.presence.version = doc.revision
+        b.auth.presence.index.clear()
+        for id in doc.ids.keys_view() {
+            if doc.ids.lookup(id) is .Some(value) { b.auth.presence.index.insert(value.clone(), id) }
+        }
+    }
+    let clients = Map.new<str, u64>()
+    let cursors = Vec.new<PeerSelection>()
+    for peer in b.auth.presence.peers {
+        if peer.userID == b.api.user { continue }
+        let id = b.auth.presence.clients.lookup(peer.clientID) ?? b.next_id
+        let .Some(cursor) = presence_project(space.db, peer, id, b.auth.presence.index) else { continue }
+        if id == b.next_id { b.next_id += 1 }
+        clients.insert(peer.clientID.clone(), id)
+        cursors.push(move cursor)
+        if cursors.len() == 32 { break }
+    }
+    b.auth.presence.clients = move clients
+    b.auth.presence.cursors = move cursors
+    if b.auth.presence.cursors.is_empty() { return "" }
+    std.json.encode(b.auth.presence.cursors)
+}
+
+priv fn account_presence(mut b: Backend, document: u64, value: str)
+        -> str needs { AuthHost, RankEntropy, SQLite, Workers } fails { Issue } {
+    if b.auth.presence.leaving != 0 {
+        let pending = try worker_collect(b.auth.presence.leaving, false)
+        if !(pending is .Ok(.None)) { b.auth.presence.leaving = 0 }
+    }
+    if b.auth.presence.document != 0 && (document != b.auth.presence.document || b.offline || b.paused ||
+       b.phase != "ready" || space_for(b, document) != b.active || b.auth.presence.revision != b.access_revision) {
+        stop_presence_visit(mut b)
+    }
+    if document == 0 || b.phase != "ready" || b.paused || b.offline || b.api.user.is_empty() ||
+       space_for(b, document) != b.active { return "" }
+    let space = current_space(b)?
+    if space.local_only || !space.published || !is_uuid(space.remote) || !b.documents.contains(document) { return "" }
+    let .Ok(next) = try std.json.decode<LocalSelection>(value) else { stop_presence_visit(mut b); return "" }
+    let now = AuthHost.now()
+    if !observe_selection(mut b.auth.presence.session, move next, now) { stop_presence_visit(mut b); return "" }
+    if b.auth.presence.document == 0 {
+        let .Ok(item) = try organization_item(b, space, document) else { return "" }
+        b.auth.presence.document = document
+        b.auth.presence.id = item.id.clone()
+        b.auth.presence.client = uuid()
+        b.auth.presence.workspace = space.remote.clone()
+        b.auth.presence.revision = b.access_revision
+    }
+    if (try presence_collect(mut b.auth.presence, now, b.access_revision, space.writable)) is .Err(issue) {
+        stop_presence_visit(mut b)
+        if issue.code == 401 { account_expire(mut b, true) }
+        return ""
+    }
+    if (try queue_presence(mut b, space, now)) is .Err(_) { stop_presence_visit(mut b); return "" }
+    update_peer_positions(mut b, space)
+}
+
+priv fn participant_activity(activity: str) -> str {
+    if activity == "editing" { "편집 중" } else if activity == "viewing" { "보고 있음" } else { "자리 비움" }
+}
+
+priv fn presence_panel(b: Backend, document: u64, query: PanelRequest) -> str needs { AuthHost } fails { Issue } {
+    let state = b.auth.presence
+    if query.command != 0 || document == 0 || document != state.document || b.phase != "ready" || b.offline || b.paused {
+        return remote_rows([PanelRow { title: "동기화된 문서를 열어 주세요.", detail: "개인 문서에서는 접속 상태를 공유하지 않습니다." }])
+    }
+    if !state.status.is_empty() { return remote_rows([PanelRow { title: state.status.clone() }]) }
+    if b.access_revision != state.revision { return remote_rows([PanelRow { title: "권한을 확인하는 중…" }]) }
+    let rows = Vec.new<PanelRow>()
+    rows.push(PanelRow { title: "현재 접속자" })
+    let activity = participant_activity(presence_activity_name(state.session, AuthHost.now()))
+    rows.push(PanelRow { title: b.profile.email.clone(), detail: "나 · $activity" })
+    for index in participant_windows(state, b.api.user) {
+        let peer = state.peers[index]
+        let row = PanelRow { title: peer.email.clone(), detail: participant_activity(peer.activity) }
+        if state.clients.lookup(peer.clientID) is .Some(client) {
+            for cursor in state.cursors {
+                if cursor.client != client { continue }
+                let action = if state.session.selection.following == client { "따라가기 해제" } else { "따라가기" }
+                row.detail.push(" · ${cursor.endOffset + 1}열 · $action")
+                row.op = 294
+                row.a = client
+                row.b = document
+                break
+            }
+        }
+        rows.push(move row)
+    }
+    if state.writable && current_space(b)?.writable {
+        rows.push(PanelRow { title: "최근 열람 기록" })
+        if state.viewers.is_empty() { rows.push(PanelRow { title: "다른 사용자의 열람 기록이 없습니다." }) }
+        let now = AuthHost.now().to_i64()
+        for viewer in state.viewers {
+            rows.push(PanelRow { title: viewer.email.clone(), detail: viewer_time(viewer.openedAt, now) })
+        }
+    }
+    remote_rows(move rows)
+}

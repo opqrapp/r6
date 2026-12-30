@@ -23,6 +23,24 @@ test "restoring pane layout remaps each tab, including duplicates, to current ca
     assert shell_command(mut restored, 106, 0, 0) && tab_count(restored) == 5
 }
 
+test "archiving an unselected inactive pane keeps its tabs without changing the live selection" {
+    let s = shell_fixture()
+    let left = s.active
+    assert split_pane(mut s, 0)
+    let retained = s.panes[1].tab
+    s.panes[1].tab = 0
+    s.panes[1].document = 0
+    s.catalog.selected = 0
+    assert focus_pane(mut s, left)
+    let (opened, archive) = archive_panes(s)
+    let .Some(saved) = archive else { assert false; return }
+    assert s.panes[1].tab == 0 && s.panes[1].document == 0
+    let restored = shell_fixture()
+    assert restore_panes(mut restored, opened, saved)
+    assert restored.active == left && restored.panes.len() == 2
+    assert restored.panes[1].tab == retained && restored.panes[1].document == 2
+}
+
 test "a removed document, cyclic divider or reused tab ID cannot displace the fallback document" {
     let s = shell_fixture()
     assert shell_command(mut s, 103, 1, 0)

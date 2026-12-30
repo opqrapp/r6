@@ -1,0 +1,60 @@
+namespace outline
+
+@export("r6_backend_new")
+pub fn new_backend() -> u64 { std.hot.box_new(Backend {}) }
+
+@export("r6_backend_call")
+pub fn call_backend(h: u64, op: u64, a: u64, c: u64, input: [u8]) -> u64 {
+    std.hot.try_with_box_mut<Backend, u64>(h) { mut b =>
+        if input.len() > 67108864 { b.result = "요청이 64MB를 초과했습니다."; return 0 }
+        let .Ok(data) = try std.text.from_utf8_slice(input) else {
+            b.result = "텍스트를 읽을 수 없습니다."
+            return 0
+        }
+        provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } {
+            match try backend_call(mut b, op, a, c, data) {
+                .Ok(value) => { b.result = move value; 1u64 }
+                .Err(error) => { b.result = error.message.clone(); 0u64 }
+            }
+        }
+    } ?? 0
+}
+
+@export("r6_backend_result")
+pub fn read_backend_result(h: u64, mut out: [u8]) -> u64 {
+    let .Some(b) = std.hot.try_box_take<Backend>(h) else { return 0 }
+    let count = write(b.result, mut out)
+    assert std.hot.try_box_put<Backend>(h, move b).is_none()
+    count
+}
+
+@export("r6_backend_thumbnail")
+pub fn backend_thumbnail(h: u64, document: u64, key: u64) -> u64 {
+    std.hot.try_with_box<Backend, u64>(h) { b =>
+        provide { Disk, SQLite, DocumentImages } { document_thumbnail(b, document, key) }
+    } ?? 0
+}
+
+@export("r6_update_server")
+pub fn update_server(mut output: [u8]) -> u64 {
+    provide { ChannelStorage } {
+        if channel_value(0, []) != .Some(channel_bundle_id(CHANNEL_PROD)) { return 0 }
+        let selection = selected_channel(CHANNEL_PROD, [])
+        let address = channel_origin(selection)
+        if address.len() >= output.len() { return 0 }
+        let n = write(address, mut output)
+        output[n] = 0
+        selection
+    }
+}
+
+@export("r6_choose_server")
+pub fn choose_server(h: u64, next: u64) -> bool {
+    let allowed = std.hot.try_with_box<Backend, bool>(h) { b =>
+        b.phase == "ready" || (b.phase == "failed" && b.api.user.is_empty() && b.documents.is_empty() && b.auth.pending == 0)
+    } ?? false
+    if !allowed { return false }
+    let buffer = Vec.filled<u8>(128, 0)
+    let current = update_server(mut buffer)
+    provide { ChannelStorage } { current != 0 && change_channel(current, next, []) }
+}

@@ -1,0 +1,102 @@
+namespace outline
+
+priv struct RowPlaceKey { parent: str, rank: str }
+
+// Independent moves can create a cycle or orphan a child. Cut the smallest
+// UUID in each cycle so all replicas repair the same edge.
+priv fn resolve_parents(mut locations: Map<str, RowPlaceKey>, ids: Vec<str>, mut changed: Set<str>) fails { Issue } {
+    let complete = Set.new<str>()
+    for id in ids {
+        if complete.contains(id) { continue }
+        let path = Vec.new<str>()
+        let seen = Set.new<str>()
+        let next = id.clone()
+        while !complete.contains(next) {
+            let cut = next.clone()
+            if !seen.insert(next.clone()) {
+                let cycle = false
+                for key in path {
+                    if key == next { cycle = true }
+                    if cycle && key < cut { cut = key.clone() }
+                }
+            } else {
+                path.push(next.clone())
+                let .Some(location) = locations.lookup(next) else { fail corrupt_data() }
+                if location.parent.is_empty() { break }
+                if locations.contains(location.parent) { next = location.parent.clone(); continue }
+            }
+            let suffix = std.text.ascii_lower_str(cut.replace("-", ""))
+            locations.insert(cut.clone(), RowPlaceKey { parent: "", rank: "9${suffix}8" })
+            let _ = changed.insert(move cut)
+            break
+        }
+        for key in move path { let _ = complete.insert(move key) }
+    }
+}
+
+priv struct CollisionRow { id: str, rank: str }
+
+// Only a sibling list with duplicate ranks needs rebalancing. Keep byte
+// order as the primary key and the immutable row UUID as the final tie.
+priv fn resolve_collisions(mut locations: Map<str, RowPlaceKey>, ids: Vec<str>, mut changed: Set<str>) fails { Issue } {
+    let seen = Set.new<str>()
+    let duplicates = Set.new<str>()
+    for item in locations.values_view() {
+        if !seen.insert("${item.parent}:${item.rank}") { let _ = duplicates.insert(item.parent.clone()) }
+    }
+    if duplicates.is_empty() { return }
+    let groups = Map.new<str, Vec<CollisionRow>>()
+    for id in ids {
+        let .Some(item) = locations.lookup(id) else { fail corrupt_data() }
+        if !duplicates.contains(item.parent) { continue }
+        let siblings = groups.remove(item.parent) ?? []
+        siblings.push(CollisionRow { id: id.clone(), rank: item.rank.clone() })
+        groups.insert(item.parent.clone(), move siblings)
+    }
+    for parent in duplicates.items_view() {
+        let siblings = groups.remove(parent) ?? []
+        siblings.sort_by { a, b => if a.rank == b.rank { a.id.cmp(b.id) } else { a.rank.cmp(b.rank) } }
+        for i in 0..siblings.len() {
+            let rank = initial_rank(i)
+            if siblings[i].rank == rank { continue }
+            locations.insert(siblings[i].id.clone(), RowPlaceKey { parent: parent.clone(), rank })
+            let _ = changed.insert(siblings[i].id.clone())
+        }
+    }
+}
+
+priv fn repair_layout(db: u64, document: str, mut changes: ReplicaDocument) needs { SQLite, RankEntropy } fails { Issue } {
+    let locations = Map.new<str, RowPlaceKey>()
+    let sql = "SELECT id,parent_id,rank FROM rows WHERE document_id=?"
+    for record in db_query(db, sql, [.Some(document.clone())])? {
+        locations.insert(record.string(0)?, RowPlaceKey { parent: record.optional(1)? ?? "", rank: record.string(2)? })
+    }
+    for id in row_difference(changes.previous, changes.updated) { let _ = locations.remove(id) }
+    for row in changes.updated.values_view() {
+        locations.insert(row.id.clone(), RowPlaceKey { parent: row.parent.clone() ?? "", rank: row.rank.clone() })
+    }
+    if locations.len() > SYNC_MAX_ROWS { fail sync_too_large() }
+    if locations.is_empty() {
+        let id = uuid()
+        changes.updated.insert(id.clone(), SyncRow { id, rank: initial_rank(0), content: [text_part("")] })
+        return
+    }
+    let ids = Vec.new<str>()
+    for id in locations.keys_view() { ids.push(id.clone()) }
+    let changed = Set.new<str>()
+    resolve_parents(mut locations, ids, mut changed)?
+    resolve_collisions(mut locations, ids, mut changed)?
+    for id in changed.items_view() {
+        let row = if changes.updated.remove(id) is .Some(edit) { edit.clone() }
+        else {
+            let .Some(old) = current_replica(db, id)? else { fail corrupt_data() }
+            if old.document != document { fail corrupt_data() }
+            changes.previous.insert(id.clone(), old.row.clone())
+            old.row.clone()
+        }
+        let .Some(place) = locations.lookup(id) else { fail corrupt_data() }
+        row.parent = if place.parent.is_empty() { .None } else { .Some(place.parent.clone()) }
+        row.rank = place.rank.clone()
+        changes.updated.insert(id.clone(), move row)
+    }
+}

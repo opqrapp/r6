@@ -1,0 +1,116 @@
+namespace outline
+
+// Process events from the single Sparkle session (Native/Updates.m). All effects
+// carry a one-shot reply or a command, never a closure into borrowed Blood data.
+priv fn update_event(mut s: UpdateSession, event: u64, value: u64, text: str, dirty: bool) -> u64 {
+    if event >= 194 && event <= 199 { return update_command(mut s, event, dirty) }
+    if event >= 2 && event <= 5 {
+        let .Ok(item) = try std.json.decode<UpdateVersion>(text) else { return UPDATE_DISMISS }
+        if event == 5 {
+            clear_update_actions(mut s)
+            s.phase = .Scheduled
+            update_pending(mut s, true, item.channel == "beta")
+            s.version = move item
+            return 0
+        }
+        let stage = match event {
+            2 => UpdatePhase.Available
+            3 => UpdatePhase.Downloaded
+            _ => UpdatePhase.Scheduled
+        }
+        return found_update(mut s, item, stage, dirty)
+    }
+    match event {
+        1 => {
+            if s.phase == .Idle || s.phase == .Available || s.phase == .Failed {
+                reset_update(mut s)
+                s.phase = .Checking
+            }
+        }
+        6 => update_pending(mut s, true, value == 1)
+        7 => {
+            s.cancel = true
+            s.expected = 0
+            s.received = 0
+            s.phase = .Downloading
+            s.message = ""
+        }
+        8 => if s.phase == .Downloading { s.expected = value }
+        9 => if s.phase == .Downloading {
+            if value > u64.MAX - s.received { s.expected = 0 }
+            else { s.received += value }
+        }
+        10 => if s.phase == .Downloading || s.phase == .Preparing {
+            s.phase = .Preparing
+            s.cancel = false
+        }
+        11 => if s.phase == .Preparing {
+            s.prepared = true
+            s.decision = true
+            s.phase = .Ready
+            return UPDATE_HOLD
+        }
+        12 => update_failure(mut s, text)
+        13 => {
+            update_pending(mut s, false, false)
+            if value == 1 { reset_update(mut s) }
+            else if s.phase == .Checking || s.phase == .Restarting { update_failure(mut s, text) }
+        }
+        14 => {
+            let manual = s.phase == .Checking && s.version.build.is_empty()
+            reset_update(mut s)
+            if manual { return UPDATE_ALERT }
+        }
+        15 => reset_update(mut s)
+        16 | 17 => {
+            if event == 16 || s.phase == .Downloading || s.phase == .Preparing || s.phase == .Restarting {
+                update_pending(mut s, false, false)
+                reset_update(mut s)
+            }
+        }
+        _ => {}
+    }
+    0
+}
+
+@export("hg_update_open")
+pub fn update_open(settings: [u8]) -> u64 {
+    let .Ok(json) = try std.text.from_utf8_slice(settings) else { return 0 }
+    let .Ok(host) = try std.json.decode<UpdateHost>(json) else { return 0 }
+    std.hot.box_new(UpdateSession { host })
+}
+
+@export("hg_update_close")
+pub fn update_close(h: u64) -> bool { std.hot.try_box_drop<UpdateSession>(h) }
+
+@export("hg_update_event")
+pub fn on_update_event(h: u64, event: u64, value: u64, data: [u8], flags: u64) -> u64 {
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return 0 }
+    std.hot.try_with_box_mut<UpdateSession, u64>(h) { mut s =>
+        s.busy = (flags & 1) != 0
+        s.can_check = (flags & 2) != 0
+        s.allows_auto = (flags & 4) != 0
+        s.automatic = (flags & 8) != 0
+        update_event(mut s, event, value, text, (flags & 16) != 0)
+    } ?? 0
+}
+
+@export("hg_update_flag")
+pub fn update_flag(h: u64, key: u64) -> bool {
+    std.hot.try_with_box<UpdateSession, bool>(h) { s =>
+        match key {
+            1 => s.host.beta
+            2 => update_can_switch(s)
+            3 => s.decision
+            4 => s.cancel
+            5 => s.automatic
+            _ => false
+        }
+    } ?? false
+}
+
+@export("hg_update_feed")
+pub fn update_feed_url(h: u64, mut out: [u8]) -> u64 {
+    let url = std.hot.try_with_box<UpdateSession, str>(h) { s => update_feed(s.host.beta) } ?? ""
+    write(url, mut out)
+}

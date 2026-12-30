@@ -1,0 +1,112 @@
+namespace outline
+
+priv fn indexed_package(mut b: Backend, remote: AccountWorkspace, recovery: bool)
+    -> WorkspaceCopy needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let path = library_destination(b.library, remote.name)?
+    let space = open_package(path, true, false)?
+    defer close_package(space)
+    let _ = create_entry(space, "document", if recovery { "비교용" } else { "기본" }, .None, [], .None)?
+    enable_sync(space.db, choose_binding(b.api, b.profile, remote)?, true)?
+    let item = verified_copy(b.profile, b.api, remote, path)?
+    if recovery {
+        item.isRecovery = .Some(true)
+        item.isDefault = .None
+    }
+    remember_copy(mut b.library, item)?
+    item
+}
+
+priv fn exercise_reopen() needs { Disk, SQLite, RankEntropy, Defaults, WorktreeFixture, Workers, AuthHost } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let org = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: org.id.clone(), organizations: [org.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile, library: load_library(app, api, suite)?, phase: "ready" }
+    defer release_spaces(mut b)
+    let remote = AccountWorkspace { id: uuid(), name: "현재", org: org.id.clone(), published: false, migrate: false }
+    let primary = indexed_package(mut b, remote, false)?
+    let recovery = indexed_package(mut b, remote, true)?
+    let previous = remote.clone()
+    previous.id = uuid()
+    previous.name = "이전"
+    previous.primary = .Some(true)
+    let _ = indexed_package(mut b, previous, false)?
+    b.available = [previous]
+    remote.primary = .Some(true)
+    cache_remote(mut b, remote)?
+    assert b.spaces.len() == 2
+    b.library = load_library(app, api, suite)?
+    b.available.clear()
+    rebuild_choices(mut b)?
+    let selected = primary_key(b)
+    assert selected != 0 && b.spaces[space_index(b, selected)?].id == primary.localID
+    activate_choice(mut b, selected)?
+    let alias = "$root/상위"
+    assert WorktreeFixture.link(std.bytes.of_str(directory_of(primary.path)), std.bytes.of_str(alias), false)
+    assert requested_copy_key(mut b, "$alias/현재.r6workspace")? == selected
+    let link = "$root/사본.r6workspace"
+    assert WorktreeFixture.link(std.bytes.of_str(primary.path), std.bytes.of_str(link), false)
+    assert (try requested_copy_key(mut b, link)) is .Err(_)
+    assert (try requested_copy_key(mut b, "$root/다른.r6workspace")) is .Err(_)
+    let request = PanelRequest { window: 0, panel: 10, command: 239, target: 0, text: recovery.path.clone(), ranges: [] }
+    // A fresh server reply may reference the primary remote ID but must open the exact requested package.
+    b.admin.stage = "open"
+    let _ = accept_admin(mut b, request, 0, LibraryReply { choice: .Some(remote.clone()) })?
+    let opened = current_space(b)?
+    assert opened.recovery && opened.id == recovery.localID && db_entries(opened.db)?[0].name == "비교용"
+    assert requested_copy_key(mut b, recovery.path)? == opened.key && b.spaces.len() == 3
+    assert primary_key(b) == selected
+    b.offline = true
+    request.text = primary.path.clone()
+    let _ = begin_admin(mut b, 0, request)?
+    assert current_space(b)?.id == primary.localID && db_entries(current_space(b)?.db)?[0].name == "기본"
+    let _ = b.library.denied.insert(remote.id.clone())
+    assert (try requested_copy_key(mut b, recovery.path)) is .Err(_)
+}
+
+test "indexed recovery packages reopen by path without replacing the personal default on restart" {
+    provide { Disk, SQLite, RankEntropy, Defaults, WorktreeFixture, Workers, AuthHost } {
+        if (try exercise_reopen()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+priv fn exercise_legacy_account() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let old = open_package("$root/기존.r6workspace", true, false)?
+    defer close_package(old)
+    let _ = create_entry(old, "document", "이전 초안", .None, [], .None)?
+    let api = AccountAPI { server: "https://example.org", token: "test", user: uuid() }
+    let binding = SyncBinding { server: api.server.clone(), workspace: uuid() }
+    assert (try enable_sync(old.db, binding, false)) is .Err(_)
+    assert db_binding(old.db)?.is_none()
+    enable_sync(old.db, binding, true)?
+    let payload = pending_sync(old.db)?
+    let item = WorkspaceCopy { path: old.root.clone(), name: old.name.clone(), localID: old.id.clone(),
+                               organizationID: uuid(), requestID: uuid(), remoteID: .Some(binding.workspace.clone()) }
+    let space = local_choice(item, api)
+    assert (try open_choice(app, api, mut space)) is .Err(issue) && issue.message.contains("이전 계정")
+    assert payload.is_some() && pending_sync(old.db)? == payload && db_binding(old.db)? == .Some(binding.clone())
+    let owner = WorkspaceAccount { user: api.user.clone(), org: item.organizationID.clone(), local_only: false }
+    db_install_account(old.db, owner)?
+    binding.account = .Some(owner)
+    let other = api.clone()
+    other.user = uuid()
+    assert (try open_choice(app, other, mut space)) is .Err(_)
+    assert (try sync_request(other, binding, "GET", "events", 128)) is .Err(issue) && issue.code == 401
+    assert pending_sync(old.db)? == payload && sync_cursor(old.db)? == 0
+    open_choice(app, api, mut space)?
+    defer release_choice(space)
+    assert db_binding(space.db)? == .Some(binding) && pending_sync(space.db)? == payload
+}
+
+test "legacy account checks preserve unclaimed edits and reject the wrong owner before opening a writer" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try exercise_legacy_account()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

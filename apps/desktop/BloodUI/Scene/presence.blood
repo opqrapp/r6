@@ -2,7 +2,7 @@ namespace outline
 
 // Send only the committed selection. AppKit may replace a span covering multiple
 // rows with a provisional Hangul syllable, whose offsets exist only on this Mac.
-@derive(std.Json)
+@derive(Eq, std.Json)
 priv struct LocalSelection {
     row: u64
     offset: u64

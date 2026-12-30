@@ -1,0 +1,110 @@
+namespace outline
+
+@derive(std.Json)
+priv struct AccountWorkspacePage {
+    workspaces: Vec<AccountWorkspace>
+    nextCursor: Option<str> = .None
+}
+
+priv fn check_account_workspace(value: AccountWorkspace, org: str, trash: bool) fails { Issue } {
+    if !is_uuid(value.id) || !account_uuid(value.org) || (!org.is_empty() && org != value.org) ||
+       (value.deleted ?? false) != trash || (value.revision ?? 0) < 0 || value.name.is_empty() {
+        fail invalid_account()
+    }
+    if value.document is .Some(id) {
+        if !is_uuid(id) || value.role.is_none() || value.role == .Some("owner") { fail invalid_account() }
+    }
+    if value.role is .Some(role) {
+        if !collaboration_role(role) || (role != "owner" && value.manage == .Some(true)) { fail invalid_account() }
+    }
+    if value.inherited == .Some(true) && (value.role != .Some("editor") || value.document.is_some()) {
+        fail invalid_account()
+    }
+}
+
+priv fn account_workspace_path(org: str, trash: bool, after: str) -> str {
+    let query = ""
+    if !org.is_empty() { login_parameter(mut query, "organization", org) }
+    if trash { login_parameter(mut query, "trash", "1") }
+    if !after.is_empty() { login_parameter(mut query, "after", after) }
+    if query.is_empty() { "workspaces" } else { "workspaces?$query" }
+}
+
+priv fn append_workspace_page(mut result: Vec<AccountWorkspace>, mut seen: Set<str>, move page: AccountWorkspacePage,
+                              org: str, trash: bool, local: bool, cursor: str) -> str fails { Issue } {
+    for value in move page.workspaces {
+        check_account_workspace(value, org, trash)?
+        if (!value.published && !local) || !seen.insert(value.id.clone()) { fail invalid_account() }
+        if result.len() >= 10000 { fail account_size() }
+        result.push(move value)
+    }
+    let next = page.nextCursor ?? ""
+    if next.len() > 1024 || (!next.is_empty() && next == cursor) { fail invalid_account() }
+    next
+}
+
+priv fn account_workspaces(api: AccountAPI, org: str, trash: bool) -> Vec<AccountWorkspace> needs { HTTP } fails { Issue } {
+    let workspaces = Vec.new<AccountWorkspace>()
+    let seen = Set.new<str>()
+    let cursor = ""
+    // Even an empty page can advance the cursor past unpublished rows.
+    for _ in 0..512 {
+        let path = account_workspace_path(org, trash, cursor)
+        let bytes = account_http(api, "GET", path, "")?
+        let page = account_decode<AccountWorkspacePage>(bytes)?
+        cursor = append_workspace_page(mut workspaces, mut seen, move page, org, trash, api.local, cursor)?
+        if cursor.is_empty() { return workspaces }
+    }
+    fail account_size()
+}
+
+priv fn account_default_workspace(api: AccountAPI, org: str) -> AccountWorkspace needs { HTTP } fails { Issue } {
+    let bytes = account_http(api, "POST", "workspaces/default", "")?
+    let result = account_decode<AccountWorkspace>(bytes)?
+    check_account_workspace(result, org, false)?
+    result
+}
+
+priv fn account_workspace(api: AccountAPI, id: str) -> AccountWorkspace needs { HTTP } fails { Issue } {
+    if !is_uuid(id) { fail invalid_account() }
+    let bytes = account_http(api, "GET", "workspaces/$id", "")?
+    let result = account_decode<AccountWorkspace>(bytes)?
+    check_account_workspace(result, "", false)?
+    if result.id != id { fail invalid_account() }
+    result
+}
+
+@derive(std.Json)
+priv struct RegisterWorkspace { organizationID: str, name: str, requestID: str }
+
+priv fn account_register(api: AccountAPI, org: str, name: str, request_id: str) -> AccountWorkspace needs { HTTP } fails { Issue } {
+    let registration = RegisterWorkspace { organizationID: org.clone(), name: name.clone(), requestID: request_id.clone() }
+    let bytes = account_http(api, "POST", "workspaces", std.json.encode(registration))?
+    let result = account_decode<AccountWorkspace>(bytes)?
+    check_account_workspace(result, org, false)?
+    result
+}
+
+@derive(std.Json)
+priv struct UpdateWorkspace {
+    revision: i64
+    @std.Json(omit_empty)
+    name: Option<str> = .None
+    @std.Json(omit_empty)
+    deleted: Option<bool> = .None
+}
+
+priv fn account_update_workspace(api: AccountAPI, workspace: AccountWorkspace, name: Option<str>,
+                                 deleted: Option<bool>) -> AccountWorkspace needs { HTTP } fails { Issue } {
+    if !is_uuid(workspace.id) || workspace.manage != .Some(true) || name.is_some() == deleted.is_some() {
+        fail invalid_account()
+    }
+    let .Some(revision) = workspace.revision else { fail invalid_account() }
+    let update = UpdateWorkspace { revision, name: name.clone(), deleted }
+    let bytes = account_http(api, "PATCH", "workspaces/${workspace.id}", std.json.encode(update))?
+    let result = account_decode<AccountWorkspace>(bytes)?
+    check_account_workspace(result, workspace.org, deleted ?? false)?
+    if result.id != workspace.id || (result.revision ?? -1) < revision { fail invalid_account() }
+    if name is .Some(title) && title != result.name { fail invalid_account() }
+    result
+}

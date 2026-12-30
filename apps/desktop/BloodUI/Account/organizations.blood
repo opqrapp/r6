@@ -1,0 +1,81 @@
+namespace outline
+
+@derive(std.Json, Eq)
+priv struct OrganizationMember { userID: str, email: str, role: str }
+
+@derive(std.Json)
+priv struct OrganizationRoster { members: Vec<OrganizationMember> }
+
+@derive(std.Json)
+priv struct OrganizationName { name: str }
+
+priv fn organization_path(id: str) -> str fails { Issue } {
+    if !is_uuid(id) { fail invalid_account() }
+    "organizations/$id"
+}
+
+priv fn organization_request(api: AccountAPI, method: str, path: str, body: str) -> Vec<u8> needs { HTTP } fails { Issue } {
+    let problem = match try account_http(api, method, path, body) {
+        .Ok(bytes) => { return bytes }
+        .Err(issue) => issue
+    }
+    let reason = match problem.code {
+        404 => if method == "POST" { "현재 서버에서는 조직을 만들 수 없습니다." }
+               else { "조직이나 멤버를 찾을 수 없거나 접근 권한이 없습니다." }
+        403 => "이 조직에서 해당 작업을 할 권한이 없습니다."
+        409 => if method == "GET" || path.contains("/members/") { "멤버 정보가 바뀌었습니다. 조직 목록을 새로 고쳐 주세요." }
+               else if method == "POST" { "이미 같은 이름의 조직을 관리하고 있습니다. 조직 목록을 새로고침해 확인하세요." }
+               else { "조직에 남은 항목이 있습니다. 항목을 만든 기기에서 등록과 동기화를 마친 뒤 탐색기에서 모두 휴지통으로 옮겨 주세요." }
+        507 => "계정당 조직 수 또는 조직당 멤버 수 한도에 도달했습니다."
+        _ => { fail problem }
+    }
+    fail Issue { message: reason, code: problem.code }
+}
+
+priv fn organization_create(api: AccountAPI, name: str) -> AccountOrganization needs { HTTP, AuthHost } fails { Issue } {
+    let title = account_name(name, false)?
+    let body = std.json.encode(OrganizationName { name: title.clone() })
+    let bytes = organization_request(api, "POST", "organizations", body)?
+    let group = account_decode<AccountOrganization>(bytes)?
+    if !is_uuid(group.id) || group.name != title || group.role != "admin" { fail invalid_account() }
+    group
+}
+
+priv fn organization_delete(api: AccountAPI, id: str) needs { HTTP } fails { Issue } {
+    let _ = organization_request(api, "DELETE", organization_path(id)?, "")?
+}
+
+priv fn organization_leave(api: AccountAPI, id: str) needs { HTTP } fails { Issue } {
+    if !is_uuid(api.user) { fail invalid_account() }
+    let path = organization_path(id)?
+    let _ = organization_request(api, "DELETE", "$path/members/${api.user}", "")?
+}
+
+priv fn organization_roster(user: str, input: [u8]) -> Vec<OrganizationMember> fails { Issue } {
+    let result = account_decode<OrganizationRoster>(input)?
+    if result.members.len() > 128 { fail invalid_account() }
+    let ids = Set.new<str>()
+    let admin = false
+    for member in result.members {
+        if !ids.insert(member.userID.clone()) || !valid_member(member.userID, member.email) { fail invalid_account() }
+        if member.role == "admin" { admin = true }
+        else if member.role != "member" { fail invalid_account() }
+    }
+    if !admin || !ids.contains(user) { fail invalid_account() }
+    std.mem.take(mut result.members)
+}
+
+priv fn organization_members(api: AccountAPI, id: str) -> Vec<OrganizationMember> needs { HTTP } fails { Issue } {
+    let path = organization_path(id)?
+    let bytes = organization_request(api, "GET", "$path/members", "")?
+    organization_roster(api.user, bytes)?
+}
+
+priv fn organization_remove(api: AccountAPI, id: str, member: str) -> Vec<OrganizationMember> needs { HTTP } fails { Issue } {
+    if !is_uuid(member) || member == api.user { fail invalid_account() }
+    let path = organization_path(id)?
+    let bytes = organization_request(api, "DELETE", "$path/members/$member", "")?
+    let roster = organization_roster(api.user, bytes)?
+    for other in roster { if other.userID == member { fail invalid_account() } }
+    roster
+}
