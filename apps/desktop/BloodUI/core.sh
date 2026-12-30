@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-out="$PWD/.build/desktop-blood"
+case "${1:-}" in ""|--test|--release|--check) ;; *) echo "지원하지 않는 빌드 옵션 $1" >&2; exit 2 ;; esac
+mode=${1:-dev}
+out="$PWD/.build/desktop-blood/${mode#--}"
 src="$PWD/apps/desktop/BloodUI"
 mkdir -p "$out"
 stage=$(mktemp -d "$out/outline.XXXXXXXX")
@@ -32,8 +34,24 @@ if [[ ${1:-} == --test ]]; then
     cp "$src/Core/package.blood" "$stage/"
 fi
 cd "$stage"
+if [[ -z ${1:-} ]]; then
+    # Only a successful dev build with exactly the same staged inputs is reusable.
+    key=$({
+        blood --version
+        (cd -P "$(xcrun --show-sdk-path)" && pwd)
+        xcrun clang --version
+        shasum -a 256 "$src/core.sh" ./*.blood
+    } | shasum -a 256)
+    if [[ -s "$out/liboutline.a" && -s "$out/outline.h" && -f "$out/core.key" &&
+          "$(<"$out/core.key")" == "$key" ]]; then exit 0; fi
+fi
 blood check
 blood lint
 if [[ ${1:-} == --check ]]; then exit; fi
 blood build outline --release --target macos-arm64 --emit staticlib \
-  --emit-header "$out/outline.h" -o "$out/liboutline.a"
+  --emit-header outline.h -o liboutline.a
+# A changed implementation rarely changes the Swift bridging header.
+rm -f "$out/core.key"
+if ! cmp -s outline.h "$out/outline.h"; then mv outline.h "$out/"; fi
+mv liboutline.a "$out/"
+if [[ -z ${1:-} ]]; then printf '%s\n' "$key" > "$out/core.key"; fi
