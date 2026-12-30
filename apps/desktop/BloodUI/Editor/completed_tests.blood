@@ -1,0 +1,154 @@
+namespace outline
+
+test "completed filter preserves hidden branches through IME, undo and clipboard" {
+    let doc = Buffer { id: 2, input: branch_sample() }
+    doc.input.saved.tree.rows[1].style = 10
+    let original = document_data(doc.input)
+    assert set_completed_filter(mut doc.input, true)
+    assert doc.input.base.text == "회의\n기록\n결정\n금요일"
+    assert document_data(doc.input) == original
+    assert !insert_input(mut doc.input, "수정", Span { start: 1, len: 3 })
+    assert enter_branches(mut doc.input)
+    assert plain_rows(doc) == "회의"
+    assert !edit_branches(mut doc.input, 10)
+    assert leave_branches(mut doc.input, false)
+    assert mark_input(mut doc.input, "설", caret_at(1), caret_at(u64.MAX))
+    assert !set_completed_filter(mut doc.input, false)
+    assert finish_mark(mut doc.input)
+    assert doc.input.base.text.starts_with("설회의") && !doc.input.base.text.contains("참석자")
+    assert history_step(mut doc.input, false) && document_data(doc.input) == original
+    assert doc.input.saved.hide_completed && !doc.input.base.text.contains("참석자")
+    assert set_completed_filter(mut doc.input, false)
+    assert doc.input.base.text.contains("참석자")
+}
+
+test "completed filter leaves an immutable empty projection and reveals search hits" {
+    let s = branch_sample()
+    s.saved.tree.rows[0].style = 9
+    assert focus_selection(mut s, 0)
+    assert set_completed_filter(mut s, true)
+    assert edit_command(mut s, 42, 0, 0, "")
+    assert s.base.filtered_empty && s.base.text.is_empty() && s.saved.tree.rows.len() == 5
+    assert !edit_command(mut s, 40, 10, 0, "")
+    assert !insert_input(mut s, "편집", caret_at(0))
+    assert history_step(mut s, false) && s.base.text == "회의\n참석자"
+    assert history_step(mut s, true) && s.base.filtered_empty
+    jump_to_row(mut s, 2)
+    assert !s.saved.hide_completed && s.saved.selection.span.start == 3
+}
+
+test "completed filter remains local to one split and persists by tab identity" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.ready = true
+        app.shell = shell_fixture()
+        let s = branch_sample()
+        s.saved.tree.rows[0].style = 10
+        app.docs.push(Buffer { id: 2, input: move s })
+        app.width = 1200.0
+        reflow(mut app)
+        let first = current_tab(app.shell)
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        let second = current_tab(app.shell)
+        assert set_completed_filter(mut app.docs[1].input, true)
+        reflow(mut app)
+        assert app.layout.lines.len() == 3 && app.others[0].layout.lines.len() == 5
+        assert select_tab(mut app.shell, first)
+        reflow(mut app)
+        assert app.layout.lines.len() == 5 && app.others[0].layout.lines.len() == 3
+        let (_, snapshot) = archive_windows(app)
+        let .Some(archive) = snapshot else { assert false; return }
+        let .Some(hidden) = archive.hidden else { assert false; return }
+        assert hidden == [second]
+    }
+}
+
+test "completed filter keeps markdown completion a single undoable step" {
+    let s = branch_sample()
+    s.markdown = true
+    assert set_completed_filter(mut s, true)
+    assert move_input(mut s, units(s.base.text) - 3, 0)
+    assert insert_input(mut s, "[x]", caret_at(u64.MAX))
+    assert markdown_input(mut s, " ", caret_at(u64.MAX))
+    assert !s.base.text.contains("금요일")
+    assert history_step(mut s, false)
+    assert s.base.text.ends_with("[x]금요일")
+}
+
+test "completed filter supports Command-Return without splitting selected text" {
+    let s = branch_sample()
+    assert move_input(mut s, 1, 1)
+    assert new_outline_row(mut s, false)
+    assert s.base.text.starts_with("회의\n\n참석자")
+    assert s.saved.tree.rows[1].depth == 1
+    assert history_step(mut s, false)
+    assert toggle_fold(mut s, 1)
+    assert new_outline_row(mut s, false)
+    assert s.saved.tree.rows[2].depth == 0
+    assert s.saved.tree.rows[1].text == "참석자"
+}
+
+test "completed filter defers clicked checkboxes, protects IME and ignores recycled timers" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.ready = true
+        app.shell = shell_fixture()
+        let s = branch_sample()
+        s.saved.tree.rows[0].style = 9
+        assert set_completed_filter(mut s, true)
+        assert toggle_task(mut s, 1) && s.saved.tree.rows[0].style == 10
+        assert s.base.text.starts_with("회의\n참석자")
+        app.docs.push(Buffer { id: 2, input: move s })
+        reflow(mut app)
+        let tab = current_tab(app.shell)
+        let revision = completion_revision(app)
+        assert revision > 0 && !end_completion_delay(mut app, revision, tab + 1, 625)
+        assert mark_input(mut app.docs[1].input, "한", caret_at(1), caret_at(u64.MAX))
+        assert !end_completion_delay(mut app, revision, tab, 625)
+        assert finish_mark(mut app.docs[1].input)
+        assert !end_completion_delay(mut app, revision, tab, 625)
+        assert app.docs[1].input.base.text.starts_with("한회의")
+        let next = completion_revision(app)
+        assert next_due(mut app.docs[1].input, 1000, true) == 1625
+        assert next > revision && end_completion_delay(mut app, next, tab, 1625)
+        assert !app.docs[1].input.base.text.contains("한회의")
+        assert history_step(mut app.docs[1].input, false) && completion_revision(app) == 0
+        assert history_step(mut app.docs[1].input, false)
+        assert app.docs[1].input.base.text.starts_with("회의")
+    }
+}
+
+test "completed filter can retract the check before the delay expires" {
+    let s = branch_sample()
+    s.saved.tree.rows[0].style = 9
+    assert set_completed_filter(mut s, true)
+    assert toggle_task(mut s, 1) && s.saved.waiting_rows == [1u64]
+    assert toggle_task(mut s, 1) && s.saved.waiting_rows.is_empty()
+    assert !hide_waiting(mut s) && s.base.text.starts_with("회의")
+}
+
+test "independent completion deadlines keep the next checked branch visible" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.ready = true
+        app.shell = shell_fixture()
+        let s = branch_sample()
+        s.saved.tree.rows[0].style = 9
+        s.saved.tree.rows[2].style = 9
+        assert set_completed_filter(mut s, true) && toggle_task(mut s, 1)
+        assert next_due(mut s, 200, false) == 825
+        assert toggle_task(mut s, 3) && next_due(mut s, 400, false) == 825
+        app.docs.push(Buffer { id: 2, input: move s })
+        reflow(mut app)
+        let tab = current_tab(app.shell)
+        let revision = completion_revision(app)
+        assert !end_completion_delay(mut app, revision, tab, 824)
+        assert end_completion_delay(mut app, revision, tab, 825)
+        assert app.docs[1].input.base.text.starts_with("기록")
+        assert next_due(mut app.docs[1].input, 900, false) == 1025
+        assert end_completion_delay(mut app, revision, tab, 1025)
+        assert app.docs[1].input.base.text.starts_with("결정")
+        assert completion_revision(app) == 0
+    }
+}

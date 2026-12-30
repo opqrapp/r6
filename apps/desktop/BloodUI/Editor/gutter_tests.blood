@@ -1,0 +1,228 @@
+namespace outline
+
+test "document and gutter geometry match the 18 point compact page and its scaled variants" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "맥" },
+            Row { id: 2, depth: 1, text: "검색 범위 정하기" },
+            Row { id: 3, depth: 1, text: "완료", style: 10 },
+            Row { id: 4, depth: 2, text: "다음", style: 7 },
+            Row { id: 5, depth: 0, text: "다음 회의" }
+        ], caret_at(0), [])
+        let layout = empty_layout()
+        layout_input(mut layout, doc.input, 888.0, 18.0)
+        assert layout.lines.len() == 5 && layout.lines[0].baseline == 20.0
+        for i in 0..5 {
+            let line: view Fragment = layout.lines[i]
+            assert line.h == 24.0 && line.y == 6.0 + 30.0 * i.to_f64()
+            assert line.gutter.completed == (i == 3)
+        }
+        assert layout.lines[0].x == 51.0 && layout.lines[1].x == 75.0
+        assert layout.lines[2].x == 101.0 && layout.lines[3].x == 115.0
+        assert row_grip(layout.lines[0], 0, 33.0, 18.0) == BULLET_GRIP
+        assert row_grip(layout.lines[0], 0, 18.0, 18.0) == DISCLOSURE_GRIP
+        assert row_grip(layout.lines[2], 0, 84.0, 78.0) == CHECKBOX_GRIP
+        let out = Vec.new<Draw>()
+        draw_page(mut out, doc.input, layout, area(0.0, 68.0, 888.0, 600.0), 0.0, 0.0, false, false, false, false)
+        let guide = false
+        let bullet = false
+        for item in out {
+            let _ = scene_rgb(item.color, false)
+            let _ = scene_rgb(item.color, true)
+            if item.rect.x == 32.5 && item.rect.y == 101.0 && item.rect.h == 30.0 { guide = true }
+            if item.radius == 3.5 && item.rect.x == 29.5 && item.rect.y == 82.5 { bullet = true }
+        }
+        assert guide && bullet
+        layout_input(mut layout, doc.input, 888.0, 12.0)
+        assert layout.lines[0].h == 16.0 && layout.lines[1].y == 28.0
+        layout_input(mut layout, doc.input, 888.0, 24.0)
+        assert layout.lines[0].h == 32.0 && layout.lines[1].y == 46.0
+    }
+}
+
+test "numbered lists widen at ten and keep ordinals when narrowed to one branch" {
+    provide { GlyphMeasure } {
+        let rows = Vec.new<Row>()
+        for i in 0..11 { rows.push(Row { id: i + 1, depth: 0, text: "item", style: 8 }) }
+        let tree = Tree { rows, next_id: 12 }
+        let layout = empty_layout()
+        layout_page(mut layout, project(tree, []), tree, 600.0)
+        assert layout.lines[8].x == 77.0 && layout.lines[9].x == 87.0
+        assert layout.lines[9].gutter.number == 10
+        layout_page(mut layout, project_at(tree, [], 10), tree, 600.0)
+        assert layout.lines.len() == 1 && layout.lines[0].gutter.number == 10
+        tree.rows[0].style = 0
+        layout_page(mut layout, project_at(tree, [], 10), tree, 600.0)
+        assert layout.lines[0].x == 77.0 && layout.lines[0].gutter.number == 9
+    }
+}
+
+test "disclosure folds while an ordinary bullet focuses without a drag below eight points" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "parent" },
+            Row { id: 2, depth: 1, text: "child" },
+            Row { id: 3, depth: 0, text: "sibling" }
+        ], caret_at(0), [])
+        let app = empty_editor()
+        app.docs.push(Buffer { id: 10, input: doc.input.clone() })
+        app.active = 1
+        app.ready = true
+        app.writable = true
+        app.bounds = area(0.0, 68.0, 800.0, 360.0)
+        layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
+        assert hover_grip(app, 18.0, 86.0) == 1
+        assert pointer_down(mut app, marker_event(20, 0, 18.0, 86.0))
+        assert drop_row(mut app, marker_event(22, 0, 18.0, 86.0))
+        assert app.docs[1].input.saved.folded.contains(1) && app.docs[1].input.saved.focus == 0
+        layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
+        assert pointer_down(mut app, marker_event(20, 0, 33.0, 86.0))
+        assert drag_row(mut app, marker_event(21, 0, 39.0, 86.0))
+        assert !app.row_dragged && app.row_target.is_none()
+        assert drop_row(mut app, marker_event(22, 0, 39.0, 86.0))
+        assert app.docs[1].input.saved.focus == 1 && app.docs[1].input.saved.folded.is_empty()
+        assert app.docs[1].input.base.lines.len() == 2
+        layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
+        assert row_grip(app.layout.lines[0], 1, 33.0, 18.0) == DISCLOSURE_GRIP
+    }
+}
+
+test "external link buttons reserve inline space while plain text clicks keep editing" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        let text = "https://example.org 다음 https://example.net"
+        app.docs.push(Buffer { id: 10, input: ready_input(text) })
+        app.active = 1
+        app.ready = true
+        app.writable = true
+        app.bounds = area(0.0, 68.0, 800.0, 360.0)
+        layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
+        assert app.layout.lines[0].buttons.len() == 2
+        assert app.layout.lines[0].buttons[0].reserve && !app.layout.lines[0].buttons[1].reserve
+        let first = link_box(app.layout.lines[0], app.layout.lines[0].buttons[0], 6.0)
+        assert first.w == 21.0 && first.x + first.w == caret_box(app.layout, units("https://example.org")).x
+        assert pointer_down(mut app, marker_event(20, 0, 60.0, 86.0))
+        assert app.effect == 0
+        assert pointer_down(mut app, marker_event(20, 0, first.x + 3.0, 86.0))
+        assert app.effect == 200 && app.payload == "https://example.org"
+        app.effect = 0
+        assert pointer_down(mut app, marker_event(20, 4, 60.0, 86.0))
+        assert app.effect == 200
+    }
+}
+
+test "code tabs occupy four monospace characters and the next glyph shares its caret position" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: code_lines("\tlet\n    let"), style: CODE_STYLE }
+        ], caret_at(0), [])
+        let layout = empty_layout()
+        layout_input(mut layout, doc.input, 500.0, 18.0)
+        assert layout.lines.len() == 2
+        assert std.f64.abs(layout.lines[0].positions[1] - layout.lines[1].positions[4]) < 0.1
+        let out = Vec.new<Draw>()
+        draw_fragment(mut out, layout.lines[0], 500.0, 38.0, false, false)
+        let label: view Draw = out[out.len() - 1]
+        assert label.text == "let" && label.rect.x == caret_box(layout, 1).x
+    }
+}
+
+test "a marked syllable has a separate fill and no persistent style after commit" {
+    provide { GlyphMeasure } {
+        let s = ready_input("앞뒤")
+        assert mark_input(mut s, "한", caret_at(1), caret_at(1))
+        let layout = empty_layout()
+        layout_input(mut layout, s, 600.0, 18.0)
+        let out = Vec.new<Draw>()
+        draw_page(mut out, s, layout, area(0.0, 68.0, 600.0, 360.0), 0.0, 0.0, true, true, false, false)
+        let marked = false
+        let ink = false
+        for command in out {
+            if command.color == MARKED_BACKGROUND {
+                assert command.rect.y == 74.0 && command.rect.h == 24.0
+                assert command.rect.x == caret_box(layout, 1).x
+                assert command.rect.x + command.rect.w == caret_box(layout, 2).x
+                marked = true
+            }
+            if command.text == "한" && command.color == BLOCK_INK { ink = true }
+        }
+        assert marked && ink && s.saved.runs.is_empty()
+        assert finish_mark(mut s) && s.saved.runs.is_empty()
+        layout_input(mut layout, s, 600.0, 18.0)
+        assert layout.lines[0].runs.is_empty()
+        assert history_step(mut s, false) && s.base.text == "앞뒤"
+    }
+}
+
+test "large heading ascenders and the code block share one vertical grid" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "한글 입력 처리", style: 1 },
+            Row { id: 2, depth: 0, text: "조합 범위" },
+            Row { id: 3, depth: 0, text: "입력 순서", style: 2 },
+            Row { id: 4, depth: 0, text: "첫째", style: 10 },
+            Row { id: 5, depth: 0, text: "둘째", style: 9 },
+            Row { id: 6, depth: 0, text: "조합 처리 예시", style: 2 },
+            Row { id: 7, depth: 0, text: code_lines("if input {\n    return\n}"), style: CODE_STYLE }
+        ], caret_at(0), [])
+        let layout = empty_layout()
+        layout_input(mut layout, doc.input, 888.0, 18.0)
+        let centers = [93.0f64, 130.0, 164.5, 199.0, 229.0, 263.5, 330.0]
+        for i in 0..centers.len() {
+            let line: view Fragment = layout.lines[i]
+            assert 68.0 + line.y + line.h * 0.5 == centers[i]
+        }
+        assert layout.lines[0].baseline == 31.0 && layout.lines[2].baseline == 27.0
+        assert layout.lines[6].x == 65.0 && layout.lines[6].baseline == 21.0
+    }
+}
+
+test "completed counts belong to direct visible parents even with partially hidden children" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "회의" },
+            Row { id: 2, depth: 1, text: "완료", style: 10 },
+            Row { id: 3, depth: 2, text: "하위 완료", style: 10 },
+            Row { id: 4, depth: 1, text: "계속" },
+            Row { id: 5, depth: 2, text: "별도 완료", style: 10 },
+            Row { id: 6, depth: 1, text: "완료 2", style: 10 }
+        ], caret_at(0), [])
+        let app = empty_editor()
+        app.docs.push(Buffer { id: 10, input: doc.input.clone() })
+        app.active = 1
+        app.ready = true
+        app.focused = true
+        app.bounds = area(0.0, 68.0, 800.0, 360.0)
+        assert set_completed_filter(mut app.docs[1].input, true)
+        layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
+        assert app.layout.lines.len() == 2
+        assert app.layout.lines[0].row.hidden_children == 2 && app.layout.lines[0].gutter.expanded
+        assert app.layout.lines[1].row.hidden_children == 1 && !app.layout.lines[1].gutter.expanded
+        assert hidden_bullet(app, 33.0, 86.0) == 1 && hidden_bullet(app, 57.0, 116.0) == 4
+        assert hidden_bullet(app, 68.0, 116.0) == 0
+        app.hidden_hint = 1
+        app.hidden_hint_width = 110.0
+        let out = Vec.new<Draw>()
+        draw_hidden_hint(mut out, app)
+        assert out.len() == 3 && out[2].text == "완료 항목 2개 숨김"
+        assert set_completed_filter(mut app.docs[1].input, false)
+        layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
+        assert app.layout.lines[2].gutter.completed && app.layout.lines[0].row.hidden_children == 0
+        assert hidden_bullet(app, 33.0, 86.0) == 0
+    }
+}
+
+test "composition across parent rows keeps a deeper descendant positioned" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "가" },
+            Row { id: 2, depth: 1, text: "나" },
+            Row { id: 3, depth: 2, text: "다" }
+        ], Span { start: 0, len: 3 }, [])
+        assert mark_input(mut doc.input, "한", caret_at(1), caret_at(u64.MAX))
+        let layout = empty_layout()
+        layout_input(mut layout, doc.input, 800.0, 18.0)
+        assert layout.lines.len() == 2 && layout.lines[1].x == 99.0
+        assert cancel_mark(mut doc.input) && doc.input.base.text == "가\n나\n다"
+    }
+}

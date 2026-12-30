@@ -1,0 +1,79 @@
+namespace outline
+
+priv fn completed_ancestor(rows: Vec<Row>, index: u64) -> bool {
+    let i = index
+    let depth = rows[i].depth
+    while i > 0 && depth > 0 {
+        i -= 1
+        if rows[i].depth >= depth { continue }
+        if rows[i].style == 10 { return true }
+        depth = rows[i].depth
+    }
+    false
+}
+
+priv fn protected_rows(s: Input, start: u64, stop: u64) -> bool {
+    if !s.saved.hide_completed { return false }
+    if s.base.filtered_empty { return true }
+    for i in start..stop {
+        let row: view Row = s.saved.tree.rows[i]
+        if row.style == 10 && !s.saved.waiting_rows.contains(row.id) { return true }
+    }
+    false
+}
+
+priv fn protected_branch(s: Input, first: u64, last: u64) -> bool {
+    if !s.saved.hide_completed { return false }
+    let rows: view Vec<Row> = s.saved.tree.rows
+    let depth = rows[first].depth
+    for i in first..=last { depth = std.num.min(depth, rows[i].depth) }
+    let stop = last + 1
+    while stop < rows.len() && rows[stop].depth > depth { stop += 1 }
+    protected_rows(s, first, stop)
+}
+
+priv fn set_completed_filter(mut s: Input, hide: bool) -> bool {
+    if s.mark.is_some() || s.base.lines.is_empty() || s.saved.hide_completed == hide { return false }
+    s.saved.waiting_rows.clear()
+    s.completion_clock.clear()
+    refresh_filter(mut s, hide)
+}
+
+priv fn refresh_filter(mut s: Input, hide: bool) -> bool {
+    let current = s.saved.selection
+    let end = active_end(current)
+    let line = s.base.lines[line_at(s.base, end)]
+    let range = current.span
+    if !hide && range.len != 0 {
+        let first = s.base.lines[line_at(s.base, range.start)].index
+        let last = s.base.lines[line_at(s.base, range.start + range.len)].index
+        if protected_rows(s, first, last + 1) { range = caret_at(end) }
+    }
+    s.saved.hide_completed = hide
+    let page = project_waiting(s.saved.tree, s.saved.folded, s.saved.focus, hide, s.saved.waiting_rows)
+    let fallback = page.lines[page.lines.len() - 1].start
+    for row in page.lines {
+        if row.index >= line.index { fallback = row.start; break }
+    }
+    let span = mapped(page, s.base, s.saved.tree, range, 1) ?? caret_at(fallback)
+    s.saved.selection = Selection { span }
+    s.branches = BranchSelection {}
+    s.expansion.clear()
+    s.base = move page
+    true
+}
+
+priv fn hidden_safe_copy(s: Input, start: u64, stop: u64) -> Vec<u64> {
+    let rows = Vec.new<u64>()
+    let i = start
+    while i < stop {
+        if s.saved.hide_completed && s.saved.tree.rows[i].style == 10 &&
+           !s.saved.waiting_rows.contains(s.saved.tree.rows[i].id) {
+            i = after(s.saved.tree.rows, i)
+            continue
+        }
+        rows.push(i)
+        i += 1
+    }
+    rows
+}

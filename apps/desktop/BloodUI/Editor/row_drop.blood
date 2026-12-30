@@ -1,0 +1,74 @@
+namespace outline
+
+priv fn drop_line(page: Page, id: u64) -> Option<u64> {
+    for i in 0..page.lines.len() {
+        if page.lines[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+// A trailing newline belongs to the preceding row. If it becomes the last row,
+// its text end replaces the now absent newline.
+priv fn drop_selection(s: Input, page: Page) -> Option<Selection> {
+    let old = s.saved.selection
+    let (first, last) = selected_lines(s)
+    let lo = s.base.lines[first]
+    let hi = s.base.lines[last]
+    let a = drop_line(page, lo.id)?
+    let b = if first == last { a } else { drop_line(page, hi.id)? }
+    let start = page.lines[a].start + (old.span.start - lo.start)
+    let end_column = old.span.start + old.span.len - hi.start
+    let length = units(s.saved.tree.rows[hi.index].text)
+    let end = page.lines[b].start + if b + 1 == page.lines.len() { std.num.min(length, end_column) }
+                                     else { end_column }
+    let left = std.num.min(start, end)
+    let span = Span { start: left, len: std.num.max(start, end) - left }
+    if !valid_page_span(page, span) { return .None }
+    let anchor = if old.anchor == u64.MAX { u64.MAX } else if old.anchor == old.span.start { start } else { end }
+    .Some(Selection { span, anchor })
+}
+
+// Preserve the original endpoints. Crossing two row boundaries selects the
+// intervening rows, reversing the direction of the next Shift-arrow.
+priv fn drop_branches(s: Input, page: Page) -> BranchSelection {
+    let prior: view BranchSelection = s.branches
+    if prior.ids.is_empty() { return BranchSelection {} }
+    if prior.anchor == prior.end { return s.branches.clone() }
+    let .Some(a) = drop_line(s.base, prior.anchor) else { return BranchSelection {} }
+    let .Some(b) = drop_line(s.base, prior.end) else { return BranchSelection {} }
+    let upwards = b < a
+    let .Some(first) = drop_line(page, s.base.lines[std.num.min(a, b)].id) else { return BranchSelection {} }
+    let .Some(last) = drop_line(page, s.base.lines[std.num.max(a, b)].id) else { return BranchSelection {} }
+    if last < first {
+        upwards = !upwards
+        if last + 1 == first { last = first }
+        else {
+            let previous = first
+            first = last + 1
+            last = previous - 1
+        }
+    }
+    let ids = Vec.with_capacity<u64>(last - first + 1)
+    for i in first..=last { ids.push(page.lines[i].id) }
+    let start = page.lines[first].id
+    let stop = page.lines[last].id
+    BranchSelection {
+        anchor: if upwards { stop } else { start },
+        end: if upwards { start } else { stop },
+        ids
+    }
+}
+
+priv fn drop_branch(mut s: Input, source: u64, target: u64, placement: u64) -> bool {
+    let .Some((next, _)) = placed_snapshot(s, source, target, placement) else { return false }
+    let page = project_waiting(next.tree, next.folded, next.focus, next.hide_completed, next.waiting_rows)
+    let .Some(selection) = drop_selection(s, page) else { return false }
+    let branches = drop_branches(s, page)
+    next.selection = selection
+    if !branches.ids.is_empty() && drop_line(page, branches.end) is .Some(i) {
+        next.selection = Selection { span: caret_at(page.lines[i].start) }
+    }
+    record_snapshot(mut s, move next, move page)
+    s.branches = move branches
+    true
+}

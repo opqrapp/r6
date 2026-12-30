@@ -1,0 +1,61 @@
+namespace outline
+
+priv fn last_checked_page() -> Editor needs { GlyphMeasure } {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    let doc = sample("완료", "", [
+        Row { id: 1, depth: 0, style: 9, text: "보고서" },
+        Row { id: 2, depth: 1, text: "추가 확인" }
+    ], caret_at(0), [])
+    assert set_completed_filter(mut doc.input, true)
+    assert toggle_task(mut doc.input, 1)
+    app.docs.push(Buffer { id: 2, input: move doc.input })
+    reflow(mut app)
+    assert completion_wakeup(mut app, 100, false) == 725
+    move app
+}
+
+priv fn wake_event(app: Editor) -> Event {
+    Event { op: 606, a: completion_revision(app), b: current_tab(app.shell), c: 725, d: 1, x: 0.0, y: 0.0 }
+}
+
+test "the last checked branch fades for 190ms inside its own pane before filtering" {
+    provide { GlyphMeasure } {
+        let app = last_checked_page()
+        let event = wake_event(app)
+        assert !completion_tick(mut app, Event { c: 724, ..event })
+        assert completion_tick(mut app, event)
+        assert completion_wakeup(mut app, 725, false) == 741
+        assert !completion_tick(mut app, Event { b: event.b + 1, ..event })
+        assert completion_tick(mut app, Event { c: 820, ..event })
+        let draws = Vec.new<Draw>()
+        draw_completion_fade(mut draws, app)
+        assert draws.len() == 1 && draws[0].opacity == 0.5 && draws[0].floating
+        assert draws[0].rect.x == app.bounds.x && draws[0].rect.w == app.bounds.w
+        assert draws[0].rect.y == app.bounds.y && draws[0].rect.h == app.bounds.h
+        assert completion_tick(mut app, Event { c: 914, ..event })
+        assert completion_wakeup(mut app, 914, false) == 915
+        assert !app.docs[1].input.base.filtered_empty
+        assert completion_tick(mut app, Event { c: 915, ..event })
+        assert app.docs[1].input.base.filtered_empty && app.completion_fade.is_none()
+    }
+}
+
+test "reduce motion skips the transition and editing cancels a fading completion" {
+    provide { GlyphMeasure } {
+        let app = last_checked_page()
+        let e = wake_event(app)
+        assert completion_tick(mut app, Event { d: 0, ..e })
+        assert app.docs[1].input.base.filtered_empty && app.completion_fade.is_none()
+        let other = last_checked_page()
+        let tick = wake_event(other)
+        assert completion_tick(mut other, tick)
+        assert completion_wakeup(mut other, 800, true) == 1425
+        assert other.completion_fade.is_none()
+        assert !completion_tick(mut other, Event { c: 915, ..tick })
+        assert history_step(mut other.docs[1].input, false)
+        assert !completion_tick(mut other, Event { c: 1425, ..tick })
+        assert !other.docs[1].input.base.filtered_empty
+    }
+}

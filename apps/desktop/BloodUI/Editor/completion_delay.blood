@@ -1,0 +1,83 @@
+namespace outline
+
+priv fn reconcile_waiting(mut next: Snapshot) {
+    if !next.hide_completed { next.waiting_rows.clear(); return }
+    let i = next.waiting_rows.len()
+    while i > 0 {
+        i -= 1
+        if row_index(next.tree, next.waiting_rows[i]) is .Some(at) && next.tree.rows[at].style == 10 {
+            continue
+        }
+        let _ = next.waiting_rows.try_remove(i)
+    }
+}
+
+priv fn hide_waiting(mut s: Input) -> bool {
+    if s.mark.is_some() || s.saved.waiting_rows.is_empty() { return false }
+    s.saved.waiting_rows.clear()
+    s.completion_clock.clear()
+    refresh_filter(mut s, true)
+}
+
+// A stale wake cannot affect a different tab or an undo.
+priv fn completion_revision(app: Editor) -> u64 {
+    if !app.ready || app.locked || app.switching || app.active == 0 || app.dragging ||
+       app.row_drag.is_some() || app.resizing.is_some() || app.shell.field != 0 { return 0 }
+    let s: view Input = app.docs[app.active].input
+    if !s.saved.hide_completed || s.saved.waiting_rows.is_empty() || s.mark.is_some() ||
+       s.slash.is_some() { return 0 }
+    s.version + 1
+}
+
+// Deadlines are transient. One native wake-up serves all checked branches in
+// this tab, while each row retains the time at which it was checked.
+@derive(Copy)
+priv struct HideDeadline { id: u64, due: u64 }
+
+priv fn next_due(mut s: Input, now: u64, typed: bool) -> u64 {
+    if !s.saved.hide_completed || s.saved.waiting_rows.is_empty() {
+        s.completion_clock.clear()
+        return 0
+    }
+    if now > u64.MAX - 625 || s.mark.is_some() { return 0 }
+    let wake = now + 625
+    let cursor = s.base.lines[line_at(s.base, active_end(s.saved.selection))].index
+    let next = Vec.new<HideDeadline>()
+    for id in s.saved.waiting_rows {
+        let due = now + 625
+        for prior in s.completion_clock {
+            if prior.id == id { due = prior.due; break }
+        }
+        if typed && row_index(s.saved.tree, id) is .Some(i) &&
+           cursor >= i && cursor < after(s.saved.tree.rows, i) {
+            due = now + 625
+        }
+        next.push(HideDeadline { id, due })
+        wake = std.num.min(wake, due)
+    }
+    s.completion_clock = move next
+    wake
+}
+
+@export("hg_completion_due")
+pub fn completion_due(h: u64, now: u64, typed: bool) -> u64 {
+    std.hot.try_with_box_mut<Editor, u64>(h) { mut app =>
+        completion_wakeup(mut app, now, typed)
+    } ?? 0
+}
+
+priv fn end_completion_delay(mut app: Editor, version: u64, tab: u64, now: u64) -> bool needs { GlyphMeasure } {
+    if version == 0 || version != completion_revision(app) || current_tab(app.shell) != tab { return false }
+    let i = app.active
+    let changed = false
+    for alarm in app.docs[i].input.completion_clock {
+        if alarm.due <= now && app.docs[i].input.saved.waiting_rows.contains(alarm.id) {
+            toggle_id(mut app.docs[i].input.saved.waiting_rows, alarm.id)
+            changed = true
+        }
+    }
+    if !changed || !refresh_filter(mut app.docs[i].input, true) { return false }
+    let _ = next_due(mut app.docs[i].input, now, false)
+    reflow(mut app)
+    true
+}

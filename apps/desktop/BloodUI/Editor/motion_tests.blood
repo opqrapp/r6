@@ -1,0 +1,122 @@
+namespace outline
+
+priv fn moving_page() -> Editor needs { GlyphMeasure } {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    app.ready = true
+    app.focused = true
+    app.writable = true
+    let doc = sample("애니메이션", "", [
+        Row { id: 1, depth: 0, text: "첫 행" },
+        Row { id: 2, depth: 0, style: 9, text: "할 일" },
+        Row { id: 3, depth: 1, text: "상세 내용" },
+        Row { id: 4, depth: 0, style: 9, text: "다음 할 일" }
+    ], caret_at(4), [])
+    app.docs.push(Buffer { id: 2, input: move doc.input })
+    reflow(mut app)
+    advance_motion(mut app, 100, true)
+    assert motion_allowed(app)
+    move app
+}
+
+test "caret clicks stretch around the midpoint; typing supersedes stretch and uses additive impulses" {
+    let motion = EditorMotion { now: 10, enabled: true }
+    let start = area(100.0, 20.0, 1.5, 25.0)
+    let end = Box { x: 112.0, ..start }
+    let click = marker_event(20, 0, start.x, start.y)
+    begin_caret(mut motion, .Some(start), .Some(start), click, true)
+    motion.now = 110
+    let tall = shown_caret(motion, start)
+    assert tall.h == 30.0 && tall.y == 17.5
+    motion.now = 180
+    assert shown_caret(motion, start).h == tall.h
+    let insert = Event { op: 3, ..click }
+    begin_caret(mut motion, .Some(start), .Some(end), insert, false)
+    assert motion.caret.click.is_none() && motion.caret.impulses[0].duration == 55.0
+    assert shown_caret(motion, end).x == start.x
+    motion.now = 201
+    let before = shown_caret(motion, end).x
+    let next = Box { x: 128.0, ..end }
+    begin_caret(mut motion, .Some(end), .Some(next), insert, false)
+    assert motion.caret.impulses[1].duration == 42.0 && shown_caret(motion, next).x == before
+    advance_caret(mut motion.caret, 243)
+    assert !motion_active(motion)
+    begin_caret(mut motion, .Some(end), .Some(Box { y: 50.0, ..start }), insert, false)
+    assert !motion_active(motion)
+}
+
+test "delayed filtering fades just the checked branch for 80ms and slides later siblings from 40 to 190ms" {
+    provide { GlyphMeasure } {
+        let app = moving_page()
+        assert set_completed_filter(mut app.docs[1].input, true)
+        assert toggle_task(mut app.docs[1].input, 2)
+        reflow(mut app)
+        assert completion_wakeup(mut app, 100, false) == 725
+        advance_motion(mut app, 725, true)
+        let e = wake_event(app)
+        let old = capture_rows(app, caret_target(app))
+        assert completion_tick(mut app, e)
+        assert app.docs[1].input.base.lines.len() == 2
+        let .Some(plan) = plan_rows(app, old, e) else { assert false; return }
+        assert row_progress(plan, 765) == 0.0 && row_progress(plan, 915) == 1.0
+        assert !plan.offsets.contains(1) && plan.offsets.contains(4)
+        assert !plan.departing.is_empty() && plan.height == 60.0
+        let blocked = marker_event(20, 0, app.bounds.x + 58.0, plan.boundary + 10.0)
+        let visible = Event { y: blocked.y + plan.height, ..blocked }
+        app.motion.rows = .Some(move plan)
+        assert moving_pointer(app, blocked) is .Some(t) && t.op == 0
+        assert moving_pointer(app, visible) is .Some(hit) && hit.y == blocked.y && hit.op == 20
+        advance_motion(mut app, 765, true)
+        let seen = false
+        for cmd in scene_commands(app) {
+            if cmd.text == "상세 내용" { seen = true; assert cmd.opacity > 0.0 && cmd.opacity <= 0.5 }
+        }
+        assert seen
+        advance_motion(mut app, 805, true)
+        for cmd in scene_commands(app) { assert cmd.row_id != 2 && cmd.row_id != 3 }
+        advance_motion(mut app, 915, true)
+        assert !motion_active(app.motion)
+    }
+}
+
+test "fold can reverse without teleporting the following row; system reduce motion stops the animation" {
+    provide { GlyphMeasure } {
+        let app = moving_page()
+        let old = capture_rows(app, caret_target(app))
+        assert toggle_fold(mut app.docs[1].input, 2)
+        reflow(mut app)
+        let e = marker_event(43, 0, 0.0, 0.0)
+        let .Some(plan) = plan_rows(app, old, e) else { assert false; return }
+        assert plan.duration == 190.0 && plan.height == 30.0
+        app.motion.rows = .Some(move plan)
+        advance_motion(mut app, 162, true)
+        let reverse = capture_rows(app, caret_target(app))
+        assert toggle_fold(mut app.docs[1].input, 2)
+        reflow(mut app)
+        let .Some(back) = plan_rows(app, reverse, e) else { assert false; return }
+        assert back.duration == 135.0
+        let .Some(flight) = back.offsets.lookup(4) else { assert false; return }
+        assert flight.dy < 0.0 && flight.dy > -30.0
+        let .Some(child) = back.offsets.lookup(3) else { assert false; return }
+        assert child.reveal && std.f64.abs(child.dy - flight.dy) < 0.001
+        advance_motion(mut app, 163, false)
+        assert !motion_active(app.motion) && !motion_allowed(app)
+    }
+}
+
+test "branch focus uses the shared title, blocks early pointer hits and yields to a new IME mark" {
+    provide { GlyphMeasure } {
+        let app = moving_page()
+        let old = capture_rows(app, caret_target(app))
+        assert focus_selection(mut app.docs[1].input, 0)
+        reflow(mut app)
+        let e = marker_event(48, 0, 0.0, 0.0)
+        let .Some(plan) = plan_rows(app, old, e) else { assert false; return }
+        assert plan.focus && plan.duration == 330.0 && plan.offsets.contains(2)
+        app.motion.rows = .Some(move plan)
+        assert moving_pointer(app, e) is .Some(hit) && hit.op == 0
+        assert input_event(mut app.docs[1].input, 2, 1, 0, u64.MAX, 0, "한")
+        advance_motion(mut app, 124, true)
+        assert !motion_active(app.motion)
+    }
+}

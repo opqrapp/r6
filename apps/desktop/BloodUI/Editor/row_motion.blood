@@ -1,0 +1,204 @@
+namespace outline
+
+@derive(Copy)
+priv struct RowPose {
+    id: u64
+    left: f64
+    top: f64
+    bottom: f64
+}
+
+priv struct RowCapture {
+    rows: Vec<RowPose>
+    draws: Vec<Draw>
+    focus: u64
+    count: u64
+    total: u64
+    scroll: f64
+    caret: Option<Box>
+    held: u64
+    next_id: u64
+}
+
+@derive(Copy)
+priv struct RowFlight {
+    dx: f64 = 0.0
+    dy: f64 = 0.0
+    reveal: bool = false
+    incoming: bool = false
+    above: bool = false
+}
+
+priv struct RowMotion {
+    tab: u64
+    document: u64
+    version: u64
+    started: u64
+    duration: f64
+    focus: bool
+    completion: bool
+    split: bool
+    offsets: Map<u64, RowFlight>
+    departing: Vec<Draw> = []
+    cover: Option<Box> = .None
+    lifted: u64 = 0
+    boundary: f64
+    height: f64
+    shift_x: f64
+    shift_y: f64
+    caret: Option<Box> = .None
+}
+
+// Work is proportional to the viewport, even for a folded branch with many
+// thousands of children. Only resident rows can leave a visible snapshot.
+priv fn viewport_rows(app: Editor) -> Vec<RowPose> {
+    let rows = Vec.new<RowPose>()
+    let index = fragment_at_y(app.layout, app.scroll - app.shell.font)
+    let limit = fragment_at_y(app.layout, app.scroll + app.bounds.h + app.shell.font)
+    let dy = app.bounds.y - app.scroll
+    while index <= limit {
+        let id = app.layout.lines[index].row.id
+        let .Some(entry) = app.layout.cache.get_view(id) else { break }
+        assert entry.first <= index && index < entry.stop && entry.stop <= app.layout.lines.len()
+        let first: view Fragment = app.layout.lines[entry.first]
+        let last: view Fragment = app.layout.lines[entry.stop - 1]
+        let (top, _) = row_edges(first, false, app.layout.font)
+        let (_, bottom) = row_edges(last, true, app.layout.font)
+        rows.push(RowPose { id, left: first.x + app.bounds.x, top: top + dy, bottom: bottom + dy })
+        index = entry.stop
+    }
+    rows
+}
+
+priv fn capture_rows(app: Editor, caret: Option<Box>) -> RowCapture {
+    let input: view Input = app.docs[app.active].input
+    let rows = viewport_rows(app)
+    let draws = Vec.new<Draw>()
+    draw_page(mut draws, input, app.layout, app.bounds, app.bounds.x, app.scroll, false, false, false, false)
+    if app.motion.rows is .Some(previous) {
+        let p = row_progress(previous, app.motion.now)
+        for i in 0..rows.len() {
+            if previous.offsets.lookup(rows[i].id) is .Some(offset) {
+                rows[i].left += offset.dx * (1.0 - p)
+                rows[i].top += offset.dy * (1.0 - p)
+                rows[i].bottom += offset.dy * (1.0 - p)
+            }
+        }
+        for i in 0..draws.len() {
+            if previous.offsets.lookup(draws[i].row_id) is .Some(offset) {
+                draws[i].rect.x += offset.dx * (1.0 - p)
+                draws[i].rect.y += offset.dy * (1.0 - p)
+            }
+        }
+    }
+    RowCapture { rows: move rows, draws: move draws, focus: input.saved.focus, count: input.base.lines.len(),
+                 total: input.saved.tree.rows.len(), scroll: app.scroll, caret, held: app.row_drag ?? 0, next_id: input.saved.tree.next_id }
+}
+
+priv fn row_progress(rows: RowMotion, now: u64) -> f64 {
+    let delay = if rows.completion { 40.0 } else { 0.0 }
+    let time = (slide_age(now, rows.started) - delay) / (rows.duration - delay)
+    if rows.focus && rows.duration == 330.0 { return timing_curve(time, 0.30, 0.42, 0.12, 1.0) }
+    timing_curve(time, 0.22, 0.62, 0.29, 1.0)
+}
+
+priv fn find_pose(rows: Vec<RowPose>, id: u64) -> Option<RowPose> {
+    for row in rows { if row.id == id { return .Some(row) } }
+    .None
+}
+
+priv fn plan_rows(app: Editor, old: RowCapture, e: Event) -> Option<RowMotion> {
+    let input: view Input = app.docs[app.active].input
+    let focus = old.focus != input.saved.focus
+    let completion = e.op == 606
+    let split = !focus && !completion && old.total != input.saved.tree.rows.len() &&
+                (e.op == 8 || e.op == 12 || e.op == 13 || e.op == 50 || e.op == 35 || e.op == 40)
+    if !focus && !split && old.scroll != app.scroll { return .None }
+    if completion && old.count == input.base.lines.len() { return .None }
+    let rows = viewport_rows(app)
+    let repeat = app.motion.rows.is_some()
+    let duration = if completion { 190.0 } else if split { if repeat { 105.0 } else { 155.0 } }
+                   else if repeat { 135.0 } else if focus { 330.0 } else { 190.0 }
+    let top = app.bounds.y + app.bounds.h
+    let bottom = app.bounds.y
+    let dx = 0.0
+    let dy = 0.0
+    if focus {
+        let anchor = if find_pose(old.rows, input.saved.focus).is_some() { input.saved.focus } else { old.focus }
+        let from = find_pose(old.rows, anchor)?
+        let to = find_pose(rows, anchor)?
+        dx = to.left - from.left
+        dy = to.top - from.top
+    }
+    let shrink = old.count > input.base.lines.len()
+    let starts = Map.with_capacity<u64, RowPose>(old.rows.len())
+    for row in old.rows {
+        starts.insert(row.id, row)
+        if shrink && !app.layout.cache.contains(row.id) {
+            top = std.f64.min(top, row.top)
+            bottom = std.f64.max(bottom, row.bottom)
+        }
+    }
+    if !shrink {
+        for row in rows {
+            if starts.contains(row.id) { continue }
+            top = std.f64.min(top, row.top)
+            bottom = std.f64.max(bottom, row.bottom)
+        }
+    }
+    let height = std.f64.clamp(bottom - top, 0.0, app.bounds.h)
+    let plan = RowMotion { document: app.docs[app.active].id, version: input.version,
+        tab: current_tab(app.shell), started: app.motion.now, duration, focus, completion, split,
+        boundary: std.f64.max(app.bounds.y, top), height, shift_x: dx, shift_y: dy,
+        offsets: Map.with_capacity<u64, RowFlight>(rows.len()), caret: if split { old.caret } else { .None } }
+    let copied = old.held != 0 && old.next_id < input.saved.tree.next_id
+    let active = input.base.lines[line_at(input.base, active_end(input.saved.selection))].id
+    let root = if copied { old.next_id } else if old.held != 0 { old.held } else { active }
+    let lift = !split && !completion && !focus && (old.count == input.base.lines.len() || copied)
+    let depth = u64.MAX
+    let reversed = 0.0
+    if app.motion.rows is .Some(previous) && !previous.departing.is_empty() &&
+       !previous.completion && !previous.focus && !shrink {
+        reversed = previous.height * (1.0 - row_progress(previous, app.motion.now))
+    }
+    for row in rows {
+        let .Some(entry) = app.layout.cache.get_view(row.id) else { continue }
+        let level = app.layout.lines[entry.first].gutter.depth
+        if level <= depth { depth = u64.MAX }
+        if lift && row.id == root { depth = level }
+        let flight = RowFlight {}
+        if starts.lookup(row.id) is .Some(start) {
+            flight = RowFlight { dx: start.left - row.left, dy: start.top - row.top }
+        } else if focus {
+            flight = RowFlight { dx: -dx, dy: -dy, incoming: true }
+        } else if shrink && row.top >= top {
+            flight = RowFlight { dy: height }
+        } else if old.count < input.base.lines.len() && row.top >= top {
+            flight = RowFlight { dy: std.f64.min(0.0, reversed - height), reveal: true }
+        }
+        if depth != u64.MAX {
+            if copied && starts.lookup(old.held) is .Some(source) && find_pose(rows, root) is .Some(dest) {
+                flight = RowFlight { dx: source.left - dest.left, dy: source.top - dest.top }
+            }
+            flight.above = true
+            plan.lifted = root
+            if plan.cover is .Some(rect) {
+                plan.cover = .Some(Box { h: row.bottom - rect.y, ..rect })
+            } else {
+                plan.cover = .Some(area(app.bounds.x, row.top, app.bounds.w, row.bottom - row.top))
+            }
+        }
+        if flight.dx != 0.0 || flight.dy != 0.0 || flight.incoming || flight.reveal {
+            plan.offsets.insert(row.id, flight)
+        }
+    }
+    if !plan.offsets.contains(plan.lifted) { plan.cover = .None }
+    if shrink || focus {
+        for cmd in old.draws {
+            if cmd.row_id == 0 || app.layout.cache.contains(cmd.row_id) { continue }
+            plan.departing.push(cmd.clone())
+        }
+    }
+    if plan.offsets.is_empty() && plan.departing.is_empty() && !split { return .None }
+    .Some(move plan)
+}

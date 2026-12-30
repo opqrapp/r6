@@ -1,0 +1,118 @@
+namespace outline
+
+// The native adapter only supplies a monotonic clock and the system preference.
+// Each window owns its presentation state. The committed layout, accessibility
+// ranges and IME candidate rectangle always describe the destination.
+priv struct EditorMotion {
+    enabled: bool = false
+    now: u64 = 0
+    caret: CaretMotion = CaretMotion {}
+    rows: Option<RowMotion> = .None
+    recent: Option<RecentSlide> = .None
+}
+
+priv fn motion_allowed(app: Editor) -> bool {
+    if !app.motion.enabled || !app.shell.motion || !editable_area(app) || app.active == 0 ||
+       app.active >= app.docs.len() || app.layout.lines.is_empty() || overlay_mode(app.shell) ||
+       app.shell.controls.active || app.resizing.is_some() || app.shell.gallery.active { return false }
+    let input: view Input = app.docs[app.active].input
+    !input.base.filtered_empty && input.mark.is_none() &&
+        (branch_mode(input) || input.saved.selection.span.len == 0)
+}
+
+priv fn motion_active(motion: EditorMotion) -> bool {
+    motion.recent.is_some() || motion.rows.is_some() || motion.caret.click.is_some() || !motion.caret.impulses.is_empty()
+}
+
+priv fn clear_motion(mut motion: EditorMotion) {
+    motion.rows = .None
+    motion.caret = CaretMotion {}
+}
+
+priv fn advance_motion(mut app: Editor, now: u64, enabled: bool) {
+    if app.motion.now > now { app.motion = EditorMotion {} }
+    app.motion.now = now
+    app.motion.enabled = enabled
+    if !motion_active(app.motion) { return }
+    if app.motion.recent is .Some(slide) {
+        if !enabled || !app.shell.motion || slide_age(now, slide.started) >= 160.0 ||
+           !app.ready || app.locked || app.active == 0 || app.active >= app.docs.len() ||
+           app.docs[app.active].id != slide.document || current_tab(app.shell) != slide.tab ||
+           format_bar(app).is_none() { app.motion.recent = .None }
+    }
+    if !motion_allowed(app) { clear_motion(mut app.motion); return }
+    advance_caret(mut app.motion.caret, now)
+    if app.motion.rows is .Some(rows) {
+        if rows.tab != current_tab(app.shell) || rows.document != app.docs[app.active].id ||
+           rows.version != app.docs[app.active].input.version || slide_age(now, rows.started) >= rows.duration {
+            app.motion.rows = .None
+        }
+    }
+}
+
+@export("hg_motion_clock")
+pub fn motion_clock(h: u64, now: u64, enabled: bool) -> bool {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        advance_motion(mut app, now, enabled)
+        motion_active(app.motion)
+    } ?? false
+}
+
+priv fn change_may_move_rows(app: Editor, e: Event) -> bool {
+    if e.op == 606 { return e.d == 1 && app.completion_fade.is_none() }
+    if e.op == 22 { return app.row_drag.is_some() }
+    if e.op == 8 || e.op == 24 || e.op == 35 { return true }
+    if e.op == 14 && e.a <= 1 && branch_mode(app.docs[app.active].input) { return true }
+    if e.op == 12 || e.op == 13 {
+        let s: view Input = app.docs[app.active].input
+        let at = s.saved.selection.span.start
+        let i = line_at(s.base, at)
+        if e.op == 12 { return at == s.base.lines[i].start }
+        return i + 1 < s.base.lines.len() && at + 1 == s.base.lines[i + 1].start
+    }
+    e.op == 40 || e.op == 43 || e.op == 46 || e.op == 48 || (e.op >= 50 && e.op <= 55)
+}
+
+priv fn animated_dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
+    if e.op == 39 || e.op == 18 || e.op == 31 || e.op == 34 { return dispatch(mut app, e, text) }
+    if e.op != 30 { app.motion.recent = .None }
+    if !motion_allowed(app) {
+        clear_motion(mut app.motion)
+        return dispatch(mut app, e, text)
+    }
+    if e.op == 20 && inside(app, e.x, e.y) {
+        if moving_pointer(app, e) is .Some(point) {
+            if point.op == 0 { return true }
+            clear_motion(mut app.motion)
+            return dispatch(mut app, point, text)
+        }
+    }
+    let tab = current_tab(app.shell)
+    let document = app.docs[app.active].id
+    let version = app.docs[app.active].input.version
+    let old = caret_target(app)
+    let captured: Option<RowCapture> = if change_may_move_rows(app, e) { .Some(capture_rows(app, old)) } else { .None }
+    let ok = dispatch(mut app, e, text)
+    if !motion_allowed(app) || tab != current_tab(app.shell) || document != app.docs[app.active].id {
+        clear_motion(mut app.motion)
+        return ok
+    }
+    if !ok && (e.op == 35 || e.op == 606) { return false }
+    if e.op == 30 || (e.op == 22 && captured.is_none()) {
+        if version != app.docs[app.active].input.version { clear_motion(mut app.motion) }
+        return ok
+    }
+    if ok && captured is .Some(snapshot) {
+        let plan = plan_rows(app, snapshot, e)
+        if plan.is_some() {
+            app.motion.rows = move plan
+            app.motion.caret = CaretMotion {}
+            return true
+        }
+    }
+    app.motion.rows = .None
+    let click = ok && e.op == 20 && e.a == 1 && app.dragging && e.b == 0
+    let target = caret_target(app)
+    begin_caret(mut app.motion, old, target, e, click)
+    ok
+}

@@ -1,0 +1,95 @@
+namespace outline
+
+priv fn vertical_clip(mut cmd: Draw, bounds: Box, top: f64, bottom: f64) {
+    let start = std.f64.max(top, bounds.y)
+    let stop = std.f64.min(bottom, bounds.y + bounds.h)
+    if stop <= start { cmd.opacity = 0.0; return }
+    cmd.clip = .Some(area(bounds.x, start, bounds.w, stop - start))
+}
+
+priv fn present_motion(mut out: Vec<Draw>, first: u64, app: Editor) {
+    let .Some(rows) = app.motion.rows else {
+        for i in first..out.len() {
+            if out[i].color != INSERTION_ORANGE { continue }
+            let rect = shown_caret(app.motion, out[i].rect)
+            out[i].rect = rect
+        }
+        return
+    }
+    let p = row_progress(rows, app.motion.now)
+    let remaining = 1.0 - p
+    let edge = app.bounds.y + app.bounds.h
+    // A moved branch passes over its neighbours. The second Metal band
+    // carries one opaque backing and the lifted rows, including the caret.
+    if rows.cover is .Some(cover) && rows.offsets.lookup(rows.lifted) is .Some(lift) {
+        let rect = Box { y: cover.y + lift.dy * remaining, ..cover }
+        let .Ok(_) = try out.insert(first, Draw { rect, clip: .Some(app.bounds), color: CANVAS, floating: true }) else { return }
+    }
+    for i in first..out.len() {
+        if out[i].color == INSERTION_ORANGE && rows.caret is .Some(old) {
+            out[i].rect.x += (old.x - out[i].rect.x) * remaining
+            out[i].rect.y += (old.y - out[i].rect.y) * remaining
+            continue
+        }
+        let .Some(flight) = rows.offsets.lookup(out[i].row_id) else { continue }
+        if flight.above && rows.cover.is_some() { out[i].floating = true }
+        out[i].rect.x += flight.dx * remaining
+        out[i].rect.y += flight.dy * remaining
+        if flight.incoming { out[i].opacity *= p }
+        if flight.reveal { vertical_clip(mut out[i], app.bounds, rows.boundary, edge) }
+    }
+    let fade = if rows.completion { 1.0 - slide_age(app.motion.now, rows.started) / 80.0 }
+               else if rows.focus { remaining } else { 1.0 }
+    if fade <= 0.0 { return }
+    for old in rows.departing {
+        let cmd = old.clone()
+        cmd.opacity *= fade
+        if rows.focus {
+            cmd.rect.x += p * rows.shift_x
+            cmd.rect.y += p * rows.shift_y
+        } else if rows.completion {
+            vertical_clip(mut cmd, app.bounds, rows.boundary, rows.boundary + rows.height * remaining)
+        } else {
+            cmd.rect.y -= rows.height * p
+            vertical_clip(mut cmd, app.bounds, rows.boundary, edge)
+        }
+        if cmd.opacity > 0.0 { out.push(move cmd) }
+    }
+}
+
+// A row has already left the logical layout during its fade. Do not send
+// that click to whatever happens to be underneath it. Only a uniquely
+// visible checkbox in the moving region can accept a second completion.
+priv fn moving_pointer(app: Editor, e: Event) -> Option<Event> {
+    let rows: view RowMotion = app.motion.rows?
+    let consume = Event { op: 0, ..e }
+    if rows.focus {
+        let remaining = 1.0 - row_progress(rows, app.motion.now)
+        if remaining > 0.05 { return .Some(consume) }
+        for row in viewport_rows(app) {
+            let .Some(offset) = rows.offsets.lookup(row.id) else { continue }
+            if std.f64.max(std.f64.abs(offset.dx), std.f64.abs(offset.dy)) * remaining > 0.5 {
+                return .Some(consume)
+            }
+        }
+        return .None
+    }
+    if !rows.completion || e.y < rows.boundary { return .None }
+    let remaining = 1.0 - row_progress(rows, app.motion.now)
+    if slide_age(app.motion.now, rows.started) < 80.0 && e.y < rows.boundary + rows.height * remaining {
+        return .Some(consume)
+    }
+    let found = consume
+    let input: view Input = app.docs[app.active].input
+    for row in viewport_rows(app) {
+        let .Some(offset) = rows.offsets.lookup(row.id) else { continue }
+        let .Some(entry) = app.layout.cache.get_view(row.id) else { continue }
+        let x = e.x - offset.dx * remaining
+        let y = e.y - offset.dy * remaining
+        let grip = row_grip(app.layout.lines[entry.first], input.saved.focus, x - app.bounds.x, y - app.bounds.y + app.scroll)
+        if grip != CHECKBOX_GRIP { continue }
+        if found.op != 0 { return .Some(consume) }
+        found = Event { x, y, ..e }
+    }
+    .Some(found)
+}

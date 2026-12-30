@@ -1,0 +1,146 @@
+namespace outline
+
+// Both sides include 20pt of text container inset and 31pt of fragment padding.
+priv const EDITOR_INSET: f64 = 51.0
+priv const INDENT_STEP: f64 = 24.0
+
+@derive(Copy)
+priv struct Gutter {
+    left: f64 = EDITOR_INSET
+    depth: u64 = 0
+    number: u64 = 0
+    expanded: bool = false
+    completed: bool = false
+}
+
+priv fn paragraph_gap(size: f64) -> f64 { 6.0 * std.f64.max(1.0, size / FONT_SIZE) }
+
+priv fn row_height(font: f64, size: f64, style: u64) -> f64 {
+    if style == CODE_STYLE { return 24.0 }
+    std.f64.max(line_height(font), std.f64.round(size * 1.178))
+}
+
+priv fn marker_width(style: u64, number: u64) -> f64 {
+    if style == 7 { return 16.0 }
+    if style == 8 {
+        assert number > 0
+        return 26.0 + ("$number".len() - 1).to_f64() * 10.0
+    }
+    if style == 9 || style == 10 { return 26.0 }
+    if style == CODE_STYLE { return 14.0 }
+    0.0
+}
+
+// Focusing a row in the middle of a numbered list preserves its ordinal.
+priv fn list_start(tree: Tree, index: u64) -> u64 {
+    if tree.rows[index].style != 8 { return 0 }
+    let depth = tree.rows[index].depth
+    let count = 0u64
+    let i = index
+    while i > 0 {
+        i -= 1
+        if tree.rows[i].depth > depth { continue }
+        if tree.rows[i].depth < depth || tree.rows[i].style != 8 { break }
+        count += 1
+    }
+    count
+}
+
+priv fn row_gutter(mut counts: Vec<u64>, page: Page, tree: Tree, i: u64, width: f64, completed: bool) -> Gutter {
+    let line = page.lines[i]
+    let row: view Row = tree.rows[line.index]
+    let depth = row.depth - tree.rows[page.lines[0].index].depth
+    // A marked multiline replacement can temporarily cover an ancestor.
+    assert depth < tree.rows.len()
+    if counts.len() <= depth {
+        counts.reserve(depth + 1 - counts.len())
+        while depth >= counts.len() { counts.push(0) }
+    }
+    if counts.len() > depth + 1 { counts.truncate(depth + 1) }
+    counts[depth] = if row.style == 8 { counts[depth] + 1 } else { 0 }
+    let indent = std.f64.min(depth.to_f64() * INDENT_STEP, std.f64.max(0.0, width - 210.0))
+    let expanded = line.parent && !line.folded && i + 1 < page.lines.len() &&
+                   tree.rows[page.lines[i + 1].index].depth > row.depth
+    Gutter {
+        left: EDITOR_INSET + indent, depth, number: counts[depth], expanded,
+        completed
+    }
+}
+
+// Midpoints of adjacent paragraphs meet at the ends of their guides.
+// Header and footer belong to the code row even when the text wraps.
+priv fn row_edges(line: Fragment, last: bool, font: f64) -> (f64, f64) {
+    let code = line.style == CODE_STYLE
+    let pad = std.f64.max(0.0, (line_height(font) + paragraph_gap(font) - line.h) * 0.5)
+    let top = if line.first { if code { CODE_HEADER } else { pad } } else { 0.0 }
+    let bottom = if last { if code { 8.0 } else { pad } } else { 0.0 }
+    (line.y - top, line.y + line.h + bottom)
+}
+
+priv fn draw_guides(mut out: Vec<Draw>, line: Fragment, last: bool, font: f64, dy: f64) {
+    let (top, bottom) = row_edges(line, last, font)
+    let x = line.gutter.left - 18.0
+    for i in 0..std.num.min(line.gutter.depth, (x / INDENT_STEP).to_u64()) {
+        let column = x - (i + 1).to_f64() * INDENT_STEP
+        out.push(Draw { rect: area(column - 0.5, top + dy, 1.0, bottom - top), color: BORDER, body: true })
+    }
+    if line.gutter.expanded {
+        let y = if line.first { line.y + line.h * 0.5 + 10.0 } else { top }
+        if y < bottom {
+            out.push(Draw { rect: area(x - 0.5, y + dy, 1.0, bottom - y), color: BORDER, body: true })
+        }
+    }
+}
+
+priv fn draw_marker(mut out: Vec<Draw>, line: Fragment, y: f64, hovered: bool) {
+    let x = line.gutter.left - 18.0
+    let mid = y + line.h * 0.5
+    if line.row.folded {
+        let r = 9.0
+        out.push(Draw { rect: area(x - r, mid - r, r * 2.0, r * 2.0), color: EDITOR_SECONDARY, radius: r, body: true })
+        let inner = 7.0
+        out.push(Draw {
+            rect: area(x - inner, mid - inner, inner * 2.0, inner * 2.0), color: CANVAS, radius: inner, body: true
+        })
+    } else if line.row.hidden_children > 0 {
+        out.push(Draw {
+            rect: area(x - 9.0, mid - 9.0, 18.0, 18.0), symbol: "circle.dashed",
+            color: EDITOR_SECONDARY, body: true
+        })
+    }
+    if hovered {
+        out.push(Draw { rect: area(x - 9.0, mid - 9.0, 18.0, 18.0), color: INK, opacity: 0.14, radius: 9.0, body: true })
+        if line.gutter.expanded || line.row.folded {
+            out.push(Draw { rect: area(x - 19.25, mid - 0.75, 8.5, 1.5), color: SECONDARY, radius: 0.75, body: true })
+            if line.row.folded {
+                out.push(Draw { rect: area(x - 15.75, mid - 4.25, 1.5, 8.5), color: SECONDARY, radius: 0.75, body: true })
+            }
+        }
+    }
+    out.push(Draw {
+        rect: area(x - 3.5, mid - 3.5, 7.0, 7.0), color: if line.row.folded { INK } else { SECONDARY },
+        radius: 3.5, body: true
+    })
+    if line.style == 9 || line.style == 10 {
+        draw_checkbox(mut out, line.gutter.left + 9.0, mid, line.style == 10)
+    } else if line.style == 8 {
+        let number = line.gutter.number
+        let width = 10.0 * "$number".len().to_f64() + 4.0
+        out.push(Draw {
+            rect: area(line.x - 8.0 - width, mid + 5.5, width, 0.0),
+            text: "$number.", size: 16.0, color: SECONDARY, face: 13, body: true
+        })
+    }
+}
+
+priv fn draw_checkbox(mut out: Vec<Draw>, x: f64, y: f64, checked: bool) {
+    if checked {
+        out.push(Draw { rect: area(x - 8.5, y - 8.5, 17.0, 17.0), color: ACCENT, radius: 4.0, body: true })
+        out.push(Draw {
+            rect: area(x - 6.0, y - 6.0, 12.0, 12.0), color: ON_ACCENT, symbol: "checkmark", body: true
+        })
+    } else {
+        out.push(Draw { rect: area(x - 9.25, y - 9.25, 18.5, 18.5), color: EDITOR_SECONDARY, radius: 4.75, body: true })
+        out.push(Draw { rect: area(x - 7.75, y - 7.75, 15.5, 15.5), color: CANVAS, radius: 3.25, body: true })
+    }
+}

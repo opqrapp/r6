@@ -1,0 +1,73 @@
+namespace outline
+
+test "a drag carries only the grabbed row and preserves the text selection through undo and redo" {
+    provide { GlyphMeasure } {
+        let app = row_drag_sample(5)
+        let selected = Span { start: 2, len: 3 }
+        assert select_input(mut app.docs[1].input, selected)
+        let x = app.bounds.x + 33.0
+        let y = app.bounds.y
+        assert pointer_down(mut app, marker_event(20, 0, x, y + 138.0))
+        assert drop_row(mut app, marker_event(22, 0, x, y + 4.0))
+        let s = app.docs[1].input.clone()
+        let shifted = Span { start: 4, len: 3 }
+        assert s.base.text == "E\nA\nB\nC\nD" && s.saved.selection.span == shifted
+        assert history_step(mut s, false) && s.saved.selection.span == selected
+        assert s.prior.is_empty() && history_step(mut s, true)
+        assert s.saved.selection.span == shifted
+    }
+}
+
+test "a selected line break travels with the row and clips to the new end of a document" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "한🌱" },
+        Row { id: 2, depth: 0, text: "둘" },
+        Row { id: 3, depth: 0, text: "셋" }
+    ], Span { start: 1, len: 3 }, [])
+    assert drop_branch(mut doc.input, 0, 3, 2)
+    assert doc.input.base.text == "둘\n셋\n한🌱"
+    assert doc.input.saved.selection.span == Span { start: 5, len: 2 }
+    assert history_step(mut doc.input, false)
+    assert drop_branch(mut doc.input, 0, 3, 5)
+    assert doc.input.saved.selection.span == Span { start: 1, len: 3 }
+    assert doc.input.base.text == "한🌱\n둘\n셋\n한🌱"
+}
+
+test "crossed outline boundaries reverse Shift-arrow direction, including after undo and redo" {
+    provide { GlyphMeasure } {
+        for upwards in [true, false] {
+            let app = row_drag_sample(5)
+            assert choose_branch(mut app.docs[1].input, if upwards { 4 } else { 3 }, false, false)
+            assert step_branch(mut app.docs[1].input, !upwards, true)
+            let x = app.bounds.x + 33.0
+            let y = app.bounds.y
+            let down = marker_event(20, 0, x, y + 138.0)
+            assert branch_event(mut app, down, "").is_none()
+            assert pointer_down(mut app, down)
+            assert drop_row(mut app, marker_event(22, 0, x, y + 34.0))
+            let s = app.docs[1].input.clone()
+            assert s.base.text == "A\nE\nB\nC\nD" && s.branches.ids == [2, 3]
+            assert branch_input(mut s, marker_event(6, 0, 0.0, 0.0), "", true).is_none()
+            assert history_step(mut s, false) && s.branches.ids == [4, 5]
+            assert history_step(mut s, true) && s.branches.ids == [2, 3]
+            assert step_branch(mut s, upwards, true)
+            if upwards { assert s.branches.ids == [2, 3, 4] }
+            else { assert s.branches.ids == [5, 2, 3] }
+        }
+    }
+}
+
+test "crossing adjacent endpoints keeps one row and discontiguous selection retains both IDs" {
+    provide { GlyphMeasure } {
+        let app = row_drag_sample(5)
+        let s = app.docs[1].input.clone()
+        assert choose_branch(mut s, 1, false, false)
+        assert choose_branch(mut s, 4, true, false)
+        assert drop_branch(mut s, 4, 2, 1) && s.branches.ids == [2]
+        assert history_step(mut s, false)
+        assert choose_branch(mut s, 1, false, false)
+        assert choose_branch(mut s, 4, false, true)
+        assert drop_branch(mut s, 4, 1, 1)
+        assert s.branches.ids == [2, 5] && branch_groups(s).len() == 2
+    }
+}

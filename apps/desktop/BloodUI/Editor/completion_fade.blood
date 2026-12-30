@@ -1,0 +1,72 @@
+namespace outline
+
+// The clock is supplied by the window. A fade belongs to one projection,
+// so switching tabs, editing, typing with an IME or undoing cancels it.
+@derive(Copy)
+priv struct CompletionFade {
+    version: u64
+    tab: u64
+    started: u64
+    tick: u64
+}
+
+priv const LAST_FADE_MS: u64 = 190
+
+priv fn fading_here(app: Editor, fade: CompletionFade) -> bool {
+    if !app.shell.motion || completion_revision(app) != fade.version ||
+       current_tab(app.shell) != fade.tab { return false }
+    let input: view Input = app.docs[app.active].input
+    branch_mode(input) || input.saved.selection.span.len == 0
+}
+
+priv fn last_due_branch(s: Input, now: u64) -> bool {
+    if s.base.filtered_empty || s.base.lines.is_empty() { return false }
+    let first = s.base.lines[0].index
+    let last = s.base.lines[s.base.lines.len() - 1].index
+    for alarm in s.completion_clock {
+        if alarm.due > now || !s.saved.waiting_rows.contains(alarm.id) { continue }
+        let .Some(i) = row_index(s.saved.tree, alarm.id) else { continue }
+        if i <= first && last < after(s.saved.tree.rows, i) { return true }
+    }
+    false
+}
+
+priv fn completion_wakeup(mut app: Editor, now: u64, typed: bool) -> u64 {
+    if app.completion_fade is .Some(fade) {
+        if !typed && fading_here(app, fade) && now >= fade.started {
+            let end = fade.started + LAST_FADE_MS
+            return std.num.min(end, fade.tick + 16)
+        }
+        app.completion_fade = .None
+    }
+    let i = app.active
+    if i == 0 { return 0 }
+    let due = next_due(mut app.docs[i].input, now, typed)
+    if completion_revision(app) == 0 { return 0 }
+    due
+}
+
+priv fn completion_tick(mut app: Editor, e: Event) -> bool needs { GlyphMeasure } {
+    if e.a == 0 || e.a != completion_revision(app) || current_tab(app.shell) != e.b { return false }
+    let now = e.c
+    let fade = app.completion_fade ?? CompletionFade { version: e.a, tab: e.b, started: now, tick: now }
+    if e.d == 1 && now >= fade.tick && now <= u64.MAX - 625 && fading_here(app, fade) &&
+       now - fade.started < LAST_FADE_MS {
+        if app.completion_fade.is_some() || last_due_branch(app.docs[app.active].input, now) {
+            app.completion_fade = .Some(CompletionFade { tick: now, ..fade })
+            return true
+        }
+    }
+    app.completion_fade = .None
+    end_completion_delay(mut app, e.a, e.b, now)
+}
+
+priv fn draw_completion_fade(mut out: Vec<Draw>, app: Editor) {
+    let .Some(fade) = app.completion_fade else { return }
+    if !fading_here(app, fade) || fade.tick <= fade.started { return }
+    let t = (fade.tick - fade.started).to_f64() / LAST_FADE_MS.to_f64()
+    // Cover only the active editor, including its images and text, in the
+    // upper Metal draw band. Window chrome and other panes stay unchanged.
+    out.push(Draw { rect: app.bounds, clip: .Some(app.bounds), floating: true,
+                    color: CANVAS, opacity: t * t * (3.0 - 2.0 * t) })
+}
