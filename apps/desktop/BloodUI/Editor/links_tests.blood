@@ -121,3 +121,35 @@ test "a caret follows a shared link across formatting but leaves the next destin
     assert link_at(s, 2).is_empty() && link_at(s, 4).is_empty() && link_at(s, 5) == next
     assert s.base.text == "🎯기획안둘 끝" && s.saved.selection.span == caret_at(4)
 }
+
+// Keep the same destinations in apps/server/protocol_link_test.go.
+test "explicit links match server host, port, escaping and local reference rules" {
+    for href in [
+        "https://example.org/", "HTTP://봄.한국:65535/회의", "https://%EB%B4%84.한국/",
+        "https://example.org/%65?q=%20#%41", "https://[::1]:80", "http://[fe80::1%25en0]/",
+        "dotbeam-local:12345678-1234-4abc-89ab-0123456789ab"
+    ] { assert sync_link_target(href) }
+    for href in [
+        "https://%65xample.org/", "https://a%2Eb/", "https://a%2Fb", "https://a^b/",
+        "https://bad|host/", "https://a[b/", "https://[wrong]/", "https://[127.0.0.1]/",
+        "https://a:0", "https://a:65536", "https://a:+80", "https://a/?v=%", "https://user@host/",
+        "file:///tmp", "dotbeam-local:12345678-1234-4ABC-89AB-0123456789AB"
+    ] { assert !sync_link_target(href) }
+}
+
+test "legacy links remain readable and repairable but cannot be inserted or pasted" {
+    let bad = "https://%65xample.org/"
+    let good = "https://example.org/"
+    let clip = external_clip([Row { id: 1, depth: 0, text: "글" }], [
+        Run { start: 0, len: 1, marks: 0, href: bad.clone() }
+    ])
+    let s = ready_input("글")
+    assert select_input(mut s, Span { start: 0, len: 1 })
+    assert !inline_command(mut s, .WebLink, bad)
+    assert !paste_clipboard(mut s, clip) && s.saved.runs.is_empty()
+    let .Ok(old) = try std.json.decode<OutlineClip>(clip) else { assert false; return }
+    let .Some(opened) = document_input(old.document) else { assert false; return }
+    assert link_at(opened, 0) == bad
+    assert select_input(mut opened, Span { start: 0, len: 1 })
+    assert inline_command(mut opened, .WebLink, good) && link_at(opened, 0) == good
+}

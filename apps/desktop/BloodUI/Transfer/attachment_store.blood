@@ -25,7 +25,9 @@ priv struct Attachments {
 }
 
 priv fn attachment_part(store: Workspace, asset: str, name: str) -> StoredPart needs { SQLite } fails { Issue } {
-    let mime = db_one(store.db, "SELECT format FROM assets WHERE id=?", [.Some(asset.clone())])?.string(0)?
+    let row = db_one(store.db, "SELECT format,size FROM assets WHERE id=?", [.Some(asset.clone())])?
+    check_attachment_size(store.db, row.number(1)?)?
+    let mime = row.string(0)?
     let kind = if mime.starts_with("image/") { "image" } else if mime.starts_with("audio/") { "audio" } else { "file" }
     StoredPart { kind, asset_id: .Some(asset.clone()), name: .Some(name.clone()) }
 }

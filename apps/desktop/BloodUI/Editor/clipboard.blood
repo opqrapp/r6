@@ -200,6 +200,11 @@ priv fn paste_clipboard(mut s: Input, text: str) -> bool {
     if clip.version != 1 { return false }
     let .Some(input) = document_input(clip.document) else { return false }
     if has_tokens(input.base.text) { return false }
+    for runs in input.saved.runs.values_view() {
+        for run in runs {
+            if !run.href.is_empty() && !sync_link_target(run.href) { return false }
+        }
+    }
     if clip.external ?? false {
         if clip.rows || !clip.folded.is_empty() || input.base.text.is_empty() { return false }
         if branch_mode(s) { return paste_paragraphs(mut s, input, true) }

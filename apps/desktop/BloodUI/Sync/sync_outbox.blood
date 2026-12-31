@@ -135,17 +135,30 @@ priv fn outgoing(db: u64, changes: Vec<SyncChange>, workspace: str, seed: bool)
     SyncOperation { workspace: workspace.clone(), operation: uuid(), seed, changes: wire, assets: list }
 }
 
+// Check new writes separately from decoding. Legacy payloads must remain
+// readable so their original bytes can be reconciled with later corrections.
+priv fn validate_outgoing_content(op: SyncOperation) fails { Issue } {
+    for asset in op.assets { validate_sync_asset(asset)? }
+    for change in op.changes {
+        for row in change.rows {
+            for part in row.content {
+                if part.href is .Some(href) && !sync_link_target(href) {
+                    fail Issue { message: "동기화할 수 없는 링크입니다. 주소를 수정하거나 링크를 제거해 주세요.", code: 400 }
+                }
+            }
+        }
+    }
+}
+
 // Must share a transaction with the user's write. A failed queue update
 // therefore cannot leave durable edits without a predecessor or receipt.
 priv fn enqueue_sync(db: u64, edits: Vec<LocalEdit>, workspace: str, seed: bool)
     needs { SQLite, RankEntropy } fails { Issue } {
     let (changes, previous) = prepare_edits(db, edits)?
     let op = outgoing(db, changes, workspace, seed)?
+    validate_outgoing_content(op)?
     let payload = std.json.encode(op)
     if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
-    if seed {
-        for asset in op.assets { validate_sync_asset(asset)? }
-    }
     let insert = "INSERT INTO sync_outbox(operation,payload) VALUES(?,?) RETURNING position"
     let position = db_one(db, insert, [.Some(op.operation.clone()), .Some(payload)])?.number(0)?
     record_previous(db, previous, position, changes)?

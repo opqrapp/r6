@@ -71,3 +71,49 @@ test "a line break transfers the same atom IDs across concurrent formatting and 
         assert find_boundary([whole], [head, tail]).is_none()
     }
 }
+
+priv fn check_sync_inputs() needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/a.r6workspace", true, false)?
+    defer close_package(space)
+    let db = space.db
+    check_attachment_size(db, SYNC_MAX_ASSET + 1)?
+    let original = workspace_text("원본")
+    let doc = create_entry(space, "document", "원본", .None, [original.clone()], .None)?
+    let binding = SyncBinding { workspace: space.id.clone(), server: "https://example.invalid" }
+    enable_sync(db, binding, true)?
+    space.server = binding.server.clone()
+    space.remote = binding.workspace.clone()
+    test_broadcast(db, [db], 1)?
+    check_attachment_size(db, SYNC_MAX_ASSET)?
+    let .Err(large) = try check_attachment_size(db, SYNC_MAX_ASSET + 1) else { fail sync_invalid() }
+    assert large.code == 413
+
+    let request = SaveRequest { id: doc.id.clone(), revision: doc.revision, rows: [original.clone()] }
+    request.rows[0].content[0].href = .Some("https://%65xample.org/")
+    assert (try db_save(space, request)) is .Err(_)
+    assert db_rows(db, doc.id)? == [original] && db_revision(db, doc.id)? == doc.revision
+    assert pending_sync(db)?.is_none()
+    request.rows[0].content[0].href = .Some("https://example.org/")
+    assert db_save(space, request)? == doc.revision + 1
+    test_broadcast(db, [db], 2)?
+    assert pending_sync(db)?.is_none() && db_rows(db, doc.id)? == request.rows
+}
+
+test "attachment preflight respects the binding and unsendable links roll back before the next edit" {
+    provide { SQLite, Disk, RankEntropy } { check_sync_inputs()? }
+}
+
+test "ordinary outgoing attachments use the seed limit and older rejected payloads still decode" {
+    let op = sample_sync_operation()
+    op.seed = false
+    let hash = sha_hex([])
+    op.assets = [SyncAsset { hash: hash.clone(), format: "application/octet-stream", size: SYNC_MAX_ASSET }]
+    op.changes[0].rows[0].content = [StoredPart { kind: "file", asset_id: .Some(hash) }]
+    validate_outgoing_content(op)?
+    op.assets[0].size += 1
+    let .Err(large) = try validate_outgoing_content(op) else { assert false; return }
+    assert large.code == 413
+    assert decode_sync(std.json.encode(op))? == op
+}
