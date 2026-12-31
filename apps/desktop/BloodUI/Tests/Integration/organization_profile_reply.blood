@@ -213,7 +213,7 @@ priv fn guest_list_reply(profile: AccountProfile, list: Vec<AccountWorkspace>) -
 // A guest keeps the same profile while two windows pause sync. One shared
 // workspace makes the guest a viewer and the other is revoked; only the panel's
 // list reports it. An unchanged list changes nothing.
-priv fn exercise_guest_list(index_failure: bool = false)
+priv fn exercise_guest_list(index_failure: bool = false, single: bool = false)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let root = scratch_folder()?
     defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
@@ -266,6 +266,7 @@ priv fn exercise_guest_list(index_failure: bool = false)
     assert b.access_revision == before && !b.changed && b.active == k_notes && b.documents.contains(planned)
     let viewer = plan.clone()
     viewer.role = .Some("viewer")
+    if single { check_single_grant(mut b, home, plan, notes, planned, noted)?; return }
     let downgraded = guest_list_reply(profile, [home.clone(), viewer])
     let current = current_space(b)?
     if index_failure { check_index_failure(mut b, current, downgraded, planned, noted)? }

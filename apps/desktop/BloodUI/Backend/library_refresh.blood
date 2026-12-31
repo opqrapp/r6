@@ -10,42 +10,6 @@ priv fn save_denied(b: Backend) needs { Defaults } fails { Issue } {
     setting_write(b.suite, b.library.denied_key, std.json.encode(values), false)?
 }
 
-priv fn cache_remote(mut b: Backend, remote: AccountWorkspace) needs { Disk, SQLite } fails { Issue } {
-    let next = Vec.new<AccountWorkspace>()
-    let seen = false
-    let primary = remote.primary == .Some(true) && remote.org == b.profile.personal
-    for item in b.available {
-        if item.id == remote.id { next.push(remote.clone()); seen = true }
-        else {
-            let other = item.clone()
-            if primary && other.org == remote.org { other.primary = .Some(false) }
-            next.push(move other)
-        }
-    }
-    if !seen { next.push(remote.clone()) }
-    b.available = move next
-    let _ = b.library.denied.remove(remote.id)
-    let copies = b.library.copies.clone()
-    let selected = copies.len()
-    for i in 0..copies.len() {
-        if copies[i].remoteID == .Some(remote.id.clone()) && copies[i].organizationID == remote.org {
-            copies[i].name = remote.name.clone()
-            copies[i].access = workspace_access(remote)
-            if primary && (selected == copies.len() || copies[i].isDefault == .Some(true)) &&
-               visible_copy(b.library, copies[i], b.profile) {
-                selected = i
-            }
-        }
-    }
-    if selected != copies.len() {
-        for i in 0..copies.len() {
-            copies[i].isDefault = if i == selected { .Some(true) } else { .None }
-        }
-    }
-    if copies != b.library.copies { save_copies(mut b.library, move copies)? }
-    rebuild_choices(mut b)?
-}
-
 priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply)
     needs { Disk, SQLite, Workers, AuthHost, Defaults } fails { Issue } {
     let .Some(profile) = reply.profile else { fail invalid_account() }

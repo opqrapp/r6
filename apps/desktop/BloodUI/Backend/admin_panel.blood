@@ -183,7 +183,7 @@ priv fn remove_open_copies(mut b: Backend, remote: str) -> bool
 }
 
 priv fn admin_downloaded(mut b: Backend, reply: LibraryReply, remote: AccountWorkspace) -> u64
-    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
     let copy = verified_copy(b.profile, b.api, remote, reply.path)?
     if b.admin.stage == "recover" {
         let current = current_space(b)?

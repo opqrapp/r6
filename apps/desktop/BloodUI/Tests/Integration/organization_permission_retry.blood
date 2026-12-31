@@ -76,3 +76,47 @@ priv fn check_changed_document_scope(mut b: Backend, home: AccountWorkspace, pla
     assert !b.documents.contains(planned) && space_for(b, planned) == 0
     assert (try call_desktop(mut b, .ReloadDocument, planned)) is .Err(_)
 }
+
+// The bound notes and a parked plan are both editable. An open request for
+// the plan learns about its downgrade before the next full list arrives.
+priv fn check_single_grant(mut b: Backend, home: AccountWorkspace, plan: AccountWorkspace,
+                           notes: AccountWorkspace, planned: u64, noted: u64)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let key = space_for(b, planned)
+    let before = b.access_revision
+    cache_remote(mut b, plan)?
+    assert b.access_revision == before
+    let viewer = plan.clone()
+    viewer.role = .Some("viewer")
+    let query = PanelRequest { window: 1, panel: .Workspace, command: .OpenWorkspace, target: key, text: "", ranges: [] }
+    let file = library_index(b.library)?
+    file_move(file, "$file.backup")?
+    create_folder(file)?
+    let failed = try accept_admin(mut b, query, noted, LibraryReply { choice: .Some(viewer.clone()) })
+    assert Disk.change(2, std.bytes.of_str(file), [])
+    file_move("$file.backup", file)?
+    assert failed is .Err(_) && b.access_revision != before && role_pending(b)
+    assert !current_space(b)?.writable && !b.spaces[space_index(b, key)?].writable
+    assert !b.sync.jobs.contains(key) && !b.sync.jobs.contains(b.active)
+    assert b.documents.contains(planned) && b.documents.contains(noted)
+    assert load_library(b.library.app, b.api, b.suite)?.denied.contains(plan.id)
+    assert (try cache_remote(mut b, viewer)) is .Err(_) && role_pending(b)
+    let listed = guest_list_reply(b.profile, [home.clone(), viewer.clone(), notes.clone()])
+    let space = current_space(b)?
+    let _ = organization_accept(mut b, space, move listed)?
+    assert !role_pending(b) && current_space(b)?.writable && !b.spaces[space_index(b, key)?].writable
+    let restored = b.access_revision
+    cache_remote(mut b, plan)?
+    assert b.access_revision != restored && b.spaces[space_index(b, key)?].writable
+    let saved = b.library.copies.clone()
+    viewer.document = .Some(uuid())
+    assert (try cache_remote(mut b, viewer)) is .Err(_)
+    assert !b.documents.contains(planned) && b.documents.contains(noted) && b.library.denied.contains(plan.id)
+    assert b.library.copies == saved && load_library(b.library.app, b.api, b.suite)?.copies == saved
+}
+
+test "single workspace grant changes survive index failure and reject a different document scope" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_guest_list(false, true)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
