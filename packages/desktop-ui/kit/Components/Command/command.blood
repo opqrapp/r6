@@ -99,9 +99,11 @@ fn command_list<Msg>(
             empty = false
             let k = item.key
             let disabled = item.disabled || s.query.read_only
-            v.row_ix(k, ui.Box { h: .Fixed(29.0) }, |mut v| {
+            let height = if theme.is_figma() { FIGMA_CONTROL_HEIGHT } else { 29.0 }
+            v.row_ix(k, ui.Box { h: .Fixed(height) }, |mut v| {
                 let st = v.style(ui.Style {
-                    font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR), color: .Some(if disabled { p.muted } else { p.ink })
+                    font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
+                    color: .Some(if disabled { p.muted } else { p.ink })
                     bg: .Some(if active == .Some(k) { p.wash } else { p.surface })
                     radius: RADIUS_SM, hover_bg: .Some(p.wash), pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
                     focus_for: v.scope_id().child("item")

@@ -11,7 +11,8 @@ pub fn tooltip<Msg>(
         let p = theme.palette()
         let style = v.style(ui.Style {
             overlay: true, bg: .Some(p.ink), color: .Some(p.surface), radius: RADIUS_SM
-            font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM), pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+            font: ui.Font.sized(if theme.is_figma() { TYPE_CAPTION } else { TYPE_BODY }, ui.FACE_MEDIUM)
+            pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
         })
         v.text("hint", hint, style)
         v.decorative()

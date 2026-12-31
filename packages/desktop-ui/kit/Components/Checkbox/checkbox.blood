@@ -24,14 +24,18 @@ pub fn checkbox<Msg>(
     disabled: bool, theme: Theme, move msg: Msg,
 ) {
     let p = theme.palette()
+    let figma = theme.is_figma()
+    let side: f32 = if figma { FIGMA_CHOICE } else { 16.0 }
     let active = !(state is .Unchecked)
     v.stack(key, ui.Box { h: theme.control_height(28.0) }, |mut v| {
         let id = v.scope_id().child("action")
         let st = v.style(ui.Style {
-            font: ui.Font.sized(TYPE_BODY, theme.control_face())
+            font: ui.Font.sized(theme.control_type(), theme.control_face())
             color: .Some(if disabled { p.muted } else { p.ink })
             bg: .Some(ui.Color.clear())
-            pad: ui.Insets { left: SPACE_XL, top: SPACE_XS, bottom: SPACE_XS, right: 0.0 }
+            hover_bg: if figma && !disabled { .Some(p.bg) } else { .None }
+            radius: if figma { RADIUS_SM } else { 0.0 }
+            pad: ui.Insets { left: side + SPACE_SM, top: SPACE_XS, bottom: SPACE_XS, right: 0.0 }
         })
         if disabled {
             v.text_box("action", label, .Fill, .Fill, st)
@@ -43,7 +47,7 @@ pub fn checkbox<Msg>(
         if state is .Indeterminate { v.describe(0u8, "mixed") }
         v.row("indicator", ui.Box { h: .Fill, align: .Center }, |mut v| {
             v.decorative()
-            let fill = if disabled { p.muted } else { p.accent }
+            let fill = if disabled { p.muted } else { theme.focus_color() }
             let mac = theme.is_mac()
             // Mixed and checked share the fill, but each mark has its own response.
             let check = choice_progress(mut v, mac, "check", state is .Checked)
@@ -54,16 +58,17 @@ pub fn checkbox<Msg>(
             let mark = if check >= mixed { check } else { mixed }
             let inset = if mac { 2.0 * (1.0 - mark) } else { 0.0 }
             let box = v.style(ui.Style {
-                radius: SPACE_XS, border_w: 1.0, border: .Some(edge)
+                radius: if figma { 3.0 } else { SPACE_XS }, border_w: 1.0, border: .Some(edge)
                 pad: ui.Insets.all(inset), gradient: choice_highlight(mac, p, color)
                 bg: .Some(color), focus_for: id
                 ..theme.control_shadow()
             })
-            v.stack("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: box }, |mut v| {
+            v.stack("box", ui.Box { w: .Fixed(side), h: .Fixed(side), style: box }, |mut v| {
                 if mark > 0.0 {
                     let icon = if check >= mixed { "checkmark" } else { "minus" }
-                    v.system_symbol("mark", icon, 16.0 - 2.0 * inset, 11.0 - inset, 2u8,
-                        .Color { color: p.on_accent.scale_alpha(mark) })
+                    let ink = if figma { p.control_mark } else { p.on_accent }
+                    v.system_symbol("mark", icon, side - 2.0 * inset, side - 5.0 - inset, 2u8,
+                        .Color { color: ink.scale_alpha(mark) })
                 }
             })
         })

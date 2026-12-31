@@ -87,3 +87,28 @@ test "mac switch stretches in flight and reverses from the visible pose" {
     let assert .Some(end) = w.slab.shown.find(thumb)
     assert w.slab.shown.presented[end] == off
 }
+
+priv fn draw_figma(checked: bool, mut v: ui.View<Msg>) {
+    v.col("panel", ui.Box.fill()) { mut v =>
+        deskui.switch(mut v, "alerts", "Alerts", checked, .Figma { dark: true }, .Toggle)
+    }
+}
+
+test "figma switch keeps its full action while the compact thumb snaps on Space" {
+    let w = ui.Scene.open<Msg>(16, 250.0, 60.0)
+    let sh = ui.FakeShell {}
+    let checked = false
+    let id = ui.key("panel").child("alerts").child("action")
+    let track = ui.key("panel").child("alerts").child("overlay").child("track")
+    let _ = w.step_with(checked, mut sh, ui.OutlineText {}, draw_figma)
+    let assert .Some(hit) = w.rect_of(id)
+    let assert .Some(r) = w.rect_of(track)
+    let assert .Some(off) = w.rect_of(track.child("thumb"))
+    assert hit.h == 24.0 && r.w == 24.0 && r.h == 14.0 && off.x == r.x + 2.0
+    w.input_with(mut checked, .Focus { id }, draw_figma, update)
+    w.input_with(mut checked, .Key { key: .Space }, draw_figma, update)
+    let _ = w.step_with(checked, mut sh, ui.OutlineText {}, draw_figma)
+    let assert .Some(on) = w.rect_of(track.child("thumb"))
+    assert checked && on.w == 10.0 && on.x + on.w == r.x + r.w - 2.0
+    assert w.rect_of(id) == .Some(hit)
+}

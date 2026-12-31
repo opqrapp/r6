@@ -21,7 +21,7 @@ fn usage(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
     let page = s.page
     v.col("usage", ui.Box { gap: deskui.SPACE_MD }) { mut v =>
         v.row("heading", ui.Box.row(8.0)) { mut v =>
-            heading(mut v, "label", "사용 예제", p)
+            section_heading(mut v, "label", "사용 예제", s.theme, p)
             v.spacer("space", .Fill, .Hug)
             let status = match s.sample_copy {
                 .Idle | .Requested => "Blood"
@@ -32,9 +32,14 @@ fn usage(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
             v.describe_live_polite()
             deskui.button(mut v, "copy", "복사", .{ size: .Sm }, s.theme, .CopyExample)
         }
-        let bg = if s.theme.is_mac() { p.bg } else { ui.Color.from_rgb(0x182332u32, 1.0) }
-        let fg = if s.theme.is_mac() { p.ink } else { ui.Color.from_rgb(0xd7e6ffu32, 1.0) }
-        let st = v.style(ui.Style { bg: .Some(bg), radius: deskui.RADIUS_MD, pad: ui.Insets.all(18.0) })
+        let figma = s.theme.is_figma()
+        let bg = if figma { p.surface } else if s.theme.is_mac() { p.bg } else { ui.Color.from_rgb(0x182332u32, 1.0) }
+        let fg = if figma || s.theme.is_mac() { p.ink } else { ui.Color.from_rgb(0xd7e6ffu32, 1.0) }
+        let st = v.style(ui.Style {
+            bg: .Some(bg), radius: if figma { 8.0 } else { deskui.RADIUS_MD }
+            border: if figma { .Some(p.border) } else { .None }, border_w: if figma { 1.0 } else { 0.0 }
+            pad: ui.Insets.all(if figma { deskui.SPACE_MD } else { 18.0 })
+        })
         v.col("source", ui.Box { style: st }) { mut v =>
             let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(fg) })
             v.text_box("code", page.sample(), .Fill, .Hug, mono)
@@ -56,9 +61,9 @@ fn property(mut v: ui.View<Msg>, name: str, kind: str, detail: str, p: deskui.Pa
     }
 }
 
-fn properties(mut v: ui.View<Msg>, page: Page, p: deskui.Palette) {
+fn properties(mut v: ui.View<Msg>, page: Page, p: deskui.Palette, theme: deskui.Theme) {
     v.col("props", ui.Box {}) { mut v =>
-        heading(mut v, "title", "주요 속성", p)
+        section_heading(mut v, "title", "주요 속성", theme, p)
         v.spacer("space", .Fill, .Fixed { pt: 12.0 })
         match page {
             .Button => {

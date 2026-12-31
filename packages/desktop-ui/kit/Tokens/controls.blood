@@ -2,16 +2,25 @@ namespace deskui
 
 const MAC_CONTROL_HEIGHT: f32 = 26.0
 const MAC_SWITCH: ui.kit.SwitchSize = ui.kit.SwitchSize { w: 32.0, h: 20.0, thumb_w: 16.0 }
+const FIGMA_CONTROL_HEIGHT: f32 = 24.0
+const FIGMA_SWITCH: ui.kit.SwitchSize = ui.kit.SwitchSize { w: 24.0, h: 14.0, thumb_w: 10.0 }
+const FIGMA_CHOICE: f32 = 14.0
+
+fn Theme.control_type(theme: Theme) -> f32 {
+    if theme.is_figma() { 12.0 } else { TYPE_BODY }
+}
 
 fn Theme.control_face(theme: Theme) -> u8 {
     if theme.is_mac() { ui.FACE_REGULAR } else { ui.FACE_MEDIUM }
 }
 
 fn Theme.control_height(theme: Theme, standard: f32) -> ui.Sizing {
+    if theme.is_figma() { return .Fixed(FIGMA_CONTROL_HEIGHT) }
     .Fixed(if theme.is_mac() { MAC_CONTROL_HEIGHT } else { standard })
 }
 
 fn Theme.control_pad(theme: Theme) -> ui.Insets {
+    if theme.is_figma() { return ui.Insets.xy(SPACE_SM, 3.0) }
     if theme.is_mac() { ui.Insets.xy(SPACE_SM, SPACE_XS) } else { ui.Insets.xy(SPACE_MD, SPACE_SM) }
 }
 
@@ -22,6 +31,15 @@ fn Theme.control_shadow(theme: Theme) -> ui.Style {
 
 fn Theme.button_metrics(theme: Theme, size: ui.kit.ButtonSize) -> ui.kit.ButtonMetrics {
     let base = size.metrics()
+    if theme.is_figma() {
+        return match size {
+            .Sm => ui.kit.ButtonMetrics { h: 20.0, font_pt: TYPE_CAPTION, pad: ui.Insets.xy(6.0, 2.0), ..base }
+            .Md => ui.kit.ButtonMetrics {
+                h: FIGMA_CONTROL_HEIGHT, font_pt: theme.control_type(), pad: theme.control_pad(), ..base
+            }
+            .Lg => ui.kit.ButtonMetrics { h: 32.0, font_pt: TYPE_BODY, pad: ui.Insets.xy(SPACE_MD, 6.0), ..base }
+        }
+    }
     if !theme.is_mac() { return base }
     match size {
         .Sm => ui.kit.ButtonMetrics { h: 22.0, font_pt: 12.0, pad: ui.Insets.xy(SPACE_SM, 2.0), ..base }

@@ -26,7 +26,12 @@ pub fn sidebar<Msg>(
     let selected = tab_key(items, state.selected)
     let previous = select_step(items, selected, .Previous)
     let next = select_step(items, selected, .Next)
-    let style = v.style(ui.Style { bg: .Some(p.bg), pad: ui.Insets.all(SPACE_SM), radius: RADIUS_MD })
+    let style = v.style(ui.Style {
+        bg: .Some(if theme.is_figma() { p.surface } else { p.bg })
+        pad: ui.Insets.all(if theme.is_figma() { SPACE_XS } else { SPACE_SM })
+        radius: if theme.is_figma() { RADIUS_SM } else { RADIUS_MD }
+    })
+    let row_height = if theme.is_mac() { ui.Sizing.Fixed(28.0) } else { theme.control_height(30.0) }
     let width: f32 = if state.collapsed { 56.0 } else { 148.0 }
     v.col(key, ui.Box { style, w: .Fixed { pt: width }, h: .Fill, gap: SPACE_XS }, |mut v| {
         v.row("top", ui.Box { align: .Center }, |mut v| {
@@ -42,7 +47,7 @@ pub fn sidebar<Msg>(
         if !state.collapsed {
             v.scroll("links", ui.Box.fill(), |mut v| {
                 for item in items {
-                    v.row_ix(item.key, ui.Box { h: .Fixed { pt: if theme.is_mac() { 28.0 } else { 30.0 } } }, |mut v| {
+                    v.row_ix(item.key, ui.Box { h: row_height }, |mut v| {
                         nav_entry(mut v, item, selected, theme, true, previous, next, |k| send(.Select { key: k }))
                     })
                 }

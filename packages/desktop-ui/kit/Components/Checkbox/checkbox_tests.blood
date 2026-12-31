@@ -70,3 +70,25 @@ test "mac checkbox settles the checkmark without moving the control" {
     check_transition(.Unchecked)
     check_transition(.Indeterminate)
 }
+
+priv fn draw_figma(s: ui.kit.CheckState, mut v: ui.View<Msg>) {
+    v.col("panel", ui.Box.fill()) { mut v =>
+        deskui.checkbox(mut v, "all", "All", s, false, .Figma { dark: true }, .Toggle)
+    }
+}
+
+test "figma mixed checkbox fits its mark inside a full height keyboard action" {
+    let s = ui.kit.CheckState.Indeterminate
+    let w = ui.Scene.open<Msg>(16, 260.0, 60.0)
+    let sh = ui.FakeShell {}
+    let id = ui.key("panel").child("all").child("action")
+    let box = ui.key("panel").child("all").child("indicator").child("box")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_figma)
+    let assert .Some(action) = w.rect_of(id)
+    let assert .Some(mark) = w.rect_of(box.child("mark"))
+    assert action.h == 24.0 && mark.w == 14.0 && mark.h == 14.0
+    assert w.a11y.speak(id).contains("mixed")
+    w.input_with(mut s, .Focus { id }, draw_figma, update)
+    w.input_with(mut s, .Key { key: .Space }, draw_figma, update)
+    assert s == .Checked
+}

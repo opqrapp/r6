@@ -1,5 +1,18 @@
 namespace deskui
 
+fn field_surface(theme: Theme, p: Palette, read_only: bool) -> ui.Style {
+    if theme.is_figma() && !read_only {
+        return ui.Style {
+            bg: .Some(p.bg), border: .Some(ui.Color.clear()), border_w: 1.0
+            hover_border: .Some(p.border), pressed_border: .Some(theme.focus_color())
+        }
+    }
+    ui.Style {
+        bg: .Some(if read_only { p.bg } else { p.surface })
+        border: .Some(p.border), border_w: 1.0
+    }
+}
+
 pub fn input<Msg>(
     mut v: ui.View<Msg>, key: str, label: str,
     field: ui.TextField, theme: Theme, send: |move ui.FieldChange| -> Msg,
@@ -7,14 +20,12 @@ pub fn input<Msg>(
     let p = theme.palette()
     let id = v.scope_id().child(key)
     let style = v.style(ui.Style {
-        font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
+        font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
         color: .Some(p.ink)
-        bg: .Some(if field.read_only { p.bg } else { p.surface })
-        border: .Some(p.border)
-        border_w: 1.0
         pad: theme.control_pad()
         radius: if theme.is_mac() { SPACE_XS } else { RADIUS_SM }
         focus_for: id
+        ..field_surface(theme, p, field.read_only)
     })
     v.text_field(key, label, field, .{ style, h: theme.control_height(34.0) }, |move change| send(move change))
 }

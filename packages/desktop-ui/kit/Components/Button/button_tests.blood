@@ -61,3 +61,28 @@ test "mac buttons use compact heights and standard buttons keep kit sizing" {
         assert (node.flags & ui.DISABLED) != 0u8
     }
 }
+
+test "Figma buttons keep flat neutral and primary faces at compact heights" {
+    let w = ui.Scene.open<Msg>(32, 250.0, 150.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    for dark in [false, true] {
+        let theme = deskui.Theme.Figma { dark }
+        let p = theme.palette()
+        w.invalidate()
+        let _ = w.step_with(theme, mut sh, ui.OutlineText {}, draw_sizes)
+        let sizes = ui.key("sizes")
+        let assert .Some(sm) = w.slab.shown.find(sizes.child("small"))
+        let assert .Some(md) = w.slab.shown.find(sizes.child("normal"))
+        let assert .Some(lg) = w.slab.shown.find(sizes.child("large"))
+        assert w.slab.shown.presented[sm].h == 20.0
+        assert w.slab.shown.presented[md].h == 24.0
+        assert w.slab.shown.presented[lg].h == 32.0
+        let secondary = w.slab.shown.style[sm]
+        assert secondary.bg == .Some(p.bg) && secondary.border_w == 0.0
+        assert secondary.hover_bg != secondary.bg && secondary.pressed_bg != secondary.hover_bg
+        let primary = w.slab.shown.style[md]
+        assert primary.bg == .Some(p.accent) && primary.color == .Some(p.on_accent)
+        assert primary.shadow_alpha == 0.0 && primary.gradient is .None
+    }
+}

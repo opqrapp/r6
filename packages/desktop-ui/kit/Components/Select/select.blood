@@ -7,6 +7,7 @@ pub fn select<Msg>(
 ) {
     let p = theme.palette()
     let mac = theme.is_mac()
+    let figma = theme.is_figma()
     let enabled = select_step(items, .None, .Next) is .Some
     let open = select_enabled(items, state.focused)
     let index: Option<u64> = .None
@@ -17,16 +18,20 @@ pub fn select<Msg>(
         v.stack("field", ui.Box { h: theme.control_height(32.0) }, |mut v| {
             let trigger = v.scope_id().child("trigger")
             let face = ui.Style {
-                font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
-                pad: if mac {
+                font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
+                pad: if figma {
+                    ui.Insets { right: SPACE_XL, ..theme.control_pad() }
+                } else if mac {
                     ui.Insets { left: SPACE_SM, right: 28.0, top: SPACE_XS, bottom: SPACE_XS }
                 } else {
                     ui.Insets { left: SPACE_MD, right: 30.0, top: 6.0, bottom: 6.0 }
                 }
                 radius: RADIUS_SM
-                bg: .Some(p.surface)
+                bg: .Some(if figma { p.bg } else { p.surface })
+                hover_border: if figma && enabled && !open { .Some(p.border) } else { .None }
+                pressed_border: if figma && enabled { .Some(theme.focus_color()) } else { .None }
                 border_w: 1.0
-                border: .Some(if open { p.accent } else { p.border })
+                border: .Some(if open { theme.focus_color() } else if figma { ui.Color.clear() } else { p.border })
                 color: .Some(if enabled && index is .Some { p.ink } else { p.muted })
                 focus_for: trigger
                 ..theme.control_shadow()
@@ -71,26 +76,27 @@ pub fn select<Msg>(
                     v.spacer("trailing", .Fixed(3.0), .Fill)
                 } else {
                     v.system_symbol("mark", if open { "chevron.up" } else { "chevron.down" },
-                        14.0, 11.0, 1u8, .Color { color: p.muted })
-                    v.spacer("trailing", .Fixed(SPACE_MD), .Fill)
+                        14.0, if figma { 9.0 } else { 11.0 }, 1u8, .Color { color: p.muted })
+                    v.spacer("trailing", .Fixed(if figma { SPACE_SM } else { SPACE_MD }), .Fill)
                 }
             })
         })
         if open {
+            let compact = mac || figma
             let menu = v.style(picker_style(theme, p, 12.0))
             v.col("menu", ui.Box { h: .Hug, style: menu }, |mut v| {
                 for item in items {
                     let k = item.key
                     let chosen = state.selected == .Some(k)
                     let active = state.focused == .Some(k)
-                    v.row_ix(k, ui.Box { h: .Fixed(if mac { 24.0 } else { 30.0 }) }, |mut v| {
+                    v.row_ix(k, ui.Box { h: .Fixed(if compact { 24.0 } else { 30.0 }) }, |mut v| {
                         let ink = if item.disabled { p.muted } else if chosen { p.accent } else { p.ink }
                         let row = v.style(ui.Style {
-                            font: ui.Font.sized(TYPE_BODY, if chosen { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
-                            color: .Some(if mac && active { p.on_accent } else { ink })
-                            bg: .Some(if !active { ui.Color.clear() } else if mac { p.accent } else { p.wash })
-                            hover_bg: .Some(if mac && active { p.accent } else { p.wash })
-                            pad: ui.Insets.xy(SPACE_SM, if mac { 3.0 } else { 5.0 })
+                            font: ui.Font.sized(theme.control_type(), if chosen { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+                            color: .Some(if compact && active { p.on_accent } else { ink })
+                            bg: .Some(if !active { ui.Color.clear() } else if compact { p.accent } else { p.wash })
+                            hover_bg: .Some(if compact && active { p.accent } else { p.wash })
+                            pad: ui.Insets.xy(SPACE_SM, if compact { 3.0 } else { 5.0 })
                             radius: RADIUS_SM
                         })
                         let flags = if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }

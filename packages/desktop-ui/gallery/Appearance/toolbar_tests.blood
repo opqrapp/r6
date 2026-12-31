@@ -28,6 +28,38 @@ test "gallery mode and style selectors work independently and preserve inputs" {
     assert s.page == .Input && s.search.value == "Input" && s.field.value == "메모 🍐"
 }
 
+test "UI3 is reachable by pointer and arrow keys at minimum width without losing the example" {
+    let s = State { page: .Input }
+    s.search.set("Input")
+    s.field.set("한글 🍐")
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let styles = toolbar().child("style").child("options")
+    let modes = toolbar().child("mode").child("options")
+    let figma = styles.child("Figma UI3")
+    let mac = styles.child("macOS")
+    let id = stage(.Input).child("form").child("line").child("name")
+    click(mut w, mut s, mut sh, figma)
+    assert s.theme == deskui.Theme.Figma { dark: false } && w.focused() == figma
+    assert bounds(w, id).h == 24.0 && bounds(w, nav(.Input)).h == 24.0
+    let assert .Some(selected) = w.a11y.node(figma)
+    assert (selected.flags & ui.CHECKED) != 0u8
+    w.input_with(mut s, .Key { key: .Left }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.focused() == mac && s.theme.is_mac() && bounds(w, id).h == 26.0
+    w.input_with(mut s, .Key { key: .Right }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.theme.is_figma() && w.focused() == figma
+    assert bounds(w, figma).right() < bounds(w, modes.child("시스템")).x
+    assert bounds(w, modes.child("다크")).right() <= MIN_WIDTH
+    click(mut w, mut s, mut sh, modes.child("다크"))
+    assert s.theme == deskui.Theme.Figma { dark: true }
+    click(mut w, mut s, mut sh, styles.child("기본"))
+    assert s.theme == .Dark && s.page == .Input
+    assert s.search.value == "Input" && s.field.value == "한글 🍐"
+}
+
 test "a system change preserves open content and a pinned mode ignores late brightness updates" {
     let s = State { page: .Dialog }
     s.settings.style = .MacOS

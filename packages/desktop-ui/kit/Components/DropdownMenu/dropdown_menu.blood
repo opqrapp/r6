@@ -33,21 +33,23 @@ fn menu_commands<Msg>(
 ) {
     if !select_enabled(items, state.focused) { return }
     let p = theme.palette()
+    let figma = theme.is_figma()
+    let height = if figma { FIGMA_CONTROL_HEIGHT } else { 30.0 }
     let style = v.style(ui.Style { pad: ui.Insets.all(SPACE_XS), ..nested_panel_style(theme, p) })
     v.col("commands", ui.Box { style }) { mut v =>
         v.key(.Escape, ui.Mods {}, send(.Cancel))
         v.key(.Tab, ui.Mods {}, send(.Cancel))
         for item in items {
             let k = item.key
-            v.row_ix(k, ui.Box { h: .Fixed { pt: 30.0 } }) { mut v =>
+            v.row_ix(k, ui.Box { h: .Fixed(height) }) { mut v =>
                 let active = state.focused == .Some(k)
                 let row = v.style(ui.Style {
-                    font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
-                    color: .Some(if item.disabled { p.muted } else { p.ink })
-                    bg: if active { .Some(p.wash) } else { .None }
-                    hover_bg: if item.disabled { .None } else { .Some(p.wash) }
+                    font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
+                    color: .Some(if item.disabled { p.muted } else if active && figma { p.on_accent } else { p.ink })
+                    bg: if active { .Some(if figma { p.accent } else { p.wash }) } else { .None }
+                    hover_bg: if item.disabled { .None } else if active && figma { .Some(p.accent) } else { .Some(p.wash) }
                     radius: RADIUS_SM
-                    pad: ui.Insets.xy(SPACE_SM, 5.0)
+                    pad: if figma { theme.control_pad() } else { ui.Insets.xy(SPACE_SM, 5.0) }
                 })
                 if item.disabled {
                     v.text_box("item", item.label, .Fill, .Fill, row)

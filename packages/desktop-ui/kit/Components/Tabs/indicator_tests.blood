@@ -40,3 +40,25 @@ test "mac tabs slide only the indicator and finish immediately when motion is re
     let assert .Some(end) = w.rect_of(indicator.index(2).child("plate"))
     assert end == right
 }
+
+priv fn draw_figma(key: u64, mut v: ui.View<u64>) {
+    v.col("panel", ui.Box.fill()) { mut v =>
+        deskui.tabs(mut v, "filter", SECTIONS, key, .Figma { dark: false }, |tab| tab)
+    }
+}
+
+test "figma tabs select a flat surface on a gray track with arrow keys" {
+    let key = 5u64
+    let w = ui.Scene.open<u64>(32, 320.0, 64.0)
+    let sh = ui.FakeShell {}
+    let root = ui.key("panel").child("filter")
+    let _ = w.step_with(key, mut sh, ui.OutlineText {}, draw_figma)
+    w.input_with(mut key, .Focus { id: root.index(5).child("link") }, draw_figma, choose)
+    w.input_with(mut key, .Key { key: .Right }, draw_figma, choose)
+    let _ = w.step_with(key, mut sh, ui.OutlineText {}, draw_figma)
+    let assert .Some(i) = w.slab.shown.find(root.index(8).child("link"))
+    let style = w.slab.shown.style[i]
+    let theme = deskui.Theme.Figma { dark: false }
+    assert key == 8 && w.slab.shown.presented[i].h == 24.0
+    assert style.bg == .Some(theme.palette().surface) && style.shadow_alpha == 0.0
+}

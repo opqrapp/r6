@@ -4,16 +4,22 @@ test "system brightness follows the host and explicit modes take priority in bot
     for dark in [true, false] {
         let system = SystemAppearance { dark, accent: 0xaa2288 }
         assert ThemeSettings {}.resolve(system) == if dark { Theme.Dark } else { Theme.Light }
-        for style in [ThemeStyle.Desk, ThemeStyle.MacOS] {
+        for style in [ThemeStyle.Desk, ThemeStyle.MacOS, ThemeStyle.Figma] {
             let settings = ThemeSettings { style }
             assert settings.resolve(system).is_dark() == dark
             assert settings.resolve(system).is_mac() == (style == .MacOS)
+            assert settings.resolve(system).is_figma() == (style == .Figma)
             settings.appearance = .Light
             assert !settings.resolve(system).is_dark()
             settings.appearance = .Dark
             assert settings.resolve(system).is_dark()
             if style == .MacOS {
                 assert settings.resolve(system) == Theme.MacOS { dark: true, accent: system.accent }
+            }
+            if style == .Figma {
+                let other = SystemAppearance { dark: !dark, accent: 0xff8000, reduce_transparency: true }
+                assert settings.resolve(system) == Theme.Figma { dark: true }
+                assert settings.resolve(system) == settings.resolve(other)
             }
         }
     }

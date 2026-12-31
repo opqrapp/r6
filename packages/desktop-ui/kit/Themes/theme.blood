@@ -10,17 +10,19 @@ pub enum Theme {
         solid_surfaces: bool = false
         pressed: Option<ui.Id> = .None
     }
+    Figma { dark: bool }
 }
 
 pub fn Theme.is_dark(theme: Theme) -> bool {
     match theme {
         .Light => false
         .Dark => true
-        .MacOS { dark } => dark
+        .MacOS { dark } | .Figma { dark } => dark
     }
 }
 
 pub fn Theme.is_mac(theme: Theme) -> bool { theme is .MacOS }
+pub fn Theme.is_figma(theme: Theme) -> bool { theme is .Figma }
 
 pub fn Theme.reduce_transparency(theme: Theme) -> bool {
     if theme is .MacOS { solid_surfaces } { solid_surfaces } else { false }
@@ -46,6 +48,7 @@ fn solid(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 pub fn Theme.palette(theme: Theme) -> Palette {
     match theme {
         .MacOS { dark, accent } => mac_palette(dark, solid(accent))
+        .Figma { dark } => figma_palette(dark)
         .Light => Palette {
             bg: solid(0xf5f7fa)
             surface: solid(0xffffff)

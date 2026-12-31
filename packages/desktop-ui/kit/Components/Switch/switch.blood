@@ -5,13 +5,15 @@ pub fn switch<Msg>(
     checked: bool, theme: Theme, move msg: Msg,
 ) {
     let p = theme.palette()
-    let size = if theme.is_mac() { MAC_SWITCH } else { ui.kit.COMPACT_SWITCH }
+    let size = if theme.is_mac() { MAC_SWITCH } else if theme.is_figma() { FIGMA_SWITCH } else { ui.kit.COMPACT_SWITCH }
     v.stack(key, ui.Box { h: theme.control_height(40.0) }) { mut v =>
         let owner = v.scope_id().child("action")
         let action = v.style(ui.Style {
-            font: ui.Font.sized(TYPE_BODY, theme.control_face())
+            font: ui.Font.sized(theme.control_type(), theme.control_face())
             color: .Some(p.ink)
             bg: .Some(ui.Color.clear())
+            hover_bg: if theme.is_figma() { .Some(p.bg) } else { .None }
+            radius: if theme.is_figma() { RADIUS_SM } else { 0.0 }
             pad: ui.Insets { left: 0.0, top: 0.0, right: size.w + SPACE_MD, bottom: 0.0 }
         })
         v.button_box("action", label, .Fill, .Fill, action, move msg)
@@ -25,7 +27,9 @@ pub fn switch<Msg>(
             // Peak stretch is two points. SwitchSize keeps the thumb within the inset.
             let knob = size.thumb(t, 8.0 * t * (1.0 - t))
             let color = if mac { ui.Color.mix_srgb(p.border, p.accent, t) }
-                else if checked { p.accent } else { p.muted }
+                else if checked { theme.focus_color() }
+                else if theme.is_figma() && theme.is_dark() { ui.Color.mix_srgb(p.surface, p.ink, 0.38) }
+                else { p.muted }
             let track = v.style(ui.Style {
                 corners: .Capsule
                 bg: .Some(color)

@@ -17,23 +17,40 @@ fn heading(mut v: ui.View<Msg>, key: str, text: str, p: deskui.Palette) {
     label(mut v, key, text, 15.0, p.ink, ui.FACE_SEMIBOLD)
 }
 
+fn section_heading(mut v: ui.View<Msg>, key: str, text: str, theme: deskui.Theme, p: deskui.Palette) {
+    label(mut v, key, text, if theme.is_figma() { 12.0 } else { 15.0 }, p.ink, ui.FACE_SEMIBOLD)
+}
+
 fn line(mut v: ui.View<Msg>, p: deskui.Palette) {
     let style = v.style(ui.Style { bg: .Some(p.border) })
     v.rect("rule", ui.Box { style, h: .Fixed { pt: 1.0 } })
 }
 
 fn title_row(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    if s.theme.is_figma() {
+        let component = s.theme.component_color()
+        v.row("component", ui.Box { gap: deskui.SPACE_SM, align: .Center }) { mut v =>
+            v.system_symbol("icon", "square.grid.2x2", 16.0, 13.0, 2u8, .Color { color: component })
+            v.decorative()
+            label(mut v, "title", s.page.title(), 16.0, component, ui.FACE_SEMIBOLD)
+        }
+        label(mut v, "intro", s.page.summary(), 12.0, p.muted, ui.FACE_REGULAR)
+        return
+    }
     label(mut v, "title", s.page.title(), if s.theme.is_mac() { 23.0 } else { 30.0 }, p.ink, ui.FACE_BOLD)
     label(mut v, "intro", s.page.summary(), 14.0, p.muted, ui.FACE_REGULAR)
 }
 
 fn preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    let figma = s.theme.is_figma()
+    let radius: f32 = if figma { 8.0 } else if s.theme.is_mac() { 10.0 } else { 14.0 }
     let style = v.style(ui.Style {
-        radius: if s.theme.is_mac() { 10.0 } else { 14.0 }, border_w: 1.0, border: .Some(p.border), bg: .Some(p.surface)
+        radius, border_w: 1.0, border: .Some(p.border), bg: .Some(p.surface)
     })
     v.col("preview", ui.Box { style }) { mut v =>
-        v.row("tools", ui.Box { align: .Center, pad: ui.Insets.xy(18.0, 10.0) }) { mut v =>
-            heading(mut v, "title", "미리보기", p)
+        let pad = if figma { ui.Insets.xy(12.0, 6.0) } else { ui.Insets.xy(18.0, 10.0) }
+        v.row("tools", ui.Box { align: .Center, pad }) { mut v =>
+            section_heading(mut v, "title", "미리보기", s.theme, p)
             v.spacer("space", .Fill, .Hug)
             deskui.button(mut v, "reset", "초기화", .{ size: .Sm, kind: .Ghost }, s.theme, .Reset)
         }
@@ -50,7 +67,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let p = s.theme.palette()
     let root = v.style(ui.Style { bg: .Some(p.surface) })
     let divider = v.style(ui.Style { bg: .Some(p.border) })
-    let inset: f32 = if v.width() < 880.0 { 24.0 } else { 40.0 }
+    let inset: f32 = if s.theme.is_figma() { 16.0 } else if v.width() < 880.0 { 24.0 } else { 40.0 }
+    let canvas = if s.theme.is_figma() { v.style(ui.Style { bg: .Some(p.bg) }) } else { ui.StyleId.none() }
     v.stack("desk", ui.Box.fill()) { mut v =>
         v.row("gallery", ui.Box { h: .Fill, style: root }) { mut v =>
             sidebar(mut v, s, p)
@@ -58,12 +76,12 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             v.col("browser", ui.Box.fill()) { mut v =>
                 theme_toolbar(mut v, s, p, inset)
                 line(mut v, p)
-                v.scroll(s.page.title(), ui.Box.fill()) { mut v =>
+                v.scroll(s.page.title(), ui.Box { style: canvas, ..ui.Box.fill() }) { mut v =>
                     v.col("content", ui.Box { gap: 16.0, pad: ui.Insets.xy(inset, 16.0) }) { mut v =>
                         v.col("header", ui.Box { gap: deskui.SPACE_SM }) { mut v => title_row(mut v, s, p) }
                         preview(mut v, s, p)
                         usage(mut v, s, p)
-                        properties(mut v, s.page, p)
+                        properties(mut v, s.page, p, s.theme)
                     }
                 }
             }

@@ -96,7 +96,7 @@ test "gallery select can change the interval without losing the committed value 
 test "gallery pages retain accessible navigation and readable sections at both window sizes" {
     let fails = ""
     for size in [ui.Size { w: MIN_WIDTH, h: MIN_HEIGHT }, ui.Size { w: 980.0, h: 740.0 }] {
-        for style in [deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS] {
+        for style in [deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Figma] {
             for dark in [true, false] {
                 let system = deskui.SystemAppearance { dark }
                 let settings = deskui.ThemeSettings { style }
@@ -120,7 +120,8 @@ test "gallery pages retain accessible navigation and readable sections at both w
                     assert code.right() < size.w && code.bottom() <= props.y && props.h > 90.0
                     let cfg = ui.LayoutLintConfig { theme: if theme.is_dark() { .Dark } else { .Light } }
                     for issue in ui.lint_layout(w, cfg) {
-                        fails.push("${page.title()} ${issue.node} ${issue.detail}\n")
+                        let delta = "${issue.measured}/${issue.limit}"
+                        fails.push("${page.title()} ${issue.node} ${issue.detail} (${delta})\n")
                     }
                 }
             }

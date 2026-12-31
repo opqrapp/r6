@@ -75,44 +75,57 @@ fn Page.icon(page: Page) -> str {
 
 priv fn nav_link(mut v: ui.View<Msg>, page: Page, selected: bool, theme: deskui.Theme, p: deskui.Palette) {
     let mac = theme.is_mac()
+    let figma = theme.is_figma()
     let active = selected && mac
-    let ink = if active { p.on_accent } else if selected { p.accent } else if mac { p.ink } else { p.muted }
-    let icon = if mac && !active { p.accent } else { ink }
+    let ink = if figma { p.ink } else if active { p.on_accent }
+        else if selected { p.accent } else if mac { p.ink } else { p.muted }
+    let icon = if figma { theme.component_color() } else if mac && !active { p.accent } else { ink }
+    let hover = if figma && !selected { p.bg } else if active { p.accent } else { p.wash }
     let key = page.title()
     let style = v.style(ui.Style {
         bg: .Some(if active { p.accent } else if selected { p.wash } else { ui.Color.clear() })
-        hover_bg: .Some(if active { p.accent } else { p.wash })
+        hover_bg: .Some(hover)
         pressed_bg: .Some(if active { p.accent } else { p.border })
         focus_for: v.scope_id().child(key)
-        radius: if mac { deskui.RADIUS_SM } else { deskui.RADIUS_MD }
-        pad: ui.Insets.xy(12.0, 0.0)
+        radius: if figma { 5.0 } else if mac { deskui.RADIUS_SM } else { deskui.RADIUS_MD }
+        pad: ui.Insets.xy(if figma { 8.0 } else { 12.0 }, 0.0)
     })
-    v.row(key, ui.Box { h: .Fixed { pt: if mac { 28.0 } else { 34.0 } }, gap: 10.0, align: .Center, style }) { mut v =>
+    let height: f32 = if figma { 24.0 } else if mac { 28.0 } else { 34.0 }
+    v.row(key, ui.Box { h: .Fixed(height), gap: if figma { 6.0 } else { 10.0 }, align: .Center, style }) { mut v =>
         v.on_click(.Navigate { page })
         v.describe_label(key)
         v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.system_symbol("icon", page.icon(), 18.0, 14.0, 1u8, .Color { color: icon })
+        v.system_symbol("icon", page.icon(), 18.0, if figma { 12.0 } else { 14.0 }, 1u8, .Color { color: icon })
         v.decorative()
         let face = if mac { ui.FACE_REGULAR } else if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
-        label(mut v, "title", key, 13.0, ink, face)
+        label(mut v, "title", key, if figma { 12.0 } else { 13.0 }, ink, face)
         v.decorative()
     }
 }
 
 fn sidebar(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
-    let style = v.style(ui.Style { bg: .Some(p.bg), pad: ui.Insets.xy(14.0, 24.0) })
+    let figma = s.theme.is_figma()
+    let style = v.style(ui.Style {
+        bg: .Some(if figma { p.surface } else { p.bg })
+        pad: if figma { ui.Insets.xy(8.0, 12.0) } else { ui.Insets.xy(14.0, 24.0) }
+    })
     v.col("sidebar", ui.Box { w: .Fixed { pt: 216.0 }, h: .Fill, style }) { mut v =>
         v.row("brand", ui.Box { gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
-            let mark = v.style(ui.Style { bg: .Some(p.accent), radius: 9.0 })
+            let mark = v.style(ui.Style {
+                bg: .Some(if figma { p.ink } else { p.accent }), radius: if figma { 5.0 } else { 9.0 }
+            })
+            let size = ui.Sizing.Fixed(if figma { 22.0 } else { 32.0 })
             v.row("mark", ui.Box {
-                style: mark, w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, justify: .Center, align: .Center
+                style: mark, w: size, h: size, justify: .Center, align: .Center
             }) { mut v =>
-                v.system_symbol("layers", "square.stack.3d.up.fill", 21.0, 17.0, 1u8, .Color { color: p.on_accent })
+                let color = if figma { p.surface } else { p.on_accent }
+                v.system_symbol("layers", "square.stack.3d.up.fill", if figma { 16.0 } else { 21.0 },
+                    if figma { 12.0 } else { 17.0 }, 1u8, .Color { color })
                 v.decorative()
             }
-            label(mut v, "name", "Desk UI", 19.0, p.ink, ui.FACE_BOLD)
+            label(mut v, "name", "Desk UI", if figma { 14.0 } else { 19.0 }, p.ink, ui.FACE_BOLD)
         }
-        v.spacer("top", .Fill, .Fixed { pt: 20.0 })
+        v.spacer("top", .Fill, .Fixed(if figma { 12.0 } else { 20.0 }))
         v.row("filter", ui.Box.row(6.0)) { mut v =>
             deskui.input(mut v, "search", "컴포넌트 검색", s.search, s.theme,
                 |move change| .Search { change: move change })

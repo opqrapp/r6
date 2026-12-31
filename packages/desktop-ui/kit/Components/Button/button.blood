@@ -1,9 +1,9 @@
 namespace deskui
 
-priv fn button_colors(p: Palette, kind: ui.kit.ButtonKind) -> (ui.Color, ui.Color, ui.Color) {
+priv fn button_colors(p: Palette, kind: ui.kit.ButtonKind, figma: bool) -> (ui.Color, ui.Color, ui.Color) {
     match kind {
         .Primary => (p.accent, p.on_accent, ui.Color.clear())
-        .Secondary => (p.surface, p.ink, p.border)
+        .Secondary => if figma { (p.bg, p.ink, ui.Color.clear()) } else { (p.surface, p.ink, p.border) }
         .Ghost => (ui.Color.clear(), p.ink, ui.Color.clear())
         .Danger => (p.surface, p.danger, p.danger.with_alpha(0.45))
     }
@@ -14,7 +14,7 @@ pub fn button<Msg>(
     spec: ui.kit.ButtonStyle, theme: Theme, move msg: Msg,
 ) {
     let p = theme.palette()
-    let (bg, fg, border) = button_colors(p, spec.kind)
+    let (bg, fg, border) = button_colors(p, spec.kind, theme.is_figma())
     let metrics = theme.button_metrics(spec.size)
     let width: ui.Sizing = if spec.fill { .Fill } else { .Hug }
     let height: ui.Sizing = .Fixed { pt: metrics.h }
@@ -40,13 +40,13 @@ pub fn button<Msg>(
         }
         return
     }
-    let tint = if spec.kind is .Primary { p.on_accent } else { p.accent }
+    let tint = if theme.is_figma() { p.ink } else if spec.kind is .Primary { p.on_accent } else { p.accent }
     let fill = if spec.kind is .Ghost { p.surface } else { bg }
     let face = ui.Style {
         font
         color: .Some(fg)
         hover_bg: .Some(ui.Color.over_srgb(fill, tint, 0.05))
-        pressed_bg: .Some(ui.Color.over_srgb(fill, tint, 0.10))
+        pressed_bg: .Some(ui.Color.over_srgb(fill, tint, if theme.is_figma() { 0.13 } else { 0.10 }))
         focus_for: v.scope_id().child(key)
         ..base
     }

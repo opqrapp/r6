@@ -70,3 +70,22 @@ test "mac radio selection moves between two dots while keyboard focus changes im
     let assert .Some(k) = w.slab.shown.find(new_dot)
     assert w.slab.shown.find(old_dot) is .None && w.slab.shown.presented[k].w == 8.0
 }
+
+priv fn draw_figma(s: Option<u64>, mut v: ui.View<Msg>) {
+    deskui.radio_group(mut v, "radio", ITEMS, s, .Figma { dark: false }, |choice| .Pick { choice })
+}
+
+test "figma radio ring follows keyboard selection without a transition" {
+    let s: Option<u64> = .Some(10)
+    let w = ui.Scene.open<Msg>(64, 260.0, 160.0)
+    let sh = ui.FakeShell {}
+    let first = ui.key("radio").index(10).child("content")
+    let last = ui.key("radio").index(30).child("content")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_figma)
+    w.input_with(mut s, .Focus { id: first.child("action") }, draw_figma, update)
+    w.input_with(mut s, .Key { key: .Down }, draw_figma, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_figma)
+    let assert .Some(i) = w.slab.shown.find(last.child("indicator").child("ring"))
+    assert w.slab.shown.presented[i].w == 14.0 && w.slab.shown.style[i].border_w == 4.0
+    assert s == .Some(30) && w.focused() == last.child("action")
+}

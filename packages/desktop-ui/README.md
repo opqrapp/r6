@@ -28,11 +28,12 @@ Apple Silicon Mac에서 Xcode 또는 Command Line Tools와 Blood 0.0.27을 사�
 | [Message Scroller](kit/Components/MessageScroller/README.md) | 이전 대화로 이동하고 메시지를 추가한다. 읽던 위치가 유지되는지 확인한 뒤 최신 대화로 이동한다. |
 | [Questionnaire](kit/Components/Questionnaire/README.md) | 선택과 직접 입력을 번갈아 사용하고 이전 단계의 답을 수정한다. |
 
-## macOS 스타일과 화면 모드
+## 스타일과 화면 모드
 
-갤러리는 **macOS · 시스템**으로 시작한다. 상단에서 **기본 / macOS**와 **시스템 / 라이트 / 다크**를 독립적으로 고른다. 좌우 방향키로도 선택할 수 있다. 전환해도 검색어, 입력 값과 현재 예제를 유지한다. 설정은 창을 닫을 때까지만 유지한다.
+갤러리는 **macOS · 시스템**으로 시작한다. 상단에서 **기본 / macOS / Figma UI3**와 **시스템 / 라이트 / 다크**를 독립적으로 고른다. 좌우 방향키로도 선택할 수 있다. 전환해도 검색어, 입력 값과 현재 예제를 유지한다. 설정은 창을 닫을 때까지만 유지한다.
 
 - **기본**은 기존 `Theme.Light`와 `Theme.Dark`를 쓴다.
+- **Figma UI3**는 회색 캔버스와 고정 패널, 파란 선택 영역, 보라색 컴포넌트 표시와 24pt 컨트롤을 쓴다. 시스템 강조색을 바꿔도 UI3의 색은 유지한다.
 - **macOS**는 중성 배경과 시스템 강조색을 사용한다. 버튼과 입력창의 기본 높이는 26pt이며 팝업 선택기, 스위치, 체크박스, 라디오 버튼, 토글, 탭과 사이드바의 형태와 간격도 달라진다. 글자와 배경이 잘 구분되도록 강조색 밝기를 보정한다. Slider는 Blood 기본 슬라이더의 모드별 색을 쓴다.
 - **시스템**은 macOS의 화면 모드를 따라간다. 라이트나 다크를 고르면 해당 밝기를 유지한다. 갤러리는 [AppKit 호스트](gallery/Appearance/System.m)에서 [시스템 모드](https://developer.apple.com/documentation/appkit/nsapplication/effectiveappearance)와 [강조색](https://developer.apple.com/documentation/appkit/nscolor/controlaccentcolor)을 읽고 [창 제목 막대와 본문](gallery/Appearance/system.blood)을 함께 갱신한다. 시스템 설정에는 쓰지 않는다.
 
@@ -45,9 +46,24 @@ let theme = settings.resolve(system)
 deskui.button(mut v, "save", "저장", .{ kind: .Primary }, theme, .Save)
 ```
 
-이미 `Theme`을 직접 분기하는 앱은 새 `.MacOS` 항목을 처리한다. 밝기만 필요하면 `theme.is_dark()`를 쓴다. `Palette`를 직접 생성하면 `control_mark`에 스위치 손잡이 색을 지정한다.
+이미 `Theme`이나 `ThemeStyle`을 직접 분기하는 앱은 `.MacOS`와 `.Figma`를 처리한다. 밝기만 필요하면 `theme.is_dark()`를 쓴다. `Palette`를 직접 생성하면 `control_mark`에 스위치 손잡이 색을 지정한다.
 
-### 눌림과 전환
+### Figma UI3
+
+[Figma의 UI3 설계 설명](https://www.figma.com/blog/our-approach-to-designing-ui3/)과 [플러그인 색상 변수](https://developers.figma.com/docs/plugins/css-variables/)를 참고해 만든 Blood 스타일이다. [공개 플러그인 템플릿의 치수 예시](https://bromso.github.io/figma-plugin-template/docs/guides/theming)를 참고하고 한글 가독성과 글자 대비에 맞춰 조정했다. Figma 파일이나 계정 연결 없이 동작한다.
+
+```blood
+let settings = deskui.ThemeSettings { style: .Figma, appearance: .System }
+let theme = settings.resolve(system)
+deskui.button(mut v, "save", "저장", .{ kind: .Primary }, theme, .Save)
+deskui.input(mut v, "title", "제목", s.title, theme, |move change| .Edit { change: move change })
+```
+
+- [팔레트](kit/Themes/figma.blood)의 `surface`는 패널, `bg`는 입력 배경, `wash`는 선택 영역이다. `theme.component_color()`로 컴포넌트 이름과 아이콘을 구분한다.
+- [버튼](kit/Tokens/controls.blood)은 크기별로 20·24·32pt다. 스위치는 24×14pt, 체크박스와 라디오 표시는 14pt이고 행 전체를 눌러 전환한다. 탭과 선택 컨트롤은 즉시 전환한다. 메뉴는 불투명한 표면과 짧은 그림자를 쓴다.
+- `theme.font(.Body)`는 12pt 글자와 16pt 줄 높이를 쓴다. 글꼴과 아이콘은 Blood의 시스템 자원을 사용한다. Textarea는 포인터와 글자 위치를 같은 기준으로 계산하도록 13pt를 유지한다. Slider는 Blood의 밝기별 기본 색을 쓴다.
+
+### macOS의 눌림과 전환
 
 갤러리의 macOS 스타일에서 다음 동작을 비교할 수 있다.
 

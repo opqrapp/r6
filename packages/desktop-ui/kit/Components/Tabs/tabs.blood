@@ -13,18 +13,21 @@ fn nav_entry<Msg>(
     let p = theme.palette()
     let active = selected == .Some(item.key)
     let mac = theme.is_mac()
+    let figma = theme.is_figma()
     let highlighted = mac && active && vertical
-    let selected_bg = if highlighted { p.accent } else { p.surface }
-    let selected_ink = if highlighted { p.on_accent } else if mac { p.ink } else { p.accent }
+    let selected_bg = if highlighted { p.accent } else if figma && vertical { p.wash } else { p.surface }
+    let selected_ink = if highlighted { p.on_accent } else if mac || figma { p.ink } else { p.accent }
     let segmented = mac && !vertical
+    let hover = if figma { if active { selected_bg } else { p.ink.with_alpha(0.06) } }
+        else if segmented { p.ink.with_alpha(0.035) } else if highlighted { selected_bg } else { p.wash }
     let st = v.style(ui.Style {
         bg: .Some(if active && !segmented { selected_bg } else { ui.Color.clear() })
         color: .Some(if item.disabled { p.muted } else if active { selected_ink } else { p.ink })
-        hover_bg: .Some(if segmented { p.ink.with_alpha(0.035) } else if highlighted { selected_bg } else { p.wash })
+        hover_bg: .Some(hover)
         pressed_bg: if segmented { .Some(p.ink.with_alpha(0.08)) } else { .None }
-        radius: RADIUS_SM
-        font: ui.Font.aligned(TYPE_BODY, theme.control_face(), if vertical { .Left } else { .Center })
-        pad: ui.Insets.xy(SPACE_SM, SPACE_XS), focus_for: v.scope_id().child("link")
+        radius: if figma { 4.0 } else { RADIUS_SM }
+        font: ui.Font.aligned(theme.control_type(), theme.control_face(), if vertical { .Left } else { .Center })
+        pad: if figma { theme.control_pad() } else { ui.Insets.xy(SPACE_SM, SPACE_XS) }, focus_for: v.scope_id().child("link")
     })
     if item.disabled {
         v.text_box("link", item.label, .Fill, .Fill, st)
@@ -45,9 +48,13 @@ pub fn tabs<Msg>(
     let selected = tab_key(items, current)
     let previous = select_step(items, selected, .Previous)
     let next = select_step(items, selected, .Next)
-    let inset = if theme.is_mac() { 2.0 } else { SPACE_XS }
-    let height: f32 = if theme.is_mac() { 28.0 } else { 36.0 }
-    let style = v.style(ui.Style { bg: .Some(p.bg), radius: RADIUS_MD, pad: ui.Insets.all(inset) })
+    let compact = theme.is_mac() || theme.is_figma()
+    let inset = if compact { 2.0 } else { SPACE_XS }
+    let height: f32 = if compact { 28.0 } else { 36.0 }
+    let style = v.style(ui.Style {
+        bg: .Some(p.bg), radius: if theme.is_figma() { RADIUS_SM } else { RADIUS_MD }
+        pad: ui.Insets.all(inset)
+    })
     let row = ui.Box { gap: inset, h: .Fixed(height), style }
     if !theme.is_mac() {
         v.row(key, row, |mut v| tab_links(mut v, items, selected, theme, previous, next, send))
