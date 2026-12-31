@@ -1,0 +1,48 @@
+namespace outline
+
+// The front window chose an empty organization, so it selects nothing
+// (b.selected == 0). A document may still be open in another window.
+priv fn expired_session(open: bool) -> Backend needs { AuthHost } {
+    let api = AccountAPI { server: "https://example.invalid", user: ACCOUNT_ALICE, token: "session" }
+    let b = Backend { phase: "ready", organization: ACCOUNT_TEAM, profile: account_test_profile(), api }
+    b.auth.expiry = AuthHost.now() - 1.0
+    if open { b.documents.insert(7, DesktopDocument { tree: Tree { rows: [], next_id: 1 }, revision: 0 }) }
+    assert b.active == 0 && b.selected == 0 && b.documents.is_empty() != open
+    b
+}
+
+priv fn session_login(user: str) -> AccountResult needs { AuthHost } {
+    let profile = account_test_profile()
+    profile.user = user.clone()
+    let credentials = AccountCredentials { userID: user.clone(), sessionToken: "session",
+                                           expiresAt: AuthHost.now() - ACCOUNT_EPOCH + 3600.0 }
+    AccountResult { saved: .Some(SavedAccount { credentials, profile }) }
+}
+
+priv fn check_session_expiry() needs { Workers, AuthHost } {
+    // Another window's open document keeps the expired user.
+    let b = expired_session(true)
+    assert (try account_poll(mut b)) is .Ok(false)
+    assert b.auth.locked == ACCOUNT_ALICE && b.api.user.is_empty() && b.phase == "locked"
+    assert b.message.contains("같은 Google 계정")
+    assert (try finish_account_login(mut b, "login", session_login(ACCOUNT_BOB))) is .Err(issue) && issue.code == 401
+    assert b.auth.locked == ACCOUNT_ALICE && b.api.user.is_empty()
+    assert (try finish_account_login(mut b, "save", session_login(ACCOUNT_ALICE))) is .Ok(true)
+    assert b.api.user == ACCOUNT_ALICE && b.auth.locked.is_empty() && b.auth.prompt.is_none()
+    // Op 29 clears the session this way before its logout request: any user may log in next.
+    clear_account_session(mut b, false)
+    assert b.auth.locked.is_empty() && !b.documents.is_empty()
+    assert (try finish_account_login(mut b, "save", session_login(ACCOUNT_BOB))) is .Ok(true) && b.api.user == ACCOUNT_BOB
+    // With nothing open, an expiry still leaves the next login free.
+    let idle = expired_session(false)
+    assert (try account_poll(mut idle)) is .Ok(false)
+    assert idle.auth.locked.is_empty() && idle.phase == "failed" && !idle.message.contains("같은 Google 계정")
+    assert (try finish_account_login(mut idle, "save", session_login(ACCOUNT_BOB))) is .Ok(true)
+    assert idle.api.user == ACCOUNT_BOB
+}
+
+test "session expiry in an empty organization window locks the user of another window's open document" {
+    provide { Workers, AuthHost } {
+        check_session_expiry()
+    }
+}

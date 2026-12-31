@@ -1,0 +1,192 @@
+namespace outline
+
+priv fn window_organization_shell(active: u64) -> Shell {
+    let s = tree_shell_fixture()
+    s.catalog.organizationChoices = [
+        OrganizationChoice { id: 8, title: "개인", role: "admin", personal: true, count: 2 },
+        OrganizationChoice { id: 9, title: "내 회사", role: "admin", count: 2 },
+        OrganizationChoice { id: 21, title: "한빛 · AB1203", role: "member", count: 1 },
+        OrganizationChoice { id: 22, title: "한빛 · CB52F1", role: "member", count: 1 },
+        OrganizationChoice { id: 23, title: "모래", role: "guest" },
+        OrganizationChoice { id: 24, title: "새 팀", role: "admin" }
+    ]
+    s.catalog.activeOrganization = active
+    s
+}
+
+test "the window organization sits after the traffic lights above a wide or narrow left panel" {
+    let s = window_organization_shell(9)
+    for side in [DEFAULT_SPACE_WIDTH, 180.0] {
+        s.side_width = side
+        let frame = shell_frame(s, 1120.0, 744.0)
+        let button = tree_row(frame, 750, 0)
+        assert button.x == 88.0 && button.y == 6.0 && button.h == 28.0 && button.w == side - 93.0
+        assert frame.strips.len() == 1 && frame.strips[0].rect.x == side && frame.strips[0].rect.y == 0.0
+        let .Some(hit) = shell_hit(frame, 90.0, 20.0) else { assert false; return }
+        assert hit.op == 750
+        let count = 0u64
+        for p in frame.parts {
+            if p.op != 750 { continue }
+            count += 1
+            assert p.label == "이 창의 조직 · 내 회사" && p.role == BUTTON && p.group == 1 && p.enabled
+        }
+        assert count == 1
+        let named = false
+        let icon = false
+        for d in frame.draws {
+            if d.rect.y >= 40.0 { continue }
+            if d.text == "내 회사" && d.clip is .Some(r) { named = r.x + r.w <= button.x + button.w }
+            if d.symbol == "building.2" { icon = true }
+        }
+        assert named && icon == (side == DEFAULT_SPACE_WIDTH)
+    }
+}
+
+test "the organization button stays fixed when the panel moves right or closes and tabs start after it" {
+    let s = window_organization_shell(9)
+    s.left = false
+    let right = shell_frame(s, 1120.0, 744.0)
+    let button = tree_row(right, 750, 0)
+    assert button.x == 88.0 && button.w == 139.0
+    assert right.strips.len() == 1 && right.strips[0].rect.x == 232.0 && right.strips[0].rect.y == 0.0
+    let .Some(tab) = shell_hit(right, 240.0, 20.0) else { assert false; return }
+    assert tab.op == 126 && tab.rect.x == 236.0
+    let .Some(edge) = shell_hit(right, 226.0, 20.0) else { assert false; return }
+    assert edge.op == 750
+    let closed = window_organization_shell(9)
+    assert shell_command(mut closed, 109, 1, 2)
+    assert pane_bounds(closed, 1120.0, 744.0).x == 0.0
+    let frame = shell_frame(closed, 1120.0, 744.0)
+    let fixed = tree_row(frame, 750, 0)
+    assert fixed.x == button.x && fixed.w == button.w && frame.strips[0].rect.x == 232.0
+}
+
+test "a narrow window keeps the organization button and moves only the tabs to the next row" {
+    let legacy = tree_shell_fixture()
+    legacy.left = false
+    let before = shell_frame(legacy, 600.0, 744.0)
+    assert before.strips.len() == 1 && before.strips[0].rect.y == 0.0
+    for h in before.hits { assert h.op != 750 }
+    let s = window_organization_shell(9)
+    s.left = false
+    let frame = shell_frame(s, 600.0, 744.0)
+    let button = tree_row(frame, 750, 0)
+    assert button.x == 88.0 && button.y == 6.0
+    assert frame.strips.len() == 1 && frame.strips[0].rect.y == 40.0 && frame.strips[0].rect.h == 34.0
+    let account = tree_row(frame, 284, 0)
+    assert account.x > button.x + button.w
+}
+
+// A 500pt window clamps the right panel to 180pt, so the column would reach
+// x=227 under the share tool at x=219 if it ignored the tools.
+test "a narrow synced window ends the organization button before its first tool and keeps every edge" {
+    let s = window_organization_shell(21)
+    let long = "한빛 미디어 디자인 연구소 서울 본사"
+    s.catalog.organizationChoices[2].title = "$long · AB1203"
+    s.catalog.organizationChoices[3].title = "$long · CB52F1"
+    s.catalog.synced = true
+    for left in [false, true] {
+        s.left = left
+        let body = pane_bounds(s, 500.0, 744.0)
+        let frame = shell_frame(s, 500.0, 744.0)
+        let button = tree_row(frame, 750, 0)
+        let share = tree_row(frame, 109, 8)
+        assert s.side_width == DEFAULT_SPACE_WIDTH && body.w == 320.0 && share.x == body.x + 219.0
+        let end = if left { body.x } else { share.x }
+        assert button.x == 88.0 && button.y == 6.0 && button.x + button.w == end - 5.0
+        let .Some(first) = shell_hit(frame, button.x + 0.5, 20.0) else { assert false; return }
+        let .Some(last) = shell_hit(frame, button.x + button.w - 0.5, 20.0) else { assert false; return }
+        let .Some(tool) = shell_hit(frame, share.x + 0.5, 20.0) else { assert false; return }
+        assert first.op == 750 && last.op == 750 && tool.op == 109 && tool.a == 8
+        if shell_hit(frame, button.x + button.w + 1.0, 20.0) is .Some(h) { assert h.op != 750 }
+        let name = false
+        let suffix = false
+        for d in frame.draws {
+            if d.rect.y >= 40.0 { continue }
+            if d.text == long && d.clip is .Some(r) { name = r.x + r.w <= button.x + button.w - 18.0 }
+            if d.text == "AB1203" && d.clip is .Some(r) { suffix = r.x >= button.x && r.x + r.w <= button.x + button.w }
+        }
+        assert name && suffix
+        if !left { assert frame.strips.len() == 1 && frame.strips[0].rect.y == 40.0 }
+    }
+}
+
+test "equal names keep their suffix visible and an unselected window asks for a choice" {
+    let s = window_organization_shell(21)
+    s.side_width = 180.0
+    let frame = shell_frame(s, 1120.0, 744.0)
+    let button = tree_row(frame, 750, 0)
+    let name = false
+    let suffix = false
+    for d in frame.draws {
+        if d.rect.y >= 40.0 { continue }
+        assert d.text != "한빛 · AB1203"
+        if d.text == "한빛" { name = d.size == 12.0 }
+        if d.text == "AB1203" && d.clip is .Some(r) { suffix = d.size == 10.0 && r.x + r.w <= button.x + button.w }
+    }
+    assert name && suffix
+    let (base, tail) = organization_name(s, s.catalog.organizationChoices[3])
+    assert base == "한빛" && tail == "CB52F1"
+    s.catalog.organizationChoices.push(OrganizationChoice { id: 25, title: "연구 · 개발", role: "member", count: 1 })
+    let (whole, none) = organization_name(s, s.catalog.organizationChoices[6])
+    assert whole == "연구 · 개발" && none.is_empty()
+    let (mine, tag) = organization_suffix("한빛 (나)")
+    assert mine == "한빛" && tag == "(나)"
+    let (lead, id) = organization_suffix("AB12 / 한빛")
+    assert lead == "한빛" && id == "AB12"
+    s.catalog.activeOrganization = 0
+    let empty = shell_frame(s, 1120.0, 744.0)
+    let asked = for d in empty.draws {
+        if d.text == "조직 선택" { break d.rect.y < 40.0 }
+    } else { false }
+    assert asked && active_organization(s).is_none() && !can_add_workspace(s)
+}
+
+test "only an admin of the window organization adds a workspace and saving checks it again" {
+    let s = window_organization_shell(9)
+    let admin = shell_frame(s, 1120.0, 744.0)
+    assert tree_row(admin, 155, 0).y == 44.0
+    for id in [21u64, 23, 0] {
+        s.catalog.activeOrganization = id
+        let frame = shell_frame(s, 1120.0, 744.0)
+        for h in frame.hits { assert h.op != 155 }
+        assert !can_add_workspace(s)
+    }
+    assert can_add_workspace(tree_shell_fixture())
+    let rows: Vec<PanelRow> = [PanelRow { title: "개인", a: 82, b: 1 }, PanelRow { title: "내 회사", a: 83, b: 2 },
+                               PanelRow { title: "새 팀", a: 84, b: 2 }]
+    assert window_owners(tree_shell_fixture(), rows).len() == 3
+    assert window_owners(s, rows).is_empty()
+    s.catalog.activeOrganization = 24
+    let owners = window_owners(s, rows)
+    assert owners.len() == 1 && owners[0].a == 84
+    let form = WorkspaceForm { owners: move owners, organization: 24, document: 2, space: 11 }
+    assert open_workspace_form(mut s, move form, 0)
+    assert s.target == 84 && workspace_owner_problem(s).is_empty()
+    let fixed = shell_frame(s, 1120.0, 744.0)
+    for h in fixed.hits { assert h.op != 546 }
+    let shown = for d in fixed.draws {
+        if d.text == "새 팀" { break true }
+    } else { false }
+    assert shown
+    s.catalog.organizationChoices[5].role = "member"
+    assert workspace_owner_problem(s) == "이 조직에서 워크스페이스를 만들 권한이 없습니다."
+    s.catalog.organizationChoices[5].role = "admin"
+    s.catalog.activeOrganization = 9
+    assert workspace_owner_problem(s) == "이 창의 조직이 바뀌었습니다. 다시 열어 주세요."
+}
+
+test "an empty organization explains the missing documents while a guest keeps its shared list" {
+    let s = window_organization_shell(24)
+    assert shell_command(mut s, 101, 0, 0) && s.panes[0].document == 0
+    let frame = shell_frame(s, 1120.0, 744.0)
+    let said = for d in frame.draws {
+        if d.text == "‘새 팀’에 아직 워크스페이스가 없습니다" { break true }
+    } else { false }
+    assert said && tree_row(frame, 155, 0).y == 44.0
+    s.catalog.activeOrganization = 23
+    assert empty_organization_title(s).is_empty()
+    let guest = shell_frame(s, 1120.0, 744.0)
+    for d in guest.draws { assert !d.text.ends_with("워크스페이스가 없습니다") }
+    for h in guest.hits { assert h.op != 155 }
+}

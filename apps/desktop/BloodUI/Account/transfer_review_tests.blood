@@ -1,0 +1,89 @@
+namespace outline
+
+priv const TRANSFER_PERSONAL_ORG: str = "77442BB9-BBFD-4DF3-9333-001122334455"
+
+priv fn reviewed_rows(mut b: Backend, source: Workspace, target: Workspace, selection: TransferSelection)
+        -> Vec<PanelRow> needs { SQLite, Disk } fails { Issue } {
+    b.auth.transfer = TransferSession {}
+    b.auth.transfer.selection = selection.clone()
+    let plan = transfer_plan(b, source, target, selection)?
+    let text = review_transfer(mut b, source, target, move plan)?
+    let .Ok(state) = try std.json.decode<PanelState>(text) else { fail invalid_account() }
+    state.rows
+}
+
+priv fn review_has(rows: Vec<PanelRow>, title: str, detail: str) -> bool {
+    for row in rows { if row.title == title && row.detail == detail { return true } }
+    false
+}
+
+// The confirmation stays the last row and owns the issued key.
+priv fn check_review_confirm(b: Backend, rows: Vec<PanelRow>, title: str) {
+    assert rows.len() >= 2
+    let last = rows[rows.len() - 1].clone()
+    assert last.op == 188 && last.title == title && last.detail == "원본은 유지됩니다."
+    assert last.a != 0 && last.a == b.auth.transfer.confirmation
+}
+
+priv fn transfer_review_example() needs { Disk, RankEntropy, SQLite } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let source = open_package("$root/source.r6workspace", true, false)?
+    defer close_package(source)
+    let target = open_package("$root/target.r6workspace", true, false)?
+    defer close_package(target)
+    source.key = 1
+    source.name = "기록"
+    source.org = TRANSFER_PERSONAL_ORG
+    source.remote = ACCOUNT_ALICE
+    target.key = 2
+    target.name = "과제"
+    target.org = ACCOUNT_TEAM
+    target.remote = ACCOUNT_BOB
+    let page = create_entry(source, "document", "가격표", .None, [workspace_text("단가")], .None)?
+    let link = StoredPart { kind: "link", file_id: .Some(page.id.clone()), name: .Some(page.name.clone()) }
+    let row = WorkspaceRow { id: uuid(), depth: 0, content: [link] }
+    let item = create_entry(source, "document", "견적", .None, [row], .None)?
+    let _ = create_entry(source, "document", "급여", .None, [workspace_text("비공개")], .None)?
+    let folder = create_entry(target, "folder", "자료", .None, [], .None)?
+    let profile = account_test_profile()
+    profile.personal = TRANSFER_PERSONAL_ORG
+    profile.organizations.push(AccountOrganization { id: TRANSFER_PERSONAL_ORG, name: "앨리스", role: "admin" })
+    let selection = TransferSelection { source: 1, target: 2, chose_folder: true, folder: .Some(folder), initial: [item] }
+    // A paste window is bound to the destination organization.
+    let b = Backend { profile, phase: "ready", next_id: 10, active: target.key,
+                      spaces: [source.clone(), target.clone()] }
+    let pasted = reviewed_rows(mut b, source, target, selection)?
+    assert pasted[0].title == "개발  ›  과제  ›  자료"
+    assert pasted[0].detail == "원본 개인  ›  기록 · 팀 전원이 사본을 편집할 수 있어요"
+    assert review_has(pasted, "‘가격표’ 함께 복사", "연결 유지") && !review_has(pasted, "급여", "전송할 항목에 추가")
+    assert pasted.len() == 5 && b.auth.transfer.options.len() == 1
+    for option in b.auth.transfer.options.values_view() {
+        assert option.action == "include" && option.item is .Some(entry) && entry.id == page.id
+    }
+    check_review_confirm(b, pasted, "1개 복사")
+    // The explicit menu runs in the source organization's window and keeps listing its items.
+    b.active = source.key
+    let explicit = reviewed_rows(mut b, source, target, selection)?
+    assert explicit[0].detail == pasted[0].detail && review_has(explicit, "급여", "전송할 항목에 추가")
+    assert explicit.len() == 6
+    check_review_confirm(b, explicit, "1개 복사")
+    // A source organization missing from the profile cannot be named.
+    let stranger = source.clone()
+    stranger.org = ACCOUNT_LINE
+    assert (try reviewed_rows(mut b, stranger, target, selection)) is .Err(_)
+    // Within one organization the header and listing stay as before.
+    target.org = TRANSFER_PERSONAL_ORG
+    b.spaces[1].org = TRANSFER_PERSONAL_ORG
+    b.active = target.key
+    let same = reviewed_rows(mut b, source, target, selection)?
+    assert same[0].title == "개인  ›  과제  ›  자료" && same[0].detail == "공유 범위가 같아요"
+    assert review_has(same, "급여", "전송할 항목에 추가") && same.len() == 6
+    check_review_confirm(b, same, "1개 복사")
+}
+
+test "account transfer review names both organizations and never lists another organization's source" {
+    provide { Disk, RankEntropy, SQLite } {
+        if (try transfer_review_example()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
