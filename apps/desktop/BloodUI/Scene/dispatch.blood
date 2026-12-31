@@ -52,6 +52,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
         if !app.shell.find.pending { remember_query(mut app.shell.find) }
     }
     let shortcuts = tool_visible(app.shell, SHORTCUT_TOOL)
+    take_explorer_navigation(mut app.shell, op)
     let ok = run_command(mut app, op, a, b, text)
     let keep_selection = shortcuts != tool_visible(app.shell, SHORTCUT_TOOL) && document_caret_visible(app)
     if field == .Search && app.shell.field != .Search {
@@ -218,6 +219,8 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
 }
 
 priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
+    let before = (app.shell.dock_offsets[1], app.shell.explorer_offset)
+    defer { respect_explorer_input(mut app.shell, e.op, before) }
     if app.archive_job != .Idle && archive_wait_event(mut app, e) is .Some(done) { return done }
     if e.op == .CompletionTick { return completion_tick(mut app, e) }
     if row_drag_event(mut app, e) is .Some(done) { return done }

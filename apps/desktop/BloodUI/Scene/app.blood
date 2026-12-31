@@ -100,6 +100,8 @@ priv struct Editor {
     archive_next: Option<TreeTarget> = .None
     requested_panel: Option<PanelKind> = .None
     space_intent: CommandOp = .Idle
+    tree_request: bool = false
+    permanent_tree_open: bool = false
     opening_preview: bool = false
     keep_explorer_focus: bool = false
     reveal_pending: bool = false

@@ -1,0 +1,104 @@
+namespace outline
+
+// Only a missing grant needs a second preferences read. A pending preview
+// already has its own session handles, so retain the original row directly.
+priv struct ExplorerRestore {
+    organization: u64 = 0
+    known: Set<u64> = Set.new<u64>()
+    awaitingNormal: bool = false
+    awaitingPinned: bool = false
+    normal: Option<TreeScrollPoint> = .None
+    pinned: Option<TreeScrollPoint> = .None
+}
+
+priv fn track_explorer_catalog(mut s: Shell, awaiting: bool) {
+    if !awaiting {
+        s.spaceTree.restoring.organization = 0
+        s.spaceTree.restoring.known = Set.new<u64>()
+        return
+    }
+    s.spaceTree.restoring.organization = s.catalog.activeOrganization
+    for space in s.catalog.spaces { let _ = s.spaceTree.restoring.known.insert(space.id) }
+}
+
+priv fn resume_explorer_catalog(mut app: Editor) needs { Store } {
+    let org = app.shell.spaceTree.restoring.organization
+    if org == 0 { return }
+    if org != app.shell.catalog.activeOrganization || app.shell.catalog.heldDocuments.is_some() ||
+       app.shell.catalog.recoverySpace != 0 {
+        app.shell.spaceTree.restoring = ExplorerRestore {}
+        return
+    }
+    let added = for space in app.shell.catalog.spaces {
+        if space.id != 0 && !app.shell.spaceTree.restoring.known.contains(space.id) { break true }
+    } else { false }
+    if !added { return }
+    let (ok, data) = request(.LoadPreferences, 0, .None, "")
+    if !ok { return }
+    let .Ok(saved) = try std.json.decode<ExplorerSetting>(data) else { return }
+    let .Some(tree) = saved.explorer else {
+        app.shell.spaceTree.restoring = ExplorerRestore {}
+        return
+    }
+    restore_disclosures(mut app.shell, move tree.spaces, true)
+    track_explorer_catalog(mut app.shell, tree.awaitingCatalog)
+    if app.shell.spaceTree.restoring.awaitingNormal {
+        app.shell.spaceTree.restoring.normal = .Some(move tree.normal)
+        app.shell.spaceTree.restoring.awaitingNormal = tree.awaitingNormal
+    }
+    if app.shell.spaceTree.restoring.awaitingPinned {
+        app.shell.spaceTree.restoring.pinned = .Some(move tree.pinned)
+        app.shell.spaceTree.restoring.awaitingPinned = tree.awaitingPinned
+    }
+}
+
+priv fn preview_anchor_pending(s: Shell, point: TreeScrollPoint) -> bool {
+    let .Some(row) = point.primary else { return false }
+    if row.item == 0 || row.space == s.catalog.activeSpace || !known_space(s, row.space) ||
+       !space_open(s, row.space) { return false }
+    let .Some(page) = s.spaceTree.previews.get_view(row.space) else { return true }
+    page.pending
+}
+
+priv fn resume_explorer_scroll(mut s: Shell) {
+    let normal = if !s.spaceTree.restoring.awaitingNormal && s.spaceTree.restoring.normal is .Some(a) {
+        !preview_anchor_pending(s, a)
+    } else { false }
+    let pinned = if !s.spaceTree.restoring.awaitingPinned && s.spaceTree.restoring.pinned is .Some(b) {
+        !preview_anchor_pending(s, b)
+    } else { false }
+    if !normal && !pinned { return }
+    let rows = space_rows(s)
+    if normal && s.spaceTree.restoring.normal is .Some(point) {
+        s.dock_offsets[1] = std.num.min(rows.len(), restored_tree_offset(s, rows, point))
+        s.spaceTree.restoring.normal = .None
+    }
+    if pinned && s.spaceTree.restoring.pinned is .Some(point) {
+        s.explorer_offset = std.num.min(rows.len(), restored_tree_offset(s, rows, point))
+        s.spaceTree.restoring.pinned = .None
+    }
+}
+
+priv fn take_explorer_navigation(mut s: Shell, op: CommandOp) {
+    if !is_space_op(op) && !is_disclosure_command(op) && op != .OpenDocument && op != .OpenInTab && op != .ToggleCollection { return }
+    s.spaceTree.restoring.normal = .None
+    s.spaceTree.restoring.pinned = .None
+    s.spaceTree.restoring.awaitingNormal = false
+    s.spaceTree.restoring.awaitingPinned = false
+}
+
+// Polling can shift the provisional top row. Only user actions take ownership
+// of that viewport while its saved row is still loading.
+priv fn respect_explorer_input(mut s: Shell, op: CommandOp, before: (u64, u64)) {
+    if s.spaceTree.restoring.normal.is_none() && s.spaceTree.restoring.pinned.is_none() { return }
+    if op != .Scroll && op != .ScrollList && op != .MouseDown && op != .Drag && op != .DragTick &&
+       op != .KeyStroke && op != .ControlKey && op != .ActivateControl && op != .VisualMove && op != .Move { return }
+    if before.0 != s.dock_offsets[1] {
+        s.spaceTree.restoring.normal = .None
+        s.spaceTree.restoring.awaitingNormal = false
+    }
+    if before.1 != s.explorer_offset {
+        s.spaceTree.restoring.pinned = .None
+        s.spaceTree.restoring.awaitingPinned = false
+    }
+}

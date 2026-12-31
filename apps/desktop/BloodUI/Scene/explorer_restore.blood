@@ -1,0 +1,104 @@
+namespace outline
+
+// Store disclosure for every workspace, independent of which one owns the
+// active catalog. A closed parent may still have expanded descendants.
+priv fn archived_space(s: Shell, id: u64) -> ExplorerPreferenceSpace {
+    let folders = if id == s.catalog.activeSpace { opposite_folders(s.catalog.entries, s.collapsed) }
+                  else { s.spaceTree.previewFolders.lookup(id) ?? [] }
+    ExplorerPreferenceSpace { id, open: space_open(s, id), folders }
+}
+
+priv fn archive_explorer(s: Shell) -> Option<ExplorerPreferences> {
+    if s.catalog.recoverySpace != 0 || s.catalog.heldDocuments.is_some() { return .None }
+    let spaces = Vec.new<ExplorerPreferenceSpace>()
+    if local_root(s) { spaces.push(archived_space(s, s.catalog.activeSpace)) }
+    for space in s.catalog.spaces {
+        if space.id != 0 && space.organization == s.catalog.activeOrganization {
+            spaces.push(archived_space(s, space.id))
+        }
+    }
+    if spaces.is_empty() { return .None }
+    let scroll = capture_tree_scroll(s)
+    let wait = s.spaceTree.restoring
+    if wait.normal is .Some(point) { scroll.normal = point.clone() }
+    if wait.pinned is .Some(point) { scroll.pinned = point.clone() }
+    .Some(ExplorerPreferences { spaces, normal: move scroll.normal, pinned: move scroll.pinned, isPinned: s.pinned,
+        awaitingCatalog: wait.organization != 0, awaitingNormal: wait.awaitingNormal, awaitingPinned: wait.awaitingPinned })
+}
+
+priv fn install_disclosure(mut s: Shell, move saved: ExplorerPreferenceSpace) {
+    let id = saved.id
+    if id == s.spaceTree.pendingStarter { s.spaceTree.pendingStarter = 0 }
+    set_fold(mut s.spaceTree.closedSpaces, id, !saved.open)
+    set_fold(mut s.spaceTree.openSpaces, id, saved.open)
+    if id == s.catalog.activeSpace {
+        s.collapsed = opposite_folders(s.catalog.entries, saved.folders)
+    } else {
+        s.spaceTree.previewFolders.insert(id, move saved.folders)
+    }
+}
+
+// Apply the saved order to today's authorized catalog. Newly granted spaces
+// follow the restored ones. The stored data never supplies a name or a row.
+priv fn restore_disclosures(mut s: Shell, move spaces: Vec<ExplorerPreferenceSpace>, additions: bool = false) {
+    let positions = Map.new<u64, u64>()
+    for i in 0..s.catalog.spaces.len() { positions.insert(s.catalog.spaces[i].id, i) }
+    let ordered = Vec.new<ExplorerSpace>()
+    for saved in move spaces {
+        if local_root(s) && saved.id == s.catalog.activeSpace {
+            install_disclosure(mut s, move saved)
+            return
+        }
+        let .Some(i) = positions.remove(saved.id) else { continue }
+        if saved.id == 0 || s.catalog.spaces[i].organization != s.catalog.activeOrganization { continue }
+        ordered.push(s.catalog.spaces[i].clone())
+        if additions && s.spaceTree.restoring.known.contains(saved.id) { continue }
+        install_disclosure(mut s, move saved)
+    }
+    for space in s.catalog.spaces {
+        if positions.contains(space.id) { ordered.push(space.clone()) }
+    }
+    s.catalog.spaces = move ordered
+}
+
+priv fn restore_explorer(mut app: Editor, move preference: Option<ExplorerPreferences>) needs { Store } {
+    let .Some(tree) = preference else { return }
+    if app.shell.catalog.heldDocuments.is_some() || app.shell.catalog.recoverySpace != 0 { return }
+    app.shell.spaceTree.restoring = ExplorerRestore {}
+    restore_disclosures(mut app.shell, move tree.spaces)
+    track_explorer_catalog(mut app.shell, tree.awaitingCatalog)
+    app.shell.pinned = tree.isPinned
+    // Populate all local lists before computing either viewport. Installing
+    // them one at a time with refresh_preview would repeatedly clamp the top.
+    populate_open_spaces(mut app)
+    let anchor = TreeScroll { normal: move tree.normal, pinned: move tree.pinned, height: 0.0 }
+    restore_tree_scroll(mut app.shell, anchor)
+    app.shell.spaceTree.restoring.awaitingNormal = tree.awaitingNormal
+    app.shell.spaceTree.restoring.awaitingPinned = tree.awaitingPinned
+    app.shell.spaceTree.restoring.normal = .Some(move anchor.normal)
+    app.shell.spaceTree.restoring.pinned = .Some(move anchor.pinned)
+    resume_explorer_scroll(mut app.shell)
+}
+
+priv fn populate_open_spaces(mut app: Editor) needs { Store } {
+    let reads = Vec.new<u64>()
+    for space in app.shell.catalog.spaces {
+        let id = space.id
+        if id != 0 && id != app.shell.catalog.activeSpace && space_open(app.shell, id) &&
+           !app.shell.spaceTree.previews.contains(id) { reads.push(id) }
+    }
+    for id in reads {
+        let page = read_space_preview(app, id, .StartSpacePreview)
+        install_space_preview(mut app.shell.spaceTree, id, move page)
+    }
+}
+
+@derive(std.Json)
+priv struct ExplorerSetting { explorer: Option<ExplorerPreferences> = .None }
+
+// The startup workspace may have no pane settings of its own yet.
+priv fn restore_explorer_only(mut app: Editor, data: str) needs { Store } {
+    if (try std.json.decode<ExplorerSetting>(data)) is .Ok(saved) {
+        restore_explorer(mut app, move saved.explorer)
+    }
+}

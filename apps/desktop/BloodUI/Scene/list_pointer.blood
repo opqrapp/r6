@@ -176,9 +176,10 @@ priv fn list_release(mut app: Editor, g: Hit, e: Event) -> bool needs { Store, G
             return activate_tree(mut app, TreeTarget { op: g.op, id: arg_value(g.a), space: arg_value(g.b) }, false)
         }
         if g.op == .PreviewDocument {
-            let ok = invoke(mut app, g.op, g.a, g.b, "")
-            if ok && app.panel_pending { app.opening_preview = false }
-            return ok
+            // A local result can open its tab before invoke returns.
+            app.permanent_tree_open = true
+            defer { app.permanent_tree_open = false }
+            return invoke(mut app, g.op, g.a, g.b, "")
         }
         if g.op == .OpenDocument { return invoke(mut app, .OpenInTab, g.a, .PermanentTab, "") }
         return invoke(mut app, g.op, g.a, g.b, "")

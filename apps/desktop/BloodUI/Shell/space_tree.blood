@@ -26,6 +26,7 @@ priv struct SpacePreview {
 }
 
 priv struct SpaceTree {
+    restoring: ExplorerRestore = ExplorerRestore {}
     pendingStarter: u64 = 0
     openSpaces: Vec<u64> = []
     closedSpaces: Vec<u64> = []

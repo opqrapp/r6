@@ -31,21 +31,37 @@ priv fn archive_windows(app: Editor) -> (Vec<u64>, Option<PaneArchive>) {
 // was frontmost. Every workspace an open window shows stores its layout once,
 // so the one the next launch opens is current.
 priv fn save_front_layout(mut app: Editor, front: u64) needs { Store, GlyphMeasure } {
-    store_layouts(mut app, layout_writers(app, front), true)
+    store_layouts(mut app, layout_writers(app, front), true, .Some(front))
+}
+
+// The detached window may park the primary window's tabs even when the
+// primary was in front. Parked shells share the live scope's catalog.
+priv fn writer_explorer(mut app: Editor, front: Option<u64>) -> Option<ExplorerPreferences> {
+    if front is .Some(id) && id != app.window && window_index(app, id) is .Some(i) &&
+       same_scope(app.shell.catalog, app.windows[i].shell.catalog) {
+        std.mem.swap(mut app.shell.catalog, mut app.windows[i].shell.catalog)
+        defer { std.mem.swap(mut app.shell.catalog, mut app.windows[i].shell.catalog) }
+        return archive_explorer(app.windows[i].shell)
+    }
+    archive_explorer(app.shell)
 }
 
 // Each writer stores its workspace's layout under its own binding, at quit
 // with its parked tabs and at logout without. Leave the shared session bound
 // to its caller after saving.
-priv fn store_layouts(mut app: Editor, writers: Vec<u64>, quitting: bool) needs { Store, GlyphMeasure } {
+priv fn store_layouts(mut app: Editor, writers: Vec<u64>, quitting: bool, front: Option<u64> = .None) needs { Store, GlyphMeasure } {
     // Before the session is ready enter_window binds nothing, and a write would land elsewhere.
     assert app.ready && !app.locked
     let caller = app.window
+    let saved = Set.new<u64>()
     for id in writers {
         // A window that is gone never stores the live window's layout in its place.
         if !enter_window(mut app, id) { continue }
         assert app.window == id
-        write_preferences(mut app, quitting)
+        // A held or recovery window cannot claim the organization's explorer.
+        let org = app.shell.catalog.activeOrganization
+        let tree: Option<ExplorerPreferences> = if saved.contains(org) { .None } else { writer_explorer(mut app, front) }
+        if write_window_preferences(mut app, quitting, move tree) { let _ = saved.insert(org) }
     }
     if caller != app.window {
         let returned = enter_window(mut app, caller)
@@ -132,18 +148,11 @@ priv fn restore_parked_tabs(mut app: Editor, snapshot: PaneArchive) {
 
 // Every new window starts with pane 1. The window's reserved ID is unique
 // across all trees and can replace this local ID in the combined snapshot.
-priv fn window_layout(s: Shell, window: u64, excluded: Set<u64>) -> Shell {
+priv fn window_layout(s: Shell, window: u64) -> Shell {
     let tree = drag_tree(s)
     tree.zoom = s.zoom
     tree.sidebar = s.sidebar
     tree.pinned = s.pinned
-    if !excluded.is_empty() {
-        for pane in s.panes {
-            for tab in pane.tabs {
-                if excluded.contains(tab.document) { let _ = close_tab(mut tree, tab.id) }
-            }
-        }
-    }
     if window != 0 && pane_index(tree, 1) is .Some(i) {
         replace_child(mut tree, 1, window)
         tree.panes[i].id = window
@@ -155,17 +164,13 @@ priv fn window_layout(s: Shell, window: u64, excluded: Set<u64>) -> Shell {
 // PaneLayout.appendWindow in main joins the frontmost layout and each
 // remaining layout at a vertical divider. Never mutate the live split trees.
 priv fn archive_layout(app: Editor) -> (Vec<u64>, Option<PaneArchive>) {
-    let excluded = Set.new<u64>()
-    for entry in app.shell.catalog.entries {
-        if entry.parent == u64.MAX { let _ = excluded.insert(entry.id) }
-    }
-    if app.windows.is_empty() && excluded.is_empty() { return archive_panes(app.shell) }
-    let layout = window_layout(app.shell, app.window, excluded)
+    if app.windows.is_empty() { return archive_panes(app.shell) }
+    let layout = window_layout(app.shell, app.window)
     let next = app.shell.next_id
     // Each workspace stores only the windows that show it.
     for other in app.windows {
         if !same_scope(other.shell.catalog, app.shell.catalog) { continue }
-        let tree = window_layout(other.shell, other.id, excluded)
+        let tree = window_layout(other.shell, other.id)
         if tree.catalog.selected == 0 { continue }
         if layout.catalog.selected == 0 { layout = move tree; continue }
         if layout.panes.len() + tree.panes.len() > 64 || next > u64.MAX - 512 {

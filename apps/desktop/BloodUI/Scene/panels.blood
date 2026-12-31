@@ -19,6 +19,7 @@ priv struct PanelRequest { window: u64, panel: PanelKind, command: CommandOp, ta
 
 @derive(std.Json)
 priv struct Preferences {
+    explorer: Option<ExplorerPreferences> = .None
     dock: Option<DockLayout>
     replacements: Replacements
     font: f64
@@ -36,13 +37,22 @@ priv struct Preferences {
     archive: Option<PaneArchive>
 }
 
-priv fn write_preferences(mut app: Editor, quitting: bool) needs { Store } {
+priv fn write_preferences(mut app: Editor, quitting: bool, save_tree: bool = false) needs { Store } {
+    let tree: Option<ExplorerPreferences> = if save_tree { archive_explorer(app.shell) } else { .None }
+    let _ = write_window_preferences(mut app, quitting, move tree)
+}
+
+// A window may keep its previous pane layout and still own the explorer.
+priv fn write_window_preferences(mut app: Editor, quitting: bool, move explorer: Option<ExplorerPreferences>) -> bool needs { Store } {
     // Without a bound workspace the service would store this layout elsewhere.
-    if app.shell.file || app.unbound || no_workspace(app.shell.catalog) || app.shell.catalog.heldDocuments.is_some() { return }
+    if app.shell.file || app.unbound || no_workspace(app.shell.catalog) || app.shell.catalog.heldDocuments.is_some() { return false }
     let (opened, archive) = archive_windows(app)
     if archive.is_none() && all_tabs(app) > 0 && app.windows.len() > 0 {
         app.shell.message = "패널이 많아 이전 배치를 유지합니다."
-        return
+        if explorer.is_none() { return false }
+        let data = std.json.encode(ExplorerSetting { explorer })
+        let (ok, _) = request(.SavePreferences, 0, .None, data)
+        return ok
     }
     if quitting && archive is .Some(snapshot) {
         let layout = snapshot.clone()
@@ -51,15 +61,18 @@ priv fn write_preferences(mut app: Editor, quitting: bool) needs { Store } {
     }
     // The rules and font are the device's. Never store them before reading them.
     if !app.settings_read { read_device_settings(mut app) }
-    if !app.settings_read { return }
+    if !app.settings_read { return false }
+    let has_tree = explorer.is_some()
     let data = std.json.encode(Preferences {
+        explorer,
         dock: archived_dock(app), family: app.shell.family.clone(),
         replacements: app.shell.replacements.clone(), opened, archive, pinned: app.shell.pinned, font: app.shell.font, night: app.shell.theme.writing, left: app.shell.left,
         motion: app.shell.motion, system_scroll: app.shell.system_scroll,
         width: app.shell.side_width, favorites: app.shell.favorites.clone(),
         collapsed: app.shell.collapsed.clone(), bindings: app.shell.bindings.clone()
     })
-    let _ = request(.SavePreferences, app.shell.catalog.selected, .None, data)
+    let (ok, _) = request(.SavePreferences, app.shell.catalog.selected, .None, data)
+    ok && has_tree
 }
 
 priv fn preferences(mut app: Editor, save: bool) needs { Store } {
@@ -71,7 +84,11 @@ priv fn preferences(mut app: Editor, save: bool) needs { Store } {
     app.settings_read = false
     device_settings(mut app, ok, data)
     if !ok { load_shortcuts(mut app); return }
-    let .Ok(p) = try std.json.decode<Preferences>(data) else { load_shortcuts(mut app); return }
+    let .Ok(p) = try std.json.decode<Preferences>(data) else {
+        load_shortcuts(mut app)
+        restore_explorer_only(mut app, data)
+        return
+    }
     restore_bindings(mut app.shell, p.bindings)
     load_shortcuts(mut app)
     if p.night && !app.shell.theme.configured { toggle_writing(mut app.shell) }
@@ -86,12 +103,14 @@ priv fn preferences(mut app: Editor, save: bool) needs { Store } {
         resume_panes(mut app, p.opened, snapshot)
     }
     restore_dock(mut app.shell, p.dock)
+    restore_explorer(mut app, move p.explorer)
 }
 
 priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
     // Registration and download may each yield a pending reply. Keep the
     // selection fixed until the operation finishes or reports an error.
     let switching = app.switching
+    let tree = std.mem.replace(mut app.tree_request, false)
     app.panel_pending = false
     app.switching = false
     let creating = app.shell.field == .CreateWorkspace && app.requested_panel == .Some(.Workspace)
@@ -102,6 +121,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     }
     if !ok {
         app.shell.message = data.clone()
+        if tree { app.space_intent = .Idle; return false }
         if app.requested_panel == .Some(.Publishing) {
             app.shell.rows = [PanelRow { title: data.clone() }, PanelRow { title: "다시 읽기", op: .Refresh }]
         } else if app.shell.sidebar == 4 && app.shell.catalog.account.is_empty() { app.shell.rows.clear() }
@@ -118,6 +138,16 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     app.panel_pending = result.pending
     app.switching = switching && result.pending
     app.panel_owner = app.window
+    if tree && !result.switched {
+        if result.pending { app.tree_request = true; return true }
+        app.space_intent = .Idle
+        app.shell.message = "워크스페이스를 열지 못했습니다."
+        if !result.rows.is_empty() {
+            let row: view PanelRow = result.rows[0]
+            app.shell.message = if row.detail.is_empty() { row.title.clone() } else { row.detail.clone() }
+        }
+        return true
+    }
     if creating && !result.switched {
         app.shell.workspace_form.pending = result.pending
         if result.pending { return true }
@@ -129,7 +159,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     }
     if result.switched {
         let editing = app.space_intent != .Idle
-        if !switch_workspace(mut app, result.jump, editing || result.openedFile != 0) { return false }
+        if !switch_workspace(mut app, result.jump, creating || editing || result.openedFile != 0) { return false }
         // Without a document jump, even a tabless switch must release the previous workspace.
         if result.jump == 0 { collect_documents(mut app) }
         if editing { return resume_space_action(mut app, result.activatedItem) }
@@ -184,13 +214,13 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     true
 }
 
-priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> bool needs { Store } {
+priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, from_tree: bool = false) -> bool needs { Store } {
     // One service request at a time. A failed reply would clear the switch's poll.
     if app.relocation.is_some() {
         app.shell.message = "다른 창에서 조직을 바꾸는 중입니다. 잠시 후 다시 시도하세요."
         return false
     }
-    let requested: Option<PanelKind> = if op == .CreateWorkspace { .Some(.Workspace) } else { panel_kind(app.shell.sidebar) }
+    let requested: Option<PanelKind> = if from_tree || op == .CreateWorkspace { .Some(.Workspace) } else { panel_kind(app.shell.sidebar) }
     let .Some(side) = requested else { return false }
     if !prepare_publication_request(mut app, side, op) { return false }
     let review = op == .PasteTransfer || op == .DropTransfer || is_transfer_op(op)
@@ -248,7 +278,8 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> 
         return false
     }
     if op != .ActivateSpace { app.space_intent = .Idle }
-    app.opening_preview = op == .PreviewItem
+    app.tree_request = from_tree
+    app.opening_preview = op == .PreviewItem && !app.permanent_tree_open
     app.keep_explorer_focus = app.opening_preview
     app.requested_panel = requested
     app.panel_document = document

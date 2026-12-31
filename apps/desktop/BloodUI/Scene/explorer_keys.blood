@@ -14,7 +14,11 @@ priv fn activate_tree(mut app: Editor, node: TreeTarget, spacebar: bool) -> bool
     let op: CommandOp = if node.op == .OpenDocument { .OpenInTab } else { node.op }
     if !invoke(mut app, op, value_arg(node.id), value_arg(node.space), "") { return false }
     if spacebar { return true }
-    if node.op == .PreviewDocument && app.panel_pending { app.keep_explorer_focus = false }
+    if node.op == .PreviewDocument && app.panel_pending {
+        app.keep_explorer_focus = false
+        // The handoff needs the clicked row until it captures the viewport.
+        return true
+    }
     clear_preview_selection(mut app.shell)
     release_file_focus(mut app.shell)
     true

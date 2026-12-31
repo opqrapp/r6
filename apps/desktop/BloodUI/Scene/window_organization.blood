@@ -13,7 +13,7 @@ priv fn switch_window_organization(mut app: Editor, organization: u64) -> bool n
     if !problem.is_empty() { app.shell.message = problem; return false }
     let leaving = leaving_documents(app)
     if !save_listed(mut app, false, .Some(move leaving)) { return false }
-    preferences(mut app, true)
+    write_preferences(mut app, false, true)
     let document = app.shell.catalog.selected
     let space = preferred_space(app, organization)
     let query = std.json.encode(PanelRequest { window: app.window, panel: .Workspace, command: .SwitchOrganization,

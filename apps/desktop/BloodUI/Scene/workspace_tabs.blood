@@ -34,13 +34,26 @@ priv fn tab_access_ready(s: Shell) -> bool {
 
 priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     let selected = app.shell.catalog.selected
-    reset_previews(mut app, catalog)
+    let source = app.shell.catalog.activeSpace
+    let next = catalog.clone()
+    let scroll = begin_space_switch(mut app, mut next)
     // Other windows stay in their workspace. A new workspace is listed in all of them.
-    rescope_live(mut app, catalog)
+    rescope_live(mut app, next)
     mark_scopes_stale(mut app)
-    app.shell.catalog = catalog.clone()
-    reveal_active_space(mut app.shell)
+    app.shell.catalog = move next
     app.shell.catalog.selected = selected
+    resume_explorer_catalog(mut app)
+    if scroll is .Some(anchor) {
+        // RetainOpen can close the source immediately after opening the new document.
+        if source != 0 && space_open(app.shell, source) {
+            let page = read_space_preview(app, source, .StartSpacePreview)
+            install_space_preview(mut app.shell.spaceTree, source, move page)
+        }
+        restore_tree_scroll(mut app.shell, anchor)
+    } else {
+        reveal_active_space(mut app.shell)
+        app.shell.explorer_offset = 0
+    }
     app.shell.files = ExplorerSelection {}
     if app.shell.find.ticket != 0 { let _ = request(.CancelSearch, app.window, .Cancel(.Clear), "") }
     reset_find_space(mut app.shell)
@@ -49,7 +62,6 @@ priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     app.shell.inbox.clear()
     app.shell.organizations.clear()
     app.shell.offset = 0
-    app.shell.explorer_offset = 0
     let other = app.shell.dock.other.icons.contains(3)
     let visible = (app.shell.hidden_columns & (1u64 << flag(other))) == 0
     app.shell.sidebar = if visible && app.shell.dock.focus == 3 { 3 } else { 1 }
@@ -72,6 +84,7 @@ priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     if ok && (try std.json.decode<State>(data)) is .Ok(info) {
         app.writable = info.writable && !no_workspace(app.shell.catalog)
         app.shell.unread_count = info.unread
+        schedule_preview_changes(mut app, info.previewChanges)
         for id in info.stale {
             if buffer_index(app, id).is_some() { let _ = load_buffer(mut app, id, true) }
         }

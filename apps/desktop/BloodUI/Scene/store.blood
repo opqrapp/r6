@@ -25,6 +25,8 @@ priv struct State {
     writable: bool
     changed: bool
     stale: Vec<u64>
+    @std.Json(omit_empty)
+    previewChanges: Vec<u64> = []
     unread: u64 = 0
     invitations: u64 = 0
 }
@@ -134,7 +136,8 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
             close_account(mut app.shell, false)
             app.shell.account_draft = ""
         }
-        reset_previews(mut app, catalog)
+        let scroll = changing_tree(mut app, catalog)
+        reset_previews(mut app, mut catalog)
         // Before the scope moves: what was read where access is gone goes with it.
         forget_lost_access(mut app, catalog)
         rescope_live(mut app, catalog)
@@ -142,6 +145,12 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         catalog.selected = app.shell.catalog.selected
         app.shell.catalog = move catalog
         prune_missing(mut app)
+        resume_explorer_catalog(mut app)
+        if scroll is .Some(anchor) {
+            populate_open_spaces(mut app)
+            restore_tree_scroll(mut app.shell, anchor)
+        }
+        resume_explorer_scroll(mut app.shell)
         if no_workspace(app.shell.catalog) || !tab_access_ready(app.shell) { app.writable = false }
         // Layouts kept in an organization the account lost never return.
         if forget_lost_organizations(mut app) { collect_documents(mut app) }
@@ -275,6 +284,7 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         if !started || rebound || replacing { return true }
         changed = true
     }
+    schedule_preview_changes(mut app, state.previewChanges)
     if apply_publication_indicator(mut app.shell, state.publication) { changed = true }
     for i in 0..app.windows.len() {
         if !same_scope(app.windows[i].shell.catalog, app.shell.catalog) { continue }
