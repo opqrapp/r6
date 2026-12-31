@@ -5,15 +5,22 @@ enum ModalKind { Alert, Dialog, Drawer, Sheet { side: SheetSide } }
 
 // Keep controls visible to hit testing and accessibility from their first frame.
 fn mac_overlay(theme: Theme) -> ui.Style {
-    ui.Style {
+    // The calendar draws its own edge.
+    ui.Style { border_w: 0.0, ..overlay_style(theme) }
+}
+
+priv fn overlay_style(theme: Theme) -> ui.Style {
+    let popup = deskcanvas.popover(theme.canvas_style(), theme.is_dark())
+    let base = ui.Style {
         overlay: true
-        radius: RADIUS_MD
-        shadow_blur: 20.0
-        shadow_alpha: if theme.is_dark() { 0.38 } else { 0.21 }
-        shadow_dy: 6.0
-        enter_dy: -3.0
-        transition: .Curve(motion.LEAD.enter)
+        radius: popup.radius
+        shadow_blur: popup.blur
+        shadow_alpha: popup.opacity
+        shadow_dy: popup.offset
+        border_w: popup.edge
     }
+    if !theme.is_mac() { return base }
+    ui.Style { enter_dy: -3.0, transition: .Curve(motion.LEAD.enter), ..base }
 }
 
 fn floating_style(theme: Theme, p: Palette) -> ui.Style {
@@ -24,22 +31,15 @@ fn floating_style(theme: Theme, p: Palette) -> ui.Style {
             bg: .Some(if solid { p.surface } else { p.surface.with_alpha(alpha) })
             frost: if solid { 0.0 } else { 0.9 }
             border: .Some(p.ink.with_alpha(if theme.is_dark() { 0.14 } else { 0.18 }))
-            border_w: 0.75
             pad: ui.Insets.all(SPACE_MD)
-            ..mac_overlay(theme)
+            ..overlay_style(theme)
         }
     }
-    let figma = theme.is_figma()
     ui.Style {
-        overlay: true
         bg: .Some(p.surface)
         border: .Some(p.border)
-        border_w: 1.0
-        radius: if figma { 12.0 } else { RADIUS_MD }
-        shadow_blur: if figma { 12.0 } else { 16.0 }
-        shadow_alpha: if figma && theme.is_dark() { 0.32 } else { 0.16 }
-        shadow_dy: if figma { 2.0 } else { SPACE_XS }
         pad: ui.Insets.all(SPACE_MD)
+        ..overlay_style(theme)
     }
 }
 

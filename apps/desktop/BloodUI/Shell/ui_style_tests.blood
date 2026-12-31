@@ -1,0 +1,46 @@
+namespace outline
+
+test "UI style settings round trip through native arguments without changing appearance" {
+    let s = shell_fixture()
+    assert shell_command(mut s, .Setting, .LightTheme, .None)
+    assert shell_command(mut s, .Setting, .ToggleWriting, .None)
+    let choices: Vec<CommandArg> = [.MacOSStyle, .FigmaStyle, .DeskStyle]
+    for choice in choices {
+        assert command_arg(.Setting, arg_code(choice)) == choice
+        assert shell_command(mut s, .Setting, choice, .None)
+        assert ui_style_arg(s.theme.style) == choice && s.theme.style_changed
+        assert s.theme.writing && s.night && s.theme.mode == 1 && s.theme.changed
+        apply_environment(mut s, 1, 8, 0x0a84ff)
+        assert ui_style_arg(s.theme.style) == choice && s.theme.style_changed
+        assert !s.theme.changed && s.theme.writing && s.night
+        assert shell_command(mut s, .Setting, .ToggleWriting, .None)
+        assert !s.night && ui_style_arg(s.theme.style) == choice
+        assert shell_command(mut s, .Setting, .ToggleWriting, .None)
+    }
+    assert !shell_command(mut s, .Setting, .MacOSStyle, .Value(1))
+    assert command_arg(.Setting, 26) == .Invalid(26) && s.theme.style == .Desk
+}
+
+test "the style radios share row hit targets and accessibility selection in a narrow dock" {
+    let s = shell_fixture()
+    let choices: Vec<CommandArg> = [.DeskStyle, .MacOSStyle, .FigmaStyle]
+    let names = ["기본", "macOS", "Figma UI3"]
+    let body = area(0.0, 0.0, 160.0, 540.0)
+    for choice in choices {
+        assert shell_command(mut s, .Setting, choice, .None)
+        let f = control_frame(s)
+        f.group = 16
+        settings_list(mut f, s, body)
+        for i in 0..choices.len() {
+            let stop = ControlStop { group: 16, op: .Setting, a: choices[i] }
+            let .Some(index) = focus_index(f.parts, stop) else { assert false; return }
+            let p: view Part = f.parts[index]
+            assert p.role == RADIO && p.label == names[i] && p.selected == (choice == choices[i])
+            let .Some(hit) = shell_hit(f, body.w - 5.0, p.y + p.h * 0.5) else { assert false; return }
+            assert hit.op == .Setting && hit.a == choices[i]
+        }
+    }
+    assert shell_command(mut s, .Setting, .StyleSection, .None)
+    for row in settings_rows(s) { assert ui_style(row.a).is_none() }
+    assert s.theme.style == .Figma
+}

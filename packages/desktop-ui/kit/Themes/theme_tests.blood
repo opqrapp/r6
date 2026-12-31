@@ -100,3 +100,21 @@ test "mac control labels remain readable on both ends of the pressed gradient" {
     }
     assert failures == ""
 }
+
+test "packed macOS canvas colors stay within sRGB rounding of the linear renderer" {
+    for dark in [false, true] {
+        for accent in MAC_ACCENTS {
+            let p = Theme.MacOS { dark, accent }.palette()
+            let canvas = deskcanvas.palette(.MacOS, dark, accent)
+            let delta: f32 = 0.0046
+            for (c, rgb) in [(p.accent, canvas.accent), (p.wash, canvas.wash)] {
+                let packed = solid(rgb)
+                assert std.f32.abs(c.r - packed.r) < delta
+                assert std.f32.abs(c.g - packed.g) < delta
+                assert std.f32.abs(c.b - packed.b) < delta
+            }
+            assert readable(solid(canvas.on_accent), solid(canvas.accent))
+            assert readable(solid(canvas.accent), solid(canvas.wash))
+        }
+    }
+}

@@ -1,44 +1,11 @@
 namespace deskui
 
-// ui.Color stores linear sRGB. The same interpolation applies to relative luminance.
-priv fn tint(base: ui.Color, color: ui.Color, amount: f32) -> ui.Color {
-    ui.Color {
-        r: base.r + (color.r - base.r) * amount
-        g: base.g + (color.g - base.g) * amount
-        b: base.b + (color.b - base.b) * amount
-        a: 1.0
-    }
+priv fn linear_rgb(c: ui.Color) -> deskcanvas.LinearRGB {
+    deskcanvas.LinearRGB { r: c.r, g: c.g, b: c.b }
 }
 
-// Accent is both text on tinted rows and a fill behind a label. Preserve the
-// system hue where possible, including graphite and very bright accent colors.
-priv fn mac_accent(color: ui.Color, dark: bool) -> ui.Color {
-    let y = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
-    if dark && y < 0.38 {
-        return tint(color, solid(0xffffff), (0.38 - y) / (1.0 - y))
-    }
-    if !dark && y > 0.14 {
-        return tint(solid(0x000000), color, 0.14 / y)
-    }
-    color
-}
-
-fn mac_palette(dark: bool, system: ui.Color) -> Palette {
-    let accent = mac_accent(system, dark)
-    let bg = solid(if dark { 0x1e1e1e } else { 0xf2f2f7 })
-    let surface = solid(if dark { 0x2c2c2e } else { 0xffffff })
-    Palette {
-        bg
-        surface
-        ink: solid(if dark { 0xf5f5f7 } else { 0x1d1d1f })
-        muted: solid(if dark { 0xb9b9bf } else { 0x606066 })
-        border: solid(if dark { 0x48484a } else { 0xd1d1d6 })
-        accent
-        wash: if dark { tint(bg, accent, 0.075) } else { tint(surface, accent, 0.13) }
-        on_accent: solid(if dark { 0x101014 } else { 0xffffff })
-        control_mark: solid(0xffffff)
-        danger: solid(if dark { 0xff928c } else { 0xbc2821 })
-        ok: solid(if dark { 0x76da86 } else { 0x167339 })
-        warn: solid(if dark { 0xffc165 } else { 0x915000 })
-    }
+fn apply_mac_tints(mut p: Palette, dark: bool) {
+    let (accent, wash) = deskcanvas.mac_tints(dark, linear_rgb(p.accent), linear_rgb(p.wash))
+    p.accent = ui.Color { r: accent.r, g: accent.g, b: accent.b, a: 1.0 }
+    p.wash = ui.Color { r: wash.r, g: wash.g, b: wash.b, a: 1.0 }
 }

@@ -1,0 +1,31 @@
+namespace outline
+
+test "styled frames share controls and browser colors while preserving literal colors and paper" {
+    let s = shell_fixture()
+    let syntax = SYNTAX_PAIR | (0xff8ac6u64 << 24) | 0x9a246b
+    for dark in [false, true] {
+        for style in [deskcanvas.ThemeStyle.MacOS, deskcanvas.ThemeStyle.Figma] {
+            s.theme.style = style
+            apply_environment(mut s, if dark { 2 } else { 1 }, 4, 0xffd60a)
+            let p = deskcanvas.palette(style, dark, 0xffd60a)
+            let f = frame_colors(s)
+            assert frame_rgb(f, CANVAS) == p.surface.to_u64() && s.theme.solid
+            assert frame_rgb(f, BROWSE_SIDE) == p.bg.to_u64()
+            assert frame_rgb(f, TAB_INACTIVE) != frame_rgb(f, FOOTER)
+            assert frame_rgb(f, ACTIVE_TAB) != frame_rgb(f, TAB_INACTIVE)
+            assert frame_rgb(f, BROWSE_SELECTED) == p.accent.to_u64()
+            assert frame_rgb(f, BROWSE_PICK) == p.wash.to_u64()
+            assert frame_rgb(f, PRIMARY) == p.accent.to_u64()
+            assert frame_rgb(f, ON_ACCENT) == p.on_accent.to_u64()
+            assert frame_rgb(f, CONTROL_MARK) == 0xffffff
+            assert frame_rgb(f, syntax) == scene_rgb(syntax, dark)
+            apply_environment(mut s, 0, 10, 0xffd60a)
+            assert theme_rgb(s, CANVAS) == 0x19211d
+            assert theme_rgb(s, BROWSE_LINE) == theme_rgb(s, MUTED)
+        }
+        s.theme.style = .Desk
+        apply_environment(mut s, if dark { 2 } else { 1 }, 0, 0x007aff)
+        assert theme_rgb(s, CANVAS) == scene_rgb(CANVAS, dark)
+        assert theme_rgb(s, BROWSE_PICK) == scene_rgb(BROWSE_PICK, dark)
+    }
+}

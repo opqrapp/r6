@@ -106,15 +106,13 @@ priv fn submit_replacement(mut shell: Shell, text: str) -> bool {
 }
 
 priv fn rule_check(mut f: ShellFrame, r: Box, label: str, selected: bool, op: CommandArg, index: u64) {
-    let box = area(r.x, r.y + (r.h - 16.0) * 0.5, 16.0, 16.0)
-    fill_shell(mut f, box, TAB_CLOSE_HOVER, 4.0)
-    if selected { symbol(mut f, box, "checkmark", 12.0, INK) }
+    setting_check(mut f, Box { w: 16.0, ..r }, selected, false)
     part(mut f, Hit { rect: r, op: .Setting, a: op, b: value_arg(index) }, label, BUTTON, selected, true)
 }
 
 priv fn rule_box(mut f: ShellFrame, r: Box, value: str, op: CommandArg, i: u64, editing: bool, editable: bool) {
-    fill_shell(mut f, r, if editing { FOCUS } else { BORDER }, 7.0)
-    fill_shell(mut f, inset_box(r, if editing { 1.5 } else { 1.0 }), CANVAS, 6.0)
+    let state: deskcanvas.Interaction = if editable { contact(f, r) } else { .Disabled }
+    draw_face(mut f, r, deskcanvas.field(f.style, editing, state))
     if editing { f.field = .Some(r); return }
     caption(mut f, area(r.x + 7.0, r.y, r.w - 14.0, r.h), value, 13.0, INK, false, false)
     let label = if op == .EditRuleInput { "입력 $value" } else { "결과 $value" }

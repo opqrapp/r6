@@ -26,9 +26,7 @@ priv fn publication_button(mut f: ShellFrame, s: Shell, start: f64, end: f64) ->
     let hit = Hit { rect, op: .Sidebar, a: .Publishing, b: .ShowTool }
     if compact { pane_button(mut f, hit, "globe", label, 16.0, active) }
     else {
-        let fill = if over_control(f, rect) { control_wash(f) } else if active { BROWSE_PICK } else { RAISED }
-        raised_surface(mut f, inset_box(rect, 1.0), 6.0, fill)
-        caption(mut f, rect, label, 12.0, ACCENT, true, true)
+        paint_button(mut f, rect, label, .Secondary, active, true)
         part(mut f, hit, label, BUTTON, active, true)
     }
     rect.x
@@ -36,10 +34,9 @@ priv fn publication_button(mut f: ShellFrame, s: Shell, start: f64, end: f64) ->
 
 priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f64, on: bool) {
     let rect = hit.rect
-    let hover = over_control(f, rect)
-    if hover { fill_shell(mut f, inset_box(rect, 1.0), control_wash(f), 5.0) }
-    let color = if on { ACCENT } else if hover { INK } else { SECONDARY }
-    symbol(mut f, rect, icon, size, color)
+    let face = deskcanvas.button(f.style, .Ghost, contact(f, rect), on)
+    draw_face(mut f, inset_box(rect, 1.0), face)
+    symbol(mut f, rect, icon, size, canvas_tone(face.ink))
     part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true)
 }
 

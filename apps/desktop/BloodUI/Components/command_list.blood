@@ -63,10 +63,9 @@ priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
         let active = i == s.cursor
         let hover = over_control(f, box)
         let selected = active || hover
-        if selected {
-            let bg = if hover && f.pointer.down { TAB_CLOSE_HOVER } else if active { ROW_SELECTION } else { HOVER }
-            fill_shell(mut f, inset_box(box, 1.0), bg, 6.0)
-        }
+        let state = contact(f, box)
+        let face = deskcanvas.selection(f.style, active && state != .Pressed, state)
+        draw_face(mut f, inset_box(box, 1.0), face)
         part(mut f, Hit { rect: box, op: .Submit, a: value_arg(i + 1) }, row.title, BUTTON, active, true)
         let right = box.x + box.w
         let tab = s.sidebar == 13

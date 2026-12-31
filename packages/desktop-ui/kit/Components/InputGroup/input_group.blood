@@ -20,7 +20,7 @@ pub fn input_group<Msg: std.Storable>(
             font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR), color: .Some(p.ink)
             bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(SPACE_XS, if theme.is_figma() { 3.0 } else { SPACE_SM })
         })
-        let h: ui.Sizing = if theme.is_figma() { .Fixed(FIGMA_CONTROL_HEIGHT) } else { .Fixed(34.0) }
+        let h: ui.Sizing = .Fixed(theme.compact_height(34.0))
         v.text_field("input", label, field, .{ style: edit, h }, |move change| send(move change))
         if !suffix.is_empty() { v.text("suffix", suffix, adornment) }
         trailing(mut v)

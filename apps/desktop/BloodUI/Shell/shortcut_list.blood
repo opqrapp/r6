@@ -76,7 +76,9 @@ priv fn shortcut_caps(mut f: ShellFrame, r: Box, value: str, measured: Map<str, 
     for i in 0..keys.len() {
         let w = widths[i] * scale
         let box = area(x, r.y + (r.h - h) * 0.5, w, h)
-        raised_surface(mut f, box, 3.5 * scale, KEYCAP)
+        let face = deskcanvas.keycap(f.style)
+        face.radius *= scale.to_f32()
+        draw_face(mut f, box, face)
         let label = area(x, box.y + scale, w, h)
         caption_face(mut f, label, keys[i], std.f64.max(1.0, 12.0 * scale), INK, 14, true)
         x += w + 3.0 * scale
@@ -96,8 +98,7 @@ priv const SHORTCUT_SEARCH_ICON: u64 = 1
 priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
     let editing = s.field == .FilterShortcuts
     let empty = if editing { s.query.is_empty() } else { s.key_filter.is_empty() }
-    if editing { fill_shell(mut f, inset_box(r, -2.0), FOCUS, 8.0) }
-    raised_surface(mut f, r, 6.0, CANVAS)
+    input_surface(mut f, r, editing)
     symbol(mut f, area(r.x + 5.0, r.y, 16.0, r.h), "magnifyingglass", 12.0, BROWSE_NOTE)
     let field = area(r.x + 25.0, r.y, r.w - 30.0, r.h)
     if !empty {

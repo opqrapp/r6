@@ -4,7 +4,7 @@ priv fn entry_frame(app: Editor) -> ShellFrame {
     if app.login is .Some(prompt) { return login_frame(app, prompt) }
     let x = app.width * 0.5
     let y = app.height * 0.5
-    let f = ShellFrame {}
+    let f = control_frame(app.shell)
     fill_shell(mut f, area(0.0, 0.0, app.width, app.height), MATERIAL, 0.0)
     symbol(mut f, area(x - 32.0, y - 138.0, 64.0, 60.0), "square.stack.3d.up", 52.0, ACCENT)
     caption(mut f, area(0.0, y - 72.0, app.width, 40.0), "닷빔", 26.0, INK, true, true)
@@ -64,11 +64,9 @@ priv fn login_button(mut f: ShellFrame, p: LoginPrompt, r: Box) {
     if p.branded && !p.local && !cancel {
         f.draws.push(Draw { rect: r, color: INK, clip: .Some(r), picture: u64.MAX })
     } else {
-        let neutral = SYNTAX_PAIR | (0x4a4646u64 << 24) | 0xdcd8cd
-        fill_shell(mut f, area(r.x, r.y + 8.0, r.w, 28.0), if cancel { neutral } else { ACCENT }, 14.0)
-        caption(mut f, Box { y: r.y + 1.0, ..r }, name, 13.0, if cancel { INK } else { ON_ACCENT }, false, true)
+        paint_button(mut f, r, name, if cancel { .Secondary } else { .Primary }, false, enabled)
     }
-    if !enabled {
+    if !enabled && p.branded && !p.local {
         // Metal blends the disabled button with premultiplied chrome in linear RGB.
         let dim = SYNTAX_PAIR | (0x201d1du64 << 24) | 0x9e9a92
         f.draws.push(Draw { rect: r, color: dim, opacity: 0.4, floating: true })
@@ -102,7 +100,7 @@ priv fn login_options(mut f: ShellFrame, p: LoginPrompt, x: f64, y: f64, confirm
 }
 
 priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
-    let f = ShellFrame {}
+    let f = control_frame(app.shell)
     let x = app.width * 0.5
     let y = (app.height - 262.0) * 0.5
     fill_shell(mut f, area(0.0, 0.0, app.width, app.height), FOOTER, 0.0)
@@ -110,7 +108,8 @@ priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
     let picker = p.server == CHANNEL_BETA || p.server == CHANNEL_PROD
     if picker {
         let r = area(x - 60.0, y + 76.0, 120.0, 24.0)
-        fill_shell(mut f, r, RAISED, 6.0)
+        let face = deskcanvas.button(f.style, .Secondary, contact(f, r), false)
+        draw_face(mut f, r, face)
         symbol(mut f, area(x + 37.0, r.y, 18.0, 24.0), "chevron.up.chevron.down", 12.0, SECONDARY)
         part(mut f, Hit { rect: r, op: .LoginMenu }, "계정 및 동기화 서버", BUTTON, false, !p.busy)
     }

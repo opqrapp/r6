@@ -126,7 +126,8 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64, righ
     if !draft && !active && !over_control(f, line) { return }
     let label = if draft { "초안" } else { "변경" }
     let bezel = inset_box(change, 2.0)
-    raised_surface(mut f, bezel, 4.0, BROWSE_PAPER)
+    let face = deskcanvas.button(f.style, .Secondary, contact(f, change), false)
+    draw_face(mut f, bezel, face)
     caption(mut f, bezel, label, 11.0, BROWSE_SELECTED, false, true)
     part(mut f, Hit { rect: change, op: .ChangeShortcut, a: value_arg(index) }, "${row.title} 단축키 $label · $scope · $key", BUTTON, false, true)
 }

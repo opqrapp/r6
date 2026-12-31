@@ -7,6 +7,12 @@ priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
         rows.push(PanelRow { title: "편집기 이동 효과", op: .Setting, a: .ToggleMotion })
         rows.push(PanelRow { title: "macOS 스크롤 막대", op: .Setting, a: .ToggleSystemScroll })
         rows.push(PanelRow { title: "편집기 폰트", detail: "textformat", op: .ChooseFont, a: .FontSettings })
+        rows.push(PanelRow { title: "UI 스타일", op: .Setting, a: .StyleSection })
+        if !s.folded_settings.contains(setting_section(.StyleSection)) {
+            rows.push(PanelRow { title: "기본", op: .Setting, a: .DeskStyle })
+            rows.push(PanelRow { title: "macOS", op: .Setting, a: .MacOSStyle })
+            rows.push(PanelRow { title: "Figma UI3", op: .Setting, a: .FigmaStyle })
+        }
     }
     if s.catalog.synced {
         rows.push(PanelRow { title: "워크스페이스", op: .Setting, a: .WorkspaceSection })
@@ -23,6 +29,10 @@ priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
     rows
 }
 
+priv fn setting_heading_arg(arg: CommandArg) -> bool {
+    arg == .DisplaySection || arg == .WorkspaceSection || arg == .AppSection || arg == .StyleSection
+}
+
 priv fn setting_heading(mut f: ShellFrame, r: Box, row: PanelRow, open: bool) {
     let icon = if open { "chevron.down" } else { "chevron.right" }
     symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 14.0, r.h), icon, 10.0, BROWSE_NOTE)
@@ -36,18 +46,9 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
     let checked = check && if row.a == .ToggleWriting { s.theme.writing } else if row.a == .ToggleMotion { s.motion } else { s.system_scroll }
     let icon = area(r.x + PANEL_TEXT_X, r.y, 16.0, r.h)
     if check {
-        let box = area(icon.x, r.y + (r.h - 16.0) * 0.5, 16.0, 16.0)
         let focus = s.controls.stop
-        if s.controls.active && focus.group == 16 && focus.op == row.op && focus.a == row.a {
-            fill_shell(mut f, inset_box(box, -3.0), FOCUS, 7.5)
-        }
-        if checked {
-            fill_shell(mut f, box, ACCENT, 4.5)
-            symbol(mut f, box, "checkmark", 12.0, ON_ACCENT)
-        } else {
-            fill_shell(mut f, box, BROWSE_META, 4.5)
-            fill_shell(mut f, inset_box(box, 1.0), BROWSE_PAPER, 3.5)
-        }
+        let focused = s.controls.active && focus.group == 16 && focus.op == row.op && focus.a == row.a
+        setting_check(mut f, icon, checked, focused)
     } else {
         symbol(mut f, icon, row.detail, 14.0, BROWSE_NOTE)
         symbol(mut f, area(r.x + r.w - PANEL_TEXT_X - 12.0, r.y, 12.0, r.h), "chevron.right", 10.0, BROWSE_META)
@@ -68,7 +69,10 @@ priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
         let row: view PanelRow = rows[i]
         let rect = area(r.x, r.y + (i - start).to_f64() * PANEL_ROW_HEIGHT, r.w, PANEL_ROW_HEIGHT)
         document_card(mut f, rect, false, false)
-        if row.op == .Setting && (row.a == .DisplaySection || row.a == .WorkspaceSection || row.a == .AppSection) {
+        if ui_style(row.a) is .Some(style) {
+            let hit = Hit { rect, op: row.op, a: row.a }
+            style_option(mut f, rect, row.title, s.theme.style == style, hit)
+        } else if row.op == .Setting && setting_heading_arg(row.a) {
             setting_heading(mut f, rect, row, !s.folded_settings.contains(setting_section(row.a)))
         } else {
             setting_item(mut f, s, rect, row)

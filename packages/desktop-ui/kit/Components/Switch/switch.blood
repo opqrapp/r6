@@ -5,7 +5,7 @@ pub fn switch<Msg>(
     checked: bool, theme: Theme, move msg: Msg,
 ) {
     let p = theme.palette()
-    let size = if theme.is_mac() { MAC_SWITCH } else if theme.is_figma() { FIGMA_SWITCH } else { ui.kit.COMPACT_SWITCH }
+    let size = deskcanvas.switch_size(theme.canvas_style())
     v.stack(key, ui.Box { h: theme.control_height(40.0) }) { mut v =>
         let owner = v.scope_id().child("action")
         let action = v.style(ui.Style {
@@ -24,8 +24,7 @@ pub fn switch<Msg>(
             let mac = theme.is_mac()
             let target: f32 = if checked { 1.0 } else { 0.0 }
             let t = if mac { ui.clamp01(v.spring("position", target, motion.SNAP)) } else { target }
-            // Peak stretch is two points. SwitchSize keeps the thumb within the inset.
-            let knob = size.thumb(t, 8.0 * t * (1.0 - t))
+            let knob = size.thumb(t)
             let color = if mac { ui.Color.mix_srgb(p.border, p.accent, t) }
                 else if checked { theme.focus_color() }
                 else if theme.is_figma() && theme.is_dark() { ui.Color.mix_srgb(p.surface, p.ink, 0.38) }

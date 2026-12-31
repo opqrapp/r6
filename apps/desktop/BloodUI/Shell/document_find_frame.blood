@@ -25,8 +25,7 @@ priv fn document_find_clearance(s: Shell, bounds: Box) -> f64 {
 priv fn document_find_field(mut f: ShellFrame, s: Shell, r: Box, value: str, replace: bool) {
     let active = document_find_field_active(s, replace)
     let name = if replace { "바꿀 내용" } else { "찾기" }
-    fill_shell(mut f, r, if active { FOCUS } else { BORDER }, 5.0)
-    fill_shell(mut f, inset_box(r, if active { 1.5 } else { 1.0 }), CANVAS, 4.0)
+    input_surface(mut f, r, active)
     let text = area(r.x + 8.0, r.y, r.w - 16.0, r.h)
     if active { f.field = .Some(inset_box(r, 2.0)) }
     if (active && s.query.is_empty()) || (!active && value.is_empty()) { caption(mut f, text, name, 13.0, MUTED, false, false) }

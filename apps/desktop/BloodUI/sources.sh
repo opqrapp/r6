@@ -21,3 +21,26 @@ stage_command_codes() {
     awk -f "$src/command_codes.awk" "$src/Native/CommandCodes.h" > "$stage/command_codes.generated.blood"
     awk -v store=1 -f "$src/command_codes.awk" "$src/Native/StoreCodes.h" > "$stage/store_codes.generated.blood"
 }
+
+stage_desktop_manifest() {
+    # The standalone updates suite still uses the original package and toolchain.
+    sed 's|^    toolchain: .*|    deps: [Dep { name: "deskcanvas", source: .Path { path: "../canvas" } }]|' \
+        "$1" > "$2/package.blood"
+}
+
+stage_desktop_workspace() {
+    local src=$1 stage=$2
+    shift 2
+    check_blood_basenames "${sources[@]}" "$@"
+    mkdir "$stage/outline"
+    cp "${sources[@]}" "$@" "$stage/outline/"
+    stage_command_codes "$src" "$stage/outline"
+    stage_desktop_manifest "$src/Core/package.blood" "$stage/outline"
+    cp -R packages/desktop-ui/canvas "$stage/"
+    cat > "$stage/workspace.blood" <<'BLOOD'
+Workspace {
+    members: ["canvas", "outline"]
+    toolchain: "0.0.27"
+}
+BLOOD
+}

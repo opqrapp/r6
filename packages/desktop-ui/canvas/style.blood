@@ -1,0 +1,4 @@
+namespace deskcanvas
+
+@derive(Copy, Eq)
+pub enum ThemeStyle { Desk, MacOS, Figma }

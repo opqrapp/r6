@@ -1,0 +1,120 @@
+namespace deskcanvas
+
+/// Semantic paint, resolved by the host at draw time (including increased contrast).
+@derive(Copy, Eq)
+pub enum Tone {
+    Clear, Surface, Background, Ink, Secondary, Muted, Accent, Primary, OnAccent,
+    Border, Focus, Selection, Hover, Press, Mark, Key, Popover, ActiveTab, InactiveTab
+}
+
+@derive(Copy, Eq)
+pub enum Interaction { Idle, Hover, Pressed, Disabled }
+
+@derive(Copy)
+pub struct Pointer { pub inside: bool, pub down: bool, pub enabled: bool = true }
+
+pub fn interaction(pointer: Pointer) -> Interaction {
+    if !pointer.enabled { return .Disabled }
+    if !pointer.inside { return .Idle }
+    if pointer.down { .Pressed } else { .Hover }
+}
+
+@derive(Copy)
+pub struct Face {
+    pub fill: Tone = .Clear
+    pub edge: Tone = .Clear
+    pub ink: Tone = .Ink
+    pub radius: f32 = 6.0
+    pub stroke: f32 = 1.0
+    pub shadow: bool = false
+}
+
+pub fn ThemeStyle.font_size(style: ThemeStyle) -> f32 {
+    if style == .Figma { 12.0 } else { 13.0 }
+}
+
+pub fn ThemeStyle.height(style: ThemeStyle, standard: f32) -> f32 {
+    match style {
+        .Desk => standard
+        .MacOS => 26.0
+        .Figma => 24.0
+    }
+}
+
+pub fn selection(style: ThemeStyle, selected: bool, state: Interaction) -> Face {
+    let fill: Tone = if selected { .Selection } else if state == .Pressed { .Press }
+                    else if state == .Hover { .Hover } else { .Clear }
+    Face {
+        fill, radius: if style == .Figma { 4.0 } else if selected { 5.0 } else { 7.0 }
+        ink: if state == .Disabled { .Muted } else if selected { .Accent }
+             else if state == .Idle { .Secondary } else { .Ink }
+    }
+}
+
+pub fn field(style: ThemeStyle, focused: bool, state: Interaction) -> Face {
+    let flat = style == .Figma && state != .Disabled
+    Face {
+        fill: if flat || state == .Disabled { .Background } else { .Surface }
+        edge: if focused { .Focus } else if flat && state == .Idle { .Clear } else { .Border }
+        radius: if style == .MacOS { 4.0 } else { 6.0 }
+        stroke: if focused { 1.5 } else { 1.0 }
+    }
+}
+
+pub fn keycap(style: ThemeStyle) -> Face {
+    Face {
+        fill: .Key, edge: .Border, ink: .Secondary
+        radius: if style == .Figma { 4.0 } else { 5.0 }
+        shadow: style == .MacOS
+    }
+}
+
+pub fn segment(style: ThemeStyle, selected: bool, state: Interaction) -> Face {
+    let base = selection(style, false, state)
+    Face {
+        fill: if selected { .Surface } else { base.fill }
+        edge: if selected && style == .Desk { .Border } else { .Clear }
+        ink: if selected { .Ink } else { .Secondary }
+        radius: if style == .Figma { 4.0 } else { 6.0 }
+        shadow: selected && style == .MacOS
+    }
+}
+
+@derive(Copy, Eq)
+pub enum TabState { Active, Inactive, Unselected }
+
+pub fn tab(style: ThemeStyle, tab_state: TabState, state: Interaction) -> Face {
+    let current = tab_state != .Unselected
+    let base = segment(style, current, state)
+    if current {
+        return Face { fill: if tab_state == .Active { .ActiveTab } else { .InactiveTab }, edge: .Clear, ..base }
+    }
+    if style == .Desk && state == .Hover { return Face { fill: .Background, edge: .Border, ..base } }
+    base
+}
+
+pub fn menu_item(style: ThemeStyle, state: Interaction) -> Face {
+    let active = state == .Hover || state == .Pressed
+    Face {
+        fill: if active { .Accent } else { .Clear }
+        ink: if state == .Disabled { .Muted } else if active { .OnAccent } else { .Ink }
+        radius: if style == .Figma { 4.0 } else { 5.0 }
+    }
+}
+
+@derive(Copy)
+pub struct Popover {
+    pub radius: f32
+    pub blur: f32
+    pub offset: f32
+    pub opacity: f32
+    pub edge: f32
+}
+
+pub fn popover(style: ThemeStyle, dark: bool) -> Popover {
+    match style {
+        .Desk => Popover { radius: 10.0, blur: 16.0, offset: 4.0, opacity: 0.16, edge: 1.0 }
+        .MacOS => Popover { radius: 10.0, blur: 20.0, offset: 6.0, opacity: if dark { 0.38 } else { 0.21 }, edge: 0.75 }
+        .Figma => Popover { radius: 12.0, blur: 12.0, offset: 2.0, opacity: if dark { 0.32 } else { 0.16 }, edge: 1.0 }
+    }
+}

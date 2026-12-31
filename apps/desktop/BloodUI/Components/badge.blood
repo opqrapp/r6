@@ -13,21 +13,17 @@ priv fn rail_label(s: Shell, mode: u64) -> str {
 priv fn badge(mut f: ShellFrame, rect: Box, count: u64, dot: bool) {
     if count == 0 { return }
     let x = rect.x + 0.5 * rect.w + 5.0
-    if dot {
-        fill_shell(mut f, area(x, rect.y + 2.0, 8.0, 8.0), ACCENT, 4.0)
-        return
-    }
-    let label = if count > 99 { "99+" } else { "$count" }
-    let w = if count > 99 { 26.0 } else if count > 9 { 20.0 } else { 15.0 }
-    let box = area(x, rect.y, w, 15.0)
-    fill_shell(mut f, box, PRIMARY, 7.5)
-    caption(mut f, box, label, 10.0, ON_ACCENT, true, true)
+    let size = deskcanvas.badge(f.style, count, dot)
+    let y = if dot { rect.y + 2.0 } else { rect.y }
+    let box = area(x, y, size.width.to_f64(), size.height.to_f64())
+    fill_shell(mut f, box, if dot { ACCENT } else { PRIMARY }, size.radius.to_f64())
+    if !dot { caption(mut f, box, deskcanvas.count_text(count), 10.0, ON_ACCENT, true, true) }
 }
 
 priv fn rail_button(mut f: ShellFrame, r: Box, s: Shell, mode: u64, name: str, selected: bool) {
     let icon = if mode == 5 && s.unread_count > 0 { "tray.fill" } else { name.clone() }
-    let secondary = SYNTAX_PAIR | (0xaaa6a4u64 << 24) | 0x7e7c78
-    let muted = SYNTAX_PAIR | (0x585655u64 << 24) | 0xb5b3af
+    let secondary = if f.style != .Desk { ACCENT } else { SYNTAX_PAIR | (0xaaa6a4u64 << 24) | 0x7e7c78 }
+    let muted = if f.style != .Desk { SECONDARY } else { SYNTAX_PAIR | (0x585655u64 << 24) | 0xb5b3af }
     let enabled = mode != 4 || explorer_library(s) || s.invitation_count != 0
     let ink = if enabled && over_control(f, r) { INK } else if selected { secondary } else { muted }
     symbol(mut f, r, icon, 16.0, ink)

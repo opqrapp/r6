@@ -124,13 +124,8 @@ priv fn transfer_footer(mut f: ShellFrame, row: PanelRow, r: Box) {
     if !confirm { return }
     let accept = area(right + 6.0, y, r.x + r.w - right - 24.0, 32.0)
     let enabled = row.a != .None
-    let bezel = dialog_bezel(accept)
-    fill_shell(mut f, bezel, if enabled { ACCENT } else { MUTED }, 6.0)
-    if enabled && over_control(f, accept) && f.pointer.down {
-        f.draws.push(Draw { rect: bezel, color: SHADE, opacity: 0.16, radius: 6.0 })
-    }
-    let title = transfer_label(row.title, accept.w, 13.0)
-    dialog_label(mut f, accept, title, ON_ACCENT)
+    let title = transfer_label(row.title, accept.w, f.style.font_size().to_f64())
+    paint_button(mut f, accept, title, .Primary, false, enabled)
     f.group += 1
     part(mut f, Hit { rect: accept, op: row.op, a: row.a, b: row.b }, row.title, BUTTON, false, enabled)
 }

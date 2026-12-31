@@ -9,8 +9,7 @@ priv fn gallery_buttons(mut f: ShellFrame, s: Shell, r: Box) {
     tool(mut f, area(r.x + 180.0, y, 34.0, 31.0), if star { "★" } else { "☆" }, .ToggleFavorite, .Value(1), star)
     let r2 = area(r.x + 224.0, y, r.w - 224.0, 31.0)
     let enabled = s.gallery.enabled
-    if enabled { selection_surface(mut f, r2, false) }
-    caption(mut f, r2, "보조 버튼", 13.0, if enabled { INK } else { MUTED }, false, true)
+    paint_button(mut f, r2, "보조 버튼", .Ghost, false, enabled)
     part(mut f, Hit { rect: r2, op: .Submit, a: .Value(1) }, "보조 버튼", BUTTON, false, enabled)
     gallery_toggle(mut f, area(r.x, y + 42.0, r.w, 32.0), "보조 버튼 활성화", .SpaceGroup, .None, enabled)
     gallery_toggle(mut f, area(r.x, y + 78.0, r.w, 32.0), "야간 집필", .Setting, .ToggleWriting, s.theme.writing)

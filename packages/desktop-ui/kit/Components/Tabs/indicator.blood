@@ -7,10 +7,11 @@ pub fn segment_indicator<Msg>(
 ) {
     if selected >= count { return }
     let p = theme.palette()
+    let face = deskcanvas.segment(theme.canvas_style(), true, .Idle)
     let top = ui.Color.mix_srgb(p.surface, solid(0xffffff), if theme.is_dark() { 0.14 } else { 0.0 })
     let bottom = ui.Color.mix_srgb(p.surface, p.border, if theme.is_dark() { 0.36 } else { 0.14 })
     let style = v.style(ui.Style {
-        bg: .Some(p.surface), radius: RADIUS_SM
+        bg: .Some(theme.tone(p, face.fill)), radius: face.radius
         gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true })
         shadow_blur: 2.5, shadow_alpha: 0.18, shadow_dy: 1.0
         transition: .Curve(motion.SWIFT.enter)

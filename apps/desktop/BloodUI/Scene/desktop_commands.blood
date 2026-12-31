@@ -57,6 +57,8 @@ priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandAr
             let _ = panel_action(mut app, .Idle, 0, "")
         }
     }
+    // UI styles belong to this Mac and are applied by syncAppearance.
+    if op == .Setting && (a == .StyleSection || ui_style(a).is_some()) { return true }
     if (is_tab_op(op) && !changed) || op == .SelectTab || op == .MoveTab || op == .Sidebar || op == .ToggleFavorite || op == .ToggleCollection || op == .Setting || op == .ResetFont {
         preferences(mut app, true)
     }

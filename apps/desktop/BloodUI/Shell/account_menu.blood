@@ -24,7 +24,7 @@ priv fn account_badge(mut f: ShellFrame, badge: AccountBadge, r: Box) {
                   0xC33550, 0x497820, 0x5849C0, 0x965277, 0x167472, 0xA34460]
     let rgb = colors[badge.slot % colors.len()]
     fill_shell(mut f, r, SYNTAX_PAIR | (rgb << 24) | rgb, r.w * 0.5)
-    caption(mut f, r, badge.initial, 13.0, ON_ACCENT, true, true)
+    caption(mut f, r, badge.initial, 13.0, CONTROL_MARK, true, true)
 }
 
 priv fn account_mode_hint(s: Shell) -> str {
@@ -41,7 +41,7 @@ priv fn measure_account_hints(mut s: Shell) needs { GlyphMeasure } {
 
 priv fn account_row(mut f: ShellFrame, hit: Hit, name: str, icon: str, hint: str, w: f64) {
     let r = hit.rect
-    if over_control(f, r) { fill_shell(mut f, r, control_wash(f), 6.0) }
+    selection_surface(mut f, r, false)
     symbol(mut f, area(r.x + 11.0, r.y, 16.0, r.h), icon, 16.0, SECONDARY)
     caption(mut f, area(r.x + 37.0, r.y, r.w - 51.0 - w, r.h), name, 13.0, INK, false, false)
     if w > 0.0 {
@@ -106,7 +106,7 @@ priv fn account_home(mut f: ShellFrame, s: Shell, body: Box) {
     let y = body.y
     if signed_in {
         let profile = area(body.x, y, body.w, 58.0)
-        if over_control(f, profile) { fill_shell(mut f, profile, control_wash(f), 6.0) }
+        selection_surface(mut f, profile, false)
         let badge = s.catalog.badge
         account_badge(mut f, badge, area(body.x + 9.0, y + 10.0, 38.0, 38.0))
         caption(mut f, area(body.x + 57.0, y + 10.0, body.w - 88.0, 20.0), badge.name, 14.0, INK, true, false)

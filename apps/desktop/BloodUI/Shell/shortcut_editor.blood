@@ -63,8 +63,7 @@ priv fn shortcut_editor(mut f: ShellFrame, s: Shell, r: Box) {
     let current = "현재 $label   ·   $scope"
     caption(mut f, area(left, r.y + 28.0, width, 17.0), current, 11.0, SECONDARY, false, false)
     let caps = area(left, r.y + 53.0, width, 32.0)
-    fill_shell(mut f, inset_box(caps, -1.5), FOCUS, 7.0)
-    raised_surface(mut f, caps, 6.0, CANVAS)
+    input_surface(mut f, caps, true)
     let keys = recorded_label(s)
     if keys.is_empty() {
         caption(mut f, caps, "새 단축키를 누르세요", 12.0, SECONDARY, false, true)

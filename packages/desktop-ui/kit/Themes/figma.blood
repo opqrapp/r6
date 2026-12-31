@@ -1,26 +1,7 @@
 namespace deskui
 
-// UI3 uses neutral panels, recessed fields, blue selection and purple components.
-// Separate the focus stroke from text and button fills for small-label contrast.
-fn figma_palette(dark: bool) -> Palette {
-    Palette {
-        bg: solid(if dark { 0x383838 } else { 0xf5f5f5 })
-        surface: solid(if dark { 0x2c2c2c } else { 0xffffff })
-        ink: solid(if dark { 0xffffff } else { 0x1e1e1e })
-        muted: solid(if dark { 0xbdbdbd } else { 0x666666 })
-        border: solid(if dark { 0x484848 } else { 0xe6e6e6 })
-        accent: solid(if dark { 0x74c3ff } else { 0x0069c2 })
-        wash: solid(if dark { 0x183b55 } else { 0xe5f4ff })
-        on_accent: solid(if dark { 0x101c26 } else { 0xffffff })
-        control_mark: solid(0xffffff)
-        danger: solid(if dark { 0xff9c8e } else { 0xb52b14 })
-        ok: solid(if dark { 0x79d7ae } else { 0x00724d })
-        warn: solid(if dark { 0xffcd80 } else { 0x935600 })
-    }
-}
-
 fn Theme.focus_color(theme: Theme) -> ui.Color {
-    if theme.is_figma() { solid(0x0d99ff) } else { theme.palette().accent }
+    if theme.is_figma() { solid(deskcanvas.FIGMA_FOCUS) } else { theme.palette().accent }
 }
 
 /// Highlight reusable components independently of the active selection.

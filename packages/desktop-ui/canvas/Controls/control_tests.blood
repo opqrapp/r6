@@ -1,0 +1,36 @@
+namespace deskcanvas
+
+test "buttons cancel their pressed appearance outside the target and respect disabled controls" {
+    assert interaction(.{ inside: true, down: false }) == .Hover
+    assert interaction(.{ inside: true, down: true }) == .Pressed
+    assert interaction(.{ inside: false, down: true }) == .Idle
+    assert interaction(.{ enabled: false, inside: true, down: true }) == .Disabled
+    for style in [ThemeStyle.Desk, ThemeStyle.MacOS, ThemeStyle.Figma] {
+        assert button(style, .Ghost, .Pressed, false).fill == .Press
+        assert button(style, .Secondary, .Disabled, false).ink == .Muted
+        assert button(style, .Primary, .Disabled, false).fill == .Muted
+        assert menu_item(style, .Disabled).fill == .Clear
+        assert menu_item(style, .Hover).ink == .OnAccent
+        assert tab(style, .Active, .Idle).fill == .ActiveTab
+        assert tab(style, .Inactive, .Idle).fill == .InactiveTab
+        assert tab(style, .Unselected, .Idle).fill == .Clear
+        assert field(style, true, .Idle).edge == .Focus
+        assert (field(style, false, .Idle).edge == .Clear) == (style == .Figma)
+    }
+}
+
+test "switch animation stays inside the track even for a spring overshoot" {
+    for style in [ThemeStyle.Desk, ThemeStyle.MacOS, ThemeStyle.Figma] {
+        let track = switch_size(style)
+        assert track.thumb(-1.0).x == 2.0
+        assert track.thumb(2.0).x + track.thumb_w == track.w - 2.0
+        assert track.thumb(0.5).w == track.thumb_w + 2.0
+        for i in 0..101 {
+            let knob = track.thumb(i.to_f32() / 100.0)
+            assert knob.x >= 2.0 && knob.x + knob.w <= track.w - 2.0
+            assert knob.y == 2.0 && knob.h == track.h - 4.0
+        }
+    }
+    assert count_text(99) == "99" && count_text(100) == "99+"
+    assert badge(.Figma, 100, false).width > badge(.Figma, 99, false).width
+}

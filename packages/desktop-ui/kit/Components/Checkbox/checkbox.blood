@@ -25,7 +25,8 @@ pub fn checkbox<Msg>(
 ) {
     let p = theme.palette()
     let figma = theme.is_figma()
-    let side: f32 = if figma { FIGMA_CHOICE } else { 16.0 }
+    let choice = deskcanvas.checkbox(theme.canvas_style())
+    let side = choice.side
     let active = !(state is .Unchecked)
     v.stack(key, ui.Box { h: theme.control_height(28.0) }, |mut v| {
         let id = v.scope_id().child("action")
@@ -58,7 +59,7 @@ pub fn checkbox<Msg>(
             let mark = if check >= mixed { check } else { mixed }
             let inset = if mac { 2.0 * (1.0 - mark) } else { 0.0 }
             let box = v.style(ui.Style {
-                radius: if figma { 3.0 } else { SPACE_XS }, border_w: 1.0, border: .Some(edge)
+                radius: choice.radius, border_w: choice.stroke, border: .Some(edge)
                 pad: ui.Insets.all(inset), gradient: choice_highlight(mac, p, color)
                 bg: .Some(color), focus_for: id
                 ..theme.control_shadow()
@@ -67,7 +68,7 @@ pub fn checkbox<Msg>(
                 if mark > 0.0 {
                     let icon = if check >= mixed { "checkmark" } else { "minus" }
                     let ink = if figma { p.control_mark } else { p.on_accent }
-                    v.system_symbol("mark", icon, side - 2.0 * inset, side - 5.0 - inset, 2u8,
+                    v.system_symbol("mark", icon, side - 2.0 * inset, choice.mark - inset, 2u8,
                         .Color { color: ink.scale_alpha(mark) })
                 }
             })

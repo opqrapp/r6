@@ -13,10 +13,6 @@ priv fn over_control(f: ShellFrame, r: Box) -> bool {
     within(r, f.pointer.x, f.pointer.y)
 }
 
-priv fn control_wash(f: ShellFrame) -> u64 {
-    if f.pointer.down { PRESS } else { HOVER }
-}
-
 priv fn control_help(s: Shell, hit: Hit) -> str {
     if space_menu_button(hit.op) { return "항목 메뉴" }
     match hit.op {

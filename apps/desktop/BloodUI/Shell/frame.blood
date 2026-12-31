@@ -6,6 +6,8 @@ priv struct Hit { rect: Box, op: CommandOp, a: CommandArg = .None, b: CommandArg
 priv struct Viewport { id: u64, tab: u64, document: u64, rect: Box }
 
 priv struct ShellFrame {
+    style: deskcanvas.ThemeStyle = .Desk
+    dark: bool = false
     group: u64 = 1
     gallery: bool = false
     parts: Vec<Part> = []
@@ -65,8 +67,12 @@ priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
     fill_shell(mut f, area(0.0, 127.0, width, 1.0), BORDER, 0.0)
 }
 
+priv fn control_frame(shell: Shell) -> ShellFrame {
+    ShellFrame { style: shell.theme.style, dark: shell.night, pointer: shell.pointer.clone() }
+}
+
 priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
-    let f = ShellFrame { pointer: shell.pointer.clone() }
+    let f = control_frame(shell)
     if width < 490.0 || height < 300.0 { return f }
     if shell.gallery.active {
         gallery_frame(mut f, shell, width, height)

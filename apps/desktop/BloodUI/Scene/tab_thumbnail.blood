@@ -79,7 +79,7 @@ priv fn tab_thumbnail(app: Editor, tab: u64) -> Vec<Draw> needs { GlyphMeasure }
     let doc = app.shell.panes[i].tabs[j].document
     let .Some(index) = buffer_index(app, doc) else { return [] }
     let height = thumbnail_height(app)
-    let f = ShellFrame {}
+    let f = control_frame(app.shell)
     fill_shell(mut f, area(0.0, 0.0, 272.0, height), FOOTER, 0.0)
     let hint = if app.window != 0 && tab_count(app.shell) == 1 { "창 이동" } else { "새 창으로 분리" }
     caption(mut f, area(0.0, 7.0, 272.0, 18.0), hint, 12.0, INK, true, true)

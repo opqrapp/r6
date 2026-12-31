@@ -17,11 +17,12 @@ pub fn radio_group<Msg>(
 ) {
     let p = theme.palette()
     let figma = theme.is_figma()
-    let side: f32 = if figma { FIGMA_CHOICE } else { 16.0 }
     v.col(key, ui.Box { gap: SPACE_XS }, |mut v| {
         let group = v.scope_id()
         for item in items {
             let chosen = selected == .Some(item.key)
+            let choice = deskcanvas.radio(theme.canvas_style(), chosen)
+            let side = choice.side
             v.row_ix(item.key, ui.Box { h: theme.control_height(28.0) }, |mut v| {
                 let id = radio_choice(group, item.key)
                 let st = v.style(ui.Style {
@@ -54,7 +55,7 @@ pub fn radio_group<Msg>(
                             else if chosen && !(figma && item.disabled) { theme.focus_color() } else { p.muted }
                         let ring = v.style(ui.Style {
                             corners: .Circle, pad: ui.Insets.all(SPACE_XS + 3.0 * (1.0 - t))
-                            border_w: if figma && chosen { 4.0 } else if mac || figma { 1.0 } else { 1.5 }
+                            border_w: choice.stroke
                             bg: if mac { .Some(color) } else if figma { .Some(p.surface) } else { .None }
                             border: .Some(edge)
                             gradient: choice_highlight(mac, p, color)

@@ -25,7 +25,7 @@ priv fn drop_site(s: Shell, w: f64, h: f64, x: f64, y: f64) -> Option<DropSite> 
     if s.file || s.gallery.active || overlay_mode(s) || w < 490.0 || h < 300.0 { return .None }
     let body = pane_bounds(s, w, h)
     let geometry = pane_geometry(s, body)
-    let f = ShellFrame {}
+    let f = control_frame(s)
     let tabs = toolbar(mut f, s, w, body)
     let integrated = use_title_strips(s, geometry, body, tabs)
     for node in geometry {

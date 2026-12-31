@@ -19,7 +19,7 @@
 | [apps/mobile](apps/mobile) | 모바일 앱 예정 |
 | [apps/server](apps/server/README.md) | Google 로그인과 조직별 워크스페이스를 관리하는 Go·SQLite 서버 |
 | [packages/outline](packages/outline) | Blood로 구현한 개요 트리, 편집 규칙, `.r6` 파일 형식과 테스트 |
-| [packages/desktop-ui](packages/desktop-ui) | 독립 Blood 워크스페이스에서 관리하는 데스크톱 UI 패키지와 예제 갤러리 |
+| [packages/desktop-ui](packages/desktop-ui) | 닷빔과 Blood 앱이 공유하는 데스크톱 UI 컴포넌트, 테마와 예제 갤러리 |
 | [script](script) | 저장소 루트에서 실행하는 빌드와 검사 명령 |
 
 제품별 코드와 테스트는 해당 `apps` 폴더에 둡니다. 여러 제품에서 쓰는 문서 규칙은 `packages/outline`에서 관리합니다. 데스크톱 빌드는 Blood 정적 라이브러리와 macOS API를 호출하는 Objective-C 코드를 Clang으로 연결합니다.

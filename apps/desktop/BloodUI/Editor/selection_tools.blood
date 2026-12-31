@@ -142,7 +142,8 @@ priv fn format_divider(mut f: ShellFrame, x: f64, bar: FormatBar) {
 }
 
 priv fn format_frame(app: Editor, bar: FormatBar) -> ShellFrame {
-    let f = ShellFrame { group: 90, pointer: app.shell.pointer.clone() }
+    let f = control_frame(app.shell)
+    f.group = 90
     let .Some(state) = selection_style(app.docs[app.active].input) else { return f }
     let r = bar.rect
     popover_surface(mut f, r, 14.0)

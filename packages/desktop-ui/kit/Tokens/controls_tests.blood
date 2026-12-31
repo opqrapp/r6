@@ -1,0 +1,21 @@
+namespace deskui
+
+test "kit fields and floating panels use canvas roles while preserving keyboard focus and calendar edges" {
+    for theme in [Theme.Light, Theme.Dark, Theme.MacOS { dark: true, accent: 0xff9500 }, Theme.Figma { dark: false }] {
+        let p = theme.palette()
+        let style = theme.canvas_style()
+        let edit = field_surface(theme, p, false)
+        let locked = field_surface(theme, p, true)
+        assert edit.radius == deskcanvas.field(style, false, .Idle).radius
+        assert locked.bg == .Some(p.bg) && locked.border == .Some(p.border)
+        assert theme.tone(p, .Focus) == theme.focus_color()
+        if theme.is_figma() {
+            assert edit.border == .Some(ui.Color.clear()) && edit.pressed_border == .Some(theme.focus_color())
+        }
+        let popup = deskcanvas.popover(style, theme.is_dark())
+        let panel = floating_style(theme, p)
+        assert panel.radius == popup.radius && panel.border_w == popup.edge
+        assert panel.shadow_blur == popup.blur && panel.shadow_alpha == popup.opacity
+        if theme.is_mac() { assert mac_overlay(theme).border_w == 0.0 }
+    }
+}

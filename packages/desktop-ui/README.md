@@ -4,6 +4,18 @@ Blood로 만든 데스크톱 앱에서 쓰는 공통 컴포넌트 모음이다. 
 
 [전체 컴포넌트 68종](CATALOG.md)에서 사용법과 소스를 찾을 수 있다. [shadcn/ui의 All Components](https://ui.shadcn.com/docs/components) 66종에 Form과 Sonner를 더했다. 컴포넌트의 역할과 조작을 Blood로 구현했으며 React, CSS, 브라우저 런타임을 사용하지 않는다. Blocks와 AI Elements는 공식 사이트에서 별도로 관리하는 목록이다.
 
+## 닷빔에서 사용하기
+
+**설정 → 화면 → UI 스타일**에서 **기본**, **macOS**, **Figma UI3**를 고른다. 처음에는 닷빔의 기존 색을 쓰는 기본 스타일이다. 이 Mac에서 창끼리 선택을 공유하고 다음 실행에도 복원한다. 문서, 워크스페이스, 화면 모드와 야간 집필 설정에는 영향을 주지 않는다. **보기 → UI 컴포넌트 둘러보기**에서도 선택한 스타일을 확인할 수 있다. 둘러보기에서 바꾼 예제 값과 밝기는 저장하지 않는다.
+
+| 위치 | 역할 |
+| --- | --- |
+| [canvas](canvas) | 창과 외부 라이브러리에 의존하지 않는 Blood 패키지 `deskcanvas`. 색상과 컨트롤의 상태별 모양, 치수를 계산한다. |
+| [kit](kit) | Blood `ui.View`를 쓰는 앱을 위한 `deskui` 컴포넌트와 입력 처리, 모션을 제공한다. |
+| [gallery](gallery) | `deskui`로 만든 별도 예제 앱이다. 닷빔의 설정을 읽거나 쓰지 않는다. |
+
+닷빔은 [그리기 어댑터](../../apps/desktop/BloodUI/Components/deskui_canvas.blood)에서 공통 컨트롤을 Metal 그리기 명령으로 변환한다. 버튼, 입력란, 체크박스, 라디오 버튼, 스위치, 배지, 키캡, 탭, 메뉴와 팝오버에 적용한다. 닷빔이 기존 클릭 영역, 키보드 포커스, 한글 입력, 드래그와 접근성 요소를 관리한다. 독립 갤러리의 `ui.View` 전용 애니메이션과 닷빔의 전환 효과는 각 호스트에서 처리한다.
+
 ## 갤러리 빌드
 
 Apple Silicon Mac에서 Xcode 또는 Command Line Tools와 Blood 0.0.27을 사용한다. 저장소 루트에서 실행한다. 처음에는 Blood가 잠금 파일에 있는 외부 패키지를 내려받는다.
@@ -12,7 +24,7 @@ Apple Silicon Mac에서 Xcode 또는 Command Line Tools와 Blood 0.0.27을 사�
 ./packages/desktop-ui/build.sh
 ```
 
-빌드가 끝나면 `packages/desktop-ui/dist/Desk UI.app`을 Finder에서 열 수 있다. 왼쪽 목록에서 컴포넌트를 선택하면 미리보기와 Blood 호출 예제, 주요 속성을 볼 수 있다. 이름, `input_otp` 같은 함수 이름 또는 한국어 설명으로 검색한다. 사용 예제의 복사 버튼은 현재 예제의 호출 코드를 시스템 클립보드에 쓴다. 상단의 스타일과 화면 모드를 바꾸면 같은 예제에서 두 디자인을 비교할 수 있다. 초기화는 현재 예제에만 적용한다. 창을 닫으면 상태가 사라진다.
+빌드가 끝나면 `packages/desktop-ui/dist/Desk UI.app`을 Finder에서 열 수 있다. 왼쪽 목록에서 컴포넌트를 선택하면 미리보기와 Blood 호출 예제, 주요 속성을 볼 수 있다. 이름, `input_otp` 같은 함수 이름 또는 한국어 설명으로 검색한다. 사용 예제의 복사 버튼은 현재 예제의 호출 코드를 시스템 클립보드에 쓴다. 상단의 스타일과 화면 모드를 바꾸면 같은 예제에서 세 스타일을 비교할 수 있다. 초기화는 현재 예제에만 적용한다. 창을 닫으면 상태가 사라진다.
 
 | 예제 | 직접 확인할 동작 |
 | --- | --- |
@@ -86,7 +98,7 @@ state.theme.sync_press(mut scene)
 
 ## 다른 앱에서 사용하기
 
-[워크스페이스](workspace.blood)는 `kit`과 `gallery` 두 멤버만 갖는다. [갤러리의 의존성 선언](gallery/package.blood)처럼 같은 워크스페이스에 있는 앱이 `deskui`를 경로로 참조하고, 화면과 입력을 처리하는 `ui`를 직접 선언한다. 앱을 추가하면 두 패키지의 공통 상위에서 워크스페이스 멤버를 지정한다. Blood에서 별도 워크스페이스 사이의 `.Path` 참조는 허용되지 않는다.
+[워크스페이스](workspace.blood)는 `canvas`, `kit`, `gallery`로 구성한다. [갤러리의 의존성 선언](gallery/package.blood)처럼 같은 워크스페이스에 있는 앱이 `deskui`를 경로로 참조하고, 화면과 입력을 처리하는 `ui`를 직접 선언한다. 앱을 추가하면 공통 상위 폴더에서 사용하는 패키지와 앱을 모두 워크스페이스 멤버로 지정한다. Blood에서 별도 워크스페이스 사이의 `.Path` 참조는 허용되지 않는다.
 
 앱은 상태를 소유하고 동작을 자신의 메시지 타입으로 연결한다. 키는 표시 이름이 바뀌어도 유지하고 같은 부모 안에서 중복되지 않게 한다. 아래 호출을 포함한 예제는 [미리보기](gallery/Components/examples.blood)와 [메시지 처리](gallery/main.blood)에서 확인할 수 있다.
 
@@ -97,7 +109,7 @@ deskui.switch(mut v, "alerts", "일정 알림", s.notifications, theme, .ToggleN
 
 - [Tokens](kit/Tokens/scale.blood)는 간격, 모서리 반경과 글자 크기를 정의한다. [Themes](kit/Themes/theme.blood)에서 `deskui.Theme.Light.palette()`와 `deskui.Theme.Dark.palette()`로 의미별 색상을 얻는다.
 - [Focus](kit/Behaviors/Focus/focus.blood)는 렌더링 없이 이전·다음 항목의 키를 찾는다. [SelectState](kit/Components/Select/select_state.blood)는 탐색 중인 항목과 확정한 항목을 구분한다.
-- [Components](kit/Components)는 `ui.View`에 컨트롤을 그린다. 버튼 규격과 스위치 치수 등은 `ui.kit`에서 가져오고, 색상과 동작은 Desk UI의 공통 규칙을 적용한다.
+- [Components](kit/Components)는 `ui.View`에 컨트롤을 그린다. `ui.kit`의 버튼 옵션과 [공통 컨트롤](canvas/Controls)의 상태별 모양, 치수를 사용한다.
 
 [폼과 입력](gallery/Forms/examples.blood), [오버레이](gallery/Overlays/layer.blood), [데이터](gallery/Data/preview.blood), [표시 요소](gallery/Display/examples.blood)의 예제를 참고한다. 대화상자와 시트는 창의 최상위 스택에 배치한다. 복사, 파일 전송, 예약된 알림 만료 등 외부 작업은 사용하는 앱이 담당한다.
 
@@ -109,7 +121,22 @@ deskui.switch(mut v, "alerts", "일정 알림", s.notifications, theme, .ToggleN
 - Data Table에는 문자열 정렬, 검색, 페이지 이동과 단일 행 선택이 있다. Message Scroller는 메시지 단위로 스크롤하고 고유 키로 읽던 위치를 보존한다.
 - Typography는 Blood의 활자 크기와 행간을 정한다. HTML이나 마크다운 해석은 사용 앱이 맡는다.
 
-기존 닷빔 앱은 자체 화면과 Blood UI v0.0.22의 Metal 렌더러를 유지한다. 이 워크스페이스의 v0.0.27 잠금 파일은 갤러리와 라이브러리에만 적용된다.
+### 별도 렌더러를 쓰는 앱
+
+닷빔은 Blood UI v0.0.22의 Metal 렌더러를 직접 링크한다. 정적 라이브러리에 `ui`의 창과 네이티브 링크 옵션을 넣을 수 없어 [빌드 스크립트](../../apps/desktop/BloodUI/sources.sh)가 앱과 `canvas`를 같은 임시 워크스페이스에 넣는다. Blood 툴체인은 0.0.27이다. [키트의 선언](kit/package.blood)처럼 앱 패키지 옆에 `canvas`가 있다면 다음 의존성을 쓴다.
+
+```blood
+Dep { name: "deskcanvas", source: .Path { path: "../canvas" } }
+```
+
+호스트가 포인터 위치와 버튼 상태를 넘기면 `Face`에서 배경, 테두리, 글자색 역할과 모서리 반경을 얻는다. 색상 역할은 [팔레트](canvas/Palette)와 운영체제의 접근성 설정을 반영해 그리는 시점에 해석한다.
+
+```blood
+let style = deskcanvas.ThemeStyle.Figma
+let state = deskcanvas.interaction(.{ inside: true, down: false })
+let face = deskcanvas.button(style, .Secondary, state, false)
+let colors = deskcanvas.palette(style, false, 0x007aff)
+```
 
 ## 검증
 

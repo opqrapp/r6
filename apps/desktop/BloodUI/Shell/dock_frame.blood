@@ -77,8 +77,8 @@ priv fn dock_strip(mut f: ShellFrame, s: Shell, width: f64, y: f64, other: bool)
 priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
     let paper = SYNTAX_PAIR | (0x262423u64 << 24) | scene_rgb(MATERIAL, false)
     let edge = SYNTAX_PAIR | (0x403e3du64 << 24) | scene_rgb(BORDER, false)
-    fill_shell(mut f, area(0.0, y, width, 29.0), paper, 0.0)
-    fill_shell(mut f, area(0.0, y, width, 1.0), if s.theme.contrast { BORDER } else { edge }, 0.0)
+    fill_shell(mut f, area(0.0, y, width, 29.0), if f.style == .Desk { paper } else { MATERIAL }, 0.0)
+    fill_shell(mut f, area(0.0, y, width, 1.0), if s.theme.contrast || f.style != .Desk { BORDER } else { edge }, 0.0)
     let left = dock_strip(mut f, s, width, y, !s.left)
     let right = dock_strip(mut f, s, width, y, s.left)
     let save = area(width - right - 59.0, y + 4.0, 25.0, 22.0)
@@ -91,9 +91,9 @@ priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
 
 priv fn panel_button(mut f: ShellFrame, hit: Hit, name: str, label: str, size: f64) {
     let r = hit.rect
-    let hovered = over_control(f, r)
-    if hovered { fill_shell(mut f, inset_box(r, 2.0), BROWSE_PICK, 4.0) }
-    symbol(mut f, r, name, size, if hovered { BROWSE_INK } else { BROWSE_NOTE })
+    let face = deskcanvas.button(f.style, .Ghost, contact(f, r), false)
+    draw_face(mut f, inset_box(r, 2.0), face)
+    symbol(mut f, r, name, size, canvas_tone(face.ink))
     part(mut f, hit, label, BUTTON, false, true)
 }
 

@@ -203,10 +203,10 @@ test "settings share the panel grid and fold each section independently" {
     let y = side.y + PANEL_HEADER_HEIGHT
     let .Some(screen) = shell_hit(f, x, y + 1.0) else { assert false; return }
     let .Some(font) = shell_hit(f, x, y + PANEL_ROW_HEIGHT * 4.5) else { assert false; return }
-    let .Some(input) = shell_hit(f, x, y + PANEL_ROW_HEIGHT * 7.5) else { assert false; return }
+    let .Some(input) = shell_hit(f, x, y + PANEL_ROW_HEIGHT * 11.5) else { assert false; return }
     assert screen.a == .DisplaySection && screen.rect.y == y && screen.rect.h == PANEL_ROW_HEIGHT
     assert font.op == .ChooseFont && font.rect.y == y + 4.0 * PANEL_ROW_HEIGHT && font.rect.h == PANEL_ROW_HEIGHT
-    assert input.op == .Setting && input.a == .EditReplacements && input.rect.y == y + 7.0 * PANEL_ROW_HEIGHT
+    assert input.op == .Setting && input.a == .EditReplacements && input.rect.y == y + 11.0 * PANEL_ROW_HEIGHT
     assert shell_command(mut s, screen.op, screen.a, .None)
     assert settings_rows(s).len() == 5
     assert shell_command(mut s, .Setting, .AppSection, .None)

@@ -29,33 +29,24 @@ priv fn overlay_rect(s: Shell, width: f64, height: f64) -> Box {
     area(std.f64.max(8.0, right - w - 8.0), 36.0, w, h)
 }
 
-priv fn popover_surface(mut f: ShellFrame, r: Box, radius: f64) {
+priv fn popover_surface(mut f: ShellFrame, r: Box, default_radius: f64) {
+    let surface = deskcanvas.popover(f.style, f.dark)
+    let radius = if f.style == .Desk { default_radius } else { surface.radius.to_f64() }
+    // Approximate the kit shadow with concentric Metal fills from outside in.
     for i in 0..10 {
-        let spread = (10 - i).to_f64() * 1.4
+        let spread = (10 - i).to_f64() * surface.blur.to_f64() * 0.0875
         let box = inset_box(r, 0.0 - spread)
-        box.y += 4.0
-        f.draws.push(Draw { rect: box, color: SHADE, radius: radius + spread, opacity: 0.006 + i.to_f64() * 0.003 })
+        box.y += surface.offset.to_f64()
+        let opacity = (2 + i).to_f64() * surface.opacity.to_f64() / 65.0
+        f.draws.push(Draw { rect: box, color: SHADE, radius: radius + spread, opacity })
     }
+    let edge = surface.edge.to_f64()
     fill_shell(mut f, r, BORDER, radius)
-    fill_shell(mut f, inset_box(r, 0.75), POPOVER, radius - 0.75)
-}
-
-// Leave the full control frame available for pointer and accessibility input.
-priv fn dialog_bezel(r: Box) -> Box {
-    let h = std.f64.min(r.h, 24.0)
-    area(r.x, r.y + (r.h - h) * 0.5, r.w, h)
-}
-
-// AppKit centers the bezel and the baseline separately. Keep the hit
-// rectangle fixed so keyboard focus and the pressed state share its bounds.
-priv fn dialog_label(mut f: ShellFrame, r: Box, label: str, color: u64) {
-    caption(mut f, area(r.x, r.y + 1.0, r.w, r.h), label, 13.0, color, false, true)
+    fill_shell(mut f, inset_box(r, edge), POPOVER, radius - edge)
 }
 
 priv fn dialog_button(mut f: ShellFrame, hit: Hit, label: str, raised: bool) {
-    if raised { fill_shell(mut f, dialog_bezel(hit.rect), TAB_INACTIVE, 6.0) }
-    selection_surface(mut f, hit.rect, false)
-    dialog_label(mut f, hit.rect, label, INK)
+    paint_button(mut f, hit.rect, label, if raised { .Secondary } else { .Ghost }, false, true)
     part(mut f, hit, label, BUTTON, false, true)
 }
 
@@ -69,10 +60,8 @@ priv fn detail_header(mut f: ShellFrame, r: Box, title: str) {
 }
 
 priv fn font_button(mut f: ShellFrame, hit: Hit, label: str, enabled: bool) {
-    if enabled { dialog_button(mut f, hit, label, true); return }
-    fill_shell(mut f, dialog_bezel(hit.rect), SYNTAX_PAIR | (0x3a3636u64 << 24) | 0xf5f5f5, 6.0)
-    dialog_label(mut f, hit.rect, label, MUTED)
-    part(mut f, hit, label, BUTTON, false, false)
+    paint_button(mut f, hit.rect, label, .Secondary, false, enabled)
+    part(mut f, hit, label, BUTTON, false, enabled)
 }
 
 priv fn font_detail(mut f: ShellFrame, s: Shell, r: Box) {
@@ -82,8 +71,8 @@ priv fn font_detail(mut f: ShellFrame, s: Shell, r: Box) {
     caption(mut f, area(x + 2.0, r.y + 55.0, 74.0, 18.0), "서체", 13.0, INK, false, false)
     caption(mut f, area(x + 2.0, r.y + 93.0, 74.0, 18.0), "본문 크기", 13.0, INK, false, false)
     let family = area(x + 80.0, r.y + 50.0, 180.0, 28.0)
-    fill_shell(mut f, dialog_bezel(family), TAB_INACTIVE, 6.0)
-    selection_surface(mut f, family, false)
+    let face = deskcanvas.button(f.style, .Secondary, contact(f, family), false)
+    draw_face(mut f, family, face)
     caption(mut f, area(family.x + 12.0, family.y + 1.0, family.w - 38.0, family.h), font, 13.0, INK, false, false)
     part(mut f, Hit { rect: family, op: .ChooseFont, a: .FontPicker }, font, BUTTON, false, true)
     symbol(mut f, area(x + 234.0, family.y, 22.0, 28.0), "chevron.up.chevron.down", 13.0, INK)
@@ -146,7 +135,7 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
         }
     }
     show_focus(mut f, s.controls)
-    let sheet = (s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23) && !s.theme.contrast
+    let sheet = f.style == .Desk && (s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23) && !s.theme.contrast
     for i in start..f.draws.len() {
         f.draws[i].floating = true
         if sheet { f.draws[i].color = sheet_color(f.draws[i].color) }

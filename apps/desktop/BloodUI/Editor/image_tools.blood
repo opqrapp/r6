@@ -97,7 +97,7 @@ priv fn draw_image_tools(mut out: Vec<Draw>, app: Editor) {
         let y = tools.grip.y + (tools.grip.h - h) * 0.5
         let fill = if tools.selected || app.resizing.is_some() { ACCENT } else { surface }
         out.push(Draw {
-            rect: area(x - 0.6, y - 0.6, 7.2, h + 1.2), color: ON_ACCENT, radius: 3.6, floating: true
+            rect: area(x - 0.6, y - 0.6, 7.2, h + 1.2), color: CONTROL_MARK, radius: 3.6, floating: true
         })
         out.push(Draw { rect: area(x + 0.6, y + 0.6, 4.8, h - 1.2), color: fill, radius: 2.4, floating: true })
     }
@@ -107,7 +107,7 @@ priv fn draw_image_tools(mut out: Vec<Draw>, app: Editor) {
     if app.resizing.is_some() {
         out.push(Draw {
             rect: area(bar.x, bar.y + 16.0, bar.w, 0.0), text: tools.buttons[0].clone(), size: 12.0,
-            face: 13, centered: true, color: ON_ACCENT, floating: true
+            face: 13, centered: true, color: CONTROL_MARK, floating: true
         })
         return
     }
@@ -117,7 +117,7 @@ priv fn draw_image_tools(mut out: Vec<Draw>, app: Editor) {
                    else if i == 0 { "plus.magnifyingglass" } else { "captions.bubble" }
         out.push(Draw {
             rect: area(bar.x + inset + i.to_f64() * 28.0 + 6.0, bar.y + inset + 6.0, 16.0, 16.0),
-            symbol: icon, color: ON_ACCENT, floating: true
+            symbol: icon, color: CONTROL_MARK, floating: true
         })
     }
 }

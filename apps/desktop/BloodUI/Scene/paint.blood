@@ -75,10 +75,11 @@ priv fn paint(app: Editor, canvas: u64) -> bool needs { Surface } {
 
 priv fn paint_commands(app: Editor, canvas: u64, commands: Vec<Draw>, width: f64, height: f64) -> bool needs { Surface } {
     Surface.begin(canvas, width, height, std.bytes.of_str(app.shell.family))
+    let colors = frame_colors(app.shell)
     for cmd in commands {
         if cmd.opacity <= 0.0 { continue }
         let r = cmd.rect
-        let rgb = theme_rgb(app.shell, cmd.color)
+        let rgb = frame_rgb(colors, cmd.color)
         if cmd.clip is .Some(c) { Surface.clip(canvas, c.x, c.y, c.w, c.h) }
         if !cmd.symbol.is_empty() {
             if cmd.clip.is_none() { Surface.clip(canvas, r.x, r.y, r.w, r.h) }

@@ -142,9 +142,13 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             20 => .SystemTheme
             21 => .LightTheme
             22 => .DarkTheme
+            23 => .DeskStyle
+            24 => .MacOSStyle
+            25 => .FigmaStyle
             30 => .DisplaySection
             31 => .WorkspaceSection
             32 => .AppSection
+            33 => .StyleSection
             34 => .SyncMenu
             _ => .Invalid(raw)
         }
