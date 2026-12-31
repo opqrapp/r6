@@ -1,4 +1,5 @@
 #import "InputView.h"
+#import "LocalLinks.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 
@@ -322,6 +323,10 @@ static char pollKey, queueKey, fontKey;
     } else if (effect == HGEffectOpenToken) {
         [self send:(HGEvent){.op = HGOpenToken, .a = payload.longLongValue} text:nil];
     } else if (effect == HGEffectOpenURL) {
+        if ([payload hasPrefix:@"dotbeam-local:"]) {
+            HGOpenLocalLink(self, payload);
+            return;
+        }
         NSURL *url = [NSURL URLWithString:payload];
         if (url.host.length && [@[@"https", @"http"] containsObject:url.scheme.lowercaseString])
             [NSWorkspace.sharedWorkspace openURL:url];
