@@ -38,7 +38,7 @@ static NSDictionary *findPart(uint64_t handle, NSInteger op, NSInteger arg) {
     return nil;
 }
 
-static void clickPart(uint64_t handle, NSInteger op, NSInteger arg) {
+void clickPart(uint64_t handle, NSInteger op, NSInteger arg) {
     NSDictionary *p = findPart(handle,op,arg);
     if (!p || ![p[@"enabled"] boolValue]) fprintf(stderr, "클릭 실패 op=%ld arg=%ld\n", (long)op, (long)arg);
     assert(p && [p[@"enabled"] boolValue]);

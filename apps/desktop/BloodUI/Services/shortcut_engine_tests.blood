@@ -135,3 +135,31 @@ test "shortcut settings migrate numeric conditions and reject a stale save from 
         assert Store.shortcut_save(saved, std.bytes.of_str("[]")) > saved
     }
 }
+
+test "document find shortcuts work in both fields and respect saved assignments" {
+    provide { Store } {
+        let bindings = shortcut_fixture(false)
+        for field in [147u64, 740u64] {
+            for key in ["cmd+f", "alt+cmd+f", "cmd+g", "shift+cmd+g"] {
+                let event = key_event(key, "r6")
+                event.field = field
+                let context = when_context(event, false)
+                assert context.lookup("searchInputFocus") == .Some("true")
+                assert context.lookup("sideBarFocus") == .Some("false")
+                let .Some(pair) = resolve_shortcut(bindings, event, false) else { assert false; return }
+                if key == "cmd+f" { assert pair.0 == 147 && pair.1 == 0 }
+                else if key == "alt+cmd+f" { assert pair.0 == 740 && pair.1 == 0 }
+                else { assert pair.0 == 44 && pair.1 == (if key == "cmd+g" { 0 } else { 1 }) }
+            }
+        }
+        let archive = r#"[{"command":"search.open","key":"alt+cmd+f"}]"#
+        let loaded = restore_shortcuts(bindings.commands, archive, false)
+        assert !loaded.recovered && key_op(loaded, "alt+cmd+f", "") == 112
+        let id = "search.replaceCurrentDocument"
+        assert loaded.rows[shortcut_index(loaded, id)].menu == 0
+        let alternate = key_edit(loaded, id, "cmd+y", 262, "")
+        apply_key(mut loaded, alternate)
+        let reopened = restore_shortcuts(loaded.commands, shortcut_archive(loaded.rules), false)
+        assert key_op(reopened, "cmd+y", "") == 740 && key_op(reopened, "alt+cmd+f", "") == 112
+    }
+}

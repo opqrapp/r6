@@ -1,0 +1,224 @@
+namespace outline
+
+test "repainting a mirror window keeps the live replacement caret and only its unfolded branch" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["월", "회의", "금", "회의"], 0)
+        app.docs[1].input.saved.tree.rows[1].depth = 1
+        app.docs[1].input.saved.tree.rows[3].depth = 1
+        refresh_folds(mut app.docs[1].input, 0)
+        assert toggle_fold(mut app.docs[1].input, 1)
+        assert toggle_fold(mut app.docs[1].input, 3)
+        assert select_input(mut app.docs[1].input, caret_at(0))
+        let other = mirror_window(mut app)
+        assert show_window(mut app, other) && show_window(mut app, 0)
+        find_fixture(mut app, "회의")
+        assert document_find_action(mut app, .ToggleReplace)
+        app.shell.query = "미팅"
+        update_document_field(mut app)
+        assert document_find_action(mut app, .ReplaceOne)
+        reflow(mut app)
+        assert app.active == 0 && app.others[0].local.is_some()
+        assert app.docs[1].input.saved.folded == [3]
+        assert app.docs[1].input.saved.selection.span == caret_at(4)
+        assert show_window(mut app, other) && show_window(mut app, 0)
+        assert document_find_action(mut app, .Close)
+        reflow(mut app)
+        assert app.active == 1 && app.docs[1].input.saved.folded == [3]
+        assert app.docs[1].input.base.text == "월\n미팅\n금"
+        assert app.docs[1].input.saved.selection.span == caret_at(4)
+    }
+}
+
+test "preview scroll never replaces the original tab offset across windows" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        app.docs[1] = deep_pane_document(2)
+        reflow(mut app)
+        let other = mirror_window(mut app)
+        assert show_window(mut app, other) && show_window(mut app, 0)
+        set_scroll(mut app, 3100.0)
+        let original = app.scroll
+        find_fixture(mut app, "2 행 319")
+        scroll_inactive(mut app, 0, 100.0)
+        assert app.others[0].scroll > original
+        assert show_window(mut app, other) && show_window(mut app, 0)
+        app.shell.query = ""
+        update_document_field(mut app)
+        reflow(mut app)
+        assert document_find_action(mut app, .Close)
+        reflow(mut app)
+        assert app.scroll == original
+    }
+}
+
+test "closing document find returns keyboard input from space headers and previews to the editor" {
+    provide { GlyphMeasure } {
+        for scope in [4u64, 5] {
+            let app = undo_editor(["회의"], 0)
+            app.shell.files.focused = true
+            if scope == 5 { app.shell.spaceTree.headerOp = 664 }
+            else { app.shell.spaceTree.selectedSpace = 11 }
+            assert explorer_scope(app) == scope
+            find_fixture(mut app, "회의")
+            assert document_find_action(mut app, .Close)
+            reflow(mut app)
+            assert explorer_scope(app) == 0 && app.active == 1
+            assert app.docs[1].input.saved.selection.span == Span { start: 0, len: 2 }
+        }
+    }
+}
+
+test "the first jump to a distant match measures the entire new viewport before painting" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        let full = all_fragments(app)
+        assert app.scroll == 0.0 && !app.layout.cache.contains(301)
+        find_fixture(mut app, "300 한글")
+        assert app.shell.doc_find.selected.len() == 1
+        let sheet: view Sheet = app.others[0]
+        let box = caret_box(full, app.shell.doc_find.selected[0].start)
+        assert sheet.scroll > 0.0 && box.y >= sheet.scroll + document_find_clearance(app.shell, sheet.bounds)
+        assert box.y + box.h < sheet.scroll + sheet.bounds.h
+        assert sheet.scroll <= full.height - sheet.bounds.h
+        compare_viewport(sheet.layout, sheet.scroll, sheet.bounds.h, full)
+    }
+}
+
+test "wheel scrolling keeps a short result below the widget only in its own split" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["회의"], 0)
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        find_fixture(mut app, "회의")
+        assert app.others.len() == 2
+        let j = if app.others[0].tab == current_tab(app.shell) { 0u64 } else { 1u64 }
+        let top = document_find_clearance(app.shell, app.others[j].bounds)
+        assert top > 0.0 && app.others[j].scroll == -top
+        for delta in [200.0f64, -200.0] {
+            scroll_inactive(mut app, j, delta)
+            scroll_inactive(mut app, 1 - j, delta)
+            assert app.others[j].scroll == -top && app.others[1 - j].scroll == 0.0
+        }
+        app.shell.query = ""
+        update_document_field(mut app)
+        reflow(mut app)
+        scroll_inactive(mut app, j, 100.0)
+        assert app.others[j].scroll == 0.0
+        assert document_find_action(mut app, .Close)
+        reflow(mut app)
+        assert app.scroll == 0.0
+    }
+}
+
+test "a long find preview can scroll back to its first row without changing the saved scroll" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        app.docs[1] = deep_pane_document(2)
+        reflow(mut app)
+        set_scroll(mut app, 1300.0)
+        let original = app.scroll
+        find_fixture(mut app, "2 행 0")
+        let top = document_find_clearance(app.shell, app.others[0].bounds)
+        scroll_inactive(mut app, 0, -1000.0)
+        assert app.others[0].scroll > 0.0
+        scroll_inactive(mut app, 0, 2000.0)
+        assert app.others[0].scroll == -top
+        app.shell.query = ""
+        update_document_field(mut app)
+        reflow(mut app)
+        assert app.others[0].scroll == original
+        assert document_find_action(mut app, .Close)
+        reflow(mut app)
+        assert app.scroll == original
+    }
+}
+
+test "the first result stays clear when the pane path returns or the replacement notice appears" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["회의"], 0)
+        find_fixture(mut app, "회의")
+        assert document_find_action(mut app, .ToggleReplace)
+        let layout = empty_layout()
+        let offset = 0.0f64
+        for step in 0..3 {
+            let height = if step == 0 { 115.0f64 } else { 116.0f64 }
+            if step == 2 {
+                assert document_find_action(mut app, .Enter)
+                assert !app.shell.doc_find.notice.is_empty()
+            }
+            let bounds = area(0.0, 0.0, 260.0, height)
+            let top = document_find_clearance(app.shell, bounds)
+            offset = layout_document_find(mut layout, mut app.shell.doc_find, app.docs[1].input,
+                                          [], bounds, offset, app.shell.font, top, 0.0)
+            assert caret_box(layout, 0).y - offset >= top
+        }
+        assert document_find_action(mut app, .ReplaceOne)
+        reflow(mut app)
+        assert app.shell.doc_find.after_replace && app.shell.doc_find.total == 0
+        scroll_inactive(mut app, 0, 100.0)
+        let top = document_find_clearance(app.shell, app.others[0].bounds)
+        assert app.others[0].scroll == -top
+    }
+}
+
+test "a final replacement near the end reveals the insertion without restarting the search" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        app.docs[1] = deep_pane_document(2)
+        reflow(mut app)
+        find_fixture(mut app, "2 행 319")
+        assert document_find_action(mut app, .ToggleReplace)
+        app.shell.query = "마지막"
+        update_document_field(mut app)
+        assert document_find_action(mut app, .ReplaceOne)
+        reflow(mut app)
+        assert app.shell.doc_find.after_replace && app.shell.doc_find.ordinal == 0
+        assert app.shell.doc_find.selected.is_empty()
+        let cursor = active_end(app.docs[1].input.saved.selection)
+        let box = caret_box(app.others[0].layout, cursor)
+        assert app.others[0].scroll > 0.0
+        assert box.y + box.h <= app.others[0].scroll + app.others[0].bounds.h
+        scroll_inactive(mut app, 0, 1000.0)
+        let manual = app.others[0].scroll
+        reflow(mut app)
+        assert app.others[0].scroll == manual
+        assert document_find_action(mut app, .FocusFind)
+        app.shell.query = ""
+        update_document_field(mut app)
+        reflow(mut app)
+        assert app.others[0].scroll == 0.0
+    }
+}
+
+test "wheel and thumb scrolling return to the first match in workspace and standalone windows" {
+    provide { GlyphMeasure } {
+        for file in [false, true] {
+            let app = thumb_page()
+            app.shell.file = file
+            reflow(mut app)
+            find_fixture(mut app, "행 0")
+            assert app.others[0].tab == current_tab(app.shell)
+            app.scroll_ticks = 2
+            let bounds = app.others[0].bounds
+            let top = document_find_clearance(app.shell, bounds)
+            assert top > 0.0
+            scroll_inactive(mut app, 0, -900.0)
+            scroll_inactive(mut app, 0, 1200.0)
+            assert app.others[0].scroll == -top
+            scroll_inactive(mut app, 0, -900.0)
+            let .Some(bar) = drawn_thumb(app, bounds) else { assert false; return }
+            let x = bar.x + 2.0
+            let y = bar.y + bar.h * 0.5
+            let .Some(target) = thumb_target(app, x, y) else { assert false; return }
+            assert target.rect.y == bar.y && target.rect.h == bar.h
+            assert target.height == app.others[0].layout.height + top
+            assert grab_thumb(mut app, pointer_at(20, x, y))
+            assert thumb_drag_event(mut app, pointer_at(21, x, bounds.y)) == .Some(true)
+            assert thumb_drag_event(mut app, pointer_at(22, x, bounds.y)) == .Some(true)
+            assert app.others[0].scroll == -top
+            let .Some(first) = drawn_thumb(app, bounds) else { assert false; return }
+            assert first.y == bounds.y
+            assert caret_box(app.others[0].layout, 0).y - app.others[0].scroll >= top
+        }
+    }
+}

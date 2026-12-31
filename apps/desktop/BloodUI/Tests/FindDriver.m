@@ -2,6 +2,8 @@
 #import "outline.h"
 #import <assert.h>
 
+extern void clickPart(uint64_t handle, NSInteger op, NSInteger arg);
+
 static double clearX, clearY;
 
 void record_find_clear(double x, double y) {
@@ -44,9 +46,53 @@ static void waitForFind(uint64_t app, BOOL preview) {
 }
 
 void test_find_events(uint64_t app, uint64_t first) {
+    CHECK(r6_test_find_account_draft());
     KEY(147,0);
+    CHECK(GET(13) == 147 && !GET(77));
+    SEND(2,1,0,"번");
+    KEY(8,0);
+    CHECK(GET(13) == 147 && [readKey(0) isEqualToString:@"번"]);
+    INPUT("째");
+    CHECK(hg_render(app,1) && GET(13) == 147);
+    clickPart(app,44,1);
+    clickPart(app,741,0);
+    CHECK(GET(13) == 740);
+    clickPart(app,742,0);
+    CHECK(GET(13) == 147);
+    KEY(5,0);
+    CHECK(!GET(13) && GET(0) == 5 && GET(1) == 2);
+    // Cache an earlier caret in this tab before replacing and leaving directly.
+    SEND(1,0,0,"");
+    uint64_t editedTab = GET(23);
+    KEY(107,0);
+    uint64_t otherTab = GET(23);
+    CHECK(otherTab != editedTab);
+    KEY(126,editedTab);
+    CHECK(!GET(0) && !GET(1));
+    KEY(740,0);
+    CHECK(GET(13) == 740);
+    INPUT("번");
+    clickPart(app,743,0);
+    KEY(126,otherTab);
+    CHECK(!GET(13) && GET(23) == otherTab);
+    KEY(126,editedTab);
+    CHECK(GET(0) == 6 && !GET(1));
+    CHECK([readKey(0) isEqualToString:@"한글\n두 번"]);
+    KEY(6,0);
+    CHECK([readKey(0) isEqualToString:@"한글\n두 번째"]);
+    // Advanced sidebar search can still limit results to this document.
+    KEY(112,0);
+    KEY(511,13);
     CHECK(GET(13) == 112);
     INPUT("번째");
+    waitForFind(app, YES);
+    // Switching to local find hides the preview without borrowing its term.
+    KEY(147,0);
+    INPUT("한글");
+    CHECK(GET(13) == 147 && !GET(77) && [readKey(0) isEqualToString:@"한글"]);
+    KEY(112,0);
+    CHECK(GET(13) == 112 && [readKey(0) isEqualToString:@"번째"]);
+    KEY(511,13);
     waitForFind(app, YES);
     CHECK(clearX > 0 && clearY > 0);
     CHECK(hg_action(app,20,1,0,0,0,clearX,clearY,NULL,0));
@@ -90,4 +136,26 @@ void test_find_events(uint64_t app, uint64_t first) {
     CHECK(!GET(13) && GET(0) == 0 && !GET(1) && [readKey(0) isEqualToString:@"본문"]);
     KEY(5,0);
     CHECK([readKey(0) isEqualToString:@"본문"]);
+}
+
+void test_file_find(uint64_t app) {
+    KEY(740,0);
+    CHECK(GET(13) == 147 && hg_render(app,1));
+    INPUT("번째");
+    KEY(24,0);
+    CHECK(GET(13) == 740);
+    KEY(8,0);
+    SEND(2,1,0,"번");
+    KEY(8,0);
+    CHECK(GET(13) == 740);
+    KEY(5,0);
+    CHECK([readKey(0) isEqualToString:@"한글\n두 번째"] && !GET(11));
+    KEY(740,0);
+    INPUT("번");
+    KEY(8,0);
+    KEY(5,0);
+    CHECK([readKey(0) isEqualToString:@"한글\n두 번"] && GET(0) == 6 && !GET(1));
+    KEY(6,0);
+    CHECK([readKey(0) isEqualToString:@"한글\n두 번째"]);
+    SEND(1,0,0,"");
 }
