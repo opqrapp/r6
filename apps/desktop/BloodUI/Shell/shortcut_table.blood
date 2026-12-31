@@ -91,7 +91,7 @@ priv fn draw_shortcut_group(mut f: ShellFrame, s: Shell, line: Box, item: Shortc
     part(mut f, hit, "$title ${item.count}개", BUTTON, open, true)
 }
 
-priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
+priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64, right_inset: f64 = 8.0) {
     let index = s.key_results[pos]
     let row: view ShortcutItem = s.key_items[index]
     let active = s.key_selected && pos == s.key_panel.cursor
@@ -107,7 +107,7 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
     part(mut f, Hit { rect: line, op: .ShortcutOptions, a: value_arg(pos), b: .SelectShortcut }, name, LIST_ITEM, active, true)
     let measured = if empty { 30.0 } else { s.cap_widths.lookup("row:$key") ?? 56.0 }
     let left = line.x + 45.0
-    let right = line.x + line.w - 8.0
+    let right = line.x + line.w - right_inset
     let gap = 5.0
     let min_title = 64.0
     let width = std.f64.min(measured, right - left - gap - min_title)

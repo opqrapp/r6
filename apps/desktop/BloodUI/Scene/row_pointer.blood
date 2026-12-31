@@ -60,6 +60,7 @@ priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
     }
     if app.resizing.is_some() { return 2 }
     if app.dragging { return 0 }
+    if app.grip is .Some(g) && g.op == .ShortcutThumb { return shell_pointer_cursor(app, x, y) }
     if inside_shortcut_popup(app, x, y) { return 0 }
     let chrome = shell_pointer_cursor(app, x, y)
     if chrome != 0 { return chrome }

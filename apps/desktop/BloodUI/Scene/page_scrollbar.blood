@@ -1,7 +1,7 @@
 namespace outline
 
-// A grabbed thumb reuses the pointer grip: a is the tab, b the document and
-// rect.y the pressed fraction of the thumb height. No shell hit uses these ops.
+// A thumb grip stores the pressed fraction of its height in rect.y.
+// Page grips also use a for the tab and b for the document.
 // 1e15 lies far past any 268435456-byte document, so extend_request measures to the end before the scroll clamps.
 priv const THUMB_END: f64 = 1000000000000000.0
 
@@ -16,7 +16,7 @@ priv struct PageThumb {
     height: f64 = 0.0
 }
 
-priv fn thumb_grip(g: Hit) -> bool { g.op == .BodyThumb || g.op == .SheetThumb || g.op == .PreviewThumb }
+priv fn thumb_grip(g: Hit) -> bool { g.op == .BodyThumb || g.op == .SheetThumb || g.op == .PreviewThumb || g.op == .ShortcutThumb }
 
 priv fn scrollbars_shown(app: Editor) -> bool {
     app.scroll_ticks > 0 || (app.shell.system_scroll && app.classic_scroll)
@@ -188,7 +188,10 @@ priv fn drag_thumb(mut app: Editor, g: Hit, e: Event) -> bool needs { GlyphMeasu
 priv fn thumb_drag_event(mut app: Editor, e: Event) -> Option<bool> needs { GlyphMeasure } {
     let .Some(g) = app.grip else { return .None }
     if !thumb_grip(g) { return .None }
-    if e.op == .Drag { return .Some(drag_thumb(mut app, g, e)) }
+    if e.op == .Drag {
+        if g.op == .ShortcutThumb { return .Some(drag_shortcut_thumb(mut app, g.rect.y, e.y)) }
+        return .Some(drag_thumb(mut app, g, e))
+    }
     // Wheel momentum after the press would otherwise drop the grip and scroll under it.
     if e.op == .Scroll { return .Some(false) }
     if e.op == .Blink || e.op == .Poll || e.op == .Autosave || e.op == .ClearEffect || e.op == .DragTick || e.op == .CompletionTick ||

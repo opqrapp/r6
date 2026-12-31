@@ -52,6 +52,15 @@ priv fn finish_shortcut_click(mut app: Editor, e: Event) -> bool needs { Store, 
     release_inside(target, current)
 }
 
+priv fn grab_shortcut_thumb(mut app: Editor, hit: Hit, e: Event) -> bool {
+    if e.op != .MouseDown || hit.op != .ShortcutThumb { return false }
+    assert within(hit.rect, e.x, e.y)
+    app.shell.held = .None
+    let grab = (e.y - hit.rect.y) / hit.rect.h
+    app.grip = .Some(Hit { rect: area(0.0, grab, 0.0, 0.0), op: .ShortcutThumb })
+    true
+}
+
 priv fn shortcut_panel_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     if !tool_visible(app.shell, SHORTCUT_TOOL) || overlay_mode(app.shell) || app.shell.rename.is_some() ||
        app.shell.attachment_form.is_some() || app.shell.menu.mode != .Idle { return .None }
@@ -63,6 +72,7 @@ priv fn shortcut_panel_pointer(mut app: Editor, e: Event) -> Option<bool> needs 
     if in_panel && e.op != .Scroll {
         let frame = shell_frame(app.shell, app.width, app.height)
         if shell_hit(frame, e.x, y) is .Some(hit) {
+            if grab_shortcut_thumb(mut app, hit, e) { return .Some(true) }
             // The title, close/restore buttons and grips belong to the common dock.
             if hit.op == .DockTool || hit.op == .Sidebar || hit.op == .ResizeSidebar || hit.op == .DockDivider { in_panel = false }
         }
