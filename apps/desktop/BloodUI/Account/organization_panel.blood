@@ -191,6 +191,12 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
     }
     if reply.publication is .Some(result) { return publication_finish(mut b, space, result.clone())? }
     if reply.invitations is .Some(n) { b.auth.invitations = n }
+    // Directory rows and their action keys were built under the first profile.
+    let stale = false
+    if reply.library is .Some(list) && list.profile.is_some() && list.profile != reply.profile {
+        reply.profile = list.profile.clone()
+        stale = !reply.actions.is_empty()
+    }
     if reply.profile is .Some(profile) {
         // Lost memberships close at once. New ones open only with their listed workspaces.
         // A guest's role in each workspace is only in the list, so a changed list applies under the same profile.
@@ -201,6 +207,10 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
             if !same && (try apply_library_refresh(mut b, list)) is .Err(issue) { return remote_error(issue) }
         } else if fresh { apply_known_profile(mut b, profile)? }
         b.auth.remote.access = b.access_revision
+        if stale {
+            let detail = if b.library.pending_roles.is_empty() { "조직 정보가 변경되었습니다." } else { pending_role_issue().message }
+            return remote_rows([PanelRow { title: "다시 읽기", detail, op: .Refresh }])
+        }
         if !b.library.pending_roles.is_empty() {
             reply.rows.push(PanelRow { title: "다시 읽기", detail: pending_role_issue().message, op: .Refresh })
         }

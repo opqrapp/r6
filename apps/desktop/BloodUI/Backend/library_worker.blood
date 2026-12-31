@@ -33,7 +33,10 @@ priv struct LibraryReply {
 }
 
 priv fn library_refresh(api: AccountAPI, mut reply: LibraryReply) needs { HTTP } fails { Issue } {
-    let profile = account_me(api)?
+    library_refresh_list(api, mut reply, account_me(api)?)?
+}
+
+priv fn library_refresh_list(api: AccountAPI, mut reply: LibraryReply, move profile: AccountProfile) needs { HTTP } fails { Issue } {
     let list = account_workspaces(api, "", false)?
     let trash = Vec.new<AccountWorkspace>()
     match try account_workspaces(api, "", true) {

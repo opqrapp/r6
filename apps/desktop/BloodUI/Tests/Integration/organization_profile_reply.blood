@@ -165,9 +165,18 @@ priv fn check_role_retry(mut b: Backend, doc: u64, personal: AccountOrganization
     let mine = space_handle(mut b, personal.id)
     let k_home = remote_key(b, home.id)?
     let k_notes = remote_key(b, notes.id)?
-    for _ in 0..2 {
+    for attempt in 0..2 {
         let partial = OrganizationResult { profile: .Some(profile.clone()) }
+        if attempt == 0 {
+            // The directory still saw the admin. The second /me saw a member,
+            // then the list failed. Never issue the earlier admin's action.
+            partial.profile = .Some(b.profile.clone())
+            partial.library = .Some(LibraryReply { profile: .Some(profile.clone()) })
+            let key = organization_key(mut partial, OrganizationAction { kind: "invite", group: .Some(team.clone()) })
+            partial.rows.push(PanelRow { title: "멤버 초대", op: .InviteEmail, a: value_arg(key) })
+        }
         let rows = organization_accept(mut b, space, move partial)?
+        assert !rows.contains("멤버 초대") && b.auth.remote.actions.is_empty()
         assert b.active == key && b.documents.contains(doc) && b.editing.contains(doc)
         assert b.versions.lookup(doc) == version && b.parked_spaces.contains(k_notes)
         assert rows.contains("다시 읽기") && !current_space(b)?.writable && !b.sync.jobs.contains(key)
@@ -300,5 +309,20 @@ priv fn exercise_guest_list(index_failure: bool = false, single: bool = false)
 test "a panel list under the same guest profile applies a changed role and a revoked workspace in both windows" {
     provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
         if (try exercise_guest_list()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "a failed organization list retains the latest profile while a failed second profile leaves the directory intact" {
+    provide { HTTP } {
+        // Empty server rejects the next request locally. A missing token returns 401.
+        let api = AccountAPI {}
+        let profile = AccountProfile { user: "member", personal: "", organizations: [] }
+        let .Ok(reply) = try organization_list(api, profile) else { assert false; return }
+        assert !reply.refreshed && reply.profile == .Some(profile.clone()) && reply.list.is_empty()
+        let .Ok(missing) = try organization_library(api) else { assert false; return }
+        assert missing.is_none()
+        let expired = AccountAPI { server: "https://example.invalid" }
+        let .Err(issue) = try organization_list(expired, profile) else { assert false; return }
+        assert issue.code == 401
     }
 }
