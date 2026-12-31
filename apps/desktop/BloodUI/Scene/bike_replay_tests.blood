@@ -1,0 +1,68 @@
+namespace outline
+
+// Bike 1.22.2 recordings 001–204 include repeat measurements. Rows start at
+// one. Carets and both selection endpoints are absolute UTF-16 offsets.
+@derive(Copy)
+priv enum BikeDocument { Flat, Vertical, Word, Unicode, Paragraph, Columns, Jump }
+
+priv fn bike_lines(document: BikeDocument) -> Vec<str> {
+    match document {
+        .Flat => ["abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij"]
+        .Vertical => ["abcdefghij", "b", "", "abcdefghij", "abcdefghij", "abcdefghij", "a", "abcdefghij"]
+        .Word => ["one, two. 서랍! 🇰🇷요", "two words here", "", "next"]
+        .Unicode => ["a한글👨‍👩‍👧‍👦é🇰🇷z", "나무 무지개", ""]
+        .Paragraph => ["First", "paragraph", "", "Next", ""]
+        .Columns => ["abcdefghij", "a", "abcdefghij", "abcdefghij", "", "abcdefghij", "abcdefghij", "a", "", "abcdefghij"]
+        .Jump => ["abcdefghij", "a", "", "abcdefghij", "abcdefghij", ""]
+    }
+}
+
+@derive(Copy)
+priv enum BikeKey {
+    Left, Right, Up, Down,
+    ShiftLeft, ShiftRight, ShiftUp, ShiftDown,
+    CommandLeft, CommandRight, CommandUp, CommandDown,
+    OptionUp, OptionDown, ShiftOptionUp, ShiftOptionDown,
+}
+
+priv fn bike_event(key: BikeKey) -> Event {
+    match key {
+        .Left => motion_event(.Move, .MoveBackward)
+        .Right => motion_event(.Move, .MoveForward)
+        .Up => motion_event(.VisualMove, .VisualUp)
+        .Down => motion_event(.VisualMove, .VisualDown)
+        .ShiftLeft => motion_event(.Move, .MoveBackward, .ExtendSelection)
+        .ShiftRight => motion_event(.Move, .MoveForward, .ExtendSelection)
+        .ShiftUp => motion_event(.VisualMove, .VisualUp, .ExtendSelection)
+        .ShiftDown => motion_event(.VisualMove, .VisualDown, .ExtendSelection)
+        .CommandLeft => motion_event(.VisualMove, .VisualLineStart)
+        .CommandRight => motion_event(.VisualMove, .VisualLineEnd)
+        .CommandUp => motion_event(.Move, .MoveDocumentStart)
+        .CommandDown => motion_event(.Move, .MoveDocumentEnd)
+        .OptionUp => motion_event(.Move, .MoveParagraphStart)
+        .OptionDown => motion_event(.Move, .MoveParagraphEnd)
+        .ShiftOptionUp => motion_event(.Move, .MoveParagraphStart, .ExtendSelection)
+        .ShiftOptionDown => motion_event(.Move, .MoveParagraphEnd, .ExtendSelection)
+    }
+}
+
+priv enum BikeResult { Caret(u64), Selected(u64, u64, str) }
+
+priv fn assert_bike_replay(document: BikeDocument, row: u64, steps: Vec<BikeKey>, expected: BikeResult) needs { Store, GlyphMeasure } {
+    let lines = bike_lines(document)
+    assert row > 0 && row <= lines.len() && !steps.is_empty()
+    let origin = 0u64
+    for i in 0..(row - 1) { origin += units(lines[i]) + 1 }
+
+    let app = undo_editor(lines, origin)
+    assert app.docs[1].input.saved.selection.span == caret_at(origin)
+    for key in steps { assert dispatch(mut app, bike_event(key), "") }
+    let selection = app.docs[1].input.saved.selection
+    match expected {
+        .Caret(at) => { assert selection.span == caret_at(at) }
+        .Selected(anchor, head, text) => {
+            assert selection.anchor == anchor && active_end(selection) == head
+            assert requested_text(app.docs[1].input, true) == text
+        }
+    }
+}
