@@ -1,0 +1,36 @@
+namespace outline
+
+// Corrupt only the original row in the disposable fixture. The public edition
+// remains valid and accessible until a version-checked withdrawal succeeds.
+priv fn fixture_publication_failure(mut b: Backend, f: SyncFixture, item: WorkspaceEntry)
+        needs { HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let space = current_space(b)?
+    let path = publication_path(item)
+    let initial = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    let published = fixture_panel(mut b, .Publishing, .Publish, fixture_command(initial, .Publish)?.a, item.name)?
+    let link = fixture_command(published, .CopyPublicationLink)?.detail
+    let root = disk_value(10, f.directory)?
+    let db = db_open("${root}/server/v2/${space.remote}/workspace.sqlite", false, false)?
+    defer { let _ = sql_close(db) }
+    assert db_apply(db, "UPDATE rows SET content='{}' WHERE document=?", [.Some(item.id.clone())])? == 1
+    assert (try account_publication(b.api, space.remote, path, "")) is .Err(_)
+    read_public_page(link, item.name, 200)?
+    let limited = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    assert fixture_command(limited, .CopyPublicationLink)?.detail == link
+    assert (try fixture_command(limited, .Publish)) is .Err(_)
+    assert (try fixture_command(limited, .EditPassword)) is .Err(_)
+    assert fixture_command(limited, .Refresh)?.title == "다시 시도"
+    let summary = account_publication(b.api, space.remote, path, "", .Summary)?
+    let change = PublicationRequest { action: "settings", version: summary.version.clone(), duration: .Some(3600) }
+    let _ = account_publication(b.api, space.remote, path, std.json.encode(change))?
+    let stale = fixture_panel(mut b, .Publishing, .Unpublish, fixture_command(limited, .Unpublish)?.a, item.name)?
+    assert stale.rows[0].title == "요청을 완료하지 못했습니다."
+    read_public_page(link, item.name, 200)?
+    let refreshed = fixture_panel(mut b, .Publishing, .Refresh, .None, "")?
+    let stopped = fixture_panel(mut b, .Publishing, .Unpublish, fixture_command(refreshed, .Unpublish)?.a, item.name)?
+    assert stopped.rows[0].title == "게시를 중단했습니다."
+    assert (try fixture_command(stopped, .CopyPublicationLink)) is .Err(_)
+    assert (try fixture_command(stopped, .Unpublish)) is .Err(_)
+    read_public_page(link, "", 404)?
+}

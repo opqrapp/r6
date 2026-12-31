@@ -1,0 +1,151 @@
+namespace outline
+
+priv fn private_publication_panel_checks()
+        needs { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                Helper, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let space = fixture_store(f, "개인 게시", true)?
+    defer close_package(space)
+    let profile = fixture_seed(f, f.token, space.id, "owner")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: profile.user.clone(), token: f.token.clone() }
+    fixture_connect(mut space, choose_binding(api, profile, account_workspace(api, space.id)?)?, true)?
+    space.key = 1
+    space.published = true
+    let folder = create_entry(space, "folder", "전시", .None, [], .None)?
+    let parent: Option<str> = .Some(folder.id.clone())
+    let item = create_personal(mut space, "작가 노트", parent, [workspace_text("첫 번째 기록")])?
+    // An ordinary document arriving from another device can hide the original name behind a suffix.
+    let other = create_entry(space, "document", item.name, parent, [workspace_text("다른 문서")], .None)?
+    fixture_sync(space, api, true)?
+    let b = Backend { api, profile, active: space.key, spaces: [space.clone()], phase: "ready", next_id: fixture_worker() }
+    defer organization_cancel(mut b)
+    let doc = handle_for(mut b, space.key, item.id)
+    let _ = backend_open_document(mut b, doc, false)?
+    assert backend_entry(b, space, doc)?.name != item.name
+    let sharing = fixture_panel(mut b, .Sharing, .Idle, .None, "")?
+    assert sharing.rows[0].title == "동기화된 일반 문서를 선택하세요."
+    let waiting = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    assert (try fixture_command(waiting, .Publish)) is .Err(_)
+    let _ = test_private_sync(space, b.api, [])?
+    let personal = b.profile.personal.clone()
+    b.profile.personal = ""
+    assert (try fixture_panel(mut b, .Publishing, .Idle, .None, "")) is .Err(_)
+    b.profile.personal = personal
+    b.spaces[0].organize = false
+    assert (try fixture_panel(mut b, .Publishing, .Idle, .None, "")) is .Err(_)
+    b.spaces[0].organize = true
+    let store = personal_store(space)?
+    let _ = db_apply(store.db, "DELETE FROM saved_private_documents WHERE id=?", [.Some(item.id.clone())])?
+    assert (try fixture_panel(mut b, .Publishing, .Idle, .None, "")) is .Err(_)
+    mark_saved(store.db, item.id)?
+    let first = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    assert first.publication is .Some(info) && !info.active && info.name == item.name &&
+           info.location.ends_with(" › 개인 탭 › 전시")
+    assert fixture_command(first, .PublicationPeriod)?.detail == "7일"
+    let request = PanelRequest {
+        window: 2, panel: .Publishing, command: .Publish, target: arg_value(fixture_command(first, .Publish)?.a),
+        text: item.name.clone(), ranges: []
+    }
+    assert (try backend_panel(mut b, doc, std.json.encode(request))) is .Err(_)
+    request.window = 1
+    let _ = backend_panel(mut b, doc, std.json.encode(request))?
+    assert b.auth.remote.changing && !b.auth.remote.writing
+    let cancelled = backend_call(mut b, .PollPanel, 0, .Panel(.Publishing), "")?
+    assert cancelled == remote_rows([])
+    assert b.auth.remote.job == 0 && !b.auth.remote.changing
+    let path = "private-publications/${item.id}"
+    let untouched = account_publication(b.api, space.remote, path, "", .Summary)?
+    assert untouched.path.is_empty() && untouched.version.is_empty()
+    let fresh = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    let publish = fixture_command(fresh, .Publish)?
+    let start = AuthHost.now().to_i64()
+    let live = fixture_panel(mut b, .Publishing, .Publish, publish.a, item.name)?
+    let url = fixture_command(live, .CopyPublicationLink)?.detail
+    let state = account_publication(b.api, space.remote, path, "")?
+    assert state.expiresAt >= start + 604800 && state.expiresAt <= AuthHost.now().to_i64() + 604800
+    assert account_publication(b.api, space.remote, "publications/${other.id}", "")?.path.is_empty()
+    read_public_page(url, "첫 번째 기록", 200)?
+
+    // Reopening an already published personal document must light the title
+    // button from the summary alone, without first loading a panel.
+    reset_publication(mut b)
+    let (_, kind) = stale_documents(b, doc)?
+    assert kind == .Some(true)
+    let indicator = poll_publication_watch(mut b, doc, kind)
+    assert indicator.document == doc && b.publication.worker != 0
+    for _ in 0..1000 {
+        WorktreeFixture.pause()
+        indicator = poll_publication_watch(mut b, doc, kind)
+        if b.publication.worker == 0 { break }
+    }
+    assert indicator.document == doc && indicator.active
+    fixture_edit(store, item.id, 0, "두 번째 기록")?
+    let _ = backend_open_document(mut b, doc, true)?
+    let pending = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    assert fixture_command(pending, .CopyPublicationLink)?.detail == url
+    assert (try fixture_command(pending, .Publish)) is .Err(_)
+    let _ = test_private_sync(space, b.api, [])?
+    b.saving = doc
+    let saving = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    assert (try fixture_command(saving, .Publish)) is .Err(_)
+    b.saving = 0
+    let ready = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    let update = fixture_command(ready, .Publish)?
+    request.target = arg_value(update.a)
+    let _ = backend_panel(mut b, doc, std.json.encode(request))?
+    // Lose the tab after the GET handed off to the PUT. Drain the original request.
+    for _ in 0..1000 {
+        if b.auth.remote.writing { break }
+        WorktreeFixture.pause()
+        assert backend_call(mut b, .PollPanel, doc, .Panel(.Publishing), "")?.is_empty()
+    }
+    assert b.auth.remote.writing && b.auth.remote.changing
+    let local = fixture_store(f, "다른 공간", true)?
+    defer close_package(local)
+    local.key = 2
+    let entry = create_entry(local, "document", "다른 문서", .None, [workspace_text("선택 유지")], .None)?
+    local.selection = handle_for(mut b, local.key, entry.id)
+    b.spaces.push(local.clone())
+    let job = b.auth.remote.job
+    activate_choice(mut b, local.key)?
+    assert b.auth.remote.job == job && b.auth.remote.writing
+    let data = ""
+    for _ in 0..1000 {
+        data = backend_call(mut b, .PollPanel, 0, .Panel(.Publishing), "")?
+        if !data.is_empty() { break }
+        WorktreeFixture.pause()
+    }
+    assert b.auth.remote.job == 0 && !b.auth.remote.changing && !b.auth.remote.writing
+    let .Ok(revised) = try std.json.decode<PanelState>(data) else { fail invalid_account() }
+    let latest = account_publication(b.api, space.remote, path, "", .Summary)?
+    assert latest.version != state.version && latest.path == state.path
+    assert revised.publication.is_none() && revised.rows.is_empty()
+    assert revised.publication_receipt.contains("게시 설정을 적용했습니다.") &&
+           revised.publication_receipt.ends_with(" › 개인 탭 › 전시 › 작가 노트")
+    assert b.active == local.key && b.selected == local.selection
+    b.active = space.key
+    b.selected = doc
+    read_public_page(url, "두 번째 기록", 200)?
+
+    fixture_edit(store, item.id, 0, "미전송 편집")?
+    let _ = backend_open_document(mut b, doc, true)?
+    b.paused = true
+    let paused = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    assert b.auth.remote.job == 0 && (try fixture_command(paused, .Unpublish)) is .Err(_)
+    let summary = fixture_panel(mut b, .Publishing, .Refresh, .None, "")?
+    assert fixture_command(summary, .CopyPublicationLink)?.detail == url
+    let stop = fixture_command(summary, .Unpublish)?
+    fixture_edit(store, item.id, 0, "중단 확인 중 저장 완료")?
+    let stopped = fixture_panel(mut b, .Publishing, .Unpublish, stop.a, item.name)?
+    assert stopped.publication is .Some(result) && !result.active
+    read_public_page(url, "", 404)?
+}
+
+test "live personal publication panel uses saved private revisions and can withdraw while paused" {
+    provide { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+              Helper, ChannelStorage, DocumentImages, FindText } {
+        if (try private_publication_panel_checks()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
