@@ -13,7 +13,7 @@ pub fn toggle<Msg>(
     let pressed = spec.pressed
     let disabled = spec.disabled
     let p = theme.palette()
-    let st = v.style(ui.Style {
+    let face = ui.Style {
         font: ui.Font.aligned(TYPE_BODY, theme.control_face(), .Center)
         radius: RADIUS_SM, border_w: 1.0, border: .Some(if pressed { p.accent } else { p.border })
         bg: .Some(if pressed { p.wash } else { p.surface })
@@ -21,7 +21,8 @@ pub fn toggle<Msg>(
         color: .Some(if disabled { p.muted } else if pressed { p.accent } else { p.ink })
         pad: theme.control_pad()
         ..theme.control_shadow()
-    })
+    }
+    let st = v.style(if disabled { face } else { control_surface(mut v, key, theme, face) })
     let flags = if pressed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
     if disabled {
         v.text_box(key, label, .Hug, theme.control_height(34.0), st)

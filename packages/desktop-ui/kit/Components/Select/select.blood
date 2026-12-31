@@ -16,7 +16,7 @@ pub fn select<Msg>(
     v.col(key, ui.Box { h: .Hug, gap: SPACE_XS }, |mut v| {
         v.stack("field", ui.Box { h: theme.control_height(32.0) }, |mut v| {
             let trigger = v.scope_id().child("trigger")
-            let st = v.style(ui.Style {
+            let face = ui.Style {
                 font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
                 pad: if mac {
                     ui.Insets { left: SPACE_SM, right: 28.0, top: SPACE_XS, bottom: SPACE_XS }
@@ -30,7 +30,8 @@ pub fn select<Msg>(
                 color: .Some(if enabled && index is .Some { p.ink } else { p.muted })
                 focus_for: trigger
                 ..theme.control_shadow()
-            })
+            }
+            let st = v.style(if enabled { control_surface(mut v, "trigger", theme, face) } else { face })
             if enabled {
                 if index is .Some(i) {
                     v.button_box("trigger", items[i].label, .Fill, .Fill, st, send(.Toggle))
@@ -76,17 +77,7 @@ pub fn select<Msg>(
             })
         })
         if open {
-            let menu = v.style(ui.Style {
-                overlay: true
-                bg: .Some(p.surface)
-                border: .Some(p.border)
-                border_w: 1.0
-                radius: RADIUS_MD
-                shadow_blur: 12.0
-                shadow_dy: SPACE_XS
-                shadow_alpha: 0.18
-                pad: ui.Insets.all(SPACE_XS)
-            })
+            let menu = v.style(picker_style(theme, p, 12.0))
             v.col("menu", ui.Box { h: .Hug, style: menu }, |mut v| {
                 for item in items {
                     let k = item.key

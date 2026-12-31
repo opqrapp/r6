@@ -15,6 +15,7 @@ struct DisplayState {
     progress: u64 = 40
     loading: bool = true
     spinning: bool = true
+    reduce_motion: bool = false
     animating: bool = false
     pending: bool = false
     frame: u64 = 0
@@ -24,10 +25,11 @@ struct DisplayState {
 enum DisplayMsg {
     Flip, Shape, Ratio, Alert, Attach, Like, Expand, SaveCard, CreateItem, Subscribe,
     Less, More, Load, Spin, Tick,
+    ReduceMotion { enabled: bool }
 }
 
 fn display_schedule(mut s: DisplayState, mut cmds: ui.Cmds<Msg>) {
-    if s.animating && !s.pending {
+    if s.animating && !s.reduce_motion && !s.pending {
         s.pending = true
         cmds.after(std.time.millis(50), .Display { action: .Tick })
     }
@@ -60,9 +62,13 @@ fn display_update(mut s: DisplayState, move action: DisplayMsg, mut cmds: ui.Cmd
             s.spinning = !s.spinning
             display_enter(mut s, .Spinner, mut cmds)
         }
+        .ReduceMotion { enabled } => {
+            s.reduce_motion = enabled
+            display_schedule(mut s, mut cmds)
+        }
         .Tick => {
             s.pending = false
-            if s.animating {
+            if s.animating && !s.reduce_motion {
                 s.frame = if s.frame >= 19 { 0 } else { s.frame + 1 }
                 display_schedule(mut s, mut cmds)
             }

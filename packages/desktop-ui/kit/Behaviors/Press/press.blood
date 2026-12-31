@@ -1,0 +1,17 @@
+namespace deskui
+
+/// Sample after polling input, before stepping the scene. Keyboard focus alone
+/// never depresses a control. A drag outside releases the surface, not the grip.
+pub fn Theme.sync_press<Msg>(mut theme: Theme, mut scene: ui.Scene<Msg>) {
+    let .MacOS { dark, accent, solid_surfaces, pressed } = theme else { return }
+    let id = scene.pressed()
+    if !id.is_none() {
+        let inside = if scene.rect_of(id) is .Some(rect) {
+            rect.contains(scene.eph.pointer_x, scene.eph.pointer_y)
+        } else { false }
+        if !inside { id = ui.Id.none() }
+    }
+    if pressed == .Some(id) { return }
+    theme = .MacOS { dark, accent, solid_surfaces, pressed: .Some(id) }
+    scene.invalidate()
+}

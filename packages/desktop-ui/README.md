@@ -47,6 +47,27 @@ deskui.button(mut v, "save", "저장", .{ kind: .Primary }, theme, .Save)
 
 이미 `Theme`을 직접 분기하는 앱은 새 `.MacOS` 항목을 처리한다. 밝기만 필요하면 `theme.is_dark()`를 쓴다. `Palette`를 직접 생성하면 `control_mark`에 스위치 손잡이 색을 지정한다.
 
+### 눌림과 전환
+
+갤러리의 macOS 스타일에서 다음 동작을 비교할 수 있다.
+
+- **Button · Toggle · Select**를 누르면 위쪽 하이라이트가 아래로 옮겨 가고 그림자가 짧아진다. 놓으면 천천히 돌아온다. 버튼의 위치와 클릭 영역은 고정된다. 누른 채 버튼 밖으로 나갔다가 다시 들어와도 손을 뗀 위치에 따라 한 번만 실행한다.
+- **Switch**는 이동 중에 손잡이가 최대 2pt 늘어난다. 다시 누르면 움직이던 위치에서 방향을 바꾼다. **Tabs**는 선택 표시만 이동한다.
+- 메뉴와 팝오버는 흐린 배경, 얇은 테두리와 그림자로 본문에서 구분한다. 열리는 첫 프레임부터 항목을 선택할 수 있다.
+
+macOS에서 [동작 줄이기](https://developer.apple.com/documentation/appkit/nsworkspace/accessibilitydisplayshouldreducemotion)를 켜면 갤러리는 이동을 생략하고 로딩 예제의 반복 애니메이션을 멈춘다. [투명도 줄이기](https://developer.apple.com/documentation/appkit/nsworkspace/accessibilitydisplayshouldreducetransparency)는 메뉴와 팝오버의 배경을 불투명하게 한다. 두 설정은 화면 모드와 무관하다.
+
+다른 앱은 `SystemAppearance`에 `reduce_motion`과 `reduce_transparency`를 전달한다. [갤러리의 이벤트 루프](gallery/Appearance/system.blood)처럼 창마다 테마를 보관하고 입력 처리 후 그리기 전에 [누름 상태](kit/Behaviors/Press/press.blood)를 갱신한다. `sync_press`를 생략하면 버튼은 Blood의 기본 누름 색을 쓴다.
+
+```blood
+// 창을 만들거나 설정이 바뀔 때
+state.theme = state.settings.resolve(system)
+scene.prefer(system.motion_preference())
+
+// 매 프레임 입력을 처리한 뒤, scene.step_host_with 호출 직전
+state.theme.sync_press(mut scene)
+```
+
 ## 다른 앱에서 사용하기
 
 [워크스페이스](workspace.blood)는 `kit`과 `gallery` 두 멤버만 갖는다. [갤러리의 의존성 선언](gallery/package.blood)처럼 같은 워크스페이스에 있는 앱이 `deskui`를 경로로 참조하고, 화면과 입력을 처리하는 `ui`를 직접 선언한다. 앱을 추가하면 두 패키지의 공통 상위에서 워크스페이스 멤버를 지정한다. Blood에서 별도 워크스페이스 사이의 `.Path` 참조는 허용되지 않는다.

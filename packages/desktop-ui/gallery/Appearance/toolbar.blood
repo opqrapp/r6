@@ -26,43 +26,60 @@ fn Choice.select(choice: Choice, group: ui.Id) -> Msg {
 }
 
 fn segments(
-    mut v: ui.View<Msg>, key: str, options: [Choice], settings: deskui.ThemeSettings, p: deskui.Palette,
+    mut v: ui.View<Msg>, key: str, options: [Choice], s: State, p: deskui.Palette,
 ) {
     let track = v.style(ui.Style { bg: .Some(p.bg), radius: 7.0, pad: ui.Insets.all(2.0) })
-    v.row(key, ui.Box { style: track, w: .Hug, align: .Center }, |mut v| {
-        let group = v.scope_id()
-        for i in 0..options.len() {
-            let option = options[i]
-            let title = option.label()
-            let selected = option.apply(settings) == settings
-            let style = v.style(ui.Style {
-                bg: .Some(if selected { p.surface } else { ui.Color.clear() })
-                hover_bg: .Some(if selected { p.surface } else { p.wash })
-                pressed_bg: .Some(p.border)
-                shadow_blur: if selected { 2.5 } else { 0.0 }
-                shadow_alpha: if selected { 0.14 } else { 0.0 }
-                shadow_dy: 1.0, radius: 5.0
-                color: .Some(if selected { p.ink } else { p.muted })
-                font: ui.Font.aligned(12.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center)
-                focus_for: group.child(title)
-            })
-            v.button_box(title, title, .Fixed(60.0), .Fixed(24.0), style, option.select(group))
-            v.describe_radio(selected)
-            if i > 0 { v.on_key(.Left, ui.Mods {}, options[i - 1].select(group)) }
-            if i + 1 < options.len() { v.on_key(.Right, ui.Mods {}, options[i + 1].select(group)) }
+    let mac = s.theme.is_mac()
+    v.stack(key, ui.Box { style: track, w: .Fixed(60.0 * options.len().to_f32() + 4.0), h: .Fixed(28.0) }, |mut v| {
+        if mac {
+            for i in 0..options.len() {
+                if options[i].apply(s.settings) == s.settings {
+                    deskui.segment_indicator(mut v, "indicator", options.len(), i, 0.0, s.theme)
+                    break
+                }
+            }
         }
+        v.row("options", ui.Box { h: .Fill }, |mut v| {
+            segment_buttons(mut v, options, s.settings, p, mac)
+        })
     })
+}
+
+priv fn segment_buttons(
+    mut v: ui.View<Msg>, options: [Choice], settings: deskui.ThemeSettings, p: deskui.Palette, mac: bool,
+) {
+    let group = v.scope_id()
+    for i in 0..options.len() {
+        let option = options[i]
+        let title = option.label()
+        let selected = option.apply(settings) == settings
+        let style = v.style(ui.Style {
+            bg: .Some(if selected && !mac { p.surface } else { ui.Color.clear() })
+            hover_bg: .Some(if mac { p.ink.with_alpha(0.035) } else if selected { p.surface } else { p.wash })
+            pressed_bg: .Some(if mac { p.ink.with_alpha(0.08) } else { p.border })
+            shadow_blur: if selected && !mac { 2.5 } else { 0.0 }
+            shadow_alpha: if selected && !mac { 0.14 } else { 0.0 }
+            shadow_dy: 1.0, radius: 5.0
+            color: .Some(if selected { p.ink } else { p.muted })
+            font: ui.Font.aligned(12.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center)
+            focus_for: group.child(title)
+        })
+        v.button_box(title, title, .Fixed(60.0), .Fixed(24.0), style, option.select(group))
+        v.describe_radio(selected)
+        if i > 0 { v.on_key(.Left, ui.Mods {}, options[i - 1].select(group)) }
+        if i + 1 < options.len() { v.on_key(.Right, ui.Mods {}, options[i + 1].select(group)) }
+    }
 }
 
 fn theme_toolbar(mut v: ui.View<Msg>, s: State, p: deskui.Palette, inset: f32) {
     let row = ui.Box { gap: deskui.SPACE_SM, pad: ui.Insets.xy(inset, 9.0), align: .Center }
     v.row("toolbar", row) { mut v =>
         label(mut v, "design", "스타일", 12.0, p.muted, ui.FACE_MEDIUM)
-        segments(mut v, "style", [Choice.Style { style: .Desk }, Choice.Style { style: .MacOS }], s.settings, p)
+        segments(mut v, "style", [Choice.Style { style: .Desk }, Choice.Style { style: .MacOS }], s, p)
         v.spacer("space", .Fill, .Hug)
         label(mut v, "appearance", "화면 모드", 12.0, p.muted, ui.FACE_MEDIUM)
         segments(mut v, "mode", [
             Choice.Mode { mode: .System }, Choice.Mode { mode: .Light }, Choice.Mode { mode: .Dark }
-        ], s.settings, p)
+        ], s, p)
     }
 }

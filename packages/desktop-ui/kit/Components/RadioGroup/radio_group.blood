@@ -46,16 +46,22 @@ pub fn radio_group<Msg>(
                     v.row("indicator", ui.Box { h: .Fill, align: .Center }, |mut v| {
                         v.decorative()
                         let mac = theme.is_mac()
+                        let t = choice_progress(mut v, mac, "selection", chosen)
+                        let color = ui.Color.mix_srgb(p.surface, p.accent, t)
+                        let edge = if mac { ui.Color.mix_srgb(p.border, p.accent, t) }
+                            else if chosen { p.accent } else { p.muted }
                         let ring = v.style(ui.Style {
-                            corners: .Circle, pad: ui.Insets.all(SPACE_XS)
+                            corners: .Circle, pad: ui.Insets.all(SPACE_XS + 3.0 * (1.0 - t))
                             border_w: if mac { 1.0 } else { 1.5 }
-                            bg: if mac { .Some(if chosen { p.accent } else { p.surface }) } else { .None }
-                            border: .Some(if chosen { p.accent } else if mac { p.border } else { p.muted })
+                            bg: if mac { .Some(color) } else { .None }
+                            border: .Some(edge)
+                            gradient: choice_highlight(mac, p, color)
                             ..theme.control_shadow()
                         })
                         v.row("ring", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: ring }, |mut v| {
-                            if chosen {
-                                let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if mac { p.on_accent } else { p.accent }) })
+                            if t > 0.0 {
+                                let ink = if mac { p.on_accent.scale_alpha(t) } else { p.accent }
+                                let dot = v.style(ui.Style { corners: .Circle, bg: .Some(ink) })
                                 v.rect("dot", ui.Box { h: .Fill, style: dot })
                             }
                         })

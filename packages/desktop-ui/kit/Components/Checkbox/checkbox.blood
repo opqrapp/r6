@@ -5,6 +5,20 @@ pub fn checked_next(state: ui.kit.CheckState) -> ui.kit.CheckState {
     if state is .Checked { .Unchecked } else { .Checked }
 }
 
+priv fn choice_progress<Msg>(mut v: ui.View<Msg>, mac: bool, key: str, selected: bool) -> f32 {
+    let target: f32 = if selected { 1.0 } else { 0.0 }
+    if mac { ui.clamp01(v.spring(key, target, motion.SWIFT)) } else { target }
+}
+
+priv fn choice_highlight(mac: bool, p: Palette, color: ui.Color) -> Option<ui.Gradient> {
+    if !mac { return .None }
+    .Some(ui.Gradient {
+        vertical: true
+        from: ui.Color.mix_srgb(color, p.control_mark, 0.075)
+        to: color
+    })
+}
+
 pub fn checkbox<Msg>(
     mut v: ui.View<Msg>, key: str, label: str, state: ui.kit.CheckState,
     disabled: bool, theme: Theme, move msg: Msg,
@@ -30,15 +44,26 @@ pub fn checkbox<Msg>(
         v.row("indicator", ui.Box { h: .Fill, align: .Center }, |mut v| {
             v.decorative()
             let fill = if disabled { p.muted } else { p.accent }
+            let mac = theme.is_mac()
+            // Mixed and checked share the fill, but each mark has its own response.
+            let check = choice_progress(mut v, mac, "check", state is .Checked)
+            let mixed = choice_progress(mut v, mac, "mixed", state is .Indeterminate)
+            let t = ui.clamp01(check + mixed)
+            let color = if mac { ui.Color.mix_srgb(p.surface, fill, t) } else if active { fill } else { p.surface }
+            let edge = if mac { ui.Color.mix_srgb(p.border, fill, t) } else if active { fill } else { p.muted }
+            let mark = if check >= mixed { check } else { mixed }
+            let inset = if mac { 2.0 * (1.0 - mark) } else { 0.0 }
             let box = v.style(ui.Style {
-                radius: SPACE_XS, border_w: 1.0, border: .Some(if active { fill } else if theme.is_mac() { p.border } else { p.muted })
-                bg: .Some(if active { fill } else { p.surface }), focus_for: id
+                radius: SPACE_XS, border_w: 1.0, border: .Some(edge)
+                pad: ui.Insets.all(inset), gradient: choice_highlight(mac, p, color)
+                bg: .Some(color), focus_for: id
                 ..theme.control_shadow()
             })
             v.stack("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: box }, |mut v| {
-                if active {
-                    let icon = if state is .Checked { "checkmark" } else { "minus" }
-                    v.system_symbol("mark", icon, 16.0, 11.0, 2u8, .Color { color: p.on_accent })
+                if mark > 0.0 {
+                    let icon = if check >= mixed { "checkmark" } else { "minus" }
+                    v.system_symbol("mark", icon, 16.0 - 2.0 * inset, 11.0 - inset, 2u8,
+                        .Color { color: p.on_accent.scale_alpha(mark) })
                 }
             })
         })

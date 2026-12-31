@@ -39,7 +39,12 @@ pub fn date_picker<Msg>(
         v.describe(if state.open { ui.EXPANDED } else { 0u8 }, "")
         if state.open {
             v.on_key(.Escape, ui.Mods {}, send(.Toggle))
-            let layer = v.style(ui.Style { overlay: true, blocks_input: true, shadow_blur: 10.0, shadow_alpha: 0.18 })
+            // The calendar already draws its own opaque face and border.
+            let layer = if theme.is_mac() {
+                v.style(mac_overlay(theme))
+            } else {
+                v.style(ui.Style { overlay: true, blocks_input: true, shadow_blur: 10.0, shadow_alpha: 0.18 })
+            }
             v.col("panel", ui.Box { style: layer }, |mut v| {
                 calendar(mut v, "picker", state.calendar, theme, |action| send(.Calendar { action }))
             })

@@ -15,8 +15,7 @@ pub fn alert_dialog<Msg: std.Storable>(
     mut v: ui.View<Msg>, key: str, open: bool, prompt: AlertPrompt, theme: Theme,
     decide: fn(AlertDecision) -> Msg,
 ) {
-    if !open { return }
-    modal(mut v, key, prompt.title, .Alert, theme, || decide(.Cancel)) { mut v =>
+    modal(mut v, key, open, prompt.title, .Alert, theme, || decide(.Cancel)) { mut v =>
         let desc = v.style(ui.Style {
             color: .Some(theme.palette().muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
         })

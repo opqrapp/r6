@@ -47,3 +47,32 @@ test "deskui popover backdrop ignores panel padding and dismisses on an outside 
     w.input_with(mut s, .Up { x, y: 245.0 }, draw, update)
     assert !s
 }
+
+priv fn mac_popover(s: bool, mut v: ui.View<bool>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        let theme = deskui.Theme.MacOS { dark: false, accent: 0x007aff }
+        deskui.popover(mut v, "view", "View", s, theme, |open| open) { mut v =>
+            v.button("inside", "Apply", false)
+        }
+        deskui.popover_backdrop(mut v, "outside", s, true)
+    }
+}
+
+test "mac popover routes a first-frame click to its content, then removes all panel hits" {
+    let w = ui.Scene.open<bool>(32, 320.0, 260.0)
+    let sh = ui.FakeShell {}
+    let s = false
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, mac_popover)
+    let view = ui.key("window").child("view")
+    w.input_with(mut s, .Activate { id: view.child("trigger") }, mac_popover, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, mac_popover)
+    let panel = view.child("panel")
+    let assert .Some(i) = w.slab.shown.find(panel.child("inside"))
+    let r = w.slab.shown.presented[i]
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    w.input_with(mut s, .Down { x, y }, mac_popover, update)
+    w.input_with(mut s, .Up { x, y }, mac_popover, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, mac_popover)
+    assert !s && w.slab.shown.find(panel) is .None
+}

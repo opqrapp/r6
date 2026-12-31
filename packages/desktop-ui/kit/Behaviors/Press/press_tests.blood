@@ -1,0 +1,77 @@
+namespace deskui.press_tests
+
+@derive(Copy)
+enum Msg { Save }
+
+@derive(Copy)
+struct State {
+    theme: deskui.Theme = .MacOS { dark: false, accent: 0x007aff }
+    saves: u64 = 0
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    v.col("bar", ui.Box.fill()) { mut v =>
+        deskui.button(mut v, "save", "Save", .{ kind: .Primary }, s.theme, .Save)
+    }
+}
+
+priv fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Save => s.saves += 1 }
+    cmds
+}
+
+priv fn frame(
+    mut s: State, mut w: ui.Scene<Msg>, mut sh: ui.FakeShell, event: ui.Input,
+) -> ui.Style needs { std.test.Asserts } {
+    w.input_with(mut s, event, draw, update)
+    s.theme.sync_press(mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let assert .Some(i) = w.slab.shown.find(ui.key("bar").child("save"))
+    w.slab.shown.style[i]
+}
+
+test "mac button sinks on contact and springs back without moving the pointer target" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(16, 220.0, 80.0)
+    let sh = ui.FakeShell {}
+    let id = ui.key("bar").child("save")
+    let idle = frame(mut s, mut w, mut sh, .Tick { now_ns: 1_000_000_000 })
+    let assert .Some(initial) = w.rect_of(id)
+    let assert .Some(top) = idle.gradient
+    assert top.from.b > top.to.b
+    let x = initial.x + initial.w - 0.5
+    let y = initial.y + 12.0
+    let down = frame(mut s, mut w, mut sh, .Down { x, y })
+    assert down.shadow_alpha < idle.shadow_alpha && s.saves == 0
+    let held = frame(mut s, mut w, mut sh, .Tick { now_ns: 1_180_000_000 })
+    let assert .Some(depressed) = held.gradient
+    assert depressed.from.b < depressed.to.b && held.shadow_alpha == 0.0
+    assert w.rect_of(id) == .Some(initial)
+    let up = frame(mut s, mut w, mut sh, .Up { x, y })
+    assert s.saves == 1 && up.shadow_dy == 0.0
+    let half = frame(mut s, mut w, mut sh, .Tick { now_ns: 1_230_000_000 })
+    assert half.shadow_dy > 0.0 && half.shadow_dy < idle.shadow_dy
+    let end = frame(mut s, mut w, mut sh, .Tick { now_ns: 2_000_000_000 })
+    assert end.shadow_alpha == idle.shadow_alpha && w.rect_of(id) == .Some(initial)
+    assert s.saves == 1 && !w.wants_frame()
+}
+
+test "dragging off a mac button releases its surface and does not fire the action" {
+    let s = State { theme: .MacOS { dark: true, accent: 0x007aff } }
+    let w = ui.Scene.open<Msg>(16, 220.0, 80.0)
+    w.prefer(.Reduced)
+    let sh = ui.FakeShell {}
+    let idle = frame(mut s, mut w, mut sh, .Tick { now_ns: 1_000_000_000 })
+    let assert .Some(r) = w.rect_of(ui.key("bar").child("save"))
+    assert r.h == 26.0 && r.bottom() < 79.0
+    let x = r.x + 5.0
+    let y = r.y + 5.0
+    let down = frame(mut s, mut w, mut sh, .Down { x, y })
+    assert down.shadow_alpha == 0.0
+    let away = frame(mut s, mut w, mut sh, .Move { x, y: 79.0 })
+    assert away.shadow_alpha == idle.shadow_alpha
+    let back = frame(mut s, mut w, mut sh, .Move { x, y })
+    assert back.shadow_alpha == 0.0
+    let end = frame(mut s, mut w, mut sh, .Up { x, y: 79.0 })
+    assert s.saves == 0 && end.shadow_alpha == idle.shadow_alpha
+}

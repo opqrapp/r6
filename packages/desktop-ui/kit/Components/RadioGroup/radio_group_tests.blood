@@ -40,3 +40,33 @@ test "radio arrows skip disabled items and transfer both keyboard and semantic f
     w.input_with(mut s, .Key { key: .Right }, draw, update)
     assert s == .Some(10)
 }
+
+priv fn draw_mac(s: Option<u64>, mut v: ui.View<Msg>) {
+    let theme = deskui.Theme.MacOS { dark: true, accent: 0x007aff }
+    deskui.radio_group(mut v, "radio", ITEMS, s, theme, |choice| .Pick { choice })
+}
+
+test "mac radio selection moves between two dots while keyboard focus changes immediately" {
+    let s: Option<u64> = .Some(10)
+    let w = ui.Scene.open<Msg>(64, 260.0, 160.0)
+    let sh = ui.FakeShell {}
+    let first = ui.key("radio").index(10).child("content")
+    let last = ui.key("radio").index(30).child("content")
+    let old_dot = first.child("indicator").child("ring").child("dot")
+    let new_dot = last.child("indicator").child("ring").child("dot")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_mac)
+    w.input_with(mut s, .Tick { now_ns: 1_000_000_000 }, draw_mac, update)
+    w.input_with(mut s, .Focus { id: first.child("action") }, draw_mac, update)
+    w.input_with(mut s, .Key { key: .Down }, draw_mac, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_mac)
+    assert s == .Some(30) && w.focused() == last.child("action")
+    w.input_with(mut s, .Tick { now_ns: 1_040_000_000 }, draw_mac, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_mac)
+    let assert .Some(i) = w.slab.shown.find(old_dot)
+    let assert .Some(j) = w.slab.shown.find(new_dot)
+    assert w.slab.shown.presented[i].w < 8.0 && w.slab.shown.presented[j].w < 8.0
+    w.input_with(mut s, .Tick { now_ns: 2_000_000_000 }, draw_mac, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_mac)
+    let assert .Some(k) = w.slab.shown.find(new_dot)
+    assert w.slab.shown.find(old_dot) is .None && w.slab.shown.presented[k].w == 8.0
+}

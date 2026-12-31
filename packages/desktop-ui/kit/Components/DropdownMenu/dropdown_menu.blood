@@ -33,7 +33,7 @@ fn menu_commands<Msg>(
 ) {
     if !select_enabled(items, state.focused) { return }
     let p = theme.palette()
-    let style = v.style(ui.Style { overlay: false, pad: ui.Insets.all(SPACE_XS), ..floating_style(p) })
+    let style = v.style(ui.Style { pad: ui.Insets.all(SPACE_XS), ..nested_panel_style(theme, p) })
     v.col("commands", ui.Box { style }) { mut v =>
         v.key(.Escape, ui.Mods {}, send(.Cancel))
         v.key(.Tab, ui.Mods {}, send(.Cancel))

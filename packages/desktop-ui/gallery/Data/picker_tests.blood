@@ -9,6 +9,6 @@ test "date picker cancels on a click outside and restores focus without activati
     let trigger = stage(.DatePicker).child("picker").child("date")
     click(mut w, mut s, mut sh, trigger)
     assert s.data.picker.open
-    click(mut w, mut s, mut sh, toolbar().child("mode").child("다크"))
+    click(mut w, mut s, mut sh, toolbar().child("mode").child("options").child("다크"))
     assert s.theme == .Light && !s.data.picker.open && w.focused() == trigger
 }

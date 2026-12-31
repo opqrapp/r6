@@ -19,18 +19,30 @@ pub fn switch<Msg>(
         v.row("overlay", ui.Box { h: .Fill, align: .Center }) { mut v =>
             v.decorative()
             v.spacer("lead", .Fill, .Fill)
-            let knob = size.thumb(if checked { 1.0 } else { 0.0 }, 0.0)
+            let mac = theme.is_mac()
+            let target: f32 = if checked { 1.0 } else { 0.0 }
+            let t = if mac { ui.clamp01(v.spring("position", target, motion.SNAP)) } else { target }
+            // Peak stretch is two points. SwitchSize keeps the thumb within the inset.
+            let knob = size.thumb(t, 8.0 * t * (1.0 - t))
+            let color = if mac { ui.Color.mix_srgb(p.border, p.accent, t) }
+                else if checked { p.accent } else { p.muted }
             let track = v.style(ui.Style {
                 corners: .Capsule
-                bg: .Some(if checked { p.accent } else if theme.is_mac() { p.border } else { p.muted })
+                bg: .Some(color)
+                border_w: if mac { 0.5 } else { 0.0 }
+                border: .Some(p.ink.with_alpha(0.12))
                 pad: ui.Insets { left: knob.x, top: knob.y, right: size.w - knob.x - knob.w, bottom: knob.y }
                 focus_for: owner
             })
             v.row("track", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: track }) { mut v =>
                 let thumb = v.style(ui.Style {
                     corners: .Capsule, bg: .Some(p.control_mark)
-                    border_w: if theme.is_mac() { 0.5 } else { 0.0 }
+                    border_w: if mac { 0.5 } else { 0.0 }
                     border: .Some(p.border.with_alpha(0.5))
+                    gradient: if mac { .Some(ui.Gradient {
+                        vertical: true, from: p.control_mark
+                        to: ui.Color.mix_srgb(p.control_mark, p.border, 0.08)
+                    }) } else { .None }
                     ..theme.control_shadow()
                 })
                 v.rect("thumb", ui.Box { w: .Fixed(knob.w), h: .Fixed(knob.h), style: thumb })

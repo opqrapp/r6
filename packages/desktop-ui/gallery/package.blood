@@ -2,7 +2,10 @@ Package {
     name: "gallery"
     entry: "gallery.main"
     ffi: .Some { value: Ffi {
-        symbols: ["deskui_gallery_dark", "deskui_gallery_accent"]
+        symbols: [
+            "deskui_gallery_dark", "deskui_gallery_accent",
+            "deskui_gallery_reduce_motion", "deskui_gallery_reduce_transparency",
+        ]
         macos: Link {
             c_sources: ["Appearance/System.m"]
             c_flags: ["-fobjc-arc"]

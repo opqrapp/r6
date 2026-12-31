@@ -42,13 +42,14 @@ pub fn button<Msg>(
     }
     let tint = if spec.kind is .Primary { p.on_accent } else { p.accent }
     let fill = if spec.kind is .Ghost { p.surface } else { bg }
-    let style = v.style(ui.Style {
+    let face = ui.Style {
         font
         color: .Some(fg)
         hover_bg: .Some(ui.Color.over_srgb(fill, tint, 0.05))
         pressed_bg: .Some(ui.Color.over_srgb(fill, tint, 0.10))
         focus_for: v.scope_id().child(key)
         ..base
-    })
+    }
+    let style = v.style(control_surface(mut v, key, theme, face))
     v.button_box(key, label, width, height, style, move msg)
 }

@@ -18,3 +18,13 @@ test "system brightness follows the host and explicit modes take priority in bot
         }
     }
 }
+
+test "mac accessibility preferences do not depend on the chosen appearance" {
+    let system = SystemAppearance { dark: true, reduce_motion: true, reduce_transparency: true }
+    let settings = ThemeSettings { style: .MacOS, appearance: .Light }
+    let theme = settings.resolve(system)
+    assert !theme.is_dark() && theme.reduce_transparency()
+    assert system.motion_preference() == .Reduced
+    system.reduce_motion = false
+    assert system.motion_preference() == .Full && settings.resolve(system) == theme
+}

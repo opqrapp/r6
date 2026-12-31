@@ -83,7 +83,7 @@ test "overlay gallery popover keeps inner switches interactive and returns focus
     assert s.overlays.open
     click(mut w, mut s, mut sh, grid)
     assert s.overlays.open && !s.overlays.grid
-    click(mut w, mut s, mut sh, toolbar().child("mode").child("다크"))
+    click(mut w, mut s, mut sh, toolbar().child("mode").child("options").child("다크"))
     assert !s.overlays.open && w.focused() == trigger && s.theme == .Light
     click(mut w, mut s, mut sh, trigger)
     click(mut w, mut s, mut sh, view.child("panel").child("close"))

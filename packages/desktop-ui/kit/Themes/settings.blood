@@ -17,6 +17,12 @@ pub struct ThemeSettings {
 pub struct SystemAppearance {
     pub dark: bool = false
     pub accent: u32 = 0x007aff
+    pub reduce_transparency: bool = false
+    pub reduce_motion: bool = false
+}
+
+pub fn SystemAppearance.motion_preference(system: SystemAppearance) -> ui.MotionPref {
+    if system.reduce_motion { .Reduced } else { .Full }
 }
 
 pub fn ThemeSettings.resolve(settings: ThemeSettings, system: SystemAppearance) -> Theme {
@@ -27,6 +33,6 @@ pub fn ThemeSettings.resolve(settings: ThemeSettings, system: SystemAppearance) 
     }
     match settings.style {
         .Desk => if dark { .Dark } else { .Light }
-        .MacOS => .MacOS { dark, accent: system.accent }
+        .MacOS => .MacOS { dark, accent: system.accent, solid_surfaces: system.reduce_transparency }
     }
 }

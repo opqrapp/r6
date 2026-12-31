@@ -37,7 +37,7 @@ test "gallery navigation, actions and reset are scoped to the live example" {
     assert s.locked && s.saves == 1
     click(mut w, mut s, mut sh, lock)
     assert !s.locked
-    click(mut w, mut s, mut sh, toolbar().child("mode").child("다크"))
+    click(mut w, mut s, mut sh, toolbar().child("mode").child("options").child("다크"))
     assert s.theme == .Dark && s.saves == 1
     click(mut w, mut s, mut sh, nav(.Badge))
     assert s.page == .Badge
@@ -105,6 +105,7 @@ test "gallery pages retain accessible navigation and readable sections at both w
                     let w = ui.Scene.open<Msg>(768, size.w, size.h)
                     let sh = ui.FakeShell {}
                     let s = State { page, settings, system, theme }
+                    s.theme.sync_press(mut w)
                     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
                     let assert .Some(link) = w.a11y.node(nav(page))
                     assert (link.flags & ui.SELECTED) != 0u8 && w.a11y.speak(nav(page)).contains(page.title())

@@ -53,7 +53,7 @@ pub fn hover_card<Msg: std.Storable>(
     let group = v.open_col(key, ui.Box { style: layer_style, align: .Center })
     hover_target(mut v, label, state, theme, send, move activate)
     if state.visible() {
-        let style = v.style(ui.Style { overlay: false, ..floating_style(theme.palette()) })
+        let style = v.style(nested_panel_style(theme, theme.palette()))
         v.col("card", ui.Box { style, gap: SPACE_SM }, body)
     }
     v.end(move group)

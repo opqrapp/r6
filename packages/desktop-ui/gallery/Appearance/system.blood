@@ -1,22 +1,30 @@
 namespace gallery
 
 extern service AppearanceHost {
+    fn reduce_motion() -> u32 = "deskui_gallery_reduce_motion"
+    fn reduce_transparency() -> u32 = "deskui_gallery_reduce_transparency"
     fn system_dark() -> u32 = "deskui_gallery_dark"
     fn accent(dark: u32) -> u32 = "deskui_gallery_accent"
 }
 
 fn read_system(settings: deskui.ThemeSettings) -> deskui.SystemAppearance needs { AppearanceHost } {
-    let system = deskui.SystemAppearance { dark: AppearanceHost.system_dark() == 1u32 }
+    let system = deskui.SystemAppearance {
+        dark: AppearanceHost.system_dark() == 1u32
+        reduce_motion: AppearanceHost.reduce_motion() == 1u32
+        reduce_transparency: AppearanceHost.reduce_transparency() == 1u32
+    }
     let dark = settings.resolve(system).is_dark()
     system.accent = AppearanceHost.accent(if dark { 1u32 } else { 0u32 })
     system
 }
 
 fn refresh_system(mut s: State, system: deskui.SystemAppearance) -> bool {
-    let before = s.theme
+    let before = s.settings.resolve(s.system)
     s.system = system
-    s.theme = s.settings.resolve(system)
-    before != s.theme
+    let next = s.settings.resolve(system)
+    if before == next { return false }
+    s.theme = next
+    true
 }
 
 // The event callback borrows the window, so apply window.set_theme between
@@ -31,17 +39,26 @@ fn run_gallery(
     let mode = state.settings.appearance
     let dark = state.theme.is_dark()
     let active = false
+    state.display.reduce_motion = state.system.reduce_motion
+    scene.prefer(state.system.motion_preference())
     loop {
         let now = ui.WindowHost.now_ns()
         if mode != state.settings.appearance || (now >= sampled && now - sampled >= 500_000_000) {
             mode = state.settings.appearance
             sampled = now
-            if refresh_system(mut state, read_system(state.settings)) { scene.invalidate() }
+            let system = read_system(state.settings)
+            if system.reduce_motion != state.system.reduce_motion {
+                scene.prefer(system.motion_preference())
+                let change = DisplayMsg.ReduceMotion { enabled: system.reduce_motion }
+                ui.dispatch_with(mut scene, mut state, .Display { action: change }, draw, on)
+            }
+            if refresh_system(mut state, system) { scene.invalidate() }
         }
         if dark != state.theme.is_dark() {
             dark = state.theme.is_dark()
             if !window.set_theme(if dark { .Dark } else { .Light }) { return 3 }
         }
+        state.theme.sync_press(mut scene)
         let kind = scene.step_host_with(state, mut window, draw)
         let next = scene.wants_frame()
         if !(kind is .Idle) || window.has_pending_submit() || active != next {

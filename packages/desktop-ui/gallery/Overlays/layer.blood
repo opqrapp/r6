@@ -40,11 +40,11 @@ fn overlays_layer(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
             }
         }
         .Toast | .Sonner => {
-            if s.overlays.notices.is_empty() { return }
             v.col("notifications", ui.Box {
                 h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(deskui.SPACE_XL)
             }) { mut v =>
                 v.col("stack", ui.Box { w: .Fixed { pt: 360.0 } }) { mut v =>
+                    if s.overlays.notices.is_empty() { return }
                     if page == .Toast {
                         let id = s.overlays.notices.items()[0].id
                         let notice = deskui.Toast { title: "저장했습니다.", action: "실행 취소", tone: .Success }

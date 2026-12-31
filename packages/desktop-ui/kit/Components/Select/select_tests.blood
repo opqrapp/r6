@@ -9,7 +9,6 @@ const OPTIONS: [deskui.SelectItem; 3] = [
 @derive(Copy, Eq, Show)
 enum Msg { Change { action: deskui.SelectAction }, Other }
 
-@derive(Copy)
 struct Demo {
     choice: deskui.SelectState = deskui.SelectState { selected: .Some(10) }
     theme: deskui.Theme = .Dark
@@ -166,4 +165,35 @@ test "mac popup keeps the arrow inside the trigger and skips disabled options" {
     assert w.slab.shown.presented[i].h == 24.0 && s.choice.focused == .Some(30)
     w.input_with(mut s, .Key { key: .Enter }, draw, update)
     assert s.choice.selected == .Some(30) && s.choice.focused is .None
+}
+
+test "mac popup enters without losing its first click or leaving a closing layer" {
+    for pref in [ui.MotionPref.Full, .Reduced, .Instant] {
+        let solid = pref is .Instant
+        let s = Demo { theme: .MacOS { dark: false, accent: 0x007aff, solid_surfaces: solid } }
+        let w = ui.Scene.open<Msg>(128, 320.0, 360.0)
+        w.prefer(pref)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let field = ui.key("root").child("mode")
+        let menu = field.child("menu")
+        let item = menu.index(30).child("item")
+        click(mut w, mut s, mut sh, field.child("field").child("trigger"))
+        let assert .Some(i) = w.slab.shown.find(menu)
+        let style = w.slab.shown.style[i]
+        let assert .Some(fill) = style.bg
+        assert (fill.a == 1.0) == solid && (style.frost == 0.0) == solid
+        assert w.a11y.node(item) is .Some
+        let first = w.slab.shown.presented[i].y
+        let target = w.slab.shown.laid[i].y
+        assert (first < target) == (pref is .Full)
+        if pref is .Full {
+            w.input_with(mut s, .Tick { now_ns: 35_000_000 }, draw, update)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            let mid = w.slab.shown.presented[i].y
+            assert first < mid && mid < target
+        }
+        click(mut w, mut s, mut sh, item)
+        assert s.choice.selected == .Some(30) && w.slab.shown.find(menu) is .None
+    }
 }

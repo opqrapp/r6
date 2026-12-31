@@ -9,7 +9,7 @@ pub fn popover<Msg: std.Storable>(
         button(mut v, "trigger", label, .{}, theme, change(!open))
         v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
         if open {
-            let style = v.style(ui.Style { blocks_input: true, ..floating_style(theme.palette()) })
+            let style = v.style(floating_style(theme, theme.palette()))
             v.col("panel", ui.Box { style, gap: SPACE_SM }) { mut v =>
                 v.key(.Escape, ui.Mods {}, change(false))
                 body(mut v)

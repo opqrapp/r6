@@ -10,6 +10,13 @@ pub struct Toast {
     pub tone: ui.kit.ToastTone = .Info
 }
 
+fn toast_style(theme: Theme) -> ui.Style {
+    ui.Style {
+        enter_dy: if theme.is_mac() { SPACE_XS } else { 0.0 }
+        ..floating_style(theme, theme.palette())
+    }
+}
+
 fn toast_content<Msg>(
     mut v: ui.View<Msg>, title: str, detail: str, tone: ui.kit.ToastTone, theme: Theme,
 ) {
@@ -34,7 +41,7 @@ fn toast_content<Msg>(
 pub fn toast<Msg>(
     mut v: ui.View<Msg>, key: str, notice: Toast, theme: Theme, send: |ToastAction| -> Msg,
 ) {
-    let style = v.style(floating_style(theme.palette()))
+    let style = v.style(toast_style(theme))
     v.row(key, ui.Box { style, align: .Center, gap: SPACE_SM }) { mut v =>
         toast_content(mut v, notice.title, notice.detail, notice.tone, theme)
         if notice.action != "" {

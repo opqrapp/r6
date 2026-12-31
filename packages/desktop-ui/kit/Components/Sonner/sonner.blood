@@ -5,8 +5,11 @@ pub fn sonner<Msg>(
     mut v: ui.View<Msg>, key: str, queue: ui.kit.ToastQueue, theme: Theme, dismiss: |u64| -> Msg,
 ) {
     if queue.is_empty() { return }
-    let style = v.style(floating_style(theme.palette()))
-    v.col(key, ui.Box { gap: SPACE_SM }) { mut v =>
+    let style = v.style(toast_style(theme))
+    let stack = if theme.is_mac() {
+        v.style(ui.Style { enter_dy: SPACE_XS, transition: .Curve(motion.LEAD.enter) })
+    } else { ui.StyleId.none() }
+    v.col(key, ui.Box { gap: SPACE_SM, style: stack }) { mut v =>
         for item in queue.items() {
             v.row_ix(item.id, ui.Box { style, align: .Center, gap: SPACE_SM }) { mut v =>
                 toast_content(mut v, item.title, item.detail, item.tone, theme)

@@ -27,3 +27,15 @@ uint32_t deskui_gallery_accent(uint32_t dark) {
         return rgb;
     }
 }
+
+uint32_t deskui_gallery_reduce_motion(void) {
+    @autoreleasepool {
+        return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    }
+}
+
+uint32_t deskui_gallery_reduce_transparency(void) {
+    @autoreleasepool {
+        return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    }
+}

@@ -4,7 +4,12 @@ namespace deskui
 pub enum Theme {
     Light
     Dark
-    MacOS { dark: bool, accent: u32 }
+    MacOS {
+        dark: bool
+        accent: u32
+        solid_surfaces: bool = false
+        pressed: Option<ui.Id> = .None
+    }
 }
 
 pub fn Theme.is_dark(theme: Theme) -> bool {
@@ -16,6 +21,10 @@ pub fn Theme.is_dark(theme: Theme) -> bool {
 }
 
 pub fn Theme.is_mac(theme: Theme) -> bool { theme is .MacOS }
+
+pub fn Theme.reduce_transparency(theme: Theme) -> bool {
+    if theme is .MacOS { solid_surfaces } { solid_surfaces } else { false }
+}
 
 pub struct Palette {
     bg: ui.Color

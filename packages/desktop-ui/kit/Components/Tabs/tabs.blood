@@ -16,14 +16,15 @@ fn nav_entry<Msg>(
     let highlighted = mac && active && vertical
     let selected_bg = if highlighted { p.accent } else { p.surface }
     let selected_ink = if highlighted { p.on_accent } else if mac { p.ink } else { p.accent }
-    let shadow = if active && !vertical { theme.control_shadow() } else { ui.Style {} }
+    let segmented = mac && !vertical
     let st = v.style(ui.Style {
-        bg: .Some(if active { selected_bg } else { ui.Color.clear() })
+        bg: .Some(if active && !segmented { selected_bg } else { ui.Color.clear() })
         color: .Some(if item.disabled { p.muted } else if active { selected_ink } else { p.ink })
-        hover_bg: .Some(if mac && active { selected_bg } else { p.wash }), radius: RADIUS_SM
+        hover_bg: .Some(if segmented { p.ink.with_alpha(0.035) } else if highlighted { selected_bg } else { p.wash })
+        pressed_bg: if segmented { .Some(p.ink.with_alpha(0.08)) } else { .None }
+        radius: RADIUS_SM
         font: ui.Font.aligned(TYPE_BODY, theme.control_face(), if vertical { .Left } else { .Center })
         pad: ui.Insets.xy(SPACE_SM, SPACE_XS), focus_for: v.scope_id().child("link")
-        ..shadow
     })
     if item.disabled {
         v.text_box("link", item.label, .Fill, .Fill, st)
@@ -47,11 +48,31 @@ pub fn tabs<Msg>(
     let inset = if theme.is_mac() { 2.0 } else { SPACE_XS }
     let height: f32 = if theme.is_mac() { 28.0 } else { 36.0 }
     let style = v.style(ui.Style { bg: .Some(p.bg), radius: RADIUS_MD, pad: ui.Insets.all(inset) })
-    v.row(key, ui.Box { style, gap: inset, h: .Fixed(height) }, |mut v| {
-        for item in items {
-            v.row_ix(item.key, ui.Box.fill(), |mut v| {
-                nav_entry(mut v, item, selected, theme, false, previous, next, send)
-            })
+    let row = ui.Box { gap: inset, h: .Fixed(height), style }
+    if !theme.is_mac() {
+        v.row(key, row, |mut v| tab_links(mut v, items, selected, theme, previous, next, send))
+        return
+    }
+    v.stack(key, row, |mut v| {
+        for i in 0..items.len() {
+            if selected == .Some(items[i].key) {
+                segment_indicator(mut v, "indicator", items.len(), i, inset, theme)
+                break
+            }
         }
+        v.row("items", ui.Box { gap: inset, h: .Fill }, |mut v| {
+            tab_links(mut v, items, selected, theme, previous, next, send)
+        })
     })
+}
+
+priv fn tab_links<Msg>(
+    mut v: ui.View<Msg>, items: [SelectItem], selected: Option<u64>, theme: Theme,
+    previous: Option<u64>, next: Option<u64>, send: |u64| -> Msg,
+) {
+    for item in items {
+        v.row_ix(item.key, ui.Box.fill(), |mut v| {
+            nav_entry(mut v, item, selected, theme, false, previous, next, send)
+        })
+    }
 }
