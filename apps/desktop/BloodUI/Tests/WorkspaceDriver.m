@@ -17,6 +17,8 @@ static size_t labels, quads;
 static BOOL hasExplorer, hasSearchLabel, renderingThumbnail;
 extern void test_find_events(uint64_t app, uint64_t first);
 extern void record_find_clear(double x, double y);
+extern void test_window_events(uint64_t app);
+extern void test_window_organizations(uint64_t app, uint64_t collection);
 
 static size_t symbols;
 void hg_os_symbol(uint64_t canvas, double x, double y, double side, uint64_t rgb, double opacity, bool floating,
@@ -354,7 +356,6 @@ static void persistence(uint64_t collection) {
 }
 
 static void windows(void) {
-    uint64_t original = GET(9);
     uint64_t tab = GET(23);
     uint64_t count = GET(24);
     double bounds[8];
@@ -368,50 +369,7 @@ static void windows(void) {
     renderingThumbnail = YES;
     CHECK(hg_tab_render(app, tab, 1) && labels >= 2 && quads >= 3);
     renderingThumbnail = NO;
-    KEY(14,3);
-    SEND(2,1,0,"ㅎ");
-    KEY(271,0);
-    uint64_t child = GET(22);
-    CHECK(child && child != UINT64_MAX && GET(2) == UINT64_MAX);
-    KEY(38,0);
-    CHECK(hg_use_window(app,child));
-    CHECK(GET(9) == original && GET(23) != tab && GET(24) == 1);
-    uint64_t other = GET(23);
-    INPUT("창 간 편집");
-    CHECK(hg_use_window(app,0) && GET(23) == tab);
-    CHECK([readKey(0) hasSuffix:@"창 간 편집"]);
-    KEY(6,0);
-    CHECK(hg_use_window(app,child) && ![readKey(0) hasSuffix:@"창 간 편집"]);
-    KEY(7,0);
-    CHECK([readKey(0) hasSuffix:@"창 간 편집"]);
-    KEY(140,0);
-    CHECK(!hg_drop_tab(app,other,UINT64_MAX,450,200));
-    CHECK(GET(24) == 1 && GET(21) == child);
-    CHECK(!hg_drop_tab(app,other,0,450,200));
-    CHECK(GET(24) == 1 && GET(21) == child && GET(23) == other);
-    CHECK(hg_drop_tab(app,other,0,bounds[2],bounds[3]));
-    CHECK(GET(24) == 0 && GET(22) == 0);
-    KEY(38,0);
-    CHECK(hg_close_window(app,child));
-    CHECK(GET(21) == 0 && GET(24) == count + 1 && GET(23) == other);
-    CHECK(!hg_use_window(app,child));
-    KEY(270,0);
-    uint64_t detached = GET(22);
-    CHECK(detached && detached != UINT64_MAX);
-    KEY(38,0);
-    CHECK(hg_use_window(app,detached) && GET(23) == other);
-    KEY(270,0);
-    KEY(38,0);
-    CHECK(hg_close_window(app,detached));
-    CHECK(GET(23) == other && GET(24) == count + 1);
-    KEY(101,other);
-    CHECK(GET(24) == count);
-    KEY(272,0);
-    CHECK(GET(24) == count + 1 && GET(23) == other && GET(9) == original);
-    KEY(101,other);
-    CHECK(GET(24) == count);
-    KEY(100,original);
-    KEY(140,0);
+    test_window_events(app);
 }
 
 uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH) {
@@ -443,6 +401,7 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
     KEY(5,0);
     CHECK(!GET(29));
     test_document_events(app, collection);
+    test_window_organizations(app, collection);
     KEY(33,0);
     return 73;
 }
@@ -456,6 +415,6 @@ int main(void) {
         assert(!blood_last_trap_code() && code == 73);
         blood_thread_leave();
         test_cleanup();
-        puts("Blood UI · 한글 · 실제 SQLite · 서식 · 탭과 분할 · 찾기 · 명령 팔레트 통합 통과");
+        puts("Blood UI · 한글 · 실제 SQLite · 서식 · 탭과 분할 · 찾기 · 명령 팔레트 · 창별 조직 통합 통과");
     }
 }

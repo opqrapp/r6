@@ -52,20 +52,22 @@ static void workspacePopoverChecks(uint64_t app) {
     uint64_t document = hg_query(app,9), tab = hg_query(app,23);
     uint64_t start = hg_query(app,0), length = hg_query(app,1);
     assert(document && tab && !findPart(app,155,0));
+    // The window's organization is the only owner, even when the account
+    // manages another one. A name alone enables creation.
     for (uint64_t count = 1; count <= 2; ++count) {
         assert(test_workspace_account(count));
         assert(hg_action(app,30,0,0,0,0,0,0,NULL,0));
         clickPart(app,155,0);
         assert(hg_query(app,13) == 540 && hg_query(app,9) == document);
-        NSDictionary *picker = findPart(app,546,0);
-        assert(count == 1 ? !picker : [picker[@"enabled"] boolValue]);
+        NSDictionary *picker = findPart(app,546,-1);
+        assert(!picker || ![picker[@"enabled"] boolValue]);
         assert([findPart(app,114,0)[@"enabled"] boolValue]);
         NSDictionary *create = findPart(app,128,0);
         assert(create && ![create[@"enabled"] boolValue]);
         const char *name = "세미나";
         assert(hg_action(app,3,0,0,UINT64_MAX,0,0,0,(const uint8_t *)name,strlen(name)));
         create = findPart(app,128,0);
-        assert(create && [create[@"enabled"] boolValue] == (count == 1));
+        assert(create && [create[@"enabled"] boolValue]);
         assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
         assert(!hg_query(app,13) && hg_query(app,9) == document && hg_query(app,23) == tab);
         assert(hg_query(app,0) == start && hg_query(app,1) == length);
