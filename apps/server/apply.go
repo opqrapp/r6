@@ -32,16 +32,7 @@ func (op operation) apply(ctx context.Context, tx *sql.Tx, dir string, generated
 		}
 		assets[a.Hash] = false
 	}
-	for _, c := range op.Changes {
-		if c.Asset != nil {
-			assets[*c.Asset] = true
-		}
-		if err := c.saveEntry(ctx, tx, op.ID); err != nil {
-			return err
-		}
-	}
-	// A link can refer to a page created later in the same batch.
-	files, err := checkEntries(ctx, tx)
+	files, err := op.saveEntries(ctx, tx, assets)
 	if err != nil {
 		return err
 	}
