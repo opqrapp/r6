@@ -22,6 +22,11 @@ priv fn save_settings(mut b: Backend, space: Workspace, document: u64, value: st
     needs { Defaults, Disk, SQLite } fails { Issue } {
     if value.len() >= 1048576 { fail invalid_entry() }
     let .Ok(json) = try std.json.decode<Map<str, std.json.Value>>(value) else { fail invalid_entry() }
+    // A tree-only save leaves pane slots, selection and device settings intact.
+    if json.len() == 1 && json.lookup("explorer") is .Some(tree) {
+        save_explorer_preferences(b, space, tree)?
+        return
+    }
     let available = Map.new<u64,str>()
     for entry in db_explorer_entries(space)? {
         let key = handle_for(mut b, space.key, entry.id)
@@ -58,7 +63,9 @@ priv fn save_settings(mut b: Backend, space: Workspace, document: u64, value: st
     if json.lookup("replacements") is .Some(rules) {
         setting_write(b.suite, "r6.editor.inputReplacements", rules.encode(), true)?
     }
+    let explorer = json.remove("explorer")
     setting_write(b.suite, "r6.blood.desktop.${space.id}", std.json.encode(json), true)?
+    if explorer is .Some(tree) { save_explorer_preferences(b, space, tree)? }
 }
 
 priv fn filter_locations(mut json: Map<str,std.json.Value>, valid: Set<u64>) fails { Issue } {
@@ -81,6 +88,10 @@ priv fn backend_preferences(mut b: Backend, save: bool, document: u64, data: str
     let space = current_space(b)?
     if save { save_settings(mut b, space, document, data)?; return "" }
     let json = settings_map(setting_read(b.suite, "r6.blood.desktop.${space.id}"))
+    let _ = json.remove("explorer")
+    if load_explorer_preferences(mut b, space) is .Some(tree) {
+        json.insert("explorer", preference_json(std.json.encode(tree))?)
+    }
     let font = setting_read(b.suite, "r6.editor.font")
     if (try std.json.decode<StoredFont>(font)) is .Ok(setting) {
         json.insert("font", std.json.Value.from_u64(setting.size))

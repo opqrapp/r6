@@ -1,0 +1,99 @@
+namespace outline
+
+priv fn explorer_preferences_fixture() -> Backend {
+    let group = AccountOrganization { id: "org", name: "조직", role: "owner" }
+    let first = Workspace { key: 1, id: "local", remote: "first", org: "org", name: "첫 공간", root: "", db: 0 }
+    let second = Workspace { key: 2, id: "", remote: "second", org: "org", name: "둘째 공간", root: "", db: 0 }
+    let other = Workspace { key: 3, id: "", remote: "third", org: "other", name: "다른 조직", root: "", db: 0 }
+    Backend { next_id: 4, active: 1, spaces: [first, second, other], api: AccountAPI { server: "server", user: "user" },
+              profile: AccountProfile { organizations: [group] } }
+}
+
+test "explorer order folds and scroll anchors survive new handles and a different active copy" {
+    let b = explorer_preferences_fixture()
+    let left = handle_for(mut b, 1, "folder")
+    let right = handle_for(mut b, 2, "folder")
+    let other = handle_for(mut b, 3, "hidden")
+    let tree = ExplorerPreferences {
+        spaces: [ExplorerPreferenceSpace { id: 2, open: true, folders: [right, left] },
+                 ExplorerPreferenceSpace { id: 3, open: true, folders: [other] },
+                 ExplorerPreferenceSpace { id: 1, open: false, folders: [left] }],
+        normal: TreeScrollPoint { offset: 4, primary: .Some(TreeScrollRow { space: 2, item: right, distance: 2 }) },
+        pinned: TreeScrollPoint { offset: 9, primary: .Some(TreeScrollRow { space: 1, item: 0, distance: 0 }),
+                                 fallback: .Some(TreeScrollRow { space: 3, item: other, distance: 1 }) },
+        isPinned: true
+    }
+    let data = encode_explorer(b, b.spaces[0], tree)
+    assert !data.contains("hidden") && !data.contains("둘째 공간")
+    let next = explorer_preferences_fixture()
+    next.next_id = 30
+    next.spaces[0].key = 12
+    next.spaces[1].key = 11
+    next.spaces[1].id = "downloaded"
+    next.active = 11
+    let active = next.spaces[1].clone()
+    assert explorer_setting_key(b, b.spaces[0]) == explorer_setting_key(next, active)
+    let .Some(restored) = decode_explorer(mut next, active, data) else { assert false; return }
+    assert restored.spaces.len() == 2 && restored.isPinned
+    assert restored.spaces[0].id == 11 && restored.spaces[0].open
+    assert restored.spaces[1].id == 12 && !restored.spaces[1].open
+    let folder = handle_for(mut next, 11, "folder")
+    assert restored.spaces[0].folders == [folder]
+    assert restored.spaces[1].folders == [handle_for(mut next, 12, "folder")]
+    assert restored.normal.primary is .Some(row) && row.item == folder && row.space == 11 && row.distance == 2
+    assert restored.pinned.primary is .Some(header) && header.item == 0 && header.space == 12
+    assert restored.pinned.offset == 9 && restored.pinned.fallback.is_none()
+    next.spaces[1].grant = "restricted"
+    let .Some(narrowed) = decode_explorer(mut next, active, data) else { assert false; return }
+    assert narrowed.spaces.len() == 1 && narrowed.spaces[0].id == 12 && narrowed.normal.primary.is_none()
+    let _ = next.library.denied.insert("first")
+    assert decode_explorer(mut next, active, data).is_none()
+    assert decode_explorer(mut next, active, "null").is_none()
+}
+
+test "explorer settings require the same server account and organization membership" {
+    let b = explorer_preferences_fixture()
+    let active = b.spaces[0].clone()
+    let key = explorer_setting_key(b, active)
+    assert key.is_some()
+    b.api.user = "other"
+    assert explorer_setting_key(b, active) != key
+    b.api.user = "user"
+    b.api.server = "another"
+    assert explorer_setting_key(b, active) != key
+    b.api.server = "server"
+    assert explorer_setting_key(b, b.spaces[2]).is_none()
+    b.profile.organizations.push(AccountOrganization { id: "other", name: "다른 조직", role: "owner" })
+    assert explorer_setting_key(b, b.spaces[2]) != key
+    let _ = b.library.pending_roles.insert("org")
+    assert explorer_setting_key(b, active).is_none()
+}
+
+test "a partial launch keeps unloaded workspace preferences without granting any handles" {
+    let b = explorer_preferences_fixture()
+    let folder = handle_for(mut b, 2, "deferred-folder")
+    let tree = ExplorerPreferences {
+        spaces: [ExplorerPreferenceSpace { id: 2, open: true, folders: [folder] },
+                 ExplorerPreferenceSpace { id: 1, open: true, folders: [] }],
+        normal: TreeScrollPoint { offset: 10, primary: .Some(TreeScrollRow { space: 2, item: folder, distance: 0 }) },
+        pinned: TreeScrollPoint { offset: 1 }
+    }
+    let data = encode_explorer(b, b.spaces[0], tree)
+    let next = explorer_preferences_fixture()
+    let active = next.spaces[0].clone()
+    next.spaces = [active.clone()]
+    next.refresh = 100
+    let .Some(partial) = decode_explorer(mut next, active, data) else { assert false; return }
+    assert partial.awaitingCatalog && partial.awaitingNormal && !partial.awaitingPinned
+    assert partial.spaces.len() == 1 && partial.normal.primary.is_none() && next.handles.is_empty()
+    partial.spaces[0].open = false
+    partial.pinned.offset = 3
+    let merged = encode_explorer(next, active, partial, data)
+    next.spaces.push(b.spaces[1].clone())
+    next.refresh = 0
+    let .Some(complete) = decode_explorer(mut next, active, merged) else { assert false; return }
+    assert !complete.awaitingCatalog && complete.spaces.len() == 2
+    assert complete.spaces[0].id == 2 && complete.spaces[0].open && !complete.spaces[1].open
+    assert complete.normal.primary is .Some(anchor) && anchor.space == 2 && anchor.item == complete.spaces[0].folders[0]
+    assert complete.pinned.offset == 3
+}
