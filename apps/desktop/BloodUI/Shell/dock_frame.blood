@@ -97,23 +97,6 @@ priv fn panel_button(mut f: ShellFrame, hit: Hit, name: str, label: str, size: f
     part(mut f, hit, label, BUTTON, false, true)
 }
 
-priv fn workspace_button(mut f: ShellFrame, x: f64, y: f64, end: f64, slot: f64) -> f64 {
-    let label = "새 워크스페이스"
-    let width = 106.0
-    // Leave room for the panel title after reserving refresh, close and optional restore.
-    if end - x < PANEL_TEXT_X + 32.0 + width {
-        let rect = area(end - slot, y, slot, 24.0)
-        panel_button(mut f, Hit { rect, op: .NewWorkspace }, "macwindow.badge.plus", label, 15.0)
-        return rect.x
-    }
-    let rect = area(end - width, y, width, 24.0)
-    let hovered = over_control(f, rect)
-    if hovered { fill_shell(mut f, inset_box(rect, 2.0), BROWSE_PICK, 4.0) }
-    caption(mut f, rect, "＋ 새 워크스페이스", PANEL_BODY_SIZE, BROWSE_INK, false, true)
-    part(mut f, Hit { rect, op: .NewWorkspace }, label, BUTTON, false, true)
-    rect.x
-}
-
 priv fn can_restore_tool(s: Shell, mode: u64) -> bool {
     if s.dock.other.icons.contains(mode) { return s.dock.other.previous.is_some() }
     s.dock.main.previous.is_some()
@@ -164,7 +147,9 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             end -= slot
             let rect = area(end, y, slot, 24.0)
             panel_button(mut f, Hit { rect, op: .ArchiveList }, "archivebox", "아카이브", 15.0)
-            end = workspace_button(mut f, r.x, y, end, slot)
+            end -= slot
+            let add = area(end, y, slot, 24.0)
+            panel_button(mut f, Hit { rect: add, op: .NewWorkspace }, "macwindow.badge.plus", "새 워크스페이스", 15.0)
         }
         let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, 24.0)
         part(mut f, Hit { rect, op: .DockTool, a: tool_arg(mode), b: .ShowTool }, title, BUTTON, true, true)
