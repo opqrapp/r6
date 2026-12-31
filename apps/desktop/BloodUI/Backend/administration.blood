@@ -63,18 +63,17 @@ priv fn admin_rows(mut b: Backend, document: u64) -> str {
     b.admin.actions = Map.new<u64, AdminTarget>()
     let detail = if b.offline { "오프라인 · 저장된 사본" } else { "" }
     let rows: Vec<PanelRow> = [PanelRow { title: "워크스페이스 새로 고침", detail, op: .RefreshWorkspaces }]
-    let away = if org_unselected(b) { "조직 선택 후 열기" } else { "다른 조직" }
+    if org_unselected(b) { rows.push(PanelRow { title: choose_org_issue().message }) }
     for group in b.profile.organizations.clone() {
+        if !org_allows(b, group.id) { continue }
         let title = organization_title(b.profile, group)
         if b.library.pending_roles.contains(group.id) {
             rows.push(PanelRow { title, detail: pending_role_issue().message })
             continue
         }
         let manage = !b.offline && group.role == "admin"
-        // Every organization is managed here, but a window opens and creates only in its own.
-        let here = org_allows(b, group.id)
         rows.push(PanelRow { title: title.clone() })
-        if manage && here {
+        if manage {
             let key = admin_target(mut b, .CreateWorkspace, document, group, .None)
             rows.push(PanelRow { title: "＋ $title에 새 공간", op: .CreateWorkspace, a: value_arg(key) })
         }
@@ -86,8 +85,8 @@ priv fn admin_rows(mut b: Backend, document: u64) -> str {
             let available = (!pending && !space.root.is_empty()) || (!b.offline && (pending || space.published))
             let action = if current { "현재 작업 공간" } else if pending { "등록 다시 시도" } else { "열기" }
             let status = if space.default_space { "기본 · " } else { "" }
-            status.push(if !here { away } else if available { action } else { "오프라인" })
-            let open = !current && available && here
+            status.push(if available { action } else { "오프라인" })
+            let open = !current && available
             rows.push(PanelRow { title: space.name.clone(), detail: status, op: if open { .OpenWorkspace } else { .Idle }, a: value_arg(space.key) })
             if !manage { continue }
             let .Ok(remote) = try remote_detail(b.available, space.remote) else { continue }
@@ -115,10 +114,10 @@ priv fn admin_validate(b: Backend, document: u64, query: PanelRequest) -> AdminT
         fail Issue { message: "워크스페이스 목록에서 다시 선택하세요." }
     }
     let op = query.command
-    // Recheck the admin membership and, for a new workspace, the window's organization.
+    // A different window may now be bound with the same selected document.
     if b.library.pending_roles.contains(target.group.id) || target.command != op || target.document != document ||
        managed_organization(b.profile, target.group.id) != .Some(target.group.clone()) ||
-       (op == .CreateWorkspace && !org_allows(b, target.group.id)) {
+       !org_allows(b, target.group.id) {
         fail Issue { message: "조직 또는 권한이 바뀌었습니다. 목록을 새로 고쳐 주세요." }
     }
     let title = query.text.trim()
