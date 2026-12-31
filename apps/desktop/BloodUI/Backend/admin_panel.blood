@@ -56,9 +56,9 @@ priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> st
         if issue.code != 409 || query.command != .SwitchOrganization || org_bound(b) == found.org {
             fail issue.clone()
         }
-        let choice = org_chosen(mut b, query, 0)?
-        b.sync.status = copy_conflict_notice()
-        return choice
+        // The next window binding replaces the sync status. Only the
+        // choosing window should receive this copy's recovery notice.
+        return org_chosen(mut b, query, 0, copy_conflict_notice())?
     }
     let .Ok(next) = opened else { fail invalid_entry() }
     let result = if query.command == .PreviewItem || query.command == .ActivateSpace { resolve_preview(b, query, next)? }

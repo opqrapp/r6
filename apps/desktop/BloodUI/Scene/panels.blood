@@ -4,7 +4,7 @@ namespace outline
 priv struct PanelState { rows: Vec<PanelRow> = [], pending: bool = false, switched: bool = false, jump: u64 = 0, line: u64 = 0,
     start: u64 = 0, length: u64 = 0, thread: u64 = 0
     activatedItem: u64 = 0, openedFile: u64 = 0
-    refreshAccess: bool = false
+    refreshAccess: bool = false, notice: str = ""
     transferredFrom: u64 = 0, transferredSpace: u64 = 0, transferred: Vec<u64> = []
 }
 

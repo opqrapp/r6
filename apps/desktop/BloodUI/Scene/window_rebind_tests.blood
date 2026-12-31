@@ -126,3 +126,31 @@ test "an organization reply invalidates sibling catalogs even when the revoked w
         assert forgot_results(app.shell) && !draws_text(app, "취소된 본문")
     }
 }
+
+test "only the choosing window keeps the copy conflict notice after other windows bind" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = organization_app()
+        let other = create_window(mut app)
+        assert other != 0
+        app.relocation = .Some(Relocation { owner: 0, organization: 9, document: 2 })
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"팀","selected":0,"entries":[],"activeOrganization":9}"#)
+        expect_store(.BindWindow, 9, .None, "0")
+        reply_store("0")
+        expect_store(.CancelSpacePreview, 0, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[2,11]")
+        expect_store(.ConfirmOrganization, 9, .None, "")
+        reply_store("1")
+        let reply = std.json.encode(PanelState { switched: true, notice: copy_conflict_notice() })
+        assert finish_relocation(mut app, true, reply) && StoreScript.finish() == 0
+        assert app.shell.message == copy_conflict_notice()
+        expect_store(.BindWindow, 8, .Value(11), "0")
+        reply_store("1")
+        assert enter_window(mut app, other) && !app.shell.message.contains("사본")
+        expect_store(.BindWindow, 9, .None, "0")
+        reply_store("0")
+        assert enter_window(mut app, 0) && StoreScript.finish() == 0
+        assert app.shell.message == copy_conflict_notice() && app.shell.catalog.activeOrganization == 9
+    }
+}

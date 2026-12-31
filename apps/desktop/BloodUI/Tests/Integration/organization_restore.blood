@@ -198,11 +198,15 @@ priv fn enter_past_broken(app: AppPaths, api: AccountAPI, profile: AccountProfil
         let .Err(denied) = try window_choice(mut b, 1, ours, 0) else { fail invalid_entry() }
         assert denied.code == 401 && b.active == home
         let _ = b.library.denied.remove(ids.plan)
-        assert window_choice(mut b, 1, ours, 0)?.switched && b.active == 0 && org_bound(b) == ids.team
+        let returning = window_choice(mut b, 1, ours, 0)?
+        assert returning.switched && b.active == 0 && org_bound(b) == ids.team
         let team = read_catalog(call_desktop(mut b, .Catalog)?)?
         assert team.activeSpace == 0 && team.spaces.len() == 2 && team.entries.is_empty()
         assert call_desktop(mut b, .BindWindow, ours, .None, "0")? == "0"
-        assert b.sync.status.contains("사본") && b.spaces[space_index(b, plan)?].db == 0
+        assert call_desktop(mut b, .BindWindow, mine, .Value(home), "0")? == "1"
+        assert !b.sync.status.contains("사본")
+        assert call_desktop(mut b, .BindWindow, ours, .None, "0")? == "0"
+        assert returning.notice == copy_conflict_notice() && b.spaces[space_index(b, plan)?].db == 0
         let .Err(mismatch) = try admin_request_offline(mut b, plan) else { fail invalid_entry() }
         assert mismatch.code == 409 && b.active == 0
     }

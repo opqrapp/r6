@@ -107,7 +107,7 @@ priv fn org_choice_space(b: Backend, query: PanelRequest) -> u64 fails { Issue }
 
 // Complete a choice that opens no other workspace: the bound one, or none.
 // Op 754 remembers it and op 52 ends its search once the window has installed it.
-priv fn org_chosen(mut b: Backend, query: PanelRequest, key: u64) -> str needs { Workers } fails { Issue } {
+priv fn org_chosen(mut b: Backend, query: PanelRequest, key: u64, notice: str = "") -> str needs { Workers } fails { Issue } {
     let .Some(group) = org_for_handle(b, query.target) else { fail lost_org_issue() }
     if key != 0 && key != b.active { fail invalid_entry() }
     if key == 0 {
@@ -115,7 +115,7 @@ priv fn org_chosen(mut b: Backend, query: PanelRequest, key: u64) -> str needs {
         org_enter(mut b, group.id)?
     }
     assert org_bound(b) == group.id
-    std.json.encode(PanelState { switched: true })
+    std.json.encode(PanelState { switched: true, notice: notice.clone() })
 }
 
 priv fn org_choice_key(b: Backend) -> str {

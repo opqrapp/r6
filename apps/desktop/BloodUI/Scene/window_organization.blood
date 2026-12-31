@@ -75,7 +75,7 @@ priv fn preferred_space(app: Editor, organization: u64) -> u64 {
 priv fn relocation_reply(ok: bool, data: str) -> (u64, str) {
     if !ok { return (0, data.clone()) }
     let .Ok(result) = try std.json.decode<PanelState>(data) else { return (0, "조직 전환 응답을 읽지 못했습니다.") }
-    if result.switched { return (2, "") }
+    if result.switched { return (2, result.notice.clone()) }
     if result.pending { return (1, "") }
     if result.rows.is_empty() { return (0, "") }
     let row: view PanelRow = result.rows[0]
@@ -99,7 +99,13 @@ priv fn finish_relocation(mut app: Editor, ok: bool, data: str) -> bool needs { 
     let reason = problem
     if phase == 2 && live {
         app.shell.message = ""
-        if adopt_organization(mut app, plan.organization) { return true }
+        if adopt_organization(mut app, plan.organization) {
+            if !reason.is_empty() {
+                if !app.shell.message.is_empty() { app.shell.message.push(" ") }
+                app.shell.message.push(reason)
+            }
+            return true
+        }
         reason = app.shell.message.clone()
     }
     if reason.is_empty() { reason = "조직을 전환하지 못했습니다. 이 창은 그대로입니다." }
