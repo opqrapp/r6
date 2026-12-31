@@ -106,21 +106,6 @@ priv fn document_find_sheet(mut app: Editor, move layout: Layout, pane: Viewport
     Sheet { local, tab: pane.tab, pane: pane.id, index, bounds: pane.rect, layout, scroll }
 }
 
-// Loading another revision or section can reset Input.version to the same
-// value. Retire every window's hit list before replacing the shared buffer.
-priv fn invalidate_buffer_find(mut app: Editor, id: u64) {
-    if app.shell.doc_find.document == id {
-        app.shell.doc_find.version = u64.MAX
-        app.shell.doc_find.original_folds.clear()
-    }
-    for window in mut app.windows {
-        if window.shell.doc_find.document == id {
-            window.shell.doc_find.version = u64.MAX
-            window.shell.doc_find.original_folds.clear()
-        }
-    }
-}
-
 // A click falls through to the normal editor hit test. Preserve the exact
 // projection and offset for that event, including the first row's clearance.
 // The editor clamps the offset again when it reflows after pointer_down.

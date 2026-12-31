@@ -5,6 +5,21 @@ priv struct InsertRequest { start: u64, len: u64, value: str }
 @derive(std.Json)
 priv struct InsertResult { body: str, catalog: str, selected: u64 }
 
+// A new revision or section can reuse both Input.version and row IDs.
+// Retire the old positions and command targets in every window sharing it.
+priv fn invalidate_buffer_state(mut app: Editor, id: u64) {
+    invalidate_window_buffer(mut app.shell, id)
+    for window in mut app.windows { invalidate_window_buffer(mut window.shell, id) }
+}
+
+priv fn invalidate_window_buffer(mut s: Shell, id: u64) {
+    if s.doc_find.document == id {
+        s.doc_find.version = u64.MAX
+        s.doc_find.original_folds.clear()
+    }
+    if s.menu.command is .Some(source) && source.document == id { cancel_pane_menu(mut s) }
+}
+
 priv fn collect_documents(mut app: Editor) needs { Store } {
     let ids = retained_handles(mut app)
     let _ = request(.RetainOpen, 0, .None, std.json.encode(ids))

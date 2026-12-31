@@ -124,7 +124,7 @@ priv fn recover_document(mut app: Editor, id: u64) -> bool needs { Store } {
     let start = if section { 8u64 } else { 0u64 }
     let .Some(input) = document_input(data[start..data.len()]) else { return false }
     let tokens = if app.shell.file { [] } else { document_tokens(id) }
-    invalidate_buffer_find(mut app, id)
+    invalidate_buffer_state(mut app, id)
     app.docs[i] = Buffer { id, input, section, tokens }
     app.shell.message = "저장된 버전을 다시 읽었습니다."
     true

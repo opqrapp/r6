@@ -132,7 +132,7 @@ test "reloading the same version drops stale positions even when the first resul
         assert app.shell.doc_find.total == 2
         let other = undo_editor(["회의"], 0)
         assert other.docs[1].input.version == app.docs[1].input.version
-        invalidate_buffer_find(mut app, 2)
+        invalidate_buffer_state(mut app, 2)
         app.docs[1].input = other.docs[1].input.clone()
         reflow(mut app)
         assert app.shell.doc_find.ordinal == 0 && app.shell.doc_find.total == 1

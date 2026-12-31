@@ -87,7 +87,7 @@ priv fn install_buffer(mut app: Editor, id: u64, existing: Option<u64>, data: st
     }
     let buffer = Buffer { id, input, section, tokens: document_tokens(id) }
     if existing is .Some(i) {
-        invalidate_buffer_find(mut app, id)
+        invalidate_buffer_state(mut app, id)
         app.docs[i] = move buffer
     }
     else { app.docs.push(move buffer) }

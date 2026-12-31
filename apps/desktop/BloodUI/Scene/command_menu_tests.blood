@@ -82,3 +82,34 @@ test "the owner and font lists keep the underlying panel and anchor above a bott
         assert fonts.shell.family == "나눔" && fonts.shell.sidebar == 22
     }
 }
+
+test "reloading a shared buffer retires language menus before another row can reuse its ID" {
+    provide { Store, GlyphMeasure } {
+        let app = empty_editor()
+        app.ready = true
+        app.writable = true
+        app.focused = true
+        app.shell = shell_fixture()
+        let original = sample("", "", [
+            Row { id: 1, depth: 0, text: "머리" },
+            Row { id: 2, depth: 1, text: "원본", style: CODE_STYLE, language: "swift" }
+        ], caret_at(1), [])
+        app.docs.push(Buffer { id: 2, input: move original.input })
+        reflow(mut app)
+        assert show_languages(mut app, 2)
+        assert create_window(mut app) != 0
+        app.windows[0].shell = app.shell.clone()
+        let replacement = sample("", "", [
+            Row { id: 1, depth: 0, text: "다른 머리" },
+            Row { id: 2, depth: 1, text: "새 본문", style: CODE_STYLE, language: "blood" }
+        ], caret_at(0), [])
+        invalidate_buffer_state(mut app, 3)
+        assert pane_menu_valid(app.shell) && pane_menu_valid(app.windows[0].shell)
+        invalidate_buffer_state(mut app, 2)
+        app.docs[1] = Buffer { id: 2, input: move replacement.input }
+        assert app.shell.menu.mode == .Idle && app.windows[0].shell.menu.mode == .Idle
+        assert !pane_menu_activate(mut app, 0, false, true)
+        assert app.docs[1].input.saved.tree.rows[1].text == "새 본문"
+        assert app.docs[1].input.saved.tree.rows[1].language == "blood"
+    }
+}
