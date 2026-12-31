@@ -95,6 +95,7 @@ void presentArchive(HGInputView *view, HGHostEffect effect, NSString *payload) {
     _summary = [self label:NSMakeRect(20, 103, 526, 88)];
     _notice = [self label:NSMakeRect(20, 53, 526, 46)];
     _notice.textColor = NSColor.systemRedColor;
+    _notice.selectable = YES;
     _nameInput = [self input:NSMakeRect(20, 130, 246, 24) prompt:@"새 이름 · 비우면 원래 이름"];
     _parentInput = [self input:NSMakeRect(273, 130, 273, 24) prompt:@"상위 컬렉션 이름 · 비우면 원래 위치"];
     _word = [self input:NSMakeRect(20, 20, 221, 26) prompt:@"확인 문구"];
@@ -137,7 +138,6 @@ void presentArchive(HGInputView *view, HGHostEffect effect, NSString *payload) {
         if (rows.count) [self.scroll.contentView scrollToPoint:NSZeroPoint];
         [self updateSummary];
     }
-    self.titleLabel.toolTip = self.titleLabel.stringValue;
     [self makeFirstResponder:self.word.hidden ? self.back : self.word];
 }
 
@@ -166,10 +166,10 @@ static NSString *workspaceShares(NSDictionary *item) {
         case ArchiveBrowse:
             if (self.filter.stringValue.length && !self.allVisibleSelected) {
                 self.selectAllButton.title = [NSString stringWithFormat:@"결과 %lu개 선택", self.rows.count];
-                self.selectAllButton.toolTip = [NSString stringWithFormat:@"검색 결과 전체 선택 (%lu)", self.rows.count];
+                self.selectAllButton.accessibilityHelp = [NSString stringWithFormat:@"검색 결과 전체 선택 (%lu)", self.rows.count];
             } else {
                 self.selectAllButton.title = self.allVisibleSelected ? @"선택 해제" : @"전체 선택";
-                self.selectAllButton.toolTip = nil;
+                self.selectAllButton.accessibilityHelp = nil;
             }
             self.selectAllButton.enabled = self.rows.count && !self.busy && self.scopeComplete;
             if (!self.scope.selectedItem.representedObject) {
@@ -284,7 +284,6 @@ static NSString *workspaceShares(NSDictionary *item) {
     [self setWaiting:NO];
     self.notice.stringValue = self.refreshMessage.length ?
         [NSString stringWithFormat:@"%@\n%@", self.refreshMessage, message] : message;
-    self.notice.toolTip = self.notice.stringValue;
     self.receipt = self.refreshMessage = nil;
 }
 
@@ -296,7 +295,6 @@ static NSString *workspaceShares(NSDictionary *item) {
         }
         [self setWaiting:NO];
         self.notice.stringValue = payload;
-        self.notice.toolTip = payload;
         return;
     }
     if (effect == HGEffectArchiveComplete) {
@@ -312,7 +310,6 @@ static NSString *workspaceShares(NSDictionary *item) {
             }
         }
         self.notice.stringValue = self.refreshMessage.length ? self.refreshMessage : @"목록을 새로고침하고 있습니다…";
-        self.notice.toolTip = self.notice.stringValue;
         self.reviewed.hidden = YES;
         self.mode = ArchiveBrowse;
         self.items = self.rows = @[];
@@ -345,6 +342,5 @@ static NSString *workspaceShares(NSDictionary *item) {
     }
     self.receipt = self.refreshMessage = nil;
     self.notice.stringValue = feedback;
-    self.notice.toolTip = feedback;
 }
 @end

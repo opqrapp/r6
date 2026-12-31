@@ -178,7 +178,7 @@ priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
         let enabled = !q.term.trim().is_empty() && !s.find.pending && !s.find.invalid && (!current || s.catalog.selected != 0)
         let ink = if !enabled { MUTED } else if pinned { BROWSE_TINT } else { BROWSE_NOTE }
         symbol(mut f, pin, if pinned { "pin.fill" } else { "pin" }, 13.0, ink)
-        part(mut f, Hit { rect: pin, op: .PinSearch }, "검색어 고정", BUTTON, pinned, enabled)
+        part(mut f, Hit { rect: pin, op: .PinSearch }, "검색어 고정", BUTTON, pinned, enabled, .IconOnly)
     }
     let filters = area(pin.x + 24.0, top, 24.0, FIND_TOOL_HEIGHT)
     panel_button(mut f, Hit { rect: filters, op: .FindOption, a: .SearchFilters }, "slider.horizontal.3", "검색 필터", 13.0)

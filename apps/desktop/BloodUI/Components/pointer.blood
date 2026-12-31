@@ -14,35 +14,10 @@ priv fn over_control(f: ShellFrame, r: Box) -> bool {
     rect.contains(f.pointer.x.to_f32(), f.pointer.y.to_f32())
 }
 
-priv fn control_help(s: Shell, hit: Hit) -> str {
-    if space_menu_button(hit.op) { return "항목 메뉴" }
-    match hit.op {
-        .Sidebar => if hit.a == .CloseSidebar || hit.b == .HideTool { "패널 닫기" } else { side_title(sidebar_tool(hit.a)) }
-        .DockTool => rail_label(s, sidebar_tool(hit.a))
-        .CloseTab => "탭 닫기"
-        .SplitPane => if hit.a == .Right { "오른쪽으로 분할" } else { "아래로 분할" }
-        .NewTab => if hit.b == .NewDocument { "새 문서" } else { "새 탭" }
-        .Account => "계정 메뉴"
-        .ToggleCompleted => "완료된 항목 숨기기"
-        .NextTab => "앞으로"
-        .PreviousTab => "뒤로"
-        .ToggleFavorite => "즐겨찾기 전환"
-        .RemovePin => "즐겨찾기에서 삭제"
-        .Palette => "명령 팔레트  ${binding_label(effective_keys(s), .Palette, .None)}"
-        .NewDocument | .SpaceNewDocument => "새 문서"
-        .ArchiveList => "아카이브"
-        .NewWorkspace => "새 워크스페이스"
-        .NewCollection | .SpaceNewCollection => "새 컬렉션"
-        .MoreMenu => "더 보기"
-        .TabList => "탭 및 패널"
-        .ResizeSplit | .ResizeSidebar | .DockDivider => "드래그하여 크기 조절"
-        .ExplorerMenu => "항목 메뉴"
-        .PinSearch => "검색어 고정 전환"
-        .TogglePreview => if s.find.history { "최근 문서" } else { "검색 기록" }
-        .ClearSearch => "검색어 지우기"
-        .OpenDocument | .ToggleCollection | .OpenFile => document_name(s, arg_value(hit.a))
-        _ => ""
-    }
+priv fn control_help(s: Shell, p: Part) -> str {
+    if !p.enabled || p.content != .IconOnly { return "" }
+    if p.op == .Palette { return "명령 팔레트  ${binding_label(effective_keys(s), .Palette, .None)}" }
+    p.label.clone()
 }
 
 priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
@@ -53,7 +28,7 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     app.shell.pointer.y = y
     let revealed = reveal_track(mut app, x, y, down)
     let target: Option<Hit> = .None
-    let label = ""
+    let help = ""
     if entry {
         let frame = entry_frame(app)
         target = shell_hit(frame, x, y)
@@ -61,26 +36,14 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
         let frame = shell_frame(app.shell, app.width, app.height)
         let pick = shell_pick(frame, x, y)
         target = pick.hit
-        if pick.part is .Some(i) {
-            let p: view Part = frame.parts[i]
-            if p.group == SHORTCUT_CONTROLS {
-                label = p.label.clone()
-                if p.op == .ChangeShortcut && shortcut_draft_for(app.shell, arg_value(p.a)) is .Some(draft) {
-                    label.push(" · 초안 ${shortcut_label(draft.stroke, true)}")
-                }
-            } else if target.is_some() && (app.shell.gallery.active || overlay_mode(app.shell)) {
-                label = p.label.clone()
-            } else if target is .Some(hit) && p.role <= RADIO && p.op == hit.op && p.a == hit.a && p.b == hit.b {
-                // Preserve shortcut and history hints that include extra context.
-                if p.op != .Palette && p.op != .DockTool && p.op != .TogglePreview { label = p.label.clone() }
-            }
-        }
+        if pick.part is .Some(i) { help = control_help(app.shell, frame.parts[i]) }
     }
     if !entry && format_hit(app, x, y) is .Some(p) {
         target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
-        label = p.label.clone()
+        help = control_help(app.shell, p)
     } else if !entry && page_hit(app, x, y) is .Some(p) {
         target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
+        help = control_help(app.shell, p)
     }
     let changed = target.is_some() != app.shell.pointer.target.is_some() || app.shell.pointer.down != down
     if target is .Some(hit) && app.shell.pointer.target is .Some(old) {
@@ -88,8 +51,7 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
                   hit.rect.x != old.rect.x || hit.rect.y != old.rect.y ||
                   hit.rect.w != old.rect.w || hit.rect.h != old.rect.h
     }
-    if !changed && (label.is_empty() || label == app.shell.pointer.help) { return revealed }
-    let help = if !label.is_empty() { label.clone() } else if target is .Some(hit) { control_help(app.shell, hit) } else { "" }
+    if !changed && help == app.shell.pointer.help { return revealed }
     app.shell.pointer = ControlPointer { x, y, down, help, target }
     true
 }

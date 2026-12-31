@@ -8,10 +8,15 @@ priv const RADIO: u64 = 3
 priv const TAB_ITEM: u64 = 4
 priv const LIST_ITEM: u64 = 5
 
+// The same command may have a visible caption in one layout and only an icon in another.
+@derive(Copy, Eq)
+priv enum ControlContent { Standard, IconOnly }
+
 priv struct Part {
     group: u64
     role: u64
     label: str
+    content: ControlContent = .Standard
     op: CommandOp
     a: CommandArg
     b: CommandArg
@@ -24,7 +29,9 @@ priv struct Part {
     focused: bool = false
 }
 
-priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, available: bool) {
+priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, available: bool,
+             content: ControlContent = .Standard) {
+    assert content != .IconOnly || role == BUTTON || role == SWITCH
     let r = Box { y: hit.rect.y + f.lift, ..hit.rect }
     if r.w <= 0.0 || r.h <= 0.0 { return }
     let enabled = available && !(f.block_shortcut_input && shortcut_needs_input(hit.op, hit.b))
@@ -44,7 +51,7 @@ priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, 
             f.draws[i].control = .Some((stop, f.lift))
         }
     }
-    f.parts.push(Part { group: f.group, role, label: name.clone(), op: hit.op, a: hit.a, b: hit.b,
+    f.parts.push(Part { group: f.group, role, content, label: name.clone(), op: hit.op, a: hit.a, b: hit.b,
                         x: r.x, y: r.y, w: r.w, h: r.h, enabled, selected })
 }
 

@@ -126,8 +126,6 @@ priv struct Editor {
     attachment: Option<AttachmentTarget> = .None
     resizing: Option<ImageDrag> = .None
     hover: Option<u64> = .None
-    hidden_hint: u64 = 0
-    hidden_hint_width: f64 = 0.0
     grip: Option<Hit> = .None
 }
 
@@ -175,7 +173,6 @@ priv fn set_scroll(mut app: Editor, requested: f64) needs { GlyphMeasure } {
     let next = std.f64.clamp(requested, 0.0, limit)
     if app.scroll != next {
         app.scroll_ticks = 2
-        app.hidden_hint = 0
         app.layout.hover_row = 0
     }
     app.scroll = next
@@ -201,7 +198,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     let previous_tab = app.view_tab
     app.docs[old].offset = app.scroll
     let tab = current_tab(app.shell)
-    if tab != previous_tab { app.hover = .None; app.layout.hover_row = 0; app.hidden_hint = 0 }
+    if tab != previous_tab { app.hover = .None; app.layout.hover_row = 0 }
     // A field opened over the same tab and document keeps that view for a switch made meanwhile.
     if old != 0 && tab == previous_tab && app.shell.field != .Idle && app.docs[old].id == app.shell.catalog.selected {
         remember_view(mut app)

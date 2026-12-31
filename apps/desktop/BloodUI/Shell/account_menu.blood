@@ -114,7 +114,7 @@ priv fn account_profile(mut f: ShellFrame, s: Shell, body: Box) {
     let save = columns[3]
     let enabled = !s.query.trim().is_empty()
     symbol(mut f, save, "checkmark", 13.0, if enabled { ACCENT } else { MUTED })
-    part(mut f, Hit { rect: save, op: .Submit }, "확인", BUTTON, false, enabled)
+    part(mut f, Hit { rect: save, op: .Submit }, "확인", BUTTON, false, enabled, .IconOnly)
     let cancel = columns[4]
     pane_button(mut f, Hit { rect: cancel, op: .Account, a: .AccountBack, b: .CancelAccount }, "xmark", "취소", 12.0, false)
     account_label(mut f, rows[4], 0.0, "이 Mac에서만 표시됩니다.")

@@ -129,7 +129,6 @@ priv fn draw_editor_overlay(mut out: Vec<Draw>, app: Editor) {
         return
     }
     if app.row_drag.is_some() { return }
-    draw_hidden_hint(mut out, app)
     if app.shell.file { return }
     draw_image_tools(mut out, app)
 }

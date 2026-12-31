@@ -191,10 +191,7 @@ pub fn hover_image(h: u64, x: f64, y: f64) -> bool {
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
         let next = hovered_image(app, x, y)
         let row = hover_grip(app, x, y)
-        let hidden = hidden_bullet(app, x, y)
-        if app.hover == next && app.layout.hover_row == row && app.hidden_hint == hidden { return false }
-        if app.hidden_hint != hidden { app.hidden_hint_width = 0.0 }
-        app.hidden_hint = hidden
+        if app.hover == next && app.layout.hover_row == row { return false }
         app.layout.hover_row = row
         app.hover = next
         true

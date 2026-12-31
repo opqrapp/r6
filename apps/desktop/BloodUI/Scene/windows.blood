@@ -26,8 +26,6 @@ priv struct ParkedWindow {
     row_copy: bool = false
     side_drag: bool = false
     hover: Option<u64> = .None
-    hidden_hint: u64 = 0
-    hidden_hint_width: f64 = 0.0
     grip: Option<Hit> = .None
     dragging: bool = false
     text_drag: Option<TextDrag> = .None
@@ -91,8 +89,6 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     std.mem.swap(mut app.row_copy, mut other.row_copy)
     std.mem.swap(mut app.side_drag, mut other.side_drag)
     std.mem.swap(mut app.hover, mut other.hover)
-    std.mem.swap(mut app.hidden_hint, mut other.hidden_hint)
-    std.mem.swap(mut app.hidden_hint_width, mut other.hidden_hint_width)
     std.mem.swap(mut app.grip, mut other.grip)
     std.mem.swap(mut app.dragging, mut other.dragging)
     std.mem.swap(mut app.text_drag, mut other.text_drag)

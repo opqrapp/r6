@@ -11,7 +11,7 @@ priv fn fixed_label(op: CommandOp) -> str {
 priv fn shortcut_icon(mut f: ShellFrame, r: Box, name: str, symbol_name: str, op: CommandOp, a: CommandArg) {
     selection_surface(mut f, r, false)
     symbol(mut f, r, symbol_name, 16.0, SECONDARY)
-    part(mut f, Hit { rect: r, op, a, b: default_option(op) }, name, BUTTON, false, true)
+    part(mut f, Hit { rect: r, op, a, b: default_option(op) }, name, BUTTON, false, true, .IconOnly)
 }
 
 priv fn shortcut_symbols(value: str) -> Vec<str> {
@@ -168,7 +168,7 @@ priv fn shortcut_toolbar(mut f: ShellFrame, s: Shell, r: Box) {
     } else {
         selection_surface(mut f, keys, false)
         symbol(mut f, keys, "keyboard", 16.0, BROWSE_NOTE)
-        part(mut f, Hit { rect: keys, op: .ShortcutOptions, b: .RecordSearch }, "키로 찾기", BUTTON, false, true)
+        part(mut f, Hit { rect: keys, op: .ShortcutOptions, b: .RecordSearch }, "키로 찾기", BUTTON, false, true, .IconOnly)
     }
     let y = r.y + 76.0
     let mine = s.key_filter == "@source:user"

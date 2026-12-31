@@ -5,7 +5,7 @@ priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
     let face = deskui.button_face(f.style, .Ghost, contact(f, rect), on)
     draw_face(mut f, inset_box(rect, 1.0), face)
     symbol(mut f, rect, icon, size, if on && f.style == .Figma { BROWSE_SELECTED } else { view_tone(face.ink) }, .Tool)
-    part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true)
+    part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true, .IconOnly)
 }
 
 priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
@@ -38,7 +38,7 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     }
     if s.catalog.account.is_empty() { symbol(mut f, icon, "person.crop.circle", 24.0, SECONDARY) }
     else { account_badge(mut f, s.catalog.badge, icon) }
-    part(mut f, account, "계정 메뉴", BUTTON, false, true)
+    part(mut f, account, "계정 메뉴", BUTTON, false, true, .IconOnly)
     area(start, 0.0, std.f64.max(0.0, tools - 6.0 - start), TITLE_BAR_HEIGHT)
 }
 

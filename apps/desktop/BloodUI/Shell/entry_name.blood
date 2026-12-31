@@ -37,7 +37,7 @@ priv fn name_action(mut f: ShellFrame, r: Box, save: bool, enabled: bool) {
     if enabled { selection_surface(mut f, r, false) }
     symbol(mut f, r, if save { "checkmark" } else { "xmark" }, 13.0, color)
     let hit = Hit { rect: r, op: if save { .Submit } else { .Dismiss } }
-    part(mut f, hit, if save { "이름 확인" } else { "취소" }, BUTTON, false, enabled)
+    part(mut f, hit, if save { "이름 확인" } else { "취소" }, BUTTON, false, enabled, .IconOnly)
 }
 
 priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {

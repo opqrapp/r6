@@ -121,7 +121,7 @@ priv fn icon_button(mut f: ShellFrame, r: Box, icon: str, op: CommandOp, a: Comm
     let ink = if on && f.style == .Figma { BROWSE_SELECTED } else { view_tone(face.ink) }
     let size = if icon == "xmark" { 11.0 } else if r.h <= 26.0 { 14.0 } else { 16.0 }
     symbol(mut f, r, icon, size, ink, .Tool)
-    part(mut f, Hit { rect: r, op, a }, icon_label(icon, op, a), BUTTON, on, true)
+    part(mut f, Hit { rect: r, op, a }, icon_label(icon, op, a), BUTTON, on, true, .IconOnly)
 }
 
 priv fn keycap(mut f: ShellFrame, r: Box, text: str) {

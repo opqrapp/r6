@@ -48,6 +48,7 @@ static NSTextField *reviewLabel(NSDictionary *item, CGFloat width, ArchiveMode m
         NSButton *box = [NSButton checkboxWithTitle:browse ? item[@"name"] : @"" target:self action:@selector(toggle:)];
         box.frame = NSMakeRect(6, height - 24, browse ? width - 108 : 22, 22);
         box.accessibilityLabel = item[@"name"];
+        if (browse) box.accessibilityHelp = detail.stringValue;
         box.tag = row;
         box.enabled = available;
         box.state = [self.checked containsObject:item[@"key"]] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -57,7 +58,6 @@ static NSTextField *reviewLabel(NSDictionary *item, CGFloat width, ArchiveMode m
         detail.textColor = NSColor.secondaryLabelColor;
         detail.frame = NSMakeRect(25, 4, width - 126, 20);
         detail.lineBreakMode = NSLineBreakByTruncatingTail;
-        line.toolTip = [NSString stringWithFormat:@"%@\n%@", item[@"name"], detail.stringValue];
         NSButton *restore = [NSButton buttonWithTitle:@"복원…" target:self action:@selector(restore:)];
         restore.frame = NSMakeRect(width - 92, 9, 87, 32);
         restore.tag = row;
@@ -103,7 +103,6 @@ static NSTextField *reviewLabel(NSDictionary *item, CGFloat width, ArchiveMode m
     if (self.mode != ArchiveBrowse) return;
     self.titleLabel.stringValue = self.scope.selectedItem.representedObject ?
         [NSString stringWithFormat:@"%@ · 아카이브 %lu개", self.scope.title, self.scopeCount] : @"아카이브";
-    self.titleLabel.toolTip = self.titleLabel.stringValue;
     self.notice.stringValue = @"";
     self.checked = [NSMutableSet set];
     NSMutableArray *rows = [NSMutableArray array];
@@ -174,7 +173,7 @@ static NSTextField *reviewLabel(NSDictionary *item, CGFloat width, ArchiveMode m
     NSMenuItem *item = [menu addItemWithTitle:@"이 아카이브 비우기…" action:@selector(emptyScope) keyEquivalent:@""];
     item.target = self;
     item.enabled = !self.busy && self.scopeComplete && self.rows.count && !self.filter.stringValue.length;
-    if (!item.enabled) item.toolTip = @"검색을 해제하고 모든 항목의 삭제 권한을 확인하세요.";
+    if (!item.enabled) item.accessibilityHelp = @"검색을 해제하고 모든 항목의 삭제 권한을 확인하세요.";
     [menu popUpMenuPositioningItem:nil atLocation:NSZeroPoint inView:button];
 }
 

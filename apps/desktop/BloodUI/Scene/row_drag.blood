@@ -16,7 +16,6 @@ priv fn press_row_handle(mut app: Editor, id: u64, grip: u64, e: Event) -> bool 
     assert grip == BULLET_GRIP || grip == DISCLOSURE_GRIP
     stop_row_drag(mut app)
     app.text_drag = .None
-    app.hidden_hint = 0
     app.layout.hover_row = 0
     let .Some(entry) = app.layout.cache.get_view(id) else { return false }
     let index = app.layout.lines[entry.first].row.index

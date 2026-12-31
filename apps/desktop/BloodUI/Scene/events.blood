@@ -47,7 +47,6 @@ priv fn pointer_down(mut app: Editor, e: Event) -> bool {
     app.row_drag = .None
     app.row_target = .None
     app.row_copy = false
-    app.hidden_hint = 0
     app.row_dragged = false
     app.row_disclosure = false
     if !inside(app, e.x, e.y) { return false }

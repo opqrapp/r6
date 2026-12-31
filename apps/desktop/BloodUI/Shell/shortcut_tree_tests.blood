@@ -134,7 +134,7 @@ test "persistent shortcut notices leave group and assignment controls available"
     assert y >= panel.y + 76.0 && y < shortcut_table(panel).y
 }
 
-test "a long two-step binding leaves the command visible and retains the full tooltip" {
+test "a long two-step binding leaves the command visible and retains the full accessibility label" {
     let s = shortcut_table_fixture()
     let key = "⌃⌥⇧⌘PageDown ⌃⌥⇧⌘PageDown"
     s.key_items[0].title = "긴 키 조합"

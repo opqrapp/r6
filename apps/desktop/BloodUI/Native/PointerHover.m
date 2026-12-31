@@ -78,10 +78,6 @@
         [self performSelector:@selector(showControlHint) withObject:nil afterDelay:0.15];
     }
     BOOL updated = hg_hover_image(self.handle, menu ? -1 : p.x, menu ? -1 : p.y);
-    if (updated && !menu) {
-        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showHiddenHint) object:nil];
-        [self performSelector:@selector(showHiddenHint) withObject:nil afterDelay:0.2];
-    }
     if (updated || changed) [self paint];
 }
 
@@ -89,12 +85,6 @@
     if (!self.window.keyWindow || !self.handle || hg_pane_menu_state(self.handle) != 2) return;
     NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
     if (hg_control_pointer(self.handle, p.x, p.y, false)) [self paint];
-}
-
-- (void)showHiddenHint {
-    if (!self.window.keyWindow || !self.handle || hg_pane_menu_state(self.handle)) return;
-    NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
-    if (hg_hidden_hint(self.handle, p.x, p.y)) [self paint];
 }
 
 - (void)mouseExited:(NSEvent *)event {

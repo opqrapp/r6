@@ -46,7 +46,7 @@ priv fn detail_header(mut f: ShellFrame, r: Box, title: str) {
     let close = control_plate(f.style, area(r.x + r.w - 35.0, r.y + 5.0, 28.0, 28.0))
     selection_surface(mut f, close, false)
     symbol(mut f, close, "xmark", 13.0, SECONDARY)
-    part(mut f, Hit { rect: close, op: .Dismiss, b: .CloseOverlay }, "닫기", BUTTON, false, true)
+    part(mut f, Hit { rect: close, op: .Dismiss, b: .CloseOverlay }, "닫기", BUTTON, false, true, .IconOnly)
     fill_shell(mut f, area(r.x, r.y + 37.0, r.w, 1.0), BORDER, 0.75)
 }
 

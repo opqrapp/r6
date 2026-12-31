@@ -20,12 +20,12 @@ test "moving between adjacent split buttons hides the old hint and rejects its l
         let y = right.y + right.h * 0.5
         assert track_controls(mut app, x, y, false)
         let out = Vec.new<Draw>()
-        draw_control_hint(mut out, app, [])
+        draw_control_hint(mut out, app, frame.parts)
         assert out.is_empty()
         assert reveal_control_hint(mut app, x, y)
         assert !track_controls(mut app, x + 1.0, y, false)
         assert app.shell.pointer.hint_width > 0.0
-        draw_control_hint(mut out, app, [])
+        draw_control_hint(mut out, app, frame.parts)
         assert out.len() == 2 && out[1].text == "오른쪽으로 분할"
         assert out[0].color == UI3_MENU_SURFACE && out[0].rect.h == 24.0 && out[0].radius == 5.0
         assert out[1].color == UI3_MENU_INK && out[1].rect.x == out[0].rect.x + 8.0
@@ -35,13 +35,13 @@ test "moving between adjacent split buttons hides the old hint and rejects its l
         assert app.shell.pointer.hint_width == 0.0
         assert reveal_control_hint(mut app, next, y)
         let second = Vec.new<Draw>()
-        draw_control_hint(mut second, app, [])
+        draw_control_hint(mut second, app, frame.parts)
         assert second.len() == 2 && second[1].text == "아래로 분할"
 
         assert track_controls(mut app, -1.0, -1.0, false)
         assert !reveal_control_hint(mut app, next, y)
         let after = Vec.new<Draw>()
-        draw_control_hint(mut after, app, [])
+        draw_control_hint(mut after, app, frame.parts)
         assert after.is_empty()
     }
 }
@@ -75,29 +75,36 @@ test "explorer refresh uses its accessible label when no shortcut hint exists" {
     }
 }
 
-test "each visible workspace button reveals a hint and clears it over the editor" {
+test "workspace icons show hints while labeled buttons and rows keep their actions without hints" {
     provide { GlyphMeasure } {
         let app = control_hint_fixture()
         app.shell = tree_shell_fixture()
         let frame = shell_frame(app.shell, app.width, app.height)
         app.bounds = frame.panes[0].rect
         let checked = 0u64
+        let rows = 0u64
         for p in frame.parts {
-            if !p.enabled || p.role > RADIO { continue }
+            if !p.enabled { continue }
             let x = p.x + p.w * 0.5
             let y = p.y + p.h * 0.5
             let .Some(hit) = shell_hit(frame, x, y) else { continue }
             if hit.op != p.op || hit.a != p.a || hit.b != p.b { continue }
             assert track_controls(mut app, x, y, false)
+            if p.content != .IconOnly {
+                assert !reveal_control_hint(mut app, x, y) && app.shell.pointer.help.is_empty()
+                assert app.shell.pointer.target is .Some(t) && t.op == p.op
+                rows += 1
+                continue
+            }
             assert reveal_control_hint(mut app, x, y)
             let out = Vec.new<Draw>()
-            draw_control_hint(mut out, app, [])
+            draw_control_hint(mut out, app, frame.parts)
             assert out.len() == 2 && !out[1].text.is_empty()
             assert track_controls(mut app, app.bounds.x + 40.0, app.bounds.y + 50.0, false)
             assert app.shell.pointer.hint_width == 0.0 && app.shell.pointer.help.is_empty()
             checked += 1
         }
-        assert checked >= 8
+        assert checked >= 8 && rows > 0
     }
 }
 
@@ -157,4 +164,75 @@ test "entry View tracks hover and press while locked and never targets the docum
     assert app.shell.pointer.target.is_none() && !entry_frame(app).parts[0].enabled
     assert track_controls(mut app, -1.0, -1.0, false)
     assert !app.shell.pointer.down && app.shell.pointer.target.is_none()
+}
+
+test "a shortcut panel action only explains its compact icon presentation" {
+    let s = shell_fixture()
+    s.key_panel.list_focus = true
+    let compact = ShellFrame {}
+    let wide = ShellFrame {}
+    let rect = area(0.0, 0.0, 200.0, 24.0)
+    shortcut_title_actions(mut compact, s, rect, 108.0, 0.0)
+    shortcut_title_actions(mut wide, s, rect, 200.0, 0.0)
+    let icon = compact.parts[0].clone()
+    let text = wide.parts[0]
+    assert icon.op == text.op && icon.a == text.a && icon.b == text.b
+    assert icon.label == "본문으로" && text.label == icon.label
+    assert control_help(s, icon) == icon.label && control_help(s, text).is_empty()
+    icon.enabled = false
+    assert control_help(s, icon).is_empty()
+}
+
+test "selection tools explain icons and clear the hint for labeled styles and heading captions" {
+    provide { GlyphMeasure } {
+        let app = selection_fixture()
+        app.shell.format.rows = true
+        let assert .Some(bar) = format_bar(app)
+        let frame = format_frame(app, bar)
+        assert frame.parts[0].a == .Bold && frame.parts[6].op == .FormatMenu
+        assert frame.parts[7].a == .Body && frame.parts[10].a == .Heading1
+        for i in [0u64, 7, 6, 10] {
+            let p: view Part = frame.parts[i]
+            let x = p.x + p.w * 0.5
+            let y = p.y + p.h * 0.5
+            assert track_controls(mut app, x, y, false)
+            assert app.shell.pointer.target is .Some(t) && t.op == p.op && t.a == p.a
+            let icon = p.op == .InlineStyle || p.op == .FormatMenu
+            assert reveal_control_hint(mut app, x, y) == icon
+            if icon {
+                assert app.shell.pointer.help == p.label && app.shell.pointer.hint_width > 0.0
+            } else {
+                assert app.shell.pointer.help.is_empty() && app.shell.pointer.hint_width == 0.0
+            }
+        }
+    }
+}
+
+test "a labeled replacement under a stationary pointer cannot paint an old icon hint" {
+    provide { GlyphMeasure } {
+        let app = control_hint_fixture()
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let r = tree_row(frame, .MoreMenu, 0)
+        let x = r.x + r.w * 0.5
+        let y = r.y + r.h * 0.5
+        assert track_controls(mut app, x, y, false)
+        assert reveal_control_hint(mut app, x, y)
+        let assert .Some(i) = action_at(frame.parts, x, y)
+        frame.parts[i].content = .Standard
+        let out = Vec.new<Draw>()
+        draw_control_hint(mut out, app, frame.parts)
+        assert out.is_empty()
+    }
+}
+
+test "the slash command suggestion keeps its action without a tooltip" {
+    provide { GlyphMeasure } {
+        let app = page_choice_fixture()
+        let assert .Some(r) = page_button(app)
+        let x = r.x + 8.0
+        let y = r.y + 8.0
+        assert track_controls(mut app, x, y, false)
+        assert app.shell.pointer.target is .Some(t) && t.op == .NewPage
+        assert app.shell.pointer.help.is_empty() && !reveal_control_hint(mut app, x, y)
+    }
 }

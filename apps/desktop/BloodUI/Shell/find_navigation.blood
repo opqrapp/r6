@@ -6,7 +6,7 @@ priv fn find_arrow(mut f: ShellFrame, r: Box, up: bool, enabled: bool) {
     let hit = Hit { rect: r, op: .MoreResults, a: if up { .PreviousResult } else { .NextResult } }
     if enabled { selection_surface(mut f, r, false) }
     symbol(mut f, r, icon, 12.0, if enabled { SECONDARY } else { MUTED })
-    part(mut f, hit, label, BUTTON, false, enabled)
+    part(mut f, hit, label, BUTTON, false, enabled, .IconOnly)
 }
 
 priv fn find_arrows(mut f: ShellFrame, s: Shell, x: f64, y: f64) {

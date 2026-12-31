@@ -35,6 +35,11 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
     let p: view ControlPointer = app.shell.pointer
     if !app.focused || p.down || app.shell.menu.mode != .Idle || app.switching { return }
     if p.hint_width > 0.0 && p.target is .Some(hit) {
+        // A layout change can replace an icon without a mouse-moved event.
+        let .Some(i) = action_at(parts, p.x, p.y) else { return }
+        let button: view Part = parts[i]
+        if button.content != .IconOnly || button.op != hit.op || button.a != hit.a || button.b != hit.b ||
+           button.x != hit.rect.x || button.y != hit.rect.y || button.w != hit.rect.w || button.h != hit.rect.h { return }
         draw_hint_box(mut out, app, hit.rect, p.help, p.hint_width)
         return
     }
@@ -44,7 +49,7 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
     if op != .NewWorkspace && op != .NewDocument && op != .NewCollection && op != .SpaceNewDocument && op != .SpaceNewCollection { return }
     let .Some(i) = focus_index(parts, focus.stop) else { return }
     let button: view Part = parts[i]
-    if !button.focused { return }
+    if !button.focused || button.content != .IconOnly { return }
     let width = units(button.label).to_f64() * 11.0 + 2.0 * hint_padding(app.shell.theme.style)
     draw_hint_box(mut out, app, part_rect(button), button.label, width)
 }

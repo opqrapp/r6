@@ -114,13 +114,15 @@ priv fn format_tool(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
         let alpha = if on && hover { 0.30 } else if on || f.pointer.down { 0.23 } else { 0.14 }
         f.draws.push(Draw { rect: inset_box(r, 2.0), radius: 6.0, color, opacity: alpha })
     }
+    let content: ControlContent = .IconOnly
     if hit.op == .FormatMenu {
         format_rows_icon(mut f, r, on, color)
     } else if icon.is_empty() {
+        content = .Standard
         caption(mut f, r, "H${style_index(hit.a)}", navigation_size(f.style), color, true, true)
     } else { symbol(mut f, r, icon, size, color, .Tool) }
     if mixed { fill_shell(mut f, area(r.x + r.w * 0.5 - 5.0, r.y + r.h - 6.0, 10.0, 2.0), color, 1.0) }
-    part(mut f, hit, label, if hit.op == .InlineStyle { SWITCH } else { BUTTON }, on, enabled)
+    part(mut f, hit, label, if hit.op == .InlineStyle { SWITCH } else { BUTTON }, on, enabled, content)
 }
 
 // Match the editor's capital T and paragraph strokes, including the

@@ -161,11 +161,11 @@ test "space title and commands share one row below the traffic lights" {
         } else { false }
         assert title
         let .Some(hit) = shell_hit(frame, add.x + 10.0, add.y + 12.0) else { assert false; return }
-        assert hit.op == .NewWorkspace && control_help(s, hit) == "새 워크스페이스"
+        assert hit.op == .NewWorkspace
         let .Some(edge) = shell_hit(frame, add.x + add.w - 1.0, add.y + 12.0) else { assert false; return }
         assert edge.op == .NewWorkspace
         let labelled = for p in frame.parts {
-            if p.op == .NewWorkspace { break p.role == BUTTON && p.enabled && p.label == "새 워크스페이스" }
+            if p.op == .NewWorkspace { break p.role == BUTTON && p.enabled && control_help(s, p) == "새 워크스페이스" }
         } else { false }
         assert labelled
         let icon = false

@@ -252,23 +252,12 @@ test "completed counts belong to direct visible parents even with partially hidd
         assert app.layout.lines.len() == 2
         assert app.layout.lines[0].row.hidden_children == 2 && app.layout.lines[0].gutter.expanded
         assert app.layout.lines[1].row.hidden_children == 1 && !app.layout.lines[1].gutter.expanded
-        assert hidden_bullet(app, 33.0, 86.0) == 1 && hidden_bullet(app, 57.0, 116.0) == 4
-        assert hidden_bullet(app, 68.0, 116.0) == 0
-        app.hidden_hint = 1
-        app.hidden_hint_width = 110.0
-        let out = Vec.new<Draw>()
-        draw_hidden_hint(mut out, app)
-        assert out.len() == 2 && out[1].text == "완료 항목 2개 숨김"
-        assert out[0].rect.h == 24.0 && out[0].color == UI3_MENU_SURFACE
-        assert out[1].face == hint_face(.Figma) && out[1].color == UI3_MENU_INK
-        app.shell.theme.style = .Desk
-        out.clear()
-        draw_hidden_hint(mut out, app)
-        assert out.len() == 3 && out[2].text == "완료 항목 2개 숨김"
+        assert hover_grip(app, 33.0, 86.0) == 1 && hover_grip(app, 57.0, 116.0) == 4
+        track_controls(mut app, 33.0, 86.0, false)
+        assert !reveal_control_hint(mut app, 33.0, 86.0)
         assert set_completed_filter(mut app.docs[1].input, false)
         layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
         assert app.layout.lines[2].gutter.completed && app.layout.lines[0].row.hidden_children == 0
-        assert hidden_bullet(app, 33.0, 86.0) == 0
     }
 }
 

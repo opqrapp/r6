@@ -108,7 +108,7 @@ priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
             let gear = area(columns[4].x + 6.0, box.y + 2.0, 28.0, 28.0)
             selection_surface(mut f, gear, false)
             symbol(mut f, gear, "gearshape", 15.0, note)
-            part(mut f, Hit { rect: gear, op: .Shortcuts, a: value_arg(j + 1), b: value_arg(i) }, "${row.title} 단축키 설정", BUTTON, false, true)
+            part(mut f, Hit { rect: gear, op: .Shortcuts, a: value_arg(j + 1), b: value_arg(i) }, "${row.title} 단축키 설정", BUTTON, false, true, .IconOnly)
         }
     }
 }

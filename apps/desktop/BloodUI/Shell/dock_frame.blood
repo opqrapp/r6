@@ -87,7 +87,7 @@ priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
     let sync = area(width - right - 31.0, y + 4.0, 25.0, 22.0)
     save_button(mut f, s.save, save)
     symbol(mut f, sync, if s.catalog.synced { "icloud" } else { "desktopcomputer" }, 16.0, SECONDARY)
-    part(mut f, Hit { rect: sync, op: .Sync, a: .ConfigureSync }, "동기화", BUTTON, false, true)
+    part(mut f, Hit { rect: sync, op: .Sync, a: .ConfigureSync }, "동기화", BUTTON, false, true, .IconOnly)
     area(left + 6.0, y + 1.0, save.x - left - 12.0, 28.0)
 }
 
@@ -96,7 +96,7 @@ priv fn panel_button(mut f: ShellFrame, hit: Hit, name: str, label: str, size: f
     let face = deskui.button_face(f.style, .Ghost, contact(f, r), false)
     draw_face(mut f, inset_box(r, 2.0), face)
     symbol(mut f, r, name, size, view_tone(face.ink))
-    part(mut f, hit, label, BUTTON, false, true)
+    part(mut f, hit, label, BUTTON, false, true, .IconOnly)
 }
 
 priv fn can_restore_tool(s: Shell, mode: u64) -> bool {
@@ -139,7 +139,7 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             end -= 24.0
             let add = area(end, y, 24.0, 24.0)
             symbol(mut f, add, "plus", 13.0, BROWSE_NOTE)
-            part(mut f, Hit { rect: add, op: .NewOrganization, a: value_arg(id) }, "조직 만들기", BUTTON, false, id != 0)
+            part(mut f, Hit { rect: add, op: .NewOrganization, a: value_arg(id) }, "조직 만들기", BUTTON, false, id != 0, .IconOnly)
         }
         if mode == 4 || (mode == 1 && explorer_library(s)) {
             end -= slot
