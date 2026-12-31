@@ -1,0 +1,279 @@
+namespace outline
+
+// A paste can replace the exact same letters with different styles. Build the
+// entire replacement on a scratch snapshot before recording one history entry.
+priv fn paste_external(mut s: Input, move clip: Input) -> bool {
+    let span = s.saved.selection.span
+    if !editable(mut s, span) { return true }
+    let .Some((lo, hi)) = input_rows(s.saved.tree, s.base, span) else { return false }
+    let left = s.base.lines[lo]
+    let right = s.base.lines[hi]
+    if right.index - left.index != hi - lo { return false }
+    let head = span.start - left.start
+    let stop = span.start + span.len - right.start
+    let remaining = units(s.saved.tree.rows[right.index].text) - stop
+    let whole_parent = lo == hi && left.parent && head == 0 && remaining == 0 && span.len > 0
+    let completed_first = clip.saved.tree.rows[0].style == style_index(.CompletedTask)
+    let focused_task = left.id == s.saved.focus && completed_first
+    let keep_line = lo == hi && head == 0 && (remaining > 0 ||
+        (span.len == 0 && (left.parent || s.saved.tree.rows[left.index].style != style_index(.Body))))
+    // Any reused paragraph can become a hidden task. The first surviving
+    // row is either a retained suffix or the row after the selection.
+    let following = right.index + flag(remaining == 0 && stop != 0)
+    let empty_parent = right.parent && stop == 0 && remaining == 0
+    let same_completed_parent = completed_first && left.index < following &&
+        s.saved.tree.rows[left.index].style == style_index(.CompletedTask) &&
+        following < after(s.saved.tree.rows, left.index)
+    let protect_children = false
+    if !same_completed_parent && following < s.saved.tree.rows.len() && (head == 0 || lo != hi) {
+        let depth = s.saved.tree.rows[left.index].depth
+        for i in left.index..following { depth = std.num.min(depth, s.saved.tree.rows[i].depth) }
+        if empty_parent || s.saved.tree.rows[following].depth > depth {
+            for row in clip.saved.tree.rows {
+                if row.style == style_index(.CompletedTask) { protect_children = true; break }
+            }
+        }
+    }
+    // A focused root cannot have siblings. Keep a common parent for other
+    // branches even when completed items are hidden only after the paste.
+    let protect_focus = focused_task && (protect_children || has_paste_sibling(clip.saved.tree.rows))
+    let block = protect_focus || protect_children || has_paste_child(clip.saved.tree.rows)
+    let replace_parent = block && whole_parent
+    let paragraphs = block && (lo != hi || (replace_parent && completed_first && protect_children))
+    if block {
+        let rows = std.mem.take(mut clip.saved.tree.rows)
+        let last = rows.len() - 1
+        if rows[last].style == style_index(.Body) && rows[last].text.is_empty() { rows.truncate(last) }
+        // Reserve a paragraph for either surviving edge. These empty slots
+        // supply no runs and never become persisted IDs.
+        if head > 0 || (protect_focus && !keep_line) {
+            let .Ok(_) = try rows.insert(0, Row { id: 0, depth: 0, text: "" }) else { return false }
+        }
+        if remaining > 0 || (hi > lo && stop == 0) {
+            rows.push(Row { id: 0, depth: 0, text: "" })
+        }
+        clip.saved.tree.rows = move rows
+    }
+    let total = clip.saved.tree.rows.len()
+    let final: view Row = clip.saved.tree.rows[total - 1]
+    let trailing = final.style == style_index(.Body) && final.text.is_empty()
+    // Exclude a surviving final paragraph from ID reuse, even when the
+    // selection consumes some of its text. Its suffix is joined separately.
+    let preserve = hi > lo && total > 1 && (remaining > 0 || (stop == 0 && trailing))
+    let target = right.index - flag(preserve)
+    for i in left.index..=target {
+        if s.saved.tree.rows[i].style == CODE_STYLE { return false }
+    }
+    if preserve && s.saved.tree.rows[right.index].style == CODE_STYLE &&
+       (stop != 0 || !trailing) { return false }
+    if keep_line && (total > 1 || (protect_children && empty_parent)) {
+        return paste_before_row(mut s, clip, left, stop, block)
+    }
+    let tail = if preserve { 0 } else { remaining }
+    let n = total - flag(preserve && final.style != CODE_STYLE)
+    if n == 1 && (head > 0 || tail > 0) && clip.saved.tree.rows[0].style != 0 &&
+       clip.saved.runs.is_empty() { return false }
+    let count = target - left.index + 1
+    let keep = std.num.min(n, count)
+    let contiguous = preserve || paragraphs
+    let extra = if contiguous { target + 1 } else { after(s.saved.tree.rows, target) }
+    let op: TreeEdit = if contiguous { .ReplaceParagraphs } else { .Replace }
+    let next = s.saved.clone()
+    // Reserve one physical row for each code block. Its soft separators are
+    // restored with its code style, never written into an ordinary paragraph.
+    let body = substring(s.saved.tree.rows[left.index].text, Span { start: 0, len: head }).clone()
+    for i in 0..n {
+        if i > 0 { body.push("\n") }
+        let row: view Row = clip.saved.tree.rows[i]
+        if row.style == CODE_STYLE {
+            if clip.saved.runs.contains(row.id) { return false }
+            body.push(std.text.replace(row.text, "\u{2028}", " "))
+        } else { body.push(row.text) }
+    }
+    body.push(substring(s.saved.tree.rows[right.index].text, Span { start: stop, len: tail }))
+    if edit(mut next.tree, op, left.index, target, body) == 0 {
+        if n != count || (!block && !preserve && substring(s.base.text, span) != clip.base.text) { return false }
+    }
+
+    for i in left.index..=target { let _ = next.runs.remove(s.saved.tree.rows[i].id) }
+    let depth = next.tree.rows[left.index].depth
+    if paragraphs {
+        for i in left.index..=target { depth = std.num.min(depth, s.saved.tree.rows[i].depth) }
+        if head == 0 { next.tree.rows[left.index].depth = depth }
+    }
+    // The split inserts extra siblings past existing children. Never move a
+    // retained parent or make a pasted child a descendant of a folded row.
+    let root = left.id == next.focus
+    if replace_parent || (root && n > 1) { let _ = unfold(mut next.folded, left.id) }
+    // If both edges are in the same branch, the surviving prefix is the
+    // parent of the pasted roots and of the suffix that follows them.
+    let within_prefix = paragraphs && head > 0 && target + 1 < after(s.saved.tree.rows, left.index)
+    let before_children = preserve && s.saved.tree.rows[right.index].depth > s.saved.tree.rows[target].depth
+    let nested = block || ((!left.folded || root) && !before_children && (lo == hi ||
+        (extra == target + 1 && (extra == s.saved.tree.rows.len() ||
+                                      s.saved.tree.rows[extra].depth <= depth))))
+    let shift = flag(within_prefix)
+    let last = left.index
+    let end = 0u64
+    for i in 0..n {
+        let source: view Row = clip.saved.tree.rows[i]
+        let index = if i < keep { left.index + i } else { extra + (i - keep) }
+        let id = next.tree.rows[index].id
+        let offset = if i == 0 { head } else { 0 }
+        end = offset + units(source.text)
+        let whole = offset == 0 && (i + 1 < n || tail == 0)
+        if whole {
+            next.tree.rows[index].style = source.style
+            next.tree.rows[index].language = source.language.clone()
+            if source.style == CODE_STYLE { next.tree.rows[index].text = source.text.clone() }
+        } else if source.style == CODE_STYLE && source.text.contains("\u{2028}") {
+            return false
+        }
+        if i > 0 && i + 1 == n && tail > 0 {
+            // The suffix belongs to the split paragraph, not a pasted task.
+            next.tree.rows[index].depth = depth + flag(root)
+        } else if nested && i > 0 {
+            // While zoomed in, additional source roots belong inside this branch.
+            if root && source.depth == 0 { shift = 1 }
+            let .Ok(level) = try depth.checked_add(source.depth + shift) else { return false }
+            next.tree.rows[index].depth = level
+        }
+        let runs = Vec.new<Run>()
+        if offset > 0 && s.saved.runs.lookup(left.id) is .Some(prefix) {
+            copy_runs(mut runs, prefix, 0, offset, 0)
+        }
+        if clip.saved.runs.lookup(source.id) is .Some(incoming) {
+            copy_runs(mut runs, incoming, 0, units(source.text), offset)
+        }
+        if i + 1 == n && tail > 0 && s.saved.runs.lookup(right.id) is .Some(suffix) {
+            copy_runs(mut runs, suffix, stop, u64.MAX, end)
+        }
+        set_runs(mut next.runs, id, move runs)
+        last = index
+    }
+    if preserve {
+        end = join_external_suffix(mut next, s, clip, right, last + 1, stop, n < total)
+        if block { end = units(next.tree.rows[last].text) }
+        else if n < total { last += 1 } else { end = units(final.text) }
+    } else if block && tail > 0 {
+        last -= 1
+        end = units(next.tree.rows[last].text)
+    }
+    if paragraphs {
+        let first = flag(clip.saved.tree.rows[0].id == 0)
+        let boundary = if within_prefix { last + 1 } else { left.index + after(clip.saved.tree.rows, first) }
+        last = place_paste_children(mut next.tree.rows, s.saved.tree.rows, target + 1, last,
+                                    boundary, depth, completed_first && protect_children && !within_prefix && !root)
+    }
+    finish_external_paste(mut s, move next, last, end)
+}
+
+// The selected paragraphs may end in the middle of an existing subtree.
+// Place its surviving forest after the first pasted branch, before the next
+// root. Rebase each surviving subtree as a unit if its parent was removed.
+priv fn place_paste_children(mut rows: Vec<Row>, old: Vec<Row>, start: u64, last: u64,
+                             boundary: u64, depth: u64, detach: bool) -> u64 {
+    let first = last + 1
+    if start == old.len() || old[start].depth <= depth { return last }
+    let base = old[start].depth
+    let stop = start
+    while stop < old.len() && old[stop].depth > depth {
+        base = std.num.min(base, old[stop].depth)
+        rows[first + (stop - start)].depth = depth + flag(!detach) + (old[stop].depth - base)
+        stop += 1
+    }
+    if boundary >= first { return last }
+    let count = stop - start
+    rotate(mut rows, boundary, first, first + count)
+    last + count
+}
+
+priv fn has_paste_sibling(rows: Vec<Row>) -> bool {
+    for i in 1..rows.len() {
+        if rows[i].depth == 0 && !rows[i].text.is_empty() { return true }
+    }
+    false
+}
+
+// Filtering changes the projection only. Even a hidden child must remain a
+// separate row after the filter is removed or the document is reopened.
+priv fn has_paste_child(rows: Vec<Row>) -> bool {
+    for row in rows {
+        if row.depth > 0 && !row.text.is_empty() { return true }
+    }
+    false
+}
+
+// At a paragraph start the existing row owns its descendants and formatting.
+// Insert complete paragraphs before it and prepend only the final fragment.
+priv fn paste_before_row(mut s: Input, clip: Input, line: Line, removed: u64, block: bool) -> bool {
+    let root = line.id == s.saved.focus
+    let final: view Row = clip.saved.tree.rows[clip.saved.tree.rows.len() - 1]
+    let trailing = final.style == style_index(.Body) && final.text.is_empty()
+    let merge = !block && !root && final.style != CODE_STYLE
+    let count = clip.saved.tree.rows.len() - flag(trailing || merge)
+    if count > u64.MAX - s.saved.tree.next_id { return false }
+    let next = s.saved.clone()
+    let size = next.tree.rows.len()
+    let start = line.index + flag(root)
+    let depth = next.tree.rows[line.index].depth + flag(root)
+    if root { let _ = unfold(mut next.folded, line.id) }
+    for i in 0..count {
+        let row = clip.saved.tree.rows[i].clone()
+        let id = next.tree.next_id
+        if clip.saved.runs.lookup(row.id) is .Some(runs) {
+            if row.style == CODE_STYLE { return false }
+            next.runs.insert(id, runs.clone())
+        }
+        row.id = id
+        next.tree.next_id += 1
+        row.depth += depth
+        next.tree.rows.push(move row)
+    }
+    let stop = next.tree.rows.len()
+    rotate(mut next.tree.rows, start, size, stop)
+    let index = if root { line.index } else { start + count }
+    let end = join_external_suffix(mut next, s, clip, line, index, removed, merge)
+    if block {
+        let last = start + count - 1
+        return finish_external_paste(mut s, move next, last, units(clip.saved.tree.rows[count - 1].text))
+    }
+    if merge || trailing { return finish_external_paste(mut s, move next, index, end) }
+    finish_external_paste(mut s, move next, start + count - 1, units(final.text))
+}
+
+priv fn join_external_suffix(mut next: Snapshot, s: Input, clip: Input, line: Line,
+                             index: u64, removed: u64, merge: bool) -> u64 {
+    assert next.tree.rows[index].id == line.id
+    let final: view Row = clip.saved.tree.rows[clip.saved.tree.rows.len() - 1]
+    let fragment = if merge { final.text.clone() } else { "" }
+    let end = units(fragment)
+    if removed == 0 && end == 0 { return 0 }
+    let original: view Row = s.saved.tree.rows[line.index]
+    next.tree.rows[index].text = splice(original.text, Span { start: 0, len: removed }, fragment)
+    let runs = Vec.new<Run>()
+    if merge && clip.saved.runs.lookup(final.id) is .Some(incoming) {
+        copy_runs(mut runs, incoming, 0, end, 0)
+    }
+    if s.saved.runs.lookup(line.id) is .Some(suffix) {
+        copy_runs(mut runs, suffix, removed, u64.MAX, end)
+    }
+    set_runs(mut next.runs, line.id, move runs)
+    end
+}
+
+priv fn finish_external_paste(mut s: Input, move next: Snapshot, last: u64, end: u64) -> bool {
+    let page = project_waiting(next.tree, next.folded, next.focus, next.hide_completed, next.waiting_rows)
+    let caret = 0u64
+    if !page.filtered_empty {
+        for line in page.lines {
+            if line.index > last { break }
+            let column = if line.index == last { end } else { units(next.tree.rows[line.index].text) }
+            caret = line.start + column
+        }
+    }
+    next.selection = Selection { span: caret_at(caret) }
+    if !valid_page_span(page, next.selection.span) { return false }
+    record_snapshot(mut s, move next, move page)
+    true
+}
