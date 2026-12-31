@@ -1,0 +1,31 @@
+namespace outline
+
+// An unsaved buffer whose document the live catalog no longer lists, as after
+// its access was revoked. It can never be saved here again. missing_tabs keeps
+// its tabs until the user exports or copies it and discards it explicitly (187).
+priv fn stranded(app: Editor, doc: Buffer) -> bool {
+    pending(doc) && entry_index(app.shell.catalog, doc.id).is_none()
+}
+
+// Whether save_listed may write the other documents after this one's save
+// was refused. Only a stranded buffer is passed over, and it keeps its failure.
+// A listed document and a standalone file still stop the save at once.
+priv fn stranded_save(app: Editor, id: u64) -> bool {
+    if app.shell.file || id == 0 { return false }
+    let .Some(i) = buffer_index(app, id) else { return false }
+    stranded(app, app.docs[i])
+}
+
+// Selecting an existing pane, tab or visit keeps every buffer. Every other
+// document is saved as save_all does, so its failed save still holds the
+// window. A stranded buffer stays as it is and never blocks reaching it.
+priv fn save_before_shell_action(mut app: Editor, op: u64) -> bool needs { Store } {
+    let selects = op == 102 || op == 107 || op == 108 || op == 126
+    if !selects || app.shell.file { return save_all(mut app) }
+    let saving = Vec.with_capacity<u64>(app.docs.len())
+    for i in 1..app.docs.len() {
+        if !stranded(app, app.docs[i]) { saving.push(app.docs[i].id) }
+    }
+    assert saving.len() < app.docs.len()
+    save_listed(mut app, false, .Some(move saving))
+}

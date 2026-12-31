@@ -83,7 +83,9 @@ priv fn load_buffer(mut app: Editor, id: u64, reload: bool) -> bool needs { Stor
     true
 }
 
-priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool) -> bool needs { Store } {
+// refresh re-reads the live window's own catalog and marks no other scope
+// stale. Every other caller applies a change that other workspaces may list.
+priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, refresh: bool = false) -> bool needs { Store } {
     let .Ok(catalog) = try std.json.decode<Catalog>(data) else {
         app.shell.message = "문서 목록을 읽지 못했습니다."
         return false
@@ -93,6 +95,7 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool) -> 
         let theme = app.shell.theme
         let night = app.shell.night
         app.shell = new_shell(move catalog)
+        app.settings_read = false
         // WorkspaceWindow opens the initial document as a preview. A saved
         // layout, when available, replaces this provisional first tab.
         if id != 0 && !app.shell.panes.is_empty() {
@@ -106,6 +109,8 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool) -> 
         app.login = .None
         app.login_menu = 0
     } else {
+        if foreign_catalog(app, catalog) { return keep_organization(mut app) }
+        let was = catalog_unchosen(app.shell.catalog)
         if catalog.badge.key == app.shell.catalog.badge.key {
             catalog.badge.portrait = app.shell.catalog.badge.portrait
         } else {
@@ -113,10 +118,18 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool) -> 
             app.shell.account_draft = ""
         }
         reset_previews(mut app, catalog)
+        // Before the scope moves: what was read where access is gone goes with it.
+        forget_lost_access(mut app, catalog)
+        rescope_live(mut app, catalog)
+        if !refresh { mark_scopes_stale(mut app) }
         catalog.selected = app.shell.catalog.selected
         app.shell.catalog = move catalog
+        if no_workspace(app.shell.catalog) { app.writable = false }
         prune_missing(mut app)
+        // Layouts kept in an organization the account lost never return.
+        if forget_lost_organizations(mut app) { collect_documents(mut app) }
         refresh_names(mut app)
+        prompt_organization(mut app, was)
         if !select { return true }
     }
     if id == 0 { return true }
@@ -145,9 +158,44 @@ priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {
         return true
     }
     app.writable = true
+    app.relocation = .None
+    app.unbound = false
+    app.catalog_stale = false
+    // The same account keeps every open window. See session_resume.blood.
+    if resume_session(mut app, result) is .Some(resumed) { return resumed }
+    // The rebuilt live window gets its unsaved tabs back. See unsaved_tabs.blood.
+    let carry = relogin_carry(app)
+    let was = app.ready && catalog_unchosen(app.shell.catalog)
     let loaded = apply_catalog(mut app, result, true, true)
-    if loaded { preferences(mut app, false); collect_documents(mut app) }
-    loaded
+    // Layouts and catalogs left in another account's organizations never come back.
+    if app.shell.catalog.badge.key != carry.account {
+        app.stashes.clear()
+        app.scopes.clear()
+    }
+    repair_scopes(mut app)
+    let _ = forget_lost_organizations(mut app)
+    if !loaded { keep_unsaved_tabs(mut app, carry); return false }
+    // Without a workspace there are no preferences to read and nothing to write.
+    if no_workspace(app.shell.catalog) {
+        app.writable = false
+        load_shortcuts(mut app)
+        keep_unsaved_tabs(mut app, carry)
+        collect_documents(mut app)
+        prompt_organization(mut app, was)
+        return true
+    }
+    // A restored layout replaces the panes, so the tabs come back after it.
+    preferences(mut app, false)
+    keep_unsaved_tabs(mut app, carry)
+    collect_documents(mut app)
+    true
+}
+
+// Read the live window's catalog again. A window without its binding waits.
+priv fn reload_catalog(mut app: Editor) needs { Store } {
+    if app.unbound { return }
+    let (loaded, catalog) = request(1, 0, 0, "")
+    if loaded && apply_catalog(mut app, catalog, false, false, true) { app.catalog_stale = false }
 }
 
 priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
@@ -182,28 +230,42 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
     if !app.ready || app.locked {
         app.switching = false
         app.panel_pending = false
-        if !start_store(mut app, false) { return true }
+        // Bind the window that was live during the lock before reading its catalog again.
+        let scoped = app.shell.catalog.activeOrganization != 0 || catalog_unchosen(app.shell.catalog)
+        let rebound = app.ready && scoped
+        let space = bound_space(app.shell.catalog)
+        if rebound { let _ = bind_window(mut app) }
+        let access = app.writable
+        let started = start_store(mut app, false)
+        // This state predates the bind. The next poll reads the window's own.
+        if rebound { settle_rebound(mut app, access, space) }
+        if !started || rebound { return true }
         changed = true
     }
-    if state.unread != app.shell.unread_count || state.invitations != app.shell.invitation_count {
-        app.shell.unread_count = state.unread
+    let unread = polled_unread(app, state)
+    if unread != app.shell.unread_count || state.invitations != app.shell.invitation_count {
+        app.shell.unread_count = unread
         app.shell.invitation_count = state.invitations
         changed = true
     }
-    if app.writable != state.writable { changed = true }
-    app.writable = state.writable
+    // A window without its own bound workspace never takes another's access.
+    let writable = state.writable && !app.unbound && !no_workspace(app.shell.catalog)
+    if app.writable != writable { changed = true }
+    app.writable = writable
     if app.switching && app.panel_pending { return poll_panel(mut app) }
     if poll_presence(mut app, e) { changed = true }
     app.presence_tick = (app.presence_tick + 1) % 3
     if app.shell.sidebar == 17 && app.presence_tick == 0 && !app.panel_pending {
         let _ = panel_action(mut app, 0, 0, "")
     }
-    if state.changed || !state.stale.is_empty() {
+    let remote = state.changed || !state.stale.is_empty()
+    if remote || app.catalog_stale {
         for id in state.stale {
             if buffer_index(app, id).is_some() { let _ = load_buffer(mut app, id, true) }
         }
-        let (loaded, catalog) = request(1, 0, 0, "")
-        if loaded { let _ = apply_catalog(mut app, catalog, false, false) }
+        reload_catalog(mut app)
+        // The service reports one change flag. Other scopes read theirs when entered.
+        if remote { mark_scopes_stale(mut app) }
         changed = true
     }
     if !app.shell.catalog.account.is_empty() && app.shell.catalog.badge.portrait != state.portrait {

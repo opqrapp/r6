@@ -19,6 +19,14 @@ priv fn collect_documents(mut app: Editor) needs { Store } {
             }
         }
     }
+    // A window returning to an organization reopens these tabs as they were.
+    for stash in app.stashes {
+        for pane in stash.shell.panes {
+            for tab in pane.tabs {
+                if !ids.contains(tab.document) { ids.push(tab.document) }
+            }
+        }
+    }
     let i = app.docs.len()
     while i > 1 {
         i -= 1

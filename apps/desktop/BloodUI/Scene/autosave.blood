@@ -33,16 +33,41 @@ priv fn finish_write(mut app: Editor, wait: bool) -> bool needs { Store } {
 }
 
 priv fn save_documents(mut app: Editor, background: bool) -> bool needs { Store } {
-    if !finish_write(mut app, !background) { return false }
+    save_listed(mut app, background, .None)
+}
+
+// only limits the documents written, as when one window leaves its
+// organization while other windows keep their own edits and receipts.
+// A refused stranded buffer keeps its text and failure while the other
+// documents are still written; the save as a whole still fails.
+priv fn save_listed(mut app: Editor, background: bool, only: Option<Vec<u64>>) -> bool needs { Store } {
+    let receipt = 0u64
+    if app.writing is .Some(write) { receipt = write.id }
+    let refused = 0u64
+    if !finish_write(mut app, !background) {
+        // A failed receipt for another window's document stays on that document.
+        let foreign = false
+        if only is .Some(ids) { foreign = receipt != 0 && !ids.contains(receipt) }
+        if !foreign && !stranded_save(app, receipt) { return false }
+        if !foreign { refused = receipt }
+    }
+    let failed = refused != 0
     if app.writing.is_some() { return true }
     for i in 1..app.docs.len() {
         if !pending(app.docs[i]) { continue }
+        if only is .Some(ids) && !ids.contains(app.docs[i].id) { continue }
+        // Another scope's window saves its own documents under its own binding.
+        if foreign_document(app, app.docs[i].id) { continue }
         if background && app.docs[i].input.mark.is_some() { continue }
+        // A stranded receipt refused above is not submitted again in the same pass.
+        if app.docs[i].id == refused { continue }
         if app.shell.untitled || app.docs[i].conflict || app.locked || !app.writable {
             app.docs[i].save_failed = true
             app.shell.message = if app.shell.untitled { "저장할 위치를 선택하세요." }
                                 else { "변경을 저장할 수 없습니다. 사본으로 내보내세요." }
-            return false
+            if !stranded_save(app, app.docs[i].id) { return false }
+            failed = true
+            continue
         }
         let id = app.docs[i].id
         let version = app.docs[i].input.version
@@ -62,20 +87,27 @@ priv fn save_documents(mut app: Editor, background: bool) -> bool needs { Store 
         if data.is_empty() {
             app.docs[i].save_failed = true
             app.shell.message = "문서 형식을 확인할 수 없어 저장을 중단했습니다."
-            return false
+            if !stranded_save(app, id) { return false }
+            failed = true
+            continue
         }
         let (ok, reason) = request(op, id, row, data)
         if !ok {
             app.docs[i].save_failed = true
             app.shell.message = move reason
-            return false
+            if !stranded_save(app, id) { return false }
+            failed = true
+            continue
         }
         if background {
             app.writing = .Some(PendingWrite { id, version, tokens })
-            return true
+            return !failed
         }
         acknowledge(mut app, i, version, tokens)
-        app.shell.message = if app.shell.file { "저장됨" } else { "" }
+        // An earlier stranded buffer's failure stays shown.
+        if !failed { app.shell.message = if app.shell.file { "저장됨" } else { "" } }
     }
-    true
+    // A passed-over buffer stays unsaved, so closing, quitting and logout still see it.
+    assert !failed || dirty(app)
+    !failed
 }
