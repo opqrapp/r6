@@ -62,7 +62,7 @@ pub fn motion_clock(h: u64, now: u64, enabled: bool) -> bool {
 priv fn change_may_move_rows(app: Editor, e: Event) -> bool {
     if e.op == .CompletionTick { return e.d == 1 && app.completion_fade.is_none() }
     if e.op == .MouseUp { return app.row_drag.is_some() }
-    if e.op == .Newline || e.op == .Tab || e.op == .KeyStroke { return true }
+    if e.op == .Tab || e.op == .KeyStroke { return true }
     if horizontal_move(e) && branch_mode(app.docs[app.active].input) { return true }
     if e.op == .DeleteBackward || e.op == .DeleteForward {
         let s: view Input = app.docs[app.active].input
@@ -74,10 +74,27 @@ priv fn change_may_move_rows(app: Editor, e: Event) -> bool {
     e.op == .EditRow || e.op == .Fold || e.op == .PlaceSelection || e.op == .FocusBranch || is_structural_edit_op(e.op)
 }
 
+priv fn immediate_row_command(op: CommandOp, arg: CommandArg) -> bool {
+    match op {
+        .Newline | .NewRow | .AddSibling | .DeleteRows => true
+        .EditRow => arg == .NewChild || arg == .NewRowBelow || arg == .DeleteRows
+        _ => false
+    }
+}
+
+priv fn immediate_row_edit(doc: Buffer, e: Event) -> bool {
+    if e.op != .DeleteBackward && e.op != .DeleteForward && e.op != .DeleteTo {
+        return immediate_row_command(e.op, e.arg)
+    }
+    // Restoring or sliding a section replaces the visible rows before editing.
+    if doc.parked.is_some() || branch_mode(doc.input) || boundary_command(doc, e).is_some() { return true }
+    e.op == .DeleteBackward && e.a == u64.MAX && backspace_action(doc.input) == .ResetStyle
+}
+
 priv fn animated_dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
     if e.op == .DragTick || e.op == .Blink || e.op == .Autosave || e.op == .ClearEffect { return dispatch(mut app, e, text) }
     if e.op != .Poll { app.motion.recent = .None }
-    if !motion_allowed(app) {
+    if !motion_allowed(app) || immediate_row_edit(app.docs[app.active], e) {
         clear_motion(mut app.motion)
         return dispatch(mut app, e, text)
     }
@@ -91,10 +108,22 @@ priv fn animated_dispatch(mut app: Editor, e: Event, text: str) -> bool needs { 
     let tab = current_tab(app.shell)
     let document = app.docs[app.active].id
     let version = app.docs[app.active].input.version
+    let total = app.docs[app.active].input.saved.tree.rows.len()
     let old = caret_target(app)
     let captured: Option<RowCapture> = if change_may_move_rows(app, e) { .Some(capture_rows(app, old)) } else { .None }
-    let ok = dispatch(mut app, e, text)
+    let shortcut: Option<(CommandOp, CommandArg)> = .None
+    let ok = dispatch_resolving(mut app, e, text, mut shortcut)
     if !motion_allowed(app) || tab != current_tab(app.shell) || document != app.docs[app.active].id {
+        clear_motion(mut app.motion)
+        return ok
+    }
+    if shortcut is .Some((op, arg)) && immediate_row_command(op, arg) {
+        clear_motion(mut app.motion)
+        return ok
+    }
+    // Explicit deletion ranges can cross rows even from the middle of a line.
+    if (e.op == .DeleteBackward || e.op == .DeleteForward || e.op == .DeleteTo) &&
+       total != app.docs[app.active].input.saved.tree.rows.len() {
         clear_motion(mut app.motion)
         return ok
     }

@@ -1,0 +1,271 @@
+namespace outline
+
+test "Bike replay 063 paragraph row 1 ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 1, [.OptionUp], .Caret(0))
+    }
+}
+
+test "Bike replay 064 paragraph row 1 ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 1, [.OptionDown], .Caret(5))
+    }
+}
+
+test "Bike replay 065 paragraph row 1 ⌘→ ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 1, [.CommandRight, .OptionDown], .Caret(15))
+    }
+}
+
+test "Bike replay 066 paragraph row 1 ⌘→ ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 1, [.CommandRight, .OptionUp], .Caret(0))
+    }
+}
+
+test "Bike replay 067 paragraph row 1 ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 1, [.ShiftOptionUp], .Caret(0))
+    }
+}
+
+test "Bike replay 068 paragraph row 1 ⌘→ ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 1, [.CommandRight, .ShiftOptionDown], .Selected(5, 15, "\nparagraph"))
+    }
+}
+
+test "Bike replay 069 paragraph row 1 ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 1, [.ShiftOptionDown], .Selected(0, 5, "First"))
+    }
+}
+
+test "Bike replay 070 paragraph row 1 ⌘→ ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 1, [.CommandRight, .ShiftOptionUp], .Selected(5, 0, "First"))
+    }
+}
+
+test "Bike replay 071 paragraph row 1 ⌘→ ⇧⌥↓ ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 1, [.CommandRight, .ShiftOptionDown, .ShiftOptionDown], .Selected(5, 16, "\nparagraph\n"))
+    }
+}
+
+test "Bike replay 072 paragraph row 2 ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 2, [.OptionUp], .Caret(0))
+    }
+}
+
+test "Bike replay 073 paragraph row 2 ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 2, [.OptionDown], .Caret(15))
+    }
+}
+
+test "Bike replay 074 paragraph row 2 ⌘→ ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 2, [.CommandRight, .OptionDown], .Caret(16))
+    }
+}
+
+test "Bike replay 075 paragraph row 2 ⌘→ ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 2, [.CommandRight, .OptionUp], .Caret(6))
+    }
+}
+
+test "Bike replay 076 paragraph row 2 ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 2, [.ShiftOptionUp], .Selected(6, 0, "First\n"))
+    }
+}
+
+test "Bike replay 077 paragraph row 2 ⌘→ ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 2, [.CommandRight, .ShiftOptionDown], .Selected(15, 16, "\n"))
+    }
+}
+
+test "Bike replay 078 paragraph row 2 ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 2, [.ShiftOptionDown], .Selected(6, 15, "paragraph"))
+    }
+}
+
+test "Bike replay 079 paragraph row 2 ⌘→ ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 2, [.CommandRight, .ShiftOptionUp], .Selected(15, 6, "paragraph"))
+    }
+}
+
+test "Bike replay 080 paragraph row 2 ⌘→ ⇧⌥↓ ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 2, [.CommandRight, .ShiftOptionDown, .ShiftOptionDown], .Selected(15, 21, "\n\nNext"))
+    }
+}
+
+test "Bike replay 081 paragraph row 3 ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 3, [.OptionUp], .Caret(6))
+    }
+}
+
+test "Bike replay 082 paragraph row 3 ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 3, [.OptionDown], .Caret(21))
+    }
+}
+
+test "Bike replay 083 paragraph row 3 ⌘→ ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 3, [.CommandRight, .OptionDown], .Caret(21))
+    }
+}
+
+test "Bike replay 084 paragraph row 3 ⌘→ ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 3, [.CommandRight, .OptionUp], .Caret(6))
+    }
+}
+
+test "Bike replay 085 paragraph row 3 ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 3, [.ShiftOptionUp], .Selected(16, 6, "paragraph\n"))
+    }
+}
+
+test "Bike replay 086 paragraph row 3 ⌘→ ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 3, [.CommandRight, .ShiftOptionDown], .Selected(16, 21, "\nNext"))
+    }
+}
+
+test "Bike replay 087 paragraph row 3 ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 3, [.ShiftOptionDown], .Selected(16, 21, "\nNext"))
+    }
+}
+
+test "Bike replay 088 paragraph row 3 ⌘→ ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 3, [.CommandRight, .ShiftOptionUp], .Selected(16, 6, "paragraph\n"))
+    }
+}
+
+test "Bike replay 089 paragraph row 3 ⌘→ ⇧⌥↓ ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 3, [.CommandRight, .ShiftOptionDown, .ShiftOptionDown], .Selected(16, 22, "\nNext\n"))
+    }
+}
+
+test "Bike replay 090 paragraph row 4 ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 4, [.OptionUp], .Caret(16))
+    }
+}
+
+test "Bike replay 091 paragraph row 4 ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 4, [.OptionDown], .Caret(21))
+    }
+}
+
+test "Bike replay 092 paragraph row 4 ⌘→ ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 4, [.CommandRight, .OptionDown], .Caret(22))
+    }
+}
+
+test "Bike replay 093 paragraph row 4 ⌘→ ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 4, [.CommandRight, .OptionUp], .Caret(17))
+    }
+}
+
+test "Bike replay 094 paragraph row 4 ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 4, [.ShiftOptionUp], .Selected(17, 16, "\n"))
+    }
+}
+
+test "Bike replay 095 paragraph row 4 ⌘→ ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 4, [.CommandRight, .ShiftOptionDown], .Selected(21, 22, "\n"))
+    }
+}
+
+test "Bike replay 096 paragraph row 4 ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 4, [.ShiftOptionDown], .Selected(17, 21, "Next"))
+    }
+}
+
+test "Bike replay 097 paragraph row 4 ⌘→ ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 4, [.CommandRight, .ShiftOptionUp], .Selected(21, 17, "Next"))
+    }
+}
+
+test "Bike replay 098 paragraph row 4 ⌘→ ⇧⌥↓ ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 4, [.CommandRight, .ShiftOptionDown, .ShiftOptionDown], .Selected(21, 22, "\n"))
+    }
+}
+
+test "Bike replay 099 paragraph row 5 ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 5, [.OptionUp], .Caret(17))
+    }
+}
+
+test "Bike replay 100 paragraph row 5 ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 5, [.OptionDown], .Caret(22))
+    }
+}
+
+test "Bike replay 101 paragraph row 5 ⌘→ ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 5, [.CommandRight, .OptionDown], .Caret(22))
+    }
+}
+
+test "Bike replay 102 paragraph row 5 ⌘→ ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 5, [.CommandRight, .OptionUp], .Caret(17))
+    }
+}
+
+test "Bike replay 103 paragraph row 5 ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 5, [.ShiftOptionUp], .Selected(22, 17, "Next\n"))
+    }
+}
+
+test "Bike replay 104 paragraph row 5 ⌘→ ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 5, [.CommandRight, .ShiftOptionDown], .Caret(22))
+    }
+}
+
+test "Bike replay 105 paragraph row 5 ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 5, [.ShiftOptionDown], .Caret(22))
+    }
+}
+
+test "Bike replay 106 paragraph row 5 ⌘→ ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 5, [.CommandRight, .ShiftOptionUp], .Selected(22, 17, "Next\n"))
+    }
+}
+
+test "Bike replay 107 paragraph row 5 ⌘→ ⇧⌥↓ ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Paragraph, 5, [.CommandRight, .ShiftOptionDown, .ShiftOptionDown], .Caret(22))
+    }
+}

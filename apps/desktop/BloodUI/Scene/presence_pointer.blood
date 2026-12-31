@@ -9,7 +9,7 @@ priv fn pointer_location(mut selection: LocalSelection, app: Editor, e: Event) {
     let i = fragment_at_y(app.layout, y)
     let line: view Fragment = app.layout.lines[i]
     if y < line.y || y > line.y + line.h { return }
-    let at = nearest_stop(line, e.x - app.bounds.x, app.layout.length)
+    let at = nearest_stop(line, e.x - app.bounds.x, app.layout.length).offset
     selection.pointerRow = line.row.id
     selection.pointerOffset = at - line.row.start
 }

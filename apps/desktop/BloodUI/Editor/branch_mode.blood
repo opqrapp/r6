@@ -4,12 +4,14 @@ priv struct BranchSelection {
     anchor: u64 = 0
     end: u64 = 0
     ids: Vec<u64> = []
+    text_selection: Option<Selection> = .None
 }
 
 priv fn branch_mode(s: Input) -> bool { !s.branches.ids.is_empty() }
 
 priv fn choose_branch(mut s: Input, line: u64, extend: bool, toggle: bool) -> bool {
     if s.mark.is_some() || line >= s.base.lines.len() { return false }
+    s.branches.text_selection = .None
     let id = s.base.lines[line].id
     if toggle {
         toggle_id(mut s.branches.ids, id)
@@ -36,7 +38,10 @@ priv fn choose_branch(mut s: Input, line: u64, extend: bool, toggle: bool) -> bo
 priv fn enter_branches(mut s: Input) -> bool {
     if s.mark.is_some() { return false }
     let (first, last) = selected_lines(s)
-    choose_branch(mut s, first, false, false) && choose_branch(mut s, last, true, false)
+    let original = s.saved.selection
+    if !choose_branch(mut s, first, false, false) || !choose_branch(mut s, last, true, false) { return false }
+    s.branches.text_selection = .Some(original)
+    true
 }
 
 priv fn step_branch(mut s: Input, down: bool, extend: bool) -> bool {
@@ -81,7 +86,31 @@ priv fn branch_folds(mut s: Input, expand: bool, recursive: bool) -> bool {
     true
 }
 
+priv fn outline_left(mut s: Input) -> bool {
+    let line = s.base.lines[line_at(s.base, s.saved.selection.span.start)]
+    if s.branches.ids.len() != 1 || (line.parent && !line.folded) { return branch_folds(mut s, false, false) }
+    if !select_relative(mut s, .Parent) { return true }
+    let at = line_at(s.base, s.saved.selection.span.start)
+    if !choose_branch(mut s, at, false, false) { return false }
+    let parent = s.base.lines[at]
+    let end = parent.start + units(s.saved.tree.rows[parent.index].text)
+    s.branches.text_selection = .Some(Selection { span: caret_at(end) })
+    true
+}
+
 priv fn exit_outline(mut s: Input) -> bool {
+    if s.branches.text_selection is .Some(selection) && valid_page_span(s.base, selection.span) {
+        let (first, last) = lines_in_selection(s, selection.span)
+        if s.base.lines[first].id == s.branches.anchor && s.base.lines[last].id == s.branches.end {
+            s.saved.selection = selection
+            s.branches = BranchSelection {}
+            return true
+        }
+    }
+    if s.branches.ids.len() == 1 {
+        s.branches = BranchSelection {}
+        return true
+    }
     let chosen = branch_set(s)
     let first = s.base.lines.len()
     let last = 0u64
@@ -108,7 +137,10 @@ priv fn branch_input(mut s: Input, e: Event, text: str, writable: bool) -> Optio
     if e.op == .VisualMove && (e.arg == .VisualWordBackward || e.arg == .VisualWordForward) {
         return .Some(leave_branches(mut s, e.arg == .VisualWordForward))
     }
-    if horizontal_move(e) { return .Some(branch_folds(mut s, e.arg == .MoveForward, false)) }
+    if horizontal_move(e) {
+        if e.arg == .MoveBackward { return .Some(outline_left(mut s)) }
+        return .Some(branch_folds(mut s, true, false))
+    }
     if e.op == .Move && (e.arg == .MoveDocumentStart || e.arg == .MoveDocumentEnd) {
         let edge = if e.arg == .MoveDocumentStart { 0u64 } else { s.base.lines.len() - 1 }
         return .Some(choose_branch(mut s, edge, e.option == .ExtendSelection, false))
@@ -120,7 +152,11 @@ priv fn branch_input(mut s: Input, e: Event, text: str, writable: bool) -> Optio
     if e.op == .Undo || e.op == .Redo { return .None }
     if e.op == .Select { s.branches = BranchSelection {}; return .None }
     if !writable { return .Some(false) }
-    if e.op == .Newline { return .Some(branch_newline(mut s)) }
+    if e.op == .Newline {
+        if e.arg == .ShiftReturn { return .Some(insert_before_selection(mut s)) }
+        if s.branches.ids.len() == 1 { return .Some(new_outline_row(mut s, false)) }
+        return .Some(branch_newline(mut s))
+    }
     if e.op == .DeleteBackward || e.op == .DeleteForward || e.op == .Cut { return .Some(edit_branches(mut s, .DeleteRows)) }
     if e.op == .Tab { return .Some(edit_branches(mut s, if e.arg == .BackTab { .Outdent } else { .Indent })) }
     if e.op == .Paste { return .Some(paste_plain_rows(mut s, text)) }

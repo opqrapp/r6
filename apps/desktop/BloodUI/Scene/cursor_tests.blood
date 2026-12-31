@@ -1,0 +1,178 @@
+namespace outline
+
+test "Bike Up and Down leave a selection from its directional edge, independent of the anchor" {
+    provide { Store, GlyphMeasure } {
+        for reverse in [false, true] {
+            for down in [false, true] {
+                let app = undo_editor(["abcdef", "abcdef", "abcdef", "abcdef"], 8)
+                let first = if reverse { 18u64 } else { 8u64 }
+                let last = if reverse { 8u64 } else { 18u64 }
+                assert move_input(mut app.docs[1].input, first, .SetAnchor)
+                assert move_input(mut app.docs[1].input, last, .ExtendSelection)
+                let direction = if down { CommandArg.VisualDown } else { CommandArg.VisualUp }
+                assert dispatch(mut app, motion_event(.VisualMove, direction), "")
+                let destination = if down { 25u64 } else { 1u64 }
+                assert app.docs[1].input.saved.selection.span == caret_at(destination)
+                assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "X")
+                assert body(app) == if down { "abcdef\nabcdef\nabcdef\nabcdXef" } else { "aXbcdef\nabcdef\nabcdef\nabcdef" }
+            }
+        }
+    }
+}
+
+test "Bike Command Left and Right use the first and last selected lines" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["abcd", "efgh", "ijkl"], 2)
+        assert move_input(mut app.docs[1].input, 8, .ExtendSelection)
+        assert dispatch(mut app, motion_event(.VisualMove, .VisualLineStart), "")
+        assert app.docs[1].input.saved.selection.span == caret_at(0)
+        assert move_input(mut app.docs[1].input, 8, .SetAnchor)
+        assert move_input(mut app.docs[1].input, 2, .ExtendSelection)
+        assert dispatch(mut app, motion_event(.VisualMove, .VisualLineEnd), "")
+        assert app.docs[1].input.saved.selection.span == caret_at(9)
+    }
+}
+
+test "Bike Option Up and Down reach the far side of adjacent paragraphs and stop on empty rows" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["봄🌱", "하늘", "", "별"], 5)
+        let s = app.docs[1].input.clone()
+        for expected in [4u64, 0, 0] {
+            assert navigate(mut s, .MoveParagraphStart, .MoveCaret)
+            assert s.saved.selection.span == caret_at(expected)
+        }
+        for expected in [3u64, 6, 7, 9, 9] {
+            assert navigate(mut s, .MoveParagraphEnd, .MoveCaret)
+            assert s.saved.selection.span == caret_at(expected)
+        }
+    }
+}
+
+test "Bike plain arrows preserve the preferred column across short and empty rows" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["abcdef", "a", "", "abcdef"], 4)
+        let down = motion_event(.VisualMove, .VisualDown)
+        let up = motion_event(.VisualMove, .VisualUp)
+        for target in [8u64, 9, 14, 9, 8, 4] {
+            let at = active_end(app.docs[1].input.saved.selection)
+            assert dispatch(mut app, if target > at { down } else { up }, "")
+            assert active_end(app.docs[1].input.saved.selection) == target
+            assert app.docs[1].input.saved.selection.span.len == 0
+        }
+    }
+}
+
+test "Bike Shift Return above a parent leaves the text, selection and descendants recoverable" {
+    provide { Store, GlyphMeasure } {
+        for outline in [false, true] {
+            let app = undo_editor([""], 0)
+            app.docs[1].input = branch_sample()
+            assert move_input(mut app.docs[1].input, 2, .SetAnchor)
+            assert move_input(mut app.docs[1].input, 1, .ExtendSelection)
+            let original = app.docs[1].input.saved.selection
+            if outline { assert enter_branches(mut app.docs[1].input) }
+            reflow(mut app)
+            advance_motion(mut app, 100, true)
+            assert animated_dispatch(mut app, motion_event(.Newline, .ShiftReturn), "")
+            assert !motion_active(app.motion) && !branch_mode(app.docs[1].input)
+            assert body(app) == "\n회의\n참석자\n기록\n결정\n금요일"
+            assert current_row(app) == 6 && app.docs[1].input.saved.selection.span == caret_at(0)
+            assert history_step(mut app.docs[1].input, false)
+            if outline { assert exit_outline(mut app.docs[1].input) }
+            assert app.docs[1].input.saved.selection == original
+        }
+    }
+}
+
+test "Bike Escape round trip keeps a reversed selection until outline navigation changes the row" {
+    let s = branch_sample()
+    assert move_input(mut s, 2, .SetAnchor) && move_input(mut s, 1, .ExtendSelection)
+    let original = s.saved.selection
+    let esc = body_event(.Cancel, 0, 0, 0)
+    let left = motion_event(.Move, .MoveBackward)
+    assert branch_input(mut s, esc, "", true) == .Some(true)
+    assert branch_input(mut s, esc, "", true) == .Some(true) && s.saved.selection == original
+    assert enter_branches(mut s) && step_branch(mut s, true, false)
+    assert exit_outline(mut s) && s.saved.selection.span == caret_at(3)
+    assert enter_branches(mut s) && branch_input(mut s, left, "", true) == .Some(true)
+    assert exit_outline(mut s) && s.saved.selection.span == caret_at(2)
+    assert enter_branches(mut s) && branch_input(mut s, left, "", true) == .Some(true)
+    assert exit_outline(mut s) && s.saved.selection.span == caret_at(2) && s.saved.folded == [1]
+}
+
+test "Bike Return on an expanded outline row or its selected heading creates the first child" {
+    for outline in [true, false] {
+        let s = branch_sample()
+        assert select_input(mut s, Span { start: 0, len: 2 })
+        if outline {
+            assert enter_branches(mut s)
+            assert branch_input(mut s, body_event(.Newline, 0, 0, u64.MAX), "", true) == .Some(true)
+        } else { assert return_key(mut s) }
+        assert !branch_mode(s)
+        assert shape(s.saved.tree) == "1.0 6.1 2.1 3.0 4.0 5.1 "
+        assert s.saved.selection.span == caret_at(if outline { 3 } else { 1 })
+        assert s.saved.tree.rows[0].text == if outline { "회의" } else { "" }
+        assert history_step(mut s, false) && s.saved.tree.rows[0].text == "회의"
+    }
+}
+
+test "Bike Option arrows use both selection edges but Shift continues from the active end" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["ab cd", "ef gh"], 8)
+        assert move_input(mut app.docs[1].input, 2, .ExtendSelection)
+        let handle = std.hot.box_new(move app)
+        assert editor_query(handle, 93) == 2 && editor_query(handle, 94) == 2 && editor_query(handle, 95) == 8
+        let ok = std.hot.try_with_box_mut<Editor, bool>(handle) { mut a =>
+            navigate(mut a.docs[1].input, .MoveParagraphEnd, .ExtendSelection) &&
+                a.docs[1].input.saved.selection.span == Span { start: 5, len: 3 } &&
+                navigate(mut a.docs[1].input, .MoveParagraphEnd, .MoveCaret) &&
+                a.docs[1].input.saved.selection.span == caret_at(11)
+        } ?? false
+        assert ok && std.hot.try_box_drop<Editor>(handle)
+    }
+}
+
+test "Bike Escape preserves selection ending at the next row start before replacement" {
+    for reverse in [false, true] {
+        for end in [3u64, 7] {
+            let s = branch_sample()
+            let from = if reverse { end } else { 1u64 }
+            let to = if reverse { 1u64 } else { end }
+            assert move_input(mut s, from, .SetAnchor) && move_input(mut s, to, .ExtendSelection)
+            let original = s.saved.selection
+            assert enter_branches(mut s) && exit_outline(mut s)
+            assert s.saved.selection == original
+            assert insert_input(mut s, "X", caret_at(u64.MAX))
+            assert s.base.text == if end == 3 { "회X참석자\n기록\n결정\n금요일" } else { "회X기록\n결정\n금요일" }
+            assert history_step(mut s, false) && s.saved.selection == original
+        }
+    }
+}
+
+test "Bike Shift Down through an empty row continues at line starts while Shift Up keeps the column" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["abcdef", "a", "", "abcdef", "abcdef"], 4)
+        let down = motion_event(.VisualMove, .VisualDown, .ExtendSelection)
+        let up = motion_event(.VisualMove, .VisualUp, .ExtendSelection)
+        for target in [8u64, 9, 10, 17, 10, 9, 7, 0] {
+            let at = active_end(app.docs[1].input.saved.selection)
+            assert dispatch(mut app, if target > at { down } else { up }, "")
+            assert active_end(app.docs[1].input.saved.selection) == target
+            assert app.docs[1].input.saved.selection.anchor == 4
+        }
+        assert dispatch(mut app, body_event(.Select, 14, 0, u64.MAX), "")
+        for target in [9u64, 8, 4] {
+            assert dispatch(mut app, up, "")
+            assert active_end(app.docs[1].input.saved.selection) == target
+            assert app.docs[1].input.saved.selection.anchor == 14
+        }
+    }
+}
+
+test "outline mode suspends blinking until the committed Hangul caret returns" {
+    let s = branch_sample()
+    assert mark_input(mut s, "한", caret_at(1), caret_at(0))
+    assert finish_mark(mut s) && input_query(s, 8, true) == 530
+    assert enter_branches(mut s) && input_query(s, 8, true) == 0
+    assert exit_outline(mut s) && input_query(s, 8, true) == 530
+}

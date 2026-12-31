@@ -69,7 +69,11 @@ priv fn selection_in_row(s: Input, line: Line) -> Span {
 }
 
 priv fn selected_lines(s: Input) -> (u64, u64) {
-    let range = s.saved.selection.span
+    lines_in_selection(s, s.saved.selection.span)
+}
+
+// A selection ending just after a newline excludes the following row.
+priv fn lines_in_selection(s: Input, range: Span) -> (u64, u64) {
     let first = line_at(s.base, range.start)
     let last = line_at(s.base, range.start + range.len)
     if last > first && s.base.lines[last].start == range.start + range.len { last -= 1 }

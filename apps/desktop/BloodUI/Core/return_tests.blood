@@ -1,0 +1,181 @@
+namespace outline
+
+priv fn animated_return(mut app: Editor, now: u64) needs { Store, GlyphMeasure } {
+    advance_motion(mut app, now, true)
+    assert motion_allowed(app)
+    assert animated_dispatch(mut app, body_event(.Newline, 0, 0, u64.MAX), "")
+    assert !motion_active(app.motion)
+}
+
+test "Bike Return resets an empty style then inserts siblings before the same nested row" {
+    provide { Store, GlyphMeasure } {
+        for style in [CommandArg.Body, .Heading1, .Heading6, .Quote, .Task, .CompletedTask, .NumberedList, .CodeBlock] {
+            let app = undo_editor(["a", "b", ""], 2)
+            assert press(mut app, 910, .Tab, 0)
+            assert move_input(mut app.docs[1].input, 4, .MoveCaret)
+            assert press(mut app, 920, .Tab, 0) && press(mut app, 930, .Tab, 0)
+            if style != .Body { assert edit_command(mut app.docs[1].input, .SetStyle, style, .None, "") }
+            reflow(mut app)
+            let original = document_data(app.docs[1].input)
+            if style != .Body {
+                animated_return(mut app, 1000)
+                assert style_arg(app.docs[1].input.saved.tree.rows[2].style) == .Body
+                assert current_row(app) == 3 && body(app) == "a\nb\n"
+                assert step(mut app, 1010, false) && document_data(app.docs[1].input) == original
+                assert step(mut app, 1020, true)
+            }
+            animated_return(mut app, 1030)
+            assert shape(app.docs[1].input.saved.tree) == "1.0 2.1 4.2 3.2 "
+            assert current_row(app) == 3 && app.docs[1].input.saved.selection.span == caret_at(5)
+            animated_return(mut app, 1040)
+            assert shape(app.docs[1].input.saved.tree) == "1.0 2.1 4.2 5.2 3.2 "
+            assert current_row(app) == 3 && app.docs[1].input.saved.selection.span == caret_at(6)
+            assert step(mut app, 1050, false) && app.docs[1].input.saved.selection.span == caret_at(5)
+            assert step(mut app, 1060, false) && app.docs[1].input.saved.selection.span == caret_at(4)
+            assert step(mut app, 1070, true) && step(mut app, 1080, true)
+            key(mut app, 1090, "한")
+            assert current_row(app) == 3 && body(app) == "a\nb\n\n\n한"
+        }
+    }
+}
+
+test "Bike Return keeps a blank parent with its children and following siblings under zoom and folds" {
+    for folded in [false, true] {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "a" },
+            Row { id: 2, depth: 1, text: "b" },
+            Row { id: 3, depth: 2, text: "" },
+            Row { id: 4, depth: 3, text: "자식" },
+            Row { id: 5, depth: 2, text: "다음" },
+            Row { id: 6, depth: 0, text: "끝" }
+        ], caret_at(2), [])
+        let s = move doc.input
+        assert focus_selection(mut s, .FocusBranch) && move_input(mut s, 2, .MoveCaret)
+        if folded { assert toggle_fold(mut s, 3) }
+        let original = document_data(s)
+        assert return_key(mut s) && shape(s.saved.tree) == "1.0 2.1 7.2 3.2 4.3 5.2 6.0 "
+        assert s.saved.selection.span == caret_at(3) && s.saved.focus == 2 && s.saved.folded.contains(3) == folded
+        let created = document_data(s)
+        assert history_step(mut s, false) && document_data(s) == original && s.saved.selection.span == caret_at(2)
+        assert history_step(mut s, true) && document_data(s) == created && s.saved.selection.span == caret_at(3)
+        assert move_input(mut s, 1, .MoveCaret) && return_key(mut s)
+        assert s.saved.focus == 2 && s.saved.selection.span == caret_at(2)
+        assert shape(s.saved.tree) == "1.0 2.1 8.2 7.2 3.2 4.3 5.2 6.0 "
+    }
+}
+
+test "Bike Return keeps filtered children under their original empty parent" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "a" },
+        Row { id: 2, depth: 1, text: "" },
+        Row { id: 3, depth: 2, text: "숨김", style: style_index(.CompletedTask) }
+    ], caret_at(2), [])
+    let s = move doc.input
+    assert set_completed_filter(mut s, true) && return_key(mut s)
+    assert s.base.text == "a\n\n" && s.saved.selection.span == caret_at(3)
+    assert set_completed_filter(mut s, false) && shape(s.saved.tree) == "1.0 4.1 2.1 3.2 "
+}
+
+test "Bike Return continues a quote list or single code line but ends a heading in both split paths" {
+    for focus in [false, true] {
+        for style in [CommandArg.Heading1, .Quote, .NumberedList, .Task, .CompletedTask, .CodeBlock] {
+            let language = if style == .CodeBlock { "swift" } else { "" }
+            let doc = sample("", "", [
+                Row { id: 1, depth: 0, text: "a" },
+                Row { id: 2, depth: 1, text: "한글", style: style_index(style), language: language.clone() }
+            ], caret_at(0), [])
+            let s = move doc.input
+            if focus { assert focus_selection(mut s, .FocusBranch) }
+            assert move_input(mut s, 4, .MoveCaret)
+            let before = document_data(s)
+            assert return_key(mut s) && s.saved.selection.span == caret_at(5)
+            let next = if style == .Heading1 { CommandArg.Body } else if style == .CompletedTask { CommandArg.Task } else { style }
+            assert style_arg(s.saved.tree.rows[2].style) == next && s.saved.tree.rows[2].language == language
+            assert history_step(mut s, false) && document_data(s) == before
+        }
+    }
+}
+
+test "Bike Return from a styled parent creates a plain first child or a styled sibling when folded" {
+    for style in [CommandArg.Quote, .Task, .NumberedList, .CodeBlock] {
+        for folded in [false, true] {
+            let doc = sample("", "", [
+                Row { id: 1, depth: 0, text: "부모", style: style_index(style) },
+                Row { id: 2, depth: 1, text: "자식" }
+            ], caret_at(1), [])
+            let s = move doc.input
+            if folded { assert toggle_fold(mut s, 1) }
+            assert return_key(mut s)
+            let index = if folded { 2u64 } else { 1u64 }
+            assert s.saved.tree.rows[index].text == "모" && s.saved.tree.rows[index].depth == flag(!folded)
+            assert style_arg(s.saved.tree.rows[index].style) == (if folded { style } else { CommandArg.Body })
+            assert s.saved.selection.span == caret_at(2) && s.saved.folded.contains(1) == folded
+        }
+    }
+}
+
+test "Bike Return at the start of a zoom title leaves its text intact and stays inside the branch" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "밖" },
+        Row { id: 2, depth: 1, text: "제목", style: style_index(.Heading1) },
+        Row { id: 3, depth: 2, text: "첫째" },
+        Row { id: 4, depth: 0, text: "다음" }
+    ], caret_at(2), [])
+    let s = move doc.input
+    assert focus_selection(mut s, .FocusBranch)
+    let original = document_data(s)
+    assert return_key(mut s) && s.saved.focus == 2 && s.base.text == "제목\n\n첫째"
+    assert shape(s.saved.tree) == "1.0 2.1 5.2 3.2 4.0 " && s.saved.selection.span == caret_at(3)
+    assert history_step(mut s, false) && document_data(s) == original && s.saved.selection.span == caret_at(0)
+}
+
+test "Bike Return before an empty expanded parent reuses the split patch and preserves children" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "" },
+        Row { id: 2, depth: 1, text: "아래" }
+    ], caret_at(0), [])
+    let s = move doc.input
+    assert return_key(mut s) && shape(s.saved.tree) == "3.0 1.0 2.1 "
+    assert s.prior[0].split == .Some(0) && s.base.lines == project(s.saved.tree, []).lines
+    assert s.saved.selection.span == caret_at(1) && s.base.lines[1].parent
+    assert history_step(mut s, false) && history_step(mut s, true)
+    assert s.saved.selection.span == caret_at(1) && s.base.lines == project(s.saved.tree, []).lines
+}
+
+test "Bike Option Return moves the split to the visible root and undoes as one change" {
+    for zoom in [false, true] {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "a" },
+            Row { id: 2, depth: 1, text: "b" },
+            Row { id: 3, depth: 2, text: "봄🌷날", style: style_index(.Task) },
+            Row { id: 4, depth: 1, text: "c" },
+            Row { id: 5, depth: 0, text: "d" }
+        ], caret_at(0), [])
+        let s = move doc.input
+        if zoom { assert focus_selection(mut s, .FocusBranch) }
+        assert move_input(mut s, 7, .MoveCaret)
+        let before = document_data(s)
+        assert input_event(mut s, .Newline, 0, 0, u64.MAX, 0, "", .OptionReturn)
+        assert s.saved.tree.rows[2].text == "봄🌷" && s.saved.tree.rows[2].depth == 2
+        let row = s.saved.tree.rows[3]
+        assert row.text == "날" && row.depth == flag(zoom) && style_arg(row.style) == .Task
+        assert s.saved.selection.span == caret_at(8) && s.saved.focus == flag(zoom)
+        assert s.saved.tree.rows[4].text == "c" && s.saved.tree.rows[5].text == "d"
+        assert history_step(mut s, false) && document_data(s) == before && s.saved.selection.span == caret_at(7)
+    }
+}
+
+test "Bike Option Return preserves the blank row ID and protects hidden branches" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "a" },
+        Row { id: 2, depth: 1, text: "b" },
+        Row { id: 3, depth: 2, text: "" },
+        Row { id: 4, depth: 3, text: "c", style: style_index(.CompletedTask) }
+    ], caret_at(4), [])
+    let s = move doc.input
+    assert set_completed_filter(mut s, true)
+    let before = document_data(s)
+    assert !return_key(mut s, .OptionReturn) && document_data(s) == before
+    assert set_completed_filter(mut s, false) && return_key(mut s, .OptionReturn)
+    assert shape(s.saved.tree) == "1.0 2.1 5.2 3.0 4.1 " && s.saved.selection.span == caret_at(5)
+}

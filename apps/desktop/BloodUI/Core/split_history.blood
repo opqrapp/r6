@@ -73,7 +73,12 @@ priv fn split_visible_row(mut s: Input, at: u64, range: Span) -> bool {
     let .Some(bytes) = page_bytes(s.base, range) else { return false }
     let column = range.start - line.start
     let tree = Tree { rows: [s.saved.tree.rows[at].clone()], next_id: s.saved.tree.next_id }
-    let id = if range.len == 0 && bytes.0 - line.byte_start == tree.rows[0].text.len() {
+    let id = if tree.rows[0].text.is_empty() {
+        // Insert above, keeping the caret and any children on the original row.
+        let depth = tree.rows[0].depth
+        if insert_empty(mut tree, 0, depth) == 0 { return false }
+        line.id
+    } else if range.len == 0 && bytes.0 - line.byte_start == tree.rows[0].text.len() {
         // Appending a blank line leaves the complete formatted prefix unchanged.
         let depth = tree.rows[0].depth + flag(line.parent)
         insert_empty(mut tree, 1, depth)
@@ -84,10 +89,7 @@ priv fn split_visible_row(mut s: Input, at: u64, range: Span) -> bool {
     }
     if id == 0 { return false }
     assert tree.rows.len() == 2 && tree.rows[1].id == id
-    let style = s.saved.tree.rows[at].style
-    if id != line.id && style >= 8 && style <= 10 {
-        tree.rows[1].style = if style == 8 { 8 } else { 9 }
-    }
+    if id != line.id { continue_style(mut tree.rows[1], s.saved.tree.rows[at]) }
     let cursor = Selection { span: caret_at(range.start + 1) }
     let patch = Snapshot { tree, folded: [], selection: cursor }
     split_row_runs(mut patch, s.saved, line.id, column, range.len)

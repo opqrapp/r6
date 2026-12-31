@@ -21,12 +21,13 @@ test "native zero has command-specific meaning and dynamic IDs keep their full r
     assert arg_value(command_option(.SplitPane, u64.MAX)) == u64.MAX
 }
 
-test "poll flags are independent and only shift return carries a newline flag" {
+test "poll flags are independent of modified Return commands" {
     assert command_arg(.Poll, 0) == .None && command_arg(.Poll, 1) == .ClassicScroll
     assert command_option(.Poll, 0) == .None && command_option(.Poll, 1) == .PointerActive
     assert command_arg(.Newline, 0) == .None && command_arg(.Newline, 1) == .ShiftReturn
     assert command_arg(.Poll, 2) == .Invalid(2) && command_option(.Poll, 2) == .Invalid(2)
-    assert command_arg(.Newline, 2) == .Invalid(2)
+    assert command_arg(.Newline, 2) == .OptionReturn && arg_code(.OptionReturn) == 2
+    assert command_arg(.Newline, 3) == .Invalid(3)
 }
 
 test "shortcut dock tools and panel actions have independent argument domains" {

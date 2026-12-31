@@ -185,7 +185,7 @@ priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
     let scroll = app.scroll
     ensure_layout(mut app, scroll, selection.span.start + selection.span.len)
     let at = active_end(selection)
-    let box = caret_box(app.layout, at)
+    let box = caret_box(app.layout, at, selection.affinity)
     let margin = if app.active == 0 { 0.0 } else { 10.0 }
     let natural = scroll_limit(app.layout, app.bounds.h, false)
     let next = reveal_offset(app.scroll, box, app.bounds.h, natural, margin)

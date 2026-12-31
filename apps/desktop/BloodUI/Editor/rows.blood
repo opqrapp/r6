@@ -154,14 +154,32 @@ priv fn place_selection(mut s: Input, target: u64, action: CommandArg) -> bool {
     publish_row(mut s, move next, id, false)
 }
 
+priv fn insert_before_selection(mut s: Input) -> bool {
+    if s.base.filtered_empty || s.mark.is_some() { return false }
+    s.clock = 0
+    if branch_mode(s) {
+        let chosen = branch_set(s)
+        for line in s.base.lines {
+            if chosen.contains(line.id) { return insert_sibling(mut s, line, true) }
+        }
+        return false
+    }
+    add_sibling(mut s, true)
+}
+
 priv fn add_sibling(mut s: Input, before: bool) -> bool {
     let row = s.base.lines[line_at(s.base, s.saved.selection.span.start)]
+    insert_sibling(mut s, row, before)
+}
+
+priv fn insert_sibling(mut s: Input, row: Line, before: bool) -> bool {
     if row.id == s.saved.focus { return false }
     let at = if before { row.index } else { after(s.saved.tree.rows, row.index) }
     let next = s.saved.clone()
     let id = insert_empty(mut next.tree, at, s.saved.tree.rows[row.index].depth)
-    if id == 0 { return false }
-    publish_row(mut s, move next, id, false)
+    if id == 0 || !publish_row(mut s, move next, id, false) { return false }
+    s.branches = BranchSelection {}
+    true
 }
 
 priv fn split_code(mut s: Input) -> bool {

@@ -58,10 +58,11 @@ priv fn extend_text_drag(mut app: Editor, e: Event) -> bool needs { GlyphMeasure
     }
     app.text_drag = .Some(TextDrag { pointer: e.clone(), ..drag.clone() })
     let y = std.f64.clamp(e.y - displayed_input(app).y, 0.0, app.bounds.h) + app.scroll
-    let at = hit(app.layout, e.x - origin_x(app), y)
-    if drag.count < 2 { return move_input(mut app.docs[i].input, at, .ExtendSelection) }
-    let target = if drag.count >= 3 { paragraph(app.layout, fragment_at_y(app.layout, y)) }
-                 else { dragged_word(app.docs[i].input, at) }
+    let index = fragment_at_y(app.layout, y)
+    let stop = nearest_stop(app.layout.lines[index], e.x - origin_x(app), app.layout.length)
+    if drag.count < 2 { return move_to_stop(mut app.docs[i].input, stop, .ExtendSelection) }
+    let target = if drag.count >= 3 { paragraph(app.layout, index) }
+                 else { dragged_word(app.docs[i].input, stop.offset) }
     let left = std.num.min(target.start, drag.anchor.start)
     let right = std.num.max(target.start + target.len, drag.anchor.start + drag.anchor.len)
     let span = Span { start: left, len: right - left }

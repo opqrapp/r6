@@ -1,0 +1,223 @@
+namespace outline
+
+test "Bike replay 037 word row 1 ⌘→ →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 1, [.CommandRight, .Right], .Caret(20))
+    }
+}
+
+test "Bike replay 038 word row 1 ⌘→ → ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 1, [.CommandRight, .Right, .Left], .Caret(19))
+    }
+}
+
+test "Bike replay 039 word row 2 ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.Left], .Caret(19))
+    }
+}
+
+test "Bike replay 040 word row 2 ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.OptionUp], .Caret(0))
+    }
+}
+
+test "Bike replay 041 word row 2 ⌘→ ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .OptionDown], .Caret(35))
+    }
+}
+
+test "Bike replay 042 word row 2 ⌘→ ⇧→" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .ShiftRight], .Selected(34, 35, "\n"))
+    }
+}
+
+test "Bike replay 043 word row 2 ⌘→ ⇧→ ⇧→" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .ShiftRight, .ShiftRight], .Selected(34, 36, "\n\n"))
+    }
+}
+
+test "Bike replay 044 word row 2 ⌘→ ⇧↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .ShiftDown], .Selected(34, 35, "\n"))
+    }
+}
+
+test "Bike replay 045 word row 2 ⌘→ ⇧↓ ⇧↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .ShiftDown, .ShiftDown], .Selected(34, 36, "\n\n"))
+    }
+}
+
+test "Bike replay 161 word row 2 ⌘→ ⇧↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .ShiftDown], .Selected(34, 35, "\n"))
+    }
+}
+
+test "Bike replay 162 word row 2 ⌘→ ⇧↓ ⇧↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .ShiftDown, .ShiftDown], .Selected(34, 36, "\n\n"))
+    }
+}
+
+test "Bike replay 163 word row 2 ⌘→ ⇧↓ ⇧↓ ⇧↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .ShiftDown, .ShiftDown, .ShiftDown], .Selected(34, 40, "\n\nnext"))
+    }
+}
+
+test "Bike replay 164 word row 2 ⌘→ ⇧↑ ⇧↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .ShiftUp, .ShiftUp], .Selected(34, 0, "one, two. 서랍! 🇰🇷요\ntwo words here"))
+    }
+}
+
+test "Bike replay 165 word row 2 → → → ⇧↓ ⇧↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.Right, .Right, .Right, .ShiftDown, .ShiftDown], .Selected(23, 36, " words here\n\n"))
+    }
+}
+
+test "Bike replay 166 word row 2 → → → ⇧↓ ⇧↓ ⇧↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.Right, .Right, .Right, .ShiftDown, .ShiftDown, .ShiftDown], .Selected(23, 40, " words here\n\nnext"))
+    }
+}
+
+test "Bike replay 167 word row 2 ⌘→ ↓ ↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .Down, .Down], .Caret(40))
+    }
+}
+
+test "Bike replay 168 word row 2 ⌘→ ↓ ↓ ↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .Down, .Down, .Down], .Caret(40))
+    }
+}
+
+test "Bike replay 169 word row 2 ⌘→ ⇧↓ ⇧↓ ⇧↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.CommandRight, .ShiftDown, .ShiftDown, .ShiftUp], .Selected(34, 35, "\n"))
+    }
+}
+
+test "Bike replay 170 word row 2 → → → ⇧↑ ⇧↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.Right, .Right, .Right, .ShiftUp, .ShiftUp], .Selected(23, 0, "one, two. 서랍! 🇰🇷요\ntwo"))
+    }
+}
+
+test "Bike replay 171 word row 2 → → → ⇧↑ ⇧↑ ⇧↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Word, 2, [.Right, .Right, .Right, .ShiftUp, .ShiftUp, .ShiftUp], .Selected(23, 0, "one, two. 서랍! 🇰🇷요\ntwo"))
+    }
+}
+
+test "Bike replay 046 unicode row 1 →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.Right], .Caret(1))
+    }
+}
+
+test "Bike replay 047 unicode row 1 → →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.Right, .Right], .Caret(4))
+    }
+}
+
+test "Bike replay 048 unicode row 1 → → →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.Right, .Right, .Right], .Caret(5))
+    }
+}
+
+test "Bike replay 049 unicode row 1 → → → →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.Right, .Right, .Right, .Right], .Caret(16))
+    }
+}
+
+test "Bike replay 050 unicode row 1 → → → → →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.Right, .Right, .Right, .Right, .Right], .Caret(18))
+    }
+}
+
+test "Bike replay 051 unicode row 1 → → → → → →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.Right, .Right, .Right, .Right, .Right, .Right], .Caret(22))
+    }
+}
+
+test "Bike replay 052 unicode row 1 → → → → → → →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.Right, .Right, .Right, .Right, .Right, .Right, .Right], .Caret(23))
+    }
+}
+
+test "Bike replay 053 unicode row 1 → → → → → → → →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.Right, .Right, .Right, .Right, .Right, .Right, .Right, .Right], .Caret(24))
+    }
+}
+
+test "Bike replay 054 unicode row 1 ⌘→ ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.CommandRight, .Left], .Caret(22))
+    }
+}
+
+test "Bike replay 055 unicode row 1 ⌘→ ← ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.CommandRight, .Left, .Left], .Caret(18))
+    }
+}
+
+test "Bike replay 056 unicode row 1 ⌘→ ← ← ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.CommandRight, .Left, .Left, .Left], .Caret(16))
+    }
+}
+
+test "Bike replay 057 unicode row 1 ⌘→ ← ← ← ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.CommandRight, .Left, .Left, .Left, .Left], .Caret(5))
+    }
+}
+
+test "Bike replay 058 unicode row 1 ⌘→ ← ← ← ← ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.CommandRight, .Left, .Left, .Left, .Left, .Left], .Caret(4))
+    }
+}
+
+test "Bike replay 059 unicode row 1 ⌘→ ← ← ← ← ← ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.CommandRight, .Left, .Left, .Left, .Left, .Left, .Left], .Caret(1))
+    }
+}
+
+test "Bike replay 060 unicode row 1 ⌘→ ← ← ← ← ← ← ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.CommandRight, .Left, .Left, .Left, .Left, .Left, .Left, .Left], .Caret(0))
+    }
+}
+
+test "Bike replay 061 unicode row 1 → ⇧→" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.Right, .ShiftRight], .Selected(1, 4, "한"))
+    }
+}
+
+test "Bike replay 062 unicode row 1 ⌘→ ⇧← ⇧←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Unicode, 1, [.CommandRight, .ShiftLeft, .ShiftLeft], .Selected(23, 18, "🇰🇷z"))
+    }
+}

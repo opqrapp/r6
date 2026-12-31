@@ -1,13 +1,5 @@
 namespace outline
 
-priv fn finish_active(mut app: Editor) -> bool {
-    let i = app.active
-    if !app.docs[i].input.mark.is_some() { return true }
-    let ok = timed_finish(mut app, i)
-    if ok && i == 0 && document_finding(app.shell) { app.shell.query = app.docs[0].input.base.text.clone() }
-    ok
-}
-
 priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
     if app.shell.file && !file_command(op) { return false }
     let finding = document_finding(app.shell)
@@ -140,6 +132,7 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
     if e.op == .Blink { app.blink = !app.blink; return .Some(true) }
     if e.op == .Focus {
         app.focused = e.arg == .Focused
+        app.blink = true
         if app.focused { focus_publication(mut app) }
         if app.focused && app.ready && !app.locked { let _ = refresh_shortcuts(mut app) }
         if !app.focused {
@@ -217,7 +210,8 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
     shell_pointer(mut app, e)
 }
 
-priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
+priv fn dispatch_resolving(mut app: Editor, e: Event, text: str,
+                           mut shortcut: Option<(CommandOp, CommandArg)>) -> bool needs { Store, GlyphMeasure } {
     if app.archive_job != .Idle && archive_wait_event(mut app, e) is .Some(done) { return done }
     if e.op == .CompletionTick { return completion_tick(mut app, e) }
     if row_drag_event(mut app, e) is .Some(done) { return done }
@@ -307,6 +301,7 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
             app.menu_revision += 1
         } else if h.op != .Idle {
             let op: CommandOp = if h.op == .NewDocument && app.shell.file { .NewFile } else { h.op }
+            shortcut = .Some((op, h.a))
             let _ = invoke(mut app, op, h.a, h.b, "")
         } else {
             prepare_shortcut_candidate(mut app.shell)
@@ -360,7 +355,7 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         if !finish_active(mut app) { return false }
         reflow(mut app)
     }
-    if !app.shell.file && i > 0 && app.writable && !app.docs[i].conflict && !marked && e.op == .Newline &&
+    if !app.shell.file && i > 0 && app.writable && !app.docs[i].conflict && !marked && e.op == .Newline && e.arg == .None &&
        select_page_command(mut app.docs[i].input) {
         return invoke(mut app, .NewPage, .None, .None, "")
     }

@@ -128,7 +128,7 @@ static NSString *plain(id value) {
                  e.op == HGDeleteTo || e.op == HGPaste || e.op == HGNewline;
     [self scheduleCompletionAfterTyping:ok && typed];
     [self paint];
-    [self scheduleBlinkKeepingDeadline:continuing || (viewOnly && e.op != HGBlink)];
+    [self scheduleBlinkKeepingDeadline:continuing || (viewOnly && e.op != HGBlink) afterInput:!viewOnly];
     [self updateMenus];
     if (hg_query(self.handle, HGEffect)) [self runEffect];
     syncWorkspaceWindows(self, e.op);
@@ -168,15 +168,17 @@ static NSString *plain(id value) {
     }];
 }
 
-- (void)scheduleBlinkKeepingDeadline:(BOOL)keep {
+- (void)scheduleBlinkKeepingDeadline:(BOOL)keep afterInput:(BOOL)input {
     uint64_t delay = hg_query(self.handle, HGBlinkDelay);
     BOOL enabled = delay && delay != UINT64_MAX;
     if (enabled && keep && _timer.valid) return;
     [_timer invalidate];
     _timer = nil;
     if (!enabled) return;
+    BOOL composing = self.hasMarkedText || _hangulEnd != 0;
+    NSTimeInterval interval = composing ? delay / 1000.0 : (input ? 1.0 : 0.5);
     __weak HGInputView *weakView = self;
-    _timer = [NSTimer scheduledTimerWithTimeInterval:delay / 1000.0 repeats:NO block:^(__unused NSTimer *timer) {
+    _timer = [NSTimer scheduledTimerWithTimeInterval:interval repeats:NO block:^(__unused NSTimer *timer) {
         [weakView send:(HGEvent){.op = HGBlink} text:nil];
     }];
 }
