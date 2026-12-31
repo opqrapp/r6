@@ -154,3 +154,39 @@ test "only the choosing window keeps the copy conflict notice after other window
         assert app.shell.message == copy_conflict_notice() && app.shell.catalog.activeOrganization == 9
     }
 }
+
+test "returning from a suspended sibling tab rechecks write access in the same workspace" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for sentinel in [false, true] {
+            let app = organization_app()
+            app.docs.push(Buffer { id: 2, input: ready_input("일정") })
+            app.docs.push(Buffer { id: 3, input: ready_input("미저장") })
+            app.docs[2].input.version = 1
+            let other = create_window(mut app)
+            assert other != 0 && show_window(mut app, other)
+            assert open_tab(mut app.shell, 3, app.shell.active, false)
+            assert show_window(mut app, 0) && app.writable
+            let .Some(i) = entry_index(app.shell.catalog, 3) else { assert false; return }
+            if sentinel { app.shell.catalog.entries[i].parent = u64.MAX }
+            else { let _ = app.shell.catalog.entries.try_remove(i) }
+            let insert = Event { op: .Insert, a: 0, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }
+            for allowed in [false, true] {
+                assert enter_window(mut app, other) && !app.writable && app.active == 2
+                assert !tab_access_ready(app.shell) && pending(app.docs[2])
+                expect_store(.BindWindow, 8, .Value(11), "2")
+                reply_store(if allowed { "1" } else { "0" })
+                assert enter_window(mut app, 0) && app.active == 1 && app.writable == allowed
+                assert dispatch(mut app, insert, "새") == allowed && pending(app.docs[1]) == allowed
+                assert StoreScript.finish() == 0
+            }
+            app.shell.catalog.readOnly = true
+            app.writable = false
+            assert enter_window(mut app, other) && enter_window(mut app, 0) && !app.writable
+            app.shell.catalog.readOnly = false
+            app.shell.catalog.heldDocuments = .Some([2, 3])
+            assert enter_window(mut app, other) && enter_window(mut app, 0) && !app.writable
+            assert pending(app.docs[2]) && StoreScript.finish() == 0
+        }
+    }
+}

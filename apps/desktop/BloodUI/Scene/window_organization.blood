@@ -191,18 +191,20 @@ priv fn rebinds(c: Catalog, organization: u64, space: u64, selected: u64) -> boo
     space == 0 && c.selected != selected
 }
 
-// AppKit addresses one view at a time, also to draw it. Only a change of
-// scope between the two windows costs a service call, and a stale catalog
-// is read again once its window is bound. A window whose organization is
-// gone shows the organization list instead of its old tree.
+// Windows in the same workspace share access, except that a suspended tab
+// leaves the workspace read-only. Ask again when returning to a normal tab.
 priv fn enter_window(mut app: Editor, id: u64) -> bool needs { Store, GlyphMeasure } {
     if id == app.window { return true }
     let organization = app.shell.catalog.activeOrganization
     let space = scope_space(app.shell.catalog)
     let selected = app.shell.catalog.selected
+    let was_ready = tab_access_ready(app.shell)
     if !show_window(mut app, id) { return false }
-    if !tab_access_ready(app.shell) { app.writable = false }
-    if !app.ready || app.locked || app.shell.file || !rebinds(app.shell.catalog, organization, space, selected) { return true }
+    let ready = tab_access_ready(app.shell)
+    if !ready { app.writable = false }
+    if !app.ready || app.locked || app.shell.file { return true }
+    let returning = !was_ready && ready && !app.shell.catalog.readOnly
+    if !returning && !rebinds(app.shell.catalog, organization, space, selected) { return true }
     let bound = bind_window(mut app)
     if app.switching || (bound && !app.catalog_stale) { return true }
     if !bound { show_unchosen(mut app) } else { reload_catalog(mut app) }
