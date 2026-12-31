@@ -77,7 +77,8 @@ priv fn recorded_search_stroke(mut s: Shell, key: str, mods: u64) -> ShortcutStr
 priv fn capture_shortcut(mut app: Editor, key: str, mods: u64) -> Hit needs { Store } {
     let rect = area(0.0, 0.0, 0.0, 0.0)
     let consumed = Hit { rect, op: .Idle }
-    if key == "\t" && mods == 0 { return shortcut_panel_hit(rect, .Body, 0) }
+    let second = app.shell.key_mode == .ShortcutOptions && !app.shell.prefix.is_empty()
+    if key == "\t" && mods == 0 && !second { return shortcut_panel_hit(rect, .Body, 0) }
     if app.shell.key_mode == .ShortcutOptions {
         if key == "\u{1b}" && mods == 0 { return Hit { rect, op: .FilterShortcuts } }
         if key.is_empty() { app.shell.prefix = ""; return consumed }

@@ -126,6 +126,19 @@ test "shortcut search recording groups two keys and isolates sheet commands from
     assert shortcut_window_key(s, "v", 1).is_none()
 }
 
+test "Tab completes a two-key search and otherwise returns to the document" {
+    provide { Store } {
+        let app = empty_editor()
+        focus_tool(mut app.shell, SHORTCUT_TOOL)
+        assert install_shortcuts(mut app, shortcut_fixture(false), Store.shortcut_revision())
+        assert shortcut_action(mut app, .ShortcutOptions, 0, .RecordSearch)
+        assert capture_shortcut(mut app, "k", 1).op == .Idle
+        assert capture_shortcut(mut app, "\t", 0).op == .Idle
+        assert app.shell.key_filter == "\"cmd+k tab\"" && app.shell.prefix.is_empty()
+        assert capture_shortcut(mut app, "\t", 0).b == .ShortcutBody
+    }
+}
+
 test "losing focus releases keyboard capture while preserving only the matching draft" {
     provide { Store } {
         let s = shortcut_table_fixture()
