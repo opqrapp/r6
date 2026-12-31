@@ -48,8 +48,15 @@ priv fn refresh_private(peer: PrivatePeer, task: PrivateTask, mut report: Privat
     list.tabs
 }
 
+// A reconciliation can succeed by installing a newer body or scheduling a
+// retry. Neither is a receipt for permanent deletion.
+priv struct PrivateCloseResult {
+    closed: bool
+    backup: str = ""
+}
+
 priv fn flush_private_close(peer: PrivatePeer, id: str, version: PrivateVersion)
-    -> str needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
+    -> PrivateCloseResult needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
     if !private_closing(version) { fail sync_invalid() }
     let closing = version.pending == "close"
     let reply = try update_private(peer.api, peer.binding, id, peer.client, version.remote, version.pending, [], closing)
@@ -66,17 +73,18 @@ priv fn flush_private_close(peer: PrivatePeer, id: str, version: PrivateVersion)
             private_receipt(peer.store.db, id, version, .Some(move retry))?
         } else {
             private_receipt(peer.store.db, id, version, .None)?
-            return private_install(peer.store, id, content, PrivateVersion {})?
+            let backup = private_install(peer.store, id, content, PrivateVersion {})?
+            return PrivateCloseResult { closed: false, backup }
         }
-        return ""
+        return PrivateCloseResult { closed: false }
     }
     private_receipt(peer.store.db, id, version, .None)?
-    ""
+    PrivateCloseResult { closed: true }
 }
 
 priv fn private_reconcile(peer: PrivatePeer, id: str, head: Option<PrivateHead>, state: PrivateVersion)
     -> str needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
-    if private_closing(state) { return flush_private_close(peer, id, state)? }
+    if private_closing(state) { return flush_private_close(peer, id, state)?.backup }
     let published = private_revision(peer.primary, id)?.is_some()
     let remote = 0i64
     if head is .Some(item) {
@@ -84,7 +92,7 @@ priv fn private_reconcile(peer: PrivatePeer, id: str, head: Option<PrivateHead>,
         if item.sealedByMe {
             if published {
                 queue_private_close(peer.store.db, id, "finish")?
-                return flush_private_close(peer, id, private_version(peer.store.db, id)?)?
+                return flush_private_close(peer, id, private_version(peer.store.db, id)?)?.backup
             }
             let _ = update_private(peer.api, peer.binding, id, peer.client, state.remote, "release", [], false)?
             private_check(peer)?
@@ -118,7 +126,7 @@ priv fn synchronize_private(peer: PrivatePeer, task: PrivateTask, mut report: Pr
         let _ = ids.insert(head.id.clone())
         heads.insert(head.id.clone(), move head)
     }
-    for item in db_entries(peer.store.db)? {
+    for item in db_entries(peer.store.db, true)? {
         let _ = ids.insert(item.id.clone())
         local.insert(item.id.clone(), item.revision)
     }

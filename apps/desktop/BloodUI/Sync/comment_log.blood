@@ -155,6 +155,10 @@ priv fn comment_threads(db: u64, log: CommentLog, document: str, thread: str)
     let result = Vec.new<CommentConversation>()
     if !db_table(db, "comment_log")? { return result }
     let sql = "SELECT event,delivery,seen FROM comment_log WHERE scope=?"
+    if document.is_empty() && db_table(db, "entries")? {
+        sql.push(" AND document IN (SELECT id FROM entries WHERE kind='document')")
+        if db_table(db, "entry_archive")? { sql.push(" AND document NOT IN (SELECT id FROM entry_archive)") }
+    }
     let values: Vec<Option<str>> = [.Some(log.scope.clone())]
     if !document.is_empty() { sql.push(" AND document=?"); values.push(.Some(document.clone())) }
     if !thread.is_empty() { sql.push(" AND thread=?"); values.push(.Some(thread.clone())) }
