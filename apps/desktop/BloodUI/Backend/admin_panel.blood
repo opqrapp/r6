@@ -49,7 +49,18 @@ priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> st
         }
         fail other_org_issue()
     }
-    let next = open_cached_space(mut b, key)?
+    // Selecting an organization may implicitly open a conflicting default.
+    // Only the copy check can fall back to its list. A direct open still fails.
+    let opened = try open_cached_space(mut b, key)
+    if opened is .Err(issue) {
+        if issue.code != 409 || query.command != .SwitchOrganization || org_bound(b) == found.org {
+            fail issue.clone()
+        }
+        let choice = org_chosen(mut b, query, 0)?
+        b.sync.status = copy_conflict_notice()
+        return choice
+    }
+    let .Ok(next) = opened else { fail invalid_entry() }
     let result = if query.command == .PreviewItem || query.command == .ActivateSpace { resolve_preview(b, query, next)? }
                  else { PanelState { switched: true } }
     if query.command == .SwitchOrganization { park_active(mut b) }

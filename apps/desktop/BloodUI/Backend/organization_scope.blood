@@ -156,6 +156,10 @@ priv fn org_saved(b: Backend) -> Option<SavedOrgChoice> needs { Defaults } {
     .Some(move choice)
 }
 
+priv fn copy_conflict_notice() -> str {
+    "저장된 사본 정보가 다릅니다. 다른 공간을 선택하거나 원래 사본을 복원하세요."
+}
+
 // Restore the last confirmed organization at startup. Without one, or after a
 // lost membership (forgotten), open on the organization list: even the personal
 // organization is chosen by op 753. Its default copy is already prepared. Never
@@ -179,8 +183,7 @@ priv fn org_restore(mut b: Backend, fallback: u64)
     if (try open_cached_space(mut b, key)) is .Err(issue) {
         if issue.code != 0 && issue.code != 409 { fail issue.clone() }
         org_enter(mut b, choice.organization)?
-        let reason = if issue.code == 409 { "저장된 사본 정보가 다릅니다. 다른 공간을 선택하거나 원래 사본을 복원하세요." }
-                     else { issue.message.clone() }
+        let reason = if issue.code == 409 { copy_conflict_notice() } else { issue.message.clone() }
         b.sync.status = "마지막으로 연 워크스페이스를 열 수 없습니다. $reason"
         assert b.active == 0 && org_bound(b) == choice.organization
         return

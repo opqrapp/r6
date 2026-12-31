@@ -160,7 +160,7 @@ priv fn confirm_after_restart(app: AppPaths, api: AccountAPI, profile: AccountPr
 // Restart with the confirmed team copy's folder left but its assets or database
 // gone. The window lists the team with the reason instead of failing the launch,
 // never the personal default, and nothing is remembered until a choice that opens.
-priv fn enter_past_broken(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
+priv fn enter_past_broken(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds, conflict: bool = false)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let b = restart_backend(app, api, profile, suite)?
     defer release_spaces(mut b)
@@ -187,6 +187,25 @@ priv fn enter_past_broken(app: AppPaths, api: AccountAPI, profile: AccountProfil
     // Choosing the broken copy again fails in place, as before, and cannot be confirmed.
     assert (try window_choice(mut b, 1, ours, plan)) is .Err(_) && b.active == 0 && b.organization == ids.team
     assert (try call_desktop(mut b, .ConfirmOrganization, ours, .Value(plan))) is .Err(_)
+    if conflict {
+        // Leaving the team and returning must not trap its other workspace
+        // behind an automatic attempt to open the same broken default.
+        assert window_choice(mut b, 1, mine, 0)?.switched && b.active == home
+        for i in 0..b.spaces.len() {
+            if b.spaces[i].org == ids.team { b.spaces[i].default_space = b.spaces[i].key == plan }
+        }
+        let _ = b.library.denied.insert(ids.plan.clone())
+        let .Err(denied) = try window_choice(mut b, 1, ours, 0) else { fail invalid_entry() }
+        assert denied.code == 401 && b.active == home
+        let _ = b.library.denied.remove(ids.plan)
+        assert window_choice(mut b, 1, ours, 0)?.switched && b.active == 0 && org_bound(b) == ids.team
+        let team = read_catalog(call_desktop(mut b, .Catalog)?)?
+        assert team.activeSpace == 0 && team.spaces.len() == 2 && team.entries.is_empty()
+        assert call_desktop(mut b, .BindWindow, ours, .None, "0")? == "0"
+        assert b.sync.status.contains("사본") && b.spaces[space_index(b, plan)?].db == 0
+        let .Err(mismatch) = try admin_request_offline(mut b, plan) else { fail invalid_entry() }
+        assert mismatch.code == 409 && b.active == 0
+    }
     // Another team workspace and the personal organization open explicitly.
     let notes = for space in b.spaces {
         if space.org == ids.team && space.key != plan && !space.recovery { break space.key }
@@ -223,14 +242,14 @@ priv fn check_broken_copy(app: AppPaths, api: AccountAPI, profile: AccountProfil
     }
     save_copies(mut library, move swapped)?
     expect_restore(app, api, profile, suite, ids.team, "")?
-    enter_past_broken(app, api, profile, suite, ids)?
+    enter_past_broken(app, api, profile, suite, ids, true)?
     assert load_library(app, api, suite)?.copies == library.copies
     save_copies(mut library, move original)?
     confirm_after_restart(app, api, profile, suite, ids.team, ids.plan)?
     let other = uuid()
     replace_fixture_user(root, api.user, other)?
     expect_restore(app, api, profile, suite, ids.team, "")?
-    enter_past_broken(app, api, profile, suite, ids)?
+    enter_past_broken(app, api, profile, suite, ids, true)?
     replace_fixture_user(root, other, api.user)?
     confirm_after_restart(app, api, profile, suite, ids.team, ids.plan)?
     expect_restore(app, api, profile, suite, ids.team, ids.plan)?

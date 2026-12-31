@@ -127,6 +127,8 @@ priv fn rebind_window(mut b: Backend, org: u64, key: u64, value: str) -> str
         fail issue.clone()
     }
     let .Ok(next) = checked else { fail invalid_entry() }
+    // Installing an organization list rebinds it once before the first poll.
+    let same_list = next.key == 0 && b.active == 0 && b.organization == next.org
     if b.active != next.key { park_active(mut b) }
     b.active = next.key
     // The bound workspace is active, so it is no longer parked for another window.
@@ -134,7 +136,7 @@ priv fn rebind_window(mut b: Backend, org: u64, key: u64, value: str) -> str
     b.organization = next.org.clone()
     b.selected = next.selected
     b.paused = false
-    b.sync.status = ""
+    if !same_list { b.sync.status = "" }
     if next.key == 0 { return if next.gone { "2" } else { "0" } }
     let space = b.spaces[space_index(b, next.key)?].clone()
     if sync_binding(space.db)?.is_some() { b.paused = setting_read(b.suite, pause_key(space)?) == "true" }
