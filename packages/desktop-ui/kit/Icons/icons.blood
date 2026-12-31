@@ -11,7 +11,9 @@ pub enum Icon {
     ChevronUp, ChevronDown, Search, Settings, Sidebar, People, Keyboard,
     Comment, Bell, Trash, Pencil, List, Table, Command, Copy, Filter, Hand,
     Move, Grid, CloseFilled, Back, Forward, LinkLarge, MoreLarge, StarLarge,
-    PlusLarge, FolderLarge, PageLarge, ComponentLarge
+    PlusLarge, FolderLarge, PageLarge, ComponentLarge,
+    StarSmall, SettingsSmall, ApprovedLarge, PencilSmall, SearchSmall, CommentSmall,
+    Bold, Italic, StrikeThrough, CodeSnippet, NumberList, CodeBlockSmall
 }
 
 pub fn Icon.side(kind: Icon) -> f32 {
@@ -20,7 +22,9 @@ pub fn Icon.side(kind: Icon) -> f32 {
         .Keyboard | .Comment | .Bell | .Trash | .Pencil | .List | .Table |
         .Command | .Copy | .Filter | .Hand | .Move | .Grid | .CloseFilled |
         .Back | .Forward | .LinkLarge | .MoreLarge | .StarLarge | .PlusLarge |
-        .FolderLarge | .PageLarge | .ComponentLarge => 24.0
+        .FolderLarge | .PageLarge | .ComponentLarge | .StarSmall | .SettingsSmall |
+        .ApprovedLarge | .PencilSmall | .SearchSmall | .CommentSmall |
+        .Bold | .Italic | .StrikeThrough | .CodeSnippet | .NumberList | .CodeBlockSmall => 24.0
         _ => 16.0
     }
 }
@@ -92,5 +96,17 @@ pub fn Icon.names(kind: Icon) -> (str, str) {
         .FolderLarge => ("icon.24.folder", "folder")
         .PageLarge => ("icon.24.page", "doc.text")
         .ComponentLarge => ("icon.24.component", "square.grid.2x2")
+        .StarSmall => ("icon.24.star.small", "star")
+        .SettingsSmall => ("icon.24.settings.small", "gearshape")
+        .ApprovedLarge => ("icon.24.approved.checkmark", "checkmark.circle")
+        .PencilSmall => ("icon.24.pencil.small", "pencil")
+        .SearchSmall => ("icon.24.search.small", "magnifyingglass")
+        .CommentSmall => ("icon.24.comment.small", "bubble.left")
+        .Bold => ("icon.24.bold", "bold")
+        .Italic => ("icon.24.italic", "italic")
+        .StrikeThrough => ("icon.24.strike-through-false", "strikethrough")
+        .CodeSnippet => ("icon.24.codeSnippet", "chevron.left.forwardslash.chevron.right")
+        .NumberList => ("icon.24.number-list", "list.number")
+        .CodeBlockSmall => ("icon.24.code-block.small", "curlybraces.square")
     }
 }

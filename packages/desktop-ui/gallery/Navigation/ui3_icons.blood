@@ -15,7 +15,7 @@ fn Page.ui3_icon(page: Page) -> Option<deskui.Icon> {
         .ButtonGroup | .ToggleGroup => .Some(.ComponentSet)
         .Card | .Dialog | .Popover | .Sheet => .Some(.Rectangle)
         .Checkbox => .Some(.Check)
-        .Combobox => .Some(.Search)
+        .Combobox => .Some(.SearchSmall)
         .Command => .Some(.Command)
         .DataTable | .Table => .Some(.Table)
         .Drawer | .Sidebar => .Some(.Sidebar)

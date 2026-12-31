@@ -45,3 +45,32 @@ test "UI3 mask names distinguish slot sizes and retain an SF fallback" {
     assert small == "icon.16.chevron.down" && large == "icon.24.chevron.down"
     assert Icon.DownSmall.side() == 16.0 && Icon.ChevronUp.side() == 24.0
 }
+
+test "UI3 compact artwork keeps its 24pt frame and corresponding fallback" {
+    for (kind, original, expected) in [
+        (Icon.StarSmall, Icon.Star, "icon.24.star.small"),
+        (Icon.SettingsSmall, Icon.Settings, "icon.24.settings.small"),
+        (Icon.ApprovedLarge, Icon.Approved, "icon.24.approved.checkmark"),
+        (Icon.PencilSmall, Icon.Pencil, "icon.24.pencil.small"),
+        (Icon.SearchSmall, Icon.Search, "icon.24.search.small"),
+        (Icon.CommentSmall, Icon.Comment, "icon.24.comment.small"),
+    ] {
+        let (name, fallback) = kind.names()
+        let (_, symbol) = original.names()
+        assert kind.side() == 24.0 && name == expected && fallback == symbol
+    }
+}
+
+test "UI3 formatting icons keep a 24pt frame and a system symbol" {
+    for (kind, expected, symbol) in [
+        (Icon.Bold, "icon.24.bold", "bold"),
+        (Icon.Italic, "icon.24.italic", "italic"),
+        (Icon.StrikeThrough, "icon.24.strike-through-false", "strikethrough"),
+        (Icon.CodeSnippet, "icon.24.codeSnippet", "chevron.left.forwardslash.chevron.right"),
+        (Icon.NumberList, "icon.24.number-list", "list.number"),
+        (Icon.CodeBlockSmall, "icon.24.code-block.small", "curlybraces.square"),
+    ] {
+        let (name, fallback) = kind.names()
+        assert kind.side() == 24.0 && name == expected && fallback == symbol
+    }
+}
