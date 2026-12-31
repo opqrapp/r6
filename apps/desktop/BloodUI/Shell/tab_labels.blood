@@ -65,25 +65,25 @@ priv fn fitted_tab_name(name: str, width: f64, face: u64, middle: bool) -> str n
 // Measure on layout changes. Hover, drawing and accessibility all use the
 // same clipped title, while VoiceOver receives the complete document name.
 priv fn prepare_tab_titles(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure } {
-    if frame.strips.is_empty() || s.gallery.active || s.menu.mode != 0 { return }
+    if frame.strips.is_empty() || s.gallery.active || s.menu.mode != .Idle { return }
     let labels = Map.new<u64, TabTitle>()
     for p in frame.parts {
-        if p.role != TAB_ITEM || p.op != 126 { continue }
-        let .Some((i, j)) = tab_location(s, p.a) else { continue }
+        if p.role != TAB_ITEM || p.op != .SelectTab { continue }
+        let .Some((i, j)) = tab_location(s, arg_value(p.a)) else { continue }
         let doc = s.panes[i].tabs[j].document
         let .Some(index) = entry_index(s.catalog, doc) else { continue }
         let entry: view Entry = s.catalog.entries[index]
         let width = title_width(p.w)
         // A root document can have duplicate tabs even when its path equals its name.
         let middle = (frame.name_counts.lookup(entry.name) ?? 0) > 1
-        if s.tab_titles.remove(p.a) is .Some(old) {
+        if s.tab_titles.remove(arg_value(p.a)) is .Some(old) {
             if old.full == p.label && old.width == width && old.selected == p.selected && old.middle == middle {
-                labels.insert(p.a, move old)
+                labels.insert(arg_value(p.a), move old)
                 continue
             }
         }
         let visible = fitted_tab_name(p.label, width, flag(p.selected), middle)
-        labels.insert(p.a, TabTitle { full: p.label.clone(), visible, width, selected: p.selected, middle })
+        labels.insert(arg_value(p.a), TabTitle { full: p.label.clone(), visible, width, selected: p.selected, middle })
     }
     s.tab_titles = move labels
 }

@@ -2,8 +2,8 @@ namespace outline
 
 priv fn rule_fixture(data: str) -> ShortcutBindings needs { Store } {
     let commands: Vec<ShortcutCommand> = [
-        shortcut_example("split", 1, "cmd+d"), shortcut_example("find", 2, "cmd+k"),
-        shortcut_example("comment", 3, "shift+cmd+m"), shortcut_example("panel", 4, ""),
+        shortcut_example("split", .SplitPane, "cmd+d", .Right), shortcut_example("find", .Search, "cmd+k"),
+        shortcut_example("comment", .AddComment, "shift+cmd+m"), shortcut_example("panel", .TabList, ""),
         system_key("copy:", "복사", "편집", 1, "c")
     ]
     restore_shortcuts(commands, data, false)
@@ -25,25 +25,25 @@ test "shortcut changes update one conditional row in place and restore a removed
             assert (try build_shortcuts(bindings, bad, true)).is_err()
         }
         let replacement = saved_rule("split", "cmd+y", "canEdit")
-        let edit = ShortcutChange { command: 262, index: first, stroke: replacement.stroke.clone(),
+        let edit = ShortcutChange { command: .ChangeShortcut, index: first, stroke: replacement.stroke.clone(),
                                     expression: bindings.rows[first].expression.clone() }
         apply_key(mut bindings, edit)
         assert bindings.rules[0] == replacement && bindings.rules[1] == rules[1]
-        apply_key(mut bindings, ShortcutChange { command: 266, index: last })
+        apply_key(mut bindings, ShortcutChange { command: .RemoveShortcut, index: last })
         assert bindings.rules.len() == 1 && bindings.rules[0] == replacement
         assert bindings.rows[first].menu == 0
         let event = key_event("cmd+y", "")
-        assert resolve_shortcut(bindings, event, false) == .Some((1, 0))
+        assert resolve_shortcut(bindings, event, false) == .Some((.SplitPane, .Right))
         event.writable = false
         assert resolve_shortcut(bindings, event, false).is_none()
-        let reset = key_edit(bindings, "split", "", 267, "")
+        let reset = key_edit(bindings, "split", "", .RestoreShortcut, "")
         apply_key(mut bindings, reset)
         assert bindings.rules.is_empty()
-        let remove = key_edit(bindings, "split", "", 266, "")
+        let remove = key_edit(bindings, "split", "", .RemoveShortcut, "")
         apply_key(mut bindings, remove)
         let empty = shortcut_index(bindings, "split")
         assert bindings.rows[empty].custom && bindings.rows[empty].stroke.key.is_empty()
-        let restore = key_edit(bindings, "split", "cmd+d", 262, "")
+        let restore = key_edit(bindings, "split", "cmd+d", .ChangeShortcut, "")
         apply_key(mut bindings, restore)
         assert bindings.rules.is_empty()
     }
@@ -56,9 +56,9 @@ test "shortcut changes preserve explicit priority of saved unconditional rules" 
         let index = shortcut_index(bindings, "split")
         assert !bindings.recovered && bindings.rows[index].custom && bindings.rows[index].expression.is_empty()
         let saved = bindings.rules.clone()
-        let same = key_edit(bindings, "split", "cmd+d", 262, "")
+        let same = key_edit(bindings, "split", "cmd+d", .ChangeShortcut, "")
         apply_key(mut bindings, same)
-        assert bindings.rules == saved && key_op(bindings, "cmd+d", "") == 1
+        assert bindings.rules == saved && key_op(bindings, "cmd+d", "") == .Some(.SplitPane)
     }
 }
 
@@ -71,26 +71,26 @@ test "shortcut reset respects competing prefixes and fixes conflicts before repl
         assert rule_fixture(shortcut_archive([panel.clone()])).recovered
         let bindings = rule_fixture(shortcut_archive([removal.clone(), panel, comment.clone()]))
         assert !bindings.recovered
-        assert key_op(bindings, "cmd+k cmd+s", "") == 4 && key_op(bindings, "cmd+k cmd+k", "") == 3
+        assert key_op(bindings, "cmd+k cmd+s", "") == .Some(.TabList) && key_op(bindings, "cmd+k cmd+k", "") == .Some(.AddComment)
         let duplicate = saved_rule("panel", "cmd+k cmd+k", "")
         assert (try build_shortcuts(bindings, [removal, duplicate, comment], true)).is_err()
         for id in ["panel", "comment"] {
-            let blocked = key_edit(bindings, "find", "", 267, "")
+            let blocked = key_edit(bindings, "find", "", .RestoreShortcut, "")
             assert (try edit_shortcuts(bindings, blocked)).is_err()
-            let reset = key_edit(bindings, id, "", 267, "")
+            let reset = key_edit(bindings, id, "", .RestoreShortcut, "")
             apply_key(mut bindings, reset)
         }
-        let reset = key_edit(bindings, "find", "", 267, "")
+        let reset = key_edit(bindings, "find", "", .RestoreShortcut, "")
         apply_key(mut bindings, reset)
         assert bindings.rules.is_empty()
         let chord = saved_rule("split", "cmd+j cmd+d", "isMac && canEdit")
         bindings = rule_fixture(shortcut_archive([chord]))
         assert !bindings.recovered
         for key in ["cmd+j", "cmd+j cmd+d", "cmd+c", "cmd+c d"] {
-            let bad = key_edit(bindings, "panel", key, 262, "isMac&&canEdit")
+            let bad = key_edit(bindings, "panel", key, .ChangeShortcut, "isMac&&canEdit")
             assert (try edit_shortcuts(bindings, bad)).is_err()
         }
-        assert key_op(bindings, "cmd+j cmd+d", "") == 1
+        assert key_op(bindings, "cmd+j cmd+d", "") == .Some(.SplitPane)
     }
 }
 
@@ -106,27 +106,27 @@ test "shortcut resolution uses the last matching rule and suppresses shared menu
         let saved = rule_fixture(shortcut_archive(rules))
         assert !saved.recovered && saved.rules == rules
         for row in saved.rows {
-            if row.menu != 0 { assert saved.commands[row.command].id == "comment" }
+            if row.menu != 0 { assert saved.commands[row.command_index].id == "comment" }
         }
         let event = key_event("cmd+d", "r6")
         event.code = false
-        assert resolve_shortcut(saved, event, false) == .Some((3, 0))
+        assert resolve_shortcut(saved, event, false) == .Some((.AddComment, .None))
         event.writable = false
-        assert resolve_shortcut(saved, event, false) == .Some((4, 0))
-        event.field = 112
-        assert resolve_shortcut(saved, event, false) == .Some((1, 0))
+        assert resolve_shortcut(saved, event, false) == .Some((.TabList, .None))
+        event.field = .Search
+        assert resolve_shortcut(saved, event, false) == .Some((.SplitPane, .Right))
         let chord = key_event("cmd+k cmd+x", "r6")
         chord.code = false
-        assert resolve_shortcut(saved, chord, false) == .Some((1, 0))
+        assert resolve_shortcut(saved, chord, false) == .Some((.SplitPane, .Right))
         chord.writable = false
-        assert resolve_shortcut(saved, chord, false) == .Some((4, 0))
+        assert resolve_shortcut(saved, chord, false) == .Some((.TabList, .None))
         chord.stroke.second_mods = 0
-        assert resolve_shortcut(saved, chord, false) == .Some((3, 0))
-        assert key_op(saved, "cmd+k", "") == 4 && key_op(saved, "cmd+j", "") == u64.MAX
-        assert resolve_shortcut(saved, key_event("cmd+j", ""), true) == .Some((4, 0))
+        assert resolve_shortcut(saved, chord, false) == .Some((.AddComment, .None))
+        assert key_op(saved, "cmd+k", "") == .Some(.TabList) && key_op(saved, "cmd+j", "") == .None
+        assert resolve_shortcut(saved, key_event("cmd+j", ""), true) == .Some((.TabList, .None))
         let reversed = Vec.new<ShortcutRule>()
         for i in 0..saved.rules.len() { reversed.push(saved.rules[saved.rules.len() - 1 - i].clone()) }
         let next = rule_fixture(shortcut_archive(reversed))
-        assert key_op(next, "cmd+d", "") == 4 && key_op(next, "cmd+k", "") == 0
+        assert key_op(next, "cmd+d", "") == .Some(.TabList) && key_op(next, "cmd+k", "") == .Some(.Idle)
     }
 }

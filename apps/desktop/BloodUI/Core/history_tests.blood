@@ -38,7 +38,7 @@ test "plain row history crosses a split, Korean composition and a formatted edit
     assert s.base.text == "앞값\n뒤" && s.saved.tree.rows[1].id == 2
     assert insert_input(mut s, "끝", here) && s.prior[2].row == .Some(1)
     assert select_input(mut s, Span { start: 0, len: 1 })
-    assert inline_command(mut s, 1, "") && s.prior[3].row.is_none()
+    assert inline_command(mut s, .Bold, "") && s.prior[3].row.is_none()
     assert insert_input(mut s, "글", caret_at(3)) && s.prior[4].row == .Some(1)
     assert s.saved.runs.contains(1) && !s.saved.runs.contains(2)
     let edited = document_data(s)

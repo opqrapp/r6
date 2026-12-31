@@ -73,10 +73,10 @@ priv fn finish_shortcut_field(mut s: Shell) {
 }
 
 priv fn focus_shortcut_search(mut app: Editor) -> bool {
-    let focused = app.shell.field == 260
+    let focused = app.shell.field == .FilterShortcuts
     let value = app.shell.key_filter.clone()
     finish_shortcut_field(mut app.shell)
-    start_prompt(mut app.shell, 260, 0, "단축키 검색", value)
+    start_prompt(mut app.shell, .FilterShortcuts, 0, "단축키 검색", value)
     // invoke replaces the input only when the active field changes.
     if focused {
         app.docs[0].input = field_input(value)
@@ -87,12 +87,12 @@ priv fn focus_shortcut_search(mut app: Editor) -> bool {
 
 priv fn open_shortcut_settings(mut app: Editor) -> bool needs { Store } {
     let _ = refresh_shortcuts(mut app)
-    if !shell_command(mut app.shell, 130, 0, 0) { return false }
+    if !shell_command(mut app.shell, .Shortcuts, .None, .None) { return false }
     if app.shell.key_revision == 0 { return true }
     app.shell.key_selected = false
     app.shell.key_origin = .None
     app.shell.key_undo = .None
-    app.shell.key_mode = 0
+    app.shell.key_mode = .Idle
     app.shell.key_draft = .None
     if !search_shortcuts(mut app.shell, "") { return false }
     focus_shortcut_search(mut app)
@@ -107,10 +107,10 @@ priv struct ShortcutOrigin {
 priv fn cancel_shortcut_recording(mut s: Shell) -> bool {
     let origin = std.mem.replace(mut s.key_origin, .None)
     s.key_draft = .None
-    if !key_command(mut s, 132, 0) { return false }
+    if !key_command(mut s, .CancelShortcut, 0) { return false }
     if origin is .Some(old) {
         leave_modal(mut s)
-        if !show_field(mut s, 113, 0) { return false }
+        if !show_field(mut s, .Palette, 0) { return false }
         s.query = old.query.clone()
         s.cursor = old.cursor
         s.offset = old.offset

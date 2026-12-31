@@ -69,34 +69,34 @@ priv fn capture_list_source(mut drag: ListDrag, entries: Vec<Entry>, selected: V
 priv fn list_press(s: Shell, g: Hit, e: Event) -> Option<ListDrag> {
     let drag = ListDrag { x: e.x, y: e.y, workspace: s.catalog.workspace.clone(),
                           account: s.catalog.account.clone(), accountKey: s.catalog.badge.key.clone() }
-    if g.op == 601 || g.op == 607 {
-        let i = pin_index(s.pins, g.b)?
+    if g.op == .OpenBranchPin || g.op == .OpenPin {
+        let i = pin_index(s.pins, arg_value(g.b))?
         drag.mode = 2
         drag.title = s.pins[i].title.clone()
-        drag.icon = if g.op == 601 { "arrow.triangle.branch" } else { "doc.text" }
+        drag.icon = if g.op == .OpenBranchPin { "arrow.triangle.branch" } else { "doc.text" }
         return .Some(move drag)
     }
     drag.mode = 1
     drag.active_space = s.catalog.activeSpace
     drag.source_space = s.catalog.activeSpace
-    if g.op >= 665 && g.op <= 667 {
-        if g.b == s.catalog.activeSpace || g.b != s.spaceTree.selectedSpace { return .None }
-        let .Some(preview) = s.spaceTree.previews.get_view(g.b) else { return .None }
+    if is_preview_item_op(g.op) {
+        if arg_value(g.b) == s.catalog.activeSpace || arg_value(g.b) != s.spaceTree.selectedSpace { return .None }
+        let .Some(preview) = s.spaceTree.previews.get_view(arg_value(g.b)) else { return .None }
         if preview.pending || !preview.error.is_empty() { return .None }
-        drag.source_space = g.b
-        if !capture_list_source(mut drag, preview.entries, s.spaceTree.selectedItems, g.a) { return .None }
+        drag.source_space = arg_value(g.b)
+        if !capture_list_source(mut drag, preview.entries, s.spaceTree.selectedItems, arg_value(g.a)) { return .None }
     } else {
-        if g.op != 100 && g.op != 111 && g.op != 149 { return .None }
+        if g.op != .OpenDocument && g.op != .ToggleCollection && g.op != .OpenFile { return .None }
         if s.files.focused {
-            if !capture_list_source(mut drag, s.catalog.entries, s.files.items, g.a) { return .None }
-        } else if !capture_list_source(mut drag, s.catalog.entries, [], g.a) { return .None }
+            if !capture_list_source(mut drag, s.catalog.entries, s.files.items, arg_value(g.a)) { return .None }
+        } else if !capture_list_source(mut drag, s.catalog.entries, [], arg_value(g.a)) { return .None }
     }
     .Some(move drag)
 }
 
 priv fn begin_list_press(mut app: Editor, g: Hit, e: Event) {
     let .Some(drag) = list_press(app.shell, g, e) else { return }
-    app.grip = .Some(g)
+    app.grip = .Some(g.clone())
     app.shell.files.drag = move drag
 }
 
@@ -105,19 +105,19 @@ priv fn same_list_source(s: Shell, g: Hit) -> bool {
     if drag.workspace != s.catalog.workspace || drag.account != s.catalog.account ||
        drag.accountKey != s.catalog.badge.key { return false }
     if drag.mode == 2 {
-        let .Some(i) = pin_index(s.pins, g.b) else { return false }
+        let .Some(i) = pin_index(s.pins, arg_value(g.b)) else { return false }
         let pin: view PanelRow = s.pins[i]
         return pin.op == g.op && pin.a == g.a && pin.title == drag.title
     }
     if drag.active_space != s.catalog.activeSpace || drag.sources.is_empty() { return false }
     if drag.source_space != s.catalog.activeSpace {
-        if drag.source_space != s.spaceTree.selectedSpace || g.b != drag.source_space { return false }
-        let .Some(preview) = s.spaceTree.previews.get_view(g.b) else { return false }
+        if drag.source_space != s.spaceTree.selectedSpace || arg_value(g.b) != drag.source_space { return false }
+        let .Some(preview) = s.spaceTree.previews.get_view(arg_value(g.b)) else { return false }
         return !preview.pending && preview.error.is_empty() &&
-               source_unchanged(drag, preview.entries, s.spaceTree.selectedItems, g.a)
+               source_unchanged(drag, preview.entries, s.spaceTree.selectedItems, arg_value(g.a))
     }
-    if !s.files.focused { return source_unchanged(drag, s.catalog.entries, [g.a], g.a) }
-    source_unchanged(drag, s.catalog.entries, s.files.items, g.a)
+    if !s.files.focused { return source_unchanged(drag, s.catalog.entries, [arg_value(g.a)], arg_value(g.a)) }
+    source_unchanged(drag, s.catalog.entries, s.files.items, arg_value(g.a))
 }
 
 priv fn source_unchanged(drag: ListDrag, entries: Vec<Entry>, selected: Vec<u64>, id: u64) -> bool {
@@ -148,7 +148,7 @@ priv fn restore_list_folds(mut s: Shell) {
        drag.accountKey != s.catalog.badge.key { return }
     if drag.mode == 1 && drag.active_space != s.catalog.activeSpace { return }
     for h in drag.opened_folders {
-        if space_folder_open(s, h.a, h.b) { let _ = toggle_space_folder(mut s, h.a, h.b) }
+        if space_folder_open(s, arg_value(h.a), arg_value(h.b)) { let _ = toggle_space_folder(mut s, arg_value(h.a), arg_value(h.b)) }
     }
     for space in drag.opened_spaces {
         if space_open(s, space) { let _ = toggle_space(mut s, space) }
@@ -169,7 +169,7 @@ priv fn explorer_drag_status(app: Editor) -> u64 {
 }
 
 priv fn list_cursor(app: Editor) -> u64 {
-    if app.shell.files.drag.target is .Some(h) { return if h.op == 670 && app.shell.files.drag.copy { 4 } else { 3 } }
+    if app.shell.files.drag.target is .Some(h) { return if h.op == .DropSpace && app.shell.files.drag.copy { 4 } else { 3 } }
     if app.shell.tab_hint.is_some() { 3 } else { 5 }
 }
 
@@ -184,7 +184,7 @@ priv fn draw_list_drag(mut out: Vec<Draw>, app: Editor) {
     }
     if drag.target is .Some(drop) {
         let r = drop.rect
-        if drop.op == 610 {
+        if drop.op == .MovePin {
             out.push(Draw { rect: r, color: ACCENT, radius: 1.0, floating: true })
             out.push(Draw { rect: area(r.x - 3.0, r.y - 2.0, 6.0, 6.0), color: ACCENT, radius: 3.0, floating: true })
         } else { draw_tab_hint(mut out, r) }

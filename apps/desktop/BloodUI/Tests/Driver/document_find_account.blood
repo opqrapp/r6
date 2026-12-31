@@ -6,13 +6,15 @@ priv fn find_field_boundaries(mut app: Editor) -> bool needs { Store, GlyphMeasu
         let field = app.shell.field
         let before = app.docs[0].input.base.text.clone()
         for separator in ["\n", "\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}"] {
-            for op in [2u64, 3u64, 27u64] {
+            for op in [CommandOp.Mark, .Insert, .Paste] {
                 let event = Event { op, a: 0, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }
                 if dispatch(mut app, event, "앞${separator}뒤") { return false }
             }
         }
-        for op in [147u64, 740u64, 741u64, 742u64, 743u64, 744u64, 128u64, 44u64] {
-            if invoke(mut app, op, 2, 0, "") || invoke(mut app, op, 0, 1, "") { return false }
+        for op in [CommandOp.Find, .ReplaceInDocument, .ToggleDocumentReplace, .FocusDocumentFind,
+                   .ReplaceDocumentMatch, .DocumentFindBackground, .Submit, .FindNext] {
+            if invoke(mut app, op, command_arg(op, 2), .None, "") ||
+               invoke(mut app, op, command_arg(op, 0), command_option(op, 1), "") { return false }
         }
         if app.shell.field != field || app.docs[0].input.base.text != before || app.docs[0].input.mark.is_some() ||
            !app.docs[0].input.prior.is_empty() || app.docs[1].input.base.text != "회의" || dirty(app) { return false }
@@ -33,28 +35,30 @@ priv fn find_field_boundaries(mut app: Editor) -> bool needs { Store, GlyphMeasu
 priv fn find_shortcut_focus(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     app.shell.shortcuts = default_shortcuts(shortcut_commands(palette_actions(), default_keys()), false)
     app.shell.key_revision = 1
-    if !invoke(mut app, 740, 0, 0, "") || app.shell.field != 740 { return false }
-    for key in [("f", 1u64), ("g", 1u64), ("g", 3u64), ("f", 5u64)] {
+    if !invoke(mut app, .ReplaceInDocument, .None, .None, "") || app.shell.field != .ReplaceInDocument { return false }
+    for key in [("f", 1u64, CommandOp.Find), ("g", 1u64, CommandOp.Find),
+                ("g", 3u64, CommandOp.Find), ("f", 5u64, CommandOp.ReplaceInDocument)] {
         let frame = interactive_frame(app)
         for part in frame.parts {
-            if part.op == 743 && part.enabled { remember_stop(mut app.shell.controls, part); break }
+            if part.op == .ReplaceDocumentMatch && part.enabled { remember_stop(mut app.shell.controls, part); break }
         }
-        if !app.shell.controls.active || app.shell.controls.stop.op != 743 { return false }
-        let event = Event { op: 35, a: key.1, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }
+        if !app.shell.controls.active || app.shell.controls.stop.op != .ReplaceDocumentMatch { return false }
+        let event = Event { op: .KeyStroke, a: key.1, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }
         if !dispatch(mut app, event, key.0) { return false }
-        if app.shell.field != (if key.1 == 5 { 740 } else { 147 }) { return false }
+        if app.shell.field != key.2 { return false }
         let button = app.shell.controls.active
-        let enter = Event { op: if button { 660 } else { 8 }, a: if button { 7 } else { 0 }, ..event }
+        let enter = Event { op: if button { CommandOp.ControlKey } else { CommandOp.Newline },
+                            arg: if button { CommandArg.ControlActivate } else { .None }, a: 0, ..event }
         if !dispatch(mut app, enter, "") || button || app.docs[1].input.base.text != "회의" ||
            !app.docs[1].input.prior.is_empty() { return false }
     }
-    invoke(mut app, 114, 0, 0, "")
+    invoke(mut app, .Dismiss, .None, .None, "")
 }
 
 // Exercise the desktop dispatcher in the driver, which links the Store bridge.
 @export("r6_test_find_account_draft")
 pub fn find_account_draft() -> bool needs { Store, GlyphMeasure } {
-    for op in [147u64, 740u64] {
+    for op in [CommandOp.Find, .ReplaceInDocument] {
         let app = empty_editor()
         app.ready = true
         app.writable = true
@@ -63,33 +67,33 @@ pub fn find_account_draft() -> bool needs { Store, GlyphMeasure } {
         app.shell = new_shell(Catalog { workspace: "개인", selected: 2, entries: [doc] })
         app.docs.push(Buffer { id: 2, input: field_input("회의") })
         reflow(mut app)
-        if op == 147 && !find_field_boundaries(mut app) { return false }
-        if op == 740 && !find_shortcut_focus(mut app) { return false }
-        for field in [148u64, 150u64, 151u64, 530u64] {
+        if op == .Find && !find_field_boundaries(mut app) { return false }
+        if op == .ReplaceInDocument && !find_shortcut_focus(mut app) { return false }
+        for field in [CommandOp.EditLink, .AddComment, .Reply, .EditComment] {
             start_prompt(mut app.shell, field, 7, "입력", "")
             app.docs[0].input = field_input("")
             reflow(mut app)
-            if invoke(mut app, op, 0, 0, "") || app.shell.field != field { return false }
+            if invoke(mut app, op, .None, .None, "") || app.shell.field != field { return false }
             if !insert_input(mut app.docs[0].input, "초안", caret_at(0)) { return false }
             app.shell.query = "초안"
-            if invoke(mut app, op, 0, 0, "") || app.shell.target != 7 || app.shell.field != field ||
+            if invoke(mut app, op, .None, .None, "") || app.shell.target != 7 || app.shell.field != field ||
                app.shell.query != "초안" || app.docs[0].input.base.text != "초안" { return false }
             if !history_step(mut app.docs[0].input, false) || !app.docs[0].input.base.text.is_empty() { return false }
             dismiss_field(mut app.shell)
         }
         app.shell.catalog.account = "first@example.invalid"
         app.shell.catalog.badge = AccountBadge { key: "first", name: "파도", initial: "파" }
-        if !account_page(mut app.shell, 0) || !account_page(mut app.shell, 3) { return false }
+        if !account_page(mut app.shell, .AccountMenu) || !account_page(mut app.shell, .EditProfile) { return false }
         app.shell.query = "새 이름"
         app.docs[0].input = field_input(app.shell.query)
         reflow(mut app)
         if !mark_input(mut app.docs[0].input, "한", caret_at(1), caret_at(0)) ||
-           invoke(mut app, op, 0, 0, "") || app.docs[0].input.mark.is_none() ||
+           invoke(mut app, op, .None, .None, "") || app.docs[0].input.mark.is_none() ||
            !editing_account(app.shell) || !cancel_mark(mut app.docs[0].input) { return false }
-        if !invoke(mut app, op, 0, 0, "") || !document_finding(app.shell) ||
+        if !invoke(mut app, op, .None, .None, "") || !document_finding(app.shell) ||
            app.shell.account_menu != 0 || app.shell.account_draft != "새 이름" { return false }
-        if !invoke(mut app, 114, 0, 0, "") || !account_page(mut app.shell, 0) ||
-           !account_page(mut app.shell, 3) || app.shell.query != "새 이름" ||
+        if !invoke(mut app, .Dismiss, .None, .None, "") || !account_page(mut app.shell, .AccountMenu) ||
+           !account_page(mut app.shell, .EditProfile) || app.shell.query != "새 이름" ||
            app.shell.catalog.badge.name != "파도" { return false }
     }
     true

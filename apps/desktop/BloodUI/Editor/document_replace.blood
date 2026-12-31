@@ -37,7 +37,7 @@ priv fn replace_document_match(mut s: Input, hit: FindMark, expected: str, repla
     let target = Span { start: line.start + hit.start, len: hit.length }
     if expected == replacement {
         s.branches = BranchSelection {}
-        return move_input(mut s, target.start + target.len, 0)
+        return move_input(mut s, target.start + target.len, .MoveCaret)
     }
     let body = splice_bytes(text, bytes, replacement)
     if !document_boundary(body, bytes.0) || !document_boundary(body, bytes.0 + replacement.len()) { return false }

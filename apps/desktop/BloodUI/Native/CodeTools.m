@@ -4,7 +4,7 @@
 
 - (void)chooseCodeLanguage:(NSMenuItem *)sender {
     NSDictionary *choice = sender.representedObject;
-    HGEvent event = {.op = 290, .a = [choice[@"document"] unsignedLongLongValue],
+    HGEvent event = {.op = HGChooseLanguage, .a = [choice[@"document"] unsignedLongLongValue],
                      .b = [choice[@"row"] unsignedLongLongValue]};
     if (![self send:event text:choice[@"language"]]) NSBeep();
 }

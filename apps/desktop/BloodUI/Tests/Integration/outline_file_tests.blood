@@ -10,38 +10,39 @@ priv fn check_outline_channel(app: AppPaths, path: str, channel: u64) needs { Di
     let original = standalone_body("원본")
     let edited = standalone_body("편집")
     file_write(path, std.bytes.of_str(original), false)?
+    assert check_outline_path_in(app, .Outline, path)? == ""
     let paged = "${path}pages"
-    assert standalone_action(mut b, app, 714, 1, 0, paged)? == ""
-    assert (try standalone_action(mut b, app, 714, 0, 0, paged)).is_err()
-    assert (try standalone_action(mut b, app, 714, 1, 0, path)).is_err()
-    assert standalone_action(mut b, app, 714, 2, 0, "$path.txt")? == ""
-    assert (try standalone_action(mut b, app, 714, 2, 0, paged)).is_err()
-    assert (try standalone_action(mut b, app, 714, 1, 0, "$path.txt")).is_err()
-    let ticket = standalone_action(mut b, app, 710, 0, 0, path)?
+    assert check_outline_path_in(app, .Pages, paged)? == ""
+    assert (try check_outline_path_in(app, .Outline, paged)).is_err()
+    assert (try check_outline_path_in(app, .Pages, path)).is_err()
+    assert check_outline_path_in(app, .Text, "$path.txt")? == ""
+    assert (try check_outline_path_in(app, .Text, paged)).is_err()
+    assert (try check_outline_path_in(app, .Pages, "$path.txt")).is_err()
+    let ticket = standalone_action(mut b, app, .OpenOutline, 0, 0, path)?
     let id = find_number(ticket)?
-    assert id != 0 && standalone_action(mut b, app, 710, 0, 0, path)? == ticket
-    assert standalone_action(mut b, app, 713, id, 0, "")? == original
+    assert id != 0 && standalone_action(mut b, app, .OpenOutline, 0, 0, path)? == ticket
+    assert standalone_action(mut b, app, .OutlineData, id, 0, "")? == original
     let .Some(source) = b.files.lookup(id) else { fail file_error() }
     let copy = source.path
     for other in [CHANNEL_DEV, CHANNEL_BETA, CHANNEL_PROD] {
         if other == channel { continue }
         let foreign = "${app.support}/${channel_bundle_id(other)}/Outlines/가.r6"
-        assert (try standalone_action(mut b, app, 714, 0, 0, foreign)).is_err()
-        assert (try standalone_action(mut b, app, 714, 1, 0, "${foreign}pages")).is_err()
-        assert (try standalone_action(mut b, app, 714, 2, 0, "$foreign.txt")).is_err()
-        assert (try standalone_action(mut b, app, 710, 0, 0, foreign)).is_err()
-        assert (try standalone_action(mut b, app, 39, id, foreign.len(), "$foreign$edited")).is_err()
+        assert (try check_outline_path_in(app, .Outline, foreign)).is_err()
+        assert (try check_outline_path_in(app, .Pages, "${foreign}pages")).is_err()
+        assert (try check_outline_path_in(app, .Text, "$foreign.txt")).is_err()
+        assert (try standalone_action(mut b, app, .OpenOutline, 0, 0, foreign)).is_err()
+        assert (try standalone_action(mut b, app, .SaveFileAs, id, foreign.len(), "$foreign$edited")).is_err()
     }
-    assert (try standalone_action(mut b, app, 39, id, 0xffffffffffffffff, edited)).is_err()
-    assert (try standalone_action(mut b, app, 39, id, path.len(), "$path$edited")).is_err()
-    assert standalone_action(mut b, app, 713, id, 0, "")? == original && outline_read(app, path)? == original
-    let _ = standalone_action(mut b, app, 37, id, 0, edited)?
+    assert (try standalone_action(mut b, app, .SaveFileAs, id, 0xffffffffffffffff, edited)).is_err()
+    assert (try standalone_action(mut b, app, .SaveFileAs, id, path.len(), "$path$edited")).is_err()
+    assert standalone_action(mut b, app, .OutlineData, id, 0, "")? == original && outline_read(app, path)? == original
+    let _ = standalone_action(mut b, app, .SaveFile, id, 0, edited)?
     assert outline_read(app, copy)? == edited
     if channel == CHANNEL_PROD {
         assert copy == path && outline_read(app, path)? == edited
         file_write(path, std.bytes.of_str(original), true)?
-        assert (try standalone_action(mut b, app, 37, id, 0, edited)).is_err()
-        assert standalone_action(mut b, app, 38, id, 0, "")? == original
+        assert (try standalone_action(mut b, app, .SaveFile, id, 0, edited)).is_err()
+        assert standalone_action(mut b, app, .ReloadFile, id, 0, "")? == original
         return
     }
     assert copy != path && outline_read(app, path)? == original
@@ -55,16 +56,16 @@ priv fn check_outline_channel(app: AppPaths, path: str, channel: u64) needs { Di
     file_write(corrupt, std.bytes.of_str("{}"), false)?
     assert (try editing_path(app, corrupt)).is_err()
     let exported = "$path-내보내기.r6"
-    let name = standalone_action(mut b, app, 39, id, exported.len(), "$exported$edited")?
-    assert standalone_action(mut b, app, 712, id, 0, "")? == name
+    let name = standalone_action(mut b, app, .SaveFileAs, id, exported.len(), "$exported$edited")?
+    assert standalone_action(mut b, app, .OutlineName, id, 0, "")? == name
     let another = editing_path(app, exported)?
     let .Some(saved) = b.files.lookup(id) else { fail file_error() }
     assert saved.path == another && another != exported && outline_read(app, exported)? == edited
     file_write(path, std.bytes.of_str(edited), true)?
     let updated = editing_path(app, path)?
     assert updated != copy && updated != another && outline_read(app, updated)? == edited
-    let _ = standalone_action(mut b, app, 711, id, 0, "")?
-    assert (try standalone_action(mut b, app, 713, id, 0, "")).is_err()
+    let _ = standalone_action(mut b, app, .CloseOutline, id, 0, "")?
+    assert (try standalone_action(mut b, app, .OutlineData, id, 0, "")).is_err()
 }
 
 priv fn check_outline_files() needs { Disk, RankEntropy } fails { Issue } {
@@ -77,22 +78,29 @@ priv fn check_outline_files() needs { Disk, RankEntropy } fails { Issue } {
     }
     let app = AppPaths { support: root.clone(), bundle: "${channel_bundle_id(CHANNEL_DEV)}.${uuid()}" }
     let b = Backend {}
-    let first = standalone_action(mut b, app, 710, 0, 0, "")?
-    let second = standalone_action(mut b, app, 710, 0, 0, "")?
+    let first = standalone_action(mut b, app, .OpenOutline, 0, 0, "")?
+    let second = standalone_action(mut b, app, .OpenOutline, 0, 0, "")?
     assert first != second && b.files.len() == 2
     let key = find_number(first)?
-    let value = standalone_action(mut b, app, 713, key, 0, "")?
+    let value = standalone_action(mut b, app, .OutlineData, key, 0, "")?
     let .Some((tree, _)) = stored_document(value) else { fail bad_document() }
     assert tree.rows.len() == 1 && tree.rows[0].text.is_empty()
-    assert (try standalone_action(mut b, app, 37, key, 0, value)).is_err()
+    assert (try standalone_action(mut b, app, .SaveFile, key, 0, value)).is_err()
     let file = "$root/새 문서.r6"
-    let title = standalone_action(mut b, app, 39, key, file.len(), "$file$value")?
+    let title = standalone_action(mut b, app, .SaveFileAs, key, file.len(), "$file$value")?
     assert title == "새 문서.r6"
-    assert standalone_action(mut b, app, 710, 0, 0, file)? == first
+    assert standalone_action(mut b, app, .OpenOutline, 0, 0, file)? == first
 }
 
 test "standalone outlines isolate channels, keep originals, reuse snapshots and reject stale saves" {
     provide { Disk, RankEntropy } {
         if (try check_outline_files()) is .Err(error) { std.test.fail_msg(error.message) }
     }
+}
+
+test "native path validation reads the file kind from the document slot" {
+    assert (try store_argument(.CheckPath, 0, 1)) is .Ok(.Path(.Outline))
+    assert (try store_argument(.CheckPath, 1, 0)) is .Ok(.Path(.Pages))
+    assert (try store_argument(.CheckPath, 2, 0)) is .Ok(.Path(.Text))
+    assert (try store_argument(.CheckPath, 3, 0)).is_err()
 }

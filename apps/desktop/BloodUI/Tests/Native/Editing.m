@@ -5,7 +5,7 @@ static const NSRange here = {NSNotFound, 0};
 
 static void checkCaret(HGInputView *view) {
     NSRange selected = view.selectedRange, actual;
-    NSString *text = [view textForKey:0];
+    NSString *text = [view textForKey:HGTextBody];
     assert(NSMaxRange(selected) <= text.length);
     NSRect rect = [view firstRectForCharacterRange:selected actualRange:&actual];
     assert(isfinite(rect.origin.x) && isfinite(rect.origin.y) && rect.size.height > 0);
@@ -22,20 +22,20 @@ static void checkComposition(HGInputView *view) {
         checkCaret(view);
     }
     [view insertText:@"송" replacementRange:here];
-    assert(!view.hasMarkedText && [[view textForKey:0] isEqualToString:@"목요일 발송"]);
+    assert(!view.hasMarkedText && [[view textForKey:HGTextBody] isEqualToString:@"목요일 발송"]);
     assert([view send:(HGEvent){.op = HGNewline} text:nil]);
     [view insertText:@"다음 일정" replacementRange:here];
-    NSString *body = [view textForKey:0];
+    NSString *body = [view textForKey:HGTextBody];
     assert([body isEqualToString:@"목요일 발송\n다음 일정"]);
     assert([view send:(HGEvent){.op = HGUndo} text:nil]);
-    assert(![[view textForKey:0] isEqualToString:body]);
+    assert(![[view textForKey:HGTextBody] isEqualToString:body]);
     assert([view send:(HGEvent){.op = HGRedo} text:nil]);
-    assert([[view textForKey:0] isEqualToString:body]);
+    assert([[view textForKey:HGTextBody] isEqualToString:body]);
     NSRange actual;
     NSAttributedString *line = [view attributedSubstringForProposedRange:NSMakeRange(4, 2) actualRange:&actual];
     assert([line.string isEqualToString:@"발송"] && NSEqualRanges(actual, NSMakeRange(4, 2)));
     [view insertText:@"도착" replacementRange:actual];
-    assert([[view textForKey:0] hasPrefix:@"목요일 도착"]);
+    assert([[view textForKey:HGTextBody] hasPrefix:@"목요일 도착"]);
     checkCaret(view);
 }
 
@@ -49,7 +49,7 @@ static void checkViewport(HGInputView *view) {
         checkCaret(view);
     }
     [view.window setContentSize:original];
-    NSString *current = [view textForKey:0];
+    NSString *current = [view textForKey:HGTextBody];
     assert([current containsString:text]);
     NSRange emoji = [current rangeOfString:@"👩🏽‍💻"];
     NSRange actual;
@@ -66,9 +66,9 @@ static void checkBlockEdits(HGInputView *view) {
         [view insertText:line replacementRange:here];
     }
     assert(([view send:(HGEvent){.op = HGSelect, .a = 3, .b = 2} text:nil]));
-    assert([[view textForKey:1] isEqualToString:@"안건"]);
+    assert([[view textForKey:HGTextSelection] isEqualToString:@"안건"]);
     assert([view send:(HGEvent){.op = HGTab} text:nil]);
-    assert([[view textForKey:0] isEqualToString:@"회의\n안건\n다음 단계"]);
+    assert([[view textForKey:HGTextBody] isEqualToString:@"회의\n안건\n다음 단계"]);
     assert([view send:(HGEvent){.op = HGUndo} text:nil]);
     assert([view send:(HGEvent){.op = HGRedo} text:nil]);
     checkCaret(view);
@@ -82,13 +82,13 @@ static void replaceEarlierRow(HGInputView *view) {
         [view insertText:[first stringByAppendingString:@"\n가"] replacementRange:here];
         [view setMarkedText:@"다" selectedRange:NSMakeRange(1, 0) replacementRange:here];
         [view insertText:@"X" replacementRange:NSMakeRange(0, first.length)];
-        assert(!view.hasMarkedText && [[view textForKey:0] isEqualToString:@"X\n가다"]);
+        assert(!view.hasMarkedText && [[view textForKey:HGTextBody] isEqualToString:@"X\n가다"]);
         checkCaret(view);
     }
 }
 
 static void checkRange(HGInputView *view, uint64_t seed) {
-    NSString *body = [view textForKey:0];
+    NSString *body = [view textForKey:HGTextBody];
     NSRange unit = [body rangeOfComposedCharacterSequenceAtIndex:(seed >> 32) % body.length];
     assert(([view send:(HGEvent){.op = HGSelect, .a = unit.location, .b = unit.length} text:nil]));
     NSRange actual;
@@ -130,13 +130,13 @@ static void exercise(HGInputView *view, uint64_t seed, NSInteger limit, NSString
                 // that group, so the next ⌘Z reverts only this deletion.
                 assert([view send:(HGEvent){.op = HGUndo} text:nil]);
                 assert([view send:(HGEvent){.op = HGRedo} text:nil]);
-                NSString *before = [view textForKey:0];
+                NSString *before = [view textForKey:HGTextBody];
                 [view doCommandBySelector:@selector(deleteBackward:)];
                 assert([view send:(HGEvent){.op = HGUndo} text:nil]);
-                assert([before isEqualToString:[view textForKey:0]]);
+                assert([before isEqualToString:[view textForKey:HGTextBody]]);
             }
             if ([mode isEqualToString:@"--probes"]) {
-                NSRange outside = NSMakeRange([view textForKey:0].length + 1, 1), actual;
+                NSRange outside = NSMakeRange([view textForKey:HGTextBody].length + 1, 1), actual;
                 assert(![view attributedSubstringForProposedRange:outside actualRange:&actual]);
                 assert(actual.location == NSNotFound);
                 if (i % 20 == 0) {

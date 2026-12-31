@@ -1,0 +1,94 @@
+namespace outline
+
+test "native zero has command-specific meaning and dynamic IDs keep their full range" {
+    assert command_arg(.Move, 0) == .MoveBackward
+    assert command_arg(.VisualMove, 0) == .VisualUp
+    assert command_arg(.DeleteTo, 4) == .VisualWordBackward
+    assert command_arg(.ControlKey, 7) == .ControlActivate
+    assert command_arg(.DragTick, 1) == .ModifiersChanged
+    assert command_arg(.Tab, 1) == .BackTab
+    assert command_arg(.Autosave, 1) == .BackgroundSave
+    assert arg_code(.DisconnectLink) == 1
+    assert command_arg(.SplitPane, 0) == .Right
+    assert command_arg(.SelectText, 0) == .Word
+    assert command_arg(.Sync, 0) == .ToggleSync
+    assert command_arg(.SwitchServer, 0) == .None
+    assert command_arg(.OpenDocument, 0) == .None
+    assert command_option(.DockDivider, 0) == .CloseSidebar
+    assert command_option(.Sidebar, 0) == .ToggleTool
+    assert command_option(.OpenDocument, 0) == .None
+    assert arg_value(command_arg(.OpenDocument, u64.MAX)) == u64.MAX
+    assert arg_value(command_option(.SplitPane, u64.MAX)) == u64.MAX
+}
+
+test "poll flags are independent and only shift return carries a newline flag" {
+    assert command_arg(.Poll, 0) == .None && command_arg(.Poll, 1) == .ClassicScroll
+    assert command_option(.Poll, 0) == .None && command_option(.Poll, 1) == .PointerActive
+    assert command_arg(.Newline, 0) == .None && command_arg(.Newline, 1) == .ShiftReturn
+    assert command_arg(.Poll, 2) == .Invalid(2) && command_option(.Poll, 2) == .Invalid(2)
+    assert command_arg(.Newline, 2) == .Invalid(2)
+}
+
+test "unsupported options stay invalid and retain their original wire value" {
+    assert command_arg(.SplitPane, 4) == .Invalid(4)
+    assert command_arg(.ChoosePane, 4) == .SwapPanes
+    assert command_arg(.ImageField, 296) == .Field(.ImageCaption)
+    assert command_arg(.ImageField, 299) == .Invalid(299)
+    assert command_option(.Sidebar, 3) == .RestoreTool
+    assert command_option(.Sidebar, 4) == .Invalid(4)
+    assert arg_code(command_option(.Sidebar, u64.MAX)) == u64.MAX
+}
+
+test "native argument and option codecs preserve all choices and gaps" {
+    assert arg_code(command_arg(.ImageField, 297)) == 297
+    for code in 0..=command_code(.PreviewThumb) {
+        let .Some(op) = command_op(code) else { continue }
+        assert command_option(op, 0) == default_option(op)
+        for raw in 0..=command_code(.AttachmentAction) {
+            assert arg_code(command_arg(op, raw)) == raw
+            assert arg_code(command_option(op, raw)) == raw
+        }
+    }
+}
+
+test "store requests and desktop commands have independent numeric namespaces" {
+    assert command_op(1) == .Some(.Select)
+    assert store_op(1) == .Some(.Catalog)
+    assert command_op(710) == .Some(.ToggleSpace)
+    assert store_op(710) == .Some(.OpenOutline)
+    for code in 0..=store_code(.ResumeParked) {
+        if store_op(code) is .Some(op) { assert store_code(op) == code }
+    }
+    assert command_op(u64.MAX).is_none() && store_op(u64.MAX).is_none()
+}
+
+test "range selection options and motion modifier bits share the wire without overlapping" {
+    assert command_option(.SelectRange, 0) == .MoveCaret
+    assert command_option(.SelectRange, 1) == .ExtendSelection
+    assert command_option(.SelectRange, 2) == .SetAnchor
+    assert command_option(.SelectRange, 3) == .CollapseStart
+    assert command_option(.SelectRange, 4) == .CollapseEnd
+    assert command_option(.SelectRange, 5) == .Invalid(5)
+    for op in [CommandOp.Move, CommandOp.VisualMove] {
+        assert command_option(op, 1) == .ExtendSelection
+        assert command_option(op, 3) == .MotionModifiers(3)
+        assert arg_code(command_option(op, u64.MAX)) == u64.MAX
+    }
+}
+
+test "document find distinguishes both fields and rejects unexpected options before dispatch" {
+    for op in [CommandOp.Find, CommandOp.ReplaceInDocument, CommandOp.ToggleDocumentReplace,
+               CommandOp.ReplaceDocumentMatch, CommandOp.DocumentFindBackground] {
+        assert command_arg(op, 0) == .None && command_arg(op, 1) == .Invalid(1)
+        assert command_option(op, 1) == .Invalid(1)
+    }
+    assert command_arg(.FocusDocumentFind, 0) == .FindField
+    assert command_arg(.FocusDocumentFind, 1) == .ReplaceField
+    assert command_arg(.FocusDocumentFind, 2) == .Invalid(2)
+    assert command_option(.FocusDocumentFind, 1) == .Invalid(1)
+    assert command_option(.FindNext, 1) == .Invalid(1)
+    assert command_option(.Search, 0) == .None
+    assert command_option(.Search, 1) == .KeepSearchScope
+    assert command_option(.Search, 2) == .Invalid(2)
+    assert arg_code(.KeepSearchScope) == 1 && arg_code(.CurrentDocument) == 13
+}

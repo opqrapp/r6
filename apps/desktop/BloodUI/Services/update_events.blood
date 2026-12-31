@@ -3,7 +3,7 @@ namespace outline
 // Process events from the single Sparkle session (Native/Updates.m). All effects
 // carry a one-shot reply or a command, never a closure into borrowed Blood data.
 priv fn update_event(mut s: UpdateSession, event: u64, value: u64, text: str, dirty: bool) -> u64 {
-    if event >= 194 && event <= 199 { return update_command(mut s, event, dirty) }
+    if command_op(event) is .Some(op) && is_update_op(op) { return update_command(mut s, op, dirty) }
     if event >= 2 && event <= 5 {
         let .Ok(item) = try std.json.decode<UpdateVersion>(text) else { return UPDATE_DISMISS }
         if event == 5 {

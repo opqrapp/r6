@@ -102,9 +102,9 @@ priv fn replace_child(mut shell: Shell, old: u64, next: u64) {
     assert false
 }
 
-priv fn split_pane(mut shell: Shell, direction: u64) -> bool {
+priv fn split_pane(mut shell: Shell, direction: CommandArg) -> bool {
     let doc = shell.catalog.selected
-    if direction > 3 || doc == 0 || shell.panes.len() >= 64 || tab_count(shell) >= 128 ||
+    if !is_pane_direction(direction) || doc == 0 || shell.panes.len() >= 64 || tab_count(shell) >= 128 ||
        shell.next_id > u64.MAX - 3 { return false }
     let selected = shell.active
     let active_tab = current_tab(shell)
@@ -116,17 +116,17 @@ priv fn split_pane(mut shell: Shell, direction: u64) -> bool {
 }
 
 // A moved tab already owns its ID. Allocate only the new divider and pane.
-priv fn insert_split_tab(mut shell: Shell, selected: u64, direction: u64, value: Tab) -> bool {
-    if direction > 3 || value.document == 0 || shell.panes.len() >= 64 || tab_count(shell) >= 128 ||
+priv fn insert_split_tab(mut shell: Shell, selected: u64, direction: CommandArg, value: Tab) -> bool {
+    if !is_pane_direction(direction) || value.document == 0 || shell.panes.len() >= 64 || tab_count(shell) >= 128 ||
        shell.next_id > u64.MAX - 2 || pane_index(shell, selected).is_none() { return false }
     let id = shell.next_id
     let pane = id + 1
     shell.next_id += 2
     shell.panes.push(Pane { id: pane, document: value.document, tab: value.id, tabs: [value] })
-    let first = if direction < 2 { selected } else { pane }
-    let last = if direction < 2 { pane } else { selected }
+    let first = if pane_after(direction) { selected } else { pane }
+    let last = if pane_after(direction) { pane } else { selected }
     replace_child(mut shell, selected, id)
-    shell.splits.push(PaneSplit { id, first, last, down: direction % 2 == 1 })
+    shell.splits.push(PaneSplit { id, first, last, down: pane_vertical(direction) })
     assert shell.splits.len() + 1 == shell.panes.len()
     order_panes(mut shell)
     focus_pane(mut shell, pane)

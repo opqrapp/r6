@@ -8,13 +8,13 @@ priv fn focus_tree_row(mut app: Editor, rows: Vec<ListedEntry>, index: u64, flag
 }
 
 priv fn activate_tree(mut app: Editor, node: TreeTarget, spacebar: bool) -> bool needs { Store, GlyphMeasure } {
-    if (node.op >= 710 && node.op <= 712) || disclosure_op(node.op) != 0 {
-        return invoke(mut app, node.op, node.id, node.space, "")
+    if is_disclosure_command(node.op) || disclosure_op(node.op) != .Idle {
+        return invoke(mut app, node.op, value_arg(node.id), value_arg(node.space), "")
     }
-    let op = if node.op == 100 { 277u64 } else { node.op }
-    if !invoke(mut app, op, node.id, node.space, "") { return false }
+    let op: CommandOp = if node.op == .OpenDocument { .OpenInTab } else { node.op }
+    if !invoke(mut app, op, value_arg(node.id), value_arg(node.space), "") { return false }
     if spacebar { return true }
-    if node.op == 666 && app.panel_pending { app.keep_explorer_focus = false }
+    if node.op == .PreviewDocument && app.panel_pending { app.keep_explorer_focus = false }
     clear_preview_selection(mut app.shell)
     release_file_focus(mut app.shell)
     true
@@ -25,16 +25,16 @@ priv fn activate_tree(mut app: Editor, node: TreeTarget, spacebar: bool) -> bool
 priv fn navigate_tree(mut app: Editor, e: Event) -> Option<TreeTarget> {
     let rows = space_rows(app.shell)
     let current = tree_position(app.shell, rows)
-    if e.op == 23 {
-        if tree_step(rows, current, e.a == 1) is .Some(index) { focus_tree_row(mut app, rows, index, e.b) }
+    if e.op == .VisualMove {
+        if tree_step(rows, current, e.arg == .VisualDown) is .Some(index) { focus_tree_row(mut app, rows, index, e.b) }
         return .None
     }
     let .Some(at) = current else { return .None }
     let .Some(node) = tree_target(app.shell, rows[at]) else { return .None }
-    if e.op == 3 && node.op != 100 && node.op != 666 { return .None }
-    if e.op != 14 { return .Some(node) }
-    let child = e.a == 1
-    if (node.op == 664 || rows[at].branch) && tree_disclosure(app.shell, node) is .Some(expanded) && expanded != child {
+    if e.op == .Insert && node.op != .OpenDocument && node.op != .PreviewDocument { return .None }
+    if e.op != .Move { return .Some(node) }
+    let child = e.arg == .MoveForward
+    if (node.op == .SpaceHeader || rows[at].branch) && tree_disclosure(app.shell, node) is .Some(expanded) && expanded != child {
         return .Some(TreeTarget { op: disclosure_op(node.op), ..node })
     }
     if tree_relative(rows, at, child) is .Some(index) { focus_tree_row(mut app, rows, index, e.b) }
@@ -53,9 +53,9 @@ priv fn select_preview_files(mut s: Shell) -> bool {
 }
 
 priv fn tree_match(s: Shell, item: ListedEntry, prefix: str) -> bool {
-    if item.op == 0 { return std.text.lower(s.catalog.entries[item.index].name).starts_with(prefix) }
-    if item.op == 664 { return std.text.lower(space_label(s, item.index)).starts_with(prefix) }
-    if item.op == 668 { return false }
+    if item.op == .Idle { return std.text.lower(s.catalog.entries[item.index].name).starts_with(prefix) }
+    if item.op == .SpaceHeader { return std.text.lower(space_label(s, item.index)).starts_with(prefix) }
+    if item.op == .RetrySpace { return false }
     let .Some(page) = s.spaceTree.previews.get_view(item.space) else { return false }
     std.text.lower(page.entries[item.index].name).starts_with(prefix)
 }
@@ -83,43 +83,43 @@ priv fn type_tree_prefix(mut app: Editor, text: str) {
 
 priv fn explorer_key(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
     if !app.shell.files.focused && !space_tree_focused(app.shell) { return .None }
-    if e.op > 15 && (e.op < 23 || e.op > 28) && e.op != 35 && (e.op < 40 || e.op > 60) &&
-       (e.op < 550 || e.op > 554) { return .None }
+    if !is_text_input_op(e.op) && !is_keyboard_edit_op(e.op) && e.op != .KeyStroke && !is_editor_op(e.op) &&
+       !is_clipboard_op(e.op) { return .None }
     let scope = explorer_scope(app)
     if scope == 0 { return .None }
-    if e.op == 5 {
+    if e.op == .Cancel {
         if scope < 4 { return .None }
         clear_preview_selection(mut app.shell)
         return .Some(true)
     }
-    let space = e.op == 3 && text == " " && (app.shell.files.prefix.is_empty() ||
+    let space = e.op == .Insert && text == " " && (app.shell.files.prefix.is_empty() ||
                 slide_age(app.motion.now, app.shell.files.typed) >= 1000.0)
-    if e.op == 3 && !space {
+    if e.op == .Insert && !space {
         type_tree_prefix(mut app, text)
         return .Some(true)
     }
-    if ((e.op == 23 || e.op == 14) && e.a < 2) || e.op == 8 || space {
+    if vertical_move(e) || horizontal_move(e) || e.op == .Newline || space {
         app.shell.files.prefix = ""
         let .Some(node) = navigate_tree(mut app, e) else { return .Some(true) }
-        return .Some(activate_tree(mut app, node, e.op == 3))
+        return .Some(activate_tree(mut app, node, e.op == .Insert))
     }
     if scope < 4 {
-        if e.op == 15 { select_all_files(mut app.shell); return .Some(true) }
-        if e.op == 2 || e.op == 4 || (e.op >= 6 && e.op <= 14) || e.op == 23 ||
-           (e.op >= 25 && e.op <= 28) || (e.op >= 40 && e.op <= 60) { return .Some(true) }
+        if e.op == .SelectAll { select_all_files(mut app.shell); return .Some(true) }
+        if e.op == .Mark || e.op == .Finish || is_navigation_edit_op(e.op) || e.op == .VisualMove ||
+           is_clipboard_edit_op(e.op) || is_editor_op(e.op) { return .Some(true) }
         return .None
     }
     preview_edit_key(mut app.shell, e, text)
 }
 
 priv fn preview_edit_key(mut s: Shell, e: Event, text: str) -> Option<bool> {
-    if e.op == 35 {
+    if e.op == .KeyStroke {
         if (e.a & 9) == 0 { return .None }
         if text == "a" { return .Some(select_preview_files(mut s)) }
         if text == "c" || text == "v" || text == "x" || text == "z" { return .Some(true) }
         return .None
     }
-    if e.op == 553 || e.op == 15 { return .Some(select_preview_files(mut s)) }
+    if e.op == .SelectAllFiles || e.op == .SelectAll { return .Some(select_preview_files(mut s)) }
     // Menu actions can also arrive without a key equivalent. Reject them
     // before editor text, rich clipboard or undo commands are dispatched.
     .Some(false)
@@ -129,7 +129,7 @@ priv fn focused_tree_menu(mut app: Editor) -> bool {
     let rows = space_rows(app.shell)
     let .Some(index) = tree_position(app.shell, rows) else { return false }
     let .Some(node) = tree_target(app.shell, rows[index]) else { return false }
-    if node.op == 100 || node.op == 111 || node.op == 149 { return open_explorer_menu(mut app, node.id) }
-    let hit = Hit { rect: area(0.0, 0.0, 0.0, 0.0), op: node.op, a: node.id, b: node.space }
+    if node.op == .OpenDocument || node.op == .ToggleCollection || node.op == .OpenFile { return open_explorer_menu(mut app, node.id) }
+    let hit = Hit { rect: area(0.0, 0.0, 0.0, 0.0), op: node.op, a: value_arg(node.id), b: value_arg(node.space) }
     space_menu_at(mut app, hit)
 }

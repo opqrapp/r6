@@ -44,7 +44,7 @@ test "selection follows an expanded parent split and hidden rows stay unreachabl
     ], next_id: 4 }
     let old = project(tree, [])
     let live = preview(old, Span { start: 1, len: 0 }, "가\n끝")
-    assert edit(mut tree, 1, 0, 0, "A가\n끝") == 4
+    assert edit(mut tree, .Replace, 0, 0, "A가\n끝") == 4
     let page = project(tree, [])
     assert page.text == "A가\n자식\n끝\n회의"
     let .Some(cursor) = mapped(page, live, tree, Span { start: 4, len: 0 }, 1) else { assert false; return }

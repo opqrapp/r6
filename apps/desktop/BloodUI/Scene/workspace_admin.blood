@@ -1,15 +1,15 @@
 namespace outline
 
-priv fn workspace_admin(mut app: Editor, op: u64, id: u64) -> bool needs { Store } {
+priv fn workspace_admin(mut app: Editor, op: CommandOp, id: u64) -> bool needs { Store } {
     if app.shell.sidebar != 10 || app.panel_pending { return false }
-    if op == 540 { return begin_workspace(mut app, id) }
-    if op == 544 { return panel_action(mut app, op, 0, "") }
+    if op == .CreateWorkspace { return begin_workspace(mut app, id) }
+    if op == .RefreshWorkspaces { return panel_action(mut app, op, 0, "") }
     for row in app.shell.rows {
-        if row.op != op || row.a != id { continue }
-        let initial = if op == 541 { row.detail.clone() } else { "" }
+        if row.op != op || arg_value(row.a) != id { continue }
+        let initial = if op == .RenameWorkspace { row.detail.clone() } else { "" }
         let title = match op {
-            541 => "워크스페이스 이름 변경"
-            542 => "‘휴지통’ 입력 · ${row.title} · 모두에게 적용"
+            .RenameWorkspace => "워크스페이스 이름 변경"
+            .TrashWorkspace => "‘휴지통’ 입력 · ${row.title} · 모두에게 적용"
             _ => "‘복원’ 입력 · ${row.title} · 접근 복원"
         }
         start_prompt(mut app.shell, op, id, title, initial)
@@ -20,7 +20,7 @@ priv fn workspace_admin(mut app: Editor, op: u64, id: u64) -> bool needs { Store
 
 priv fn begin_workspace(mut app: Editor, owner: u64) -> bool needs { Store } {
     if app.panel_pending || app.switching || app.shell.file || overlay_mode(app.shell) { return false }
-    let (ok, data) = request(656, app.shell.catalog.selected, 0, "")
+    let (ok, data) = request(.CreationChoices, app.shell.catalog.selected, .None, "")
     if !ok { app.shell.message = move data; return false }
     let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
     if result.rows.is_empty() { return false }
@@ -28,7 +28,7 @@ priv fn begin_workspace(mut app: Editor, owner: u64) -> bool needs { Store } {
     let form = WorkspaceForm { owners: move result.rows,
         document: app.shell.catalog.selected, space: app.shell.catalog.activeSpace }
     for hit in frame.hits {
-        if hit.op == 155 { form.anchor = hit.rect; break }
+        if hit.op == .NewWorkspace { form.anchor = hit.rect; break }
     }
     open_workspace_form(mut app.shell, move form, owner)
 }
@@ -40,11 +40,11 @@ priv fn open_workspace_form(mut s: Shell, move form: WorkspaceForm, owner: u64) 
     let preferred = if resume { s.workspace_form.owner } else { owner }
     let target = 0u64
     for row in form.owners {
-        if row.a == preferred { target = row.a; break }
+        if arg_value(row.a) == preferred { target = arg_value(row.a); break }
     }
     if owner != 0 && target == 0 { s.message = "조직을 다시 선택하세요."; return false }
-    if preferred == 0 && form.owners.len() == 1 { target = form.owners[0].a }
-    start_prompt(mut s, 540, target, "새 워크스페이스", name)
+    if preferred == 0 && form.owners.len() == 1 { target = arg_value(form.owners[0].a) }
+    start_prompt(mut s, .CreateWorkspace, target, "새 워크스페이스", name)
     s.workspace_form = move form
     s.controls.active = false
     true
@@ -65,18 +65,18 @@ priv fn cancel_workspace(mut s: Shell, suspend: bool) -> bool {
 }
 
 priv fn choose_workspace_owner(mut app: Editor, selection: u64) -> bool {
-    if app.shell.field != 540 || app.shell.workspace_form.pending { return false }
+    if app.shell.field != .CreateWorkspace || app.shell.workspace_form.pending { return false }
     let choices = Vec.new<SidebarItem>()
     for row in app.shell.workspace_form.owners {
         if selection != 0 {
-            if row.a != selection { continue }
+            if arg_value(row.a) != selection { continue }
             app.shell.target = selection
             app.shell.name_error = ""
             return true
         }
-        let icon = if row.b == 1 { "person" } else { "person.2" }
-        choices.push(SidebarItem { title: row.title.clone(), symbol: icon, op: 546, a: row.a,
-                                  checked: row.a == app.shell.target })
+        let icon = if arg_value(row.b) == 1 { "person" } else { "person.2" }
+        choices.push(SidebarItem { title: row.title.clone(), symbol: icon, op: .WorkspaceOwner, a: row.a,
+                                  checked: arg_value(row.a) == app.shell.target })
     }
     present_sidebar_menu(mut app, choices)
 }
@@ -92,7 +92,7 @@ priv fn submit_workspace(mut app: Editor, name: str) -> bool needs { Store } {
     let target = app.shell.target
     if target == 0 { app.shell.name_error = "조직을 선택하세요."; return false }
     app.shell.name_error = ""
-    let ok = panel_action(mut app, 540, target, name)
+    let ok = panel_action(mut app, .CreateWorkspace, target, name)
     if !ok && app.shell.name_error.is_empty() { app.shell.name_error = app.shell.message.clone() }
     ok
 }

@@ -10,31 +10,31 @@ static uint64_t workspaceSeed;
 
 static void checkPanes(HGInputView *view) {
     uint64_t h = view.handle;
-    uint64_t document = hg_query(h, HGDocument), tab = hg_query(h, 23);
+    uint64_t document = hg_query(h, HGDocument), tab = hg_query(h, HGCurrentTab);
     assert(document && tab);
-    for (unsigned direction = 0; direction < 4; ++direction) {
-        assert(([view send:(HGEvent){.op = 103, .a = direction} text:nil]));
-        assert(hg_query(h, 24) == 2 && hg_query(h, HGDocument) == document && hg_query(h, 23) != tab);
-        assert(hg_query(h, 84) & 16);
+    for (HGPaneDirection direction = HGPaneRight; direction <= HGPaneUp; ++direction) {
+        assert(([view send:(HGEvent){.op = HGSplitPane, .a = direction} text:nil]));
+        assert(hg_query(h, HGTabCount) == 2 && hg_query(h, HGDocument) == document && hg_query(h, HGCurrentTab) != tab);
+        assert(hg_query(h, HGMainMenuState) & HGMultiplePanes);
         [view paint];
-        assert([view send:(HGEvent){.op = 101} text:nil]);
-        assert(hg_query(h, 24) == 1 && hg_query(h, 23) == tab);
+        assert([view send:(HGEvent){.op = HGCloseTab} text:nil]);
+        assert(hg_query(h, HGTabCount) == 1 && hg_query(h, HGCurrentTab) == tab);
     }
 }
 
 // Make edits in another tab, then repeatedly split and close the original.
 // The selected document, saved body and tab identity must survive every round trip.
 static void checkWorkspace(HGInputView *view, uint64_t seed) {
-    uint64_t h = view.handle, original = hg_query(h, HGDocument), tab = hg_query(h, 23);
-    assert([view send:(HGEvent){.op = 116} text:nil]);
+    uint64_t h = view.handle, original = hg_query(h, HGDocument), tab = hg_query(h, HGCurrentTab);
+    assert([view send:(HGEvent){.op = HGNewCollection} text:nil]);
     [view insertText:@"검사" replacementRange:NSMakeRange(NSNotFound, 0)];
     assert([view send:(HGEvent){.op = HGNewline} text:nil]);
-    NSData *snapshot = [[view textForKey:71] dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *snapshot = [[view textForKey:HGTextControls] dataUsingEncoding:NSUTF8StringEncoding];
     uint64_t folder = 0;
     for (NSDictionary *row in [NSJSONSerialization JSONObjectWithData:snapshot options:0 error:nil]) {
-        if ([row[@"op"] integerValue] == 111) folder = [row[@"a"] unsignedLongLongValue];
+        if ([row[@"op"] integerValue] == HGToggleCollection) folder = [row[@"a"] unsignedLongLongValue];
     }
-    assert(folder && ([view send:(HGEvent){.op = 115, .a = folder} text:nil]));
+    assert(folder && ([view send:(HGEvent){.op = HGNewDocument, .a = folder} text:nil]));
     [view insertText:@"공간 전환 기록" replacementRange:NSMakeRange(NSNotFound, 0)];
     assert([view send:(HGEvent){.op = HGNewline} text:nil]);
     uint64_t second = hg_query(h, HGDocument);
@@ -46,28 +46,28 @@ static void checkWorkspace(HGInputView *view, uint64_t seed) {
         [body appendString:part];
         [view insertText:part replacementRange:NSMakeRange(NSNotFound, 0)];
         assert([view flushEdits]);
-        assert(([view send:(HGEvent){.op = 100, .a = original} text:nil]));
-        assert(hg_query(h, 23) == tab && [view textForKey:0].length == 0);
-        assert(([view send:(HGEvent){.op = 103, .a = (seed >> 32) % 4} text:nil]));
-        assert([view send:(HGEvent){.op = 101} text:nil]);
-        assert(([view send:(HGEvent){.op = 100, .a = second} text:nil]));
-        assert([[view textForKey:0] isEqualToString:body]);
-        assert(([view send:(HGEvent){.op = HGMove, .a = 3} text:nil]));
+        assert(([view send:(HGEvent){.op = HGOpenDocument, .a = original} text:nil]));
+        assert(hg_query(h, HGCurrentTab) == tab && [view textForKey:HGTextBody].length == 0);
+        assert(([view send:(HGEvent){.op = HGSplitPane, .a = (seed >> 32) % (HGPaneUp + 1)} text:nil]));
+        assert([view send:(HGEvent){.op = HGCloseTab} text:nil]);
+        assert(([view send:(HGEvent){.op = HGOpenDocument, .a = second} text:nil]));
+        assert([[view textForKey:HGTextBody] isEqualToString:body]);
+        assert(([view send:(HGEvent){.op = HGMove, .a = HGMoveDocumentEnd} text:nil]));
     }
-    assert([view send:(HGEvent){.op = 101} text:nil]);
-    assert(hg_query(h, 23) == tab && hg_query(h, 24) == 1);
+    assert([view send:(HGEvent){.op = HGCloseTab} text:nil]);
+    assert(hg_query(h, HGCurrentTab) == tab && hg_query(h, HGTabCount) == 1);
 }
 
 static void checkPersonalCopy(HGInputView *view, BOOL restart) {
     NSString *text = @"개인 공간에 저장한 메모";
     assert(view.window.firstResponder == view && hg_query(view.handle, HGWritable));
     if (!restart) {
-        assert([view textForKey:0].length == 0);
+        assert([view textForKey:HGTextBody].length == 0);
         assert([view send:(HGEvent){.op = HGSelectAll} text:nil]);
         [view insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
         assert([view flushEdits]);
     }
-    assert([[view textForKey:0] isEqualToString:text] && !hg_query(view.handle, HGDirty));
+    assert([[view textForKey:HGTextBody] isEqualToString:text] && !hg_query(view.handle, HGDirty));
 }
 
 // Exercise the production Metal host and NSTextInputClient with an isolated store.
@@ -93,10 +93,10 @@ uint64_t hg_os_run(uint64_t h, double width, double height, double minW, double 
     registerWorkspace(view);
     [view start];
     assert(hg_query(h, HGReady) && hg_query(h, HGDocument));
-    [view send:(HGEvent){.op = HGFocus, .a = 1} text:nil];
-    if ([args containsObject:@"--no-motion"] && hg_query(h, 18)) {
-        assert(([view send:(HGEvent){.op = 118, .a = 4} text:nil]));
-        assert(!hg_query(h, 18));
+    [view send:(HGEvent){.op = HGFocus, .a = YES} text:nil];
+    if ([args containsObject:@"--no-motion"] && hg_query(h, HGMotionEnabled)) {
+        assert(([view send:(HGEvent){.op = HGSetting, .a = HGSettingMotion} text:nil]));
+        assert(!hg_query(h, HGMotionEnabled));
     }
     if (profile) {
         checkPersonalCopy(view, [args containsObject:@"--restart"]);

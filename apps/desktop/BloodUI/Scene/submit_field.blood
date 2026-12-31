@@ -3,32 +3,32 @@ namespace outline
 priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     let op = app.shell.field
     let target = app.shell.target
-    if op == 193 {
+    if op == .EditReplacement {
         return submit_replacement(mut app.shell, app.docs[0].input.base.text)
     }
     let text = std.text.trim(app.docs[0].input.base.text)
-    if op == 260 {
+    if op == .FilterShortcuts {
         if app.shell.sidebar != 14 { return false }
         if text != app.shell.key_filter && !search_shortcuts(mut app.shell, text) { return false }
         finish_shortcut_field(mut app.shell)
         return true
     }
-    if op == 112 && (app.shell.find.lost || (app.shell.find.history && !app.shell.find.history_active)) { return false }
-    if op == 112 && app.shell.find.pending &&
+    if op == .Search && (app.shell.find.lost || (app.shell.find.history && !app.shell.find.history_active)) { return false }
+    if op == .Search && app.shell.find.pending &&
        (app.shell.find.rows.is_empty() || !app.shell.find.options.occurrence.is_empty()) {
         app.shell.find.commit = true
         return true
     }
-    if op == 112 || op == 113 {
+    if op == .Search || op == .Palette {
         let .Some(hit) = shell_submit(app.shell) else { return false }
-        if op == 112 && hit.op >= 516 && hit.op <= 519 { return false }
-        if op == 112 && hit.op < 510 { remember_query(mut app.shell.find) }
-        if op == 113 || hit.op < 510 { dismiss_field(mut app.shell) }
+        if op == .Search && is_find_recovery_op(hit.op) { return false }
+        if op == .Search && !is_find_result_op(hit.op) { remember_query(mut app.shell.find) }
+        if op == .Palette || !is_find_result_op(hit.op) { dismiss_field(mut app.shell) }
         return run_command(mut app, hit.op, hit.a, hit.b, "")
     }
     if editing_name(app.shell) {
         if text.is_empty() { app.shell.name_error = "이름을 입력하세요."; return false }
-        if (op == 115 || op == 116) && !can_create_entry(app.shell, op, target) {
+        if (op == .NewDocument || op == .NewCollection) && !can_create_entry(app.shell, op, target) {
             app.shell.name_error = "생성 위치와 권한을 확인하세요."
             return false
         }
@@ -36,8 +36,12 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
             app.shell.name_error = "문서나 권한이 바뀌었습니다. 다시 열어 주세요."
             return false
         }
-        let action = op - 111
-        let ok = catalog_change(mut app, action, target, if op == 117 { 0 } else { target }, text)
+        let action: StoreOp = match op {
+            .NewDocument => .CreateDocument
+            .NewCollection => .CreateCollection
+            _ => .RenameEntry
+        }
+        let ok = catalog_change(mut app, action, target, if op == .Rename { 0 } else { target }, text)
         if ok { dismiss_field(mut app.shell) }
         else {
             app.shell.name_error = app.shell.message.clone()
@@ -46,35 +50,39 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
         return ok
     }
     let ok = false
-    if op == 251 {
+    if op == .SwitchServer {
         if text != "전환" || app.panel_pending || !save_all(mut app) { return false }
+        let server = app.shell.pending_server
+        if server != .Beta && server != .Production { return false }
         preferences(mut app, true)
         dismiss_field(mut app.shell)
-        return set_effect(mut app, 251, std.text.show(target))
+        return request_server_restart(mut app, server)
     }
-    if op >= 295 && op <= 297 {
+    if is_image_field_op(op) {
         ok = submit_attachment_form(mut app)
-    } else if op == 141 {
+    } else if op == .SaveAs {
         let .Some(i) = entry_index(app.shell.catalog, target) else { return false }
         if text.is_empty() { return false }
         let parent = app.shell.catalog.entries[i].parent
         if buffer_index(app, target) is .Some(j) && pending(app.docs[j]) {
             ok = rescue_copy(mut app, target, text)
         } else {
-            ok = catalog_change(mut app, 8, target, parent, text)
+            ok = catalog_change(mut app, .CopyDocument, target, parent, text)
         }
-    } else if op == 187 {
+    } else if op == .ReloadFile {
         if text != "다시 읽기" || target != app.shell.catalog.selected { return false }
         ok = recover_document(mut app, target)
-    } else if op == 540 {
+    } else if op == .CreateWorkspace {
         return submit_workspace(mut app, text)
-    } else if op == 148 {
+    } else if op == .EditLink {
         let .Some(i) = selected_index(app) else { return false }
-        if app.writable { ok = edit_command(mut app.docs[i].input, 45, 16, 0, text) }
-    } else if op == 157 {
+        if app.writable {
+            ok = edit_command(mut app.docs[i].input, .InlineStyle, .WebLink, .None, text)
+        }
+    } else if op == .NewPage {
         if text.is_empty() { return false }
         ok = insert_reference(mut app, true, text)
-    } else if op == 158 {
+    } else if op == .MoveDocument {
         let folder = 0u64
         for row in app.shell.catalog.entries {
             if row.kind == 2 && row.name == text {
@@ -83,8 +91,8 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
             }
         }
         if !text.is_empty() && folder == 0 { app.shell.message = "컬렉션을 찾지 못했습니다."; return false }
-        ok = catalog_change(mut app, 7, target, folder, "")
-    } else if !text.is_empty() || op == 207 {
+        ok = catalog_change(mut app, .MoveEntry, target, folder, "")
+    } else if !text.is_empty() || op == .InviteMessage {
         ok = panel_action(mut app, op, target, text)
     }
     if ok { dismiss_field(mut app.shell) }

@@ -16,22 +16,22 @@ static void showAttachmentMenu(HGInputView *view, NSString *payload) {
     if (![model isKindOfClass:NSDictionary.class]) return;
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"첨부"];
     menu.autoenablesItems = NO;
-    void (^add)(NSString *, NSInteger, NSUInteger) = ^(NSString *title, NSInteger op, NSUInteger a) {
+    void (^add)(NSString *, HGAction, NSUInteger) = ^(NSString *title, HGAction op, NSUInteger a) {
         NSMenuItem *item = [menu addItemWithTitle:title action:@selector(chooseAttachmentAction:) keyEquivalent:@""];
         item.target = view;
         item.tag = op;
         item.representedObject = @(a);
-        if (op == 298 && [model[@"automatic"] boolValue]) item.state = NSControlStateValueOn;
+        if (op == HGResetImageWidth && [model[@"automatic"] boolValue]) item.state = NSControlStateValueOn;
     };
-    add(@"첨부 열기", 299, 0);
-    if ([model[@"image"] boolValue]) add(@"이미지 복사", 299, 1);
-    add(@"사본 저장…", 299, 2);
+    add(@"첨부 열기", HGAttachmentAction, HGAttachmentOpen);
+    if ([model[@"image"] boolValue]) add(@"이미지 복사", HGAttachmentAction, HGAttachmentCopyImage);
+    add(@"사본 저장…", HGAttachmentAction, HGAttachmentSaveCopy);
     if ([model[@"writable"] boolValue]) {
         [menu addItem:NSMenuItem.separatorItem];
-        add(@"너비 조절…", 295, 0);
-        add(@"자동 너비", 298, 0);
-        add(@"설명 편집…", 296, 0);
-        add(@"표시 설정…", 297, 0);
+        add(@"너비 조절…", HGImageWidth, HGNoArgument);
+        add(@"자동 너비", HGResetImageWidth, HGNoArgument);
+        add(@"설명 편집…", HGImageCaption, HGNoArgument);
+        add(@"표시 설정…", HGImageDescription, HGNoArgument);
     }
     NSPoint point = NSMakePoint([model[@"x"] doubleValue], [model[@"y"] doubleValue]);
     [menu popUpMenuPositioningItem:nil atLocation:point inView:view];
@@ -53,11 +53,11 @@ static BOOL copyAttachmentImage(NSURL *file) {
     return [board setData:bytes forType:identifier];
 }
 
-void handleAttachmentEffect(HGInputView *view, uint64_t effect, NSString *payload) {
-    if (effect == 205) return showAttachmentMenu(view, payload);
+void handleAttachmentEffect(HGInputView *view, HGHostEffect effect, NSString *payload) {
+    if (effect == HGEffectAttachmentMenu) return showAttachmentMenu(view, payload);
     if (!payload.isAbsolutePath) return;
     NSURL *file = [NSURL fileURLWithPath:payload];
-    if (effect == 206) {
+    if (effect == HGEffectCopyImage) {
         if (!copyAttachmentImage(file)) NSBeep();
         finishAttachment(file, nil);
         return;

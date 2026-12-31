@@ -64,7 +64,7 @@ priv fn split_ratio(shell: Shell, width: f64, height: f64, id: u64, x: f64, y: f
 }
 
 priv fn pane_bounds(shell: Shell, width: f64, height: f64) -> Box {
-    let top = if shell.field >= 140 && !document_finding(shell) && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { 128.0 } else { 40.0 }
+    let top = if is_prompt_field(shell.field) && !document_finding(shell) && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { 128.0 } else { 40.0 }
     let (main, second) = dock_widths(shell, width)
     let x = if shell.left { main } else { second }
     area(x, top, width - main - second, height - top - 29.0)
@@ -76,14 +76,14 @@ priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
     let focused = !p.trail.is_empty()
     let pinned = if focused {
         for pin in s.pins {
-            if pin.op == 601 && pin.a == p.document && pin.branch == p.trail[0].a { break true }
+            if pin.op == .OpenBranchPin && arg_value(pin.a) == p.document && pin.branch == arg_value(p.trail[0].a) { break true }
         } else { false }
     } else { s.favorites.contains(p.document) }
-    let star = Hit { rect: area(x, y, 26.0, 22.0), op: if focused { 600 } else { 110 }, a: p.document, b: p.id }
+    let star = Hit { rect: area(x, y, 26.0, 22.0), op: if focused { .ToggleBranchPin } else { .ToggleFavorite }, a: value_arg(p.document), b: value_arg(p.id) }
     pane_button(mut f, star, if pinned { "star.fill" } else { "star" },
                 if pinned { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" }, 17.0, pinned)
     let hidden = p.hide_completed
-    let completed = Hit { rect: area(x + 26.0, y, 26.0, 22.0), op: 590, b: p.id }
+    let completed = Hit { rect: area(x + 26.0, y, 26.0, 22.0), op: .ToggleCompleted, b: value_arg(p.id) }
     pane_button(mut f, completed, if hidden { "checkmark.circle.fill" } else { "checkmark.circle" },
                 if hidden { "완료된 항목 보기" } else { "완료된 항목 숨기기" }, 15.0, hidden)
     draw_path(mut f, s, p, area(r.x + 20.0, y, r.w - 78.0, 22.0))
@@ -93,7 +93,7 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     let top = if strip.y == 0.0 { r.y } else { strip.y + strip.h }
     let header = area(r.x, top, r.w, 28.0)
     let rect = area(r.x, top + 28.0, r.w, r.y + r.h - top - 28.0)
-    if s.field == 112 && s.active == p.id {
+    if s.field == .Search && s.active == p.id {
         if s.find.peek is .Some(peek) {
             draw_find_tab(mut f, s, p, strip, header, rect, peek)
             return
@@ -103,8 +103,8 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     if p.document == 0 {
         let mid = r.y + r.h * 0.5
         caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), "공간이나 컬렉션에서 문서를 여세요", 15.0, SECONDARY, false, true)
-        if can_create_entry(s, 115, import_folder(s)) {
-            tool(mut f, area(r.x + r.w * 0.5 - 58.0, mid, 116.0, 34.0), "＋ 새 문서", 115, 0, true)
+        if can_create_entry(s, .NewDocument, import_folder(s)) {
+            tool(mut f, area(r.x + r.w * 0.5 - 58.0, mid, 116.0, 34.0), "＋ 새 문서", .NewDocument, .None, true)
         }
         return
     }
@@ -114,7 +114,7 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     }
     if !finding && s.active == p.id && s.completed_empty && rect.h >= 70.0 {
         tool(mut f, area(rect.x + 20.0, rect.y + 42.0, 144.0, 28.0),
-             "완료된 항목 보기", 590, 0, false)
+             "완료된 항목 보기", .ToggleCompleted, .None, false)
     }
     if finding { draw_document_find(mut f, s, rect) }
     f.panes.push(Viewport { id: p.id, tab: p.tab, document: p.document, rect })
@@ -132,7 +132,7 @@ priv fn draw_panes(mut f: ShellFrame, s: Shell, body: Box, tabs: Box) {
             let line = if node.down { Box { y: rect.y + gap, h: size, ..rect } }
                        else { Box { x: rect.x + gap, w: size, ..rect } }
             fill_shell(mut f, line, if hover { ACCENT } else { BORDER }, 0.0)
-            f.hits.push(Hit { rect, op: 124, a: node.id, b: if node.down { 1 } else { 0 } })
+            f.hits.push(Hit { rect, op: .ResizeSplit, a: value_arg(node.id), b: if node.down { .Down } else { .Right } })
         } else if pane_index(s, node.id) is .Some(i) {
             let strip = if integrated && node.rect.y == body.y { title_strip(tabs, node.rect) }
                         else { Box { h: 34.0, ..node.rect } }

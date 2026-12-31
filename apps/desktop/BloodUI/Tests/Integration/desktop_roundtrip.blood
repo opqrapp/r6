@@ -1,6 +1,6 @@
 namespace outline
 
-priv fn call_desktop(mut b: Backend, op: u64, a: u64 = 0, c: u64 = 0, input: str = "")
+priv fn call_desktop(mut b: Backend, op: StoreOp, a: u64 = 0, c: StoreArg = .None, input: str = "")
     -> str needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     backend_call(mut b, op, a, c, input)?
 }
@@ -17,22 +17,22 @@ priv fn named_item(data: str, title: str) -> Entry fails { Issue } {
 
 priv fn desktop_roundtrip(mut b: Backend) needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let space = current_space(b)?
-    let initial = read_catalog(call_desktop(mut b, 1)?)?
+    let initial = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert initial.entries.len() == 1 && initial.selected != 0
-    let folder = named_item(call_desktop(mut b, 5, 0, 0, "폴더")?, "폴더")?.id
-    assert (try call_desktop(mut b, 5, 0, folder, "하위")) is .Err(_)
-    assert (try call_desktop(mut b, 4, 0, 0, "최상위")) is .Err(_)
-    assert (try call_desktop(mut b, 4)) is .Err(_)
-    let id = named_item(call_desktop(mut b, 4, 0, folder, "문서")?, "문서")?.id
-    assert (try call_desktop(mut b, 4, 0, folder, "문서")) is .Err(_)
-    assert (try call_desktop(mut b, 7, folder, folder)) is .Err(_)
-    assert (try call_desktop(mut b, 2, u64.MAX)) is .Err(_)
-    let _ = call_desktop(mut b, 2, id)?
+    let folder = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "폴더")?, "폴더")?.id
+    assert (try call_desktop(mut b, .CreateCollection, 0, .Value(folder), "하위")) is .Err(_)
+    assert (try call_desktop(mut b, .CreateDocument, 0, .None, "최상위")) is .Err(_)
+    assert (try call_desktop(mut b, .CreateDocument)) is .Err(_)
+    let id = named_item(call_desktop(mut b, .CreateDocument, 0, .Value(folder), "문서")?, "문서")?.id
+    assert (try call_desktop(mut b, .CreateDocument, 0, .Value(folder), "문서")) is .Err(_)
+    assert (try call_desktop(mut b, .MoveEntry, folder, .Value(folder))) is .Err(_)
+    assert (try call_desktop(mut b, .OpenDocument, u64.MAX)) is .Err(_)
+    let _ = call_desktop(mut b, .OpenDocument, id)?
     let key = uuid_for(b, id)
     let original = db_rows(space.db, key)?[0].id.clone()
     let value = r#"{"version":2,"rows":[{"id":1,"parent":0,"style":0,"text":"한글 👩🏻‍💻"},{"id":2,"parent":1,"style":0,"text":"하위 항목"}]}"#
-    let _ = call_desktop(mut b, 3, id, 0, value)?
-    assert named_item(call_desktop(mut b, 1)?, "문서")?.excerpt == "한글 👩🏻‍💻"
+    let _ = call_desktop(mut b, .SaveDocument, id, .None, value)?
+    assert named_item(call_desktop(mut b, .Catalog)?, "문서")?.excerpt == "한글 👩🏻‍💻"
     let loaded = db_rows(space.db, key)?
     assert loaded[0].id == original && loaded[1].depth == 1
     let .Some(doc) = b.documents.lookup(id) else { fail invalid_entry() }
@@ -41,51 +41,50 @@ priv fn desktop_roundtrip(mut b: Backend) needs { Disk, SQLite, RankEntropy, Wor
     assert document_excerpt(doc,item,"") == "하위 항목"
     item.revision += 1
     assert document_excerpt(doc,item,"").is_empty()
-    assert call_desktop(mut b, 2, id)? == value
-    for op in [11u64,26,648,649,650,651] { assert (try call_desktop(mut b, op, id)) is .Err(_) }
-    let _ = call_desktop(mut b, 73, 0, id)?
-    let pins = call_desktop(mut b, 70, id, 2)?
+    assert call_desktop(mut b, .OpenDocument, id)? == value
+    let _ = call_desktop(mut b, .ToggleFavorite, 0, .Value(id))?
+    let pins = call_desktop(mut b, .ToggleBranchPin, id, .Value(2))?
     let .Ok(rows) = try std.json.decode<Vec<PanelRow>>(pins) else { fail invalid_entry() }
-    assert rows.len() == 2 && rows[1].branch == 2 && rows[1].a == id
-    let branch = rows[1].b
-    let _ = call_desktop(mut b, 74, id, branch)?
-    assert call_desktop(mut b, 71, 0, branch)? == "[$id,2]"
-    let _ = call_desktop(mut b, 72, 0, branch)?
-    assert (try call_desktop(mut b, 71, 0, branch)) is .Err(_)
-    assert (try call_desktop(mut b, 3, id, 0, "{")) is .Err(_)
-    let _ = call_desktop(mut b, 6, id, 0, "새 이름")?
-    let moved = named_item(call_desktop(mut b, 7, id)?, "새 이름")?
+    assert rows.len() == 2 && rows[1].branch == 2 && rows[1].a == value_arg(id)
+    let branch = arg_value(rows[1].b)
+    let _ = call_desktop(mut b, .MovePin, id, .Value(branch))?
+    assert call_desktop(mut b, .OpenBranchPin, 0, .Value(branch))? == "[$id,2]"
+    let _ = call_desktop(mut b, .RemovePin, 0, .Value(branch))?
+    assert (try call_desktop(mut b, .OpenBranchPin, 0, .Value(branch))) is .Err(_)
+    assert (try call_desktop(mut b, .SaveDocument, id, .None, "{")) is .Err(_)
+    let _ = call_desktop(mut b, .RenameEntry, id, .None, "새 이름")?
+    let moved = named_item(call_desktop(mut b, .MoveEntry, id)?, "새 이름")?
     assert moved.id == id && moved.parent == 0
-    assert (try call_desktop(mut b, 8, id)) is .Err(_)
+    assert (try call_desktop(mut b, .CopyDocument, id)) is .Err(_)
     let page = std.json.encode(InsertRequest { start: 0, len: 0, value: "최상위 페이지" })
-    assert (try call_desktop(mut b, 30, id, 1, page)) is .Err(_)
-    let copied = named_item(call_desktop(mut b, 8, id, folder)?, "새 이름 사본")?.id
+    assert (try call_desktop(mut b, .NewPage, id, .Value(1), page)) is .Err(_)
+    let copied = named_item(call_desktop(mut b, .CopyDocument, id, .Value(folder))?, "새 이름 사본")?.id
     let copy_rows = db_rows(space.db, uuid_for(b,copied))?
     assert copy_rows.len() == 2 && copy_rows[0].id != original
-    assert (try call_desktop(mut b, 12, 0, 0, value)) is .Err(_)
-    let imported = read_catalog(call_desktop(mut b, 12, 0, folder, value)?)?.selected
-    assert !call_desktop(mut b, 2, imported)?.is_empty()
+    assert (try call_desktop(mut b, .ImportOutline, 0, .None, value)) is .Err(_)
+    let imported = read_catalog(call_desktop(mut b, .ImportOutline, 0, .Value(folder), value)?)?.selected
+    assert !call_desktop(mut b, .OpenDocument, imported)?.is_empty()
     desktop_link_check(mut b, folder, copied)?
-    let _ = call_desktop(mut b, 19, 0, 0, "[$copied]")?
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$copied]")?
     assert b.documents.len() == 1 && b.documents.contains(copied)
 }
 
 priv fn desktop_link_check(mut b: Backend, folder: u64, dest: u64) needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    let source = named_item(call_desktop(mut b, 4, 0, folder, "링크")?, "링크")?.id
+    let source = named_item(call_desktop(mut b, .CreateDocument, 0, .Value(folder), "링크")?, "링크")?.id
     let body = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"한글 /page"},{"id":2,"parent":1,"text":"하위"}]}"#
-    let _ = call_desktop(mut b, 2, source)?
-    let _ = call_desktop(mut b, 3, source, 0, body)?
+    let _ = call_desktop(mut b, .OpenDocument, source)?
+    let _ = call_desktop(mut b, .SaveDocument, source, .None, body)?
     let make = std.json.encode(InsertRequest { start: 3, len: 5, value: "연결한 페이지" })
-    let data = call_desktop(mut b, 30, source, 1, make)?
+    let data = call_desktop(mut b, .NewPage, source, .Value(1), make)?
     let .Ok(page) = try std.json.decode<InsertResult>(data) else { fail bad_document() }
     assert named_item(page.catalog, "링크")?.excerpt == "한글"
     assert !page.body.contains("/page") && named_item(page.catalog, "연결한 페이지")?.id == page.selected
-    assert (try call_desktop(mut b, 30, source, 1, make)) is .Err(_)
+    assert (try call_desktop(mut b, .NewPage, source, .Value(1), make)) is .Err(_)
     let path = "${b.library.app.support}/첨부.txt"
     file_write(path, std.bytes.of_str("첨부"), false)?
     let add = std.json.encode(InsertRequest { start: 0, len: 0, value: path })
-    let _ = call_desktop(mut b, 32, source, 2, add)?
-    let labels = call_desktop(mut b, 31, source)?
+    let _ = call_desktop(mut b, .InsertLink, source, .Value(2), add)?
+    let labels = call_desktop(mut b, .AttachmentLabels, source)?
     let .Ok(tokens) = try std.json.decode<Vec<Token>>(labels) else { fail bad_document() }
     let linked = false
     let file = 0u64
@@ -94,16 +93,16 @@ priv fn desktop_link_check(mut b: Backend, folder: u64, dest: u64) needs { Disk,
         if token.kind == 3 { file = token.scalar }
     }
     assert linked && file != 0
-    let copy = call_desktop(mut b, 35, source, file)?
+    let copy = call_desktop(mut b, .PreviewAttachment, source, .Value(file))?
     assert file_read(copy, 100)? == std.bytes.of_str("첨부")
-    let _ = call_desktop(mut b, 34, source, dest, "1")?
-    let _ = call_desktop(mut b, 17, dest)?
+    let _ = call_desktop(mut b, .CopyBranch, source, .Value(dest), "1")?
+    let _ = call_desktop(mut b, .ReloadDocument, dest)?
     let space = current_space(b)?
     assert db_rows(space.db, uuid_for(b,dest))?.len() == 4
-    let _ = call_desktop(mut b, 33, source, dest, "1")?
-    let _ = call_desktop(mut b, 17, dest)?
+    let _ = call_desktop(mut b, .MoveBranch, source, .Value(dest), "1")?
+    let _ = call_desktop(mut b, .ReloadDocument, dest)?
     assert db_rows(space.db, uuid_for(b,dest))?.len() == 6
-    let .Some((tree, _)) = stored_document(call_desktop(mut b, 17, source)?) else { fail bad_document() }
+    let .Some((tree, _)) = stored_document(call_desktop(mut b, .ReloadDocument, source)?) else { fail bad_document() }
     assert tree.rows[0].text.is_empty()
 }
 
@@ -121,5 +120,15 @@ test "desktop service preserves row identity, mixed pins, page links, attachment
         assert (try new_desktop_fixture(mut b)) is .Ok(_)
         defer end_desktop_fixture(mut b)
         if (try desktop_roundtrip(mut b)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "desktop service decodes native store requests and rejects removed operations" {
+    let handle = std.hot.box_new(Backend { example: true })
+    defer { let _ = std.hot.try_box_take<Backend>(handle) }
+    assert call_backend(handle, 630, 0, 0, []) == 1
+    for code in [0u64, 11, 26, 648, 649, 650, 651, u64.MAX] {
+        assert store_op(code).is_none()
+        assert call_backend(handle, code, 0, 0, []) == 0
     }
 }

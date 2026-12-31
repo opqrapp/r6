@@ -18,7 +18,15 @@
 
 ## 명령 경로
 
-메뉴는 [Objective-C 메뉴](Native/Menu.m)에서, 단축키는 [키 이벤트](Native/KeyBindings.m)에서 시작한다. [Blood 명령 팔레트](Shell/palette.blood)와 [단축키 정의](Shell/bindings.blood)에서 같은 동작 번호와 인수를 사용한다. [기존 명령 ID](Services/shortcut_commands.blood)를 이용해 사용자 정의 키와 조건식을 해석한다. 실제 문서 변경은 [명령 처리](Scene/desktop_commands.blood)를 거친다.
+메뉴는 [Objective-C 메뉴](Native/Menu.m)에서, 단축키는 [키 이벤트](Native/KeyBindings.m)에서 시작한다. [Blood 명령 팔레트](Shell/palette.blood)와 [단축키 정의](Shell/bindings.blood)에서 같은 `CommandOp`와 `CommandArg`를 사용한다. [기존 명령 ID](Services/shortcut_commands.blood)를 이용해 사용자 정의 키와 조건식을 해석한다. 실제 문서 변경은 [명령 처리](Scene/desktop_commands.blood)를 거친다.
+
+[명령 목록](Native/CommandCodes.h)의 `HGAction`에 고유 번호를 추가한다. 빌드 시 [생성기](command_codes.awk)가 이 목록에서 Blood의 `CommandOp`와 양방향 변환을 만든다. 기존 번호는 저장된 키 설정과 네이티브 호출을 위해 유지한다.
+
+[AppKit 메뉴](Native/Menu.m)에서는 네이티브 열거형을, [명령 팔레트](Shell/palette.blood)에서는 `CommandOp`와 [CommandArg](Core/command_arguments.blood)를 사용한다. 예를 들어 오른쪽 분할은 `.SplitPane`과 `.Right`로 표현한다. 문서 ID나 행 번호처럼 실행 때 정해지는 값은 `value_arg`로 전달한다.
+
+[첫째 인수](Core/command_argument_abi.blood)와 [둘째 인수](Core/command_option_abi.blood), [역변환](Core/command_argument_codes.blood)에서 명령별로 숫자를 해석한다. 특히 0의 의미와 [단축키 기본값](Core/command_scope.blood)을 확인한다. [명령 분기](Scene/dispatch.blood)와 [데스크톱 명령](Scene/desktop_commands.blood)에서는 열거형으로 처리한다.
+
+저장소 호출에는 별도의 [StoreOp 목록](Native/StoreCodes.h)을 사용한다. 같은 번호라도 메뉴와 저장소에서 의미가 다르므로 [저장소 인수](Core/store_arguments.blood)를 정의하고 [저장소 요청](Scene/store.blood)과 [백엔드 진입점](Backend/service_bridge.blood)에서만 번호를 변환한다.
 
 | 기존 기능 | Blood UI에서 찾는 곳 | 대조 근거와 비UI 검사 |
 | --- | --- | --- |

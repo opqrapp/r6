@@ -23,7 +23,7 @@ priv fn recent_documents(mut app: Editor) -> Vec<PanelRow> {
         let title = item.name.clone()
         let icon = if item.personal { "lock" } else { "" }
         let excerpt = FindExcerpt { kind: 4, sample: item.excerpt.clone(), icon }
-        rows.push(PanelRow { title, detail: path, excerpt, op: 509, a: tab, b: id })
+        rows.push(PanelRow { title, detail: path, excerpt, op: .RecentDocument, a: value_arg(tab), b: value_arg(id) })
     }
     rows
 }
@@ -32,11 +32,11 @@ priv fn open_recent_document(mut app: Editor, tab: u64, id: u64) -> bool needs {
     if app.panel_pending || app.docs[0].input.mark.is_some() { return false }
     let .Some((i, j)) = tab_location(app.shell, tab) else { return false }
     if app.shell.panes[i].tabs[j].document != id { return false }
-    if !shell_action(mut app, 126, tab, 0) { return false }
+    if !shell_action(mut app, .SelectTab, value_arg(tab), .None) { return false }
     focus_tool(mut app.shell, 3)
     for index in 0..app.shell.find.rows.len() {
         let row: view PanelRow = app.shell.find.rows[index]
-        if row.op == 509 && row.a == tab && row.b == id { app.shell.find.selection = index; break }
+        if row.op == .RecentDocument && row.a == value_arg(tab) && row.b == value_arg(id) { app.shell.find.selection = index; break }
     }
     true
 }

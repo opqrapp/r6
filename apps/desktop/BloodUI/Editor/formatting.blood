@@ -86,11 +86,60 @@ priv fn all_marked(runs: Vec<Run>, span: Span, bit: u64) -> bool {
     at >= span.start + span.len
 }
 
-priv fn inline_command(mut s: Input, bit: u64, href: str) -> bool {
-    if bit != 1 && bit != 2 && bit != 4 && bit != 8 && bit != 16 { return false }
-    if bit == 16 && !href.is_empty() && !web_address(href) { return false }
+// The persisted outline style indexes are also used by the AppKit style menu.
+priv fn style_arg(index: u64) -> CommandArg {
+    match index {
+        0 => .Body
+        1 => .Heading1
+        2 => .Heading2
+        3 => .Heading3
+        4 => .Heading4
+        5 => .Heading5
+        6 => .Heading6
+        7 => .Quote
+        8 => .NumberedList
+        9 => .Task
+        10 => .CompletedTask
+        11 => .CodeBlock
+        _ => .Invalid(index)
+    }
+}
+
+priv fn style_index(choice: CommandArg) -> u64 {
+    match choice {
+        .Body => 0
+        .Heading1 => 1
+        .Heading2 => 2
+        .Heading3 => 3
+        .Heading4 => 4
+        .Heading5 => 5
+        .Heading6 => 6
+        .Quote => 7
+        .NumberedList => 8
+        .Task => 9
+        .CompletedTask => 10
+        .CodeBlock => 11
+        _ => u64.MAX
+    }
+}
+
+priv fn inline_bit(mark: CommandArg) -> u64 {
+    match mark {
+        .Bold => 1
+        .Italic => 2
+        .Strikethrough => 4
+        .InlineCode => 8
+        .WebLink => 16
+        _ => 0
+    }
+}
+
+priv fn inline_command(mut s: Input, mark: CommandArg, href: str) -> bool {
+    let bit = inline_bit(mark)
+    if bit == 0 { return false }
+    if mark == .WebLink && !href.is_empty() && !web_address(href) { return false }
     let (first, last) = selected_lines(s)
-    let at_link = bit == 16 && s.saved.selection.span.len == 0
+    let at_link = mark == .WebLink && s.saved.selection.span.len == 0
     let clear = true
     for i in first..=last {
         let line = s.base.lines[i]

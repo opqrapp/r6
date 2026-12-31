@@ -14,10 +14,10 @@ test "an empty workspace keeps the previous tab without following it on focus or
     assert collection_ids(s, 12).is_empty() && tab_count(s) == 1
 
     let f = shell_frame(s, 1100.0, 740.0)
-    let add = tree_row(f, 116, 0)
+    let add = tree_row(f, .NewCollection, 0)
     let .Some(hit) = shell_hit(f, add.x + 6.0, add.y + 6.0) else { assert false; return }
     assert shell_command(mut s, hit.op, hit.a, hit.b)
-    assert s.field == 116 && s.target == 0 && s.catalog.activeSpace == 12
+    assert s.field == .NewCollection && s.target == 0 && s.catalog.activeSpace == 12
     blur_field(mut s)
     assert select_tab(mut s, tab) && other_space(s, s.catalog.selected)
 }

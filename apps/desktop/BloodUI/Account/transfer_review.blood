@@ -36,7 +36,7 @@ priv fn transfer_verb(moving: bool) -> str { if moving { "이동" } else { "복�
 priv fn transfer_option(mut b: Backend, title: str, detail: str, move option: TransferOption) -> PanelRow {
     let key = issue_id(mut b)
     b.auth.transfer.options.insert(key, move option)
-    PanelRow { title: title.clone(), detail: detail.clone(), op: if b.auth.transfer.selection.moving { 191 } else { 190 }, a: key }
+    PanelRow { title: title.clone(), detail: detail.clone(), op: if b.auth.transfer.selection.moving { .MoveSpace } else { .CopySpace }, a: value_arg(key) }
 }
 
 priv fn transfer_destination_rows(mut b: Backend, source: Workspace, moving: bool, root: WorkspaceEntry)
@@ -115,13 +115,13 @@ priv fn review_transfer(mut b: Backend, source: Workspace, target: Workspace, mo
     for item in plan.items {
         let name = plan.names.lookup(item.id) ?? item.name.clone()
         let detail = if name == item.name { "" } else { "새 이름 · $name" }
-        rows.push(PanelRow { title: item.name.clone(), detail, b: transfer_kind(item.kind) })
+        rows.push(PanelRow { title: item.name.clone(), detail, b: value_arg(transfer_kind(item.kind)) })
         let .Some(links) = plan.links.get_view(item.id) else { continue }
         for link in links {
             let prefix = if moving { "" } else { "사본에서 " }
             let kind = if link.kind == "document" { "페이지" } else { "파일" }
             let text = "$prefix‘${link.name}’ $kind 링크가 끊겨요."
-            rows.push(PanelRow { title: text, detail: item.name.clone(), b: 4 })
+            rows.push(PanelRow { title: text, detail: item.name.clone(), b: .Value(4) })
         }
     }
     let approval = if plan.preview is .Some(receipt) { receipt.approval.clone() ?? "" } else { "" }
@@ -134,7 +134,7 @@ priv fn review_transfer(mut b: Backend, source: Workspace, target: Workspace, mo
         let verb = transfer_verb(moving)
         let label = if approval == "required" { "$verb 승인 요청" } else { "${plan.roots.len()}개 $verb" }
         let detail = if moving { "원본이 제거됩니다." } else { "원본은 유지됩니다." }
-        rows.push(PanelRow { title: label, detail, op: if moving { 189 } else { 188 }, a: key })
+        rows.push(PanelRow { title: label, detail, op: if moving { .ConfirmMove } else { .ConfirmCopy }, a: value_arg(key) })
     }
     b.auth.transfer.review = .Some(move plan)
     remote_rows(move rows)

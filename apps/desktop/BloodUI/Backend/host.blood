@@ -62,8 +62,15 @@ priv fn start_example_host(mut b: Backend) needs { Disk, SQLite, RankEntropy } f
     b.changed = true
 }
 
-priv fn example_allowed(op: u64) -> bool {
-    (op >= 1 && op <= 8) || op == 10 || op == 13 || op == 14 || op == 17 || (op >= 19 && op <= 21)
-    || op == 30 || op == 31 || (op >= 33 && op <= 36) || op == 45 || (op >= 50 && op <= 53)
-    || op == 625 || op == 627 || op == 628 || (op >= 640 && op <= 642) || (op >= 652 && op <= 655)
+priv fn example_allowed(op: StoreOp) -> bool {
+    match op {
+        .Catalog | .OpenDocument | .SaveDocument | .CreateDocument | .CreateCollection |
+        .RenameEntry | .MoveEntry | .CopyDocument | .OpenFile | .Poll | .Stop | .ReloadDocument |
+        .RetainOpen | .Panel | .PollPanel | .NewPage | .AttachmentLabels | .MoveBranch |
+        .CopyBranch | .PreviewAttachment | .EditAttachment | .EditingDocuments | .StartSearch |
+        .PollSearch | .CancelSearch | .PreviewResult | .CopyLiveDocument | .InsertFile |
+        .InsertFileLink | .PollPreview | .CancelPreview | .ValidatePreview | .SaveRow |
+        .QueueRow | .CollectSave | .QueueDocument => true
+        _ => false
+    }
 }

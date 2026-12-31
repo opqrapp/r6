@@ -77,10 +77,10 @@ static void stopApplicationLoop(NSApplication *app) {
     dp_demo_present((__bridge void *)_window, _view.handle);
 #endif
 #ifndef R6_RELEASE
-    if (dp_find_example_active() && ![_view send:(HGEvent){.op = 630} text:nil]) {
+    if (dp_find_example_active() && ![_view send:(HGEvent){.op = HGFindExample} text:nil]) {
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"검색 예시를 열지 못했습니다.";
-        alert.informativeText = [_view textForKey:4] ?: @"전용 폴더를 확인하세요.";
+        alert.informativeText = [_view textForKey:HGTextMessage] ?: @"전용 폴더를 확인하세요.";
         [alert runModal];
         [NSApp terminate:nil];
     }
@@ -96,7 +96,7 @@ static void stopApplicationLoop(NSApplication *app) {
 - (void)windowDidDeminiaturize:(NSNotification *)notification { [_view paint]; }
 - (void)windowDidMove:(NSNotification *)notification { [_view.inputContext invalidateCharacterCoordinates]; }
 - (BOOL)windowShouldClose:(NSWindow *)sender {
-    if (hg_query(_view.handle, 80)) {
+    if (hg_query(_view.handle, HGLoginWaiting)) {
         [_view send:(HGEvent){.op = HGCancel} text:nil];
         return NO;
     }
@@ -165,7 +165,7 @@ void adjustLoginWindow(HGInputView *view) {
     HGApplication *app = (HGApplication *)NSApp.delegate;
     if (![app isKindOfClass:HGApplication.class] || app.view != view) return;
     NSWindow *window = app.window;
-    BOOL login = hg_query(view.handle, 79) != 0;
+    BOOL login = hg_query(view.handle, HGLoginActive) != 0;
     if (app.loginWindow == login || (window.styleMask & NSWindowStyleMaskFullScreen)) return;
     app.loginWindow = login;
     if (login) {

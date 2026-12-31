@@ -2,9 +2,9 @@ namespace outline
 
 test "moving panels reuses the divider across nested split groups" {
     let s = shell_fixture()
-    assert split_pane(mut s, 0)
+    assert split_pane(mut s, .Right)
     let second = s.active
-    assert split_pane(mut s, 1)
+    assert split_pane(mut s, .Down)
     let third = s.active
     assert dock_pane(mut s, 1, third, 2)
     assert dock_pane(mut s, second, 1, 3)
@@ -30,11 +30,11 @@ test "a header drag swaps two tiles or previews the final split after removing i
     app.shell = shell_fixture()
     app.width = 1380.0
     app.height = 780.0
-    assert split_pane(mut app.shell, 0)
+    assert split_pane(mut app.shell, .Right)
     let source = app.shell.active
     let origin = pane_bounds(app.shell, app.width, app.height).x
-    let grip = Hit { op: 280, rect: area(origin + 760.0, 52.0, 0.0, 0.0), b: source }
-    let drag = Event { op: 21, a: 0, b: 0, c: 0, d: 0, x: origin + 757.0, y: 54.0 }
+    let grip = Hit { op: .Breadcrumb, rect: area(origin + 760.0, 52.0, 0.0, 0.0), b: value_arg(source) }
+    let drag = Event { op: .Drag, a: 0, b: 0, c: 0, d: 0, x: origin + 757.0, y: 54.0 }
     preview_pane_drag(mut app, grip, drag)
     assert !app.side_drag
     preview_pane_drag(mut app, grip, Event { x: origin + 756.0, y: 52.0, ..drag })

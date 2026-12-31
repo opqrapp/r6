@@ -10,7 +10,7 @@
     if (phase & NSEventPhaseEnded) flags |= 2;
     if (phase & NSEventPhaseCancelled) flags |= 4;
     uint64_t pane = hg_pane_pinch(self.handle, p.x, p.y, event.magnification, flags);
-    if (pane) [self send:(HGEvent){.op = 104, .b = pane} text:nil];
+    if (pane) [self send:(HGEvent){.op = HGZoomPane, .b = pane} text:nil];
 }
 
 - (void)cursorUpdate:(NSEvent *)event {
@@ -64,7 +64,7 @@
     }
     [self cursorUpdate:event];
     if (changed || menu) [self dismissControlHint];
-    if (!menu && !self.trackingControlHint && [self textForKey:70].length) {
+    if (!menu && !self.trackingControlHint && [self textForKey:HGTextPointerHelp].length) {
         self.trackingControlHint = YES;
         [self performSelector:@selector(showControlHint) withObject:nil afterDelay:0.15];
     }

@@ -2,7 +2,7 @@ namespace outline
 
 priv struct ShortcutEvent {
     stroke: ShortcutStroke
-    field: u64
+    field: CommandOp
     sidebar: u64
     tabs: u64
     panes: u64
@@ -59,13 +59,13 @@ priv fn recorded_search_stroke(mut s: Shell, key: str, mods: u64) -> ShortcutStr
 
 priv fn capture_shortcut(mut app: Editor, key: str, mods: u64) -> Hit needs { Store } {
     let rect = area(0.0, 0.0, 0.0, 0.0)
-    let consumed = Hit { rect, op: 0 }
+    let consumed = Hit { rect, op: .Idle }
     if app.shell.key_paused {
-        if key == "\u{1b}" && mods == 0 { return Hit { rect, op: 132 } }
+        if key == "\u{1b}" && mods == 0 { return Hit { rect, op: .CancelShortcut } }
         return consumed
     }
-    if app.shell.key_mode == 269 {
-        if key == "\u{1b}" && mods == 0 { return Hit { rect, op: 260 } }
+    if app.shell.key_mode == .ShortcutOptions {
+        if key == "\u{1b}" && mods == 0 { return Hit { rect, op: .FilterShortcuts } }
         if key.is_empty() { app.shell.prefix = ""; return consumed }
         let stroke = recorded_search_stroke(mut app.shell, key, mods)
         let previous = selected_shortcut(app.shell)
@@ -76,11 +76,11 @@ priv fn capture_shortcut(mut app: Editor, key: str, mods: u64) -> Hit needs { St
     }
     let index = app.shell.key_row
     if (key == "\u{1b}" && mods == 0) || index >= app.shell.key_items.len() {
-        return Hit { rect, op: 132 }
+        return Hit { rect, op: .CancelShortcut }
     }
     if key == "\r" && mods == 0 {
         if !shortcut_save_enabled(app.shell) { return consumed }
-        return Hit { rect, op: 269, a: index, b: 12 }
+        return Hit { rect, op: .ShortcutOptions, a: value_arg(index), b: .SaveShortcut }
     }
     if key.is_empty() { return consumed }
     let edit = new_shortcut_draft(app.shell)
@@ -99,7 +99,7 @@ priv fn shortcut_input(mut app: Editor, key: str, mods: u64) -> Option<Hit> need
     }
     if mods == 1 && (key == "[" || key == "]") && !app.shell.recording &&
        app.shell.waiting_key.is_none() && app.active > 0 && app.writable {
-        return .Some(Hit { rect: area(0.0, 0.0, 0.0, 0.0), op: 40, a: if key == "]" { 12 } else { 13 } })
+        return .Some(Hit { rect: area(0.0, 0.0, 0.0, 0.0), op: .EditRow, a: if key == "]" { .Indent } else { .Outdent } })
     }
     if app.shell.key_revision == 0 { load_shortcuts(mut app) }
     if app.shell.key_revision == 0 { return shortcut_key(mut app.shell, key, mods) }
@@ -110,7 +110,7 @@ priv fn shortcut_input(mut app: Editor, key: str, mods: u64) -> Option<Hit> need
     if previous is .Some(prefix) {
         if prefix.doc != app.shell.catalog.selected || prefix.pane != app.shell.active ||
            prefix.field != app.shell.field || prefix.context != app.shell.key_context || key == "\u{1b}" {
-            return .Some(Hit { rect, op: 0 })
+            return .Some(Hit { rect, op: .Idle })
         }
         stroke.key = prefix.key.clone()
         stroke.mods = prefix.mods
@@ -122,14 +122,14 @@ priv fn shortcut_input(mut app: Editor, key: str, mods: u64) -> Option<Hit> need
         app.shell.catalog.entries[i].personal
     } else { false })
     let .Some(pair) = resolve_shortcut(app.shell.shortcuts, event, personal) else {
-        if previous.is_some() { return .Some(Hit { rect, op: 0 }) }
+        if previous.is_some() { return .Some(Hit { rect, op: .Idle }) }
         return .None
     }
-    if pair.0 == 0 {
+    if pair.0 == .Idle {
         app.shell.waiting_key = .Some(WaitingKey {
             key: key.clone(), mods, context: app.shell.key_context, doc: app.shell.catalog.selected,
             pane: app.shell.active, field: app.shell.field, candidates: []
         })
     }
-    .Some(Hit { rect, op: pair.0, a: pair.1 })
+    .Some(shortcut_hit(rect, pair.0, pair.1))
 }

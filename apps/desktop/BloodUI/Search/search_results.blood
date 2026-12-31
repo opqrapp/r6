@@ -149,7 +149,7 @@ priv fn result_row(doc: FindDocument, hit: FindHit, ordinal: str, global: bool, 
         excerpt.matches.push(end - begin)
     }
     let line = normalize(text).replace("\n", "↵")
-    PanelRow { title: "$prefix$line", detail: path, op: 510, a: index, b: ticket, excerpt }
+    PanelRow { title: "$prefix$line", detail: path, op: .FindResult, a: value_arg(index), b: value_arg(ticket), excerpt }
 }
 
 priv fn results_page(results: FindResults, ticket: u64, global: bool, pending: bool) -> SearchPage {

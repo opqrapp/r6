@@ -13,6 +13,7 @@ stage=$(mktemp -d "$PWD/.build/pane-perf.XXXXXXXX")
 trap 'find "$stage" -depth -delete' EXIT
 check_blood_basenames "${sources[@]}" "$here/pane_benchmark.blood"
 cp "${sources[@]}" "$here/pane_benchmark.blood" "$stage/"
+stage_command_codes "$ui" "$stage"
 cd "$stage"
 blood build outline --release --target macos-arm64 --emit staticlib --emit-header outline.h -o liboutline.a >&2
 xcrun clang -O2 -fobjc-arc -I. -Wl,-dead_strip "$here/panes.m" "$ui/Native/Measure.m" \

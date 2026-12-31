@@ -6,12 +6,12 @@ priv struct SpaceDropRequest { source: u64, items: Vec<Entry>, folder: u64, movi
 priv fn space_review(app: Editor, drop: Hit) -> str {
     let drag: view ListDrag = app.shell.files.drag
     std.json.encode(SpaceDropRequest {
-        source: drag.source_space, items: drag.sources.clone(), folder: drop.b,
+        source: drag.source_space, items: drag.sources.clone(), folder: arg_value(drop.b),
         moving: !drag.copy, window: app.window
     })
 }
 
-priv fn space_panel(mut app: Editor, op: u64, space: u64, data: str) -> bool needs { Store } {
+priv fn space_panel(mut app: Editor, op: CommandOp, space: u64, data: str) -> bool needs { Store } {
     if app.panel_pending || app.switching {
         app.shell.message = "진행 중인 작업을 마친 후 다시 시도하세요."
         return false
@@ -26,31 +26,31 @@ priv fn space_panel(mut app: Editor, op: u64, space: u64, data: str) -> bool nee
     app.shell.rows.clear()
     app.shell.offset = 0
     let ok = panel_action(mut app, op, space, data)
-    if !ok && op == 253 { app.shell.sidebar = previous }
+    if !ok && op == .DropTransfer { app.shell.sidebar = previous }
     ok
 }
 
-priv fn space_command(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { Store } {
+priv fn space_command(mut app: Editor, op: CommandOp, a: u64, b: u64) -> bool needs { Store } {
     if a == 0 || app.shell.file || app.shell.catalog.spaces.is_empty() { return false }
-    if app.shell.field != 0 { blur_field(mut app.shell) }
-    if op == 668 {
+    if app.shell.field != .Idle { blur_field(mut app.shell) }
+    if op == .RetrySpace {
         let .Some(page) = app.shell.spaceTree.previews.get_view(a) else { return false }
         if page.error.is_empty() { return false }
-        return refresh_preview(mut app, a, 644)
+        return refresh_preview(mut app, a, .StartSpacePreview)
     }
-    if op == 669 {
+    if op == .OpenSpace {
         for item in app.shell.catalog.spaces {
-            if item.id == a && a != app.shell.catalog.activeSpace { return space_panel(mut app, 162, a, "") }
+            if item.id == a && a != app.shell.catalog.activeSpace { return space_panel(mut app, .OpenWorkspace, a, "") }
         }
         return false
     }
     if !preview_order(app.shell, b).contains(a) { return false }
-    if op != 666 && op != 667 { return false }
-    space_panel(mut app, 254, b, std.text.show(a))
+    if op != .PreviewDocument && op != .PreviewFile { return false }
+    space_panel(mut app, .PreviewItem, b, std.text.show(a))
 }
 
 priv fn preview_select(mut s: Shell, space: u64, id: u64, flags: u64) {
-    if s.spaceTree.headerOp != 0 || s.spaceTree.selectedSpace != space { clear_preview_selection(mut s) }
+    if s.spaceTree.headerOp != .Idle || s.spaceTree.selectedSpace != space { clear_preview_selection(mut s) }
     release_file_focus(mut s)
     s.spaceTree.selectedSpace = space
     s.spaceTree.lead = id
@@ -83,13 +83,13 @@ priv fn preview_select(mut s: Shell, space: u64, id: u64, flags: u64) {
 
 priv fn space_press(mut app: Editor, f: ShellFrame, e: Event) -> bool needs { GlyphMeasure } {
     let .Some(h) = shell_hit(f, e.x, e.y) else { return false }
-    if h.op == 663 || h.op == 664 { return e.a >= 2 }
-    if h.op < 665 || h.op > 667 { return false }
+    if h.op == .SpaceGroup || h.op == .SpaceHeader { return e.a >= 2 }
+    if !is_preview_item_op(h.op) { return false }
     if !finish_active(mut app) { return true }
-    if app.shell.field != 0 { blur_field(mut app.shell); reflow(mut app) }
+    if app.shell.field != .Idle { blur_field(mut app.shell); reflow(mut app) }
     let modified = (e.b & 5) != 0
-    if modified || app.shell.spaceTree.selectedSpace != h.b || !app.shell.spaceTree.selectedItems.contains(h.a) {
-        preview_select(mut app.shell, h.b, h.a, e.b)
+    if modified || app.shell.spaceTree.selectedSpace != arg_value(h.b) || !app.shell.spaceTree.selectedItems.contains(arg_value(h.a)) {
+        preview_select(mut app.shell, arg_value(h.b), arg_value(h.a), e.b)
     }
     app.grip = .None
     app.side_drag = false

@@ -56,7 +56,7 @@ test "closing document find returns keyboard input from space headers and previe
         for scope in [4u64, 5] {
             let app = undo_editor(["회의"], 0)
             app.shell.files.focused = true
-            if scope == 5 { app.shell.spaceTree.headerOp = 664 }
+            if scope == 5 { app.shell.spaceTree.headerOp = .SpaceHeader }
             else { app.shell.spaceTree.selectedSpace = 11 }
             assert explorer_scope(app) == scope
             find_fixture(mut app, "회의")
@@ -87,7 +87,7 @@ test "the first jump to a distant match measures the entire new viewport before 
 test "wheel scrolling keeps a short result below the widget only in its own split" {
     provide { GlyphMeasure } {
         let app = undo_editor(["회의"], 0)
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         find_fixture(mut app, "회의")
         assert app.others.len() == 2
@@ -212,9 +212,9 @@ test "wheel and thumb scrolling return to the first match in workspace and stand
             let .Some(target) = thumb_target(app, x, y) else { assert false; return }
             assert target.rect.y == bar.y && target.rect.h == bar.h
             assert target.height == app.others[0].layout.height + top
-            assert grab_thumb(mut app, pointer_at(20, x, y))
-            assert thumb_drag_event(mut app, pointer_at(21, x, bounds.y)) == .Some(true)
-            assert thumb_drag_event(mut app, pointer_at(22, x, bounds.y)) == .Some(true)
+            assert grab_thumb(mut app, pointer_at(.MouseDown, x, y))
+            assert thumb_drag_event(mut app, pointer_at(.Drag, x, bounds.y)) == .Some(true)
+            assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, bounds.y)) == .Some(true)
             assert app.others[0].scroll == -top
             let .Some(first) = drawn_thumb(app, bounds) else { assert false; return }
             assert first.y == bounds.y

@@ -2,7 +2,8 @@
 #import <Foundation/Foundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-extern uint64_t dp_service(uint64_t, uint64_t, uint64_t, const uint8_t *, size_t);
+#import "StoreCodes.h"
+#import "StoreArguments.h"
 extern uint64_t dp_result(uint8_t *, size_t);
 extern void dp_image_register(uint64_t, NSData *);
 
@@ -18,14 +19,14 @@ static NSString *resultText(void) {
 }
 
 void *dp_file_choice(uint64_t target) {
-    if (!dp_service(704, target, 0, NULL, 0)) return NULL;
+    if (!dp_service(HGStoreCaptureFile, target, 0, NULL, 0)) return NULL;
     NSData *data = resultBytes();
     return data ? (__bridge_retained void *)data : NULL;
 }
 
 bool dp_check_file_choice(const void *choice) {
     NSData *data = (__bridge NSData *)choice;
-    return data.length && dp_service(705, 0, 0, data.bytes, data.length);
+    return data.length && dp_service(HGStoreValidateFile, 0, 0, data.bytes, data.length);
 }
 
 void *dp_finish_preview(const void *file, const void *destination) {
@@ -34,7 +35,7 @@ void *dp_finish_preview(const void *file, const void *destination) {
     if (!source.isFileURL) return NULL;
     NSArray *pair = @[source.path, target.isFileURL ? target.path : @""];
     NSData *bytes = [NSJSONSerialization dataWithJSONObject:pair options:0 error:nil];
-    if (bytes && dp_service(703, 0, 0, bytes.bytes, bytes.length)) return NULL;
+    if (bytes && dp_service(HGStoreExportAttachment, 0, 0, bytes.bytes, bytes.length)) return NULL;
     NSString *message = bytes ? resultText() : nil;
     NSError *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError
                                       userInfo:@{NSLocalizedDescriptionKey: message ?: @"첨부를 저장할 수 없습니다."}];
@@ -55,14 +56,14 @@ void dp_cancel_image_paste(uint64_t ticket) {
     NSNumber *input = pastes()[@(ticket)];
     if (!input) return;
     [pastes() removeObjectForKey:@(ticket)];
-    dp_service(702, ticket, 0, NULL, 0);
+    dp_service(HGStoreCancelPicture, ticket, 0, NULL, 0);
     dp_image_register(input.unsignedLongLongValue, nil);
 }
 
 static void pollPaste(uint64_t ticket, PictureReply reply) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         if (!pastes()[@(ticket)]) return;
-        bool ok = dp_service(701, ticket, 0, NULL, 0);
+        bool ok = dp_service(HGStorePollPicture, ticket, 0, NULL, 0);
         NSString *message = resultText();
         if (ok && message && !message.length) { pollPaste(ticket, reply); return; }
         reply(ticket, ok ? nil : (message ?: @"이미지를 읽을 수 없습니다."));
@@ -74,15 +75,15 @@ static void pollPaste(uint64_t ticket, PictureReply reply) {
 uint64_t dp_begin_image_paste(uint64_t document, const void *object, const void *identifier, PictureReply reply) {
     NSData *data = (__bridge NSData *)object;
     NSString *name = (__bridge NSString *)identifier;
-    uint64_t kind = [name isEqualToString:UTTypePNG.identifier] ? 1 :
-                    [name isEqualToString:UTTypeJPEG.identifier] ? 2 :
-                    [name isEqualToString:UTTypeTIFF.identifier] ? 3 : 0;
-    if (!kind || !data.length || data.length > 128 << 20 || !reply) return 0;
+    HGPictureKind kind = [name isEqualToString:UTTypePNG.identifier] ? HGPicturePNG :
+                         [name isEqualToString:UTTypeJPEG.identifier] ? HGPictureJPEG :
+                         [name isEqualToString:UTTypeTIFF.identifier] ? HGPictureTIFF : HGPictureUnknown;
+    if (kind == HGPictureUnknown || !data.length || data.length > 128 << 20 || !reply) return 0;
     static uint64_t next;
     uint64_t key = ++next;
     dp_image_register(key, data);
     NSData *value = [@(key).stringValue dataUsingEncoding:NSUTF8StringEncoding];
-    uint64_t ticket = dp_service(700, document, kind, value.bytes, value.length) ? resultText().longLongValue : 0;
+    uint64_t ticket = dp_service(HGStoreBeginPicture, document, kind, value.bytes, value.length) ? resultText().longLongValue : 0;
     if (!ticket) { dp_image_register(key, nil); return 0; }
     pastes()[@(ticket)] = @(key);
     pollPaste(ticket, reply);

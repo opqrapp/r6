@@ -69,7 +69,7 @@ test "find and replace open on the selected overlapping occurrence" {
                 }
                 continue
             }
-            assert app.shell.field == 740
+            assert app.shell.field == .ReplaceInDocument
             app.shell.query = "X"
             update_document_field(mut app)
             assert document_find_action(mut app, .ReplaceOne)

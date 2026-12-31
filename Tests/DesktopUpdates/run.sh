@@ -8,4 +8,7 @@ for file in packages/outline/*.blood; do
     [[ $file == *_tests.blood ]] || cp "$file" "$stage/"
 done
 cp apps/desktop/BloodUI/{Core/package,Services/update_*}.blood "$stage/"
+ui="$PWD/apps/desktop/BloodUI"
+source "$ui/sources.sh"
+stage_command_codes "$ui" "$stage"
 (cd "$stage"; blood test --release)

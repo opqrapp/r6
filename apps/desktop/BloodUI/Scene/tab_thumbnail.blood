@@ -15,10 +15,10 @@ pub fn tab_bounds(h: u64, tab: u64, mut out: [f64]) -> bool {
         let .Some((i, _)) = tab_location(app.shell, tab) else { return [] }
         let frame = shell_frame(app.shell, app.width, app.height)
         for strip in frame.strips {
-            if strip.a != app.shell.panes[i].id { continue }
+            if arg_value(strip.a) != app.shell.panes[i].id { continue }
             let r = strip.rect
             for hit in frame.hits {
-                if hit.op != 126 || hit.a != tab { continue }
+                if hit.op != .SelectTab || arg_value(hit.a) != tab { continue }
                 let t = hit.rect
                 return [272.0, thumbnail_height(app), t.x + t.w * 0.5, t.y + t.h * 0.5, r.x, r.y, r.w, r.h]
             }

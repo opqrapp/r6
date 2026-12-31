@@ -6,8 +6,8 @@ priv fn remember_find_position(mut s: Shell) {
     if s.find.history || s.cursor >= s.find.rows.len() { return }
     let .Some(pin) = search_index(s.find.pins, s.find.options) else { return }
     let row: view PanelRow = s.find.rows[s.cursor]
-    if row.op != 510 || row.a >= s.find.identities.len() { return }
-    s.find.pins[pin].occurrence = s.find.identities[row.a].clone()
+    if row.op != .FindResult || arg_value(row.a) >= s.find.identities.len() { return }
+    s.find.pins[pin].occurrence = s.find.identities[arg_value(row.a)].clone()
     s.find.pins[pin].offset = s.dock_offsets[3]
     s.find.pins[pin].document = s.catalog.selected
 }
@@ -18,10 +18,10 @@ priv fn restore_find_position(mut s: Shell) -> bool {
     if (s.find.options.flags & 1) != 0 && s.catalog.selected != s.find.options.document { return true }
     for i in 0..s.find.rows.len() {
         let row: view PanelRow = s.find.rows[i]
-        if row.op != 510 || row.a >= s.find.identities.len() { continue }
-        if s.find.identities[row.a] == key {
+        if row.op != .FindResult || arg_value(row.a) >= s.find.identities.len() { continue }
+        if s.find.identities[arg_value(row.a)] == key {
             s.find.selection = i
-            if s.field == 0 || s.field == 112 { s.cursor = i }
+            if s.field == .Idle || s.field == .Search { s.cursor = i }
             s.dock_offsets[3] = std.num.min(i, s.find.options.offset)
             return true
         }
@@ -33,21 +33,21 @@ priv fn restore_find_position(mut s: Shell) -> bool {
 }
 
 priv fn find_recovery(q: SearchOptions, invalid: bool) -> PanelRow {
-    if invalid && (q.flags & 8) != 0 { return PanelRow { title: "정규식 끄기", op: 516 } }
-    if q.kind != 0 || (q.flags & 14) != 0 { return PanelRow { title: "검색 옵션 해제", op: 517 } }
-    if (q.flags & 1) != 0 { return PanelRow { title: "모든 공간에서 찾기", op: 518 } }
-    PanelRow { title: "검색어 지우기", op: 519 }
+    if invalid && (q.flags & 8) != 0 { return PanelRow { title: "정규식 끄기", op: .DisableRegex } }
+    if q.kind != 0 || (q.flags & 14) != 0 { return PanelRow { title: "검색 옵션 해제", op: .ResetSearchOptions } }
+    if (q.flags & 1) != 0 { return PanelRow { title: "모든 공간에서 찾기", op: .FindEverywhere } }
+    PanelRow { title: "검색어 지우기", op: .ClearSearch }
 }
 
-priv fn recover_find(mut s: Shell, op: u64) {
-    if op == 516 { s.find.options.flags = s.find.options.flags & 7 }
-    if op == 517 {
+priv fn recover_find(mut s: Shell, op: CommandOp) {
+    if op == .DisableRegex { s.find.options.flags = s.find.options.flags & 7 }
+    if op == .ResetSearchOptions {
         s.find.options.flags = s.find.options.flags & 1
         s.find.options.kind = 0
         s.find.options.allHits = false
     }
-    if op == 518 { s.find.options.flags = s.find.options.flags & 14 }
-    if op == 519 { s.query = "" }
+    if op == .FindEverywhere { s.find.options.flags = s.find.options.flags & 14 }
+    if op == .ClearSearch { s.query = "" }
 }
 
 // Pins and recent conditions belong to the window. Search data and
@@ -57,8 +57,8 @@ priv fn reset_find_space(mut s: Shell) {
     state.options.occurrence = ""
     if (state.options.flags & 1) == 0 && !state.lost && !state.pending && state.selection < state.rows.len() {
         let row: view PanelRow = state.rows[state.selection]
-        if row.op == 510 && row.a < state.identities.len() {
-            state.options.occurrence = state.identities[row.a].clone()
+        if row.op == .FindResult && arg_value(row.a) < state.identities.len() {
+            state.options.occurrence = state.identities[arg_value(row.a)].clone()
             state.options.offset = s.dock_offsets[3]
         }
     }
@@ -71,15 +71,15 @@ priv fn reset_find_space(mut s: Shell) {
 // A recovery action and the paging trigger are controls, never occurrences.
 priv fn find_count(state: SearchState) -> u64 {
     let n = state.rows.len()
-    if n == 0 || state.history || state.rows[0].op >= 516 { return 0 }
-    n - flag(state.rows[n - 1].op == 514)
+    if n == 0 || state.history || is_find_recovery_op(state.rows[0].op) { return 0 }
+    n - flag(state.rows[n - 1].op == .MoreResults)
 }
 
 priv fn find_neighbor(s: Shell, down: bool) -> Option<u64> {
     let n = find_count(s.find)
     if n == 0 { return .None }
     if s.find.lost { return if down { .Some(0) } else { .None } }
-    let cursor = if s.field == 112 { s.cursor } else { s.find.selection }
+    let cursor = if s.field == .Search { s.cursor } else { s.find.selection }
     if cursor >= n { return .None }
     if down {
         if cursor + 1 < s.find.rows.len() { return .Some(cursor + 1) }
@@ -91,7 +91,7 @@ priv fn find_occurrence(s: Shell, index: u64, ticket: u64) -> Option<u64> {
     if ticket == 0 || ticket != s.find.ticket { return .None }
     for i in 0..s.find.rows.len() {
         let row: view PanelRow = s.find.rows[i]
-        if row.op == 510 && row.a == index && row.b == ticket { return .Some(i) }
+        if row.op == .FindResult && row.a == value_arg(index) && row.b == value_arg(ticket) { return .Some(i) }
     }
     .None
 }
@@ -99,8 +99,8 @@ priv fn find_occurrence(s: Shell, index: u64, ticket: u64) -> Option<u64> {
 priv fn continue_find_page(mut s: Shell) -> bool {
     if s.find.pending || s.find.lost || s.cursor >= find_count(s.find) { return false }
     let row: view PanelRow = s.find.rows[s.cursor]
-    if row.op != 510 || row.a >= s.find.identities.len() { return false }
-    s.find.options.occurrence = s.find.identities[row.a].clone()
+    if row.op != .FindResult || arg_value(row.a) >= s.find.identities.len() { return false }
+    s.find.options.occurrence = s.find.identities[arg_value(row.a)].clone()
     s.find.options.document = s.catalog.selected
     s.find.options.offset = s.dock_offsets[3]
     true

@@ -165,7 +165,7 @@ priv fn focus_document_field(mut s: Shell, replace: bool) {
 priv fn can_open_document_find(app: Editor) -> bool {
     if app.docs[app.active].input.mark.is_some() || overlay_mode(app.shell) { return false }
     let s: view Shell = app.shell
-    s.field == 0 || s.field == 112 || document_finding(s) || editing_name(s) ||
+    s.field == .Idle || s.field == .Search || document_finding(s) || editing_name(s) ||
         s.attachment_form.is_some() || editing_account(s)
 }
 

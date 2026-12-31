@@ -19,7 +19,7 @@ priv fn step_pane_list(mut list: PaneList, up: bool, height: f64) {
     for _ in 0..n {
         if i >= n { i = if up { n - 1 } else { 0 } }
         else { i = if up { (i + n - 1) % n } else { (i + 1) % n } }
-        if list.rows[i].op != 0 || list.rows[i].child {
+        if list.rows[i].op != .Idle || list.rows[i].child {
             reveal_pane_item(mut list, i, height)
             return
         }
@@ -32,7 +32,7 @@ priv fn pane_prefix_match(list: PaneList, prefix: str, refine: bool) -> Option<u
     for offset in 0..n {
         let i = (start + offset) % n
         let row: view PaneItem = list.rows[i]
-        if row.op == 0 && !row.child { continue }
+        if row.op == .Idle && !row.child { continue }
         if std.text.lower(row.title).starts_with(prefix) ||
            (!row.leaf.is_empty() && std.text.lower(row.leaf).starts_with(prefix)) { return .Some(i) }
     }
@@ -97,7 +97,7 @@ priv fn pane_menu_select(mut s: Shell, index: u64, nested: bool, expand: bool) -
 }
 
 priv fn pane_menu_valid(s: Shell) -> bool {
-    if s.menu.mode == 0 || s.menu.owner != s.active || s.menu.tab != current_tab(s) { return false }
+    if s.menu.mode == .Idle || s.menu.owner != s.active || s.menu.tab != current_tab(s) { return false }
     if s.menu.source is .Some((source, tab)) {
         let .Some(i) = pane_index(s, source) else { return false }
         if s.panes[i].tab != tab { return false }
@@ -118,11 +118,11 @@ priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: 
         if keyboard { step_pane_list(mut app.shell.menu.child, false, app.height) }
         return true
     }
-    if row.op == 0 { return false }
+    if row.op == .Idle { return false }
     if app.shell.menu.source is .Some((source, tab)) && source != app.shell.active {
-        if row.op == 103 || row.op == 104 { row.b = source }
-        if row.op == 604 {
-            if !invoke(mut app, 102, source, 0, "") || source != app.shell.active || tab != current_tab(app.shell) {
+        if row.op == .SplitPane || row.op == .ZoomPane { row.b = value_arg(source) }
+        if row.op == .ChoosePane {
+            if !invoke(mut app, .FocusPane, value_arg(source), .None, "") || source != app.shell.active || tab != current_tab(app.shell) {
                 close_pane_menu(mut app.shell)
                 return false
             }
@@ -130,8 +130,8 @@ priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: 
             app.shell.menu.tab = tab
         }
     }
-    if row.op != 604 && row.op != 605 { close_pane_menu(mut app.shell) }
-    if row.op == 115 && !app.writable { return false }
+    if row.op != .ChoosePane && row.op != .ChooseTab { close_pane_menu(mut app.shell) }
+    if row.op == .NewDocument && !app.writable { return false }
     let ok = invoke(mut app, row.op, row.a, row.b, "")
     if !ok { close_pane_menu(mut app.shell) }
     ok
@@ -139,9 +139,9 @@ priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: 
 
 priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
     let frame = shell_frame(app.shell, app.width, app.height)
-    if e.op == 19 {
+    if e.op == .Scroll {
         let hit = shell_hit(frame, e.x, e.b.to_f64())
-        if hit is .Some(h) && h.b == 1 {
+        if hit is .Some(h) && h.b == .ChildMenu {
             scroll_pane_list(mut app.shell.menu.child, e.y, app.height)
         } else {
             app.shell.menu.child = PaneList {}
@@ -150,7 +150,7 @@ priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, Glyp
         return true
     }
     let button = button_at(frame, e.x, e.y)
-    if e.op == 20 {
+    if e.op == .MouseDown {
         if button.is_none() && part_at(frame.parts, e.x, e.y).is_none() {
             close_pane_menu(mut app.shell)
             return true
@@ -160,7 +160,7 @@ priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, Glyp
         return true
     }
     if !app.shell.menu.tracking { return true }
-    if e.op == 21 {
+    if e.op == .Drag {
         app.shell.held = button
         let _ = track_controls(mut app, e.x, e.y, true)
         return true
@@ -173,27 +173,27 @@ priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, Glyp
     let .Some(held) = std.mem.replace(mut app.shell.held, .None) else { return true }
     let .Some(p) = button else { return true }
     if !release_inside(held, p) { return true }
-    pane_menu_activate(mut app, p.a, p.b == 1, false)
+    pane_menu_activate(mut app, arg_value(p.a), p.b == .ChildMenu, false)
 }
 
 priv fn navigate_pane_menu(mut app: Editor, e: Event, text: str) -> bool {
     let child = !app.shell.menu.child.rows.is_empty()
-    if e.op <= 15 || (e.op >= 19 && e.op <= 24) || e.op >= 40 { app.shell.menu.deferred = false }
-    let space = e.op == 3 && text == " " && (app.shell.menu.prefix.is_empty() ||
+    if is_text_input_op(e.op) || is_pointer_or_tab_op(e.op) || is_desktop_op(e.op) { app.shell.menu.deferred = false }
+    let space = e.op == .Insert && text == " " && (app.shell.menu.prefix.is_empty() ||
                 slide_age(app.motion.now, app.shell.menu.typed) >= 1000.0)
-    if e.op == 3 && !space {
+    if e.op == .Insert && !space {
         type_pane_prefix(mut app.shell.menu, text, app.motion.now, app.height)
         return true
     }
-    if e.op == 5 || e.op == 14 || (e.op >= 19 && e.op <= 24) || e.op == 660 {
+    if e.op == .Cancel || e.op == .Move || is_pointer_or_tab_op(e.op) || e.op == .ControlKey {
         app.shell.menu.prefix = ""
     }
-    if e.op == 5 || e.op == 114 || (e.op == 660 && e.a == 8) {
+    if e.op == .Cancel || e.op == .Dismiss || (e.op == .ControlKey && e.arg == .ControlCancel) {
         cancel_pane_menu(mut app.shell)
         return true
     }
-    if e.op == 14 && e.a < 2 {
-        if e.a == 0 { app.shell.menu.child = PaneList {} }
+    if horizontal_move(e) {
+        if e.arg == .MoveBackward { app.shell.menu.child = PaneList {} }
         else if !child {
             let index = app.shell.menu.main.index
             let _ = pane_menu_select(mut app.shell, index, false, true)
@@ -201,13 +201,17 @@ priv fn navigate_pane_menu(mut app: Editor, e: Event, text: str) -> bool {
         } else if app.shell.menu.child.index == u64.MAX { step_pane_list(mut app.shell.menu.child, false, app.height) }
         return true
     }
-    let edge = ((e.op == 14 || e.op == 23) && (e.a == 2 || e.a == 3)) ||
-               (e.op == 660 && (e.a == 5 || e.a == 6))
-    if edge || (e.op == 23 && e.a < 2) || e.op == 121 || e.op == 122 || e.op == 24 ||
-       (e.op == 660 && e.a >= 1 && e.a <= 4) {
-        let up = if edge { e.a == 3 || e.a == 6 } else {
-            (e.op == 23 && e.a == 0) || e.op == 121 || (e.op == 24 && e.a != 0) ||
-            (e.op == 660 && (e.a == 2 || e.a == 4))
+    let edge = (e.op == .Move && (e.arg == .MoveDocumentStart || e.arg == .MoveDocumentEnd)) ||
+               (e.op == .VisualMove && (e.arg == .VisualLineStart || e.arg == .VisualLineEnd)) ||
+               (e.op == .ControlKey && (e.arg == .ControlFirst || e.arg == .ControlLast))
+    let step = e.op == .ControlKey && (e.arg == .ControlNextGroup || e.arg == .ControlPreviousGroup ||
+                                    e.arg == .ControlNext || e.arg == .ControlPrevious)
+    if edge || step || vertical_move(e) || e.op == .PreviousChoice || e.op == .NextChoice || e.op == .Tab {
+        let up = if edge {
+            e.arg == .MoveDocumentEnd || e.arg == .VisualLineEnd || e.arg == .ControlLast
+        } else {
+            e.arg == .VisualUp || e.op == .PreviousChoice || (e.op == .Tab && e.arg == .BackTab) ||
+            e.arg == .ControlPreviousGroup || e.arg == .ControlPrevious
         }
         if edge && child { app.shell.menu.child.index = u64.MAX }
         if edge && !child { app.shell.menu.main.index = u64.MAX }
@@ -220,21 +224,21 @@ priv fn navigate_pane_menu(mut app: Editor, e: Event, text: str) -> bool {
 
 priv fn pane_menu_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
     if navigate_pane_menu(mut app, e, text) { return .Some(true) }
-    if e.op == 36 || (e.op == 17 && e.a == 0) || e.op == 16 {
+    if e.op == .ContextMenu || (e.op == .Focus && e.arg != .Focused) || e.op == .Resize {
         close_pane_menu(mut app.shell)
-        if e.op == 36 { return .Some(true) }
+        if e.op == .ContextMenu { return .Some(true) }
         return .None
     }
-    if e.op >= 19 && e.op <= 22 { return .Some(pane_menu_pointer(mut app, e)) }
-    if (e.op == 3 && text == " ") || e.op == 8 || e.op == 128 || (e.op == 660 && e.a == 7) {
+    if is_pointer_op(e.op) { return .Some(pane_menu_pointer(mut app, e)) }
+    if (e.op == .Insert && text == " ") || e.op == .Newline || e.op == .Submit || (e.op == .ControlKey && e.arg == .ControlActivate) {
         let nested = app.shell.menu.child.index != u64.MAX
         let index = if nested { app.shell.menu.child.index } else { app.shell.menu.main.index }
         if index == u64.MAX { return .Some(true) }
         return .Some(pane_menu_activate(mut app, index, nested, true))
     }
-    if e.op == 35 { close_pane_menu(mut app.shell); return .None }
-    if e.op == 661 || e.op == 606 { return .None }
-    if e.op < 16 || e.op == 23 || (e.op >= 25 && e.op <= 28) { return .Some(true) }
-    if e.op >= 40 && e.op < 660 && e.op != 604 && e.op != 605 { close_pane_menu(mut app.shell) }
+    if e.op == .KeyStroke { close_pane_menu(mut app.shell); return .None }
+    if e.op == .ActivateControl || e.op == .CompletionTick { return .None }
+    if is_text_input_op(e.op) || e.op == .VisualMove || is_clipboard_edit_op(e.op) { return .Some(true) }
+    if (is_desktop_op(e.op) && !is_control_or_tree_op(e.op)) && e.op != .ChoosePane && e.op != .ChooseTab { close_pane_menu(mut app.shell) }
     .None
 }

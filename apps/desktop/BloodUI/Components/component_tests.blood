@@ -5,12 +5,12 @@ test "color roles follow system appearance, accessibility and independent night 
     apply_environment(mut s, 0, 1, 0x0a84ff)
     assert s.night && !s.theme.writing && !s.theme.solid
     let dark = theme_rgb(s, CANVAS)
-    assert shell_command(mut s, 118, 21, 0)
+    assert shell_command(mut s, .Setting, .LightTheme, .None)
     assert !s.night && s.theme.mode == 1 && s.theme.changed
-    assert shell_command(mut s, 118, 1, 0)
+    assert shell_command(mut s, .Setting, .ToggleWriting, .None)
     assert s.night && s.theme.writing && theme_rgb(s, CANVAS) == 0x19211d
     assert theme_rgb(s, CANVAS) != dark
-    assert shell_command(mut s, 118, 1, 0)
+    assert shell_command(mut s, .Setting, .ToggleWriting, .None)
     assert !s.night && !s.theme.writing && s.theme.mode == 1
     apply_environment(mut s, 0, 2, 0xffcc00)
     assert s.theme.solid && theme_rgb(s, BORDER) == theme_rgb(s, MUTED)
@@ -23,31 +23,31 @@ test "group focus skips disabled items, wraps, restores the previous stop and re
     s.catalog.synced = true
     let frame = shell_frame(s, 980.0, 640.0)
     let scope = FocusScope {}
-    assert move_stop(mut scope, frame.parts, 1)
-    assert scope.stop.group == 1 && scope.stop.op == 109 && scope.stop.a == 8
-    assert move_stop(mut scope, frame.parts, 3)
-    assert scope.stop.op == 119
-    assert move_stop(mut scope, frame.parts, 1) && scope.stop.group == 2
-    assert move_stop(mut scope, frame.parts, 2) && scope.stop.op == 119
-    assert move_stop(mut scope, frame.parts, 6) && scope.stop.op == 284
-    assert move_stop(mut scope, frame.parts, 3) && scope.stop.op == 109 && scope.stop.a == 8
+    assert move_stop(mut scope, frame.parts, .ControlNextGroup)
+    assert scope.stop.group == 1 && scope.stop.op == .Sidebar && scope.stop.a == .Sharing
+    assert move_stop(mut scope, frame.parts, .ControlNext)
+    assert scope.stop.op == .MoreMenu
+    assert move_stop(mut scope, frame.parts, .ControlNextGroup) && scope.stop.group == 2
+    assert move_stop(mut scope, frame.parts, .ControlPreviousGroup) && scope.stop.op == .MoreMenu
+    assert move_stop(mut scope, frame.parts, .ControlLast) && scope.stop.op == .Account
+    assert move_stop(mut scope, frame.parts, .ControlNext) && scope.stop.op == .Sidebar && scope.stop.a == .Sharing
     assert focus_index([], scope.stop).is_none()
-    assert !move_stop(mut scope, [], 2)
+    assert !move_stop(mut scope, [], .ControlPreviousGroup)
 }
 
 test "every appearance segment has one working pointer target and a matching accessible state" {
     let s = shell_fixture()
     s.gallery.active = true
     for mode in 0..3 {
-        assert shell_command(mut s, 118, 20 + mode, 0)
+        assert shell_command(mut s, .Setting, theme_arg(mode), .None)
         let frame = shell_frame(s, 884.0, 638.0)
         let count = 0u64
         for p in frame.parts {
-            if p.role != RADIO || p.op != 118 { continue }
-            assert p.enabled && !p.label.is_empty() && p.selected == (p.a == mode + 20)
+            if p.role != RADIO || p.op != .Setting { continue }
+            assert p.enabled && !p.label.is_empty() && p.selected == (p.a == theme_arg(mode))
             let .Some(hit) = button_at(frame, p.x + p.w * 0.5, p.y + 10.0) else { assert false; return }
             assert release_inside(p, hit)
-            hit.a = 99
+            hit.a = .Invalid(99)
             assert !release_inside(p, hit)
             count += 1
         }
@@ -57,38 +57,38 @@ test "every appearance segment has one working pointer target and a matching acc
 
 test "search clear control is separate from the input and only present with content" {
     let s = shell_fixture()
-    assert shell_command(mut s, 112, 0, 0)
+    assert shell_command(mut s, .Search, .None, .None)
     s.query = "한글"
     let f = shell_frame(s, 900.0, 680.0)
     let .Some(input) = f.field else { assert false; return }
     let found = false
     for p in f.parts {
-        if p.op == 519 {
+        if p.op == .ClearSearch {
             assert p.x >= input.x + input.w && p.label == "검색어 지우기"
             found = true
         }
     }
     assert found
     s.query = ""
-    for p in shell_frame(s, 900.0, 680.0).parts { assert p.op != 519 }
+    for p in shell_frame(s, 900.0, 680.0).parts { assert p.op != .ClearSearch }
 }
 
 test "a nested control group can never trap forward or reverse tab navigation" {
     let f = ShellFrame {}
+    let options: Vec<CommandArg> = [.ResetSize, .ToggleWriting, .SmallerText, .LargerText]
     for group in [16u64, 5u64, 16u64, 100u64] {
         f.group = group
-        let index = f.parts.len()
-        part(mut f, Hit { rect: area(0.0, 0.0, 30.0, 32.0), op: 118, a: index },
+        part(mut f, Hit { rect: area(0.0, 0.0, 30.0, 32.0), op: .Setting, a: options[f.parts.len()] },
              "세부 설정", BUTTON, false, true)
     }
     let focus = FocusScope {}
     for group in [16u64, 5u64, 100u64, 16u64] {
-        assert move_stop(mut focus, f.parts, 1) && focus.stop.group == group
+        assert move_stop(mut focus, f.parts, .ControlNextGroup) && focus.stop.group == group
     }
-    assert move_stop(mut focus, f.parts, 3) && focus.stop.a == 2
-    assert move_stop(mut focus, f.parts, 1) && focus.stop.group == 5
-    assert move_stop(mut focus, f.parts, 2) && focus.stop.a == 2
-    assert move_stop(mut focus, f.parts, 2) && focus.stop.group == 100
+    assert move_stop(mut focus, f.parts, .ControlNext) && focus.stop.a == .SmallerText
+    assert move_stop(mut focus, f.parts, .ControlNextGroup) && focus.stop.group == 5
+    assert move_stop(mut focus, f.parts, .ControlPreviousGroup) && focus.stop.a == .SmallerText
+    assert move_stop(mut focus, f.parts, .ControlPreviousGroup) && focus.stop.group == 100
 }
 
 test "badges cap painted digits but expose the full count" {

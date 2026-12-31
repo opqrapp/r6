@@ -17,7 +17,7 @@ priv fn tree_padding(height: f64) -> f64 {
 }
 
 priv fn space_gap(row: ListedEntry) -> f64 {
-    if row.op == 664 { SPACE_GAP } else { 0.0 }
+    if row.op == .SpaceHeader { SPACE_GAP } else { 0.0 }
 }
 
 // Offsets count real rows. A workspace gap is never a selectable row,

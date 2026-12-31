@@ -6,47 +6,50 @@ priv enum DocumentFindCommand {
     Next, Previous, Close, Up, Down, Enter, ShiftEnter
 }
 
-// The menu, saved shortcuts and hit targets share this numeric event format.
-priv fn document_find_code(command: DocumentFindCommand) -> (u64, u64) {
+priv fn document_find_code(command: DocumentFindCommand) -> (CommandOp, CommandArg) {
     match command {
-        .OpenFind => (147, 0)
-        .OpenReplace => (740, 0)
-        .ToggleReplace => (741, 0)
-        .FocusFind => (742, 0)
-        .FocusReplace => (742, 1)
-        .ReplaceOne => (743, 0)
-        .Background => (744, 0)
-        .Next => (44, 0)
-        .Previous => (44, 1)
-        .Close => (114, 0)
-        .Up => (121, 0)
-        .Down => (122, 0)
-        .Enter => (128, 0)
-        .ShiftEnter => (128, 1)
+        .OpenFind => (CommandOp.Find, CommandArg.None)
+        .OpenReplace => (CommandOp.ReplaceInDocument, CommandArg.None)
+        .ToggleReplace => (CommandOp.ToggleDocumentReplace, CommandArg.None)
+        .FocusFind => (CommandOp.FocusDocumentFind, CommandArg.FindField)
+        .FocusReplace => (CommandOp.FocusDocumentFind, CommandArg.ReplaceField)
+        .ReplaceOne => (CommandOp.ReplaceDocumentMatch, CommandArg.None)
+        .Background => (CommandOp.DocumentFindBackground, CommandArg.None)
+        .Next => (CommandOp.FindNext, CommandArg.FindNext)
+        .Previous => (CommandOp.FindNext, CommandArg.FindPrevious)
+        .Close => (CommandOp.Dismiss, CommandArg.None)
+        .Up => (CommandOp.PreviousChoice, CommandArg.None)
+        .Down => (CommandOp.NextChoice, CommandArg.None)
+        .Enter => (CommandOp.Submit, CommandArg.None)
+        .ShiftEnter => (CommandOp.Submit, CommandArg.ShiftReturn)
     }
 }
 
-priv fn decode_document_find(finding: bool, op: u64, a: u64, b: u64) -> Option<DocumentFindCommand> {
-    if b != 0 { return .None }
-    let command = match op {
-        147 => DocumentFindCommand.OpenFind
-        740 => DocumentFindCommand.OpenReplace
-        741 => DocumentFindCommand.ToggleReplace
-        742 => if a == 0 { DocumentFindCommand.FocusFind } else { DocumentFindCommand.FocusReplace }
-        743 => DocumentFindCommand.ReplaceOne
-        744 => DocumentFindCommand.Background
-        44 => if a == 0 { DocumentFindCommand.Next } else { DocumentFindCommand.Previous }
-        _ => {
-            // Shared editing commands belong to the widget only while a field is open.
-            if !finding { return .None }
-            match op {
-                114 => DocumentFindCommand.Close
-                121 => DocumentFindCommand.Up
-                122 => DocumentFindCommand.Down
-                128 => if a == 0 { DocumentFindCommand.Enter } else { DocumentFindCommand.ShiftEnter }
-                _ => { return .None }
-            }
-        }
+// Distinguish an unrelated command from a find command with malformed arguments.
+priv fn is_document_find_op(finding: bool, op: CommandOp) -> bool {
+    match op {
+        .Find | .ReplaceInDocument | .ToggleDocumentReplace | .FocusDocumentFind |
+        .ReplaceDocumentMatch | .DocumentFindBackground | .FindNext => true
+        .Dismiss | .PreviousChoice | .NextChoice | .Submit => finding
+        _ => false
+    }
+}
+
+priv fn decode_document_find(finding: bool, op: CommandOp, a: CommandArg, b: CommandArg) -> Option<DocumentFindCommand> {
+    if b != .None || !is_document_find_op(finding, op) { return .None }
+    let command: DocumentFindCommand = match op {
+        .Find => .OpenFind
+        .ReplaceInDocument => .OpenReplace
+        .ToggleDocumentReplace => .ToggleReplace
+        .FocusDocumentFind => if a == .FindField { .FocusFind } else { .FocusReplace }
+        .ReplaceDocumentMatch => .ReplaceOne
+        .DocumentFindBackground => .Background
+        .FindNext => if a == .FindNext { .Next } else { .Previous }
+        .Dismiss => .Close
+        .PreviousChoice => .Up
+        .NextChoice => .Down
+        .Submit => if a == .None { .Enter } else { .ShiftEnter }
+        _ => { return .None }
     }
     if document_find_code(command).1 != a { return .None }
     .Some(command)
@@ -64,5 +67,16 @@ priv fn document_find_field_active(s: Shell, replace: bool) -> bool {
 
 priv fn invoke_document_find(mut app: Editor, command: DocumentFindCommand) -> bool needs { Store, GlyphMeasure } {
     let (op, a) = document_find_code(command)
-    invoke(mut app, op, a, 0, "")
+    invoke(mut app, op, a, .None, "")
+}
+
+priv fn document_find_key(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    if e.op == .Newline {
+        if (e.arg != .None && e.arg != .ShiftReturn) || e.option != .None { return false }
+        return invoke_document_find(mut app, if e.arg == .None { .Enter } else { .ShiftEnter })
+    }
+    assert e.op == .Tab
+    let target = if document_find_field_active(app.shell, true) { DocumentFindCommand.FocusFind }
+                 else { DocumentFindCommand.FocusReplace }
+    invoke_document_find(mut app, target)
 }

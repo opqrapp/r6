@@ -1,17 +1,17 @@
 namespace outline
 
-priv fn shortcut_example(id: str, op: u64, key: str) -> ShortcutCommand {
-    ShortcutCommand { id: id.clone(), title: id.clone(), op, stroke: settings_stroke(key) ?? ShortcutStroke {} }
+priv fn shortcut_example(id: str, op: CommandOp, key: str, a: CommandArg = .None) -> ShortcutCommand {
+    ShortcutCommand { id: id.clone(), title: id.clone(), op, a, stroke: settings_stroke(key) ?? ShortcutStroke {} }
 }
 
 test "shortcut search filters names, exact command IDs, sources and saved conditions" {
     provide { Store } {
-        let plain = shortcut_example("pane.splitRight", 1, "cmd+d")
+        let plain = shortcut_example("pane.splitRight", .SplitPane, "cmd+d", .Right)
         plain.title = "오른쪽 분할"
         plain.category = "패널"
-        let shifted = shortcut_example("comment.add", 2, "shift+cmd+m")
+        let shifted = shortcut_example("comment.add", .AddComment, "shift+cmd+m")
         shifted.title = "댓글 추가"
-        let removed = shortcut_example("test.removed", 3, "")
+        let removed = shortcut_example("test.removed", .DeleteComment, "")
         removed.title = "댓글 취소"
         let bindings = default_shortcuts([plain.clone(), shifted, removed], false)
         bindings.rows[2].custom = true
@@ -43,7 +43,7 @@ test "shortcut search filters names, exact command IDs, sources and saved condit
         assert shortcut_results(loaded, "@source:user editorTextFocus")[0] == rows[0]
         assert shortcut_results(loaded, "@source:user sideBarFocus")[0] == rows[1]
         assert shortcut_results(loaded, "@source:user \"cmd+d\"").len() == 2
-        let early = shortcut_example("test.first", 4, "cmd+f")
+        let early = shortcut_example("test.first", .Find, "cmd+f")
         early.category = "파일"
         assert shortcut_results(default_shortcuts([plain, early], false), "") == [1u64, 0]
     }
@@ -80,14 +80,14 @@ test "shortcut key names round-trip through settings and menu symbols" {
 test "shortcut groups follow the native extra menu and distinguish shared operations" {
     let categories = ["윈도우", "추가", "화면 모드", "서식", "행 및 가지", "문서 및 파일", "작업 공간", "창과 패널"]
     for i in 1..categories.len() { assert shortcut_group(categories[i - 1]) < shortcut_group(categories[i]) }
-    assert shortcut_category(662, 0) == "추가" && shortcut_category(146, 0) == "작업 공간"
-    assert shortcut_category(118, 1) == "화면 모드" && shortcut_category(118, 2) == "추가"
-    assert shortcut_category(43, 2) == "개요" && shortcut_category(43, 4) == "행 및 가지"
-    assert shortcut_category(145, 2) == "파일" && shortcut_category(145, 3) == "문서 및 파일"
-    assert shortcut_category(109, 7) == "보기" && shortcut_category(109, 17) == "작업 공간"
-    assert shortcut_category(104, 0) == "탭과 패널" && shortcut_category(105, 0) == "창과 패널"
+    assert shortcut_category(.Gallery, .None) == "추가" && shortcut_category(.Refresh, .None) == "작업 공간"
+    assert shortcut_category(.Setting, .ToggleWriting) == "화면 모드" && shortcut_category(.Setting, .SmallerText) == "추가"
+    assert shortcut_category(.Fold, .CollapseBranch) == "개요" && shortcut_category(.Fold, .CollapseAll) == "행 및 가지"
+    assert shortcut_category(.Sync, .ConfigureSync) == "파일" && shortcut_category(.Sync, .RecoverWorkspace) == "문서 및 파일"
+    assert shortcut_category(.Sidebar, .Comments) == "보기" && shortcut_category(.Sidebar, .Readers) == "작업 공간"
+    assert shortcut_category(.ZoomPane, .None) == "탭과 패널" && shortcut_category(.ClosePane, .None) == "창과 패널"
     let bindings = shortcut_fixture(true)
     let matches = shortcut_results(bindings, "작업 공간 새로고침")
     assert matches.len() == 1
-    assert bindings.commands[bindings.rows[matches[0]].command].op == 146
+    assert bindings.commands[bindings.rows[matches[0]].command_index].op == .Refresh
 }

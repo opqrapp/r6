@@ -8,9 +8,9 @@ test "the sidebar shortcut hides and restores both columns including split group
     assert toggle_columns(mut s) && shell_frame(s, 1100.0, 800.0).tools.is_empty()
     assert toggle_columns(mut s) && shell_frame(s, 1100.0, 800.0).tools.len() == 3
     assert s.sidebar == 6 && layout == std.json.encode(s.dock)
-    assert toggle_columns(mut s) && toggle_tool(mut s, 1, 0)
+    assert toggle_columns(mut s) && toggle_tool(mut s, 1, .ToggleTool)
     assert tool_visible(s, 1) && tool_visible(s, 2) && !tool_visible(s, 6)
-    assert toggle_tool(mut s, 1, 0) && !tool_visible(s, 6) && !tool_visible(s, 1)
+    assert toggle_tool(mut s, 1, .ToggleTool) && !tool_visible(s, 6) && !tool_visible(s, 1)
     assert toggle_columns(mut s) && tool_visible(s, 6)
 }
 
@@ -21,14 +21,14 @@ test "a new window keeps the six icons at left and restores the explorer after a
     assert shell_hit(f, 979.0, 675.0).is_none()
     for i in 0..6 {
         let .Some(icon) = shell_hit(f, 15.0 + i.to_f64() * 30.0, 675.0) else { assert false; return }
-        assert icon.op == 500 && icon.a == i + 1 && icon.rect.w == 30.0
+        assert icon.op == .DockTool && icon.a == tool_arg(i + 1) && icon.rect.w == 30.0
     }
-    assert shell_command(mut s, 112, 0, 0)
+    assert shell_command(mut s, .Search, .None, .None)
     assert tool_visible(s, 3) && !tool_visible(s, 1)
-    assert shell_command(mut s, 114, 0, 0) && tool_visible(s, 1) && !tool_visible(s, 3)
+    assert shell_command(mut s, .Dismiss, .None, .None) && tool_visible(s, 1) && !tool_visible(s, 3)
     explorer_select(mut s, 2, 0)
-    assert toggle_tool(mut s, 1, 0) && !s.files.focused
-    assert toggle_tool(mut s, 1, 0) && !s.files.focused && tool_visible(s, 1)
+    assert toggle_tool(mut s, 1, .ToggleTool) && !s.files.focused
+    assert toggle_tool(mut s, 1, .ToggleTool) && !s.files.focused && tool_visible(s, 1)
 }
 
 test "the local rail disables organizations and the workspace refresh action" {
@@ -37,8 +37,8 @@ test "the local rail disables organizations and the workspace refresh action" {
     assert shell_hit(f, 105.0, 675.0).is_none()
     let disabled = false
     for p in f.parts {
-        if p.op == 500 && p.a == 4 { disabled = !p.enabled }
-        assert p.op != 146
+        if p.op == .DockTool && p.a == .Organizations { disabled = !p.enabled }
+        assert p.op != .Refresh
     }
     assert disabled
 }
@@ -55,10 +55,10 @@ test "the two columns preserve groups, heights and icon order across a restart" 
     let .Some(bottom) = tool_rect(frame, 1) else { assert false; return }
     assert top.y + top.h + 7.0 == bottom.y
     let .Some(grip) = shell_hit(frame, top.x + 70.0, bottom.y - 3.5) else { assert false; return }
-    assert grip.op == 501
+    assert grip.op == .DockDivider
     assert resize_group(mut s.dock.main, frame, grip, top.y + 210.0 + 3.5)
-    assert shell_command(mut s, 125, 304, 0)
-    assert shell_command(mut s, 125, 214, 1)
+    assert shell_command(mut s, .ResizeSidebar, .Value(304), .None)
+    assert shell_command(mut s, .ResizeSidebar, .Value(214), .OtherDock)
     assert move_icon(mut s, 5, true, 0)
     assert s.dock.other.icons[0] == 5
     let encoded = std.json.encode(s.dock)
@@ -83,13 +83,13 @@ test "maximize and restore retain relative sizes and detach just the moved membe
     assert parts.len() == 3 && parts[0].mode == 6 && parts[0].weight == 0.25
     assert place_tool(mut s, 1, false, 0, false)
     assert shown_tools(s, false).len() == 1 && s.dock.main.previous.is_some()
-    assert shell_command(mut s, 109, 1, 3)
+    assert shell_command(mut s, .Sidebar, .Spaces, .RestoreTool)
     assert shown_tools(s, false).len() == 3 && s.sidebar == 6
     assert place_tool(mut s, 1, true, 0, false)
     assert shown_tools(s, false).len() == 2 && shown_tools(s, false)[0].weight == 0.5
-    assert shell_command(mut s, 109, 6, 2) && !tool_visible(s, 2)
+    assert shell_command(mut s, .Sidebar, .Settings, .HideTool) && !tool_visible(s, 2)
     assert tool_visible(s, 1)
-    assert shell_command(mut s, 109, 2, 0) && tool_visible(s, 6)
+    assert shell_command(mut s, .Sidebar, .Favorites, .ToggleTool) && tool_visible(s, 6)
     assert valid_dock(s.dock)
     let old = std.json.encode(s.dock)
     assert !place_tool(mut s, 1, false, 3, true)
@@ -110,7 +110,7 @@ test "drag targets choose the screen edge, split headers and rail independent of
         let .Some(icon) = dock_drop(s, frame, 1100.0, 720.0, 2, edge, 700.0) else { assert false; return }
         assert icon.other && icon.icon.is_some()
         assert dock_drop(s, frame, 1100.0, 720.0, 2, 550.0, 300.0).is_none()
-        assert shell_command(mut s, 118, 6, 0)
+        assert shell_command(mut s, .Setting, .SwapSidebar, .None)
     }
 }
 
@@ -170,29 +170,29 @@ test "the example find rail opens the opposite column without taking the explore
     let .Some(tree) = frame.explorer else { assert false; return }
     assert tree.x == 0.0 && tree.y == 40.0 && tree.w == DEFAULT_SPACE_WIDTH && tree.h == 675.0
     let folder = row_hit(frame, 1)
-    let root = tree_row(frame, 664, 0)
+    let root = tree_row(frame, .SpaceHeader, 0)
     assert root.y == tree.y + PANEL_HEADER_HEIGHT + PANEL_INSET && root.h == PANEL_ROW_HEIGHT
     assert folder.y == root.y + root.h && folder.h == COLLECTION_ROW_HEIGHT
     let .Some(button) = shell_hit(frame, 1099.0, 730.0) else { assert false; return }
-    assert button.op == 500 && button.a == 3 && button.rect.x == 1084.0
+    assert button.op == .DockTool && button.a == .Search && button.rect.x == 1084.0
     assert button.rect.y == 716.0 && button.rect.w == 30.0 && button.rect.h == 28.0
-    assert toggle_tool(mut s, button.a, button.b)
+    assert toggle_tool(mut s, sidebar_tool(button.a), button.b)
     let opened = shell_frame(s, 1120.0, 744.0)
     let .Some(search) = tool_rect(opened, 3) else { assert false; return }
     assert search.x + search.w == 1120.0 && search.w == s.dock.other.width
     assert search.y == 0.0 && search.h == tree.y + tree.h
-    assert tool_rect(opened, 1).is_some() && s.field == 112 && valid_dock(s.dock)
+    assert tool_rect(opened, 1).is_some() && s.field == .Search && valid_dock(s.dock)
     let center = pane_bounds(s, 1120.0, 744.0)
     assert center.x == tree.w && center.x + center.w == search.x
-    assert shell_command(mut s, 109, 6, 0)
-    assert tool_visible(s, 3) && tool_visible(s, 6) && s.field == 0
-    assert shell_command(mut s, 112, 0, 0) && shell_command(mut s, 114, 0, 0)
+    assert shell_command(mut s, .Sidebar, .Settings, .ToggleTool)
+    assert tool_visible(s, 3) && tool_visible(s, 6) && s.field == .Idle
+    assert shell_command(mut s, .Search, .None, .None) && shell_command(mut s, .Dismiss, .None, .None)
     assert !tool_visible(s, 3) && tool_visible(s, 6) && valid_dock(s.dock)
 }
 
 test "settings share the panel grid and fold each section independently" {
     let s = shell_fixture()
-    assert shell_command(mut s, 109, 6, 1)
+    assert shell_command(mut s, .Sidebar, .Settings, .ShowTool)
     let f = shell_frame(s, 1120.0, 744.0)
     let .Some(side) = f.side else { assert false; return }
     let x = side.x + PANEL_TEXT_X + 22.0
@@ -200,12 +200,12 @@ test "settings share the panel grid and fold each section independently" {
     let .Some(screen) = shell_hit(f, x, y + 1.0) else { assert false; return }
     let .Some(font) = shell_hit(f, x, y + PANEL_ROW_HEIGHT * 4.5) else { assert false; return }
     let .Some(input) = shell_hit(f, x, y + PANEL_ROW_HEIGHT * 7.5) else { assert false; return }
-    assert screen.a == 30 && screen.rect.y == y && screen.rect.h == PANEL_ROW_HEIGHT
-    assert font.op == 291 && font.rect.y == y + 4.0 * PANEL_ROW_HEIGHT && font.rect.h == PANEL_ROW_HEIGHT
-    assert input.op == 118 && input.a == 9 && input.rect.y == y + 7.0 * PANEL_ROW_HEIGHT
-    assert shell_command(mut s, screen.op, screen.a, 0)
+    assert screen.a == .DisplaySection && screen.rect.y == y && screen.rect.h == PANEL_ROW_HEIGHT
+    assert font.op == .ChooseFont && font.rect.y == y + 4.0 * PANEL_ROW_HEIGHT && font.rect.h == PANEL_ROW_HEIGHT
+    assert input.op == .Setting && input.a == .EditReplacements && input.rect.y == y + 7.0 * PANEL_ROW_HEIGHT
+    assert shell_command(mut s, screen.op, screen.a, .None)
     assert settings_rows(s).len() == 5
-    assert shell_command(mut s, 118, 32, 0)
+    assert shell_command(mut s, .Setting, .AppSection, .None)
     assert settings_rows(s).len() == 2
     s.catalog.synced = true
     assert settings_rows(s).len() == 4
@@ -216,13 +216,13 @@ test "the alternative dock menu offers only splits that fit the available height
     let s = shell_fixture()
     let short = dock_menu(s, 6, area(0.0, 40.0, 600.0, 300.0))
     for item in short {
-        assert item.op != 504 && item.op != 505
+        assert item.op != .DockAbove && item.op != .DockBelow
     }
     let full = dock_menu(s, 6, area(0.0, 40.0, 600.0, 675.0))
     let directions = 0u64
     for item in full {
-        if item.op == 504 || item.op == 505 {
-            assert item.a == 6 && item.b == 1
+        if item.op == .DockAbove || item.op == .DockBelow {
+            assert item.a == .Settings && item.b == .Spaces
             directions += 1
         }
     }
@@ -238,7 +238,7 @@ test "a detached window inherits hidden columns but a fresh session opens the de
     inherit_dock(mut child, app.shell)
     assert !tool_visible(child, 1) && toggle_columns(mut child) && tool_visible(child, 1)
     assert toggle_columns(mut app.shell)
-    assert toggle_tool(mut app.shell, 1, 0)
+    assert toggle_tool(mut app.shell, 1, .ToggleTool)
     let next = shell_fixture()
     restore_dock(mut next, archived_dock(app))
     assert tool_visible(next, 1) && !tool_visible(app.shell, 1)
@@ -248,12 +248,12 @@ test "all tools use the same full-height right panel and respect a shared prompt
     for mode in 1..7 {
         let s = shell_fixture()
         s.left = false
-        if mode != 1 { assert shell_command(mut s, 109, mode, 0) }
+        if mode != 1 { assert shell_command(mut s, .Sidebar, tool_arg(mode), .ToggleTool) }
         let frame = shell_frame(s, 1120.0, 744.0)
         let .Some(panel) = tool_rect(frame, mode) else { assert false; return }
         assert panel.y == 0.0 && panel.h == 715.0
         let .Some(close) = shell_hit(frame, panel.x + panel.w - 18.0, panel.y + 16.0) else { assert false; return }
-        assert close.op == 109 && close.a == mode && close.b == 2
+        assert close.op == .Sidebar && close.a == tool_arg(mode) && close.b == .HideTool
         assert close.rect.x + close.rect.w == panel.x + panel.w - 6.0
         assert close.rect.y + close.rect.h * 0.5 == TITLE_BAR_HEIGHT * 0.5
         assert close.rect.h == 24.0 && close.rect.w == 24.0
@@ -266,7 +266,7 @@ test "all tools use the same full-height right panel and respect a shared prompt
     }
     let s = shell_fixture()
     s.left = false
-    start_prompt(mut s, 541, 1, "워크스페이스 이름 변경", "개인")
+    start_prompt(mut s, .RenameWorkspace, 1, "워크스페이스 이름 변경", "개인")
     let prompt = shell_frame(s, 1120.0, 744.0)
     let .Some(panel) = tool_rect(prompt, 1) else { assert false; return }
     assert panel.y == 128.0 && panel.y + panel.h == 715.0

@@ -6,9 +6,9 @@ priv fn outside_section() -> Issue {
 
 // Read one extra root to establish the far fence. Paging by rank avoids
 // scanning every preceding row, including when starting at the last root.
-priv fn root_bounds(db: u64, id: str, op: u64, prior: RootWindow, count: u64) -> RootWindow needs { SQLite } fails { Issue } {
-    let back = op == 721 || op == 723
-    let anchor = if op == 721 { prior.left.clone() } else if op == 722 { prior.right.clone() }
+priv fn root_bounds(db: u64, id: str, op: StoreOp, prior: RootWindow, count: u64) -> RootWindow needs { SQLite } fails { Issue } {
+    let back = op == .PreviousSection || op == .LastSection
+    let anchor = if op == .PreviousSection { prior.left.clone() } else if op == .NextSection { prior.right.clone() }
                  else if back { "g" } else { "" }
     let compare = if back { "<=" } else { ">=" }
     let order = if back { "DESC" } else { "ASC" }
@@ -23,7 +23,7 @@ priv fn root_bounds(db: u64, id: str, op: u64, prior: RootWindow, count: u64) ->
         if fence == keys[count - 1].string(0)? { fail corrupt_data() }
         if back { bounds.left = move fence } else { bounds.right = move fence }
     }
-    if op == 721 || op == 722 {
+    if op == .PreviousSection || op == .NextSection {
         let near = if back { ">" } else { "<" }
         let direction = if back { "ASC" } else { "DESC" }
         let edge = "SELECT rank $filter AND rank $near ? ORDER BY rank $direction LIMIT 1"
@@ -33,9 +33,12 @@ priv fn root_bounds(db: u64, id: str, op: u64, prior: RootWindow, count: u64) ->
     bounds
 }
 
-priv fn workspace_section(db: u64, id: str, revision: i64, op: u64, prior: RootWindow)
+priv fn workspace_section(db: u64, id: str, revision: i64, op: StoreOp, prior: RootWindow)
     -> DesktopDocument needs { SQLite } fails { Issue } {
-    if op < 720 || op > 723 { fail invalid_entry() }
+    match op {
+        .FirstSection | .PreviousSection | .NextSection | .LastSection => {}
+        _ => fail invalid_entry()
+    }
     db_exec(db, "BEGIN")?
     defer db_rollback(db)
     if db_revision(db, id)? != revision { fail revision_conflict() }
@@ -61,7 +64,7 @@ priv fn workspace_section(db: u64, id: str, revision: i64, op: u64, prior: RootW
 priv fn open_workspace_editor(db: u64, id: str, revision: i64) -> DesktopDocument needs { SQLite } fails { Issue } {
     let sql = "SELECT EXISTS(SELECT 1 FROM rows WHERE document_id=? LIMIT 1 OFFSET 4096)"
     if db_one(db, sql, [.Some(id.clone())])?.number(0)? == 1 {
-        match try workspace_section(db, id, revision, 720, RootWindow {}) {
+        match try workspace_section(db, id, revision, .FirstSection, RootWindow {}) {
             .Ok(doc) => { return move doc }
             .Err(issue) => { if issue != window_limit() { fail issue.clone() } }
         }
@@ -69,7 +72,7 @@ priv fn open_workspace_editor(db: u64, id: str, revision: i64) -> DesktopDocumen
     desktop_document_from_db(db, id, revision)?
 }
 
-priv fn backend_section(mut b: Backend, handle: u64, op: u64) -> str needs { Disk, SQLite } fails { Issue } {
+priv fn backend_section(mut b: Backend, handle: u64, op: StoreOp) -> str needs { Disk, SQLite } fails { Issue } {
     if b.saving != 0 || space_for(b, handle) != b.active { fail revision_conflict() }
     let space = current_space(b)?
     let item = backend_entry(b, space, handle)?
@@ -79,9 +82,9 @@ priv fn backend_section(mut b: Backend, handle: u64, op: u64) -> str needs { Dis
     if b.documents.get_view(handle) is .Some(open) {
         if open.revision != item.revision { fail revision_conflict() }
         if open.window is .Some(bounds) { prior = bounds.clone() }
-        else if op == 721 || op == 722 { fail invalid_entry() }
-    } else if op == 721 || op == 722 { fail invalid_entry() }
-    let doc = if op == 724 { desktop_document_from_db(store.db, item.id, item.revision)? }
+        else if op == .PreviousSection || op == .NextSection { fail invalid_entry() }
+    } else if op == .PreviousSection || op == .NextSection { fail invalid_entry() }
+    let doc = if op == .WholeDocument { desktop_document_from_db(store.db, item.id, item.revision)? }
               else { workspace_section(store.db, item.id, item.revision, op, prior)? }
     let body = document_body(doc)
     if body.is_empty() || body.len() > 268435456 || stored_document(body).is_none() { fail bad_document() }

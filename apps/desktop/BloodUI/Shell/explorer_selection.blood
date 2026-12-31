@@ -13,12 +13,12 @@ priv struct ExplorerSelection {
 }
 
 priv fn explorer_scope(app: Editor) -> u64 {
-    if !app.ready || app.locked || app.switching || app.shell.file || app.shell.field != 0 ||
+    if !app.ready || app.locked || app.switching || app.shell.file || app.shell.field != .Idle ||
        overlay_mode(app.shell) || !tool_visible(app.shell, 1) || app.docs[app.active].input.mark.is_some() {
         return 0
     }
     // 4 and 5 own keyboard focus without exposing the editor's clipboard.
-    if app.shell.spaceTree.headerOp != 0 { return 5 }
+    if app.shell.spaceTree.headerOp != .Idle { return 5 }
     if app.shell.spaceTree.selectedSpace != 0 { return 4 }
     if !app.shell.files.focused { return 0 }
     std.num.min(app.shell.files.items.len() + 1, 3u64)
@@ -67,10 +67,10 @@ priv fn explorer_press(mut app: Editor, f: ShellFrame, e: Event) -> bool needs {
     if !within(tree, e.x, e.y) { return false }
     let id = explorer_at(f, e.x, e.y)
     if shell_hit(f, e.x, e.y) is .Some(hit) {
-        if id == 0 || (hit.op != 100 && hit.op != 111 && hit.op != 149) { return false }
+        if id == 0 || (hit.op != .OpenDocument && hit.op != .ToggleCollection && hit.op != .OpenFile) { return false }
     }
     if !finish_active(mut app) { return true }
-    if app.shell.field != 0 { blur_field(mut app.shell); reflow(mut app) }
+    if app.shell.field != .Idle { blur_field(mut app.shell); reflow(mut app) }
     let modified = (e.b & 5) != 0
     if !modified && id != 0 && app.shell.files.items.len() > 1 && app.shell.files.items.contains(id) {
         app.shell.files.focused = true

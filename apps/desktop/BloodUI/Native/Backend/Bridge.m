@@ -1,6 +1,7 @@
 #ifdef R6_DESKTOP_BACKEND
 #import <CoreGraphics/CoreGraphics.h>
 #import "outline.h"
+#import "StoreCodes.h"
 
 extern CGImageRef dp_account_image(uint64_t key);
 
@@ -11,7 +12,7 @@ uint64_t dp_backend_handle(void) {
     return handle;
 }
 
-uint64_t dp_service(uint64_t op, uint64_t document, uint64_t argument, const uint8_t *data, size_t size) {
+uint64_t dp_service(HGStoreOp op, uint64_t document, uint64_t argument, const uint8_t *data, size_t size) {
     if (size && !data) return 0;
     return r6_backend_call(dp_backend_handle(), op, document, argument, data, size);
 }

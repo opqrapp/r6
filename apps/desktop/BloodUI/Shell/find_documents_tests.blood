@@ -3,38 +3,38 @@ namespace outline
 test "global search shows the title, excerpt and location without moving the document" {
     let s = shell_fixture()
     let origin = current_tab(s)
-    assert show_field(mut s, 112, 0)
+    assert show_field(mut s, .Search, 0)
     s.find.options.term = "산책"
     s.query = "산책"
     s.find.ticket = 7
     let title = FindExcerpt { kind: 4, heading: "주말 산책 모임", sample: "토요일 아침", icon: "lock", matches: [3, 2] }
     let body = FindExcerpt { kind: 1, heading: "일지", matches: [3, 2] }
     s.find.rows = [
-        PanelRow { title: "주말 산책 모임", detail: "개인 › 초안", excerpt: title, op: 510, b: 7 },
-        PanelRow { title: "오늘 산책", detail: "개인 › 운동", excerpt: body, op: 510, a: 1, b: 7 }
+        PanelRow { title: "주말 산책 모임", detail: "개인 › 초안", excerpt: title, op: .FindResult, b: .Value(7) },
+        PanelRow { title: "오늘 산책", detail: "개인 › 운동", excerpt: body, op: .FindResult, a: .Value(1), b: .Value(7) }
     ]
     assert document_search_count(s.find) == "문서 2개"
     let frame = shell_frame(s, 1120.0, 744.0)
     let .Some(panel) = tool_rect(frame, 3) else { assert false; return }
     assert document_search(s.find, panel)
     let .Some(first) = shell_hit(frame, panel.x + 25.0, panel.y + 102.0) else { assert false; return }
-    assert first.op == 510 && first.a == 0 && first.rect.h == DOCUMENT_ROW_HEIGHT
+    assert first.op == .FindResult && first.a == .None && first.rect.h == DOCUMENT_ROW_HEIGHT
     assert first.rect.y == panel.y + PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
     let .Some(second) = shell_hit(frame, panel.x + 25.0, first.rect.y + first.rect.h + 5.0) else { assert false; return }
-    assert second.op == 510 && second.a == 1 && second.rect.y == first.rect.y + first.rect.h
+    assert second.op == .FindResult && second.a == .Value(1) && second.rect.y == first.rect.y + first.rect.h
     provide { GlyphMeasure } {
         prepare_find_rows(mut s.find, frame)
         assert s.find.rows[0].excerpt.marks.len() == 2 && s.find.rows[1].excerpt.marks.len() == 2
         assert s.find.rows[0].excerpt.path == "개인 › 초안"
     }
-    assert shell_command(mut s, 122, 0, 0)
+    assert shell_command(mut s, .NextChoice, .None, .None)
     assert s.cursor == 1 && current_tab(s) == origin
     let menu = find_menu(s, false)
-    assert menu[9].a == 20 && !menu[9].checked
+    assert menu[9].a == .AllMatches && !menu[9].checked
     s.find.options.allHits = true
     assert document_search_count(s.find) == "일치 2개"
     assert !same_search(s.find.options, SearchOptions { term: "산책" })
-    recover_find(mut s, 517)
+    recover_find(mut s, .ResetSearchOptions)
     assert !s.find.options.allHits && s.query == "산책"
 }
 
@@ -46,8 +46,8 @@ test "an empty global search shows each recently visited live document once" {
     let book = current_tab(app.shell)
     assert select_tab(mut app.shell, first)
     let rows = recent_documents(mut app)
-    assert rows.len() == 2 && rows[0].op == 509 && rows[0].a == first && rows[0].b == 2
-    assert rows[0].detail == "개인 › 기록" && rows[1].a == book && rows[1].b == 3
+    assert rows.len() == 2 && rows[0].op == .RecentDocument && rows[0].a == value_arg(first) && rows[0].b == .Value(2)
+    assert rows[0].detail == "개인 › 기록" && rows[1].a == value_arg(book) && rows[1].b == .Value(3)
     app.shell.find.rows = move rows
     assert document_search_count(app.shell.find) == "최근 문서"
     assert current_tab(app.shell) == first
@@ -57,27 +57,27 @@ test "an empty global search shows each recently visited live document once" {
 test "search scroll and focus stay independent of the space tree" {
     let s = shell_fixture()
     s.collapsed = [1]
-    assert shell_command(mut s, 109, 3, 0)
+    assert shell_command(mut s, .Sidebar, .Search, .ToggleTool)
     assert tool_visible(s, 3)
-    for i in 0..9 { s.find.rows.push(PanelRow { title: "결과", op: 510, a: i, b: 7 }) }
+    for i in 0..9 { s.find.rows.push(PanelRow { title: "결과", op: .FindResult, a: value_arg(i), b: .Value(7) }) }
     assert scroll_search(mut s, 4, true, 12)
     assert search_start(s, 4) == 5 && s.cursor == 0 && s.collapsed == [1]
     blur_field(mut s)
-    assert s.field == 0 && s.sidebar == 3
-    assert shell_command(mut s, 109, 3, 2)
+    assert s.field == .Idle && s.sidebar == 3
+    assert shell_command(mut s, .Sidebar, .Search, .HideTool)
     assert !tool_visible(s, 3) && s.sidebar == 1 && s.collapsed == [1]
-    assert shell_command(mut s, 109, 3, 0) && shell_command(mut s, 109, 3, 0)
+    assert shell_command(mut s, .Sidebar, .Search, .ToggleTool) && shell_command(mut s, .Sidebar, .Search, .ToggleTool)
     assert !tool_visible(s, 3)
 }
 
 test "workspace changes restore search selection only by fresh identity" {
     let s = shell_fixture()
     s.find.ticket = 7
-    s.find.rows = [PanelRow { title: "기록", op: 510, a: 0, b: 7 }]
+    s.find.rows = [PanelRow { title: "기록", op: .FindResult, a: .None, b: .Value(7) }]
     s.find.identities = ["A/문서/행"]
     reset_find_space(mut s)
     assert s.find.ticket == 0 && s.find.rows.is_empty() && s.find.identities.is_empty()
-    s.find.rows = [PanelRow { title: "기록", op: 510, a: 0, b: 8 }]
+    s.find.rows = [PanelRow { title: "기록", op: .FindResult, a: .None, b: .Value(8) }]
     s.find.identities = ["B/문서/행"]
     assert !restore_find_position(mut s) && s.find.lost
 }
@@ -85,18 +85,18 @@ test "workspace changes restore search selection only by fresh identity" {
 test "small docks fit search controls and one result even with active filters and a notice" {
     let s = shell_fixture()
     let panel = area(10.0, 40.0, 180.0, 190.0)
-    assert show_field(mut s, 112, 0)
+    assert show_field(mut s, .Search, 0)
     s.query = "산책"
     s.find.options = SearchOptions { term: "산책", kind: 1 }
     s.find.notice = "일부 공간을 읽지 못했습니다."
-    s.find.rows = [PanelRow { title: "오늘 산책", op: 510, b: 7 }]
+    s.find.rows = [PanelRow { title: "오늘 산책", op: .FindResult, b: .Value(7) }]
     let frame = ShellFrame {}
     draw_sidebar(mut frame, s, panel, 3)
     let .Some(field) = frame.field else { assert false; return }
     assert field.y >= panel.y + PANEL_HEADER_HEIGHT && field.w > 90.0
     let .Some(close) = shell_hit(frame, panel.x + panel.w - 18.0, panel.y + 16.0) else { assert false; return }
-    assert close.op == 109 && close.a == 3 && close.b == 2
+    assert close.op == .Sidebar && close.a == .Search && close.b == .HideTool
     let .Some(first) = shell_hit(frame, panel.x + PANEL_TEXT_X, panel.y + 146.0) else { assert false; return }
-    assert first.op == 510 && first.rect.h == PANEL_DETAIL_HEIGHT
+    assert first.op == .FindResult && first.rect.h == PANEL_DETAIL_HEIGHT
     assert first.rect.y + first.rect.h <= panel.y + panel.h
 }

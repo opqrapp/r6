@@ -15,7 +15,7 @@ priv fn selected_row(b: Backend, handle: u64, key: u64) -> str {
 
 priv fn comment_location(b: Backend, item: DiscussionContext, query: PanelRequest)
     -> str needs { SQLite } fails { Issue } {
-    let row = if !query.ranges.is_empty() { query.ranges[0].row } else if query.command == 0 { query.target } else { 0u64 }
+    let row = if !query.ranges.is_empty() { query.ranges[0].row } else if query.command == .Idle { query.target } else { 0u64 }
     if row != 0 { return selected_row(b, item.handle, row) }
     let sql = "SELECT id FROM rows WHERE document_id=? AND parent_id IS NULL ORDER BY rank LIMIT 1"
     let rows = db_query(item.db, sql, [.Some(item.document.clone())])?
@@ -76,12 +76,12 @@ priv fn new_discussion(b: Backend, item: DiscussionContext, query: PanelRequest)
     -> CommentPost needs { SQLite, RankEntropy } fails { Issue } {
     let .Some(action) = b.discussions.actions.lookup(query.target) else { fail selection_changed() }
     let value = account_trim(query.text)
-    if action.command != 150 || action.document != item.document || action.revision != item.revision ||
+    if action.command != .AddComment || action.document != item.document || action.revision != item.revision ||
        !same_selection(action.ranges, query.ranges) || value.is_empty() { fail selection_changed() }
     let anchor = discussion_capture(b, item, action)?
     let id = uuid()
     let post = CommentPost { id: id.clone(), threadID: id, documentID: item.document.clone(), anchor: .Some(anchor.clone()) }
-    if query.command == 533 {
+    if query.command == .AssignComment {
         if value != "할당" || anchor.segments.len() != 1 || (anchor.emptyRow ?? false) {
             fail Issue { message: "한 행을 선택한 뒤 ‘할당’을 입력하세요." }
         }
@@ -104,7 +104,7 @@ priv fn changed_message(session: DiscussionSession, item: DiscussionContext, thr
     let value = account_trim(query.text)
     if value.is_empty() { fail invalid_entry() }
     if action.pick is .Some(person) {
-        if query.command != 532 || thread.state.resolved { fail sync_conflict() }
+        if query.command != .Mention || thread.state.resolved { fail sync_conflict() }
         apply_draft(mut post, comment_recipient(session, item, person, value)?)?
         return
     }
@@ -116,11 +116,11 @@ priv fn changed_message(session: DiscussionSession, item: DiscussionContext, thr
         let previous = thread.records[stamp.content].post
         if previous.id != action.content { break }
         post.targetID = .Some(action.message.clone())
-        if query.command == 531 {
+        if query.command == .DeleteComment {
             if value != "삭제" { fail Issue { message: "삭제하려면 ‘삭제’를 입력하세요." } }
             post.deleted = .Some(true)
         } else {
-            if query.command != 530 { fail invalid_entry() }
+            if query.command != .EditComment { fail invalid_entry() }
             let revision = CommentRevision { directory: session.people.clone(), previous: previous.body.clone() ?? "",
                     mentions: previous.mentions.clone(), ranges: previous.mentionRanges.clone(),
                     revisions: previous.agentRevisions.clone() }
@@ -135,17 +135,17 @@ priv fn changed_message(session: DiscussionSession, item: DiscussionContext, thr
 priv fn discussion_operation(b: Backend, item: DiscussionContext, query: PanelRequest, thread: str)
     -> CommentPost needs { SQLite, RankEntropy } fails { Issue } {
     assert_discussion_write(b, item)?
-    if query.command == 150 || query.command == 533 { return new_discussion(b, item, query)? }
+    if query.command == .AddComment || query.command == .AssignComment { return new_discussion(b, item, query)? }
     let current = discussion_thread(item.db, item.log, thread)?
     if current.records[0].post.documentID != item.document { fail sync_conflict() }
     let post = CommentPost { id: uuid(), threadID: thread.clone(), documentID: item.document.clone() }
     match query.command {
-        151 => {
+        .Reply => {
             if current.state.resolved { fail Issue { message: "답글을 남기려면 토의를 다시 여세요." } }
             post.body = .Some(account_trim(query.text))
         }
-        171 | 172 => { post.resolved = .Some(query.command == 171) }
-        530 | 531 | 532 => { changed_message(b.discussions, item, current, query, mut post)? }
+        .ResolveThread | .ReopenThread => { post.resolved = .Some(query.command == .ResolveThread) }
+        .EditComment | .DeleteComment | .Mention => { changed_message(b.discussions, item, current, query, mut post)? }
         _ => { fail invalid_entry() }
     }
     post

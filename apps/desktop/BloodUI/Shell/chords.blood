@@ -14,7 +14,7 @@ priv struct WaitingKey {
     mods: u64
     doc: u64
     pane: u64
-    field: u64
+    field: CommandOp
     context: KeyContext
     candidates: Vec<KeyBinding>
 }
@@ -34,13 +34,13 @@ priv const CONDITIONS: [str; 10] = [
 ]
 
 priv fn key_matches(s: Shell, condition: u64) -> bool {
-    let editor = s.field == 0 && s.catalog.selected != 0
+    let editor = s.field == .Idle && s.catalog.selected != 0
     match condition {
         0 => true
         1 => editor
         2 => editor && s.key_context.length > 0
         3 => editor && s.key_context.code
-        4 => s.field == 112 || s.field == 147 || s.field == 740
+        4 => s.field == .Search || document_finding(s)
         5 => editor && s.key_context.writable
         6 => editor && !s.key_context.writable
         7 => {
@@ -48,7 +48,7 @@ priv fn key_matches(s: Shell, condition: u64) -> bool {
             s.panes[i].tabs.len() > 1
         }
         8 => s.panes.len() > 1
-        9 => s.field != 0
+        9 => s.field != .Idle
         _ => false
     }
 }
@@ -98,17 +98,21 @@ priv fn change_condition(mut shell: Shell, index: u64) -> bool {
     assign_binding(mut shell, key, false)
 }
 
+priv fn shortcut_hit(rect: Box, op: CommandOp, a: CommandArg) -> Hit {
+    Hit { rect, op, a, b: default_option(op) }
+}
+
 // Keep only the choices that matched at the first key. A resize, focus change
 // or edit cannot turn a pending sequence into a command on another target.
 priv fn resolve_key(mut shell: Shell, key: str, mods: u64) -> Option<Hit> {
     let rect = area(0.0, 0.0, 0.0, 0.0)
-    let consumed = Hit { rect, op: 0 }
+    let consumed = Hit { rect, op: .Idle }
     if std.mem.replace(mut shell.waiting_key, .None) is .Some(first) {
         if first.doc != shell.catalog.selected || first.pane != shell.active ||
            first.field != shell.field || first.context != shell.key_context { return .Some(consumed) }
         for action in first.candidates {
             if action.second == key && action.second_mods == mods && key_matches(shell, action.condition) {
-                return .Some(Hit { rect, op: action.op, a: action.a })
+                return .Some(shortcut_hit(rect, action.op, action.a))
             }
         }
         return .Some(consumed)
@@ -122,7 +126,7 @@ priv fn resolve_key(mut shell: Shell, key: str, mods: u64) -> Option<Hit> {
         let cmd: view KeyBinding = keys[i]
         if key != cmd.key || mods != cmd.mods || !key_matches(shell, cmd.condition) { continue }
         if cmd.second.is_empty() {
-            if candidates.is_empty() { return .Some(Hit { rect, op: cmd.op, a: cmd.a }) }
+            if candidates.is_empty() { return .Some(shortcut_hit(rect, cmd.op, cmd.a)) }
         } else { candidates.push(keys[i].clone()) }
     }
     if candidates.is_empty() { return .None }
@@ -139,9 +143,9 @@ priv fn shortcut_key(mut shell: Shell, key: str, mods: u64) -> Option<Hit> {
     let rect = area(0.0, 0.0, 0.0, 0.0)
     let i = shell.key_row
     if plain == "\u{1b}" {
-        let _ = key_command(mut shell, 132, 0)
+        let _ = key_command(mut shell, .CancelShortcut, 0)
     } else if plain == "\u{7f}" || plain == "\u{8}" {
-        if key_command(mut shell, 134, i) { return .Some(Hit { rect, op: 139 }) }
+        if key_command(mut shell, .ClearBinding, i) { return .Some(Hit { rect, op: .BindingsChanged }) }
     } else if !plain.is_empty() {
         let commands = palette_actions()
         if i >= commands.len() { return .None }
@@ -156,7 +160,7 @@ priv fn shortcut_key(mut shell: Shell, key: str, mods: u64) -> Option<Hit> {
                 shell.prefix_mods = mods
                 shell.key_hint = "${stroke_label(plain, mods)} 입력됨 · 다음 키를 누르세요."
             } else { shell.key_hint = "첫 키에는 ⌘ 또는 ⌃가 필요합니다." }
-            return .Some(Hit { rect, op: 0 })
+            return .Some(Hit { rect, op: .Idle })
         }
         if shell.record_chord {
             candidate.key = shell.prefix.clone()
@@ -164,7 +168,7 @@ priv fn shortcut_key(mut shell: Shell, key: str, mods: u64) -> Option<Hit> {
             candidate.second = plain.clone()
             candidate.second_mods = mods
         }
-        if assign_binding(mut shell, candidate, false) { return .Some(Hit { rect, op: 139 }) }
+        if assign_binding(mut shell, candidate, false) { return .Some(Hit { rect, op: .BindingsChanged }) }
     }
-    .Some(Hit { rect, op: 0 })
+    .Some(Hit { rect, op: .Idle })
 }

@@ -2,7 +2,7 @@ namespace outline
 
 priv fn load_drop_preview(mut b: Backend, space: Workspace, window: u64)
         -> Vec<Entry> needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
-    let page = sidebar_preview(mut b, 644, space.key, window)?
+    let page = sidebar_preview(mut b, .StartSpacePreview, space.key, window)?
     let .Ok(result) = try std.json.decode<SpacePreview>(page) else { fail invalid_entry() }
     assert !result.pending && !result.entries.is_empty()
     result.entries
@@ -24,8 +24,8 @@ priv fn check_drop_rejection(mut b: Backend, source: Workspace, target: Workspac
     let _ = b.editing.insert(child)
     assert (try capture_transfer_drop(b, source, target, mut selection)) is .Err(_)
     let _ = b.editing.remove(child)
-    let _ = sidebar_preview(mut b, 646, source.key, source_window)?
-    assert (try sidebar_preview(mut b, 645, source.key, source_window)) is .Err(_)
+    let _ = sidebar_preview(mut b, .CancelSpacePreview, source.key, source_window)?
+    assert (try sidebar_preview(mut b, .PollSpacePreview, source.key, source_window)) is .Err(_)
     assert (try new_transfer_selection(b, query)) is .Err(_)
     let refreshed = load_drop_preview(mut b, source, source_window)?
     assert refreshed[0].id == drop.items[0].id
@@ -54,8 +54,8 @@ priv fn check_drop_review(mut b: Backend, source: Workspace, target: Workspace, 
     let branch = transfer_plan(b, source, target, root)?
     let rows = review_transfer(mut b, source, target, branch.clone())?
     let .Ok(list) = try std.json.decode<PanelState>(rows) else { fail invalid_entry() }
-    assert list.rows.len() == 4 && list.rows[1].b == 2 && list.rows[2].b == 1
-    assert fixture_command(list, 188)?.title == "1개 복사"
+    assert list.rows.len() == 4 && list.rows[1].b == .Value(2) && list.rows[2].b == .Value(1)
+    assert fixture_command(list, .ConfirmCopy)?.title == "1개 복사"
     if (try drop.items.remove(0)) is .Err(_) { fail invalid_entry() }
     request.text = std.json.encode(drop)
     captured = new_transfer_selection(b, request)?
@@ -65,9 +65,9 @@ priv fn check_drop_review(mut b: Backend, source: Workspace, target: Workspace, 
     assert plan.items.len() == 2 && plan.folder == "상위  ›  대상"
     let review = review_transfer(mut b, source, target, plan.clone())?
     let .Ok(panel) = try std.json.decode<PanelState>(review) else { fail invalid_entry() }
-    let confirm = fixture_command(panel, 188)?
+    let confirm = fixture_command(panel, .ConfirmCopy)?
     assert confirm.title == "2개 복사" && confirm.detail == "원본은 유지됩니다."
-    assert b.auth.transfer.confirmation == confirm.a && confirm.a != 0
+    assert b.auth.transfer.confirmation == arg_value(confirm.a) && confirm.a != .None
     transfer_cancel(mut b)
     assert b.auth.transfer.options.is_empty() && b.auth.transfer.review.is_none() && b.auth.transfer.confirmation == 0
     b.auth.transfer.selection = captured.clone()
@@ -92,7 +92,7 @@ priv fn check_drop_review(mut b: Backend, source: Workspace, target: Workspace, 
     let moving = transfer_plan(b, source, target, captured)?
     let message = review_transfer(mut b, source, target, moving.clone())?
     let .Ok(state) = try std.json.decode<PanelState>(message) else { fail invalid_entry() }
-    let move_row = fixture_command(state, 189)?
+    let move_row = fixture_command(state, .ConfirmMove)?
     assert move_row.title == "2개 이동" && move_row.detail == "원본이 제거됩니다."
     assert moving.names.lookup(moving.roots[0].id) == .Some("${moving.roots[0].name} 복사")
 }
@@ -125,7 +125,7 @@ priv fn drop_checks() needs { Workers, SQLite, Disk, RankEntropy, Defaults, Work
     assert items.len() == 3 && items[0].kind == 2 && items[0].parent == 0
     let folder_id = handle_for(mut b, target.key, folder.id)
     let payload = SpaceDropRequest { source: source.key, items, folder: folder_id, moving: false, window: 51 }
-    let request = PanelRequest { window: 52, panel: 10, command: 253, target: target.key, text: std.json.encode(payload), ranges: [] }
+    let request = PanelRequest { window: 52, panel: .Workspace, command: .DropTransfer, target: target.key, text: std.json.encode(payload), ranges: [] }
     check_drop_rejection(mut b, source, target, request)?
     check_drop_review(mut b, source, target, request, parent, folder)?
     let stale = new_transfer_selection(b, request)?

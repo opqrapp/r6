@@ -5,17 +5,17 @@ test "double and triple drag keep the entire starting unit through reversal" {
         let app = moving_page()
         let x = app.bounds.x + 80.0
         let y = app.bounds.y + 44.0
-        let pressed = Event { a: 2, c: 4, d: 1, ..marker_event(20, 0, x, y) }
+        let pressed = Event { a: 2, c: 4, d: 1, ..marker_event(.MouseDown, 0, x, y) }
         assert pointer_down(mut app, pressed)
         assert app.dragging && drag_status(app) == 1
-        assert extend_text_drag(mut app, marker_event(21, 0, x, y + 30.0))
+        assert extend_text_drag(mut app, marker_event(.Drag, 0, x, y + 30.0))
         let after = app.docs[1].input.saved.selection
         assert after.anchor == 4 && after.span.len > 4
-        assert extend_text_drag(mut app, marker_event(21, 0, x, y - 30.0))
+        assert extend_text_drag(mut app, marker_event(.Drag, 0, x, y - 30.0))
         let before = app.docs[1].input.saved.selection
         assert before.anchor == 5 && before.span.start < 4 && before.span.start + before.span.len == 5
         assert pointer_down(mut app, Event { a: 3, ..pressed })
-        assert extend_text_drag(mut app, marker_event(21, 0, x, y + 30.0))
+        assert extend_text_drag(mut app, marker_event(.Drag, 0, x, y + 30.0))
         let combined = app.docs[1].input.saved.selection.span
         assert substring(app.docs[1].input.base.text, combined) == "할 일\n상세 내용\n"
     }
@@ -27,16 +27,16 @@ test "selection grows under a stationary pointer and stops at the bottom or a st
         app.bounds.h = 45.0
         let x = app.bounds.x + 80.0
         let y = app.bounds.y + 15.0
-        assert pointer_down(mut app, marker_event(20, 0, x, y))
-        assert extend_text_drag(mut app, marker_event(21, 0, x, y + 80.0))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y))
+        assert extend_text_drag(mut app, marker_event(.Drag, 0, x, y + 80.0))
         let initial = app.docs[1].input.saved.selection.span.len
-        let tick = Event { a: 0, ..marker_event(39, 0, x, y) }
+        let tick = Event { a: 0, ..marker_event(.DragTick, 0, x, y) }
         assert drag_status(app) == 3 && selection_scroll_tick(mut app, tick)
         assert app.scroll == 28.0 && app.docs[1].input.saved.selection.span.len > initial
         for _ in 0..5 { let _ = selection_scroll_tick(mut app, tick) }
         assert app.scroll == app.layout.height - app.bounds.h && drag_status(app) == 2
         app.docs[1].id = 93
-        assert !extend_text_drag(mut app, marker_event(21, 0, x, y))
+        assert !extend_text_drag(mut app, marker_event(.Drag, 0, x, y))
         assert drag_status(app) == 0
     }
 }

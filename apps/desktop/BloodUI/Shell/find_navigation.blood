@@ -3,7 +3,7 @@ namespace outline
 priv fn find_arrow(mut f: ShellFrame, r: Box, up: bool, enabled: bool) {
     let icon = if up { "chevron.up" } else { "chevron.down" }
     let label = if up { "이전 결과" } else { "다음 결과" }
-    let hit = Hit { rect: r, op: 514, a: if up { 121 } else { 122 } }
+    let hit = Hit { rect: r, op: .MoreResults, a: if up { .PreviousResult } else { .NextResult } }
     if enabled { selection_surface(mut f, r, false) }
     symbol(mut f, r, icon, 12.0, if enabled { SECONDARY } else { MUTED })
     part(mut f, hit, label, BUTTON, false, enabled)
@@ -20,7 +20,7 @@ priv fn search_start(s: Shell, count: u64) -> u64 {
     if count == 0 || n <= count { return 0 }
     let start = std.num.min(dock_offset(s, 3), n - count)
     if s.find.manual_scroll { return start }
-    let index = std.num.min(if s.field == 112 { s.cursor } else { s.find.selection }, n - 1)
+    let index = std.num.min(if s.field == .Search { s.cursor } else { s.find.selection }, n - 1)
     if index >= start + count { return index + 1 - count }
     std.num.min(start, index)
 }
@@ -47,10 +47,10 @@ priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { Store, 
     let count = std.f64.floor((bottom - top) / step).to_u64()
     if count == 0 || app.shell.find.rows.len() <= count { return false }
     let down = e.y < 0.0
-    let navigate = app.shell.field == 112 && (app.shell.find.options.flags & 1) != 0
+    let navigate = app.shell.field == .Search && (app.shell.find.options.flags & 1) != 0
     if navigate && find_neighbor(app.shell, down).is_none() { return false }
     let steps = 1u64
-    if e.a == 1 {
+    if e.arg == .PreciseScroll {
         let distance = app.shell.find.wheel
         if (distance < 0.0) != down { distance = 0.0 }
         distance += e.y
@@ -59,7 +59,7 @@ priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { Store, 
         steps = std.f64.min(amount, 30.0).to_u64()
         app.shell.find.wheel = distance - amount * if down { -step } else { step }
     }
-    let changed = if navigate { step_find(mut app, if down { 122 } else { 121 }) }
+    let changed = if navigate { step_find(mut app, if down { .NextChoice } else { .PreviousChoice }) }
                   else { scroll_search(mut app.shell, count, down, steps) }
     if changed { reflow(mut app) }
     changed

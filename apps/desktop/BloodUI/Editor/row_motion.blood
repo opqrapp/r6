@@ -110,9 +110,9 @@ priv fn find_pose(rows: Vec<RowPose>, id: u64) -> Option<RowPose> {
 priv fn plan_rows(app: Editor, old: RowCapture, e: Event) -> Option<RowMotion> {
     let input: view Input = app.docs[app.active].input
     let focus = old.focus != input.saved.focus
-    let completion = e.op == 606
+    let completion = e.op == .CompletionTick
     let split = !focus && !completion && old.total != input.saved.tree.rows.len() &&
-                (e.op == 8 || e.op == 12 || e.op == 13 || e.op == 50 || e.op == 35 || e.op == 40)
+                (e.op == .Newline || e.op == .DeleteBackward || e.op == .DeleteForward || e.op == .AddSibling || e.op == .KeyStroke || e.op == .EditRow)
     if !focus && !split && old.scroll != app.scroll { return .None }
     if completion && old.count == input.base.lines.len() { return .None }
     let rows = viewport_rows(app)

@@ -18,9 +18,9 @@ priv fn input_rows(tree: Tree, base: Page, range: Span) -> Option<(u64, u64)> {
 // so removing rows from the earlier half cannot change the code block index.
 priv fn write_code_pair(mut tree: Tree, first: u64, last: u64, left: str, right: str) -> bool {
     let .Ok(prior) = try last.checked_sub(1) else { return false }
-    if tree.rows[last].text != right && edit(mut tree, 1, last, last, right) == 0 { return false }
+    if tree.rows[last].text != right && edit(mut tree, .Replace, last, last, right) == 0 { return false }
     if first == prior && tree.rows[first].text == left { return true }
-    edit(mut tree, 1, first, prior, left) != 0
+    edit(mut tree, .Replace, first, prior, left) != 0
 }
 
 // Caller publishes this scratch tree only after remapping the resulting selection.
@@ -34,7 +34,7 @@ priv fn replace_input(mut tree: Tree, base: Page, target: Span, value: str) -> b
         let local = Span { start: column, len: target.len }
         let body = if code { code_lines(value) } else { value.clone() }
         let result = splice(tree.rows[first].text, local, body)
-        return edit(mut tree, 1, first, first, result) != 0
+        return edit(mut tree, .Replace, first, first, result) != 0
     }
     if last <= first || last - first != hi - lo || base.lines[hi].folded { return false }
     for i in lo..hi { if base.lines[i].folded { return false } }
@@ -47,7 +47,7 @@ priv fn replace_input(mut tree: Tree, base: Page, target: Span, value: str) -> b
     if stop == 0 {
         if (try value.strip_suffix("\n")) is .Ok(body) {
             let rest = if code && first == prior { code_lines(body) } else { body.clone() }
-            return edit(mut tree, 20, first, prior, "${head}${rest}") != 0
+            return edit(mut tree, .ReplaceParagraphs, first, prior, "${head}${rest}") != 0
         }
     }
 
@@ -66,7 +66,7 @@ priv fn replace_input(mut tree: Tree, base: Page, target: Span, value: str) -> b
             }
         }
     }
-    edit(mut tree, 1, first, last, "${head}${value}${tail}") != 0
+    edit(mut tree, .Replace, first, last, "${head}${value}${tail}") != 0
 }
 
 priv fn split_input(mut tree: Tree, base: Page, selection: Span) -> u64 {
@@ -78,7 +78,7 @@ priv fn split_input(mut tree: Tree, base: Page, selection: Span) -> u64 {
     let local = Span { start: column, len: selection.len }
     let child = line.parent && !line.folded && (column > 0 || tree.rows[index].text.is_empty())
     let body = splice(tree.rows[index].text, local, "\n")
-    edit(mut tree, if child { 18 } else { 2 }, index, index, body)
+    edit(mut tree, if child { .SplitChild } else { .Split }, index, index, body)
 }
 
 priv fn indent_input(mut tree: Tree, base: Page, selection: Span, inward: bool) -> bool {
@@ -89,5 +89,5 @@ priv fn indent_input(mut tree: Tree, base: Page, selection: Span, inward: bool) 
         let .Ok(end) = try after(tree.rows, last).checked_sub(1) else { return false }
         last = end
     }
-    edit(mut tree, if inward { 12 } else { 13 }, first, last, "") != 0
+    edit(mut tree, if inward { .IndentRows } else { .OutdentRows }, first, last, "") != 0
 }

@@ -1,0 +1,76 @@
+namespace outline
+
+// The dock stores numeric layout identifiers in the workspace archive.
+priv fn sidebar_tool(arg: CommandArg) -> u64 {
+    match arg {
+        .CloseSidebar => 0
+        .Spaces => 1
+        .Favorites => 2
+        .Search => 3
+        .Organizations => 4
+        .Inbox => 5
+        .Settings => 6
+        .Comments => 7
+        .Sharing => 8
+        .Publishing => 9
+        .Workspace => 10
+        .Readers => 17
+        _ => u64.MAX
+    }
+}
+
+priv fn tool_arg(mode: u64) -> CommandArg {
+    match mode {
+        0 => .CloseSidebar
+        1 => .Spaces
+        2 => .Favorites
+        3 => .Search
+        4 => .Organizations
+        5 => .Inbox
+        6 => .Settings
+        7 => .Comments
+        8 => .Sharing
+        9 => .Publishing
+        10 => .Workspace
+        17 => .Readers
+        _ => .Invalid(mode)
+    }
+}
+
+priv fn tool_action(arg: CommandArg) -> u64 {
+    match arg {
+        .ToggleTool => 0
+        .ShowTool => 1
+        .HideTool => 2
+        .RestoreTool => 3
+        _ => u64.MAX
+    }
+}
+
+priv fn setting_section(arg: CommandArg) -> u64 {
+    match arg {
+        .DisplaySection => 30
+        .WorkspaceSection => 31
+        .AppSection => 32
+        .SyncMenu => 34
+        _ => u64.MAX
+    }
+}
+
+priv fn theme_arg(mode: u64) -> CommandArg {
+    match mode {
+        0 => .SystemTheme
+        1 => .LightTheme
+        2 => .DarkTheme
+        _ => .Invalid(mode)
+    }
+}
+
+priv fn theme_mode(arg: CommandArg) -> u64 {
+    match arg {
+        .SystemTheme => 0
+        .LightTheme => 1
+        .DarkTheme => 2
+        _ => u64.MAX
+    }
+}

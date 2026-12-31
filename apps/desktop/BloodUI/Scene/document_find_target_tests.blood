@@ -124,7 +124,7 @@ test "Backspace after a find jump deletes the match instead of undoing a previou
             }
             reflow(mut app)
             assert app.docs[1].input.saved.selection.span == Span { start: 1, len: 2 }
-            assert press(mut app, 1100, 12, u64.MAX) && body(app) == "→"
+            assert press(mut app, 1100, .DeleteBackward, u64.MAX) && body(app) == "→"
         }
     }
 }
@@ -154,13 +154,13 @@ test "Shift Return navigates backward in either field without replacing or recor
         find_fixture(mut app, "a")
         assert app.shell.doc_find.ordinal == 1
         assert document_find_action(mut app, .ShiftEnter) && app.shell.doc_find.ordinal == 3
-        assert document_find_action(mut app, .OpenReplace) && app.shell.field == 740
+        assert document_find_action(mut app, .OpenReplace) && app.shell.field == .ReplaceInDocument
         assert app.shell.doc_find.replacement.is_empty()
         assert document_find_action(mut app, .ShiftEnter) && app.shell.doc_find.ordinal == 2
         app.shell.query = "b"
         update_document_field(mut app)
         assert document_find_action(mut app, .ShiftEnter) && app.shell.doc_find.ordinal == 1
-        assert app.shell.field == 740 && app.shell.doc_find.replacement == "b"
+        assert app.shell.field == .ReplaceInDocument && app.shell.doc_find.replacement == "b"
         assert app.docs[1].input.base.text == "a a a" && app.docs[1].input.prior.is_empty()
         assert document_find_action(mut app, .Enter)
         assert app.docs[1].input.base.text == "b a a" && app.docs[1].input.prior.len() == 1
@@ -175,7 +175,7 @@ test "empty Return and a disabled delete keep the final match notice and scope" 
         let app = undo_editor(["회의"], 0)
         app.docs[1].section = true
         find_fixture(mut app, "회의")
-        assert document_find_action(mut app, .OpenReplace) && app.shell.field == 740
+        assert document_find_action(mut app, .OpenReplace) && app.shell.field == .ReplaceInDocument
         assert document_find_action(mut app, .ReplaceOne)
         assert app.shell.doc_find.after_replace && app.shell.doc_find.ordinal == 0
         for command in [DocumentFindCommand.Enter, DocumentFindCommand.ReplaceOne] {
@@ -185,7 +185,7 @@ test "empty Return and a disabled delete keep the final match notice and scope" 
             let frame = ShellFrame {}
             draw_document_find(mut frame, app.shell, area(0.0, 62.0, 260.0, 88.0))
             assert frame.draws[frame.draws.len() - 1].text == "현재 구간 · 교체 끝"
-            for hit in frame.hits { assert hit.op != 743 }
+            for hit in frame.hits { assert hit.op != .ReplaceDocumentMatch }
         }
     }
 }

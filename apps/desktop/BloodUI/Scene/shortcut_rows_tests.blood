@@ -4,27 +4,27 @@ test "shortcut table owns its search, removal and context keys without editing a
     let s = shell_fixture()
     s.sidebar = 14
     s.key_items = [
-        ShortcutItem { op: 631, a: 0, index: 0, menu: 0, label: "⌘O", expression: "",
+        ShortcutItem { op: .ChooseFile, a: .None, index: 0, menu: 0, label: "⌘O", expression: "",
                        title: "열기…", id: "file.chooseFile", category: "파일", custom: false, reset: false, fixed: false },
-        ShortcutItem { op: 0, a: 0, index: 1, menu: 0, label: "⌘C", expression: "",
+        ShortcutItem { op: .Idle, a: .None, index: 1, menu: 0, label: "⌘C", expression: "",
                        title: "복사하기", id: "copy:", category: "편집", custom: false, reset: false, fixed: true }
     ]
     s.key_results = [1, 0]
     s.key_selected = true
     s.cursor = 0
     let .Some(search) = shortcut_table_key(s, "f", 1) else { assert false; return }
-    assert search.op == 260
+    assert search.op == .FilterShortcuts
     let .Some(fixed) = shortcut_table_key(s, "\u{7f}", 1) else { assert false; return }
-    assert fixed.op == 0
+    assert fixed.op == .Idle
     let menu = shortcut_row_menu(s.key_items[1], 1)
-    for item in menu { assert item.op == 269 || item.op == 0 }
+    for item in menu { assert item.op == .ShortcutOptions || item.op == .Idle }
     s.cursor = 1
-    for item in shortcut_row_menu(s.key_items[0], 0) { assert item.op != 261 }
+    for item in shortcut_row_menu(s.key_items[0], 0) { assert item.op != .EditCondition }
     let .Some(remove) = shortcut_table_key(s, "\u{7f}", 1) else { assert false; return }
-    assert remove.op == 266 && remove.a == 0
+    assert remove.op == .RemoveShortcut && remove.a == .None
     let .Some(context) = shortcut_table_key(s, "\u{f70d}", 2) else { assert false; return }
-    assert context.op == 269 && context.a == 0 && context.b == 11
-    s.field = 260
+    assert context.op == .ShortcutOptions && context.a == .None && context.b == .ShortcutRowMenu
+    s.field = .FilterShortcuts
     assert shortcut_table_key(s, "\u{7f}", 1).is_none()
     s.sidebar = 1
     assert shortcut_table_key(s, "f", 1).is_none()
@@ -37,7 +37,7 @@ priv fn shortcut_table_fixture() -> Shell {
     for i in 0..8 {
         let label = if i % 2 == 0 { "⌘O" } else { "⌘K A" }
         let row = ShortcutItem {
-            op: 631, a: 0, index: i + 10, menu: 0, label, expression: "", title: "열기…",
+            op: .ChooseFile, a: .None, index: i + 10, menu: 0, label, expression: "", title: "열기…",
             id: "file.chooseFile", category: "파일", custom: false, reset: false, fixed: false
         }
         s.key_items.push(move row)
@@ -51,17 +51,17 @@ test "shortcut table moves between exact rows and scrolls to both ends of variab
     s.key_items[1].expression = "editorFocus"
     let t = shortcut_table(area(0.0, 0.0, 720.0, 308.0))
     assert shortcut_end(s, t, 0) == 3
-    step_shortcut(mut s, t, 23, 1)
+    step_shortcut(mut s, t, .VisualMove, .VisualDown)
     assert s.cursor == 0 && s.key_selected
-    step_shortcut(mut s, t, 14, 7)
+    step_shortcut(mut s, t, .Move, .MovePageDown)
     assert s.cursor == 2 && s.offset == 0
-    step_shortcut(mut s, t, 23, 1)
+    step_shortcut(mut s, t, .VisualMove, .VisualDown)
     assert s.cursor == 3 && s.offset == 1
-    step_shortcut(mut s, t, 14, 3)
+    step_shortcut(mut s, t, .Move, .MoveDocumentEnd)
     assert s.cursor == 7 && s.offset == 5
-    step_shortcut(mut s, t, 14, 6)
+    step_shortcut(mut s, t, .Move, .MovePageUp)
     assert s.cursor == 5
-    step_shortcut(mut s, t, 14, 2)
+    step_shortcut(mut s, t, .Move, .MoveDocumentStart)
     assert s.cursor == 0 && s.offset == 0
     scroll_shortcuts(mut s, t, -999.0)
     assert s.offset == 5 && s.cursor == 0
@@ -79,10 +79,10 @@ test "shortcut table restores the exact rule and rejects corrupt search results 
     assert !apply_shortcut_search(mut s, "invalid", [10, 10], previous)
     assert s.key_filter == "file" && s.key_results.len() == 2
     assert s.key_results[0] == 0 && s.key_results[1] == 1
-    s.field = 260
+    s.field = .FilterShortcuts
     s.offset = 1
     finish_shortcut_field(mut s)
-    assert s.field == 0 && s.cursor == 1 && s.offset == 1
+    assert s.field == .Idle && s.cursor == 1 && s.offset == 1
 }
 
 test "shortcut search recording groups two keys and isolates sheet commands from documents" {
@@ -94,20 +94,20 @@ test "shortcut search recording groups two keys and isolates sheet commands from
     assert chord.key == first.key && chord.second == "a" && chord.second_mods == 2
     assert third.key == "\r" && third.second.is_empty()
     let .Some(save) = shortcut_window_key(s, "s", 1) else { assert false; return }
-    assert save.op == 0
-    for field in [0u64, 260] {
+    assert save.op == .Idle
+    for field in [CommandOp.Idle, .FilterShortcuts] {
         s.field = field
         let .Some(sort) = shortcut_window_key(s, "p", 5) else { assert false; return }
-        assert sort.op == 0
+        assert sort.op == .Idle
         let .Some(record) = shortcut_window_key(s, "k", 5) else { assert false; return }
-        assert record.op == 269 && record.b == 3
+        assert record.op == .ShortcutOptions && record.b == .RecordSearch
     }
     assert shortcut_window_key(s, "v", 1).is_none()
 }
 
 test "switching windows pauses the binding editor until explicit resume and preserves its candidate" {
     let s = shortcut_table_fixture()
-    s.key_mode = 262
+    s.key_mode = .ChangeShortcut
     s.recording = true
     let draft = new_shortcut_draft(s)
     draft.stroke = ShortcutStroke { key: "k", mods: 1 }
@@ -117,25 +117,25 @@ test "switching windows pauses the binding editor until explicit resume and pres
     let paused = shell_frame(s, 1060.0, 740.0)
     let resume = false
     for p in paused.parts {
-        if p.op == 269 && p.b == 13 { resume = true }
-        assert p.op != 269 || p.b != 12
+        if p.op == .ShortcutOptions && p.b == .ResumeShortcut { resume = true }
+        assert p.op != .ShortcutOptions || p.b != .SaveShortcut
     }
     assert resume && resume_shortcut(mut s)
     assert !s.key_paused && shortcut_candidate(s)
     let resumed = shell_frame(s, 1060.0, 740.0)
     let save = false
     for p in resumed.parts {
-        if p.op == 269 && p.b == 12 { save = true }
+        if p.op == .ShortcutOptions && p.b == .SaveShortcut { save = true }
     }
     assert save
     pause_shortcut_recorder(mut s)
-    assert key_command(mut s, 132, 0)
+    assert key_command(mut s, .CancelShortcut, 0)
     assert !s.key_paused && !editing_shortcut(s)
 }
 
 test "shortcut table conflict preview blocks save and links to the matching commands until Escape" {
     let s = shortcut_table_fixture()
-    s.key_mode = 262
+    s.key_mode = .ChangeShortcut
     s.recording = true
     let draft = new_shortcut_draft(s)
     draft.stroke = ShortcutStroke { key: "c", mods: 1 }
@@ -145,13 +145,13 @@ test "shortcut table conflict preview blocks save and links to the matching comm
     let f = shell_frame(s, 1060.0, 740.0)
     let link = false
     for p in f.parts {
-        if p.op == 269 && p.b == 14 { link = p.enabled && p.a == s.key_row && p.label == "같은 단축키 보기" }
+        if p.op == .ShortcutOptions && p.b == .ShowConflicts { link = p.enabled && p.a == value_arg(s.key_row) && p.label == "같은 단축키 보기" }
         if p.label == "저장" { assert !p.enabled }
     }
     assert link
     pause_shortcut_recorder(mut s)
     let paused = shell_frame(s, 1060.0, 740.0)
-    for p in paused.parts { assert p.op != 269 || p.b != 14 }
+    for p in paused.parts { assert p.op != .ShortcutOptions || p.b != .ShowConflicts }
     assert resume_shortcut(mut s) && !shortcut_save_enabled(s)
 }
 
@@ -164,7 +164,7 @@ test "the shortcut table draws a one point accent border only while the list has
     draw_shortcut_row(mut list, s, line, 0)
     assert list.draws[0].color == ACCENT && list.draws[1].color == ROW_SELECTION
     assert list.draws[1].rect.w == line.w - 2.0 && list.draws[1].rect.y == line.y + 1.0
-    s.field = 260
+    s.field = .FilterShortcuts
     let search = ShellFrame {}
     draw_shortcut_row(mut search, s, line, 0)
     assert search.draws[0].color == ROW_SELECTION
@@ -182,24 +182,24 @@ test "shortcut recorder replaces a conflict with a single stroke and cancels in 
         } else { app.shell.key_items.len() }
         assert row < app.shell.key_items.len()
         app.shell.key_row = row
-        app.shell.key_mode = 262
+        app.shell.key_mode = .ChangeShortcut
         app.shell.recording = true
         let tab = capture_shortcut(mut app, "\t", 2)
-        assert tab.op == 0 && app.shell.field == 0 && editing_shortcut(app.shell)
+        assert tab.op == .Idle && app.shell.field == .Idle && editing_shortcut(app.shell)
         let .Some(candidate) = app.shell.key_draft else { assert false; return }
         assert candidate.stroke.key == "\t" && candidate.stroke.mods == 2
         let _ = capture_shortcut(mut app, "c", 1)
         assert !shortcut_save_enabled(app.shell)
         let blocked = capture_shortcut(mut app, "\r", 0)
-        assert blocked.op == 0
+        assert blocked.op == .Idle
         let _ = capture_shortcut(mut app, "y", 1)
         let .Some(draft) = app.shell.key_draft else { assert false; return }
         assert draft.stroke.key == "y" && draft.stroke.mods == 1 && draft.stroke.second.is_empty()
         assert draft.preview.error.is_empty() && draft.preview.query.is_empty()
         let save = capture_shortcut(mut app, "\r", 0)
-        assert save.op == 269 && save.b == 12 && save.a == row
+        assert save.op == .ShortcutOptions && save.b == .SaveShortcut && save.a == value_arg(row)
         let cancel = capture_shortcut(mut app, "\u{1b}", 0)
-        assert cancel.op == 132 && app.shell.shortcuts.rules.is_empty()
+        assert cancel.op == .CancelShortcut && app.shell.shortcuts.rules.is_empty()
     }
 }
 
@@ -219,12 +219,12 @@ test "shortcut rows group menus and expose one reset per changed command" {
     let resets = 0u64
     let keys = 0u64
     for p in f.parts {
-        assert p.op != 261 && p.op != 263 && p.op != 264 && p.op != 265
-        if p.op == 269 { assert p.b != 4 && p.b != 5 && p.b != 20 }
-        if p.op == 267 { assert p.a == 0; resets += 1 }
-        if p.op == 262 {
-            assert p.a != 1 && p.a != 2
-            if p.a == 0 || p.a == 3 { keys += 1 }
+        assert p.op != .EditCondition && p.op != .ChangeChord && p.op != .AddShortcut && p.op != .AddChord
+        if p.op == .ShortcutOptions { assert p.b != .SortShortcuts && p.b != .ShortcutMenu && p.b != .AdvancedShortcuts }
+        if p.op == .RestoreShortcut { assert p.a == .None; resets += 1 }
+        if p.op == .ChangeShortcut {
+            assert p.a != .Value(1) && p.a != .Value(2)
+            if p.a == .None || p.a == .Value(3) { keys += 1 }
         }
     }
     assert resets == 1 && keys == 2
@@ -239,15 +239,15 @@ test "the last shortcut expands inside a compact sheet without activating adjace
     s.cursor = 7
     s.key_row = 7
     s.key_selected = true
-    s.key_mode = 262
+    s.key_mode = .ChangeShortcut
     s.recording = true
     let f = ShellFrame {}
     shortcut_list(mut f, s, area(0.0, 0.0, 458.0, 268.0))
     let cancel = false
     for p in f.parts {
-        assert p.op != 261 && p.op != 262 && p.op != 260 && p.op != 269
+        assert p.op != .EditCondition && p.op != .ChangeShortcut && p.op != .FilterShortcuts && p.op != .ShortcutOptions
         assert p.y >= 0.0 && p.y + p.h <= 268.0
-        if p.op == 132 { cancel = true }
+        if p.op == .CancelShortcut { cancel = true }
     }
     assert cancel && s.offset == 0 && f.field.is_none()
 }

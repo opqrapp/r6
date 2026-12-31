@@ -1,34 +1,35 @@
 namespace outline
 
-priv fn edit_command(mut s: Input, op: u64, a: u64, b: u64, text: str) -> bool {
+priv fn edit_command(mut s: Input, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool {
     if !s.ready || s.base.lines.is_empty() || s.mark.is_some() { return false }
-    if s.base.filtered_empty && op != 44 && op != 48 { return false }
+    if a is .Invalid(_) || b is .Invalid(_) { return false }
+    if s.base.filtered_empty && op != .FindNext && op != .FocusBranch { return false }
     s.replaced = false
     s.slash = .None
-    if op == 40 && a == 3 { return new_outline_row(mut s, true) }
+    if op == .EditRow && a == .NewChild { return new_outline_row(mut s, true) }
     if branch_command(mut s, op, a) is .Some(ok) { return ok }
     match op {
-        40 => row_edit(mut s, a)
-        41 => style_selection(mut s, a, false)
-        42 => toggle_task(mut s, a)
-        43 => fold_selection(mut s, a)
-        44 => find_input(mut s, text, a == 1)
-        45 => inline_command(mut s, a, text)
-        46 => place_selection(mut s, a, b)
-        47 => change_code_language(mut s, text)
-        48 => focus_selection(mut s, a)
-        49 => select_relative(mut s, a)
-        50 => add_sibling(mut s, a == 0)
-        51 => {
+        .EditRow => row_edit(mut s, a)
+        .SetStyle => style_selection(mut s, style_index(a), false)
+        .ToggleTask => toggle_task(mut s, arg_value(a))
+        .Fold => fold_selection(mut s, a)
+        .FindNext => find_input(mut s, text, a == .FindPrevious)
+        .InlineStyle => inline_command(mut s, a, text)
+        .PlaceSelection => place_selection(mut s, arg_value(a), b)
+        .SetLanguage => change_code_language(mut s, text)
+        .FocusBranch => focus_selection(mut s, a)
+        .SelectRelative => select_relative(mut s, a)
+        .AddSibling => add_sibling(mut s, a == .Before)
+        .ToggleFold => {
             let id = s.base.lines[line_at(s.base, s.saved.selection.span.start)].id
             toggle_fold(mut s, id)
         }
-        52 => style_selection(mut s, 0, true)
-        53 => split_code(mut s)
-        54 | 55 => tab_key(mut s, op == 55)
-        56 => paste_clipboard(mut s, text)
-        57 => row_edit(mut s, 10)
-        58 => paste_plain_rows(mut s, text)
+        .ClearStyle => style_selection(mut s, 0, true)
+        .SplitCode => split_code(mut s)
+        .Indent | .Outdent => tab_key(mut s, op == .Outdent)
+        .PasteRich => paste_clipboard(mut s, text)
+        .DeleteRows => row_edit(mut s, .DeleteRows)
+        .PasteRows => paste_plain_rows(mut s, text)
         _ => false
     }
 }

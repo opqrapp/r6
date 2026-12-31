@@ -2,10 +2,9 @@ namespace outline
 
 // Persist the command and argument, never the row's position or translated title.
 // An empty key suppresses a built-in shortcut.
-@derive(std.Json)
 priv struct KeyBinding {
-    op: u64
-    a: u64
+    op: CommandOp
+    a: CommandArg
     key: str
     mods: u64
     second: str = ""
@@ -16,66 +15,66 @@ priv struct KeyBinding {
 
 priv fn default_keys() -> Vec<KeyBinding> {
     [
-        KeyBinding { op: 115, a: 0, key: "n", mods: 1 },
-        KeyBinding { op: 631, a: 0, key: "o", mods: 1 },
-        KeyBinding { op: 599, a: 0, key: "\r", mods: 1 },
-        KeyBinding { op: 233, a: 0, key: "o", mods: 3 },
-        KeyBinding { op: 116, a: 0, key: "n", mods: 5 },
-        KeyBinding { op: 591, a: 0, key: "w", mods: 8 },
-        KeyBinding { op: 591, a: 1, key: "s", mods: 8 },
-        KeyBinding { op: 591, a: 2, key: "l", mods: 3 },
-        KeyBinding { op: 591, a: 3, key: "\u{f700}", mods: 5 },
-        KeyBinding { op: 591, a: 4, key: "\u{f701}", mods: 5 },
-        KeyBinding { op: 49, a: 1, key: "b", mods: 3 },
-        KeyBinding { op: 48, a: 0, key: "\u{f703}", mods: 5 },
-        KeyBinding { op: 593, a: 0, key: "\u{f702}", mods: 5 },
-        KeyBinding { op: 40, a: 12, key: "\u{f703}", mods: 9 },
-        KeyBinding { op: 40, a: 13, key: "\u{f702}", mods: 9 },
-        KeyBinding { op: 40, a: 14, key: "\u{f700}", mods: 9 },
-        KeyBinding { op: 40, a: 15, key: "\u{f701}", mods: 9 },
-        KeyBinding { op: 40, a: 3, key: "\r", mods: 3 },
-        KeyBinding { op: 40, a: 10, key: "k", mods: 3 },
-        KeyBinding { op: 40, a: 19, key: "g", mods: 5 },
-        KeyBinding { op: 43, a: 0, key: "9", mods: 1 },
-        KeyBinding { op: 43, a: 2, key: "9", mods: 5 },
-        KeyBinding { op: 43, a: 3, key: "0", mods: 5 },
-        KeyBinding { op: 594, a: 0, key: "s", mods: 9 },
-        KeyBinding { op: 147, a: 0, key: "f", mods: 1 },
-        KeyBinding { op: 740, a: 0, key: "f", mods: 5 },
-        KeyBinding { op: 112, a: 0, key: "k", mods: 1 },
-        KeyBinding { op: 113, a: 0, key: "p", mods: 3 },
-        KeyBinding { op: 109, a: 6, key: ",", mods: 1 },
-        KeyBinding { op: 130, a: 0, key: "/", mods: 1 },
-        KeyBinding { op: 45, a: 1, key: "b", mods: 1 },
-        KeyBinding { op: 45, a: 2, key: "i", mods: 1 },
-        KeyBinding { op: 44, a: 0, key: "g", mods: 1 },
-        KeyBinding { op: 44, a: 1, key: "g", mods: 3 },
-        KeyBinding { op: 272, a: 0, key: "t", mods: 3 },
-        KeyBinding { op: 106, a: 0, key: "t", mods: 1 },
-        KeyBinding { op: 118, a: 3, key: "=", mods: 1 },
-        KeyBinding { op: 118, a: 2, key: "-", mods: 1 },
-        KeyBinding { op: 118, a: 0, key: "0", mods: 1 },
-        KeyBinding { op: 45, a: 4, key: "x", mods: 3 },
-        KeyBinding { op: 45, a: 8, key: "e", mods: 1 },
-        KeyBinding { op: 148, a: 0, key: "l", mods: 1 },
-        KeyBinding { op: 41, a: 0, key: "0", mods: 3 },
-        KeyBinding { op: 41, a: 1, key: "1", mods: 1 },
-        KeyBinding { op: 41, a: 2, key: "2", mods: 1 },
-        KeyBinding { op: 41, a: 3, key: "3", mods: 1 },
-        KeyBinding { op: 41, a: 4, key: "4", mods: 1 },
-        KeyBinding { op: 41, a: 5, key: "5", mods: 1 },
-        KeyBinding { op: 41, a: 6, key: "6", mods: 1 },
-        KeyBinding { op: 40, a: 9, key: "d", mods: 3 },
-        KeyBinding { op: 109, a: 1, key: "e", mods: 3 },
-        KeyBinding { op: 150, a: 0, key: "m", mods: 3 },
-        KeyBinding { op: 146, a: 0, key: "r", mods: 1 },
-        KeyBinding { op: 103, a: 0, key: "d", mods: 1 },
-        KeyBinding { op: 107, a: 0, key: "\t", mods: 8 },
-        KeyBinding { op: 108, a: 0, key: "\t", mods: 10 }
+        KeyBinding { op: .NewDocument, a: .None, key: "n", mods: 1 },
+        KeyBinding { op: .ChooseFile, a: .None, key: "o", mods: 1 },
+        KeyBinding { op: .NewRow, a: .None, key: "\r", mods: 1 },
+        KeyBinding { op: .OpenLink, a: .None, key: "o", mods: 3 },
+        KeyBinding { op: .NewCollection, a: .None, key: "n", mods: 5 },
+        KeyBinding { op: .SelectText, a: .Word, key: "w", mods: 8 },
+        KeyBinding { op: .SelectText, a: .Sentence, key: "s", mods: 8 },
+        KeyBinding { op: .SelectText, a: .Paragraph, key: "l", mods: 3 },
+        KeyBinding { op: .SelectText, a: .ExpandSelection, key: "\u{f700}", mods: 5 },
+        KeyBinding { op: .SelectText, a: .ContractSelection, key: "\u{f701}", mods: 5 },
+        KeyBinding { op: .SelectRelative, a: .Branch, key: "b", mods: 3 },
+        KeyBinding { op: .FocusBranch, a: .FocusBranch, key: "\u{f703}", mods: 5 },
+        KeyBinding { op: .FocusOut, a: .None, key: "\u{f702}", mods: 5 },
+        KeyBinding { op: .EditRow, a: .Indent, key: "\u{f703}", mods: 9 },
+        KeyBinding { op: .EditRow, a: .Outdent, key: "\u{f702}", mods: 9 },
+        KeyBinding { op: .EditRow, a: .MoveRowsUp, key: "\u{f700}", mods: 9 },
+        KeyBinding { op: .EditRow, a: .MoveRowsDown, key: "\u{f701}", mods: 9 },
+        KeyBinding { op: .EditRow, a: .NewChild, key: "\r", mods: 3 },
+        KeyBinding { op: .EditRow, a: .DeleteRows, key: "k", mods: 3 },
+        KeyBinding { op: .EditRow, a: .GroupRows, key: "g", mods: 5 },
+        KeyBinding { op: .Fold, a: .Collapse, key: "9", mods: 1 },
+        KeyBinding { op: .Fold, a: .CollapseBranch, key: "9", mods: 5 },
+        KeyBinding { op: .Fold, a: .ExpandBranch, key: "0", mods: 5 },
+        KeyBinding { op: .ToggleNavigation, a: .None, key: "s", mods: 9 },
+        KeyBinding { op: .Find, a: .None, key: "f", mods: 1 },
+        KeyBinding { op: .ReplaceInDocument, a: .None, key: "f", mods: 5 },
+        KeyBinding { op: .Search, a: .None, key: "k", mods: 1 },
+        KeyBinding { op: .Palette, a: .None, key: "p", mods: 3 },
+        KeyBinding { op: .Sidebar, a: .Settings, key: ",", mods: 1 },
+        KeyBinding { op: .Shortcuts, a: .None, key: "/", mods: 1 },
+        KeyBinding { op: .InlineStyle, a: .Bold, key: "b", mods: 1 },
+        KeyBinding { op: .InlineStyle, a: .Italic, key: "i", mods: 1 },
+        KeyBinding { op: .FindNext, a: .FindNext, key: "g", mods: 1 },
+        KeyBinding { op: .FindNext, a: .FindPrevious, key: "g", mods: 3 },
+        KeyBinding { op: .ReopenTab, a: .None, key: "t", mods: 3 },
+        KeyBinding { op: .NewTab, a: .None, key: "t", mods: 1 },
+        KeyBinding { op: .Setting, a: .LargerText, key: "=", mods: 1 },
+        KeyBinding { op: .Setting, a: .SmallerText, key: "-", mods: 1 },
+        KeyBinding { op: .Setting, a: .ResetSize, key: "0", mods: 1 },
+        KeyBinding { op: .InlineStyle, a: .Strikethrough, key: "x", mods: 3 },
+        KeyBinding { op: .InlineStyle, a: .InlineCode, key: "e", mods: 1 },
+        KeyBinding { op: .EditLink, a: .None, key: "l", mods: 1 },
+        KeyBinding { op: .SetStyle, a: .Body, key: "0", mods: 3 },
+        KeyBinding { op: .SetStyle, a: .Heading1, key: "1", mods: 1 },
+        KeyBinding { op: .SetStyle, a: .Heading2, key: "2", mods: 1 },
+        KeyBinding { op: .SetStyle, a: .Heading3, key: "3", mods: 1 },
+        KeyBinding { op: .SetStyle, a: .Heading4, key: "4", mods: 1 },
+        KeyBinding { op: .SetStyle, a: .Heading5, key: "5", mods: 1 },
+        KeyBinding { op: .SetStyle, a: .Heading6, key: "6", mods: 1 },
+        KeyBinding { op: .EditRow, a: .DuplicateRows, key: "d", mods: 3 },
+        KeyBinding { op: .Sidebar, a: .Spaces, key: "e", mods: 3 },
+        KeyBinding { op: .AddComment, a: .None, key: "m", mods: 3 },
+        KeyBinding { op: .Refresh, a: .None, key: "r", mods: 1 },
+        KeyBinding { op: .SplitPane, a: .Right, key: "d", mods: 1 },
+        KeyBinding { op: .NextTab, a: .TabOrder, key: "\t", mods: 8 },
+        KeyBinding { op: .PreviousTab, a: .TabOrder, key: "\t", mods: 10 }
     ]
 }
 
-priv fn binding_index(keys: Vec<KeyBinding>, op: u64, a: u64) -> Option<u64> {
+priv fn binding_index(keys: Vec<KeyBinding>, op: CommandOp, a: CommandArg) -> Option<u64> {
     for i in 0..keys.len() {
         if keys[i].op == op && keys[i].a == a { return .Some(i) }
     }
@@ -101,7 +100,7 @@ priv fn effective_keys(s: Shell) -> Vec<KeyBinding> {
 
 // The native menu needs one key and its modifiers, in addition to shortcuts
 // handled directly by the window. Zero removes an unassigned key equivalent.
-priv fn menu_key(s: Shell, op: u64, a: u64) -> u64 {
+priv fn menu_key(s: Shell, op: CommandOp, a: CommandArg) -> u64 {
     if s.key_revision != 0 {
         for row in s.key_items {
             if row.op == op && row.a == a && row.menu != 0 { return row.menu }
@@ -118,7 +117,7 @@ priv fn menu_key(s: Shell, op: u64, a: u64) -> u64 {
     keys[i].mods * 256 + if code > 255 { code << 16 } else { code }
 }
 
-priv fn binding_label(keys: Vec<KeyBinding>, op: u64, a: u64) -> str {
+priv fn binding_label(keys: Vec<KeyBinding>, op: CommandOp, a: CommandArg) -> str {
     let .Some(i) = binding_index(keys, op, a) else { return "" }
     if !keys[i].display.is_empty() {
         let labels = Vec.new<str>()
@@ -145,8 +144,8 @@ priv fn stroke_label(key: str, mods: u64) -> str {
     label
 }
 
-priv fn fixed_command(op: u64) -> bool {
-    op == 140 || op == 141
+priv fn fixed_command(op: CommandOp) -> bool {
+    op == .Save || op == .SaveAs
 }
 
 priv fn key_owner(keys: Vec<KeyBinding>, key: str, mods: u64) -> Option<u64> {
@@ -170,12 +169,12 @@ priv fn restore_bindings(mut shell: Shell, bindings: Vec<KeyBinding>) {
         accepted.push(key.clone())
     }
     // Migrate an older Option-Command-F assignment before enabling new defaults.
-    if binding_index(accepted, 740, 0).is_none() {
+    if binding_index(accepted, .ReplaceInDocument, .None).is_none() {
         let claimed = for key in accepted {
             if key.key == "f" && key.mods == 5 && key.condition == 0 { break true }
         } else { false }
         if claimed {
-            let .Ok(_) = try accepted.insert(0, KeyBinding { op: 740, a: 0, key: "", mods: 0 }) else { return }
+            let .Ok(_) = try accepted.insert(0, KeyBinding { op: .ReplaceInDocument, a: .None, key: "", mods: 0 }) else { return }
         }
     }
     let old = std.mem.replace(mut shell.bindings, move accepted)
@@ -207,13 +206,13 @@ priv fn assign_binding(mut s: Shell, binding: KeyBinding, reset: bool) -> bool {
     true
 }
 
-priv fn key_command(mut s: Shell, op: u64, index: u64) -> bool {
+priv fn key_command(mut s: Shell, op: CommandOp, index: u64) -> bool {
     s.recording = false
     s.key_paused = false
     s.record_chord = false
     s.prefix = ""
     s.key_hint = ""
-    if op == 130 {
+    if op == .Shortcuts {
         blur_field(mut s)
         if !overlay_mode(s) { s.previous = s.sidebar }
         s.cursor = 0
@@ -222,27 +221,27 @@ priv fn key_command(mut s: Shell, op: u64, index: u64) -> bool {
         return true
     }
     if s.sidebar != 14 { return false }
-    if op == 132 { return true }
-    if op == 135 { s.bindings.clear(); return true }
+    if op == .CancelShortcut { return true }
+    if op == .ResetBindings { s.bindings.clear(); return true }
     let commands = palette_actions()
     if index >= commands.len() { return false }
     let action = commands[index].op
     let a = commands[index].a
     if fixed_command(action) { return false }
-    if op == 131 {
+    if op == .RecordShortcut {
         s.recording = true
         s.key_row = index
         s.key_hint = "단축키를 누르세요 · Esc 취소"
         return true
     }
-    if op == 133 {
+    if op == .ShortcutCondition {
         let defaults = default_keys()
         if binding_index(defaults, action, a) is .Some(i) {
             return assign_binding(mut s, defaults[i], true)
         }
         return assign_binding(mut s, KeyBinding { op: action, a, key: "", mods: 0 }, true)
     }
-    if op == 134 { return assign_binding(mut s, KeyBinding { op: action, a, key: "", mods: 0 }, false) }
+    if op == .ClearBinding { return assign_binding(mut s, KeyBinding { op: action, a, key: "", mods: 0 }, false) }
     false
 }
 

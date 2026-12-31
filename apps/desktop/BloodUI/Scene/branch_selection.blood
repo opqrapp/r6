@@ -3,7 +3,7 @@ namespace outline
 priv fn branch_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs { GlyphMeasure } {
     let i = app.active
     if i == 0 { return .None }
-    if e.op == 20 && inside(app, e.x, e.y) {
+    if e.op == .MouseDown && inside(app, e.x, e.y) {
         let x = e.x - app.bounds.x
         let y = e.y - app.bounds.y + app.scroll
         let index = fragment_at_y(app.layout, y)
@@ -39,7 +39,7 @@ priv fn branch_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs
             pin_preview(mut app.shell, id)
             if app.shell.file { app.shell.message = "저장 대기" }
         }
-        if e.op != 28 { reflow(mut app); reveal(mut app) }
+        if e.op != .Copy { reflow(mut app); reveal(mut app) }
     }
     .Some(ok)
 }

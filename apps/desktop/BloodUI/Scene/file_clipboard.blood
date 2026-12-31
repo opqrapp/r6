@@ -6,7 +6,7 @@ priv struct FileCapture { items: Vec<u64>, marker: str }
 priv fn capture_files(mut app: Editor, cut: bool, marker: str) -> bool needs { Store } {
     if app.shell.files.items.is_empty() || marker.is_empty() { return false }
     let capture = FileCapture { items: app.shell.files.items.clone(), marker: marker.clone() }
-    let (ok, result) = request(if cut { 62 } else { 61 }, 0, 0, std.json.encode(capture))
+    let (ok, result) = request(if cut { .CutFiles } else { .CopyFiles }, 0, .None, std.json.encode(capture))
     if !ok { app.shell.message = move result; return false }
     app.shell.files.cut = if cut { app.shell.files.items.clone() } else { [] }
     let verb = if cut { "오려둠" } else { "복사함" }
@@ -14,16 +14,16 @@ priv fn capture_files(mut app: Editor, cut: bool, marker: str) -> bool needs { S
     true
 }
 
-priv fn paste_files(mut app: Editor, service: u64, target: u64, data: str) -> bool needs { Store } {
-    let (ok, result) = request(service, target, 0, data)
+priv fn paste_files(mut app: Editor, service: StoreOp, target: u64, data: str) -> bool needs { Store } {
+    let (ok, result) = request(service, target, .None, data)
     if !ok { app.shell.message = move result; return false }
-    if service == 63 && result == "review" {
+    if service == .PasteFiles && result == "review" {
         app.shell.sidebar = 10
-        return panel_action(mut app, 252, target, data)
+        return panel_action(mut app, .PasteTransfer, target, data)
     }
     let .Ok(ids) = try std.json.decode<Vec<u64>>(result) else { return false }
     if ids.is_empty() { return false }
-    let (loaded, catalog) = request(1, 0, 0, "")
+    let (loaded, catalog) = request(.Catalog, 0, .None, "")
     if !loaded { app.shell.message = move catalog; return false }
     if !apply_catalog(mut app, catalog, false, false) { return false }
     let first = ids[0]
@@ -34,21 +34,21 @@ priv fn paste_files(mut app: Editor, service: u64, target: u64, data: str) -> bo
     true
 }
 
-priv fn file_clipboard(mut app: Editor, op: u64, text: str) -> bool needs { Store } {
+priv fn file_clipboard(mut app: Editor, op: CommandOp, text: str) -> bool needs { Store } {
     let scope = explorer_scope(app)
     if scope == 0 { return false }
-    if op == 553 { select_all_files(mut app.shell); return true }
-    if op == 554 {
-        let _ = request(64, 0, 0, "")
+    if op == .SelectAllFiles { select_all_files(mut app.shell); return true }
+    if op == .CancelFiles {
+        let _ = request(.CancelFiles, 0, .None, "")
         app.shell.files = ExplorerSelection {}
         app.shell.message = ""
         return true
     }
     if !save_all(mut app) { return false }
-    if op == 550 || op == 551 { return capture_files(mut app, op == 551, text) }
-    if op != 552 || scope > 2 || text.is_empty() { return false }
+    if op == .CopyFiles || op == .CutFiles { return capture_files(mut app, op == .CutFiles, text) }
+    if op != .PasteFiles || scope > 2 || text.is_empty() { return false }
     let target = if scope == 1 { 0u64 } else { app.shell.files.items[0] }
-    paste_files(mut app, 63, target, text)
+    paste_files(mut app, .PasteFiles, target, text)
 }
 
 priv fn move_explorer_item(mut app: Editor, source: u64, target: u64) -> bool needs { Store } {
@@ -57,5 +57,5 @@ priv fn move_explorer_item(mut app: Editor, source: u64, target: u64) -> bool ne
     }
     if !save_all(mut app) { return false }
     let ids: Vec<u64> = [source]
-    paste_files(mut app, 65, target, std.json.encode(ids))
+    paste_files(mut app, .MoveFiles, target, std.json.encode(ids))
 }
