@@ -1,6 +1,6 @@
 namespace outline
 
-priv fn shortcut_row_menu(row: ShortcutItem, index: u64) -> Vec<SidebarItem> {
+priv fn shortcut_row_menu(row: ShortcutItem, index: u64, advanced: bool) -> Vec<SidebarItem> {
     let bound = !row.label.is_empty()
     let menu: Vec<SidebarItem> = [
         SidebarItem { title: "명령 ID 복사", op: 269, a: index, b: 8 },
@@ -8,12 +8,13 @@ priv fn shortcut_row_menu(row: ShortcutItem, index: u64) -> Vec<SidebarItem> {
     ]
     if !row.fixed {
         menu.push(SidebarItem {})
-        let title = if bound { "단축키 변경…" } else { "단축키 추가…" }
-        menu.push(SidebarItem { title, op: 262, a: index })
-        if bound { menu.push(SidebarItem { title: "단축키 추가…", op: 264, a: index }) }
+        if !row.chord {
+            let title = if bound { "단축키 변경…" } else { "단축키 지정…" }
+            menu.push(SidebarItem { title, op: 262, a: index })
+        }
         menu.push(SidebarItem { title: "단축키 제거", op: 266, a: index, enabled: bound })
         menu.push(SidebarItem { title: "명령 기본값 복원", op: 267, a: index, enabled: row.reset })
-        menu.push(SidebarItem { title: "when 조건 변경…", op: 261, a: index, enabled: bound })
+        if advanced { menu.push(SidebarItem { title: "적용 조건 변경…", op: 261, a: index, enabled: bound }) }
     }
     menu.push(SidebarItem {})
     menu.push(SidebarItem { title: "같은 단축키 보기", op: 269, a: index, b: 10, enabled: bound })
@@ -39,7 +40,7 @@ priv fn shortcut_row_action(mut app: Editor, index: u64, mode: u64) -> bool need
         return false
     }
     if mode == 11 {
-        let rows = shortcut_row_menu(app.shell.key_items[index], index)
+        let rows = shortcut_row_menu(app.shell.key_items[index], index, app.shell.key_advanced)
         return present_sidebar_menu(mut app, rows)
     }
     if mode == 10 {

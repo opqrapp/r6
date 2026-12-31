@@ -75,13 +75,10 @@ priv fn capture_shortcut(mut app: Editor, key: str, mods: u64) -> Hit needs { St
         return consumed
     }
     let index = app.shell.key_row
-    if key == "\u{1b}" && mods == 0 && clear_shortcut_candidate(mut app.shell) { return consumed }
     if (key == "\u{1b}" && mods == 0) || index >= app.shell.key_items.len() {
-        let _ = key_command(mut app.shell, 132, 0)
-        app.shell.key_draft = .None
-        return consumed
+        return Hit { rect, op: 132 }
     }
-    if key == "\t" && mods == 2 {
+    if key == "\t" && mods == 2 && app.shell.key_advanced {
         return Hit { rect, op: 261, a: index, b: 1 }
     }
     if key == "\r" && mods == 0 {
@@ -89,30 +86,8 @@ priv fn capture_shortcut(mut app: Editor, key: str, mods: u64) -> Hit needs { St
         return Hit { rect, op: 269, a: index, b: 12 }
     }
     if key.is_empty() { return consumed }
-    if app.shell.record_chord && app.shell.prefix.is_empty() {
-        if mods & 9 == 0 && key.len() == 1 {
-            app.shell.key_hint = "첫 키는 ⌘·⌃ 또는 기능 키와 함께 누르세요."
-            return consumed
-        }
-        app.shell.prefix = key.clone()
-        app.shell.prefix_mods = mods
-        app.shell.key_hint = "${stroke_label(key, mods)} 입력됨 · 다음 키를 누르세요."
-        return consumed
-    }
-    let stroke = ShortcutStroke { key: key.clone(), mods }
-    if !app.shell.record_chord && app.shell.key_draft is .Some(first) &&
-       !first.stroke.key.is_empty() && first.stroke.second.is_empty() {
-        stroke = first.stroke.clone()
-        stroke.second = key.clone()
-        stroke.second_mods = mods
-    } else if app.shell.record_chord {
-        stroke.key = app.shell.prefix.clone()
-        stroke.mods = app.shell.prefix_mods
-        stroke.second = key.clone()
-        stroke.second_mods = mods
-    }
     let edit = if app.shell.key_draft is .Some(draft) { draft.clone() } else { new_shortcut_draft(app.shell) }
-    edit.stroke = move stroke
+    edit.stroke = ShortcutStroke { key: key.clone(), mods }
     // A captured gesture is only a proposal. Commit it together with its condition.
     preview_shortcut(app.shell, mut edit)
     app.shell.prefix = ""

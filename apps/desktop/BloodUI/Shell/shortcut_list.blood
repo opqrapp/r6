@@ -44,11 +44,8 @@ priv fn local_shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
         let key = binding_label(keys, cmd.op, cmd.a)
         let text = if active { "입력 대기…" } else if key.is_empty() { "지정하기" } else { key.clone() }
         caption(mut f, box, text, 13.0, ACCENT, true, false)
-        let second = area(x + 1.0, y + 51.0, 70.0, 26.0)
-        caption(mut f, second, "두 키 등록", 12.0, SECONDARY, false, true)
-        f.hits.push(Hit { rect: second, op: 131, a: i, b: 1 })
         if binding_index(keys, cmd.op, cmd.a) is .Some(j) {
-            let condition = area(x + 76.0, y + 51.0, rect.w - 80.0, 26.0)
+            let condition = area(x + 6.0, y + 51.0, rect.w - 12.0, 26.0)
             let title = "조건  ${CONDITIONS[keys[j].condition]}  ›"
             caption(mut f, condition, title, 12.0, SECONDARY, false, true)
             f.hits.push(Hit { rect: condition, op: 133, a: i, b: 1 })
@@ -131,48 +128,68 @@ priv fn shortcut_heading(mut f: ShellFrame, r: Box, title: str) {
     caption(mut f, area(r.x + 22.0, r.y + 15.0, r.w - 44.0, 24.0), title, 17.0, INK, true, false)
 }
 
+priv fn shortcut_filter_button(mut f: ShellFrame, hit: Hit, label: str, active: bool) {
+    fill_shell(mut f, dialog_bezel(hit.rect), if active { ROW_SELECTION } else { TAB_INACTIVE }, 6.0)
+    selection_surface(mut f, hit.rect, false)
+    dialog_label(mut f, hit.rect, label, if active { ACCENT } else { INK })
+    part(mut f, hit, label, BUTTON, active, true)
+}
+
 priv fn shortcut_toolbar(mut f: ShellFrame, s: Shell, r: Box) {
     let x = r.x + 20.0
     let right = r.x + r.w - 20.0
     shortcut_heading(mut f, r, "키보드 단축키")
-    let rect = area(x, r.y + 54.0, r.w - 174.0, 28.0)
+    let toggle = area(right - 80.0, r.y + 12.0, 80.0, 30.0)
+    shortcut_filter_button(mut f, Hit { rect: toggle, op: 269, b: 20 }, "고급 규칙", s.key_advanced)
+    let y = r.y + 53.0
+    let tools = right - if s.key_advanced { 220.0 } else { 150.0 }
+    let rect = area(x, y + 1.0, tools - x - 10.0, 28.0)
     let editing = s.field == 260
+    let mine = s.key_filter == "@source:user"
+    let command = !s.key_advanced && s.key_filter.starts_with("@command:")
+    let empty = if editing { s.query.is_empty() } else { s.key_filter.is_empty() || mine }
     if editing { fill_shell(mut f, inset_box(rect, -2.5), FOCUS, 8.5) }
     raised_surface(mut f, rect, 6.0, CANVAS)
-    if editing { f.field = .Some(rect) }
-    let empty = if editing { s.query.is_empty() } else { s.key_filter.is_empty() }
+    let field = rect
+    if !empty {
+        field.w -= 26.0
+        shortcut_icon(mut f, area(rect.x + field.w, y, 26.0, 30.0), "검색 지우기", "xmark.circle.fill", 269, 0, 0)
+    }
+    if editing { f.field = .Some(field) }
     if !editing || empty {
-        let placeholder = if s.recording { "기록할 키를 누르세요. Esc로 종료합니다." } else { "단축키 검색" }
-        let query = if empty { placeholder } else { s.key_filter.clone() }
-        caption(mut f, area(x + 6.0, rect.y - 1.0, rect.w - 26.0, rect.h), query, 13.0,
+        let query = if empty { "명령 검색" }
+                    else if command && !s.key_results.is_empty() { s.key_items[s.key_results[0]].title.clone() }
+                    else if command { "선택한 명령" }
+                    else { s.key_filter.clone() }
+        caption(mut f, area(x + 6.0, rect.y - 1.0, field.w - 12.0, rect.h), query, 13.0,
                 if empty { SECONDARY } else { INK }, false, false)
     }
-    if !editing { part(mut f, Hit { rect, op: 260 }, "단축키 검색", BUTTON, false, true) }
-    if !empty {
-        shortcut_icon(mut f, area(right - 132.0, r.y + 53.0, 26.0, 30.0), "검색 지우기", "xmark.circle.fill", 269, 0, 0)
-    }
-    let record = area(right - 96.0, r.y + 53.0, 30.0, 30.0)
+    if !editing { part(mut f, Hit { rect: field, op: 260 }, "명령 검색", BUTTON, false, true) }
+    let record = area(tools, y, 76.0, 30.0)
     if s.recording {
-        fill_shell(mut f, record, ROW_SELECTION, 6.0)
-        shortcut_icon(mut f, record, "기록 종료", "keyboard", 260, 0, 0)
-    } else { shortcut_icon(mut f, record, "키 기록 (⌥⌘K)", "keyboard", 269, 0, 3) }
-    let sort = area(right - 64.0, r.y + 53.0, 30.0, 30.0)
-    if s.key_precedence { fill_shell(mut f, sort, ROW_SELECTION, 6.0) }
-    shortcut_icon(mut f, sort, "적용 우선순위로 정렬 (⌥⌘P)", "arrow.up.arrow.down", 269, 0, 4)
-    shortcut_icon(mut f, area(right - 32.0, r.y + 53.0, 30.0, 30.0), "추가 작업", "ellipsis", 269, 0, 5)
-    let y = r.y + r.h - 46.0
-    dialog_button(mut f, Hit { rect: area(right - 88.0, y, 88.0, 30.0), op: 114, b: 1 }, "닫기", true)
-    let hint = if s.key_hint.is_empty() || s.field == 261 { "${s.key_results.len()}개 항목   ·   더블클릭 또는 Return으로 변경 · ⇧Return으로 추가" }
+        shortcut_filter_button(mut f, Hit { rect: record, op: 260 }, "찾기 종료", true)
+    } else { shortcut_filter_button(mut f, Hit { rect: record, op: 269, b: 3 }, "키로 찾기", false) }
+    let user = area(tools + 84.0, y, 66.0, 30.0)
+    shortcut_filter_button(mut f, Hit { rect: user, op: 269, b: flag(!mine) }, "내 변경", mine)
+    if s.key_advanced {
+        let sort = area(right - 64.0, y, 30.0, 30.0)
+        if s.key_precedence { fill_shell(mut f, sort, ROW_SELECTION, 6.0) }
+        shortcut_icon(mut f, sort, "적용 우선순위로 정렬 (⌥⌘P)", "arrow.up.arrow.down", 269, 0, 4)
+        shortcut_icon(mut f, area(right - 32.0, y, 30.0, 30.0), "추가 작업", "ellipsis", 269, 0, 5)
+    }
+    let bottom = r.y + r.h - 46.0
+    dialog_button(mut f, Hit { rect: area(right - 88.0, bottom, 88.0, 30.0), op: 114, b: 1 }, "닫기", true)
+    let width = right - x - 100.0
+    if s.key_undo.is_some() {
+        width -= 94.0
+        dialog_button(mut f, Hit { rect: area(x + width, bottom, 88.0, 30.0), op: 269, b: 21 }, "변경 취소", true)
+    }
+    let hint = if s.key_hint.is_empty() || s.field == 261 { "이 Mac의 모든 닷빔 창에 적용됩니다." }
                else { s.key_hint.clone() }
-    caption(mut f, area(x + 2.0, y - 7.0, r.w - 144.0, 20.0), hint, 12.0, SECONDARY, false, false)
-    caption(mut f, area(x + 2.0, y + 14.0, r.w - 144.0, 20.0), "변경한 단축키는 이 Mac의 모든 닷빔 창에 적용됩니다.", 12.0, SECONDARY, false, false)
+    caption(mut f, area(x + 2.0, bottom, width - 6.0, 30.0), hint, 12.0, SECONDARY, false, false)
 }
 
-priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
-    if s.key_revision == 0 { local_shortcut_list(mut f, s, r); return }
-    if editing_shortcut(s) { shortcut_editor(mut f, s, r); return }
-    shortcut_toolbar(mut f, s, r)
-    let t = shortcut_table(r)
+priv fn shortcut_columns(mut f: ShellFrame, t: ShortcutTable) {
     let body = t.body
     let columns = [t.title, t.binding, t.condition, t.source, body.x + body.w]
     let labels = ["명령", "단축키", "when", "출처"]
@@ -182,17 +199,36 @@ priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
         let cell = area(columns[i], body.y - 30.0, columns[i + 1] - columns[i], 28.0)
         caption(mut f, cell, labels[i], 12.0, SECONDARY, true, false)
     }
+}
+
+priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
+    if s.key_revision == 0 { local_shortcut_list(mut f, s, r); return }
+    let editing = editing_shortcut(s)
+    let t = shortcut_table(r)
+    let compact = editing && t.body.h < 160.0
+    if compact { t.body = inset_box(r, 16.0) }
+    else if editing { shortcut_heading(mut f, r, "키보드 단축키") }
+    else { shortcut_toolbar(mut f, s, r) }
+    let body = t.body
+    if s.key_advanced && !compact { shortcut_columns(mut f, t) }
     if s.key_results.is_empty() {
         caption(mut f, body, "일치하는 단축키가 없습니다.", 13.0, SECONDARY, false, true)
         return
     }
-    let start = shortcut_start(s, t, s.field == 261)
+    let start = shortcut_start(s, t, editing || s.field == 261)
     let end = shortcut_end(s, t, start)
     let y = body.y
     for i in start..end {
+        if !s.key_advanced && (i != start || !compact) {
+            if i != start { y += shortcut_group_gap(s, i) }
+            if i == start || shortcut_group_gap(s, i) > 0.0 {
+                let category = s.key_items[s.key_results[i]].category.clone()
+                caption(mut f, area(body.x + 8.0, y - 28.0, body.w - 16.0, 28.0), category, 12.0, SECONDARY, true, false)
+            }
+        }
         let h = shortcut_row_height(s, t, i)
         draw_shortcut_row(mut f, s, t, area(body.x, y, body.w, h), i)
         y += h
     }
-    if s.system_scroll { side_scrollbar(mut f, body, s.key_results.len(), end - start, start) }
+    if !editing && s.system_scroll { side_scrollbar(mut f, body, s.key_results.len(), end - start, start) }
 }

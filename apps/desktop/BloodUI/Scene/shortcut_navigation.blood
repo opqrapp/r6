@@ -47,8 +47,8 @@ priv fn shortcut_move(mut app: Editor, e: Event) -> bool needs { Store, GlyphMea
         if !app.shell.key_selected || app.shell.cursor >= app.shell.key_results.len() { return true }
         let index = app.shell.key_results[app.shell.cursor]
         if index >= app.shell.key_items.len() || app.shell.key_items[index].fixed { return true }
-        let adding = e.a != 0 && !app.shell.key_items[index].label.is_empty()
-        return invoke(mut app, if adding { 264 } else { 262 }, index, 0, "")
+        if app.shell.key_items[index].chord || e.a != 0 { return true }
+        return invoke(mut app, 262, index, 0, "")
     }
     let search = app.shell.field == 260
     if search && !invoke(mut app, 128, 0, 0, "") { return true }
@@ -61,7 +61,6 @@ priv fn shortcut_navigation(mut app: Editor, e: Event) -> Option<bool> needs { S
     if e.op == 36 { return .Some(open_shortcut_menu(mut app, e)) }
     if app.shell.recording {
         if e.op == 5 && app.shell.key_mode == 269 { return .Some(invoke(mut app, 260, 0, 0, "")) }
-        if !app.shell.key_paused && e.op == 5 && clear_shortcut_candidate(mut app.shell) { return .Some(true) }
         return .None
     }
     if app.shell.field == 261 && e.op == 24 && editing_shortcut(app.shell) && !app.shell.key_paused {

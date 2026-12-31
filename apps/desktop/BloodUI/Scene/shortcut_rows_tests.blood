@@ -16,7 +16,7 @@ test "shortcut table owns its search, removal and context keys without editing a
     assert search.op == 260
     let .Some(fixed) = shortcut_table_key(s, "\u{7f}", 1) else { assert false; return }
     assert fixed.op == 0
-    let menu = shortcut_row_menu(s.key_items[1], 1)
+    let menu = shortcut_row_menu(s.key_items[1], 1, false)
     for item in menu { assert item.op == 269 || item.op == 0 }
     s.cursor = 1
     let .Some(remove) = shortcut_table_key(s, "\u{7f}", 1) else { assert false; return }
@@ -33,6 +33,7 @@ priv fn shortcut_table_fixture() -> Shell {
     let s = shell_fixture()
     s.sidebar = 14
     s.key_revision = 1
+    s.key_advanced = true
     for i in 0..8 {
         let label = if i % 2 == 0 { "⌘O" } else { "⌘K A" }
         let row = ShortcutItem {
@@ -93,7 +94,7 @@ test "shortcut table restores the exact rule and rejects corrupt search results 
     assert s.field == 0 && s.cursor == 1 && s.offset == 1
 }
 
-test "shortcut table recording groups two keys and isolates sheet commands from documents" {
+test "shortcut search recording groups two keys and isolates sheet commands from documents" {
     let s = shortcut_table_fixture()
     let first = recorded_search_stroke(mut s, "k", 1)
     let chord = recorded_search_stroke(mut s, "a", 2)
@@ -127,7 +128,7 @@ test "shortcut table pauses per-rule conditions until cancelled or committed" {
     assert s.key_items[1].whenDraft.is_empty()
 }
 
-test "shortcut table resumes recorder with edited condition and clears candidate on first Escape" {
+test "shortcut table resumes recorder with edited condition and retains its candidate" {
     let s = shortcut_table_fixture()
     s.key_mode = 262
     s.key_row = 2
@@ -139,11 +140,8 @@ test "shortcut table resumes recorder with edited condition and clears candidate
     s.query = "editorTextFocus"
     assert resume_shortcut(mut s)
     assert s.field == 0 && s.recording && shortcut_candidate(s)
-    assert clear_shortcut_candidate(mut s)
-    assert !shortcut_candidate(s) && !clear_shortcut_candidate(mut s)
     assert shortcut_condition_edit(mut s, 2, true) == "editorTextFocus"
 }
-
 
 test "switching windows pauses the binding editor until explicit resume and preserves its candidate" {
     let s = shortcut_table_fixture()
@@ -193,9 +191,6 @@ test "shortcut table conflict preview blocks save and links to the matching comm
     let paused = shell_frame(s, 1060.0, 740.0)
     for p in paused.parts { assert p.op != 269 || p.b != 14 }
     assert resume_shortcut(mut s) && !shortcut_save_enabled(s)
-    assert clear_shortcut_candidate(mut s)
-    let .Some(cleared) = s.key_draft else { assert false; return }
-    assert cleared.preview.query.is_empty() && cleared.preview.error.is_empty()
 }
 
 test "the shortcut table draws a one point accent border only while the list has focus" {
@@ -211,4 +206,92 @@ test "the shortcut table draws a one point accent border only while the list has
     let search = ShellFrame {}
     draw_shortcut_row(mut search, s, t, line, 0)
     assert search.draws[0].color == ROW_SELECTION
+}
+
+test "shortcut recorder replaces a conflict with a single stroke and cancels in one Escape" {
+    provide { Store } {
+        let app = empty_editor()
+        app.shell.sidebar = 14
+        app.shell.key_revision = Store.shortcut_revision()
+        app.shell.shortcuts = default_shortcuts(shortcut_commands(palette_actions(), default_keys()), false)
+        app.shell.key_items = binding_items(app.shell.shortcuts)
+        let row = for i in 0..app.shell.key_items.len() {
+            if app.shell.key_items[i].id == "file.chooseFile" { break i }
+        } else { app.shell.key_items.len() }
+        assert row < app.shell.key_items.len()
+        app.shell.key_row = row
+        app.shell.key_mode = 262
+        app.shell.recording = true
+        for advanced in [false, true] {
+            app.shell.key_advanced = advanced
+            let tab = capture_shortcut(mut app, "\t", 2)
+            assert (tab.op == 261) == advanced
+            let _ = capture_shortcut(mut app, "c", 1)
+            assert !shortcut_save_enabled(app.shell)
+            let blocked = capture_shortcut(mut app, "\r", 0)
+            assert blocked.op == 0
+            let _ = capture_shortcut(mut app, "y", 1)
+            let .Some(draft) = app.shell.key_draft else { assert false; return }
+            assert draft.stroke.key == "y" && draft.stroke.mods == 1 && draft.stroke.second.is_empty()
+            assert draft.preview.error.is_empty() && draft.preview.query.is_empty()
+            let save = capture_shortcut(mut app, "\r", 0)
+            assert save.op == 269 && save.b == 12 && save.a == row
+            let cancel = capture_shortcut(mut app, "\u{1b}", 0)
+            assert cancel.op == 132 && app.shell.shortcuts.rules.is_empty()
+        }
+    }
+}
+
+test "simple shortcut rows group menus and expose one reset per changed command" {
+    let s = shortcut_table_fixture()
+    s.key_advanced = false
+    s.key_items[0].reset = true
+    s.key_items[0].expression = "editorTextFocus"
+    s.key_items[1].reset = true
+    s.key_items[1].chord = true
+    s.key_items[2].category = "편집"
+    s.key_items[2].fixed = true
+    s.key_items[3].label = ""
+    let t = shortcut_table(area(0.0, 0.0, 610.0, 308.0))
+    assert shortcut_end(s, t, 0) == 2 && shortcut_begin(s, t, 3) == 1
+    let f = ShellFrame {}
+    shortcut_list(mut f, s, area(0.0, 0.0, 610.0, 540.0))
+    let resets = 0u64
+    let keys = 0u64
+    for p in f.parts {
+        assert p.op != 261 && p.op != 263 && p.op != 264 && p.op != 265
+        if p.op == 267 { assert p.a == 0; resets += 1 }
+        if p.op == 262 {
+            assert p.a != 1 && p.a != 2
+            if p.a == 0 || p.a == 3 { keys += 1 }
+        }
+    }
+    assert resets == 1 && keys == 2
+    let scope = for d in f.draws { if d.text == "본문" { break true } } else { false }
+    assert scope
+}
+
+test "the last shortcut expands inside a compact sheet without activating adjacent rows" {
+    assert shortcut_scope("") == "항상"
+    assert shortcut_scope("editorLangId == swift") == "editorLangId == swift"
+    let s = shortcut_table_fixture()
+    s.cursor = 7
+    s.key_row = 7
+    s.key_selected = true
+    s.key_mode = 262
+    s.recording = true
+    for advanced in [false, true] {
+        s.key_advanced = advanced
+        let f = ShellFrame {}
+        shortcut_list(mut f, s, area(0.0, 0.0, 458.0, 268.0))
+        let cancel = false
+        let condition = false
+        for p in f.parts {
+            if p.op == 261 { condition = true }
+            assert p.op != 262 && p.op != 260 && p.op != 269
+            assert p.y >= 0.0 && p.y + p.h <= 268.0
+            if p.op == 132 { cancel = true }
+        }
+        assert cancel && s.offset == 0 && condition == advanced
+    }
 }

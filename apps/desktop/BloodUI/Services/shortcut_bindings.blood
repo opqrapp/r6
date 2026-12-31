@@ -68,7 +68,7 @@ priv fn binding_items(bindings: ShortcutBindings) -> Vec<ShortcutItem> {
             op: cmd.op, a: cmd.a, index, menu: row.menu, label, exactQuery: exact,
             title: cmd.title.clone(), id: cmd.id.clone(), category: cmd.category.clone(),
             expression: row.expression.clone(), fixed: cmd.fixed, custom: row.custom,
-            reset: shortcut_customized(bindings, cmd.id)
+            reset: shortcut_customized(bindings, cmd.id), chord: !row.stroke.second.is_empty()
         })
     }
     items

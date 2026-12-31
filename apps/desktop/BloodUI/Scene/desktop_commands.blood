@@ -147,6 +147,7 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
     if op >= 509 && op <= 519 { return find_action(mut app, op, a, b) }
     if op >= 260 && op <= 269 { return shortcut_action(mut app, op, a, b) }
     if op == 130 { return open_shortcut_settings(mut app) }
+    if op == 132 && app.shell.sidebar == 14 { return cancel_shortcut_recording(mut app.shell) }
     if op == 114 && app.shell.field == 261 {
         app.shell.key_paused = false
         app.shell.key_draft = .None

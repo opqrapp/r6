@@ -9,6 +9,8 @@ priv fn leave_modal(mut s: Shell) {
     s.key_paused = false
     s.key_draft = .None
     s.key_mode = 0
+    s.key_origin = .None
+    s.key_undo = .None
     s.key_hint = ""
     s.controls.active = false
     s.held = .None
@@ -20,13 +22,24 @@ priv fn modal_activate(mut app: Editor, p: Part) -> bool needs { Store, GlyphMea
     if mode == 23 { return transfer_choice(mut app, p.op, p.a) }
     if mode == 11 && p.op == 130 && p.a > 0 {
         let i = p.a - 1
-        if i >= app.shell.key_items.len() { return false }
+        if i >= app.shell.key_items.len() || app.docs[0].input.mark.is_some() { return false }
+        let choices = shell_choices(app.shell)
+        // Reopen-tab and reopen-document can point at the same binding.
+        if p.b >= choices.len() || command_binding(app.shell, choices[p.b]) != .Some(i) { return false }
+        let origin = ShortcutOrigin { query: app.shell.query.clone(), cursor: p.b, offset: app.shell.offset }
         let query = "@command:${app.shell.key_items[i].id}"
         leave_modal(mut app.shell)
         if !invoke(mut app, 130, 0, 0, "") { return false }
         finish_shortcut_field(mut app.shell)
         let ok = search_shortcuts(mut app.shell, query)
         app.shell.key_selected = ok && !app.shell.key_results.is_empty()
+        if ok && app.shell.key_results.len() == 1 {
+            let index = app.shell.key_results[0]
+            if !app.shell.key_items[index].fixed && !app.shell.key_items[index].chord {
+                app.shell.key_origin = .Some(move origin)
+                return invoke(mut app, 262, index, 0, "")
+            }
+        }
         reflow(mut app)
         return ok
     }

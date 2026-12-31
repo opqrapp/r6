@@ -1,0 +1,46 @@
+namespace outline
+
+// Native menus return asynchronously. Bind confirmation to the revision that
+// supplied the command name and impact, even if another window edits the list.
+priv fn shortcut_confirmation(s: Shell, op: u64, index: u64) -> Vec<SidebarItem> {
+    let summary = "전체 단축키 설정 ${s.shortcuts.rules.len()}개를 지웁니다."
+    let action = "모든 명령을 기본값으로 복원"
+    if op != 268 {
+        if index >= s.key_items.len() { return [] }
+        let item: view ShortcutItem = s.key_items[index]
+        if item.fixed || item.index >= s.shortcuts.rows.len() { return [] }
+        if op == 266 {
+            let scope = shortcut_scope(item.expression)
+            summary = "‘${item.title}’ · $scope · ${item.label}"
+            action = "이 단축키 해제"
+        } else {
+            if op != 267 || !item.reset { return [] }
+            let count = 0u64
+            for rule in s.shortcuts.rules { if rule.id == item.id { count += 1 } }
+            let cmd = s.shortcuts.rows[item.index].command
+            let label = shortcut_label(s.shortcuts.commands[cmd].stroke, true)
+            let target = if label.is_empty() { "미지정" } else { label.clone() }
+            summary = "‘${item.title}’의 사용자 규칙 ${count}개를 지웁니다."
+            action = "이 명령 복원 · $target"
+        }
+    }
+    [
+        SidebarItem { title: summary, enabled: false },
+        SidebarItem { title: action, op, a: index, b: s.key_revision },
+        SidebarItem { title: "취소", op: 269, b: 22 }
+    ]
+}
+
+priv fn confirm_shortcut(mut app: Editor, op: u64, index: u64) -> bool {
+    let items = shortcut_confirmation(app.shell, op, index)
+    present_sidebar_menu(mut app, items)
+}
+
+priv fn undo_shortcut(mut app: Editor) -> bool needs { Store } {
+    if app.shell.key_revision != Store.shortcut_revision() { return false }
+    let .Some(rules) = app.shell.key_undo else { return false }
+    // Replay the snapshot as on load, without inheriting later default-key removals.
+    let defaults = default_shortcuts(app.shell.shortcuts.commands, app.shell.shortcuts.sync)
+    let .Ok(previous) = try build_shortcuts(defaults, rules, true) else { return false }
+    commit_shortcuts(mut app, move previous, false)
+}
