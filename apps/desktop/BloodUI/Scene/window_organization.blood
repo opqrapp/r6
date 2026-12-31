@@ -136,7 +136,7 @@ priv fn bind_window(mut app: Editor) -> bool needs { Store } {
     let selected = app.shell.catalog.selected
     let (ok, data) = request(.BindWindow, organization, .Value(space), std.text.show(selected))
     app.unbound = !ok
-    app.writable = ok && data == "1" && !no_workspace(app.shell.catalog)
+    app.writable = ok && data == "1" && !no_workspace(app.shell.catalog) && tab_access_ready(app.shell)
     if ok && data == "2" { app.catalog_stale = true }
     if !ok && !data.is_empty() { app.shell.message = move data }
     ok
@@ -194,6 +194,7 @@ priv fn enter_window(mut app: Editor, id: u64) -> bool needs { Store, GlyphMeasu
     let space = scope_space(app.shell.catalog)
     let selected = app.shell.catalog.selected
     if !show_window(mut app, id) { return false }
+    if !tab_access_ready(app.shell) { app.writable = false }
     if !app.ready || app.locked || app.shell.file || !rebinds(app.shell.catalog, organization, space, selected) { return true }
     let bound = bind_window(mut app)
     if app.switching || (bound && !app.catalog_stale) { return true }
@@ -251,7 +252,7 @@ priv fn adopt_organization(mut app: Editor, organization: u64) -> bool needs { S
     let unread = preferences_unread(app)
     let installed = install_organization(mut app, move catalog)
     assert installed
-    app.writable = access == "1" && !no_workspace(app.shell.catalog)
+    app.writable = access == "1" && !no_workspace(app.shell.catalog) && tab_access_ready(app.shell)
     // The workspace went away meanwhile: read the organization's list again.
     app.catalog_stale = access == "2"
     app.shell.message = ""

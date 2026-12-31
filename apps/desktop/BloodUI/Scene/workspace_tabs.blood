@@ -22,6 +22,11 @@ priv fn other_space(s: Shell, id: u64) -> bool {
     s.catalog.entries[i].parent == u64.MAX
 }
 
+// A grant for the bound workspace never authorizes a tab of another workspace.
+priv fn tab_access_ready(s: Shell) -> bool {
+    s.catalog.heldDocuments.is_none() && !other_space(s, s.catalog.selected)
+}
+
 priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     let selected = app.shell.catalog.selected
     reset_previews(mut app, catalog)
@@ -67,7 +72,20 @@ priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
 
 priv fn follow_tab_store(mut app: Editor) -> bool needs { Store } {
     let id = app.shell.catalog.selected
-    if app.shell.file || id == 0 || !other_space(app.shell, id) { return true }
+    if app.shell.file { return true }
+    // Keep retry and navigation available without following an unverified tab.
+    if app.shell.catalog.heldDocuments.is_some() {
+        app.writable = false
+        return true
+    }
+    if id == 0 || !other_space(app.shell, id) { return true }
+    // After verification the original workspace may still have edits to save.
+    // Stay read-only until the user returns to their tab and saves them there.
+    if !app.writable {
+        for doc in app.docs {
+            if pending(doc) && !foreign_document(app, doc.id) { return true }
+        }
+    }
     if app.switching || !save_all(mut app) { return false }
     preferences(mut app, true)
     let (ok, data) = request(.FollowTab, id, .None, "")

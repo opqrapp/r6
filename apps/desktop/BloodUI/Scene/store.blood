@@ -138,8 +138,8 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         if !refresh { mark_scopes_stale(mut app) }
         catalog.selected = app.shell.catalog.selected
         app.shell.catalog = move catalog
-        if no_workspace(app.shell.catalog) { app.writable = false }
         prune_missing(mut app)
+        if no_workspace(app.shell.catalog) || !tab_access_ready(app.shell) { app.writable = false }
         // Layouts kept in an organization the account lost never return.
         if forget_lost_organizations(mut app) { collect_documents(mut app) }
         refresh_names(mut app)
@@ -259,7 +259,7 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         changed = true
     }
     // A window without its own bound workspace never takes another's access.
-    let writable = state.writable && !app.unbound && !no_workspace(app.shell.catalog)
+    let writable = state.writable && !app.unbound && !no_workspace(app.shell.catalog) && tab_access_ready(app.shell)
     if app.writable != writable { changed = true }
     app.writable = writable
     if app.switching && app.panel_pending { return poll_panel(mut app) }

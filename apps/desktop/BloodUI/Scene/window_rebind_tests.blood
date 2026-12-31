@@ -79,3 +79,50 @@ test "local typing skips other organizations only when their catalogs are curren
         assert refresh_peers(app, .Insert) && refresh_peers(app, .Focus)
     }
 }
+
+test "an organization reply invalidates sibling catalogs even when the revoked window reads first" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, other) = company_windows()
+        app.stashes.clear()
+        app.docs.push(Buffer { id: 21, input: ready_input("일정") })
+        app.docs.push(Buffer { id: 31, input: ready_input("취소된 본문") })
+        assert show_window(mut app, other) && open_tab(mut app.shell, 31, app.shell.active, false)
+        assert show_window(mut app, 0)
+        app.shell.catalog.entries.push(Entry { id: 31, name: "취소", parent: u64.MAX, kind: 1 })
+        assert open_tab(mut app.shell, 31, app.shell.active, false)
+        assert select_tab(mut app.shell, local_tab(app.shell, 21))
+        read_workspace(mut app.shell)
+        app.shell.find.rows[0].title = "취소된 본문"
+        app.shell.find.identities = ["31:1"]
+        // The request started on 31. The user has since changed both tab and tool.
+        app.panel_pending = true
+        app.panel_document = 31
+        app.requested_panel = .Some(.Organizations)
+        expect_store(.PollPanel, 31, .Panel(.Organizations), "")
+        reply_store(r#"{"rows":[{"title":"기획"}]}"#)
+        assert poll_panel(mut app) && StoreScript.finish() == 0
+        assert app.catalog_stale && app.scopes[0].stale
+
+        expect_store(.BindWindow, 9, .Value(14), "31")
+        reply_store("2")
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"","selected":0,"entries":[],"activeOrganization":9}"#)
+        expect_store(.CancelSpacePreview, 0, .Value(other), "")
+        expect_store(.RetainOpen, 0, .None, "[21,31,13]")
+        assert enter_window(mut app, other) && StoreScript.finish() == 0
+        assert tab_count(app.shell) == 0 && buffer_index(app, 31).is_some()
+
+        expect_store(.BindWindow, 9, .Value(13), "21")
+        reply_store("1")
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"일정","selected":21,"entries":[{"id":21,"parent":0,"kind":1,"name":"일정"}],"activeOrganization":9,"activeSpace":13,"spaces":[{"id":13,"organization":9,"group":"","name":"일정","canTransfer":false}]}"#)
+        expect_store(.CancelSpacePreview, 0, .None, "")
+        expect_search_cancel(0)
+        expect_store(.RetainOpen, 0, .None, "[21,13]")
+        assert enter_window(mut app, 0) && StoreScript.finish() == 0
+        assert !app.catalog_stale && app.shell.catalog.selected == 21 && app.writable
+        assert local_tab(app.shell, 31) == 0 && buffer_index(app, 31).is_none()
+        assert forgot_results(app.shell) && !draws_text(app, "취소된 본문")
+    }
+}
