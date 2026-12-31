@@ -15,17 +15,19 @@ test "shortcut groups round trip their panel hit indices and reject invalid hits
 test "shortcut groups keep related commands adjacent without reordering the binding results" {
     let s = shortcut_table_fixture()
     s.key_items[0].category = "개요"
-    s.key_items[0].id = "outline.collapseRow"
+    s.key_items[0].op = .Fold
+    s.key_items[0].a = .Collapse
     s.key_items[1].category = "개요"
-    s.key_items[1].id = "outline.newRow"
+    s.key_items[1].op = .NewRow
     s.key_items[2].category = "행 및 가지"
-    s.key_items[2].id = "r6.command.43.4"
+    s.key_items[2].op = .Fold
+    s.key_items[2].a = .CollapseAll
     s.key_items[2].label = ""
-    s.key_results = [1, 0, 2, 3]
+    s.key_results = [1, 2, 0, 3]
     reveal_shortcut_group(mut s, 0)
     let lines = shortcut_lines(s)
     assert lines.len() == 6 && lines[0].group == .Outline && lines[0].count == 3
-    assert lines[1].pos == .Some(1) && lines[2].pos == .Some(2) && lines[3].pos == .Some(0)
+    assert lines[1].pos == .Some(2) && lines[2].pos == .Some(1) && lines[3].pos == .Some(0)
     assert lines[4].group == .Files && lines[5].pos == .Some(3)
     assert s.key_results[0] == 1
     s.key_panel.assigned = true

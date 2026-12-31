@@ -115,15 +115,26 @@ priv struct ShortcutLine {
 // Keep related commands from different menus together. The original position
 // breaks ties so two conditions on one command keep their binding order.
 priv fn shortcut_priority(row: ShortcutItem, group: ShortcutGroup) -> u64 {
-    match row.id {
-        "outline.collapseRow" | "search.open" => 0
-        "outline.expandRow" | "search.currentDocument" => 1
-        "outline.collapseCompletely" | "r6.command.44.0" => 2
-        "outline.expandCompletely" | "r6.command.44.1" => 3
-        "r6.command.43.4" => 4
-        "r6.command.43.5" => 5
-        "r6.command.51.0" => 6
-        _ => if group == .Format && row.label.is_empty() { 8 } else { 7 }
+    let fallback = if group == .Format && row.label.is_empty() { 8u64 } else { 7u64 }
+    match row.op {
+        .Fold => match row.a {
+            .Collapse => 0
+            .Expand => 1
+            .CollapseBranch => 2
+            .ExpandBranch => 3
+            .CollapseAll => 4
+            .ExpandAll => 5
+            _ => fallback
+        }
+        .Search => 0
+        .Find => 1
+        .FindNext => match row.a {
+            .FindNext => 2
+            .FindPrevious => 3
+            _ => fallback
+        }
+        .ToggleFold => 6
+        _ => fallback
     }
 }
 
