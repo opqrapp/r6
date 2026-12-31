@@ -26,3 +26,51 @@ test "only live windows, kept layouts and unfinished edits retain their handles"
         assert !retained_handles(mut app).contains(77)
     }
 }
+
+test "closing a window clears only its own search even after the panel closed" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for pending in [false, true] {
+            let app = empty_editor()
+            app.ready = true
+            app.unbound = true
+            app.shell.find.ticket = 71
+            let other = create_window(mut app)
+            assert other != 0 && show_window(mut app, other)
+            app.shell.find.ticket = 72
+            app.shell.find.pending = pending
+            expect_store(.CancelSearch, other, .Cancel(.Clear), "")
+            expect_store(.RetainOpen, 0, .None, "[]")
+            let handle = std.hot.box_new(move app)
+            assert close_window(handle, other) && StoreScript.finish() == 0
+            let kept = std.hot.try_with_box<Editor, bool>(handle) { editor =>
+                editor.window == 0 && editor.windows.is_empty() && editor.shell.find.ticket == 71
+            } ?? false
+            assert kept && std.hot.try_box_drop<Editor>(handle)
+        }
+    }
+}
+
+test "an asynchronous switch between tabless workspaces releases the previous handle" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.settings_read = true
+        app.shell.catalog = organization_catalog(9, 13, 0)
+        app.panel_pending = true
+        app.switching = true
+        app.requested_panel = .Some(.Workspace)
+        assert tab_count(app.shell) == 0 && retained_handles(mut app) == [13]
+        expect_store(.PollPanel, 0, .Panel(.Workspace), "")
+        reply_store(r#"{"switched":true}"#)
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"기록","selected":0,"entries":[],"activeOrganization":9,"activeSpace":14}"#)
+        expect_store(.ListPins, 0, .None, "")
+        expect_store(.Poll, 0, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[14]")
+        assert poll_panel(mut app) && StoreScript.finish() == 0
+        assert !app.switching && !app.panel_pending && app.shell.catalog.activeSpace == 14
+        assert tab_count(app.shell) == 0 && app.shell.catalog.selected == 0
+    }
+}

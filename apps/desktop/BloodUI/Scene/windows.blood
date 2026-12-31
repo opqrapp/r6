@@ -271,6 +271,8 @@ pub fn close_window(h: u64, id: u64) -> bool needs { Store, GlyphMeasure } {
         if !enter_window(mut app, 0) { return false }
         let .Some(i) = window_index(app, id) else { return false }
         let .Some(old) = app.windows.try_remove(i) else { return false }
+        // A closed search panel can still own a Find Next ticket and its worker.
+        let _ = request(.CancelSearch, id, .Cancel(.Clear), "")
         // Reopen Closed Tab never brings another workspace's document here.
         if same_scope(old.shell.catalog, app.shell.catalog) {
             for pane in old.shell.panes {

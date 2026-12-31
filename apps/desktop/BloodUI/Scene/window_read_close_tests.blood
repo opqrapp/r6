@@ -156,6 +156,7 @@ test "closing the window that owns the read stops it while that window is live a
         let previews = !app.windows[0].shell.catalog.spaces.is_empty() || !app.shell.spaceTree.openSpaces.is_empty()
         expect_store(.CloseOrganizationRead, 0, .Panel(.Organizations), "")
         reply_store("1")
+        expect_store(.CancelSearch, other, .Cancel(.Clear), "")
         if previews { expect_store(.CancelSpacePreview, 0, .Value(other), "") }
         expect_store(.RetainOpen, 0, .None, std.json.encode(ids))
         let handle = std.hot.box_new(move app)

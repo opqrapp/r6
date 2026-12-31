@@ -116,6 +116,8 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     if result.switched {
         let editing = app.space_intent != .Idle
         if !switch_workspace(mut app, result.jump, editing || result.openedFile != 0) { return false }
+        // Without a document jump, even a tabless switch must release the previous workspace.
+        if result.jump == 0 { collect_documents(mut app) }
         if editing { return resume_space_action(mut app, result.activatedItem) }
         if result.openedFile != 0 {
             let opened = shell_action(mut app, .OpenDocument, value_arg(result.openedFile), .None)
