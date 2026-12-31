@@ -99,7 +99,7 @@ static NSString *plain(id value) {
                  e.op == HGDeleteTo || e.op == HGPaste || e.op == HGNewline;
     [self scheduleCompletionAfterTyping:ok && typed];
     [self paint];
-    [self scheduleBlink];
+    if (!viewOnly || e.op == HGBlink) [self scheduleBlinkAfterInput:e.op != HGBlink];
     [self updateMenus];
     if (hg_query(self.handle, HGEffect)) [self runEffect];
     syncWorkspaceWindows(self, e.op);
@@ -139,13 +139,13 @@ static NSString *plain(id value) {
     }];
 }
 
-- (void)scheduleBlink {
+- (void)scheduleBlinkAfterInput:(BOOL)input {
     [_timer invalidate];
     _timer = nil;
     uint64_t delay = hg_query(self.handle, HGBlinkDelay);
     if (!delay || delay == UINT64_MAX) return;
     __weak HGInputView *weakView = self;
-    _timer = [NSTimer scheduledTimerWithTimeInterval:delay / 1000.0 repeats:NO block:^(__unused NSTimer *timer) {
+    _timer = [NSTimer scheduledTimerWithTimeInterval:(input ? 2 : 1) * delay / 1000.0 repeats:NO block:^(__unused NSTimer *timer) {
         [weakView send:(HGEvent){.op = HGBlink} text:nil];
     }];
 }

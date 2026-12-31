@@ -14,7 +14,7 @@ priv enum CommandArg {
     ControlFirst, ControlLast, ControlActivate, ControlCancel,
     ControlMenu,
     DisconnectLink, BackTab, IncreaseIndent, DecreaseIndent, BackgroundSave,
-    ModifiersChanged, Focused, PreciseScroll, ClassicScroll, PointerActive, ShiftReturn,
+    ModifiersChanged, Focused, PreciseScroll, ClassicScroll, PointerActive, ShiftReturn, OptionReturn,
     NewChild, DuplicateRows, DeleteRows, NewRowBelow, Indent, Outdent, MoveRowsUp, MoveRowsDown,
     GroupRows,
     Body, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Quote, NumberedList, Task,

@@ -95,7 +95,7 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
         }
     }
     if focused && blink && selected.span.len == 0 && !branch_mode(input) {
-        let box = caret_box(layout, edge)
+        let box = caret_box(layout, edge, selected.affinity)
         let rect = area(box.x, box.y + dy, box.w, box.h)
         out.push(Draw { rect, row_id: layout.lines[fragment_at(layout, edge)].row.id, radius: 0.75, color: if field { ACCENT } else { INSERTION_ORANGE } })
     }

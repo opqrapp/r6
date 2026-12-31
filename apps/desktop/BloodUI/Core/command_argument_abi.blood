@@ -11,7 +11,12 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
         }
         .Poll => optional_flag(raw, .ClassicScroll)
         .Refresh => optional_flag(raw, .Spaces)
-        .Newline => optional_flag(raw, .ShiftReturn)
+        .Newline => match raw {
+            0 => .None
+            1 => .ShiftReturn
+            2 => .OptionReturn
+            _ => .Invalid(raw)
+        }
         .Tab => optional_flag(raw, .BackTab)
         .Autosave => optional_flag(raw, .BackgroundSave)
         .DragTick => optional_flag(raw, .ModifiersChanged)

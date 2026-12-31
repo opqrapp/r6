@@ -1,8 +1,12 @@
 namespace outline
 
+// At a soft wrap one UTF-16 position can end a line or start the next.
+@derive(Copy, Eq)
+priv enum Affinity { Downstream, Upstream }
+
 // Selection offsets are UTF-16. anchor is either endpoint of span, or MAX when detached.
 @derive(Copy, Eq)
-priv struct Selection { span: Span, anchor: u64 = u64.MAX }
+priv struct Selection { span: Span, anchor: u64 = u64.MAX, affinity: Affinity = .Downstream }
 
 priv struct Snapshot {
     // Only retained undo/redo entries carry their outline selection.

@@ -99,6 +99,12 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
         if key == 15 { return flag(app.shell.night) }
         if !editable_area(app) { return if key == 2 { u64.MAX } else { 0 } }
         if key == 6 { return app.layout.length }
+        // Keyboard word commands resume the parked section before applying Cocoa's offset.
+        if key == 93 || key == 94 || key == 95 {
+            let selection = current_selection(app.docs[app.active].input)
+            if app.docs[app.active].parked is .Some(parked) { selection = current_selection(parked) }
+            return movement_origin(selection, key == 94, key == 93)
+        }
         if (key == 4 || key == 5) && retained_step(app.docs[app.active], key == 5) { return 1 }
         input_query(app.docs[app.active].input, key, app.focused)
     } ?? u64.MAX
@@ -116,7 +122,7 @@ priv fn input_query(s: Input, key: u64, focused: bool) -> u64 {
         4 => flag(s.mark.is_some() || !s.prior.is_empty())
         5 => flag(s.mark.is_none() && !s.future.is_empty())
         7 => active_end(selected)
-        8 => if focused && selected.span.len == 0 && s.mark.is_none() { 530 } else { 0 }
+        8 => if focused && !branch_mode(s) && selected.span.len == 0 && s.mark.is_none() { 500 } else { 0 }
         _ => u64.MAX
     }
 }
@@ -143,6 +149,10 @@ pub fn editor_text(h: u64, key: u64, mut out: [u8]) -> u64 {
             return rich_clipboard(app.docs[app.active], key == 7 || branch_mode(app.docs[app.active].input))
         }
         if key == 85 { return app.shell.catalog.workspace.clone() }
+        if key == 93 && editable_area(app) {
+            if app.docs[app.active].parked is .Some(parked) { return requested_text(parked, false) }
+            return requested_text(app.docs[app.active].input, false)
+        }
         if key == 2 { return document_name(app.shell, app.shell.catalog.selected) }
         if key == 3 && app.active > 0 { return document_data(app.docs[app.active].input) }
         if key == 1 && editable_area(app) {
@@ -168,11 +178,12 @@ pub fn editor_rect(h: u64, start: u64, len: u64, mut out: [f64]) -> bool needs {
     if out.len() < 6 { return false }
     let result = std.hot.try_with_box_mut<Editor, Vec<f64>>(h) { mut app =>
         if !editable_area(app) { return [] }
-        let at = active_end(current_selection(app.docs[app.active].input))
+        let selected = current_selection(app.docs[app.active].input)
+        let at = active_end(selected)
         let through = if start <= app.layout.length { start } else { at }
         let scroll = app.scroll
         ensure_layout(mut app, scroll, through)
-        let (rect, span) = first_rect(app.layout, Span { start, len }, at)
+        let (rect, span) = first_rect(app.layout, Span { start, len }, at, selected.affinity)
         [rect.x + origin_x(app), rect.y + displayed_input(app).y - app.scroll, rect.w, rect.h, span.start.to_f64(), span.len.to_f64()]
     } ?? []
     result.len() == 6 && std.slice.copy_from(mut out, result) == 6

@@ -39,7 +39,7 @@ priv fn slide_age(now: u64, start: u64) -> f64 {
 }
 
 priv fn advance_caret(mut caret: CaretMotion, now: u64) {
-    if caret.click is .Some(t) && slide_age(now, t) >= 300.0 { caret.click = .None }
+    if caret.click is .Some(t) && slide_age(now, t) >= 150.0 { caret.click = .None }
     let i = caret.impulses.len()
     while i > 0 {
         i -= 1
@@ -53,14 +53,17 @@ priv fn caret_target(app: Editor) -> Option<Box> {
     if !app.focused || !motion_allowed(app) { return .None }
     let input: view Input = app.docs[app.active].input
     if branch_mode(input) || input.saved.selection.span.len != 0 { return .None }
-    let box = caret_box(app.layout, input.saved.selection.span.start)
+    let box = caret_box(app.layout, input.saved.selection.span.start, input.saved.selection.affinity)
     let point = Box { x: box.x + app.bounds.x, y: box.y + app.bounds.y - app.scroll, ..box }
     if !within(app.bounds, point.x, point.y + point.h * 0.5) { return .None }
     .Some(point)
 }
 
 priv fn begin_caret(mut motion: EditorMotion, old: Option<Box>, target: Option<Box>, e: Event, click: bool) {
-    if click && target.is_some() {
+    // Line and document jumps land immediately, with the same brief pulse as a click.
+    let jump = e.op == .VisualMove && (e.arg == .VisualLineStart || e.arg == .VisualLineEnd) ||
+               e.op == .Move && (e.arg == .MoveDocumentStart || e.arg == .MoveDocumentEnd)
+    if (click || jump) && target.is_some() {
         motion.caret = CaretMotion { click: .Some(motion.now) }
         return
     }
@@ -82,9 +85,10 @@ priv fn begin_caret(mut motion: EditorMotion, old: Option<Box>, target: Option<B
         return
     }
     let repeated = !motion.caret.impulses.is_empty()
-    let duration = if typing { if repeated { 42.0 } else { 55.0 } }
+    let duration = if typing { if repeated { 42.0 } else { 60.0 } }
                    else if repeated { 60.0 }
-                   else { std.f64.min(125.0, 75.0 + (dx * dx + dy * dy).sqrt() * 0.2) }
+                   else if vertical { 125.0 }
+                   else { 75.0 }
     // Bound a burst of synthetic key repeats, never queue delayed moves.
     if motion.caret.impulses.len() >= 16 { let _ = motion.caret.impulses.try_remove(0) }
     motion.caret.impulses.push(CaretImpulse { start: motion.now, duration, dx, dy })
@@ -94,7 +98,7 @@ priv fn shown_caret(motion: EditorMotion, target: Box) -> Box {
     let result = target
     if motion.caret.click is .Some(start) {
         let t = slide_age(motion.now, start)
-        let phase = if t < 100.0 { t / 100.0 } else if t < 170.0 { 1.0 } else { (300.0 - t) / 130.0 }
+        let phase = 1.0 - t / 150.0
         let extra = target.h * 0.2 * timing_curve(phase, 0.42, 0.0, 0.58, 1.0)
         result.h += extra
         result.y -= extra * 0.5

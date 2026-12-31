@@ -38,6 +38,7 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .DecreaseIndent => 0
         .DisconnectLink | .BackTab | .IncreaseIndent | .BackgroundSave |
         .ModifiersChanged | .Focused | .PreciseScroll | .ClassicScroll | .PointerActive | .ShiftReturn => 1
+        .OptionReturn => 2
         .NewChild => 3
         .DuplicateRows => 9
         .DeleteRows => 10
