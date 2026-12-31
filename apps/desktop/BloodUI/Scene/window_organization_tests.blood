@@ -245,3 +245,22 @@ test "replacing previews keeps tab positions in both another window and a stashe
         assert n != 0 && app.docs[n].offset == 40.0 && app.docs[n].input.saved.selection.span == caret_at(3)
     }
 }
+
+test "switching windows at the view limit retains the destination tab position" {
+    provide { GlyphMeasure } {
+        let (app, window) = resume_fixture()
+        app.locked = false
+        let destination = local_tab(app.windows[0].shell, 3)
+        assert open_tab(mut app.shell, 2, app.shell.active, false)
+        let fresh = current_tab(app.shell)
+        app.active = buffer_index(app, 2) ?? 0
+        app.view_tab = fresh
+        app.scroll = 57.0
+        assert app.active != 0 && move_input(mut app.docs[app.active].input, 2, .MoveCaret)
+        for i in 0..125 { app.views.push(resume_view(1000 + i, 2, 0.0, 0)) }
+        assert app.window == window && app.views.len() == 128
+        assert show_window(mut app, 0) && current_tab(app.shell) == destination
+        assert resume_view_at(app.views, destination, 12.0, 1)
+        assert resume_view_at(app.views, fresh, 57.0, 2)
+    }
+}

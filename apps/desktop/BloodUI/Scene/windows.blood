@@ -71,8 +71,9 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     if id == app.window { return true }
     let .Some(i) = window_index(app, id) else { return false }
     share_unread(mut app)
-    let .Some(other) = app.windows.try_remove(i) else { return false }
+    // View cleanup must still see the destination window's tabs.
     remember_view(mut app)
+    let .Some(other) = app.windows.try_remove(i) else { return false }
     std.mem.swap(mut app.window, mut other.id)
     std.mem.swap(mut app.width, mut other.width)
     std.mem.swap(mut app.height, mut other.height)
