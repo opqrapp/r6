@@ -74,7 +74,29 @@ priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply)
     b.offline = false
     b.auth.invitations = reply.invites
     if changed { b.access_revision += 1 }
+    // Workspaces this account lost close where they are open before the choices drop them.
+    forfeit_lost_spaces(mut b)
     rebuild_choices(mut b)?
+}
+
+// A panel 4 profile whose workspace list could not be read. Lost memberships
+// close at once, as a full refresh closes them. A new or changed role waits for
+// the next full refresh, which lists that organization's workspaces with it, so
+// no window chooses it as an empty organization.
+priv fn apply_known_profile(mut b: Backend, profile: AccountProfile)
+    needs { Disk, SQLite, Workers, AuthHost } fails { Issue } {
+    let before = b.profile.organizations.len()
+    let known = profile.clone()
+    known.organizations = []
+    for group in profile.organizations {
+        let same = org_member(b.profile, group.id) is .Some(old) && old.role == group.role
+        if same { known.organizations.push(group.clone()) }
+    }
+    refresh_profile(mut b, known)?
+    forfeit_lost_spaces(mut b)
+    rebuild_choices(mut b)?
+    assert b.profile.organizations.len() <= before
+    assert b.active == 0 || org_member(b.profile, org_bound(b)).is_some()
 }
 
 priv fn start_library_worker(mut b: Backend, task: LibraryTask) -> u64 needs { Workers } fails { Issue } {
@@ -107,9 +129,11 @@ priv fn start_library(mut b: Backend, app: AppPaths) needs { Disk, Defaults, Wor
     b.library = load_library(app, b.api, b.suite)?
     b.available = []
     b.trash = []
+    // A retry or a new login closes what the fresh profile and denials no longer list.
+    forfeit_lost_spaces(mut b)
     rebuild_choices(mut b)?
     let cached = primary_key(b)
-    if b.offline && cached != 0 { activate_choice(mut b, cached)?; return }
+    if b.offline && cached != 0 { org_restore(mut b, cached)?; return }
     let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "initial" }
     b.startup = start_library_worker(mut b, task)?
     b.startup_stage = "initial"
@@ -141,7 +165,7 @@ priv fn poll_library(mut b: Backend)
         let cached = primary_key(b)
         if b.startup_stage == "initial" && cached != 0 && login_connection_lost(error.code) {
             b.offline = true
-            activate_choice(mut b, cached)?
+            org_restore(mut b, cached)?
             return
         }
         if cached != 0 && (error.code == 403 || error.code == 404) {
@@ -172,5 +196,6 @@ priv fn poll_library(mut b: Backend)
     }
     if !reply.path.is_empty() { install_download(mut b, id, reply.path)? }
     save_denied(b)?
-    activate_choice(mut b, id)?
+    // The personal default is ready. Return to the last explicitly chosen organization.
+    org_restore(mut b, id)?
 }

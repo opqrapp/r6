@@ -18,6 +18,7 @@ priv fn search_title_preview(mut b: Backend, handle: u64, value: str)
     let id = uuid_for(b, handle)
     let owner = space_for(b, handle)
     if id.is_empty() || owner == 0 { fail find_changed() }
+    org_check(b, b.spaces[space_index(b, owner)?])?
     let space = open_cached_space(mut b, owner)?
     let target = read_find_target(mut b, space, id, false)?
     render_find_result(mut b, session, .None, move target)?

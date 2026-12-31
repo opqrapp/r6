@@ -4,6 +4,7 @@ priv fn admin_pending(mut b: Backend, task: LibraryTask) -> str needs { Workers 
     b.admin.stage = task.action.clone()
     b.admin.revision = b.access_revision
     b.admin.active = b.active
+    b.admin.organization = org_bound(b)
     b.admin.worker = start_library_worker(mut b, task)?
     std.json.encode(PanelState { pending: true })
 }
@@ -31,13 +32,31 @@ priv fn recovery_path(b: Backend, path: str) -> str needs { Disk } fails { Issue
     path.clone()
 }
 
+// Only op 753 crosses an organization boundary, and op 754 remembers it once the
+// window installed it. A new organization's company workspace is registered
+// without moving the window that created it.
 priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> str
     needs { SQLite, Disk, Workers, Defaults, RankEntropy } fails { Issue } {
     if b.active == key || b.saving != 0 { fail invalid_entry() }
+    let found = b.spaces[space_index(b, key)?].clone()
+    if query.command == 753 {
+        let .Some(group) = org_for_handle(b, query.target) else { fail lost_org_issue() }
+        if group.id != found.org { fail other_org_issue() }
+    } else if !org_matches(b, found) {
+        if query.panel == 4 && query.command == 154 {
+            organization_cancel(mut b)
+            return company_created(query.text)
+        }
+        fail other_org_issue()
+    }
     let next = open_cached_space(mut b, key)?
     let result = if query.command == 254 || query.command == 255 { resolve_preview(b, query, next)? }
                  else { PanelState { switched: true } }
+    if query.command == 753 { park_active(mut b) }
     activate_choice(mut b, key)?
+    // An op 753 window ends its search (op 52) once it installed the choice. One
+    // that fails to open there binds back and still opens its results with ⌘G.
+    if query.command != 753 { cancel_search(mut b, query.window, 1) }
     std.json.encode(result)
 }
 
@@ -56,14 +75,19 @@ priv fn begin_admin(mut b: Backend, document: u64, query: PanelRequest) -> str
         task.action = "recover"
         task.id = current_space(b)?.remote
         task.path = recovery_path(b, query.text)?
-    } else if op == 162 || op == 254 || op == 255 || op == 239 {
+    } else if op == 162 || op == 254 || op == 255 || op == 239 || op == 753 {
         let key = query.target
         if op == 239 {
             key = requested_copy_key(mut b, query.text)?
             if key == b.active { return admin_rows(mut b, document) }
         }
+        if op == 753 {
+            key = org_choice_space(b, query)?
+            if key == 0 || key == b.active { return org_chosen(mut b, query, key)? }
+        }
         let space = b.spaces[space_index(b, key)?].clone()
         if key == b.active { fail invalid_entry() }
+        if op != 753 { org_check(b, space)? }
         if b.offline {
             if space.root.is_empty() || space.remote.is_empty() { fail invalid_entry() }
             return switch_admin_target(mut b, query, key)?
@@ -97,10 +121,10 @@ priv fn admin_after_refresh(mut b: Backend, query: PanelRequest, document: u64) 
     } else {
         let .Some(remote) = target.remote else { fail invalid_entry() }
         if query.command == 542 {
-            if current_space(b)?.remote == remote.id {
-                let fallback = primary_key(b)
-                if fallback == 0 || fallback == b.active { fail invalid_entry() }
-                let _ = open_cached_space(mut b, fallback)?
+            if b.active != 0 && current_space(b)?.remote == remote.id {
+                let fallback = trash_fallback(b, remote.id)
+                if fallback == b.active || (fallback == 0 && org_bound(b).is_empty()) { fail invalid_entry() }
+                if fallback != 0 { let _ = open_cached_space(mut b, fallback)? }
             }
             prepare_trash(mut b, remote)?
         }
@@ -110,12 +134,21 @@ priv fn admin_after_refresh(mut b: Backend, query: PanelRequest, document: u64) 
     admin_pending(mut b, task)?
 }
 
+// Stay in the window's organization after trashing its workspace: open the
+// organization's default or first cached one, or keep it bound with none.
+priv fn trash_fallback(b: Backend, remote: str) -> u64 {
+    let org = org_bound(b)
+    if org.is_empty() { return primary_key(b) }
+    org_space(b, org, 0, true, remote)
+}
+
 priv fn remove_open_copies(mut b: Backend, remote: str) -> bool
     needs { SQLite, Workers, Disk, Defaults, RankEntropy } fails { Issue } {
     let switched = false
-    if current_space(b)?.remote == remote {
-        let key = primary_key(b)
-        activate_choice(mut b, key)?
+    if b.active != 0 && current_space(b)?.remote == remote {
+        let key = trash_fallback(b, remote)
+        let org = org_bound(b)
+        if key == 0 && !org.is_empty() { org_enter(mut b, org)? } else { activate_choice(mut b, key)? }
         switched = true
     }
     let remaining = Vec.new<Workspace>()
@@ -132,6 +165,7 @@ priv fn remove_open_copies(mut b: Backend, remote: str) -> bool
             }
         }
         release_choice(space)
+        let _ = b.parked_spaces.remove(space.key)
     }
     b.spaces = move remaining
     switched
@@ -169,7 +203,7 @@ priv fn accept_admin(mut b: Backend, query: PanelRequest, document: u64, reply: 
             b.offline = true
             if query.command == 0 || query.command == 544 { return admin_rows(mut b, document) }
         }
-        if b.admin.stage == "trash" {
+        if b.admin.stage == "trash" && b.active != 0 {
             let current = b.active
             sync_start(mut b, current)?
         }
@@ -216,7 +250,10 @@ priv fn admin_poll(mut b: Backend, document: u64) -> str
     let .Some(reply) = library_reply(b.admin.worker)? else { return std.json.encode(PanelState { pending: true }) }
     b.admin.worker = 0
     defer { if b.admin.worker == 0 { release_admin_leases(mut b.admin) } }
-    if b.admin.active != b.active || b.admin.revision != b.access_revision { fail revision_conflict() }
+    // The reply belongs to the window that asked. Another bound window drops it instead of switching.
+    if b.admin.active != b.active || b.admin.organization != org_bound(b) || b.admin.revision != b.access_revision {
+        fail revision_conflict()
+    }
     let .Some(query) = b.admin.query.clone() else { fail invalid_entry() }
     accept_admin(mut b, query, document, reply)?
 }

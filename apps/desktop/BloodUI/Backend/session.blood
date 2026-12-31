@@ -39,6 +39,12 @@ priv struct Backend {
     spaces: Vec<Workspace> = []
     active: u64 = 0
     selected: u64 = 0
+    // The bound window's organization. It stays set when no workspace is open.
+    organization: str = ""
+    // Workspaces left across an organization boundary that another window may still show.
+    // Never released by op 19. shortcut: op 752 carries no window ID, so a closed window's
+    // workspace stays open until logout or removal; send the window ID if this grows costly.
+    parked_spaces: Set<u64> = Set.new<u64>()
     access_revision: u64 = 0
     offline: bool = false
     paused: bool = false
@@ -78,5 +84,9 @@ priv fn space_index(b: Backend, key: u64) -> u64 fails { Issue } {
 
 priv fn current_space(b: Backend) -> Workspace fails { Issue } {
     if b.phase != "ready" { fail Issue { message: if b.message.is_empty() { "로그인이 필요합니다." } else { b.message.clone() } } }
+    if b.active == 0 && !b.organization.is_empty() {
+        fail Issue { message: "이 조직에서 연 워크스페이스가 없습니다. 워크스페이스를 선택하세요." }
+    }
+    if b.active == 0 && !b.spaces.is_empty() { fail Issue { message: "조직을 먼저 선택하세요." } }
     b.spaces[space_index(b, b.active)?].clone()
 }

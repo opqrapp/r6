@@ -46,7 +46,7 @@ priv fn find_destination(mut b: Backend, doc: FindDocument)
     -> Workspace needs { Disk, SQLite, RankEntropy, Defaults } fails { Issue } {
     let key = 0u64
     for candidate in b.spaces {
-        if find_source_id(candidate) == doc.workspace {
+        if find_source_id(candidate) == doc.workspace && org_matches(b, candidate) {
             if key != 0 { fail find_revoked() }
             key = candidate.key
         }

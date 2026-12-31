@@ -51,10 +51,12 @@ priv fn explorer_items(mut b: Backend, space: Workspace, move entries: Vec<Works
     (items, welcome)
 }
 
-priv fn explorer_spaces(mut b: Backend) -> Vec<ExplorerSpace> {
+// Without an organization scope list every organization; otherwise only that one.
+priv fn explorer_spaces(mut b: Backend, org: str) -> Vec<ExplorerSpace> {
     let result = Vec.new<ExplorerSpace>()
     let groups = b.profile.organizations.clone()
     for group in groups {
+        if !org.is_empty() && group.id != org { continue }
         let title = organization_title(b.profile, group)
         let personal = b.profile.personal == group.id
         let organization = space_handle(mut b, group.id)
@@ -75,7 +77,9 @@ priv fn explorer_spaces(mut b: Backend) -> Vec<ExplorerSpace> {
 }
 
 priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Disk, Defaults } fails { Issue } {
+    if b.active == 0 && b.phase == "ready" && org_scoped(b) { return org_catalog(mut b) }
     let space = current_space(b)?
+    let scope = if org_scoped(b) { space.org.clone() } else { "" }
     let entries = db_explorer_entries(space)?
     let (items, welcome) = explorer_items(mut b, space, move entries)
     if selected != 0 { b.selected = selected }
@@ -90,7 +94,7 @@ priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Di
     // Keep inactive tab titles available without presenting their files in the
     // active workspace tree. The sentinel is not a selectable folder handle.
     for cached in b.spaces {
-        if cached.db == 0 || cached.key == space.key { continue }
+        if cached.db == 0 || cached.key == space.key || (!scope.is_empty() && cached.org != scope) { continue }
         let retained = for handle in b.documents.keys_view() { if space_for(b, handle) == cached.key { break true } } else { false }
         if !retained { continue }
         if !cached.server.is_empty() { check_copy(cached, b.api.user)? }
@@ -105,10 +109,13 @@ priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Di
     let title = if b.example { "검색 예시 · ${space.name}" } else if space.recovery {
         "${space.name} (비교용 사본)"
     } else { space.name.clone() }
-    let spaces = explorer_spaces(mut b)
+    let spaces = explorer_spaces(mut b, scope)
     let active = if space.recovery || spaces.is_empty() { 0u64 } else { space.key }
+    let organization = if scope.is_empty() { 0u64 } else { space_handle(mut b, scope) }
+    let choices = org_choices(mut b)
+    // The starter company is another organization. Open it only by an explicit choice.
     let starter = 0u64
-    if !space.recovery && space.default_space && space.org == b.profile.personal && !b.library.starter_company.is_empty() {
+    if scope.is_empty() && !space.recovery && space.default_space && space.org == b.profile.personal && !b.library.starter_company.is_empty() {
         for company in b.spaces {
             if company.remote == b.library.starter_company && company.org != space.org && !company.recovery {
                 starter = company.key
@@ -116,7 +123,9 @@ priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Di
             }
         }
     }
+    let recovery = if space.recovery { space.key } else { 0u64 }
     let catalog = Catalog { welcome, starterCompany: starter, workspace: title, selected: b.selected, entries: items, activeSpace: active, spaces,
+                            recoverySpace: recovery, activeOrganization: organization, organizationChoices: choices,
                             synced: sync_binding(space.db)?.is_some(), account: b.profile.email.clone(), badge: b.auth.badge.clone() }
     std.json.encode(catalog)
 }

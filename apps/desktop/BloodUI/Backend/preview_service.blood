@@ -65,12 +65,24 @@ priv fn finish_preview_read(mut b: Backend, space: Workspace, mut job: PreviewRe
 priv fn sidebar_preview(mut b: Backend, op: u64, key: u64, window: u64) -> str
     needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
     let scope = "$window:$key"
+    if op == 646 && key == 0 {
+        // Key zero closes every preview this window opened, including a closed window's.
+        let prefix = "$window:"
+        for name in b.previews.keys() {
+            if !name.starts_with(prefix) { continue }
+            if b.previews.remove(name) is .Some(old) && old.job != 0 { worker_cancel(old.job) }
+        }
+        return ""
+    }
     if op == 644 || op == 646 {
         if b.previews.remove(scope) is .Some(old) && old.job != 0 { worker_cancel(old.job) }
         if op == 646 { return "" }
     }
     let space = b.spaces[space_index(b, key)?].clone()
     if space.key == b.active || space.recovery { fail invalid_entry() }
+    org_check(b, space)?
+    // Without a workspace the window is bound by its chosen organization alone. Recheck the membership.
+    if b.active == 0 && org_scoped(b) && org_member(b.profile, space.org).is_none() { fail lost_org_issue() }
     if op == 644 {
         if space.remote.is_empty() { fail Issue { message: "등록 대기 중 · 메뉴에서 다시 시도하세요." } }
         let job = PreviewRead { job: 0, space: key, revision: b.access_revision }

@@ -10,6 +10,7 @@ priv fn open_search_panel(mut b: Backend, document: u64, request: PanelRequest)
         b.opening_search = .Some(request.clone())
     } else if state.switched {
         let key = space_for(b, state.jump)
+        org_check(b, b.spaces[space_index(b, key)?])?
         activate_choice(mut b, key)?
         b.selected = state.jump
     }
@@ -22,7 +23,8 @@ priv fn backend_panel(mut b: Backend, op: u64, document: u64, panel: u64, data: 
     if op == 21 {
         if panel == 3 {
             let .Some(query) = std.mem.replace(mut b.opening_search, .None) else { return "" }
-            if b.search_document != document { return remote_rows([]) }
+            // A pending open is dropped, never applied, when another window's search is bound.
+            if b.search_document != document || !search_reply_bound(b, query) { return remote_rows([]) }
             return open_search_panel(mut b, document, query)?
         }
         if panel == 10 && !transfer_active(b) {
@@ -48,6 +50,33 @@ priv fn backend_panel(mut b: Backend, op: u64, document: u64, panel: u64, data: 
     organization_panel(mut b, op, document, panel, data)?
 }
 
+// A window without a workspace reaches only documents another window keeps open,
+// in an open store of an organization this account still belongs to and may read.
+priv fn check_open_elsewhere(b: Backend, handle: u64) fails { Issue } {
+    assert b.active == 0
+    if handle == 0 || !b.documents.contains(handle) { fail invalid_entry() }
+    let space = b.spaces[space_index(b, space_for(b, handle))?]
+    if space.db == 0 { fail invalid_entry() }
+    if !space.org.is_empty() && org_member(b.profile, space.org).is_none() { fail lost_org_issue() }
+    if !space.remote.is_empty() && b.library.denied.contains(space.remote) { fail account_authentication() }
+}
+
+// Op 755: a window closing during its organization read (panel 4, 8 or 9) stops
+// only that read. The app polls one panel request at a time and sends this only
+// while the closing window owns it, in that window's binding. "1" means no read
+// is left, so a late reply never reaches another window. "0" means a change or
+// a company workspace runs and keeps its reply. Transfers and switches go on.
+priv fn close_organization_read(mut b: Backend, panel: u64) -> str needs { Workers } fails { Issue } {
+    if panel != 4 && panel != 8 && panel != 9 { fail invalid_account() }
+    if b.auth.remote.changing || !b.auth.remote.company.is_empty() { return "0" }
+    if b.auth.remote.job == 0 { return "1" }
+    if b.auth.remote.panel != panel { return "0" }
+    worker_cancel(b.auth.remote.job)
+    b.auth.remote = OrganizationSession {}
+    assert b.auth.remote.job == 0 && b.auth.remote.panel == 0
+    "1"
+}
+
 priv fn backend_call(mut b: Backend, op: u64, a: u64, c: u64, value: str) -> str
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText }
     fails { Issue } {
@@ -64,6 +93,9 @@ priv fn backend_call(mut b: Backend, op: u64, a: u64, c: u64, value: str) -> str
         }
         return backend_catalog(mut b, 0)?
     }
+    if op == 752 { return rebind_window(mut b, a, c, value)? }
+    if op == 754 { return confirm_org_choice(b, a, c)? }
+    if op == 755 { return close_organization_read(mut b, c)? }
     if b.example {
         if op == 630 { return find_example_settings() }
         if op == 23 || op == 24 || op == 28 { return "" }
@@ -78,7 +110,14 @@ priv fn backend_call(mut b: Backend, op: u64, a: u64, c: u64, value: str) -> str
     }
     if op == 654 { return collect_save(mut b, a, c == 1)? }
     if op == 702 || op == 703 { return attachment_service(mut b, op, a, c, value)? }
-    let _ = current_space(b)?
+    // A window bound to an organization without a workspace can still choose, create and close.
+    let unbound = b.active == 0 && b.phase == "ready" && org_scoped(b)
+    // It has no layout or pins to read or store. Loading them must not report an error.
+    if unbound && (op == 23 || op == 24) { return "" }
+    if unbound && op == 69 { return "[]" }
+    // Another window's open document still rereads a remote change (op 17) and relabels its links (op 31).
+    if unbound && (op == 17 || op == 31) { check_open_elsewhere(b, a)? }
+    else if !unbound || !org_free_op(op) { let _ = current_space(b)? }
     if op == 729 || op == 730 { return resume_edits(mut b, a, op == 730)? }
     if op >= 725 && op <= 728 { return backend_slide(mut b, a, op, c == 1, value)? }
     if op >= 720 && op <= 724 { return backend_section(mut b, a, op)? }

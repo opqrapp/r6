@@ -1,0 +1,145 @@
+namespace outline
+
+// Windows share one backend. Before AppKit addresses another window, op 752
+// binds that window's workspace, organization and selection. Binding reopens
+// only the window's own workspace when op 19 released it, and never cancels
+// another window's search, save, preview or panel.
+
+priv struct WindowBinding { key: u64, org: str, selected: u64, gone: bool = false, reopen: bool = false }
+
+// Remember the outgoing selection. Sync continues only for retained tabs; a
+// parked workspace resumes syncing when its window is bound again.
+priv fn leave_active_space(mut b: Backend, next: u64) needs { Workers } fails { Issue } {
+    if b.active == 0 || b.active == next { return }
+    let prior = b.active
+    let previous = space_index(b, prior)?
+    b.spaces[previous].selection = b.selected
+    let retained = for id in b.documents.keys_view() { if space_for(b, id) == prior { break true } } else { false }
+    if !retained { sync_stop(mut b, prior) }
+}
+
+// Windows of one organization share its workspace. When this window crosses an
+// organization boundary, another window may still show the one it leaves.
+priv fn park_active(mut b: Backend) {
+    let prior = b.active
+    if prior != 0 { let _ = b.parked_spaces.insert(prior) }
+    assert prior == 0 || b.parked_spaces.contains(prior)
+}
+
+// Bind an organization without a workspace. Its hidden default is never reused.
+priv fn org_enter(mut b: Backend, org: str) needs { Workers } fails { Issue } {
+    leave_active_space(mut b, 0)?
+    private_stop(mut b)
+    discussion_stop(mut b)
+    organization_cancel(mut b)
+    b.active = 0
+    b.selected = 0
+    b.organization = org.clone()
+    b.paused = false
+    b.sync.status = ""
+    b.phase = "ready"
+    b.message = ""
+    b.changed = true
+    assert b.active == 0 && b.organization == org
+}
+
+// Ops that work in a bound organization without an open workspace. Previews
+// (644, 645) still pass org_check, so an unchosen window or another organization fails.
+// Op 52 ends the search a window kept until it installed an empty organization.
+priv fn org_free_op(op: u64) -> bool {
+    op == 19 || op == 20 || op == 21 || op == 28 || op == 29 || op == 45 || op == 52 || op == 287 || op == 288 ||
+    op == 644 || op == 645 || op == 646 || op == 647 || op == 656
+}
+
+priv fn window_binding(b: Backend, org: u64, key: u64, selected: u64) -> WindowBinding fails { Issue } {
+    let group = org_for_handle(b, org)
+    if org != 0 && group.is_none() { fail lost_org_issue() }
+    let space = key
+    // Recovery copies and single-store modes have no explorer handle. Use the selected document's store.
+    if space == 0 && selected != 0 {
+        let owner = space_for(b, selected)
+        if (try space_index(b, owner)) is .Ok(i) && b.spaces[i].db != 0 && (b.spaces[i].recovery || !org_scoped(b)) {
+            space = owner
+        }
+    }
+    if space == 0 {
+        if !org_scoped(b) {
+            let current = if space_for(b, b.selected) == b.active { b.selected } else { 0u64 }
+            return WindowBinding { key: b.active, org: b.organization.clone(), selected: current }
+        }
+        let .Some(chosen) = group else { return WindowBinding { key: 0, org: "", selected: 0 } }
+        return WindowBinding { key: 0, org: chosen.id.clone(), selected: 0 }
+    }
+    // A trashed or denied workspace is gone: its window lists its organization again.
+    let gone = if (try space_index(b, space)) is .Ok(at) {
+        !b.spaces[at].remote.is_empty() && b.library.denied.contains(b.spaces[at].remote)
+    } else { true }
+    if gone {
+        let .Some(chosen) = group else { fail invalid_entry() }
+        return WindowBinding { key: 0, org: chosen.id.clone(), selected: 0, gone: true }
+    }
+    let i = space_index(b, space)?
+    // Op 19 closes a workspace whose windows show no tab. A synced copy opens again for its window.
+    let closed = b.spaces[i].db == 0
+    if closed && (b.spaces[i].server.is_empty() || b.spaces[i].root.is_empty()) {
+        fail Issue { message: "창의 워크스페이스가 닫혔습니다. 조직에서 다시 여세요." }
+    }
+    let found = b.spaces[i].org.clone()
+    if group is .Some(chosen) && chosen.id != found { fail other_org_issue() }
+    if org_scoped(b) && !found.is_empty() && org_member(b.profile, found).is_none() { fail lost_org_issue() }
+    let document = if selected != 0 && space_for(b, selected) == space { selected } else { 0u64 }
+    WindowBinding { key: space, org: found, selected: document, reopen: closed }
+}
+
+// Reopen a workspace op 19 released while its windows showed no tab.
+priv fn bound_target(mut b: Backend, org: u64, key: u64, selected: u64) -> WindowBinding
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let next = window_binding(b, org, key, selected)?
+    if next.reopen {
+        let _ = open_cached_space(mut b, next.key)?
+        assert b.spaces[space_index(b, next.key)?].db != 0
+    }
+    next
+}
+
+// Op 752: a is the organization handle, c the workspace key and value the
+// selected document. Returns "1" when the bound workspace is writable and "2"
+// when the window's workspace is gone and only its organization is bound: the
+// window reads its catalog again to list that organization.
+// Rebinding changes no data, so it never raises the change flag: windows
+// taking turns must not reload each other's catalog on every poll.
+priv fn rebind_window(mut b: Backend, org: u64, key: u64, value: str) -> str
+    needs { SQLite, Disk, Workers, Defaults, RankEntropy } fails { Issue } {
+    if b.phase != "ready" { return "0" }
+    let selected = if value.is_empty() { 0u64 } else { find_number(value)? }
+    let checked = try bound_target(mut b, org, key, selected)
+    if checked is .Err(issue) {
+        // Never leave the previous window's workspace bound to this window.
+        park_active(mut b)
+        b.active = 0
+        b.selected = 0
+        b.organization = ""
+        b.paused = false
+        b.sync.status = ""
+        fail issue.clone()
+    }
+    let .Ok(next) = checked else { fail invalid_entry() }
+    if b.active != next.key { park_active(mut b) }
+    b.active = next.key
+    // The bound workspace is active, so it is no longer parked for another window.
+    let _ = b.parked_spaces.remove(next.key)
+    b.organization = next.org.clone()
+    b.selected = next.selected
+    b.paused = false
+    b.sync.status = ""
+    if next.key == 0 { return if next.gone { "2" } else { "0" } }
+    let space = b.spaces[space_index(b, next.key)?].clone()
+    if sync_binding(space.db)?.is_some() { b.paused = setting_read(b.suite, pause_key(space)?) == "true" }
+    if b.paused { b.sync.status = "일시 정지" }
+    else if b.sync.jobs.lookup(space.key) is .Some(job) { b.sync.status = job.status.clone() }
+    else if !space.local_only && !space.remote.is_empty() && (try sync_start(mut b, space.key)) is .Err(issue) {
+        b.sync.status = issue.message.clone()
+    }
+    assert b.active == space.key
+    if space.writable { "1" } else { "0" }
+}
