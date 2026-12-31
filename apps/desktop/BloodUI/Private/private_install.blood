@@ -29,7 +29,8 @@ priv fn private_copy_notes(db: u64, id: str, copy: str, rows: Map<str, str>) nee
 
 priv fn private_backup(store: Workspace, id: str) -> str needs { SQLite, Disk, RankEntropy } fails { Issue } {
     let db = store.db
-    let rows = db_rows(db, id)?
+    let reader = read_document(db, id, 0, true)?
+    let rows = move reader.rows
     let remap = Map.new<str, str>()
     for i in 0..rows.len() {
         let key = uuid()
@@ -102,6 +103,7 @@ priv fn private_install(store: Workspace, id: str, content: PrivateContent, expe
     let backup = ""
     let local = private_revision(db, id)?
     if local is .Some(number) && v.local != number { backup = private_backup(store, id)? }
+    if local.is_some() && is_archived(db, id)? { clear_archived(db, id, 1)? }
     let rows = private_install_assets(store, content.archive, mut installed)?
     let next = 1i64
     if local.is_some() {
@@ -114,6 +116,11 @@ priv fn private_install(store: Workspace, id: str, content: PrivateContent, expe
         let _ = db_insert(store, entry, rows)?
     }
     install_draft_location(db, id, content.archive.location)?
+    if content.archive.archived is .Some(stamp) {
+        let parent: Option<str> = .None
+        if content.archive.location is .Some(location) { parent = location.parent.clone() }
+        archive_private(db, id, content.archive.name, parent, stamp)?
+    }
     mark_saved(db, id)?
     let notes = content.archive.comments.clone() ?? []
     replace_draft_comments(db, id, notes)?

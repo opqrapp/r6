@@ -5,7 +5,7 @@ priv fn same_space_list(items: Vec<ExplorerSpace>, next: Vec<ExplorerSpace>) -> 
     for i in 0..items.len() {
         if items[i].id != next[i].id || items[i].organization != next[i].organization ||
            items[i].canTransfer != next[i].canTransfer || items[i].canOrganize != next[i].canOrganize ||
-           items[i].name != next[i].name || items[i].shared != next[i].shared { return false }
+           items[i].primary != next[i].primary || items[i].name != next[i].name || items[i].shared != next[i].shared { return false }
     }
     true
 }

@@ -10,6 +10,7 @@ priv struct ExplorerSpace {
     canOrganize: bool = false
     personal: bool = false
     shared: bool = false
+    primary: bool = false
 }
 
 @derive(std.Json)

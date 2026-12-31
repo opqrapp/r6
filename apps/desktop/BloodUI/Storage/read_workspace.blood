@@ -41,8 +41,14 @@ priv fn validate_entries(entries: Vec<WorkspaceEntry>) fails { Issue } {
     }
 }
 
-priv fn db_entries(db: u64) -> Vec<WorkspaceEntry> needs { SQLite } fails { Issue } {
-    let query = "SELECT id,parent,name,kind,revision,asset_id FROM entries ORDER BY rowid"
+priv fn db_entries(db: u64, include_archived: bool = false) -> Vec<WorkspaceEntry> needs { SQLite } fails { Issue } {
+    let query = "SELECT id,parent,name,kind,revision,asset_id FROM entries"
+    if db_table(db, "entry_archive")? {
+        if include_archived {
+            query = r#"SELECT e.id,e.parent,coalesce(a.name,e.name),e.kind,e.revision,e.asset_id
+                FROM entries e LEFT JOIN entry_archive a ON a.id=e.id ORDER BY e.rowid"#
+        } else { query.push(" WHERE id NOT IN (SELECT id FROM entry_archive) ORDER BY rowid") }
+    } else { query.push(" ORDER BY rowid") }
     let records = db_query(db, query, [])?
     let entries = Vec.with_capacity<WorkspaceEntry>(records.len())
     for row in move records {
@@ -93,7 +99,8 @@ priv fn db_stored(db: u64, doc: str) -> Vec<StoredRow> needs { SQLite } fails { 
     result
 }
 
-priv fn db_revision(db: u64, document: str) -> i64 needs { SQLite } fails { Issue } {
+priv fn db_revision(db: u64, document: str, include_archived: bool = false) -> i64 needs { SQLite } fails { Issue } {
+    if !include_archived && is_archived(db, document)? { fail invalid_entry() }
     let query = "SELECT revision FROM entries WHERE kind='document' AND id=?"
     let revision = db_one(db, query, [.Some(document.clone())])?.number(0)?
     if revision <= 0 { fail corrupt_data() }

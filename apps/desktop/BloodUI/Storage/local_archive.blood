@@ -1,0 +1,152 @@
+namespace outline
+
+priv fn archive_stamp(db: u64, id: str) -> Option<str> needs { SQLite } fails { Issue } {
+    if !db_table(db, "entry_archive")? { return .None }
+    let rows = db_query(db, "SELECT stamp FROM entry_archive WHERE id=?", [.Some(id.clone())])?
+    if rows.is_empty() { return .None }
+    .Some(rows[0].string(0)?)
+}
+
+priv fn is_archived(db: u64, id: str) -> bool needs { SQLite } fails { Issue } {
+    archive_stamp(db, id)?.is_some()
+}
+
+// Keep rowids, references and comments intact. Detach each ordinary root so a
+// later archive of its former parent never captures an independently saved tree.
+priv fn install_archive(db: u64) needs { SQLite } fails { Issue } {
+    db_exec(db, r#"
+        CREATE TABLE IF NOT EXISTS entry_archive (
+            id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+            root TEXT NOT NULL, stamp TEXT NOT NULL, name TEXT NOT NULL, parent TEXT, location TEXT NOT NULL
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS archived_root ON entry_archive(root)
+    "#)?
+}
+
+priv fn clear_archived(db: u64, id: str, count: u64) needs { SQLite } fails { Issue } {
+    if db_apply(db, "DELETE FROM entry_archive WHERE root=?", [.Some(id.clone())])? != count.to_i64() {
+        fail revision_conflict()
+    }
+}
+
+priv fn archive_private(db: u64, id: str, name: str, parent: Option<str>, stamp: str)
+    needs { SQLite } fails { Issue } {
+    if name.len() > 1024 || !workspace_valid_name(name) { fail invalid_entry() }
+    install_archive(db)?
+    let sql = "INSERT INTO entry_archive VALUES(?1,?1,?2,?3,?4,'')"
+    let _ = db_apply(db, sql, [.Some(id.clone()), .Some(stamp.clone()), .Some(name.clone()), parent.clone()])?
+}
+
+priv fn archive_destination(items: Vec<WorkspaceEntry>, parent: str, original: str)
+    -> Option<str> needs { Disk } fails { Issue } {
+    if parent == "/" || (parent.is_empty() && original.is_empty()) { return .None }
+    let found: Option<str> = .None
+    let key = if parent.is_empty() { "" } else { disk_value(5, parent)? }
+    for item in items {
+        if item.kind != "folder" { continue }
+        if parent.is_empty() {
+            if item.id == original { return .Some(item.id.clone()) }
+        } else if disk_value(5, item.name)? == key {
+            if found.is_some() { fail Issue { message: "같은 이름의 컬렉션이 여러 개입니다. 다른 위치를 선택하세요." } }
+            found = .Some(item.id.clone())
+        }
+    }
+    if found.is_none() { fail Issue { message: "상위 컬렉션을 먼저 복원하거나 새 위치를 선택하세요." } }
+    found
+}
+
+priv fn restore_local_archive(space: Workspace, store: Workspace, record: ArchiveRecord, name: str, parent: str)
+    needs { SQLite, Disk } fails { Issue } {
+    let entries = db_explorer_entries(space)?
+    let target = archive_destination(entries, parent, record.parent)?
+    let title = if name.is_empty() { record.name.clone() } else { name.clone() }
+    if store.personal && title.len() > 1024 { fail invalid_entry() }
+    if workspace_index(entries).contains(record.id) { fail revision_conflict() }
+    check_destination(entries, title, target, record.id)?
+    let db = store.db
+    clear_archived(db, record.id, record.count)?
+    let folder = target.clone()
+    if store.personal {
+        set_draft_parent(db, record.id, target)?
+        folder = .None
+        let _ = db_bump(db, record.id)?
+    }
+    let sql = "UPDATE entries SET name=?,parent=? WHERE id=?"
+    if db_apply(db, sql, [.Some(title), folder, .Some(record.id.clone())])? != 1 { fail revision_conflict() }
+    let _ = db_entries(db)?
+}
+
+// A restore or close must not overtake the private write which retires a
+// previously published copy. New, never uploaded documents have no such copy.
+priv fn require_private_archive_receipt(store: Workspace, id: str) needs { SQLite } fails { Issue } {
+    if !store.personal { return }
+    let version = private_version(store.db, id)?
+    if version.remote == 0 && version.sent.is_none() { return }
+    if private_revision(store.db, id)? != .Some(version.local) {
+        fail Issue { message: "‘${store.name}’에서 아카이브 동기화를 마친 뒤 다시 시도하세요." }
+    }
+}
+
+// Lock the primary package before the personal store regardless of which
+// one owns the change. Only the owning database is ever written and committed.
+priv fn begin_local_archive(space: Workspace, personal: bool, write: bool)
+    -> u64 needs { SQLite } fails { Issue } {
+    let begin = if write { "BEGIN IMMEDIATE" } else { "BEGIN" }
+    db_exec(space.db, begin)?
+    errdefer db_rollback(space.db)
+    if scoped_links(space.db)? || (!personal && sync_binding(space.db)?.is_some()) { fail invalid_entry() }
+    if space.personal_db != 0 { db_exec(space.personal_db, begin)? }
+    if personal { space.db } else { space.personal_db }
+}
+
+priv struct LocalArchive {
+    op: ArchiveAction
+    id: str = ""
+    token: str = ""
+    name: str = ""
+    parent: str = ""
+}
+
+priv fn local_archive(space: Workspace, personal: bool, query: LocalArchive)
+    -> Vec<ArchiveRecord> needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let op = query.op
+    let id = query.id
+    let name = query.name
+    let token = query.token
+    let parent = query.parent
+    if op != .List && !is_uuid(id) { fail invalid_entry() }
+    if op != .Restore && (!name.is_empty() || !parent.is_empty()) { fail invalid_entry() }
+    if personal && space.personal_db == 0 && op == .List { return [] }
+    let store = if personal { personal_store(space)? } else { space.clone() }
+    let db = store.db
+    let other = begin_local_archive(space, personal, op != .List && op != .Preview)?
+    defer { if other != 0 { db_rollback(other) } }
+    errdefer db_rollback(db)
+    let cleanup = Vec.new<str>()
+    let results = Vec.new<ArchiveRecord>()
+    match op {
+        .List => { results = archived_records(space, store, "")? }
+        .Preview | .Archive => {
+            let selection = archive_selection(space, store, id)?
+            if op == .Preview { results.push(move selection.record) }
+            else {
+                if selection.record.token != token { fail revision_conflict() }
+                archive_selection_write(store, selection)?
+            }
+        }
+        .Purge => {
+            let expected = Map.new<str, str>()
+            expected.insert(id.clone(), token.clone())
+            cleanup = purge_selection(space, store, expected)?
+        }
+        .Restore => {
+            let records = archived_records(space, store, id)?
+            if records.len() != 1 || records[0].token != token { fail revision_conflict() }
+            require_private_archive_receipt(store, id)?
+            restore_local_archive(space, store, records[0], name, parent)?
+        }
+    }
+    db_exec(db, "COMMIT")?
+    for path in cleanup { file_remove(path) }
+    results
+}

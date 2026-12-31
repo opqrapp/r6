@@ -15,6 +15,7 @@ priv struct Backend {
     sync: SyncSession = SyncSession {}
     private_sync: PrivateSync = PrivateSync {}
     library: Library = Library {}
+    archive: ArchiveSession = ArchiveSession {}
     admin: Administration = Administration {}
     previews: Map<str, PreviewRead> = Map.new<str, PreviewRead>()
     available: Vec<AccountWorkspace> = []

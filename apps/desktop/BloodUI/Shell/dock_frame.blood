@@ -99,9 +99,9 @@ priv fn panel_button(mut f: ShellFrame, hit: Hit, name: str, label: str, size: f
 
 priv fn workspace_button(mut f: ShellFrame, x: f64, y: f64, end: f64, slot: f64) -> f64 {
     let label = "새 워크스페이스"
-    let width = 116.0
+    let width = 106.0
     // Leave room for the panel title after reserving refresh, close and optional restore.
-    if end - x < PANEL_TEXT_X + 38.0 + width {
+    if end - x < PANEL_TEXT_X + 32.0 + width {
         let rect = area(end - slot, y, slot, 24.0)
         panel_button(mut f, Hit { rect, op: .NewWorkspace }, "macwindow.badge.plus", label, 15.0)
         return rect.x
@@ -161,6 +161,9 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             panel_button(mut f, refresh, "arrow.clockwise", "새로고침", 14.0)
         }
         if mode == 1 && explorer_library(s) {
+            end -= slot
+            let rect = area(end, y, slot, 24.0)
+            panel_button(mut f, Hit { rect, op: .ArchiveList }, "archivebox", "아카이브", 15.0)
             end = workspace_button(mut f, r.x, y, end, slot)
         }
         let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, 24.0)

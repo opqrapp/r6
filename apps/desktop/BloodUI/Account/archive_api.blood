@@ -1,0 +1,174 @@
+namespace outline
+
+@derive(std.Json)
+priv struct ArchiveRPC {
+    action: str
+    workspace: str = ""
+    id: str = ""
+    token: str = ""
+    name: str = ""
+    parent: str = ""
+    @std.Json(omit_empty)
+    after: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ArchivePage {
+    items: Vec<ArchiveRecord>
+    next: str = ""
+}
+
+// Cap the aggregate separately from a single workspace or HTTP response.
+priv const ARCHIVE_MAX_ROWS: u64 = 1000000
+
+priv fn archive_size_error(query: ArchiveRPC) -> Issue {
+    let message = match query.action {
+        "preview" | "archive" => "보관할 자료가 너무 큽니다. 문서당 25만 행, 복원 데이터 합계 64 MiB까지입니다. 긴 제목을 줄이거나 문서를 나눠 보관하세요."
+        "restore" => "복원 요청이 너무 큽니다. 이름과 상위 컬렉션 이름을 줄여 다시 시도하세요."
+        _ => "아카이브 목록을 한 번에 읽을 수 있는 크기를 초과했습니다."
+    }
+    Issue { code: 413, message }
+}
+
+priv fn archive_page(api: AccountAPI, query: ArchiveRPC) -> ArchivePage needs { HTTP } fails { Issue } {
+    let response = try account_http(api, "POST", "archive", std.json.encode(query))
+    if response is .Err(issue) {
+        if issue.code == 413 { fail archive_size_error(query) }
+        if issue.code == 403 { fail Issue { code: 403, message: "아카이브를 변경할 권한이 없습니다." } }
+        fail issue.clone()
+    }
+    let .Ok(bytes) = response else { fail invalid_account() }
+    let result = account_decode<ArchivePage>(bytes)?
+    if result.items.len() > SYNC_MAX_ENTRIES { fail account_size() }
+    result
+}
+
+priv fn archive_http(api: AccountAPI, query: ArchiveRPC)
+    -> Vec<ArchiveRecord> needs { HTTP } fails { Issue } {
+    let page = query.clone()
+    let cursors = Set.new<str>()
+    let rows = Vec.new<ArchiveRecord>()
+    while rows.len() < ARCHIVE_MAX_ROWS {
+        let result = archive_page(api, page)?
+        if result.items.len() > ARCHIVE_MAX_ROWS - rows.len() { fail account_size() }
+        let done = result.next.is_empty()
+        if !done {
+            if query.action != "list" && query.action != "private" && query.action != "retired" { fail invalid_account() }
+            if result.items.is_empty() || !cursors.insert(result.next.clone()) { fail invalid_account() }
+            page.after = .Some(result.next.clone())
+        }
+        for row in move result.items { rows.push(move row) }
+        if done { return rows }
+    }
+    fail account_size()
+}
+
+// A client can miss both the archive and the purge while offline. Missing
+// entries in the ordinary catalog alone also include unpublished workspaces.
+priv fn retired_workspaces(api: AccountAPI) -> Vec<str> needs { HTTP } fails { Issue } {
+    let response = try archive_http(api, ArchiveRPC { action: "retired" })
+    if response is .Err(error) {
+        if error.code == 404 || error.code == 405 { return [] }
+        fail error.clone()
+    }
+    let .Ok(rows) = response else { fail invalid_account() }
+    let result = Vec.new<str>()
+    for row in rows {
+        if !is_uuid(row.workspace) { fail invalid_account() }
+        result.push(row.workspace.clone())
+    }
+    result
+}
+
+@derive(std.Json)
+priv struct ArchiveJob {
+    rpc: ArchiveRPC
+    space: Option<AccountWorkspace> = .None
+    path: str = ""
+    package: str = ""
+    personal: bool = false
+}
+
+priv fn download_archive_change(key: u64, api: AccountAPI, job: ArchiveJob)
+    needs { HTTP, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    if job.path.is_empty() { return }
+    let space = open_package(job.path, false, false)?
+    defer close_package(space)
+    let .Some(binding) = sync_binding(space.db)? else { fail revision_conflict() }
+    let .Some(owner) = binding.account else { fail revision_conflict() }
+    if space.id != job.package || binding.workspace != job.rpc.workspace ||
+       binding.server != api.server || owner.user != api.user || !owner.document.is_empty() {
+        fail revision_conflict()
+    }
+    space.org = owner.org.clone()
+    space.remote = binding.workspace.clone()
+    space.server = binding.server.clone()
+    if job.personal {
+        check_worker(key, space.db, binding)?
+        attach_personal(mut space, false, false)?
+        let id = job.rpc.id
+        if archive_action(job.rpc.action)? == .Purge {
+            let peer = private_peer(key, api, space)?
+            let version = private_version(peer.store.db, id)?
+            if !private_closing(version) || !flush_private_close(peer, id, version)?.closed {
+                fail Issue { message: "다른 기기에서 변경했거나 동기화 중입니다. 영구 삭제를 확인하지 못했습니다." }
+            }
+        } else {
+            let .Some(revision) = private_revision(space.personal_db, id)? else { fail revision_conflict() }
+            let _ = private_push(key, api, space, id, revision)?
+        }
+    } else { sync_download(key, api, space)? }
+}
+
+priv fn run_archive_job(key: u64, task: LibraryTask, job: ArchiveJob, mut reply: LibraryReply)
+    needs { HTTP, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    if worker_cancelled(key) { fail sync_cancelled() }
+    let action = archive_action(job.rpc.action)?
+    if job.personal {
+        if (try download_archive_change(key, task.api, job)) is .Err(issue) {
+            if issue.code == 507 {
+                fail Issue { code: 507, message: "조직의 저장 공간을 확보하고 동기화를 마친 뒤 다시 시도하세요." }
+            }
+            fail Issue { message: "개인 문서 동기화 상태를 확인하세요. ${issue.message}" }
+        }
+        reply.committed += 1
+        return
+    }
+    if job.space is .Some(remote) {
+        if action != .Archive && action != .Restore { fail invalid_entry() }
+        let deleted: Option<bool> = .Some(action == .Archive)
+        let token: Option<str> = .Some(job.rpc.token.clone())
+        reply.choice = .Some(account_update_workspace(task.api, remote, .None, deleted, token)?)
+    } else {
+        let records = archive_http(task.api, job.rpc)?
+        if action == .Preview || action == .List {
+            if action == .List && !task.api.local {
+                reply.personal = archive_http(task.api, ArchiveRPC { action: "private" })?
+            }
+            reply.archive = move records
+            return
+        }
+    }
+    reply.committed += 1
+    if action != .Purge && job.space.is_none() { download_archive_change(key, task.api, job)? }
+}
+
+priv fn run_archive_batch(key: u64, task: LibraryTask, mut reply: LibraryReply)
+    needs { HTTP, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    if task.archive.is_empty() { fail invalid_entry() }
+    let refresh = false
+    for job in task.archive {
+        if job.rpc.id.is_empty() && archive_action(job.rpc.action)? != .Preview { refresh = true }
+        let before = reply.committed
+        if (try run_archive_job(key, task, job, mut reply)) is .Err(issue) {
+            reply.error = .Some(issue.clone())
+            if before == reply.committed && !job.personal && !worker_cancelled(key) {
+                verify_archive_failure(key, task.api, job, issue, mut reply)?
+            }
+            break
+        }
+    }
+    if refresh && (reply.committed != 0 || reply.error.is_none()) {
+        library_refresh(task.api, mut reply)?
+    }
+}

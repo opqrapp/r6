@@ -1,0 +1,269 @@
+namespace outline
+
+priv fn archive_test_result(mut b: Backend, query: ArchiveRequest)
+    -> ArchiveResult needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture }
+    fails { Issue } {
+    let selected = b.selected
+    let value = call_desktop(mut b, .Archive, selected, .None, std.json.encode(query))?
+    for _ in 0..1000 {
+        if !value.is_empty() {
+            let .Ok(result) = try std.json.decode<ArchiveResult>(value) else { fail invalid_account() }
+            return result
+        }
+        WorktreeFixture.pause()
+        value = call_desktop(mut b, .PollArchive, selected)?
+    }
+    fail worker_error()
+}
+
+priv fn archive_test_request(mut b: Backend, query: ArchiveRequest)
+    -> ArchiveResult needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture }
+    fails { Issue } {
+    let result = archive_test_result(mut b, query)?
+    if !result.message.is_empty() && !result.recheck { fail Issue { message: result.message.clone() } }
+    result
+}
+
+priv fn verify_archive_roundtrip(mut b: Backend, folder: u64, document: u64)
+    needs { HTTP, Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture }
+    fails { Issue } {
+    let space = current_space(b)?
+    let active = space.key
+    let primary = primary_key(b)
+    assert (try archive_test_request(mut b, ArchiveRequest { action: "preview", space: primary })).is_err()
+    let _ = call_desktop(mut b, .OpenDocument, document)?
+    let preview = ArchiveRequest { action: "preview", space: active, entry: folder }
+    let list = ArchiveRequest { action: "list" }
+    let tree = archive_test_request(mut b, preview)?
+    assert tree.items.len() == 1 && tree.items[0].count == 2
+    let move_tree = ArchiveRequest { action: "archive", keys: [tree.items[0].key] }
+    let _ = call_desktop(mut b, .RenameEntry, document, .None, "확인 뒤 변경")?
+    if !b.api.local { sync_stop(mut b, 0); fixture_sync(space, b.api, true)? }
+    let changed = archive_test_request(mut b, move_tree)?
+    assert changed.recheck && changed.items.len() == 1 && changed.items[0].key != tree.items[0].key
+    assert changed.items[0].count == 2 && changed.items[0].detail.contains("확인 뒤 변경")
+    assert db_explorer_entries(space)?.len() == 2
+    move_tree.keys = [changed.items[0].key]
+    let moved = archive_test_request(mut b, move_tree)?
+    assert moved.removed == [document] && !moved.switched && db_explorer_entries(space)?.is_empty()
+    assert (try archive_test_request(mut b, move_tree)).is_err()
+    let saved = archive_test_request(mut b, list)?
+    assert saved.items.len() == 1 && saved.items[0].kind == "folder"
+    let _ = archive_test_request(mut b, ArchiveRequest { action: "restore", keys: [saved.items[0].key] })?
+    assert backend_entry(b, space, document)?.parent == .Some(uuid_for(b, folder))
+    let doc = archive_test_request(mut b, ArchiveRequest { action: "preview", space: active, entry: document })?
+    let archive_doc = ArchiveRequest { action: "archive", keys: [doc.items[0].key] }
+    if b.api.local { let _ = archive_test_request(mut b, archive_doc)? }
+    else { verify_missing_receipt(mut b, space, archive_doc)? }
+    assert db_explorer_entries(space)?.len() == 1
+    let root = ArchiveRequest { action: "preview", space: active }
+    let group = archive_test_request(mut b, root)?
+    assert group.items[0].count == 3 && group.items[0].restoreCount == 2 && group.items[0].nested == 1
+    let archive = ArchiveRequest { action: "archive", keys: [group.items[0].key] }
+    assert (try archive_test_request(mut b, archive)).is_err()
+    archive.word = "아카이브"
+    assert archive_test_request(mut b, archive)?.switched && b.active == primary
+    let roots = archive_test_request(mut b, list)?
+    assert roots.items.len() == 1 && roots.items[0].kind == "workspace"
+    let restore = ArchiveRequest { action: "restore", keys: [roots.items[0].key], word: "복원" }
+    let _ = archive_test_request(mut b, restore)?
+    let _ = admin_request(mut b, .OpenWorkspace, active, "")?
+    let reopened = current_space(b)?
+    let files = archive_test_request(mut b, list)?
+    assert files.items.len() == 1 && files.items[0].name == "확인 뒤 변경"
+    let more = archive_test_request(mut b, preview)?
+    let _ = archive_test_request(mut b, ArchiveRequest { action: "archive", keys: [more.items[0].key] })?
+    let both = archive_test_request(mut b, list)?
+    assert both.items.len() == 2 && both.items[0].scope == both.items[1].scope
+    let keys: Vec<u64> = [both.items[0].key, both.items[1].key]
+    let purge = ArchiveRequest { action: "purge", keys }
+    assert (try archive_test_request(mut b, purge)).is_err()
+    purge.word = "영구 삭제"
+    let _ = archive_test_request(mut b, purge)?
+    assert archive_test_request(mut b, list)?.items.is_empty() && db_explorer_entries(reopened)?.is_empty()
+    verify_personal_archive(mut b)?
+    let final = archive_test_request(mut b, root)?
+    archive.keys = [final.items[0].key]
+    let _ = archive_test_request(mut b, archive)?
+    let last = archive_test_request(mut b, list)?
+    purge.keys = [last.items[0].key]
+    let _ = archive_test_request(mut b, purge)?
+    let empty = archive_test_request(mut b, list)?
+    assert empty.items.is_empty() && empty.scopes.len() >= 2 && empty.scopes[0].scope == 0
+    let present = for scope in empty.scopes {
+        if scope.scope == last.items[0].scope && scope.group == last.items[0].group { break true }
+    } else { false }
+    assert present
+    assert b.active == primary && b.library.denied.contains(space.remote)
+}
+
+priv fn verify_personal_archive(mut b: Backend)
+    needs { HTTP, Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture }
+    fails { Issue } {
+    let active = b.active
+    let i = space_index(b, active)?
+    let item = create_personal(mut b.spaces[i], "나만의 글", .None, [workspace_text("기억")])?
+    let doc = handle_for(mut b, active, item.id)
+    let list = ArchiveRequest { action: "list" }
+    for restore in [true, false] {
+        let preview = archive_test_request(mut b, ArchiveRequest { action: "preview", space: active, entry: doc })?
+        assert preview.items.len() == 1 && preview.items[0].scope == 0
+        let _ = archive_test_request(mut b, ArchiveRequest { action: "archive", keys: [preview.items[0].key] })?
+        let rows = archive_test_request(mut b, list)?
+        assert rows.items.len() == 1 && rows.items[0].scope == 0
+        if !restore && !b.api.local {
+            // A second client restores the same private document after our
+            // confirmation sheet opens. The local close must not claim success.
+            let .Some(binding) = sync_binding(b.spaces[i].db)? else { fail invalid_account() }
+            let other = private_content(b.api, binding, item.id)?
+            assert other.archive.archived.is_some()
+            other.archive.archived = .None
+            let data = std.json.encode(other.archive)
+            let _ = update_private(b.api, binding, item.id, uuid(), other.revision, "write", std.bytes.of_str(data), false)?
+            let request = ArchiveRequest { action: "purge", keys: [rows.items[0].key] }
+            let outcome = archive_test_result(mut b, request)?
+            assert outcome.locked && outcome.message.contains("0개 처리 확인") && outcome.message.contains("영구 삭제를 확인하지 못했습니다")
+            assert archive_test_request(mut b, list)?.items.is_empty()
+            assert call_desktop(mut b, .OpenDocument, doc)?.contains("기억")
+            let again = archive_test_request(mut b, ArchiveRequest { action: "preview", space: active, entry: doc })?
+            let _ = archive_test_request(mut b, ArchiveRequest { action: "archive", keys: [again.items[0].key] })?
+            rows = archive_test_request(mut b, list)?
+            assert rows.items.len() == 1
+        }
+        let op = if restore { "restore" } else { "purge" }
+        let _ = archive_test_request(mut b, ArchiveRequest { action: op, keys: [rows.items[0].key] })?
+        assert archive_test_request(mut b, list)?.items.is_empty()
+        if restore { assert call_desktop(mut b, .OpenDocument, doc)?.contains("기억") }
+    }
+}
+
+test "archive requests reject invalid arguments and mixed scopes" {
+    for op in [StoreOp.Archive, StoreOp.PollArchive] {
+        assert (try store_argument(op, 0, 1)).is_err()
+        assert (try store_argument(op, 0, 0)).is_ok()
+    }
+    let session = ArchiveSession {}
+    for key in [1u64, 2u64] {
+        let record = ArchiveRecord { kind: "document", name: "공통", id: "", token: "A", detail: "", parent: "",
+                                     workspace: "", org: "조직", count: 1 }
+        session.targets.insert(key, ArchiveTarget { record, personal: key == 1, user: "user", active: false, space: 2 })
+    }
+    let query = ArchiveRequest { action: "purge", keys: [1, 2], word: "영구 삭제" }
+    assert (try checked_archive_targets(session, query, "user")).is_err()
+    query.keys = [1, 1]
+    assert (try checked_archive_targets(session, query, "user")).is_err()
+    query.keys = [1]
+    assert (try checked_archive_targets(session, query, "other")).is_err()
+    query.keys = []
+    assert (try checked_archive_targets(session, query, "user")).is_err()
+}
+
+// Deliver a real mutation but discard its response before invoking the worker
+// failure path. A new read may verify the outcome without sending it twice.
+priv fn verify_missing_receipt(mut b: Backend, space: Workspace, request: ArchiveRequest)
+    needs { HTTP, Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
+    let .Some(target) = b.archive.targets.lookup(request.keys[0]) else { fail invalid_entry() }
+    let job = ArchiveJob { rpc: archive_rpc(request, target.record) }
+    sync_stop(mut b, 0)
+    let _ = archive_http(b.api, job.rpc)?
+    let issue = Issue { code: -1005, message: "응답 유실" }
+    let reply = LibraryReply { error: .Some(issue.clone()) }
+    verify_archive_failure(0, b.api, job, issue, mut reply)?
+    assert reply.committed == 1 && reply.uncertain
+    fixture_sync(space, b.api, true)?
+    b.archive.result = ArchiveResult {}
+    let json = finish_archive(mut b, request, reply)?
+    let .Ok(result) = try std.json.decode<ArchiveResult>(json) else { fail invalid_account() }
+    assert result.locked && !result.message.is_empty() && b.archive.targets.is_empty()
+    let unknown = LibraryReply {}
+    let missing = ArchiveJob { rpc: ArchiveRPC { action: "purge", workspace: space.remote.clone(), id: target.record.id.clone() } }
+    verify_archive_failure(0, b.api, missing, issue, mut unknown)?
+    assert unknown.uncertain && unknown.committed == 0 && unknown.error.is_some()
+}
+
+test "archive lists a remote private document before download and refuses to purge it" {
+    provide { SQLite, Disk, RankEntropy } {
+        let b = Backend {}
+        let item = ArchiveRecord { kind: "document", workspace: uuid(), org: uuid(), name: "개인", id: uuid(),
+                                   detail: "작업", count: 1, token: uuid(), parent: "" }
+        local_archive_list(mut b, [item])?
+        let result = b.archive.result
+        assert result.items.len() == 1 && !result.items[0].canPurge && result.items[0].scope == 0
+        assert result.items[0].detail.contains("작업") && !result.message.is_empty()
+        let query = ArchiveRequest { action: "purge", keys: [result.items[0].key] }
+        assert (try checked_archive_targets(b.archive, query, b.api.user)).is_err()
+    }
+}
+
+test "archive size warnings distinguish the restore operation from its page" {
+    let moving = archive_size_error(ArchiveRPC { action: "archive" })
+    assert moving.code == 413 && moving.message.contains("25만 행") && moving.message.contains("64 MiB")
+    assert archive_size_error(ArchiveRPC { action: "preview" }) == moving
+    assert archive_size_error(ArchiveRPC { action: "list" }).message.contains("목록")
+    assert archive_size_error(ArchiveRPC { action: "restore" }).message.contains("이름")
+}
+
+test "archive keeps private and identically named organization scopes distinct" {
+    provide { RankEntropy } {
+        let b = Backend {}
+        let org = AccountOrganization { id: uuid(), name: "내 개인 자료", role: "admin" }
+        let member = AccountOrganization { id: uuid(), name: "멤버만", role: "member" }
+        b.profile.organizations = [org.clone(), member]
+        let scopes = archive_scopes(mut b)
+        assert scopes.len() == 2 && scopes[0].scope == 0 && scopes[1].group == "조직 · 내 개인 자료"
+        b.offline = true
+        assert archive_scopes(mut b).len() == 1
+        b.offline = false
+        let item = ArchiveRecord { kind: "document", workspace: uuid(), org: org.id.clone(), name: "문서", id: uuid(),
+                                   detail: "작업", count: 1, token: uuid(), parent: "" }
+        let target = ArchiveTarget { record: item, personal: true, user: "", active: false, space: 0 }
+        register_archive_item(mut b, move target)?
+        let payload = ArchiveRecord { kind: "workspace", workspace: uuid(), org: org.id.clone(), name: "공간", id: "",
+                                      detail: "작업", count: 1, token: uuid(), parent: "", shared: 2 }
+        let remote = AccountWorkspace { id: payload.workspace.clone(), org: org.id.clone(), name: payload.name.clone(),
+                                        published: true, migrate: false }
+        register_archive_item(mut b, ArchiveTarget { record: payload, remote: .Some(remote), personal: false,
+                                                      user: "", active: false, space: 0 })?
+        let items = b.archive.result.items
+        assert items[0].scope == 0 && items[0].group == "내 개인 자료"
+        assert items[1].scope != 0 && items[1].group == "조직 · 내 개인 자료"
+        assert items[1].shared == 2 && items[0].shared == 0
+    }
+}
+
+test "archive honors each inactive workspace pause when clearing private documents" {
+    provide { Defaults, WorktreeFixture, Disk, Workers, SQLite, RankEntropy, AuthHost } {
+        let temp = scratch_folder()?
+        defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+        let b = Backend { active: 1, suite: "com.opqrapp.r6.dev.${uuid()}" }
+        defer WorktreeFixture.clear(std.bytes.of_str(b.suite))
+        let space = open_package("$temp/other", true, false)?
+        defer close_package(space)
+        space.key = 2
+        space.server = "https://test.invalid"
+        space.remote = uuid()
+        let label = pause_key(space)?
+        let jobs = Vec.new<ArchiveJob>()
+        let purge = ArchiveRequest { action: "purge", keys: [5, 6], word: "영구 삭제" }
+        for paused in [true, false] {
+            b.paused = !paused
+            setting_write(b.suite, label, if paused { "true" } else { "" }, false)?
+            assert archive_paused(b, space)? == paused
+            let doc = create_personal(mut space, "보관", .None, [workspace_text("본문")])?
+            let saved = archive_for_test(space, doc)?
+            let target = ArchiveTarget { record: saved.clone(), active: false, space: 2, user: "", personal: false }
+            if paused {
+                let query = ArchiveRequest { action: "restore", keys: [1] }
+                assert (try archive_entry_job(mut b, query, target, space)).is_err()
+                assert b.archive.stopped == 0
+            } else {
+                assert (try archive_entry_job(mut b, purge, target, space)).is_ok()
+            }
+            apply_local_selection(mut b, purge, space, true, [saved], mut jobs)?
+            if paused { assert jobs.is_empty() }
+            else { assert jobs.len() == 1 && jobs[0].rpc.id == doc.id && jobs[0].personal }
+        }
+        let _ = finish_archive(mut b, purge, LibraryReply { committed: 1 })?
+        assert b.archive.result.message.contains("서버 확인 1개 · 이 Mac에만 반영 1개")
+    }
+}

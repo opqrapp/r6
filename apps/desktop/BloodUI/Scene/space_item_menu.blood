@@ -37,6 +37,7 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
             items.push(SidebarItem { title: "이동…", symbol: "folder", op: .SpaceMove, a: value_arg(id), b: value_arg(space) })
         }
     }
+    if h.op != .PreviewFile { append_archive_item(mut items, s, space, id) }
     items
 }
 
@@ -44,11 +45,16 @@ priv fn space_menu_at(mut app: Editor, h: Hit) -> bool {
     if h.op == .SpaceGroup || h.op == .RetrySpace { return false }
     if h.op == .SpaceHeader && arg_value(h.a) == app.shell.catalog.activeSpace {
         if !app.shell.catalog.spaces.is_empty() && !can_organize_space(app.shell, arg_value(h.a)) { return false }
-        clear_preview_selection(mut app.shell)
-        return open_explorer_menu(mut app, 0)
+        remember_archive_origin(mut app)
+        let rows = explorer_menu(app.shell, 0)
+        append_archive_item(mut rows, app.shell, arg_value(h.a), 0)
+        blur_field(mut app.shell)
+        select_space_header(mut app.shell, .SpaceHeader, arg_value(h.a))
+        return present_sidebar_menu(mut app, rows)
     }
     let rows = space_item_menu(app.shell, h)
     if rows.is_empty() || !finish_active(mut app) { return false }
+    remember_archive_origin(mut app)
     blur_field(mut app.shell)
     if is_preview_item_op(h.op) {
         if app.shell.spaceTree.selectedSpace != arg_value(h.b) || !app.shell.spaceTree.selectedItems.contains(arg_value(h.a)) {

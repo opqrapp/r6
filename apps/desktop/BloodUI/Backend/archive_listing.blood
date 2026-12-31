@@ -1,0 +1,200 @@
+namespace outline
+
+priv fn archive_organization(mut b: Backend, org: AccountOrganization) -> ArchiveScope {
+    let title = organization_title(b.profile, org)
+    ArchiveScope { scope: space_handle(mut b, org.id), group: "조직 · $title" }
+}
+
+// Empty archives must remain selectable. Only show scopes we could actually read.
+priv fn archive_scopes(mut b: Backend) -> Vec<ArchiveScope> {
+    let scopes: Vec<ArchiveScope> = [ArchiveScope { scope: 0, group: "내 개인 자료" }]
+    if b.offline && !b.api.local { return scopes }
+    for org in b.profile.organizations.clone() {
+        if org.role == "admin" { scopes.push(archive_organization(mut b, org)) }
+    }
+    scopes
+}
+
+priv fn register_archive_item(mut b: Backend, move target: ArchiveTarget) fails { Issue } {
+    let record = target.record
+    if record.count == 0 || record.restoreCount > record.count || record.nested > record.count - record.restoreCount || record.token.is_empty() ||
+       record.name.is_empty() || b.archive.result.items.len() >= ARCHIVE_MAX_ROWS { fail invalid_account() }
+    if record.kind == "workspace" {
+        if !record.id.is_empty() || target.personal || target.remote.is_none() { fail invalid_account() }
+    } else if (record.kind != "folder" && record.kind != "document") || !is_uuid(record.id) {
+        fail invalid_account()
+    }
+    let group = "내 개인 자료"
+    let scope = 0u64
+    if !target.personal {
+        let groupInfo: Option<AccountOrganization> = for item in b.profile.organizations {
+            if item.id == record.org { break .Some(item.clone()) }
+        } else { .None }
+        let .Some(org) = groupInfo else { fail invalid_account() }
+        if org.role != "admin" && (!target.active || org.role != "member" || record.kind == "workspace") {
+            fail Issue { message: "이 조직의 자료를 관리할 권한이 없습니다." }
+        }
+        let info = archive_organization(mut b, org)
+        group = move info.group
+        scope = info.scope
+    }
+    let key = issue_id(mut b)
+    let restoreCount = if record.restoreCount == 0 { record.count } else { record.restoreCount }
+    b.archive.result.items.push(ArchiveItem { key, scope, group, name: record.name.clone(),
+        kind: record.kind.clone(), count: record.count, detail: record.detail.clone(), restoreCount, nested: record.nested,
+        shared: record.shared, canPurge: target.available })
+    b.archive.targets.insert(key, move target)
+}
+
+priv fn local_archive_rows(mut b: Backend, space: Workspace, mut pending: Map<str, ArchiveRecord>)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if space.recovery || space.root.is_empty() || space.remote.is_empty() || !space.grant.is_empty() { return }
+    let reader = space.clone()
+    if space.db == 0 {
+        let _ = check_path(b.library.app, space.root, "Workspaces")?
+        let package = open_package(space.root, false, true)?
+        reader.db = package.db
+        reader.personal_db = 0
+    }
+    defer { if space.db == 0 { close_package(reader) } }
+    check_copy(reader, b.api.user)?
+    if space.db == 0 { attach_personal(mut reader, false, true)? }
+    for personal in [true, false] {
+        if !personal && (!space.local_only || managed_organization(b.profile, space.org).is_none()) { continue }
+        let records = local_archive(reader, personal, LocalArchive { op: .List })?
+        for record in move records {
+            let target = ArchiveTarget { record, personal, user: b.api.user.clone(), active: false, space: space.key }
+            if personal && !space.local_only {
+                let key = "${space.remote}:${target.record.id}"
+                if pending.remove(key) is .Some(remote) {
+                    if remote.org != space.org || archive_stamp(reader.personal_db, target.record.id)? != .Some(remote.token.clone()) {
+                        target.available = false
+                    }
+                } else if b.offline || private_version(reader.personal_db, target.record.id)?.remote > 0 {
+                    target.available = false
+                }
+                if !target.available {
+                    target.record.detail.push(" · 이 공간에서 동기화 후 다시 확인하세요.")
+                    b.archive.result.message = "개인 자료를 동기화한 뒤 전체를 비울 수 있습니다."
+                }
+            }
+            register_archive_item(mut b, move target)?
+        }
+    }
+}
+
+// The worktree helper stores no document bodies. Count the bound package
+// under its own identity, never a same-named workspace or a recovery copy.
+priv fn local_space_impact(b: Backend, mut record: ArchiveRecord, purging: bool)
+    -> str needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let copy: Option<WorkspaceCopy> = for item in b.library.copies {
+        if item.remoteID == .Some(record.workspace.clone()) && item.organizationID == record.org &&
+           item.isRecovery != .Some(true) { break .Some(item.clone()) }
+    } else { .None }
+    let .Some(item) = copy else { fail invalid_entry() }
+    let _ = check_path(b.library.app, item.path, "Workspaces")?
+    let db = open_package(item.path, false, true)?
+    let reader = local_choice(item, b.api)
+    reader.db = db.db
+    defer close_package(reader)
+    check_copy(reader, b.api.user)?
+    attach_personal(mut reader, false, true)?
+    if purging && reader.personal_db != 0 && !db_entries(reader.personal_db, true)?.is_empty() {
+        fail Issue { message: "개인 자료가 남아 있습니다. 워크스페이스를 복원한 뒤 개인 문서를 옮겨 주세요." }
+    }
+    let active = db_entries(reader.db)?
+    let all = db_entries(reader.db, true)?
+    if active.len() > all.len() || all.len() >= u64.MAX { fail corrupt_data() }
+    record.count = 1 + all.len()
+    record.restoreCount = 1 + active.len()
+    record.detail = "하위 항목 ${active.len()}개 · 별도 보관 ${all.len() - active.len()}개"
+    let saved = local_archive(reader, false, LocalArchive { op: .List })?
+    record.nested = saved.len()
+    let names = Vec.new<str>()
+    for item in saved { if names.len() < 3 { names.push(item.name.clone()) } }
+    if !names.is_empty() { let titles = std.text.join(names, ", "); record.detail.push(" · $titles") }
+    if saved.len() > names.len() { record.detail.push(" 외 ${saved.len() - names.len()}개") }
+    let snapshot = std.json.encode(all)
+    snapshot.push(std.json.encode(saved))
+    sha_hex(std.bytes.of_str(snapshot))
+}
+
+priv fn add_remote_archive(mut b: Backend, move record: ArchiveRecord, preview: bool)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let root = record.kind == "workspace"
+    let remote = if root && !preview { remote_detail(b.trash, record.workspace)? }
+                 else { remote_detail(b.available, record.workspace)? }
+    if remote.org != record.org || remote.document.is_some() { fail revision_conflict() }
+    let key = if root && !preview { 0u64 } else { remote_key(b, remote.id)? }
+    if preview && b.archive.original is .Some(original) {
+        if original.id != record.id || original.name != record.name || original.kind != record.kind ||
+           (original.parent.clone() ?? "") != record.parent { fail revision_conflict() }
+    }
+    if root && (remote.name != record.name || remote.manage != .Some(true) || remote.primary == .Some(true)) {
+        fail revision_conflict()
+    }
+    let snapshot = if root && b.api.local { local_space_impact(b, mut record, false)? } else { "" }
+    if root && !preview && b.api.local { record.detail.push(" · 공간 ${record.workspace[0..8]}") }
+    let target = ArchiveTarget { record, personal: false, user: b.api.user.clone(), active: preview,
+        space: key, snapshot, remote: .Some(remote) }
+    register_archive_item(mut b, move target)?
+}
+
+priv fn local_archive_list(mut b: Backend, personal: Vec<ArchiveRecord>) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let scopes = archive_scopes(mut b)
+    b.archive.result.scopes = move scopes
+    let pending = Map.new<str, ArchiveRecord>()
+    for item in personal {
+        let id = "${item.workspace}:${item.id}"
+        if item.kind != "document" || pending.contains(id) { fail invalid_account() }
+        pending.insert(id, item.clone())
+    }
+    for i in 0..b.spaces.len() {
+        let space = b.spaces[i].clone()
+        local_archive_rows(mut b, space, mut pending)?
+    }
+    for id in pending.keys_view() {
+        let .Some(record) = pending.lookup(id) else { fail invalid_account() }
+        record.detail.push(" · 이 공간을 열어 동기화하세요.")
+        let target = ArchiveTarget { record, personal: true, user: b.api.user.clone(), active: false, space: 0, available: false }
+        register_archive_item(mut b, move target)?
+        b.archive.result.message = "미동기화 개인 자료가 있습니다. 표시된 공간을 열어 동기화하세요."
+    }
+    if b.offline && !b.api.local { b.archive.result.message = "오프라인 · 이 Mac에 있는 자료만 표시합니다. 온라인에서 다시 확인하세요." }
+}
+
+priv fn archive_preview_job(mut b: Backend, request: ArchiveRequest)
+    -> Option<ArchiveJob> needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let id = request.entry
+    let space = b.spaces[space_index(b, request.space)?].clone()
+    if space.recovery || space.remote.is_empty() || !space.grant.is_empty() { fail invalid_entry() }
+    if id == 0 {
+        if space.default_space { fail Issue { message: "기본 워크스페이스는 아카이브로 옮길 수 없습니다." } }
+        if managed_organization(b.profile, space.org).is_none() {
+            fail Issue { message: "조직 관리자만 워크스페이스를 아카이브로 옮길 수 있습니다." }
+        }
+    } else {
+        if space_for(b, id) != space.key { fail invalid_entry() }
+        let original = if space.key == b.active { backend_entry(b, space, id)? }
+                       else { preview_snapshot(b, space.key, request.window, id)? }
+        if original.kind != "document" && original.kind != "folder" { fail invalid_entry() }
+        let personal = original.personal
+        if !personal {
+            require_write(space, true)?
+            if space.shared { fail Issue { message: "공유받은 항목은 아카이브로 옮길 수 없습니다." } }
+        }
+        if personal || space.local_only {
+            let opened = open_cached_space(mut b, space.key)?
+            if !matches_preview(original, backend_entry(b, opened, id)?) { fail revision_conflict() }
+            let records = local_archive(opened, personal, LocalArchive { op: .Preview, id: original.id.clone() })?
+            if records.len() != 1 { fail invalid_entry() }
+            let target = ArchiveTarget { record: records[0].clone(), personal, user: b.api.user.clone(),
+                                         active: true, space: space.key }
+            register_archive_item(mut b, move target)?
+            return .None
+        }
+        b.archive.original = .Some(original)
+    }
+    let rpc = ArchiveRPC { action: "preview", workspace: space.remote.clone(), id: uuid_for(b, id) }
+    .Some(ArchiveJob { rpc })
+}

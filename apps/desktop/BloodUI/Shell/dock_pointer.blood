@@ -223,7 +223,8 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     }
     let target = shell_hit(f, e.x, y)
     if target is .Some(hit) {
-        if hit.op == .NewDocument || hit.op == .SpaceNewDocument || hit.op == .NewWorkspace {
+        if hit.op == .NewDocument || hit.op == .SpaceNewDocument || hit.op == .NewWorkspace ||
+           hit.op == .ArchiveList || hit.op == .ExplorerMenu || space_menu_button(hit.op) {
             return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
         }
     }

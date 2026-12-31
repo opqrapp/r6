@@ -99,7 +99,7 @@ priv fn organization_directory(key: u64, api: AccountAPI) -> OrganizationResult 
         }
         let id = organization_key(mut result, OrganizationAction { kind: "exit", group: .Some(group.clone()) })
         if admin {
-            let detail = "모든 멤버 제외 · 조직과 휴지통 자료 복원 불가"
+            let detail = "모든 멤버 제외 · 조직과 아카이브 자료 복원 불가"
             result.rows.push(PanelRow { title: "$name 삭제…", detail, op: .DeleteOrganization, a: value_arg(id) })
         } else {
             let detail = "접근 권한이 사라지고 미전송 편집은 이 Mac에 남습니다."

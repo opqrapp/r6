@@ -131,6 +131,16 @@ func (s *server) countBytes(ctx context.Context, org string) (int64, error) {
 				db.Close()
 				return 0, err
 			}
+			archive, err := archiveBytes(ctx, db)
+			if err != nil {
+				db.Close()
+				return 0, err
+			}
+			if archive < 0 || archive > maxOrganizationBytes-used {
+				db.Close()
+				return 0, errStorage
+			}
+			used += archive
 			private, err := privatetabs.Size(ctx, db)
 			if err != nil {
 				db.Close()
