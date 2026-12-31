@@ -1,0 +1,185 @@
+namespace outline
+
+// One window's layout in an organization it has left. Returning restores its
+// tabs, splits, tree, drafts, focus and its last ⌘G term there. Only the
+// catalog and the inbox are read again; the organization tool offers to.
+priv struct OrganizationStash {
+    window: u64
+    organization: u64
+    shell: Shell
+    find: str = ""
+}
+
+priv fn stash_index(app: Editor, window: u64, organization: u64) -> Option<u64> {
+    for i in 0..app.stashes.len() {
+        if app.stashes[i].window == window && app.stashes[i].organization == organization { return .Some(i) }
+    }
+    .None
+}
+
+priv fn take_stash(mut app: Editor, window: u64, organization: u64) -> Option<OrganizationStash> {
+    let .Some(i) = stash_index(app, window, organization) else { return .None }
+    app.stashes.try_remove(i)
+}
+
+// A window keeps at most one layout per organization it chose, with no other
+// limit: dropping one would lose its drafts. Closing the window drops them.
+priv fn keep_stash(mut app: Editor, move stash: OrganizationStash) {
+    let window = stash.window
+    let organization = stash.organization
+    assert organization != 0
+    let i = app.stashes.len()
+    while i > 0 {
+        i -= 1
+        if app.stashes[i].window == window && app.stashes[i].organization == organization {
+            let _ = app.stashes.try_remove(i)
+        }
+    }
+    assert stash_index(app, window, organization).is_none()
+    app.stashes.push(move stash)
+}
+
+priv fn stashed_tabs(app: Editor) -> u64 {
+    let count = 0u64
+    for stash in app.stashes { count += tab_count(stash.shell) }
+    count
+}
+
+// A window's first visit to an organization starts like a new window: the
+// same tool layout, its default workspace and one preview tab when there is
+// room. The inbox it left belongs to another workspace and stays behind, and
+// the organization rows it read hold keys the switch canceled.
+priv fn organization_shell(source: Shell, move catalog: Catalog, preview: bool) -> Shell {
+    let next = catalog
+    let selected = if preview { next.selected } else { 0 }
+    next.selected = 0
+    let shell = new_shell(move next)
+    inherit_tools(mut shell, source)
+    forget_organization_rows(mut shell)
+    shell.next_id = source.next_id
+    assert shell.inbox.is_empty() && (shell.sidebar != 5 || shell.rows.is_empty())
+    if selected == 0 { return shell }
+    if !shell.catalog.welcome {
+        shell.collapsed.clear()
+        initial_folders(mut shell, selected)
+    }
+    if open_tab(mut shell, selected, 1, false) { shell.panes[0].preview = shell.panes[0].tab }
+    shell
+}
+
+// Tabs whose documents are gone are pruned against the new catalog later.
+// Inbox rows kept since leaving may be stale; refresh_inbox reads them again.
+// The stashed catalog is a placeholder that still names the workspace left.
+// Pinned branches belong to that workspace and comments, sharing and
+// publishing to its selected document; either may be gone, as in forget_lost_reads.
+priv fn restore_shell(move stashed: Shell, move catalog: Catalog) -> Shell {
+    let shell = stashed
+    let selected = shell.catalog.selected
+    let moved = scope_space(shell.catalog) != scope_space(catalog)
+    shell.catalog = catalog
+    shell.catalog.selected = selected
+    reset_space_tree(mut shell, false)
+    forget_inbox(mut shell)
+    forget_organization_rows(mut shell)
+    if moved { shell.pins.clear() }
+    if shell.sidebar >= 7 && shell.sidebar <= 9 && (moved || entry_index(shell.catalog, selected).is_none()) {
+        shell.rows.clear()
+        shell.offset = 0
+    }
+    assert !moved || shell.pins.is_empty()
+    shell
+}
+
+// Device-wide values follow the live window, as in show_window. The unread
+// count belongs to a workspace; install_organization sets it.
+priv fn carry_device_settings(mut next: Shell, mut previous: Shell) {
+    next.next_id = std.num.max(next.next_id, previous.next_id)
+    std.mem.swap(mut next.replacements, mut previous.replacements)
+    next.invitation_count = previous.invitation_count
+    next.font = previous.font
+    next.family = previous.family.clone()
+    next.motion = previous.motion
+    next.system_scroll = previous.system_scroll
+    next.night = previous.night
+    next.theme = previous.theme
+}
+
+// Replace the live window's shell with its layout in the next organization.
+// The layout it leaves is kept for this window only, unless it had none.
+priv fn install_organization(mut app: Editor, move catalog: Catalog) -> bool {
+    let origin = app.shell.catalog.activeOrganization
+    let leaving = scope_space(app.shell.catalog)
+    let target = catalog.activeOrganization
+    let space = scope_space(catalog)
+    if target == 0 || target == origin || app.shell.file { return false }
+    // At 128 tabs a first visit shows only the organization and its workspaces.
+    // arriving_document binds no document for it. Closing a tab makes room.
+    let before = all_tabs(app)
+    let preview = before < 128
+    remember_view(mut app)
+    blur_field(mut app.shell)
+    if app.shell.menu.mode != 0 { close_pane_menu(mut app.shell) }
+    // The layout left behind keeps its search term, never results or a ticket.
+    reset_find_space(mut app.shell)
+    app.shell.results.clear()
+    let window = app.window
+    // ⌘G and ⇧⌘G repeat a term typed in this organization only.
+    let leaving_find = app.find.clone()
+    app.find = ""
+    let next = match take_stash(mut app, window, target) {
+        .Some(stash) => {
+            app.find = stash.find.clone()
+            restore_shell(move stash.shell, move catalog)
+        }
+        .None => organization_shell(app.shell, move catalog, preview)
+    }
+    // The workspace left keeps its unread count in its other windows. The next
+    // one shows what its windows show, or 0 until this window is polled.
+    share_unread(mut app)
+    let previous = std.mem.replace(mut app.shell, move next)
+    carry_device_settings(mut app.shell, mut previous)
+    app.shell.unread_count = if no_workspace(app.shell.catalog) { 0u64 } else { scope_unread(app, target, space) }
+    // Other windows still in the scope left behind keep its catalog and lists.
+    if scope_windows(app, origin, leaving) > 0 {
+        let left = left_scope(app, mut previous)
+        app.scopes.push(move left)
+    } else {
+        let held = placeholder_catalog(previous.catalog)
+        previous.catalog = move held
+    }
+    // Windows already in the new scope share their lists with this one.
+    match joined_scope(mut app, target, space) {
+        .Some(scope) => {
+            app.shell.favorites = move scope.favorites
+            app.shell.pins = move scope.pins
+            app.shell.closed = move scope.closed
+        }
+        .None => {}
+    }
+    // A window that had not chosen an organization keeps nothing from before.
+    if origin != 0 {
+        keep_stash(mut app, OrganizationStash { window, organization: origin, shell: move previous, find: move leaving_find })
+    }
+    app.writable = false
+    app.catalog_stale = false
+    app.unbound = false
+    app.anchored = true
+    app.following = Follow {}
+    app.active = 0
+    app.view_tab = 0
+    app.preferred = .None
+    app.scroll = 0.0
+    app.hover = .None
+    app.grip = .None
+    app.others.clear()
+    app.layout = empty_layout()
+    app.docs[0].input = field_input("")
+    app.docs[0].offset = 0.0
+    assert app.shell.catalog.activeOrganization == target && scope_index(app, target, space).is_none()
+    assert app.shell.find.ticket == 0 && !app.shell.find.pending
+    assert app.shell.inbox.is_empty() && (app.shell.sidebar != 5 || app.shell.rows.is_empty())
+    assert app.shell.organizations.is_empty() || (app.shell.organizations.len() == 1 && app.shell.organizations[0].op == 146)
+    let most = if preview { before + 1 } else { before }
+    assert all_tabs(app) <= most
+    true
+}

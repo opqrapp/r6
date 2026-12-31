@@ -1,0 +1,280 @@
+namespace outline
+
+// A window changes only its own organization. The service opens or downloads
+// the workspace like the admin panel, while other windows keep editing.
+priv fn switch_window_organization(mut app: Editor, organization: u64) -> bool needs { Store } {
+    if organization == 0 || app.shell.file || !app.ready || app.locked { return false }
+    if organization == app.shell.catalog.activeOrganization { return true }
+    if organization_choice(app.shell, organization).is_none() {
+        app.shell.message = "조직 목록이 바뀌었습니다. 다시 선택하세요."
+        return false
+    }
+    let problem = relocation_problem(app, organization)
+    if !problem.is_empty() { app.shell.message = problem; return false }
+    let leaving = leaving_documents(app)
+    if !save_listed(mut app, false, .Some(move leaving)) { return false }
+    preferences(mut app, true)
+    let document = app.shell.catalog.selected
+    let space = preferred_space(app, organization)
+    let query = std.json.encode(PanelRequest { window: app.window, panel: 10, command: 753,
+                                               target: organization, text: std.text.show(space), ranges: [] })
+    let (ok, data) = request(20, document, 0, query)
+    app.relocation = .Some(Relocation { owner: app.window, organization, document })
+    finish_relocation(mut app, ok, data)
+}
+
+priv fn relocation_problem(app: Editor, organization: u64) -> str {
+    assert organization != 0
+    if app.relocation.is_some() || app.panel_pending || app.switching { return "진행 중인 작업을 마친 후 다시 시도하세요." }
+    if app.shell.sidebar == 23 { return "전송 확인을 마친 뒤 다시 시도하세요." }
+    for parked in app.windows {
+        if parked.shell.sidebar == 23 { return "다른 창의 전송 확인을 마친 뒤 다시 시도하세요." }
+    }
+    // Only this window's documents and field move. Other windows keep composing.
+    let leaving = leaving_documents(app)
+    for doc in app.docs {
+        if doc.id != 0 && !leaving.contains(doc.id) { continue }
+        // Another workspace's document whose own window still shows it is resolved there.
+        if doc.id != 0 && foreign_document(app, doc.id) { continue }
+        if doc.input.mark.is_some() || doc.conflict { return "조합을 확정하고 저장 충돌을 해결한 뒤 다시 시도하세요." }
+    }
+    // Kept layouts and 128 tabs never refuse a switch. See arriving_document.
+    ""
+}
+
+priv fn shell_documents(mut ids: Vec<u64>, s: Shell) {
+    for pane in s.panes {
+        for tab in pane.tabs {
+            if !ids.contains(tab.document) { ids.push(tab.document) }
+        }
+    }
+}
+
+// The documents a switch settles: this window's tabs and open documents no
+// other window or kept layout shows. Other windows keep composing and saving.
+priv fn leaving_documents(app: Editor) -> Vec<u64> {
+    let own = Vec.new<u64>()
+    shell_documents(mut own, app.shell)
+    let others = Vec.new<u64>()
+    for w in app.windows { shell_documents(mut others, w.shell) }
+    for stash in app.stashes { shell_documents(mut others, stash.shell) }
+    for i in 1..app.docs.len() {
+        let id = app.docs[i].id
+        if !own.contains(id) && !others.contains(id) { own.push(id) }
+    }
+    own
+}
+
+// A window returns to the workspace it left there. A first visit opens the default.
+priv fn preferred_space(app: Editor, organization: u64) -> u64 {
+    let .Some(i) = stash_index(app, app.window, organization) else { return 0 }
+    app.stashes[i].shell.catalog.activeSpace
+}
+
+// 1 while the service is still working, 2 once it switched, 0 with a reason.
+priv fn relocation_reply(ok: bool, data: str) -> (u64, str) {
+    if !ok { return (0, data.clone()) }
+    let .Ok(result) = try std.json.decode<PanelState>(data) else { return (0, "조직 전환 응답을 읽지 못했습니다.") }
+    if result.switched { return (2, "") }
+    if result.pending { return (1, "") }
+    if result.rows.is_empty() { return (0, "") }
+    let row: view PanelRow = result.rows[0]
+    (0, if row.detail.is_empty() { row.title.clone() } else { row.detail.clone() })
+}
+
+priv fn finish_relocation(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
+    let .Some(plan) = app.relocation else { return false }
+    let (phase, problem) = relocation_reply(ok, data)
+    if phase == 1 {
+        app.panel_pending = true
+        app.panel_owner = plan.owner
+        app.switching = !plan.abandoned && plan.owner == app.window
+        return true
+    }
+    app.relocation = .None
+    app.panel_pending = false
+    app.switching = false
+    let live = !plan.abandoned && plan.owner == app.window
+    let reason = problem
+    if phase == 2 && live {
+        app.shell.message = ""
+        if adopt_organization(mut app, plan.organization) { return true }
+        reason = app.shell.message.clone()
+    }
+    if reason.is_empty() { reason = "조직을 전환하지 못했습니다. 이 창은 그대로입니다." }
+    // The service may have moved its active workspace. Bind it to this window again.
+    if !bind_window(mut app) { show_unchosen(mut app) }
+    collect_documents(mut app)
+    if live { app.shell.message = move reason }
+    false
+}
+
+// The admin worker checks the document it started with, so poll with it
+// even after the window that asked has closed.
+priv fn poll_relocation(mut app: Editor) -> bool needs { Store } {
+    let .Some(plan) = app.relocation else { return false }
+    if app.panel_owner != app.window { return false }
+    let (ok, data) = request(21, plan.document, 10, "")
+    if ok && data.is_empty() { return false }
+    let _ = finish_relocation(mut app, ok, data)
+    true
+}
+
+// A comparison copy lists no explorer workspace, so op 752 and the scopes use
+// its store key. Op 753 and 754 never get it; see preferred_space.
+priv fn bound_space(c: Catalog) -> u64 {
+    assert c.recoverySpace == 0 || c.activeSpace == 0
+    if c.recoverySpace != 0 { c.recoverySpace } else { c.activeSpace }
+}
+
+// The service has one active workspace. Point it at the live window's
+// organization, workspace and document. "1" means the window may edit and
+// "2" that its workspace is gone: the service lists its organization instead.
+priv fn bind_window(mut app: Editor) -> bool needs { Store } {
+    let organization = app.shell.catalog.activeOrganization
+    let space = bound_space(app.shell.catalog)
+    let selected = app.shell.catalog.selected
+    let (ok, data) = request(752, organization, space, std.text.show(selected))
+    app.unbound = !ok
+    app.writable = ok && data == "1" && !no_workspace(app.shell.catalog)
+    if ok && data == "2" { app.catalog_stale = true }
+    if !ok && !data.is_empty() { app.shell.message = move data }
+    ok
+}
+
+// A failed binding leaves the service with no organization (see rebind_window).
+// Show that instead of the window's old tree: its clean tabs close, unsaved
+// ones stay, and the window chooses an organization again.
+priv fn show_unchosen(mut app: Editor) needs { Store } {
+    let (ok, data) = request(1, 0, 0, "")
+    if !ok { return }
+    let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return }
+    if !catalog_unchosen(catalog) { return }
+    app.unbound = false
+    if apply_catalog(mut app, data, false, false, true) { app.catalog_stale = false }
+    assert !app.writable || !catalog_unchosen(app.shell.catalog)
+}
+
+// Only an explicit choice moves a window to an organization, also one that
+// has not chosen any yet.
+priv fn foreign_catalog(app: Editor, next: Catalog) -> bool {
+    let current = app.shell.catalog.activeOrganization
+    let chosen = current != 0 || catalog_unchosen(app.shell.catalog)
+    chosen && next.activeOrganization != 0 && next.activeOrganization != current
+}
+
+// Keep the window's catalog and bind the service back to it.
+priv fn keep_organization(mut app: Editor) -> bool needs { Store } {
+    app.catalog_stale = true
+    if !bind_window(mut app) {
+        show_unchosen(mut app)
+        app.shell.message = "이 창의 조직에 접근할 수 없습니다. 조직을 다시 선택하세요."
+        return false
+    }
+    app.shell.message = "다른 조직의 항목은 조직을 바꾼 뒤 여세요."
+    false
+}
+
+// The service binds one workspace. Another organization or workspace needs
+// op 752, and so does another store without a workspace handle. Windows
+// without an organization share one workspace, as before.
+priv fn rebinds(c: Catalog, organization: u64, space: u64, selected: u64) -> bool {
+    if c.activeOrganization == 0 && organization == 0 { return false }
+    if !in_scope(c, organization, space) { return true }
+    space == 0 && c.selected != selected
+}
+
+// AppKit addresses one view at a time, also to draw it. Only a change of
+// scope between the two windows costs a service call, and a stale catalog
+// is read again once its window is bound. A window whose organization is
+// gone shows the organization list instead of its old tree.
+priv fn enter_window(mut app: Editor, id: u64) -> bool needs { Store, GlyphMeasure } {
+    if id == app.window { return true }
+    let organization = app.shell.catalog.activeOrganization
+    let space = scope_space(app.shell.catalog)
+    let selected = app.shell.catalog.selected
+    if !show_window(mut app, id) { return false }
+    if !app.ready || app.locked || app.shell.file || !rebinds(app.shell.catalog, organization, space, selected) { return true }
+    let bound = bind_window(mut app)
+    if app.switching || (bound && !app.catalog_stale) { return true }
+    if !bound { show_unchosen(mut app) } else { reload_catalog(mut app) }
+    // show_window laid out tabs the new list may have closed; AppKit paints right after.
+    reflow(mut app)
+    true
+}
+
+// Tabs are counted when the reply arrives. A first visit at 128 tabs binds
+// no document, and install_organization opens no preview tab for it.
+priv fn arriving_document(app: Editor, c: Catalog) -> u64 {
+    let .Some(i) = stash_index(app, app.window, c.activeOrganization) else {
+        return if all_tabs(app) < 128 { c.selected } else { 0 }
+    }
+    app.stashes[i].shell.catalog.selected
+}
+
+// Only a switch this window finished opens again at the next launch. The
+// window stays switched when only that setting cannot be stored.
+priv fn remember_organization(mut app: Editor, organization: u64, space: u64) needs { Store } {
+    let (ok, data) = request(754, organization, space, "")
+    if ok && data == "1" { return }
+    app.shell.message = "조직을 바꿨지만 다음 실행 때 열 조직을 저장하지 못했습니다."
+}
+
+// The service switched its active workspace to the organization this window
+// asked for. Nothing changes until the document to show is open and the
+// service is bound to it; then only this window is rebuilt.
+priv fn adopt_organization(mut app: Editor, organization: u64) -> bool needs { Store } {
+    let (ok, data) = request(1, 0, 0, "")
+    if !ok { app.shell.message = move data; return false }
+    let .Ok(catalog) = try std.json.decode<Catalog>(data) else {
+        app.shell.message = "문서 목록을 읽지 못했습니다."
+        return false
+    }
+    if catalog.activeOrganization != organization || catalog.badge.key != app.shell.catalog.badge.key ||
+       organization == app.shell.catalog.activeOrganization {
+        app.shell.message = "선택한 조직의 목록을 받지 못했습니다."
+        return false
+    }
+    // A kept layout may name a document that is gone, as with a workspace that lost its access.
+    let first = arriving_document(app, catalog)
+    if entry_index(catalog, first).is_none() { first = 0 }
+    if !load_buffer(mut app, first, false) { return false }
+    let space = catalog.activeSpace
+    let (bound, access) = request(752, organization, space, std.text.show(first))
+    if !bound {
+        app.shell.message = if access.is_empty() { "선택한 조직에 연결하지 못했습니다." } else { move access }
+        return false
+    }
+    cancel_preview(mut app.shell.find)
+    if app.shell.find.ticket != 0 || app.shell.find.pending { let _ = request(52, app.window, 0, "") }
+    if !app.shell.catalog.spaces.is_empty() { let _ = request(646, 0, app.window, "") }
+    let unread = preferences_unread(app)
+    let installed = install_organization(mut app, move catalog)
+    assert installed
+    app.writable = access == "1" && !no_workspace(app.shell.catalog)
+    // The workspace went away meanwhile: read the organization's list again.
+    app.catalog_stale = access == "2"
+    app.shell.message = ""
+    let documents = Vec.new<u64>()
+    for pane in app.shell.panes {
+        if pane.document != 0 { documents.push(pane.document) }
+    }
+    for id in documents { let _ = load_buffer(mut app, id, false) }
+    prune_missing(mut app)
+    let _ = refresh_shortcuts(mut app)
+    let pinned = !no_workspace(app.shell.catalog) && branch_pins(mut app, 69, 0)
+    collect_documents(mut app)
+    // The first workspace since launch reads the stored settings instead of overwriting them.
+    settle_preferences(mut app, unread, pinned)
+    refresh_open_search(mut app)
+    remember_organization(mut app, organization, space)
+    true
+}
+
+// An account window without an organization opens the menu once when it
+// gets there: at launch, or when its organization is gone. After Esc the
+// empty window keeps only its button.
+priv fn prompt_organization(mut app: Editor, was: bool) {
+    if was || !catalog_unchosen(app.shell.catalog) || app.shell.menu.mode == 750 { return }
+    let _ = toggle_organization_menu(mut app.shell, app.height)
+}
