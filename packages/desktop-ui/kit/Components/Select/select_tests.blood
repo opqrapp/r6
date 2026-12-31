@@ -208,7 +208,10 @@ test "Figma select highlights keyboard focus in compact rows while keeping selec
     let mode = ui.key("root").child("mode")
     let trigger = mode.child("field").child("trigger")
     let assert .Some(t) = w.slab.shown.find(trigger)
-    assert w.slab.shown.presented[t].h == 24.0 && w.slab.shown.style[t].bg == .Some(p.bg)
+    assert w.slab.shown.presented[t].h == 24.0 && w.slab.shown.style[t].bg == .Some(p.surface)
+    assert w.slab.shown.style[t].border == .Some(p.border) && w.slab.shown.style[t].radius == 5.0
+    let assert .Some(arrow) = w.rect_of(mode.child("field").child("arrow").child("mark"))
+    assert arrow.w == 24.0 && arrow.h == 24.0
     click(mut w, mut s, mut sh, trigger)
     w.input_with(mut s, .Key { key: .Down }, draw, update)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)

@@ -23,15 +23,17 @@ pub fn type_font(role: TypeRole) -> ui.Font {
 pub fn Theme.font(theme: Theme, role: TypeRole) -> ui.Font {
     let base = type_font(role)
     if !theme.is_figma() { return base }
-    let size: f32 = match role {
-        .H1 => 22.0
-        .H2 => TYPE_TITLE
-        .H3 => 15.0
-        .H4 | .Lead => TYPE_BODY
-        .Body | .Quote | .Muted => theme.control_type()
-        .Small | .Code => TYPE_CAPTION
+    let (pt, line, weight) = match role {
+        .H1 => (24.0f32, 32.0f32, ui.FACE_SEMIBOLD)
+        .H2 => (15.0f32, 25.0f32, ui.FACE_SEMIBOLD)
+        .H3 => (13.0f32, 22.0f32, ui.FACE_SEMIBOLD)
+        .H4 => (TYPE_CAPTION, 16.0f32, ui.FACE_SEMIBOLD)
+        .Lead | .Quote => (TYPE_BODY, 22.0f32, ui.FACE_REGULAR)
+        .Body | .Muted => (TYPE_CAPTION, 16.0f32, ui.FACE_MEDIUM)
+        .Small => (9.0f32, 14.0f32, ui.FACE_REGULAR)
+        .Code => (TYPE_CAPTION, 16.0f32, ui.FACE_MONO)
     }
-    ui.Font { line_height: if size <= 12.0 { 16.0 } else { size * 1.4 }, ..ui.Font.sized(size, base.face) }
+    ui.Font { line_height: line, trim_line_height: false, ..ui.Font.sized(pt, theme.fig_font(weight)) }
 }
 
 pub fn typography<Msg>(mut v: ui.View<Msg>, key: str, text: str, role: TypeRole, theme: Theme) {

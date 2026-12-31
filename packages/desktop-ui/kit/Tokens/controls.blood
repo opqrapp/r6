@@ -27,8 +27,18 @@ fn Theme.tone(theme: Theme, p: Palette, tone: Tone) -> ui.Color {
 
 fn Theme.control_type(theme: Theme) -> f32 { theme.style().font_size() }
 
+fn Theme.control_font(theme: Theme, base: ui.Font) -> ui.Font {
+    if theme.is_figma() { ui.Font { line_height: 16.0, trim_line_height: false, ..base } } else { base }
+}
+
+// Use UI3's label hierarchy while retaining the other styles' existing metrics.
+fn Theme.label_font(theme: Theme, pt: f32, face: u8) -> ui.Font {
+    if theme.is_figma() { return theme.font(if face == ui.FACE_SEMIBOLD { .H4 } else { .Body }) }
+    ui.Font.sized(pt, face)
+}
+
 fn Theme.control_face(theme: Theme) -> u8 {
-    if theme.is_mac() { ui.FACE_REGULAR } else { ui.FACE_MEDIUM }
+    if theme.is_mac() { ui.FACE_REGULAR } else { theme.fig_font(ui.FACE_MEDIUM) }
 }
 
 fn Theme.control_height(theme: Theme, standard: f32) -> ui.Sizing {
@@ -40,9 +50,16 @@ fn Theme.compact_height(theme: Theme, standard: f32) -> f32 {
     if theme.is_figma() { theme.style().height(standard) } else { standard }
 }
 
+// At 11/16 the Inter baseline in Blood's window is 1 pt below UI3.
+// Shift only the label, keeping its line box, hit region and icon centered.
+fn Theme.label_insets(theme: Theme, left: f32, right: f32, vertical: f32 = SPACE_XS) -> ui.Insets {
+    let shift: f32 = if theme is .Figma { inter: true } { 1.0 } else { 0.0 }
+    return ui.Insets { left, right, top: vertical - shift, bottom: vertical + shift }
+}
+
 fn Theme.control_pad(theme: Theme) -> ui.Insets {
-    if theme.is_figma() { return ui.Insets.xy(SPACE_SM, 3.0) }
-    if theme.is_mac() { ui.Insets.xy(SPACE_SM, SPACE_XS) } else { ui.Insets.xy(SPACE_MD, SPACE_SM) }
+    if theme.is_mac() || theme.is_figma() { theme.label_insets(SPACE_SM, SPACE_SM) }
+    else { ui.Insets.xy(SPACE_MD, SPACE_SM) }
 }
 
 fn Theme.control_shadow(theme: Theme) -> ui.Style {
@@ -54,11 +71,11 @@ fn Theme.button_metrics(theme: Theme, size: ui.kit.ButtonSize) -> ui.kit.ButtonM
     let base = size.metrics()
     if theme.is_figma() {
         return match size {
-            .Sm => ui.kit.ButtonMetrics { h: 20.0, font_pt: TYPE_CAPTION, pad: ui.Insets.xy(6.0, 2.0), ..base }
+            .Sm => ui.kit.ButtonMetrics { h: 20.0, font_pt: TYPE_CAPTION, pad: theme.label_insets(6.0, 6.0, 2.0), ..base }
             .Md => ui.kit.ButtonMetrics {
                 h: theme.style().height(base.h), font_pt: theme.control_type(), pad: theme.control_pad(), ..base
             }
-            .Lg => ui.kit.ButtonMetrics { h: 32.0, font_pt: TYPE_BODY, pad: ui.Insets.xy(SPACE_MD, 6.0), ..base }
+            .Lg => ui.kit.ButtonMetrics { h: 32.0, font_pt: TYPE_CAPTION, pad: theme.label_insets(SPACE_MD, SPACE_MD), ..base }
         }
     }
     if !theme.is_mac() { return base }

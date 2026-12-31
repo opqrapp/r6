@@ -38,6 +38,7 @@ priv fn draw_sizes(theme: deskui.Theme, mut v: ui.View<Msg>) {
         deskui.button(mut v, "small", "작게", .{ size: .Sm }, theme, .Enabled)
         deskui.button(mut v, "normal", "저장", .{ kind: .Primary }, theme, .Enabled)
         deskui.button(mut v, "large", "크게", .{ size: .Lg, disabled: true }, theme, .Disabled)
+        deskui.button(mut v, "locked", "잠금", .{ kind: .Primary, disabled: true, radius: 0.0 }, theme, .Disabled)
     }
 }
 
@@ -79,10 +80,22 @@ test "Figma buttons keep flat neutral and primary faces at compact heights" {
         assert w.slab.shown.presented[md].h == 24.0
         assert w.slab.shown.presented[lg].h == 32.0
         let secondary = w.slab.shown.style[sm]
-        assert secondary.bg == .Some(p.bg) && secondary.border_w == 0.0
-        assert secondary.hover_bg != secondary.bg && secondary.pressed_bg != secondary.hover_bg
+        assert secondary.bg == .Some(ui.Color.clear()) && secondary.border_w == 1.0
+        assert secondary.border == .Some(ui.Color.from_rgb(if dark { 0x424242 } else { 0xe5e5e5 }, 1.0))
+        assert secondary.hover_bg == .Some(p.bg) && secondary.pressed_bg == .Some(p.bg)
         let primary = w.slab.shown.style[md]
-        assert primary.bg == .Some(p.accent) && primary.color == .Some(p.on_accent)
+        assert primary.bg == .Some(ui.Color.from_rgb(if dark { 0x0c8ce9 } else { 0x0d99ff }, 1.0))
+        assert primary.hover_bg == primary.bg && primary.color == .Some(ui.Color.from_rgb(0x0d0d0d, 1.0))
         assert primary.shadow_alpha == 0.0 && primary.gradient is .None
+        assert primary.font.effective_pt() == 11.0 && primary.font.line_height == 16.0
+        assert primary.pad.left == 8.0 && primary.pad.right == 8.0 && primary.radius == 5.0
+        assert primary.pressed_bg == .Some(ui.Color.from_rgb(if dark { 0x0a7bdc } else { 0x007be5 }, 1.0))
+        let assert .Some(locked) = w.slab.shown.find(sizes.child("locked"))
+        let disabled = w.slab.shown.style[locked]
+        assert disabled.bg == .Some(ui.Color.from_rgb(if dark { 0x757575 } else { 0xd9d9d9 }, 1.0))
+        assert disabled.radius == 0.0 && disabled.opacity == 1.0
+        assert disabled.hover_bg is .None && disabled.pressed_bg is .None
+        let assert .Some(label) = w.slab.shown.find(sizes.child("locked").child("label"))
+        assert w.slab.shown.style[label].color == .Some(p.surface)
     }
 }

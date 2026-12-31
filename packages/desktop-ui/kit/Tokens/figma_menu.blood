@@ -1,0 +1,26 @@
+namespace deskui
+
+// FPL uses the same neutral surface and white text for menus and tooltips
+// in both appearances. Keep the active pair together for readable labels.
+fn Theme.menu_palette(theme: Theme) -> Palette {
+    let p = theme.palette()
+    if !theme.is_figma() { return p }
+    let active = Theme.Figma { dark: false }.palette()
+    Palette {
+        surface: solid(0x1e1e1e), ink: solid(0xffffff), muted: solid(0xffffff).with_alpha(0.4)
+        accent: active.accent, on_accent: active.on_accent
+        ..p
+    }
+}
+
+fn figma_menu_row(theme: Theme, p: Palette, active: bool, item: SelectItem, weight: u8) -> ui.Style {
+    let disabled = item.disabled
+    let font = ui.Font.sized(TYPE_CAPTION, theme.fig_font(weight))
+    ui.Style {
+        font: theme.control_font(font)
+        color: .Some(if disabled { p.muted } else if active { p.on_accent } else { p.ink })
+        bg: .Some(if active { p.accent } else { ui.Color.clear() })
+        hover_bg: if disabled { .None } else { .Some(p.accent) }
+        radius: FIGMA_RADIUS, pad: theme.control_pad()
+    }
+}

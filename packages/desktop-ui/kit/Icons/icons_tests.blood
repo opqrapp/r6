@@ -1,0 +1,47 @@
+namespace deskui
+
+priv fn icon_fixture(theme: Theme, mut v: ui.View<u64>) {
+    let p = theme.palette()
+    v.row("controls", ui.Box.fill()) { mut v =>
+        icon(mut v, "check", .Check, theme, p.control_mark)
+        v.decorative()
+        icon(mut v, "arrow", .ChevronDown, theme, p.ink)
+        v.decorative()
+    }
+}
+
+test "UI3 icon textures are scoped to a window and tint, with a safe system fallback" {
+    let theme = Theme.Figma { dark: false }
+    let source = IconSource.uploaded([
+        IconImage { kind: .Check, ink: theme.palette().control_mark, image: ui.ImageId { raw: 28 } },
+        IconImage { kind: .ChevronDown, ink: theme.palette().muted, image: ui.ImageId { raw: 29 } },
+    ])
+    let registered = Theme.Figma { dark: false, icons: source }
+    let w = ui.Scene.open<u64>(16, 150.0, 48.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(registered, mut sh, ui.OutlineText {}, icon_fixture)
+    let group = ui.key("controls")
+    let assert .Some(mark) = w.rect_of(group.child("check"))
+    let assert .Some(arrow) = w.rect_of(group.child("arrow"))
+    assert mark.w == 16.0 && mark.h == 16.0 && arrow.w == 24.0 && arrow.h == 24.0
+    assert w.slab.v.decl.images.len() == 1 && w.slab.v.decl.images[0].image.raw == 28
+    assert w.slab.v.decl.icons.len() == 1
+    assert w.a11y.node(group.child("check")).is_none()
+    let released = source.detach()
+    assert released.len() == 2 && source.detach().is_empty()
+    for fallback in [registered, theme, Theme.Light, Theme.MacOS { dark: true, accent: 0x007aff }] {
+        w.invalidate()
+        let _ = w.step_with(fallback, mut sh, ui.OutlineText {}, icon_fixture)
+        assert w.slab.v.decl.images.is_empty() && w.slab.v.decl.icons.len() == 2
+    }
+}
+
+test "UI3 mask names distinguish slot sizes and retain an SF fallback" {
+    let (check, fallback) = Icon.Check.names()
+    let (small, _) = Icon.DownSmall.names()
+    let (large, _) = Icon.ChevronDown.names()
+    assert check == "icon.16.check" && fallback == "checkmark"
+    assert small == "icon.16.chevron.down" && large == "icon.24.chevron.down"
+    assert Icon.DownSmall.side() == 16.0 && Icon.ChevronUp.side() == 24.0
+}

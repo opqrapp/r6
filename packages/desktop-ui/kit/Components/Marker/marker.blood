@@ -13,10 +13,14 @@ pub fn marker<Msg>(mut v: ui.View<Msg>, key: str, text: str, kind: MarkerKind, t
     v.row(key, ui.Box { style, gap: SPACE_MD, align: .Center, justify: .Center }) { mut v =>
         if kind == .Divider { separator(mut v, "before", .Horizontal, theme) }
         if kind == .Status {
-            v.system_symbol("status", "checkmark.circle", 15.0, 13.0, 1u8, .Color { color: p.ok })
+            if theme.is_figma() {
+                icon(mut v, "status", .Approved, theme, p.ok)
+            } else {
+                v.system_symbol("status", "checkmark.circle", 15.0, 13.0, 1u8, .Color { color: p.ok })
+            }
             v.decorative()
         }
-        let st = v.style(ui.Style { color: .Some(p.muted), font: type_font(.Small) })
+        let st = v.style(ui.Style { color: .Some(p.muted), font: theme.font(.Small) })
         v.text("caption", text, st)
         if kind == .Status { v.describe_live_polite() }
         if kind == .Divider { separator(mut v, "after", .Horizontal, theme) }

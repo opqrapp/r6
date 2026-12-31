@@ -104,11 +104,12 @@ test "figma switch keeps its full action while the compact thumb snaps on Space"
     let assert .Some(hit) = w.rect_of(id)
     let assert .Some(r) = w.rect_of(track)
     let assert .Some(off) = w.rect_of(track.child("thumb"))
-    assert hit.h == 24.0 && r.w == 24.0 && r.h == 14.0 && off.x == r.x + 2.0
+    assert hit.h == 24.0 && r.w == 32.0 && r.h == 16.0 && r.x == hit.x
+    assert off.x == r.x + 1.0 && off.y == r.y + 1.0
     w.input_with(mut checked, .Focus { id }, draw_figma, update)
     w.input_with(mut checked, .Key { key: .Space }, draw_figma, update)
     let _ = w.step_with(checked, mut sh, ui.OutlineText {}, draw_figma)
     let assert .Some(on) = w.rect_of(track.child("thumb"))
-    assert checked && on.w == 10.0 && on.x + on.w == r.x + r.w - 2.0
+    assert checked && on.w == 14.0 && on.h == 14.0 && on.x + on.w == r.x + r.w - 1.0
     assert w.rect_of(id) == .Some(hit)
 }

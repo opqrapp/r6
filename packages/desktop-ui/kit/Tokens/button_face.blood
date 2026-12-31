@@ -11,19 +11,19 @@ pub fn button_face(style: ThemeStyle, kind: ButtonKind, state: Interaction, sele
         return Face {
             fill: if state == .Disabled { .Muted } else { .Primary }
             ink: .OnAccent, shadow
-            radius: if style == .Desk { 9.0 } else { 6.0 }
+            radius: if style == .Figma { FIGMA_RADIUS } else if style == .Desk { 9.0 } else { 6.0 }
         }
     }
     let fill: Tone = match state {
         .Pressed => .Press
         .Hover => .Hover
-        .Idle | .Disabled => if selected { .Selection } else if style == .Figma { .Background } else { .Surface }
+        .Idle | .Disabled => if selected { .Selection } else { .Surface }
     }
     Face {
         fill, shadow
-        edge: if style == .Figma { .Clear } else { .Border }
+        edge: .Border
         ink: if state == .Disabled { .Muted } else if selected { .Accent } else { .Ink }
-        radius: if style == .Desk { 8.0 } else { 6.0 }
+        radius: if style == .Figma { FIGMA_RADIUS } else if style == .Desk { 8.0 } else { 6.0 }
     }
 }
 
@@ -38,10 +38,14 @@ pub struct Badge {
     pub radius: f32
 }
 
-const FIGMA_BADGE_RADIUS: f32 = 5.0
+const FIGMA_BADGE_HEIGHT: f32 = 16.0
 
 pub fn badge_size(style: ThemeStyle, count: u64, dot: bool) -> Badge {
     if dot { return Badge { width: 8.0, height: 8.0, radius: 4.0 } }
+    if style == .Figma {
+        let width: f32 = if count > 99 { 30.0 } else if count > 9 { 22.0 } else { 16.0 }
+        return Badge { width, height: FIGMA_BADGE_HEIGHT, radius: FIGMA_RADIUS }
+    }
     let width: f32 = if count > 99 { 26.0 } else if count > 9 { 20.0 } else { 15.0 }
-    Badge { width, height: 15.0, radius: if style == .Figma { FIGMA_BADGE_RADIUS } else { 7.5 } }
+    Badge { width, height: 15.0, radius: 7.5 }
 }

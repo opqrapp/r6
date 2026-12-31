@@ -1,0 +1,59 @@
+namespace deskui
+
+/// A Window uploads straight-alpha, pre-tinted images. A native renderer can
+/// instead resolve the same asset names and tint its mask during submission.
+@derive(Copy, Eq)
+pub enum IconSource {
+    System
+    Named
+    Images { registry: IconRegistry }
+}
+
+@derive(Copy, Eq)
+pub struct IconRegistry { priv handle: u64 }
+
+@derive(Copy)
+pub struct IconImage {
+    pub kind: Icon
+    pub ink: ui.Color
+    pub image: ui.ImageId
+}
+
+/// Keep the per-window texture list out of the theme copied by each control.
+pub fn IconSource.uploaded(move images: Vec<IconImage>) -> IconSource {
+    .Images { registry: IconRegistry { handle: std.hot.box_new(move images) } }
+}
+
+/// Return the owned texture list to the window for release. Stale copies of
+/// the theme fall back to system symbols after the registry is detached.
+pub fn IconSource.detach(source: IconSource) -> Vec<IconImage> {
+    let .Images { registry } = source else { return [] }
+    std.hot.try_box_take<Vec<IconImage>>(registry.handle) ?? []
+}
+
+priv fn IconRegistry.lookup(registry: IconRegistry, kind: Icon, ink: ui.Color) -> ui.ImageId {
+    std.hot.try_with_box<Vec<IconImage>, ui.ImageId>(registry.handle) { images =>
+        for entry in images {
+            if entry.kind == kind && entry.ink == ink { return entry.image }
+        }
+        ui.ImageId.none()
+    } ?? ui.ImageId.none()
+}
+
+/// The caller owns the label. Mark purely visual icons decorative, or
+/// describe them with View.describe_image when the graphic conveys meaning.
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, kind: Icon, theme: Theme, ink: ui.Color) {
+    let side = kind.side()
+    let source = if theme is .Figma { icons } { icons } else { IconSource.System }
+    if source is .Images { registry } {
+        let id = registry.lookup(kind, ink)
+        if !id.is_none() {
+            v.image(key, ui.Size { w: side, h: side }, id)
+            return
+        }
+    }
+    let (mask, fallback) = kind.names()
+    let named = source == .Named
+    v.system_symbol(key, if named { mask } else { fallback }, side,
+        if named { side } else { side * 0.625 }, 1u8, .Color { color: ink })
+}

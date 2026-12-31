@@ -23,7 +23,11 @@ pub fn attachment<Msg>(
     })
     v.row(key, ui.Box { style, gap: SPACE_MD, align: .Center }) { mut v =>
         if file.preview.is_none() {
-            v.system_symbol("icon", "doc.text", 32.0, 24.0, 1u8, .Color { color: p.accent })
+            if theme.is_figma() {
+                icon(mut v, "icon", .PageLarge, theme, p.accent)
+            } else {
+                v.system_symbol("icon", "doc.text", 32.0, 24.0, 1u8, .Color { color: p.accent })
+            }
         } else {
             v.image("thumbnail", ui.Size { w: 36.0, h: 36.0 }, file.preview)
         }
@@ -37,7 +41,7 @@ pub fn attachment<Msg>(
                     typography(mut v, "upload", "${percent}%", .Muted, theme)
                 }
                 .Failed { reason } => {
-                    let st = v.style(ui.Style { color: .Some(p.danger), font: type_font(.Body) })
+                    let st = v.style(ui.Style { color: .Some(p.danger), font: theme.font(.Body) })
                     v.text_box("error", reason, .Fill, .Hug, st)
                     v.describe_live_polite()
                 }

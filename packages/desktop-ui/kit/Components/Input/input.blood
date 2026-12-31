@@ -17,8 +17,9 @@ pub fn input<Msg>(
 ) {
     let p = theme.palette()
     let id = v.scope_id().child(key)
+    let face = if theme.is_figma() { theme.control_face() } else { ui.FACE_REGULAR }
     let style = v.style(ui.Style {
-        font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
+        font: theme.control_font(ui.Font.sized(theme.control_type(), face))
         color: .Some(p.ink)
         pad: theme.control_pad()
         focus_for: id

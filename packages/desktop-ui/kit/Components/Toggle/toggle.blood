@@ -14,20 +14,19 @@ pub fn toggle<Msg>(
     let disabled = spec.disabled
     let p = theme.palette()
     let figma = theme.is_figma()
-    let fill = if pressed { p.wash } else if figma { p.bg } else { p.surface }
-    // Keep the blue label readable on its wash. The stroke signals contact.
-    let hover = if pressed { 0.02f32 } else { 0.05f32 }
-    let down = if pressed { 0.035f32 } else { 0.13f32 }
+    let fill = if figma && pressed { theme.figma_selection(false) }
+        else if pressed { p.wash } else if figma { ui.Color.clear() } else { p.surface }
+    let contact = if figma && pressed { theme.figma_selection(true) } else { p.bg }
     let face = ui.Style {
-        font: ui.Font.aligned(theme.control_type(), theme.control_face(), .Center)
-        radius: RADIUS_SM, border_w: 1.0
+        font: theme.control_font(ui.Font.aligned(theme.control_type(), theme.control_face(), .Center))
+        radius: if figma { FIGMA_RADIUS } else { RADIUS_SM }, border_w: 1.0
         border: .Some(if figma { ui.Color.clear() } else if pressed { p.accent } else { p.border })
         pressed_border: if figma && !disabled { .Some(theme.focus_color()) } else { .None }
         bg: .Some(fill)
-        hover_bg: .Some(if figma { ui.Color.mix_srgb(fill, p.ink, hover) } else { p.wash })
-        pressed_bg: if figma { .Some(ui.Color.mix_srgb(fill, p.ink, down)) } else { .None }
+        hover_bg: .Some(if figma { contact } else { p.wash })
+        pressed_bg: if figma { .Some(contact) } else { .None }
         focus_for: v.scope_id().child(key)
-        color: .Some(if disabled { p.muted } else if pressed { p.accent } else { p.ink })
+        color: .Some(if disabled { p.muted } else if pressed && !figma { p.accent } else { p.ink })
         pad: theme.control_pad()
         ..theme.control_shadow()
     }

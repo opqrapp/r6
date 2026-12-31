@@ -18,10 +18,19 @@ pub fn alert<Msg>(
         radius: RADIUS_MD, border_w: 1.0, pad: ui.Insets.all(SPACE_LG)
     })
     v.row(key, ui.Box { style, gap: SPACE_MD }) { mut v =>
-        v.system_symbol("symbol", symbol, 18.0, 15.0, 1u8, .Color { color: ink })
+        if theme.is_figma() {
+            let kind: Icon = match tone {
+                .Info => .Info
+                .Success => .Approved
+                .Warning | .Destructive => .Warning
+            }
+            icon(mut v, "symbol", kind, theme, ink)
+        } else {
+            v.system_symbol("symbol", symbol, 18.0, 15.0, 1u8, .Color { color: ink })
+        }
         v.decorative()
         v.col("copy", ui.Box.col(SPACE_XS)) { mut v =>
-            let text = v.style(ui.Style { font: type_font(.H4), color: .Some(ink) })
+            let text = v.style(ui.Style { font: theme.font(.H4), color: .Some(ink) })
             v.text_box("title", title, .Fill, .Hug, text)
             v.describe_live_polite()
             if !detail.is_empty() { typography(mut v, "detail", detail, .Muted, theme) }

@@ -22,15 +22,18 @@ test "buttons cancel their pressed appearance outside the target and respect dis
 test "switch animation stays inside the track even for a spring overshoot" {
     for style in [ThemeStyle.Desk, ThemeStyle.MacOS, ThemeStyle.Figma] {
         let track = switch_size(style)
-        assert track.thumb(-1.0).x == 2.0
-        assert track.thumb(2.0).x + track.thumb_w == track.w - 2.0
+        let inset: f32 = if style == .Figma { 1.0 } else { 2.0 }
+        assert track.thumb(-1.0).x == inset
+        assert track.thumb(2.0).x + track.thumb_w == track.w - inset
         assert track.thumb(0.5).w == track.thumb_w + 2.0
         for i in 0..101 {
             let knob = track.thumb(i.to_f32() / 100.0)
-            assert knob.x >= 2.0 && knob.x + knob.w <= track.w - 2.0
-            assert knob.y == 2.0 && knob.h == track.h - 4.0
+            assert knob.x >= inset && knob.x + knob.w <= track.w - inset
+            assert knob.y == inset && knob.h == track.h - 2.0 * inset
         }
     }
     assert count_text(99) == "99" && count_text(100) == "99+"
+    let badge = badge_size(.Figma, 1, false)
+    assert badge.height == 16.0 && badge.radius == 5.0 && badge.width == 16.0
     assert badge_size(.Figma, 100, false).width > badge_size(.Figma, 99, false).width
 }

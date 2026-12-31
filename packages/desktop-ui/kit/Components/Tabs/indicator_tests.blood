@@ -47,7 +47,7 @@ priv fn draw_figma(key: u64, mut v: ui.View<u64>) {
     }
 }
 
-test "figma tabs select a flat surface on a gray track with arrow keys" {
+test "figma tabs use individual rounded selections with arrow keys" {
     let key = 5u64
     let w = ui.Scene.open<u64>(32, 320.0, 64.0)
     let sh = ui.FakeShell {}
@@ -60,5 +60,8 @@ test "figma tabs select a flat surface on a gray track with arrow keys" {
     let style = w.slab.shown.style[i]
     let theme = deskui.Theme.Figma { dark: false }
     assert key == 8 && w.slab.shown.presented[i].h == 24.0
-    assert style.bg == .Some(theme.palette().surface) && style.shadow_alpha == 0.0
+    assert style.bg == .Some(theme.palette().bg) && style.shadow_alpha == 0.0
+    assert style.radius == 5.0 && style.font.line_height == 16.0
+    let assert .Some(track) = w.rect_of(root)
+    assert track.h == 24.0
 }

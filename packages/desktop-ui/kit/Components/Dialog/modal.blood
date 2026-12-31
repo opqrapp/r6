@@ -53,7 +53,7 @@ fn nested_panel_style(theme: Theme, p: Palette) -> ui.Style {
 
 fn picker_style(theme: Theme, p: Palette, blur: f32) -> ui.Style {
     let style = floating_style(theme, p)
-    style.pad = ui.Insets.all(SPACE_XS)
+    style.pad = ui.Insets.all(if theme.is_figma() { SPACE_SM } else { SPACE_XS })
     if !theme.is_mac() && !theme.is_figma() {
         style.shadow_blur = blur
         style.shadow_alpha = 0.18
@@ -94,12 +94,19 @@ fn modal<Msg: std.Storable>(
     }
     let side = kind is .Sheet { side: .Left } | .Sheet { side: .Right }
     let frame = v.open_col("frame", ui.Box { h: .Fill, align: horizontal, justify: vertical })
+    let surface = floating_style(theme, p)
+    if theme.is_figma() {
+        let modal = figma_elevation(.Modal, theme.is_dark())
+        surface.shadow_blur = modal.blur
+        surface.shadow_alpha = modal.opacity
+        surface.shadow_dy = modal.offset
+    }
     let panel = v.style(ui.Style {
         scale, enter_dy: 0.0, transition: .Inherit
         anchor_x: match horizontal { .Start => 0.0, .End => 1.0, _ => 0.5 }
         anchor_y: match vertical { .Start => 0.0, .End => 1.0, _ => 0.5 }
         blocks_input: true, pad: ui.Insets.all(if theme.is_figma() { SPACE_LG } else { SPACE_XL })
-        ..floating_style(theme, p)
+        ..surface
     })
     let max_w: f32 = if side { 356.0 } else if kind is .Sheet { 0.0 } else { 420.0 }
     v.col("panel", ui.Box {

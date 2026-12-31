@@ -65,9 +65,9 @@ priv fn figma_palette(dark: bool) -> PackedPalette {
     PackedPalette {
         bg: if dark { 0x383838 } else { 0xf5f5f5 }
         surface: if dark { 0x2c2c2c } else { 0xffffff }
-        ink: if dark { 0xffffff } else { 0x1e1e1e }
+        ink: if dark { 0xffffff } else { 0x1a1a1a }
         muted: if dark { 0xbdbdbd } else { 0x666666 }
-        border: if dark { 0x484848 } else { 0xe6e6e6 }
+        border: if dark { 0x444444 } else { 0xe6e6e6 }
         accent: if dark { 0x74c3ff } else { 0x0069c2 }
         wash: if dark { 0x183b55 } else { 0xe5f4ff }
         on_accent: if dark { 0x101c26 } else { 0xffffff }
@@ -79,3 +79,7 @@ priv fn figma_palette(dark: bool) -> PackedPalette {
 }
 
 pub const FIGMA_FOCUS: u32 = 0x0d99ff
+
+pub fn figma_focus(dark: bool) -> u32 {
+    if dark { 0x0c8ce9 } else { FIGMA_FOCUS }
+}

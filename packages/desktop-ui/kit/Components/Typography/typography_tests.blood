@@ -12,7 +12,20 @@ test "UI3 uses compact text without changing the default hierarchy" {
     let theme = Theme.Figma { dark: true }
     assert theme.font(.H1).size_pt > theme.font(.H2).size_pt
     assert theme.font(.H3).size_pt > theme.font(.H4).size_pt
-    assert theme.font(.Body).size_pt == 12.0 && theme.font(.Body).line_height == 16.0
+    for (role, pt, pitch) in [
+        (TypeRole.H1, 24.0f32, 32.0f32), (.H2, 15.0f32, 25.0f32), (.H3, 13.0f32, 22.0f32),
+        (.Body, 11.0f32, 16.0f32), (.Lead, 13.0f32, 22.0f32), (.Small, 9.0f32, 14.0f32),
+    ] {
+        let font = theme.font(role)
+        assert font.size_pt == pt && font.line_height == pitch && !font.trim_line_height
+    }
+    let loaded = Theme.Figma { dark: false, inter: true }
+    assert theme.font(.Body).face == ui.FACE_MEDIUM
+    assert loaded.font(.Body).face == INTER_MEDIUM && loaded.font(.H2).face == INTER_SEMIBOLD
+    let pad = loaded.control_pad()
+    assert pad.top == 3.0 && pad.bottom == 5.0 && pad.left == 8.0 && pad.right == 8.0
+    assert theme.control_pad().top == 4.0 && Theme.MacOS { dark: false, accent: 0 }.control_pad().top == 4.0
+    assert loaded.font(.Lead).face == INTER_REGULAR && loaded.font(.Code).face == ui.FACE_MONO
     assert theme.font(.Code).face == ui.FACE_MONO
     assert Theme.Light.font(.Body).size_pt == TYPE_BODY
     assert Theme.MacOS { dark: false, accent: 0x007aff }.font(.H1).size_pt == type_font(.H1).size_pt

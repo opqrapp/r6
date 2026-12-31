@@ -17,7 +17,7 @@ pub fn alert_dialog<Msg: std.Storable>(
 ) {
     modal(mut v, key, open, prompt.title, .Alert, theme, || decide(.Cancel)) { mut v =>
         let desc = v.style(ui.Style {
-            color: .Some(theme.palette().muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
+            color: .Some(theme.palette().muted), font: theme.label_font(TYPE_BODY, ui.FACE_REGULAR)
         })
         v.text_box("description", prompt.description, .Fill, .Hug, desc)
         v.row("actions", ui.Box { justify: .End, gap: SPACE_SM }) { mut v =>

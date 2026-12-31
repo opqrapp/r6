@@ -34,7 +34,7 @@ pub fn bubble<Msg>(
     let align: ui.Align = if outgoing { .End } else { .Start }
     v.col(key, ui.Box { align }) { mut v =>
         v.col("surface", ui.Box { style, gap: SPACE_SM, w: .Hug }) { mut v =>
-            let st = v.style(ui.Style { color: .Some(ink), font: type_font(.Body) })
+            let st = v.style(ui.Style { color: .Some(ink), font: theme.font(.Body) })
             v.text("body", text, st)
             extra(mut v)
         }

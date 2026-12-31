@@ -7,7 +7,7 @@ pub fn label<Msg>(
 ) {
     let p = theme.palette()
     let st = v.style(ui.Style {
-        font: ui.Font.sized(theme.control_type(), ui.FACE_MEDIUM)
+        font: theme.label_font(theme.control_type(), ui.FACE_MEDIUM)
         color: .Some(if disabled { p.muted } else { p.ink }), bg: .Some(ui.Color.clear())
         focus_for: v.scope_id().child(key)
     })
@@ -22,7 +22,7 @@ pub fn label<Msg>(
 pub fn field_label<Msg>(mut v: ui.View<Msg>, key: str, text: str, invalid: bool, theme: Theme) {
     let p = theme.palette()
     let st = v.style(ui.Style {
-        font: ui.Font.sized(theme.control_type(), ui.FACE_MEDIUM)
+        font: theme.label_font(theme.control_type(), ui.FACE_MEDIUM)
         color: .Some(if invalid { p.danger } else { p.ink })
     })
     v.text(key, text, st)

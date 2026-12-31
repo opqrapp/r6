@@ -29,14 +29,14 @@ pub fn sidebar<Msg>(
     let style = v.style(ui.Style {
         bg: .Some(if theme.is_figma() { p.surface } else { p.bg })
         pad: ui.Insets.all(if theme.is_figma() { SPACE_XS } else { SPACE_SM })
-        radius: if theme.is_figma() { RADIUS_SM } else { RADIUS_MD }
+        radius: if theme.is_figma() { FIGMA_RADIUS } else { RADIUS_MD }
     })
     let row_height = if theme.is_mac() { ui.Sizing.Fixed(28.0) } else { theme.control_height(30.0) }
     let width: f32 = if state.collapsed { 56.0 } else { 148.0 }
     v.col(key, ui.Box { style, w: .Fixed { pt: width }, h: .Fill, gap: SPACE_XS }, |mut v| {
         v.row("top", ui.Box { align: .Center }, |mut v| {
             if !state.collapsed {
-                let st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(TYPE_CAPTION, ui.FACE_MEDIUM) })
+                let st = v.style(ui.Style { color: .Some(p.muted), font: theme.label_font(TYPE_CAPTION, ui.FACE_MEDIUM) })
                 v.text_box("title", title, .Fill, .Hug, st)
             }
             button(mut v, "toggle", if state.collapsed { "›" } else { "‹" },
