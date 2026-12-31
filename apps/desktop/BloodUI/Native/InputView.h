@@ -31,7 +31,8 @@ typedef struct {
 @end
 
 @interface HGInputView (PointerHover)
-- (void)refreshDragCursor;
+- (void)refreshPointerCursor;
+- (void)refreshPopoverCursor;
 - (void)showPointer:(NSCursor *)cursor;
 - (void)dismissControlHint;
 @end

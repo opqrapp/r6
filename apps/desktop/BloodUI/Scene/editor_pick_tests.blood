@@ -29,6 +29,14 @@ test "editor View grips match the scrolled image cursor and press and disappear 
         let x = tools.grip.x + tools.grip.w * 0.5
         let y = tools.grip.y + tools.grip.h * 0.5
         assert pointer_cursor(app, x, y, false) == 2
+        let bar = tools.toolbar
+        assert bar.w > 28.0
+        assert pointer_cursor(app, bar.x + 1.0, bar.y + 16.0, false) == 3
+        assert pointer_cursor(app, bar.x + 8.0, bar.y + 16.0, false) == 1
+        present_popovers(mut app.shell, [PopoverPosition { group: 5, rect: tools.grip, dy: 0.0 }])
+        assert pointer_cursor(app, x, y, true) == 3
+        present_popovers(mut app.shell, [])
+        assert pointer_cursor(app, x, y, true) == 2
         app.docs[1].conflict = true
         let assert .Some(locked) = image_tools(app)
         assert locked.grip.w == 0.0 && pointer_cursor(app, x, y, false) == 1

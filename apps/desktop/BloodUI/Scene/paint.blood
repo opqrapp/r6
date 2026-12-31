@@ -117,7 +117,10 @@ priv fn paint(mut app: Editor, canvas: u64, hangul_end: u64 = 0) -> bool needs {
     let system = deskui.SystemAppearance { reduce_motion: !app.motion.enabled }
     let pref = if app.shell.motion { system.motion_preference() } else { ui.MotionPref.Instant }
     step_desktop(mut app.motion.scenes[0], mut content, app.shell.pointer, app.width, app.height, now, pref)
-    submit_desktop(canvas, app.motion.scenes[0].slab, content, app.shell.family, mut app.shell.popovers)
+    let positions = Vec.new<PopoverPosition>()
+    if !submit_desktop(canvas, app.motion.scenes[0].slab, content, app.shell.family, mut positions) { return false }
+    present_popovers(mut app.shell, move positions)
+    true
 }
 
 @export("hg_render")

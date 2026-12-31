@@ -10,7 +10,7 @@ priv fn presented_menu(mut scene: ui.Scene<u64>, mut s: Shell, now: u64) {
     for i in 0..layers.len() {
         let _ = layer_offset(mut projection, scene.slab, layers[i], content.commands[i])
     }
-    s.popovers = std.mem.take(mut projection.positions)
+    present_popovers(mut s, std.mem.take(mut projection.positions))
 }
 
 test "presented menu edges route hover, press, release and accessibility across independent submenu motion" {
@@ -27,7 +27,7 @@ test "presented menu edges route hover, press, release and accessibility across 
     let y = target.parts[1].y - 1.0
     assert part_at(target.parts, x, y) == .Some(0)
     presented_menu(mut scene, mut s, 1_010_000_000)
-    assert s.popovers.len() == 1 && s.popovers[0].dy == -3.0
+    assert s.popover_cursor_changed && s.popovers.len() == 1 && s.popovers[0].dy == -3.0
     let first = shell_frame(s, 640.0, 480.0)
     assert first.parts[1].y == target.parts[1].y - 3.0
     assert action_at(first.parts, x, y) == .Some(1)
@@ -39,6 +39,9 @@ test "presented menu edges route hover, press, release and accessibility across 
     assert action_json(move first) == expected
 
     presented_menu(mut scene, mut s, 2_010_000_000)
+    assert s.popover_cursor_changed
+    presented_menu(mut scene, mut s, 2_015_000_000)
+    assert !s.popover_cursor_changed
     let settled = shell_frame(s, 640.0, 480.0)
     let assert .Some(other) = button_at(settled, x, y)
     let assert .Some(same) = button_at(settled, x, y + 3.0)
@@ -52,6 +55,11 @@ test "presented menu edges route hover, press, release and accessibility across 
     assert child.y == target.parts[1].y - 3.0
     assert part_at(nested.parts, child.x + 12.0, y) == .Some(3)
     assert part_at(nested.parts, x, y) == .Some(0)
+    assert s.popover_cursor_changed
+    present_popovers(mut s, [])
+    assert s.popover_cursor_changed
+    present_popovers(mut s, [])
+    assert !s.popover_cursor_changed
 }
 
 test "presented popup fields and equal-group format surfaces use only their own offset" {
@@ -64,6 +72,7 @@ test "presented popup fields and equal-group format surfaces use only their own 
     app.shell.popovers = [PopoverPosition { group: 90, rect: parent, dy: -1.0, field: true },
                           PopoverPosition { group: 90, rect: child, dy: -3.0 }]
     assert inside(app, 50.0, 49.0) && !inside(app, 50.0, 69.5)
+    assert pointer_cursor(app, 50.0, 49.0, false) == 0
     let f = control_frame(app.shell)
     popover_surface(mut f, parent, 12.0)
     assert f.lift == 0.0
@@ -91,4 +100,34 @@ test "detached draws reset lift while the popup field and its clip resume the sa
     assert projection.positions[0].field
     draw.popup_layer = .Detached
     assert layer_offset(mut projection, scene.slab, .Skip, draw) == 0.0
+}
+
+test "format popovers own their padding and disabled buttons while actions keep the hand cursor" {
+    for compact in [false, true] {
+        let app = selection_fixture()
+        if compact {
+            app.bounds = area(300.0, 400.0, 260.0, 88.0)
+            app.scroll = 300.0
+        }
+        app.shell.format.rows = true
+        let assert .Some(bar) = format_bar(app)
+        let menu = format_menu_layout(bar, app.bounds, 0)
+        let surfaces = Vec.new<PopoverPosition>()
+        if !compact { surfaces.push(PopoverPosition { group: 90, rect: bar.rect, dy: 0.0 }) }
+        surfaces.push(PopoverPosition { group: 90, rect: menu.rect, dy: -3.0 })
+        present_popovers(mut app.shell, move surfaces)
+        let x = menu.rect.x + 22.0
+        let y = menu.rect.y - 2.0
+        assert inside(app, x, y) && pointer_cursor(app, x, y, false) == 3
+        assert !over_presented_popover(app.shell, x, menu.rect.y + menu.rect.h - 1.0)
+        if !compact { assert pointer_cursor(app, bar.rect.x + 20.0, bar.rect.y + 1.0, false) == 3 }
+        let f = format_frame(app, bar)
+        let disabled = false
+        for part in f.parts {
+            let cursor = pointer_cursor(app, part.x + part.w * 0.5, part.y + part.h * 0.5, false)
+            assert cursor == if part.enabled { 1 } else { 3 }
+            if !part.enabled { disabled = true }
+        }
+        if compact { assert disabled }
+    }
 }

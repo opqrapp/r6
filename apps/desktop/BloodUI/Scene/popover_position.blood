@@ -2,8 +2,27 @@ namespace outline
 
 // A group can own more than one surface (the format bar and its submenu).
 // Only the same surface in the last successfully presented frame can move input.
-@derive(Copy)
+@derive(Copy, Eq)
 priv struct PopoverPosition { group: u64, rect: Box, dy: f64, field: bool = false }
+
+// Publish only frames that reached the screen. A stationary pointer also
+// needs a new cursor when a surface slides underneath it or disappears.
+priv fn present_popovers(mut s: Shell, move positions: Vec<PopoverPosition>) {
+    s.popover_cursor_changed = positions != s.popovers
+    s.popovers = move positions
+}
+
+@export("hg_popover_cursor_changed")
+pub fn popover_cursor_changed(h: u64) -> bool {
+    std.hot.try_with_box<Editor, bool>(h) { app => app.shell.popover_cursor_changed } ?? false
+}
+
+priv fn over_presented_popover(s: Shell, x: f64, y: f64) -> bool {
+    for p in s.popovers {
+        if within(p.rect, x, y - p.dy) { return true }
+    }
+    false
+}
 
 @derive(Copy)
 priv struct PartPlacement { before: u64, target_y: f64 }

@@ -121,11 +121,10 @@ static NSString *plain(id value) {
     if ((e.op == HGPoll || e.op == HGKeyStroke) && !ok) return NO;
     [self scheduleMotion];
     if (e.op == HGDragTick) {
-        if (ok) {
-            [self paint];
-            [self refreshDragCursor];
-        }
-        return ok;
+        if (!ok) return NO;
+        [self paint];
+        [self refreshPointerCursor];
+        return YES;
     }
     if (wasMarked && !self.hasMarkedText) [self.inputContext discardMarkedText];
     // A rejected edit can still unfold rows. Always refresh live IME geometry.
@@ -200,6 +199,7 @@ static NSString *plain(id value) {
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
         ok = hg_render_with_hangul(self.handle, (uintptr_t)(__bridge void *)self->_canvas, self->_hangulEnd);
     }];
+    if (ok && !_tabDrag && hg_popover_cursor_changed(handle)) [self refreshPopoverCursor];
     [self scheduleMotion];
     return ok;
 }
@@ -369,7 +369,7 @@ static NSString *plain(id value) {
     }
     if (event.keyCode == 53 && hg_query(self.handle, HGDragStatus) > 0) {
         [self send:(HGEvent){.op = HGCancel} text:nil];
-        [self refreshDragCursor];
+        [self refreshPointerCursor];
         return;
     }
     // Deletion and Option-Return must reach the current input source first.

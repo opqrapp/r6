@@ -111,6 +111,7 @@ priv struct Shell {
     held: Option<Part> = .None
     controls: FocusScope = FocusScope {}
     popovers: Vec<PopoverPosition> = []
+    popover_cursor_changed: bool = false
     pointer: ControlPointer = ControlPointer {}
     font: f64 = FONT_SIZE
     family: str = ""

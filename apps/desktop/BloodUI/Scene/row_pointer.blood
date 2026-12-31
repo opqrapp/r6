@@ -75,10 +75,14 @@ priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
     if chrome != 0 { return chrome }
     if format_hit(app, x, y).is_some() { return 1 }
     if page_hit(app, x, y).is_some() { return 1 }
+    // Popup padding and disabled items cover document text and its controls.
+    // An active field has its own input bounds and keeps AppKit's text hit test.
+    if app.active > 0 && over_presented_popover(app.shell, x, y) { return 3 }
     if thumb_target(app, x, y).is_some() { return 7 }
     if app.active == 0 || app.layout.lines.is_empty() || !inside(app, x, y) { return 0 }
     if image_tools(app) is .Some(tools) {
         if image_tool_at(tools, x, y).is_some() { return 1 }
+        if within(tools.toolbar, x, y) { return 3 }
     }
     let px = x - app.bounds.x
     let py = y - app.bounds.y + app.scroll

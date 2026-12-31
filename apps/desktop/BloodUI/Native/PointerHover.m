@@ -19,7 +19,15 @@
     [self cursorAt:p flags:event.modifierFlags];
 }
 
-- (void)refreshDragCursor {
+- (void)refreshPopoverCursor {
+    // Left-button tracking owns the cursor until mouseUp:. Right-click menus update immediately.
+    if (NSEvent.pressedMouseButtons & (1UL << kCGMouseButtonLeft)) return;
+    // showPointer: already checks the frontmost window for UI3 cursors.
+    if (!hg_uses_ui3_cursor(self.handle) && !DeskUIPointerInside(self)) return;
+    [self refreshPointerCursor];
+}
+
+- (void)refreshPointerCursor {
     NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
     [self cursorAt:p flags:NSEvent.modifierFlags];
 }
