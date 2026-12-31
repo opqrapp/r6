@@ -148,3 +148,32 @@ test "this window writes its own edit past the other window's document and settl
         assert save_documents(mut app, true) && app.writing.is_none() && pending(app.docs[i])
     }
 }
+
+test "discarding a revoked shared edit removes only that document from every workspace" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, owner) = sentinel_windows()
+        let .Some(e) = entry_index(app.shell.catalog, 31) else { assert false; return }
+        let _ = app.shell.catalog.entries.try_remove(e)
+        let .Some(k) = buffer_index(app, 21) else { assert false; return }
+        let .Some(i) = buffer_index(app, 31) else { assert false; return }
+        app.docs[i].input = ready_input("회수된 본문")
+        app.docs[i].input.version = 1
+        app.docs[k].input.version = 1
+        prune_missing(mut app)
+        assert local_tab(app.shell, 31) != 0 && show_window(mut app, owner)
+        app.shell.catalog.entries.clear()
+        app.writable = false
+        prune_missing(mut app)
+        assert run_command(mut app, .ExportOutline, .None, .None, "") && app.payload.contains("회수된 본문")
+        assert run_command(mut app, .ReloadFile, .None, .None, "") && app.shell.target == 31
+        assert buffer_index(app, 31).is_some() && local_tab(app.windows[0].shell, 31) != 0
+        app.docs[0].input = field_input("다시 읽기")
+        expect_store(.RetainOpen, 0, .None, "[21,2,14,13,11]")
+        assert submit_field(mut app) && StoreScript.finish() == 0
+        assert local_tab(app.shell, 31) == 0 && buffer_index(app, 31).is_none()
+        assert show_window(mut app, 0) && local_tab(app.shell, 31) == 0 && !draws_text(app, "회수된 본문")
+        let .Some(kept) = buffer_index(app, 21) else { assert false; return }
+        assert pending(app.docs[kept]) && local_tab(app.shell, 21) != 0
+    }
+}

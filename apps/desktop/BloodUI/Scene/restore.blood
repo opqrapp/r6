@@ -55,6 +55,16 @@ priv fn prune_missing(mut app: Editor) needs { Store } {
     if changed { collect_documents(mut app) }
 }
 
+// One shared handle can have several tabs, including in other workspaces.
+priv fn close_document_tabs(mut shell: Shell, id: u64) {
+    for _ in 0..tab_count(shell) {
+        let tab = local_tab(shell, id)
+        if tab == 0 { break }
+        let closed = close_tab(mut shell, tab)
+        assert closed
+    }
+}
+
 // The caller has confirmed discarding this document only. Keep the previous
 // buffer and its undo history until a complete replacement has been decoded.
 priv fn recover_document(mut app: Editor, id: u64) -> bool needs { Store } {
@@ -62,8 +72,12 @@ priv fn recover_document(mut app: Editor, id: u64) -> bool needs { Store } {
     let .Some(i) = buffer_index(app, id) else { return false }
     if i == 0 { return false }
     if entry_index(app.shell.catalog, id).is_none() {
+        if app.docs[i].input.mark.is_some() || app.writing.is_some() { return false }
+        close_document_tabs(mut app.shell, id)
+        for window in mut app.windows { close_document_tabs(mut window.shell, id) }
+        for stash in mut app.stashes { close_document_tabs(mut stash.shell, id) }
         app.docs[i].saved = app.docs[i].input.version
-        prune_missing(mut app)
+        collect_documents(mut app)
         return true
     }
     let (ok, data) = request(if app.shell.file { .ReloadFile } else { .ReloadDocument }, id, if app.shell.file { .None } else { .AllowSection }, "")

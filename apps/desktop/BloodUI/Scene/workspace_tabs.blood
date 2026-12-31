@@ -24,7 +24,12 @@ priv fn other_space(s: Shell, id: u64) -> bool {
 
 // A grant for the bound workspace never authorizes a tab of another workspace.
 priv fn tab_access_ready(s: Shell) -> bool {
-    s.catalog.heldDocuments.is_none() && !other_space(s, s.catalog.selected)
+    if s.file { return true }
+    if s.catalog.heldDocuments.is_some() { return false }
+    if s.catalog.selected == 0 { return true }
+    // An unsaved tab may outlive its catalog entry after access is revoked.
+    let .Some(i) = entry_index(s.catalog, s.catalog.selected) else { return false }
+    s.catalog.entries[i].parent != u64.MAX
 }
 
 priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
@@ -78,7 +83,19 @@ priv fn follow_tab_store(mut app: Editor) -> bool needs { Store } {
         app.writable = false
         return true
     }
-    if id == 0 || !other_space(app.shell, id) { return true }
+    if id == 0 { return true }
+    let .Some(i) = entry_index(app.shell.catalog, id) else {
+        app.writable = false
+        return true
+    }
+    if app.shell.catalog.entries[i].parent != u64.MAX {
+        // Returning from an unlisted tab needs a fresh grant before the next poll.
+        if !app.writable && app.ready && !app.unbound && !app.locked && !app.switching &&
+           !app.shell.catalog.readOnly && app.shell.catalog.activeOrganization != 0 && !no_workspace(app.shell.catalog) {
+            return bind_window(mut app)
+        }
+        return true
+    }
     // After verification the original workspace may still have edits to save.
     // Stay read-only until the user returns to their tab and saves them there.
     if !app.writable {
@@ -97,6 +114,7 @@ priv fn follow_tab_store(mut app: Editor) -> bool needs { Store } {
     let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return false }
     if foreign_catalog(app, catalog) { return keep_organization(mut app) }
     adopt_space(mut app, catalog)
+    if !tab_access_ready(app.shell) { app.writable = false }
     refresh_open_search(mut app)
     true
 }
