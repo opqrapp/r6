@@ -105,7 +105,31 @@ priv fn check_relogin(mut b: Backend, k: LossKeys, app: AppPaths, narrowed: Acco
     assert call_desktop(mut b, .OpenDocument, home_doc)?.contains("회수 뒤 저장")
 }
 
-priv fn exercise_access_loss()
+// The first refresh can already have a reply listing the second workspace.
+// Leave it uncollected until the second denial invalidates the worker ticket.
+priv fn check_consecutive_revocations(mut b: Backend, k: LossKeys, plan: str, notes: str)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let doc = loss_document(mut b)?
+    let before = b.access_revision
+    b.offline = false
+    defer stop_jobs(mut b)
+    b.revoked = k.plan
+    deny_access(mut b)
+    let first = b.refresh
+    let revision = b.refresh_revision
+    assert first != 0 && revision == b.access_revision && revision > before
+    b.revoked = k.notes
+    deny_access(mut b)
+    assert b.refresh != 0 && b.refresh != first && b.refresh_revision == b.access_revision
+    assert revision < b.access_revision && (try worker_collect(first, false)) is .Err(_)
+    assert b.phase == "ready" && b.active == k.home && b.documents.contains(doc)
+    assert (try space_index(b, k.plan)) is .Err(_) && (try space_index(b, k.notes)) is .Err(_)
+    assert (try space_index(b, k.agenda)) is .Ok(_)
+    let saved = load_library(b.library.app, b.api, b.suite)?
+    assert saved.denied.contains(plan) && saved.denied.contains(notes)
+}
+
+priv fn exercise_access_loss(consecutive: bool)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let root = scratch_folder()?
     defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
@@ -137,6 +161,10 @@ priv fn exercise_access_loss()
                        agenda: remote_key(b, agenda.id)?, mine: space_handle(mut b, personal.id),
                        ours: space_handle(mut b, team.id) }
     assert k.home == start && b.organization == personal.id
+    if consecutive {
+        check_consecutive_revocations(mut b, k, plan.id, notes.id)?
+        return
+    }
     check_reopened(mut b, k)?
     check_trashed(mut b, k, [home.clone(), plan.clone(), notes.clone()], agenda, team.id)?
     let home_doc = check_revoked(mut b, k, team.id, plan.id)?
@@ -147,7 +175,13 @@ priv fn exercise_access_loss()
 
 test "a workspace or organization that loses its access closes only there while other windows keep working" {
     provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
-        if (try exercise_access_loss()) is .Err(issue) { std.test.fail_msg(issue.message) }
+        if (try exercise_access_loss(false)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "consecutive workspace revocations retire the older catalog and persist both denials" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_access_loss(true)) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }
 

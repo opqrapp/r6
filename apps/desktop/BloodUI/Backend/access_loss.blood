@@ -114,6 +114,10 @@ priv fn revoke_space(mut b: Backend, key: u64) needs { Disk, SQLite, Workers, De
     if b.spaces[i].recovery || b.spaces[i].remote.is_empty() || !owned_copy(b.library, b.spaces[i]) {
         fail invalid_entry()
     }
+    // An earlier catalog or admin reply may still include this workspace.
+    // Retire only the catalog job so this denial starts its own fresh read.
+    b.access_revision += 1
+    if b.refresh != 0 { worker_cancel(b.refresh); b.refresh = 0 }
     let _ = b.library.denied.insert(b.spaces[i].remote.clone())
     save_denied(b)?
     // Its comparison copies share the remote and close with it.
