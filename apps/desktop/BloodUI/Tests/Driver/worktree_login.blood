@@ -12,56 +12,23 @@ priv fn worktree_wait_login(mut b: Backend)
     fail Issue { message: "워크스페이스를 열지 못했습니다." }
 }
 
-// A first entry opens on the organization list. Like a window, read the
-// choices, pick the personal organization by op 753 and confirm it by op 754.
-priv fn worktree_choose_personal(mut b: Backend)
-        needs { WorktreeFixture, Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost, Helper, ChannelStorage,
-                DocumentImages, FindText } fails { Issue } {
-    let first = backend_call(mut b, .Catalog, 0, .None, "")?
-    let .Ok(listed) = try std.json.decode<Catalog>(first) else { fail invalid_account() }
-    // The personal default copy is prepared but not opened before the choice.
-    if !org_unselected(b) || primary_key(b) == 0 || org_saved(b).is_some() || listed.activeOrganization != 0 ||
-       listed.activeSpace != 0 || !listed.entries.is_empty() || !listed.spaces.is_empty() { fail invalid_account() }
+// Neither a fresh login nor a restart needs a manual organization choice.
+priv fn worktree_personal_catalog(mut b: Backend)
+        needs { SQLite, Disk, Defaults } fails { Issue } {
+    let .Ok(listed) = try std.json.decode<Catalog>(backend_catalog(mut b, 0)?) else { fail invalid_account() }
     let personal = for choice in listed.organizationChoices {
         if choice.personal && choice.count > 0 { break choice.id }
     } else { fail invalid_account() }
-    let query = PanelRequest { window: 1, panel: .Workspace, command: .SwitchOrganization, target: personal, text: "0", ranges: [] }
-    let data = backend_call(mut b, .Panel, 0, .None, std.json.encode(query))?
-    for _ in 0..1000 {
-        if !data.is_empty() {
-            let .Ok(state) = try std.json.decode<PanelState>(data) else { fail invalid_account() }
-            if state.switched { break }
-            if !state.pending {
-                let detail = if state.rows.is_empty() { "" } else { state.rows[0].detail.clone() }
-                fail Issue { message: "개인 조직을 선택하지 못했습니다. $detail" }
-            }
-        }
-        WorktreeFixture.pause()
-        data = backend_call(mut b, .PollPanel, 0, .Panel(.Workspace), "")?
+    if listed.activeOrganization != personal || listed.activeSpace == 0 || listed.activeSpace != primary_key(b) ||
+       listed.activeSpace != b.active || org_saved(b).is_some() {
+        fail Issue { message: "개인 조직과 기본 워크스페이스가 자동으로 열리지 않았습니다." }
     }
-    let after = backend_call(mut b, .Catalog, 0, .None, "")?
-    let .Ok(shown) = try std.json.decode<Catalog>(after) else { fail invalid_account() }
-    let key = shown.activeSpace
-    if shown.activeOrganization != personal || key == 0 || key != b.active || key != primary_key(b) {
-        fail Issue { message: "개인 조직을 선택하지 못했습니다." }
-    }
-    if backend_call(mut b, .ConfirmOrganization, personal, .Value(key), "")? != "1" { fail invalid_account() }
 }
 
-// Only a confirmed personal choice for this account and server is restored.
-priv fn worktree_chosen(b: Backend) needs { Defaults } fails { Issue } {
-    let space = current_space(b)?
-    let .Some(saved) = org_saved(b) else { fail invalid_account() }
-    if saved.organization != b.profile.personal || saved.workspace != space.remote { fail invalid_account() }
-}
-
-priv fn worktree_local_login(mut b: Backend, restart: bool = false)
-        needs { WorktreeFixture, Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost, Helper, ChannelStorage,
-                DocumentImages, FindText } fails { Issue } {
+priv fn worktree_local_login(mut b: Backend)
+        needs { WorktreeFixture, Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost } fails { Issue } {
     worktree_wait_login(mut b)?
-    if restart && org_unselected(b) { fail Issue { message: "저장한 개인 조직 선택을 복원하지 못했습니다." } }
-    if !restart { worktree_choose_personal(mut b)? }
-    worktree_chosen(b)?
+    worktree_personal_catalog(mut b)?
     let space = current_space(b)?
     let .Some(binding) = db_binding(space.db)? else { fail invalid_account() }
     let .Some(owner) = binding.account else { fail invalid_account() }
@@ -143,8 +110,7 @@ priv fn worktree_saved_login(mut b: Backend)
     b.profile = AccountProfile {}
     worktree_wait_login(mut b)?
     if b.api.user != api.user || b.api.token != api.token || b.api.google != .Some(google.clone()) { fail invalid_account() }
-    worktree_choose_personal(mut b)?
-    worktree_chosen(b)?
+    worktree_personal_catalog(mut b)?
     worktree_edit(mut b)?
     let .Some(restored) = account_read(api)? else { fail invalid_account() }
     if restored.credentials.googleProfile != .Some(google) { fail invalid_account() }

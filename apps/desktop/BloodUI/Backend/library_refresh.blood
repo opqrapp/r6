@@ -266,6 +266,6 @@ priv fn poll_library(mut b: Backend)
     }
     if !reply.path.is_empty() { install_download(mut b, id, reply.path)? }
     save_denied(b)?
-    // The personal default is ready. Return to the last explicitly chosen organization.
+    // The personal default is ready if there is no saved organization to restore.
     org_restore(mut b, id)?
 }

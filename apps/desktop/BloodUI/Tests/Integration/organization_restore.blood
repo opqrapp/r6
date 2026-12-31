@@ -1,15 +1,12 @@
 namespace outline
 
-// An account starts on its organization list until a window chooses one by
-// op 753 and, after installing it, confirms it by op 754. Only a confirmed
-// choice returns after a restart. Window turns (op 752) never raise the
-// change flag or keep the active workspace parked.
+// Startup prefers a confirmed choice and otherwise opens the personal organization.
+// Binding a window never confirms a choice or raises the change flag.
 
 priv struct ChoiceIds { personal: str, team: str, empty: str, guest: str, home: str, plan: str }
 
-// The first screen without a confirmed choice lists organizations only. The
-// personal default copy is already prepared; reading a layout or pins stays quiet.
-priv fn check_unchosen(mut b: Backend) -> Catalog
+// An explicitly unbound window still lists organizations only.
+priv fn check_unchosen(mut b: Backend)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     assert org_unselected(b) && b.phase == "ready" && primary_key(b) != 0
     let first = read_catalog(call_desktop(mut b, .Catalog)?)?
@@ -19,21 +16,6 @@ priv fn check_unchosen(mut b: Backend) -> Catalog
     assert call_desktop(mut b, .LoadPreferences)?.is_empty() && call_desktop(mut b, .ListPins)? == "[]"
     assert call_desktop(mut b, .SavePreferences, 0, .None, "{}")?.is_empty()
     assert (try call_desktop(mut b, .CreateDocument, 0, .None, "새 문서")) is .Err(_) && org_unselected(b)
-    first
-}
-
-// Live fixtures start like a window: choose the personal organization, then confirm it.
-priv fn choose_personal(mut b: Backend)
-    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
-    if !org_unselected(b) { return }
-    let _ = check_unchosen(mut b)?
-    let personal = space_handle(mut b, b.profile.personal)
-    let chosen = admin_request(mut b, .SwitchOrganization, personal, "0")?
-    if !chosen.switched || b.active == 0 || b.active != primary_key(b) {
-        fail Issue { message: "개인 조직을 선택하지 못했습니다." }
-    }
-    let key = b.active
-    if call_desktop(mut b, .ConfirmOrganization, personal, .Value(key))? != "1" { fail invalid_entry() }
 }
 
 // Two windows of different organizations take turns. Each turn only rebinds.
@@ -76,21 +58,29 @@ priv fn expect_restore(app: AppPaths, api: AccountAPI, profile: AccountProfile, 
     defer release_spaces(mut b)
     let opened = if b.active == 0 { "" } else { current_space(b)?.remote.clone() }
     let bound = org_bound(b)
-    if bound != org || opened != workspace || (org.is_empty() && !org_unselected(b)) {
+    if bound != org || opened != workspace {
         fail Issue { message: "다시 시작한 조직 선택이 다릅니다. 조직 $bound · 공간 $opened" }
     }
 }
 
-// Nothing opens, creates, searches or is remembered before the first choice. The
-// first choice, the personal organization too, goes through op 753 and op 754.
+// Automatic selection is not a confirmed choice. An unbound window must
+// still choose an organization before it can open, create or search.
 priv fn check_first_choice(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let b = restart_backend(app, api, profile, suite)?
     defer release_spaces(mut b)
-    let _ = check_unchosen(mut b)?
     let home = remote_key(b, ids.home)?
     let mine = space_handle(mut b, ids.personal)
-    assert primary_key(b) == home && (try admin_request_offline(mut b, home)) is .Err(_) && b.active == 0
+    assert b.active == home && primary_key(b) == home && b.organization == ids.personal
+    assert org_saved(b).is_none()
+    assert call_desktop(mut b, .BindWindow, 0, .None, "0")? == "0"
+    check_unchosen(mut b)?
+    // No personal ID means no implicit access, even with a cached fallback.
+    b.profile.personal = ""
+    org_restore(mut b, home)?
+    assert org_unselected(b)
+    b.profile.personal = ids.personal.clone()
+    assert (try admin_request_offline(mut b, home)) is .Err(_) && b.active == 0
     let query = PanelRequest { window: 1, panel: .Workspace, command: .Idle, target: 0, text: "", ranges: [] }
     let .Ok(menu) = try std.json.decode<PanelState>(call_desktop(mut b, .Panel, 0, .None, std.json.encode(query))?) else {
         fail invalid_entry()
@@ -109,6 +99,7 @@ priv fn check_first_choice(app: AppPaths, api: AccountAPI, profile: AccountProfi
     let chosen = window_choice(mut b, 1, mine, 0)?
     assert chosen.switched && b.active == home && b.organization == ids.personal
     assert call_desktop(mut b, .ConfirmOrganization, mine, .Value(home))? == "1"
+    assert org_saved(b) is .Some(saved) && saved.organization == ids.personal && saved.workspace == ids.home
 }
 
 // The window chose but another window was bound before it confirmed, as when it
@@ -269,7 +260,6 @@ priv fn replace_fixture_user(root: str, expected: str, replacement: str)
 
 priv fn check_choice_memory(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    expect_restore(app, api, profile, suite, "", "")?
     check_first_choice(app, api, profile, suite, ids)?
     expect_restore(app, api, profile, suite, ids.personal, ids.home)?
     check_unconfirmed(app, api, profile, suite, ids)?
@@ -279,12 +269,12 @@ priv fn check_choice_memory(app: AppPaths, api: AccountAPI, profile: AccountProf
     confirm_after_restart(app, api, profile, suite, ids.team, ids.plan)?
     expect_restore(app, api, profile, suite, ids.team, ids.plan)?
     check_relogin_release(app, api, profile, suite, ids)?
-    // A lost membership is forgotten. The list opens again, never the personal default.
+    // Forget the lost team even if it appears in the next profile again.
     let narrowed = profile.clone()
     narrowed.organizations = []
     for group in profile.organizations { if group.id != ids.team { narrowed.organizations.push(group.clone()) } }
-    expect_restore(app, api, narrowed, suite, "", "")?
-    expect_restore(app, api, profile, suite, "", "")?
+    expect_restore(app, api, narrowed, suite, ids.personal, ids.home)?
+    expect_restore(app, api, profile, suite, ids.personal, ids.home)?
     // Empty and guest organizations are remembered without a workspace.
     confirm_after_restart(app, api, profile, suite, ids.empty, "")?
     expect_restore(app, api, profile, suite, ids.empty, "")?

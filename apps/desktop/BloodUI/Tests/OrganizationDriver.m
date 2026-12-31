@@ -6,7 +6,7 @@
 
 // Windows share document bodies, saves and undo. Each window keeps its own
 // organization, tabs and selection, and new windows start in their source's.
-// An account without a confirmed organization asks for one once at start.
+// An account without a confirmed organization starts in its personal workspace.
 extern NSArray<NSNumber *> *test_organizations(void);
 extern NSDictionary *test_window(uint64_t app);
 extern bool test_restart(uint64_t saved);
@@ -190,47 +190,22 @@ static void relaunch(uint64_t app, uint64_t saved) {
     CHECK(GET(HGReady) && GET(HGPanelOwner) == UINT64_MAX);
 }
 
-// Without a confirmed choice the window keeps every choice and shows no
-// workspace, tree or document. Only then does the menu open by itself.
-static void checkUnchosen(uint64_t app, NSArray<NSNumber *> *ids) {
-    CHECK(!organization(app) && !number(app,@"space") && !number(app,@"tree") && !GET(HGDocument) && !GET(HGWritable));
-    checkChoices(app,ids);
-    CHECK(menuOpen(app));
-    checkMenu(app,ids);
-}
-
-// A new account chooses its first organization through the button and a menu row.
-static void testFirstChoice(uint64_t app, NSArray<NSNumber *> *ids, uint64_t collection, uint64_t shared) {
+// A confirmed team takes priority. Otherwise the first catalog shows the personal workspace.
+static void testStartupOrganization(uint64_t app, NSArray<NSNumber *> *ids, uint64_t shared) {
     uint64_t personal = ids[0].unsignedLongLongValue;
-    relaunch(app,1);
-    checkUnchosen(app,ids);
-    KEY(HGCancel,HGNoArgument);
-    CHECK(!menuOpen(app) && !organization(app));
-    REFUSED(HGOpenDocument,shared,0);
-    REFUSED(HGNewDocument,collection,HGCreateNumbered);
-    // Esc confirmed nothing, so the next restore finds no choice either. The
-    // regular timer reloads that list and the menu stays closed.
-    CHECK(test_restart(0));
-    for (int i = 0; i < 20; ++i) {
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-        (void)hg_action(app,HGPoll,0,0,0,0,0,0,NULL,0);
-        CHECK(!menuOpen(app) && !organization(app) && !number(app,@"tree") && !GET(HGDocument));
-    }
-    click(app,part(app,HGOrganizationMenu,0,nil));
-    checkMenu(app,ids);
-    click(app,menuRow(app,personal));
-    settle(app,personal);
-    uint64_t space = number(app,@"space"), shown = GET(HGDocument);
-    CHECK(space && shown && lists(app,shown) && lists(app,shared) && GET(HGWritable) && !menuOpen(app));
-    // Op 754 remembered the choice: the next start opens it without the menu.
+    uint64_t plan = ids[1].unsignedLongLongValue;
+    uint64_t space = number(app,@"space");
+    CHECK(space && organization(app) == personal);
+    KEY(HGChooseOrganization,plan);
+    settle(app,plan);
     relaunch(app,0);
+    CHECK(organization(app) == plan && lists(app,ids[3].unsignedLongLongValue) && !lists(app,shared) && !menuOpen(app));
+    relaunch(app,1); // No saved choice.
+    checkChoices(app,ids);
+    CHECK(organization(app) == personal && number(app,@"space") == space && !menuOpen(app));
+    CHECK(GET(HGDocument) && lists(app,GET(HGDocument)) && lists(app,shared) && GET(HGWritable));
+    relaunch(app,2); // The saved membership was removed.
     CHECK(organization(app) == personal && number(app,@"space") == space && lists(app,shared) && !menuOpen(app));
-    // A remembered organization the account has left asks once more.
-    relaunch(app,2);
-    checkUnchosen(app,ids);
-    click(app,menuRow(app,personal));
-    settle(app,personal);
-    CHECK(number(app,@"space") == space && lists(app,shared) && !menuOpen(app));
 }
 
 // The fixture has no server, so switches use the cached copies as offline.
@@ -348,5 +323,5 @@ void test_window_organizations(uint64_t app, uint64_t collection) {
     KEY(HGCancelDrag,HGNoArgument);
     CHECK(hg_close_window(app,child));
     CHECK(GET(HGWindowID) == 0 && GET(HGTabCount) == tabs + 1 && organization(app) == personal);
-    testFirstChoice(app,ids,collection,shared);
+    testStartupOrganization(app,ids,shared);
 }

@@ -4,8 +4,7 @@ priv fn wait_for_catalog(mut b: Backend)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     for _ in 0..1000 {
         poll_backend(mut b)?
-        // A fresh account opens on its organization list; choose the personal one as a window does.
-        if b.startup == 0 && b.refresh == 0 && b.phase == "ready" { choose_personal(mut b)?; return }
+        if b.startup == 0 && b.refresh == 0 && b.phase == "ready" { return }
         WorktreeFixture.pause()
     }
     fail worker_error()
@@ -45,6 +44,7 @@ priv fn menu_action(mut b: Backend, command: CommandOp, remote: str) -> u64 fail
 priv fn check_starter_spaces(mut b: Backend)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let home = current_space(b)?
+    assert home.key == primary_key(b) && org_saved(b).is_none()
     let list = read_catalog(backend_catalog(mut b, 0)?)?
     assert list.welcome && list.entries.len() == 6 && list.entries[1].name == "첫 노트"
     assert list.selected == list.entries[1].id && list.workspace == "개인 작업공간"
