@@ -99,6 +99,7 @@ priv fn scroll_inactive(mut app: Editor, j: u64, delta: f64) needs { GlyphMeasur
     let top = sheet_scroll_top(app.shell, app.others[j])
     scroll_sheet(mut app.others[j], app.docs[index], offset, top)
     if finding { return }
+    if refresh_link_field(mut app) is .Some(input) { app.bounds = input }
     for state in mut app.views {
         if state.tab == app.others[j].tab { state.offset = app.others[j].scroll; break }
     }

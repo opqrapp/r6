@@ -5,6 +5,7 @@ priv struct LinkAnchor {
     tab: u64
     span: Span
     removable: bool
+    direction: FormatDirection = .Below
     error: bool = false
     width: f64 = 380.0
 }
@@ -20,7 +21,7 @@ priv fn begin_link(mut app: Editor, value: str) {
     let .Some(state) = selection_style(doc) else { return }
     let removable = !value.is_empty() || (state.any & 16) != 0
     app.shell.format.link = .Some(LinkAnchor {
-        rect: bar.rect, tab: current_tab(app.shell), span: doc.saved.selection.span, removable
+        rect: bar.rect, direction: bar.direction, tab: current_tab(app.shell), span: doc.saved.selection.span, removable
     })
 }
 
@@ -31,6 +32,35 @@ priv fn measure_link(mut s: Shell) needs { GlyphMeasure } {
     let fixed = if link.removable { 196.0 } else { 120.0 }
     link.width = std.f64.clamp(std.f64.ceil(value + fixed), 380.0, 760.0)
     s.format.link = .Some(link)
+}
+
+// While the URL has focus, the document selection lives in a background sheet.
+priv fn refresh_link_field(mut app: Editor) -> Option<Box> {
+    let .Some(link) = app.shell.format.link else { return .None }
+    if app.shell.field != .EditLink || link.tab != current_tab(app.shell) { return .None }
+    for sheet in app.others {
+        if sheet.pane != app.shell.active || sheet.tab != link.tab { continue }
+        let doc: view Buffer = app.docs[sheet.index]
+        if doc.id != app.shell.target || doc.input.saved.selection.span != link.span ||
+           sheet.layout.lines.is_empty() { return .None }
+        let bounds = sheet.bounds
+        let rect = link.rect
+        let direction = link.direction
+        if selection_popover(sheet, doc.input.saved.selection, link.width, direction) is .Some(anchor) {
+            rect = anchor.rect
+            direction = anchor.direction
+        } else {
+            // Keep the draft reachable at the edge where the selection left the pane.
+            let first = fragment_at(sheet.layout, link.span.start)
+            let above = sheet.layout.lines[first].y < sheet.scroll
+            rect.y = if above { bounds.y } else { bounds.y + bounds.h - rect.h }
+        }
+        if direction == link.direction && rect.x == link.rect.x && rect.y == link.rect.y &&
+           rect.w == link.rect.w { return .None }
+        app.shell.format.link = .Some(LinkAnchor { rect, direction, ..link.clone() })
+        return shell_frame(app.shell, app.width, app.height).field
+    }
+    .None
 }
 
 priv fn confirm_link(mut app: Editor, remove: bool) -> bool {

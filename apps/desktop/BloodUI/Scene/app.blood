@@ -262,6 +262,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
         }
     }
     app.others = move panes
+    if refresh_link_field(mut app) is .Some(input) { frame.field = .Some(input) }
     // Resizing a split may rewrap the same token or clamp its displayed width.
     // Hit testing and the IME insertion rectangle must use the new anchor together.
     if app.shell.attachment_form is .Some(form) {

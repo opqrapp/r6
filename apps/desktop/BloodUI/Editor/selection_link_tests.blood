@@ -1,0 +1,93 @@
+namespace outline
+
+test "link field follows its own split through wrapping and wheel scrolling without losing the draft" {
+    provide { GlyphMeasure } {
+        let prefix = "너비가 좁아지면 문장 끝이 다음 줄로 넘어갑니다. "
+        let app = undo_editor(["${prefix}링크", "다음 행", "마지막 행"], 0)
+        assert split_pane(mut app.shell, .Right)
+        app.width = 1800.0
+        reflow(mut app)
+        let span = Span { start: units(prefix), len: 2 }
+        assert select_input(mut app.docs[1].input, span)
+        let draft = "https://example.org/"
+        begin_link(mut app, draft)
+        start_prompt(mut app.shell, .EditLink, 2, "링크", draft)
+        app.docs[0].input = field_input(draft)
+        reflow(mut app)
+        assert editing_link(app.shell) && app.active == 0 && app.others.len() == 2
+        let original = app.bounds
+        let i = if app.others[0].pane == app.shell.active { 0u64 } else { 1u64 }
+        let prior = fragment_at(app.others[i].layout, span.start)
+        app.width = 800.0
+        reflow(mut app)
+        let pane = app.others[i].bounds
+        assert fragment_at(app.others[i].layout, span.start) > prior
+        assert app.bounds.x >= pane.x && app.bounds.x + app.bounds.w <= pane.x + pane.w
+        assert app.bounds.y != original.y
+        let wrapped = app.bounds
+        scroll_inactive(mut app, i, -8.0)
+        assert app.bounds.y == wrapped.y - 8.0
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let .Some(input) = frame.field else { assert false; return }
+        assert input.x == app.bounds.x && input.y == app.bounds.y
+        assert frame.parts[0].y + 6.0 == input.y
+        scroll_inactive(mut app, i, -10000.0)
+        assert app.bounds.y == pane.y + 10.0
+        scroll_inactive(mut app, i, 10000.0)
+        assert app.bounds.y == wrapped.y && app.docs[0].input.base.text == draft
+        assert app.docs[1].input.saved.selection.span == span
+    }
+}
+
+priv fn open_fixture_link(mut app: Editor) {
+    app.shell = shell_fixture()
+    begin_link(mut app, "")
+    start_prompt(mut app.shell, .EditLink, 2, "링크", "")
+    let layout = std.mem.replace(mut app.layout, empty_layout())
+    app.others.push(Sheet {
+        tab: current_tab(app.shell), pane: app.shell.active, index: 1,
+        bounds: app.bounds, scroll: app.scroll, layout
+    })
+    app.active = 0
+    let _ = refresh_link_field(mut app)
+}
+
+test "link editing protects the active end of both forward and reverse wrapped selections" {
+    for reverse in [false, true] {
+        let app = selection_fixture()
+        app.bounds = area(50.0, 480.0, 260.0, 100.0)
+        app.scroll = 306.0
+        app.layout.lines[0].range.len = 3
+        let next = app.layout.lines[0].clone()
+        next.range.start = 3
+        next.y += 70.0
+        app.layout.lines.push(move next)
+        app.docs[1].input.saved.selection.anchor = if reverse { 6 } else { 0 }
+        let assert .Some(bar) = format_bar(app)
+        open_fixture_link(mut app)
+        let assert .Some(link) = app.shell.format.link
+        assert link.rect.w == 248.0 && format_overlap(link.rect, bar.selection.active) == 0.0
+        assert link.rect.y == (if reverse { 536.0 } else { 480.0 })
+    }
+}
+
+test "link scrolling retains the last clear side across the one-third threshold" {
+    let app = selection_fixture()
+    app.bounds = area(0.0, 0.0, 768.0, 600.0)
+    app.scroll = 107.0
+    open_fixture_link(mut app)
+    let assert .Some(initial) = app.shell.format.link
+    assert initial.direction == .Below && initial.rect.y == 242.0
+    app.others[0].scroll = 106.0
+    let _ = refresh_link_field(mut app)
+    let assert .Some(after) = app.shell.format.link
+    assert after.direction == .Below && after.rect.y == 243.0
+    app.others[0].layout.lines[0].y = 650.0
+    let _ = refresh_link_field(mut app)
+    let assert .Some(flipped) = app.shell.format.link
+    assert flipped.direction == .Above && flipped.rect.y == 487.0
+    app.others[0].scroll = 451.0
+    let _ = refresh_link_field(mut app)
+    let assert .Some(back) = app.shell.format.link
+    assert back.direction == .Above && back.rect.y == 142.0
+}
