@@ -274,6 +274,7 @@ priv fn check_choice_memory(app: AppPaths, api: AccountAPI, profile: AccountProf
     expect_restore(app, api, profile, suite, ids.personal, ids.home)?
     confirm_after_restart(app, api, profile, suite, ids.team, ids.plan)?
     expect_restore(app, api, profile, suite, ids.team, ids.plan)?
+    check_relogin_release(app, api, profile, suite, ids)?
     // A lost membership is forgotten. The list opens again, never the personal default.
     let narrowed = profile.clone()
     narrowed.organizations = []

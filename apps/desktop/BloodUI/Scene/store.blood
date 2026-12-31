@@ -176,7 +176,11 @@ priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {
     app.unbound = false
     app.catalog_stale = false
     // The same account keeps every open window. See session_resume.blood.
-    if resume_session(mut app, result) is .Some(resumed) { return resumed }
+    if resume_session(mut app, result) is .Some(resumed) {
+        // The service may have restored a workspace whose window has closed.
+        if resumed { collect_documents(mut app) }
+        return resumed
+    }
     // The rebuilt live window gets its unsaved tabs back. See unsaved_tabs.blood.
     let carry = relogin_carry(app)
     let was = app.ready && catalog_unchosen(app.shell.catalog)

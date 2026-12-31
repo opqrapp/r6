@@ -238,6 +238,7 @@ test "a different account clears both unchosen windows even when the detached wi
             app.locked = true
             expect_store(.Catalog, 0, .None, "")
             reply_store(r#"{"workspace":"","selected":0,"entries":[],"badge":{"key":"old"},"organizationChoices":[{"id":8,"title":"개인","role":"admin"}]}"#)
+            expect_store(.RetainOpen, 0, .None, "[]")
             assert start_store(mut app, false) && StoreScript.finish() == 0
             assert !app.locked && app.window == live && app.windows.len() == 1
             assert app.windows[0].shell.rows[0].title == "old@example.invalid"
@@ -252,6 +253,39 @@ test "a different account clears both unchosen windows even when the detached wi
             assert app.shell.catalog.badge.key == "new" && catalog_unchosen(app.shell.catalog)
             assert app.docs.len() == 1 && app.docs[0].input.saved.tree.rows[0].text.is_empty()
             assert app.shell.rows.is_empty() && app.shell.organizations.is_empty() && app.shell.account_draft.is_empty()
+        }
+    }
+}
+
+test "same account relogin immediately retains only live windows, kept layouts and unsaved edits" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for closed in [false, true] {
+            let app = empty_editor()
+            app.ready = true
+            app.shell.catalog = organization_catalog(8, 11, 0)
+            app.shell.catalog.badge.key = "same"
+            let other = create_window(mut app)
+            assert other != 0 && show_window(mut app, other)
+            assert install_organization(mut app, organization_catalog(9, 13, 21))
+            assert install_organization(mut app, organization_catalog(10, 15, 0))
+            assert show_window(mut app, 0)
+            app.locked = true
+            if closed {
+                let _ = app.windows.try_remove(0)
+                forget_window(mut app, other)
+            }
+            app.docs.push(Buffer { id: 77, input: field_input("아직 저장하지 않은 문서") })
+            app.docs[1].input.version = 1
+            expect_store(.Poll, 0, .None, "")
+            reply_store(r#"{"phase":"ready","message":"","sync":"","writable":true,"changed":false,"stale":[]}"#)
+            expect_store(.BindWindow, 8, .Value(11), "0")
+            reply_store("1")
+            expect_store(.Catalog, 0, .None, "")
+            reply_store(r#"{"workspace":"A","selected":0,"entries":[],"badge":{"key":"same"},"activeOrganization":8,"activeSpace":11,"organizationChoices":[{"id":8,"title":"A","role":"admin"},{"id":9,"title":"B","role":"admin"},{"id":10,"title":"C","role":"admin"}]}"#)
+            expect_store(.RetainOpen, 0, .None, if closed { "[77,11]" } else { "[21,77,11,15,13]" })
+            assert poll_store(mut app, organization_event(.Poll, .None, 0.0, 0.0))
+            assert StoreScript.finish() == 0 && !app.locked && pending(app.docs[1])
         }
     }
 }
