@@ -66,7 +66,7 @@ fnox exec -- ./script/build_and_run.sh --with-sync --build
 
 [검사 스크립트](../../../script/test.sh)의 `--no-ui`는 임시 저장소에서 사용할 동기화 서버와 데이터 생성 도구를 먼저 빌드한다. 이 두 도구가 `.build`에 있으면 `fnox exec -- ./apps/desktop/BloodUI/build.sh --test`로 데스크톱 검사만 다시 실행할 수 있다.
 
-[비UI 통합 검사](Tests/WorkspaceDriver.m)는 실제 Blood 진입점과 CoreText, 임시 SQLite를 사용한다. 창과 그리기 대상만 검사 대역으로 바꿔 한글 조합, 편집, 서식, 좌표, 탭, 검색, 분할, 링크, 번호가 붙은 새 문서, 사본 이름, 두 키 단축키, 별도 파일 편집을 검사한다. [서비스 검사](Tests/Integration)는 임시 저장소와 로컬 서버에서 복사와 이동, 충돌, 첨부, 댓글, 조직 및 게시 확인 조건을 다룬다. 실제 IME 이벤트와 Metal의 최종 픽셀, 원격 서비스 동작은 이 검사로 확인할 수 없다.
+[비UI 통합 검사](Tests/WorkspaceDriver.m)는 실제 Blood 진입점과 CoreText, 임시 SQLite를 사용한다. 창과 그리기 대상만 검사 대역으로 바꿔 한글 조합, 편집, 서식, 좌표, 탭, 검색, 분할, 링크, 번호가 붙은 새 문서, 사본 이름, 단축키 변경과 충돌 재입력, 별도 파일 편집을 검사한다. [서비스 검사](Tests/Integration)는 임시 저장소와 로컬 서버에서 복사와 이동, 충돌, 첨부, 댓글, 조직 및 게시 확인 조건을 다룬다. 실제 IME 이벤트와 Metal의 최종 픽셀, 원격 서비스 동작은 이 검사로 확인할 수 없다.
 
 [네이티브 창 검사](Tests/Native/Checks.m)와 [편집 회귀 검사](../Tests/EditingAudit/README.md)는 앱과 같은 Blood 화면과 네이티브 입력 뷰를 임시 저장소에 연결한다. 실행 조건은 [저장소 검증 안내](../../../README.md#검증)를 따른다. [협업·전송 데모](../../../docs/collaboration.md#한-mac에서-두-계정으로-시험하기)는 전용 빌드에서만 예제 계정과 문서를 준비한다.
 
@@ -84,7 +84,7 @@ fnox exec -- ./script/build_and_run.sh --with-sync --build
 1. 일반 개발 앱에서 새 문서를 만들고 두벌식으로 ‘값이 있어요’를 입력한다. 받침 조합 중 지우기, 확정 후 실행 취소와 다시 실행, 한자 후보창 위치를 확인한다.
 2. 여러 줄을 선택해 들여쓰고 가지를 접는다. 오른쪽 분할에서 같은 문서를 열고 서식 변경과 실행 취소가 양쪽에 반영되는지 확인한다.
 3. 본문에 `/page`를 입력하고 Return으로 새 페이지를 만든다. 원본으로 돌아와 링크를 누른다. 공간 트리에서 다른 문서를 오른쪽 클릭해 현재 가지를 복사한다.
-4. 설정에서 치환 규칙을 추가하고 단축키를 두 키로 지정한다. 재시작 후 설정과 열어 둔 탭을 확인한다.
+4. 설정에서 치환 규칙을 추가한다. ⌘/에서 기존 단축키를 누르고 새 키 조합으로 바꾼다. 재시작 후 설정과 열어 둔 탭을 확인한다.
 5. ⌘O로 별도 개요 파일을 연다. 개발 앱은 외부 파일의 전용 사본을 수정한다. 파일 메뉴의 ‘문서 가져오기’는 워크스페이스에 새 문서를 만든다.
 6. 동기화 개발 앱은 별도 계정과 데이터 경로를 사용한다. 테스트용 조직에서 다른 기기의 변경, 접근 권한 상실과 재로그인, 게시 미리보기를 확인한다.
 
@@ -96,7 +96,7 @@ fnox exec -- ./script/build_and_run.sh --with-sync --build
 | 탐색기와 도구 | 양쪽 도구의 배치와 높이를 바꾼다. 여러 문서나 파일을 선택해 복사하거나 옮기고 잘못된 컬렉션 이동이 거부되는지 확인한다. | [도구 배치](Shell/dock.blood) · [붙여넣기](Tests/Integration/clipboard_store_tests.blood) |
 | 개요 모드 | Esc를 누른 뒤 ⌘클릭으로 떨어진 가지를 고른다. 복제·삭제 후 한 번의 ⌘Z로 자식 행까지 복원한다. | [가지 편집](Editor/branch_edit.blood) · [회귀 검사](Editor/branch_tests.blood) |
 | 검색 | 초성·단어·정규식으로 찾는다. ⌘K에서 방향키로 결과를 골라 Esc로 돌아가거나 Return으로 해당 위치에 이동한다. | [검색 서비스](Search/search_service.blood) · [일치 범위 검사](Services/find_match_tests.blood) · [순서 검사](Services/find_order_tests.blood) · [통합 검사](Tests/WorkspaceDriver.m) |
-| 단축키와 코드 | 조건식과 다중 키를 지정한다. 코드 언어를 바꿔 강조와 복사 결과를 확인한다. | [조건식](Services/shortcut_conditions_tests.blood) · [문법 분석](Editor/syntax_reference_tests.blood) |
+| 단축키와 코드 | 키 조합을 지정하고 고급 규칙에서 적용 조건을 편집한다. 코드 언어를 바꿔 강조와 복사 결과를 확인한다. | [조건식](Services/shortcut_conditions_tests.blood) · [문법 분석](Editor/syntax_reference_tests.blood) |
 | 첨부 | 이미지를 선택하고 표시 설정에서 이름, 너비와 한글 설명을 변경한다. Tab으로 입력칸을 옮긴 뒤 확인하거나 Esc로 취소한다. 오디오는 Quick Look으로 연다. | [이미지 조작 검사](Tests/InlinePictureDriver.m) |
 | 공간과 전송 | 공간을 바꿔도 열어 둔 탭을 유지한다. 다른 공간에 붙여넣을 때 대상 컬렉션, 이름 충돌, 링크와 원본 제거 여부를 검토한다. | [원본 저장소](Backend/state.blood) · [검토 검사](Account/account_transfer_tests.blood) · [서버 전송 검사](Tests/Integration/account_transfer_roundtrip.blood) |
 | 공동 작업 | 열린 개인 문서의 조합과 미저장 변경을 보호한다. 두 기기에서 선택 구절에 댓글을 달고 상대의 위치를 따라간다. | [위치 변환](Account/presence_positions.blood) · [공동 작업 검사](Tests/Integration/account_collaboration.blood) · [편집 보호](Scene/sync_edits.blood) |
