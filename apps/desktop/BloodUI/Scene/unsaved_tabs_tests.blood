@@ -1,0 +1,127 @@
+namespace outline
+
+// Unit builds abort on any service call. These tests rebuild the live shell
+// the way apply_catalog(first) does and stop before anything is written.
+
+// The primary window left organization 8 with document 3 open, so its kept
+// layout there lists 3. A second window stays in 8, shows 2 and 3 and has 3
+// focused when the session expires.
+priv fn relogin_fixture() -> (Editor, u64) needs { GlyphMeasure } {
+    let app = organization_app()
+    app.docs.push(Buffer { id: 2, input: ready_input("오늘 할 일") })
+    app.docs.push(Buffer { id: 3, input: ready_input("읽을 책") })
+    assert open_tab(mut app.shell, 3, app.shell.active, false)
+    let window = create_window(mut app)
+    assert window != 0 && show_window(mut app, window)
+    assert open_tab(mut app.shell, 2, app.shell.active, false) && open_tab(mut app.shell, 3, app.shell.active, false)
+    assert show_window(mut app, 0) && install_organization(mut app, organization_catalog(9, 13, 21))
+    let k = stash_index(app, 0, 8) ?? u64.MAX
+    assert k < app.stashes.len() && local_tab(app.stashes[k].shell, 3) != 0
+    assert show_window(mut app, window) && app.shell.catalog.activeOrganization == 8
+    assert app.shell.catalog.selected == 3 && tab_count(app.shell) == 2
+    app.shell.catalog.badge.key = "pado"
+    (move app, window)
+}
+
+// The account after losing organization 8: no workspace, no entries.
+priv fn relogin_lost_catalog(key: str) -> Catalog {
+    let choices = Vec.new<OrganizationChoice>()
+    for choice in organization_choices() { if choice.id != 8 { choices.push(choice.clone()) } }
+    Catalog { workspace: "", selected: 0, entries: [], organizationChoices: choices, badge: AccountBadge { key: key.clone() } }
+}
+
+// What apply_catalog(first) and start_store do to the live window before its tabs come back.
+priv fn relogin_rebuild(mut app: Editor, move catalog: Catalog) {
+    app.shell = new_shell(move catalog)
+    app.writable = !no_workspace(app.shell.catalog)
+    repair_scopes(mut app)
+}
+
+test "a relogin keeps the live window's unsaved tab instead of leaving it only in a lost organization's layout" {
+    provide { Store, GlyphMeasure } {
+        let (app, window) = relogin_fixture()
+        let .Some(i) = buffer_index(app, 3) else { assert false; return }
+        app.docs[i].input.version = 1
+        let carry = relogin_carry(app)
+        assert carry.documents == [3] && carry.selected == 3 && carry.account == "pado"
+        relogin_rebuild(mut app, relogin_lost_catalog("pado"))
+        // Without its tab every window would pass over 3 and quitting would drop it.
+        assert local_tab(app.shell, 3) == 0 && foreign_document(app, 3)
+        keep_unsaved_tabs(mut app, carry)
+        let kept = local_tab(app.shell, 3)
+        assert kept != 0 && current_tab(app.shell) == kept && app.shell.catalog.selected == 3
+        // Only the unsaved tab returns, and nothing is listed again.
+        assert tab_count(app.shell) == 1 && local_tab(app.shell, 2) == 0
+        assert entry_index(app.shell.catalog, 3).is_none() && app.shell.catalog.entries.is_empty()
+        // Its ID is new to every window and kept layout.
+        assert kept >= carry.next_id && app.shell.next_id > kept
+        assert tab_location(app.windows[0].shell, kept).is_none()
+        for stash in app.stashes { assert tab_location(stash.shell, kept).is_none() }
+        assert scopes_consistent(app) && !foreign_document(app, 3)
+        // This window answers for 3 and refuses to save it without writing.
+        assert !save_documents(mut app, false) && app.docs[i].save_failed && pending(app.docs[i])
+        assert quit_blocker(app) == 2 && unsaved_window(app) == window
+        // The other window still saves its own documents and leaves 3 to this one.
+        assert show_window(mut app, 0) && foreign_document(app, 3)
+        assert save_documents(mut app, false) && pending(app.docs[i])
+        assert quit_blocker(app) == 2 && unsaved_window(app) == window
+        // Once the user discards the edit, quitting may go on.
+        app.docs[i].saved = app.docs[i].input.version
+        assert quit_blocker(app) == 0 && unsaved_window(app) == u64.MAX
+    }
+}
+
+test "a relogin into another account brings back no tab and keeps the next ID" {
+    provide { GlyphMeasure } {
+        let (app, _) = relogin_fixture()
+        let .Some(i) = buffer_index(app, 3) else { assert false; return }
+        app.docs[i].input.version = 1
+        let carry = relogin_carry(app)
+        relogin_rebuild(mut app, relogin_lost_catalog("other"))
+        keep_unsaved_tabs(mut app, carry)
+        assert tab_count(app.shell) == 0 && current_tab(app.shell) == 0 && app.shell.catalog.selected == 0
+        assert app.shell.next_id == carry.next_id
+    }
+}
+
+test "a relogin keeps a composition without duplicating a restored tab or taking its focus" {
+    provide { GlyphMeasure } {
+        let (app, _) = relogin_fixture()
+        let .Some(i) = buffer_index(app, 2) else { assert false; return }
+        let .Some(j) = buffer_index(app, 3) else { assert false; return }
+        assert mark_input(mut app.docs[i].input, "ㅎ", caret_at(1), caret_at(u64.MAX))
+        app.docs[j].input.version = 1
+        let carry = relogin_carry(app)
+        assert carry.documents == [2, 3] && carry.selected == 3
+        // Organization 8 is still offered and its layout shows 3 again.
+        let same = organization_catalog(8, 11, 3)
+        same.badge.key = "pado"
+        relogin_rebuild(mut app, move same)
+        assert current_tab(app.shell) != 0 && app.shell.catalog.selected == 3
+        keep_unsaved_tabs(mut app, carry)
+        assert tab_count(app.shell) == 2 && local_tab(app.shell, 2) != 0 && app.shell.catalog.selected == 3
+        // A clean document never returns, and kept text takes an empty pane's focus.
+        app.docs[j].saved = 1
+        let typed = ReloginCarry { account: "pado", next_id: app.shell.next_id, selected: 3, documents: [3, 2] }
+        relogin_rebuild(mut app, relogin_lost_catalog("pado"))
+        keep_unsaved_tabs(mut app, typed)
+        assert tab_count(app.shell) == 1 && local_tab(app.shell, 3) == 0
+        assert app.shell.catalog.selected == 2 && current_tab(app.shell) == local_tab(app.shell, 2)
+    }
+}
+
+test "quitting waits for a write in flight and for a composition in any window" {
+    provide { GlyphMeasure } {
+        let app = organization_app()
+        app.docs.push(Buffer { id: 2, input: ready_input("오늘 할 일") })
+        assert quit_blocker(app) == 0 && unsaved_window(app) == u64.MAX
+        app.writing = .Some(PendingWrite { id: 2, version: 1, tokens: false })
+        assert quit_blocker(app) == 1
+        app.writing = .None
+        let window = create_window(mut app)
+        assert window != 0 && show_window(mut app, window)
+        assert mark_input(mut app.docs[1].input, "ㅎ", caret_at(1), caret_at(u64.MAX))
+        // The composition is in the primary window's document, not this one's.
+        assert quit_blocker(app) == 2 && unsaved_window(app) == 0
+    }
+}

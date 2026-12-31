@@ -1,0 +1,170 @@
+namespace outline
+
+// A detached window that closes before its organization read (panel 4, 8 or 9)
+// answers stops it in its own binding (op 755). The primary window shows another
+// document and could never poll that reply. Any other request keeps its window
+// open until it answers. See stop_window_read in windows.blood.
+
+priv fn reading_window(same: bool, panel: u64) -> (Editor, u64) needs { GlyphMeasure } {
+    let app = organization_app()
+    let other = create_window(mut app)
+    assert other != 0 && show_window(mut app, other)
+    if same { assert shell_command(mut app.shell, 100, 3, 0) }
+    else { assert install_organization(mut app, organization_catalog(9, 13, 21)) }
+    app.panel_pending = true
+    app.panel_owner = other
+    app.panel_document = app.shell.catalog.selected
+    app.requested_panel = panel
+    (app, other)
+}
+
+test "closing a window during its organization read frees the primary window to choose at once" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for same in [true, false] {
+            for panel in [4u64, 8, 9] {
+                let (app, other) = reading_window(same, panel)
+                let read = if same { 3u64 } else { 21u64 }
+                assert app.shell.catalog.selected == read
+                expect_store(755, 0, panel, "")
+                reply_store("1")
+                assert stop_window_read(mut app)
+                assert StoreScript.finish() == 0
+                assert !app.panel_pending && app.panel_owner == 0 && app.window == other
+                // The primary window, on another document, is not kept waiting for that reply.
+                assert show_window(mut app, 0) && app.shell.catalog.selected == 2 && app.shell.catalog.activeOrganization == 8
+                assert organization_rejection(app.shell, 9).is_empty() && relocation_problem(app, 9).is_empty()
+                assert !app.switching && !app.locked && !app.panel_pending
+            }
+        }
+    }
+}
+
+test "a window whose organization change still runs stays open until it answers" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for panel in [4u64, 8, 9] {
+            // The service still runs a change or a company workspace ("0"), or answers nothing usable.
+            for reply in ["0", ""] {
+                let (app, other) = reading_window(false, panel)
+                expect_store(755, 0, panel, "")
+                reply_store(reply)
+                assert !stop_window_read(mut app)
+                assert StoreScript.finish() == 0
+                assert app.panel_pending && app.panel_owner == other && app.window == other
+                assert app.shell.message == "진행 중인 작업을 마친 후 창을 닫으세요."
+            }
+        }
+        // Closing it is refused, and the window keeps its request, tabs and place.
+        let (app, other) = reading_window(false, 8)
+        let tabs = tab_count(app.shell)
+        let handle = std.hot.box_new(move app)
+        expect_store(755, 0, 8, "")
+        reply_store("0")
+        assert !close_window(handle, other)
+        assert StoreScript.finish() == 0
+        let kept = std.hot.try_with_box<Editor, bool>(handle) { editor =>
+            editor.window == other && editor.panel_pending && editor.panel_owner == other &&
+                tab_count(editor.shell) == tabs && window_index(editor, 0).is_some()
+        } ?? false
+        assert kept
+        assert std.hot.try_box_drop<Editor>(handle)
+    }
+}
+
+test "the window that owns any other pending request stays open, and another window's request never keeps it" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, other) = reading_window(false, 4)
+        // A search, comment, workspace (also op 0 without a switch), transfer or presence request
+        // stops nowhere, with or without a switch. An unexpected call aborts.
+        for panel in [3u64, 5, 7, 10, 17] {
+            for switching in [false, true] {
+                app.requested_panel = panel
+                app.switching = switching
+                app.shell.message = ""
+                assert !stop_window_read(mut app)
+                assert app.panel_pending && app.panel_owner == other && app.switching == switching
+                assert app.shell.message == "진행 중인 작업을 마친 후 창을 닫으세요."
+            }
+        }
+        // A new organization (154) or its company workspace switches. It is no read to stop.
+        for panel in [4u64, 8, 9] {
+            app.requested_panel = panel
+            app.switching = true
+            assert !stop_window_read(mut app) && app.panel_pending && app.panel_owner == other
+        }
+        assert StoreScript.finish() == 0
+        // An organization switch (753) is collected without its window.
+        app.relocation = .Some(Relocation { owner: other, organization: 8, document: 21 })
+        assert stop_window_read(mut app)
+        assert app.panel_pending && app.panel_owner == other
+        app.relocation = .None
+        app.switching = false
+        app.panel_owner = 0
+        assert stop_window_read(mut app)
+        assert app.panel_pending && app.panel_owner == 0
+        app.panel_owner = other
+        app.panel_pending = false
+        app.shell.message = ""
+        assert stop_window_read(mut app)
+        assert StoreScript.finish() == 0 && !app.panel_pending && app.panel_owner == other
+        assert app.shell.message.is_empty()
+    }
+}
+
+test "a window creating an organization or opening a workspace stays open and collects the reply itself" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        // Op 154 on panel 4, then op 254 or 162 on panel 10, about the window's document 21.
+        for panel in [4u64, 10] {
+            let (app, other) = reading_window(false, panel)
+            app.switching = true
+            let handle = std.hot.box_new(move app)
+            assert !close_window(handle, other)
+            assert StoreScript.finish() == 0
+            // The reply comes in that window with its document 21, never the primary window's 2.
+            expect_store(21, 21, panel, "")
+            reply_store(r#"{"rows":[{"title":"완료"}]}"#)
+            let freed = std.hot.try_with_box_mut<Editor, bool>(handle) { mut editor =>
+                if editor.window != other || !editor.panel_pending || !editor.switching { return false }
+                if !poll_panel(mut editor) || editor.panel_pending || editor.switching { return false }
+                // The primary window chooses another organization at once.
+                show_window(mut editor, 0) && editor.shell.catalog.selected == 2 && relocation_problem(editor, 9).is_empty()
+            } ?? false
+            assert freed && StoreScript.finish() == 0
+            assert std.hot.try_box_drop<Editor>(handle)
+        }
+    }
+}
+
+test "closing the window that owns the read stops it while that window is live and then closes" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, other) = reading_window(true, 4)
+        // shortcut: an unbound fixture stores no layout, so the close sends no op 24 too large to script.
+        app.unbound = true
+        assert app.windows.len() == 1 && app.windows[0].id == 0
+        let ids = Vec.new<u64>()
+        for pane in app.windows[0].shell.panes {
+            for tab in pane.tabs { if !ids.contains(tab.document) { ids.push(tab.document) } }
+        }
+        assert ids == [2]
+        // One scope binds nothing again. Op 755 comes before the previews (646) and tabs (19) close.
+        // Parking swaps the shared catalog back, so the closed window keeps the parked primary's.
+        let previews = !app.windows[0].shell.catalog.spaces.is_empty() || !app.shell.spaceTree.openSpaces.is_empty()
+        expect_store(755, 0, 4, "")
+        reply_store("1")
+        if previews { expect_store(646, 0, other, "") }
+        expect_store(19, 0, 0, std.json.encode(ids))
+        let handle = std.hot.box_new(move app)
+        assert close_window(handle, other)
+        assert StoreScript.finish() == 0
+        let freed = std.hot.try_with_box<Editor, bool>(handle) { app =>
+            app.window == 0 && app.windows.is_empty() && !app.panel_pending && app.panel_owner == 0 &&
+                relocation_problem(app, 9).is_empty()
+        } ?? false
+        assert freed
+        assert std.hot.try_box_drop<Editor>(handle)
+    }
+}
