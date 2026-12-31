@@ -1,4 +1,6 @@
 #import "InputView.h"
+#import "LocalLinks.h"
+#import "PasteboardText.h"
 
 static NSPasteboardType const outlineType = @"com.opqrapp.pado.rich-text";
 
@@ -145,13 +147,57 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
     if (shortcutOwnsClipboard(self.handle)) return;
     if (hg_query(self.handle, HGField) || ![self send:(HGEvent){.op = HGCopy} text:nil]) return;
     if (item.tag == HGPasteRows) {
-        NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-        if (text) [self send:(HGEvent){.op = HGPasteRows} text:text];
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        NSInteger change = board.changeCount;
+        NSString *text = [board stringForType:NSPasteboardTypeString];
+        HGExternalPaste *guard = HGGuardPlainPaste(board.pasteboardItems, text);
+        if (board.changeCount != change) return;
+        if (guard) [self pasteLocalLinks:guard plainAction:HGPasteRows];
+        else if (text) [self send:(HGEvent){.op = HGPasteRows} text:text];
         return;
     }
     NSString *rich = [self textForKey:HGTextRichRows];
     if (!rich.length || ![self copyText:[self textForKey:HGTextPlainRows] rich:rich]) { NSBeep(); return; }
     if (item.tag == HGDeleteRows) [self send:(HGEvent){.op = HGDeleteRows} text:nil];
+}
+
+// The document only receives opaque references. In particular, do not retry a
+// rejected link insertion with the source containing the user's home path.
+- (void)commitLocalPaste:(HGExternalPaste *)paste {
+    if (!paste.clip.length || !HGSaveLocalLinks(paste.localLinks)) {
+        self.window.subtitle = @"이 Mac에 링크를 저장하지 못했습니다.";
+        return;
+    }
+    if (![self send:(HGEvent){.op = HGPasteRich} text:paste.clip]) {
+        self.window.subtitle = @"선택한 위치에 로컬 링크를 붙일 수 없습니다.";
+    }
+}
+
+- (void)pasteLocalLinks:(HGExternalPaste *)paste plainAction:(HGAction)plainAction {
+    // Resolve any IME overlay before recording the target of the preview.
+    if (![self prepareWordQuery] || self.hasMarkedText) return;
+    NSString *target = [self textForKey:HGTextPasteTarget];
+    if (!target.length) { NSBeep(); return; }
+    if (plainAction == HGPaste && hg_query(self.handle, HGCodeSelection)) {
+        if (!paste.plain.length || ![self send:(HGEvent){.op = HGPaste} text:paste.plain]) NSBeep();
+        return;
+    }
+    BOOL plainOnly = paste.blockedLocalPaste || plainAction == HGPasteRows;
+    if (!plainOnly && !paste.needsConfirmation) {
+        [self commitLocalPaste:paste];
+        return;
+    }
+    __weak HGInputView *weakView = self;
+    HGPreviewLocalPaste(self, plainOnly ? nil : paste.preview, ^(BOOL useLinks) {
+        HGInputView *view = weakView;
+        if (!view || view.window.firstResponder != view) return;
+        if (![target isEqual:[view textForKey:HGTextPasteTarget]]) {
+            view.window.subtitle = @"문서나 선택이 바뀌어 붙여넣기를 취소했습니다.";
+            return;
+        }
+        if (useLinks) [view commitLocalPaste:paste];
+        else if (!paste.plain.length || ![view send:(HGEvent){.op = plainAction} text:paste.plain]) NSBeep();
+    });
 }
 
 - (void)performEdit:(NSMenuItem *)item {
@@ -173,15 +219,46 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
     NSString *text = nil;
     if (action == HGPaste) {
         if (!hg_query(self.handle, HGField)) {
-            NSString *rich = [board stringForType:outlineType];
+            // Like rowClipboard, settle the IME and resume the offscreen
+            // selection before querying code style or binding a preview.
+            if (![self send:(HGEvent){.op = HGCopy} text:nil] || self.hasMarkedText) return;
+            NSInteger change = board.changeCount;
+            NSArray<NSPasteboardItem *> *items = board.pasteboardItems;
+            // One outline fragment cannot represent its neighboring items.
+            NSString *rich = items.count == 1 ? [board stringForType:outlineType] : nil;
+            if (board.changeCount != change) return;
             if (rich.length && [self send:(HGEvent){.op = HGPasteRich} text:rich]) return;
-            if ([self preferPicture:board]) {
+            if (!rich.length && items.count == 1 && hg_query(self.handle, HGWritable)) {
+                HGExternalPaste *paste = HGReadExternalPaste(items.firstObject);
+                if (board.changeCount != change) return;
+                if (paste.localLinks.count || paste.blockedLocalPaste) {
+                    [self pasteLocalLinks:paste plainAction:HGPaste];
+                    return;
+                }
+                text = paste.plain;
+                if (paste.clip) {
+                    uint64_t document = hg_query(self.handle, HGDocument);
+                    if ([self send:(HGEvent){.op = HGPasteRich} text:paste.clip]) return;
+                    // Code blocks and unrepresentable fragments keep the original text.
+                    if (!text.length || board.changeCount != change || self.hasMarkedText ||
+                        hg_query(self.handle, HGField) || hg_query(self.handle, HGDocument) != document) return;
+                }
+            }
+            if (!text.length && [self preferPicture:board]) {
                 if (![self send:(HGEvent){.op = HGPasteImage} text:nil]) NSBeep();
                 return;
             }
+            if (!text) text = [board stringForType:NSPasteboardTypeString];
+            HGExternalPaste *guard = HGGuardPlainPaste(items, text);
+            if (board.changeCount != change) return;
+            if (guard) {
+                [self pasteLocalLinks:guard plainAction:HGPaste];
+                return;
+            }
+        } else {
+            text = [board stringForType:NSPasteboardTypeString];
         }
-        text = [board stringForType:NSPasteboardTypeString];
-        if (!text) return;
+        if (!text.length) return;
     }
     if (![self send:(HGEvent){.op = action} text:text]) NSBeep();
 }
@@ -263,7 +340,9 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
         case HGCut: return self.selectedRange.length != 0 || hg_query(self.handle, HGBranchMode);
         case HGPaste:
             return [NSPasteboard.generalPasteboard availableTypeFromArray:@[NSPasteboardTypeString]] != nil ||
-                   [self canPastePicture:NSPasteboard.generalPasteboard];
+                   [self canPastePicture:NSPasteboard.generalPasteboard] ||
+                   (!hg_query(self.handle, HGField) && hg_query(self.handle, HGWritable) &&
+                    HGHasFormattedText(NSPasteboard.generalPasteboard.types));
         default: return YES;
     }
 }
