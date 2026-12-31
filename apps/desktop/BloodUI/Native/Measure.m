@@ -244,6 +244,56 @@ void hg_os_release(uint64_t handle) {
     if (handle) CFRelease((CTTypesetterRef)handle);
 }
 
+// A leading U+FEFF here is document content. Keep it away from the UTF-8
+// decoder's BOM position so all original UTF-16 offsets survive decoding.
+static NSString *documentSearchString(const uint8_t *bytes, size_t length) {
+    if (length < 3 || bytes[0] != 0xef || bytes[1] != 0xbb || bytes[2] != 0xbf) {
+        return [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+    }
+    if (length >= INTPTR_MAX) return nil;
+    NSMutableData *data = [NSMutableData dataWithCapacity:length + 1];
+    [data appendBytes:" " length:1];
+    [data appendBytes:bytes length:length];
+    NSString *prefixed = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    return [prefixed substringFromIndex:1];
+}
+
+// NSString returns offsets in the original UTF-16 string, including when a
+// decomposed syllable matches a composed query. Report required buffer slots.
+uint64_t hg_os_document_ranges(const uint8_t *bytes, size_t n, const uint8_t *term, size_t m,
+                               uint64_t resume, uint64_t *ranges, size_t capacity) {
+    if (!bytes || !term || !ranges || !n || !m || n > INTPTR_MAX || m > INTPTR_MAX) return 0;
+    @autoreleasepool {
+        NSString *text = documentSearchString(bytes, n);
+        NSString *query = documentSearchString(term, m);
+        if (!text || !query) return 0;
+        NSUInteger start = 0;
+        NSUInteger previousEnd = 0;
+        size_t used = 0;
+        while (start < text.length) {
+            NSRange hit = [text rangeOfString:query options:NSCaseInsensitiveSearch
+                                        range:NSMakeRange(start, text.length - start)];
+            if (hit.location == NSNotFound || !hit.length) break;
+            NSRange whole = [text rangeOfComposedCharacterSequencesForRange:hit];
+            if (!NSEqualRanges(hit, whole)) {
+                start = NSMaxRange([text rangeOfComposedCharacterSequenceAtIndex:hit.location]);
+                continue;
+            }
+            // A hit straddling the replacement end is provisional. Keep
+            // it only if the first match after the edit does not overlap.
+            if (hit.location < previousEnd) used -= 2;
+            if (used + 2 <= capacity) {
+                ranges[used] = hit.location;
+                ranges[used + 1] = hit.length;
+            }
+            used += 2;
+            previousEnd = NSMaxRange(hit);
+            start = hit.location < resume && resume < previousEnd ? resume : previousEnd;
+        }
+        return used;
+    }
+}
+
 bool hg_os_equivalent(const uint8_t *a, size_t n, const uint8_t *b, size_t m) {
     if (!a || !b || !n || !m || n > INTPTR_MAX || m > INTPTR_MAX) return false;
     CFStringRef lhs = CFStringCreateWithBytes(NULL, a, (CFIndex)n, kCFStringEncodingUTF8, false);
