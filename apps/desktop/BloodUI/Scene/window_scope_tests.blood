@@ -1,0 +1,252 @@
+namespace outline
+
+priv fn company_catalog(space: u64, document: u64) -> Catalog {
+    let c = organization_catalog(9, space, document)
+    c.spaces = [ExplorerSpace { id: 13, organization: 9, group: "회사", name: "일정", canTransfer: true },
+                ExplorerSpace { id: 14, organization: 9, group: "회사", name: "기획", canTransfer: true }]
+    c
+}
+
+// The primary works in company workspace 13 and a second window in 14.
+priv fn company_windows() -> (Editor, u64) needs { GlyphMeasure } {
+    let app = organization_app()
+    assert install_organization(mut app, company_catalog(13, 21))
+    app.writable = true
+    app.shell.favorites = [21]
+    let window = create_window(mut app)
+    assert window != 0 && same_scope(app.windows[0].shell.catalog, app.shell.catalog)
+    assert show_window(mut app, window) && app.shell.catalog.activeSpace == 13 && app.writable
+    let y = company_catalog(14, 31)
+    // 14 has no window yet and starts without 13's lists. [31] stands in for its read (69).
+    rescope_live(mut app, y)
+    assert app.shell.favorites.is_empty() && app.shell.pins.is_empty() && app.shell.closed.is_empty()
+    app.shell.catalog = move y
+    app.writable = false
+    app.shell.favorites = [31]
+    assert scope_index(app, 9, 13).is_some() && scopes_consistent(app)
+    assert show_window(mut app, 0)
+    (move app, window)
+}
+
+test "a window switching organizations never moves another window of its organization out of its workspace" {
+    provide { GlyphMeasure } {
+        let (app, window) = company_windows()
+        assert app.shell.catalog.activeSpace == 13 && app.shell.favorites == [21] && app.writable
+        assert rebinds(app.shell.catalog, 9, 14, 31) && scopes_consistent(app)
+        assert install_organization(mut app, organization_catalog(8, 11, 2))
+        // Its own kept layout decides where it returns, not the other window's workspace.
+        assert preferred_space(app, 9) == 13 && scope_index(app, 9, 14).is_some()
+        assert install_organization(mut app, company_catalog(13, 21))
+        assert app.shell.catalog.activeSpace == 13 && app.shell.favorites == [21] && scopes_consistent(app)
+        let .Some(k) = scope_index(app, 9, 14) else { assert false; return }
+        assert app.scopes[k].catalog.activeSpace == 14 && !app.scopes[k].writable && app.scopes[k].favorites == [31]
+        assert show_window(mut app, window)
+        assert app.shell.catalog.activeSpace == 14 && app.shell.catalog.entries[0].id == 31
+        assert !app.writable && app.shell.favorites == [31] && scopes_consistent(app)
+    }
+}
+
+test "a tab moved to another workspace marks it stale and a joined workspace shares its lists" {
+    provide { GlyphMeasure } {
+        let (app, window) = company_windows()
+        let .Some(k) = scope_index(app, 9, 14) else { assert false; return }
+        app.scopes[k].stale = false
+        let tab = current_tab(app.shell)
+        assert same_organization(app, window) && move_between_windows(mut app, tab, window, 0, 0)
+        assert app.scopes[k].stale && tab_location(app.windows[0].shell, tab).is_some()
+        // The primary joins workspace 14: nobody is left in 13, so no record stays for it.
+        let y = company_catalog(14, 31)
+        rescope_live(mut app, y)
+        app.shell.catalog = move y
+        assert app.shell.favorites == [31] && app.scopes.is_empty() && scopes_consistent(app)
+        assert show_window(mut app, window) && app.shell.favorites == [31] && app.scopes.is_empty()
+    }
+}
+
+test "a window entering another workspace of its organization reads that workspace's pins and leaves its own to the other window" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = organization_app()
+        assert install_organization(mut app, company_catalog(13, 21))
+        app.writable = true
+        app.settings_read = true
+        // Workspace 13 has its favorite, two pinned rows and a closed list. Both windows show the pin panel.
+        app.shell.favorites = [21]
+        app.shell.pins = [PanelRow { title: "일정", op: 607, a: 21 }, PanelRow { title: "오늘", op: 601, a: 21, b: 4, branch: 7 }]
+        app.shell.closed = [21]
+        focus_tool(mut app.shell, 2)
+        let window = create_window(mut app)
+        let .Some(w) = window_index(app, window) else { assert false; return }
+        focus_tool(mut app.windows[w].shell, 2)
+        // 14 lists 21 only as the title of the tab this window keeps.
+        let y = company_catalog(14, 31)
+        y.entries.push(Entry { id: 21, parent: u64.MAX, kind: 1, name: "회의록 · 일정" })
+        expect_store(646, 0, 0, "")
+        expect_store(646, 0, window, "")
+        expect_store(69, 21, 0, "")
+        reply_store(r#"[{"title":"기획","op":607,"a":31}]"#)
+        expect_store(13, 0, 0, "")
+        adopt_space(mut app, y)
+        assert StoreScript.finish() == 0 && app.shell.catalog.activeSpace == 14 && app.shell.message.is_empty()
+        assert app.shell.favorites == [31] && app.shell.pins.len() == 1 && app.shell.pins[0].title == "기획"
+        assert app.shell.closed.is_empty() && !app.writable
+        // The other window still shows 13 with its own lists.
+        let .Some(k) = scope_index(app, 9, 13) else { assert false; return }
+        assert app.scopes[k].favorites == [21] && app.scopes[k].pins.len() == 2 && app.scopes[k].closed == [21]
+        assert show_window(mut app, window) && app.shell.catalog.activeSpace == 13 && app.shell.sidebar == 2
+        assert app.shell.favorites == [21] && app.shell.pins.len() == 2 && app.shell.closed == [21] && app.writable
+        // Back in the first window, 14 is still its own.
+        assert show_window(mut app, 0) && app.shell.catalog.activeSpace == 14 && app.shell.favorites == [31]
+        assert app.shell.pins.len() == 1 && app.shell.pins[0].title == "기획" && scopes_consistent(app)
+    }
+}
+
+test "only another organization, workspace or store without a handle needs a binding" {
+    let s = tree_shell_fixture()
+    let local = s.catalog.clone()
+    assert !rebinds(local, 0, 0, 3) && rebinds(local, 9, 13, 21)
+    let x = company_catalog(13, 21)
+    assert !rebinds(x, 9, 13, 22) && rebinds(x, 9, 14, 21) && rebinds(x, 8, 13, 21) && rebinds(x, 0, 0, 21)
+    let copy = organization_catalog(9, 0, 21)
+    assert !rebinds(copy, 9, 0, 21) && rebinds(copy, 9, 0, 22)
+    assert scope_space(local) == 0 && same_scope(local, s.catalog)
+}
+
+test "a switch settles only this window's documents and leaves other windows composing" {
+    let app = organization_app()
+    let window = create_window(mut app)
+    assert window != 0 && tab_count(app.shell) == 1 && current_tab(app.shell) != 0
+    let tab = Tab { id: app.shell.next_id, document: 3 }
+    app.shell.next_id += 1
+    assert receive_tab(mut app.windows[0].shell, tab, 1, 0)
+    let typing = ready_input("본문")
+    assert mark_input(mut typing, "ㅎ", caret_at(1), caret_at(u64.MAX))
+    app.docs.push(Buffer { id: 3, input: typing, conflict: true })
+    app.docs.push(Buffer { id: 2, input: ready_input("오늘") })
+    app.docs.push(Buffer { id: 4, input: ready_input("닫은 탭") })
+    let leaving = leaving_documents(app)
+    assert leaving.contains(2) && leaving.contains(4) && !leaving.contains(3)
+    assert relocation_problem(app, 9).is_empty()
+    // A document both windows show moves with this one, so its state counts.
+    let shared = Tab { id: app.shell.next_id, document: 2 }
+    app.shell.next_id += 1
+    assert receive_tab(mut app.windows[0].shell, shared, 1, 0)
+    let .Some(i) = buffer_index(app, 2) else { assert false; return }
+    app.docs[i].conflict = true
+    assert !relocation_problem(app, 9).is_empty()
+    app.docs[i].conflict = false
+    assert mark_input(mut app.docs[i].input, "ㅇ", caret_at(1), caret_at(u64.MAX))
+    assert relocation_problem(app, 9) == "조합을 확정하고 저장 충돌을 해결한 뒤 다시 시도하세요."
+    let .Some(j) = buffer_index(app, 3) else { assert false; return }
+    assert app.docs[j].input.mark.is_some() && app.docs[j].conflict
+}
+
+test "at 128 tabs a window still enters any organization and a first visit opens no tab" {
+    let app = organization_app()
+    let kept = tree_shell_fixture()
+    kept.catalog.activeOrganization = 9
+    kept.catalog.activeSpace = 13
+    for i in 0..127u64 { kept.panes[0].tabs.push(Tab { id: 1000 + i, document: 3 }) }
+    app.stashes.push(OrganizationStash { window: 0, organization: 9, shell: move kept })
+    let before = all_tabs(app)
+    assert before == 129
+    app.shell.catalog.organizationChoices.push(OrganizationChoice { id: 11, title: "새 회사", role: "member", count: 1 })
+    assert relocation_problem(app, 9).is_empty() && relocation_problem(app, 10).is_empty()
+    assert relocation_problem(app, 11).is_empty()
+    // Tabs are counted when the reply arrives: a first visit binds and opens no document.
+    assert arriving_document(app, organization_catalog(9, 13, 21)) == 2
+    assert arriving_document(app, organization_catalog(11, 15, 41)) == 0
+    assert install_organization(mut app, organization_catalog(11, 15, 41))
+    assert all_tabs(app) == before && tab_count(app.shell) == 0 && app.shell.catalog.selected == 0
+    assert app.shell.catalog.entries.len() == 1 && keeps_empty_window(app) && stash_index(app, 0, 8).is_some()
+    assert install_organization(mut app, organization_catalog(10, 0, 0)) && all_tabs(app) == before
+    assert install_organization(mut app, organization_catalog(9, 13, 21))
+    assert all_tabs(app) == before && tab_count(app.shell) == 128 && stash_index(app, 0, 11).is_some()
+    // Closing tabs makes room, and the next first visit opens its preview tab again.
+    assert close_tab(mut app.shell, 1000) && close_tab(mut app.shell, 1001) && all_tabs(app) == 127
+    assert arriving_document(app, organization_catalog(12, 16, 51)) == 51
+    assert install_organization(mut app, organization_catalog(12, 16, 51))
+    assert tab_count(app.shell) == 1 && app.shell.catalog.selected == 51 && all_tabs(app) == 128
+}
+
+test "kept layouts have no fixed limit, one per window and organization with its drafts" {
+    provide { GlyphMeasure } {
+        let app = organization_app()
+        app.shell.drafts.push(NameDraft { op: 116, id: 3, name: "회의 준비" })
+        let ids = Vec.new<u64>()
+        ids.push(app.window)
+        for _ in 0..15u64 {
+            let id = create_window(mut app)
+            assert id != 0
+            ids.push(id)
+        }
+        // Sixteen windows each leave 8 for 9 and 9 for 10: 32 layouts in all windows.
+        for i in 0..ids.len() {
+            assert show_window(mut app, ids[i])
+            assert install_organization(mut app, organization_catalog(9, 13, 21))
+            assert install_organization(mut app, organization_catalog(10, 0, 0))
+        }
+        assert app.stashes.len() == 32 && app.windows.len() == 15 && scopes_consistent(app)
+        // A 33rd layout is kept too, and a return swaps only this window's own.
+        assert relocation_problem(app, 11).is_empty()
+        assert install_organization(mut app, organization_catalog(11, 15, 41)) && app.stashes.len() == 33
+        assert install_organization(mut app, organization_catalog(9, 13, 21)) && app.stashes.len() == 33
+        for i in 0..ids.len() { assert stash_index(app, ids[i], 8).is_some() }
+        for i in 0..app.stashes.len() {
+            for j in i + 1..app.stashes.len() {
+                let a: view OrganizationStash = app.stashes[i]
+                let b: view OrganizationStash = app.stashes[j]
+                assert a.window != b.window || a.organization != b.organization
+            }
+        }
+        assert show_window(mut app, ids[0]) && install_organization(mut app, organization_catalog(8, 11, 2))
+        assert app.shell.drafts.len() == 1 && app.shell.drafts[0].name == "회의 준비"
+        assert app.stashes.len() == 33 && stash_index(app, ids[0], 10).is_some() && scopes_consistent(app)
+    }
+}
+
+test "a window without an organization asks once and its first choice keeps nothing from before" {
+    let app = organization_app()
+    app.shell = new_shell(Catalog { workspace: "조직을 선택하세요", selected: 0, entries: [],
+                                    organizationChoices: organization_choices() })
+    app.writable = false
+    assert catalog_unchosen(app.shell.catalog) && no_workspace(app.shell.catalog) && keeps_empty_window(app)
+    assert foreign_catalog(app, organization_catalog(9, 13, 21))
+    prompt_organization(mut app, false)
+    assert app.shell.menu.mode == 750
+    // Esc leaves the window empty, and the same screen never asks again.
+    cancel_pane_menu(mut app.shell)
+    prompt_organization(mut app, true)
+    assert app.shell.menu.mode == 0
+    let other = create_window(mut app)
+    assert other != 0 && relocation_problem(app, 8).is_empty() && preferred_space(app, 8) == 0
+    assert install_organization(mut app, organization_catalog(8, 11, 21))
+    assert app.stashes.is_empty() && tab_count(app.shell) == 1 && !catalog_unchosen(app.shell.catalog)
+    // The other window still has nothing chosen and keeps its choices.
+    let .Some(k) = scope_index(app, 0, 0) else { assert false; return }
+    assert app.scopes[k].catalog.organizationChoices.len() == 3 && scopes_consistent(app)
+    // A local window has no organization to choose and never asks.
+    let local = empty_editor()
+    local.shell = tree_shell_fixture()
+    prompt_organization(mut local, false)
+    assert local.shell.menu.mode == 0 && !no_workspace(local.shell.catalog) && !foreign_catalog(local, organization_catalog(9, 13, 21))
+}
+
+test "a search left in one organization never returns with its ticket or results" {
+    let app = organization_app()
+    app.shell.find.options.term = "회의"
+    app.shell.find.ticket = 77
+    app.shell.find.pending = true
+    app.shell.find.rows = [PanelRow { title: "회의록", op: 510, b: 77 }]
+    assert install_organization(mut app, organization_catalog(9, 13, 21))
+    assert app.shell.find.ticket == 0 && app.shell.find.rows.is_empty()
+    assert app.stashes[0].shell.find.ticket == 0 && app.stashes[0].shell.find.rows.is_empty()
+    app.shell.find.ticket = 78
+    app.shell.find.rows = [PanelRow { title: "다른 결과", op: 510, b: 78 }]
+    let returning = organization_catalog(8, 11, 0)
+    returning.entries = tree_shell_fixture().catalog.entries.clone()
+    assert install_organization(mut app, move returning)
+    assert app.shell.find.options.term == "회의" && app.shell.find.ticket == 0
+    assert !app.shell.find.pending && app.shell.find.rows.is_empty()
+    assert app.stashes[0].organization == 9 && app.stashes[0].shell.find.ticket == 0
+}

@@ -1,0 +1,60 @@
+namespace outline
+
+// enter_window binds a window after show_window laid it out. When the binding
+// reads the list again and closes tabs, the window lays out once more before
+// AppKit paints it. organization_app and organization_catalog are in
+// window_organization_tests.blood, StoreScript in organization_loss_tests.blood.
+
+priv fn draws_text(app: Editor, text: str) -> bool {
+    for cmd in scene_commands(app) {
+        if cmd.text.contains(text) { return true }
+    }
+    false
+}
+
+test "a window whose shared workspace was revoked drops the closed document before it paints" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for unsaved in [false, true] {
+            let app = organization_app()
+            // The primary window shows document 21 of guest organization 9's shared workspace 13 in a split.
+            assert install_organization(mut app, organization_catalog(9, 13, 21))
+            app.docs.push(Buffer { id: 21, input: ready_input("기밀 본문") })
+            let .Some(d) = buffer_index(app, 21) else { assert false; return }
+            if unsaved { app.docs[d].saved = app.docs[d].input.version + 1 }
+            assert pending(app.docs[d]) == unsaved && split_pane(mut app.shell, 0)
+            reflow(mut app)
+            assert app.active == d && app.others.len() == 1 && app.others[0].index == d && draws_text(app, "기밀")
+            // A second window opens 21 too, then moves to the personal organization and keeps that layout.
+            let window = create_window(mut app)
+            assert window != 0 && show_window(mut app, window) && shell_command(mut app.shell, 100, 21, 0)
+            assert install_organization(mut app, organization_catalog(8, 11, 2))
+            let .Some(k) = stash_index(app, window, 9) else { assert false; return }
+            assert local_tab(app.stashes[k].shell, 21) != 0
+            // Op 19 lists what the other window and kept layouts show, so 21 stays in memory.
+            let kept = Vec.new<u64>()
+            shell_documents(mut kept, app.shell)
+            for stash in app.stashes { shell_documents(mut kept, stash.shell) }
+            assert kept.contains(21)
+            // Workspace 13 was revoked; organization 9 keeps another shared workspace.
+            expect_store(752, 9, 13, "21")
+            reply_store("2")
+            expect_store(1, 0, 0, "")
+            reply_store(r#"{"workspace":"","selected":0,"entries":[],"spaces":[{"id":14,"organization":9,"group":"","name":"Y","shared":true,"canTransfer":false}],"activeOrganization":9,"organizationChoices":[{"id":8,"title":"P","role":"admin"},{"id":9,"title":"T","role":"guest"}]}"#)
+            if !unsaved { expect_store(19, 0, 0, std.json.encode(kept)) }
+            assert enter_window(mut app, 0) && StoreScript.finish() == 0
+            assert app.window == 0 && no_workspace(app.shell.catalog) && !app.writable && !app.catalog_stale
+            assert buffer_index(app, 21) == .Some(d) && scopes_consistent(app)
+            if unsaved {
+                // Unsaved text keeps its tabs and stays on screen to be copied out.
+                assert local_tab(app.shell, 21) != 0 && app.shell.catalog.selected == 21
+                assert app.active == d && app.view_tab == current_tab(app.shell) && app.others.len() == 1
+                assert draws_text(app, "기밀")
+                continue
+            }
+            // With no further input the window shows neither the closed tab nor the other pane's sheet.
+            assert local_tab(app.shell, 21) == 0 && app.shell.catalog.selected == 0
+            assert app.active == 0 && app.view_tab == 0 && app.others.is_empty() && !draws_text(app, "기밀")
+        }
+    }
+}

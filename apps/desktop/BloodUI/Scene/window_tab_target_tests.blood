@@ -1,0 +1,78 @@
+namespace outline
+
+// The primary and a second window chose organization 10 while it had no
+// workspace. The second window then opened its first workspace 15 and a tab.
+priv fn first_workspace_windows() -> (Editor, u64, u64) needs { GlyphMeasure } {
+    let app = organization_app()
+    assert install_organization(mut app, organization_catalog(10, 0, 0))
+    let window = create_window(mut app)
+    assert window != 0 && show_window(mut app, window)
+    let y = organization_catalog(10, 15, 41)
+    rescope_live(mut app, y)
+    app.shell.catalog = move y
+    let tab = Tab { id: app.shell.next_id, document: 41 }
+    app.shell.next_id += 1
+    assert receive_tab(mut app.shell, tab, app.shell.active, 0)
+    assert tab_count(app.shell) == 1 && in_scope(app.windows[0].shell.catalog, 10, 0)
+    assert scope_index(app, 10, 0).is_some() && scopes_consistent(app)
+    (move app, window, tab.id)
+}
+
+test "a window that has not opened a workspace of its organization takes no tab and the tab stays" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, window, tab) = first_workspace_windows()
+        let target = app.window_target
+        // The primary still shows organization 10 without a workspace: no drop or move reaches it.
+        assert !holds_tabs(app.windows[0].shell.catalog) && !same_organization(app, 0)
+        assert !move_between_windows(mut app, tab, 0, 0, 0) && merge_window(app) == u64.MAX
+        // Moving the single tab out has no window to rejoin and keeps it here.
+        assert !detach(mut app, tab, false)
+        assert app.shell.message == "워크스페이스를 연 같은 조직의 창이 없어 탭을 옮길 수 없습니다."
+        assert tab_location(app.shell, tab).is_some() && tab_count(app.shell) == 1 && app.window_target == target
+        assert tab_count(app.windows[0].shell) == 0 && in_scope(app.windows[0].shell.catalog, 10, 0)
+        // Dragged over the primary, the tab shows no drop target there.
+        assert show_window(mut app, 0) && foreign_tab(app, tab) && tab_count(app.shell) == 0
+        assert show_window(mut app, window) && tab_location(app.shell, tab).is_some()
+        assert in_scope(app.shell.catalog, 10, 15) && StoreScript.finish() == 0 && scopes_consistent(app)
+    }
+}
+
+test "a new window follows its source workspace and the last tab rejoins it instead of a window without one" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, _, tab) = first_workspace_windows()
+        let second = Tab { id: app.shell.next_id, document: 41 }
+        app.shell.next_id += 1
+        assert receive_tab(mut app.shell, second, app.shell.active, 0)
+        // The moved tab gets a new window in workspace 15 of organization 10.
+        assert detach(mut app, second.id, false) && app.windows.len() == 2
+        let fresh = app.window_target
+        let .Some(f) = window_index(app, fresh) else { assert false; return }
+        assert in_scope(app.windows[f].shell.catalog, 10, 15) && tab_location(app.windows[f].shell, second.id).is_some()
+        // The last tab skips the primary for the window that shows workspace 15.
+        assert same_organization(app, fresh) && merge_window(app) == fresh
+        assert detach(mut app, tab, false) && app.window_target == fresh
+        assert tab_count(app.windows[f].shell) == 2 && tab_count(app.shell) == 0
+        assert tab_count(app.windows[0].shell) == 0 && in_scope(app.windows[0].shell.catalog, 10, 0)
+        // This window shows workspace 15 too, so a tab dragged back shows its drop target.
+        assert !foreign_tab(app, tab) && StoreScript.finish() == 0 && scopes_consistent(app)
+    }
+}
+
+test "an account window without a chosen organization takes no tab while a local window does" {
+    let app = empty_editor()
+    app.shell = tree_shell_fixture()
+    let window = create_window(mut app)
+    let tab = current_tab(app.shell)
+    let target = app.window_target
+    // A local window has organization 0 and nothing to choose.
+    assert window != 0 && tab != 0 && holds_tabs(app.shell.catalog) && same_organization(app, window)
+    // Signed in without a chosen organization, the other window would close the tab when it restores.
+    app.windows[0].shell.catalog.organizationChoices = organization_choices()
+    assert catalog_unchosen(app.windows[0].shell.catalog) && !same_organization(app, window)
+    assert !move_between_windows(mut app, tab, window, 0, 0) && app.window_target == target
+    assert tab_location(app.shell, tab).is_some() && tab_count(app.windows[0].shell) == 0
+    app.windows[0].shell.catalog.organizationChoices.clear()
+    assert move_between_windows(mut app, tab, window, 0, 0) && tab_location(app.windows[0].shell, tab).is_some()
+}
