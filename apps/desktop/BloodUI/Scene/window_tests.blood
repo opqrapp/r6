@@ -77,7 +77,7 @@ test "split view folds and breadcrumbs follow their own tab selection" {
     }
 }
 
-test "workspace restoration excludes other packages while retaining their live panes" {
+test "workspace restoration retains other packages in their original panes" {
     let app = empty_editor()
     app.shell = shell_fixture()
     assert split_pane(mut app.shell, .Right)
@@ -89,7 +89,7 @@ test "workspace restoration excludes other packages while retaining their live p
     let .Some(snapshot) = archive else { assert false; return }
     let restored = shell_fixture()
     assert restore_panes(mut restored, opened, snapshot)
-    assert local_tab(restored, 3) == 0 && restored.panes.len() == 2
+    assert local_tab(restored, 3) != 0 && restored.panes.len() == 2
     assert tab_count(app.shell) == 3 && app.shell.catalog.selected == 3
 }
 

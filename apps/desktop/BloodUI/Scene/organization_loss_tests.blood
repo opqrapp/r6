@@ -153,9 +153,12 @@ test "an ordinary refresh, a move inside the organization or a new workspace kee
         assert app.shell.pins.is_empty() && app.shell.favorites.is_empty()
         let grown = app.shell.catalog.clone()
         grown.spaces.push(ExplorerSpace { id: 14, organization: 8, group: "개인", name: "새 공간", canTransfer: true })
-        expect_store(.CancelSpacePreview, 0, .None, "")
+        // Adding a sibling preserves the existing preview and its service handle.
+        assert toggle_space(mut app.shell, 11)
+        let entry = Entry { id: 73, parent: 0, kind: 1, name: "기존 문서" }
+        install_space_preview(mut app.shell.spaceTree, 11, SpacePreview { entries: [entry] })
         assert apply_catalog(mut app, std.json.encode(grown), false, false)
-        assert StoreScript.finish() == 0
+        assert StoreScript.finish() == 0 && preview_order(app.shell, 11) == [73]
         assert app.shell.find.rows.len() == 1 && app.shell.find.ticket == 5 && app.shell.find.fetching.is_some()
         assert app.shell.results.len() == 1 && app.shell.find.notice.is_empty()
         assert app.shell.inbox.len() == 1 && app.shell.sidebar == 7 && app.shell.rows.len() == 1

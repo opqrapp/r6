@@ -1,0 +1,68 @@
+namespace outline
+
+test "restored explorer keeps nested folds and both viewports when the active workspace changes" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        app.shell.catalog.entries = [Entry { id: 20, parent: 0, kind: 2, name: "상위" },
+                                     Entry { id: 22, parent: 20, kind: 2, name: "하위" },
+                                     Entry { id: 21, parent: 22, kind: 1, name: "작업" }]
+        app.shell.collapsed = [20]
+        let next: Vec<Entry> = [Entry { id: 30, parent: 0, kind: 2, name: "폴더" },
+                    Entry { id: 31, parent: 30, kind: 1, name: "문서" }]
+        install_space_preview(mut app.shell.spaceTree, 14, SpacePreview { entries: next.clone() })
+        app.shell.spaceTree.previewFolders.insert(14, [30])
+        assert toggle_space(mut app.shell, 15)
+        app.shell.pinned = true
+        app.shell.dock_offsets[1] = 1
+        app.shell.explorer_offset = 3
+        let saved = archive_explorer(app.shell)
+        let target = handoff_fixture()
+        target.shell.spaceTree = SpaceTree {}
+        target.shell.catalog.activeSpace = 14
+        target.shell.catalog.entries = move next
+        target.shell.catalog.spaces = [app.shell.catalog.spaces[2].clone(), app.shell.catalog.spaces[1].clone(),
+                                       app.shell.catalog.spaces[0].clone()]
+        target.shell.collapsed = [30]
+        expect_store(.StartSpacePreview, 13, .None, "")
+        reply_store(r#"{"entries":[{"id":20,"parent":0,"kind":2,"name":"상위"},{"id":22,"parent":20,"kind":2,"name":"하위"},{"id":21,"parent":22,"kind":1,"name":"작업"}]}"#)
+        restore_explorer(mut target, move saved)
+        assert target.shell.catalog.spaces[0].id == 13 && target.shell.catalog.spaces[1].id == 14
+        assert space_open(target.shell, 13) && space_open(target.shell, 14) && !space_open(target.shell, 15)
+        assert !space_folder_open(target.shell, 13, 20) && space_folder_open(target.shell, 13, 22)
+        assert target.shell.collapsed.is_empty() && target.shell.pinned
+        assert target.shell.dock_offsets[1] == 1 && target.shell.explorer_offset == 3
+        expect_store(.CancelSpacePreview, 13, .None, "")
+        assert toggle_space(mut target.shell, 13) && !poll_space_previews(mut target)
+        assert target.shell.spaceTree.previews.contains(13) && !poll_space_previews(mut target)
+        expect_store(.StartSpacePreview, 13, .None, "")
+        reply_store(r#"{"entries":[{"id":20,"parent":0,"kind":2,"name":"상위"},{"id":22,"parent":20,"kind":2,"name":"하위"},{"id":21,"parent":22,"kind":1,"name":"작업"}]}"#)
+        assert toggle_space(mut target.shell, 13) && poll_space_previews(mut target)
+        assert toggle_space_folder(mut target.shell, 13, 20) && space_folder_open(target.shell, 13, 22)
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "remote previews retain their rows across folds and refresh only when due" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        let row = Entry { id: 31, parent: 0, kind: 1, name: "기록" }
+        install_space_preview(mut app.shell.spaceTree, 14, SpacePreview { entries: [row], recheck: true })
+        assert !poll_space_previews(mut app)
+        assert toggle_space(mut app.shell, 14) && !poll_space_previews(mut app)
+        assert toggle_space(mut app.shell, 14)
+        expect_store(.PollSpacePreview, 14, .None, "")
+        reply_store(r#"{"pending":true}"#)
+        assert !poll_space_previews(mut app) && preview_order(app.shell, 14) == [31]
+        expect_store(.PollSpacePreview, 14, .None, "")
+        reply_store(r#"{"entries":[{"id":31,"parent":0,"kind":1,"name":"기록"}],"recheck":true}"#)
+        assert !poll_space_previews(mut app) && !poll_space_previews(mut app)
+        app.motion.now = 30000
+        expect_store(.PollSpacePreview, 14, .None, "")
+        reply_store(r#"{"entries":[{"id":33,"parent":0,"kind":1,"name":"추가"}],"recheck":true}"#)
+        assert poll_space_previews(mut app) && preview_order(app.shell, 14) == [33]
+        assert !poll_space_previews(mut app) && preview_order(app.shell, 15) == [32]
+        assert StoreScript.finish() == 0
+    }
+}

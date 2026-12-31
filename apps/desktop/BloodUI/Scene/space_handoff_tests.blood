@@ -1,0 +1,263 @@
+namespace outline
+
+priv fn handoff_fixture() -> Editor needs { GlyphMeasure } {
+    let app = organization_app()
+    assert install_organization(mut app, company_catalog(13, 21))
+    app.settings_read = true
+    app.shell.catalog.spaces.push(ExplorerSpace { id: 15, organization: 9, group: "회사", name: "기록", canTransfer: true })
+    for id in [14u64, 15u64] {
+        assert toggle_space(mut app.shell, id)
+        let entry = Entry { id: id + 17, parent: 0, kind: 1, name: "기록" }
+        install_space_preview(mut app.shell.spaceTree, id, SpacePreview { entries: [entry] })
+    }
+    app
+}
+
+test "workspace handoff cancels just the destination and keeps the third workspace visible" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        let next = company_catalog(14, 31)
+        next.spaces = app.shell.catalog.spaces.clone()
+        next.spaces[1].canTransfer = false
+        next.entries.push(Entry { id: 21, parent: u64.MAX, kind: 1, name: "회의록 · 일정" })
+        expect_store(.CancelSpacePreview, 14, .None, "")
+        expect_store(.StartSpacePreview, 13, .None, "")
+        reply_store(r#"{"entries":[{"id":21,"parent":0,"kind":1,"name":"회의록"}]}"#)
+        expect_store(.ListPins, 21, .None, "")
+        reply_store("[]")
+        expect_store(.Poll, 0, .None, "")
+        adopt_space(mut app, next)
+        assert preview_order(app.shell, 13) == [21] && preview_order(app.shell, 15) == [32]
+        assert collection_ids(app.shell, 14) == [31] && !app.shell.spaceTree.previews.contains(14)
+        assert !poll_space_previews(mut app) && StoreScript.finish() == 0
+    }
+}
+
+test "workspace handoff refresh keeps rows during verification and only applies changed entries" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        app.shell.explorer_offset = 5
+        app.shell.dock_offsets[1] = 1
+        preview_select(mut app.shell, 14, 31, 0)
+        schedule_preview_changes(mut app, [14])
+        expect_store(.PollSpacePreview, 14, .None, "")
+        reply_store(r#"{"pending":true}"#)
+        assert !poll_space_previews(mut app) && preview_order(app.shell, 14) == [31]
+        expect_store(.PollSpacePreview, 14, .None, "")
+        reply_store(r#"{"entries":[{"id":31,"parent":0,"kind":1,"name":"기록"}]}"#)
+        assert !poll_space_previews(mut app) && !poll_space_previews(mut app)
+        assert app.shell.spaceTree.selectedItems == [31] && app.shell.explorer_offset == 5
+
+        schedule_preview_changes(mut app, [14])
+        expect_store(.PollSpacePreview, 14, .None, "")
+        reply_store(r#"{"entries":[{"id":33,"parent":0,"kind":1,"name":"추가"},{"id":31,"parent":0,"kind":1,"name":"기록"}]}"#)
+        assert poll_space_previews(mut app) && preview_order(app.shell, 14) == [33, 31]
+        assert app.shell.spaceTree.selectedItems == [31] && preview_order(app.shell, 15) == [32]
+        assert app.shell.explorer_offset == 6 && app.shell.dock_offsets[1] == 1
+
+        schedule_preview_changes(mut app, [14])
+        expect_store(.PollSpacePreview, 14, .None, "")
+        reply_store(r#"{"entries":[{"id":33,"parent":0,"kind":1,"name":"수정"}]}"#)
+        assert poll_space_previews(mut app) && preview_order(app.shell, 14) == [33]
+        let .Some(page) = app.shell.spaceTree.previews.get_view(14) else { assert false; return }
+        assert page.entries[0].name == "수정" && app.shell.spaceTree.selectedItems.is_empty()
+        assert app.shell.explorer_offset == 5 && StoreScript.finish() == 0
+    }
+}
+
+test "workspace handoff never reuses unverified access or rows from a failed check" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        let first = app.shell.catalog.clone()
+        let next = first.clone()
+        next.activeSpace = 14
+        assert align_workspace_rows(first, mut next)
+        next.heldDocuments = .Some([31])
+        assert !align_workspace_rows(first, mut next)
+        next.heldDocuments = .None
+        next.badge.key = "other"
+        assert !align_workspace_rows(first, mut next)
+        next.badge.key = first.badge.key.clone()
+        next.accessRevision += 1
+        assert !align_workspace_rows(first, mut next)
+        preview_select(mut app.shell, 14, 31, 0)
+        schedule_preview_changes(mut app, [14])
+        expect_store(.PollSpacePreview, 14, .None, "")
+        reply_store(r#"{"error":"접근 불가"}"#)
+        assert poll_space_previews(mut app) && preview_order(app.shell, 14).is_empty()
+        assert app.shell.spaceTree.selectedItems.is_empty() && preview_order(app.shell, 15) == [32]
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "workspace handoff local changes refresh only the affected preview in a parked window" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, other) = company_windows()
+        let next = app.shell.catalog.clone()
+        assert show_window(mut app, other) && toggle_space(mut app.shell, 13)
+        install_space_preview(mut app.shell.spaceTree, 13, SpacePreview { entries: next.entries.clone() })
+        assert show_window(mut app, 0)
+        let titles = next.clone()
+        titles.entries[0].excerpt = "본문"
+        titles.entries.push(Entry { id: 31, parent: u64.MAX, kind: 1, name: "회의록 · 일정" })
+        assert changing_tree(mut app, titles).is_none()
+        next.entries[0].name = "새 이름"
+        assert apply_catalog(mut app, std.json.encode(next), false, false)
+        assert show_window(mut app, other)
+        assert preview_order(app.shell, 13) == [21]
+        expect_store(.PollSpacePreview, 13, .Value(other), "")
+        reply_store(r#"{"entries":[{"id":21,"parent":0,"kind":1,"name":"새 이름"}]}"#)
+        assert poll_space_previews(mut app) && !poll_space_previews(mut app)
+        let .Some(updated) = app.shell.spaceTree.previews.get_view(13) else { assert false; return }
+        assert updated.entries == next.entries && StoreScript.finish() == 0
+    }
+}
+
+test "late initial C response should preserve visible A and B rows" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        let spaces = app.shell.catalog.spaces.clone()
+        app.shell.catalog.spaces = [spaces[2].clone(), spaces[0].clone(), spaces[1].clone()]
+        install_space_preview(mut app.shell.spaceTree, 15, SpacePreview { pending: true })
+        app.shell.dock_offsets[1] = 3
+        app.shell.explorer_offset = 5
+        let before = space_rows(app.shell)
+        assert before[3].space == 13 && before[5].space == 14
+        expect_store(.PollSpacePreview, 15, .None, "")
+        reply_store(r#"{"entries":[{"id":40,"parent":0,"kind":1,"name":"C1"},{"id":41,"parent":0,"kind":1,"name":"C2"},{"id":42,"parent":0,"kind":1,"name":"C3"}]}"#)
+        assert poll_space_previews(mut app)
+        let after = space_rows(app.shell)
+        assert after[5].space == 13 && after[7].space == 14
+        assert app.shell.dock_offsets[1] == 5 && app.shell.explorer_offset == 7
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "single and double clicks keep the selected row visible while the workspace request is pending" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for clicks in [1u64, 2u64] {
+            let app = handoff_fixture()
+            app.unbound = true
+            app.shell.sidebar = 1
+            app.shell.offset = 4
+            app.shell.dock_offsets[1] = 1
+            app.shell.explorer_offset = 2
+            app.shell.rows = [PanelRow { title: "기존 목록" }]
+            let page = SpacePreview {}
+            for i in 0..30 { page.entries.push(Entry { id: 100 + i, parent: 0, kind: 1, name: "기록" }) }
+            install_space_preview(mut app.shell.spaceTree, 15, move page)
+            let frame = shell_frame(app.shell, app.width, app.height)
+            let rect = tree_row(frame, .PreviewDocument, 31)
+            let hit = Hit { rect, op: .PreviewDocument, a: .Value(31), b: .Value(14) }
+            assert space_press(mut app, frame, list_event(.MouseDown, rect))
+            let query = PanelRequest { window: 0, panel: .Workspace, command: .PreviewItem, target: 14, text: "31", ranges: [] }
+            expect_store(.Panel, 21, .None, std.json.encode(query))
+            reply_store(r#"{"pending":true}"#)
+            let release = list_event(.MouseUp, rect)
+            release.a = clicks
+            assert list_release(mut app, hit, release)
+            assert app.opening_preview == (clicks == 1)
+            if clicks == 1 { assert !app.keep_explorer_focus }
+            for _ in 0..2 {
+                assert app.panel_pending && app.switching && app.requested_panel == .Some(.Workspace)
+                assert app.panel_owner == app.window && app.panel_document == 21
+                let pending = shell_frame(app.shell, app.width, app.height)
+                assert list_bounds(pending, 1).is_some() && tree_row(pending, .PreviewDocument, 31).y == rect.y
+                assert app.shell.spaceTree.selectedSpace == 14 && app.shell.spaceTree.selectedItems == [31]
+                assert app.shell.dock_offsets[1] == 1 && app.shell.explorer_offset == 2
+                assert app.shell.offset == 4 && app.shell.rows[0].title == "기존 목록"
+                expect_store(.PollPanel, 21, .Panel(.Workspace), "")
+                reply_store(r#"{"pending":true,"rows":[{"title":"대기"}]}"#)
+                assert poll_panel(mut app)
+            }
+            expect_store(.PollPanel, 21, .Panel(.Workspace), "")
+            reply_store(r#"{"rows":[{"title":"실패","detail":"권한 없음"}]}"#)
+            assert poll_panel(mut app) && !app.panel_pending && !app.switching && !app.tree_request
+            assert app.shell.message == "권한 없음" && app.shell.sidebar == 1 && app.shell.offset == 4
+            assert app.shell.rows[0].title == "기존 목록" && app.shell.spaceTree.selectedItems == [31]
+            assert StoreScript.finish() == 0
+        }
+    }
+}
+
+test "workspace menu requests leave another visible panel and its cache untouched on failure" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for op in [CommandOp.OpenWorkspace, .ActivateSpace] {
+            let app = handoff_fixture()
+            app.unbound = true
+            app.shell.sidebar = 5
+            app.shell.offset = 3
+            app.shell.rows = [PanelRow { title: "기존 메시지" }]
+            app.shell.inbox = [PanelRow { title: "보관한 메시지" }]
+            let text = if op == .ActivateSpace { "31" } else { "" }
+            let query = PanelRequest { window: 0, panel: .Workspace, command: op, target: 14, text: text.clone(), ranges: [] }
+            expect_store(.Panel, 21, .None, std.json.encode(query))
+            reply_store(r#"{"pending":true}"#)
+            assert space_panel(mut app, op, 14, text)
+            assert app.shell.sidebar == 5 && app.shell.offset == 3 && app.tree_request
+            assert !update_panel(mut app, false, "연결 오류")
+            assert app.shell.rows[0].title == "기존 메시지" && app.shell.inbox[0].title == "보관한 메시지"
+            assert app.shell.message == "연결 오류" && !app.tree_request && !app.panel_pending
+            assert StoreScript.finish() == 0
+        }
+    }
+}
+
+test "workspace creation preserves both viewports and only adds the new header" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        let page = SpacePreview {}
+        for i in 0..50 { page.entries.push(Entry { id: 100 + i, parent: 0, kind: 1, name: "기록" }) }
+        install_space_preview(mut app.shell.spaceTree, 15, move page)
+        let old = app.shell.catalog.spaces.clone()
+        let next = company_catalog(16, 0)
+        next.entries.push(Entry { id: 21, parent: u64.MAX, kind: 1, name: "회의록 · 일정" })
+        next.spaces = [ExplorerSpace { id: 16, organization: 9, group: "회사", name: "새 공간", canTransfer: true },
+                       old[2].clone(), old[0].clone(), old[1].clone()]
+        next.spaces[1].name = "새 이름"
+        next.spaces[1].primary = true
+        app.shell.dock_offsets[1] = 10
+        app.shell.explorer_offset = 20
+        let before = space_rows(app.shell)
+        expect_store(.StartSpacePreview, 13, .None, "")
+        reply_store(r#"{"entries":[{"id":21,"parent":0,"kind":1,"name":"회의록"}]}"#)
+        expect_store(.ListPins, 21, .None, "")
+        reply_store("[]")
+        expect_store(.Poll, 0, .None, "")
+        adopt_space(mut app, next)
+        assert show_empty_workspace(mut app.shell, true)
+        assert app.shell.catalog.selected == 0 && !poll_space_previews(mut app)
+        assert preview_order(app.shell, 13) == [21] && preview_order(app.shell, 14) == [31]
+        assert app.shell.dock_offsets[1] == 10 && app.shell.explorer_offset == 20
+        // The next sync still returns the server order. Do not undo the handoff.
+        assert apply_catalog(mut app, std.json.encode(next), false, false)
+        let rows = space_rows(app.shell)
+        assert rows.len() == before.len() + 1 && rows[before.len()].space == 16
+        assert app.shell.catalog.spaces[2].name == "새 이름" && app.shell.catalog.spaces[2].primary
+        assert app.shell.dock_offsets[1] == 10 && app.shell.explorer_offset == 20
+        assert rows[10].index == before[10].index && rows[20].index == before[20].index
+        assert !poll_space_previews(mut app) && StoreScript.finish() == 0
+    }
+}
+
+test "workspace creation cannot retain removed or restricted workspaces" {
+    let old = company_catalog(13, 21)
+    let next = old.clone()
+    next.activeSpace = 14
+    next.spaces[0].canOrganize = true
+    assert !align_workspace_rows(old, mut next)
+    next.spaces[0].canOrganize = false
+    next.spaces[0].shared = true
+    assert !align_workspace_rows(old, mut next)
+    next.spaces[0].shared = false
+    next.spaces[0].id = 16
+    assert !align_workspace_rows(old, mut next)
+}
