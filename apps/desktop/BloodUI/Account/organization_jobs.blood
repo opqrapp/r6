@@ -26,6 +26,8 @@ priv struct OrganizationTask {
     item: Option<WorkspaceEntry> = .None
     action: Option<OrganizationAction> = .None
     publication: str = ""
+    publication_location: str = ""
+    publication_pending: str = ""
     mutation: str = ""
     key: u64 = 0
 }

@@ -5,6 +5,10 @@ priv struct PublicationCommand {
     server: str
     document: u64
     name: str
+    location: str = ""
+    notice: str = ""
+    result: str = ""
+    deadline: str = ""
     op: CommandOp = .Idle
     target: u64 = 0
     text: str = ""
@@ -19,6 +23,7 @@ priv struct PublicationDraft {
     key: u64
     source: str
     version: str
+    name: str = ""
     password: str = "keep"
     expiresAt: Option<i64> = .None
     duration: Option<i64> = .None
@@ -49,24 +54,34 @@ priv struct PublicationReply {
     mutation: str = ""
     revision: str = ""
     expiresAt: i64 = 0
+    active: bool = false
     error: str = ""
 }
 
-priv fn publication_period(mut draft: PublicationDraft, request: PublicationCommand) -> bool {
-    let duration = match request.text {
-        "1시간" => 3600i64
-        "하루" => 86400i64
-        "일주일" => 604800i64
-        _ => 0i64
+@derive(Copy)
+priv enum PublicationPeriod { Duration(i64), Deadline(i64) }
+
+priv fn parse_publication_period(text: str, date: i64, now: i64) -> Option<PublicationPeriod> {
+    match text {
+        "1시간" => .Some(.Duration(3600))
+        "하루" => .Some(.Duration(86400))
+        "7일" | "일주일" => .Some(.Duration(604800))
+        "무기한" => .Some(.Deadline(0))
+        _ => if date > now { .Some(.Deadline(date)) } else { .None }
     }
-    if duration > 0 {
-        draft.duration = .Some(duration)
-        draft.expiresAt = .None
-    } else {
-        let unlimited = request.text == "무기한"
-        if !unlimited && request.date <= request.now { return false }
-        draft.expiresAt = .Some(if unlimited { 0 } else { request.date })
-        draft.duration = .None
+}
+
+priv fn publication_period(mut draft: PublicationDraft, request: PublicationCommand) -> bool {
+    match parse_publication_period(request.text, request.date, request.now) {
+        .Some(.Duration(seconds)) => {
+            draft.duration = .Some(seconds)
+            draft.expiresAt = .None
+        }
+        .Some(.Deadline(date)) => {
+            draft.expiresAt = .Some(date)
+            draft.duration = .None
+        }
+        .None => { return false }
     }
     draft.period = request.text.clone()
     true
@@ -81,7 +96,7 @@ priv fn publication_password(text: str) -> bool {
 }
 
 priv fn publication_mutation(move draft: PublicationDraft, request: PublicationCommand,
-                             current: PublicationSnapshot) -> PublicationReply {
+                             state: PublicationState) -> PublicationReply {
     let op = request.op
     let active = !draft.version.is_empty()
     if (op == .PublicationPassword) != draft.awaiting || (!active && (op == .Unpublish || op == .ApplyAccess)) {
@@ -97,8 +112,9 @@ priv fn publication_mutation(move draft: PublicationDraft, request: PublicationC
                  else if (op == .ApplyAccess || op == .PublicationPassword) && settings { "settings" }
                  else { return PublicationReply { error: "conflict" } }
     let update = PublicationRequest { action: action.clone(), version: draft.version.clone() }
-    let reply = PublicationReply {}
+    let reply = PublicationReply { active, expiresAt: state.expiresAt }
     if action == "create" || action == "update" {
+        let .Some(current) = state.current else { return PublicationReply { error: "conflict" } }
         update.source = .Some(current.source.clone())
         reply.revision = current.revision.clone()
     }
@@ -121,8 +137,8 @@ priv fn publication_mutation(move draft: PublicationDraft, request: PublicationC
         draft.awaiting = true
         reply.draft = std.json.encode(draft)
         let detail = if active { "접근 설정 변경" } else { "문서 전체와 첨부 웹 게시" }
-        reply.rows.push(PanelRow { title: request.name.clone(), detail })
-        reply.rows.push(PanelRow { title: "암호 입력 후 적용…", detail: draft.period.clone(), op: .PublicationPassword, a: value_arg(draft.key) })
+        reply.rows.push(PanelRow { title: request.name.clone(), detail: request.location.clone() })
+        reply.rows.push(PanelRow { title: "암호 입력 후 적용…", detail, op: .PublicationPassword, a: value_arg(draft.key) })
         reply.rows.push(PanelRow { title: "취소", op: .Refresh })
     } else { reply.mutation = std.json.encode(update) }
     reply
