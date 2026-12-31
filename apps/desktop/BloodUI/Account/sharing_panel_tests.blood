@@ -1,0 +1,21 @@
+namespace outline
+
+test "sharing scope switch round trips the document handle only for workspace access" {
+    for document in [1u64, 42u64] {
+        let task = OrganizationTask {
+            api: AccountAPI {}, workspace: "space", space_name: "전시", document, org: "org", organize: true,
+            query: PanelRequest { window: 1, panel: .Sharing, command: .Idle, target: 0, text: "", ranges: [] }
+        }
+        for all in [false, true] {
+            let scope = ShareScope { workspace: task.workspace.clone(), document: if all { "" } else { "doc" } }
+            let result = sharing_rows(task, scope, "작품", [])
+            let .Ok(panel) = try std.json.decode<PanelState>(remote_rows(move result.rows)) else { assert false; return }
+            let row = panel.rows[1]
+            if all {
+                assert row.title == "문서 공유 보기" && row.op == .Refresh && row.a == .None
+            } else {
+                assert row.op == .WorkspaceAccess && row.a == value_arg(document)
+            }
+        }
+    }
+}

@@ -1,0 +1,103 @@
+namespace outline
+
+test "detached publication receipts identify the old target without updating another tab" {
+    provide { GlyphMeasure, SQLite, Disk, Workers, AuthHost } {
+        let app = publication_editor()
+        let owner = PublicationOwner { window: app.window, selection: publication_selection(app.shell), content: true }
+        app.web_request = .Some(owner)
+        app.panel_pending = true
+        assert open_tab(mut app.shell, 3, app.shell.active, false)
+        reconcile_publication(mut app)
+        let selected = publication_selection(app.shell)
+        reset_publication_loading(mut app, owner)
+        assert selected == publication_selection(app.shell)
+        app.shell.rows = [PanelRow { title: "새 탭" }]
+        app.shell.publication = PublicationIndicator { document: 3, active: true }
+        let binding = SyncBinding {
+            server: "server", workspace: "A", account: .Some(WorkspaceAccount { user: "owner", org: "org", local_only: false })
+        }
+        let target = PublicationTarget {
+            item: WorkspaceEntry { id: "doc", kind: "document", name: "작가 노트" },
+            location: "개인 › 전시", binding, store: "original"
+        }
+        let b = Backend { api: AccountAPI { user: "owner", server: "server" }, profile: AccountProfile { user: "owner" } }
+        b.auth.remote.target = .Some(target.clone())
+        for issue in [publication_conflict(), publication_uncertain()] {
+            let failure = OrganizationResult { error: .Some(issue.clone()) }
+            let .Ok(data) = try publication_write_result(mut b, 0, move failure) else { assert false; return }
+            assert receive_publication_receipt(mut app.shell, false, data)
+            assert app.shell.message == "${issue.message} · 개인 › 전시 › 작가 노트"
+            assert publication_selection(app.shell) == selected
+            assert app.shell.rows[0].title == "새 탭" && app.shell.publication.document == 3 && app.shell.publication.active
+        }
+        b.api.user = "another"
+        b.profile.user = "another"
+        let .Ok(hidden) = try publication_write_result(mut b, 0, OrganizationResult {}) else { assert false; return }
+        assert hidden == remote_rows([])
+    }
+}
+
+
+test "returning to the original window after detachment leaves a retry instead of a loading row" {
+    provide { GlyphMeasure } {
+        let app = publication_editor()
+        let owner = PublicationOwner {
+            window: app.window, selection: publication_selection(app.shell), detached: true, content: true
+        }
+        app.shell.web_panel = .None
+        app.shell.rows = [PanelRow { title: "불러오는 중…" }]
+        reset_publication_loading(mut app, owner)
+        assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
+    }
+}
+
+test "a parked publication request keeps its original nonzero workspace and only clears its own loading row" {
+    provide { GlyphMeasure } {
+        let app = publication_editor()
+        app.shell.catalog.activeSpace = 91
+        let owner = PublicationOwner { window: app.window, selection: publication_selection(app.shell), content: true }
+        app.shell.web_panel = .None
+        app.shell.rows = [PanelRow { title: "불러오는 중…" }]
+        let other = mirror_window(mut app)
+        assert show_window(mut app, other)
+        assert app.shell.catalog.activeSpace == 91 && app.windows[0].shell.catalog.activeSpace == 0
+        let wrong = PublicationSelection { tab: owner.selection.tab + 1, ..owner.selection }
+        reset_publication_loading(mut app, PublicationOwner { selection: wrong, ..owner })
+        assert app.windows[0].shell.rows[0].op == .Idle
+        reset_publication_loading(mut app, owner)
+        assert app.window == other && app.windows[0].shell.rows[0].op == .Refresh
+        app.windows[0].shell.rows = [PanelRow { title: "새 작업", op: .Publish }]
+        reset_publication_loading(mut app, owner)
+        assert app.windows[0].shell.rows[0].op == .Publish
+    }
+}
+
+test "only confirmed changes to this publication invalidate its controls and drafts" {
+    provide { GlyphMeasure } {
+        let app = publication_editor()
+        let selection = publication_selection(app.shell)
+        let doc = selection.document
+        assert start_publication_field(mut app.shell, .Publish, .Value(51))
+        app.shell.query = "초안"
+        let _ = apply_publication_indicator(mut app.shell, PublicationIndicator {})
+        let _ = apply_publication_indicator(mut app.shell, PublicationIndicator { document: doc + 1, confirmed: true, active: true })
+        let _ = apply_publication_indicator(mut app.shell, PublicationIndicator { document: doc, confirmed: true })
+        assert app.shell.query == "초안" && app.shell.field == .Publish && app.shell.web_panel.is_some()
+        let active = PublicationIndicator { document: doc, active: true, confirmed: true }
+        assert apply_publication_indicator(mut app.shell, active)
+        assert app.shell.web_panel.is_none() && app.shell.field == .Idle && app.shell.rows[0].op == .Refresh
+        for denied in [false, true] {
+            let context = PublicationContext { name: "이름", location: "공간", active: true }
+            app.shell.web_panel = .Some(PublicationView { selection, context })
+            app.shell.rows = [PanelRow { title: "복사", op: .CopyPublicationLink, a: .Value(3) }]
+            app.shell.publication = active
+            assert !apply_publication_indicator(mut app.shell, PublicationIndicator { document: doc })
+            assert app.shell.publication.active && publication_action_valid(app.shell, .CopyPublicationLink, .Value(3))
+            let status = if denied { PublicationIndicator { denied_document: doc } }
+                         else { PublicationIndicator { document: doc, confirmed: true } }
+            assert apply_publication_indicator(mut app.shell, status)
+            assert !publication_action_valid(app.shell, .CopyPublicationLink, .Value(3))
+            assert app.shell.rows[0].op == .Refresh && app.shell.web_panel.is_none()
+        }
+    }
+}

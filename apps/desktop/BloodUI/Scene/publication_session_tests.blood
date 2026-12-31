@@ -1,0 +1,151 @@
+namespace outline
+
+priv fn publication_editor() -> Editor needs { GlyphMeasure } {
+    let app = undo_editor(["토요일 오후 2시"], 0)
+    app.docs[1].input.saved.selection = Selection { span: Span { start: 4, len: 5 }, anchor: 4 }
+    app.shell.catalog.synced = true
+    assert shell_command(mut app.shell, .Sidebar, .Publishing, .ShowTool)
+    let selection = publication_selection(app.shell)
+    let context = PublicationContext { name: "오늘 할 일", location: "개인 › 전시팀 › 홍보", active: false }
+    app.shell.web_panel = .Some(PublicationView { selection, context })
+    app.shell.rows = [
+        PanelRow { title: "문서 전체와 첨부 게시…", detail: "7일 · 링크로 누구나 열람 · 전체 3행 · 원본 첨부 1개",
+                   op: .Publish, a: .Value(51) }
+    ]
+    reflow(mut app)
+    app
+}
+
+test "publication confirmation is inline, guards composition and restores the original selection on escape" {
+    provide { GlyphMeasure } {
+        let app = publication_editor()
+        let selection = app.docs[1].input.saved.selection
+        let tab = current_tab(app.shell)
+        assert !start_publication_field(mut app.shell, .Publish, .Value(50))
+        assert start_publication_field(mut app.shell, .Publish, .Value(51))
+        reflow(mut app)
+        assert app.active == 0 && !has_prompt_bar(app.shell)
+        for mirrored in [false, true] {
+            app.shell.left = !mirrored
+            app.shell.side_width = 180.0
+            let frame = shell_frame(app.shell, 630.0, 340.0)
+            let .Some(field) = frame.field else { assert false; return }
+            let .Some(side) = frame.side else { assert false; return }
+            assert within(side, field.x, field.y) && within(side, field.x + field.w - 1.0, field.y)
+            for op in [CommandOp.Submit, CommandOp.Dismiss] {
+                let found = for h in frame.hits {
+                    if h.op == op { break within(side, h.rect.x, h.rect.y + h.rect.h - 1.0) }
+                } else { false }
+                assert found
+            }
+            for text in ["오늘 할 일", "개인 › 전시팀 › 홍보", "7일", "링크로 누구나 열람", "전체 3행", "원본 첨부 1개"] {
+                let found = for d in frame.draws { if d.text == text { break true } } else { false }
+                assert found
+            }
+        }
+        assert mark_input(mut app.docs[0].input, "오", caret_at(1), caret_at(0))
+        assert !valid_publication_input(mut app, "오늘 할 일")
+        assert app.shell.field == .Publish && app.docs[0].input.mark.is_some()
+        app.docs[0].input = field_input("다른 이름")
+        assert !valid_publication_input(mut app, "다른 이름")
+        assert !app.shell.name_error.is_empty() && app.shell.field == .Publish && !app.panel_pending
+        assert valid_publication_input(mut app, "오늘 할 일")
+        assert shell_command(mut app.shell, .Dismiss, .None, .None)
+        reflow(mut app)
+        assert app.active == 1 && current_tab(app.shell) == tab && app.docs[1].input.saved.selection == selection
+    }
+}
+
+test "publication confirmation cannot move to another pane, an identically named document or another window" {
+    provide { GlyphMeasure } {
+        let app = publication_editor()
+        let before = publication_selection(app.shell)
+        let owner = PublicationOwner { selection: before, window: app.window, content: false }
+        assert publication_can_send(app, owner)
+        assert start_publication_field(mut app.shell, .Publish, .Value(51))
+        assert split_pane(mut app.shell, .Right) && app.shell.catalog.selected == before.document
+        assert !publication_can_send(app, owner)
+        reconcile_publication(mut app)
+        assert app.shell.field == .Idle && app.shell.web_panel.is_none()
+        assert !publication_action_valid(app.shell, .Publish, .Value(51))
+        assert focus_pane(mut app.shell, before.pane)
+        app.shell.catalog.entries[2].name = "오늘 할 일"
+        app.web_request = .Some(owner)
+        app.panel_pending = true
+        assert open_tab(mut app.shell, 3, before.pane, false)
+        reconcile_publication(mut app)
+        assert open_tab(mut app.shell, 2, before.pane, false)
+        assert app.web_request is .Some(lost) && lost.detached && !publication_can_send(app, lost)
+        app.web_request = .Some(owner)
+        app.window += 1
+        focus_publication(mut app)
+        assert app.web_request is .Some(previous) && previous.detached
+    }
+}
+
+test "another key window invalidates the approved password row before and during its secure sheet" {
+    provide { GlyphMeasure } {
+        for opened in [false, true] {
+            let app = publication_editor()
+            let first = app.window
+            let other = mirror_window(mut app)
+            app.shell.rows = [PanelRow { title: "암호 입력 후 적용…", op: .PublicationPassword, a: .Value(51) }]
+            if opened {
+                assert set_effect(mut app, command_effect(.PublicationPassword), "51")
+                assert app.effect == .PublicationPassword && app.payload == "51"
+            }
+            assert show_window(mut app, other) && show_window(mut app, first)
+            assert publication_action_valid(app.shell, .PublicationPassword, .Value(51))
+            assert show_window(mut app, other)
+            focus_publication(mut app)
+            assert show_window(mut app, first)
+            assert app.shell.web_panel.is_none() && app.shell.rows[0].op == .Refresh
+            assert !publication_action_valid(app.shell, .PublicationPassword, .Value(51))
+            assert !app.panel_pending
+        }
+    }
+}
+
+test "publication confirmation preserves spaces in names and trims only period and removal choices" {
+    provide { GlyphMeasure } {
+        for op in [CommandOp.Publish, .Unpublish, .ApplyAccess] {
+            let app = publication_editor()
+            let selection = publication_selection(app.shell)
+            let context = PublicationContext { name: " 전시 ", location: "개인 › 전시팀", active: op != .Publish }
+            app.shell.web_panel = .Some(PublicationView { selection, context })
+            app.shell.rows[0].op = op
+            assert start_publication_field(mut app.shell, op, .Value(51))
+            assert !valid_publication_input(mut app, publication_field_text(op, "전시"))
+            assert valid_publication_input(mut app, publication_field_text(op, " 전시 "))
+        }
+        assert publication_field_text(.PublicationPeriod, " 7일 ") == "7일"
+        assert publication_field_text(.RemovePassword, " 해제 ") == "해제"
+    }
+}
+
+test "escaping the palette refreshes invalidated publication controls and detached loading rows" {
+    provide { GlyphMeasure } {
+        for op in [CommandOp.Publish, CommandOp.PublicationPassword, CommandOp.Idle] {
+            let app = publication_editor()
+            let selection = publication_selection(app.shell)
+            if op == .Idle {
+                app.shell.web_panel = .None
+                app.web_request = .Some(PublicationOwner { window: app.window, selection, content: true })
+                app.panel_pending = true
+                app.shell.rows = [PanelRow { title: "불러오는 중…" }]
+            } else if op == .PublicationPassword {
+                app.shell.rows = [PanelRow { title: "암호 입력 후 적용…", op, a: .Value(51) }]
+            }
+            assert shell_command(mut app.shell, .Palette, .None, .None)
+            reconcile_publication(mut app)
+            assert app.shell.field == .Palette && app.shell.web_panel.is_none()
+            if op == .Idle { assert app.web_request is .Some(owner) && owner.detached }
+            assert shell_command(mut app.shell, .Dismiss, .None, .None)
+            reconcile_publication(mut app)
+            assert publishing(app.shell) && publication_selection(app.shell) == selection
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
+            assert !publication_action_valid(app.shell, op, .Value(51))
+            assert !app.shell.web_retry && app.shell.web_panel.is_none()
+        }
+    }
+}

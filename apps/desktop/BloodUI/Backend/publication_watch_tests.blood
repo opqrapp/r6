@@ -1,0 +1,85 @@
+namespace outline
+
+test "publication watch is scoped to an open document, account, store and current access" {
+    let api = AccountAPI { server: "https://example.org", user: "owner", token: "test" }
+    let space = Workspace { key: 1, id: "local", name: "개인", db: 1, root: "", org: "org",
+                            server: api.server.clone(), remote: "remote", personal_id: "tabs" }
+    let org = AccountOrganization { id: "org", role: "admin", name: "개인" }
+    let profile = AccountProfile { user: "owner", personal: "org", organizations: [org] }
+    let b = Backend { next_id: 2, phase: "ready", spaces: [space], api, profile, active: 1 }
+    let doc = handle_for(mut b, 1, TEST_SYNC_DOC)
+    assert publication_key(b, doc, false).is_none()
+    b.documents.insert(doc, test_document([WorkspaceRow { id: TEST_SYNC_DOC, depth: 0, content: [] }]))
+    let key = publication_key(b, doc, false)
+    assert key.is_some() && key != publication_key(b, doc, true)
+    let watch = PublicationWatch { key: key.clone(), allowed: true, status: PublicationStatus { active: true, expires: 100 } }
+    assert !publication_indicator(watch, 99.0).confirmed
+    watch.confirmed = true
+    assert publication_indicator(watch, 100.0).confirmed
+    assert publication_indicator(watch, 99.0).active && !publication_indicator(watch, 100.0).active
+    watch.status.expires = 0
+    assert publication_indicator(watch, 100.0).active
+    watch.status.denied = true
+    assert publication_indicator(watch, 100.0).document == 0 && publication_indicator(watch, 100.0).denied_document == doc
+    b.auth.remote.item = .Some(WorkspaceEntry { id: TEST_SYNC_DOC, kind: "document", name: "문서" })
+    provide { Workers, AuthHost, Disk, SQLite } {
+        record_publication(mut b, doc, true, 0)
+        let before = b.next_id
+        for _ in 0..3 { assert poll_publication_watch(mut b, doc, .Some(false)).active }
+        assert b.next_id == before && b.publication.worker == 0
+        record_publication(mut b, doc, false, 0)
+        assert !poll_publication_watch(mut b, doc, .Some(false)).active
+        assert poll_publication_watch(mut b, 0, .None).document == 0 && b.publication.key.is_none()
+    }
+    b.access_revision += 1
+    assert publication_key(b, doc, false) != key
+    b.paused = true
+    assert publication_key(b, doc, false).is_none()
+    b.paused = false
+    b.offline = true
+    assert publication_key(b, doc, false).is_none()
+    b.offline = false
+    b.spaces[0].local_only = true
+    assert publication_key(b, doc, false).is_none()
+    b.spaces[0].local_only = false
+    b.profile.user = "other"
+    assert publication_key(b, doc, true).is_none()
+    b.profile.user = "owner"
+    b.profile.organizations[0].role = "member"
+    assert publication_key(b, doc, false).is_none()
+}
+
+test "a detached receipt updates only a matching authorized watch and never returns a draft" {
+    provide { Workers, AuthHost, Disk, SQLite } {
+        let api = AccountAPI { server: "https://example.org", user: "owner", token: "test" }
+        let space = Workspace { key: 1, id: "local", name: "개인", db: 1, root: "", org: "org",
+                                server: api.server.clone(), remote: "remote" }
+        let org = AccountOrganization { id: "org", role: "admin", name: "개인" }
+        let profile = AccountProfile { user: "owner", personal: "org", organizations: [org] }
+        let b = Backend { next_id: 2, phase: "ready", spaces: [space], api, profile, active: 1 }
+        let doc = handle_for(mut b, 1, TEST_SYNC_DOC)
+        b.documents.insert(doc, test_document([WorkspaceRow { id: TEST_SYNC_DOC, depth: 0, content: [] }]))
+        let item = WorkspaceEntry { id: TEST_SYNC_DOC, kind: "document", name: "문서" }
+        let account = WorkspaceAccount { user: "owner", org: "org", local_only: false }
+        let binding = SyncBinding { server: b.api.server.clone(), workspace: "remote", account: .Some(account) }
+        let target = PublicationTarget { item: item.clone(), binding, store: "local", location: "개인" }
+        b.auth.remote = OrganizationSession { document: doc, space: 1, item: .Some(item), target: .Some(target.clone()) }
+        record_publication(mut b, doc, false, 0)
+        let reply = PublicationReply { active: true, rows: [PanelRow { title: "게시 완료" }], draft: "private" }
+        let result = OrganizationResult { publication: .Some(reply) }
+        let data = publication_write_result(mut b, 0, result.clone())?
+        assert data == publication_receipt(target, "게시 완료") && b.publication.status.active
+        record_publication(mut b, doc, false, 0)
+        b.publication.status.denied = true
+        let _ = publication_write_result(mut b, 0, result.clone())?
+        assert b.publication.status.denied && !b.publication.status.active
+        b.publication.status.denied = false
+        b.auth.remote.access += 1
+        let _ = publication_write_result(mut b, 0, result.clone())?
+        assert !b.publication.status.active
+        b.auth.remote.access = 0
+        b.auth.remote.document += 1
+        let _ = publication_write_result(mut b, 0, result.clone())?
+        assert !b.publication.status.active
+    }
+}
