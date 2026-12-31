@@ -1,7 +1,13 @@
 namespace outline
 
 @derive(std.Json)
-priv struct PanelState { rows: Vec<PanelRow> = [], pending: bool = false, switched: bool = false, jump: u64 = 0, line: u64 = 0,
+priv struct PublicationContext { name: str, location: str, active: bool }
+
+@derive(std.Json)
+priv struct PanelState {
+    publication: Option<PublicationContext> = .None
+    publication_receipt: str = ""
+    rows: Vec<PanelRow> = [], pending: bool = false, switched: bool = false, jump: u64 = 0, line: u64 = 0,
     start: u64 = 0, length: u64 = 0, thread: u64 = 0
     activatedItem: u64 = 0, openedFile: u64 = 0
     transferredFrom: u64 = 0, transferredSpace: u64 = 0, transferred: Vec<u64> = []
@@ -92,12 +98,19 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     }
     if !ok {
         app.shell.message = data.clone()
-        if app.shell.sidebar == 4 && app.shell.catalog.account.is_empty() { app.shell.rows.clear() }
+        if app.requested_panel == .Some(.Publishing) {
+            app.shell.rows = [PanelRow { title: data.clone() }, PanelRow { title: "다시 읽기", op: .Refresh }]
+        } else if app.shell.sidebar == 4 && app.shell.catalog.account.is_empty() { app.shell.rows.clear() }
         else { app.shell.rows = [PanelRow { title: data.clone() }] }
         cache_tools(mut app.shell)
         return false
     }
     let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
+    if app.requested_panel == .Some(.Publishing) && result.publication is .Some(context) {
+        let selection = publication_selection(app.shell)
+        app.shell.web_panel = .Some(PublicationView { selection, context: context.clone() })
+        app.shell.publication = PublicationIndicator { document: selection.document, active: context.active, confirmed: true }
+    }
     app.panel_pending = result.pending
     app.switching = switching && result.pending
     app.panel_owner = app.window
@@ -168,6 +181,8 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
 priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> bool needs { Store } {
     let requested: Option<PanelKind> = if op == .CreateWorkspace { .Some(.Workspace) } else { panel_kind(app.shell.sidebar) }
     let .Some(side) = requested else { return false }
+    if !prepare_publication_request(mut app, side, op) { return false }
+    if panel_locked(mut app, side) { return false }
     let review = op == .PasteTransfer || op == .DropTransfer || is_transfer_op(op)
     let creates_space = op == .CreateWorkspace || op == .NewOrganization
     for parked in app.windows {
@@ -190,7 +205,7 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> 
             }
         }
     }
-    if !save_all(mut app) { return false }
+    if side != .Publishing && !save_all(mut app) { return false }
     if review || op == .PreviewItem || op == .ActivateSpace { report_edits(mut app) }
     if op == .TrashWorkspace || opening { preferences(mut app, true) }
     let item = target
@@ -204,20 +219,37 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> 
         ranges = move parts
     }
     let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item, text: text.clone(), ranges })
-    let (ok, data) = request(.Panel, app.shell.catalog.selected, .None, query)
+    app.panel_origin = panel_origin(app, side, op)
+    let (ok, data) = request(.Panel, app.panel_origin.document, .None, query)
+    if !ok && side == .Publishing && op == .PublicationPeriod {
+        app.shell.name_error = data
+        return false
+    }
     if op != .ActivateSpace { app.space_intent = .Idle }
     app.opening_preview = op == .PreviewItem
     app.keep_explorer_focus = app.opening_preview
     app.requested_panel = .Some(side)
+    if side == .Publishing {
+        app.shell.web_panel = .None
+        if publication_input(app.shell.field) { dismiss_field(mut app.shell) }
+    }
     let status = update_panel(mut app, ok, data)
+    if side == .Publishing && app.panel_pending {
+        app.web_request = .Some(PublicationOwner {
+            window: app.window, selection: publication_selection(app.shell),
+            content: op == .Publish || op == .PublicationPassword
+        })
+    }
     app.switching = app.panel_pending && (opening || review || is_workspace_admin_op(op))
     status
 }
 
 priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
     let .Some(side) = app.requested_panel else { return false }
-    let (ok, data) = request(.PollPanel, app.shell.catalog.selected, .Panel(side), "")
-    if ok && data.is_empty() { return false }
+    if side == .Publishing { return poll_publication(mut app) }
+    let (ok, data) = request(.PollPanel, panel_poll_document(app, side), .Panel(side), "")
+    if panel_waiting(side, ok, data) { return false }
+    if discard_other_panel(mut app, side) { return true }
     if app.requested_panel == panel_kind(app.shell.sidebar) || app.switching { return update_panel(mut app, ok, data) }
     app.panel_pending = false
     if !ok { app.shell.message = data.clone(); return true }
@@ -246,8 +278,6 @@ priv fn prompt_title(op: CommandOp) -> str {
         .InviteEmail => "조직에 초대할 계정의 이메일"
         .NewPage => "새 페이지 제목"
         .MoveDocument => "이동할 컬렉션 이름 · 빈칸이면 최상위"
-        .Publish => "이 문서의 공개 게시를 확인하려면 문서 이름을 입력하세요"
-        .Unpublish => "공개 게시를 중단하려면 문서 이름을 입력하세요"
         .ApplyProposal => "이 제안을 원본에 반영하려면 ‘적용’을 입력하세요"
         .RejectProposal => "이 제안을 거절하려면 ‘거절’을 입력하세요"
         .ShareWrite => "이 문서를 편집할 수 있도록 공유할 계정의 이메일"

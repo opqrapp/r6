@@ -29,6 +29,7 @@ priv struct PanelRow {
 priv struct Shell {
     sections: Vec<u64> = []
     file: bool = false
+    publication: PublicationIndicator = PublicationIndicator {}
     save: SaveIndicator = SaveIndicator {}
     gallery: Gallery = Gallery {}
     palette: PaletteState = PaletteState {}
@@ -90,6 +91,8 @@ priv struct Shell {
     completed_off: bool = false
     completed_empty: bool = false
     collapsed: Vec<u64> = []
+    web_panel: Option<PublicationView> = .None
+    web_retry: bool = false
     rows: Vec<PanelRow> = []
     results: Vec<Entry> = []
     find: SearchState = SearchState {}

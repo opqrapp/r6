@@ -44,6 +44,12 @@ priv fn backend_panel(mut b: Backend, document: u64, data: str)
     if b.auth.remote.changing || b.admin.worker != 0 || transfer_active(b) {
         fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." }
     }
+    if query.panel == .Publishing && query.command == .PublicationPeriod {
+        let date = AuthHost.local_date(std.bytes.of_str(query.text))
+        if parse_publication_period(query.text, date, AuthHost.now().to_i64()).is_none() {
+            fail Issue { message: "기간이나 미래 시각을 입력하세요." }
+        }
+    }
     b.opening_search = .None
     if query.panel == .Inbox || query.panel == .Comments { return discussion_panel(mut b, document, query)? }
     if query.panel == .Search { return open_search_panel(mut b, document, query)? }
@@ -82,7 +88,7 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         if !example_allowed(op) && op != .ExportAttachment { fail Issue { message: "검색 예시는 별도의 로컬 공간만 사용합니다." } }
     }
     match op {
-        .Poll => return backend_state(mut b)?
+        .Poll => return backend_state(mut b, a)?
         .ToggleSync | .SyncNow => { command_sync(mut b, op == .SyncNow)?; return "" }
         .CancelLogin => return account_panel(mut b, op, a, c, value)?
         .SaveFile | .ReloadFile | .SaveFileAs | .OpenOutline | .CloseOutline |

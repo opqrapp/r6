@@ -63,6 +63,12 @@ priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandAr
     true
 }
 
+// The explorer header can be visible across from an unrelated panel.
+priv fn refresh_target(s: Shell, source: CommandArg) -> CommandArg {
+    if source == .None && publishing(s) { return .Publishing }
+    source
+}
+
 priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
     if (op == .SplitPane || op == .ZoomPane || op == .ToggleFavorite || op == .ToggleCompleted || op == .ToggleBranchPin) && b != .None && b != value_arg(app.shell.active) {
         if !shell_action(mut app, .FocusPane, b, .None) { return false }
@@ -236,9 +242,10 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         app.shell.sidebar = 16
         return updates_panel(mut app, op)
     }
+    if is_publication_action(op) && !publication_action_valid(app.shell, op, a) { return false }
     if (op == .AgentToken || op == .PublicationPassword) && text.is_empty() { return set_effect(mut app, command_effect(op), std.text.show(arg_value(a))) }
     if op == .CopyPublicationLink {
-        if app.shell.sidebar != 9 || value_arg(app.shell.catalog.selected) != a { return false }
+        if !publishing(app.shell) || value_arg(app.shell.catalog.selected) != a { return false }
         for row in app.shell.rows {
             if row.op == .CopyPublicationLink && row.a == a { return set_effect(mut app, .CopyPublicationLink, row.detail) }
         }
@@ -306,6 +313,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
     if op == .Submit { return submit_field(mut app) }
     if is_shell_op(op) { return shell_action(mut app, op, a, b) }
     let current = app.shell.catalog.selected
+    if publication_input(op) { return start_publication_field(mut app.shell, op, a) }
     let title = prompt_title(op)
     if !title.is_empty() {
         if op == .AddComment { app.shell.sidebar = 7 }
@@ -366,11 +374,14 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
             ok
         }
         .Refresh => {
+            let target = refresh_target(app.shell, a)
+            if target == .Publishing { return panel_action(mut app, .Refresh, 0, "") }
+            if target != .None && target != .Spaces { return false }
             if !save_all(mut app) { return false }
             let (ok, data) = request(.Catalog, 0, .None, "")
             if !ok { return false }
             let _ = apply_catalog(mut app, data, false, false)
-            let _ = panel_action(mut app, .Idle, 0, "")
+            if target == .None { let _ = panel_action(mut app, .Idle, 0, "") }
             true
         }
         .OpenFile => shell_action(mut app, .OpenDocument, a, .None)

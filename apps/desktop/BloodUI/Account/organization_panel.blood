@@ -10,6 +10,10 @@ priv struct OrganizationSession {
     panel: Option<PanelKind> = .None
     item: Option<WorkspaceEntry> = .None
     publication: str = ""
+    target: Option<PublicationTarget> = .None
+    window: u64 = 0
+    writing: bool = false
+    withdrawing: bool = false
     actions: Map<u64, OrganizationAction> = Map.new<u64, OrganizationAction>()
 }
 
@@ -42,29 +46,39 @@ priv fn organization_item(b: Backend, space: Workspace, document: u64) -> Worksp
     fail invalid_entry()
 }
 
-priv fn organization_current(b: Backend, space: Workspace, doc: u64, panel: PanelKind)
+priv fn organization_current(b: Backend, space: Workspace, doc: u64, panel: PanelKind,
+                            target: Option<PublicationTarget>, withdrawing: bool)
         -> bool needs { SQLite } fails { Issue } {
     let state = b.auth.remote
     if state.space != b.active || state.document != doc || state.panel != .Some(panel) ||
        state.access != b.access_revision || b.offline || b.api.user != b.profile.user { return false }
+    if panel == .Publishing {
+        let .Some(current) = target else { return false }
+        let .Some(previous) = state.target.clone() else { return false }
+        // Withdrawal is bound to the public edition, even if a local save just completed.
+        if withdrawing { previous.item.revision = current.item.revision }
+        return previous == current
+    }
     if state.item is .Some(entry) { return entry == organization_item(b, space, doc)? }
     true
 }
 
 priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
-        -> str needs { SQLite, Workers } fails { Issue } {
+        -> str needs { SQLite, Workers, Disk } fails { Issue } {
     if b.auth.remote.changing { fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." } }
     let space = current_space(b)?
     if b.offline || b.api.user.is_empty() || b.api.user != b.profile.user { fail account_authentication() }
     let panel = query.panel
     if panel != .Organizations && panel != .Sharing && panel != .Publishing { fail invalid_account() }
-    let binding = db_binding(space.db)?
     let command = query.command
+    let withdrawing = panel == .Publishing && command == .Unpublish
     let task = OrganizationTask {
         query: query.clone(), api: b.api.clone(), document, workspace: space.remote.clone(), org: space.org.clone(),
         space_name: space.name.clone(), organize: space.organize && !b.paused
     }
-    if panel != .Organizations {
+    let target: Option<PublicationTarget> = .None
+    if panel == .Sharing {
+        let binding = db_binding(space.db)?
         let synced = binding is .Some(bound) && bound.account is .Some(owner) && !owner.local_only &&
                      owner.user == b.api.user && owner.document.is_empty() && bound.workspace == space.remote &&
                      bound.server == b.api.server
@@ -74,13 +88,29 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
                                            detail: "로컬 전용 공간과 개인 문서에서는 사용할 수 없습니다." }])
         }
         if item is .Ok(entry) { task.item = .Some(entry.clone()) }
-        if panel == .Publishing && (!task.organize || managed_organization(b.profile, space.org).is_none()) {
-            fail publication_pending()
+    } else if panel == .Publishing {
+        let source = publication_target(b, space, document)?
+        if b.paused && command == .Idle {
+            organization_cancel(mut b)
+            return remote_rows([
+                PanelRow { title: "동기화 일시 정지 중", detail: "서버에서 기존 링크만 확인하고 게시를 중단할 수 있습니다." },
+                PanelRow { title: "기존 링크 확인", op: .Refresh }
+            ])
         }
+        if command == .Refresh { task.query.command = .Idle }
+        task.organize = true
+        task.item = .Some(source.item.clone())
+        task.publication_location = source.location.clone()
+        if b.paused { task.publication_pending = "동기화 일시 정지 중입니다. 기존 링크만 관리할 수 있습니다." }
+        else if publication_revision(b, space, document, source.item)?.is_empty() {
+            task.publication_pending = publication_pending().message
+        }
+        target = .Some(move source)
     }
-    if command == .Idle { organization_cancel(mut b) }
+    if task.query.command == .Idle { organization_cancel(mut b) }
     else {
-        if !organization_current(b, space, document, panel)? { fail publication_conflict() }
+        if panel == .Publishing && query.window != b.auth.remote.window { fail publication_conflict() }
+        if !organization_current(b, space, document, panel, target, withdrawing)? { fail publication_conflict() }
         task.action = b.auth.remote.actions.lookup(query.target)
         task.publication = b.auth.remote.publication.clone()
         if b.auth.remote.job != 0 { worker_cancel(b.auth.remote.job) }
@@ -89,8 +119,8 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
     let key = issue_id(mut b)
     worker_submit(key, 6, std.json.encode(task))?
     b.auth.remote = OrganizationSession {
-        job: key, changing: command != .Idle, access: b.access_revision, space: b.active,
-        document, panel: .Some(panel), item: task.item.clone()
+        job: key, changing: task.query.command != .Idle, access: b.access_revision, space: b.active,
+        document, panel: .Some(panel), item: task.item.clone(), window: query.window, target, withdrawing
     }
     remote_rows([PanelRow { title: "불러오는 중…" }], true)
 }
@@ -100,29 +130,35 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
 priv fn publication_finish(mut b: Backend, space: Workspace, move reply: PublicationReply)
         -> str needs { SQLite, Workers } fails { Issue } {
     let .Some(item) = b.auth.remote.item else { fail publication_conflict() }
-    if b.paused || !space.organize || managed_organization(b.profile, space.org).is_none() { fail publication_conflict() }
+    let .Some(target) = b.auth.remote.target else { fail publication_conflict() }
     let doc = b.auth.remote.document
-    if !reply.revision.is_empty() {
-        let .Some(cached) = b.documents.get_view(doc) else { fail publication_pending() }
-        let sql = "SELECT EXISTS(SELECT 1 FROM sync_pending WHERE entry=?)"
-        if b.saving != 0 || cached.revision != item.revision ||
-           sync_version(space.db, item.id)? != .Some(reply.revision.clone()) ||
-           db_one(space.db, sql, [.Some(item.id.clone())])?.number(0)? != 0 { fail publication_pending() }
-    }
     if !reply.mutation.is_empty() {
-        let query = PanelRequest { panel: .Publishing, command: .Idle, window: 0, target: 0, text: "", ranges: [] }
+        let pending = ""
+        if !b.auth.remote.withdrawing {
+            let revision = publication_revision(b, space, doc, item)?
+            if revision.is_empty() || (!reply.revision.is_empty() && revision != reply.revision) { fail publication_pending() }
+        } else if b.paused { pending = "동기화 일시 정지 중입니다." }
+        else if publication_revision(b, space, doc, item)?.is_empty() { pending = publication_pending().message }
+        let query = PanelRequest { panel: .Publishing, command: .Idle, window: b.auth.remote.window, target: 0, text: "", ranges: [] }
+        let key = issue_id(mut b)
         let task = OrganizationTask {
             api: b.api.clone(), document: doc, workspace: space.remote.clone(), space_name: space.name.clone(),
-            org: space.org.clone(), organize: true, query, item: .Some(item.clone()), mutation: reply.mutation.clone()
+            org: space.org.clone(), organize: true, query, item: .Some(item.clone()), mutation: reply.mutation.clone(),
+            publication_location: target.location.clone(), publication_pending: pending, key
         }
         let id = issue_id(mut b)
         worker_submit(id, 6, std.json.encode(task))?
         b.auth.remote.job = id
         b.auth.remote.changing = true
+        b.auth.remote.writing = true
         return ""
     }
+    let context = PublicationContext { name: item.name.clone(), location: target.location.clone(), active: reply.active }
+    record_publication(mut b, doc, reply.active, reply.expiresAt)
     b.auth.remote.publication = std.mem.take(mut reply.draft)
-    remote_rows(std.mem.take(mut reply.rows))
+    std.json.encode(PanelState {
+        rows: std.mem.take(mut reply.rows), pending: false, switched: false, jump: 0, line: 0, publication: .Some(context)
+    })
 }
 
 priv fn company_open_error(name: str, issue: Issue) -> str {
@@ -193,7 +229,17 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
 
 priv fn organization_poll(mut b: Backend, document: u64, panel: PanelKind)
         -> str needs { SQLite, Workers, AuthHost, RankEntropy, Disk, Defaults } fails { Issue } {
-    if b.auth.remote.document != document || b.auth.remote.panel != .Some(panel) { return "" }
+    if panel == .Publishing && (b.auth.remote.panel != .Some(panel) || b.auth.remote.job == 0) {
+        fail publication_conflict()
+    }
+    if b.auth.remote.panel != .Some(panel) { return "" }
+    let doc = b.auth.remote.document
+    if panel == .Publishing && document == 0 {
+        if !b.auth.remote.writing {
+            organization_cancel(mut b)
+            return remote_rows([])
+        }
+    } else if doc != document { return "" }
     if !b.auth.remote.company.is_empty() {
         let name = b.auth.remote.company.clone()
         let result = try admin_poll(mut b, document)
@@ -203,11 +249,13 @@ priv fn organization_poll(mut b: Backend, document: u64, panel: PanelKind)
         return company_open_error(name, issue)
     }
     if b.auth.remote.job == 0 { return "" }
+    if b.auth.remote.writing { return collect_publication_write(mut b, document)? }
     let .Some(payload) = worker_collect(b.auth.remote.job, false)? else { return "" }
     b.auth.remote.job = 0
     b.auth.remote.changing = false
     let space = current_space(b)?
-    if !organization_current(b, space, document, panel)? { fail publication_conflict() }
+    let target: Option<PublicationTarget> = if panel == .Publishing { .Some(publication_target(b, space, doc)?) } else { .None }
+    if !organization_current(b, space, doc, panel, target, b.auth.remote.withdrawing)? { fail publication_conflict() }
     let .Ok(reply) = try std.json.decode<OrganizationResult>(payload) else { fail invalid_account() }
     organization_accept(mut b, space, move reply)?
 }

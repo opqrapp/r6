@@ -21,6 +21,7 @@ priv struct Backend {
     available: Vec<AccountWorkspace> = []
     trash: Vec<AccountWorkspace> = []
     suite: str = ""
+    publication: PublicationWatch = PublicationWatch {}
     startup: u64 = 0
     startup_stage: str = ""
     refresh: u64 = 0

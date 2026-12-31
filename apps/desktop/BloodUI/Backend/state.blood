@@ -2,6 +2,7 @@ namespace outline
 
 priv fn stop_jobs(mut b: Backend) needs { Disk, Workers } {
     for key in [b.startup, b.refresh, b.admin.worker] { if key != 0 { worker_cancel(key) } }
+    reset_publication(mut b)
     release_admin_leases(mut b.admin)
     b.startup = 0
     b.refresh = 0
@@ -50,6 +51,7 @@ priv fn command_sync(mut b: Backend, retry: bool)
     discussion_stop(mut b)
     private_stop(mut b)
     stop_presence_visit(mut b)
+    reset_publication(mut b)
     b.paused = !retry && !b.paused
     setting_write(b.suite, pause_key(space)?, if b.paused { "true" } else { "" }, false)?
     if b.paused { sync_stop(mut b, space.key) }
@@ -77,23 +79,27 @@ priv fn poll_backend(mut b: Backend)
     discussion_poll(mut b)?
 }
 
-priv fn stale_documents(b: Backend) -> Vec<u64> needs { Disk, SQLite } fails { Issue } {
+priv fn stale_documents(b: Backend, selected: u64) -> (Vec<u64>, Option<bool>) needs { Disk, SQLite } fails { Issue } {
     let result = Vec.new<u64>()
+    let personal: Option<bool> = .None
     for space in b.spaces {
         if space.db == 0 { continue }
         if !space.server.is_empty() { check_copy(space, b.api.user)? }
         let entries = workspace_index(db_explorer_entries(space)?)
         for key in b.documents.keys_view() {
-            if space_for(b, key) != space.key || b.saving == key { continue }
+            if space_for(b, key) != space.key { continue }
+            if key == selected && space.key == b.active && entries.get_view(uuid_for(b, key)) is .Some(item) &&
+               item.kind == "document" && !item.draft { personal = .Some(item.personal) }
+            if b.saving == key { continue }
             let .Some(doc) = b.documents.get_view(key) else { continue }
             if entries.get_view(uuid_for(b, key)) is .Some(entry) && entry.revision == doc.revision { continue }
             result.push(key)
         }
     }
-    result
+    (move result, personal)
 }
 
-priv fn backend_state(mut b: Backend) -> str
+priv fn backend_state(mut b: Backend, selected: u64) -> str
     needs { AuthHost, Workers, Disk, Defaults, RankEntropy, SQLite } fails { Issue } {
     if (try poll_backend(mut b)) is .Err(issue) {
         if issue.code == 401 {
@@ -114,10 +120,11 @@ priv fn backend_state(mut b: Backend) -> str
         } else { fail issue.clone() }
     }
     let ready = b.phase == "ready"
-    let stale = if ready { stale_documents(b)? } else { [] }
+    let (stale, personal): (Vec<u64>, Option<bool>) = if ready { stale_documents(b, selected)? } else { (Vec.new<u64>(), .None) }
+    let publication = poll_publication_watch(mut b, selected, personal)
     let status = if !b.private_sync.notice.is_empty() { b.private_sync.notice.clone() } else { b.sync.status.clone() }
     let writable = ready && current_space(b)?.writable
-    std.json.encode(State { phase: b.phase.clone(), portrait: b.auth.badge.portrait, login: b.auth.prompt.clone(),
+    std.json.encode(State { publication, phase: b.phase.clone(), portrait: b.auth.badge.portrait, login: b.auth.prompt.clone(),
                             message: b.message.clone(), sync: status, writable, changed: b.changed || !stale.is_empty(),
                             stale, unread: if ready { b.discussions.unread } else { 0 },
                             invitations: if b.offline { 0 } else { b.auth.invitations } })

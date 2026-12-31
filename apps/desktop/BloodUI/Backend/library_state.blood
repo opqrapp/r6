@@ -96,11 +96,21 @@ priv fn activate_choice(mut b: Backend, key: u64)
         let retained = for id in b.documents.keys_view() { if space_for(b, id) == b.active { break true } } else { false }
         if !retained { let prior = b.active; sync_stop(mut b, prior) }
     }
+    // Following a tab drops the old space's panel. Only its read-only
+    // workspace listing can still be in flight during this switch.
+    if b.active != key && b.admin.worker != 0 && b.admin.query is .Some(query) &&
+       query.panel == .Workspace && query.command == .Idle {
+        worker_cancel(b.admin.worker)
+        release_admin_leases(mut b.admin)
+        b.admin = Administration {}
+    }
     reset_search(mut b)
     reset_backend_previews(mut b)
     private_stop(mut b)
     discussion_stop(mut b)
-    organization_cancel(mut b)
+    // A submitted publication belongs to the original space until its receipt arrives.
+    if b.auth.remote.writing { transfer_cancel(mut b) }
+    else { organization_cancel(mut b) }
     b.active = key
     b.selected = next.selection
     if b.selected == 0 {

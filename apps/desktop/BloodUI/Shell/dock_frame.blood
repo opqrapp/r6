@@ -157,7 +157,7 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
         if mode == 4 || (mode == 1 && explorer_library(s)) {
             end -= slot
             let rect = area(end, y, slot, 24.0)
-            let refresh = if mode == 1 { Hit { rect, op: .Refresh } } else { Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .ShowTool } }
+            let refresh = if mode == 1 { Hit { rect, op: .Refresh, a: .Spaces } } else { Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .ShowTool } }
             panel_button(mut f, refresh, "arrow.clockwise", "새로고침", 14.0)
         }
         if mode == 1 && explorer_library(s) {

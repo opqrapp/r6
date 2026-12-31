@@ -16,6 +16,7 @@ priv extern service Store {
 @derive(std.Json)
 priv struct State {
     phase: str
+    publication: PublicationIndicator = PublicationIndicator {}
     portrait: u64 = 0
     login: Option<LoginPrompt> = .None
     message: str
@@ -154,8 +155,17 @@ priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {
 }
 
 priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
-    let (ok, data) = request(.Poll, 0, .None, "")
+    // A pending panel may receive the timer on behalf of a different key window.
+    let selected = publication_document(app.shell)
+    if !app.focused {
+        for window in app.windows {
+            if window.focused { selected = publication_document(window.shell); break }
+        }
+    }
+    if !app.ready || app.locked || app.switching || !app.shell.catalog.synced { selected = 0 }
+    let (ok, data) = request(.Poll, selected, .None, "")
     if !ok {
+        app.shell.publication = PublicationIndicator {}
         app.locked = app.ready
         app.waiting = false
         app.login = .None
@@ -169,6 +179,7 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         return true
     }
     if state.phase != "ready" {
+        app.shell.publication = PublicationIndicator {}
         app.locked = app.ready
         app.waiting = state.phase == "opening"
         if state.login is .Some(value) {
@@ -187,6 +198,10 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         app.panel_pending = false
         if !start_store(mut app, false) { return true }
         changed = true
+    }
+    if apply_publication_indicator(mut app.shell, state.publication) { changed = true }
+    for i in 0..app.windows.len() {
+        if apply_publication_indicator(mut app.windows[i].shell, state.publication) { changed = true }
     }
     if state.unread != app.shell.unread_count || state.invitations != app.shell.invitation_count {
         app.shell.unread_count = state.unread

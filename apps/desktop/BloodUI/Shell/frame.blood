@@ -52,7 +52,7 @@ priv fn rail(mut f: ShellFrame, s: Shell, width: f64, y: f64) {
 }
 
 priv fn has_prompt_bar(s: Shell) -> bool {
-    is_prompt_field(s.field) && s.field != .FilterShortcuts && !document_finding(s) && !overlay_mode(s) && !editing_link(s) &&
+    is_prompt_field(s.field) && !publication_input(s.field) && s.field != .FilterShortcuts && !document_finding(s) && !overlay_mode(s) && !editing_link(s) &&
         !editing_account(s) && s.attachment_form.is_none()
 }
 

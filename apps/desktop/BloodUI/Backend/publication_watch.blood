@@ -1,0 +1,140 @@
+namespace outline
+
+priv const PUBLICATION_WORKER: u64 = 12
+
+@derive(std.Json)
+priv struct PublicationLookup {
+    api: AccountAPI
+    workspace: str
+    path: str
+}
+
+@derive(std.Json, Copy)
+priv struct PublicationStatus {
+    active: bool = false
+    expires: i64 = 0
+    denied: bool = false
+}
+
+// A local document handle is scoped to its workspace. A personal document
+// uses a different endpoint and store even when its UUID matches.
+@derive(Eq)
+priv struct PublicationKey {
+    document: u64
+    user: str
+    server: str
+    remote: str
+    store: str
+    personal: bool
+    access: u64
+}
+
+priv struct PublicationWatch {
+    key: Option<PublicationKey> = .None
+    worker: u64 = 0
+    status: PublicationStatus = PublicationStatus {}
+    next: f64 = 0.0
+    allowed: bool = false
+    confirmed: bool = false
+}
+
+priv fn publication_work(payload: str) -> str needs { HTTP } {
+    let .Ok(task) = try std.json.decode<PublicationLookup>(payload) else { return "" }
+    let status = match try account_publication(task.api, task.workspace, task.path, "", .Summary) {
+        .Ok(state) => PublicationStatus { active: !state.version.is_empty(), expires: state.expiresAt }
+        .Err(issue) => {
+            // A transport failure says nothing about whether the link is live.
+            if issue.code != 401 && issue.code != 403 { return "" }
+            PublicationStatus { denied: true }
+        }
+    }
+    std.json.encode(status)
+}
+
+priv fn reset_publication(mut b: Backend) needs { Workers } {
+    if b.publication.worker != 0 { worker_cancel(b.publication.worker) }
+    b.publication = PublicationWatch {}
+}
+
+priv fn publication_key(b: Backend, doc: u64, personal: bool) -> Option<PublicationKey> {
+    if b.example || b.paused || b.phase != "ready" || doc == 0 || !b.documents.contains(doc) ||
+       b.files.contains(doc) || b.api.token.is_empty() { return .None }
+    let .Ok(space) = try current_space(b) else { return .None }
+    if (try publication_group(b, space, doc)) is .Err(_) ||
+       (personal && b.profile.personal != space.org) { return .None }
+    .Some(PublicationKey {
+        document: doc, user: b.api.user.clone(), server: b.api.server.clone(), remote: space.remote.clone(),
+        store: if personal { space.personal_id.clone() } else { space.id.clone() }, personal, access: b.access_revision
+    })
+}
+
+// A confirmed panel response supersedes an earlier automatic GET. A write
+// that finished after switching tabs must not replace the new tab's watch.
+priv fn record_publication(mut b: Backend, doc: u64, active: bool, expires: i64) needs { Workers } {
+    let .Some(item) = b.auth.remote.item else { return }
+    let .Some(key) = publication_key(b, doc, item.personal) else { return }
+    if b.publication.key is .Some(current) && current != key { return }
+    reset_publication(mut b)
+    b.publication = PublicationWatch {
+        key: .Some(move key), allowed: true, confirmed: true, status: PublicationStatus { active, expires }
+    }
+}
+
+priv fn refresh_publication(mut b: Backend, key: PublicationKey) needs { Workers, Disk, SQLite } {
+    let .Ok(space) = try current_space(b) else { return }
+    let .Ok(target) = try publication_target(b, space, key.document) else {
+        b.publication.allowed = false
+        return
+    }
+    if target.store != key.store || target.item.personal != key.personal {
+        b.publication.allowed = false
+        return
+    }
+    b.publication.allowed = true
+    let task = PublicationLookup {
+        api: b.api.clone(), workspace: target.binding.workspace.clone(), path: publication_path(target.item)
+    }
+    let ticket = issue_id(mut b)
+    if (try worker_submit(ticket, PUBLICATION_WORKER, std.json.encode(task))) is .Ok(_) {
+        b.publication.worker = ticket
+    }
+}
+
+priv fn publication_indicator(watch: PublicationWatch, now: f64) -> PublicationIndicator {
+    let .Some(key) = watch.key else { return PublicationIndicator {} }
+    if !watch.allowed { return PublicationIndicator {} }
+    if watch.status.denied { return PublicationIndicator { denied_document: key.document } }
+    let status = watch.status
+    let active = status.active && (status.expires == 0 || status.expires > now.to_i64())
+    PublicationIndicator { document: key.document, active, confirmed: watch.confirmed }
+}
+
+priv fn poll_publication_watch(mut b: Backend, selected: u64, personal: Option<bool>)
+        -> PublicationIndicator needs { AuthHost, Workers, Disk, SQLite } {
+    let key: Option<PublicationKey> = if personal is .Some(value) { publication_key(b, selected, value) } else { .None }
+    if b.publication.key != key { reset_publication(mut b) }
+    let .Some(current) = key else {
+        if personal.is_some() && !b.paused && !b.offline && !b.api.user.is_empty() && b.api.user == b.profile.user &&
+           (try current_space(b)) is .Ok(space) && (!space.organize || !space.writable ||
+           managed_organization(b.profile, space.org).is_none()) {
+            return PublicationIndicator { denied_document: selected }
+        }
+        return PublicationIndicator {}
+    }
+    let now = AuthHost.now()
+    if b.publication.worker != 0 {
+        let result = try worker_collect(b.publication.worker, false)
+        if result is .Ok(.None) { return publication_indicator(b.publication, now) }
+        b.publication.worker = 0
+        if result is .Ok(.Some(payload)) && (try std.json.decode<PublicationStatus>(payload)) is .Ok(status) {
+            b.publication.status = status
+            b.publication.confirmed = true
+        }
+    } else if b.publication.key.is_none() || (b.publication.next > 0.0 && now >= b.publication.next) {
+        b.publication.key = .Some(current.clone())
+        refresh_publication(mut b, current)
+    } else if b.publication.next > 0.0 { return publication_indicator(b.publication, now) }
+    // A panel response also starts a fresh interval, without submitting a GET.
+    b.publication.next = now + 60.0
+    publication_indicator(b.publication, now)
+}

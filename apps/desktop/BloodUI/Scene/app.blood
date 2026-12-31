@@ -81,8 +81,10 @@ priv struct Editor {
     menu_revision: u64 = 1
     side_drag: bool = false
     pinch: PanePinch = PanePinch {}
+    web_request: Option<PublicationOwner> = .None
     panel_pending: bool = false
     panel_owner: u64 = 0
+    panel_origin: PanelOrigin = PanelOrigin {}
     archive_job: CommandOp = .Idle
     archive_origin: Option<ArchiveOrigin> = .None
     archive_next: Option<TreeTarget> = .None
@@ -181,6 +183,7 @@ priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
 }
 
 priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
+    reconcile_publication(mut app)
     layout_shortcut_panel(mut app)
     let old = app.active
     let previous_tab = app.view_tab
@@ -200,6 +203,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     for doc in app.docs { if doc.section { app.shell.sections.push(doc.id) } }
     let frame = shell_frame(app.shell, app.width, app.height)
     prepare_tab_titles(mut app.shell, frame)
+    prepare_publication_path(mut app.shell, frame)
     prepare_shortcut_caps(mut app.shell)
     prepare_palette_labels(mut app.shell, frame)
     prepare_find_rows(mut app.shell.find, frame)

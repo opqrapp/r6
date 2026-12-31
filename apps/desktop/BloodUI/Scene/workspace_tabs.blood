@@ -41,7 +41,10 @@ priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     let visible = (app.shell.hidden_columns & (1u64 << flag(other))) == 0
     app.shell.sidebar = if visible && app.shell.dock.focus == 3 { 3 } else { 1 }
     app.shell.message = ""
-    app.panel_pending = false
+    app.panel_pending = app.web_request.is_some()
+    if app.web_request is .Some(owner) {
+        app.web_request = .Some(PublicationOwner { detached: true, ..owner })
+    }
     app.switching = false
     prune_missing(mut app)
     let (ok, data) = request(.Poll, 0, .None, "")

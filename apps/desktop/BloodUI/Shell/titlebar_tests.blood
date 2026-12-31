@@ -196,3 +196,45 @@ test "a narrow mirrored tree leaves the account controls and traffic lights acce
     let popup = account_bounds(s, pane_bounds(s, 500.0, 540.0))
     assert popup.x >= 0.0 && popup.x + popup.w <= panel.x
 }
+
+priv fn title_publication(frame: ShellFrame) -> Option<Part> {
+    for p in frame.parts {
+        if p.op == .Sidebar && p.a == .Publishing && p.b == .ShowTool && p.y < TITLE_BAR_HEIGHT {
+            return .Some(p.clone())
+        }
+    }
+    .None
+}
+
+test "publication opens the active document between sharing and more in wide and narrow title bars" {
+    let s = shell_fixture()
+    s.catalog.synced = true
+    s.publication = PublicationIndicator { document: 2 }
+    let wide = shell_frame(s, 1120.0, 744.0)
+    let .Some(button) = title_publication(wide) else { assert false; return }
+    assert button.label == "웹 게시" && !button.selected && button.role == BUTTON
+    let .Some(hit) = shell_hit(wide, button.x + 10.0, button.y + 10.0) else { assert false; return }
+    assert hit.op == .Sidebar && hit.a == .Publishing && hit.b == .ShowTool
+    let .Some(share) = shell_hit(wide, button.x - 16.0, 20.0) else { assert false; return }
+    assert share.a == .Sharing && share.rect.x + share.rect.w < button.x
+    let .Some(more) = shell_hit(wide, button.x + button.w + 16.0, 20.0) else { assert false; return }
+    assert more.op == .MoreMenu && more.rect.x > button.x + button.w
+    s.publication.active = true
+    s.left = false
+    s.side_width = 232.0
+    let narrow = shell_frame(s, 560.0, 540.0)
+    let .Some(icon) = title_publication(narrow) else { assert false; return }
+    assert icon.label == "게시 중" && icon.selected && icon.w == 26.0
+    let globe = for d in narrow.draws { if d.symbol == "globe" { break d.color == ACCENT } } else { false }
+    assert globe
+    s.file = true
+    assert publication_document(s) == 0
+    s.file = false
+    s.catalog.synced = false
+    assert title_publication(shell_frame(s, 1120.0, 744.0)).is_none()
+    s.catalog.synced = true
+    assert split_pane(mut s, .Right)
+    assert open_tab(mut s, 3, s.active, false)
+    assert publication_document(s) == 3
+    assert title_publication(shell_frame(s, 1120.0, 744.0)).is_none()
+}

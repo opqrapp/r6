@@ -1,0 +1,76 @@
+namespace outline
+
+// Keep both the organization and the last folder visible in a narrow panel.
+priv fn prepare_publication_path(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure } {
+    let .Some(side) = frame.side else { return }
+    let .Some(view) = s.web_panel else { return }
+    if view.width == side.w { return }
+    let path = find_middle(view.context.location, side.w - 2.0 * PANEL_TEXT_X, PANEL_BODY_SIZE).clone()
+    let next = PublicationView { selection: view.selection, context: view.context.clone(), path, width: side.w }
+    s.web_panel = .Some(move next)
+}
+
+priv fn publication_location(view: PublicationView) -> str {
+    if view.path.is_empty() { view.context.location.clone() } else { view.path.clone() }
+}
+
+priv fn publication_row(mut f: ShellFrame, s: Shell, row: PanelRow, rect: Box) -> bool {
+    let .Some(view) = s.web_panel else { return false }
+    if row.op == .Idle && row.title == view.context.name && row.detail == view.context.location {
+        caption(mut f, document_title_box(rect), publication_location(view), PANEL_META_SIZE, BROWSE_NOTE, false, false)
+        caption(mut f, document_body_box(rect), row.title, PANEL_TITLE_SIZE, BROWSE_INK, true, false)
+        return true
+    }
+    if row.op != .Publish && row.op != .ApplyAccess && row.op != .Unpublish { return false }
+    let stop = row.op == .Unpublish
+    let ink = if stop { SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30 } else { ACCENT }
+    let card = inset_box(rect, PANEL_INSET)
+    let fill = if over_control(f, card) { control_wash(f) } else if stop { RAISED } else { BROWSE_PICK }
+    raised_surface(mut f, card, 6.0, fill)
+    caption(mut f, card, row.title, PANEL_TITLE_SIZE, ink, true, true)
+    part(mut f, Hit { rect: card, op: row.op, a: row.a }, row.title, BUTTON, false, true)
+    true
+}
+
+priv fn publication_confirm_label(op: CommandOp) -> str {
+    match op {
+        .Publish => "게시"
+        .Unpublish => "게시 중단"
+        .ApplyAccess => "설정 적용"
+        .RemovePassword => "암호 해제"
+        _ => "확인"
+    }
+}
+
+// Keep the confirmation in the panel so that entering a title doesn't move
+// the document or change the target of a click in another pane.
+priv fn publication_form(mut f: ShellFrame, s: Shell, rect: Box) {
+    let .Some(view) = s.web_panel else { return }
+    let x = rect.x + 12.0
+    let y = rect.y + 6.0
+    let w = rect.w - 24.0
+    let op = s.field
+    let label = publication_confirm_label(op)
+    caption(mut f, area(x, y, w, 18.0), publication_location(view), 11.0, BROWSE_NOTE, false, false)
+    caption(mut f, area(x, y + 19.0, w, 23.0), view.context.name, 14.0, BROWSE_INK, true, false)
+    y += 48.0
+    let lines: Vec<str> = match op {
+        .PublicationPeriod => ["1시간, 하루, 7일, 무기한", "또는 yyyy-MM-dd HH:mm"]
+        .RemovePassword => ["링크로 누구나 열람합니다.", "‘해제’를 입력하세요."]
+        .Unpublish => ["기존 주소에서 문서와 첨부를", "더는 볼 수 없습니다."]
+        _ => s.prompt.split(" · ")
+    }
+    for line in lines {
+        caption(mut f, area(x, y, w, 18.0), line, 12.0, BROWSE_INK, false, false)
+        y += 18.0
+    }
+    let hint = if op == .PublicationPeriod { "게시 기간 입력" }
+               else if op == .RemovePassword { "암호 해제 확인" } else { "문서 이름을 입력하세요." }
+    let message = if s.name_error.is_empty() { hint } else { s.name_error.clone() }
+    let ink = if s.name_error.is_empty() { BROWSE_NOTE } else { SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30 }
+    caption(mut f, area(x, y + 3.0, w, 21.0), message, 12.0, ink, false, false)
+    field_box(mut f, area(x, y + 27.0, w, 36.0))
+    let right = x + w
+    tool(mut f, area(right - 146.0, y + 71.0, 58.0, 30.0), "취소", .Dismiss, .None, false)
+    tool(mut f, area(right - 80.0, y + 71.0, 80.0, 30.0), label, .Submit, .None, true)
+}

@@ -23,7 +23,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     if find.is_some() && app.docs[app.active].input.mark.is_some() { return false }
     if is_editor_op(op) && !(finding && find.is_some()) &&
        (app.shell.field != .Idle || explorer_scope(app) >= 4) { return false }
-    if (editing_name(app.shell) || app.shell.field == .CreateWorkspace) &&
+    if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || publication_input(app.shell.field)) &&
        (op == .Submit || op == .Dismiss) && app.docs[0].input.mark.is_some() { return false }
     if (app.shell.attachment_form.is_some() || editing_account(app.shell)) &&
        (op == .Submit || op == .ImageField) && app.docs[0].input.mark.is_some() {
@@ -80,7 +80,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     }
     reflow(mut app)
     // Escape restores the document viewport, even when its caret is offscreen.
-    if stay || ((field == .Search || field == .Rename || field == .CreateWorkspace) && op == .Dismiss) { return ok }
+    if stay || ((publication_input(field) || field == .Search || field == .Rename || field == .CreateWorkspace) && op == .Dismiss) { return ok }
     if keep_selection || field != app.shell.field || before != app.shell.catalog.selected ||
        op == .Submit || op == .AttachFile || op == .InsertImage || is_editor_reveal_op(op) || is_editor_op(op) { reveal(mut app) }
     ok
@@ -138,6 +138,7 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
     if e.op == .Blink { app.blink = !app.blink; return .Some(true) }
     if e.op == .Focus {
         app.focused = e.arg == .Focused
+        if app.focused { focus_publication(mut app) }
         if app.focused && app.ready && !app.locked { let _ = refresh_shortcuts(mut app) }
         if !app.focused {
             if app.shell.account_menu != 0 { close_account(mut app.shell, true) }
@@ -366,7 +367,7 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
     }
     if i == 0 {
         let current = requested_text(app.docs[0].input, false)
-        if (editing_name(app.shell) || app.shell.field == .CreateWorkspace) && app.shell.query != current { app.shell.name_error = "" }
+        if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || publication_input(app.shell.field)) && app.shell.query != current { app.shell.name_error = "" }
         app.shell.query = move current
         if app.shell.format.link is .Some(link) {
             app.shell.format.link = .Some(LinkAnchor { error: false, ..link })
