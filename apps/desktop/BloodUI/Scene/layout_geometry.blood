@@ -44,7 +44,9 @@ priv fn fragment_box(line: Fragment, start: u64, end: u64, newline: bool) -> Box
     let right = line.x + line.positions[end - line.range.start] + if newline { 6.0 } else { 0.0 }
     let w = if start == end && !newline { 1.5 } else { std.f64.abs(right - left) }
     let height = if start == end && !newline && !line.labels.is_empty() { std.f64.min(line.h, line_height(line.size)) } else { line.h }
-    Box { x: std.f64.min(left, right), y: line.y + line.h - height, w, h: height }
+    // A full-height box starts exactly at line.y; (y + h) - h can drift by one ulp.
+    let y = if height == line.h { line.y } else { line.y + line.h - height }
+    Box { x: std.f64.min(left, right), y, w, h: height }
 }
 
 priv fn caret_box(layout: Layout, offset: u64) -> Box {

@@ -145,7 +145,7 @@ test "a scoped replace leaves the largest heading visible below the widget in a 
             assert widget.y >= bounds.y - 28.0 && frame.field.is_some()
             let top = document_find_clearance(app.shell, bounds)
             let offset = layout_document_find(mut layout, mut app.shell.doc_find, app.docs[1].input,
-                                              [], bounds, 0.0, app.shell.font, top, 0.0)
+                                              [], bounds, 0.0, app.shell.font, top, 0.0, true)
             let line = caret_box(layout, 0)
             assert line.h == 50.0
             assert bounds.y + line.y - offset >= widget.y + widget.h

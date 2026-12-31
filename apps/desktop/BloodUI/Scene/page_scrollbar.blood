@@ -40,28 +40,30 @@ priv fn thumb_offset(bounds: Box, height: f64, top: f64) -> f64 {
 }
 
 // Thumbs answer the pointer only where the wheel scrolls the pages.
-priv fn thumbs_enabled(app: Editor) -> bool {
+priv fn thumbs_allowed(app: Editor) -> bool {
     let s: view Shell = app.shell
-    app.ready && !app.locked && !app.switching && scrollbars_shown(app) && !s.gallery.active &&
+    app.ready && !app.locked && !app.switching && !s.gallery.active &&
         !editing_link(s) && s.rename.is_none() && s.menu.mode == .Idle &&
         s.account_menu == 0 && !overlay_mode(s)
 }
 
-priv fn add_thumb(mut out: Vec<PageThumb>, page: PageThumb, layout: Layout, scroll: f64, top: f64 = 0.0) {
+priv fn thumbs_enabled(app: Editor) -> bool { scrollbars_shown(app) && thumbs_allowed(app) }
+
+priv fn add_thumb(mut out: Vec<PageThumb>, page: PageThumb, layout: Layout, height: f64, scroll: f64, top: f64 = 0.0) {
     if layout.lines.is_empty() { return }
-    let .Some(rect) = thumb_rect(page.bounds, layout.height + top, scroll + top) else { return }
-    out.push(PageThumb { rect, height: layout.height + top, ..page })
+    let .Some(rect) = thumb_rect(page.bounds, height + top, scroll + top) else { return }
+    out.push(PageThumb { rect, height: height + top, ..page })
 }
 
 // The pages draw_page gives a scrollbar: the body, inactive splits and the
 // find preview in the active pane. A filtered page shows only a message.
 priv fn page_thumbs(app: Editor, peek: Option<Box>) -> Vec<PageThumb> {
     let out = Vec.new<PageThumb>()
-    if !thumbs_enabled(app) { return out }
+    if !thumbs_allowed(app) { return out }
     let i = app.active
     if i != 0 && !app.docs[i].input.base.filtered_empty {
         let page = PageThumb { op: .BodyThumb, tab: app.view_tab, document: app.docs[i].id, bounds: app.bounds }
-        add_thumb(mut out, page, app.layout, app.scroll)
+        add_thumb(mut out, page, app.layout, scroll_height(app.layout, app.bounds.h, page_end(app.docs[i])), app.scroll)
     }
     for j in 0..app.others.len() {
         let sheet: view Sheet = app.others[j]
@@ -71,10 +73,11 @@ priv fn page_thumbs(app: Editor, peek: Option<Box>) -> Vec<PageThumb> {
         let page = PageThumb {
             op: .SheetThumb, slot: j, tab: sheet.tab, document: app.docs[sheet.index].id, bounds: sheet.bounds
         }
-        add_thumb(mut out, page, sheet.layout, sheet.scroll, sheet_scroll_top(app.shell, sheet))
+        let height = scroll_height(sheet.layout, sheet.bounds.h, page_end(app.docs[sheet.index]))
+        add_thumb(mut out, page, sheet.layout, height, sheet.scroll, sheet_scroll_top(app.shell, sheet))
     }
     if peek is .Some(rect) && app.shell.find.peek is .Some(p) && !p.buffer.input.base.filtered_empty {
-        add_thumb(mut out, PageThumb { op: .PreviewThumb, document: p.document, bounds: rect }, p.layout, p.scroll)
+        add_thumb(mut out, PageThumb { op: .PreviewThumb, document: p.document, bounds: rect }, p.layout, p.layout.height, p.scroll)
     }
     out
 }
@@ -84,12 +87,17 @@ priv fn preview_rect(app: Editor) -> Option<Box> {
     shell_frame(app.shell, app.width, app.height).peek
 }
 
+// The whole track answers hover; only the thumb's span takes a press.
+@derive(Copy, Eq)
+priv enum StripSpan { Thumb, Track }
+
 // The 4pt bar has a 12pt hit zone, clipped to its own viewport. page_thumbs
 // appends the find preview last so the frontmost visible thumb wins.
-priv fn pick_page_thumb(pages: Vec<PageThumb>, x: f64, y: f64) -> Option<PageThumb> {
+priv fn pick_page_thumb(pages: Vec<PageThumb>, x: f64, y: f64, span: StripSpan) -> Option<PageThumb> {
     let zones = Vec.with_capacity<Box>(pages.len())
     for t in pages {
-        let zone = area(t.bounds.x + t.bounds.w - 12.0, t.rect.y, 12.0, t.rect.h)
+        let rows = match span { .Thumb => t.rect, .Track => t.bounds }
+        let zone = area(t.bounds.x + t.bounds.w - 12.0, rows.y, 12.0, rows.h)
         zones.push(widget_clip(zone, .Some(t.bounds)))
     }
     let i = view_pick_index(zones, x, y)?
@@ -105,15 +113,29 @@ priv fn thumb_blocked(frame: ShellFrame, t: PageThumb, x: f64, y: f64) -> bool {
     t.op != .PreviewThumb || hit.op != .Submit
 }
 
-priv fn thumb_target(app: Editor, x: f64, y: f64) -> Option<PageThumb> {
-    if !thumbs_enabled(app) { return .None }
-    let t = pick_page_thumb(page_thumbs(app, preview_rect(app)), x, y)?
+// The page whose strip holds a point, unless another control is drawn over it.
+priv fn strip_page(app: Editor, x: f64, y: f64, span: StripSpan) -> Option<PageThumb> {
+    let t = pick_page_thumb(page_thumbs(app, preview_rect(app)), x, y, span)?
     if editor_controls(app) is .Some(tools) && thumb_blocked(tools, t, x, y) { return .None }
     if t.op == .BodyThumb && image_tools(app) is .Some(image) &&
        view_pick_index([image.toolbar], x, y).is_some() { return .None }
     let frame = shell_frame(app.shell, app.width, app.height)
     if thumb_blocked(frame, t, x, y) { return .None }
     .Some(t)
+}
+
+// The visible thumb under a point, unless another control is drawn over it.
+priv fn thumb_target(app: Editor, x: f64, y: f64) -> Option<PageThumb> {
+    if !thumbs_enabled(app) { return .None }
+    strip_page(app, x, y, .Thumb)
+}
+
+// Hovering a scrollable page's track shows the hidden bars, as the wheel does.
+// A press never reveals them, so a hidden margin still selects text.
+priv fn reveal_track(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
+    if down || scrollbars_shown(app) || strip_page(app, x, y, .Track).is_none() { return false }
+    app.scroll_ticks = 2
+    true
 }
 
 // A visible thumb takes the press before body selection, pane activation and
@@ -146,18 +168,21 @@ priv fn grip_top(bounds: Box, height: f64, y: f64, grip: f64) -> f64 {
 // Scroll the grabbed page with the wheel's helpers. Returns its new height.
 priv fn move_thumb(mut app: Editor, t: PageThumb, top: f64) -> f64 needs { GlyphMeasure } {
     if t.op == .BodyThumb {
-        let offset = thumb_offset(t.bounds, app.layout.height, top)
+        let end = page_end(app.docs[app.active])
+        let offset = thumb_offset(t.bounds, scroll_height(app.layout, app.bounds.h, end), top)
         set_scroll(mut app, offset)
-        return app.layout.height
+        return scroll_height(app.layout, app.bounds.h, end)
     }
     if t.op == .SheetThumb {
         let j = t.slot
         assert j < app.others.len()
         let inset = sheet_scroll_top(app.shell, app.others[j])
-        let offset = thumb_offset(t.bounds, app.others[j].layout.height + inset, top) - inset
+        let end = page_end(app.docs[app.others[j].index])
+        let height = scroll_height(app.others[j].layout, app.others[j].bounds.h, end)
+        let offset = thumb_offset(t.bounds, height + inset, top) - inset
         let delta = app.others[j].scroll - offset
         scroll_inactive(mut app, j, delta)
-        return app.others[j].layout.height + inset
+        return scroll_height(app.others[j].layout, app.others[j].bounds.h, end) + inset
     }
     let delta = if app.shell.find.peek is .Some(p) { p.scroll - thumb_offset(t.bounds, p.layout.height, top) }
                 else { 0.0 }
@@ -212,11 +237,11 @@ priv fn thumb_drag_event(mut app: Editor, e: Event) -> Option<bool> needs { Glyp
 
 priv fn thumb_kept(app: Editor, x: f64, y: f64) -> bool {
     if app.grip is .Some(g) && thumb_grip(g) { return grabbed_thumb(app, g).is_some() }
-    thumb_target(app, x, y).is_some()
+    strip_page(app, x, y, .Track).is_some()
 }
 
-// Each poll ages the transient scrollbars. A grabbed thumb, or a visible one
-// under the tracked pointer, stays. Returns whether the bars need a repaint.
+// Each poll ages the transient scrollbars. A grabbed thumb, or a track under
+// the tracked pointer, keeps them. Returns whether the bars need a repaint.
 priv fn tick_scrollbars(mut app: Editor, e: Event) -> bool {
     let classic = e.arg == .ClassicScroll
     // The polled location can disagree with native events, so hover follows them.

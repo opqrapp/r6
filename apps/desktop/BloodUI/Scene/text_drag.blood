@@ -28,7 +28,7 @@ priv fn text_scroll_velocity(app: Editor, y: f64) -> f64 {
     if y < app.bounds.y && app.scroll > 0.0 {
         return std.f64.max(-48.0, (y - app.bounds.y) * 0.5 - 3.0)
     }
-    if y > bottom && app.scroll + app.bounds.h < app.layout.height {
+    if y > bottom && app.scroll < scroll_limit(app.layout, app.bounds.h, page_end(app.docs[app.active])) {
         return std.f64.min(48.0, (y - bottom) * 0.5 + 3.0)
     }
     0.0

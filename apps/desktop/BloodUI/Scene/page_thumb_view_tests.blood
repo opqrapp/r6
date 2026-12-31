@@ -4,21 +4,21 @@ test "View thumb picks clip the twelve point zone and prefer the preview over ov
     let bounds = area(18.25, 43.5, 120.0, 80.0)
     let rect = area(131.25, 39.5, 4.0, 32.0)
     let pages: Vec<PageThumb> = [PageThumb { op: .BodyThumb, document: 1, bounds, rect }]
-    assert pick_page_thumb(pages, 126.0, 43.5).is_none()
-    assert pick_page_thumb(pages, 126.25, 43.25).is_none()
-    let assert .Some(body) = pick_page_thumb(pages, 126.25, 43.5)
+    assert pick_page_thumb(pages, 126.0, 43.5, .Thumb).is_none()
+    assert pick_page_thumb(pages, 126.25, 43.25, .Thumb).is_none()
+    let assert .Some(body) = pick_page_thumb(pages, 126.25, 43.5, .Thumb)
     assert body.op == .BodyThumb
-    assert pick_page_thumb(pages, 138.25, 43.5).is_none()
-    assert pick_page_thumb(pages, 126.25, 71.5).is_none()
+    assert pick_page_thumb(pages, 138.25, 43.5, .Thumb).is_none()
+    assert pick_page_thumb(pages, 126.25, 71.5, .Thumb).is_none()
     let narrow = area(130.25, 43.5, 8.0, 24.0)
     pages.push(PageThumb { op: .SheetThumb, document: 2, bounds: narrow, rect })
-    let assert .Some(sheet) = pick_page_thumb(pages, 130.25, 43.5)
+    let assert .Some(sheet) = pick_page_thumb(pages, 130.25, 43.5, .Thumb)
     assert sheet.op == .SheetThumb
     pages.push(PageThumb { op: .PreviewThumb, document: 3, bounds: narrow, rect })
-    let assert .Some(front) = pick_page_thumb(pages, 130.25, 43.5)
+    let assert .Some(front) = pick_page_thumb(pages, 130.25, 43.5, .Thumb)
     assert front.op == .PreviewThumb
-    let assert .Some(left) = pick_page_thumb(pages, 130.0, 43.5)
-    let assert .Some(below) = pick_page_thumb(pages, 130.25, 67.5)
+    let assert .Some(left) = pick_page_thumb(pages, 130.0, 43.5, .Thumb)
+    let assert .Some(below) = pick_page_thumb(pages, 130.25, 67.5, .Thumb)
     assert left.op == .BodyThumb && below.op == .BodyThumb
 }
 

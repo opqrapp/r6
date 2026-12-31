@@ -29,13 +29,14 @@ priv fn scene_content(app: Editor) -> (Vec<Draw>, Vec<Part>) {
     }
     for sheet in app.others {
         let top = sheet_scroll_top(app.shell, sheet)
+        let height = scroll_height(sheet.layout, sheet.bounds.h, page_end(app.docs[sheet.index]))
         let first = out.len()
         if sheet.local is .Some(input) {
             draw_page(mut out, input, sheet.layout, sheet.bounds,
-                      sheet.bounds.x, sheet.scroll, false, false, false, show, top)
+                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top)
         } else {
             draw_page(mut out, app.docs[sheet.index].input, sheet.layout, sheet.bounds,
-                      sheet.bounds.x, sheet.scroll, false, false, false, show, top)
+                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top)
         }
         if sheet.pane == app.shell.active && document_finding(app.shell) {
             let search: view DocumentFind = app.shell.doc_find
@@ -51,8 +52,9 @@ priv fn scene_content(app: Editor) -> (Vec<Draw>, Vec<Part>) {
     let body_focus = !overlay_mode(app.shell) && !shortcut_has_focus(app.shell)
     if editable_area(app) {
         let first = out.len()
+        let height = scroll_height(app.layout, app.bounds.h, page_end(app.docs[app.active]))
         draw_page(mut out, app.docs[app.active].input, app.layout, app.bounds,
-                  origin_x(app), app.scroll, app.focused && !app.shell.controls.active && (app.active == 0 || body_focus), app.blink && app.docs[app.active].parked.is_none(), app.active == 0, show)
+                  origin_x(app), app.scroll, height, app.focused && !app.shell.controls.active && (app.active == 0 || body_focus), app.blink && app.docs[app.active].parked.is_none(), app.active == 0, show)
         if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
         if document_finding(app.shell) || app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) || (overlay_mode(app.shell) && app.active == 0) {
             for i in first..out.len() {

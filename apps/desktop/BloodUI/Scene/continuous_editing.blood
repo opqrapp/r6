@@ -70,8 +70,7 @@ priv fn install_slide(mut app: Editor, reply: SlideReply, op: StoreOp) -> bool n
         let y = app.layout.lines[fragment_at(app.layout, at)].y + dy
         set_scroll(mut app, y)
     } else if op == .SlideBack || op == .SlideEnd {
-        let height = app.layout.height
-        set_scroll(mut app, height)
+        show_page_end(mut app)
     }
     true
 }

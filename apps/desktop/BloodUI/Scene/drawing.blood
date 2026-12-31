@@ -46,7 +46,7 @@ priv fn highlights(mut out: Vec<Draw>, layout: Layout, range: Span, visible: Spa
 }
 
 priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box, origin: f64,
-                  scroll: f64, focused: bool, blink: bool, field: bool, show_scroll: bool, scroll_top: f64 = 0.0) {
+                  scroll: f64, height: f64, focused: bool, blink: bool, field: bool, show_scroll: bool, scroll_top: f64 = 0.0) {
     if layout.lines.is_empty() || bounds.w <= 0.0 || bounds.h <= 0.0 { return }
     if input.base.filtered_empty {
         out.push(Draw { rect: area(bounds.x + 20.0, bounds.y + 31.0, bounds.w - 40.0, 0.0),
@@ -101,7 +101,7 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
     }
     // Page draws are relative to origin, which is bounds.x wherever a scrollbar shows.
     let page = area(0.0, bounds.y, bounds.w, bounds.h)
-    if show_scroll && !field && thumb_rect(page, layout.height + scroll_top, scroll + scroll_top) is .Some(rect) {
+    if show_scroll && !field && thumb_rect(page, height + scroll_top, scroll + scroll_top) is .Some(rect) {
         out.push(Draw { rect, radius: 2.0, color: MUTED })
     }
     for j in begin..out.len() {

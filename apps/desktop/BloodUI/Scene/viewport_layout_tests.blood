@@ -95,7 +95,7 @@ test "viewport layout invalidates old suffix after an edit, resize and compositi
         reflow(mut app)
         let full = all_fragments(app)
         set_scroll(mut app, 1000000.0)
-        assert app.scroll == full.height - app.bounds.h
+        assert app.scroll == last_edge(full)
         compare_prefix(app, full)
     }
 }

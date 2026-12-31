@@ -1,0 +1,51 @@
+namespace outline
+
+// The editor scrolls past the last line, as VS Code does, until that visual line
+// meets the page top. The boundary is the one row_edges draws, so no ink, guide
+// or code box of the row above shows, and a wrapped last line sits flush.
+// A one-fragment page, an unmeasured suffix and a section before the document's
+// end keep the content height, so continuous scrolling still loads the next section.
+priv fn raised_top(layout: Layout, end: bool) -> Option<f64> {
+    let n = layout.lines.len()
+    if !end || n < 2 || layout.resume.row != 0 { return .None }
+    let (top, _) = row_edges(layout.lines[n - 1], true, layout.font)
+    .Some(top)
+}
+
+// The largest offset before the zero floor. It is the raised top itself, never
+// (top + h) - h, so a flush wrapped line keeps box.y >= scroll in reveal_offset.
+// A last image taller than the page still scrolls to its bottom.
+priv fn scroll_end(layout: Layout, h: f64, end: bool) -> f64 {
+    let natural = layout.height - h
+    let .Some(top) = raised_top(layout, end) else { return natural }
+    std.f64.max(natural, top)
+}
+
+priv fn scroll_limit(layout: Layout, h: f64, end: bool) -> f64 {
+    std.f64.max(0.0, scroll_end(layout, h, end))
+}
+
+// Thumbs measure the same range as a page height.
+priv fn scroll_height(layout: Layout, h: f64, end: bool) -> f64 {
+    let .Some(top) = raised_top(layout, end) else { return layout.height }
+    std.f64.max(layout.height, top + h)
+}
+
+priv fn page_end(doc: Buffer) -> bool { !doc.section || doc.at_last }
+
+// Measure the whole page, then show its end at the bottom. Only scrolling
+// further raises the last line to the top.
+priv fn show_page_end(mut app: Editor) needs { GlyphMeasure } {
+    ensure_layout(mut app, THUMB_END, 0)
+    let end = scroll_limit(app.layout, app.bounds.h, false)
+    set_scroll(mut app, end)
+}
+
+// The caret keeps a margin inside the page without pushing past the content end.
+// Beyond that end a visible caret stays put, so typing on a last line raised to
+// the top leaves the page still.
+priv fn reveal_offset(scroll: f64, box: Box, h: f64, natural: f64, margin: f64) -> f64 {
+    if scroll > natural && box.y >= scroll { return scroll }
+    let below = std.f64.min(box.y + box.h + margin - h, natural)
+    std.f64.min(std.f64.max(scroll, below), box.y - margin)
+}
