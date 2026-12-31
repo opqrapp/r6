@@ -1,0 +1,87 @@
+namespace outline
+
+// Observe exactly what the window receives when the preflight discovers a
+// workspace from another device and asks for a catalog before registration.
+priv fn check_creation_during_refresh(mut b: Backend, other: str)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages,
+            FindText, WorktreeFixture } fails { Issue } {
+    let before = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert before.spaces.len() == 2
+    let doc = b.selected
+    let .Ok(menu) = try std.json.decode<PanelState>(creation_choices(mut b, doc)?) else { fail invalid_entry() }
+    assert menu.rows.len() == 1
+    let query = PanelRequest { window: 1, panel: .Workspace, command: .CreateWorkspace,
+                               target: arg_value(menu.rows[0].a), text: "추가 공간", ranges: [] }
+    let _ = call_desktop(mut b, .Panel, doc, .None, std.json.encode(query))?
+    let during: Option<Catalog> = .None
+    for _ in 0..1000 {
+        WorktreeFixture.pause()
+        poll_library(mut b)?
+        let data = call_desktop(mut b, .PollPanel, doc, .Panel(.Workspace))?
+        let .Ok(reply) = try std.json.decode<PanelState>(data) else { fail invalid_entry() }
+        if reply.pending {
+            if !reply.refreshAccess { continue }
+            let refreshed = read_catalog(call_desktop(mut b, .Catalog)?)?
+            assert refreshed.activeSpace == before.activeSpace && refreshed.accessRevision != before.accessRevision
+            assert refreshed.spaces.len() == 3 && remote_key(b, other)? != 0
+            for row in refreshed.spaces { assert row.name != query.text }
+            during = .Some(move refreshed)
+            continue
+        }
+        let .Some(previous) = during else { fail invalid_entry() }
+        let next = read_catalog(call_desktop(mut b, .Catalog)?)?
+        assert reply.switched && next.spaces.len() == 4 && next.workspace == query.text
+        assert align_workspace_rows(previous, mut next)
+        for i in 0..previous.spaces.len() { assert next.spaces[i].id == previous.spaces[i].id }
+        assert next.spaces[3].id == next.activeSpace && !b.admin.refresh_after_worker && b.refresh == 0
+        return
+    }
+    fail worker_error()
+}
+
+test "early organization selection keeps the launch lookup and creation publishes only the registered header" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages,
+              FindText, WorktreeFixture, ServerFixture, HTTP } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        fixture_start(mut f)?
+        let suite = "com.opqrapp.r6.dev.${uuid()}"
+        let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+        let api = fixture_account(f, f.token, "Early")?
+        let b = Backend { suite: suite.clone(), next_id: fixture_worker(), phase: "opening", api: api.clone(), profile: account_me(api)? }
+        defer { stop_backend(mut b); WorktreeFixture.clear(std.bytes.of_str(suite)) }
+        start_library(mut b, app)?
+        wait_for_catalog(mut b)?
+        let company = b.library.starter_company.clone()
+        let team = remote_detail(b.available, company)?.org.clone()
+        stop_backend(mut b)
+        b.suite = suite.clone()
+        b.phase = "opening"
+        b.api = api.clone()
+        b.profile = account_me(api)?
+        start_library(mut b, app)?
+        let launch = b.refresh
+        let home = b.active
+        assert launch != 0 && home != 0 && b.available.is_empty()
+        let target = space_handle(mut b, team)
+        let chosen = admin_request(mut b, .SwitchOrganization, target, "")?
+        assert chosen.switched && b.active == 0 && b.organization == team && b.refresh == launch
+        wait_for_catalog(mut b)?
+        let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
+        assert listed.activeOrganization == target && listed.activeSpace == 0
+        assert listed.spaces.len() == 1 && listed.spaces[0].id == remote_key(b, company)?
+
+        // An open verifies just one workspace. A full lookup must still follow.
+        let other = published_team_space(f, api, b.profile.personal, "다른 기기")?
+        refresh_catalog(mut b)?
+        let personal = space_handle(mut b, b.profile.personal)
+        let back = admin_request(mut b, .SwitchOrganization, personal, "")?
+        assert back.switched && b.active == home && b.admin.refresh_after_worker
+        wait_for_catalog(mut b)?
+        assert remote_key(b, other)? != 0 && b.active == home
+
+        let added = published_team_space(f, api, b.profile.personal, "새 원격 공간")?
+        refresh_catalog(mut b)?
+        check_creation_during_refresh(mut b, added)?
+    }
+}
