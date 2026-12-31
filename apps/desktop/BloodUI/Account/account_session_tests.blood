@@ -46,3 +46,32 @@ test "session expiry in an empty organization window locks the user of another w
         check_session_expiry()
     }
 }
+
+priv fn revoked_editor(discard: bool)
+    needs { Workers, AuthHost, SQLite, Defaults, Disk, RankEntropy } fails { Issue } {
+    let b = expired_session(true)
+    b.owners.insert(7, 5)
+    let _ = backend_tabs(mut b, .EditingDocuments, 0, "[7]")?
+    forfeit_space(mut b, 5)
+    assert b.documents.is_empty() && !b.owners.contains(7) && b.selected == 0
+    // The same buffer is still dirty in the other window. Only a changed
+    // editor report (after the user discarded it) releases the account.
+    if discard { let _ = backend_tabs(mut b, .EditingDocuments, 0, "[]")? }
+    assert !account_poll(mut b)?
+    if discard {
+        assert b.auth.locked.is_empty()
+        assert finish_account_login(mut b, "save", session_login(ACCOUNT_BOB))?
+    } else {
+        assert b.auth.locked == ACCOUNT_ALICE && b.phase == "locked"
+        assert (try finish_account_login(mut b, "save", session_login(ACCOUNT_BOB))) is .Err(error) && error.code == 401
+        assert finish_account_login(mut b, "save", session_login(ACCOUNT_ALICE))?
+    }
+}
+
+test "session expiry keeps the account of a revoked editor until its pending text is discarded" {
+    provide { Workers, AuthHost, SQLite, Defaults, Disk, RankEntropy } {
+        for discard in [false, true] {
+            if (try revoked_editor(discard)) is .Err(issue) { std.test.fail_msg(issue.message) }
+        }
+    }
+}

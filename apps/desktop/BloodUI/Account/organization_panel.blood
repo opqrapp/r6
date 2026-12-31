@@ -176,7 +176,10 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         -> str needs { SQLite, Workers, AuthHost, RankEntropy, Disk, Defaults } fails { Issue } {
     if reply.error is .Some(issue) {
         let error = remote_error(issue)
-        if issue.code == 401 { account_expire(mut b, b.selected != 0) }
+        if issue.code == 401 {
+            stop_jobs(mut b)
+            account_expire(mut b, b.selected != 0)
+        }
         return error
     }
     if reply.created is .Some(group) {

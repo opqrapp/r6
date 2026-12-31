@@ -18,6 +18,14 @@ priv fn account_login_fixture()
     worktree_saved_login(mut b)?
     let .Err(issue) = try account_me(api) else { fail invalid_account() }
     assert issue.code == 401
+    // The organization profile arrived before logout, but its follow-up list did not.
+    let .Err(expired) = try organization_library(api) else { fail invalid_account() }
+    assert expired.code == 401
+    let pending = expired_session(true)
+    let reply = OrganizationResult { error: .Some(expired.clone()) }
+    let space = Workspace { id: "", name: "", root: "", db: 0 }
+    let _ = organization_accept(mut pending, space, move reply)?
+    assert pending.phase == "locked" && pending.auth.locked == ACCOUNT_ALICE && pending.api.user.is_empty()
 }
 
 test "live account login restores Google profile and edits the first document before safe logout" {

@@ -160,7 +160,6 @@ priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Wor
             let _ = b.retained.remove(key)
             let _ = b.documents.remove(key)
             let _ = b.versions.remove(key)
-            let _ = b.editing.remove(key)
         }
     }
     for i in 0..b.spaces.len() {

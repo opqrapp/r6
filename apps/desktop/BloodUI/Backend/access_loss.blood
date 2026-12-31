@@ -71,7 +71,6 @@ priv fn forfeit_space(mut b: Backend, key: u64) needs { Workers } {
         let _ = b.parked.remove(handle)
         let _ = b.retained.remove(handle)
         let _ = b.versions.remove(handle)
-        let _ = b.editing.remove(handle)
         if b.selected == handle { b.selected = 0 }
     }
     let _ = b.parked_spaces.remove(key)

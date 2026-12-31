@@ -170,10 +170,12 @@ priv fn organization_action(key: u64, task: OrganizationTask, action: Organizati
 
 // A fresh profile travels with the workspace list, so a new membership arrives
 // with its workspaces. A failed list read still returns the profile.
-priv fn organization_library(key: u64, api: AccountAPI) -> Option<LibraryReply> needs { HTTP, Workers } {
-    if worker_cancelled(key) { return .None }
+priv fn organization_library(api: AccountAPI) -> Option<LibraryReply> needs { HTTP } fails { Issue } {
     let list = LibraryReply {}
-    if (try library_refresh(api, mut list)) is .Err(_) { return .None }
+    if (try library_refresh(api, mut list)) is .Err(issue) {
+        if issue.code == 401 { fail issue.clone() }
+        return .None
+    }
     .Some(move list)
 }
 
@@ -187,7 +189,7 @@ priv fn run_organization_task(key: u64, task: OrganizationTask) -> OrganizationR
             let .Some(action) = task.action else { fail account_http_failure(404, []) }
             result = organization_action(key, task, action)?
         }
-        if result.profile.is_some() { result.library = organization_library(key, task.api) }
+        if result.profile.is_some() && !worker_cancelled(key) { result.library = organization_library(task.api)? }
         return result
     }
     if task.query.panel == .Sharing { return sharing_panel(key, task)? }

@@ -31,6 +31,8 @@ priv struct Backend {
     parked: Map<u64, DesktopDocument> = Map.new<u64, DesktopDocument>()
     retained: Map<u64, DesktopDocument> = Map.new<u64, DesktopDocument>()
     documents: Map<u64, DesktopDocument> = Map.new<u64, DesktopDocument>()
+    // Only the editor can release an unsaved or marked buffer. Its workspace
+    // handle can be forfeited before the next EditingDocuments report.
     editing: Set<u64> = Set.new<u64>()
     saving: u64 = 0
     write: Option<StagedWrite> = .None
