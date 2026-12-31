@@ -6,7 +6,7 @@ static NSPasteboardType const explorerType = @"com.opqrapp.pado.explorer";
 @implementation HGInputView (ExplorerClipboard)
 
 - (BOOL)canEditExplorer:(HGAction)action {
-    uint64_t focus = hg_query(self.handle, 28);
+    uint64_t focus = hg_query(self.handle, HGExplorerScope);
     if (!focus) return NO;
     if (focus >= 4) return focus == 4 && action == HGSelectAll;
     if (action == HGCopy || action == HGCut) return focus >= 2;
@@ -18,20 +18,20 @@ static NSPasteboardType const explorerType = @"com.opqrapp.pado.explorer";
 
 - (BOOL)performExplorerEdit:(HGAction)action {
     if (action != HGCopy && action != HGCut && action != HGPaste && action != HGSelectAll) return NO;
-    if (!hg_query(self.handle, 28)) return NO;
+    if (!hg_query(self.handle, HGExplorerScope)) return NO;
     if (![self canEditExplorer:action]) { NSBeep(); return YES; }
     if (action == HGSelectAll) {
-        [self send:(HGEvent){.op = 553} text:nil];
+        [self send:(HGEvent){.op = HGSelectAllFiles} text:nil];
         return YES;
     }
     NSPasteboard *board = NSPasteboard.generalPasteboard;
     if (action == HGPaste) {
         NSString *marker = [board stringForType:explorerType];
-        if (!marker.length || ![self send:(HGEvent){.op = 552} text:marker]) NSBeep();
+        if (!marker.length || ![self send:(HGEvent){.op = HGPasteFiles} text:marker]) NSBeep();
         return YES;
     }
     NSString *marker = NSUUID.UUID.UUIDString;
-    if (![self send:(HGEvent){.op = action == HGCopy ? 550 : 551} text:marker]) {
+    if (![self send:(HGEvent){.op = action == HGCopy ? HGCopyFiles : HGCutFiles} text:marker]) {
         NSBeep();
         return YES;
     }
@@ -40,7 +40,7 @@ static NSPasteboardType const explorerType = @"com.opqrapp.pado.explorer";
         [board clearContents];
         if ([board writeObjects:@[item]]) return YES;
     }
-    [self send:(HGEvent){.op = 554} text:nil];
+    [self send:(HGEvent){.op = HGCancelFiles} text:nil];
     NSBeep();
     return YES;
 }

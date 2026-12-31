@@ -1,26 +1,14 @@
 #import <AppKit/AppKit.h>
 #import "outline.h"
+#import "CommandArguments.h"
+#import "CommandQueries.h"
 
 // hg_action uses UTF-16 offsets and flipped content coordinates in points.
-typedef NS_ENUM(uint64_t, HGAction) {
-    HGSelect = 1, HGMark, HGInsert, HGFinish, HGCancel, HGUndo, HGRedo, HGNewline,
-    HGDeleteBackward = 12, HGDeleteForward, HGMove, HGSelectAll,
-    HGResize, HGFocus, HGBlink, HGScroll, HGMouseDown, HGDrag, HGMouseUp,
-    HGVisualMove, HGTab, HGDeleteTo, HGCut, HGPaste, HGCopy,
-    HGPoll = 30, HGAutosave, HGStart, HGStop, HGClearEffect, HGDragTick = 39
-};
-
 typedef struct {
     HGAction op;
     uint64_t a, b, c, d;
     double x, y;
 } HGEvent;
-
-typedef NS_ENUM(uint64_t, HGQuery) {
-    HGSelectionStart, HGSelectionLength, HGMarkedStart, HGMarkedLength,
-    HGCanUndo, HGCanRedo, HGLength, HGActiveEnd, HGBlinkDelay, HGDocument, HGReady,
-    HGDirty, HGEffect, HGField, HGWritable, HGNight
-};
 
 @interface HGInputView : NSView <NSTextInputClient>
 @property (nonatomic, readonly) uint64_t handle;
@@ -48,7 +36,7 @@ typedef NS_ENUM(uint64_t, HGQuery) {
 @end
 
 @interface HGInputView (Commands) <NSMenuItemValidation>
-- (NSString *)textForKey:(uint64_t)key;
+- (NSString *)textForKey:(HGTextKey)key;
 - (BOOL)prepareWordQuery;
 - (BOOL)handleCommand:(SEL)selector;
 - (void)rowClipboard:(NSMenuItem *)item;
@@ -108,7 +96,7 @@ HGInputView *explorerDestination(HGInputView *source, HGEvent *event, NSPoint pr
 HGInputView *pollTarget(HGInputView *view);
 BOOL flushWorkspaceWindows(void);
 void closeWorkspaceWindows(void);
-void syncWorkspaceWindows(HGInputView *view, uint64_t op);
+void syncWorkspaceWindows(HGInputView *view, HGAction op);
 
 @interface HGInputView (ExplorerClipboard)
 - (BOOL)canEditExplorer:(HGAction)action;

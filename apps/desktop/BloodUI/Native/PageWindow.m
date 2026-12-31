@@ -2,7 +2,8 @@
 #import "InputView.h"
 #import "R6Pages.h"
 
-extern uint64_t dp_service(uint64_t, uint64_t, uint64_t, const uint8_t *, size_t);
+#import "StoreCodes.h"
+#import "StoreArguments.h"
 
 @interface R6PageWindow : NSWindowController <NSWindowDelegate, NSTextViewDelegate, NSMenuItemValidation>
 @property(nonatomic, strong) R6Pages *pages;
@@ -25,7 +26,8 @@ UTType *pageFileType(void) {
 BOOL checkPagePath(NSURL *url, BOOL textSource) {
     if (locked) return NO;
     NSData *path = [url.path dataUsingEncoding:NSUTF8StringEncoding];
-    if (url.isFileURL && path.length && dp_service(714, textSource ? 2 : 1, 0, path.bytes, path.length)) return YES;
+    HGPathKind kind = textSource ? HGPathText : HGPathPages;
+    if (url.isFileURL && path.length && dp_service(HGStoreCheckPath, kind, 0, path.bytes, path.length)) return YES;
     NSAlert *alert = [NSAlert new];
     alert.messageText = textSource ? @"독립된 .txt 파일을 선택하세요." : @"독립된 .r6pages 파일을 선택하세요.";
     alert.informativeText = @"다른 버전의 전용 폴더와 파일 링크는 사용할 수 없습니다.";
@@ -243,7 +245,7 @@ void setPageWindowsLocked(BOOL value) {
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (_destination || locked) return NO;
-    if (item.action == @selector(performCommand:)) return item.tag == 101 || item.tag == 140;
+    if (item.action == @selector(performCommand:)) return item.tag == HGCloseTab || item.tag == HGSave;
     if (item.action != @selector(performEdit:)) return YES;
     NSTextView *editor = (NSTextView *)self.window.firstResponder;
     if (![editor isKindOfClass:NSTextView.class]) return NO;
@@ -257,8 +259,8 @@ void setPageWindowsLocked(BOOL value) {
 }
 
 - (void)performCommand:(NSMenuItem *)sender {
-    if (sender.tag == 101) [self.window performClose:nil];
-    if (sender.tag == 140) [self savePage:sender];
+    if (sender.tag == HGCloseTab) [self.window performClose:nil];
+    if (sender.tag == HGSave) [self savePage:sender];
 }
 
 - (void)performEdit:(NSMenuItem *)sender {

@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "StoreArguments.h"
 #import <ImageIO/ImageIO.h>
 
 // The workspace resolves and authorizes the asset path before either call.
@@ -91,13 +92,14 @@ size_t dp_image_bytes(uint64_t key, uint8_t *out, size_t capacity) {
 }
 
 // Serialize decoding when a cancelled paste is followed immediately by another.
-uint64_t dp_image_check(const uint8_t *bytes, size_t length, uint64_t kind) {
+uint64_t dp_image_check(const uint8_t *bytes, size_t length, HGPictureKind kind) {
     static dispatch_once_t once;
     static NSObject *lock;
     dispatch_once(&once, ^{ lock = [NSObject new]; });
     @synchronized(lock) {
         @autoreleasepool {
-            NSString *type = kind == 1 ? UTTypePNG.identifier : kind == 2 ? UTTypeJPEG.identifier : UTTypeTIFF.identifier;
+            NSString *type = kind == HGPicturePNG ? UTTypePNG.identifier :
+                             kind == HGPictureJPEG ? UTTypeJPEG.identifier : UTTypeTIFF.identifier;
             NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:length freeWhenDone:NO];
             CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
             if (!source) return 0;

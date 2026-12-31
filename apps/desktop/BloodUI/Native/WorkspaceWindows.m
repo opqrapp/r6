@@ -53,7 +53,7 @@ void registerWorkspace(HGInputView *view) {
 
 HGInputView *pollTarget(HGInputView *source) {
     if (source != primary || !detached.count) return source;
-    uint64_t owner = hg_query(source.sessionHandle, 27);
+    uint64_t owner = hg_query(source.sessionHandle, HGPanelOwner);
     if (owner != UINT64_MAX) return detached[@(owner)].view ?: primary;
     for (HGWorkspaceWindow *child in detached.allValues) {
         if (child.window.keyWindow || child.window.attachedSheet) return child.view;
@@ -85,7 +85,7 @@ static HGInputView *showTarget(HGInputView *source, uint64_t target) {
     HGInputView *view = [[HGInputView alloc] initWithFrame:bounds handle:session];
     if (!view) {
         // The tab is still live. Return it to the primary window before closing.
-        if (hg_action(session,270,0,0,0,0,0,0,(const uint8_t *)"",0))
+        if (hg_action(session,HGDetachTab,0,0,0,0,0,0,(const uint8_t *)"",0))
             hg_close_window(session,target);
         NSBeep();
         return nil;
@@ -115,16 +115,16 @@ static void refreshView(HGInputView *view) {
     [view paint];
 }
 
-void syncWorkspaceWindows(HGInputView *source, uint64_t op) {
+void syncWorkspaceWindows(HGInputView *source, HGAction op) {
     if (refreshing || !primary || source.sessionHandle != primary.sessionHandle) return;
     uint64_t handle = source.sessionHandle;
-    uint64_t target = hg_query(handle, 22);
+    uint64_t target = hg_query(handle, HGWindowTarget);
     if (target == UINT64_MAX && !detached.count) return;
     if (source.handle && source.hasMarkedText) return;
     if (op == HGBlink || op == HGResize || op == HGScroll || op == HGDrag) return;
     refreshing = YES;
     if (target != UINT64_MAX) {
-        hg_action(handle, 38, 0, 0, 0, 0, 0, 0, (const uint8_t *)"", 0);
+        hg_action(handle, HGCancelDrag, 0, 0, 0, 0, 0, 0, (const uint8_t *)"", 0);
         HGInputView *view = showTarget(source, target);
         [view.window makeKeyAndOrderFront:nil];
         [view.window makeFirstResponder:view];
@@ -135,7 +135,7 @@ void syncWorkspaceWindows(HGInputView *source, uint64_t op) {
             child.removing = YES;
             [child.window close];
             [primary.window makeKeyAndOrderFront:nil];
-        } else if (!hg_query(handle,24) && !hg_query(handle,13)) {
+        } else if (!hg_query(handle,HGTabCount) && !hg_query(handle,HGField)) {
             [child.window performClose:nil];
         } else if (child.view != source) {
             refreshView(child.view);
@@ -170,7 +170,7 @@ void syncWorkspaceWindows(HGInputView *source, uint64_t op) {
 - (void)previewTabDrag:(NSEvent *)event {
     static __weak HGInputView *previous;
     static HGTabPreview *preview;
-    uint64_t tab = event ? hg_query(self.handle, 26) : 0;
+    uint64_t tab = event ? hg_query(self.handle, HGDraggedTab) : 0;
     NSPoint p = NSZeroPoint;
     HGInputView *view = tab ? [self tabDestination:event point:&p] : nil;
     if (previous && previous != view && previous != self && hg_tab_hover(previous.handle, 0, 0, 0)) [previous paint];
@@ -183,7 +183,7 @@ void syncWorkspaceWindows(HGInputView *source, uint64_t op) {
     previous = view;
     hg_use_window(self.sessionHandle, self.workspaceID);
     if (tab && !view) {
-        BOOL moves = self.workspaceID && hg_query(self.handle,24) == 1;
+        BOOL moves = self.workspaceID && hg_query(self.handle,HGTabCount) == 1;
         if (moves && (self.window.styleMask & NSWindowStyleMaskFullScreen)) return;
         if (!preview) preview = [HGTabPreview new];
         [preview showTab:tab from:self at:[self.window convertPointToScreen:event.locationInWindow]];
@@ -192,24 +192,24 @@ void syncWorkspaceWindows(HGInputView *source, uint64_t op) {
 
 - (BOOL)finishTabDrag:(NSEvent *)event {
     [self previewTabDrag:nil];
-    uint64_t tab = hg_query(self.handle, 26);
+    uint64_t tab = hg_query(self.handle, HGDraggedTab);
     if (!tab) return YES;
     NSPoint p;
     HGInputView *view = [self tabDestination:event point:&p];
     if (!view) {
-        hg_action(self.handle, 38, 0, 0, 0, 0, 0, 0, NULL, 0);
-        if (self.workspaceID && hg_query(self.handle, 24) == 1) {
+        hg_action(self.handle, HGCancelDrag, 0, 0, 0, 0, 0, 0, NULL, 0);
+        if (self.workspaceID && hg_query(self.handle, HGTabCount) == 1) {
             positionTabWindow(self, [self.window convertPointToScreen:event.locationInWindow], nil);
         } else {
             self.tabDropPoint = [NSValue valueWithPoint:[self.window convertPointToScreen:event.locationInWindow]];
-            [self send:(HGEvent){.op=270,.a=tab} text:nil];
+            [self send:(HGEvent){.op=HGDetachTab,.a=tab} text:nil];
             self.tabDropPoint = nil;
         }
         return YES;
     }
     BOOL moved = hg_drop_tab(self.handle, tab, view.workspaceID, p.x, p.y);
     [self paint];
-    if (moved) syncWorkspaceWindows(self, 270);
+    if (moved) syncWorkspaceWindows(self, HGDetachTab);
     // An invalid drop is still a completed gesture, never a second mouse-up.
     return YES;
 }

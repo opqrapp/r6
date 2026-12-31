@@ -27,7 +27,7 @@ static NSAccessibilityRole nativeRole(uint64_t role) {
 @implementation HGInputView (ControlAccess)
 - (NSArray<HGControlElement *> *)controlElements {
     if (!self.window.visible || !self.sessionHandle) return @[];
-    NSData *json = [[self textForKey:71] dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *json = [[self textForKey:HGTextControls] dataUsingEncoding:NSUTF8StringEncoding];
     if (!json || json.length > 4 * 1024 * 1024) return @[];
     NSArray *parts = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
     if (![parts isKindOfClass:NSArray.class] || parts.count > 1024) return @[];
@@ -38,7 +38,7 @@ static NSAccessibilityRole nativeRole(uint64_t role) {
         element.owner = self;
         element.accessibilityParent = self;
         uint64_t role = [part[@"role"] unsignedLongLongValue];
-        BOOL menuItem = [part[@"op"] unsignedLongLongValue] == 611;
+        BOOL menuItem = [part[@"op"] unsignedLongLongValue] == HGPaneItem;
         element.accessibilityRole = menuItem ? NSAccessibilityMenuItemRole : nativeRole(role);
         if (role == 5 && ![part[@"op"] unsignedLongLongValue]) element.accessibilityRole = NSAccessibilityStaticTextRole;
         element.accessibilityLabel = part[@"label"];
@@ -49,7 +49,7 @@ static NSAccessibilityRole nativeRole(uint64_t role) {
         NSRect rect = NSMakeRect([part[@"x"] doubleValue], [part[@"y"] doubleValue],
                                  [part[@"w"] doubleValue], [part[@"h"] doubleValue]);
         element.accessibilityFrame = [self.window convertRectToScreen:[self convertRect:rect toView:nil]];
-        element.activation = (HGEvent){.op = 661, .a = index++, .b = [part[@"op"] unsignedLongLongValue],
+        element.activation = (HGEvent){.op = HGActivateControl, .a = index++, .b = [part[@"op"] unsignedLongLongValue],
             .c = [part[@"a"] unsignedLongLongValue], .d = [part[@"b"] unsignedLongLongValue]};
         [children addObject:element];
     }
@@ -66,7 +66,7 @@ static NSAccessibilityRole nativeRole(uint64_t role) {
 }
 
 - (id)accessibilityFocusedUIElement {
-    if (hg_query(self.handle, 73) == 1 || hg_pane_menu_state(self.handle)) {
+    if (hg_query(self.handle, HGControlsActive) == 1 || hg_pane_menu_state(self.handle)) {
         for (NSAccessibilityElement *child in self.controlElements) {
             if (child.accessibilityFocused) return child;
         }
@@ -78,33 +78,33 @@ static NSAccessibilityRole nativeRole(uint64_t role) {
     NSEventModifierFlags options = NSEventModifierFlagCommand | NSEventModifierFlagControl |
                                    NSEventModifierFlagShift | NSEventModifierFlagOption;
     if (event.keyCode == 125 && (event.modifierFlags & options) == NSEventModifierFlagOption &&
-        (hg_query(self.handle, 73) == 1 || hg_query(self.handle, 28) != 0)) {
-        return [self send:(HGEvent){.op = 660, .a = 9} text:nil];
+        (hg_query(self.handle, HGControlsActive) == 1 || hg_query(self.handle, HGExplorerScope) != 0)) {
+        return [self send:(HGEvent){.op = HGControlKey, .a = HGControlMenu} text:nil];
     }
     if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))
         return NO;
-    BOOL active = hg_query(self.handle, 73) == 1;
+    BOOL active = hg_query(self.handle, HGControlsActive) == 1;
     if ((event.keyCode == 115 || event.keyCode == 119) && hg_pane_menu_state(self.handle)) {
-        [self send:(HGEvent){.op = 660, .a = event.keyCode == 115 ? 5 : 6} text:nil];
+        [self send:(HGEvent){.op = HGControlKey, .a = event.keyCode == 115 ? HGControlFirst : HGControlLast} text:nil];
         NSAccessibilityPostNotification(self, NSAccessibilityFocusedUIElementChangedNotification);
         return YES;
     }
     if (event.keyCode != 97 && !active) return NO;
-    uint64_t key;
+    HGControlNavigation key;
     switch (event.keyCode) {
-        case 97: case 48: key = event.modifierFlags & NSEventModifierFlagShift ? 2 : 1; break;
-        case 124: case 125: key = 3; break;
-        case 123: case 126: key = 4; break;
-        case 115: key = 5; break;
-        case 119: key = 6; break;
-        case 36: case 76: case 49: key = 7; break;
-        case 53: key = 8; break;
+        case 97: case 48: key = event.modifierFlags & NSEventModifierFlagShift ? HGControlPreviousGroup : HGControlNextGroup; break;
+        case 124: case 125: key = HGControlNext; break;
+        case 123: case 126: key = HGControlPrevious; break;
+        case 115: key = HGControlFirst; break;
+        case 119: key = HGControlLast; break;
+        case 36: case 76: case 49: key = HGControlActivate; break;
+        case 53: key = HGControlCancel; break;
         default:
-            [self send:(HGEvent){.op = 660, .a = 8} text:nil];
+            [self send:(HGEvent){.op = HGControlKey, .a = HGControlCancel} text:nil];
             return NO;
     }
-    if (key == 7 && event.isARepeat) return YES;
-    BOOL moved = [self send:(HGEvent){.op = 660, .a = key} text:nil];
+    if (key == HGControlActivate && event.isARepeat) return YES;
+    BOOL moved = [self send:(HGEvent){.op = HGControlKey, .a = key} text:nil];
     if (moved) NSAccessibilityPostNotification(self, NSAccessibilityFocusedUIElementChangedNotification);
     return active || moved;
 }

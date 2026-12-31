@@ -23,13 +23,13 @@ static NSString *singleImage(NSPasteboard *board) {
 // read only when the user actually invokes the paste command.
 - (void)refreshPaletteImage {
     if (!objc_getAssociatedObject(self, &ticketKey) && singleImage(NSPasteboard.generalPasteboard))
-        hg_action(self.handle, 689, 0, 0, 0, 0, 0, 0, NULL, 0);
+        hg_action(self.handle, HGPalettePaste, 0, 0, 0, 0, 0, 0, NULL, 0);
 }
 
 - (BOOL)canPastePicture:(NSPasteboard *)board {
     return !objc_getAssociatedObject(self, &ticketKey) && hg_query(self.handle, HGWritable) &&
            hg_query(self.handle, HGDocument) && !hg_query(self.handle, HGField) &&
-           !hg_query(self.handle, 20) && singleImage(board) != nil;
+           !hg_query(self.handle, HGIsFileWindow) && singleImage(board) != nil;
 }
 
 - (BOOL)cancelPicture {
@@ -69,8 +69,8 @@ static NSString *singleImage(NSPasteboard *board) {
             view.window.subtitle = error ?: @"";
             if (error || view.window.firstResponder != view || !NSEqualRanges(where, view.selectedRange) ||
                 hg_query(view.handle, HGDocument) != document || view.hasMarkedText) return;
-            if (![view send:(HGEvent){.op = 623, .a = key, .b = document} text:nil])
-                view.window.subtitle = [view textForKey:4] ?: @"편집 위치나 권한이 바뀌었습니다.";
+            if (![view send:(HGEvent){.op = HGInsertImage, .a = key, .b = document} text:nil])
+                view.window.subtitle = [view textForKey:HGTextMessage] ?: @"편집 위치나 권한이 바뀌었습니다.";
         });
     if (!ticket) { self.window.subtitle = @"이미지는 128 MiB까지 편집 가능한 문서에 붙여넣을 수 있습니다."; return; }
     objc_setAssociatedObject(self, &ticketKey, @(ticket), OBJC_ASSOCIATION_RETAIN_NONATOMIC);

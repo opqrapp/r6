@@ -1,11 +1,12 @@
 #ifdef R6_BLOOD_UNIT
 #import <Foundation/Foundation.h>
+#import "StoreArguments.h"
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 extern void dp_image_register(uint64_t, NSData *);
 
 // Generate deterministic bytes without opening AppKit or the system pasteboard.
-bool dp_fixture_image(uint64_t key, uint64_t kind, uint64_t count, bool large) {
+bool dp_fixture_image(uint64_t key, HGPictureKind kind, uint64_t count, bool large) {
     @autoreleasepool {
         if (!count) { dp_image_register(key, nil); return true; }
         CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
@@ -16,7 +17,8 @@ bool dp_fixture_image(uint64_t key, uint64_t kind, uint64_t count, bool large) {
         CGImageRef image = CGBitmapContextCreateImage(context);
         CGContextRelease(context);
         if (!image) return false;
-        NSString *type = kind == 1 ? UTTypePNG.identifier : kind == 2 ? UTTypeJPEG.identifier : UTTypeTIFF.identifier;
+        NSString *type = kind == HGPicturePNG ? UTTypePNG.identifier :
+                         kind == HGPictureJPEG ? UTTypeJPEG.identifier : UTTypeTIFF.identifier;
         NSMutableData *data = [NSMutableData data];
         CGImageDestinationRef output = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data,
                                                                         (__bridge CFStringRef)type, count, NULL);
