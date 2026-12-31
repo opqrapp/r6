@@ -1,0 +1,77 @@
+namespace outline
+
+priv fn next_text_edit(seed: SyncOperation) -> SyncOperation needs { RankEntropy } {
+    let edit = seed.clone()
+    edit.seed = false
+    edit.operation = uuid()
+    edit.changes[0].base = .Some(seed.operation.clone())
+    edit.changes[0].rows[0] = sample_sync_row("수정")
+    edit
+}
+
+test "only a single plain edit in place can reuse the checked entry tree" {
+    provide { SQLite, RankEntropy } {
+        let db = test_sync_db()?
+        defer { assert sql_close(db) }
+        let seed = sample_sync_operation()
+        seed.changes[0].rows[0] = sample_sync_row("원본")
+        receive_sync(db, event_for(seed, 1)?, SyncFiles {})?
+        let edit = next_text_edit(seed)
+        let plan = rebase_plan(db, edit)?
+        assert plain_sync_edit(db, edit, plan)?
+        assert !plain_sync_edit(db, edit, RebasePlan { positions: [1] })?
+        assert !plain_sync_edit(db, edit, RebasePlan { legacy: true })?
+        let moved = edit.clone()
+        moved.changes[0].name = "이름 변경"
+        assert !plain_sync_edit(db, moved, plan)?
+        moved.changes[0].name = seed.changes[0].name.clone()
+        moved.changes[0].parent = .Some(TEST_SYNC_DOC)
+        assert !plain_sync_edit(db, moved, plan)?
+        assert (try receive_sync(db, event_for(moved, 2)?, SyncFiles {})) is .Err(_)
+        let row = edit.clone()
+        row.changes[0].rows[0].rank = "9"
+        assert !plain_sync_edit(db, row, plan)?
+        row.changes[0].rows[0].rank = "8"
+        row.changes[0].rows[0].parent = .Some(TEST_SYNC_ID)
+        assert !plain_sync_edit(db, row, plan)?
+        assert (try receive_sync(db, event_for(row, 2)?, SyncFiles {})) is .Err(_)
+        let linked = edit.clone()
+        linked.changes[0].rows[0].content[0].href = .Some("https://example.org/")
+        assert !plain_sync_edit(db, linked, plan)?
+        receive_sync(db, event_for(linked, 2)?, SyncFiles {})?
+        let remove_link = next_text_edit(linked)
+        assert !plain_sync_edit(db, remove_link, plan)?
+        receive_sync(db, event_for(remove_link, 3)?, SyncFiles {})?
+        assert db_rows(db, TEST_SYNC_DOC)?[0].content == [text_part("수정")]
+        assert db_revision(db, TEST_SYNC_DOC)? == 3 && sync_cursor(db)? == 3
+        edit.changes.push(seed.changes[0].clone())
+        assert !plain_sync_edit(db, edit, plan)?
+    }
+}
+
+test "plain receive preserves version, sequence, row checks and rollback before a valid retry" {
+    provide { SQLite, RankEntropy } {
+        let db = test_sync_db()?
+        defer { assert sql_close(db) }
+        let seed = sample_sync_operation()
+        seed.changes[0].rows[0] = sample_sync_row("원본")
+        receive_sync(db, event_for(seed, 1)?, SyncFiles {})?
+        let edit = next_text_edit(seed)
+        let wrong = edit.clone()
+        wrong.changes[0].base = .Some(uuid())
+        assert (try receive_sync(db, event_for(wrong, 2)?, SyncFiles {})) is .Err(issue) && issue.code == 409
+        assert (try receive_sync(db, event_for(edit, 3)?, SyncFiles {})) is .Err(_)
+        let invalid = edit.clone()
+        invalid.changes[0].rows[0].content = [text_part("잘못된\n본문")]
+        assert (try receive_sync(db, event_for(invalid, 2)?, SyncFiles {})) is .Err(_)
+        assert sync_cursor(db)? == 1 && db_revision(db, TEST_SYNC_DOC)? == 1
+        assert sync_version(db, TEST_SYNC_DOC)? == .Some(seed.operation.clone())
+        assert db_rows(db, TEST_SYNC_DOC)?[0].content == [text_part("원본")]
+        edit.changes[0].rows[0].crdt = .Some(row_spans(sample_sync_row("수정")))
+        assert plain_sync_edit(db, edit, rebase_plan(db, edit)?)?
+        receive_sync(db, event_for(edit, 2)?, SyncFiles {})?
+        assert db_rows(db, TEST_SYNC_DOC)?[0].content == [text_part("수정")]
+        assert sync_cursor(db)? == 2 && db_revision(db, TEST_SYNC_DOC)? == 2
+        assert sync_version(db, TEST_SYNC_DOC)? == .Some(edit.operation.clone())
+    }
+}

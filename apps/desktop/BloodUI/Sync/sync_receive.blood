@@ -133,6 +133,29 @@ priv fn apply_sync_document(db: u64, item: SyncChange, files: SyncFiles, mut ref
     if item.base.is_some() { let _ = db_bump(db, item.id)? }
 }
 
+// Under the receipt writer lock, an in-place plain row edit preserves the
+// previously validated tree. Count all entries conservatively and let
+// db_entries exclude archives near the limit.
+priv fn plain_sync_edit(db: u64, op: SyncOperation, plan: RebasePlan) -> bool needs { SQLite } fails { Issue } {
+    if op.seed || op.archived.is_some() || op.changes.len() != 1 || !op.assets.is_empty() ||
+       plan.legacy || !plan.positions.is_empty() { return false }
+    let item: view SyncChange = op.changes[0]
+    if item.kind != "document" || item.base.is_none() || item.asset.is_some() ||
+       item.rows.len() != 1 || !item.removed.is_empty() { return false }
+    let row: view SyncRow = item.rows[0]
+    if row.position.is_some() || row.content.len() != 1 || row.content[0].text.is_none() ||
+       part_attributes(row.content[0]) != (StoredPart { kind: "text" }) { return false }
+    let sql = r#"SELECT r.content,(SELECT count(*) FROM entries)
+        FROM entries e JOIN rows r ON r.document_id=e.id
+        WHERE e.id=? AND e.kind='document' AND e.name=? AND e.parent IS ?
+          AND r.id=? AND r.parent_id IS ? AND r.rank=?
+          AND NOT EXISTS(SELECT 1 FROM row_links WHERE row_id=r.id)
+          AND NOT EXISTS(SELECT 1 FROM row_assets WHERE row_id=r.id)"#
+    let prior = db_query(db, sql, [.Some(item.id.clone()), .Some(item.name.clone()), item.parent.clone(),
+                                   .Some(row.id.clone()), row.parent.clone(), .Some(row.rank.clone())])?
+    prior.len() == 1 && prior[0].number(1)? <= SYNC_MAX_ENTRIES.to_i64() && plain_record(prior[0].string(0)?).is_some()
+}
+
 priv fn apply_remote(db: u64, op: SyncOperation, files: SyncFiles) needs { SQLite, RankEntropy } fails { Issue } {
     let sql = "SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE operation=?)"
     if db_one(db, sql, [.Some(op.operation.clone())])?.number(0)? != 0 { fail sync_conflict() }
@@ -142,6 +165,7 @@ priv fn apply_remote(db: u64, op: SyncOperation, files: SyncFiles) needs { SQLit
     install_sync_files(db, op.assets, files)?
     let referenced = Set.new<str>()
     let plan = rebase_plan(db, op)?
+    let plain = plain_sync_edit(db, op, plan)?
     let replay = !plan.positions.is_empty() && !plan.legacy
     let boundary: Option<SyncBoundary> = .None
     if replay {
@@ -161,7 +185,7 @@ priv fn apply_remote(db: u64, op: SyncOperation, files: SyncFiles) needs { SQLit
         if plan.legacy { set_sync_version(db, item.id, rebase_legacy(db, item, op)?)? }
         else { set_sync_version(db, item.id, op.operation)? }
     }
-    if db_entries(db)?.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
+    if !plain && db_entries(db)?.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
     for item in op.changes {
         if item.kind == "document" && (!item.rows.is_empty() || !item.removed.is_empty() || item.base.is_none()) {
             apply_sync_document(db, item, files, mut referenced)?
