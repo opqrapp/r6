@@ -21,10 +21,11 @@ priv struct ShortcutEvent {
 // A narrow window can hide one column or collapse a split to its active tool.
 priv fn search_panel_visible(app: Editor) -> bool {
     let s: view Shell = app.shell
-    if !tool_visible(s, 3) { return false }
+    let search = sidebar_tool(.Search)
+    if !tool_visible(s, search) { return false }
     let body = pane_bounds(s, app.width, app.height)
-    for item in stack_layout(s, app.width, body, s.dock.other.icons.contains(3)) {
-        if item.a == .Value(3) { return true }
+    for item in stack_layout(s, app.width, body, s.dock.other.icons.contains(search)) {
+        if item.a == .Value(search) { return true }
     }
     false
 }
