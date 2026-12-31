@@ -2,7 +2,10 @@ namespace deskui
 
 priv fn button_colors(p: Palette, kind: ui.kit.ButtonKind, theme: Theme) -> (ui.Color, ui.Color, ui.Color) {
     if theme.is_figma() {
-        if kind is .Primary { return (theme.focus_color(), solid(FIGMA_PRIMARY_INK), ui.Color.clear()) }
+        if kind is .Primary {
+            let fill = theme.figma_primary_rgb()
+            return (solid(fill), p.control_mark, ui.Color.clear())
+        }
         if kind is .Secondary { return (ui.Color.clear(), p.ink, theme.figma_secondary_edge()) }
     }
     let shape: ButtonKind = match kind {

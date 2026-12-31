@@ -31,11 +31,12 @@ pub fn switch<Msg>(
                 else if checked { theme.focus_color() }
                 else if figma { p.border }
                 else { p.muted }
+            let contrast = theme is .Figma { increase_contrast: true }
             let track = v.style(ui.Style {
                 corners: .Capsule
                 bg: .Some(color)
-                border_w: if mac { 0.5 } else { 0.0 }
-                border: .Some(p.ink.with_alpha(0.12))
+                border_w: if contrast { 1.0 } else if mac { 0.5 } else { 0.0 }
+                border: .Some(if contrast { p.ink } else { p.ink.with_alpha(0.12) })
                 pad: ui.Insets { left: knob.x, top: knob.y, right: size.w - knob.x - knob.w, bottom: knob.y }
                 focus_for: owner
             })
