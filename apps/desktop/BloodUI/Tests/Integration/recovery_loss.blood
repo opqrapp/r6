@@ -246,6 +246,9 @@ priv fn exercise_recovery_windows()
     assert call_desktop(mut b, .BindWindow, mine, .Value(r1), "$d1")? == "1" && b.active == r1 && b.parked_spaces.contains(r2)
     assert current_space(b)?.root == plan_copy.path && current_space(b)?.recovery
     assert call_desktop(mut b, .OpenDocument, d1)?.contains("R1 입력")
+    check_comparison_result(mut b, d1, r1, "R1 입력")?
+    let primary_notes = remote_key(b, notes.id)?
+    check_comparison_result(mut b, d1, primary_notes, "기록 문서")?
     // The plan is refused: R1's window lists its organization and R2's keeps its copy.
     assert call_desktop(mut b, .BindWindow, mine, .Value(start), "0")? == "1" && b.active == start
     b.revoked = remote_key(b, plan.id)?

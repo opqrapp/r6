@@ -45,7 +45,10 @@ priv fn search_fetch_work(key: u64, payload: str) -> str needs { Workers, Disk, 
 priv fn find_destination(mut b: Backend, doc: FindDocument)
     -> Workspace needs { Disk, SQLite, RankEntropy, Defaults } fails { Issue } {
     let key = 0u64
+    // Only other workspaces come here. As in authorized_find_source, their
+    // comparison copies are not search sources even with the same remote ID.
     for candidate in b.spaces {
+        if candidate.recovery { continue }
         if find_source_id(candidate) == doc.workspace && org_matches(b, candidate) {
             if key != 0 { fail find_revoked() }
             key = candidate.key
