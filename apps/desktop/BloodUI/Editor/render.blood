@@ -91,10 +91,11 @@ priv fn draw_run(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64,
     draw_text_part(mut out, line, width, y, style, cursor, end, marks, linked, ink)
 }
 
-priv fn draw_fragment(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64, hovered: bool, last: bool) {
+priv fn draw_fragment(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64, hovered: bool, last: bool,
+                      theme: deskui.ThemeStyle = .Desk) {
     let style = line.style
     if style == CODE_STYLE {
-        if line.first { draw_code_header(mut out, line, width, y) }
+        if line.first { draw_code_header(mut out, line, width, y, theme) }
         let w = std.f64.max(1.0, width - line.gutter.left - EDITOR_INSET)
         let rect = area(line.gutter.left, y, w, line.h + if last { 1.0 } else { 0.0 })
         out.push(Draw { rect, color: BLOCK_SURFACE, body: true })

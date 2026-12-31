@@ -258,6 +258,12 @@ test "completed counts belong to direct visible parents even with partially hidd
         app.hidden_hint_width = 110.0
         let out = Vec.new<Draw>()
         draw_hidden_hint(mut out, app)
+        assert out.len() == 2 && out[1].text == "완료 항목 2개 숨김"
+        assert out[0].rect.h == 24.0 && out[0].color == UI3_MENU_SURFACE
+        assert out[1].face == hint_face(.Figma) && out[1].color == UI3_MENU_INK
+        app.shell.theme.style = .Desk
+        out.clear()
+        draw_hidden_hint(mut out, app)
         assert out.len() == 3 && out[2].text == "완료 항목 2개 숨김"
         assert set_completed_filter(mut app.docs[1].input, false)
         layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)

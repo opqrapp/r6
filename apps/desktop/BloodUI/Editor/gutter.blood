@@ -135,7 +135,7 @@ priv fn draw_marker(mut out: Vec<Draw>, line: Fragment, y: f64, hovered: bool) {
 
 priv fn draw_checkbox(mut out: Vec<Draw>, x: f64, y: f64, checked: bool) {
     if checked {
-        out.push(Draw { rect: area(x - 8.5, y - 8.5, 17.0, 17.0), color: ACCENT, radius: 4.0, body: true })
+        out.push(Draw { rect: area(x - 8.5, y - 8.5, 17.0, 17.0), color: PRIMARY, radius: 4.0, body: true })
         out.push(Draw {
             rect: area(x - 6.0, y - 6.0, 12.0, 12.0), color: ON_ACCENT, symbol: "checkmark", body: true
         })

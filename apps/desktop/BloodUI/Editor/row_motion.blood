@@ -74,7 +74,7 @@ priv fn capture_rows(app: Editor, caret: Option<Box>) -> RowCapture {
     let input: view Input = app.docs[app.active].input
     let rows = viewport_rows(app)
     let draws = Vec.new<Draw>()
-    draw_page(mut draws, input, app.layout, app.bounds, app.bounds.x, app.scroll, app.layout.height, false, false, false, false)
+    draw_page(mut draws, input, app.layout, app.bounds, app.bounds.x, app.scroll, app.layout.height, false, false, false, false, 0.0, 0, app.shell.theme.style)
     if app.motion.rows is .Some(previous) {
         let p = row_progress(previous, app.motion.now)
         for i in 0..rows.len() {

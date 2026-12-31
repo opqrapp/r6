@@ -62,3 +62,18 @@ test "deleting a custom rule affects only the draft until Save and supports canc
     assert shell_command(mut s, .Setting, .DeleteRule, value_arg(n)) && shell_command(mut s, .Setting, .SaveRules, .None)
     assert s.replacements == defaults
 }
+
+test "UI3 replacement sources stay literal and only Save is a primary action" {
+    let s = shell_fixture()
+    assert shell_command(mut s, .Setting, .EditReplacements, .None)
+    let f = shell_frame(s, 780.0, 480.0)
+    let source = for d in f.draws {
+        if d.text == "->" { break d.size == 11.0 && d.face == 4 }
+    } else { false }
+    let save = for d in f.draws {
+        if d.text == "저장" { break d.widget is .Button { kind: .Primary } }
+    } else { false }
+    assert source && save
+    let hit = for h in f.hits { if h.a == .SaveRules { break h.rect.h == 30.0 } } else { false }
+    assert hit
+}

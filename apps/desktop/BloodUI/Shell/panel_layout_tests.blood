@@ -5,6 +5,7 @@ priv fn assert_panel_line(frame: ShellFrame, row: Box, text: str, line: Box, siz
         if draw.text != text || !within(row, draw.rect.x, draw.rect.y) { continue }
         let .Some(clip) = draw.clip else { assert false; return }
         assert clip.x == row.x + PANEL_TEXT_X && clip.y == line.y && clip.h == line.h
+        assert draw.face == (if line.y == document_title_box(row).y { 20 } else { 19 })
         assert draw.size == size && clip.y + clip.h <= row.y + row.h
         return
     }
@@ -29,7 +30,7 @@ test "space and search panels leave the entire middle column for writing" {
     assert dismiss.y + dismiss.h * 0.5 == search.y + TITLE_BAR_HEIGHT * 0.5
     let row = tree_row(frame, .FindResult, 0)
     assert row.h == DOCUMENT_ROW_HEIGHT
-    assert_panel_line(frame, row, "오늘 할 일", document_title_box(row), PANEL_TITLE_SIZE)
-    assert_panel_line(frame, row, "오전 산책", document_body_box(row), PANEL_BODY_SIZE)
+    assert_panel_line(frame, row, "오늘 할 일", document_title_box(row), 11.0)
+    assert_panel_line(frame, row, "오전 산책", document_body_box(row), 11.0)
     assert_panel_line(frame, row, "개인 › 기록", document_meta_box(row), PANEL_META_SIZE)
 }

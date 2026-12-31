@@ -27,7 +27,7 @@ priv fn begin_link(mut app: Editor, value: str) {
 priv fn measure_link(mut s: Shell) needs { GlyphMeasure } {
     let .Some(link) = std.mem.replace(mut s.format.link, .None) else { return }
     let value = if s.query.len() > 2048 { 760.0 }
-                else { GlyphMeasure.caption(std.bytes.of_str(s.query), 15.0, 0) }
+                else { GlyphMeasure.caption(std.bytes.of_str(s.query), navigation_size(s.theme.style, 15.0), 0) }
     let fixed = if link.removable { 196.0 } else { 120.0 }
     link.width = std.f64.clamp(std.f64.ceil(value + fixed), 380.0, 760.0)
     s.format.link = .Some(link)
@@ -59,7 +59,7 @@ priv fn draw_link(mut f: ShellFrame, s: Shell, bounds: Box) {
     f.parts.clear()
     f.group = 91
     popover_surface(mut f, r, 14.0)
-    fill_shell(mut f, inset_box(r, 0.5), MATERIAL_POPUP, 13.5)
+    if f.style != .Figma { fill_shell(mut f, inset_box(r, 0.5), MATERIAL_POPUP, 13.5) }
     let side = if width < 260.0 { 28.0 } else { 36.0 }
     let left = area(r.x + 4.0, r.y + 4.0, side, 36.0)
     let right = area(r.x + r.w - 4.0 - side, r.y + 4.0, side, 36.0)
@@ -76,13 +76,14 @@ priv fn draw_link(mut f: ShellFrame, s: Shell, bounds: Box) {
     input_surface(mut f, input, true)
     f.field = .Some(input)
     if s.query.is_empty() {
-        caption(mut f, area(input.x + 8.0, input.y, input.w - 16.0, input.h), "https://", 15.0, MUTED, false, false)
+        caption(mut f, area(input.x + 8.0, input.y, input.w - 16.0, input.h), "https://", navigation_size(f.style, 15.0), MUTED, false, false)
     }
     if link.error {
         let top = if y + 70.0 <= bounds.y + bounds.h { y + 46.0 } else { y - 26.0 }
         let error = area(r.x, top, r.w, 24.0)
         fill_shell(mut f, error, MATERIAL_POPUP, 6.0)
-        caption(mut f, error, "올바른 웹 주소를 입력하세요.", 12.0, INK, false, true)
+        let ink = if f.style == .Figma { BROWSE_ERROR } else { INK }
+        caption(mut f, error, "올바른 웹 주소를 입력하세요.", navigation_size(f.style, 12.0), ink, false, true)
     }
     show_focus(mut f, s.controls)
     for i in first..f.draws.len() { f.draws[i].floating = true }

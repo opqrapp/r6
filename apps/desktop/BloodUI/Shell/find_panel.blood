@@ -140,13 +140,13 @@ priv fn find_input_box(mut f: ShellFrame, s: Shell, box: Box, current: bool) {
     let label = area(input.x + 5.0, input.y, input.w - 5.0, input.h)
     if active { f.field = .Some(input) }
     else {
-        caption(mut f, label, term, PANEL_TITLE_SIZE, BROWSE_INK, false, false)
+        caption(mut f, label, term, navigation_size(f.style), BROWSE_INK, false, false)
         let target = area(box.x, box.y, box.w - reserve, box.h)
         part(mut f, Hit { rect: target, op: .Search, b: if current { .KeepSearchScope } else { .None } }, "검색어 입력", BUTTON, false, true)
     }
     if term.is_empty() {
         let hint = if current { "현재 문서에서 찾기" } else { "제목과 본문 검색" }
-        caption(mut f, label, hint, PANEL_BODY_SIZE, BROWSE_META, false, false)
+        caption(mut f, label, hint, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_META, false, false)
     } else {
         let clear = area(box.x + box.w - 26.0, box.y + 2.0, 24.0, 24.0)
         icon_button(mut f, clear, "xmark.circle.fill", .ClearSearch, .None, false)
@@ -186,7 +186,7 @@ priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
     let next = top + FIND_TOOL_HEIGHT
     if summary.is_empty() { return next }
     let clear = area(x, next, right - x, FIND_TOOL_HEIGHT)
-    caption(mut f, area(x, next, clear.w - 24.0, clear.h), summary, PANEL_BODY_SIZE, BROWSE_TINT, false, false)
+    caption(mut f, area(x, next, clear.w - 24.0, clear.h), summary, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_TINT, false, false)
     symbol(mut f, area(right - 24.0, next, 24.0, clear.h), "xmark.circle.fill", 13.0, BROWSE_NOTE)
     part(mut f, Hit { rect: clear, op: .ResetSearchOptions }, "검색 옵션 해제", BUTTON, false, true)
     next + FIND_TOOL_HEIGHT
@@ -197,7 +197,7 @@ priv fn find_list(mut f: ShellFrame, s: Shell, r: Box, documents: bool) {
     if !s.find.notice.is_empty() || s.find.pending {
         let text = if s.find.pending { "검색 중…" } else { s.find.notice.clone() }
         let notice = area(r.x + PANEL_TEXT_X, r.y, r.w - 2.0 * PANEL_TEXT_X, PANEL_ROW_HEIGHT)
-        caption(mut f, notice, text, PANEL_BODY_SIZE, BROWSE_NOTE, false, false)
+        caption(mut f, notice, text, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_NOTE, false, false)
         rect.y += PANEL_ROW_HEIGHT
         rect.h -= PANEL_ROW_HEIGHT
         if rect.h <= 0.0 || s.find.rows.is_empty() { return }

@@ -24,7 +24,7 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
     let show = scrollbars_shown(app)
     if frame.peek is .Some(rect) {
         if app.shell.find.peek is .Some(p) {
-            draw_find_page(mut out, p, rect, show)
+            draw_find_page(mut out, p, rect, show, app.shell.theme.style)
         }
     }
     for sheet in app.others {
@@ -33,10 +33,10 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
         let first = out.len()
         if sheet.local is .Some(input) {
             draw_page(mut out, input, sheet.layout, sheet.bounds,
-                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top)
+                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top, 0, app.shell.theme.style)
         } else {
             draw_page(mut out, app.docs[sheet.index].input, sheet.layout, sheet.bounds,
-                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top)
+                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top, 0, app.shell.theme.style)
         }
         if sheet.pane == app.shell.active && document_finding(app.shell) {
             let search: view DocumentFind = app.shell.doc_find
@@ -54,7 +54,7 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
         let first = out.len()
         let height = scroll_height(app.layout, app.bounds.h, page_end(app.docs[app.active]))
         draw_page(mut out, app.docs[app.active].input, app.layout, app.bounds,
-                  origin_x(app), app.scroll, height, app.focused && !app.shell.controls.active && (app.active == 0 || body_focus), app.blink && app.docs[app.active].parked.is_none(), app.active == 0, show, 0.0, hangul_end)
+                  origin_x(app), app.scroll, height, app.focused && !app.shell.controls.active && (app.active == 0 || body_focus), app.blink && app.docs[app.active].parked.is_none(), app.active == 0, show, 0.0, hangul_end, app.shell.theme.style)
         if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
         if document_finding(app.shell) || app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) || (overlay_mode(app.shell) && app.active == 0) {
             for i in first..out.len() {
