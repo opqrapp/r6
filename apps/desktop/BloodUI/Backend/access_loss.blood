@@ -41,6 +41,7 @@ priv fn recovery_copy(library: Library, profile: AccountProfile, space: Workspac
 // instead of reaching this store again.
 priv fn forfeit_space(mut b: Backend, key: u64) needs { Workers } {
     assert key != 0
+    let _ = b.catalogs.remove(key)
     // A background save writes this Mac's copy. Let it finish so the edit stays on disk.
     if b.saving != 0 && space_for(b, b.saving) == key {
         let id = b.saving

@@ -15,6 +15,9 @@ priv struct ExplorerSpace {
 
 @derive(std.Json)
 priv struct SpacePreview {
+    snapshotID: u64 = 0
+    reused: bool = false
+    leased: bool = false
     accessRevision: u64 = 0
     pending: bool = false
     refreshing: bool = false
@@ -26,6 +29,7 @@ priv struct SpacePreview {
 }
 
 priv struct SpaceTree {
+    projection: SpaceProjection = SpaceProjection {}
     restoring: ExplorerRestore = ExplorerRestore {}
     pendingStarter: u64 = 0
     openSpaces: Vec<u64> = []
@@ -203,6 +207,10 @@ priv fn preview_order(s: Shell, space: u64) -> Vec<u64> {
 
 // The service retains organization IDs for creation and permissions.
 // Only workspaces and their contents participate in navigation.
+priv fn preview_operation(kind: u64) -> CommandOp {
+    if kind == 2 { .PreviewCollection } else if kind == 1 { .PreviewDocument } else { .PreviewFile }
+}
+
 priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space: u64) {
     rows.push(ListedEntry { index, depth: 0, op: .SpaceHeader, space })
     if !space_open(s, space) { return }
@@ -215,7 +223,7 @@ priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space
     if s.spaceTree.previews.get_view(space) is .Some(preview) && !preview.pending && preview.error.is_empty() {
         for item in preview_rows(s, space) {
             let kind = preview.entries[item.index].kind
-            let op: CommandOp = if kind == 2 { .PreviewCollection } else if kind == 1 { .PreviewDocument } else { .PreviewFile }
+            let op = preview_operation(kind)
             rows.push(ListedEntry { depth: item.depth + 1, op, space, ..item })
         }
         return
@@ -224,6 +232,11 @@ priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space
 }
 
 priv fn space_rows(s: Shell) -> Vec<ListedEntry> {
+    if projected_tree(s) {
+        let order = Vec.with_capacity<ListedEntry>(s.spaceTree.projection.rows.len())
+        for row in s.spaceTree.projection.rows { order.push(projected_item(s, row)) }
+        return order
+    }
     let rows = Vec.new<ListedEntry>()
     if organization_unchosen(s) { return rows }
     if local_root(s) { append_workspace(mut rows, s, 0, s.catalog.activeSpace) }
@@ -235,6 +248,7 @@ priv fn space_rows(s: Shell) -> Vec<ListedEntry> {
 }
 
 priv fn space_tree_count(s: Shell) -> u64 {
+    if projected_tree(s) { return s.spaceTree.projection.rows.len() }
     space_rows(s).len()
 }
 

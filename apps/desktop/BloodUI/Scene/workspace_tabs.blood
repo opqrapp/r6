@@ -33,20 +33,23 @@ priv fn tab_access_ready(s: Shell) -> bool {
 }
 
 priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
+    install_switched_catalog(mut app, catalog.clone())
+}
+
+priv fn install_switched_catalog(mut app: Editor, move next: Catalog) needs { Store } {
     let selected = app.shell.catalog.selected
     let source = app.shell.catalog.activeSpace
-    let next = catalog.clone()
     let scroll = begin_space_switch(mut app, mut next)
     // Other windows stay in their workspace. A new workspace is listed in all of them.
     rescope_live(mut app, next)
     mark_scopes_stale(mut app)
-    app.shell.catalog = move next
+    let previous = std.mem.replace(mut app.shell.catalog, move next)
     app.shell.catalog.selected = selected
     resume_explorer_catalog(mut app)
     if scroll is .Some(anchor) {
         // RetainOpen can close the source immediately after opening the new document.
         if source != 0 && space_open(app.shell, source) {
-            let page = read_space_preview(app, source, .StartSpacePreview)
+            let page = previous_space_preview(app, mut previous)
             install_space_preview(mut app.shell.spaceTree, source, move page)
         }
         restore_tree_scroll(mut app.shell, anchor)
@@ -121,15 +124,12 @@ priv fn follow_tab_store(mut app: Editor) -> bool needs { Store } {
     }
     if app.switching || !save_all(mut app) { return false }
     preferences(mut app, true)
-    let (ok, data) = request(.FollowTab, id, .None, "")
-    if !ok {
-        app.shell.message = move data
+    let .Some(catalog) = switch_catalog(mut app, .FollowTab, id) else {
         app.writable = false
         return false
     }
-    let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return false }
     if foreign_catalog(app, catalog) { return keep_organization(mut app) }
-    adopt_space(mut app, catalog)
+    install_switched_catalog(mut app, move catalog)
     if !tab_access_ready(app.shell) { app.writable = false }
     refresh_open_search(mut app)
     true
@@ -148,14 +148,12 @@ priv fn show_empty_workspace(mut s: Shell, skip_reveal: bool) -> bool {
 }
 
 priv fn switch_workspace(mut app: Editor, jump: u64, skip_reveal: bool) -> bool needs { Store } {
-    let (ok, data) = request(.Catalog, 0, .None, "")
-    if !ok { app.shell.message = move data; return false }
-    let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return false }
+    let .Some(catalog) = switch_catalog(mut app, .Catalog, 0) else { return false }
     if foreign_catalog(app, catalog) { return keep_organization(mut app) }
     blur_field(mut app.shell)
-    adopt_space(mut app, catalog)
-    if jump != 0 { return true }
     let id = catalog.selected
+    install_switched_catalog(mut app, move catalog)
+    if jump != 0 { return true }
     if id == 0 { return show_empty_workspace(mut app.shell, skip_reveal) }
     if !load_buffer(mut app, id, false) { return false }
     let existing = local_tab(app.shell, id)

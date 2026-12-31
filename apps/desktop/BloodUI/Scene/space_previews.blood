@@ -49,7 +49,12 @@ priv fn preview_response(ok: bool, data: str) -> SpacePreview {
 }
 
 priv fn read_space_preview(app: Editor, space: u64, op: StoreOp) -> SpacePreview needs { Store } {
-    let (ok, data) = request(op, space, .Value(app.window), "")
+    let hint = ""
+    if op == .PollSpacePreview && app.shell.spaceTree.previews.get_view(space) is .Some(old) &&
+       old.refreshing && old.snapshotID != 0 && old.accessRevision == app.shell.catalog.accessRevision {
+        hint = std.text.show(old.snapshotID)
+    }
+    let (ok, data) = request(op, space, .Value(app.window), hint)
     let page = preview_response(ok, data)
     page.accessRevision = app.shell.catalog.accessRevision
     page.checkedAt = app.motion.now
@@ -77,7 +82,7 @@ priv fn refresh_preview(mut app: Editor, space: u64, op: StoreOp) -> bool needs 
 priv fn fold_preview(mut app: Editor, id: u64) -> bool needs { Store } {
     let .Some(page) = app.shell.spaceTree.previews.remove(id) else { return false }
     let keep = page.accessRevision == app.shell.catalog.accessRevision && !page.pending && page.error.is_empty()
-    if !keep || !page.recheck { let _ = request(.CancelSpacePreview, id, .Value(app.window), "") }
+    if !keep || !page.recheck || page.leased { let _ = request(.CancelSpacePreview, id, .Value(app.window), "") }
     if keep {
         page.detached = true
         app.shell.spaceTree.previews.insert(id, move page)
@@ -90,7 +95,7 @@ priv fn poll_open_preview(mut app: Editor, id: u64) -> bool needs { Store } {
     let op: StoreOp = .StartSpacePreview
     if app.shell.spaceTree.previews.get_view(id) is .Some(page) &&
        page.accessRevision == app.shell.catalog.accessRevision {
-        if !page.detached || page.recheck {
+        if !page.detached || (page.recheck && !page.leased) {
             // The server is the only change source for remote-only previews.
             // Retry transient failures on the same cadence, never every frame.
             let now = app.motion.now

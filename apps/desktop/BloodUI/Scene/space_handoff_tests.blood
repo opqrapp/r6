@@ -261,3 +261,24 @@ test "workspace creation cannot retain removed or restricted workspaces" {
     next.spaces[0].id = 16
     assert !align_workspace_rows(old, mut next)
 }
+
+test "workspace handoff reuses an unchanged poll and releases an offline preview when folded" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        let .Some(first) = app.shell.spaceTree.previews.remove(14) else { assert false; return }
+        first.snapshotID = 42
+        first.refreshing = true
+        app.shell.spaceTree.previews.insert(14, move first)
+        expect_store(.PollSpacePreview, 14, .None, "42")
+        reply_store(r#"{"snapshotID":42,"reused":true,"leased":true,"recheck":true}"#)
+        assert !poll_open_preview(mut app, 14)
+        assert preview_order(app.shell, 14) == [31]
+        expect_store(.CancelSpacePreview, 14, .None, "")
+        assert !fold_preview(mut app, 14)
+        expect_store(.StartSpacePreview, 14, .None, "")
+        reply_store(r#"{"snapshotID":43,"entries":[{"id":32,"parent":0,"kind":1,"name":"변경"}]}"#)
+        assert poll_open_preview(mut app, 14)
+        assert preview_order(app.shell, 14) == [32] && StoreScript.finish() == 0
+    }
+}

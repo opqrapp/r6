@@ -8,6 +8,7 @@ priv fn space_handle(mut b: Backend, id: str) -> u64 {
 priv fn release_spaces(mut b: Backend) needs { SQLite, Disk } {
     for space in b.spaces { release_choice(space) }
     b.spaces = []
+    b.catalogs = Map.new<u64, CatalogIndex>()
     b.active = 0
     b.selected = 0
     b.organization = ""
@@ -33,6 +34,7 @@ priv fn rebuild_choices(mut b: Backend) needs { Disk, SQLite } fails { Issue } {
             if old.id != fresh[i].id || old.org != fresh[i].org || old.root != fresh[i].root ||
                old.grant != fresh[i].grant { fail revision_conflict() }
             fresh[i].db = old.db
+            fresh[i].connection = old.connection.clone()
             fresh[i].lease = old.lease
             fresh[i].personal_id = old.personal_id.clone()
             fresh[i].personal_root = old.personal_root.clone()
@@ -69,6 +71,7 @@ priv fn rebuild_choices(mut b: Backend) needs { Disk, SQLite } fails { Issue } {
     let dropped = Vec.new<u64>()
     for old in b.spaces {
         if retained.contains(old.key) { continue }
+        let _ = b.catalogs.remove(old.key)
         release_choice(old)
         dropped.push(old.key)
     }

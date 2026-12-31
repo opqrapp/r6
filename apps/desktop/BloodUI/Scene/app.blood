@@ -217,6 +217,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     }
     app.shell.sections.clear()
     for doc in app.docs { if doc.section { app.shell.sections.push(doc.id) } }
+    prepare_space_projection(mut app.shell)
     let frame = shell_frame(app.shell, app.width, app.height)
     prepare_tab_titles(mut app.shell, frame)
     prepare_publication_path(mut app.shell, frame)

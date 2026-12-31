@@ -46,7 +46,7 @@ priv fn space_command(mut app: Editor, op: CommandOp, a: u64, b: u64) -> bool ne
         }
         return false
     }
-    if !preview_order(app.shell, b).contains(a) { return false }
+    if !visible_preview_item(app.shell, b, a) { return false }
     if op != .PreviewDocument && op != .PreviewFile { return false }
     space_panel(mut app, .PreviewItem, b, std.text.show(a))
 }

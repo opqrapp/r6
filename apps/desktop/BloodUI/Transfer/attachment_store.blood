@@ -84,19 +84,23 @@ priv fn explorer_attachment(mut b: Backend, space: Workspace, item: WorkspaceEnt
 priv fn attachment_labels(mut b: Backend, space: Workspace, item: WorkspaceEntry, handle: u64)
     -> str needs { Disk, SQLite, DocumentImages } fails { Issue } {
     let store = attachment_store(b, space, item, handle, false)?
-    let entries = db_explorer_entries(space)?
+    fresh_catalog_index(mut b, space)?
+    let entries = Vec.new<WorkspaceEntry>()
     let .Some(doc) = b.documents.remove(handle) else { fail revision_conflict() }
     if doc.session == 0 { doc.session = issue_id(mut b) }
     let targets = Map.new<str, u64>()
-    let index = workspace_index(entries)
     let seen = Set.new<u64>()
     for row in doc.tree.rows {
         for c in row.text.chars() {
             let scalar = c.to_u64()
             if scalar < DOCUMENT_TOKEN_START || scalar >= DOCUMENT_TOKEN_END || !seen.insert(scalar) { continue }
             let .Ok(part) = try attachment_symbol(doc, scalar) else { continue }
-            if part.file_id is .Some(id) && index.contains(id) && (space.grant.is_empty() || space.grant == id) {
-                targets.insert(id.clone(), handle_for(mut b, space.key, id))
+            if part.file_id is .Some(id) && !targets.contains(id) &&
+               b.catalogs.get_view(space.key) is .Some(cache) && cache.index.lookup(id) is .Some(link) {
+                entries.push(move link)
+                if space.grant.is_empty() || space.grant == id {
+                    targets.insert(id.clone(), handle_for(mut b, space.key, id))
+                }
             }
             if part.kind != "image" || doc.pictures.contains(scalar) { continue }
             let .Some(asset) = part.asset_id else { continue }

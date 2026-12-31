@@ -1,0 +1,146 @@
+namespace outline
+
+@derive(Eq)
+priv struct CatalogVersion {
+    connection: str
+    personal: u64
+    access: u64
+    owner: str
+    org: str
+    grant: str
+    guide: bool
+    changes: i64
+    writes: i64
+    private_changes: i64 = 0
+    private_writes: i64 = 0
+}
+
+// Before the first paint, keep storage order for the starter guide.
+// After it, keep the sorted rows and just the index for point reads.
+priv struct CatalogIndex {
+    version: CatalogVersion
+    snapshot: u64
+    index: Map<str, WorkspaceEntry>
+    unsorted: Vec<WorkspaceEntry>
+    rows: Option<Vec<Entry>> = .None
+    welcome: bool = false
+    first: u64 = 0
+}
+
+// SQLite's data_version counts commits by other connections. total_changes
+// also catches this connection's writes. Neither survives a reopen.
+priv fn catalog_version(b: Backend, space: Workspace) -> CatalogVersion needs { SQLite } fails { Issue } {
+    if space.db == 0 { fail invalid_entry() }
+    let version = CatalogVersion {
+        connection: space.connection.clone(), personal: space.personal_db, access: b.access_revision,
+        owner: b.api.user.clone(), org: space.org.clone(), grant: space.grant.clone(),
+        guide: space.default_space && !space.recovery,
+        changes: db_one(space.db, "PRAGMA data_version", [])?.number(0)?,
+        writes: db_one(space.db, "SELECT total_changes()", [])?.number(0)?
+    }
+    if space.personal_db != 0 {
+        version.private_changes = db_one(space.personal_db, "PRAGMA data_version", [])?.number(0)?
+        version.private_writes = db_one(space.personal_db, "SELECT total_changes()", [])?.number(0)?
+    }
+    version
+}
+
+priv fn fresh_catalog_index(mut b: Backend, space: Workspace) needs { Disk, SQLite } fails { Issue } {
+    let version = catalog_version(b, space)?
+    if b.catalogs.get_view(space.key) is .Some(cached) && cached.version == version { return }
+    // A sync writer may commit between the main and private reads.
+    for _ in 0..2 {
+        let unsorted = db_explorer_entries(space)?
+        let after = catalog_version(b, space)?
+        if version != after { version = move after; continue }
+        let index = workspace_index(unsorted)
+        retire_catalog(mut b, space.key)
+        let snapshot = issue_id(mut b)
+        b.catalogs.insert(space.key, CatalogIndex { version, snapshot, index, unsorted })
+        return
+    }
+    fail revision_conflict()
+}
+
+priv fn prepare_catalog_rows(mut b: Backend, space: Workspace) needs { Disk, SQLite, Defaults } fails { Issue } {
+    fresh_catalog_index(mut b, space)?
+    if b.catalogs.get_view(space.key) is .Some(cache) && cache.rows.is_some() { return }
+    let .Some(cache) = b.catalogs.remove(space.key) else { fail invalid_entry() }
+    let unsorted = std.mem.replace(mut cache.unsorted, [])
+    let (rows, welcome) = explorer_items(mut b, space, move unsorted)
+    for item in rows {
+        if item.kind == 1 { cache.first = item.id; break }
+    }
+    cache.welcome = welcome
+    cache.rows = .Some(move rows)
+    b.catalogs.insert(space.key, move cache)
+}
+
+priv fn catalog_rows(b: Backend, cache: CatalogIndex) -> Vec<Entry> fails { Issue } {
+    let .Some(rows) = cache.rows else { fail invalid_entry() }
+    let result = rows.clone()
+    for entry in mut result {
+        if cache.index.get_view(uuid_for(b, entry.id)) is .Some(item) {
+            entry.excerpt = if b.documents.get_view(entry.id) is .Some(doc) {
+                document_excerpt(doc, item, entry.heading)
+            } else { "" }
+        }
+    }
+    result
+}
+
+// A preview must continue checking the row actually clicked even after
+// another window replaces the live index or closes its connection.
+priv fn retire_catalog(mut b: Backend, key: u64) {
+    let .Some(old) = b.catalogs.remove(key) else { return }
+    for name in b.previews.keys() {
+        let .Some(page) = b.previews.get_view(name) else { continue }
+        if page.space != key || page.snapshot != old.snapshot || page.revision != b.access_revision { continue }
+        let .Some(job) = b.previews.remove(name) else { continue }
+        job.snapshot = 0
+        for item in old.index.values_view() {
+            if b.handles.lookup("$key:${item.id}") is .Some(handle) { job.captured.insert(handle, item.clone()) }
+        }
+        b.previews.insert(name.clone(), move job)
+    }
+}
+
+priv fn preview_from_catalog(mut b: Backend, space: Workspace, mut job: PreviewRead, hint: str, recheck: bool)
+    needs { Disk, SQLite, Defaults } fails { Issue } {
+    prepare_catalog_rows(mut b, space)?
+    let .Some(cache) = b.catalogs.get_view(space.key) else { fail invalid_entry() }
+    if cache.index.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
+    let reused = !hint.is_empty() && hint == "${cache.snapshot}"
+    let entries = if reused { Vec.new<Entry>() } else { catalog_rows(b, cache)? }
+    job.captured = Map.new<u64, WorkspaceEntry>()
+    job.local_guide = .None
+    job.snapshot = cache.snapshot
+    job.result = .Some(SpacePreview { snapshotID: cache.snapshot, leased: true, reused, entries, recheck })
+}
+
+// A cold preview used a read-only connection. Its SQLite counters cannot be
+// compared with the new writable connection. Validate the captured metadata
+// against the first live index before promoting its already sorted rows.
+priv fn index_preview_target(mut b: Backend, space: Workspace, window: u64) needs { Disk, SQLite } fails { Issue } {
+    fresh_catalog_index(mut b, space)?
+    let .Some(index) = b.catalogs.get_view(space.key) else { fail invalid_entry() }
+    if index.rows.is_some() { return }
+    let .Some(job) = b.previews.get_view("$window:${space.key}") else { return }
+    if job.revision != b.access_revision || job.space != space.key ||
+       job.local_guide != .Some(index.version.guide) || job.captured.len() != index.index.len() { return }
+    let .Some(page) = job.result else { return }
+    if page.snapshotID == 0 || page.entries.len() != job.captured.len() { return }
+    for old in job.captured.values_view() {
+        let .Some(now) = index.index.get_view(old.id) else { return }
+        if old != now { return }
+    }
+    let .Some(cache) = b.catalogs.remove(space.key) else { fail invalid_entry() }
+    cache.snapshot = page.snapshotID
+    cache.unsorted = []
+    cache.welcome = job.welcome
+    for row in page.entries {
+        if row.kind == 1 { cache.first = row.id; break }
+    }
+    cache.rows = .Some(page.entries.clone())
+    b.catalogs.insert(space.key, move cache)
+}

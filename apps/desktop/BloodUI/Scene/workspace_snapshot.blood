@@ -1,0 +1,72 @@
+namespace outline
+
+// The service validates the connection, both databases and access revision.
+// Only advertise snapshots which this window can actually promote to a catalog.
+priv fn offered_snapshots(s: Shell) -> str {
+    let known = Vec.new<u64>()
+    for space in s.catalog.spaces {
+        if s.spaceTree.previews.get_view(space.id) is .Some(page) && !page.pending &&
+           page.error.is_empty() && page.snapshotID != 0 && page.accessRevision == s.catalog.accessRevision {
+            known.push(page.snapshotID)
+        }
+    }
+    if known.is_empty() { "" } else { std.json.encode(known) }
+}
+
+priv fn matching_preview(s: Shell, next: Catalog) -> bool {
+    if next.snapshotID == 0 || !same_tree_owner(s.catalog, next) ||
+       s.catalog.accessRevision != next.accessRevision || !known_space(s, next.activeSpace) { return false }
+    let .Some(page) = s.spaceTree.previews.get_view(next.activeSpace) else { return false }
+    page.snapshotID == next.snapshotID && page.accessRevision == next.accessRevision &&
+        !page.pending && page.error.is_empty()
+}
+
+priv fn switch_catalog(mut app: Editor, op: StoreOp, id: u64) -> Option<Catalog> needs { Store } {
+    let (ok, data) = request(op, id, .None, offered_snapshots(app.shell))
+    if !ok { app.shell.message = move data; return .None }
+    let .Ok(next) = try std.json.decode<Catalog>(data) else { return .None }
+    if !next.reused || matching_preview(app.shell, next) { return .Some(move next) }
+    // FollowTab already changed the binding. A fallback only reads that binding.
+    let (loaded, full) = request(.Catalog, 0, .None, "")
+    if !loaded { app.shell.message = move full; return .None }
+    let .Ok(catalog) = try std.json.decode<Catalog>(full) else { return .None }
+    if catalog.reused { return .None }
+    .Some(move catalog)
+}
+
+// Only tab titles from other workspaces follow the tree. Never keep these
+// synthetic entries in an inactive preview or use them as navigation targets.
+priv fn promote_preview(mut tree: SpaceTree, mut next: Catalog) -> bool {
+    let .Some(page) = tree.previews.remove(next.activeSpace) else { return false }
+    if next.reused {
+        assert next.snapshotID != 0 && next.snapshotID == page.snapshotID
+        for title in next.entries {
+            assert title.parent == u64.MAX
+            page.entries.push(title.clone())
+        }
+        next.entries = move page.entries
+        next.reused = false
+    }
+    true
+}
+
+priv fn previous_space_preview(app: Editor, mut previous: Catalog) -> SpacePreview needs { Store } {
+    let space = previous.activeSpace
+    let known = previous.snapshotID
+    let offer = if known == 0 { "" } else { std.text.show(known) }
+    let (ok, data) = request(.StartSpacePreview, space, .Value(app.window), offer)
+    let page = preview_response(ok, data)
+    if page.reused {
+        if known == 0 || page.snapshotID != known {
+            return read_space_preview(app, space, .StartSpacePreview)
+        }
+        let n = previous.entries.len()
+        while n > 0 && previous.entries[n - 1].parent == u64.MAX { n -= 1 }
+        previous.entries.truncate(n)
+        page.entries = std.mem.replace(mut previous.entries, [])
+        page.reused = false
+    }
+    page.accessRevision = app.shell.catalog.accessRevision
+    page.checkedAt = app.motion.now
+    move page
+}

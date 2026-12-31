@@ -71,7 +71,7 @@ priv fn private_publication_panel_checks()
     // Reopening an already published personal document must light the title
     // button from the summary alone, without first loading a panel.
     reset_publication(mut b)
-    let (_, kind) = stale_documents(b, doc)?
+    let (_, kind) = stale_documents(mut b, doc)?
     assert kind == .Some(true)
     let indicator = poll_publication_watch(mut b, doc, kind)
     assert indicator.document == doc && b.publication.worker != 0

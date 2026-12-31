@@ -78,8 +78,10 @@ priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> st
         return org_chosen(mut b, query, 0, copy_conflict_notice())?
     }
     let .Ok(next) = opened else { fail invalid_entry() }
-    let result = if query.command == .PreviewItem || query.command == .ActivateSpace { resolve_preview(b, query, next)? }
-                 else { PanelState { switched: true } }
+    let result = if query.command == .PreviewItem || query.command == .ActivateSpace {
+        index_preview_target(mut b, next, query.window)?
+        resolve_preview(b, query, next)?
+    } else { PanelState { switched: true } }
     if query.command == .SwitchOrganization { park_active(mut b) }
     activate_choice(mut b, key)?
     // An op 753 window ends its search (op 52) once it installed the choice. One
@@ -201,6 +203,7 @@ priv fn remove_open_copies(mut b: Backend, remote: str) -> bool
                 switched = true
             }
         }
+        let _ = b.catalogs.remove(space.key)
         release_choice(space)
         let _ = b.parked_spaces.remove(space.key)
     }

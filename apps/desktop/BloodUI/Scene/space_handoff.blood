@@ -54,14 +54,16 @@ priv fn explorer_height(app: Editor) -> f64 {
 
 priv fn begin_space_switch(mut app: Editor, mut next: Catalog) -> Option<TreeScroll> needs { Store } {
     if app.shell.catalog.activeSpace == next.activeSpace || !align_workspace_rows(app.shell.catalog, mut next) {
+        if next.reused { let _ = promote_preview(mut app.shell.spaceTree, mut next) }
         reset_previews(mut app, mut next)
         return .None
     }
     if app.shell.spaceTree.selectedSpace != next.activeSpace { clear_preview_selection(mut app.shell) }
     let scroll = capture_tree_scroll(app.shell, explorer_height(app))
+    let present = promote_preview(mut app.shell.spaceTree, mut next)
     handoff_space_tree(mut app.shell, next)
     clear_preview_selection(mut app.shell)
-    if app.shell.spaceTree.previews.remove(next.activeSpace).is_some() {
+    if present {
         let _ = request(.CancelSpacePreview, next.activeSpace, .Value(app.window), "")
     }
     .Some(move scroll)
@@ -105,8 +107,12 @@ priv fn changing_tree(mut app: Editor, next: Catalog) -> Option<TreeScroll> {
 // Keep the previous rows throughout a background check. A failed check replaces
 // them with the error, just like an initial read that failed.
 priv fn reconcile_preview(mut s: Shell, space: u64, move page: SpacePreview) -> bool {
-    if s.spaceTree.previews.get_view(space) is .Some(old) && page.error.is_empty() && same_tree_rows(old.entries, page.entries) {
+    if s.spaceTree.previews.get_view(space) is .Some(old) && page.error.is_empty() &&
+       ((page.reused && page.snapshotID != 0 && old.snapshotID == page.snapshotID) ||
+        (!page.reused && same_tree_rows(old.entries, page.entries))) {
         let .Some(previous) = s.spaceTree.previews.remove(space) else { return false }
+        previous.snapshotID = page.snapshotID
+        previous.leased = page.leased
         previous.refreshing = page.refreshing
         previous.recheck = page.recheck
         previous.checkedAt = page.checkedAt

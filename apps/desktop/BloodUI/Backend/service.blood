@@ -127,7 +127,7 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
             if b.example { start_example_host(mut b)? }
             else { let _ = account_panel(mut b, .Catalog, a, c, value)? }
         }
-        return backend_catalog(mut b, 0)?
+        return backend_catalog(mut b, 0, value)?
     }
     if op == .BindWindow { return rebind_window(mut b, a, c, value)? }
     if op == .ConfirmOrganization { return confirm_org_choice(b, a, c)? }
@@ -220,7 +220,7 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         .ListPins | .ToggleBranchPin | .OpenBranchPin | .RemovePin | .ToggleFavorite |
         .MovePin => backend_pins(mut b, op, a, c)?
         .RecoveryFolder => recovery_folder(b)?
-        .StartSpacePreview | .PollSpacePreview | .CancelSpacePreview => sidebar_preview(mut b, op, a, c)?
+        .StartSpacePreview | .PollSpacePreview | .CancelSpacePreview => sidebar_preview(mut b, op, a, c, value)?
         .CreationChoices => creation_choices(mut b, a)?
         .BeginPicture => {
             let .Picture(kind) = arg else { fail invalid_picture() }

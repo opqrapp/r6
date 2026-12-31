@@ -43,6 +43,7 @@ priv struct Backend {
     write: Option<StagedWrite> = .None
     versions: Map<u64, u64> = Map.new<u64, u64>()
     files: Map<u64, StandaloneFile> = Map.new<u64, StandaloneFile>()
+    catalogs: Map<u64, CatalogIndex> = Map.new<u64, CatalogIndex>()
     spaces: Vec<Workspace> = []
     active: u64 = 0
     selected: u64 = 0

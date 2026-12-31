@@ -14,6 +14,8 @@ priv struct OrganizationChoice { id: u64, title: str, role: str, personal: bool 
 
 @derive(std.Json)
 priv struct Catalog {
+    snapshotID: u64 = 0
+    reused: bool = false
     workspace: str, selected: u64, entries: Vec<Entry>
     welcome: bool = false
     starterCompany: u64 = 0

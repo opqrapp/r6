@@ -1,6 +1,26 @@
 namespace outline
 
-// Only stores opened for a verified sidebar preview have this lifetime.
+// A single click replaces the previous preview tab. Its visible workspace
+// keeps the open store until its last preview is cancelled or loses access.
+priv fn retain_preview_store(mut b: Backend, space: Workspace) -> bool {
+    if space.remote.is_empty() || b.library.denied.contains(space.remote) ||
+       b.library.pending_roles.contains(space.org) { return false }
+    let verify = !b.offline && !b.api.local
+    let visible = false
+    for name in b.previews.keys() {
+        let .Some(page) = b.previews.get_view(name) else { continue }
+        if page.space != space.key || page.revision != b.access_revision || page.result.is_none() { continue }
+        if page.snapshot != 0 { visible = true }
+        if verify && page.job == 0 && b.previews.remove(name) is .Some(job) {
+            job.verify_after_switch = true
+            b.previews.insert(name.clone(), move job)
+            let _ = b.preview_changes.insert(space.key)
+        }
+    }
+    if visible { let _ = b.preview_leases.insert(space.key) }
+    visible
+}
+
 // Opening a tab, binding a window or starting an archive takes ownership back.
 priv fn release_unused_previews(mut b: Backend) needs { Workers, SQLite, Disk } {
     if b.preview_leases.is_empty() { return }
@@ -14,6 +34,7 @@ priv fn release_unused_previews(mut b: Backend) needs { Workers, SQLite, Disk } 
         if b.active == key { continue }
         let .Ok(index) = try space_index(b, key) else { continue }
         sync_stop(mut b, key)
+        retire_catalog(mut b, key)
         release_choice(b.spaces[index])
         b.spaces[index].db = 0
         b.spaces[index].lease = -1

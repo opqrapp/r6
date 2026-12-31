@@ -1,0 +1,103 @@
+namespace outline
+
+priv fn snapshot_fixture() -> Editor needs { GlyphMeasure } {
+    let app = handoff_fixture()
+    app.shell.catalog.snapshotID = 101
+    for id in [14u64, 15u64] {
+        let .Some(page) = app.shell.spaceTree.previews.remove(id) else { assert false; return app }
+        page.snapshotID = 100 + id
+        install_space_preview(mut app.shell.spaceTree, id, move page)
+    }
+    prepare_space_projection(mut app.shell)
+    assert projected_tree(app.shell)
+    app
+}
+
+test "unchanged catalog and preview exchange only tab titles and reuse both viewport orders" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = snapshot_fixture()
+        assert offered_snapshots(app.shell) == "[114,115]"
+        assert visible_preview_item(app.shell, 14, 31) && !visible_preview_item(app.shell, 15, 31)
+        let next = company_catalog(14, 31)
+        next.snapshotID = 114
+        next.reused = true
+        next.spaces = app.shell.catalog.spaces.clone()
+        next.entries = [Entry { id: 21, parent: u64.MAX, kind: 1, name: "회의록 · 일정" }]
+        assert matching_preview(app.shell, next)
+        let first = shell_frame(app.shell, app.width, app.height)
+        let before = tree_row(first, .PreviewDocument, 31)
+        expect_store(.CancelSpacePreview, 14, .None, "")
+        expect_store(.StartSpacePreview, 13, .None, "101")
+        reply_store(r#"{"snapshotID":101,"reused":true}"#)
+        expect_store(.ListPins, 21, .None, "")
+        reply_store("[]")
+        expect_store(.Poll, 0, .None, "")
+        install_switched_catalog(mut app, move next)
+        assert StoreScript.finish() == 0 && projected_tree(app.shell)
+        assert visible_preview_item(app.shell, 13, 21) && !visible_preview_item(app.shell, 14, 31)
+        assert app.shell.catalog.entries.len() == 2 && app.shell.catalog.entries[0].id == 31
+        assert other_space(app.shell, 21) && !other_space(app.shell, 31)
+        let active = shell_frame(app.shell, app.width, app.height)
+        assert tree_row(active, .OpenDocument, 31).y == before.y
+        assert tree_row(active, .PreviewDocument, 21).y == tree_row(first, .OpenDocument, 21).y
+        let .Some(old) = app.shell.spaceTree.previews.get_view(13) else { assert false; return }
+        assert old.entries.len() == 1 && old.entries[0].parent == 0
+    }
+}
+
+test "projection distinguishes updated rows, disclosure, access and owner even at equal counts" {
+    provide { GlyphMeasure } {
+        let app = snapshot_fixture()
+        let next = company_catalog(14, 31)
+        next.snapshotID = 114
+        assert matching_preview(app.shell, next)
+        next.accessRevision = 2
+        assert !matching_preview(app.shell, next)
+        next.accessRevision = 0
+        next.activeOrganization = 10
+        assert !matching_preview(app.shell, next)
+        let replacement = Entry { id: 42, kind: 1, parent: 0, name: "교체" }
+        install_space_preview(mut app.shell.spaceTree, 14, SpacePreview { snapshotID: 300, entries: [replacement] })
+        assert !projected_tree(app.shell) && !visible_preview_item(app.shell, 14, 31)
+        prepare_space_projection(mut app.shell)
+        assert projected_tree(app.shell) && visible_preview_item(app.shell, 14, 42)
+        assert toggle_space(mut app.shell, 14) && !projected_tree(app.shell)
+        prepare_space_projection(mut app.shell)
+        assert !visible_preview_item(app.shell, 14, 42)
+        assert toggle_space(mut app.shell, 14) && !projected_tree(app.shell)
+        prepare_space_projection(mut app.shell)
+        assert visible_preview_item(app.shell, 14, 42)
+        app.shell.catalog.snapshotID = 0
+        assert !projected_tree(app.shell)
+    }
+}
+
+test "an unavailable third workspace keeps the other two projected through a click and retry" {
+    provide { GlyphMeasure } {
+        let app = snapshot_fixture()
+        install_space_preview(mut app.shell.spaceTree, 15, SpacePreview { pending: true })
+        assert !projected_tree(app.shell)
+        prepare_space_projection(mut app.shell)
+        assert projected_tree(app.shell)
+        assert !visible_preview_item(app.shell, 15, 32)
+        install_space_preview(mut app.shell.spaceTree, 15, SpacePreview { error: "연결 오류" })
+        assert projected_tree(app.shell) && visible_preview_item(app.shell, 14, 31)
+        let f = shell_frame(app.shell, app.width, app.height)
+        let r = tree_row(f, .PreviewDocument, 31)
+        let row = Hit { rect: r, op: .PreviewDocument, a: value_arg(31), b: value_arg(14) }
+        preview_select(mut app.shell, 14, 31, 0)
+        begin_list_press(mut app, row, list_event(.MouseDown, r))
+        assert same_list_source(app.shell, row)
+        let renamed = Entry { id: 31, parent: 0, kind: 1, name: "이름 변경" }
+        install_space_preview(mut app.shell.spaceTree, 14, SpacePreview { snapshotID: 314, entries: [renamed] })
+        assert !same_list_source(app.shell, row)
+        prepare_space_projection(mut app.shell)
+        assert projected_tree(app.shell) && !same_list_source(app.shell, row)
+        let restored = Entry { id: 32, parent: 0, kind: 1, name: "다시 연결" }
+        install_space_preview(mut app.shell.spaceTree, 15, SpacePreview { snapshotID: 315, entries: [restored] })
+        assert !projected_tree(app.shell)
+        prepare_space_projection(mut app.shell)
+        assert projected_tree(app.shell) && visible_preview_item(app.shell, 15, 32)
+    }
+}

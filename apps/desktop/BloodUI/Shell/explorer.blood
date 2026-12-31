@@ -124,7 +124,15 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
         pin_list(mut f, s, r)
         return
     }
-    let order = if mode == 1 { space_rows(s) } else { catalog_order(s, true) }
+    if mode == 1 && projected_tree(s) {
+        explorer_rows(mut f, s, r, mode, s.spaceTree.projection.rows)
+    } else {
+        let order = if mode == 1 { space_rows(s) } else { catalog_order(s, true) }
+        explorer_rows(mut f, s, r, mode, order)
+    }
+}
+
+priv fn explorer_rows(mut f: ShellFrame, s: Shell, r: Box, mode: u64, order: Vec<ListedEntry>) {
     let total = order.len()
     let owner = mode == 1 || !tool_visible(s, 1)
     let editing = owner && editing_name(s) && s.rename.is_none()
@@ -132,7 +140,7 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
     let at = for i in 0..order.len() {
         if !editing { break order.len() }
         if id == 0 && order[i].op == .SpaceHeader && order[i].space == s.catalog.activeSpace { break i }
-        if order[i].op == .Idle && s.catalog.entries[order[i].index].id == id { break i }
+        if (mode != 1 || projected_item(s, order[i]).op == .Idle) && s.catalog.entries[order[i].index].id == id { break i }
     } else { order.len() }
     let height = COLLECTION_ROW_HEIGHT + if s.name_error.is_empty() { 0.0 } else { 20.0 }
     let padding = if mode == 1 { tree_padding(r.h) } else { 0.0 }
@@ -176,7 +184,7 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
         if i != at || !replace {
             let gap = if i == start { 0.0 } else { space_gap(item) }
             let rect = area(cell.x, cell.y + gap, cell.w, item.height)
-            if mode == 1 { space_row(mut f, s, item, rect, parent) }
+            if mode == 1 { space_row(mut f, s, projected_item(s, item), rect, parent) }
             else { favorite_entry(mut f, s, item, rect) }
         }
         if editing && i == at {

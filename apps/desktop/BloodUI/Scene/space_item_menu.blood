@@ -80,7 +80,7 @@ priv fn request_space_action(mut app: Editor, op: CommandOp, id: u64, space: u64
        !can_organize_space(app.shell, space) { return false }
     let kind = 0u64
     if id != 0 {
-        if !preview_order(app.shell, space).contains(id) { return false }
+        if !visible_preview_item(app.shell, space, id) { return false }
         let .Some(page) = app.shell.spaceTree.previews.get_view(space) else { return false }
         for item in page.entries {
             if item.id == id { kind = item.kind; break }
