@@ -137,7 +137,7 @@ test "selection toolbar fits each pane width and keeps the row toggle pinned as 
     }
 }
 
-test "selection toolbar clears wrapped text near the top and remains pinned when the row moves" {
+test "selection toolbar follows visible wrapped text while keeping the open direction when there is room" {
     let app = selection_fixture()
     app.layout.lines[0].range.len = 3
     let next = app.layout.lines[0].clone()
@@ -147,12 +147,12 @@ test "selection toolbar clears wrapped text near the top and remains pinned when
     app.scroll = 306.0
     let .Some(below) = format_bar(app) else { assert false; return }
     assert below.rect.y == app.bounds.y + 42.0 + 30.0 + 13.0
-    app.shell.format.anchor = .Some(below.rect)
+    app.shell.format.direction = .Some(below.direction)
     app.shell.format.recent = [.Heading1, .Heading2]
     app.scroll -= 80.0
     app.layout.lines[0].x += 212.0
     let .Some(pinned) = format_bar(app) else { assert false; return }
-    assert pinned.rect.y == below.rect.y && pinned.rect.w == 366.0
+    assert pinned.rect.y == below.rect.y + 80.0 && pinned.rect.w == 366.0
     assert pinned.rect.x + pinned.rect.w == below.rect.x + below.rect.w
     app.scroll = 400.0
     assert format_bar(app).is_none()

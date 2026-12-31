@@ -1,0 +1,167 @@
+namespace outline
+
+priv fn reset_format_menu(mut s: Shell) {
+    s.format.rows = false
+    s.format.first = 0
+    s.format.wheel = 0.0
+    s.format.pressed = .None
+    if s.controls.stop.group == 90 { s.controls.active = false }
+}
+
+priv fn focus_format_choice(mut app: Editor, bar: FormatBar, last: bool) {
+    let f = format_frame(app, bar)
+    let fallback: Option<u64> = .None
+    for i in 0..f.parts.len() {
+        let p: view Part = f.parts[i]
+        if !p.enabled { continue }
+        if p.op == .FormatMenu && fallback.is_none() { fallback = .Some(i) }
+        if p.op == .SetStyle && p.b == .FullStyleList {
+            fallback = .Some(i)
+            if !last { break }
+        }
+    }
+    if fallback is .Some(i) { remember_stop(mut app.shell.controls, f.parts[i]) }
+}
+
+// MouseDown clears keyboard focus before hit testing. Keep the menu’s
+// keyboard choice independent of the button pressed until release.
+priv fn restore_format_focus(mut app: Editor, bar: FormatBar, f: ShellFrame) {
+    if !app.shell.format.rows { return }
+    let stop = app.shell.controls.stop
+    if stop.op == .SetStyle && stop.b == .FullStyleList && focus_index(f.parts, stop).is_some() {
+        app.shell.controls.active = true
+    } else {
+        focus_format_choice(mut app, bar, false)
+    }
+}
+
+priv fn toggle_format_rows(mut app: Editor, bar: FormatBar) -> bool {
+    let opening = !app.shell.format.rows
+    reset_format_menu(mut app.shell)
+    app.shell.format.direction = .Some(bar.direction)
+    app.shell.format.rows = opening
+    focus_format_choice(mut app, bar, false)
+    true
+}
+
+priv fn scroll_format_rows(mut app: Editor, bar: FormatBar, next: bool) {
+    let menu = format_menu_layout(bar, app.bounds, app.shell.format.first)
+    let end = menu.first + menu.count
+    if (next && end == 12) || (!next && menu.first == 0) { return }
+    app.shell.format.first = if menu.mode == .Strip {
+        if next { menu.first + 1 } else { menu.first - 1 }
+    } else {
+        let row = format_row(menu.first)
+        format_row_start(if next { row + 1 } else { row - 1 })
+    }
+    focus_format_choice(mut app, bar, !next)
+}
+
+priv fn move_format_choice(mut app: Editor, bar: FormatBar, direction: CommandArg) {
+    let choices = format_choices()
+    let back = direction == .ControlPrevious || direction == .ControlLast
+    let stop = app.shell.controls.stop
+    let index = if back { 0u64 } else { choices.len() - 1 }
+    if (direction == .ControlPrevious || direction == .ControlNext) &&
+       stop.op == .SetStyle && stop.b == .FullStyleList {
+        for i in 0..choices.len() { if choices[i] == stop.a { index = i; break } }
+    }
+    let .Some(style) = selection_style(app.docs[app.active].input) else { return }
+    let menu = format_menu_layout(bar, app.bounds, app.shell.format.first)
+    for _ in 0..choices.len() {
+        index = if back { (index + choices.len() - 1) % choices.len() } else { (index + 1) % choices.len() }
+        let choice = choices[index]
+        if !format_style_enabled(style, choice) { continue }
+        if index < menu.first || index >= menu.first + menu.count {
+            app.shell.format.first = if back && menu.mode == .Strip && index + 1 >= menu.count {
+                index + 1 - menu.count
+            } else { index }
+        }
+        let f = format_frame(app, bar)
+        for p in f.parts {
+            if p.op == .SetStyle && p.a == choice && p.b == .FullStyleList && p.enabled {
+                remember_stop(mut app.shell.controls, p)
+                return
+            }
+        }
+        return
+    }
+}
+
+priv fn format_wheel(mut app: Editor, bar: FormatBar, e: Event) -> bool {
+    let menu = format_menu_layout(bar, app.bounds, app.shell.format.first)
+    if !within(displayed_popover(app.shell, 90, menu.rect), e.x, e.b.to_f64()) { return false }
+    if menu.mode == .Detached || e.y == 0.0 { return true }
+    if e.arg == .PreciseScroll {
+        let old = app.shell.format.wheel
+        app.shell.format.wheel = if old * e.y < 0.0 { e.y } else { old + e.y }
+        if std.f64.abs(app.shell.format.wheel) < 24.0 { return true }
+    }
+    app.shell.format.wheel = 0.0
+    scroll_format_rows(mut app, bar, e.y < 0.0)
+    true
+}
+
+@export("hg_horizontal_format_menu")
+pub fn horizontal_format_menu(h: u64, x: f64, y: f64) -> bool {
+    std.hot.try_with_box<Editor, bool>(h) { app =>
+        if !app.shell.format.rows { return false }
+        let .Some(bar) = format_bar(app) else { return false }
+        let menu = format_menu_layout(bar, app.bounds, app.shell.format.first)
+        menu.mode == .Strip && within(displayed_popover(app.shell, 90, menu.rect), x, y)
+    } ?? false
+}
+
+// The drawing and accessibility paths expose only the current page of choices.
+// A resize may move the focused choice to a different page.
+priv fn sync_format_focus(mut app: Editor) {
+    if !app.shell.format.rows { return }
+    let .Some(bar) = format_bar(app) else {
+        if app.shell.controls.stop.group == 90 { app.shell.controls.active = false }
+        return
+    }
+    app.shell.format.direction = .Some(bar.direction)
+    let stop = app.shell.controls.stop
+    if stop.group != 90 { return }
+    if app.shell.controls.active && stop.op == .SetStyle && stop.b == .FullStyleList {
+        let choices = format_choices()
+        let menu = format_menu_layout(bar, app.bounds, app.shell.format.first)
+        for i in 0..choices.len() {
+            if choices[i] == stop.a && (i < menu.first || i >= menu.first + menu.count) {
+                app.shell.format.first = i
+                break
+            }
+        }
+    } else if !app.shell.controls.active { focus_format_choice(mut app, bar, false) }
+}
+
+priv fn format_navigation(mut app: Editor, e: Event) -> bool {
+    if e.op == .CancelDrag { app.shell.format.pressed = .None }
+    if e.op == .Scroll || e.op == .Resize {
+        if e.op == .Scroll && app.shell.format.pressed.is_some() { return true }
+        if format_bar(app) is .Some(bar) {
+            app.shell.format.direction = .Some(bar.direction)
+            if e.op == .Scroll && app.shell.format.rows { return format_wheel(mut app, bar, e) }
+        }
+        return false
+    }
+    if app.shell.format.rows && (e.op == .Cancel || e.op == .ControlKey) {
+        let focused = app.shell.controls.active && app.shell.controls.stop.group == 90
+        if e.op == .Cancel || (focused && e.arg == .ControlCancel) {
+            if format_bar(app) is .Some(bar) { return toggle_format_rows(mut app, bar) }
+            reset_format_menu(mut app.shell)
+            return true
+        }
+        if focused && (e.arg == .ControlNext || e.arg == .ControlPrevious ||
+                       e.arg == .ControlFirst || e.arg == .ControlLast) && format_bar(app) is .Some(bar) {
+            move_format_choice(mut app, bar, e.arg)
+            return true
+        }
+    }
+    if is_text_input_op(e.op) || e.op == .Focus || e.op == .VisualMove || e.op == .Tab ||
+       (is_desktop_op(e.op) && !is_control_or_tree_op(e.op)) {
+        reset_format_menu(mut app.shell)
+        app.shell.format.direction = .None
+    }
+    false
+}

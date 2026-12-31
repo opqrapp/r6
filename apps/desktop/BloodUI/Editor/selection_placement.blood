@@ -1,0 +1,106 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum FormatDirection { Above, Below, Left, Right }
+
+priv struct VisibleSelection {
+    rect: Box
+    active: Box
+    reverse: bool
+}
+
+// Walk the visible fragments only. A wrap may split the selection even when
+// its first character and its active end are both outside the viewport.
+priv fn visible_selection(layout: Layout, span: Span, bounds: Box, scroll: f64,
+                          reverse: bool) -> Option<VisibleSelection> {
+    if span.len == 0 || layout.lines.is_empty() || span.start > layout.length ||
+       span.len > layout.length - span.start { return .None }
+    let end = span.start + span.len
+    let first = std.num.max(fragment_at_y(layout, scroll), fragment_at(layout, span.start))
+    let result: Option<VisibleSelection> = .None
+    for i in first..layout.lines.len() {
+        let line: view Fragment = layout.lines[i]
+        if line.y >= scroll + bounds.h || line.range.start >= end { break }
+        if line.y + line.h <= scroll || fragment_limit(line) <= span.start { continue }
+        let start = std.num.max(line.range.start, span.start)
+        let stop = std.num.min(end, line.range.start + line.range.len)
+        let box = fragment_box(line, start, stop, line.hard_break && end > stop)
+        let absolute = area(bounds.x + box.x, bounds.y + box.y - scroll, std.f64.max(1.0, box.w), box.h)
+        let visible = widget_clip(absolute, .Some(bounds))
+        if visible.w <= 0.0 || visible.h <= 0.0 { continue }
+        let rect = visible
+        let active = visible
+        if result is .Some(previous) {
+            let x = std.f64.min(previous.rect.x, visible.x)
+            let right = std.f64.max(previous.rect.x + previous.rect.w, visible.x + visible.w)
+            rect = area(x, previous.rect.y, right - x, visible.y + visible.h - previous.rect.y)
+            if reverse { active = previous.active }
+        }
+        result = .Some(VisibleSelection { rect, active, reverse })
+    }
+    result
+}
+
+priv fn format_overlap(a: Box, b: Box) -> f64 {
+    let r = widget_clip(a, .Some(b))
+    std.f64.max(r.w, 0.0) * std.f64.max(r.h, 0.0)
+}
+
+priv fn format_fits(rect: Box, bounds: Box) -> bool {
+    rect.x >= bounds.x && rect.y >= bounds.y &&
+        rect.x + rect.w <= bounds.x + bounds.w && rect.y + rect.h <= bounds.y + bounds.h
+}
+
+@derive(Copy)
+priv struct FormatPlacement { rect: Box, direction: FormatDirection }
+
+priv fn selection_position(selection: VisibleSelection, bounds: Box, width: f64, reserve: f64,
+                           preferred: Option<FormatDirection>) -> FormatPlacement {
+    assert width > 0.0 && width <= bounds.w && bounds.h >= 44.0
+    let text = selection.rect
+    let active = selection.active
+    let above = text.y - bounds.y
+    let below = bounds.y + bounds.h - text.y - text.h
+    let before = above >= below || above >= std.f64.max(48.0, bounds.h / 3.0)
+    let initial = if before { FormatDirection.Above } else { FormatDirection.Below }
+    let center = active.x + active.w * 0.5
+    let right = std.f64.clamp(std.f64.floor(center + reserve * 0.5 + 0.5),
+                             bounds.x + 6.0 + reserve, bounds.x + bounds.w - 6.0)
+    let x = right - width
+    let y = std.f64.clamp(active.y + (active.h - 44.0) * 0.5, bounds.y, bounds.y + bounds.h - 44.0)
+    let top = std.f64.max(bounds.y, std.f64.floor(text.y - 57.0 + 0.5))
+    let bottom = std.f64.min(bounds.y + bounds.h - 44.0, std.f64.floor(text.y + text.h + 13.0 + 0.5))
+    let upper = FormatPlacement { rect: area(x, top, width, 44.0), direction: .Above }
+    let lower = FormatPlacement { rect: area(x, bottom, width, 44.0), direction: .Below }
+    let left = FormatPlacement { rect: area(text.x - 6.0 - width, y, width, 44.0), direction: .Left }
+    let side = FormatPlacement { rect: area(text.x + text.w + 6.0, y, width, 44.0), direction: .Right }
+    for direction in [preferred ?? initial, initial, .Above, .Below, .Right, .Left] {
+        let candidate = match direction { .Above => upper, .Below => lower, .Left => left, .Right => side }
+        if direction == .Above && above < 48.0 { continue }
+        if direction == .Below && below < 48.0 { continue }
+        if format_fits(candidate.rect, bounds) { return candidate }
+    }
+    // A screenful of selected text may leave no clear side. Protect the
+    // moving end first, then minimize how much of the selection we cover.
+    let best = if selection.reverse { lower } else { upper }
+    for candidate in [upper, lower, side, left] {
+        let r = candidate.rect
+        let box = Box { x: std.f64.clamp(r.x, bounds.x, bounds.x + bounds.w - width), ..r }
+        let overlap = format_overlap(box, active)
+        let old = format_overlap(best.rect, active)
+        if overlap < old || (overlap == old && format_overlap(box, text) < format_overlap(best.rect, text)) {
+            best = FormatPlacement { rect: box, direction: candidate.direction }
+        }
+    }
+    best
+}
+
+priv fn selection_popover(sheet: Sheet, selection: Selection, width: f64,
+                          preferred: FormatDirection) -> Option<FormatPlacement> {
+    let bounds = sheet.bounds
+    if bounds.h < 44.0 || bounds.w <= 12.0 || width <= 0.0 { return .None }
+    let reverse = active_end(selection) == selection.span.start
+    let visible = visible_selection(sheet.layout, selection.span, bounds, sheet.scroll, reverse)?
+    let w = std.f64.min(width, bounds.w - 12.0)
+    .Some(selection_position(visible, bounds, w, w, .Some(preferred)))
+}

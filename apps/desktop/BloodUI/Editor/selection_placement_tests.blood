@@ -1,0 +1,101 @@
+namespace outline
+
+test "style menu stays outside the selected Korean text and its toolbar at the top middle and bottom" {
+    let app = selection_fixture()
+    app.shell.format.rows = true
+    for y in [306.0f64, 6.0, 550.0] {
+        app.layout.lines[0].y = y
+        let assert .Some(bar) = format_bar(app)
+        let menu = format_menu_layout(bar, app.bounds, 0)
+        assert menu.mode == .Detached && format_fits(menu.rect, app.bounds)
+        assert format_overlap(menu.rect, bar.rect) == 0.0 && format_overlap(menu.rect, bar.selection.rect) == 0.0
+        assert format_hit(app, 140.0, app.bounds.y + y + 16.0).is_none()
+        if y == 306.0 { assert bar.rect.y == 317.0 && menu.rect.y == 175.0 }
+        if y == 6.0 { assert bar.rect.y == 117.0 && menu.rect.y == 167.0 }
+        if y == 550.0 { assert bar.rect.y == 561.0 && menu.rect.y == 419.0 }
+    }
+}
+
+test "the second visible fragment keeps the bar and open styles when the first scrolls out" {
+    let app = selection_fixture()
+    app.layout.lines[0].range.len = 3
+    let next = app.layout.lines[0].clone()
+    next.range.start = 3
+    next.y += 42.0
+    app.layout.lines.push(move next)
+    app.scroll = 306.0
+    let assert .Some(before) = format_bar(app)
+    assert toggle_format_rows(mut app, before)
+    assert before.rect.y == 153.0
+    app.scroll = 340.0
+    sync_format_focus(mut app)
+    let assert .Some(after) = format_bar(app)
+    let menu = format_menu_layout(after, app.bounds, 0)
+    assert app.shell.format.rows && after.rect.y == 119.0 && menu.rect.y == 169.0
+    app.scroll = 378.0
+    sync_format_focus(mut app)
+    assert format_bar(app).is_none() && !app.shell.controls.active
+    app.scroll = 340.0
+    sync_format_focus(mut app)
+    assert app.shell.controls.active && app.shell.controls.stop.op == .SetStyle
+    assert app.docs[1].input.saved.selection.span == Span { start: 0, len: 6 }
+}
+
+test "formatting moves sideways in shallow wide panes and protects the active end of a full pane" {
+    let app = selection_fixture()
+    app.bounds = area(50.0, 480.0, 800.0, 80.0)
+    app.scroll = 282.0
+    for x in [75.0f64, 600.0] {
+        app.layout.lines[0].x = x
+        let assert .Some(bar) = format_bar(app)
+        assert format_fits(bar.rect, app.bounds) && format_overlap(bar.rect, bar.selection.rect) == 0.0
+        assert bar.direction == (if x == 75.0 { FormatDirection.Right } else { FormatDirection.Left })
+    }
+    app.layout.lines[0].x = 75.0
+    app.bounds.w = 260.0
+    app.bounds.h = 100.0
+    app.scroll = 306.0
+    app.layout.lines[0].range.len = 3
+    let next = app.layout.lines[0].clone()
+    next.range.start = 3
+    next.y += 70.0
+    app.layout.lines.push(move next)
+    for reverse in [false, true] {
+        app.docs[1].input.saved.selection.anchor = if reverse { 6 } else { 0 }
+        let assert .Some(bar) = format_bar(app)
+        assert format_fits(bar.rect, app.bounds) && format_overlap(bar.rect, bar.selection.active) == 0.0
+        assert bar.rect.y == (if reverse { 536.0 } else { 480.0 })
+    }
+}
+
+test "all visible menu controls stay in the active split and share their presented click coordinates" {
+    let app = selection_fixture()
+    app.shell.format.rows = true
+    app.scroll = 300.0
+    for w in [180.0f64, 228.0, 260.0, 550.0, 740.0] {
+        for h in [44.0f64, 88.0, 150.0, 204.0, 305.0, 600.0] {
+            app.bounds = area(300.0, 400.0, w, h)
+            let assert .Some(bar) = format_bar(app)
+            let menu = format_menu_layout(bar, app.bounds, 0)
+            let f = format_frame(app, bar)
+            let surfaces = 0u64
+            for d in f.draws {
+                if d.widget is .Popover {
+                    assert format_fits(d.rect, app.bounds)
+                    surfaces += 1
+                }
+            }
+            assert surfaces == (if menu.mode == .Detached { 2u64 } else { 1u64 })
+            for p in f.parts {
+                assert format_fits(part_rect(p), app.bounds)
+                if !p.enabled { continue }
+                let x = p.x + p.w * 0.5
+                let y = p.y + p.h * 0.5
+                let assert .Some(target) = format_hit(app, x, y)
+                assert matches_part(target, stop_for(p))
+            }
+            if w == 260.0 && h == 88.0 { assert menu.mode == .Strip && menu.rect.y == 444.0 }
+            if w == 260.0 && h == 150.0 { assert menu.mode == .Rows && menu.rect.y == 449.0 }
+        }
+    }
+}

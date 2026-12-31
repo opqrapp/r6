@@ -18,6 +18,10 @@ priv fn row_style_name(choice: CommandArg) -> str {
     }
 }
 
+priv fn format_style_enabled(style: SelectionStyle, choice: CommandArg) -> bool {
+    if choice == .CodeBlock { style.can_code } else { !style.multiline }
+}
+
 priv fn format_style_button(mut f: ShellFrame, style: SelectionStyle, r: Box, choice: CommandArg, full: bool) {
     let value = style_index(choice)
     assert valid_style(value)
@@ -26,7 +30,7 @@ priv fn format_style_button(mut f: ShellFrame, style: SelectionStyle, r: Box, ch
     let name = row_style_name(choice)
     let hit = Hit { rect: r, op: .SetStyle, a: choice, b: if full { .FullStyleList } else { .None } }
     let on = value == style.row
-    let enabled = if value == CODE_STYLE { style.can_code } else { !style.multiline }
+    let enabled = format_style_enabled(style, choice)
     if !full || icons[value].is_empty() {
         format_tool(mut f, hit, icons[value], name, 16.0, on, false, enabled)
         return
@@ -40,47 +44,18 @@ priv fn format_style_button(mut f: ShellFrame, style: SelectionStyle, r: Box, ch
     part(mut f, hit, name, BUTTON, on, enabled)
 }
 
-priv fn format_menu_rect(bar: FormatBar, bounds: Box) -> Box {
-    let width = std.f64.min(bounds.w - 8.0, 258.0)
-    let x = std.f64.clamp(bar.rect.x + bar.rect.w - width, bounds.x + 4.0, bounds.x + bounds.w - width - 4.0)
-    let below = bar.rect.y + bar.rect.h + 6.0
-    let height = 136.0
-    let y = if below + height <= bounds.y + bounds.h { below } else { bar.rect.y - height - 6.0 }
-    area(x, std.f64.max(4.0, y), width, height)
-}
-
-priv fn format_styles(mut f: ShellFrame, style: SelectionStyle, bar: FormatBar, bounds: Box) {
-    let rect = format_menu_rect(bar, bounds)
-    popover_surface(mut f, rect, 12.0)
-    let order: Vec<CommandArg> = [.Body, .Quote, .CodeBlock, .Heading1, .Heading2, .Heading3,
-                                  .Heading4, .Heading5, .Heading6, .NumberedList, .Task, .CompletedTask]
-    let body = inset_box(rect, 10.0)
-    let rows = shell_cells(body, true, [.Fixed(36.0), .Fixed(4.0), .Fixed(36.0), .Fixed(4.0), .Fixed(36.0)])
-    let index = 0u64
-    for row in [0u64, 2, 4] {
-        let headings = row == 2
-        let count = if headings { 6u64 } else { 3u64 }
-        let width = if headings { std.f64.min(216.0, body.w) } else { body.w }
-        let cells = shell_cells(Box { w: width, ..rows[row] }, false, Vec.filled<ui.Sizing>(count, .Fill))
-        for cell in cells {
-            format_style_button(mut f, style, cell, order[index], true)
-            index += 1
-        }
-    }
-    assert index == order.len()
-}
-
 priv fn format_action(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
     let .Some(bar) = format_bar(app) else { return false }
-    if p.op == .FormatMenu {
-        app.shell.format.rows = !app.shell.format.rows
-        app.shell.format.anchor = .Some(bar.rect)
+    if p.op == .FormatMenu { return toggle_format_rows(mut app, bar) }
+    if p.op == .PreviousChoice || p.op == .NextChoice {
+        scroll_format_rows(mut app, bar, p.op == .NextChoice)
         return true
     }
     app.shell.format.rows = false
+    app.shell.controls.active = false
     let ok = invoke(mut app, p.op, p.a, .None, "")
     if ok && p.op == .SetStyle {
-        app.shell.format.anchor = .Some(bar.rect)
+        app.shell.format.direction = .Some(bar.direction)
         if p.b == .FullStyleList {
             let recent: Vec<CommandArg> = [p.a]
             for old in app.shell.format.recent {
@@ -101,9 +76,20 @@ priv fn format_action(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeas
 }
 
 priv fn on_format_surface(app: Editor, bar: FormatBar, x: f64, y: f64) -> bool {
-    let targets: Vec<Box> = [displayed_popover(app.shell, 90, bar.rect)]
-    if app.shell.format.rows { targets.push(displayed_popover(app.shell, 90, format_menu_rect(bar, app.bounds))) }
-    view_pick_index(targets, x, y).is_some()
+    if app.shell.format.rows {
+        let menu = format_menu_layout(bar, app.bounds, app.shell.format.first)
+        if view_contains(displayed_popover(app.shell, 90, menu.rect), x, y) { return true }
+        if menu.mode != .Detached { return false }
+    }
+    view_contains(displayed_popover(app.shell, 90, bar.rect), x, y)
+}
+
+priv struct FormatPress {
+    button: Part
+    document: u64
+    tab: u64
+    span: Span
+    version: u64
 }
 
 priv fn format_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
@@ -113,21 +99,40 @@ priv fn format_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store,
     }
     if e.op == .MouseUp {
         let .Some(pressed) = std.mem.replace(mut app.shell.format.pressed, .None) else { return .None }
-        let .Some(bar) = format_bar(app) else { return .Some(true) }
+        let .Some(bar) = format_bar(app) else {
+            reset_format_menu(mut app.shell)
+            return .Some(true)
+        }
         let f = format_frame(app, bar)
+        restore_format_focus(mut app, bar, f)
         let .Some(current) = button_at(f, e.x, e.y) else { return .Some(true) }
-        if !release_inside(pressed, current) { return .Some(true) }
+        let doc: view Buffer = app.docs[app.active]
+        if pressed.document != doc.id || pressed.tab != current_tab(app.shell) ||
+           pressed.span != doc.input.saved.selection.span || pressed.version != doc.input.version ||
+           !release_inside(pressed.button, current) { return .Some(true) }
         return .Some(format_action(mut app, current))
     }
     if e.op != .MouseDown { return .None }
-    let .Some(bar) = format_bar(app) else { return .None }
+    let .Some(bar) = format_bar(app) else {
+        reset_format_menu(mut app.shell)
+        app.shell.format.direction = .None
+        return .None
+    }
     if !on_format_surface(app, bar, e.x, e.y) {
-        app.shell.format.rows = false
-        app.shell.format.anchor = .None
+        reset_format_menu(mut app.shell)
+        app.shell.format.direction = .None
         return .None
     }
     let f = format_frame(app, bar)
-    app.shell.format.pressed = button_at(f, e.x, e.y)
+    restore_format_focus(mut app, bar, f)
+    app.shell.format.pressed = .None
+    if button_at(f, e.x, e.y) is .Some(button) {
+        let doc: view Buffer = app.docs[app.active]
+        app.shell.format.pressed = .Some(FormatPress {
+            button, document: doc.id, tab: current_tab(app.shell),
+            span: doc.input.saved.selection.span, version: doc.input.version
+        })
+    }
     .Some(true)
 }
 

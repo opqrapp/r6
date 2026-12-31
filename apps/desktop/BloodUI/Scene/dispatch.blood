@@ -128,6 +128,7 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
         app.width = e.x
         app.height = e.y
         reflow(mut app)
+        sync_format_focus(mut app)
         return .Some(true)
     }
     if e.op == .Blink { app.blink = !app.blink; return .Some(true) }
@@ -232,16 +233,7 @@ priv fn dispatch_resolving(mut app: Editor, e: Event, text: str,
     if e.op == .OrganizationMenu && app.shell.menu.mode == .OrganizationMenu { cancel_pane_menu(mut app.shell); return true }
     if app.shell.menu.mode != .Idle && pane_menu_event(mut app, e, text) is .Some(done) { return done }
     if account_key_event(mut app, e) is .Some(done) { return done }
-    if e.op == .Cancel && app.shell.format.rows {
-        app.shell.format.rows = false
-        app.shell.format.pressed = .None
-        return true
-    }
-    if is_input_or_window_op(e.op) || e.op == .Scroll || e.op == .VisualMove || e.op == .Tab || (is_desktop_op(e.op) && !is_control_or_tree_op(e.op)) {
-        app.shell.format.rows = false
-        app.shell.format.anchor = .None
-        app.shell.format.pressed = .None
-    }
+    if format_navigation(mut app, e) { return true }
     if e.op == .ControlKey || e.op == .ActivateControl { return control_key(mut app, e, text) }
     if e.op == .MouseDown || e.op == .ContextMenu || e.op == .Focus || e.op == .Mark || e.op == .Insert || is_desktop_op(e.op) {
         app.shell.controls.active = false

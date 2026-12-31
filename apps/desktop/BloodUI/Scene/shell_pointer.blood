@@ -131,6 +131,7 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         }
         if app.active == 0 { return .Some(false) }
         continuous_scroll(mut app, delta)
+        sync_format_focus(mut app)
         return .Some(true)
     }
     app.grip = .None

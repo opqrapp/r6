@@ -95,8 +95,12 @@
 
 - (void)scrollWheel:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    double delta = event.scrollingDeltaY;
+    if (fabs(event.scrollingDeltaX) > fabs(delta) && hg_horizontal_format_menu(self.handle, p.x, p.y)) {
+        delta = event.scrollingDeltaX;
+    }
     [self send:(HGEvent){.op = HGScroll, .a = event.hasPreciseScrollingDeltas,
-                         .b = (uint64_t)MAX(0, p.y), .x = p.x, .y = event.scrollingDeltaY} text:nil];
+                         .b = (uint64_t)MAX(0, p.y), .x = p.x, .y = delta} text:nil];
 }
 
 @end

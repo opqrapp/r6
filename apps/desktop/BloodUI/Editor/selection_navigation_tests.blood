@@ -1,0 +1,123 @@
+namespace outline
+
+test "compact styles consume wheel and keyboard input, skip disabled actions and restore the opener on escape" {
+    provide { Store, GlyphMeasure } {
+        for height in [88.0f64, 150.0, 593.0] {
+            let app = selection_fixture()
+            app.bounds = area(300.0, 400.0, 260.0, height)
+            app.scroll = 300.0
+            let marked = height != 593.0
+            if marked { assert inline_command(mut app.docs[1].input, .Bold, "") }
+            let assert .Some(style) = selection_style(app.docs[1].input)
+            assert style.can_code != marked
+            let selection = app.docs[1].input.saved.selection
+            let assert .Some(bar) = format_bar(app)
+            let f = format_frame(app, bar)
+            assert format_action(mut app, f.parts[6])
+            let menu = format_menu_layout(bar, app.bounds, 0)
+            let wheel = Event { op: .Scroll, a: 0, b: (menu.rect.y + 18.0).to_u64(), c: 0, d: 0,
+                                x: menu.rect.x + 51.0, y: -1.0 }
+            assert dispatch(mut app, wheel, "")
+            assert app.scroll == 300.0 && app.shell.format.rows
+            assert (app.shell.format.first != 0) == (menu.mode != .Detached)
+            assert dispatch(mut app, motion_event(.ControlKey, .ControlFirst), "")
+            for choice in format_choices() {
+                if marked && choice == .CodeBlock { continue }
+                let frame = format_frame(app, bar)
+                let assert .Some(i) = focus_index(frame.parts, app.shell.controls.stop)
+                assert frame.parts[i].a == choice && frame.parts[i].focused
+                assert dispatch(mut app, motion_event(.ControlKey, .ControlNext), "")
+            }
+            assert dispatch(mut app, motion_event(.ControlKey, .ControlPrevious), "")
+            assert app.shell.controls.stop.a == .CompletedTask
+            assert dispatch(mut app, motion_event(.ControlKey, .ControlCancel), "")
+            assert !app.shell.format.rows && app.shell.controls.active
+            let parent = format_frame(app, bar)
+            assert parent.parts[6].focused && parent.parts[6].op == .FormatMenu
+            assert app.docs[1].input.saved.selection.span == selection.span
+            assert app.docs[1].input.saved.selection.anchor == selection.anchor
+        }
+    }
+}
+
+test "compact back uses the presented menu and a stale press cannot format a changed selection" {
+    provide { Store, GlyphMeasure } {
+        let app = selection_fixture()
+        app.bounds = area(300.0, 400.0, 260.0, 88.0)
+        app.scroll = 300.0
+        let assert .Some(bar) = format_bar(app)
+        assert toggle_format_rows(mut app, bar)
+        app.shell.popovers = [PopoverPosition { group: 90, rect: bar.rect, dy: -3.0 }]
+        let compact = format_frame(app, bar)
+        let back = compact.parts[0]
+        assert back.op == .FormatMenu && back.y == bar.rect.y + 5.0
+        let click = Event { op: .MouseDown, a: 1, b: 0, c: 0, d: 0, x: back.x + 8.0, y: back.y + 1.0 }
+        assert dispatch(mut app, click, "")
+        assert dispatch(mut app, Event { op: .MouseUp, ..click }, "")
+        assert !app.shell.format.rows && app.shell.controls.stop.op == .FormatMenu
+        let parent = format_frame(app, bar)
+        let toggle = parent.parts[6]
+        let down = Event { x: toggle.x + 4.0, y: toggle.y + 4.0, ..click }
+        assert dispatch(mut app, down, "")
+        assert app.shell.format.pressed.is_some()
+        app.docs[1].input.version += 1
+        assert dispatch(mut app, Event { op: .MouseUp, ..down }, "")
+        assert !app.shell.format.rows && app.shell.format.pressed.is_none()
+    }
+}
+
+test "dragging off a style keeps the keyboard choice and escape restores the toolbar and selection" {
+    provide { Store, GlyphMeasure } {
+        for height in [88.0f64, 150.0, 593.0] {
+            let app = selection_fixture()
+            app.bounds = area(300.0, 400.0, 260.0, height)
+            app.scroll = 300.0
+            let selection = app.docs[1].input.saved.selection
+            let version = app.docs[1].input.version
+            let assert .Some(bar) = format_bar(app)
+            assert toggle_format_rows(mut app, bar)
+            assert dispatch(mut app, motion_event(.ControlKey, .ControlNext), "")
+            let frame = format_frame(app, bar)
+            let assert .Some(i) = focus_index(frame.parts, app.shell.controls.stop)
+            let quote = frame.parts[i]
+            assert quote.a == .Quote
+            let down = Event { op: .MouseDown, a: 1, b: 0, c: 0, d: 0, x: quote.x + 5.0, y: quote.y + 5.0 }
+            let other = frame.parts[0]
+            for drag in [Event { op: .Drag, x: other.x + 5.0, y: other.y + 5.0, ..down },
+                         Event { op: .Drag, x: -1.0, y: -1.0, ..down }] {
+                assert dispatch(mut app, down, "")
+                assert app.shell.format.pressed.is_some() && app.shell.controls.active
+                assert dispatch(mut app, drag, "")
+                assert dispatch(mut app, Event { op: .MouseUp, ..drag }, "")
+                assert app.shell.format.rows && app.shell.format.pressed.is_none()
+                assert app.shell.controls.active && app.shell.controls.stop.a == .Quote
+            }
+            assert dispatch(mut app, motion_event(.ControlKey, .ControlNext), "")
+            assert app.shell.controls.stop.a == .CodeBlock
+            assert dispatch(mut app, motion_event(.ControlKey, .ControlCancel), "")
+            assert !app.shell.format.rows && app.shell.controls.active
+            assert app.shell.controls.stop.op == .FormatMenu
+            assert app.docs[1].input.saved.selection.span == selection.span
+            assert app.docs[1].input.saved.selection.anchor == selection.anchor
+            assert app.docs[1].input.version == version
+        }
+    }
+}
+
+test "a selection lost during a style press releases keyboard focus" {
+    provide { Store, GlyphMeasure } {
+        let app = selection_fixture()
+        let assert .Some(bar) = format_bar(app)
+        assert toggle_format_rows(mut app, bar)
+        let frame = format_frame(app, bar)
+        let assert .Some(i) = focus_index(frame.parts, app.shell.controls.stop)
+        let down = Event { op: .MouseDown, a: 1, b: 0, c: 0, d: 0,
+                           x: frame.parts[i].x + 5.0, y: frame.parts[i].y + 5.0 }
+        assert dispatch(mut app, down, "")
+        assert app.shell.format.pressed.is_some()
+        app.docs[1].input.saved.selection.span = caret_at(1)
+        assert dispatch(mut app, Event { op: .MouseUp, ..down }, "")
+        assert !app.shell.format.rows && !app.shell.controls.active
+        assert app.docs[1].input.saved.selection.span == caret_at(1)
+    }
+}
