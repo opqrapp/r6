@@ -1,0 +1,132 @@
+namespace outline
+
+priv struct ArchiveSelection {
+    record: ArchiveRecord
+    entries: Vec<WorkspaceEntry>
+    location: str
+}
+
+priv fn archive_location(entries: Vec<WorkspaceEntry>, parent: Option<str>) -> str {
+    if parent.is_none() { return "최상위" }
+    for item in entries {
+        if parent == .Some(item.id.clone()) { return item.name.clone() }
+    }
+    "상위 컬렉션 없음"
+}
+
+priv fn entry_archive_record(space: Workspace, root: WorkspaceEntry, entries: Vec<WorkspaceEntry>,
+                             stamp: str, location: str) -> ArchiveRecord fails { Issue } {
+    let detail = "${space.name} · $location"
+    if root.kind == "folder" {
+        let documents = 0u64
+        let files = 0u64
+        let titles = Vec.new<str>()
+        let folders = 0u64
+        for item in entries {
+            if item.kind == "document" {
+                let .Ok(next) = try documents.checked_add(1) else { fail corrupt_data() }
+                documents = next
+                if titles.len() < 3 { titles.push(item.name.clone()) }
+            } else if item.kind == "file" {
+                let .Ok(next) = try files.checked_add(1) else { fail corrupt_data() }
+                files = next
+            } else {
+                let .Ok(next) = try folders.checked_add(1) else { fail corrupt_data() }
+                folders = next
+            }
+        }
+        detail.push(" · 컬렉션 ${folders}개 · 문서 ${documents}개")
+        if !titles.is_empty() {
+            let names = std.text.join(titles, ", ")
+            detail.push(" ($names")
+            if documents > titles.len() { detail.push(" 외") }
+            detail.push(")")
+        }
+        if files != 0 { detail.push(" · 파일 ${files}개") }
+        detail.push(" · 개인 문서는 최상위에 남습니다.")
+    }
+    let data = std.json.encode(entries)
+    let token = sha_hex(std.bytes.of_str("${space.id}:$stamp:$location:$data"))
+    ArchiveRecord { workspace: space.remote.clone(), org: space.org.clone(), id: root.id.clone(),
+                    kind: root.kind.clone(), name: root.name.clone(), parent: root.parent.clone() ?? "",
+                    token, count: entries.len(), detail }
+}
+
+priv fn archive_selection(space: Workspace, store: Workspace, id: str)
+    -> ArchiveSelection needs { SQLite, Disk } fails { Issue } {
+    let entries = db_explorer_entries(space)?
+    let .Some(root) = workspace_index(entries).lookup(id) else { fail invalid_entry() }
+    if root.personal != store.personal || root.draft || (root.kind != "folder" && root.kind != "document") {
+        fail invalid_entry()
+    }
+    let items = db_transfer_selection(space, [root.clone()], true)?
+    let location = archive_location(entries, root.parent)
+    let record = entry_archive_record(space, root, items, "", location)?
+    ArchiveSelection { record, entries: items, location }
+}
+
+priv fn archive_selection_write(store: Workspace, selection: ArchiveSelection)
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let db = store.db
+    let root = selection.entries[0]
+    let stamp = uuid()
+    if store.personal {
+        let version = private_version(db, root.id)?
+        if private_closing(version) { fail revision_conflict() }
+        let revision = db_bump(db, root.id)?
+        install_draft_location(db, root.id, .Some(DraftLocation { parent: root.parent.clone() }))?
+        // The explorer may append a collision suffix. Only persist the original title.
+        let name = db_one(db, "SELECT name FROM entries WHERE id=?", [.Some(root.id.clone())])?.string(0)?
+        archive_private(db, root.id, name, root.parent, stamp)?
+        if version.remote > 0 || version.sent.is_some() {
+            let _ = private_payload_locked(store, root.id, revision)?
+        }
+        return
+    }
+    install_archive(db)?
+    let ids = Vec.with_capacity<str>(selection.entries.len())
+    for entry in selection.entries { ids.push(entry.id.clone()) }
+    let sql = r#"INSERT INTO entry_archive(id,root,stamp,name,parent,location)
+        SELECT id,?1,?2,name,parent,CASE WHEN id=?1 THEN ?3 ELSE '' END
+        FROM entries WHERE id IN (SELECT value FROM json_each(?4))"#
+    let args: Vec<Option<str>> = [.Some(root.id.clone()), .Some(stamp), .Some(selection.location.clone()),
+                                  .Some(std.json.encode(ids))]
+    if db_apply(db, sql, args)? != ids.len().to_i64() { fail revision_conflict() }
+    let update = "UPDATE entries SET parent=NULL,name='/'||id WHERE id=?"
+    if db_apply(db, update, [.Some(root.id.clone())])? != 1 { fail revision_conflict() }
+    let bump = "UPDATE entries SET revision=revision+1 WHERE kind='document' AND id IN (SELECT id FROM entry_archive WHERE root=?)"
+    let _ = db_apply(db, bump, [.Some(root.id.clone())])?
+    let _ = db_entries(db)?
+}
+
+priv fn archived_entries(store: Workspace, root: str) -> Vec<WorkspaceEntry> needs { SQLite } fails { Issue } {
+    let sql = r#"SELECT a.id,a.parent,a.name,e.kind,e.revision,e.asset_id FROM entry_archive a
+        JOIN entries e ON a.id=e.id WHERE a.root=? ORDER BY a.id=a.root DESC,e.rowid"#
+    let rows = db_query(store.db, sql, [.Some(root.clone())])?
+    let entries = Vec.with_capacity<WorkspaceEntry>(rows.len())
+    for row in rows {
+        entries.push(WorkspaceEntry { id: row.string(0)?, parent: row.optional(1)?, name: row.string(2)?,
+                                       kind: row.string(3)?, revision: row.number(4)?, asset: row.optional(5)?,
+                                       personal: store.personal })
+    }
+    if entries.is_empty() || entries[0].id != root { fail corrupt_data() }
+    entries
+}
+
+priv fn archived_records(space: Workspace, store: Workspace, id: str)
+    -> Vec<ArchiveRecord> needs { SQLite } fails { Issue } {
+    if !db_table(store.db, "entry_archive")? { return [] }
+    let sql = "SELECT id,stamp,location,rowid FROM entry_archive WHERE id=root AND (?1='' OR id=?1) ORDER BY rowid DESC"
+    let roots = db_query(store.db, sql, [.Some(id.clone())])?
+    let records = Vec.with_capacity<ArchiveRecord>(roots.len())
+    let active = if store.personal { db_entries(space.db)? } else { Vec.new<WorkspaceEntry>() }
+    for row in roots {
+        let entries = archived_entries(store, row.string(0)?)?
+        let location = if store.personal { archive_location(active, entries[0].parent) } else { row.string(2)? }
+        let record = entry_archive_record(space, entries[0], entries, row.string(1)?, location)?
+        record.detail.push(" · 보관 번호 #${row.number(3)?}")
+        if is_uuid(space.remote) { record.detail.push(" · 공간 ${space.remote[0..8]}") }
+        records.push(move record)
+    }
+    records
+}
