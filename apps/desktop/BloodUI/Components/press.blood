@@ -22,9 +22,6 @@ priv fn button_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
         if within(app.bounds, e.x, e.y) && app.shell.account_menu == 0 && !overlay_mode(app.shell) && app.shell.attachment_form.is_none() { return .None }
         let f = shell_frame(app.shell, app.width, app.height)
         let .Some(p) = button_at(f, e.x, e.y) else { return .None }
-        if p.op == .ShortcutOptions && p.b == .SelectShortcut && e.a >= 2 && arg_value(p.a) < app.shell.key_results.len() {
-            return .Some(invoke(mut app, .ChangeShortcut, value_arg(app.shell.key_results[arg_value(p.a)]), .None, ""))
-        }
         app.shell.held = .Some(move p)
         return .Some(true)
     }
@@ -43,7 +40,8 @@ priv fn button_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     let f = shell_frame(app.shell, app.width, app.height)
     let .Some(p) = button_at(f, e.x, e.y) else { return .Some(true) }
     if !release_inside(held, p) { return .Some(true) }
-    if app.shell.gallery.active || app.shell.account_menu != 0 || editing_link(app.shell) || overlay_mode(app.shell) {
+    let shortcut = p.group == SHORTCUT_CONTROLS && p.op != .Sidebar
+    if shortcut || app.shell.gallery.active || app.shell.account_menu != 0 || editing_link(app.shell) || overlay_mode(app.shell) {
         return .Some(activate_part(mut app, p))
     }
     shell_pointer(mut app, Event { op: .MouseDown, ..e })

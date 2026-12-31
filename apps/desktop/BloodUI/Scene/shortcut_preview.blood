@@ -7,7 +7,7 @@ priv struct ShortcutPreview {
 }
 
 priv fn shortcut_save_enabled(s: Shell) -> bool {
-    if s.key_paused || !shortcut_candidate(s) { return false }
+    if !shortcut_candidate(s) { return false }
     let .Some(edit) = s.key_draft else { return false }
     edit.command == .ChangeShortcut && edit.stroke.second.is_empty() && edit.preview.error.is_empty()
 }
@@ -19,18 +19,20 @@ priv fn preview_shortcut(s: Shell, mut edit: ShortcutChange) needs { Store } {
         return
     }
     edit.preview = preview_binding(s.shortcuts, edit)
+    // Outside recording, native control navigation handles F6 and Shift-F6 first.
+    if edit.stroke.second.is_empty() && edit.stroke.key == "\u{f709}" &&
+       (edit.stroke.mods == 0 || edit.stroke.mods == shortcut_modifier("shift")) {
+        edit.preview.error = "컨트롤 그룹 이동에 쓰는 키입니다."
+    }
 }
 
 priv fn show_shortcut_matches(mut s: Shell, index: u64) -> bool needs { Store } {
-    if !editing_shortcut(s) || s.key_paused || index != s.key_row || !shortcut_candidate(s) { return false }
+    if !editing_shortcut(s) || index != s.key_row || !shortcut_candidate(s) { return false }
     let .Some(draft) = s.key_draft else { return false }
     if draft.index != s.key_items[index].index || draft.preview.query.is_empty() { return false }
     let query = draft.preview.query.clone()
     if !search_shortcuts(mut s, query) { return false }
-    let _ = key_command(mut s, .CancelShortcut, 0)
-    s.key_mode = .Idle
-    s.key_draft = .None
-    s.key_origin = .None
+    yield_shortcut_focus(mut s)
     s.key_selected = !s.key_results.is_empty()
     true
 }

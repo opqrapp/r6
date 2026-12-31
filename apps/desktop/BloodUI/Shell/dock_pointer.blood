@@ -40,7 +40,7 @@ priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x
     if !left && width - x > std.f64.max(w, 56.0) { return .None }
     for part in f.tools {
         let target = arg_value(part.a)
-        if !within(part.rect, x, y) || target == mode || target > 6 { continue }
+        if !within(part.rect, x, y) || target == mode || !is_dock_tool(target) { continue }
         let rect = part.rect
         let ratio = (y - rect.y) / rect.h
         if ratio > 0.32 && ratio < 0.68 { break }
@@ -58,7 +58,7 @@ priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x
 }
 
 priv fn move_icon(mut s: Shell, mode: u64, other: bool, index: u64) -> bool {
-    if mode == 0 || mode > 6 { return false }
+    if !is_dock_tool(mode) { return false }
     let d = s.dock.clone()
     let from = d.other.icons.contains(mode)
     let reveal = tool_visible(s, mode)
@@ -69,6 +69,9 @@ priv fn move_icon(mut s: Shell, mode: u64, other: bool, index: u64) -> bool {
             if other { select_tool(mut d.other, mode) }
             else { select_tool(mut d.main, mode) }
             d.focus = mode
+        } else if d.focus == mode {
+            // A hidden column can still remember the icon just detached.
+            d.focus = if d.main.active != 0 { d.main.active } else { d.other.active }
         }
     }
     if from { toggle_id(mut d.other.icons, mode) }
@@ -82,8 +85,8 @@ priv fn move_icon(mut s: Shell, mode: u64, other: bool, index: u64) -> bool {
     s.dock = move d
     s.pinned = s.dock.other.icons.contains(1)
     if reveal && other != from {
+        if s.field == .Search || (editing_name(s) && s.rename.is_none()) { blur_field(mut s) }
         reveal_tool_column(mut s, mode)
-        s.sidebar = mode
     }
     true
 }
@@ -136,13 +139,12 @@ priv fn end_dock_drag(mut app: Editor, e: Event, grip: Hit) -> bool needs { Stor
     let f = shell_frame(app.shell, app.width, app.height)
     let .Some(drop) = dock_drop(app.shell, f, app.width, app.height, mode, e.x, e.y) else { return true }
     if !finish_active(mut app) { return false }
-    blur_field(mut app.shell)
     if drop.icon is .Some(i) {
         if !move_icon(mut app.shell, mode, drop.other, i) { return false }
     } else {
-        if !place_tool(mut app.shell, mode, drop.other, drop.target, drop.above) { return false }
+        if !place_tool(mut app.shell, mode, drop.other, drop.target, drop.above, true) { return false }
     }
-    if app.shell.sidebar == mode && (mode == 4 || mode == 5) {
+    if !has_prompt_bar(app.shell) && app.shell.sidebar == mode && (mode == 4 || mode == 5) {
         let _ = panel_action(mut app, .Idle, 0, "")
     }
     reflow(mut app)
@@ -203,7 +205,8 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     if e.op == .Scroll {
         for item in f.tools {
             let mode = arg_value(item.a)
-            if mode > 6 || !within(item.rect, e.x, y) { continue }
+            if !is_dock_tool(mode) || !within(item.rect, e.x, y) { continue }
+            if dock_tool(mode) == .Shortcuts { return .None }
             if mode == 3 && !app.shell.find.history {
                 return .Some(wheel_find(mut app, e, item.rect))
             }
@@ -242,7 +245,7 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     for item in f.tools {
         let mode = arg_value(item.a)
         if (mode == 4 || mode == 5) && within(item.rect, e.x, y) && app.shell.sidebar != mode {
-            if !finish_active(mut app) { return .Some(false) }
+            if has_prompt_bar(app.shell) || !finish_active(mut app) { return .Some(false) }
             blur_field(mut app.shell)
             focus_tool(mut app.shell, mode)
             return .Some(invoke(mut app, h.op, h.a, h.b, ""))

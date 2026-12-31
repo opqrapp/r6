@@ -79,7 +79,7 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .TabOrder => 0
         .VisitOrder => 1
         .CloseSidebar | .Spaces | .Favorites | .Search | .Organizations | .Inbox |
-        .Settings | .Comments | .Sharing | .Publishing | .Workspace | .Readers => sidebar_tool(arg)
+        .Settings | .Comments | .Sharing | .Publishing | .Workspace | .ShortcutsTool | .Readers => sidebar_tool(arg)
         .ResetSize => 0
         .ToggleWriting => 1
         .SmallerText => 2
@@ -181,6 +181,10 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .AdvancedShortcuts => 20
         .CancelShortcutChanges => 21
         .DismissShortcutMenu => 22
+        .ShortcutBody => 31
+        .ShortcutGroup => 32
+        .AllShortcutGroups => 33
+        .AssignedShortcuts => 34
         .PermanentTab => 1
         .CancelAccount => 1
         .RecentSearch => 0

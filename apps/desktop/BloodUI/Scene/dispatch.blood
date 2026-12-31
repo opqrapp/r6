@@ -34,6 +34,10 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     }
     if !finish_active(mut app) { return false }
     let field = app.shell.field
+    if shortcut_has_focus(app.shell) && !shortcut_command(op) && !(op == .Submit && field == .FilterShortcuts) {
+        commit_shortcut_search(mut app)
+        yield_shortcut_focus(mut app.shell)
+    }
     let stay = finding && op == .Dismiss && app.shell.doc_find.ordinal == 0 && !app.shell.doc_find.after_replace
     if finding && find.is_none() && op != .Save && op != .OrganizationMenu && op != .ChooseOrganization {
         remember_view(mut app)
@@ -47,7 +51,9 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
         remember_find_position(mut app.shell)
         if !app.shell.find.pending { remember_query(mut app.shell.find) }
     }
+    let shortcuts = tool_visible(app.shell, SHORTCUT_TOOL)
     let ok = run_command(mut app, op, a, b, text)
+    let keep_selection = shortcuts != tool_visible(app.shell, SHORTCUT_TOOL) && document_caret_visible(app)
     if field == .Search && app.shell.field != .Search {
         let _ = request(.CancelSearch, app.window, .Cancel(.ClosePanel), "")
         app.shell.find.fetching = .None
@@ -77,12 +83,12 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     // Escape restores the document viewport, even when its caret is offscreen.
     if returning && app.shell.catalog.activeOrganization == arg_value(a) { return ok }
     if stay || ((field == .Search || field == .Rename || field == .CreateWorkspace) && op == .Dismiss) { return ok }
-    if field != app.shell.field || before != app.shell.catalog.selected ||
+    if keep_selection || field != app.shell.field || before != app.shell.catalog.selected ||
        op == .Submit || op == .AttachFile || op == .InsertImage || is_editor_reveal_op(op) || is_editor_op(op) { reveal(mut app) }
     ok
 }
 
-priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool> needs { Store, GlyphMeasure } {
     // A completed search only needs its own window. Leave the regular timer
     // responsible for sync, presence, autosave and the fallback search poll.
     if e.op == .Poll && e.d != 0 {
@@ -136,10 +142,6 @@ priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphM
         app.focused = e.arg == .Focused
         if app.focused && app.ready && !app.locked { let _ = refresh_shortcuts(mut app) }
         if !app.focused {
-            if app.shell.sidebar == 14 && app.shell.recording && app.shell.key_revision != 0 {
-                if app.shell.key_mode == .ShortcutOptions { let _ = invoke(mut app, .FilterShortcuts, .None, .None, "") }
-                else { pause_shortcut_recorder(mut app.shell) }
-            }
             if app.shell.account_menu != 0 { close_account(mut app.shell, true) }
             app.shell.held = .None
             app.shell.pointer = ControlPointer {}
@@ -151,6 +153,10 @@ priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphM
             app.shell.preview = .None
             app.dragging = false
             if !finish_on_blur(mut app) { return .Some(false) }
+            if shortcut_has_focus(app.shell) {
+                commit_shortcut_search(mut app)
+                yield_shortcut_focus(mut app.shell)
+            }
             reflow(mut app)
             if dirty(app) { return .Some(save_all(mut app)) }
         }
@@ -190,6 +196,19 @@ priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphM
         if inside(app, e.x, e.y) { return .None }
         if button_event(mut app, e) is .Some(ok) { return .Some(ok) }
         return .Some(invoke(mut app, .Dismiss, .None, .None, ""))
+    }
+    let prior_hit: Option<Hit> = if returning_click {
+        shell_hit(shell_frame(app.shell, app.width, app.height), e.x, e.y)
+    } else { .None }
+    if shortcut_panel_pointer(mut app, e) is .Some(done) { return .Some(done) }
+    // Only route controls visible before the click restored the selection and image tools.
+    if returning_click && app.active != 0 && inside(app, e.x, e.y) {
+        if prior_hit is .Some(hit) {
+            if hit.op == .ResizeSidebar { return dock_pointer(mut app, e) }
+            if hit.op == .ToggleCompleted { return .Some(invoke(mut app, hit.op, hit.a, hit.b, "")) }
+        }
+        if grab_thumb(mut app, e) { return .Some(true) }
+        return .None
     }
     if format_pointer(mut app, e) is .Some(done) { return .Some(done) }
     if button_event(mut app, e) is .Some(done) { return .Some(done) }
@@ -253,12 +272,16 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         app.grip = .None
         return true
     }
+    if app.ready && !app.locked && !app.switching && shortcut_has_focus(app.shell) &&
+       !overlay_mode(app.shell) && e.op != .ContextMenu {
+        if shortcut_navigation(mut app, e, text) is .Some(done) { return done }
+    }
     if e.op == .Cancel && app.shell.field == .Idle && app.docs[app.active].input.mark.is_none() &&
        close_chooser(mut app.shell) {
         reflow(mut app)
         return true
     }
-    if e.op == .Cancel && app.shell.field == .Idle && app.shell.sidebar == 3 &&
+    if e.op == .Cancel && app.shell.field == .Idle && app.shell.sidebar == 3 && tool_visible(app.shell, 3) &&
        app.docs[app.active].input.mark.is_none() {
         if !end_search_tool(mut app.shell) { return false }
         reflow(mut app)
@@ -269,7 +292,8 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
     if app.shell.sidebar != 23 && app.shell.field != .CreateWorkspace && app.shell.rename.is_none() && ((is_text_input_op(e.op) && e.op != .Finish) || e.op == .VisualMove || e.op == .Tab) {
         app.shell.files.focused = false
     }
-    if control(mut app, e) is .Some(done) { return done }
+    let returning_click = e.op == .MouseDown && shortcut_has_focus(app.shell)
+    if control(mut app, e, returning_click) is .Some(done) { return done }
     // An unowned drag after a cancelled grab must not reach input that commits the IME.
     if e.op == .Drag && !app.dragging { return false }
     if e.op == .KeyStroke {
@@ -282,6 +306,8 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         } else if h.op != .Idle {
             let op: CommandOp = if h.op == .NewDocument && app.shell.file { .NewFile } else { h.op }
             let _ = invoke(mut app, op, h.a, h.b, "")
+        } else {
+            prepare_shortcut_candidate(mut app.shell)
         }
         return true
     }
@@ -310,6 +336,7 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         let _ = finish_active(mut app)
         app.shell.query = requested_text(app.docs[0].input, false)
         if app.shell.field == .Search { search_catalog(mut app) }
+        if app.shell.field == .FilterShortcuts { let _ = filter_shortcuts(mut app) }
         reflow(mut app)
         return true
     }
@@ -328,7 +355,7 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         if !finish_active(mut app) { return false }
         reflow(mut app)
     }
-    if !app.shell.file && i > 0 && app.writable && !marked && (e.op == .Newline || (e.op == .MouseDown && page_button_hit(app, e))) &&
+    if !app.shell.file && i > 0 && app.writable && !marked && (e.op == .Newline || (e.op == .MouseDown && !returning_click && page_button_hit(app, e))) &&
        select_page_command(mut app.docs[i].input) {
         return invoke(mut app, .NewPage, .None, .None, "")
     }
@@ -365,33 +392,4 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
     if !selection_only || marked || i == 0 { reflow(mut app) }
     if app.resizing.is_none() && app.row_drag.is_none() && e.op != .Drag { reveal(mut app) }
     ok
-}
-
-@export("hg_action")
-pub fn editor_action(h: u64, code: u64, a: u64, b: u64, c: u64, d: u64,
-                     x: f64, y: f64, data: [u8]) -> bool needs { Store, GlyphMeasure } {
-    let .Some(op) = command_op(code) else { return false }
-    if !native_command(op) || !std.f64.is_finite(x) || !std.f64.is_finite(y) { return false }
-    let .Ok(text) = try std.text.from_utf8_slice(data) else { return false }
-    let arg = command_arg(op, a)
-    let option = command_option(op, b)
-    if arg is .Invalid(_) || option is .Invalid(_) { return false }
-    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
-        let primary = native_event_arg(app.shell, op, a, arg)
-        let event = Event { op, arg: primary, option, a, b, c, d, x, y }
-        if app.shell.gallery.active { return gallery_event(mut app, event, text) }
-        if app.ready && !app.locked && !app.switching && app.shell.field == .Idle &&
-           ((op == .Focus && arg == .Focused) || (op != .Focus && op != .Resize && op != .Blink &&
-             op != .Poll && op != .Autosave && op != .CancelDrag)) &&
-           app.shell.sidebar != 23 && other_space(app.shell, app.shell.catalog.selected) {
-            if !follow_tab_store(mut app) { return false }
-            reflow(mut app)
-        }
-        let ok = animated_dispatch(mut app, event, text)
-        close_on_shell_focus(mut app)
-        if app.shell.menu.mode != .Idle { prepare_pane_menu(mut app) }
-        app.shell.save = save_indicator(app)
-        report_edits(mut app)
-        ok
-    } ?? false
 }

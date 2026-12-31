@@ -1,0 +1,181 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum ShortcutGroup { Outline, Edit, Format, Files, View, Panes, Workspace, Application }
+
+priv const SHORTCUT_GROUPS: [ShortcutGroup; 8] = [
+    ShortcutGroup.Outline, ShortcutGroup.Edit, ShortcutGroup.Format, ShortcutGroup.Files,
+    ShortcutGroup.View, ShortcutGroup.Panes, ShortcutGroup.Workspace, ShortcutGroup.Application
+]
+
+// Indices on panel hits address this ordered list, never the command catalog.
+priv fn shortcut_group_at(index: u64) -> Option<ShortcutGroup> {
+    if index >= SHORTCUT_GROUPS.len() { return .None }
+    .Some(SHORTCUT_GROUPS[index])
+}
+
+priv fn shortcut_group_index(group: ShortcutGroup) -> u64 {
+    for i in 0..SHORTCUT_GROUPS.len() {
+        if SHORTCUT_GROUPS[i] == group { return i }
+    }
+    assert false
+    SHORTCUT_GROUPS.len()
+}
+
+priv fn shortcut_group_title(group: ShortcutGroup) -> str {
+    match group {
+        .Outline => "행과 가지"
+        .Edit => "편집과 선택"
+        .Format => "서식"
+        .Files => "문서와 파일"
+        .View => "보기와 찾기"
+        .Panes => "탭·창·패널"
+        .Workspace => "작업 공간"
+        .Application => "닷빔"
+    }
+}
+
+priv fn shortcut_work_group(category: str) -> ShortcutGroup {
+    match category {
+        "개요" => .Outline
+        "행 및 가지" => .Outline
+        "편집" => .Edit
+        "선택" => .Edit
+        "서식" => .Format
+        "문서 및 파일" => .Files
+        "파일" => .Files
+        "추가" => .View
+        "보기" => .View
+        "화면 모드" => .View
+        "탭과 패널" => .Panes
+        "창과 패널" => .Panes
+        "패널 위치 및 크기" => .Panes
+        "윈도우" => .Panes
+        "작업 공간" => .Workspace
+        _ => .Application
+    }
+}
+
+@derive(Copy)
+priv struct ShortcutTree {
+    // Browsing starts with Format open. Searching never changes these folds.
+    opened: [bool; 8] = [false, false, true, false, false, false, false, false]
+    matches: [bool; 8] = [true, true, true, true, true, true, true, true]
+}
+
+priv fn shortcut_expanded(s: Shell, group: ShortcutGroup) -> bool {
+    let i = shortcut_group_index(group)
+    if s.key_filter.is_empty() { s.key_panel.tree.opened[i] } else { s.key_panel.tree.matches[i] }
+}
+
+priv fn toggle_shortcut_group(mut s: Shell, index: u64) -> bool {
+    let .Some(group) = shortcut_group_at(index) else { return false }
+    let open = !shortcut_expanded(s, group)
+    if s.key_filter.is_empty() { s.key_panel.tree.opened[index] = open }
+    else { s.key_panel.tree.matches[index] = open }
+    true
+}
+
+priv fn shortcut_any_open(s: Shell) -> bool {
+    for index in s.key_results {
+        if index >= s.key_items.len() { continue }
+        let row: view ShortcutItem = s.key_items[index]
+        if s.key_panel.assigned && s.key_filter.is_empty() && row.label.is_empty() { continue }
+        if shortcut_expanded(s, shortcut_work_group(row.category)) { return true }
+    }
+    false
+}
+
+priv fn toggle_all_shortcut_groups(mut s: Shell) {
+    let open = !shortcut_any_open(s)
+    s.key_panel.offset = 0
+    for i in 0..SHORTCUT_GROUPS.len() {
+        if s.key_filter.is_empty() { s.key_panel.tree.opened[i] = open }
+        else { s.key_panel.tree.matches[i] = open }
+    }
+}
+
+priv fn reset_shortcut_folds(mut s: Shell) {
+    for i in 0..SHORTCUT_GROUPS.len() { s.key_panel.tree.matches[i] = true }
+}
+
+priv fn reveal_shortcut_group(mut s: Shell, index: u64) {
+    if index >= s.key_items.len() { return }
+    let group = shortcut_work_group(s.key_items[index].category)
+    if !shortcut_expanded(s, group) { let _ = toggle_shortcut_group(mut s, shortcut_group_index(group)) }
+}
+
+@derive(Copy)
+priv struct ShortcutLine {
+    group: ShortcutGroup
+    pos: Option<u64> = .None
+    count: u64 = 0
+}
+
+// Keep related commands from different menus together. The original position
+// breaks ties so two conditions on one command keep their binding order.
+priv fn shortcut_priority(row: ShortcutItem, group: ShortcutGroup) -> u64 {
+    let fallback = if group == .Format && row.label.is_empty() { 8u64 } else { 7u64 }
+    match row.op {
+        .Fold => match row.a {
+            .Collapse => 0
+            .Expand => 1
+            .CollapseBranch => 2
+            .ExpandBranch => 3
+            .CollapseAll => 4
+            .ExpandAll => 5
+            _ => fallback
+        }
+        .Search => 0
+        .Find => 1
+        .FindNext => match row.a {
+            .FindNext => 2
+            .FindPrevious => 3
+            _ => fallback
+        }
+        .ToggleFold => 6
+        _ => fallback
+    }
+}
+
+@derive(Copy)
+priv struct ShortcutPosition {
+    group: u64
+    priority: u64
+    pos: u64
+}
+
+priv fn shortcut_lines(s: Shell) -> Vec<ShortcutLine> {
+    let sorted = Vec.new<ShortcutPosition>()
+    for pos in 0..s.key_results.len() {
+        let index = s.key_results[pos]
+        if index >= s.key_items.len() { continue }
+        let row: view ShortcutItem = s.key_items[index]
+        if s.key_panel.assigned && s.key_filter.is_empty() && row.label.is_empty() { continue }
+        let group = shortcut_work_group(row.category)
+        sorted.push(ShortcutPosition { group: shortcut_group_index(group), priority: shortcut_priority(row, group), pos })
+    }
+    sorted.sort_by { a, b =>
+        if a.group != b.group { a.group.cmp(b.group) }
+        else if a.priority != b.priority { a.priority.cmp(b.priority) }
+        else { a.pos.cmp(b.pos) }
+    }
+    let lines = Vec.new<ShortcutLine>()
+    let first = 0u64
+    while first < sorted.len() {
+        let group = SHORTCUT_GROUPS[sorted[first].group]
+        let end = first + 1
+        while end < sorted.len() && sorted[end].group == sorted[first].group { end += 1 }
+        lines.push(ShortcutLine { group, count: end - first })
+        if shortcut_expanded(s, group) {
+            for i in first..end { lines.push(ShortcutLine { group, pos: .Some(sorted[i].pos) }) }
+        }
+        first = end
+    }
+    lines
+}
+
+priv fn shortcut_line_index(lines: Vec<ShortcutLine>, pos: u64) -> Option<u64> {
+    for i in 0..lines.len() { if lines[i].pos == .Some(pos) { return .Some(i) } }
+    .None
+}

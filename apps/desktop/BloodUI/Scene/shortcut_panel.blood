@@ -1,0 +1,88 @@
+namespace outline
+
+// The dock owns layout and visibility. Only filter and editing state are window-local.
+priv struct ShortcutPanel {
+    list_focus: bool = false
+    cursor: u64 = 0
+    offset: u64 = 0
+    assigned: bool = false
+    tree: ShortcutTree = ShortcutTree {}
+    drafts: Vec<ShortcutChange> = []
+    search_origin: Option<ShortcutSelection> = .None
+}
+
+@derive(Copy, Eq)
+priv enum ShortcutPanelAction { Body, Group, AllGroups, Assigned }
+
+priv const SHORTCUT_CONTROLS: u64 = 24
+
+priv fn shortcut_panel_hit(rect: Box, action: ShortcutPanelAction, index: u64) -> Hit {
+    let b: CommandArg = match action {
+        .Body => .ShortcutBody
+        .Group => .ShortcutGroup
+        .AllGroups => .AllShortcutGroups
+        .Assigned => .AssignedShortcuts
+    }
+    Hit { rect, op: .ShortcutOptions, a: value_arg(index), b }
+}
+
+priv fn shortcut_panel_action(code: CommandArg) -> Option<ShortcutPanelAction> {
+    match code {
+        .ShortcutBody => .Some(.Body)
+        .ShortcutGroup => .Some(.Group)
+        .AllShortcutGroups => .Some(.AllGroups)
+        .AssignedShortcuts => .Some(.Assigned)
+        _ => .None
+    }
+}
+
+priv fn shortcut_has_focus(s: Shell) -> bool {
+    s.recording || s.key_panel.list_focus || s.field == .FilterShortcuts
+}
+
+// The selected stack can disappear when only one column or one split fits.
+priv fn layout_shortcut_panel(mut app: Editor) {
+    let controls = app.shell.controls.active && app.shell.controls.stop.group == SHORTCUT_CONTROLS
+    if !controls && !shortcut_has_focus(app.shell) { return }
+    let rect = shortcut_panel_rect(app.shell, app.width, app.height)
+    if rect.w <= 0.0 || rect.h <= 0.0 {
+        if controls { app.shell.controls.active = false }
+        yield_shortcut_focus(mut app.shell)
+        return
+    }
+    check_shortcut_anchor(mut app)
+}
+
+// Rewrapping for the panel should keep a visible selection in view without
+// jumping back to a caret the reader has already scrolled past.
+priv fn document_caret_visible(app: Editor) -> bool {
+    if app.active == 0 || !editable_area(app) || app.layout.lines.is_empty() { return false }
+    let at = active_end(current_selection(app.docs[app.active].input))
+    let tail: view Fragment = app.layout.lines[app.layout.lines.len() - 1]
+    if at > tail.range.start + tail.range.len { return false }
+    let box = caret_box(app.layout, at)
+    box.y + box.h > app.scroll && box.y < app.scroll + app.bounds.h
+}
+
+// Typed search and recording share the prompt's input buffer. Filtering and
+// clearing without moving focus can still use the full command list.
+priv fn shortcut_needs_input(op: CommandOp, mode: CommandArg) -> bool {
+    op == .FilterShortcuts || op == .ChangeShortcut || (op == .ShortcutOptions && mode == .RecordSearch)
+}
+
+priv fn draw_shortcut_panel(mut f: ShellFrame, s: Shell, r: Box) {
+    f.group = SHORTCUT_CONTROLS
+    let first = f.parts.len()
+    let first_hit = f.hits.len()
+    shortcut_list(mut f, s, r)
+    if has_prompt_bar(s) {
+        for i in first..f.parts.len() {
+            if shortcut_needs_input(f.parts[i].op, f.parts[i].b) { f.parts[i].enabled = false }
+        }
+        let i = f.hits.len()
+        while i > first_hit {
+            i -= 1
+            if shortcut_needs_input(f.hits[i].op, f.hits[i].b) { let _ = f.hits.try_remove(i) }
+        }
+    }
+}

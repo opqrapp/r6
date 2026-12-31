@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
+#import <Carbon/Carbon.h>
 #import "outline.h"
+#import "ShortcutInput.h"
 #import "CommandArguments.h"
 #import "CommandQueries.h"
 #import <assert.h>
@@ -7,6 +9,7 @@
 
 extern uint64_t test_control_events(uint64_t app);
 extern void test_selection_toolbar(uint64_t app);
+extern void test_shortcut_prompt_dock(uint64_t app);
 extern void test_document_events(uint64_t app, uint64_t collection);
 extern void record_picture(double x, double y, double w, double h);
 extern uint64_t test_init(void);
@@ -20,6 +23,7 @@ extern uint64_t dp_shortcut_save(uint64_t expected, const uint8_t *bytes, size_t
 static uint64_t app;
 static size_t labels, quads;
 static BOOL hasExplorer, hasSearchLabel, renderingThumbnail;
+static double pageDownWidth;
 extern void test_file_find(uint64_t app);
 extern void test_find_events(uint64_t app, uint64_t first);
 extern void record_find_clear(double x, double y);
@@ -44,6 +48,7 @@ void hg_os_begin(uint64_t canvas, double width, double height, const uint8_t *fa
     else assert(width >= 780 && height >= 480);
     labels = quads = symbols = 0;
     hasExplorer = hasSearchLabel = NO;
+    pageDownWidth = 0;
     record_find_clear(0, 0);
 }
 void hg_os_clip(uint64_t canvas, double x, double y, double w, double h) {
@@ -67,6 +72,7 @@ void hg_os_text(uint64_t canvas, double x, double y, double w, double size, uint
     assert(label);
     if ([label isEqualToString:@"공간"]) hasExplorer = YES;
     if ([label isEqualToString:@"모든 공간 검색"]) hasSearchLabel = YES;
+    if (face == 14 && [label isEqualToString:@"PageDown"]) pageDownWidth = w;
     labels++;
 }
 void hg_os_image(uint64_t canvas, uint64_t document, uint64_t key, double x, double y, double w, double h, double opacity, bool floating) {
@@ -196,6 +202,7 @@ static void workspace(uint64_t collection) {
     CHECK(hg_render(app,1));
     KEY(HGShortcuts,HGNoArgument);
     CHECK(hg_render(app,1));
+    SEND(HGSidebar,HGToolShortcuts,HGPanelHide,"");
     KEY(HGSidebar,HGToolSpaces);
     KEY(HGPalette,HGNoArgument);
     INPUT("새 컬렉션");
@@ -227,9 +234,21 @@ static void linkedDocuments(uint64_t collection) {
     KEY(HGMove,HGMoveDocumentEnd);
     KEY(HGNewline,HGNoArgument);
     INPUT("전달할 행");
+    // The chooser temporarily borrows the main column and returns to the dock.
+    KEY(HGSidebar,HGToolDiscussion);
+    KEY(HGSetting,HGSettingSidebarSide);
+    KEY(HGShortcuts,HGNoArgument);
+    KEY(HGCopyBranch,HGNoArgument);
+    KEY(HGSidebar,HGNoArgument);
+    CHECK(!(GET(HGMainMenuState) & HGDiscussionVisible));
     KEY(HGCopyBranch,HGNoArgument);
     CHECK(hg_render(app,1) && GET(HGDocument) == source);
     SEND(HGCopyBranch,linked,source,"");
+    CHECK(!(GET(HGMainMenuState) & HGDiscussionVisible));
+    SEND(HGSidebar,HGToolShortcuts,HGPanelHide,"");
+    CHECK(!(GET(HGMainMenuState) & HGDiscussionVisible));
+    KEY(HGSetting,HGSettingSidebarSide);
+    KEY(HGSidebar,HGToolSpaces);
     CHECK([readKey(HGTextBody) containsString:@"전달할 행"]);
     KEY(HGOpenDocument,source);
     KEY(HGMove,HGMoveDocumentEnd);
@@ -239,9 +258,39 @@ static void linkedDocuments(uint64_t collection) {
     CHECK(![readKey(HGTextBody) containsString:@"전달할 행"]);
     KEY(HGSidebar,HGToolDiscussion);
     CHECK(hg_render(app,1));
-    KEY(HGSidebar,HGToolSpaces);
+    // Opening Shortcuts in the palette selects a dock tool. Closing it restores the other stack.
+    KEY(HGSetting,HGSettingSidebarSide);
+    CHECK(GET(HGMainMenuState) & HGDiscussionVisible);
+    KEY(HGPalette,HGNoArgument);
+    INPUT("키보드 단축키 보기");
+    KEY(HGNewline,HGNoArgument);
+    CHECK(!GET(HGField) && !(GET(HGMainMenuState) & HGDiscussionVisible));
+    KEY(HGPalette,HGNoArgument);
+    KEY(HGCancel,HGNoArgument);
+    CHECK(!GET(HGField) && !(GET(HGMainMenuState) & HGDiscussionVisible));
+    SEND(HGSidebar,HGToolShortcuts,HGPanelHide,"");
+    CHECK(!(GET(HGMainMenuState) & HGDiscussionVisible));
+    KEY(HGShortcuts,HGNoArgument);
+    KEY(HGToggleNavigation,HGNoArgument);
+    CHECK(!(GET(HGMainMenuState) & (HGSidebarVisible | HGDiscussionVisible)));
+    KEY(HGToggleNavigation,HGNoArgument);
+    KEY(HGSetting,HGSettingSidebarSide);
+    SEND(HGSidebar,HGToolSpaces,HGPanelShow,"");
+    KEY(HGSidebar,HGToolDiscussion);
     KEY(HGAddComment,HGNoArgument);
     INPUT("댓글 테스트");
+    KEY(HGShortcuts,HGNoArgument);
+    CHECK(GET(HGField) == HGAddComment && [readKey(HGTextBody) isEqualToString:@"댓글 테스트"]);
+    CHECK(!hg_action(app,HGFilterShortcuts,0,0,0,0,0,0,NULL,0));
+    SEND(HGShortcutOptions,0,HGShortcutUser,"");
+    SEND(HGShortcutOptions,0,HGShortcutAll,"");
+    CHECK(GET(HGField) == HGAddComment && [readKey(HGTextBody) isEqualToString:@"댓글 테스트"]);
+    CHECK(!hg_action(app,HGShortcutOptions,0,HGShortcutRecordSearch,0,0,0,0,NULL,0));
+    CHECK(!hg_action(app,HGChangeShortcut,0,0,0,0,0,0,NULL,0));
+    CHECK(!hg_action(app,HGToggleNavigation,0,0,0,0,0,0,NULL,0));
+    test_shortcut_prompt_dock(app);
+    SEND(HGSidebar,HGToolShortcuts,HGPanelHide,"");
+    CHECK(GET(HGField) == HGAddComment && [readKey(HGTextBody) isEqualToString:@"댓글 테스트"]);
     KEY(HGNewline,HGNoArgument);
     CHECK(GET(HGField) == HGIdle);
     CHECK(hg_render(app,1));
@@ -301,28 +350,73 @@ static void persistence(uint64_t collection) {
     INPUT("다시 읽기");
     KEY(HGNewline,HGNoArgument);
     CHECK([readKey(HGTextBody) isEqualToString:@"저장한 내용"]);
+    // Opening and closing the panel rewraps the body. Keep its active end in view.
+    NSString *longLine = [@"" stringByPaddingToLength:3200 withString:@"줄바꿈 확인 " startingAtIndex:0];
+    INPUT(longLine.UTF8String);
+    uint64_t caret = GET(HGSelectionStart);
+    double pos[6];
+    CHECK(hg_rect(app,caret,0,pos,6) && hg_hit(app,pos[0],pos[1]+5) == caret);
     SEND(HGKeyStroke,HGKeyCommand,0,"/");
+    CHECK(hg_rect(app,caret,0,pos,6) && hg_hit(app,pos[0],pos[1]+5) == caret);
+    SEND(HGSidebar,HGToolShortcuts,HGPanelHide,"");
+    CHECK(hg_rect(app,caret,0,pos,6) && hg_hit(app,pos[0],pos[1]+5) == caret);
+    KEY(HGUndo,HGNoArgument);
+    CHECK([readKey(HGTextBody) isEqualToString:@"저장한 내용"]);
+    SEND(HGKeyStroke,HGKeyCommand,0,"/");
+    HGShortcutPress held = {0};
+    // A space-only query must not move the next keystroke behind collapsed groups.
+    SEND(HGShortcutOptions,0,HGAllShortcutGroups,"");
+    KEY(HGFilterShortcuts,HGNoArgument);
+    INPUT(" ");
+    KEY(HGVisualMove,HGVisualDown);
+    KEY(HGTab,HGNoArgument);
+    CHECK(GET(HGField) == HGFilterShortcuts && [readKey(HGTextBody) isEqualToString:@" "]);
+    KEY(HGCancel,HGNoArgument);
+    SEND(HGShortcutOptions,0,HGAllShortcutGroups,"");
+    KEY(HGFilterShortcuts,HGNoArgument);
+    CHECK(!shortcutRepeat(&held,kVK_LeftArrow,false,app));
+    CHECK(!shortcutRepeat(&held,kVK_LeftArrow,true,app));
+    CHECK(!shortcutRepeat(&held,kVK_ANSI_KeypadEnter,false,app));
+    KEY(HGNewline,HGNoArgument);
+    CHECK(!GET(HGShortcutFocus) && shortcutRepeat(&held,kVK_ANSI_KeypadEnter,true,app));
+    SEND(HGChangeShortcut,0,0,"");
+    CHECK(!shortcutRepeat(&held,kVK_Tab,false,app));
+    SEND(HGKeyStroke,HGKeyUnmodified,0,"\t");
+    CHECK(!GET(HGShortcutFocus) && shortcutRepeat(&held,kVK_Tab,true,app));
+    SEND(HGChangeShortcut,0,0,"");
+    CHECK(!shortcutRepeat(&held,kVK_Delete,false,app));
+    SEND(HGKeyStroke,HGKeyUnmodified,0,"\x7f");
+    KEY(HGCancelShortcut,HGNoArgument);
+    CHECK(shortcutRepeat(&held,kVK_Delete,true,app));
+    CHECK(!shortcutRepeat(&held,kVK_Delete,false,app));
+    CHECK(!shortcutRepeat(&held,kVK_Delete,true,app));
     // A captured key is only a proposal until Return.
     SEND(HGChangeShortcut,0,0,"");
+    CHECK(!hg_action(app,HGPasteRich,0,0,0,0,0,0,NULL,0));
+    CHECK(!hg_action(app,HGPasteImage,0,0,0,0,0,0,NULL,0));
+    CHECK(GET(HGShortcutFocus) && [readKey(HGTextBody) isEqualToString:@"저장한 내용"]);
+    SEND(HGKeyStroke,HGKeyControl,0,"\uf72d");
+    CHECK(hg_render(app,1) && pageDownWidth > 18);
     SEND(HGKeyStroke,HGKeyCommand,0,"n");
     CHECK(GET(HGRecordingShortcut) && !GET(HGField));
+    CHECK(!shortcutRepeat(&held,kVK_Return,false,app));
     SEND(HGKeyStroke,HGKeyUnmodified,0,"\r");
     CHECK(!GET(HGRecordingShortcut) && !GET(HGField));
+    CHECK(shortcutRepeat(&held,kVK_Return,true,app));
+    CHECK(!shortcutRepeat(&held,kVK_Return,false,app));
+    CHECK(!shortcutRepeat(&held,kVK_Return,true,app));
     SEND(HGChangeShortcut,0,0,"");
     SEND(HGKeyStroke,HGKeyCommand,0,"j");
     SEND(HGKeyStroke,HGKeyUnmodified,0,"\x1b");
-    CHECK(!GET(HGRecordingShortcut) && !GET(HGField) && hg_shortcut_table(app));
-    SEND(HGKeyStroke,HGKeyCommand | HGKeyOption,0,"p");
-    CHECK(hg_shortcut_table(app));
+    CHECK(!GET(HGRecordingShortcut) && !GET(HGField) && !hg_shortcut_table(app));
     SEND(HGChangeShortcut,0,0,"");
     SEND(HGKeyStroke,HGKeyCommand,0,"c");
     KEY(HGFocus,NO);
     CHECK(hg_render(app,1));
     KEY(HGFocus,YES);
-    SEND(HGKeyStroke,HGKeyUnmodified,0,"x");
-    SEND(HGKeyStroke,HGKeyUnmodified,0,"\r");
-    CHECK(GET(HGRecordingShortcut) && !GET(HGField));
-    SEND(HGShortcutOptions,0,HGShortcutResumeRecording,"");
+    CHECK(!GET(HGRecordingShortcut) && !GET(HGField));
+    // Resume the same draft. Its conflict still prevents saving.
+    SEND(HGChangeShortcut,0,0,"");
     SEND(HGKeyStroke,HGKeyUnmodified,0,"\r");
     CHECK(GET(HGRecordingShortcut) && !GET(HGField));
     // Shift-Tab stays in the recorder. Replace the candidate and save with Return.
@@ -331,14 +425,11 @@ static void persistence(uint64_t collection) {
     SEND(HGKeyStroke,HGKeyCommand,0,"j");
     SEND(HGKeyStroke,HGKeyUnmodified,0,"\r");
     CHECK(!GET(HGRecordingShortcut) && !GET(HGField));
-    // The sheet owns command keys until it closes.
-    SEND(HGKeyStroke,HGKeyCommand,0,"j");
-    CHECK(!GET(HGAwaitingChord) && !GET(HGRecordingShortcut) && !GET(HGField) && hg_shortcut_table(app));
-    KEY(HGDismiss,HGNoArgument);
-    CHECK(!hg_shortcut_table(app));
+    // Use the new binding immediately, with the panel still on screen.
     SEND(HGKeyStroke,HGKeyCommand,0,"j");
     CHECK(GET(HGField) == HGNewDocument && !GET(HGAwaitingChord) && !GET(HGRecordingShortcut));
     KEY(HGCancel,HGNoArgument);
+    SEND(HGSidebar,HGToolShortcuts,HGPanelHide,"");
     KEY(HGSetting,HGSettingReplacements);
     KEY(HGSetting,HGSettingAddReplacement);
     INPUT("~>");
@@ -423,6 +514,19 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
     persistence(collection);
     savedShortcutChord();
     windows();
+    // A search in the opposite stack is passive while Shortcuts has focus.
+    KEY(HGSetting,HGSettingSidebarSide);
+    KEY(HGSearch,HGNoArgument);
+    KEY(HGShortcuts,HGNoArgument);
+    CHECK(!GET(HGField));
+    KEY(HGCancel,HGNoArgument);
+    CHECK(GET(HGBranchMode));
+    KEY(HGCancel,HGNoArgument);
+    CHECK(!GET(HGBranchMode));
+    SEND(HGSidebar,HGToolShortcuts,HGPanelHide,"");
+    KEY(HGCancel,HGNoArgument);
+    CHECK(!GET(HGBranchMode));
+    KEY(HGSetting,HGSettingSidebarSide);
     KEY(HGCancel,HGNoArgument);
     CHECK(GET(HGBranchMode) && hg_render(app,1));
     NSString *before = readKey(HGTextBody);

@@ -29,6 +29,20 @@ test "poll flags are independent and only shift return carries a newline flag" {
     assert command_arg(.Newline, 2) == .Invalid(2)
 }
 
+test "shortcut dock tools and panel actions have independent argument domains" {
+    assert command_arg(.Sidebar, 14) == .ShortcutsTool
+    assert command_arg(.DockTool, 14) == .ShortcutsTool
+    assert command_option(.DockBelow, 14) == .ShortcutsTool
+    assert command_option(.ShortcutOptions, 14) == .ShowConflicts
+    assert command_option(.ShortcutOptions, 31) == .ShortcutBody
+    assert command_option(.ShortcutOptions, 32) == .ShortcutGroup
+    assert command_option(.ShortcutOptions, 33) == .AllShortcutGroups
+    assert command_option(.ShortcutOptions, 34) == .AssignedShortcuts
+    assert command_option(.ShortcutOptions, 30) == .Invalid(30)
+    assert command_option(.ShortcutOptions, 35) == .Invalid(35)
+    assert command_arg(.DockTool, 15) == .Invalid(15)
+}
+
 test "unsupported options stay invalid and retain their original wire value" {
     assert command_arg(.SplitPane, 4) == .Invalid(4)
     assert command_arg(.ChoosePane, 4) == .SwapPanes

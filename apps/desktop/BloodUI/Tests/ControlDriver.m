@@ -40,14 +40,18 @@ static NSDictionary *findPart(uint64_t handle, HGAction op, NSInteger arg) {
     return nil;
 }
 
-void clickPart(uint64_t handle, HGAction op, NSInteger arg) {
-    NSDictionary *p = findPart(handle,op,arg);
-    if (!p || ![p[@"enabled"] boolValue]) fprintf(stderr, "클릭 실패 op=%ld arg=%ld\n", (long)op, (long)arg);
+static void clickControl(uint64_t handle, NSDictionary *p) {
     assert(p && [p[@"enabled"] boolValue]);
     double x = [p[@"x"] doubleValue] + [p[@"w"] doubleValue] * 0.5;
     double y = [p[@"y"] doubleValue] + [p[@"h"] doubleValue] * 0.5;
     assert(hg_action(handle,HGMouseDown,1,0,0,0,x,y,NULL,0));
     assert(hg_action(handle,HGMouseUp,0,0,0,0,x,y,NULL,0));
+}
+
+void clickPart(uint64_t handle, HGAction op, NSInteger arg) {
+    NSDictionary *p = findPart(handle,op,arg);
+    if (!p || ![p[@"enabled"] boolValue]) fprintf(stderr, "클릭 실패 op=%ld arg=%ld\n", (long)op, (long)arg);
+    clickControl(handle,p);
 }
 
 static void workspacePopoverChecks(uint64_t app) {
@@ -68,6 +72,11 @@ static void workspacePopoverChecks(uint64_t app) {
         assert(create && ![create[@"enabled"] boolValue]);
         const char *name = "세미나";
         assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)name,strlen(name)));
+        assert(hg_action(app,HGShortcuts,0,0,0,0,0,0,NULL,0) && !hg_query(app,HGField));
+        assert(hg_action(app,HGSidebar,HGToolShortcuts,HGPanelHide,0,0,0,0,NULL,0));
+        clickPart(app,HGNewWorkspace,0);
+        uint8_t resumed[32];
+        assert(hg_text(app,HGTextBody,resumed,sizeof(resumed)) == strlen(name) && !memcmp(resumed,name,strlen(name)));
         create = findPart(app,HGSubmit,0);
         assert(create && [create[@"enabled"] boolValue]);
         assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
@@ -129,7 +138,196 @@ static void galleryChecks(uint64_t app) {
     assert(hg_query(app,HGDocument) == doc && hg_query(app,HGThemeMode) == mode && !hg_query(app,HGEffect));
 }
 
+static NSDictionary *shortcutAction(uint64_t app, HGShortcutOption code) {
+    for (NSDictionary *p in parts(app)) {
+        if ([p[@"op"] unsignedLongLongValue] == HGShortcutOptions && [p[@"b"] unsignedLongLongValue] == code) return p;
+    }
+    return nil;
+}
+
+static void dragDock(uint64_t app, double x, double y, double toX, double toY) {
+    assert(hg_action(app,HGMouseDown,1,0,0,0,x,y,NULL,0));
+    assert(hg_action(app,HGDrag,0,0,0,0,toX,toY,NULL,0));
+    assert(hg_action(app,HGMouseUp,0,0,0,0,toX,toY,NULL,0));
+}
+
+static void shortcutDockChecks(uint64_t app) {
+    NSDictionary *icon = findPart(app,HGDockTool,HGToolShortcuts);
+    assert([icon[@"label"] isEqualToString:@"단축키"] && ![icon[@"selected"] boolValue]);
+    double right = [icon[@"x"] doubleValue] + 15, bottom = [icon[@"y"] doubleValue] + 14;
+    clickControl(app,icon);
+    assert([findPart(app,HGDockTool,HGToolShortcuts)[@"selected"] boolValue] && findPart(app,HGFilterShortcuts,0));
+    NSDictionary *search = findPart(app,HGFilterShortcuts,0);
+    double border = [search[@"x"] doubleValue] - 10;
+    clickControl(app,search);
+    // One point inside the document still belongs to the panel's resize grip.
+    dragDock(app,border - 1,200,border - 32,200);
+    assert([findPart(app,HGFilterShortcuts,0)[@"x"] doubleValue] < border && !hg_query(app,HGField));
+    dragDock(app,border - 31,200,border,200);
+    clickControl(app,icon);
+    assert(!findPart(app,HGFilterShortcuts,0));
+
+    // A new collection temporarily covers Settings with the explorer. Both the
+    // menu and the drag must split the visible panel before dismissing the draft.
+    const char *draft = "새 컬렉션 초안";
+    clickPart(app,HGDockTool,HGToolSettings);
+    assert(hg_action(app,HGNewCollection,0,0,0,0,0,0,NULL,0));
+    assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)draft,strlen(draft)));
+    assert(findPart(app,HGSidebar,HGToolSpaces) && hg_action(app,HGDockBelow,HGToolShortcuts,HGToolSpaces,0,0,0,0,NULL,0));
+    assert(!hg_query(app,HGField) && findPart(app,HGSidebar,HGToolSpaces) && findPart(app,HGFilterShortcuts,0));
+    assert(hg_action(app,HGExpandDock,HGToolShortcuts,HGDockOther,0,0,0,0,NULL,0));
+    clickPart(app,HGSidebar,HGToolShortcuts);
+    clickPart(app,HGDockTool,HGToolSettings);
+    assert(hg_action(app,HGNewCollection,0,0,0,0,0,0,NULL,0));
+    uint8_t restored[64];
+    assert(hg_text(app,HGTextBody,restored,sizeof(restored)) == strlen(draft) && !memcmp(restored,draft,strlen(draft)));
+    dragDock(app,right,bottom,30,bottom - 50);
+    assert(!hg_query(app,HGField) && hg_action(app,HGNewCollection,0,0,0,0,0,0,NULL,0));
+    assert(hg_text(app,HGTextBody,restored,sizeof(restored)) == strlen(draft) && !memcmp(restored,draft,strlen(draft)));
+    assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
+
+    // Resize both separators.
+    NSDictionary *field = findPart(app,HGFilterShortcuts,0);
+    assert(field && [field[@"x"] doubleValue] < 50 && findPart(app,HGSidebar,HGToolSpaces));
+    double top = [field[@"y"] doubleValue] - 45;
+    dragDock(app,30,top - 4,30,top - 45);
+    assert([findPart(app,HGFilterShortcuts,0)[@"y"] doubleValue] < top + 20);
+    NSDictionary *close = findPart(app,HGSidebar,HGToolShortcuts);
+    double edge = [close[@"x"] doubleValue] + [close[@"w"] doubleValue] + 6;
+    dragDock(app,edge - 2,top + 40,edge + 32,top + 40);
+    assert([findPart(app,HGFilterShortcuts,0)[@"w"] doubleValue] > [field[@"w"] doubleValue]);
+    dragDock(app,edge + 30,top + 40,edge,top + 40);
+    clickControl(app,shortcutAction(app,HGShortcutSelect));
+    clickPart(app,HGChangeShortcut,-1);
+    assert([findPart(app,HGCancelShortcut,0)[@"x"] doubleValue] > edge);
+    clickPart(app,HGCancelShortcut,0);
+    assert(hg_action(app,HGExpandDock,HGToolShortcuts,HGDockMain,0,0,0,0,NULL,0));
+    assert(findPart(app,HGFilterShortcuts,0) && !findPart(app,HGSidebar,HGToolSpaces));
+    assert(hg_action(app,HGRestoreDock,HGToolShortcuts,0,0,0,0,0,NULL,0));
+    assert(findPart(app,HGSidebar,HGToolSpaces) && findPart(app,HGSidebar,HGToolShortcuts));
+
+    // The panel title is a drag handle even though the list handles its own clicks.
+    NSDictionary *title = nil;
+    for (NSDictionary *p in parts(app)) {
+        if ([p[@"op"] unsignedLongLongValue] == HGDockTool && [p[@"a"] unsignedLongLongValue] == HGToolShortcuts && [p[@"b"] boolValue]) title = p;
+    }
+    assert(title);
+    dragDock(app,[title[@"x"] doubleValue] + 8,[title[@"y"] doubleValue] + 10,right,200);
+    assert([findPart(app,HGFilterShortcuts,0)[@"x"] doubleValue] > edge && findPart(app,HGSidebar,HGToolSpaces));
+    // A dock close commits the composition in the document exactly once.
+    assert(!hg_text(app,HGTextBody,NULL,0));
+    assert(hg_action(app,HGMark,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"한",3));
+    clickPart(app,HGSidebar,HGToolShortcuts);
+    assert(!findPart(app,HGFilterShortcuts,0) && !hg_query(app,HGMarkedLength) && hg_text(app,HGTextBody,NULL,0) == 3);
+    assert(hg_action(app,HGUndo,0,0,0,0,0,0,NULL,0) && !hg_text(app,HGTextBody,NULL,0));
+}
+
+static void shortcutRailMoveChecks(uint64_t app) {
+    clickPart(app,HGDockTool,HGToolShortcuts);
+    clickPart(app,HGNewCollection,0);
+    const char *name = "새 이름 초안";
+    assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)name,strlen(name)));
+    assert(hg_query(app,HGField) == HGNewCollection && hg_action(app,HGMoveDock,HGToolShortcuts,HGDockMain,0,0,0,0,NULL,0));
+    assert(!hg_query(app,HGField) && !findPart(app,HGSidebar,HGToolSpaces) && findPart(app,HGFilterShortcuts,0));
+    assert(hg_action(app,HGMoveDock,HGToolShortcuts,HGDockOther,0,0,0,0,NULL,0));
+    clickPart(app,HGDockTool,HGToolSpaces);
+    clickPart(app,HGNewCollection,0);
+    uint8_t restored[64];
+    assert(hg_text(app,HGTextBody,restored,sizeof(restored)) == strlen(name) && !memcmp(restored,name,strlen(name)));
+    assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
+
+    // Moving an icon while both columns are hidden must not reveal either.
+    assert(hg_action(app,HGShortcuts,0,0,0,0,0,0,NULL,0));
+    assert(hg_action(app,HGToggleNavigation,0,0,0,0,0,0,NULL,0));
+    NSDictionary *icon = findPart(app,HGDockTool,HGToolShortcuts);
+    double right = [icon[@"x"] doubleValue] + 15, bottom = [icon[@"y"] doubleValue] + 14;
+    dragDock(app,right,bottom,15,bottom);
+    assert([findPart(app,HGDockTool,HGToolShortcuts)[@"x"] doubleValue] < 60 && !(hg_query(app,HGMainMenuState) & HGSidebarVisible));
+    assert(hg_action(app,HGMoveDock,HGToolShortcuts,HGDockOther,0,0,0,0,NULL,0) && !(hg_query(app,HGMainMenuState) & HGSidebarVisible));
+    assert(hg_action(app,HGToggleNavigation,0,0,0,0,0,0,NULL,0));
+    assert(findPart(app,HGSidebar,HGToolSpaces) && !findPart(app,HGSidebar,HGToolShortcuts));
+}
+
+void test_shortcut_prompt_dock(uint64_t app) {
+    // Split another tool into Shortcuts from the menu, then repeat with the rail drag handle.
+    assert(hg_action(app,HGDockBelow,HGToolFavorites,HGToolShortcuts,0,0,0,0,NULL,0));
+    assert(hg_query(app,HGField) == HGAddComment && findPart(app,HGSidebar,HGToolFavorites) && findPart(app,HGSidebar,HGToolShortcuts));
+    assert(hg_action(app,HGExpandDock,HGToolFavorites,HGDockOther,0,0,0,0,NULL,0));
+    assert(hg_query(app,HGField) == HGAddComment && !findPart(app,HGSidebar,HGToolShortcuts));
+    assert(hg_action(app,HGRestoreDock,HGToolFavorites,0,0,0,0,0,NULL,0));
+    assert(hg_query(app,HGField) == HGAddComment && findPart(app,HGSidebar,HGToolShortcuts));
+    assert(hg_action(app,HGMoveDock,HGToolFavorites,HGDockMain,0,0,0,0,NULL,0));
+    NSDictionary *icon = findPart(app,HGDockTool,HGToolFavorites);
+    NSDictionary *field = findPart(app,HGFilterShortcuts,0);
+    assert(icon && field);
+    dragDock(app,[icon[@"x"] doubleValue] + 14,[icon[@"y"] doubleValue] + 14,
+             [field[@"x"] doubleValue] + 20,[field[@"y"] doubleValue]);
+    assert(hg_query(app,HGField) == HGAddComment && findPart(app,HGSidebar,HGToolFavorites) && findPart(app,HGSidebar,HGToolShortcuts));
+    assert(hg_action(app,HGMoveDock,HGToolFavorites,HGDockMain,0,0,0,0,NULL,0));
+    for (int i = 4; i >= 1; --i) assert(hg_action(app,HGReorderDock,HGToolFavorites,i,0,0,0,0,NULL,0));
+    assert(hg_query(app,HGField) == HGAddComment && findPart(app,HGSidebar,HGToolShortcuts));
+}
+
+static void shortcutPanelChecks(uint64_t app) {
+    uint64_t first = hg_query(app,HGSelectionStart), length = hg_query(app,HGSelectionLength);
+    assert(length && hg_action(app,HGShortcuts,0,0,0,0,0,0,NULL,0));
+    assert(!hg_query(app,HGField) && !hg_query(app,HGRecordingShortcut) && !hg_shortcut_table(app));
+    assert(!hg_action(app,HGShortcutOptions,8,HGShortcutGroup,0,0,0,0,NULL,0));
+    assert(!hg_action(app,HGShortcutOptions,1,30,0,0,0,0,NULL,0));
+    clickPart(app,HGFilterShortcuts,0);
+    assert(hg_action(app,HGVisualMove,HGVisualUp,0,0,0,0,0,NULL,0) && hg_query(app,HGField) == HGFilterShortcuts);
+    assert(!hg_action(app,HGSidebar,HGToolShortcuts,4,0,0,0,0,NULL,0) && hg_query(app,HGField) == HGFilterShortcuts);
+    const char *missing = "no_such_command_9281";
+    assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)missing,strlen(missing)));
+    assert(!shortcutAction(app,HGShortcutSelect));
+    assert(hg_action(app,HGKeyStroke,HGKeyCommand,0,0,0,0,0,(const uint8_t *)"\uF701",3) && hg_query(app,HGField) == HGFilterShortcuts);
+    assert(hg_action(app,HGVisualMove,HGVisualDown,0,0,0,0,0,NULL,0) && hg_query(app,HGField) == HGFilterShortcuts);
+    assert(hg_action(app,HGTab,0,0,0,0,0,0,NULL,0) && hg_query(app,HGField) == HGFilterShortcuts);
+    assert(hg_action(app,HGDeleteBackward,UINT64_MAX,0,0,0,0,0,NULL,0));
+    clickControl(app,shortcutAction(app,HGShortcutAll));
+    assert(hg_action(app,HGMark,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"굵",3));
+    assert(hg_action(app,HGFocus,NO,0,0,0,0,0,NULL,0));
+    assert(hg_action(app,HGFocus,YES,0,0,0,0,0,NULL,0));
+    assert(!hg_query(app,HGField) && shortcutAction(app,HGShortcutAll));
+    assert(hg_query(app,HGSelectionStart) == first && hg_query(app,HGSelectionLength) == length);
+    clickControl(app,shortcutAction(app,HGShortcutAll));
+    clickControl(app,shortcutAction(app,HGShortcutBody));
+    NSDictionary *bold = shortcutAction(app,HGShortcutSelect);
+    assert([bold[@"label"] hasPrefix:@"굵게"] && [bold[@"h"] doubleValue] == 22);
+    clickControl(app,bold);
+    assert(!hg_query(app,HGRecordingShortcut) && !hg_shortcut_table(app));
+    NSDictionary *change = findPart(app,HGChangeShortcut,-1);
+    clickControl(app,change);
+    assert(hg_query(app,HGRecordingShortcut) && !findPart(app,HGInlineStyle,HGStyleBold));
+    NSDictionary *cancel = findPart(app,HGCancelShortcut,0);
+    assert(cancel && [cancel[@"x"] doubleValue] < [change[@"x"] doubleValue]);
+    double x = [cancel[@"x"] doubleValue], y = [cancel[@"y"] doubleValue] - 85;
+    assert(hg_action(app,HGMouseDown,1,0,0,0,x,y,NULL,0) && hg_action(app,HGMouseUp,0,0,0,0,x,y,NULL,0));
+    assert(hg_query(app,HGRecordingShortcut) && hg_query(app,HGSelectionStart) == first && hg_query(app,HGSelectionLength) == length);
+    assert(hg_action(app,HGKeyStroke,HGKeyCommand,0,0,0,0,0,(const uint8_t *)"c",1));
+    assert(![shortcutAction(app,HGShortcutSave)[@"enabled"] boolValue]);
+    clickControl(app,cancel);
+    assert(!hg_query(app,HGRecordingShortcut) && hg_query(app,HGSelectionStart) == first && hg_query(app,HGSelectionLength) == length);
+    assert(hg_action(app,HGKeyStroke,HGKeyCommand,0,0,0,0,0,(const uint8_t *)"b",1));
+    assert([findPart(app,HGInlineStyle,HGStyleBold)[@"selected"] boolValue]);
+    assert(hg_action(app,HGKeyStroke,HGKeyCommand,0,0,0,0,0,(const uint8_t *)"b",1));
+    // A click where the now-hidden toolbar was must not change formatting.
+    NSDictionary *hiddenBold = findPart(app,HGInlineStyle,HGStyleBold);
+    clickPart(app,HGFilterShortcuts,0);
+    assert(!findPart(app,HGInlineStyle,HGStyleBold));
+    clickControl(app,hiddenBold);
+    assert(!hg_query(app,HGField) && hg_action(app,HGSelect,first,length,UINT64_MAX,0,0,0,NULL,0));
+    assert(![findPart(app,HGInlineStyle,HGStyleBold)[@"selected"] boolValue]);
+    clickPart(app,HGFilterShortcuts,0);
+    assert(hg_action(app,HGMark,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"굵",3));
+    clickControl(app,shortcutAction(app,HGShortcutBody));
+    clickControl(app,shortcutAction(app,HGShortcutAll));
+    clickPart(app,HGSidebar,HGToolShortcuts);
+    assert(!findPart(app,HGFilterShortcuts,0) && !hg_query(app,HGField) && hg_query(app,HGSelectionStart) == first && hg_query(app,HGSelectionLength) == length);
+}
+
 void test_selection_toolbar(uint64_t app) {
+    shortcutPanelChecks(app);
     NSDictionary *bold = findPart(app,HGInlineStyle,HGStyleBold);
     assert(bold && ![bold[@"selected"] boolValue]);
     uint64_t first = hg_query(app,HGSelectionStart), length = hg_query(app,HGSelectionLength);
@@ -156,14 +354,28 @@ static void modalChecks(uint64_t app) {
     assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
     assert(!hg_query(app,HGRecordingShortcut) && hg_query(app,HGField) == HGPalette);
     assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
-    assert(hg_action(app,HGShortcuts,0,0,0,0,0,0,NULL,0) && hg_query(app,HGField) == HGFilterShortcuts);
-    assert(hg_action(app,HGVisualMove,HGVisualDown,0,0,0,0,0,NULL,0) && !hg_query(app,HGField));
+    assert(hg_action(app,HGShortcuts,0,0,0,0,0,0,NULL,0) && !hg_query(app,HGField));
+    assert(findPart(app,HGDockTool,-1) && !hg_shortcut_table(app));
     clickPart(app,HGFilterShortcuts,0);
     assert(hg_query(app,HGField) == HGFilterShortcuts);
-    const char *search = "설정";
+    assert(hg_action(app,HGVisualMove,HGVisualDown,0,0,0,0,0,NULL,0) && !hg_query(app,HGField));
+    // Command-Down enters the same visible list as Down, including with a filter.
+    clickPart(app,HGFilterShortcuts,0);
+    assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)"굵게",6));
+    assert(hg_action(app,HGKeyStroke,HGKeyCommand,0,0,0,0,0,(const uint8_t *)"\uF701",3) && hg_shortcut_table(app));
+    assert([shortcutAction(app,HGShortcutSelect)[@"label"] hasPrefix:@"굵게"]);
+    clickControl(app,shortcutAction(app,HGShortcutAll));
+    assert(hg_query(app,HGField) == HGFilterShortcuts);
+    assert(hg_action(app,HGMark,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"설",3));
+    assert(hg_action(app,HGNewline,0,0,0,0,0,0,NULL,0) && hg_query(app,HGField) == HGFilterShortcuts);
+    const char *search = "정";
     assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)search,strlen(search)));
-    assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0) && hg_query(app,HGField) == HGFilterShortcuts);
-    clickPart(app,HGDismiss,0);
+    assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0) && !hg_query(app,HGField));
+    assert(findPart(app,HGFilterShortcuts,0) && !hg_shortcut_table(app));
+    assert([shortcutAction(app,HGShortcutSelect)[@"label"] containsString:@"설정"]);
+    clickControl(app,shortcutAction(app,HGShortcutAll));
+    assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0) && !hg_query(app,HGField));
+    assert(hg_action(app,HGSidebar,HGToolShortcuts,HGPanelHide,0,0,0,0,NULL,0) && !findPart(app,HGFilterShortcuts,0));
     assert(hg_query(app,HGDocument) == doc && findPart(app,HGAccount,HGAccountRoot));
     assert(hg_action(app,HGSetting,HGSettingReplacements,0,0,0,0,0,NULL,0));
     assert(![findPart(app,HGSetting,HGSettingReplacementInput)[@"enabled"] boolValue]);
@@ -245,7 +457,13 @@ static uint64_t spaceTreeChecks(uint64_t app) {
     clickPart(app,HGNewDocument,folder);
     uint64_t created = hg_query(app,HGDocument);
     assert(created && created != document && !hg_query(app,HGField) && findPart(app,HGOpenDocument,created));
+    assert(hg_action(app,HGShortcuts,0,0,0,0,0,0,NULL,0));
     clickPart(app,HGToggleCollection,folder);
+    assert(hg_query(app,HGExplorerScope));
+    clickPart(app,HGFilterShortcuts,0);
+    clickControl(app,shortcutAction(app,HGShortcutBody));
+    assert(!hg_query(app,HGExplorerScope) && !hg_query(app,HGField));
+    clickPart(app,HGSidebar,HGToolShortcuts);
     assert(!findPart(app,HGOpenDocument,created) && findPart(app,HGOpenDocument,document));
     clickPart(app,HGToggleCollection,folder);
     clickPart(app,HGOpenDocument,document);
@@ -277,6 +495,8 @@ static uint64_t spaceTreeChecks(uint64_t app) {
 
 uint64_t test_control_events(uint64_t app) {
     workspacePopoverChecks(app);
+    shortcutDockChecks(app);
+    shortcutRailMoveChecks(app);
     galleryChecks(app);
     modalChecks(app);
     paneMenuChecks(app);

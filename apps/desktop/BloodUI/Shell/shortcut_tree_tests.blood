@@ -1,0 +1,228 @@
+namespace outline
+
+test "shortcut groups round trip their panel hit indices and reject invalid hits" {
+    let s = shortcut_table_fixture()
+    for group in SHORTCUT_GROUPS {
+        let index = shortcut_group_index(group)
+        assert shortcut_group_at(index) == .Some(group)
+        let hit = shortcut_panel_hit(area(0.0, 0.0, 1.0, 1.0), .Group, index)
+        assert shortcut_panel_action(hit.b) == .Some(.Group) && hit.a == value_arg(index)
+    }
+    assert !toggle_shortcut_group(mut s, SHORTCUT_GROUPS.len())
+    assert !toggle_shortcut_group(mut s, u64.MAX)
+}
+
+test "shortcut groups keep related commands adjacent without reordering the binding results" {
+    let s = shortcut_table_fixture()
+    s.key_items[0].category = "개요"
+    s.key_items[0].op = .Fold
+    s.key_items[0].a = .Collapse
+    s.key_items[1].category = "개요"
+    s.key_items[1].op = .NewRow
+    s.key_items[2].category = "행 및 가지"
+    s.key_items[2].op = .Fold
+    s.key_items[2].a = .CollapseAll
+    s.key_items[2].label = ""
+    s.key_results = [1, 2, 0, 3]
+    reveal_shortcut_group(mut s, 0)
+    let lines = shortcut_lines(s)
+    assert lines.len() == 6 && lines[0].group == .Outline && lines[0].count == 3
+    assert lines[1].pos == .Some(2) && lines[2].pos == .Some(1) && lines[3].pos == .Some(0)
+    assert lines[4].group == .Files && lines[5].pos == .Some(3)
+    assert s.key_results[0] == 1
+    s.key_panel.assigned = true
+    assert shortcut_lines(s).len() == 5
+    toggle_all_shortcut_groups(mut s)
+    assert shortcut_lines(s).len() == 2
+    s.key_filter = "접기"
+    s.key_results = [0, 2]
+    assert shortcut_lines(s).len() == 3
+    assert toggle_shortcut_group(mut s, shortcut_group_index(.Outline))
+    assert shortcut_lines(s).len() == 1
+    reset_shortcut_folds(mut s)
+    assert shortcut_lines(s).len() == 3
+    s.key_filter = ""
+    assert shortcut_lines(s).len() == 1
+}
+
+test "shortcut popup follows the last visible row and keeps all controls on the left" {
+    let s = shortcut_table_fixture()
+    let panel = shortcut_panel_rect(s, 490.0, 300.0)
+    let table = shortcut_table(panel)
+    s.key_selected = true
+    s.key_panel.cursor = 7
+    s.key_panel.offset = shortcut_start(s, table, true)
+    let .Some(before) = shortcut_anchor(s, table, 7) else { assert false; return }
+    s.key_row = 7
+    s.recording = true
+    s.key_mode = .ChangeShortcut
+    s.key_items[7].reset = true
+    let f = ShellFrame {}
+    shortcut_popover(mut f, s, panel, 490.0, 300.0)
+    let .Some(box) = f.key_popup else { assert false; return }
+    assert box.x >= 8.0 && box.x + box.w <= before.x
+    assert box.y >= 8.0 && box.y + box.h <= panel.y + panel.h
+    let .Some(after) = shortcut_anchor(s, table, 7) else { assert false; return }
+    assert before.y == after.y && before.h == after.h && after.h == 22.0
+    let remove = false
+    let reset = false
+    for p in f.parts {
+        assert p.x >= box.x && p.x + p.w <= box.x + box.w
+        assert p.y >= box.y && p.y + p.h <= box.y + box.h
+        if p.op == .RemoveShortcut { remove = true }
+        if p.op == .RestoreShortcut { reset = true }
+    }
+    assert remove && reset
+    for draw in f.draws { assert draw.floating }
+}
+
+test "the smallest panel fits three headings and four format commands without scrolling" {
+    let s = shell_fixture()
+    focus_tool(mut s, SHORTCUT_TOOL)
+    s.key_revision = 1
+    let bindings = shortcut_fixture(true)
+    s.key_items = binding_items(bindings)
+    s.key_results = shortcut_results(bindings, "")
+    let panel = shortcut_panel_rect(s, 490.0, 300.0)
+    let lines = shortcut_lines(s)
+    assert panel.w == 170.0 && panel.h == 271.0
+    assert shortcut_end(lines, shortcut_table(panel), 0) == 7
+    assert lines[0].group == .Outline && lines[1].group == .Edit && lines[2].group == .Format
+    let .Some(pos) = lines[3].pos else { assert false; return }
+    assert s.key_items[s.key_results[pos]].title == "굵게"
+    let f = ShellFrame {}
+    shortcut_list(mut f, s, panel)
+    let format = for d in f.draws { if d.text == "서식" { break d.rect.x } } else { -1.0 }
+    let bold = for d in f.draws { if d.text == "굵게" { break d.rect.x } } else { -1.0 }
+    assert format > 0.0 && bold == format + 14.0
+    let visible = 0u64
+    for p in f.parts {
+        if p.op == .ShortcutOptions && p.b == .SelectShortcut { visible += 1 }
+        assert p.y >= panel.y && p.y + p.h <= panel.y + panel.h
+    }
+    assert visible == 4
+}
+
+test "persistent shortcut notices leave group and assignment controls available" {
+    let s = shortcut_table_fixture()
+    let panel = shortcut_panel_rect(s, 490.0, 300.0)
+    s.key_panel.list_focus = true
+    s.key_undo = .Some([])
+    for text in ["일부 설정을 기본값으로 복구했습니다.", "단축키 설정은 256 KB까지 저장할 수 있습니다."] {
+        s.key_hint = text.clone()
+        let f = ShellFrame {}
+        shortcut_toolbar(mut f, s, panel)
+        let notice = for p in f.parts { if p.label == text { break p.y } } else { -1.0 }
+        assert notice == panel.y + 24.0
+        for p in f.parts {
+            if p.enabled { assert p.y + p.h <= notice || p.y >= panel.y + 40.0 }
+        }
+        for action in [ShortcutPanelAction.AllGroups, ShortcutPanelAction.Assigned] {
+            let hit = shortcut_panel_hit(panel, action, 0)
+            let enabled = for p in f.parts {
+                if p.op == hit.op && p.b == hit.b { break p.enabled }
+            } else { false }
+            assert enabled
+        }
+    }
+    s.recording = true
+    s.key_mode = .ShortcutOptions
+    s.key_hint = "키 기록 중 · Esc로 종료"
+    let f = ShellFrame {}
+    shortcut_toolbar(mut f, s, panel)
+    let y = for draw in f.draws { if draw.text == s.key_hint { break draw.rect.y } } else { -1.0 }
+    assert y >= panel.y + 76.0 && y < shortcut_table(panel).y
+}
+
+test "a long two-step binding leaves the command visible and retains the full tooltip" {
+    let s = shortcut_table_fixture()
+    let key = "⌃⌥⇧⌘PageDown ⌃⌥⇧⌘PageDown"
+    s.key_items[0].label = key.clone()
+    s.key_items[0].chord = true
+    s.cap_widths.insert("row:$key", 240.0)
+    for width in [490.0f64, 900.0] {
+        let table = shortcut_table(shortcut_panel_rect(s, width, 300.0))
+        let line = area(table.x, table.y, table.w, 22.0)
+        let f = ShellFrame {}
+        draw_shortcut_row(mut f, s, line, 0)
+        let title = area(0.0, 0.0, 0.0, 0.0)
+        let binding = area(0.0, 0.0, 0.0, 0.0)
+        for draw in f.draws {
+            if draw.text == s.key_items[0].title { title = draw.rect }
+            if draw.text == key { binding = draw.rect }
+        }
+        assert title.w >= 64.0 && binding.w >= 38.0
+        if width == 900.0 { assert binding.w >= 100.0 }
+        assert title.y == binding.y && title.x + title.w < binding.x
+        assert binding.x + binding.w <= line.x + line.w
+        assert f.parts[0].label.contains(key) && f.parts[0].label.contains(s.key_items[0].title)
+    }
+}
+
+test "shortcut filters and key search give every enabled panel control a unique focus stop" {
+    for recording in [false, true] {
+        let s = shortcut_table_fixture()
+        if recording {
+            s.recording = true
+            s.key_mode = .ShortcutOptions
+            s.key_hint = "키 기록 중 · Esc로 종료"
+        } else { s.key_filter = "@source:user" }
+        let f = ShellFrame {}
+        draw_shortcut_panel(mut f, s, shortcut_panel_rect(s, 490.0, 300.0))
+        let first = if recording { "명령 검색" } else { "검색 지우기" }
+        let second = if recording { "찾기 종료" } else { "내 변경" }
+        let found_first = false
+        let found_second = false
+        let found_row = false
+        for i in 0..f.parts.len() {
+            let p: view Part = f.parts[i]
+            if !p.enabled { continue }
+            assert focus_index(f.parts, stop_for(p)) == .Some(i)
+            if p.label == first { found_first = true }
+            if p.label == second { found_second = true }
+            if p.op == .ShortcutOptions && p.b == .SelectShortcut { found_row = true }
+        }
+        assert found_first && found_second && found_row
+    }
+}
+
+test "a left split anchors the recorder on its right and uses the actual stack height" {
+    let s = shortcut_table_fixture()
+    assert place_tool(mut s, SHORTCUT_TOOL, false, 1, true)
+    s.side_width = 180.0
+    s.key_row = 0
+    s.recording = true
+    s.key_mode = .ChangeShortcut
+    let panel = shortcut_panel_rect(s, 780.0, 420.0)
+    let f = shell_frame(s, 780.0, 420.0)
+    let .Some(rect) = tool_rect(f, SHORTCUT_TOOL) else { assert false; return }
+    assert rect.x == panel.x && rect.y == panel.y && rect.w == panel.w && rect.h == panel.h
+    assert rect.x == 0.0 && rect.w == 180.0 && rect.h < SHORTCUT_POPUP_HEIGHT
+    let .Some(popup) = f.key_popup else { assert false; return }
+    assert popup.x >= rect.x + rect.w - 5.0 && popup.x + popup.w <= 780.0
+    assert popup.y >= 8.0 && popup.y + popup.h <= 420.0 - 29.0
+    focus_tool(mut s, 1)
+    assert shortcut_panel_rect(s, 780.0, 300.0).w == 0.0
+}
+
+test "the narrow shortcut title keeps a drag target between the icon and all action buttons" {
+    let s = shortcut_table_fixture()
+    assert place_tool(mut s, SHORTCUT_TOOL, false, 1, true)
+    assert place_tool(mut s, SHORTCUT_TOOL, false, 0, false)
+    s.key_panel.list_focus = true
+    s.key_undo = .Some([])
+    let panel = shortcut_panel_rect(s, 490.0, 300.0)
+    let f = ShellFrame {}
+    shortcut_toolbar(mut f, s, panel)
+    let count = 0u64
+    for i in 0..f.hits.len() {
+        let r = f.hits[i].rect
+        assert r.w > 0.0 && r.x >= panel.x && r.x + r.w <= panel.x + panel.w
+        if r.y < panel.y + 32.0 { count += 1 }
+        for j in 0..i {
+            let p = f.hits[j].rect
+            assert r.y >= p.y + p.h || p.y >= r.y + r.h || r.x >= p.x + p.w || p.x >= r.x + r.w
+        }
+    }
+    assert count == 5
+}

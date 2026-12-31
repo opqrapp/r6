@@ -3,78 +3,169 @@ namespace outline
 @export("hg_shortcut_table")
 pub fn shortcut_table_focused(h: u64) -> bool {
     std.hot.try_with_box<Editor, bool>(h) { app =>
-        app.ready && app.shell.sidebar == 14 && app.shell.field == .Idle &&
-        app.shell.key_revision != 0 && !app.shell.recording && !app.shell.controls.active
+        app.ready && tool_visible(app.shell, SHORTCUT_TOOL) && app.shell.key_panel.list_focus &&
+        app.shell.field == .Idle && !app.shell.recording && !app.shell.controls.active
     } ?? false
+}
+
+priv fn shortcut_body(app: Editor) -> Box {
+    shortcut_table(shortcut_panel_rect(app.shell, app.width, app.height))
+}
+
+priv fn reveal_shortcut_selection(mut app: Editor) {
+    if !app.shell.key_selected || app.shell.key_panel.cursor >= app.shell.key_results.len() { return }
+    let index = app.shell.key_results[app.shell.key_panel.cursor]
+    reveal_shortcut_group(mut app.shell, index)
+    app.shell.key_panel.offset = shortcut_start(app.shell, shortcut_body(app), true)
+}
+
+priv fn check_shortcut_anchor(mut app: Editor) {
+    if !editing_shortcut(app.shell) { return }
+    let panel = shortcut_panel_rect(app.shell, app.width, app.height)
+    if !shortcut_popover_fits(panel, app.width, app.height) || shortcut_anchor(app.shell, shortcut_table(panel), app.shell.key_row).is_none() {
+        yield_shortcut_focus(mut app.shell)
+    }
 }
 
 priv fn scroll_shortcuts(mut s: Shell, body: Box, delta: f64) {
     if delta == 0.0 { return }
     let step = std.f64.clamp(std.f64.abs(delta) / 16.0, 1.0, 30.0).to_u64()
-    let limit = shortcut_begin(s, body, s.key_results.len())
-    let old = std.num.min(s.offset, limit)
-    if delta < 0.0 { s.offset = std.num.min(limit, old + step) }
-    else { s.offset = old - std.num.min(old, step) }
+    let lines = shortcut_lines(s)
+    let limit = shortcut_begin(lines, body, lines.len())
+    let old = std.num.min(s.key_panel.offset, limit)
+    if delta < 0.0 { s.key_panel.offset = old + std.num.min(limit - old, step) }
+    else { s.key_panel.offset = old - std.num.min(old, step) }
 }
 
-// Group headings and saved shortcut scopes change the number of rows on a page.
-priv fn step_shortcut(mut s: Shell, body: Box, op: CommandOp, direction: CommandArg) {
-    let n = s.key_results.len()
-    if n == 0 { return }
-    let cursor = if s.key_selected { std.num.min(s.cursor, n - 1) } else { 0 }
-    let up = cursor - std.num.min(1, cursor)
-    let down = std.num.min(cursor + 1, n - 1)
-    s.cursor = cursor
-    if op == .Move {
-        if direction == .MoveDocumentStart { s.cursor = 0 }
-        if direction == .MoveDocumentEnd { s.cursor = n - 1 }
-        if direction == .MovePageUp { s.cursor = std.num.min(up, shortcut_begin(s, body, cursor + 1)) }
-        if direction == .MovePageDown {
-            let end = shortcut_end(s, body, cursor)
-            s.cursor = std.num.max(down, end - std.num.min(end, 1))
-        }
-    } else if op == .VisualMove && s.key_selected {
-        s.cursor = if direction == .VisualUp { up } else { down }
+priv fn shortcut_panel_scroll(mut app: Editor, delta: f64) -> bool needs { Store, GlyphMeasure } {
+    let body = shortcut_body(app)
+    let before = app.shell.key_panel.offset
+    scroll_shortcuts(mut app.shell, body, delta)
+    if app.shell.key_panel.offset != before {
+        check_shortcut_anchor(mut app)
+        reflow(mut app)
     }
-    s.key_selected = true
-    s.offset = shortcut_start(s, body, true)
-}
-
-priv fn shortcut_move(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
-    if app.shell.key_results.is_empty() { return true }
-    if e.op == .Newline && app.shell.field == .Idle {
-        if !app.shell.key_selected || app.shell.cursor >= app.shell.key_results.len() { return true }
-        let index = app.shell.key_results[app.shell.cursor]
-        if index >= app.shell.key_items.len() || app.shell.key_items[index].fixed { return true }
-        if app.shell.key_items[index].chord || e.arg == .ShiftReturn { return true }
-        return invoke(mut app, .ChangeShortcut, value_arg(index), .None, "")
-    }
-    let search = app.shell.field == .FilterShortcuts
-    if search && !invoke(mut app, .Submit, .None, .None, "") { return true }
-    let table = shortcut_table(overlay_rect(app.shell, app.width, app.height))
-    step_shortcut(mut app.shell, table, if search { .Idle } else { e.op }, e.arg)
     true
 }
 
-priv fn shortcut_navigation(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+priv fn shortcut_panel_command(mut app: Editor, action: ShortcutPanelAction, index: u64) -> bool needs { Store, GlyphMeasure } {
+    if !tool_visible(app.shell, SHORTCUT_TOOL) || app.docs[app.active].input.mark.is_some() { return false }
+    if action == .Group && shortcut_group_at(index).is_none() { return false }
+    if action == .Assigned && !app.shell.key_filter.is_empty() { return false }
+    release_shortcut_explorer_focus(mut app.shell)
+    yield_shortcut_focus(mut app.shell)
+    match action {
+        .Body => {}
+        .Group => { let _ = toggle_shortcut_group(mut app.shell, index) }
+        .AllGroups => { toggle_all_shortcut_groups(mut app.shell) }
+        .Assigned => { app.shell.key_panel.assigned = !app.shell.key_panel.assigned }
+    }
+    if action != .Body {
+        app.shell.key_panel.offset = shortcut_start(app.shell, shortcut_body(app), false)
+    }
+    true
+}
+
+@derive(Copy, Eq)
+priv enum ShortcutStep { First, Last, Up, Down, PageUp, PageDown }
+
+// Cursor positions are search results. Only visual lines determine order and page size.
+priv fn step_shortcut(mut s: Shell, body: Box, step: ShortcutStep) {
+    let lines = shortcut_lines(s)
+    let current: Option<u64> = if s.key_selected { shortcut_line_index(lines, s.key_panel.cursor) } else { .None }
+    let up = step == .Up || step == .PageUp || step == .Last
+    let start = if up { lines.len() } else { 0u64 }
+    let target = start
+    if current is .Some(at) {
+        if step == .Down || step == .PageDown { start = at + 1 }
+        if step == .Up || step == .PageUp { start = at }
+        if step == .PageDown {
+            let end = shortcut_end(lines, body, at)
+            target = if end > start { end - 1 } else { start }
+        }
+        if step == .PageUp {
+            target = shortcut_begin(lines, body, at + 1)
+        }
+    }
+    while (up && start > 0) || (!up && start < lines.len()) {
+        if up { start -= 1 }
+        if lines[start].pos is .Some(pos) {
+            s.key_panel.cursor = pos
+            s.key_selected = true
+            // Keep the furthest command if only headings remain past the page edge.
+            if (up && start <= target) || (!up && start >= target) { break }
+        }
+        if !up { start += 1 }
+    }
+    if current.is_none() && shortcut_line_index(lines, s.key_panel.cursor).is_none() { s.key_selected = false }
+    s.key_panel.offset = shortcut_start(s, body, true)
+}
+
+priv fn shortcut_step(e: Event) -> Option<ShortcutStep> {
+    if e.op == .VisualMove && e.arg == .VisualUp { return .Some(.Up) }
+    if e.op == .VisualMove && e.arg == .VisualDown { return .Some(.Down) }
+    if e.op != .Move { return .None }
+    match e.arg {
+        .MoveDocumentStart => .Some(.First)
+        .MoveDocumentEnd => .Some(.Last)
+        .MovePageUp => .Some(.PageUp)
+        .MovePageDown => .Some(.PageDown)
+        _ => .None
+    }
+}
+
+// Headings alone cannot receive a command selection. Leave the field and
+// its insertion point intact if no command is available for the next key.
+priv fn shortcut_result_available(s: Shell) -> bool {
+    for line in shortcut_lines(s) {
+        if line.pos.is_some() { return true }
+    }
+    false
+}
+
+priv fn shortcut_navigation(mut app: Editor, e: Event, text: str = "") -> Option<bool> needs { Store, GlyphMeasure } {
+    if !tool_visible(app.shell, SHORTCUT_TOOL) || app.docs[app.active].input.mark.is_some() { return .None }
     if e.op == .ContextMenu { return .Some(open_shortcut_menu(mut app, e)) }
+    let search = app.shell.field == .FilterShortcuts
+    if !app.shell.recording && !search && !app.shell.key_panel.list_focus { return .None }
     if app.shell.recording {
-        if e.op == .Cancel && app.shell.key_mode == .ShortcutOptions { return .Some(invoke(mut app, .FilterShortcuts, .None, .None, "")) }
-        return .None
-    }
-    if app.shell.field == .FilterShortcuts {
+        if e.op == .Cancel { return .Some(invoke(mut app, .CancelShortcut, .None, .None, "")) }
+    } else if search {
+        if e.op == .Cancel || e.op == .Newline { return .Some(invoke(mut app, .Submit, .None, .None, "")) }
+        if shortcut_step(e) == .Some(.Up) { return .Some(true) }
+        let command_down = e.op == .KeyStroke && e.a == 1 && text == "\u{f701}"
+        if e.op != .Tab && shortcut_step(e) != .Some(.Down) && !command_down { return .None }
+        if !shortcut_result_available(app.shell) { return .Some(true) }
+        if !invoke(mut app, .Submit, .None, .None, "") { return .Some(true) }
+        let body = shortcut_body(app)
+        step_shortcut(mut app.shell, body, .First)
+        app.shell.key_panel.list_focus = app.shell.key_selected
+        reflow(mut app)
+        return .Some(true)
+    } else {
         if e.op == .Cancel {
-            if app.shell.query.is_empty() { return .Some(invoke(mut app, .Dismiss, .None, .CloseOverlay, "")) }
-            return .Some(invoke(mut app, .ShortcutOptions, .None, .AllShortcuts, ""))
+            yield_shortcut_focus(mut app.shell)
+            reflow(mut app)
+            return .Some(true)
         }
-        if e.op == .Newline || e.op == .Tab || (e.op == .VisualMove && e.arg == .VisualDown) {
-            return .Some(shortcut_move(mut app, e))
-        }
-    } else if app.shell.field == .Idle {
         if e.op == .Tab { return .Some(invoke(mut app, .FilterShortcuts, .None, .None, "")) }
-        let page = e.op == .Move && (e.arg == .MoveDocumentStart || e.arg == .MoveDocumentEnd ||
-                                    e.arg == .MovePageUp || e.arg == .MovePageDown)
-        if e.op == .Newline || page || vertical_move(e) { return .Some(shortcut_move(mut app, e)) }
+        if shortcut_step(e) is .Some(step) {
+            let body = shortcut_body(app)
+            step_shortcut(mut app.shell, body, step)
+            reflow(mut app)
+            return .Some(true)
+        }
+        if e.op == .Newline && e.arg == .None && app.shell.key_selected &&
+           shortcut_line_index(shortcut_lines(app.shell), app.shell.key_panel.cursor).is_some() {
+            let index = app.shell.key_results[app.shell.key_panel.cursor]
+            if !app.shell.key_items[index].fixed && !app.shell.key_items[index].chord {
+                return .Some(invoke(mut app, .ChangeShortcut, value_arg(index), .None, ""))
+            }
+        }
     }
+    // Rich, row and image paste can arrive separately from ordinary text paste.
+    if e.op == .PasteRich || e.op == .DeleteRows || e.op == .PasteRows || e.op == .PasteImage { return .Some(false) }
+    // Native text actions, including IME start, must not edit the document behind the list.
+    if (is_text_input_op(e.op) && e.op != .Cancel) || is_keyboard_edit_op(e.op) { return .Some(true) }
     .None
 }

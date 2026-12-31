@@ -1,5 +1,28 @@
 namespace outline
 
+// The archive and sidebar hits share these IDs. Auxiliary panels have no rail icon.
+priv const SHORTCUT_TOOL: u64 = 14
+
+@derive(Copy, Eq)
+priv enum DockTool { Explorer, Favorites, Find, Organizations, Inbox, Settings, Shortcuts, Unknown }
+
+priv fn dock_tool(mode: u64) -> DockTool {
+    if mode == SHORTCUT_TOOL { return .Shortcuts }
+    match mode {
+        1 => .Explorer
+        2 => .Favorites
+        3 => .Find
+        4 => .Organizations
+        5 => .Inbox
+        6 => .Settings
+        _ => .Unknown
+    }
+}
+
+priv fn is_dock_tool(mode: u64) -> bool {
+    dock_tool(mode) != .Unknown
+}
+
 // The status bar has its own order. Only explicit splits create groups.
 // A stack's focused tool selects the entire group containing that tool.
 @derive(std.Json, Copy)
@@ -20,7 +43,7 @@ priv struct ToolStack {
 @derive(std.Json)
 priv struct DockLayout {
     main: ToolStack = ToolStack { icons: [1, 2, 3, 4, 5, 6], active: 1 }
-    other: ToolStack = ToolStack {}
+    other: ToolStack = ToolStack { icons: [SHORTCUT_TOOL] }
     focus: u64 = 1
 }
 
@@ -81,10 +104,14 @@ priv fn valid_stack(stack: ToolStack) -> bool {
 }
 
 priv fn valid_dock(d: DockLayout) -> bool {
-    if d.main.icons.len() + d.other.icons.len() != 6 { return false }
-    for mode in 1..=6 {
-        if d.main.icons.contains(mode) == d.other.icons.contains(mode) { return false }
+    let seen = Set.new<u64>()
+    for mode in d.main.icons {
+        if !is_dock_tool(mode) || !seen.insert(mode) { return false }
     }
+    for mode in d.other.icons {
+        if !is_dock_tool(mode) || !seen.insert(mode) { return false }
+    }
+    if seen.len() != 7 { return false }
     if d.focus != 0 && d.main.active != d.focus && d.other.active != d.focus { return false }
     valid_stack(d.main) && valid_stack(d.other)
 }
@@ -145,7 +172,7 @@ priv fn restore_group(mut stack: ToolStack) -> bool {
 }
 
 priv fn split_tool(mut stack: ToolStack, mode: u64, target: u64, above: bool) -> bool {
-    if mode == target || part_index(tool_parts(stack, stack.active), target).is_none() { return false }
+    if mode == target { return false }
     let parts = tool_parts(stack, target)
     let added = ToolPart { mode }
     if part_index(parts, mode) is .Some(old) {
@@ -169,8 +196,12 @@ priv fn split_tool(mut stack: ToolStack, mode: u64, target: u64, above: bool) ->
 
 // target 0 means a full column. The caller validates both stacks before
 // committing, so a stale drop cannot strand a tool between two sides.
-priv fn place_tool(mut s: Shell, mode: u64, other: bool, target: u64, above: bool) -> bool {
-    if mode == 0 || mode > 6 { return false }
+priv fn place_tool(mut s: Shell, mode: u64, other: bool, target: u64, above: bool, dismiss_input: bool = false) -> bool {
+    if !is_dock_tool(mode) { return false }
+    // A workspace switch can show the explorer over the saved active tool.
+    if target != 0 && (!is_dock_tool(target) || part_index(shown_tools(s, other), target).is_none()) {
+        return false
+    }
     let d = s.dock.clone()
     let crossing = d.other.icons.contains(mode) != other
     if crossing {
@@ -193,9 +224,10 @@ priv fn place_tool(mut s: Shell, mode: u64, other: bool, target: u64, above: boo
     }
     d.focus = mode
     if !valid_dock(d) { return false }
+    // Blurring an inline name can restore the previous sidebar and hide the drop target.
+    if dismiss_input && !has_prompt_bar(s) { blur_field(mut s) }
     s.dock = move d
     reveal_tool_column(mut s, mode)
-    s.sidebar = mode
     s.pinned = s.dock.other.icons.contains(1)
     true
 }

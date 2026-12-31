@@ -324,6 +324,7 @@ void test_window_organizations(uint64_t app, uint64_t collection) {
     (void)hg_action(app,HGPoll,0,0,0,0,0,0,NULL,0);
     NSDictionary *empty = test_window(app);
     CHECK(GET(HGReady) && [empty[@"organization"] unsignedLongLongValue] == guest);
+    CHECK(GET(HGKeepsEmptyWindow) && !GET(HGShortcutFocus));
     CHECK(![empty[@"space"] unsignedLongLongValue] && ![empty[@"documents"] count] && !GET(HGDocument));
     REFUSED(HGNewDocument,collection,HGCreateNumbered);
     // Back home by a real click from the empty organization, which is checked.

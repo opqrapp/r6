@@ -77,6 +77,7 @@ priv struct Shell {
     folded_settings: Vec<u64> = []
     dock: DockLayout = DockLayout {}
     hidden_columns: u64 = 0
+    prompt_columns: u64 = 0
     last_tool: u64 = 1
     dock_offsets: Vec<u64> = [0, 0, 0, 0, 0, 0, 0]
     inbox: Vec<PanelRow> = []
@@ -126,7 +127,7 @@ priv struct Shell {
     motion: bool = true
     system_scroll: bool = false
     recording: bool = false
-    key_paused: bool = false
+    key_panel: ShortcutPanel = ShortcutPanel {}
     key_row: u64 = 0
     key_revision: u64 = 0
     shortcuts: ShortcutBindings = ShortcutBindings {}
@@ -185,6 +186,7 @@ priv fn toggle_id(mut ids: Vec<u64>, id: u64) {
 }
 
 priv fn dismiss_field(mut shell: Shell) {
+    shell.prompt_columns = 0
     if document_finding(shell) {
         let term = std.mem.replace(mut shell.doc_find.term, "")
         shell.doc_find = DocumentFind {
@@ -259,7 +261,9 @@ priv fn show_field(mut shell: Shell, op: CommandOp, id: u64) -> bool {
     else if op == .Palette { shell.sidebar = 11 }
     shell.field = op
     shell.target = id
-    if is_entry_name_op(op) && shell.rename.is_none() && !tool_visible(shell, 1) { shell.sidebar = 1 }
+    if is_entry_name_op(op) && shell.rename.is_none() && (!tool_visible(shell, 1) || shell.sidebar == SHORTCUT_TOOL) {
+        shell.sidebar = 1
+    }
     shell.query = move name
     true
 }
@@ -315,7 +319,7 @@ priv fn shell_command(mut shell: Shell, op: CommandOp, a: CommandArg, b: Command
             // The Settings command always reveals and refocuses the panel.
             // The gear in the rail has an explicit close action.
             let action: CommandArg = if a == .Settings && b == .ToggleTool { .ShowTool } else { b }
-            if a == .Search && (action == .HideTool || (action == .ToggleTool && tool_visible(shell, 3))) {
+            if a == .Search && !has_prompt_bar(shell) && (action == .HideTool || (action == .ToggleTool && tool_visible(shell, 3))) {
                 return end_search_tool(mut shell)
             }
             toggle_tool(mut shell, sidebar_tool(a), action)

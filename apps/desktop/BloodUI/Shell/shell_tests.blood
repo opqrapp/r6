@@ -129,8 +129,9 @@ test "presence opens from the palette and coexists with the title bar" {
     assert shell_command(mut s, .Palette, .None, .None)
     s.query = "열람"
     let .Some(hit) = shell_submit(s) else { assert false; return }
-    assert hit.op == .Sidebar && hit.a == .Readers
-    assert shell_command(mut s, hit.op, hit.a, .None)
+    assert hit.op == .Sidebar && hit.a == .Readers && hit.b == .ToggleTool
+    dismiss_field(mut s)
+    assert shell_command(mut s, hit.op, hit.a, hit.b)
     s.rows = [PanelRow { title: "나", detail: "보고 있음" }]
     let frame = shell_frame(s, 1000.0, 640.0)
     assert s.sidebar == 17 && s.catalog.selected == 2

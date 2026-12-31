@@ -9,7 +9,7 @@ priv fn inbox_organization_app() -> Editor {
     focus_tool(mut app.shell, 5)
     app.shell.organizations = [PanelRow { title: "me@example.com", detail: "내 계정" },
                                PanelRow { title: "＋ 조직 만들기", op: .NewOrganization, a: .Value(1) }]
-    assert app.shell.sidebar == 5 && app.shell.rows.len() == 1 && app.shell.dock.other.icons == [5]
+    assert app.shell.sidebar == 5 && app.shell.rows.len() == 1 && app.shell.dock.other.icons == [SHORTCUT_TOOL, 5]
     app
 }
 
@@ -32,7 +32,7 @@ test "a first visit keeps the tool columns and the account directory but never t
         let width = app.shell.dock.other.width
         let next = if empty { organization_catalog(10, 0, 0) } else { organization_catalog(9, 13, 21) }
         assert install_organization(mut app, move next)
-        assert app.shell.dock.other.icons == [5] && app.shell.dock.focus == 5 && app.shell.sidebar == 5
+        assert app.shell.dock.other.icons == [SHORTCUT_TOOL, 5] && app.shell.dock.focus == 5 && app.shell.sidebar == 5
         assert app.shell.dock.other.width == width && tool_visible(app.shell, 5)
         assert app.shell.inbox.is_empty() && app.shell.rows.is_empty()
         assert !frame_mentions(app.shell, "비밀") && !frame_mentions(app.shell, "A팀 인용문")
@@ -118,7 +118,7 @@ test "returning reads the inbox again and find next repeats only the term typed 
         let returning = organization_catalog(8, 11, 0)
         returning.entries = tree_shell_fixture().catalog.entries.clone()
         assert install_organization(mut app, move returning)
-        assert app.shell.doc_find.term == "비밀" && app.shell.sidebar == 5 && app.shell.dock.other.icons == [5]
+        assert app.shell.doc_find.term == "비밀" && app.shell.sidebar == 5 && app.shell.dock.other.icons == [SHORTCUT_TOOL, 5]
         assert app.shell.inbox.is_empty() && app.shell.rows.is_empty() && inbox_reload_needed(app)
         assert !frame_mentions(app.shell, "B 소식") && !frame_mentions(app.shell, "비밀")
         assert install_organization(mut app, organization_catalog(9, 13, 21))

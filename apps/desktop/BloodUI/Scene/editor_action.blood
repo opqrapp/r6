@@ -1,0 +1,30 @@
+namespace outline
+
+@export("hg_action")
+pub fn editor_action(h: u64, code: u64, a: u64, b: u64, c: u64, d: u64,
+                     x: f64, y: f64, data: [u8]) -> bool needs { Store, GlyphMeasure } {
+    let .Some(op) = command_op(code) else { return false }
+    if !native_command(op) || !std.f64.is_finite(x) || !std.f64.is_finite(y) { return false }
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return false }
+    let arg = command_arg(op, a)
+    let option = command_option(op, b)
+    if arg is .Invalid(_) || option is .Invalid(_) { return false }
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        let primary = native_event_arg(app.shell, op, a, arg)
+        let event = Event { op, arg: primary, option, a, b, c, d, x, y }
+        if app.shell.gallery.active { return gallery_event(mut app, event, text) }
+        if app.ready && !app.locked && !app.switching && app.shell.field == .Idle &&
+           ((op == .Focus && arg == .Focused) || (op != .Focus && op != .Resize && op != .Blink &&
+             op != .Poll && op != .Autosave && op != .CancelDrag)) &&
+           app.shell.sidebar != 23 && other_space(app.shell, app.shell.catalog.selected) {
+            if !follow_tab_store(mut app) { return false }
+            reflow(mut app)
+        }
+        let ok = animated_dispatch(mut app, event, text)
+        close_on_shell_focus(mut app)
+        if app.shell.menu.mode != .Idle { prepare_pane_menu(mut app) }
+        app.shell.save = save_indicator(app)
+        report_edits(mut app)
+        ok
+    } ?? false
+}

@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn editing_shortcut(s: Shell) -> bool {
-    s.sidebar == 14 && s.key_row < s.key_items.len() && s.recording && s.key_mode == .ChangeShortcut
+    tool_visible(s, SHORTCUT_TOOL) && s.key_row < s.key_items.len() && s.recording && s.key_mode == .ChangeShortcut
 }
 
 priv fn recorded_label(s: Shell) -> str {
@@ -29,57 +29,15 @@ priv fn shortcut_scope(expression: str) -> str {
     }
 }
 
-priv fn shortcut_editor(mut f: ShellFrame, s: Shell, r: Box) {
-    let item: view ShortcutItem = s.key_items[s.key_row]
-    let left = r.x + 12.0
-    let right = r.x + r.w - 12.0
-    let w = right - left
-    fill_shell(mut f, r, ROW_SELECTION, 6.0)
-    let label = if item.label.is_empty() { "미지정" } else { item.label.clone() }
-    let scope = shortcut_scope(item.expression)
-    caption(mut f, area(left, r.y + 5.0, w * 0.48, 20.0), item.title, 14.0, INK, true, false)
-    let current = "현재 $label   ·   적용 위치 $scope"
-    caption(mut f, area(left + w * 0.49, r.y + 5.0, w * 0.51, 20.0), current, 12.0, SECONDARY, false, false)
-    let y = r.y + 30.0
-    let caps = area(left, y, w - 148.0, 30.0)
-    if !s.key_paused {
-        fill_shell(mut f, inset_box(caps, -1.0), ACCENT, 8.0)
-        fill_shell(mut f, inset_box(caps, 1.0), CANVAS, 6.0)
-    } else { raised_surface(mut f, caps, 7.0, CANVAS) }
-    let keys = recorded_label(s)
-    let room = if s.key_paused { caps.w - 126.0 } else { caps.w - 28.0 }
-    let display = area(caps.x + 14.0, y + (caps.h - 24.0) * 0.5 - 2.0, room, 24.0)
-    if keys.is_empty() {
-        let prompt = if !s.key_paused { "원하는 키 조합을 누르세요." } else { "입력 대기" }
-        caption(mut f, display, prompt, 13.0, SECONDARY, false, false)
-    } else { shortcut_caps(mut f, display, keys, s.cap_widths) }
-    shortcut_feedback(mut f, s, area(left, y + 34.0, w, 34.0))
-    if s.key_paused {
-        let resume = area(caps.x + caps.w - 92.0, y, 90.0, 30.0)
-        dialog_button(mut f, Hit { rect: resume, op: .ShortcutOptions, a: value_arg(s.key_row), b: .ResumeShortcut }, "다시 기록", true)
-    }
-    dialog_button(mut f, Hit { rect: area(right - 140.0, y, 66.0, 30.0), op: .CancelShortcut }, "취소", true)
-    let save = area(right - 66.0, y, 66.0, 30.0)
-    if !shortcut_save_enabled(s) {
-        font_button(mut f, Hit { rect: save, op: .Submit }, "저장", false)
-    } else {
-        dialog_button(mut f, Hit { rect: save, op: .ShortcutOptions, a: value_arg(s.key_row), b: .SaveShortcut }, "저장", true)
-    }
-}
-
 priv fn shortcut_feedback(mut f: ShellFrame, s: Shell, box: Box) {
-    let text = "저장할 때까지 기존 설정이 유지됩니다.    ·    Esc로 취소"
+    let text = "Return 저장   ·   Esc 취소"
     let color = SECONDARY
-    if s.key_paused { text = "다른 창으로 이동해 키 기록을 멈췄습니다." }
-    else if !s.key_hint.is_empty() { text = s.key_hint.clone() }
+    if !s.key_hint.is_empty() { text = s.key_hint.clone() }
     else if shortcut_candidate(s) && s.key_draft is .Some(edit) {
-        text = "다른 키를 누르면 다시 입력됩니다.    ·    Return으로 저장    ·    Esc로 취소"
+        text = "다른 키로 다시 입력하거나 Return으로 저장"
         if !edit.preview.error.is_empty() {
             text = edit.preview.error.clone()
-            if !edit.preview.query.is_empty() {
-                text.push(" 다른 키 조합을 입력하세요.")
-            }
-            color = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
+            color = SYNTAX_PAIR | (0xff6961u64 << 24) | 0xc43121
         }
         if !edit.preview.link.is_empty() && !edit.preview.query.is_empty() {
             let link = area(box.x, box.y + box.h, box.w, 21.0)
@@ -92,4 +50,71 @@ priv fn shortcut_feedback(mut f: ShellFrame, s: Shell, box: Box) {
         let y = box.y + 16.0 * i.to_f64()
         caption(mut f, area(box.x, y, box.w, 17.0), lines[i], 12.0, color, false, false)
     }
+}
+
+priv fn shortcut_editor(mut f: ShellFrame, s: Shell, r: Box) {
+    let item: view ShortcutItem = s.key_items[s.key_row]
+    let left = r.x + 12.0
+    let right = r.x + r.w - 12.0
+    let width = right - left
+    let label = if item.label.is_empty() { "미지정" } else { item.label.clone() }
+    let scope = shortcut_scope(item.expression)
+    caption(mut f, area(left, r.y + 6.0, width, 21.0), item.title, 13.0, INK, true, false)
+    let current = "현재 $label   ·   $scope"
+    caption(mut f, area(left, r.y + 28.0, width, 17.0), current, 11.0, SECONDARY, false, false)
+    let caps = area(left, r.y + 53.0, width, 32.0)
+    fill_shell(mut f, inset_box(caps, -1.5), FOCUS, 7.0)
+    raised_surface(mut f, caps, 6.0, CANVAS)
+    let keys = recorded_label(s)
+    if keys.is_empty() {
+        caption(mut f, caps, "새 단축키를 누르세요", 12.0, SECONDARY, false, true)
+    } else {
+        shortcut_caps(mut f, inset_box(caps, 5.0), keys, s.cap_widths)
+    }
+    shortcut_feedback(mut f, s, area(left, r.y + 91.0, width, 34.0))
+    let y = r.y + r.h - 38.0
+    if !item.label.is_empty() {
+        shortcut_icon(mut f, area(left, y, 26.0, 28.0), "단축키 제거", "minus.circle", .RemoveShortcut, value_arg(s.key_row))
+    }
+    if item.reset {
+        shortcut_icon(mut f, area(left + 28.0, y, 26.0, 28.0), "기본값 복원", "arrow.counterclockwise", .RestoreShortcut, value_arg(s.key_row))
+    }
+    dialog_button(mut f, Hit { rect: area(right - 114.0, y, 54.0, 28.0), op: .CancelShortcut }, "취소", true)
+    let save = Hit { rect: area(right - 54.0, y, 54.0, 28.0), op: .ShortcutOptions, a: value_arg(s.key_row), b: .SaveShortcut }
+    font_button(mut f, save, "저장", shortcut_save_enabled(s))
+}
+
+priv const SHORTCUT_POPUP_HEIGHT: f64 = 192.0
+
+priv fn shortcut_popover_fits(r: Box, width: f64, height: f64) -> bool {
+    let room = if r.x == 0.0 { width - r.w } else { r.x }
+    r.w > 0.0 && room >= 206.0 && height - 29.0 >= SHORTCUT_POPUP_HEIGHT + 16.0
+}
+
+priv fn shortcut_popover(mut f: ShellFrame, s: Shell, r: Box, width: f64, height: f64) {
+    if !editing_shortcut(s) || !shortcut_popover_fits(r, width, height) { return }
+    let .Some(line) = shortcut_anchor(s, shortcut_table(r), s.key_row) else { return }
+    let left = r.x == 0.0
+    let room = if left { width - r.w } else { r.x }
+    let w = std.f64.min(230.0, room - 14.0)
+    let x = if left { r.w + 6.0 } else { r.x - w - 6.0 }
+    let h = SHORTCUT_POPUP_HEIGHT
+    let mid = line.y + line.h * 0.5
+    let top = std.f64.clamp(mid - h * 0.5, 8.0, height - 29.0 - h - 8.0)
+    let box = area(x, top, w, h)
+    let surface = area(if left { x - 10.0 } else { x }, top, w + 10.0, h)
+    f.key_popup = .Some(surface)
+    f.hits.push(Hit { rect: surface, op: .ShortcutOptions, b: .DismissShortcutMenu })
+    let first = f.draws.len()
+    popover_surface(mut f, box, 10.0)
+    // A narrow pointer follows the row even when the popup is clamped at the bottom.
+    for i in 0..10 {
+        let half = (10 - i).to_f64()
+        let edge = if left { x - i.to_f64() } else { x + w - 1.0 + i.to_f64() }
+        let strip = area(edge, mid - half, 1.0, 2.0 * half)
+        fill_shell(mut f, strip, BORDER, 0.0)
+        fill_shell(mut f, area(strip.x, strip.y + 1.0, 1.0, strip.h - 2.0), POPOVER, 0.0)
+    }
+    shortcut_editor(mut f, s, box)
+    for i in first..f.draws.len() { f.draws[i].floating = true }
 }

@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn overlay_mode(s: Shell) -> bool {
-    s.field == .CreateWorkspace || s.sidebar == 11 || s.sidebar == 14 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
+    s.field == .CreateWorkspace || s.sidebar == 11 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
 }
 
 priv fn overlay_rect(s: Shell, width: f64, height: f64) -> Box {
@@ -13,11 +13,6 @@ priv fn overlay_rect(s: Shell, width: f64, height: f64) -> Box {
         let rows = std.num.clamp(side_count(s), 1, 9)
         let h = std.f64.min(height - y - 18.0, 58.0 + rows.to_f64() * 32.0)
         return area(std.f64.floor((width - w) * 0.5), y, w, h)
-    }
-    if s.sidebar == 14 {
-        let w = std.f64.min(width - 32.0, std.f64.clamp(width - 80.0, 610.0, 800.0))
-        let h = std.f64.min(height - 32.0, std.f64.clamp(height - 96.0, 310.0, 540.0))
-        return area(std.f64.floor((width - w) * 0.5), std.f64.floor((height - h) * 0.5), w, h)
     }
     if s.sidebar == 15 || s.sidebar == 22 {
         let w = if s.sidebar == 15 { 396.0 } else { 292.0 }
@@ -133,23 +128,17 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     f.group = 40 + s.sidebar
     let rect = overlay_rect(s, width, height)
     f.side = .Some(rect)
-    if s.sidebar == 11 || s.sidebar == 14 || s.sidebar == 23 {
+    if s.sidebar == 11 || s.sidebar == 23 {
         // Metal blends the shade in linear RGB. A 12% sRGB shade over paper
         // corresponds to roughly a quarter of the linear luminance.
-        let opacity = if s.night && s.sidebar == 14 { 0.30 }
-                      else if s.night && s.sidebar == 11 { 0.19 }
+        let opacity = if s.night && s.sidebar == 11 { 0.19 }
                       else if s.night { 0.12 } else { 0.2546 }
         f.draws.push(Draw { rect: area(0.0, 0.0, width, height), color: SHADE, opacity })
-        // The parent window behind AppKit's sheet has an inactive title bar.
-        if s.night && s.sidebar == 14 && !s.theme.contrast {
-            f.draws.push(Draw { rect: area(0.0, 0.0, width, 40.0), color: SHADE, opacity: 0.29 })
-        }
     }
     popover_surface(mut f, rect, 12.0)
     if s.field == .CreateWorkspace { draw_workspace_form(mut f, s, rect) }
     else {
         match s.sidebar {
-            14 => shortcut_list(mut f, s, rect)
             15 => replacement_list(mut f, s, rect)
             23 => draw_transfer_sheet(mut f, s, rect)
             22 => font_detail(mut f, s, rect)
@@ -157,7 +146,7 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
         }
     }
     show_focus(mut f, s.controls)
-    let sheet = (s.sidebar == 14 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23) && !s.theme.contrast
+    let sheet = (s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23) && !s.theme.contrast
     for i in start..f.draws.len() {
         f.draws[i].floating = true
         if sheet { f.draws[i].color = sheet_color(f.draws[i].color) }

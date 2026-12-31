@@ -3,7 +3,7 @@ namespace outline
 // The move menu and direct manipulation both use the saved groups and the
 // same minimum heights. Rebuild the choices before applying a native menu.
 priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
-    if mode == 0 || mode > 6 { return [] }
+    if !is_dock_tool(mode) { return [] }
     let rows = Vec.new<SidebarItem>()
     let source = s.dock.other.icons.contains(mode)
     let restore = if source { s.dock.other.previous.is_some() } else { s.dock.main.previous.is_some() }
@@ -21,7 +21,7 @@ priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
         let bounds = stack_bounds(body, left)
         if stack_minimum(parts, bounds) + extra > bounds.h { continue }
         for part in parts {
-            if part.mode == mode || part.mode > 6 { continue }
+            if part.mode == mode || !is_dock_tool(part.mode) { continue }
             let label = side_title(part.mode)
             rows.push(SidebarItem { title: "$label 위에 놓기", op: .DockAbove, a: tool_arg(mode), b: tool_arg(part.mode) })
             rows.push(SidebarItem { title: "$label 아래에 놓기", op: .DockBelow, a: tool_arg(mode), b: tool_arg(part.mode) })
@@ -70,9 +70,8 @@ priv fn move_dock_tool(mut app: Editor, op: CommandOp, tool: CommandArg, target:
         let full = op == .ExpandDock
         let neighbor = if full { 0u64 } else { sidebar_tool(target) }
         let side = if full { target == .OtherDock } else { app.shell.dock.other.icons.contains(neighbor) }
-        blur_field(mut app.shell)
-        if !place_tool(mut app.shell, mode, side, neighbor, op == .DockAbove) { return false }
-        if mode == 4 || mode == 5 { let _ = panel_action(mut app, .Idle, 0, "") }
+        if !place_tool(mut app.shell, mode, side, neighbor, op == .DockAbove, true) { return false }
+        if !has_prompt_bar(app.shell) && (mode == 4 || mode == 5) { let _ = panel_action(mut app, .Idle, 0, "") }
     }
     preferences(mut app, true)
     true

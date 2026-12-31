@@ -14,12 +14,14 @@ priv fn sidebar_tool(arg: CommandArg) -> u64 {
         .Sharing => 8
         .Publishing => 9
         .Workspace => 10
+        .ShortcutsTool => SHORTCUT_TOOL
         .Readers => 17
         _ => u64.MAX
     }
 }
 
 priv fn tool_arg(mode: u64) -> CommandArg {
+    if mode == SHORTCUT_TOOL { return .ShortcutsTool }
     match mode {
         0 => .CloseSidebar
         1 => .Spaces

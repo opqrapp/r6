@@ -85,7 +85,9 @@ priv fn shortcut_text_matches(q: ShortcutQuery, cmd: ShortcutCommand, row: KeyAs
     if q.terms.is_empty() { return true }
     let name = std.text.join(shortcut_words(title), "")
     let source = if row.custom { "사용자" } else { "기본값" }
-    let details = std.text.lower("$name ${cmd.id} ${row.expression} $source")
+    let group = shortcut_group_title(shortcut_work_group(cmd.category))
+    let alias = name.replace("모두", "전체")
+    let details = std.text.lower("$name $alias $group ${cmd.id} ${row.expression} $source")
     for term in q.terms { if !details.contains(term) { return false } }
     true
 }
