@@ -40,16 +40,15 @@ test "inline replacement drafts survive editing but never leak into document typ
     assert shell_command(mut s, 118, 9, 0) && s.rule_draft == saved
 }
 
-test "shortcut sheet and font popover restore the originating tool" {
-    let s = shell_fixture()
+test "shortcut panel leaves the settings tool in place" {
+    let s = shortcut_table_fixture()
     assert shell_command(mut s, 109, 6, 1)
-    assert shell_command(mut s, 130, 0, 0)
-    let box = overlay_rect(s, 1120.0, 744.0)
-    assert box.w == 800.0 && box.h == 540.0 && box.x == 160.0 && box.y == 102.0
-    let narrow = overlay_rect(s, 780.0, 480.0)
-    assert narrow.w == 700.0 && narrow.h == 384.0 && narrow.x == 40.0 && narrow.y == 48.0
-    assert stack_mode(s, false) == 6
-    assert shell_command(mut s, 114, 0, 1) && s.sidebar == 6
+    focus_tool(mut s, SHORTCUT_TOOL)
+    assert tool_visible(s, 6) && tool_visible(s, SHORTCUT_TOOL) && !overlay_mode(s)
+    let panel = shortcut_panel_rect(s, 780.0, 480.0)
+    assert panel.w > 0.0 && panel.x + panel.w == 780.0
+    assert shell_command(mut s, 109, SHORTCUT_TOOL, 2)
+    assert shortcut_panel_rect(s, 780.0, 480.0).w == 0.0 && s.sidebar == 6
     s.sidebar = 22
     let popup = overlay_rect(s, 780.0, 480.0)
     assert popup.w == 292.0 && popup.h == 168.0
@@ -84,11 +83,43 @@ test "local palette offers document commands without sharing links" {
     assert palette_matches(s).len() == items.len() + 4
 }
 
-test "recording measures only the candidate and keeps special keys inside a narrow box" {
+test "first recorded candidate gets its full key width before the next layout" {
+    let s = shortcut_table_fixture()
+    s.key_mode = 262
+    s.recording = true
+    let draft = new_shortcut_draft(s)
+    draft.stroke = ShortcutStroke { key: "\u{f72d}", mods: 8 }
+    s.key_draft = .Some(move draft)
+    provide { GlyphMeasure } {
+        prepare_shortcut_candidate(mut s)
+        let width = GlyphMeasure.caption(std.bytes.of_str("PageDown"), 12.0, 14)
+        assert s.cap_widths.lookup("PageDown") == .Some(std.f64.ceil(width) + 8.0)
+        assert s.cap_widths.lookup("⌃").is_some()
+        assert s.cap_widths.lookup("row:⌘O").is_none()
+    }
+}
+
+test "large shortcut catalogs retain measured keys across layouts" {
+    let s = shortcut_table_fixture()
+    for i in 0..513 {
+        let row = s.key_items[0].clone()
+        row.label = "⌘$i"
+        s.key_items.push(move row)
+    }
+    provide { GlyphMeasure } {
+        prepare_shortcut_caps(mut s)
+        assert s.cap_widths.len() > 512
+        measure_caps(mut s.cap_widths, "Return")
+        prepare_shortcut_caps(mut s)
+        assert s.cap_widths.lookup("Return").is_some()
+    }
+}
+
+test "recording measures labels and the candidate and keeps special keys inside a narrow box" {
     let s = shortcut_table_fixture()
     provide { GlyphMeasure } {
         prepare_shortcut_caps(mut s)
-        assert s.cap_widths.len() == 0
+        assert s.cap_widths.lookup("row:⌘O").is_some()
         s.key_mode = 262
         s.recording = true
         let draft = new_shortcut_draft(s)
@@ -129,19 +160,23 @@ test "palette gear identifies the selected result even when two names share a bi
     }
 }
 
-test "hovering a changed shortcut reveals remove without moving reset" {
+test "hover reveals Change in the indent without shifting the shortcut name or key" {
     let s = shortcut_table_fixture()
-    s.key_items[0].reset = true
-    let line = area(20.0, 100.0, 540.0, 36.0)
+    let line = area(20.0, 100.0, 238.0, 22.0)
     let idle = ShellFrame {}
     draw_shortcut_row(mut idle, s, line, 0)
-    let x = for p in idle.parts { if p.op == 267 { break p.x } } else { -1.0 }
-    assert x > 0.0
-    let hover = ShellFrame { pointer: ControlPointer { x, y: 118.0 } }
+    for p in idle.parts { assert p.op != 262 }
+    let hover = ShellFrame { pointer: ControlPointer { x: 25.0, y: 110.0 } }
     draw_shortcut_row(mut hover, s, line, 0)
-    let reset = for p in hover.parts { if p.op == 267 { break p.x } } else { -1.0 }
-    let remove = for p in hover.parts { if p.op == 266 { break true } } else { false }
-    assert reset == x && remove
+    let .Some(change) = shell_hit(hover, 25.0, 100.0) else { assert false; return }
+    assert change.op == 262 && change.a == 0 && change.rect.h == 22.0
+    let .Some(select) = shell_hit(hover, 200.0, 110.0) else { assert false; return }
+    assert select.op == 269 && select.b == 2
+    for draw in idle.draws {
+        if draw.text.is_empty() { continue }
+        let x = for d in hover.draws { if d.text == draw.text { break d.rect.x } } else { -1.0 }
+        assert x == draw.rect.x
+    }
 }
 
 test "shortcut recording displays the same special key names as saved bindings" {
@@ -166,7 +201,7 @@ test "recorder feedback explains how to replace a candidate and keeps the confli
         s.key_draft = .Some(move draft)
         let f = ShellFrame {}
         shortcut_feedback(mut f, s, area(0.0, 0.0, 700.0, 34.0))
-        assert f.draws[0].text.contains("다른 키")
+        assert f.draws[0].text.contains("다른 키") == !conflict
         assert f.draws[0].text.contains("사용 중") == conflict
     }
 }
