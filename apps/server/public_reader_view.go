@@ -15,7 +15,7 @@ var readerHTML string
 
 var readerPage = template.Must(template.New("reader").Funcs(template.FuncMap{
 	"filename": publicFileName,
-	"link":     func(p part) bool { return p.Href != nil && validInlineLink(*p.Href) },
+	"link":     func(p part) bool { return p.Href != nil && validWebLink(*p.Href) },
 	"marked":   func(p part, bit int64) bool { return p.Marks != nil && *p.Marks&bit != 0 },
 }).Parse(readerHTML))
 

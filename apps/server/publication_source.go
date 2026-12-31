@@ -231,6 +231,9 @@ func (p *publicationSnapshot) prepare(resolve func(string) (string, publicationF
 			}
 			if item.Type == "text" {
 				item.Caption, item.Name, item.Width = nil, nil, nil
+				if item.Href != nil && localLinkReference.MatchString(*item.Href) {
+					item.Href = nil
+				}
 			}
 		}
 	}

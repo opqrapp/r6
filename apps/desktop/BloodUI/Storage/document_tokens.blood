@@ -17,7 +17,7 @@ priv fn stored_part_valid(part: StoredPart) -> bool {
         let .Some(value) = part.text else { return false }
         if part.marks.is_none() && part.href.is_none() { return true }
         if value.is_empty() || part.marks == .Some(0) || (part.marks ?? 0) > 31 { return false }
-        if part.href is .Some(url) { return web_address(url) }
+        if part.href is .Some(url) { return document_link_target(url) }
         return true
     }
     if part.text.is_some() || part.marks.is_some() || part.href.is_some() { return false }

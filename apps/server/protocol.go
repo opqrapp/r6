@@ -130,7 +130,15 @@ func validText(text string, code bool) bool {
 	return true
 }
 
+// The desktop resolves these IDs against a device-local store. Paths and
+// file URLs are never valid link targets in a workspace.
+var localLinkReference = regexp.MustCompile(`^dotbeam-local:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 func validInlineLink(raw string) bool {
+	return localLinkReference.MatchString(raw) || validWebLink(raw)
+}
+
+func validWebLink(raw string) bool {
 	if len(raw) > 2048 || strings.ContainsRune(raw, '\\') || strings.IndexFunc(raw, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
 	}) >= 0 {
