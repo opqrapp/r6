@@ -31,7 +31,7 @@ typedef NS_ENUM(uint64_t, UpdateReply) {
     NoAction, Check, Install, Dismiss, Skip, Cancel, Channel, Automatic, Hold, Alert
 };
 
-@interface HGUpdates : NSObject <SPUUserDriver, SPUUpdaterDelegate>
+@interface HGUpdateDriver : NSObject <SPUUserDriver, SPUUpdaterDelegate>
 @property(nonatomic) uint64_t session;
 @property(nonatomic) uint64_t editor;
 @property(nonatomic) BOOL dispatching;
@@ -41,9 +41,9 @@ typedef NS_ENUM(uint64_t, UpdateReply) {
 @property(nonatomic, copy) void (^cancel)(void);
 @end
 
-static HGUpdates *driver;
+static HGUpdateDriver *driver;
 
-@implementation HGUpdates
+@implementation HGUpdateDriver
 - (UpdateReply)event:(uint64_t)event value:(uint64_t)value data:(NSData *)data {
     BOOL dirty = self.dispatching ? self.dirty : hg_query(self.editor, HGDirty) != 0;
     uint64_t flags = self.updater.sessionInProgress | (self.updater.canCheckForUpdates << 1) |
@@ -181,7 +181,7 @@ void dp_updates_start(uint64_t editor) {
         @"server": @(server), @"address": @((const char *)address)
     };
     NSData *data = [NSJSONSerialization dataWithJSONObject:settings options:0 error:nil];
-    driver = [HGUpdates new];
+    driver = [HGUpdateDriver new];
     driver.editor = editor;
     driver.session = hg_update_open(data.bytes, data.length);
     if (!driver.session) return;
