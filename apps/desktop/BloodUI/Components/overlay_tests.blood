@@ -78,9 +78,10 @@ test "local palette offers document commands without sharing links" {
     let s = shell_fixture()
     s.query = "문서"
     let items = palette_matches(s)
-    for row in items { assert row.op != 233 && row.op != 234 }
+    for row in items { assert row.op != 233 && row.op != 234 && row.op != 235 && row.op != 145 }
     s.catalog.synced = true
-    assert palette_matches(s).len() == items.len() + 2
+    // 문서 및 파일 also matches the row link and server download commands.
+    assert palette_matches(s).len() == items.len() + 4
 }
 
 test "a narrow shortcut column keeps both strokes with a larger gap between them" {
@@ -102,4 +103,64 @@ test "a narrow shortcut column keeps both strokes with a larger gap between them
         edge = draw.rect.x + draw.rect.w
     }
     assert gaps.len() == 6 && gaps[3] > gaps[2] * 2.0
+}
+
+test "palette gear identifies the selected result even when two names share a binding" {
+    let s = shell_fixture()
+    s.key_items = binding_items(shortcut_fixture(false))
+    s.closed = [s.catalog.selected]
+    assert shell_command(mut s, 113, 0, 0)
+    s.query = "닫은"
+    let rows = shell_choices(s)
+    assert rows.len() == 2 && rows[0].op == 272 && rows[1].op == 272
+    for i in 0..2 {
+        s.cursor = i
+        let f = shell_frame(s, 1120.0, 744.0)
+        let gear = for p in f.parts {
+            if p.op == 130 { break p.b }
+        } else { u64.MAX }
+        assert gear == i
+    }
+}
+
+test "hovering a changed shortcut reveals remove without moving reset" {
+    let s = shortcut_table_fixture()
+    s.key_advanced = false
+    s.key_items[0].reset = true
+    let line = area(20.0, 100.0, 540.0, 36.0)
+    let idle = ShellFrame {}
+    draw_simple_shortcut(mut idle, s, s.key_items[0], line, 0, false)
+    let x = for p in idle.parts { if p.op == 267 { break p.x } } else { -1.0 }
+    assert x > 0.0
+    let hover = ShellFrame { pointer: ControlPointer { x, y: 118.0 } }
+    draw_simple_shortcut(mut hover, s, s.key_items[0], line, 0, false)
+    let reset = for p in hover.parts { if p.op == 267 { break p.x } } else { -1.0 }
+    let remove = for p in hover.parts { if p.op == 266 { break true } } else { false }
+    assert reset == x && remove
+}
+
+test "shortcut recording displays the same special key names as saved bindings" {
+    let s = shortcut_table_fixture()
+    for key in [" ", "\u{f72c}", "\u{f704}"] {
+        let draft = new_shortcut_draft(s)
+        draft.stroke = ShortcutStroke { key: key.clone(), mods: 1 }
+        let expected = shortcut_label(draft.stroke, true)
+        s.key_draft = .Some(move draft)
+        assert recorded_label(s) == expected
+    }
+}
+
+test "condition feedback directs key changes to resume and keeps the conflict visible" {
+    let s = shortcut_table_fixture()
+    s.field = 261
+    for conflict in [false, true] {
+        let draft = new_shortcut_draft(s)
+        draft.stroke = ShortcutStroke { key: "k", mods: 1 }
+        if conflict { draft.preview = ShortcutPreview { error: "사용 중", query: "cmd+k" } }
+        s.key_draft = .Some(move draft)
+        let f = ShellFrame {}
+        shortcut_feedback(mut f, s, area(0.0, 0.0, 700.0, 34.0))
+        assert f.draws[0].text.contains("다시 기록")
+        assert f.draws[0].text.contains("사용 중") == conflict
+    }
 }

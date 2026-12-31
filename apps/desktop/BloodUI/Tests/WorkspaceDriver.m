@@ -12,6 +12,9 @@ extern bool test_open_outline(uint64_t, const uint8_t *, size_t);
 extern void dp_close_file(uint64_t);
 extern void test_cleanup(void);
 extern bool test_saved_autosave(uint64_t id);
+extern uint64_t dp_shortcut_revision(void);
+extern uint64_t dp_shortcut_read(uint8_t *out, size_t capacity);
+extern uint64_t dp_shortcut_save(uint64_t expected, const uint8_t *bytes, size_t length);
 static uint64_t app;
 static size_t labels, quads;
 static BOOL hasExplorer, hasSearchLabel, renderingThumbnail;
@@ -292,19 +295,20 @@ static void persistence(uint64_t collection) {
     INPUT("다시 읽기");
     KEY(8,0);
     CHECK([readKey(0) isEqualToString:@"저장한 내용"]);
-    KEY(130,0);
-    // A single stroke stays pending for Return or a second stroke.
+    SEND(35,1,0,"/");
+    // A captured key is only a proposal until Return.
     SEND(262,0,0,"");
     SEND(35,1,0,"n");
     CHECK(GET(16) && !GET(13));
     SEND(35,0,0,"\r");
     CHECK(!GET(16) && !GET(13));
-    SEND(263,0,0,"");
-    SEND(35,1,0,"k");
-    SEND(35,0,0,"\x1b");
-    CHECK(!GET(16) && !GET(13));
     SEND(262,0,0,"");
-    SEND(35,1,0,"k");
+    SEND(35,1,0,"j");
+    SEND(35,0,0,"\x1b");
+    CHECK(!GET(16) && !GET(13) && hg_shortcut_table(app));
+    SEND(35,5,0,"p");
+    SEND(262,0,0,"");
+    SEND(35,1,0,"c");
     KEY(17,0);
     CHECK(hg_render(app,1));
     KEY(17,1);
@@ -312,22 +316,23 @@ static void persistence(uint64_t collection) {
     SEND(35,0,0,"\r");
     CHECK(GET(16) && !GET(13));
     SEND(269,0,13,"");
-    SEND(35,0,0,"a");
+    SEND(35,0,0,"\r");
     CHECK(GET(16) && !GET(13));
+    // Replace the conflicting key and enter the condition in the advanced view.
+    SEND(35,1,0,"j");
     SEND(35,2,0,"\t");
     CHECK(GET(13) == 261 && !GET(16));
     INPUT("hasDocument && editorLangId =~ /^r6$/i");
     KEY(8,0);
     CHECK(!GET(13));
     // The sheet owns command keys until it closes.
-    SEND(35,1,0,"k");
-    CHECK(!GET(19) && !GET(16) && hg_shortcut_table(app));
+    SEND(35,1,0,"j");
+    CHECK(!GET(19) && !GET(16) && !GET(13) && hg_shortcut_table(app));
     KEY(114,0);
     CHECK(!hg_shortcut_table(app));
-    SEND(35,1,0,"k");
-    CHECK(GET(19) && GET(16));
-    KEY(37,0);
-    CHECK(!GET(19));
+    SEND(35,1,0,"j");
+    CHECK(GET(13) == 115 && !GET(19) && !GET(16));
+    KEY(5,0);
     KEY(118,9);
     KEY(118,13);
     INPUT("~>");
@@ -345,12 +350,40 @@ static void persistence(uint64_t collection) {
     uint64_t doc = GET(9);
     KEY(32,0);
     CHECK(GET(9) == doc && GET(15));
-    SEND(35,1,0,"k");
-    CHECK(GET(19));
-    SEND(35,0,0,"a");
-    CHECK(GET(13) == 115);
+    SEND(35,1,0,"j");
+    CHECK(GET(13) == 115 && !GET(19));
     KEY(5,0);
     CHECK(hg_render(app,1));
+}
+
+static void savedShortcutChord(void) {
+    static const uint8_t archive[] = "[{\"command\":\"file.newDocumentHere\",\"key\":\"cmd+y a\"}]";
+    uint64_t length = dp_shortcut_read(NULL, 0);
+    CHECK(length && length < 4096);
+    NSMutableData *previous = [NSMutableData dataWithLength:length];
+    CHECK(dp_shortcut_read(previous.mutableBytes, previous.length) == length);
+    uint64_t revision = dp_shortcut_save(dp_shortcut_revision(), archive, sizeof(archive) - 1);
+    CHECK(revision);
+
+    uint64_t doc = GET(9);
+    KEY(32,0);
+    CHECK(doc && GET(9) == doc && !GET(13));
+    SEND(35,1,0,"y");
+    CHECK(GET(19) && GET(16) && !GET(13));
+    SEND(35,0,0,"\x1b");
+    CHECK(!GET(19) && !GET(16) && !GET(13));
+    SEND(35,1,0,"y");
+    CHECK(GET(19) && !GET(13));
+    KEY(37,0);
+    CHECK(!GET(19) && !GET(16) && !GET(13));
+    SEND(35,1,0,"y");
+    CHECK(GET(19) && !GET(13));
+    SEND(35,0,0,"a");
+    CHECK(GET(13) == 115 && !GET(19) && !GET(16));
+    KEY(5,0);
+
+    CHECK(dp_shortcut_save(revision, previous.bytes, previous.length));
+    KEY(17,1);
 }
 
 static void windows(void) {
@@ -426,6 +459,7 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
     workspace(collection);
     linkedDocuments(collection);
     persistence(collection);
+    savedShortcutChord();
     windows();
     KEY(5,0);
     CHECK(GET(29) && hg_render(app,1));
