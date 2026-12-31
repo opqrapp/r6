@@ -61,7 +61,7 @@ test "search backend appends remote batches without moving the selected local hi
         session.online.clear()
         assert (try append_find_batch(mut session, move other)).is_ok() && !session.pending
         let combined = results_page(session.results, 7, true, session.pending)
-        assert combined.rows.len() == 2 && combined.rows[1].a == 1 && combined.identities[0] == first.identities[0]
+        assert combined.rows.len() == 2 && combined.rows[1].a == .Value(1) && combined.identities[0] == first.identities[0]
         let full = docs[1].clone()
         full.parts = [FindPiece { kind: FIND_BODY, row: "행", text: std.text.repeat("한글 ", 101) }]
         session.options.allHits = true

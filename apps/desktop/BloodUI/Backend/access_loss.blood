@@ -95,6 +95,7 @@ priv fn forfeit_lost_spaces(mut b: Backend) needs { Disk, Workers } {
     let lost = Vec.new<u64>()
     for space in b.spaces {
         if !owned_copy(b.library, space) { continue }
+        if b.library.pending_roles.contains(space.org) && !b.library.denied.contains(space.remote) { continue }
         let listed = for next in fresh { if next.root == space.root { break true } } else { false }
         if space.recovery { listed = recovery_copy(b.library, b.profile, space).is_some() }
         if !listed { lost.push(space.key) }

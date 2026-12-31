@@ -52,11 +52,38 @@ pub fn close_document(handle: u64) -> bool {
     std.hot.try_box_drop<Tree>(handle)
 }
 
+priv fn decode_tree_edit(code: u64) -> Option<TreeEdit> {
+    match code {
+        1 => .Some(.Replace)
+        2 => .Some(.Split)
+        3 => .Some(.NewChild)
+        4 => .Some(.Backspace)
+        5 => .Some(.IndentBranches)
+        6 => .Some(.OutdentBranches)
+        7 => .Some(.MoveBranchesUp)
+        8 => .Some(.MoveBranchesDown)
+        9 => .Some(.DuplicateRows)
+        10 => .Some(.DeleteRows)
+        11 => .Some(.NewRowBelow)
+        12 => .Some(.IndentRows)
+        13 => .Some(.OutdentRows)
+        14 => .Some(.MoveRowsUp)
+        15 => .Some(.MoveRowsDown)
+        16 => .Some(.Paste)
+        17 => .Some(.PasteRows)
+        18 => .Some(.SplitChild)
+        19 => .Some(.GroupRows)
+        20 => .Some(.ReplaceParagraphs)
+        _ => .None
+    }
+}
+
 @export("r6_edit")
 pub fn apply(handle: u64, op: u64, start: u64, end: u64, data: [u8]) -> u64 {
     let .Ok(text) = try std.text.from_utf8_slice(data) else { return 0 }
+    let .Some(action) = decode_tree_edit(op) else { return 0 }
     std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
-        edit(mut tree, op, start, end, text)
+        edit(mut tree, action, start, end, text)
     } ?? 0
 }
 
@@ -84,10 +111,20 @@ pub fn set_language(handle: u64, index: u64, data: [u8]) -> u64 {
     } ?? 0
 }
 
+priv fn decode_placement(code: u64) -> Option<BranchPlacement> {
+    match code {
+        1 => .Some(.Before)
+        2 => .Some(.After)
+        3 => .Some(.Inside)
+        _ => .None
+    }
+}
+
 @export("r6_place_branch")
 pub fn place(handle: u64, source: u64, target: u64, placement: u64, copy: bool) -> u64 {
+    let .Some(side) = decode_placement(placement) else { return 0 }
     std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
-        place_branch(mut tree, source, target, placement, copy)
+        place_branch(mut tree, source, target, side, copy)
     } ?? 0
 }
 
@@ -96,17 +133,19 @@ pub fn place(handle: u64, source: u64, target: u64, placement: u64, copy: bool) 
 @export("r6_move_index")
 pub fn move_index(source: u64, stop: u64, base: u64, target: u64, target_end: u64,
                   target_depth: u64, placement: u64) -> u64 {
+    let .Some(side) = decode_placement(placement) else { return u64.MAX }
     if stop <= source { return u64.MAX }
     let .Some((at, depth)) = destination(source, stop, base, target, target_end,
-                                        target_depth, placement, false) else { return u64.MAX }
+                                        target_depth, side, false) else { return u64.MAX }
     if depth == base { at } else { u64.MAX }
 }
 
 @export("r6_relocate_branch")
 pub fn relocate(handle: u64, source: u64, target: u64, target_end: u64,
                 target_depth: u64, placement: u64, copy: bool) -> u64 {
+    let .Some(side) = decode_placement(placement) else { return u64.MAX }
     std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
-        relocate_branch(mut tree, source, target, target_end, target_depth, placement, copy)
+        relocate_branch(mut tree, source, target, target_end, target_depth, side, copy)
     } ?? u64.MAX
 }
 

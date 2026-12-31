@@ -1,0 +1,63 @@
+namespace outline
+
+test "document matches use literal graphemes and original UTF-16 positions" {
+    provide { GlyphMeasure } {
+        let s = ready_input("🍏각A 각a\u{e001}👩‍💻")
+        let hits = document_matches(s, "각a")
+        assert hits.len() == 2
+        assert hits[0].row == 0 && hits[0].start == 2 && hits[0].length == 4 && !hits[0].selected
+        assert hits[1].start == 7 && hits[1].length == 2
+        assert document_matches(s, "각a").len() == 2
+        assert document_matches(s, " ").len() == 1
+        for bad in ["", "ㄱ", "각각", "각.*", "👩", "\u{e001}", "A\n각"] {
+            assert document_matches(s, bad).is_empty()
+        }
+        let many = ready_input(std.text.repeat("a", 1201))
+        let pairs = document_matches(many, "AA")
+        assert pairs.len() == 600 && pairs[599].start == 1198
+    }
+}
+
+test "document matches include folded children within the current completion and focus scope" {
+    provide { GlyphMeasure } {
+        let s = blank_input()
+        s.saved.tree = Tree { rows: [
+            Row { id: 1, depth: 0, text: "회의" },
+            Row { id: 2, depth: 0, text: "안건" },
+            Row { id: 3, depth: 1, text: "회의" },
+            Row { id: 4, depth: 1, text: "회의", style: 10 },
+            Row { id: 5, depth: 2, text: "회의" },
+            Row { id: 6, depth: 0, text: "회의" }
+        ], next_id: 7 }
+        s.saved.folded = [2]
+        s.saved.focus = 2
+        s.saved.hide_completed = true
+        s.base = project_waiting(s.saved.tree, [2], 2, true, [])
+        let hits = document_matches(s, "회의")
+        assert hits.len() == 1 && hits[0].row == 2 && s.base.lines.len() == 1
+        assert !replace_document_match(mut s, hits[0], "회의", "변경")
+        s.saved.waiting_rows = [4]
+        assert document_matches(s, "회의").len() == 3
+    }
+}
+
+test "document find and replace preserve leading U+FEFF characters in rows and queries" {
+    provide { GlyphMeasure } {
+        for prefix in ["\u{feff}", "\u{feff}\u{feff}"] {
+            let s = ready_input("${prefix}ab")
+            let count = units(prefix)
+            let hits = document_matches(s, "b")
+            assert hits.len() == 1 && hits[0].start == count + 1 && hits[0].length == 1
+            let exact = document_matches(s, "${prefix}a")
+            assert exact.len() == 1 && exact[0].start == 0 && exact[0].length == count + 1
+            let marks = document_matches(s, "\u{feff}")
+            assert marks.len() == count
+            for i in 0..count { assert marks[i].start == i && marks[i].length == 1 }
+            assert replace_document_match(mut s, hits[0], "b", "X")
+            assert s.base.text == "${prefix}aX" && s.saved.selection.span == caret_at(count + 2)
+            assert history_step(mut s, false) && s.base.text == "${prefix}ab"
+        }
+        let plain = ready_input("ab")
+        assert document_matches(plain, "\u{feff}a").is_empty()
+    }
+}

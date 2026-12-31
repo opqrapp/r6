@@ -13,8 +13,8 @@ test "moving between adjacent split buttons hides the old hint and rejects its l
     provide { GlyphMeasure } {
         let app = control_hint_fixture()
         let frame = shell_frame(app.shell, app.width, app.height)
-        let right = tree_row(frame, 103, 0)
-        let down = tree_row(frame, 103, 1)
+        let right = tree_row(frame, .SplitPane, 0)
+        let down = tree_row(frame, .SplitPane, 1)
         let x = right.x + right.w * 0.5
         let next = down.x + down.w * 0.5
         let y = right.y + right.h * 0.5
@@ -47,7 +47,7 @@ test "moving between adjacent split buttons hides the old hint and rejects its l
 test "pressing a button hides its hint and losing focus cancels a pending reveal" {
     provide { GlyphMeasure } {
         let app = control_hint_fixture()
-        let more = tree_row(shell_frame(app.shell, app.width, app.height), 119, 0)
+        let more = tree_row(shell_frame(app.shell, app.width, app.height), .MoreMenu, 0)
         let x = more.x + more.w * 0.5
         let y = more.y + more.h * 0.5
         assert track_controls(mut app, x, y, false)
@@ -67,7 +67,7 @@ test "explorer refresh uses its accessible label when no shortcut hint exists" {
         let app = control_hint_fixture()
         app.shell = tree_shell_fixture()
         let frame = shell_frame(app.shell, app.width, app.height)
-        let refresh = tree_row(frame, 146, 0)
+        let refresh = tree_row(frame, .Refresh, 0)
         assert track_controls(mut app, refresh.x + 12.0, refresh.y + 12.0, false)
         assert app.shell.pointer.help == "새로고침"
     }
@@ -111,11 +111,11 @@ test "explorer creation hints identify the destination on hover and keyboard foc
         for p in frame.parts {
             if p.group != 11 { continue }
             let expected = match p.op {
-                155 => "새 워크스페이스"
-                116 => "기본에 새 컬렉션 만들기"
-                115 => "기본 › 기록에 새 문서 만들기"
-                672 => "기록에 새 컬렉션 만들기"
-                671 => "기록 › 기록에 새 문서 만들기"
+                .NewWorkspace => "새 워크스페이스"
+                .NewCollection => "기본에 새 컬렉션 만들기"
+                .NewDocument => "기본 › 기록에 새 문서 만들기"
+                .SpaceNewCollection => "기록에 새 컬렉션 만들기"
+                .SpaceNewDocument => "기록 › 기록에 새 문서 만들기"
                 _ => ""
             }
             if expected.is_empty() { continue }

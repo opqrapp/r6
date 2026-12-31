@@ -1,0 +1,155 @@
+namespace outline
+
+test "document find fits a narrow split, overlays the page, and exposes distinct click targets" {
+    let s = shell_fixture()
+    assert document_find_height(s) == 0.0
+    let before = pane_bounds(s, 980.0, 720.0)
+    s.field = .Find
+    s.doc_find.term = "회의"
+    s.doc_find.ordinal = 2
+    s.doc_find.total = 3
+    s.doc_find.writable = true
+    let after_open = pane_bounds(s, 980.0, 720.0)
+    assert before.y == after_open.y && before.h == after_open.h
+    // A 150pt leaf with its own tab strip and path leaves 88pt of editor.
+    let bounds = area(272.0, 102.0, 260.0, 88.0)
+    let compact = ShellFrame {}
+    draw_document_find(mut compact, s, bounds)
+    let .Some(term) = compact.field else { assert false; return }
+    assert term.w >= 96.0 && document_find_height(s) == 34.0
+    for draw in compact.draws { assert draw.floating }
+    s.doc_find.expanded = true
+    s.field = .ReplaceInDocument
+    let expanded = ShellFrame {}
+    draw_document_find(mut expanded, s, bounds)
+    let .Some(replace) = expanded.field else { assert false; return }
+    assert replace.y > term.y + term.h && document_find_height(s) == 60.0
+    assert expanded.hits.len() == 8 && expanded.hits[0].op == .DocumentFindBackground
+    let targets = Vec.new<DocumentFindCommand>()
+    for button in expanded.parts {
+        let r = part_rect(button)
+        assert r.x >= bounds.x && r.x + r.w <= bounds.x + bounds.w
+        assert r.y >= bounds.y - 28.0 && r.y + r.h <= bounds.y + document_find_clearance(s, bounds)
+        let .Some(hit) = shell_hit(expanded, r.x + r.w * 0.5, r.y + r.h * 0.5) else { assert false; return }
+        assert hit.op == button.op && hit.a == button.a
+        let .Some(command) = decode_document_find(true, hit.op, hit.a, hit.b) else { assert false; return }
+        targets.push(command)
+        if hit.op == .ReplaceDocumentMatch { assert button.label == "일치 삭제" }
+    }
+    assert targets.contains(.Previous) && targets.contains(.Next)
+    assert targets.contains(.FocusFind) && targets.contains(.FocusReplace)
+    s.doc_find.replacement = "미팅"
+    s.doc_find.notice = "다시 선택하세요"
+    s.doc_find.writable = false
+    let locked = ShellFrame {}
+    draw_document_find(mut locked, s, bounds)
+    assert document_find_clearance(s, bounds) + line_height(s.font) <= bounds.h
+    for hit in locked.hits { assert hit.op != .ReplaceDocumentMatch }
+}
+
+test "only the active pane owns document find and standalone files retain the full viewport" {
+    let s = shell_fixture()
+    assert split_pane(mut s, .Right)
+    s.field = .Find
+    let frame = shell_frame(s, 1240.0, 780.0)
+    let .Some(input) = frame.field else { assert false; return }
+    assert frame.panes.len() == 2
+    for pane in frame.panes {
+        assert within(pane.rect, input.x, input.y) == (pane.id == s.active)
+    }
+    let file = shell_fixture()
+    file.file = true
+    let before = shell_frame(file, 880.0, 540.0)
+    file.field = .Find
+    let opened = shell_frame(file, 880.0, 540.0)
+    assert opened.field.is_some() && opened.panes[0].rect.y == before.panes[0].rect.y
+    assert opened.panes[0].rect.h == before.panes[0].rect.h
+}
+
+test "a prior editor selection cannot become a search hit when there is no current match" {
+    let input = field_input("회의")
+    assert input.saved.selection.span.len == 2
+    let (matches, selected, folded) = find_marks(input, [])
+    assert matches.is_empty() && selected.is_empty() && folded.len() == 0
+}
+
+test "folded matches count on the visible ancestor without shifting the active highlight" {
+    let input = field_input("검토")
+    input.saved.tree.rows.push(Row { id: 2, depth: 1, text: "회의 회의" })
+    input.saved.tree.rows.push(Row { id: 3, depth: 0, text: "금요일 회의" })
+    input.saved.tree.next_id = 4
+    input.saved.folded = [1]
+    input.base = project(input.saved.tree, input.saved.folded)
+    let (matches, selected, folded) = find_marks(input, [
+        FindMark { row: 1, start: 0, length: 2, selected: false },
+        FindMark { row: 1, start: 3, length: 2, selected: false },
+        FindMark { row: 2, start: 4, length: 2, selected: true }
+    ])
+    assert matches.is_empty() && (folded.lookup(1) ?? 0) == 2
+    assert selected.len() == 1 && selected[0] == Span { start: 7, len: 2 }
+}
+
+test "last replacement in a narrow split keeps the entire search scope visible" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        s.field = .ReplaceInDocument
+        s.doc_find.expanded = true
+        s.doc_find.after_replace = true
+        s.doc_find.scope = "현재 구간 · 집중한 가지 · 완료 제외"
+        s.doc_find.notice = "마지막 일치를 바꿨습니다."
+        let frame = ShellFrame {}
+        draw_document_find(mut frame, s, area(0.0, 62.0, 260.0, 88.0))
+        let label: view Draw = frame.draws[frame.draws.len() - 1]
+        assert label.text == "현재 구간 · 집중한 가지 · 완료 제외 · 교체 끝"
+        assert GlyphMeasure.caption(std.bytes.of_str(label.text), label.size, label.face) <= label.rect.w
+    }
+}
+
+test "scoped replacement guidance fits one status line in a narrow split" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        s.field = .ReplaceInDocument
+        s.doc_find.expanded = true
+        for writable in [true, false] {
+            s.doc_find.writable = writable
+            s.doc_find.scope = "현재 구간 · 집중한 가지 · 완료 제외"
+            if !writable { s.doc_find.scope.push(" · 읽기 전용") }
+            for pair in [(FIND_CONFIRM_DELETE, "일치 삭제 클릭"), (FIND_INVALID_RANGE, "서식·경계 확인"),
+                         (FIND_STALE, "원문 변경 ↑↓"), (FIND_READ_ONLY, "편집 불가"), (FIND_REPLACED_LAST, "교체 끝")] {
+                s.doc_find.notice = pair.0.clone()
+                let frame = ShellFrame {}
+                draw_document_find(mut frame, s, area(0.0, 62.0, 260.0, 88.0))
+                let label: view Draw = frame.draws[frame.draws.len() - 1]
+                assert label.text == "${s.doc_find.scope} · ${pair.1}"
+                assert GlyphMeasure.caption(std.bytes.of_str(label.text), label.size, label.face) <= label.rect.w
+            }
+        }
+    }
+}
+
+test "a scoped replace leaves the largest heading visible below the widget in a short split" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["회의"], 0)
+        app.shell.font = 24.0
+        app.docs[1].input.saved.tree.rows[0].style = 1
+        refresh_folds(mut app.docs[1].input, 0)
+        find_fixture(mut app, "회의")
+        focus_document_field(mut app.shell, true)
+        app.shell.doc_find.scope = "현재 구간 · 집중한 가지 · 완료 제외"
+        let layout = empty_layout()
+        for height in [88.0f64, 100.0, 116.0, 126.0] {
+            let bounds = area(0.0, 62.0, 260.0, height)
+            let frame = ShellFrame {}
+            draw_document_find(mut frame, app.shell, bounds)
+            let widget = frame.hits[0].rect
+            assert widget.y >= bounds.y - 28.0 && frame.field.is_some()
+            let top = document_find_clearance(app.shell, bounds)
+            let offset = layout_document_find(mut layout, mut app.shell.doc_find, app.docs[1].input,
+                                              [], bounds, 0.0, app.shell.font, top, 0.0)
+            let line = caret_box(layout, 0)
+            assert line.h == 50.0
+            assert bounds.y + line.y - offset >= widget.y + widget.h
+            assert line.y + line.h - offset <= bounds.h
+        }
+    }
+}

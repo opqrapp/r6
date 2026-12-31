@@ -19,8 +19,8 @@ priv fn window_package(mut b: Backend, remote: AccountWorkspace, title: str)
 priv fn window_choice(mut b: Backend, window: u64, org: u64, preferred: u64) -> PanelState
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let doc = b.selected
-    let query = PanelRequest { window, panel: 10, command: 753, target: org, text: "$preferred", ranges: [] }
-    let .Ok(state) = try std.json.decode<PanelState>(call_desktop(mut b, 20, doc, 0, std.json.encode(query))?) else {
+    let query = PanelRequest { window, panel: .Workspace, command: .SwitchOrganization, target: org, text: "$preferred", ranges: [] }
+    let .Ok(state) = try std.json.decode<PanelState>(call_desktop(mut b, .Panel, doc, .None, std.json.encode(query))?) else {
         fail invalid_entry()
     }
     state
@@ -29,13 +29,13 @@ priv fn window_choice(mut b: Backend, window: u64, org: u64, preferred: u64) -> 
 priv fn window_rows(mut b: Backend) -> Vec<PanelRow>
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let doc = b.selected
-    let .Ok(state) = try std.json.decode<PanelState>(call_desktop(mut b, 656, doc)?) else { fail invalid_entry() }
+    let .Ok(state) = try std.json.decode<PanelState>(call_desktop(mut b, .CreationChoices, doc)?) else { fail invalid_entry() }
     state.rows
 }
 
 priv fn check_window_choice(mut b: Backend, k: WindowKeys)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
-    let first = read_catalog(call_desktop(mut b, 1)?)?
+    let first = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert first.activeOrganization == k.mine && first.activeSpace == k.home && first.starterCompany == 0
     assert first.spaces.len() == 1 && first.spaces[0].id == k.home && first.entries.len() == 1
     assert first.entries[0].name == "홈 문서" && first.organizationChoices.len() == 4
@@ -45,67 +45,67 @@ priv fn check_window_choice(mut b: Backend, k: WindowKeys)
         assert choice.count == count && choice.role == role && choice.personal == (choice.id == k.mine)
     }
     let home_doc = first.entries[0].id
-    let _ = call_desktop(mut b, 2, home_doc)?
+    let _ = call_desktop(mut b, .OpenDocument, home_doc)?
     // Ordinary opens, previews and creation stay in the window's organization.
-    assert (try admin_request(mut b, 162, k.plan, "")) is .Err(_)
-    assert (try call_desktop(mut b, 644, k.plan, 1)) is .Err(_) && b.active == k.home
+    assert (try admin_request(mut b, .OpenWorkspace, k.plan, "")) is .Err(_)
+    assert (try call_desktop(mut b, .StartSpacePreview, k.plan, .Value(1))) is .Err(_) && b.active == k.home
     b.offline = false
     let offer = window_rows(mut b)?
     b.offline = true
-    assert offer.len() == 1 && offer[0].title == "개인" && offer[0].op == 546
+    assert offer.len() == 1 && offer[0].title == "개인" && offer[0].op == .WorkspaceOwner
     // Another window keeps its search while this window chooses the team.
     let other = FindSession { window: 9, ticket: 77, revision: b.access_revision, origin: k.home, options: SearchOptions { term: "문서" } }
     begin_find_session(mut b.finding, move other)?
     let chosen = window_choice(mut b, 1, k.ours, k.notes)?
     assert chosen.switched && b.active == k.notes && (try find_session(b.finding, 77, b.access_revision)).is_ok()
-    let work = read_catalog(call_desktop(mut b, 1)?)?
+    let work = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert work.activeOrganization == k.ours && work.activeSpace == k.notes && work.spaces.len() == 2
     assert work.entries.len() == 1 && work.entries[0].name == "기록 문서"
     for item in work.spaces { assert item.organization == k.ours }
     // A window previews its own organization's workspaces and closes all of them at once.
-    assert call_desktop(mut b, 644, k.plan, 1)?.contains("계획 문서")
-    let _ = call_desktop(mut b, 646, 0, 1)?
-    assert (try call_desktop(mut b, 645, k.plan, 1)) is .Err(_)
+    assert call_desktop(mut b, .StartSpacePreview, k.plan, .Value(1))?.contains("계획 문서")
+    let _ = call_desktop(mut b, .CancelSpacePreview, 0, .Value(1))?
+    assert (try call_desktop(mut b, .PollSpacePreview, k.plan, .Value(1))) is .Err(_)
     // The other window returns to its own workspace without reopening or cancelling anything.
-    assert call_desktop(mut b, 752, k.mine, k.home, "$home_doc")? == "1"
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "$home_doc")? == "1"
     assert b.active == k.home && b.selected == home_doc && b.parked_spaces.contains(k.notes)
-    let _ = call_desktop(mut b, 19, 0, 0, "[$home_doc]")?
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$home_doc,${k.notes}]")?
     assert b.spaces[space_index(b, k.notes)?].db != 0 && (try find_session(b.finding, 77, b.access_revision)).is_ok()
     // Find covers only the bound organization's workspaces.
     let options = std.json.encode(SearchOptions { term: "문서" })
-    let ticket = find_number(call_desktop(mut b, 50, 3, home_doc, options)?)?
+    let ticket = find_number(call_desktop(mut b, .StartSearch, 3, .Value(home_doc), options)?)?
     let deadline = FindText.clock() + 4_000_000_000
     let raw = ""
-    while raw.is_empty() && FindText.clock() < deadline { raw = call_desktop(mut b, 51, 3, ticket)? }
+    while raw.is_empty() && FindText.clock() < deadline { raw = call_desktop(mut b, .PollSearch, 3, .Value(ticket))? }
     let .Ok(found) = try std.json.decode<SearchPage>(raw) else { fail worker_error() }
     assert !found.rows.is_empty() && !found.pending
     for row in found.rows { assert row.excerpt.heading == "홈 문서" }
-    let _ = call_desktop(mut b, 52, 3, 0)?
+    let _ = call_desktop(mut b, .CancelSearch, 3, .Cancel(.Clear))?
     // A save started in one window completes after the other window is bound.
     let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"두 창 저장"}]}"#
-    let _ = call_desktop(mut b, 655, home_doc, 0, edit)?
-    assert call_desktop(mut b, 752, k.ours, k.notes, "0")? == "1" && b.saving == home_doc
-    let _ = call_desktop(mut b, 654, home_doc, 1)?
+    let _ = call_desktop(mut b, .QueueDocument, home_doc, .None, edit)?
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "0")? == "1" && b.saving == home_doc
+    let _ = call_desktop(mut b, .CollectSave, home_doc, .WaitForSave)?
     assert b.saving == 0 && b.active == k.notes
-    assert call_desktop(mut b, 752, k.mine, k.home, "$home_doc")? == "1"
-    assert call_desktop(mut b, 2, home_doc)?.contains("두 창 저장")
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "$home_doc")? == "1"
+    assert call_desktop(mut b, .OpenDocument, home_doc)?.contains("두 창 저장")
 }
 
 priv fn check_window_limits(mut b: Backend, k: WindowKeys, empty: str, guest: str)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     // A mismatched binding never leaves the previous window's workspace writable here.
-    assert (try call_desktop(mut b, 752, k.ours, k.home, "0")) is .Err(_)
-    assert b.active == 0 && b.organization.is_empty() && (try call_desktop(mut b, 4, 0, 0, "새 문서")) is .Err(_)
-    let lost = read_catalog(call_desktop(mut b, 1)?)?
+    assert (try call_desktop(mut b, .BindWindow, k.ours, .Value(k.home), "0")) is .Err(_)
+    assert b.active == 0 && b.organization.is_empty() && (try call_desktop(mut b, .CreateDocument, 0, .None, "새 문서")) is .Err(_)
+    let lost = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert lost.activeOrganization == 0 && lost.activeSpace == 0 && lost.entries.is_empty() && lost.organizationChoices.len() == 4
-    assert call_desktop(mut b, 752, k.mine, k.home, "0")? == "1" && b.active == k.home
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "0")? == "1" && b.active == k.home
     // An empty organization binds no workspace, not even a hidden default.
     let vacancy = window_choice(mut b, 1, k.vacant, 0)?
     assert vacancy.switched && b.active == 0 && b.organization == empty
-    let none = read_catalog(call_desktop(mut b, 1)?)?
+    let none = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert none.activeOrganization == k.vacant && none.activeSpace == 0 && none.selected == 0 && none.entries.is_empty()
     assert none.spaces.len() == 1 && none.spaces[0].id == 0 && none.spaces[0].organization == k.vacant
-    assert (try call_desktop(mut b, 4, 0, 0, "문서")) is .Err(_) && call_desktop(mut b, 752, k.vacant, 0, "0")? == "0"
+    assert (try call_desktop(mut b, .CreateDocument, 0, .None, "문서")) is .Err(_) && call_desktop(mut b, .BindWindow, k.vacant, .None, "0")? == "0"
     assert (try admin_request_offline(mut b, k.home)) is .Err(_) && b.active == 0
     b.offline = false
     let offer = window_rows(mut b)?
@@ -121,8 +121,8 @@ priv fn check_window_limits(mut b: Backend, k: WindowKeys, empty: str, guest: st
 
 priv fn admin_request_offline(mut b: Backend, key: u64) -> PanelState
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    let query = PanelRequest { window: 1, panel: 10, command: 162, target: key, text: "", ranges: [] }
-    let .Ok(state) = try std.json.decode<PanelState>(call_desktop(mut b, 20, 0, 0, std.json.encode(query))?) else {
+    let query = PanelRequest { window: 1, panel: .Workspace, command: .OpenWorkspace, target: key, text: "", ranges: [] }
+    let .Ok(state) = try std.json.decode<PanelState>(call_desktop(mut b, .Panel, 0, .None, std.json.encode(query))?) else {
         fail invalid_entry()
     }
     state
@@ -163,6 +163,7 @@ priv fn exercise_organization_windows()
     check_window_choice(mut b, k)?
     check_window_limits(mut b, k, empty.id, guest.id)?
     check_window_moves(mut b, k)?
+    check_window_release(mut b, k)?
     release_spaces(mut b)
     // Only a choice confirmed by op 754 returns after a restart.
     let ids = ChoiceIds { personal: personal.id.clone(), team: team.id.clone(), empty: empty.id.clone(),

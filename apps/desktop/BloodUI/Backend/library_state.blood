@@ -42,6 +42,13 @@ priv fn rebuild_choices(mut b: Backend) needs { Disk, SQLite } fails { Issue } {
         }
     }
     for old in b.spaces {
+        // Only existing windows keep their bindings while the list is unavailable.
+        if b.library.pending_roles.contains(old.org) && !b.library.denied.contains(old.remote) {
+            assert !old.writable && !old.organize
+            fresh.push(old.clone())
+            let _ = retained.insert(old.key)
+            continue
+        }
         // A comparison copy stays only while its remote may be opened (forfeit_lost_spaces closed it otherwise).
         // It takes the latest role, so a guest made a viewer no longer writes it.
         if old.recovery && recovery_copy(b.library, b.profile, old) is .Some(copy) {
@@ -72,6 +79,7 @@ priv fn rebuild_choices(mut b: Backend) needs { Disk, SQLite } fails { Issue } {
 
 priv fn open_cached_space(mut b: Backend, key: u64) -> Workspace needs { SQLite, Disk, RankEntropy } fails { Issue } {
     let index = space_index(b, key)?
+    if b.library.pending_roles.contains(b.spaces[index].org) { fail pending_role_issue() }
     if !b.spaces[index].server.is_empty() {
         if b.library.denied.contains(b.spaces[index].remote) { fail account_authentication() }
         open_choice(b.library.app, b.api, mut b.spaces[index])?

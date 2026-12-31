@@ -24,13 +24,12 @@ priv struct Catalog {
     synced: bool = false, account: str = "", badge: AccountBadge = AccountBadge {}
 }
 
-@derive(std.Json)
 priv struct PanelRow {
     title: str
     detail: str = ""
-    op: u64 = 0
-    a: u64 = 0
-    b: u64 = 0
+    op: CommandOp = .Idle
+    a: CommandArg = .None
+    b: CommandArg = .None
     branch: u64 = 0
     excerpt: FindExcerpt = FindExcerpt {}
 }
@@ -101,11 +100,13 @@ priv struct Shell {
     rows: Vec<PanelRow> = []
     results: Vec<Entry> = []
     find: SearchState = SearchState {}
+    doc_find: DocumentFind = DocumentFind {}
     attachment_form: Option<AttachmentForm> = .None
     attachment_drafts: Vec<AttachmentForm> = []
     workspace_form: WorkspaceForm = WorkspaceForm {}
-    field: u64 = 0
+    field: CommandOp = .Idle
     target: u64 = 0
+    pending_server: CommandArg = .None
     query: str = ""
     prompt: str = ""
     message: str = ""
@@ -129,9 +130,10 @@ priv struct Shell {
     key_items: Vec<ShortcutItem> = []
     key_results: Vec<u64> = []
     key_selected: bool = false
-    key_precedence: bool = false
+    key_undo: Option<Vec<ShortcutRule>> = .None
+    key_origin: Option<ShortcutOrigin> = .None
     key_filter: str = ""
-    key_mode: u64 = 0
+    key_mode: CommandOp = .Idle
     key_draft: Option<ShortcutChange> = .None
     key_hint: str = ""
     bindings: Vec<KeyBinding> = []
@@ -179,23 +181,34 @@ priv fn toggle_id(mut ids: Vec<u64>, id: u64) {
 }
 
 priv fn dismiss_field(mut shell: Shell) {
-    if shell.field == 0 { return }
-    if shell.field == 112 {
+    if document_finding(shell) {
+        let term = std.mem.replace(mut shell.doc_find.term, "")
+        shell.doc_find = DocumentFind {
+            document: shell.doc_find.document, term, version: shell.doc_find.version,
+            anchor_row: shell.doc_find.anchor_row, anchor_column: shell.doc_find.anchor_column
+        }
+        shell.field = .Idle
+        shell.query = ""
+        return
+    }
+    if shell.field == .Idle { return }
+    if shell.field == .Search {
         shell.find.selection = shell.cursor
         shell.find.peek = .None
-        shell.find.step = 0
+        shell.find.advance_after_load = false
         shell.find.commit = false
     }
-    if shell.field < 140 && shell.field != 112 { shell.sidebar = shell.previous }
+    if !is_prompt_field(shell.field) && shell.field != .Search { shell.sidebar = shell.previous }
     shell.name_error = ""
     shell.attachment_form = .None
     shell.format.link = .None
-    let creating = shell.field == 540
+    let creating = shell.field == .CreateWorkspace
     if creating { shell.workspace_form = WorkspaceForm {}; shell.controls.active = false }
-    shell.field = 0
+    shell.field = .Idle
     shell.rule_source = ""
     shell.rule_part = 0
     shell.target = 0
+    shell.pending_server = .None
     shell.query = ""
     shell.prompt = ""
     if shell.rename.is_some() { shell.rename = .None; return }
@@ -204,10 +217,10 @@ priv fn dismiss_field(mut shell: Shell) {
     shell.offset = 0
 }
 
-priv fn show_field(mut shell: Shell, op: u64, id: u64) -> bool {
+priv fn show_field(mut shell: Shell, op: CommandOp, id: u64) -> bool {
     let name = ""
     let document = false
-    if op == 117 {
+    if op == .Rename {
         let .Some(i) = entry_index(shell.catalog, id) else { return false }
         let item: view Entry = shell.catalog.entries[i]
         if item.name.is_empty() || item.parent == u64.MAX { return false }
@@ -215,11 +228,11 @@ priv fn show_field(mut shell: Shell, op: u64, id: u64) -> bool {
         if document && !can_rename_document(shell) { return false }
         name = item.name.clone()
     }
-    if (op == 115 || op == 116) && !can_create_entry(shell, op, id) { return false }
-    if op >= 115 && overlay_mode(shell) { leave_modal(mut shell) }
+    if (op == .NewDocument || op == .NewCollection) && !can_create_entry(shell, op, id) { return false }
+    if is_entry_name_op(op) && overlay_mode(shell) { leave_modal(mut shell) }
     blur_field(mut shell)
-    if op != 112 || shell.sidebar != 3 { shell.previous = shell.sidebar }
-    if op >= 115 {
+    if op != .Search || shell.sidebar != 3 { shell.previous = shell.sidebar }
+    if is_entry_name_op(op) {
         if document {
             shell.rename = .Some(DocumentRename { space: shell.catalog.activeSpace, original: name.clone() })
         } else { reveal_parent(mut shell, id) }
@@ -232,31 +245,31 @@ priv fn show_field(mut shell: Shell, op: u64, id: u64) -> bool {
         shell.cursor = 0
         shell.offset = 0
     }
-    if op == 112 {
+    if op == .Search {
         let prior = stack_mode(shell, shell.dock.other.icons.contains(3))
         if prior != 3 { shell.find.return_tool = prior }
         focus_tool(mut shell, 3)
         shell.cursor = shell.find.selection
         name = shell.find.options.term.clone()
     }
-    else if op == 113 { shell.sidebar = 11 }
+    else if op == .Palette { shell.sidebar = 11 }
     shell.field = op
     shell.target = id
-    if op >= 115 && shell.rename.is_none() && !tool_visible(shell, 1) { shell.sidebar = 1 }
+    if is_entry_name_op(op) && shell.rename.is_none() && !tool_visible(shell, 1) { shell.sidebar = 1 }
     shell.query = move name
     true
 }
 
-priv fn change_setting(mut shell: Shell, key: u64) -> bool {
+priv fn change_setting(mut shell: Shell, key: CommandArg) -> bool {
     match key {
-        0 => shell.font = FONT_SIZE
-        1 => toggle_writing(mut shell)
-        2 => shell.font = std.f64.max(12.0, shell.font - 1.0)
-        3 => shell.font = std.f64.min(24.0, shell.font + 1.0)
-        4 => shell.motion = !shell.motion
-        5 => shell.system_scroll = !shell.system_scroll
-        6 => shell.left = !shell.left
-        7 => return toggle_pin(mut shell)
+        .ResetSize => shell.font = FONT_SIZE
+        .ToggleWriting => toggle_writing(mut shell)
+        .SmallerText => shell.font = std.f64.max(12.0, shell.font - 1.0)
+        .LargerText => shell.font = std.f64.min(24.0, shell.font + 1.0)
+        .ToggleMotion => shell.motion = !shell.motion
+        .ToggleSystemScroll => shell.system_scroll = !shell.system_scroll
+        .SwapSidebar => shell.left = !shell.left
+        .ToggleSpacePin => return toggle_pin(mut shell)
         _ => return false
     }
     true
@@ -264,103 +277,103 @@ priv fn change_setting(mut shell: Shell, key: u64) -> bool {
 
 // Menu, palette and pointer actions share one command stream. Creation and
 // rename only request an inline field. The owner validates and commits it.
-priv fn shell_command(mut shell: Shell, op: u64, a: u64, b: u64) -> bool {
+priv fn shell_command(mut shell: Shell, op: CommandOp, a: CommandArg, b: CommandArg) -> bool {
     cancel_chord(mut shell)
-    if op == 133 && b == 1 { return change_condition(mut shell, a) }
-    if op >= 130 && op <= 135 {
-        let ok = key_command(mut shell, op, a)
-        if ok && op == 131 && b == 1 {
+    if op == .ShortcutCondition && b == .ChangeCondition { return change_condition(mut shell, arg_value(a)) }
+    if is_binding_op(op) {
+        let ok = key_command(mut shell, op, arg_value(a))
+        if ok && op == .RecordShortcut && b == .RecordChord {
             shell.record_chord = true
             shell.key_hint = "첫 번째 키를 누르세요 · Esc 취소"
         }
         return ok
     }
-    if shell.recording && op != 123 { shell.recording = false; shell.key_hint = "" }
+    if shell.recording && op != .ScrollList { shell.recording = false; shell.key_hint = "" }
     let current = shell.catalog.selected
     let active = shell.active
     match op {
-        100 => open_tab(mut shell, a, if b == 0 { active } else { b }, false)
-        101 => close_tab(mut shell, a)
-        102 => focus_pane(mut shell, a)
-        103 => split_pane(mut shell, a)
-        104 => {
+        .OpenDocument => open_tab(mut shell, arg_value(a), if b == .None { active } else { arg_value(b) }, false)
+        .CloseTab => close_tab(mut shell, arg_value(a))
+        .FocusPane => focus_pane(mut shell, arg_value(a))
+        .SplitPane => split_pane(mut shell, a)
+        .ZoomPane => {
             if shell.panes.len() < 2 { return false }
             shell.zoom = !shell.zoom
             true
         }
-        105 => close_group(mut shell, if a == 0 { active } else { a })
-        106 => open_tab(mut shell, current, active, true)
-        107 | 108 => {
-            if a == 1 { return step_visit(mut shell, op == 108) }
-            cycle_tab(mut shell, op == 108)
+        .ClosePane => close_group(mut shell, if a == .None { active } else { arg_value(a) })
+        .NewTab => open_tab(mut shell, current, active, true)
+        .NextTab | .PreviousTab => {
+            if a == .VisitOrder { return step_visit(mut shell, op == .PreviousTab) }
+            cycle_tab(mut shell, op == .PreviousTab)
         }
-        109 => {
+        .Sidebar => {
             // The Settings command always reveals and refocuses the panel.
             // The gear in the rail has an explicit close action.
-            let action = if a == 6 && b == 0 { 1u64 } else { b }
-            if a == 3 && (action == 2 || (action == 0 && tool_visible(shell, 3))) {
+            let action: CommandArg = if a == .Settings && b == .ToggleTool { .ShowTool } else { b }
+            if a == .Search && (action == .HideTool || (action == .ToggleTool && tool_visible(shell, 3))) {
                 return end_search_tool(mut shell)
             }
-            toggle_tool(mut shell, a, action)
+            toggle_tool(mut shell, sidebar_tool(a), action)
         }
-        110 | 111 => {
-            let id = if a == 0 { current } else { a }
+        .ToggleFavorite | .ToggleCollection => {
+            let id = if a == .None { current } else { arg_value(a) }
             let .Some(i) = entry_index(shell.catalog, id) else { return false }
             let kind = shell.catalog.entries[i].kind
-            if op == 110 && kind == 1 { toggle_id(mut shell.favorites, id); return true }
-            if op == 111 && kind == 2 { toggle_id(mut shell.collapsed, id); return true }
+            if op == .ToggleFavorite && kind == 1 { toggle_id(mut shell.favorites, id); return true }
+            if op == .ToggleCollection && kind == 2 { toggle_id(mut shell.collapsed, id); return true }
             false
         }
-        112 | 113 | 115 | 116 | 117 => show_field(mut shell, op, a)
-        114 => {
-            if overlay_mode(shell) && (b == 1 || shell.field == 0) { leave_modal(mut shell) }
-            else if shell.field == 112 { return end_search_tool(mut shell) }
+        .Search | .Palette | .NewDocument | .NewCollection | .Rename => show_field(mut shell, op, arg_value(a))
+        .Dismiss => {
+            if overlay_mode(shell) && (b == .CloseOverlay || shell.field == .Idle) { leave_modal(mut shell) }
+            else if shell.field == .Search { return end_search_tool(mut shell) }
             else { dismiss_field(mut shell) }
             true
         }
-        118 => {
-            if a >= 30 && a <= 32 {
-                toggle_id(mut shell.folded_settings, a)
+        .Setting => {
+            if a == .DisplaySection || a == .WorkspaceSection || a == .AppSection {
+                toggle_id(mut shell.folded_settings, setting_section(a))
                 return true
             }
-            if a >= 20 && a <= 22 { choose_theme(mut shell, a - 20); return true }
-            if a >= 8 { return replacement_setting(mut shell, a, b) }
-            change_setting(mut shell, a)
+            if theme_mode(a) != u64.MAX { choose_theme(mut shell, theme_mode(a)); return true }
+            if change_setting(mut shell, a) { return true }
+            replacement_setting(mut shell, a, arg_value(b))
         }
-        119 => show_more_menu(mut shell, .None)
-        120 => show_open_tabs(mut shell)
-        121 | 122 => {
+        .MoreMenu => show_more_menu(mut shell, .None)
+        .TabList => show_open_tabs(mut shell)
+        .PreviousChoice | .NextChoice => {
             let count = if shell.sidebar == 3 { side_count(shell) } else { shell_choices(shell).len() }
             if count == 0 { return false }
             if overlay_mode(shell) {
-                if op == 121 { shell.cursor -= std.num.min(1, shell.cursor) }
+                if op == .PreviousChoice { shell.cursor -= std.num.min(1, shell.cursor) }
                 else { shell.cursor = std.num.min(count - 1, shell.cursor + 1) }
                 reveal_command(mut shell, 9)
                 return true
             }
             shell.offset = 0
-            if op == 121 { shell.cursor = if shell.cursor == 0 { count - 1 } else { shell.cursor - 1 } }
+            if op == .PreviousChoice { shell.cursor = if shell.cursor == 0 { count - 1 } else { shell.cursor - 1 } }
             else { shell.cursor = (shell.cursor + 1) % count }
             true
         }
-        123 => {
-            let step = std.num.clamp(b, 1u64, 100u64)
-            if a == 2 { shell.explorer_offset -= std.num.min(shell.explorer_offset, step) }
-            else if a == 3 { shell.explorer_offset = std.num.min(shell.explorer_offset + step, space_tree_count(shell)) }
-            else if a == 0 { shell.offset -= std.num.min(shell.offset, step) }
+        .ScrollList => {
+            let step = std.num.clamp(arg_value(b), 1u64, 100u64)
+            if a == .ExplorerUp { shell.explorer_offset -= std.num.min(shell.explorer_offset, step) }
+            else if a == .ExplorerDown { shell.explorer_offset = std.num.min(shell.explorer_offset + step, space_tree_count(shell)) }
+            else if a == .ScrollUp { shell.offset -= std.num.min(shell.offset, step) }
             else { shell.offset = std.num.min(shell.offset + step, side_count(shell)) }
             true
         }
-        124 => resize_split(mut shell, a, b)
-        125 => {
-            let width = std.f64.clamp(a.to_f64(), 180.0, 400.0)
-            if b == 1 { shell.dock.other.width = width }
+        .ResizeSplit => resize_split(mut shell, arg_value(a), arg_value(b))
+        .ResizeSidebar => {
+            let width = std.f64.clamp(arg_value(a).to_f64(), 180.0, 400.0)
+            if b == .OtherDock { shell.dock.other.width = width }
             else { shell.side_width = width; shell.dock.main.width = width }
             true
         }
-        126 => select_tab(mut shell, a)
-        127 => move_tab(mut shell, a, b)
-        129 => font_setting(mut shell, FONT_SIZE, "")
+        .SelectTab => select_tab(mut shell, arg_value(a))
+        .MoveTab => move_tab(mut shell, arg_value(a), arg_value(b))
+        .ResetFont => font_setting(mut shell, FONT_SIZE, "")
         _ => false
     }
 }

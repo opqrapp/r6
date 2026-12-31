@@ -10,7 +10,6 @@ priv struct ParkedWindow {
     height: f64
     focused: bool = false
     anchored: bool = false
-    find: str = ""
     scroll: f64 = 0.0
     layout: Layout
     others: Vec<Sheet> = []
@@ -78,7 +77,6 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     std.mem.swap(mut app.width, mut other.width)
     std.mem.swap(mut app.height, mut other.height)
     std.mem.swap(mut app.focused, mut other.focused)
-    std.mem.swap(mut app.find, mut other.find)
     std.mem.swap(mut app.motion, mut other.motion)
     std.mem.swap(mut app.completion_fade, mut other.completion_fade)
     std.mem.swap(mut app.row_source, mut other.row_source)
@@ -180,7 +178,7 @@ priv fn move_between_windows(mut app: Editor, id: u64, dest: u64, pane: u64, bef
 }
 
 priv fn detach(mut app: Editor, tab: u64, copy: bool) -> bool needs { Store } {
-    if !save_all(mut app) || app.switching || app.shell.file || app.shell.field != 0 { return false }
+    if !save_all(mut app) || app.switching || app.shell.file || app.shell.field != .Idle { return false }
     let id = if tab == 0 { current_tab(app.shell) } else { tab }
     let .Some((i, j)) = tab_location(app.shell, id) else { return false }
     if !copy && app.window != 0 && tab_count(app.shell) == 1 {
@@ -228,9 +226,9 @@ pub fn use_window(h: u64, id: u64) -> bool needs { Store, GlyphMeasure } {
 priv fn stop_window_read(mut app: Editor) -> bool needs { Store } {
     assert app.window != 0
     if !app.panel_pending || app.panel_owner != app.window || app.relocation.is_some() { return true }
-    let panel = app.requested_panel
-    if !app.switching && (panel == 4 || panel == 8 || panel == 9) {
-        let (ok, data) = request(755, 0, panel, "")
+    let .Some(panel) = app.requested_panel else { return false }
+    if !app.switching && (panel == .Organizations || panel == .Sharing || panel == .Publishing) {
+        let (ok, data) = request(.CloseOrganizationRead, 0, .Panel(panel), "")
         if ok && data == "1" {
             app.panel_pending = false
             app.panel_owner = 0
@@ -258,7 +256,7 @@ pub fn close_window(h: u64, id: u64) -> bool needs { Store, GlyphMeasure } {
             }
         }
         if !old.shell.catalog.spaces.is_empty() || !old.shell.spaceTree.openSpaces.is_empty() {
-            let _ = request(646, 0, id, "")
+            let _ = request(.CancelSpacePreview, 0, .Value(id), "")
         }
         forget_window(mut app, id)
         if app.panel_owner == id { app.panel_owner = 0 }

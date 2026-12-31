@@ -16,7 +16,7 @@ void positionTabWindow(HGInputView *view, NSPoint point, HGInputView *source) {
     NSScreen *screen = screenAt(point, window.screen);
     if (!window || !screen || window.styleMask & NSWindowStyleMaskFullScreen) return;
     double tab[8] = {0};
-    if (!hg_tab_bounds(view.handle, hg_query(view.handle, 23), tab, 8)) return;
+    if (!hg_tab_bounds(view.handle, hg_query(view.handle, HGCurrentTab), tab, 8)) return;
     NSRect frame = window.frame;
     NSRect area = screen.visibleFrame;
     frame.size.width = MIN(frame.size.width, NSWidth(area));
@@ -26,7 +26,7 @@ void positionTabWindow(HGInputView *view, NSPoint point, HGInputView *source) {
     if (source && source != view) {
         NSRect strip = NSMakeRect(0, 0, NSWidth(source.bounds), 40);
         double row[8] = {0};
-        if (hg_tab_bounds(source.handle, hg_query(source.handle, 23), row, 8))
+        if (hg_tab_bounds(source.handle, hg_query(source.handle, HGCurrentTab), row, 8))
             strip = NSMakeRect(row[4], row[5], row[6], row[7]);
         strip = [source.window convertRectToScreen:[source convertRect:strip toView:nil]];
         CGFloat available = NSMinY(strip) - NSMinY(area);
@@ -92,7 +92,7 @@ void positionTabWindow(HGInputView *view, NSPoint point, HGInputView *source) {
         [self hide];
         return;
     }
-    if (!reveal || !hg_query(source.handle, 18) || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+    if (!reveal || !hg_query(source.handle, HGMotionEnabled) || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
     CABasicAnimation *expand = [CABasicAnimation animationWithKeyPath:@"transform"];
     CATransform3D shift = CATransform3DMakeTranslation(0, (size.height - 32) * 0.5, 0);
     expand.fromValue = [NSValue valueWithCATransform3D:CATransform3DScale(shift, 0.75, 32 / size.height, 1)];

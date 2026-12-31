@@ -2,7 +2,7 @@ namespace outline
 
 priv fn worktree_wait_login(mut b: Backend)
         needs { WorktreeFixture, Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost } fails { Issue } {
-    let _ = account_panel(mut b, 1, 0, 0, "")?
+    let _ = account_panel(mut b, .Catalog, 0, 0, "")?
     for _ in 0..1000 {
         poll_backend(mut b)?
         if b.phase == "ready" { return }
@@ -17,7 +17,7 @@ priv fn worktree_wait_login(mut b: Backend)
 priv fn worktree_choose_personal(mut b: Backend)
         needs { WorktreeFixture, Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost, Helper, ChannelStorage,
                 DocumentImages, FindText } fails { Issue } {
-    let first = backend_call(mut b, 1, 0, 0, "")?
+    let first = backend_call(mut b, .Catalog, 0, .None, "")?
     let .Ok(listed) = try std.json.decode<Catalog>(first) else { fail invalid_account() }
     // The personal default copy is prepared but not opened before the choice.
     if !org_unselected(b) || primary_key(b) == 0 || org_saved(b).is_some() || listed.activeOrganization != 0 ||
@@ -25,8 +25,8 @@ priv fn worktree_choose_personal(mut b: Backend)
     let personal = for choice in listed.organizationChoices {
         if choice.personal && choice.count > 0 { break choice.id }
     } else { fail invalid_account() }
-    let query = PanelRequest { window: 1, panel: 10, command: 753, target: personal, text: "0", ranges: [] }
-    let data = backend_call(mut b, 20, 0, 0, std.json.encode(query))?
+    let query = PanelRequest { window: 1, panel: .Workspace, command: .SwitchOrganization, target: personal, text: "0", ranges: [] }
+    let data = backend_call(mut b, .Panel, 0, .None, std.json.encode(query))?
     for _ in 0..1000 {
         if !data.is_empty() {
             let .Ok(state) = try std.json.decode<PanelState>(data) else { fail invalid_account() }
@@ -37,15 +37,15 @@ priv fn worktree_choose_personal(mut b: Backend)
             }
         }
         WorktreeFixture.pause()
-        data = backend_call(mut b, 21, 0, 10, "")?
+        data = backend_call(mut b, .PollPanel, 0, .Panel(.Workspace), "")?
     }
-    let after = backend_call(mut b, 1, 0, 0, "")?
+    let after = backend_call(mut b, .Catalog, 0, .None, "")?
     let .Ok(shown) = try std.json.decode<Catalog>(after) else { fail invalid_account() }
     let key = shown.activeSpace
     if shown.activeOrganization != personal || key == 0 || key != b.active || key != primary_key(b) {
         fail Issue { message: "개인 조직을 선택하지 못했습니다." }
     }
-    if backend_call(mut b, 754, personal, key, "")? != "1" { fail invalid_account() }
+    if backend_call(mut b, .ConfirmOrganization, personal, .Value(key), "")? != "1" { fail invalid_account() }
 }
 
 // Only a confirmed personal choice for this account and server is restored.
@@ -105,9 +105,9 @@ priv fn worktree_logout(mut b: Backend)
     let key = account_badge_key(b.api)
     let file = issue_id(mut b)
     b.files.insert(file, read_standalone(b.library.app, "")?)
-    if (try backend_call(mut b, 29, 0, 0, key)) is .Ok(_) || b.active != active { fail invalid_account() }
+    if (try backend_call(mut b, .Logout, 0, .None, key)) is .Ok(_) || b.active != active { fail invalid_account() }
     let _ = b.files.remove(file)
-    let _ = backend_call(mut b, 29, 0, 0, key)?
+    let _ = backend_call(mut b, .Logout, 0, .None, key)?
     if b.auth.prompt is .Some(prompt) && prompt.cancellable { fail invalid_account() }
     for _ in 0..1000 {
         let _ = account_poll(mut b)?

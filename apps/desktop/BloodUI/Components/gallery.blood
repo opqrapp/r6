@@ -21,7 +21,7 @@ priv fn gallery_reset(mut app: Editor) needs { GlyphMeasure } {
     let _ = open_tab(mut app.shell, 2, 1, false)
     let _ = open_tab(mut app.shell, 1, 1, false)
     app.shell.gallery.active = true
-    app.shell.field = 662
+    app.shell.field = .Gallery
     app.shell.unread_count = 7
     app.shell.invitation_count = 1
     app.shell.sidebar = 1
@@ -50,40 +50,40 @@ priv fn gallery_select(mut app: Editor, p: Part) -> bool needs { GlyphMeasure } 
     if !app.shell.gallery.active || !p.enabled { return false }
     app.shell.message = p.label.clone()
     match p.op {
-        662 => { gallery_reset(mut app); return true }
-        101 => { let _ = close_tab(mut app.shell, p.a) }
-        106 => {
+        .Gallery => { gallery_reset(mut app); return true }
+        .CloseTab => { let _ = close_tab(mut app.shell, arg_value(p.a)) }
+        .NewTab => {
             if tab_count(app.shell) < 3 {
                 for i in 1..4 {
                     if local_tab(app.shell, i) == 0 { let _ = open_tab(mut app.shell, i, 1, false); break }
                 }
             } else { app.shell.message = "예시 탭은 세 개까지 열 수 있습니다." }
         }
-        126 => { let _ = select_tab(mut app.shell, p.a) }
-        100 => { let _ = open_tab(mut app.shell, p.a, 1, false) }
-        118 => {
-            if p.a == 1 { toggle_writing(mut app.shell) }
-            else if p.a >= 20 && p.a <= 22 { choose_theme(mut app.shell, p.a - 20) }
+        .SelectTab => { let _ = select_tab(mut app.shell, arg_value(p.a)) }
+        .OpenDocument => { let _ = open_tab(mut app.shell, arg_value(p.a), 1, false) }
+        .Setting => {
+            if p.a == .ToggleWriting { toggle_writing(mut app.shell) }
+            else if theme_mode(p.a) != u64.MAX { choose_theme(mut app.shell, theme_mode(p.a)) }
             else { return false }
         }
-        114 | 519 => {
+        .Dismiss | .ClearSearch => {
             app.shell.query = ""
             app.docs[0].input = field_input("")
         }
-        128 => {
+        .Submit => {
             app.shell.gallery.actions += 1
             app.shell.message = "${p.label} · ${app.shell.gallery.actions}회 실행했습니다."
         }
-        110 => { toggle_id(mut app.shell.favorites, 1) }
-        500 => {
-            app.shell.sidebar = p.a
-            if p.a == 4 { app.shell.invitation_count = 1 - app.shell.invitation_count }
-            if p.a == 5 { app.shell.unread_count = if app.shell.unread_count > 0 { 0 } else { 7 } }
+        .ToggleFavorite => { toggle_id(mut app.shell.favorites, 1) }
+        .DockTool => {
+            app.shell.sidebar = sidebar_tool(p.a)
+            if p.a == .Organizations { app.shell.invitation_count = 1 - app.shell.invitation_count }
+            if p.a == .Inbox { app.shell.unread_count = if app.shell.unread_count > 0 { 0 } else { 7 } }
         }
-        663 => { app.shell.gallery.enabled = !app.shell.gallery.enabled }
-        664 => { app.shell.gallery.search = p.a == 0 }
-        665 => {
-            app.shell.gallery.swatch = p.a
+        .SpaceGroup => { app.shell.gallery.enabled = !app.shell.gallery.enabled }
+        .SpaceHeader => { app.shell.gallery.search = p.a == .None }
+        .PreviewCollection => {
+            app.shell.gallery.swatch = arg_value(p.a)
             app.shell.message = "색상 역할 · ${p.label}"
         }
         _ => return false
@@ -93,14 +93,14 @@ priv fn gallery_select(mut app: Editor, p: Part) -> bool needs { GlyphMeasure } 
 }
 
 priv fn gallery_event(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
-    if e.op == 660 || e.op == 661 { return control_key(mut app, e, text) }
-    if e.op == 16 || e.op == 17 {
-        if e.op == 16 {
+    if e.op == .ControlKey || e.op == .ActivateControl { return control_key(mut app, e, text) }
+    if e.op == .Resize || e.op == .Focus {
+        if e.op == .Resize {
             if e.x <= 0.0 || e.y <= 0.0 { return false }
             app.width = e.x
             app.height = e.y
         } else {
-            app.focused = e.a == 1
+            app.focused = e.arg == .Focused
             if !app.focused {
                 app.shell.held = .None
                 app.shell.pointer = ControlPointer {}
@@ -112,24 +112,24 @@ priv fn gallery_event(mut app: Editor, e: Event, text: str) -> bool needs { Stor
         reflow(mut app)
         return true
     }
-    if e.op == 18 { app.blink = !app.blink; return true }
-    if e.op == 33 { app.focused = false; return true }
-    if e.op > 28 || e.op == 19 { return false }
+    if e.op == .Blink { app.blink = !app.blink; return true }
+    if e.op == .Stop { app.focused = false; return true }
+    if !is_interaction_op(e.op) || e.op == .Scroll { return false }
     app.shell.controls.active = false
     let marked = app.docs[0].input.mark.is_some()
-    if marked && (e.op == 20 || e.op == 8 || e.op == 24) {
+    if marked && (e.op == .MouseDown || e.op == .Newline || e.op == .Tab) {
         let _ = finish_active(mut app)
         app.shell.query = requested_text(app.docs[0].input, false)
         reflow(mut app)
         return true
     }
     if button_event(mut app, e) is .Some(done) { return done }
-    if e.op == 22 { app.dragging = false; return true }
-    if e.op == 24 {
+    if e.op == .MouseUp { app.dragging = false; return true }
+    if e.op == .Tab {
         let f = shell_frame(app.shell, app.width, app.height)
-        return move_stop(mut app.shell.controls, f.parts, if e.a == 1 { 2 } else { 1 })
+        return move_stop(mut app.shell.controls, f.parts, if e.arg == .BackTab { .ControlPreviousGroup } else { .ControlNextGroup })
     }
-    if e.op == 8 {
+    if e.op == .Newline {
         app.shell.message = "입력 확정 · ${units(app.shell.query)} UTF-16 단위"
         return true
     }

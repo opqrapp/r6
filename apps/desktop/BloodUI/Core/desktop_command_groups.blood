@@ -1,0 +1,189 @@
+namespace outline
+
+priv fn is_shell_op(op: CommandOp) -> bool {
+    match op {
+        .OpenDocument | .CloseTab | .FocusPane | .SplitPane | .ZoomPane | .ClosePane | .NewTab |
+        .NextTab | .PreviousTab | .Sidebar | .ToggleFavorite | .ToggleCollection | .Search | .Palette |
+        .Dismiss | .NewDocument | .NewCollection | .Rename | .Setting | .MoreMenu | .TabList |
+        .PreviousChoice | .NextChoice | .ScrollList | .ResizeSplit | .ResizeSidebar | .SelectTab |
+        .MoveTab | .Submit | .ResetFont | .Shortcuts | .RecordShortcut | .CancelShortcut |
+        .ShortcutCondition | .ClearBinding | .ResetBindings | .ExplorerMenu | .MoveEntry |
+        .BindingsChanged => true
+        _ => false
+    }
+}
+
+priv fn is_tab_op(op: CommandOp) -> bool {
+    is_tab_management_op(op) || op == .OpenDocument
+}
+
+priv fn is_tab_management_op(op: CommandOp) -> bool {
+    match op {
+        .CloseTab | .FocusPane | .SplitPane | .ZoomPane | .ClosePane | .NewTab | .NextTab |
+        .PreviousTab => true
+        _ => false
+    }
+}
+
+priv fn is_window_op(op: CommandOp) -> bool {
+    match op {
+        .DetachTab | .DuplicateWindow | .ReopenTab | .BalancePanes | .ReorderTab | .CyclePane |
+        .MoveToPane | .OpenInTab | .SwapPane => true
+        _ => false
+    }
+}
+
+priv fn is_section_op(op: CommandOp) -> bool {
+    match op {
+        .FirstSection | .PreviousSection | .NextSection | .LastSection | .WholeDocument => true
+        _ => false
+    }
+}
+
+priv fn is_dock_op(op: CommandOp) -> bool {
+    match op {
+        .RestoreDock | .ExpandDock | .DockAbove | .DockBelow | .MoveDock | .ReorderDock => true
+        _ => false
+    }
+}
+
+priv fn is_entry_name_op(op: CommandOp) -> bool {
+    match op {
+        .NewDocument | .NewCollection | .Rename => true
+        _ => false
+    }
+}
+
+priv fn is_clipboard_op(op: CommandOp) -> bool {
+    match op {
+        .CopyFiles | .CutFiles | .PasteFiles | .SelectAllFiles | .CancelFiles => true
+        _ => false
+    }
+}
+
+priv fn is_image_field_op(op: CommandOp) -> bool {
+    match op {
+        .ImageWidth | .ImageCaption | .ImageDescription => true
+        _ => false
+    }
+}
+
+priv fn is_attachment_op(op: CommandOp) -> bool {
+    is_image_field_op(op) || op == .AttachmentAction || op == .ResetImageWidth
+}
+
+priv fn is_preview_item_op(op: CommandOp) -> bool {
+    match op {
+        .PreviewCollection | .PreviewDocument | .PreviewFile => true
+        _ => false
+    }
+}
+
+priv fn is_space_item_op(op: CommandOp) -> bool {
+    match op {
+        .SpaceHeader | .PreviewCollection | .PreviewDocument | .PreviewFile | .RetrySpace | .OpenSpace => true
+        _ => false
+    }
+}
+
+priv fn is_space_op(op: CommandOp) -> bool {
+    is_space_item_op(op) || op == .SpaceGroup
+}
+
+priv fn is_space_menu_op(op: CommandOp) -> bool {
+    match op {
+        .SpaceMenu | .CollectionMenu | .DocumentMenu | .FileMenu => true
+        _ => false
+    }
+}
+
+priv fn is_space_action_op(op: CommandOp) -> bool {
+    match op {
+        .SpaceNewDocument | .SpaceNewCollection | .SpaceAddFile | .SpaceImport | .SpaceReplace |
+        .SpaceRename | .SpaceMove => true
+        _ => false
+    }
+}
+
+priv fn is_disclosure_command(op: CommandOp) -> bool {
+    match op {
+        .ToggleSpace | .DiscloseCollection | .DisclosePreview => true
+        _ => false
+    }
+}
+
+priv fn is_transfer_op(op: CommandOp) -> bool {
+    match op {
+        .ConfirmCopy | .ConfirmMove | .CopySpace | .MoveSpace => true
+        _ => false
+    }
+}
+
+priv fn is_find_op(op: CommandOp) -> bool {
+    is_find_result_op(op) || op == .RecentDocument
+}
+
+priv fn is_find_result_op(op: CommandOp) -> bool {
+    match op {
+        .FindResult | .FindOption | .PinSearch | .RecallSearch | .MoreResults | .TogglePreview |
+        .DisableRegex | .ResetSearchOptions | .FindEverywhere | .ClearSearch => true
+        _ => false
+    }
+}
+
+priv fn is_find_recovery_op(op: CommandOp) -> bool {
+    match op {
+        .DisableRegex | .ResetSearchOptions | .FindEverywhere | .ClearSearch => true
+        _ => false
+    }
+}
+
+priv fn is_link_op(op: CommandOp) -> bool {
+    match op {
+        .OpenLink | .CopyDocumentLink | .CopyRowLink => true
+        _ => false
+    }
+}
+
+priv fn is_workspace_admin_op(op: CommandOp) -> bool {
+    is_workspace_change_op(op) || op == .RefreshWorkspaces
+}
+
+priv fn is_workspace_change_op(op: CommandOp) -> bool {
+    match op {
+        .CreateWorkspace | .RenameWorkspace | .TrashWorkspace | .RestoreWorkspace => true
+        _ => false
+    }
+}
+
+priv fn is_comment_op(op: CommandOp) -> bool {
+    match op {
+        .EditComment | .DeleteComment | .Mention | .AssignComment => true
+        _ => false
+    }
+}
+
+priv fn is_agent_form_op(op: CommandOp) -> bool {
+    match op {
+        .AddAgent | .AgentName | .AgentHost | .AgentModel | .AgentInstructions => true
+        _ => false
+    }
+}
+
+priv fn is_panel_op(op: CommandOp) -> bool {
+    match op {
+        .OpenWorkspace | .OpenThread | .ResolveThread | .ReopenThread | .ListThreads | .RetryComment |
+        .RefreshAgent | .RequestAgent | .ApplyProposal | .RejectProposal | .MoveBranch | .CopyBranch |
+        .OpenToken | .AttachFile | .ReloadFile | .ConfirmCopy | .ConfirmMove | .CopySpace | .MoveSpace |
+        .Updates | .EditReplacement | .CheckUpdates | .InstallUpdate | .CancelDownload | .SkipUpdate |
+        .BetaChannel | .AutomaticUpdates | .AcceptInvite | .RejectInvite | .ResendInvite |
+        .RevokeInvite | .RemoveMember | .LeaveOrganization | .DeleteOrganization | .InviteMessage |
+        .SendInvite | .AddAgent | .AgentName | .AgentHost | .AgentModel | .AgentInstructions |
+        .SaveAgent | .DeleteAgent | .TestAgent | .AgentToken | .Unshare | .ChangeAccess | .OpenLink |
+        .CopyDocumentLink | .CopyRowLink | .WorkspaceAccess | .WorkspaceRead | .WorkspaceWrite |
+        .FollowLink | .PublicationPassword | .CopyPublicationLink | .PublicationPeriod | .EditPassword |
+        .RemovePassword | .ShowPublication | .HidePublication | .ApplyAccess | .NextPublication |
+        .PreviousPublication => true
+        _ => false
+    }
+}

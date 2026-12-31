@@ -20,7 +20,7 @@ priv fn organization_focus_app(state: u64) -> Editor {
         preview_select(mut app.shell, 12, 2, 0)
         preview_select(mut app.shell, 12, 3, 4)
     } else {
-        app.shell.spaceTree.headerOp = 664
+        app.shell.spaceTree.headerOp = .SpaceHeader
         app.shell.spaceTree.headerID = 12
     }
     assert kept_tree_focus(app, state)
@@ -38,11 +38,11 @@ priv fn kept_tree_focus(app: Editor, state: u64) -> bool {
                app.shell.spaceTree.selectedItems == [2, 3] && app.shell.spaceTree.anchor == 3 &&
                app.shell.spaceTree.lead == 3
     }
-    app.shell.spaceTree.headerOp == 664 && app.shell.spaceTree.headerID == 12 &&
+    app.shell.spaceTree.headerOp == .SpaceHeader && app.shell.spaceTree.headerID == 12 &&
     app.shell.spaceTree.selectedSpace == 0
 }
 
-priv fn organization_focus_event(op: u64, x: f64, y: f64) -> Event {
+priv fn organization_focus_event(op: CommandOp, x: f64, y: f64) -> Event {
     Event { op, a: 1, b: 0, c: 0, d: 0, x, y }
 }
 
@@ -50,9 +50,9 @@ priv fn organization_focus_event(op: u64, x: f64, y: f64) -> Event {
 // shell_pointer, which used to drop the tree focus before opening the menu.
 priv fn press_organization_button(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     let frame = shell_frame(app.shell, app.width, app.height)
-    let button = tree_row(frame, 750, 0)
-    let down = organization_focus_event(20, button.x + button.w * 0.5, button.y + button.h * 0.5)
-    dispatch(mut app, down, "") && dispatch(mut app, Event { op: 22, ..down }, "")
+    let button = tree_row(frame, .OrganizationMenu, 0)
+    let down = organization_focus_event(.MouseDown, button.x + button.w * 0.5, button.y + button.h * 0.5)
+    dispatch(mut app, down, "") && dispatch(mut app, Event { op: .MouseUp, ..down }, "")
 }
 
 test "a pointer opened window organization menu keeps the tree focus and preview selection after Esc or an outside click" {
@@ -60,14 +60,14 @@ test "a pointer opened window organization menu keeps the tree focus and preview
         for state in 0..3u64 {
             let app = organization_focus_app(state)
             assert press_organization_button(mut app)
-            assert app.shell.menu.mode == 750 && kept_tree_focus(app, state)
+            assert app.shell.menu.mode == .OrganizationMenu && kept_tree_focus(app, state)
             // Esc belongs to the menu. The tree would clear a preview selection.
-            assert dispatch(mut app, organization_focus_event(5, 0.0, 0.0), "")
-            assert app.shell.menu.mode == 0 && kept_tree_focus(app, state)
-            assert press_organization_button(mut app) && app.shell.menu.mode == 750
-            let outside = organization_focus_event(20, 700.0, 500.0)
-            assert dispatch(mut app, outside, "") && app.shell.menu.mode == 0
-            assert dispatch(mut app, Event { op: 22, ..outside }, "")
+            assert dispatch(mut app, organization_focus_event(.Cancel, 0.0, 0.0), "")
+            assert app.shell.menu.mode == .Idle && kept_tree_focus(app, state)
+            assert press_organization_button(mut app) && app.shell.menu.mode == .OrganizationMenu
+            let outside = organization_focus_event(.MouseDown, 700.0, 500.0)
+            assert dispatch(mut app, outside, "") && app.shell.menu.mode == .Idle
+            assert dispatch(mut app, Event { op: .MouseUp, ..outside }, "")
             assert kept_tree_focus(app, state)
         }
     }

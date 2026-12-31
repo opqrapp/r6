@@ -19,7 +19,7 @@ static uint64_t uptimeMS(void) {
         return;
     }
     [view advanceMotion];
-    if (hg_query(view.handle, 82) != 1) {
+    if (hg_query(view.handle, HGMotionActive) != 1) {
         [link invalidate];
         view.motionDisplay = nil;
     }
@@ -43,7 +43,7 @@ static uint64_t uptimeMS(void) {
 
 - (void)scheduleMotion {
     if (!self.window || !self.handle) { [self stopMotion]; return; }
-    if (hg_query(self.handle, 82) != 1) {
+    if (hg_query(self.handle, HGMotionActive) != 1) {
         [self.motionDisplay invalidate];
         self.motionDisplay = nil;
     } else if (!self.motionDisplay) {
@@ -52,7 +52,7 @@ static uint64_t uptimeMS(void) {
         self.motionDisplay = [self displayLinkWithTarget:target selector:@selector(step:)];
         [self.motionDisplay addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     }
-    if (hg_query(self.handle, 81) != 3) {
+    if (hg_query(self.handle, HGDragStatus) != 3) {
         [self.dragTimer invalidate];
         self.dragTimer = nil;
     } else if (!self.dragTimer) {
@@ -67,10 +67,10 @@ static uint64_t uptimeMS(void) {
 }
 
 - (void)flagsChanged:(NSEvent *)event {
-    uint64_t drag = hg_query(self.handle, 81);
+    uint64_t drag = hg_query(self.handle, HGDragStatus);
     if (drag != 2 && drag != 3) { [super flagsChanged:event]; return; }
-    NSUInteger flags = ((event.modifierFlags & NSEventModifierFlagOption) ? 2 : 0) |
-                       ((event.modifierFlags & NSEventModifierFlagControl) ? 8 : 0);
-    [self send:(HGEvent){.op = HGDragTick, .a = 1, .b = flags, .c = uptimeMS()} text:nil];
+    HGPointerModifiers flags = ((event.modifierFlags & NSEventModifierFlagOption) ? HGPointerOption : 0) |
+                       ((event.modifierFlags & NSEventModifierFlagControl) ? HGPointerControl : 0);
+    [self send:(HGEvent){.op = HGDragTick, .a = HGDragModifiersChanged, .b = flags, .c = uptimeMS()} text:nil];
 }
 @end

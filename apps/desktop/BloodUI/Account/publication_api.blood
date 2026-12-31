@@ -48,7 +48,7 @@ priv fn publication_job(task: OrganizationTask) -> OrganizationResult needs { HT
         op: task.query.command, target: task.query.target, text: task.query.text.clone(),
         key: task.key, draft: task.publication.clone()
     }
-    if command.op == 242 { command.date = AuthHost.local_date(std.bytes.of_str(command.text)) }
+    if command.op == .PublicationPeriod { command.date = AuthHost.local_date(std.bytes.of_str(command.text)) }
     let state = account_publication(task.api, task.workspace, "publications/${item.id}", task.mutation)?
     command.now = AuthHost.now().to_i64()
     let reply = publication_panel(state, command)
@@ -56,7 +56,7 @@ priv fn publication_job(task: OrganizationTask) -> OrganizationResult needs { HT
     if reply.error == "invalid" { fail invalid_account() }
     if !reply.error.is_empty() { fail Issue { message: reply.error.clone() } }
     for i in 0..reply.rows.len() {
-        if reply.rows[i].op == 242 && reply.rows[i].detail.is_empty() && reply.expiresAt > 0 {
+        if reply.rows[i].op == .PublicationPeriod && reply.rows[i].detail.is_empty() && reply.expiresAt > 0 {
             reply.rows[i].detail = account_formatted_date(reply.expiresAt)
         }
     }

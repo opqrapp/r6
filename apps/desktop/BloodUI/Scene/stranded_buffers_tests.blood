@@ -37,16 +37,16 @@ test "unsaved tabs of a revoked document are reached again, exported and offered
         assert revoked != 0 && other != 0
         // A full save still refuses the revoked buffer. It used to hold every tab switch.
         assert !save_all(mut app) && app.docs[1].save_failed
-        assert run_command(mut app, 126, revoked, 0, "")
+        assert run_command(mut app, .SelectTab, .Value(revoked), .None, "")
         assert app.shell.catalog.selected == 2 && current_tab(app.shell) == revoked
         assert pending(app.docs[1]) && app.docs[1].saved == 0 && pending(app.docs[2])
-        assert run_command(mut app, 143, 0, 0, "") && app.effect == 143 && app.payload.contains("오늘 할 일")
+        assert run_command(mut app, .ExportOutline, .None, .None, "") && app.effect == .ExportOutline && app.payload.contains("오늘 할 일")
         // Every other unsaved tab is reached by its strip and by cycling.
-        assert run_command(mut app, 126, other, 0, "") && app.shell.catalog.selected == 5
-        assert run_command(mut app, 107, 0, 0, "") && app.shell.catalog.selected == 3
-        assert run_command(mut app, 107, 0, 0, "") && app.shell.catalog.selected == 2
+        assert run_command(mut app, .SelectTab, .Value(other), .None, "") && app.shell.catalog.selected == 5
+        assert run_command(mut app, .NextTab, .TabOrder, .None, "") && app.shell.catalog.selected == 3
+        assert run_command(mut app, .NextTab, .TabOrder, .None, "") && app.shell.catalog.selected == 2
         // Discarding asks for the confirmation word on this document only.
-        assert run_command(mut app, 187, 0, 0, "") && app.shell.field == 187 && app.shell.target == 2
+        assert run_command(mut app, .ReloadFile, .None, .None, "") && app.shell.field == .ReloadFile && app.shell.target == 2
         assert pending(app.docs[1]) && pending(app.docs[2]) && tab_count(app.shell) == 3
     }
 }
@@ -57,11 +57,11 @@ test "a failed save of a listed document still holds tab selection and closing a
         let revoked = local_tab(app.shell, 2)
         // Document 3 is still listed. Its refused save keeps the window where it is.
         app.docs[3].input.version = 1
-        assert !run_command(mut app, 126, revoked, 0, "")
+        assert !run_command(mut app, .SelectTab, .Value(revoked), .None, "")
         assert app.docs[3].save_failed && app.shell.catalog.selected == 3 && current_tab(app.shell) != revoked
         app.docs[3].saved = 1
         // Closing a revoked tab without the explicit discard would hide its unsaved text.
-        assert !run_command(mut app, 101, revoked, 0, "") && tab_location(app.shell, revoked).is_some()
+        assert !run_command(mut app, .CloseTab, .Value(revoked), .None, "") && tab_location(app.shell, revoked).is_some()
         assert pending(app.docs[1]) && app.docs[1].saved == 0
     }
 }
@@ -70,12 +70,12 @@ test "only a revoked section exports its own rows, a listed one is reopened whol
     provide { Store, GlyphMeasure } {
         let app = stranded_app()
         app.docs[3].section = true
-        assert !run_command(mut app, 143, 0, 0, "") && app.effect == 0
+        assert !run_command(mut app, .ExportOutline, .None, .None, "") && app.effect == .Idle
         assert app.shell.message == "전체 문서로 전환한 뒤 내보내세요."
         app.docs[1].section = true
         let revoked = local_tab(app.shell, 2)
-        assert run_command(mut app, 126, revoked, 0, "")
-        assert run_command(mut app, 143, 0, 0, "") && app.effect == 143 && app.payload.contains("오늘 할 일")
+        assert run_command(mut app, .SelectTab, .Value(revoked), .None, "")
+        assert run_command(mut app, .ExportOutline, .None, .None, "") && app.effect == .ExportOutline && app.payload.contains("오늘 할 일")
         assert app.shell.message == "현재 구간만 내보냅니다." && pending(app.docs[1])
     }
 }

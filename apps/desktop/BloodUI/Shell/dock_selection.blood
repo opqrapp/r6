@@ -84,20 +84,21 @@ priv fn toggle_columns(mut s: Shell) -> bool {
                    else if s.dock.main.active != 0 { s.dock.main.active }
                    else if s.dock.other.active != 0 { s.dock.other.active }
                    else { s.last_tool }
-    if selected == 3 { return show_field(mut s, 112, 0) }
+    if selected == 3 { return show_field(mut s, .Search, 0) }
     focus_tool(mut s, selected)
     true
 }
 
-priv fn rail_action(s: Shell, mode: u64, action: u64) -> u64 {
-    if mode == 6 && action == 0 && tool_visible(s, 6) { 2 } else { action }
+priv fn rail_action(s: Shell, mode: u64, action: CommandArg) -> CommandArg {
+    if mode == 6 && action == .ToggleTool && tool_visible(s, 6) { .HideTool }
+    else { action }
 }
 
-priv fn toggle_tool(mut s: Shell, mode: u64, action: u64) -> bool {
+priv fn toggle_tool(mut s: Shell, mode: u64, action: CommandArg) -> bool {
     if mode > 10 && mode != 17 { return false }
     let target = if mode == 0 { s.sidebar } else { mode }
     let visible = if target >= 1 && target <= 6 { tool_visible(s, target) } else { s.sidebar == target }
-    let closing = action == 2 || (action == 0 && visible)
+    let closing = action == .HideTool || (action == .ToggleTool && visible)
     blur_field(mut s)
     s.offset = 0
     if target == 0 || target > 6 {
@@ -106,7 +107,7 @@ priv fn toggle_tool(mut s: Shell, mode: u64, action: u64) -> bool {
         return true
     }
     let other = s.dock.other.icons.contains(target)
-    if action == 3 {
+    if action == .RestoreTool {
         if other {
             if !restore_group(mut s.dock.other) { return false }
             s.sidebar = s.dock.other.active
@@ -129,7 +130,7 @@ priv fn toggle_tool(mut s: Shell, mode: u64, action: u64) -> bool {
         s.dock.focus = s.sidebar
         return true
     }
-    if target == 3 { return show_field(mut s, 112, 0) }
+    if target == 3 { return show_field(mut s, .Search, 0) }
     focus_tool(mut s, target)
     true
 }
@@ -144,7 +145,7 @@ priv fn end_search_tool(mut s: Shell) -> bool {
         focus_tool(mut s, prior)
         return true
     }
-    toggle_tool(mut s, 3, 2)
+    toggle_tool(mut s, 3, .HideTool)
 }
 
 priv fn toggle_pin(mut s: Shell) -> bool {
@@ -224,7 +225,7 @@ priv fn forget_inbox(mut s: Shell) {
 // no row or the create button sends a stale key, and the focus stays put.
 priv fn forget_organization_rows(mut s: Shell) {
     if s.organizations.is_empty() { return }
-    s.organizations = [PanelRow { title: "다시 읽기", op: 146 }]
+    s.organizations = [PanelRow { title: "다시 읽기", op: .Refresh }]
     if s.sidebar == 4 { s.rows = s.organizations.clone() }
     s.dock_offsets[4] = 0
     assert s.organizations.len() == 1 && (s.sidebar != 4 || s.rows.len() == 1)

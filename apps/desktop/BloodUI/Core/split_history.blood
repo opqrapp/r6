@@ -80,7 +80,7 @@ priv fn split_visible_row(mut s: Input, at: u64, range: Span) -> bool {
     } else {
         let local = Span { start: column, len: range.len }
         let body = splice(tree.rows[0].text, local, "\n")
-        edit(mut tree, if line.parent { 18 } else { 2 }, 0, 0, body)
+        edit(mut tree, if line.parent { .SplitChild } else { .Split }, 0, 0, body)
     }
     if id == 0 { return false }
     assert tree.rows.len() == 2 && tree.rows[1].id == id

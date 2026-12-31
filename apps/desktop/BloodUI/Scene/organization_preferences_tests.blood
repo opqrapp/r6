@@ -31,7 +31,7 @@ test "an arriving window reads input rules without a stored layout and stored ta
     assert stored_rules("{}").is_none() && stored_rules("잘못된 응답").is_none()
     assert stored_rules(r#"{"replacements":{"enabled":true,"rules":[{"from":"-","to":"→"}]}}"#).is_none()
     let app = organization_app()
-    assert shell_command(mut app.shell, 100, 3, 0)
+    assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
     let tab = current_tab(app.shell)
     let (_, archive) = archive_windows(app)
     let .Some(snapshot) = archive else { assert false; return }

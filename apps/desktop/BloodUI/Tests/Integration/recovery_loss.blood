@@ -7,7 +7,7 @@ namespace outline
 // Another workspace's tab shows up in the bound catalog under the store's sentinel parent.
 priv fn listed_copy(mut b: Backend, doc: u64) -> bool
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    for item in read_catalog(call_desktop(mut b, 1)?)?.entries { if item.id == doc { return true } }
+    for item in read_catalog(call_desktop(mut b, .Catalog)?)?.entries { if item.id == doc { return true } }
     false
 }
 
@@ -17,8 +17,8 @@ priv fn open_copy(mut b: Backend, path: str) -> (u64, u64)
     let key = requested_copy_key(mut b, path)?
     activate_choice(mut b, key)?
     if !current_space(b)?.recovery { fail invalid_entry() }
-    let doc = named_item(call_desktop(mut b, 1)?, "비교용")?.id
-    let _ = call_desktop(mut b, 2, doc)?
+    let doc = named_item(call_desktop(mut b, .Catalog)?, "비교용")?.id
+    let _ = call_desktop(mut b, .OpenDocument, doc)?
     assert b.documents.contains(doc)
     (key, doc)
 }
@@ -68,7 +68,7 @@ priv fn exercise_recovery_loss()
     assert (try space_index(b, plan_key)) is .Err(_) && (try space_index(b, copy)) is .Err(_)
     assert !b.documents.contains(doc) && uuid_for(b, doc).is_empty() && b.active == start
     assert !listed_copy(mut b, doc)?
-    assert (try call_desktop(mut b, 2, doc)) is .Err(_)
+    assert (try call_desktop(mut b, .OpenDocument, doc)) is .Err(_)
     assert (try requested_copy_key(mut b, plan_copy.path)) is .Err(_)
     // The notes are trashed while a window shows their comparison copy: it lists its organization.
     let (shown, note) = open_copy(mut b, notes_copy.path)?
@@ -78,10 +78,10 @@ priv fn exercise_recovery_loss()
     b.offline = true
     assert (try space_index(b, shown)) is .Err(_) && !b.documents.contains(note) && uuid_for(b, note).is_empty()
     assert b.active == 0 && b.organization == personal.id
-    let listed = read_catalog(call_desktop(mut b, 1)?)?
+    let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert listed.activeSpace == 0 && listed.entries.is_empty() && listed.activeOrganization != 0
-    assert (try call_desktop(mut b, 2, note)) is .Err(_)
-    assert call_desktop(mut b, 752, listed.activeOrganization, start, "0")? == "1" && b.active == start
+    assert (try call_desktop(mut b, .OpenDocument, note)) is .Err(_)
+    assert call_desktop(mut b, .BindWindow, listed.activeOrganization, .Value(start), "0")? == "1" && b.active == start
     assert !listed_copy(mut b, note)?
 }
 
@@ -100,16 +100,16 @@ priv fn regrant(mut b: Backend, list: Vec<AccountWorkspace>) needs { Disk, SQLit
 // The copy's window still reads its document, but binds and polls read-only and saves nothing.
 priv fn check_read_only_copy(mut b: Backend, guest: u64, doc: u64)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    assert call_desktop(mut b, 752, guest, 0, "$doc")? == "0" && current_space(b)?.recovery
+    assert call_desktop(mut b, .BindWindow, guest, .None, "$doc")? == "0" && current_space(b)?.recovery
     // Bound by its store key without a document, as its window does, it stays read-only.
     let copy = b.active
-    assert call_desktop(mut b, 752, guest, copy, "0")? == "0" && b.active == copy
-    let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, 13)?) else { fail invalid_entry() }
+    assert call_desktop(mut b, .BindWindow, guest, .Value(copy), "0")? == "0" && b.active == copy
+    let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
     assert !state.writable
     let whole = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"강등 뒤 저장"}]}"#
-    assert (try call_desktop(mut b, 3, doc, 0, whole)) is .Err(_)
-    assert (try call_desktop(mut b, 653, doc, 1, std.json.encode(TextSave { index: 0, text: "강등 뒤 입력" }))) is .Err(_)
-    let body = call_desktop(mut b, 2, doc)?
+    assert (try call_desktop(mut b, .SaveDocument, doc, .None, whole)) is .Err(_)
+    assert (try call_desktop(mut b, .QueueRow, doc, .Value(1), std.json.encode(TextSave { index: 0, text: "강등 뒤 입력" }))) is .Err(_)
+    let body = call_desktop(mut b, .OpenDocument, doc)?
     assert b.saving == 0 && body.contains("편집자 입력") && !body.contains("강등 뒤")
 }
 
@@ -148,13 +148,13 @@ priv fn exercise_recovery_grant()
     let guest = space_handle(mut b, visitor.id)
     // As an editor the copy's window saves whole and typing edits.
     let (copy, doc) = open_copy(mut b, shared.path)?
-    assert call_desktop(mut b, 752, guest, 0, "$doc")? == "1" && b.active == copy
+    assert call_desktop(mut b, .BindWindow, guest, .None, "$doc")? == "1" && b.active == copy
     // Its store key binds it only in its own organization.
-    assert (try call_desktop(mut b, 752, mine, copy, "$doc")) is .Err(_) && b.active == 0
-    assert call_desktop(mut b, 752, guest, copy, "$doc")? == "1" && b.active == copy
-    let _ = call_desktop(mut b, 3, doc, 0, r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"편집자 저장"}]}"#)?
-    let _ = call_desktop(mut b, 653, doc, 1, std.json.encode(TextSave { index: 0, text: "편집자 입력" }))?
-    let _ = call_desktop(mut b, 654, doc, 1)?
+    assert (try call_desktop(mut b, .BindWindow, mine, .Value(copy), "$doc")) is .Err(_) && b.active == 0
+    assert call_desktop(mut b, .BindWindow, guest, .Value(copy), "$doc")? == "1" && b.active == copy
+    let _ = call_desktop(mut b, .SaveDocument, doc, .None, r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"편집자 저장"}]}"#)?
+    let _ = call_desktop(mut b, .QueueRow, doc, .Value(1), std.json.encode(TextSave { index: 0, text: "편집자 입력" }))?
+    let _ = call_desktop(mut b, .CollectSave, doc, .WaitForSave)?
     assert b.saving == 0
     // Made a viewer while the copy's window is bound.
     regrant(mut b, [home.clone(), viewer.clone()])?
@@ -162,19 +162,19 @@ priv fn exercise_recovery_grant()
     check_read_only_copy(mut b, guest, doc)?
     // An editor again, it writes; made a viewer while the personal window is bound.
     regrant(mut b, [home.clone(), editor.clone()])?
-    assert call_desktop(mut b, 752, guest, 0, "$doc")? == "1"
-    assert call_desktop(mut b, 752, mine, start, "0")? == "1" && b.parked_spaces.contains(copy)
+    assert call_desktop(mut b, .BindWindow, guest, .None, "$doc")? == "1"
+    assert call_desktop(mut b, .BindWindow, mine, .Value(start), "0")? == "1" && b.parked_spaces.contains(copy)
     regrant(mut b, [home.clone(), viewer.clone()])?
     assert b.active == start && b.parked_spaces.contains(copy) && b.documents.contains(doc)
     check_read_only_copy(mut b, guest, doc)?
     // Another document scope is another grant: the parked copy closes and the personal window keeps working.
-    assert call_desktop(mut b, 752, mine, start, "0")? == "1" && b.parked_spaces.contains(copy)
+    assert call_desktop(mut b, .BindWindow, mine, .Value(start), "0")? == "1" && b.parked_spaces.contains(copy)
     let scoped = viewer.clone()
     scoped.document = .Some(uuid())
     regrant(mut b, [home.clone(), scoped])?
     assert (try space_index(b, copy)) is .Err(_) && !b.parked_spaces.contains(copy)
     assert !b.documents.contains(doc) && uuid_for(b, doc).is_empty() && b.active == start
-    assert (try call_desktop(mut b, 2, doc)) is .Err(_)
+    assert (try call_desktop(mut b, .OpenDocument, doc)) is .Err(_)
 }
 
 test "a comparison copy takes a guest's latest role in its active and parked windows" {
@@ -221,33 +221,38 @@ priv fn exercise_recovery_windows()
     let mine = space_handle(mut b, personal.id)
     let (r1, d1) = open_copy(mut b, plan_copy.path)?
     let (r2, d2) = open_copy(mut b, notes_copy.path)?
-    let second = read_catalog(call_desktop(mut b, 1)?)?
+    let second = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert second.activeSpace == 0 && second.recoverySpace == r2 && second.activeOrganization == mine
     assert !sentinel_parent(second, d2)? && sentinel_parent(second, d1)?
     // R1's window binds R1 without a document and lists d1 as its own.
-    assert call_desktop(mut b, 752, mine, r1, "0")? == "1" && b.active == r1 && b.parked_spaces.contains(r2)
-    let first = read_catalog(call_desktop(mut b, 1)?)?
+    assert call_desktop(mut b, .BindWindow, mine, .Value(r1), "0")? == "1" && b.active == r1 && b.parked_spaces.contains(r2)
+    let first = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert first.activeSpace == 0 && first.recoverySpace == r1 && !sentinel_parent(first, d1)? && sentinel_parent(first, d2)?
-    assert call_desktop(mut b, 752, mine, r1, "$d1")? == "1" && b.selected == d1
-    let _ = call_desktop(mut b, 3, d1, 0, r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"R1 저장"}]}"#)?
-    let _ = call_desktop(mut b, 653, d1, 1, std.json.encode(TextSave { index: 0, text: "R1 입력" }))?
-    let _ = call_desktop(mut b, 654, d1, 1)?
+    assert call_desktop(mut b, .BindWindow, mine, .Value(r1), "$d1")? == "1" && b.selected == d1
+    let _ = call_desktop(mut b, .SaveDocument, d1, .None, r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"R1 저장"}]}"#)?
+    let _ = call_desktop(mut b, .QueueRow, d1, .Value(1), std.json.encode(TextSave { index: 0, text: "R1 입력" }))?
+    let _ = call_desktop(mut b, .CollectSave, d1, .WaitForSave)?
     assert b.saving == 0
     // The empty window binds only its organization; R2's window binds R2 again.
-    assert call_desktop(mut b, 752, mine, 0, "0")? == "0" && b.active == 0 && b.organization == personal.id
-    let vacant = read_catalog(call_desktop(mut b, 1)?)?
+    assert call_desktop(mut b, .BindWindow, mine, .None, "0")? == "0" && b.active == 0 && b.organization == personal.id
+    let vacant = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert vacant.recoverySpace == 0 && vacant.activeSpace == 0 && vacant.entries.is_empty()
-    assert call_desktop(mut b, 752, mine, r2, "0")? == "1" && b.active == r2
-    assert read_catalog(call_desktop(mut b, 1)?)?.recoverySpace == r2
-    assert call_desktop(mut b, 752, mine, r1, "$d1")? == "1" && b.active == r1 && b.parked_spaces.contains(r2)
-    assert call_desktop(mut b, 2, d1)?.contains("R1 입력")
+    assert call_desktop(mut b, .BindWindow, mine, .Value(r2), "0")? == "1" && b.active == r2
+    assert read_catalog(call_desktop(mut b, .Catalog)?)?.recoverySpace == r2
+    // R1 closes and reopens by its own store key, never the primary's remote ID.
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$d2,$start]")?
+    let closed = b.spaces[space_index(b, r1)?]
+    assert closed.db == 0 && closed.lease == -1 && !b.documents.contains(d1)
+    assert call_desktop(mut b, .BindWindow, mine, .Value(r1), "$d1")? == "1" && b.active == r1 && b.parked_spaces.contains(r2)
+    assert current_space(b)?.root == plan_copy.path && current_space(b)?.recovery
+    assert call_desktop(mut b, .OpenDocument, d1)?.contains("R1 입력")
     // The plan is refused: R1's window lists its organization and R2's keeps its copy.
-    assert call_desktop(mut b, 752, mine, start, "0")? == "1" && b.active == start
+    assert call_desktop(mut b, .BindWindow, mine, .Value(start), "0")? == "1" && b.active == start
     b.revoked = remote_key(b, plan.id)?
     deny_access(mut b)
     assert b.phase == "ready" && (try space_index(b, r1)) is .Err(_) && !b.documents.contains(d1)
-    assert call_desktop(mut b, 752, mine, r1, "$d1")? == "2" && b.active == 0 && b.organization == personal.id
-    assert call_desktop(mut b, 752, mine, r2, "0")? == "1" && b.active == r2 && b.documents.contains(d2)
+    assert call_desktop(mut b, .BindWindow, mine, .Value(r1), "$d1")? == "2" && b.active == 0 && b.organization == personal.id
+    assert call_desktop(mut b, .BindWindow, mine, .Value(r2), "0")? == "1" && b.active == r2 && b.documents.contains(d2)
 }
 
 test "comparison copies and the empty organization window each bind their own store" {

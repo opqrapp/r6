@@ -1,6 +1,6 @@
 namespace outline
 
-priv fn key_row_for(op: u64, arg: u64) -> u64 {
+priv fn key_row_for(op: CommandOp, arg: CommandArg) -> u64 {
     let commands = palette_actions()
     for i in 0..commands.len() {
         if commands[i].op == op && commands[i].a == arg { return i }
@@ -17,6 +17,7 @@ test "all default keyboard commands are unique and have a palette entry" {
         assert key_owner(keys, key.key, key.mods) == .Some(i)
         let .Some(hit) = shortcut_key(mut s, key.key, key.mods) else { assert false; return }
         assert hit.op == key.op && hit.a == key.a
+        if key.op == .Sidebar { assert hit.b == .ToggleTool }
         let code = menu_key(s, hit.op, hit.a)
         assert ((code >> 8) & 15) == key.mods
         if key.key.len() == 1 { assert (code & 255) == key.key.byte(0).to_u64() }
@@ -29,52 +30,69 @@ test "all default keyboard commands are unique and have a palette entry" {
 
 test "recording rejects collisions, accepts a custom key, and restores the previous binding" {
     let s = shell_fixture()
-    let i = key_row_for(115, 0)
-    assert shell_command(mut s, 130, 0, 0)
-    assert shell_command(mut s, 131, i, 0) && s.recording
+    let i = key_row_for(.NewDocument, .None)
+    assert shell_command(mut s, .Shortcuts, .None, .None)
+    assert shell_command(mut s, .RecordShortcut, value_arg(i), .None) && s.recording
     for key in ["s", "z", "f", "q", "o", "w"] {
         let .Some(hit) = shortcut_key(mut s, key, 1) else { assert false; return }
-        assert hit.op == 0 && s.recording && s.bindings.is_empty()
+        assert hit.op == .Idle && s.recording && s.bindings.is_empty()
     }
     let .Some(save) = shortcut_key(mut s, "N", 9) else { assert false; return }
-    assert save.op == 139 && !s.recording && s.bindings.len() == 1
-    assert menu_key(s, 115, 0) == 9 * 256 + 110
+    assert save.op == .BindingsChanged && !s.recording && s.bindings.len() == 1
+    assert menu_key(s, .NewDocument, .None) == 9 * 256 + 110
     assert shortcut_key(mut s, "n", 1).is_none()
     let reopened = shell_fixture()
     restore_bindings(mut reopened, s.bindings)
-    assert menu_key(reopened, 115, 0) == menu_key(s, 115, 0)
-    assert shell_command(mut s, 133, i, 0) && s.bindings.is_empty()
-    assert menu_key(s, 115, 0) == 256 + 110
+    assert menu_key(reopened, .NewDocument, .None) == menu_key(s, .NewDocument, .None)
+    assert shell_command(mut s, .ShortcutCondition, value_arg(i), .None) && s.bindings.is_empty()
+    assert menu_key(s, .NewDocument, .None) == 256 + 110
 }
 
 test "invalid stored keys cannot claim clipboard shortcuts or bypass a disabled key" {
     let s = shell_fixture()
-    let i = key_row_for(115, 0)
-    assert shell_command(mut s, 130, 0, 0)
-    assert shell_command(mut s, 134, i, 0)
-    assert menu_key(s, 115, 0) == 0
-    restore_bindings(mut s, [KeyBinding { op: 115, a: 0, mods: 1, key: "x" }])
-    restore_bindings(mut s, [KeyBinding { op: 115, a: 0, mods: 1, key: "f" }])
-    restore_bindings(mut s, [KeyBinding { op: 159, a: 0, mods: 5, key: "7" }])
-    assert menu_key(s, 115, 0) == 0 && menu_key(s, 159, 0) == 0
-    assert shell_command(mut s, 131, i, 0)
+    let i = key_row_for(.NewDocument, .None)
+    assert shell_command(mut s, .Shortcuts, .None, .None)
+    assert shell_command(mut s, .ClearBinding, value_arg(i), .None)
+    assert menu_key(s, .NewDocument, .None) == 0
+    restore_bindings(mut s, [KeyBinding { op: .NewDocument, a: .None, mods: 1, key: "x" }])
+    restore_bindings(mut s, [KeyBinding { op: .NewDocument, a: .None, mods: 1, key: "f" }])
+    restore_bindings(mut s, [KeyBinding { op: .Publish, a: .None, mods: 5, key: "7" }])
+    assert menu_key(s, .NewDocument, .None) == 0 && menu_key(s, .Publish, .None) == 0
+    assert shell_command(mut s, .RecordShortcut, value_arg(i), .None)
     let .Some(cancel) = shortcut_key(mut s, "\u{1b}", 0) else { assert false; return }
-    assert cancel.op == 0 && !s.recording
-    assert shell_command(mut s, 135, 0, 0)
-    assert menu_key(s, 115, 0) != 0 && s.bindings.is_empty()
+    assert cancel.op == .Idle && !s.recording
+    assert shell_command(mut s, .ResetBindings, .None, .None)
+    assert menu_key(s, .NewDocument, .None) != 0 && s.bindings.is_empty()
 }
 
 test "shortcut list hit geometry and menu dispatch agree after remapping" {
     let s = shell_fixture()
-    assert shell_command(mut s, 130, 0, 0)
+    assert shell_command(mut s, .Shortcuts, .None, .None)
     let frame = shell_frame(s, 780.0, 480.0)
     let .Some(rect) = frame.side else { assert false; return }
     let .Some(row) = shell_hit(frame, rect.x + 30.0, rect.y + 90.0) else { assert false; return }
-    assert row.op == 131 && row.a == key_row_for(115, 0)
+    assert row.op == .RecordShortcut && row.a == value_arg(key_row_for(.NewDocument, .None))
     assert shell_command(mut s, row.op, row.a, row.b)
     let .Some(save) = shortcut_key(mut s, "r", 9) else { assert false; return }
-    assert save.op == 139
+    assert save.op == .BindingsChanged
     let .Some(action) = shortcut_key(mut s, "R", 9) else { assert false; return }
-    assert action.op == 115 && shell_command(mut s, action.op, name_target(s, action.op, action.a, action.b), action.b)
-    assert s.field == 115 && shell_frame(s, 780.0, 480.0).field.is_some()
+    let id = name_target(s, action.op, arg_value(action.a), action.b != .None)
+    assert action.op == .NewDocument && shell_command(mut s, action.op, value_arg(id), action.b)
+    assert s.field == .NewDocument && shell_frame(s, 780.0, 480.0).field.is_some()
+}
+
+test "legacy replace key assignments survive migration" {
+    provide { Store } {
+        let s = shell_fixture()
+        assert menu_key(s, .ReplaceInDocument, .None) == 5 * 256 + 102
+        for field in [CommandOp.Find, .ReplaceInDocument] {
+            s.field = field
+            assert key_matches(s, 4) && !key_matches(s, 1)
+        }
+        restore_bindings(mut s, [KeyBinding { op: .Search, a: .None, key: "f", mods: 5 }])
+        assert menu_key(s, .ReplaceInDocument, .None) == 0 && menu_key(s, .Search, .None) == 5 * 256 + 102
+        let keys = shortcut_fixture(false)
+        migrate_shortcuts(mut keys, s.bindings)
+        assert key_op(keys, "alt+cmd+f", "") == .Some(.Search)
+    }
 }

@@ -36,7 +36,7 @@ priv fn stop_backend(mut b: Backend) needs { SQLite, Disk, Workers, AuthHost, He
 priv fn command_sync(mut b: Backend, retry: bool)
     needs { Disk, SQLite, Workers, Defaults, AuthHost, RankEntropy } fails { Issue } {
     if retry && (b.phase == "failed" || b.phase == "locked") {
-        if b.api.user.is_empty() { let _ = account_panel(mut b, 16, 0, 0, "")? }
+        if b.api.user.is_empty() { let _ = account_panel(mut b, .SyncNow, 0, 0, "")? }
         else {
             b.phase = "opening"
             let app = b.library.app.clone()
@@ -45,6 +45,10 @@ priv fn command_sync(mut b: Backend, retry: bool)
         return
     }
     let space = current_space(b)?
+    if b.library.pending_roles.contains(space.org) {
+        if retry { refresh_catalog(mut b)?; return }
+        fail pending_role_issue()
+    }
     if sync_binding(space.db)?.is_none() { fail Issue { message: "이 워크스페이스는 이 Mac에만 저장됩니다." } }
     discussion_stop(mut b)
     private_stop(mut b)
@@ -71,6 +75,10 @@ priv fn poll_backend(mut b: Backend)
     if b.phase != "ready" { return }
     if offline && !b.offline && b.active != 0 { let key = b.active; sync_start(mut b, key)? }
     sync_poll(mut b)?
+    if role_pending(b) {
+        b.sync.status = pending_role_issue().message
+        return
+    }
     private_poll(mut b)?
     discussion_poll(mut b)?
 }
@@ -94,7 +102,7 @@ priv fn deny_access(mut b: Backend) needs { Disk, SQLite, Workers, Defaults } {
 priv fn stale_documents(b: Backend) -> Vec<u64> needs { Disk, SQLite } fails { Issue } {
     let result = Vec.new<u64>()
     for space in b.spaces {
-        if space.db == 0 { continue }
+        if space.db == 0 || b.library.pending_roles.contains(space.org) { continue }
         // A parked workspace without tabs is checked again when its window is bound.
         if space.key != b.active {
             let open = for key in b.documents.keys_view() { if space_for(b, key) == space.key { break true } } else { false }
@@ -136,13 +144,16 @@ priv fn backend_state(mut b: Backend) -> str
 }
 
 priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Workers } fails { Issue } {
-    let entries = if b.active == 0 { Map.new<str, WorkspaceEntry>() }
-                  else { workspace_index(db_explorer_entries(current_space(b)?)?) }
+    // A workspace awaiting role verification has no authoritative listing yet.
+    let listed = b.active != 0 && !role_pending(b)
+    let entries = if listed { workspace_index(db_explorer_entries(current_space(b)?)?) }
+                  else { Map.new<str, WorkspaceEntry>() }
     let keys = b.documents.keys()
     let retained = Set.new<u64>()
     for key in keys {
         let owner = space_for(b, key)
-        if handles.contains(key) && (owner != b.active || entries.contains(uuid_for(b, key))) {
+        let present = owner != b.active || !listed || entries.contains(uuid_for(b, key))
+        if key == b.saving || (handles.contains(key) && present) {
             let _ = retained.insert(owner)
         } else {
             let _ = b.parked.remove(key)
@@ -154,20 +165,27 @@ priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Wor
     }
     for i in 0..b.spaces.len() {
         let previous = b.spaces[i].clone()
-        if previous.db == 0 || previous.key == b.active || retained.contains(previous.key) || previous.recovery ||
-           b.parked_spaces.contains(previous.key) { continue }
+        if previous.db == 0 || previous.key == b.active || retained.contains(previous.key) ||
+           handles.contains(previous.key) { continue }
+        // Local stores with no account binding cannot reopen via open_cached_space.
+        if previous.server.is_empty() && b.parked_spaces.contains(previous.key) { continue }
         sync_stop(mut b, previous.key)
+        if b.private_sync.origin == previous.key { private_stop(mut b) }
+        if b.discussions.space == previous.key { discussion_stop(mut b) }
+        if space_for(b, b.auth.presence.document) == previous.key { stop_presence_visit(mut b) }
         release_choice(previous)
         b.spaces[i].db = 0
         b.spaces[i].lease = -1
         b.spaces[i].personal_db = 0
+        let _ = b.parked_spaces.remove(previous.key)
+        assert !b.sync.jobs.contains(previous.key) && !b.parked_spaces.contains(previous.key)
     }
     private_wake(mut b)
 }
 
-priv fn backend_tabs(mut b: Backend, op: u64, id: u64, value: str) -> str
+priv fn backend_tabs(mut b: Backend, op: StoreOp, id: u64, value: str) -> str
     needs { SQLite, Defaults, Disk, Workers, RankEntropy } fails { Issue } {
-    if op == 60 {
+    if op == .FollowTab {
         let owner = space_for(b, id)
         if b.active == owner || !b.documents.contains(id) || b.saving != 0 { fail invalid_entry() }
         org_check(b, b.spaces[space_index(b, owner)?])?
@@ -180,7 +198,7 @@ priv fn backend_tabs(mut b: Backend, op: u64, id: u64, value: str) -> str
     let .Ok(keys) = try std.json.decode<Vec<u64>>(value) else { fail invalid_entry() }
     let handles = Set.new<u64>()
     for key in keys { let _ = handles.insert(key) }
-    if op == 19 { retain_open(mut b, handles)? }
+    if op == .RetainOpen { retain_open(mut b, handles)? }
     else {
         let released = for key in b.editing.items_view() { if !handles.contains(key) { break true } } else { false }
         if released { private_wake(mut b) }

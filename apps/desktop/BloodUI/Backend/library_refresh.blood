@@ -3,6 +3,10 @@ namespace outline
 priv fn save_denied(b: Backend) needs { Defaults } fails { Issue } {
     let values = Vec.new<str>()
     for id in b.library.denied.items_view() { values.push(id.clone()) }
+    // An offline restart must not resurrect cached grants from the previous role.
+    for copy in b.library.copies {
+        if b.library.pending_roles.contains(copy.organizationID) && copy.remoteID is .Some(id) { values.push(id.clone()) }
+    }
     setting_write(b.suite, b.library.denied_key, std.json.encode(values), false)?
 }
 
@@ -46,7 +50,7 @@ priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply)
     needs { Disk, SQLite, Workers, AuthHost, Defaults } fails { Issue } {
     let .Some(profile) = reply.profile else { fail invalid_account() }
     if !reply.refreshed || profile.user != b.api.user { fail account_authentication() }
-    let changed = b.offline || b.available != reply.list || b.trash != reply.trash
+    let changed = !b.library.pending_roles.is_empty() || b.offline || b.available != reply.list || b.trash != reply.trash
     if b.profile != profile { refresh_profile(mut b, profile)? }
     let removed = Set.new<str>()
     for remote in reply.trash { let _ = removed.insert(remote.id.clone()) }
@@ -65,36 +69,66 @@ priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply)
         if visible.get_view(id) is .Some(current) && current.org == copies[i].organizationID {
             copies[i].name = current.name.clone()
             copies[i].access = workspace_access(current)
-        } else if removed.contains(id) || (copies[i].access is .Some(access) && access.role != "owner") {
+        } else if removed.contains(id) || b.library.pending_roles.contains(copies[i].organizationID) ||
+                  (copies[i].access is .Some(access) && access.role != "owner") {
             let _ = b.library.denied.insert(id.clone())
         }
     }
-    save_denied(b)?
     if copies != b.library.copies { save_copies(mut b.library, move copies)? }
+    let pending = std.mem.replace(mut b.library.pending_roles, Set.new<str>())
+    errdefer { b.library.pending_roles = pending.clone() }
+    save_denied(b)?
     b.offline = false
     b.auth.invitations = reply.invites
     if changed { b.access_revision += 1 }
     // Workspaces this account lost close where they are open before the choices drop them.
     forfeit_lost_spaces(mut b)
     rebuild_choices(mut b)?
+    if b.active != 0 && pending.contains(org_bound(b)) {
+        // A sync worker failure does not invalidate the newly verified grants.
+        let key = b.active
+        if (try sync_start(mut b, key)) is .Err(issue) { b.sync.status = issue.message.clone() }
+    }
+}
+
+priv fn role_pending(b: Backend) -> bool {
+    !b.library.pending_roles.is_empty() && b.library.pending_roles.contains(org_bound(b))
+}
+
+priv fn pending_role_issue() -> Issue {
+    Issue { message: "역할이 바뀌어 워크스페이스 권한 확인이 필요합니다. 조직 목록을 다시 읽어 주세요." }
 }
 
 // A panel 4 profile whose workspace list could not be read. Lost memberships
-// close at once, as a full refresh closes them. A new or changed role waits for
-// the next full refresh, which lists that organization's workspaces with it, so
-// no window chooses it as an empty organization.
+// close at once. New groups wait for their list. Changed roles retain the
+// existing editors but lose all workspace operations until the next full list.
 priv fn apply_known_profile(mut b: Backend, profile: AccountProfile)
-    needs { Disk, SQLite, Workers, AuthHost } fails { Issue } {
+    needs { Disk, SQLite, Workers, AuthHost, Defaults } fails { Issue } {
+    if !account_profile_valid(profile, b.api.user) { fail account_authentication() }
     let before = b.profile.organizations.len()
     let known = profile.clone()
     known.organizations = []
+    let pending = Set.new<str>()
     for group in profile.organizations {
-        let same = org_member(b.profile, group.id) is .Some(old) && old.role == group.role
-        if same { known.organizations.push(group.clone()) }
+        let .Some(old) = org_member(b.profile, group.id) else { continue }
+        known.organizations.push(group.clone())
+        if old.role != group.role || b.library.pending_roles.contains(group.id) { let _ = pending.insert(group.id.clone()) }
+    }
+    b.library.pending_roles = move pending
+    for i in 0..b.spaces.len() {
+        if !b.library.pending_roles.contains(b.spaces[i].org) { continue }
+        b.spaces[i].writable = false
+        b.spaces[i].organize = false
+        let key = b.spaces[i].key
+        sync_stop(mut b, key)
+        if b.private_sync.origin == key { private_stop(mut b) }
+        if b.discussions.space == key { discussion_stop(mut b) }
+        if !b.spaces[i].remote.is_empty() && b.auth.presence.workspace == b.spaces[i].remote { stop_presence_visit(mut b) }
     }
     refresh_profile(mut b, known)?
     forfeit_lost_spaces(mut b)
     rebuild_choices(mut b)?
+    if !b.library.pending_roles.is_empty() { save_denied(b)? }
     assert b.profile.organizations.len() <= before
     assert b.active == 0 || org_member(b.profile, org_bound(b)).is_some()
 }

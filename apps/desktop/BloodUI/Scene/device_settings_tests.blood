@@ -44,16 +44,16 @@ test "a first workspace from an empty organization reads the device settings bef
         assert StoreScript.finish() == 0 && !app.settings_read
         // 540 or 254 gave the window its first workspace. The reply has no settings.
         // Each workspace entered reads its own pinned branches (69).
-        expect_store(23, 0, 0, "")
-        expect_store(69, 0, 0, "")
-        expect_store(13, 0, 0, "")
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.ListPins, 0, .None, "")
+        expect_store(.Poll, 0, .None, "")
         adopt_space(mut app, organization_catalog(10, 14, 0))
         assert StoreScript.finish() == 0 && !no_workspace(app.shell.catalog) && !app.settings_read
         // The previous workspace's unread count goes; the account's invitations stay.
         assert app.shell.unread_count == 0 && app.shell.invitation_count == 2 && !app.writable
         // Each save reads first and stores nothing without the settings: a 24 would abort.
         for quitting in [false, true] {
-            expect_store(23, 0, 0, "")
+            expect_store(.LoadPreferences, 0, .None, "")
             write_preferences(mut app, quitting)
             assert StoreScript.finish() == 0 && !app.settings_read
         }
@@ -61,8 +61,8 @@ test "a first workspace from an empty organization reads the device settings bef
         device_settings(mut app, true, "{}")
         let next = app.shell.next_id
         let tabs = tab_count(app.shell)
-        expect_store(69, 0, 0, "")
-        expect_store(13, 0, 0, "")
+        expect_store(.ListPins, 0, .None, "")
+        expect_store(.Poll, 0, .None, "")
         adopt_space(mut app, organization_catalog(10, 15, 0))
         assert StoreScript.finish() == 0 && app.settings_read
         assert app.shell.next_id == next && tab_count(app.shell) == tabs
@@ -79,17 +79,17 @@ test "a launch, relogin or organization arrival read without settings stores not
         app.shell.key_revision = Store.shortcut_revision()
         // A relogin rebuilt the shell with the defaults, so an earlier read no longer holds.
         app.settings_read = true
-        expect_store(69, 0, 0, "")
-        expect_store(23, 0, 0, "")
+        expect_store(.ListPins, 0, .None, "")
+        expect_store(.LoadPreferences, 0, .None, "")
         preferences(mut app, false)
         assert StoreScript.finish() == 0 && !app.settings_read
         // The first workspace of a switch (753) whose read fails.
-        expect_store(23, 0, 0, "")
-        expect_store(19, 0, 0, "[]")
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[13]")
         settle_preferences(mut app, true, false)
         assert StoreScript.finish() == 0 && !app.settings_read
         // A later arrival only tries the read again.
-        expect_store(23, 0, 0, "")
+        expect_store(.LoadPreferences, 0, .None, "")
         settle_preferences(mut app, false, false)
         assert StoreScript.finish() == 0 && !app.settings_read
         // Once read, it keeps the stored layout where it arrives: a 24 would abort.
@@ -113,9 +113,9 @@ test "a relogin into an empty organization reads the settings again before its f
         // The rebuilt shell has the default rules and font.
         assert apply_catalog(mut app, std.json.encode(organization_catalog(10, 0, 0)), true, true)
         assert StoreScript.finish() == 0 && no_workspace(app.shell.catalog) && !app.settings_read
-        expect_store(23, 0, 0, "")
-        expect_store(69, 0, 0, "")
-        expect_store(13, 0, 0, "")
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.ListPins, 0, .None, "")
+        expect_store(.Poll, 0, .None, "")
         adopt_space(mut app, organization_catalog(10, 14, 0))
         assert StoreScript.finish() == 0 && !app.settings_read
     }

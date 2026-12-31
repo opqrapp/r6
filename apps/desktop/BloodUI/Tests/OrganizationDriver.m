@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "outline.h"
+#import "CommandArguments.h"
+#import "CommandQueries.h"
 #import <assert.h>
 
 // Windows share document bodies, saves and undo. Each window keeps its own
@@ -12,11 +14,11 @@ extern bool test_restart(uint64_t saved);
 #define CHECK(expr) assert((expr) && !blood_last_trap_code())
 #define SEND(op,a,b,str) CHECK(hg_action(app,op,a,b,UINT64_MAX,0,0,0,(const uint8_t *)(str),strlen(str)))
 #define KEY(op,a) SEND(op,a,0,"")
-#define INPUT(text) SEND(3,0,0,text)
+#define INPUT(text) SEND(HGInsert,0,0,text)
 #define GET(id) hg_query(app,id)
 #define REFUSED(op,a,b) CHECK(!hg_action(app,op,a,b,UINT64_MAX,0,0,0,NULL,0))
 
-static NSData *readText(uint64_t app, uint64_t key) {
+static NSData *readText(uint64_t app, HGTextKey key) {
     uint8_t probe[1];
     uint64_t size = hg_text(app,key,probe,sizeof(probe));
     CHECK(size < (1 << 22));
@@ -27,14 +29,14 @@ static NSData *readText(uint64_t app, uint64_t key) {
 }
 
 static NSString *body(uint64_t app) {
-    return [[NSString alloc] initWithData:readText(app,0) encoding:NSUTF8StringEncoding];
+    return [[NSString alloc] initWithData:readText(app,HGTextBody) encoding:NSUTF8StringEncoding];
 }
 
-static NSDictionary *part(uint64_t app, NSInteger op, uint64_t a, NSString *label) {
-    NSArray *list = [NSJSONSerialization JSONObjectWithData:readText(app,71) options:0 error:nil];
+static NSDictionary *part(uint64_t app, HGAction op, uint64_t a, NSString *label) {
+    NSArray *list = [NSJSONSerialization JSONObjectWithData:readText(app,HGTextControls) options:0 error:nil];
     CHECK([list isKindOfClass:NSArray.class]);
     for (NSDictionary *item in list) {
-        if ([item[@"op"] integerValue] != op) continue;
+        if ([item[@"op"] unsignedLongLongValue] != op) continue;
         if (label ? [item[@"label"] isEqualToString:label] : [item[@"a"] unsignedLongLongValue] == a) return item;
     }
     return nil;
@@ -45,12 +47,12 @@ static NSDictionary *part(uint64_t app, NSInteger op, uint64_t a, NSString *labe
 static NSDictionary *menuRow(uint64_t app, uint64_t id) {
     NSArray *choices = test_window(app)[@"choices"];
     for (NSUInteger i = 0; i < choices.count; ++i) {
-        if ([choices[i][@"id"] unsignedLongLongValue] == id) return part(app,611,i + 1,nil);
+        if ([choices[i][@"id"] unsignedLongLongValue] == id) return part(app,HGPaneItem,i + 1,nil);
     }
     return nil;
 }
 
-static BOOL menuOpen(uint64_t app) { return part(app,611,0,nil) != nil; }
+static BOOL menuOpen(uint64_t app) { return part(app,HGPaneItem,0,nil) != nil; }
 
 // A failed click names its line, part, phase and the window's message.
 static void clickAt(uint64_t app, NSDictionary *p, int line) {
@@ -59,15 +61,15 @@ static void clickAt(uint64_t app, NSDictionary *p, int line) {
     double x = [p[@"x"] doubleValue] + [p[@"w"] doubleValue] * 0.5;
     double y = [p[@"y"] doubleValue] + [p[@"h"] doubleValue] * 0.5;
     const char *phase = "press";
-    bool ok = hg_action(app,20,1,0,0,0,x,y,NULL,0) && !blood_last_trap_code();
+    bool ok = hg_action(app,HGMouseDown,1,0,0,0,x,y,NULL,0) && !blood_last_trap_code();
     if (ok) {
         phase = "release";
-        ok = hg_action(app,22,0,0,0,0,x,y,NULL,0) && !blood_last_trap_code();
+        ok = hg_action(app,HGMouseUp,0,0,0,0,x,y,NULL,0) && !blood_last_trap_code();
     }
     if (!ok) {
         int32_t trap = blood_last_trap_code();
         uint8_t message[1024];
-        uint64_t n = trap ? 0 : hg_text(app,4,message,sizeof(message));
+        uint64_t n = trap ? 0 : hg_text(app,HGTextMessage,message,sizeof(message));
         fprintf(stderr, "OrganizationDriver.m:%d: %s of op %lld \"%s\" failed, trap %d %s, message \"%.*s\"\n", line, phase,
                 [p[@"op"] longLongValue], [(p[@"label"] ?: @"") UTF8String], trap, trap && blood_last_trap_msg() ? blood_last_trap_msg() : "",
                 (int)(n < sizeof(message) ? n : 0), (const char *)message);
@@ -84,11 +86,11 @@ static BOOL lists(uint64_t app, uint64_t document) {
 
 // The regular timer delivers a switch that waits for the panel worker.
 static void settle(uint64_t app, uint64_t target) {
-    for (int i = 0; i < 300 && (GET(27) != UINT64_MAX || organization(app) != target); ++i) {
+    for (int i = 0; i < 300 && (GET(HGPanelOwner) != UINT64_MAX || organization(app) != target); ++i) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-        (void)hg_action(app,30,0,0,0,0,0,0,NULL,0);
+        (void)hg_action(app,HGPoll,0,0,0,0,0,0,NULL,0);
     }
-    CHECK(GET(27) == UINT64_MAX && organization(app) == target && GET(10));
+    CHECK(GET(HGPanelOwner) == UINT64_MAX && organization(app) == target && GET(HGReady));
 }
 
 static void tabPoint(uint64_t app, uint64_t tab, double point[2]) {
@@ -101,53 +103,53 @@ static void tabPoint(uint64_t app, uint64_t tab, double point[2]) {
 // Moved from WorkspaceDriver: a copied tab edits the same document in a second
 // window, and tabs move between windows of the same workspace.
 void test_window_events(uint64_t app) {
-    uint64_t original = GET(9), tab = GET(23), count = GET(24);
+    uint64_t original = GET(HGDocument), tab = GET(HGCurrentTab), count = GET(HGTabCount);
     double home[2];
     tabPoint(app,tab,home);
-    KEY(14,3);
-    SEND(2,1,0,"ㅎ");
-    KEY(271,0);
-    uint64_t child = GET(22);
-    CHECK(child && child != UINT64_MAX && GET(2) == UINT64_MAX);
-    KEY(38,0);
+    KEY(HGMove,HGMoveDocumentEnd);
+    SEND(HGMark,1,0,"ㅎ");
+    KEY(HGDuplicateWindow,HGNoArgument);
+    uint64_t child = GET(HGWindowTarget);
+    CHECK(child && child != UINT64_MAX && GET(HGMarkedStart) == UINT64_MAX);
+    KEY(HGCancelDrag,HGNoArgument);
     CHECK(hg_use_window(app,child));
-    CHECK(GET(9) == original && GET(23) != tab && GET(24) == 1);
-    uint64_t other = GET(23);
+    CHECK(GET(HGDocument) == original && GET(HGCurrentTab) != tab && GET(HGTabCount) == 1);
+    uint64_t other = GET(HGCurrentTab);
     INPUT("창 간 편집");
-    CHECK(hg_use_window(app,0) && GET(23) == tab);
+    CHECK(hg_use_window(app,0) && GET(HGCurrentTab) == tab);
     CHECK([body(app) hasSuffix:@"창 간 편집"]);
-    KEY(6,0);
+    KEY(HGUndo,HGNoArgument);
     CHECK(hg_use_window(app,child) && ![body(app) hasSuffix:@"창 간 편집"]);
-    KEY(7,0);
+    KEY(HGRedo,HGNoArgument);
     CHECK([body(app) hasSuffix:@"창 간 편집"]);
-    KEY(140,0);
+    KEY(HGSave,HGNoArgument);
     CHECK(!hg_drop_tab(app,other,UINT64_MAX,450,200));
-    CHECK(GET(24) == 1 && GET(21) == child);
+    CHECK(GET(HGTabCount) == 1 && GET(HGWindowID) == child);
     CHECK(!hg_drop_tab(app,other,0,450,200));
-    CHECK(GET(24) == 1 && GET(21) == child && GET(23) == other);
+    CHECK(GET(HGTabCount) == 1 && GET(HGWindowID) == child && GET(HGCurrentTab) == other);
     CHECK(hg_drop_tab(app,other,0,home[0],home[1]));
-    CHECK(GET(24) == 0 && GET(22) == 0);
-    KEY(38,0);
+    CHECK(GET(HGTabCount) == 0 && GET(HGWindowTarget) == 0);
+    KEY(HGCancelDrag,HGNoArgument);
     CHECK(hg_close_window(app,child));
-    CHECK(GET(21) == 0 && GET(24) == count + 1 && GET(23) == other);
+    CHECK(GET(HGWindowID) == 0 && GET(HGTabCount) == count + 1 && GET(HGCurrentTab) == other);
     CHECK(!hg_use_window(app,child));
-    KEY(270,0);
-    uint64_t detached = GET(22);
+    KEY(HGDetachTab,HGNoArgument);
+    uint64_t detached = GET(HGWindowTarget);
     CHECK(detached && detached != UINT64_MAX);
-    KEY(38,0);
-    CHECK(hg_use_window(app,detached) && GET(23) == other);
-    KEY(270,0);
-    KEY(38,0);
+    KEY(HGCancelDrag,HGNoArgument);
+    CHECK(hg_use_window(app,detached) && GET(HGCurrentTab) == other);
+    KEY(HGDetachTab,HGNoArgument);
+    KEY(HGCancelDrag,HGNoArgument);
     CHECK(hg_close_window(app,detached));
-    CHECK(GET(23) == other && GET(24) == count + 1);
-    KEY(101,other);
-    CHECK(GET(24) == count);
-    KEY(272,0);
-    CHECK(GET(24) == count + 1 && GET(23) == other && GET(9) == original);
-    KEY(101,other);
-    CHECK(GET(24) == count);
-    KEY(100,original);
-    KEY(140,0);
+    CHECK(GET(HGCurrentTab) == other && GET(HGTabCount) == count + 1);
+    KEY(HGCloseTab,other);
+    CHECK(GET(HGTabCount) == count);
+    KEY(HGReopenTab,HGNoArgument);
+    CHECK(GET(HGTabCount) == count + 1 && GET(HGCurrentTab) == other && GET(HGDocument) == original);
+    KEY(HGCloseTab,other);
+    CHECK(GET(HGTabCount) == count);
+    KEY(HGOpenDocument,original);
+    KEY(HGSave,HGNoArgument);
 }
 
 static void checkChoices(uint64_t app, NSArray<NSNumber *> *ids) {
@@ -165,7 +167,7 @@ static void checkChoices(uint64_t app, NSArray<NSNumber *> *ids) {
 // Each row reads its name, then its role. Only the window's own organization
 // starts highlighted, and nothing follows the last choice.
 static void checkMenu(uint64_t app, NSArray<NSNumber *> *ids) {
-    NSDictionary *heading = part(app,611,0,nil);
+    NSDictionary *heading = part(app,HGPaneItem,0,nil);
     CHECK(heading && [heading[@"label"] isEqualToString:@"이 창의 조직"] && ![heading[@"enabled"] boolValue]);
     NSArray *names = @[@"개인, ", @"기획, ", @"외부, "], *roles = @[@"내 계정", @"멤버", @"게스트"];
     for (NSUInteger i = 0; i < 3; ++i) {
@@ -175,7 +177,7 @@ static void checkMenu(uint64_t app, NSArray<NSNumber *> *ids) {
         CHECK([row[@"label"] containsString:roles[i]]);
         CHECK([row[@"selected"] boolValue] == (id == organization(app)));
     }
-    CHECK(!part(app,611,4,nil));
+    CHECK(!part(app,HGPaneItem,4,nil));
 }
 
 static uint64_t number(uint64_t app, NSString *key) { return [test_window(app)[key] unsignedLongLongValue]; }
@@ -184,14 +186,14 @@ static uint64_t number(uint64_t app, NSString *key) { return [test_window(app)[k
 // starts again the way the host starts it (op 32).
 static void relaunch(uint64_t app, uint64_t saved) {
     CHECK(test_restart(saved));
-    KEY(32,0);
-    CHECK(GET(10) && GET(27) == UINT64_MAX);
+    KEY(HGStart,HGNoArgument);
+    CHECK(GET(HGReady) && GET(HGPanelOwner) == UINT64_MAX);
 }
 
 // Without a confirmed choice the window keeps every choice and shows no
 // workspace, tree or document. Only then does the menu open by itself.
 static void checkUnchosen(uint64_t app, NSArray<NSNumber *> *ids) {
-    CHECK(!organization(app) && !number(app,@"space") && !number(app,@"tree") && !GET(9) && !GET(14));
+    CHECK(!organization(app) && !number(app,@"space") && !number(app,@"tree") && !GET(HGDocument) && !GET(HGWritable));
     checkChoices(app,ids);
     CHECK(menuOpen(app));
     checkMenu(app,ids);
@@ -202,24 +204,24 @@ static void testFirstChoice(uint64_t app, NSArray<NSNumber *> *ids, uint64_t col
     uint64_t personal = ids[0].unsignedLongLongValue;
     relaunch(app,1);
     checkUnchosen(app,ids);
-    KEY(5,0);
+    KEY(HGCancel,HGNoArgument);
     CHECK(!menuOpen(app) && !organization(app));
-    REFUSED(100,shared,0);
-    REFUSED(115,collection,1);
+    REFUSED(HGOpenDocument,shared,0);
+    REFUSED(HGNewDocument,collection,HGCreateNumbered);
     // Esc confirmed nothing, so the next restore finds no choice either. The
     // regular timer reloads that list and the menu stays closed.
     CHECK(test_restart(0));
     for (int i = 0; i < 20; ++i) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-        (void)hg_action(app,30,0,0,0,0,0,0,NULL,0);
-        CHECK(!menuOpen(app) && !organization(app) && !number(app,@"tree") && !GET(9));
+        (void)hg_action(app,HGPoll,0,0,0,0,0,0,NULL,0);
+        CHECK(!menuOpen(app) && !organization(app) && !number(app,@"tree") && !GET(HGDocument));
     }
-    click(app,part(app,750,0,nil));
+    click(app,part(app,HGOrganizationMenu,0,nil));
     checkMenu(app,ids);
     click(app,menuRow(app,personal));
     settle(app,personal);
-    uint64_t space = number(app,@"space"), shown = GET(9);
-    CHECK(space && shown && lists(app,shown) && lists(app,shared) && GET(14) && !menuOpen(app));
+    uint64_t space = number(app,@"space"), shown = GET(HGDocument);
+    CHECK(space && shown && lists(app,shown) && lists(app,shared) && GET(HGWritable) && !menuOpen(app));
     // Op 754 remembered the choice: the next start opens it without the menu.
     relaunch(app,0);
     CHECK(organization(app) == personal && number(app,@"space") == space && lists(app,shared) && !menuOpen(app));
@@ -233,117 +235,117 @@ static void testFirstChoice(uint64_t app, NSArray<NSNumber *> *ids, uint64_t col
 
 // The fixture has no server, so switches use the cached copies as offline.
 void test_window_organizations(uint64_t app, uint64_t collection) {
-    SEND(115,collection,1,"");
-    uint64_t shared = GET(9);
+    SEND(HGNewDocument,collection,HGCreateNumbered,"");
+    uint64_t shared = GET(HGDocument);
     INPUT("개인 공통 문구");
-    KEY(140,0);
+    KEY(HGSave,HGNoArgument);
     NSArray<NSNumber *> *ids = test_organizations();
     uint64_t personal = ids[0].unsignedLongLongValue, plan = ids[1].unsignedLongLongValue;
     uint64_t guest = ids[2].unsignedLongLongValue, planned = ids[3].unsignedLongLongValue;
     settle(app,personal);
-    CHECK(GET(9) == shared && lists(app,shared) && !lists(app,planned));
+    CHECK(GET(HGDocument) == shared && lists(app,shared) && !lists(app,planned));
     checkChoices(app,ids);
-    KEY(271,0);
-    uint64_t child = GET(22);
+    KEY(HGDuplicateWindow,HGNoArgument);
+    uint64_t child = GET(HGWindowTarget);
     CHECK(child && child != UINT64_MAX);
-    KEY(38,0);
-    CHECK(hg_use_window(app,child) && organization(app) == personal && GET(9) == shared && GET(24) == 1);
-    uint64_t childTab = GET(23);
-    CHECK(hg_use_window(app,0) && GET(9) == shared);
-    uint64_t tab = GET(23), tabs = GET(24);
-    SEND(1,2,0,"");
+    KEY(HGCancelDrag,HGNoArgument);
+    CHECK(hg_use_window(app,child) && organization(app) == personal && GET(HGDocument) == shared && GET(HGTabCount) == 1);
+    uint64_t childTab = GET(HGCurrentTab);
+    CHECK(hg_use_window(app,0) && GET(HGDocument) == shared);
+    uint64_t tab = GET(HGCurrentTab), tabs = GET(HGTabCount);
+    SEND(HGSelect,2,0,"");
     // The picker lists every organization. Toggling, Esc and the checked row
     // close it without a switch, keeping the tab and caret.
-    click(app,part(app,750,0,nil));
+    click(app,part(app,HGOrganizationMenu,0,nil));
     checkMenu(app,ids);
-    KEY(750,0);
-    CHECK(!menuOpen(app) && organization(app) == personal && GET(23) == tab && GET(0) == 2);
-    click(app,part(app,750,0,nil));
+    KEY(HGOrganizationMenu,HGNoArgument);
+    CHECK(!menuOpen(app) && organization(app) == personal && GET(HGCurrentTab) == tab && GET(HGSelectionStart) == 2);
+    click(app,part(app,HGOrganizationMenu,0,nil));
     CHECK(menuOpen(app));
-    KEY(5,0);
-    CHECK(!menuOpen(app) && organization(app) == personal && GET(23) == tab && GET(0) == 2);
-    click(app,part(app,750,0,nil));
+    KEY(HGCancel,HGNoArgument);
+    CHECK(!menuOpen(app) && organization(app) == personal && GET(HGCurrentTab) == tab && GET(HGSelectionStart) == 2);
+    click(app,part(app,HGOrganizationMenu,0,nil));
     click(app,menuRow(app,personal));
-    CHECK(!menuOpen(app) && organization(app) == personal && GET(23) == tab && GET(0) == 2);
-    CHECK(GET(27) == UINT64_MAX);
+    CHECK(!menuOpen(app) && organization(app) == personal && GET(HGCurrentTab) == tab && GET(HGSelectionStart) == 2);
+    CHECK(GET(HGPanelOwner) == UINT64_MAX);
     // An identifier outside the choices fails and keeps the window as it was.
-    REFUSED(751,planned,0);
-    CHECK(organization(app) == personal && GET(23) == tab && GET(9) == shared && GET(27) == UINT64_MAX);
+    REFUSED(HGChooseOrganization,planned,0);
+    CHECK(organization(app) == personal && GET(HGCurrentTab) == tab && GET(HGDocument) == shared && GET(HGPanelOwner) == UINT64_MAX);
     // Only the main window moves. Its tabs, explorer, search and creation follow.
-    click(app,part(app,750,0,nil));
+    click(app,part(app,HGOrganizationMenu,0,nil));
     click(app,menuRow(app,plan));
     settle(app,plan);
-    CHECK([test_window(app)[@"space"] unsignedLongLongValue] && GET(9) == planned);
+    CHECK([test_window(app)[@"space"] unsignedLongLongValue] && GET(HGDocument) == planned);
     CHECK([body(app) isEqualToString:@"기획 공통 문구"] && lists(app,planned) && !lists(app,shared));
-    uint64_t planTab = GET(23), planTabs = GET(24);
+    uint64_t planTab = GET(HGCurrentTab), planTabs = GET(HGTabCount);
     CHECK(planTab != tab && planTab != childTab);
-    REFUSED(100,shared,0);
-    REFUSED(115,collection,1);
-    KEY(112,0);
+    REFUSED(HGOpenDocument,shared,0);
+    REFUSED(HGNewDocument,collection,HGCreateNumbered);
+    KEY(HGSearch,HGNoArgument);
     INPUT("공통 문구");
-    for (int i = 0; i < 300 && !GET(86); ++i) {
+    for (int i = 0; i < 300 && !GET(HGFindResultCount); ++i) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-        (void)hg_action(app,30,0,0,0,0,0,0,NULL,0);
+        (void)hg_action(app,HGPoll,0,0,0,0,0,0,NULL,0);
     }
-    CHECK(GET(86) == 1);
-    KEY(5,0);
-    CHECK(!GET(13) && GET(9) == planned && GET(23) == planTab && GET(24) == planTabs);
+    CHECK(GET(HGFindResultCount) == 1);
+    KEY(HGCancel,HGNoArgument);
+    CHECK(!GET(HGField) && GET(HGDocument) == planned && GET(HGCurrentTab) == planTab && GET(HGTabCount) == planTabs);
     double mainPoint[2], childPoint[2];
     tabPoint(app,planTab,mainPoint);
     // The secondary window still edits and creates in the personal organization.
-    CHECK(hg_use_window(app,child) && organization(app) == personal && GET(23) == childTab);
-    CHECK(GET(9) == shared && lists(app,shared) && !lists(app,planned));
+    CHECK(hg_use_window(app,child) && organization(app) == personal && GET(HGCurrentTab) == childTab);
+    CHECK(GET(HGDocument) == shared && lists(app,shared) && !lists(app,planned));
     tabPoint(app,childTab,childPoint);
     CHECK(!hg_drop_tab(app,childTab,0,mainPoint[0],mainPoint[1]));
-    CHECK(GET(21) == child && GET(23) == childTab && GET(24) == 1);
-    KEY(14,3);
+    CHECK(GET(HGWindowID) == child && GET(HGCurrentTab) == childTab && GET(HGTabCount) == 1);
+    KEY(HGMove,HGMoveDocumentEnd);
     INPUT(" 보조 편집");
-    SEND(115,collection,1,"");
-    uint64_t created = GET(9);
-    CHECK(created != shared && created != planned && GET(24) == 2 && lists(app,created));
-    KEY(101,0);
-    CHECK(GET(9) == shared && GET(23) == childTab);
-    KEY(140,0);
-    CHECK(!GET(11));
-    CHECK(hg_use_window(app,0) && organization(app) == plan && GET(23) == planTab && GET(9) == planned);
+    SEND(HGNewDocument,collection,HGCreateNumbered,"");
+    uint64_t created = GET(HGDocument);
+    CHECK(created != shared && created != planned && GET(HGTabCount) == 2 && lists(app,created));
+    KEY(HGCloseTab,HGNoArgument);
+    CHECK(GET(HGDocument) == shared && GET(HGCurrentTab) == childTab);
+    KEY(HGSave,HGNoArgument);
+    CHECK(!GET(HGDirty));
+    CHECK(hg_use_window(app,0) && organization(app) == plan && GET(HGCurrentTab) == planTab && GET(HGDocument) == planned);
     CHECK(!hg_drop_tab(app,planTab,child,childPoint[0],childPoint[1]));
-    CHECK(GET(21) == 0 && GET(23) == planTab && GET(24) == planTabs);
+    CHECK(GET(HGWindowID) == 0 && GET(HGCurrentTab) == planTab && GET(HGTabCount) == planTabs);
     // A new window starts in its source's organization and never switches alone.
-    KEY(271,0);
-    uint64_t copy = GET(22);
+    KEY(HGDuplicateWindow,HGNoArgument);
+    uint64_t copy = GET(HGWindowTarget);
     CHECK(copy && copy != UINT64_MAX && copy != child);
-    KEY(38,0);
-    CHECK(hg_use_window(app,copy) && organization(app) == plan && GET(9) == planned);
-    CHECK(hg_close_window(app,copy) && GET(21) == 0 && organization(app) == plan);
+    KEY(HGCancelDrag,HGNoArgument);
+    CHECK(hg_use_window(app,copy) && organization(app) == plan && GET(HGDocument) == planned);
+    CHECK(hg_close_window(app,copy) && GET(HGWindowID) == 0 && organization(app) == plan);
     // An empty guest organization offers no space, document or creation target.
     // The regular state poll keeps it usable without a bound workspace.
-    KEY(751,guest);
+    KEY(HGChooseOrganization,guest);
     settle(app,guest);
-    (void)hg_action(app,30,0,0,0,0,0,0,NULL,0);
+    (void)hg_action(app,HGPoll,0,0,0,0,0,0,NULL,0);
     NSDictionary *empty = test_window(app);
-    CHECK(GET(10) && [empty[@"organization"] unsignedLongLongValue] == guest);
-    CHECK(![empty[@"space"] unsignedLongLongValue] && ![empty[@"documents"] count] && !GET(9));
-    REFUSED(115,collection,1);
+    CHECK(GET(HGReady) && [empty[@"organization"] unsignedLongLongValue] == guest);
+    CHECK(![empty[@"space"] unsignedLongLongValue] && ![empty[@"documents"] count] && !GET(HGDocument));
+    REFUSED(HGNewDocument,collection,HGCreateNumbered);
     // Back home by a real click from the empty organization, which is checked.
     // Layout and caret return with the other window's edit and undo.
-    click(app,part(app,750,0,nil));
+    click(app,part(app,HGOrganizationMenu,0,nil));
     checkMenu(app,ids);
     click(app,menuRow(app,personal));
     settle(app,personal);
-    CHECK(GET(23) == tab && GET(24) == tabs && GET(9) == shared && GET(0) == 2);
+    CHECK(GET(HGCurrentTab) == tab && GET(HGTabCount) == tabs && GET(HGDocument) == shared && GET(HGSelectionStart) == 2);
     CHECK([body(app) hasSuffix:@" 보조 편집"]);
-    KEY(6,0);
+    KEY(HGUndo,HGNoArgument);
     CHECK(![body(app) hasSuffix:@" 보조 편집"]);
-    KEY(7,0);
+    KEY(HGRedo,HGNoArgument);
     CHECK([body(app) hasSuffix:@" 보조 편집"]);
-    KEY(140,0);
+    KEY(HGSave,HGNoArgument);
     // In the same organization again, the secondary tab merges back.
     tabPoint(app,tab,mainPoint);
     CHECK(hg_use_window(app,child) && organization(app) == personal);
     CHECK(hg_drop_tab(app,childTab,0,mainPoint[0],mainPoint[1]));
-    CHECK(GET(24) == 0 && GET(22) == 0);
-    KEY(38,0);
+    CHECK(GET(HGTabCount) == 0 && GET(HGWindowTarget) == 0);
+    KEY(HGCancelDrag,HGNoArgument);
     CHECK(hg_close_window(app,child));
-    CHECK(GET(21) == 0 && GET(24) == tabs + 1 && organization(app) == personal);
+    CHECK(GET(HGWindowID) == 0 && GET(HGTabCount) == tabs + 1 && organization(app) == personal);
     testFirstChoice(app,ids,collection,shared);
 }

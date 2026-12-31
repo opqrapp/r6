@@ -18,9 +18,9 @@ priv fn paste_indent(text: str) -> (u64, u64) {
     (bytes, levels)
 }
 
-priv fn replace_rows(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -> u64 {
+priv fn replace_rows(mut tree: Tree, op: TreeEdit, start: u64, end: u64, text: str) -> u64 {
     let id = tree.rows[start].id
-    if op == 1 && start == end && !text.contains("\n") {
+    if op == .Replace && start == end && !text.contains("\n") {
         if !valid_text(text, tree.rows[start].style) || tree.rows[start].text == text { return 0 }
         tree.rows[start].text = text.clone()
         return id
@@ -28,16 +28,16 @@ priv fn replace_rows(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -
 
     let depth = tree.rows[start].depth
     let parts = std.text.split_views(text, "\n")
-    if (op == 2 || op == 18) && parts.len() != 2 { return 0 }
-    if op == 2 && parts[0].is_empty() && !parts[1].is_empty() {
+    if (op == .Split || op == .SplitChild) && parts.len() != 2 { return 0 }
+    if op == .Split && parts[0].is_empty() && !parts[1].is_empty() {
         if !valid_text(parts[1], tree.rows[start].style) { return 0 }
         if insert_empty(mut tree, start, depth) == 0 { return 0 }
         tree.rows[start + 1].text = parts[1].to_owned()
         return id
     }
 
-    let paste_rows = op == 17
-    let paste = op == 16 || paste_rows
+    let paste_rows = op == .PasteRows
+    let paste = op == .Paste || paste_rows
     let count = if paste_rows { 0 } else { end - start + 1 }
     let keep = std.num.min(count, parts.len())
     for i in 0..parts.len() {
@@ -49,7 +49,7 @@ priv fn replace_rows(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -
     if added > u64.MAX - first_id { return 0 }
     let n = tree.rows.len()
     let at = if paste_rows { start }
-             else if op == 2 || op == 1 { after(tree.rows, end) }
+             else if op == .Split || op == .Replace { after(tree.rows, end) }
              else { end + 1 }
     // A replacement ending at the next row keeps that row in place. Extra
     // lines before an existing child must not become the child's new parent.
@@ -62,17 +62,17 @@ priv fn replace_rows(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -
             let indent = paste_indent(parts[i])
             skip = indent.0
             level = if i == 0 { depth } else { std.num.min(depth + indent.1, level + 1) }
-        } else if op == 18 && i == 1 {
+        } else if op == .SplitChild && i == 1 {
             level = depth + 1
         } else if i < keep {
             level = tree.rows[start + i].depth
         }
-        if before_children && i >= keep && (op == 16 || op == 20) {
+        if before_children && i >= keep && (op == .Paste || op == .ReplaceParagraphs) {
             level = std.num.max(level, tree.rows[end].depth + 1)
         }
         // A pasted indent can move the last retained parent. Shift the
         // untouched descendants with it before inserting any additional rows.
-        if op == 16 && before_children && i + 1 == count && level != tree.rows[end].depth {
+        if op == .Paste && before_children && i + 1 == count && level != tree.rows[end].depth {
             let base = tree.rows[end].depth
             let stop = after(tree.rows, end)
             for child in end + 1..stop {

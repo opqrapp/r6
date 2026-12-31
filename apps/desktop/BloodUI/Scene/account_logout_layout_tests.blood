@@ -15,12 +15,12 @@ test "logout stores each open workspace's layout from its own window, then signs
         let other = std.text.show(app.windows[0].shell.catalog.selected)
         assert !app.settings_read
         // This window stores organization 8, then the other window organization 9 in its binding.
-        expect_store(23, 0, 0, "")
-        expect_store(752, 9, 13, other)
-        expect_store(23, 0, 0, "")
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.BindWindow, 9, .Value(13), other)
+        expect_store(.LoadPreferences, 0, .None, "")
         // This window is bound again before op 29 signs its account out.
-        expect_store(752, 8, 11, own)
-        expect_store(29, 0, 0, "logout")
+        expect_store(.BindWindow, 8, .Value(11), own)
+        expect_store(.Logout, 0, .None, "logout")
         assert logout_account(mut app)
         assert StoreScript.finish() == 0 && app.waiting && app.windows.is_empty()
         assert app.shell.message == "로그아웃 중입니다."
@@ -36,13 +36,13 @@ test "logout sends no op 29 when binding this window again brings another accoun
         let window = app.windows[0].id
         let own = std.text.show(app.shell.catalog.selected)
         let other = std.text.show(app.windows[0].shell.catalog.selected)
-        expect_store(23, 0, 0, "")
-        expect_store(752, 9, 13, other)
-        expect_store(23, 0, 0, "")
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.BindWindow, 9, .Value(13), other)
+        expect_store(.LoadPreferences, 0, .None, "")
         // The workspace changed meanwhile ("2"), so this window reads its list again.
-        expect_store(752, 8, 11, own)
+        expect_store(.BindWindow, 8, .Value(11), own)
         reply_store("2")
-        expect_store(1, 0, 0, "")
+        expect_store(.Catalog, 0, .None, "")
         reply_store(r#"{"workspace":"개인","selected":2,"entries":[{"id":2,"parent":0,"kind":1,"name":"오늘 할 일"}],"activeSpace":11,"activeOrganization":8,"account":"other@example.invalid","badge":{"key":"other"}}"#)
         assert !logout_account(mut app)
         assert StoreScript.finish() == 0 && app.ready && !app.waiting && app.window == 0

@@ -1,18 +1,18 @@
 namespace outline
 
 priv fn request_recovery(mut app: Editor, path: str) -> bool needs { Store } {
-    if app.panel_pending || app.shell.field != 0 || app.switching {
+    if app.panel_pending || app.shell.field != .Idle || app.switching {
         app.shell.message = "진행 중인 작업을 마친 후 다시 시도하세요."
         return false
     }
     if path.is_empty() {
-        let (ok, folder) = request(643, 0, 0, "")
+        let (ok, folder) = request(.RecoveryFolder, 0, .None, "")
         if !ok { app.shell.message = move folder; return false }
-        return set_effect(mut app, 145, folder)
+        return set_effect(mut app, .Sync, folder)
     }
     if !app.shell.catalog.synced || !path.starts_with("/") { return false }
     app.shell.sidebar = 10
-    return panel_action(mut app, 145, 0, path)
+    return panel_action(mut app, .Sync, 0, path)
 }
 
 // Inactive packages contribute only their live tab titles to the catalog.
@@ -32,7 +32,7 @@ priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     reveal_active_space(mut app.shell)
     app.shell.catalog.selected = selected
     app.shell.files = ExplorerSelection {}
-    if app.shell.find.ticket != 0 { let _ = request(52, app.window, 0, "") }
+    if app.shell.find.ticket != 0 { let _ = request(.CancelSearch, app.window, .Cancel(.Clear), "") }
     reset_find_space(mut app.shell)
     app.shell.results.clear()
     app.shell.rows.clear()
@@ -51,10 +51,10 @@ priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     // The first workspace since an empty launch brings the device-wide rules and font.
     if !app.settings_read && !app.shell.file && !no_workspace(app.shell.catalog) { read_device_settings(mut app) }
     // Pinned branches and favorites are the bound workspace's own, not the ones left.
-    if !app.shell.file && !no_workspace(app.shell.catalog) { let _ = branch_pins(mut app, 69, 0) }
+    if !app.shell.file && !no_workspace(app.shell.catalog) { let _ = branch_pins(mut app, .ListPins, 0) }
     // Unread conversations are counted per workspace. Invitations are the account's.
     app.shell.unread_count = 0
-    let (ok, data) = request(13, 0, 0, "")
+    let (ok, data) = request(.Poll, 0, .None, "")
     app.writable = false
     if ok && (try std.json.decode<State>(data)) is .Ok(info) {
         app.writable = info.writable && !no_workspace(app.shell.catalog)
@@ -70,7 +70,7 @@ priv fn follow_tab_store(mut app: Editor) -> bool needs { Store } {
     if app.shell.file || id == 0 || !other_space(app.shell, id) { return true }
     if app.switching || !save_all(mut app) { return false }
     preferences(mut app, true)
-    let (ok, data) = request(60, id, 0, "")
+    let (ok, data) = request(.FollowTab, id, .None, "")
     if !ok {
         app.shell.message = move data
         app.writable = false
@@ -96,7 +96,7 @@ priv fn show_empty_workspace(mut s: Shell, skip_reveal: bool) -> bool {
 }
 
 priv fn switch_workspace(mut app: Editor, jump: u64, skip_reveal: bool) -> bool needs { Store } {
-    let (ok, data) = request(1, 0, 0, "")
+    let (ok, data) = request(.Catalog, 0, .None, "")
     if !ok { app.shell.message = move data; return false }
     let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return false }
     if foreign_catalog(app, catalog) { return keep_organization(mut app) }
@@ -109,7 +109,7 @@ priv fn switch_workspace(mut app: Editor, jump: u64, skip_reveal: bool) -> bool 
     let existing = local_tab(app.shell, id)
     if existing != 0 {
         if !select_tab(mut app.shell, existing) { return false }
-    } else if !shell_command(mut app.shell, 100, id, 0) { return false }
+    } else if !shell_command(mut app.shell, .OpenDocument, value_arg(id), .None) { return false }
     refresh_open_search(mut app)
     true
 }

@@ -31,14 +31,14 @@ test "a receiver showing another workspace of the organization hits its own fold
     let e = scope_drop_event(mut app, 22)
     assert explorer_drag_event(mut app, e) == .Some(true)
     let .Some(h) = app.shell.files.drag.target else { assert false; return }
-    assert h.op == 670 && h.a == 12 && h.b == 21 && list_cursor(app) == 3
+    assert h.op == .DropSpace && h.a == .Value(12) && h.b == .Value(21) && list_cursor(app) == 3
     assert app.shell.catalog.activeSpace == 11 && app.shell.catalog.entries.len() == 4 && app.shell.catalog.selected == 2
     assert app.windows[0].shell.catalog.entries.is_empty() && app.windows[0].shell.catalog.selected == 22
     assert app.scopes[0].catalog.entries.len() == 2 && app.scopes[0].catalog.selected == 21
     let incoming = app.windows[0].shell.files.drag.clone()
     assert incoming.workspace == "기록" && incoming.active_space == 12 && incoming.source_space == 11
-    let .Some(drop) = receiving_review(mut app, g, Event { op: 22, ..e }) else { assert false; return }
-    assert drop.a == 12 && drop.b == 21 && needs_source_confirmation(app, app.windows[0].id)
+    let .Some(drop) = receiving_review(mut app, g, Event { op: .MouseUp, ..e }) else { assert false; return }
+    assert drop.a == .Value(12) && drop.b == .Value(21) && needs_source_confirmation(app, app.windows[0].id)
     let .Ok(request) = try std.json.decode<SpaceDropRequest>(space_review(app, drop)) else { assert false; return }
     assert request.source == 11 && request.folder == 21 && request.window == app.window && request.items.len() == 1
     clear_list_drag(mut app)
@@ -67,7 +67,7 @@ test "another organization, a missing or unbound scope and a workspace-less rece
         assert explorer_drag_event(mut app, e) == .Some(true)
         assert app.shell.files.drag.target.is_none() && list_cursor(app) == 5
         assert app.windows[0].shell.files.drag.mode == 0
-        assert receiving_review(mut app, g, Event { op: 22, ..e }).is_none()
+        assert receiving_review(mut app, g, Event { op: .MouseUp, ..e }).is_none()
         clear_list_drag(mut app)
         assert app.window_target == u64.MAX && app.grip.is_none()
     }
@@ -82,7 +82,7 @@ test "a receiver folder that changed, lost transfer or became private after the 
         if reason == 1 { app.scopes[0].catalog.entries[0].kind = 1 }
         if reason == 2 { app.scopes[0].catalog.spaces[1].canTransfer = false }
         if reason == 3 { app.scopes[0].catalog.entries[0].personal = true }
-        assert receiving_review(mut app, g, Event { op: 22, ..e }).is_none()
+        assert receiving_review(mut app, g, Event { op: .MouseUp, ..e }).is_none()
         clear_list_drag(mut app)
         assert app.windows[0].shell.files.drag.mode == 0 && app.scopes[0].catalog.entries.len() == 2
         assert app.window_target == u64.MAX && app.grip.is_none() && app.focused

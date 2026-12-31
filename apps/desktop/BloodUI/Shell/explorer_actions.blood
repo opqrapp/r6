@@ -1,16 +1,16 @@
 namespace outline
 
-priv struct NameDraft { op: u64, id: u64, name: str }
+priv struct NameDraft { op: CommandOp, id: u64, name: str }
 
 priv fn import_folder(s: Shell) -> u64 {
-    if s.spaceTree.headerOp == 664 || s.spaceTree.selectedSpace != 0 { return 0 }
+    if s.spaceTree.headerOp == .SpaceHeader || s.spaceTree.selectedSpace != 0 { return 0 }
     let target = if s.files.focused { s.files.lead } else { s.catalog.selected }
     let .Some(i) = entry_index(s.catalog, target) else { return 0 }
     let entry: view Entry = s.catalog.entries[i]
     if entry.kind == 2 { entry.id } else { entry.parent }
 }
 
-priv fn draft_index(s: Shell, op: u64, id: u64) -> Option<u64> {
+priv fn draft_index(s: Shell, op: CommandOp, id: u64) -> Option<u64> {
     for i in 0..s.drafts.len() {
         if s.drafts[i].op == op && s.drafts[i].id == id { return .Some(i) }
     }
@@ -21,8 +21,8 @@ priv fn draft_index(s: Shell, op: u64, id: u64) -> Option<u64> {
 // submission dismiss it without leaving an entry in the workspace.
 priv fn blur_field(mut s: Shell) {
     suspend_attachment(mut s)
-    if s.field >= 115 && s.field <= 117 && !s.query.trim().is_empty() {
-        if s.field != 117 || s.query != document_name(s, s.target) {
+    if is_entry_name_op(s.field) && !s.query.trim().is_empty() {
+        if s.field != .Rename || s.query != document_name(s, s.target) {
             let draft = NameDraft { op: s.field, id: s.target, name: s.query.clone() }
             if draft_index(s, s.field, s.target) is .Some(i) { s.drafts[i] = move draft }
             else { s.drafts.push(move draft) }
@@ -43,7 +43,7 @@ priv fn reveal_parent(mut s: Shell, id: u64) {
 
 priv fn explorer_at(frame: ShellFrame, x: f64, y: f64) -> u64 {
     for item in frame.entries {
-        if within(item.rect, x, y) { return item.a }
+        if within(item.rect, x, y) { return arg_value(item.a) }
     }
     0
 }
@@ -72,32 +72,32 @@ priv fn active_drop(s: Shell, f: ShellFrame, list: Box, x: f64, y: f64, across: 
     let target = 0u64
     let rect = inset_box(list, 3.0)
     if id == 0 {
-        if s.field != 0 || shell_hit(f, x, y).is_some() || dock_offset(s, 1) < list_limit(s, 1, list) {
+        if s.field != .Idle || shell_hit(f, x, y).is_some() || dock_offset(s, 1) < list_limit(s, 1, list) {
             return .None
         }
         // Only trailing empty space can act as a root drop. A gap above
         // another workspace cannot silently redirect to the active one.
         for hit in f.hits {
-            if hit.op == 664 && hit.rect.y > y { return .None }
+            if hit.op == .SpaceHeader && hit.rect.y > y { return .None }
         }
     } else {
         let i = entry_index(s.catalog, id)?
         if !across && s.catalog.entries[i].kind != 2 { return .None }
         target = preview_parent(s.catalog.entries, id)?
         for hit in f.entries {
-            if hit.a != id && hit.a != target { continue }
+            if arg_value(hit.a) != id && arg_value(hit.a) != target { continue }
             rect = tree_surface(hit.rect)
-            if hit.a == target { break }
+            if arg_value(hit.a) == target { break }
         }
     }
     if target == 0 {
         for hit in f.hits {
-            if hit.op != 664 || hit.a != s.catalog.activeSpace { continue }
+            if hit.op != .SpaceHeader || arg_value(hit.a) != s.catalog.activeSpace { continue }
             rect = tree_surface(hit.rect)
             break
         }
     }
-    .Some(Hit { op: 670, a: s.catalog.activeSpace, b: target, rect })
+    .Some(Hit { op: .DropSpace, a: value_arg(s.catalog.activeSpace), b: value_arg(target), rect })
 }
 
 // SidebarFileDrag permits Option copies and batches only across spaces.
@@ -109,14 +109,14 @@ priv fn explorer_drop(s: Shell, frame: ShellFrame, source: u64, x: f64, y: f64, 
     let from = if drag.mode == 1 { drag.source_space } else { s.catalog.activeSpace }
     let dest = if space_drop(s, frame, x, y) is .Some(h) { h }
                else { active_drop(s, frame, list, x, y, from != s.catalog.activeSpace)? }
-    if from != dest.a {
-        if drag.sources.len() > 1024 || !transfer_allowed(s, from) || !transfer_allowed(s, dest.a) { return .None }
-        if dest.b != 0 && private_target(s, dest.a, dest.b) { return .None }
+    if from != arg_value(dest.a) {
+        if drag.sources.len() > 1024 || !transfer_allowed(s, from) || !transfer_allowed(s, arg_value(dest.a)) { return .None }
+        if arg_value(dest.b) != 0 && private_target(s, arg_value(dest.a), arg_value(dest.b)) { return .None }
         return .Some(dest)
     }
     if from != s.catalog.activeSpace || copy || drag.sources.len() > 1 { return .None }
     if from != 0 && !can_organize_space(s, from) { return .None }
-    let target = dest.b
+    let target = arg_value(dest.b)
     let i = entry_index(s.catalog, source)?
     let entry: view Entry = s.catalog.entries[i]
     if entry.parent == u64.MAX || entry.parent == target { return .None }
@@ -132,5 +132,5 @@ priv fn explorer_drop(s: Shell, frame: ShellFrame, source: u64, x: f64, y: f64, 
         parent = s.catalog.entries[j].parent
     }
     if parent != 0 { return .None }
-    .Some(Hit { rect: dest.rect, op: 137, a: source, b: target })
+    .Some(Hit { rect: dest.rect, op: .MoveEntry, a: value_arg(source), b: value_arg(target) })
 }

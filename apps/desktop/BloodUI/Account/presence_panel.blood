@@ -159,7 +159,7 @@ priv fn participant_activity(activity: str) -> str {
 
 priv fn presence_panel(b: Backend, document: u64, query: PanelRequest) -> str needs { AuthHost } fails { Issue } {
     let state = b.auth.presence
-    if query.command != 0 || document == 0 || document != state.document || b.phase != "ready" || b.offline || b.paused {
+    if query.command != .Idle || document == 0 || document != state.document || b.phase != "ready" || b.offline || b.paused {
         return remote_rows([PanelRow { title: "동기화된 문서를 열어 주세요.", detail: "개인 문서에서는 접속 상태를 공유하지 않습니다." }])
     }
     if !state.status.is_empty() { return remote_rows([PanelRow { title: state.status.clone() }]) }
@@ -176,9 +176,9 @@ priv fn presence_panel(b: Backend, document: u64, query: PanelRequest) -> str ne
                 if cursor.client != client { continue }
                 let action = if state.session.selection.following == client { "따라가기 해제" } else { "따라가기" }
                 row.detail.push(" · ${cursor.endOffset + 1}열 · $action")
-                row.op = 294
-                row.a = client
-                row.b = document
+                row.op = .FollowPeer
+                row.a = value_arg(client)
+                row.b = value_arg(document)
                 break
             }
         }

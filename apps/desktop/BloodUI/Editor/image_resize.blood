@@ -22,7 +22,7 @@ priv fn image_down(mut app: Editor, index: u64, e: Event, y: f64) -> bool {
         let (_, height) = picture_size(photo, width)
         if x < left || x >= left + width || y < bottom - height - 24.0 || y >= bottom { continue }
         if e.a >= 2 {
-            app.effect = 201
+            app.effect = .OpenToken
             app.payload = std.text.show(label.scalar)
             return true
         }
@@ -65,11 +65,11 @@ priv fn drag_image(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
     let ok = app.writable && attachment_index(app.docs[app.active], drag.target).is_some()
     if ok {
         let width = drag_width(drag, e.x)
-        if e.op == 21 {
+        if e.op == .Drag {
             drag.width = width
             app.resizing = .Some(move drag)
         } else if width != drag.initial {
-            ok = commit_attachment(mut app, 295, "$width")
+            ok = commit_attachment(mut app, .ImageWidth, "$width")
         }
     }
     reflow(mut app)

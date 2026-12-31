@@ -72,7 +72,7 @@ test "a window entering another workspace of its organization reads that workspa
         app.settings_read = true
         // Workspace 13 has its favorite, two pinned rows and a closed list. Both windows show the pin panel.
         app.shell.favorites = [21]
-        app.shell.pins = [PanelRow { title: "일정", op: 607, a: 21 }, PanelRow { title: "오늘", op: 601, a: 21, b: 4, branch: 7 }]
+        app.shell.pins = [PanelRow { title: "일정", op: .OpenPin, a: .Value(21) }, PanelRow { title: "오늘", op: .OpenBranchPin, a: .Value(21), b: .Value(4), branch: 7 }]
         app.shell.closed = [21]
         focus_tool(mut app.shell, 2)
         let window = create_window(mut app)
@@ -81,11 +81,11 @@ test "a window entering another workspace of its organization reads that workspa
         // 14 lists 21 only as the title of the tab this window keeps.
         let y = company_catalog(14, 31)
         y.entries.push(Entry { id: 21, parent: u64.MAX, kind: 1, name: "회의록 · 일정" })
-        expect_store(646, 0, 0, "")
-        expect_store(646, 0, window, "")
-        expect_store(69, 21, 0, "")
+        expect_store(.CancelSpacePreview, 0, .None, "")
+        expect_store(.CancelSpacePreview, 0, .Value(window), "")
+        expect_store(.ListPins, 21, .None, "")
         reply_store(r#"[{"title":"기획","op":607,"a":31}]"#)
-        expect_store(13, 0, 0, "")
+        expect_store(.Poll, 0, .None, "")
         adopt_space(mut app, y)
         assert StoreScript.finish() == 0 && app.shell.catalog.activeSpace == 14 && app.shell.message.is_empty()
         assert app.shell.favorites == [31] && app.shell.pins.len() == 1 && app.shell.pins[0].title == "기획"
@@ -172,7 +172,7 @@ test "at 128 tabs a window still enters any organization and a first visit opens
 test "kept layouts have no fixed limit, one per window and organization with its drafts" {
     provide { GlyphMeasure } {
         let app = organization_app()
-        app.shell.drafts.push(NameDraft { op: 116, id: 3, name: "회의 준비" })
+        app.shell.drafts.push(NameDraft { op: .NewCollection, id: 3, name: "회의 준비" })
         let ids = Vec.new<u64>()
         ids.push(app.window)
         for _ in 0..15u64 {
@@ -213,11 +213,11 @@ test "a window without an organization asks once and its first choice keeps noth
     assert catalog_unchosen(app.shell.catalog) && no_workspace(app.shell.catalog) && keeps_empty_window(app)
     assert foreign_catalog(app, organization_catalog(9, 13, 21))
     prompt_organization(mut app, false)
-    assert app.shell.menu.mode == 750
+    assert app.shell.menu.mode == .OrganizationMenu
     // Esc leaves the window empty, and the same screen never asks again.
     cancel_pane_menu(mut app.shell)
     prompt_organization(mut app, true)
-    assert app.shell.menu.mode == 0
+    assert app.shell.menu.mode == .Idle
     let other = create_window(mut app)
     assert other != 0 && relocation_problem(app, 8).is_empty() && preferred_space(app, 8) == 0
     assert install_organization(mut app, organization_catalog(8, 11, 21))
@@ -229,7 +229,7 @@ test "a window without an organization asks once and its first choice keeps noth
     let local = empty_editor()
     local.shell = tree_shell_fixture()
     prompt_organization(mut local, false)
-    assert local.shell.menu.mode == 0 && !no_workspace(local.shell.catalog) && !foreign_catalog(local, organization_catalog(9, 13, 21))
+    assert local.shell.menu.mode == .Idle && !no_workspace(local.shell.catalog) && !foreign_catalog(local, organization_catalog(9, 13, 21))
 }
 
 test "a search left in one organization never returns with its ticket or results" {
@@ -237,12 +237,12 @@ test "a search left in one organization never returns with its ticket or results
     app.shell.find.options.term = "회의"
     app.shell.find.ticket = 77
     app.shell.find.pending = true
-    app.shell.find.rows = [PanelRow { title: "회의록", op: 510, b: 77 }]
+    app.shell.find.rows = [PanelRow { title: "회의록", op: .FindResult, b: .Value(77) }]
     assert install_organization(mut app, organization_catalog(9, 13, 21))
     assert app.shell.find.ticket == 0 && app.shell.find.rows.is_empty()
     assert app.stashes[0].shell.find.ticket == 0 && app.stashes[0].shell.find.rows.is_empty()
     app.shell.find.ticket = 78
-    app.shell.find.rows = [PanelRow { title: "다른 결과", op: 510, b: 78 }]
+    app.shell.find.rows = [PanelRow { title: "다른 결과", op: .FindResult, b: .Value(78) }]
     let returning = organization_catalog(8, 11, 0)
     returning.entries = tree_shell_fixture().catalog.entries.clone()
     assert install_organization(mut app, move returning)

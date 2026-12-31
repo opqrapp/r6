@@ -59,8 +59,8 @@ test "code strings, escapes, comments, numbers and Korean stay in the original c
 test "wrapped code reuses syntax while language changes and active IME invalidate the cache" {
     provide { GlyphMeasure } {
         let s = ready_input("")
-        assert edit_command(mut s, 41, CODE_STYLE, 0, "")
-        assert edit_command(mut s, 47, 0, 0, "swift")
+        assert edit_command(mut s, .SetStyle, .CodeBlock, .None, "")
+        assert edit_command(mut s, .SetLanguage, .None, .None, "swift")
         let body = "/* 긴 한글 주석\n계속되는 주석 */"
         assert insert_input(mut s, body, caret_at(0))
         let saved = document_data(s)
@@ -83,7 +83,7 @@ test "wrapped code reuses syntax while language changes and active IME invalidat
         assert cancel_mark(mut s)
         layout_input(mut layout, s, 150.0, 18.0)
         assert !layout.lines[0].syntax.is_empty() && document_data(s) == saved
-        assert edit_command(mut s, 47, 0, 0, "future")
+        assert edit_command(mut s, .SetLanguage, .None, .None, "future")
         layout_input(mut layout, s, 150.0, 18.0)
         assert layout.lines[0].syntax.is_empty() && s.base.text == body
     }

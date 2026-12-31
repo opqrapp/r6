@@ -68,33 +68,49 @@ priv fn new_outline_row(mut s: Input, child: bool) -> bool {
     true
 }
 
-priv fn row_edit(mut s: Input, op: u64) -> bool {
-    if op == 12 || op == 13 { return change_indent(mut s, op == 12) }
-    if op != 3 && op != 9 && op != 10 && op != 11 && op != 14 && op != 15 && op != 19 { return false }
+// The shared outline engine distinguishes branch rotations from flat row moves.
+priv fn tree_operation(action: CommandArg, branches: bool) -> Option<TreeEdit> {
+    match action {
+        .NewChild => if branches { .None } else { .Some(.NewChild) }
+        .Indent => .Some(if branches { .IndentBranches } else { .IndentRows })
+        .Outdent => .Some(if branches { .OutdentBranches } else { .OutdentRows })
+        .MoveRowsUp => .Some(if branches { .MoveBranchesUp } else { .MoveRowsUp })
+        .MoveRowsDown => .Some(if branches { .MoveBranchesDown } else { .MoveRowsDown })
+        .DuplicateRows => .Some(.DuplicateRows)
+        .DeleteRows => .Some(.DeleteRows)
+        .NewRowBelow => if branches { .None } else { .Some(.NewRowBelow) }
+        .GroupRows => .Some(.GroupRows)
+        _ => .None
+    }
+}
+
+priv fn row_edit(mut s: Input, action: CommandArg) -> bool {
+    if action == .Indent || action == .Outdent { return change_indent(mut s, action == .Indent) }
+    let .Some(operation) = tree_operation(action, false) else { return false }
     let (lo, hi) = selected_lines(s)
     let start = s.base.lines[lo].index
     let last = s.base.lines[hi]
     let stop = if last.folded { after(s.saved.tree.rows, last.index) } else { last.index + 1 }
-    if op != 3 && op != 11 && protected_branch(s, start, last.index) { return false }
-    if op == 14 && lo > 0 && protected_rows(s, s.base.lines[lo - 1].index, start) { return false }
-    if op == 15 && hi + 1 < s.base.lines.len() && protected_rows(s, stop, s.base.lines[hi + 1].index) { return false }
-    if s.saved.focus != 0 && lo == 0 && op != 3 { return false }
+    if action != .NewChild && action != .NewRowBelow && protected_branch(s, start, last.index) { return false }
+    if action == .MoveRowsUp && lo > 0 && protected_rows(s, s.base.lines[lo - 1].index, start) { return false }
+    if action == .MoveRowsDown && hi + 1 < s.base.lines.len() && protected_rows(s, stop, s.base.lines[hi + 1].index) { return false }
+    if s.saved.focus != 0 && lo == 0 && action != .NewChild { return false }
     let neighbor = ""
-    if op == 14 {
+    if action == .MoveRowsUp {
         if lo == 0 || (lo == 1 && s.saved.focus != 0) { return false }
         neighbor = "${start - s.base.lines[lo - 1].index}"
     }
-    if op == 15 {
+    if action == .MoveRowsDown {
         if hi + 1 >= s.base.lines.len() { return false }
         let below = s.base.lines[hi + 1]
         if below.folded { neighbor = "${after(s.saved.tree.rows, below.index) - below.index}" }
     }
     let next = s.saved.clone()
-    let end = if op == 3 { start } else { stop - 1 }
-    let id = edit(mut next.tree, op, start, end, neighbor)
+    let end = if action == .NewChild { start } else { stop - 1 }
+    let id = edit(mut next.tree, operation, start, end, neighbor)
     if id == 0 { return false }
-    if op == 9 { copy_attributes(mut next, s.saved, start, stop, id) }
-    if op == 10 {
+    if action == .DuplicateRows { copy_attributes(mut next, s.saved, start, stop, id) }
+    if action == .DeleteRows {
         for i in start..stop {
             let removed = s.saved.tree.rows[i].id
             let _ = next.runs.remove(removed)
@@ -105,20 +121,18 @@ priv fn row_edit(mut s: Input, op: u64) -> bool {
             if start >= after(next.tree.rows, root) { id = next.tree.rows[start - 1].id }
         }
     }
-    publish_row(mut s, move next, id, op == 9 || op == 14 || op == 15)
+    let retain = action == .DuplicateRows || action == .MoveRowsUp || action == .MoveRowsDown
+    publish_row(mut s, move next, id, retain)
 }
 
-priv fn placed_snapshot(s: Input, source: u64, target: u64, placement: u64) -> Option<(Snapshot, u64)> {
-    if source >= s.saved.tree.rows.len() || placement == 0 || placement > 6 ||
-       s.mark.is_some() || s.base.filtered_empty { return .None }
+priv fn placed_snapshot(s: Input, source: u64, target: u64, side: BranchPlacement, copy: bool) -> Option<(Snapshot, u64)> {
+    if source >= s.saved.tree.rows.len() || s.mark.is_some() || s.base.filtered_empty { return .None }
     let .Some(index) = row_index(s.saved.tree, target) else { return .None }
     if protected_branch(s, source, source) { return .None }
-    let copy = placement > 3
-    let side = if copy { placement - 3 } else { placement }
     if s.saved.focus != 0 {
         let root = s.base.lines[0].index
         if source == root || index < root || index >= after(s.saved.tree.rows, root) { return .None }
-        if index == root && side != 3 { return .None }
+        if index == root && side != .Inside { return .None }
     }
     let next = s.saved.clone()
     let id = place_branch(mut next.tree, source, index, side, copy)
@@ -127,9 +141,16 @@ priv fn placed_snapshot(s: Input, source: u64, target: u64, placement: u64) -> O
     .Some((move next, id))
 }
 
-priv fn place_selection(mut s: Input, target: u64, placement: u64) -> bool {
+priv fn place_selection(mut s: Input, target: u64, action: CommandArg) -> bool {
+    let side: BranchPlacement = match action {
+        .MoveBefore | .CopyBefore => .Before
+        .MoveAfter | .CopyAfter => .After
+        .MoveInside | .CopyInside => .Inside
+        _ => return false
+    }
+    let copy = action == .CopyBefore || action == .CopyAfter || action == .CopyInside
     let source = s.base.lines[line_at(s.base, s.saved.selection.span.start)].index
-    let .Some((next, id)) = placed_snapshot(s, source, target, placement) else { return false }
+    let .Some((next, id)) = placed_snapshot(s, source, target, side, copy) else { return false }
     publish_row(mut s, move next, id, false)
 }
 
@@ -150,7 +171,7 @@ priv fn split_code(mut s: Input) -> bool {
     let next = s.saved.clone()
     let text = std.text.replace(row.text, "\u{2028}", "\n")
     if text.contains("\n") {
-        if edit(mut next.tree, 20, line.index, line.index, text) == 0 { return false }
+        if edit(mut next.tree, .ReplaceParagraphs, line.index, line.index, text) == 0 { return false }
     }
     next.tree.rows[line.index].style = 0
     next.tree.rows[line.index].language = ""

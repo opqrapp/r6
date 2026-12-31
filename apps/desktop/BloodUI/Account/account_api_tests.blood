@@ -78,19 +78,19 @@ test "account organization invitations use distinct targets and reject stale mem
     assert (try check_invitation(invite, ACCOUNT_SPACE)) is .Err(_)
     let incoming = OrganizationResult {}
     invitation_rows(mut incoming, [invite.clone()])
-    assert incoming.rows.len() == 4 && incoming.rows[2].op == 200 && incoming.rows[3].op == 201
+    assert incoming.rows.len() == 4 && incoming.rows[2].op == .AcceptInvite && incoming.rows[3].op == .RejectInvite
     let owner = OrganizationMember { userID: ACCOUNT_ALICE, email: profile.email.clone(), role: "admin" }
     let other = OrganizationMember { userID: ACCOUNT_BOB, email: profile.email.clone(), role: "member" }
     let members: Vec<OrganizationMember> = [owner.clone(), other.clone()]
     assert member_label(owner, members) != member_label(other, members)
     let result = OrganizationResult {}
     roster_rows(mut result, members, [invite], group, profile)
-    assert result.rows[0].op == 0 && result.rows[1].op == 204
-    assert result.rows[3].op == 202 && result.rows[4].op == 203 && result.rows[3].a == result.rows[4].a
+    assert result.rows[0].op == .Idle && result.rows[1].op == .RemoveMember
+    assert result.rows[3].op == .ResendInvite && result.rows[4].op == .RevokeInvite && result.rows[3].a == result.rows[4].a
     assert result.rows[1].a != result.rows[3].a && result.actions[0].member == .Some(other)
-    assert (try verify_organization_action(result.actions[0], 204, profile)) is .Ok(_)
+    assert (try verify_organization_action(result.actions[0], .RemoveMember, profile)) is .Ok(_)
     profile.organizations[0].role = "member"
-    assert (try verify_organization_action(result.actions[0], 204, profile)) is .Err(_)
+    assert (try verify_organization_action(result.actions[0], .RemoveMember, profile)) is .Err(_)
     assert (try invitation_message("  한\r\n글 ")) is .Ok("한\n글")
     assert (try invitation_message(std.text.repeat("한💬", 121))) is .Err(_)
 }

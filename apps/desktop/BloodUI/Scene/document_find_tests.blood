@@ -1,0 +1,161 @@
+namespace outline
+
+priv fn find_fixture(mut app: Editor, term: str) needs { GlyphMeasure } {
+    assert start_document_find(mut app, false)
+    app.shell.query = term.clone()
+    app.docs[0].input = field_input(term)
+    update_document_field(mut app)
+    reflow(mut app)
+}
+
+test "live document find keeps sidebar queries, caret and folds independent until close" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["회의 준비", "안건", "수요일 회의", "금요일 회의"], 0)
+        app.shell.find.options.term = "공간"
+        app.docs[1].input.saved.tree.rows[2].depth = 1
+        refresh_folds(mut app.docs[1].input, 0)
+        assert toggle_fold(mut app.docs[1].input, 2)
+        let before = app.docs[1].input.saved.selection
+        let panel = app.shell.sidebar
+        find_fixture(mut app, "회의")
+        assert app.shell.sidebar == panel && app.shell.find.options.term == "공간"
+        assert app.shell.field == .Find && app.active == 0 && app.others.len() == 1
+        assert app.shell.doc_find.ordinal == 1 && app.shell.doc_find.total == 3
+        assert app.shell.doc_find.selected == [Span { start: 0, len: 2 }]
+        assert (app.shell.doc_find.folded.lookup(2) ?? 0) == 1
+        assert caret_box(app.others[0].layout, 0).y - app.others[0].scroll >= document_find_height(app.shell)
+        assert document_find_action(mut app, .Enter)
+        reflow(mut app)
+        assert app.shell.doc_find.ordinal == 2 && app.others[0].local.is_some()
+        assert app.docs[1].input.saved.folded == [2] && app.docs[1].input.saved.selection == before
+        assert !dirty(app)
+        assert document_find_action(mut app, .Previous)
+        reflow(mut app)
+        assert app.shell.doc_find.ordinal == 1 && app.others[0].local.is_none()
+        assert document_find_action(mut app, .ShiftEnter)
+        assert app.shell.doc_find.ordinal == 3
+        assert document_find_action(mut app, .Next)
+        assert app.shell.doc_find.ordinal == 1
+        assert document_find_action(mut app, .Next)
+        assert close_document_find(mut app)
+        reflow(mut app)
+        assert app.docs[1].input.saved.folded.is_empty() && app.active == 1
+        assert app.docs[1].input.saved.selection.span == Span { start: 13, len: 2 }
+        assert repeat_document_find(mut app, false)
+        assert app.docs[1].input.saved.selection.span == Span { start: 20, len: 2 }
+        assert repeat_document_find(mut app, true)
+        assert app.docs[1].input.saved.selection.span == Span { start: 13, len: 2 }
+    }
+}
+
+test "clearing a document query restores the original viewport, selected text and folded branch" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        app.docs[1] = deep_pane_document(2)
+        reflow(mut app)
+        set_scroll(mut app, 3100.0)
+        let pos = app.scroll
+        let span = Span { start: 0, len: 1 }
+        assert select_input(mut app.docs[1].input, span)
+        assert start_document_find(mut app, false)
+        assert app.shell.query == "2"
+        app.shell.query = "2 행 319"
+        update_document_field(mut app)
+        reflow(mut app)
+        assert app.others[0].scroll > pos && app.shell.doc_find.total == 1
+        app.shell.query = ""
+        update_document_field(mut app)
+        reflow(mut app)
+        assert app.shell.doc_find.selected.is_empty() && app.others[0].scroll == pos
+        assert !close_document_find(mut app)
+        reflow(mut app)
+        assert app.scroll == pos && app.docs[1].input.saved.selection.span == span
+    }
+}
+
+test "one replace advances past inserted text, never loops and can be undone individually" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["a a"], 0)
+        find_fixture(mut app, "a")
+        assert document_find_action(mut app, .ToggleReplace) && app.shell.field == .ReplaceInDocument
+        app.shell.query = "aa"
+        update_document_field(mut app)
+        assert document_find_action(mut app, .Enter)
+        assert app.docs[1].input.base.text == "aa a" && app.shell.doc_find.ordinal == 3
+        assert document_find_action(mut app, .ReplaceOne)
+        assert app.docs[1].input.base.text == "aa aa" && app.shell.doc_find.ordinal == 0
+        assert document_find_action(mut app, .Enter)
+        assert app.docs[1].input.base.text == "aa aa" && app.docs[1].input.prior.len() == 2
+        assert !close_document_find(mut app)
+        assert app.docs[1].input.saved.selection.span == caret_at(5)
+        assert history_step(mut app.docs[1].input, false) && app.docs[1].input.base.text == "aa a"
+    }
+}
+
+test "stale document find never retargets a replacement by ordinal, empty Return never deletes" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["회의", "회의"], 0)
+        find_fixture(mut app, "회의")
+        assert document_find_action(mut app, .OpenReplace)
+        assert document_find_action(mut app, .Enter) && !dirty(app)
+        assert insert_input(mut app.docs[1].input, "메모", Span { start: 0, len: 2 })
+        assert document_find_action(mut app, .ReplaceOne)
+        assert app.docs[1].input.base.text == "메모\n회의" && app.shell.doc_find.ordinal == 0
+        assert app.shell.doc_find.total == 1 && !app.shell.doc_find.notice.is_empty()
+        assert document_find_action(mut app, .Next)
+        app.writable = false
+        assert document_find_action(mut app, .ReplaceOne) && app.docs[1].input.base.text == "메모\n회의"
+        app.writable = true
+        assert document_find_action(mut app, .ReplaceOne)
+        assert app.docs[1].input.base.text == "메모\n" && app.docs[1].input.saved.tree.rows.len() == 2
+    }
+}
+
+test "search applies to just one split and closes when the active tab changes" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["오늘 회의", "내일 회의"], 0)
+        let first = current_tab(app.shell)
+        assert split_pane(mut app.shell, .Right)
+        reflow(mut app)
+        find_fixture(mut app, "회의")
+        assert app.others.len() == 2 && app.shell.doc_find.total == 2
+        assert select_tab(mut app.shell, first)
+        reflow(mut app)
+        assert app.shell.field == .Idle && app.shell.doc_find.hits.is_empty()
+    }
+}
+
+test "reloading the same version drops stale positions even when the first result is unchanged" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["회의", "추가", "회의"], 0)
+        find_fixture(mut app, "회의")
+        assert app.shell.doc_find.total == 2
+        let other = undo_editor(["회의"], 0)
+        assert other.docs[1].input.version == app.docs[1].input.version
+        invalidate_buffer_find(mut app, 2)
+        app.docs[1].input = other.docs[1].input.clone()
+        reflow(mut app)
+        assert app.shell.doc_find.ordinal == 0 && app.shell.doc_find.total == 1
+        assert document_find_action(mut app, .Next)
+        assert app.shell.doc_find.ordinal == 1
+    }
+}
+
+test "clicking a temporary preview uses the displayed fold and viewport for the editor" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["제목", "회의", "마지막"], 0)
+        app.docs[1].input.saved.tree.rows[1].depth = 1
+        refresh_folds(mut app.docs[1].input, 0)
+        assert toggle_fold(mut app.docs[1].input, 1)
+        find_fixture(mut app, "회의")
+        let box = caret_box(app.others[0].layout, 4)
+        let offset = app.others[0].scroll
+        let x = app.others[0].bounds.x + box.x
+        let y = app.others[0].bounds.y + box.y - offset + box.h * 0.5
+        assert resume_find_body(mut app, offset)
+        assert pointer_down(mut app, Event { op: .MouseDown, a: 1, b: 0, c: u64.MAX, d: 0, x, y })
+        reflow(mut app)
+        assert app.active == 1 && app.scroll >= 0.0 && app.docs[1].input.saved.folded.is_empty()
+        assert app.docs[1].input.saved.selection.span == caret_at(4)
+    }
+}

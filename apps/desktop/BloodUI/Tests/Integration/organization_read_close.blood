@@ -13,14 +13,14 @@ priv struct ReadKeys { mine: u64, ours: u64, vacant: u64, home: u64, plan: u64, 
 // has no token, so the worker answers with an error that must never be applied.
 priv fn start_list_read(mut b: Backend, doc: u64) -> u64
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    let query = PanelRequest { window: 1, panel: 4, command: 0, target: 0, text: "", ranges: [] }
+    let query = PanelRequest { window: 1, panel: .Organizations, command: .Idle, target: 0, text: "", ranges: [] }
     b.offline = false
-    let reply = try call_desktop(mut b, 20, doc, 0, std.json.encode(query))
+    let reply = try call_desktop(mut b, .Panel, doc, .None, std.json.encode(query))
     b.offline = true
     if reply is .Err(issue) { fail issue.clone() }
     let .Ok(data) = reply else { fail invalid_entry() }
     let .Ok(state) = try std.json.decode<PanelState>(data) else { fail invalid_entry() }
-    assert state.pending && !b.auth.remote.changing && b.auth.remote.panel == 4 && b.auth.remote.document == doc
+    assert state.pending && !b.auth.remote.changing && b.auth.remote.panel == .Some(.Organizations) && b.auth.remote.document == doc
     assert b.auth.remote.job != 0
     b.auth.remote.job
 }
@@ -29,8 +29,8 @@ priv fn start_list_read(mut b: Backend, doc: u64) -> u64
 // window of the same organization are listed beside it with their workspace name.
 priv fn read_close_document(mut b: Backend, title: str) -> u64
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    let id = named_item(call_desktop(mut b, 1)?, title)?.id
-    let _ = call_desktop(mut b, 2, id)?
+    let id = named_item(call_desktop(mut b, .Catalog)?, title)?.id
+    let _ = call_desktop(mut b, .OpenDocument, id)?
     id
 }
 
@@ -38,23 +38,23 @@ priv fn check_read_close(mut b: Backend, k: ReadKeys, same: bool)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let org = if same { k.ours } else { k.mine }
     let space = if same { k.notes } else { k.home }
-    assert call_desktop(mut b, 752, org, space, "0")? == "1"
+    assert call_desktop(mut b, .BindWindow, org, .Value(space), "0")? == "1"
     let primary = read_close_document(mut b, if same { "기록 문서" } else { "홈 문서" })?
-    assert call_desktop(mut b, 752, k.ours, k.plan, "0")? == "1"
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.plan), "0")? == "1"
     let secondary = read_close_document(mut b, "계획 문서")?
     assert primary != secondary
     let job = start_list_read(mut b, secondary)?
     // A transfer waiting for its server is never cancelled with the read.
     b.auth.transfer.waiting = 1.0
     // Window 1 closes in its own binding. Only its read stops, and its reply is gone.
-    assert call_desktop(mut b, 755, 0, 4)? == "1"
-    assert b.auth.remote.job == 0 && b.auth.remote.panel == 0 && b.auth.transfer.waiting == 1.0
+    assert call_desktop(mut b, .CloseOrganizationRead, 0, .Panel(.Organizations))? == "1"
+    assert b.auth.remote.job == 0 && b.auth.remote.panel.is_none() && b.auth.transfer.waiting == 1.0
     assert (try worker_collect(job, false)) is .Err(_)
     b.auth.transfer = TransferSession {}
     // The primary window, on another document, never receives a late reply.
-    assert call_desktop(mut b, 752, org, space, "$primary")? == "1" && b.selected == primary
+    assert call_desktop(mut b, .BindWindow, org, .Value(space), "$primary")? == "1" && b.selected == primary
     for _ in 0..20 { WorktreeFixture.pause() }
-    assert call_desktop(mut b, 21, primary, 4)?.is_empty() && call_desktop(mut b, 21, secondary, 4)?.is_empty()
+    assert call_desktop(mut b, .PollPanel, primary, .Panel(.Organizations))?.is_empty() && call_desktop(mut b, .PollPanel, secondary, .Panel(.Organizations))?.is_empty()
     assert b.phase == "ready" && b.api.user == b.profile.user && b.auth.remote.job == 0
     // It chooses another organization at once.
     let target = if same { k.mine } else { k.ours }
@@ -64,27 +64,27 @@ priv fn check_read_close(mut b: Backend, k: ReadKeys, same: bool)
 
 priv fn check_change_kept(mut b: Backend, k: ReadKeys)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    assert call_desktop(mut b, 752, k.ours, k.plan, "0")? == "1"
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.plan), "0")? == "1"
     let doc = read_close_document(mut b, "계획 문서")?
     let job = start_list_read(mut b, doc)?
     // Only panels 4, 8 and 9 read through the organization session.
-    assert (try call_desktop(mut b, 755, 0, 10)) is .Err(_) && b.auth.remote.job == job
+    assert (try call_desktop(mut b, .CloseOrganizationRead, 0, .Panel(.Workspace))) is .Err(_) && b.auth.remote.job == job
     // A change running for the window keeps its job and its reply.
     b.auth.remote.changing = true
-    assert call_desktop(mut b, 755, 0, 4)? == "0" && b.auth.remote.job == job
+    assert call_desktop(mut b, .CloseOrganizationRead, 0, .Panel(.Organizations))? == "0" && b.auth.remote.job == job
     b.auth.remote.changing = false
     // The read of another panel is not the closing window's.
-    assert call_desktop(mut b, 755, 0, 8)? == "0" && b.auth.remote.job == job
-    assert call_desktop(mut b, 755, 0, 4)? == "1" && b.auth.remote.job == 0
+    assert call_desktop(mut b, .CloseOrganizationRead, 0, .Panel(.Sharing))? == "0" && b.auth.remote.job == job
+    assert call_desktop(mut b, .CloseOrganizationRead, 0, .Panel(.Organizations))? == "1" && b.auth.remote.job == 0
     assert (try worker_collect(job, false)) is .Err(_)
     // Nothing is left to stop.
-    assert call_desktop(mut b, 755, 0, 4)? == "1"
+    assert call_desktop(mut b, .CloseOrganizationRead, 0, .Panel(.Organizations))? == "1"
     // An empty organization reads its list without a workspace and stops it the same way.
     assert window_choice(mut b, 1, k.vacant, 0)?.switched && b.active == 0
     let vacant = start_list_read(mut b, 0)?
-    assert call_desktop(mut b, 755, 0, 4)? == "1" && b.auth.remote.job == 0
+    assert call_desktop(mut b, .CloseOrganizationRead, 0, .Panel(.Organizations))? == "1" && b.auth.remote.job == 0
     assert (try worker_collect(vacant, false)) is .Err(_)
-    assert call_desktop(mut b, 752, k.mine, k.home, "0")? == "1" && b.active == k.home
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "0")? == "1" && b.active == k.home
 }
 
 priv fn exercise_read_close()

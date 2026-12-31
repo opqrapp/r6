@@ -43,12 +43,15 @@ priv fn org_enter(mut b: Backend, org: str) needs { Workers } fails { Issue } {
     assert b.active == 0 && b.organization == org
 }
 
-// Ops that work in a bound organization without an open workspace. Previews
-// (644, 645) still pass org_check, so an unchosen window or another organization fails.
-// Op 52 ends the search a window kept until it installed an empty organization.
-priv fn org_free_op(op: u64) -> bool {
-    op == 19 || op == 20 || op == 21 || op == 28 || op == 29 || op == 45 || op == 52 || op == 287 || op == 288 ||
-    op == 644 || op == 645 || op == 646 || op == 647 || op == 656
+// Previews still pass org_check. A window without a workspace can also
+// cancel the search it kept until installing an empty organization.
+priv fn org_free_op(op: StoreOp) -> bool {
+    match op {
+        .RetainOpen | .Panel | .PollPanel | .Presence | .Logout | .EditingDocuments | .CancelSearch |
+        .SetDisplayName | .RefreshPicture | .StartSpacePreview | .PollSpacePreview | .CancelSpacePreview |
+        .CancelTransfer | .CreationChoices => true
+        _ => false
+    }
 }
 
 priv fn window_binding(b: Backend, org: u64, key: u64, selected: u64) -> WindowBinding fails { Issue } {
@@ -79,7 +82,7 @@ priv fn window_binding(b: Backend, org: u64, key: u64, selected: u64) -> WindowB
         return WindowBinding { key: 0, org: chosen.id.clone(), selected: 0, gone: true }
     }
     let i = space_index(b, space)?
-    // Op 19 closes a workspace whose windows show no tab. A synced copy opens again for its window.
+    // A released copy can be bound again only if the service can reopen it.
     let closed = b.spaces[i].db == 0
     if closed && (b.spaces[i].server.is_empty() || b.spaces[i].root.is_empty()) {
         fail Issue { message: "창의 워크스페이스가 닫혔습니다. 조직에서 다시 여세요." }
@@ -91,7 +94,7 @@ priv fn window_binding(b: Backend, org: u64, key: u64, selected: u64) -> WindowB
     WindowBinding { key: space, org: found, selected: document, reopen: closed }
 }
 
-// Reopen a workspace op 19 released while its windows showed no tab.
+// Reopen a copy released after its last window or kept layout went away.
 priv fn bound_target(mut b: Backend, org: u64, key: u64, selected: u64) -> WindowBinding
     needs { SQLite, Disk, RankEntropy } fails { Issue } {
     let next = window_binding(b, org, key, selected)?

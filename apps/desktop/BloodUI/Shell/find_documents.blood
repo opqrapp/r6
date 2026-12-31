@@ -7,12 +7,12 @@ priv fn document_search(state: SearchState, rect: Box) -> bool {
 }
 
 priv fn document_search_count(state: SearchState) -> str {
-    if !state.rows.is_empty() && state.rows[0].op == 509 { return "최근 문서" }
+    if !state.rows.is_empty() && state.rows[0].op == .RecentDocument { return "최근 문서" }
     if state.history || state.pending || state.options.term.trim().is_empty() { return "" }
     let count = find_count(state)
     let files = 0u64
     for row in state.rows {
-        if row.op != 149 { break }
+        if row.op != .OpenFile { break }
         files += 1
     }
     let n = count - std.num.min(count, files)
@@ -41,7 +41,7 @@ priv fn document_search_row(mut f: ShellFrame, row: PanelRow, r: Box, selected: 
     }
     caption(mut f, label, heading, PANEL_TITLE_SIZE, ink, true, false)
     caption(mut f, body, sample, PANEL_BODY_SIZE, BROWSE_NOTE, false, false)
-    let icon = if row.op == 149 || e.kind == 2 || e.kind == 3 { find_icon(row) } else { e.icon.clone() }
+    let icon = if row.op == .OpenFile || e.kind == 2 || e.kind == 3 { find_icon(row) } else { e.icon.clone() }
     let offset = if icon.is_empty() { 0.0 } else { 16.0 }
     if !icon.is_empty() { symbol(mut f, area(meta.x, meta.y, 12.0, meta.h), icon, 11.0, BROWSE_META) }
     let number = if measured { e.number } else { 0.0 }

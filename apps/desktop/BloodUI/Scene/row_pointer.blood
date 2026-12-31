@@ -30,23 +30,24 @@ priv fn hover_grip(app: Editor, x: f64, y: f64) -> u64 {
 }
 
 priv fn shell_pointer_cursor(app: Editor, x: f64, y: f64) -> u64 {
-    if !app.ready || app.locked || app.shell.menu.mode != 0 || overlay_mode(app.shell) { return 0 }
+    if !app.ready || app.locked || app.shell.menu.mode != .Idle || overlay_mode(app.shell) { return 0 }
     if app.grip is .Some(g) {
-        if g.op == 125 || (g.op == 124 && g.b == 0) { return 2 }
-        if g.op == 501 || g.op == 124 { return 6 }
-        if g.op == 500 && app.side_drag { return if app.shell.preview.is_some() { 8 } else { 5 } }
+        if thumb_grip(g) { return 8 }
+        if g.op == .ResizeSidebar || (g.op == .ResizeSplit && g.b == .Right) { return 2 }
+        if g.op == .DockDivider || g.op == .ResizeSplit { return 6 }
+        if g.op == .DockTool && app.side_drag { return if app.shell.preview.is_some() { 8 } else { 5 } }
         if grip_pane(g) && app.side_drag { return 8 }
     }
     let .Some(hit) = app.shell.pointer.target else { return 0 }
     if !within(hit.rect, x, y) { return 0 }
-    if space_menu_button(hit.op) || (hit.op >= 710 && hit.op <= 712) { return 1 }
+    if space_menu_button(hit.op) || is_disclosure_command(hit.op) { return 1 }
     match hit.op {
-        100 | 111 | 116 | 149 | 510 | 513 | 601 | 607 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 671 | 672 => 1
-        115 => if hit.b == 1 { 1 } else { 0 }
-        124 => if hit.b == 0 { 2 } else { 6 }
-        125 => 2
-        500 => if hit.b == 1 { 7 } else { 1 }
-        501 => 6
+        .OpenDocument | .ToggleCollection | .NewCollection | .OpenFile | .FindResult | .RecallSearch | .OpenBranchPin | .OpenPin | .SpaceGroup | .SpaceHeader | .PreviewCollection | .PreviewDocument | .PreviewFile | .RetrySpace | .OpenSpace | .SpaceNewDocument | .SpaceNewCollection => 1
+        .NewDocument => if hit.b == .NumberedDocument { 1 } else { 0 }
+        .ResizeSplit => if hit.b == .Right { 2 } else { 6 }
+        .ResizeSidebar => 2
+        .DockTool => if hit.b == .ShowTool { 7 } else { 1 }
+        .DockDivider => 6
         _ => 0
     }
 }
@@ -62,6 +63,7 @@ priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
     let chrome = shell_pointer_cursor(app, x, y)
     if chrome != 0 { return chrome }
     if format_hit(app, x, y).is_some() { return 1 }
+    if thumb_target(app, x, y).is_some() { return 7 }
     if app.active == 0 || app.layout.lines.is_empty() || !inside(app, x, y) { return 0 }
     if image_tools(app) is .Some(tools) {
         if contains_point(tools.toolbar, x, y) { return 1 }

@@ -69,7 +69,7 @@ priv fn reopen_action(s: Shell) -> Option<PanelRow> {
         i -= 1
         let id = s.closed[i]
         if entry_index(s.catalog, id).is_some() {
-            return .Some(PanelRow { title: "닫은 문서 다시 열기", op: 100, a: id })
+            return .Some(PanelRow { title: "닫은 문서 다시 열기", op: .OpenDocument, a: value_arg(id) })
         }
     }
     .None

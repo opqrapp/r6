@@ -9,7 +9,7 @@ priv struct OrganizationSession {
     // Windows without a workspace all have space 0; the bound organization tells them apart.
     org: str = ""
     document: u64 = 0
-    panel: u64 = 0
+    panel: Option<PanelKind> = .None
     item: Option<WorkspaceEntry> = .None
     publication: str = ""
     actions: Map<u64, OrganizationAction> = Map.new<u64, OrganizationAction>()
@@ -17,7 +17,7 @@ priv struct OrganizationSession {
 
 priv fn organization_cancel(mut b: Backend) needs { Workers } {
     if b.auth.remote.job != 0 { worker_cancel(b.auth.remote.job) }
-    if !b.auth.remote.company.is_empty() && b.admin.worker != 0 && b.admin.query is .Some(query) && query.panel == 4 {
+    if !b.auth.remote.company.is_empty() && b.admin.worker != 0 && b.admin.query is .Some(query) && query.panel == .Organizations {
         worker_cancel(b.admin.worker)
         b.admin.worker = 0
         b.admin.query = .None
@@ -32,7 +32,7 @@ priv fn remote_rows(move rows: Vec<PanelRow>, pending: bool = false) -> str {
 
 priv fn remote_error(issue: Issue) -> str {
     remote_rows([PanelRow { title: "요청을 완료하지 못했습니다.", detail: issue.message.clone() },
-                 PanelRow { title: "다시 읽기", op: 146 }])
+                 PanelRow { title: "다시 읽기", op: .Refresh }])
 }
 
 priv fn organization_item(b: Backend, space: Workspace, document: u64) -> WorkspaceEntry needs { SQLite } fails { Issue } {
@@ -44,10 +44,10 @@ priv fn organization_item(b: Backend, space: Workspace, document: u64) -> Worksp
     fail invalid_entry()
 }
 
-priv fn organization_current(b: Backend, space: Workspace, doc: u64, panel: u64)
+priv fn organization_current(b: Backend, space: Workspace, doc: u64, panel: PanelKind)
         -> bool needs { SQLite } fails { Issue } {
     let state = b.auth.remote
-    if state.space != b.active || state.org != org_bound(b) || state.document != doc || state.panel != panel ||
+    if state.space != b.active || state.org != org_bound(b) || state.document != doc || state.panel != .Some(panel) ||
        state.access != b.access_revision || b.offline || b.api.user != b.profile.user { return false }
     if state.item is .Some(entry) { return entry == organization_item(b, space, doc)? }
     true
@@ -55,9 +55,9 @@ priv fn organization_current(b: Backend, space: Workspace, doc: u64, panel: u64)
 
 // The organization list (panel 4) belongs to the account. It also serves a window
 // without a workspace: an empty organization, or none chosen yet (org "" then).
-priv fn organization_space_for(b: Backend, panel: u64) -> Workspace fails { Issue } {
+priv fn organization_space_for(b: Backend, panel: PanelKind) -> Workspace fails { Issue } {
     let vacant = b.active == 0 && b.phase == "ready" && (!b.organization.is_empty() || org_unselected(b))
-    if panel == 4 && vacant {
+    if panel == .Organizations && vacant {
         return Workspace { id: "", name: "", root: "", db: 0, org: b.organization.clone(), writable: false, organize: false }
     }
     current_space(b)?
@@ -69,14 +69,14 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
     let panel = query.panel
     let space = organization_space_for(b, panel)?
     if b.offline || b.api.user.is_empty() || b.api.user != b.profile.user { fail account_authentication() }
-    if panel != 4 && panel != 8 && panel != 9 { fail invalid_account() }
-    let binding: Option<SyncBinding> = if panel == 4 { .None } else { db_binding(space.db)? }
+    if panel != .Organizations && panel != .Sharing && panel != .Publishing { fail invalid_account() }
+    let binding: Option<SyncBinding> = if panel == .Organizations { .None } else { db_binding(space.db)? }
     let command = query.command
     let task = OrganizationTask {
         query: query.clone(), api: b.api.clone(), document, workspace: space.remote.clone(), org: space.org.clone(),
         space_name: space.name.clone(), organize: space.organize && !b.paused
     }
-    if panel != 4 {
+    if panel != .Organizations {
         let synced = binding is .Some(bound) && bound.account is .Some(owner) && !owner.local_only &&
                      owner.user == b.api.user && owner.document.is_empty() && bound.workspace == space.remote &&
                      bound.server == b.api.server
@@ -86,11 +86,11 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
                                            detail: "로컬 전용 공간과 개인 문서에서는 사용할 수 없습니다." }])
         }
         if item is .Ok(entry) { task.item = .Some(entry.clone()) }
-        if panel == 9 && (!task.organize || managed_organization(b.profile, space.org).is_none()) {
+        if panel == .Publishing && (!task.organize || managed_organization(b.profile, space.org).is_none()) {
             fail publication_pending()
         }
     }
-    if command == 0 { organization_cancel(mut b) }
+    if command == .Idle { organization_cancel(mut b) }
     else {
         if !organization_current(b, space, document, panel)? { fail publication_conflict() }
         task.action = b.auth.remote.actions.lookup(query.target)
@@ -101,8 +101,8 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
     let key = issue_id(mut b)
     worker_submit(key, 6, std.json.encode(task))?
     b.auth.remote = OrganizationSession {
-        job: key, changing: command != 0, access: b.access_revision, space: b.active, org: org_bound(b),
-        document, panel, item: task.item.clone()
+        job: key, changing: command != .Idle, access: b.access_revision, space: b.active, org: org_bound(b),
+        document, panel: .Some(panel), item: task.item.clone()
     }
     remote_rows([PanelRow { title: "불러오는 중…" }], true)
 }
@@ -122,7 +122,7 @@ priv fn publication_finish(mut b: Backend, space: Workspace, move reply: Publica
            db_one(space.db, sql, [.Some(item.id.clone())])?.number(0)? != 0 { fail publication_pending() }
     }
     if !reply.mutation.is_empty() {
-        let query = PanelRequest { panel: 9, command: 0, window: 0, target: 0, text: "", ranges: [] }
+        let query = PanelRequest { panel: .Publishing, command: .Idle, window: 0, target: 0, text: "", ranges: [] }
         let task = OrganizationTask {
             api: b.api.clone(), document: doc, workspace: space.remote.clone(), space_name: space.name.clone(),
             org: space.org.clone(), organize: true, query, item: .Some(item.clone()), mutation: reply.mutation.clone()
@@ -140,12 +140,12 @@ priv fn publication_finish(mut b: Backend, space: Workspace, move reply: Publica
 // The creating window stays in its organization until the user chooses the new one.
 priv fn company_created(name: str) -> str {
     remote_rows([PanelRow { title: "‘$name’ 조직과 회사 작업공간을 만들었습니다.", detail: "조직 선택에서 전환할 수 있습니다." },
-                 PanelRow { title: "조직 목록으로", op: 146 }])
+                 PanelRow { title: "조직 목록으로", op: .Refresh }])
 }
 
 priv fn company_open_error(name: str, issue: Issue) -> str {
     let title = "‘$name’ 조직을 만들었지만 회사 작업공간을 열지 못했습니다."
-    remote_rows([PanelRow { title, detail: issue.message.clone() }, PanelRow { title: "조직 목록으로", op: 146 }])
+    remote_rows([PanelRow { title, detail: issue.message.clone() }, PanelRow { title: "조직 목록으로", op: .Refresh }])
 }
 
 // Creating the organization has already succeeded. Register its workspace
@@ -164,7 +164,7 @@ priv fn start_company_workspace(mut b: Backend, group: AccountOrganization)
     let copy = registration_copy(mut b.library, b.api, b.profile, name, group.id, "", true)?
     rebuild_choices(mut b)?
     b.admin.document = b.auth.remote.document
-    b.admin.query = .Some(PanelRequest { panel: 4, command: 154, window: 0, text: group.name.clone(), target: 0, ranges: [] })
+    b.admin.query = .Some(PanelRequest { panel: .Organizations, command: .NewOrganization, window: 0, text: group.name.clone(), target: 0, ranges: [] })
     let task = LibraryTask { action: "register", api: b.api.clone(), profile: b.profile.clone(), name, item: .Some(copy) }
     let pending = admin_pending(mut b, task)?
     b.auth.remote.company = group.name.clone()
@@ -194,12 +194,15 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         let fresh = profile != b.profile
         let applied = false
         if reply.library is .Some(list) {
-            let same = !fresh && list.profile == .Some(b.profile.clone()) && list.list == b.available &&
+            let same = b.library.pending_roles.is_empty() && !fresh && list.profile == .Some(b.profile.clone()) && list.list == b.available &&
                        list.trash == b.trash
             if !same { applied = (try apply_library_refresh(mut b, list)) is .Ok(_) }
         }
         if fresh && !applied { apply_known_profile(mut b, profile)? }
         b.auth.remote.access = b.access_revision
+        if !b.library.pending_roles.is_empty() {
+            reply.rows.push(PanelRow { title: "다시 읽기", detail: pending_role_issue().message, op: .Refresh })
+        }
     }
     let handles = Vec.new<u64>()
     for action in move reply.actions {
@@ -209,18 +212,18 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
     }
     for i in 0..reply.rows.len() {
         let op = reply.rows[i].op
-        if b.auth.remote.panel != 4 && op != 231 && op != 232 { continue }
-        let index = reply.rows[i].a
+        if b.auth.remote.panel != .Some(.Organizations) && op != .Unshare && op != .ChangeAccess { continue }
+        let index = arg_value(reply.rows[i].a)
         if index == 0 { continue }
         if index > handles.len() { fail invalid_account() }
-        reply.rows[i].a = handles[index - 1]
+        reply.rows[i].a = value_arg(handles[index - 1])
     }
     remote_rows(std.mem.take(mut reply.rows))
 }
 
-priv fn organization_poll(mut b: Backend, document: u64, panel: u64)
+priv fn organization_poll(mut b: Backend, document: u64, panel: PanelKind)
         -> str needs { SQLite, Workers, AuthHost, RankEntropy, Disk, Defaults } fails { Issue } {
-    if b.auth.remote.document != document || b.auth.remote.panel != panel { return "" }
+    if b.auth.remote.document != document || b.auth.remote.panel != .Some(panel) { return "" }
     if !b.auth.remote.company.is_empty() {
         let name = b.auth.remote.company.clone()
         let result = try admin_poll(mut b, document)
@@ -239,23 +242,10 @@ priv fn organization_poll(mut b: Backend, document: u64, panel: u64)
     organization_accept(mut b, space, move reply)?
 }
 
-priv fn organization_panel(mut b: Backend, op: u64, a: u64, c: u64, value: str)
+priv fn organization_panel(mut b: Backend, op: StoreOp, a: u64, c: u64, value: str)
         -> str needs { SQLite, Workers, AuthHost, Disk, RankEntropy, ChannelStorage, Defaults } fails { Issue } {
-    if op == 27 { return copy_document_link(b, a, c)? }
-    if op == 647 { transfer_cancel(mut b); return "" }
-    if op == 28 { return account_presence(mut b, a, value)? }
-    if op == 20 {
-        let .Ok(query) = try std.json.decode<PanelRequest>(value) else { fail invalid_account() }
-        if query.panel == 10 { return transfer_start(mut b, a, query)? }
-        if query.panel == 17 { return presence_panel(b, a, query)? }
-        return organization_start(mut b, a, query)?
-    }
-    if op == 21 {
-        if c == 10 && transfer_active(b) { return transfer_poll(mut b, a)? }
-        return match try organization_poll(mut b, a, c) {
-            .Ok(data) => data
-            .Err(issue) => remote_error(issue)
-        }
-    }
+    if op == .CopyLink { return copy_document_link(b, a, c)? }
+    if op == .CancelTransfer { transfer_cancel(mut b); return "" }
+    if op == .Presence { return account_presence(mut b, a, value)? }
     fail invalid_account()
 }

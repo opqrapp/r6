@@ -39,24 +39,24 @@ priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> st
     needs { SQLite, Disk, Workers, Defaults, RankEntropy } fails { Issue } {
     if b.active == key || b.saving != 0 { fail invalid_entry() }
     let found = b.spaces[space_index(b, key)?].clone()
-    if query.command == 753 {
+    if query.command == .SwitchOrganization {
         let .Some(group) = org_for_handle(b, query.target) else { fail lost_org_issue() }
         if group.id != found.org { fail other_org_issue() }
     } else if !org_matches(b, found) {
-        if query.panel == 4 && query.command == 154 {
+        if query.panel == .Organizations && query.command == .NewOrganization {
             organization_cancel(mut b)
             return company_created(query.text)
         }
         fail other_org_issue()
     }
     let next = open_cached_space(mut b, key)?
-    let result = if query.command == 254 || query.command == 255 { resolve_preview(b, query, next)? }
+    let result = if query.command == .PreviewItem || query.command == .ActivateSpace { resolve_preview(b, query, next)? }
                  else { PanelState { switched: true } }
-    if query.command == 753 { park_active(mut b) }
+    if query.command == .SwitchOrganization { park_active(mut b) }
     activate_choice(mut b, key)?
     // An op 753 window ends its search (op 52) once it installed the choice. One
     // that fails to open there binds back and still opens its results with ⌘G.
-    if query.command != 753 { cancel_search(mut b, query.window, 1) }
+    if query.command != .SwitchOrganization { cancel_search(mut b, query.window, .KeepCatalog) }
     std.json.encode(result)
 }
 
@@ -68,26 +68,27 @@ priv fn begin_admin(mut b: Backend, document: u64, query: PanelRequest) -> str
     b.admin.query = .Some(query.clone())
     let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "refresh" }
     let op = query.command
-    if op == 0 && (!b.available.is_empty() || b.offline) { return admin_rows(mut b, document) }
-    if op == 145 {
+    if op == .Idle && (!b.available.is_empty() || b.offline) { return admin_rows(mut b, document) }
+    if op == .Sync {
         let _ = recovery_folder(b)?
         if b.saving != 0 { fail revision_conflict() }
         task.action = "recover"
         task.id = current_space(b)?.remote
         task.path = recovery_path(b, query.text)?
-    } else if op == 162 || op == 254 || op == 255 || op == 239 || op == 753 {
+    } else if op == .OpenWorkspace || op == .PreviewItem || op == .ActivateSpace || op == .FollowLink || op == .SwitchOrganization {
         let key = query.target
-        if op == 239 {
+        if op == .FollowLink {
             key = requested_copy_key(mut b, query.text)?
             if key == b.active { return admin_rows(mut b, document) }
         }
-        if op == 753 {
+        if op == .SwitchOrganization {
             key = org_choice_space(b, query)?
             if key == 0 || key == b.active { return org_chosen(mut b, query, key)? }
         }
         let space = b.spaces[space_index(b, key)?].clone()
+        if b.library.pending_roles.contains(space.org) { fail pending_role_issue() }
         if key == b.active { fail invalid_entry() }
-        if op != 753 { org_check(b, space)? }
+        if op != .SwitchOrganization { org_check(b, space)? }
         if b.offline {
             if space.root.is_empty() || space.remote.is_empty() { fail invalid_entry() }
             return switch_admin_target(mut b, query, key)?
@@ -103,24 +104,24 @@ priv fn begin_admin(mut b: Backend, document: u64, query: PanelRequest) -> str
             task.action = "open"
             task.id = space.remote.clone()
         }
-    } else if op >= 540 && op <= 543 { let _ = admin_validate(b, document, query)? }
-    else if op != 0 && op != 544 { fail invalid_entry() }
+    } else if is_workspace_change_op(op) { let _ = admin_validate(b, document, query)? }
+    else if op != .Idle && op != .RefreshWorkspaces { fail invalid_entry() }
     admin_pending(mut b, task)?
 }
 
 priv fn admin_after_refresh(mut b: Backend, query: PanelRequest, document: u64) -> str
     needs { SQLite, Workers, RankEntropy, Disk } fails { Issue } {
-    if query.command == 0 || query.command == 544 { return admin_rows(mut b, document) }
+    if query.command == .Idle || query.command == .RefreshWorkspaces { return admin_rows(mut b, document) }
     let target = admin_validate(b, document, query)?
     let title = query.text.trim().clone()
     let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), name: title.clone(), action: "register" }
-    if query.command == 540 {
+    if query.command == .CreateWorkspace {
         let copy = registration_copy(mut b.library, b.api, b.profile, title, target.group.id, "")?
         task.item = .Some(copy)
         rebuild_choices(mut b)?
     } else {
         let .Some(remote) = target.remote else { fail invalid_entry() }
-        if query.command == 542 {
+        if query.command == .TrashWorkspace {
             if b.active != 0 && current_space(b)?.remote == remote.id {
                 let fallback = trash_fallback(b, remote.id)
                 if fallback == b.active || (fallback == 0 && org_bound(b).is_empty()) { fail invalid_entry() }
@@ -128,7 +129,7 @@ priv fn admin_after_refresh(mut b: Backend, query: PanelRequest, document: u64) 
             }
             prepare_trash(mut b, remote)?
         }
-        task.action = if query.command == 541 { "rename" } else if query.command == 542 { "trash" } else { "restore" }
+        task.action = if query.command == .RenameWorkspace { "rename" } else if query.command == .TrashWorkspace { "trash" } else { "restore" }
         task.target = .Some(remote.clone())
     }
     admin_pending(mut b, task)?
@@ -201,7 +202,7 @@ priv fn accept_admin(mut b: Backend, query: PanelRequest, document: u64, reply: 
     if reply.error is .Some(issue) {
         if login_connection_lost(issue.code) {
             b.offline = true
-            if query.command == 0 || query.command == 544 { return admin_rows(mut b, document) }
+            if query.command == .Idle || query.command == .RefreshWorkspaces { return admin_rows(mut b, document) }
         }
         if b.admin.stage == "trash" && b.active != 0 {
             let current = b.active
@@ -223,7 +224,7 @@ priv fn accept_admin(mut b: Backend, query: PanelRequest, document: u64, reply: 
         key = admin_downloaded(mut b, reply, remote)?
         let _ = b.admin.actions.remove(query.target)
     } else {
-        let desired = if query.command == 239 { requested_copy_key(mut b, query.text)? }
+        let desired = if query.command == .FollowLink { requested_copy_key(mut b, query.text)? }
                       else { remote_key(b, remote.id)? }
         let space = b.spaces[space_index(b, desired)?].clone()
         if space.org != remote.org || space.remote != remote.id { fail revision_conflict() }

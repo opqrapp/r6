@@ -33,12 +33,12 @@ priv fn migrate_shortcuts(mut bindings: ShortcutBindings, legacy: Vec<KeyBinding
     for old in legacy {
         if old.condition >= names.len() { continue }
         let index = for i in 0..bindings.rows.len() {
-            let item: view ShortcutCommand = bindings.commands[bindings.rows[i].command]
+            let item: view ShortcutCommand = bindings.commands[bindings.rows[i].command_index]
             if old.op == item.op && old.a == item.a { break i }
         } else { bindings.rows.len() }
         if index >= bindings.rows.len() { continue }
         let edit = ShortcutChange {
-            index, command: if old.key.is_empty() { 266 } else { 262 },
+            index, command: if old.key.is_empty() { .RemoveShortcut } else { .ChangeShortcut },
             stroke: binding_stroke(old), expression: names[old.condition].clone()
         }
         if (try edit_shortcuts(bindings, edit)) is .Ok(next) { bindings = move next }
@@ -47,7 +47,7 @@ priv fn migrate_shortcuts(mut bindings: ShortcutBindings, legacy: Vec<KeyBinding
 
 // An applicable chord suppresses a less specific single key. Re-evaluate
 // conditions on the second key stroke, preserving the last matching rule.
-priv fn resolve_shortcut(bindings: ShortcutBindings, event: ShortcutEvent, personal: bool) -> Option<(u64, u64)>
+priv fn resolve_shortcut(bindings: ShortcutBindings, event: ShortcutEvent, personal: bool) -> Option<(CommandOp, CommandArg)>
     needs { Store } {
     let key = normalized_stroke(event.stroke)?
     let pending = false
@@ -60,14 +60,14 @@ priv fn resolve_shortcut(bindings: ShortcutBindings, event: ShortcutEvent, perso
             if !when_matches(row.terms, context) { continue }
         }
         if !row.stroke.second.is_empty() {
-            if key.second.is_empty() { return .Some((0, 1)) }
+            if key.second.is_empty() { return .Some((.Idle, .None)) }
             pending = true
             if row.stroke.second != key.second || row.stroke.second_mods != key.second_mods { continue }
         } else {
             if pending { continue }
             if !key.second.is_empty() { return .None }
         }
-        let cmd: view ShortcutCommand = bindings.commands[row.command]
+        let cmd: view ShortcutCommand = bindings.commands[row.command_index]
         if cmd.fixed || (!bindings.sync && cmd.sync_only) { return .None }
         return .Some((cmd.op, cmd.a))
     }
@@ -83,7 +83,7 @@ priv fn preview_binding(bindings: ShortcutBindings, edit: ShortcutChange) -> Sho
     let count = 0u64
     let first = ShortcutStroke {}
     for row in bindings.rows {
-        if !bindings.sync && bindings.commands[row.command].sync_only { continue }
+        if !bindings.sync && bindings.commands[row.command_index].sync_only { continue }
         if !overlapping_keys(row.stroke, proposed) { continue }
         if count == 0 { first = row.stroke.clone() }
         count += 1

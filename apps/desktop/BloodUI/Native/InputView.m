@@ -21,6 +21,7 @@ static NSString *plain(id value) {
     BOOL _retryPending;
     NSPoint _startPoint;
     BOOL _tabDrag;
+    BOOL _findCompositionKey;
     __weak HGInputView *_explorerTarget;
 }
 
@@ -55,9 +56,9 @@ static NSString *plain(id value) {
 - (BOOL)send:(HGEvent)e text:(NSString *)text {
     NSAssert(NSThread.isMainThread, @"Only the AppKit thread may dispatch editor events");
     BOOL fromIME = e.op == HGInsert || e.op == HGMark || e.op == HGFinish;
-    BOOL viewOnly = e.op == HGDragTick || e.op == 606 || e.op == HGBlink || e.op == HGScroll || e.op == HGResize || e.op == HGPoll || e.op == HGAutosave;
+    BOOL viewOnly = e.op == HGDragTick || e.op == HGCompletionTick || e.op == HGBlink || e.op == HGScroll || e.op == HGResize || e.op == HGPoll || e.op == HGAutosave;
     if (!viewOnly || e.op == HGScroll || e.op == HGResize) [self dismissControlHint];
-    if (!viewOnly && e.op != 35 && [self cancelPicture] && (e.op == HGCancel || e.op == HGUndo)) return YES;
+    if (!viewOnly && e.op != HGKeyStroke && [self cancelPicture] && (e.op == HGCancel || e.op == HGUndo)) return YES;
     BOOL wasMarked = !viewOnly && !fromIME && self.hasMarkedText;
     if (fromIME && e.op != HGFinish && !text) return NO;
     NSData *bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
@@ -74,7 +75,7 @@ static NSString *plain(id value) {
         return NO;
     }
     if (!self.handle) { syncWorkspaceWindows(self, e.op); return NO; }
-    if (ok && (e.op == 113 || e.op == 35) && hg_query(self.handle, HGField) == 113)
+    if (ok && (e.op == HGPalette || e.op == HGKeyStroke) && hg_query(self.handle, HGField) == HGPalette)
         [self refreshPaletteImage];
     if (previous || _explorerTarget) {
         if (!hg_explorer_drag(self.handle)) _explorerTarget = nil;
@@ -82,7 +83,7 @@ static NSString *plain(id value) {
         if (_explorerTarget.window && (ok || previous != _explorerTarget)) [_explorerTarget paint];
         hg_use_window(self.sessionHandle, self.workspaceID);
     }
-    if ((e.op == HGPoll || e.op == 35) && !ok) return NO;
+    if ((e.op == HGPoll || e.op == HGKeyStroke) && !ok) return NO;
     [self scheduleMotion];
     if (e.op == HGDragTick) {
         if (ok) {
@@ -113,8 +114,8 @@ static NSString *plain(id value) {
 }
 
 - (void)scheduleCompletionAfterTyping:(BOOL)typed {
-    uint64_t version = hg_query(self.handle, 75);
-    uint64_t tab = version ? hg_query(self.handle, 23) : 0;
+    uint64_t version = hg_query(self.handle, HGCompletionRevision);
+    uint64_t tab = version ? hg_query(self.handle, HGCurrentTab) : 0;
     uint64_t now = (uint64_t)(NSProcessInfo.processInfo.systemUptime * 1000);
     uint64_t due = hg_completion_due(self.handle, now, typed);
     if (version == _completionVersion && tab == _completionTab && due == _completionDue &&
@@ -134,7 +135,7 @@ static NSString *plain(id value) {
         uint64_t tick = (uint64_t)(NSProcessInfo.processInfo.systemUptime * 1000);
         BOOL animate = view.window.visible && !view.hiddenOrHasHiddenAncestor &&
                        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-        [view send:(HGEvent){.op = 606, .a = version, .b = tab, .c = tick, .d = animate} text:nil];
+        [view send:(HGEvent){.op = HGCompletionTick, .a = version, .b = tab, .c = tick, .d = animate} text:nil];
     }];
 }
 
@@ -238,21 +239,21 @@ static NSString *plain(id value) {
     }
     uint64_t pane = hg_tab_space(self.handle, p.x, p.y);
     if (pane) {
-        [self send:(HGEvent){.op = 102, .a = pane} text:nil];
+        [self send:(HGEvent){.op = HGFocusPane, .a = pane} text:nil];
         return;
     }
     hg_control_pointer(self.handle, p.x, p.y, true);
     if (_tabDrag) [self previewTabDrag:nil];
     _tabDrag = NO;
     _startPoint = p;
-    HGEvent e = {.op = HGMouseDown, .a = event.clickCount, .b = ((event.modifierFlags & NSEventModifierFlagShift) ? 1 : 0) |
-                      ((event.modifierFlags & NSEventModifierFlagOption) ? 2 : 0) |
-                      ((event.modifierFlags & NSEventModifierFlagCommand) ? 4 : 0),
+    HGEvent e = {.op = HGMouseDown, .a = event.clickCount, .b = ((event.modifierFlags & NSEventModifierFlagShift) ? HGPointerShift : 0) |
+                      ((event.modifierFlags & NSEventModifierFlagOption) ? HGPointerOption : 0) |
+                      ((event.modifierFlags & NSEventModifierFlagCommand) ? HGPointerCommand : 0),
                  .c = UINT64_MAX, .x = p.x, .y = p.y};
     if (event.clickCount == 2) {
         if (![self prepareWordQuery]) return;
         uint64_t index = hg_hit(self.handle, p.x, p.y);
-        NSString *text = [self textForKey:0];
+        NSString *text = [self textForKey:HGTextBody];
         if (index < text.length) {
             NSAttributedString *source = [[NSAttributedString alloc] initWithString:text];
             NSRange word = [source doubleClickAtIndex:index];
@@ -265,14 +266,14 @@ static NSString *plain(id value) {
 
 - (void)mouseDragged:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    if (hg_query(self.handle,26) && (_tabDrag || hypot(p.x - _startPoint.x, p.y - _startPoint.y) >= 4.0)) {
+    if (hg_query(self.handle,HGDraggedTab) && (_tabDrag || hypot(p.x - _startPoint.x, p.y - _startPoint.y) >= 4.0)) {
         _tabDrag = YES;
         [self previewTabDrag:event];
         [NSCursor.closedHandCursor set];
         return;
     }
-    NSUInteger modifiers = ((event.modifierFlags & NSEventModifierFlagOption) ? 2 : 0) |
-                           ((event.modifierFlags & NSEventModifierFlagControl) ? 8 : 0);
+    HGPointerModifiers modifiers = ((event.modifierFlags & NSEventModifierFlagOption) ? HGPointerOption : 0) |
+                           ((event.modifierFlags & NSEventModifierFlagControl) ? HGPointerControl : 0);
     [self send:(HGEvent){.op = HGDrag, .b = modifiers, .x = p.x, .y = p.y} text:nil];
     [self cursorUpdate:event];
 }
@@ -285,13 +286,33 @@ static NSString *plain(id value) {
         [NSCursor.arrowCursor set];
         if ([self finishTabDrag:event]) return;
     }
-    NSUInteger modifiers = ((event.modifierFlags & NSEventModifierFlagOption) ? 2 : 0) |
-                           ((event.modifierFlags & NSEventModifierFlagControl) ? 8 : 0);
+    HGPointerModifiers modifiers = ((event.modifierFlags & NSEventModifierFlagOption) ? HGPointerOption : 0) |
+                           ((event.modifierFlags & NSEventModifierFlagControl) ? HGPointerControl : 0);
     [self send:(HGEvent){.op = HGMouseUp, .a = event.clickCount, .b = modifiers, .x = p.x, .y = p.y} text:nil];
     [self cursorUpdate:event];
 }
 
 - (void)keyDown:(NSEvent *)event {
+    BOOL enter = event.keyCode == 36 || event.keyCode == 76;
+    if (enter || event.keyCode == 48 || event.keyCode == 53 || event.keyCode == 125 || event.keyCode == 126) {
+        HGAction field = hg_query(self.handle, HGField);
+        if (field == HGFind || field == HGReplaceInDocument) {
+            if (self.hasMarkedText) {
+                // The IME can commit and forward a selector in the same key event.
+                _findCompositionKey = YES;
+                [self interpretKeyEvents:@[event]];
+                _findCompositionKey = NO;
+                return;
+            }
+            if (enter) {
+                if (field == HGReplaceInDocument && event.isARepeat) return;
+                if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return;
+                BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+                [self send:(HGEvent){.op = HGNewline, .a = shift ? HGShiftReturn : HGPlainReturn} text:nil];
+                return;
+            }
+        }
+    }
     if (_tabDrag && event.keyCode == 53) {
         _tabDrag = NO;
         [self previewTabDrag:nil];
@@ -299,7 +320,7 @@ static NSString *plain(id value) {
         [self send:(HGEvent){.op = HGCancel} text:nil];
         return;
     }
-    if (event.keyCode == 53 && hg_query(self.handle, 81) > 0) {
+    if (event.keyCode == 53 && hg_query(self.handle, HGDragStatus) > 0) {
         [self send:(HGEvent){.op = HGCancel} text:nil];
         [self refreshDragCursor];
         return;
@@ -309,6 +330,7 @@ static NSString *plain(id value) {
 }
 
 - (void)doCommandBySelector:(SEL)selector {
+    if (_findCompositionKey && !self.hasMarkedText) return;
     if (![self handleCommand:selector]) [super doCommandBySelector:selector];
 }
 
@@ -347,7 +369,7 @@ static NSString *plain(id value) {
 
 - (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actual {
     if (actual) *actual = NSMakeRange(NSNotFound, 0);
-    NSString *source = [self textForKey:0];
+    NSString *source = [self textForKey:HGTextBody];
     if (!source || range.location > source.length) return nil;
     range.length = MIN(range.length, source.length - range.location);
     if (range.length) range = [source rangeOfComposedCharacterSequencesForRange:range];
@@ -373,8 +395,8 @@ static NSString *plain(id value) {
     return index == UINT64_MAX ? NSNotFound : index;
 }
 
-- (id)accessibilityValue { return [self textForKey:0]; }
-- (NSString *)accessibilitySelectedText { return [self textForKey:1]; }
+- (id)accessibilityValue { return [self textForKey:HGTextBody]; }
+- (NSString *)accessibilitySelectedText { return [self textForKey:HGTextSelection]; }
 - (NSRange)accessibilitySelectedTextRange { return self.selectedRange; }
 - (NSInteger)accessibilityNumberOfCharacters { return hg_query(self.handle, HGLength); }
 

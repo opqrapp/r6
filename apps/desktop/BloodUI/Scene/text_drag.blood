@@ -12,8 +12,10 @@ priv struct TextDrag {
 priv fn drag_status(app: Editor) -> u64 {
     let status = std.num.max(row_drag_status(app), explorer_drag_status(app))
     if status != 0 { return status }
+    // A held page thumb lets the native Escape cancel it before the IME.
+    if app.grip is .Some(g) && thumb_grip(g) { return 1 }
     if app.dragging && app.text_drag is .Some(drag) {
-        if drag.pointer.op == 20 { return 1 }
+        if drag.pointer.op == .MouseDown { return 1 }
         if text_scroll_velocity(app, drag.pointer.y) != 0.0 { return 3 }
         return 2
     }
@@ -54,10 +56,10 @@ priv fn extend_text_drag(mut app: Editor, e: Event) -> bool needs { GlyphMeasure
         app.text_drag = .None
         return false
     }
-    app.text_drag = .Some(TextDrag { pointer: e, ..drag.clone() })
+    app.text_drag = .Some(TextDrag { pointer: e.clone(), ..drag.clone() })
     let y = std.f64.clamp(e.y - app.bounds.y, 0.0, app.bounds.h) + app.scroll
     let at = hit(app.layout, e.x - origin_x(app), y)
-    if drag.count < 2 { return move_input(mut app.docs[i].input, at, 1) }
+    if drag.count < 2 { return move_input(mut app.docs[i].input, at, .ExtendSelection) }
     let target = if drag.count >= 3 { paragraph(app.layout, fragment_at_y(app.layout, y)) }
                  else { dragged_word(app.docs[i].input, at) }
     let left = std.num.min(target.start, drag.anchor.start)
@@ -70,7 +72,7 @@ priv fn extend_text_drag(mut app: Editor, e: Event) -> bool needs { GlyphMeasure
 
 priv fn selection_scroll_tick(mut app: Editor, e: Event) -> bool needs { GlyphMeasure } {
     let .Some(drag) = app.text_drag else { return false }
-    if e.a != 0 || !app.dragging || drag.pointer.op != 21 { return false }
+    if e.arg == .ModifiersChanged || !app.dragging || drag.pointer.op != .Drag { return false }
     let velocity = text_scroll_velocity(app, drag.pointer.y)
     if velocity == 0.0 { return false }
     if drag.tab == app.view_tab && drag.document == app.docs[app.active].id {

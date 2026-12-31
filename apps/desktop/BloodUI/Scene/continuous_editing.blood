@@ -37,14 +37,14 @@ priv fn shift_selection(old: Input, mut next: Input, ids: Vec<u64>, back: bool) 
 
 // Keep the measured fragment at its screen y, including wrapped lines.
 // Both the scroll anchor and caret are translated through persistent row IDs.
-priv fn install_slide(mut app: Editor, reply: SlideReply, op: u64) -> bool needs { Store, GlyphMeasure } {
+priv fn install_slide(mut app: Editor, reply: SlideReply, op: StoreOp) -> bool needs { Store, GlyphMeasure } {
     let i = app.active
     let id = app.docs[i].id
     let .Some(input) = document_input(reply.body) else { return false }
     let fragment = fragment_at_y(app.layout, app.scroll)
     let top = app.layout.lines[fragment].range.start
     let dy = app.scroll - app.layout.lines[fragment].y
-    shift_selection(app.docs[i].input, mut input, reply.mapped, op == 725)
+    shift_selection(app.docs[i].input, mut input, reply.mapped, op == .SlideBack)
     let anchor = shifted_offset(app.docs[i].input.base, input.base, reply.mapped, top)
     let version = app.docs[i].input.version
     input.version = version
@@ -53,6 +53,7 @@ priv fn install_slide(mut app: Editor, reply: SlideReply, op: u64) -> bool needs
     let retained = if has_edits(app.docs[i].input) {
         Option.Some(std.mem.replace(mut app.docs[i].input, blank_input()))
     } else { std.mem.replace(mut app.docs[i].retained, .None) }
+    invalidate_buffer_find(mut app, id)
     app.docs[i] = Buffer { id, input, section: true, at_first: reply.first, at_last: reply.last,
                            parked, retained, saved: version, tokens: document_tokens(id) }
     let j = app.views.len()
@@ -64,34 +65,34 @@ priv fn install_slide(mut app: Editor, reply: SlideReply, op: u64) -> bool needs
     app.layout = empty_layout()
     app.scroll = 0.0
     reflow(mut app)
-    if anchor is .Some(at) && op <= 726 {
+    if anchor is .Some(at) && (op == .SlideBack || op == .SlideForward) {
         ensure_layout(mut app, 0.0, at)
         let y = app.layout.lines[fragment_at(app.layout, at)].y + dy
         set_scroll(mut app, y)
-    } else if op == 725 || op == 728 {
+    } else if op == .SlideBack || op == .SlideEnd {
         let height = app.layout.height
         set_scroll(mut app, height)
     }
     true
 }
 
-priv fn slide_buffer(mut app: Editor, op: u64, scroll: bool = false) -> bool needs { Store, GlyphMeasure } {
+priv fn slide_buffer(mut app: Editor, op: StoreOp, scroll: bool = false) -> bool needs { Store, GlyphMeasure } {
     let i = app.active
     if i == 0 || !app.docs[i].section || app.locked || app.switching || app.dragging ||
        app.docs[i].conflict || app.docs[i].input.mark.is_some() ||
        app.docs[i].input.saved.focus != 0 || app.row_drag.is_some() || app.resizing.is_some() { return false }
-    let back = op == 725 || op == 727
+    let back = op == .SlideBack || op == .SlideStart
     if (back && app.docs[i].at_first) || (!back && app.docs[i].at_last) { return true }
     if !save_all(mut app) { return false }
     let guard = ""
-    if op <= 726 && app.docs[i].parked.is_none() {
+    if (op == .SlideBack || op == .SlideForward) && app.docs[i].parked.is_none() {
         let page: view Page = app.docs[i].input.base
         let span = app.docs[i].input.saved.selection.span
         let first = page.lines[line_at(page, span.start)].index
         let last = page.lines[line_at(page, span.start + span.len)].index
         guard = std.json.encode(SlideSelection { first, last, scroll })
     }
-    let (ok, data) = request(op, app.docs[i].id, flag(has_edits(app.docs[i].input)), guard)
+    let (ok, data) = request(op, app.docs[i].id, if has_edits(app.docs[i].input) { .KeepHistory } else { .None }, guard)
     if !ok { app.shell.message = move data; return false }
     if data.is_empty() {
         if back { app.docs[i].at_first = true } else { app.docs[i].at_last = true }
@@ -106,25 +107,37 @@ priv fn continuous_scroll(mut app: Editor, delta: f64) needs { Store, GlyphMeasu
     set_scroll(mut app, offset)
     let remaining = offset - app.scroll
     if remaining == 0.0 || !app.docs[app.active].section { return }
-    if slide_buffer(mut app, if remaining < 0.0 { 725 } else { 726 }, true) {
+    if slide_buffer(mut app, if remaining < 0.0 { .SlideBack } else { .SlideForward }, true) {
         let adjusted = app.scroll + remaining
         set_scroll(mut app, adjusted)
     }
 }
 
-priv fn boundary_command(doc: Buffer, e: Event) -> u64 {
-    if !doc.section || doc.input.saved.focus != 0 || doc.input.mark.is_some() { return 0 }
-    if e.op == 14 && e.b == 0 && (e.a == 2 || e.a == 3) { return 725 + e.a }
-    let motion = (e.op == 14 || e.op == 23) && e.a < 2
-    let delete = (e.op == 12 || e.op == 13) && e.a == u64.MAX
-    if !motion && !delete && !(e.op == 24 && e.a == 0) { return 0 }
+priv fn boundary_command(doc: Buffer, e: Event) -> Option<StoreOp> {
+    if !doc.section || doc.input.saved.focus != 0 || doc.input.mark.is_some() { return .None }
+    if e.op == .Move && e.option == .MoveCaret {
+        if e.arg == .MoveDocumentStart { return .Some(.SlideStart) }
+        if e.arg == .MoveDocumentEnd { return .Some(.SlideEnd) }
+    }
+    let motion = horizontal_move(e) || vertical_move(e)
+    let delete = (e.op == .DeleteBackward || e.op == .DeleteForward) && e.a == u64.MAX
+    if !motion && !delete && !(e.op == .Tab && e.arg != .BackTab) { return .None }
     let sel = doc.input.saved.selection
-    if sel.span.len != 0 && (!motion || e.b == 0) { return 0 }
-    let line = line_at(doc.input.base, active_end(sel))
-    let back = if motion { e.a == 0 } else { e.op != 13 }
-    if back && line == 0 && !doc.at_first { return 725 }
-    if !back && line + 1 == doc.input.base.lines.len() && !doc.at_last { return 726 }
-    0
+    if sel.span.len != 0 && (!motion || e.option == .MoveCaret) { return .None }
+    let at = active_end(sel)
+    let line = line_at(doc.input.base, at)
+    let back = if motion { e.arg == .MoveBackward || e.arg == .VisualUp } else { e.op != .DeleteForward }
+    // Left, right and single deletes stay in the page until its true edge, so
+    // edits inside the first or last row keep their undo group.
+    let exact = e.op == .Move || delete
+    if back {
+        if doc.at_first || line != 0 || (exact && at != 0) { return .None }
+        return .Some(.SlideBack)
+    }
+    if doc.at_last || line + 1 != doc.input.base.lines.len() { return .None }
+    // Only the last row is converted here, never the whole page.
+    if exact && page_byte(doc.input.base, at) != .Some(doc.input.base.text.len()) { return .None }
+    .Some(.SlideForward)
 }
 
 priv fn has_edits(input: Input) -> bool {
@@ -141,12 +154,15 @@ priv fn resume_history(mut app: Editor, parked: bool = false) -> bool needs { St
     let i = app.active
     if app.docs[i].conflict || pending(app.docs[i]) || !save_all(mut app) { return false }
     let id = app.docs[i].id
-    let (ok, edges) = request(if parked { 730 } else { 729 }, id, 0, "")
+    let (ok, edges) = request(if parked { .ResumeParked } else { .ResumeHistory }, id, .None, "")
     if !ok { app.shell.message = move edges; return false }
     let previous = if parked { std.mem.replace(mut app.docs[i].parked, .None) }
                    else { std.mem.replace(mut app.docs[i].retained, .None) }
     let .Some(input) = previous else { return false }
+    invalidate_buffer_find(mut app, id)
     app.docs[i].input = move input
+    // A resumed history never continues typing from before it was set aside.
+    app.docs[i].input.group = 0
     app.docs[i].at_first = edges == "1" || edges == "3"
     app.docs[i].at_last = edges == "2" || edges == "3"
     app.docs[i].tokens = document_tokens(id)

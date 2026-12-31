@@ -14,10 +14,10 @@ priv struct SearchSwitchKeys { home: u64, plan: u64, notes: u64, mine: u64, ours
 priv fn switch_search(mut b: Backend, doc: u64) -> u64
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let options = std.json.encode(SearchOptions { term: "문서" })
-    let ticket = find_number(call_desktop(mut b, 50, 1, doc, options)?)?
+    let ticket = find_number(call_desktop(mut b, .StartSearch, 1, .Value(doc), options)?)?
     let deadline = FindText.clock() + 4_000_000_000
     let raw = ""
-    while raw.is_empty() && FindText.clock() < deadline { raw = call_desktop(mut b, 51, 1, ticket)? }
+    while raw.is_empty() && FindText.clock() < deadline { raw = call_desktop(mut b, .PollSearch, 1, .Value(ticket))? }
     let .Ok(found) = try std.json.decode<SearchPage>(raw) else { fail worker_error() }
     assert !found.rows.is_empty() && !found.pending
     ticket
@@ -29,9 +29,9 @@ priv fn search_ticket_kept(b: Backend, ticket: u64) -> bool { (try find_session(
 // and opens its first result there.
 priv fn opens_after_failure(mut b: Backend, k: SearchSwitchKeys, ticket: u64) -> bool
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    assert call_desktop(mut b, 752, k.mine, k.home, "${k.doc}")? == "1" && b.active == k.home
-    let query = PanelRequest { window: 1, panel: 3, command: 510, target: ticket, text: "0", ranges: [] }
-    let reply = call_desktop(mut b, 20, k.doc, 0, std.json.encode(query))?
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "${k.doc}")? == "1" && b.active == k.home
+    let query = PanelRequest { window: 1, panel: .Search, command: .FindResult, target: ticket, text: "0", ranges: [] }
+    let reply = call_desktop(mut b, .Panel, k.doc, .None, std.json.encode(query))?
     let .Ok(opened) = try std.json.decode<PanelState>(reply) else { fail invalid_entry() }
     !opened.switched && opened.jump == k.doc
 }
@@ -44,19 +44,19 @@ priv fn check_search_switch(mut b: Backend, k: SearchSwitchKeys)
     assert window_choice(mut b, 1, k.ours, k.notes)?.switched && b.active == k.notes && search_ticket_kept(b, ticket)
     assert opens_after_failure(mut b, k, ticket)?
     // ⌘G keeps a closed search tool's ticket. A failed empty organization keeps it too.
-    let _ = call_desktop(mut b, 52, 1, 2)?
+    let _ = call_desktop(mut b, .CancelSearch, 1, .Cancel(.ClosePanel))?
     assert search_ticket_kept(b, ticket)
     assert window_choice(mut b, 1, k.vacant, 0)?.switched && b.active == 0 && search_ticket_kept(b, ticket)
     assert opens_after_failure(mut b, k, ticket)?
     // Installing the empty organization ends this window's search only.
     assert window_choice(mut b, 1, k.vacant, 0)?.switched && b.active == 0
-    assert call_desktop(mut b, 752, k.vacant, 0, "0")? == "0" && call_desktop(mut b, 52, 1, 0)?.is_empty()
+    assert call_desktop(mut b, .BindWindow, k.vacant, .None, "0")? == "0" && call_desktop(mut b, .CancelSearch, 1, .Cancel(.Clear))?.is_empty()
     assert !search_ticket_kept(b, ticket) && search_ticket_kept(b, 77)
     // Installing a workspace of another organization does the same.
-    assert call_desktop(mut b, 752, k.mine, k.home, "${k.doc}")? == "1"
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "${k.doc}")? == "1"
     let next = switch_search(mut b, k.doc)?
     assert window_choice(mut b, 1, k.ours, k.notes)?.switched && search_ticket_kept(b, next)
-    assert call_desktop(mut b, 752, k.ours, k.notes, "0")? == "1" && call_desktop(mut b, 52, 1, 0)?.is_empty()
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "0")? == "1" && call_desktop(mut b, .CancelSearch, 1, .Cancel(.Clear))?.is_empty()
     assert !search_ticket_kept(b, next) && search_ticket_kept(b, 77)
     // Opening another workspace of the organization (op 162) still ends it at once.
     let last = switch_search(mut b, 0)?
@@ -91,8 +91,8 @@ priv fn exercise_organization_search_switch()
     rebuild_choices(mut b)?
     let start = primary_key(b)
     activate_choice(mut b, start)?
-    let doc = named_item(call_desktop(mut b, 1)?, "홈 문서")?.id
-    let _ = call_desktop(mut b, 2, doc)?
+    let doc = named_item(call_desktop(mut b, .Catalog)?, "홈 문서")?.id
+    let _ = call_desktop(mut b, .OpenDocument, doc)?
     let k = SearchSwitchKeys { home: remote_key(b, home.id)?, plan: remote_key(b, plan.id)?, notes: remote_key(b, notes.id)?,
                                mine: space_handle(mut b, personal.id), ours: space_handle(mut b, team.id),
                                vacant: space_handle(mut b, empty.id), doc }

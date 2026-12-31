@@ -54,7 +54,7 @@ priv fn transfer_start(mut b: Backend, document: u64, query: PanelRequest)
     if transfer_active(b) || b.offline || b.api.user.is_empty() || b.api.user != b.profile.user { fail sync_busy() }
     let op = query.command
     let start = TransferSession { active: b.active, access: b.access_revision, document }
-    if op == 233 {
+    if op == .OpenLink {
         let .Some(link) = parse_document_link(query.text, account_link_channel(b.api), account_scheme()) else {
             fail invalid_account()
         }
@@ -66,21 +66,21 @@ priv fn transfer_start(mut b: Backend, document: u64, query: PanelRequest)
         return remote_rows([PanelRow { title: "불러오는 중…" }], true)
     }
     if b.paused { fail sync_busy() }
-    if op == 252 || op == 253 {
-        if op == 253 && drop_origin_request(query) { return confirm_drop_origin(mut b, query)? }
+    if op == .PasteTransfer || op == .DropTransfer {
+        if op == .DropTransfer && drop_origin_request(query) { return confirm_drop_origin(mut b, query)? }
         start.selection = take_transfer_selection(mut b, query)?
         b.auth.transfer = move start
-    } else if op >= 188 && op <= 191 {
-        let moving = op == 189 || op == 191
+    } else if is_transfer_op(op) {
+        let moving = op == .ConfirmMove || op == .MoveSpace
         let option = b.auth.transfer.options.lookup(query.target)
-        if op >= 190 && option.is_none() {
+        if (op == .CopySpace || op == .MoveSpace) && option.is_none() {
             let _ = transfer_available(b, active.key)?
             let entry = transfer_item(b, active.key, query.target, workspace_index(db_explorer_entries(active)?))?
             b.auth.transfer = move start
             return transfer_destination_rows(mut b, active, moving, entry)?
         }
         if !transfer_current(b, document) || moving != b.auth.transfer.selection.moving { fail changed_transfer() }
-        if op >= 190 && option is .Some(choice) {
+        if (op == .CopySpace || op == .MoveSpace) && option is .Some(choice) {
             select_transfer_option(mut b.auth.transfer.selection, choice)?
             b.auth.transfer.review = .None
         } else {

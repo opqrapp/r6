@@ -45,7 +45,7 @@ priv fn device_settings(mut app: Editor, ok: bool, data: str) {
 // 540 or 254. Only the device-wide values: the window keeps its tabs and IDs.
 priv fn read_device_settings(mut app: Editor) needs { Store } {
     assert !app.settings_read && !app.shell.file
-    let (ok, data) = request(23, 0, 0, "")
+    let (ok, data) = request(.LoadPreferences, 0, .None, "")
     device_settings(mut app, ok, data)
 }
 
@@ -63,7 +63,7 @@ priv fn arrival_layout(app: Editor, move archive: Option<PaneArchive>) -> Option
 // Like preferences(false) at launch, for the window that entered the first
 // workspace. Other windows keep their layouts and the next ID only grows.
 priv fn read_arrival_preferences(mut app: Editor, pinned: bool) needs { Store } {
-    let (ok, data) = request(23, 0, 0, "")
+    let (ok, data) = request(.LoadPreferences, 0, .None, "")
     device_settings(mut app, ok, data)
     if !ok { load_shortcuts(mut app); return }
     let .Ok(p) = try std.json.decode<Preferences>(data) else { load_shortcuts(mut app); return }

@@ -5,16 +5,16 @@ namespace outline
 // document and could never poll that reply. Any other request keeps its window
 // open until it answers. See stop_window_read in windows.blood.
 
-priv fn reading_window(same: bool, panel: u64) -> (Editor, u64) needs { GlyphMeasure } {
+priv fn reading_window(same: bool, panel: PanelKind) -> (Editor, u64) needs { GlyphMeasure } {
     let app = organization_app()
     let other = create_window(mut app)
     assert other != 0 && show_window(mut app, other)
-    if same { assert shell_command(mut app.shell, 100, 3, 0) }
+    if same { assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None) }
     else { assert install_organization(mut app, organization_catalog(9, 13, 21)) }
     app.panel_pending = true
     app.panel_owner = other
     app.panel_document = app.shell.catalog.selected
-    app.requested_panel = panel
+    app.requested_panel = .Some(panel)
     (app, other)
 }
 
@@ -22,11 +22,11 @@ test "closing a window during its organization read frees the primary window to 
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
         for same in [true, false] {
-            for panel in [4u64, 8, 9] {
+            for panel in [PanelKind.Organizations, PanelKind.Sharing, PanelKind.Publishing] {
                 let (app, other) = reading_window(same, panel)
                 let read = if same { 3u64 } else { 21u64 }
                 assert app.shell.catalog.selected == read
-                expect_store(755, 0, panel, "")
+                expect_store(.CloseOrganizationRead, 0, .Panel(panel), "")
                 reply_store("1")
                 assert stop_window_read(mut app)
                 assert StoreScript.finish() == 0
@@ -43,11 +43,11 @@ test "closing a window during its organization read frees the primary window to 
 test "a window whose organization change still runs stays open until it answers" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
-        for panel in [4u64, 8, 9] {
+        for panel in [PanelKind.Organizations, PanelKind.Sharing, PanelKind.Publishing] {
             // The service still runs a change or a company workspace ("0"), or answers nothing usable.
             for reply in ["0", ""] {
                 let (app, other) = reading_window(false, panel)
-                expect_store(755, 0, panel, "")
+                expect_store(.CloseOrganizationRead, 0, .Panel(panel), "")
                 reply_store(reply)
                 assert !stop_window_read(mut app)
                 assert StoreScript.finish() == 0
@@ -56,10 +56,10 @@ test "a window whose organization change still runs stays open until it answers"
             }
         }
         // Closing it is refused, and the window keeps its request, tabs and place.
-        let (app, other) = reading_window(false, 8)
+        let (app, other) = reading_window(false, .Sharing)
         let tabs = tab_count(app.shell)
         let handle = std.hot.box_new(move app)
-        expect_store(755, 0, 8, "")
+        expect_store(.CloseOrganizationRead, 0, .Panel(.Sharing), "")
         reply_store("0")
         assert !close_window(handle, other)
         assert StoreScript.finish() == 0
@@ -75,12 +75,12 @@ test "a window whose organization change still runs stays open until it answers"
 test "the window that owns any other pending request stays open, and another window's request never keeps it" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
-        let (app, other) = reading_window(false, 4)
+        let (app, other) = reading_window(false, .Organizations)
         // A search, comment, workspace (also op 0 without a switch), transfer or presence request
         // stops nowhere, with or without a switch. An unexpected call aborts.
-        for panel in [3u64, 5, 7, 10, 17] {
+        for panel in [PanelKind.Search, PanelKind.Inbox, PanelKind.Comments, PanelKind.Workspace, PanelKind.Readers] {
             for switching in [false, true] {
-                app.requested_panel = panel
+                app.requested_panel = .Some(panel)
                 app.switching = switching
                 app.shell.message = ""
                 assert !stop_window_read(mut app)
@@ -89,8 +89,8 @@ test "the window that owns any other pending request stays open, and another win
             }
         }
         // A new organization (154) or its company workspace switches. It is no read to stop.
-        for panel in [4u64, 8, 9] {
-            app.requested_panel = panel
+        for panel in [PanelKind.Organizations, PanelKind.Sharing, PanelKind.Publishing] {
+            app.requested_panel = .Some(panel)
             app.switching = true
             assert !stop_window_read(mut app) && app.panel_pending && app.panel_owner == other
         }
@@ -117,14 +117,14 @@ test "a window creating an organization or opening a workspace stays open and co
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
         // Op 154 on panel 4, then op 254 or 162 on panel 10, about the window's document 21.
-        for panel in [4u64, 10] {
+        for panel in [PanelKind.Organizations, PanelKind.Workspace] {
             let (app, other) = reading_window(false, panel)
             app.switching = true
             let handle = std.hot.box_new(move app)
             assert !close_window(handle, other)
             assert StoreScript.finish() == 0
             // The reply comes in that window with its document 21, never the primary window's 2.
-            expect_store(21, 21, panel, "")
+            expect_store(.PollPanel, 21, .Panel(panel), "")
             reply_store(r#"{"rows":[{"title":"완료"}]}"#)
             let freed = std.hot.try_with_box_mut<Editor, bool>(handle) { mut editor =>
                 if editor.window != other || !editor.panel_pending || !editor.switching { return false }
@@ -141,7 +141,7 @@ test "a window creating an organization or opening a workspace stays open and co
 test "closing the window that owns the read stops it while that window is live and then closes" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
-        let (app, other) = reading_window(true, 4)
+        let (app, other) = reading_window(true, .Organizations)
         // shortcut: an unbound fixture stores no layout, so the close sends no op 24 too large to script.
         app.unbound = true
         assert app.windows.len() == 1 && app.windows[0].id == 0
@@ -150,13 +150,14 @@ test "closing the window that owns the read stops it while that window is live a
             for tab in pane.tabs { if !ids.contains(tab.document) { ids.push(tab.document) } }
         }
         assert ids == [2]
+        ids.push(11)
         // One scope binds nothing again. Op 755 comes before the previews (646) and tabs (19) close.
         // Parking swaps the shared catalog back, so the closed window keeps the parked primary's.
         let previews = !app.windows[0].shell.catalog.spaces.is_empty() || !app.shell.spaceTree.openSpaces.is_empty()
-        expect_store(755, 0, 4, "")
+        expect_store(.CloseOrganizationRead, 0, .Panel(.Organizations), "")
         reply_store("1")
-        if previews { expect_store(646, 0, other, "") }
-        expect_store(19, 0, 0, std.json.encode(ids))
+        if previews { expect_store(.CancelSpacePreview, 0, .Value(other), "") }
+        expect_store(.RetainOpen, 0, .None, std.json.encode(ids))
         let handle = std.hot.box_new(move app)
         assert close_window(handle, other)
         assert StoreScript.finish() == 0

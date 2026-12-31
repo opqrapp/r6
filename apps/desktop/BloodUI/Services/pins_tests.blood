@@ -8,20 +8,20 @@ test "document and branch pins migrate once, ignore corrupt preferences and move
         favorites: [a.clone(), b.clone(), b.clone()], documents: [b.clone()],
         source: a.clone(), target: b.clone()
     }
-    let .Some(first) = edited_pins(change, 69) else { assert false; return }
+    let .Some(first) = edited_pins(change, .ListPins) else { assert false; return }
     assert first.stored == ["branch:$a", "document:$b"]
-    let .Some(reordered) = edited_pins(change, 74) else { assert false; return }
+    let .Some(reordered) = edited_pins(change, .MovePin) else { assert false; return }
     assert reordered.stored == ["document:$b", "branch:$a"]
-    assert edited_pins(change, 71).is_some()
+    assert edited_pins(change, .OpenBranchPin).is_some()
     change.stored = reordered.stored
     change.favorites = []
-    let .Some(removed) = edited_pins(change, 72) else { assert false; return }
+    let .Some(removed) = edited_pins(change, .RemovePin) else { assert false; return }
     change.stored = removed.stored
     assert change.stored == ["document:$b"]
-    assert edited_pins(change, 71).is_none() && edited_pins(change, 74).is_none()
-    let .Some(branch) = edited_pins(change, 70) else { assert false; return }
+    assert edited_pins(change, .OpenBranchPin).is_none() && edited_pins(change, .MovePin).is_none()
+    let .Some(branch) = edited_pins(change, .ToggleBranchPin) else { assert false; return }
     assert branch.stored == ["document:$b", "branch:$a"]
     change.source = b.clone()
-    let .Some(empty) = edited_pins(change, 73) else { assert false; return }
+    let .Some(empty) = edited_pins(change, .ToggleFavorite) else { assert false; return }
     assert empty.pins.is_empty()
 }

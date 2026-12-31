@@ -14,8 +14,8 @@ priv fn inbox_reload_needed(app: Editor) -> bool {
 // panel and any pending space action alone. A failure is shown in the list.
 priv fn refresh_inbox(mut app: Editor) needs { Store } {
     if !inbox_reload_needed(app) { return }
-    let query = std.json.encode(PanelRequest { window: app.window, panel: 5, command: 0, target: 0, text: "", ranges: [] })
-    let (ok, data) = request(20, app.shell.catalog.selected, 0, query)
+    let query = std.json.encode(PanelRequest { window: app.window, panel: .Inbox, command: .Idle, target: 0, text: "", ranges: [] })
+    let (ok, data) = request(.Panel, app.shell.catalog.selected, .None, query)
     if !ok {
         let reason = if data.is_empty() { "받은 편지함을 읽지 못했습니다." } else { data.clone() }
         app.shell.inbox = [PanelRow { title: reason }]

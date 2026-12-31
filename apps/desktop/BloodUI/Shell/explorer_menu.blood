@@ -10,44 +10,44 @@ priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
         kind = s.catalog.entries[i].kind
     }
     if kind == 0 {
-        items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: 116, b: 1 })
+        items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: .NewCollection, b: .ExplicitTarget })
     } else if kind == 2 {
-        items.push(SidebarItem { title: "새 문서", symbol: "square.and.pencil", op: 115, a: id, b: 1 })
-        items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: 142, a: id })
+        items.push(SidebarItem { title: "새 문서", symbol: "square.and.pencil", op: .NewDocument, a: value_arg(id), b: .NumberedDocument })
+        items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: .ImportOutline, a: value_arg(id) })
     } else if kind == 3 {
-        items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: 149, a: id })
-        items.push(SidebarItem { title: "파일 교체…", symbol: "arrow.triangle.2.circlepath", op: 626, a: id })
+        items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: .OpenFile, a: value_arg(id) })
+        items.push(SidebarItem { title: "파일 교체…", symbol: "arrow.triangle.2.circlepath", op: .ReplaceFile, a: value_arg(id) })
         items.push(SidebarItem {})
         let enabled = s.catalog.selected != 0
-        items.push(SidebarItem { title: "현재 문서에 첨부", symbol: "paperclip", op: 627, a: id, enabled })
-        items.push(SidebarItem { title: "최신 파일 링크 삽입", symbol: "link", op: 628, a: id, enabled })
+        items.push(SidebarItem { title: "현재 문서에 첨부", symbol: "paperclip", op: .InsertFile, a: value_arg(id), enabled })
+        items.push(SidebarItem { title: "최신 파일 링크 삽입", symbol: "link", op: .InsertFileLink, a: value_arg(id), enabled })
     } else {
         let pin = s.favorites.contains(id)
-        items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: 100, a: id })
+        items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: .OpenDocument, a: value_arg(id) })
         items.push(SidebarItem { title: if pin { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" },
-                                 symbol: if pin { "star.slash" } else { "star" }, op: 110, a: id })
+                                 symbol: if pin { "star.slash" } else { "star" }, op: .ToggleFavorite, a: value_arg(id) })
     }
     items.push(SidebarItem {})
     if id != 0 {
-        items.push(SidebarItem { title: "오려두기", symbol: "scissors", op: 26 })
-        items.push(SidebarItem { title: "복사", symbol: "doc.on.doc", op: 28 })
+        items.push(SidebarItem { title: "오려두기", symbol: "scissors", op: .Cut })
+        items.push(SidebarItem { title: "복사", symbol: "doc.on.doc", op: .Copy })
     }
-    items.push(SidebarItem { title: "붙여넣기", symbol: "doc.on.clipboard", op: 27 })
+    items.push(SidebarItem { title: "붙여넣기", symbol: "doc.on.clipboard", op: .Paste })
     if id == 0 { return items }
     items.push(SidebarItem {})
     let rename = kind != 1 || can_rename_document(s)
-    items.push(SidebarItem { title: "이름 변경…", symbol: "pencil", op: 117, a: id, enabled: rename })
+    items.push(SidebarItem { title: "이름 변경…", symbol: "pencil", op: .Rename, a: value_arg(id), enabled: rename })
     if kind != 1 {
-        items.push(SidebarItem { title: "이동…", symbol: "folder", op: 158, a: id })
+        items.push(SidebarItem { title: "이동…", symbol: "folder", op: .MoveDocument, a: value_arg(id) })
     } else {
         if id != s.catalog.selected && s.catalog.selected != 0 {
-            items.push(SidebarItem { title: "가지 이동…", op: 183, a: id })
-            items.push(SidebarItem { title: "가지 복사…", op: 184, a: id })
+            items.push(SidebarItem { title: "가지 이동…", op: .MoveBranch, a: value_arg(id) })
+            items.push(SidebarItem { title: "가지 복사…", op: .CopyBranch, a: value_arg(id) })
         }
     }
     if kind == 2 {
-        items.push(SidebarItem { title: "다른 공간 복사…", op: 190, a: id })
-        items.push(SidebarItem { title: "다른 공간 이동…", op: 191, a: id })
+        items.push(SidebarItem { title: "다른 공간 복사…", op: .CopySpace, a: value_arg(id) })
+        items.push(SidebarItem { title: "다른 공간 이동…", op: .MoveSpace, a: value_arg(id) })
     }
     items
 }

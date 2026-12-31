@@ -1,0 +1,23 @@
+namespace outline
+
+// Mirror the scene: a body command reaches the editor only when the section
+// boundary check does not slide first.
+priv fn section_edge(app: Editor, e: Event) -> Option<StoreOp> {
+    let doc = Buffer { id: 2, input: app.docs[app.active].input.clone(), section: true, at_first: false }
+    boundary_command(doc, e)
+}
+
+test "typing, moving right and typing inside a section's last row undo together" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["행 0", "행 1"], 5)
+        let right = motion_event(.Move, .MoveForward)
+        key(mut app, 1000, "a")
+        assert section_edge(app, right) == .None && act(mut app, 1100, right, "")
+        key(mut app, 1200, "b")
+        assert body(app) == "행 0\n행a b1"
+        assert step(mut app, 1300, false) && body(app) == "행 0\n행 1"
+        assert act(mut app, 1400, motion_event(.Move, .MoveDocumentEnd), "")
+        assert section_edge(app, right) == .Some(.SlideForward)
+        assert section_edge(app, body_event(.DeleteForward, u64.MAX, 0, 0)) == .Some(.SlideForward)
+    }
+}

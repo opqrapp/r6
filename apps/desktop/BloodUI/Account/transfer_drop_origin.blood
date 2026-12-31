@@ -15,7 +15,7 @@ priv struct DropOrigin {
 
 // Op 20 with command 253 that names the drop's own source as its target.
 priv fn drop_origin_request(query: PanelRequest) -> bool {
-    if query.command != 253 { return false }
+    if query.command != .DropTransfer { return false }
     let .Ok(drop) = try std.json.decode<SpaceDropRequest>(query.text) else { return false }
     drop.source == query.target
 }

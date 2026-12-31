@@ -6,7 +6,7 @@ HGInputView *explorerDestination(HGInputView *source, HGEvent *event, NSPoint pr
     if (!source.window || !hg_explorer_drag(source.handle)) return nil;
     NSPoint p = event->op == HGDragTick ? source.window.mouseLocationOutsideOfEventStream :
                 [source convertPoint:NSMakePoint(event->x, event->y) toView:nil];
-    if (event->op == HGDrag && hg_query(source.handle, 81) == 1 &&
+    if (event->op == HGDrag && hg_query(source.handle, HGDragStatus) == 1 &&
         hypot(event->x - press.x, event->y - press.y) < 4.0) return nil;
     NSPoint screen = [source.window convertPointToScreen:p];
     NSInteger number = [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:0];

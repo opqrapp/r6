@@ -104,7 +104,7 @@ priv fn schedule_sync(mut b: Backend, space: Workspace, mut job: SyncJob, editin
 // keeps a job only while its own setting is off: sync_start reads it, and
 // pausing (bound workspace only) stops that workspace's job.
 priv fn sync_enabled(b: Backend, space: Workspace) -> bool {
-    b.phase == "ready" && !(b.paused && space.key == b.active) && !b.offline && !b.api.token.is_empty() &&
+    b.phase == "ready" && !b.library.pending_roles.contains(space.org) && !(b.paused && space.key == b.active) && !b.offline && !b.api.token.is_empty() &&
     space.db != 0 && !space.local_only && !space.recovery
 }
 

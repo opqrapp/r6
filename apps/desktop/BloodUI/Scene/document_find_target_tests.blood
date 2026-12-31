@@ -1,0 +1,191 @@
+namespace outline
+
+test "replacement cannot borrow write access from another workspace or a missing entry" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["회의"], 0)
+        find_fixture(mut app, "회의")
+        assert document_find_action(mut app, .OpenReplace)
+        assert can_replace_document(app, 1) && !can_replace_document(app, 0)
+        app.shell.catalog.entries[0].parent = u64.MAX
+        assert other_space(app.shell, 2) && app.writable
+        assert document_find_action(mut app, .ReplaceOne) && !dirty(app)
+        app.shell.catalog.entries[0].parent = 1
+        app.shell.catalog.entries[0].kind = 2
+        assert !can_replace_document(app, 1)
+        app.shell.catalog.entries.clear()
+        assert document_find_action(mut app, .ReplaceOne) && !dirty(app)
+        assert app.docs[1].input.base.text == "회의" && app.docs[1].input.prior.is_empty()
+        app.shell.file = true
+        assert can_replace_document(app, 1)
+        app.writable = false
+        assert !can_replace_document(app, 1)
+    }
+}
+
+priv fn parked_find_editor() -> Editor needs { GlyphMeasure } {
+    let app = undo_editor(["이번", "이번"], 0)
+    let old = undo_editor(["이전"], 0)
+    app.docs[1].section = true
+    app.docs[1].parked = .Some(old.docs[1].input.clone())
+    app
+}
+
+test "only committing a find selection releases the previous section for typing" {
+    provide { GlyphMeasure } {
+        let app = parked_find_editor()
+        find_fixture(mut app, "없음")
+        assert !close_document_find(mut app) && app.docs[1].parked.is_some()
+        assert !repeat_document_find(mut app, false) && app.docs[1].parked.is_some()
+        find_fixture(mut app, "이번")
+        assert document_find_action(mut app, .Next) && app.docs[1].parked.is_some()
+        assert close_document_find(mut app) && app.docs[1].parked.is_none()
+        assert app.docs[1].input.saved.selection.span == Span { start: 3, len: 2 }
+        let again = parked_find_editor()
+        again.shell.doc_find = DocumentFind { document: 2, term: "이번" }
+        assert repeat_document_find(mut again, false) && again.docs[1].parked.is_none()
+    }
+}
+
+test "successful replacement releases the previous section while failure keeps it" {
+    provide { GlyphMeasure } {
+        let app = parked_find_editor()
+        find_fixture(mut app, "이번")
+        assert document_find_action(mut app, .OpenReplace)
+        app.shell.doc_find.replacement = "\u{fffc}"
+        assert document_find_action(mut app, .ReplaceOne) && !dirty(app)
+        assert app.docs[1].parked.is_some()
+        app.shell.doc_find.replacement = "지금"
+        assert document_find_action(mut app, .ReplaceOne) && app.docs[1].parked.is_none()
+        assert app.docs[1].input.base.text == "지금\n이번"
+        assert !close_document_find(mut app)
+        assert app.docs[1].input.saved.selection.span == caret_at(2)
+        assert history_step(mut app.docs[1].input, false)
+        assert app.docs[1].input.base.text == "이번\n이번"
+    }
+}
+
+priv fn folded_find_editor() -> Editor needs { GlyphMeasure } {
+    let app = undo_editor(["A", "x", "B", "x", "C", "x"], 0)
+    for i in [1u64, 3u64, 5u64] { app.docs[1].input.saved.tree.rows[i].depth = 1 }
+    refresh_folds(mut app.docs[1].input, 0)
+    for id in [1u64, 3u64, 5u64] { assert toggle_fold(mut app.docs[1].input, id) }
+    find_fixture(mut app, "x")
+    assert document_find_action(mut app, .OpenReplace)
+    app.shell.query = "y"
+    update_document_field(mut app)
+    assert document_find_action(mut app, .ReplaceOne)
+    assert app.docs[1].input.base.text == "A\ny\nB\nC"
+    app
+}
+
+test "successive replacements reveal only the current branch and closing keeps the last edit" {
+    provide { GlyphMeasure } {
+        let app = folded_find_editor()
+        let .Some(preview) = document_find_projection(app.docs[1].input, app.shell.doc_find) else {
+            assert false
+            return
+        }
+        assert preview.base.text == "A\nB\nx\nC"
+        assert document_find_action(mut app, .ReplaceOne)
+        assert app.docs[1].input.base.text == "A\nB\ny\nC"
+        assert !close_document_find(mut app)
+        assert app.docs[1].input.saved.selection.span == caret_at(5)
+        assert history_step(mut app.docs[1].input, false)
+        assert app.docs[1].input.base.text == "A\nB\nx\nC"
+    }
+}
+
+test "explicit find jumps respect both the original folds and subsequent view changes" {
+    provide { GlyphMeasure } {
+        let app = folded_find_editor()
+        assert document_find_action(mut app, .Next)
+        assert close_document_find(mut app)
+        assert app.docs[1].input.base.text == "A\nB\nC\nx"
+        let changed = folded_find_editor()
+        assert toggle_fold(mut changed.docs[1].input, 5)
+        assert document_find_action(mut changed, .ReplaceOne)
+        assert changed.docs[1].input.base.text == "A\ny\nB\ny\nC\nx"
+    }
+}
+
+test "Backspace after a find jump deletes the match instead of undoing a previous substitution" {
+    provide { GlyphMeasure } {
+        for repeat in [false, true] {
+            let app = undo_editor(["회의"], 0)
+            keys(mut app, 1000, 50, ["-", ">"])
+            assert body(app) == "→회의" && app.docs[1].input.replaced
+            if repeat {
+                app.shell.doc_find = DocumentFind { document: 2, term: "회의" }
+                assert document_find_action(mut app, .Next)
+            } else {
+                find_fixture(mut app, "회의")
+                assert app.docs[1].input.replaced
+                assert close_document_find(mut app)
+            }
+            reflow(mut app)
+            assert app.docs[1].input.saved.selection.span == Span { start: 1, len: 2 }
+            assert press(mut app, 1100, .DeleteBackward, u64.MAX) && body(app) == "→"
+        }
+    }
+}
+
+test "only a committed find target clears transient editing state" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["회의"], 0)
+        keys(mut app, 1000, 50, ["-", ">"])
+        app.docs[1].input.expansion.push(Selection { span: caret_at(0) })
+        app.docs[1].input.slash = .Some(0)
+        find_fixture(mut app, "없음")
+        assert !close_document_find(mut app) && app.docs[1].input.replaced
+        find_fixture(mut app, "회의")
+        assert document_find_action(mut app, .OpenReplace)
+        app.shell.doc_find.replacement = "\u{fffc}"
+        assert document_find_action(mut app, .ReplaceOne) && app.docs[1].input.replaced
+        assert app.docs[1].input.expansion.len() == 1 && app.docs[1].input.slash.is_some()
+        app.shell.doc_find.replacement = "회의"
+        assert document_find_action(mut app, .ReplaceOne) && !app.docs[1].input.replaced
+        assert app.docs[1].input.expansion.is_empty() && app.docs[1].input.slash.is_none()
+    }
+}
+
+test "Shift Return navigates backward in either field without replacing or recording undo" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["a a a"], 0)
+        find_fixture(mut app, "a")
+        assert app.shell.doc_find.ordinal == 1
+        assert document_find_action(mut app, .ShiftEnter) && app.shell.doc_find.ordinal == 3
+        assert document_find_action(mut app, .OpenReplace) && app.shell.field == .ReplaceInDocument
+        assert app.shell.doc_find.replacement.is_empty()
+        assert document_find_action(mut app, .ShiftEnter) && app.shell.doc_find.ordinal == 2
+        app.shell.query = "b"
+        update_document_field(mut app)
+        assert document_find_action(mut app, .ShiftEnter) && app.shell.doc_find.ordinal == 1
+        assert app.shell.field == .ReplaceInDocument && app.shell.doc_find.replacement == "b"
+        assert app.docs[1].input.base.text == "a a a" && app.docs[1].input.prior.is_empty()
+        assert document_find_action(mut app, .Enter)
+        assert app.docs[1].input.base.text == "b a a" && app.docs[1].input.prior.len() == 1
+        assert document_find_action(mut app, .ShiftEnter) && app.shell.doc_find.ordinal == 2
+        assert app.docs[1].input.base.text == "b a a" && app.docs[1].input.prior.len() == 1
+        assert history_step(mut app.docs[1].input, false) && app.docs[1].input.base.text == "a a a"
+    }
+}
+
+test "empty Return and a disabled delete keep the final match notice and scope" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["회의"], 0)
+        app.docs[1].section = true
+        find_fixture(mut app, "회의")
+        assert document_find_action(mut app, .OpenReplace) && app.shell.field == .ReplaceInDocument
+        assert document_find_action(mut app, .ReplaceOne)
+        assert app.shell.doc_find.after_replace && app.shell.doc_find.ordinal == 0
+        for command in [DocumentFindCommand.Enter, DocumentFindCommand.ReplaceOne] {
+            assert document_find_action(mut app, command)
+            assert app.docs[1].input.base.text.is_empty() && app.docs[1].input.prior.len() == 1
+            assert app.shell.doc_find.notice == "마지막 일치를 바꿨습니다."
+            let frame = ShellFrame {}
+            draw_document_find(mut frame, app.shell, area(0.0, 62.0, 260.0, 88.0))
+            assert frame.draws[frame.draws.len() - 1].text == "현재 구간 · 교체 끝"
+            for hit in frame.hits { assert hit.op != .ReplaceDocumentMatch }
+        }
+    }
+}

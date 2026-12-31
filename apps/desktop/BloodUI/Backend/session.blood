@@ -41,9 +41,8 @@ priv struct Backend {
     selected: u64 = 0
     // The bound window's organization. It stays set when no workspace is open.
     organization: str = ""
-    // Workspaces left across an organization boundary that another window may still show.
-    // Never released by op 19. shortcut: op 752 carries no window ID, so a closed window's
-    // workspace stays open until logout or removal; send the window ID if this grows costly.
+    // A binding change parks the old workspace until RetainOpen reports
+    // which windows, layouts and documents still need it.
     parked_spaces: Set<u64> = Set.new<u64>()
     access_revision: u64 = 0
     offline: bool = false

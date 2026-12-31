@@ -2,7 +2,7 @@ namespace outline
 
 priv struct FormatState {
     rows: bool = false
-    recent: Vec<u64> = []
+    recent: Vec<CommandArg> = []
     pressed: Option<Part> = .None
     anchor: Option<Box> = .None
     link: Option<LinkAnchor> = .None
@@ -62,8 +62,8 @@ priv fn selection_style(s: Input) -> Option<SelectionStyle> {
 
 priv fn format_bar(app: Editor) -> Option<FormatBar> {
     if app.active == 0 || !app.writable || !app.focused || app.dragging || app.row_drag.is_some() ||
-       app.layout.lines.is_empty() || app.shell.field != 0 || app.shell.gallery.active ||
-       app.shell.menu.mode != 0 || app.shell.account_menu != 0 || app.shell.attachment_form.is_some() || overlay_mode(app.shell) { return .None }
+       app.layout.lines.is_empty() || app.shell.field != .Idle || app.shell.gallery.active ||
+       app.shell.menu.mode != .Idle || app.shell.account_menu != 0 || app.shell.attachment_form.is_some() || overlay_mode(app.shell) { return .None }
     let s: view Input = app.docs[app.active].input
     let span = s.saved.selection.span
     if span.len == 0 || s.mark.is_some() || branch_mode(s) || s.base.filtered_empty ||
@@ -109,13 +109,13 @@ priv fn format_tool(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
         let alpha = if on && hover { 0.30 } else if on || f.pointer.down { 0.23 } else { 0.14 }
         f.draws.push(Draw { rect: inset_box(r, 2.0), radius: 6.0, color, opacity: alpha })
     }
-    if hit.op == 285 {
+    if hit.op == .FormatMenu {
         format_rows_icon(mut f, r, on, color)
     } else if icon.is_empty() {
-        caption(mut f, r, "H${hit.a}", 13.0, color, true, true)
+        caption(mut f, r, "H${style_index(hit.a)}", 13.0, color, true, true)
     } else { symbol(mut f, r, icon, size, color) }
     if mixed { fill_shell(mut f, area(r.x + r.w * 0.5 - 5.0, r.y + r.h - 6.0, 10.0, 2.0), color, 1.0) }
-    part(mut f, hit, label, if hit.op == 45 { SWITCH } else { BUTTON }, on, enabled)
+    part(mut f, hit, label, if hit.op == .InlineStyle { SWITCH } else { BUTTON }, on, enabled)
 }
 
 // Match the editor's capital T and paragraph strokes, including the
@@ -150,13 +150,13 @@ priv fn format_frame(app: Editor, bar: FormatBar) -> ShellFrame {
     let names = ["굵게", "기울임", "취소선", "인라인 코드", "링크"]
     let icons = ["bold", "italic", "strikethrough", "chevron.left.forwardslash.chevron.right", "link"]
     let sizes = [13.0f64, 12.0, 15.0, 23.0, 17.0]
-    let bits = [1u64, 2, 4, 8, 16]
+    let marks: Vec<CommandArg> = [.Bold, .Italic, .Strikethrough, .InlineCode, .WebLink]
     let x = r.x + 4.0
     let y = r.y + (44.0 - bar.side) * 0.5
     for i in 0..5 {
-        let bit = bits[i]
+        let bit = inline_bit(marks[i])
         let rect = area(x, y, bar.side, bar.side)
-        let hit = if i == 4 { Hit { rect, op: 148 } } else { Hit { rect, op: 45, a: bit } }
+        let hit = if i == 4 { Hit { rect, op: .EditLink } } else { Hit { rect, op: .InlineStyle, a: marks[i] } }
         let on = (state.all & bit) != 0
         format_tool(mut f, hit, icons[i], names[i], sizes[i], on, !on && (state.any & bit) != 0, state.inline)
         x += bar.side
@@ -164,7 +164,7 @@ priv fn format_frame(app: Editor, bar: FormatBar) -> ShellFrame {
     if bar.comment {
         format_divider(mut f, x, bar)
         x += bar.divider
-        let hit = Hit { rect: area(x, y, bar.side, bar.side), op: 150 }
+        let hit = Hit { rect: area(x, y, bar.side, bar.side), op: .AddComment }
         format_tool(mut f, hit, "bubble.left", "댓글 쓰기", 18.0, false, false, true)
         x += bar.side
     }
@@ -180,7 +180,7 @@ priv fn format_frame(app: Editor, bar: FormatBar) -> ShellFrame {
         }
         x += bar.side
     }
-    let toggle = Hit { rect: area(x, r.y + 4.0, 48.0, 36.0), op: 285 }
+    let toggle = Hit { rect: area(x, r.y + 4.0, 48.0, 36.0), op: .FormatMenu }
     format_tool(mut f, toggle, "", "행 서식", 16.0, app.shell.format.rows, false, true)
     if app.shell.format.rows { format_styles(mut f, state, bar, app.bounds) }
     show_focus(mut f, app.shell.controls)

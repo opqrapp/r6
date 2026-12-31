@@ -152,33 +152,34 @@ priv fn trusted_input(mut s: Input, raw: str, replacement: Span) -> bool {
 }
 
 // Visual and platform-specific commands are translated by the scene before editing.
-priv fn input_event(mut s: Input, op: u64, a: u64, b: u64, c: u64, d: u64, text: str) -> bool {
+priv fn input_event(mut s: Input, op: CommandOp, a: u64, b: u64, c: u64, d: u64, text: str,
+                    direction: CommandArg = .None, option: CommandArg = .MoveCaret) -> bool {
     if !s.ready { return false }
-    if op != 3 { s.slash = .None }
+    if op != .Insert { s.slash = .None }
     let range = Span { start: a, len: b }
     let replacement = Span { start: c, len: d }
     match op {
-        1 => return select_input(mut s, range)
-        2 => return mark_input(mut s, text, range, replacement)
-        3 => return typed_input(mut s, text, replacement)
-        4 => return finish_mark(mut s)
-        5 => return cancel_mark(mut s)
-        6 | 7 => return history_step(mut s, op == 7)
-        11 => return move_input(mut s, a, b)
-        8 | 9 | 10 | 12 | 13 | 14 | 15 => {}
+        .Select => return select_input(mut s, range)
+        .Mark => return mark_input(mut s, text, range, replacement)
+        .Insert => return typed_input(mut s, text, replacement)
+        .Finish => return finish_mark(mut s)
+        .Cancel => return cancel_mark(mut s)
+        .Undo | .Redo => return history_step(mut s, op == .Redo)
+        .SelectRange => return move_input(mut s, a, option)
+        .Newline | .FoldRow | .ChangeIndent | .DeleteBackward | .DeleteForward | .Move | .SelectAll => {}
         _ => return false
     }
     if !finish_mark(mut s) { return false }
     match op {
-        8 => return_key(mut s)
-        9 => toggle_fold(mut s, a)
-        10 => change_indent(mut s, a == 1)
-        14 => navigate(mut s, a, b == 1)
-        15 => {
+        .Newline => return_key(mut s)
+        .FoldRow => toggle_fold(mut s, a)
+        .ChangeIndent => change_indent(mut s, direction == .IncreaseIndent)
+        .Move => navigate(mut s, direction, option)
+        .SelectAll => {
             let span = Span { start: 0, len: units(s.base.text) }
             s.saved.selection = Selection { span, anchor: 0 }
             true
         }
-        _ => delete_input(mut s, range, op == 12)
+        _ => delete_input(mut s, range, op == .DeleteBackward)
     }
 }

@@ -11,7 +11,7 @@ priv fn entry_frame(app: Editor) -> ShellFrame {
     caption(mut f, area(28.0, y - 24.0, app.width - 56.0, 31.0), app.shell.message, 14.0, SECONDARY, false, true)
     if !app.waiting {
         let name = "다시 시도"
-        tool(mut f, area(x - 110.0, y + 24.0, 220.0, 40.0), name, 128, 0, false)
+        tool(mut f, area(x - 110.0, y + 24.0, 220.0, 40.0), name, .Submit, .None, false)
     }
     f
 }
@@ -73,21 +73,21 @@ priv fn login_button(mut f: ShellFrame, p: LoginPrompt, r: Box) {
         let dim = SYNTAX_PAIR | (0x201d1du64 << 24) | 0x9e9a92
         f.draws.push(Draw { rect: r, color: dim, opacity: 0.4, floating: true })
     }
-    part(mut f, Hit { rect: r, op: if cancel { 5 } else { 128 } }, name, BUTTON, false, enabled)
+    part(mut f, Hit { rect: r, op: if cancel { .Cancel } else { .Submit } }, name, BUTTON, false, enabled)
 }
 
 priv fn login_options(mut f: ShellFrame, p: LoginPrompt, x: f64, y: f64, confirm: bool) {
     f.hits.clear()
     f.parts.clear()
     if confirm {
-        let next = if p.server == 1 { "운영" } else { "베타" }
+        let next = if p.server == CHANNEL_BETA { "운영" } else { "베타" }
         let r = area(x - 184.0, y + 58.0, 368.0, 146.0)
         popover_surface(mut f, r, 13.0)
         caption(mut f, area(r.x, r.y + 14.0, r.w, 23.0), "$next 서버로 전환할까요?", 14.0, INK, true, true)
         caption(mut f, area(r.x, r.y + 45.0, r.w, 18.0), "닷빔을 다시 엽니다.", 13.0, SECONDARY, false, true)
         caption(mut f, area(r.x, r.y + 64.0, r.w, 18.0), "서버마다 계정과 워크스페이스가 따로 관리됩니다.", 13.0, SECONDARY, false, true)
-        dialog_button(mut f, Hit { rect: area(x - 91.0, r.y + 98.0, 86.0, 32.0), op: 114 }, "취소", true)
-        dialog_button(mut f, Hit { rect: area(x + 5.0, r.y + 98.0, 86.0, 32.0), op: 251 }, "전환", true)
+        dialog_button(mut f, Hit { rect: area(x - 91.0, r.y + 98.0, 86.0, 32.0), op: .Dismiss }, "취소", true)
+        dialog_button(mut f, Hit { rect: area(x + 5.0, r.y + 98.0, 86.0, 32.0), op: .SwitchServer }, "전환", true)
         return
     }
     popover_surface(mut f, area(x - 70.0, y + 70.0, 140.0, 68.0), 9.0)
@@ -97,7 +97,7 @@ priv fn login_options(mut f: ShellFrame, p: LoginPrompt, x: f64, y: f64, confirm
         if current { symbol(mut f, area(r.x, r.y, 24.0, 30.0), "checkmark", 13.0, INK) }
         let name = if i == 2 { "운영 서버" } else { "베타 서버" }
         caption(mut f, r, name, 13.0, INK, false, true)
-        part(mut f, Hit { rect: r, op: if current { 114 } else { 647 } }, name, RADIO, current, true)
+        part(mut f, Hit { rect: r, op: if current { .Dismiss } else { .LoginServer } }, name, RADIO, current, true)
     }
 }
 
@@ -107,12 +107,12 @@ priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
     let y = (app.height - 262.0) * 0.5
     fill_shell(mut f, area(0.0, 0.0, app.width, app.height), FOOTER, 0.0)
     caption(mut f, area(x - 192.0, y + 44.0, 384.0, 26.0), "워크스페이스에 로그인", 21.0, INK, true, true)
-    let picker = p.server == 1 || p.server == 2
+    let picker = p.server == CHANNEL_BETA || p.server == CHANNEL_PROD
     if picker {
         let r = area(x - 60.0, y + 76.0, 120.0, 24.0)
         fill_shell(mut f, r, RAISED, 6.0)
         symbol(mut f, area(x + 37.0, r.y, 18.0, 24.0), "chevron.up.chevron.down", 12.0, SECONDARY)
-        part(mut f, Hit { rect: r, op: 646 }, "계정 및 동기화 서버", BUTTON, false, !p.busy)
+        part(mut f, Hit { rect: r, op: .LoginMenu }, "계정 및 동기화 서버", BUTTON, false, !p.busy)
     }
     caption(mut f, area(x - 177.5, y + 77.0, 355.0, 16.0), p.subtitle, 13.0, SECONDARY, false, true)
     let offset = if picker { 4.0 } else { 0.0 }
@@ -134,31 +134,31 @@ priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
     f
 }
 
-priv fn login_action(mut app: Editor, op: u64) -> bool needs { Store } {
-    if op == 128 && !app.waiting && app.login_menu == 0 { return start_store(mut app, true) }
+priv fn login_action(mut app: Editor, op: CommandOp) -> bool needs { Store } {
+    if op == .Submit && !app.waiting && app.login_menu == 0 { return start_store(mut app, true) }
     let .Some(p) = app.login else { return false }
     if p.busy {
-        if op != 5 || !p.cancellable { return false }
-        let (ok, _) = request(18, 0, 0, "")
+        if op != .Cancel || !p.cancellable { return false }
+        let (ok, _) = request(.CancelLogin, 0, .None, "")
         return ok
     }
-    if p.server != 1 && p.server != 2 { return false }
-    if op == 646 && app.login_menu == 0 { app.login_menu = 1; return true }
-    if op == 647 && app.login_menu == 1 { app.login_menu = 2; return true }
-    if op == 251 && app.login_menu == 2 {
+    if p.server != CHANNEL_BETA && p.server != CHANNEL_PROD { return false }
+    if op == .LoginMenu && app.login_menu == 0 { app.login_menu = 1; return true }
+    if op == .LoginServer && app.login_menu == 1 { app.login_menu = 2; return true }
+    if op == .SwitchServer && app.login_menu == 2 {
         app.login_menu = 0
-        return set_effect(mut app, 251, if p.server == 1 { "2" } else { "1" })
+        return request_server_restart(mut app, if p.server == CHANNEL_BETA { .Production } else { .Beta })
     }
-    if (op == 114 || op == 5) && app.login_menu > 0 { app.login_menu = 0; return true }
+    if (op == .Dismiss || op == .Cancel) && app.login_menu > 0 { app.login_menu = 0; return true }
     false
 }
 
 priv fn login_event(mut app: Editor, e: Event) -> bool needs { Store } {
-    if e.op == 5 { return login_action(mut app, 5) }
-    if e.op == 8 && !app.waiting { return login_action(mut app, 128) }
-    if e.op != 20 { return false }
+    if e.op == .Cancel { return login_action(mut app, .Cancel) }
+    if e.op == .Newline && !app.waiting { return login_action(mut app, .Submit) }
+    if e.op != .MouseDown { return false }
     let .Some(hit) = shell_hit(entry_frame(app), e.x, e.y) else {
-        return login_action(mut app, 114)
+        return login_action(mut app, .Dismiss)
     }
     login_action(mut app, hit.op)
 }

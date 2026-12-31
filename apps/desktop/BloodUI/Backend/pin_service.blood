@@ -38,18 +38,18 @@ priv fn pin_rows(mut b: Backend, space: Workspace, catalog: PinCatalog) -> str {
             branch = lines.lookup("${owner}:${pin.target.id}") ?? 0
         }
         result.push(PanelRow { title: search_prefix(pin.title, 200), detail: pin.path.clone(),
-                               op: if pin.target.branch { 601 } else { 607 }, a: owner, b: key, branch })
+                               op: if pin.target.branch { .OpenBranchPin } else { .OpenPin }, a: value_arg(owner), b: value_arg(key), branch })
     }
     std.json.encode(result)
 }
 
-priv fn backend_pins(mut b: Backend, op: u64, document: u64, row: u64)
+priv fn backend_pins(mut b: Backend, op: StoreOp, document: u64, row: u64)
     -> str needs { Disk, SQLite, Defaults } fails { Issue } {
     let space = current_space(b)?
-    if op >= 71 && op <= 74 && space_for(b, row) != space.key { fail invalid_entry() }
-    if op == 74 && space_for(b, document) != space.key { fail invalid_entry() }
-    let source = if op == 70 { branch_key(b, space, document, row)? } else { uuid_for(b, row) }
-    if op == 73 && backend_entry(b, space, row)?.kind != "document" { fail invalid_entry() }
+    if op != .ListPins && op != .ToggleBranchPin && space_for(b, row) != space.key { fail invalid_entry() }
+    if op == .MovePin && space_for(b, document) != space.key { fail invalid_entry() }
+    let source = if op == .ToggleBranchPin { branch_key(b, space, document, row)? } else { uuid_for(b, row) }
+    if op == .ToggleFavorite && backend_entry(b, space, row)?.kind != "document" { fail invalid_entry() }
     let key = "r6.pins.${space.id}"
     let migration = "r6.blood.pinMigration.${space.id}"
     let legacy = setting_read(b.suite, migration) != "true"
@@ -67,14 +67,14 @@ priv fn backend_pins(mut b: Backend, op: u64, document: u64, row: u64)
     }
     let missing = Issue { message: "즐겨찾기에 추가한 가지를 찾을 수 없습니다." }
     let .Some(selection) = edited_pins(change, op) else {
-        if op == 71 { fail missing }
+        if op == .OpenBranchPin { fail missing }
         fail invalid_entry()
     }
-    if legacy || (op != 69 && op != 71) {
+    if legacy || (op != .ListPins && op != .OpenBranchPin) {
         setting_write(b.suite, key, std.json.encode(selection.stored), false)?
         setting_write(b.suite, migration, "true", false)?
     }
-    if op == 71 {
+    if op == .OpenBranchPin {
         let .Some(header) = pin_header(space, source)? else { fail missing }
         let target = handle_for(mut b, space.key, header.owner)
         let _ = backend_open_document(mut b, target, false)?

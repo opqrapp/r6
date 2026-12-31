@@ -100,6 +100,7 @@ priv fn org_space(b: Backend, org: str, preferred: u64, cached: bool, except: st
 // Op 753 targets an organization handle; text names the window's preferred workspace.
 priv fn org_choice_space(b: Backend, query: PanelRequest) -> u64 fails { Issue } {
     let .Some(group) = org_for_handle(b, query.target) else { fail lost_org_issue() }
+    if b.library.pending_roles.contains(group.id) { fail pending_role_issue() }
     let preferred = if query.text.is_empty() { 0u64 } else { find_number(query.text)? }
     org_space(b, group.id, preferred, b.offline)
 }
@@ -173,13 +174,14 @@ priv fn org_restore(mut b: Backend, fallback: u64)
     if !choice.workspace.is_empty() && (try remote_key(b, choice.workspace)) is .Ok(key) { preferred = key }
     let key = org_space(b, choice.organization, preferred, true)
     if key == 0 { org_enter(mut b, choice.organization)?; return }
-    // A copy whose files cannot be opened (storage errors carry no code) would fail
-    // every launch: list its organization with the reason instead. Account, access
-    // and conflict errors fail as before. The copy and the saved choice stay.
+    // Storage and copy conflicts affect this workspace only. Authentication and
+    // access errors still reach the session handler. Never replace the saved copy.
     if (try open_cached_space(mut b, key)) is .Err(issue) {
-        if issue.code != 0 { fail issue.clone() }
+        if issue.code != 0 && issue.code != 409 { fail issue.clone() }
         org_enter(mut b, choice.organization)?
-        b.sync.status = "마지막으로 연 워크스페이스를 열 수 없습니다. ${issue.message}"
+        let reason = if issue.code == 409 { "저장된 사본 정보가 다릅니다. 다른 공간을 선택하거나 원래 사본을 복원하세요." }
+                     else { issue.message.clone() }
+        b.sync.status = "마지막으로 연 워크스페이스를 열 수 없습니다. $reason"
         assert b.active == 0 && org_bound(b) == choice.organization
         return
     }

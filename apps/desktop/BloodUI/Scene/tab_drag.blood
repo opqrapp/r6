@@ -83,8 +83,8 @@ priv fn tab_split_preview(s: Shell, body: Box, d: DropSite, tab: u64) -> Option<
         let (i, j) = tab_location(next, tab)?
         if !remove_tab(mut next, i, j) { return .None }
     }
-    if !focus_pane(mut next, d.pane) || !can_split(next, body, d.edge) ||
-       !split_pane(mut next, d.edge) { return .None }
+    if !focus_pane(mut next, d.pane) || !can_split(next, body, pane_direction(d.edge)) ||
+       !split_pane(mut next, pane_direction(d.edge)) { return .None }
     tile_for(next, body, next.active)
 }
 
@@ -94,7 +94,7 @@ priv fn split_dragged_tab(mut s: Shell, tab: u64, d: DropSite) -> bool {
     let .Some((i, j)) = tab_location(s, tab) else { return false }
     let value = s.panes[i].tabs[j]
     if !remove_tab(mut s, i, j) { return false }
-    let inserted = insert_split_tab(mut s, d.pane, d.edge, value)
+    let inserted = insert_split_tab(mut s, d.pane, pane_direction(d.edge), value)
     assert inserted
     inserted
 }

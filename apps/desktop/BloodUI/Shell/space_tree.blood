@@ -25,7 +25,7 @@ priv struct SpaceTree {
     closedSpaces: Vec<u64> = []
     previews: Map<u64, SpacePreview> = Map.new<u64, SpacePreview>()
     previewFolders: Map<u64, Vec<u64>> = Map.new<u64, Vec<u64>>()
-    headerOp: u64 = 0
+    headerOp: CommandOp = .Idle
     headerID: u64 = 0
     selectedSpace: u64 = 0
     selectedItems: Vec<u64> = []
@@ -86,7 +86,7 @@ priv fn toggle_space(mut s: Shell, id: u64) -> bool {
 }
 
 priv fn clear_preview_selection(mut s: Shell) {
-    s.spaceTree.headerOp = 0
+    s.spaceTree.headerOp = .Idle
     s.spaceTree.headerID = 0
     s.spaceTree.selectedSpace = 0
     s.spaceTree.selectedItems.clear()
@@ -106,11 +106,11 @@ priv fn space_scroll_target(s: Shell, space: u64, rows: Vec<ListedEntry>) -> Opt
     for i in 0..rows.len() {
         let row = rows[i]
         if row.space != space { continue }
-        if row.op == 664 {
+        if row.op == .SpaceHeader {
             header = .Some(i)
             if !selected { break }
         }
-        if row.op < 665 || row.op > 667 { continue }
+        if !is_preview_item_op(row.op) { continue }
         if s.spaceTree.previews.get_view(space) is .Some(preview) {
             let id = preview.entries[row.index].id
             if s.spaceTree.selectedItems.contains(id) { return .Some(i) }
@@ -121,7 +121,7 @@ priv fn space_scroll_target(s: Shell, space: u64, rows: Vec<ListedEntry>) -> Opt
 
 priv fn reveal_space(mut s: Shell, space: u64) -> bool {
     if !known_space(s, space) { return false }
-    if s.spaceTree.headerOp != 0 || s.spaceTree.selectedSpace != space { clear_preview_selection(mut s) }
+    if s.spaceTree.headerOp != .Idle || s.spaceTree.selectedSpace != space { clear_preview_selection(mut s) }
     // The active space opens by default. Revealing it must not request a preview after switching away.
     if space != s.catalog.activeSpace { set_fold(mut s.spaceTree.openSpaces, space, true) }
     set_fold(mut s.spaceTree.closedSpaces, space, false)
@@ -197,7 +197,7 @@ priv fn preview_order(s: Shell, space: u64) -> Vec<u64> {
 // The service retains organization IDs for creation and permissions.
 // Only workspaces and their contents participate in navigation.
 priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space: u64) {
-    rows.push(ListedEntry { index, depth: 0, op: 664, space })
+    rows.push(ListedEntry { index, depth: 0, op: .SpaceHeader, space })
     if !space_open(s, space) { return }
     if space == s.catalog.activeSpace {
         for item in entry_order(s.catalog.entries, s.collapsed, false) {
@@ -208,12 +208,12 @@ priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space
     if s.spaceTree.previews.get_view(space) is .Some(preview) && !preview.pending && preview.error.is_empty() {
         for item in preview_rows(s, space) {
             let kind = preview.entries[item.index].kind
-            let op = if kind == 2 { 665u64 } else if kind == 1 { 666u64 } else { 667u64 }
+            let op: CommandOp = if kind == 2 { .PreviewCollection } else if kind == 1 { .PreviewDocument } else { .PreviewFile }
             rows.push(ListedEntry { depth: item.depth + 1, op, space, ..item })
         }
         return
     }
-    rows.push(ListedEntry { index, depth: 1, op: 668, space })
+    rows.push(ListedEntry { index, depth: 1, op: .RetrySpace, space })
 }
 
 priv fn space_rows(s: Shell) -> Vec<ListedEntry> {

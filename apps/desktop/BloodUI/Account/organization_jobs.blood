@@ -51,7 +51,7 @@ priv fn organization_key(mut result: OrganizationResult, move action: Organizati
 
 priv fn organization_done(title: str, name: str) -> OrganizationResult {
     OrganizationResult { rows: [PanelRow { title: title.clone(), detail: name.clone() },
-                                PanelRow { title: "조직 목록으로", op: 146 }] }
+                                PanelRow { title: "조직 목록으로", op: .Refresh }] }
 }
 
 priv fn require_organization(key: u64) needs { Workers } fails { Issue } {
@@ -62,12 +62,12 @@ priv fn organization_confirm(actual: str, expected: str) fails { Issue } {
     if actual != expected { fail Issue { message: "확인 문구를 다시 입력하세요." } }
 }
 
-priv fn verify_organization_action(action: OrganizationAction, op: u64, profile: AccountProfile) fails { Issue } {
+priv fn verify_organization_action(action: OrganizationAction, op: CommandOp, profile: AccountProfile) fails { Issue } {
     let .Some(group) = action.group else {
         if action.kind == "create" || action.kind == "incoming" { return }
         fail invalid_account()
     }
-    let role = if op == 205 { "member" } else { "admin" }
+    let role = if op == .LeaveOrganization { "member" } else { "admin" }
     if group.id == profile.personal || group.role != role || !profile.organizations.contains(group) {
         fail Issue { code: 403, message: "이 조직에서 해당 작업을 할 권한이 없습니다." }
     }
@@ -76,17 +76,17 @@ priv fn verify_organization_action(action: OrganizationAction, op: u64, profile:
 priv fn invitation_form(group: AccountOrganization, action: OrganizationAction, query: PanelRequest)
         -> OrganizationResult fails { Issue } {
     let edit = action.clone()
-    if query.command == 156 { edit.email = invitation_email(query.text)? }
-    else if query.command == 207 { edit.note = invitation_message(query.text)? }
+    if query.command == .InviteEmail { edit.email = invitation_email(query.text)? }
+    else if query.command == .InviteMessage { edit.note = invitation_message(query.text)? }
     else { fail invalid_account() }
     let result = OrganizationResult {}
     let id = organization_key(mut result, edit.clone())
     result.rows = [
         PanelRow { title: group.name.clone(), detail: "참여하면 모든 문서를 편집하고 이전 기록을 볼 수 있습니다." },
-        PanelRow { title: edit.email.clone(), detail: "초대할 이메일 수정…", op: 156, a: id },
-        PanelRow { title: "초대 메시지…", detail: edit.note.clone(), op: 207, a: id },
-        PanelRow { title: "초대 보내기…", detail: edit.email.clone(), op: 208, a: id },
-        PanelRow { title: "취소", op: 146 }
+        PanelRow { title: edit.email.clone(), detail: "초대할 이메일 수정…", op: .InviteEmail, a: value_arg(id) },
+        PanelRow { title: "초대 메시지…", detail: edit.note.clone(), op: .InviteMessage, a: value_arg(id) },
+        PanelRow { title: "초대 보내기…", detail: edit.email.clone(), op: .SendInvite, a: value_arg(id) },
+        PanelRow { title: "취소", op: .Refresh }
     ]
     result
 }
@@ -95,34 +95,34 @@ priv fn invitation_action(key: u64, task: OrganizationTask, action: Organization
         -> OrganizationResult needs { Workers, HTTP } fails { Issue } {
     let op = task.query.command
     let .Some(invite) = action.invitation else { fail invalid_account() }
-    if action.kind == "incoming" && (op == 200 || op == 201) {
-        organization_confirm(task.query.text, if op == 200 { "참여" } else { "거절" })?
+    if action.kind == "incoming" && (op == .AcceptInvite || op == .RejectInvite) {
+        organization_confirm(task.query.text, if op == .AcceptInvite { "참여" } else { "거절" })?
         let current = organization_invitations(task.api, "")?
         if !current.contains(invite) { fail account_http_failure(404, []) }
-        if op == 200 && invite.replacesShares && task.org == invite.organizationID {
+        if op == .AcceptInvite && invite.replacesShares && task.org == invite.organizationID {
             fail Issue { message: "공유 문서를 동기화하고 개인 공간으로 전환한 뒤 참여하세요." }
         }
         require_organization(key)?
-        organization_respond(task.api, invite, op == 200)?
-        let result = organization_done(if op == 200 { "참여했습니다." } else { "초대를 거절했습니다." }, invite.organizationName)
-        if op == 200 { result.profile = .Some(account_me(task.api)?) }
+        organization_respond(task.api, invite, op == .AcceptInvite)?
+        let result = organization_done(if op == .AcceptInvite { "참여했습니다." } else { "초대를 거절했습니다." }, invite.organizationName)
+        if op == .AcceptInvite { result.profile = .Some(account_me(task.api)?) }
         result.invitations = .Some(current.len() - 1)
         return result
     }
     let .Some(group) = action.group else { fail invalid_account() }
-    if action.kind != "outgoing" || (op != 202 && op != 203) { fail invalid_account() }
-    organization_confirm(task.query.text, if op == 202 { "재전송" } else { "취소" })?
+    if action.kind != "outgoing" || (op != .ResendInvite && op != .RevokeInvite) { fail invalid_account() }
+    organization_confirm(task.query.text, if op == .ResendInvite { "재전송" } else { "취소" })?
     if !organization_invitations(task.api, group.id)?.contains(invite) { fail account_http_failure(404, []) }
     require_organization(key)?
-    organization_resend(task.api, invite, op == 202)?
-    organization_done(if op == 202 { "초대를 다시 보냈습니다." } else { "초대를 취소했습니다." }, invite.email)
+    organization_resend(task.api, invite, op == .ResendInvite)?
+    organization_done(if op == .ResendInvite { "초대를 다시 보냈습니다." } else { "초대를 취소했습니다." }, invite.email)
 }
 
 priv fn organization_action(key: u64, task: OrganizationTask, action: OrganizationAction)
         -> OrganizationResult needs { HTTP, Workers, AuthHost } fails { Issue } {
     let op = task.query.command
     let text = task.query.text
-    if action.kind == "create" && op == 154 {
+    if action.kind == "create" && op == .NewOrganization {
         let group = organization_create(task.api, text)?
         return OrganizationResult { created: .Some(group) }
     }
@@ -133,12 +133,12 @@ priv fn organization_action(key: u64, task: OrganizationTask, action: Organizati
     if action.invitation.is_some() { return invitation_action(key, task, action)? }
     let .Some(group) = action.group else { fail invalid_account() }
     if action.kind == "invite" {
-        if op != 208 { return invitation_form(group, action, task.query)? }
+        if op != .SendInvite { return invitation_form(group, action, task.query)? }
         organization_confirm(text, "초대")?
         let sent = organization_invite(task.api, group.id, action.email, action.note)?
         return organization_done("참여 초대를 만들었습니다.", "${sent.email} · ${sent.mailStatus}")
     }
-    if action.kind == "remove" && op == 204 && action.member is .Some(member) {
+    if action.kind == "remove" && op == .RemoveMember && action.member is .Some(member) {
         organization_confirm(text, member.email)?
         let members = organization_members(task.api, group.id)?
         if member.role != "member" || member.userID == task.api.user || !members.contains(member) {
@@ -148,17 +148,17 @@ priv fn organization_action(key: u64, task: OrganizationTask, action: Organizati
         let _ = organization_remove(task.api, group.id, member.userID)?
         return organization_done("멤버를 내보냈습니다.", member.email)
     }
-    if action.kind == "exit" && (op == 205 || op == 206) {
+    if action.kind == "exit" && (op == .LeaveOrganization || op == .DeleteOrganization) {
         organization_confirm(text, group.name)?
         if task.org == group.id { fail Issue { message: "개인 공간으로 전환하고 다시 시도하세요." } }
-        if op == 206 {
+        if op == .DeleteOrganization {
             if !account_workspaces(task.api, group.id, false)?.is_empty() {
                 fail Issue { message: "등록과 동기화를 마치고 조직의 워크스페이스를 모두 휴지통으로 옮겨 주세요." }
             }
             require_organization(key)?
             organization_delete(task.api, group.id)?
         } else { organization_leave(task.api, group.id)? }
-        let result = organization_done(if op == 206 { "조직을 삭제했습니다." } else { "조직에서 나왔습니다." }, group.name)
+        let result = organization_done(if op == .DeleteOrganization { "조직을 삭제했습니다." } else { "조직에서 나왔습니다." }, group.name)
         result.profile = .Some(account_me(task.api)?)
         return result
     }
@@ -180,9 +180,9 @@ priv fn organization_library(key: u64, api: AccountAPI) -> Option<LibraryReply> 
 priv fn run_organization_task(key: u64, task: OrganizationTask) -> OrganizationResult
         needs { HTTP, Workers, AuthHost } fails { Issue } {
     require_organization(key)?
-    if task.query.panel == 4 {
+    if task.query.panel == .Organizations {
         let result = OrganizationResult {}
-        if task.query.command == 0 { result = organization_directory(key, task.api)? }
+        if task.query.command == .Idle { result = organization_directory(key, task.api)? }
         else {
             let .Some(action) = task.action else { fail account_http_failure(404, []) }
             result = organization_action(key, task, action)?
@@ -190,8 +190,8 @@ priv fn run_organization_task(key: u64, task: OrganizationTask) -> OrganizationR
         if result.profile.is_some() { result.library = organization_library(key, task.api) }
         return result
     }
-    if task.query.panel == 8 { return sharing_panel(key, task)? }
-    if task.query.panel == 9 { return publication_job(task)? }
+    if task.query.panel == .Sharing { return sharing_panel(key, task)? }
+    if task.query.panel == .Publishing { return publication_job(task)? }
     fail invalid_account()
 }
 

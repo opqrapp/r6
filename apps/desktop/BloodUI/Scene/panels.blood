@@ -8,7 +8,7 @@ priv struct PanelState { rows: Vec<PanelRow> = [], pending: bool = false, switch
 }
 
 @derive(std.Json)
-priv struct PanelRequest { window: u64, panel: u64, command: u64, target: u64, text: str, ranges: Vec<CommentRange> }
+priv struct PanelRequest { window: u64, panel: PanelKind, command: CommandOp, target: u64, text: str, ranges: Vec<CommentRange> }
 
 @derive(std.Json)
 priv struct Preferences {
@@ -52,14 +52,14 @@ priv fn write_preferences(mut app: Editor, quitting: bool) needs { Store } {
         width: app.shell.side_width, favorites: app.shell.favorites.clone(),
         collapsed: app.shell.collapsed.clone(), bindings: app.shell.bindings.clone()
     })
-    let _ = request(24, app.shell.catalog.selected, 0, data)
+    let _ = request(.SavePreferences, app.shell.catalog.selected, .None, data)
 }
 
 priv fn preferences(mut app: Editor, save: bool) needs { Store } {
     if app.shell.file { return }
     if save { write_preferences(mut app, false); return }
-    let pins_loaded = branch_pins(mut app, 69, 0)
-    let (ok, data) = request(23, 0, 0, "")
+    let pins_loaded = branch_pins(mut app, .ListPins, 0)
+    let (ok, data) = request(.LoadPreferences, 0, .None, "")
     // Launch and relogin read into a shell just built with the default rules and font.
     app.settings_read = false
     device_settings(mut app, ok, data)
@@ -87,7 +87,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     let switching = app.switching
     app.panel_pending = false
     app.switching = false
-    let creating = app.shell.field == 540 && app.requested_panel == 10
+    let creating = app.shell.field == .CreateWorkspace && app.requested_panel == .Some(.Workspace)
     if !ok && creating {
         app.shell.workspace_form.pending = false
         app.shell.name_error = data.clone()
@@ -114,11 +114,11 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
         return true
     }
     if result.switched {
-        let editing = app.space_intent != 0
+        let editing = app.space_intent != .Idle
         if !switch_workspace(mut app, result.jump, editing || result.openedFile != 0) { return false }
         if editing { return resume_space_action(mut app, result.activatedItem) }
         if result.openedFile != 0 {
-            let opened = shell_action(mut app, 100, result.openedFile, 0)
+            let opened = shell_action(mut app, .OpenDocument, value_arg(result.openedFile), .None)
             if opened { refresh_open_search(mut app) }
             return opened
         }
@@ -127,20 +127,20 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     if result.jump != 0 {
         let id = result.jump
         if !load_buffer(mut app, id, false) { return false }
-        if app.requested_panel == 3 {
+        if app.requested_panel == .Some(.Search) {
             if !commit_find_tab(mut app, id) { return false }
         } else if app.opening_preview {
             if !preview_document(mut app, id, false) { return false }
             if app.keep_explorer_focus && app.window_target == u64.MAX { explorer_select(mut app.shell, id, 0) }
-        } else if !shell_command(mut app.shell, 100, id, 0) { return false }
-        if app.requested_panel != 3 {
+        } else if !shell_command(mut app.shell, .OpenDocument, value_arg(id), .None) { return false }
+        if app.requested_panel != .Some(.Search) {
             if result.switched { reveal_tree_item(mut app, id) }
             if app.shell.dock.focus == 3 && app.shell.sidebar == 10 { app.shell.sidebar = 3 }
             else if app.shell.sidebar != 3 { app.shell.sidebar = 1 }
         }
         if result.switched { refresh_open_search(mut app) }
         if result.line != 0 && buffer_index(app, id) is .Some(i) {
-            let length = if app.requested_panel == 3 { 0u64 } else { result.length }
+            let length = if app.requested_panel == .Some(.Search) { 0u64 } else { result.length }
             select_find_hit(mut app.docs[i].input, result.line, result.start, length)
             app.reveal_pending = true
         }
@@ -148,7 +148,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
         preferences(mut app, true)
         if result.thread != 0 {
             app.shell.sidebar = 7
-            return panel_action(mut app, 170, result.thread, "")
+            return panel_action(mut app, .OpenThread, result.thread, "")
         }
     }
     if result.transferredSpace != 0 {
@@ -157,7 +157,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
         if !result.rows.is_empty() { app.shell.message = result.rows[0].title.clone() }
         return true
     }
-    if app.shell.sidebar == 3 && app.requested_panel == 3 && !result.pending && result.jump == 0 && !result.rows.is_empty() {
+    if app.shell.sidebar == 3 && app.requested_panel == .Some(.Search) && !result.pending && result.jump == 0 && !result.rows.is_empty() {
         app.shell.find.notice = result.rows[0].detail.clone()
         app.shell.message = result.rows[0].detail.clone()
     }
@@ -168,38 +168,39 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     true
 }
 
-priv fn panel_action(mut app: Editor, op: u64, target: u64, text: str) -> bool needs { Store } {
+priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> bool needs { Store } {
     // One service request at a time. A failed reply would clear the switch's poll.
     if app.relocation.is_some() {
         app.shell.message = "다른 창에서 조직을 바꾸는 중입니다. 잠시 후 다시 시도하세요."
         return false
     }
-    let side = if op == 540 { 10u64 } else { app.shell.sidebar }
-    let review = op == 252 || op == 253 || (op >= 188 && op <= 191)
-    let creates_space = op == 540 || op == 154
+    let requested: Option<PanelKind> = if op == .CreateWorkspace { .Some(.Workspace) } else { panel_kind(app.shell.sidebar) }
+    let .Some(side) = requested else { return false }
+    let review = op == .PasteTransfer || op == .DropTransfer || is_transfer_op(op)
+    let creates_space = op == .CreateWorkspace || op == .NewOrganization
     for parked in app.windows {
         if parked.shell.sidebar == 23 && (review || creates_space) {
             app.shell.message = "다른 창의 전송 확인을 마친 뒤 다시 시도하세요."
             return false
         }
     }
-    if (side < 4 && !(side == 3 && op == 510)) || side == 6 || (side > 10 && side != 17) { return false }
+    if side == .Search && op != .FindResult { return false }
     // A pending request keeps its window, document, panel and lock. A later request,
     // or the service's busy reply to it, would replace them. See poll_panel.
     if app.panel_pending {
         let asked = app.panel_owner == app.window && app.panel_document == app.shell.catalog.selected &&
-                    app.requested_panel == side
+                    app.requested_panel == requested
         // A read for another window, document or panel keeps no rows it did not ask for.
-        if op == 0 && !asked { offer_reread(mut app.shell) }
-        if op != 0 { app.shell.message = "진행 중인 요청을 먼저 완료해 주세요." }
+        if op == .Idle && !asked { offer_reread(mut app.shell) }
+        if op != .Idle { app.shell.message = "진행 중인 요청을 먼저 완료해 주세요." }
         return false
     }
-    let opening = op == 255 || op == 254 || op == 145 || creates_space || op == 162 || op == 233 || op == 239 || op == 510
+    let opening = op == .ActivateSpace || op == .PreviewItem || op == .Sync || creates_space || op == .OpenWorkspace || op == .OpenLink || op == .FollowLink || op == .FindResult
     if opening && all_tabs(app) >= 128 {
         app.shell.message = "열린 탭을 하나 닫아 주세요."
         return false
     }
-    if op == 542 || op == 145 || review || op == 254 || op == 255 {
+    if op == .TrashWorkspace || op == .Sync || review || op == .PreviewItem || op == .ActivateSpace {
         for i in 1..app.docs.len() {
             if app.docs[i].input.mark.is_some() || app.docs[i].conflict {
                 app.shell.message = "조합을 확정하고 저장 충돌을 해결한 뒤 다시 시도하세요."
@@ -207,29 +208,31 @@ priv fn panel_action(mut app: Editor, op: u64, target: u64, text: str) -> bool n
             }
         }
     }
-    if !save_all(mut app) { return false }
-    if review || op == 254 || op == 255 { report_edits(mut app) }
-    if op == 542 || opening { preferences(mut app, true) }
+    // A read-only editor may need this account read to regain permission to save.
+    let retry = !app.writable && side == .Organizations && op == .Idle
+    if !retry && !save_all(mut app) { return false }
+    if review || op == .PreviewItem || op == .ActivateSpace { report_edits(mut app) }
+    if op == .TrashWorkspace || opening { preferences(mut app, true) }
     let item = target
     let ranges = Vec.new<CommentRange>()
-    if side == 7 && (op == 0 || op == 150 || op == 173 || op == 533) && selected_index(app) is .Some(i) {
+    if side == .Comments && (op == .Idle || op == .AddComment || op == .ListThreads || op == .AssignComment) && selected_index(app) is .Some(i) {
         let .Some(parts) = comment_ranges(app.docs[i].input) else {
             app.shell.message = "조합을 확정하고 댓글을 붙일 구절을 64행 이내로 선택하세요."
             return false
         }
-        if op != 150 && op != 533 { item = parts[0].row }
+        if op != .AddComment && op != .AssignComment { item = parts[0].row }
         ranges = move parts
     }
     let document = app.shell.catalog.selected
     let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item, text: text.clone(), ranges })
-    let (ok, data) = request(20, document, 0, query)
-    if op != 255 { app.space_intent = 0 }
-    app.opening_preview = op == 254
+    let (ok, data) = request(.Panel, document, .None, query)
+    if op != .ActivateSpace { app.space_intent = .Idle }
+    app.opening_preview = op == .PreviewItem
     app.keep_explorer_focus = app.opening_preview
-    app.requested_panel = side
+    app.requested_panel = requested
     app.panel_document = document
     let status = update_panel(mut app, ok, data)
-    app.switching = app.panel_pending && (opening || review || (op >= 540 && op <= 544))
+    app.switching = app.panel_pending && (opening || review || is_workspace_admin_op(op))
     status
 }
 
@@ -240,38 +243,38 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
     if app.relocation.is_some() { return poll_relocation(mut app) }
     assert app.panel_pending
     if app.panel_owner != app.window { return false }
-    let side = app.requested_panel
+    let .Some(side) = app.requested_panel else { return false }
     let document = app.panel_document
-    let (ok, data) = request(21, document, side, "")
+    let (ok, data) = request(.PollPanel, document, .Panel(side), "")
     if ok && data.is_empty() { return false }
     let moved = document != app.shell.catalog.selected
-    if app.switching || (!moved && side == app.shell.sidebar) { return update_panel(mut app, ok, data) }
+    if app.switching || (!moved && app.requested_panel == panel_kind(app.shell.sidebar)) { return update_panel(mut app, ok, data) }
     app.panel_pending = false
     if !ok { app.shell.message = data.clone(); return true }
     let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
     app.panel_pending = result.pending
     if result.pending { return false }
     if moved {
-        if app.shell.sidebar == side { offer_reread(mut app.shell) }
-        else if side == 4 { forget_organization_rows(mut app.shell) }
+        if app.requested_panel == panel_kind(app.shell.sidebar) { offer_reread(mut app.shell) }
+        else if side == .Organizations { forget_organization_rows(mut app.shell) }
         return true
     }
     if result.switched || result.jump != 0 { return update_panel(mut app, ok, data) }
-    if side == 4 { app.shell.organizations = move result.rows }
-    else if side == 5 { app.shell.inbox = move result.rows }
+    if side == .Organizations { app.shell.organizations = move result.rows }
+    else if side == .Inbox { app.shell.inbox = move result.rows }
     true
 }
 
 // Rows and action keys of another document, panel or window never show here.
 // The row reads this panel again (op 146) once the pending request answered.
 priv fn offer_reread(mut s: Shell) {
-    s.rows = [PanelRow { title: "다시 읽기", op: 146 }]
+    s.rows = [PanelRow { title: "다시 읽기", op: .Refresh }]
     s.offset = 0
     cache_tools(mut s)
-    assert s.sidebar != 4 || (s.organizations.len() == 1 && s.organizations[0].op == 146)
+    assert s.sidebar != 4 || (s.organizations.len() == 1 && s.organizations[0].op == .Refresh)
 }
 
-priv fn start_prompt(mut shell: Shell, op: u64, target: u64, title: str, text: str) {
+priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, text: str) {
     blur_field(mut shell)
     shell.field = op
     shell.target = target
@@ -279,31 +282,30 @@ priv fn start_prompt(mut shell: Shell, op: u64, target: u64, title: str, text: s
     shell.query = text.clone()
 }
 
-priv fn prompt_title(op: u64) -> str {
+priv fn prompt_title(op: CommandOp) -> str {
     match op {
-        147 => "이 문서에서 찾기"
-        148 => "선택한 글자의 웹 주소 · 빈칸으로 확인하면 링크 해제"
-        150 => "댓글 쓰기"
-        151 => "답글 쓰기"
-        152 => "이 문서를 읽을 수 있도록 공유할 계정의 이메일"
-        154 => "새 조직 이름"
-        156 => "조직에 초대할 계정의 이메일"
-        157 => "새 페이지 제목"
-        158 => "이동할 컬렉션 이름 · 빈칸이면 최상위"
-        159 => "이 문서의 공개 게시를 확인하려면 문서 이름을 입력하세요"
-        160 => "공개 게시를 중단하려면 문서 이름을 입력하세요"
-        178 => "이 제안을 원본에 반영하려면 ‘적용’을 입력하세요"
-        179 => "이 제안을 거절하려면 ‘거절’을 입력하세요"
-        161 => "이 문서를 편집할 수 있도록 공유할 계정의 이메일"
-        187 => "이 문서의 저장하지 않은 변경을 버리려면 ‘다시 읽기’를 입력하세요"
+        .EditLink => "선택한 글자의 웹 주소 · 빈칸으로 확인하면 링크 해제"
+        .AddComment => "댓글 쓰기"
+        .Reply => "답글 쓰기"
+        .ShareRead => "이 문서를 읽을 수 있도록 공유할 계정의 이메일"
+        .NewOrganization => "새 조직 이름"
+        .InviteEmail => "조직에 초대할 계정의 이메일"
+        .NewPage => "새 페이지 제목"
+        .MoveDocument => "이동할 컬렉션 이름 · 빈칸이면 최상위"
+        .Publish => "이 문서의 공개 게시를 확인하려면 문서 이름을 입력하세요"
+        .Unpublish => "공개 게시를 중단하려면 문서 이름을 입력하세요"
+        .ApplyProposal => "이 제안을 원본에 반영하려면 ‘적용’을 입력하세요"
+        .RejectProposal => "이 제안을 거절하려면 ‘거절’을 입력하세요"
+        .ShareWrite => "이 문서를 편집할 수 있도록 공유할 계정의 이메일"
+        .ReloadFile => "이 문서의 저장하지 않은 변경을 버리려면 ‘다시 읽기’를 입력하세요"
 
-        233 => "권한이 있는 닷빔 문서 링크"
-        237 => "워크스페이스 전체에 보기 권한을 부여할 계정의 이메일"
-        238 => "워크스페이스 전체에 편집 권한을 부여할 계정의 이메일"
-        231 => "선택한 범위의 공유를 해제하려면 대상 이메일을 다시 입력하세요"
-        232 => "선택한 범위의 편집 권한을 변경하려면 대상 이메일을 다시 입력하세요"
-        188 => "선택한 워크스페이스에 복사하려면 ‘복사’를 입력하세요"
-        189 => "원본을 없애고 대상에 이동하려면 ‘이동’을 입력하세요"
+        .OpenLink => "권한이 있는 닷빔 문서 링크"
+        .WorkspaceRead => "워크스페이스 전체에 보기 권한을 부여할 계정의 이메일"
+        .WorkspaceWrite => "워크스페이스 전체에 편집 권한을 부여할 계정의 이메일"
+        .Unshare => "선택한 범위의 공유를 해제하려면 대상 이메일을 다시 입력하세요"
+        .ChangeAccess => "선택한 범위의 편집 권한을 변경하려면 대상 이메일을 다시 입력하세요"
+        .ConfirmCopy => "선택한 워크스페이스에 복사하려면 ‘복사’를 입력하세요"
+        .ConfirmMove => "원본을 없애고 대상에 이동하려면 ‘이동’을 입력하세요"
         _ => organization_prompt(op)
     }
 }

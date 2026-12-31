@@ -40,15 +40,15 @@ test "comment targets skip separators and hidden descendants without widening a 
     assert caret.len() == 1 && caret[0].row == 1 && caret[0].len == 0
 }
 
-priv fn comment_prompt(mut s: Shell, op: u64, id: u64) -> bool {
+priv fn comment_prompt(mut s: Shell, op: CommandOp, id: u64) -> bool {
     if s.sidebar != 5 && s.sidebar != 7 { return false }
     for row in s.rows {
-        if row.op != op || row.a != id { continue }
-        let initial = if op == 530 { row.detail.clone() } else { "" }
+        if row.op != op || row.a != value_arg(id) { continue }
+        let initial = if op == .EditComment { row.detail.clone() } else { "" }
         let title = match op {
-            530 => "내 댓글 수정"
-            531 => "‘삭제’ 입력 · ${row.detail}"
-            532 => row.title.clone()
+            .EditComment => "내 댓글 수정"
+            .DeleteComment => "‘삭제’ 입력 · ${row.detail}"
+            .Mention => row.title.clone()
             _ => "‘할당’ 입력 · ${row.title}"
         }
         start_prompt(mut s, op, id, title, initial)

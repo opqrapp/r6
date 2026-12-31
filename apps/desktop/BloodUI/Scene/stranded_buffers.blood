@@ -19,8 +19,8 @@ priv fn stranded_save(app: Editor, id: u64) -> bool {
 // Selecting an existing pane, tab or visit keeps every buffer. Every other
 // document is saved as save_all does, so its failed save still holds the
 // window. A stranded buffer stays as it is and never blocks reaching it.
-priv fn save_before_shell_action(mut app: Editor, op: u64) -> bool needs { Store } {
-    let selects = op == 102 || op == 107 || op == 108 || op == 126
+priv fn save_before_shell_action(mut app: Editor, op: CommandOp) -> bool needs { Store } {
+    let selects = op == .FocusPane || op == .NextTab || op == .PreviousTab || op == .SelectTab
     if !selects || app.shell.file { return save_all(mut app) }
     let saving = Vec.with_capacity<u64>(app.docs.len())
     for i in 1..app.docs.len() {

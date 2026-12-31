@@ -16,48 +16,48 @@ priv fn unchosen_backend() -> Backend {
               profile, spaces: [home], next_id: 0x0F000000000000 }
 }
 
-priv fn panel_query(panel: u64) -> PanelRequest {
-    PanelRequest { window: 1, panel, command: 0, target: 0, text: "", ranges: [] }
+priv fn panel_query(panel: PanelKind) -> PanelRequest {
+    PanelRequest { window: 1, panel, command: .Idle, target: 0, text: "", ranges: [] }
 }
 
 priv fn check_unchosen_panel() needs { SQLite, Workers } fails { Issue } {
     let b = unchosen_backend()
     defer organization_cancel(mut b)
     assert org_unselected(b)
-    for panel in [8u64, 9u64] {
+    for panel in [PanelKind.Sharing, PanelKind.Publishing] {
         let refused = try organization_start(mut b, 1, panel_query(panel))
         let .Err(issue) = refused else { fail invalid_entry() }
         assert issue.message == "조직을 먼저 선택하세요." && b.auth.remote.job == 0
     }
     // Only an account window gets the list without a choice; a signed-out or example one does not.
     b.example = true
-    assert (try organization_space_for(b, 4)) is .Err(_)
+    assert (try organization_space_for(b, .Organizations)) is .Err(_)
     b.example = false
     b.phase = "opening"
-    assert (try organization_space_for(b, 4)) is .Err(_)
+    assert (try organization_space_for(b, .Organizations)) is .Err(_)
     b.phase = "ready"
     b.offline = true
-    assert (try organization_start(mut b, 0, panel_query(4))) is .Err(_) && b.auth.remote.job == 0
+    assert (try organization_start(mut b, 0, panel_query(.Organizations))) is .Err(_) && b.auth.remote.job == 0
     b.offline = false
-    let space = organization_space_for(b, 4)?
+    let space = organization_space_for(b, .Organizations)?
     assert space.org.is_empty() && space.db == 0 && space.remote.is_empty() && !space.writable
-    let .Ok(state) = try std.json.decode<PanelState>(organization_start(mut b, 0, panel_query(4))?) else {
+    let .Ok(state) = try std.json.decode<PanelState>(organization_start(mut b, 0, panel_query(.Organizations))?) else {
         fail invalid_entry()
     }
-    assert state.pending && b.auth.remote.job != 0 && b.auth.remote.panel == 4 && b.auth.remote.org.is_empty()
+    assert state.pending && b.auth.remote.job != 0 && b.auth.remote.panel == .Some(.Organizations) && b.auth.remote.org.is_empty()
     assert org_unselected(b) && b.active == 0 && b.selected == 0
-    assert organization_current(b, space, 0, 4)?
+    assert organization_current(b, space, 0, .Organizations)?
     // A late reply is dropped in another workspace-less window, such as an empty organization.
     b.organization = ACCOUNT_TEAM.clone()
-    let vacant = organization_space_for(b, 4)?
-    assert vacant.org == ACCOUNT_TEAM && !organization_current(b, vacant, 0, 4)?
-    assert (try organization_space_for(b, 8)) is .Err(_)
+    let vacant = organization_space_for(b, .Organizations)?
+    assert vacant.org == ACCOUNT_TEAM && !organization_current(b, vacant, 0, .Organizations)?
+    assert (try organization_space_for(b, .Sharing)) is .Err(_)
     b.organization = ""
-    assert organization_current(b, space, 0, 4)?
+    assert organization_current(b, space, 0, .Organizations)?
     b.access_revision += 1
-    assert !organization_current(b, space, 0, 4)?
+    assert !organization_current(b, space, 0, .Organizations)?
     organization_cancel(mut b)
-    assert b.auth.remote.job == 0 && b.auth.remote.panel == 0
+    assert b.auth.remote.job == 0 && b.auth.remote.panel.is_none()
 }
 
 test "organization management opens before a window chooses an organization while document panels wait" {

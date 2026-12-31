@@ -25,18 +25,21 @@ void showSidebarMenu(HGInputView *view, NSString *payload) {
         }
         NSMenuItem *item = [menu addItemWithTitle:title action:@selector(performCommand:) keyEquivalent:@""];
         item.target = view;
-        item.tag = [row[@"op"] integerValue];
+        HGAction op = [row[@"op"] unsignedLongLongValue];
+        item.tag = op;
         item.representedObject = row[@"a"];
         item.enabled = [row[@"enabled"] boolValue];
-        if ([row[@"b"] unsignedLongLongValue] || (item.tag >= 502 && item.tag <= 507)) {
+        BOOL dockAction = op == HGRestoreDock || op == HGExpandDock || op == HGDockAbove ||
+                          op == HGDockBelow || op == HGMoveDock || op == HGReorderDock;
+        if ([row[@"b"] unsignedLongLongValue] || dockAction) {
             item.action = @selector(performSidebarAction:);
             item.representedObject = row;
         }
         NSString *symbol = row[@"symbol"];
         if (symbol.length) item.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
-        if (item.tag == HGCut || item.tag == HGPaste || item.tag == HGCopy) {
+        if (op == HGCut || op == HGPaste || op == HGCopy) {
             item.action = @selector(performEdit:);
-            item.enabled = [view canEditExplorer:item.tag];
+            item.enabled = [view canEditExplorer:op];
         }
         item.state = [row[@"checked"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
     }

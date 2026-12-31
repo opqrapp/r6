@@ -5,7 +5,7 @@ namespace outline
 // A detail line makes a two-line row; badge is a fixed symbol after the icon.
 priv struct PaneItem {
     title: str, icon: str = "", key: str = "", divider: bool = false
-    op: u64 = 0, a: u64 = 0, b: u64 = 0, child: bool = false
+    op: CommandOp = .Idle, a: CommandArg = .None, b: CommandArg = .None, child: bool = false
     leaf: str = "", visible: str = "", key_width: f64 = 44.0
     detail: str = "", badge: str = ""
 }
@@ -19,7 +19,7 @@ priv struct PaneList {
 }
 
 priv struct PaneMenu {
-    mode: u64 = 0
+    mode: CommandOp = .Idle
     owner: u64 = 0
     tab: u64 = 0
     main: PaneList = PaneList {}
@@ -34,11 +34,11 @@ priv struct PaneMenu {
 }
 
 // Opening these menus keeps a live search or palette and its selection.
-priv fn pane_menu_command(op: u64) -> bool {
-    op == 119 || op == 120 || op == 106 || op == 603 || op == 750
+priv fn pane_menu_command(op: CommandOp) -> bool {
+    op == .MoreMenu || op == .TabList || op == .NewTab || op == .PaneChoices || op == .OrganizationMenu
 }
 
-priv fn present_pane_menu(mut s: Shell, op: u64, move rows: Vec<PaneItem>) -> bool {
+priv fn present_pane_menu(mut s: Shell, op: CommandOp, move rows: Vec<PaneItem>) -> bool {
     if rows.is_empty() || overlay_mode(s) || s.attachment_form.is_some() || editing_link(s) { return false }
     s.menu = PaneMenu { mode: op, owner: s.active, tab: current_tab(s), main: PaneList { rows } }
     true
@@ -72,13 +72,13 @@ priv fn show_tab_choices(mut s: Shell, writable: bool) -> bool {
     for entry in s.catalog.entries {
         if entry.kind != 1 || entry.parent == u64.MAX { continue }
         let title = menu_entry_path(s, entry, folders)
-        rows.push(PaneItem { title, icon: "doc.text", leaf: entry.name.clone(), op: 605, a: entry.id })
+        rows.push(PaneItem { title, icon: "doc.text", leaf: entry.name.clone(), op: .ChooseTab, a: value_arg(entry.id) })
     }
-    if writable && can_create_entry(s, 115, import_folder(s)) {
+    if writable && can_create_entry(s, .NewDocument, import_folder(s)) {
         let divider = !rows.is_empty()
-        rows.push(PaneItem { title: "새 문서…", icon: "plus", op: 115, divider })
+        rows.push(PaneItem { title: "새 문서…", icon: "plus", op: .NewDocument, divider })
     }
-    present_pane_menu(mut s, 106, move rows)
+    present_pane_menu(mut s, .NewTab, move rows)
 }
 
 priv fn pane_excerpt(text: str, limit: u64) -> str {
@@ -101,32 +101,33 @@ priv fn pane_destinations(s: Shell, source: u64, nested: bool) -> Vec<PaneItem> 
         let leaf = document_name(s, pane.document)
         let title = "${i + 1}번 패널 · $leaf"
         if !pane.trail.is_empty() { title.push(" › ${pane_excerpt(pane.trail[0].title, 50)}") }
-        rows.push(PaneItem { title, leaf, op: 604, a: 5, b: pane.id, child: nested })
+        rows.push(PaneItem { title, leaf, op: .ChoosePane, a: .RelocateTab, b: value_arg(pane.id), child: nested })
     }
     rows
 }
 
 priv fn pane_submenu(s: Shell, item: PaneItem) -> Vec<PaneItem> {
     if !item.child { return [] }
-    if item.b == 0 { return pane_destinations(s, s.active, false) }
-    let titles = ["오른쪽에 놓기", "아래에 놓기", "왼쪽에 놓기", "위에 놓기", "위치 교환"]
-    let rows = Vec.new<PaneItem>()
-    for i in [4u64, 2, 0, 3, 1] {
-        rows.push(PaneItem { title: titles[i].clone(), op: 604, a: i, b: item.b })
-    }
-    rows
+    if item.b == .None { return pane_destinations(s, s.active, false) }
+    [
+        PaneItem { title: "위치 교환", op: .ChoosePane, a: .SwapPanes, b: item.b },
+        PaneItem { title: "왼쪽에 놓기", op: .ChoosePane, a: .Left, b: item.b },
+        PaneItem { title: "오른쪽에 놓기", op: .ChoosePane, a: .Right, b: item.b },
+        PaneItem { title: "위에 놓기", op: .ChoosePane, a: .Up, b: item.b },
+        PaneItem { title: "아래에 놓기", op: .ChoosePane, a: .Down, b: item.b }
+    ]
 }
 
 priv fn pane_split_items(mut rows: Vec<PaneItem>, s: Shell, keys: bool) {
-    let right = if keys { binding_label(effective_keys(s), 103, 0) } else { "" }
-    let down = if keys { binding_label(effective_keys(s), 103, 1) } else { "" }
+    let right = if keys { binding_label(effective_keys(s), .SplitPane, .Right) } else { "" }
+    let down = if keys { binding_label(effective_keys(s), .SplitPane, .Down) } else { "" }
     let divider = !rows.is_empty()
-    rows.push(PaneItem { title: "오른쪽으로 분할", op: 103, key: right, divider })
-    rows.push(PaneItem { title: "아래로 분할", op: 103, a: 1, key: down })
+    rows.push(PaneItem { title: "오른쪽으로 분할", op: .SplitPane, key: right, divider, a: .Right })
+    rows.push(PaneItem { title: "아래로 분할", op: .SplitPane, a: .Down, key: down })
 }
 
 priv fn close_tab_item(tab_id: u64) -> PaneItem {
-    PaneItem { title: "탭 닫기", op: 101, a: tab_id }
+    PaneItem { title: "탭 닫기", op: .CloseTab, a: value_arg(tab_id) }
 }
 
 priv fn show_pane_choices(mut s: Shell) -> bool {
@@ -144,10 +145,10 @@ priv fn show_pane_context(mut s: Shell, source: u64, context: Option<Box>) -> bo
     let rows = pane_destinations(s, source, true)
     pane_split_items(mut rows, s, false)
     if s.panes.len() > 1 {
-        rows.push(PaneItem { title: if s.zoom && s.active == source { "확대 해제" } else { "확대" }, op: 104 })
+        rows.push(PaneItem { title: if s.zoom && s.active == source { "확대 해제" } else { "확대" }, op: .ZoomPane })
     }
     rows.push(close_tab_item(tab))
-    if !present_pane_menu(mut s, 603, move rows) { return false }
+    if !present_pane_menu(mut s, .PaneChoices, move rows) { return false }
     s.menu.context = context
     s.menu.source = .Some((source, tab))
     true
@@ -170,13 +171,13 @@ priv fn show_more_menu(mut s: Shell, context: Option<Box>) -> bool {
         let pinned = s.favorites.contains(doc)
         let label = if pinned { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" }
         let icon = if pinned { "star.fill" } else { "star" }
-        rows.push(PaneItem { title: label, icon, op: 110, a: doc, divider: true })
-        rows.push(PaneItem { title: "파일 첨부…", icon: "paperclip", op: 186 })
+        rows.push(PaneItem { title: label, icon, op: .ToggleFavorite, a: value_arg(doc), divider: true })
+        rows.push(PaneItem { title: "파일 첨부…", icon: "paperclip", op: .AttachFile })
     }
     pane_split_items(mut rows, s, context.is_none())
     if s.panes.len() > 1 { rows.push(PaneItem { title: "탭을 다른 패널로 이동", child: true }) }
-    if context.is_some() { rows.push(PaneItem { title: "탭을 새 창으로 이동", op: 270, divider: true }) }
-    if !present_pane_menu(mut s, 119, move rows) { return false }
+    if context.is_some() { rows.push(PaneItem { title: "탭을 새 창으로 이동", op: .DetachTab, divider: true }) }
+    if !present_pane_menu(mut s, .MoreMenu, move rows) { return false }
     s.menu.context = context
     true
 }
@@ -190,8 +191,8 @@ priv fn show_open_tabs(mut s: Shell) -> bool {
             let title = "${i + 1}   ${pane_path_label(s, tab.document)}"
             let icon = if tab.id == group.tab { "checkmark" } else { "" }
             let leaf = document_name(s, tab.document)
-            rows.push(PaneItem { title, icon, leaf, op: 126, a: tab.id, divider: j == 0 && i > 0 })
+            rows.push(PaneItem { title, icon, leaf, op: .SelectTab, a: value_arg(tab.id), divider: j == 0 && i > 0 })
         }
     }
-    present_pane_menu(mut s, 120, move rows)
+    present_pane_menu(mut s, .TabList, move rows)
 }

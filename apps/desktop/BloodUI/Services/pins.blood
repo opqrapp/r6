@@ -62,27 +62,27 @@ priv fn saved_pin_index(pins: Vec<PinTarget>, id: str, kind: Option<bool>) -> Op
     match_doc
 }
 
-priv fn edited_pins(change: PinChange, op: u64) -> Option<PinSelection> {
+priv fn edited_pins(change: PinChange, op: StoreOp) -> Option<PinSelection> {
     let pins = saved_targets(change)
     let source = change.source.clone()
-    if op == 70 || op == 73 {
-        let branch = op == 70
+    if op == .ToggleBranchPin || op == .ToggleFavorite {
+        let branch = op == .ToggleBranchPin
         if saved_pin_index(pins, source, .Some(branch)) is .Some(i) {
             let .Ok(_) = try pins.remove(i) else { return .None }
         } else {
             let .Ok(_) = try std.Uuid.parse(source) else { return .None }
             pins.push(PinTarget { id: source, branch })
         }
-    } else if op == 72 || op == 74 {
+    } else if op == .RemovePin || op == .MovePin {
         let i = saved_pin_index(pins, source, .None)?
-        let index = if op == 74 { saved_pin_index(pins, change.target, .None)? } else { 0u64 }
+        let index = if op == .MovePin { saved_pin_index(pins, change.target, .None)? } else { 0u64 }
         let .Ok(pin) = try pins.remove(i) else { return .None }
-        if op == 74 {
+        if op == .MovePin {
             let .Ok(_) = try pins.insert(index, move pin) else { return .None }
         }
-    } else if op == 71 {
+    } else if op == .OpenBranchPin {
         if saved_pin_index(pins, source, .Some(true)).is_none() { return .None }
-    } else if op != 69 { return .None }
+    } else if op != .ListPins { return .None }
     let stored = Vec.new<str>()
     for pin in pins { stored.push(pin_key(pin)) }
     .Some(PinSelection { pins, stored })

@@ -4,11 +4,11 @@ test "server recovery commands require a synced catalog and never toggle pause" 
     let s = shell_fixture()
     s.query = "서버판"
     assert palette_matches(s).is_empty()
-    for row in settings_menu(s, 34) { assert row.op != 145 || row.a != 3 }
+    for row in settings_menu(s, 34) { assert row.op != .Sync || row.a != .RecoverWorkspace }
     s.catalog.synced = true
     let commands = palette_matches(s)
-    assert commands.len() == 1 && commands[0].op == 145 && commands[0].a == 3
+    assert commands.len() == 1 && commands[0].op == .Sync && commands[0].a == .RecoverWorkspace
     let count = 0u64
-    for row in settings_menu(s, 34) { if row.op == 145 && row.a == 3 { count += 1 } }
+    for row in settings_menu(s, 34) { if row.op == .Sync && row.a == .RecoverWorkspace { count += 1 } }
     assert count == 1
 }

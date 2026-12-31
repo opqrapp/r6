@@ -37,7 +37,7 @@ priv fn focus_path(tree: Tree, focus: u64) -> Vec<PanelRow> needs { GlyphMeasure
         let row: view Row = rows[index]
         let label = if row.text.is_empty() { "빈 행" } else { row.text.clone() }
         let width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(label), 13.0, flag(index == root))).to_u64()
-        path.push(PanelRow { title: label, op: 281, a: row.id, b: width })
+        path.push(PanelRow { title: label, op: .NavigatePath, a: value_arg(row.id), b: value_arg(width) })
         depth = row.depth
     }
     path
@@ -47,7 +47,7 @@ priv fn navigate_path(mut app: Editor, row: u64) -> bool {
     let .Some(i) = selected_index(app) else { return false }
     if row != 0 {
         let exists = for item in app.shell.path {
-            if row == item.a { break true }
+            if row == arg_value(item.a) { break true }
         } else { false }
         if !exists { return false }
     }
@@ -67,7 +67,7 @@ priv fn crumb_separator(mut f: ShellFrame, x: f64, rect: Box, gap: f64) {
 }
 
 priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
-    f.hits.push(Hit { rect, op: 280, a: pane.document, b: pane.id })
+    f.hits.push(Hit { rect, op: .Breadcrumb, a: value_arg(pane.document), b: value_arg(pane.id) })
     let path: view Vec<PanelRow> = pane.trail
     if path.is_empty() {
         if entry_index(shell.catalog, pane.document) is .Some(i) {
@@ -85,12 +85,12 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
     let gap = if compact { 6.0 } else { 12.0 }
     let home = Box { w: 26.0, ..rect }
     symbol(mut f, home, "smallcircle.filled.circle", 16.0, SECONDARY)
-    f.hits.push(Hit { rect: home, op: 281, b: pane.id })
+    f.hits.push(Hit { rect: home, op: .NavigatePath, b: value_arg(pane.id) })
     let x = home.x + home.w
     let end = rect.x + rect.w
-    let title_width = path[0].b.to_f64() + 12.0
+    let title_width = arg_value(path[0].b).to_f64() + 12.0
     let full = title_width
-    for i in 1..path.len() { full += path[i].b.to_f64() + 10.0 + gap }
+    for i in 1..path.len() { full += arg_value(path[i].b).to_f64() + 10.0 + gap }
     let collapse = full > end - x - gap
     let hidden = collapse && path.len() > 2
     if !hidden || !compact {
@@ -101,7 +101,7 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
     if hidden {
         let more = area(x, rect.y, if compact { 18.0 } else { 24.0 }, rect.h)
         caption(mut f, more, "…", 13.0, SECONDARY, false, true)
-        f.hits.push(Hit { rect: more, op: 282, b: pane.id })
+        f.hits.push(Hit { rect: more, op: .PathMenu, b: value_arg(pane.id) })
         x += more.w
         if !compact {
             crumb_separator(mut f, x, rect, gap)
@@ -111,14 +111,14 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
     }
     while n > 1 {
         n -= 1
-        let w = path[n].b.to_f64() + 10.0
+        let w = arg_value(path[n].b).to_f64() + 10.0
         if collapse {
             let room = std.f64.max(0.0, end - x - gap)
             w = std.f64.min(w, std.f64.floor(std.f64.max(room * 0.5, room - title_width)))
         }
         let link = area(x, rect.y, w, rect.h)
         caption(mut f, link, path[n].title, 13.0, SECONDARY, false, true)
-        f.hits.push(Hit { rect: link, op: 281, a: path[n].a, b: pane.id })
+        f.hits.push(Hit { rect: link, op: .NavigatePath, a: path[n].a, b: value_arg(pane.id) })
         crumb_separator(mut f, x + w, rect, gap)
         x += w + gap
     }

@@ -32,7 +32,7 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
     caption(mut f, area(x, picker.y, 46.0, picker.h), "조직", 13.0, SECONDARY, false, false)
     let label = "조직 선택"
     for row in s.workspace_form.owners {
-        if row.a == s.target { label = row.title.clone(); break }
+        if arg_value(row.a) == s.target { label = row.title.clone(); break }
     }
     let choose = (s.workspace_form.owners.len() > 1 || s.target == 0) && !s.workspace_form.pending
     raised_surface(mut f, picker, 7.0, if choose && over_control(f, picker) { control_wash(f) } else { RAISED })
@@ -40,7 +40,7 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
             label, 13.0, if s.target == 0 { SECONDARY } else { INK }, false, false)
     if choose {
         symbol(mut f, area(picker.x + picker.w - 25.0, picker.y, 22.0, picker.h), "chevron.up.chevron.down", 12.0, SECONDARY)
-        part(mut f, Hit { rect: picker, op: 546 }, "조직 · $label", BUTTON, false, true)
+        part(mut f, Hit { rect: picker, op: .WorkspaceOwner }, "조직 · $label", BUTTON, false, true)
     }
     if !s.name_error.is_empty() {
         caption(mut f, area(x, r.y + 122.0, w, 22.0), s.name_error, 12.0,
@@ -52,12 +52,12 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
         caption(mut f, save, "만드는 중…", 12.0, SECONDARY, false, true)
         return
     }
-    tool(mut f, area(save.x - 70.0, y, 62.0, 30.0), "취소", 114, 0, false)
+    tool(mut f, area(save.x - 70.0, y, 62.0, 30.0), "취소", .Dismiss, .None, false)
     if s.target != 0 && !s.query.trim().is_empty() {
-        tool(mut f, save, "만들기", 128, 0, true)
+        tool(mut f, save, "만들기", .Submit, .None, true)
     } else {
         fill_shell(mut f, save, TAB_INACTIVE, 8.0)
         dialog_label(mut f, save, "만들기", MUTED)
-        part(mut f, Hit { rect: save, op: 128 }, "만들기", BUTTON, false, false)
+        part(mut f, Hit { rect: save, op: .Submit }, "만들기", BUTTON, false, false)
     }
 }

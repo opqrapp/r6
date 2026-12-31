@@ -1,7 +1,7 @@
 namespace outline
 
 // The native menu asks at validation time, after changing key windows.
-// Keep this bit order in sync with HGMenuState in Commands.m.
+// Keep this bit order in sync with HGMenuState in CommandQueries.h.
 priv fn main_menu_state(app: Editor) -> u64 {
     let s: view Shell = app.shell
     let sidebar = stack_mode(s, false) != 0 || stack_mode(s, true) != 0
@@ -15,12 +15,12 @@ priv fn main_menu_state(app: Editor) -> u64 {
     if selected_index(app) is .Some(i) && !app.docs[i].input.base.lines.is_empty() {
         let row = current_row(app)
         for pin in s.pins {
-            if pin.op == 601 && pin.a == s.catalog.selected && pin.branch == row { pinned = true; break }
+            if pin.op == .OpenBranchPin && pin.a == value_arg(s.catalog.selected) && pin.branch == row { pinned = true; break }
         }
     }
     flag(sidebar) | (flag(tool_visible(s, 5)) << 1) | (flag(s.sidebar == 7) << 2) | (flag(account) << 3) |
         (flag(s.panes.len() > 1) << 4) | (flag(tabs) << 5) | (flag(pinned) << 6) |
-        (flag(can_create_entry(s, 115, import_folder(s))) << 7) | (flag(can_create_entry(s, 116, 0)) << 8)
+        (flag(can_create_entry(s, .NewDocument, import_folder(s))) << 7) | (flag(can_create_entry(s, .NewCollection, 0)) << 8)
 }
 
 @export("hg_query")
@@ -63,7 +63,7 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
         if key == 24 { return tab_count(app.shell) }
         if key == 25 { return app.windows.len() }
         if key == 26 {
-            if app.grip is .Some(g) && g.op == 126 { return g.a }
+            if app.grip is .Some(g) && g.op == .SelectTab { return arg_value(g.a) }
             return 0
         }
         if key == 27 { return if app.panel_pending { app.panel_owner } else { u64.MAX } }
@@ -77,8 +77,8 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
         if key == 9 { return app.shell.catalog.selected }
         if key == 10 { return flag(app.ready && !app.locked) }
         if key == 11 { return flag(dirty(app)) }
-        if key == 12 { return app.effect }
-        if key == 13 { return app.shell.field }
+        if key == 12 { return host_effect_code(app.effect) }
+        if key == 13 { return command_code(app.shell.field) }
         if key == 14 { return flag(app.writable && !app.locked) }
         if key == 16 { return flag(app.shell.recording || app.shell.waiting_key.is_some()) }
         if key == 19 { return flag(app.shell.waiting_key.is_some()) }
@@ -167,6 +167,7 @@ pub fn editor_rect(h: u64, start: u64, len: u64, mut out: [f64]) -> bool needs {
 }
 
 @export("hg_binding")
-pub fn desktop_binding(h: u64, op: u64, arg: u64) -> u64 {
-    std.hot.try_with_box<Editor, u64>(h) { app => menu_key(app.shell, op, arg) } ?? 0
+pub fn desktop_binding(h: u64, code: u64, arg: u64) -> u64 {
+    let .Some(op) = command_op(code) else { return 0 }
+    std.hot.try_with_box<Editor, u64>(h) { app => menu_key(app.shell, op, command_arg(op, arg)) } ?? 0
 }

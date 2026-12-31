@@ -1,41 +1,41 @@
 namespace outline
 
-priv fn fixture_panel(mut b: Backend, panel: u64, op: u64, target: u64, text: str)
+priv fn fixture_panel(mut b: Backend, panel: PanelKind, op: CommandOp, target: CommandArg, text: str)
         -> PanelState needs { WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
                               ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    let request = PanelRequest { window: 1, panel, command: op, target, text: text.clone(), ranges: [] }
+    let request = PanelRequest { window: 1, panel, command: op, target: arg_value(target), text: text.clone(), ranges: [] }
     let doc = b.selected
-    let data = backend_panel(mut b, 20, doc, panel, std.json.encode(request))?
+    let data = backend_panel(mut b, doc, std.json.encode(request))?
     for _ in 0..1000 {
         if !data.is_empty() {
             let .Ok(result) = try std.json.decode<PanelState>(data) else { fail invalid_account() }
             if !result.pending { return result }
         }
         WorktreeFixture.pause()
-        data = backend_panel(mut b, 21, doc, panel, "")?
+        data = backend_poll_panel(mut b, doc, panel)?
     }
-    fail Issue { message: "패널 응답을 받지 못했습니다. $panel/$op" }
+    fail Issue { message: "패널 응답을 받지 못했습니다. ${panel_code(panel)}/${command_code(op)}" }
 }
 
-priv fn fixture_command(state: PanelState, op: u64) -> PanelRow fails { Issue } {
+priv fn fixture_command(state: PanelState, op: CommandOp) -> PanelRow fails { Issue } {
     for row in state.rows { if row.op == op { return row.clone() } }
-    fail Issue { message: "명령을 찾지 못했습니다. $op · ${std.json.encode(state.rows)}" }
+    fail Issue { message: "명령을 찾지 못했습니다. ${command_code(op)} · ${std.json.encode(state.rows)}" }
 }
 
 priv fn fixture_organization_panel(mut b: Backend)
         needs { HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
                 ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let original = current_space(b)?
-    let initial = fixture_panel(mut b, 4, 0, 0, "")?
-    let create = fixture_command(initial, 154)?
-    let created = fixture_panel(mut b, 4, 154, create.a, "디자인")?
+    let initial = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let create = fixture_command(initial, .NewOrganization)?
+    let created = fixture_panel(mut b, .Organizations, .NewOrganization, create.a, "디자인")?
     // Creating an organization registers its company workspace without moving this window.
     assert !created.switched && b.active == original.key && !created.rows.is_empty()
     assert created.rows[0].title == "‘디자인’ 조직과 회사 작업공간을 만들었습니다."
     assert !b.auth.remote.changing && b.admin.worker == 0
     let owner = for group in b.profile.organizations { if group.name == "디자인" { break group.clone() } } else { fail invalid_account() }
     assert owner.role == "admin" && owner.id != original.org
-    let chosen = fixture_panel(mut b, 10, 753, space_handle(mut b, owner.id), "0")?
+    let chosen = fixture_panel(mut b, .Workspace, .SwitchOrganization, .Value(space_handle(mut b, owner.id)), "0")?
     assert chosen.switched && b.active != original.key && b.admin.worker == 0
     let company = current_space(b)?
     assert company.name == "회사 작업공간" && company.org == owner.id
@@ -45,27 +45,27 @@ priv fn fixture_organization_panel(mut b: Backend)
     assert catalog.entries[1].parent == catalog.entries[0].id && catalog.entries[1].name == "첫 업무 노트"
     assert catalog.selected == catalog.entries[1].id && !catalog.entries[1].personal
     check_empty_note(company, backend_entry(b, company, catalog.selected)?)?
-    assert (try fixture_panel(mut b, 4, 154, create.a, "중복")) is .Err(_)
-    let current = fixture_panel(mut b, 4, 0, 0, "")?
+    assert (try fixture_panel(mut b, .Organizations, .NewOrganization, create.a, "중복")) is .Err(_)
+    let current = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
     let invite = for row in current.rows {
-        if row.op == 156 && row.detail == owner.name { break row.clone() }
+        if row.op == .InviteEmail && row.detail == owner.name { break row.clone() }
     } else { fail invalid_account() }
-    let .Some(action) = b.auth.remote.actions.lookup(invite.a) else { fail invalid_account() }
+    let .Some(action) = b.auth.remote.actions.lookup(arg_value(invite.a)) else { fail invalid_account() }
     let .Some(group) = action.group else { fail invalid_account() }
     let email = "guest@example.invalid"
-    let draft = fixture_panel(mut b, 4, 156, invite.a, email)?
-    let note = fixture_panel(mut b, 4, 207, fixture_command(draft, 207)?.a, "환영합니다")?
-    let send = fixture_command(note, 208)?
+    let draft = fixture_panel(mut b, .Organizations, .InviteEmail, invite.a, email)?
+    let note = fixture_panel(mut b, .Organizations, .InviteMessage, fixture_command(draft, .InviteMessage)?.a, "환영합니다")?
+    let send = fixture_command(note, .SendInvite)?
     assert send.detail == email && organization_invitations(b.api, group.id)?.is_empty()
-    let sent = fixture_panel(mut b, 4, 208, send.a, "초대")?
+    let sent = fixture_panel(mut b, .Organizations, .SendInvite, send.a, "초대")?
     assert sent.rows[0].title == "참여 초대를 만들었습니다."
-    let refreshed = fixture_panel(mut b, 4, 0, 0, "")?
-    let cancel = fixture_command(refreshed, 203)?
-    assert fixture_command(refreshed, 202)?.a == cancel.a
-    let stale = fixture_panel(mut b, 4, 203, send.a, "취소")?
+    let refreshed = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let cancel = fixture_command(refreshed, .RevokeInvite)?
+    assert fixture_command(refreshed, .ResendInvite)?.a == cancel.a
+    let stale = fixture_panel(mut b, .Organizations, .RevokeInvite, send.a, "취소")?
     assert stale.rows[0].title == "요청을 완료하지 못했습니다." && organization_invitations(b.api, group.id)?.len() == 1
-    let valid = fixture_panel(mut b, 4, 0, 0, "")?
-    let done = fixture_panel(mut b, 4, 203, fixture_command(valid, 203)?.a, "취소")?
+    let valid = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let done = fixture_panel(mut b, .Organizations, .RevokeInvite, fixture_command(valid, .RevokeInvite)?.a, "취소")?
     assert done.rows[0].title == "초대를 취소했습니다." && organization_invitations(b.api, group.id)?.is_empty()
 }
 
@@ -74,21 +74,21 @@ priv fn fixture_publication_panel(mut b: Backend, item: WorkspaceEntry)
                 ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let space = current_space(b)?
     let path = "publications/${item.id}"
-    let initial = fixture_panel(mut b, 9, 0, 0, "")?
-    let period = fixture_command(initial, 242)?
-    let draft = fixture_panel(mut b, 9, 242, period.a, "1시간")?
-    assert fixture_command(draft, 242)?.detail == "1시간"
-    let stale = fixture_panel(mut b, 9, 159, period.a, item.name)?
+    let initial = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    let period = fixture_command(initial, .PublicationPeriod)?
+    let draft = fixture_panel(mut b, .Publishing, .PublicationPeriod, period.a, "1시간")?
+    assert fixture_command(draft, .PublicationPeriod)?.detail == "1시간"
+    let stale = fixture_panel(mut b, .Publishing, .Publish, period.a, item.name)?
     assert stale.rows[0].title == "요청을 완료하지 못했습니다."
     assert account_publication(b.api, space.remote, path, "")?.path.is_empty()
-    let fresh = fixture_panel(mut b, 9, 0, 0, "")?
-    let ready = fixture_panel(mut b, 9, 242, fixture_command(fresh, 242)?.a, "1시간")?
-    let published = fixture_panel(mut b, 9, 159, fixture_command(ready, 159)?.a, item.name)?
-    let copy = fixture_command(published, 241)?
-    assert copy.a == b.selected && published.rows[0].title == "게시 설정을 적용했습니다."
+    let fresh = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    let ready = fixture_panel(mut b, .Publishing, .PublicationPeriod, fixture_command(fresh, .PublicationPeriod)?.a, "1시간")?
+    let published = fixture_panel(mut b, .Publishing, .Publish, fixture_command(ready, .Publish)?.a, item.name)?
+    let copy = fixture_command(published, .CopyPublicationLink)?
+    assert copy.a == value_arg(b.selected) && published.rows[0].title == "게시 설정을 적용했습니다."
     read_public_page(copy.detail, "제품 회의", 200)?
-    let online = fixture_panel(mut b, 9, 0, 0, "")?
-    let stopped = fixture_panel(mut b, 9, 160, fixture_command(online, 160)?.a, item.name)?
+    let online = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    let stopped = fixture_panel(mut b, .Publishing, .Unpublish, fixture_command(online, .Unpublish)?.a, item.name)?
     assert stopped.rows[0].title == "게시를 중단했습니다."
     read_public_page(copy.detail, "", 404)?
 }
@@ -113,21 +113,21 @@ priv fn fixture_presence_panel(mut b: Backend, f: SyncFixture, item: WorkspaceEn
                                      dirty: false, composing: false }
     let data = std.json.encode(selection)
     for _ in 0..500 {
-        let _ = organization_panel(mut b, 28, doc, 0, data)?
+        let _ = organization_panel(mut b, .Presence, doc, 0, data)?
         if b.auth.presence.visit.opened { break }
         WorktreeFixture.pause()
     }
-    let state = fixture_panel(mut b, 17, 0, 0, "")?
-    let follow = fixture_command(state, 294)?
-    assert follow.title == email && follow.b == doc && follow.detail.contains("따라가기")
-    selection.following = follow.a
-    let _ = organization_panel(mut b, 28, doc, 0, std.json.encode(selection))?
-    let updated = fixture_panel(mut b, 17, 0, 0, "")?
-    assert fixture_command(updated, 294)?.detail.contains("따라가기 해제")
+    let state = fixture_panel(mut b, .Readers, .Idle, .None, "")?
+    let follow = fixture_command(state, .FollowPeer)?
+    assert follow.title == email && follow.b == value_arg(doc) && follow.detail.contains("따라가기")
+    selection.following = arg_value(follow.a)
+    let _ = organization_panel(mut b, .Presence, doc, 0, std.json.encode(selection))?
+    let updated = fixture_panel(mut b, .Readers, .Idle, .None, "")?
+    assert fixture_command(updated, .FollowPeer)?.detail.contains("따라가기 해제")
     b.access_revision += 1
-    let stale = fixture_panel(mut b, 17, 0, 0, "")?
+    let stale = fixture_panel(mut b, .Readers, .Idle, .None, "")?
     assert stale.rows.len() == 1 && stale.rows[0].title == "권한을 확인하는 중…"
-    let _ = organization_panel(mut b, 28, 0, 0, "")?
+    let _ = organization_panel(mut b, .Presence, 0, 0, "")?
     assert b.auth.presence.document == 0 && b.auth.presence.cursors.is_empty()
 }
 
@@ -185,17 +185,17 @@ priv fn account_company_checks()
     // A rejected destination must leave the created organization visible,
     // without switching the active workspace or submitting creation twice.
     let current = b.active
-    let initial = fixture_panel(mut b, 4, 0, 0, "")?
-    let create = fixture_command(initial, 154)?
+    let initial = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let create = fixture_command(initial, .NewOrganization)?
     let directory = b.library.root.clone()
     b.library.root = app.support.clone()
-    let partial = fixture_panel(mut b, 4, 154, create.a, "편집부")?
+    let partial = fixture_panel(mut b, .Organizations, .NewOrganization, create.a, "편집부")?
     b.library.root = directory
     assert !partial.switched && partial.rows.len() == 2 && b.active == current
     assert partial.rows[0].title == "‘편집부’ 조직을 만들었지만 회사 작업공간을 열지 못했습니다."
-    assert !partial.rows[0].detail.is_empty() && partial.rows[1].op == 146
+    assert !partial.rows[0].detail.is_empty() && partial.rows[1].op == .Refresh
     assert !b.auth.remote.changing && b.auth.remote.actions.is_empty() && b.admin.worker == 0
-    let refreshed = fixture_panel(mut b, 4, 0, 0, "")?
+    let refreshed = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
     let visible = for row in refreshed.rows {
         if row.title == "편집부" && row.detail == "관리자" { break true }
     } else { false }

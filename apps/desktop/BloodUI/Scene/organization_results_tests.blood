@@ -5,10 +5,10 @@ namespace outline
 priv fn inbox_organization_app() -> Editor {
     let app = organization_app()
     assert place_tool(mut app.shell, 5, true, 0, false)
-    app.shell.inbox = [PanelRow { title: "비밀 계획", detail: "A팀 인용문", op: 170, a: 7 }]
+    app.shell.inbox = [PanelRow { title: "비밀 계획", detail: "A팀 인용문", op: .OpenThread, a: .Value(7) }]
     focus_tool(mut app.shell, 5)
     app.shell.organizations = [PanelRow { title: "me@example.com", detail: "내 계정" },
-                               PanelRow { title: "＋ 조직 만들기", op: 154, a: 1 }]
+                               PanelRow { title: "＋ 조직 만들기", op: .NewOrganization, a: .Value(1) }]
     assert app.shell.sidebar == 5 && app.shell.rows.len() == 1 && app.shell.dock.other.icons == [5]
     app
 }
@@ -38,7 +38,7 @@ test "a first visit keeps the tool columns and the account directory but never t
         assert !frame_mentions(app.shell, "비밀") && !frame_mentions(app.shell, "A팀 인용문")
         assert frame_mentions(app.shell, "새 알림이 없습니다")
         // Keys read in the organization left behind are canceled: only a reread is offered.
-        assert app.shell.organizations.len() == 1 && app.shell.organizations[0].op == 146
+        assert app.shell.organizations.len() == 1 && app.shell.organizations[0].op == .Refresh
         // Only a workspace's own inbox is read again. An empty organization stays empty.
         assert inbox_reload_needed(app) == !empty
     }
@@ -51,7 +51,7 @@ test "a focused account directory follows a first visit and a new window of the 
     focus_tool(mut app.shell, 4)
     assert app.shell.sidebar == 4 && tool_visible(app.shell, 5)
     assert install_organization(mut app, organization_catalog(9, 13, 21))
-    assert app.shell.sidebar == 4 && app.shell.rows.len() == 1 && app.shell.rows[0].op == 146
+    assert app.shell.sidebar == 4 && app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
     assert app.shell.inbox.is_empty() && !frame_mentions(app.shell, "비밀") && inbox_reload_needed(app)
     assert app.windows[0].shell.inbox[0].title == "비밀 계획" && app.windows[0].shell.rows.len() == 1
 }
@@ -60,7 +60,7 @@ test "a focused account directory follows a first visit and a new window of the 
 priv fn create_enabled(s: Shell) -> bool {
     let f = shell_frame(s, 1120.0, 744.0)
     for p in f.parts {
-        if p.op == 154 { return p.enabled }
+        if p.op == .NewOrganization { return p.enabled }
     }
     false
 }
@@ -73,20 +73,20 @@ test "an arriving or returning window replaces the organization rows with a rere
     assert app.shell.sidebar == 4 && create_enabled(app.shell) && app.shell.rows.len() == 2
     assert install_organization(mut app, organization_catalog(9, 13, 21))
     assert app.shell.sidebar == 4 && tool_visible(app.shell, 4) && app.shell.dock_offsets[4] == 0
-    assert app.shell.organizations.len() == 1 && app.shell.organizations[0].op == 146
-    assert app.shell.rows.len() == 1 && app.shell.rows[0].op == 146
+    assert app.shell.organizations.len() == 1 && app.shell.organizations[0].op == .Refresh
+    assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
     assert frame_mentions(app.shell, "다시 읽기") && !create_enabled(app.shell)
     // The reread row is a plain panel row of this tool: clicking it is op 146.
     let f = shell_frame(app.shell, 1120.0, 744.0)
     let .Some(r) = tool_rect(f, 4) else { assert false; return }
     let found: Option<Box> = for item in f.hits {
-        if item.op == 146 && within(r, item.rect.x + 1.0, item.rect.y + 1.0) { break .Some(item.rect) }
+        if item.op == .Refresh && within(r, item.rect.x + 1.0, item.rect.y + 1.0) { break .Some(item.rect) }
     } else { .None }
     let .Some(rect) = found else { assert false; return }
     assert rect.x >= r.x && rect.x + rect.w <= r.x + r.w
     assert rect.y > r.y && rect.y + rect.h <= r.y + r.h
     let .Some(row) = shell_hit(f, rect.x + PANEL_TEXT_X, rect.y + 2.0) else { assert false; return }
-    assert row.op == 146 && row.a == 0 && row.b == 0
+    assert row.op == .Refresh && row.a == .None && row.b == .None
     // The layout kept in organization 8 stored the rows read there. They are
     // just as stale on the way back.
     assert app.stashes.len() == 1 && app.stashes[0].shell.organizations.len() == 2
@@ -94,35 +94,35 @@ test "an arriving or returning window replaces the organization rows with a rere
     returning.entries = tree_shell_fixture().catalog.entries.clone()
     assert install_organization(mut app, move returning)
     assert app.shell.sidebar == 4 && app.shell.organizations.len() == 1
-    assert app.shell.organizations[0].op == 146 && app.shell.rows.len() == 1
+    assert app.shell.organizations[0].op == .Refresh && app.shell.rows.len() == 1
     assert !create_enabled(app.shell) && frame_mentions(app.shell, "다시 읽기")
 }
 
 test "returning reads the inbox again and find next repeats only the term typed in that organization" {
     provide { Store, GlyphMeasure } {
         let app = inbox_organization_app()
-        app.find = "비밀"
+        app.shell.doc_find = DocumentFind { document: 2, term: "비밀" }
         assert install_organization(mut app, organization_catalog(9, 13, 21))
-        assert app.find.is_empty() && app.stashes.len() == 1 && app.stashes[0].find == "비밀"
+        assert app.shell.doc_find.term.is_empty() && app.stashes.len() == 1 && app.stashes[0].shell.doc_find.term == "비밀"
         app.docs.push(Buffer { id: 21, input: field_input("비밀 회의록") })
         let i = app.docs.len() - 1
         let before = app.docs[i].input.saved.selection.span
         // ⌘G and ⇧⌘G in the other organization never search for the term left behind.
-        assert !run_command(mut app, 44, 0, 0, "") && !run_command(mut app, 44, 1, 0, "")
+        assert !run_command(mut app, .FindNext, .FindNext, .None, "") && !run_command(mut app, .FindNext, .FindPrevious, .None, "")
         assert app.docs[i].input.saved.selection.span == before
-        app.find = "회의"
-        assert run_command(mut app, 44, 0, 0, "") && app.docs[i].input.saved.selection.span.len == 2
+        app.shell.doc_find = DocumentFind { document: 21, term: "회의" }
+        assert run_command(mut app, .FindNext, .FindNext, .None, "") && app.docs[i].input.saved.selection.span.len == 2
         // The inbox as read in this organization.
-        app.shell.inbox = [PanelRow { title: "B 소식", op: 170, a: 9 }]
+        app.shell.inbox = [PanelRow { title: "B 소식", op: .OpenThread, a: .Value(9) }]
         app.shell.rows = app.shell.inbox.clone()
         let returning = organization_catalog(8, 11, 0)
         returning.entries = tree_shell_fixture().catalog.entries.clone()
         assert install_organization(mut app, move returning)
-        assert app.find == "비밀" && app.shell.sidebar == 5 && app.shell.dock.other.icons == [5]
+        assert app.shell.doc_find.term == "비밀" && app.shell.sidebar == 5 && app.shell.dock.other.icons == [5]
         assert app.shell.inbox.is_empty() && app.shell.rows.is_empty() && inbox_reload_needed(app)
         assert !frame_mentions(app.shell, "B 소식") && !frame_mentions(app.shell, "비밀")
         assert install_organization(mut app, organization_catalog(9, 13, 21))
-        assert app.find == "회의" && app.shell.inbox.is_empty() && app.shell.rows.is_empty()
+        assert app.shell.doc_find.term == "회의" && app.shell.inbox.is_empty() && app.shell.rows.is_empty()
         assert !frame_mentions(app.shell, "B 소식") && !frame_mentions(app.shell, "비밀")
     }
 }
@@ -152,27 +152,27 @@ test "a choice refused while a switch or a request runs says why and keeps the w
         let other = create_window(mut app)
         assert other != 0
         // Another window's switch is still downloading its workspace.
-        assert click_organization_button(mut app) && app.shell.menu.mode == 750
+        assert click_organization_button(mut app) && app.shell.menu.mode == .OrganizationMenu
         app.relocation = .Some(Relocation { owner: other, organization: 21, document: 2 })
         app.panel_pending = true
         app.panel_owner = other
         assert !click_organization_row(mut app, 3)
-        assert app.shell.menu.mode == 0 && kept_search(app) && app.relocation.is_some()
+        assert app.shell.menu.mode == .Idle && kept_search(app) && app.relocation.is_some()
         assert app.shell.message == "다른 창에서 조직을 바꾸는 중입니다. 잠시 후 다시 시도하세요."
         // A request of this window, such as the organization directory loading.
         app.relocation = .None
         app.panel_pending = false
         app.shell.message = ""
-        assert click_organization_button(mut app) && app.shell.menu.mode == 750
+        assert click_organization_button(mut app) && app.shell.menu.mode == .OrganizationMenu
         app.panel_pending = true
         app.panel_owner = app.window
         assert !click_organization_row(mut app, 3)
-        assert app.shell.menu.mode == 0 && kept_search(app)
+        assert app.shell.menu.mode == .Idle && kept_search(app)
         assert app.shell.message == "진행 중인 작업을 마친 후 다시 시도하세요."
         // A menu command reaching a window that is switching itself.
         app.shell.message = ""
         app.switching = true
-        assert !organization_command(mut app, 751, 21) && kept_search(app)
+        assert !organization_command(mut app, .ChooseOrganization, 21) && kept_search(app)
         assert app.shell.message == "진행 중인 작업을 마친 후 다시 시도하세요."
     }
 }

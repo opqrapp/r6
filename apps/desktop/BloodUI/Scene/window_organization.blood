@@ -16,9 +16,9 @@ priv fn switch_window_organization(mut app: Editor, organization: u64) -> bool n
     preferences(mut app, true)
     let document = app.shell.catalog.selected
     let space = preferred_space(app, organization)
-    let query = std.json.encode(PanelRequest { window: app.window, panel: 10, command: 753,
+    let query = std.json.encode(PanelRequest { window: app.window, panel: .Workspace, command: .SwitchOrganization,
                                                target: organization, text: std.text.show(space), ranges: [] })
-    let (ok, data) = request(20, document, 0, query)
+    let (ok, data) = request(.Panel, document, .None, query)
     app.relocation = .Some(Relocation { owner: app.window, organization, document })
     finish_relocation(mut app, ok, data)
 }
@@ -114,7 +114,7 @@ priv fn finish_relocation(mut app: Editor, ok: bool, data: str) -> bool needs { 
 priv fn poll_relocation(mut app: Editor) -> bool needs { Store } {
     let .Some(plan) = app.relocation else { return false }
     if app.panel_owner != app.window { return false }
-    let (ok, data) = request(21, plan.document, 10, "")
+    let (ok, data) = request(.PollPanel, plan.document, .Panel(.Workspace), "")
     if ok && data.is_empty() { return false }
     let _ = finish_relocation(mut app, ok, data)
     true
@@ -134,7 +134,7 @@ priv fn bind_window(mut app: Editor) -> bool needs { Store } {
     let organization = app.shell.catalog.activeOrganization
     let space = bound_space(app.shell.catalog)
     let selected = app.shell.catalog.selected
-    let (ok, data) = request(752, organization, space, std.text.show(selected))
+    let (ok, data) = request(.BindWindow, organization, .Value(space), std.text.show(selected))
     app.unbound = !ok
     app.writable = ok && data == "1" && !no_workspace(app.shell.catalog)
     if ok && data == "2" { app.catalog_stale = true }
@@ -146,7 +146,7 @@ priv fn bind_window(mut app: Editor) -> bool needs { Store } {
 // Show that instead of the window's old tree: its clean tabs close, unsaved
 // ones stay, and the window chooses an organization again.
 priv fn show_unchosen(mut app: Editor) needs { Store } {
-    let (ok, data) = request(1, 0, 0, "")
+    let (ok, data) = request(.Catalog, 0, .None, "")
     if !ok { return }
     let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return }
     if !catalog_unchosen(catalog) { return }
@@ -215,7 +215,7 @@ priv fn arriving_document(app: Editor, c: Catalog) -> u64 {
 // Only a switch this window finished opens again at the next launch. The
 // window stays switched when only that setting cannot be stored.
 priv fn remember_organization(mut app: Editor, organization: u64, space: u64) needs { Store } {
-    let (ok, data) = request(754, organization, space, "")
+    let (ok, data) = request(.ConfirmOrganization, organization, .Value(space), "")
     if ok && data == "1" { return }
     app.shell.message = "조직을 바꿨지만 다음 실행 때 열 조직을 저장하지 못했습니다."
 }
@@ -224,7 +224,7 @@ priv fn remember_organization(mut app: Editor, organization: u64, space: u64) ne
 // asked for. Nothing changes until the document to show is open and the
 // service is bound to it; then only this window is rebuilt.
 priv fn adopt_organization(mut app: Editor, organization: u64) -> bool needs { Store } {
-    let (ok, data) = request(1, 0, 0, "")
+    let (ok, data) = request(.Catalog, 0, .None, "")
     if !ok { app.shell.message = move data; return false }
     let .Ok(catalog) = try std.json.decode<Catalog>(data) else {
         app.shell.message = "문서 목록을 읽지 못했습니다."
@@ -240,14 +240,14 @@ priv fn adopt_organization(mut app: Editor, organization: u64) -> bool needs { S
     if entry_index(catalog, first).is_none() { first = 0 }
     if !load_buffer(mut app, first, false) { return false }
     let space = catalog.activeSpace
-    let (bound, access) = request(752, organization, space, std.text.show(first))
+    let (bound, access) = request(.BindWindow, organization, .Value(space), std.text.show(first))
     if !bound {
         app.shell.message = if access.is_empty() { "선택한 조직에 연결하지 못했습니다." } else { move access }
         return false
     }
     cancel_preview(mut app.shell.find)
-    if app.shell.find.ticket != 0 || app.shell.find.pending { let _ = request(52, app.window, 0, "") }
-    if !app.shell.catalog.spaces.is_empty() { let _ = request(646, 0, app.window, "") }
+    if app.shell.find.ticket != 0 || app.shell.find.pending { let _ = request(.CancelSearch, app.window, .Cancel(.Clear), "") }
+    if !app.shell.catalog.spaces.is_empty() { let _ = request(.CancelSpacePreview, 0, .Value(app.window), "") }
     let unread = preferences_unread(app)
     let installed = install_organization(mut app, move catalog)
     assert installed
@@ -262,7 +262,7 @@ priv fn adopt_organization(mut app: Editor, organization: u64) -> bool needs { S
     for id in documents { let _ = load_buffer(mut app, id, false) }
     prune_missing(mut app)
     let _ = refresh_shortcuts(mut app)
-    let pinned = !no_workspace(app.shell.catalog) && branch_pins(mut app, 69, 0)
+    let pinned = !no_workspace(app.shell.catalog) && branch_pins(mut app, .ListPins, 0)
     collect_documents(mut app)
     // The first workspace since launch reads the stored settings instead of overwriting them.
     settle_preferences(mut app, unread, pinned)
@@ -275,6 +275,6 @@ priv fn adopt_organization(mut app: Editor, organization: u64) -> bool needs { S
 // gets there: at launch, or when its organization is gone. After Esc the
 // empty window keeps only its button.
 priv fn prompt_organization(mut app: Editor, was: bool) {
-    if was || !catalog_unchosen(app.shell.catalog) || app.shell.menu.mode == 750 { return }
+    if was || !catalog_unchosen(app.shell.catalog) || app.shell.menu.mode == .OrganizationMenu { return }
     let _ = toggle_organization_menu(mut app.shell, app.height)
 }

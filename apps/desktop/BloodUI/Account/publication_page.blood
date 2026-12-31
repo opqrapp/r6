@@ -60,22 +60,22 @@ priv fn publication_lines(preview: PublicationSnapshot, cursor: PublicationCurso
     .None
 }
 
-priv fn publication_page(mut rows: Vec<PanelRow>, mut draft: PublicationDraft, op: u64,
+priv fn publication_page(mut rows: Vec<PanelRow>, mut draft: PublicationDraft, op: CommandOp,
                          preview: PublicationSnapshot, changed: Set<u64>) -> bool {
-    if op == 248 {
+    if op == .NextPublication {
         let skipped = Vec.new<PanelRow>()
         let .Some(next) = publication_lines(preview, draft.page.start, changed, mut skipped) else { return false }
         draft.page.previous.push(draft.page.start)
         draft.page.start = next
-    } else if op == 249 {
+    } else if op == .PreviousPublication {
         let .Ok(last) = try draft.page.previous.pop() else { return false }
         draft.page.start = last
     }
     let title = if draft.posted { "게시본 미리보기" } else { "현재 원본 미리보기" }
     rows.push(PanelRow { title, detail: preview.title.clone() })
-    if !draft.page.previous.is_empty() { rows.push(PanelRow { title: "이전 내용", op: 249, a: draft.key }) }
+    if !draft.page.previous.is_empty() { rows.push(PanelRow { title: "이전 내용", op: .PreviousPublication, a: value_arg(draft.key) }) }
     if publication_lines(preview, draft.page.start, changed, mut rows).is_some() {
-        rows.push(PanelRow { title: "다음 내용", op: 248, a: draft.key })
+        rows.push(PanelRow { title: "다음 내용", op: .NextPublication, a: value_arg(draft.key) })
     }
     true
 }

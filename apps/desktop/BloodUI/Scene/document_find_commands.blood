@@ -1,0 +1,143 @@
+namespace outline
+
+// Reuse only the folds we changed. Another tab can change the view without a text edit.
+priv fn restore_find_folds(f: DocumentFind, input: Input) -> bool {
+    !f.original_folds.is_empty() && f.fold_version == input.version && f.applied_folds == input.saved.folded
+}
+
+// Reveal the target on the actual document only for an explicit jump or edit.
+priv fn show_document_match(mut input: Input, hit: FindMark, f: DocumentFind) -> bool {
+    if hit.row >= input.saved.tree.rows.len() { return false }
+    let restore = restore_find_folds(f, input)
+    let before = input.saved.folded.len()
+    if restore { input.saved.folded = f.original_folds.clone() }
+    reveal_ancestors(mut input.saved, hit.row)
+    if restore || input.saved.folded.len() != before { refresh_folds(mut input, 0) }
+    let id = input.saved.tree.rows[hit.row].id
+    let .Some(i) = drop_line(input.base, id) else { return false }
+    let line = input.base.lines[i]
+    let span = Span { start: line.start + hit.start, len: hit.length }
+    if !valid_page_span(input.base, span) { return false }
+    input.branches = BranchSelection {}
+    input.saved.selection = Selection { span }
+    true
+}
+
+// Backspace and selection expansion must operate at the new editing position.
+priv fn commit_find_target(mut doc: Buffer) {
+    doc.parked = .None
+    doc.input.replaced = false
+    doc.input.slash = .None
+    doc.input.expansion.clear()
+}
+
+// After a replacement the highlight is a suggestion for the next edit. Closing
+// without explicitly navigating stays at the end of the text just inserted.
+priv fn close_document_find(mut app: Editor) -> bool {
+    let f: view DocumentFind = app.shell.doc_find
+    let jump = false
+    if document_find_owner(app.shell) && !f.after_replace && selected_index(app) is .Some(i) &&
+       current_document_match(f, app.docs[i].input) && document_find_hit(f) is .Some(hit) {
+        jump = show_document_match(mut app.docs[i].input, hit, f)
+        if jump { commit_find_target(mut app.docs[i]) }
+    }
+    dismiss_field(mut app.shell)
+    jump
+}
+
+priv fn repeat_document_find(mut app: Editor, previous: bool) -> bool needs { GlyphMeasure } {
+    let .Some(i) = selected_index(app) else { return false }
+    let f: view DocumentFind = app.shell.doc_find
+    if f.document != app.docs[i].id || f.term.is_empty() { return false }
+    let input: view Input = app.docs[i].input
+    // Preserve the original overlap choice across jumps, even on a different row.
+    let hits = if f.version == input.version {
+        scan_document_matches(input, f.term, f.anchor_row, f.anchor_column)
+    } else { document_matches(input, f.term) }
+    if hits.is_empty() { return false }
+    let ordinal = document_match_at(hits, input, previous)
+    if !previous && ordinal != 0 {
+        let hit = hits[ordinal - 1]
+        let span = input.saved.selection.span
+        let line = input.base.lines[line_at(input.base, span.start)]
+        if hit.row == line.index && hit.start == span.start - line.start && span.len == hit.length {
+            ordinal = if ordinal == hits.len() { 1 } else { ordinal + 1 }
+        }
+    }
+    if ordinal == 0 { ordinal = 1 }
+    if !show_document_match(mut app.docs[i].input, hits[ordinal - 1], f) { return false }
+    commit_find_target(mut app.docs[i])
+    true
+}
+
+priv fn apply_document_replacement(mut app: Editor, i: u64, button: bool) -> bool needs { GlyphMeasure } {
+    if !app.shell.doc_find.expanded { return false }
+    let .Some(hit) = document_find_hit(app.shell.doc_find) else { return true }
+    if !can_replace_document(app, i) {
+        app.shell.doc_find.notice = FIND_READ_ONLY
+        return true
+    }
+    if !button && app.shell.doc_find.replacement.is_empty() {
+        app.shell.doc_find.notice = FIND_CONFIRM_DELETE
+        return true
+    }
+    let expected = substring(app.shell.doc_find.original, Span { start: hit.start, len: hit.length })
+    let before = app.docs[i].input.saved.selection
+    let folds = app.docs[i].input.saved.folded.clone()
+    let branches = app.docs[i].input.branches.clone()
+    // refresh_folds clears expansion even when we roll the selection back.
+    let expansion = std.mem.replace(mut app.docs[i].input.expansion, Vec.new<Selection>())
+    let restore = restore_find_folds(app.shell.doc_find, app.docs[i].input)
+    if !show_document_match(mut app.docs[i].input, hit, app.shell.doc_find) ||
+       !replace_document_match(mut app.docs[i].input, hit, expected, app.shell.doc_find.replacement) {
+        app.docs[i].input.saved.folded = move folds
+        refresh_folds(mut app.docs[i].input, 0)
+        app.docs[i].input.saved.selection = before
+        app.docs[i].input.branches = move branches
+        app.docs[i].input.expansion = move expansion
+        app.shell.doc_find.notice = FIND_INVALID_RANGE
+        return true
+    }
+    commit_find_target(mut app.docs[i])
+    if !restore { app.shell.doc_find.original_folds = move folds }
+    app.shell.doc_find.applied_folds = app.docs[i].input.saved.folded.clone()
+    app.shell.doc_find.fold_version = app.docs[i].input.version
+    collect_replacement_matches(mut app.shell.doc_find, app.docs[i].input)
+    app.shell.doc_find.after_replace = true
+    if app.shell.doc_find.ordinal == 0 { app.shell.doc_find.notice = FIND_REPLACED_LAST }
+    if app.shell.file && pending(app.docs[i]) { app.shell.message = "저장 대기" }
+    true
+}
+
+priv fn document_find_action(mut app: Editor, command: DocumentFindCommand) -> bool needs { GlyphMeasure } {
+    if command == .OpenFind || command == .OpenReplace { return start_document_find(mut app, command == .OpenReplace) }
+    if command == .Next || command == .Previous {
+        app.shell.controls.active = false
+        if !document_finding(app.shell) { return repeat_document_find(mut app, command == .Previous) }
+    }
+    if !document_finding(app.shell) { return false }
+    if command == .Close { let _ = close_document_find(mut app); return true }
+    let .Some(i) = selected_index(app) else { return false }
+    if !document_find_owner(app.shell) { dismiss_field(mut app.shell); return false }
+    if command == .ToggleReplace {
+        app.shell.doc_find.expanded = !app.shell.doc_find.expanded
+        let replace = app.shell.doc_find.expanded
+        focus_document_field(mut app.shell, replace)
+        return true
+    }
+    if command == .FocusFind || command == .FocusReplace {
+        focus_document_field(mut app.shell, command == .FocusReplace)
+        return true
+    }
+    if command == .Background { return true }
+    if !current_document_match(app.shell.doc_find, app.docs[i].input) {
+        invalidate_document_matches(mut app.shell.doc_find, app.docs[i].input)
+        return true
+    }
+    if command == .ReplaceOne || (command == .Enter && document_find_field_active(app.shell, true)) {
+        return apply_document_replacement(mut app, i, command == .ReplaceOne)
+    }
+    let previous = command == .Up || command == .Previous || command == .ShiftEnter
+    step_document_match(mut app.shell.doc_find, app.docs[i].input, previous)
+    true
+}

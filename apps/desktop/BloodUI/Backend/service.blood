@@ -2,8 +2,8 @@ namespace outline
 
 priv fn open_search_panel(mut b: Backend, document: u64, request: PanelRequest)
     -> str needs { Workers, SQLite, Disk, RankEntropy, FindText, DocumentImages, Defaults } fails { Issue } {
-    if request.command != 510 { fail invalid_entry() }
-    let value = search_service(mut b, 510, request.target, 0, request.text)?
+    if request.command != .FindResult { fail invalid_entry() }
+    let value = search_service(mut b, .FindResult, request.target, 0, request.text)?
     let .Ok(state) = try std.json.decode<PanelState>(value) else { fail invalid_entry() }
     if state.pending {
         b.search_document = document
@@ -17,37 +17,49 @@ priv fn open_search_panel(mut b: Backend, document: u64, request: PanelRequest)
     value
 }
 
-priv fn backend_panel(mut b: Backend, op: u64, document: u64, panel: u64, data: str)
+priv fn backend_poll_panel(mut b: Backend, document: u64, panel: PanelKind)
+    -> str needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults, DocumentImages, FindText }
+    fails { Issue } {
+    if panel == .Search {
+        let .Some(query) = std.mem.replace(mut b.opening_search, .None) else { return "" }
+        if b.search_document != document || !search_reply_bound(b, query) { return remote_rows([]) }
+        return open_search_panel(mut b, document, query)?
+    }
+    if panel == .Workspace {
+        if transfer_active(b) { return transfer_poll(mut b, document)? }
+        if b.admin.worker == 0 { return "" }
+        if b.admin.query is .Some(query) && query.panel != panel { return "" }
+        return admin_poll(mut b, document)?
+    }
+    match try organization_poll(mut b, document, panel) {
+        .Ok(data) => data
+        .Err(issue) => remote_error(issue)
+    }
+}
+
+priv fn backend_panel(mut b: Backend, document: u64, data: str)
     -> str needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults, ChannelStorage, DocumentImages, FindText }
     fails { Issue } {
-    if op == 21 {
-        if panel == 3 {
-            let .Some(query) = std.mem.replace(mut b.opening_search, .None) else { return "" }
-            // A pending open is dropped, never applied, when another window's search is bound.
-            if b.search_document != document || !search_reply_bound(b, query) { return remote_rows([]) }
-            return open_search_panel(mut b, document, query)?
-        }
-        if panel == 10 && !transfer_active(b) {
-            if b.admin.worker == 0 { return "" }
-            if b.admin.query is .Some(query) && query.panel != panel { return "" }
-            return admin_poll(mut b, document)?
-        }
-        return organization_panel(mut b, op, document, panel, data)?
-    }
     let .Ok(query) = try std.json.decode<PanelRequest>(data) else { fail invalid_entry() }
     if b.auth.remote.changing || b.admin.worker != 0 || transfer_active(b) {
         fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." }
     }
+    if role_pending(b) && query.panel != .Organizations {
+        if query.panel != .Workspace || (query.command != .SwitchOrganization &&
+           query.command != .Idle && query.command != .RefreshWorkspaces) { fail pending_role_issue() }
+    }
     b.opening_search = .None
-    if query.panel == 5 || query.panel == 7 { return discussion_panel(mut b, document, query)? }
-    if query.panel == 3 { return open_search_panel(mut b, document, query)? }
-    if query.panel == 10 {
+    if query.panel == .Inbox || query.panel == .Comments { return discussion_panel(mut b, document, query)? }
+    if query.panel == .Search { return open_search_panel(mut b, document, query)? }
+    if query.panel == .Workspace {
         let cmd = query.command
-        if !(cmd >= 188 && cmd <= 191) && cmd != 233 && cmd != 252 && cmd != 253 {
+        if !is_transfer_op(cmd) && cmd != .OpenLink && cmd != .PasteTransfer && cmd != .DropTransfer {
             return begin_admin(mut b, document, query)?
         }
+        return transfer_start(mut b, document, query)?
     }
-    organization_panel(mut b, op, document, panel, data)?
+    if query.panel == .Readers { return presence_panel(b, document, query)? }
+    organization_start(mut b, document, query)?
 }
 
 // A window without a workspace reaches only documents another window keeps open,
@@ -66,93 +78,133 @@ priv fn check_open_elsewhere(b: Backend, handle: u64) fails { Issue } {
 // while the closing window owns it, in that window's binding. "1" means no read
 // is left, so a late reply never reaches another window. "0" means a change or
 // a company workspace runs and keeps its reply. Transfers and switches go on.
-priv fn close_organization_read(mut b: Backend, panel: u64) -> str needs { Workers } fails { Issue } {
-    if panel != 4 && panel != 8 && panel != 9 { fail invalid_account() }
+priv fn close_organization_read(mut b: Backend, panel: PanelKind) -> str needs { Workers } fails { Issue } {
+    if panel != .Organizations && panel != .Sharing && panel != .Publishing { fail invalid_account() }
     if b.auth.remote.changing || !b.auth.remote.company.is_empty() { return "0" }
     if b.auth.remote.job == 0 { return "1" }
-    if b.auth.remote.panel != panel { return "0" }
+    if b.auth.remote.panel != .Some(panel) { return "0" }
     worker_cancel(b.auth.remote.job)
     b.auth.remote = OrganizationSession {}
-    assert b.auth.remote.job == 0 && b.auth.remote.panel == 0
+    assert b.auth.remote.job == 0 && b.auth.remote.panel.is_none()
     "1"
 }
 
-priv fn backend_call(mut b: Backend, op: u64, a: u64, c: u64, value: str) -> str
+priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: str) -> str
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText }
     fails { Issue } {
-    if op == 14 {
+    let c = if arg is .Value(id) { id } else { 0u64 }
+    if op == .Stop {
         stop_backend(mut b)
         if !b.message.is_empty() { fail Issue { message: b.message.clone() } }
         return ""
     }
-    if op == 1 {
+    if op == .Catalog {
         if b.phase == "idle" {
             initialize_host(mut b)?
             if b.example { start_example_host(mut b)? }
-            else { let _ = account_panel(mut b, 1, a, c, value)? }
+            else { let _ = account_panel(mut b, .Catalog, a, c, value)? }
         }
         return backend_catalog(mut b, 0)?
     }
-    if op == 752 { return rebind_window(mut b, a, c, value)? }
-    if op == 754 { return confirm_org_choice(b, a, c)? }
-    if op == 755 { return close_organization_read(mut b, c)? }
+    if op == .BindWindow { return rebind_window(mut b, a, c, value)? }
+    if op == .ConfirmOrganization { return confirm_org_choice(b, a, c)? }
+    if op == .CloseOrganizationRead {
+        let .Panel(panel) = arg else { fail invalid_account() }
+        return close_organization_read(mut b, panel)?
+    }
     if b.example {
-        if op == 630 { return find_example_settings() }
-        if op == 23 || op == 24 || op == 28 { return "" }
-        if op == 69 { return "[]" }
-        if !example_allowed(op) && op != 703 { fail Issue { message: "검색 예시는 별도의 로컬 공간만 사용합니다." } }
+        if op == .FindExample { return find_example_settings() }
+        if op == .LoadPreferences || op == .SavePreferences || op == .Presence { return "" }
+        if op == .ListPins { return "[]" }
+        if !example_allowed(op) && op != .ExportAttachment { fail Issue { message: "검색 예시는 별도의 로컬 공간만 사용합니다." } }
     }
-    if op == 13 { return backend_state(mut b)? }
-    if op == 15 || op == 16 { command_sync(mut b, op == 16)?; return "" }
-    if op == 18 { return account_panel(mut b, op, a, c, value)? }
-    if (op >= 37 && op <= 39) || (op >= 710 && op <= 714) {
-        return standalone_service(mut b, op, a, c, value)?
+    match op {
+        .Poll => return backend_state(mut b)?
+        .ToggleSync | .SyncNow => { command_sync(mut b, op == .SyncNow)?; return "" }
+        .CancelLogin => return account_panel(mut b, op, a, c, value)?
+        .SaveFile | .ReloadFile | .SaveFileAs | .OpenOutline | .CloseOutline |
+        .OutlineName | .OutlineData => return standalone_service(mut b, op, a, c, value)?
+        .CheckPath => {
+            let .Path(kind) = arg else { fail file_error() }
+            return check_outline_path(kind, value)?
+        }
+        .CollectSave => return collect_save(mut b, a, arg is .WaitForSave)?
+        .CancelPicture | .ExportAttachment => return attachment_service(mut b, op, a, c, value)?
+        // Only a validated panel request can open a search result.
+        .FindResult => fail invalid_entry()
+        _ => {}
     }
-    if op == 654 { return collect_save(mut b, a, c == 1)? }
-    if op == 702 || op == 703 { return attachment_service(mut b, op, a, c, value)? }
-    // A window bound to an organization without a workspace can still choose, create and close.
-    let unbound = b.active == 0 && b.phase == "ready" && org_scoped(b)
-    // It has no layout or pins to read or store. Loading them must not report an error.
-    if unbound && (op == 23 || op == 24) { return "" }
-    if unbound && op == 69 { return "[]" }
-    // Another window's open document still rereads a remote change (op 17) and relabels its links (op 31).
-    if unbound && (op == 17 || op == 31) { check_open_elsewhere(b, a)? }
-    else if !unbound || !org_free_op(op) { let _ = current_space(b)? }
-    if op == 729 || op == 730 { return resume_edits(mut b, a, op == 730)? }
-    if op >= 725 && op <= 728 { return backend_slide(mut b, a, op, c == 1, value)? }
-    if op >= 720 && op <= 724 { return backend_section(mut b, a, op)? }
-    if op == 2 || op == 17 { return backend_open_document(mut b, a, op == 17, c == 1)? }
-    if op == 3 || op == 652 || op == 653 || op == 655 {
-        let row = if op == 652 || op == 653 { c } else { 0u64 }
-        backend_save(mut b, a, value, row, op == 653 || op == 655)?
-        return ""
-    }
-    if (op >= 4 && op <= 8) || op == 12 || op == 625 { return backend_modify(mut b, op, a, c, value)? }
-    if op == 19 || op == 45 || op == 60 { return backend_tabs(mut b, op, a, value)? }
-    if op == 20 || op == 21 {
-        if op == 20 { return backend_panel(mut b, op, a, c, value)? }
-        return match try backend_panel(mut b, op, a, c, value) {
-            .Ok(data) => data
-            .Err(issue) => remote_error(issue)
+
+    if role_pending(b) {
+        // Preserve tab bookkeeping and allow a retry or a switch to a different organization.
+        match op {
+            .RetainOpen | .EditingDocuments | .Panel | .PollPanel | .CancelSearch | .CancelSpacePreview |
+            .CancelTransfer | .Logout | .SetDisplayName | .RefreshPicture => {}
+            .Presence => return ""
+            _ => fail pending_role_issue()
         }
     }
-    if op == 23 || op == 24 { return backend_preferences(mut b, op == 24, a, value)? }
-    if op == 27 || op == 28 || op == 647 { return organization_panel(mut b, op, a, c, value)? }
-    if op == 29 {
-        if !b.files.is_empty() { fail Issue { message: "개요 파일 창을 닫은 후 로그아웃할 수 있습니다." } }
-        if b.saving != 0 { fail revision_conflict() }
-        let _ = account_panel(mut b, op, a, c, value)?
-        stop_jobs(mut b)
-        release_spaces(mut b)
-        return ""
+    let unbound = b.active == 0 && b.phase == "ready" && org_scoped(b)
+    if unbound && (op == .LoadPreferences || op == .SavePreferences) { return "" }
+    if unbound && op == .ListPins { return "[]" }
+    // A different window can still reload a document or relabel its attachments.
+    if unbound && (op == .ReloadDocument || op == .AttachmentLabels) { check_open_elsewhere(b, a)? }
+    else if !unbound || !org_free_op(op) { let _ = current_space(b)? }
+    match op {
+        .ResumeHistory | .ResumeParked => resume_edits(mut b, a, op == .ResumeParked)?
+        .SlideBack | .SlideForward | .SlideStart | .SlideEnd => backend_slide(mut b, a, op, arg is .KeepHistory, value)?
+        .FirstSection | .PreviousSection | .NextSection | .LastSection | .WholeDocument =>
+            backend_section(mut b, a, op)?
+        .OpenDocument | .ReloadDocument => backend_open_document(mut b, a, op == .ReloadDocument, arg is .AllowSection)?
+        .SaveDocument | .SaveRow | .QueueRow | .QueueDocument => {
+            let row = if op == .SaveRow || op == .QueueRow { c } else { 0u64 }
+            backend_save(mut b, a, value, row, op == .QueueRow || op == .QueueDocument)?
+            ""
+        }
+        .CreateDocument | .CreateCollection | .RenameEntry | .MoveEntry | .CopyDocument |
+        .ImportOutline | .CopyLiveDocument => backend_modify(mut b, op, a, c, value)?
+        .RetainOpen | .EditingDocuments | .FollowTab => backend_tabs(mut b, op, a, value)?
+        .Panel => backend_panel(mut b, a, value)?
+        .PollPanel => {
+            let .Panel(panel) = arg else { fail invalid_entry() }
+            match try backend_poll_panel(mut b, a, panel) {
+                .Ok(data) => data
+                .Err(issue) => remote_error(issue)
+            }
+        }
+        .LoadPreferences | .SavePreferences => backend_preferences(mut b, op == .SavePreferences, a, value)?
+        .CopyLink | .Presence | .CancelTransfer => organization_panel(mut b, op, a, c, value)?
+        .Logout => {
+            if !b.files.is_empty() { fail Issue { message: "개요 파일 창을 닫은 후 로그아웃할 수 있습니다." } }
+            if b.saving != 0 { fail revision_conflict() }
+            let _ = account_panel(mut b, op, a, c, value)?
+            stop_jobs(mut b)
+            release_spaces(mut b)
+            ""
+        }
+        .SetDisplayName | .RefreshPicture => account_panel(mut b, op, a, c, value)?
+        .NewPage | .InsertLink => backend_insert(mut b, op, a, c, value)?
+        .MoveBranch | .CopyBranch => backend_branch(mut b, a, c, value, op == .CopyBranch)?
+        .CancelSearch => {
+            let .Cancel(reason) = arg else { fail invalid_entry() }
+            cancel_search(mut b, a, reason)
+            ""
+        }
+        .StartSearch | .PollSearch | .PreviewResult | .PollPreview |
+        .CancelPreview | .ValidatePreview => search_service(mut b, op, a, c, value)?
+        .ListPins | .ToggleBranchPin | .OpenBranchPin | .RemovePin | .ToggleFavorite |
+        .MovePin => backend_pins(mut b, op, a, c)?
+        .RecoveryFolder => recovery_folder(b)?
+        .StartSpacePreview | .PollSpacePreview | .CancelSpacePreview => sidebar_preview(mut b, op, a, c)?
+        .CreationChoices => creation_choices(mut b, a)?
+        .BeginPicture => {
+            let .Picture(kind) = arg else { fail invalid_picture() }
+            begin_picture_paste(mut b, a, kind, value)?
+        }
+        .OpenFile | .AttachmentLabels | .PreviewAttachment | .EditAttachment | .CopyFiles |
+        .CutFiles | .PasteFiles | .CancelFiles | .MoveFiles | .InsertImage | .AttachFile |
+        .ReplaceFile | .InsertFile | .InsertFileLink | .PollPicture |
+        .CaptureFile | .ValidateFile => attachment_service(mut b, op, a, c, value)?
+        _ => fail invalid_entry()
     }
-    if op == 287 || op == 288 { return account_panel(mut b, op, a, c, value)? }
-    if op == 30 || op == 32 { return backend_insert(mut b, op, a, c, value)? }
-    if op == 33 || op == 34 { return backend_branch(mut b, a, c, value, op == 34)? }
-    if (op >= 50 && op <= 53) || (op >= 640 && op <= 642) { return search_service(mut b, op, a, c, value)? }
-    if op >= 69 && op <= 74 { return backend_pins(mut b, op, a, c)? }
-    if op == 643 { return recovery_folder(b)? }
-    if op >= 644 && op <= 646 { return sidebar_preview(mut b, op, a, c)? }
-    if op == 656 { return creation_choices(mut b, a)? }
-    attachment_service(mut b, op, a, c, value)?
 }

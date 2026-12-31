@@ -4,7 +4,7 @@ namespace outline
 priv struct ListedEntry {
     index: u64
     depth: u64
-    op: u64 = 0
+    op: CommandOp = .Idle
     space: u64 = 0
     branch: bool = false
     height: f64 = PANEL_ROW_HEIGHT
@@ -78,7 +78,7 @@ priv fn entry_order(entries: Vec<Entry>, folds: Vec<u64>, closed_by_default: boo
 // A find preview changes only the displayed destination. Editing and
 // command routing continue to address the original document until Return.
 priv fn displayed_document(s: Shell) -> u64 {
-    if s.field == 112 && s.find.peek is .Some(page) { return page.document }
+    if s.field == .Search && s.find.peek is .Some(page) { return page.document }
     s.catalog.selected
 }
 
@@ -112,8 +112,8 @@ priv fn favorite_entry(mut f: ShellFrame, s: Shell, item: ListedEntry, rect: Box
     let right = rect.x + rect.w - if hover { 30.0 } else { PANEL_TEXT_X }
     let x = icon.x + 22.0
     caption(mut f, area(x, rect.y, right - x, rect.h), entry.name, PANEL_TITLE_SIZE, ink, current, false)
-    let op = if entry.kind == 2 { 111u64 } else if entry.kind == 3 { 149u64 } else { 100u64 }
-    let hit = Hit { rect, op, a: entry.id }
+    let op: CommandOp = if entry.kind == 2 { .ToggleCollection } else if entry.kind == 3 { .OpenFile } else { .OpenDocument }
+    let hit = Hit { rect, op, a: value_arg(entry.id) }
     part(mut f, hit, entry.name, LIST_ITEM, selected || current, true)
     f.entries.push(hit)
     if hover { pin_remove_button(mut f, rect, entry.id) }
@@ -131,12 +131,12 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
     let id = if editing { s.target } else { 0 }
     let at = for i in 0..order.len() {
         if !editing { break order.len() }
-        if id == 0 && order[i].op == 664 && order[i].space == s.catalog.activeSpace { break i }
-        if order[i].op == 0 && s.catalog.entries[order[i].index].id == id { break i }
+        if id == 0 && order[i].op == .SpaceHeader && order[i].space == s.catalog.activeSpace { break i }
+        if order[i].op == .Idle && s.catalog.entries[order[i].index].id == id { break i }
     } else { order.len() }
     let height = COLLECTION_ROW_HEIGHT + if s.name_error.is_empty() { 0.0 } else { 20.0 }
     let padding = if mode == 1 { tree_padding(r.h) } else { 0.0 }
-    let replace = s.field == 117 && at < total
+    let replace = s.field == .Rename && at < total
     if editing {
         let parent_height = if at < total && !replace { order[at].height } else { 0.0 }
         padding = std.f64.min(padding, std.f64.max(0.0, r.h - height - parent_height))
@@ -168,16 +168,16 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
     for i in start..end {
         let item = order[i]
         if i != start { y += space_gap(item) }
-        if i != at || s.field != 117 {
+        if i != at || s.field != .Rename {
             let rect = area(x, y, w, item.height)
             if mode == 1 { space_row(mut f, s, item, rect, parent) }
             else { favorite_entry(mut f, s, item, rect) }
             y += item.height
         }
         if editing && i == at {
-            let depth = if s.field == 117 { item.depth } else { item.depth + 1 }
+            let depth = if s.field == .Rename { item.depth } else { item.depth + 1 }
             let indent = if mode == 1 { PANEL_INSET + collection_indent(depth, w) } else { 0.0 }
-            if s.field == 117 {
+            if s.field == .Rename {
                 fill_shell(mut f, tree_surface(area(x, y, w, COLLECTION_ROW_HEIGHT)), BROWSE_PICK, 5.0)
             }
             inline_name(mut f, s, x + indent, y, w - indent)

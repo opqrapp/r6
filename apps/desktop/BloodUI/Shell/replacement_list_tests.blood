@@ -3,42 +3,42 @@ namespace outline
 test "a replacement stays temporary until its output is validated and submitted" {
     let s = shell_fixture()
     let original = s.replacements.clone()
-    assert shell_command(mut s, 118, 9, 0) && s.sidebar == 15
-    assert shell_command(mut s, 118, 13, 0) && s.field == 193
+    assert shell_command(mut s, .Setting, .EditReplacements, .None) && s.sidebar == 15
+    assert shell_command(mut s, .Setting, .AddRule, .None) && s.field == .EditReplacement
     assert !submit_replacement(mut s, "-")
     assert !submit_replacement(mut s, "->")
     assert submit_replacement(mut s, "::")
-    assert s.replacements == original && s.field == 193
+    assert s.replacements == original && s.field == .EditReplacement
     assert !submit_replacement(mut s, "두글자")
-    assert shell_command(mut s, 114, 0, 0)
+    assert shell_command(mut s, .Dismiss, .None, .None)
     assert s.replacements == original && s.rule_source.is_empty()
-    assert shell_command(mut s, 118, 13, 0)
+    assert shell_command(mut s, .Setting, .AddRule, .None)
     assert submit_replacement(mut s, "::")
-    assert submit_replacement(mut s, "한") && s.field == 0
+    assert submit_replacement(mut s, "한") && s.field == .Idle
     assert s.replacements == original
-    assert shell_command(mut s, 118, 15, 0)
+    assert shell_command(mut s, .Setting, .SaveRules, .None)
     assert s.replacements.rules.len() == original.rules.len() + 1
 }
 
 test "individual input replacement commands only change the referenced rule" {
     let s = shell_fixture()
-    assert shell_command(mut s, 118, 9, 0)
-    assert !shell_command(mut s, 118, 11, 1)
-    assert !shell_command(mut s, 118, 16, 1)
+    assert shell_command(mut s, .Setting, .EditReplacements, .None)
+    assert !shell_command(mut s, .Setting, .EditRuleInput, .Value(1))
+    assert !shell_command(mut s, .Setting, .DeleteRule, .Value(1))
     // Imported rules may replace a preset at the same position.
     s.rule_draft.rules[1].from = "~~"
     let f = shell_frame(s, 780.0, 480.0)
     let .Some(side) = f.side else { assert false; return }
     let .Some(action) = shell_hit(f, side.x + 30.0, side.y + 182.0) else { assert false; return }
-    assert action.op == 118 && action.a == 11 && action.b == 1
+    assert action.op == .Setting && action.a == .EditRuleInput && action.b == .Value(1)
     assert shell_command(mut s, action.op, action.a, action.b)
     assert s.query == "~~" && submit_replacement(mut s, "^^")
     assert s.rule_draft.rules[1].from == "^^"
-    assert shell_command(mut s, 118, 12, 1)
+    assert shell_command(mut s, .Setting, .EditRuleOutput, .Value(1))
     assert submit_replacement(mut s, "😊") && s.rule_draft.rules[1].to == "😊"
-    assert shell_command(mut s, 118, 10, 1) && !s.rule_draft.rules[1].enabled
-    assert shell_command(mut s, 118, 8, 0) && !s.rule_draft.enabled
-    assert shell_command(mut s, 118, 14, 0)
+    assert shell_command(mut s, .Setting, .ToggleRule, .Value(1)) && !s.rule_draft.rules[1].enabled
+    assert shell_command(mut s, .Setting, .ToggleReplacements, .None) && !s.rule_draft.enabled
+    assert shell_command(mut s, .Setting, .ResetRules, .None)
     assert !s.rule_draft.enabled && s.rule_draft.rules == default_replacements().rules
 }
 
@@ -47,18 +47,18 @@ test "deleting a custom rule affects only the draft until Save and supports canc
     let defaults = s.replacements.clone()
     s.replacements.rules.push(ReplacementRule { from: "!!", to: "‼" })
     let n = defaults.rules.len()
-    assert shell_command(mut s, 118, 9, 0)
-    assert shell_command(mut s, 118, 11, n)
+    assert shell_command(mut s, .Setting, .EditReplacements, .None)
+    assert shell_command(mut s, .Setting, .EditRuleInput, value_arg(n))
     let f = shell_frame(s, 780.0, 480.0)
     let .Some(r) = f.side else { assert false; return }
     let .Some(h) = shell_hit(f, r.x + 331.0, r.y + 280.0) else { assert false; return }
-    assert h.op == 118 && h.a == 16 && h.b == n
+    assert h.op == .Setting && h.a == .DeleteRule && h.b == value_arg(n)
     assert shell_command(mut s, h.op, h.a, h.b)
-    assert s.field == 0 && s.rule_draft == defaults && s.replacements.rules.len() == n + 1
-    assert shell_command(mut s, 114, 0, 1)
-    assert shell_command(mut s, 118, 9, 0) && s.rule_draft.rules.len() == n + 1
-    assert shell_command(mut s, 118, 13, 0)
-    assert shell_command(mut s, 118, 16, n + 1) && s.field == 0
-    assert shell_command(mut s, 118, 16, n) && shell_command(mut s, 118, 15, 0)
+    assert s.field == .Idle && s.rule_draft == defaults && s.replacements.rules.len() == n + 1
+    assert shell_command(mut s, .Dismiss, .None, .CloseOverlay)
+    assert shell_command(mut s, .Setting, .EditReplacements, .None) && s.rule_draft.rules.len() == n + 1
+    assert shell_command(mut s, .Setting, .AddRule, .None)
+    assert shell_command(mut s, .Setting, .DeleteRule, value_arg(n + 1)) && s.field == .Idle
+    assert shell_command(mut s, .Setting, .DeleteRule, value_arg(n)) && shell_command(mut s, .Setting, .SaveRules, .None)
     assert s.replacements == defaults
 }

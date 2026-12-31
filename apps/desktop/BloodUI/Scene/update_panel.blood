@@ -8,23 +8,23 @@ priv fn update_byte_label(count: u64) -> str needs { Store } {
     text.clone()
 }
 
-priv fn update_title(s: UpdateSession) -> (str, u64) needs { Store } {
+priv fn update_title(s: UpdateSession) -> (str, CommandOp) needs { Store } {
     match s.phase {
-        .Idle => ("업데이트 확인", if s.can_check { 194 } else { 0 })
-        .Checking => ("업데이트 확인 중…", 0)
-        .Available => ("다운로드", 195)
+        .Idle => ("업데이트 확인", if s.can_check { .CheckUpdates } else { .Idle })
+        .Checking => ("업데이트 확인 중…", .Idle)
+        .Available => ("다운로드", .InstallUpdate)
         .Downloading => {
             let bytes = update_byte_label(s.received)
             if update_progress(s).is_some() {
-                return ("다운로드 중 · $bytes / ${update_byte_label(s.expected)}", 0)
+                return ("다운로드 중 · $bytes / ${update_byte_label(s.expected)}", .Idle)
             }
-            ("다운로드 중 · $bytes", 0)
+            ("다운로드 중 · $bytes", .Idle)
         }
-        .Preparing => ("설치 준비 중…", 0)
-        .Downloaded => ("설치 준비", 195)
-        .Ready | .Scheduled | .Blocked => ("재시작하여 설치", 195)
-        .Restarting => ("재시작 중…", 0)
-        .Failed => ("다시 시도", 195)
+        .Preparing => ("설치 준비 중…", .Idle)
+        .Downloaded => ("설치 준비", .InstallUpdate)
+        .Ready | .Scheduled | .Blocked => ("재시작하여 설치", .InstallUpdate)
+        .Restarting => ("재시작 중…", .Idle)
+        .Failed => ("다시 시도", .InstallUpdate)
     }
 }
 
@@ -35,32 +35,32 @@ priv fn update_rows(s: UpdateSession) -> Vec<PanelRow> needs { Store } {
         PanelRow { title, op, detail: update_version_label(s.version) }
     ]
     if s.host.server != 0 {
-        let beta = s.host.server == 1
+        let beta = s.host.server == CHANNEL_BETA
         let server = if beta { "베타" } else { "운영" }
         rows.push(PanelRow { title: "동기화 서버 · $server", detail: s.host.address.clone() })
         if update_can_switch(s) {
             let other = if beta { "운영" } else { "베타" }
             rows.push(PanelRow { title: "$other 서버로 전환…", detail: "별도 계정 및 저장소 · 앱 재시작",
-                                 op: 251, a: if beta { 2 } else { 1 } })
+                                 op: .SwitchServer, a: if beta { .Production } else { .Beta } })
         }
     }
     if !s.message.is_empty() { rows.push(PanelRow { title: s.message.clone() }) }
-    if s.cancel { rows.push(PanelRow { title: "다운로드 취소", op: 196 }) }
+    if s.cancel { rows.push(PanelRow { title: "다운로드 취소", op: .CancelDownload }) }
     if update_can_skip(s) {
-        rows.push(PanelRow { title: if s.prepared { "설치 취소" } else { "이 버전 건너뛰기" }, op: 197 })
+        rows.push(PanelRow { title: if s.prepared { "설치 취소" } else { "이 버전 건너뛰기" }, op: .SkipUpdate })
     }
     rows.push(PanelRow { title: "베타 버전 포함", detail: if s.host.beta { "켬" } else { "끔" },
-                         op: if update_can_subscribe(s) { 198 } else { 0 } })
+                         op: if update_can_subscribe(s) { .BetaChannel } else { .Idle } })
     rows.push(PanelRow { title: "자동 설치", detail: if s.automatic { "켬" } else { "끔" },
-                         op: if s.allows_auto { 199 } else { 0 } })
+                         op: if s.allows_auto { .AutomaticUpdates } else { .Idle } })
     rows
 }
 
-priv fn updates_panel(mut app: Editor, op: u64) -> bool needs { Store } {
-    let h = Store.update_session(op, dirty(app))
+priv fn updates_panel(mut app: Editor, op: CommandOp) -> bool needs { Store } {
+    let h = Store.update_session(command_code(op), dirty(app))
     if h == 0 { return false }
     let .Some(rows) = std.hot.try_with_box<UpdateSession, Vec<PanelRow>>(h) { s => update_rows(s) } else { return false }
-    if op == 0 && std.json.encode(rows) == std.json.encode(app.shell.rows) { return false }
+    if op == .Idle && std.json.encode(rows) == std.json.encode(app.shell.rows) { return false }
     app.shell.rows = move rows
     true
 }

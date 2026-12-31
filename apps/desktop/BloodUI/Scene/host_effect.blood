@@ -1,0 +1,85 @@
+namespace outline
+
+// Modeled separately because the host reuses account command codes for
+// unrelated requests, such as opening a URL or showing an attachment menu.
+@derive(Copy, Eq)
+priv enum HostEffect {
+    Idle,
+    CloseTab,
+    ImportOutline,
+    ExportOutline,
+    Sync,
+    OpenFile,
+    AttachFile,
+    OpenURL,
+    OpenToken,
+    Languages,
+    CopyCode,
+    Fonts,
+    AttachmentMenu,
+    CopyImage,
+    SaveAttachment,
+    AgentToken,
+    PublicationPassword,
+    CopyPublicationLink,
+    SwitchServer,
+    SidebarMenu,
+    PasteImage,
+    SaveFileAs,
+    ReplaceFile,
+    NewFile,
+    ChooseFile,
+    Gallery,
+}
+
+// Only commands that ask the host for more input may be forwarded.
+priv fn command_effect(op: CommandOp) -> HostEffect {
+    match op {
+        .ImportOutline => .ImportOutline
+        .ReplaceFile => .ReplaceFile
+        .ChooseFile => .ChooseFile
+        .NewFile => .NewFile
+        .PasteImage => .PasteImage
+        .AgentToken => .AgentToken
+        .PublicationPassword => .PublicationPassword
+        _ => { assert false; .Idle }
+    }
+}
+
+// The native restart handler reads the channel code from the text payload.
+priv fn request_server_restart(mut app: Editor, server: CommandArg) -> bool {
+    if server != .Beta && server != .Production { return false }
+    set_effect(mut app, .SwitchServer, std.text.show(arg_code(server)))
+}
+
+// HGEffect query result. Keep in sync with HGHostEffect in CommandQueries.h.
+priv fn host_effect_code(kind: HostEffect) -> u64 {
+    match kind {
+        .Idle => command_code(.Idle)
+        .CloseTab => command_code(.CloseTab)
+        .ImportOutline => command_code(.ImportOutline)
+        .ExportOutline => command_code(.ExportOutline)
+        .Sync => command_code(.Sync)
+        .OpenFile => command_code(.OpenFile)
+        .AttachFile => command_code(.AttachFile)
+        .OpenURL => 200
+        .OpenToken => 201
+        .Languages => 202
+        .CopyCode => 203
+        .Fonts => 204
+        .AttachmentMenu => 205
+        .CopyImage => 206
+        .SaveAttachment => 207
+        .AgentToken => command_code(.AgentToken)
+        .PublicationPassword => command_code(.PublicationPassword)
+        .CopyPublicationLink => command_code(.CopyPublicationLink)
+        .SwitchServer => command_code(.SwitchServer)
+        .SidebarMenu => command_code(.FindOption)
+        .PasteImage => command_code(.PasteImage)
+        .SaveFileAs => command_code(.SaveFileAs)
+        .ReplaceFile => command_code(.ReplaceFile)
+        .NewFile => command_code(.NewFile)
+        .ChooseFile => command_code(.ChooseFile)
+        .Gallery => command_code(.Gallery)
+    }
+}

@@ -10,7 +10,7 @@ priv fn scope_drop_remote(space: Workspace) -> AccountWorkspace {
 }
 
 priv fn scope_drop_query(window: u64, target: u64, drop: SpaceDropRequest) -> PanelRequest {
-    PanelRequest { window, panel: 10, command: 253, target, text: std.json.encode(drop), ranges: [] }
+    PanelRequest { window, panel: .Workspace, command: .DropTransfer, target, text: std.json.encode(drop), ranges: [] }
 }
 
 // Confirm under the source binding, then ask from the receiver's binding.
@@ -96,8 +96,8 @@ priv fn check_scope_drop_review(mut b: Backend, source: Workspace, target: Works
     assert plan.items.len() == 1 && plan.folder == "상위  ›  대상"
     let rows = review_transfer(mut b, source, target, plan.clone())?
     let .Ok(panel) = try std.json.decode<PanelState>(rows) else { fail invalid_entry() }
-    let confirm = fixture_command(panel, 188)?
-    assert confirm.title == "1개 복사" && b.auth.transfer.confirmation == confirm.a && confirm.a != 0
+    let confirm = fixture_command(panel, .ConfirmCopy)?
+    assert confirm.title == "1개 복사" && b.auth.transfer.confirmation == arg_value(confirm.a) && confirm.a != .None
     b.auth.transfer.committing = true
     let result = stage_transfer(mut b, source, target)?
     let .Ok(receipt) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }

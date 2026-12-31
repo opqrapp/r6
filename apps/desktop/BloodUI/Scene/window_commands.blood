@@ -1,39 +1,40 @@
 namespace outline
 
-priv fn window_command(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { Store } {
+priv fn window_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg) -> bool needs { Store } {
     if app.shell.file || app.switching { return false }
-    if op == 270 || op == 271 { return detach(mut app, a, op == 271) }
-    if op == 272 { return reopen_tab(mut app) }
+    if op == .DetachTab || op == .DuplicateWindow { return detach(mut app, arg_value(a), op == .DuplicateWindow) }
+    if op == .ReopenTab { return reopen_tab(mut app) }
     let .Some(i) = pane_index(app.shell, app.shell.active) else { return false }
-    if op == 273 {
+    if op == .BalancePanes {
         balance_panes(mut app.shell)
         return true
     }
-    if op == 274 {
+    if op == .ReorderTab {
         let id = current_tab(app.shell)
         let .Some((_, j)) = tab_location(app.shell, id) else { return false }
         let count = app.shell.panes[i].tabs.len()
-        if count < 2 { return false }
-        if (a == 0 && j == 0) || (a == 1 && j + 1 == count) { return false }
-        let to = if a == 0 { j - 1 } else { j + 1 }
+        if count < 2 || (a != .Previous && a != .Next) { return false }
+        if (a == .Previous && j == 0) || (a == .Next && j + 1 == count) { return false }
+        let to = if a == .Previous { j - 1 } else { j + 1 }
         let target = app.shell.panes[i].tabs[to].id
         return move_tab(mut app.shell, id, target)
     }
-    if op == 275 || op == 276 || op == 278 {
+    if op == .CyclePane || op == .MoveToPane || op == .SwapPane {
         let count = app.shell.panes.len()
-        if count < 2 { return false }
-        let j = if b != 0 { pane_index(app.shell, b) ?? i }
-                else if a == 0 { (i + count - 1) % count } else { (i + 1) % count }
+        if count < 2 || (a != .Previous && a != .Next) { return false }
+        let j = if b != .None { pane_index(app.shell, arg_value(b)) ?? i }
+                else if a == .Previous { (i + count - 1) % count } else { (i + 1) % count }
         let dest = app.shell.panes[j].id
-        if op == 275 { return focus_pane(mut app.shell, dest) }
-        if op == 278 { return swap_panes(mut app.shell, i, j) }
+        if op == .CyclePane { return focus_pane(mut app.shell, dest) }
+        if op == .SwapPane { return swap_panes(mut app.shell, i, j) }
         let tab = current_tab(app.shell)
         return relocate_tab(mut app.shell, tab, dest, 0)
     }
-    if op == 277 {
-        if !app.shell.closed.is_empty() && app.shell.closed.contains(a) { toggle_id(mut app.shell.closed, a) }
-        let opened = preview_document(mut app, a, b != 0)
-        if opened && b != 0 { release_file_focus(mut app.shell) }
+    if op == .OpenInTab {
+        let document = arg_value(a)
+        if !app.shell.closed.is_empty() && app.shell.closed.contains(document) { toggle_id(mut app.shell.closed, document) }
+        let opened = preview_document(mut app, document, b == .PermanentTab)
+        if opened && b == .PermanentTab { release_file_focus(mut app.shell) }
         return opened
     }
     false
@@ -75,7 +76,7 @@ priv fn relocate_tab(mut s: Shell, tab: u64, dest: u64, before: u64) -> bool {
 
 priv fn preview_document(mut app: Editor, doc: u64, permanent: bool) -> bool needs { Store } {
     let .Some(entry) = entry_index(app.shell.catalog, doc) else { return false }
-    if app.shell.catalog.entries[entry].kind != 1 { return shell_action(mut app, 100, doc, 0) }
+    if app.shell.catalog.entries[entry].kind != 1 { return shell_action(mut app, .OpenDocument, value_arg(doc), .None) }
     let .Some(i) = pane_index(app.shell, app.shell.active) else { return false }
     if !save_all(mut app) { return false }
     blur_field(mut app.shell)
@@ -99,7 +100,7 @@ priv fn preview_document(mut app: Editor, doc: u64, permanent: bool) -> bool nee
         if !load_buffer(mut app, doc, false) { return false }
         return replace_preview(mut app.shell, previous, doc)
     }
-    if !shell_action(mut app, 100, doc, 0) { return false }
+    if !shell_action(mut app, .OpenDocument, value_arg(doc), .None) { return false }
     if !permanent { app.shell.panes[i].preview = current_tab(app.shell) }
     true
 }

@@ -125,7 +125,7 @@ priv fn restore_parked_tabs(mut app: Editor, snapshot: PaneArchive) {
         if entry_index(app.shell.catalog, document).is_none() { return }
     }
     for tab in tabs {
-        let closed = close_workspace_tab(mut app, 101, tab)
+        let closed = close_workspace_tab(mut app, .CloseTab, tab)
         assert closed
     }
 }

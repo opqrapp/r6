@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn current_pins(mut b: Backend) -> Vec<PanelRow> needs { Disk, SQLite, Defaults } fails { Issue } {
-    let data = backend_pins(mut b, 69, 0, 0)?
+    let data = backend_pins(mut b, .ListPins, 0, 0)?
     let .Ok(rows) = try std.json.decode<Vec<PanelRow>>(data) else { fail invalid_entry() }
     rows
 }
@@ -19,36 +19,36 @@ priv fn exercise_workspace_pins(mut b: Backend) needs { Disk, SQLite, RankEntrop
     let source = handle_for(mut b, space.key, first.id)
     let target = handle_for(mut b, space.key, second.id)
     let _ = backend_open_document(mut b, source, false)?
-    let _ = backend_pins(mut b, 70, source, 2)?
-    let _ = backend_pins(mut b, 73, 0, source)?
+    let _ = backend_pins(mut b, .ToggleBranchPin, source, 2)?
+    let _ = backend_pins(mut b, .ToggleFavorite, 0, source)?
     let pins = current_pins(mut b)?
     assert pins.len() == 2 && pins[0].title == "견적 검토" && pins[1].title == "회의록"
-    let branch = pins[0].b
-    let _ = backend_pins(mut b, 74, source, branch)?
-    assert (try backend_pins(mut b, 74, u64.MAX, source)) is .Err(_)
+    let branch = arg_value(pins[0].b)
+    let _ = backend_pins(mut b, .MovePin, source, branch)?
+    assert (try backend_pins(mut b, .MovePin, u64.MAX, source)) is .Err(_)
     pins = current_pins(mut b)?
     assert pins[0].detail == "회의  ›  출시" && pins[1].detail == "회의  ›  출시  ›  회의록"
 
     update_entry(space, first.id, "새 회의록", .Some(folder.id.clone()))?
     let _ = db_transfer_branch(space, head.id, first.id, 1, second.id, 1, true)?
     pins = current_pins(mut b)?
-    assert pins[1].a == source && pins[1].detail == "회의  ›  새 회의록"
+    assert pins[1].a == value_arg(source) && pins[1].detail == "회의  ›  새 회의록"
     let _ = db_transfer_branch(space, head.id, first.id, 1, second.id, 2, false)?
     pins = current_pins(mut b)?
-    assert pins[1].a == target && pins[1].detail == "회의록" && pins[1].b == branch
+    assert pins[1].a == value_arg(target) && pins[1].detail == "회의록" && pins[1].b == value_arg(branch)
     let moved = db_rows(space.db, second.id)?
     assert moved.len() == 5 && moved[4].id == tail.id
     moved.truncate(4)
     fixture_save(space, second.id, move moved)?
     pins = current_pins(mut b)?
     // An identical copied heading is not the original pin.
-    assert pins[1].a == 0 && pins[1].title == "대상 없음" && pins[1].b == branch
-    let _ = backend_pins(mut b, 72, 0, branch)?
+    assert pins[1].a == .None && pins[1].title == "대상 없음" && pins[1].b == value_arg(branch)
+    let _ = backend_pins(mut b, .RemovePin, 0, branch)?
     let _ = backend_open_document(mut b, target, true)?
-    let _ = backend_pins(mut b, 70, target, 4)?
+    let _ = backend_pins(mut b, .ToggleBranchPin, target, 4)?
     let _ = db_apply(space.db, "UPDATE rows SET content='[' WHERE id=?", [.Some(head.id.clone())])?
     pins = current_pins(mut b)?
-    assert pins.len() == 2 && pins[0].a == source && pins[1].a == 0
+    assert pins.len() == 2 && pins[0].a == value_arg(source) && pins[1].a == .None
     let other = open_package("${b.library.app.support}/다른.r6workspace", true, false)?
     other.key = issue_id(mut b)
     b.active = other.key

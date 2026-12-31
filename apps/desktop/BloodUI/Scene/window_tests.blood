@@ -4,7 +4,7 @@ test "detached tabs keep distinct IDs and restore into the primary window" {
     let app = empty_editor()
     app.shell = shell_fixture()
     let first = current_tab(app.shell)
-    assert shell_command(mut app.shell, 100, 3, 0)
+    assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
     let second = current_tab(app.shell)
     let window = create_window(mut app)
     assert window != 0 && window != second && first != second
@@ -26,7 +26,7 @@ test "detached tabs keep distinct IDs and restore into the primary window" {
 test "dragging a tab to an edge splits the group without duplicating the document" {
     let s = shell_fixture()
     let first = current_tab(s)
-    assert shell_command(mut s, 100, 3, 0)
+    assert shell_command(mut s, .OpenDocument, .Value(3), .None)
     let second = current_tab(s)
     let r = pane_bounds(s, 900.0, 740.0)
     let (target, before, edge) = drop_target(s, 900.0, 740.0, r.x + 1.0, r.y + 240.0)
@@ -54,11 +54,11 @@ test "split view folds and breadcrumbs follow their own tab selection" {
         app.width = 1200.0
         app.height = 700.0
         reflow(mut app)
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
-        assert focus_selection(mut app.docs[1].input, 0)
+        assert focus_selection(mut app.docs[1].input, .FocusBranch)
         reflow(mut app)
-        assert app.shell.path.len() == 2 && app.shell.path[0].a == 2
+        assert app.shell.path.len() == 2 && app.shell.path[0].a == .Value(2)
         assert app.others.len() == 1 && app.others[0].layout.lines.len() == 4
         assert app.layout.lines.len() == 2
         let active = current_tab(app.shell)
@@ -80,8 +80,8 @@ test "split view folds and breadcrumbs follow their own tab selection" {
 test "workspace restoration excludes other packages while retaining their live panes" {
     let app = empty_editor()
     app.shell = shell_fixture()
-    assert split_pane(mut app.shell, 0)
-    assert shell_command(mut app.shell, 100, 3, 0)
+    assert split_pane(mut app.shell, .Right)
+    assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
     app.shell.catalog.entries[2].parent = u64.MAX
     assert other_space(app.shell, 3)
     assert local_tab(app.shell, 3) != 0
@@ -97,7 +97,7 @@ test "workspace removal closes only saved tabs from the removed package" {
     let app = empty_editor()
     app.shell = shell_fixture()
     let first = current_tab(app.shell)
-    assert shell_command(mut app.shell, 100, 3, 0)
+    assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
     let second = current_tab(app.shell)
     let window = create_window(mut app)
     assert move_between_windows(mut app, second, window, 0, 0)
@@ -111,4 +111,115 @@ test "workspace removal closes only saved tabs from the removed package" {
     let removed = missing_tabs(app, app.windows[0].shell)
     assert removed.len() == 1 && removed[0] == second
     assert current_tab(app.shell) == first
+}
+
+priv fn window_editor() -> Editor needs { GlyphMeasure } {
+    let app = empty_editor()
+    app.ready = true
+    app.writable = true
+    app.focused = true
+    app.shell = shell_fixture()
+    app.docs.push(Buffer { id: 2, input: ready_input("") })
+    reflow(mut app)
+    assert app.active == 1
+    app
+}
+
+// A detached window whose only tab shows the same document.
+priv fn mirror_window(mut app: Editor) -> u64 {
+    let window = create_window(mut app)
+    let tab = Tab { id: app.shell.next_id, document: 2 }
+    app.shell.next_id += 1
+    assert window != 0 && receive_tab(mut app.windows[0].shell, tab, 1, 0)
+    window
+}
+
+// Type (op 3) or undo (op 6) in the window on screen, as its native view does.
+priv fn window_edit(mut app: Editor, now: u64, op: CommandOp, text: str) -> bool needs { GlyphMeasure } {
+    app.motion.now = now
+    let ok = timed_command(mut app, Event { op, a: 0, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }, text)
+    reflow(mut app)
+    ok
+}
+
+test "repainting another window keeps the typing group while tab and field changes end it" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        let window = mirror_window(mut app)
+        assert window_edit(mut app, 1000, .Insert, "a")
+        assert show_window(mut app, window) && show_window(mut app, 0)
+        assert window_edit(mut app, 1300, .Insert, "b") && app.docs[1].input.base.text == "ab"
+        assert window_edit(mut app, 1400, .Undo, "") && app.docs[1].input.base.text == ""
+
+        assert window_edit(mut app, 2000, .Insert, "c")
+        assert split_pane(mut app.shell, .Right)
+        reflow(mut app)
+        assert window_edit(mut app, 2050, .Insert, "d")
+        assert shell_command(mut app.shell, .Rename, .Value(2), .None)
+        reflow(mut app)
+        assert app.active == 0
+        assert shell_command(mut app.shell, .Dismiss, .None, .None)
+        reflow(mut app)
+        assert window_edit(mut app, 2100, .Insert, "e")
+        for left in [2u64, 1, 0] {
+            assert window_edit(mut app, 2200, .Undo, "") && app.docs[1].input.base.text.len() == left
+        }
+    }
+}
+
+test "typing the same document in another window starts a new undo step" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        let window = mirror_window(mut app)
+        assert window_edit(mut app, 1000, .Insert, "a")
+        assert show_window(mut app, window) && app.docs[app.active].id == 2
+        assert window_edit(mut app, 1100, .Insert, "b") && app.docs[1].input.base.text.len() == 2
+        assert window_edit(mut app, 1200, .Undo, "") && app.docs[1].input.base.text == "a"
+        assert window_edit(mut app, 1300, .Undo, "") && app.docs[1].input.base.text == ""
+    }
+}
+
+test "only a blur of the window being typed in ends its group" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        let window = mirror_window(mut app)
+        assert window_edit(mut app, 1000, .Insert, "a")
+        // The parked window is already unfocused, so this blur repeats.
+        assert show_window(mut app, window) && !app.focused && finish_on_blur(mut app)
+        assert show_window(mut app, 0)
+        assert window_edit(mut app, 1100, .Insert, "b")
+        app.focused = false
+        assert finish_on_blur(mut app)
+        app.focused = true
+        assert window_edit(mut app, 1200, .Insert, "c") && app.docs[1].input.base.text == "abc"
+        assert window_edit(mut app, 1300, .Undo, "") && app.docs[1].input.base.text == "ab"
+        assert window_edit(mut app, 1400, .Undo, "") && app.docs[1].input.base.text == ""
+    }
+}
+
+test "a repeated blur in another window keeps the composition typed in the first" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        let window = mirror_window(mut app)
+        assert window_edit(mut app, 1000, .Insert, "a")
+        app.motion.now = 1050
+        assert timed_command(mut app, Event { op: .Mark, a: 1, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }, "ㅎ")
+        reflow(mut app)
+        let owner = app.undo_tab
+        let prior = app.docs[1].input.prior.len()
+        let group = app.docs[1].input.group
+        assert owner != 0 && group != 0 && app.docs[1].input.mark.is_some()
+        assert show_window(mut app, window) && !app.focused && finish_on_blur(mut app)
+        assert app.undo_tab == owner && app.docs[1].input.mark.is_some()
+        assert app.docs[1].input.prior.len() == prior && app.docs[1].input.group == group
+        assert show_window(mut app, 0)
+        app.focused = false
+        assert finish_on_blur(mut app)
+        app.focused = true
+        assert app.docs[1].input.mark.is_none() && app.docs[1].input.group == 0
+        assert app.docs[1].input.base.text == "aㅎ"
+        assert window_edit(mut app, 1100, .Insert, "b") && app.docs[1].input.base.text == "aㅎb"
+        assert window_edit(mut app, 1200, .Undo, "") && app.docs[1].input.base.text == "aㅎ"
+        assert window_edit(mut app, 1300, .Undo, "") && app.docs[1].input.base.text == ""
+    }
 }

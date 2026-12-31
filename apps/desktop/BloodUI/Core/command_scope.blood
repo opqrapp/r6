@@ -1,0 +1,41 @@
+namespace outline
+
+// Local hits and login controls are never accepted as native menu commands.
+priv fn native_command(op: CommandOp) -> bool {
+    match op {
+        .Idle | .SwitchOrganization | .PaneItem | .LoginMenu | .LoginServer | .DropSpace | .PalettePaste |
+        .BodyThumb | .SheetThumb | .PreviewThumb => false
+        _ => true
+    }
+}
+
+priv fn is_desktop_op(op: CommandOp) -> bool {
+    if is_interaction_op(op) { return false }
+    match op {
+        .Idle | .Poll | .Autosave | .Start | .Stop | .ClearEffect | .KeyStroke |
+        .ContextMenu | .ExpireChord | .CancelDrag | .DragTick => false
+        _ => true
+    }
+}
+
+priv fn is_control_or_tree_op(op: CommandOp) -> bool {
+    is_space_op(op) || is_space_action_op(op) || is_space_menu_op(op) || is_disclosure_command(op) ||
+    is_section_op(op) || op == .ControlKey || op == .ActivateControl || op == .Gallery ||
+    op == .DropSpace || op == .PalettePaste
+}
+
+priv fn is_prompt_field(field: CommandOp) -> bool {
+    field != .Idle && !is_shell_op(field)
+}
+
+// A keyboard shortcut stores only its primary argument.
+priv fn default_option(op: CommandOp) -> CommandArg {
+    match op {
+        .Move | .VisualMove | .SelectRange => .MoveCaret
+        .Sidebar | .DockTool => .ToggleTool
+        .DockAbove | .DockBelow | .DockDivider => .CloseSidebar
+        .ShortcutOptions => .AllShortcuts
+        .RecallSearch => .RecentSearch
+        _ => .None
+    }
+}

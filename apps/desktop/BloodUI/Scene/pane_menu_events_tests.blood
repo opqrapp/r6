@@ -1,7 +1,7 @@
 namespace outline
 
-priv fn pane_menu_key(op: u64, a: u64) -> Event {
-    Event { op, a, b: 0, c: 0, d: 0, x: 0.0, y: 0.0 }
+priv fn pane_menu_key(op: CommandOp, arg: CommandArg) -> Event {
+    Event { op, arg, a: 0, b: 0, c: 0, d: 0, x: 0.0, y: 0.0 }
 }
 
 test "an inactive header keeps the current pane until confirmation and guards against a replaced tab" {
@@ -10,16 +10,16 @@ test "an inactive header keeps the current pane until confirmation and guards ag
     let tab = current_tab(s)
     let at = area(120.0, 64.0, 0.0, 0.0)
     assert show_pane_context(mut s, source, .Some(at))
-    assert s.menu.main.rows.len() == 3 && s.menu.main.rows[0].op == 103 && s.menu.main.rows[2].op == 101
+    assert s.menu.main.rows.len() == 3 && s.menu.main.rows[0].op == .SplitPane && s.menu.main.rows[2].op == .CloseTab
     cancel_pane_menu(mut s)
-    assert split_pane(mut s, 0)
+    assert split_pane(mut s, .Right)
     let active = s.active
     assert show_pane_context(mut s, source, .Some(at))
-    assert s.active == active && s.menu.main.rows[0].b == active && pane_menu_valid(s)
+    assert s.active == active && s.menu.main.rows[0].b == value_arg(active) && pane_menu_valid(s)
     let last = s.menu.main.rows.len() - 1
-    assert s.menu.main.rows[last].op == 101 && s.menu.main.rows[last].a == tab
+    assert s.menu.main.rows[last].op == .CloseTab && s.menu.main.rows[last].a == value_arg(tab)
     cancel_pane_menu(mut s)
-    assert s.active == active && s.menu.mode == 0
+    assert s.active == active && s.menu.mode == .Idle
     assert show_pane_context(mut s, source, .Some(at))
     assert open_tab(mut s, 3, source, true)
     assert focus_pane(mut s, active) && !pane_menu_valid(s)
@@ -31,10 +31,10 @@ test "a pinch owns its original header until end, zooms only once and skips tab 
     app.shell = shell_fixture()
     app.width = 1380.0
     let source = app.shell.active
-    assert split_pane(mut app.shell, 0)
+    assert split_pane(mut app.shell, .Right)
     let f = shell_frame(app.shell, app.width, app.height)
     let title: Option<Box> = for h in f.hits {
-        if grip_pane(h) && h.b == source { break .Some(h.rect) }
+        if grip_pane(h) && h.b == value_arg(source) { break .Some(h.rect) }
     } else { .None }
     let .Some(r) = title else { assert false; return }
     let strip = f.strips[0].rect
@@ -45,11 +45,11 @@ test "a pinch owns its original header until end, zooms only once and skips tab 
     assert pane_pinch(mut app, x, y, 0.1, 4) == 0 && app.pinch.pane == 0
     assert pane_pinch(mut app, x, y, 0.12, 1) == 0
     assert pane_pinch(mut app, x, y + 60.0, 0.1, 0) == source
-    assert focus_pane(mut app.shell, source) && shell_command(mut app.shell, 104, 0, 0)
+    assert focus_pane(mut app.shell, source) && shell_command(mut app.shell, .ZoomPane, .None, .None)
     assert pane_pinch(mut app, x, y, 0.25, 2) == 0 && app.pinch.pane == 0
     let zoomed = shell_frame(app.shell, app.width, app.height)
     for h in zoomed.hits {
-        if !grip_pane(h) || h.b != source { continue }
+        if !grip_pane(h) || h.b != value_arg(source) { continue }
         assert pane_pinch(mut app, h.rect.x + 8.0, h.rect.y + 8.0, -0.21, 3) == source
         return
     }
@@ -66,21 +66,21 @@ test "typing in a menu finds document leaves, cycles initial letters and scrolls
     app.shell.catalog.entries.push(Entry { id: 31, kind: 1, parent: 1, name: "오늘의 소식" })
     app.shell.catalog.entries.push(Entry { id: 32, kind: 1, parent: 0, name: "Notes" })
     assert show_tab_choices(mut app.shell, false)
-    let key = pane_menu_key(3, 0)
+    let key = pane_menu_key(.Insert, .None)
     assert navigate_pane_menu(mut app, key, "오")
     assert app.shell.menu.main.index == 0
     assert navigate_pane_menu(mut app, key, "오")
     let i = app.shell.menu.main.index
-    assert app.shell.menu.main.rows[i].a == 31 && app.shell.menu.main.offset > 0
+    assert app.shell.menu.main.rows[i].a == .Value(31) && app.shell.menu.main.offset > 0
     assert i < pane_list_end(app.shell.menu.main, app.height)
     assert navigate_pane_menu(mut app, key, "늘")
     assert app.shell.menu.prefix == "오늘" && app.shell.menu.main.index == i
     app.motion.now = 1200
     assert navigate_pane_menu(mut app, key, "n")
     assert app.shell.menu.main.index == i + 1
-    assert navigate_pane_menu(mut app, pane_menu_key(14, 2), "")
+    assert navigate_pane_menu(mut app, motion_event(.Move, .MoveDocumentStart), "")
     assert app.shell.menu.main.index == 0 && app.shell.menu.main.offset == 0
-    assert navigate_pane_menu(mut app, pane_menu_key(14, 3), "")
+    assert navigate_pane_menu(mut app, motion_event(.Move, .MoveDocumentEnd), "")
     assert app.shell.menu.main.index == i + 1
     assert app.docs[0].input.base.text.is_empty() && app.shell.catalog.selected == 2
 }
@@ -88,22 +88,22 @@ test "typing in a menu finds document leaves, cycles initial letters and scrolls
 test "a nested menu handles arrow keys and returns focus to the opener only after closing" {
     let app = empty_editor()
     app.shell = shell_fixture()
-    assert split_pane(mut app.shell, 0)
+    assert split_pane(mut app.shell, .Right)
     assert show_more_menu(mut app.shell, .None)
-    app.shell.menu.opener = .Some(ControlStop { group: 2, op: 119 })
-    assert navigate_pane_menu(mut app, pane_menu_key(23, 1), "")
-    assert app.shell.menu.main.index == 1 && app.shell.menu.main.rows[1].op == 110
-    assert navigate_pane_menu(mut app, pane_menu_key(14, 3), "")
+    app.shell.menu.opener = .Some(ControlStop { group: 2, op: .MoreMenu })
+    assert navigate_pane_menu(mut app, motion_event(.VisualMove, .VisualDown), "")
+    assert app.shell.menu.main.index == 1 && app.shell.menu.main.rows[1].op == .ToggleFavorite
+    assert navigate_pane_menu(mut app, motion_event(.Move, .MoveDocumentEnd), "")
     let parent = app.shell.menu.main.index
-    assert navigate_pane_menu(mut app, pane_menu_key(14, 1), "")
+    assert navigate_pane_menu(mut app, motion_event(.Move, .MoveForward), "")
     assert app.shell.menu.child.index == 0
-    assert navigate_pane_menu(mut app, pane_menu_key(14, 0), "")
+    assert navigate_pane_menu(mut app, motion_event(.Move, .MoveBackward), "")
     assert app.shell.menu.child.rows.is_empty() && app.shell.menu.main.index == parent
-    assert navigate_pane_menu(mut app, pane_menu_key(14, 1), "")
-    assert navigate_pane_menu(mut app, pane_menu_key(5, 0), "")
-    assert app.shell.menu.mode == 119 && !app.shell.controls.active
-    assert navigate_pane_menu(mut app, pane_menu_key(5, 0), "")
-    assert app.shell.menu.mode == 0 && app.shell.controls.active && app.shell.controls.stop.op == 119
+    assert navigate_pane_menu(mut app, motion_event(.Move, .MoveForward), "")
+    assert navigate_pane_menu(mut app, pane_menu_key(.Cancel, .None), "")
+    assert app.shell.menu.mode == .MoreMenu && !app.shell.controls.active
+    assert navigate_pane_menu(mut app, pane_menu_key(.Cancel, .None), "")
+    assert app.shell.menu.mode == .Idle && app.shell.controls.active && app.shell.controls.stop.op == .MoreMenu
 }
 
 test "open tabs distinguish save state while preserving full accessible paths" {
@@ -146,7 +146,7 @@ test "diagonal travel to either submenu crosses a sibling without selecting it u
         for left in [false, true] {
             let app = empty_editor()
             app.shell = shell_fixture()
-            assert split_pane(mut app.shell, 0)
+            assert split_pane(mut app.shell, .Right)
             assert show_pane_choices(mut app.shell)
             let x = if left { app.width - 10.0 } else { 10.0 }
             app.shell.menu.context = .Some(area(x, 48.0, 0.0, 0.0))
@@ -171,4 +171,23 @@ test "diagonal travel to either submenu crosses a sibling without selecting it u
             assert app.shell.menu.main.index == 1 && app.shell.menu.child.rows.is_empty()
         }
     }
+}
+
+test "control navigation selects menu edges and wraps without a raw key code" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    assert show_tab_choices(mut app.shell, false)
+    let last = app.shell.menu.main.rows.len() - 1
+    assert last > 0
+    let key = pane_menu_key(.ControlKey, .ControlFirst)
+    assert navigate_pane_menu(mut app, key, "")
+    assert app.shell.menu.main.index == 0
+    assert navigate_pane_menu(mut app, Event { arg: .ControlPrevious, ..key }, "")
+    assert app.shell.menu.main.index == last
+    assert navigate_pane_menu(mut app, Event { arg: .ControlNextGroup, ..key }, "")
+    assert app.shell.menu.main.index == 0
+    assert navigate_pane_menu(mut app, Event { arg: .ControlLast, ..key }, "")
+    assert app.shell.menu.main.index == last
+    assert navigate_pane_menu(mut app, Event { arg: .ControlCancel, ..key }, "")
+    assert app.shell.menu.mode == .Idle
 }

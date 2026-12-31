@@ -2,21 +2,25 @@ namespace outline
 
 // The scene resolves visual destinations from its measured fragments.
 // Direction, selection collapse, reversal and the fixed endpoint live here.
-priv fn move_input(mut s: Input, destination: u64, mode: u64) -> bool {
-    if mode > 4 || s.mark.is_some() || !valid_page_span(s.base, caret_at(destination)) { return false }
+priv fn move_input(mut s: Input, destination: u64, mode: CommandArg) -> bool {
+    match mode {
+        .MoveCaret | .ExtendSelection | .SetAnchor | .CollapseStart | .CollapseEnd => {}
+        _ => return false
+    }
+    if s.mark.is_some() || !valid_page_span(s.base, caret_at(destination)) { return false }
     let old = s.saved.selection
     let end = destination
     if old.span.len != 0 {
-        if mode == 3 { end = old.span.start }
-        if mode == 4 { end = old.span.start + old.span.len }
+        if mode == .CollapseStart { end = old.span.start }
+        if mode == .CollapseEnd { end = old.span.start + old.span.len }
     }
-    if mode == 1 {
+    if mode == .ExtendSelection {
         let anchor = if old.anchor == u64.MAX { old.span.start } else { old.anchor }
         let start = std.num.min(anchor, end)
         let span = Span { start, len: std.num.max(anchor, end) - start }
         s.saved.selection = Selection { span, anchor }
     } else {
-        let anchor = if mode == 2 { end } else { u64.MAX }
+        let anchor = if mode == .SetAnchor { end } else { u64.MAX }
         s.saved.selection = Selection { span: caret_at(end), anchor }
     }
     assert active_end(s.saved.selection) == end
@@ -72,6 +76,8 @@ priv fn editable(mut s: Input, range: Span) -> bool {
 }
 
 priv fn change_indent(mut s: Input, inward: bool) -> bool {
+    // Indentation stays its own undo step, apart from typing on either side.
+    s.clock = 0
     let tree = s.saved.tree.clone()
     let range = s.saved.selection.span
     if s.saved.focus != 0 {
@@ -113,7 +119,14 @@ priv fn return_key(mut s: Input) -> bool {
     let last = line_at(s.base, range.start + range.len)
     let index = s.base.lines[first].index
     if first == last && s.saved.tree.rows[index].style == CODE_STYLE {
+        s.clock = 0
         return code_line_break(mut s, range)
+    }
+    // Only a split inside one row's text joins nearby typing. An empty row
+    // made at either edge or a list stop is its own undo step.
+    let column = range.start - s.base.lines[first].start
+    if first == last && (column == 0 || column + range.len >= units(s.saved.tree.rows[index].text)) {
+        s.clock = 0
     }
     if first != last {
         return insert_input(mut s, "\n", range)
@@ -131,7 +144,7 @@ priv fn return_key(mut s: Input) -> bool {
     let id = if s.base.lines[first].id == s.saved.focus {
         let column = range.start - s.base.lines[first].start
         let body = splice(tree.rows[index].text, Span { start: column, len: range.len }, "\n")
-        edit(mut tree, 18, index, index, body)
+        edit(mut tree, .SplitChild, index, index, body)
     } else { split_input(mut tree, s.base, range) }
     if id == 0 { return false }
     let page = project_waiting(tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
@@ -191,15 +204,18 @@ priv fn paragraph_edge(page: Page, at: u64, backward: bool) -> u64 {
     at + units(page.text[pos..edge])
 }
 
-priv fn navigate(mut s: Input, direction: u64, extend: bool) -> bool {
+priv fn navigate(mut s: Input, direction: CommandArg, option: CommandArg) -> bool {
     let at = active_end(s.saved.selection)
     let end = match direction {
-        0 | 1 => adjacent(s.base, at, direction == 0)
-        2 => 0
-        3 => units(s.base.text)
-        4 | 5 => paragraph_edge(s.base, at, direction == 4)
+        .MoveBackward | .MoveForward => adjacent(s.base, at, direction == .MoveBackward)
+        .MoveDocumentStart => 0
+        .MoveDocumentEnd => units(s.base.text)
+        .MoveParagraphStart | .MoveParagraphEnd => paragraph_edge(s.base, at, direction == .MoveParagraphStart)
         _ => return false
     }
-    let mode = if extend { 1u64 } else if direction < 2 { 3 + direction } else { 0 }
+    let mode: CommandArg = if option == .ExtendSelection { .ExtendSelection }
+                           else if direction == .MoveBackward { .CollapseStart }
+                           else if direction == .MoveForward { .CollapseEnd }
+                           else { .MoveCaret }
     move_input(mut s, end, mode)
 }

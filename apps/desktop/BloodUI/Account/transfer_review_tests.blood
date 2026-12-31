@@ -21,8 +21,8 @@ priv fn review_has(rows: Vec<PanelRow>, title: str, detail: str) -> bool {
 priv fn check_review_confirm(b: Backend, rows: Vec<PanelRow>, title: str) {
     assert rows.len() >= 2
     let last = rows[rows.len() - 1].clone()
-    assert last.op == 188 && last.title == title && last.detail == "원본은 유지됩니다."
-    assert last.a != 0 && last.a == b.auth.transfer.confirmation
+    assert last.op == .ConfirmCopy && last.title == title && last.detail == "원본은 유지됩니다."
+    assert arg_value(last.a) != 0 && arg_value(last.a) == b.auth.transfer.confirmation
 }
 
 priv fn transfer_review_example() needs { Disk, RankEntropy, SQLite } fails { Issue } {

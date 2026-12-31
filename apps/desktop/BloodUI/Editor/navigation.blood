@@ -1,33 +1,36 @@
 namespace outline
 
-priv fn fold_selection(mut s: Input, mode: u64) -> bool {
-    if mode > 5 { return false }
+priv fn fold_selection(mut s: Input, mode: CommandArg) -> bool {
+    let all = mode == .CollapseAll || mode == .ExpandAll
+    let recursive = all || mode == .CollapseBranch || mode == .ExpandBranch
+    let collapse = mode == .Collapse || mode == .CollapseBranch || mode == .CollapseAll
+    if !recursive && !collapse && mode != .Expand { return false }
     let (lo, hi) = selected_lines(s)
-    let first = if mode >= 4 { s.base.lines[0].index } else { s.base.lines[lo].index }
-    let last = if mode >= 4 { s.base.lines[s.base.lines.len() - 1].index } else { s.base.lines[hi].index }
-    let stop = if mode >= 2 { after(s.saved.tree.rows, last) } else { last + 1 }
+    let first = if all { s.base.lines[0].index } else { s.base.lines[lo].index }
+    let last = if all { s.base.lines[s.base.lines.len() - 1].index } else { s.base.lines[hi].index }
+    let stop = if recursive { after(s.saved.tree.rows, last) } else { last + 1 }
     let changed = false
     for i in first..stop {
         if i + 1 >= s.saved.tree.rows.len() || s.saved.tree.rows[i].depth >= s.saved.tree.rows[i + 1].depth {
             continue
         }
         let id = s.saved.tree.rows[i].id
-        if mode % 2 == 0 {
+        if collapse {
             if !s.saved.folded.contains(id) { s.saved.folded.push(id); changed = true }
         } else if unfold(mut s.saved.folded, id) { changed = true }
     }
     if changed {
-        let fallback = if mode >= 4 { 0u64 } else { s.base.lines[lo].start }
+        let fallback = if all { 0u64 } else { s.base.lines[lo].start }
         refresh_folds(mut s, fallback)
     }
     changed
 }
 
-priv fn focus_selection(mut s: Input, mode: u64) -> bool {
+priv fn focus_selection(mut s: Input, mode: CommandArg) -> bool {
     let current = s.base.lines[line_at(s.base, s.saved.selection.span.start)]
     let focus = 0u64
-    if mode == 0 { focus = current.id }
-    else if mode == 1 {
+    if mode == .FocusBranch { focus = current.id }
+    else if mode == .FocusParent {
         let root = s.base.lines[0].index
         let i = root
         while i > 0 {
@@ -37,16 +40,16 @@ priv fn focus_selection(mut s: Input, mode: u64) -> bool {
                 break
             }
         }
-    } else if mode == 3 {
+    } else if mode == .FocusOut {
         if s.saved.focus == 0 { return false }
         focus = s.focus_trail.try_pop() ?? 0
         if focus != 0 && row_index(s.saved.tree, focus).is_none() { focus = 0 }
-    } else if mode != 2 { return false }
+    } else if mode != .FocusHome { return false }
     if focus == s.saved.focus { return false }
-    if mode == 0 {
+    if mode == .FocusBranch {
         if s.focus_trail.len() >= 256 { let _ = s.focus_trail.try_remove(0) }
         s.focus_trail.push(s.saved.focus)
-    } else if mode != 3 { s.focus_trail.clear() }
+    } else if mode != .FocusOut { s.focus_trail.clear() }
     s.saved.focus = focus
     let _ = unfold(mut s.saved.folded, focus)
     reveal_ancestors(mut s.saved, current.index)
@@ -54,14 +57,13 @@ priv fn focus_selection(mut s: Input, mode: u64) -> bool {
     true
 }
 
-priv fn select_relative(mut s: Input, mode: u64) -> bool {
-    if mode > 5 { return false }
+priv fn select_relative(mut s: Input, mode: CommandArg) -> bool {
     let at = line_at(s.base, s.saved.selection.span.start)
     let row = s.base.lines[at]
     let depth = s.saved.tree.rows[row.index].depth
-    if mode <= 1 {
+    if mode == .CurrentRow || mode == .Branch {
         let stop = at + 1
-        if mode == 1 {
+        if mode == .Branch {
             while stop < s.base.lines.len() && s.saved.tree.rows[s.base.lines[stop].index].depth > depth {
                 stop += 1
             }
@@ -69,15 +71,16 @@ priv fn select_relative(mut s: Input, mode: u64) -> bool {
         let end = if stop < s.base.lines.len() { s.base.lines[stop].start - 1 } else { units(s.base.text) }
         return select_input(mut s, Span { start: row.start, len: end - row.start })
     }
-    if mode == 3 {
+    if mode == .FirstChild {
         if !row.parent { return false }
         if row.folded && !toggle_fold(mut s, row.id) { return false }
         if at + 1 >= s.base.lines.len() || s.saved.tree.rows[s.base.lines[at + 1].index].depth <= depth { return false }
-        return move_input(mut s, s.base.lines[at + 1].start, 0)
+        return move_input(mut s, s.base.lines[at + 1].start, .MoveCaret)
     }
+    if mode != .PreviousSibling && mode != .NextSibling && mode != .Parent { return false }
     let i = at
     while true {
-        if mode == 5 {
+        if mode == .NextSibling {
             i += 1
             if i == s.base.lines.len() { return false }
         } else {
@@ -85,9 +88,9 @@ priv fn select_relative(mut s: Input, mode: u64) -> bool {
             i -= 1
         }
         let other = s.saved.tree.rows[s.base.lines[i].index].depth
-        if mode != 2 && other < depth { return false }
-        if (mode == 2 && other < depth) || (mode != 2 && other == depth) {
-            return move_input(mut s, s.base.lines[i].start, 0)
+        if mode != .Parent && other < depth { return false }
+        if (mode == .Parent && other < depth) || (mode != .Parent && other == depth) {
+            return move_input(mut s, s.base.lines[i].start, .MoveCaret)
         }
     }
     false

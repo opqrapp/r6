@@ -25,10 +25,10 @@ test "explorer extends selection in visible order and toggles individual entries
     assert s.files.items.len() == 2 && !s.files.items.contains(4)
     explorer_select(mut s, 0, 0)
     assert s.files.items.is_empty()
-    assert shell_command(mut s, 111, 1, 0)
+    assert shell_command(mut s, .ToggleCollection, .Value(1), .None)
     select_all_files(mut s)
     assert s.files.items == [1, 3]
-    assert shell_command(mut s, 111, 1, 0)
+    assert shell_command(mut s, .ToggleCollection, .Value(1), .None)
     explorer_select(mut s, 2, 0)
     select_all_files(mut s)
     assert s.files.items == [1, 2, 4, 3]
@@ -45,7 +45,7 @@ test "explorer clipboard is reserved for the focused list outside of input field
     assert explorer_scope(app) == 2
     explorer_select(mut app.shell, 3, 4)
     assert explorer_scope(app) == 3
-    app.shell.field = 117
+    app.shell.field = .Rename
     assert explorer_scope(app) == 0
 }
 
@@ -92,16 +92,16 @@ test "the welcome tree opens both collections and leaves the first note active" 
     ] }
     install_space_preview(mut s.spaceTree, 12, page.clone())
     let f = shell_frame(s, 1100.0, 740.0)
-    assert tree_row(f, 664, 11).y < tree_row(f, 100, 2).y
-    assert tree_row(f, 100, 6).y < tree_row(f, 664, 12).y
-    assert tree_row(f, 664, 12).y < tree_row(f, 665, 7).y
-    assert tree_row(f, 665, 7).y < tree_row(f, 666, 8).y
+    assert tree_row(f, .SpaceHeader, 11).y < tree_row(f, .OpenDocument, 2).y
+    assert tree_row(f, .OpenDocument, 6).y < tree_row(f, .SpaceHeader, 12).y
+    assert tree_row(f, .SpaceHeader, 12).y < tree_row(f, .PreviewCollection, 7).y
+    assert tree_row(f, .PreviewCollection, 7).y < tree_row(f, .PreviewDocument, 8).y
     assert toggle_space_folder(mut s, 12, 7)
     install_space_preview(mut s.spaceTree, 12, move page)
     assert preview_order(s, 12) == [7]
     assert toggle_space(mut s, 12) && !space_open(s, 12)
-    assert s.catalog.selected == 2 && s.panes[0].document == 2 && s.field == 0
-    assert shell_command(mut s, 111, 3, 0) && listed_entries(s).len() == 3
+    assert s.catalog.selected == 2 && s.panes[0].document == 2 && s.field == .Idle
+    assert shell_command(mut s, .ToggleCollection, .Value(3), .None) && listed_entries(s).len() == 3
 }
 
 test "custom company collections stay closed after the first successful preview" {

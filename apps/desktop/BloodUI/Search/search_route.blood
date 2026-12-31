@@ -24,21 +24,21 @@ priv fn search_title_preview(mut b: Backend, handle: u64, value: str)
     render_find_result(mut b, session, .None, move target)?
 }
 
-priv fn search_select(mut b: Backend, op: u64, ticket: u64, index: u64)
+priv fn search_select(mut b: Backend, op: StoreOp, ticket: u64, index: u64)
     -> str needs { Workers, SQLite, Disk, RankEntropy, DocumentImages, Defaults } fails { Issue } {
     let i = search_index_for(b, ticket)?
-    if op == 642 { return "" }
-    if op == 641 {
+    if op == .ValidatePreview { return "" }
+    if op == .CancelPreview {
         cancel_find_jobs(b.finding.windows[i], true)
         clear_find_preview(mut b.finding.windows[i])
         return ""
     }
     if index >= b.finding.windows[i].results.hits.len() { fail find_changed() }
-    let opening = op == 510
+    let opening = op == .FindResult
     let hit = b.finding.windows[i].results.hits[index]
     let doc = search_metadata(b.finding.windows[i].results.documents[hit.document])
     let other = doc.workspace != b.finding.windows[i].home
-    let continuation = op == 640 || (opening && b.finding.windows[i].preview is .Some(job) && job.opening)
+    let continuation = op == .PollPreview || (opening && b.finding.windows[i].preview is .Some(job) && job.opening)
     if !continuation {
         cancel_find_jobs(b.finding.windows[i], true)
         clear_find_preview(mut b.finding.windows[i])
@@ -57,13 +57,12 @@ priv fn search_select(mut b: Backend, op: u64, ticket: u64, index: u64)
     render_find_result(mut b, .Some(i), .Some(index), move target)?
 }
 
-priv fn search_service(mut b: Backend, op: u64, a: u64, c: u64, value: str)
+priv fn search_service(mut b: Backend, op: StoreOp, a: u64, c: u64, value: str)
     -> str needs { Workers, SQLite, Disk, RankEntropy, FindText, DocumentImages, Defaults } fails { Issue } {
-    if op == 52 { cancel_search(mut b, a, c); return "" }
-    if op == 50 { return start_search(mut b, a, c, value)? }
-    if op == 51 { return poll_search(mut b, a, c)? }
-    if op == 53 && c == 0 { return search_title_preview(mut b, a, value)? }
-    if op == 510 { return search_select(mut b, op, a, find_number(value)?)? }
-    if op == 53 || op == 640 || op == 641 || op == 642 { return search_select(mut b, op, c, a)? }
+    if op == .StartSearch { return start_search(mut b, a, c, value)? }
+    if op == .PollSearch { return poll_search(mut b, a, c)? }
+    if op == .PreviewResult && c == 0 { return search_title_preview(mut b, a, value)? }
+    if op == .FindResult { return search_select(mut b, op, a, find_number(value)?)? }
+    if op == .PreviewResult || op == .PollPreview || op == .CancelPreview || op == .ValidatePreview { return search_select(mut b, op, c, a)? }
     fail invalid_entry()
 }

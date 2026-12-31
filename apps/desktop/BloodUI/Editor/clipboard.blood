@@ -198,6 +198,6 @@ priv fn paste_plain_rows(mut s: Input, text: str) -> bool {
     let clip = blank_input()
     clip.saved.tree.rows.push(Row { id: 1, depth: 0, text: "" })
     clip.saved.tree.next_id = 2
-    if edit(mut clip.saved.tree, 16, 0, 0, normalize(text)) == 0 { return false }
+    if edit(mut clip.saved.tree, .Paste, 0, 0, normalize(text)) == 0 { return false }
     paste_paragraphs(mut s, clip)
 }

@@ -65,7 +65,7 @@ priv fn sliding_document(db: u64, id: str, old: DesktopDocument, back: bool)
     }
 }
 
-priv fn backend_slide(mut b: Backend, handle: u64, op: u64, retain: bool, guard: str = "") -> str needs { Disk, SQLite } fails { Issue } {
+priv fn backend_slide(mut b: Backend, handle: u64, op: StoreOp, retain: bool, guard: str = "") -> str needs { Disk, SQLite } fails { Issue } {
     if b.saving != 0 || space_for(b, handle) != b.active { fail revision_conflict() }
     let space = current_space(b)?
     let item = backend_entry(b, space, handle)?
@@ -73,10 +73,10 @@ priv fn backend_slide(mut b: Backend, handle: u64, op: u64, retain: bool, guard:
     let .Some(old) = b.documents.get_view(handle) else { fail invalid_entry() }
     if old.revision != item.revision { fail revision_conflict() }
     let .Some(prior) = old.window else { fail invalid_entry() }
-    let back = op == 725 || op == 727
+    let back = op == .SlideBack || op == .SlideStart
     if (back && prior.left.is_empty()) || (!back && prior.right == "g") { return "" }
-    let doc = if op <= 726 { sliding_document(store.db, item.id, old, back)? }
-              else { workspace_section(store.db, item.id, item.revision, if back { 720 } else { 723 }, prior)? }
+    let doc = if op == .SlideBack || op == .SlideForward { sliding_document(store.db, item.id, old, back)? }
+              else { workspace_section(store.db, item.id, item.revision, if back { .FirstSection } else { .LastSection }, prior)? }
     let .Some(bounds) = doc.window else { fail bad_document() }
     let body = document_body(doc)
     if body.is_empty() || stored_document(body).is_none() { fail bad_document() }

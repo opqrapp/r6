@@ -4,7 +4,7 @@ test "reopening a shared tab restores its former divider, zoom and independent v
     let app = empty_editor()
     app.shell = shell_fixture()
     app.docs.push(Buffer { id: 2, input: location_example() })
-    assert split_pane(mut app.shell, 2)
+    assert split_pane(mut app.shell, .Left)
     let pane = app.shell.active
     let cut = app.shell.root
     let tab = current_tab(app.shell)
@@ -13,7 +13,7 @@ test "reopening a shared tab restores its former divider, zoom and independent v
     app.active = 1
     app.view_tab = tab
     app.scroll = 42.0
-    assert close_workspace_tab(mut app, 101, tab)
+    assert close_workspace_tab(mut app, .CloseTab, tab)
     assert app.shell.panes.len() == 1 && !app.shell.zoom
     assert app.shell.closed_tabs.len() == 1 && app.shell.closed_tabs[0].shared
     let record = app.shell.closed_tabs[0].clone()
@@ -36,7 +36,7 @@ test "reopening a middle tab keeps its index, and close pane only closes its sel
     assert open_tab(mut app.shell, 2, 1, true)
     let last = current_tab(app.shell)
     assert select_tab(mut app.shell, middle)
-    assert close_workspace_tab(mut app, 105, 1)
+    assert close_workspace_tab(mut app, .ClosePane, 1)
     assert current_tab(app.shell) == last && tab_count(app.shell) == 2
     let record = app.shell.closed_tabs[0].clone()
     assert revive_tab(mut app.shell, record, area(0.0, 0.0, 900.0, 650.0))
@@ -47,10 +47,10 @@ test "reopening a middle tab keeps its index, and close pane only closes its sel
 test "the final tab closes through the window delegate" {
     let app = empty_editor()
     app.shell = shell_fixture()
-    assert !close_workspace_tab(mut app, 101, 999)
-    assert app.effect == 0
-    assert close_workspace_tab(mut app, 101, 0)
-    assert app.effect == 101 && tab_count(app.shell) == 1
+    assert !close_workspace_tab(mut app, .CloseTab, 999)
+    assert app.effect == .Idle
+    assert close_workspace_tab(mut app, .CloseTab, 0)
+    assert app.effect == .CloseTab && tab_count(app.shell) == 1
 }
 
 test "moving and replacing a preview preserves its strip slot and the selected background tab" {

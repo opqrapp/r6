@@ -100,16 +100,16 @@ priv fn account_expire(mut b: Backend, keep_user: bool) needs { Workers, AuthHos
     show_account_prompt(mut b, title)
 }
 
-priv fn account_panel(mut b: Backend, op: u64, a: u64, c: u64, value: str) -> str
+priv fn account_panel(mut b: Backend, op: StoreOp, a: u64, c: u64, value: str) -> str
         needs { Workers, AuthHost } fails { Issue } {
-    if op == 1 {
+    if op == .Catalog {
         if !b.auth.started {
             start_account_login(mut b, true)?
             b.auth.started = true
         }
-    } else if op == 16 {
+    } else if op == .SyncNow {
         if b.auth.prompt.is_some() && b.auth.pending == 0 { start_account_login(mut b, false)? }
-    } else if op == 18 {
+    } else if op == .CancelLogin {
         if b.auth.prompt is .Some(prompt) && prompt.busy && prompt.cancellable {
             worker_cancel(b.auth.pending)
             AuthHost.cancel()
@@ -117,15 +117,15 @@ priv fn account_panel(mut b: Backend, op: u64, a: u64, c: u64, value: str) -> st
             b.auth.stage = ""
             show_account_prompt(mut b, "로그인을 취소했습니다.")
         }
-    } else if op == 29 {
+    } else if op == .Logout {
         check_account_target(b.api, value)?
         let task = AccountTask { action: "logout", api: b.api.clone() }
         clear_account_session(mut b, false)
         b.api.local = false
         remember_user(b.api, "")
         start_account_task(mut b, move task, "로그아웃하는 중입니다.")?
-    } else if op == 287 { return account_set_name(mut b, value)? }
-    else if op == 288 {
+    } else if op == .SetDisplayName { return account_set_name(mut b, value)? }
+    else if op == .RefreshPicture {
         check_account_target(b.api, value)?
         start_account_picture(mut b)
     } else { fail invalid_account() }

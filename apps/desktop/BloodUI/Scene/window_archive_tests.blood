@@ -81,8 +81,8 @@ test "quitting binds another workspace to store its layout, then binds the calle
         let (app, _, other) = quitting_scopes()
         // The caller's own binding failed, so only workspace 13 stores at quit.
         app.unbound = true
-        expect_store(752, 9, 13, "0")
-        expect_store(752, 8, 11, std.text.show(app.shell.catalog.selected))
+        expect_store(.BindWindow, 9, .Value(13), "0")
+        expect_store(.BindWindow, 8, .Value(11), std.text.show(app.shell.catalog.selected))
         save_front_layout(mut app, 0)
         assert StoreScript.finish() == 0
         assert app.window == 0 && !app.unbound && app.shell.catalog.activeOrganization == 8

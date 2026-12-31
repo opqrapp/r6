@@ -6,7 +6,7 @@ priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
     if hover { fill_shell(mut f, inset_box(rect, 1.0), control_wash(f), 5.0) }
     let color = if on { ACCENT } else if hover { INK } else { SECONDARY }
     symbol(mut f, rect, icon, size, color)
-    part(mut f, hit, label, if hit.op == 110 || hit.op == 590 { SWITCH } else { BUTTON }, on, true)
+    part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true)
 }
 
 priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
@@ -20,11 +20,11 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     let tools = if s.catalog.synced { more - 30.0 } else { more }
     let start = organization_button(mut f, s, body, tools)
     if s.catalog.synced {
-        let share = Hit { rect: area(tools, 7.0, 26.0, 26.0), op: 109, a: 8 }
+        let share = Hit { rect: area(tools, 7.0, 26.0, 26.0), op: .Sidebar, a: .Sharing, b: .ToggleTool }
         pane_button(mut f, share, "person.2", "공유", 17.0, false)
     }
-    pane_button(mut f, Hit { rect: area(more, 7.0, 26.0, 26.0), op: 119 }, "ellipsis", "더 보기", 13.0, false)
-    let account = Hit { rect: area(end - 39.0, 3.0, 34.0, 34.0), op: 284 }
+    pane_button(mut f, Hit { rect: area(more, 7.0, 26.0, 26.0), op: .MoreMenu }, "ellipsis", "더 보기", 13.0, false)
+    let account = Hit { rect: area(end - 39.0, 3.0, 34.0, 34.0), op: .Account, a: .AccountMenu }
     let icon = inset_box(account.rect, 5.0)
     if s.account_menu != 0 || over_control(f, account.rect) {
         fill_shell(mut f, inset_box(icon, -3.25), SECONDARY, 15.25)
@@ -56,8 +56,8 @@ priv fn tab_buttons(mut f: ShellFrame, pane: u64, strip: Box) {
     if f.gallery { return }
     let x = strip.x + strip.w - TAB_ACTION_SPACE
     let y = strip.y + (strip.h - 26.0) * 0.5
-    let right = Hit { rect: area(x, y, 26.0, 26.0), op: 103, b: pane }
-    let down = Hit { rect: area(x + 26.0, y, 26.0, 26.0), op: 103, a: 1, b: pane }
+    let right = Hit { rect: area(x, y, 26.0, 26.0), op: .SplitPane, b: value_arg(pane), a: .Right }
+    let down = Hit { rect: area(x + 26.0, y, 26.0, 26.0), op: .SplitPane, a: .Down, b: value_arg(pane) }
     pane_button(mut f, right, "rectangle.split.2x1", "오른쪽으로 분할", 17.0, false)
     pane_button(mut f, down, "rectangle.split.1x2", "아래로 분할", 17.0, false)
 }

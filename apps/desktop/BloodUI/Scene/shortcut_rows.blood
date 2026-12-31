@@ -3,20 +3,20 @@ namespace outline
 priv fn shortcut_row_menu(row: ShortcutItem, index: u64) -> Vec<SidebarItem> {
     let bound = !row.label.is_empty()
     let menu: Vec<SidebarItem> = [
-        SidebarItem { title: "명령 ID 복사", op: 269, a: index, b: 8 },
-        SidebarItem { title: "명령 제목 복사", op: 269, a: index, b: 9 }
+        SidebarItem { title: "명령 ID 복사", op: .ShortcutOptions, a: value_arg(index), b: .CopyCommandId },
+        SidebarItem { title: "명령 제목 복사", op: .ShortcutOptions, a: value_arg(index), b: .CopyCommandTitle }
     ]
     if !row.fixed {
         menu.push(SidebarItem {})
-        let title = if bound { "단축키 변경…" } else { "단축키 추가…" }
-        menu.push(SidebarItem { title, op: 262, a: index })
-        if bound { menu.push(SidebarItem { title: "단축키 추가…", op: 264, a: index }) }
-        menu.push(SidebarItem { title: "단축키 제거", op: 266, a: index, enabled: bound })
-        menu.push(SidebarItem { title: "명령 기본값 복원", op: 267, a: index, enabled: row.reset })
-        menu.push(SidebarItem { title: "when 조건 변경…", op: 261, a: index, enabled: bound })
+        if !row.chord {
+            let title = if bound { "단축키 변경…" } else { "단축키 지정…" }
+            menu.push(SidebarItem { title, op: .ChangeShortcut, a: value_arg(index) })
+        }
+        menu.push(SidebarItem { title: "단축키 제거", op: .RemoveShortcut, a: value_arg(index), enabled: bound })
+        menu.push(SidebarItem { title: "명령 기본값 복원", op: .RestoreShortcut, a: value_arg(index), enabled: row.reset })
     }
     menu.push(SidebarItem {})
-    menu.push(SidebarItem { title: "같은 단축키 보기", op: 269, a: index, b: 10, enabled: bound })
+    menu.push(SidebarItem { title: "같은 단축키 보기", op: .ShortcutOptions, a: value_arg(index), b: .MatchingShortcuts, enabled: bound })
     menu
 }
 
@@ -24,54 +24,54 @@ priv fn open_shortcut_menu(mut app: Editor, e: Event) -> bool needs { Store, Gly
     if editing_shortcut(app.shell) || app.shell.recording { return true }
     let f = shell_frame(app.shell, app.width, app.height)
     let pos = for p in f.parts {
-        if p.op == 269 && p.b == 2 && within(part_rect(p), e.x, e.y) { break p.a }
+        if p.op == .ShortcutOptions && p.b == .SelectShortcut && within(part_rect(p), e.x, e.y) { break arg_value(p.a) }
     } else { return true }
-    if app.shell.field == 260 && !invoke(mut app, 128, 0, 0, "") { return true }
+    if app.shell.field == .FilterShortcuts && !invoke(mut app, .Submit, .None, .None, "") { return true }
     if pos >= app.shell.key_results.len() { return true }
     app.shell.cursor = pos
     app.shell.key_selected = true
-    shortcut_row_action(mut app, app.shell.key_results[pos], 11)
+    shortcut_row_action(mut app, app.shell.key_results[pos], .ShortcutRowMenu)
 }
 
-priv fn shortcut_row_action(mut app: Editor, index: u64, mode: u64) -> bool needs { Store } {
+priv fn shortcut_row_action(mut app: Editor, index: u64, mode: CommandArg) -> bool needs { Store } {
     if index >= app.shell.key_items.len() || !app.shell.key_selected ||
        app.shell.cursor >= app.shell.key_results.len() || app.shell.key_results[app.shell.cursor] != index {
         return false
     }
-    if mode == 11 {
+    if mode == .ShortcutRowMenu {
         let rows = shortcut_row_menu(app.shell.key_items[index], index)
         return present_sidebar_menu(mut app, rows)
     }
-    if mode == 10 {
+    if mode == .MatchingShortcuts {
         let query = app.shell.key_items[index].exactQuery.clone()
         if query.is_empty() || !search_shortcuts(mut app.shell, query) { return false }
         app.shell.key_selected = !app.shell.key_results.is_empty()
         return true
     }
     let text = app.shell.key_items[index].id.clone()
-    if mode == 9 {
+    if mode == .CopyCommandTitle {
         text = app.shell.key_items[index].category.clone()
         text.push(" › ")
         text.push(app.shell.key_items[index].title)
     }
-    set_effect(mut app, 241, text)
+    set_effect(mut app, .CopyPublicationLink, text)
 }
 
 priv fn shortcut_table_key(s: Shell, key: str, mods: u64) -> Option<Hit> {
-    if s.sidebar != 14 || editing_shortcut(s) || s.field == 261 || s.recording { return .None }
+    if s.sidebar != 14 || s.recording { return .None }
     let rect = area(0.0, 0.0, 0.0, 0.0)
-    if mods == 1 && key == "f" { return .Some(Hit { rect, op: 260 }) }
-    if s.field != 0 { return .None }
+    if mods == 1 && key == "f" { return .Some(Hit { rect, op: .FilterShortcuts }) }
+    if s.field != .Idle { return .None }
     let remove = mods == 1 && (key == "\u{7f}" || key == "\u{f728}")
     let menu = mods == 2 && key == "\u{f70d}"
     if !remove && !menu && !(mods == 1 && key == "c") { return .None }
-    let consumed = Hit { rect, op: 0 }
+    let consumed = Hit { rect, op: .Idle }
     if !s.key_selected || s.cursor >= s.key_results.len() { return .Some(consumed) }
     let index = s.key_results[s.cursor]
     if index >= s.key_items.len() { return .Some(consumed) }
-    if menu { return .Some(Hit { rect, op: 269, a: index, b: 11 }) }
+    if menu { return .Some(Hit { rect, op: .ShortcutOptions, a: value_arg(index), b: .ShortcutRowMenu }) }
     if remove && !s.key_items[index].fixed && !s.key_items[index].label.is_empty() {
-        return .Some(Hit { rect, op: 266, a: index })
+        return .Some(Hit { rect, op: .RemoveShortcut, a: value_arg(index) })
     }
     .Some(consumed)
 }
@@ -83,15 +83,12 @@ priv fn shortcut_window_key(s: Shell, key: str, mods: u64) -> Option<Hit> {
     let rect = area(0.0, 0.0, 0.0, 0.0)
     if (mods == 1 && key.len() == 1 && "acxvzqmh".contains(key)) ||
        (mods == 3 && key == "z") || (mods == 5 && key == "h") || key == "`" { return .None }
-    let editing = editing_shortcut(s) || s.field == 261
-    if mods == 1 && key == "w" { return .Some(Hit { rect, op: 114, b: flag(!editing) }) }
-    if !editing && mods == 1 && key == "\u{f701}" {
-        if s.key_results.is_empty() { return .Some(Hit { rect, op: 260 }) }
-        return .Some(Hit { rect, op: 269, a: if s.key_selected { s.cursor } else { 0 }, b: 2 })
+    if mods == 1 && key == "w" { return .Some(Hit { rect, op: .Dismiss, b: .CloseOverlay }) }
+    if mods == 1 && key == "\u{f701}" {
+        if s.key_results.is_empty() { return .Some(Hit { rect, op: .FilterShortcuts }) }
+        return .Some(Hit { rect, op: .ShortcutOptions, a: if s.key_selected { value_arg(s.cursor) } else { .None }, b: .SelectShortcut })
     }
-    if s.field != 0 && (key == "\u{7f}" || key == "\u{f728}" || "\u{f700}\u{f701}\u{f702}\u{f703}".contains(key)) { return .None }
-    if !editing && mods == 5 && (key == "k" || key == "p") {
-        return .Some(Hit { rect, op: 269, b: if key == "k" { 3 } else { 4 } })
-    }
-    .Some(Hit { rect, op: 0 })
+    if s.field != .Idle && (key == "\u{7f}" || key == "\u{f728}" || "\u{f700}\u{f701}\u{f702}\u{f703}".contains(key)) { return .None }
+    if mods == 5 && key == "k" { return .Some(Hit { rect, op: .ShortcutOptions, b: .RecordSearch }) }
+    .Some(Hit { rect, op: .Idle })
 }

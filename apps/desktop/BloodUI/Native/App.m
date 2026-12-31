@@ -77,10 +77,10 @@ static void stopApplicationLoop(NSApplication *app) {
     dp_demo_present((__bridge void *)_window, _view.handle);
 #endif
 #ifndef R6_RELEASE
-    if (dp_find_example_active() && ![_view send:(HGEvent){.op = 630} text:nil]) {
+    if (dp_find_example_active() && ![_view send:(HGEvent){.op = HGFindExample} text:nil]) {
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"검색 예시를 열지 못했습니다.";
-        alert.informativeText = [_view textForKey:4] ?: @"전용 폴더를 확인하세요.";
+        alert.informativeText = [_view textForKey:HGTextMessage] ?: @"전용 폴더를 확인하세요.";
         [alert runModal];
         [NSApp terminate:nil];
     }
@@ -96,7 +96,7 @@ static void stopApplicationLoop(NSApplication *app) {
 - (void)windowDidDeminiaturize:(NSNotification *)notification { [_view paint]; }
 - (void)windowDidMove:(NSNotification *)notification { [_view.inputContext invalidateCharacterCoordinates]; }
 - (BOOL)windowShouldClose:(NSWindow *)sender {
-    if (hg_query(_view.handle, 80)) {
+    if (hg_query(_view.handle, HGLoginWaiting)) {
         [_view send:(HGEvent){.op = HGCancel} text:nil];
         return NO;
     }
@@ -133,12 +133,12 @@ static void stopApplicationLoop(NSApplication *app) {
 // text no window shows may only be dropped by an explicit choice.
 - (BOOL)keepsUnsavedEdits {
     uint64_t session = _view.sessionHandle;
-    uint64_t blocker = session ? hg_query(session, 89) : 0;
-    if (blocker != 1 && blocker != 2) return NO;
-    uint64_t owner = hg_query(session, 90);
+    HGQuitState blocker = session ? hg_query(session, HGQuitBlocker) : HGQuitReady;
+    if (blocker != HGQuitSaving && blocker != HGQuitUnsaved) return NO;
+    uint64_t owner = hg_query(session, HGUnsavedWindow);
     // Only text no real window holds may be dropped; a window that AppKit
     // fails to find still owns its text, so quitting stops instead.
-    BOOL discardable = blocker == 2 && owner == UINT64_MAX;
+    BOOL discardable = blocker == HGQuitUnsaved && owner == UINT64_MAX;
     BOOL shown = NO;
     for (NSWindow *window in NSApp.windows) {
         if (owner == UINT64_MAX) break;
@@ -151,7 +151,7 @@ static void stopApplicationLoop(NSApplication *app) {
     }
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"저장하지 않은 변경이 남아 있어 종료하지 않았습니다.";
-    if (blocker == 1) alert.informativeText = @"변경을 저장하는 중입니다. 잠시 후 다시 종료하세요.";
+    if (blocker == HGQuitSaving) alert.informativeText = @"변경을 저장하는 중입니다. 잠시 후 다시 종료하세요.";
     else if (shown) alert.informativeText = @"이 창에서 입력 중인 글자를 확정하거나, 저장할 수 없는 문서를 사본으로 내보내거나 변경을 버린 뒤 다시 종료하세요.";
     else if (!discardable) alert.informativeText = @"변경이 있는 창을 앞으로 가져오지 못했습니다. 윈도우 메뉴에서 그 창을 찾아 변경을 처리한 뒤 다시 종료하세요.";
     else alert.informativeText = @"열린 창에 표시되지 않은 변경입니다. 다른 조직에 남겨 둔 배치라면 그 조직으로 돌아가 처리하세요. 버린 변경은 되돌릴 수 없습니다.";
@@ -201,7 +201,7 @@ void adjustLoginWindow(HGInputView *view) {
     HGApplication *app = (HGApplication *)NSApp.delegate;
     if (![app isKindOfClass:HGApplication.class] || app.view != view) return;
     NSWindow *window = app.window;
-    BOOL login = hg_query(view.handle, 79) != 0;
+    BOOL login = hg_query(view.handle, HGLoginActive) != 0;
     if (app.loginWindow == login || (window.styleMask & NSWindowStyleMaskFullScreen)) return;
     app.loginWindow = login;
     if (login) {

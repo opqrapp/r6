@@ -8,7 +8,9 @@ priv fn leave_modal(mut s: Shell) {
     s.recording = false
     s.key_paused = false
     s.key_draft = .None
-    s.key_mode = 0
+    s.key_mode = .Idle
+    s.key_origin = .None
+    s.key_undo = .None
     s.key_hint = ""
     s.controls.active = false
     s.held = .None
@@ -17,52 +19,63 @@ priv fn leave_modal(mut s: Shell) {
 
 priv fn modal_activate(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
     let mode = app.shell.sidebar
-    if mode == 23 { return transfer_choice(mut app, p.op, p.a) }
-    if mode == 11 && p.op == 130 && p.a > 0 {
-        let i = p.a - 1
-        if i >= app.shell.key_items.len() { return false }
+    if mode == 23 { return transfer_choice(mut app, p.op, arg_value(p.a)) }
+    if mode == 11 && p.op == .Shortcuts && p.a != .None {
+        let i = arg_value(p.a) - 1
+        if i >= app.shell.key_items.len() || app.docs[0].input.mark.is_some() { return false }
+        let choices = shell_choices(app.shell)
+        // Reopen-tab and reopen-document can point at the same binding.
+        let row = arg_value(p.b)
+        if row >= choices.len() || command_binding(app.shell, choices[row]) != .Some(i) { return false }
+        let origin = ShortcutOrigin { query: app.shell.query.clone(), cursor: row, offset: app.shell.offset }
         let query = "@command:${app.shell.key_items[i].id}"
         leave_modal(mut app.shell)
-        if !invoke(mut app, 130, 0, 0, "") { return false }
+        if !invoke(mut app, .Shortcuts, .None, .None, "") { return false }
         finish_shortcut_field(mut app.shell)
         let ok = search_shortcuts(mut app.shell, query)
         app.shell.key_selected = ok && !app.shell.key_results.is_empty()
+        if ok && app.shell.key_results.len() == 1 {
+            let index = app.shell.key_results[0]
+            if !app.shell.key_items[index].fixed && !app.shell.key_items[index].chord {
+                app.shell.key_origin = .Some(move origin)
+                return invoke(mut app, .ChangeShortcut, value_arg(index), .None, "")
+            }
+        }
         reflow(mut app)
         return ok
     }
-    if p.op == 128 && p.a != 0 && mode <= 13 {
-        app.shell.cursor = p.a - 1
-        return invoke(mut app, 128, 0, 0, "")
+    if p.op == .Submit && p.a != .None && mode <= 13 {
+        app.shell.cursor = arg_value(p.a) - 1
+        return invoke(mut app, .Submit, .None, .None, "")
     }
-    if mode == 14 && app.shell.field >= 260 && app.docs[0].input.mark.is_some() { return true }
-    if mode == 14 && app.shell.field == 260 && p.op != 114 && p.op != 260 &&
-       !(p.op == 269 && p.b == 4) {
-        if !invoke(mut app, 128, 0, 0, "") { return false }
+    if mode == 14 && app.shell.field == .FilterShortcuts {
+        if app.docs[0].input.mark.is_some() { return true }
+        if p.op != .Dismiss && p.op != .FilterShortcuts && !invoke(mut app, .Submit, .None, .None, "") { return false }
     }
-    if mode == 15 && app.shell.field == 193 && p.op == 118 {
-        if p.a == 16 && p.b == app.shell.target {
+    if mode == 15 && app.shell.field == .EditReplacement && p.op == .Setting {
+        if p.a == .DeleteRule && p.b == value_arg(app.shell.target) {
             if app.docs[0].input.mark.is_some() { return false }
             return invoke(mut app, p.op, p.a, p.b, "")
         }
-        if !invoke(mut app, 128, 0, 0, "") || app.shell.field == 193 { return false }
+        if !invoke(mut app, .Submit, .None, .None, "") || app.shell.field == .EditReplacement { return false }
     }
     invoke(mut app, p.op, p.a, p.b, "")
 }
 
 priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     let mode = app.shell.sidebar
-    let input = app.shell.field != 0
+    let input = app.shell.field != .Idle
     let composing = app.docs[app.active].input.mark.is_some()
     if mode == 14 && !composing && app.shell.key_revision != 0 {
         if shortcut_navigation(mut app, e) is .Some(done) { return .Some(done) }
     }
-    if e.op == 5 && !composing {
-        if app.shell.recording { return .Some(invoke(mut app, 132, 0, 0, "")) }
-        return .Some(invoke(mut app, 114, 0, flag(!input), ""))
+    if e.op == .Cancel && !composing {
+        if app.shell.recording { return .Some(invoke(mut app, .CancelShortcut, .None, .None, "")) }
+        return .Some(invoke(mut app, .Dismiss, .None, if input { .None } else { .CloseOverlay }, ""))
     }
-    if app.shell.field == 540 && (e.op == 19 || (e.op == 23 && e.a < 2)) { return .Some(true) }
-    if e.op == 19 && editing_shortcut(app.shell) { return .Some(true) }
-    if e.op == 19 {
+    if app.shell.field == .CreateWorkspace && (e.op == .Scroll || vertical_move(e)) { return .Some(true) }
+    if e.op == .Scroll && editing_shortcut(app.shell) { return .Some(true) }
+    if e.op == .Scroll {
         let step = std.f64.clamp(std.f64.abs(e.y) / 16.0, 1.0, 30.0).to_u64()
         let r = overlay_rect(app.shell, app.width, app.height)
         if mode == 14 && app.shell.key_revision != 0 {
@@ -81,29 +94,29 @@ priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, Gl
         if old != app.shell.offset { reflow(mut app) }
         return .Some(true)
     }
-    if e.op == 20 || e.op == 36 {
+    if e.op == .MouseDown || e.op == .ContextMenu {
         if input && within(app.bounds, e.x, e.y) { return .None }
         let r = overlay_rect(app.shell, app.width, app.height)
         if !within(r, e.x, e.y) && mode != 14 && !composing {
-            return .Some(invoke(mut app, 114, 0, 1, ""))
+            return .Some(invoke(mut app, .Dismiss, .None, .CloseOverlay, ""))
         }
         return .Some(true)
     }
-    if e.op == 21 || e.op == 22 {
+    if e.op == .Drag || e.op == .MouseUp {
         if input { return .None }
         return .Some(true)
     }
-    if e.op == 24 && !composing && !app.shell.recording {
-        if app.shell.field == 193 { return .Some(invoke(mut app, 128, 0, 0, "")) }
+    if e.op == .Tab && !composing && !app.shell.recording {
+        if app.shell.field == .EditReplacement { return .Some(invoke(mut app, .Submit, .None, .None, "")) }
         let frame = shell_frame(app.shell, app.width, app.height)
-        return .Some(move_stop(mut app.shell.controls, frame.parts, if e.a == 0 { 1 } else { 2 }))
+        return .Some(move_stop(mut app.shell.controls, frame.parts, if e.arg != .BackTab { .ControlNextGroup } else { .ControlPreviousGroup }))
     }
     if !input && !app.shell.recording {
-        if e.op == 23 && e.a < 2 && mode <= 13 {
-            return .Some(invoke(mut app, 121 + e.a, 0, 0, ""))
+        if vertical_move(e) && mode <= 13 {
+            return .Some(invoke(mut app, if e.arg == .VisualUp { .PreviousChoice } else { .NextChoice }, .None, .None, ""))
         }
-        if e.op == 8 && mode <= 13 { return .Some(invoke(mut app, 128, 0, 0, "")) }
-        if e.op < 16 || e.op == 23 || e.op == 28 { return .Some(false) }
+        if e.op == .Newline && mode <= 13 { return .Some(invoke(mut app, .Submit, .None, .None, "")) }
+        if is_text_input_op(e.op) || e.op == .VisualMove || e.op == .Copy { return .Some(false) }
     }
     .None
 }

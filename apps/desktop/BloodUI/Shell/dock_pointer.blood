@@ -39,7 +39,8 @@ priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x
     if left && x >= std.f64.max(w, 56.0) { return .None }
     if !left && width - x > std.f64.max(w, 56.0) { return .None }
     for part in f.tools {
-        if !within(part.rect, x, y) || part.a == mode || part.a > 6 { continue }
+        let target = arg_value(part.a)
+        if !within(part.rect, x, y) || target == mode || target > 6 { continue }
         let rect = part.rect
         let ratio = (y - rect.y) / rect.h
         if ratio > 0.32 && ratio < 0.68 { break }
@@ -49,7 +50,7 @@ priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x
         let above = ratio <= 0.32
         let half = rect.h * 0.5
         let preview = area(rect.x, if above { rect.y } else { rect.y + half }, rect.w, half)
-        return .Some(DockDrop { rect: preview, other, target: part.a, above })
+        return .Some(DockDrop { rect: preview, other, target, above })
     }
     let shown = if w == 0.0 { DEFAULT_SPACE_WIDTH } else { w }
     let rect = area(if left { 0.0 } else { width - shown }, body.y, shown, body.h)
@@ -89,27 +90,29 @@ priv fn move_icon(mut s: Shell, mode: u64, other: bool, index: u64) -> bool {
 
 priv fn tool_rect(f: ShellFrame, mode: u64) -> Option<Box> {
     for item in f.tools {
-        if item.a == mode { return .Some(item.rect) }
+        if arg_value(item.a) == mode { return .Some(item.rect) }
     }
     .None
 }
 
 priv fn resize_group(mut stack: ToolStack, f: ShellFrame, grip: Hit, y: f64) -> bool {
-    let .Some(group) = tool_group(stack, grip.a) else { return false }
+    let upper = sidebar_tool(grip.a)
+    let lower = sidebar_tool(grip.b)
+    let .Some(group) = tool_group(stack, upper) else { return false }
     let parts = stack.groups[group].parts.clone()
-    let .Some(first) = part_index(parts, grip.a) else { return false }
-    if first + 1 >= parts.len() || parts[first + 1].mode != grip.b { return false }
+    let .Some(first) = part_index(parts, upper) else { return false }
+    if first + 1 >= parts.len() || parts[first + 1].mode != lower { return false }
     let total = 0.0
     let top = 0.0
     for p in mut parts {
         let .Some(rect) = tool_rect(f, p.mode) else { return false }
-        if p.mode == grip.a { top = rect.y }
+        if p.mode == upper { top = rect.y }
         p.weight = rect.h
         total += rect.h
     }
     let both = parts[first].weight + parts[first + 1].weight
-    let minimum = tool_minimum(grip.a) + panel_header_height(top) - PANEL_HEADER_HEIGHT
-    let above = std.f64.clamp(y - top - 3.5, minimum, both - tool_minimum(grip.b))
+    let minimum = tool_minimum(upper) + panel_header_height(top) - PANEL_HEADER_HEIGHT
+    let above = std.f64.clamp(y - top - 3.5, minimum, both - tool_minimum(lower))
     parts[first].weight = above
     parts[first + 1].weight = both - above
     for p in mut parts { p.weight /= total }
@@ -120,26 +123,27 @@ priv fn resize_group(mut stack: ToolStack, f: ShellFrame, grip: Hit, y: f64) -> 
 priv fn end_dock_drag(mut app: Editor, e: Event, grip: Hit) -> bool needs { Store, GlyphMeasure } {
     app.grip = .None
     app.shell.preview = .None
-    if grip.op != 500 { preferences(mut app, true); return true }
+    if grip.op != .DockTool { preferences(mut app, true); return true }
+    let mode = sidebar_tool(grip.a)
     if !app.side_drag {
         let frame = shell_frame(app.shell, app.width, app.height)
         let .Some(button) = shell_hit(frame, e.x, e.y) else { return true }
         if button.op != grip.op || button.a != grip.a || button.b != grip.b { return true }
-        let action = rail_action(app.shell, grip.a, grip.b)
-        return invoke(mut app, 109, grip.a, action, "")
+        let action = rail_action(app.shell, mode, grip.b)
+        return invoke(mut app, .Sidebar, tool_arg(mode), action, "")
     }
     app.side_drag = false
     let f = shell_frame(app.shell, app.width, app.height)
-    let .Some(drop) = dock_drop(app.shell, f, app.width, app.height, grip.a, e.x, e.y) else { return true }
+    let .Some(drop) = dock_drop(app.shell, f, app.width, app.height, mode, e.x, e.y) else { return true }
     if !finish_active(mut app) { return false }
     blur_field(mut app.shell)
     if drop.icon is .Some(i) {
-        if !move_icon(mut app.shell, grip.a, drop.other, i) { return false }
+        if !move_icon(mut app.shell, mode, drop.other, i) { return false }
     } else {
-        if !place_tool(mut app.shell, grip.a, drop.other, drop.target, drop.above) { return false }
+        if !place_tool(mut app.shell, mode, drop.other, drop.target, drop.above) { return false }
     }
-    if app.shell.sidebar == grip.a && (grip.a == 4 || grip.a == 5) {
-        let _ = panel_action(mut app, 0, 0, "")
+    if app.shell.sidebar == mode && (mode == 4 || mode == 5) {
+        let _ = panel_action(mut app, .Idle, 0, "")
     }
     reflow(mut app)
     preferences(mut app, true)
@@ -147,20 +151,20 @@ priv fn end_dock_drag(mut app: Editor, e: Event, grip: Hit) -> bool needs { Stor
 }
 
 priv fn drag_dock(mut app: Editor, e: Event, g: Hit) -> bool needs { Store, GlyphMeasure } {
-    if g.op == 125 {
-        let left = app.shell.left != (g.b == 1)
+    if g.op == .ResizeSidebar {
+        let left = app.shell.left != (g.b == .OtherDock)
         let width = if left { e.x } else { app.width - e.x }
         let size = std.f64.clamp(width, 180.0, 400.0).to_u64()
-        return invoke(mut app, 125, size, g.b, "")
+        return invoke(mut app, .ResizeSidebar, value_arg(size), g.b, "")
     }
-    if g.op == 500 && !app.side_drag {
+    if g.op == .DockTool && !app.side_drag {
         let dx = e.x - g.rect.x
         let dy = e.y - g.rect.y
         if dx * dx + dy * dy < 16.0 { return true }
     }
     let f = shell_frame(app.shell, app.width, app.height)
-    if g.op == 501 {
-        if app.shell.dock.other.icons.contains(g.a) {
+    if g.op == .DockDivider {
+        if app.shell.dock.other.icons.contains(sidebar_tool(g.a)) {
             let _ = resize_group(mut app.shell.dock.other, f, g, e.y)
         } else {
             let _ = resize_group(mut app.shell.dock.main, f, g, e.y)
@@ -170,7 +174,7 @@ priv fn drag_dock(mut app: Editor, e: Event, g: Hit) -> bool needs { Store, Glyp
     }
     app.side_drag = true
     app.shell.preview = .None
-    if dock_drop(app.shell, f, app.width, app.height, g.a, e.x, e.y) is .Some(drop) {
+    if dock_drop(app.shell, f, app.width, app.height, sidebar_tool(g.a), e.x, e.y) is .Some(drop) {
         app.shell.preview = .Some(drop.rect)
     }
     true
@@ -178,17 +182,17 @@ priv fn drag_dock(mut app: Editor, e: Event, g: Hit) -> bool needs { Store, Glyp
 
 priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     if app.shell.file { return .None }
-    if e.op == 21 || e.op == 22 {
+    if e.op == .Drag || e.op == .MouseUp {
         let .Some(g) = app.grip else { return .None }
-        if g.op != 125 && g.op != 500 && g.op != 501 { return .None }
-        if e.op == 21 { return .Some(drag_dock(mut app, e, g)) }
+        if g.op != .ResizeSidebar && g.op != .DockTool && g.op != .DockDivider { return .None }
+        if e.op == .Drag { return .Some(drag_dock(mut app, e, g)) }
         return .Some(end_dock_drag(mut app, e, g))
     }
-    if e.op != 19 && e.op != 20 { return .None }
-    let y = if e.op == 19 { e.b.to_f64() } else { e.y }
+    if e.op != .Scroll && e.op != .MouseDown { return .None }
+    let y = if e.op == .Scroll { e.b.to_f64() } else { e.y }
     let body = pane_bounds(app.shell, app.width, app.height)
     if within(body, e.x, y) && e.x >= body.x + 4.0 && e.x < body.x + body.w - 4.0 {
-        if e.op == 20 {
+        if e.op == .MouseDown {
             app.shell.files.focused = false
             app.shell.files.locate = 0
             clear_preview_selection(mut app.shell)
@@ -196,20 +200,21 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
         return .None
     }
     let f = shell_frame(app.shell, app.width, app.height)
-    if e.op == 19 {
+    if e.op == .Scroll {
         for item in f.tools {
-            if item.a > 6 || !within(item.rect, e.x, y) { continue }
-            if item.a == 3 && !app.shell.find.history {
+            let mode = arg_value(item.a)
+            if mode > 6 || !within(item.rect, e.x, y) { continue }
+            if mode == 3 && !app.shell.find.history {
                 return .Some(wheel_find(mut app, e, item.rect))
             }
             let step = std.f64.clamp(std.f64.abs(e.y) / 15.0, 1.0, 30.0).to_u64()
-            if item.a == 1 {
+            if mode == 1 {
                 let .Some(r) = list_bounds(f, 1) else { return .Some(false) }
                 let limit = list_limit(app.shell, 1, r)
                 return .Some(scroll_tool_range(mut app.shell, 1, limit, e.y < 0.0, step))
             }
-            if item.a == 3 { return .Some(scroll_tool(mut app.shell, item.a, e.y < 0.0, step)) }
-            return .Some(scroll_tool_range(mut app.shell, item.a, f.panel_limits[item.a], e.y < 0.0, step))
+            if mode == 3 { return .Some(scroll_tool(mut app.shell, mode, e.y < 0.0, step)) }
+            return .Some(scroll_tool_range(mut app.shell, mode, f.panel_limits[mode], e.y < 0.0, step))
         }
         return .None
     }
@@ -217,7 +222,7 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     // These act on the tree selection. The window organization menu (750) keeps
     // it too, so a canceled menu returns to the focused tree or preview rows.
     if target is .Some(hit) {
-        if hit.op == 115 || hit.op == 671 || hit.op == 155 || hit.op == 750 {
+        if hit.op == .NewDocument || hit.op == .SpaceNewDocument || hit.op == .NewWorkspace || hit.op == .OrganizationMenu {
             return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
         }
     }
@@ -227,18 +232,19 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     clear_preview_selection(mut app.shell)
     if explorer_press(mut app, f, e) { return .Some(true) }
     let .Some(h) = target else { return .None }
-    if h.op == 125 || h.op == 500 || h.op == 501 {
-        let grip = if h.op == 500 { Hit { rect: area(e.x, e.y, 0.0, 0.0), ..h } } else { h }
+    if h.op == .ResizeSidebar || h.op == .DockTool || h.op == .DockDivider {
+        let grip = if h.op == .DockTool { Hit { rect: area(e.x, e.y, 0.0, 0.0), ..h } } else { h }
         app.grip = .Some(grip)
         app.side_drag = false
         return .Some(true)
     }
-    if h.op == 109 && h.b != 0 { return .Some(invoke(mut app, h.op, h.a, h.b, "")) }
+    if h.op == .Sidebar && h.b != .ToggleTool { return .Some(invoke(mut app, h.op, h.a, h.b, "")) }
     for item in f.tools {
-        if (item.a == 4 || item.a == 5) && within(item.rect, e.x, y) && app.shell.sidebar != item.a {
+        let mode = arg_value(item.a)
+        if (mode == 4 || mode == 5) && within(item.rect, e.x, y) && app.shell.sidebar != mode {
             if !finish_active(mut app) { return .Some(false) }
             blur_field(mut app.shell)
-            focus_tool(mut app.shell, item.a)
+            focus_tool(mut app.shell, mode)
             return .Some(invoke(mut app, h.op, h.a, h.b, ""))
         }
     }

@@ -1,0 +1,61 @@
+namespace outline
+
+@derive(Copy, Eq)
+pub enum BranchPlacement { Before, After, Inside }
+
+// Both the insertion point and the source interval use coordinates before removal.
+priv fn destination(source: u64, stop: u64, base: u64, target: u64, target_end: u64,
+                    target_depth: u64, placement: BranchPlacement, copy: bool) -> Option<(u64, u64)> {
+    if target >= target_end || target_end == u64.MAX || target_depth == u64.MAX { return .None }
+    if source <= target && target < stop { return .None }
+    let (at, depth) = match placement {
+        .Before => (target, target_depth)
+        .After => (target_end, target_depth)
+        .Inside => (target + 1, target_depth + 1)
+    }
+    if source < at && at < stop { return .None }
+    if !copy && (at == source || at == stop) && depth == base { return .None }
+    .Some((at, depth))
+}
+
+// Both indices refer to the original preorder, including folded descendants.
+pub fn place_branch(mut tree: Tree, source: u64, target: u64, placement: BranchPlacement, copy: bool) -> u64 {
+    let n = tree.rows.len()
+    if source >= n || target >= n || tree.next_id == 0 { return 0 }
+    let stop = after(tree.rows, source)
+    let base = tree.rows[source].depth
+    let end = if placement == .After { after(tree.rows, target) } else { target + 1 }
+    let .Some((at, depth)) = destination(source, stop, base, target, end, tree.rows[target].depth,
+                                        placement, copy) else { return 0 }
+    let first = source
+    if copy {
+        if append_copies(mut tree, source, stop) == 0 { return 0 }
+        first = n
+        stop = tree.rows.len()
+    }
+    let id = tree.rows[first].id
+    for i in first..stop { tree.rows[i].depth = depth + (tree.rows[i].depth - base) }
+    if at < first { rotate(mut tree.rows, at, first, stop) }
+    if at > stop { rotate(mut tree.rows, first, stop, at) }
+    id
+}
+
+// The scratch tree owns just the source branch. Zero is a valid insertion index.
+pub fn relocate_branch(mut tree: Tree, source: u64, target: u64, target_end: u64,
+                       target_depth: u64, placement: BranchPlacement, copy: bool) -> u64 {
+    let n = tree.rows.len()
+    if n == 0 || n > u64.MAX - source || tree.next_id == 0 || after(tree.rows, 0) != n { return u64.MAX }
+    if copy && n > u64.MAX - tree.next_id { return u64.MAX }
+    let base = tree.rows[0].depth
+    let .Some((at, depth)) = destination(source, source + n, base, target, target_end,
+                                        target_depth, placement, copy) else { return u64.MAX }
+    if depth > u64.MAX - n { return u64.MAX }
+    for i in 0..n {
+        tree.rows[i].depth = depth + (tree.rows[i].depth - base)
+        if copy {
+            tree.rows[i].id = tree.next_id
+            tree.next_id += 1
+        }
+    }
+    at
+}

@@ -1,0 +1,40 @@
+namespace outline
+
+// A tabless window or a kept layout still owns its workspace. Once neither
+// references it, the same package must be available for a new lease and reopen.
+priv fn check_window_release(mut b: Backend, k: WindowKeys)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let notes = current_space(b)?
+    assert notes.key == k.notes && notes.db != 0 && notes.lease >= 0
+    assert (try lease_package(notes.root)) is .Err(_)
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "0")? == "1"
+    let i = space_index(b, k.notes)?
+    // Offline packages run no network worker. Model a job between polls.
+    b.sync.jobs.insert(k.notes, SyncJob { poll: true })
+    b.private_sync.origin = k.notes
+    b.discussions.space = k.notes
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[${k.notes}]")?
+    assert b.spaces[i].db == notes.db && b.sync.jobs.contains(k.notes)
+    assert b.private_sync.origin == k.notes && b.discussions.space == k.notes
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[]")?
+    assert !b.sync.jobs.contains(k.notes) && !b.parked_spaces.contains(k.notes)
+    assert b.private_sync.origin == 0 && b.discussions.space == 0
+    assert b.spaces[i].db == 0 && b.spaces[i].personal_db == 0 && b.spaces[i].lease == -1
+    assert b.active == k.home && current_space(b)?.db != 0
+    let lease = lease_package(notes.root)?
+    assert Disk.close(lease, false)
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "0")? == "1"
+    let doc = loss_document(mut b)?
+    let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"창을 닫기 전에 저장"}]}"#
+    let _ = call_desktop(mut b, .QueueDocument, doc, .None, edit)?
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "0")? == "1"
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[]")?
+    assert b.saving == doc && b.documents.contains(doc) && b.spaces[i].db != 0
+    let _ = call_desktop(mut b, .CollectSave, doc, .WaitForSave)?
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$doc]")?
+    assert b.documents.contains(doc) && b.spaces[i].lease >= 0
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[]")?
+    assert !b.documents.contains(doc) && b.spaces[i].db == 0 && b.spaces[i].lease == -1
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "$doc")? == "1"
+    assert call_desktop(mut b, .OpenDocument, doc)?.contains("창을 닫기 전에 저장")
+}

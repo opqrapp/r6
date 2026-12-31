@@ -84,12 +84,12 @@ test "language metadata is optional on code and rejected on all other rows" {
     let source = r#"{"version":2,"rows":[{"id":7,"parent":0,"text":"a\nb","style":11,"language":"future-grammar_42"}]}"#
     let .Some(t) = decode(source) else { assert false; return }
     assert t.rows[0].language == "future-grammar_42" && encode(t) == source
-    assert edit(mut t, 9, 0, 0, "") == 8
+    assert edit(mut t, .DuplicateRows, 0, 0, "") == 8
     assert t.rows[1].language == t.rows[0].language && t.rows[1].text == t.rows[0].text
     t.rows[0].style = 1
     t.rows[0].text = "heading"
     assert encode(t).is_empty()
-    assert edit(mut t, 10, 0, 1, "") == 7
+    assert edit(mut t, .DeleteRows, 0, 1, "") == 7
     assert t.rows[0].language.is_empty() && t.rows[0].style == 0
     assert !encode(t).is_empty()
     assert decode(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"","language":"go"}]}"#).is_none()

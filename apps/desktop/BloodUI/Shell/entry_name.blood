@@ -1,15 +1,15 @@
 namespace outline
 
 priv fn editing_name(s: Shell) -> bool {
-    s.field >= 115 && s.field <= 117
+    is_entry_name_op(s.field)
 }
 
 // Menu, shortcuts and palette follow the selection. The empty area of the
 // explorer has an explicit root menu, even while a nested document is open.
-priv fn name_target(s: Shell, op: u64, id: u64, explicit: u64) -> u64 {
-    if id != 0 || explicit != 0 { return id }
-    if op == 115 { return import_folder(s) }
-    if op == 117 {
+priv fn name_target(s: Shell, op: CommandOp, id: u64, explicit: bool) -> u64 {
+    if id != 0 || explicit { return id }
+    if op == .NewDocument { return import_folder(s) }
+    if op == .Rename {
         if s.files.focused && s.files.lead != 0 { return s.files.lead }
         return s.catalog.selected
     }
@@ -23,10 +23,10 @@ priv fn can_write_tree(s: Shell) -> bool {
     local_root(s) || can_organize_space(s, s.catalog.activeSpace)
 }
 
-priv fn can_create_entry(s: Shell, op: u64, parent: u64) -> bool {
+priv fn can_create_entry(s: Shell, op: CommandOp, parent: u64) -> bool {
     if !can_write_tree(s) { return false }
-    if op == 116 { return parent == 0 }
-    if op != 115 || parent == 0 { return false }
+    if op == .NewCollection { return parent == 0 }
+    if op != .NewDocument || parent == 0 { return false }
     let .Some(i) = entry_index(s.catalog, parent) else { return false }
     let entry: view Entry = s.catalog.entries[i]
     entry.kind == 2 && entry.parent != u64.MAX
@@ -36,13 +36,13 @@ priv fn name_action(mut f: ShellFrame, r: Box, save: bool, enabled: bool) {
     let color = if !enabled { MUTED } else if save { ACCENT } else { SECONDARY }
     if enabled { selection_surface(mut f, r, false) }
     symbol(mut f, r, if save { "checkmark" } else { "xmark" }, 13.0, color)
-    let hit = Hit { rect: r, op: if save { 128 } else { 114 } }
+    let hit = Hit { rect: r, op: if save { .Submit } else { .Dismiss } }
     part(mut f, hit, if save { "이름 확인" } else { "취소" }, BUTTON, false, enabled)
 }
 
 priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {
-    let folder = s.field == 116
-    let rename = s.field == 117
+    let folder = s.field == .NewCollection
+    let rename = s.field == .Rename
     let hint = if rename { "이름 변경" } else if folder { "컬렉션 이름" } else { "문서 이름" }
     let icon = if rename { "pencil" } else if folder { "rectangle.stack" } else { "doc.text" }
     let left: f64 = if width >= 181.0 { 45.0 } else { 25.0 }
@@ -85,11 +85,11 @@ priv fn valid_document_rename(s: Shell) -> bool {
 // The shortcut can also target an open tab when its collection is hidden.
 priv fn rename_anchor(f: ShellFrame, s: Shell, width: f64) -> Box {
     for hit in f.entries {
-        if hit.a == s.target { return hit.rect }
+        if arg_value(hit.a) == s.target { return hit.rect }
     }
     let tab = local_tab(s, s.target)
     for hit in f.hits {
-        if hit.op == 126 && hit.a == tab { return hit.rect }
+        if hit.op == .SelectTab && arg_value(hit.a) == tab { return hit.rect }
     }
     area(width * 0.5 - 150.0, 40.0, 300.0, 0.0)
 }

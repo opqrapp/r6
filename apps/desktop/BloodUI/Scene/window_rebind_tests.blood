@@ -22,12 +22,12 @@ test "a window whose shared workspace was revoked drops the closed document befo
             app.docs.push(Buffer { id: 21, input: ready_input("기밀 본문") })
             let .Some(d) = buffer_index(app, 21) else { assert false; return }
             if unsaved { app.docs[d].saved = app.docs[d].input.version + 1 }
-            assert pending(app.docs[d]) == unsaved && split_pane(mut app.shell, 0)
+            assert pending(app.docs[d]) == unsaved && split_pane(mut app.shell, .Right)
             reflow(mut app)
             assert app.active == d && app.others.len() == 1 && app.others[0].index == d && draws_text(app, "기밀")
             // A second window opens 21 too, then moves to the personal organization and keeps that layout.
             let window = create_window(mut app)
-            assert window != 0 && show_window(mut app, window) && shell_command(mut app.shell, 100, 21, 0)
+            assert window != 0 && show_window(mut app, window) && shell_command(mut app.shell, .OpenDocument, .Value(21), .None)
             assert install_organization(mut app, organization_catalog(8, 11, 2))
             let .Some(k) = stash_index(app, window, 9) else { assert false; return }
             assert local_tab(app.stashes[k].shell, 21) != 0
@@ -36,12 +36,14 @@ test "a window whose shared workspace was revoked drops the closed document befo
             shell_documents(mut kept, app.shell)
             for stash in app.stashes { shell_documents(mut kept, stash.shell) }
             assert kept.contains(21)
+            kept.push(11)
+            kept.push(13)
             // Workspace 13 was revoked; organization 9 keeps another shared workspace.
-            expect_store(752, 9, 13, "21")
+            expect_store(.BindWindow, 9, .Value(13), "21")
             reply_store("2")
-            expect_store(1, 0, 0, "")
+            expect_store(.Catalog, 0, .None, "")
             reply_store(r#"{"workspace":"","selected":0,"entries":[],"spaces":[{"id":14,"organization":9,"group":"","name":"Y","shared":true,"canTransfer":false}],"activeOrganization":9,"organizationChoices":[{"id":8,"title":"P","role":"admin"},{"id":9,"title":"T","role":"guest"}]}"#)
-            if !unsaved { expect_store(19, 0, 0, std.json.encode(kept)) }
+            if !unsaved { expect_store(.RetainOpen, 0, .None, std.json.encode(kept)) }
             assert enter_window(mut app, 0) && StoreScript.finish() == 0
             assert app.window == 0 && no_workspace(app.shell.catalog) && !app.writable && !app.catalog_stale
             assert buffer_index(app, 21) == .Some(d) && scopes_consistent(app)

@@ -28,23 +28,23 @@ test "row drag stays a drag when the pointer returns and modifier changes refres
         let app = row_drag_sample(5)
         let x = app.bounds.x + 33.0
         let y = app.bounds.y + 48.0
-        assert pointer_down(mut app, marker_event(20, 0, x, y))
-        assert drag_row(mut app, marker_event(21, 0, x - 7.0, y))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y))
+        assert drag_row(mut app, marker_event(.Drag, 0, x - 7.0, y))
         assert row_drag_status(app) == 1
-        assert drag_row(mut app, marker_event(21, 0, x - 8.0, y))
+        assert drag_row(mut app, marker_event(.Drag, 0, x - 8.0, y))
         assert row_drag_status(app) == 2 && pointer_cursor(app, x, y, false) == 5
-        assert drag_row(mut app, marker_event(21, 0, x, y))
-        assert !drop_row(mut app, marker_event(22, 0, x, y))
+        assert drag_row(mut app, marker_event(.Drag, 0, x, y))
+        assert !drop_row(mut app, marker_event(.MouseUp, 0, x, y))
         assert app.docs[1].input.saved.focus == 0 && row_drag_status(app) == 0
-        assert pointer_down(mut app, marker_event(20, 0, x, y))
-        assert drag_row(mut app, marker_event(21, 0, x, y + 85.0))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y))
+        assert drag_row(mut app, marker_event(.Drag, 0, x, y + 85.0))
         assert app.row_target.is_none()
-        assert row_drag_event(mut app, marker_event(39, 2, 0.0, 0.0)) == .Some(true)
+        assert row_drag_event(mut app, Event { arg: .ModifiersChanged, ..marker_event(.DragTick, 2, 0.0, 0.0) }) == .Some(true)
         assert app.row_target.is_some() && pointer_cursor(app, x, y, false) == 4
-        assert row_drag_event(mut app, marker_event(39, 8, 0.0, 0.0)) == .Some(true)
+        assert row_drag_event(mut app, Event { arg: .ModifiersChanged, ..marker_event(.DragTick, 8, 0.0, 0.0) }) == .Some(true)
         assert app.row_target.is_none() && pointer_cursor(app, x, y, false) == 5
-        assert row_drag_event(mut app, marker_event(5, 0, 0.0, 0.0)) == .Some(true)
-        assert !drop_row(mut app, marker_event(22, 2, x, y + 95.0))
+        assert row_drag_event(mut app, marker_event(.Cancel, 0, 0.0, 0.0)) == .Some(true)
+        assert !drop_row(mut app, marker_event(.MouseUp, 2, x, y + 95.0))
         assert app.docs[1].input.prior.is_empty() && !branch_mode(app.docs[1].input)
     }
 }
@@ -55,20 +55,20 @@ test "held row scrolls at a pane edge and releasing never jumps back to the old 
         let x = app.bounds.x + 33.0
         let top = app.bounds.y
         let bottom = top + app.bounds.h
-        assert pointer_down(mut app, marker_event(20, 0, x, top + 48.0))
-        assert drag_row(mut app, marker_event(21, 0, x, bottom + 2.0))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, top + 48.0))
+        assert drag_row(mut app, marker_event(.Drag, 0, x, bottom + 2.0))
         assert row_drag_status(app) == 2 && app.row_target.is_none()
-        assert drag_row(mut app, marker_event(21, 0, x, bottom - 2.0))
+        assert drag_row(mut app, marker_event(.Drag, 0, x, bottom - 2.0))
         assert row_drag_status(app) == 3
-        let tick = Event { op: 39, a: 0, b: 0, c: 33, d: 0, x: 0.0, y: 0.0 }
+        let tick = Event { op: .DragTick, a: 0, b: 0, c: 33, d: 0, x: 0.0, y: 0.0 }
         for i in 0..5 {
             assert row_drag_event(mut app, tick) == .Some(true)
             assert app.scroll == (i + 1).to_f64() * 11.0 && app.row_target.is_some()
         }
-        assert drag_row(mut app, marker_event(21, 0, x, top + 4.0))
+        assert drag_row(mut app, marker_event(.Drag, 0, x, top + 4.0))
         assert row_drag_event(mut app, tick) == .Some(true) && app.scroll == 45.0
-        assert drag_row(mut app, marker_event(21, 0, x, bottom - 20.0))
-        assert row_drag_event(mut app, marker_event(22, 0, x, bottom - 20.0)) == .Some(true)
+        assert drag_row(mut app, marker_event(.Drag, 0, x, bottom - 20.0))
+        assert row_drag_event(mut app, marker_event(.MouseUp, 0, x, bottom - 20.0)) == .Some(true)
         assert row_drag_status(app) == 0 && app.scroll == 45.0
         assert app.docs[1].input.saved.tree.rows[1].id == 5
         assert app.docs[1].input.saved.selection.span == caret_at(0)
@@ -89,17 +89,17 @@ test "a row press cannot move stale, readonly, hidden or foreign content" {
                 assert set_completed_filter(mut app.docs[1].input, true)
                 reflow(mut app)
             }
-            assert pointer_down(mut app, marker_event(20, 0, x, y))
-            let _ = drag_row(mut app, marker_event(21, 0, x, y + 100.0))
+            assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y))
+            let _ = drag_row(mut app, marker_event(.Drag, 0, x, y + 100.0))
             if reason == 0 { app.writable = false }
             if reason == 1 { app.docs[1].input.version += 1 }
             if reason == 2 { app.docs[1].id = 44 }
             if reason == 3 {
-                let _ = row_drag_event(mut app, Event { a: 0, ..marker_event(17, 0, x, y) })
+                let _ = row_drag_event(mut app, Event { a: 0, ..marker_event(.Focus, 0, x, y) })
             }
-            if reason == 4 { assert shell_command(mut app.shell, 100, 3, 0) }
+            if reason == 4 { assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None) }
             if reason == 5 { assert app.row_target.is_none() }
-            assert !drop_row(mut app, marker_event(22, 2, x, y + 100.0))
+            assert !drop_row(mut app, marker_event(.MouseUp, 2, x, y + 100.0))
             assert row_drag_status(app) == 0 && app.docs[1].input.prior.is_empty()
         }
     }
@@ -113,12 +113,12 @@ test "the lower half of a parent and either side of a depth boundary yield the c
             let y = app.bounds.y
             let source = if which == 0 { 138.0 } else { 18.0 }
             let target = if which == 0 { 54.0 } else if which == 1 { 114.0 } else { 124.0 }
-            assert pointer_down(mut app, marker_event(20, 0, x, y + source))
-            assert drag_row(mut app, marker_event(21, 0, x, y + target))
+            assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y + source))
+            assert drag_row(mut app, marker_event(.Drag, 0, x, y + target))
             let .Some(rect) = app.row_target else { assert false; return }
             assert rect.x == app.bounds.x + if which == 2 { 48.0 } else { 72.0 }
             assert rect.y + 1.0 == y + if which == 0 { 63.0 } else { 123.0 }
-            assert drop_row(mut app, marker_event(22, 0, x, y + target))
+            assert drop_row(mut app, marker_event(.MouseUp, 0, x, y + target))
             let rows: view Vec<Row> = app.docs[1].input.saved.tree.rows
             if which == 0 { assert rows[2].id == 5 && rows[2].depth == 1 }
             else { assert rows[3].id == 1 && rows[3].depth == if which == 1 { 1 } else { 0 } }
@@ -135,11 +135,11 @@ test "a marked multiline Hangul edit and a row movement keep independent undo st
         let x = app.bounds.x + 33.0
         let y = app.bounds.y + app.layout.lines[entry.first].y + 12.0
         assert hover_grip(app, x, y) == 2 && app.docs[1].input.mark.is_some()
-        assert branch_event(mut app, marker_event(20, 0, x, y), "") == .Some(true)
+        assert branch_event(mut app, marker_event(.MouseDown, 0, x, y), "") == .Some(true)
         assert app.row_drag == .Some(2) && app.docs[1].input.mark.is_none()
         assert app.text_drag.is_none() && !app.dragging
         let target = app.bounds.y + 4.0
-        assert drop_row(mut app, marker_event(22, 0, x, target))
+        assert drop_row(mut app, marker_event(.MouseUp, 0, x, target))
         let s = app.docs[1].input.clone()
         assert s.base.text == "B\nC\nD\n한\n글A\nE"
         assert history_step(mut s, false) && s.base.text == "한\n글A\nB\nC\nD\nE"

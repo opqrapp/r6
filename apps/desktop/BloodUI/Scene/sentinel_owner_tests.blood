@@ -44,7 +44,7 @@ test "another workspace's tab leaves a document to the window that failed to sav
         assert pending(app.docs[i]) && app.docs[i].save_failed && app.docs[i].conflict
         assert app.shell.message.is_empty() && dirty(app) && quit_blocker(app) == 2
         // Selecting, closing and switching the organization are no longer held by it.
-        assert save_before_shell_action(mut app, 126) && save_before_shell_action(mut app, 101)
+        assert save_before_shell_action(mut app, .SelectTab) && save_before_shell_action(mut app, .CloseTab)
         let leaving = leaving_documents(app)
         assert leaving.contains(31) && relocation_problem(app, 8).is_empty()
         assert save_listed(mut app, false, .Some(move leaving))
@@ -53,7 +53,7 @@ test "another workspace's tab leaves a document to the window that failed to sav
         assert save_all(mut app) && save_documents(mut app, true) && app.writing.is_none()
         // Another tab of 31 here changes nothing, and closing one leaves 31 to its own window.
         assert open_tab(mut app.shell, 31, app.shell.active, true) && matching_views(app.shell, 31) == 2
-        assert save_all(mut app) && close_workspace_tab(mut app, 101, tab)
+        assert save_all(mut app) && close_workspace_tab(mut app, .CloseTab, tab)
         assert matching_views(app.shell, 31) == 1 && local_tab(app.windows[0].shell, 31) != 0
         assert pending(app.docs[i]) && app.docs[i].save_failed && scopes_consistent(app)
     }
@@ -87,7 +87,7 @@ test "without its own window the only views of the unsaved document still refuse
         assert held != 0 && close_tab(mut app.windows[w].shell, held) && !foreign_document(app, 31)
         assert !save_all(mut app) && app.docs[i].save_failed && pending(app.docs[i])
         assert app.shell.message == "변경을 저장할 수 없습니다. 사본으로 내보내세요."
-        assert !save_before_shell_action(mut app, 101) && !save_before_shell_action(mut app, 126)
+        assert !save_before_shell_action(mut app, .CloseTab) && !save_before_shell_action(mut app, .SelectTab)
         assert !relocation_problem(app, 8).is_empty() && quit_blocker(app) == 2
         assert tab_location(app.shell, tab).is_some()
     }
@@ -104,12 +104,12 @@ test "the window bound to the document's workspace keeps refusing it, and revoke
         app.docs[i].save_failed = false
         assert !save_all(mut app) && app.docs[i].save_failed && pending(app.docs[i])
         assert app.shell.message == "변경을 저장할 수 없습니다. 사본으로 내보내세요."
-        assert !save_before_shell_action(mut app, 101) && !relocation_problem(app, 8).is_empty()
+        assert !save_before_shell_action(mut app, .CloseTab) && !relocation_problem(app, 8).is_empty()
         // Back in workspace 13, a failed save of this window's own document still holds it.
         assert show_window(mut app, 0) && foreign_document(app, 31)
         app.docs[k].input.version = 1
         app.docs[k].conflict = true
-        assert !save_all(mut app) && app.docs[k].save_failed && !save_before_shell_action(mut app, 126)
+        assert !save_all(mut app) && app.docs[k].save_failed && !save_before_shell_action(mut app, .SelectTab)
         app.docs[k].saved = 1
         app.docs[k].conflict = false
         // Once access to 31 is revoked here it is stranded: reached, but never closed unsaved.
@@ -118,7 +118,7 @@ test "the window bound to the document's workspace keeps refusing it, and revoke
         let _ = app.shell.catalog.entries.try_remove(e)
         assert !other_space(app.shell, 31) && stranded(app, app.docs[i]) && !foreign_document(app, 31)
         assert !save_all(mut app) && app.docs[i].save_failed && pending(app.docs[i])
-        assert save_before_shell_action(mut app, 126) && !save_before_shell_action(mut app, 101)
+        assert save_before_shell_action(mut app, .SelectTab) && !save_before_shell_action(mut app, .CloseTab)
     }
 }
 
@@ -132,7 +132,7 @@ test "this window writes its own edit past the other window's document and settl
         // 31 comes first and used to stop the save before this window's own edit.
         app.docs[k].input.version = 1
         note_text_save(mut app.docs[k].input, 0)
-        expect_store(652, 21, 1, std.json.encode(TextSave { index: 0, text: "일정" }))
+        expect_store(.SaveRow, 21, .Value(1), std.json.encode(TextSave { index: 0, text: "일정" }))
         assert save_all(mut app) && StoreScript.finish() == 0
         assert app.docs[k].saved == 1 && !app.docs[k].save_failed
         assert pending(app.docs[i]) && app.docs[i].save_failed && app.shell.message.is_empty()
@@ -140,7 +140,7 @@ test "this window writes its own edit past the other window's document and settl
         app.docs[i].conflict = false
         app.docs[i].save_failed = false
         app.writing = .Some(PendingWrite { id: 31, version: 1, tokens: false })
-        expect_store(654, 31, 0, "")
+        expect_store(.CollectSave, 31, .None, "")
         assert save_documents(mut app, true) && StoreScript.finish() == 0
         assert app.writing.is_none() && app.docs[i].saved == 1 && !pending(app.docs[i])
         // Text typed after that write is left to its own window again.

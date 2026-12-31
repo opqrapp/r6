@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn can_attach(app: Editor) -> bool {
-    if app.shell.file || app.shell.field != 0 || !app.writable { return false }
+    if app.shell.file || app.shell.field != .Idle || !app.writable { return false }
     let .Some(i) = selected_index(app) else { return false }
     let doc: view Buffer = app.docs[i]
     if doc.conflict || doc.input.mark.is_some() || doc.input.base.filtered_empty { return false }
@@ -22,11 +22,11 @@ priv fn apply_attachment(mut input: Input, symbol: str) -> bool {
     trusted_input(mut input, symbol, target)
 }
 
-priv fn insert_attachment(mut app: Editor, service: u64, ticket: u64, document: u64, path: str) -> bool needs { Store } {
+priv fn insert_attachment(mut app: Editor, service: StoreOp, ticket: u64, document: u64, path: str) -> bool needs { Store } {
     if !can_attach(app) || !save_all(mut app) { return false }
     let .Some(i) = selected_index(app) else { return false }
     if document != app.docs[i].id || (ticket == 0 && path.is_empty()) { return false }
-    let (ok, data) = request(service, document, ticket, path)
+    let (ok, data) = request(service, document, .Value(ticket), path)
     if !ok { app.shell.message = move data; return false }
     if !apply_attachment(mut app.docs[i].input, data) { return false }
     let tab = current_tab(app.shell)

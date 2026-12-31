@@ -11,10 +11,10 @@ priv struct LossKeys { home: u64, plan: u64, notes: u64, agenda: u64, mine: u64,
 // Open the only document of the bound workspace.
 priv fn loss_document(mut b: Backend) -> u64
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    let listed = read_catalog(call_desktop(mut b, 1)?)?
+    let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
     if listed.entries.len() != 1 { fail invalid_entry() }
     let id = listed.entries[0].id
-    let _ = call_desktop(mut b, 2, id)?
+    let _ = call_desktop(mut b, .OpenDocument, id)?
     id
 }
 
@@ -26,9 +26,9 @@ priv fn check_reopened(mut b: Backend, k: LossKeys)
     assert chosen.switched && b.active == k.agenda && b.parked_spaces.contains(k.home)
     let opened = admin_request_offline(mut b, k.notes)?
     assert opened.switched && b.active == k.notes
-    let _ = call_desktop(mut b, 19, 0, 0, "[]")?
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[${k.home}]")?
     assert b.spaces[space_index(b, k.agenda)?].db == 0 && b.spaces[space_index(b, k.home)?].db != 0
-    assert call_desktop(mut b, 752, k.ours, k.agenda, "0")? == "1"
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.agenda), "0")? == "1"
     assert b.active == k.agenda && b.spaces[space_index(b, k.agenda)?].db != 0 && b.parked_spaces.contains(k.notes)
 }
 
@@ -37,24 +37,24 @@ priv fn check_reopened(mut b: Backend, k: LossKeys)
 priv fn check_trashed(mut b: Backend, k: LossKeys, list: Vec<AccountWorkspace>, gone: AccountWorkspace, team: str)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let doc = loss_document(mut b)?
-    assert call_desktop(mut b, 752, k.ours, k.notes, "0")? == "1" && b.parked_spaces.contains(k.agenda)
-    let _ = call_desktop(mut b, 19, 0, 0, "[$doc]")?
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "0")? == "1" && b.parked_spaces.contains(k.agenda)
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$doc]")?
     assert b.documents.contains(doc)
     let reply = LibraryReply { profile: .Some(b.profile.clone()), list: list.clone(), trash: [gone.clone()], refreshed: true }
     apply_library_refresh(mut b, reply)?
     b.offline = true
     assert (try space_index(b, k.agenda)) is .Err(_) && !b.documents.contains(doc) && uuid_for(b, doc).is_empty()
     assert b.active == k.notes && !b.parked_spaces.contains(k.agenda)
-    assert call_desktop(mut b, 752, k.ours, k.agenda, "$doc")? == "2"
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.agenda), "$doc")? == "2"
     assert b.active == 0 && b.organization == team && b.parked_spaces.contains(k.notes)
-    let listed = read_catalog(call_desktop(mut b, 1)?)?
+    let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert listed.activeOrganization == k.ours && listed.activeSpace == 0 && listed.entries.is_empty()
     assert listed.spaces.len() == 2
     for item in listed.spaces { assert item.id != k.agenda && item.organization == k.ours }
-    assert (try call_desktop(mut b, 2, doc)) is .Err(_)
+    assert (try call_desktop(mut b, .OpenDocument, doc)) is .Err(_)
     let moved = admin_request_offline(mut b, k.plan)?
     assert moved.switched && b.active == k.plan
-    assert call_desktop(mut b, 752, k.ours, k.notes, "0")? == "1" && b.active == k.notes
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "0")? == "1" && b.active == k.notes
 }
 
 // A window leaves the team plan for the personal organization; its kept layout
@@ -62,12 +62,12 @@ priv fn check_trashed(mut b: Backend, k: LossKeys, list: Vec<AccountWorkspace>, 
 // nothing locks: the personal window keeps saving, the plan window lists the team.
 priv fn check_revoked(mut b: Backend, k: LossKeys, team: str, plan: str) -> u64
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    assert call_desktop(mut b, 752, k.ours, k.plan, "0")? == "1" && b.active == k.plan
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.plan), "0")? == "1" && b.active == k.plan
     let kept = loss_document(mut b)?
     let moved = window_choice(mut b, 1, k.mine, k.home)?
     assert moved.switched && b.active == k.home && b.parked_spaces.contains(k.plan)
     let home_doc = loss_document(mut b)?
-    let _ = call_desktop(mut b, 19, 0, 0, "[$home_doc,$kept]")?
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$home_doc,$kept]")?
     assert b.documents.contains(kept) && b.documents.contains(home_doc)
     b.revoked = k.plan
     deny_access(mut b)
@@ -75,11 +75,11 @@ priv fn check_revoked(mut b: Backend, k: LossKeys, team: str, plan: str) -> u64
     assert (try space_index(b, k.plan)) is .Err(_) && !b.documents.contains(kept) && uuid_for(b, kept).is_empty()
     assert b.active == k.home && !b.parked_spaces.contains(k.plan)
     let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"회수 뒤 저장"}]}"#
-    let _ = call_desktop(mut b, 3, home_doc, 0, edit)?
-    assert call_desktop(mut b, 2, home_doc)?.contains("회수 뒤 저장")
-    assert call_desktop(mut b, 752, k.ours, k.plan, "$kept")? == "2" && b.active == 0 && b.organization == team
-    assert (try call_desktop(mut b, 2, kept)) is .Err(_) && (try call_desktop(mut b, 3, kept, 0, edit)) is .Err(_)
-    assert call_desktop(mut b, 752, k.mine, k.home, "$home_doc")? == "1" && b.documents.contains(home_doc)
+    let _ = call_desktop(mut b, .SaveDocument, home_doc, .None, edit)?
+    assert call_desktop(mut b, .OpenDocument, home_doc)?.contains("회수 뒤 저장")
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.plan), "$kept")? == "2" && b.active == 0 && b.organization == team
+    assert (try call_desktop(mut b, .OpenDocument, kept)) is .Err(_) && (try call_desktop(mut b, .SaveDocument, kept, .None, edit)) is .Err(_)
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "$home_doc")? == "1" && b.documents.contains(home_doc)
     home_doc
 }
 
@@ -88,9 +88,9 @@ priv fn check_revoked(mut b: Backend, k: LossKeys, team: str, plan: str) -> u64
 // an authentication problem; the team window chooses again and the personal one keeps its document.
 priv fn check_relogin(mut b: Backend, k: LossKeys, app: AppPaths, narrowed: AccountProfile, home_doc: u64)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    assert call_desktop(mut b, 752, k.ours, k.notes, "0")? == "1" && b.active == k.notes
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "0")? == "1" && b.active == k.notes
     let note = loss_document(mut b)?
-    let _ = call_desktop(mut b, 19, 0, 0, "[$home_doc,$note]")?
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$home_doc,$note]")?
     assert b.documents.contains(note) && b.documents.contains(home_doc)
     b.profile = narrowed.clone()
     b.phase = "opening"
@@ -98,11 +98,11 @@ priv fn check_relogin(mut b: Backend, k: LossKeys, app: AppPaths, narrowed: Acco
     assert b.phase == "ready" && b.active == 0 && org_unselected(b)
     assert (try space_index(b, k.notes)) is .Err(_) && !b.documents.contains(note) && uuid_for(b, note).is_empty()
     assert b.documents.contains(home_doc)
-    assert (try call_desktop(mut b, 752, k.ours, k.notes, "$note")) is .Err(_) && org_unselected(b)
-    let lost = read_catalog(call_desktop(mut b, 1)?)?
+    assert (try call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "$note")) is .Err(_) && org_unselected(b)
+    let lost = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert lost.activeOrganization == 0 && lost.entries.is_empty() && lost.organizationChoices.len() == 1
-    assert call_desktop(mut b, 752, k.mine, k.home, "$home_doc")? == "1" && b.active == k.home
-    assert call_desktop(mut b, 2, home_doc)?.contains("회수 뒤 저장")
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "$home_doc")? == "1" && b.active == k.home
+    assert call_desktop(mut b, .OpenDocument, home_doc)?.contains("회수 뒤 저장")
 }
 
 priv fn exercise_access_loss()

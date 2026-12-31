@@ -18,19 +18,19 @@ test "an image click selects one UTF-16 unit and double click opens the original
     provide { GlyphMeasure } {
         let app = image_test_editor()
         let x = caret_box(app.layout, 3).x + app.bounds.x + 9.0
-        let e = marker_event(20, 0, x, 80.0)
+        let e = marker_event(.MouseDown, 0, x, 80.0)
         assert pointer_down(mut app, e)
         assert app.docs[1].input.saved.selection.span == (Span { start: 3, len: 1 })
-        assert app.effect == 0 && app.resizing.is_none()
+        assert app.effect == .Idle && app.resizing.is_none()
         assert pointer_down(mut app, Event { a: 2, ..e })
-        assert app.effect == 201 && app.payload == "57346"
+        assert app.effect == .OpenToken && app.payload == "57346"
         app.writable = false
-        assert attachment_menu(mut app, marker_event(36, 0, x, 80.0))
-        assert app.effect == 205
+        assert attachment_menu(mut app, marker_event(.ContextMenu, 0, x, 80.0))
+        assert app.effect == .AttachmentMenu
         let .Ok(menu) = try std.json.decode<AttachmentMenu>(app.payload) else { assert false; return }
         assert !menu.writable && menu.image && menu.automatic
         assert mark_input(mut app.docs[1].input, "글", caret_at(1), caret_at(2))
-        assert !attachment_menu(mut app, marker_event(36, 0, x, 80.0))
+        assert !attachment_menu(mut app, marker_event(.ContextMenu, 0, x, 80.0))
     }
 }
 
@@ -38,7 +38,7 @@ test "resize preview affects just the grabbed occurrence and a cancelled drag ha
     provide { GlyphMeasure } {
         let app = image_test_editor()
         let x = caret_box(app.layout, 4).x + app.bounds.x - 5.0
-        assert pointer_down(mut app, marker_event(20, 0, x, 107.5))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, 107.5))
         let .Some(drag) = app.resizing else { assert false; return }
         assert drag.target.start == 3 && drag.initial == 190 && drag.maximum == 480
         assert drag_width(drag, x - 2.0) == 190 && drag_width(drag, x + 3.0) == 193
@@ -62,7 +62,7 @@ test "a display edit preserves the selection and rejects stale tokens including 
     provide { GlyphMeasure } {
         let app = image_test_editor()
         let x = caret_box(app.layout, 3).x + app.bounds.x + 9.0
-        assert attachment_menu(mut app, marker_event(36, 0, x, 80.0))
+        assert attachment_menu(mut app, marker_event(.ContextMenu, 0, x, 80.0))
         let .Some(target) = app.attachment else { assert false; return }
         assert target.start == 3 && attachment_index(app.docs[1], target) == .Some(0)
         app.docs[1].tokens[0].session = 10
@@ -112,7 +112,7 @@ test "selected image tools stay within the pane and show one live width during a
         assert readonly.buttons.len() == 2 && readonly.buttons[1] == "•••"
         app.writable = true
         let x = caret_box(app.layout, 4).x + app.bounds.x - 5.0
-        assert pointer_down(mut app, marker_event(20, 0, x, 107.5))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, 107.5))
         let .Some(active) = image_tools(app) else { assert false; return }
         assert active.buttons.len() == 1 && active.buttons[0] == "190pt"
         app.scroll = 300.0
@@ -128,22 +128,22 @@ test "attachment form cycles three fields and resumes only the same suspended oc
         ] })
         assert select_input(mut app.docs[1].input, Span { start: 3, len: 1 })
         let .Some(target) = selected_picture(app) else { assert false; return }
-        begin_attachment_form(mut app, target, 297, 1, 0)
-        assert app.shell.query == "회의.png" && next_attachment_field(297, false) == 295
+        begin_attachment_form(mut app, target, .ImageDescription, 1, 0)
+        assert app.shell.query == "회의.png" && next_attachment_field(.ImageDescription, false) == .ImageWidth
         app.docs[0].input = field_input("한글 이미지")
-        assert focus_attachment_field(mut app, 295) && app.shell.query.is_empty()
+        assert focus_attachment_field(mut app, .ImageWidth) && app.shell.query.is_empty()
         app.docs[0].input = field_input("123")
-        assert next_attachment_field(295, false) == 296 && next_attachment_field(296, true) == 295
-        assert focus_attachment_field(mut app, 296)
+        assert next_attachment_field(.ImageWidth, false) == .ImageCaption && next_attachment_field(.ImageCaption, true) == .ImageWidth
+        assert focus_attachment_field(mut app, .ImageCaption)
         app.shell.query = "한글 설명"
         let frame = shell_frame(app.shell, 780.0, 480.0)
         let .Some(field) = frame.field else { assert false; return }
         assert field.w > 120.0 && field.y + field.h < 480.0
         let .Some(hit) = shell_hit(frame, field.x, field.y) else { assert false; return }
-        assert hit.op == 620 && hit.a == 296
+        assert hit.op == .ImageField && hit.a == .Field(.ImageCaption)
         blur_field(mut app.shell)
         assert app.shell.attachment_drafts.len() == 1 && app.shell.attachment_form.is_none()
-        begin_attachment_form(mut app, target, 297, 1, 0)
+        begin_attachment_form(mut app, target, .ImageDescription, 1, 0)
         assert app.shell.query == "한글 이미지" && app.shell.attachment_drafts.is_empty()
         let .Some(form) = app.shell.attachment_form else { assert false; return }
         assert form.fields.width == "123" && form.fields.caption == "한글 설명"

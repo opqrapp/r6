@@ -1,0 +1,165 @@
+namespace outline
+
+// Uses the timed helpers in undo_clock_tests.blood. editor_action ends every
+// event with the shell focus check, so these keys do too.
+
+priv fn focus_key(mut app: Editor, now: u64, text: str) needs { GlyphMeasure } {
+    key(mut app, now, text)
+    close_on_shell_focus(mut app)
+}
+
+test "explorer, empty area, space and header focus end the group" {
+    provide { GlyphMeasure } {
+        for scope in [1u64, 2, 4, 5] {
+            let app = undo_editor([""], 0)
+            focus_key(mut app, 1000, "a")
+            let tab = current_tab(app.shell)
+            // A click on the empty area, a Command-click on a document, a space
+            // row or a space header. None of them reflows or changes the tab.
+            if scope == 1 { explorer_select(mut app.shell, 0, 0) }
+            if scope == 2 { explorer_select(mut app.shell, 3, 4) }
+            if scope == 4 { app.shell.spaceTree.selectedSpace = 11 }
+            if scope == 5 { app.shell.spaceTree.headerOp = .SpaceHeader; app.shell.spaceTree.headerID = 11 }
+            assert explorer_scope(app) == scope && current_tab(app.shell) == tab && app.active == 1
+            close_on_shell_focus(mut app)
+            // Esc or a body click hands the keyboard back without a reflow.
+            app.shell.files.focused = false
+            clear_preview_selection(mut app.shell)
+            assert explorer_scope(app) == 0
+            focus_key(mut app, 1100, "b")
+            assert body(app) == "ab" && step(mut app, 1200, false) && body(app) == "a"
+            assert step(mut app, 1210, false) && body(app) == ""
+        }
+    }
+}
+
+test "typing beside an unfocused explorer or another window's explorer keeps the group" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        focus_key(mut app, 1000, "a")
+        focus_key(mut app, 1100, "b")
+        assert explorer_scope(app) == 0
+        focus_key(mut app, 1200, "c")
+        assert body(app) == "abc" && step(mut app, 1300, false) && body(app) == ""
+
+        // The tab typed in last is parked in another window, so its group stays open.
+        let other = undo_editor([""], 0)
+        focus_key(mut other, 1000, "a")
+        assert other.docs[1].input.group != 0
+        other.undo_tab = other.undo_tab + 100
+        explorer_select(mut other.shell, 3, 4)
+        assert explorer_scope(other) == 2
+        close_on_shell_focus(mut other)
+        assert other.docs[1].input.group != 0
+    }
+}
+
+test "moving the active tab to another pane ends the group while reordering in place keeps it" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        let first = app.shell.active
+        assert split_pane(mut app.shell, .Right)
+        reflow(mut app)
+        let moved = current_tab(app.shell)
+        assert app.shell.active != first
+        focus_key(mut app, 1000, "a")
+        // Window command 276 moves the tab with its ID and document.
+        assert relocate_tab(mut app.shell, moved, first, 0)
+        reflow(mut app)
+        assert app.shell.active == first && current_tab(app.shell) == moved && app.active == 1
+        focus_key(mut app, 1100, "b")
+        assert body(app) == "ab" && step(mut app, 1200, false) && body(app) == "a"
+        assert step(mut app, 1210, false) && body(app) == ""
+
+        let same = undo_editor([""], 0)
+        let pane = same.shell.active
+        let kept = current_tab(same.shell)
+        assert open_tab(mut same.shell, 3, pane, false) && select_tab(mut same.shell, kept)
+        reflow(mut same)
+        focus_key(mut same, 1000, "a")
+        assert relocate_tab(mut same.shell, kept, pane, 0)
+        reflow(mut same)
+        assert same.shell.active == pane && current_tab(same.shell) == kept
+        focus_key(mut same, 1100, "b")
+        assert body(same) == "ab" && step(mut same, 1200, false) && body(same) == ""
+    }
+}
+
+test "moving the typed tab to another pane and back ends the group" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        let first = app.shell.active
+        assert split_pane(mut app.shell, .Right)
+        let second = app.shell.active
+        let moved = current_tab(app.shell)
+        // A second tab keeps the second pane open while the typed tab is away.
+        assert second != first && open_tab(mut app.shell, 3, second, false) && select_tab(mut app.shell, moved)
+        reflow(mut app)
+        focus_key(mut app, 1000, "a")
+        assert relocate_tab(mut app.shell, moved, first, 0)
+        reflow(mut app)
+        assert app.shell.active == first && current_tab(app.shell) == moved
+        assert relocate_tab(mut app.shell, moved, second, 0)
+        reflow(mut app)
+        assert app.shell.active == second && current_tab(app.shell) == moved && app.active == 1
+        focus_key(mut app, 1100, "b")
+        assert body(app) == "ab" && step(mut app, 1200, false) && body(app) == "a"
+        assert step(mut app, 1210, false) && body(app) == ""
+    }
+}
+
+test "control, settings, overlay and menu focus end the group" {
+    provide { GlyphMeasure } {
+        for focus in [0u64, 1, 2, 3, 4, 5] {
+            let app = undo_editor([""], 0)
+            focus_key(mut app, 1000, "a")
+            let tab = current_tab(app.shell)
+            let sidebar = app.shell.sidebar
+            let field = app.shell.field
+            let frame = shell_frame(app.shell, 780.0, 480.0)
+            // F6 moves to the first control group and Command-comma focuses
+            // settings. Overlays, pane menus and the account menu take the keys.
+            if focus == 0 { assert move_stop(mut app.shell.controls, frame.parts, .ControlNextGroup) }
+            if focus == 1 { focus_settings(mut app.shell) }
+            if focus == 2 { app.shell.sidebar = 11 }
+            if focus == 3 { app.shell.field = .CreateWorkspace }
+            if focus == 4 { app.shell.menu.mode = .Select }
+            if focus == 5 { app.shell.account_menu = 1 }
+            assert focus > 1 || app.shell.controls.active
+            assert current_tab(app.shell) == tab && app.active == 1 && app.docs[1].input.group != 0
+            close_on_shell_focus(mut app)
+            assert app.docs[1].input.group == 0
+            // Esc hands the keyboard back to the body without a reflow.
+            app.shell.controls.active = false
+            app.shell.sidebar = sidebar
+            app.shell.field = field
+            app.shell.menu.mode = .Idle
+            app.shell.account_menu = 0
+            focus_key(mut app, 1100, "b")
+            assert body(app) == "ab" && step(mut app, 1200, false) && body(app) == "a"
+            assert step(mut app, 1210, false) && body(app) == ""
+        }
+    }
+}
+
+test "a side panel that is only shown or another window's controls keep the group" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        focus_key(mut app, 1000, "a")
+        // Settings shown without control focus leaves the keys in the body.
+        app.shell.sidebar = 6
+        assert !app.shell.controls.active && !overlay_mode(app.shell) && explorer_scope(app) == 0
+        focus_key(mut app, 1100, "b")
+        assert body(app) == "ab" && step(mut app, 1200, false) && body(app) == ""
+
+        // A notification repaints another window whose settings and menu hold
+        // the keys. The tab typed in is not there, so its group stays open.
+        let other = undo_editor([""], 0)
+        focus_key(mut other, 1000, "a")
+        other.undo_tab = other.undo_tab + 100
+        focus_settings(mut other.shell)
+        other.shell.menu.mode = .Select
+        close_on_shell_focus(mut other)
+        assert other.docs[1].input.group != 0
+    }
+}

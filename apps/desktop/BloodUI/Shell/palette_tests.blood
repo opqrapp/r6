@@ -9,14 +9,57 @@ test "the command palette filters image and link actions using the originating e
     app.shell.palette = palette_context(app)
     assert app.shell.palette.attach && !app.shell.palette.link && !app.shell.palette.image
     let rows = palette_matches(app.shell)
-    assert rows.len() >= 8 && rows[6].op == 186 && rows[7].op == 150
-    for row in rows { assert row.op != 113 && row.op != 621 && row.op != 622 && row.op != 148 }
+    assert rows.len() >= 8 && rows[6].op == .AttachFile && rows[7].op == .AddComment
+    for row in rows { assert row.op != .Palette && row.op != .ImageSettings && row.op != .PasteImage && row.op != .EditLink }
     app.shell.palette.paste = true
-    assert palette_matches(app.shell)[7].op == 622
+    assert palette_matches(app.shell)[7].op == .PasteImage
     explorer_select(mut app.shell, 3, 0)
-    for row in palette_matches(app.shell) { assert row.op != 115 && row.op != 142 && row.op != 144 }
+    for row in palette_matches(app.shell) { assert row.op != .NewDocument && row.op != .ImportOutline && row.op != .AddFile }
     app.shell.query = "분할"
     let matches = palette_matches(app.shell)
     assert matches.len() == 4
-    for i in 0..4 { assert matches[i].op == 103 && matches[i].a == i }
+    let directions = [CommandArg.Right, .Down, .Left, .Up]
+    for i in 0..directions.len() { assert matches[i].op == .SplitPane && matches[i].a == directions[i] }
+}
+
+test "the palette searches by the same menu as shortcut settings" {
+    let s = shell_fixture()
+    for query in ["작업 공간 새로고침", "작업공간 새로고침"] {
+        s.query = query.clone()
+        let rows = palette_matches(s)
+        assert rows.len() == 1 && rows[0].op == .Refresh
+    }
+}
+
+test "local share panel has no shortcut gear for the unavailable sync command" {
+    let s = shell_fixture()
+    for sync in [false, true] {
+        s.shortcuts = shortcut_fixture(sync)
+        s.key_items = binding_items(s.shortcuts)
+        s.query = if sync { "파일 공유" } else { "작업 공간 공유" }
+        let rows = palette_matches(s)
+        assert rows.len() == 1 && rows[0].op == .Sidebar && rows[0].a == .Sharing
+        assert command_binding(s, rows[0]).is_some() == sync
+    }
+}
+
+test "palette titles select the same direction, paragraph style and sidebar tool" {
+    let rows = palette_actions()
+    for (title, op, arg) in [
+        ("위 패널에 초점", CommandOp.FocusDirection, CommandArg.Up),
+        ("위로 패널 이동", .MoveDirection, .Up),
+        ("아래로 크기 조절", .ResizeDirection, .Down),
+        ("서식   제목 6", .SetStyle, .Heading6),
+        ("서식   완료", .SetStyle, .CompletedTask),
+        ("웹 게시 보기", .Sidebar, .Publishing),
+        ("접속자 및 열람 기록", .Sidebar, .Readers)
+    ] {
+        let count = 0u64
+        for row in rows {
+            if row.title != title { continue }
+            assert row.op == op && row.a == arg
+            count += 1
+        }
+        assert count == 1
+    }
 }

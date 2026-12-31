@@ -1,0 +1,28 @@
+namespace outline
+
+test "only live windows, kept layouts and unfinished edits retain their handles" {
+    provide { GlyphMeasure } {
+        let app = organization_app()
+        let window = create_window(mut app)
+        assert window != 0 && show_window(mut app, window)
+        assert install_organization(mut app, organization_catalog(9, 13, 0))
+        assert tab_count(app.shell) == 0
+        assert show_window(mut app, 0)
+        let open = retained_handles(mut app)
+        assert open.contains(11) && open.contains(13)
+        assert show_window(mut app, window)
+        assert install_organization(mut app, organization_catalog(10, 0, 0))
+        assert show_window(mut app, 0)
+        let kept = retained_handles(mut app)
+        assert kept.contains(13) && !kept.contains(0)
+        let .Some(index) = window_index(app, window) else { assert false; return }
+        let _ = app.windows.try_remove(index)
+        forget_window(mut app, window)
+        app.docs.push(Buffer { id: 77, input: field_input("아직 저장하지 않은 문서") })
+        app.docs[1].input.version = 1
+        let closed = retained_handles(mut app)
+        assert closed.contains(11) && !closed.contains(13) && closed.contains(77)
+        app.docs[1].saved = 1
+        assert !retained_handles(mut app).contains(77)
+    }
+}

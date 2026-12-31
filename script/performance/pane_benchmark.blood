@@ -40,7 +40,7 @@ pub fn bench_step(h: u64, op: u64) -> u64 {
             let prior = app.active
             match op {
                 0 => {
-                    if !split_pane(mut app.shell, 0) { return 0 }
+                    if !split_pane(mut app.shell, .Right) { return 0 }
                     let pane = app.shell.active
                     if !open_tab(mut app.shell, 3, pane, false) { return 0 }
                 }
@@ -49,7 +49,7 @@ pub fn bench_step(h: u64, op: u64) -> u64 {
                     if !focus_pane(mut app.shell, target) { return 0 }
                 }
                 2 => { if !swap_panes(mut app.shell, i, 1-i) { return 0 } }
-                3 => { if !shell_command(mut app.shell, 104, 0, 0) { return 0 } }
+                3 => { if !shell_command(mut app.shell, .ZoomPane, .None, .None) { return 0 } }
                 4 => {
                     let index = app.active
                     let end = app.layout.length

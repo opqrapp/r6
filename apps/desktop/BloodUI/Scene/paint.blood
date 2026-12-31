@@ -18,21 +18,26 @@ priv fn scene_commands(app: Editor) -> Vec<Draw> {
     }
     let frame = shell_frame(app.shell, app.width, app.height)
     let out = std.mem.take(mut frame.draws)
-    let show = app.scroll_ticks > 0 || (app.shell.system_scroll && app.classic_scroll)
+    let show = scrollbars_shown(app)
     if frame.peek is .Some(rect) {
         if app.shell.find.peek is .Some(p) {
             draw_find_page(mut out, p, rect, show)
         }
     }
     for sheet in app.others {
+        let top = sheet_scroll_top(app.shell, sheet)
+        let first = out.len()
         if sheet.local is .Some(input) {
             draw_page(mut out, input, sheet.layout, sheet.bounds,
-                      sheet.bounds.x, sheet.scroll, false, false, false, show)
-            continue
+                      sheet.bounds.x, sheet.scroll, false, false, false, show, top)
+        } else {
+            draw_page(mut out, app.docs[sheet.index].input, sheet.layout, sheet.bounds,
+                      sheet.bounds.x, sheet.scroll, false, false, false, show, top)
         }
-        let first = out.len()
-        draw_page(mut out, app.docs[sheet.index].input, sheet.layout, sheet.bounds,
-                  sheet.bounds.x, sheet.scroll, false, false, false, show)
+        if sheet.pane == app.shell.active && document_finding(app.shell) {
+            let search: view DocumentFind = app.shell.doc_find
+            draw_find_marks(mut out, sheet.layout, sheet.bounds, sheet.scroll, search.matches, search.selected, search.folded)
+        }
         if sheet.pane == app.shell.active && app.shell.attachment_form.is_some() {
             let tint = SYNTAX_PAIR | (0x364960u64 << 24) | 0xc0d0e1
             for i in first..out.len() {
@@ -45,7 +50,7 @@ priv fn scene_commands(app: Editor) -> Vec<Draw> {
         draw_page(mut out, app.docs[app.active].input, app.layout, app.bounds,
                   origin_x(app), app.scroll, app.focused && !app.shell.controls.active && (app.active == 0 || !overlay_mode(app.shell)), app.blink && app.docs[app.active].parked.is_none(), app.active == 0, show)
         if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
-        if app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) || (overlay_mode(app.shell) && app.active == 0) {
+        if document_finding(app.shell) || app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) || (overlay_mode(app.shell) && app.active == 0) {
             for i in first..out.len() { out[i].floating = true }
         }
     }

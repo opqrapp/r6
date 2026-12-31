@@ -64,8 +64,8 @@ priv fn begin_caret(mut motion: EditorMotion, old: Option<Box>, target: Option<B
         motion.caret = CaretMotion { click: .Some(motion.now) }
         return
     }
-    let typing = e.op == 3 || e.op == 12 || e.op == 13 || e.op == 25
-    let moving = e.op == 14 || e.op == 23 || e.op == 49
+    let typing = e.op == .Insert || e.op == .DeleteBackward || e.op == .DeleteForward || e.op == .DeleteTo
+    let moving = e.op == .Move || e.op == .VisualMove || e.op == .SelectRelative
     if !typing && !moving {
         motion.caret = CaretMotion {}
         return
@@ -76,7 +76,7 @@ priv fn begin_caret(mut motion: EditorMotion, old: Option<Box>, target: Option<B
     let dx = from.x - to.x
     let dy = from.y - to.y
     if dx == 0.0 && dy == 0.0 { return }
-    let vertical = e.op == 23 && e.a < 2
+    let vertical = vertical_move(e)
     if std.f64.abs(dy) > to.h * 0.5 && (typing || (!vertical && std.f64.abs(dx) > 48.0)) {
         motion.caret = CaretMotion {}
         return

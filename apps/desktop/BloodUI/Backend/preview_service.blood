@@ -62,10 +62,10 @@ priv fn finish_preview_read(mut b: Backend, space: Workspace, mut job: PreviewRe
     job.result = .Some(SpacePreview { entries: result })
 }
 
-priv fn sidebar_preview(mut b: Backend, op: u64, key: u64, window: u64) -> str
+priv fn sidebar_preview(mut b: Backend, op: StoreOp, key: u64, window: u64) -> str
     needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
     let scope = "$window:$key"
-    if op == 646 && key == 0 {
+    if op == .CancelSpacePreview && key == 0 {
         // Key zero closes every preview this window opened, including a closed window's.
         let prefix = "$window:"
         for name in b.previews.keys() {
@@ -74,16 +74,16 @@ priv fn sidebar_preview(mut b: Backend, op: u64, key: u64, window: u64) -> str
         }
         return ""
     }
-    if op == 644 || op == 646 {
+    if op == .StartSpacePreview || op == .CancelSpacePreview {
         if b.previews.remove(scope) is .Some(old) && old.job != 0 { worker_cancel(old.job) }
-        if op == 646 { return "" }
+        if op == .CancelSpacePreview { return "" }
     }
     let space = b.spaces[space_index(b, key)?].clone()
     if space.key == b.active || space.recovery { fail invalid_entry() }
     org_check(b, space)?
     // Without a workspace the window is bound by its chosen organization alone. Recheck the membership.
     if b.active == 0 && org_scoped(b) && org_member(b.profile, space.org).is_none() { fail lost_org_issue() }
-    if op == 644 {
+    if op == .StartSpacePreview {
         if space.remote.is_empty() { fail Issue { message: "등록 대기 중 · 메뉴에서 다시 시도하세요." } }
         let job = PreviewRead { job: 0, space: key, revision: b.access_revision }
         if b.offline || space.db != 0 {
@@ -132,12 +132,12 @@ priv fn matches_preview(old: WorkspaceEntry, item: WorkspaceEntry) -> bool {
 priv fn resolve_preview(b: Backend, query: PanelRequest, space: Workspace) -> PanelState
     needs { Disk, SQLite } fails { Issue } {
     let id = find_number(query.text)?
-    if query.command == 255 { require_write(space, true)? }
-    if id == 0 && query.command == 255 { return PanelState { switched: true } }
+    if query.command == .ActivateSpace { require_write(space, true)? }
+    if id == 0 && query.command == .ActivateSpace { return PanelState { switched: true } }
     let old = preview_snapshot(b, space.key, query.window, id)?
     let item = backend_entry(b, space, id)?
     if !matches_preview(old, item) { fail revision_conflict() }
-    if query.command == 255 {
+    if query.command == .ActivateSpace {
         if b.editing.contains(id) { fail revision_conflict() }
         return PanelState { switched: true, activatedItem: id }
     }

@@ -128,8 +128,8 @@ test "a relogin of the same account closes only clean tabs it lost and keeps uns
             next.organizationChoices.clear()
             for choice in organization_choices() { if choice.id != 9 { next.organizationChoices.push(choice.clone()) } }
             // The clean tab of 2 closes, then the clean layout kept in 9 goes.
-            expect_store(19, 0, 0, "[3,21]")
-            expect_store(19, 0, 0, "[3]")
+            expect_store(.RetainOpen, 0, .None, "[3,21,11,13]")
+            expect_store(.RetainOpen, 0, .None, "[3,11]")
             let .Some(resumed) = resume_session(mut app, std.json.encode(next)) else { assert false; return }
             assert resumed && StoreScript.finish() == 0
             assert local_tab(app.windows[p].shell, 2) == 0 && buffer_index(app, 2).is_none()

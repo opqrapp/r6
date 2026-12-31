@@ -38,25 +38,25 @@ priv fn exercise_followed_request()
     // Window 1 enters the team, keeps a notes document open and shows the plan.
     assert window_choice(mut b, 1, ours, notes_key)?.switched && b.active == notes_key
     let noted = read_close_document(mut b, "기록 문서")?
-    assert call_desktop(mut b, 752, ours, plan_key, "0")? == "1"
+    assert call_desktop(mut b, .BindWindow, ours, .Value(plan_key), "0")? == "1"
     let planned = read_close_document(mut b, "계획 문서")?
     // Window 2 shares the plan document (panel 8). A transfer waits for its server.
     b.auth.remote = OrganizationSession { changing: true, access: b.access_revision, space: plan_key,
-                                          org: org_bound(b), document: planned, panel: 8 }
+                                          org: org_bound(b), document: planned, panel: .Some(.Sharing) }
     b.auth.transfer.waiting = 1.0
     // Window 1 follows its tab into the notes workspace. Only the transfer stops.
-    let catalog = read_catalog(call_desktop(mut b, 60, noted)?)?
+    let catalog = read_catalog(call_desktop(mut b, .FollowTab, noted)?)?
     assert catalog.activeSpace == notes_key && catalog.selected == noted && b.active == notes_key
     assert b.auth.remote.changing && b.auth.remote.space == plan_key && b.auth.remote.document == planned
-    assert b.auth.remote.panel == 8 && !transfer_active(b)
+    assert b.auth.remote.panel == .Some(.Sharing) && !transfer_active(b)
     // Window 2's binding finds its change again. Until it answers, the service refuses other requests.
-    assert call_desktop(mut b, 752, ours, plan_key, "$planned")? == "1" && b.active == plan_key
+    assert call_desktop(mut b, .BindWindow, ours, .Value(plan_key), "$planned")? == "1" && b.active == plan_key
     assert b.auth.remote.changing && b.auth.remote.document == planned
     assert (try window_choice(mut b, 1, mine, home_key)) is .Err(_)
     // Once it answered, a switch of organization still ends its session.
     b.auth.remote.changing = false
     assert window_choice(mut b, 1, mine, home_key)?.switched && b.active == home_key
-    assert b.auth.remote.document == 0 && b.auth.remote.panel == 0
+    assert b.auth.remote.document == 0 && b.auth.remote.panel.is_none()
 }
 
 test "following a tab into another workspace keeps another window's organization change and stops a transfer" {

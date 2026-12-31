@@ -54,7 +54,7 @@ test "windows of different organizations keep their own catalog, favorites and a
 
 test "a window returning to an organization gets its own tabs, split and focus back" {
     let app = organization_app()
-    assert shell_command(mut app.shell, 100, 3, 0) && split_pane(mut app.shell, 0)
+    assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None) && split_pane(mut app.shell, .Right)
     let panes = app.shell.panes.len()
     let focus = current_tab(app.shell)
     let tabs = tab_count(app.shell)
@@ -135,7 +135,7 @@ test "a switch waits for transfer reviews and unresolved saves" {
 
 test "each organization's workspace stores only the windows that show it" {
     let app = organization_app()
-    assert shell_command(mut app.shell, 100, 3, 0)
+    assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
     let moved = current_tab(app.shell)
     let window = create_window(mut app)
     assert move_between_windows(mut app, moved, window, 0, 0)
@@ -170,25 +170,25 @@ test "an explorer in another organization's window never offers a drop target" {
     explorer_select(mut app.shell, 3, 4)
     let g = press_file(mut app, 3)
     let f = receiving_frame(mut app)
-    let e = window_drag_event(app, tree_row(f, 665, 1))
+    let e = window_drag_event(app, tree_row(f, .PreviewCollection, 1))
     assert explorer_drag_event(mut app, e) == .Some(true) && app.shell.files.drag.target.is_some()
     app.windows[0].shell.catalog.activeOrganization = 9
     assert !can_receive_drag(app, 0)
     let _ = explorer_drag_event(mut app, e)
     assert app.shell.files.drag.target.is_none()
-    assert receiving_review(mut app, g, Event { op: 22, ..e }).is_none()
+    assert receiving_review(mut app, g, Event { op: .MouseUp, ..e }).is_none()
 }
 
 // Comments on document 2 are open with their list scrolled.
 priv fn open_comment_rows(mut s: Shell) {
     s.sidebar = 7
-    s.rows = [PanelRow { title: "댓글", detail: "오늘 할 일", op: 150, a: 2 }]
+    s.rows = [PanelRow { title: "댓글", detail: "오늘 할 일", op: .AddComment, a: .Value(2) }]
     s.offset = 1
 }
 
 test "a returning window drops pins and panel rows of a workspace or document gone meanwhile" {
     let app = organization_app()
-    app.shell.pins = [PanelRow { title: "가지", detail: "오늘 할 일", op: 601, a: 2, b: 42 }]
+    app.shell.pins = [PanelRow { title: "가지", detail: "오늘 할 일", op: .OpenBranchPin, a: .Value(2), b: .Value(42) }]
     open_comment_rows(mut app.shell)
     let focus = current_tab(app.shell)
     let tabs = tab_count(app.shell)

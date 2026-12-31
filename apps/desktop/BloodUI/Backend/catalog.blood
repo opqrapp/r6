@@ -77,6 +77,11 @@ priv fn explorer_spaces(mut b: Backend, org: str) -> Vec<ExplorerSpace> {
 }
 
 priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Disk, Defaults } fails { Issue } {
+    if role_pending(b) {
+        // The scene keeps the already loaded tabs when this read fails.
+        b.changed = false
+        fail pending_role_issue()
+    }
     if b.active == 0 && b.phase == "ready" && org_scoped(b) { return org_catalog(mut b) }
     let space = current_space(b)?
     let scope = if org_scoped(b) { space.org.clone() } else { "" }
@@ -131,6 +136,7 @@ priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Di
 }
 
 priv fn backend_entry(b: Backend, space: Workspace, handle: u64) -> WorkspaceEntry needs { Disk, SQLite } fails { Issue } {
+    if b.library.pending_roles.contains(space.org) { fail pending_role_issue() }
     if space_for(b, handle) != space.key { fail invalid_entry() }
     let id = uuid_for(b, handle)
     for item in db_explorer_entries(space)? { if item.id == id { return item.clone() } }

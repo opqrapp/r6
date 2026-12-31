@@ -17,7 +17,7 @@ priv fn logout_fixture() -> Editor needs { GlyphMeasure } {
     app.docs.push(Buffer { id: 21, input: ready_input("회의록") })
     app.shell.catalog.account = "logout@example.invalid"
     app.shell.catalog.badge = AccountBadge { key: "logout", name: "파도", initial: "파" }
-    assert account_page(mut app.shell, 0) && account_page(mut app.shell, 4)
+    assert account_page(mut app.shell, .AccountMenu) && account_page(mut app.shell, .ConfirmLogout)
     assert app.shell.account_menu == 4 && current_account(app.shell)
     assert foreign_document(app, 21) && local_tab(app.windows[0].shell, 21) != 0
     app

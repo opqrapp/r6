@@ -33,7 +33,7 @@ main과 Blood를 별도 체크아웃에서 빌드해 각각 새 개인 작업 �
 | 한 문서를 여러 탭에서 다른 위치로 스크롤한 뒤 다시 연다. | [위치 기록](Scene/pane_locations.blood)에 선택, 스크롤, 접기, 집중과 완료 숨김 상태를 탭별로 담는다. 문서 식별자와 저장 버전을 확인한다. | [배치 검사](Scene/pane_location_tests.blood)와 [저장소 검사](Tests/Integration/desktop_saves.blood)에서 삭제·변경된 문서의 위치를 다른 문서에 적용하지 않는지 확인했다. |
 | 문서 보존 | 일반 문서로 생성하며 탭을 닫아도 유지된다. | [탭 닫기](Scene/closed_tabs.blood) · [SQLite 검사](Tests/WorkspaceDriver.m) |
 | C를 편집하다 비활성 A의 문서를 B로 끌고 검토를 취소한다. | [전송 계획](Account/transfer_plan.blood)을 준비할 때 A로 전환하지 않는다. [다른 창의 탐색기](Scene/explorer_windows.blood)에서 ⌥와 임시 펼침을 다시 계산한다. | [비활성 전송 검사](Tests/Integration/account_drop_checks.blood)와 [창 사이 드롭 검사](Scene/explorer_windows_tests.blood)에서 선택 유지, 권한 변경, 대상 소멸과 취소를 확인했다. |
-| 단축키에서 `pane.`을 검색하고 ↓를 누른다. 키를 기록하다 다른 창으로 이동한 뒤 돌아온다. | [행 높이](Shell/shortcut_table.blood)와 선택 범위에 명령 ID를 반영한다. [키 기록](Scene/shortcut_drafts.blood)은 다시 기록을 누를 때까지 멈춘다. 두 키를 입력한 뒤 ⇧Tab으로 조건을 편집한다. | [키 입력 검사](Scene/shortcut_rows_tests.blood)와 캡처 6~7, 11~14번. 멈춘 상태에서 X와 Return을 보내도 첫 키가 유지된다. |
+| 단축키에서 `pane.`을 검색하고 ↓를 누른다. 키를 기록하다 다른 창으로 이동한 뒤 돌아온다. | 저장된 적용 조건이 있으면 [명령 아래에 적용 위치를 표시한다](Shell/shortcut_table.blood). [키 기록](Scene/shortcut_drafts.blood)은 다시 기록을 누를 때까지 멈춘다. 다시 입력하면 후보가 교체된다. | [키 입력 검사](Scene/shortcut_rows_tests.blood)와 이전 화면 캡처 6~7, 11~14번. 멈춘 상태에서 X와 Return을 보내도 기존 후보가 유지된다. |
 
 ## 탐색기와 설정에서 줄인 차이
 

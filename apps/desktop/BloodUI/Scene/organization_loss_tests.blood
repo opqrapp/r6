@@ -35,8 +35,9 @@ priv extern service StoreScript {
     fn reply(data: [u8]) -> bool = "dp_store_reply";
 }
 
-priv fn expect_store(op: u64, id: u64, parent: u64, data: str) needs { StoreScript } {
-    assert StoreScript.expect(op, id, parent, std.bytes.of_str(data))
+priv fn expect_store(op: StoreOp, id: u64, arg: StoreArg, data: str) needs { StoreScript } {
+    let .Some(parent) = store_argument_code(arg) else { assert false; return }
+    assert StoreScript.expect(store_code(op), id, parent, std.bytes.of_str(data))
 }
 
 // The call listed last answers with data, at most 256 bytes, instead of nothing.
@@ -46,19 +47,19 @@ priv fn reply_store(data: str) needs { StoreScript } {
 
 // Each window drops its search preview (641) and the ticket of its search (52).
 priv fn expect_search_cancel(window: u64) needs { StoreScript } {
-    expect_store(641, 0, 5, "")
-    expect_store(52, window, 0, "")
+    expect_store(.CancelPreview, 0, .Value(5), "")
+    expect_store(.CancelSearch, window, .Cancel(.Clear), "")
 }
 
 // What a window read in the personal workspace: a search with a preview on its
 // way, the inbox, comments on the selected document and a pinned branch.
 priv fn read_workspace(mut s: Shell) {
-    assert shell_command(mut s, 109, 7, 0) && s.sidebar == 7
-    s.rows = [PanelRow { title: "댓글", detail: "A팀 인용문", op: 151, a: 9 }]
-    s.inbox = [PanelRow { title: "비밀 계획", detail: "A팀 인용문", op: 170, a: 7 }]
-    s.pins = [PanelRow { title: "오늘 할 일", detail: "고정한 가지", op: 607, a: 2, b: 1 }]
+    assert shell_command(mut s, .Sidebar, .Comments, .ToggleTool) && s.sidebar == 7
+    s.rows = [PanelRow { title: "댓글", detail: "A팀 인용문", op: .Reply, a: .Value(9) }]
+    s.inbox = [PanelRow { title: "비밀 계획", detail: "A팀 인용문", op: .OpenThread, a: .Value(7) }]
+    s.pins = [PanelRow { title: "오늘 할 일", detail: "고정한 가지", op: .OpenPin, a: .Value(2), b: .Value(1) }]
     s.find.options.term = "비밀"
-    s.find.rows = [PanelRow { title: "오늘 할 일", detail: "비밀 계획", op: 510, a: 0, b: 5 }]
+    s.find.rows = [PanelRow { title: "오늘 할 일", detail: "비밀 계획", op: .FindResult, a: .None, b: .Value(5) }]
     s.find.identities = ["2:1"]
     s.find.ticket = 5
     s.find.fetching = .Some(0)
@@ -92,21 +93,21 @@ test "a lost workspace or comparison copy takes what its windows read there but 
             if copy { app.shell.catalog.activeSpace = 0 }
             let parked = create_window(mut app)
             assert parked != 0 && show_window(mut app, parked)
-            assert shell_command(mut app.shell, 100, 2, 0)
+            assert shell_command(mut app.shell, .OpenDocument, .Value(2), .None)
             read_workspace(mut app.shell)
             assert show_window(mut app, 0)
-            assert shell_command(mut app.shell, 100, 3, 0)
+            assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
             let typing = ready_input("본문")
             assert mark_input(mut typing, "ㅎ", caret_at(1), caret_at(u64.MAX))
             app.docs.push(Buffer { id: 3, input: typing })
             read_workspace(mut app.shell)
             let data = lost_catalog(app, if copy { 0u64 } else { 11u64 })
             // Previews of the lost workspace go; a comparison copy keeps its list.
-            if !copy { expect_store(646, 0, 0, ""); expect_store(646, 0, parked, "") }
+            if !copy { expect_store(.CancelSpacePreview, 0, .None, ""); expect_store(.CancelSpacePreview, 0, .Value(parked), "") }
             expect_search_cancel(0)
             expect_search_cancel(parked)
             // Only the live window's clean tab closed, unless both share the copy.
-            expect_store(19, 0, 0, if copy { "[3]" } else { "[3,2]" })
+            expect_store(.RetainOpen, 0, .None, if copy { "[3]" } else { "[3,2,11]" })
             assert apply_catalog(mut app, data, false, false, true)
             assert StoreScript.finish() == 0
             assert forgot_results(app.shell) && app.shell.inbox.is_empty() && app.shell.pins.is_empty()
@@ -124,8 +125,8 @@ test "a lost workspace or comparison copy takes what its windows read there but 
             // Entered, it binds to a gone workspace ("2") and reads the list again: its clean tab closes.
             assert show_window(mut app, parked) && app.shell.favorites == [3]
             if local_tab(app.shell, 2) != 0 {
-                expect_store(646, 0, parked, "")
-                expect_store(19, 0, 0, "[3]")
+                expect_store(.CancelSpacePreview, 0, .Value(parked), "")
+                expect_store(.RetainOpen, 0, .None, "[3]")
                 assert apply_catalog(mut app, data, false, false, true)
                 assert StoreScript.finish() == 0
             }
@@ -145,14 +146,14 @@ test "an ordinary refresh, a move inside the organization or a new workspace kee
         // Only the workspace previews are read again; the search is never cancelled.
         let moved = app.shell.catalog.clone()
         moved.activeSpace = 12
-        expect_store(646, 0, 0, "")
+        expect_store(.CancelSpacePreview, 0, .None, "")
         assert apply_catalog(mut app, std.json.encode(moved), false, false, true)
         assert StoreScript.finish() == 0
         // Pinned branches and favorites stay with the workspace left.
         assert app.shell.pins.is_empty() && app.shell.favorites.is_empty()
         let grown = app.shell.catalog.clone()
         grown.spaces.push(ExplorerSpace { id: 14, organization: 8, group: "개인", name: "새 공간", canTransfer: true })
-        expect_store(646, 0, 0, "")
+        expect_store(.CancelSpacePreview, 0, .None, "")
         assert apply_catalog(mut app, std.json.encode(grown), false, false)
         assert StoreScript.finish() == 0
         assert app.shell.find.rows.len() == 1 && app.shell.find.ticket == 5 && app.shell.find.fetching.is_some()
@@ -170,7 +171,7 @@ test "another workspace going away takes only the results, and another organizat
         assert other != 0 && show_window(mut app, other)
         assert install_organization(mut app, organization_catalog(9, 13, 21))
         app.shell.find.options.term = "회의"
-        app.shell.find.rows = [PanelRow { title: "회의록", op: 510, a: 0, b: 6 }]
+        app.shell.find.rows = [PanelRow { title: "회의록", op: .FindResult, a: .None, b: .Value(6) }]
         app.shell.find.ticket = 6
         assert show_window(mut app, 0)
         read_workspace(mut app.shell)
@@ -179,7 +180,7 @@ test "another workspace going away takes only the results, and another organizat
         assert next.spaces[1].id == 12
         let _ = next.spaces.try_remove(1)
         // Only this window's previews and search go; the other window sends nothing.
-        expect_store(646, 0, 0, "")
+        expect_store(.CancelSpacePreview, 0, .None, "")
         expect_search_cancel(0)
         assert apply_catalog(mut app, std.json.encode(next), false, false, true)
         assert StoreScript.finish() == 0

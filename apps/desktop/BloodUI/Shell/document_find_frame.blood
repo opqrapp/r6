@@ -1,0 +1,95 @@
+namespace outline
+
+priv fn document_find_height(s: Shell) -> f64 {
+    if !document_finding(s) { return 0.0 }
+    let height = if s.doc_find.expanded { 60.0 } else { 34.0 }
+    if !s.doc_find.notice.is_empty() || !s.doc_find.scope.is_empty() { height += 16.0 }
+    height
+}
+
+// A 150pt split leaves 88pt below its tabs and path. Borrow the path row
+// first, then tighten both controls only if a full heading still cannot fit.
+priv fn document_find_size(s: Shell, bounds: Box) -> (f64, f64) {
+    let height = document_find_height(s)
+    if s.file || height == 0.0 { return (height, height) }
+    let heading = row_height(s.font, row_font(s.font, 1), 1)
+    if bounds.h >= 116.0 && bounds.h >= height + heading { return (height, height) }
+    if height - 26.0 + heading > bounds.h { height -= 12.0 }
+    (height, height - 26.0)
+}
+
+priv fn document_find_clearance(s: Shell, bounds: Box) -> f64 {
+    document_find_size(s, bounds).1
+}
+
+priv fn document_find_field(mut f: ShellFrame, s: Shell, r: Box, value: str, replace: bool) {
+    let active = document_find_field_active(s, replace)
+    let name = if replace { "바꿀 내용" } else { "찾기" }
+    fill_shell(mut f, r, if active { FOCUS } else { BORDER }, 5.0)
+    fill_shell(mut f, inset_box(r, if active { 1.5 } else { 1.0 }), CANVAS, 4.0)
+    let text = area(r.x + 8.0, r.y, r.w - 16.0, r.h)
+    if active { f.field = .Some(inset_box(r, 2.0)) }
+    if (active && s.query.is_empty()) || (!active && value.is_empty()) { caption(mut f, text, name, 13.0, MUTED, false, false) }
+    else if !active { caption(mut f, text, value, 13.0, INK, false, false) }
+    part(mut f, document_find_hit_target(r, if replace { .FocusReplace } else { .FocusFind }), name, BUTTON, active, true)
+}
+
+priv fn compact_find_notice(notice: str) -> str {
+    if notice == FIND_REPLACED_LAST { return "교체 끝" }
+    if notice == FIND_CONFIRM_DELETE { return "일치 삭제 클릭" }
+    if notice == FIND_INVALID_RANGE { return "서식·경계 확인" }
+    if notice == FIND_STALE { return "원문 변경 ↑↓" }
+    if notice == FIND_READ_ONLY { return "편집 불가" }
+    notice.clone()
+}
+
+priv fn draw_document_find(mut f: ShellFrame, s: Shell, bounds: Box) {
+    let search: view DocumentFind = s.doc_find
+    let width = std.f64.min(330.0, bounds.w - 12.0)
+    let (height, clearance) = document_find_size(s, bounds)
+    let compact = height < document_find_height(s)
+    let y0 = bounds.y + clearance - height + 2.0
+    let box = area(bounds.x + bounds.w - width - 6.0, y0, width, height - 4.0)
+    let first = f.draws.len()
+    f.hits.push(document_find_hit_target(box, .Background))
+    raised_surface(mut f, box, 7.0, POPOVER)
+    let left = box.x + 3.0
+    let right = box.x + box.w - 3.0
+    let y = box.y + if compact { 2.0 } else { 3.0 }
+    let row = if compact { 20.0 } else { 24.0 }
+    let toggle = document_find_hit_target(area(left, y, 22.0, row), .ToggleReplace)
+    let icon = if search.expanded { "chevron.down" } else { "chevron.right" }
+    pane_button(mut f, toggle, icon, if search.expanded { "바꾸기 접기" } else { "바꾸기 펼치기" }, 12.0, false)
+    let count = if search.term.is_empty() { "" } else { "${search.ordinal} / ${search.total}" }
+    let length = std.f64.clamp(count.len().to_f64() * 6.5 + 8.0, 48.0, 86.0)
+    let counter = area(right - 66.0 - length, y, length, row)
+    let term = area(left + 22.0, y, counter.x - left - 22.0, row)
+    document_find_field(mut f, s, term, search.term, false)
+    caption(mut f, counter, count, 11.0, SECONDARY, false, true)
+    let previous = document_find_hit_target(area(right - 66.0, y, 22.0, row), .Previous)
+    let next = document_find_hit_target(area(right - 44.0, y, 22.0, row), .Next)
+    let close = document_find_hit_target(area(right - 22.0, y, 22.0, row), .Close)
+    pane_button(mut f, previous, "arrow.up", "이전 찾기", 13.0, false)
+    pane_button(mut f, next, "arrow.down", "다음 찾기", 13.0, false)
+    pane_button(mut f, close, "xmark", "찾기 닫기", 11.0, false)
+    if search.expanded {
+        let input = area(term.x, y + row + 2.0, right - 70.0 - term.x, row)
+        document_find_field(mut f, s, input, search.replacement, true)
+        let apply = document_find_hit_target(area(right - 66.0, input.y, 66.0, row), .ReplaceOne)
+        let title = if search.replacement.is_empty() { "일치 삭제" } else { "바꾸기" }
+        let enabled = search.writable && search.ordinal != 0
+        font_button(mut f, apply, title, enabled)
+    }
+    let status_h = if compact { 14.0 } else { 16.0 }
+    let status = area(left + 1.0, box.y + box.h - status_h - 2.0, right - left - 2.0, status_h)
+    if search.notice.is_empty() {
+        caption(mut f, status, search.scope, 11.0, SECONDARY, false, false)
+    } else if search.scope.is_empty() {
+        caption(mut f, status, search.notice, 11.0, INK, false, false)
+    } else {
+        let text = "${search.scope} · ${compact_find_notice(search.notice)}"
+        let size = if status.w >= 286.0 { 11.0 } else if search.writable { 10.0 } else { 9.0 }
+        caption(mut f, status, text, size, INK, false, false)
+    }
+    for i in first..f.draws.len() { f.draws[i].floating = true }
+}

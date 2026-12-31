@@ -2,22 +2,39 @@
 
 static NSPasteboardType const outlineType = @"com.opqrapp.pado.rich-text";
 
-// Shared with main_menu_state in Scene/queries.blood.
-typedef NS_OPTIONS(uint64_t, HGMenuState) {
-    HGSidebarVisible = 1 << 0,
-    HGInboxVisible = 1 << 1,
-    HGDiscussionVisible = 1 << 2,
-    HGAccountPresent = 1 << 3,
-    HGMultiplePanes = 1 << 4,
-    HGMultipleTabs = 1 << 5,
-    HGBranchPinned = 1 << 6,
-    HGNewDocument = 1 << 7,
-    HGNewCollection = 1 << 8,
-};
+static BOOL allowedInFileWindow(HGAction op) {
+    switch (op) {
+        case HGEditRow: case HGSetStyle: case HGToggleTask: case HGFold: case HGFindNext:
+        case HGInlineStyle: case HGPlaceSelection: case HGSetLanguage: case HGFocusBranch:
+        case HGSelectRelative: case HGAddSibling: case HGToggleFold: case HGClearStyle:
+        case HGSplitCode: case HGIndent: case HGOutdent: case HGPasteRich: case HGDeleteRows: case HGPasteRows:
+        case HGCloseTab: case HGSetting: case HGSave: case HGSaveAs: case HGExportOutline:
+        case HGFind: case HGReplaceInDocument: case HGEditLink: case HGLanguages: case HGReloadFile:
+        case HGToggleCompleted: case HGSelectText: case HGOutlineMode: case HGFocusOut: case HGNewRow:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOption option) {
+    HGAppearanceMode mode;
+    switch (option) {
+        case HGSettingSystem: mode = HGAppearanceSystem; break;
+        case HGSettingLight: mode = HGAppearanceLight; break;
+        case HGSettingDark: mode = HGAppearanceDark; break;
+        case HGSettingNightWriting:
+            item.state = hg_query(handle, HGWritingMode) ? NSControlStateValueOn : NSControlStateValueOff;
+            return;
+        default: return;
+    }
+    BOOL selected = !hg_query(handle, HGWritingMode) && hg_query(handle, HGThemeMode) == mode;
+    item.state = selected ? NSControlStateValueOn : NSControlStateValueOff;
+}
 
 @implementation HGInputView (Commands)
 
-- (NSString *)textForKey:(uint64_t)key {
+- (NSString *)textForKey:(HGTextKey)key {
     uint8_t scratch[512];
     uint64_t length = hg_text(self.handle, key, scratch, sizeof(scratch));
     if (blood_last_trap_code() || length > NSIntegerMax) return nil;
@@ -45,21 +62,21 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         motion = @{
-            @"moveLeft:": @0, @"moveBackward:": @0, @"moveRight:": @1, @"moveForward:": @1,
-            @"moveToBeginningOfDocument:": @2, @"moveToEndOfDocument:": @3,
-            @"moveToBeginningOfParagraph:": @4, @"moveParagraphBackward:": @4,
-            @"moveToEndOfParagraph:": @5, @"moveParagraphForward:": @5
+            @"moveLeft:": @(HGMoveBackward), @"moveBackward:": @(HGMoveBackward), @"moveRight:": @(HGMoveForward), @"moveForward:": @(HGMoveForward),
+            @"moveToBeginningOfDocument:": @(HGMoveDocumentStart), @"moveToEndOfDocument:": @(HGMoveDocumentEnd),
+            @"moveToBeginningOfParagraph:": @(HGMoveParagraphStart), @"moveParagraphBackward:": @(HGMoveParagraphStart),
+            @"moveToEndOfParagraph:": @(HGMoveParagraphEnd), @"moveParagraphForward:": @(HGMoveParagraphEnd)
         };
         visual = @{
-            @"moveUp:": @0, @"moveDown:": @1,
-            @"moveToBeginningOfLine:": @2, @"moveToLeftEndOfLine:": @2,
-            @"moveToEndOfLine:": @3, @"moveToRightEndOfLine:": @3,
-            @"moveWordLeft:": @4, @"moveWordBackward:": @4,
-            @"moveWordRight:": @5, @"moveWordForward:": @5
+            @"moveUp:": @(HGVisualUp), @"moveDown:": @(HGVisualDown),
+            @"moveToBeginningOfLine:": @(HGVisualLineStart), @"moveToLeftEndOfLine:": @(HGVisualLineStart),
+            @"moveToEndOfLine:": @(HGVisualLineEnd), @"moveToRightEndOfLine:": @(HGVisualLineEnd),
+            @"moveWordLeft:": @(HGVisualWordBackward), @"moveWordBackward:": @(HGVisualWordBackward),
+            @"moveWordRight:": @(HGVisualWordForward), @"moveWordForward:": @(HGVisualWordForward)
         };
         deletion = @{
-            @"deleteToBeginningOfLine:": @2, @"deleteToEndOfLine:": @3,
-            @"deleteWordBackward:": @4, @"deleteWordForward:": @5
+            @"deleteToBeginningOfLine:": @(HGVisualLineStart), @"deleteToEndOfLine:": @(HGVisualLineEnd),
+            @"deleteWordBackward:": @(HGVisualWordBackward), @"deleteWordForward:": @(HGVisualWordForward)
         };
         editing = @{
             @"insertNewline:": @(HGNewline), @"insertNewlineIgnoringFieldEditor:": @(HGNewline),
@@ -69,20 +86,20 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
         };
     });
 
-    HGEvent event = {.b = extend, .c = UINT64_MAX};
+    HGEvent event = {.b = extend ? HGExtendSelection : HGMoveCaret, .c = UINT64_MAX};
     if (motion[name]) {
         event.op = HGMove;
         event.a = motion[name].unsignedLongLongValue;
     } else if (visual[name] || deletion[name]) {
         event.op = visual[name] ? HGVisualMove : HGDeleteTo;
         event.a = (visual[name] ?: deletion[name]).unsignedLongLongValue;
-        if (event.a == 4 || event.a == 5) {
+        if (event.a == HGVisualWordBackward || event.a == HGVisualWordForward) {
             if (![self prepareWordQuery]) return YES;
             NSUInteger start = hg_query(self.handle, HGActiveEnd);
-            NSString *text = [self textForKey:0];
+            NSString *text = [self textForKey:HGTextBody];
             if (!text || start > text.length) return YES;
             NSAttributedString *source = [[NSAttributedString alloc] initWithString:text];
-            event.c = [source nextWordFromIndex:start forward:event.a == 5];
+            event.c = [source nextWordFromIndex:start forward:event.a == HGVisualWordForward];
         }
     } else if (editing[name]) {
         event.op = editing[name].unsignedLongLongValue;
@@ -96,8 +113,8 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
 }
 
 - (void)performCommand:(NSMenuItem *)item {
-    if (item.tag == 115 && hg_query(self.handle, 20)) { [self send:(HGEvent){.op = 629} text:nil]; return; }
-    if (item.tag == 101 && (hg_query(self.handle, 20) || hg_query(self.handle, 74))) { [self.window performClose:nil]; return; }
+    if (item.tag == HGNewDocument && hg_query(self.handle, HGIsFileWindow)) { [self send:(HGEvent){.op = HGNewFile} text:nil]; return; }
+    if (item.tag == HGCloseTab && (hg_query(self.handle, HGIsFileWindow) || hg_query(self.handle, HGGalleryActive))) { [self.window performClose:nil]; return; }
     uint64_t a = [item.representedObject unsignedLongLongValue];
     if (![self send:(HGEvent){.op = item.tag, .a = a} text:nil]) NSBeep();
 }
@@ -113,14 +130,14 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
 
 - (void)rowClipboard:(NSMenuItem *)item {
     if (hg_query(self.handle, HGField) || ![self send:(HGEvent){.op = HGCopy} text:nil]) return;
-    if (item.tag == 58) {
+    if (item.tag == HGPasteRows) {
         NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-        if (text) [self send:(HGEvent){.op = 58} text:text];
+        if (text) [self send:(HGEvent){.op = HGPasteRows} text:text];
         return;
     }
-    NSString *rich = [self textForKey:7];
-    if (!rich.length || ![self copyText:[self textForKey:8] rich:rich]) { NSBeep(); return; }
-    if (item.tag == 57) [self send:(HGEvent){.op = 57} text:nil];
+    NSString *rich = [self textForKey:HGTextRichRows];
+    if (!rich.length || ![self copyText:[self textForKey:HGTextPlainRows] rich:rich]) { NSBeep(); return; }
+    if (item.tag == HGDeleteRows) [self send:(HGEvent){.op = HGDeleteRows} text:nil];
 }
 
 - (void)performEdit:(NSMenuItem *)item {
@@ -129,9 +146,9 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
     NSPasteboard *board = NSPasteboard.generalPasteboard;
     if (action == HGCopy || action == HGCut) {
         if (![self send:(HGEvent){.op = HGCopy} text:nil]) return;
-        NSString *selection = [self textForKey:1];
-        if (!selection.length && !hg_query(self.handle, 29)) return;
-        if (![self copyText:selection rich:[self textForKey:6]]) {
+        NSString *selection = [self textForKey:HGTextSelection];
+        if (!selection.length && !hg_query(self.handle, HGBranchMode)) return;
+        if (![self copyText:selection rich:[self textForKey:HGTextRichSelection]]) {
             NSBeep();
             return;
         }
@@ -142,9 +159,9 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
     if (action == HGPaste) {
         if (!hg_query(self.handle, HGField)) {
             NSString *rich = [board stringForType:outlineType];
-            if (rich.length && [self send:(HGEvent){.op = 56} text:rich]) return;
+            if (rich.length && [self send:(HGEvent){.op = HGPasteRich} text:rich]) return;
             if ([self preferPicture:board]) {
-                if (![self send:(HGEvent){.op = 622} text:nil]) NSBeep();
+                if (![self send:(HGEvent){.op = HGPasteImage} text:nil]) NSBeep();
                 return;
             }
         }
@@ -155,74 +172,77 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    HGAction op = item.tag;
 #ifndef R6_RELEASE
     if (item.action == @selector(openFindExample:)) return dp_find_example_available() && hg_query(self.handle, HGReady) == 1;
     if (dp_find_example_active()) {
-        if (item.action == @selector(chooseOutline:) || item.tag == 250) return NO;
-        if (item.action == @selector(performCommand:) && [@[@142,@143,@145,@186,@629] containsObject:@(item.tag)])
+        if (item.action == @selector(chooseOutline:) || op == HGLogout) return NO;
+        if (item.action == @selector(performCommand:) &&
+            (op == HGImportOutline || op == HGExportOutline || op == HGSync || op == HGAttachFile || op == HGNewFile))
             return NO;
     }
 #endif
-    if (hg_query(self.handle, 74) && item.action != @selector(performEdit:))
-        return item.action == @selector(performCommand:) && item.tag == 101;
+    if (hg_query(self.handle, HGGalleryActive) && item.action != @selector(performEdit:))
+        return item.action == @selector(performCommand:) && op == HGCloseTab;
     if (item.action == @selector(chooseOutline:)) return hg_query(self.handle, HGReady) != 0;
     if (item.action == @selector(performCommand:)) {
         if (!hg_query(self.handle, HGReady)) return NO;
-        if (item.tag == 590) {
-            item.title = hg_query(self.handle, 66) ? @"완료된 항목 보기" : @"완료된 항목 숨기기";
+        if (op == HGToggleCompleted) {
+            item.title = hg_query(self.handle, HGCompletedHidden) ? @"완료된 항목 보기" : @"완료된 항목 숨기기";
         }
-        if (item.tag == 40 || item.tag == 599 || item.tag == 183 || item.tag == 184) {
-            if (!hg_query(self.handle, 14) || hg_query(self.handle, HGField) != 0) return NO;
+        if (op == HGEditRow || op == HGNewRow || op == HGMoveBranch || op == HGCopyBranch) {
+            if (!hg_query(self.handle, HGWritable) || hg_query(self.handle, HGField) != HGIdle) return NO;
         }
-        if (item.tag >= 590 && item.tag <= 593 && hg_query(self.handle, HGField) != 0) return NO;
-        if (item.tag == 622) return [self canPastePicture:NSPasteboard.generalPasteboard];
-        if (item.tag == 621) return hg_query(self.handle, 33) == 1;
-        if (item.tag == 187 && hg_query(self.handle, 35)) return NO;
-        if (item.tag == 629 || (item.tag == 115 && hg_query(self.handle, 20))) return YES;
-        if (hg_query(self.handle, 20) && item.tag >= 100 &&
-            ![@[@101,@118,@140,@141,@143,@147,@148,@153,@187,@590,@591,@592,@593,@599] containsObject:@(item.tag)]) return NO;
+        if ((op == HGToggleCompleted || op == HGSelectText || op == HGOutlineMode || op == HGFocusOut)
+            && hg_query(self.handle, HGField) != HGIdle) return NO;
+        if (op == HGPasteImage) return [self canPastePicture:NSPasteboard.generalPasteboard];
+        if (op == HGImageSettings) return hg_query(self.handle, HGPictureSelected) == 1;
+        if (op == HGReloadFile && hg_query(self.handle, HGUntitledFile)) return NO;
+        if (op == HGNewFile || (op == HGNewDocument && hg_query(self.handle, HGIsFileWindow))) return YES;
+        if (hg_query(self.handle, HGIsFileWindow) && !allowedInFileWindow(op)) return NO;
         uint64_t option = [item.representedObject unsignedLongLongValue];
-        switch (item.tag) {
-            case 720: case 723: return hg_query(self.handle, HGDocument) != 0;
-            case 721: case 722: case 724: return hg_query(self.handle, 87) == 1;
-            case 115: case 142: return (hg_query(self.handle, 84) & HGNewDocument) != 0;
-            case 116: return (hg_query(self.handle, 84) & HGNewCollection) != 0;
-            case 250: return (hg_query(self.handle, 84) & HGAccountPresent) != 0;
-            case 594:
-                item.title = hg_query(self.handle, 84) & HGSidebarVisible ? @"사이드바 가리기" : @"사이드바 보기";
+        switch (op) {
+            case HGFindNext: case HGFind: case HGReplaceInDocument:
+            case HGFirstSection: case HGLastSection: return hg_query(self.handle, HGDocument) != 0;
+            case HGPreviousSection: case HGNextSection: case HGWholeDocument: return hg_query(self.handle, HGSectionDocument) == 1;
+            case HGNewDocument: case HGImportOutline: return (hg_query(self.handle, HGMainMenuState) & HGCanCreateDocument) != 0;
+            case HGNewCollection: return (hg_query(self.handle, HGMainMenuState) & HGCanCreateCollection) != 0;
+            case HGLogout: return (hg_query(self.handle, HGMainMenuState) & HGAccountPresent) != 0;
+            case HGToggleNavigation:
+                item.title = hg_query(self.handle, HGMainMenuState) & HGSidebarVisible ? @"사이드바 가리기" : @"사이드바 보기";
                 break;
-            case 109:
-                if (option == 5)
-                    item.title = hg_query(self.handle, 84) & HGInboxVisible ? @"인박스 가리기" : @"인박스 보기";
-                if (option == 7) {
-                    item.title = hg_query(self.handle, 84) & HGDiscussionVisible ? @"문서 토의 가리기" : @"문서 토의 보기";
+            case HGSidebar:
+                if (option == HGToolInbox)
+                    item.title = hg_query(self.handle, HGMainMenuState) & HGInboxVisible ? @"인박스 가리기" : @"인박스 보기";
+                if (option == HGToolDiscussion) {
+                    item.title = hg_query(self.handle, HGMainMenuState) & HGDiscussionVisible ? @"문서 토의 가리기" : @"문서 토의 보기";
                     return hg_query(self.handle, HGDocument) != 0;
                 }
                 break;
-            case 600:
-                item.title = hg_query(self.handle, 84) & HGBranchPinned ?
+            case HGToggleBranchPin:
+                item.title = hg_query(self.handle, HGMainMenuState) & HGBranchPinned ?
                     @"이 가지를 즐겨찾기에서 제거" : @"이 가지를 즐겨찾기에 추가";
-                return hg_query(self.handle, HGDocument) != 0 && !hg_query(self.handle, 76);
-            case 107: case 108:
-                if (option == 0) return (hg_query(self.handle, 84) & HGMultipleTabs) != 0;
+                return hg_query(self.handle, HGDocument) != 0 && !hg_query(self.handle, HGFilteredEmpty);
+            case HGNextTab: case HGPreviousTab:
+                if (option == HGTabPosition) return (hg_query(self.handle, HGMainMenuState) & HGMultipleTabs) != 0;
                 break;
-            case 104: case 273: case 603:
-                return (hg_query(self.handle, 84) & HGMultiplePanes) != 0;
+            case HGZoomPane: case HGBalancePanes: case HGPaneChoices:
+                return (hg_query(self.handle, HGMainMenuState) & HGMultiplePanes) != 0;
+            case HGSetting:
+                updateAppearanceState(item, self.handle, option);
+                break;
+            default: break;
         }
-        if (item.tag == 118 && option >= 20 && option <= 22)
-            item.state = !hg_query(self.handle, 72) && hg_query(self.handle, 70) == option - 20 ? NSControlStateValueOn : NSControlStateValueOff;
-        if (item.tag == 118 && option == 1)
-            item.state = hg_query(self.handle, 72) ? NSControlStateValueOn : NSControlStateValueOff;
         return YES;
     }
     if (item.action != @selector(performEdit:)) return YES;
-    if (hg_query(self.handle, 28) && (item.tag == HGCopy || item.tag == HGCut ||
-        item.tag == HGPaste || item.tag == HGSelectAll)) return [self canEditExplorer:item.tag];
-    switch (item.tag) {
+    if (hg_query(self.handle, HGExplorerScope) && (op == HGCopy || op == HGCut ||
+        op == HGPaste || op == HGSelectAll)) return [self canEditExplorer:op];
+    switch (op) {
         case HGUndo: return [self preparingPicture] || hg_query(self.handle, HGCanUndo) != 0;
         case HGRedo: return hg_query(self.handle, HGCanRedo) != 0;
         case HGCopy:
-        case HGCut: return self.selectedRange.length != 0 || hg_query(self.handle, 29);
+        case HGCut: return self.selectedRange.length != 0 || hg_query(self.handle, HGBranchMode);
         case HGPaste:
             return [NSPasteboard.generalPasteboard availableTypeFromArray:@[NSPasteboardTypeString]] != nil ||
                    [self canPastePicture:NSPasteboard.generalPasteboard];

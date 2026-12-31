@@ -120,6 +120,9 @@ priv fn type_with_rules(mut s: Input, settings: Replacements, text: str, target:
         }
     }
     let range = Span { start: line.start + span.start, len: span.len }
+    // The typed character stays with nearby typing. The substitution and its
+    // Backspace restoration are separate undo steps.
+    s.clock = 0
     if insert_input(mut s, value, range) { s.replaced = true }
     true
 }
@@ -131,6 +134,7 @@ priv fn restore_replacement(mut s: Input) -> bool {
     let next = s.prior[s.prior.len() - 1].clone()
     let old = exchange_snapshot(mut s, move next)
     let page = restored_page(s, old)
+    s.clock = 0
     record_prior(mut s, move old, move page)
     true
 }

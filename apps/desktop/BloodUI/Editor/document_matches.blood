@@ -1,0 +1,49 @@
+namespace outline
+
+priv fn document_literal(value: str) -> bool {
+    valid_text(value, 0) && !has_tokens(value) && !value.contains("\u{fffc}")
+}
+
+priv fn document_matches(s: Input, term: str) -> Vec<FindMark> needs { GlyphMeasure } {
+    scan_document_matches(s, term, 0, 0)
+}
+
+// Walk the same focus and completion scope as project_waiting, without
+// unfolding the editor or allocating a second copy of its text.
+priv fn scan_document_matches(s: Input, term: str, edited_row: u64, end: u64)
+    -> Vec<FindMark> needs { GlyphMeasure } {
+    let hits = Vec.new<FindMark>()
+    if term.is_empty() || !document_literal(term) || s.base.filtered_empty { return move hits }
+    let tree: view Tree = s.saved.tree
+    let focus = s.saved.focus
+    let first = if focus == 0 { 0u64 } else { row_index(tree, focus) ?? tree.rows.len() }
+    if first >= tree.rows.len() { return move hits }
+    let hide = s.saved.hide_completed
+    if hide && first > 0 && completed_ancestor(tree.rows, first) { return move hits }
+    let stop = if focus == 0 { tree.rows.len() } else { after(tree.rows, first) }
+    let ranges = Vec.filled<u64>(64, 0)
+    let i = first
+    while i < stop {
+        let row: view Row = tree.rows[i]
+        if hide && row.style == 10 && !s.saved.waiting_rows.contains(row.id) {
+            i = after(tree.rows, i)
+            continue
+        }
+        if !row.text.is_empty() {
+            let resume = if i == edited_row { end } else { 0u64 }
+            let count = GlyphMeasure.document_ranges(std.bytes.of_str(row.text), std.bytes.of_str(term), resume, mut ranges)
+            if count > ranges.len() {
+                ranges = Vec.filled<u64>(count, 0)
+                let written = GlyphMeasure.document_ranges(std.bytes.of_str(row.text), std.bytes.of_str(term), resume, mut ranges)
+                assert written == count
+            }
+            let at = 0u64
+            while at < count {
+                hits.push(FindMark { row: i, start: ranges[at], length: ranges[at + 1], selected: false })
+                at += 2
+            }
+        }
+        i += 1
+    }
+    move hits
+}

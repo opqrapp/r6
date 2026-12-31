@@ -5,12 +5,12 @@ test "shortcut legacy dictionary restores modifiers, removed commands and valid 
         let old = r#"{"split":null,"panel":{"key":"d","modifiers":1048576},"find":{"key":"j","modifiers":262144,"second":{"key":"f","modifiers":0}},"copy:":null}"#
         let migrated = rule_fixture(old)
         assert !migrated.recovered && !shortcut_customized(migrated, "copy:")
-        assert key_op(migrated, "cmd+d", "") == 4 && key_op(migrated, "ctrl+j f", "") == 2
+        assert key_op(migrated, "cmd+d", "") == .Some(.TabList) && key_op(migrated, "ctrl+j f", "") == .Some(.Search)
         let restored = rule_fixture(shortcut_archive(migrated.rules))
         assert restored.rules == migrated.rules
         let duplicate = r#"{"split":{"key":"j","modifiers":1048576},"find":{"key":"j","modifiers":1048576}}"#
         let first = rule_fixture(duplicate)
-        assert key_op(first, "cmd+j", "") == 1 && key_op(first, "cmd+k", "") == 2
+        assert key_op(first, "cmd+j", "") == .Some(.SplitPane) && key_op(first, "cmd+k", "") == .Some(.Search)
         for second in ["null", "\"s\"", r#"{"key":"s"}"#, r#"{"modifiers":0}"#, r#"{"key":"long","modifiers":0}"#,
                        r#"{"key":"s","modifiers":false}"#, r#"{"key":"s","modifiers":-1}"#,
                        r#"{"key":"\r","modifiers":0}"#, r#"{"key":"\t","modifiers":1048576}"#] {
@@ -18,8 +18,8 @@ test "shortcut legacy dictionary restores modifiers, removed commands and valid 
             broken.push(second)
             broken.push("}}")
             let loaded = rule_fixture(broken)
-            assert key_op(loaded, "cmd+d", "") == 1 && key_op(loaded, "cmd+j", "") == 2
-            assert key_op(loaded, "cmd+u", "") == u64.MAX && !shortcut_customized(loaded, "split")
+            assert key_op(loaded, "cmd+d", "") == .Some(.SplitPane) && key_op(loaded, "cmd+j", "") == .Some(.Search)
+            assert key_op(loaded, "cmd+u", "") == .None && !shortcut_customized(loaded, "split")
         }
     }
 }
@@ -29,17 +29,17 @@ test "shortcut recovery drops invalid edits and rechecks keys taken by changed d
         let previous = r#"[{"command":"-split","key":"cmd+d"},{"command":"split","key":"cmd+j cmd+d","when":"resourceExtname =~ /^\\.r6$/i"},{"command":"removed","key":"cmd+r"},{"command":"panel","key":"control+f"}]"#
         let repaired = rule_fixture(previous)
         assert repaired.recovered && !shortcut_customized(repaired, "removed")
-        assert key_op(repaired, "cmd+j cmd+d", "") == 1 && key_op(repaired, "ctrl+f", "") == 4
-        let change = key_edit(repaired, "panel", "cmd+r", 262, "")
+        assert key_op(repaired, "cmd+j cmd+d", "") == .Some(.SplitPane) && key_op(repaired, "ctrl+f", "") == .Some(.TabList)
+        let change = key_edit(repaired, "panel", "cmd+r", .ChangeShortcut, "")
         apply_key(mut repaired, change)
-        assert !repaired.recovered && key_op(rule_fixture(shortcut_archive(repaired.rules)), "cmd+r", "") == 4
+        assert !repaired.recovered && key_op(rule_fixture(shortcut_archive(repaired.rules)), "cmd+r", "") == .Some(.TabList)
         let stale = r#"[{"command":"-split","key":"cmd+d"},{"command":"split","key":"cmd+y"},{"command":"-find","key":"cmd+k"},{"command":"find","key":"cmd+d"},{"command":"panel","key":"cmd+b"}]"#
         let commands = repaired.commands.clone()
-        commands.push(shortcut_example("new", 5, "cmd+y"))
+        commands.push(shortcut_example("new", .NewDocument, "cmd+y"))
         let fixed = restore_shortcuts(commands, stale, false)
-        assert fixed.recovered && key_op(fixed, "cmd+y", "") == 5
-        assert key_op(fixed, "cmd+d", "") == 1 && key_op(fixed, "cmd+k", "") == 2
-        assert key_op(fixed, "cmd+b", "") == 4 && fixed.rules.len() == 1
+        assert fixed.recovered && key_op(fixed, "cmd+y", "") == .Some(.NewDocument)
+        assert key_op(fixed, "cmd+d", "") == .Some(.SplitPane) && key_op(fixed, "cmd+k", "") == .Some(.Search)
+        assert key_op(fixed, "cmd+b", "") == .Some(.TabList) && fixed.rules.len() == 1
         for bad in ["{", "null", "[{}]", r#"[{"command":"panel","key":"cmd+j","invalid":"1"}]"#,
                     r#"[{"command":"split","key":"cmd++j"}]"#, r#"[{"command":"copy:","key":"cmd+m"}]"#] {
             let defaults = rule_fixture(bad)
@@ -53,25 +53,24 @@ test "shortcut recovery drops invalid edits and rechecks keys taken by changed d
 test "shortcut settings retain an existing slash binding and prevent new conflicts" {
     provide { Store } {
         let list = "app.keyboardShortcuts"
-        let commands: Vec<ShortcutCommand> = [shortcut_example(list, 1, "cmd+/"), shortcut_example("inbox", 2, "")]
+        let commands: Vec<ShortcutCommand> = [shortcut_example(list, .Shortcuts, "cmd+/"), shortcut_example("inbox", .Sidebar, "", .Inbox)]
         let fresh = default_shortcuts(commands, false)
-        let collision = key_edit(fresh, "inbox", "cmd+/", 262, "")
+        let collision = key_edit(fresh, "inbox", "cmd+/", .ChangeShortcut, "")
         assert (try edit_shortcuts(fresh, collision)).is_err()
-        let add = key_edit(fresh, list, "alt+cmd+,", 264, "")
-        apply_key(mut fresh, add)
-        assert fresh.rows[0].menu == 0 && key_op(fresh, "cmd+/", "") == 1
+        let extra = restore_shortcuts(commands, shortcut_archive([saved_rule(list, "alt+cmd+,", "")]), false)
+        assert !extra.recovered && extra.rows[0].menu == 0 && key_op(extra, "cmd+/", "") == .Some(.Shortcuts)
         for key in ["cmd+/", "cmd+/ cmd+s"] {
             let saved = "[{\"command\":\"inbox\",\"key\":\"$key\"}]"
             let loaded = restore_shortcuts(commands, saved, false)
-            assert !loaded.recovered && key_op(loaded, key, "") == 2
+            assert !loaded.recovered && key_op(loaded, key, "") == .Some(.Sidebar)
             assert loaded.rows[shortcut_index(loaded, list)].stroke.key.is_empty()
-            let alternate = key_edit(loaded, list, "alt+cmd+,", 262, "")
+            let alternate = key_edit(loaded, list, "alt+cmd+,", .ChangeShortcut, "")
             apply_key(mut loaded, alternate)
-            let reset = key_edit(loaded, list, "", 267, "")
+            let reset = key_edit(loaded, list, "", .RestoreShortcut, "")
             assert (try edit_shortcuts(loaded, reset)).is_err()
-            let restore = key_edit(loaded, "inbox", "", 267, "")
+            let restore = key_edit(loaded, "inbox", "", .RestoreShortcut, "")
             apply_key(mut loaded, restore)
-            assert key_op(loaded, "cmd+/", "") == 1 && key_op(loaded, "alt+cmd+,", "") == 1
+            assert key_op(loaded, "cmd+/", "") == .Some(.Shortcuts) && key_op(loaded, "alt+cmd+,", "") == .Some(.Shortcuts)
         }
     }
 }
@@ -89,19 +88,19 @@ test "shortcut names, reserved keys and valid second strokes survive serializati
         for key in ["a", "shift+a", "alt+z", "cmd+space", "cmd+tab", "cmd+enter", "cmd+esc", "cmd+[", "cmd+]",
                     "cmd+`", "cmd+shift+4", "cmd+ctrl+q", "cmd+alt+d", "j cmd+s", "cmd+[ cmd+s", "cmd+j enter",
                     "cmd+j esc", "cmd+j cmd+tab", "cmd+j shift+cmd+q", "cmd+j cmd+space"] {
-            let edit = key_edit(bindings, "panel", key, 262, "")
+            let edit = key_edit(bindings, "panel", key, .ChangeShortcut, "")
             assert (try edit_shortcuts(bindings, edit)).is_err()
         }
         for key in [ShortcutStroke { key: "한", mods: 1 }, ShortcutStroke { key: "s", mods: 17 },
                     ShortcutStroke { key: "j", mods: 1, second: "한" }, ShortcutStroke { key: "\u{f717}" }] {
-            let edit = ShortcutChange { command: 262, index: shortcut_index(bindings, "panel"), stroke: key.clone() }
+            let edit = ShortcutChange { command: .ChangeShortcut, index: shortcut_index(bindings, "panel"), stroke: key.clone() }
             assert (try edit_shortcuts(bindings, edit)).is_err()
         }
         for key in ["ctrl+a", "f1", "shift+f19", "ctrl+alt+up", "ctrl+tab", "cmd+j s", "cmd+j space",
                     "cmd+j cmd+enter", "cmd+j pageup", "cmd+j delete", "cmd+j \\", "cmd+j [", "cmd+j ]"] {
-            let edit = key_edit(bindings, "panel", key, 262, "")
+            let edit = key_edit(bindings, "panel", key, .ChangeShortcut, "")
             apply_key(mut bindings, edit)
-            assert key_op(rule_fixture(shortcut_archive(bindings.rules)), key, "") == 4
+            assert key_op(rule_fixture(shortcut_archive(bindings.rules)), key, "") == .Some(.TabList)
         }
     }
 }

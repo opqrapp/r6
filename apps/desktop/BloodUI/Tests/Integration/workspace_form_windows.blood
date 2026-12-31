@@ -41,7 +41,7 @@ priv fn saved_form_request(mut b: Backend, s: Shell, org: AccountOrganization, n
     let fresh = window_owners(s, window_form_rows(mut b, s.catalog.selected)?)
     let target = renewed_owner(s.workspace_form.owners, s.target, fresh)
     assert target != 0
-    PanelRequest { window: 0, panel: 10, command: 540, target, text: name.clone(), ranges: [] }
+    PanelRequest { window: 0, panel: .Workspace, command: .CreateWorkspace, target, text: name.clone(), ranges: [] }
 }
 
 priv fn form_window_saves(b: Backend, s: Shell, query: PanelRequest) -> bool needs { Disk } {
@@ -52,7 +52,7 @@ priv fn creation_targets(b: Backend) -> u64 {
     let count = 0u64
     for key in b.admin.actions.keys_view() {
         let .Some(item) = b.admin.actions.get_view(key) else { continue }
-        if item.command == 540 { count += 1 }
+        if item.command == .CreateWorkspace { count += 1 }
     }
     count
 }

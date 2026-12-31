@@ -7,40 +7,40 @@ namespace outline
 
 // The second window waits for a reply about its document 3 and the primary
 // window shows document 2 of the same workspace.
-priv fn asking_window(panel: u64) -> (Editor, u64) needs { GlyphMeasure } {
+priv fn asking_window(panel: PanelKind) -> (Editor, u64) needs { GlyphMeasure } {
     let app = organization_app()
     let other = create_window(mut app)
     assert other != 0 && show_window(mut app, other)
-    assert shell_command(mut app.shell, 100, 3, 0) && app.shell.catalog.selected == 3
-    app.shell.sidebar = panel
+    assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None) && app.shell.catalog.selected == 3
+    app.shell.sidebar = panel_code(panel)
     app.panel_pending = true
     app.panel_owner = other
     app.panel_document = 3
-    app.requested_panel = panel
+    app.requested_panel = .Some(panel)
     (app, other)
 }
 
-priv fn kept_request(app: Editor, owner: u64, panel: u64) -> bool {
-    app.panel_pending && app.panel_owner == owner && app.panel_document == 3 && app.requested_panel == panel
+priv fn kept_request(app: Editor, owner: u64, panel: PanelKind) -> bool {
+    app.panel_pending && app.panel_owner == owner && app.panel_document == 3 && app.requested_panel == .Some(panel)
 }
 
 test "only the window that asked polls a panel request, with its document and panel, through every step" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
-        let (app, other) = asking_window(4)
+        let (app, other) = asking_window(.Organizations)
         // The primary window, on document 2 and another panel, never polls it. A call would abort.
         assert show_window(mut app, 0) && app.shell.catalog.selected == 2
         app.shell.sidebar = 9
         assert !poll_panel(mut app)
-        assert StoreScript.finish() == 0 && kept_request(app, other, 4)
+        assert StoreScript.finish() == 0 && kept_request(app, other, .Organizations)
         // The window that asked polls with document 3 and panel 4, also while its tool shows the explorer.
         assert show_window(mut app, other)
         app.shell.sidebar = 1
-        expect_store(21, 3, 4, "")
+        expect_store(.PollPanel, 3, .Panel(.Organizations), "")
         reply_store(r#"{"pending":true}"#)
         assert !poll_panel(mut app)
-        assert StoreScript.finish() == 0 && kept_request(app, other, 4)
-        expect_store(21, 3, 4, "")
+        assert StoreScript.finish() == 0 && kept_request(app, other, .Organizations)
+        expect_store(.PollPanel, 3, .Panel(.Organizations), "")
         reply_store(r#"{"rows":[{"title":"A팀","op":156,"a":5}]}"#)
         assert poll_panel(mut app)
         assert StoreScript.finish() == 0 && !app.panel_pending
@@ -51,38 +51,38 @@ test "only the window that asked polls a panel request, with its document and pa
 test "a reply about a document the window no longer shows is collected but never shown" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
-        for panel in [4u64, 8, 9] {
+        for panel in [PanelKind.Organizations, PanelKind.Sharing, PanelKind.Publishing] {
             let (app, other) = asking_window(panel)
-            app.shell.rows = [PanelRow { title: "읽을 책의 공유", op: 231, a: 7 }]
-            app.shell.organizations = [PanelRow { title: "A팀", op: 156, a: 5 }]
+            app.shell.rows = [PanelRow { title: "읽을 책의 공유", op: .Unshare, a: .Value(7) }]
+            app.shell.organizations = [PanelRow { title: "A팀", op: .InviteEmail, a: .Value(5) }]
             // The window opens document 2 of its workspace. Its read waits and keeps no rows of document 3.
-            assert shell_command(mut app.shell, 100, 2, 0) && app.shell.catalog.selected == 2
-            app.shell.sidebar = panel
-            assert !panel_action(mut app, 0, 0, "")
+            assert shell_command(mut app.shell, .OpenDocument, .Value(2), .None) && app.shell.catalog.selected == 2
+            app.shell.sidebar = panel_code(panel)
+            assert !panel_action(mut app, .Idle, 0, "")
             assert StoreScript.finish() == 0 && kept_request(app, other, panel)
-            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == 146
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
             // Document 3's reply is still collected with document 3, through each step, and shows nothing.
             app.shell.rows = []
-            expect_store(21, 3, panel, "")
+            expect_store(.PollPanel, 3, .Panel(panel), "")
             reply_store(r#"{"pending":true}"#)
             assert !poll_panel(mut app)
             assert StoreScript.finish() == 0 && kept_request(app, other, panel) && app.shell.rows.is_empty()
-            expect_store(21, 3, panel, "")
+            expect_store(.PollPanel, 3, .Panel(panel), "")
             reply_store(r#"{"rows":[{"title":"읽을 책의 공유","op":231,"a":9}]}"#)
             assert poll_panel(mut app)
             assert StoreScript.finish() == 0 && !app.panel_pending
-            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == 146
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
         }
         // The organization list read for document 3 leaves only a row to read it again.
-        let (app, other) = asking_window(4)
-        app.shell.organizations = [PanelRow { title: "A팀", op: 156, a: 5 }]
-        assert shell_command(mut app.shell, 100, 2, 0)
+        let (app, other) = asking_window(.Organizations)
+        app.shell.organizations = [PanelRow { title: "A팀", op: .InviteEmail, a: .Value(5) }]
+        assert shell_command(mut app.shell, .OpenDocument, .Value(2), .None)
         app.shell.sidebar = 1
-        expect_store(21, 3, 4, "")
+        expect_store(.PollPanel, 3, .Panel(.Organizations), "")
         reply_store(r#"{"rows":[{"title":"B팀","op":156,"a":6}]}"#)
         assert poll_panel(mut app)
         assert StoreScript.finish() == 0 && !app.panel_pending && app.window == other
-        assert app.shell.organizations.len() == 1 && app.shell.organizations[0].op == 146
+        assert app.shell.organizations.len() == 1 && app.shell.organizations[0].op == .Refresh
     }
 }
 
@@ -90,28 +90,28 @@ test "a later request never replaces a pending one, its window, document, panel 
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
         for switching in [false, true] {
-            let (app, other) = asking_window(8)
+            let (app, other) = asking_window(.Sharing)
             app.switching = switching
             app.opening_preview = true
-            app.space_intent = 5
+            app.space_intent = .SpaceRename
             // The primary window opens its inbox. The service would refuse it as busy. No call goes out.
             assert show_window(mut app, 0)
             app.shell.sidebar = 5
-            app.shell.rows = [PanelRow { title: "오늘 할 일", op: 170, a: 4 }]
-            assert !panel_action(mut app, 0, 0, "")
-            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == 146 && app.shell.inbox[0].op == 146
+            app.shell.rows = [PanelRow { title: "오늘 할 일", op: .OpenThread, a: .Value(4) }]
+            assert !panel_action(mut app, .Idle, 0, "")
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh && app.shell.inbox[0].op == .Refresh
             // An invitation from the organization list waits too, and says why.
             app.shell.sidebar = 4
-            assert !panel_action(mut app, 156, 5, "guest@example.com")
+            assert !panel_action(mut app, .InviteEmail, 5, "guest@example.com")
             assert app.shell.message == "진행 중인 요청을 먼저 완료해 주세요."
-            assert StoreScript.finish() == 0 && kept_request(app, other, 8) && app.switching == switching
-            assert app.opening_preview && app.space_intent == 5
+            assert StoreScript.finish() == 0 && kept_request(app, other, .Sharing) && app.switching == switching
+            assert app.opening_preview && app.space_intent == .SpaceRename
             // The window that asked, on its own document and panel, keeps its rows while it waits.
             assert show_window(mut app, other)
             app.shell.rows = [PanelRow { title: "불러오는 중…" }]
-            assert !panel_action(mut app, 0, 0, "")
-            assert StoreScript.finish() == 0 && kept_request(app, other, 8)
-            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == 0
+            assert !panel_action(mut app, .Idle, 0, "")
+            assert StoreScript.finish() == 0 && kept_request(app, other, .Sharing)
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Idle
         }
     }
 }
@@ -127,11 +127,30 @@ test "following a tab into another workspace keeps a pending request, its window
         app.panel_pending = true
         app.panel_owner = 7
         app.panel_document = 3
-        app.requested_panel = 8
-        expect_store(69, 0, 0, "")
-        expect_store(13, 0, 0, "")
+        app.requested_panel = .Some(.Sharing)
+        expect_store(.ListPins, 0, .None, "")
+        expect_store(.Poll, 0, .None, "")
         adopt_space(mut app, organization_catalog(10, 15, 0))
         assert StoreScript.finish() == 0 && app.shell.catalog.activeSpace == 15
-        assert kept_request(app, 7, 8) && !app.switching
+        assert kept_request(app, 7, .Sharing) && !app.switching
+    }
+}
+
+test "a read-only window retries the organization list without saving its unsaved editor or reading a workspace" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = organization_app()
+        app.writable = false
+        app.shell.sidebar = panel_code(.Organizations)
+        let doc = app.shell.catalog.selected
+        app.docs.push(Buffer { id: doc, input: ready_input("미저장 내용") })
+        app.docs[1].input.version = 1
+        let tab = current_tab(app.shell)
+        let query = PanelRequest { window: app.window, panel: .Organizations, command: .Idle, target: 0, text: "", ranges: [] }
+        expect_store(.Panel, doc, .None, std.json.encode(query))
+        reply_store(r#"{"pending":true}"#)
+        assert run_command(mut app, .Refresh, .None, .None, "")
+        assert StoreScript.finish() == 0 && app.panel_pending && current_tab(app.shell) == tab
+        assert pending(app.docs[1]) && !app.docs[1].save_failed && app.docs[1].input.base.text == "미저장 내용"
     }
 }

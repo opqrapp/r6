@@ -82,10 +82,6 @@ static NSString *text(const uint8_t *bytes, size_t length) {
     return [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
 }
 
-uint64_t dp_shortcut_compare(const uint8_t *a, size_t n, const uint8_t *b, size_t m) {
-    return (uint64_t)(1 + [text(a,n) localizedStandardCompare:text(b,m)]);
-}
-
 // Blood checks syntax limits and chooses the input. Keep ICU semantics shared
 // with existing macOS rules, including Unicode sets and case-insensitive flags.
 uint64_t dp_shortcut_regex(const uint8_t *pattern, size_t length, bool insensitive,
