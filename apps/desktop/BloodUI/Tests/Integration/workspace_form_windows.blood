@@ -1,0 +1,100 @@
+namespace outline
+
+// Two windows of one backend each open a new workspace form (op 656) in their
+// own organization. A later request replaces an earlier form's one-time target,
+// so saving asks again in its window (renew_workspace_target), and a creation
+// in flight keeps its target until the service replies.
+
+// Bind a window's organization without a workspace, as op 752 does.
+priv fn bind_form_window(mut b: Backend, org: AccountOrganization) {
+    b.active = 0
+    b.selected = 0
+    b.organization = org.id.clone()
+    assert org_bound(b) == org.id
+}
+
+priv fn window_form_rows(mut b: Backend, document: u64) -> Vec<PanelRow> fails { Issue } {
+    let .Ok(state) = try std.json.decode<PanelState>(creation_choices(mut b, document)?) else { fail invalid_entry() }
+    state.rows
+}
+
+// The window's shell as begin_workspace leaves it: the form open on its only owner.
+priv fn open_form_window(mut b: Backend, org: AccountOrganization, document: u64) -> Shell fails { Issue } {
+    bind_form_window(mut b, org)
+    let handle = space_handle(mut b, org.id)
+    let choices = org_choices(mut b)
+    let catalog = Catalog { workspace: org.name.clone(), selected: document, entries: [],
+                            activeOrganization: handle, organizationChoices: move choices }
+    let s = Shell { catalog: move catalog, panes: [Pane { id: 1 }] }
+    let owners = window_owners(s, window_form_rows(mut b, document)?)
+    assert owners.len() == 1 && owners[0].title == org.name
+    let form = WorkspaceForm { owners: move owners, organization: handle, document }
+    assert open_workspace_form(mut s, move form, 0) && s.target != 0
+    s
+}
+
+// What submit_workspace sends from its window after asking again.
+priv fn saved_form_request(mut b: Backend, s: Shell, org: AccountOrganization, name: str) -> PanelRequest
+    fails { Issue } {
+    bind_form_window(mut b, org)
+    assert workspace_owner_problem(s).is_empty()
+    let fresh = window_owners(s, window_form_rows(mut b, s.catalog.selected)?)
+    let target = renewed_owner(s.workspace_form.owners, s.target, fresh)
+    assert target != 0
+    PanelRequest { window: 0, panel: 10, command: 540, target, text: name.clone(), ranges: [] }
+}
+
+priv fn form_window_saves(b: Backend, s: Shell, query: PanelRequest) -> bool needs { Disk } {
+    (try admin_validate(b, s.catalog.selected, query)) is .Ok(_)
+}
+
+priv fn creation_targets(b: Backend) -> u64 {
+    let count = 0u64
+    for key in b.admin.actions.keys_view() {
+        let .Some(item) = b.admin.actions.get_view(key) else { continue }
+        if item.command == 540 { count += 1 }
+    }
+    count
+}
+
+priv fn check_form_windows() needs { Disk, RankEntropy } fails { Issue } {
+    let plan = AccountOrganization { id: uuid(), name: "기획", role: "admin" }
+    let design = AccountOrganization { id: uuid(), name: "디자인", role: "admin" }
+    let profile = AccountProfile { user: uuid(), personal: plan.id.clone(), organizations: [plan.clone(), design.clone()] }
+    let b = Backend { profile: profile.clone() }
+    b.api.user = profile.user.clone()
+    assert org_scoped(b)
+    // Both windows open their forms, then the first one saves first.
+    let first = open_form_window(mut b, plan, 12)?
+    let second = open_form_window(mut b, design, 13)?
+    let sent = saved_form_request(mut b, first, plan, "세미나")?
+    assert form_window_saves(b, first, sent)
+    let other = saved_form_request(mut b, second, design, "시안")?
+    assert form_window_saves(b, second, other)
+    // Neither window's request saves in the other window's organization.
+    bind_form_window(mut b, plan)
+    assert !form_window_saves(b, first, other)
+    // A creation in flight keeps its target while the other window opens its form.
+    let flying = saved_form_request(mut b, first, plan, "세미나")?
+    b.admin.worker = 1
+    b.admin.query = .Some(flying.clone())
+    let _ = open_form_window(mut b, design, 13)?
+    bind_form_window(mut b, plan)
+    let checked = form_window_saves(b, first, flying)
+    b.admin.worker = 0
+    b.admin.query = .None
+    assert checked
+    // Without one in flight, each request keeps only its window's target.
+    let _ = open_form_window(mut b, design, 13)?
+    assert !b.admin.actions.contains(flying.target) && creation_targets(b) == 1
+    // A form whose window lost the admin role asks again and fails.
+    b.profile.organizations[0].role = "member"
+    bind_form_window(mut b, plan)
+    assert (try window_form_rows(mut b, 12)) is .Err(_)
+}
+
+test "two windows each keep their workspace form and the first one saves first" {
+    provide { Disk, RankEntropy } {
+        if (try check_form_windows()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

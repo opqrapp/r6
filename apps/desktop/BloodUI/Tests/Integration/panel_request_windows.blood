@@ -1,0 +1,66 @@
+namespace outline
+
+// A window follows its tab into another workspace of the organization (op 60)
+// while another window's organization change still runs. The change keeps its
+// workspace, document and panel for that window to collect in its own binding,
+// and a transfer stops as before. Any other activation still ends the change's
+// session. See activate_choice and poll_panel.
+priv fn exercise_followed_request()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let team = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                   organizations: [personal.clone(), team.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let plan = AccountWorkspace { id: uuid(), name: "팀 계획", org: team.id.clone(), published: true, migrate: false }
+    let notes = AccountWorkspace { id: uuid(), name: "팀 기록", org: team.id.clone(), published: true, migrate: false }
+    window_package(mut b, home, "홈 문서")?
+    window_package(mut b, plan, "계획 문서")?
+    window_package(mut b, notes, "기록 문서")?
+    b.available = [home.clone(), plan.clone(), notes.clone()]
+    rebuild_choices(mut b)?
+    activate_choice(mut b, primary_key(b))?
+    let mine = space_handle(mut b, personal.id)
+    let ours = space_handle(mut b, team.id)
+    let home_key = remote_key(b, home.id)?
+    let plan_key = remote_key(b, plan.id)?
+    let notes_key = remote_key(b, notes.id)?
+    // Window 1 enters the team, keeps a notes document open and shows the plan.
+    assert window_choice(mut b, 1, ours, notes_key)?.switched && b.active == notes_key
+    let noted = read_close_document(mut b, "기록 문서")?
+    assert call_desktop(mut b, 752, ours, plan_key, "0")? == "1"
+    let planned = read_close_document(mut b, "계획 문서")?
+    // Window 2 shares the plan document (panel 8). A transfer waits for its server.
+    b.auth.remote = OrganizationSession { changing: true, access: b.access_revision, space: plan_key,
+                                          org: org_bound(b), document: planned, panel: 8 }
+    b.auth.transfer.waiting = 1.0
+    // Window 1 follows its tab into the notes workspace. Only the transfer stops.
+    let catalog = read_catalog(call_desktop(mut b, 60, noted)?)?
+    assert catalog.activeSpace == notes_key && catalog.selected == noted && b.active == notes_key
+    assert b.auth.remote.changing && b.auth.remote.space == plan_key && b.auth.remote.document == planned
+    assert b.auth.remote.panel == 8 && !transfer_active(b)
+    // Window 2's binding finds its change again. Until it answers, the service refuses other requests.
+    assert call_desktop(mut b, 752, ours, plan_key, "$planned")? == "1" && b.active == plan_key
+    assert b.auth.remote.changing && b.auth.remote.document == planned
+    assert (try window_choice(mut b, 1, mine, home_key)) is .Err(_)
+    // Once it answered, a switch of organization still ends its session.
+    b.auth.remote.changing = false
+    assert window_choice(mut b, 1, mine, home_key)?.switched && b.active == home_key
+    assert b.auth.remote.document == 0 && b.auth.remote.panel == 0
+}
+
+test "following a tab into another workspace keeps another window's organization change and stops a transfer" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_followed_request()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
