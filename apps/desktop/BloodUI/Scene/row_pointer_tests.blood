@@ -132,16 +132,3 @@ test "sidebar rows, dock grips and pane dividers preserve cursor feedback throug
     app.grip = .Some(Hit { rect, op: .ResizeSplit, b: .Down })
     assert pointer_cursor(app, 222.0, 30.0, false) == 6
 }
-
-test "UI3 pointer style belongs to each live window" {
-    let figma = empty_editor()
-    figma.shell.theme.style = .Figma
-    let other = empty_editor()
-    other.shell.theme.style = .MacOS
-    let a = std.hot.box_new(move figma)
-    let b = std.hot.box_new(move other)
-    assert uses_ui3_cursor(a) && !uses_ui3_cursor(b)
-    assert std.hot.try_box_drop<Editor>(a)
-    assert !uses_ui3_cursor(a) && !uses_ui3_cursor(b)
-    assert std.hot.try_box_drop<Editor>(b)
-}

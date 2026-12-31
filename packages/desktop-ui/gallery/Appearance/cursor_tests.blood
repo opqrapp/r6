@@ -12,6 +12,11 @@ priv fn hover_cursor(page: Page, target: ui.Id, expected: GalleryCursor) needs {
     scene.input_with(mut s, .Move { x, y }, draw, on)
     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
     assert gallery_cursor(s, scene) == expected
+    s.theme = .Light
+    assert gallery_cursor(s, scene) == expected
+    s.theme = .MacOS { dark: true, accent: 0x007aff }
+    assert gallery_cursor(s, scene) == expected
+    s.theme = .Figma { dark: false }
     if expected == .Resize || expected == .OpenHand {
         scene.input_with(mut s, .Down { x, y }, draw, on)
         scene.input_with(mut s, .Move { x: x + 42.0, y }, draw, on)
@@ -21,13 +26,9 @@ priv fn hover_cursor(page: Page, target: ui.Id, expected: GalleryCursor) needs {
         let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw)
         assert gallery_cursor(s, scene) != .ClosedHand
     }
-    s.theme = .Light
-    assert gallery_cursor(s, scene) == .System
-    s.theme = .MacOS { dark: true, accent: 0x007aff }
-    assert gallery_cursor(s, scene) == .System
 }
 
-test "UI3 pointer follows activation, input and drag while other themes release ownership" {
+test "system pointer follows activation, input and drag across themes" {
     hover_cursor(.Button, stage(.Button).child("actions").child("save"), .Click)
     hover_cursor(.Input, stage(.Input).child("form").child("line").child("name"), .Text)
     hover_cursor(.Input, stage(.Input).child("form").child("line").child("clear"), .Arrow)

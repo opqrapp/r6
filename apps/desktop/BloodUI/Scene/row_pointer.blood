@@ -109,11 +109,6 @@ priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
     0
 }
 
-@export("hg_uses_ui3_cursor")
-pub fn uses_ui3_cursor(h: u64) -> bool {
-    std.hot.try_with_box<Editor, bool>(h) { app => app.shell.theme.style == .Figma } ?? false
-}
-
 @export("hg_editor_cursor")
 pub fn editor_cursor(h: u64, x: f64, y: f64, command: bool) -> u64 {
     std.hot.try_with_box<Editor, u64>(h) { app => pointer_cursor(app, x, y, command) } ?? 0

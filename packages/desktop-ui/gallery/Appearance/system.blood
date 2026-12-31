@@ -51,7 +51,6 @@ fn run_gallery(
     let mode = state.settings.appearance
     let dark = state.theme.is_dark()
     let active = false
-    let pointer = GalleryCursor.System
     state.display.reduce_motion = state.system.reduce_motion
     scene.prefer(state.system.motion_preference())
     loop {
@@ -79,10 +78,7 @@ fn run_gallery(
         }
         state.theme.sync_press(mut scene)
         let kind = scene.step_host_with(state, mut window, draw)
-        if state.theme.is_figma() || pointer != .System {
-            pointer = gallery_cursor(state, scene)
-            AppearanceHost.cursor(host, pointer.raw())
-        }
+        AppearanceHost.cursor(host, gallery_cursor(state, scene).raw())
         let next = scene.wants_frame()
         if !(kind is .Idle) || window.has_pending_submit() || active != next {
             let _ = window.present(mut scene, kind, next)

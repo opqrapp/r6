@@ -1,6 +1,5 @@
 // Decode the packaged artwork and typefaces without creating a window.
 #import "../Resources/DeskUIIconMask.h"
-#import "../Resources/UI3Cursors.h"
 #include <assert.h>
 
 static void checkMask(NSString *name) {
@@ -55,13 +54,6 @@ int main(void) {
         checkInk(@"icon.24.codeSnippet", 16, 10);
         checkInk(@"icon.24.number-list", 12, 11);
         checkInk(@"icon.24.code-block.small", 12, 12);
-        for (NSString *data in @[deskui_cursor_black, deskui_cursor_click, deskui_cursor_text,
-                                 deskui_cursor_resize, deskui_cursor_resize_v, deskui_cursor_hand_new,
-                                 deskui_cursor_hand_press, deskui_cursor_not_allowed, deskui_cursor_duplicate]) {
-            NSData *png = [[NSData alloc] initWithBase64EncodedString:data options:0];
-            NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:png];
-            assert(rep.pixelsWide == 64 && rep.pixelsHigh == 64 && rep.hasAlpha);
-        }
         for (NSString *name in @[@"Inter-Regular", @"Inter-Medium", @"Inter-SemiBold"]) {
             NSString *path = [NSString stringWithFormat:@"Resources/Inter/%@.ttf", name];
             CGDataProviderRef file = CGDataProviderCreateWithFilename(path.fileSystemRepresentation);
@@ -73,6 +65,6 @@ int main(void) {
             CGFontRelease(font);
             CGDataProviderRelease(file);
         }
-        puts("UI3 assets passed (76 masks, 9 cursors, 3 fonts)");
+        puts("UI3 assets passed (76 masks, 3 fonts)");
     }
 }

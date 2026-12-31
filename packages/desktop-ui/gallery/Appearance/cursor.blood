@@ -1,12 +1,11 @@
 namespace gallery
 
 @derive(Copy, Eq)
-enum GalleryCursor { System, Arrow, Click, Text, Resize, OpenHand, ClosedHand }
+enum GalleryCursor { Arrow, Click, Text, Resize, OpenHand, ClosedHand }
 
 // Wire values for deskui_gallery_cursor in Cursor.m.
 fn GalleryCursor.raw(c: GalleryCursor) -> u32 {
     match c {
-        .System => 0u32
         .Arrow => 1u32
         .Click => 2u32
         .Text => 3u32
@@ -17,7 +16,6 @@ fn GalleryCursor.raw(c: GalleryCursor) -> u32 {
 }
 
 fn gallery_cursor(s: State, scene: ui.Scene<Msg>) -> GalleryCursor {
-    if !s.theme.is_figma() { return .System }
     let id = scene.hovered()
     if s.page == .Resizable {
         let divider = stage(.Resizable).child("split").child("panes").child("divider")
