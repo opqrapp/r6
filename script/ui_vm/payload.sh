@@ -25,6 +25,7 @@ case "$1" in
       apps/desktop/Info.plist
       apps/desktop/Resources/Brand/AppIconDev.icns
       apps/desktop/Resources/Brand/GoogleSignIn.png
+      packages/desktop-ui/Resources/{UI3.md,Inter/LICENSE.txt,Inter/Inter-{Regular,Medium,SemiBold}.ttf}
       apps/desktop/Vendor/{SyntaxGrammars,NanumSquareNeo}/LICENSE
     ) ;;
   audit) files+=(.build/editing-audit) ;;
