@@ -82,7 +82,8 @@ test "document menus keep rename and branch actions while collection menus retai
     assert rename && branch
     let folder = explorer_menu(s, 1)
     let last = folder.len() - 1
-    assert folder[last].op == .MoveSpace && folder[last - 1].op == .CopySpace && folder[last - 2].op == .MoveDocument
+    assert folder[last].op == .ArchivePreview && folder[last - 1].op == .Idle
+    assert folder[last - 2].op == .MoveSpace && folder[last - 3].op == .CopySpace && folder[last - 4].op == .MoveDocument
 }
 
 test "a document rename follows its row and rejects changed permissions or a replaced target" {

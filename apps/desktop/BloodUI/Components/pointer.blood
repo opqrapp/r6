@@ -33,6 +33,7 @@ priv fn control_help(s: Shell, hit: Hit) -> str {
         .RemovePin => "즐겨찾기에서 삭제"
         .Palette => "명령 팔레트  ${binding_label(effective_keys(s), .Palette, .None)}"
         .NewDocument | .SpaceNewDocument => "새 문서"
+        .ArchiveList => "아카이브"
         .NewWorkspace => "새 워크스페이스"
         .NewCollection | .SpaceNewCollection => "새 컬렉션"
         .MoreMenu => "더 보기"

@@ -1,0 +1,130 @@
+namespace outline
+
+priv fn archive_error(mut app: Editor, message: str) -> bool {
+    app.archive_job = .Idle
+    app.archive_next = .None
+    app.shell.message = message.clone()
+    set_effect(mut app, .ArchiveError, message)
+}
+
+priv fn refresh_after_archive(mut app: Editor, result: ArchiveResult) -> bool needs { Store } {
+    close_archived_tabs(mut app.shell, result.removed)
+    for window in mut app.windows { close_archived_tabs(mut window.shell, result.removed) }
+    if !result.removed.is_empty() { collect_documents(mut app) }
+    if result.switched {
+        if !switch_workspace(mut app, 0, false) { return false }
+    } else {
+        let (ok, data) = request(.Catalog, 0, .None, "")
+        if !ok || !apply_catalog(mut app, data, false, false) { return false }
+    }
+    // Content changes need not change the list of workspace headers.
+    let _ = request(.CancelSpacePreview, 0, .Value(app.window), "")
+    app.shell.spaceTree.previews = Map.new<u64, SpacePreview>()
+    for window in mut app.windows {
+        let _ = request(.CancelSpacePreview, 0, .Value(window.id), "")
+        window.shell.spaceTree.previews = Map.new<u64, SpacePreview>()
+    }
+    if app.archive_next is .Some(next) {
+        select_tree_target(mut app.shell, next, 0)
+    }
+    let _ = poll_space_previews(mut app)
+    refresh_open_search(mut app)
+    preferences(mut app, true)
+    if app.shell.sidebar == 10 { return panel_action(mut app, .Idle, 0, "") }
+    true
+}
+
+// A lock supersedes a preview. Never resubmit the selection after an uncertain receipt.
+priv fn archive_effect(op: CommandOp, result: ArchiveResult) -> HostEffect {
+    if op == .ArchiveList { return .ArchiveList }
+    if op == .ArchiveCommit && result.locked { return .ArchiveComplete }
+    if op == .ArchivePreview || (op == .ArchiveCommit && result.recheck) {
+        if result.items.len() != 1 { return .ArchiveError }
+        return .ArchivePreview
+    }
+    if op == .ArchiveCommit { return .ArchiveComplete }
+    .ArchiveError
+}
+
+priv fn archive_response(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
+    if !ok { return archive_error(mut app, data) }
+    if data.is_empty() { return false }
+    let op = std.mem.replace(mut app.archive_job, .Idle)
+    let result = match try std.json.decode<ArchiveResult>(data) {
+        .Ok(value) => value
+        .Err(_) => {
+            let message = "아카이브 응답을 읽지 못했습니다. 새로고침해 결과를 확인하세요."
+            if op != .ArchiveCommit { return archive_error(mut app, message) }
+            ArchiveResult { locked: true, message }
+        }
+    }
+    app.shell.message = ""
+    let effect = archive_effect(op, result)
+    if effect == .ArchiveError { return archive_error(mut app, "대상을 다시 선택하세요.") }
+    if effect != .ArchiveComplete { return set_effect(mut app, effect, data) }
+    if result.locked {
+        app.archive_next = .None
+        if result.message.is_empty() { result.message = "처리 결과를 확인한 뒤 대상을 다시 선택하세요." }
+    }
+    if !refresh_after_archive(mut app, result) {
+        result.message.push(" 처리 후 목록을 새로고침하지 못했습니다. 결과를 먼저 확인하세요.")
+    }
+    app.archive_next = .None
+    app.shell.message = result.message.clone()
+    set_effect(mut app, .ArchiveComplete, result.message)
+}
+
+priv fn archive_poll_owner(app: Editor, e: Event) -> bool {
+    e.op == .Poll && e.d == 0 && app.window == app.panel_owner
+}
+
+priv fn archive_wait_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if archive_poll_owner(app, e) {
+        let (ok, data) = request(.PollArchive, app.shell.catalog.selected, .None, "")
+        if !archive_response(mut app, ok, data) { return .Some(false) }
+        reflow(mut app)
+        return .Some(true)
+    }
+    match e.op {
+        .ClearEffect | .Focus | .Resize | .Blink => .None
+        _ => .Some(false)
+    }
+}
+
+priv fn archive_command(mut app: Editor, op: CommandOp, entry: u64, space: u64, text: str) -> bool needs { Store } {
+    if app.shell.file || app.archive_job != .Idle { return false }
+    let query = ""
+    if op == .ArchivePreview {
+        restore_archive_origin(mut app)
+        if !known_space(app.shell, space) || (space == 0 && entry == 0) { return false }
+        app.archive_next = archive_fallback(app.shell, space, entry)
+        query = std.json.encode(ArchiveRequest { action: "preview", space, entry, window: app.window })
+    } else if op == .ArchiveList && entry == 0 && space == 0 {
+        app.archive_next = .None
+        query = std.json.encode(ArchiveRequest { action: "list" })
+    } else if op == .ArchiveCommit && entry == 0 && space == 0 {
+        let .Ok(value) = try std.json.decode<ArchiveRequest>(text) else { return false }
+        let .Ok(action) = try archive_action(value.action) else { return false }
+        if action == .List || action == .Preview || value.keys.is_empty() { return false }
+        query = text.clone()
+    } else { return false }
+    if app.panel_pending || app.switching {
+        return archive_error(mut app, "진행 중인 작업을 마친 뒤 다시 시도하세요.")
+    }
+    for doc in app.docs {
+        if doc.input.mark.is_some() || doc.conflict {
+            return archive_error(mut app, "글자 입력과 문서 충돌 해결을 마친 뒤 다시 시도하세요.")
+        }
+    }
+    if !save_all(mut app) || dirty(app) {
+        return archive_error(mut app, "문서를 모두 저장한 뒤 다시 시도하세요.")
+    }
+    app.panel_owner = app.window
+    app.archive_job = op
+    let (ok, data) = request(.Archive, app.shell.catalog.selected, .None, query)
+    if ok && data.is_empty() {
+        app.shell.message = "아카이브 처리 중…"
+        return true
+    }
+    archive_response(mut app, ok, data)
+}
