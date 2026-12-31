@@ -154,6 +154,60 @@ test "a marked syllable has a separate fill and no persistent style after commit
     }
 }
 
+test "only the focused composition background blinks even with an IME selection" {
+    provide { GlyphMeasure } {
+        let bounds = area(0.0, 68.0, 600.0, 360.0)
+        assert scene_rgb(MARKED_BACKGROUND, false) == 0xffcc33
+        assert scene_rgb(MARKED_BACKGROUND, true) == 0x735e18
+        for selected in [caret_at(1), Span { start: 0, len: 1 }] {
+            let s = ready_input("앞뒤")
+            assert mark_input(mut s, "한", selected, caret_at(1))
+            assert input_query(s, 8, true) == 530 && input_query(s, 8, false) == 0
+            let layout = empty_layout()
+            layout_input(mut layout, s, bounds.w, 18.0)
+            for blink in [true, false] {
+                let out = Vec.new<Draw>()
+                draw_page(mut out, s, layout, bounds, 0.0, 0.0, layout.height, true, blink, false, false)
+                let background = false
+                let ink = false
+                let caret = false
+                let selection = false
+                for item in out {
+                    if item.color == MARKED_BACKGROUND {
+                        assert !background && item.opacity == 1.0
+                        assert item.rect.w > 0.0 && item.rect.h == 24.0 && item.rect.y == 74.0
+                        assert item.rect.x == caret_box(layout, 1).x
+                        assert item.rect.x + item.rect.w == caret_box(layout, 2).x
+                        background = true
+                    }
+                    if item.text == "한" && item.color == BLOCK_INK { ink = true }
+                    if item.color == INSERTION_ORANGE { caret = true }
+                    if item.color == SELECTION { selection = true }
+                }
+                assert background == blink && ink
+                assert caret == (selected.len == 0) && selection == (selected.len != 0)
+            }
+            let inactive = Vec.new<Draw>()
+            draw_page(mut inactive, s, layout, bounds, 0.0, 0.0, layout.height, false, false, false, false)
+            let marked = false
+            for item in inactive {
+                if item.color == MARKED_BACKGROUND { marked = true }
+                assert item.color != INSERTION_ORANGE
+            }
+            assert marked
+            assert finish_mark(mut s)
+            let delay = input_query(s, 8, true)
+            assert delay == (if selected.len == 0 { 530 } else { 0 })
+            layout_input(mut layout, s, bounds.w, 18.0)
+            let committed = Vec.new<Draw>()
+            draw_page(mut committed, s, layout, bounds, 0.0, 0.0, layout.height, true, true, false, false)
+            for item in committed {
+                assert item.color != MARKED_BACKGROUND
+            }
+        }
+    }
+}
+
 test "large heading ascenders and the code block share one vertical grid" {
     provide { GlyphMeasure } {
         let doc = sample("", "", [
