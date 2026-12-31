@@ -215,3 +215,43 @@ test "a relogin with pending grants unlocks just the existing read-only editors 
         assert entry_index(app.shell.catalog, 3).is_some() && local_tab(app.windows[0].shell, 2) != 0
     }
 }
+
+test "a different account clears both unchosen windows even when the detached window is live" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for detached in [false, true] {
+            let app = empty_editor()
+            app.ready = true
+            app.width = 940.0
+            app.shell.catalog = organization_catalog(0, 0, 0)
+            app.shell.catalog.badge.key = "old"
+            let other = create_window(mut app)
+            assert other != 0
+            app.windows[0].width = 720.0
+            if detached { assert show_window(mut app, other) }
+            app.windows[0].shell.organizations = [PanelRow { title: "이전 계정의 초대" }]
+            app.windows[0].shell.rows = [PanelRow { title: "old@example.invalid" }]
+            app.windows[0].field.input = field_input("이전 창의 초안")
+            app.docs[0].input = field_input("이전 계정의 검색어")
+            app.shell.account_draft = "이전 계정"
+            let live = app.window
+            app.locked = true
+            expect_store(.Catalog, 0, .None, "")
+            reply_store(r#"{"workspace":"","selected":0,"entries":[],"badge":{"key":"old"},"organizationChoices":[{"id":8,"title":"개인","role":"admin"}]}"#)
+            assert start_store(mut app, false) && StoreScript.finish() == 0
+            assert !app.locked && app.window == live && app.windows.len() == 1
+            assert app.windows[0].shell.rows[0].title == "old@example.invalid"
+            assert app.docs[0].input.saved.tree.rows[0].text == "이전 계정의 검색어"
+            app.locked = true
+            expect_store(.Catalog, 0, .None, "")
+            reply_store(r#"{"workspace":"","selected":0,"entries":[],"badge":{"key":"new"},"organizationChoices":[{"id":7,"title":"새 조직","role":"admin"}]}"#)
+            expect_store(.RetainOpen, 0, .None, "[]")
+            assert start_store(mut app, false) && StoreScript.finish() == 0
+            assert app.ready && !app.locked && app.window == 0 && app.width == 940.0
+            assert app.windows.is_empty() && !show_window(mut app, other)
+            assert app.shell.catalog.badge.key == "new" && catalog_unchosen(app.shell.catalog)
+            assert app.docs.len() == 1 && app.docs[0].input.saved.tree.rows[0].text.is_empty()
+            assert app.shell.rows.is_empty() && app.shell.organizations.is_empty() && app.shell.account_draft.is_empty()
+        }
+    }
+}

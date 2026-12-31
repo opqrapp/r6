@@ -26,6 +26,24 @@ priv fn resume_session(mut app: Editor, data: str) -> Option<bool> needs { Store
     .Some(resumed)
 }
 
+// A different account starts in the primary window. The detached windows
+// must lose their IDs before the new catalog can reuse any document handles.
+priv fn reset_account_windows(mut app: Editor) {
+    let fresh = empty_editor()
+    fresh.width = app.width
+    fresh.height = app.height
+    fresh.focused = app.focused
+    if window_index(app, 0) is .Some(i) {
+        fresh.width = app.windows[i].width
+        fresh.height = app.windows[i].height
+        fresh.focused = app.windows[i].focused
+    }
+    fresh.shell.theme = app.shell.theme
+    fresh.shell.night = app.shell.night
+    app = move fresh
+    assert app.window == 0 && app.windows.is_empty() && app.docs.len() == 1
+}
+
 // poll_store read the state before it bound the window again, so on a relogin
 // the state may describe another workspace. Keep the access the binding gave;
 // the count waits for the next poll unless the workspace changed.
