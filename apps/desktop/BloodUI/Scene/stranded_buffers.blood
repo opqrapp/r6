@@ -7,9 +7,8 @@ priv fn stranded(app: Editor, doc: Buffer) -> bool {
     pending(doc) && entry_index(app.shell.catalog, doc.id).is_none()
 }
 
-// Whether save_listed may write the other documents after this one's save
-// was refused. Only a stranded buffer is passed over, and it keeps its failure.
-// A listed document and a standalone file still stop the save at once.
+// A stranded buffer keeps its failure while other documents can still save.
+// The background pass also handles listed conflicts separately in save_listed.
 priv fn stranded_save(app: Editor, id: u64) -> bool {
     if app.shell.file || id == 0 { return false }
     let .Some(i) = buffer_index(app, id) else { return false }
