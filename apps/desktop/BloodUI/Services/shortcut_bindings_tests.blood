@@ -11,28 +11,28 @@ priv fn rule_fixture(data: str) -> ShortcutBindings needs { Store } {
 
 test "shortcut changes update one conditional row in place and restore a removed default" {
     provide { Store } {
-        let bindings = rule_fixture("")
-        for condition in ["canEdit", "!canEdit"] {
-            let edit = key_edit(bindings, "split", "cmd+j", 264, condition)
-            apply_key(mut bindings, edit)
-        }
-        let users = shortcut_matches(bindings, "@source:user @command:split", false)
-        let first = users.rows[0].index
-        let last = users.rows[1].index
+        let rules: Vec<ShortcutRule> = [saved_rule("split", "cmd+j", "canEdit"), saved_rule("split", "cmd+j", "!canEdit")]
+        let bindings = rule_fixture(shortcut_archive(rules))
+        assert !bindings.recovered
+        let users = shortcut_results(bindings, "@source:user @command:split")
+        assert users.len() == 2
+        let first = users[0]
+        let last = users[1]
         assert bindings.rows.len() == 7 && !bindings.rows[shortcut_index(bindings, "split")].custom
         assert bindings.rows[first].expression == "canEdit" && bindings.rows[last].expression == "!canEdit"
-        for error in [" !canEdit ", "canEdit &&"] {
-            let bad = ShortcutChange { command: 261, index: first, expression: error.clone() }
-            assert (try edit_shortcuts(bindings, bad)).is_err()
+        for error in ["!canEdit", "canEdit &&"] {
+            let bad: Vec<ShortcutRule> = [saved_rule("split", "cmd+j", error), rules[1].clone()]
+            assert (try build_shortcuts(bindings, bad, true)).is_err()
         }
-        apply_key(mut bindings, ShortcutChange { command: 261, index: first, expression: "editorTextFocus" })
-        assert bindings.rules[0].expression == "editorTextFocus" && bindings.rules[1].expression == "!canEdit"
-        apply_key(mut bindings, ShortcutChange { command: 266, index: last })
-        assert bindings.rules.len() == 1 && bindings.rules[0].expression == "editorTextFocus"
-        let edit = key_edit(bindings, "split", "", 261, "canEdit")
+        let replacement = saved_rule("split", "cmd+y", "canEdit")
+        let edit = ShortcutChange { command: 262, index: first, stroke: replacement.stroke.clone(),
+                                    expression: bindings.rows[first].expression.clone() }
         apply_key(mut bindings, edit)
-        assert bindings.rows[shortcut_index(bindings, "split")].menu == 0
-        let event = key_event("cmd+d", "")
+        assert bindings.rules[0] == replacement && bindings.rules[1] == rules[1]
+        apply_key(mut bindings, ShortcutChange { command: 266, index: last })
+        assert bindings.rules.len() == 1 && bindings.rules[0] == replacement
+        assert bindings.rows[first].menu == 0
+        let event = key_event("cmd+y", "")
         assert resolve_shortcut(bindings, event, false) == .Some((1, 0))
         event.writable = false
         assert resolve_shortcut(bindings, event, false).is_none()
@@ -49,38 +49,31 @@ test "shortcut changes update one conditional row in place and restore a removed
     }
 }
 
-test "shortcut changes preserve explicit priority even when a condition is cleared" {
+test "shortcut changes preserve explicit priority of saved unconditional rules" {
     provide { Store } {
-        let bindings = rule_fixture("")
-        let alternate = key_edit(bindings, "panel", "cmd+d", 262, "canEdit")
-        apply_key(mut bindings, alternate)
-        let condition = key_edit(bindings, "split", "", 261, "editorFocus")
-        apply_key(mut bindings, condition)
-        let clear = key_edit(bindings, "split", "", 261, "")
-        apply_key(mut bindings, clear)
+        let data = r#"[{"command":"panel","key":"cmd+d","when":"canEdit"},{"command":"-split","key":"cmd+d"},{"command":"split","key":"cmd+d"}]"#
+        let bindings = rule_fixture(data)
         let index = shortcut_index(bindings, "split")
-        assert bindings.rows[index].custom && bindings.rows[index].expression.is_empty()
+        assert !bindings.recovered && bindings.rows[index].custom && bindings.rows[index].expression.is_empty()
         let saved = bindings.rules.clone()
-        apply_key(mut bindings, ShortcutChange { command: 261, index, expression: "  " })
+        let same = key_edit(bindings, "split", "cmd+d", 262, "")
+        apply_key(mut bindings, same)
         assert bindings.rules == saved && key_op(bindings, "cmd+d", "") == 1
     }
 }
 
 test "shortcut reset respects competing prefixes and fixes conflicts before replacing keys" {
     provide { Store } {
-        let bindings = rule_fixture("")
-        let first = key_edit(bindings, "panel", "cmd+k cmd+s", 263, "")
-        assert (try edit_shortcuts(bindings, first)).is_err()
-        let remove = key_edit(bindings, "find", "", 266, "")
-        apply_key(mut bindings, remove)
-        for pair in [("panel", "cmd+k cmd+s"), ("comment", "cmd+k cmd+k")] {
-            let edit = key_edit(bindings, pair.0, pair.1, 263, "")
-            apply_key(mut bindings, edit)
-        }
-        bindings = rule_fixture(shortcut_archive(bindings.rules))
+        let panel = saved_rule("panel", "cmd+k cmd+s", "")
+        let comment = saved_rule("comment", "cmd+k cmd+k", "")
+        let removal = saved_rule("find", "cmd+k", "")
+        removal.removal = true
+        assert rule_fixture(shortcut_archive([panel.clone()])).recovered
+        let bindings = rule_fixture(shortcut_archive([removal.clone(), panel, comment.clone()]))
+        assert !bindings.recovered
         assert key_op(bindings, "cmd+k cmd+s", "") == 4 && key_op(bindings, "cmd+k cmd+k", "") == 3
-        let duplicate = key_edit(bindings, "panel", "cmd+k cmd+k", 263, "")
-        assert (try edit_shortcuts(bindings, duplicate)).is_err()
+        let duplicate = saved_rule("panel", "cmd+k cmd+k", "")
+        assert (try build_shortcuts(bindings, [removal, duplicate, comment], true)).is_err()
         for id in ["panel", "comment"] {
             let blocked = key_edit(bindings, "find", "", 267, "")
             assert (try edit_shortcuts(bindings, blocked)).is_err()
@@ -90,8 +83,9 @@ test "shortcut reset respects competing prefixes and fixes conflicts before repl
         let reset = key_edit(bindings, "find", "", 267, "")
         apply_key(mut bindings, reset)
         assert bindings.rules.is_empty()
-        let replace = key_edit(bindings, "split", "cmd+j cmd+d", 263, "isMac && canEdit")
-        apply_key(mut bindings, replace)
+        let chord = saved_rule("split", "cmd+j cmd+d", "isMac && canEdit")
+        bindings = rule_fixture(shortcut_archive([chord]))
+        assert !bindings.recovered
         for key in ["cmd+j", "cmd+j cmd+d", "cmd+c", "cmd+c d"] {
             let bad = key_edit(bindings, "panel", key, 262, "isMac&&canEdit")
             assert (try edit_shortcuts(bindings, bad)).is_err()
@@ -102,16 +96,15 @@ test "shortcut reset respects competing prefixes and fixes conflicts before repl
 
 test "shortcut resolution uses the last matching rule and suppresses shared menu equivalents" {
     provide { Store } {
-        let bindings = rule_fixture("")
+        let rules = Vec.new<ShortcutRule>()
         for row in [("panel", "cmd+d", "editorTextFocus"), ("comment", "cmd+d", "editorTextFocus && canEdit"),
                     ("panel", "cmd+k cmd+x", "editorTextFocus"), ("split", "cmd+k cmd+x", "canEdit"),
                     ("comment", "cmd+k x", "isMac"), ("panel", "cmd+k", "inCodeBlock"),
                     ("panel", "cmd+j", "isPrivateTab")] {
-            let edit = key_edit(bindings, row.0, row.1, 264, row.2)
-            apply_key(mut bindings, edit)
+            rules.push(saved_rule(row.0, row.1, row.2))
         }
-        let saved = rule_fixture(shortcut_archive(bindings.rules))
-        assert saved.rules == bindings.rules
+        let saved = rule_fixture(shortcut_archive(rules))
+        assert !saved.recovered && saved.rules == rules
         for row in saved.rows {
             if row.menu != 0 { assert saved.commands[row.command].id == "comment" }
         }

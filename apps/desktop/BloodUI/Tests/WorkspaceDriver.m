@@ -307,6 +307,7 @@ static void persistence(uint64_t collection) {
     SEND(35,0,0,"\x1b");
     CHECK(!GET(16) && !GET(13) && hg_shortcut_table(app));
     SEND(35,5,0,"p");
+    CHECK(hg_shortcut_table(app));
     SEND(262,0,0,"");
     SEND(35,1,0,"c");
     KEY(17,0);
@@ -318,13 +319,12 @@ static void persistence(uint64_t collection) {
     SEND(269,0,13,"");
     SEND(35,0,0,"\r");
     CHECK(GET(16) && !GET(13));
-    // Replace the conflicting key and enter the condition in the advanced view.
-    SEND(35,1,0,"j");
+    // Shift-Tab stays in the recorder. Replace the candidate and save with Return.
     SEND(35,2,0,"\t");
-    CHECK(GET(13) == 261 && !GET(16));
-    INPUT("hasDocument && editorLangId =~ /^r6$/i");
-    KEY(8,0);
-    CHECK(!GET(13));
+    CHECK(GET(16) && !GET(13));
+    SEND(35,1,0,"j");
+    SEND(35,0,0,"\r");
+    CHECK(!GET(16) && !GET(13));
     // The sheet owns command keys until it closes.
     SEND(35,1,0,"j");
     CHECK(!GET(19) && !GET(16) && !GET(13) && hg_shortcut_table(app));

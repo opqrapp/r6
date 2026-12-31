@@ -84,25 +84,31 @@ test "local palette offers document commands without sharing links" {
     assert palette_matches(s).len() == items.len() + 4
 }
 
-test "a narrow shortcut column keeps both strokes with a larger gap between them" {
-    let f = ShellFrame {}
-    let labels = "⌃⌘K ⌃⌘Return"
-    let widths = Map.new<str, f64>()
+test "recording measures only the candidate and keeps special keys inside a narrow box" {
+    let s = shortcut_table_fixture()
     provide { GlyphMeasure } {
-        measure_caps(mut widths, labels)
+        prepare_shortcut_caps(mut s)
+        assert s.cap_widths.len() == 0
+        s.key_mode = 262
+        s.recording = true
+        let draft = new_shortcut_draft(s)
+        draft.stroke = ShortcutStroke { key: "\r", mods: 15 }
+        s.key_draft = .Some(move draft)
+        prepare_shortcut_caps(mut s)
         let exact = GlyphMeasure.caption(std.bytes.of_str("Return"), 12.0, 14)
-        assert widths.lookup("Return") == .Some(std.f64.ceil(exact) + 8.0)
+        assert s.cap_widths.lookup("Return") == .Some(std.f64.ceil(exact) + 8.0)
     }
-    shortcut_caps(mut f, area(20.0, 80.0, 120.0, 24.0), labels, widths)
-    let gaps = Vec.new<f64>()
+    let f = ShellFrame {}
+    shortcut_caps(mut f, area(20.0, 80.0, 120.0, 24.0), recorded_label(s), s.cap_widths)
+    let count = 0u64
     let edge = 20.0
     for draw in f.draws {
         if draw.text.is_empty() { continue }
         assert draw.face == 14 && draw.rect.x >= edge && draw.rect.x + draw.rect.w <= 140.01
-        gaps.push(draw.rect.x - edge)
+        count += 1
         edge = draw.rect.x + draw.rect.w
     }
-    assert gaps.len() == 6 && gaps[3] > gaps[2] * 2.0
+    assert count == 5
 }
 
 test "palette gear identifies the selected result even when two names share a binding" {
@@ -125,15 +131,14 @@ test "palette gear identifies the selected result even when two names share a bi
 
 test "hovering a changed shortcut reveals remove without moving reset" {
     let s = shortcut_table_fixture()
-    s.key_advanced = false
     s.key_items[0].reset = true
     let line = area(20.0, 100.0, 540.0, 36.0)
     let idle = ShellFrame {}
-    draw_simple_shortcut(mut idle, s, s.key_items[0], line, 0, false)
+    draw_shortcut_row(mut idle, s, line, 0)
     let x = for p in idle.parts { if p.op == 267 { break p.x } } else { -1.0 }
     assert x > 0.0
     let hover = ShellFrame { pointer: ControlPointer { x, y: 118.0 } }
-    draw_simple_shortcut(mut hover, s, s.key_items[0], line, 0, false)
+    draw_shortcut_row(mut hover, s, line, 0)
     let reset = for p in hover.parts { if p.op == 267 { break p.x } } else { -1.0 }
     let remove = for p in hover.parts { if p.op == 266 { break true } } else { false }
     assert reset == x && remove
@@ -150,9 +155,10 @@ test "shortcut recording displays the same special key names as saved bindings" 
     }
 }
 
-test "condition feedback directs key changes to resume and keeps the conflict visible" {
+test "recorder feedback explains how to replace a candidate and keeps the conflict visible" {
     let s = shortcut_table_fixture()
-    s.field = 261
+    s.recording = true
+    s.key_mode = 262
     for conflict in [false, true] {
         let draft = new_shortcut_draft(s)
         draft.stroke = ShortcutStroke { key: "k", mods: 1 }
@@ -160,7 +166,7 @@ test "condition feedback directs key changes to resume and keeps the conflict vi
         s.key_draft = .Some(move draft)
         let f = ShellFrame {}
         shortcut_feedback(mut f, s, area(0.0, 0.0, 700.0, 34.0))
-        assert f.draws[0].text.contains("다시 기록")
+        assert f.draws[0].text.contains("다른 키")
         assert f.draws[0].text.contains("사용 중") == conflict
     }
 }

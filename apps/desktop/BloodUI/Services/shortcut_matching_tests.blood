@@ -4,7 +4,7 @@ priv fn shortcut_example(id: str, op: u64, key: str) -> ShortcutCommand {
     ShortcutCommand { id: id.clone(), title: id.clone(), op, stroke: settings_stroke(key) ?? ShortcutStroke {} }
 }
 
-test "shortcut search filters names, exact command IDs, sources and edited conditions" {
+test "shortcut search filters names, exact command IDs, sources and saved conditions" {
     provide { Store } {
         let plain = shortcut_example("pane.splitRight", 1, "cmd+d")
         plain.title = "오른쪽 분할"
@@ -15,40 +15,37 @@ test "shortcut search filters names, exact command IDs, sources and edited condi
         removed.title = "댓글 취소"
         let bindings = default_shortcuts([plain.clone(), shifted, removed], false)
         bindings.rows[2].custom = true
-        let ordered = shortcut_matches(bindings, "  ", false)
-        assert ordered.rows.len() == 3 && ordered.rows[2].index == 2
+        let ordered = shortcut_results(bindings, "  ")
+        assert ordered == [0u64, 1, 2]
         for term in ["패널 오른쪽분할", "패널 › 오른쪽 분할", "splitRIGHT", "@command:pane.splitRight",
                      "@source:default splitRIGHT", "\"cmd+d\""] {
-            let rows = shortcut_matches(bindings, term, false)
-            assert rows.rows.len() == 1 && rows.rows[0].index == 0
-            assert rows.rows[0].showsID == std.text.lower(term).contains("splitright")
+            let rows = shortcut_results(bindings, term)
+            assert rows == [0u64]
         }
         for term in ["댓글  추가", "@source:default 댓글", "댓글 @SOURCE: system", "⌘M", "cmd+m", "shift",
                      "Command + Shift + M", "\"⇧⌘M\"", "@keybinding:shift+cmd+m", "@keybinding:shift+meta+m"] {
-            let rows = shortcut_matches(bindings, term, false)
-            assert rows.rows.len() == 1 && rows.rows[0].index == 1
+            let rows = shortcut_results(bindings, term)
+            assert rows == [1u64]
         }
-        assert shortcut_matches(bindings, "@source:user", false).rows[0].index == 2
+        assert shortcut_results(bindings, "@source:user")[0] == 2
         for term in ["@command:pane.split", "@command:", "@keybinding:", "\"댓글\"", "\"cmd+m\"",
                      "@keybinding:cmd+m", "@source:user \"cmd+d\"", "@source:user editorTextFocus"] {
-            assert shortcut_matches(bindings, term, false).rows.is_empty()
+            assert shortcut_results(bindings, term).is_empty()
         }
-        let edit = key_edit(bindings, plain.id, "cmd+d", 264, "editorTextFocus && canEdit")
-        apply_key(mut bindings, edit)
-        let other = key_edit(bindings, plain.id, "cmd+d", 264, "sideBarFocus")
-        apply_key(mut bindings, other)
-        let rows = shortcut_matches(bindings, "@source:user @command:pane.splitRight", true)
-        assert rows.rows.len() == 2 && rows.rows[0].showsID && rows.rows[0].index > rows.rows[1].index
-        assert shortcut_matches(bindings, "@source:user editorTextFocus", false).rows[0].index == rows.rows[1].index
-        assert shortcut_matches(bindings, "@source:user sideBarFocus", false).rows[0].index == rows.rows[0].index
-        assert shortcut_matches(bindings, "@source:user \"cmd+d\"", false).rows.len() == 2
-        let tied = plain.clone()
-        tied.id = "test.tie"
-        tied.stroke.key = "e"
+        let rules: Vec<ShortcutRule> = [
+            saved_rule(plain.id, "cmd+d", "editorTextFocus && canEdit"),
+            saved_rule(plain.id, "cmd+d", "sideBarFocus")
+        ]
+        let loaded = restore_shortcuts(bindings.commands, shortcut_archive(rules), false)
+        assert !loaded.recovered
+        let rows = shortcut_results(loaded, "@source:user @command:pane.splitRight")
+        assert rows.len() == 2 && rows[0] < rows[1]
+        assert shortcut_results(loaded, "@source:user editorTextFocus")[0] == rows[0]
+        assert shortcut_results(loaded, "@source:user sideBarFocus")[0] == rows[1]
+        assert shortcut_results(loaded, "@source:user \"cmd+d\"").len() == 2
         let early = shortcut_example("test.first", 4, "cmd+f")
-        early.category = "메뉴"
-        let sorted = shortcut_matches(default_shortcuts([tied, plain, early], false), "", false)
-        for i in 0..3 { assert sorted.rows[i].index == 2 - i }
+        early.category = "파일"
+        assert shortcut_results(default_shortcuts([plain, early], false), "") == [1u64, 0]
     }
 }
 
@@ -81,20 +78,16 @@ test "shortcut key names round-trip through settings and menu symbols" {
 }
 
 test "shortcut groups follow the native extra menu and distinguish shared operations" {
-    provide { Store } {
-        let categories = ["윈도우", "추가", "화면 모드", "서식", "행 및 가지", "문서 및 파일", "작업 공간", "창과 패널"]
-        for i in 1..categories.len() { assert shortcut_group(categories[i - 1]) < shortcut_group(categories[i]) }
-        assert shortcut_category(662, 0) == "추가" && shortcut_category(146, 0) == "작업 공간"
-        assert shortcut_category(118, 1) == "화면 모드" && shortcut_category(118, 2) == "추가"
-        assert shortcut_category(43, 2) == "개요" && shortcut_category(43, 4) == "행 및 가지"
-        assert shortcut_category(145, 2) == "파일" && shortcut_category(145, 3) == "문서 및 파일"
-        assert shortcut_category(109, 7) == "보기" && shortcut_category(109, 17) == "작업 공간"
-        assert shortcut_category(104, 0) == "탭과 패널" && shortcut_category(105, 0) == "창과 패널"
-        let bindings = shortcut_fixture(true)
-        for grouped in [false, true] {
-            let matches = shortcut_results(bindings, "작업 공간 새로고침", false, grouped)
-            assert matches.rows.len() == 1
-            assert bindings.commands[bindings.rows[matches.rows[0].index].command].op == 146
-        }
-    }
+    let categories = ["윈도우", "추가", "화면 모드", "서식", "행 및 가지", "문서 및 파일", "작업 공간", "창과 패널"]
+    for i in 1..categories.len() { assert shortcut_group(categories[i - 1]) < shortcut_group(categories[i]) }
+    assert shortcut_category(662, 0) == "추가" && shortcut_category(146, 0) == "작업 공간"
+    assert shortcut_category(118, 1) == "화면 모드" && shortcut_category(118, 2) == "추가"
+    assert shortcut_category(43, 2) == "개요" && shortcut_category(43, 4) == "행 및 가지"
+    assert shortcut_category(145, 2) == "파일" && shortcut_category(145, 3) == "문서 및 파일"
+    assert shortcut_category(109, 7) == "보기" && shortcut_category(109, 17) == "작업 공간"
+    assert shortcut_category(104, 0) == "탭과 패널" && shortcut_category(105, 0) == "창과 패널"
+    let bindings = shortcut_fixture(true)
+    let matches = shortcut_results(bindings, "작업 공간 새로고침")
+    assert matches.len() == 1
+    assert bindings.commands[bindings.rows[matches[0]].command].op == 146
 }

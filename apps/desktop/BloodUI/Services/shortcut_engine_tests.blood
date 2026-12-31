@@ -12,6 +12,12 @@ priv fn shortcut_index(bindings: ShortcutBindings, id: str) -> u64 {
     0
 }
 
+priv fn saved_rule(id: str, key: str, expression: str) -> ShortcutRule {
+    let stroke = settings_stroke(key) ?? ShortcutStroke {}
+    assert !stroke.key.is_empty()
+    ShortcutRule { id: id.clone(), stroke, expression: expression.clone() }
+}
+
 priv fn key_edit(bindings: ShortcutBindings, id: str, key: str, mode: u64, expression: str) -> ShortcutChange {
     let stroke = settings_stroke(key) ?? ShortcutStroke {}
     assert key.is_empty() || !stroke.key.is_empty()
@@ -40,23 +46,16 @@ test "shortcut service searches default, user and system keys and gates sync com
     provide { Store } {
         let all = shortcut_fixture(false)
         let bindings = restore_shortcuts(all.commands, r#"[{"command":"search.open","key":"ctrl+u"}]"#, false)
-        let by_id = shortcut_matches(bindings, "@command:search.open", false)
-        assert by_id.rows.len() == 2 && by_id.rows[0].showsID && by_id.rows[1].showsID
-        assert shortcut_matches(bindings, "@source:user ctrl+u", true).rows.len() == 1
-        assert shortcut_matches(bindings, "search.open", false).rows[0].showsID
-        let close = shortcut_matches(bindings, "@keybinding:cmd+w", false)
-        assert close.rows.len() == 1 && !close.rows[0].showsID
-        assert shortcut_matches(bindings, "@command:file.chooseDocumentLink", false).rows.is_empty()
-        assert shortcut_matches(shortcut_fixture(true), "@command:file.chooseDocumentLink", false).rows.len() == 1
-        let extra = shortcut_matches(bindings, "@source:blood", false)
-        let component = shortcut_matches(bindings, "컴포넌트", false)
-        assert !extra.rows.is_empty() && !component.rows.is_empty()
-        let index = component.rows[0].index
-        for grouped in [false, true] {
-            let visible = shortcut_results(bindings, "", false, grouped)
-            let found = for row in visible.rows { if row.index == index { break true } } else { false }
-            assert found
-        }
+        let by_id = shortcut_results(bindings, "@command:search.open")
+        assert by_id.len() == 2 && shortcut_results(bindings, "search.open").contains(by_id[0])
+        assert shortcut_results(bindings, "@source:user ctrl+u").len() == 1
+        assert shortcut_results(bindings, "@keybinding:cmd+w").len() == 1
+        assert shortcut_results(bindings, "@command:file.chooseDocumentLink").is_empty()
+        assert shortcut_results(shortcut_fixture(true), "@command:file.chooseDocumentLink").len() == 1
+        let extra = shortcut_results(bindings, "@source:blood")
+        let component = shortcut_results(bindings, "컴포넌트")
+        assert !extra.is_empty() && !component.is_empty()
+        assert shortcut_results(bindings, "").contains(component[0])
         let fixed = key_edit(bindings, "copy:", "cmd+y", 262, "")
         assert (try edit_shortcuts(bindings, fixed)).is_err()
         assert key_op(bindings, "cmd+o", "r6") == 631
@@ -65,7 +64,7 @@ test "shortcut service searches default, user and system keys and gates sync com
             let edit = key_edit(bindings, "file.chooseFile", key, 262, "")
             let blocked = preview_binding(bindings, edit)
             assert !blocked.error.is_empty() && blocked.query == "\"cmd+c\""
-            assert !blocked.link.is_empty() && shortcut_matches(bindings, blocked.query, false).rows.len() == 1
+            assert !blocked.link.is_empty() && shortcut_results(bindings, blocked.query).len() == 1
         }
         let free = key_edit(bindings, "file.chooseFile", "cmd+y", 262, "")
         let available = preview_binding(bindings, free)
@@ -78,21 +77,21 @@ test "shortcut service searches default, user and system keys and gates sync com
 
 test "shortcut service previews conflicts, reopens assignments, removes a row and resets" {
     provide { Store } {
-        let bindings = shortcut_fixture(false)
+        let all = shortcut_fixture(false)
+        let id = "file.newDocumentHere"
+        let condition = r#"editorLangId =~ /^swift$/i && editorHasSelection && activeEditorGroupIndex >= 1"#
+        let bindings = restore_shortcuts(all.commands, shortcut_archive([saved_rule(id, "cmd+k", condition)]), false)
+        assert !bindings.recovered
         let fresh = key_edit(bindings, "outline.newRow", "cmd+j", 262, "")
         apply_key(mut bindings, fresh)
         assert key_op(bindings, "cmd+j", "r6") == 599
-        let id = "file.newDocumentHere"
-        let condition = r#"editorLangId =~ /^swift$/i && editorHasSelection && activeEditorGroupIndex >= 1"#
-        let change = key_edit(bindings, id, "cmd+k", 264, condition)
-        apply_key(mut bindings, change)
         assert key_op(bindings, "cmd+k", "Swift") == 115
         assert key_op(bindings, "cmd+k", "r6") == 112
-        let shared = preview_binding(bindings, key_edit(bindings, id, "cmd+k", 264, "editorReadonly"))
+        let shared = preview_binding(bindings, key_edit(bindings, id, "cmd+k", 262, "editorReadonly"))
         assert shared.error.is_empty() && shared.link.contains("2개 보기")
-        assert shortcut_matches(bindings, shared.query, false).rows.len() == 2
-        for bad in [key_edit(bindings, id, "cmd+c", 264, ""),
-                    key_edit(bindings, id, "cmd+y", 264, "editorLangId =~ /(a+)+/)")] {
+        assert shortcut_results(bindings, shared.query).len() == 2
+        for bad in [key_edit(bindings, id, "cmd+c", 262, ""),
+                    key_edit(bindings, id, "cmd+y", 262, "editorLangId =~ /(a+)+/)")] {
             assert !preview_binding(bindings, bad).error.is_empty()
             assert (try edit_shortcuts(bindings, bad)).is_err()
         }
@@ -100,19 +99,19 @@ test "shortcut service previews conflicts, reopens assignments, removes a row an
         let next = restore_shortcuts(bindings.commands, archive, false)
         assert !next.recovered && next.rules == bindings.rules
         assert key_op(next, "cmd+k", "swift") == 115 && key_op(next, "cmd+j", "swift") == 599
-        let rows = shortcut_matches(next, "@source:user editorLangId", false)
-        assert rows.rows.len() == 1
-        apply_key(mut next, ShortcutChange { index: rows.rows[0].index, command: 266 })
+        let rows = shortcut_results(next, "@source:user editorLangId")
+        assert rows.len() == 1
+        apply_key(mut next, ShortcutChange { index: rows[0], command: 266 })
         assert key_op(next, "cmd+k", "swift") == 112
-        apply_key(mut next, ShortcutChange { index: 0, command: 268 })
+        let reset = key_edit(next, "outline.newRow", "", 267, "")
+        apply_key(mut next, reset)
         assert next.rules.is_empty() && key_op(next, "cmd+o", "swift") == 631
-        let chord = key_edit(next, "file.chooseFile", "cmd+y a", 263, "")
-        apply_key(mut next, chord)
+        let chord = saved_rule("file.chooseFile", "cmd+y a", "")
+        next = restore_shortcuts(all.commands, shortcut_archive([chord]), false)
+        assert !next.recovered
         let prefix = preview_binding(next, key_edit(next, "search.open", "cmd+y", 262, ""))
         assert prefix.link.starts_with("첫 키") && prefix.query == "\"cmd+y\""
-        assert shortcut_matches(next, prefix.query, false).rows.len() == 1
-        let other = preview_binding(next, key_edit(next, "search.open", "cmd+y b", 263, ""))
-        assert other.error.is_empty() && other.query.is_empty()
+        assert shortcut_results(next, prefix.query).len() == 1
         assert key_op(next, "cmd+y", "r6") == 0 && key_op(next, "cmd+y a", "r6") == 631
         assert key_op(next, "cmd+y b", "r6") == u64.MAX
     }

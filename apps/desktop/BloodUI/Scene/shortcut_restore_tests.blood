@@ -4,9 +4,8 @@ test "shortcut settings group all menu commands and preserve existing multi-key 
     provide { Store } {
         let app = empty_editor()
         app.shell.sidebar = 14
-        let bindings = shortcut_fixture(false)
-        let extra = key_edit(bindings, "search.open", "cmd+y a", 265, "editorTextFocus")
-        apply_key(mut bindings, extra)
+        let data = r#"[{"command":"search.open","key":"cmd+y a","when":"editorTextFocus"}]"#
+        let bindings = restore_shortcuts(shortcut_fixture(false).commands, data, false)
         assert install_shortcuts(mut app, move bindings, Store.shortcut_revision())
         let group = 0u64
         let first = app.shell.key_results.len()
@@ -25,13 +24,10 @@ test "shortcut settings group all menu commands and preserve existing multi-key 
         assert found == 2
         let index = app.shell.key_results[first + 1]
         assert app.shell.key_items[index].chord
-        for advanced in [false, true] {
-            app.shell.key_advanced = advanced
-            for item in shortcut_row_menu(app.shell.key_items[index], index, advanced) {
-                assert item.op < 262 || item.op > 265
-            }
-            for op in 262..266 { assert !shortcut_action(mut app, op, index, 0) }
+        for item in shortcut_row_menu(app.shell.key_items[index], index) {
+            assert item.op < 261 || item.op > 265
         }
+        for op in 261..266 { assert !shortcut_action(mut app, op, index, 0) }
         assert key_op(app.shell.shortcuts, "cmd+y a", "r6") == 112
     }
 }
@@ -74,21 +70,13 @@ test "saving an unchanged shortcut closes the editor without consuming undo or a
         assert save_shortcut(mut app, change)
         let index = shortcut_index(app.shell.shortcuts, "file.chooseFile")
         let revision = app.shell.key_revision
-        for advanced in [false, true] {
-            app.shell.key_advanced = advanced
-            assert shortcut_action(mut app, 262, index, 0)
-            let _ = capture_shortcut(mut app, "y", 1)
-            if advanced {
-                assert shortcut_action(mut app, 261, index, 1)
-                assert submit_shortcut(mut app, 261, "")
-            } else {
-                app.shell.key_origin = .Some(ShortcutOrigin { query: "열기", cursor: 0, offset: 0 })
-                assert shortcut_action(mut app, 269, index, 12)
-            }
-            assert !editing_shortcut(app.shell) && app.shell.field == 0
-            assert app.shell.key_origin.is_none() && app.shell.key_draft.is_none()
-            assert app.shell.key_revision == revision && Store.shortcut_revision() == revision
-        }
+        assert shortcut_action(mut app, 262, index, 0)
+        let _ = capture_shortcut(mut app, "y", 1)
+        app.shell.key_origin = .Some(ShortcutOrigin { query: "열기", cursor: 0, offset: 0 })
+        assert shortcut_action(mut app, 269, index, 12)
+        assert !editing_shortcut(app.shell) && app.shell.field == 0
+        assert app.shell.key_origin.is_none() && app.shell.key_draft.is_none()
+        assert app.shell.key_revision == revision && Store.shortcut_revision() == revision
         assert undo_shortcut(mut app)
         assert key_op(app.shell.shortcuts, "cmd+o", "r6") == 631
     }
@@ -114,47 +102,44 @@ test "undo restores a legacy settings chord without an explicit default removal"
     }
 }
 
-test "undo preserves blurred condition drafts only on unchanged shortcut rules" {
+test "reassigning a saved shortcut keeps its original scope after reload" {
     provide { Store } {
         let app = empty_editor()
         app.shell.sidebar = 14
-        app.shell.key_advanced = true
-        assert install_shortcuts(mut app, shortcut_fixture(false), Store.shortcut_revision())
-        let change = key_edit(app.shell.shortcuts, "file.chooseFile", "cmd+y", 262, "")
-        assert save_shortcut(mut app, change)
-        for id in ["file.chooseFile", "search.open"] {
-            let index = shortcut_index(app.shell.shortcuts, id)
-            assert shortcut_action(mut app, 261, index, 0)
-            app.shell.query = "editorTextFocus"
-            pause_shortcut_condition(mut app.shell)
-            assert app.shell.key_items[index].whenDraft == "editorTextFocus"
-        }
-        assert undo_shortcut(mut app)
-        let unchanged = shortcut_index(app.shell.shortcuts, "search.open")
-        let restored = shortcut_index(app.shell.shortcuts, "file.chooseFile")
-        assert app.shell.key_items[unchanged].whenDraft == "editorTextFocus"
-        assert app.shell.key_items[restored].whenDraft.is_empty()
-        app.shell.sidebar = 0
-        assert install_shortcuts(mut app, shortcut_fixture(false), Store.shortcut_revision())
-        let reopened = shortcut_index(app.shell.shortcuts, "search.open")
-        assert app.shell.key_items[reopened].whenDraft.is_empty()
+        let defaults = shortcut_fixture(false)
+        let data = r#"[{"command":"file.chooseFile","key":"cmd+y","when":"editorTextFocus"}]"#
+        let bindings = restore_shortcuts(defaults.commands, data, false)
+        assert install_shortcuts(mut app, move bindings, Store.shortcut_revision())
+        assert shortcut_action(mut app, 269, 0, 1)
+        assert app.shell.key_results.len() == 1
+        let index = app.shell.key_results[0]
+        assert shortcut_action(mut app, 262, index, 0)
+        let _ = capture_shortcut(mut app, "j", 1)
+        assert shortcut_action(mut app, 269, index, 12)
+        let saved = restore_shortcuts(defaults.commands, shortcut_settings(), false)
+        assert saved.rules.len() == 1 && saved.rules[0].expression == "editorTextFocus"
+        assert key_op(saved, "cmd+y", "r6") == u64.MAX && key_op(saved, "cmd+j", "r6") == 631
+        let search = key_event("cmd+j", "r6")
+        search.field = 112
+        assert resolve_shortcut(saved, search, false).is_none()
+        assert Store.shortcut_save(app.shell.key_revision, std.bytes.of_str("[]")) > 0
     }
 }
 
-test "switching to advanced settings keeps an unmodified extra command selected" {
+test "retired shortcut actions cannot cancel recording or clear the current filter" {
     provide { Store } {
         let app = empty_editor()
         app.shell.sidebar = 14
-        assert install_shortcuts(mut app, shortcut_fixture(false), Store.shortcut_revision())
-        let pos = for i in 0..app.shell.key_results.len() {
-            if app.shell.key_items[app.shell.key_results[i]].title == "굵게" { break i }
-        } else { app.shell.key_results.len() }
-        assert shortcut_action(mut app, 269, pos, 2)
-        let index = app.shell.key_results[pos]
-        for advanced in [true, false] {
-            assert shortcut_action(mut app, 269, 0, 20)
-            assert app.shell.key_advanced == advanced && app.shell.key_selected
-            assert app.shell.key_results[app.shell.cursor] == index
-        }
+        let revision = Store.shortcut_revision()
+        assert install_shortcuts(mut app, shortcut_fixture(false), revision)
+        assert search_shortcuts(mut app.shell, "file.chooseFile")
+        let index = app.shell.key_results[0]
+        assert shortcut_action(mut app, 262, index, 0)
+        let _ = capture_shortcut(mut app, "y", 1)
+        for mode in [4u64, 5, 6, 7, 20] { assert !shortcut_action(mut app, 269, index, mode) }
+        assert !shortcut_action(mut app, 261, index, 1)
+        assert !shortcut_action(mut app, 268, 0, revision)
+        assert editing_shortcut(app.shell) && shortcut_save_enabled(app.shell)
+        assert app.shell.key_filter == "file.chooseFile" && Store.shortcut_revision() == revision
     }
 }

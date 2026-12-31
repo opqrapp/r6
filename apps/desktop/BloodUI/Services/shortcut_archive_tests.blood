@@ -57,9 +57,8 @@ test "shortcut settings retain an existing slash binding and prevent new conflic
         let fresh = default_shortcuts(commands, false)
         let collision = key_edit(fresh, "inbox", "cmd+/", 262, "")
         assert (try edit_shortcuts(fresh, collision)).is_err()
-        let add = key_edit(fresh, list, "alt+cmd+,", 264, "")
-        apply_key(mut fresh, add)
-        assert fresh.rows[0].menu == 0 && key_op(fresh, "cmd+/", "") == 1
+        let extra = restore_shortcuts(commands, shortcut_archive([saved_rule(list, "alt+cmd+,", "")]), false)
+        assert !extra.recovered && extra.rows[0].menu == 0 && key_op(extra, "cmd+/", "") == 1
         for key in ["cmd+/", "cmd+/ cmd+s"] {
             let saved = "[{\"command\":\"inbox\",\"key\":\"$key\"}]"
             let loaded = restore_shortcuts(commands, saved, false)
