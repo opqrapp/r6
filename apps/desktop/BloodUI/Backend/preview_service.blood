@@ -63,7 +63,7 @@ priv fn finish_preview_read(mut b: Backend, space: Workspace, mut job: PreviewRe
 }
 
 priv fn sidebar_preview(mut b: Backend, op: StoreOp, key: u64, window: u64) -> str
-    needs { Workers, SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
+    needs { Workers, SQLite, Disk, RankEntropy, Defaults, AuthHost } fails { Issue } {
     let scope = "$window:$key"
     if op == .CancelSpacePreview && key == 0 {
         // Key zero closes every preview this window opened, including a closed window's.
@@ -101,7 +101,10 @@ priv fn sidebar_preview(mut b: Backend, op: StoreOp, key: u64, window: u64) -> s
     if job.revision != b.access_revision { worker_cancel(job.job); fail revision_conflict() }
     if job.job != 0 && library_reply(job.job)? is .Some(reply) {
         job.job = 0
-        if reply.error is .Some(error) { fail error.clone() }
+        if reply.error is .Some(error) {
+            library_access_error(mut b, space.remote, reply)?
+            fail error.clone()
+        }
         let .Some(remote) = reply.choice else { fail invalid_entry() }
         if remote.org != space.org || remote.id != space.remote || (remote.document.clone() ?? "") != space.grant {
             fail revision_conflict()

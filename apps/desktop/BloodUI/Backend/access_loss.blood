@@ -106,24 +106,45 @@ priv fn forfeit_lost_spaces(mut b: Backend) needs { Disk, Workers } {
     }
 }
 
-// Sync or comments were refused for this workspace. Deny it and close it with
+// The worker tags only a denial of the requested metadata, not an error
+// reading the contents of the workspace after a successful lookup.
+priv fn library_access_error(mut b: Backend, requested: str, reply: LibraryReply)
+    needs { Disk, SQLite, Workers, Defaults, AuthHost } fails { Issue } {
+    let .Some(issue) = reply.error else { fail invalid_entry() }
+    if issue.code == 401 {
+        stop_jobs(mut b)
+        account_expire(mut b, b.selected != 0)
+        fail issue.clone()
+    }
+    if (issue.code != 403 && issue.code != 404) || reply.denied_remote.is_empty() { return }
+    if reply.denied_remote != requested { fail revision_conflict() }
+    b.revoked = remote_key(b, requested)?
+    deny_access(mut b)
+}
+
+// Metadata, sync or comments were refused. Deny this workspace and close it with
 // its comparison copies, then let a fresh catalog decide which organizations
 // and workspaces stay.
 priv fn revoke_space(mut b: Backend, key: u64) needs { Disk, SQLite, Workers, Defaults } fails { Issue } {
     let i = space_index(b, key)?
-    if b.spaces[i].recovery || b.spaces[i].remote.is_empty() || !owned_copy(b.library, b.spaces[i]) {
-        fail invalid_entry()
-    }
+    let space = b.spaces[i].clone()
+    if space.recovery || space.remote.is_empty() { fail invalid_entry() }
+    if space.root.is_empty() {
+        if space.db != 0 || space.server != b.api.server { fail invalid_entry() }
+    } else if !owned_copy(b.library, space) { fail invalid_entry() }
     // An earlier catalog or admin reply may still include this workspace.
     // Retire only the catalog job so this denial starts its own fresh read.
     b.access_revision += 1
     if b.refresh != 0 { worker_cancel(b.refresh); b.refresh = 0 }
-    let _ = b.library.denied.insert(b.spaces[i].remote.clone())
-    save_denied(b)?
+    let _ = b.library.denied.insert(space.remote.clone())
+    let saved = try save_denied(b)
+    // A remote-only space has no owned copy but can already have preview handles.
+    if space.root.is_empty() { forfeit_space(mut b, key) }
     // Its comparison copies share the remote and close with it.
     forfeit_lost_spaces(mut b)
     assert b.active != key && !b.parked_spaces.contains(key)
     rebuild_choices(mut b)?
     assert (try space_index(b, key)) is .Err(_)
+    if saved is .Err(issue) { b.message = issue.message.clone() }
     if !b.offline { refresh_catalog(mut b)? }
 }

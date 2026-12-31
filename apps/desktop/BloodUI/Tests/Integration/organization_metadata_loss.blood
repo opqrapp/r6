@@ -1,0 +1,78 @@
+namespace outline
+
+priv fn published_team_space(f: SyncFixture, owner: AccountAPI, team: str, title: str) -> str
+    needs { Disk, SQLite, RankEntropy, HTTP, Workers } fails { Issue } {
+    let remote = account_register(owner, team, title, uuid())?
+    let store = fixture_store(f, title, true)?
+    defer close_package(store)
+    let _ = create_entry(store, "document", title, .None, [workspace_text(title)], .None)?
+    fixture_connect(mut store, choose_binding(owner, account_me(owner)?, remote)?, true)?
+    fixture_sync(store, owner, true)?
+    remote.id.clone()
+}
+
+// The server refuses the second window's workspace during organization selection.
+// No sync runs there, and no full catalog refresh has been collected yet.
+priv fn exercise_metadata_loss()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages,
+            FindText, WorktreeFixture, ServerFixture, HTTP } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let owner = fixture_account(f, f.token, "owner")?
+    let peer = fixture_account(f, uuid(), "member")?
+    let team = organization_create(owner, "기획")?
+    let plan = published_team_space(f, owner, team.id, "기획 문서")?
+    let notes = published_team_space(f, owner, team.id, "기록 문서")?
+    join_fixture_team(owner, peer, team.id)?
+    let suite = "com.opqrapp.r6.dev.${uuid()}"
+    let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+    let b = Backend { suite: suite.clone(), next_id: fixture_worker(), phase: "opening", api: peer.clone(),
+                      profile: account_me(peer)?, library: Library { app: app.clone() } }
+    defer { stop_backend(mut b); WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    start_library(mut b, app)?
+    wait_for_catalog(mut b)?
+    let home = b.active
+    let personal = space_handle(mut b, b.profile.personal)
+    let shared = space_handle(mut b, team.id)
+    let key = remote_key(b, plan)?
+    let vacant = remote_key(b, notes)?
+    assert b.spaces[space_index(b, vacant)?].root.is_empty()
+    let opened = admin_request(mut b, .SwitchOrganization, shared, "$key")?
+    assert opened.switched && b.active == key && current_space(b)?.writable
+    let doc = named_item(call_desktop(mut b, .Catalog)?, "기획 문서")?.id
+    let _ = call_desktop(mut b, .OpenDocument, doc)?
+    let _ = call_desktop(mut b, .ToggleSync)?
+    assert b.paused && !b.sync.jobs.contains(key)
+    assert call_desktop(mut b, .BindWindow, personal, .Value(home), "0")? == "1"
+    let before = b.access_revision
+    // An untagged failure, including a download subrequest, never denies the workspace.
+    let query = PanelRequest { window: 0, panel: .Workspace, command: .SwitchOrganization,
+                               target: shared, text: "$key", ranges: [] }
+    for code in [403i64, 404, 409, 503] {
+        let failed = LibraryReply { error: .Some(Issue { code, message: "요청 실패" }) }
+        assert (try accept_admin(mut b, query, 0, failed)).is_err()
+        assert b.documents.contains(doc) && b.access_revision == before && !b.library.denied.contains(plan)
+    }
+    let _ = organization_remove(owner, team.id, peer.user)?
+    assert (try account_workspace(peer, plan)) is .Err(issue) && (issue.code == 403 || issue.code == 404)
+    assert (try admin_request(mut b, .SwitchOrganization, shared, "$key")).is_err()
+    assert b.active == home && b.phase == "ready" && b.access_revision > before && b.refresh != 0
+    assert b.library.denied.contains(plan) && !b.documents.contains(doc) && uuid_for(b, doc).is_empty()
+    assert (try space_index(b, key)).is_err() && (try call_desktop(mut b, .ReloadDocument, doc)).is_err()
+    assert (try call_desktop(mut b, .SaveDocument, doc, .None, "{}")).is_err()
+    let revision = b.access_revision
+    assert (try admin_request(mut b, .SwitchOrganization, shared, "$vacant")).is_err()
+    assert b.active == home && b.phase == "ready" && b.access_revision > revision && b.refresh != 0
+    assert (try space_index(b, vacant)).is_err()
+    let saved = load_library(app, peer, suite)?
+    assert saved.denied.contains(plan) && saved.denied.contains(notes)
+    assert call_desktop(mut b, .BindWindow, shared, .Value(key), "$doc")? == "2"
+}
+
+test "organization selection revokes paused and undownloaded workspaces on metadata denial" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages,
+              FindText, WorktreeFixture, ServerFixture, HTTP } {
+        if (try exercise_metadata_loss()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

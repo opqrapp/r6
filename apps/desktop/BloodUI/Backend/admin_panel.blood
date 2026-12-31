@@ -2,6 +2,7 @@ namespace outline
 
 priv fn admin_pending(mut b: Backend, task: LibraryTask) -> str needs { Workers } fails { Issue } {
     b.admin.stage = task.action.clone()
+    b.admin.requested_remote = task.id.clone()
     b.admin.revision = b.access_revision
     b.admin.active = b.active
     b.admin.organization = org_bound(b)
@@ -210,6 +211,8 @@ priv fn admin_downloaded(mut b: Backend, reply: LibraryReply, remote: AccountWor
 priv fn accept_admin(mut b: Backend, query: PanelRequest, document: u64, reply: LibraryReply) -> str
     needs { SQLite, Workers, AuthHost, RankEntropy, Defaults, Disk } fails { Issue } {
     if reply.error is .Some(issue) {
+        let requested = b.admin.requested_remote.clone()
+        library_access_error(mut b, requested, reply)?
         if login_connection_lost(issue.code) {
             b.offline = true
             if query.command == .Idle || query.command == .RefreshWorkspaces { return admin_rows(mut b, document) }

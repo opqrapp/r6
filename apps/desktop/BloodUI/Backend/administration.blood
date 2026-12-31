@@ -11,6 +11,7 @@ priv struct Administration {
     actions: Map<u64, AdminTarget> = Map.new<u64, AdminTarget>()
     worker: u64 = 0
     stage: str = ""
+    requested_remote: str = ""
     query: Option<PanelRequest> = .None
     active: u64 = 0
     organization: str = ""

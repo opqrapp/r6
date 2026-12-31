@@ -15,9 +15,24 @@ priv fn account_login_fixture()
         stop_backend(mut b)
         WorktreeFixture.clear(std.bytes.of_str(suite))
     }
+    let profile = b.profile.clone()
     worktree_saved_login(mut b)?
     let .Err(issue) = try account_me(api) else { fail invalid_account() }
     assert issue.code == 401
+    // The server ended the session before the local session timer fired.
+    // Choosing an organization is the only task in this empty window.
+    let choosing = Backend { api: api.clone(), profile: profile.clone(), phase: "ready", next_id: fixture_worker(),
+                             library: b.library.clone(), suite: suite.clone() }
+    let org = space_handle(mut choosing, profile.personal)
+    let remote = uuid()
+    let key = space_handle(mut choosing, remote)
+    choosing.spaces.push(Workspace { id: remote.clone(), remote, name: "홈", root: "", db: 0, key, org: profile.personal.clone() })
+    assert org_unselected(choosing) && choosing.active == 0 && choosing.selected == 0
+    let .Err(denied) = try account_workspace(api, choosing.spaces[0].remote) else { fail invalid_account() }
+    assert denied.code == 401
+    assert (try admin_request(mut choosing, .SwitchOrganization, org, "0")) is .Err(_)
+    assert choosing.phase == "failed" && choosing.auth.prompt.is_some() && choosing.api.user.is_empty()
+    assert choosing.admin.worker == 0 && choosing.active == 0 && choosing.auth.locked.is_empty()
     // The organization profile arrived before logout, but its follow-up list did not.
     let .Err(expired) = try organization_library(api) else { fail invalid_account() }
     assert expired.code == 401
