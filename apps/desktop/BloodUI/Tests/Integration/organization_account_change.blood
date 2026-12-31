@@ -1,0 +1,67 @@
+namespace outline
+
+priv fn saved_account_home(app: AppPaths, suite: str, api: AccountAPI) -> AccountProfile
+    needs { Disk, SQLite, RankEntropy, Defaults } fails { Issue } {
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(), organizations: [personal.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), library: load_library(app, api, suite)? }
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true,
+                                  migrate: false, primary: .Some(true) }
+    window_package(mut b, home, "홈 문서")?
+    org_remember(b, personal.id, home.id)?
+    profile
+}
+
+priv fn exercise_empty_account_change(server: bool)
+    needs { Disk, SQLite, RankEntropy, Workers, Defaults, AuthHost, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let other = api.clone()
+    if server { other.server = "https://other.invalid" } else { other.user = uuid() }
+    let first = saved_account_home(app, suite, api)?
+    let second = saved_account_home(app, suite, other)?
+    let b = restart_backend(app, api, first, suite)?
+    defer release_spaces(mut b)
+    let previous = current_space(b)?
+    let handle = space_handle(mut b, first.personal)
+    let owner = b.library.root.clone()
+    assert b.selected == 0 && b.documents.is_empty() && previous.db != 0
+    account_expire(mut b, false)
+    assert b.auth.locked.is_empty()
+    b.auth.prompt = .None
+    b.api = other.clone()
+    b.profile = second.clone()
+    b.phase = "opening"
+    b.offline = true
+    // An outstanding edit or save must keep the original lease and handles.
+    let _ = b.editing.insert(handle)
+    assert (try start_library(mut b, app)) is .Err(edit) && edit.code == 401
+    let _ = b.editing.remove(handle)
+    b.saving = handle
+    assert (try start_library(mut b, app)) is .Err(save) && save.code == 401
+    b.saving = 0
+    assert b.library.root == owner && b.active == previous.key && uuid_for(b, handle) == first.personal
+    start_library(mut b, app)?
+    assert b.library.root != owner && b.phase == "ready" && org_bound(b) == second.personal
+    let next = current_space(b)?
+    assert next.key != previous.key && next.root != previous.root && uuid_for(b, handle).is_empty()
+    let lease = lease_package(previous.root)?
+    let _ = Disk.close(lease, false)
+    // A stale window cannot clear the preference saved by the new account.
+    assert (try rebind_window(mut b, handle, previous.key, "0")) is .Err(_)
+    assert org_saved(b) is .Some(saved) && saved.organization == second.personal && saved.workspace == next.remote
+    org_restore(mut b, next.key)?
+    assert b.active == next.key && org_bound(b) == second.personal
+}
+
+test "a document-free expired workspace releases its lease on user or server change" {
+    provide { Disk, SQLite, RankEntropy, Workers, Defaults, AuthHost, WorktreeFixture } {
+        for server in [false, true] {
+            if (try exercise_empty_account_change(server)) is .Err(issue) { std.test.fail_msg(issue.message) }
+        }
+    }
+}

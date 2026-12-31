@@ -289,3 +289,23 @@ test "same account relogin immediately retains only live windows, kept layouts a
         }
     }
 }
+
+test "a new account keeps its own restored organization without rebinding the previous empty workspace" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.locked = true
+        app.shell.catalog = organization_catalog(8, 11, 0)
+        app.shell.catalog.badge.key = "old"
+        let state = State { phase: "ready", accountKey: "new", writable: false, message: "", sync: "", changed: true, stale: [] }
+        expect_store(.Poll, 0, .None, "")
+        reply_store(std.json.encode(state))
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"","selected":0,"entries":[],"badge":{"key":"new"},"activeOrganization":10,"organizationChoices":[{"id":10,"title":"빈 조직","role":"admin"}]}"#)
+        expect_store(.RetainOpen, 0, .None, "[]")
+        assert poll_store(mut app, body_event(.Poll, 0, 0, 0)) && StoreScript.finish() == 0
+        assert app.ready && !app.locked && app.shell.catalog.badge.key == "new"
+        assert app.shell.catalog.activeOrganization == 10 && app.shell.catalog.activeSpace == 0 && !app.writable
+    }
+}

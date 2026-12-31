@@ -139,7 +139,8 @@ priv fn backend_state(mut b: Backend) -> str
     let stale = if ready { stale_documents(b)? } else { [] }
     let status = if !b.private_sync.notice.is_empty() { b.private_sync.notice.clone() } else { b.sync.status.clone() }
     let writable = ready && b.active != 0 && current_space(b)?.writable
-    std.json.encode(State { phase: b.phase.clone(), portrait: b.auth.badge.portrait, login: b.auth.prompt.clone(),
+    std.json.encode(State { phase: b.phase.clone(), accountKey: b.auth.badge.key.clone(),
+                            portrait: b.auth.badge.portrait, login: b.auth.prompt.clone(),
                             message: b.message.clone(), sync: status, writable, changed: b.changed || !stale.is_empty(),
                             stale, unread: if ready { discussion_unread(b) } else { 0 },
                             invitations: if b.offline { 0 } else { b.auth.invitations } })

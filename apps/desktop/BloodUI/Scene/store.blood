@@ -16,6 +16,7 @@ priv extern service Store {
 @derive(std.Json)
 priv struct State {
     phase: str
+    accountKey: str = ""
     portrait: u64 = 0
     login: Option<LoginPrompt> = .None
     message: str
@@ -247,14 +248,16 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         app.panel_pending = false
         // Bind the window that was live during the lock before reading its catalog again.
         let scoped = app.shell.catalog.activeOrganization != 0 || catalog_unchosen(app.shell.catalog)
-        let rebound = app.ready && scoped
+        // Never present the previous account's handles to the newly restored library.
+        let replacing = app.ready && !state.accountKey.is_empty() && state.accountKey != app.shell.catalog.badge.key
+        let rebound = app.ready && scoped && !replacing
         let space = bound_space(app.shell.catalog)
         if rebound { let _ = bind_window(mut app) }
         let access = app.writable
         let started = start_store(mut app, false)
         // This state predates the bind. The next poll reads the window's own.
         if rebound { settle_rebound(mut app, access, space) }
-        if !started || rebound { return true }
+        if !started || rebound || replacing { return true }
         changed = true
     }
     let unread = polled_unread(app, state)

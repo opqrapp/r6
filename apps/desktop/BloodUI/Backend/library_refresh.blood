@@ -176,6 +176,15 @@ priv fn primary_key(b: Backend) -> u64 {
 priv fn start_library(mut b: Backend, app: AppPaths) needs { Disk, Defaults, Workers, SQLite, RankEntropy } fails { Issue } {
     if !account_profile_valid(b.profile, b.api.user) { fail invalid_account() }
     let loaded = load_library(app, b.api, b.suite)?
+    // An expired session can leave an empty workspace open. Its leases and
+    // handles must not follow a different server or user into rebuild_choices.
+    if !b.library.root.is_empty() && b.library.root != loaded.root {
+        if b.selected != 0 || !b.documents.is_empty() || !b.editing.is_empty() ||
+           b.saving != 0 || b.write.is_some() { fail account_authentication() }
+        stop_jobs(mut b)
+        release_spaces(mut b)
+        b.access_revision += 1
+    }
     // Only this live session can distinguish a temporary offline block from
     // an actual denial. After a cold launch the persisted blocks all stand.
     if loaded.root == b.library.root && !b.library.pending_roles.is_empty() {
