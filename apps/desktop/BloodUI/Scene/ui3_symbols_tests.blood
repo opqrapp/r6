@@ -1,0 +1,55 @@
+namespace outline
+
+test "UI3 chooses tool and row artwork by purpose even at the same requested size" {
+    let s = shell_fixture()
+    s.theme.style = .Figma
+    let f = control_frame(s)
+    let dock = area(0.0, 0.0, 30.0, 28.0)
+    rail_button(mut f, dock, s, 2, "star", false)
+    symbol(mut f, dock, "star", 16.0, SECONDARY)
+    search_symbol(mut f, dock, dock, 16.0, SECONDARY)
+    rail_button(mut f, dock, s, 3, "magnifyingglass", false)
+    let expected = [deskui.Icon.StarSmall, .Star, .SearchSmall, .Search]
+    assert f.draws.len() == expected.len()
+    for i in 0..expected.len() {
+        let d = f.draws[i]
+        assert d.rect.w == 16.0 && desktop_icon(d.symbol, d.symbol_role) == .Some(expected[i])
+    }
+    assert desktop_icon("gearshape", .Tool) == .Some(deskui.Icon.SettingsSmall)
+    assert desktop_icon("checkmark.circle", .Tool) == .Some(deskui.Icon.ApprovedLarge)
+    assert desktop_icon("plus", .Row) == .Some(deskui.Icon.Plus)
+    assert desktop_icon("pencil", .Row) == .Some(deskui.Icon.PencilSmall)
+    assert desktop_icon("bubble.left", .Row) == .Some(deskui.Icon.CommentSmall)
+    assert desktop_icon("bubble.left", .Tool) == .Some(deskui.Icon.Comment)
+}
+
+test "filled switches keep the whole pane target and only adjust Figma artwork" {
+    let s = shell_fixture()
+    let rect = area(40.0, 24.0, 26.0, 22.0)
+    for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+        s.theme.style = style
+        let f = control_frame(s)
+        pane_button(mut f, Hit { rect, op: .ToggleFavorite }, "star.fill", "즐겨찾기에서 제거", 17.0, true)
+        pane_button(mut f, Hit { rect, op: .ToggleCompleted }, "checkmark.circle.fill", "완료된 항목 보기", 15.0, true)
+        symbol(mut f, rect, "star.fill", 14.0, INK)
+        let widths = if style == .Figma { [18.0f64, 16.0, 12.5] } else { [17.0f64, 15.0, 14.0] }
+        let count = 0u64
+        for d in f.draws {
+            if d.symbol.is_empty() { continue }
+            assert desktop_icon(d.symbol, d.symbol_role).is_none()
+            assert d.rect.w == widths[count] && d.rect.x + d.rect.w * 0.5 == 53.0
+            count += 1
+        }
+        assert count == 3 && f.parts.len() == 2
+        for p in f.parts { assert p.w == rect.w && p.h == rect.h && p.selected }
+    }
+}
+
+test "inline and paragraph formatting use the original UI3 masks" {
+    let names = ["bold", "italic", "strikethrough", "chevron.left.forwardslash.chevron.right", "list.number", "curlybraces.square"]
+    let icons = [deskui.Icon.Bold, .Italic, .StrikeThrough, .CodeSnippet, .NumberList, .CodeBlockSmall]
+    for i in 0..names.len() {
+        assert desktop_icon(names[i], .Tool) == .Some(icons[i])
+        assert desktop_icon(names[i], .Row) == .Some(icons[i])
+    }
+}

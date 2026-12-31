@@ -134,10 +134,10 @@ test "UI3 named masks reach the desktop renderer only for the Figma theme" {
         assert name == (if style == .Figma { "icon.16.check" } else { "checkmark" })
         if style == .Figma { assert scene.slab.laid.target[node].w == 16.0 }
     }
-    assert desktop_icon("chevron.down", 8.0) == .Some(deskui.Icon.DownSmall)
-    assert desktop_icon("magnifyingglass", 16.0) == .Some(deskui.Icon.Search)
-    assert desktop_icon("rectangle.stack", 14.0) == .Some(deskui.Icon.Folder)
-    assert desktop_icon("waveform", 16.0).is_none()
+    assert desktop_icon("chevron.down", .Row) == .Some(deskui.Icon.DownSmall)
+    assert desktop_icon("magnifyingglass", .Tool) == .Some(deskui.Icon.Search)
+    assert desktop_icon("rectangle.stack", .Row) == .Some(deskui.Icon.Folder)
+    assert desktop_icon("waveform", .Tool).is_none()
 }
 
 test "UI3 desktop keeps empty checkbox contrast when binding named icons" {

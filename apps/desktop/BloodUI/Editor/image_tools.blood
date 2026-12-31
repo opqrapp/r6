@@ -148,7 +148,7 @@ priv fn draw_image_tools(mut out: Vec<Draw>, app: Editor) {
         }
         out.push(Draw {
             rect: area(cell.x + (cell.w - 16.0) * 0.5, cell.y + (cell.h - 16.0) * 0.5, 16.0, 16.0),
-            symbol: icon, color: CONTROL_MARK, floating: true
+            symbol: icon, symbol_role: .Tool, color: CONTROL_MARK, floating: true
         })
     }
 }

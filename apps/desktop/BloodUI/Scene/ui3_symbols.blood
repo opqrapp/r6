@@ -1,9 +1,21 @@
 namespace outline
 
-// Preserve file-type and state-specific symbols that have no UI3 equivalent.
-// The editor keeps the original names for hit targets and accessibility.
-priv fn desktop_icon(name: str, side: f64) -> Option<deskui.Icon> {
-    let large = side >= 16.0
+// A row includes labels, menus and fields. A tool is a standalone action.
+// Choose the artwork by use, independent of hover animation or the SF size.
+@derive(Copy, Eq)
+priv enum SymbolRole { Row, Tool }
+
+// UI3 has outlines for these switches. Match their ink bounds in the filled SF state.
+priv fn ui3_symbol_size(name: str, role: SymbolRole, size: f64) -> f64 {
+    match name {
+        "star.fill" => if role == .Tool { 18.0 } else { 12.5 }
+        "checkmark.circle.fill" => 16.0
+        _ => size
+    }
+}
+
+priv fn desktop_icon(name: str, role: SymbolRole) -> Option<deskui.Icon> {
+    let tool = role == .Tool
     match name {
         "chevron.down" => .Some(.DownSmall)
         "chevron.right" => .Some(.RightSmall)
@@ -11,38 +23,44 @@ priv fn desktop_icon(name: str, side: f64) -> Option<deskui.Icon> {
         "chevron.left" | "arrow.backward" => .Some(.Back)
         "arrow.forward" => .Some(.Forward)
         "checkmark" => .Some(.Check)
-        "checkmark.circle" => .Some(.Approved)
+        "checkmark.circle" => .Some(if tool { deskui.Icon.ApprovedLarge } else { deskui.Icon.Approved })
         "xmark" => .Some(.Close)
         "xmark.circle.fill" => .Some(.CloseFilled)
-        "plus" => .Some(if large { deskui.Icon.PlusLarge } else { deskui.Icon.Plus })
+        "plus" => .Some(.Plus)
         "minus" => .Some(.Mixed)
-        "ellipsis" => .Some(if large { deskui.Icon.MoreLarge } else { deskui.Icon.More })
-        "magnifyingglass" => .Some(.Search)
-        "gearshape" => .Some(.Settings)
-        "star" => .Some(if large { deskui.Icon.StarLarge } else { deskui.Icon.Star })
+        "ellipsis" => .Some(if tool { deskui.Icon.MoreLarge } else { deskui.Icon.More })
+        "magnifyingglass" => .Some(if tool { deskui.Icon.Search } else { deskui.Icon.SearchSmall })
+        "gearshape" => .Some(.SettingsSmall)
+        "star" => .Some(if tool { deskui.Icon.StarSmall } else { deskui.Icon.Star })
         "person.crop.circle" | "person" => .Some(.Person)
         "person.2" => .Some(.People)
         "sidebar.left" => .Some(.Sidebar)
         "keyboard" => .Some(.Keyboard)
-        "folder" | "rectangle.stack" => .Some(if large { deskui.Icon.FolderLarge } else { deskui.Icon.Folder })
-        "doc" | "doc.text" | "doc.text.fill" => .Some(if large { deskui.Icon.PageLarge } else { deskui.Icon.Page })
+        "folder" | "rectangle.stack" => .Some(if tool { deskui.Icon.FolderLarge } else { deskui.Icon.Folder })
+        "doc" | "doc.text" | "doc.text.fill" => .Some(if tool { deskui.Icon.PageLarge } else { deskui.Icon.Page })
         "lock" => .Some(.Locked)
         "lock.open" => .Some(.Unlocked)
         "desktopcomputer" => .Some(.Desktop)
-        "link" => .Some(if large { deskui.Icon.LinkLarge } else { deskui.Icon.Link })
+        "link" => .Some(if tool { deskui.Icon.LinkLarge } else { deskui.Icon.Link })
         "eye" => .Some(.Visible)
         "eye.slash" => .Some(.Hidden)
         "trash" => .Some(.Trash)
-        "pencil" | "square.and.pencil" => .Some(.Pencil)
+        "pencil" | "square.and.pencil" => .Some(.PencilSmall)
         "exclamationmark.circle" | "exclamationmark.triangle" => .Some(.Warning)
         "info.circle" => .Some(.Info)
         "questionmark.circle" => .Some(.Help)
         "doc.on.doc" => .Some(.Copy)
         "list.bullet" => .Some(.List)
+        "bold" => .Some(.Bold)
+        "italic" => .Some(.Italic)
+        "strikethrough" => .Some(.StrikeThrough)
+        "chevron.left.forwardslash.chevron.right" => .Some(.CodeSnippet)
+        "list.number" => .Some(.NumberList)
+        "curlybraces.square" => .Some(.CodeBlockSmall)
         "photo" => .Some(.Image)
         "house" => .Some(.Home)
         "bell" => .Some(.Bell)
-        "bubble.left" | "message" => .Some(.Comment)
+        "bubble.left" | "message" => .Some(if tool { deskui.Icon.Comment } else { deskui.Icon.CommentSmall })
         "arrow.clockwise" => .Some(.Refresh)
         "slider.horizontal.3" => .Some(.Adjust)
         "square.grid.2x2" => .Some(.Grid)

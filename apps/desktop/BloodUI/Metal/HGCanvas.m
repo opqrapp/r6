@@ -23,6 +23,7 @@ enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
     NSMutableData *panelClips;
     HGOverlay overlay;
     BOOL ready;
+    CGFloat pixelScale;
     NSString *selectedFamily;
     HGPictures *pictures;
     HGSymbols *symbols;
@@ -100,6 +101,7 @@ void hg_os_begin(uint64_t handle, double width, double height, const uint8_t *fa
                scale > 0 && isfinite(scale);
     if (!c->ready) return;
 
+    c->pixelScale = scale;
     ui_metal_resize(c->renderer, (uint32_t)ceil(width), (uint32_t)ceil(height), scale);
 }
 
@@ -271,6 +273,11 @@ void hg_os_symbol(uint64_t handle, double x, double y, double side, uint64_t rgb
     if (!name || c->pictures.instances.length >= 512 * sizeof(ImageInst)) return;
     uint32_t texture = [c->symbols textureFor:name];
     if (!texture) return;
+    // A fractional grid cell would filter the 2x UI3 mask across adjacent pixels.
+    if ([name hasPrefix:@"icon."]) {
+        x = round(x * c->pixelScale) / c->pixelScale;
+        y = round(y * c->pixelScale) / c->pixelScale;
+    }
     ImageInst instance = {
         .flags = floating ? HGOverlayFlags(&c->overlay, HGImage) : 0,
         .image = texture, .rect = {x, y, side, side}, .clip = c->clip,

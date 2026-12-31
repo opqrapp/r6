@@ -29,11 +29,12 @@ priv fn inset_box(r: Box, amount: f64) -> Box {
     area(r.x + amount, r.y + amount, r.w - 2.0 * amount, r.h - 2.0 * amount)
 }
 
-priv fn symbol(mut f: ShellFrame, r: Box, name: str, size: f64, color: u64) {
-    let side = std.f64.min(size, std.f64.min(r.w, r.h))
+priv fn symbol(mut f: ShellFrame, r: Box, name: str, size: f64, color: u64, role: SymbolRole = .Row) {
+    let requested = if f.style == .Figma { ui3_symbol_size(name, role, size) } else { size }
+    let side = std.f64.min(requested, std.f64.min(r.w, r.h))
     if side <= 0.0 { return }
     let rect = area(r.x + (r.w - side) * 0.5, r.y + (r.h - side) * 0.5, side, side)
-    f.draws.push(Draw { rect, color, symbol: name.clone() })
+    f.draws.push(Draw { rect, color, symbol: name.clone(), symbol_role: role })
 }
 
 priv fn raised_surface(mut f: ShellFrame, r: Box, radius: f64, fill: u64) {
@@ -119,7 +120,7 @@ priv fn icon_button(mut f: ShellFrame, r: Box, icon: str, op: CommandOp, a: Comm
     draw_face(mut f, control_plate(f.style, r), face)
     let ink = if on && f.style == .Figma { BROWSE_SELECTED } else { view_tone(face.ink) }
     let size = if icon == "xmark" { 11.0 } else if r.h <= 26.0 { 14.0 } else { 16.0 }
-    symbol(mut f, r, icon, size, ink)
+    symbol(mut f, r, icon, size, ink, .Tool)
     part(mut f, Hit { rect: r, op, a }, icon_label(icon, op, a), BUTTON, on, true)
 }
 

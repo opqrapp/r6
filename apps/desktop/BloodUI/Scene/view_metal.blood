@@ -35,7 +35,7 @@ priv fn submit_layer(canvas: u64, frame: ui.engine.Frame<u64>, layer: ViewLayer,
             let y = std.f64.min(0.0, cmd.rect.y) + r.y.to_f64() + dy
             // UI3 names include their optical padding. Center the full source
             // frame around the original symbol without changing its hit target.
-            if colors.figma && desktop_icon(cmd.symbol, r.w.to_f64()) is .Some(icon) {
+            if colors.figma && desktop_icon(cmd.symbol, cmd.symbol_role) is .Some(icon) {
                 let (mask, _) = icon.names()
                 let side = icon.side().to_f64()
                 let left = x + (r.w.to_f64() - side) * 0.5

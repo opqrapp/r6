@@ -4,7 +4,7 @@ priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
     let rect = hit.rect
     let face = deskui.button_face(f.style, .Ghost, contact(f, rect), on)
     draw_face(mut f, inset_box(rect, 1.0), face)
-    symbol(mut f, rect, icon, size, if on && f.style == .Figma { BROWSE_SELECTED } else { view_tone(face.ink) })
+    symbol(mut f, rect, icon, size, if on && f.style == .Figma { BROWSE_SELECTED } else { view_tone(face.ink) }, .Tool)
     part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true)
 }
 
