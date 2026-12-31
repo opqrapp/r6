@@ -4,7 +4,7 @@ namespace outline
 priv fn native_command(op: CommandOp) -> bool {
     match op {
         .Idle | .SwitchOrganization | .PaneItem | .LoginMenu | .LoginServer | .DropSpace | .PalettePaste |
-        .BodyThumb | .SheetThumb | .PreviewThumb => false
+        .BodyThumb | .SheetThumb | .PreviewThumb | .ShortcutThumb => false
         _ => true
     }
 }

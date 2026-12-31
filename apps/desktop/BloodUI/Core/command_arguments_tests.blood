@@ -55,7 +55,8 @@ test "unsupported options stay invalid and retain their original wire value" {
 
 test "native argument and option codecs preserve all choices and gaps" {
     assert arg_code(command_arg(.ImageField, 297)) == 297
-    for code in 0..=command_code(.PreviewThumb) {
+    assert !native_command(.ShortcutThumb)
+    for code in 0..=command_code(.ShortcutThumb) {
         let .Some(op) = command_op(code) else { continue }
         assert command_option(op, 0) == default_option(op)
         for raw in 0..=command_code(.AttachmentAction) {

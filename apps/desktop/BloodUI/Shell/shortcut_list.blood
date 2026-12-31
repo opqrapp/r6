@@ -189,6 +189,8 @@ priv fn shortcut_toolbar(mut f: ShellFrame, s: Shell, r: Box) {
     }
 }
 
+priv const SHORTCUT_GUTTER: f64 = 8.0
+
 priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
     fill_shell(mut f, r, BROWSE_SIDE, 0.0)
     shortcut_toolbar(mut f, s, r)
@@ -198,15 +200,24 @@ priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
         caption(mut f, area(body.x, body.y + 10.0, body.w, 24.0), "일치하는 단축키가 없습니다.", 12.0, SECONDARY, false, true)
         return
     }
-    let first = std.num.min(s.key_panel.offset, shortcut_begin(lines, body, lines.len()))
+    // Headings are taller than commands. Use the last page for a stable thumb size.
+    let limit = shortcut_begin(lines, body, lines.len())
+    let first = std.num.min(s.key_panel.offset, limit)
+    let thumb = side_thumb(body, lines.len(), lines.len() - limit, first)
+    let gutter = if thumb.is_some() { SHORTCUT_GUTTER } else { 0.0 }
     let end = shortcut_end(lines, body, first)
     let y = body.y
     for i in first..end {
         let h = shortcut_line_height(lines[i])
-        let line = area(body.x, y, body.w, h)
-        if lines[i].pos is .Some(pos) { draw_shortcut_row(mut f, s, line, pos) }
+        let line = area(body.x, y, body.w - gutter, h)
+        if lines[i].pos is .Some(pos) { draw_shortcut_row(mut f, s, line, pos, SHORTCUT_GUTTER - gutter) }
         else { draw_shortcut_group(mut f, s, line, lines[i]) }
         y += h
     }
-    if s.system_scroll { side_scrollbar(mut f, body, lines.len(), end - first, first) }
+    if thumb is .Some(rect) {
+        fill_shell(mut f, rect, BROWSE_META, 1.5)
+        if s.attachment_form.is_none() {
+            f.hits.push(Hit { rect: area(body.x + body.w - gutter, rect.y, gutter, rect.h), op: .ShortcutThumb })
+        }
+    }
 }
