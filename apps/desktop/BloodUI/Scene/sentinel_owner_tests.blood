@@ -1,0 +1,150 @@
+namespace outline
+
+// The primary window works in company workspace 13 and still has a tab of
+// document 31, which its catalog lists only as another workspace's tab. A
+// second window works in workspace 14 and shows 31 as its own. That window's
+// focus-out save of 31 failed after a remote change: 31 keeps its unsaved
+// text, conflict and failure, and comes before 21 in every save. Unit builds
+// abort on any unlisted service call, so each save below passes 31 over or
+// refuses it before a request is sent.
+priv fn sentinel_windows() -> (Editor, u64) needs { GlyphMeasure } {
+    let app = organization_app()
+    assert install_organization(mut app, company_catalog(13, 21))
+    app.writable = true
+    let owner = create_window(mut app)
+    assert owner != 0 && show_window(mut app, owner)
+    let own = company_catalog(14, 31)
+    rescope_live(mut app, own)
+    app.shell.catalog = move own
+    assert open_tab(mut app.shell, 31, app.shell.active, false)
+    assert show_window(mut app, 0) && app.shell.catalog.activeSpace == 13 && app.writable
+    app.shell.catalog.entries.push(Entry { id: 31, parent: u64.MAX, kind: 1, name: "회의록 · 기획" })
+    assert open_tab(mut app.shell, 31, app.shell.active, false)
+    app.docs.push(Buffer { id: 31, input: ready_input("회의록"), conflict: true, save_failed: true })
+    app.docs.push(Buffer { id: 21, input: ready_input("일정") })
+    let i = buffer_index(app, 31) ?? 0
+    assert i != 0 && i < (buffer_index(app, 21) ?? 0)
+    app.docs[i].input.version = 1
+    app.shell.message = ""
+    assert other_space(app.shell, 31) && local_tab(app.windows[0].shell, 31) != 0
+    assert scope_index(app, 9, 14).is_some() && scopes_consistent(app)
+    (move app, owner)
+}
+
+test "another workspace's tab leaves a document to the window that failed to save it there" {
+    provide { Store, GlyphMeasure } {
+        let (app, owner) = sentinel_windows()
+        let i = buffer_index(app, 31) ?? 0
+        let tab = local_tab(app.shell, 31)
+        assert i != 0 && tab != 0 && owner != 0
+        // 31 used to be submitted under this window's binding, refused and kept here.
+        assert foreign_document(app, 31) && !foreign_document(app, 21)
+        assert save_all(mut app) && save_documents(mut app, true) && app.writing.is_none()
+        // Its failure stays on 31, and nothing of it is shown in this window.
+        assert pending(app.docs[i]) && app.docs[i].save_failed && app.docs[i].conflict
+        assert app.shell.message.is_empty() && dirty(app) && quit_blocker(app) == 2
+        // Selecting, closing and switching the organization are no longer held by it.
+        assert save_before_shell_action(mut app, 126) && save_before_shell_action(mut app, 101)
+        let leaving = leaving_documents(app)
+        assert leaving.contains(31) && relocation_problem(app, 8).is_empty()
+        assert save_listed(mut app, false, .Some(move leaving))
+        // A save that failed without a conflict is passed over the same way, without a request.
+        app.docs[i].conflict = false
+        assert save_all(mut app) && save_documents(mut app, true) && app.writing.is_none()
+        // Another tab of 31 here changes nothing, and closing one leaves 31 to its own window.
+        assert open_tab(mut app.shell, 31, app.shell.active, true) && matching_views(app.shell, 31) == 2
+        assert save_all(mut app) && close_workspace_tab(mut app, 101, tab)
+        assert matching_views(app.shell, 31) == 1 && local_tab(app.windows[0].shell, 31) != 0
+        assert pending(app.docs[i]) && app.docs[i].save_failed && scopes_consistent(app)
+    }
+}
+
+test "without its own window the only views of the unsaved document still refuse the save and hold the tab" {
+    provide { Store, GlyphMeasure } {
+        let (app, owner) = sentinel_windows()
+        let i = buffer_index(app, 31) ?? 0
+        let tab = local_tab(app.shell, 31)
+        assert i != 0 && tab != 0
+        // A record that does not list 31, as one rebuilt after a relogin, never owns it.
+        let k = scope_index(app, 9, 14) ?? u64.MAX
+        assert k < app.scopes.len()
+        let listed = app.scopes[k].catalog.clone()
+        app.scopes[k].catalog = placeholder_catalog(listed)
+        assert !foreign_document(app, 31)
+        app.scopes[k].catalog = move listed
+        assert foreign_document(app, 31)
+        // Nor does another window of this workspace with a tab of 31 of its own.
+        let sibling = create_window(mut app)
+        let j = window_index(app, sibling) ?? u64.MAX
+        assert sibling != 0 && j < app.windows.len() && same_scope(app.windows[j].shell.catalog, app.shell.catalog)
+        let copy = Tab { id: app.shell.next_id, document: 31 }
+        app.shell.next_id += 1
+        assert receive_tab(mut app.windows[j].shell, copy, 1, 0)
+        // Once no window of workspace 14 shows 31, nothing else can save it.
+        let w = window_index(app, owner) ?? u64.MAX
+        assert w < app.windows.len()
+        let held = local_tab(app.windows[w].shell, 31)
+        assert held != 0 && close_tab(mut app.windows[w].shell, held) && !foreign_document(app, 31)
+        assert !save_all(mut app) && app.docs[i].save_failed && pending(app.docs[i])
+        assert app.shell.message == "변경을 저장할 수 없습니다. 사본으로 내보내세요."
+        assert !save_before_shell_action(mut app, 101) && !save_before_shell_action(mut app, 126)
+        assert !relocation_problem(app, 8).is_empty() && quit_blocker(app) == 2
+        assert tab_location(app.shell, tab).is_some()
+    }
+}
+
+test "the window bound to the document's workspace keeps refusing it, and revoked or listed failures stay" {
+    provide { Store, GlyphMeasure } {
+        let (app, owner) = sentinel_windows()
+        let i = buffer_index(app, 31) ?? 0
+        let k = buffer_index(app, 21) ?? 0
+        assert i != 0 && k != 0
+        // A tab of 31 in another workspace never makes its own window pass it over.
+        assert show_window(mut app, owner) && !other_space(app.shell, 31) && !foreign_document(app, 31)
+        app.docs[i].save_failed = false
+        assert !save_all(mut app) && app.docs[i].save_failed && pending(app.docs[i])
+        assert app.shell.message == "변경을 저장할 수 없습니다. 사본으로 내보내세요."
+        assert !save_before_shell_action(mut app, 101) && !relocation_problem(app, 8).is_empty()
+        // Back in workspace 13, a failed save of this window's own document still holds it.
+        assert show_window(mut app, 0) && foreign_document(app, 31)
+        app.docs[k].input.version = 1
+        app.docs[k].conflict = true
+        assert !save_all(mut app) && app.docs[k].save_failed && !save_before_shell_action(mut app, 126)
+        app.docs[k].saved = 1
+        app.docs[k].conflict = false
+        // Once access to 31 is revoked here it is stranded: reached, but never closed unsaved.
+        let e = entry_index(app.shell.catalog, 31) ?? u64.MAX
+        assert e < app.shell.catalog.entries.len()
+        let _ = app.shell.catalog.entries.try_remove(e)
+        assert !other_space(app.shell, 31) && stranded(app, app.docs[i]) && !foreign_document(app, 31)
+        assert !save_all(mut app) && app.docs[i].save_failed && pending(app.docs[i])
+        assert save_before_shell_action(mut app, 126) && !save_before_shell_action(mut app, 101)
+    }
+}
+
+test "this window writes its own edit past the other window's document and settles that window's write" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, _) = sentinel_windows()
+        let i = buffer_index(app, 31) ?? 0
+        let k = buffer_index(app, 21) ?? 0
+        assert i != 0 && k != 0
+        // 31 comes first and used to stop the save before this window's own edit.
+        app.docs[k].input.version = 1
+        note_text_save(mut app.docs[k].input, 0)
+        expect_store(652, 21, 1, std.json.encode(TextSave { index: 0, text: "일정" }))
+        assert save_all(mut app) && StoreScript.finish() == 0
+        assert app.docs[k].saved == 1 && !app.docs[k].save_failed
+        assert pending(app.docs[i]) && app.docs[i].save_failed && app.shell.message.is_empty()
+        // A write the other window left in flight is still settled on its own document.
+        app.docs[i].conflict = false
+        app.docs[i].save_failed = false
+        app.writing = .Some(PendingWrite { id: 31, version: 1, tokens: false })
+        expect_store(654, 31, 0, "")
+        assert save_documents(mut app, true) && StoreScript.finish() == 0
+        assert app.writing.is_none() && app.docs[i].saved == 1 && !pending(app.docs[i])
+        // Text typed after that write is left to its own window again.
+        app.docs[i].input.version = 2
+        assert save_documents(mut app, true) && app.writing.is_none() && pending(app.docs[i])
+    }
+}

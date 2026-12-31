@@ -1,0 +1,83 @@
+namespace outline
+
+// Logout drops every window's documents. A window saves only its own
+// organization's documents, so anything left for another window refuses the
+// logout. Unit builds abort on any service call: each refusal below happens
+// before a save, a layout write or op 29 is sent.
+
+// The primary window shows organization 8 and the other window document 21 of
+// organization 9. Document 21 is loaded and the primary window's sign-out
+// confirmation is open.
+priv fn logout_fixture() -> Editor needs { GlyphMeasure } {
+    let app = organization_app()
+    let window = create_window(mut app)
+    assert window != 0 && show_window(mut app, window)
+    assert install_organization(mut app, organization_catalog(9, 13, 21))
+    assert show_window(mut app, 0) && app.shell.catalog.activeOrganization == 8
+    app.docs.push(Buffer { id: 21, input: ready_input("회의록") })
+    app.shell.catalog.account = "logout@example.invalid"
+    app.shell.catalog.badge = AccountBadge { key: "logout", name: "파도", initial: "파" }
+    assert account_page(mut app.shell, 0) && account_page(mut app.shell, 4)
+    assert app.shell.account_menu == 4 && current_account(app.shell)
+    assert foreign_document(app, 21) && local_tab(app.windows[0].shell, 21) != 0
+    app
+}
+
+priv fn logout_refused(app: Editor) -> bool {
+    app.ready && !app.waiting && app.shell.account_menu == 4 && !app.shell.account_error.is_empty() &&
+        app.windows.len() == 1 && app.shell.catalog.activeOrganization == 8
+}
+
+test "logout keeps another organization window's failed save and composition" {
+    provide { Store, GlyphMeasure } {
+        let app = logout_fixture()
+        let .Some(i) = buffer_index(app, 21) else { assert false; return }
+        // A focus-out save in the other window failed on a conflict.
+        app.docs[i].input.version = 1
+        app.docs[i].conflict = true
+        app.docs[i].save_failed = true
+        assert save_all(mut app) && pending(app.docs[i]) && dirty(app)
+        assert !logout_account(mut app) && logout_refused(app)
+        assert pending(app.docs[i]) && app.docs[i].conflict && app.docs[i].saved == 0
+        // A composition left in the other window is neither committed nor dropped.
+        app.docs[i].conflict = false
+        app.docs[i].save_failed = false
+        assert mark_input(mut app.docs[i].input, "ㅎ", caret_at(1), caret_at(u64.MAX))
+        app.docs[i].saved = app.docs[i].input.version
+        assert !pending(app.docs[i]) && dirty(app)
+        app.shell.account_error = ""
+        assert !logout_account(mut app) && logout_refused(app)
+        assert app.docs[i].input.mark.is_some() && app.docs[i].input.base.text == "회의록"
+        // The live window's own conflict and a pending switch refuse as before.
+        let _ = cancel_mark(mut app.docs[i].input)
+        assert !dirty(app)
+        let j = app.docs.len()
+        app.docs.push(Buffer { id: 2, input: ready_input("오늘 할 일"), conflict: true })
+        app.docs[j].input.version = 1
+        app.shell.account_error = ""
+        assert !logout_account(mut app) && logout_refused(app) && app.docs[j].save_failed
+        app.docs[j].saved = 1
+        app.panel_pending = true
+        app.shell.account_error = ""
+        assert !dirty(app) && !logout_account(mut app) && logout_refused(app)
+    }
+}
+
+test "a window polled for its pending switch leaves another window's edit to that window's own autosave" {
+    provide { Store, GlyphMeasure } {
+        let app = logout_fixture()
+        let window = app.windows[0].id
+        let .Some(i) = buffer_index(app, 21) else { assert false; return }
+        app.docs[i].input.version = 1
+        app.docs.push(Buffer { id: 2, input: ready_input("오늘 할 일") })
+        // The primary window is polled for its pending switch and is not where 21 was edited.
+        app.relocation = .Some(Relocation { owner: 0, organization: 10, document: 0 })
+        app.panel_pending = true
+        assert save_documents(mut app, true) && app.writing.is_none()
+        assert pending(app.docs[i]) && !app.docs[i].save_failed && app.docs[i].saved == 0
+        // The key window edited 21. Its own autosave writes it under its own binding.
+        assert show_window(mut app, window) && !app.switching
+        assert !foreign_document(app, 21) && foreign_document(app, 2)
+        assert show_window(mut app, 0) && app.switching && foreign_document(app, 21)
+    }
+}

@@ -1,0 +1,197 @@
+namespace outline
+
+// The unit build's Store aborts on any call a test did not list (StoreScript).
+
+priv fn resume_view(tab: u64, document: u64, offset: f64, caret: u64) -> TabView {
+    TabView { tab, document, offset, selection: Selection { span: caret_at(caret) }, focus: 0,
+              folded: [], branches: BranchSelection {} }
+}
+
+// The primary window and a second window both show document 3 of organization
+// 8, each tab with its own caret and scroll. The second window, live when the
+// session expires, visited organization 9 and kept a layout there.
+priv fn resume_fixture() -> (Editor, u64) needs { GlyphMeasure } {
+    let app = organization_app()
+    app.shell.catalog.badge.key = "pado"
+    app.docs.push(Buffer { id: 2, input: ready_input("오늘 할 일") })
+    app.docs.push(Buffer { id: 3, input: ready_input("읽을 책") })
+    assert open_tab(mut app.shell, 3, app.shell.active, false)
+    let window = create_window(mut app)
+    assert window != 0 && show_window(mut app, window)
+    assert open_tab(mut app.shell, 3, app.shell.active, false)
+    assert install_organization(mut app, organization_catalog(9, 13, 21))
+    let k = scope_index(app, 8, 11) ?? u64.MAX
+    assert k < app.scopes.len()
+    let back = app.scopes[k].catalog.clone()
+    assert install_organization(mut app, move back)
+    let p = window_index(app, 0) ?? u64.MAX
+    let s = stash_index(app, window, 9) ?? u64.MAX
+    assert p < app.windows.len() && s < app.stashes.len() && app.shell.catalog.activeOrganization == 8
+    let first = local_tab(app.windows[p].shell, 3)
+    let second = local_tab(app.shell, 3)
+    let kept = local_tab(app.stashes[s].shell, 21)
+    assert first != 0 && second != 0 && kept != 0 && first != second
+    assert tab_count(app.windows[p].shell) == 2 && tab_count(app.shell) == 1 && scopes_consistent(app)
+    app.views = [resume_view(first, 3, 12.0, 1), resume_view(second, 3, 40.0, 3), resume_view(kept, 21, 7.0, 0)]
+    // What poll_store leaves when the session expired.
+    app.locked = true
+    app.writable = false
+    app.shell.message = "다시 로그인하세요."
+    (move app, window)
+}
+
+priv fn resume_tabs(s: Shell, mut seen: Set<u64>) -> bool {
+    for pane in s.panes {
+        for tab in pane.tabs { if !seen.insert(tab.id) { return false } }
+    }
+    true
+}
+
+// Each tab ID once across open windows and kept layouts.
+priv fn resume_ids_unique(app: Editor) -> bool {
+    let seen = Set.new<u64>()
+    if !resume_tabs(app.shell, mut seen) { return false }
+    for w in app.windows { if !resume_tabs(w.shell, mut seen) { return false } }
+    for stash in app.stashes { if !resume_tabs(stash.shell, mut seen) { return false } }
+    true
+}
+
+priv fn resume_view_at(views: Vec<TabView>, tab: u64, offset: f64, caret: u64) -> bool {
+    for v in views {
+        if v.tab == tab { return v.offset == offset && v.selection.span == caret_at(caret) }
+    }
+    false
+}
+
+test "a relogin of the same account keeps every window, kept layout, tab ID and tab view" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, window) = resume_fixture()
+        let p = window_index(app, 0) ?? u64.MAX
+        let first = local_tab(app.windows[p].shell, 3)
+        let second = local_tab(app.shell, 3)
+        let other = local_tab(app.windows[p].shell, 2)
+        let (opened, before) = archive_windows(app)
+        let .Some(stored) = before else { assert false; return }
+        let data = std.json.encode(app.shell.catalog.clone())
+        // The same catalog with the same access: nothing is read or written.
+        let .Some(resumed) = resume_session(mut app, data) else { assert false; return }
+        assert resumed && StoreScript.finish() == 0
+        assert app.ready && !app.locked && app.shell.message.is_empty()
+        assert app.window == window && app.shell.catalog.activeOrganization == 8 && app.shell.catalog.selected == 3
+        assert tab_count(app.shell) == 1 && local_tab(app.shell, 3) == second && current_tab(app.shell) == second
+        assert local_tab(app.windows[p].shell, 3) == first && local_tab(app.windows[p].shell, 2) == other
+        let s = stash_index(app, window, 9) ?? u64.MAX
+        assert s < app.stashes.len() && tab_count(app.stashes[s].shell) == 1
+        assert resume_ids_unique(app) && scopes_consistent(app) && app.views.len() == 3
+        let kept = local_tab(app.stashes[s].shell, 21)
+        assert resume_view_at(app.views, first, 12.0, 1) && resume_view_at(app.views, second, 40.0, 3)
+        assert resume_view_at(app.views, kept, 7.0, 0)
+        // The layout stored for the next launch is the one from before the relogin.
+        let (again, after) = archive_windows(app)
+        let .Some(layout) = after else { assert false; return }
+        assert again == opened && std.json.encode(layout) == std.json.encode(stored)
+        // It is never applied to the windows still open.
+        resume_panes(mut app, opened, stored)
+        assert tab_count(app.shell) == 1 && local_tab(app.shell, 3) == second && app.views.len() == 3
+        // A real restart restores both tabs of document 3 once, each with its own caret and scroll.
+        let restored = empty_editor()
+        restored.shell = tree_shell_fixture()
+        restored.docs.push(Buffer { id: 2, input: ready_input("오늘 할 일") })
+        restored.docs.push(Buffer { id: 3, input: ready_input("읽을 책") })
+        assert restore_panes(mut restored.shell, opened, stored)
+        // Restoring replaces the views of its own tabs only; a kept layout's view stays.
+        restored.views = [resume_view(kept, 21, 7.0, 0), resume_view(first, 3, 99.0, 0)]
+        restore_locations(mut restored, opened, stored)
+        assert tab_count(restored.shell) == 3 && resume_ids_unique(restored)
+        assert tab_location(restored.shell, first).is_some() && tab_location(restored.shell, second).is_some()
+        assert restored.views.len() == 3 && resume_view_at(restored.views, kept, 7.0, 0)
+        assert resume_view_at(restored.views, first, 12.0, 1) && resume_view_at(restored.views, second, 40.0, 3)
+    }
+}
+
+test "a relogin of the same account closes only clean tabs it lost and keeps unsaved text in its windows" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for typing in [false, true] {
+            let (app, window) = resume_fixture()
+            let p = window_index(app, 0) ?? u64.MAX
+            let first = local_tab(app.windows[p].shell, 3)
+            let second = local_tab(app.shell, 3)
+            let .Some(i) = buffer_index(app, 3) else { assert false; return }
+            if typing { assert mark_input(mut app.docs[i].input, "ㅎ", caret_at(1), caret_at(u64.MAX)) }
+            else { app.docs[i].input.version = 1 }
+            // Documents 2 and 3 and organization 9 are gone for this account.
+            let next = app.shell.catalog.clone()
+            next.entries.clear()
+            for entry in app.shell.catalog.entries { if entry.id != 2 && entry.id != 3 { next.entries.push(entry.clone()) } }
+            next.organizationChoices.clear()
+            for choice in organization_choices() { if choice.id != 9 { next.organizationChoices.push(choice.clone()) } }
+            // The clean tab of 2 closes, then the clean layout kept in 9 goes.
+            expect_store(19, 0, 0, "[3,21]")
+            expect_store(19, 0, 0, "[3]")
+            let .Some(resumed) = resume_session(mut app, std.json.encode(next)) else { assert false; return }
+            assert resumed && StoreScript.finish() == 0
+            assert local_tab(app.windows[p].shell, 2) == 0 && buffer_index(app, 2).is_none()
+            assert stash_index(app, window, 9).is_none() && scopes_consistent(app) && resume_ids_unique(app)
+            // Both tabs of 3 stay in their own windows with their IDs, views and focus.
+            assert local_tab(app.windows[p].shell, 3) == first && local_tab(app.shell, 3) == second
+            assert current_tab(app.shell) == second && app.shell.catalog.selected == 3
+            assert entry_index(app.shell.catalog, 3).is_none()
+            assert resume_view_at(app.views, first, 12.0, 1) && resume_view_at(app.views, second, 40.0, 3)
+            // The text can still be exported or discarded from the window that shows it.
+            assert quit_blocker(app) == 2 && unsaved_window(app) == window
+            if !typing {
+                // resume_session closed the clean buffer of 2, so look up 3 again.
+                let .Some(j) = buffer_index(app, 3) else { assert false; return }
+                assert app.docs[j].id == 3
+                app.docs[j].saved = app.docs[j].input.version
+                assert quit_blocker(app) == 0 && unsaved_window(app) == u64.MAX
+            }
+        }
+    }
+}
+
+test "another account, a first start or an account-free store is rebuilt instead of resumed" {
+    provide { Store, GlyphMeasure } {
+        let (app, _) = resume_fixture()
+        let tabs = all_tabs(app)
+        let other = app.shell.catalog.clone()
+        other.badge.key = "other"
+        assert resume_session(mut app, std.json.encode(other)).is_none()
+        assert app.locked && all_tabs(app) == tabs && app.stashes.len() == 1 && app.views.len() == 3
+        let same = std.json.encode(app.shell.catalog.clone())
+        app.ready = false
+        assert resume_session(mut app, same).is_none() && app.locked
+        app.ready = true
+        app.shell.catalog.badge.key = ""
+        let local = std.json.encode(app.shell.catalog.clone())
+        assert resume_session(mut app, local).is_none() && app.locked && all_tabs(app) == tabs
+    }
+}
+
+test "a relogin keeps the binding's access and shows no count read for another workspace" {
+    let app = organization_app()
+    app.shell.unread_count = 3
+    app.writable = true
+    // The bind refused writing. The same workspace keeps its count until the next poll.
+    settle_rebound(mut app, false, 11)
+    assert !app.writable && app.shell.unread_count == 3
+    app.writable = true
+    settle_rebound(mut app, true, 11)
+    assert app.writable && app.shell.unread_count == 3
+    // The window came back in another workspace: its count waits for the next poll.
+    settle_rebound(mut app, true, 12)
+    assert app.writable && app.shell.unread_count == 0
+    let state = State { phase: "ready", message: "", sync: "", writable: true, changed: false, stale: [], unread: 4 }
+    assert polled_unread(app, state) == 4
+    app.unbound = true
+    assert polled_unread(app, state) == 0
+    app.unbound = false
+    // An empty organization has nothing unread and cannot write.
+    app.shell.catalog = organization_catalog(10, 0, 0)
+    assert no_workspace(app.shell.catalog) && polled_unread(app, state) == 0
+    app.shell.unread_count = 3
+    settle_rebound(mut app, true, 0)
+    assert !app.writable && app.shell.unread_count == 0
+}
