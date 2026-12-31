@@ -14,12 +14,16 @@ digest=${renderer##*/}
 # Keep the Makefile inputs relative even when the package cache contains spaces.
 mac="$out/ui-$digest"
 ln -sfn "$renderer/mac" "$mac"
-flags=(-mmacosx-version-min=15.0 -arch arm64 -fobjc-arc -std=c23 -O2 -DR6_DESKTOP_BACKEND -I"$ui/Native" -I"$mac" -I"$out")
+flags=(-mmacosx-version-min=15.0 -arch arm64 -fobjc-arc -std=c23 -O2 -DR6_DESKTOP_BACKEND -I"$ui/Native" -I"$(xcrun --show-sdk-path)/usr/include/libxml2" -I"$mac" -I"$out")
 objects=()
 extra=()
 if [[ ${1:-} == --test ]]; then
     flags+=(-DR6_BLOOD_TESTS)
-    files=("$ui"/Native/{Measure,ShortcutStorage,FindText,DocumentImages,Updates,ChannelStorage,AccountStorage,LoginListener}.m "$ui"/Tests/*.m)
+    files=("$ui"/Native/{Measure,ShortcutStorage,FindText,DocumentImages,Updates,ChannelStorage,AccountStorage,LoginListener}.m
+           "$ui"/Native/{FormattedPaste,MarkdownPaste,MarkdownCode,HTMLPaste,PasteboardText}.m
+           "$ui"/Native/{PasteLinks,PasteLinkScanner,PasteParagraphs}.m
+           "$ui"/Native/{LocalLinksStore,LocalLinks}.m
+           "$ui"/Tests/*.m)
     # Keep the standalone test process and its working directory isolated
     # from the development app, bundled resources and local workspace.
     test_dir=$(mktemp -d "${TMPDIR:-/tmp}/r6-blood-tests.XXXXXXXX")
@@ -76,7 +80,7 @@ if [[ -z ${1:-} ]]; then
 
 fi
 xcrun clang "${flags[@]}" ${extra[@]+"${extra[@]}"} -framework AppKit -framework Foundation \
-  "${objects[@]}" "$out/liboutline.a" -lsqlite3 -framework Network -framework Security -framework Metal -framework Quartz -framework QuartzCore -framework CoreText \
+  "${objects[@]}" "$out/liboutline.a" -lsqlite3 -lxml2 -framework Network -framework Security -framework Metal -framework Quartz -framework QuartzCore -framework CoreText \
   -framework CoreVideo -framework IOSurface -framework ImageIO -framework UniformTypeIdentifiers \
   -Xlinker -dead_strip -o "$binary"
 if [[ ${1:-} == --test ]]; then (cd "$test_dir" && ./service-tests); fi

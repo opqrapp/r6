@@ -1,0 +1,297 @@
+namespace outline
+
+priv fn external_clip(rows: Vec<Row>, runs: Vec<Run> = []) -> str {
+    let input = blank_input()
+    input.saved.tree = Tree { rows: rows.clone(), next_id: rows.len() + 1 }
+    if !runs.is_empty() { set_runs(mut input.saved.runs, 1, runs.clone()) }
+    std.json.encode(OutlineClip {
+        version: 1, rows: false, external: .Some(true), document: document_data(input)
+    })
+}
+
+test "external paste changes formatting over identical text as one reversible edit" {
+    let s = ready_input("앞 자료🌱 뒤")
+    s.saved.tree.rows[0].style = 7
+    let all = Span { start: 0, len: units(s.base.text) }
+    assert select_input(mut s, all)
+    assert edit_command(mut s, .InlineStyle, .Italic, .None, "")
+    let span = Span { start: 2, len: 4 }
+    s.saved.selection = Selection { span, anchor: 6 }
+    let source = external_clip([Row { id: 1, depth: 0, style: 1, text: "자료🌱" }],
+        [Run { start: 0, len: 4, marks: 1, href: "https://example.org" }])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.saved.selection.span == caret_at(6) && s.saved.tree.rows[0].style == 7
+    let .Some(runs) = s.saved.runs.lookup(1) else { assert false; return }
+    assert runs.len() == 3 && runs[0].marks == 2 && runs[1].marks == 1 && runs[2].marks == 2
+    let saved = document_data(s)
+    let .Some(restored) = document_input(saved) else { assert false; return }
+    assert link_at(restored, 2) == "https://example.org" && link_at(restored, 6).is_empty()
+    assert history_step(mut s, false) && s.saved.selection.span == span && s.saved.selection.anchor == 6
+    assert link_at(s, 2).is_empty()
+    assert history_step(mut s, true) && document_data(s) == saved
+}
+
+test "external paste retains block styles depth and multiline code and lands after the last row" {
+    let s = ready_input("바꾸기")
+    assert select_input(mut s, Span { start: 0, len: 3 })
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "제목" },
+        Row { id: 2, depth: 0, text: "목록" },
+        Row { id: 3, depth: 1, style: 9, text: "체크" },
+        Row { id: 4, depth: 0, style: CODE_STYLE, language: "swift", text: code_lines("첫\n\n끝🌱") }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "제목\n목록\n체크\n첫\n\n끝🌱" && s.saved.selection.span == caret_at(units(s.base.text))
+    assert s.saved.tree.rows.len() == 4 && s.saved.tree.rows[0].style == 1
+    assert s.saved.tree.rows[2].depth == 1 && s.saved.tree.rows[2].style == 9
+    assert s.saved.tree.rows[3].language == "swift" && document_input(document_data(s)).is_some()
+    assert history_step(mut s, false) && s.base.text == "바꾸기" && s.saved.selection.span.len == 3
+}
+
+test "external paste protects existing children and keeps newly pasted descendants together" {
+    let s = ready_input("부모")
+    s.saved.tree.rows.push(Row { id: 2, depth: 1, text: "자식" })
+    s.saved.tree.rows.push(Row { id: 3, depth: 2, text: "손자" })
+    s.saved.tree.next_id = 4
+    s.base = project(s.saved.tree, [])
+    assert select_input(mut s, Span { start: 0, len: 2 })
+    let source = external_clip([
+        Row { id: 1, depth: 0, text: "대체" },
+        Row { id: 2, depth: 1, text: "새 자식" },
+        Row { id: 3, depth: 2, text: "새 손자" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "대체\n자식\n손자\n새 자식\n새 손자"
+    assert after(s.saved.tree.rows, 1) == 3 && after(s.saved.tree.rows, 3) == 5
+    assert history_step(mut s, false) && toggle_fold(mut s, 1)
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "대체\n자식\n손자\n새 자식\n새 손자" && !s.saved.folded.contains(1)
+    assert s.saved.tree.rows[1].id == 2 && s.saved.tree.rows[2].depth == 2
+}
+
+test "external paste places caret on visible content under completed filtering" {
+    let s = ready_input("")
+    assert set_completed_filter(mut s, true)
+    let done = Row { id: 1, depth: 0, style: 10, text: "완료" }
+    let source = external_clip([done.clone(), Row { id: 2, depth: 0, text: "다음" }])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "다음" && s.saved.selection.span == caret_at(2)
+    assert history_step(mut s, false)
+    assert edit_command(mut s, .PasteRich, .None, .None, external_clip([done]))
+    assert s.base.filtered_empty && s.saved.selection.span == caret_at(0)
+    assert history_step(mut s, false) && !s.base.filtered_empty
+}
+
+test "external paste rejects an empty conversion before changing a selection" {
+    let s = ready_input("유지")
+    let span = Span { start: 0, len: 2 }
+    assert select_input(mut s, span)
+    let source = external_clip([Row { id: 1, depth: 0, text: "" }])
+    assert !edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.saved.selection.span == span && s.version == 0 && s.base.text == "유지"
+}
+
+test "external paste preserves unsupported partial blocks and code targets for plain fallback" {
+    let s = ready_input("앞뒤")
+    assert select_input(mut s, caret_at(1))
+    let heading = external_clip([Row { id: 1, depth: 0, style: 1, text: "제목" }])
+    assert !edit_command(mut s, .PasteRich, .None, .None, heading)
+    let code = external_clip([Row { id: 1, depth: 0, style: CODE_STYLE, text: code_lines("가\n나") }])
+    assert !edit_command(mut s, .PasteRich, .None, .None, code)
+    assert s.base.text == "앞뒤" && s.version == 0
+    s.saved.tree.rows[0].style = CODE_STYLE
+    assert select_input(mut s, Span { start: 0, len: 2 })
+    assert !edit_command(mut s, .PasteRich, .None, .None, heading)
+    assert s.base.text == "앞뒤" && s.version == 0
+}
+
+test "external paste retains focused roots and a visible branch selection under filtering" {
+    let s = ready_input("")
+    s.saved.focus = 1
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 10, text: "완료" },
+        Row { id: 2, depth: 0, text: "다음" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "\n완료\n다음" && s.saved.tree.rows[0].id == 1
+    assert s.saved.tree.rows[1].depth == 1 && s.saved.tree.rows[2].depth == 1
+    assert set_completed_filter(mut s, true) && s.base.text == "\n다음"
+    assert set_completed_filter(mut s, false)
+    assert history_step(mut s, false)
+    s.saved.focus = 0
+    assert set_completed_filter(mut s, true)
+    assert enter_branches(mut s)
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert branch_mode(s) && s.base.text == "다음\n" && s.branches.anchor == s.base.lines[0].id
+    assert history_step(mut s, false) && branch_mode(s) && s.branches.anchor == 1
+}
+
+test "external paste ending at the next paragraph preserves its identity styles and children" {
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "H" },
+        Row { id: 2, depth: 0, text: "K" },
+        Row { id: 3, depth: 0, text: "" }
+    ])
+    for style in [style_index(.Heading2), CODE_STYLE] {
+        let s = ready_input("A")
+        let code = style == CODE_STYLE
+        let language = if code { "swift" } else { "" }
+        s.saved.tree.rows.push(Row { id: 2, depth: 0, style, text: "B", language })
+        s.saved.tree.rows.push(Row { id: 3, depth: 1, text: "C" })
+        s.saved.tree.next_id = 4
+        s.base = project(s.saved.tree, [])
+        let runs: Vec<Run> = [Run { start: 0, len: 1, marks: 1, href: "https://example.org" }]
+        if !code { set_runs(mut s.saved.runs, 2, runs.clone()) }
+        let before = document_data(s)
+        let span = Span { start: 0, len: 2 }
+        s.saved.selection = Selection { span, anchor: 2 }
+        assert edit_command(mut s, .PasteRich, .None, .None, source)
+        assert s.base.text == "H\nK\nB\nC" && s.saved.selection.span == caret_at(4)
+        assert s.saved.tree.rows[0].style == 1 && s.saved.tree.rows[1].id == 4
+        assert s.saved.tree.rows[2].id == 2 && s.saved.tree.rows[2].style == style
+        assert s.saved.tree.rows[3].id == 3 && after(s.saved.tree.rows, 2) == 4
+        if code { assert s.saved.tree.rows[2].language == "swift" }
+        else { assert (s.saved.runs.lookup(2) ?? []) == runs }
+        let saved = document_data(s)
+        assert !saved.is_empty() && history_step(mut s, false) && document_data(s) == before
+        assert s.saved.selection.span == span && s.saved.selection.anchor == 2
+        assert history_step(mut s, true) && document_data(s) == saved && s.saved.selection.span == caret_at(4)
+    }
+}
+
+test "external paste before an unselected child keeps new siblings under its parent" {
+    let s = ready_input("A")
+    s.saved.tree.rows.push(Row { id: 2, depth: 1, text: "B" })
+    s.saved.tree.next_id = 3
+    s.base = project(s.saved.tree, [])
+    assert select_input(mut s, Span { start: 0, len: 2 })
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "H" },
+        Row { id: 2, depth: 0, text: "K" },
+        Row { id: 3, depth: 0, text: "" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "H\nK\nB" && s.saved.selection.span == caret_at(4)
+    assert s.saved.tree.rows[1].depth == 1 && s.saved.tree.rows[2].id == 2
+    assert s.saved.tree.rows[2].depth == 1 && after(s.saved.tree.rows, 1) == 2
+}
+
+test "external paste at a heading start keeps its identity and children when completed rows hide" {
+    for folded in [false, true] {
+        for fragment in ["", "K"] {
+            let s = ready_input("B")
+            s.saved.tree.rows[0].style = style_index(.Heading2)
+            s.saved.tree.rows.push(Row { id: 2, depth: 1, text: "C" })
+            s.saved.tree.next_id = 3
+            set_runs(mut s.saved.runs, 1, [Run { start: 0, len: 1, marks: 1, href: "https://example.org" }])
+            s.base = project(s.saved.tree, [])
+            if folded { assert toggle_fold(mut s, 1) }
+            assert set_completed_filter(mut s, true)
+            let before = document_data(s)
+            let source = external_clip([
+                Row { id: 1, depth: 0, style: 10, text: "H" },
+                Row { id: 2, depth: 0, text: fragment.clone() }
+            ])
+            assert edit_command(mut s, .PasteRich, .None, .None, source)
+            let expected = if folded { "${fragment}B" } else { "${fragment}B\nC" }
+            assert s.base.text == expected && s.saved.selection.span == caret_at(units(fragment))
+            assert s.saved.tree.rows[0].id == 3 && s.saved.tree.rows[0].style == 10
+            assert s.saved.tree.rows[1].id == 1 && s.saved.tree.rows[1].style == style_index(.Heading2)
+            assert s.saved.tree.rows[1].depth == 0 && s.saved.tree.rows[2].id == 2
+            assert after(s.saved.tree.rows, 1) == 3 && s.saved.folded.contains(1) == folded
+            assert link_at(s, units(fragment)) == "https://example.org"
+            let saved = document_data(s)
+            assert !saved.is_empty() && history_step(mut s, false) && document_data(s) == before
+            assert s.saved.selection.span == caret_at(0) && s.saved.folded.contains(1) == folded
+            assert history_step(mut s, true) && document_data(s) == saved
+            assert s.saved.selection.span == caret_at(units(fragment)) && s.base.text == expected
+        }
+    }
+}
+
+test "external paste at the focused heading start inserts children before the original branch" {
+    let s = ready_input("B")
+    s.saved.focus = 1
+    s.saved.tree.rows[0].style = 2
+    s.saved.tree.rows.push(Row { id: 2, depth: 1, text: "C" })
+    s.saved.tree.next_id = 3
+    s.base = project_at(s.saved.tree, [], 1)
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 10, text: "H" },
+        Row { id: 2, depth: 1, text: "K" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "B\nH\nK\nC" && s.saved.tree.rows[0].style == 2
+    assert s.saved.tree.rows[1].depth == 1 && s.saved.tree.rows[2].depth == 2
+    assert s.saved.tree.rows[3].id == 2 && s.saved.tree.rows[3].depth == 1
+    assert after(s.saved.tree.rows, 1) == 3 && s.saved.selection.span == caret_at(5)
+}
+
+test "external paste keeps the remaining heading and clips its original runs across selections" {
+    for prefix in ["", "X\n", "X\nY\nZ\n"] {
+        for fragment in ["", "K"] {
+            let s = ready_input("")
+            assert insert_input(mut s, "${prefix}AB", caret_at(0))
+            let i = s.saved.tree.rows.len() - 1
+            let id = s.saved.tree.rows[i].id
+            s.saved.tree.rows[i].style = 2
+            s.saved.tree.rows.push(Row { id: s.saved.tree.next_id, depth: 1, text: "C" })
+            s.saved.tree.next_id += 1
+            set_runs(mut s.saved.runs, id, [Run { start: 1, len: 1, marks: 1, href: "https://example.org" }])
+            s.base = project(s.saved.tree, [])
+            assert set_completed_filter(mut s, true)
+            let span = Span { start: 0, len: units(prefix) + 1 }
+            assert select_input(mut s, span)
+            let before = document_data(s)
+            let source = external_clip([
+                Row { id: 1, depth: 0, style: 10, text: "H" },
+                Row { id: 2, depth: 0, style: 10, text: "J" },
+                Row { id: 3, depth: 0, text: fragment.clone() }
+            ])
+            assert edit_command(mut s, .PasteRich, .None, .None, source)
+            assert s.base.text == "${fragment}B\nC" && s.saved.selection.span == caret_at(units(fragment))
+            assert s.saved.tree.rows[2].id == id && s.saved.tree.rows[2].style == 2
+            assert link_at(s, units(fragment)) == "https://example.org" && after(s.saved.tree.rows, 2) == 4
+            let saved = document_data(s)
+            assert !saved.is_empty() && history_step(mut s, false) && document_data(s) == before
+            assert s.saved.selection.span == span && history_step(mut s, true) && document_data(s) == saved
+        }
+    }
+}
+
+test "external paste splitting a heading does not hide the suffix under an inserted completed row" {
+    let s = ready_input("앞선택뒤")
+    s.saved.tree.rows[0].style = 2
+    assert set_completed_filter(mut s, true)
+    let span = Span { start: 1, len: 2 }
+    assert select_input(mut s, span)
+    let source = external_clip([
+        Row { id: 1, depth: 0, text: "첫줄" },
+        Row { id: 2, depth: 0, style: 10, text: "H" },
+        Row { id: 3, depth: 0, text: "K" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "앞첫줄\nK뒤" && s.saved.selection.span == caret_at(5)
+    assert s.saved.tree.rows[0].id == 1 && s.saved.tree.rows[0].style == 2
+    assert history_step(mut s, false) && s.saved.selection.span == span && s.base.text == "앞선택뒤"
+    assert history_step(mut s, true) && s.base.text == "앞첫줄\nK뒤"
+}
+
+test "external paste trims the selected prefix exactly once for focused roots and code blocks" {
+    for focused in [false, true] {
+        let s = ready_input("AB")
+        if focused { s.saved.focus = 1 }
+        set_runs(mut s.saved.runs, 1, [Run { start: 1, len: 1, marks: 1, href: "https://example.org" }])
+        let span = Span { start: 0, len: 1 }
+        assert select_input(mut s, span)
+        let source = external_clip([
+            Row { id: 1, depth: 0, style: 1, text: "H" },
+            Row { id: 2, depth: 0, style: CODE_STYLE, text: code_lines("K\nL") }
+        ])
+        assert edit_command(mut s, .PasteRich, .None, .None, source)
+        let expected = if focused { "B\nH\nK\nL" } else { "H\nK\nL\nB" }
+        assert s.base.text == expected && link_at(s, if focused { 0 } else { 6 }) == "https://example.org"
+        assert history_step(mut s, false) && s.base.text == "AB" && s.saved.selection.span == span
+        assert history_step(mut s, true) && s.base.text == expected
+    }
+}

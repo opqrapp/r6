@@ -87,7 +87,7 @@ priv fn part_references(parts: Vec<StoredPart>) -> RowReferences fails { Issue }
             let .Some(text) = part.text else { fail invalid_rows() }
             if !valid_part_text(text, code) || part.file_id.is_some() || part.asset_id.is_some() { fail invalid_rows() }
             if part.marks is .Some(bits) && (bits == 0 || bits > 31 || text.is_empty()) { fail invalid_rows() }
-            if part.href is .Some(url) && (text.is_empty() || !web_address(url)) { fail invalid_rows() }
+            if part.href is .Some(url) && (text.is_empty() || !document_link_target(url)) { fail invalid_rows() }
             continue
         }
         if part.text.is_some() || part.href.is_some() || part.marks.is_some() { fail invalid_rows() }

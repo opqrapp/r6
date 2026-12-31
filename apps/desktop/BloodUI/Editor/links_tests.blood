@@ -1,5 +1,48 @@
 namespace outline
 
+test "local link paste preserves two labels, separator, history and an internal copy" {
+    let app = "dotbeam-local:12345678-1234-4abc-89ab-0123456789ab"
+    let preview = "dotbeam-local:87654321-4321-4abc-89ab-0123456789ab"
+    let text = "개발 앱 열기 · 붙여넣기 동작 시안 6종"
+    let source = external_clip([Row { id: 1, depth: 0, text: text.clone() }], [
+        Run { start: 0, len: 7, marks: 1, href: app.clone() },
+        Run { start: 10, len: 13, marks: 0, href: preview.clone() }
+    ])
+    let s = ready_input("")
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    let data = document_data(s)
+    assert history_step(mut s, false) && s.base.text.is_empty()
+    assert history_step(mut s, true) && document_data(s) == data
+    let .Some(opened) = document_input(data) else { assert false; return }
+    assert opened.base.text == text && link_at(opened, 0) == app && link_at(opened, 6) == app
+    for i in 7..10 { assert link_at(opened, i).is_empty() }
+    assert link_at(opened, 10) == preview && link_at(opened, 22) == preview
+    assert select_input(mut opened, Span { start: 0, len: 23 })
+    let copy = rich_clipboard(Buffer { id: 2, input: move opened }, false)
+    let target = ready_input("")
+    assert edit_command(mut target, .PasteRich, .None, .None, copy)
+    assert target.base.text == text && link_at(target, 3) == app && link_at(target, 20) == preview
+    assert select_input(mut target, caret_at(3))
+    assert !inline_command(mut target, .WebLink, preview)
+    assert inline_command(mut target, .WebLink, "")
+    assert link_at(target, 3).is_empty() && link_at(target, 20) == preview
+}
+
+test "local link paste bypasses confirmation only inside a code block" {
+    let s = sample("", "", [
+        Row { id: 1, depth: 0, text: "A" },
+        Row { id: 2, depth: 0, style: CODE_STYLE, text: "B" },
+        Row { id: 3, depth: 0, text: "C" }
+    ], caret_at(0), []).input.clone()
+    assert select_input(mut s, Span { start: 0, len: 2 }) && !code_selection(s)
+    assert select_input(mut s, Span { start: 0, len: 3 }) && !code_selection(s)
+    assert select_input(mut s, Span { start: 2, len: 3 }) && !code_selection(s)
+    assert select_input(mut s, Span { start: 2, len: 2 }) && !code_selection(s)
+    assert select_input(mut s, Span { start: 2, len: 1 }) && code_selection(s)
+    assert select_input(mut s, caret_at(2)) && code_selection(s)
+    assert enter_branches(mut s) && !code_selection(s)
+}
+
 test "automatic web links use UTF-16 ranges across Korean prose, emoji and attachment separators" {
     let prefix = "👩🏽‍💻 참고 “"
     let address = "Https://예시.한국/한글?x=가&next=www.example.com#위치"

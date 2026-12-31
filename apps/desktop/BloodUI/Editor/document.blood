@@ -34,7 +34,7 @@ priv fn decode_styles(text: str, move values: Vec<FileRun>) -> Option<Vec<Run>> 
         }
         let href = ""
         if value.style.href is .Some(url) {
-            if !web_address(url) { return .None }
+            if !document_link_target(url) { return .None }
             href = url.clone()
         }
         if marks == 0 && href.is_empty() { return .None }

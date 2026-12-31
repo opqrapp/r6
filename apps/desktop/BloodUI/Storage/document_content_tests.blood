@@ -1,5 +1,28 @@
 namespace outline
 
+test "local link workspace content validates canonical references and rejects raw destinations" {
+    let href = "dotbeam-local:12345678-1234-4abc-89ab-0123456789ab"
+    assert local_link_reference(href) && !web_address(href)
+    for bad in ["/Users/me/app", "file:///tmp/demo", "dotbeam-local:file:///tmp/demo",
+                "dotbeam-local:12345678-1234-4abc-89ab-0123456789AB",
+                "dotbeam-local:1234567812344abc89ab0123456789ab", "$href/path"] {
+        let part = StoredPart { kind: "text", text: .Some("글"), href: .Some(bad.clone()) }
+        assert !document_link_target(bad) && !stored_part_valid(part)
+        assert (try part_references([part])).is_err()
+    }
+    provide { RankEntropy } {
+        let part = StoredPart { kind: "text", text: .Some("글"), href: .Some(href.clone()) }
+        assert stored_part_valid(part) && (try part_references([part.clone()])).is_ok()
+        let rows: Vec<WorkspaceRow> = [WorkspaceRow { id: "row", depth: 0, content: [part.clone()] }]
+        let doc = test_document(rows)
+        let .Some(opened) = document_input(document_body(doc)) else { assert false; return }
+        assert link_at(opened, 0) == href
+        let tree = doc.tree.clone()
+        let .Ok(saved) = try document_rows(mut doc, tree, opened.saved.runs) else { assert false; return }
+        assert saved == rows
+    }
+}
+
 priv fn test_document(rows: Vec<WorkspaceRow>) -> DesktopDocument {
     let .Ok(doc) = try desktop_document(rows, 5) else {
         assert false

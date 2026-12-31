@@ -4,7 +4,14 @@ namespace outline
 // attachment table belong on the pasteboard. The plain flavor uses the same names.
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct OutlineClip { version: u64, rows: bool, document: str, folded: Vec<u64> = [] }
+priv struct OutlineClip {
+    version: u64
+    rows: bool
+    document: str
+    folded: Vec<u64> = []
+    @std.Json(omit_empty)
+    external: Option<bool> = .None
+}
 
 priv fn copy_captions(doc: Buffer) -> Map<u64, InlineLabel> {
     let table = Map.new<u64, InlineLabel>()
@@ -99,7 +106,7 @@ priv fn rich_clipboard(doc: Buffer, rows: bool) -> str {
 
 // Insert an explicit row copy after the current branch. Reuse an empty leaf
 // when available so pasting into a new document does not add an empty sibling.
-priv fn paste_paragraphs(mut s: Input, clip: Input) -> bool {
+priv fn paste_paragraphs(mut s: Input, clip: Input, external: bool = false) -> bool {
     let line = s.base.lines[line_at(s.base, s.saved.selection.span.start)]
     let index = line.index
     let before = branch_mode(s)
@@ -136,6 +143,16 @@ priv fn paste_paragraphs(mut s: Input, clip: Input) -> bool {
     if size < next.tree.rows.len() && start < size {
         let last = next.tree.rows.len()
         rotate(mut next.tree.rows, start, size, last)
+    }
+    if external && before && next.hide_completed {
+        // A completed first branch may not be visible after insertion.
+        first = line.id
+        for i in start..start + n {
+            if next.tree.rows[i].depth == depth && next.tree.rows[i].style != style_index(.CompletedTask) {
+                first = next.tree.rows[i].id
+                break
+            }
+        }
     }
     if !publish_row(mut s, move next, first, false) { return false }
     if before { s.branches = BranchSelection { anchor: first, end: first, ids: [first] } }
@@ -183,6 +200,11 @@ priv fn paste_clipboard(mut s: Input, text: str) -> bool {
     if clip.version != 1 { return false }
     let .Some(input) = document_input(clip.document) else { return false }
     if has_tokens(input.base.text) { return false }
+    if clip.external ?? false {
+        if clip.rows || !clip.folded.is_empty() || input.base.text.is_empty() { return false }
+        if branch_mode(s) { return paste_paragraphs(mut s, input, true) }
+        return paste_external(mut s, input)
+    }
     if clip.rows || branch_mode(s) {
         if clip.folded.len() > input.saved.tree.rows.len() { return false }
         for id in clip.folded {

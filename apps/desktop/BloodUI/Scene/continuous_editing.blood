@@ -172,3 +172,10 @@ priv fn resume_history(mut app: Editor, parked: bool = false) -> bool needs { St
     reflow(mut app)
     true
 }
+
+// Desktop paste commands bypass the keyboard path that restores the caret
+// after scrolling. Never edit the temporary selection in the visible section.
+priv fn resume_edit_target(mut app: Editor, i: u64) -> bool needs { Store, GlyphMeasure } {
+    if i == 0 || i != app.active { return false }
+    return app.docs[i].parked.is_none() || resume_history(mut app, true)
+}

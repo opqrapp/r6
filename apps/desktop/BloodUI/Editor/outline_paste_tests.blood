@@ -1,0 +1,292 @@
+namespace outline
+
+test "outline paste creates movable and foldable branches in a nested empty row" {
+    let s = sample("", "", [
+        Row { id: 1, depth: 0, text: "올해 할 일" },
+        Row { id: 2, depth: 1, text: "" },
+        Row { id: 3, depth: 1, text: "다음 안건" }
+    ], caret_at(7), []).input.clone()
+    assert select_input(mut s, caret_at(s.base.lines[1].start))
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "프로젝트 계획" },
+        Row { id: 2, depth: 1, text: "프로젝트의 목표" },
+        Row { id: 3, depth: 1, style: 2, text: "개발" },
+        Row { id: 4, depth: 2, text: "개발 환경" },
+        Row { id: 5, depth: 2, text: "서버 구축" },
+        Row { id: 6, depth: 3, text: "데이터베이스" },
+        Row { id: 7, depth: 3, text: "API" },
+        Row { id: 8, depth: 2, text: "클라이언트" },
+        Row { id: 9, depth: 1, style: 2, text: "배포" },
+        Row { id: 10, depth: 2, text: "금요일" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.saved.tree.rows.len() == 12 && s.saved.tree.rows[1].id == 2
+    let expected: Vec<u64> = [0, 1, 2, 2, 3, 3, 4, 4, 3, 2, 3, 1]
+    for i in 0..expected.len() { assert s.saved.tree.rows[i].depth == expected[i] }
+    let .Some(doc) = document_input(document_data(s)) else { assert false; return }
+    assert after(doc.saved.tree.rows, 3) == 9 && after(doc.saved.tree.rows, 5) == 8
+    let development = doc.saved.tree.rows[3].id
+    assert toggle_fold(mut doc, development)
+    assert doc.base.text == "올해 할 일\n프로젝트 계획\n프로젝트의 목표\n개발\n배포\n금요일\n다음 안건"
+    assert choose_branch(mut doc, 3, false, false) && edit_branches(mut doc, .MoveRowsDown)
+    assert toggle_fold(mut doc, development)
+    assert doc.base.text == "올해 할 일\n프로젝트 계획\n프로젝트의 목표\n배포\n금요일\n개발\n개발 환경\n서버 구축\n데이터베이스\nAPI\n클라이언트\n다음 안건"
+    assert after(doc.saved.tree.rows, 5) == 11
+}
+
+test "outline paste keeps a selected middle separate from both styled edges and undoes once" {
+    let s = ready_input("앞선택뒤")
+    set_runs(mut s.saved.runs, 1, [Run { start: 0, len: 4, marks: 1, href: "https://example.org" }])
+    let span = Span { start: 1, len: 2 }
+    s.saved.selection = Selection { span, anchor: 3 }
+    let before = document_data(s)
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "계획" },
+        Row { id: 2, depth: 1, text: "본문" },
+        Row { id: 3, depth: 0, text: "" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "앞\n계획\n본문\n뒤" && s.saved.selection.span == caret_at(7)
+    assert s.saved.tree.rows[1].style == 1 && after(s.saved.tree.rows, 1) == 3
+    assert link_at(s, 0) == "https://example.org" && link_at(s, 8) == "https://example.org"
+    assert link_at(s, 2).is_empty() && link_at(s, 5).is_empty()
+    let saved = document_data(s)
+    assert history_step(mut s, false) && document_data(s) == before
+    assert s.saved.selection.span == span && s.saved.selection.anchor == 3
+    assert history_step(mut s, true) && document_data(s) == saved && s.saved.selection.span == caret_at(7)
+}
+
+test "outline paste before a folded parent preserves its ID and independently folds the new list" {
+    let s = branch_sample()
+    assert toggle_fold(mut s, 1)
+    let source = external_clip([
+        Row { id: 1, depth: 0, text: "서버" },
+        Row { id: 2, depth: 1, text: "API" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "서버\nAPI\n회의\n기록\n결정\n금요일" && s.saved.selection.span == caret_at(6)
+    assert s.saved.tree.rows[2].id == 1 && s.saved.tree.rows[3].id == 2 && s.saved.folded.contains(1)
+    let first = s.saved.tree.rows[0].id
+    assert toggle_fold(mut s, first) && s.base.text == "서버\n회의\n기록\n결정\n금요일"
+}
+
+test "outline paste keeps the hidden completed child of a visible heading separate from existing text" {
+    let s = ready_input("B")
+    assert set_completed_filter(mut s, true)
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "프로젝트" },
+        Row { id: 2, depth: 1, style: 10, text: "완료" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "프로젝트\nB" && s.saved.selection.span == caret_at(4)
+    assert s.saved.tree.rows[2].id == 1 && s.saved.tree.rows[2].depth == 0
+    assert s.saved.tree.rows[1].style == 10 && s.saved.tree.rows[1].depth == 1
+    assert set_completed_filter(mut s, false) && s.base.text == "프로젝트\n완료\nB"
+    assert history_step(mut s, false) && s.base.text == "B"
+}
+
+test "outline paste in a folded paragraph leaves its old subtree and the new branch independent" {
+    let s = ready_input("앞선택뒤")
+    s.saved.tree.rows.push(Row { id: 2, depth: 1, text: "원래 자식" })
+    s.saved.tree.next_id = 3
+    s.base = project(s.saved.tree, [])
+    assert toggle_fold(mut s, 1)
+    let span = Span { start: 1, len: 2 }
+    assert select_input(mut s, span)
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "계획" },
+        Row { id: 2, depth: 1, text: "본문" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "앞\n계획\n본문\n뒤" && s.saved.selection.span == caret_at(7)
+    assert s.saved.folded.contains(1) && after(s.saved.tree.rows, 0) == 2
+    assert s.saved.tree.rows[1].id == 2 && s.saved.tree.rows[1].depth == 1
+    assert s.saved.tree.rows[2].depth == 0 && after(s.saved.tree.rows, 2) == 4
+    assert s.saved.tree.rows[3].depth == 1 && s.saved.tree.rows[4].depth == 0
+    assert history_step(mut s, false) && s.saved.selection.span == span && s.saved.folded.contains(1)
+    assert history_step(mut s, true) && toggle_fold(mut s, 1)
+    assert s.base.text == "앞\n원래 자식\n계획\n본문\n뒤"
+}
+
+test "outline paste at either document edge or over the full selection keeps the new branch intact" {
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "H" },
+        Row { id: 2, depth: 1, text: "K" }
+    ])
+    for span in [caret_at(0), caret_at(1), Span { start: 0, len: 1 }] {
+        let s = ready_input("B")
+        assert select_input(mut s, span)
+        assert edit_command(mut s, .PasteRich, .None, .None, source)
+        let expected = if span.len > 0 { "H\nK" } else if span.start == 0 { "H\nK\nB" } else { "B\nH\nK" }
+        assert s.base.text == expected && s.saved.selection.span == caret_at(3 + 2 * span.start)
+        assert after(s.saved.tree.rows, span.start) == span.start + 2
+        assert history_step(mut s, false) && s.saved.selection.span == span && s.base.text == "B"
+    }
+}
+
+test "outline paste over paragraphs keeps descendants after the first new branch" {
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "계획" },
+        Row { id: 2, depth: 1, style: 2, text: "개발" },
+        Row { id: 3, depth: 2, text: "본문" },
+        Row { id: 4, depth: 0, style: 1, text: "배포" }
+    ])
+    for depth in [0u64, 1u64] {
+        for length in [2u64, 3u64] {
+            let s = sample("", "", [
+                Row { id: 1, depth: 0, text: "A" },
+                Row { id: 2, depth, style: 2, text: "B" },
+                Row { id: 3, depth: 1, style: 7, text: "C" }
+            ], caret_at(0), []).input.clone()
+            let span = Span { start: 0, len: length }
+            assert select_input(mut s, span)
+            let before = document_data(s)
+            assert edit_command(mut s, .PasteRich, .None, .None, source)
+            let saved = document_data(s)
+            let .Some(doc) = document_input(saved) else { assert false; return }
+            assert after(doc.saved.tree.rows, 1) == 3 && doc.saved.tree.rows[2].depth == 2
+            let outside = length == 2 && depth == 0
+            let expected = if outside { "계획\n개발\n본문\n배포\nB\nC" }
+                           else if length == 2 { "계획\n개발\n본문\nB\nC\n배포" }
+                           else { "계획\n개발\n본문\nC\n배포" }
+            assert doc.base.text == expected
+            let .Some(index) = row_index(doc.saved.tree, 3) else { assert false; return }
+            assert doc.saved.tree.rows[index].depth == 1 && doc.saved.tree.rows[index].style == 7
+            assert after(doc.saved.tree.rows, 0) == if outside { 3 } else { index + 1 }
+            if length == 2 { assert doc.saved.tree.rows[index - 1].id == 2 && doc.saved.tree.rows[index - 1].style == 2 }
+            let developer = doc.saved.tree.rows[1].id
+            assert toggle_fold(mut doc, developer) && !doc.base.text.contains("본문") && doc.base.text.contains("C")
+            assert history_step(mut s, false) && s.saved.selection.span == span && document_data(s) == before
+            assert history_step(mut s, true) && document_data(s) == saved
+        }
+    }
+}
+
+test "outline paste keeps an existing child visible when the first replacement task is hidden" {
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 10, text: "완료" },
+        Row { id: 2, depth: 0, style: 1, text: "계획" },
+        Row { id: 3, depth: 1, text: "본문" }
+    ])
+    for focused in [false, true] {
+        let s = sample("", "", [
+            Row { id: 1, depth: 0, text: "A" },
+            Row { id: 2, depth: 1, text: "B" },
+            Row { id: 3, depth: 1, text: "C" }
+        ], caret_at(0), []).input.clone()
+        if focused { s.saved.focus = 1 }
+        assert set_completed_filter(mut s, true)
+        assert select_input(mut s, Span { start: 0, len: 3 })
+        assert edit_command(mut s, .PasteRich, .None, .None, source)
+        assert s.base.text.contains("C") && s.base.text.contains("계획\n본문")
+        assert !s.base.text.contains("완료") && !s.base.text.contains("B")
+        let .Some(index) = row_index(s.saved.tree, 3) else { assert false; return }
+        assert s.saved.tree.rows[index].depth == flag(focused)
+        assert document_input(document_data(s)).is_some()
+    }
+}
+
+test "outline paste keeps a surviving child paragraph outside the pasted subsection" {
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "계획" },
+        Row { id: 2, depth: 1, style: 2, text: "개발" },
+        Row { id: 3, depth: 2, text: "본문" }
+    ])
+    for prefix in ["", "선택"] {
+        let s = sample("", "", [
+            Row { id: 1, depth: 0, text: "A" },
+            Row { id: 2, depth: 1, style: 7, text: "${prefix}B" },
+            Row { id: 3, depth: 2, text: "C" }
+        ], caret_at(0), []).input.clone()
+        set_runs(mut s.saved.runs, 2, [Run { start: units(prefix), len: 1, marks: 1, href: "https://example.org" }])
+        let span = Span { start: 0, len: 2 + units(prefix) }
+        assert select_input(mut s, span)
+        let before = document_data(s)
+        assert edit_command(mut s, .PasteRich, .None, .None, source)
+        assert s.base.text == "계획\n개발\n본문\nB\nC" && s.saved.selection.span == caret_at(8)
+        assert s.saved.tree.rows[3].id == 2 && s.saved.tree.rows[3].style == 7
+        assert s.saved.tree.rows[3].depth == 1 && s.saved.tree.rows[4].depth == 2
+        assert link_at(s, 9) == "https://example.org" && after(s.saved.tree.rows, 1) == 3
+        let .Some(doc) = document_input(document_data(s)) else { assert false; return }
+        let id = doc.saved.tree.rows[1].id
+        assert toggle_fold(mut doc, id) && doc.base.text == "계획\n개발\nB\nC"
+        assert history_step(mut s, false) && document_data(s) == before && s.saved.selection.span == span
+    }
+}
+
+test "outline paste stays between surviving paragraph edges inside and across parents" {
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "계획" },
+        Row { id: 2, depth: 1, text: "본문" }
+    ])
+    for focused in [false, true] {
+        for crossing in [false, true] {
+            if crossing && focused { continue }
+            let s = sample("", "", [
+                Row { id: 1, depth: 0, text: "앞X" },
+                Row { id: 2, depth: flag(!crossing), text: "중간" },
+                Row { id: 3, depth: 1, text: "Y뒤" },
+                Row { id: 4, depth: 2, text: "자식" }
+            ], caret_at(0), []).input.clone()
+            if focused { s.saved.focus = 1 }
+            let span = Span { start: 1, len: 6 }
+            assert select_input(mut s, span)
+            let before = document_data(s)
+            assert edit_command(mut s, .PasteRich, .None, .None, source)
+            assert s.base.text == "앞\n계획\n본문\n뒤\n자식" && s.saved.selection.span == caret_at(7)
+            let level = flag(!crossing)
+            assert s.saved.tree.rows[1].depth == level && s.saved.tree.rows[2].depth == level + 1
+            assert s.saved.tree.rows[3].id == 3 && s.saved.tree.rows[3].depth == 1
+            assert s.saved.tree.rows[4].depth == 2 && after(s.saved.tree.rows, 3) == 5
+            let saved = document_data(s)
+            assert !saved.is_empty() && history_step(mut s, false) && document_data(s) == before
+            assert s.saved.selection.span == span && history_step(mut s, true) && document_data(s) == saved
+        }
+    }
+}
+
+test "outline paste replacing a folded heading opens only that heading and keeps descendant folds" {
+    let s = sample("", "", [
+        Row { id: 1, depth: 0, text: "부모" },
+        Row { id: 2, depth: 1, text: "자식" },
+        Row { id: 3, depth: 2, text: "손자" }
+    ], caret_at(0), []).input.clone()
+    assert toggle_fold(mut s, 2) && toggle_fold(mut s, 1)
+    let span = Span { start: 0, len: 2 }
+    assert select_input(mut s, span)
+    let source = external_clip([
+        Row { id: 1, depth: 0, style: 1, text: "계획" },
+        Row { id: 2, depth: 1, style: 2, text: "개발" },
+        Row { id: 3, depth: 2, text: "본문" }
+    ])
+    assert edit_command(mut s, .PasteRich, .None, .None, source)
+    assert s.base.text == "계획\n자식\n개발\n본문" && s.saved.folded.contains(2)
+    assert s.saved.tree.rows[0].id == 1 && s.saved.tree.rows[1].id == 2 && s.saved.tree.rows[2].id == 3
+    assert s.saved.tree.rows[3].depth == 1 && s.saved.tree.rows[4].depth == 2
+    let saved = document_data(s)
+    assert history_step(mut s, false) && s.base.text == "부모" && s.saved.selection.span == span
+    assert s.saved.folded.contains(1) && s.saved.folded.contains(2)
+    assert history_step(mut s, true) && document_data(s) == saved && !s.saved.folded.contains(1)
+    let development = s.saved.tree.rows[3].id
+    assert toggle_fold(mut s, development) && s.base.text == "계획\n자식\n개발"
+}
+
+test "outline paste over a folded parent keeps old children visible under completed filtering" {
+    for focused in [false, true] {
+        let s = sample("", "", [
+            Row { id: 1, depth: 0, text: "A" },
+            Row { id: 2, depth: 1, text: "B" }
+        ], caret_at(0), []).input.clone()
+        if focused { s.saved.focus = 1 }
+        assert set_completed_filter(mut s, true) && toggle_fold(mut s, 1)
+        assert select_input(mut s, Span { start: 0, len: 1 })
+        let source = external_clip([
+            Row { id: 1, depth: 0, style: 10, text: "완료" },
+            Row { id: 2, depth: 0, style: 1, text: "계획" },
+            Row { id: 3, depth: 1, text: "본문" }
+        ])
+        assert edit_command(mut s, .PasteRich, .None, .None, source)
+        assert s.base.text.contains("B") && s.base.text.contains("계획\n본문")
+        assert history_step(mut s, false) && s.base.text == "A" && s.saved.folded.contains(1)
+    }
+}

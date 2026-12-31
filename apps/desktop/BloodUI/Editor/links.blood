@@ -1,5 +1,19 @@
 namespace outline
 
+// Only an opaque, canonical reference travels with the document. The file
+// URL stays on the Mac that created or reconnected the link.
+priv fn local_link_reference(href: str) -> bool {
+    let prefix = "dotbeam-local:"
+    if !href.starts_with(prefix) || href.len() - prefix.len() != 36 { return false }
+    let id = href[prefix.len()..href.len()]
+    let .Ok(value) = try std.Uuid.parse(id) else { return false }
+    value.text() == id
+}
+
+priv fn document_link_target(href: str) -> bool {
+    local_link_reference(href) || web_address(href)
+}
+
 priv fn valid_url_text(text: str) -> bool {
     for c in text.chars() {
         if c == 92 || c < 32 || (c >= 127 && c <= 159) || std.text.is_whitespace(c) { return false }

@@ -1,0 +1,20 @@
+namespace outline
+
+// Native previews outlive the original paste event. Compare the destination
+// again at confirmation, including the projection used by UTF-16 offsets.
+priv fn paste_target(app: Editor) -> str {
+    if !editable_area(app) || !app.writable || app.active == 0 || app.shell.field != .Idle ||
+       explorer_scope(app) != 0 || shortcut_has_focus(app.shell) { return "" }
+    let doc: view Buffer = app.docs[app.active]
+    let s: view Input = doc.input
+    if doc.parked.is_some() || !s.ready || s.mark.is_some() { return "" }
+    let selection = s.saved.selection
+    let .Some((first, last)) = input_rows(s.saved.tree, s.base, selection.span) else { return "" }
+    let catalog: view Catalog = app.shell.catalog
+    let scope: Vec<u64> = [app.window, catalog.activeOrganization, scope_space(catalog), catalog.accessRevision,
+                           app.shell.active, current_tab(app.shell), doc.id, s.version, s.saved.focus,
+                           flag(s.saved.hide_completed), s.base.lines[first].id, s.base.lines[last].id,
+                           selection.span.start, selection.span.len, selection.anchor]
+    let target: Vec<Vec<u64>> = [scope, s.branches.ids.clone(), s.saved.folded.clone(), s.saved.waiting_rows.clone()]
+    std.json.encode(target)
+}

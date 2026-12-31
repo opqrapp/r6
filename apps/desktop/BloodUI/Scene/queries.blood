@@ -23,6 +23,14 @@ priv fn main_menu_state(app: Editor) -> u64 {
         (flag(can_create_entry(s, .NewDocument, import_folder(s))) << 7) | (flag(can_create_entry(s, .NewCollection, 0)) << 8)
 }
 
+priv fn code_selection(s: Input) -> bool {
+    if s.base.lines.is_empty() || s.base.filtered_empty || branch_mode(s) { return false }
+    // Plain paste can merge a trailing row even when the selection ends at
+    // its start. Only bypass link confirmation inside a single code block.
+    let .Some((first, last)) = input_rows(s.saved.tree, s.base, s.saved.selection.span) else { return false }
+    first == last && s.saved.tree.rows[s.base.lines[first].index].style == CODE_STYLE
+}
+
 @export("hg_query")
 pub fn editor_query(h: u64, key: u64) -> u64 {
     std.hot.try_with_box<Editor, u64>(h) { app =>
@@ -83,6 +91,7 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
         if key == 91 { return flag(keeps_empty_window(app)) }
         // App.m asks after every window saved its own documents. See unsaved_tabs.blood.
         if key == 92 { return quit_blocker(app) }
+        if key == 96 { return flag(app.active > 0 && code_selection(app.docs[app.active].input)) }
         if key == 90 { return unsaved_window(app) }
         if key == 29 { return flag(app.active > 0 && branch_mode(app.docs[app.active].input)) }
         if key == 20 { return flag(app.shell.file) }
@@ -144,6 +153,7 @@ pub fn editor_text(h: u64, key: u64, mut out: [u8]) -> u64 {
         if key == 4 { return app.shell.message.clone() }
         if key == 5 { return app.payload.clone() }
         if app.locked || !app.ready { return "" }
+        if key == 9 { return paste_target(app) }
         if app.active != 0 && key == 8 { return plain_rows(app.docs[app.active]) }
         if app.active != 0 && (key == 6 || key == 7) {
             return rich_clipboard(app.docs[app.active], key == 7 || branch_mode(app.docs[app.active].input))
