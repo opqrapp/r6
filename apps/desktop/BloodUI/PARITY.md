@@ -47,7 +47,7 @@
 | 문서에서 찾기와 바꾸기 | ⌘F로 편집 중인 본문을 찾고 ⌥⌘F로 한 건씩 바꾼다. 별도 파일에서도 동작한다. | [입력과 이동](Scene/document_find_commands.blood) · [찾기 상자](Shell/document_find_frame.blood) · [검사](Scene/document_find_tests.blood) |
 | 검색 예시 열기 | 비동기화 개발 앱의 보기 메뉴에서 연다. 새 예제마다 별도 앱 프로세스와 전용 저장소를 쓰며 ‘회의록’과 ‘검색’ 결과로 시작한다. 저장된 조건과 최근 검색어도 함께 연다. | [별도 실행](Native/SearchExample.m) · [초기 검색](Scene/find_example.blood) · [검사](Search/search_store_tests.blood) |
 | 첨부와 이미지 편집 | 탐색기의 파일을 본문에 직접 첨부하거나 링크한다. 파일 교체 시 링크는 새 내용을 열고 직접 첨부한 사본은 유지한다. 이미지 너비를 끌어서 조절하며 같은 파일의 여러 위치 중 한 곳만 표시 이름, 너비와 설명을 변경한다. | [Blood 폼](Editor/attachment_form.blood) · [첨부 서비스 검사](Tests/Integration/attachment_display.blood) · [포인터 검사](Tests/InlinePictureDriver.m) |
-| 동기화와 공동 작업 | 동기화 프로필의 파일 메뉴에서 동기화 설정, 즉시 동기화, 일시 정지와 재개를 사용한다. ‘서버판 따로 가져오기’는 원본을 유지하고 새 위치에 비교용 사본을 연다. 공유, 게시, 토의와 조직은 보기 메뉴에 있다. | [서비스](Backend/service.blood) · [서버판 사본](Backend/library_worker.blood) · [접속자](Tests/presence_session_tests.blood) · [게시](Account/publication_tests.blood) · [공간 관리](Tests/Integration/workspace_roundtrip.blood) |
+| 동기화와 공동 작업 | 동기화 프로필의 파일 메뉴에서 동기화 설정, 즉시 동기화, 일시 정지와 재개를 사용한다. ‘서버판 따로 가져오기’는 원본을 유지하고 새 위치에 비교용 사본을 연다. 창 상단의 공유 옆이나 추가 → 작업 공간 → 웹 게시에서 일반 문서와 개인 탭 문서를 게시한다. 기본 기간은 7일이며 미리보기에 실패해도 기존 링크를 중단할 수 있다. | [서비스](Backend/service.blood) · [서버판 사본](Backend/library_worker.blood) · [접속자](Tests/presence_session_tests.blood) · [게시](Account/publication_tests.blood) · [개인 게시](Tests/Integration/private_publication_panel.blood) · [미리보기 실패](Tests/Integration/account_publication_failure.blood) · [공간 관리](Tests/Integration/workspace_roundtrip.blood) |
 
 ## main 화면을 맞춘 기준
 
