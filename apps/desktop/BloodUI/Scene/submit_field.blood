@@ -7,7 +7,12 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
         return submit_replacement(mut app.shell, app.docs[0].input.base.text)
     }
     let text = std.text.trim(app.docs[0].input.base.text)
-    if op == 260 || op == 261 { return submit_shortcut(mut app, op, text) }
+    if op == 260 {
+        if app.shell.sidebar != 14 { return false }
+        if text != app.shell.key_filter && !search_shortcuts(mut app.shell, text) { return false }
+        finish_shortcut_field(mut app.shell)
+        return true
+    }
     if op == 112 && (app.shell.find.lost || (app.shell.find.history && !app.shell.find.history_active)) { return false }
     if op == 112 && app.shell.find.pending &&
        (app.shell.find.rows.is_empty() || !app.shell.find.options.occurrence.is_empty()) {

@@ -1,6 +1,6 @@
 namespace outline
 
-priv fn shortcut_row_menu(row: ShortcutItem, index: u64, advanced: bool) -> Vec<SidebarItem> {
+priv fn shortcut_row_menu(row: ShortcutItem, index: u64) -> Vec<SidebarItem> {
     let bound = !row.label.is_empty()
     let menu: Vec<SidebarItem> = [
         SidebarItem { title: "명령 ID 복사", op: 269, a: index, b: 8 },
@@ -14,7 +14,6 @@ priv fn shortcut_row_menu(row: ShortcutItem, index: u64, advanced: bool) -> Vec<
         }
         menu.push(SidebarItem { title: "단축키 제거", op: 266, a: index, enabled: bound })
         menu.push(SidebarItem { title: "명령 기본값 복원", op: 267, a: index, enabled: row.reset })
-        if advanced { menu.push(SidebarItem { title: "적용 조건 변경…", op: 261, a: index, enabled: bound }) }
     }
     menu.push(SidebarItem {})
     menu.push(SidebarItem { title: "같은 단축키 보기", op: 269, a: index, b: 10, enabled: bound })
@@ -40,7 +39,7 @@ priv fn shortcut_row_action(mut app: Editor, index: u64, mode: u64) -> bool need
         return false
     }
     if mode == 11 {
-        let rows = shortcut_row_menu(app.shell.key_items[index], index, app.shell.key_advanced)
+        let rows = shortcut_row_menu(app.shell.key_items[index], index)
         return present_sidebar_menu(mut app, rows)
     }
     if mode == 10 {
@@ -59,7 +58,7 @@ priv fn shortcut_row_action(mut app: Editor, index: u64, mode: u64) -> bool need
 }
 
 priv fn shortcut_table_key(s: Shell, key: str, mods: u64) -> Option<Hit> {
-    if s.sidebar != 14 || editing_shortcut(s) || s.field == 261 || s.recording { return .None }
+    if s.sidebar != 14 || s.recording { return .None }
     let rect = area(0.0, 0.0, 0.0, 0.0)
     if mods == 1 && key == "f" { return .Some(Hit { rect, op: 260 }) }
     if s.field != 0 { return .None }
@@ -84,15 +83,12 @@ priv fn shortcut_window_key(s: Shell, key: str, mods: u64) -> Option<Hit> {
     let rect = area(0.0, 0.0, 0.0, 0.0)
     if (mods == 1 && key.len() == 1 && "acxvzqmh".contains(key)) ||
        (mods == 3 && key == "z") || (mods == 5 && key == "h") || key == "`" { return .None }
-    let editing = editing_shortcut(s) || s.field == 261
-    if mods == 1 && key == "w" { return .Some(Hit { rect, op: 114, b: flag(!editing) }) }
-    if !editing && mods == 1 && key == "\u{f701}" {
+    if mods == 1 && key == "w" { return .Some(Hit { rect, op: 114, b: 1 }) }
+    if mods == 1 && key == "\u{f701}" {
         if s.key_results.is_empty() { return .Some(Hit { rect, op: 260 }) }
         return .Some(Hit { rect, op: 269, a: if s.key_selected { s.cursor } else { 0 }, b: 2 })
     }
     if s.field != 0 && (key == "\u{7f}" || key == "\u{f728}" || "\u{f700}\u{f701}\u{f702}\u{f703}".contains(key)) { return .None }
-    if !editing && mods == 5 && (key == "k" || key == "p") {
-        return .Some(Hit { rect, op: 269, b: if key == "k" { 3 } else { 4 } })
-    }
+    if mods == 5 && key == "k" { return .Some(Hit { rect, op: 269, b: 3 }) }
     .Some(Hit { rect, op: 0 })
 }

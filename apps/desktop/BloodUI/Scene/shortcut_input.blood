@@ -78,17 +78,13 @@ priv fn capture_shortcut(mut app: Editor, key: str, mods: u64) -> Hit needs { St
     if (key == "\u{1b}" && mods == 0) || index >= app.shell.key_items.len() {
         return Hit { rect, op: 132 }
     }
-    if key == "\t" && mods == 2 && app.shell.key_advanced {
-        return Hit { rect, op: 261, a: index, b: 1 }
-    }
     if key == "\r" && mods == 0 {
         if !shortcut_save_enabled(app.shell) { return consumed }
         return Hit { rect, op: 269, a: index, b: 12 }
     }
     if key.is_empty() { return consumed }
-    let edit = if app.shell.key_draft is .Some(draft) { draft.clone() } else { new_shortcut_draft(app.shell) }
+    let edit = new_shortcut_draft(app.shell)
     edit.stroke = ShortcutStroke { key: key.clone(), mods }
-    // A captured gesture is only a proposal. Commit it together with its condition.
     preview_shortcut(app.shell, mut edit)
     app.shell.prefix = ""
     app.shell.key_draft = .Some(move edit)

@@ -1,32 +1,13 @@
 namespace outline
 
-@derive(Copy)
-priv struct ShortcutTable {
-    body: Box
-    title: f64
-    binding: f64
-    condition: f64
-    source: f64
-}
-
-// Match ShortcutTable's fixed action and source columns at each breakpoint.
-// Text uses the field's inset. Keycaps begin two points before that inset.
-priv fn shortcut_table(sheet: Box) -> ShortcutTable {
-    let x = sheet.x + 20.0
-    let w = sheet.w - 40.0
-    let action = if w < 650.0 { 48.0 } else { 56.0 }
-    let title = x + action + 13.0
-    let source = x + w + 13.0 - if w < 650.0 { 56.0 } else { 72.0 }
-    let condition = source - std.f64.floor(w * 0.24)
-    let binding = condition - std.f64.min(218.0, std.f64.floor(w * 0.27))
-    let body = area(x, sheet.y + 126.0, w, std.f64.max(0.0, sheet.h - 188.0))
-    ShortcutTable { body, title, binding, condition, source }
+priv fn shortcut_table(sheet: Box) -> Box {
+    area(sheet.x + 20.0, sheet.y + 126.0, sheet.w - 40.0, std.f64.max(0.0, sheet.h - 188.0))
 }
 
 priv fn shortcut_error_lines(text: str, width: f64) -> Vec<str> {
     let lines = Vec.new<str>()
     let start = 0u64
-    for _ in 0..4 {
+    for _ in 0..2 {
         if start == text.len() { break }
         let end = start
         let room = width
@@ -37,140 +18,73 @@ priv fn shortcut_error_lines(text: str, width: f64) -> Vec<str> {
             end = next
         }
         let label = text[start..end].trim().clone()
-        if lines.len() == 3 && end < text.len() { label.push("…") }
+        if lines.len() == 1 && end < text.len() { label.push("…") }
         lines.push(move label)
         start = end
     }
     lines
 }
 
-// The first visible menu heading occupies the column header space.
+// The first visible menu heading sits above the scrolling rows.
 priv fn shortcut_group_gap(s: Shell, pos: u64) -> f64 {
-    if s.key_advanced || pos == 0 { return 0.0 }
+    if pos == 0 { return 0.0 }
     let previous = s.key_results[pos - 1]
     let current = s.key_results[pos]
     if s.key_items[previous].category == s.key_items[current].category { return 0.0 }
     28.0
 }
 
-priv fn shortcut_row_height(s: Shell, t: ShortcutTable, pos: u64) -> f64 {
+priv fn shortcut_row_height(s: Shell, body: Box, pos: u64) -> f64 {
     let i = s.key_results[pos]
     if i >= s.key_items.len() { return 24.0 }
-    if editing_shortcut(s) && s.key_row == i { return shortcut_editor_height(s, t.body.h) }
-    if !s.key_advanced { return if s.key_items[i].expression.is_empty() { 36.0 } else { 48.0 } }
-    let height = if s.key_items[i].showsID { 40.0 } else { 24.0 }
-    if s.field != 261 || s.target != i { return height }
-    if s.key_hint.is_empty() { return std.f64.max(height, 30.0) }
-    let lines = shortcut_error_lines(s.key_hint, t.source - t.condition - 10.0)
-    std.f64.min(t.body.h, 34.0 + 16.0 * lines.len().to_f64())
+    if editing_shortcut(s) && s.key_row == i { return std.f64.min(body.h, 128.0) }
+    if s.key_items[i].expression.is_empty() { 36.0 } else { 48.0 }
 }
 
-priv fn shortcut_end(s: Shell, t: ShortcutTable, first: u64) -> u64 {
-    let room = t.body.h
+priv fn shortcut_end(s: Shell, body: Box, first: u64) -> u64 {
+    let room = body.h
     for i in first..s.key_results.len() {
         if i != first { room -= shortcut_group_gap(s, i) }
-        room -= shortcut_row_height(s, t, i)
+        room -= shortcut_row_height(s, body, i)
         if room < 0.0 { return i }
     }
     s.key_results.len()
 }
 
-priv fn shortcut_begin(s: Shell, t: ShortcutTable, end: u64) -> u64 {
+priv fn shortcut_begin(s: Shell, body: Box, end: u64) -> u64 {
     let first = std.num.min(end, s.key_results.len())
-    let room = t.body.h
+    let room = body.h
     while first > 0 {
         if first < end && first < s.key_results.len() { room -= shortcut_group_gap(s, first) }
-        room -= shortcut_row_height(s, t, first - 1)
+        room -= shortcut_row_height(s, body, first - 1)
         if room < 0.0 { break }
         first -= 1
     }
     first
 }
 
-priv fn shortcut_start(s: Shell, t: ShortcutTable, reveal: bool) -> u64 {
-    let limit = shortcut_begin(s, t, s.key_results.len())
+priv fn shortcut_start(s: Shell, body: Box, reveal: bool) -> u64 {
+    let limit = shortcut_begin(s, body, s.key_results.len())
     let first = std.num.min(s.offset, limit)
     if !reveal || s.cursor >= s.key_results.len() { return first }
     if s.cursor < first { return s.cursor }
-    if s.cursor < shortcut_end(s, t, first) { return first }
-    shortcut_begin(s, t, s.cursor + 1)
+    if s.cursor < shortcut_end(s, body, first) { return first }
+    shortcut_begin(s, body, s.cursor + 1)
 }
 
-priv fn draw_shortcut_condition(mut f: ShellFrame, s: Shell, row: ShortcutItem, r: Box, edit: bool) {
-    if !edit {
-        if row.whenDraft.is_empty() {
-            caption_face(mut f, r, row.expression, 11.0, SECONDARY, 4, false)
-        } else {
-            caption_face(mut f, r, "초안 · ${row.whenDraft}", 11.0, ACCENT, 4, false)
-        }
-        return
-    }
-    let y = if s.key_hint.is_empty() { r.y + r.h * 0.5 - 12.0 } else { r.y + 3.0 }
-    let input = area(r.x - 5.0, y, r.w + 6.0, 24.0)
-    raised_surface(mut f, input, 4.0, CANVAS)
-    f.field = .Some(input)
-    if s.query.is_empty() {
-        caption_face(mut f, area(r.x + 2.0, y, r.w, 24.0), "항상", 12.0, MUTED, 4, false)
-    }
-    let lines = shortcut_error_lines(s.key_hint, r.w)
-    let red = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
-    for i in 0..lines.len() {
-        let top = r.y + 29.0 + i.to_f64() * 16.0
-        caption(mut f, area(r.x, top, r.w, 16.0), lines[i], 11.0, red, false, false)
-    }
-}
-
-priv fn shortcut_row_title(row: ShortcutItem) -> str {
-    if row.category.is_empty() { return row.title.clone() }
-    "${row.category} › ${row.title}"
-}
-
-priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, t: ShortcutTable, line: Box, i: u64) {
-    let index = s.key_results[i]
+priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
+    let index = s.key_results[pos]
     if index >= s.key_items.len() { return }
     let row: view ShortcutItem = s.key_items[index]
     if editing_shortcut(s) && s.key_row == index {
         shortcut_editor(mut f, s, line)
         return
     }
-    let active = s.key_selected && i == s.cursor
-    let edit = s.field == 261 && s.target == index
+    let active = s.key_selected && pos == s.cursor
     if active && s.field == 0 && !s.recording {
         fill_shell(mut f, line, ACCENT, 0.0)
         fill_shell(mut f, inset_box(line, 1.0), ROW_SELECTION, 0.0)
-    } else { selection_surface(mut f, line, active || edit) }
-    if !s.key_advanced {
-        draw_simple_shortcut(mut f, s, row, line, i, active)
-        return
-    }
-    let label = shortcut_row_title(row)
-    let width = t.binding - t.title - 10.0
-    let mid = line.y + line.h * 0.5
-    let title_y = if row.showsID { line.y + 2.0 } else { mid - 9.0 }
-    caption(mut f, area(t.title, title_y, width, 18.0), label, 13.0, INK, false, false)
-    if row.showsID {
-        caption_face(mut f, area(t.title, line.y + 21.0, width, 16.0), row.id, 11.0, SECONDARY, 4, false)
-    }
-    shortcut_caps(mut f, area(t.binding - 2.0, mid - 11.5, t.condition - t.binding - 10.0, 24.0), row.label, s.cap_widths)
-    let when = area(t.condition, line.y, t.source - t.condition - 10.0, line.h)
-    draw_shortcut_condition(mut f, s, row, when, edit)
-    let origin = if row.fixed { "고정" } else if row.custom { "사용자" } else { "기본" }
-    caption(mut f, area(t.source, mid - 9.0, line.x + line.w - t.source, 18.0), origin, 13.0, INK, false, false)
-    if edit || editing_shortcut(s) { return }
-    let name = if row.showsID { "$label (${row.id})" } else { label.clone() }
-    part(mut f, Hit { rect: line, op: 269, a: i, b: 2 }, name, BUTTON, active, true)
-    if row.fixed { return }
-    if !row.label.is_empty() {
-        part(mut f, Hit { rect: when, op: 261, a: index }, "${row.title} 사용 조건", BUTTON, false, true)
-    }
-    if !row.chord && (active || over_control(f, line)) {
-        let title = if row.label.is_empty() { "단축키 지정" } else { "단축키 변경" }
-        shortcut_icon(mut f, area(line.x + 8.0, mid - 12.0, 28.0, 24.0), title, "pencil", 262, index, 0)
-    }
-}
-
-priv fn draw_simple_shortcut(mut f: ShellFrame, s: Shell, row: ShortcutItem, line: Box, pos: u64, active: bool) {
-    let index = s.key_results[pos]
+    } else { selection_surface(mut f, line, active) }
     let empty = row.label.is_empty()
     let locked = row.fixed || row.chord
     let scope = shortcut_scope(row.expression)
@@ -204,7 +118,7 @@ priv fn draw_simple_shortcut(mut f: ShellFrame, s: Shell, row: ShortcutItem, lin
         dialog_button(mut f, Hit { rect: reset, op: 267, a: index }, "기본값 복원", true)
     }
     if remove && (active || over_control(f, line)) {
-        shortcut_icon(mut f, area(box.x - 31.0, mid - 13.0, 26.0, 26.0), "단축키 제거", "xmark.circle", 266, index, 0)
+        shortcut_icon(mut f, area(box.x - 31.0, mid - 13.0, 26.0, 26.0), "단축키 제거", "xmark.circle", 266, index)
     }
     if !locked {
         part(mut f, Hit { rect: box, op: 262, a: index }, "${row.title} 단축키 설정 · $scope · $key", BUTTON, active, true)

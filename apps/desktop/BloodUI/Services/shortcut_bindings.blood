@@ -165,27 +165,24 @@ priv fn shortcut_reset(bindings: ShortcutBindings, index: u64) -> Vec<ShortcutRu
 
 priv fn edit_shortcuts(bindings: ShortcutBindings, edit: ShortcutChange) -> ShortcutBindings
     needs { Store } fails { ShortcutIssue } {
-    if edit.command == 268 { return build_shortcuts(bindings, [], false)? }
     if edit.index >= bindings.rows.len() { fail ShortcutIssue { message: "명령을 다시 선택하세요." } }
     let row: view KeyAssignment = bindings.rows[edit.index]
     let base: view ShortcutCommand = bindings.commands[row.command]
     if edit.command == 267 { return build_shortcuts(bindings, shortcut_reset(bindings, row.command)?, false)? }
     if base.fixed { fail ShortcutIssue { message: "단축키가 바뀌었습니다. 목록에서 다시 선택하세요." } }
     let next = ShortcutStroke {}
-    if edit.command == 261 { next = row.stroke.clone() }
-    else if edit.command >= 262 && edit.command <= 265 {
+    if edit.command == 262 {
         let .Some(stroke) = normalized_stroke(edit.stroke) else {
             fail ShortcutIssue { message: "영문, 숫자 또는 기능 키를 누르세요." }
         }
         next = move stroke
     } else if edit.command != 266 { fail ShortcutIssue { message: "명령을 다시 선택하세요." } }
-    let adding = edit.command == 264 || edit.command == 265
     let expression = edit.expression.trim()
-    if !adding && row.stroke == next && row.expression == expression { return bindings.clone() }
+    if row.stroke == next && row.expression == expression { return bindings.clone() }
     let rules = bindings.rules.clone()
     let index = rules.len()
     let removal = ShortcutRule { id: base.id.clone(), stroke: base.stroke.clone(), removal: true }
-    if !adding && !row.stroke.key.is_empty() {
+    if !row.stroke.key.is_empty() {
         if row.custom {
             let old = ShortcutRule { id: base.id.clone(), stroke: row.stroke.clone(), expression: row.expression.clone() }
             for i in 0..rules.len() { if rules[i] == old { index = i; break } }

@@ -121,10 +121,8 @@ priv struct Shell {
     key_items: Vec<ShortcutItem> = []
     key_results: Vec<u64> = []
     key_selected: bool = false
-    key_advanced: bool = false
     key_undo: Option<Vec<ShortcutRule>> = .None
     key_origin: Option<ShortcutOrigin> = .None
-    key_precedence: bool = false
     key_filter: str = ""
     key_mode: u64 = 0
     key_draft: Option<ShortcutChange> = .None

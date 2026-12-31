@@ -47,10 +47,9 @@ priv fn modal_activate(mut app: Editor, p: Part) -> bool needs { Store, GlyphMea
         app.shell.cursor = p.a - 1
         return invoke(mut app, 128, 0, 0, "")
     }
-    if mode == 14 && app.shell.field >= 260 && app.docs[0].input.mark.is_some() { return true }
-    if mode == 14 && app.shell.field == 260 && p.op != 114 && p.op != 260 &&
-       !(p.op == 269 && p.b == 4) {
-        if !invoke(mut app, 128, 0, 0, "") { return false }
+    if mode == 14 && app.shell.field == 260 {
+        if app.docs[0].input.mark.is_some() { return true }
+        if p.op != 114 && p.op != 260 && !invoke(mut app, 128, 0, 0, "") { return false }
     }
     if mode == 15 && app.shell.field == 193 && p.op == 118 {
         if p.a == 16 && p.b == app.shell.target {

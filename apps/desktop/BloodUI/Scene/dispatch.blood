@@ -330,7 +330,6 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
             search_catalog(mut app)
         }
         if app.shell.field == 260 { let _ = filter_shortcuts(mut app) }
-        if app.shell.field == 261 { refresh_shortcut_preview(mut app) }
         if app.shell.field == 113 && ok && e.op != 20 && e.op != 21 && e.op != 23 { app.shell.cursor = 0; app.shell.offset = 0 }
     } else if pending(app.docs[i]) {
         let tab = current_tab(app.shell)

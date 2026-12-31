@@ -148,12 +148,6 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
     if op >= 260 && op <= 269 { return shortcut_action(mut app, op, a, b) }
     if op == 130 { return open_shortcut_settings(mut app) }
     if op == 132 && app.shell.sidebar == 14 { return cancel_shortcut_recording(mut app.shell) }
-    if op == 114 && app.shell.field == 261 {
-        app.shell.key_paused = false
-        app.shell.key_draft = .None
-        app.shell.key_hint = ""
-        if b == 0 { finish_shortcut_field(mut app.shell); return true }
-    }
     if op == 281 { return navigate_path(mut app, a) }
     if op == 282 {
         if app.shell.sidebar != 18 { app.shell.previous = app.shell.sidebar }

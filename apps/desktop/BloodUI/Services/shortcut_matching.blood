@@ -90,27 +90,11 @@ priv fn shortcut_text_matches(q: ShortcutQuery, cmd: ShortcutCommand, row: KeyAs
     true
 }
 
+@derive(Copy)
 priv struct ShortcutOrder {
     index: u64
     group: u64
     command: u64
-    assigned: bool
-    title: str
-    id: str
-    show: bool
-}
-
-priv fn shortcut_order(a: ShortcutOrder, b: ShortcutOrder) -> std.Ordering needs { Store } {
-    if a.assigned != b.assigned { return if a.assigned { .Less } else { .Greater } }
-    let order = Store.shortcut_compare(std.bytes.of_str(a.title), std.bytes.of_str(b.title))
-    if order == 0 { return .Less }
-    if order == 2 { return .Greater }
-    let order = std.text.cmp(a.id, b.id)
-    if order == .Equal { a.index.cmp(b.index) } else { order }
-}
-
-priv fn shortcut_matches(bindings: ShortcutBindings, value: str, precedence: bool) -> ShortcutMatches needs { Store } {
-    shortcut_results(bindings, value, precedence, false)
 }
 
 priv fn shortcut_group(category: str) -> u64 {
@@ -120,8 +104,7 @@ priv fn shortcut_group(category: str) -> u64 {
     menus.len()
 }
 
-priv fn shortcut_results(bindings: ShortcutBindings, value: str, precedence: bool, grouped: bool)
-    -> ShortcutMatches needs { Store } {
+priv fn shortcut_results(bindings: ShortcutBindings, value: str) -> Vec<u64> {
     let lower = std.text.lower(value.trim())
     let extra = lower == "@source:blood"
     let q = shortcut_query(if extra { "" } else { value.clone() })
@@ -135,26 +118,12 @@ priv fn shortcut_results(bindings: ShortcutBindings, value: str, precedence: boo
         if extension && lower == "@source:default" && !shortcut_customized(bindings, cmd.id) { continue }
         let title = if cmd.category.is_empty() { cmd.title.clone() } else { "${cmd.category} › ${cmd.title}" }
         if !shortcut_text_matches(q, cmd, row, title) { continue }
-        let show = q.command.is_some()
-        if !q.exact {
-            let id = std.text.lower(cmd.id)
-            for term in q.terms { if id.contains(term) { show = true; break } }
-        }
-        results.push(ShortcutOrder {
-            group: shortcut_group(cmd.category), command: row.command,
-            index: i, assigned: !row.stroke.key.is_empty(), title, id: cmd.id.clone(), show })
+        results.push(ShortcutOrder { group: shortcut_group(cmd.category), command: row.command, index: i })
     }
-    if grouped {
-        results.sort_by { a, b =>
-            if a.group != b.group { a.group.cmp(b.group) }
-            else if a.command != b.command { a.command.cmp(b.command) }
-            else { a.index.cmp(b.index) }
-        }
-    } else if !precedence { results.sort_by { a, b => shortcut_order(a, b) } }
-    let rows = Vec.new<ShortcutMatch>()
-    for i in 0..results.len() {
-        let item: view ShortcutOrder = results[if precedence { results.len() - 1 - i } else { i }]
-        rows.push(ShortcutMatch { index: item.index, showsID: item.show })
+    results.sort_by { a, b =>
+        if a.group != b.group { a.group.cmp(b.group) }
+        else if a.command != b.command { a.command.cmp(b.command) }
+        else { a.index.cmp(b.index) }
     }
-    ShortcutMatches { query: value.clone(), rows }
+    results.map { row => row.index }
 }
