@@ -1,0 +1,82 @@
+namespace outline
+
+// Each window saves under its own binding (op 752). While the timer polls
+// the window of a pending organization switch, the key window's typing save
+// (653) is collected there (654) and its next edit continues from that
+// revision. The other binding writes nothing, and a write in flight also
+// refuses logout (op 29).
+
+priv fn typing_save(mut b: Backend, doc: u64, text: str)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    // The fixture document has one plain row, row 1 at index 0.
+    let _ = call_desktop(mut b, 653, doc, 1, std.json.encode(TextSave { index: 0, text: text.clone() }))?
+}
+
+priv fn check_window_autosave(mut b: Backend, mine: u64, home: u64, ours: u64, notes: u64)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let first = read_catalog(call_desktop(mut b, 1)?)?
+    assert first.activeSpace == home && first.entries.len() == 1
+    let doc = first.entries[0].id
+    let _ = call_desktop(mut b, 2, doc)?
+    assert window_choice(mut b, 1, ours, notes)?.switched && b.active == notes
+    // The key window types in the personal workspace.
+    assert call_desktop(mut b, 752, mine, home, "$doc")? == "1"
+    typing_save(mut b, doc, "키 창 첫 편집")?
+    assert b.saving == doc
+    // The polled window is bound next. A write in flight refuses logout here too.
+    assert call_desktop(mut b, 752, ours, notes, "0")? == "1" && b.active == notes
+    assert (try call_desktop(mut b, 29, 0, 0, "")) is .Err(_) && b.saving == doc
+    let _ = call_desktop(mut b, 654, doc, 1)?
+    assert b.saving == 0 && b.active == notes
+    // That binding cannot write the key window's document, and no receipt is left to report.
+    assert (try typing_save(mut b, doc, "다른 창 편집")) is .Err(_) && b.saving == 0
+    let whole = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"다른 창 편집"}]}"#
+    assert (try call_desktop(mut b, 3, doc, 0, whole)) is .Err(_)
+    assert (try call_desktop(mut b, 654, doc, 1)) is .Err(_)
+    // The key window's next edit continues from the collected revision.
+    assert call_desktop(mut b, 752, mine, home, "$doc")? == "1"
+    typing_save(mut b, doc, "키 창 다음 편집")?
+    assert call_desktop(mut b, 752, ours, notes, "0")? == "1"
+    let _ = call_desktop(mut b, 654, doc, 1)?
+    assert call_desktop(mut b, 752, mine, home, "$doc")? == "1" && b.saving == 0
+    let body = call_desktop(mut b, 2, doc)?
+    assert body.contains("키 창 다음 편집") && !body.contains("다른 창 편집") && !body.contains("키 창 첫 편집")
+}
+
+priv fn exercise_window_autosave()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let team = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                   organizations: [personal.clone(), team.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let notes = AccountWorkspace { id: uuid(), name: "팀 기록", org: team.id.clone(), published: true, migrate: false }
+    window_package(mut b, home, "홈 문서")?
+    window_package(mut b, notes, "기록 문서")?
+    b.available = [home.clone(), notes.clone()]
+    rebuild_choices(mut b)?
+    let start = primary_key(b)
+    activate_choice(mut b, start)?
+    let home_key = remote_key(b, home.id)?
+    let notes_key = remote_key(b, notes.id)?
+    assert home_key == start && b.organization == personal.id
+    let mine = space_handle(mut b, personal.id)
+    let ours = space_handle(mut b, team.id)
+    check_window_autosave(mut b, mine, home_key, ours, notes_key)?
+}
+
+test "another window's binding collects the key window's typing save but never writes it" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_window_autosave()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

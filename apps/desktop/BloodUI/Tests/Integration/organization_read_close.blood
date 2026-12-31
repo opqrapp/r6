@@ -1,0 +1,129 @@
+namespace outline
+
+// A detached window closes while the worker of its organization list (panel 4)
+// still runs. Op 755 stops only that read in the closing window's binding, for
+// windows of one organization and of two. The primary window shows another
+// document, never receives the late reply and chooses an organization at once.
+// A change and a transfer keep running.
+
+@derive(Copy)
+priv struct ReadKeys { mine: u64, ours: u64, vacant: u64, home: u64, plan: u64, notes: u64 }
+
+// Window 1 asks for the organization list and its worker starts. The fixture
+// has no token, so the worker answers with an error that must never be applied.
+priv fn start_list_read(mut b: Backend, doc: u64) -> u64
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let query = PanelRequest { window: 1, panel: 4, command: 0, target: 0, text: "", ranges: [] }
+    b.offline = false
+    let reply = try call_desktop(mut b, 20, doc, 0, std.json.encode(query))
+    b.offline = true
+    if reply is .Err(issue) { fail issue.clone() }
+    let .Ok(data) = reply else { fail invalid_entry() }
+    let .Ok(state) = try std.json.decode<PanelState>(data) else { fail invalid_entry() }
+    assert state.pending && !b.auth.remote.changing && b.auth.remote.panel == 4 && b.auth.remote.document == doc
+    assert b.auth.remote.job != 0
+    b.auth.remote.job
+}
+
+// Open the bound workspace's document by its title. Documents open in another
+// window of the same organization are listed beside it with their workspace name.
+priv fn read_close_document(mut b: Backend, title: str) -> u64
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let id = named_item(call_desktop(mut b, 1)?, title)?.id
+    let _ = call_desktop(mut b, 2, id)?
+    id
+}
+
+priv fn check_read_close(mut b: Backend, k: ReadKeys, same: bool)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let org = if same { k.ours } else { k.mine }
+    let space = if same { k.notes } else { k.home }
+    assert call_desktop(mut b, 752, org, space, "0")? == "1"
+    let primary = read_close_document(mut b, if same { "기록 문서" } else { "홈 문서" })?
+    assert call_desktop(mut b, 752, k.ours, k.plan, "0")? == "1"
+    let secondary = read_close_document(mut b, "계획 문서")?
+    assert primary != secondary
+    let job = start_list_read(mut b, secondary)?
+    // A transfer waiting for its server is never cancelled with the read.
+    b.auth.transfer.waiting = 1.0
+    // Window 1 closes in its own binding. Only its read stops, and its reply is gone.
+    assert call_desktop(mut b, 755, 0, 4)? == "1"
+    assert b.auth.remote.job == 0 && b.auth.remote.panel == 0 && b.auth.transfer.waiting == 1.0
+    assert (try worker_collect(job, false)) is .Err(_)
+    b.auth.transfer = TransferSession {}
+    // The primary window, on another document, never receives a late reply.
+    assert call_desktop(mut b, 752, org, space, "$primary")? == "1" && b.selected == primary
+    for _ in 0..20 { WorktreeFixture.pause() }
+    assert call_desktop(mut b, 21, primary, 4)?.is_empty() && call_desktop(mut b, 21, secondary, 4)?.is_empty()
+    assert b.phase == "ready" && b.api.user == b.profile.user && b.auth.remote.job == 0
+    // It chooses another organization at once.
+    let target = if same { k.mine } else { k.ours }
+    let preferred = if same { k.home } else { k.notes }
+    assert window_choice(mut b, 0, target, preferred)?.switched && b.active == preferred
+}
+
+priv fn check_change_kept(mut b: Backend, k: ReadKeys)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert call_desktop(mut b, 752, k.ours, k.plan, "0")? == "1"
+    let doc = read_close_document(mut b, "계획 문서")?
+    let job = start_list_read(mut b, doc)?
+    // Only panels 4, 8 and 9 read through the organization session.
+    assert (try call_desktop(mut b, 755, 0, 10)) is .Err(_) && b.auth.remote.job == job
+    // A change running for the window keeps its job and its reply.
+    b.auth.remote.changing = true
+    assert call_desktop(mut b, 755, 0, 4)? == "0" && b.auth.remote.job == job
+    b.auth.remote.changing = false
+    // The read of another panel is not the closing window's.
+    assert call_desktop(mut b, 755, 0, 8)? == "0" && b.auth.remote.job == job
+    assert call_desktop(mut b, 755, 0, 4)? == "1" && b.auth.remote.job == 0
+    assert (try worker_collect(job, false)) is .Err(_)
+    // Nothing is left to stop.
+    assert call_desktop(mut b, 755, 0, 4)? == "1"
+    // An empty organization reads its list without a workspace and stops it the same way.
+    assert window_choice(mut b, 1, k.vacant, 0)?.switched && b.active == 0
+    let vacant = start_list_read(mut b, 0)?
+    assert call_desktop(mut b, 755, 0, 4)? == "1" && b.auth.remote.job == 0
+    assert (try worker_collect(vacant, false)) is .Err(_)
+    assert call_desktop(mut b, 752, k.mine, k.home, "0")? == "1" && b.active == k.home
+}
+
+priv fn exercise_read_close()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let team = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
+    let empty = AccountOrganization { id: uuid(), name: "빈 조직", role: "admin" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                   organizations: [personal.clone(), team.clone(), empty.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let plan = AccountWorkspace { id: uuid(), name: "팀 계획", org: team.id.clone(), published: true, migrate: false }
+    let notes = AccountWorkspace { id: uuid(), name: "팀 기록", org: team.id.clone(), published: true, migrate: false }
+    window_package(mut b, home, "홈 문서")?
+    window_package(mut b, plan, "계획 문서")?
+    window_package(mut b, notes, "기록 문서")?
+    b.available = [home.clone(), plan.clone(), notes.clone()]
+    rebuild_choices(mut b)?
+    activate_choice(mut b, primary_key(b))?
+    let k = ReadKeys { mine: space_handle(mut b, personal.id), ours: space_handle(mut b, team.id),
+                       vacant: space_handle(mut b, empty.id), home: remote_key(b, home.id)?,
+                       plan: remote_key(b, plan.id)?, notes: remote_key(b, notes.id)? }
+    // Window 1 enters the team once by an explicit choice.
+    assert window_choice(mut b, 1, k.ours, k.notes)?.switched && b.active == k.notes
+    for same in [true, false] { check_read_close(mut b, k, same)? }
+    check_change_kept(mut b, k)?
+}
+
+test "closing a window during its organization read stops only that read and frees the other window" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_read_close()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

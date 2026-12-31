@@ -1,0 +1,257 @@
+namespace outline
+
+// A comparison copy of the server version shares its remote with the primary
+// copy. It stays open while that remote may be opened and closes with it, so
+// no catalog lists its documents again.
+
+// Another workspace's tab shows up in the bound catalog under the store's sentinel parent.
+priv fn listed_copy(mut b: Backend, doc: u64) -> bool
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    for item in read_catalog(call_desktop(mut b, 1)?)?.entries { if item.id == doc { return true } }
+    false
+}
+
+// Open the comparison copy by its path, as Finder does, and its document there.
+priv fn open_copy(mut b: Backend, path: str) -> (u64, u64)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let key = requested_copy_key(mut b, path)?
+    activate_choice(mut b, key)?
+    if !current_space(b)?.recovery { fail invalid_entry() }
+    let doc = named_item(call_desktop(mut b, 1)?, "비교용")?.id
+    let _ = call_desktop(mut b, 2, doc)?
+    assert b.documents.contains(doc)
+    (key, doc)
+}
+
+priv fn exercise_recovery_loss()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(), organizations: [personal.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile, phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let plan = AccountWorkspace { id: uuid(), name: "계획", org: personal.id.clone(), published: true, migrate: false }
+    let notes = AccountWorkspace { id: uuid(), name: "기록", org: personal.id.clone(), published: true, migrate: false }
+    window_package(mut b, home, "홈 문서")?
+    window_package(mut b, plan, "계획 문서")?
+    window_package(mut b, notes, "기록 문서")?
+    let plan_copy = indexed_package(mut b, plan, true)?
+    let notes_copy = indexed_package(mut b, notes, true)?
+    b.available = [home.clone(), plan.clone(), notes.clone()]
+    rebuild_choices(mut b)?
+    let start = primary_key(b)
+    activate_choice(mut b, start)?
+    let plan_key = remote_key(b, plan.id)?
+    // The window bound to home keeps a tab of the plan's comparison copy.
+    let (copy, doc) = open_copy(mut b, plan_copy.path)?
+    activate_choice(mut b, start)?
+    assert listed_copy(mut b, doc)?
+    assert b.active == start && b.documents.contains(doc)
+    // A refresh that still lists the plan leaves a valid comparison copy alone.
+    let same = LibraryReply { profile: .Some(b.profile.clone()), list: b.available.clone(), refreshed: true }
+    apply_library_refresh(mut b, same)?
+    b.offline = true
+    assert listed_copy(mut b, doc)?
+    assert b.spaces[space_index(b, copy)?].db != 0 && b.documents.contains(doc)
+    // Sync refuses the plan (403 or 404): its comparison copy closes with it and is released.
+    b.revoked = plan_key
+    deny_access(mut b)
+    assert b.phase == "ready" && b.revoked == 0 && b.library.denied.contains(plan.id)
+    assert (try space_index(b, plan_key)) is .Err(_) && (try space_index(b, copy)) is .Err(_)
+    assert !b.documents.contains(doc) && uuid_for(b, doc).is_empty() && b.active == start
+    assert !listed_copy(mut b, doc)?
+    assert (try call_desktop(mut b, 2, doc)) is .Err(_)
+    assert (try requested_copy_key(mut b, plan_copy.path)) is .Err(_)
+    // The notes are trashed while a window shows their comparison copy: it lists its organization.
+    let (shown, note) = open_copy(mut b, notes_copy.path)?
+    assert b.active == shown
+    let gone = LibraryReply { profile: .Some(b.profile.clone()), list: [home.clone()], trash: [notes.clone()], refreshed: true }
+    apply_library_refresh(mut b, gone)?
+    b.offline = true
+    assert (try space_index(b, shown)) is .Err(_) && !b.documents.contains(note) && uuid_for(b, note).is_empty()
+    assert b.active == 0 && b.organization == personal.id
+    let listed = read_catalog(call_desktop(mut b, 1)?)?
+    assert listed.activeSpace == 0 && listed.entries.is_empty() && listed.activeOrganization != 0
+    assert (try call_desktop(mut b, 2, note)) is .Err(_)
+    assert call_desktop(mut b, 752, listed.activeOrganization, start, "0")? == "1" && b.active == start
+    assert !listed_copy(mut b, note)?
+}
+
+test "a comparison copy stays while its remote may be opened and closes with it when access is lost" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_recovery_loss()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+// A refresh that lists the shared workspace with this role for the guest.
+priv fn regrant(mut b: Backend, list: Vec<AccountWorkspace>) needs { Disk, SQLite, Workers, AuthHost, Defaults } fails { Issue } {
+    apply_library_refresh(mut b, LibraryReply { profile: .Some(b.profile.clone()), list: list.clone(), refreshed: true })?
+    b.offline = true
+}
+
+// The copy's window still reads its document, but binds and polls read-only and saves nothing.
+priv fn check_read_only_copy(mut b: Backend, guest: u64, doc: u64)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert call_desktop(mut b, 752, guest, 0, "$doc")? == "0" && current_space(b)?.recovery
+    // Bound by its store key without a document, as its window does, it stays read-only.
+    let copy = b.active
+    assert call_desktop(mut b, 752, guest, copy, "0")? == "0" && b.active == copy
+    let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, 13)?) else { fail invalid_entry() }
+    assert !state.writable
+    let whole = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"강등 뒤 저장"}]}"#
+    assert (try call_desktop(mut b, 3, doc, 0, whole)) is .Err(_)
+    assert (try call_desktop(mut b, 653, doc, 1, std.json.encode(TextSave { index: 0, text: "강등 뒤 입력" }))) is .Err(_)
+    let body = call_desktop(mut b, 2, doc)?
+    assert b.saving == 0 && body.contains("편집자 입력") && !body.contains("강등 뒤")
+}
+
+// A guest editor of a shared workspace becomes a viewer while a window shows
+// its comparison copy. The copy takes the latest role whether its window is
+// bound (active) or waits behind another one (parked). A changed document scope closes it.
+priv fn exercise_recovery_grant()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let visitor = AccountOrganization { id: uuid(), name: "손님", role: "guest" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                   organizations: [personal.clone(), visitor.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile, phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let editor = AccountWorkspace { id: uuid(), name: "공유 계획", org: visitor.id.clone(), published: true, migrate: false,
+                                    role: .Some("editor") }
+    let viewer = editor.clone()
+    viewer.role = .Some("viewer")
+    window_package(mut b, home, "홈 문서")?
+    window_package(mut b, editor, "계획 문서")?
+    let shared = indexed_package(mut b, editor, true)?
+    b.available = [home.clone(), editor.clone()]
+    rebuild_choices(mut b)?
+    let start = primary_key(b)
+    activate_choice(mut b, start)?
+    let mine = space_handle(mut b, personal.id)
+    let guest = space_handle(mut b, visitor.id)
+    // As an editor the copy's window saves whole and typing edits.
+    let (copy, doc) = open_copy(mut b, shared.path)?
+    assert call_desktop(mut b, 752, guest, 0, "$doc")? == "1" && b.active == copy
+    // Its store key binds it only in its own organization.
+    assert (try call_desktop(mut b, 752, mine, copy, "$doc")) is .Err(_) && b.active == 0
+    assert call_desktop(mut b, 752, guest, copy, "$doc")? == "1" && b.active == copy
+    let _ = call_desktop(mut b, 3, doc, 0, r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"편집자 저장"}]}"#)?
+    let _ = call_desktop(mut b, 653, doc, 1, std.json.encode(TextSave { index: 0, text: "편집자 입력" }))?
+    let _ = call_desktop(mut b, 654, doc, 1)?
+    assert b.saving == 0
+    // Made a viewer while the copy's window is bound.
+    regrant(mut b, [home.clone(), viewer.clone()])?
+    assert b.active == copy && b.documents.contains(doc)
+    check_read_only_copy(mut b, guest, doc)?
+    // An editor again, it writes; made a viewer while the personal window is bound.
+    regrant(mut b, [home.clone(), editor.clone()])?
+    assert call_desktop(mut b, 752, guest, 0, "$doc")? == "1"
+    assert call_desktop(mut b, 752, mine, start, "0")? == "1" && b.parked_spaces.contains(copy)
+    regrant(mut b, [home.clone(), viewer.clone()])?
+    assert b.active == start && b.parked_spaces.contains(copy) && b.documents.contains(doc)
+    check_read_only_copy(mut b, guest, doc)?
+    // Another document scope is another grant: the parked copy closes and the personal window keeps working.
+    assert call_desktop(mut b, 752, mine, start, "0")? == "1" && b.parked_spaces.contains(copy)
+    let scoped = viewer.clone()
+    scoped.document = .Some(uuid())
+    regrant(mut b, [home.clone(), scoped])?
+    assert (try space_index(b, copy)) is .Err(_) && !b.parked_spaces.contains(copy)
+    assert !b.documents.contains(doc) && uuid_for(b, doc).is_empty() && b.active == start
+    assert (try call_desktop(mut b, 2, doc)) is .Err(_)
+}
+
+test "a comparison copy takes a guest's latest role in its active and parked windows" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_recovery_grant()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+// A store lists its own documents in its tree and another store's tabs under the sentinel parent.
+priv fn sentinel_parent(c: Catalog, doc: u64) -> bool fails { Issue } {
+    let .Some(i) = entry_index(c, doc) else { fail invalid_entry() }
+    c.entries[i].parent == u64.MAX
+}
+
+// Windows show the plan's (R1) and the notes' (R2) comparison copies and the
+// organization without a workspace. Each binds by its store key (op 752), with
+// or without a selected document, and lists and saves in its own store.
+priv fn exercise_recovery_windows()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(), organizations: [personal.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile, phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let plan = AccountWorkspace { id: uuid(), name: "계획", org: personal.id.clone(), published: true, migrate: false }
+    let notes = AccountWorkspace { id: uuid(), name: "기록", org: personal.id.clone(), published: true, migrate: false }
+    window_package(mut b, home, "홈 문서")?
+    window_package(mut b, plan, "계획 문서")?
+    window_package(mut b, notes, "기록 문서")?
+    let plan_copy = indexed_package(mut b, plan, true)?
+    let notes_copy = indexed_package(mut b, notes, true)?
+    b.available = [home.clone(), plan.clone(), notes.clone()]
+    rebuild_choices(mut b)?
+    let start = primary_key(b)
+    activate_choice(mut b, start)?
+    let mine = space_handle(mut b, personal.id)
+    let (r1, d1) = open_copy(mut b, plan_copy.path)?
+    let (r2, d2) = open_copy(mut b, notes_copy.path)?
+    let second = read_catalog(call_desktop(mut b, 1)?)?
+    assert second.activeSpace == 0 && second.recoverySpace == r2 && second.activeOrganization == mine
+    assert !sentinel_parent(second, d2)? && sentinel_parent(second, d1)?
+    // R1's window binds R1 without a document and lists d1 as its own.
+    assert call_desktop(mut b, 752, mine, r1, "0")? == "1" && b.active == r1 && b.parked_spaces.contains(r2)
+    let first = read_catalog(call_desktop(mut b, 1)?)?
+    assert first.activeSpace == 0 && first.recoverySpace == r1 && !sentinel_parent(first, d1)? && sentinel_parent(first, d2)?
+    assert call_desktop(mut b, 752, mine, r1, "$d1")? == "1" && b.selected == d1
+    let _ = call_desktop(mut b, 3, d1, 0, r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"R1 저장"}]}"#)?
+    let _ = call_desktop(mut b, 653, d1, 1, std.json.encode(TextSave { index: 0, text: "R1 입력" }))?
+    let _ = call_desktop(mut b, 654, d1, 1)?
+    assert b.saving == 0
+    // The empty window binds only its organization; R2's window binds R2 again.
+    assert call_desktop(mut b, 752, mine, 0, "0")? == "0" && b.active == 0 && b.organization == personal.id
+    let vacant = read_catalog(call_desktop(mut b, 1)?)?
+    assert vacant.recoverySpace == 0 && vacant.activeSpace == 0 && vacant.entries.is_empty()
+    assert call_desktop(mut b, 752, mine, r2, "0")? == "1" && b.active == r2
+    assert read_catalog(call_desktop(mut b, 1)?)?.recoverySpace == r2
+    assert call_desktop(mut b, 752, mine, r1, "$d1")? == "1" && b.active == r1 && b.parked_spaces.contains(r2)
+    assert call_desktop(mut b, 2, d1)?.contains("R1 입력")
+    // The plan is refused: R1's window lists its organization and R2's keeps its copy.
+    assert call_desktop(mut b, 752, mine, start, "0")? == "1" && b.active == start
+    b.revoked = remote_key(b, plan.id)?
+    deny_access(mut b)
+    assert b.phase == "ready" && (try space_index(b, r1)) is .Err(_) && !b.documents.contains(d1)
+    assert call_desktop(mut b, 752, mine, r1, "$d1")? == "2" && b.active == 0 && b.organization == personal.id
+    assert call_desktop(mut b, 752, mine, r2, "0")? == "1" && b.active == r2 && b.documents.contains(d2)
+}
+
+test "comparison copies and the empty organization window each bind their own store" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_recovery_windows()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

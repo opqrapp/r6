@@ -1,0 +1,60 @@
+namespace outline
+
+// Two windows bind different workspaces to one backend. b.paused belongs to
+// the bound workspace, so a pause never stops or releases the other one.
+
+priv fn pause_space(key: u64, root: str) -> Workspace needs { SQLite } fails { Issue } {
+    let db = test_sync_db()?
+    Workspace { id: TEST_SYNC_ID, name: "공간 $key", root: root.clone(), db, key, remote: TEST_SYNC_DOC,
+                server: "https://example.invalid" }
+}
+
+priv fn check_pause_spaces() needs { SQLite, Disk, Defaults, Workers, RankEntropy, WorktreeFixture } fails { Issue } {
+    let suite = "r6.desktop-tests.sync-pause.${uuid()}"
+    defer WorktreeFixture.clear(std.bytes.of_str(suite))
+    let temp = disk_value(3, "")?
+    let x = pause_space(1, std.path.join(temp, "r6-pause-x.r6"))?
+    defer { let _ = sql_close(x.db) }
+    let y = pause_space(2, std.path.join(temp, "r6-pause-y.r6"))?
+    defer { let _ = sql_close(y.db) }
+    assert pause_key(x)? != pause_key(y)?
+    setting_write(suite, pause_key(y)?, "true", false)?
+    let user = "pause-user"
+    let b = Backend { phase: "ready", suite: suite.clone(), active: x.key, spaces: [x.clone(), y.clone()],
+                      api: AccountAPI { server: y.server.clone(), user: user.clone(), token: "token" } }
+    defer sync_stop(mut b, 0)
+    // X is bound and unpaused. Starting Y must still honor Y's own setting.
+    sync_start(mut b, y.key)?
+    assert b.sync.jobs.is_empty()
+    // Y's window becomes key with Y paused. Only Y's job stops; X keeps syncing.
+    b.sync.jobs.insert(x.key, SyncJob { user: user.clone(), blocked: true, status: "동기화 충돌" })
+    b.sync.jobs.insert(y.key, SyncJob { user: user.clone(), blocked: true })
+    b.active = y.key
+    b.paused = true
+    sync_poll(mut b)?
+    assert b.sync.jobs.lookup(x.key).is_some() && b.sync.jobs.lookup(y.key).is_none()
+    assert b.sync.status == "일시 정지"
+    // Back in X's window, Y's pause neither blocks X nor restarts Y.
+    b.active = x.key
+    b.paused = false
+    sync_poll(mut b)?
+    assert b.sync.jobs.lookup(x.key).is_some() && b.sync.jobs.lookup(y.key).is_none()
+    assert b.sync.status == "동기화 충돌"
+    // A paused bound workspace still stops its own job.
+    b.paused = true
+    sync_poll(mut b)?
+    assert b.sync.jobs.is_empty() && b.sync.status == "일시 정지"
+    // Connection gates still cover every workspace.
+    b.paused = false
+    b.active = y.key
+    b.sync.jobs.insert(x.key, SyncJob { user: user.clone(), blocked: true })
+    b.offline = true
+    sync_poll(mut b)?
+    assert b.sync.jobs.is_empty()
+}
+
+test "a paused workspace in one window never stops or resumes another window's sync" {
+    provide { SQLite, Disk, Defaults, Workers, RankEntropy, WorktreeFixture } {
+        if (try check_pause_spaces()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

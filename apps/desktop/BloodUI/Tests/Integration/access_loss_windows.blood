@@ -1,0 +1,152 @@
+namespace outline
+
+// Windows keep working when another window's workspace or organization loses
+// its access. The lost one closes where it is open or bound: no retry or new
+// login fails on it as an authentication problem, and its windows list their
+// organization again or choose one.
+
+@derive(Copy)
+priv struct LossKeys { home: u64, plan: u64, notes: u64, agenda: u64, mine: u64, ours: u64 }
+
+// Open the only document of the bound workspace.
+priv fn loss_document(mut b: Backend) -> u64
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let listed = read_catalog(call_desktop(mut b, 1)?)?
+    if listed.entries.len() != 1 { fail invalid_entry() }
+    let id = listed.entries[0].id
+    let _ = call_desktop(mut b, 2, id)?
+    id
+}
+
+// A window without tabs keeps its workspace when another window of its scope
+// opens a different one: op 19 releases it, and its binding opens it again.
+priv fn check_reopened(mut b: Backend, k: LossKeys)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let chosen = window_choice(mut b, 1, k.ours, k.agenda)?
+    assert chosen.switched && b.active == k.agenda && b.parked_spaces.contains(k.home)
+    let opened = admin_request_offline(mut b, k.notes)?
+    assert opened.switched && b.active == k.notes
+    let _ = call_desktop(mut b, 19, 0, 0, "[]")?
+    assert b.spaces[space_index(b, k.agenda)?].db == 0 && b.spaces[space_index(b, k.home)?].db != 0
+    assert call_desktop(mut b, 752, k.ours, k.agenda, "0")? == "1"
+    assert b.active == k.agenda && b.spaces[space_index(b, k.agenda)?].db != 0 && b.parked_spaces.contains(k.notes)
+}
+
+// The team agenda is trashed elsewhere while a parked window shows its document.
+// The refresh closes it instead of failing; that window lists the team and opens another workspace.
+priv fn check_trashed(mut b: Backend, k: LossKeys, list: Vec<AccountWorkspace>, gone: AccountWorkspace, team: str)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let doc = loss_document(mut b)?
+    assert call_desktop(mut b, 752, k.ours, k.notes, "0")? == "1" && b.parked_spaces.contains(k.agenda)
+    let _ = call_desktop(mut b, 19, 0, 0, "[$doc]")?
+    assert b.documents.contains(doc)
+    let reply = LibraryReply { profile: .Some(b.profile.clone()), list: list.clone(), trash: [gone.clone()], refreshed: true }
+    apply_library_refresh(mut b, reply)?
+    b.offline = true
+    assert (try space_index(b, k.agenda)) is .Err(_) && !b.documents.contains(doc) && uuid_for(b, doc).is_empty()
+    assert b.active == k.notes && !b.parked_spaces.contains(k.agenda)
+    assert call_desktop(mut b, 752, k.ours, k.agenda, "$doc")? == "2"
+    assert b.active == 0 && b.organization == team && b.parked_spaces.contains(k.notes)
+    let listed = read_catalog(call_desktop(mut b, 1)?)?
+    assert listed.activeOrganization == k.ours && listed.activeSpace == 0 && listed.entries.is_empty()
+    assert listed.spaces.len() == 2
+    for item in listed.spaces { assert item.id != k.agenda && item.organization == k.ours }
+    assert (try call_desktop(mut b, 2, doc)) is .Err(_)
+    let moved = admin_request_offline(mut b, k.plan)?
+    assert moved.switched && b.active == k.plan
+    assert call_desktop(mut b, 752, k.ours, k.notes, "0")? == "1" && b.active == k.notes
+}
+
+// A window leaves the team plan for the personal organization; its kept layout
+// holds the plan document. Sync then loses the plan. Only the plan closes and
+// nothing locks: the personal window keeps saving, the plan window lists the team.
+priv fn check_revoked(mut b: Backend, k: LossKeys, team: str, plan: str) -> u64
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert call_desktop(mut b, 752, k.ours, k.plan, "0")? == "1" && b.active == k.plan
+    let kept = loss_document(mut b)?
+    let moved = window_choice(mut b, 1, k.mine, k.home)?
+    assert moved.switched && b.active == k.home && b.parked_spaces.contains(k.plan)
+    let home_doc = loss_document(mut b)?
+    let _ = call_desktop(mut b, 19, 0, 0, "[$home_doc,$kept]")?
+    assert b.documents.contains(kept) && b.documents.contains(home_doc)
+    b.revoked = k.plan
+    deny_access(mut b)
+    assert b.phase == "ready" && b.revoked == 0 && b.library.denied.contains(plan)
+    assert (try space_index(b, k.plan)) is .Err(_) && !b.documents.contains(kept) && uuid_for(b, kept).is_empty()
+    assert b.active == k.home && !b.parked_spaces.contains(k.plan)
+    let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"회수 뒤 저장"}]}"#
+    let _ = call_desktop(mut b, 3, home_doc, 0, edit)?
+    assert call_desktop(mut b, 2, home_doc)?.contains("회수 뒤 저장")
+    assert call_desktop(mut b, 752, k.ours, k.plan, "$kept")? == "2" && b.active == 0 && b.organization == team
+    assert (try call_desktop(mut b, 2, kept)) is .Err(_) && (try call_desktop(mut b, 3, kept, 0, edit)) is .Err(_)
+    assert call_desktop(mut b, 752, k.mine, k.home, "$home_doc")? == "1" && b.documents.contains(home_doc)
+    home_doc
+}
+
+// A new login whose fresh profile no longer lists the team while the bound
+// window shows a team document. The start closes the team instead of failing as
+// an authentication problem; the team window chooses again and the personal one keeps its document.
+priv fn check_relogin(mut b: Backend, k: LossKeys, app: AppPaths, narrowed: AccountProfile, home_doc: u64)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert call_desktop(mut b, 752, k.ours, k.notes, "0")? == "1" && b.active == k.notes
+    let note = loss_document(mut b)?
+    let _ = call_desktop(mut b, 19, 0, 0, "[$home_doc,$note]")?
+    assert b.documents.contains(note) && b.documents.contains(home_doc)
+    b.profile = narrowed.clone()
+    b.phase = "opening"
+    start_library(mut b, app)?
+    assert b.phase == "ready" && b.active == 0 && org_unselected(b)
+    assert (try space_index(b, k.notes)) is .Err(_) && !b.documents.contains(note) && uuid_for(b, note).is_empty()
+    assert b.documents.contains(home_doc)
+    assert (try call_desktop(mut b, 752, k.ours, k.notes, "$note")) is .Err(_) && org_unselected(b)
+    let lost = read_catalog(call_desktop(mut b, 1)?)?
+    assert lost.activeOrganization == 0 && lost.entries.is_empty() && lost.organizationChoices.len() == 1
+    assert call_desktop(mut b, 752, k.mine, k.home, "$home_doc")? == "1" && b.active == k.home
+    assert call_desktop(mut b, 2, home_doc)?.contains("회수 뒤 저장")
+}
+
+priv fn exercise_access_loss()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let team = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                   organizations: [personal.clone(), team.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let plan = AccountWorkspace { id: uuid(), name: "팀 계획", org: team.id.clone(), published: true, migrate: false }
+    let notes = AccountWorkspace { id: uuid(), name: "팀 기록", org: team.id.clone(), published: true, migrate: false }
+    let agenda = AccountWorkspace { id: uuid(), name: "팀 일정", org: team.id.clone(), published: true, migrate: false }
+    window_package(mut b, home, "홈 문서")?
+    window_package(mut b, plan, "계획 문서")?
+    window_package(mut b, notes, "기록 문서")?
+    window_package(mut b, agenda, "일정 문서")?
+    b.available = [home.clone(), plan.clone(), notes.clone(), agenda.clone()]
+    rebuild_choices(mut b)?
+    let start = primary_key(b)
+    activate_choice(mut b, start)?
+    let k = LossKeys { home: remote_key(b, home.id)?, plan: remote_key(b, plan.id)?, notes: remote_key(b, notes.id)?,
+                       agenda: remote_key(b, agenda.id)?, mine: space_handle(mut b, personal.id),
+                       ours: space_handle(mut b, team.id) }
+    assert k.home == start && b.organization == personal.id
+    check_reopened(mut b, k)?
+    check_trashed(mut b, k, [home.clone(), plan.clone(), notes.clone()], agenda, team.id)?
+    let home_doc = check_revoked(mut b, k, team.id, plan.id)?
+    let narrowed = profile.clone()
+    narrowed.organizations = [personal.clone()]
+    check_relogin(mut b, k, app, narrowed, home_doc)?
+}
+
+test "a workspace or organization that loses its access closes only there while other windows keep working" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_access_loss()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
