@@ -25,25 +25,32 @@ priv fn backend_poll_panel(mut b: Backend, document: u64, panel: PanelKind)
         if b.search_document != document || !search_reply_bound(b, query) { return remote_rows([]) }
         return open_search_panel(mut b, document, query)?
     }
+    let revision = b.access_revision
+    let result = match try panel_worker_reply(mut b, document, panel) {
+        .Ok(data) => data
+        .Err(issue) => remote_error(issue)
+    }
+    // The timer read State before this reply. Report a changed grant on
+    // this reply too, including any failure after the grants were applied.
+    if (panel == .Organizations || panel == .Workspace) && (revision != b.access_revision || b.phase != "ready") {
+        // A link may have verified roles and started a download in the same step.
+        if result.is_empty() { return std.json.encode(PanelState { pending: true, refreshAccess: true }) }
+        let .Ok(state) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }
+        state.refreshAccess = true
+        return std.json.encode(state)
+    }
+    result
+}
+
+priv fn panel_worker_reply(mut b: Backend, document: u64, panel: PanelKind)
+    -> str needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
     if panel == .Workspace {
         if transfer_active(b) { return transfer_poll(mut b, document)? }
         if b.admin.worker == 0 { return "" }
         if b.admin.query is .Some(query) && query.panel != panel { return "" }
         return admin_poll(mut b, document)?
     }
-    let revision = b.access_revision
-    let result = match try organization_poll(mut b, document, panel) {
-        .Ok(data) => data
-        .Err(issue) => remote_error(issue)
-    }
-    // The timer read State before this reply. Report a changed grant on
-    // this reply too, including any failure after the grants were applied.
-    if panel == .Organizations && (revision != b.access_revision || b.phase != "ready") {
-        let .Ok(state) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }
-        state.refreshAccess = true
-        return std.json.encode(state)
-    }
-    result
+    organization_poll(mut b, document, panel)?
 }
 
 priv fn backend_panel(mut b: Backend, document: u64, data: str)

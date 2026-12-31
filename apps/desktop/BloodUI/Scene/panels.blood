@@ -239,6 +239,25 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> 
     status
 }
 
+// A link or workspace choice can also learn about an access change.
+// Mark sibling scopes before any window consumes the service's change flag.
+// A switch reads its new catalog through the ordinary adoption path.
+priv fn apply_panel_access(mut app: Editor, side: PanelKind, data: str) needs { Store } {
+    if side != .Workspace && side != .Organizations { return }
+    let .Ok(reply) = try std.json.decode<PanelState>(data) else { return }
+    if reply.switched || reply.refreshAccess || (side == .Organizations && !reply.pending) {
+        for w in mut app.windows { forget_organization_rows(mut w.shell) }
+        if side == .Workspace { forget_organization_rows(mut app.shell) }
+    }
+    if side != .Organizations && !reply.refreshAccess { return }
+    app.catalog_stale = true
+    mark_scopes_stale(mut app)
+    if reply.refreshAccess && !reply.switched {
+        reload_catalog(mut app)
+        if app.catalog_stale { app.writable = false }
+    }
+}
+
 // Only the window that asked polls, with the document and panel it asked with,
 // until the last step answers. A window now showing another document collects
 // the reply, so the service frees its worker, but shows none of its rows.
@@ -250,16 +269,7 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
     let document = app.panel_document
     let (ok, data) = request(.PollPanel, document, .Panel(side), "")
     if ok && data.is_empty() { return false }
-    // Another window can consume the service's single change flag first.
-    // Access may have changed even when the panel or document has moved.
-    if side == .Organizations {
-        app.catalog_stale = true
-        mark_scopes_stale(mut app)
-        if ok && (try std.json.decode<PanelState>(data)) is .Ok(reply) && reply.refreshAccess {
-            reload_catalog(mut app)
-            if app.catalog_stale { app.writable = false }
-        }
-    }
+    if ok { apply_panel_access(mut app, side, data) }
     let moved = document != app.shell.catalog.selected
     if app.switching || (!moved && app.requested_panel == panel_kind(app.shell.sidebar)) { return update_panel(mut app, ok, data) }
     app.panel_pending = false

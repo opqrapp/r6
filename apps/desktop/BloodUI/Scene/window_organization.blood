@@ -84,6 +84,7 @@ priv fn relocation_reply(ok: bool, data: str) -> (u64, str) {
 
 priv fn finish_relocation(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
     let .Some(plan) = app.relocation else { return false }
+    if ok { apply_panel_access(mut app, .Workspace, data) }
     let (phase, problem) = relocation_reply(ok, data)
     if phase == 1 {
         app.panel_pending = true

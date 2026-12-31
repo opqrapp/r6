@@ -176,3 +176,23 @@ test "a choice refused while a switch or a request runs says why and keeps the w
         assert app.shell.message == "진행 중인 작업을 마친 후 다시 시도하세요."
     }
 }
+
+test "a successful service switch invalidates the other window's organization actions even if adoption fails" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = inbox_organization_app()
+        focus_tool(mut app.shell, 4)
+        let child = create_window(mut app)
+        assert child != 0 && show_window(mut app, child)
+        assert create_enabled(app.windows[0].shell)
+        app.relocation = .Some(Relocation { owner: child, organization: 9, document: 0 })
+        expect_store(.Catalog, 0, .None, "")
+        expect_store(.BindWindow, 8, .Value(11), "0")
+        reply_store("1")
+        expect_store(.RetainOpen, 0, .None, "[2,11]")
+        assert !finish_relocation(mut app, true, r#"{"switched":true}"#)
+        assert StoreScript.finish() == 0 && show_window(mut app, 0)
+        assert app.shell.catalog.activeOrganization == 8 && app.shell.catalog.selected == 2
+        assert !create_enabled(app.shell) && frame_mentions(app.shell, "다시 읽기")
+    }
+}

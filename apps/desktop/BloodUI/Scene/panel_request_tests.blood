@@ -155,30 +155,32 @@ test "a read-only window retries the organization list without saving its unsave
     }
 }
 
-test "the organization reply removes write access or closes a revoked tab before the next poll" {
+test "an organization or link reply removes write access or closes a revoked tab before the next poll" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
-        for revoked in [false, true] {
-            let app = organization_app()
-            app.shell.catalog = organization_catalog(8, 11, 2)
-            app.docs.push(Buffer { id: 2, input: ready_input("권한 변경 전") })
-            app.panel_pending = true
-            app.panel_document = 2
-            app.shell.sidebar = panel_code(.Organizations)
-            app.requested_panel = .Some(.Organizations)
-            assert app.writable && local_tab(app.shell, 2) != 0
-            expect_store(.PollPanel, 2, .Panel(.Organizations), "")
-            reply_store(r#"{"rows":[{"title":"구성원"}],"refreshAccess":true}"#)
-            expect_store(.Catalog, 0, .None, "")
-            if revoked {
-                reply_store(r#"{"workspace":"","entries":[],"selected":0,"activeOrganization":8}"#)
-                expect_store(.RetainOpen, 0, .None, "[]")
-            } else {
-                reply_store(r#"{"workspace":"일정","selected":2,"entries":[{"id":2,"parent":0,"kind":1,"name":"일정"}],"activeOrganization":8,"activeSpace":11,"readOnly":true}"#)
+        for side in [PanelKind.Organizations, PanelKind.Workspace] {
+            for revoked in [false, true] {
+                let app = organization_app()
+                app.shell.catalog = organization_catalog(8, 11, 2)
+                app.docs.push(Buffer { id: 2, input: ready_input("권한 변경 전") })
+                app.panel_pending = true
+                app.panel_document = 2
+                app.shell.sidebar = panel_code(side)
+                app.requested_panel = .Some(side)
+                assert app.writable && local_tab(app.shell, 2) != 0
+                expect_store(.PollPanel, 2, .Panel(side), "")
+                reply_store(r#"{"rows":[{"title":"구성원"}],"refreshAccess":true}"#)
+                expect_store(.Catalog, 0, .None, "")
+                if revoked {
+                    reply_store(r#"{"workspace":"","entries":[],"selected":0,"activeOrganization":8}"#)
+                    expect_store(.RetainOpen, 0, .None, "[]")
+                } else {
+                    reply_store(r#"{"workspace":"일정","selected":2,"entries":[{"id":2,"parent":0,"kind":1,"name":"일정"}],"activeOrganization":8,"activeSpace":11,"readOnly":true}"#)
+                }
+                assert poll_panel(mut app) && StoreScript.finish() == 0
+                assert !app.writable && !app.catalog_stale && !app.panel_pending
+                assert (local_tab(app.shell, 2) == 0) == revoked && buffer_index(app, 2).is_none() == revoked
             }
-            assert poll_panel(mut app) && StoreScript.finish() == 0
-            assert !app.writable && !app.catalog_stale && !app.panel_pending
-            assert (local_tab(app.shell, 2) == 0) == revoked && buffer_index(app, 2).is_none() == revoked
         }
     }
 }
