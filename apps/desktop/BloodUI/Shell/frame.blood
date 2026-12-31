@@ -8,6 +8,7 @@ priv struct Viewport { id: u64, tab: u64, document: u64, rect: Box }
 priv struct ShellFrame {
     style: deskui.ThemeStyle = .Figma
     dark: bool = false
+    contrast: bool = false
     group: u64 = 1
     gallery: bool = false
     parts: Vec<Part> = []
@@ -69,7 +70,8 @@ priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
 }
 
 priv fn control_frame(shell: Shell) -> ShellFrame {
-    ShellFrame { style: shell.theme.style, dark: shell.night, pointer: shell.pointer.clone(), popovers: shell.popovers.clone() }
+    ShellFrame { style: shell.theme.style, dark: shell.night, contrast: shell.theme.contrast,
+                 pointer: shell.pointer.clone(), popovers: shell.popovers.clone() }
 }
 
 priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {

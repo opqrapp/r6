@@ -47,9 +47,9 @@ test "pin scrolling and pointer rows share the same compact pitch" {
     s.pins = [PanelRow { title: "하나", op: .OpenPin, a: .Value(2), b: .Value(3) },
               PanelRow { title: "둘", op: .OpenBranchPin, a: .Value(2), b: .Value(4) },
               PanelRow { title: "셋", op: .OpenPin, a: .Value(3), b: .Value(5) }]
-    let body = area(0.0, PANEL_HEADER_HEIGHT, 220.0, PANEL_ROW_HEIGHT * 2.0)
+    let body = area(0.0, 40.0, 220.0, 32.0 * 2.0)
     let f = ShellFrame {}
     pin_list(mut f, s, body)
     assert f.hits.len() == 2 && f.panel_limits[2] == list_limit(s, 2, body)
-    assert f.hits[1].rect.y == body.y + PANEL_ROW_HEIGHT && f.hits[1].rect.h == PANEL_ROW_HEIGHT
+    assert f.hits[1].rect.y == body.y + 32.0 && f.hits[1].rect.h == 32.0
 }

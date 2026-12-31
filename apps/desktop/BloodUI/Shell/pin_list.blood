@@ -32,16 +32,17 @@ priv fn pin_remove_button(mut f: ShellFrame, row: Box, key: u64) {
 
 priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
     let n = s.pins.len()
-    let count = std.num.min(n, std.f64.floor(r.h / PANEL_ROW_HEIGHT).to_u64())
+    let height = navigation_height(f.style)
+    let count = std.num.min(n, std.f64.floor(r.h / height).to_u64())
     f.panel_limits[2] = n - count
     let start = std.num.min(dock_offset(s, 2), n - count)
-    let cells = shell_rows(r, count, PANEL_ROW_HEIGHT)
+    let cells = shell_rows(r, count, height)
     for i in start..start + count {
         let pin: view PanelRow = s.pins[i]
         let rect = cells[i - start]
         let y = rect.y
         let chosen = pin.op == .OpenPin && pin.a != .None && value_arg(displayed_document(s)) == pin.a
-        document_card(mut f, rect, chosen, false)
+        navigation_card(mut f, rect, chosen)
         let icon = if pin.op == .OpenBranchPin { "arrow.triangle.branch" } else { "doc.text" }
         symbol(mut f, area(r.x + PANEL_TEXT_X, y, 16.0, rect.h), icon, 14.0, if chosen { BROWSE_TINT } else { BROWSE_NOTE })
         let hover = over_control(f, rect)
@@ -49,11 +50,12 @@ priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
         let w = r.w - PANEL_TEXT_X - 22.0 - right
         let extra = if pin.detail.is_empty() { 0.0 } else { std.f64.min(w * 0.4, units(pin.detail).to_f64() * PANEL_META_SIZE + 6.0) }
         let title = area(r.x + PANEL_TEXT_X + 22.0, y, w - extra, rect.h)
-        caption(mut f, title, pin.title, PANEL_TITLE_SIZE, if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false)
+        caption(mut f, title, pin.title, navigation_size(f.style), if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false)
         part(mut f, Hit { rect, op: pin.op, a: pin.a, b: pin.b }, pin.title, LIST_ITEM, chosen, true)
         let x = title.x + title.w + 3.0
         if !pin.detail.is_empty() {
-            caption(mut f, area(x, y, extra - 3.0, rect.h), pin.detail, PANEL_META_SIZE, BROWSE_NOTE, false, false)
+            caption(mut f, area(x, y, extra - 3.0, rect.h), pin.detail, PANEL_META_SIZE,
+                    if f.style == .Figma && chosen { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }, false, false)
         }
         if hover { pin_remove_button(mut f, rect, arg_value(pin.b)) }
     }
@@ -73,7 +75,8 @@ priv fn pin_drop(items: Vec<PanelRow>, frame: ShellFrame, key: u64, x: f64, y: f
         let insert = pin_index(items, arg_value(hit.b))? + if top { 0 } else { 1 }
         let index = if insert > source { insert - 1 } else { insert }
         if source == index || index >= items.len() { return .None }
-        let line = area(r.x + PANEL_INSET, if top { r.y } else { r.y + r.h - 2.0 }, r.w - 2.0 * PANEL_INSET, 2.0)
+        let inset = navigation_inset(frame.style)
+        let line = area(r.x + inset, if top { r.y } else { r.y + r.h - 2.0 }, r.w - 2.0 * inset, 2.0)
         return .Some(Hit { rect: line, op: .MovePin, a: value_arg(key), b: items[index].b })
     }
     .None

@@ -199,11 +199,12 @@ priv fn preview_order(s: Shell, space: u64) -> Vec<u64> {
 // The service retains organization IDs for creation and permissions.
 // Only workspaces and their contents participate in navigation.
 priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space: u64) {
-    rows.push(ListedEntry { index, depth: 0, op: .SpaceHeader, space })
+    let height = navigation_height(s.theme.style)
+    rows.push(ListedEntry { index, depth: 0, op: .SpaceHeader, space, height })
     if !space_open(s, space) { return }
     if space == s.catalog.activeSpace {
         for item in entry_order(s.catalog.entries, s.collapsed, false) {
-            rows.push(ListedEntry { depth: item.depth + 1, space, ..item })
+            rows.push(ListedEntry { depth: item.depth + 1, space, height: navigation_height(s.theme.style, item.height), ..item })
         }
         return
     }
@@ -211,11 +212,11 @@ priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space
         for item in preview_rows(s, space) {
             let kind = preview.entries[item.index].kind
             let op: CommandOp = if kind == 2 { .PreviewCollection } else if kind == 1 { .PreviewDocument } else { .PreviewFile }
-            rows.push(ListedEntry { depth: item.depth + 1, op, space, ..item })
+            rows.push(ListedEntry { depth: item.depth + 1, op, space, height: navigation_height(s.theme.style, item.height), ..item })
         }
         return
     }
-    rows.push(ListedEntry { index, depth: 1, op: .RetrySpace, space })
+    rows.push(ListedEntry { index, depth: 1, op: .RetrySpace, space, height })
 }
 
 priv fn space_rows(s: Shell) -> Vec<ListedEntry> {

@@ -4,8 +4,16 @@ priv fn fill_shell(mut f: ShellFrame, rect: Box, color: u64, radius: f64) {
     if rect.w > 0.0 && rect.h > 0.0 { f.draws.push(Draw { rect, radius, color }) }
 }
 
+priv fn caption_weight(style: deskui.ThemeStyle, bold: bool) -> u64 {
+    if style == .Figma {
+        let theme = deskui.Theme.Figma { dark: false, inter: true }
+        return theme.fig_font(if bold { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }).to_u64()
+    }
+    if bold { 1 } else { 0 }
+}
+
 priv fn caption(mut f: ShellFrame, rect: Box, text: str, size: f64, color: u64, bold: bool, center: bool) {
-    caption_face(mut f, rect, text, size, color, if bold { 1 } else { 0 }, center)
+    caption_face(mut f, rect, text, size, color, caption_weight(f.style, bold), center)
 }
 
 priv fn caption_face(mut f: ShellFrame, rect: Box, text: str, size: f64, color: u64, face: u64, center: bool) {
@@ -40,6 +48,7 @@ priv fn selection_surface(mut f: ShellFrame, r: Box, active: bool) {
 
 priv fn input_surface(mut f: ShellFrame, rect: Box, focused: bool) {
     let face = deskui.field_face(f.style, focused, contact(f, rect))
+    if f.style == .Figma && f.contrast && !focused { face.edge = .Border }
     draw_face(mut f, rect, face)
 }
 
@@ -78,7 +87,7 @@ priv fn search_field(mut f: ShellFrame, r: Box, active: bool, label: str) {
         f.field = .Some(text)
     }
     else {
-        caption(mut f, text, label, 13.0, SECONDARY, false, false)
+        caption(mut f, text, label, navigation_size(f.style), SECONDARY, false, false)
         part(mut f, Hit { rect: r, op: .Search }, "검색어 입력", BUTTON, false, true)
     }
 }
@@ -108,7 +117,7 @@ priv fn tool(mut f: ShellFrame, rect: Box, name: str, op: CommandOp, a: CommandA
 priv fn icon_button(mut f: ShellFrame, r: Box, icon: str, op: CommandOp, a: CommandArg, on: bool) {
     let face = deskui.button_face(f.style, .Ghost, contact(f, r), on)
     draw_face(mut f, control_plate(f.style, r), face)
-    let ink = view_tone(face.ink)
+    let ink = if on && f.style == .Figma { BROWSE_SELECTED } else { view_tone(face.ink) }
     let size = if icon == "xmark" { 11.0 } else if r.h <= 26.0 { 14.0 } else { 16.0 }
     symbol(mut f, r, icon, size, ink)
     part(mut f, Hit { rect: r, op, a }, icon_label(icon, op, a), BUTTON, on, true)
@@ -136,7 +145,7 @@ priv fn segment_track(mut f: ShellFrame, track: Box, count: u64, selected: u64) 
 priv fn segment(mut f: ShellFrame, rect: Box, text: str, hit: Hit, selected: bool) {
     let face = deskui.segment_face(f.style, selected, contact(f, rect))
     if !selected || f.style != .MacOS { draw_face(mut f, inset_box(rect, 1.0), face) }
-    caption(mut f, rect, text, 12.0, view_tone(face.ink), selected, true)
+    caption(mut f, rect, text, navigation_size(f.style, 12.0), view_tone(face.ink), selected, true)
     part(mut f, hit, text, if hit.op == .Setting || hit.op == .SpaceHeader { RADIO } else { SWITCH }, selected, true)
 }
 

@@ -19,7 +19,7 @@ priv fn catalog_order(s: Shell, favorites: bool) -> Vec<ListedEntry> {
     let order = Vec.new<ListedEntry>()
     for id in s.favorites {
         if entry_index(s.catalog, id) is .Some(index) {
-            order.push(ListedEntry { index, depth: 0 })
+            order.push(ListedEntry { index, depth: 0, height: navigation_height(s.theme.style) })
         }
     }
     order
@@ -103,7 +103,7 @@ priv fn favorite_entry(mut f: ShellFrame, s: Shell, item: ListedEntry, rect: Box
     let entry: view Entry = s.catalog.entries[item.index]
     let current = entry.id == displayed_document(s)
     let selected = if s.files.focused { s.files.items.contains(entry.id) } else { current }
-    document_card(mut f, rect, selected || current, false)
+    navigation_card(mut f, rect, selected || current)
     let cut = s.files.cut.contains(entry.id)
     let ink = if cut { BROWSE_META } else if current { BROWSE_SELECTED } else { BROWSE_INK }
     let icon = area(rect.x + PANEL_TEXT_X, rect.y, 16.0, rect.h)
@@ -111,7 +111,7 @@ priv fn favorite_entry(mut f: ShellFrame, s: Shell, item: ListedEntry, rect: Box
     let hover = over_control(f, rect)
     let right = rect.x + rect.w - if hover { 30.0 } else { PANEL_TEXT_X }
     let x = icon.x + 22.0
-    caption(mut f, area(x, rect.y, right - x, rect.h), entry.name, PANEL_TITLE_SIZE, ink, current, false)
+    caption(mut f, area(x, rect.y, right - x, rect.h), entry.name, navigation_size(f.style), ink, current, false)
     let op: CommandOp = if entry.kind == 2 { .ToggleCollection } else if entry.kind == 3 { .OpenFile } else { .OpenDocument }
     let hit = Hit { rect, op, a: value_arg(entry.id) }
     part(mut f, hit, entry.name, LIST_ITEM, selected || current, true)
@@ -134,13 +134,19 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
         if id == 0 && order[i].op == .SpaceHeader && order[i].space == s.catalog.activeSpace { break i }
         if order[i].op == .Idle && s.catalog.entries[order[i].index].id == id { break i }
     } else { order.len() }
-    let height = COLLECTION_ROW_HEIGHT + if s.name_error.is_empty() { 0.0 } else { 20.0 }
-    let padding = if mode == 1 { tree_padding(r.h) } else { 0.0 }
+    let draft_height = navigation_height(f.style, COLLECTION_ROW_HEIGHT)
+    let error_height = if s.name_error.is_empty() { 0.0 } else { 20.0 }
+    let padding = if mode == 1 { tree_padding(f.style, r.h) } else { 0.0 }
     let replace = s.field == .Rename && at < total
     if editing {
         let parent_height = if at < total && !replace { order[at].height } else { 0.0 }
-        padding = std.f64.min(padding, std.f64.max(0.0, r.h - height - parent_height))
+        // Keep the parent visible even in an 80pt panel with a validation error.
+        let room = r.h - parent_height - error_height
+        draft_height = std.f64.clamp(room, COLLECTION_ROW_HEIGHT, draft_height)
+        padding = std.f64.min(padding, std.f64.max(0.0, room - draft_height))
     }
+    let draft_y = (draft_height - COLLECTION_ROW_HEIGHT) * 0.5
+    let height = draft_height + error_height
     let reserve = if !editing { 0.0 } else if replace { height - order[at].height } else { height }
     let available = std.f64.max(0.0, r.h - padding - reserve)
     let limit = list_page_start(order, total, available)
@@ -167,7 +173,7 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
         sizes.push(.Fixed((gap + row + draft).to_f32()))
     }
     let cells = shell_cells(r, true, sizes)
-    if leading_draft { inline_name(mut f, s, r.x, cells[1].y, r.w) }
+    if leading_draft { inline_name(mut f, s, r.x, cells[1].y + draft_y, r.w) }
     let first = 1 + flag(leading_draft)
     let parent = displayed_collection(s)
     for i in start..end {
@@ -181,12 +187,12 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
         }
         if editing && i == at {
             let depth = if replace { item.depth } else { item.depth + 1 }
-            let indent = if mode == 1 { PANEL_INSET + collection_indent(depth, cell.w) } else { 0.0 }
+            let indent = if mode == 1 { navigation_inset(f.style) + collection_indent(depth, cell.w) } else { 0.0 }
             let y = cell.y + cell.h - height
             if replace {
-                fill_shell(mut f, tree_surface(area(cell.x, y, cell.w, COLLECTION_ROW_HEIGHT)), BROWSE_PICK, 5.0)
+                fill_shell(mut f, tree_surface(f.style, area(cell.x, y, cell.w, draft_height)), BROWSE_PICK, 5.0)
             }
-            inline_name(mut f, s, cell.x + indent, y, cell.w - indent)
+            inline_name(mut f, s, cell.x + indent, y + draft_y, cell.w - indent)
         }
     }
     side_scrollbar(mut f, r, total, count, start)

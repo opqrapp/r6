@@ -10,7 +10,7 @@ test "name commands use the selection or an explicit root without changing the c
     let f = shell_frame(s, 1120.0, 744.0)
     let .Some(box) = f.field else { assert false; return }
     let parent = row_hit(f, 1)
-    assert box.h == 24.0 && box.w == parent.w - 116.0 && box.x == parent.x + 65.0
+    assert box.h == 24.0 && box.w == parent.w - 118.0 && box.x == parent.x + 67.0
     assert shell_hit(f, box.x + box.w + 12.0, box.y + 8.0).is_none()
     let .Some(cancel) = shell_hit(f, box.x + box.w + 34.0, box.y + 8.0) else { assert false; return }
     assert cancel.op == .Dismiss
@@ -20,7 +20,7 @@ test "name commands use the selection or an explicit root without changing the c
     assert button.op == .Submit
     let .Some(field) = typed.field else { assert false; return }
     assert field.y == box.y && typed.entries.len() == 5
-    assert typed.entries[1].rect.y == box.y + 26.0
+    assert typed.entries[1].rect.y == box.y + 28.0
     s.name_error = "이미 사용 중인 이름입니다."
     let failed = shell_frame(s, 1120.0, 744.0)
     assert failed.entries[1].rect.y == typed.entries[1].rect.y + 20.0
@@ -60,7 +60,7 @@ test "the compact tree scrolls the entire inline error into view with its parent
     explorer_list(mut frame, s, r, 1)
     let parent = row_hit(frame, 1)
     let .Some(field) = frame.field else { assert false; return }
-    assert parent.y == r.y + 4.0 && field.y == parent.y + parent.h + 2.0
+    assert parent.y == r.y && field.y == parent.y + parent.h + 2.0
     assert field.x > r.x && field.x + field.w < r.x + r.w
     let error = for d in frame.draws {
         if d.text != s.name_error { continue }

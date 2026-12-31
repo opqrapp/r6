@@ -59,14 +59,14 @@ test "the open document and keyboard focus remain distinct in the same tree" {
     let current = false
     let focus = false
     for d in f.draws {
-        if d.color == BROWSE_PICK && d.rect.y == open.y + 1.0 && d.rect.x == open.x + PANEL_INSET { current = true }
-        if d.color == BROWSE_STRIPE && d.rect.y == sibling.y + 5.0 { focus = true }
+        if d.color == BROWSE_PICK && d.rect.y == open.y + 4.0 && d.rect.x == open.x + 8.0 { current = true }
+        if d.color == BROWSE_STRIPE && d.rect.y == sibling.y + 8.0 { focus = true }
     }
     assert current && focus
     s.files.focused = false
     let idle = shell_frame(s, 1000.0, 690.0)
     for d in idle.draws {
-        assert d.rect.y != sibling.y + 5.0 || d.color != BROWSE_STRIPE
+        assert d.rect.y != sibling.y + 8.0 || d.color != BROWSE_STRIPE
     }
 }
 

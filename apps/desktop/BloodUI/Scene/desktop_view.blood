@@ -89,8 +89,10 @@ priv fn declare_widget(mut v: ui.View<u64>, request: Draw, index: u64, theme: de
         }
         .Popover => {
             let surface = deskui.floating_style(theme, theme.palette())
-            if !colors.styled {
+            if !colors.styled || (colors.figma && request.color != POPOVER) {
                 surface.bg = .Some(ui.Color.from_rgb(frame_rgb(colors, request.color).to_u32(), 1.0))
+            }
+            if !colors.styled {
                 surface.border = .Some(ui.Color.from_rgb(frame_rgb(colors, BORDER).to_u32(), 1.0))
             }
             let style = v.style(ui.Style {

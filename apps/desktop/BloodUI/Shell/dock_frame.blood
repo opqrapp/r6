@@ -5,17 +5,17 @@ priv fn dock_widths(s: Shell, width: f64) -> (f64, f64) {
     let other = stack_mode(s, true) != 0
     let room = std.f64.max(width - 320.0, 0.0)
     if !main && !other { return (0.0, 0.0) }
-    if !other { return (std.f64.min(s.side_width, room), 0.0) }
-    if !main { return (0.0, std.f64.min(s.dock.other.width, room)) }
-    if room < 360.0 {
+    if main && other && room < 360.0 {
         let requested = requested_prompt_column(s, s.dock.other.icons.contains(s.dock.focus))
         let focus = if requested { s.dock.focus } else { dock_sidebar(s) }
         if s.dock.other.icons.contains(focus) { return (0.0, std.f64.min(s.dock.other.width, room)) }
         return (std.f64.min(s.side_width, room), 0.0)
     }
-    let a = s.side_width
-    let b = s.dock.other.width
-    if a + b <= room { return (a, b) }
+    let a = if main { s.side_width } else { 0.0 }
+    let b = if other { s.dock.other.width } else { 0.0 }
+    if a + b <= room { return fit_navigation_widths(s, width, a, b) }
+    if !other { return (room, 0.0) }
+    if !main { return (0.0, room) }
     let first = std.f64.clamp(room * a / (a + b), 180.0, room - 180.0)
     (first, room - first)
 }
@@ -108,7 +108,9 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
     let y = r.y + (r.h - 24.0) * 0.5
     let compact = mode == 1 && r.w < 192.0 && can_restore_tool(s, mode)
     let slot = if compact { 20.0 } else { 24.0 }
-    let end = r.x + r.w - PANEL_INSET - slot
+    let navigation = ui3_navigation(f.style, mode)
+    let inset = if navigation { navigation_inset(f.style) } else { PANEL_INSET }
+    let end = r.x + r.w - inset - slot
     let close = area(end, y, slot, 24.0)
     let tool = is_dock_tool(mode)
     let hit = Hit { rect: close, op: .Sidebar, a: if tool { tool_arg(mode) } else { .CloseSidebar }, b: if tool { .HideTool } else { .ToggleTool } }
@@ -155,11 +157,11 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
                 panel_button(mut f, Hit { rect: add, op: .NewWorkspace }, "macwindow.badge.plus", "새 워크스페이스", 15.0)
             }
         }
-        let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, 24.0)
+        let rect = area(r.x + inset, y, end - r.x - inset, 24.0)
         part(mut f, Hit { rect, op: .DockTool, a: tool_arg(mode), b: .ShowTool }, title, BUTTON, true, true)
     }
     let icon = if mode == 1 { "" } else { dock_symbol(mode) }
-    panel_heading(mut f, r, end, icon, title)
+    panel_heading(mut f, r, end, icon, title, navigation)
 }
 
 priv fn tool_minimum(mode: u64) -> f64 {

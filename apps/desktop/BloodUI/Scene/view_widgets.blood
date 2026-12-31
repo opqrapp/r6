@@ -70,7 +70,9 @@ priv fn widget_caption(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: Fram
     let rgb = view_rgb(ink)
     let center = cmd.widget is .Button || cmd.widget is .Keycap || cmd.widget is .Count
     if cmd.widget is .Button { kind, selected } {
-        if selected && !(colors.figma && kind == .Primary) { rgb = frame_rgb(colors, cmd.color) }
+        if selected && colors.figma && (kind == .Ghost || kind == .Secondary) {
+            rgb = frame_rgb(colors, BROWSE_SELECTED)
+        } else if selected && !colors.figma { rgb = frame_rgb(colors, cmd.color) }
     }
     let size = std.f64.min(s.font.effective_pt().to_f64(), r.h)
     let left = s.pad.left.to_f64()

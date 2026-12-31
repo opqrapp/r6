@@ -53,7 +53,7 @@ test "directional panels keep pinned branches accessible without any document fa
         assert hit.op != .RemovePin
         assert hit.op != .ToggleFavorite || !within(panel, hit.rect.x, hit.rect.y)
     }
-    s.pointer = ControlPointer { x: panel.x + 55.0, y: panel.y + PANEL_HEADER_HEIGHT + 5.0 }
+    s.pointer = ControlPointer { x: panel.x + 55.0, y: panel.y + 40.0 + 5.0 }
     let hover = shell_frame(s, 1200.0, 900.0)
     let hits = 0u64
     for hit in hover.hits {
@@ -98,7 +98,7 @@ test "directional panels expose ordered document and branch pins with validated 
     let x = rows[0].rect.x + 2.0
     let .Some(up) = pin_drop(s.pins, f, 42, x, rows[0].rect.y + 5.0) else { assert false; return }
     assert up.op == .MovePin && up.a == .Value(42) && up.b == .Value(2)
-    let .Some(down) = pin_drop(s.pins, f, 42, x, rows[2].rect.y + 16.0) else { assert false; return }
+    let .Some(down) = pin_drop(s.pins, f, 42, x, rows[2].rect.y + 18.0) else { assert false; return }
     assert down.op == .MovePin && down.a == .Value(42) && down.b == .Value(3)
     assert pin_drop(s.pins, f, 42, x, rows[1].rect.y + 3.0).is_none()
     assert pin_drop(s.pins, f, 99, x, rows[0].rect.y + 5.0).is_none()

@@ -41,7 +41,7 @@ priv fn side_count(s: Shell) -> u64 {
 }
 
 priv fn side_header(mut f: ShellFrame, s: Shell, r: Box, mode: u64) -> f64 {
-    let header = Box { h: panel_header_height(r.y), ..r }
+    let header = Box { h: navigation_header_height(f.style, mode, r.y), ..r }
     dock_title(mut f, s, mode, header)
     let y = r.y + header.h
     if mode == 3 { return find_header(mut f, s, r, y) }
