@@ -1,0 +1,65 @@
+namespace outline
+
+test "hovering a hidden page track shows the bars until the pointer leaves" {
+    provide { GlyphMeasure } {
+        let app = thumb_page()
+        let b = app.bounds
+        let .Some(thumb) = thumb_rect(b, scroll_height(app.layout, b.h, true), 0.0) else { assert false; return }
+        let x = b.x + b.w - 5.0
+        let track = thumb.y + thumb.h + 40.0
+        assert track < b.y + b.h && app.scroll_ticks == 0 && drawn_thumb(app, b).is_none()
+        // Off the thumb, anywhere on the track, the hover alone repaints the bars.
+        assert track_controls(mut app, x, track, false)
+        assert app.scroll_ticks == 2 && drawn_thumb(app, b).is_some()
+        assert !reveal_track(mut app, x, track, false)
+        // A pointer resting on the track keeps them through any number of polls.
+        for _ in 0..4 { let _ = tick_scrollbars(mut app, poll_at(x, track)) }
+        assert app.scroll_ticks == 1 && drawn_thumb(app, b).is_some()
+        // Only the thumb's span takes a press; the rest of the track stays the body's.
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, thumb.y + 4.0))
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, thumb.y + 4.0)) == .Some(true) && app.grip.is_none()
+        assert !grab_thumb(mut app, pointer_at(.MouseDown, x, track))
+        let _ = track_controls(mut app, -1.0, -1.0, false)
+        // The next poll after leaving hides them, even when it reports the old point.
+        assert tick_scrollbars(mut app, poll_at(x, track))
+        assert app.scroll_ticks == 0 && drawn_thumb(app, b).is_none()
+        assert pointer_down(mut app, pointer_at(.MouseDown, x, track)) && app.dragging
+    }
+}
+
+test "a press, a page that fits or an overlay never reveals the bars, while a split track does" {
+    provide { GlyphMeasure } {
+        let app = thumb_page()
+        let b = app.bounds
+        let x = b.x + b.w - 5.0
+        let y = b.y + b.h - 20.0
+        let _ = track_controls(mut app, x, y, true)
+        assert app.scroll_ticks == 0 && drawn_thumb(app, b).is_none()
+        app.shell.field = .CreateWorkspace
+        let _ = track_controls(mut app, x, y, false)
+        assert app.scroll_ticks == 0
+        let short = undo_editor(["한 줄"], 0)
+        let s = short.bounds
+        assert !track_controls(mut short, s.x + s.w - 5.0, s.y + 20.0, false) && short.scroll_ticks == 0
+        let split = thumb_page()
+        assert split_pane(mut split.shell, .Right)
+        reflow(mut split)
+        assert split.others.len() == 1
+        let sheet = split.others[0].bounds
+        assert track_controls(mut split, sheet.x + sheet.w - 5.0, sheet.y + sheet.h - 20.0, false)
+        assert split.scroll_ticks == 2 && drawn_thumb(split, sheet).is_some()
+    }
+}
+
+test "a hover-revealed thumb shows the open hand only on its span" {
+    provide { GlyphMeasure } {
+        let app = thumb_page()
+        let b = app.bounds
+        let .Some(thumb) = thumb_rect(b, scroll_height(app.layout, b.h, true), 0.0) else { assert false; return }
+        let x = b.x + b.w - 5.0
+        assert pointer_cursor(app, x, thumb.y + 4.0, false) != 7
+        assert track_controls(mut app, x, thumb.y + 4.0, false)
+        assert pointer_cursor(app, x, thumb.y + 4.0, false) == 7
+        assert pointer_cursor(app, x, thumb.y + thumb.h + 40.0, false) != 7
+    }
+}

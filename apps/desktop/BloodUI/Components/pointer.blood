@@ -53,6 +53,7 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     // Hover-only actions must participate in the very first hit test.
     app.shell.pointer.x = x
     app.shell.pointer.y = y
+    let revealed = reveal_track(mut app, x, y, down)
     let target: Option<Hit> = .None
     let label = ""
     if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != 0 || (overlay_mode(app.shell) || !within(app.bounds, x, y))) {
@@ -78,7 +79,7 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
                   hit.rect.x != old.rect.x || hit.rect.y != old.rect.y ||
                   hit.rect.w != old.rect.w || hit.rect.h != old.rect.h
     }
-    if !changed && (label.is_empty() || label == app.shell.pointer.help) { return false }
+    if !changed && (label.is_empty() || label == app.shell.pointer.help) { return revealed }
     let help = if !label.is_empty() { label.clone() } else if target is .Some(hit) { control_help(app.shell, hit) } else { "" }
     app.shell.pointer = ControlPointer { x, y, down, help, target }
     true
