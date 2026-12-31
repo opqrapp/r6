@@ -149,16 +149,17 @@ func (p *publicationSnapshot) readPersonal(ctx context.Context, tx *sql.Tx, work
 		return err
 	}
 	var archive struct {
-		Name  string           `json:"name"`
-		Saved bool             `json:"isSaved"`
-		Rows  []publicationRow `json:"rows"`
-		Files []struct {
+		Name     string           `json:"name"`
+		Archived string           `json:"archived"`
+		Saved    bool             `json:"isSaved"`
+		Rows     []publicationRow `json:"rows"`
+		Files    []struct {
 			ID    string `json:"id"`
 			Asset asset  `json:"asset"`
 			Bytes []byte `json:"bytes"`
 		} `json:"files"`
 	}
-	if json.Unmarshal(data, &archive) != nil || !archive.Saved || strings.TrimSpace(archive.Name) == "" ||
+	if json.Unmarshal(data, &archive) != nil || !archive.Saved || archive.Archived != "" || strings.TrimSpace(archive.Name) == "" ||
 		len(archive.Name) > 1024 || len(archive.Files) > maxRows {
 		return errInvalid
 	}
