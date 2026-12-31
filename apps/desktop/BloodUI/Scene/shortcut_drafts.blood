@@ -10,14 +10,70 @@ priv fn new_shortcut_draft(s: Shell) -> ShortcutChange {
     ShortcutChange { index: row.index, command: 262, expression: row.expression.clone() }
 }
 
-// The modal still owns keystrokes until the user explicitly resumes capture.
-priv fn pause_shortcut_recorder(mut s: Shell) {
-    if !editing_shortcut(s) { return }
-    s.key_paused = true
+priv fn shortcut_draft_slot(s: Shell, index: u64) -> Option<u64> {
+    if index >= s.key_items.len() { return .None }
+    let row = s.key_items[index].index
+    for i in 0..s.key_panel.drafts.len() {
+        if s.key_panel.drafts[i].index == row { return .Some(i) }
+    }
+    .None
 }
 
-priv fn resume_shortcut(mut s: Shell) -> bool {
-    if !s.key_paused || !editing_shortcut(s) { return false }
-    s.key_paused = false
-    true
+priv fn shortcut_draft_for(s: Shell, index: u64) -> Option<ShortcutChange> {
+    let .Some(i) = shortcut_draft_slot(s, index) else { return .None }
+    .Some(s.key_panel.drafts[i].clone())
+}
+
+// A suspended candidate owns no keystrokes. Only the row's Change button
+// takes it out of the suspended set and runs the current validator again.
+priv fn begin_shortcut_recording(mut s: Shell, index: u64) needs { Store } {
+    s.key_hint = ""
+    s.key_mode = 262
+    s.key_row = index
+    s.recording = true
+    if shortcut_draft_slot(s, index) is .Some(i) {
+        if s.key_panel.drafts.try_remove(i) is .Some(draft) {
+            let change = draft.clone()
+            preview_shortcut(s, mut change)
+            s.key_draft = .Some(move change)
+        }
+    }
+}
+
+priv fn yield_shortcut_focus(mut s: Shell) {
+    if !shortcut_has_focus(s) { return }
+    if s.recording && s.key_mode == 262 && s.key_row < s.key_items.len() && shortcut_candidate(s) {
+        if s.key_draft is .Some(change) {
+            if change.index == s.key_items[s.key_row].index && shortcut_draft_slot(s, s.key_row).is_none() {
+                s.key_panel.drafts.push(change.clone())
+            }
+        }
+    }
+    s.key_panel.list_focus = false
+    s.key_draft = .None
+    s.key_origin = .None
+    s.key_mode = 0
+    cancel_chord(mut s)
+    finish_shortcut_field(mut s)
+    if s.recording { let _ = key_command(mut s, 132, 0) }
+}
+
+// Binding indices can change on every write, including in another window.
+// Never attach an old draft to a different rule occupying the same index.
+priv fn remap_shortcut_drafts(mut s: Shell, items: Vec<ShortcutItem>) {
+    let drafts = std.mem.replace(mut s.key_panel.drafts, [])
+    for draft in drafts {
+        for old in s.key_items {
+            if old.index != draft.index { continue }
+            for row in items {
+                if row.id != old.id || row.expression != old.expression || row.label != old.label ||
+                   row.custom != old.custom || row.fixed || row.chord { continue }
+                let change = draft.clone()
+                change.index = row.index
+                s.key_panel.drafts.push(move change)
+                break
+            }
+            break
+        }
+    }
 }

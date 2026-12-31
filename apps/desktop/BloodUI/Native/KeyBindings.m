@@ -1,4 +1,5 @@
 #import "InputView.h"
+#import "ShortcutInput.h"
 #import <objc/runtime.h>
 
 static char monitorKey, revisionKey, chordKey;
@@ -72,10 +73,12 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
 
 - (void)connectKeys {
     __weak HGInputView *weak = self;
+    __block HGShortcutPress held = {0};
     id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
         HGInputView *view = weak;
-        if (!view || e.window != view.window || view.window.firstResponder != view ||
-            view.window.attachedSheet || view.hasMarkedText) return e;
+        if (!view || e.window != view.window || view.window.firstResponder != view || view.window.attachedSheet) return e;
+        if (shortcutRepeat(&held, e.keyCode, e.isARepeat, view.handle)) return nil;
+        if (view.hasMarkedText) return e;
         NSEventModifierFlags f = e.modifierFlags;
         BOOL recording = hg_query(view.handle, 16);
         if (recording && e.isARepeat) return nil;

@@ -1,0 +1,114 @@
+namespace outline
+
+// A panel over a document shares the native view. Test its surface before
+// looking up text, row grips or the selection toolbar underneath it.
+priv fn inside_shortcut_popup(app: Editor, x: f64, y: f64) -> bool {
+    if !editing_shortcut(app.shell) { return false }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    if frame.key_popup is .Some(r) { return within(r, x, y) }
+    false
+}
+
+// Search makes the active tab an inactive sheet. Keep the viewport the
+// user actually scrolled before returning the same click to the document.
+priv fn leave_shortcut_by_pointer(mut app: Editor) needs { GlyphMeasure } {
+    let tab = current_tab(app.shell)
+    let offset: Option<f64> = .None
+    if app.shell.field == 260 {
+        for sheet in app.others {
+            if sheet.tab == tab { offset = .Some(sheet.scroll); break }
+        }
+    }
+    yield_shortcut_focus(mut app.shell)
+    reflow(mut app)
+    if offset is .Some(y) { restore_clicked_scroll(mut app, tab, y) }
+}
+
+priv fn shortcut_click_target(app: Editor, e: Event) -> Option<Part> {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let .Some(i) = part_at(frame.parts, e.x, e.y) else { return .None }
+    let p = frame.parts[i].clone()
+    if p.group != SHORTCUT_CONTROLS || !p.enabled { return .None }
+    // A list position can refer to another binding after the composition commits.
+    if p.op == 269 && p.b == 2 {
+        if p.a >= app.shell.key_results.len() { return .None }
+        p.a = app.shell.key_results[p.a]
+    }
+    .Some(move p)
+}
+
+priv fn finish_shortcut_click(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    let body = app.active != 0 && app.shell.field == 0
+    let search = app.active == 0 && app.shell.field == 260
+    if e.op != 20 || (!body && !search) { return false }
+    let before = shortcut_click_target(app, e)
+    if !finish_active(mut app) { return false }
+    commit_shortcut_search(mut app)
+    reflow(mut app)
+    if search && app.shell.query.trim() != app.shell.key_filter { return false }
+    let .Some(target) = before else { return false }
+    let .Some(current) = shortcut_click_target(app, e) else { return false }
+    release_inside(target, current)
+}
+
+priv fn shortcut_panel_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if !tool_visible(app.shell, SHORTCUT_TOOL) || overlay_mode(app.shell) || app.shell.rename.is_some() ||
+       app.shell.attachment_form.is_some() || app.shell.menu.mode != 0 { return .None }
+    if e.op != 20 && e.op != 36 && e.op != 19 { return .None }
+    let y = if e.op == 19 { e.b.to_f64() } else { e.y }
+    let panel = shortcut_panel_rect(app.shell, app.width, app.height)
+    let in_panel = within(panel, e.x, y)
+    let popup = !in_panel && inside_shortcut_popup(app, e.x, y)
+    if in_panel && e.op != 19 {
+        let frame = shell_frame(app.shell, app.width, app.height)
+        if shell_hit(frame, e.x, y) is .Some(hit) {
+            // The title, close/restore buttons and grips belong to the common dock.
+            if hit.op == 500 || hit.op == 109 || hit.op == 125 || hit.op == 501 { in_panel = false }
+        }
+    }
+    if !in_panel && !popup {
+        if e.op != 19 && shortcut_has_focus(app.shell) {
+            if !finish_active(mut app) { return .Some(false) }
+            commit_shortcut_search(mut app)
+            leave_shortcut_by_pointer(mut app)
+        }
+        return .None
+    }
+    if e.op == 19 {
+        if popup { return .Some(true) }
+        app.shell.pointer.x = e.x
+        app.shell.pointer.y = y
+        return .Some(shortcut_panel_scroll(mut app, e.y))
+    }
+    if app.shell.field == 260 && inside(app, e.x, y) { return .None }
+    if e.op == 36 {
+        if app.docs[app.active].input.mark.is_some() { return .Some(true) }
+        if !popup { let _ = shortcut_navigation(mut app, e) }
+        return .Some(true)
+    }
+    app.shell.held = .None
+    app.shell.pointer.x = e.x
+    app.shell.pointer.y = y
+    if app.docs[app.active].input.mark.is_some() && !finish_shortcut_click(mut app, e) { return .Some(true) }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    if part_at(frame.parts, e.x, y) is .Some(i) {
+        let p: view Part = frame.parts[i]
+        if p.group == SHORTCUT_CONTROLS {
+            if p.role == LIST_ITEM { return .Some(activate_part(mut app, p)) }
+            app.shell.held = button_at(frame, e.x, y)
+            return .Some(true)
+        }
+    }
+    if !popup && shortcut_has_focus(app.shell) {
+        yield_shortcut_focus(mut app.shell)
+        reflow(mut app)
+    }
+    .Some(true)
+}
+
+priv fn shortcut_command(op: u64) -> bool {
+    match op {
+        130 | 132 | 260 | 262 | 266 | 267 | 269 => true
+        _ => false
+    }
+}

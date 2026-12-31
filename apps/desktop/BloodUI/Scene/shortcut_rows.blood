@@ -28,18 +28,24 @@ priv fn open_shortcut_menu(mut app: Editor, e: Event) -> bool needs { Store, Gly
     } else { return true }
     if app.shell.field == 260 && !invoke(mut app, 128, 0, 0, "") { return true }
     if pos >= app.shell.key_results.len() { return true }
-    app.shell.cursor = pos
+    release_shortcut_explorer_focus(mut app.shell)
+    app.shell.key_panel.cursor = pos
     app.shell.key_selected = true
     shortcut_row_action(mut app, app.shell.key_results[pos], 11)
 }
 
 priv fn shortcut_row_action(mut app: Editor, index: u64, mode: u64) -> bool needs { Store } {
     if index >= app.shell.key_items.len() || !app.shell.key_selected ||
-       app.shell.cursor >= app.shell.key_results.len() || app.shell.key_results[app.shell.cursor] != index {
+       app.shell.key_panel.cursor >= app.shell.key_results.len() || app.shell.key_results[app.shell.key_panel.cursor] != index {
         return false
     }
     if mode == 11 {
         let rows = shortcut_row_menu(app.shell.key_items[index], index)
+        if has_prompt_bar(app.shell) {
+            for item in mut rows {
+                if shortcut_needs_input(item.op, item.b) { item.enabled = false }
+            }
+        }
         return present_sidebar_menu(mut app, rows)
     }
     if mode == 10 {
@@ -58,7 +64,7 @@ priv fn shortcut_row_action(mut app: Editor, index: u64, mode: u64) -> bool need
 }
 
 priv fn shortcut_table_key(s: Shell, key: str, mods: u64) -> Option<Hit> {
-    if s.sidebar != 14 || s.recording { return .None }
+    if !tool_visible(s, SHORTCUT_TOOL) || (!s.key_panel.list_focus && s.field != 260) || s.recording { return .None }
     let rect = area(0.0, 0.0, 0.0, 0.0)
     if mods == 1 && key == "f" { return .Some(Hit { rect, op: 260 }) }
     if s.field != 0 { return .None }
@@ -66,8 +72,8 @@ priv fn shortcut_table_key(s: Shell, key: str, mods: u64) -> Option<Hit> {
     let menu = mods == 2 && key == "\u{f70d}"
     if !remove && !menu && !(mods == 1 && key == "c") { return .None }
     let consumed = Hit { rect, op: 0 }
-    if !s.key_selected || s.cursor >= s.key_results.len() { return .Some(consumed) }
-    let index = s.key_results[s.cursor]
+    if !s.key_selected || s.key_panel.cursor >= s.key_results.len() { return .Some(consumed) }
+    let index = s.key_results[s.key_panel.cursor]
     if index >= s.key_items.len() { return .Some(consumed) }
     if menu { return .Some(Hit { rect, op: 269, a: index, b: 11 }) }
     if remove && !s.key_items[index].fixed && !s.key_items[index].label.is_empty() {
@@ -76,19 +82,18 @@ priv fn shortcut_table_key(s: Shell, key: str, mods: u64) -> Option<Hit> {
     .Some(consumed)
 }
 
-// A sheet owns its command keys. Let field editing and system window
-// shortcuts through, while keeping document commands out of the sheet.
+// Only a focused panel owns command keys. Search still uses field editing.
 priv fn shortcut_window_key(s: Shell, key: str, mods: u64) -> Option<Hit> {
-    if mods & 1 == 0 { return .None }
     let rect = area(0.0, 0.0, 0.0, 0.0)
-    if (mods == 1 && key.len() == 1 && "acxvzqmh".contains(key)) ||
-       (mods == 3 && key == "z") || (mods == 5 && key == "h") || key == "`" { return .None }
-    if mods == 1 && key == "w" { return .Some(Hit { rect, op: 114, b: 1 }) }
-    if mods == 1 && key == "\u{f701}" {
-        if s.key_results.is_empty() { return .Some(Hit { rect, op: 260 }) }
-        return .Some(Hit { rect, op: 269, a: if s.key_selected { s.cursor } else { 0 }, b: 2 })
+    if (mods == 1 && key.len() == 1 && "qmh".contains(key)) ||
+       (mods == 5 && key == "h") || key == "`" { return .None }
+    if s.field == 260 {
+        if (mods == 1 && key.len() == 1 && "acxvz".contains(key)) ||
+           (mods == 3 && key == "z") || mods & 1 == 0 { return .None }
+        if key == "\u{7f}" || key == "\u{f728}" || "\u{f700}\u{f702}\u{f703}".contains(key) {
+            return .None
+        }
     }
-    if s.field != 0 && (key == "\u{7f}" || key == "\u{f728}" || "\u{f700}\u{f701}\u{f702}\u{f703}".contains(key)) { return .None }
     if mods == 5 && key == "k" { return .Some(Hit { rect, op: 269, b: 3 }) }
     .Some(Hit { rect, op: 0 })
 }

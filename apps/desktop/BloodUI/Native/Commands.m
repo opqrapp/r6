@@ -1,6 +1,11 @@
 #import "InputView.h"
+#import "ShortcutInput.h"
 
 static NSPasteboardType const outlineType = @"com.opqrapp.pado.rich-text";
+
+static BOOL shortcutOwnsClipboard(uint64_t handle) {
+    return hg_query(handle, HGShortcutFocus) && hg_query(handle, HGField) == 0;
+}
 
 // Shared with main_menu_state in Scene/queries.blood.
 typedef NS_OPTIONS(uint64_t, HGMenuState) {
@@ -112,6 +117,7 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
 }
 
 - (void)rowClipboard:(NSMenuItem *)item {
+    if (shortcutOwnsClipboard(self.handle)) return;
     if (hg_query(self.handle, HGField) || ![self send:(HGEvent){.op = HGCopy} text:nil]) return;
     if (item.tag == 58) {
         NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
@@ -124,6 +130,7 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
 }
 
 - (void)performEdit:(NSMenuItem *)item {
+    if (shortcutOwnsClipboard(self.handle)) return;
     HGAction action = item.tag;
     if ([self performExplorerEdit:action]) return;
     NSPasteboard *board = NSPasteboard.generalPasteboard;
@@ -155,6 +162,9 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if ((item.action == @selector(performEdit:) || item.action == @selector(rowClipboard:) ||
+         (item.action == @selector(performCommand:) && item.tag == 622)) &&
+        shortcutOwnsClipboard(self.handle)) return NO;
 #ifndef R6_RELEASE
     if (item.action == @selector(openFindExample:)) return dp_find_example_available() && hg_query(self.handle, HGReady) == 1;
     if (dp_find_example_active()) {
