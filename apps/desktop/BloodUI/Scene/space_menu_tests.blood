@@ -5,12 +5,12 @@ test "the preview menu shows only actions valid in the owning workspace" {
     let hit = Hit { op: .PreviewDocument, a: .Value(2), b: .Value(12), rect: area(0.0, 0.0, 200.0, 22.0) }
     let doc = space_item_menu(s, hit)
     assert doc[0].op == .PreviewDocument && doc[0].b == .Value(12) && doc[0].a == .Value(2)
-    assert doc.len() == 3 && doc[2].op == .SpaceRename
+    assert doc.len() == 5 && doc[2].op == .SpaceRename
     let root = space_item_menu(s, Hit { op: .SpaceHeader, a: .Value(12), b: .None, ..hit })
-    assert root.len() == 2 && root[0].op == .OpenSpace
+    assert root.len() == 4 && root[0].op == .OpenSpace
     assert root[1].op == .SpaceNewCollection && root[1].a == .None && root[1].b == .Value(12)
     let collection = space_item_menu(s, Hit { op: .PreviewCollection, a: .Value(1), ..hit })
-    assert collection.len() == 5 && collection[0].op == .SpaceNewDocument && collection[1].op == .SpaceImport
+    assert collection.len() == 7 && collection[0].op == .SpaceNewDocument && collection[1].op == .SpaceImport
     assert collection[0].a == .Value(1) && collection[0].b == .Value(12) && collection[1].a == .Value(1) && collection[1].b == .Value(12)
     assert collection[3].op == .SpaceRename && collection[4].op == .SpaceMove
     let file = space_item_menu(s, Hit { op: .PreviewFile, a: .Value(4), ..hit })

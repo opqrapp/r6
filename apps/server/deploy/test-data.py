@@ -62,6 +62,34 @@ class Migration(unittest.TestCase):
         command = [sys.executable, "-I", HERE / "r6-data", channel, root or self.data, *args]
         result = subprocess.run(command, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode == 0, success, result.stderr + result.stdout)
+        return result.stdout
+
+    def test_import_counts_archives_but_not_purged_workspaces(self):
+        ids = [f"A0000000-0000-4000-8000-{number:012}" for number in range(256)]
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.executescript((HERE.parent / "internal/catalog/workspace_metadata.sql").read_text())
+            db.execute("CREATE TABLE purged_workspaces(id TEXT PRIMARY KEY REFERENCES workspaces(id))")
+            db.executemany("INSERT INTO workspaces VALUES(?, ?, '이관', ?, ?)",
+                           [(key, ORG, USER, key) for key in ids])
+            db.executemany("INSERT INTO workspace_metadata VALUES(?, '보관', 1, 1)", [(key,) for key in ids[:2]])
+        # A recoverable workspace still uses a slot. Purging one frees exactly one.
+        self.tool(*self.mapping, success=False)
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("INSERT INTO purged_workspaces VALUES(?)", (ids[0],))
+        for key, size in zip(ids[:3], (500, 30, 7)):
+            folder = self.v2 / key
+            folder.mkdir()
+            with closing(sqlite3.connect(folder / "workspace.sqlite")) as db, db:
+                db.executescript("""CREATE TABLE events(seq, operation, digest, payload);
+                    CREATE TABLE assets(hash, size);
+                    CREATE TABLE rows(id);
+                    CREATE TABLE archive_roots(snapshot BLOB NOT NULL);""")
+                db.execute("INSERT INTO archive_roots VALUES(zeroblob(?))", (size,))
+        with closing(sqlite3.connect(self.source / "workspace.sqlite")) as db:
+            payload, = db.execute("SELECT payload FROM events").fetchone()
+        expected = len(payload.encode()) + len(b"asset") + 30 + 7
+        self.assertIn(f"조직 사용량 {expected}바이트", self.tool(*self.mapping, "--apply"))
+        self.assertTrue(self.destination.is_dir())
 
     def test_restore_retains_workspace_metadata(self):
         self.tool(*self.mapping, "--apply")

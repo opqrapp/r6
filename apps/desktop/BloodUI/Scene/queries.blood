@@ -41,6 +41,7 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
             return flag(controls) | (flag(s.recording) << 1) | (flag(s.key_panel.list_focus) << 2) |
                    (flag(s.field == .FilterShortcuts) << 3)
         }
+        if key == 89 { return flag(app.archive_job != .Idle) }
         if key == 87 { return flag(app.shell.sections.contains(app.shell.catalog.selected)) }
         if key == 84 { return main_menu_state(app) }
         if key == 82 { return flag(motion_active(app.motion)) }
@@ -74,11 +75,11 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
             if app.grip is .Some(g) && g.op == .SelectTab { return arg_value(g.a) }
             return 0
         }
-        if key == 27 { return if app.panel_pending { app.panel_owner } else { u64.MAX } }
+        if key == 27 { return if app.panel_pending || app.archive_job != .Idle { app.panel_owner } else { u64.MAX } }
         // WorkspaceWindows.m closes a detached window without tabs unless it chose its organization.
         if key == 91 { return flag(keeps_empty_window(app)) }
         // App.m asks after every window saved its own documents. See unsaved_tabs.blood.
-        if key == 89 { return quit_blocker(app) }
+        if key == 92 { return quit_blocker(app) }
         if key == 90 { return unsaved_window(app) }
         if key == 29 { return flag(app.active > 0 && branch_mode(app.docs[app.active].input)) }
         if key == 20 { return flag(app.shell.file) }

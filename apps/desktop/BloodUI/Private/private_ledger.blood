@@ -64,7 +64,7 @@ priv fn pending_saved_documents(db: u64) -> Vec<WorkspaceEntry> needs { SQLite }
     if saved.is_empty() { return [] }
     let versions = private_versions(db, "")?
     let pending = Vec.new<WorkspaceEntry>()
-    for entry in move db_entries(db)? {
+    for entry in move db_entries(db, true)? {
         if !saved.contains(entry.id) { continue }
         if versions.get_view(entry.id) is .Some(version) && version.local == entry.revision { continue }
         pending.push(move entry)

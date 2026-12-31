@@ -92,11 +92,14 @@ func validID(id *string) bool {
 	return id == nil || uuid.MatchString(*id)
 }
 
+func validEntryName(name string) bool {
+	return strings.TrimSpace(name) != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\") &&
+		strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
+}
+
 func (c change) valid(assets map[string]bool) bool {
 	if !uuid.MatchString(c.ID) || !validID(c.Parent) || !validID(c.Base) ||
-		c.Rows == nil || c.Removed == nil || strings.TrimSpace(c.Name) == "" ||
-		c.Name == "." || c.Name == ".." || strings.ContainsAny(c.Name, "/\\") ||
-		strings.IndexFunc(c.Name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
+		c.Rows == nil || c.Removed == nil || !validEntryName(c.Name) {
 		return false
 	}
 	switch c.Kind {

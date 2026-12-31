@@ -25,6 +25,10 @@ priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply)
     }
     let removed = Set.new<str>()
     for remote in reply.trash { let _ = removed.insert(remote.id.clone()) }
+    for id in reply.retired {
+        let _ = removed.insert(id.clone())
+        if b.library.denied.insert(id.clone()) { changed = true }
+    }
     let visible = Map.new<str, AccountWorkspace>()
     b.available = []
     b.trash = reply.trash.clone()

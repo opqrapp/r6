@@ -4,6 +4,7 @@ package privatetabs
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"math"
 	"time"
@@ -144,10 +145,31 @@ func (scope Scope) Apply(ctx context.Context, db *sql.DB, id string, m Mutation,
 	if err = ensureSchema(ctx, tx); err != nil {
 		return result, 0, err
 	}
-	delta, err := scope.change(ctx, tx, &result, m, budget)
+	// Reclaim the web copy in this transaction before checking write growth.
+	// Any rejected write rolls back both changes. A negative budget permits
+	// receipt replay only and must never become a new reservation.
+	available := budget
+	var removed int64
+	if m.Action == "write" && isArchived(m.Data) {
+		removed, err = publications.Remove(ctx, tx, scope.Author, id)
+		if err != nil {
+			return result, 0, err
+		}
+		if removed < 0 || budget > math.MaxInt64-removed {
+			return result, 0, ErrConflict
+		}
+		if budget >= 0 {
+			available += removed
+		}
+	}
+	delta, err := scope.change(ctx, tx, &result, m, available)
 	if err != nil {
 		return result, 0, err
 	}
+	if delta < math.MinInt64+removed {
+		return result, 0, ErrConflict
+	}
+	delta -= removed
 	if delta != 0 && (budget < 0 || delta > budget) {
 		return result, 0, ErrFull
 	}
@@ -155,6 +177,13 @@ func (scope Scope) Apply(ctx context.Context, db *sql.DB, id string, m Mutation,
 		return result, 0, err
 	}
 	return result, delta, nil
+}
+
+func isArchived(data []byte) bool {
+	var metadata struct {
+		Archived string `json:"archived"`
+	}
+	return json.Unmarshal(data, &metadata) == nil && metadata.Archived != ""
 }
 
 func (scope Scope) change(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Mutation, budget int64) (int64, error) {
@@ -208,6 +237,16 @@ func (scope Scope) change(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Muta
 		}
 		return int64(len(m.Data)) - size, err
 	case "seal", "release":
+		if m.Action == "seal" {
+			var data []byte
+			if err := tx.QueryRowContext(ctx, "SELECT data FROM private_tabs WHERE "+key,
+				scope.Workspace, scope.Author, tab.ID).Scan(&data); err != nil {
+				return 0, err
+			}
+			if isArchived(data) {
+				return 0, ErrConflict
+			}
+		}
 		next := "seal"
 		if m.Action == "release" {
 			next = "write"

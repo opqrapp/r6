@@ -33,7 +33,7 @@ WITH visible AS NOT MATERIALIZED (
 )
 SELECT m.id,m.document,m.thread,json_extract(r.payload,'$.body'),
     coalesce(a.id,''),CASE WHEN a.id IS NOT NULL THEN ` + start + ` END
-FROM visible m LEFT JOIN edits x ON x.target=m.id
+FROM visible m JOIN entries active ON active.id=m.document LEFT JOIN edits x ON x.target=m.id
 JOIN comment_events r ON r.seq=coalesce(x.revision,m.replacement_seq,m.seq)
     AND r.author=m.author AND r.document=m.document AND r.thread=m.thread
 LEFT JOIN comment_events root ON root.id=m.thread AND root.document=m.document

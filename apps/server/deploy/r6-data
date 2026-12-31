@@ -176,6 +176,8 @@ def check_space(folder, *, published, sharing=None, minimum_comments=0, restorin
         return total, 0, 0
     with closing(database(db_path, write=restoring)) as db, db:
         total += sharing_bytes(db, grants)
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='archive_roots'").fetchone():
+            total += db.execute("SELECT coalesce(sum(length(snapshot)),0) FROM archive_roots").fetchone()[0]
         for seq, operation, checksum, raw in db.execute(
                 "SELECT seq,operation,digest,payload FROM events ORDER BY seq"):
             encoded = raw.encode()
@@ -290,7 +292,10 @@ def migrate(root, args):
         require(not (root / "legacy").is_symlink() and old.is_dir(), "격리된 원본이 없습니다.")
         expected = check_space(old, published=True)
         size, events, rows = expected
-        ids = db.execute("SELECT id FROM workspaces WHERE organization_id=?", (org,)).fetchall()
+        query = "SELECT id FROM workspaces WHERE organization_id=?"
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='purged_workspaces'").fetchone():
+            query += " AND id NOT IN (SELECT id FROM purged_workspaces)"
+        ids = db.execute(query + " LIMIT 256", (org,)).fetchall()
         require(len(ids) < 256, "조직의 공간 수 한도 초과")
         for (key,) in ids:
             require(ID.fullmatch(key), "공간 ID 오류")

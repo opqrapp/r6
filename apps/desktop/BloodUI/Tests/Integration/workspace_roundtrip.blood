@@ -76,7 +76,7 @@ priv fn check_starter_spaces(mut b: Backend)
 }
 
 priv fn verify_workspace_isolation(mut b: Backend)
-    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    needs { HTTP, Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let first = current_space(b)?
     let folder = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "기존 컬렉션")?, "기존 컬렉션")?.id
     let original = named_item(call_desktop(mut b, .CreateDocument, 0, .Value(folder), "이전 문서")?, "이전 문서")?.id
@@ -126,8 +126,14 @@ priv fn verify_workspace_isolation(mut b: Backend)
     let cached = library_choices(cache, b.api, b.profile, [])
     let visible = for item in cached { if item.name == "새 이름" && item.id == second.id { break true } } else { false }
     assert visible
+    let selected = b.selected
+    let .Ok(panel) = try std.json.decode<PanelState>(admin_rows(mut b, selected)) else { fail invalid_entry() }
+    let offersPreview = for row in panel.rows {
+        if row.op == .TrashWorkspace && row.b == value_arg(second.key) { break true }
+    } else { false }
+    assert offersPreview
     let trash = menu_action(mut b, .TrashWorkspace, second.remote)?
-    let _ = admin_request(mut b, .TrashWorkspace, trash, "휴지통")?
+    let _ = admin_request(mut b, .TrashWorkspace, trash, "아카이브")?
     assert b.active == first.key && (try remote_key(b, second.remote)) is .Err(_)
     let denied = load_library(app, b.api, b.suite)?
     for item in library_choices(denied, b.api, b.profile, []) { assert item.id != second.id }
@@ -138,6 +144,7 @@ priv fn verify_workspace_isolation(mut b: Backend)
     let _ = admin_request(mut b, .OpenWorkspace, restored, "")?
     let reopened = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert reopened.entries.len() == 2 && reopened.entries[0].name == "새 컬렉션"
+    verify_archive_roundtrip(mut b, new_folder, new_document)?
 }
 
 priv fn exercise_workspace_service(local: bool)

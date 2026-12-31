@@ -49,7 +49,7 @@ priv fn org_free_op(op: StoreOp) -> bool {
     match op {
         .RetainOpen | .Panel | .PollPanel | .Presence | .Logout | .EditingDocuments | .CancelSearch |
         .SetDisplayName | .RefreshPicture | .StartSpacePreview | .PollSpacePreview | .CancelSpacePreview |
-        .CancelTransfer | .CreationChoices => true
+        .CancelTransfer | .CreationChoices | .Archive | .PollArchive => true
         _ => false
     }
 }
@@ -142,7 +142,8 @@ priv fn rebind_window(mut b: Backend, org: u64, key: u64, value: str) -> str
     if sync_binding(space.db)?.is_some() { b.paused = setting_read(b.suite, pause_key(space)?) == "true" }
     if b.paused { b.sync.status = "일시 정지" }
     else if b.sync.jobs.lookup(space.key) is .Some(job) { b.sync.status = job.status.clone() }
-    else if !space.local_only && !space.remote.is_empty() && (try sync_start(mut b, space.key)) is .Err(issue) {
+    else if b.archive.stopped != space.key && !space.local_only && !space.remote.is_empty() &&
+            (try sync_start(mut b, space.key)) is .Err(issue) {
         b.sync.status = issue.message.clone()
     }
     assert b.active == space.key

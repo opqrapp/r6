@@ -267,7 +267,7 @@ priv fn stop_window_read(mut app: Editor) -> bool needs { Store } {
 @export("hg_close_window")
 pub fn close_window(h: u64, id: u64) -> bool needs { Store, GlyphMeasure } {
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
-        if id == 0 || !enter_window(mut app, id) || !finish_active(mut app) || !save_all(mut app) { return false }
+        if app.archive_job != .Idle || id == 0 || !enter_window(mut app, id) || !finish_active(mut app) || !save_all(mut app) { return false }
         if !stop_window_read(mut app) { return false }
         if !enter_window(mut app, 0) { return false }
         let .Some(i) = window_index(app, id) else { return false }

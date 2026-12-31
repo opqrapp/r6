@@ -27,25 +27,45 @@ priv fn install_sync_files(db: u64, assets: Vec<SyncAsset>, files: SyncFiles) ne
     }
 }
 
-priv fn pending_comments(db: u64, documents: Set<str>) -> bool needs { SQLite } fails { Issue } {
-    if !db_table(db, "comment_log")? { return false }
-    let log = comment_log(db)?
-    if log.local { return false }
-    let sql = "SELECT DISTINCT document FROM comment_log WHERE scope=? AND seq=0"
-    for row in db_query(db, sql, [.Some(log.scope.clone())])? { if documents.contains(row.string(0)?) { return true } }
-    false
+// Removing and restoring an ID may happen within a single pull. Keep the
+// last local revision in the same transaction as removal, so an older tab
+// cannot match the restored document even if the UI never saw it disappear.
+priv fn remember_removed_document(db: u64, id: str, scope: str, archived: bool) needs { SQLite } fails { Issue } {
+    let sql = "INSERT INTO removed_documents SELECT id,revision FROM entries WHERE id=? AND kind='document'"
+    let _ = db_apply(db, sql, [.Some(id.clone())])?
+    if scope.is_empty() { return }
+    if !archived {
+        let sql = "SELECT EXISTS(SELECT 1 FROM comment_log WHERE scope=? AND document=? AND seq=0)"
+        if db_one(db, sql, [.Some(scope.clone()), .Some(id.clone())])?.number(0)? != 0 { fail sync_conflict() }
+        return
+    }
+    // Keep unsent text attached to its original scope. A restored thread can
+    // retry explicitly, without stalling unrelated changes behind this event.
+    let park = "UPDATE comment_log SET delivery='failed' WHERE scope=? AND document=? AND seq=0 AND delivery='pending'"
+    let _ = db_apply(db, park, [.Some(scope.clone()), .Some(id.clone())])?
+}
+
+priv fn restored_revision(db: u64, id: str) -> i64 needs { SQLite } fails { Issue } {
+    let rows = db_query(db, "DELETE FROM removed_documents WHERE id=? RETURNING revision", [.Some(id.clone())])?
+    if rows.is_empty() { return 1 }
+    let previous = rows[0].number(0)?
+    if previous < 1 || previous == i64.MAX { fail corrupt_data() }
+    previous + 1
 }
 
 priv fn receive_transferred(db: u64, op: SyncOperation) needs { SQLite } fails { Issue } {
     if op.seed || !op.assets.is_empty() { fail sync_invalid() }
     let plan = rebase_plan(db, op)?
-    if !plan.positions.is_empty() || pending_comments(db, plan.entries)? { fail sync_conflict() }
+    if !plan.positions.is_empty() { fail sync_conflict() }
+    db_exec(db, "CREATE TABLE IF NOT EXISTS removed_documents (id TEXT PRIMARY KEY, revision INTEGER NOT NULL) STRICT")?
+    let scope = if db_table(db, "comment_log")? { comment_log(db)?.scope } else { "" }
     db_exec(db, "PRAGMA defer_foreign_keys=ON")?
     for item in op.changes {
         if item.kind != "removed" || !is_uuid(item.id) || item.base.is_none() ||
            item.base == .Some(op.operation.clone()) || item.asset.is_some() || item.parent.is_some() ||
            !item.rows.is_empty() || !item.removed.is_empty() { fail sync_invalid() }
         if sync_version(db, item.id)? != item.base { fail sync_conflict() }
+        remember_removed_document(db, item.id, scope, op.archived == .Some(true))?
         let sql = "DELETE FROM sync_crdt WHERE row IN (SELECT id FROM rows WHERE document_id=?)"
         let _ = db_apply(db, sql, [.Some(item.id.clone())])?
         let _ = db_apply(db, "DELETE FROM rows WHERE document_id=?", [.Some(item.id.clone())])?
@@ -69,14 +89,15 @@ priv fn matching_folder(db: u64, op: SyncOperation, folder: str) -> bool needs {
     true
 }
 
-priv fn apply_sync_entry(db: u64, change: SyncChange, asset: Option<str>) needs { SQLite } fails { Issue } {
+priv fn apply_sync_entry(db: u64, change: SyncChange, asset: Option<str>, has_removals: bool) needs { SQLite } fails { Issue } {
     let doc = change.kind == "document"
     if (!doc && change.kind != "file" && change.kind != "folder") || (change.kind == "file") != asset.is_some() ||
        (!doc && (!change.rows.is_empty() || !change.removed.is_empty())) { fail sync_invalid() }
     let count = if change.base.is_none() {
+        let revision = if !doc { 0i64 } else if has_removals { restored_revision(db, change.id)? } else { 1i64 }
         let sql = "INSERT OR IGNORE INTO entries(id,parent,name,kind,revision,asset_id) VALUES(?,?,?,?,?,?)"
         db_apply(db, sql, [.Some(change.id.clone()), change.parent.clone(), .Some(change.name.clone()),
-                           .Some(change.kind.clone()), .Some(if doc { "1" } else { "0" }), asset.clone()])?
+                           .Some(change.kind.clone()), .Some("$revision"), asset.clone()])?
     } else {
         let sql = "UPDATE OR IGNORE entries SET parent=?,name=?,asset_id=? WHERE id=? AND kind=?"
         db_apply(db, sql, [change.parent.clone(), .Some(change.name.clone()), asset.clone(),
@@ -129,13 +150,14 @@ priv fn apply_remote(db: u64, op: SyncOperation, files: SyncFiles) needs { SQLit
     }
     db_exec(db, "PRAGMA defer_foreign_keys=ON")?
     let seen = Set.new<str>()
+    let has_removals = db_table(db, "removed_documents")?
     for item in op.changes {
         if !seen.insert(item.id.clone()) || !is_uuid(item.id) || item.base == .Some(op.operation.clone()) ||
            (op.seed && item.base.is_some()) { fail sync_invalid() }
         if !plan.legacy && sync_version(db, item.id)? != item.base { fail sync_conflict() }
         let asset: Option<str> = .None
         if item.asset is .Some(hash) { asset = .Some(sync_asset_id(mut referenced, files, hash)?) }
-        apply_sync_entry(db, item, asset)?
+        apply_sync_entry(db, item, asset, has_removals)?
         if plan.legacy { set_sync_version(db, item.id, rebase_legacy(db, item, op)?)? }
         else { set_sync_version(db, item.id, op.operation)? }
     }

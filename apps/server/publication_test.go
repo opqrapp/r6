@@ -255,3 +255,59 @@ func TestPublicationFullStorageStillAllowsRevocation(t *testing.T) {
 		t.Fatal("revocation failed to refund quota")
 	}
 }
+
+func TestArchivePrivatePublication(t *testing.T) {
+	h := serve(t, t.TempDir())
+	org := login(t, h, "a", testToken).PersonalOrganizationID
+	expect(t, call(h, "POST", changes, op(1, document(11, 0, line(21, 0, "공동")))), 200)
+	path := prefix + "/private-publications/" + uid(10)
+	tab := tabsPath + "/" + uid(10)
+	data := fmt.Sprintf(`{"name":"개인","isSaved":true,"rows":[{"id":%q,"depth":0,"content":[{"type":"text","text":"개인 자료"}]}]}`, uid(20))
+	expect(t, call(h, "POST", tab, tabChange(100, 0, "write", data)), 200)
+	source := webManagement(t, h, path+"?preview=1", "").Current
+	state := webManagement(t, h, path, webCreate(source.Source))
+	archived := strings.Replace(data, "{", fmt.Sprintf(`{"archived":%q,`, uid(1)), 1)
+	expect(t, call(h, "POST", tab, tabChange(100, 1, "write", archived)), 200)
+	requireUnpublished(t, h, state)
+	expect(t, call(h, "GET", path+"?preview=1", ""), 400)
+	expect(t, call(h, "POST", tab, tabChange(100, 2, "seal", "")), 409)
+	expect(t, call(h, "POST", tab, tabChange(100, 2, "write", data)), 200)
+	requireUnpublished(t, h, state)
+	if total, err := h.countBytes(t.Context(), org); err != nil || total != h.quota.usage[org].used {
+		t.Fatalf("quota after restoring private archive %d, %v", total, err)
+	}
+}
+
+func TestArchivePrivatePublicationAtFullQuota(t *testing.T) {
+	h := serve(t, t.TempDir())
+	org := login(t, h, "a", testToken).PersonalOrganizationID
+	expect(t, call(h, "POST", changes, seed), 200)
+	path := prefix + "/private-publications/" + uid(10)
+	tab := tabsPath + "/" + uid(10)
+	data := fmt.Sprintf(`{"name":"개인","isSaved":true,"rows":[{"id":%q,"depth":0,"content":[{"type":"text","text":"내용"}]}]}`, uid(20))
+	expect(t, call(h, "POST", tab, tabChange(100, 0, "write", data)), 200)
+	usage := h.quota.usage[org]
+	before := usage.used
+	state := webManagement(t, h, path, webCreate(webManagement(t, h, path+"?preview=1", "").Current.Source))
+	posted := usage.used - before
+	archived := strings.Replace(data, "{", fmt.Sprintf(`{"archived":%q,`, uid(1)), 1)
+	growth := int64(len(archived) - len(data))
+	if posted <= growth {
+		t.Fatal("test needs a larger publication than the archive marker")
+	}
+	usage.used = maxOrganizationBytes
+	// The write exceeds even the reclaimed bytes by one. Both changes roll back.
+	tooLarge := archived + strings.Repeat(" ", int(posted-growth+1))
+	expect(t, call(h, "POST", tab, tabChange(100, 1, "write", tooLarge)), 507)
+	if got := webManagement(t, h, path, ""); got.Path != state.Path || usage.used != maxOrganizationBytes {
+		t.Fatal("failed archive removed the link or refunded storage", got, usage)
+	}
+	request := tabChange(100, 1, "write", archived)
+	for range 2 {
+		expect(t, call(h, "POST", tab, request), 200)
+		requireUnpublished(t, h, state)
+		if usage.used != maxOrganizationBytes-posted+growth || usage.pending != 0 || h.quota.reserved != 0 {
+			t.Fatal("wrong archive credit", usage)
+		}
+	}
+}

@@ -108,6 +108,9 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         app.shell.find.options.flags = app.shell.find.options.flags & 14
         app.shell.find.options.occurrence = ""
     }
+    if op == .ArchiveList || op == .ArchivePreview || op == .ArchiveCommit {
+        return archive_command(mut app, op, arg_value(a), arg_value(b), text)
+    }
     if op == .NewWorkspace { return begin_workspace(mut app, 0) }
     if op == .WorkspaceOwner { return choose_workspace_owner(mut app, arg_value(a)) }
     if op == .Dismiss && app.shell.field == .CreateWorkspace { return cancel_workspace(mut app.shell, b == .CloseOverlay) }

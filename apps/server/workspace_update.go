@@ -12,6 +12,7 @@ import (
 func (s *server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("workspace")
 	var patch struct {
+		Token    string  `json:"token"`
 		Name     *string `json:"name"`
 		Deleted  *bool   `json:"deleted"`
 		Revision *int64  `json:"revision"`
@@ -20,7 +21,8 @@ func (s *server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !uuid.MatchString(id) || r.URL.RawQuery != "" || patch.Revision == nil || *patch.Revision < 0 ||
-		(patch.Name == nil) == (patch.Deleted == nil) {
+		(patch.Name == nil) == (patch.Deleted == nil) ||
+		(patch.Token != "" && (patch.Deleted == nil || !hash.MatchString(patch.Token))) {
 		fault(w, errInvalid)
 		return
 	}
@@ -40,6 +42,13 @@ func (s *server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 	if s.session(w, r) != current(r) {
 		s.workspaceWrites.Unlock()
 		return
+	}
+	if patch.Token != "" {
+		if err := s.checkWorkspaceArchive(r.Context(), current(r), id, patch.Token, *patch.Deleted); err != nil {
+			s.workspaceWrites.Unlock()
+			fault(w, err)
+			return
+		}
 	}
 	ws, err := s.catalog.UpdateWorkspace(r.Context(), current(r), id, *patch.Revision, name, patch.Deleted, s.localOnly, s.publication(r))
 	if err == nil && ws.Deleted {

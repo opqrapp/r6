@@ -51,6 +51,8 @@ priv struct SyncChange {
 
 @derive(Eq, std.Json)
 priv struct SyncOperation {
+    @std.Json(omit_empty)
+    archived: Option<bool> = .None
     assets: Vec<SyncAsset>
     changes: Vec<SyncChange>
     operation: str

@@ -13,7 +13,7 @@ pub fn editor_action(h: u64, code: u64, a: u64, b: u64, c: u64, d: u64,
         let primary = native_event_arg(app.shell, op, a, arg)
         let event = Event { op, arg: primary, option, a, b, c, d, x, y }
         if app.shell.gallery.active { return gallery_event(mut app, event, text) }
-        if app.ready && !app.locked && !app.switching && app.shell.field == .Idle &&
+        if app.ready && !app.locked && !app.switching && app.archive_job == .Idle && app.shell.field == .Idle &&
            ((op == .Focus && arg == .Focused) || (op != .Focus && op != .Resize && op != .Blink &&
              op != .Poll && op != .Autosave && op != .CancelDrag)) &&
            app.shell.sidebar != 23 && other_space(app.shell, app.shell.catalog.selected) {

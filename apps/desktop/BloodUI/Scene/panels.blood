@@ -250,9 +250,13 @@ priv fn apply_panel_access(mut app: Editor, side: PanelKind, data: str) needs { 
         if side == .Workspace { forget_organization_rows(mut app.shell) }
     }
     if side != .Organizations && !reply.refreshAccess { return }
+    refresh_window_access(mut app, reply.refreshAccess && !reply.switched)
+}
+
+priv fn refresh_window_access(mut app: Editor, immediate: bool) needs { Store } {
     app.catalog_stale = true
     mark_scopes_stale(mut app)
-    if reply.refreshAccess && !reply.switched {
+    if immediate {
         reload_catalog(mut app)
         if app.catalog_stale { app.writable = false }
     }

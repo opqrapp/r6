@@ -178,6 +178,7 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("GET "+members, s.listOrganizationMembers)
 	s.registerInvitations()
 	s.mux.HandleFunc("DELETE "+members+"/{member}", s.changeOrganization)
+	s.mux.HandleFunc("POST /v1/archive", s.archive)
 	s.mux.HandleFunc("GET /v1/workspaces", s.list)
 	s.mux.HandleFunc("POST /v1/workspaces", s.register)
 	s.mux.HandleFunc("POST /v1/workspaces/default", s.defaultWorkspace)

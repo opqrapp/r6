@@ -148,6 +148,8 @@ test "space title and commands share one row below the traffic lights" {
         let frame = shell_frame(s, 1120.0, 744.0)
         let .Some(tree) = frame.tree_body else { assert false; return }
         let add = tree_row(frame, .NewWorkspace, 0)
+        let archive = tree_row(frame, .ArchiveList, 0)
+        assert archive.x >= add.x + add.w && archive.y == add.y
         assert add.y + add.h <= tree.y && tree.y + tree.h == 715.0
         assert tree.y == 72.0 && add.y == 44.0
         let title = for d in frame.draws {

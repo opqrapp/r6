@@ -129,6 +129,7 @@ priv fn replace_file(space: Workspace, id: str, asset: str) needs { Disk, SQLite
     db_exec(space.db, "BEGIN IMMEDIATE")?
     errdefer db_rollback(space.db)
     let _ = asset_path(space, asset)?
+    if is_archived(space.db, id)? { fail invalid_entry() }
     let file = db_one(space.db, "SELECT asset_id FROM entries WHERE id=? AND kind='file'", [.Some(id.clone())])?
     if file.string(0)? != asset {
         let _ = db_apply(space.db, "UPDATE entries SET asset_id=? WHERE id=?", [.Some(asset.clone()), .Some(id.clone())])?

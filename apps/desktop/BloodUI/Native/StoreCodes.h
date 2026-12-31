@@ -99,6 +99,8 @@ typedef NS_ENUM(uint64_t, HGStoreOp) {
     HGStoreSlideEnd = 728,
     HGStoreResumeHistory = 729,
     HGStoreResumeParked = 730,
+    HGStoreArchive = 731,
+    HGStorePollArchive = 732,
     HGStoreBindWindow = 752,
     HGStoreConfirmOrganization = 754,
     HGStoreCloseOrganizationRead = 755,

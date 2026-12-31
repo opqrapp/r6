@@ -5,6 +5,7 @@ priv struct LibraryTask {
     api: AccountAPI
     profile: AccountProfile
     action: str
+    archive: Vec<ArchiveJob> = []
     id: str = ""
     path: str = ""
     name: str = ""
@@ -14,6 +15,12 @@ priv struct LibraryTask {
 
 @derive(std.Json)
 priv struct LibraryReply {
+    archive: Vec<ArchiveRecord> = []
+    personal: Vec<ArchiveRecord> = []
+    recheck: bool = false
+    uncertain: bool = false
+    committed: u64 = 0
+    retired: Vec<str> = []
     error: Option<Issue> = .None
     choice: Option<AccountWorkspace> = .None
     profile: Option<AccountProfile> = .None
@@ -36,6 +43,7 @@ priv fn library_refresh(api: AccountAPI, mut reply: LibraryReply) needs { HTTP }
             for item in list { if item.revision.is_some() { fail error } }
         }
     }
+    reply.retired = retired_workspaces(api)?
     let reload = false
     for item in list { if (try choose_binding(api, profile, item)) is .Err(_) { reload = true } }
     for item in trash { if (try choose_binding(api, profile, item)) is .Err(_) { reload = true } }
@@ -53,6 +61,7 @@ priv fn library_refresh(api: AccountAPI, mut reply: LibraryReply) needs { HTTP }
 
 priv fn run_library_task(key: u64, task: LibraryTask, mut reply: LibraryReply)
     needs { HTTP, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    if !task.archive.is_empty() { run_archive_batch(key, task, mut reply)?; return }
     let action = task.action
     if action == "initial" {
         let remote = account_default_workspace(task.api, task.profile.personal)?

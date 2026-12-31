@@ -94,6 +94,9 @@ priv struct Editor {
     panel_pending: bool = false
     panel_owner: u64 = 0
     panel_document: u64 = 0
+    archive_job: CommandOp = .Idle
+    archive_origin: Option<ArchiveOrigin> = .None
+    archive_next: Option<TreeTarget> = .None
     requested_panel: Option<PanelKind> = .None
     space_intent: CommandOp = .Idle
     opening_preview: bool = false

@@ -1,0 +1,52 @@
+namespace outline
+
+priv fn recheck_archive(mut b: Backend, query: ArchiveRequest, rows: Vec<ArchiveRecord>)
+    -> str needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if query.keys.len() != 1 { fail invalid_entry() }
+    let .Some(target) = b.archive.targets.lookup(query.keys[0]) else { fail invalid_entry() }
+    if !target.active || target.user != b.api.user { fail revision_conflict() }
+    let old = target.record.clone()
+    b.archive.targets = Map.new<u64, ArchiveTarget>()
+    b.archive.original = .None
+    if !rows.is_empty() {
+        if rows.len() != 1 || rows[0].id != old.id || rows[0].workspace != old.workspace ||
+           rows[0].org != old.org || rows[0].kind != old.kind { fail revision_conflict() }
+        add_remote_archive(mut b, rows[0].clone(), true)?
+    } else if old.kind == "workspace" {
+        if !b.api.local { fail revision_conflict() }
+        let snapshot = local_space_impact(b, mut target.record, false)?
+        if target.snapshot == snapshot { fail revision_conflict() }
+        target.snapshot = snapshot
+        register_archive_item(mut b, target.clone())?
+    } else {
+        let space = archive_entry_space(mut b, target)?
+        let records = local_archive(space, target.personal, LocalArchive { op: .Preview, id: old.id.clone() })?
+        if records.len() != 1 || records[0].token == old.token { fail revision_conflict() }
+        target.record = records[0].clone()
+        register_archive_item(mut b, target.clone())?
+    }
+    let count = b.archive.result.items[0].count
+    b.archive.result.recheck = true
+    let change = if old.count == count {
+        "개수는 같지만 대상이나 내용, 권한이 바뀌었습니다."
+    } else { "하위 포함 ${old.count}개에서 ${count}개로 바뀌었습니다." }
+    b.archive.result.message = if old.kind == "folder" && count > 4 {
+        "$change 제목은 최대 3개만 표시됩니다. 전체를 확인하려면 취소 후 탐색기를 새로고침하세요."
+    } else { "$change 최신 내역을 다시 확인하세요." }
+    std.json.encode(b.archive.result)
+}
+
+priv fn archive_unknown(mut b: Backend, query: ArchiveRequest, message: str)
+    -> str needs { Disk, SQLite, Workers } fails { Issue } {
+    b.archive.result.locked = true
+    b.archive.result.message = message.clone()
+    b.changed = true
+    reset_search(mut b)
+    reset_backend_previews(mut b)
+    if query.action == "archive" && query.keys.len() == 1 &&
+       b.archive.targets.lookup(query.keys[0]) is .Some(target) && target.record.kind != "workspace" {
+        close_archive_entries(mut b, target)?
+    }
+    b.archive.targets = Map.new<u64, ArchiveTarget>()
+    std.json.encode(b.archive.result)
+}

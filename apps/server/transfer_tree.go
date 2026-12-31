@@ -180,10 +180,15 @@ func (p *transferPlan) checkDependencies(ctx context.Context) error {
 	if len(p.selected) == len(p.Request.Private) {
 		return nil
 	}
+
+	return checkExternalReferences(ctx, p.SourceDB, string(ids), p.Result.IDs)
+}
+
+func checkExternalReferences(ctx context.Context, db *sql.DB, ids string, selected map[string]string) error {
 	// A surviving document must never point at a removed entry. Walk current
 	// rows, not old event payloads that may refer to an earlier version.
 	// Skip plain text without decoding it in Go. JSON keys can also be escaped.
-	rows, err := p.SourceDB.QueryContext(ctx, `SELECT content FROM rows
+	rows, err := db.QueryContext(ctx, `SELECT content FROM rows
         WHERE document NOT IN (SELECT value FROM json_each(?))
         AND (instr(content,'file_id') OR instr(content,'\u'))`, string(ids))
 	if err != nil {
@@ -200,7 +205,7 @@ func (p *transferPlan) checkDependencies(ctx context.Context) error {
 			return err
 		}
 		for id := range refs {
-			if p.Result.IDs[id] != "" {
+			if selected[id] != "" {
 				return transferBlock("transfer-referenced")
 			}
 		}

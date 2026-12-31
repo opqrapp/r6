@@ -27,6 +27,7 @@ priv fn example_event(post: CommentPost, author: str, n: i64) -> std.json.Value 
 priv fn example_comment_log(db: u64) -> CommentLog needs { SQLite } fails { Issue } {
     let account = WorkspaceAccount { user: TEST_SYNC_ID, org: TEST_SYNC_DOC, local_only: false }
     db_install_account(db, account)?
+    let _ = db_apply(db, "INSERT INTO entries VALUES(?,NULL,'문서','document',1,NULL)", [.Some(TEST_SYNC_DOC)])?
     let log = comment_log(db)?
     comment_schema(db)?
     let record = CommentRecord { post: example_comment(), author: example_sender(), delivery: 1 }
@@ -56,6 +57,11 @@ test "comment receipts never advance past a gap or acknowledge a different autho
         let snapshot = comment_snapshot(db)?
         assert snapshot.cursor == 2 && snapshot.messages.len() == 2 && snapshot.pending.is_empty()
         assert snapshot.messages[1].body == "확인했습니다" && snapshot.messages[1].len == 2
+        let _ = db_apply(db, "DELETE FROM entries WHERE id=?", [.Some(TEST_SYNC_DOC)])?
+        assert comment_snapshot(db)?.messages.is_empty()
+        assert (try discussion_thread(db, log, post.id)).is_err()
+        let _ = db_apply(db, "INSERT INTO entries VALUES(?,NULL,'복원','document',1,NULL)", [.Some(TEST_SYNC_DOC)])?
+        assert comment_snapshot(db)?.messages.len() == 2
     }
 }
 

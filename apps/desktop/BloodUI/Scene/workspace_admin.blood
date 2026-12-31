@@ -6,13 +6,15 @@ priv fn workspace_admin(mut app: Editor, op: CommandOp, id: u64) -> bool needs {
     if op == .RefreshWorkspaces { return panel_action(mut app, op, 0, "") }
     for row in app.shell.rows {
         if row.op != op || arg_value(row.a) != id { continue }
-        let initial = if op == .RenameWorkspace { row.detail.clone() } else { "" }
-        let title = match op {
-            .RenameWorkspace => "워크스페이스 이름 변경"
-            .TrashWorkspace => "‘휴지통’ 입력 · ${row.title} · 모두에게 적용"
-            _ => "‘복원’ 입력 · ${row.title} · 접근 복원"
+        if op == .RestoreWorkspace { return archive_command(mut app, .ArchiveList, 0, 0, "") }
+        if op == .TrashWorkspace {
+            let space = arg_value(row.b)
+            app.archive_origin = .None
+            return archive_command(mut app, .ArchivePreview, 0, space, "")
         }
-        start_prompt(mut app.shell, op, id, title, initial)
+        if op != .RenameWorkspace { return false }
+        let initial = row.detail.clone()
+        start_prompt(mut app.shell, op, id, "워크스페이스 이름 변경", initial)
         return true
     }
     false

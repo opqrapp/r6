@@ -45,6 +45,7 @@ priv fn backend_poll_panel(mut b: Backend, document: u64, panel: PanelKind)
 priv fn panel_worker_reply(mut b: Backend, document: u64, panel: PanelKind)
     -> str needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
     if panel == .Workspace {
+        if b.archive.pending.is_some() { return "" }
         if transfer_active(b) { return transfer_poll(mut b, document)? }
         if b.admin.worker == 0 { return "" }
         if b.admin.query is .Some(query) && query.panel != panel { return "" }
@@ -154,7 +155,7 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
     if role_pending(b) {
         // Preserve tab bookkeeping and allow a retry or a switch to a different organization.
         match op {
-            .RetainOpen | .EditingDocuments | .Panel | .PollPanel | .CancelSearch | .CancelSpacePreview |
+            .RetainOpen | .EditingDocuments | .Panel | .PollPanel | .PollArchive | .CancelSearch | .CancelSpacePreview |
             .CancelTransfer | .Logout | .SetDisplayName | .RefreshPicture => {}
             .Presence => return ""
             _ => fail pending_role_issue()
@@ -180,6 +181,8 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         .CreateDocument | .CreateCollection | .RenameEntry | .MoveEntry | .CopyDocument |
         .ImportOutline | .CopyLiveDocument => backend_modify(mut b, op, a, c, value)?
         .RetainOpen | .EditingDocuments | .FollowTab => backend_tabs(mut b, op, a, value)?
+        .Archive => begin_archive(mut b, a, value)?
+        .PollArchive => poll_archive(mut b, a)?
         .Panel => backend_panel(mut b, a, value)?
         .PollPanel => {
             let .Panel(panel) = arg else { fail invalid_entry() }
