@@ -22,6 +22,7 @@ priv struct Catalog {
     @std.Json(omit_empty)
     heldDocuments: Option<Vec<u64>> = .None
     readOnly: bool = false
+    accessRevision: u64 = 0
     // A comparison copy keeps activeSpace 0 for the explorer. Its store key scopes and binds its windows.
     recoverySpace: u64 = 0
     activeOrganization: u64 = 0, organizationChoices: Vec<OrganizationChoice> = []

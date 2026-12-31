@@ -77,7 +77,12 @@ priv fn restore_shell(move stashed: Shell, move catalog: Catalog) -> Shell {
     let moved = scope_space(shell.catalog) != scope_space(catalog)
     shell.catalog = catalog
     shell.catalog.selected = selected
-    reset_space_tree(mut shell, false)
+    // Leaving canceled every preview. The new pages validate the saved selection.
+    shell.spaceTree.previews = Map.new<u64, SpacePreview>()
+    let space = shell.spaceTree.selectedSpace
+    if space == 0 || space == shell.catalog.activeSpace || !known_space(shell, space) || !space_open(shell, space) {
+        clear_preview_selection(mut shell)
+    }
     forget_inbox(mut shell)
     forget_organization_rows(mut shell)
     if moved { shell.pins.clear() }

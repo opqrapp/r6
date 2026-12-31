@@ -15,6 +15,7 @@ priv struct ExplorerSpace {
 
 @derive(std.Json)
 priv struct SpacePreview {
+    accessRevision: u64 = 0
     pending: bool = false
     entries: Vec<Entry> = []
     error: str = ""

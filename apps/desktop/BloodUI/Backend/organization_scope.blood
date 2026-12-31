@@ -203,6 +203,7 @@ priv fn org_catalog(mut b: Backend) -> str {
     b.selected = 0
     b.changed = false
     std.json.encode(Catalog { workspace: title, selected: 0, entries: [], activeSpace: 0, spaces,
+                              accessRevision: b.access_revision,
                               activeOrganization: active, organizationChoices: choices,
                               account: b.profile.email.clone(), badge: b.auth.badge.clone() })
 }

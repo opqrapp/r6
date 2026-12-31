@@ -52,6 +52,7 @@ priv fn refresh_preview(mut app: Editor, space: u64, op: StoreOp) -> bool needs 
     let (ok, data) = request(op, space, .Value(app.window), "")
     let page = preview_response(ok, data)
     if op == .PollSpacePreview && page.pending { return false }
+    page.accessRevision = app.shell.catalog.accessRevision
     let reveal = !page.pending && app.shell.spaceTree.selectedSpace == space
     install_space_preview(mut app.shell.spaceTree, space, move page)
     if reveal { reveal_transferred(mut app.shell, space) }
@@ -79,8 +80,12 @@ priv fn poll_space_previews(mut app: Editor) -> bool needs { Store } {
     for id in spaces {
         let op: StoreOp = .StartSpacePreview
         if app.shell.spaceTree.previews.get_view(id) is .Some(page) {
-            if !page.pending { continue }
-            op = .PollSpacePreview
+            // The service checks the snapshot's access revision even when
+            // this window joined another scope with an identical space list.
+            if page.accessRevision == app.shell.catalog.accessRevision {
+                if !page.pending { continue }
+                op = .PollSpacePreview
+            }
         }
         if refresh_preview(mut app, id, op) { changed = true }
     }
