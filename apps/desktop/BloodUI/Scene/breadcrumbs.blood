@@ -19,13 +19,13 @@ priv fn update_path(mut app: Editor) needs { GlyphMeasure } {
         }
         app.shell.panes[i].hide_completed = hide
         if focus == 0 { continue }
-        let path = focus_path(app.docs[index].input.saved.tree, focus)
+        let path = focus_path(app.docs[index].input.saved.tree, focus, app.shell.theme.style)
         if app.shell.active == app.shell.panes[i].id { app.shell.path = path.clone() }
         app.shell.panes[i].trail = move path
     }
 }
 
-priv fn focus_path(tree: Tree, focus: u64) -> Vec<PanelRow> needs { GlyphMeasure } {
+priv fn focus_path(tree: Tree, focus: u64, style: deskui.ThemeStyle) -> Vec<PanelRow> needs { GlyphMeasure } {
     let .Some(root) = row_index(tree, focus) else { return [] }
     let path = Vec.new<PanelRow>()
     let rows: view Vec<Row> = tree.rows
@@ -36,7 +36,7 @@ priv fn focus_path(tree: Tree, focus: u64) -> Vec<PanelRow> needs { GlyphMeasure
         if rows[index].depth >= depth { continue }
         let row: view Row = rows[index]
         let label = if row.text.is_empty() { "빈 행" } else { row.text.clone() }
-        let width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(label), 13.0, flag(index == root))).to_u64()
+        let width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(label), navigation_size(style), caption_weight(style, index == root))).to_u64()
         path.push(PanelRow { title: label, op: .NavigatePath, a: value_arg(row.id), b: value_arg(width) })
         depth = row.depth
     }
@@ -77,7 +77,7 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
                 let kind = "나만의 문서"
                 title = if entry.parent == u64.MAX { kind } else { "$kind · ${shell.catalog.workspace}" }
             }
-            caption(mut f, area(rect.x + 2.0, rect.y + 3.0, rect.w - 4.0, 18.0), title, 13.0, INK, true, false)
+            caption(mut f, area(rect.x + 2.0, rect.y + 3.0, rect.w - 4.0, 18.0), title, navigation_size(f.style), INK, true, false)
         }
         return
     }
@@ -100,7 +100,7 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
     let n = path.len()
     if hidden {
         let more = area(x, rect.y, if compact { 18.0 } else { 24.0 }, rect.h)
-        caption(mut f, more, "…", 13.0, SECONDARY, false, true)
+        caption(mut f, more, "…", navigation_size(f.style), SECONDARY, false, true)
         f.hits.push(Hit { rect: more, op: .PathMenu, b: value_arg(pane.id) })
         x += more.w
         if !compact {
@@ -117,11 +117,11 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
             w = std.f64.min(w, std.f64.floor(std.f64.max(room * 0.5, room - title_width)))
         }
         let link = area(x, rect.y, w, rect.h)
-        caption(mut f, link, path[n].title, 13.0, SECONDARY, false, true)
+        caption(mut f, link, path[n].title, navigation_size(f.style), SECONDARY, false, true)
         f.hits.push(Hit { rect: link, op: .NavigatePath, a: path[n].a, b: value_arg(pane.id) })
         crumb_separator(mut f, x + w, rect, gap)
         x += w + gap
     }
     if !compact { x += 3.0 }
-    caption(mut f, area(x + 2.0, rect.y + 3.0, end - x - 4.0, 18.0), path[0].title, 13.0, INK, true, false)
+    caption(mut f, area(x + 2.0, rect.y + 3.0, end - x - 4.0, 18.0), path[0].title, navigation_size(f.style), INK, true, false)
 }

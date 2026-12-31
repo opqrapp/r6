@@ -85,7 +85,7 @@ priv fn organization_button(mut f: ShellFrame, s: Shell, body: Box, tools: f64) 
     assert rect.x + rect.w < tools
     let open = s.menu.mode == .OrganizationMenu
     let state: deskui.Interaction = if open { .Pressed } else { contact(f, rect) }
-    draw_face(mut f, rect, deskui.button_face(f.style, .Ghost, state, false))
+    draw_face(mut f, control_plate(f.style, rect), deskui.button_face(f.style, .Ghost, state, false))
     let current = active_organization(s)
     let title = "조직 선택"
     let full = "조직 선택"
@@ -105,9 +105,9 @@ priv fn organization_button(mut f: ShellFrame, s: Shell, body: Box, tools: f64) 
     }
     let label = area(x, rect.y, rect.x + rect.w - 20.0 - x, rect.h)
     let ink = if current.is_some() { INK } else { SECONDARY }
-    if suffix.is_empty() { caption(mut f, label, title, 13.0, ink, true, false) }
+    if suffix.is_empty() { caption(mut f, label, title, navigation_size(f.style), ink, true, false) }
     else {
-        caption(mut f, Box { y: rect.y + 1.0, h: 16.0, ..label }, title, 12.0, ink, true, false)
+        caption(mut f, Box { y: rect.y + 1.0, h: 16.0, ..label }, title, navigation_size(f.style, 12.0), ink, true, false)
         caption(mut f, Box { y: rect.y + 16.0, h: 11.0, ..label }, suffix, 10.0, SECONDARY, false, false)
     }
     symbol(mut f, area(rect.x + rect.w - 18.0, rect.y, 12.0, rect.h), "chevron.down", 9.0, SECONDARY)

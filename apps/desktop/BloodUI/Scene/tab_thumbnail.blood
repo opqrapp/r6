@@ -86,7 +86,7 @@ priv fn tab_thumbnail(app: Editor, tab: u64) -> Vec<Draw> needs { GlyphMeasure }
     let box = area(5.0, 33.0, 262.0, height - 38.0)
     fill_shell(mut f, box, ACCENT, 7.0)
     fill_shell(mut f, inset_box(box, 1.5), CANVAS, 5.5)
-    let name = fitted_tab_name(document_name(app.shell, doc), 244.0 * 13.0 / 11.0, 1, false)
+    let name = fitted_tab_name(document_name(app.shell, doc), 244.0, caption_weight(f.style, true), false, 11.0)
     caption(mut f, area(14.0, 40.0, 244.0, 18.0), name, 11.0, INK, true, false)
     let input: view Input = app.docs[index].input
     if tab == app.view_tab {

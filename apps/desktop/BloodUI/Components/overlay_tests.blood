@@ -92,7 +92,7 @@ test "first recorded candidate gets its full key width before the next layout" {
     s.key_draft = .Some(move draft)
     provide { GlyphMeasure } {
         prepare_shortcut_candidate(mut s)
-        let width = GlyphMeasure.caption(std.bytes.of_str("PageDown"), 12.0, 14)
+        let width = GlyphMeasure.caption(std.bytes.of_str("PageDown"), 11.0, caption_weight(.Figma, false))
         assert s.cap_widths.lookup("PageDown") == .Some(std.f64.ceil(width) + 8.0)
         assert s.cap_widths.lookup("⌃").is_some()
         assert s.cap_widths.lookup("row:⌘O").is_none()
@@ -109,7 +109,7 @@ test "large shortcut catalogs retain measured keys across layouts" {
     provide { GlyphMeasure } {
         prepare_shortcut_caps(mut s)
         assert s.cap_widths.len() > 512
-        measure_caps(mut s.cap_widths, "Return")
+        measure_caps(mut s.cap_widths, "Return", s.theme.style)
         prepare_shortcut_caps(mut s)
         assert s.cap_widths.lookup("Return").is_some()
     }
@@ -126,7 +126,7 @@ test "recording measures labels and the candidate and keeps special keys inside 
         draft.stroke = ShortcutStroke { key: "\r", mods: 15 }
         s.key_draft = .Some(move draft)
         prepare_shortcut_caps(mut s)
-        let exact = GlyphMeasure.caption(std.bytes.of_str("Return"), 12.0, 14)
+        let exact = GlyphMeasure.caption(std.bytes.of_str("Return"), 11.0, caption_weight(.Figma, false))
         assert s.cap_widths.lookup("Return") == .Some(std.f64.ceil(exact) + 8.0)
     }
     let f = ShellFrame {}
@@ -135,7 +135,7 @@ test "recording measures labels and the candidate and keeps special keys inside 
     let edge = 20.0
     for draw in f.draws {
         if draw.text.is_empty() { continue }
-        assert draw.face == 14 && draw.rect.x >= edge && draw.rect.x + draw.rect.w <= 140.01
+        assert draw.face == caption_weight(.Figma, false) && draw.rect.x >= edge && draw.rect.x + draw.rect.w <= 140.01
         count += 1
         edge = draw.rect.x + draw.rect.w
     }

@@ -26,7 +26,9 @@ test "moving between adjacent split buttons hides the old hint and rejects its l
         assert !track_controls(mut app, x + 1.0, y, false)
         assert app.shell.pointer.hint_width > 0.0
         draw_control_hint(mut out, app, [])
-        assert out.len() == 3 && out[2].text == "오른쪽으로 분할"
+        assert out.len() == 2 && out[1].text == "오른쪽으로 분할"
+        assert out[0].color == UI3_MENU_SURFACE && out[0].rect.h == 24.0 && out[0].radius == 5.0
+        assert out[1].color == UI3_MENU_INK && out[1].rect.x == out[0].rect.x + 8.0
 
         assert track_controls(mut app, next, y, false)
         assert !reveal_control_hint(mut app, x, y)
@@ -34,7 +36,7 @@ test "moving between adjacent split buttons hides the old hint and rejects its l
         assert reveal_control_hint(mut app, next, y)
         let second = Vec.new<Draw>()
         draw_control_hint(mut second, app, [])
-        assert second.len() == 3 && second[2].text == "아래로 분할"
+        assert second.len() == 2 && second[1].text == "아래로 분할"
 
         assert track_controls(mut app, -1.0, -1.0, false)
         assert !reveal_control_hint(mut app, next, y)
@@ -90,7 +92,7 @@ test "each visible workspace button reveals a hint and clears it over the editor
             assert reveal_control_hint(mut app, x, y)
             let out = Vec.new<Draw>()
             draw_control_hint(mut out, app, [])
-            assert out.len() == 3 && !out[2].text.is_empty()
+            assert out.len() == 2 && !out[1].text.is_empty()
             assert track_controls(mut app, app.bounds.x + 40.0, app.bounds.y + 50.0, false)
             assert app.shell.pointer.hint_width == 0.0 && app.shell.pointer.help.is_empty()
             checked += 1
@@ -126,7 +128,7 @@ test "explorer creation hints identify the destination on hover and keyboard foc
             let focused = shell_frame(app.shell, app.width, app.height)
             let out = Vec.new<Draw>()
             draw_control_hint(mut out, app, focused.parts)
-            assert out.len() == 3 && out[2].text == expected
+            assert out.len() == 2 && out[1].text == expected
             checked += 1
         }
         assert checked == 5

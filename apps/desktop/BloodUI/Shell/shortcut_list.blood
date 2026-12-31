@@ -28,13 +28,16 @@ priv fn shortcut_symbols(value: str) -> Vec<str> {
     keys
 }
 
-// Measure the same 12pt medium system face used for drawing. Cache the
-// individual key names across recording attempts.
-priv fn measure_caps(mut widths: Map<str, f64>, value: str) needs { GlyphMeasure } {
+priv fn keycap_weight(style: deskui.ThemeStyle) -> u64 {
+    if style == .Figma { caption_weight(style, false) } else { 14 }
+}
+
+// Cache individual key names across recording attempts.
+priv fn measure_caps(mut widths: Map<str, f64>, value: str, style: deskui.ThemeStyle) needs { GlyphMeasure } {
     let symbols = shortcut_symbols(value)
     for key in symbols {
         if widths.lookup(key).is_some() { continue }
-        let measured = GlyphMeasure.caption(std.bytes.of_str(key), 12.0, 14)
+        let measured = GlyphMeasure.caption(std.bytes.of_str(key), command_key_size(style), keycap_weight(style))
         widths.insert(key.clone(), std.f64.max(18.0, std.f64.ceil(measured) + 8.0))
     }
 }
@@ -48,7 +51,7 @@ priv fn prepare_shortcut_caps(mut s: Shell) needs { GlyphMeasure } {
         if item.label.is_empty() { continue }
         let id = "row:${item.label}"
         if s.cap_widths.lookup(id).is_some() { continue }
-        let width = GlyphMeasure.caption(std.bytes.of_str(item.label), 12.0, 0)
+        let width = GlyphMeasure.caption(std.bytes.of_str(item.label), command_key_size(s.theme.style), caption_weight(s.theme.style, false))
         s.cap_widths.insert(id.clone(), std.f64.ceil(width) + 1.0)
     }
     prepare_shortcut_candidate(mut s)
@@ -57,7 +60,7 @@ priv fn prepare_shortcut_caps(mut s: Shell) needs { GlyphMeasure } {
 priv fn prepare_shortcut_candidate(mut s: Shell) needs { GlyphMeasure } {
     if !editing_shortcut(s) { return }
     let label = recorded_label(s)
-    measure_caps(mut s.cap_widths, label)
+    measure_caps(mut s.cap_widths, label, s.theme.style)
 }
 
 priv fn shortcut_caps(mut f: ShellFrame, r: Box, value: str, measured: Map<str, f64>) {
@@ -80,7 +83,7 @@ priv fn shortcut_caps(mut f: ShellFrame, r: Box, value: str, measured: Map<str, 
         face.radius *= scale.to_f32()
         draw_face(mut f, box, face)
         let label = area(x, box.y + scale, w, h)
-        caption_face(mut f, label, keys[i], std.f64.max(1.0, 12.0 * scale), INK, 14, true)
+        caption_face(mut f, label, keys[i], std.f64.max(1.0, command_key_size(f.style) * scale), INK, keycap_weight(f.style), true)
         x += w + 3.0 * scale
     }
 }
@@ -118,7 +121,7 @@ priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
                 else if s.key_filter.starts_with("@command:") && !s.key_results.is_empty() {
                     s.key_items[s.key_results[0]].title.clone()
                 } else { s.key_filter.clone() }
-    caption(mut f, field, title, 12.0, if empty { SECONDARY } else { INK }, false, false)
+    caption(mut f, field, title, command_key_size(f.style), if empty { SECONDARY } else { INK }, false, false)
 }
 
 priv fn shortcut_title_actions(mut f: ShellFrame, s: Shell, r: Box, end: f64, y: f64) -> f64 {
@@ -198,7 +201,7 @@ priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
     let body = shortcut_table(r)
     let lines = shortcut_lines(s)
     if lines.is_empty() {
-        caption(mut f, area(body.x, body.y + 10.0, body.w, 24.0), "일치하는 단축키가 없습니다.", 12.0, SECONDARY, false, true)
+        caption(mut f, area(body.x, body.y + 10.0, body.w, 24.0), "일치하는 단축키가 없습니다.", command_key_size(f.style), SECONDARY, false, true)
         return
     }
     // Headings are taller than commands. Use the last page for a stable thumb size.

@@ -36,30 +36,33 @@ priv fn describe_open_tabs(mut app: Editor) {
 priv fn measure_pane_list(mut list: PaneList, nested: bool, width: f64, height: f64, available: f64) needs { GlyphMeasure } {
     if list.rows.is_empty() || list.measured == list.offset { return }
     let end = pane_list_end(list, height)
+    let size = list.style.font_size().to_f64()
+    let face = caption_weight(list.style, false)
+    let padding = 2.0 * pane_menu_metrics(list.style).x
     let scrolling = end < list.rows.len() || list.offset > 0
     let reserve = nested
     let natural = if nested { 154.0 } else { 198.0 }
     for i in list.offset..end {
         if !list.rows[i].key.is_empty() {
-            let key = GlyphMeasure.caption(std.bytes.of_str(list.rows[i].key), 13.0, 0)
+            let key = GlyphMeasure.caption(std.bytes.of_str(list.rows[i].key), size, face)
             list.rows[i].key_width = std.f64.ceil(key) + 2.0
         }
         let row: view PaneItem = list.rows[i]
         reserve = reserve || row.child
         if !scrolling {
-            let text = GlyphMeasure.caption(std.bytes.of_str(row.title), 13.0, 0)
+            let text = GlyphMeasure.caption(std.bytes.of_str(row.title), size, face)
             if !row.detail.is_empty() {
-                text = std.f64.max(text, GlyphMeasure.caption(std.bytes.of_str(row.detail), 11.0, 0))
+                text = std.f64.max(text, GlyphMeasure.caption(std.bytes.of_str(row.detail), 11.0, face))
             }
-            natural = std.f64.max(natural, 12.0 + pane_item_lead(row) + text + pane_item_trail(row))
+            natural = std.f64.max(natural, padding + 2.0 + pane_item_lead(row) + text + pane_item_trail(row))
         }
     }
     let limit = std.f64.min(pane_list_limit(width, reserve), available)
     list.width = if scrolling { limit } else { std.f64.min(std.f64.ceil(natural), limit) }
     for i in list.offset..end {
         let row: view PaneItem = list.rows[i]
-        let room = list.width - 10.0 - pane_item_lead(row) - pane_item_trail(row)
-        let visible = fitted_tab_name(row.title, room, 0, true)
+        let room = list.width - padding - pane_item_lead(row) - pane_item_trail(row)
+        let visible = fitted_tab_name(row.title, room, face, true, size)
         list.rows[i].visible = move visible
     }
     list.measured = list.offset
@@ -76,7 +79,8 @@ priv fn prepare_pane_menu(mut app: Editor) needs { GlyphMeasure } {
     let frame = shell_frame(app.shell, app.width, app.height)
     for h in frame.hits {
         if h.op != .PaneItem || h.b != .None || h.a != value_arg(app.shell.menu.main.index) { continue }
-        let available = std.f64.max(h.rect.x, app.width - h.rect.x - h.rect.w) - 11.0
+        let offset = pane_menu_metrics(app.shell.menu.child.style).child_offset
+        let available = std.f64.max(h.rect.x, app.width - h.rect.x - h.rect.w) - 8.0 - offset
         measure_pane_list(mut app.shell.menu.child, true, app.width, app.height, std.f64.max(1.0, available))
         break
     }

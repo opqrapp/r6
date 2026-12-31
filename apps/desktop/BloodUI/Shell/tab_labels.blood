@@ -1,6 +1,6 @@
 namespace outline
 
-priv struct TabTitle { full: str, visible: str, width: f64, selected: bool, middle: bool }
+priv struct TabTitle { full: str, visible: str, width: f64, face: u64, size: f64, middle: bool }
 
 priv fn tab_counts(s: Shell) -> Map<str, u64> {
     let counts = Map.new<str, u64>()
@@ -41,8 +41,8 @@ priv fn title_width(w: f64) -> f64 {
 
 // Walk whole graphemes. A filename containing decomposed Hangul or emoji
 // must remain valid when the central path or the tail is elided.
-priv fn fitted_tab_name(name: str, width: f64, face: u64, middle: bool) -> str needs { GlyphMeasure } {
-    if GlyphMeasure.caption(std.bytes.of_str(name), 13.0, face) <= width { return name.clone() }
+priv fn fitted_tab_name(name: str, width: f64, face: u64, middle: bool, size: f64) -> str needs { GlyphMeasure } {
+    if GlyphMeasure.caption(std.bytes.of_str(name), size, face) <= width { return name.clone() }
     let head = 0u64
     let tail = name.len()
     let count = 0u64
@@ -52,7 +52,7 @@ priv fn fitted_tab_name(name: str, width: f64, face: u64, middle: bool) -> str n
         else { head = std.text.next_grapheme(name, head) }
         count += 1
         let next = splice_bytes(name, (head, tail), "…")
-        if GlyphMeasure.caption(std.bytes.of_str(next), 13.0, face) > width {
+        if GlyphMeasure.caption(std.bytes.of_str(next), size, face) > width {
             // A middle-truncated title needs room for both ends.
             if middle && count <= 2 { return "…" }
             break
@@ -68,22 +68,28 @@ priv fn prepare_tab_titles(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure
     if frame.strips.is_empty() || s.gallery.active || s.menu.mode != .Idle { return }
     let labels = Map.new<u64, TabTitle>()
     for p in frame.parts {
-        if p.role != TAB_ITEM || p.op != .SelectTab { continue }
-        let .Some((i, j)) = tab_location(s, arg_value(p.a)) else { continue }
-        let doc = s.panes[i].tabs[j].document
-        let .Some(index) = entry_index(s.catalog, doc) else { continue }
-        let entry: view Entry = s.catalog.entries[index]
+        if p.role != TAB_ITEM { continue }
+        let middle = false
+        let preview = 0u64
+        if p.op == .SelectTab {
+            let .Some((i, j)) = tab_location(s, arg_value(p.a)) else { continue }
+            let doc = s.panes[i].tabs[j].document
+            let .Some(index) = entry_index(s.catalog, doc) else { continue }
+            let entry: view Entry = s.catalog.entries[index]
+            middle = (frame.name_counts.lookup(entry.name) ?? 0) > 1
+            preview = s.panes[i].preview
+        } else if p.op != .Submit { continue }
         let width = title_width(p.w)
-        // A root document can have duplicate tabs even when its path equals its name.
-        let middle = (frame.name_counts.lookup(entry.name) ?? 0) > 1
+        let face = tab_caption_face(frame.style, arg_value(p.a), preview, p.selected)
+        let size = frame.style.font_size().to_f64()
         if s.tab_titles.remove(arg_value(p.a)) is .Some(old) {
-            if old.full == p.label && old.width == width && old.selected == p.selected && old.middle == middle {
+            if old.full == p.label && old.width == width && old.face == face && old.size == size && old.middle == middle {
                 labels.insert(arg_value(p.a), move old)
                 continue
             }
         }
-        let visible = fitted_tab_name(p.label, width, flag(p.selected), middle)
-        labels.insert(arg_value(p.a), TabTitle { full: p.label.clone(), visible, width, selected: p.selected, middle })
+        let visible = fitted_tab_name(p.label, width, face, middle, size)
+        labels.insert(arg_value(p.a), TabTitle { full: p.label.clone(), visible, width, face, size, middle })
     }
     s.tab_titles = move labels
 }

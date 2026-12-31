@@ -47,10 +47,16 @@ priv fn tab_close(mut f: ShellFrame, tab: Tab, r: Box, center: f64) {
     part(mut f, Hit { rect, op, a: value_arg(tab.id) }, "탭 닫기", BUTTON, false, true)
 }
 
+priv fn tab_caption_face(style: deskui.ThemeStyle, tab: u64, preview: u64, current: bool) -> u64 {
+    if tab == 0 || tab == preview { return 16 + flag(current) }
+    caption_weight(style, current)
+}
+
 priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, r: Box, center: f64) {
     let current = tab.id == p.tab
     let hover = over_control(f, r)
-    let plate = area(r.x + 2.0, center - 14.0, r.w - 4.0, 28.0)
+    let h = if f.style == .Figma { 24.0 } else { 28.0 }
+    let plate = area(r.x + 2.0, center - h * 0.5, r.w - 4.0, h)
     let state: deskui.TabState = if !current { .Unselected } else if p.id == s.active { .Active } else { .Inactive }
     let tab_face = deskui.tab_face(f.style, state, contact(f, r))
     if !current || f.style != .MacOS { draw_face(mut f, plate, tab_face) }
@@ -60,13 +66,16 @@ priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, r: Box, cente
     part(mut f, Hit { rect: r, op, a: value_arg(tab.id) }, name, TAB_ITEM, current, true)
     let color = view_tone(tab_face.ink)
     let lead = if r.w < 130.0 { 6.0 } else { 11.0 }
-    let title = area(r.x + lead + 2.0, center - 9.0, title_width(r.w), 18.0)
+    let height = if f.style == .Figma { 16.0 } else { 18.0 }
+    let title = area(r.x + lead + 2.0, center - height * 0.5, title_width(r.w), height)
+    let face = tab_caption_face(f.style, tab.id, p.preview, current)
+    let size = f.style.font_size().to_f64()
     if s.tab_titles.get_view(tab.id) is .Some(label) {
-        if label.full == name && label.width == title.w && label.selected == current { name = label.visible.clone() }
+        if label.full == name && label.width == title.w && label.face == face && label.size == size {
+            name = label.visible.clone()
+        }
     }
-    // Italicize the whole preview title, including Hangul fallback runs.
-    let face = if tab.id == 0 || tab.id == p.preview { 16u64 } else { 0u64 }
-    caption_face(mut f, title, name, 13.0, color, face + flag(current), false)
+    caption_face(mut f, title, name, size, color, face, false)
     if r.w >= 85.0 && (current || hover) { tab_close(mut f, tab, r, center) }
 }
 
@@ -74,7 +83,7 @@ priv fn pane_tabs(mut f: ShellFrame, s: Shell, p: Pane, strip: Box) {
     let range = tab_range(p, strip)
     let center = strip.y + strip.h * 0.5
     if strip.y != 0.0 {
-        fill_shell(mut f, strip, FOOTER, 0.0)
+        fill_shell(mut f, strip, if f.style == .Figma { BROWSE_SIDE } else { FOOTER }, 0.0)
         fill_shell(mut f, area(strip.x, strip.y + strip.h - 1.0, strip.w, 1.0), BORDER, 0.0)
     }
     f.strips.push(Hit { rect: strip, op: .Idle, a: value_arg(p.id) })

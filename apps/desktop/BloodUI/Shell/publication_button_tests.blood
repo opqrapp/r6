@@ -22,7 +22,7 @@ test "the active content header ends with an icon-only publication control at ev
             for d in f.draws {
                 assert d.text != "웹 게시" && d.text != "게시 중"
                 if d.symbol == "globe" {
-                    assert within(anchor, d.rect.x, d.rect.y) && (!live || d.color == ACCENT)
+                    assert within(anchor, d.rect.x, d.rect.y) && (!live || d.color == BROWSE_SELECTED)
                     globe = true
                 }
             }

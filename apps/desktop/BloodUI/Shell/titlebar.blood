@@ -4,14 +4,16 @@ priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
     let rect = hit.rect
     let face = deskui.button_face(f.style, .Ghost, contact(f, rect), on)
     draw_face(mut f, inset_box(rect, 1.0), face)
-    symbol(mut f, rect, icon, size, view_tone(face.ink))
+    symbol(mut f, rect, icon, size, if on && f.style == .Figma { BROWSE_SELECTED } else { view_tone(face.ink) })
     part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true)
 }
 
 priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     let end = body.x + body.w
     fill_shell(mut f, area(0.0, 0.0, width, TITLE_BAR_HEIGHT), BROWSE_SIDE, 0.0)
-    fill_shell(mut f, area(body.x, 0.0, end - body.x, TITLE_BAR_HEIGHT - 1.0), FOOTER, 0.0)
+    if f.style != .Figma {
+        fill_shell(mut f, area(body.x, 0.0, end - body.x, TITLE_BAR_HEIGHT - 1.0), FOOTER, 0.0)
+    }
     fill_shell(mut f, area(body.x, TITLE_BAR_HEIGHT - 1.0, end - body.x, 1.0), BORDER, 0.0)
     if body.x > 0.0 { fill_shell(mut f, area(body.x - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
     if end < width { fill_shell(mut f, area(end - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
