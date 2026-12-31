@@ -63,7 +63,7 @@ priv fn poll_presence(mut app: Editor, e: Event) -> bool needs { Store } {
         if i == app.active { pointer_location(mut selection, app, e) }
         payload = std.json.encode(selection)
     }
-    let (ok, data) = request(28, doc, 0, payload)
+    let (ok, data) = request(.Presence, doc, .None, payload)
     let peers = Vec.new<PeerSelection>()
     if ok && !data.is_empty() && (try std.json.decode<Vec<PeerSelection>>(data)) is .Ok(next) {
         peers = move next

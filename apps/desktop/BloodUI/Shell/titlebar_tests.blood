@@ -13,20 +13,20 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     assert strip.x == 88.0 && strip.y == 0.0 && strip.w == 723.0 && strip.h == 40.0
     assert shell_hit(frame, 89.0, 20.0).is_none()
     let .Some(tab) = shell_hit(frame, 100.0, 20.0) else { assert false; return }
-    assert tab.op == 126 && tab.rect.x == 92.0 && tab.rect.y == 3.0 && tab.rect.w == 166.0
+    assert tab.op == .SelectTab && tab.rect.x == 92.0 && tab.rect.y == 3.0 && tab.rect.w == 166.0
     let .Some(close) = shell_hit(frame, 246.0, 20.0) else { assert false; return }
-    assert close.op == 101 && close.a == tab.a
+    assert close.op == .CloseTab && close.a == tab.a
     let .Some(split) = shell_hit(frame, 759.0, 20.0) else { assert false; return }
-    assert split.op == 103 && split.a == 0 && split.b == 1
-    for p in frame.parts { assert p.op != 106 && p.op != 120 }
+    assert split.op == .SplitPane && split.a == .Right && split.b == .Value(1)
+    for p in frame.parts { assert p.op != .NewTab && p.op != .TabList }
     let .Some(star) = shell_hit(frame, 844.0, 56.0) else { assert false; return }
-    assert star.op == 110 && star.a == 2
+    assert star.op == .ToggleFavorite && star.a == .Value(2)
     let .Some(completed) = shell_hit(frame, 870.0, 56.0) else { assert false; return }
-    assert completed.op == 590 && completed.b == 1
+    assert completed.op == .ToggleCompleted && completed.b == .Value(1)
     let .Some(account) = shell_hit(frame, 866.0, 20.0) else { assert false; return }
-    assert account.op == 284 && account.rect.x + account.rect.w <= body.w
+    assert account.op == .Account && account.rect.x + account.rect.w <= body.w
     let .Some(panel) = shell_hit(frame, 1098.0, 12.0) else { assert false; return }
-    assert panel.op == 109 && panel.a == 1 && panel.b == 2
+    assert panel.op == .Sidebar && panel.a == .Spaces && panel.b == .HideTool
     let .Some(tree) = frame.tree_body else { assert false; return }
     assert tree.y == strip.y + strip.h
     let centered = for d in frame.draws {
@@ -49,19 +49,19 @@ test "title bar keeps three compact tabs in the two-sidebar search layout" {
     assert move_icon(mut s, 3, true, 0)
     assert open_tab(mut s, 3, 1, false)
     assert open_tab(mut s, 2, 1, true)
-    assert shell_command(mut s, 112, 0, 0)
+    assert shell_command(mut s, .Search, .None, .None)
     let frame = shell_frame(s, 1120.0, 744.0)
     assert frame.strips.len() == 1 && frame.strips[0].rect.w == 579.0
     let .Some(split) = shell_hit(frame, 790.0, 20.0) else { assert false; return }
-    assert split.op == 103 && split.a == 1 && split.b == 1
+    assert split.op == .SplitPane && split.a == .Down && split.b == .Value(1)
     let body = frame.panes[0].rect
     assert body.x == 232.0 && body.w == 656.0 && body.y == 68.0
     for i in 0..3 {
         let x = 236.0 + 164.0 * i.to_f64()
         let .Some(tab) = shell_hit(frame, x + 5.0, 16.0) else { assert false; return }
-        assert tab.op == 126 && tab.rect.x == x && tab.rect.w == 164.0
+        assert tab.op == .SelectTab && tab.rect.x == x && tab.rect.w == 164.0
         let (dest, before, edge) = drop_target(s, 1120.0, 744.0, x + 1.0, 16.0)
-        assert dest == 1 && before == tab.a && edge == 4
+        assert dest == 1 && before == arg_value(tab.a) && edge == 4
     }
 }
 
@@ -69,7 +69,7 @@ test "title bar shares its top row across wide splits and yields to local strips
     let s = shell_fixture()
     s.side_width = 232.0
     s.left = false
-    assert split_pane(mut s, 0)
+    assert split_pane(mut s, .Right)
     let wide = shell_frame(s, 1380.0, 780.0)
     assert wide.strips.len() == 2 && wide.strips[0].rect.h == 40.0
     assert wide.strips[0].rect.w == 484.0 && wide.strips[1].rect.x == 577.0
@@ -96,38 +96,38 @@ test "account popup keeps app and appearance actions isolated from editor hits" 
     let s = shell_fixture()
     s.account_menu = 1
     let home = shell_frame(s, 1120.0, 744.0)
-    assert home.parts.len() == 2 && home.parts[0].op == 109 && home.parts[0].a == 6
-    assert home.parts[1].op == 284 && home.parts[1].a == 2
+    assert home.parts.len() == 2 && home.parts[0].op == .Sidebar && home.parts[0].a == .Settings
+    assert home.parts[1].op == .Account && home.parts[1].a == .AccountAppearance
     assert shell_hit(home, 96.0, 20.0).is_none()
     s.account_menu = 2
     let theme = shell_frame(s, 1120.0, 744.0)
     assert theme.parts.len() == 4 && theme.parts[1].selected
     for mode in 0..3 {
         let part = theme.parts[mode + 1]
-        assert part.role == RADIO && part.op == 118 && part.a == 20 + mode
+        assert part.role == RADIO && part.op == .Setting && part.a == theme_arg(mode)
     }
 }
 
 test "title bar opening a document after splitting reuses its tab in the original pane" {
     let s = shell_fixture()
-    assert shell_command(mut s, 100, 3, 0)
+    assert shell_command(mut s, .OpenDocument, .Value(3), .None)
     let original = current_tab(s)
-    assert shell_command(mut s, 100, 2, 0)
-    assert shell_command(mut s, 103, 0, 0)
+    assert shell_command(mut s, .OpenDocument, .Value(2), .None)
+    assert shell_command(mut s, .SplitPane, .Right, .None)
     let copy = current_tab(s)
     assert s.active != 1 && tab_count(s) == 3
-    assert shell_command(mut s, 100, 3, 0)
+    assert shell_command(mut s, .OpenDocument, .Value(3), .None)
     assert current_tab(s) == original && s.active == 1 && tab_count(s) == 3
     assert s.panes[1].tab == copy && s.panes[1].document == 2
 }
 
 test "title bar nested pane limits reserve every column before falling back to compact mode" {
     let s = shell_fixture()
-    assert split_pane(mut s, 0)
+    assert split_pane(mut s, .Right)
     let minimum = area(0.0, 40.0, 790.0, 400.0)
-    assert !can_split(s, minimum, 0)
-    assert can_split(s, Box { w: 1100.0, ..minimum }, 0)
-    assert split_pane(mut s, 0)
+    assert !can_split(s, minimum, .Right)
+    assert can_split(s, Box { w: 1100.0, ..minimum }, .Right)
+    assert split_pane(mut s, .Right)
     let nodes = split_geometry(s, minimum)
     assert nodes.len() == 5
     for item in nodes {
@@ -147,7 +147,7 @@ test "space title and commands share one row below the traffic lights" {
         s.side_width = width
         let frame = shell_frame(s, 1120.0, 744.0)
         let .Some(tree) = frame.tree_body else { assert false; return }
-        let add = tree_row(frame, 155, 0)
+        let add = tree_row(frame, .NewWorkspace, 0)
         assert add.y + add.h <= tree.y && tree.y + tree.h == 715.0
         assert tree.y == 72.0 && add.y == 44.0
         let title = for d in frame.draws {
@@ -155,19 +155,19 @@ test "space title and commands share one row below the traffic lights" {
         } else { false }
         assert title
         let .Some(hit) = shell_hit(frame, add.x + 10.0, add.y + 12.0) else { assert false; return }
-        assert hit.op == 155 && control_help(s, hit) == "새 워크스페이스"
+        assert hit.op == .NewWorkspace && control_help(s, hit) == "새 워크스페이스"
         let wide = width == DEFAULT_SPACE_WIDTH
         let .Some(edge) = shell_hit(frame, add.x + add.w - 1.0, add.y + 12.0) else { assert false; return }
-        assert edge.op == 155
+        assert edge.op == .NewWorkspace
         let labelled = for p in frame.parts {
-            if p.op == 155 { break p.label == "새 워크스페이스" }
+            if p.op == .NewWorkspace { break p.label == "새 워크스페이스" }
         } else { false }
         assert labelled
         let text = false
         let icon = false
-        for h in frame.hits { assert h.op != 112 && h.op != 715 && h.op != 716 }
+        for h in frame.hits { assert h.op != .Search && command_code(h.op) != 715 && command_code(h.op) != 716 }
         for p in frame.parts {
-            if p.y == add.y { assert p.op != 115 && p.op != 671 && p.op != 595 }
+            if p.y == add.y { assert p.op != .NewDocument && p.op != .SpaceNewDocument && p.op != .RevealDocument }
         }
         for d in frame.draws {
             if d.text == "＋ 새 워크스페이스" { text = true }
@@ -185,12 +185,12 @@ test "a narrow mirrored tree leaves the account controls and traffic lights acce
     s.catalog.synced = true
     let frame = shell_frame(s, 500.0, 540.0)
     let .Some(panel) = frame.explorer else { assert false; return }
-    let share = tree_row(frame, 109, 8)
-    let account = tree_row(frame, 284, 0)
+    let share = tree_row(frame, .Sidebar, 8)
+    let account = tree_row(frame, .Account, 0)
     assert share.x >= 88.0 && share.x + share.w <= account.x
     assert account.x + account.w < panel.x
     let .Some(hit) = shell_hit(frame, account.x + 17.0, account.y + 17.0) else { assert false; return }
-    assert hit.op == 284
+    assert hit.op == .Account
     let popup = account_bounds(s, pane_bounds(s, 500.0, 540.0))
     assert popup.x >= 0.0 && popup.x + popup.w <= panel.x
 }

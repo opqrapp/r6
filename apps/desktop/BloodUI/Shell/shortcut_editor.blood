@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn editing_shortcut(s: Shell) -> bool {
-    s.sidebar == 14 && s.key_row < s.key_items.len() && s.recording && s.key_mode == 262
+    s.sidebar == 14 && s.key_row < s.key_items.len() && s.recording && s.key_mode == .ChangeShortcut
 }
 
 priv fn recorded_label(s: Shell) -> str {
@@ -56,14 +56,14 @@ priv fn shortcut_editor(mut f: ShellFrame, s: Shell, r: Box) {
     shortcut_feedback(mut f, s, area(left, y + 34.0, w, 34.0))
     if s.key_paused {
         let resume = area(caps.x + caps.w - 92.0, y, 90.0, 30.0)
-        dialog_button(mut f, Hit { rect: resume, op: 269, a: s.key_row, b: 13 }, "다시 기록", true)
+        dialog_button(mut f, Hit { rect: resume, op: .ShortcutOptions, a: value_arg(s.key_row), b: .ResumeShortcut }, "다시 기록", true)
     }
-    dialog_button(mut f, Hit { rect: area(right - 140.0, y, 66.0, 30.0), op: 132 }, "취소", true)
+    dialog_button(mut f, Hit { rect: area(right - 140.0, y, 66.0, 30.0), op: .CancelShortcut }, "취소", true)
     let save = area(right - 66.0, y, 66.0, 30.0)
     if !shortcut_save_enabled(s) {
-        font_button(mut f, Hit { rect: save, op: 128 }, "저장", false)
+        font_button(mut f, Hit { rect: save, op: .Submit }, "저장", false)
     } else {
-        dialog_button(mut f, Hit { rect: save, op: 269, a: s.key_row, b: 12 }, "저장", true)
+        dialog_button(mut f, Hit { rect: save, op: .ShortcutOptions, a: value_arg(s.key_row), b: .SaveShortcut }, "저장", true)
     }
 }
 
@@ -84,7 +84,7 @@ priv fn shortcut_feedback(mut f: ShellFrame, s: Shell, box: Box) {
         if !edit.preview.link.is_empty() && !edit.preview.query.is_empty() {
             let link = area(box.x, box.y + box.h, box.w, 21.0)
             caption(mut f, link, edit.preview.link, 12.0, ACCENT, false, false)
-            part(mut f, Hit { rect: link, op: 269, a: s.key_row, b: 14 }, edit.preview.link, BUTTON, false, true)
+            part(mut f, Hit { rect: link, op: .ShortcutOptions, a: value_arg(s.key_row), b: .ShowConflicts }, edit.preview.link, BUTTON, false, true)
         }
     }
     let lines = shortcut_error_lines(text, box.w)

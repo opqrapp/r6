@@ -7,7 +7,7 @@ priv fn toward_pane_child(frame: ShellFrame, old: ControlPointer, x: f64, y: f64
     let first: Option<Box> = .None
     let bottom = 0.0f64
     for h in frame.hits {
-        if h.op != 611 || h.b != 1 { continue }
+        if h.op != .PaneItem || h.b != .ChildMenu { continue }
         if first.is_none() { first = .Some(h.rect) }
         bottom = h.rect.y + h.rect.h
     }
@@ -30,13 +30,13 @@ priv fn track_pane_menu(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     let previous = std.mem.replace(mut app.shell.pointer, ControlPointer { x, y, down })
     app.shell.menu.deferred = false
     if hit is .Some(h) {
-        if expanded && h.b == 0 && h.a != before && !down &&
+        if expanded && h.b == .None && h.a != value_arg(before) && !down &&
            toward_pane_child(frame, previous, x, y) {
             app.shell.menu.deferred = true
             return false
         }
-        let _ = pane_menu_select(mut app.shell, h.a, h.b == 1, true)
-        if h.b == 0 { app.shell.menu.child.index = u64.MAX }
+        let _ = pane_menu_select(mut app.shell, arg_value(h.a), h.b == .ChildMenu, true)
+        if h.b == .None { app.shell.menu.child.index = u64.MAX }
     } else {
         app.shell.menu.child.index = u64.MAX
         if !expanded { app.shell.menu.main.index = u64.MAX }
@@ -50,6 +50,6 @@ priv fn track_pane_menu(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
 @export("hg_pane_menu_state")
 pub fn pane_menu_state(h: u64) -> u64 {
     std.hot.try_with_box<Editor, u64>(h) { app =>
-        if app.shell.menu.mode == 0 { 0 } else if app.shell.menu.deferred { 2 } else { 1 }
+        if app.shell.menu.mode == .Idle { 0 } else if app.shell.menu.deferred { 2 } else { 1 }
     } ?? 0
 }

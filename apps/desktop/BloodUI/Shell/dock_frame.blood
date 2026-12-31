@@ -81,7 +81,7 @@ priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
     let sync = area(width - right - 31.0, y + 4.0, 25.0, 22.0)
     save_button(mut f, s.save, save)
     symbol(mut f, sync, if s.catalog.synced { "icloud" } else { "desktopcomputer" }, 16.0, SECONDARY)
-    part(mut f, Hit { rect: sync, op: 145, a: 2 }, "동기화", BUTTON, false, true)
+    part(mut f, Hit { rect: sync, op: .Sync, a: .ConfigureSync }, "동기화", BUTTON, false, true)
     area(left + 6.0, y + 1.0, save.x - left - 12.0, 28.0)
 }
 
@@ -99,14 +99,14 @@ priv fn workspace_button(mut f: ShellFrame, x: f64, y: f64, end: f64, slot: f64)
     // Leave room for the panel title after reserving refresh, close and optional restore.
     if end - x < PANEL_TEXT_X + 38.0 + width {
         let rect = area(end - slot, y, slot, 24.0)
-        panel_button(mut f, Hit { rect, op: 155 }, "macwindow.badge.plus", label, 15.0)
+        panel_button(mut f, Hit { rect, op: .NewWorkspace }, "macwindow.badge.plus", label, 15.0)
         return rect.x
     }
     let rect = area(end - width, y, width, 24.0)
     let hovered = over_control(f, rect)
     if hovered { fill_shell(mut f, inset_box(rect, 2.0), BROWSE_PICK, 4.0) }
     caption(mut f, rect, "＋ 새 워크스페이스", PANEL_BODY_SIZE, BROWSE_INK, false, true)
-    part(mut f, Hit { rect, op: 155 }, label, BUTTON, false, true)
+    part(mut f, Hit { rect, op: .NewWorkspace }, label, BUTTON, false, true)
     rect.x
 }
 
@@ -122,14 +122,14 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
     let end = r.x + r.w - PANEL_INSET - slot
     let close = area(end, y, slot, 24.0)
     let tool = mode <= 6
-    let hit = Hit { rect: close, op: 109, a: if tool { mode } else { 0 }, b: if tool { 2 } else { 0 } }
+    let hit = Hit { rect: close, op: .Sidebar, a: if tool { tool_arg(mode) } else { .CloseSidebar }, b: if tool { .HideTool } else { .ToggleTool } }
     panel_button(mut f, hit, "xmark", if mode == 3 { "검색 닫기" } else { "패널 닫기" }, 12.0)
     let title = side_title(mode)
     if tool {
         if can_restore_tool(s, mode) {
             end -= slot
             let rect = area(end, y, slot, 24.0)
-            panel_button(mut f, Hit { rect, op: 109, a: mode, b: 3 }, "rectangle.split.1x2", "복원", 14.0)
+            panel_button(mut f, Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .RestoreTool }, "rectangle.split.1x2", "복원", 14.0)
         }
         if mode == 3 {
             if !s.find.history {
@@ -142,24 +142,24 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
         }
         if mode == 4 {
             let id = for row in s.organizations {
-                if row.op == 154 { break row.a }
+                if row.op == .NewOrganization { break arg_value(row.a) }
             } else { 0u64 }
             end -= 24.0
             let add = area(end, y, 24.0, 24.0)
             symbol(mut f, add, "plus", 13.0, BROWSE_NOTE)
-            part(mut f, Hit { rect: add, op: 154, a: id }, "조직 만들기", BUTTON, false, id != 0)
+            part(mut f, Hit { rect: add, op: .NewOrganization, a: value_arg(id) }, "조직 만들기", BUTTON, false, id != 0)
         }
         if mode == 4 || (mode == 1 && explorer_library(s)) {
             end -= slot
             let rect = area(end, y, slot, 24.0)
-            let refresh = if mode == 1 { Hit { rect, op: 146 } } else { Hit { rect, op: 109, a: mode, b: 1 } }
+            let refresh = if mode == 1 { Hit { rect, op: .Refresh } } else { Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .ShowTool } }
             panel_button(mut f, refresh, "arrow.clockwise", "새로고침", 14.0)
         }
         if mode == 1 && explorer_library(s) {
             end = workspace_button(mut f, r.x, y, end, slot)
         }
         let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, 24.0)
-        part(mut f, Hit { rect, op: 500, a: mode, b: 1 }, title, BUTTON, true, true)
+        part(mut f, Hit { rect, op: .DockTool, a: tool_arg(mode), b: .ShowTool }, title, BUTTON, true, true)
     }
     let icon = if mode == 1 { "" } else { dock_symbol(mode) }
     panel_heading(mut f, r, end, icon, title)
@@ -237,7 +237,7 @@ priv fn draw_stack(mut f: ShellFrame, s: Shell, width: f64, body: Box, other: bo
         let rect = area(x, y, w, heights[i])
         if mode == 1 { f.explorer = .Some(rect) }
         if mode == s.sidebar { f.side = .Some(rect) }
-        f.tools.push(Hit { rect, op: 0, a: mode, b: flag(other) })
+        f.tools.push(Hit { rect, op: .Idle, a: value_arg(mode), b: value_arg(flag(other)) })
         f.group = 10 + mode
         draw_sidebar(mut f, s, rect, mode)
         y += heights[i]
@@ -246,12 +246,12 @@ priv fn draw_stack(mut f: ShellFrame, s: Shell, width: f64, body: Box, other: bo
         fill_shell(mut f, grip, BROWSE_SIDE, 0.0)
         fill_shell(mut f, area(x, y + 3.0, w, 1.0), BROWSE_LINE, 0.0)
         fill_shell(mut f, area(x + w * 0.5 - 14.0, y + 2.0, 28.0, 3.0), MUTED, 1.5)
-        f.hits.push(Hit { rect: grip, op: 501, a: mode, b: parts[i + 1].mode })
+        f.hits.push(Hit { rect: grip, op: .DockDivider, a: tool_arg(mode), b: tool_arg(parts[i + 1].mode) })
         y += 7.0
     }
     let edge = if left { w - 0.5 } else { width - w - 0.5 }
     fill_shell(mut f, area(edge, bounds.y, 1.0, bounds.h), if s.theme.contrast { BORDER } else { BROWSE_LINE }, 0.0)
-    f.hits.push(Hit { rect: area(edge - 3.0, bounds.y, 7.0, bounds.h), op: 125, b: flag(other) })
+    f.hits.push(Hit { rect: area(edge - 3.0, bounds.y, 7.0, bounds.h), op: .ResizeSidebar, b: if other { .OtherDock } else { .None } })
 }
 
 priv fn draw_dock_preview(mut f: ShellFrame, r: Box) {

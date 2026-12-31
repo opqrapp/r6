@@ -34,7 +34,7 @@ priv fn exercise_registration(mut b: Backend)
     rebuild_choices(mut b)?
     let key = space_handle(mut b, copy.requestID)
     assert b.spaces[space_index(b, key)?].remote.is_empty()
-    assert (try call_desktop(mut b, 644, key, 1)) is .Err(_)
+    assert (try call_desktop(mut b, .StartSpacePreview, key, .Value(1))) is .Err(_)
     assert read_registration(copy)?.0.is_none()
     let resumed = resume_registration(b.api, b.profile, copy)?
     assert registered.id == resumed.id
@@ -43,7 +43,7 @@ priv fn exercise_registration(mut b: Backend)
     assert binding.workspace == registered.id && first.1.is_some()
     let again = resume_registration(b.api, b.profile, copy)?
     assert again.id == registered.id && read_registration(copy)? == first
-    let result = admin_request(mut b, 162, key, "")?
+    let result = admin_request(mut b, .OpenWorkspace, key, "")?
     assert result.switched && current_space(b)?.remote == registered.id
     let count = 0u64
     for space in b.spaces {

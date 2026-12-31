@@ -1,111 +1,118 @@
 namespace outline
 
 // Stable command IDs are part of the saved settings and @command: searches.
-priv fn shortcut_id(op: u64, a: u64) -> str {
-    if op == 631 { return "file.chooseFile" }
-    if op == 140 { return "save:" }
-    if op == 141 { return "saveAs:" }
-    if op == 590 { return "view.toggleCompletedRows" }
-    if op == 591 && a == 0 { return "selection.selectWord" }
-    if op == 591 && a == 1 { return "selection.selectSentence" }
-    if op == 591 && a == 2 { return "selection.selectParagraph" }
-    if op == 591 && a == 3 { return "selection.expandSelection" }
-    if op == 591 && a == 4 { return "selection.contractSelection" }
-    if op == 592 { return "outline.toggleOutlineMode" }
-    if op == 593 { return "outline.focusOut" }
-    if op == 594 { return "view.toggleNavigation" }
-    if op == 595 { return "view.revealCurrentDocument" }
-    if op == 600 { return "outline.toggleBranchPin" }
-    if op == 183 { return "outline.moveBranch" }
-    if op == 184 { return "outline.copyBranch" }
-    if op == 599 { return "outline.newRow" }
-    if op == 603 { return "pane.showMoveMenu" }
-    if op == 145 && a == 2 { return "file.configureSync" }
-    if op == 145 && a == 3 { return "file.downloadWorkspace" }
-    if op == 120 { return "pane.showList" }
-    if op == 274 && a == 0 { return "pane.moveTabLeft" }
-    if op == 274 && a == 1 { return "pane.moveTabRight" }
-    if op == 109 && a == 7 { return "view.toggleComments" }
-    if op == 109 && a == 8 { return "file.shareWorkspace" }
-    if op == 115 { return "file.newDocumentHere" }
-    if op == 116 { return "file.newWorkspaceFolder" }
-    if op == 142 { return "file.importOutline" }
-    if op == 144 { return "file.addFile" }
-    if op == 145 && a == 0 { return "file.toggleSync" }
-    if op == 145 && a == 1 { return "file.retrySync" }
-    if op == 186 { return "file.attachFile" }
-    if op == 233 { return "file.chooseDocumentLink" }
-    if op == 130 { return "app.keyboardShortcuts" }
-    if op == 113 { return "view.commandPalette" }
-    if op == 109 && a == 6 { return "app.settings" }
-    if op == 109 && a == 5 { return "view.toggleInbox" }
-    if op == 48 && a == 0 { return "outline.focusInRow" }
-    if op == 48 && a == 1 { return "outline.focusParent" }
-    if op == 48 && a == 2 { return "outline.goHome" }
-    if op == 112 { return "search.open" }
-    if op == 147 { return "search.currentDocument" }
-    if op == 150 { return "comment.add" }
-    if op == 148 { return "edit.editWebLink" }
-    if op == 622 { return "edit.pasteImage" }
-    if op == 621 { return "edit.editSelectedImage" }
-    if op == 103 && a == 0 { return "pane.splitRight" }
-    if op == 103 && a == 1 { return "pane.splitDown" }
-    if op == 103 && a == 2 { return "pane.splitLeft" }
-    if op == 103 && a == 3 { return "pane.splitUp" }
-    if op == 104 { return "pane.zoom" }
-    if op == 106 { return "pane.newTab" }
-    if op == 270 { return "pane.moveTabBetweenWindows" }
-    if op == 272 { return "pane.reopenTab" }
-    if op == 273 { return "pane.balance" }
-    if op == 101 { return "pane.closeTab" }
-    if op == 107 && a == 0 { return "pane.nextTab" }
-    if op == 108 && a == 0 { return "pane.previousTab" }
-    if op == 107 && a == 1 { return "pane.forward" }
-    if op == 108 && a == 1 { return "pane.back" }
-    if op == 49 && a == 1 { return "selection.selectBranch" }
-    if op == 40 && a == 3 { return "outline.newChild" }
-    if op == 40 && a == 9 { return "outline.duplicateRows" }
-    if op == 40 && a == 10 { return "outline.deleteRows" }
-    if op == 40 && a == 12 { return "outline.indentRow" }
-    if op == 40 && a == 13 { return "outline.outdentRow" }
-    if op == 40 && a == 14 { return "outline.moveRowUp" }
-    if op == 40 && a == 15 { return "outline.moveRowDown" }
-    if op == 40 && a == 19 { return "outline.groupRows" }
-    if op == 43 && a == 0 { return "outline.collapseRow" }
-    if op == 43 && a == 1 { return "outline.expandRow" }
-    if op == 43 && a == 2 { return "outline.collapseCompletely" }
-    if op == 43 && a == 3 { return "outline.expandCompletely" }
-    if op >= 596 && op <= 598 && a < 4 {
-        let action = ["focus", "shift", "resize"]
-        let direction = ["right", "down", "left", "up"]
-        return "pane.${action[op - 596]}.${direction[a]}"
+priv fn shortcut_id(op: CommandOp, a: CommandArg) -> str {
+    if op == .ChooseFile { return "file.chooseFile" }
+    if op == .Save { return "save:" }
+    if op == .SaveAs { return "saveAs:" }
+    if op == .ToggleCompleted { return "view.toggleCompletedRows" }
+    if op == .SelectText && a == .Word { return "selection.selectWord" }
+    if op == .SelectText && a == .Sentence { return "selection.selectSentence" }
+    if op == .SelectText && a == .Paragraph { return "selection.selectParagraph" }
+    if op == .SelectText && a == .ExpandSelection { return "selection.expandSelection" }
+    if op == .SelectText && a == .ContractSelection { return "selection.contractSelection" }
+    if op == .OutlineMode { return "outline.toggleOutlineMode" }
+    if op == .FocusOut { return "outline.focusOut" }
+    if op == .ToggleNavigation { return "view.toggleNavigation" }
+    if op == .RevealDocument { return "view.revealCurrentDocument" }
+    if op == .ToggleBranchPin { return "outline.toggleBranchPin" }
+    if op == .MoveBranch { return "outline.moveBranch" }
+    if op == .CopyBranch { return "outline.copyBranch" }
+    if op == .NewRow { return "outline.newRow" }
+    if op == .PaneChoices { return "pane.showMoveMenu" }
+    if op == .Sync && a == .ConfigureSync { return "file.configureSync" }
+    if op == .Sync && a == .RecoverWorkspace { return "file.downloadWorkspace" }
+    if op == .TabList { return "pane.showList" }
+    if op == .ReorderTab && a == .Previous { return "pane.moveTabLeft" }
+    if op == .ReorderTab && a == .Next { return "pane.moveTabRight" }
+    if op == .Sidebar && a == .Comments { return "view.toggleComments" }
+    if op == .Sidebar && a == .Sharing { return "file.shareWorkspace" }
+    if op == .NewDocument { return "file.newDocumentHere" }
+    if op == .NewCollection { return "file.newWorkspaceFolder" }
+    if op == .ImportOutline { return "file.importOutline" }
+    if op == .AddFile { return "file.addFile" }
+    if op == .Sync && a == .ToggleSync { return "file.toggleSync" }
+    if op == .Sync && a == .SyncNow { return "file.retrySync" }
+    if op == .AttachFile { return "file.attachFile" }
+    if op == .OpenLink { return "file.chooseDocumentLink" }
+    if op == .Shortcuts { return "app.keyboardShortcuts" }
+    if op == .Palette { return "view.commandPalette" }
+    if op == .Sidebar && a == .Settings { return "app.settings" }
+    if op == .Sidebar && a == .Inbox { return "view.toggleInbox" }
+    if op == .FocusBranch && a == .FocusBranch { return "outline.focusInRow" }
+    if op == .FocusBranch && a == .FocusParent { return "outline.focusParent" }
+    if op == .FocusBranch && a == .FocusHome { return "outline.goHome" }
+    if op == .Search { return "search.open" }
+    if op == .Find { return "search.currentDocument" }
+    if op == .AddComment { return "comment.add" }
+    if op == .EditLink { return "edit.editWebLink" }
+    if op == .PasteImage { return "edit.pasteImage" }
+    if op == .ImageSettings { return "edit.editSelectedImage" }
+    if op == .SplitPane && a == .Right { return "pane.splitRight" }
+    if op == .SplitPane && a == .Down { return "pane.splitDown" }
+    if op == .SplitPane && a == .Left { return "pane.splitLeft" }
+    if op == .SplitPane && a == .Up { return "pane.splitUp" }
+    if op == .ZoomPane { return "pane.zoom" }
+    if op == .NewTab { return "pane.newTab" }
+    if op == .DetachTab { return "pane.moveTabBetweenWindows" }
+    if op == .ReopenTab { return "pane.reopenTab" }
+    if op == .BalancePanes { return "pane.balance" }
+    if op == .CloseTab { return "pane.closeTab" }
+    if op == .NextTab && a == .TabOrder { return "pane.nextTab" }
+    if op == .PreviousTab && a == .TabOrder { return "pane.previousTab" }
+    if op == .NextTab && a == .VisitOrder { return "pane.forward" }
+    if op == .PreviousTab && a == .VisitOrder { return "pane.back" }
+    if op == .SelectRelative && a == .Branch { return "selection.selectBranch" }
+    if op == .EditRow && a == .NewChild { return "outline.newChild" }
+    if op == .EditRow && a == .DuplicateRows { return "outline.duplicateRows" }
+    if op == .EditRow && a == .DeleteRows { return "outline.deleteRows" }
+    if op == .EditRow && a == .Indent { return "outline.indentRow" }
+    if op == .EditRow && a == .Outdent { return "outline.outdentRow" }
+    if op == .EditRow && a == .MoveRowsUp { return "outline.moveRowUp" }
+    if op == .EditRow && a == .MoveRowsDown { return "outline.moveRowDown" }
+    if op == .EditRow && a == .GroupRows { return "outline.groupRows" }
+    if op == .Fold && a == .Collapse { return "outline.collapseRow" }
+    if op == .Fold && a == .Expand { return "outline.expandRow" }
+    if op == .Fold && a == .CollapseBranch { return "outline.collapseCompletely" }
+    if op == .Fold && a == .ExpandBranch { return "outline.expandCompletely" }
+    if is_pane_direction_op(op) {
+        let action = match op { .FocusDirection => "focus", .MoveDirection => "shift", _ => "resize" }
+        let direction = match a {
+            .Right => "right"
+            .Down => "down"
+            .Left => "left"
+            .Up => "up"
+            _ => ""
+        }
+        if !direction.is_empty() { return "pane.$action.$direction" }
     }
-    "r6.command.$op.$a"
+    "r6.command.${command_code(op)}.${arg_code(a)}"
 }
 
-priv fn shortcut_category(op: u64, a: u64) -> str {
-    if op == 130 || (op == 109 && a == 6) { return "닷빔" }
-    if op == 109 && a == 8 { return "파일" }
-    if op == 591 || (op == 49 && a == 1) { return "선택" }
-    if op == 148 || op == 150 || op == 621 || op == 622 { return "편집" }
+priv fn shortcut_category(op: CommandOp, a: CommandArg) -> str {
+    if op == .Shortcuts || (op == .Sidebar && a == .Settings) { return "닷빔" }
+    if op == .Sidebar && a == .Sharing { return "파일" }
+    if op == .SelectText || (op == .SelectRelative && a == .Branch) { return "선택" }
+    if op == .EditLink || op == .AddComment || op == .ImageSettings || op == .PasteImage { return "편집" }
     // Native/Menu.m places these submenus under 추가, separate from 보기 and 개요.
-    if op == 662 || op == 44 || (op == 118 && (a == 0 || a == 2 || a == 3)) { return "추가" }
-    if op == 118 && (a == 1 || (a >= 20 && a <= 22)) { return "화면 모드" }
-    if op == 42 || op == 51 || (op == 43 && (a == 4 || a == 5)) || op == 724 { return "행 및 가지" }
-    if op == 234 || op == 235 || op == 187 || op == 143 || op == 117 || op == 158 ||
-       op == 110 || (op == 145 && a == 3) { return "문서 및 파일" }
-    if op == 146 || (op == 109 && (a == 1 || a == 2 || a == 4 || a == 9 || a == 10 || a == 17)) {
+    if op == .Gallery || op == .FindNext || (op == .Setting && (a == .ResetSize || a == .SmallerText || a == .LargerText)) { return "추가" }
+    if op == .Setting && (a == .ToggleWriting || a == .SystemTheme || a == .LightTheme || a == .DarkTheme) { return "화면 모드" }
+    if op == .ToggleTask || op == .ToggleFold || (op == .Fold && (a == .CollapseAll || a == .ExpandAll)) || op == .WholeDocument { return "행 및 가지" }
+    if op == .CopyDocumentLink || op == .CopyRowLink || op == .ReloadFile || op == .ExportOutline || op == .Rename || op == .MoveDocument ||
+       op == .ToggleFavorite || (op == .Sync && a == .RecoverWorkspace) { return "문서 및 파일" }
+    if op == .Refresh || (op == .Sidebar && (a == .Spaces || a == .Favorites || a == .Organizations ||
+                                           a == .Publishing || a == .Workspace || a == .Readers)) {
         return "작업 공간"
     }
-    if op == 271 || op == 275 || op == 276 || op == 278 || op == 105 { return "창과 패널" }
-    if op == 41 || op == 45 || op == 52 || op == 53 || op == 153 { return "서식" }
-    if op == 112 || op == 147 || op == 109 || op == 113 || op == 118 ||
-       op == 129 || op == 590 || op == 594 || op == 595 { return "보기" }
-    if (op >= 40 && op <= 59) || op == 183 || op == 184 || op == 592 || op == 593 ||
-        op == 599 || op == 600 { return "개요" }
-    if (op >= 101 && op <= 108) || op == 120 || (op >= 270 && op <= 278) ||
-        op == 596 || op == 603 { return "탭과 패널" }
-    if op == 597 || op == 598 { return "패널 위치 및 크기" }
+    if op == .DuplicateWindow || op == .CyclePane || op == .MoveToPane || op == .SwapPane || op == .ClosePane { return "창과 패널" }
+    if op == .SetStyle || op == .InlineStyle || op == .ClearStyle || op == .SplitCode || op == .Languages { return "서식" }
+    if op == .Search || op == .Find || op == .Sidebar || op == .Palette || op == .Setting ||
+       op == .ResetFont || op == .ToggleCompleted || op == .ToggleNavigation || op == .RevealDocument { return "보기" }
+    if is_editor_op(op) || op == .MoveBranch || op == .CopyBranch || op == .OutlineMode || op == .FocusOut ||
+        op == .NewRow || op == .ToggleBranchPin { return "개요" }
+    if is_tab_management_op(op) || op == .TabList || is_window_op(op) ||
+        op == .FocusDirection || op == .PaneChoices { return "탭과 패널" }
+    if op == .MoveDirection || op == .ResizeDirection { return "패널 위치 및 크기" }
     "파일"
 }
 
@@ -113,8 +120,8 @@ priv struct ShortcutCommand {
     id: str
     title: str
     category: str = ""
-    op: u64 = 0
-    a: u64 = 0
+    op: CommandOp = .Idle
+    a: CommandArg = .None
     stroke: ShortcutStroke = ShortcutStroke {}
     fixed: bool = false
     sync_only: bool = false
@@ -134,14 +141,14 @@ priv fn shortcut_commands(actions: Vec<PanelRow>, defaults: Vec<KeyBinding>) -> 
         let id = shortcut_id(op, a)
         assert !item.title.is_empty() && ids.insert(id.clone())
         let stroke = ShortcutStroke {}
-        let fixed = op == 140 || op == 141
-        if fixed { stroke = ShortcutStroke { key: "s", mods: if op == 140 { 1 } else { 3 } } }
+        let fixed = op == .Save || op == .SaveAs
+        if fixed { stroke = ShortcutStroke { key: "s", mods: if op == .Save { 1 } else { 3 } } }
         else {
             for key in defaults {
                 if key.op == op && key.a == a { stroke = binding_stroke(key); break }
             }
         }
-        let sync_only = op == 145 || (op >= 233 && op <= 235) || (op == 109 && a == 8)
+        let sync_only = op == .Sync || is_link_op(op) || (op == .Sidebar && a == .Sharing)
         commands.push(ShortcutCommand { id, title: item.title.clone(), category: shortcut_category(op, a),
                                         op, a, stroke, fixed, sync_only })
     }

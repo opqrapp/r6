@@ -12,39 +12,42 @@ priv fn check_search_service() needs { Disk, SQLite, RankEntropy, FindText, Work
     b.active = space.key
     b.spaces.push(space.clone())
     let preferred = handle_for(mut b, space.key, example.home)
-    let seed = backend_call(mut b, 630, 0, 0, "")?
+    let seed = backend_call(mut b, .FindExample, 0, .None, "")?
     let .Ok(settings) = try std.json.decode<ExampleSearch>(seed) else { fail invalid_entry() }
     assert settings.pins[1].term == "API" && settings.pins[1].flags == 2 && settings.recent[2].term == "회의"
     for pass in 0..2 {
         let query = SearchOptions { term: settings.query.clone(), allHits: true }
-        let receipt = search_service(mut b, 50, 10, preferred, std.json.encode(query))?
+        let receipt = search_service(mut b, .StartSearch, 10, preferred, std.json.encode(query))?
         let ticket = find_number(receipt)?
         let deadline = FindText.clock() + 4_000_000_000
         let response = ""
         while FindText.clock() < deadline {
-            response = search_service(mut b, 51, 10, ticket, "")?
+            response = search_service(mut b, .PollSearch, 10, ticket, "")?
             if !response.is_empty() { break }
         }
         let .Ok(page) = try std.json.decode<SearchPage>(response) else { fail worker_error() }
         assert !page.pending && page.rows.len() == 10 && b.finding.cache.len() == 1
-        let preview = search_service(mut b, 53, 1, ticket, "")?
+        let preview = search_service(mut b, .PreviewResult, 1, ticket, "")?
         let .Ok(data) = try std.json.decode<PreviewPage>(preview) else { fail invalid_entry() }
         assert data.line == 6 && data.marks.len() == 2 && data.marks[1].selected
         assert b.documents.is_empty() && b.selected == 0
-        assert (try search_service(mut b, 51, 11, ticket, "")).is_err()
+        assert (try search_service(mut b, .PollSearch, 11, ticket, "")).is_err()
         if pass == 0 {
-            let _ = search_service(mut b, 52, 10, 1, "")?
-            assert (try search_service(mut b, 53, 0, ticket, "")).is_err()
+            let _ = backend_call(mut b, .CancelSearch, 10, .Cancel(.KeepCatalog), "")?
+            assert (try search_service(mut b, .PreviewResult, 0, ticket, "")).is_err()
             continue
         }
-        let _ = search_service(mut b, 52, 10, 2, "")?
-        let commit = search_service(mut b, 510, ticket, 0, "1")?
+        let _ = backend_call(mut b, .CancelSearch, 10, .Cancel(.ClosePanel), "")?
+        // A real ticket may be opened through a panel, never as a top-level store operation.
+        b.example = false
+        assert (try backend_call(mut b, .FindResult, ticket, .None, "1")).is_err()
+        let commit = search_service(mut b, .FindResult, ticket, 0, "1")?
         let .Ok(panel) = try std.json.decode<PanelState>(commit) else { fail invalid_entry() }
         assert panel.jump == preferred && panel.line == 6 && panel.length == 2 && !panel.switched
         assert b.finding.cache.is_empty() && b.documents.len() == 1
         b.access_revision += 1
-        assert (try search_service(mut b, 642, 0, ticket, "")).is_err()
-        assert (try search_service(mut b, 510, ticket, 0, "1")).is_err()
+        assert (try search_service(mut b, .ValidatePreview, 0, ticket, "")).is_err()
+        assert (try search_service(mut b, .FindResult, ticket, 0, "1")).is_err()
     }
 }
 

@@ -2,22 +2,22 @@ namespace outline
 
 test "name commands use the selection or an explicit root without changing the catalog" {
     let s = shell_fixture()
-    assert name_target(s, 115, 0, 0) == 1 && name_target(s, 116, 0, 0) == 0
-    assert name_target(s, 115, 0, 1) == 0 && name_target(s, 116, 0, 1) == 0
-    assert name_target(s, 117, 0, 0) == 2
+    assert name_target(s, .NewDocument, 0, false) == 1 && name_target(s, .NewCollection, 0, false) == 0
+    assert name_target(s, .NewDocument, 0, true) == 0 && name_target(s, .NewCollection, 0, true) == 0
+    assert name_target(s, .Rename, 0, false) == 2
     s.catalog.entries.push(Entry { id: 5, parent: 1, kind: 2, name: "하위" })
-    assert show_field(mut s, 115, 1)
+    assert show_field(mut s, .NewDocument, 1)
     let f = shell_frame(s, 1120.0, 744.0)
     let .Some(box) = f.field else { assert false; return }
     let parent = row_hit(f, 1)
     assert box.h == 24.0 && box.w == parent.w - 116.0 && box.x == parent.x + 65.0
     assert shell_hit(f, box.x + box.w + 12.0, box.y + 8.0).is_none()
     let .Some(cancel) = shell_hit(f, box.x + box.w + 34.0, box.y + 8.0) else { assert false; return }
-    assert cancel.op == 114
+    assert cancel.op == .Dismiss
     s.query = "새 문서"
     let typed = shell_frame(s, 1120.0, 744.0)
     let .Some(button) = shell_hit(typed, box.x + box.w + 12.0, box.y + 8.0) else { assert false; return }
-    assert button.op == 128
+    assert button.op == .Submit
     let .Some(field) = typed.field else { assert false; return }
     assert field.y == box.y && typed.entries.len() == 5
     assert typed.entries[1].rect.y == box.y + 26.0
@@ -26,7 +26,7 @@ test "name commands use the selection or an explicit root without changing the c
     assert failed.entries[1].rect.y == typed.entries[1].rect.y + 20.0
     blur_field(mut s)
     assert s.name_error.is_empty() && s.drafts.len() == 1
-    assert show_field(mut s, 115, 1) && s.query == "새 문서"
+    assert show_field(mut s, .NewDocument, 1) && s.query == "새 문서"
     dismiss_field(mut s)
     assert s.drafts.is_empty() && s.catalog.entries.len() == 5
 }
@@ -46,14 +46,14 @@ test "save control is scoped to the selected document and disables read-only inp
     app.docs[1].save_failed = true
     save_button(mut f, save_indicator(app), rect)
     assert f.parts[1].enabled && f.parts[1].label.contains("다시 시도")
-    assert f.hits.len() == 1 && f.hits[0].op == 140
+    assert f.hits.len() == 1 && f.hits[0].op == .Save
 }
 
 test "the compact tree scrolls the entire inline error into view with its parent" {
     let s = shell_fixture()
-    assert !show_field(mut s, 116, 1)
-    assert !show_field(mut s, 115, 0)
-    assert show_field(mut s, 115, 1)
+    assert !show_field(mut s, .NewCollection, 1)
+    assert !show_field(mut s, .NewDocument, 0)
+    assert show_field(mut s, .NewDocument, 1)
     s.name_error = "이미 사용 중인 이름입니다."
     let r = area(0.0, 32.0, 180.0, 80.0)
     let frame = ShellFrame {}
@@ -75,22 +75,22 @@ test "document menus keep rename and branch actions while collection menus retai
     let rename = false
     let branch = false
     for item in explorer_menu(s, 3) {
-        assert item.op != 141 && item.op != 158 && item.op != 190 && item.op != 191
-        if item.op == 117 { rename = item.enabled && item.a == 3 }
-        if item.op == 183 { branch = true }
+        assert item.op != .SaveAs && item.op != .MoveDocument && item.op != .CopySpace && item.op != .MoveSpace
+        if item.op == .Rename { rename = item.enabled && item.a == .Value(3) }
+        if item.op == .MoveBranch { branch = true }
     }
     assert rename && branch
     let folder = explorer_menu(s, 1)
     let last = folder.len() - 1
-    assert folder[last].op == 191 && folder[last - 1].op == 190 && folder[last - 2].op == 158
+    assert folder[last].op == .MoveSpace && folder[last - 1].op == .CopySpace && folder[last - 2].op == .MoveDocument
 }
 
 test "a document rename follows its row and rejects changed permissions or a replaced target" {
     let s = tree_shell_fixture()
-    assert show_field(mut s, 117, 3) && valid_document_rename(s)
+    assert show_field(mut s, .Rename, 3) && valid_document_rename(s)
     s.query = "읽을 책 2"
     blur_field(mut s)
-    assert s.rename.is_none() && show_field(mut s, 117, 3) && s.query == "읽을 책 2"
+    assert s.rename.is_none() && show_field(mut s, .Rename, 3) && s.query == "읽을 책 2"
     s.name_error = "이미 사용 중인 이름입니다."
     let frame = shell_frame(s, 780.0, 300.0)
     let .Some(box) = frame.rename_box else { assert false; return }
@@ -109,6 +109,6 @@ test "a document rename follows its row and rejects changed permissions or a rep
     s.catalog.spaces[0].canOrganize = false
     assert !valid_document_rename(s)
     dismiss_field(mut s)
-    assert !show_field(mut s, 117, 3) && s.drafts.is_empty()
+    assert !show_field(mut s, .Rename, 3) && s.drafts.is_empty()
     assert s.catalog.selected == 2
 }

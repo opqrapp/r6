@@ -22,7 +22,7 @@ priv fn hide_waiting(mut s: Input) -> bool {
 // A stale wake cannot affect a different tab or an undo.
 priv fn completion_revision(app: Editor) -> u64 {
     if !app.ready || app.locked || app.switching || app.active == 0 || app.dragging ||
-       app.row_drag.is_some() || app.resizing.is_some() || app.shell.field != 0 { return 0 }
+       app.row_drag.is_some() || app.resizing.is_some() || app.shell.field != .Idle { return 0 }
     let s: view Input = app.docs[app.active].input
     if !s.saved.hide_completed || s.saved.waiting_rows.is_empty() || s.mark.is_some() ||
        s.slash.is_some() { return 0 }

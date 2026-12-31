@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn reveal_control_hint(mut app: Editor, x: f64, y: f64) -> bool needs { GlyphMeasure } {
-    if !app.focused || !app.ready || app.locked || app.switching || app.shell.menu.mode != 0 { return false }
+    if !app.focused || !app.ready || app.locked || app.switching || app.shell.menu.mode != .Idle { return false }
     let p: view ControlPointer = app.shell.pointer
     let .Some(hit) = p.target else { return false }
     if p.down || p.help.is_empty() || !within(hit.rect, x, y) { return false }
@@ -24,7 +24,7 @@ pub fn control_hint(h: u64, x: f64, y: f64) -> bool needs { GlyphMeasure } {
 
 priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
     let p: view ControlPointer = app.shell.pointer
-    if !app.focused || p.down || app.shell.menu.mode != 0 || app.switching { return }
+    if !app.focused || p.down || app.shell.menu.mode != .Idle || app.switching { return }
     if p.hint_width > 0.0 && p.target is .Some(hit) {
         draw_hint_box(mut out, app, hit.rect, p.help, p.hint_width)
         return
@@ -32,7 +32,7 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
     let focus: view FocusScope = app.shell.controls
     if !focus.active || focus.stop.group != 11 { return }
     let op = focus.stop.op
-    if op != 155 && op != 115 && op != 116 && op != 671 && op != 672 { return }
+    if op != .NewWorkspace && op != .NewDocument && op != .NewCollection && op != .SpaceNewDocument && op != .SpaceNewCollection { return }
     let .Some(i) = focus_index(parts, focus.stop) else { return }
     let button: view Part = parts[i]
     if !button.focused { return }

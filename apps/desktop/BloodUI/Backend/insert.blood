@@ -31,7 +31,7 @@ priv fn insert_document_part(mut doc: DesktopDocument, row: u64, span: Span, par
     updated_row
 }
 
-priv fn backend_insert(mut b: Backend, op: u64, handle: u64, row: u64, data: str)
+priv fn backend_insert(mut b: Backend, op: StoreOp, handle: u64, row: u64, data: str)
     -> str needs { Disk, SQLite, RankEntropy, Defaults, Workers, ChannelStorage } fails { Issue } {
     let space = current_space(b)?
     let source = backend_entry(b, space, handle)?
@@ -44,7 +44,7 @@ priv fn backend_insert(mut b: Backend, op: u64, handle: u64, row: u64, data: str
     let .Some((start,end)) = byte_span(text, span) else { fail invalid_rows() }
     let page: Option<WorkspaceEntry> = .None
     let selected = handle
-    let part = if op == 30 {
+    let part = if op == .NewPage {
         let created = new_link_page(space, source, input.value, text[start..end])?
         selected = handle_for(mut b, space.key, created.id)
         page = .Some(created.clone())

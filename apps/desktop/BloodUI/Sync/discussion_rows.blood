@@ -10,7 +10,7 @@ priv fn discussion_quote(thread: CommentConversation) -> str {
 priv struct InboxMessage { date: f64, sequence: i64, row: PanelRow }
 
 priv fn append_discussion_error(session: DiscussionSession, mut rows: Vec<PanelRow>) {
-    if !session.error.is_empty() { rows.push(PanelRow { title: "다시 시도", detail: session.error.clone(), op: 174 }) }
+    if !session.error.is_empty() { rows.push(PanelRow { title: "다시 시도", detail: session.error.clone(), op: .RetryComment }) }
 }
 
 priv fn discussion_inbox(mut b: Backend, space: Workspace) -> Vec<PanelRow> needs { SQLite } fails { Issue } {
@@ -29,7 +29,7 @@ priv fn discussion_inbox(mut b: Backend, space: Workspace) -> Vec<PanelRow> need
         let message = thread.records[thread.stamps[state.preview].content].post
         let detail = if state.assigned && root.mentions.contains(log.user) { discussion_quote(thread) }
                      else { message.body.clone() ?? "" }
-        let row = PanelRow { title: "$prefix$name", detail, op: 170, a: id }
+        let row = PanelRow { title: "$prefix$name", detail, op: .OpenThread, a: value_arg(id) }
         items.push(InboxMessage { date: latest.createdAt, sequence: latest.seq, row })
     }
     items.sort_by { a, b =>
@@ -52,18 +52,18 @@ priv fn compose_rows(mut b: Backend, item: DiscussionContext, query: PanelReques
     let row = comment_location(b, item, query)?
     if row.is_empty() { return }
     let scope = if !query.ranges.is_empty() && query.ranges[0].len > 0 { "선택한 구절" } else { "현재 행" }
-    let action = DiscussionAction { command: 150, document: item.document.clone(), row, revision: item.revision,
+    let action = DiscussionAction { command: .AddComment, document: item.document.clone(), row, revision: item.revision,
                                     ranges: query.ranges.clone() }
     let plain = discussion_key(mut b, action.clone())
-    rows.push(PanelRow { title: "댓글 추가", detail: scope.clone(), op: 150, a: plain })
+    rows.push(PanelRow { title: "댓글 추가", detail: scope.clone(), op: .AddComment, a: value_arg(plain) })
     for person in discussion_recipients(b.discussions, item) {
         let agent = person.member.agentRevision.is_some()
         let suffix = if agent { "에게 요청" } else { " 멘션" }
         action.pick = .Some(person.clone())
         let key = discussion_key(mut b, action.clone())
-        rows.push(PanelRow { title: "${person.token}$suffix", detail: scope.clone(), op: 150, a: key })
+        rows.push(PanelRow { title: "${person.token}$suffix", detail: scope.clone(), op: .AddComment, a: value_arg(key) })
         if !agent && query.ranges.len() <= 1 {
-            rows.push(PanelRow { title: "${person.token}에게 할당", detail: "$scope · 인박스로 전달", op: 533, a: key })
+            rows.push(PanelRow { title: "${person.token}에게 할당", detail: "$scope · 인박스로 전달", op: .AssignComment, a: value_arg(key) })
         }
     }
 }
@@ -87,7 +87,7 @@ priv fn discussion_list(mut b: Backend, item: DiscussionContext, query: PanelReq
             if !stamp.message || stamp.removed { continue }
             let body = thread.records[stamp.content].post.body.clone() ?? ""
             let id = handle_for(mut b, b.active, thread.records[0].post.id)
-            rows.push(PanelRow { title: "$prefix$body", detail: discussion_quote(thread), op: 170, a: id })
+            rows.push(PanelRow { title: "$prefix$body", detail: discussion_quote(thread), op: .OpenThread, a: value_arg(id) })
             break
         }
     }
@@ -113,10 +113,10 @@ priv fn message_rows(mut b: Backend, item: DiscussionContext, thread: CommentCon
         let body = post.body.clone() ?? ""
         rows.push(PanelRow { title: body.clone(), detail: author })
         if !item.writable || !mine || stamp.delivery != COMMENT_SENT { continue }
-        let action = DiscussionAction { command: 530, thread: id.clone(), document: item.document.clone(),
+        let action = DiscussionAction { command: .EditComment, thread: id.clone(), document: item.document.clone(),
                                        message: record.post.id.clone(), content: post.id.clone() }
         let edit = discussion_key(mut b, action.clone())
-        action.command = 531
+        action.command = .DeleteComment
         let remove = discussion_key(mut b, move action)
         let end = 0u64
         for _ in 0..24 {
@@ -124,16 +124,16 @@ priv fn message_rows(mut b: Backend, item: DiscussionContext, thread: CommentCon
             end = std.text.next_grapheme(body, end)
         }
         let quote = "‘${body[0..end]}’ · 참여자에게서 삭제"
-        rows.push(PanelRow { title: "내 댓글 수정…", detail: body, op: 530, a: edit })
-        rows.push(PanelRow { title: "내 댓글 삭제…", detail: quote, op: 531, a: remove })
+        rows.push(PanelRow { title: "내 댓글 수정…", detail: body, op: .EditComment, a: value_arg(edit) })
+        rows.push(PanelRow { title: "내 댓글 삭제…", detail: quote, op: .DeleteComment, a: value_arg(remove) })
     }
     if item.writable && !thread.state.resolved {
         for person in discussion_recipients(b.discussions, item) {
-            let action = DiscussionAction { command: 532, thread: id.clone(), document: item.document.clone(),
+            let action = DiscussionAction { command: .Mention, thread: id.clone(), document: item.document.clone(),
                                             pick: .Some(person.clone()) }
             let key = discussion_key(mut b, move action)
             let role = if person.member.agentRevision.is_some() { "답글로 에이전트 호출" } else { "답글로 멘션" }
-            rows.push(PanelRow { title: "${person.token}에게 답글 쓰기", detail: role, op: 532, a: key })
+            rows.push(PanelRow { title: "${person.token}에게 답글 쓰기", detail: role, op: .Mention, a: value_arg(key) })
         }
     }
 }

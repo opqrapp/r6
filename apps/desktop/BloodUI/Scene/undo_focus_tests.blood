@@ -19,7 +19,7 @@ test "explorer, empty area, space and header focus end the group" {
             if scope == 1 { explorer_select(mut app.shell, 0, 0) }
             if scope == 2 { explorer_select(mut app.shell, 3, 4) }
             if scope == 4 { app.shell.spaceTree.selectedSpace = 11 }
-            if scope == 5 { app.shell.spaceTree.headerOp = 664; app.shell.spaceTree.headerID = 11 }
+            if scope == 5 { app.shell.spaceTree.headerOp = .SpaceHeader; app.shell.spaceTree.headerID = 11 }
             assert explorer_scope(app) == scope && current_tab(app.shell) == tab && app.active == 1
             close_on_shell_focus(mut app)
             // Esc or a body click hands the keyboard back without a reflow.
@@ -58,7 +58,7 @@ test "moving the active tab to another pane ends the group while reordering in p
     provide { GlyphMeasure } {
         let app = undo_editor([""], 0)
         let first = app.shell.active
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         let moved = current_tab(app.shell)
         assert app.shell.active != first
@@ -89,7 +89,7 @@ test "moving the typed tab to another pane and back ends the group" {
     provide { GlyphMeasure } {
         let app = undo_editor([""], 0)
         let first = app.shell.active
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         let second = app.shell.active
         let moved = current_tab(app.shell)
         // A second tab keeps the second pane open while the typed tab is away.
@@ -119,11 +119,11 @@ test "control, settings, overlay and menu focus end the group" {
             let frame = shell_frame(app.shell, 780.0, 480.0)
             // F6 moves to the first control group and Command-comma focuses
             // settings. Overlays, pane menus and the account menu take the keys.
-            if focus == 0 { assert move_stop(mut app.shell.controls, frame.parts, 1) }
+            if focus == 0 { assert move_stop(mut app.shell.controls, frame.parts, .ControlNextGroup) }
             if focus == 1 { focus_settings(mut app.shell) }
             if focus == 2 { app.shell.sidebar = 11 }
-            if focus == 3 { app.shell.field = 540 }
-            if focus == 4 { app.shell.menu.mode = 1 }
+            if focus == 3 { app.shell.field = .CreateWorkspace }
+            if focus == 4 { app.shell.menu.mode = .Select }
             if focus == 5 { app.shell.account_menu = 1 }
             assert focus > 1 || app.shell.controls.active
             assert current_tab(app.shell) == tab && app.active == 1 && app.docs[1].input.group != 0
@@ -133,7 +133,7 @@ test "control, settings, overlay and menu focus end the group" {
             app.shell.controls.active = false
             app.shell.sidebar = sidebar
             app.shell.field = field
-            app.shell.menu.mode = 0
+            app.shell.menu.mode = .Idle
             app.shell.account_menu = 0
             focus_key(mut app, 1100, "b")
             assert body(app) == "ab" && step(mut app, 1200, false) && body(app) == "a"
@@ -158,7 +158,7 @@ test "a side panel that is only shown or another window's controls keep the grou
         focus_key(mut other, 1000, "a")
         other.undo_tab = other.undo_tab + 100
         focus_settings(mut other.shell)
-        other.shell.menu.mode = 1
+        other.shell.menu.mode = .Select
         close_on_shell_focus(mut other)
         assert other.docs[1].input.group != 0
     }

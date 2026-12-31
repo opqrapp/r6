@@ -1,28 +1,27 @@
 namespace outline
 
-@derive(std.Json)
 priv struct SidebarItem {
     title: str = ""
     symbol: str = ""
-    op: u64 = 0
-    a: u64 = 0
-    b: u64 = 0
+    op: CommandOp = .Idle
+    a: CommandArg = .None
+    b: CommandArg = .None
     enabled: bool = true
     checked: bool = false
 }
 
 priv fn present_sidebar_menu(mut app: Editor, rows: Vec<SidebarItem>) -> bool {
     if rows.is_empty() { return false }
-    set_effect(mut app, 511, std.json.encode(rows))
+    set_effect(mut app, .SidebarMenu, std.json.encode(rows))
 }
 
 priv fn settings_menu(s: Shell, section: u64) -> Vec<SidebarItem> {
     if section == 34 && s.catalog.synced {
         return [
-            SidebarItem { title: "동기화 일시 정지 또는 재개", op: 145 },
-            SidebarItem { title: "지금 동기화", op: 145, a: 1 },
+            SidebarItem { title: "동기화 일시 정지 또는 재개", op: .Sync, a: .ToggleSync },
+            SidebarItem { title: "지금 동기화", op: .Sync, a: .SyncNow },
             SidebarItem {},
-            SidebarItem { title: "서버판 따로 가져오기…", op: 145, a: 3 }
+            SidebarItem { title: "서버판 따로 가져오기…", op: .Sync, a: .RecoverWorkspace }
         ]
     }
     []
@@ -32,22 +31,23 @@ priv fn find_menu(s: Shell, scope: bool) -> Vec<SidebarItem> {
     let q: view SearchOptions = s.find.options
     if scope {
         return [
-            SidebarItem { title: "모든 공간", op: 511, a: 12, checked: (q.flags & 1) == 0 },
-            SidebarItem { title: "현재 문서", op: 511, a: 13, checked: (q.flags & 1) != 0, enabled: s.catalog.selected != 0 }
+            SidebarItem { title: "모든 공간", op: .FindOption, a: .AllSpaces, checked: (q.flags & 1) == 0 },
+            SidebarItem { title: "현재 문서", op: .FindOption, a: .CurrentDocument, checked: (q.flags & 1) != 0, enabled: s.catalog.selected != 0 }
         ]
     }
     let rows = Vec.new<SidebarItem>()
-    for i in 0..4 {
+    let kinds: Vec<CommandArg> = [.SearchAll, .SearchBody, .SearchComments, .SearchAttachments]
+    for i in 0..kinds.len() {
         let title = if i == 0 { "모든 유형" } else { search_kind(i) }
-        rows.push(SidebarItem { title, op: 511, a: 16 + i, checked: q.kind == i })
+        rows.push(SidebarItem { title, op: .FindOption, a: kinds[i], checked: q.kind == i })
     }
     rows.push(SidebarItem {})
-    rows.push(SidebarItem { title: "대소문자 구분", op: 511, a: 2, checked: (q.flags & 2) != 0 })
-    rows.push(SidebarItem { title: "단어 단위 일치", op: 511, a: 4, checked: (q.flags & 4) != 0 })
-    rows.push(SidebarItem { title: "정규식", op: 511, a: 8, checked: (q.flags & 8) != 0 })
+    rows.push(SidebarItem { title: "대소문자 구분", op: .FindOption, a: .MatchCase, checked: (q.flags & 2) != 0 })
+    rows.push(SidebarItem { title: "단어 단위 일치", op: .FindOption, a: .WholeWord, checked: (q.flags & 4) != 0 })
+    rows.push(SidebarItem { title: "정규식", op: .FindOption, a: .Regex, checked: (q.flags & 8) != 0 })
     if (q.flags & 1) == 0 {
         rows.push(SidebarItem {})
-        rows.push(SidebarItem { title: "모든 일치 위치 보기", op: 511, a: 20, checked: q.allHits })
+        rows.push(SidebarItem { title: "모든 일치 위치 보기", op: .FindOption, a: .AllMatches, checked: q.allHits })
     }
     rows
 }

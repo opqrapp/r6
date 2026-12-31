@@ -17,7 +17,7 @@ priv fn last_checked_page() -> Editor needs { GlyphMeasure } {
 }
 
 priv fn wake_event(app: Editor) -> Event {
-    Event { op: 606, a: completion_revision(app), b: current_tab(app.shell), c: 725, d: 1, x: 0.0, y: 0.0 }
+    Event { op: .CompletionTick, a: completion_revision(app), b: current_tab(app.shell), c: 725, d: 1, x: 0.0, y: 0.0 }
 }
 
 test "the last checked branch fades for 190ms inside its own pane before filtering" {

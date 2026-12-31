@@ -1,0 +1,131 @@
+namespace outline
+
+priv fn command_option(op: CommandOp, raw: u64) -> CommandArg {
+    match op {
+        .Poll => optional_flag(raw, .PointerActive)
+        .Move | .VisualMove => match raw {
+            0 => .MoveCaret
+            1 => .ExtendSelection
+            // The explorer also consumes combined modifier bits on arrow events.
+            _ => .MotionModifiers(raw)
+        }
+        .SelectRange => match raw {
+            0 => .MoveCaret
+            1 => .ExtendSelection
+            2 => .SetAnchor
+            3 => .CollapseStart
+            4 => .CollapseEnd
+            _ => .Invalid(raw)
+        }
+        .SetStyle => match raw {
+            0 => .None
+            1 => .FullStyleList
+            _ => .Invalid(raw)
+        }
+        .PlaceSelection => match raw {
+            0 => .None
+            1 => .MoveBefore
+            2 => .MoveAfter
+            3 => .MoveInside
+            4 => .CopyBefore
+            5 => .CopyAfter
+            6 => .CopyInside
+            _ => .Invalid(raw)
+        }
+        .NewTab => match raw {
+            0 => .None
+            1 => .NewDocument
+            _ => .Invalid(raw)
+        }
+        .Sidebar => match raw {
+            0 => .ToggleTool
+            1 => .ShowTool
+            2 => .HideTool
+            3 => .RestoreTool
+            _ => .Invalid(raw)
+        }
+        .Dismiss => match raw {
+            0 => .None
+            1 => .CloseOverlay
+            _ => .Invalid(raw)
+        }
+        .NewDocument => match raw {
+            0 => .None
+            1 => .NumberedDocument
+            _ => .Invalid(raw)
+        }
+        .NewCollection | .Rename => match raw {
+            0 => .None
+            1 => .ExplicitTarget
+            _ => .Invalid(raw)
+        }
+        .DockTool => match raw {
+            0 => .ToggleTool
+            1 => .ShowTool
+            _ => .Invalid(raw)
+        }
+        .DockAbove | .DockBelow | .DockDivider => tool_arg(raw)
+        .ResizeSidebar | .ExpandDock | .MoveDock => match raw {
+            0 => .None
+            1 => .OtherDock
+            _ => .Invalid(raw)
+        }
+        .RecordShortcut => match raw {
+            0 => .None
+            1 => .RecordChord
+            _ => .Invalid(raw)
+        }
+        .ShortcutCondition => match raw {
+            0 => .None
+            1 => .ChangeCondition
+            _ => .Invalid(raw)
+        }
+        .EditCondition => match raw {
+            0 => .None
+            1 => .DraftCondition
+            _ => .Invalid(raw)
+        }
+        .ShortcutOptions => match raw {
+            0 => .AllShortcuts
+            1 => .UserShortcuts
+            2 => .SelectShortcut
+            3 => .RecordSearch
+            4 => .SortShortcuts
+            5 => .ShortcutMenu
+            6 => .DefaultShortcuts
+            7 => .BloodShortcuts
+            8 => .CopyCommandId
+            9 => .CopyCommandTitle
+            10 => .MatchingShortcuts
+            11 => .ShortcutRowMenu
+            12 => .SaveShortcut
+            13 => .ResumeShortcut
+            14 => .ShowConflicts
+            20 => .AdvancedShortcuts
+            21 => .CancelShortcutChanges
+            22 => .DismissShortcutMenu
+            _ => .Invalid(raw)
+        }
+        .OpenInTab => match raw {
+            0 => .None
+            1 => .PermanentTab
+            _ => .Invalid(raw)
+        }
+        .Account => match raw {
+            0 => .None
+            1 => .CancelAccount
+            _ => .Invalid(raw)
+        }
+        .RecallSearch => match raw {
+            0 => .RecentSearch
+            1 => .PinnedSearch
+            _ => .Invalid(raw)
+        }
+        .PaneItem => match raw {
+            0 => .None
+            1 => .ChildMenu
+            _ => .Invalid(raw)
+        }
+        _ => value_arg(raw)
+    }
+}

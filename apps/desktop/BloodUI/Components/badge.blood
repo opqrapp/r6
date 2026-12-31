@@ -35,5 +35,5 @@ priv fn rail_button(mut f: ShellFrame, r: Box, s: Shell, mode: u64, name: str, s
     if selected { fill_shell(mut f, area(r.x + 9.0, r.y + 25.0, 12.0, 1.0), SECONDARY, 0.0) }
     if mode == 4 { badge(mut f, r, s.invitation_count, true) }
     if mode == 5 { badge(mut f, r, s.unread_count, false) }
-    part(mut f, Hit { rect: r, op: 500, a: mode }, rail_label(s, mode), BUTTON, selected, enabled)
+    part(mut f, Hit { rect: r, op: .DockTool, a: tool_arg(mode), b: .ToggleTool }, rail_label(s, mode), BUTTON, selected, enabled)
 }

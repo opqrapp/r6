@@ -2,7 +2,7 @@ namespace outline
 
 priv fn row_hit(frame: ShellFrame, id: u64) -> Box {
     for hit in frame.entries {
-        if hit.a == id { return hit.rect }
+        if hit.a == value_arg(id) { return hit.rect }
     }
     assert false
     area(0.0, 0.0, 0.0, 0.0)
@@ -14,21 +14,21 @@ test "folder actions open inline without creating a record and preserve each ori
     let row = row_hit(frame, 1)
     let menu = explorer_menu(s, 1)
     let new: view SidebarItem = menu[0]
-    assert new.op == 115 && new.a == 1
-    assert shell_command(mut s, new.op, new.a, 0)
+    assert new.op == .NewDocument && new.a == .Value(1)
+    assert shell_command(mut s, new.op, new.a, .None)
     let field = shell_frame(s, 1100.0, 740.0)
     let .Some(bounds) = field.field else { assert false; return }
-    assert bounds.y > row.y && bounds.x > row.x && field.entries.len() == 4 && field.entries[0].a == 1
+    assert bounds.y > row.y && bounds.x > row.x && field.entries.len() == 4 && field.entries[0].a == .Value(1)
     s.query = "새 노트"
     blur_field(mut s)
-    assert s.drafts.len() == 1 && s.field == 0 && s.catalog.entries.len() == 4
-    assert shell_command(mut s, 116, 0, 0) && s.query.is_empty()
+    assert s.drafts.len() == 1 && s.field == .Idle && s.catalog.entries.len() == 4
+    assert shell_command(mut s, .NewCollection, .None, .None) && s.query.is_empty()
     s.query = "첫 번째"
-    assert shell_command(mut s, 115, 1, 0) && s.query == "새 노트"
-    assert shell_command(mut s, 114, 0, 0)
-    assert shell_command(mut s, 115, 1, 0) && s.query.is_empty()
-    assert shell_command(mut s, 116, 0, 0) && s.query == "첫 번째"
-    assert shell_command(mut s, 117, 3, 0) && s.query == "읽을 책"
+    assert shell_command(mut s, .NewDocument, .Value(1), .None) && s.query == "새 노트"
+    assert shell_command(mut s, .Dismiss, .None, .None)
+    assert shell_command(mut s, .NewDocument, .Value(1), .None) && s.query.is_empty()
+    assert shell_command(mut s, .NewCollection, .None, .None) && s.query == "첫 번째"
+    assert shell_command(mut s, .Rename, .Value(3), .None) && s.query == "읽을 책"
     let rename = shell_frame(s, 1100.0, 740.0)
     assert rename.entries.len() == 4 && rename.field.is_some()
 }
@@ -36,14 +36,14 @@ test "folder actions open inline without creating a record and preserve each ori
 test "workspace and collection menus have scoped creation and import actions" {
     let s = shell_fixture()
     let root = explorer_menu(s, 0)
-    assert root.len() == 3 && root[0].op == 116 && root[0].a == 0 && root[0].b == 1
-    assert root[2].op == 27
+    assert root.len() == 3 && root[0].op == .NewCollection && root[0].a == .None && root[0].b == .ExplicitTarget
+    assert root[2].op == .Paste
     let collection = explorer_menu(s, 1)
-    assert collection[0].op == 115 && collection[0].a == 1 && collection[0].b == 1
-    assert collection[1].op == 142 && collection[1].a == 1
-    for item in collection { assert item.op != 116 && item.op != 144 }
+    assert collection[0].op == .NewDocument && collection[0].a == .Value(1) && collection[0].b == .NumberedDocument
+    assert collection[1].op == .ImportOutline && collection[1].a == .Value(1)
+    for item in collection { assert item.op != .NewCollection && item.op != .AddFile }
     let file = explorer_menu(s, 4)
-    assert file[0].op == 149 && file[1].op == 626
+    assert file[0].op == .OpenFile && file[1].op == .ReplaceFile
 }
 
 test "explorer drops validate kind, ancestor chain, and target geometry" {
@@ -57,10 +57,10 @@ test "explorer drops validate kind, ancestor chain, and target geometry" {
     assert explorer_at(f, x, y) == 1
     assert explorer_at(f, folder.x + folder.w + 12.0, y) == 0
     let .Some(move_doc) = explorer_drop(s, f, 3, x, y, false) else { assert false; return }
-    assert move_doc.op == 137 && move_doc.a == 3 && move_doc.b == 1
+    assert move_doc.op == .MoveEntry && move_doc.a == .Value(3) && move_doc.b == .Value(1)
     assert explorer_drop(s, f, 2, x, y, true).is_none()
     let .Some(root) = explorer_drop(s, f, 4, x, 500.0, false) else { assert false; return }
-    assert root.op == 137 && root.b == 0
+    assert root.op == .MoveEntry && root.b == .None
     assert explorer_drop(s, f, 2, x, y, false).is_none()
     assert explorer_drop(s, f, 4, x, y, true).is_none()
     assert explorer_drop(s, f, 1, x, child.y + 10.0, false).is_none()
@@ -74,9 +74,9 @@ test "document menus keep branch actions without move or save a copy" {
     for id in 1..=4 {
         let branch = 0u64
         for hit in explorer_menu(s, id) {
-            if hit.op == 183 || hit.op == 184 { assert hit.a == id; branch += 1 }
-            assert hit.op != 141
-            if id == 2 || id == 3 { assert hit.op != 158 }
+            if hit.op == .MoveBranch || hit.op == .CopyBranch { assert hit.a == value_arg(id); branch += 1 }
+            assert hit.op != .SaveAs
+            if id == 2 || id == 3 { assert hit.op != .MoveDocument }
         }
         assert branch == if id == 3 { 2 } else { 0 }
     }
@@ -84,7 +84,7 @@ test "document menus keep branch actions without move or save a copy" {
 
 test "the pinned explorer and opposite sidebar keep distinct bounds and independent scrolling" {
     let s = shell_fixture()
-    assert shell_command(mut s, 109, 6, 0) && shell_command(mut s, 118, 7, 0)
+    assert shell_command(mut s, .Sidebar, .Settings, .ToggleTool) && shell_command(mut s, .Setting, .ToggleSpacePin, .None)
     assert s.pinned && s.sidebar == 6
     for _ in 0..2 {
         let frame = shell_frame(s, 780.0, 480.0)
@@ -97,11 +97,11 @@ test "the pinned explorer and opposite sidebar keep distinct bounds and independ
         let target = row_hit(frame, 1)
         assert within(pin, target.x, target.y)
         assert explorer_drop(s, frame, 3, target.x, target.y, false).is_some()
-        assert shell_command(mut s, 118, 6, 0)
+        assert shell_command(mut s, .Setting, .SwapSidebar, .None)
     }
-    assert shell_command(mut s, 123, 3, 1) && s.explorer_offset == 1 && s.offset == 0
-    assert shell_command(mut s, 123, 1, 2) && s.explorer_offset == 1 && s.offset == 2
-    assert shell_command(mut s, 115, 1, 0) && s.sidebar == 6
+    assert shell_command(mut s, .ScrollList, .ExplorerDown, .Value(1)) && s.explorer_offset == 1 && s.offset == 0
+    assert shell_command(mut s, .ScrollList, .ScrollDown, .Value(2)) && s.explorer_offset == 1 && s.offset == 2
+    assert shell_command(mut s, .NewDocument, .Value(1), .None) && s.sidebar == 6
     let editing = shell_frame(s, 780.0, 480.0)
     let .Some(name) = editing.field else { assert false; return }
     let .Some(pin) = editing.explorer else { assert false; return }
@@ -113,8 +113,8 @@ test "only collections offer workspace transfer actions" {
     for id in 1..=4 {
         let count = 0u64
         for hit in explorer_menu(s, id) {
-            if hit.op != 190 && hit.op != 191 { continue }
-            assert hit.a == id
+            if hit.op != .CopySpace && hit.op != .MoveSpace { continue }
+            assert hit.a == value_arg(id)
             count += 1
         }
         assert count == if id == 1 { 2 } else { 0 }

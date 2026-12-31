@@ -40,7 +40,7 @@ priv fn complete_transfer(mut b: Backend, source: Workspace, target: Workspace, 
         result.transferred.push(handle_for(mut b, target.key, id))
     }
     if b.active != target.key {
-        result.rows.push(PanelRow { title: "대상 워크스페이스 열기", detail: plan.title.clone(), op: 162, a: target.key })
+        result.rows.push(PanelRow { title: "대상 워크스페이스 열기", detail: plan.title.clone(), op: .OpenWorkspace, a: value_arg(target.key) })
     }
     if removed && b.clipboard.cutting && b.clipboard.marker == b.auth.transfer.selection.clipboard {
         b.clipboard = DesktopClipboard {}

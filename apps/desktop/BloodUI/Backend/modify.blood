@@ -1,14 +1,14 @@
 namespace outline
 
-priv fn modified_name(op: u64, text: str, original: str, names: Set<str>) -> str needs { Disk } fails { Issue } {
-    if op == 4 && text.is_empty() {
+priv fn modified_name(op: StoreOp, text: str, original: str, names: Set<str>) -> str needs { Disk } fails { Issue } {
+    if op == .CreateDocument && text.is_empty() {
         let index = 1u64
         while names.contains("제목 없음 $index") { index += 1 }
         return "제목 없음 $index"
     }
-    if op == 7 { return original.clone() }
-    if op == 8 && text.is_empty() { return available_entry_name("$original 사본", names)? }
-    if op == 12 {
+    if op == .MoveEntry { return original.clone() }
+    if op == .CopyDocument && text.is_empty() { return available_entry_name("$original 사본", names)? }
+    if op == .ImportOutline {
         if !text.starts_with("/") { return available_entry_name("가져온 개요", names)? }
         let .Ok(file) = try std.path.file_name(text) else { fail file_error() }
         if !std.text.lower(file).ends_with(".r6") { fail file_error() }
@@ -17,15 +17,15 @@ priv fn modified_name(op: u64, text: str, original: str, names: Set<str>) -> str
     text.clone()
 }
 
-priv fn modified_rows(b: Backend, space: Workspace, handle: u64, op: u64, text: str, copy: str)
+priv fn modified_rows(b: Backend, space: Workspace, handle: u64, op: StoreOp, text: str, copy: str)
     -> Vec<WorkspaceRow> needs { Disk, SQLite, RankEntropy, ChannelStorage } fails { Issue } {
-    if op == 12 {
+    if op == .ImportOutline {
         let value = if text.starts_with("/") { outline_read(app_paths()?, text)? } else { text.clone() }
         let .Some((tree, runs)) = stored_document(value) else { fail bad_document() }
         let doc = DesktopDocument { tree: tree.clone(), revision: 0 }
         return document_rows(mut doc, tree, runs)?
     }
-    if op != 8 { return [] }
+    if op != .CopyDocument { return [] }
     let original = backend_entry(b, space, handle)?
     if original.kind != "document" { fail invalid_entry() }
     let rows = if copy.is_empty() {
@@ -40,35 +40,35 @@ priv fn modified_rows(b: Backend, space: Workspace, handle: u64, op: u64, text: 
     rows
 }
 
-priv fn backend_modify(mut b: Backend, operation: u64, handle: u64, target: u64, input: str)
+priv fn backend_modify(mut b: Backend, operation: StoreOp, handle: u64, target: u64, input: str)
     -> str needs { Disk, Defaults, Workers, SQLite, RankEntropy, ChannelStorage } fails { Issue } {
     let space = current_space(b)?
     require_write(space, true)?
     if scoped_links(space.db)? { fail invalid_entry() }
-    let op = if operation == 625 { 8u64 } else { operation }
+    let op = if operation == .CopyLiveDocument { StoreOp.CopyDocument } else { operation }
     let entries = db_explorer_entries(space)?
-    let original = if op >= 6 && op <= 8 { backend_entry(b, space, handle)? }
+    let original = if op == .RenameEntry || op == .MoveEntry || op == .CopyDocument { backend_entry(b, space, handle)? }
                    else { WorkspaceEntry { id: "", kind: "", name: "" } }
     let parent: Option<str> = .None
     let personal = original.personal || original.draft
-    if op == 6 || operation == 625 { parent = original.parent.clone() }
+    if op == .RenameEntry || operation == .CopyLiveDocument { parent = original.parent.clone() }
     else if target != 0 {
         let folder = backend_entry(b, space, target)?
         if folder.kind != "folder" { fail invalid_entry() }
         parent = .Some(folder.id.clone())
         if original.id.is_empty() { personal = folder.personal || folder.draft }
     }
-    if op == 5 { validate_creation("folder", parent.is_none())? }
-    if op == 4 || op == 12 || operation == 8 { validate_creation("document", parent.is_none())? }
+    if op == .CreateCollection { validate_creation("folder", parent.is_none())? }
+    if op == .CreateDocument || op == .ImportOutline || operation == .CopyDocument { validate_creation("document", parent.is_none())? }
 
     let text = input.clone()
     let copy = ""
-    if operation == 625 {
+    if operation == .CopyLiveDocument {
         if target == 0 || target >= input.len() || !std.text.is_char_boundary(input, target) { fail invalid_entry() }
         text = input[0..target].clone()
         copy = input[target..input.len()].clone()
     }
-    let updating = op == 6 || op == 7
+    let updating = op == .RenameEntry || op == .MoveEntry
     let skip = if updating { original.id.clone() } else { "" }
     let name = modified_name(op, text, original.name, sibling_names(entries, parent, skip)?)?
     check_destination(entries, name, parent, skip)?
@@ -86,7 +86,7 @@ priv fn backend_modify(mut b: Backend, operation: u64, handle: u64, target: u64,
         } else { update_entry(space, original.id, name, parent)? }
         return backend_catalog(mut b, 0)?
     }
-    if op == 5 {
+    if op == .CreateCollection {
         let _ = create_entry(space, "folder", name, parent, [], .None)?
         return backend_catalog(mut b, 0)?
     }

@@ -13,17 +13,17 @@ priv fn exercise_window() needs { SQLite, Disk, RankEntropy } fails { Issue } {
     rows[130].depth = 1
     let doc = create_entry(store, "document", "구간", .None, rows, .None)?
     let db = store.db
-    let first = workspace_section(db, doc.id, 1, 720, RootWindow {})?
+    let first = workspace_section(db, doc.id, 1, .FirstSection, RootWindow {})?
     assert first.tree.rows.len() == 66 && first.tree.rows[65].depth == 2
     assert first.runs.contains(65) && first.ids.lookup(66) == .Some(rows[65].id.clone())
     let .Some(bounds) = first.window else { fail bad_document() }
-    assert (try workspace_section(db, doc.id, 1, 721, bounds)) is .Err(_)
-    let middle = workspace_section(db, doc.id, 1, 722, bounds)?
+    assert (try workspace_section(db, doc.id, 1, .PreviousSection, bounds)) is .Err(_)
+    let middle = workspace_section(db, doc.id, 1, .NextSection, bounds)?
     assert middle.tree.rows.len() == 65 && middle.tree.rows[0].text == "본문 66"
     let .Some(second) = middle.window else { fail bad_document() }
-    let back = workspace_section(db, doc.id, 1, 721, second)?
+    let back = workspace_section(db, doc.id, 1, .PreviousSection, second)?
     assert document_body(first) == document_body(back)
-    let last = workspace_section(db, doc.id, 1, 723, RootWindow {})?
+    let last = workspace_section(db, doc.id, 1, .LastSection, RootWindow {})?
     assert last.ids.lookup(last.tree.rows.len()) == .Some(rows[140].id.clone())
     let .Some(input) = document_input(document_body(middle)) else { fail bad_document() }
     assert select_input(mut input, caret_at(3)) && return_key(mut input)
@@ -37,7 +37,7 @@ priv fn exercise_window() needs { SQLite, Disk, RankEntropy } fails { Issue } {
     let .Ok(wire) = try std.json.decode<SaveRequest>(std.json.encode(request)) else { fail invalid_rows() }
     assert db_save(store, wire)? == 2
     assert (try db_save(store, request)) is .Err(_)
-    assert (try workspace_section(db, doc.id, 1, 722, bounds)) is .Err(_)
+    assert (try workspace_section(db, doc.id, 1, .NextSection, bounds)) is .Err(_)
     let after_rows = db_rows(db, doc.id)?
     assert after_rows.len() == 142 && after_rows[67].content[0].text == .Some("66")
     for i in 0..66 { assert rows[i] == after_rows[i] }

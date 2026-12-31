@@ -123,10 +123,10 @@ test "viewport layout keeps vertical navigation local at a boundary and in split
         let last = app.layout.lines[app.layout.lines.len() - 1].range.start
         assert select_input(mut app.docs[1].input, caret_at(last))
         reveal(mut app)
-        let down = Event { op: 23, a: 1, b: 0, c: 0, d: 0, x: 0.0, y: 0.0 }
+        let down = motion_event(.VisualMove, .VisualDown)
         let next = visual_destination(mut app, last, down)
         assert next > last && next < app.layout.length
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         assert app.others.len() == 1 && app.others[0].layout.resume.row > 0
         assert app.layout.resume.row > 0 && !app.layout.cache.contains(320)
@@ -168,7 +168,7 @@ test "viewport layout scrolls an inactive split using its own folds and restores
         refresh_folds(mut app.docs[1].input, 0)
         assert toggle_fold(mut app.docs[1].input, 2)
         let first = app.view_tab
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         assert toggle_fold(mut app.docs[1].input, 2)
         reflow(mut app)
@@ -193,7 +193,7 @@ test "viewport layout scrolls an inactive split using its own folds and restores
 test "viewport layout measures the active selection and falls back to complete panes for follow" {
     provide { GlyphMeasure } {
         let app = long_page()
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         let end = app.layout.length
         assert select_input(mut app.docs[1].input, caret_at(end))
@@ -213,7 +213,7 @@ test "viewport layout keeps a warm offscreen caret across focus but avoids cold 
         let first = app.view_tab
         let end = app.layout.length
         assert select_input(mut app.docs[1].input, caret_at(end))
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         assert app.others[0].layout.resume.row > 0 && app.layout.resume.row == 0
         reveal(mut app)
@@ -237,7 +237,7 @@ test "viewport layout keeps a warm offscreen caret across focus but avoids cold 
 test "viewport layout limits paragraph selection to the last measured row" {
     provide { GlyphMeasure } {
         let app = long_page()
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         let full = all_fragments(app)
         let last = app.layout.lines.len() - 1
@@ -256,8 +256,8 @@ test "viewport layout restores the clicked row after activating another document
         app.shell = shell_fixture()
         app.docs.push(deep_pane_document(2))
         app.docs.push(deep_pane_document(3))
-        assert split_pane(mut app.shell, 0)
-        assert shell_command(mut app.shell, 100, 3, 0)
+        assert split_pane(mut app.shell, .Right)
+        assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
         reflow(mut app)
         assert app.views.is_empty() && app.active == 2
         scroll_inactive(mut app, 0, -4000.0)
@@ -267,12 +267,30 @@ test "viewport layout restores the clicked row after activating another document
         let offset = app.others[0].scroll
         let target = hit(app.others[0].layout, 120.0, offset + 80.0)
         // Reproduce command 102 and its reveal without the workspace service.
-        assert shell_command(mut app.shell, 102, pane, 0)
+        assert shell_command(mut app.shell, .FocusPane, value_arg(pane), .None)
         reflow(mut app)
         reveal(mut app)
         assert app.active == 1 && app.scroll != offset
         restore_clicked_scroll(mut app, tab, offset)
-        assert pointer_down(mut app, marker_event(20, 0, rect.x + 120.0, rect.y + 80.0))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, rect.x + 120.0, rect.y + 80.0))
         assert app.scroll == offset && app.docs[1].input.saved.selection.span == caret_at(target)
+    }
+}
+
+test "vertical deletion reaches the same adjacent row as visual movement" {
+    provide { GlyphMeasure } {
+        let directions: Vec<CommandArg> = [.VisualUp, .VisualDown]
+        for direction in directions {
+            let app = undo_editor(["A", "B", "C"], 2)
+            let destination = if direction == .VisualUp { 0u64 } else { 4u64 }
+            assert visual_command(mut app, motion_event(.VisualMove, direction))
+            assert app.docs[1].input.saved.selection.span == caret_at(destination)
+            assert body(app) == "A\nB\nC"
+            assert select_input(mut app.docs[1].input, caret_at(2))
+            let deletion = motion_event(.DeleteTo, direction)
+            assert !vertical_move(deletion)
+            assert visual_command(mut app, deletion)
+            assert body(app) == if direction == .VisualUp { "B\nC" } else { "A\nC" }
+        }
     }
 }

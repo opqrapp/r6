@@ -61,7 +61,7 @@ priv fn draw_code_header(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64)
 
 priv fn show_languages(mut app: Editor, id: u64) -> bool {
     let i = app.active
-    if !app.writable || i == 0 || app.shell.field != 0 { return false }
+    if !app.writable || i == 0 || app.shell.field != .Idle { return false }
     let .Some(entry) = app.layout.cache.get_view(id) else { return false }
     if entry.style != CODE_STYLE { return false }
     let line: view Fragment = app.layout.lines[entry.first]
@@ -71,12 +71,12 @@ priv fn show_languages(mut app: Editor, id: u64) -> bool {
         items: app.layout.languages.clone(), x: app.bounds.x + button.x,
         y: std.f64.clamp(app.bounds.y + button.y + button.h - app.scroll, app.bounds.y, app.bounds.y + app.bounds.h)
     }
-    set_effect(mut app, 202, std.json.encode(request))
+    set_effect(mut app, .Languages, std.json.encode(request))
 }
 
 priv fn choose_language(mut app: Editor, doc: u64, row: u64, language: str) -> bool {
     let i = app.active
-    if !app.writable || i == 0 || app.docs[i].id != doc || app.shell.field != 0 ||
+    if !app.writable || i == 0 || app.docs[i].id != doc || app.shell.field != .Idle ||
        app.docs[i].input.mark.is_some() || !app.layout.cache.contains(row) { return false }
     let found = language.is_empty()
     for item in app.layout.languages {
@@ -100,5 +100,5 @@ priv fn code_button(mut app: Editor, index: u64, x: f64, y: f64) -> bool {
     let body = std.text.replace(app.docs[i].input.saved.tree.rows[row.index].text, "\u{2028}", "\n")
     let plain = plain_captions(app.docs[i], body)
     app.shell.message = "코드를 복사했습니다."
-    set_effect(mut app, 203, plain)
+    set_effect(mut app, .CopyCode, plain)
 }

@@ -23,12 +23,12 @@ priv fn shape(tree: Tree) -> str {
 test "split then merge preserves UTF-8 and the first id" {
     let t = meeting()
     let text = "값 가 가 👩🏽‍💻 시안 v2 확정"
-    assert edit(mut t, 1, 0, 0, text) == 1
-    assert edit(mut t, 1, 0, 0, text) == 0
-    assert edit(mut t, 2, 0, 0, "값 가 가 👩🏽‍💻\n 시안 v2 확정") == 7
+    assert edit(mut t, .Replace, 0, 0, text) == 1
+    assert edit(mut t, .Replace, 0, 0, text) == 0
+    assert edit(mut t, .Split, 0, 0, "값 가 가 👩🏽‍💻\n 시안 v2 확정") == 7
     assert t.rows[0].text == "값 가 가 👩🏽‍💻"
     assert t.rows[1].text == " 시안 v2 확정"
-    assert edit(mut t, 4, 1, 1, "") == 1
+    assert edit(mut t, .Backspace, 1, 1, "") == 1
     assert t.rows[0].text == text
     assert t.rows.len() == 6
 }
@@ -36,198 +36,197 @@ test "split then merge preserves UTF-8 and the first id" {
 test "row style follows the surviving ID and resets when the outline is cleared" {
     let t = meeting()
     t.rows[0].style = 7
-    assert edit(mut t, 2, 0, 0, "보\n류") == 7
+    assert edit(mut t, .Split, 0, 0, "보\n류") == 7
     assert t.rows[0].style == 7 && t.rows[1].style == 0
     t.rows[1].style = 8
-    assert edit(mut t, 4, 1, 1, "") == 1
+    assert edit(mut t, .Backspace, 1, 1, "") == 1
     assert t.rows[0].style == 7 && t.rows[0].text == "보류"
-    assert edit(mut t, 10, 0, 5, "") == 1
+    assert edit(mut t, .DeleteRows, 0, 5, "") == 1
     assert t.rows[0].style == 0
     t.rows[0].style = 1
-    assert edit(mut t, 10, 0, 0, "") == 1
+    assert edit(mut t, .DeleteRows, 0, 0, "") == 1
     assert t.rows[0].style == 0
 }
 
 test "Return before a parent, inside its title and at the first child" {
     let t = meeting()
-    assert edit(mut t, 2, 1, 1, "\n결정") == 2
+    assert edit(mut t, .Split, 1, 1, "\n결정") == 2
     assert t.rows[1].text == ""
-    assert edit(mut t, 2, 2, 2, "결\n정") == 8
+    assert edit(mut t, .Split, 2, 2, "결\n정") == 8
     assert t.rows[2].text == "결"
     assert t.rows[6].text == "정"
-    assert edit(mut t, 3, 2, 2, "") == 9
+    assert edit(mut t, .NewChild, 2, 2, "") == 9
     assert shape(t) == "1.0 7.0 2.0 9.1 3.1 4.2 5.1 8.0 6.0 "
 }
 
 test "Backspace joins across branch boundaries and preserves remaining children" {
     let t = meeting()
-    assert edit(mut t, 4, 5, 5, "") == 5
+    assert edit(mut t, .Backspace, 5, 5, "") == 5
     assert t.rows[4].text == "확인기타"
-    assert edit(mut t, 4, 1, 1, "") == 1
+    assert edit(mut t, .Backspace, 1, 1, "") == 1
     assert shape(t) == "1.0 3.1 4.2 5.1 "
     assert t.rows[0].text == "보류결정"
-    assert edit(mut t, 4, 1, 1, "") == 1
+    assert edit(mut t, .Backspace, 1, 1, "") == 1
     assert shape(t) == "1.0 4.1 5.1 "
-    assert edit(mut t, 1, 0, 0, "") == 1
-    assert edit(mut t, 4, 0, 0, "") == 4
+    assert edit(mut t, .Replace, 0, 0, "") == 1
+    assert edit(mut t, .Backspace, 0, 0, "") == 4
     assert shape(t) == "4.0 5.0 "
     let one = Tree { rows: [Row { id: 1, depth: 0, text: "" }], next_id: 2 }
-    assert edit(mut one, 4, 0, 0, "") == 0
+    assert edit(mut one, .Backspace, 0, 0, "") == 0
 }
 
 test "paste preserves empty lines, tabs and unselected branches" {
     let t = meeting()
-    assert edit(mut t, 1, 0, 0, "앞\n\t중간\n") == 8
+    assert edit(mut t, .Replace, 0, 0, "앞\n\t중간\n") == 8
     assert t.rows[1].text == "\t중간"
     assert t.rows[2].text == ""
-    assert edit(mut t, 1, 0, 2, "앞\n\t중간\n") == 0
-    assert edit(mut t, 1, 0, 2, "하나\n둘\n셋") == 8
-    assert edit(mut t, 1, 0, 2, "새\n끝") == 7
+    assert edit(mut t, .Replace, 0, 2, "앞\n\t중간\n") == 0
+    assert edit(mut t, .Replace, 0, 2, "하나\n둘\n셋") == 8
+    assert edit(mut t, .Replace, 0, 2, "새\n끝") == 7
     assert t.rows[1].text == "끝"
-    assert edit(mut t, 1, 0, 1, "새\n다시\n끝") == 9
-    assert edit(mut t, 1, 0, 2, "한 줄") == 1
+    assert edit(mut t, .Replace, 0, 1, "새\n다시\n끝") == 9
+    assert edit(mut t, .Replace, 0, 2, "한 줄") == 1
     assert shape(t) == shape(meeting())
-    assert edit(mut t, 1, 0, 1, "") == 1
+    assert edit(mut t, .Replace, 0, 1, "") == 1
     assert shape(t) == "1.0 3.1 4.2 5.1 6.0 "
-    assert edit(mut t, 1, 1, 3, "통합") == 3
+    assert edit(mut t, .Replace, 1, 3, "통합") == 3
     assert shape(t) == "1.0 3.1 6.0 "
 }
 
 test "paragraph replacement leaves following children with their parent" {
     let t = meeting()
-    assert edit(mut t, 20, 1, 1, "새\n\t글\n다음") == 8
+    assert edit(mut t, .ReplaceParagraphs, 1, 1, "새\n\t글\n다음") == 8
     assert t.rows[2].text == "\t글"
     assert shape(t) == "1.0 2.0 7.1 8.1 3.1 4.2 5.1 6.0 "
-    assert edit(mut t, 16, 4, 4, "선택\n문단") == 9
+    assert edit(mut t, .Paste, 4, 4, "선택\n문단") == 9
     assert shape(t) == "1.0 2.0 7.1 8.1 3.1 9.2 4.2 5.1 6.0 "
 }
 
 test "pasting at a different depth moves untouched children with their parent" {
     let t = meeting()
-    assert edit(mut t, 16, 0, 1, "제목\n\t목록") == 2
+    assert edit(mut t, .Paste, 0, 1, "제목\n\t목록") == 2
     assert shape(t) == "1.0 2.1 3.2 4.3 5.2 6.0 "
-    assert edit(mut t, 16, 0, 1, "제목\n목록\n앞") == 7
+    assert edit(mut t, .Paste, 0, 1, "제목\n목록\n앞") == 7
     assert shape(t) == "1.0 2.0 7.1 3.1 4.2 5.1 6.0 "
 }
 
 test "split an expanded parent into its first child, insert after a folded branch" {
     let t = meeting()
-    assert edit(mut t, 18, 1, 1, "결\n정") == 7
+    assert edit(mut t, .SplitChild, 1, 1, "결\n정") == 7
     assert t.rows[1].text == "결" && t.rows[2].text == "정"
     assert shape(t) == "1.0 2.0 7.1 3.1 4.2 5.1 6.0 "
-    assert edit(mut t, 11, 1, 5, "") == 8
+    assert edit(mut t, .NewRowBelow, 1, 5, "") == 8
     assert shape(t) == "1.0 2.0 7.1 3.1 4.2 5.1 8.0 6.0 "
 }
 
 test "copy and paste keep relative indentation and assign fresh ids to new rows" {
     let t = meeting()
-    assert edit(mut t, 9, 1, 4, "") == 7
+    assert edit(mut t, .DuplicateRows, 1, 4, "") == 7
     assert shape(t) == "1.0 2.0 3.1 4.2 5.1 7.0 8.1 9.2 10.1 6.0 "
-    assert edit(mut t, 10, 1, 4, "") == 7
-    assert edit(mut t, 17, 5, 5, "계획\n\t점검\n\t\t후속") == 11
+    assert edit(mut t, .DeleteRows, 1, 4, "") == 7
+    assert edit(mut t, .PasteRows, 5, 5, "계획\n\t점검\n\t\t후속") == 11
     assert shape(t) == "1.0 7.0 8.1 9.2 10.1 11.0 12.1 13.2 6.0 "
-    assert edit(mut t, 16, 5, 7, "발표\n\t자료\n다음") == 13
+    assert edit(mut t, .Paste, 5, 7, "발표\n\t자료\n다음") == 13
     assert t.rows[6].text == "자료"
     assert shape(t) == "1.0 7.0 8.1 9.2 10.1 11.0 12.1 13.0 6.0 "
-    assert edit(mut t, 10, 0, 8, "") == 1
+    assert edit(mut t, .DeleteRows, 0, 8, "") == 1
     assert shape(t) == "1.0 " && t.rows[0].text.is_empty()
 }
 
 test "pasting reads four spaces or one tab per level, preserving partial spaces" {
     let t = meeting()
-    assert edit(mut t, 16, 0, 5, "부모\n    자식\n\t      후속\n        👩🏽‍💻\n  결론") == 5
+    assert edit(mut t, .Paste, 0, 5, "부모\n    자식\n\t      후속\n        👩🏽‍💻\n  결론") == 5
     assert shape(t) == "1.0 2.1 3.2 4.2 5.0 "
     assert t.rows[2].text == "  후속" && t.rows[3].text == "👩🏽‍💻" && t.rows[4].text == "  결론"
 }
 
 test "group adds one parent and preserves the selected branches" {
     let t = meeting()
-    assert edit(mut t, 19, 0, 4, "") == 7
+    assert edit(mut t, .GroupRows, 0, 4, "") == 7
     assert shape(t) == "7.0 1.1 2.1 3.2 4.3 5.2 6.0 "
     assert t.rows[0].text.is_empty()
 }
 
 test "move and indent selected rows or whole branches" {
     let t = meeting()
-    assert edit(mut t, 5, 1, 5, "") == 2
+    assert edit(mut t, .IndentBranches, 1, 5, "") == 2
     assert shape(t) == "1.0 2.1 3.2 4.3 5.2 6.1 "
-    assert edit(mut t, 6, 1, 5, "") == 2
+    assert edit(mut t, .OutdentBranches, 1, 5, "") == 2
     assert shape(t) == shape(meeting())
-    assert edit(mut t, 14, 5, 5, "4") == 6
+    assert edit(mut t, .MoveRowsUp, 5, 5, "4") == 6
     assert shape(t) == "1.0 6.0 2.0 3.1 4.2 5.1 "
-    assert edit(mut t, 15, 1, 1, "4") == 6
+    assert edit(mut t, .MoveRowsDown, 1, 1, "4") == 6
     assert shape(t) == shape(meeting())
-    assert edit(mut t, 12, 1, 1, "") == 2
+    assert edit(mut t, .IndentRows, 1, 1, "") == 2
     assert shape(t) == "1.0 2.1 3.1 4.2 5.1 6.0 "
-    assert edit(mut t, 13, 1, 2, "") == 2
+    assert edit(mut t, .OutdentRows, 1, 2, "") == 2
     assert shape(t) == "1.0 2.0 3.0 4.1 5.1 6.0 "
-    assert edit(mut t, 14, 1, 2, "") == 2
+    assert edit(mut t, .MoveRowsUp, 1, 2, "") == 2
     assert shape(t) == "2.0 3.0 1.0 4.1 5.1 6.0 "
 }
 
 test "move and indent carry whole branches, outdent skips remaining siblings" {
     let t = meeting()
-    assert edit(mut t, 7, 1, 1, "") == 2
+    assert edit(mut t, .MoveBranchesUp, 1, 1, "") == 2
     assert shape(t) == "2.0 3.1 4.2 5.1 1.0 6.0 "
-    assert edit(mut t, 8, 0, 0, "") == 2
+    assert edit(mut t, .MoveBranchesDown, 0, 0, "") == 2
     assert shape(t) == shape(meeting())
-    assert edit(mut t, 5, 1, 1, "") == 2
+    assert edit(mut t, .IndentBranches, 1, 1, "") == 2
     assert shape(t) == "1.0 2.1 3.2 4.3 5.2 6.0 "
-    assert edit(mut t, 6, 2, 2, "") == 3
+    assert edit(mut t, .OutdentBranches, 2, 2, "") == 3
     assert shape(t) == "1.0 2.1 5.2 3.1 4.2 6.0 "
-    assert edit(mut t, 7, 1, 1, "") == 0
-    assert edit(mut t, 8, 3, 3, "") == 0
-    assert edit(mut t, 5, 1, 1, "") == 0
-    assert edit(mut t, 6, 5, 5, "") == 0
+    assert edit(mut t, .MoveBranchesUp, 1, 1, "") == 0
+    assert edit(mut t, .MoveBranchesDown, 3, 3, "") == 0
+    assert edit(mut t, .IndentBranches, 1, 1, "") == 0
+    assert edit(mut t, .OutdentBranches, 5, 5, "") == 0
 }
 
 test "dragging places whole branches and preserves relative depths in either direction" {
     let t = meeting()
-    assert place_branch(mut t, 2, 5, 2, false) == 3
+    assert place_branch(mut t, 2, 5, .After, false) == 3
     assert shape(t) == "1.0 2.0 5.1 6.0 3.0 4.1 "
-    assert place_branch(mut t, 4, 1, 3, false) == 3
+    assert place_branch(mut t, 4, 1, .Inside, false) == 3
     assert shape(t) == shape(meeting())
-    assert place_branch(mut t, 1, 0, 1, false) == 2
+    assert place_branch(mut t, 1, 0, .Before, false) == 2
     assert shape(t) == "2.0 3.1 4.2 5.1 1.0 6.0 "
-    assert place_branch(mut t, 4, 0, 2, false) == 0
-    assert place_branch(mut t, 4, 3, 3, false) == 1
+    assert place_branch(mut t, 4, 0, .After, false) == 0
+    assert place_branch(mut t, 4, 3, .Inside, false) == 1
     assert shape(t) == "2.0 3.1 4.2 5.1 1.2 6.0 "
 }
 
 test "drag copy creates fresh IDs and invalid targets leave the tree unchanged" {
     let t = meeting()
-    assert place_branch(mut t, 1, 3, 3, false) == 0
-    assert place_branch(mut t, 1, 1, 1, true) == 0
-    assert place_branch(mut t, 0, 6, 1, false) == 0
-    assert place_branch(mut t, 1, 0, 4, true) == 0
+    assert place_branch(mut t, 1, 3, .Inside, false) == 0
+    assert place_branch(mut t, 1, 1, .Before, true) == 0
+    assert place_branch(mut t, 0, 6, .Before, false) == 0
     assert encode(t) == encode(meeting())
-    assert place_branch(mut t, 1, 5, 3, true) == 7
+    assert place_branch(mut t, 1, 5, .Inside, true) == 7
     assert shape(t) == "1.0 2.0 3.1 4.2 5.1 6.0 7.1 8.2 9.3 10.2 "
     assert t.rows[8].text == "시안 v2"
     t.next_id = u64.MAX - 1
     let before = encode(t)
-    assert place_branch(mut t, 1, 0, 1, true) == 0
+    assert place_branch(mut t, 1, 0, .Before, true) == 0
     assert encode(t) == before && t.next_id == u64.MAX - 1
 }
 
 test "malformed input and id exhaustion do not partially edit the document" {
     let t = meeting()
-    assert edit(mut t, 1, 0, 0, "앞\n뒤\r") == 0
-    assert edit(mut t, 2, 0, 0, "한 줄") == 0
-    assert edit(mut t, 2, 0, 0, "세\n줄\n임") == 0
-    assert edit(mut t, 5, 0, 1, "") == 0
-    assert edit(mut t, 4, 2, 1, "") == 0
-    assert edit(mut t, 7, 6, 6, "") == 0
+    assert edit(mut t, .Replace, 0, 0, "앞\n뒤\r") == 0
+    assert edit(mut t, .Split, 0, 0, "한 줄") == 0
+    assert edit(mut t, .Split, 0, 0, "세\n줄\n임") == 0
+    assert edit(mut t, .IndentBranches, 0, 1, "") == 0
+    assert edit(mut t, .Backspace, 2, 1, "") == 0
+    assert edit(mut t, .MoveBranchesUp, 6, 6, "") == 0
     t.next_id = u64.MAX - 1
-    assert edit(mut t, 1, 0, 0, "한\n두\n세") == 0
-    assert edit(mut t, 9, 0, 1, "") == 0
-    assert edit(mut t, 17, 0, 0, "한\n두") == 0
-    assert edit(mut t, 14, 1, 1, "18446744073709551615") == 0
-    assert edit(mut t, 15, 1, 2, "-1") == 0
+    assert edit(mut t, .Replace, 0, 0, "한\n두\n세") == 0
+    assert edit(mut t, .DuplicateRows, 0, 1, "") == 0
+    assert edit(mut t, .PasteRows, 0, 0, "한\n두") == 0
+    assert edit(mut t, .MoveRowsUp, 1, 1, "18446744073709551615") == 0
+    assert edit(mut t, .MoveRowsDown, 1, 2, "-1") == 0
     assert shape(t) == shape(meeting())
     assert t.rows[0].text == "보류"
-    assert edit(mut t, 2, 0, 0, "보류\n") == u64.MAX - 1
-    assert edit(mut t, 3, 2, 2, "") == 0
+    assert edit(mut t, .Split, 0, 0, "보류\n") == u64.MAX - 1
+    assert edit(mut t, .NewChild, 2, 2, "") == 0
     assert t.rows.len() == 7
     assert t.next_id == u64.MAX
 }
@@ -235,22 +234,32 @@ test "malformed input and id exhaustion do not partially edit the document" {
 test "random edits keep preorder, unique IDs and a valid focus" (seed: u64) {
     let random = std.tape.fresh(seed)
     let t = meeting()
+    let actions: Vec<TreeEdit> = [
+        .Replace, .Split, .NewChild, .Backspace, .IndentBranches, .OutdentBranches,
+        .MoveBranchesUp, .MoveBranchesDown, .DuplicateRows, .DeleteRows, .NewRowBelow,
+        .IndentRows, .OutdentRows, .MoveRowsUp, .MoveRowsDown, .Paste, .PasteRows,
+        .SplitChild, .GroupRows, .ReplaceParagraphs
+    ]
+    let sides: Vec<BranchPlacement> = [.Before, .After, .Inside]
     for _ in 0..32 {
-        let op = 1 + random.pick(20)
+        let pick = random.pick(actions.len() + 1)
         let at = random.pick(t.rows.len())
-        let end = if op == 2 || op == 3 || op == 4 || op == 18 || t.rows.len() > 64 { at }
-                  else { at + random.pick(t.rows.len() - at) }
-        let text = match op {
-            2 | 18 => "한\n글"
-            14 | 15 => ""
-            16 | 17 => "가\n\t나\n다"
-            _ => "가가"
-        }
-        let focus = if op == 20 {
+        let focus = if pick == actions.len() {
             let target = random.pick(t.rows.len())
             let copy = t.rows.len() <= 64 && random.pick(2) == 1
-            place_branch(mut t, at, target, 1 + random.pick(3), copy)
-        } else { edit(mut t, op, at, end, text) }
+            place_branch(mut t, at, target, sides[random.pick(sides.len())], copy)
+        } else {
+            let op = actions[pick]
+            let single = op == .Split || op == .NewChild || op == .Backspace || op == .SplitChild
+            let end = if single || t.rows.len() > 64 { at } else { at + random.pick(t.rows.len() - at) }
+            let text = match op {
+                .Split | .SplitChild => "한\n글"
+                .MoveRowsUp | .MoveRowsDown => ""
+                .Paste | .PasteRows => "가\n\t나\n다"
+                _ => "가가"
+            }
+            edit(mut t, op, at, end, text)
+        }
         let ids = Set.new<u64>()
         let next_depth = 0u64
         for row in t.rows {
@@ -270,16 +279,16 @@ test "soft breaks never leak into ordinary rows during replacement or merge" {
     let t = meeting()
     t.rows[1].style = 11
     let code = "a\u{2028}b"
-    assert edit(mut t, 1, 1, 1, code) == 2
+    assert edit(mut t, .Replace, 1, 1, code) == 2
     let before = encode(t)
-    assert edit(mut t, 1, 0, 0, code) == 0
-    assert edit(mut t, 4, 1, 1, "") == 0
-    assert edit(mut t, 1, 1, 2, "a\n${code}") == 0
-    assert edit(mut t, 17, 1, 1, code) == 0
+    assert edit(mut t, .Replace, 0, 0, code) == 0
+    assert edit(mut t, .Backspace, 1, 1, "") == 0
+    assert edit(mut t, .Replace, 1, 2, "a\n${code}") == 0
+    assert edit(mut t, .PasteRows, 1, 1, code) == 0
     assert encode(t) == before
-    assert edit(mut t, 1, 0, 1, "앞\n${code}") == 2
-    assert edit(mut t, 2, 1, 1, "\n${code}") == 2
+    assert edit(mut t, .Replace, 0, 1, "앞\n${code}") == 2
+    assert edit(mut t, .Split, 1, 1, "\n${code}") == 2
     assert t.rows[2].style == 11 && t.rows[2].text == code
-    assert edit(mut t, 4, 3, 3, "") == 2
+    assert edit(mut t, .Backspace, 3, 3, "") == 2
     assert t.rows[2].text == "${code}목요일 발송"
 }

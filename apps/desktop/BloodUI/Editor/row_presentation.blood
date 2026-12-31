@@ -62,7 +62,7 @@ priv fn present_motion(mut out: Vec<Draw>, first: u64, app: Editor) {
 // visible checkbox in the moving region can accept a second completion.
 priv fn moving_pointer(app: Editor, e: Event) -> Option<Event> {
     let rows: view RowMotion = app.motion.rows?
-    let consume = Event { op: 0, ..e }
+    let consume = Event { op: .Idle, ..e }
     if rows.focus {
         let remaining = 1.0 - row_progress(rows, app.motion.now)
         if remaining > 0.05 { return .Some(consume) }
@@ -88,7 +88,7 @@ priv fn moving_pointer(app: Editor, e: Event) -> Option<Event> {
         let y = e.y - offset.dy * remaining
         let grip = row_grip(app.layout.lines[entry.first], input.saved.focus, x - app.bounds.x, y - app.bounds.y + app.scroll)
         if grip != CHECKBOX_GRIP { continue }
-        if found.op != 0 { return .Some(consume) }
+        if found.op != .Idle { return .Some(consume) }
         found = Event { x, y, ..e }
     }
     .Some(found)

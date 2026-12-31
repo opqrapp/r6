@@ -75,7 +75,7 @@ priv fn transfer_example() needs { Disk, RankEntropy, SQLite } fails { Issue } {
     let plan = transfer_plan(b, source, target, selection)?
     let panel = review_transfer(mut b, source, target, plan.clone())?
     let .Ok(state) = try std.json.decode<PanelState>(panel) else { fail invalid_account() }
-    assert state.rows[0].title.contains("자료") && state.rows[2].op == 188 && state.rows[2].a != 0
+    assert state.rows[0].title.contains("자료") && state.rows[2].op == .ConfirmCopy && state.rows[2].a != .None
     assert db_entries(target.db)?.len() == 1
     let _ = create_entry(target, "document", "원고", .Some(folder.id.clone()), [workspace_text("기존")], .None)?
     let fresh = transfer_plan(b, source, target, selection)?

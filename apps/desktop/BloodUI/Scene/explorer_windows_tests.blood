@@ -19,7 +19,7 @@ priv fn receiving_frame(mut app: Editor) -> ShellFrame {
 }
 
 priv fn window_drag_event(app: Editor, r: Box) -> Event {
-    Event { d: app.windows[0].id + 1, ..list_event(21, r) }
+    Event { d: app.windows[0].id + 1, ..list_event(.Drag, r) }
 }
 
 test "detached explorer reviews the source snapshot without moving focus or copying the source entries" {
@@ -28,17 +28,17 @@ test "detached explorer reviews the source snapshot without moving focus or copy
     explorer_select(mut app.shell, 3, 4)
     let g = press_file(mut app, 3)
     let f = receiving_frame(mut app)
-    let e = window_drag_event(app, tree_row(f, 665, 1))
+    let e = window_drag_event(app, tree_row(f, .PreviewCollection, 1))
     assert explorer_drag_event(mut app, e) == .Some(true)
     let .Some(h) = app.shell.files.drag.target else { assert false; return }
-    assert h.op == 670 && h.a == 12 && h.b == 1 && list_cursor(app) == 3
+    assert h.op == .DropSpace && h.a == .Value(12) && h.b == .Value(1) && list_cursor(app) == 3
     assert app.windows[0].shell.files.drag.count == 2 && app.windows[0].shell.files.drag.sources.is_empty()
     assert app.window == 0 && app.focused && app.window_target == u64.MAX
     assert app.shell.catalog.selected == 2 && app.windows[0].shell.catalog.selected == 3
     assert app.shell.catalog.entries.len() == 4 && app.windows[0].shell.catalog.entries.is_empty()
-    assert explorer_drag_event(mut app, Event { op: 39, a: 1, b: 2, ..e }) == .Some(true)
+    assert explorer_drag_event(mut app, Event { op: .DragTick, arg: .ModifiersChanged, a: 0, b: 2, ..e }) == .Some(true)
     assert list_cursor(app) == 4
-    let .Some(target) = receiving_review(mut app, g, Event { op: 22, b: 2, ..e }) else { assert false; return }
+    let .Some(target) = receiving_review(mut app, g, Event { op: .MouseUp, b: 2, ..e }) else { assert false; return }
     let .Ok(request) = try std.json.decode<SpaceDropRequest>(space_review(app, target)) else { assert false; return }
     assert request.window == 0 && request.source == 11 && request.folder == 1 && !request.moving
     assert request.items.len() == 2 && request.items[0].id == 2 && request.items[1].id == 3
@@ -53,17 +53,17 @@ test "a preview source can transfer to the primary explorer but cannot target it
     preview_select(mut app.shell, 12, 3, 0)
     let g = preview_press_fixture(mut app, 3)
     let f = receiving_frame(mut app)
-    let same = window_drag_event(app, tree_row(f, 665, 1))
+    let same = window_drag_event(app, tree_row(f, .PreviewCollection, 1))
     assert same.d == 1 && explorer_drag_event(mut app, same) == .Some(true)
     assert app.shell.files.drag.target.is_none() && list_cursor(app) == 5
     let other = window_drag_event(app, row_hit(f, 1))
     assert explorer_drag_event(mut app, other) == .Some(true)
-    let .Some(h) = receiving_review(mut app, g, Event { op: 22, ..other }) else { assert false; return }
-    assert h.a == 11 && h.b == 1
+    let .Some(h) = receiving_review(mut app, g, Event { op: .MouseUp, ..other }) else { assert false; return }
+    assert h.a == .Value(11) && h.b == .Value(1)
     let .Ok(request) = try std.json.decode<SpaceDropRequest>(space_review(app, h)) else { assert false; return }
     assert request.window == app.window && request.source == 12 && request.moving
     assert app.shell.spaceTree.selectedItems == [3]
-    assert explorer_drag_event(mut app, Event { op: 5, ..other }) == .Some(true)
+    assert explorer_drag_event(mut app, Event { op: .Cancel, ..other }) == .Some(true)
     assert app.shell.spaceTree.selectedItems == [3] && app.windows[0].shell.files.drag.origin == u64.MAX
 }
 
@@ -79,11 +79,11 @@ test "a different window rejects tab and pane destinations even when its explore
         let e = window_drag_event(app, point)
         assert explorer_drag_event(mut app, e) == .Some(true)
         assert app.shell.files.drag.target.is_none() && app.windows[0].shell.tab_hint.is_none()
-        assert receiving_review(mut app, g, Event { op: 22, ..e }).is_none()
+        assert receiving_review(mut app, g, Event { op: .MouseUp, ..e }).is_none()
     }
     let invalid = Event { d: u64.MAX, ..same }
     assert explorer_drag_event(mut app, invalid) == .Some(true) && app.windows[0].shell.files.drag.mode == 0
-    assert receiving_review(mut app, g, Event { op: 22, d: 0, ..same }).is_none()
+    assert receiving_review(mut app, g, Event { op: .MouseUp, d: 0, ..same }).is_none()
     assert app.window_target == u64.MAX && all_tabs(app) == 1
 }
 
@@ -92,13 +92,13 @@ test "cross-window spring loading restores only the receiving window's temporary
     app.windows[0].shell.spaceTree.openSpaces.clear()
     let _ = press_file(mut app, 3)
     let f = receiving_frame(mut app)
-    let e = window_drag_event(app, tree_row(f, 664, 12))
+    let e = window_drag_event(app, tree_row(f, .SpaceHeader, 12))
     assert explorer_drag_event(mut app, e) == .Some(true) && explorer_drag_status(app) == 3
-    let tick = Event { op: 39, a: 0, c: 100, ..e }
+    let tick = Event { op: .DragTick, a: 0, c: 100, ..e }
     assert explorer_drag_event(mut app, tick) == .Some(false)
     assert explorer_drag_event(mut app, Event { c: 800, ..tick }) == .Some(true)
     assert app.windows[0].shell.spaceTree.openSpaces.contains(12)
-    assert explorer_drag_event(mut app, Event { op: 17, a: 0, ..e }).is_none()
+    assert explorer_drag_event(mut app, Event { op: .Focus, a: 0, ..e }).is_none()
     assert app.windows[0].shell.spaceTree.openSpaces.is_empty() && space_open(app.shell, 12)
     assert app.grip.is_none() && app.windows[0].shell.files.drag.mode == 0
 }
@@ -108,15 +108,15 @@ test "a preview replacing a loading row recomputes a stationary drop without los
     app.windows[0].shell.spaceTree.previews.insert(12, SpacePreview { pending: true })
     let g = press_file(mut app, 3)
     let f = receiving_frame(mut app)
-    let e = Event { b: 2, ..window_drag_event(app, tree_row(f, 668, 12)) }
+    let e = Event { b: 2, ..window_drag_event(app, tree_row(f, .RetrySpace, 12)) }
     assert explorer_drag_event(mut app, e) == .Some(true)
     let .Some(root) = app.shell.files.drag.target else { assert false; return }
-    assert root.b == 0 && app.shell.files.drag.loading == 12
+    assert root.b == .None && app.shell.files.drag.loading == 12
     app.windows[0].shell.spaceTree.previews.insert(12, SpacePreview { entries: app.shell.catalog.entries.clone() })
     refresh_receiving_target(mut app, 0)
     assert app.shell.files.drag.loading == 0 && app.shell.files.drag.hover == 1 && list_cursor(app) == 4
-    let .Some(folder) = receiving_review(mut app, g, Event { op: 22, ..e }) else { assert false; return }
-    assert folder.a == 12 && folder.b == 1
+    let .Some(folder) = receiving_review(mut app, g, Event { op: .MouseUp, ..e }) else { assert false; return }
+    assert folder.a == .Value(12) && folder.b == .Value(1)
 }
 
 test "a disappearing receiver, revoked permission, changed source and displaced target abort before review" {
@@ -124,15 +124,15 @@ test "a disappearing receiver, revoked permission, changed source and displaced 
         let app = window_drag_fixture()
         let g = press_file(mut app, 3)
         let f = receiving_frame(mut app)
-        let e = window_drag_event(app, tree_row(f, 665, 1))
+        let e = window_drag_event(app, tree_row(f, .PreviewCollection, 1))
         assert explorer_drag_event(mut app, e) == .Some(true) && app.shell.files.drag.target.is_some()
         if reason == 1 { app.windows.clear() }
         if reason == 2 { app.shell.catalog.spaces[1].canTransfer = false }
         if reason == 3 { app.shell.catalog.entries[2].name = "다른 이름" }
         if reason == 4 { app.windows[0].shell.spaceTree.openSpaces.clear() }
-        if reason == 5 { app.windows[0].shell.field = 117 }
+        if reason == 5 { app.windows[0].shell.field = .Rename }
         if reason == 6 { app.shell.catalog.badge.key = "다른 계정" }
-        assert receiving_review(mut app, g, Event { op: 22, ..e }).is_none()
+        assert receiving_review(mut app, g, Event { op: .MouseUp, ..e }).is_none()
         clear_list_drag(mut app)
         assert app.window_target == u64.MAX && app.grip.is_none() && app.focused
         if !app.windows.is_empty() { assert app.windows[0].shell.files.drag.mode == 0 }

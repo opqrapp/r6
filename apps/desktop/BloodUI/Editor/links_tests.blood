@@ -48,17 +48,17 @@ test "a manual link, code or unlink mark on just the path suppresses that automa
     let other = "https://other.example.org"
     let s = ready_input(text)
     assert select_input(mut s, part)
-    assert inline_command(mut s, 8, "") && link_at(s, 4).is_empty()
-    assert inline_command(mut s, 8, "") && inline_command(mut s, 1, "")
+    assert inline_command(mut s, .InlineCode, "") && link_at(s, 4).is_empty()
+    assert inline_command(mut s, .InlineCode, "") && inline_command(mut s, .Bold, "")
     assert link_at(s, 4) == "https://www.example.org/$path"
-    assert inline_command(mut s, 16, other) && link_at(s, 4).is_empty()
+    assert inline_command(mut s, .WebLink, other) && link_at(s, 4).is_empty()
     assert link_at(s, part.start) == other
-    assert inline_command(mut s, 16, "")
+    assert inline_command(mut s, .WebLink, "")
     assert link_at(s, 4).is_empty() && link_at(s, part.start).is_empty()
     assert link_at(s, units("$prefix$path). 참고 ")) == next && s.base.text == text
     let .Some(runs) = s.saved.runs.lookup(1) else { assert false; return }
     assert runs.len() == 1 && runs[0].marks == 17 && runs[0].href.is_empty()
-    assert inline_command(mut s, 16, other) && link_at(s, part.start) == other
+    assert inline_command(mut s, .WebLink, other) && link_at(s, part.start) == other
     let .Some(relinked) = s.saved.runs.lookup(1) else { assert false; return }
     assert relinked.len() == 1 && relinked[0].marks == 1
 }
@@ -67,14 +67,14 @@ test "a caret follows a shared link across formatting but leaves the next destin
     let s = ready_input("🎯기획안둘 끝")
     let first = Span { start: 2, len: 3 }
     let next = "https://example.org/second"
-    assert select_input(mut s, first) && inline_command(mut s, 16, "https://example.org/first")
-    assert select_input(mut s, Span { start: 2, len: 2 }) && inline_command(mut s, 1, "")
-    assert select_input(mut s, Span { start: 5, len: 1 }) && inline_command(mut s, 16, next)
+    assert select_input(mut s, first) && inline_command(mut s, .WebLink, "https://example.org/first")
+    assert select_input(mut s, Span { start: 2, len: 2 }) && inline_command(mut s, .Bold, "")
+    assert select_input(mut s, Span { start: 5, len: 1 }) && inline_command(mut s, .WebLink, next)
     for column in 2..5 {
         assert select_input(mut s, caret_at(column))
         assert caret_link_span(s, s.base.lines[0]) == first
     }
-    assert inline_command(mut s, 16, "")
+    assert inline_command(mut s, .WebLink, "")
     assert link_at(s, 2).is_empty() && link_at(s, 4).is_empty() && link_at(s, 5) == next
     assert s.base.text == "🎯기획안둘 끝" && s.saved.selection.span == caret_at(4)
 }

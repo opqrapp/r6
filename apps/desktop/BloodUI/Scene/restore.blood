@@ -60,7 +60,7 @@ priv fn recover_document(mut app: Editor, id: u64) -> bool needs { Store } {
         prune_missing(mut app)
         return true
     }
-    let (ok, data) = request(if app.shell.file { 38 } else { 17 }, id, flag(!app.shell.file), "")
+    let (ok, data) = request(if app.shell.file { .ReloadFile } else { .ReloadDocument }, id, if app.shell.file { .None } else { .AllowSection }, "")
     if !ok { app.shell.message = move data; return false }
     let section = data.starts_with("section\n")
     let start = if section { 8u64 } else { 0u64 }
@@ -89,7 +89,7 @@ priv fn jump_to_row(mut s: Input, id: u64) {
     for line in s.base.lines {
         if line.id == id {
             let start = line.start
-            let _ = move_input(mut s, start, 0)
+            let _ = move_input(mut s, start, .MoveCaret)
             return
         }
     }

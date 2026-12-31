@@ -30,8 +30,8 @@ priv fn list_indicator(mut app: Editor, g: Hit, e: Event) {
     let frame = if pane { ShellFrame {} } else { shell_frame(app.shell, app.width, app.height) }
     let copy = (e.b & 2) != 0 && mode == 1
     let edge = list_edge(app.shell, frame, mode, e.x, e.y)
-    let target = if mode == 2 { pin_drop(app.shell.pins, frame, g.b, e.x, e.y) }
-                 else { explorer_drop(app.shell, frame, g.a, e.x, e.y, copy) }
+    let target = if mode == 2 { pin_drop(app.shell.pins, frame, arg_value(g.b), e.x, e.y) }
+                 else { explorer_drop(app.shell, frame, arg_value(g.a), e.x, e.y, copy) }
     if mode == 1 && pane {
         explorer_indicator(mut app, g, e)
     } else { app.shell.tab_hint = .None }
@@ -42,12 +42,12 @@ priv fn list_feedback(mut s: Shell, target: Option<Hit>, edge: u64, copy: bool, 
     let hover = 0u64
     let space = 0u64
     if s.files.drag.mode == 1 && target is .Some(h) {
-        let dest = if h.op == 670 { h.a } else { s.catalog.activeSpace }
-        if dest != 0 && h.b == 0 && !space_open(s, dest) {
+        let dest = if h.op == .DropSpace { arg_value(h.a) } else { s.catalog.activeSpace }
+        if dest != 0 && arg_value(h.b) == 0 && !space_open(s, dest) {
             hover = u64.MAX
             space = dest
-        } else if h.b != 0 && !space_folder_open(s, dest, h.b) {
-            hover = h.b
+        } else if arg_value(h.b) != 0 && !space_folder_open(s, dest, arg_value(h.b)) {
+            hover = arg_value(h.b)
             space = dest
         }
     }
@@ -58,7 +58,7 @@ priv fn list_feedback(mut s: Shell, target: Option<Hit>, edge: u64, copy: bool, 
     if edge != s.files.drag.edge { s.files.drag.scrolled = 0 }
     s.files.drag.hover = hover
     s.files.drag.edge = edge
-    s.files.drag.target = target
+    s.files.drag.target = target.clone()
     s.files.drag.copy = copy
     s.files.drag.x = e.x
     s.files.drag.y = e.y
@@ -120,13 +120,13 @@ priv fn list_unfold(mut s: Shell, now: u64) -> bool {
 priv fn explorer_drag_event(mut app: Editor, e: Event) -> Option<bool> {
     let .Some(g) = app.grip else { return .None }
     if app.shell.files.drag.mode == 0 { return .None }
-    if e.op == 5 || e.op == 20 || e.op == 36 || e.op == 38 || (e.op == 17 && e.a == 0) ||
+    if e.op == .Cancel || e.op == .MouseDown || e.op == .ContextMenu || e.op == .CancelDrag || (e.op == .Focus && e.arg != .Focused) ||
        !app.ready || app.locked || app.switching || overlay_mode(app.shell) {
         clear_list_drag(mut app)
-        if e.op == 5 { return .Some(true) }
+        if e.op == .Cancel { return .Some(true) }
         return .None
     }
-    if e.op == 21 {
+    if e.op == .Drag {
         if !app.shell.files.drag.active {
             let dx = e.x - app.shell.files.drag.x
             let dy = e.y - app.shell.files.drag.y
@@ -140,12 +140,12 @@ priv fn explorer_drag_event(mut app: Editor, e: Event) -> Option<bool> {
         list_indicator(mut app, g, e)
         return .Some(true)
     }
-    if e.op != 39 || !app.shell.files.drag.active { return .None }
+    if e.op != .DragTick || !app.shell.files.drag.active { return .None }
     if app.shell.files.drag.destination != u64.MAX {
         return .Some(receiving_window_drag(mut app, g, e))
     }
     let flags = e.b
-    if e.a == 0 {
+    if e.arg != .ModifiersChanged {
         if !list_scroll(mut app.shell, app.width, app.height, e.c) &&
            !list_unfold(mut app.shell, e.c) { return .Some(false) }
         flags = if app.shell.files.drag.copy { 2 } else { 0 }
@@ -168,19 +168,19 @@ priv fn list_release(mut app: Editor, g: Hit, e: Event) -> bool needs { Store, G
     if !app.shell.files.drag.active {
         clear_list_drag(mut app)
         if !within(g.rect, e.x, e.y) { return true }
-        if mode == 1 && app.shell.files.focused { explorer_select(mut app.shell, g.a, 0) }
-        if g.op >= 665 && g.op <= 667 { preview_select(mut app.shell, g.b, g.a, 0) }
-        if (g.op == 149 || g.op == 667) && e.a < 2 { return true }
-        if (g.op == 111 || g.op == 665) && e.a >= 2 { return true }
-        if (g.op == 100 || g.op == 666) && e.a < 2 {
-            return activate_tree(mut app, TreeTarget { op: g.op, id: g.a, space: g.b }, false)
+        if mode == 1 && app.shell.files.focused { explorer_select(mut app.shell, arg_value(g.a), 0) }
+        if is_preview_item_op(g.op) { preview_select(mut app.shell, arg_value(g.b), arg_value(g.a), 0) }
+        if (g.op == .OpenFile || g.op == .PreviewFile) && e.a < 2 { return true }
+        if (g.op == .ToggleCollection || g.op == .PreviewCollection) && e.a >= 2 { return true }
+        if (g.op == .OpenDocument || g.op == .PreviewDocument) && e.a < 2 {
+            return activate_tree(mut app, TreeTarget { op: g.op, id: arg_value(g.a), space: arg_value(g.b) }, false)
         }
-        if g.op == 666 {
+        if g.op == .PreviewDocument {
             let ok = invoke(mut app, g.op, g.a, g.b, "")
             if ok && app.panel_pending { app.opening_preview = false }
             return ok
         }
-        if g.op == 100 { return invoke(mut app, 277, g.a, 1, "") }
+        if g.op == .OpenDocument { return invoke(mut app, .OpenInTab, g.a, .PermanentTab, "") }
         return invoke(mut app, g.op, g.a, g.b, "")
     }
     // Re-evaluate both the target and Option at release, before restoring
@@ -189,17 +189,17 @@ priv fn list_release(mut app: Editor, g: Hit, e: Event) -> bool needs { Store, G
     let stationary = app.shell.files.drag.x == e.x && app.shell.files.drag.y == e.y
     list_indicator(mut app, g, e)
     let drop = app.shell.files.drag.target
-    let can_open = g.op == 100 && app.shell.tab_hint.is_some()
+    let can_open = g.op == .OpenDocument && app.shell.tab_hint.is_some()
     if drop is .Some(h) {
         if stationary && previous is .Some(shown) &&
            (shown.op != h.op || shown.a != h.a || shown.b != h.b) {
             clear_list_drag(mut app)
             return true
         }
-        if h.op == 670 {
+        if h.op == .DropSpace {
             let data = space_review(app, h)
             clear_list_drag(mut app)
-            let ok = space_panel(mut app, 253, h.a, data)
+            let ok = space_panel(mut app, .DropTransfer, arg_value(h.a), data)
             reflow(mut app)
             return ok
         }
@@ -207,20 +207,20 @@ priv fn list_release(mut app: Editor, g: Hit, e: Event) -> bool needs { Store, G
         return invoke(mut app, h.op, h.a, h.b, "")
     }
     clear_list_drag(mut app)
-    if can_open && explorer_open_at(mut app, g.a, e) is .Some(ok) { return ok }
+    if can_open && explorer_open_at(mut app, arg_value(g.a), e) is .Some(ok) { return ok }
     true
 }
 
 priv fn list_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
-    if e.op == 20 {
+    if e.op == .MouseDown {
         if app.shell.pins.is_empty() || !tool_visible(app.shell, 2) { return .None }
         let frame = shell_frame(app.shell, app.width, app.height)
         let hit = shell_hit(frame, e.x, e.y)?
-        if hit.op != 601 && hit.op != 607 { return .None }
+        if hit.op != .OpenBranchPin && hit.op != .OpenPin { return .None }
         begin_list_press(mut app, hit, e)
         return .Some(true)
     }
-    if e.op != 22 { return .None }
+    if e.op != .MouseUp { return .None }
     let .Some(g) = app.grip else { return .None }
     if app.shell.files.drag.mode == 0 { return .None }
     .Some(list_release(mut app, g, e))

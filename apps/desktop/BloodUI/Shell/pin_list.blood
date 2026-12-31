@@ -1,25 +1,25 @@
 namespace outline
 
 priv fn pin_index(items: Vec<PanelRow>, key: u64) -> Option<u64> {
-    for i in 0..items.len() { if items[i].b == key { return .Some(i) } }
+    for i in 0..items.len() { if items[i].b == value_arg(key) { return .Some(i) } }
     .None
 }
 
 priv fn pin_menu(s: Shell, key: u64) -> Vec<SidebarItem> {
-    let remove = SidebarItem { title: "삭제", op: 602, a: key }
+    let remove = SidebarItem { title: "삭제", op: .RemovePin, a: value_arg(key) }
     let .Some(i) = pin_index(s.pins, key) else {
         if s.favorites.contains(key) { return [remove] }
         return []
     }
     let pin: view PanelRow = s.pins[i]
     let rows = Vec.new<SidebarItem>()
-    if pin.a != 0 {
-        rows.push(SidebarItem { title: "열기", op: pin.op, a: pin.a, b: key })
-        rows.push(SidebarItem { title: "컬렉션에서 보기", op: 595, a: pin.a })
+    if pin.a != .None {
+        rows.push(SidebarItem { title: "열기", op: pin.op, a: pin.a, b: value_arg(key) })
+        rows.push(SidebarItem { title: "컬렉션에서 보기", op: .RevealDocument, a: pin.a })
         rows.push(SidebarItem {})
     }
-    rows.push(SidebarItem { title: "위로 이동", op: 608, a: key, enabled: i > 0 })
-    rows.push(SidebarItem { title: "아래로 이동", op: 609, a: key, enabled: i + 1 < s.pins.len() })
+    rows.push(SidebarItem { title: "위로 이동", op: .PinUp, a: value_arg(key), enabled: i > 0 })
+    rows.push(SidebarItem { title: "아래로 이동", op: .PinDown, a: value_arg(key), enabled: i + 1 < s.pins.len() })
     rows.push(SidebarItem {})
     rows.push(remove)
     rows
@@ -27,7 +27,7 @@ priv fn pin_menu(s: Shell, key: u64) -> Vec<SidebarItem> {
 
 priv fn pin_remove_button(mut f: ShellFrame, row: Box, key: u64) {
     let rect = area(row.x + row.w - 30.0, row.y, 23.0, row.h - 2.0)
-    panel_button(mut f, Hit { rect, op: 602, a: key }, "minus", "즐겨찾기에서 삭제", 11.0)
+    panel_button(mut f, Hit { rect, op: .RemovePin, a: value_arg(key) }, "minus", "즐겨찾기에서 삭제", 11.0)
 }
 
 priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
@@ -39,9 +39,9 @@ priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
         let pin: view PanelRow = s.pins[i]
         let y = r.y + PANEL_ROW_HEIGHT * (i - start).to_f64()
         let rect = area(r.x, y, r.w, PANEL_ROW_HEIGHT)
-        let chosen = pin.op == 607 && pin.a != 0 && displayed_document(s) == pin.a
+        let chosen = pin.op == .OpenPin && pin.a != .None && value_arg(displayed_document(s)) == pin.a
         document_card(mut f, rect, chosen, false)
-        let icon = if pin.op == 601 { "arrow.triangle.branch" } else { "doc.text" }
+        let icon = if pin.op == .OpenBranchPin { "arrow.triangle.branch" } else { "doc.text" }
         symbol(mut f, area(r.x + PANEL_TEXT_X, y, 16.0, rect.h), icon, 14.0, if chosen { BROWSE_TINT } else { BROWSE_NOTE })
         let hover = over_control(f, rect)
         let right = if hover { 30.0 } else { PANEL_TEXT_X }
@@ -54,7 +54,7 @@ priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
         if !pin.detail.is_empty() {
             caption(mut f, area(x, y, extra - 3.0, rect.h), pin.detail, PANEL_META_SIZE, BROWSE_NOTE, false, false)
         }
-        if hover { pin_remove_button(mut f, rect, pin.b) }
+        if hover { pin_remove_button(mut f, rect, arg_value(pin.b)) }
     }
     side_scrollbar(mut f, r, n, count, start)
 }
@@ -64,16 +64,16 @@ priv fn pin_drop(items: Vec<PanelRow>, frame: ShellFrame, key: u64, x: f64, y: f
     let list = list_bounds(frame, 2)?
     if !within(list, x, y) { return .None }
     for hit in frame.hits {
-        if hit.op != 601 && hit.op != 607 { continue }
+        if hit.op != .OpenBranchPin && hit.op != .OpenPin { continue }
         let r = hit.rect
         let last = hit.b == items[items.len() - 1].b
         if !within(r, x, y) && !(last && y >= r.y + r.h) { continue }
         let top = y <= r.y + r.h * 0.5
-        let insert = pin_index(items, hit.b)? + if top { 0 } else { 1 }
+        let insert = pin_index(items, arg_value(hit.b))? + if top { 0 } else { 1 }
         let index = if insert > source { insert - 1 } else { insert }
         if source == index || index >= items.len() { return .None }
         let line = area(r.x + PANEL_INSET, if top { r.y } else { r.y + r.h - 2.0 }, r.w - 2.0 * PANEL_INSET, 2.0)
-        return .Some(Hit { rect: line, op: 610, a: key, b: items[index].b })
+        return .Some(Hit { rect: line, op: .MovePin, a: value_arg(key), b: items[index].b })
     }
     .None
 }

@@ -29,10 +29,10 @@ pub fn file_close(handle: u64) -> bool {
     file && std.hot.try_box_drop<Editor>(handle)
 }
 
-priv fn file_command(op: u64) -> bool {
-    op < 100 || (op >= 590 && op <= 593) || op == 599 || op == 114 || op == 118 || op == 128 || op == 140 ||
-    op == 141 || op == 143 || op == 147 || op == 148 || op == 153 || op == 187 || op == 290 || op == 293 ||
-    op == 624 || op == 625 || op == 629 || op == 631
+priv fn file_command(op: CommandOp) -> bool {
+    (!is_desktop_op(op) || is_editor_op(op)) || is_file_editor_op(op) || op == .NewRow || op == .Dismiss || op == .Setting || op == .Submit || op == .Save ||
+    op == .SaveAs || op == .ExportOutline || op == .Find || op == .EditLink || op == .Languages || op == .ReloadFile || op == .ChooseLanguage || op == .FontSize ||
+    op == .SaveFileAs || op == .DiscardFile || op == .NewFile || op == .ChooseFile
 }
 
 priv fn discard_untitled(mut app: Editor, closing: u64) -> bool {
@@ -51,7 +51,7 @@ priv fn save_file_as(mut app: Editor, id: u64, path: str) -> bool needs { Store 
     let data = document_data(app.docs[i].input)
     if data.is_empty() { return false }
     // UTF-8 byte count, independent of embedded newlines or Korean path components.
-    let (ok, name) = request(39, id, path.len(), "${path}${data}")
+    let (ok, name) = request(.SaveFileAs, id, .Value(path.len()), "${path}${data}")
     if !ok { app.shell.message = move name; return false }
     app.shell.catalog.entries[j].name = move name
     app.docs[i].saved = app.docs[i].input.version
@@ -61,13 +61,13 @@ priv fn save_file_as(mut app: Editor, id: u64, path: str) -> bool needs { Store 
 }
 
 priv fn draw_file(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
-    let top = if s.field == 0 { 0.0 } else { 132.0 }
-    if s.field != 0 { prompt_bar(mut f, s, width) }
+    let top = if s.field == .Idle { 0.0 } else { 132.0 }
+    if s.field != .Idle { prompt_bar(mut f, s, width) }
     let rect = area(0.0, top, width, height - top - 36.0)
     f.panes.push(Viewport { id: 1, tab: 1, document: s.catalog.selected, rect })
     fill_shell(mut f, area(0.0, height - 36.0, width, 36.0), FOOTER, 0.0)
     caption(mut f, area(15.0, height - 36.0, width - 312.0, 36.0), s.message, 13.0, SECONDARY, false, false)
-    tool(mut f, area(width - 290.0, height - 32.0, 54.0, 28.0), "저장", 140, 0, false)
-    tool(mut f, area(width - 232.0, height - 32.0, 118.0, 28.0), "다른 이름으로 저장", 141, 0, false)
-    tool(mut f, area(width - 110.0, height - 32.0, 95.0, 28.0), "내보내기", 143, 0, false)
+    tool(mut f, area(width - 290.0, height - 32.0, 54.0, 28.0), "저장", .Save, .None, false)
+    tool(mut f, area(width - 232.0, height - 32.0, 118.0, 28.0), "다른 이름으로 저장", .SaveAs, .None, false)
+    tool(mut f, area(width - 110.0, height - 32.0, 95.0, 28.0), "내보내기", .ExportOutline, .None, false)
 }

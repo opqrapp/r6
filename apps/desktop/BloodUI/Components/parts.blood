@@ -8,14 +8,13 @@ priv const RADIO: u64 = 3
 priv const TAB_ITEM: u64 = 4
 priv const LIST_ITEM: u64 = 5
 
-@derive(std.Json)
 priv struct Part {
     group: u64
     role: u64
     label: str
-    op: u64
-    a: u64
-    b: u64
+    op: CommandOp
+    a: CommandArg
+    b: CommandArg
     x: f64
     y: f64
     w: f64
@@ -28,28 +27,28 @@ priv struct Part {
 priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, enabled: bool) {
     let r = hit.rect
     if r.w <= 0.0 || r.h <= 0.0 { return }
-    if enabled { f.hits.push(hit) }
+    if enabled { f.hits.push(hit.clone()) }
     if name.is_empty() || f.parts.len() >= 1024 { return }
     f.parts.push(Part { group: f.group, role, label: name.clone(), op: hit.op, a: hit.a, b: hit.b,
                         x: r.x, y: r.y, w: r.w, h: r.h, enabled, selected })
 }
 
-priv fn icon_label(icon: str, op: u64, a: u64) -> str {
-    if op == 500 { return side_title(a) }
-    if op == 109 && a != 0 { return side_title(a) }
+priv fn icon_label(icon: str, op: CommandOp, a: CommandArg) -> str {
+    if op == .DockTool { return side_title(sidebar_tool(a)) }
+    if op == .Sidebar && a != .CloseSidebar { return side_title(sidebar_tool(a)) }
     match op {
-        101 => "탭 닫기"
-        106 => "새 탭"
-        109 => "패널 닫기"
-        110 => "즐겨찾기 전환"
-        113 => "명령 팔레트"
-        115 => "새 문서"
-        119 => "더 보기"
-        120 => "탭 및 패널"
-        136 => "항목 메뉴"
-        512 => "검색어 고정 전환"
-        515 => "검색 기록"
-        519 => "검색어 지우기"
+        .CloseTab => "탭 닫기"
+        .NewTab => "새 탭"
+        .Sidebar => "패널 닫기"
+        .ToggleFavorite => "즐겨찾기 전환"
+        .Palette => "명령 팔레트"
+        .NewDocument => "새 문서"
+        .MoreMenu => "더 보기"
+        .TabList => "탭 및 패널"
+        .ExplorerMenu => "항목 메뉴"
+        .PinSearch => "검색어 고정 전환"
+        .TogglePreview => "검색 기록"
+        .ClearSearch => "검색어 지우기"
         _ => icon.clone()
     }
 }

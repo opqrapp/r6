@@ -39,7 +39,7 @@ test "search backend preserves the seven example documents, ten occurrences and 
         let parents = ["맥", "웹", "디자인", "인터뷰", "지수", "디자인", "빈 화면", "상태 전환", "상태 전환", "성능"]
         for i in 0..10 {
             assert page.rows[i].detail == "제품팀 › ${names[i]} › ${parents[i]}"
-            assert page.rows[i].b == 31 && page.rows[i].a == i && page.rows[i].op == 510
+            assert page.rows[i].b == .Value(31) && page.rows[i].a == value_arg(i) && page.rows[i].op == .FindResult
         }
         assert page.rows[7].excerpt.ordinal == "1/2" && page.rows[8].excerpt.ordinal == "2/2"
         assert page.identities[7] != page.identities[8] && page.rows[8].excerpt.matches == [15, 2]
@@ -99,9 +99,9 @@ test "search backend isolates windows, keeps Find Next and rejects expired acces
     assert !page.is_empty()
     let .Ok(empty) = try poll_find_session(mut sessions, 3, 23, 4) else { assert false; return }
     assert empty.is_empty()
-    end_find_session(mut sessions, 3, 2)
+    end_find_session(mut sessions, 3, .ClosePanel)
     assert (try find_session(sessions, 23, 4)).is_ok()
-    end_find_session(mut sessions, 3, 1)
+    end_find_session(mut sessions, 3, .KeepCatalog)
     assert (try find_session(sessions, 23, 4)).is_err()
     let newer = FindSession { window: 4, ticket: 44, revision: 5, origin: 2, options: SearchOptions { term: "책" } }
     assert (try begin_find_session(mut sessions, move newer)).is_ok()

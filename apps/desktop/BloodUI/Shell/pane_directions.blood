@@ -1,10 +1,28 @@
 namespace outline
 
-// Direction numbers match split_pane (right, down, left, up). Match by the
-// nearest edge first so a narrow panel cannot jump over a wide neighbor.
-priv fn pane_neighbor(nodes: Vec<PaneRect>, active: u64, rect: Box, direction: u64) -> u64 {
-    let horizontal = direction % 2 == 0
-    let sign = if direction < 2 { 1.0 } else { -1.0 }
+// Drag geometry encodes the nearest edge in screen order.
+priv fn pane_direction(edge: u64) -> CommandArg {
+    match edge {
+        0 => .Right
+        1 => .Down
+        2 => .Left
+        3 => .Up
+        _ => .Invalid(edge)
+    }
+}
+
+priv fn is_pane_direction(direction: CommandArg) -> bool {
+    direction == .Right || direction == .Down || direction == .Left || direction == .Up
+}
+
+priv fn pane_vertical(direction: CommandArg) -> bool { direction == .Down || direction == .Up }
+
+priv fn pane_after(direction: CommandArg) -> bool { direction == .Right || direction == .Down }
+
+// Match by the nearest edge first so a narrow panel cannot jump over a wide neighbor.
+priv fn pane_neighbor(nodes: Vec<PaneRect>, active: u64, rect: Box, direction: CommandArg) -> u64 {
+    let horizontal = !pane_vertical(direction)
+    let sign = if pane_after(direction) { 1.0 } else { -1.0 }
     let best = 0u64
     let edge = 0.0
     let distance = 0.0
@@ -23,7 +41,7 @@ priv fn pane_neighbor(nodes: Vec<PaneRect>, active: u64, rect: Box, direction: u
             std.f64.min(r.x + r.w, rect.x + rect.w) - std.f64.max(r.x, rect.x)
         }
         if overlap <= 0.0 { continue }
-        let near = match direction { 0 => r.x, 1 => r.y, 2 => -(r.x + r.w), _ => -(r.y + r.h) }
+        let near = match direction { .Right => r.x, .Down => r.y, .Left => -(r.x + r.w), _ => -(r.y + r.h) }
         let rank = along + std.f64.abs(if horizontal { dy } else { dx })
         if best != 0 && (near > edge || (near == edge && (rank > distance ||
            (rank == distance && (r.y > top || (r.y == top && r.x >= left)))))) { continue }
@@ -36,9 +54,9 @@ priv fn pane_neighbor(nodes: Vec<PaneRect>, active: u64, rect: Box, direction: u
     best
 }
 
-priv fn adjust_pane(mut s: Shell, nodes: Vec<PaneRect>, rect: Box, direction: u64) -> bool {
-    let vertical = direction % 2 == 1
-    let step = if direction < 2 { 24.0 } else { -24.0 }
+priv fn adjust_pane(mut s: Shell, nodes: Vec<PaneRect>, rect: Box, direction: CommandArg) -> bool {
+    let vertical = pane_vertical(direction)
+    let step = if pane_after(direction) { 24.0 } else { -24.0 }
     let i = nodes.len()
     while i > 0 {
         i -= 1
@@ -56,7 +74,7 @@ priv fn adjust_pane(mut s: Shell, nodes: Vec<PaneRect>, rect: Box, direction: u6
 }
 
 // Reparent the existing leaf. Tab identities, visit history and focus stay put.
-priv fn shift_pane(mut s: Shell, dest: u64, direction: u64, bounds: Box) -> bool {
+priv fn shift_pane(mut s: Shell, dest: u64, direction: CommandArg, bounds: Box) -> bool {
     let source = s.active
     let cut: Option<PaneSplit> = for split in s.splits {
         if split.first == source || split.last == source { break .Some(split) }
@@ -70,9 +88,9 @@ priv fn shift_pane(mut s: Shell, dest: u64, direction: u64, bounds: Box) -> bool
         if s.splits[i].id == old.id { let _ = s.splits.try_remove(i); break }
     }
     replace_child(mut s, dest, old.id)
-    let first = if direction < 2 { dest } else { source }
-    let last = if direction < 2 { source } else { dest }
-    s.splits.push(PaneSplit { id: old.id, first, last, down: direction % 2 == 1 })
+    let first = if pane_after(direction) { dest } else { source }
+    let last = if pane_after(direction) { source } else { dest }
+    s.splits.push(PaneSplit { id: old.id, first, last, down: pane_vertical(direction) })
     if pane_geometry(s, bounds).len() <= 1 {
         s.splits = move previous
         s.root = root
@@ -82,19 +100,19 @@ priv fn shift_pane(mut s: Shell, dest: u64, direction: u64, bounds: Box) -> bool
     true
 }
 
-priv fn directional_pane(mut s: Shell, op: u64, direction: u64, bounds: Box) -> bool {
-    if s.panes.len() < 2 || direction > 3 { return false }
+priv fn directional_pane(mut s: Shell, op: CommandOp, direction: CommandArg, bounds: Box) -> bool {
+    if s.panes.len() < 2 || !is_pane_direction(direction) { return false }
     let zoom = s.zoom
     s.zoom = false
     let nodes = pane_geometry(s, bounds)
     let done = false
     for node in nodes {
         if node.id != s.active { continue }
-        if op == 598 { done = adjust_pane(mut s, nodes, node.rect, direction); break }
+        if op == .ResizeDirection { done = adjust_pane(mut s, nodes, node.rect, direction); break }
         let dest = pane_neighbor(nodes, s.active, node.rect, direction)
         if dest == 0 { break }
-        if op == 596 { done = focus_pane(mut s, dest) }
-        if op == 597 { done = shift_pane(mut s, dest, direction, bounds) }
+        if op == .FocusDirection { done = focus_pane(mut s, dest) }
+        if op == .MoveDirection { done = shift_pane(mut s, dest, direction, bounds) }
         break
     }
     if !done { s.zoom = zoom }

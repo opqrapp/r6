@@ -35,8 +35,8 @@ priv fn clear_receiving_window(mut app: Editor) {
 priv fn can_receive_drag(app: Editor, index: u64) -> bool {
     let window: view ParkedWindow = app.windows[index]
     let s: view Shell = window.shell
-    if window.id == app.window || window.grip.is_some() || s.field != 0 || s.file ||
-       s.menu.mode != 0 || s.account_menu != 0 || s.gallery.active || overlay_mode(s) ||
+    if window.id == app.window || window.grip.is_some() || s.field != .Idle || s.file ||
+       s.menu.mode != .Idle || s.account_menu != 0 || s.gallery.active || overlay_mode(s) ||
        !tool_visible(s, 1) || app.panel_pending || app.switching { return false }
     if s.files.drag.mode != 0 && s.files.drag.origin != app.window { return false }
     let drag: view ListDrag = app.shell.files.drag
@@ -60,12 +60,12 @@ priv fn receiving_target(s: Shell, frame: ShellFrame, x: f64, y: f64) -> Option<
     let source = s.files.drag.source_space
     let target = if space_drop(s, frame, x, y) is .Some(h) { h }
                  else { active_drop(s, frame, list, x, y, true)? }
-    if target.a == source || !transfer_allowed(s, target.a) { return .None }
+    if arg_value(target.a) == source || !transfer_allowed(s, arg_value(target.a)) { return .None }
     .Some(target)
 }
 
 priv fn receiving_feedback(mut window: ParkedWindow, e: Event) -> bool {
-    let tick = e.op == 39 && e.a == 0
+    let tick = e.op == .DragTick && e.arg != .ModifiersChanged
     if tick && !list_scroll(mut window.shell, window.width, window.height, e.c) &&
        !list_unfold(mut window.shell, e.c) { return false }
     let frame = shell_frame(window.shell, window.width, window.height)
@@ -74,9 +74,9 @@ priv fn receiving_feedback(mut window: ParkedWindow, e: Event) -> bool {
     let copy = if tick { window.shell.files.drag.copy } else { (e.b & 2) != 0 }
     list_feedback(mut window.shell, target, edge, copy, e)
     window.shell.files.drag.loading = 0
-    if target is .Some(h) && h.a != window.shell.catalog.activeSpace && space_open(window.shell, h.a) {
-        if window.shell.spaceTree.previews.get_view(h.a) is .Some(page) && !page.pending { return true }
-        window.shell.files.drag.loading = h.a
+    if target is .Some(h) && arg_value(h.a) != window.shell.catalog.activeSpace && space_open(window.shell, arg_value(h.a)) {
+        if window.shell.spaceTree.previews.get_view(arg_value(h.a)) is .Some(page) && !page.pending { return true }
+        window.shell.files.drag.loading = arg_value(h.a)
     }
     true
 }
@@ -110,7 +110,7 @@ priv fn receiving_window_drag(mut app: Editor, g: Hit, e: Event) -> bool {
     let changed = receiving_feedback(mut app.windows[i], e)
     swap_drag_catalog(mut app, i)
     let feedback: view ListDrag = app.windows[i].shell.files.drag
-    app.shell.files.drag.target = feedback.target
+    app.shell.files.drag.target = feedback.target.clone()
     app.shell.files.drag.copy = feedback.copy
     app.shell.files.drag.hover = feedback.hover
     app.shell.files.drag.edge = feedback.edge
@@ -123,7 +123,7 @@ priv fn receiving_window_drag(mut app: Editor, g: Hit, e: Event) -> bool {
 priv fn refresh_receiving_target(mut app: Editor, i: u64) {
     let .Some(g) = app.grip else { return }
     let drag: view ListDrag = app.windows[i].shell.files.drag
-    let e = Event { op: 39, a: 1, b: if drag.copy { 2 } else { 0 }, c: 0,
+    let e = Event { op: .DragTick, arg: .ModifiersChanged, a: 0, b: if drag.copy { 2 } else { 0 }, c: 0,
                     d: app.windows[i].id + 1, x: drag.x, y: drag.y }
     let _ = receiving_window_drag(mut app, g, e)
 }
@@ -136,10 +136,10 @@ priv fn poll_receiving_space(mut app: Editor, now: u64) -> bool needs { Store } 
     let last = app.shell.files.drag.polled
     if last != 0 && now >= last && now - last < 100 { return false }
     app.shell.files.drag.polled = now
-    let op = if app.windows[i].shell.spaceTree.previews.get_view(space).is_some() { 645u64 } else { 644u64 }
-    let (ok, data) = request(op, space, id, "")
+    let op: StoreOp = if app.windows[i].shell.spaceTree.previews.get_view(space).is_some() { .PollSpacePreview } else { .StartSpacePreview }
+    let (ok, data) = request(op, space, .Value(id), "")
     let page = preview_response(ok, data)
-    if op == 645 && page.pending { return false }
+    if op == .PollSpacePreview && page.pending { return false }
     let loaded = !page.pending
     app.windows[i].shell.spaceTree.previews.insert(space, move page)
     if loaded { refresh_receiving_target(mut app, i) }
@@ -154,7 +154,7 @@ priv fn receiving_review(mut app: Editor, g: Hit, e: Event) -> Option<Hit> {
     let shown = app.shell.files.drag.target?
     if !receiving_window_drag(mut app, g, e) { return .None }
     let current = app.shell.files.drag.target?
-    if shown.op != 670 || shown.a != current.a || shown.b != current.b { return .None }
+    if shown.op != .DropSpace || shown.a != current.a || shown.b != current.b { return .None }
     .Some(current)
 }
 
@@ -168,7 +168,7 @@ priv fn receiving_window_release(mut app: Editor, g: Hit, e: Event) -> bool need
     let data = space_review(app, drop)
     clear_list_drag(mut app)
     if !show_window(mut app, dest) { return true }
-    let ok = space_panel(mut app, 253, drop.a, data)
+    let ok = space_panel(mut app, .DropTransfer, arg_value(drop.a), data)
     reflow(mut app)
     if !show_window(mut app, source) { return false }
     if ok { app.window_target = dest }

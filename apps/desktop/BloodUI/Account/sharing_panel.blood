@@ -13,11 +13,11 @@ priv fn sharing_rows(task: OrganizationTask, scope: ShareScope, document_name: s
     let detail = if all { "워크스페이스 전체 공유" } else { "문서 공유" }
     result.rows.push(PanelRow { title: name.clone(), detail })
     let switch_title = if all { "문서 공유 보기" } else { "워크스페이스 전체 공유 보기" }
-    result.rows.push(PanelRow { title: switch_title, op: if all { 146 } else { 236 }, a: doc })
-    if !all { result.rows.push(PanelRow { title: "문서 링크 복사", detail: "현재 권한 유지", op: 234, a: doc }) }
+    result.rows.push(PanelRow { title: switch_title, op: if all { .Refresh } else { .WorkspaceAccess }, a: value_arg(doc) })
+    if !all { result.rows.push(PanelRow { title: "문서 링크 복사", detail: "현재 권한 유지", op: .CopyDocumentLink, a: value_arg(doc) }) }
     if task.organize {
-        result.rows.push(PanelRow { title: "보기 권한으로 공유…", detail: name.clone(), op: if all { 237 } else { 152 }, a: doc })
-        result.rows.push(PanelRow { title: "편집 권한으로 공유…", detail: name.clone(), op: if all { 238 } else { 161 }, a: doc })
+        result.rows.push(PanelRow { title: "보기 권한으로 공유…", detail: name.clone(), op: if all { .WorkspaceRead } else { .ShareRead }, a: value_arg(doc) })
+        result.rows.push(PanelRow { title: "편집 권한으로 공유…", detail: name.clone(), op: if all { .WorkspaceWrite } else { .ShareWrite }, a: value_arg(doc) })
     }
     for member in members {
         result.rows.push(PanelRow { title: member.email.clone(), detail: collaboration_title(member.role) })
@@ -25,8 +25,8 @@ priv fn sharing_rows(task: OrganizationTask, scope: ShareScope, document_name: s
         let grant = ShareGrant { scope: scope.clone(), member: member.clone() }
         let id = organization_key(mut result, OrganizationAction { kind: "grant", grant: .Some(move grant) })
         let title = if member.role == "viewer" { "편집 허용…" } else { "보기로 변경…" }
-        result.rows.push(PanelRow { title, detail: member.email.clone(), op: 232, a: id })
-        result.rows.push(PanelRow { title: "공유 해제…", detail: member.email.clone(), op: 231, a: id })
+        result.rows.push(PanelRow { title, detail: member.email.clone(), op: .ChangeAccess, a: value_arg(id) })
+        result.rows.push(PanelRow { title: "공유 해제…", detail: member.email.clone(), op: .Unshare, a: value_arg(id) })
     }
     result
 }
@@ -34,8 +34,8 @@ priv fn sharing_rows(task: OrganizationTask, scope: ShareScope, document_name: s
 priv fn sharing_panel(key: u64, task: OrganizationTask) -> OrganizationResult needs { HTTP, Workers } fails { Issue } {
     let .Some(item) = task.item else { fail invalid_account() }
     let op = task.query.command
-    let whole = op == 236 || op == 237 || op == 238
-    let editing = op == 231 || op == 232
+    let whole = op == .WorkspaceAccess || op == .WorkspaceRead || op == .WorkspaceWrite
+    let editing = op == .Unshare || op == .ChangeAccess
     let scope = ShareScope { workspace: task.workspace.clone(), document: if whole { "" } else { item.id.clone() } }
     let grant: Option<ShareGrant> = .None
     if editing && task.action is .Some(action) {
@@ -52,12 +52,12 @@ priv fn sharing_panel(key: u64, task: OrganizationTask) -> OrganizationResult ne
         let member = target.member
         if !members.contains(member) || share_read_only(member) || task.query.text != member.email ||
            member.userID == task.api.user || !task.organize { fail Issue { message: "대상 이메일과 현재 권한을 확인하세요." } }
-        if op == 231 { members = account_unshare(task.api, target)? }
+        if op == .Unshare { members = account_unshare(task.api, target)? }
         else {
             let role = if member.role == "viewer" { "editor" } else { "viewer" }
             members = account_share(task.api, scope, member.email, role, .Some(member.userID.clone()))?
         }
-    } else if op == 152 || op == 161 || op == 237 || op == 238 {
+    } else if op == .ShareRead || op == .ShareWrite || op == .WorkspaceRead || op == .WorkspaceWrite {
         if task.query.target != task.document || !task.organize { fail invalid_account() }
         let email = invitation_email(task.query.text)?
         for member in members {
@@ -65,7 +65,7 @@ priv fn sharing_panel(key: u64, task: OrganizationTask) -> OrganizationResult ne
                 fail Issue { message: "기존 멤버의 권한은 목록에서 변경하세요." }
             }
         }
-        let role = if op == 152 || op == 237 { "viewer" } else { "editor" }
+        let role = if op == .ShareRead || op == .WorkspaceRead { "viewer" } else { "editor" }
         members = account_share(task.api, scope, email, role, .None)?
     }
     sharing_rows(task, scope, item.name, members)

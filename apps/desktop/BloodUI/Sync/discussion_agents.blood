@@ -82,10 +82,10 @@ priv fn agent_rows(mut b: Backend, space: Workspace, item: DiscussionContext, th
         schedule_agent(mut b, space, 0, "", "")?
     }
     if b.discussions.agents.submitting {
-        rows.push(PanelRow { title: "요청 처리 중", detail: "상태 새로 고침", op: 175, a: id })
+        rows.push(PanelRow { title: "요청 처리 중", detail: "상태 새로 고침", op: .RefreshAgent, a: value_arg(id) })
         return
     }
-    rows.push(PanelRow { title: "에이전트 상태 새로 고침", detail: b.discussions.agents.error.clone(), op: 175, a: id })
+    rows.push(PanelRow { title: "에이전트 상태 새로 고침", detail: b.discussions.agents.error.clone(), op: .RefreshAgent, a: value_arg(id) })
     b.discussions.agents.commands = Map.new<u64, str>()
     let .Some(page) = b.discussions.agents.page.clone() else { return }
     for run in page.runs {
@@ -95,7 +95,7 @@ priv fn agent_rows(mut b: Backend, space: Workspace, item: DiscussionContext, th
         let status = if run.status == "queued" { "대기 중" } else if run.status == "running" { "작성 중" } else { "실패" }
         let retry = run.status == "failed"
         rows.push(PanelRow { title: "${run.name} · 답변 $status", detail: if retry { "다시 요청" } else { "" },
-                             op: if retry { 176 } else { 0 }, a: key })
+                             op: if retry { .RequestAgent } else { .Idle }, a: value_arg(key) })
     }
     let .Some(proposals) = page.proposals else { return }
     for proposal in proposals {
@@ -104,8 +104,8 @@ priv fn agent_rows(mut b: Backend, space: Workspace, item: DiscussionContext, th
         b.discussions.agents.commands.insert(key, proposal.id.clone())
         let impact = if proposal.destructive ?? false { "삭제·교체 포함" } else { "본문 변경" }
         rows.push(PanelRow { title: "${proposal.name} · ${item.name}", detail: discussion_quote(thread) })
-        rows.push(PanelRow { title: "${item.name} · $impact 적용", detail: proposal.preview.clone(), op: 178, a: key })
-        rows.push(PanelRow { title: "${item.name} · 제안 거절", detail: proposal.preview.clone(), op: 179, a: key })
+        rows.push(PanelRow { title: "${item.name} · $impact 적용", detail: proposal.preview.clone(), op: .ApplyProposal, a: value_arg(key) })
+        rows.push(PanelRow { title: "${item.name} · 제안 거절", detail: proposal.preview.clone(), op: .RejectProposal, a: value_arg(key) })
     }
 }
 
@@ -114,11 +114,11 @@ priv fn agent_command(mut b: Backend, item: DiscussionContext, query: PanelReque
     let space = current_space(b)?
     if !sync_enabled(b, space) || b.discussions.agents.thread != thread.records[0].post.id ||
        b.discussions.agents.submitting || item.log.local { fail sync_busy() }
-    if query.command == 175 { schedule_agent(mut b, space, 0, "", "")?; return }
+    if query.command == .RefreshAgent { schedule_agent(mut b, space, 0, "", "")?; return }
     assert_discussion_write(b, item)?
     let .Some(page) = b.discussions.agents.page.clone() else { fail sync_busy() }
     let .Some(id) = b.discussions.agents.commands.lookup(query.target) else { fail sync_busy() }
-    if query.command == 176 {
+    if query.command == .RequestAgent {
         for run in page.runs {
             if run.id != id || run.status != "failed" || !matches_run(b.discussions, run, thread) { continue }
             schedule_agent(mut b, space, 0, "retry", id)?
@@ -128,7 +128,7 @@ priv fn agent_command(mut b: Backend, item: DiscussionContext, query: PanelReque
     }
     if !space.organize || space.shared || current != item.handle || b.saving != 0 { fail sync_conflict() }
     let .Some(proposals) = page.proposals else { fail sync_conflict() }
-    let apply = query.command == 178
+    let apply = query.command == .ApplyProposal
     for proposal in proposals {
         if proposal.id != id || !matches_run(b.discussions, proposal, thread) { continue }
         if query.text != (if apply { "적용" } else { "거절" }) { fail Issue { message: "확인 문구를 다시 입력하세요." } }

@@ -58,7 +58,7 @@ test "updates separate download, preparation and restart and never double-reply"
     let _ = update_event(mut s, 9, 29, "", false)
     assert (update_progress(s) ?? 0.0) == 1.0 && s.phase == .Downloading
     let _ = update_event(mut s, 10, 0, "", false)
-    assert update_command(mut s, 196, false) == 0 && primary_update(mut s, false) == 0
+    assert update_command(mut s, .CancelDownload, false) == 0 && primary_update(mut s, false) == 0
     assert s.phase == .Preparing && !s.cancel && update_progress(s).is_none()
     assert update_event(mut s, 11, 0, "", false) == UPDATE_HOLD
     assert update_event(mut s, 11, 0, "", false) == 0 && s.phase == .Ready
@@ -78,8 +78,8 @@ test "updates survive overflows and cancelled or failed downloads" {
     let _ = update_event(mut s, 8, u64.MAX, "", false)
     let _ = update_event(mut s, 9, u64.MAX, "", false)
     assert update_progress(s).is_none()
-    assert update_command(mut s, 196, false) == UPDATE_CANCEL
-    assert update_command(mut s, 196, false) == 0
+    assert update_command(mut s, .CancelDownload, false) == UPDATE_CANCEL
+    assert update_command(mut s, .CancelDownload, false) == 0
     let _ = update_event(mut s, 9, 1, "", false)
     let _ = update_event(mut s, 10, 0, "", false)
     assert update_event(mut s, 11, 0, "", false) == 0
@@ -143,7 +143,7 @@ test "updates keep the chosen feed independent from server changes and guard pen
     let s = update_fixture(false)
     assert !s.host.beta && !s.automatic && !s.allows_auto
     assert update_feed(false) == "https://opqrapp.github.io/r6/prod/appcast.xml"
-    assert update_command(mut s, 198, false) == UPDATE_CHANNEL
+    assert update_command(mut s, .BetaChannel, false) == UPDATE_CHANNEL
     let .Ok(host) = try std.json.decode<UpdateHost>(std.json.encode(s.host)) else { assert false; return }
     assert host.beta && host.server == 2
     assert update_feed(host.beta) == "https://opqrapp.github.io/r6/preview/appcast.xml"
@@ -152,11 +152,11 @@ test "updates keep the chosen feed independent from server changes and guard pen
         update_pending(mut s, true, beta)
         assert s.pending && !update_can_switch(s) && s.beta_pending == beta
         assert update_can_subscribe(s) != beta
-        if beta { assert update_command(mut s, 198, false) == 0 && s.host.beta }
+        if beta { assert update_command(mut s, .BetaChannel, false) == 0 && s.host.beta }
         update_pending(mut s, false, false)
         assert update_can_switch(s) && !s.pending && update_can_subscribe(s)
     }
-    assert update_command(mut s, 198, false) == UPDATE_CHANNEL && !s.host.beta
+    assert update_command(mut s, .BetaChannel, false) == UPDATE_CHANNEL && !s.host.beta
     assert s.host.server == 2
 }
 
@@ -164,7 +164,7 @@ test "updates release pending download and refuse old, unsigned or unselected ca
     let s = update_fixture(false)
     assert found_update(mut s, update_candidate("101", "beta"), .Available, false) == UPDATE_DISMISS
     assert s.phase == .Idle
-    assert update_command(mut s, 194, false) == UPDATE_CHECK
+    assert update_command(mut s, .CheckUpdates, false) == UPDATE_CHECK
     assert update_event(mut s, 14, 0, "", false) == UPDATE_ALERT && s.phase == .Idle
     let _ = update_event(mut s, 6, 1, "", false)
     assert !update_can_switch(s)

@@ -1,7 +1,6 @@
 namespace outline
 
-@derive(Copy)
-priv struct Hit { rect: Box, op: u64, a: u64 = 0, b: u64 = 0 }
+priv struct Hit { rect: Box, op: CommandOp, a: CommandArg = .None, b: CommandArg = .None }
 
 @derive(Copy)
 priv struct Viewport { id: u64, tab: u64, document: u64, rect: Box }
@@ -55,8 +54,8 @@ priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
     fill_shell(mut f, area(0.0, 40.0, width, 88.0), FOOTER, 0.0)
     caption(mut f, area(22.0, 44.0, width - 44.0, 24.0), s.prompt, 13.0, INK, true, false)
     field_box(mut f, area(20.0, 74.0, width - 180.0, 36.0))
-    tool(mut f, area(width - 147.0, 76.0, 58.0, 32.0), "취소", 114, 0, false)
-    tool(mut f, area(width - 82.0, 76.0, 62.0, 32.0), "확인", 128, 0, true)
+    tool(mut f, area(width - 147.0, 76.0, 58.0, 32.0), "취소", .Dismiss, .None, false)
+    tool(mut f, area(width - 82.0, 76.0, 62.0, 32.0), "확인", .Submit, .None, true)
     fill_shell(mut f, area(0.0, 127.0, width, 1.0), BORDER, 0.0)
 }
 
@@ -79,12 +78,12 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     f.group = 2
     rail(mut f, shell, width, height - 29.0)
     f.group = 3
-    if shell.field >= 140 && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { prompt_bar(mut f, shell, width) }
+    if is_prompt_field(shell.field) && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { prompt_bar(mut f, shell, width) }
     fill_shell(mut f, body, CANVAS, 0.0)
     draw_stack(mut f, shell, width, body, false)
     draw_stack(mut f, shell, width, body, true)
     draw_panes(mut f, shell, body, tabs)
-    if shell.menu.mode != 0 { draw_pane_menu(mut f, shell, width, height); return f }
+    if shell.menu.mode != .Idle { draw_pane_menu(mut f, shell, width, height); return f }
     if overlay_mode(shell) { draw_modal(mut f, shell, width, height); return f }
     if shell.rename.is_some() { draw_document_rename(mut f, shell, width, height); return f }
     if editing_link(shell) {

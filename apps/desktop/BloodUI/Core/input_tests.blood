@@ -18,8 +18,8 @@ priv fn ready_input(text: str) -> Input {
 
 test "marked replacement cancel and undo preserve the direction of the original selection" {
     let s = ready_input("앞가뒤")
-    assert move_input(mut s, 2, 2)
-    assert navigate(mut s, 0, true)
+    assert move_input(mut s, 2, .SetAnchor)
+    assert navigate(mut s, .MoveBackward, .ExtendSelection)
     assert active_end(s.saved.selection) == 1
     let here = caret_at(u64.MAX)
     for value in ["ㅅ", "소", "송"] {
@@ -53,8 +53,8 @@ test "a failed replacement leaves the original mark available" {
 
 test "blood navigation and deletion respect clustered Hangul and emoji" {
     let s = ready_input("한👩🏽‍💻!")
-    assert navigate(mut s, 1, false) && s.saved.selection.span == caret_at(3)
-    assert navigate(mut s, 1, true) && s.saved.selection.span == Span { start: 3, len: 7 }
+    assert navigate(mut s, .MoveForward, .MoveCaret) && s.saved.selection.span == caret_at(3)
+    assert navigate(mut s, .MoveForward, .ExtendSelection) && s.saved.selection.span == Span { start: 3, len: 7 }
     assert delete_input(mut s, caret_at(u64.MAX), false) && s.base.text == "한!"
     assert delete_input(mut s, caret_at(u64.MAX), true) && s.base.text == "!"
     assert !delete_input(mut s, caret_at(u64.MAX), true)
@@ -75,7 +75,7 @@ test "bounded undo and redo keep only the most recent changes" {
 test "composing changes only the focused input and preserves its committed page" {
     let first = ready_input("글")
     let second = ready_input("옆")
-    assert input_event(mut first, 2, 1, 0, u64.MAX, 0, "한")
+    assert input_event(mut first, .Mark, 1, 0, u64.MAX, 0, "한")
     let .Some(mark) = first.mark else { assert false; return }
     assert mark.selection == caret_at(1) && mark.range == Span { start: 0, len: 1 }
     assert mark.page.text == "한글" && first.base.text == "글"
@@ -118,4 +118,28 @@ test "UTF-16 counts and attachment detection match scalar boundaries across byte
             assert units(text) == count && has_tokens(text) == token
         }
     }
+}
+
+test "text movement keeps its direction separate from selection extension and input offsets" {
+    let s = ready_input("가나다")
+    assert input_event(mut s, .Move, 0, 0, 0, 0, "", .MoveDocumentEnd)
+    assert s.saved.selection.span == caret_at(3)
+    assert input_event(mut s, .Move, 0, 0, 0, 0, "", .MoveParagraphStart, .ExtendSelection)
+    assert s.saved.selection.span == Span { start: 0, len: 3 } && active_end(s.saved.selection) == 0
+    assert navigate(mut s, .MoveForward, .MoveCaret) && s.saved.selection.span == caret_at(3)
+    assert navigate(mut s, .MoveDocumentStart, .MoveCaret) && s.saved.selection.span == caret_at(0)
+    assert navigate(mut s, .MoveParagraphEnd, .MoveCaret) && s.saved.selection.span == caret_at(3)
+    assert !navigate(mut s, .VisualUp, .MoveCaret) && s.saved.selection.span == caret_at(3)
+}
+
+test "selection options keep an anchor, collapse at either edge, and reject unrelated modes" {
+    let s = ready_input("가나다")
+    assert input_event(mut s, .SelectRange, 2, 0, 0, 0, "", .None, .SetAnchor)
+    assert s.saved.selection.anchor == 2
+    assert input_event(mut s, .SelectRange, 0, 0, 0, 0, "", .None, .ExtendSelection)
+    assert s.saved.selection.span == Span { start: 0, len: 2 }
+    assert move_input(mut s, 3, .CollapseStart) && s.saved.selection.span == caret_at(0)
+    assert move_input(mut s, 2, .ExtendSelection)
+    assert move_input(mut s, 1, .CollapseEnd) && s.saved.selection.span == caret_at(2)
+    assert !move_input(mut s, 1, .MoveForward) && s.saved.selection.span == caret_at(2)
 }

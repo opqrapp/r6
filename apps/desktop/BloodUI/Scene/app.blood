@@ -83,8 +83,8 @@ priv struct Editor {
     pinch: PanePinch = PanePinch {}
     panel_pending: bool = false
     panel_owner: u64 = 0
-    requested_panel: u64 = 0
-    space_intent: u64 = 0
+    requested_panel: Option<PanelKind> = .None
+    space_intent: CommandOp = .Idle
     opening_preview: bool = false
     keep_explorer_focus: bool = false
     reveal_pending: bool = false
@@ -95,7 +95,7 @@ priv struct Editor {
     editing: Vec<u64> = []
     classic_scroll: bool = false
     scroll_ticks: u64 = 0
-    effect: u64 = 0
+    effect: HostEffect = .Idle
     payload: str = ""
     find: str = ""
     row_source: Option<RowDragSource> = .None
@@ -142,7 +142,7 @@ priv fn buffer_index(app: Editor, id: u64) -> Option<u64> {
 }
 
 priv fn editable_area(app: Editor) -> bool {
-    !app.locked && app.ready && !app.switching && (app.active > 0 || app.shell.field != 0)
+    !app.locked && app.ready && !app.switching && (app.active > 0 || app.shell.field != .Idle)
 }
 
 priv fn contains_point(rect: Box, x: f64, y: f64) -> bool {
@@ -206,7 +206,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     for pane in frame.panes {
         let .Some(index) = buffer_index(app, pane.document) else { continue }
         if index == 0 { continue }
-        if pane.id == app.shell.active && app.shell.field == 0 {
+        if pane.id == app.shell.active && app.shell.field == .Idle {
             current = index
             bounds = pane.rect
             continue
@@ -247,7 +247,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
         }
     }
     if frame.field is .Some(field) {
-        if app.shell.field != 0 {
+        if app.shell.field != .Idle {
             current = 0
             bounds = field
         }
@@ -259,7 +259,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     let moved = tab == app.undo_tab && app.shell.active != app.undo_pane
     if old != 0 && (current != old || tab != previous_tab || moved) { close_undo_groups(mut app) }
     app.scroll = app.docs[current].offset
-    let size = if current != 0 { app.shell.font } else if app.shell.field == 113 || editing_link(app.shell) { 15.0 } else { 13.0 }
+    let size = if current != 0 { app.shell.font } else if app.shell.field == .Palette || editing_link(app.shell) { 15.0 } else { 13.0 }
     let width = if current == 0 { 1000000.0 } else { std.f64.max(bounds.w, 96.0) }
     layout_family(mut app.layout, if current == 0 { "" } else { app.shell.family.clone() })
     app.layout.inset = if current > 0 && app.shell.file { 36.0 } else { 6.0 }
@@ -278,7 +278,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
 priv fn origin_x(app: Editor) -> f64 {
     if app.active != 0 { return app.bounds.x }
     let box = caret_box(app.layout, active_end(current_selection(app.docs[0].input)))
-    let inset = if editing_name(app.shell) { 4.0 } else if app.shell.field == 112 || app.shell.attachment_form.is_some() { 6.0 } else { 8.0 }
+    let inset = if editing_name(app.shell) { 4.0 } else if app.shell.field == .Search || app.shell.attachment_form.is_some() { 6.0 } else { 8.0 }
     app.bounds.x + inset - std.f64.max(51.0, box.x - app.bounds.w + 18.0)
 }
 

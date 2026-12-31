@@ -1,7 +1,7 @@
 namespace outline
 
 priv struct DiscussionAction {
-    command: u64
+    command: CommandOp
     document: str
     thread: str = ""
     message: str = ""

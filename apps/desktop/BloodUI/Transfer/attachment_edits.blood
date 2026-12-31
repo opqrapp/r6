@@ -19,7 +19,7 @@ priv fn attachment_changes(part: StoredPart, edit: AttachmentEdit) -> StoredPart
     let result = part.clone()
     let value = edit.value.trim()
     attachment_line(value)?
-    if edit.op == 620 {
+    if edit.op == .ImageField {
         let .Ok(fields) = try std.json.decode<AttachmentFields>(value) else { fail invalid_entry() }
         attachment_line(fields.name)?
         attachment_line(fields.width)?
@@ -28,9 +28,9 @@ priv fn attachment_changes(part: StoredPart, edit: AttachmentEdit) -> StoredPart
         result.name = .Some(fields.name.trim().clone())
         result.width = attachment_width(fields.width.trim())?
         result.caption = if fields.caption.is_empty() { .None } else { .Some(fields.caption.clone()) }
-    } else if edit.op == 295 { result.width = attachment_width(value)? }
-    else if edit.op == 296 { result.caption = if value.is_empty() { .None } else { .Some(value.clone()) } }
-    else if edit.op == 297 {
+    } else if edit.op == .ImageWidth { result.width = attachment_width(value)? }
+    else if edit.op == .ImageCaption { result.caption = if value.is_empty() { .None } else { .Some(value.clone()) } }
+    else if edit.op == .ImageDescription {
         if value.is_empty() { fail Issue { message: "표시 이름을 입력하세요." } }
         result.name = .Some(value.clone())
     } else { fail invalid_entry() }

@@ -16,7 +16,7 @@ priv fn exercise_window_sync() needs { SQLite, Disk, RankEntropy } fails { Issue
     test_save_rows(a, rows)?
     test_broadcast(a, [a,b], 2)?
     let revision = db_revision(a, TEST_SYNC_DOC)?
-    let page = workspace_section(a, TEST_SYNC_DOC, revision, 720, RootWindow {})?
+    let page = workspace_section(a, TEST_SYNC_DOC, revision, .FirstSection, RootWindow {})?
     let original = rows[0..64].to_vec()
     let changed = original.clone()
     let child = workspace_text("자식")

@@ -129,19 +129,19 @@ priv fn paste_personal(mut b: Backend, space: Workspace, clip: DesktopClipboard,
     [move id]
 }
 
-priv fn explorer_clipboard(mut b: Backend, op: u64, target: u64, value: str)
+priv fn explorer_clipboard(mut b: Backend, op: StoreOp, target: u64, value: str)
     -> str needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
-    if op == 64 { b.clipboard = DesktopClipboard {}; return "" }
+    if op == .CancelFiles { b.clipboard = DesktopClipboard {}; return "" }
     let space = current_space(b)?
     require_write(space, true)?
     if !space.grant.is_empty() || db_table(space.db, "document_scope")? { fail invalid_entry() }
-    if op == 61 || op == 62 {
+    if op == .CopyFiles || op == .CutFiles {
         let .Ok(request) = try std.json.decode<ClipboardSelection>(value) else { fail invalid_entry() }
-        b.clipboard = capture_clipboard(b, space, request, op == 62)?
+        b.clipboard = capture_clipboard(b, space, request, op == .CutFiles)?
         return ""
     }
     let clip = DesktopClipboard {}
-    if op == 63 {
+    if op == .PasteFiles {
         if b.clipboard.marker.is_empty() || std.text.ascii_upper_str(value) != b.clipboard.marker {
             fail Issue { message: "이 공간에서 항목을 다시 복사하세요." }
         }
@@ -168,7 +168,7 @@ priv fn explorer_clipboard(mut b: Backend, op: u64, target: u64, value: str)
         parent = if entry.kind == "folder" { .Some(entry.id.clone()) } else { entry.parent.clone() }
     }
     let ids = if personal { paste_personal(mut b, space, clip, parent)? } else { paste_ordinary(space, clip, parent)? }
-    if op == 63 && clip.cutting { b.clipboard = DesktopClipboard {} }
+    if op == .PasteFiles && clip.cutting { b.clipboard = DesktopClipboard {} }
     let result = Vec.new<u64>()
     for id in ids { result.push(handle_for(mut b, space.key, id)) }
     std.json.encode(result)

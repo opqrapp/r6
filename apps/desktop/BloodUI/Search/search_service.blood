@@ -76,9 +76,9 @@ priv fn reset_search(mut b: Backend) needs { Workers } {
     b.finding = FindSessions { revision: b.access_revision }
 }
 
-priv fn cancel_search(mut b: Backend, window: u64, reason: u64) needs { Workers } {
+priv fn cancel_search(mut b: Backend, window: u64, reason: SearchCancellation) needs { Workers } {
     for session in b.finding.windows {
-        if session.window == window { cancel_find_jobs(session, reason == 2); break }
+        if session.window == window { cancel_find_jobs(session, reason == .ClosePanel); break }
     }
     end_find_session(mut b.finding, window, reason)
 }
@@ -90,7 +90,7 @@ priv fn start_search(mut b: Backend, window: u64, preferred: u64, value: str)
     let space = current_space(b)?
     if preferred != 0 && space_for(b, preferred) != space.key { fail invalid_entry() }
     if b.finding.revision != b.access_revision { reset_search(mut b) }
-    cancel_search(mut b, window, 1)
+    cancel_search(mut b, window, .KeepCatalog)
     if b.finding.windows.len() >= 16 { cancel_find_jobs(b.finding.windows[0], false) }
     let ticket = issue_id(mut b)
     let worker = issue_id(mut b)

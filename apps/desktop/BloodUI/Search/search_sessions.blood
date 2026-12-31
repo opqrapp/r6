@@ -82,23 +82,23 @@ priv fn clear_find_preview(mut session: FindSession) {
     session.asset_personal = false
 }
 
-priv fn end_find_session(mut state: FindSessions, window: u64, reason: u64) {
+priv fn end_find_session(mut state: FindSessions, window: u64, reason: SearchCancellation) {
     for i in 0..state.windows.len() {
         if state.windows[i].window != window { continue }
         // Closing the panel preserves the handle used by Find Next. IME
         // composition invalidates the old ticket but can reuse the local catalog.
-        if reason == 2 { state.windows[i].closed = true; clear_find_preview(mut state.windows[i]) }
+        if reason == .ClosePanel { state.windows[i].closed = true; clear_find_preview(mut state.windows[i]) }
         else { let _ = state.windows.try_remove(i) }
         break
     }
-    if reason == 2 || (reason != 1 && state.windows.is_empty()) { state.cache.clear() }
+    if reason == .ClosePanel || (reason != .KeepCatalog && state.windows.is_empty()) { state.cache.clear() }
 }
 
 priv fn begin_find_session(mut state: FindSessions, move session: FindSession) fails { Issue } {
     let _ = search_request(session.options)?
     if session.ticket == 0 { fail find_changed() }
     if session.revision != state.revision { state = FindSessions { revision: session.revision } }
-    end_find_session(mut state, session.window, 1)
+    end_find_session(mut state, session.window, .KeepCatalog)
     if state.windows.len() >= 16 {
         let oldest = 0u64
         for i in 1..state.windows.len() {

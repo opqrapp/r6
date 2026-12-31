@@ -1,13 +1,36 @@
 namespace outline
 
-priv fn standalone_service(mut b: Backend, op: u64, id: u64, offset: u64, value: str) -> str
+@derive(Copy, Eq)
+priv enum PathKind { Outline, Pages, Text }
+
+priv fn path_kind(code: u64) -> Option<PathKind> {
+    match code {
+        0 => .Some(.Outline)
+        1 => .Some(.Pages)
+        2 => .Some(.Text)
+        _ => .None
+    }
+}
+
+priv fn check_outline_path(kind: PathKind, value: str) -> str needs { Disk, ChannelStorage } fails { Issue } {
+    check_outline_path_in(app_paths()?, kind, value)?
+}
+
+priv fn check_outline_path_in(app: AppPaths, kind: PathKind, value: str) -> str needs { Disk } fails { Issue } {
+    let suffix = match kind { .Outline => ".r6", .Pages => ".r6pages", .Text => ".txt" }
+    if !std.text.lower(value).ends_with(suffix) { fail file_error() }
+    let _ = check_path(app, value, "Outlines")?
+    ""
+}
+
+priv fn standalone_service(mut b: Backend, op: StoreOp, id: u64, offset: u64, value: str) -> str
     needs { Disk, ChannelStorage } fails { Issue } {
     standalone_action(mut b, app_paths()?, op, id, offset, value)?
 }
 
-priv fn standalone_action(mut b: Backend, app: AppPaths, op: u64, id: u64, offset: u64, value: str) -> str
+priv fn standalone_action(mut b: Backend, app: AppPaths, op: StoreOp, id: u64, offset: u64, value: str) -> str
     needs { Disk } fails { Issue } {
-    if op == 710 {
+    if op == .OpenOutline {
         let next = read_standalone(app, value)?
         if !next.path.is_empty() {
             for key in b.files.keys_view() {
@@ -18,26 +41,20 @@ priv fn standalone_action(mut b: Backend, app: AppPaths, op: u64, id: u64, offse
         b.files.insert(key, move next)
         return "$key"
     }
-    if op == 711 { let _ = b.files.remove(id); return "" }
-    if op == 714 {
-        let suffix = if id == 2 { ".txt" } else if id == 1 { ".r6pages" } else { ".r6" }
-        if id > 2 || !std.text.lower(value).ends_with(suffix) { fail file_error() }
-        let _ = check_path(app, value, "Outlines")?
-        return ""
-    }
+    if op == .CloseOutline { let _ = b.files.remove(id); return "" }
     let .Some(file) = b.files.remove(id) else { fail file_error() }
     defer b.files.insert(id, move file)
-    if op == 712 {
+    if op == .OutlineName {
         if (try std.path.file_name(file.path)) is .Ok(name) { return name }
         return ""
     }
-    if op == 713 { return file.data.clone() }
-    if op == 37 { save_standalone(app, mut file, value)?; return "" }
-    if op == 38 {
+    if op == .OutlineData { return file.data.clone() }
+    if op == .SaveFile { save_standalone(app, mut file, value)?; return "" }
+    if op == .ReloadFile {
         file.data = outline_read(app, file.path)?
         return file.data.clone()
     }
-    if op == 39 && offset > 0 && offset < value.len() && std.text.is_char_boundary(value, offset) {
+    if op == .SaveFileAs && offset > 0 && offset < value.len() && std.text.is_char_boundary(value, offset) {
         return save_outline_as(app, mut file, value[0..offset].clone(), value[offset..].clone())?
     }
     fail file_error()

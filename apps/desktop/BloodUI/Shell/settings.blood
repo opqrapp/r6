@@ -1,24 +1,24 @@
 namespace outline
 
 priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
-    let rows = [PanelRow { title: "화면", op: 118, a: 30 }]
+    let rows = [PanelRow { title: "화면", op: .Setting, a: .DisplaySection }]
     if !s.folded_settings.contains(30) {
-        rows.push(PanelRow { title: "야간 집필 테마", op: 118, a: 1 })
-        rows.push(PanelRow { title: "편집기 이동 효과", op: 118, a: 4 })
-        rows.push(PanelRow { title: "macOS 스크롤 막대", op: 118, a: 5 })
-        rows.push(PanelRow { title: "편집기 폰트", detail: "textformat", op: 291 })
+        rows.push(PanelRow { title: "야간 집필 테마", op: .Setting, a: .ToggleWriting })
+        rows.push(PanelRow { title: "편집기 이동 효과", op: .Setting, a: .ToggleMotion })
+        rows.push(PanelRow { title: "macOS 스크롤 막대", op: .Setting, a: .ToggleSystemScroll })
+        rows.push(PanelRow { title: "편집기 폰트", detail: "textformat", op: .ChooseFont, a: .FontSettings })
     }
     if s.catalog.synced {
-        rows.push(PanelRow { title: "워크스페이스", op: 118, a: 31 })
+        rows.push(PanelRow { title: "워크스페이스", op: .Setting, a: .WorkspaceSection })
         if !s.folded_settings.contains(31) {
-            rows.push(PanelRow { title: "동기화", detail: "arrow.triangle.2.circlepath", op: 118, a: 34 })
+            rows.push(PanelRow { title: "동기화", detail: "arrow.triangle.2.circlepath", op: .Setting, a: .SyncMenu })
         }
     }
-    rows.push(PanelRow { title: "앱", op: 118, a: 32 })
+    rows.push(PanelRow { title: "앱", op: .Setting, a: .AppSection })
     if !s.folded_settings.contains(32) {
-        rows.push(PanelRow { title: "키보드 단축키", detail: "keyboard", op: 130 })
-        rows.push(PanelRow { title: "입력 치환", detail: "character.cursor.ibeam", op: 118, a: 9 })
-        rows.push(PanelRow { title: "업데이트 및 서버", detail: "arrow.down.circle", op: 192 })
+        rows.push(PanelRow { title: "키보드 단축키", detail: "keyboard", op: .Shortcuts })
+        rows.push(PanelRow { title: "입력 치환", detail: "character.cursor.ibeam", op: .Setting, a: .EditReplacements })
+        rows.push(PanelRow { title: "업데이트 및 서버", detail: "arrow.down.circle", op: .Updates })
     }
     rows
 }
@@ -33,7 +33,7 @@ priv fn setting_heading(mut f: ShellFrame, r: Box, row: PanelRow, open: bool) {
 
 priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
     let check = row.detail.is_empty()
-    let checked = check && if row.a == 1 { s.theme.writing } else if row.a == 4 { s.motion } else { s.system_scroll }
+    let checked = check && if row.a == .ToggleWriting { s.theme.writing } else if row.a == .ToggleMotion { s.motion } else { s.system_scroll }
     let icon = area(r.x + PANEL_TEXT_X, r.y, 16.0, r.h)
     if check {
         let box = area(icon.x, r.y + (r.h - 16.0) * 0.5, 16.0, 16.0)
@@ -68,8 +68,8 @@ priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
         let row: view PanelRow = rows[i]
         let rect = area(r.x, r.y + (i - start).to_f64() * PANEL_ROW_HEIGHT, r.w, PANEL_ROW_HEIGHT)
         document_card(mut f, rect, false, false)
-        if row.op == 118 && row.a >= 30 && row.a <= 32 {
-            setting_heading(mut f, rect, row, !s.folded_settings.contains(row.a))
+        if row.op == .Setting && (row.a == .DisplaySection || row.a == .WorkspaceSection || row.a == .AppSection) {
+            setting_heading(mut f, rect, row, !s.folded_settings.contains(setting_section(row.a)))
         } else {
             setting_item(mut f, s, rect, row)
         }
@@ -80,13 +80,13 @@ priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
 priv fn focus_settings(mut s: Shell) {
     s.dock_offsets[6] = 0
     s.controls.active = true
-    s.controls.stop = ControlStop { group: 16, op: 118, a: if s.folded_settings.contains(30) { 30 } else { 1 } }
+    s.controls.stop = ControlStop { group: 16, op: .Setting, a: if s.folded_settings.contains(30) { .DisplaySection } else { .ToggleWriting } }
 }
 
 // An offscreen row is absent from the accessibility list. Scroll just far
 // enough to include it before normal arrow navigation chooses the next stop.
-priv fn scroll_settings_key(mut s: Shell, frame: ShellFrame, direction: u64) -> bool {
-    if !s.controls.active || s.controls.stop.group != 16 || (direction != 3 && direction != 4) { return false }
+priv fn scroll_settings_key(mut s: Shell, frame: ShellFrame, direction: CommandArg) -> bool {
+    if !s.controls.active || s.controls.stop.group != 16 || (direction != .ControlNext && direction != .ControlPrevious) { return false }
     let limit = frame.panel_limits[6]
     if limit == 0 { return false }
     let rows = settings_rows(s)
@@ -94,8 +94,8 @@ priv fn scroll_settings_key(mut s: Shell, frame: ShellFrame, direction: u64) -> 
     let end = start + rows.len() - limit
     for i in start..end {
         if rows[i].op != s.controls.stop.op || rows[i].a != s.controls.stop.a { continue }
-        if direction == 3 && i + 1 == end && end < rows.len() { s.dock_offsets[6] = start + 1; return true }
-        if direction == 4 && i == start && start > 0 { s.dock_offsets[6] = start - 1; return true }
+        if direction == .ControlNext && i + 1 == end && end < rows.len() { s.dock_offsets[6] = start + 1; return true }
+        if direction == .ControlPrevious && i == start && start > 0 { s.dock_offsets[6] = start - 1; return true }
         break
     }
     false
@@ -109,7 +109,7 @@ priv fn step_settings(mut focus: FocusScope, parts: Vec<Part>, index: u64, back:
         next = if back { next - 1 } else { next + 1 }
         let p: view Part = parts[next]
         if p.group != 16 { continue }
-        if p.enabled && (p.op == 118 || p.op == 130 || p.op == 291 || p.op == 192) {
+        if p.enabled && (p.op == .Setting || p.op == .Shortcuts || p.op == .ChooseFont || p.op == .Updates) {
             remember_stop(mut focus, p)
             break
         }

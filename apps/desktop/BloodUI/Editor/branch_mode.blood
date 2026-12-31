@@ -56,7 +56,7 @@ priv fn leave_branches(mut s: Input, end: bool) -> bool {
         at += units(s.saved.tree.rows[line.index].text)
     }
     s.branches = BranchSelection {}
-    move_input(mut s, at, 0)
+    move_input(mut s, at, .MoveCaret)
 }
 
 priv fn branch_set(s: Input) -> Set<u64> {
@@ -97,30 +97,32 @@ priv fn exit_outline(mut s: Input) -> bool {
 
 priv fn branch_input(mut s: Input, e: Event, text: str, writable: bool) -> Option<bool> {
     if s.mark.is_some() { return .None }
-    if e.op == 5 {
+    if e.op == .Cancel {
         if branch_mode(s) { return .Some(exit_outline(mut s)) }
         return .Some(enter_branches(mut s))
     }
     if !branch_mode(s) { return .None }
-    if e.op == 2 || e.op == 3 { return .Some(true) }
-    if e.op == 28 { return .Some(true) }
-    if e.op == 23 && e.a <= 1 { return .Some(step_branch(mut s, e.a == 1, e.b == 1)) }
-    if e.op == 23 && e.a >= 4 { return .Some(leave_branches(mut s, e.a == 5)) }
-    if e.op == 14 && e.a <= 1 { return .Some(branch_folds(mut s, e.a == 1, false)) }
-    if e.op == 14 && (e.a == 2 || e.a == 3) {
-        let edge = if e.a == 2 { 0u64 } else { s.base.lines.len() - 1 }
-        return .Some(choose_branch(mut s, edge, e.b == 1, false))
+    if e.op == .Mark || e.op == .Insert { return .Some(true) }
+    if e.op == .Copy { return .Some(true) }
+    if vertical_move(e) { return .Some(step_branch(mut s, e.arg == .VisualDown, e.option == .ExtendSelection)) }
+    if e.op == .VisualMove && (e.arg == .VisualWordBackward || e.arg == .VisualWordForward) {
+        return .Some(leave_branches(mut s, e.arg == .VisualWordForward))
     }
-    if e.op == 15 {
+    if horizontal_move(e) { return .Some(branch_folds(mut s, e.arg == .MoveForward, false)) }
+    if e.op == .Move && (e.arg == .MoveDocumentStart || e.arg == .MoveDocumentEnd) {
+        let edge = if e.arg == .MoveDocumentStart { 0u64 } else { s.base.lines.len() - 1 }
+        return .Some(choose_branch(mut s, edge, e.option == .ExtendSelection, false))
+    }
+    if e.op == .SelectAll {
         let last = s.base.lines.len() - 1
         return .Some(choose_branch(mut s, 0, false, false) && choose_branch(mut s, last, true, false))
     }
-    if e.op == 6 || e.op == 7 { return .None }
-    if e.op == 1 { s.branches = BranchSelection {}; return .None }
+    if e.op == .Undo || e.op == .Redo { return .None }
+    if e.op == .Select { s.branches = BranchSelection {}; return .None }
     if !writable { return .Some(false) }
-    if e.op == 8 { return .Some(branch_newline(mut s)) }
-    if e.op == 12 || e.op == 13 || e.op == 26 { return .Some(edit_branches(mut s, 10)) }
-    if e.op == 24 { return .Some(edit_branches(mut s, if e.a == 1 { 6 } else { 5 })) }
-    if e.op == 27 { return .Some(paste_plain_rows(mut s, text)) }
+    if e.op == .Newline { return .Some(branch_newline(mut s)) }
+    if e.op == .DeleteBackward || e.op == .DeleteForward || e.op == .Cut { return .Some(edit_branches(mut s, .DeleteRows)) }
+    if e.op == .Tab { return .Some(edit_branches(mut s, if e.arg == .BackTab { .Outdent } else { .Indent })) }
+    if e.op == .Paste { return .Some(paste_plain_rows(mut s, text)) }
     .None
 }

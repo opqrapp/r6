@@ -27,7 +27,7 @@ priv struct FindPreview {
     scroll: f64 = 0.0
 }
 
-priv fn step_find(mut app: Editor, op: u64) -> bool needs { Store } {
+priv fn step_find(mut app: Editor, op: CommandOp) -> bool needs { Store } {
     if app.docs[0].input.mark.is_some() { return false }
     // Moving the selection cancels a queued Return, including during a remote read.
     app.shell.find.manual_scroll = false
@@ -37,10 +37,10 @@ priv fn step_find(mut app: Editor, op: u64) -> bool needs { Store } {
     }
     if app.shell.find.history {
         if !app.shell.find.history_active {
-            if op == 121 { return true }
+            if op == .PreviousChoice { return true }
             app.shell.find.history_active = true
             app.shell.cursor = 0
-        } else if op == 121 {
+        } else if op == .PreviousChoice {
             app.shell.cursor -= std.num.min(1, app.shell.cursor)
         } else {
             app.shell.cursor = std.num.min(app.shell.cursor + 1, app.shell.find.rows.len() - 1)
@@ -48,10 +48,10 @@ priv fn step_find(mut app: Editor, op: u64) -> bool needs { Store } {
         app.shell.dock_offsets[3] = 0
         return true
     }
-    let .Some(next) = find_neighbor(app.shell, op == 122) else { return true }
-    if app.shell.find.rows[next].op == 514 {
-        if !find_action(mut app, 514, 0, 0) { return false }
-        if app.shell.find.pending { app.shell.find.step = 122 }
+    let .Some(next) = find_neighbor(app.shell, op == .NextChoice) else { return true }
+    if app.shell.find.rows[next].op == .MoreResults {
+        if !find_action(mut app, .MoreResults, .MoreResults, .None) { return false }
+        if app.shell.find.pending { app.shell.find.advance_after_load = true }
         return true
     }
     if app.shell.find.lost { app.shell.find.notice = "" }
@@ -62,7 +62,7 @@ priv fn step_find(mut app: Editor, op: u64) -> bool needs { Store } {
 
 priv fn cancel_preview(mut s: SearchState) needs { Store } {
     if s.fetching.is_some() || s.peek.is_some() {
-        let _ = request(641, 0, s.ticket, "")
+        let _ = request(.CancelPreview, 0, .Value(s.ticket), "")
         if s.fetching.is_some() { s.notice = "" }
     }
     s.fetching = .None
@@ -72,15 +72,15 @@ priv fn cancel_preview(mut s: SearchState) needs { Store } {
 priv fn preview_choice(mut app: Editor) -> bool needs { Store } {
     cancel_preview(mut app.shell.find)
     let .Some(hit) = shell_submit(app.shell) else { return false }
-    if hit.op != 510 && hit.op != 100 { return true }
+    if hit.op != .FindResult && hit.op != .OpenDocument { return true }
     remember_find_position(mut app.shell)
     // Browsing other spaces never replaces the writing surface until Return.
     if (app.shell.find.options.flags & 1) == 0 { return true }
-    let title = if hit.op == 100 { std.text.show(app.shell.find.ticket) } else { "" }
-    let (ok, data) = request(53, hit.a, hit.b, title)
+    let title = if hit.op == .OpenDocument { std.text.show(app.shell.find.ticket) } else { "" }
+    let (ok, data) = request(.PreviewResult, arg_value(hit.a), .Value(arg_value(hit.b)), title)
     if !ok { app.shell.find.notice = move data; return true }
     if data.is_empty() {
-        app.shell.find.fetching = .Some(hit.a)
+        app.shell.find.fetching = .Some(arg_value(hit.a))
         app.shell.find.notice = "미리보기 읽는 중…"
         return true
     }
@@ -90,11 +90,11 @@ priv fn preview_choice(mut app: Editor) -> bool needs { Store } {
 priv fn poll_find_preview(mut app: Editor) -> bool needs { Store } {
     let ticket = app.shell.find.ticket
     if ticket == 0 { return false }
-    if app.shell.field != 112 || app.docs[0].input.mark.is_some() {
+    if app.shell.field != .Search || app.docs[0].input.mark.is_some() {
         cancel_preview(mut app.shell.find)
         return false
     }
-    let (allowed, reason) = request(642, 0, ticket, "")
+    let (allowed, reason) = request(.ValidatePreview, 0, .Value(ticket), "")
     if !allowed {
         app.shell.find.rows.clear()
         app.shell.find.identities.clear()
@@ -109,7 +109,7 @@ priv fn poll_find_preview(mut app: Editor) -> bool needs { Store } {
         cancel_preview(mut app.shell.find)
         return true
     }
-    let (ok, data) = request(640, index, ticket, "")
+    let (ok, data) = request(.PollPreview, index, .Value(ticket), "")
     if ok && data.is_empty() { return false }
     app.shell.find.fetching = .None
     if !ok { app.shell.find.notice = move data; return true }
@@ -118,9 +118,9 @@ priv fn poll_find_preview(mut app: Editor) -> bool needs { Store } {
 }
 
 priv fn selected_preview(s: Shell, index: u64, ticket: u64) -> bool {
-    if s.field != 112 || s.find.ticket != ticket { return false }
+    if s.field != .Search || s.find.ticket != ticket { return false }
     let .Some(hit) = shell_submit(s) else { return false }
-    hit.op == 510 && hit.a == index && hit.b == ticket
+    hit.op == .FindResult && hit.a == value_arg(index) && hit.b == value_arg(ticket)
 }
 
 priv fn show_find_page(mut app: Editor, data: str) -> bool {
@@ -177,5 +177,5 @@ priv fn draw_find_tab(mut f: ShellFrame, s: Shell, p: Pane, strip: Box, header: 
     pane_tabs(mut f, s, display, strip)
     pane_header(mut f, s, display, header)
     f.peek = .Some(rect)
-    f.hits.push(Hit { rect, op: 128 })
+    f.hits.push(Hit { rect, op: .Submit })
 }

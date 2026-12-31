@@ -148,7 +148,7 @@ priv fn move_between_windows(mut app: Editor, id: u64, dest: u64, pane: u64, bef
 }
 
 priv fn detach(mut app: Editor, tab: u64, copy: bool) -> bool needs { Store } {
-    if !save_all(mut app) || app.switching || app.shell.file || app.shell.field != 0 { return false }
+    if !save_all(mut app) || app.switching || app.shell.file || app.shell.field != .Idle { return false }
     let id = if tab == 0 { current_tab(app.shell) } else { tab }
     let .Some((i, j)) = tab_location(app.shell, id) else { return false }
     if !copy && app.window != 0 && tab_count(app.shell) == 1 {
@@ -183,7 +183,7 @@ pub fn close_window(h: u64, id: u64) -> bool needs { Store, GlyphMeasure } {
             for tab in pane.tabs { closed_document(mut app.shell, tab.document) }
         }
         if !old.shell.catalog.spaces.is_empty() || !old.shell.spaceTree.openSpaces.is_empty() {
-            let _ = request(646, 0, id, "")
+            let _ = request(.CancelSpacePreview, 0, .Value(id), "")
         }
         if app.panel_owner == id { app.panel_owner = 0 }
         collect_documents(mut app)

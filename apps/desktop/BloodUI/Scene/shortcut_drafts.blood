@@ -7,7 +7,7 @@ priv fn shortcut_candidate(s: Shell) -> bool {
 
 priv fn new_shortcut_draft(s: Shell) -> ShortcutChange {
     let row: view ShortcutItem = s.key_items[s.key_row]
-    ShortcutChange { index: row.index, command: 262, expression: row.expression.clone() }
+    ShortcutChange { index: row.index, command: .ChangeShortcut, expression: row.expression.clone() }
 }
 
 // The modal still owns keystrokes until the user explicitly resumes capture.

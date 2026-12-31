@@ -81,7 +81,7 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
         return
     }
     let active = s.key_selected && pos == s.cursor
-    if active && s.field == 0 && !s.recording {
+    if active && s.field == .Idle && !s.recording {
         fill_shell(mut f, line, ACCENT, 0.0)
         fill_shell(mut f, inset_box(line, 1.0), ROW_SELECTION, 0.0)
     } else { selection_surface(mut f, line, active) }
@@ -112,15 +112,15 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
     dialog_label(mut f, box, key, if locked { SECONDARY } else { INK })
     if editing_shortcut(s) { return }
     let name = "${row.title} · $scope · $key"
-    part(mut f, Hit { rect: line, op: 269, a: pos, b: 2 }, name, BUTTON, active, true)
+    part(mut f, Hit { rect: line, op: .ShortcutOptions, a: value_arg(pos), b: .SelectShortcut }, name, BUTTON, active, true)
     if restore {
         let reset = area(title.x + title.w + 4.0, mid - 14.0, 88.0, 28.0)
-        dialog_button(mut f, Hit { rect: reset, op: 267, a: index }, "기본값 복원", true)
+        dialog_button(mut f, Hit { rect: reset, op: .RestoreShortcut, a: value_arg(index) }, "기본값 복원", true)
     }
     if remove && (active || over_control(f, line)) {
-        shortcut_icon(mut f, area(box.x - 31.0, mid - 13.0, 26.0, 26.0), "단축키 제거", "xmark.circle", 266, index)
+        shortcut_icon(mut f, area(box.x - 31.0, mid - 13.0, 26.0, 26.0), "단축키 제거", "xmark.circle", .RemoveShortcut, value_arg(index))
     }
     if !locked {
-        part(mut f, Hit { rect: box, op: 262, a: index }, "${row.title} 단축키 설정 · $scope · $key", BUTTON, active, true)
+        part(mut f, Hit { rect: box, op: .ChangeShortcut, a: value_arg(index) }, "${row.title} 단축키 설정 · $scope · $key", BUTTON, active, true)
     }
 }

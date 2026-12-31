@@ -1,9 +1,9 @@
 namespace outline
 
-priv fn fixed_label(op: u64) -> str {
+priv fn fixed_label(op: CommandOp) -> str {
     match op {
-        140 => "⌘S"
-        141 => "⇧⌘S"
+        .Save => "⌘S"
+        .SaveAs => "⇧⌘S"
         _ => ""
     }
 }
@@ -14,11 +14,11 @@ priv fn local_shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
     let right = r.x + r.w - 12.0
     let hint = if s.key_hint.is_empty() { "명령을 선택한 뒤 새 키를 누르세요." } else { s.key_hint.clone() }
     caption(mut f, area(x, r.y, r.w - 24.0, 24.0), hint, 12.0, SECONDARY, false, false)
-    tool(mut f, area(x, r.y + 26.0, 64.0, 28.0), "‹ 설정", 109, 6, false)
+    tool(mut f, area(x, r.y + 26.0, 64.0, 28.0), "‹ 설정", .Sidebar, .Settings, false)
     if s.recording {
-        tool(mut f, area(right - 88.0, r.y + 26.0, 88.0, 28.0), "기록 취소", 132, 0, true)
+        tool(mut f, area(right - 88.0, r.y + 26.0, 88.0, 28.0), "기록 취소", .CancelShortcut, .None, true)
     } else {
-        tool(mut f, area(right - 88.0, r.y + 26.0, 88.0, 28.0), "기본값 복원", 135, 0, false)
+        tool(mut f, area(right - 88.0, r.y + 26.0, 88.0, 28.0), "기본값 복원", .ResetBindings, .None, false)
     }
     let commands = palette_actions()
     let keys = effective_keys(s)
@@ -40,7 +40,7 @@ priv fn local_shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
             caption(mut f, area(right - 52.0, y + 24.0, 48.0, 24.0), "고정", 12.0, MUTED, false, true)
             continue
         }
-        f.hits.push(Hit { rect, op: 131, a: i })
+        f.hits.push(Hit { rect, op: .RecordShortcut, a: value_arg(i) })
         let key = binding_label(keys, cmd.op, cmd.a)
         let text = if active { "입력 대기…" } else if key.is_empty() { "지정하기" } else { key.clone() }
         caption(mut f, box, text, 13.0, ACCENT, true, false)
@@ -48,20 +48,20 @@ priv fn local_shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
             let condition = area(x + 6.0, y + 51.0, rect.w - 12.0, 26.0)
             let title = "조건  ${CONDITIONS[keys[j].condition]}  ›"
             caption(mut f, condition, title, 12.0, SECONDARY, false, true)
-            f.hits.push(Hit { rect: condition, op: 133, a: i, b: 1 })
-            tool(mut f, area(right - 92.0, y + 24.0, 42.0, 24.0), "해제", 134, i, false)
+            f.hits.push(Hit { rect: condition, op: .ShortcutCondition, a: value_arg(i), b: .ChangeCondition })
+            tool(mut f, area(right - 92.0, y + 24.0, 42.0, 24.0), "해제", .ClearBinding, value_arg(i), false)
         }
         if binding_index(s.bindings, cmd.op, cmd.a).is_some() {
-            tool(mut f, area(right - 48.0, y + 24.0, 44.0, 24.0), "복원", 133, i, false)
+            tool(mut f, area(right - 48.0, y + 24.0, 44.0, 24.0), "복원", .ShortcutCondition, value_arg(i), false)
         }
     }
     side_scrollbar(mut f, area(r.x, top, r.w, h), commands.len(), count, start)
 }
 
-priv fn shortcut_icon(mut f: ShellFrame, r: Box, name: str, symbol_name: str, op: u64, a: u64) {
+priv fn shortcut_icon(mut f: ShellFrame, r: Box, name: str, symbol_name: str, op: CommandOp, a: CommandArg) {
     selection_surface(mut f, r, false)
     symbol(mut f, r, symbol_name, 16.0, SECONDARY)
-    part(mut f, Hit { rect: r, op, a }, name, BUTTON, false, true)
+    part(mut f, Hit { rect: r, op, a, b: default_option(op) }, name, BUTTON, false, true)
 }
 
 priv fn shortcut_symbols(value: str) -> Vec<str> {
@@ -137,7 +137,7 @@ priv fn shortcut_toolbar(mut f: ShellFrame, s: Shell, r: Box) {
     let y = r.y + 53.0
     let tools = right - 150.0
     let rect = area(x, y + 1.0, tools - x - 10.0, 28.0)
-    let editing = s.field == 260
+    let editing = s.field == .FilterShortcuts
     let mine = s.key_filter == "@source:user"
     let command = s.key_filter.starts_with("@command:")
     let empty = if editing { s.query.is_empty() } else { s.key_filter.is_empty() || mine }
@@ -146,7 +146,7 @@ priv fn shortcut_toolbar(mut f: ShellFrame, s: Shell, r: Box) {
     let field = rect
     if !empty {
         field.w -= 26.0
-        shortcut_icon(mut f, area(rect.x + field.w, y, 26.0, 30.0), "검색 지우기", "xmark.circle.fill", 269, 0)
+        shortcut_icon(mut f, area(rect.x + field.w, y, 26.0, 30.0), "검색 지우기", "xmark.circle.fill", .ShortcutOptions, .None)
     }
     if editing { f.field = .Some(field) }
     if !editing || empty {
@@ -157,19 +157,19 @@ priv fn shortcut_toolbar(mut f: ShellFrame, s: Shell, r: Box) {
         caption(mut f, area(x + 6.0, rect.y - 1.0, field.w - 12.0, rect.h), query, 13.0,
                 if empty { SECONDARY } else { INK }, false, false)
     }
-    if !editing { part(mut f, Hit { rect: field, op: 260 }, "명령 검색", BUTTON, false, true) }
+    if !editing { part(mut f, Hit { rect: field, op: .FilterShortcuts }, "명령 검색", BUTTON, false, true) }
     let record = area(tools, y, 76.0, 30.0)
     if s.recording {
-        shortcut_filter_button(mut f, Hit { rect: record, op: 260 }, "찾기 종료", true)
-    } else { shortcut_filter_button(mut f, Hit { rect: record, op: 269, b: 3 }, "키로 찾기", false) }
+        shortcut_filter_button(mut f, Hit { rect: record, op: .FilterShortcuts }, "찾기 종료", true)
+    } else { shortcut_filter_button(mut f, Hit { rect: record, op: .ShortcutOptions, b: .RecordSearch }, "키로 찾기", false) }
     let user = area(tools + 84.0, y, 66.0, 30.0)
-    shortcut_filter_button(mut f, Hit { rect: user, op: 269, b: flag(!mine) }, "내 변경", mine)
+    shortcut_filter_button(mut f, Hit { rect: user, op: .ShortcutOptions, b: if mine { .AllShortcuts } else { .UserShortcuts } }, "내 변경", mine)
     let bottom = r.y + r.h - 46.0
-    dialog_button(mut f, Hit { rect: area(right - 88.0, bottom, 88.0, 30.0), op: 114, b: 1 }, "닫기", true)
+    dialog_button(mut f, Hit { rect: area(right - 88.0, bottom, 88.0, 30.0), op: .Dismiss, b: .CloseOverlay }, "닫기", true)
     let width = right - x - 100.0
     if s.key_undo.is_some() {
         width -= 94.0
-        dialog_button(mut f, Hit { rect: area(x + width, bottom, 88.0, 30.0), op: 269, b: 21 }, "변경 취소", true)
+        dialog_button(mut f, Hit { rect: area(x + width, bottom, 88.0, 30.0), op: .ShortcutOptions, b: .CancelShortcutChanges }, "변경 취소", true)
     }
     caption(mut f, area(x + 2.0, bottom, width - 6.0, 30.0), s.key_hint, 12.0, SECONDARY, false, false)
 }

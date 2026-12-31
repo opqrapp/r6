@@ -5,9 +5,9 @@ namespace outline
 @derive(Copy)
 priv struct ControlStop {
     group: u64 = 0
-    op: u64 = 0
-    a: u64 = 0
-    b: u64 = 0
+    op: CommandOp = .Idle
+    a: CommandArg = .None
+    b: CommandArg = .None
 }
 
 priv struct FocusScope {
@@ -74,18 +74,23 @@ priv fn move_group(mut focus: FocusScope, parts: Vec<Part>, back: bool, anchored
     true
 }
 
-priv fn move_stop(mut focus: FocusScope, parts: Vec<Part>, direction: u64) -> bool {
-    if parts.is_empty() || direction == 0 || direction > 6 { return false }
+priv fn move_stop(mut focus: FocusScope, parts: Vec<Part>, direction: CommandArg) -> bool {
+    if parts.is_empty() { return false }
+    let back = match direction {
+        .ControlPreviousGroup | .ControlPrevious | .ControlLast => true
+        .ControlNextGroup | .ControlNext | .ControlFirst => false
+        _ => return false
+    }
     let current: Option<u64> = if focus.active { focus_index(parts, focus.stop) } else { .None }
-    let back = direction == 2 || direction == 4 || direction == 6
-    if direction <= 2 || current.is_none() {
+    if direction == .ControlNextGroup || direction == .ControlPreviousGroup || current.is_none() {
         return move_group(mut focus, parts, back, current.is_some())
     }
-    if focus.stop.group == 16 && (direction == 3 || direction == 4) && current is .Some(index) {
+    let step = direction == .ControlNext || direction == .ControlPrevious
+    if focus.stop.group == 16 && step && current is .Some(index) {
         return step_settings(mut focus, parts, index, back)
     }
     let n = parts.len()
-    let i = if current is .Some(old) && direction <= 4 { old } else if back { 0 } else { n - 1 }
+    let i = if current is .Some(old) && step { old } else if back { 0 } else { n - 1 }
     for _ in 0..n {
         i = if back { (i + n - 1) % n } else { (i + 1) % n }
         let p: view Part = parts[i]
@@ -112,19 +117,19 @@ priv fn show_focus(mut f: ShellFrame, focus: FocusScope) {
 priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
     if !p.enabled || app.docs[app.active].input.mark.is_some() { return false }
     app.shell.controls.active = false
-    if p.op == 611 { return pane_menu_activate(mut app, p.a, p.b == 1, true) }
+    if p.op == .PaneItem { return pane_menu_activate(mut app, arg_value(p.a), p.b == .ChildMenu, true) }
     if app.shell.gallery.active { return gallery_select(mut app, p) }
     if p.group == 90 { return format_action(mut app, p) }
     if overlay_mode(app.shell) { return modal_activate(mut app, p) }
-    if p.op == 500 {
-        let action = rail_action(app.shell, p.a, p.b)
-        return invoke(mut app, 109, p.a, action, "")
+    if p.op == .DockTool {
+        let action = rail_action(app.shell, sidebar_tool(p.a), p.b)
+        return invoke(mut app, .Sidebar, p.a, action, "")
     }
-    if (p.group == 14 || p.group == 15) && p.op != 109 && app.shell.sidebar != p.group - 10 {
+    if (p.group == 14 || p.group == 15) && p.op != .Sidebar && app.shell.sidebar != p.group - 10 {
         blur_field(mut app.shell)
         focus_tool(mut app.shell, p.group - 10)
     }
-    if (app.shell.field == 112 || app.shell.field == 113) && (p.op < 510 || p.op > 519) && !pane_menu_command(p.op) {
+    if (app.shell.field == .Search || app.shell.field == .Palette) && !is_find_result_op(p.op) && !pane_menu_command(p.op) {
         dismiss_field(mut app.shell)
     }
     return invoke(mut app, p.op, p.a, p.b, "")
@@ -132,56 +137,56 @@ priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeas
 
 priv fn control_key(mut app: Editor, e: Event, name: str) -> bool needs { Store, GlyphMeasure } {
     if !app.ready || app.locked {
-        if e.op != 661 { return false }
+        if e.op != .ActivateControl { return false }
         let frame = entry_frame(app)
         if e.a >= frame.parts.len() { return false }
         let p: view Part = frame.parts[e.a]
-        if !p.enabled || p.op != e.b || p.a != e.c || p.b != e.d || p.label != name { return false }
+        if !p.enabled || command_code(p.op) != e.b || arg_code(p.a) != e.c || arg_code(p.b) != e.d || p.label != name { return false }
         return login_action(mut app, p.op)
     }
     if app.switching || app.docs[app.active].input.mark.is_some() { return false }
-    if e.op == 660 && e.a == 8 {
-        if app.shell.sidebar == 23 { return transfer_choice(mut app, 114, 0) }
+    if e.op == .ControlKey && e.arg == .ControlCancel {
+        if app.shell.sidebar == 23 { return transfer_choice(mut app, .Dismiss, 0) }
         if app.shell.sidebar == 6 && app.shell.controls.active && app.shell.controls.stop.group == 16 {
             app.shell.controls.active = false
-            return invoke(mut app, 109, 6, 2, "")
+            return invoke(mut app, .Sidebar, .Settings, .HideTool, "")
         }
         app.shell.controls.active = false
         return true
     }
     let frame = interactive_frame(app)
-    if e.op == 661 {
+    if e.op == .ActivateControl {
         if e.a >= frame.parts.len() { return false }
         let p: view Part = frame.parts[e.a]
-        if p.op != e.b || p.a != e.c || p.b != e.d || p.label != name { return false }
+        if command_code(p.op) != e.b || arg_code(p.a) != e.c || arg_code(p.b) != e.d || p.label != name { return false }
         return activate_part(mut app, p)
     }
-    if scroll_settings_key(mut app.shell, frame, e.a) { frame = interactive_frame(app) }
-    if e.a != 7 && e.a != 9 { return move_stop(mut app.shell.controls, frame.parts, e.a) }
+    if scroll_settings_key(mut app.shell, frame, e.arg) { frame = interactive_frame(app) }
+    if e.arg != .ControlActivate && e.arg != .ControlMenu { return move_stop(mut app.shell.controls, frame.parts, e.arg) }
     if !app.shell.controls.active {
-        if e.a == 9 && explorer_scope(app) != 0 { return focused_tree_menu(mut app) }
+        if e.arg == .ControlMenu && explorer_scope(app) != 0 { return focused_tree_menu(mut app) }
         return false
     }
     let .Some(i) = focus_index(frame.parts, app.shell.controls.stop) else {
         app.shell.controls.active = false
         return false
     }
-    let p: view Part = frame.parts[i]
-    if e.a == 9 {
-        if p.op == 500 { return present_dock_menu(mut app, p.a) }
-        if (p.op >= 664 && p.op <= 669) || p.op == 671 || p.op == 672 ||
-           p.op == 710 || p.op == 712 || space_menu_button(p.op) {
+    let p = frame.parts[i].clone()
+    if e.arg == .ControlMenu {
+        if p.op == .DockTool { return present_dock_menu(mut app, sidebar_tool(p.a)) }
+        if is_space_item_op(p.op) || p.op == .SpaceNewDocument || p.op == .SpaceNewCollection ||
+           p.op == .ToggleSpace || p.op == .DisclosePreview || space_menu_button(p.op) {
             let row = space_row_hit(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
             return space_menu_at(mut app, row)
         }
-        if p.op == 601 || p.op == 607 { return present_sidebar_menu(mut app, pin_menu(app.shell, p.b)) }
-        if p.group == 11 && (p.op == 100 || p.op == 149 || p.op == 111 || p.op == 116 || p.op == 711 ||
-           (p.op == 115 && p.b == 1)) { return open_explorer_menu(mut app, p.a) }
+        if p.op == .OpenBranchPin || p.op == .OpenPin { return present_sidebar_menu(mut app, pin_menu(app.shell, arg_value(p.b))) }
+        if p.group == 11 && (p.op == .OpenDocument || p.op == .OpenFile || p.op == .ToggleCollection || p.op == .NewCollection || p.op == .DiscloseCollection ||
+           (p.op == .NewDocument && p.b == .NumberedDocument)) { return open_explorer_menu(mut app, arg_value(p.a)) }
         return false
     }
     let ok = activate_part(mut app, p)
-    if ok && p.op != 611 && app.shell.menu.mode != 0 { app.shell.menu.opener = .Some(stop_for(p)) }
-    if ok && (p.role == RADIO || p.role == SWITCH || (p.group == 16 && p.op == 118 && p.a >= 30)) {
+    if ok && p.op != .PaneItem && app.shell.menu.mode != .Idle { app.shell.menu.opener = .Some(stop_for(p)) }
+    if ok && (p.role == RADIO || p.role == SWITCH || (p.group == 16 && p.op == .Setting && setting_section(p.a) != u64.MAX)) {
         remember_stop(mut app.shell.controls, p)
     }
     ok

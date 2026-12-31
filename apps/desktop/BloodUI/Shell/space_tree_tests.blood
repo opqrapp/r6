@@ -11,9 +11,9 @@ priv fn tree_shell_fixture() -> Shell {
     s
 }
 
-priv fn tree_row(f: ShellFrame, op: u64, a: u64) -> Box {
+priv fn tree_row(f: ShellFrame, op: CommandOp, a: u64) -> Box {
     for hit in f.hits {
-        if hit.op == op && hit.a == a { return hit.rect }
+        if hit.op == op && hit.a == command_arg(op, a) { return hit.rect }
     }
     assert false
     area(0.0, 0.0, 0.0, 0.0)
@@ -22,14 +22,14 @@ priv fn tree_row(f: ShellFrame, op: u64, a: u64) -> Box {
 test "workspaces are peers and the local root can also disclose its collections" {
     let local = shell_fixture()
     assert space_tree_count(local) == 5
-    assert space_rows(local)[0].op == 664 && space_rows(local)[0].depth == 0
+    assert space_rows(local)[0].op == .SpaceHeader && space_rows(local)[0].depth == 0
     assert space_label(local, 0) == "개인" && space_rows(local)[1].depth == 1
     assert toggle_space(mut local, 0) && space_tree_count(local) == 1
     assert reveal_space(mut local, 0) && space_tree_count(local) == 5
     let s = tree_shell_fixture()
     let rows = space_rows(s)
-    assert rows.len() == 7 && rows[0].op == 664 && rows[0].space == 11
-    assert rows[1].depth == 1 && rows[1].op == 0 && rows[1].branch
+    assert rows.len() == 7 && rows[0].op == .SpaceHeader && rows[0].space == 11
+    assert rows[1].depth == 1 && rows[1].op == .Idle && rows[1].branch
     assert rows[2].depth == 2 && !rows[2].branch && rows[3].depth == 2
     assert rows[5].depth == 0 && rows[5].space == 12 && rows[6].space == 13
     assert !toggle_space(mut s, 77) && !toggle_space(mut s, 0)
@@ -53,9 +53,9 @@ test "tree and document selection stay scoped to one workspace even for equal en
     let frame = shell_frame(s, 1100.0, 740.0)
     let selected = 0u64
     for p in frame.parts {
-        if p.op == 111 && p.a == 1 { assert !p.selected }
-        if p.op != 666 { continue }
-        assert p.b == 12 && p.role == LIST_ITEM
+        if p.op == .ToggleCollection && p.a == .Value(1) { assert !p.selected }
+        if p.op != .PreviewDocument { continue }
+        assert p.b == .Value(12) && p.role == LIST_ITEM
         if p.selected { selected += 1 }
     }
     assert selected == 1
@@ -73,45 +73,45 @@ test "the disclosure button and row have distinct commands and the same drop tar
     assert toggle_space(mut s, 12)
     s.spaceTree.previews.insert(12, SpacePreview { entries: s.catalog.entries.clone() })
     let f = shell_frame(s, 1100.0, 740.0)
-    let live = tree_row(f, 664, 11)
-    let header = tree_row(f, 664, 12)
-    let folder = tree_row(f, 665, 1)
+    let live = tree_row(f, .SpaceHeader, 11)
+    let header = tree_row(f, .SpaceHeader, 12)
+    let folder = tree_row(f, .PreviewCollection, 1)
     let x = live.x + 60.0
     assert folder.y == header.y + PANEL_ROW_HEIGHT
     let collection = row_hit(f, 1)
     assert collection.h == 28.0 && folder.h == collection.h
-    assert tree_row(f, 100, 2).y == collection.y + collection.h
-    assert tree_row(f, 149, 4).y == row_hit(f, 2).y + PANEL_ROW_HEIGHT
-    assert tree_row(f, 666, 3).y == folder.y + folder.h
+    assert tree_row(f, .OpenDocument, 2).y == collection.y + collection.h
+    assert tree_row(f, .OpenFile, 4).y == row_hit(f, 2).y + PANEL_ROW_HEIGHT
+    assert tree_row(f, .PreviewDocument, 3).y == folder.y + folder.h
     for p in f.parts {
-        assert p.op != 663 && p.op != 667
-        if p.op == 115 || p.op == 116 || p.op == 671 || p.op == 672 { assert p.a != 2 && p.a != 3 && p.a != 4 }
-        if p.op == 711 || p.op == 712 { assert p.a == 1 && p.role == BUTTON }
+        assert p.op != .SpaceGroup && p.op != .PreviewFile
+        if p.op == .NewDocument || p.op == .NewCollection || p.op == .SpaceNewDocument || p.op == .SpaceNewCollection { assert p.a != .Value(2) && p.a != .Value(3) && p.a != .Value(4) }
+        if p.op == .DiscloseCollection || p.op == .DisclosePreview { assert p.a == .Value(1) && p.role == BUTTON }
     }
     assert space_drop(s, f, x, row_hit(f, 1).y + 4.0).is_none()
     let .Some(active) = space_drop(s, f, x, live.y + 4.0) else { assert false; return }
-    assert active.a == 11 && active.b == 0
-    for op in [710u64, 711, 712] {
-        let r = tree_row(f, op, if op == 710 { 12 } else { 1 })
+    assert active.a == .Value(11) && active.b == .None
+    for op in [CommandOp.ToggleSpace, .DiscloseCollection, .DisclosePreview] {
+        let r = tree_row(f, op, if op == .ToggleSpace { 12 } else { 1 })
         let .Some(hit) = shell_hit(f, r.x + 4.0, r.y + 5.0) else { assert false; return }
         assert hit.op == op && disclosure_op(space_row_hit(hit).op) == op
-        if op == 711 { continue }
+        if op == .DiscloseCollection { continue }
         let .Some(drop) = space_drop(s, f, r.x + 4.0, r.y + 5.0) else { assert false; return }
-        assert drop.op == 670 && drop.a == 12 && drop.b == flag(op == 712)
+        assert drop.op == .DropSpace && drop.a == .Value(12) && drop.b == value_arg(flag(op == .DisclosePreview))
         assert drop.rect.y == r.y + 1.0 && drop.rect.w == folder.w - 2.0 * PANEL_INSET
     }
     s.pointer = ControlPointer { x, y: header.y + 6.0 }
     let hover = shell_frame(s, 1100.0, 740.0)
-    let button = tree_row(hover, 679, 12)
+    let button = tree_row(hover, .SpaceMenu, 12)
     let .Some(hit) = shell_hit(hover, button.x + 4.0, button.y + 4.0) else { assert false; return }
-    assert hit.op == 679 && hit.a == 12 && space_row_hit(hit).op == 664
+    assert hit.op == .SpaceMenu && hit.a == .Value(12) && space_row_hit(hit).op == .SpaceHeader
 }
 
 test "loading rows accept drops, empty workspaces stay compact and only failed previews offer retry" {
     let s = tree_shell_fixture()
     assert toggle_space(mut s, 12)
     let f = shell_frame(s, 1100.0, 740.0)
-    let row = tree_row(f, 668, 12)
+    let row = tree_row(f, .RetrySpace, 12)
     let x = row.x + 40.0
     let y = row.y + 8.0
     assert space_drop(s, f, x, y).is_some()
@@ -123,21 +123,21 @@ test "loading rows accept drops, empty workspaces stay compact and only failed p
     let error = shell_frame(s, 1100.0, 740.0)
     assert space_drop(s, error, x, y).is_none()
     let .Some(retry) = part_at(error.parts, x, y) else { assert false; return }
-    assert error.parts[retry].enabled && error.parts[retry].op == 668
+    assert error.parts[retry].enabled && error.parts[retry].op == .RetrySpace
 }
 
 test "a root draft and a rename are temporary rows even in a collapsed workspace" {
     let s = tree_shell_fixture()
     assert toggle_space(mut s, 11)
-    assert show_field(mut s, 116, 0)
+    assert show_field(mut s, .NewCollection, 0)
     let f = shell_frame(s, 1100.0, 740.0)
-    let header = tree_row(f, 664, 11)
+    let header = tree_row(f, .SpaceHeader, 11)
     let .Some(field) = f.field else { assert false; return }
     assert field.y == header.y + PANEL_ROW_HEIGHT + 2.0 && field.x > header.x
     assert row_hit(f, 1).y == field.y + 26.0
     dismiss_field(mut s)
     assert !space_open(s, 11) && s.catalog.entries.len() == 4
-    assert show_field(mut s, 117, 4)
+    assert show_field(mut s, .Rename, 4)
     let edit = shell_frame(s, 1100.0, 740.0)
     let .Some(rename) = edit.field else { assert false; return }
     assert rename.y == row_hit(edit, 2).y + PANEL_ROW_HEIGHT + 2.0
@@ -153,7 +153,7 @@ test "an empty organization is kept only for account tasks" {
     assert !toggle_space(mut s, 0) && !space_open(s, 0) && !reveal_space(mut s, 0)
     assert !known_space(s, 0) && side_count(s) == 7
     let f = shell_frame(s, 1100.0, 740.0)
-    for p in f.parts { assert p.op != 663 && (p.op != 664 || p.a != 0) && p.op != 668 }
+    for p in f.parts { assert p.op != .SpaceGroup && (p.op != .SpaceHeader || p.a != .None) && p.op != .RetrySpace }
 }
 
 test "preview arrow selection scrolls just enough for the lead while retaining the range anchor" {
@@ -184,11 +184,11 @@ test "collections keep their order and display shared and private indicators" {
     s.catalog.entries.push(Entry { id: 5, parent: 0, kind: 2, name: "내 메모", personal: true })
     s.catalog.entries.push(Entry { id: 6, parent: 1, kind: 2, name: "초안" })
     let f = shell_frame(s, 1100.0, 740.0)
-    let root = tree_row(f, 664, 11)
+    let root = tree_row(f, .SpaceHeader, 11)
     let personal = row_hit(f, 5)
     let normal = row_hit(f, 1)
     let nested = row_hit(f, 6)
-    let next = tree_row(f, 664, 12)
+    let next = tree_row(f, .SpaceHeader, 12)
     assert normal.y == root.y + root.h && nested.y == row_hit(f, 4).y + PANEL_ROW_HEIGHT
     assert explorer_drop(s, f, 2, next.x + 40.0, next.y - 8.0, false).is_none()
     assert personal.y == nested.y + nested.h + PANEL_ROW_HEIGHT
@@ -198,7 +198,7 @@ test "collections keep their order and display shared and private indicators" {
     let nested_label = false
     for d in f.draws {
         if d.symbol == "lock" && within(personal, d.rect.x, d.rect.y) { lock = true }
-        if d.symbol == "person.2" && within(tree_row(f, 664, 13), d.rect.x, d.rect.y) { shared = true }
+        if d.symbol == "person.2" && within(tree_row(f, .SpaceHeader, 13), d.rect.x, d.rect.y) { shared = true }
         if d.text == "초안" && d.rect.x == nested.x + 65.0 { nested_label = true }
         if d.symbol == "lock" { assert !within(nested, d.rect.x, d.rect.y) }
     }
@@ -217,7 +217,7 @@ test "section spacing never becomes a keyboard target or hides the last row afte
     assert dock_offset(s, 1) == 5
     let f = ShellFrame {}
     explorer_list(mut f, s, r, 1)
-    assert tree_row(f, 664, 12).y == 6.0 && tree_row(f, 664, 13).y == 42.0
+    assert tree_row(f, .SpaceHeader, 12).y == 6.0 && tree_row(f, .SpaceHeader, 13).y == 42.0
     assert shell_hit(f, 40.0, 37.0).is_none()
     scroll_tree_row(mut s, r, rows, 1)
     assert dock_offset(s, 1) == 1
@@ -227,14 +227,14 @@ test "the workspace add button starts a collection name editor rather than a row
     provide { GlyphMeasure } {
         let app = space_drag_fixture()
         let f = shell_frame(app.shell, 1100.0, 740.0)
-        let add = tree_row(f, 116, 0)
-        let e = Event { x: add.x + 6.0, y: add.y + 6.0, ..list_event(20, add) }
+        let add = tree_row(f, .NewCollection, 0)
+        let e = Event { x: add.x + 6.0, y: add.y + 6.0, ..list_event(.MouseDown, add) }
         assert !explorer_press(mut app, f, e) && explorer_drag_status(app) == 0
         let .Some(h) = shell_hit(f, e.x, e.y) else { assert false; return }
         assert shell_command(mut app.shell, h.op, h.a, h.b)
-        assert app.shell.field == 116 && app.shell.target == 0
+        assert app.shell.field == .NewCollection && app.shell.target == 0
         let inline = shell_frame(app.shell, 1100.0, 740.0)
-        let root = tree_row(inline, 664, 11)
+        let root = tree_row(inline, .SpaceHeader, 11)
         let .Some(box) = inline.field else { assert false; return }
         assert box.x > root.x && box.y == root.y + root.h + 2.0
         assert box.x + box.w == root.x + root.w - PANEL_INSET
@@ -253,31 +253,31 @@ test "workspace and collection buttons target their own rows and respect workspa
     s.spaceTree.previews.insert(12, SpacePreview { entries: s.catalog.entries.clone() })
     s.spaceTree.previews.insert(13, SpacePreview { entries: s.catalog.entries.clone() })
     let f = shell_frame(s, 1100.0, 740.0)
-    let preview_folder = tree_row(f, 665, 1)
+    let preview_folder = tree_row(f, .PreviewCollection, 1)
     let actions = [
-        Hit { op: 116, a: 0, b: 1, rect: tree_row(f, 664, 11) },
-        Hit { op: 115, a: 1, b: 1, rect: row_hit(f, 1) },
-        Hit { op: 672, a: 0, b: 12, rect: tree_row(f, 664, 12) },
-        Hit { op: 671, a: 1, b: 12, rect: preview_folder }
+        Hit { op: .NewCollection, a: .None, b: .ExplicitTarget, rect: tree_row(f, .SpaceHeader, 11) },
+        Hit { op: .NewDocument, a: .Value(1), b: .NumberedDocument, rect: row_hit(f, 1) },
+        Hit { op: .SpaceNewCollection, a: .None, b: .Value(12), rect: tree_row(f, .SpaceHeader, 12) },
+        Hit { op: .SpaceNewDocument, a: .Value(1), b: .Value(12), rect: preview_folder }
     ]
     for action in actions {
         let row = action.rect
-        let button = tree_row(f, action.op, action.a)
+        let button = tree_row(f, action.op, arg_code(action.a))
         assert button.w == 24.0 && button.x + button.w == row.x + row.w - PANEL_INSET
         assert button.h == 24.0 && button.y == row.y + (row.h - button.h) * 0.5
         let .Some(hit) = shell_hit(f, button.x + 5.0, button.y + 5.0) else { assert false; return }
         assert hit.op == action.op && hit.a == action.a && hit.b == action.b
-        if action.b != 12 { continue }
+        if action.b != .Value(12) { continue }
         let .Some(drop) = space_drop(s, f, button.x + 5.0, button.y + 5.0) else { assert false; return }
         assert drop.a == action.b && drop.b == action.a && drop.rect.y == row.y + 1.0
     }
     s.pointer = ControlPointer { x: preview_folder.x + 60.0, y: preview_folder.y + 6.0 }
     let hover = shell_frame(s, 1100.0, 740.0)
     for p in hover.parts {
-        if p.op == 115 { assert p.a == 1 && p.b == 1 && p.role == BUTTON }
-        if p.op == 116 { assert p.a == 0 && p.b == 1 && p.role == BUTTON }
-        if p.op == 671 { assert p.a == 1 && p.b == 12 && p.role == BUTTON }
-        if p.op == 672 { assert p.a == 0 && p.b == 12 && p.role == BUTTON }
+        if p.op == .NewDocument { assert p.a == .Value(1) && p.b == .NumberedDocument && p.role == BUTTON }
+        if p.op == .NewCollection { assert p.a == .None && p.b == .ExplicitTarget && p.role == BUTTON }
+        if p.op == .SpaceNewDocument { assert p.a == .Value(1) && p.b == .Value(12) && p.role == BUTTON }
+        if p.op == .SpaceNewCollection { assert p.a == .None && p.b == .Value(12) && p.role == BUTTON }
     }
 }
 
@@ -288,5 +288,5 @@ test "preview documents remain adjacent after selection" {
     assert toggle_space_folder(mut s, 12, 1)
     preview_select(mut s, 12, 2, 0)
     let preview = shell_frame(s, 1100.0, 740.0)
-    assert tree_row(preview, 667, 4).y == tree_row(preview, 666, 2).y + PANEL_ROW_HEIGHT
+    assert tree_row(preview, .PreviewFile, 4).y == tree_row(preview, .PreviewDocument, 2).y + PANEL_ROW_HEIGHT
 }

@@ -2,7 +2,7 @@ namespace outline
 
 priv fn explorer_indicator(mut app: Editor, source: Hit, event: Event) {
     app.shell.tab_hint = .None
-    if source.op != 100 || app.shell.files.drag.sources.len() != 1 || all_tabs(app) >= 128 { return }
+    if source.op != .OpenDocument || app.shell.files.drag.sources.len() != 1 || all_tabs(app) >= 128 { return }
     let hint = tab_indicator(app.shell, app.width, app.height, event.x, event.y)
     app.shell.tab_hint = hint
 }
@@ -16,7 +16,7 @@ priv fn insert_explorer_tab(mut s: Shell, doc: u64, pane: u64, before: u64, edge
        edge > 4 || tab_count(s) >= 128 || s.next_id == u64.MAX { return false }
     if edge < 4 && !s.panes[i].tabs.is_empty() {
         if s.panes.len() >= 64 || s.next_id > u64.MAX - 3 { return false }
-        if !focus_pane(mut s, pane) || !split_pane(mut s, edge) { return false }
+        if !focus_pane(mut s, pane) || !split_pane(mut s, pane_direction(edge)) { return false }
         let .Some(added) = pane_index(s, s.active) else { assert false; return false }
         s.panes[added].tabs[0].document = doc
         s.panes[added].document = doc

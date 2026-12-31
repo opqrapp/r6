@@ -2,7 +2,7 @@ namespace outline
 
 priv fn worktree_wait_login(mut b: Backend)
         needs { WorktreeFixture, Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost } fails { Issue } {
-    let _ = account_panel(mut b, 1, 0, 0, "")?
+    let _ = account_panel(mut b, .Catalog, 0, 0, "")?
     for _ in 0..1000 {
         poll_backend(mut b)?
         if b.phase == "ready" { return }
@@ -58,9 +58,9 @@ priv fn worktree_logout(mut b: Backend)
     let key = account_badge_key(b.api)
     let file = issue_id(mut b)
     b.files.insert(file, read_standalone(b.library.app, "")?)
-    if (try backend_call(mut b, 29, 0, 0, key)) is .Ok(_) || b.active != active { fail invalid_account() }
+    if (try backend_call(mut b, .Logout, 0, .None, key)) is .Ok(_) || b.active != active { fail invalid_account() }
     let _ = b.files.remove(file)
-    let _ = backend_call(mut b, 29, 0, 0, key)?
+    let _ = backend_call(mut b, .Logout, 0, .None, key)?
     if b.auth.prompt is .Some(prompt) && prompt.cancellable { fail invalid_account() }
     for _ in 0..1000 {
         let _ = account_poll(mut b)?

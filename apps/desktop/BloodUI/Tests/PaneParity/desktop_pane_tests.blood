@@ -22,7 +22,7 @@ test "match the original desktop for all 64 three-split directions, swaps, closu
         let tabs: Vec<u64> = [current_tab(s)]
         let code = row[0]
         for _ in 0..3 {
-            assert split_pane(mut s, code % 4)
+            assert split_pane(mut s, pane_direction(code % 4))
             tabs.push(current_tab(s))
             code = code / 4
         }
@@ -42,7 +42,7 @@ test "match the original desktop for all 64 three-split directions, swaps, closu
             assert select_tab(mut closed, tabs[k]) && close_tab(mut closed, tabs[k])
             assert pane_ordinals(closed, tabs) == row[5 + k * 2]
             assert tab_ordinal(closed, tabs, closed.active) == row[6 + k * 2]
-            let neighbor = pane_neighbor(nodes, s.active, rect, k)
+            let neighbor = pane_neighbor(nodes, s.active, rect, pane_direction(k))
             assert tab_ordinal(s, tabs, neighbor) == row[13 + k]
         }
     }

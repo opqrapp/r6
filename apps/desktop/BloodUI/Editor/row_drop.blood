@@ -59,8 +59,8 @@ priv fn drop_branches(s: Input, page: Page) -> BranchSelection {
     }
 }
 
-priv fn drop_branch(mut s: Input, source: u64, target: u64, placement: u64) -> bool {
-    let .Some((next, _)) = placed_snapshot(s, source, target, placement) else { return false }
+priv fn drop_branch(mut s: Input, source: u64, target: u64, placement: BranchPlacement, copy: bool) -> bool {
+    let .Some((next, _)) = placed_snapshot(s, source, target, placement, copy) else { return false }
     let page = project_waiting(next.tree, next.folded, next.focus, next.hide_completed, next.waiting_rows)
     let .Some(selection) = drop_selection(s, page) else { return false }
     let branches = drop_branches(s, page)

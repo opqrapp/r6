@@ -1,21 +1,21 @@
 namespace outline
 
-priv fn slide_test(mut b: Backend, handle: u64, op: u64, retain: bool) -> SlideReply
+priv fn slide_test(mut b: Backend, handle: u64, op: StoreOp, retain: bool) -> SlideReply
     needs { SQLite, Disk } fails { Issue } {
     let data = backend_slide(mut b, handle, op, retain)?
     let .Ok(reply) = try std.json.decode<SlideReply>(data) else { fail bad_document() }
     reply
 }
 
-priv fn page_edge_at(input: Input, sel: Selection, op: u64, a: u64, b: u64) -> u64 {
+priv fn page_edge_at(input: Input, sel: Selection, e: Event) -> Option<StoreOp> {
     let moved = input.clone()
     moved.saved.selection = sel
     let doc = Buffer { id: 1, input: move moved, section: true, at_first: false }
-    boundary_command(doc, Event { op, a, b, c: 0, d: 0, x: 0.0, y: 0.0 })
+    boundary_command(doc, e)
 }
 
-priv fn caret_page_edge(input: Input, at: u64, op: u64, a: u64) -> u64 {
-    page_edge_at(input, Selection { span: caret_at(at) }, op, a, 0)
+priv fn caret_page_edge(input: Input, at: u64, e: Event) -> Option<StoreOp> {
+    page_edge_at(input, Selection { span: caret_at(at) }, e)
 }
 
 // Left, right and single deletes slide only at the true page edge. Up, down
@@ -25,18 +25,28 @@ priv fn assert_page_edges(input: Input) {
     let tail = input.base.lines[lines - 1].start + 1
     let end = units(input.base.text)
     assert lines > 1 && tail < end
-    assert caret_page_edge(input, tail, 14, 1) == 0 && caret_page_edge(input, end, 14, 1) == 726
-    assert caret_page_edge(input, tail, 13, u64.MAX) == 0 && caret_page_edge(input, end, 13, u64.MAX) == 726
-    assert caret_page_edge(input, 1, 14, 0) == 0 && caret_page_edge(input, 0, 14, 0) == 725
-    assert caret_page_edge(input, 1, 12, u64.MAX) == 0 && caret_page_edge(input, 0, 12, u64.MAX) == 725
-    assert caret_page_edge(input, tail, 23, 1) == 726 && caret_page_edge(input, 1, 23, 0) == 725
-    assert caret_page_edge(input, 1, 24, 0) == 725
+    let left = motion_event(.Move, .MoveBackward)
+    let right = motion_event(.Move, .MoveForward)
+    let forward = body_event(.DeleteForward, u64.MAX, 0, 0)
+    let backward = body_event(.DeleteBackward, u64.MAX, 0, 0)
+    assert caret_page_edge(input, tail, right) == .None
+    assert caret_page_edge(input, end, right) == .Some(.SlideForward)
+    assert caret_page_edge(input, tail, forward) == .None
+    assert caret_page_edge(input, end, forward) == .Some(.SlideForward)
+    assert caret_page_edge(input, 1, left) == .None
+    assert caret_page_edge(input, 0, left) == .Some(.SlideBack)
+    assert caret_page_edge(input, 1, backward) == .None
+    assert caret_page_edge(input, 0, backward) == .Some(.SlideBack)
+    assert caret_page_edge(input, tail, motion_event(.VisualMove, .VisualDown)) == .Some(.SlideForward)
+    assert caret_page_edge(input, 1, motion_event(.VisualMove, .VisualUp)) == .Some(.SlideBack)
+    assert caret_page_edge(input, 1, body_event(.Tab, 0, 0, 0)) == .Some(.SlideBack)
     let grow = Selection { span: Span { start: tail, len: end - tail }, anchor: tail }
-    assert page_edge_at(input, grow, 14, 1, 1) == 726 && page_edge_at(input, grow, 14, 1, 0) == 0
+    assert page_edge_at(input, grow, motion_event(.Move, .MoveForward, .ExtendSelection)) == .Some(.SlideForward)
+    assert page_edge_at(input, grow, right) == .None
     let shrink = Selection { span: Span { start: tail, len: end - tail }, anchor: end }
-    assert page_edge_at(input, shrink, 14, 1, 1) == 0
+    assert page_edge_at(input, shrink, motion_event(.Move, .MoveForward, .ExtendSelection)) == .None
     let back = Selection { span: Span { start: 0, len: 1 }, anchor: 1 }
-    assert page_edge_at(input, back, 14, 0, 1) == 725
+    assert page_edge_at(input, back, motion_event(.Move, .MoveBackward, .ExtendSelection)) == .Some(.SlideBack)
 }
 
 priv fn exercise_sliding_editor() needs { SQLite, Disk, RankEntropy } fails { Issue } {
@@ -57,10 +67,10 @@ priv fn exercise_sliding_editor() needs { SQLite, Disk, RankEntropy } fails { Is
     let .Some(input) = document_input(data[8..data.len()]) else { fail bad_document() }
     assert select_input(mut input, caret_at(units(input.base.text)))
     let buf = Buffer { id: handle, input: input.clone(), section: true }
-    let down = Event { op: 23, a: 1, b: 0, c: 0, d: 0, x: 0.0, y: 0.0 }
-    assert boundary_command(buf, down) == 726
+    let down = motion_event(.VisualMove, .VisualDown)
+    assert boundary_command(buf, down) == .Some(.SlideForward)
     assert_page_edges(input)
-    let reply = slide_test(mut b, handle, 726, true)?
+    let reply = slide_test(mut b, handle, .SlideForward, true)?
     let .Some(next) = document_input(reply.body) else { fail bad_document() }
     shift_selection(input, mut next, reply.mapped, false)
     assert next.saved.selection == input.saved.selection
@@ -68,21 +78,21 @@ priv fn exercise_sliding_editor() needs { SQLite, Disk, RankEntropy } fails { Is
     assert next.saved.tree.rows.len() == 129 && reply.first && !reply.last
     let end = units(next.base.text)
     assert select_input(mut next, caret_at(end))
-    let shifted = slide_test(mut b, handle, 726, false)?
+    let shifted = slide_test(mut b, handle, .SlideForward, false)?
     let .Some(after) = document_input(shifted.body) else { fail bad_document() }
     shift_selection(next, mut after, shifted.mapped, false)
     let at = after.saved.selection.span.start
     assert line_at(after.base, at) == 63 && after.saved.tree.rows[63].text == "행 128"
-    assert input_event(mut after, 13, u64.MAX, 0, 0, 0, "")
+    assert input_event(mut after, .DeleteForward, u64.MAX, 0, 0, 0, "")
     assert after.saved.tree.rows[63].text == "행 128행 129"
     let .Some(doc) = b.documents.remove(handle) else { fail invalid_entry() }
     let request = prepare_save(mut doc, item.id, document_data(after), 0)?
     doc.revision = db_save(store, request)?
     b.documents.insert(handle, move doc)
     assert (try resume_edits(mut b, handle)) is .Err(_)
-    let last = slide_test(mut b, handle, 728, true)?
+    let last = slide_test(mut b, handle, .SlideEnd, true)?
     assert last.last && !last.first
-    let previous = slide_test(mut b, handle, 725, false)?
+    let previous = slide_test(mut b, handle, .SlideBack, false)?
     assert previous.last && !previous.first
     assert resume_edits(mut b, handle)? == "0"
     assert history_step(mut after, false)

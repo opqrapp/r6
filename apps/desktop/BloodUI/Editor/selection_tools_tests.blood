@@ -24,17 +24,17 @@ test "selection toolbar places inline actions above Korean text, with the row to
     let .Some(bar) = format_bar(app) else { assert false; return }
     assert bar.rect.x == 78.0 && bar.rect.y == 317.0 && bar.rect.w == 294.0 && bar.rect.h == 44.0
     let f = format_frame(app, bar)
-    assert f.parts.len() == 7 && f.parts[6].op == 285
-    assert f.parts[4].op == 148 && f.parts[5].op == 150
+    assert f.parts.len() == 7 && f.parts[6].op == .FormatMenu
+    assert f.parts[4].op == .EditLink && f.parts[5].op == .AddComment
     for draw in f.draws { assert draw.floating }
     let .Some(bold) = format_hit(app, 100.0, 339.0) else { assert false; return }
-    assert bold.op == 45 && bold.a == 1 && !bold.selected
+    assert bold.op == .InlineStyle && bold.a == .Bold && !bold.selected
     assert inline_command(mut app.docs[1].input, bold.a, "")
     let .Some(active) = format_hit(app, 100.0, 339.0) else { assert false; return }
     assert active.selected && app.docs[1].input.saved.selection.span.len == 6
     app.shell.format.rows = true
     let menu = format_frame(app, bar)
-    assert menu.parts.len() == 19 && menu.parts[7].selected && menu.parts[9].a == 11
+    assert menu.parts.len() == 19 && menu.parts[7].selected && menu.parts[9].a == .CodeBlock
     assert !menu.parts[9].enabled
 }
 
@@ -50,9 +50,9 @@ test "selection toolbar stays inside a narrow pane and yields to editing, overla
     app.shell.sidebar = 11
     assert format_bar(app).is_none()
     app.shell.sidebar = 1
-    app.shell.field = 112
+    app.shell.field = .Search
     assert format_bar(app).is_none()
-    app.shell.field = 0
+    app.shell.field = .Idle
     app.dragging = true
     assert format_bar(app).is_none()
     app.dragging = false
@@ -64,12 +64,12 @@ test "selection toolbar edits a web address in place, validates the target and k
     let app = selection_fixture()
     app.shell = shell_fixture()
     begin_link(mut app, "")
-    start_prompt(mut app.shell, 148, 2, "링크", "")
+    start_prompt(mut app.shell, .EditLink, 2, "링크", "")
     assert editing_link(app.shell)
     let frame = shell_frame(app.shell, 1000.0, 690.0)
     let .Some(input) = frame.field else { assert false; return }
     assert input.y == 327.0 && frame.panes[0].rect.y == 68.0
-    assert frame.parts.len() == 2 && frame.parts[0].op == 114 && frame.parts[1].op == 128
+    assert frame.parts.len() == 2 && frame.parts[0].op == .Dismiss && frame.parts[1].op == .Submit
     app.docs[0].input = field_input("주소 아님")
     assert !confirm_link(mut app, false) && editing_link(app.shell)
     app.docs[0].input = field_input("https://example.org/")
@@ -80,7 +80,7 @@ test "selection toolbar edits a web address in place, validates the target and k
 
 test "a recent style slides within its strip for 160ms while hit testing stays fixed" {
     let app = selection_fixture()
-    app.shell.format.recent = [1, 2]
+    app.shell.format.recent = [.Heading1, .Heading2]
     let .Some(bar) = format_bar(app) else { assert false; return }
     assert bar.recent == 2
     let rest = format_frame(app, bar)
@@ -113,7 +113,7 @@ test "selection toolbar fits each pane width and keeps the row toggle pinned as 
             app.bounds = area(20.0, 10.0, width.to_f64(), 500.0)
             app.shell.format.recent = []
             let .Some(plain) = format_bar(app) else { assert false; return }
-            app.shell.format.recent = [1, 2]
+            app.shell.format.recent = [.Heading1, .Heading2]
             let .Some(bar) = format_bar(app) else { assert false; return }
             let count = if width >= minimum + 64 { 2u64 } else if width >= minimum + 32 { 1u64 } else { 0u64 }
             assert bar.recent == count && bar.comment == !file
@@ -121,17 +121,17 @@ test "selection toolbar fits each pane width and keeps the row toggle pinned as 
             assert bar.rect.x + bar.rect.w == plain.rect.x + plain.rect.w
             if width >= minimum { assert bar.side >= 32.0 }
             let frame = format_frame(app, bar)
-            assert frame.parts.len() == fixed + count + 1 && frame.parts[4].op == 148
-            if !file { assert frame.parts[5].op == 150 }
+            assert frame.parts.len() == fixed + count + 1 && frame.parts[4].op == .EditLink
+            if !file { assert frame.parts[5].op == .AddComment }
             let right = bar.rect.x + 4.0
             for i in 0..fixed + count {
                 let p = frame.parts[i]
                 assert p.x >= right && p.w == bar.side && p.h == bar.side
-                if i >= fixed { assert p.op == 41 && p.a == app.shell.format.recent[i - fixed] }
+                if i >= fixed { assert p.op == .SetStyle && p.a == app.shell.format.recent[i - fixed] }
                 right = p.x + p.w
             }
             let toggle = frame.parts[fixed + count]
-            assert toggle.op == 285 && toggle.x >= right && toggle.w == 48.0 && toggle.h == 36.0
+            assert toggle.op == .FormatMenu && toggle.x >= right && toggle.w == 48.0 && toggle.h == 36.0
             assert toggle.x + toggle.w + 4.0 == bar.rect.x + bar.rect.w
         }
     }
@@ -148,7 +148,7 @@ test "selection toolbar clears wrapped text near the top and remains pinned when
     let .Some(below) = format_bar(app) else { assert false; return }
     assert below.rect.y == app.bounds.y + 42.0 + 30.0 + 13.0
     app.shell.format.anchor = .Some(below.rect)
-    app.shell.format.recent = [1, 2]
+    app.shell.format.recent = [.Heading1, .Heading2]
     app.scroll -= 80.0
     app.layout.lines[0].x += 212.0
     let .Some(pinned) = format_bar(app) else { assert false; return }
@@ -170,7 +170,7 @@ test "selection link error stays aligned to the clipped field above or below it 
         draw_link(mut frame, app.shell, app.bounds)
         let .Some(input) = frame.field else { assert false; return }
         assert input.y == top + 10.0 && input.w > 0.0
-        assert frame.parts.len() == 3 && frame.parts[2].a == 1
+        assert frame.parts.len() == 3 && frame.parts[2].a == .DisconnectLink
         let found = false
         for draw in frame.draws {
             if draw.text != "올바른 웹 주소를 입력하세요." { continue }
