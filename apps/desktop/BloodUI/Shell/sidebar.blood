@@ -150,10 +150,6 @@ priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {
     let y = side_header(mut f, s, rect, mode)
     let r = area(rect.x, y, rect.w, rect.y + rect.h - y)
     if r.h <= 0.0 { return }
-    if mode == sidebar_tool(.Publishing) && publication_input(s.field) {
-        publication_form(mut f, s, r)
-        return
-    }
     if mode == 1 { f.tree_body = .Some(r) }
     match mode {
         1 | 2 => explorer_list(mut f, s, r, mode)
@@ -170,6 +166,6 @@ priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {
         11 => panel_list(mut f, s, r, shell_choices(s), mode)
         19 => panel_list(mut f, s, r, s.choices, mode)
         15 => replacement_list(mut f, s, r)
-        _ => panel_list(mut f, s, r, s.rows, mode)
+        _ => if !publishing(s) { panel_list(mut f, s, r, s.rows, mode) }
     }
 }

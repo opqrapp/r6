@@ -1,0 +1,44 @@
+namespace outline
+
+test "publication follows the pane button below or on its left and fits without a button" {
+    let s = shell_fixture()
+    let button = area(512.0, 48.0, 26.0, 26.0)
+    let below = publication_bounds(s, button, 1100.0, 700.0)
+    assert below.x + below.w == button.x + button.w && below.y > button.y + button.h
+    let origin = publication_origin(ShellFrame {}, s, 490.0)
+    let fallback = publication_bounds(s, origin, 490.0, 300.0)
+    assert fallback.x > 0.0 && fallback.x + fallback.w < 490.0
+    assert fallback.y >= TITLE_BAR_HEIGHT && fallback.y + fallback.h < 300.0
+}
+
+test "publication preview pagination and confirmation fit the smallest window" {
+    provide { GlyphMeasure } {
+        let app = publication_editor()
+        for i in 0..40 {
+            app.shell.rows.push(PanelRow { title: "내용 $i", detail: "미리보기" })
+        }
+        app.shell.rows.push(PanelRow { title: "다음 내용", op: .NextPublication, a: .Value(51) })
+        let first = shell_frame(app.shell, 490.0, 300.0)
+        assert first.panel_limits[0] > 0
+        app.shell.offset = first.panel_limits[0]
+        let last = shell_frame(app.shell, 490.0, 300.0)
+        let next = tree_row(last, .NextPublication, 51)
+        let .Some(hit) = shell_hit(last, next.x + 10.0, next.y + 10.0) else { assert false; return }
+        assert hit.op == .NextPublication && hit.a == .Value(51)
+        assert start_publication_field(mut app.shell, .Publish, .Value(51))
+        let button = area(228.0, 188.0, 26.0, 22.0)
+        let left = publication_bounds(app.shell, button, 490.0, 300.0)
+        assert left.x > 0.0 && left.w >= 214.0 && left.x + left.w < button.x && left.y <= button.y && left.y + left.h < 300.0
+        app.shell.name_error = "문서 이름을 확인하세요."
+        let frame = shell_frame(app.shell, 490.0, 300.0)
+        let .Some(rect) = frame.side else { assert false; return }
+        let .Some(field) = frame.field else { assert false; return }
+        let submit = tree_row(frame, .Submit, 0)
+        assert field.y + field.h < submit.y
+        assert submit.y + submit.h < rect.y + rect.h
+        for part in frame.parts {
+            assert part.x >= rect.x && part.x + part.w <= rect.x + rect.w
+            assert part.y >= rect.y && part.y + part.h <= rect.y + rect.h
+        }
+    }
+}

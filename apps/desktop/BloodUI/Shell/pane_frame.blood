@@ -59,8 +59,10 @@ priv fn split_ratio(shell: Shell, width: f64, height: f64, id: u64, x: f64, y: f
 }
 
 priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
-    let actions = shell_cells(area(r.x, r.y + 6.0, r.w, 22.0), false,
-                              [.Fixed(20.0), .Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(6.0)])
+    let publish = p.id == s.active && p.document != 0 && p.document == publication_document(s)
+    let actions = shell_cells(area(r.x, r.y + 6.0, r.w, 22.0), false, [
+        .Fixed(20.0), .Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(if publish { 26.0 } else { 0.0 }), .Fixed(6.0)
+    ])
     let focused = !p.trail.is_empty()
     let pinned = if focused {
         for pin in s.pins {
@@ -74,6 +76,7 @@ priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
     let completed = Hit { rect: actions[3], op: .ToggleCompleted, b: value_arg(p.id) }
     pane_button(mut f, completed, if hidden { "checkmark.circle.fill" } else { "checkmark.circle" },
                 if hidden { "완료된 항목 보기" } else { "완료된 항목 숨기기" }, 15.0, hidden)
+    if publish { publication_button(mut f, s, actions[4]) }
     draw_path(mut f, s, p, actions[1])
 }
 

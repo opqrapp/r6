@@ -331,7 +331,8 @@ priv fn offer_reread(mut s: Shell) {
 }
 
 priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, text: str) {
-    blur_field(mut shell)
+    if publishing(shell) && !publication_input(op) { leave_modal(mut shell) }
+    else { blur_field(mut shell) }
     shell.field = op
     shell.target = target
     shell.prompt = title.clone()

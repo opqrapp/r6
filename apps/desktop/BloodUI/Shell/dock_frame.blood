@@ -9,7 +9,7 @@ priv fn dock_widths(s: Shell, width: f64) -> (f64, f64) {
     if !main { return (0.0, std.f64.min(s.dock.other.width, room)) }
     if room < 360.0 {
         let requested = requested_prompt_column(s, s.dock.other.icons.contains(s.dock.focus))
-        let focus = if requested { s.dock.focus } else { s.sidebar }
+        let focus = if requested { s.dock.focus } else { dock_sidebar(s) }
         if s.dock.other.icons.contains(focus) { return (0.0, std.f64.min(s.dock.other.width, room)) }
         return (std.f64.min(s.side_width, room), 0.0)
     }
