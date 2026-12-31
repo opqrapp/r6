@@ -111,8 +111,9 @@ test "soft wraps and every click stay on complete Hangul, emoji and accent clust
                     joined.push(line.text)
                     assert stops.contains(line.range.start)
                     for x in 0..=500 {
-                        let pos = hit(layout, x.to_f64(), line.y + 15.0)
-                        assert stops.contains(pos) && caret_box(layout, pos).y == line.y
+                        let target = nearest_stop(line, x.to_f64(), layout.length)
+                        assert stops.contains(target.offset) && hit(layout, x.to_f64(), line.y + 15.0) == target.offset
+                        assert caret_box(layout, target.offset, target.affinity).y == line.y
                     }
                 }
                 assert joined == text
@@ -189,5 +190,73 @@ test "example cursors round trip and the Hanja candidate rectangle stops at the 
             assert cancel_mark(mut docs[i].input)
             assert docs[i].input.saved.selection.span == selected && docs[i].input.base.text == original
         }
+    }
+}
+
+test "Bike soft wrap keeps Command Right at the line end and Down Command Left at the next start" {
+    provide { Store, GlyphMeasure } {
+        for piece in ["abcdefghij ", "한글👩🏽‍💻", "한글로길게입력합니다"] {
+            let app = undo_editor([std.text.repeat(piece, 80)], 0)
+            assert app.layout.lines.len() > 2
+            let split = app.layout.lines[1].range.start
+            let right = motion_event(.VisualMove, .VisualLineEnd)
+            let left = motion_event(.VisualMove, .VisualLineStart)
+            assert dispatch(mut app, right, "")
+            let first = app.docs[1].input.saved.selection
+            assert first.span == caret_at(split) && first.affinity == .Upstream
+            assert dispatch(mut app, motion_event(.VisualMove, .VisualDown), "")
+            assert dispatch(mut app, left, "")
+            let second = app.docs[1].input.saved.selection
+            assert second.span == first.span && second.affinity == .Downstream
+            assert dispatch(mut app, motion_event(.VisualMove, .VisualUp), "")
+            assert app.docs[1].input.saved.selection.span == caret_at(0)
+            assert dispatch(mut app, motion_event(.VisualMove, .VisualLineEnd, .ExtendSelection), "")
+            assert app.docs[1].input.saved.selection.span == Span { start: 0, len: split }
+            assert dispatch(mut app, left, "") && dispatch(mut app, right, "")
+            let tail = app.layout.lines[1].text.clone()
+            assert dispatch(mut app, motion_event(.DeleteTo, .VisualLineStart), "")
+            assert body(app).starts_with(tail) && app.docs[1].input.saved.selection.span == caret_at(0)
+            assert dispatch(mut app, body_event(.Undo, 0, 0, u64.MAX), "")
+            assert app.docs[1].input.saved.selection == first
+            assert dispatch(mut app, motion_event(.Move, .MoveForward), "")
+            let next = adjacent(app.docs[1].input.base, split, false)
+            assert app.docs[1].input.saved.selection.span == caret_at(next)
+            assert dispatch(mut app, motion_event(.Move, .MoveBackward), "")
+            assert dispatch(mut app, left, "") && app.docs[1].input.saved.selection == second
+            assert dispatch(mut app, motion_event(.Move, .MoveBackward), "")
+            assert dispatch(mut app, motion_event(.Move, .MoveForward), "")
+            assert dispatch(mut app, left, "") && app.docs[1].input.saved.selection == second
+        }
+    }
+}
+
+test "Bike soft wrap click drag paint motion and IME agree at the right margin of a heading" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([std.text.repeat("제목 ", 80)], 0)
+        assert edit_command(mut app.docs[1].input, .SetStyle, .Heading1, .None, "")
+        reflow(mut app)
+        let split = app.layout.lines[1].range.start
+        let bounds = app.bounds
+        let x = bounds.x + bounds.w - 12.0
+        let y = bounds.y + app.layout.lines[0].y + 12.0
+        let start = bounds.x + app.layout.lines[0].x
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, start, y))
+        assert extend_text_drag(mut app, marker_event(.Drag, 0, x, y))
+        assert app.docs[1].input.saved.selection.span == Span { start: 0, len: split }
+        assert app.docs[1].input.saved.selection.affinity == .Upstream
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y))
+        assert app.docs[1].input.saved.selection.span == caret_at(split)
+        advance_motion(mut app, 100, true)
+        let .Some(target) = caret_target(app) else { assert false; return }
+        assert target.y == bounds.y + app.layout.lines[0].y
+        let out = Vec.new<Draw>()
+        draw_page(mut out, app.docs[1].input, app.layout, bounds, bounds.x, app.scroll, app.layout.height, true, true, false, false)
+        let caret = out[out.len() - 1].rect
+        assert caret.x == target.x && caret.y == target.y
+        let handle = std.hot.box_new(move app)
+        let rect = Vec.filled<f64>(6, 0.0)
+        assert editor_rect(handle, split, 0, mut rect) && rect[0] == caret.x && rect[1] == caret.y
+        assert editor_rect(handle, split, 1, mut rect) && rect[1] > caret.y && rect[5] == 1.0
+        assert std.hot.try_box_drop<Editor>(handle)
     }
 }

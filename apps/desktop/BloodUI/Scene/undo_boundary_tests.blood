@@ -229,3 +229,55 @@ test "saving, blinking and outside replacements keep history safe" {
         assert step(mut app, 3100, false) && body(app) == "새 본문" && !step(mut app, 3110, false)
     }
 }
+
+test "Backspace clears an empty task in its own step before merging the row" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["a", " "], 3)
+        assert edit_command(mut app.docs[1].input, .SetStyle, .Task, .None, "")
+        assert press(mut app, 1000, .DeleteBackward, u64.MAX) && body(app) == "a\n"
+        assert style_arg(app.docs[1].input.saved.tree.rows[1].style) == .Task
+        assert press(mut app, 1010, .DeleteBackward, u64.MAX) && body(app) == "a\n"
+        assert app.docs[1].input.saved.tree.rows[1].id == 2
+        assert style_arg(app.docs[1].input.saved.tree.rows[1].style) == .Body
+        assert app.docs[1].input.saved.selection.span == caret_at(2)
+        assert press(mut app, 1020, .DeleteBackward, u64.MAX) && body(app) == "a"
+        assert step(mut app, 1030, false) && body(app) == "a\n"
+        assert style_arg(app.docs[1].input.saved.tree.rows[1].style) == .Body
+        assert step(mut app, 1040, false) && body(app) == "a\n"
+        assert style_arg(app.docs[1].input.saved.tree.rows[1].style) == .Task
+        assert step(mut app, 1050, true) && body(app) == "a\n"
+        assert style_arg(app.docs[1].input.saved.tree.rows[1].style) == .Body
+        assert step(mut app, 1060, true) && body(app) == "a"
+    }
+}
+
+test "Backspace but not forward Delete clears the style of a single empty row" {
+    provide { GlyphMeasure } {
+        for style in [CommandArg.CompletedTask, .Quote, .NumberedList] {
+            let app = undo_editor([""], 0)
+            assert edit_command(mut app.docs[1].input, .SetStyle, style, .None, "")
+            assert !press(mut app, 1000, .DeleteForward, u64.MAX)
+            assert style_arg(app.docs[1].input.saved.tree.rows[0].style) == style
+            assert press(mut app, 1010, .DeleteBackward, u64.MAX)
+            assert style_arg(app.docs[1].input.saved.tree.rows[0].style) == .Body
+            assert !press(mut app, 1020, .DeleteBackward, u64.MAX)
+        }
+    }
+}
+
+test "Backspace clears headings in place before removing a line break" {
+    provide { GlyphMeasure } {
+        let first = undo_editor([""], 0)
+        assert edit_command(mut first.docs[1].input, .SetStyle, .Heading1, .None, "")
+        assert press(mut first, 1000, .DeleteBackward, u64.MAX)
+        assert style_arg(first.docs[1].input.saved.tree.rows[0].style) == .Body
+        assert !press(mut first, 1010, .DeleteBackward, u64.MAX)
+        let next = undo_editor(["a", ""], 2)
+        assert edit_command(mut next.docs[1].input, .SetStyle, .Heading6, .None, "")
+        assert press(mut next, 1000, .DeleteBackward, u64.MAX) && body(next) == "a\n"
+        assert press(mut next, 1010, .DeleteBackward, u64.MAX) && body(next) == "a"
+        assert step(mut next, 1020, false) && body(next) == "a\n"
+        assert style_arg(next.docs[1].input.saved.tree.rows[1].style) == .Body
+        assert step(mut next, 1030, false) && style_arg(next.docs[1].input.saved.tree.rows[1].style) == .Heading6
+    }
+}

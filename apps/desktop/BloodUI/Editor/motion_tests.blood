@@ -25,14 +25,19 @@ test "caret clicks stretch around the midpoint; typing supersedes stretch and us
     let end = Box { x: 112.0, ..start }
     let click = marker_event(.MouseDown, 0, start.x, start.y)
     begin_caret(mut motion, .Some(start), .Some(start), click, true)
-    motion.now = 110
     let tall = shown_caret(motion, start)
     assert tall.h == 30.0 && tall.y == 17.5
+    motion.now = 85
+    let shrinking = shown_caret(motion, start)
+    assert start.h < shrinking.h && shrinking.h < tall.h
+    motion.now = 160
+    assert shown_caret(motion, start).h == start.h
+    begin_caret(mut motion, .Some(start), .Some(end), motion_event(.VisualMove, .VisualLineEnd), false)
+    assert shown_caret(motion, end).x == end.x && shown_caret(motion, end).h == tall.h
     motion.now = 180
-    assert shown_caret(motion, start).h == tall.h
     let insert = Event { op: .Insert, ..click }
     begin_caret(mut motion, .Some(start), .Some(end), insert, false)
-    assert motion.caret.click.is_none() && motion.caret.impulses[0].duration == 55.0
+    assert motion.caret.click.is_none() && motion.caret.impulses[0].duration == 60.0
     assert shown_caret(motion, end).x == start.x
     motion.now = 201
     let before = shown_caret(motion, end).x
@@ -118,5 +123,163 @@ test "branch focus uses the shared title, blocks early pointer hits and yields t
         assert input_event(mut app.docs[1].input, .Mark, 1, 0, u64.MAX, 0, "한")
         advance_motion(mut app, 124, true)
         assert !motion_active(app.motion)
+    }
+}
+
+test "Backspace animates character deletion but clears the task and merges the row immediately" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["a", "x", "b"], 3)
+        assert edit_command(mut app.docs[1].input, .SetStyle, .Task, .None, "")
+        reflow(mut app)
+        let backspace = body_event(.DeleteBackward, u64.MAX, 0, u64.MAX)
+        advance_motion(mut app, 100, true)
+        assert animated_dispatch(mut app, backspace, "") && body(app) == "a\n\nb"
+        assert !app.motion.caret.impulses.is_empty()
+        advance_motion(mut app, 110, true)
+        assert animated_dispatch(mut app, backspace, "") && !motion_active(app.motion)
+        assert body(app) == "a\n\nb" && app.docs[1].input.saved.selection.span == caret_at(2)
+        assert style_arg(app.docs[1].input.saved.tree.rows[1].style) == .Body
+        advance_motion(mut app, 120, true)
+        assert animated_dispatch(mut app, backspace, "") && body(app) == "a\nb"
+        assert !motion_active(app.motion)
+    }
+}
+
+test "Return and clearing the new task both take effect immediately" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["a", "b"], 1)
+        assert edit_command(mut app.docs[1].input, .SetStyle, .Task, .None, "")
+        reflow(mut app)
+        advance_motion(mut app, 100, true)
+        assert animated_dispatch(mut app, body_event(.Newline, 0, 0, u64.MAX), "")
+        assert !motion_active(app.motion) && style_arg(app.docs[1].input.saved.tree.rows[1].style) == .Task
+        advance_motion(mut app, 110, true)
+        assert animated_dispatch(mut app, body_event(.DeleteBackward, u64.MAX, 0, u64.MAX), "")
+        assert !motion_active(app.motion) && body(app) == "a\n\nb"
+        assert style_arg(app.docs[1].input.saved.tree.rows[1].style) == .Body
+    }
+}
+
+test "Backspace clears a nonempty list or quote at its start without motion" {
+    provide { Store, GlyphMeasure } {
+        for style in [CommandArg.Task, .CompletedTask, .NumberedList, .Quote] {
+            let app = undo_editor(["a", "할 일", "b"], 2)
+            assert edit_command(mut app.docs[1].input, .SetStyle, style, .None, "")
+            reflow(mut app)
+            advance_motion(mut app, 100, true)
+            assert motion_allowed(app)
+            assert animated_dispatch(mut app, body_event(.DeleteBackward, u64.MAX, 0, u64.MAX), "")
+            assert !motion_active(app.motion) && body(app) == "a\n할 일\nb"
+            assert style_arg(app.docs[1].input.saved.tree.rows[1].style) == .Body
+            assert app.docs[1].input.saved.selection.span == caret_at(2)
+        }
+    }
+}
+
+test "Backspace restores the parked section and clears a task or merges body rows without motion" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for merge in [false, true] {
+            let app = undo_editor(["a", "b", "c"], 0)
+            let old = if merge { undo_editor(["a", "b"], 2) } else { undo_editor(["할 일"], 0) }
+            if merge {
+                assert edit_command(mut app.docs[1].input, .SetStyle, .Task, .None, "")
+                app.docs[1].saved = app.docs[1].input.version
+                reflow(mut app)
+            } else {
+                assert edit_command(mut old.docs[1].input, .SetStyle, .Task, .None, "")
+            }
+            app.docs[1].section = true
+            app.docs[1].parked = .Some(old.docs[1].input.clone())
+            expect_store(.ResumeParked, 2, .None, "")
+            reply_store("1")
+            expect_store(.AttachmentLabels, 2, .None, "")
+            reply_store("[]")
+            advance_motion(mut app, 100, true)
+            assert motion_allowed(app)
+            assert animated_dispatch(mut app, body_event(.DeleteBackward, u64.MAX, 0, u64.MAX), "")
+            assert StoreScript.finish() == 0 && app.docs[1].parked.is_none()
+            assert body(app) == (if merge { "ab" } else { "할 일" })
+            assert app.docs[1].input.saved.selection.span == caret_at(if merge { 1 } else { 0 })
+            assert style_arg(app.docs[1].input.saved.tree.rows[0].style) == .Body
+            assert !motion_active(app.motion)
+        }
+    }
+}
+
+test "repeated Return interrupts typing motion and forward Delete merges immediately" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["ab", "c"], 1)
+        advance_motion(mut app, 100, true)
+        assert animated_dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "x")
+        assert !app.motion.caret.impulses.is_empty()
+        for now in [110u64, 120u64] {
+            advance_motion(mut app, now, true)
+            assert animated_dispatch(mut app, body_event(.Newline, 0, 0, u64.MAX), "")
+            assert !motion_active(app.motion)
+        }
+        assert body(app) == "ax\n\nb\nc"
+        advance_motion(mut app, 130, true)
+        assert animated_dispatch(mut app, body_event(.DeleteBackward, u64.MAX, 0, u64.MAX), "")
+        assert !motion_active(app.motion) && body(app) == "ax\nb\nc"
+        assert move_input(mut app.docs[1].input, 2, .MoveCaret)
+        advance_motion(mut app, 140, true)
+        assert animated_dispatch(mut app, body_event(.DeleteForward, u64.MAX, 0, u64.MAX), "")
+        assert !motion_active(app.motion) && body(app) == "axb\nc"
+    }
+}
+
+test "outline Return and deleting a selected branch bypass row motion" {
+    provide { Store, GlyphMeasure } {
+        let app = moving_page()
+        assert enter_branches(mut app.docs[1].input)
+        assert animated_dispatch(mut app, body_event(.Newline, 0, 0, u64.MAX), "")
+        assert !motion_active(app.motion) && body(app) == "첫 행\n할 일\n\n상세 내용\n다음 할 일"
+        assert shape(app.docs[1].input.saved.tree) == "1.0 2.0 5.1 3.1 4.0 " && current_row(app) == 5
+        assert move_input(mut app.docs[1].input, 4, .MoveCaret) && enter_branches(mut app.docs[1].input)
+        advance_motion(mut app, 110, true)
+        assert animated_dispatch(mut app, body_event(.DeleteBackward, u64.MAX, 0, u64.MAX), "")
+        assert !motion_active(app.motion) && body(app) == "첫 행\n다음 할 일"
+    }
+}
+
+test "menu and keyboard commands add siblings or children and delete rows immediately" {
+    provide { Store, GlyphMeasure } {
+        for shortcut in [false, true] {
+            for child in [false, true] {
+                let app = undo_editor(["ab", "c"], 1)
+                app.shell.shortcuts = shortcut_fixture(false)
+                app.shell.key_revision = 1
+                let add = if child { motion_event(.EditRow, .NewChild) } else { body_event(.NewRow, 0, 0, 0) }
+                let remove = motion_event(.EditRow, .DeleteRows)
+                if shortcut {
+                    add = body_event(.KeyStroke, if child { 3 } else { 1 }, 0, u64.MAX)
+                    remove = body_event(.KeyStroke, 3, 0, u64.MAX)
+                }
+                advance_motion(mut app, 100, true)
+                assert animated_dispatch(mut app, add, if shortcut { "\r" } else { "" })
+                assert body(app) == "ab\n\nc" && !motion_active(app.motion)
+                assert app.docs[1].input.saved.tree.rows[1].depth == flag(child)
+                advance_motion(mut app, 110, true)
+                assert animated_dispatch(mut app, remove, if shortcut { "k" } else { "" })
+                assert body(app) == "ab\nc" && !motion_active(app.motion)
+            }
+        }
+    }
+}
+
+test "outdent and move retain their motion until a row deletion interrupts them" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["a", "b", "c"], 2)
+        assert press(mut app, 90, .Tab, 0) && app.docs[1].input.saved.tree.rows[1].depth == 1
+        advance_motion(mut app, 100, true)
+        assert animated_dispatch(mut app, motion_event(.Tab, .BackTab), "")
+        assert app.docs[1].input.saved.tree.rows[1].depth == 0 && app.motion.rows.is_some()
+        advance_motion(mut app, 400, true)
+        assert animated_dispatch(mut app, motion_event(.EditRow, .MoveRowsUp), "")
+        assert body(app) == "b\na\nc" && app.motion.rows.is_some()
+        advance_motion(mut app, 410, true)
+        assert animated_dispatch(mut app, motion_event(.EditRow, .DeleteRows), "")
+        assert body(app) == "a\nc" && !motion_active(app.motion)
     }
 }

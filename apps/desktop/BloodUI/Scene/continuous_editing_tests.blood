@@ -21,3 +21,44 @@ test "typing, moving right and typing inside a section's last row undo together"
         assert section_edge(app, body_event(.DeleteForward, u64.MAX, 0, 0)) == .Some(.SlideForward)
     }
 }
+
+test "Backspace loads the previous section only for a merge at the first row" {
+    provide { GlyphMeasure } {
+        let back = body_event(.DeleteBackward, u64.MAX, 0, u64.MAX)
+        for style in [CommandArg.Task, .CompletedTask, .NumberedList, .Quote, .CodeBlock, .Heading1] {
+            let app = undo_editor(["내용"], 0)
+            assert edit_command(mut app.docs[1].input, .SetStyle, style, .None, "")
+            assert section_edge(app, back) == .None
+            assert act(mut app, 1000, back, "")
+            assert section_edge(app, back) == .Some(.SlideBack)
+        }
+    }
+}
+
+test "keyboard word queries follow the parked caret while mouse queries use the visible section" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["visible"], 0)
+        let original = "🌷 keep word"
+        let old = undo_editor([original.clone()], units(original))
+        app.docs[1].section = true
+        app.docs[1].parked = .Some(old.docs[1].input.clone())
+        let handle = std.hot.box_new(move app)
+        let bytes = Vec.filled<u8>(original.len(), 0)
+        assert editor_query(handle, 7) == 0 && editor_text(handle, 0, mut bytes) == "visible".len()
+        assert editor_query(handle, 93) == units(original) && editor_text(handle, 93, mut bytes) == original.len()
+        let .Ok(source) = try std.text.from_utf8(bytes) else { assert false; return }
+        assert source == original
+        expect_store(.ResumeParked, 2, .None, "")
+        reply_store("1")
+        expect_store(.AttachmentLabels, 2, .None, "")
+        reply_store("[]")
+        let deleted = std.hot.try_with_box_mut<Editor, bool>(handle) { mut editor =>
+            let e = motion_event(.DeleteTo, .VisualWordBackward, .MoveCaret, units("🌷 keep "))
+            dispatch(mut editor, e, "") && body(editor) == "🌷 keep " && editor.docs[1].parked.is_none()
+        } ?? false
+        assert deleted && StoreScript.finish() == 0
+        assert editor_query(handle, 93) == units("🌷 keep ") && editor_query(handle, 7) == editor_query(handle, 93)
+        assert std.hot.try_box_drop<Editor>(handle)
+    }
+}

@@ -133,11 +133,11 @@ static void editing(void) {
     CHECK(!hg_motion_clock(app, 1000, true));
     CHECK(GET(HGMotionEnabled) && !GET(HGMotionActive));
     KEY(HGNewline,HGNoArgument);
-    CHECK(GET(HGMotionActive) && hg_motion_clock(app, 1070, true) && hg_render(app, 1));
-    double moving[6], settled[6];
-    CHECK(hg_rect(app, GET(HGSelectionStart), 0, moving, 6));
-    CHECK(!hg_motion_clock(app, 1155, true) && !GET(HGMotionActive));
-    CHECK(hg_rect(app, GET(HGSelectionStart), 0, settled, 6) && !memcmp(moving, settled, sizeof(moving)));
+    CHECK(!GET(HGMotionActive) && GET(HGSelectionStart) == 3 && hg_render(app, 1));
+    KEY(HGDeleteBackward,UINT64_MAX);
+    CHECK(!GET(HGMotionActive) && GET(HGSelectionStart) == 2 && [readKey(HGTextBody) isEqualToString:@"한글"]);
+    KEY(HGNewline,HGNoArgument);
+    CHECK(!GET(HGMotionActive) && !hg_motion_clock(app, 1155, true) && hg_rect(app, 3, 0, rect, 6));
     INPUT("두 번째");
     CHECK(GET(HGMotionActive) && hg_motion_clock(app, 1200, true));
     CHECK(!hg_motion_clock(app, 1201, false) && !GET(HGMotionActive));
