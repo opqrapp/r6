@@ -7,7 +7,7 @@ priv fn shortcut_candidate(s: Shell) -> bool {
 
 priv fn new_shortcut_draft(s: Shell) -> ShortcutChange {
     let row: view ShortcutItem = s.key_items[s.key_row]
-    ShortcutChange { index: row.index, command: 262, expression: row.expression.clone() }
+    ShortcutChange { index: row.index, command: .ChangeShortcut, expression: row.expression.clone() }
 }
 
 priv fn shortcut_draft_slot(s: Shell, index: u64) -> Option<u64> {
@@ -28,7 +28,7 @@ priv fn shortcut_draft_for(s: Shell, index: u64) -> Option<ShortcutChange> {
 // takes it out of the suspended set and runs the current validator again.
 priv fn begin_shortcut_recording(mut s: Shell, index: u64) needs { Store } {
     s.key_hint = ""
-    s.key_mode = 262
+    s.key_mode = .ChangeShortcut
     s.key_row = index
     s.recording = true
     if shortcut_draft_slot(s, index) is .Some(i) {
@@ -42,7 +42,7 @@ priv fn begin_shortcut_recording(mut s: Shell, index: u64) needs { Store } {
 
 priv fn yield_shortcut_focus(mut s: Shell) {
     if !shortcut_has_focus(s) { return }
-    if s.recording && s.key_mode == 262 && s.key_row < s.key_items.len() && shortcut_candidate(s) {
+    if s.recording && s.key_mode == .ChangeShortcut && s.key_row < s.key_items.len() && shortcut_candidate(s) {
         if s.key_draft is .Some(change) {
             if change.index == s.key_items[s.key_row].index && shortcut_draft_slot(s, s.key_row).is_none() {
                 s.key_panel.drafts.push(change.clone())
@@ -52,10 +52,10 @@ priv fn yield_shortcut_focus(mut s: Shell) {
     s.key_panel.list_focus = false
     s.key_draft = .None
     s.key_origin = .None
-    s.key_mode = 0
+    s.key_mode = .Idle
     cancel_chord(mut s)
     finish_shortcut_field(mut s)
-    if s.recording { let _ = key_command(mut s, 132, 0) }
+    if s.recording { let _ = key_command(mut s, .CancelShortcut, 0) }
 }
 
 // Binding indices can change on every write, including in another window.

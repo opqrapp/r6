@@ -10,8 +10,8 @@ test "standalone export expands every reference, even in hidden rows, without ch
         ]
     }
     assert select_input(mut doc.input, Span { start: 2, len: 3 })
-    assert edit_command(mut doc.input, 45, 1, 0, "")
-    assert edit_command(mut doc.input, 45, 16, 0, "https://example.org")
+    assert edit_command(mut doc.input, .InlineStyle, .Bold, .None, "")
+    assert edit_command(mut doc.input, .InlineStyle, .WebLink, .None, "https://example.org")
     doc.input.saved.tree.rows.push(Row {
         id: 38, depth: 1, text: code_lines("\u{e001}\n\n\u{e002}"), style: CODE_STYLE, language: "swift"
     })

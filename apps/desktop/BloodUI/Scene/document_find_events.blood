@@ -1,0 +1,82 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum DocumentFindCommand {
+    OpenFind, OpenReplace, ToggleReplace, FocusFind, FocusReplace, ReplaceOne, Background,
+    Next, Previous, Close, Up, Down, Enter, ShiftEnter
+}
+
+priv fn document_find_code(command: DocumentFindCommand) -> (CommandOp, CommandArg) {
+    match command {
+        .OpenFind => (CommandOp.Find, CommandArg.None)
+        .OpenReplace => (CommandOp.ReplaceInDocument, CommandArg.None)
+        .ToggleReplace => (CommandOp.ToggleDocumentReplace, CommandArg.None)
+        .FocusFind => (CommandOp.FocusDocumentFind, CommandArg.FindField)
+        .FocusReplace => (CommandOp.FocusDocumentFind, CommandArg.ReplaceField)
+        .ReplaceOne => (CommandOp.ReplaceDocumentMatch, CommandArg.None)
+        .Background => (CommandOp.DocumentFindBackground, CommandArg.None)
+        .Next => (CommandOp.FindNext, CommandArg.FindNext)
+        .Previous => (CommandOp.FindNext, CommandArg.FindPrevious)
+        .Close => (CommandOp.Dismiss, CommandArg.None)
+        .Up => (CommandOp.PreviousChoice, CommandArg.None)
+        .Down => (CommandOp.NextChoice, CommandArg.None)
+        .Enter => (CommandOp.Submit, CommandArg.None)
+        .ShiftEnter => (CommandOp.Submit, CommandArg.ShiftReturn)
+    }
+}
+
+// Distinguish an unrelated command from a find command with malformed arguments.
+priv fn is_document_find_op(finding: bool, op: CommandOp) -> bool {
+    match op {
+        .Find | .ReplaceInDocument | .ToggleDocumentReplace | .FocusDocumentFind |
+        .ReplaceDocumentMatch | .DocumentFindBackground | .FindNext => true
+        .Dismiss | .PreviousChoice | .NextChoice | .Submit => finding
+        _ => false
+    }
+}
+
+priv fn decode_document_find(finding: bool, op: CommandOp, a: CommandArg, b: CommandArg) -> Option<DocumentFindCommand> {
+    if b != .None || !is_document_find_op(finding, op) { return .None }
+    let command: DocumentFindCommand = match op {
+        .Find => .OpenFind
+        .ReplaceInDocument => .OpenReplace
+        .ToggleDocumentReplace => .ToggleReplace
+        .FocusDocumentFind => if a == .FindField { .FocusFind } else { .FocusReplace }
+        .ReplaceDocumentMatch => .ReplaceOne
+        .DocumentFindBackground => .Background
+        .FindNext => if a == .FindNext { .Next } else { .Previous }
+        .Dismiss => .Close
+        .PreviousChoice => .Up
+        .NextChoice => .Down
+        .Submit => if a == .None { .Enter } else { .ShiftEnter }
+        _ => { return .None }
+    }
+    if document_find_code(command).1 != a { return .None }
+    .Some(command)
+}
+
+priv fn document_find_hit_target(rect: Box, command: DocumentFindCommand) -> Hit {
+    let (op, a) = document_find_code(command)
+    Hit { rect, op, a }
+}
+
+priv fn document_find_field_active(s: Shell, replace: bool) -> bool {
+    let command = if replace { DocumentFindCommand.OpenReplace } else { DocumentFindCommand.OpenFind }
+    s.field == document_find_code(command).0
+}
+
+priv fn invoke_document_find(mut app: Editor, command: DocumentFindCommand) -> bool needs { Store, GlyphMeasure } {
+    let (op, a) = document_find_code(command)
+    invoke(mut app, op, a, .None, "")
+}
+
+priv fn document_find_key(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    if e.op == .Newline {
+        if (e.arg != .None && e.arg != .ShiftReturn) || e.option != .None { return false }
+        return invoke_document_find(mut app, if e.arg == .None { .Enter } else { .ShiftEnter })
+    }
+    assert e.op == .Tab
+    let target = if document_find_field_active(app.shell, true) { DocumentFindCommand.FocusFind }
+                 else { DocumentFindCommand.FocusReplace }
+    invoke_document_find(mut app, target)
+}

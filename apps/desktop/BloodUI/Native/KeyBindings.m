@@ -4,18 +4,18 @@
 
 static char monitorKey, revisionKey, chordKey;
 
-static NSEventModifierFlags flagsFor(uint64_t bits) {
-    return (bits & 1 ? NSEventModifierFlagCommand : 0) |
-           (bits & 2 ? NSEventModifierFlagShift : 0) |
-           (bits & 4 ? NSEventModifierFlagOption : 0) |
-           (bits & 8 ? NSEventModifierFlagControl : 0);
+static NSEventModifierFlags flagsFor(HGKeyModifiers bits) {
+    return (bits & HGKeyCommand ? NSEventModifierFlagCommand : 0) |
+           (bits & HGKeyShift ? NSEventModifierFlagShift : 0) |
+           (bits & HGKeyOption ? NSEventModifierFlagOption : 0) |
+           (bits & HGKeyControl ? NSEventModifierFlagControl : 0);
 }
 
 static void resetEquivalents(NSMenu *menu, uint64_t handle) {
     for (NSMenuItem *item in menu.itemArray) {
         if (item.submenu) resetEquivalents(item.submenu, handle);
         if (item.action != @selector(performCommand:) && item.action != @selector(chooseOutline:)) continue;
-        if (item.tag == 140 || item.tag == 141 || (item.tag == 101 && !item.representedObject)) continue;
+        if (item.tag == HGSave || item.tag == HGSaveAs || (item.tag == HGCloseTab && !item.representedObject)) continue;
         uint64_t code = hg_binding(handle, item.tag, [item.representedObject unsignedLongLongValue]);
         unichar key = code >> 16 ? (unichar)(code >> 16) : code & 255;
         item.keyEquivalent = key ? [NSString stringWithCharacters:&key length:1] : @"";
@@ -51,10 +51,10 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
     HGEvent key = {.op = HGMove};
     switch (event.keyCode) {
         case 36: case 49: case 76: key.op = HGNewline; key.a = shift; break;
-        case 115: key.a = 2; break;
-        case 119: key.a = 3; break;
-        case 116: key.a = 6; break;
-        case 121: key.a = 7; break;
+        case 115: key.a = HGMoveDocumentStart; break;
+        case 119: key.a = HGMoveDocumentEnd; break;
+        case 116: key.a = HGMovePageUp; break;
+        case 121: key.a = HGMovePageDown; break;
         default: return NO;
     }
     if (!hg_shortcut_table(view.handle)) return NO;
@@ -64,8 +64,8 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
 
 @implementation HGInputView (KeyBindings)
 - (void)updateMenus {
-    if (hg_query(self.handle, 74)) return;
-    uint64_t revision = hg_query(self.handle, 17);
+    if (hg_query(self.handle, HGGalleryActive)) return;
+    uint64_t revision = hg_query(self.handle, HGMenuRevision);
     if ([objc_getAssociatedObject(self, &revisionKey) unsignedLongLongValue] == revision) return;
     objc_setAssociatedObject(self, &revisionKey, @(revision), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     resetEquivalents(NSApp.mainMenu, self.handle);
@@ -80,23 +80,23 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
         if (shortcutRepeat(&held, e.keyCode, e.isARepeat, view.handle)) return nil;
         if (view.hasMarkedText) return e;
         NSEventModifierFlags f = e.modifierFlags;
-        BOOL recording = hg_query(view.handle, 16);
+        BOOL recording = hg_query(view.handle, HGRecordingShortcut);
         if (recording && e.isARepeat) return nil;
         if (!recording && ([view navigateControls:e] || tableKey(view, e, f))) return nil;
         NSString *raw = e.charactersIgnoringModifiers;
         unichar special = raw.length == 1 ? [raw characterAtIndex:0] : 0;
         BOOL function = special >= NSF1FunctionKey && special <= NSF19FunctionKey;
         if (!recording && !function && !(f & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) return e;
-        uint64_t mods = (f & NSEventModifierFlagCommand ? 1 : 0) |
-                        (f & NSEventModifierFlagShift ? 2 : 0) |
-                        (f & NSEventModifierFlagOption ? 4 : 0) |
-                        (f & NSEventModifierFlagControl ? 8 : 0);
-        BOOL handled = [view send:(HGEvent){.op = 35, .a = mods} text:keyName(e)];
+        HGKeyModifiers mods = (f & NSEventModifierFlagCommand ? HGKeyCommand : 0) |
+                        (f & NSEventModifierFlagShift ? HGKeyShift : 0) |
+                        (f & NSEventModifierFlagOption ? HGKeyOption : 0) |
+                        (f & NSEventModifierFlagControl ? HGKeyControl : 0);
+        BOOL handled = [view send:(HGEvent){.op = HGKeyStroke, .a = mods} text:keyName(e)];
         [objc_getAssociatedObject(view, &chordKey) invalidate];
-        if (hg_query(view.handle, 19)) {
+        if (hg_query(view.handle, HGAwaitingChord)) {
             NSTimer *expire = [NSTimer scheduledTimerWithTimeInterval:5 repeats:NO block:^(__unused NSTimer *t) {
                 HGInputView *target = weak;
-                if (target && hg_query(target.handle, 19)) [target send:(HGEvent){.op = 37} text:nil];
+                if (target && hg_query(target.handle, HGAwaitingChord)) [target send:(HGEvent){.op = HGExpireChord} text:nil];
             }];
             objc_setAssociatedObject(view, &chordKey, expire, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
@@ -114,7 +114,7 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
 
 - (void)rightMouseDown:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    if ([self send:(HGEvent){.op = 36, .x = p.x, .y = p.y} text:nil]) return;
+    if ([self send:(HGEvent){.op = HGContextMenu, .x = p.x, .y = p.y} text:nil]) return;
     if (hg_hit(self.handle, p.x, p.y) == UINT64_MAX) return;
     NSMenu *menu = [NSMenu new];
     NSMenu *extra = [NSApp.mainMenu itemWithTitle:@"추가"].submenu;

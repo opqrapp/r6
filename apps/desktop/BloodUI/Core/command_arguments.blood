@@ -1,0 +1,80 @@
+namespace outline
+
+// A value carries an ID, offset, or count. A named choice is interpreted only
+// by the command that owns it, including choices whose native code is zero.
+@derive(Copy, Eq)
+priv enum CommandArg {
+    None, Value(u64), Field(CommandOp), Invalid(u64),
+    MoveCaret, ExtendSelection, SetAnchor, CollapseStart, CollapseEnd, MotionModifiers(u64),
+    MoveBackward, MoveForward, MoveDocumentStart, MoveDocumentEnd,
+    MoveParagraphStart, MoveParagraphEnd, MovePageUp, MovePageDown,
+    VisualUp, VisualDown, VisualLineStart, VisualLineEnd,
+    VisualWordBackward, VisualWordForward,
+    ControlNextGroup, ControlPreviousGroup, ControlNext, ControlPrevious,
+    ControlFirst, ControlLast, ControlActivate, ControlCancel,
+    ControlMenu,
+    DisconnectLink, BackTab, IncreaseIndent, DecreaseIndent, BackgroundSave,
+    ModifiersChanged, Focused, PreciseScroll, ClassicScroll, PointerActive, ShiftReturn,
+    NewChild, DuplicateRows, DeleteRows, NewRowBelow, Indent, Outdent, MoveRowsUp, MoveRowsDown,
+    GroupRows,
+    Body, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Quote, NumberedList, Task,
+    CompletedTask, CodeBlock,
+    Collapse, Expand, CollapseBranch, ExpandBranch, CollapseAll, ExpandAll,
+    FindNext, FindPrevious, FindField, ReplaceField, KeepSearchScope,
+    Bold, Italic, Strikethrough, InlineCode, WebLink,
+    FocusBranch, FocusParent, FocusHome, FocusOut,
+    CurrentRow, Branch, Parent, FirstChild, PreviousSibling, NextSibling,
+    Before, After,
+    Right, Down, Left, Up,
+    TabOrder, VisitOrder,
+    CloseSidebar, Spaces, Favorites, Search, Organizations, Inbox, Settings, Comments, Sharing,
+    Publishing, Workspace, ShortcutsTool, Readers,
+    ResetSize, ToggleWriting, SmallerText, LargerText, ToggleMotion, ToggleSystemScroll,
+    SwapSidebar, ToggleSpacePin, ToggleReplacements, EditReplacements, ToggleRule, EditRuleInput,
+    EditRuleOutput, AddRule, ResetRules, SaveRules, DeleteRule, SystemTheme, LightTheme, DarkTheme,
+    DisplaySection, WorkspaceSection, AppSection, SyncMenu,
+    ScrollUp, ScrollDown, ExplorerUp, ExplorerDown,
+    ToggleSync, SyncNow, ConfigureSync, RecoverWorkspace,
+    Beta, Production,
+    Previous, Next,
+    AccountMenu, AccountBack, AccountAppearance, EditProfile, ConfirmLogout, Logout,
+    FontSettings, FontPicker,
+    OpenAttachment, CopyImage, SaveAttachment,
+    CycleSearchKind, ToggleScope, MatchCase, WholeWord, Regex, SearchScope, SearchFilters,
+    AllSpaces, CurrentDocument, SearchAll, SearchBody, SearchComments, SearchAttachments,
+    AllMatches,
+    MoreResults, PreviousResult, NextResult,
+    Word, Sentence, Paragraph, ExpandSelection, ContractSelection,
+    SwapPanes, RelocateTab,
+    FullStyleList,
+    MoveBefore, MoveAfter, MoveInside, CopyBefore, CopyAfter, CopyInside,
+    NewDocument,
+    ToggleTool, ShowTool, HideTool, RestoreTool,
+    CloseOverlay,
+    NumberedDocument, ExplicitTarget,
+    OtherDock,
+    RecordChord,
+    ChangeCondition,
+    DraftCondition,
+    AllShortcuts, UserShortcuts, SelectShortcut, RecordSearch, SortShortcuts, ShortcutMenu,
+    DefaultShortcuts, BloodShortcuts, CopyCommandId, CopyCommandTitle, MatchingShortcuts,
+    ShortcutRowMenu, SaveShortcut, ResumeShortcut, ShowConflicts, AdvancedShortcuts,
+    CancelShortcutChanges, DismissShortcutMenu,
+    ShortcutBody, ShortcutGroup, AllShortcutGroups, AssignedShortcuts,
+    PermanentTab,
+    CancelAccount,
+    RecentSearch, PinnedSearch,
+    ChildMenu
+}
+
+priv fn value_arg(value: u64) -> CommandArg {
+    if value == 0 { .None } else { .Value(value) }
+}
+
+priv fn arg_value(arg: CommandArg) -> u64 {
+    match arg {
+        .Value(value) => value
+        .None => 0
+        _ => { assert false; return 0 }
+    }
+}

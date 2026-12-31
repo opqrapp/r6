@@ -3,20 +3,20 @@ namespace outline
 priv fn gallery_buttons(mut f: ShellFrame, s: Shell, r: Box) {
     f.group = 3
     let y = r.y + 38.0
-    tool(mut f, area(r.x, y, 76.0, 31.0), "확인", 128, 0, false)
-    tool(mut f, area(r.x + 84.0, y, 86.0, 31.0), "지우기", 114, 0, false)
+    tool(mut f, area(r.x, y, 76.0, 31.0), "확인", .Submit, .None, false)
+    tool(mut f, area(r.x + 84.0, y, 86.0, 31.0), "지우기", .Dismiss, .None, false)
     let star = s.favorites.contains(1)
-    tool(mut f, area(r.x + 180.0, y, 34.0, 31.0), if star { "★" } else { "☆" }, 110, 1, star)
+    tool(mut f, area(r.x + 180.0, y, 34.0, 31.0), if star { "★" } else { "☆" }, .ToggleFavorite, .Value(1), star)
     let r2 = area(r.x + 224.0, y, r.w - 224.0, 31.0)
     let enabled = s.gallery.enabled
     if enabled { selection_surface(mut f, r2, false) }
     caption(mut f, r2, "보조 버튼", 13.0, if enabled { INK } else { MUTED }, false, true)
-    part(mut f, Hit { rect: r2, op: 128, a: 1 }, "보조 버튼", BUTTON, false, enabled)
-    gallery_toggle(mut f, area(r.x, y + 42.0, r.w, 32.0), "보조 버튼 활성화", 663, 0, enabled)
-    gallery_toggle(mut f, area(r.x, y + 78.0, r.w, 32.0), "야간 집필", 118, 1, s.theme.writing)
+    part(mut f, Hit { rect: r2, op: .Submit, a: .Value(1) }, "보조 버튼", BUTTON, false, enabled)
+    gallery_toggle(mut f, area(r.x, y + 42.0, r.w, 32.0), "보조 버튼 활성화", .SpaceGroup, .None, enabled)
+    gallery_toggle(mut f, area(r.x, y + 78.0, r.w, 32.0), "야간 집필", .Setting, .ToggleWriting, s.theme.writing)
 }
 
-priv fn gallery_toggle(mut f: ShellFrame, r: Box, name: str, op: u64, a: u64, on: bool) {
+priv fn gallery_toggle(mut f: ShellFrame, r: Box, name: str, op: CommandOp, a: CommandArg, on: bool) {
     selection_surface(mut f, r, false)
     caption(mut f, area(r.x + 4.0, r.y, r.w - 56.0, r.h), name, 13.0, INK, false, false)
     toggle_switch(mut f, r, on)
@@ -30,7 +30,7 @@ priv fn gallery_input(mut f: ShellFrame, s: Shell, r: Box) {
     let names = ["검색", "텍스트"]
     for i in 0..2 {
         let rect = area(track.x + i.to_f64() * 80.0, track.y, 80.0, 30.0)
-        segment(mut f, rect, names[i], Hit { rect, op: 664, a: i }, s.gallery.search == (i == 0))
+        segment(mut f, rect, names[i], Hit { rect, op: .SpaceHeader, a: value_arg(i) }, s.gallery.search == (i == 0))
     }
     let field = area(r.x, r.y + 47.0, r.w, 38.0)
     if s.gallery.search { search_field(mut f, field, true, s.query) }
@@ -47,7 +47,7 @@ priv fn gallery_navigation(mut f: ShellFrame, s: Shell, r: Box) {
     let top = r.y + 39.0
     if !s.panes[0].tabs.is_empty() { pane_tabs(mut f, s, s.panes[0], area(r.x, top, r.w, 36.0)) }
     let add = area(r.x + r.w - 30.0, top + 5.0, 26.0, 26.0)
-    panel_button(mut f, Hit { rect: add, op: 106, a: 1 }, "plus", "예시 탭 추가", 13.0)
+    panel_button(mut f, Hit { rect: add, op: .NewTab, a: .Value(1) }, "plus", "예시 탭 추가", 13.0)
     f.group = 7
     let y = top + 47.0
     for item in s.catalog.entries {
@@ -58,7 +58,7 @@ priv fn gallery_navigation(mut f: ShellFrame, s: Shell, r: Box) {
         let color = if selected { ACCENT } else { SECONDARY }
         symbol(mut f, area(row.x + 9.0, y, 22.0, row.h), "doc.text", 15.0, color)
         caption(mut f, area(row.x + 40.0, y, row.w - 44.0, row.h), item.name, 13.0, INK, selected, false)
-        part(mut f, Hit { rect: row, op: 100, a: item.id }, item.name, LIST_ITEM, selected, true)
+        part(mut f, Hit { rect: row, op: .OpenDocument, a: value_arg(item.id) }, item.name, LIST_ITEM, selected, true)
         y += 37.0
     }
     if y == top + 47.0 { side_hint(mut f, area(r.x, y, r.w, 76.0), "일치하는 결과가 없습니다") }
@@ -81,7 +81,7 @@ priv fn gallery_colors(mut f: ShellFrame, s: Shell, r: Box) {
         let selected = s.gallery.swatch == i
         if selected { fill_shell(mut f, box, ACCENT, 8.0) }
         raised_surface(mut f, inset_box(box, 3.0), 5.0, i)
-        part(mut f, Hit { rect: box, op: 665, a: i }, labels[i], RADIO, selected, true)
+        part(mut f, Hit { rect: box, op: .PreviewCollection, a: value_arg(i) }, labels[i], RADIO, selected, true)
     }
 }
 
@@ -90,7 +90,7 @@ priv fn gallery_frame(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     fill_shell(mut f, area(0.0, 0.0, width, height), CANVAS, 0.0)
     fill_shell(mut f, area(0.0, 0.0, width, 54.0), MATERIAL, 0.0)
     caption(mut f, area(100.0, 0.0, 220.0, 54.0), "UI 컴포넌트 둘러보기", 15.0, INK, true, false)
-    tool(mut f, area(width - 96.0, 11.0, 80.0, 32.0), "초기화", 662, 0, false)
+    tool(mut f, area(width - 96.0, 11.0, 80.0, 32.0), "초기화", .Gallery, .None, false)
     f.group = 2
     theme_picker(mut f, area(width - 351.0, 10.0, 240.0, 34.0), if s.theme.writing { 3 } else { s.theme.mode })
     let w = std.f64.clamp(width - 56.0, 730.0, 960.0)

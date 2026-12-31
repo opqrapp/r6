@@ -72,14 +72,14 @@ test "disclosure folds while an ordinary bullet focuses without a drag below eig
         app.bounds = area(0.0, 68.0, 800.0, 360.0)
         layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
         assert hover_grip(app, 18.0, 86.0) == 1
-        assert pointer_down(mut app, marker_event(20, 0, 18.0, 86.0))
-        assert drop_row(mut app, marker_event(22, 0, 18.0, 86.0))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, 18.0, 86.0))
+        assert drop_row(mut app, marker_event(.MouseUp, 0, 18.0, 86.0))
         assert app.docs[1].input.saved.folded.contains(1) && app.docs[1].input.saved.focus == 0
         layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
-        assert pointer_down(mut app, marker_event(20, 0, 33.0, 86.0))
-        assert drag_row(mut app, marker_event(21, 0, 39.0, 86.0))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, 33.0, 86.0))
+        assert drag_row(mut app, marker_event(.Drag, 0, 39.0, 86.0))
         assert !app.row_dragged && app.row_target.is_none()
-        assert drop_row(mut app, marker_event(22, 0, 39.0, 86.0))
+        assert drop_row(mut app, marker_event(.MouseUp, 0, 39.0, 86.0))
         assert app.docs[1].input.saved.focus == 1 && app.docs[1].input.saved.folded.is_empty()
         assert app.docs[1].input.base.lines.len() == 2
         layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
@@ -101,13 +101,13 @@ test "external link buttons reserve inline space while plain text clicks keep ed
         assert app.layout.lines[0].buttons[0].reserve && !app.layout.lines[0].buttons[1].reserve
         let first = link_box(app.layout.lines[0], app.layout.lines[0].buttons[0], 6.0)
         assert first.w == 21.0 && first.x + first.w == caret_box(app.layout, units("https://example.org")).x
-        assert pointer_down(mut app, marker_event(20, 0, 60.0, 86.0))
-        assert app.effect == 0
-        assert pointer_down(mut app, marker_event(20, 0, first.x + 3.0, 86.0))
-        assert app.effect == 200 && app.payload == "https://example.org"
-        app.effect = 0
-        assert pointer_down(mut app, marker_event(20, 4, 60.0, 86.0))
-        assert app.effect == 200
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, 60.0, 86.0))
+        assert app.effect == .Idle
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, first.x + 3.0, 86.0))
+        assert app.effect == .OpenURL && app.payload == "https://example.org"
+        app.effect = .Idle
+        assert pointer_down(mut app, marker_event(.MouseDown, 4, 60.0, 86.0))
+        assert app.effect == .OpenURL
     }
 }
 

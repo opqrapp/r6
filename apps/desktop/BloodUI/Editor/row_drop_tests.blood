@@ -7,8 +7,8 @@ test "a drag carries only the grabbed row and preserves the text selection throu
         assert select_input(mut app.docs[1].input, selected)
         let x = app.bounds.x + 33.0
         let y = app.bounds.y
-        assert pointer_down(mut app, marker_event(20, 0, x, y + 138.0))
-        assert drop_row(mut app, marker_event(22, 0, x, y + 4.0))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y + 138.0))
+        assert drop_row(mut app, marker_event(.MouseUp, 0, x, y + 4.0))
         let s = app.docs[1].input.clone()
         let shifted = Span { start: 4, len: 3 }
         assert s.base.text == "E\nA\nB\nC\nD" && s.saved.selection.span == shifted
@@ -24,11 +24,11 @@ test "a selected line break travels with the row and clips to the new end of a d
         Row { id: 2, depth: 0, text: "둘" },
         Row { id: 3, depth: 0, text: "셋" }
     ], Span { start: 1, len: 3 }, [])
-    assert drop_branch(mut doc.input, 0, 3, 2)
+    assert drop_branch(mut doc.input, 0, 3, .After, false)
     assert doc.input.base.text == "둘\n셋\n한🌱"
     assert doc.input.saved.selection.span == Span { start: 5, len: 2 }
     assert history_step(mut doc.input, false)
-    assert drop_branch(mut doc.input, 0, 3, 5)
+    assert drop_branch(mut doc.input, 0, 3, .After, true)
     assert doc.input.saved.selection.span == Span { start: 1, len: 3 }
     assert doc.input.base.text == "한🌱\n둘\n셋\n한🌱"
 }
@@ -41,13 +41,13 @@ test "crossed outline boundaries reverse Shift-arrow direction, including after 
             assert step_branch(mut app.docs[1].input, !upwards, true)
             let x = app.bounds.x + 33.0
             let y = app.bounds.y
-            let down = marker_event(20, 0, x, y + 138.0)
+            let down = marker_event(.MouseDown, 0, x, y + 138.0)
             assert branch_event(mut app, down, "").is_none()
             assert pointer_down(mut app, down)
-            assert drop_row(mut app, marker_event(22, 0, x, y + 34.0))
+            assert drop_row(mut app, marker_event(.MouseUp, 0, x, y + 34.0))
             let s = app.docs[1].input.clone()
             assert s.base.text == "A\nE\nB\nC\nD" && s.branches.ids == [2, 3]
-            assert branch_input(mut s, marker_event(6, 0, 0.0, 0.0), "", true).is_none()
+            assert branch_input(mut s, marker_event(.Undo, 0, 0.0, 0.0), "", true).is_none()
             assert history_step(mut s, false) && s.branches.ids == [4, 5]
             assert history_step(mut s, true) && s.branches.ids == [2, 3]
             assert step_branch(mut s, upwards, true)
@@ -63,11 +63,11 @@ test "crossing adjacent endpoints keeps one row and discontiguous selection reta
         let s = app.docs[1].input.clone()
         assert choose_branch(mut s, 1, false, false)
         assert choose_branch(mut s, 4, true, false)
-        assert drop_branch(mut s, 4, 2, 1) && s.branches.ids == [2]
+        assert drop_branch(mut s, 4, 2, .Before, false) && s.branches.ids == [2]
         assert history_step(mut s, false)
         assert choose_branch(mut s, 1, false, false)
         assert choose_branch(mut s, 4, false, true)
-        assert drop_branch(mut s, 4, 1, 1)
+        assert drop_branch(mut s, 4, 1, .Before, false)
         assert s.branches.ids == [2, 5] && branch_groups(s).len() == 2
     }
 }

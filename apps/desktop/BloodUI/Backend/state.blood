@@ -36,7 +36,7 @@ priv fn stop_backend(mut b: Backend) needs { SQLite, Disk, Workers, AuthHost, He
 priv fn command_sync(mut b: Backend, retry: bool)
     needs { Disk, SQLite, Workers, Defaults, AuthHost, RankEntropy } fails { Issue } {
     if retry && (b.phase == "failed" || b.phase == "locked") {
-        if b.api.user.is_empty() { let _ = account_panel(mut b, 16, 0, 0, "")? }
+        if b.api.user.is_empty() { let _ = account_panel(mut b, .SyncNow, 0, 0, "")? }
         else {
             b.phase = "opening"
             let app = b.library.app.clone()
@@ -150,9 +150,9 @@ priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Wor
     private_wake(mut b)
 }
 
-priv fn backend_tabs(mut b: Backend, op: u64, id: u64, value: str) -> str
+priv fn backend_tabs(mut b: Backend, op: StoreOp, id: u64, value: str) -> str
     needs { SQLite, Defaults, Disk, Workers, RankEntropy } fails { Issue } {
-    if op == 60 {
+    if op == .FollowTab {
         let owner = space_for(b, id)
         if b.active == owner || !b.documents.contains(id) || b.saving != 0 { fail invalid_entry() }
         let space = open_cached_space(mut b, owner)?
@@ -163,7 +163,7 @@ priv fn backend_tabs(mut b: Backend, op: u64, id: u64, value: str) -> str
     let .Ok(keys) = try std.json.decode<Vec<u64>>(value) else { fail invalid_entry() }
     let handles = Set.new<u64>()
     for key in keys { let _ = handles.insert(key) }
-    if op == 19 { retain_open(mut b, handles)? }
+    if op == .RetainOpen { retain_open(mut b, handles)? }
     else {
         let released = for key in b.editing.items_view() { if !handles.contains(key) { break true } } else { false }
         if released { private_wake(mut b) }

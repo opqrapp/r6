@@ -5,7 +5,7 @@ namespace outline
 priv fn button_at(f: ShellFrame, x: f64, y: f64) -> Option<Part> {
     let .Some(i) = part_at(f.parts, x, y) else { return .None }
     let p: view Part = f.parts[i]
-    if !p.enabled || (!f.gallery && (p.role == LIST_ITEM || p.role == TAB_ITEM || p.op == 500)) { return .None }
+    if !p.enabled || (!f.gallery && (p.role == LIST_ITEM || p.role == TAB_ITEM || p.op == .DockTool)) { return .None }
     let .Some(hit) = shell_hit(f, x, y) else { return .None }
     if hit.op != p.op || hit.a != p.a || hit.b != p.b { return .None }
     .Some(f.parts[i].clone())
@@ -17,7 +17,7 @@ priv fn release_inside(p: Part, current: Part) -> bool {
 }
 
 priv fn button_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
-    if e.op == 20 {
+    if e.op == .MouseDown {
         app.shell.held = .None
         if within(app.bounds, e.x, e.y) && app.shell.account_menu == 0 && !overlay_mode(app.shell) && app.shell.attachment_form.is_none() { return .None }
         let f = shell_frame(app.shell, app.width, app.height)
@@ -26,23 +26,23 @@ priv fn button_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
         return .Some(true)
     }
     if app.shell.held.is_none() { return .None }
-    if e.op == 21 {
+    if e.op == .Drag {
         let _ = track_controls(mut app, e.x, e.y, true)
         return .Some(true)
     }
-    if e.op == 5 {
+    if e.op == .Cancel {
         app.shell.held = .None
         app.shell.pointer = ControlPointer {}
         return .Some(true)
     }
-    if e.op != 22 { return .None }
+    if e.op != .MouseUp { return .None }
     let .Some(held) = std.mem.replace(mut app.shell.held, .None) else { return .Some(false) }
     let f = shell_frame(app.shell, app.width, app.height)
     let .Some(p) = button_at(f, e.x, e.y) else { return .Some(true) }
     if !release_inside(held, p) { return .Some(true) }
-    let shortcut = p.group == SHORTCUT_CONTROLS && p.op != 109
+    let shortcut = p.group == SHORTCUT_CONTROLS && p.op != .Sidebar
     if shortcut || app.shell.gallery.active || app.shell.account_menu != 0 || editing_link(app.shell) || overlay_mode(app.shell) {
         return .Some(activate_part(mut app, p))
     }
-    shell_pointer(mut app, Event { op: 20, ..e })
+    shell_pointer(mut app, Event { op: .MouseDown, ..e })
 }

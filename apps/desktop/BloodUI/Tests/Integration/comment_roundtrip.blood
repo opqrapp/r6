@@ -57,10 +57,10 @@ priv fn check_live_comments()
     fixture_sync(b, other, true)?
     let alice = fixture_conversation(a, api, doc.id)?
     let bob = fixture_conversation(b, other, doc.id)?
-    let list = test_discussion_query(mut alice, 0, 0, "")?
-    let key = discussion_target(list, 533)?
-    let question = test_discussion_query(mut alice, 150, key, "확인해 주세요")?
-    let first = discussion_target(question, 151)?
+    let list = test_discussion_query(mut alice, .Idle, 0, "")?
+    let key = discussion_target(list, .AssignComment)?
+    let question = test_discussion_query(mut alice, .AddComment, key, "확인해 주세요")?
+    let first = discussion_target(question, .Reply)?
     let local = comment_log(a.db)?
     let remote = comment_log(b.db)?
     let .Some(pending) = pending_comment(a.db, local, true)? else { fail sync_invalid() }
@@ -79,25 +79,25 @@ priv fn check_live_comments()
     let inbox = discussion_inbox(mut bob, b)?
     assert inbox.len() == 1 && inbox[0].title == "● 계획"
     let reply = handle_for(mut bob, 1, pending.id)
-    let _ = test_discussion_query(mut bob, 170, reply, "")?
+    let _ = test_discussion_query(mut bob, .OpenThread, reply, "")?
     assert !discussion_thread(b.db, remote, pending.id)?.state.unread
-    let _ = test_discussion_query(mut bob, 151, reply, "확인했습니다!")?
+    let _ = test_discussion_query(mut bob, .Reply, reply, "확인했습니다!")?
     let _ = fixture_comments(b, other, doc.id, true)?
     let _ = fixture_comments(a, api, doc.id, true)?
     let answer = discussion_thread(a.db, local, pending.id)?
     assert answer.state.unread && answer.records[1].author.authorEmail == guest.email
     let denied = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
     assert (try pull_comments(outsider, denied, 0, false)) is .Err(issue) && issue.code == 404
-    let _ = test_discussion_query(mut bob, 151, reply, "추가 확인")?
-    let _ = test_discussion_query(mut alice, 171, first, "")?
+    let _ = test_discussion_query(mut bob, .Reply, reply, "추가 확인")?
+    let _ = test_discussion_query(mut alice, .ResolveThread, first, "")?
     let _ = fixture_comments(a, api, doc.id, true)?
     let _ = fixture_comments(b, other, doc.id, true)?
     assert discussion_thread(b.db, remote, pending.id)?.state.delivery == COMMENT_FAILED
-    let _ = test_discussion_query(mut alice, 172, first, "")?
+    let _ = test_discussion_query(mut alice, .ReopenThread, first, "")?
     let _ = fixture_comments(a, api, doc.id, true)?
     let _ = fixture_comments(b, other, doc.id, true)?
     assert pending_comment(b.db, remote, false)?.is_none()
-    let _ = test_discussion_query(mut bob, 174, 0, "")?
+    let _ = test_discussion_query(mut bob, .RetryComment, 0, "")?
     let _ = fixture_comments(b, other, doc.id, true)?
     let _ = fixture_comments(a, api, doc.id, true)?
     let now = discussion_thread(a.db, local, pending.id)?
@@ -119,10 +119,10 @@ priv fn check_assignment(mut alice: Backend, mut bob: Backend, doc: str)
     let b = current_space(bob)?
     let local = comment_log(a.db)?
     let remote = comment_log(b.db)?
-    let key = discussion_target(test_discussion_query(mut alice, 0, 0, "")?, 533)?
-    assert (try test_discussion_query(mut alice, 533, key, "확인")) is .Err(_)
-    let panel = test_discussion_query(mut alice, 533, key, "할당")?
-    let root = discussion_target(panel, 151)?
+    let key = discussion_target(test_discussion_query(mut alice, .Idle, 0, "")?, .AssignComment)?
+    assert (try test_discussion_query(mut alice, .AssignComment, key, "확인")) is .Err(_)
+    let panel = test_discussion_query(mut alice, .AssignComment, key, "할당")?
+    let root = discussion_target(panel, .Reply)?
     let .Some(pending) = pending_comment(a.db, local, true)? else { fail sync_invalid() }
     assert pending.assignment == .Some(true) && pending.mentions == [bob.api.user.clone()]
     assert !(pending.body.clone() ?? "").contains("예산")
@@ -133,26 +133,26 @@ priv fn check_assignment(mut alice: Backend, mut bob: Backend, doc: str)
     let inbox = discussion_inbox(mut bob, b)?
     assert inbox[0].detail == "예산 👩🏽‍💻 확인"
     let receiver = handle_for(mut bob, b.key, pending.id)
-    let open = test_discussion_query(mut bob, 170, receiver, "")?
-    assert (try discussion_target(open, 530)) is .Err(_)
+    let open = test_discussion_query(mut bob, .OpenThread, receiver, "")?
+    assert (try discussion_target(open, .EditComment)) is .Err(_)
     let read = discussion_thread(b.db, remote, pending.id)?
     assert !read.state.unread && read.state.assigned && !read.state.resolved
-    let _ = test_discussion_query(mut bob, 171, receiver, "")?
+    let _ = test_discussion_query(mut bob, .ResolveThread, receiver, "")?
     let _ = fixture_comments(b, bob.api, doc, true)?
     let _ = fixture_comments(a, alice.api, doc, true)?
-    let detail = test_discussion_query(mut alice, 170, root, "")?
-    assert discussion_target(detail, 172)? == root
-    let stale = discussion_target(detail, 531)?
-    let _ = test_discussion_query(mut alice, 530, discussion_target(detail, 530)?, "일반 댓글로 변경")?
+    let detail = test_discussion_query(mut alice, .OpenThread, root, "")?
+    assert discussion_target(detail, .ReopenThread)? == root
+    let stale = discussion_target(detail, .DeleteComment)?
+    let _ = test_discussion_query(mut alice, .EditComment, discussion_target(detail, .EditComment)?, "일반 댓글로 변경")?
     let _ = fixture_comments(a, alice.api, doc, true)?
     let _ = fixture_comments(b, bob.api, doc, true)?
     let changed = discussion_thread(b.db, remote, pending.id)?
     assert !changed.state.assigned && changed.stamps[0].edit
     let edit = changed.records[changed.stamps[0].content].post
     assert edit.mentions.is_empty() && edit.mentionRanges.is_none() && edit.body == .Some("일반 댓글로 변경")
-    assert (try test_discussion_query(mut alice, 531, stale, "삭제")) is .Err(_)
-    let remove = discussion_target(test_discussion_query(mut alice, 170, root, "")?, 531)?
-    let _ = test_discussion_query(mut alice, 531, remove, "삭제")?
+    assert (try test_discussion_query(mut alice, .DeleteComment, stale, "삭제")) is .Err(_)
+    let remove = discussion_target(test_discussion_query(mut alice, .OpenThread, root, "")?, .DeleteComment)?
+    let _ = test_discussion_query(mut alice, .DeleteComment, remove, "삭제")?
     let _ = fixture_comments(a, alice.api, doc, true)?
     let _ = fixture_comments(b, bob.api, doc, true)?
     assert pending_comment(a.db, local, true)?.is_none() && comment_threads(b.db, remote, doc, pending.id)?.is_empty()

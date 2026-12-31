@@ -1,0 +1,56 @@
+namespace outline
+
+priv fn document_boundary(text: str, at: u64) -> bool {
+    at == 0 || at == text.len() || std.text.next_grapheme(text, std.text.prev_grapheme(text, at)) == at
+}
+
+// A match may consume an entire link, including both endpoints. Ordinary
+// typing only inherits styles strictly inside a run. Preserve the original
+// run even at its edges, but never guess which of two styles should win.
+priv fn document_replacement_runs(runs: Vec<Run>, hit: FindMark, length: u64) -> Option<Vec<Run>> {
+    let end = hit.start + hit.length
+    let next = Vec.new<Run>()
+    copy_runs(mut next, runs, 0, hit.start, 0)
+    // copy_runs joins adjacent file runs only when both marks and links agree.
+    let covered = Vec.new<Run>()
+    copy_runs(mut covered, runs, hit.start, end, 0)
+    if !covered.is_empty() {
+        if covered.len() != 1 || covered[0].len != hit.length { return .None }
+        append_run(mut next, hit.start, hit.start + length, covered[0].marks, covered[0].href)
+    }
+    copy_runs(mut next, runs, end, u64.MAX, hit.start + length)
+    .Some(move next)
+}
+
+priv fn replace_document_match(mut s: Input, hit: FindMark, expected: str, replacement: str) -> bool {
+    if s.mark.is_some() || s.base.filtered_empty || hit.row >= s.saved.tree.rows.len() ||
+       hit.length == 0 || !document_literal(expected) || !document_literal(replacement) { return false }
+    let id = s.saved.tree.rows[hit.row].id
+    let .Some(i) = drop_line(s.base, id) else { return false }
+    let line = s.base.lines[i]
+    if line.index != hit.row { return false }
+    let text: view str = s.saved.tree.rows[hit.row].text
+    let local = Span { start: hit.start, len: hit.length }
+    let .Some(bytes) = byte_span(text, local) else { return false }
+    if text[bytes.0..bytes.1] != expected || !document_boundary(text, bytes.0) ||
+       !document_boundary(text, bytes.1) { return false }
+    let target = Span { start: line.start + hit.start, len: hit.length }
+    if expected == replacement {
+        s.branches = BranchSelection {}
+        return move_input(mut s, target.start + target.len, .MoveCaret)
+    }
+    let body = splice_bytes(text, bytes, replacement)
+    if !document_boundary(body, bytes.0) || !document_boundary(body, bytes.0 + replacement.len()) { return false }
+    let styled = s.saved.runs.contains(id)
+    let next = Vec.new<Run>()
+    if styled {
+        let runs = s.saved.runs.lookup(id) ?? []
+        let .Some(updated) = document_replacement_runs(runs, hit, units(replacement)) else { return false }
+        next = move updated
+    }
+    s.clock = 0
+    if !insert_input(mut s, replacement, target) { return false }
+    if styled { set_runs(mut s.saved.runs, id, move next) }
+    s.branches = BranchSelection {}
+    true
+}

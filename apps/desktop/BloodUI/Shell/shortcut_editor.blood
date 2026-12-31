@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn editing_shortcut(s: Shell) -> bool {
-    tool_visible(s, SHORTCUT_TOOL) && s.key_row < s.key_items.len() && s.recording && s.key_mode == 262
+    tool_visible(s, SHORTCUT_TOOL) && s.key_row < s.key_items.len() && s.recording && s.key_mode == .ChangeShortcut
 }
 
 priv fn recorded_label(s: Shell) -> str {
@@ -42,7 +42,7 @@ priv fn shortcut_feedback(mut f: ShellFrame, s: Shell, box: Box) {
         if !edit.preview.link.is_empty() && !edit.preview.query.is_empty() {
             let link = area(box.x, box.y + box.h, box.w, 21.0)
             caption(mut f, link, edit.preview.link, 12.0, ACCENT, false, false)
-            part(mut f, Hit { rect: link, op: 269, a: s.key_row, b: 14 }, edit.preview.link, BUTTON, false, true)
+            part(mut f, Hit { rect: link, op: .ShortcutOptions, a: value_arg(s.key_row), b: .ShowConflicts }, edit.preview.link, BUTTON, false, true)
         }
     }
     let lines = shortcut_error_lines(text, box.w)
@@ -74,13 +74,13 @@ priv fn shortcut_editor(mut f: ShellFrame, s: Shell, r: Box) {
     shortcut_feedback(mut f, s, area(left, r.y + 91.0, width, 34.0))
     let y = r.y + r.h - 38.0
     if !item.label.is_empty() {
-        shortcut_icon(mut f, area(left, y, 26.0, 28.0), "단축키 제거", "minus.circle", 266, s.key_row)
+        shortcut_icon(mut f, area(left, y, 26.0, 28.0), "단축키 제거", "minus.circle", .RemoveShortcut, value_arg(s.key_row))
     }
     if item.reset {
-        shortcut_icon(mut f, area(left + 28.0, y, 26.0, 28.0), "기본값 복원", "arrow.counterclockwise", 267, s.key_row)
+        shortcut_icon(mut f, area(left + 28.0, y, 26.0, 28.0), "기본값 복원", "arrow.counterclockwise", .RestoreShortcut, value_arg(s.key_row))
     }
-    dialog_button(mut f, Hit { rect: area(right - 114.0, y, 54.0, 28.0), op: 132 }, "취소", true)
-    let save = Hit { rect: area(right - 54.0, y, 54.0, 28.0), op: 269, a: s.key_row, b: 12 }
+    dialog_button(mut f, Hit { rect: area(right - 114.0, y, 54.0, 28.0), op: .CancelShortcut }, "취소", true)
+    let save = Hit { rect: area(right - 54.0, y, 54.0, 28.0), op: .ShortcutOptions, a: value_arg(s.key_row), b: .SaveShortcut }
     font_button(mut f, save, "저장", shortcut_save_enabled(s))
 }
 
@@ -104,7 +104,7 @@ priv fn shortcut_popover(mut f: ShellFrame, s: Shell, r: Box, width: f64, height
     let box = area(x, top, w, h)
     let surface = area(if left { x - 10.0 } else { x }, top, w + 10.0, h)
     f.key_popup = .Some(surface)
-    f.hits.push(Hit { rect: surface, op: 269, b: 22 })
+    f.hits.push(Hit { rect: surface, op: .ShortcutOptions, b: .DismissShortcutMenu })
     let first = f.draws.len()
     popover_surface(mut f, box, 10.0)
     // A narrow pointer follows the row even when the popup is clamped at the bottom.

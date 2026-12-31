@@ -4,8 +4,8 @@
 static char progressKey;
 
 static BOOL wantsProgress(HGInputView *view) {
-    return view.window && view.handle && hg_query(view.handle, 80) == 1 &&
-        hg_query(view.handle, 18) == 1 && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    return view.window && view.handle && hg_query(view.handle, HGLoginWaiting) == 1 &&
+        hg_query(view.handle, HGMotionEnabled) == 1 && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
 void updateLoginProgress(HGInputView *view, BOOL running) {

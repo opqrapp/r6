@@ -21,8 +21,8 @@ static NSMutableDictionary<NSNumber *, HGFileWindow *> *owners;
 - (void)windowDidMove:(NSNotification *)notification { [_view.inputContext invalidateCharacterCoordinates]; }
 - (BOOL)windowShouldClose:(NSWindow *)sender { return [_view flushEdits]; }
 - (void)windowWillClose:(NSNotification *)notification {
-    if (hg_query(_view.handle, 35) && hg_query(_view.handle, HGDirty))
-        [_view send:(HGEvent){.op = 625, .a = _identifier} text:nil];
+    if (hg_query(_view.handle, HGUntitledFile) && hg_query(_view.handle, HGDirty))
+        [_view send:(HGEvent){.op = HGDiscardFile, .a = _identifier} text:nil];
     [_view stop];
     _window.delegate = nil;
     _window.contentView = nil;
@@ -113,7 +113,7 @@ void openOutlineFile(NSURL *url) {
 #ifndef R6_RELEASE
     if (dp_find_example_active()) return;
 #endif
-    NSOpenPanel *panel = pageOpenPanel(!hg_query(self.handle, 20));
+    NSOpenPanel *panel = pageOpenPanel(!hg_query(self.handle, HGIsFileWindow));
     panel.allowsMultipleSelection = YES;
     [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
         if (response != NSModalResponseOK || handlePageImport(self.window, panel.URLs)) return;

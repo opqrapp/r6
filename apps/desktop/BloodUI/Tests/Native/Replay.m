@@ -18,7 +18,7 @@ static void replay(HGInputView *view, NSInteger scenario, NSString *path) {
     assert([view flushEdits]);
     uint64_t document = test_viewport_fixture(scenario);
     [view poll];
-    assert(([view send:(HGEvent){.op = 100, .a = document} text:nil]));
+    assert(([view send:(HGEvent){.op = HGOpenDocument, .a = document} text:nil]));
     [view doCommandBySelector:@selector(moveToEndOfDocument:)];
     // A trailing "jZ" must undo only that j, so it starts its own undo step.
     NSUInteger split = [path hasSuffix:@"jZ"] ? path.length - 2 : NSNotFound;
@@ -28,7 +28,7 @@ static void replay(HGInputView *view, NSInteger scenario, NSString *path) {
         if (i == split) {
             assert([view send:(HGEvent){.op = HGUndo} text:nil]);
             assert([view send:(HGEvent){.op = HGRedo} text:nil]);
-            expected = [view textForKey:0];
+            expected = [view textForKey:HGTextBody];
             expectedSelection = view.selectedRange;
             assert(expected != nil);
         }
@@ -53,11 +53,11 @@ static void replay(HGInputView *view, NSInteger scenario, NSString *path) {
                 break;
             case 'q': {
                 assert([view flushEdits]);
-                NSString *before = [view textForKey:0];
+                NSString *before = [view textForKey:HGTextBody];
                 uint64_t doc = hg_query(view.handle, HGDocument);
-                assert([view send:(HGEvent){.op = 101} text:nil]);
-                assert(([view send:(HGEvent){.op = 100, .a = doc} text:nil]));
-                assert([before isEqualToString:[view textForKey:0]]);
+                assert([view send:(HGEvent){.op = HGCloseTab} text:nil]);
+                assert(([view send:(HGEvent){.op = HGOpenDocument, .a = doc} text:nil]));
+                assert([before isEqualToString:[view textForKey:HGTextBody]]);
                 [view doCommandBySelector:@selector(moveToEndOfDocument:)];
                 break;
             }
@@ -66,7 +66,7 @@ static void replay(HGInputView *view, NSInteger scenario, NSString *path) {
         assert(!blood_last_trap_code());
     }
     if (expected != nil) {
-        assert([expected isEqualToString:[view textForKey:0]]);
+        assert([expected isEqualToString:[view textForKey:HGTextBody]]);
         assert(NSEqualRanges(expectedSelection, view.selectedRange));
     }
     [view paint];

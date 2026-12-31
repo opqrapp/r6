@@ -2,7 +2,7 @@ namespace outline
 
 priv fn space_notice(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, x: f64) {
     let space = item.space
-    let hit = Hit { rect: r, op: 668, a: space }
+    let hit = Hit { rect: r, op: .RetrySpace, a: value_arg(space) }
     let label = "불러오는 중…"
     let retry = false
     let color = BROWSE_NOTE
@@ -13,40 +13,40 @@ priv fn space_notice(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, x: 
     }
     caption(mut f, area(x + 25.0, r.y, r.x + r.w - x - 31.0, r.h), label, PANEL_BODY_SIZE, color, false, false)
     // Notices reserve their drop geometry, but only a failure has a keyboard action.
-    if !retry { f.hits.push(hit) }
+    if !retry { f.hits.push(hit.clone()) }
     part(mut f, hit, label, LIST_ITEM, false, retry)
 }
 
 // Ellipsis buttons preserve both IDs of their row. Keyboard activation,
 // secondary clicks and drag targets resolve to the same workspace and item.
-priv fn space_menu_button(op: u64) -> bool { op >= 679 && op <= 682 }
+priv fn space_menu_button(op: CommandOp) -> bool { is_space_menu_op(op) }
 
 priv fn space_row_hit(hit: Hit) -> Hit {
-    if space_menu_button(hit.op) { return Hit { op: hit.op - 15, ..hit } }
+    if space_menu_button(hit.op) { return Hit { op: space_row_command(hit.op), ..hit } }
     match hit.op {
-        671 => Hit { op: 665, ..hit }
-        672 => Hit { rect: hit.rect, op: 664, a: hit.b }
-        710 => Hit { op: 664, ..hit }
-        711 => Hit { op: 111, ..hit }
-        712 => Hit { op: 665, ..hit }
+        .SpaceNewDocument => Hit { op: .PreviewCollection, ..hit }
+        .SpaceNewCollection => Hit { rect: hit.rect, op: .SpaceHeader, a: hit.b }
+        .ToggleSpace => Hit { op: .SpaceHeader, ..hit }
+        .DiscloseCollection => Hit { op: .ToggleCollection, ..hit }
+        .DisclosePreview => Hit { op: .PreviewCollection, ..hit }
         _ => hit
     }
 }
 
 priv fn space_has_menu(s: Shell, h: Hit) -> bool {
-    if h.op == 664 { return h.a == 0 || h.a != s.catalog.activeSpace || can_organize_space(s, h.a) }
-    if h.op == 665 { return can_organize_space(s, h.b) }
-    if h.op == 111 || h.op == 100 || h.op == 149 { return true }
-    h.op == 666 || h.op == 667
+    if h.op == .SpaceHeader { return arg_value(h.a) == 0 || arg_value(h.a) != s.catalog.activeSpace || can_organize_space(s, arg_value(h.a)) }
+    if h.op == .PreviewCollection { return can_organize_space(s, arg_value(h.b)) }
+    if h.op == .ToggleCollection || h.op == .OpenDocument || h.op == .OpenFile { return true }
+    h.op == .PreviewDocument || h.op == .PreviewFile
 }
 
 // Keep a distinct, labelled disclosure control for keyboard and VoiceOver.
-priv fn disclosure_op(op: u64) -> u64 {
+priv fn disclosure_op(op: CommandOp) -> CommandOp {
     match op {
-        664 => 710
-        111 => 711
-        665 => 712
-        _ => 0
+        .SpaceHeader => .ToggleSpace
+        .ToggleCollection => .DiscloseCollection
+        .PreviewCollection => .DisclosePreview
+        _ => .Idle
     }
 }
 
@@ -69,8 +69,8 @@ priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u6
 // cannot be passed to the active workspace's inline editor.
 priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str, current: bool, focused: bool) -> f64 {
     let right = h.rect.x + h.rect.w - PANEL_INSET
-    let root = h.op == 664
-    let collection = h.op == 111 || h.op == 665
+    let root = h.op == .SpaceHeader
+    let collection = h.op == .ToggleCollection || h.op == .PreviewCollection
     let hover = over_control(f, h.rect)
     let y = h.rect.y + (h.rect.h - 24.0) * 0.5
     if (root || collection) && (s.catalog.spaces.is_empty() || can_organize_space(s, space)) {
@@ -78,12 +78,11 @@ priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str,
         let tint = if current { BROWSE_TINT } else { BROWSE_META }
         right -= 24.0
         let rect = area(right, y, 24.0, 24.0)
-        let scope = if active { 1u64 } else { space }
         if root {
-            let add = Hit { rect, op: if active { 116 } else { 672 }, b: scope }
+            let add = Hit { rect, op: if active { .NewCollection } else { .SpaceNewCollection }, b: if active { .ExplicitTarget } else { value_arg(space) } }
             tree_action(mut f, add, "rectangle.stack.badge.plus", "${name}에 새 컬렉션 만들기", tint)
         } else {
-            let add = Hit { rect, op: if active { 115 } else { 671 }, a: h.a, b: scope }
+            let add = Hit { rect, op: if active { .NewDocument } else { .SpaceNewDocument }, a: h.a, b: if active { .NumberedDocument } else { value_arg(space) } }
             let parent = for workspace in s.catalog.spaces {
                 if workspace.id == space { break "${workspace.name} › $name" }
             } else { name.clone() }
@@ -92,7 +91,7 @@ priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str,
     }
     if (hover || (focused && !current)) && space_has_menu(s, h) {
         right -= 24.0
-        let op = if h.op == 111 || h.op == 100 || h.op == 149 { 136u64 } else { h.op + 15 }
+        let op: CommandOp = if h.op == .ToggleCollection || h.op == .OpenDocument || h.op == .OpenFile { .ExplorerMenu } else { space_menu_command(h.op) }
         let menu = Hit { rect: area(right, y, 24.0, 24.0), op, a: h.a, b: h.b }
         tree_action(mut f, menu, "ellipsis", "$name 작업", BROWSE_META)
     }
@@ -101,10 +100,10 @@ priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str,
 
 priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent: u64) {
     let x = r.x + PANEL_INSET + collection_indent(item.depth, r.w)
-    if item.op == 668 { space_notice(mut f, s, item, r, x); return }
-    let root = item.op == 664
+    if item.op == .RetrySpace { space_notice(mut f, s, item, r, x); return }
+    let root = item.op == .SpaceHeader
     let id = item.space
-    let hit = Hit { rect: r, op: item.op, a: id }
+    let hit = Hit { rect: r, op: item.op, a: value_arg(id) }
     let name = ""
     let icon = ""
     let shared = false
@@ -117,28 +116,28 @@ priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent
         shared = !s.catalog.spaces.is_empty() && s.catalog.spaces[item.index].shared
         expanded = space_open(s, id)
         selected = s.spaceTree.headerOp == item.op && s.spaceTree.headerID == id
-    } else if item.op == 0 {
+    } else if item.op == .Idle {
         let entry: view Entry = s.catalog.entries[item.index]
-        hit.a = entry.id
-        hit.op = if entry.kind == 2 { 111 } else if entry.kind == 1 { 100 } else { 149 }
+        hit.a = value_arg(entry.id)
+        hit.op = if entry.kind == 2 { .ToggleCollection } else if entry.kind == 1 { .OpenDocument } else { .OpenFile }
         name = entry.name.clone()
         current = entry.id == displayed_document(s)
         icon = entry_symbol(entry, current)
         cut = s.files.cut.contains(entry.id)
         selected = (s.files.focused && s.files.items.contains(entry.id)) || s.files.locate == entry.id
         expanded = !s.collapsed.contains(entry.id)
-        f.entries.push(hit)
+        f.entries.push(hit.clone())
     } else {
         let .Some(preview) = s.spaceTree.previews.get_view(id) else { return }
         let entry: view Entry = preview.entries[item.index]
-        hit.a = entry.id
-        hit.b = id
+        hit.a = value_arg(entry.id)
+        hit.b = value_arg(id)
         name = entry.name.clone()
         icon = entry_symbol(entry, false)
         selected = s.spaceTree.selectedSpace == id && s.spaceTree.selectedItems.contains(entry.id)
         expanded = space_folder_open(s, id, entry.id)
     }
-    let folder = if root { 0u64 } else { hit.a }
+    let folder = if root { 0u64 } else { arg_value(hit.a) }
     let focused = selected && s.sidebar != 3
     let location = id == s.catalog.activeSpace && parent == folder
     let box = tree_surface(r)
@@ -150,7 +149,7 @@ priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent
                else if s.theme.contrast { BROWSE_INK } else { BROWSE_META }
     let ink = if cut { BROWSE_META } else if current { BROWSE_SELECTED } else if location { BROWSE_TINT }
               else if root || s.theme.contrast { BROWSE_INK } else { BROWSE_NOTE }
-    let collection = hit.op == 111 || hit.op == 665
+    let collection = hit.op == .ToggleCollection || hit.op == .PreviewCollection
     let private_kind = if collection { "컬렉션" } else { "문서" }
     let label = if shared { "$name · 공유" } else if icon == "lock" { "$name · 나만의 $private_kind" } else { name.clone() }
     part(mut f, hit, label, LIST_ITEM, current || focused, true)
@@ -174,34 +173,34 @@ priv fn space_drop(s: Shell, f: ShellFrame, x: f64, y: f64) -> Option<Hit> {
     let list = list_bounds(f, 1)?
     if !within(list, x, y) { return .None }
     let hit = space_row_hit(shell_hit(f, x, y)?)
-    if hit.op == 116 && hit.a == 0 { hit = Hit { rect: hit.rect, op: 664, a: s.catalog.activeSpace } }
-    if hit.op < 664 || hit.op > 669 { return .None }
-    if hit.a == 0 && (hit.op != 664 || !s.catalog.spaces.is_empty()) { return .None }
-    let space = hit.a
+    if hit.op == .NewCollection && arg_value(hit.a) == 0 { hit = Hit { rect: hit.rect, op: .SpaceHeader, a: value_arg(s.catalog.activeSpace) } }
+    if !is_space_item_op(hit.op) { return .None }
+    if arg_value(hit.a) == 0 && (hit.op != .SpaceHeader || !s.catalog.spaces.is_empty()) { return .None }
+    let space = arg_value(hit.a)
     let target = 0u64
-    if hit.op == 668 {
+    if hit.op == .RetrySpace {
         if s.spaceTree.previews.get_view(space) is .Some(preview) && !preview.error.is_empty() {
             return .None
         }
-    } else if hit.op >= 665 && hit.op <= 667 {
-        space = hit.b
+    } else if is_preview_item_op(hit.op) {
+        space = arg_value(hit.b)
         let .Some(preview) = s.spaceTree.previews.get_view(space) else { return .None }
         if preview.pending || !preview.error.is_empty() { return .None }
-        let .Some(parent) = preview_parent(preview.entries, hit.a) else { return .None }
+        let .Some(parent) = preview_parent(preview.entries, arg_value(hit.a)) else { return .None }
         target = parent
     }
     let r = hit.rect
     for row in f.hits {
         if row.op == hit.op && row.a == hit.a && row.b == hit.b { r = row.rect }
-        let root = target == 0 && row.op == 664 && row.a == space
-        let folder = target != 0 && row.op == 665 && row.b == space && row.a == target
+        let root = target == 0 && row.op == .SpaceHeader && arg_value(row.a) == space
+        let folder = target != 0 && row.op == .PreviewCollection && arg_value(row.b) == space && arg_value(row.a) == target
         if root || folder {
             r = row.rect
             break
         }
     }
     let rect = tree_surface(r)
-    .Some(Hit { rect, op: 670, a: space, b: target })
+    .Some(Hit { rect, op: .DropSpace, a: value_arg(space), b: value_arg(target) })
 }
 
 priv fn preview_parent(entries: Vec<Entry>, id: u64) -> Option<u64> {
@@ -215,4 +214,24 @@ priv fn preview_parent(entries: Vec<Entry>, id: u64) -> Option<u64> {
         return .None
     }
     .None
+}
+
+priv fn space_row_command(op: CommandOp) -> CommandOp {
+    match op {
+        .SpaceMenu => .SpaceHeader
+        .CollectionMenu => .PreviewCollection
+        .DocumentMenu => .PreviewDocument
+        .FileMenu => .PreviewFile
+        _ => .Idle
+    }
+}
+
+priv fn space_menu_command(op: CommandOp) -> CommandOp {
+    match op {
+        .SpaceHeader => .SpaceMenu
+        .PreviewCollection => .CollectionMenu
+        .PreviewDocument => .DocumentMenu
+        .PreviewFile => .FileMenu
+        _ => .Idle
+    }
 }

@@ -17,16 +17,16 @@ test "attachment pictures reject mixed types, truncated data and multi-frame TIF
     provide { ImageFixture, DocumentImages } {
         let key = 307u64
         defer { let _ = ImageFixture.image(key, 0, 0, false) }
-        assert (try check_picture([], 1)).is_err()
-        for kind in 1..4 {
-            assert ImageFixture.image(key, kind, 1, false)
+        assert (try check_picture([], .Png)).is_err()
+        for kind in [PictureKind.Png, .Jpeg, .Tiff] {
+            assert ImageFixture.image(key, picture_code(kind), 1, false)
             let bytes = read_test_picture(key)
             assert (try check_picture(bytes, kind)).is_ok()
-            assert (try check_picture(bytes, if kind == 1 { 3 } else { 1 })).is_err()
-            if kind != 3 { assert (try check_picture(bytes[0..bytes.len() - 1], kind)).is_err() }
+            assert (try check_picture(bytes, if kind == .Png { .Tiff } else { .Png })).is_err()
+            if kind != .Tiff { assert (try check_picture(bytes[0..bytes.len() - 1], kind)).is_err() }
         }
-        assert ImageFixture.image(key, 3, 2, false)
-        let rejected = try check_picture(read_test_picture(key), 3)
+        assert ImageFixture.image(key, picture_code(.Tiff), 2, false)
+        let rejected = try check_picture(read_test_picture(key), .Tiff)
         let .Err(issue) = rejected else { assert false; return }
         assert issue.message.contains("한 장")
     }
@@ -56,20 +56,19 @@ priv fn test_paste_pictures() needs { Disk, SQLite, RankEntropy, Workers, FindTe
     b.documents.insert(handle, desktop_document([row], entry.revision)?)
     let key = 308u64
     defer { let _ = ImageFixture.image(key, 0, 0, false) }
-    assert ImageFixture.image(key, 1, 1, false)
-    let cancelled = find_number(begin_picture_paste(mut b, handle, 1, "$key")?)?
+    assert ImageFixture.image(key, picture_code(.Png), 1, false)
+    let cancelled = find_number(begin_picture_paste(mut b, handle, .Png, "$key")?)?
     cancel_picture_paste(mut b, cancelled)
     assert (try poll_picture_paste(mut b, cancelled)).is_err()
-    let stale = find_number(begin_picture_paste(mut b, handle, 1, "$key")?)?
+    let stale = find_number(begin_picture_paste(mut b, handle, .Png, "$key")?)?
     b.access_revision += 1
     assert (try ready_picture(mut b, stale)).is_err()
     assert db_one(space.db, "SELECT count(*) FROM assets", [])?.number(0)? == 0
-    let ext = ["png", "jpg", "tiff"]
-    let mime = ["image/png", "image/jpeg", "image/tiff"]
     let ids = Set.new<str>()
     let first = StoredPart { kind: "image" }
-    for kind in 1..4 {
-        assert ImageFixture.image(key, kind, 1, false)
+    for (kind, ext, mime) in [(PictureKind.Png, "png", "image/png"),
+                              (.Jpeg, "jpg", "image/jpeg"), (.Tiff, "tiff", "image/tiff")] {
+        assert ImageFixture.image(key, picture_code(kind), 1, false)
         let original = read_test_picture(key)
         for pass in 0..2 {
             let ticket = find_number(begin_picture_paste(mut b, handle, kind, "$key")?)?
@@ -79,13 +78,13 @@ priv fn test_paste_pictures() needs { Disk, SQLite, RankEntropy, Workers, FindTe
             assert (try consume_picture_paste(mut b, handle, ticket)).is_err()
             let .Some(doc) = b.documents.get_view(handle) else { fail revision_conflict() }
             let parts = document_parts(doc.symbols, token)
-            assert parts.len() == 1 && parts[0].name == .Some("붙여넣은 이미지.${ext[kind - 1]}")
+            assert parts.len() == 1 && parts[0].name == .Some("붙여넣은 이미지.$ext")
             let .Some(id) = parts[0].asset_id else { fail missing_asset() }
             assert ids.insert(id.clone()) == (pass == 0)
             let stored = db_one(space.db, "SELECT format FROM assets WHERE id=?", [.Some(id.clone())])?
-            assert stored.string(0)? == mime[kind - 1]
+            assert stored.string(0)? == mime
             assert file_read(asset_path(space, id)?, 1 << 20)? == original
-            if kind == 1 { first = parts[0].clone() }
+            if kind == .Png { first = parts[0].clone() }
         }
     }
     assert ids.len() == 3 && file_list("${space.root}/assets")?.len() == 3
@@ -105,4 +104,16 @@ test "attachment pictures keep original bytes, deduplicate, expire cancelled job
     provide { Disk, SQLite, RankEntropy, Workers, FindText, ImageFixture, DocumentImages } {
         if (try test_paste_pictures()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
+}
+
+test "native and worker image formats preserve their codes and reject unknown kinds" {
+    assert (try store_argument(.BeginPicture, 5, 1)) is .Ok(.Picture(.Png))
+    assert (try store_argument(.BeginPicture, 5, 2)) is .Ok(.Picture(.Jpeg))
+    assert (try store_argument(.BeginPicture, 5, 3)) is .Ok(.Picture(.Tiff))
+    assert (try store_argument(.BeginPicture, 5, 0)).is_err()
+    assert (try store_argument(.BeginPicture, 5, 4)).is_err()
+    let payload = r#"{"input":5,"kind":2,"path":"file"}"#
+    let .Ok(task) = try std.json.decode<PictureTask>(payload) else { assert false; return }
+    assert task.kind == .Jpeg && std.json.encode(task) == payload
+    assert (try std.json.decode<PictureTask>(r#"{"input":5,"kind":4,"path":"file"}"#)).is_err()
 }

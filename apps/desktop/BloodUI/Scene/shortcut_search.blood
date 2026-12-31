@@ -80,7 +80,7 @@ priv fn filter_shortcuts(mut app: Editor) -> bool needs { Store } {
 
 // A blur may commit marked text without sending the usual text-change event.
 priv fn commit_shortcut_search(mut app: Editor) needs { Store } {
-    if app.shell.field != 260 || !tool_visible(app.shell, SHORTCUT_TOOL) || app.docs[0].input.mark.is_some() { return }
+    if app.shell.field != .FilterShortcuts || !tool_visible(app.shell, SHORTCUT_TOOL) || app.docs[0].input.mark.is_some() { return }
     app.shell.query = app.docs[0].input.base.text.clone()
     let _ = filter_shortcuts(mut app)
 }
@@ -91,7 +91,7 @@ priv fn release_shortcut_explorer_focus(mut s: Shell) {
 }
 
 priv fn finish_shortcut_field(mut s: Shell) {
-    if s.field != 260 { return }
+    if s.field != .FilterShortcuts { return }
     let cursor = s.cursor
     let offset = s.offset
     dismiss_field(mut s)
@@ -100,10 +100,10 @@ priv fn finish_shortcut_field(mut s: Shell) {
 }
 
 priv fn focus_shortcut_search(mut app: Editor) -> bool {
-    let focused = app.shell.field == 260
+    let focused = app.shell.field == .FilterShortcuts
     let value = app.shell.key_filter.clone()
     finish_shortcut_field(mut app.shell)
-    start_prompt(mut app.shell, 260, 0, "단축키 검색", value)
+    start_prompt(mut app.shell, .FilterShortcuts, 0, "단축키 검색", value)
     focus_tool(mut app.shell, SHORTCUT_TOOL)
     // invoke replaces the input only when the active field changes.
     if focused {
@@ -115,10 +115,10 @@ priv fn focus_shortcut_search(mut app: Editor) -> bool {
 
 priv fn open_shortcut_settings(mut app: Editor) -> bool needs { Store } {
     if editing_link(app.shell) || app.shell.sidebar == 23 { return false }
-    if app.shell.sidebar == 15 && (app.shell.field == 193 || app.shell.rule_draft != app.shell.replacements) {
+    if app.shell.sidebar == 15 && (app.shell.field == .EditReplacement || app.shell.rule_draft != app.shell.replacements) {
         return false
     }
-    if app.shell.field == 540 {
+    if app.shell.field == .CreateWorkspace {
         if app.shell.workspace_form.pending || app.docs[0].input.mark.is_some() { return false }
         // invoke may have committed the last syllable without a text-change event.
         app.shell.query = app.docs[0].input.base.text.clone()
@@ -131,7 +131,7 @@ priv fn open_shortcut_settings(mut app: Editor) -> bool needs { Store } {
     let _ = refresh_shortcuts(mut app)
     yield_shortcut_focus(mut app.shell)
     if app.shell.sidebar == 19 { let _ = close_chooser(mut app.shell) }
-    shell_command(mut app.shell, 130, 0, 0)
+    shell_command(mut app.shell, .Shortcuts, .None, .None)
 }
 
 priv struct ShortcutSelection {
@@ -190,7 +190,7 @@ priv fn cancel_shortcut_recording(mut s: Shell) -> bool {
         s.key_panel.cursor = old.panel_cursor
         s.key_panel.offset = old.panel_offset
         s.key_panel.search_origin = old.search_origin.clone()
-        if !show_field(mut s, 113, 0) { return false }
+        if !show_field(mut s, .Palette, 0) { return false }
         s.query = old.query.clone()
         s.cursor = old.cursor
         s.offset = old.offset

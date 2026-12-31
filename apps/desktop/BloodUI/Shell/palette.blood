@@ -25,139 +25,143 @@ priv fn palette_context(app: Editor) -> PaletteState {
 
 priv fn palette_actions() -> Vec<PanelRow> {
     let rows: Vec<PanelRow> = [
-        PanelRow { title: "새 문서", op: 115 },
-        PanelRow { title: "설정…", op: 109, a: 6 },
-        PanelRow { title: "키보드 단축키 보기…", op: 130 },
-        PanelRow { title: "열기…", op: 631 },
-        PanelRow { title: "새 컬렉션…", op: 116 },
-        PanelRow { title: "문서 가져오기…", op: 142 },
-        PanelRow { title: "파일 첨부…", op: 186 },
-        PanelRow { title: "이미지로 붙여넣기", op: 622 },
-        PanelRow { title: "이미지 표시 설정…", op: 621 },
-        PanelRow { title: "링크 주소 편집…", op: 148 },
-        PanelRow { title: "댓글 추가", op: 150 },
-        PanelRow { title: "단어 선택", op: 591 },
-        PanelRow { title: "문장 선택", op: 591, a: 1 },
-        PanelRow { title: "문단 선택", op: 591, a: 2 },
-        PanelRow { title: "가지 선택", op: 49, a: 1 },
-        PanelRow { title: "선택 확장", op: 591, a: 3 },
-        PanelRow { title: "선택 축소", op: 591, a: 4 },
-        PanelRow { title: "텍스트 · 개요 모드 전환", op: 592 },
-        PanelRow { title: "새 행", op: 599 },
-        PanelRow { title: "새 자식 행", op: 40, a: 3 },
-        PanelRow { title: "행 묶기", op: 40, a: 19 },
-        PanelRow { title: "행 복제", op: 40, a: 9 },
-        PanelRow { title: "행 삭제", op: 40, a: 10 },
-        PanelRow { title: "들여쓰기", op: 40, a: 12 },
-        PanelRow { title: "내어쓰기", op: 40, a: 13 },
-        PanelRow { title: "위로 이동", op: 40, a: 14 },
-        PanelRow { title: "아래로 이동", op: 40, a: 15 },
-        PanelRow { title: "접기", op: 43 },
-        PanelRow { title: "펼치기", op: 43, a: 1 },
-        PanelRow { title: "하위 행까지 접기", op: 43, a: 2 },
-        PanelRow { title: "하위 행까지 펼치기", op: 43, a: 3 },
-        PanelRow { title: "이 가지에 집중", op: 48 },
-        PanelRow { title: "줌아웃", op: 593 },
-        PanelRow { title: "한 단계 위로", op: 48, a: 1 },
-        PanelRow { title: "전체 개요 보기", op: 48, a: 2 },
-        PanelRow { title: "이 가지를 즐겨찾기에 추가", op: 600 },
-        PanelRow { title: "다른 문서로 가지 이동…", op: 183 },
-        PanelRow { title: "다른 문서로 가지 복사…", op: 184 },
-        PanelRow { title: "명령 팔레트…", op: 113 },
-        PanelRow { title: "모든 공간 검색…", op: 112 },
-        PanelRow { title: "현재 문서에서 찾기…", op: 147 },
-        PanelRow { title: "완료된 항목 숨기기", op: 590 },
-        PanelRow { title: "사이드바 가리기", op: 594 },
-        PanelRow { title: "컬렉션에서 보기", op: 595 },
-        PanelRow { title: "문서 토의 보기", op: 109, a: 7 },
-        PanelRow { title: "인박스 보기", op: 109, a: 5 },
-        PanelRow { title: "새 탭…", op: 106 },
-        PanelRow { title: "탭을 새 창으로 이동", op: 270 },
-        PanelRow { title: "닫은 탭 다시 열기", op: 272 },
-        PanelRow { title: "탭 닫기", op: 101 },
-        PanelRow { title: "이전 탭", op: 108 },
-        PanelRow { title: "다음 탭", op: 107 },
-        PanelRow { title: "탭 및 패널 목록…", op: 120 },
-        PanelRow { title: "탭을 왼쪽으로 이동", op: 274 },
-        PanelRow { title: "탭을 오른쪽으로 이동", op: 274, a: 1 },
-        PanelRow { title: "오른쪽으로 분할", op: 103 },
-        PanelRow { title: "아래로 분할", op: 103, a: 1 },
-        PanelRow { title: "왼쪽으로 분할", op: 103, a: 2 },
-        PanelRow { title: "위로 분할", op: 103, a: 3 },
-        PanelRow { title: "패널 확대 또는 복귀", op: 104 },
-        PanelRow { title: "균등 배치", op: 273 },
-        PanelRow { title: "패널 이동 및 교환…", op: 603 },
-        PanelRow { title: "방문한 탭 뒤로", op: 108, a: 1 },
-        PanelRow { title: "방문한 탭 앞으로", op: 107, a: 1 },
-        PanelRow { title: "새 개요 파일", op: 629 },
-        PanelRow { title: "문서 링크 열기", op: 233 },
-        PanelRow { title: "문서 링크 복사", op: 234 },
-        PanelRow { title: "행 링크 복사", op: 235 },
-        PanelRow { title: "저장된 버전 다시 읽기", op: 187 },
-        PanelRow { title: "이름 변경", op: 117 },
-        PanelRow { title: "저장…", op: 140 },
-        PanelRow { title: "다른 이름으로 저장…", op: 141 },
-        PanelRow { title: "다른 컬렉션으로 이동…", op: 158 },
-        PanelRow { title: "내보내기", op: 143 },
-        PanelRow { title: "UI 컴포넌트 둘러보기", op: 662 },
-        PanelRow { title: "즐겨찾기 전환", op: 110 },
-        PanelRow { title: "패널 닫기", op: 105 },
-        PanelRow { title: "동기화 설정", op: 145, a: 2 },
-        PanelRow { title: "아래에 행 추가", op: 40, a: 11 },
-        PanelRow { title: "새 창에서 함께 편집", op: 271 },
-        PanelRow { title: "이전 패널", op: 275 },
-        PanelRow { title: "다음 패널", op: 275, a: 1 },
-        PanelRow { title: "탭을 다음 패널로 이동", op: 276, a: 1 },
-        PanelRow { title: "다음 패널과 교환", op: 278, a: 1 },
-        PanelRow { title: "체크 전환", op: 42 },
-        PanelRow { title: "모두 접기", op: 43, a: 4 },
-        PanelRow { title: "모두 펼치기", op: 43, a: 5 },
-        PanelRow { title: "현재 행 선택", op: 49 },
-        PanelRow { title: "상위 행으로 이동", op: 49, a: 2 },
-        PanelRow { title: "첫 하위 행으로 이동", op: 49, a: 3 },
-        PanelRow { title: "이전 형제 행으로 이동", op: 49, a: 4 },
-        PanelRow { title: "다음 형제 행으로 이동", op: 49, a: 5 },
-        PanelRow { title: "앞에 형제 행 추가", op: 50 },
-        PanelRow { title: "뒤에 형제 행 추가", op: 50, a: 1 },
-        PanelRow { title: "가지 접기 전환", op: 51 },
-        PanelRow { title: "서식 지우기", op: 52 },
-        PanelRow { title: "코드 블록을 일반 행으로 변환", op: 53 },
-        PanelRow { title: "다음 찾기", op: 44 },
-        PanelRow { title: "이전 찾기", op: 44, a: 1 },
-        PanelRow { title: "굵게", op: 45, a: 1 },
-        PanelRow { title: "기울임", op: 45, a: 2 },
-        PanelRow { title: "취소선", op: 45, a: 4 },
-        PanelRow { title: "인라인 코드", op: 45, a: 8 },
-        PanelRow { title: "코드 언어 선택", op: 153 },
-        PanelRow { title: "동기화 일시 정지 또는 재개", op: 145 },
-        PanelRow { title: "지금 동기화", op: 145, a: 1 },
-        PanelRow { title: "서버판 따로 가져오기", op: 145, a: 3 },
-        PanelRow { title: "새로고침", op: 146 },
-        PanelRow { title: "사이드바 좌우 이동", op: 118, a: 6 },
-        PanelRow { title: "공간 패널 반대편 고정 전환", op: 118, a: 7 },
-        PanelRow { title: "사이드바 닫기", op: 109 },
-        PanelRow { title: "야간 집필 테마 전환", op: 118, a: 1 },
-        PanelRow { title: "편집기 글자 작게", op: 118, a: 2 },
-        PanelRow { title: "편집기 글자 크게", op: 118, a: 3 },
-        PanelRow { title: "본문 크기 100%", op: 118, a: 0 },
-        PanelRow { title: "편집기 글꼴과 크기 기본값", op: 129 },
-        PanelRow { title: "입력 치환 전환", op: 118, a: 8 },
-        PanelRow { title: "입력 치환 규칙 편집", op: 118, a: 9 }
+        PanelRow { title: "새 문서", op: .NewDocument },
+        PanelRow { title: "설정…", op: .Sidebar, a: .Settings, b: .ToggleTool },
+        PanelRow { title: "키보드 단축키 보기…", op: .Shortcuts },
+        PanelRow { title: "열기…", op: .ChooseFile },
+        PanelRow { title: "새 컬렉션…", op: .NewCollection },
+        PanelRow { title: "문서 가져오기…", op: .ImportOutline },
+        PanelRow { title: "파일 첨부…", op: .AttachFile },
+        PanelRow { title: "이미지로 붙여넣기", op: .PasteImage },
+        PanelRow { title: "이미지 표시 설정…", op: .ImageSettings },
+        PanelRow { title: "링크 주소 편집…", op: .EditLink },
+        PanelRow { title: "댓글 추가", op: .AddComment },
+        PanelRow { title: "단어 선택", op: .SelectText, a: .Word },
+        PanelRow { title: "문장 선택", op: .SelectText, a: .Sentence },
+        PanelRow { title: "문단 선택", op: .SelectText, a: .Paragraph },
+        PanelRow { title: "가지 선택", op: .SelectRelative, a: .Branch },
+        PanelRow { title: "선택 확장", op: .SelectText, a: .ExpandSelection },
+        PanelRow { title: "선택 축소", op: .SelectText, a: .ContractSelection },
+        PanelRow { title: "텍스트 · 개요 모드 전환", op: .OutlineMode },
+        PanelRow { title: "새 행", op: .NewRow },
+        PanelRow { title: "새 자식 행", op: .EditRow, a: .NewChild },
+        PanelRow { title: "행 묶기", op: .EditRow, a: .GroupRows },
+        PanelRow { title: "행 복제", op: .EditRow, a: .DuplicateRows },
+        PanelRow { title: "행 삭제", op: .EditRow, a: .DeleteRows },
+        PanelRow { title: "들여쓰기", op: .EditRow, a: .Indent },
+        PanelRow { title: "내어쓰기", op: .EditRow, a: .Outdent },
+        PanelRow { title: "위로 이동", op: .EditRow, a: .MoveRowsUp },
+        PanelRow { title: "아래로 이동", op: .EditRow, a: .MoveRowsDown },
+        PanelRow { title: "접기", op: .Fold, a: .Collapse },
+        PanelRow { title: "펼치기", op: .Fold, a: .Expand },
+        PanelRow { title: "하위 행까지 접기", op: .Fold, a: .CollapseBranch },
+        PanelRow { title: "하위 행까지 펼치기", op: .Fold, a: .ExpandBranch },
+        PanelRow { title: "이 가지에 집중", op: .FocusBranch, a: .FocusBranch },
+        PanelRow { title: "줌아웃", op: .FocusOut },
+        PanelRow { title: "한 단계 위로", op: .FocusBranch, a: .FocusParent },
+        PanelRow { title: "전체 개요 보기", op: .FocusBranch, a: .FocusHome },
+        PanelRow { title: "이 가지를 즐겨찾기에 추가", op: .ToggleBranchPin },
+        PanelRow { title: "다른 문서로 가지 이동…", op: .MoveBranch },
+        PanelRow { title: "다른 문서로 가지 복사…", op: .CopyBranch },
+        PanelRow { title: "명령 팔레트…", op: .Palette },
+        PanelRow { title: "모든 공간 검색…", op: .Search },
+        PanelRow { title: "현재 문서에서 찾기…", op: .Find },
+        PanelRow { title: "현재 문서에서 바꾸기…", op: .ReplaceInDocument },
+        PanelRow { title: "완료된 항목 숨기기", op: .ToggleCompleted },
+        PanelRow { title: "사이드바 가리기", op: .ToggleNavigation },
+        PanelRow { title: "컬렉션에서 보기", op: .RevealDocument },
+        PanelRow { title: "문서 토의 보기", op: .Sidebar, a: .Comments, b: .ToggleTool },
+        PanelRow { title: "인박스 보기", op: .Sidebar, a: .Inbox, b: .ToggleTool },
+        PanelRow { title: "새 탭…", op: .NewTab },
+        PanelRow { title: "탭을 새 창으로 이동", op: .DetachTab },
+        PanelRow { title: "닫은 탭 다시 열기", op: .ReopenTab },
+        PanelRow { title: "탭 닫기", op: .CloseTab },
+        PanelRow { title: "이전 탭", op: .PreviousTab, a: .TabOrder },
+        PanelRow { title: "다음 탭", op: .NextTab, a: .TabOrder },
+        PanelRow { title: "탭 및 패널 목록…", op: .TabList },
+        PanelRow { title: "탭을 왼쪽으로 이동", op: .ReorderTab, a: .Previous },
+        PanelRow { title: "탭을 오른쪽으로 이동", op: .ReorderTab, a: .Next },
+        PanelRow { title: "오른쪽으로 분할", op: .SplitPane, a: .Right },
+        PanelRow { title: "아래로 분할", op: .SplitPane, a: .Down },
+        PanelRow { title: "왼쪽으로 분할", op: .SplitPane, a: .Left },
+        PanelRow { title: "위로 분할", op: .SplitPane, a: .Up },
+        PanelRow { title: "패널 확대 또는 복귀", op: .ZoomPane },
+        PanelRow { title: "균등 배치", op: .BalancePanes },
+        PanelRow { title: "패널 이동 및 교환…", op: .PaneChoices },
+        PanelRow { title: "방문한 탭 뒤로", op: .PreviousTab, a: .VisitOrder },
+        PanelRow { title: "방문한 탭 앞으로", op: .NextTab, a: .VisitOrder },
+        PanelRow { title: "새 개요 파일", op: .NewFile },
+        PanelRow { title: "문서 링크 열기", op: .OpenLink },
+        PanelRow { title: "문서 링크 복사", op: .CopyDocumentLink },
+        PanelRow { title: "행 링크 복사", op: .CopyRowLink },
+        PanelRow { title: "저장된 버전 다시 읽기", op: .ReloadFile },
+        PanelRow { title: "이름 변경", op: .Rename },
+        PanelRow { title: "저장…", op: .Save },
+        PanelRow { title: "다른 이름으로 저장…", op: .SaveAs },
+        PanelRow { title: "다른 컬렉션으로 이동…", op: .MoveDocument },
+        PanelRow { title: "내보내기", op: .ExportOutline },
+        PanelRow { title: "UI 컴포넌트 둘러보기", op: .Gallery },
+        PanelRow { title: "즐겨찾기 전환", op: .ToggleFavorite },
+        PanelRow { title: "패널 닫기", op: .ClosePane },
+        PanelRow { title: "동기화 설정", op: .Sync, a: .ConfigureSync },
+        PanelRow { title: "아래에 행 추가", op: .EditRow, a: .NewRowBelow },
+        PanelRow { title: "새 창에서 함께 편집", op: .DuplicateWindow },
+        PanelRow { title: "이전 패널", op: .CyclePane, a: .Previous },
+        PanelRow { title: "다음 패널", op: .CyclePane, a: .Next },
+        PanelRow { title: "탭을 다음 패널로 이동", op: .MoveToPane, a: .Next },
+        PanelRow { title: "다음 패널과 교환", op: .SwapPane, a: .Next },
+        PanelRow { title: "체크 전환", op: .ToggleTask },
+        PanelRow { title: "모두 접기", op: .Fold, a: .CollapseAll },
+        PanelRow { title: "모두 펼치기", op: .Fold, a: .ExpandAll },
+        PanelRow { title: "현재 행 선택", op: .SelectRelative, a: .CurrentRow },
+        PanelRow { title: "상위 행으로 이동", op: .SelectRelative, a: .Parent },
+        PanelRow { title: "첫 하위 행으로 이동", op: .SelectRelative, a: .FirstChild },
+        PanelRow { title: "이전 형제 행으로 이동", op: .SelectRelative, a: .PreviousSibling },
+        PanelRow { title: "다음 형제 행으로 이동", op: .SelectRelative, a: .NextSibling },
+        PanelRow { title: "앞에 형제 행 추가", op: .AddSibling, a: .Before },
+        PanelRow { title: "뒤에 형제 행 추가", op: .AddSibling, a: .After },
+        PanelRow { title: "가지 접기 전환", op: .ToggleFold },
+        PanelRow { title: "서식 지우기", op: .ClearStyle },
+        PanelRow { title: "코드 블록을 일반 행으로 변환", op: .SplitCode },
+        PanelRow { title: "다음 찾기", op: .FindNext, a: .FindNext },
+        PanelRow { title: "이전 찾기", op: .FindNext, a: .FindPrevious },
+        PanelRow { title: "굵게", op: .InlineStyle, a: .Bold },
+        PanelRow { title: "기울임", op: .InlineStyle, a: .Italic },
+        PanelRow { title: "취소선", op: .InlineStyle, a: .Strikethrough },
+        PanelRow { title: "인라인 코드", op: .InlineStyle, a: .InlineCode },
+        PanelRow { title: "코드 언어 선택", op: .Languages },
+        PanelRow { title: "동기화 일시 정지 또는 재개", op: .Sync, a: .ToggleSync },
+        PanelRow { title: "지금 동기화", op: .Sync, a: .SyncNow },
+        PanelRow { title: "서버판 따로 가져오기", op: .Sync, a: .RecoverWorkspace },
+        PanelRow { title: "새로고침", op: .Refresh },
+        PanelRow { title: "사이드바 좌우 이동", op: .Setting, a: .SwapSidebar },
+        PanelRow { title: "공간 패널 반대편 고정 전환", op: .Setting, a: .ToggleSpacePin },
+        PanelRow { title: "사이드바 닫기", op: .Sidebar, a: .CloseSidebar, b: .ToggleTool },
+        PanelRow { title: "야간 집필 테마 전환", op: .Setting, a: .ToggleWriting },
+        PanelRow { title: "편집기 글자 작게", op: .Setting, a: .SmallerText },
+        PanelRow { title: "편집기 글자 크게", op: .Setting, a: .LargerText },
+        PanelRow { title: "본문 크기 100%", op: .Setting, a: .ResetSize },
+        PanelRow { title: "편집기 글꼴과 크기 기본값", op: .ResetFont },
+        PanelRow { title: "입력 치환 전환", op: .Setting, a: .ToggleReplacements },
+        PanelRow { title: "입력 치환 규칙 편집", op: .Setting, a: .EditReplacements }
     ]
-    let directions = ["오른쪽", "아래", "왼쪽", "위"]
-    for i in 0..directions.len() {
-        let label = directions[i]
-        rows.push(PanelRow { title: "$label 패널에 초점", op: 596, a: i })
-        rows.push(PanelRow { title: "${label}로 패널 이동", op: 597, a: i })
-        rows.push(PanelRow { title: "${label}로 크기 조절", op: 598, a: i })
+    for (direction, label) in [(CommandArg.Right, "오른쪽"), (.Down, "아래"), (.Left, "왼쪽"), (.Up, "위")] {
+        rows.push(PanelRow { title: "$label 패널에 초점", op: .FocusDirection, a: direction })
+        rows.push(PanelRow { title: "${label}로 패널 이동", op: .MoveDirection, a: direction })
+        rows.push(PanelRow { title: "${label}로 크기 조절", op: .ResizeDirection, a: direction })
     }
-    let styles = ["본문", "제목 1", "제목 2", "제목 3", "제목 4", "제목 5", "제목 6",
-                  "인용", "번호 목록", "할 일", "완료", "코드 블록"]
-    for i in 0..styles.len() { rows.push(PanelRow { title: "서식   ${styles[i]}", op: 41, a: i }) }
-    for i in 1..=10 {
-        if i != 5 && i != 6 && i != 7 { rows.push(PanelRow { title: "${side_title(i)} 보기", op: 109, a: i }) }
+    for (style, label) in [
+        (CommandArg.Body, "본문"), (.Heading1, "제목 1"), (.Heading2, "제목 2"), (.Heading3, "제목 3"),
+        (.Heading4, "제목 4"), (.Heading5, "제목 5"), (.Heading6, "제목 6"), (.Quote, "인용"),
+        (.NumberedList, "번호 목록"), (.Task, "할 일"), (.CompletedTask, "완료"), (.CodeBlock, "코드 블록")
+    ] {
+        rows.push(PanelRow { title: "서식   $label", op: .SetStyle, a: style })
     }
-    rows.push(PanelRow { title: side_title(17), op: 109, a: 17 })
+    for tool in [CommandArg.Spaces, .Favorites, .Search, .Organizations, .Sharing, .Publishing, .Workspace, .Readers] {
+        let label = side_title(sidebar_tool(tool))
+        let title = if tool == .Readers { label.clone() } else { "$label 보기" }
+        rows.push(PanelRow { title: move title, op: .Sidebar, a: tool, b: .ToggleTool })
+    }
     rows
 }
 
@@ -171,14 +175,14 @@ priv fn palette_matches(s: Shell) -> Vec<PanelRow> {
     let .Some(first) = actions.try_remove(0) else { return prefix }
     if (try actions.insert(3, move first)) is .Err(_) { return prefix }
     for row in move actions {
-        if (row.op == 115 || row.op == 142) && !s.file && !can_create_entry(s, 115, import_folder(s)) { continue }
-        if row.op == 116 && !can_create_entry(s, 116, 0) { continue }
-        if row.op == 113 || (row.op == 621 && !s.palette.image) || (row.op == 148 && !s.palette.link) { continue }
-        if row.op == 622 && (!s.palette.attach || !s.palette.paste) { continue }
-        if row.op == 186 && !s.palette.attach { continue }
-        if row.op == 272 && s.closed_tabs.is_empty() && s.closed.is_empty() { continue }
-        if !s.catalog.synced && (row.op == 145 || (row.op >= 233 && row.op <= 235)) { continue }
-        if row.op == 117 { row.a = s.catalog.selected }
+        if (row.op == .NewDocument || row.op == .ImportOutline) && !s.file && !can_create_entry(s, .NewDocument, import_folder(s)) { continue }
+        if row.op == .NewCollection && !can_create_entry(s, .NewCollection, 0) { continue }
+        if row.op == .Palette || (row.op == .ImageSettings && !s.palette.image) || (row.op == .EditLink && !s.palette.link) { continue }
+        if row.op == .PasteImage && (!s.palette.attach || !s.palette.paste) { continue }
+        if row.op == .AttachFile && !s.palette.attach { continue }
+        if row.op == .ReopenTab && s.closed_tabs.is_empty() && s.closed.is_empty() { continue }
+        if !s.catalog.synced && (row.op == .Sync || is_link_op(row.op)) { continue }
+        if row.op == .Rename { row.a = value_arg(s.catalog.selected) }
         let text = std.text.lower(row.title).replace(" ", "")
         if text.starts_with(phrase) { prefix.push(move row); continue }
         let matched = for word in words {
@@ -196,7 +200,7 @@ priv fn palette_matches(s: Shell) -> Vec<PanelRow> {
         if found { details.push(move row) }
     }
     if reopen_action(s) is .Some(action) && action.title.replace(" ", "").contains(phrase) {
-        prefix.push(PanelRow { title: action.title.clone(), op: 272 })
+        prefix.push(PanelRow { title: action.title.clone(), op: .ReopenTab })
     }
     for row in move rest { prefix.push(move row) }
     for row in move details { prefix.push(move row) }
@@ -208,7 +212,7 @@ priv fn shell_choices(s: Shell) -> Vec<PanelRow> {
     let rows = Vec.new<PanelRow>()
     if s.sidebar == 3 {
         for item in s.results {
-            rows.push(PanelRow { title: item.name.clone(), op: if item.kind == 3 { 149 } else { 100 }, a: item.id })
+            rows.push(PanelRow { title: item.name.clone(), op: if item.kind == 3 { .OpenFile } else { .OpenDocument }, a: value_arg(item.id) })
         }
     }
     rows

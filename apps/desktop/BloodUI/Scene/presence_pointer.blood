@@ -3,7 +3,7 @@ namespace outline
 // AppKit samples in view coordinates once per poll. Keep coordinates local:
 // a peer only receives a text position in a visible, committed row.
 priv fn pointer_location(mut selection: LocalSelection, app: Editor, e: Event) {
-    if e.b != 1 || !app.focused || selection.composing || app.active == 0 ||
+    if e.option != .PointerActive || !app.focused || selection.composing || app.active == 0 ||
        !inside(app, e.x, e.y) || app.layout.lines.is_empty() { return }
     let y = e.y - app.bounds.y + app.scroll
     let i = fragment_at_y(app.layout, y)

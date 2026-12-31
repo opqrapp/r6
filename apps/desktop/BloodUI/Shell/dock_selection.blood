@@ -40,7 +40,7 @@ priv fn cache_tools(mut s: Shell) {
 priv fn prompt_uses_sidebar(s: Shell) -> bool {
     if !has_prompt_bar(s) { return false }
     match s.field {
-        141 | 147 | 148 | 157 | 158 | 187 | 251 => false
+        .SaveAs | .Find | .EditLink | .NewPage | .MoveDocument | .ReloadFile | .SwitchServer => false
         _ => true
     }
 }
@@ -113,17 +113,21 @@ priv fn toggle_columns(mut s: Shell) -> bool {
                    else if s.dock.main.active != 0 { s.dock.main.active }
                    else if s.dock.other.active != 0 { s.dock.other.active }
                    else { s.last_tool }
-    if selected == 3 && !has_prompt_bar(s) { return show_field(mut s, 112, 0) }
+    if selected == 3 && !has_prompt_bar(s) { return show_field(mut s, .Search, 0) }
     focus_tool(mut s, selected)
     true
 }
 
-priv fn rail_action(s: Shell, mode: u64, action: u64) -> u64 {
-    if mode == 6 && action == 0 && tool_visible(s, 6) { 2 } else { action }
+priv fn rail_action(s: Shell, mode: u64, action: CommandArg) -> CommandArg {
+    if mode == 6 && action == .ToggleTool && tool_visible(s, 6) { .HideTool }
+    else { action }
 }
 
-priv fn toggle_tool(mut s: Shell, mode: u64, action: u64) -> bool {
-    let .Some(command) = dock_action(action) else { return false }
+priv fn toggle_tool(mut s: Shell, mode: u64, action: CommandArg) -> bool {
+    match action {
+        .ShowTool | .HideTool | .ToggleTool | .RestoreTool => {}
+        _ => return false
+    }
     if !is_dock_tool(mode) {
         match mode {
             0 | 7 | 8 | 9 | 10 | 17 => {}
@@ -132,7 +136,7 @@ priv fn toggle_tool(mut s: Shell, mode: u64, action: u64) -> bool {
     }
     let target = if mode == 0 { s.sidebar } else { mode }
     let visible = if is_dock_tool(target) { tool_visible(s, target) } else { s.sidebar == target }
-    let closing = command == .Close || (command == .Toggle && visible)
+    let closing = action == .HideTool || (action == .ToggleTool && visible)
     let keep = has_prompt_bar(s)
     if keep && !is_dock_tool(target) { return false }
     if !keep {
@@ -146,7 +150,7 @@ priv fn toggle_tool(mut s: Shell, mode: u64, action: u64) -> bool {
         return true
     }
     let other = s.dock.other.icons.contains(target)
-    if command == .Restore {
+    if action == .RestoreTool {
         if other {
             if !restore_group(mut s.dock.other) { return false }
             s.dock.focus = s.dock.other.active
@@ -171,7 +175,7 @@ priv fn toggle_tool(mut s: Shell, mode: u64, action: u64) -> bool {
         }
         return true
     }
-    if target == 3 && !keep { return show_field(mut s, 112, 0) }
+    if target == 3 && !keep { return show_field(mut s, .Search, 0) }
     focus_tool(mut s, target)
     true
 }
@@ -186,7 +190,7 @@ priv fn end_search_tool(mut s: Shell) -> bool {
         focus_tool(mut s, prior)
         return true
     }
-    toggle_tool(mut s, 3, 2)
+    toggle_tool(mut s, 3, .HideTool)
 }
 
 priv fn toggle_pin(mut s: Shell) -> bool {

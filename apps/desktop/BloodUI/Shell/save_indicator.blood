@@ -26,5 +26,5 @@ priv fn save_button(mut f: ShellFrame, state: SaveIndicator, rect: Box) {
     let red = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
     let color = if state.failed { red } else if over_control(f, rect) { INK } else { SECONDARY }
     symbol(mut f, rect, icon, 16.0, color)
-    part(mut f, Hit { rect, op: 140 }, title, BUTTON, false, state.writable)
+    part(mut f, Hit { rect, op: .Save }, title, BUTTON, false, state.writable)
 }

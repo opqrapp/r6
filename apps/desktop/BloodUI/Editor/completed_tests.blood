@@ -10,7 +10,7 @@ test "completed filter preserves hidden branches through IME, undo and clipboard
     assert !insert_input(mut doc.input, "수정", Span { start: 1, len: 3 })
     assert enter_branches(mut doc.input)
     assert plain_rows(doc) == "회의"
-    assert !edit_branches(mut doc.input, 10)
+    assert !edit_branches(mut doc.input, .DeleteRows)
     assert leave_branches(mut doc.input, false)
     assert mark_input(mut doc.input, "설", caret_at(1), caret_at(u64.MAX))
     assert !set_completed_filter(mut doc.input, false)
@@ -25,11 +25,11 @@ test "completed filter preserves hidden branches through IME, undo and clipboard
 test "completed filter leaves an immutable empty projection and reveals search hits" {
     let s = branch_sample()
     s.saved.tree.rows[0].style = 9
-    assert focus_selection(mut s, 0)
+    assert focus_selection(mut s, .FocusBranch)
     assert set_completed_filter(mut s, true)
-    assert edit_command(mut s, 42, 0, 0, "")
+    assert edit_command(mut s, .ToggleTask, .None, .None, "")
     assert s.base.filtered_empty && s.base.text.is_empty() && s.saved.tree.rows.len() == 5
-    assert !edit_command(mut s, 40, 10, 0, "")
+    assert !edit_command(mut s, .EditRow, .DeleteRows, .None, "")
     assert !insert_input(mut s, "편집", caret_at(0))
     assert history_step(mut s, false) && s.base.text == "회의\n참석자"
     assert history_step(mut s, true) && s.base.filtered_empty
@@ -48,7 +48,7 @@ test "completed filter remains local to one split and persists by tab identity" 
         app.width = 1200.0
         reflow(mut app)
         let first = current_tab(app.shell)
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         let second = current_tab(app.shell)
         assert set_completed_filter(mut app.docs[1].input, true)
@@ -68,7 +68,7 @@ test "completed filter keeps markdown completion a single undoable step" {
     let s = branch_sample()
     s.markdown = true
     assert set_completed_filter(mut s, true)
-    assert move_input(mut s, units(s.base.text) - 3, 0)
+    assert move_input(mut s, units(s.base.text) - 3, .MoveCaret)
     assert insert_input(mut s, "[x]", caret_at(u64.MAX))
     assert markdown_input(mut s, " ", caret_at(u64.MAX))
     assert !s.base.text.contains("금요일")
@@ -78,7 +78,7 @@ test "completed filter keeps markdown completion a single undoable step" {
 
 test "completed filter supports Command-Return without splitting selected text" {
     let s = branch_sample()
-    assert move_input(mut s, 1, 1)
+    assert move_input(mut s, 1, .ExtendSelection)
     assert new_outline_row(mut s, false)
     assert s.base.text.starts_with("회의\n\n참석자")
     assert s.saved.tree.rows[1].depth == 1

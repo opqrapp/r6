@@ -15,3 +15,9 @@ check_blood_basenames() {
         error("Blood 파일 이름이 중복됩니다: " + join(", "))
     ' "$@"
 }
+
+stage_command_codes() {
+    local src=$1 stage=$2
+    awk -f "$src/command_codes.awk" "$src/Native/CommandCodes.h" > "$stage/command_codes.generated.blood"
+    awk -v store=1 -f "$src/command_codes.awk" "$src/Native/StoreCodes.h" > "$stage/store_codes.generated.blood"
+}

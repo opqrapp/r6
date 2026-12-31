@@ -1,0 +1,21 @@
+namespace outline
+
+test "dynamic host requests use their command code" {
+    let ops: Vec<CommandOp> = [.ImportOutline, .ReplaceFile, .ChooseFile, .NewFile, .PasteImage, .AgentToken, .PublicationPassword]
+    for op in ops { assert host_effect_code(command_effect(op)) == command_code(op) }
+    assert host_effect_code(.AttachmentMenu) == 205
+    assert host_effect_code(.CopyImage) == 206
+    assert host_effect_code(.SaveAttachment) == 207
+}
+
+test "server choices stay typed until the native restart request" {
+    let app = empty_editor()
+    assert !request_server_restart(mut app, .None)
+    assert app.effect == .Idle
+    assert request_server_restart(mut app, .Beta) && app.payload == "1"
+    assert request_server_restart(mut app, .Production) && app.payload == "2"
+    app.shell.field = .SwitchServer
+    app.shell.pending_server = .Beta
+    dismiss_field(mut app.shell)
+    assert app.shell.pending_server == .None
+}

@@ -5,9 +5,9 @@ test "shortcut panel control messages validate actions and arguments" {
     for action in actions {
         let index = if action == .Group { 4u64 } else { 0u64 }
         let hit = shortcut_panel_hit(area(1.0, 2.0, 3.0, 4.0), action, index)
-        assert hit.op == 269 && hit.a == index && shortcut_panel_action(hit.b) == .Some(action)
+        assert hit.op == .ShortcutOptions && hit.a == value_arg(index) && shortcut_panel_action(hit.b) == .Some(action)
     }
-    assert shortcut_panel_action(22).is_none() && shortcut_panel_action(35).is_none()
+    assert shortcut_panel_action(.DismissShortcutMenu).is_none() && shortcut_panel_action(.Invalid(35)).is_none()
 }
 
 test "the shortcut rail opens its own resizable column in either orientation" {
@@ -15,8 +15,8 @@ test "the shortcut rail opens its own resizable column in either orientation" {
         let s = shell_fixture()
         s.left = left
         let before = pane_bounds(s, 1100.0, 700.0)
-        assert shell_command(mut s, 109, SHORTCUT_TOOL, 0)
-        assert shell_command(mut s, 125, 264, 1)
+        assert shell_command(mut s, .Sidebar, .ShortcutsTool, .ToggleTool)
+        assert shell_command(mut s, .ResizeSidebar, .Value(264), .OtherDock)
         let frame = shell_frame(s, 1100.0, 700.0)
         let rect = shortcut_panel_rect(s, 1100.0, 700.0)
         assert frame.tools.len() == 2 && !overlay_mode(s) && rect.w == 264.0
@@ -24,7 +24,7 @@ test "the shortcut rail opens its own resizable column in either orientation" {
         let body = pane_bounds(s, 1100.0, 700.0)
         assert body.w == before.w - rect.w && body.y == before.y
         assert pane_bounds(s, 490.0, 300.0).w == 320.0
-        assert toggle_tool(mut s, SHORTCUT_TOOL, 2)
+        assert toggle_tool(mut s, SHORTCUT_TOOL, .HideTool)
         let after = pane_bounds(s, 1100.0, 700.0)
         assert s.sidebar == 1 && !tool_visible(s, SHORTCUT_TOOL)
         assert after.x == before.x && after.w == before.w
@@ -49,13 +49,13 @@ test "the recorder ends a typing group but a passive shortcut panel does not" {
 
 test "narrow windows reveal the requested explorer or search input instead of focusing it offscreen" {
     provide { GlyphMeasure } {
-        for op in [112u64, 115] {
+        for op in [CommandOp.Search, .NewDocument] {
             let app = window_editor()
             app.width = 630.0
             focus_tool(mut app.shell, SHORTCUT_TOOL)
             reflow(mut app)
             assert tool_rect(shell_frame(app.shell, app.width, app.height), 1).is_none()
-            let target = name_target(app.shell, op, 0, 0)
+            let target = name_target(app.shell, op, 0, false)
             assert show_field(mut app.shell, op, target)
             reflow(mut app)
             assert shortcut_panel_rect(app.shell, app.width, app.height).w == 0.0
@@ -70,14 +70,14 @@ test "a narrow chooser borrows the only column without changing the saved dock" 
         let s = shortcut_table_fixture()
         s.left = left
         let layout = std.json.encode(s.dock)
-        begin_chooser(mut s, 19, [PanelRow { title: "다른 문서", op: 184, a: 3, b: 2 }])
+        begin_chooser(mut s, 19, [PanelRow { title: "다른 문서", op: .CopyBranch, a: .Value(3), b: .Value(2) }])
         assert shortcut_panel_rect(s, 630.0, 600.0).w == 0.0
         assert tool_rect(shell_frame(s, 630.0, 600.0), 19).is_some()
         assert close_chooser(mut s) && s.sidebar == SHORTCUT_TOOL
         assert shortcut_panel_rect(s, 630.0, 600.0).w > 0.0
         assert std.json.encode(s.dock) == layout
         for tool in [7u64, 8] {
-            assert toggle_tool(mut s, tool, 0)
+            assert toggle_tool(mut s, tool, .ToggleTool)
             assert tool_rect(shell_frame(s, 630.0, 600.0), tool).is_some()
         }
     }
@@ -106,7 +106,7 @@ test "a click after scrolling the body during shortcut search lands on the displ
         let target = hit(app.others[0].layout, 120.0, offset + 80.0)
         leave_shortcut_by_pointer(mut app)
         assert app.scroll == offset && app.active == 1 && offset > 0.0
-        assert pointer_down(mut app, marker_event(20, 0, rect.x + 120.0, rect.y + 80.0))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, rect.x + 120.0, rect.y + 80.0))
         assert app.docs[1].input.saved.selection.span == caret_at(target)
     }
 }
@@ -118,7 +118,7 @@ test "the discussion menu stays checked when its column changes sides" {
     assert main_menu_state(app) & 4 != 0
     app.shell.left = false
     assert main_menu_state(app) & 4 != 0
-    assert toggle_tool(mut app.shell, 7, 0)
+    assert toggle_tool(mut app.shell, 7, .ToggleTool)
     assert tool_visible(app.shell, SHORTCUT_TOOL) && main_menu_state(app) & 4 == 0
 }
 
@@ -129,7 +129,7 @@ test "panel clicks commit Hangul in the document or shortcut search only for the
         assert install_shortcuts(mut app, shortcut_fixture(false), Store.shortcut_revision())
         mark(mut app, 1000, "한")
         let panel = shortcut_panel_rect(app.shell, app.width, app.height)
-        let close = marker_event(20, 0, panel.x + panel.w - 20.0, panel.y + 20.0)
+        let close = marker_event(.MouseDown, 0, panel.x + panel.w - 20.0, panel.y + 20.0)
         assert finish_shortcut_click(mut app, close)
         assert body(app) == "한" && app.docs[1].input.mark.is_none()
         assert focus_shortcut_search(mut app)
@@ -140,13 +140,13 @@ test "panel clicks commit Hangul in the document or shortcut search only for the
         assert app.shell.key_filter == "굵게"
         let frame = shell_frame(app.shell, app.width, app.height)
         let row = for p in frame.parts {
-            if p.op == 269 && p.b == 2 { break marker_event(20, 0, p.x + 60.0, p.y + 5.0) }
+            if p.op == .ShortcutOptions && p.b == .SelectShortcut { break marker_event(.MouseDown, 0, p.x + 60.0, p.y + 5.0) }
         } else { close }
         assert row.y != close.y
         assert mark_input(mut app.docs[0].input, "없음", caret_at(2), caret_at(2))
         assert !finish_shortcut_click(mut app, row)
         assert app.shell.key_filter == "굵게없음" && app.shell.key_results.is_empty()
-        app.shell.field = 112
+        app.shell.field = .Search
         assert mark_input(mut app.docs[0].input, "한", caret_at(1), caret_at(4))
         assert !finish_shortcut_click(mut app, close)
         assert app.docs[0].input.mark.is_some()
@@ -155,7 +155,7 @@ test "panel clicks commit Hangul in the document or shortcut search only for the
 
 test "opening and browsing shortcuts leaves comment and reply prompts intact" {
     provide { Store, GlyphMeasure } {
-        for field in [150u64, 151] {
+        for field in [CommandOp.AddComment, .Reply] {
             let app = empty_editor()
             app.width = 1100.0
             app.shell.left = true
@@ -173,28 +173,28 @@ test "opening and browsing shortcuts leaves comment and reply prompts intact" {
             for p in frame.parts {
                 if p.group != SHORTCUT_CONTROLS { continue }
                 if p.label == "먼저 위 입력을 마쳐 주세요." { notice = true }
-                if p.op == 262 && p.a == index { change = true }
+                if p.op == .ChangeShortcut && p.a == value_arg(index) { change = true }
                 if shortcut_needs_input(p.op, p.b) { assert !p.enabled }
             }
             assert notice && change
             for hit in frame.hits { assert !shortcut_needs_input(hit.op, hit.b) }
-            assert !shortcut_action(mut app, 260, 0, 0)
-            assert !shortcut_action(mut app, 262, index, 0)
-            assert !shortcut_action(mut app, 269, 0, 3)
+            assert !shortcut_action(mut app, .FilterShortcuts, 0, .None)
+            assert !shortcut_action(mut app, .ChangeShortcut, index, .None)
+            assert !shortcut_action(mut app, .ShortcutOptions, 0, .RecordSearch)
             assert !app.shell.recording && app.shell.key_filter == "@command:search.open"
-            assert shortcut_action(mut app, 269, index, 10)
+            assert shortcut_action(mut app, .ShortcutOptions, index, .MatchingShortcuts)
             assert !app.shell.key_filter.is_empty()
-            assert shortcut_action(mut app, 269, 0, 0) && app.shell.key_filter.is_empty()
-            assert shortcut_action(mut app, 269, 0, 1) && app.shell.key_filter == "@source:user"
-            assert shortcut_action(mut app, 269, 0, 0) && app.shell.key_filter.is_empty()
+            assert shortcut_action(mut app, .ShortcutOptions, 0, .AllShortcuts) && app.shell.key_filter.is_empty()
+            assert shortcut_action(mut app, .ShortcutOptions, 0, .UserShortcuts) && app.shell.key_filter == "@source:user"
+            assert shortcut_action(mut app, .ShortcutOptions, 0, .AllShortcuts) && app.shell.key_filter.is_empty()
             assert app.shell.field == field && app.shell.query == "작성 중인 글"
             assert shortcut_panel_command(mut app, .AllGroups, 0)
-            assert toggle_tool(mut app.shell, SHORTCUT_TOOL, 2)
+            assert toggle_tool(mut app.shell, SHORTCUT_TOOL, .HideTool)
             assert !tool_visible(app.shell, SHORTCUT_TOOL) && app.shell.field == field
             assert app.shell.target == 42 && app.shell.query == "작성 중인 글"
             dismiss_field(mut app.shell)
             assert open_shortcut_settings(mut app)
-            assert shortcut_action(mut app, 260, 0, 0)
+            assert shortcut_action(mut app, .FilterShortcuts, 0, .None)
         }
     }
 }
@@ -215,10 +215,10 @@ test "shortcuts suspend workspace creation with its last committed syllable and 
         assert finish_active(mut app)
         app.shell.workspace_form.pending = true
         assert !open_shortcut_settings(mut app)
-        assert app.shell.field == 540 && !tool_visible(app.shell, SHORTCUT_TOOL)
+        assert app.shell.field == .CreateWorkspace && !tool_visible(app.shell, SHORTCUT_TOOL)
         app.shell.workspace_form.pending = false
         assert open_shortcut_settings(mut app)
-        assert tool_visible(app.shell, SHORTCUT_TOOL) && app.shell.field == 0
+        assert tool_visible(app.shell, SHORTCUT_TOOL) && app.shell.field == .Idle
         assert app.shell.sidebar == SHORTCUT_TOOL && tool_visible(app.shell, 1) && app.shell.cursor == 2
         assert open_workspace_form(mut app.shell, workspace_form_fixture(), 0)
         assert app.shell.query == "세미나" && app.shell.target == 83
@@ -229,17 +229,17 @@ test "shortcuts leave unsaved replacement rules, link input and transfer review 
     provide { Store } {
         let app = empty_editor()
         app.shell = shell_fixture()
-        assert replacement_setting(mut app.shell, 9, 0)
-        assert replacement_setting(mut app.shell, 10, 0)
+        assert replacement_setting(mut app.shell, .EditReplacements, 0)
+        assert replacement_setting(mut app.shell, .ToggleRule, 0)
         assert !open_shortcut_settings(mut app)
         assert app.shell.sidebar == 15 && app.shell.rule_draft != app.shell.replacements
-        assert replacement_setting(mut app.shell, 10, 0)
-        assert replacement_setting(mut app.shell, 13, 0)
+        assert replacement_setting(mut app.shell, .ToggleRule, 0)
+        assert replacement_setting(mut app.shell, .AddRule, 0)
         app.shell.query = "치환"
         assert !open_shortcut_settings(mut app)
-        assert app.shell.field == 193 && app.shell.query == "치환"
+        assert app.shell.field == .EditReplacement && app.shell.query == "치환"
         leave_modal(mut app.shell)
-        start_prompt(mut app.shell, 148, 0, "웹 주소", "https://example.org")
+        start_prompt(mut app.shell, .EditLink, 0, "웹 주소", "https://example.org")
         app.shell.format.link = .Some(LinkAnchor {
             rect: area(0.0, 0.0, 1.0, 1.0), tab: 1, span: caret_at(0), removable: false
         })
@@ -263,7 +263,7 @@ test "shortcut conditions follow dock placement and the visible search tool" {
         assert matched_when(visible, when_context(shortcut_event(app, ShortcutStroke {}), false))
         app.shell.left = false
         assert matched_when(visible, when_context(shortcut_event(app, ShortcutStroke {}), false))
-        assert toggle_tool(mut app.shell, SHORTCUT_TOOL, 2)
+        assert toggle_tool(mut app.shell, SHORTCUT_TOOL, .HideTool)
         let search = "searchViewletVisible && activeViewlet == search"
         assert matched_when(search, when_context(shortcut_event(app, ShortcutStroke {}), false))
         focus_tool(mut app.shell, SHORTCUT_TOOL)

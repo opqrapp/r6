@@ -49,19 +49,19 @@ static NSString *const nightKey = @"r6.nightTheme";
     uint64_t mode = [modes indexOfObject:[defaults stringForKey:modeKey] ?: @"system"];
     BOOL writing = [defaults boolForKey:nightKey];
     if (mode > 2) mode = 0;
-    BOOL gallery = hg_query(handle, 74) == 1;
+    BOOL gallery = hg_query(handle, HGGalleryActive) == 1;
 #ifndef R6_RELEASE
     gallery = gallery || dp_find_example_active();
 #endif
-    BOOL changed = !gallery && hg_query(handle, 71) == 1;
+    BOOL changed = !gallery && hg_query(handle, HGThemeChanged) == 1;
     if (gallery) {
-        mode = hg_query(handle, 70);
-        writing = hg_query(handle, 72) == 1;
+        mode = hg_query(handle, HGThemeMode);
+        writing = hg_query(handle, HGWritingMode) == 1;
     }
     if (changed) {
-        mode = hg_query(handle, 70);
+        mode = hg_query(handle, HGThemeMode);
         if (mode > 2) return;
-        writing = hg_query(handle, 72) == 1;
+        writing = hg_query(handle, HGWritingMode) == 1;
         [defaults setObject:modes[mode] forKey:modeKey];
         [defaults setBool:writing forKey:nightKey];
     }

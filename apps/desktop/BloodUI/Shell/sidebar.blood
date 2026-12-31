@@ -45,7 +45,7 @@ priv fn side_header(mut f: ShellFrame, s: Shell, r: Box, mode: u64) -> f64 {
     dock_title(mut f, s, mode, header)
     let y = r.y + header.h
     if mode == 3 { return find_header(mut f, s, r, y) }
-    if mode == 11 && s.field == 113 {
+    if mode == 11 && s.field == .Palette {
         search_field(mut f, area(r.x + 12.0, y, r.w - 24.0, 36.0), true, "")
         return y + 46.0
     }
@@ -91,7 +91,7 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
         side_hint(mut f, r, text)
         return
     }
-    let keyboard = (mode == 3 && s.field == 112) || (mode == 11 && s.field == 113)
+    let keyboard = (mode == 3 && s.field == .Search) || (mode == 11 && s.field == .Palette)
     let cursor = std.num.min(s.cursor, rows.len() - 1)
     let palette = mode == 11
     let keys = if palette { effective_keys(s) } else { [] }
@@ -107,8 +107,8 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
         if y + line > r.y + r.h { break }
         let rect = area(r.x, y, r.w, line)
         let selected = keyboard && cursor == i
-        if row.op != 0 { document_card(mut f, rect, selected, false) }
-        let heading = (mode == 17 || mode == 10 || mode == 4) && row.detail.is_empty() && row.op == 0
+        if row.op != .Idle { document_card(mut f, rect, selected, false) }
+        let heading = (mode == 17 || mode == 10 || mode == 4) && row.detail.is_empty() && row.op == .Idle
         let color = if selected { BROWSE_SELECTED } else if heading { BROWSE_NOTE } else { BROWSE_INK }
         let label = if row.detail.is_empty() { area(r.x + PANEL_TEXT_X, y, r.w - 2.0 * PANEL_TEXT_X, line) }
                     else { document_title_box(rect) }
@@ -123,7 +123,7 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
         if !row.detail.is_empty() {
             caption(mut f, document_body_box(rect), row.detail, PANEL_BODY_SIZE, BROWSE_NOTE, false, false)
         }
-        if row.op != 0 {
+        if row.op != .Idle {
             let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
             part(mut f, hit, row.title, BUTTON, selected, true)
         }
@@ -146,7 +146,7 @@ priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {
         4 => {
             let rows = Vec.new<PanelRow>()
             for row in s.organizations {
-                if row.op != 154 { rows.push(row.clone()) }
+                if row.op != .NewOrganization { rows.push(row.clone()) }
             }
             panel_list(mut f, s, r, rows, mode)
         }

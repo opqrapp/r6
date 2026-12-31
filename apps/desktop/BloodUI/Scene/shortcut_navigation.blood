@@ -4,7 +4,7 @@ namespace outline
 pub fn shortcut_table_focused(h: u64) -> bool {
     std.hot.try_with_box<Editor, bool>(h) { app =>
         app.ready && tool_visible(app.shell, SHORTCUT_TOOL) && app.shell.key_panel.list_focus &&
-        app.shell.field == 0 && !app.shell.recording && !app.shell.controls.active
+        app.shell.field == .Idle && !app.shell.recording && !app.shell.controls.active
     } ?? false
 }
 
@@ -102,14 +102,14 @@ priv fn step_shortcut(mut s: Shell, body: Box, step: ShortcutStep) {
 }
 
 priv fn shortcut_step(e: Event) -> Option<ShortcutStep> {
-    if e.op == 23 && e.a == 0 { return .Some(.Up) }
-    if e.op == 23 && e.a == 1 { return .Some(.Down) }
-    if e.op != 14 { return .None }
-    match e.a {
-        2 => .Some(.First)
-        3 => .Some(.Last)
-        6 => .Some(.PageUp)
-        7 => .Some(.PageDown)
+    if e.op == .VisualMove && e.arg == .VisualUp { return .Some(.Up) }
+    if e.op == .VisualMove && e.arg == .VisualDown { return .Some(.Down) }
+    if e.op != .Move { return .None }
+    match e.arg {
+        .MoveDocumentStart => .Some(.First)
+        .MoveDocumentEnd => .Some(.Last)
+        .MovePageUp => .Some(.PageUp)
+        .MovePageDown => .Some(.PageDown)
         _ => .None
     }
 }
@@ -125,49 +125,47 @@ priv fn shortcut_result_available(s: Shell) -> bool {
 
 priv fn shortcut_navigation(mut app: Editor, e: Event, text: str = "") -> Option<bool> needs { Store, GlyphMeasure } {
     if !tool_visible(app.shell, SHORTCUT_TOOL) || app.docs[app.active].input.mark.is_some() { return .None }
-    if e.op == 36 { return .Some(open_shortcut_menu(mut app, e)) }
-    let search = app.shell.field == 260
+    if e.op == .ContextMenu { return .Some(open_shortcut_menu(mut app, e)) }
+    let search = app.shell.field == .FilterShortcuts
     if !app.shell.recording && !search && !app.shell.key_panel.list_focus { return .None }
     if app.shell.recording {
-        if e.op == 5 { return .Some(invoke(mut app, 132, 0, 0, "")) }
+        if e.op == .Cancel { return .Some(invoke(mut app, .CancelShortcut, .None, .None, "")) }
     } else if search {
-        if e.op == 5 || e.op == 8 { return .Some(invoke(mut app, 128, 0, 0, "")) }
+        if e.op == .Cancel || e.op == .Newline { return .Some(invoke(mut app, .Submit, .None, .None, "")) }
         if shortcut_step(e) == .Some(.Up) { return .Some(true) }
-        let command_down = e.op == 35 && e.a == 1 && text == "\u{f701}"
-        if e.op != 24 && shortcut_step(e) != .Some(.Down) && !command_down { return .None }
+        let command_down = e.op == .KeyStroke && e.a == 1 && text == "\u{f701}"
+        if e.op != .Tab && shortcut_step(e) != .Some(.Down) && !command_down { return .None }
         if !shortcut_result_available(app.shell) { return .Some(true) }
-        if !invoke(mut app, 128, 0, 0, "") { return .Some(true) }
+        if !invoke(mut app, .Submit, .None, .None, "") { return .Some(true) }
         let body = shortcut_body(app)
         step_shortcut(mut app.shell, body, .First)
         app.shell.key_panel.list_focus = app.shell.key_selected
         reflow(mut app)
         return .Some(true)
     } else {
-        if e.op == 5 {
+        if e.op == .Cancel {
             yield_shortcut_focus(mut app.shell)
             reflow(mut app)
             return .Some(true)
         }
-        if e.op == 24 { return .Some(invoke(mut app, 260, 0, 0, "")) }
+        if e.op == .Tab { return .Some(invoke(mut app, .FilterShortcuts, .None, .None, "")) }
         if shortcut_step(e) is .Some(step) {
             let body = shortcut_body(app)
             step_shortcut(mut app.shell, body, step)
             reflow(mut app)
             return .Some(true)
         }
-        if e.op == 8 && e.a == 0 && app.shell.key_selected &&
+        if e.op == .Newline && e.arg == .None && app.shell.key_selected &&
            shortcut_line_index(shortcut_lines(app.shell), app.shell.key_panel.cursor).is_some() {
             let index = app.shell.key_results[app.shell.key_panel.cursor]
             if !app.shell.key_items[index].fixed && !app.shell.key_items[index].chord {
-                return .Some(invoke(mut app, 262, index, 0, ""))
+                return .Some(invoke(mut app, .ChangeShortcut, value_arg(index), .None, ""))
             }
         }
     }
     // Rich, row and image paste can arrive separately from ordinary text paste.
-    if e.op == 56 || e.op == 57 || e.op == 58 || e.op == 622 { return .Some(false) }
+    if e.op == .PasteRich || e.op == .DeleteRows || e.op == .PasteRows || e.op == .PasteImage { return .Some(false) }
     // Native text actions, including IME start, must not edit the document behind the list.
-    match e.op {
-        1 | 2 | 3 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 23 | 24 | 25 | 26 | 27 | 28 => .Some(true)
-        _ => .None
-    }
+    if (is_text_input_op(e.op) && e.op != .Cancel) || is_keyboard_edit_op(e.op) { return .Some(true) }
+    .None
 }

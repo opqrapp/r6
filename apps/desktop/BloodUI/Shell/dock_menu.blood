@@ -8,14 +8,14 @@ priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
     let source = s.dock.other.icons.contains(mode)
     let restore = if source { s.dock.other.previous.is_some() } else { s.dock.main.previous.is_some() }
     if restore && tool_visible(s, mode) {
-        rows.push(SidebarItem { title: "이전 분할로 돌아가기", op: 502, a: mode })
+        rows.push(SidebarItem { title: "이전 분할로 돌아가기", op: .RestoreDock, a: tool_arg(mode) })
     }
     for left in [true, false] {
         let side = if left { "왼쪽" } else { "오른쪽" }
         let other = left != s.left
         let parts = shown_tools(s, other)
         if parts.len() != 1 || parts[0].mode != mode {
-            rows.push(SidebarItem { title: "$side 전체 높이로 열기", op: 503, a: mode, b: flag(other) })
+            rows.push(SidebarItem { title: "$side 전체 높이로 열기", op: .ExpandDock, a: tool_arg(mode), b: if other { .OtherDock } else { .None } })
         }
         let extra = if part_index(parts, mode).is_some() { 0.0 } else { 7.0 + tool_minimum(mode) }
         let bounds = stack_bounds(body, left)
@@ -23,8 +23,8 @@ priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
         for part in parts {
             if part.mode == mode || !is_dock_tool(part.mode) { continue }
             let label = side_title(part.mode)
-            rows.push(SidebarItem { title: "$label 위에 놓기", op: 504, a: mode, b: part.mode })
-            rows.push(SidebarItem { title: "$label 아래에 놓기", op: 505, a: mode, b: part.mode })
+            rows.push(SidebarItem { title: "$label 위에 놓기", op: .DockAbove, a: tool_arg(mode), b: tool_arg(part.mode) })
+            rows.push(SidebarItem { title: "$label 아래에 놓기", op: .DockBelow, a: tool_arg(mode), b: tool_arg(part.mode) })
         }
     }
     if !rows.is_empty() { rows.push(SidebarItem {}) }
@@ -33,13 +33,13 @@ priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
         let icons: view Vec<u64> = if other { s.dock.other.icons } else { s.dock.main.icons }
         if other != source {
             let side = if left { "왼쪽" } else { "오른쪽" }
-            rows.push(SidebarItem { title: "아이콘을 ${side}으로 이동", op: 506, a: mode, b: flag(other) })
+            rows.push(SidebarItem { title: "아이콘을 ${side}으로 이동", op: .MoveDock, a: tool_arg(mode), b: if other { .OtherDock } else { .None } })
             continue
         }
         for i in 0..icons.len() {
             if icons[i] != mode { continue }
-            if i > 0 { rows.push(SidebarItem { title: "아이콘 한 칸 왼쪽으로", op: 507, a: mode, b: i - 1 }) }
-            if i + 1 < icons.len() { rows.push(SidebarItem { title: "아이콘 한 칸 오른쪽으로", op: 507, a: mode, b: i + 1 }) }
+            if i > 0 { rows.push(SidebarItem { title: "아이콘 한 칸 왼쪽으로", op: .ReorderDock, a: tool_arg(mode), b: value_arg(i - 1) }) }
+            if i + 1 < icons.len() { rows.push(SidebarItem { title: "아이콘 한 칸 오른쪽으로", op: .ReorderDock, a: tool_arg(mode), b: value_arg(i + 1) }) }
         }
     }
     rows
@@ -52,24 +52,26 @@ priv fn present_dock_menu(mut app: Editor, mode: u64) -> bool {
     present_sidebar_menu(mut app, rows)
 }
 
-priv fn move_dock_tool(mut app: Editor, op: u64, mode: u64, target: u64) -> bool needs { Store } {
+priv fn move_dock_tool(mut app: Editor, op: CommandOp, tool: CommandArg, target: CommandArg) -> bool needs { Store } {
     let body = pane_bounds(app.shell, app.width, app.height)
+    let mode = sidebar_tool(tool)
     let allowed = for item in dock_menu(app.shell, mode, body) {
         if item.op == op && item.b == target { break true }
     } else { false }
     if !allowed { return false }
-    if op == 502 { return shell_action(mut app, 109, mode, 3) }
+    if op == .RestoreDock { return shell_action(mut app, .Sidebar, tool_arg(mode), .RestoreTool) }
     let other = app.shell.dock.other.icons.contains(mode)
-    if op == 506 {
+    if op == .MoveDock {
         let count = if other { app.shell.dock.main.icons.len() } else { app.shell.dock.other.icons.len() }
         if !move_icon(mut app.shell, mode, !other, count) { return false }
-    } else if op == 507 {
-        if !move_icon(mut app.shell, mode, other, target) { return false }
+    } else if op == .ReorderDock {
+        if !move_icon(mut app.shell, mode, other, arg_value(target)) { return false }
     } else {
-        let full = op == 503
-        let side = if full { target == 1 } else { app.shell.dock.other.icons.contains(target) }
-        if !place_tool(mut app.shell, mode, side, if full { 0 } else { target }, op == 504, true) { return false }
-        if !has_prompt_bar(app.shell) && (mode == 4 || mode == 5) { let _ = panel_action(mut app, 0, 0, "") }
+        let full = op == .ExpandDock
+        let neighbor = if full { 0u64 } else { sidebar_tool(target) }
+        let side = if full { target == .OtherDock } else { app.shell.dock.other.icons.contains(neighbor) }
+        if !place_tool(mut app.shell, mode, side, neighbor, op == .DockAbove, true) { return false }
+        if !has_prompt_bar(app.shell) && (mode == 4 || mode == 5) { let _ = panel_action(mut app, .Idle, 0, "") }
     }
     preferences(mut app, true)
     true

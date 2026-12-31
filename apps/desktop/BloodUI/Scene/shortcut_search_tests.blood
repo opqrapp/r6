@@ -11,7 +11,7 @@ test "spaces in shortcut search preserve folded groups and expose no result for 
         app.shell.query = "   "
         assert filter_shortcuts(mut app)
         assert app.shell.query == "   " && app.shell.key_filter.is_empty()
-        assert !shortcut_result_available(app.shell) && app.shell.field == 260
+        assert !shortcut_result_available(app.shell) && app.shell.field == .FilterShortcuts
         app.shell.query = " 굵게 "
         assert filter_shortcuts(mut app)
         assert app.shell.key_filter == "굵게" && shortcut_result_available(app.shell)
@@ -32,7 +32,7 @@ test "a shortcut panel click accepts a committed Korean search with leading spac
         reflow(mut app)
         assert mark_input(mut app.docs[0].input, "굵게", caret_at(2), caret_at(1))
         let panel = shortcut_panel_rect(app.shell, app.width, app.height)
-        let close = marker_event(20, 0, panel.x + panel.w - 20.0, panel.y + 20.0)
+        let close = marker_event(.MouseDown, 0, panel.x + panel.w - 20.0, panel.y + 20.0)
         assert finish_shortcut_click(mut app, close)
         assert app.shell.query == " 굵게" && app.shell.key_filter == "굵게"
     }
@@ -60,7 +60,7 @@ test "a collapsed split releases a hidden recorder and preserves the draft" {
         let app = window_editor()
         app.shell = shortcut_table_fixture()
         assert place_tool(mut app.shell, SHORTCUT_TOOL, false, 1, false)
-        assert shortcut_action(mut app, 262, 0, 0)
+        assert shortcut_action(mut app, .ChangeShortcut, 0, .None)
         let draft = new_shortcut_draft(app.shell)
         draft.stroke = ShortcutStroke { key: "y", mods: 1 }
         app.shell.key_draft = .Some(move draft)
@@ -73,8 +73,8 @@ test "a collapsed split releases a hidden recorder and preserves the draft" {
         assert shortcut_draft_for(app.shell, 0).is_some()
         let frame = shell_frame(app.shell, app.width, app.height)
         let .Some(icon) = shell_hit(frame, 195.0, app.height - 15.0) else { assert false; return }
-        assert icon.op == 500 && icon.a == SHORTCUT_TOOL && icon.b == 1
-        assert shell_command(mut app.shell, 109, icon.a, icon.b)
+        assert icon.op == .DockTool && icon.a == .ShortcutsTool && icon.b == .ShowTool
+        assert shell_command(mut app.shell, .Sidebar, icon.a, icon.b)
         reflow(mut app)
         assert shortcut_panel_rect(app.shell, app.width, app.height).w > 0.0
     }
@@ -84,12 +84,12 @@ test "closing shortcuts during a copy name prompt survives cancelling the prompt
     for split in [false, true] {
         let s = shortcut_table_fixture()
         if split { assert place_tool(mut s, SHORTCUT_TOOL, false, 1, true) }
-        start_prompt(mut s, 141, 2, "사본 이름", "작성 중")
-        assert shell_command(mut s, 109, SHORTCUT_TOOL, 0)
-        assert s.field == 141 && s.query == "작성 중" && s.target == 2
+        start_prompt(mut s, .SaveAs, 2, "사본 이름", "작성 중")
+        assert shell_command(mut s, .Sidebar, .ShortcutsTool, .ToggleTool)
+        assert s.field == .SaveAs && s.query == "작성 중" && s.target == 2
         assert !tool_visible(s, SHORTCUT_TOOL)
-        assert shell_command(mut s, 114, 0, 0)
-        assert s.field == 0 && s.sidebar == s.dock.focus && !tool_visible(s, SHORTCUT_TOOL)
+        assert shell_command(mut s, .Dismiss, .None, .None)
+        assert s.field == .Idle && s.sidebar == s.dock.focus && !tool_visible(s, SHORTCUT_TOOL)
         assert shortcut_panel_rect(s, 1000.0, 600.0).w == 0.0 && valid_dock(s.dock)
     }
 }
@@ -102,14 +102,14 @@ test "a composing shortcut search keeps its column or split when the window shri
             assert open_shortcut_settings(mut app)
             if split { assert place_tool(mut app.shell, SHORTCUT_TOOL, false, 1, true) }
             focus_tool(mut app.shell, 1)
-            assert shortcut_action(mut app, 260, 0, 0)
+            assert shortcut_action(mut app, .FilterShortcuts, 0, .None)
             app.docs[0].input = field_input("굵")
             reflow(mut app)
             assert mark_input(mut app.docs[0].input, "게", caret_at(1), caret_at(1))
             app.width = 630.0
             app.height = 300.0
             reflow(mut app)
-            assert app.shell.field == 260 && app.active == 0 && app.bounds.w > 0.0
+            assert app.shell.field == .FilterShortcuts && app.active == 0 && app.bounds.w > 0.0
             assert app.docs[0].input.mark.is_some() && finish_active(mut app)
             commit_shortcut_search(mut app)
             assert app.shell.key_filter == "굵게" && shortcut_result_available(app.shell)
@@ -118,18 +118,18 @@ test "a composing shortcut search keeps its column or split when the window shri
 }
 
 test "a new discussion draft leaves dormant shortcuts behind the discussion" {
-    for field in [150u64, 151] {
+    for field in [CommandOp.AddComment, .Reply] {
         let s = shortcut_table_fixture()
         assert place_tool(mut s, SHORTCUT_TOOL, false, 0, false)
-        assert toggle_tool(mut s, 7, 1)
+        assert toggle_tool(mut s, 7, .ShowTool)
         start_prompt(mut s, field, 42, prompt_title(field), "내용")
         for width in [630.0f64, 1100.0] {
             let frame = shell_frame(s, width, 700.0)
             assert tool_rect(frame, 7).is_some() && tool_rect(frame, SHORTCUT_TOOL).is_none()
         }
-        assert !toggle_tool(mut s, SHORTCUT_TOOL, 4) && !tool_visible(s, SHORTCUT_TOOL)
-        assert toggle_tool(mut s, SHORTCUT_TOOL, 1) && tool_visible(s, SHORTCUT_TOOL)
-        assert toggle_tool(mut s, SHORTCUT_TOOL, 2) && tool_visible(s, 7)
+        assert !toggle_tool(mut s, SHORTCUT_TOOL, .Invalid(4)) && !tool_visible(s, SHORTCUT_TOOL)
+        assert toggle_tool(mut s, SHORTCUT_TOOL, .ShowTool) && tool_visible(s, SHORTCUT_TOOL)
+        assert toggle_tool(mut s, SHORTCUT_TOOL, .HideTool) && tool_visible(s, 7)
         assert s.sidebar == 7 && s.field == field && s.target == 42 && s.query == "내용"
     }
 }

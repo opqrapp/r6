@@ -2,29 +2,29 @@ namespace outline
 
 test "titles come from the search service once and repeated locations stay separate" {
     let s = shell_fixture()
-    assert show_field(mut s, 112, 0)
+    assert show_field(mut s, .Search, 0)
     s.find.options.term = "읽을 책"
     assert find_titles(s).is_empty()
     s.find.options.term = "사진"
     let files = find_titles(s)
-    assert files.len() == 1 && files[0].op == 149 && files[0].a == 4
+    assert files.len() == 1 && files[0].op == .OpenFile && files[0].a == .Value(4)
     s.find.rows = [
-        PanelRow { title: "한글", detail: "첫 번째", op: 510, a: 0, b: 22 },
-        PanelRow { title: "한글", detail: "두 번째", op: 510, a: 1, b: 22 }
+        PanelRow { title: "한글", detail: "첫 번째", op: .FindResult, a: .None, b: .Value(22) },
+        PanelRow { title: "한글", detail: "두 번째", op: .FindResult, a: .Value(1), b: .Value(22) }
     ]
-    assert shell_command(mut s, 122, 0, 0)
+    assert shell_command(mut s, .NextChoice, .None, .None)
     let .Some(hit) = shell_submit(s) else { assert false; return }
-    assert hit.op == 510 && hit.a == 1 && hit.b == 22
+    assert hit.op == .FindResult && hit.a == .Value(1) && hit.b == .Value(22)
     let f = shell_frame(s, 1100.0, 740.0)
     assert f.field.is_some()
     let count = 0u64
-    for h in f.hits { if h.op == 511 { count += 1 } }
+    for h in f.hits { if h.op == .FindOption { count += 1 } }
     assert count == 2
     let arrows = 0u64
     for p in f.parts {
-        if p.op != 514 { continue }
-        if p.a == 121 { assert p.enabled }
-        if p.a == 122 { assert !p.enabled }
+        if p.op != .MoreResults { continue }
+        if p.a == .PreviousResult { assert p.enabled }
+        if p.a == .NextResult { assert !p.enabled }
         arrows += 1
     }
     assert arrows == 2
@@ -41,7 +41,7 @@ test "query pins retain filters and the five most recent conditions" {
     remember_query(mut state)
     search_history(mut state)
     assert state.recent.len() == 5 && state.rows.len() == 6
-    assert state.rows[0].b == 1 && state.rows[1].b == 0
+    assert state.rows[0].b == .PinnedSearch && state.rows[1].b == .RecentSearch
     assert state.pins[0].kind == 2 && state.pins[0].flags == 3
     state.options.term = "한글 "
     assert toggle_search_pin(mut state) && state.pins.is_empty()
@@ -66,11 +66,11 @@ test "find previews retain every row, scroll independently and reject stale hit 
         app.shell = shell_fixture()
         let origin = current_tab(app.shell)
         assert move_icon(mut app.shell, 3, true, 0)
-        assert show_field(mut app.shell, 112, 0)
+        assert show_field(mut app.shell, .Search, 0)
         app.shell.find.ticket = 42
         app.shell.find.rows = [
-            PanelRow { title: "첫 결과", op: 510, a: 0, b: 42 },
-            PanelRow { title: "다음 결과", op: 510, a: 1, b: 42 }
+            PanelRow { title: "첫 결과", op: .FindResult, a: .None, b: .Value(42) },
+            PanelRow { title: "다음 결과", op: .FindResult, a: .Value(1), b: .Value(42) }
         ]
         assert selected_preview(app.shell, 0, 42)
         assert !selected_preview(app.shell, 0, 41)
@@ -89,7 +89,7 @@ test "find previews retain every row, scroll independently and reject stale hit 
         let frame = shell_frame(app.shell, 1120.0, 744.0)
         let matches = 0u64
         for p in frame.parts {
-            if p.group == 11 && p.op == 100 && p.a == 3 { matches += 1 }
+            if p.group == 11 && p.op == .OpenDocument && p.a == .Value(3) { matches += 1 }
         }
         assert matches == 1
         assert current_tab(app.shell) == origin
@@ -120,8 +120,8 @@ test "committing a hit reuses an existing pane and its tab without replacing mat
     app.docs.push(Buffer { id: 2, input: field_input("기준") })
     app.docs.push(Buffer { id: 3, input: field_input("😀 한글") })
     let first = current_tab(app.shell)
-    assert split_pane(mut app.shell, 0)
-    assert shell_command(mut app.shell, 100, 3, 0)
+    assert split_pane(mut app.shell, .Right)
+    assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
     let target = current_tab(app.shell)
     assert select_tab(mut app.shell, first)
     let count = tab_count(app.shell)
@@ -136,8 +136,8 @@ test "pinned hits survive reordering and never redirect Return to a stale list i
     s.find.options = SearchOptions { term: "메모" }
     assert toggle_search_pin(mut s.find)
     s.find.rows = [
-        PanelRow { title: "메모", op: 510, a: 0, b: 7 },
-        PanelRow { title: "메모", op: 510, a: 1, b: 7 }
+        PanelRow { title: "메모", op: .FindResult, a: .None, b: .Value(7) },
+        PanelRow { title: "메모", op: .FindResult, a: .Value(1), b: .Value(7) }
     ]
     s.find.identities = ["첫 위치", "둘째 위치"]
     s.cursor = 1
@@ -156,8 +156,9 @@ test "find recovery removes invalid regex, filters, scope then query" {
     let s = shell_fixture()
     s.query = "괄호("
     s.find.options = SearchOptions { term: "괄호(", kind: 2, flags: 11 }
-    for op in 516..520 {
-        let row = find_recovery(s.find.options, op == 516)
+    let recovery: Vec<CommandOp> = [.DisableRegex, .ResetSearchOptions, .FindEverywhere, .ClearSearch]
+    for op in recovery {
+        let row = find_recovery(s.find.options, op == .DisableRegex)
         assert row.op == op
         recover_find(mut s, op)
     }
@@ -183,7 +184,7 @@ test "find previews preserve other folds and the completed filter until committi
         ]
     }
     let .Some(input) = document_input(page.body) else { assert false; return }
-    assert fold_selection(mut input, 4)
+    assert fold_selection(mut input, .CollapseAll)
     assert set_completed_filter(mut input, true)
     app.docs.push(Buffer { id: 2, input })
     assert show_find_page(mut app, std.json.encode(page))
@@ -204,11 +205,11 @@ test "find previews preserve other folds and the completed filter until committi
 test "reopening all-space search and cancelling restores the space tree" {
     let s = shell_fixture()
     s.collapsed = [1]
-    assert shell_command(mut s, 112, 0, 0)
+    assert shell_command(mut s, .Search, .None, .None)
     blur_field(mut s)
     focus_tool(mut s, 3)
-    assert shell_command(mut s, 112, 0, 0)
-    assert shell_command(mut s, 114, 0, 0)
+    assert shell_command(mut s, .Search, .None, .None)
+    assert shell_command(mut s, .Dismiss, .None, .None)
     assert s.sidebar == 1 && s.collapsed == [1]
 }
 
@@ -217,20 +218,20 @@ test "scope and filters occupy one compact toolbar above the measured results" {
     s.left = false
     s.find.options.flags = 1
     assert move_icon(mut s, 3, true, 0)
-    assert show_field(mut s, 112, 0)
+    assert show_field(mut s, .Search, 0)
     s.query = "검색"
     s.find.options.term = "검색"
     s.find.ticket = 7
     let excerpt = FindExcerpt { kind: 1, heading: "매우 긴 문서 이름입니다", matches: [3, 2] }
-    s.find.rows = [PanelRow { title: "😀 검색 범위", detail: "매우 긴 문서 이름입니다", excerpt, op: 510, b: 7 }]
+    s.find.rows = [PanelRow { title: "😀 검색 범위", detail: "매우 긴 문서 이름입니다", excerpt, op: .FindResult, b: .Value(7) }]
     let f = shell_frame(s, 1120.0, 744.0)
     let .Some(panel) = tool_rect(f, 3) else { assert false; return }
     let .Some(scope) = shell_hit(f, panel.x + panel.w - PANEL_INSET - 60.0, panel.y + 76.0) else { assert false; return }
     let .Some(filters) = shell_hit(f, panel.x + panel.w - 23.0, panel.y + 76.0) else { assert false; return }
-    assert scope.op == 511 && scope.a == 10 && scope.rect.w == 24.0
-    assert filters.op == 511 && filters.a == 11
+    assert scope.op == .FindOption && scope.a == .SearchScope && scope.rect.w == 24.0
+    assert filters.op == .FindOption && filters.a == .SearchFilters
     let .Some(result) = shell_hit(f, panel.x + 55.0, panel.y + 100.0) else { assert false; return }
-    assert result.op == 510 && result.rect.y == panel.y + 88.0 && result.rect.h == PANEL_DETAIL_HEIGHT
+    assert result.op == .FindResult && result.rect.y == panel.y + 88.0 && result.rect.h == PANEL_DETAIL_HEIGHT
     provide { GlyphMeasure } {
         prepare_find_rows(mut s.find, f)
         let item: view FindExcerpt = s.find.rows[0].excerpt
@@ -244,29 +245,29 @@ test "scope and filters occupy one compact toolbar above the measured results" {
     assert menu.len() == 8 && menu[2].checked && menu[5].checked
     let filtered = shell_frame(s, 1120.0, 744.0)
     let .Some(reset) = shell_hit(filtered, panel.x + 55.0, panel.y + 95.0) else { assert false; return }
-    assert reset.op == 517
+    assert reset.op == .ResetSearchOptions
     recover_find(mut s, reset.op)
     assert s.find.options.kind == 0 && s.find.options.flags == 1 && s.query == "검색"
 }
 
 test "find navigation stops at both ends, pages by identity and refuses stale clicks" {
     let s = shell_fixture()
-    assert show_field(mut s, 112, 0)
+    assert show_field(mut s, .Search, 0)
     s.find.ticket = 42
     s.find.identities = ["first", "second"]
     s.find.rows = [
-        PanelRow { title: "첫 결과", op: 510, a: 0, b: 42 },
-        PanelRow { title: "다음 결과", op: 510, a: 1, b: 42 }
+        PanelRow { title: "첫 결과", op: .FindResult, a: .None, b: .Value(42) },
+        PanelRow { title: "다음 결과", op: .FindResult, a: .Value(1), b: .Value(42) }
     ]
     assert find_neighbor(s, false).is_none() && find_neighbor(s, true) == .Some(1)
     assert find_occurrence(s, 1, 42) == .Some(1)
     assert find_occurrence(s, 1, 41).is_none() && find_occurrence(s, 2, 42).is_none()
     s.cursor = 1
     assert find_neighbor(s, true).is_none() && find_neighbor(s, false) == .Some(0)
-    s.find.rows.push(PanelRow { title: "더 보기", op: 514 })
+    s.find.rows.push(PanelRow { title: "더 보기", op: .MoreResults, a: .MoreResults })
     assert find_count(s.find) == 2 && find_neighbor(s, true) == .Some(2)
     assert continue_find_page(mut s) && s.find.options.occurrence == "second"
-    s.find.rows = [PanelRow { title: "지우기", op: 519 }]
+    s.find.rows = [PanelRow { title: "지우기", op: .ClearSearch }]
     assert find_count(s.find) == 0 && find_neighbor(s, true).is_none()
 }
 
@@ -275,7 +276,7 @@ test "find field retains a clear button after Return and clips at whole clusters
     s.left = false
     s.find.options.flags = 1
     assert move_icon(mut s, 3, true, 0)
-    assert show_field(mut s, 112, 0)
+    assert show_field(mut s, .Search, 0)
     s.find.options.term = "검색"
     s.query = "검색"
     let focus = shell_frame(s, 1120.0, 744.0)
@@ -287,7 +288,7 @@ test "find field retains a clear button after Return and clips at whole clusters
     focus_tool(mut s, 3)
     let f = shell_frame(s, 1120.0, 744.0)
     let .Some(clear) = shell_hit(f, panel.x + panel.w - 23.0, panel.y + 48.0) else { assert false; return }
-    assert clear.op == 519 && f.field.is_none()
+    assert clear.op == .ClearSearch && f.field.is_none()
     provide { GlyphMeasure } {
         assert find_passage("가😀한글", find_measure("가😀", 13.0), 13.0, 0) == "가😀"
     }

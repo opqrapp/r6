@@ -17,8 +17,8 @@ priv fn reset_previews(mut app: Editor, next: Catalog) needs { Store } {
     if !account && app.shell.catalog.activeSpace == next.activeSpace &&
        same_space_list(app.shell.catalog.spaces, next.spaces) { return }
     if !app.shell.catalog.spaces.is_empty() {
-        let _ = request(646, 0, app.window, "")
-        for window in app.windows { let _ = request(646, 0, window.id, "") }
+        let _ = request(.CancelSpacePreview, 0, .Value(app.window), "")
+        for window in app.windows { let _ = request(.CancelSpacePreview, 0, .Value(window.id), "") }
     }
     reset_space_tree(mut app.shell, account)
     for window in mut app.windows { reset_space_tree(mut window.shell, account) }
@@ -41,10 +41,10 @@ priv fn preview_response(ok: bool, data: str) -> SpacePreview {
     SpacePreview { error: "$error · 다시 시도" }
 }
 
-priv fn refresh_preview(mut app: Editor, space: u64, op: u64) -> bool needs { Store } {
-    let (ok, data) = request(op, space, app.window, "")
+priv fn refresh_preview(mut app: Editor, space: u64, op: StoreOp) -> bool needs { Store } {
+    let (ok, data) = request(op, space, .Value(app.window), "")
     let page = preview_response(ok, data)
-    if op == 645 && page.pending { return false }
+    if op == .PollSpacePreview && page.pending { return false }
     let reveal = !page.pending && app.shell.spaceTree.selectedSpace == space
     install_space_preview(mut app.shell.spaceTree, space, move page)
     if reveal { reveal_transferred(mut app.shell, space) }
@@ -64,16 +64,16 @@ priv fn poll_space_previews(mut app: Editor) -> bool needs { Store } {
         } else { spaces.push(item.id) }
     }
     for id in closed {
-        let _ = request(646, id, app.window, "")
+        let _ = request(.CancelSpacePreview, id, .Value(app.window), "")
         let _ = app.shell.spaceTree.previews.remove(id)
         if app.shell.spaceTree.selectedSpace == id { clear_preview_selection(mut app.shell) }
         changed = true
     }
     for id in spaces {
-        let op = 644u64
+        let op: StoreOp = .StartSpacePreview
         if app.shell.spaceTree.previews.get_view(id) is .Some(page) {
             if !page.pending { continue }
-            op = 645
+            op = .PollSpacePreview
         }
         if refresh_preview(mut app, id, op) { changed = true }
     }
@@ -115,14 +115,14 @@ priv fn invalidate_transfer_preview(mut s: Shell, space: u64) -> bool {
 // replace a document tab by opening a just-copied item.
 priv fn transferred_items(mut app: Editor, source: u64, space: u64, ids: Vec<u64>) needs { Store } {
     if space == 0 || ids.is_empty() { return }
-    let (ok, data) = request(1, 0, 0, "")
+    let (ok, data) = request(.Catalog, 0, .None, "")
     if !ok || !apply_catalog(mut app, data, false, false) { return }
     if invalidate_transfer_preview(mut app.shell, source) {
-        let _ = request(646, source, app.window, "")
+        let _ = request(.CancelSpacePreview, source, .Value(app.window), "")
     }
     for window in mut app.windows {
-        if invalidate_transfer_preview(mut window.shell, source) { let _ = request(646, source, window.id, "") }
-        if invalidate_transfer_preview(mut window.shell, space) { let _ = request(646, space, window.id, "") }
+        if invalidate_transfer_preview(mut window.shell, source) { let _ = request(.CancelSpacePreview, source, .Value(window.id), "") }
+        if invalidate_transfer_preview(mut window.shell, space) { let _ = request(.CancelSpacePreview, space, .Value(window.id), "") }
     }
     if !reveal_space(mut app.shell, space) { return }
     let first = ids[0]
@@ -138,5 +138,5 @@ priv fn transferred_items(mut app: Editor, source: u64, space: u64, ids: Vec<u64
     app.shell.spaceTree.selectedItems = ids.clone()
     app.shell.spaceTree.anchor = first
     app.shell.spaceTree.lead = first
-    let _ = refresh_preview(mut app, space, 644)
+    let _ = refresh_preview(mut app, space, .StartSpacePreview)
 }

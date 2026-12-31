@@ -31,7 +31,7 @@ priv fn save_display_name(mut app: Editor) -> bool needs { Store } {
     if name.is_empty() { return account_failure(mut app.shell, "표시 이름을 입력하세요.") }
     if name != app.shell.catalog.badge.name {
         let change = NameChange { key: app.shell.account_key.clone(), name: name.clone() }
-        let (ok, data) = request(287, 0, 0, std.json.encode(change))
+        let (ok, data) = request(.SetDisplayName, 0, .None, std.json.encode(change))
         if !ok { return account_failure(mut app.shell, data) }
         let .Ok(badge) = try std.json.decode<AccountBadge>(data) else { return false }
         if badge.key != app.shell.account_key { return false }
@@ -49,7 +49,7 @@ priv fn logout_account(mut app: Editor) -> bool needs { Store } {
         return account_failure(mut app.shell, "열린 문서를 저장한 뒤 다시 시도해 주세요.")
     }
     preferences(mut app, true)
-    let (done, message) = request(29, 0, 0, app.shell.account_key)
+    let (done, message) = request(.Logout, 0, .None, app.shell.account_key)
     if !done { return account_failure(mut app.shell, message) }
     let width = app.width
     let height = app.height
@@ -61,60 +61,67 @@ priv fn logout_account(mut app: Editor) -> bool needs { Store } {
     true
 }
 
-priv fn account_action(mut app: Editor, action: u64) -> bool needs { Store } {
-    if action == 5 { return logout_account(mut app) }
+priv fn account_action(mut app: Editor, action: CommandArg) -> bool needs { Store } {
+    if action == .Logout { return logout_account(mut app) }
     let opened = account_page(mut app.shell, action)
-    if opened && action == 0 && current_account(app.shell) && app.shell.catalog.badge.portrait == 0 {
-        let _ = request(288, 0, 0, app.shell.account_key)
+    if opened && action == .AccountMenu && current_account(app.shell) && app.shell.catalog.badge.portrait == 0 {
+        let _ = request(.RefreshPicture, 0, .None, app.shell.account_key)
     }
     opened
 }
 
-priv fn account_page(mut s: Shell, action: u64) -> bool {
-    if action > 4 || (action == 1 && s.account_menu == 0) { return false }
-    if action == 4 && s.catalog.account.is_empty() { return false }
-    if action == 0 || (action == 4 && s.account_menu == 0) {
+priv fn account_page(mut s: Shell, action: CommandArg) -> bool {
+    let page = match action {
+        .AccountMenu | .AccountBack => 1u64
+        .AccountAppearance => 2u64
+        .EditProfile => 3u64
+        .ConfirmLogout => 4u64
+        _ => return false
+    }
+    if action == .AccountBack && s.account_menu == 0 { return false }
+    if action == .ConfirmLogout && s.catalog.account.is_empty() { return false }
+    if action == .AccountMenu || (action == .ConfirmLogout && s.account_menu == 0) {
         blur_field(mut s)
         if s.account_key != s.catalog.badge.key {
             s.account_key = s.catalog.badge.key.clone()
             s.account_draft = ""
         }
-    } else if action > 1 && s.account_menu != 1 { return false }
-    if action >= 3 && !current_account(s) { return false }
+    } else if action != .AccountBack && s.account_menu != 1 { return false }
+    if (action == .EditProfile || action == .ConfirmLogout) && !current_account(s) { return false }
     close_account(mut s, false)
-    if action == 3 {
+    if action == .EditProfile {
         let name = if s.account_draft.is_empty() {
             s.catalog.badge.name.clone()
         } else { s.account_draft.clone() }
-        start_prompt(mut s, 287, 0, "표시 이름", name)
+        start_prompt(mut s, .DisplayName, 0, "표시 이름", name)
     }
-    s.account_menu = if action == 0 { 1 } else { action }
+    s.account_menu = page
     true
 }
 
 priv fn account_key_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     if app.shell.account_menu == 0 || app.docs[app.active].input.mark.is_some() { return .None }
-    if e.op == 5 || (e.op == 660 && e.a == 8) {
-        if app.shell.account_menu > 1 { return .Some(invoke(mut app, 284, 1, 0, "")) }
+    if e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel) {
+        if app.shell.account_menu > 1 { return .Some(invoke(mut app, .Account, .AccountBack, .None, "")) }
         close_account(mut app.shell, true)
         return .Some(true)
     }
     if editing_account(app.shell) { return .None }
-    if (e.op == 23 && e.a < 2) || (e.op == 660 && (e.a == 3 || e.a == 4)) {
-        let direction = if e.op == 23 { 4 - e.a } else { e.a }
+    if vertical_move(e) || (e.op == .ControlKey && (e.arg == .ControlNext || e.arg == .ControlPrevious)) {
+        let direction: CommandArg = if e.arg == .VisualDown || e.arg == .ControlNext { .ControlNext } else { .ControlPrevious }
         if !app.shell.controls.active {
             let f = shell_frame(app.shell, app.width, app.height)
             if f.parts.is_empty() { return .Some(false) }
-            let index = if direction == 3 { 0 } else { f.parts.len() - 1 }
+            let index = if direction == .ControlNext { 0 } else { f.parts.len() - 1 }
             remember_stop(mut app.shell.controls, f.parts[index])
             return .Some(true)
         }
-        return .Some(control_key(mut app, Event { op: 660, a: direction, ..e }, ""))
+        return .Some(control_key(mut app, Event { op: .ControlKey, arg: direction, ..e }, ""))
     }
-    if e.op == 8 {
+    if e.op == .Newline {
         if !app.shell.controls.active { return .Some(true) }
-        return .Some(control_key(mut app, Event { op: 660, a: 7, ..e }, ""))
+        return .Some(control_key(mut app, Event { op: .ControlKey, arg: .ControlActivate, ..e }, ""))
     }
-    if e.op < 16 || e.op == 23 { return .Some(true) }
+    if is_text_input_op(e.op) || e.op == .VisualMove { return .Some(true) }
     .None
 }

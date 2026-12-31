@@ -11,8 +11,8 @@ priv fn space_drag_fixture() -> Editor {
 
 priv fn preview_press_fixture(mut app: Editor, id: u64) -> Hit {
     let f = shell_frame(app.shell, app.width, app.height)
-    let press = list_event(20, tree_row(f, 666, id))
-    let .Some(hit) = shell_hit(f, press.x, press.y) else { assert false; return Hit { op: 0, rect: row_hit(f, id) } }
+    let press = list_event(.MouseDown, tree_row(f, .PreviewDocument, id))
+    let .Some(hit) = shell_hit(f, press.x, press.y) else { assert false; return Hit { op: .Idle, rect: row_hit(f, id) } }
     begin_list_press(mut app, hit, press)
     assert explorer_drag_status(app) == 1
     hit
@@ -26,21 +26,21 @@ test "a cross-space batch captures the original IDs and the current Option state
     let g = press_file(mut app, 3)
     assert same_list_source(app.shell, g)
     let f = shell_frame(app.shell, app.width, app.height)
-    assert explorer_drag_event(mut app, list_event(21, row_hit(f, 1))) == .Some(true)
+    assert explorer_drag_event(mut app, list_event(.Drag, row_hit(f, 1))) == .Some(true)
     assert app.shell.files.drag.target.is_none()
-    let e = list_event(21, tree_row(f, 665, 1))
+    let e = list_event(.Drag, tree_row(f, .PreviewCollection, 1))
     assert explorer_drag_event(mut app, e) == .Some(true)
     let .Some(drop) = app.shell.files.drag.target else { assert false; return }
-    assert drop.op == 670 && drop.a == 12 && drop.b == 1 && list_cursor(app) == 3
+    assert drop.op == .DropSpace && drop.a == .Value(12) && drop.b == .Value(1) && list_cursor(app) == 3
     let .Ok(first) = try std.json.decode<SpaceDropRequest>(space_review(app, drop)) else { assert false; return }
     assert first.moving && first.items.len() == 2 && first.items[0].id == 2 && first.items[1].id == 3
-    assert explorer_drag_event(mut app, Event { a: 1, b: 2, ..list_tick(900) }) == .Some(true)
+    assert explorer_drag_event(mut app, Event { arg: .ModifiersChanged, b: 2, ..list_tick(900) }) == .Some(true)
     let .Ok(next) = try std.json.decode<SpaceDropRequest>(space_review(app, drop)) else { assert false; return }
     assert next.source == 11 && !next.moving && next.folder == 1 && next.window == app.window
     assert list_cursor(app) == 4 && app.shell.files.cut == [4]
     app.shell.catalog.spaces[1].canTransfer = false
-    assert explorer_drop(app.shell, f, g.a, e.x, e.y, true).is_none()
-    assert explorer_drag_event(mut app, Event { op: 5, ..e }) == .Some(true)
+    assert explorer_drop(app.shell, f, arg_value(g.a), e.x, e.y, true).is_none()
+    assert explorer_drag_event(mut app, Event { op: .Cancel, ..e }) == .Some(true)
     assert app.shell.files.cut == [4] && app.shell.files.items == [2, 3]
 }
 
@@ -50,13 +50,13 @@ test "preview source targets an active collection and never becomes an active pa
     let g = preview_press_fixture(mut app, 3)
     assert same_list_source(app.shell, g)
     let f = shell_frame(app.shell, app.width, app.height)
-    assert explorer_drag_event(mut app, list_event(21, f.panes[0].rect)) == .Some(true)
+    assert explorer_drag_event(mut app, list_event(.Drag, f.panes[0].rect)) == .Some(true)
     assert app.shell.tab_hint.is_none() && app.shell.files.drag.target.is_none()
-    assert explorer_drag_event(mut app, list_event(21, tree_row(f, 665, 1))) == .Some(true)
+    assert explorer_drag_event(mut app, list_event(.Drag, tree_row(f, .PreviewCollection, 1))) == .Some(true)
     assert app.shell.files.drag.target.is_none()
-    assert explorer_drag_event(mut app, list_event(21, row_hit(f, 1))) == .Some(true)
+    assert explorer_drag_event(mut app, list_event(.Drag, row_hit(f, 1))) == .Some(true)
     let .Some(h) = app.shell.files.drag.target else { assert false; return }
-    assert h.op == 670 && h.a == 11 && h.b == 1 && h.rect.y == row_hit(f, 1).y + 1.0
+    assert h.op == .DropSpace && h.a == .Value(11) && h.b == .Value(1) && h.rect.y == row_hit(f, 1).y + 1.0
     app.shell.catalog.entries[2].name = "활성 쪽 변경"
     assert same_list_source(app.shell, g)
     app.shell.spaceTree.previews.insert(12, SpacePreview { entries: app.shell.catalog.entries.clone() })
@@ -68,7 +68,7 @@ test "hover disclosure restores precisely the folders and workspace opened by th
     assert toggle_space(mut app.shell, 12)
     let g = press_file(mut app, 3)
     let f = shell_frame(app.shell, app.width, app.height)
-    let header = list_event(21, tree_row(f, 664, 12))
+    let header = list_event(.Drag, tree_row(f, .SpaceHeader, 12))
     assert explorer_drag_event(mut app, header) == .Some(true)
     assert explorer_drag_event(mut app, list_tick(100)) == .Some(false)
     assert explorer_drag_event(mut app, list_tick(799)) == .Some(false)
@@ -76,12 +76,12 @@ test "hover disclosure restores precisely the folders and workspace opened by th
     assert explorer_drag_event(mut app, list_tick(800)) == .Some(true)
     assert space_open(app.shell, 12)
     let open = shell_frame(app.shell, app.width, app.height)
-    let folder = list_event(21, tree_row(open, 665, 1))
+    let folder = list_event(.Drag, tree_row(open, .PreviewCollection, 1))
     assert explorer_drag_event(mut app, folder) == .Some(true)
     assert explorer_drag_event(mut app, list_tick(850)) == .Some(false)
     assert explorer_drag_event(mut app, list_tick(1550)) == .Some(true)
     assert space_folder_open(app.shell, 12, 1) && same_list_source(app.shell, g)
-    assert explorer_drag_event(mut app, Event { op: 5, ..folder }) == .Some(true)
+    assert explorer_drag_event(mut app, Event { op: .Cancel, ..folder }) == .Some(true)
     assert !space_open(app.shell, 12) && !space_folder_open(app.shell, 12, 1)
     assert app.shell.collapsed.is_empty()
 }
@@ -112,6 +112,6 @@ test "a bad preview response stays retryable and never produces drop targets" {
     let app = space_drag_fixture()
     app.shell.spaceTree.previews.insert(12, preview_response(false, "권한 없음"))
     let f = shell_frame(app.shell, app.width, app.height)
-    let e = list_event(21, tree_row(f, 668, 12))
+    let e = list_event(.Drag, tree_row(f, .RetrySpace, 12))
     assert explorer_drop(app.shell, f, 3, e.x, e.y, false).is_none()
 }

@@ -54,17 +54,17 @@ priv fn closed_tab_record(app: Editor, id: u64) -> Option<ClosedTab> {
     .Some(move record)
 }
 
-priv fn closing_tab_id(app: Editor, op: u64, target: u64) -> u64 {
-    if op == 105 && target != 0 {
+priv fn closing_tab_id(app: Editor, op: CommandOp, target: u64) -> u64 {
+    if op == .ClosePane && target != 0 {
         let .Some(i) = pane_index(app.shell, target) else { return 0 }
         app.shell.panes[i].tab
-    } else if op == 101 && target != 0 { target } else { current_tab(app.shell) }
+    } else if op == .CloseTab && target != 0 { target } else { current_tab(app.shell) }
 }
 
-priv fn close_workspace_tab(mut app: Editor, op: u64, target: u64) -> bool {
+priv fn close_workspace_tab(mut app: Editor, op: CommandOp, target: u64) -> bool {
     let id = closing_tab_id(app, op, target)
     let .Some((i, j)) = tab_location(app.shell, id) else { return false }
-    if tab_count(app.shell) == 1 { return set_effect(mut app, 101, "") }
+    if tab_count(app.shell) == 1 { return set_effect(mut app, .CloseTab, "") }
     let document = app.shell.panes[i].tabs[j].document
     let record = closed_tab_record(app, id)
     if !close_tab(mut app.shell, id) { return false }
@@ -148,5 +148,5 @@ priv fn reopen_tab(mut app: Editor) -> bool needs { Store } {
         return true
     }
     let .Some(row) = reopen_action(app.shell) else { return false }
-    shell_action(mut app, 100, row.a, 0)
+    shell_action(mut app, .OpenDocument, row.a, .None)
 }

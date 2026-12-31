@@ -4,6 +4,8 @@
 
 #import <AppKit/AppKit.h>
 #include "outline.h"
+#import "CommandArguments.h"
+#import "CommandQueries.h"
 #include <unistd.h>
 
 extern uint64_t dp_backend_handle(void);
@@ -122,12 +124,12 @@ void dp_demo_present(void *object, uint64_t handle) {
     actions = [DemoActions new];
     NSWindow *window = (__bridge NSWindow *)object;
     NSMenu *menu = [NSApp.mainMenu itemWithTitle:@"파일"].submenu;
-    if (!menu || !window.screen || !hg_query(handle, 10)) { demoFailed(@"데모 창을 확인하세요.", NO); return; }
+    if (!menu || !window.screen || !hg_query(handle, HGReady)) { demoFailed(@"데모 창을 확인하세요.", NO); return; }
     bool right = dp_demo_peer() != nil;
     bool requests = [mode isEqualToString:@"requests"];
     arrangeWindow(window, right);
-    if (hg_query(handle, 9) != number(@"document")) {
-        hg_action(handle, 100, number(@"document"), 0, UINT64_MAX, 0, 0, 0, NULL, 0);
+    if (hg_query(handle, HGDocument) != number(@"document")) {
+        hg_action(handle, HGOpenDocument, number(@"document"), 0, UINT64_MAX, 0, 0, 0, NULL, 0);
     }
     if (number(@"destination")) {
         if (!hg_demo_transfer(handle, number(@"destination"), number(@"plan"), number(@"quote"))) {
@@ -135,8 +137,8 @@ void dp_demo_present(void *object, uint64_t handle) {
             return;
         }
     } else if (!approval && number(@"cursor")) {
-        hg_action(handle, 1, number(@"cursor"), 0, UINT64_MAX, 0, 0, 0, NULL, 0);
-        if (requests && right) hg_action(handle, 109, 5, 1, UINT64_MAX, 0, 0, 0, NULL, 0);
+        hg_action(handle, HGSelect, number(@"cursor"), 0, UINT64_MAX, 0, 0, 0, NULL, 0);
+        if (requests && right) hg_action(handle, HGSidebar, HGToolInbox, HGPanelShow, UINT64_MAX, 0, 0, 0, NULL, 0);
     }
     if (approval) [menu addItemWithTitle:@"이동·복사 요청…" action:@selector(approvals:) keyEquivalent:@""].target = actions;
     NSDictionary *labels = @{@"jun":@"준", @"yuna":@"유나", @"tae":@"태", @"mina":@"미나"};

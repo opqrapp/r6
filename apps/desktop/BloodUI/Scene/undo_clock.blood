@@ -8,7 +8,7 @@ namespace outline
 // Typing, composition, Return, deletion and plain paste. Pointer presses,
 // Tab, cut and rich paste stay independent.
 priv fn grouped_body_event(e: Event) -> bool {
-    e.op <= 15 || e.op == 23 || e.op == 25 || e.op == 27
+    is_text_input_op(e.op) || e.op == .VisualMove || e.op == .DeleteTo || e.op == .Paste
 }
 
 priv fn stamp_body_edit(mut app: Editor, i: u64) {
@@ -41,8 +41,8 @@ priv fn timed_command(mut app: Editor, e: Event, text: str) -> bool needs { Glyp
 
 // Bold, italic, strikethrough and inline code on the selected text join
 // typing. Links and every other edit command stay independent.
-priv fn timed_edit_command(mut app: Editor, i: u64, op: u64, a: u64, b: u64, text: str) -> bool {
-    if op == 45 && a < 16 { stamp_body_edit(mut app, i) }
+priv fn timed_edit_command(mut app: Editor, i: u64, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool {
+    if op == .InlineStyle && a != .WebLink { stamp_body_edit(mut app, i) }
     let ok = edit_command(mut app.docs[i].input, op, a, b, text)
     clear_body_clock(mut app, i)
     ok
@@ -80,7 +80,7 @@ priv fn close_on_shell_focus(mut app: Editor) {
 }
 
 priv fn shell_takes_keys(app: Editor) -> bool {
-    app.shell.controls.active || overlay_mode(app.shell) || shortcut_has_focus(app.shell) || app.shell.menu.mode != 0 ||
+    app.shell.controls.active || overlay_mode(app.shell) || shortcut_has_focus(app.shell) || app.shell.menu.mode != .Idle ||
         app.shell.account_menu != 0 || explorer_scope(app) != 0
 }
 

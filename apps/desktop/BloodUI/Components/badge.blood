@@ -37,5 +37,5 @@ priv fn rail_button(mut f: ShellFrame, r: Box, s: Shell, mode: u64, name: str, s
     if mode == 5 { badge(mut f, r, s.unread_count, false) }
     // A collapsed split is still in the saved group. Its icon reveals it on the first click.
     let reveal = !selected && tool_visible(s, mode)
-    part(mut f, Hit { rect: r, op: 500, a: mode, b: flag(reveal) }, rail_label(s, mode), BUTTON, selected, enabled)
+    part(mut f, Hit { rect: r, op: .DockTool, a: tool_arg(mode), b: if reveal { .ShowTool } else { .ToggleTool } }, rail_label(s, mode), BUTTON, selected, enabled)
 }

@@ -18,7 +18,15 @@
 
 ## 명령 경로
 
-메뉴는 [Objective-C 메뉴](Native/Menu.m)에서, 단축키는 [키 이벤트](Native/KeyBindings.m)에서 시작한다. [Blood 명령 팔레트](Shell/palette.blood)와 [단축키 정의](Shell/bindings.blood)에서 같은 동작 번호와 인수를 사용한다. [기존 명령 ID](Services/shortcut_commands.blood)를 이용해 사용자 정의 키와 조건식을 해석한다. 실제 문서 변경은 [명령 처리](Scene/desktop_commands.blood)를 거친다.
+메뉴는 [Objective-C 메뉴](Native/Menu.m)에서, 단축키는 [키 이벤트](Native/KeyBindings.m)에서 시작한다. [Blood 명령 팔레트](Shell/palette.blood)와 [단축키 정의](Shell/bindings.blood)에서 같은 `CommandOp`와 `CommandArg`를 사용한다. [기존 명령 ID](Services/shortcut_commands.blood)를 이용해 사용자 정의 키와 조건식을 해석한다. 실제 문서 변경은 [명령 처리](Scene/desktop_commands.blood)를 거친다.
+
+[명령 목록](Native/CommandCodes.h)의 `HGAction`에 고유 번호를 추가한다. 빌드 시 [생성기](command_codes.awk)가 이 목록에서 Blood의 `CommandOp`와 양방향 변환을 만든다. 기존 번호는 저장된 키 설정과 네이티브 호출을 위해 유지한다.
+
+[AppKit 메뉴](Native/Menu.m)에서는 네이티브 열거형을, [명령 팔레트](Shell/palette.blood)에서는 `CommandOp`와 [CommandArg](Core/command_arguments.blood)를 사용한다. 예를 들어 오른쪽 분할은 `.SplitPane`과 `.Right`로 표현한다. 문서 ID나 행 번호처럼 실행 때 정해지는 값은 `value_arg`로 전달한다.
+
+[첫째 인수](Core/command_argument_abi.blood)와 [둘째 인수](Core/command_option_abi.blood), [역변환](Core/command_argument_codes.blood)에서 명령별로 숫자를 해석한다. 특히 0의 의미와 [단축키 기본값](Core/command_scope.blood)을 확인한다. [명령 분기](Scene/dispatch.blood)와 [데스크톱 명령](Scene/desktop_commands.blood)에서는 열거형으로 처리한다.
+
+저장소 호출에는 별도의 [StoreOp 목록](Native/StoreCodes.h)을 사용한다. 같은 번호라도 메뉴와 저장소에서 의미가 다르므로 [저장소 인수](Core/store_arguments.blood)를 정의하고 [저장소 요청](Scene/store.blood)과 [백엔드 진입점](Backend/service_bridge.blood)에서만 번호를 변환한다.
 
 | 기존 기능 | Blood UI에서 찾는 곳 | 대조 근거와 비UI 검사 |
 | --- | --- | --- |
@@ -35,7 +43,8 @@
 | 문서와 탐색기 | ⌘N과 ⌥⌘N으로 문서·폴더 이름을 입력한다. ⌃⌘S로 사이드바를 전환한다. 보기 메뉴에서 현재 문서를 탐색기에 표시한다. 파일 메뉴에서 새 개요 파일 만들기, 열기, 가져오기, 사본 저장과 내보내기를 이용한다. | [탐색기](Shell/explorer.blood) · [명령](Scene/editor_menu.blood) · [별도 파일](Scene/standalone.blood) · [파일 검사](Tests/WorkspaceDriver.m) |
 | 파일 저장과 충돌 복구 | 독립 창에서 ⌘N으로 새 개요를 만든 뒤 ⌘S로 위치를 정한다. ⇧⌘S는 독립 창에서 다른 이름으로 저장하고 워크스페이스에서는 사본을 만든다. 충돌 중인 탭은 편집한 내용을 새 문서에 저장한 뒤 그 사본으로 전환한다. | [개요 저장](Backend/standalone_service.blood) · [충돌 복구](Scene/rescue.blood) · [검사](Tests/Integration/outline_file_tests.blood) |
 | 서식, 코드, 치환과 키 설정 | ⌘L로 웹 링크를 편집한다. 설정에서 글꼴·모양·입력 치환과 단축키를 변경한다. 코드 언어 29개의 문법과 분석기를 Blood로 실행한다. | [서식](Editor/formatting.blood) · [치환](Editor/replacements.blood) · [단축키 검사](Shell/bindings_tests.blood) · [조건식 검사](Services/shortcut_conditions_tests.blood) · [구문 검사](Editor/syntax_tests.blood) |
-| 워크스페이스 검색과 미리보기 | ⌘K로 모든 공간의 문서 제목과 본문을 검색한다. 방향키는 결과 선택만 바꾸고 Return으로 문서를 연다. ⌘F는 현재 문서의 일치 위치를 미리 보여 준다. | [Blood 미리보기](Scene/find_preview.blood) · [개발용 검색 예시](Search/search_example.blood) · [서비스 검사](Tests/Integration/search_preview_tests.blood) |
+| 워크스페이스 검색과 미리보기 | ⌘K로 모든 공간의 문서 제목과 본문을 검색한다. 방향키는 결과 선택만 바꾸고 Return으로 문서를 연다. | [Blood 미리보기](Scene/find_preview.blood) · [개발용 검색 예시](Search/search_example.blood) · [서비스 검사](Tests/Integration/search_preview_tests.blood) |
+| 문서에서 찾기와 바꾸기 | ⌘F로 편집 중인 본문을 찾고 ⌥⌘F로 한 건씩 바꾼다. 별도 파일에서도 동작한다. | [입력과 이동](Scene/document_find_commands.blood) · [찾기 상자](Shell/document_find_frame.blood) · [검사](Scene/document_find_tests.blood) |
 | 검색 예시 열기 | 비동기화 개발 앱의 보기 메뉴에서 연다. 새 예제마다 별도 앱 프로세스와 전용 저장소를 쓰며 ‘회의록’과 ‘검색’ 결과로 시작한다. 저장된 조건과 최근 검색어도 함께 연다. | [별도 실행](Native/SearchExample.m) · [초기 검색](Scene/find_example.blood) · [검사](Search/search_store_tests.blood) |
 | 첨부와 이미지 편집 | 탐색기의 파일을 본문에 직접 첨부하거나 링크한다. 파일 교체 시 링크는 새 내용을 열고 직접 첨부한 사본은 유지한다. 이미지 너비를 끌어서 조절하며 같은 파일의 여러 위치 중 한 곳만 표시 이름, 너비와 설명을 변경한다. | [Blood 폼](Editor/attachment_form.blood) · [첨부 서비스 검사](Tests/Integration/attachment_display.blood) · [포인터 검사](Tests/InlinePictureDriver.m) |
 | 동기화와 공동 작업 | 동기화 프로필의 파일 메뉴에서 동기화 설정, 즉시 동기화, 일시 정지와 재개를 사용한다. ‘서버판 따로 가져오기’는 원본을 유지하고 새 위치에 비교용 사본을 연다. 공유, 게시, 토의와 조직은 보기 메뉴에 있다. | [서비스](Backend/service.blood) · [서버판 사본](Backend/library_worker.blood) · [접속자](Tests/presence_session_tests.blood) · [게시](Account/publication_tests.blood) · [공간 관리](Tests/Integration/workspace_roundtrip.blood) |

@@ -95,7 +95,7 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
     let index = s.key_results[pos]
     let row: view ShortcutItem = s.key_items[index]
     let active = s.key_selected && pos == s.key_panel.cursor
-    if active && s.key_panel.list_focus && s.field == 0 && !s.recording {
+    if active && s.key_panel.list_focus && s.field == .Idle && !s.recording {
         fill_shell(mut f, line, ACCENT, 4.0)
         fill_shell(mut f, inset_box(line, 1.0), ROW_SELECTION, 3.0)
     } else { selection_surface(mut f, line, active) }
@@ -104,7 +104,7 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
     let scope = shortcut_scope(row.expression)
     let ink = if active { BROWSE_SELECTED } else { BROWSE_INK }
     let name = "${row.title} · $scope · $key"
-    part(mut f, Hit { rect: line, op: 269, a: pos, b: 2 }, name, LIST_ITEM, active, true)
+    part(mut f, Hit { rect: line, op: .ShortcutOptions, a: value_arg(pos), b: .SelectShortcut }, name, LIST_ITEM, active, true)
     let measured = if empty { 30.0 } else { s.cap_widths.lookup("row:$key") ?? 56.0 }
     let left = line.x + 45.0
     let right = line.x + line.w - 8.0
@@ -128,5 +128,5 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
     let bezel = inset_box(change, 2.0)
     raised_surface(mut f, bezel, 4.0, BROWSE_PAPER)
     caption(mut f, bezel, label, 11.0, BROWSE_SELECTED, false, true)
-    part(mut f, Hit { rect: change, op: 262, a: index }, "${row.title} 단축키 $label · $scope · $key", BUTTON, false, true)
+    part(mut f, Hit { rect: change, op: .ChangeShortcut, a: value_arg(index) }, "${row.title} 단축키 $label · $scope · $key", BUTTON, false, true)
 }

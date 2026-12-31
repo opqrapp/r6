@@ -10,7 +10,7 @@ priv struct LinkAnchor {
 }
 
 priv fn editing_link(s: Shell) -> bool {
-    s.field == 148 && s.format.link.is_some()
+    s.field == .EditLink && s.format.link.is_some()
 }
 
 priv fn begin_link(mut app: Editor, value: str) {
@@ -40,7 +40,7 @@ priv fn confirm_link(mut app: Editor, remove: bool) -> bool {
        app.shell.target != app.docs[i].id || link.span != app.docs[i].input.saved.selection.span { return false }
     let url = if remove { "" } else { std.text.trim(app.docs[0].input.base.text) }
     if (remove && !link.removable) || (!remove && !web_address(url)) ||
-       !edit_command(mut app.docs[i].input, 45, 16, 0, url) {
+       !edit_command(mut app.docs[i].input, .InlineStyle, .WebLink, .None, url) {
         app.shell.format.link = .Some(LinkAnchor { error: true, ..link.clone() })
         return false
     }
@@ -63,13 +63,13 @@ priv fn draw_link(mut f: ShellFrame, s: Shell, bounds: Box) {
     let side = if width < 260.0 { 28.0 } else { 36.0 }
     let left = area(r.x + 4.0, r.y + 4.0, side, 36.0)
     let right = area(r.x + r.w - 4.0 - side, r.y + 4.0, side, 36.0)
-    pane_button(mut f, Hit { rect: left, op: 114 }, "chevron.left", "돌아가기", 16.0, false)
-    pane_button(mut f, Hit { rect: right, op: 128 }, "checkmark", "링크 적용", 16.0, false)
+    pane_button(mut f, Hit { rect: left, op: .Dismiss }, "chevron.left", "돌아가기", 16.0, false)
+    pane_button(mut f, Hit { rect: right, op: .Submit }, "checkmark", "링크 적용", 16.0, false)
     let end = right.x
     if link.removable {
         let w = if width < 260.0 { 44.0 } else { 76.0 }
         end -= w
-        let disconnect = Hit { rect: area(end, left.y, w, left.h), op: 128, a: 1 }
+        let disconnect = Hit { rect: area(end, left.y, w, left.h), op: .Submit, a: .DisconnectLink }
         dialog_button(mut f, disconnect, if width < 260.0 { "해제" } else { "링크 해제" }, false)
     }
     let input = area(left.x + side + 4.0, r.y + 10.0, end - left.x - side - 8.0, 24.0)

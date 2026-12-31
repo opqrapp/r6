@@ -2,7 +2,7 @@
 
 @implementation HGInputView (EditorFonts)
 - (void)pickEditorFont:(NSMenuItem *)sender {
-    if (![self send:(HGEvent){.op = 292} text:sender.representedObject]) NSBeep();
+    if (![self send:(HGEvent){.op = HGApplyFont} text:sender.representedObject]) NSBeep();
 }
 @end
 

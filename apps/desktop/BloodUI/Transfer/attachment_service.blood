@@ -15,30 +15,33 @@ priv fn capture_file_choice(b: Backend, handle: u64) -> FileChoice needs { SQLit
     result
 }
 
-priv fn attachment_service(mut b: Backend, op: u64, a: u64, c: u64, value: str)
+priv fn attachment_service(mut b: Backend, op: StoreOp, a: u64, c: u64, value: str)
     -> str needs { Workers, SQLite, Disk, RankEntropy, Defaults, DocumentImages } fails { Issue } {
-    if op >= 61 && op <= 65 { return explorer_clipboard(mut b, op, a, value)? }
-    if op == 10 || op == 35 { return preview_attachment(mut b, a, c, op == 10)? }
-    if op == 36 { return edit_attachment(mut b, a, c, value)? }
-    if op == 67 { return consume_picture_paste(mut b, a, c)? }
-    if op == 700 { return begin_picture_paste(mut b, a, c, value)? }
-    if op == 701 { return poll_picture_paste(mut b, a)? }
-    if op == 702 { cancel_picture_paste(mut b, a); return "" }
-    if op == 703 { export_attachment(mut b, value)?; return "" }
-    if op == 704 { return std.json.encode(capture_file_choice(b, a)?) }
-    if op == 705 {
+    match op {
+        .CopyFiles | .CutFiles | .PasteFiles | .CancelFiles | .MoveFiles =>
+            return explorer_clipboard(mut b, op, a, value)?
+        _ => {}
+    }
+    if op == .OpenFile || op == .PreviewAttachment { return preview_attachment(mut b, a, c, op == .OpenFile)? }
+    if op == .EditAttachment { return edit_attachment(mut b, a, c, value)? }
+    if op == .InsertImage { return consume_picture_paste(mut b, a, c)? }
+    if op == .PollPicture { return poll_picture_paste(mut b, a)? }
+    if op == .CancelPicture { cancel_picture_paste(mut b, a); return "" }
+    if op == .ExportAttachment { export_attachment(mut b, value)?; return "" }
+    if op == .CaptureFile { return std.json.encode(capture_file_choice(b, a)?) }
+    if op == .ValidateFile {
         let .Ok(choice) = try std.json.decode<FileChoice>(value) else { fail invalid_entry() }
         if choice != capture_file_choice(b, choice.handle)? { fail revision_conflict() }
         return ""
     }
-    let space = if op == 31 { open_cached_space(mut b, space_for(b, a))? } else { current_space(b)? }
+    let space = if op == .AttachmentLabels { open_cached_space(mut b, space_for(b, a))? } else { current_space(b)? }
     let item = attachment_item(b, space, a)?
-    if op == 31 { return attachment_labels(mut b, space, item, a)? }
-    if op == 68 {
+    if op == .AttachmentLabels { return attachment_labels(mut b, space, item, a)? }
+    if op == .AttachFile {
         let store = attachment_store(b, space, item, a, true)?
         return attachment_token(mut b, a, import_attachment(store, value)?)?
     }
-    if op == 626 {
+    if op == .ReplaceFile {
         require_write(space, true)?
         if item.kind != "file" || !value.starts_with("/") || value.contains("\0") { fail invalid_entry() }
         let asset = import_asset(space, value)?
@@ -46,6 +49,6 @@ priv fn attachment_service(mut b: Backend, op: u64, a: u64, c: u64, value: str)
         replace_file(space, item.id, asset)?
         return backend_catalog(mut b, 0)?
     }
-    if op == 627 || op == 628 { return explorer_attachment(mut b, space, item, a, c, op == 628)? }
+    if op == .InsertFile || op == .InsertFileLink { return explorer_attachment(mut b, space, item, a, c, op == .InsertFileLink)? }
     fail invalid_entry()
 }

@@ -1,10 +1,10 @@
 namespace outline
 
 priv fn editing_field(mut ids: Vec<u64>, s: Shell) {
-    if s.field == 117 || s.attachment_form.is_some() { ids.push(s.target) }
-    if s.field == 150 || s.field == 151 || (s.field >= 530 && s.field <= 533) { ids.push(s.catalog.selected) }
+    if s.field == .Rename || s.attachment_form.is_some() { ids.push(s.target) }
+    if s.field == .AddComment || s.field == .Reply || is_comment_op(s.field) { ids.push(s.catalog.selected) }
     for draft in s.drafts {
-        if draft.op == 117 { ids.push(draft.id) }
+        if draft.op == .Rename { ids.push(draft.id) }
     }
 }
 
@@ -27,6 +27,6 @@ priv fn report_edits(mut app: Editor) needs { Store } {
     if app.shell.file || app.locked || !app.ready { return }
     let ids = editing_ids(app)
     if ids == app.editing { return }
-    let (ok, _) = request(45, 0, 0, std.json.encode(ids))
+    let (ok, _) = request(.EditingDocuments, 0, .None, std.json.encode(ids))
     if ok { app.editing = move ids }
 }

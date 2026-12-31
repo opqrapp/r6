@@ -1,0 +1,134 @@
+namespace outline
+
+priv fn is_text_input_op(op: CommandOp) -> bool {
+    match op {
+        .Select | .Mark | .Insert | .Finish | .Cancel | .Undo | .Redo | .Newline | .FoldRow |
+        .ChangeIndent | .SelectRange | .DeleteBackward | .DeleteForward | .Move | .SelectAll => true
+        _ => false
+    }
+}
+
+priv fn is_navigation_edit_op(op: CommandOp) -> bool {
+    match op {
+        .Undo | .Redo | .Newline | .FoldRow | .ChangeIndent | .SelectRange | .DeleteBackward |
+        .DeleteForward | .Move => true
+        _ => false
+    }
+}
+
+priv fn is_input_or_window_op(op: CommandOp) -> bool {
+    is_text_input_op(op) || op == .Focus || op == .Resize
+}
+
+priv fn is_before_pointer_op(op: CommandOp) -> bool {
+    is_input_or_window_op(op) || op == .Blink || op == .Scroll
+}
+
+priv fn is_interaction_op(op: CommandOp) -> bool {
+    is_before_pointer_op(op) || is_pointer_op(op) || is_keyboard_edit_op(op)
+}
+
+priv fn is_pointer_op(op: CommandOp) -> bool {
+    match op {
+        .Scroll | .MouseDown | .Drag | .MouseUp => true
+        _ => false
+    }
+}
+
+priv fn is_pointer_or_tab_op(op: CommandOp) -> bool {
+    is_pointer_op(op) || op == .Tab || op == .VisualMove
+}
+
+priv fn is_clipboard_edit_op(op: CommandOp) -> bool {
+    match op {
+        .DeleteTo | .Cut | .Paste | .Copy => true
+        _ => false
+    }
+}
+
+priv fn is_keyboard_edit_op(op: CommandOp) -> bool {
+    is_clipboard_edit_op(op) || op == .Tab || op == .VisualMove
+}
+
+priv fn is_editor_op(op: CommandOp) -> bool {
+    match op {
+        .EditRow | .SetStyle | .ToggleTask | .Fold | .FindNext | .InlineStyle | .PlaceSelection |
+        .SetLanguage | .FocusBranch | .SelectRelative | .AddSibling | .ToggleFold | .ClearStyle |
+        .SplitCode | .Indent | .Outdent | .PasteRich | .DeleteRows | .PasteRows => true
+        _ => false
+    }
+}
+
+priv fn is_structural_edit_op(op: CommandOp) -> bool {
+    match op {
+        .AddSibling | .ToggleFold | .ClearStyle | .SplitCode | .Indent | .Outdent => true
+        _ => false
+    }
+}
+
+priv fn is_paste_or_delete_op(op: CommandOp) -> bool {
+    match op {
+        .PasteRich | .DeleteRows | .PasteRows => true
+        _ => false
+    }
+}
+
+priv fn is_file_editor_op(op: CommandOp) -> bool {
+    match op {
+        .ToggleCompleted | .SelectText | .OutlineMode | .FocusOut => true
+        _ => false
+    }
+}
+
+priv fn is_editor_menu_op(op: CommandOp) -> bool {
+    match op {
+        .ToggleCompleted | .SelectText | .OutlineMode | .FocusOut | .ToggleNavigation | .RevealDocument |
+        .FocusDirection | .MoveDirection | .ResizeDirection | .NewRow => true
+        _ => false
+    }
+}
+
+priv fn is_editor_reveal_op(op: CommandOp) -> bool {
+    is_editor_menu_op(op) || op == .OpenBranchPin || op == .RemovePin || op == .ToggleBranchPin
+}
+
+priv fn is_pane_direction_op(op: CommandOp) -> bool {
+    match op {
+        .FocusDirection | .MoveDirection | .ResizeDirection => true
+        _ => false
+    }
+}
+
+priv fn is_binding_op(op: CommandOp) -> bool {
+    match op {
+        .Shortcuts | .RecordShortcut | .CancelShortcut | .ShortcutCondition | .ClearBinding |
+        .ResetBindings => true
+        _ => false
+    }
+}
+
+priv fn is_binding_change_op(op: CommandOp) -> bool {
+    match op {
+        .ShortcutCondition | .ClearBinding | .ResetBindings => true
+        _ => false
+    }
+}
+
+priv fn is_shortcut_op(op: CommandOp) -> bool {
+    match op {
+        .FilterShortcuts | .EditCondition | .ChangeShortcut | .ChangeChord | .AddShortcut | .AddChord |
+        .RemoveShortcut | .RestoreShortcut | .RestoreAllShortcuts | .ShortcutOptions => true
+        _ => false
+    }
+}
+
+priv fn is_shortcut_assign_op(op: CommandOp) -> bool {
+    is_advanced_shortcut_op(op) || op == .ChangeShortcut
+}
+
+priv fn is_advanced_shortcut_op(op: CommandOp) -> bool {
+    match op {
+        .ChangeChord | .AddShortcut | .AddChord => true
+        _ => false
+    }
+}

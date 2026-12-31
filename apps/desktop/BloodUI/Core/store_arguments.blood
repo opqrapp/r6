@@ -1,0 +1,52 @@
+namespace outline
+
+// Closing a panel preserves Find Next. Composition invalidates the old
+// ticket but keeps the catalog. Clearing the query discards both.
+@derive(Copy, Eq)
+priv enum SearchCancellation { Clear, KeepCatalog, ClosePanel }
+
+@derive(Copy)
+priv enum StoreArg {
+    None, Value(u64), AllowSection, WaitForSave, KeepHistory,
+    Cancel(SearchCancellation), Panel(PanelKind), Path(PathKind), Picture(PictureKind)
+}
+
+// dp_service puts the path kind in the document slot. Both file kinds
+// originate in native file pickers and never need encoding by the scene.
+priv fn store_argument(op: StoreOp, id: u64, raw: u64) -> StoreArg fails { Issue } {
+    match op {
+        .PollPanel => {
+            let .Some(kind) = panel_kind(raw) else { fail invalid_entry() }
+            .Panel(kind)
+        }
+        .CheckPath => {
+            let .Some(kind) = path_kind(id) else { fail file_error() }
+            .Path(kind)
+        }
+        .BeginPicture => {
+            let .Some(kind) = picture_kind(raw) else { fail invalid_picture() }
+            .Picture(kind)
+        }
+        .CancelSearch => match raw {
+            0 => .Cancel(.Clear)
+            1 => .Cancel(.KeepCatalog)
+            2 => .Cancel(.ClosePanel)
+            _ => fail invalid_entry()
+        }
+        .OpenDocument | .ReloadDocument => if raw == 1 { .AllowSection } else { .None }
+        .CollectSave => if raw == 1 { .WaitForSave } else { .None }
+        .SlideBack | .SlideForward | .SlideStart | .SlideEnd => if raw == 1 { .KeepHistory } else { .None }
+        _ => if raw == 0 { .None } else { .Value(raw) }
+    }
+}
+
+priv fn store_argument_code(arg: StoreArg) -> Option<u64> {
+    match arg {
+        .None | .Cancel(.Clear) => .Some(0)
+        .Value(value) => .Some(value)
+        .Panel(kind) => .Some(panel_code(kind))
+        .AllowSection | .WaitForSave | .KeepHistory | .Cancel(.KeepCatalog) => .Some(1)
+        .Cancel(.ClosePanel) => .Some(2)
+        .Path(_) | .Picture(_) => .None
+    }
+}

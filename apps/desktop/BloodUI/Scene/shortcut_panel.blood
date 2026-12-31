@@ -17,27 +17,27 @@ priv enum ShortcutPanelAction { Body, Group, AllGroups, Assigned }
 priv const SHORTCUT_CONTROLS: u64 = 24
 
 priv fn shortcut_panel_hit(rect: Box, action: ShortcutPanelAction, index: u64) -> Hit {
-    let b: u64 = match action {
-        .Body => 31
-        .Group => 32
-        .AllGroups => 33
-        .Assigned => 34
+    let b: CommandArg = match action {
+        .Body => .ShortcutBody
+        .Group => .ShortcutGroup
+        .AllGroups => .AllShortcutGroups
+        .Assigned => .AssignedShortcuts
     }
-    Hit { rect, op: 269, a: index, b }
+    Hit { rect, op: .ShortcutOptions, a: value_arg(index), b }
 }
 
-priv fn shortcut_panel_action(code: u64) -> Option<ShortcutPanelAction> {
+priv fn shortcut_panel_action(code: CommandArg) -> Option<ShortcutPanelAction> {
     match code {
-        31 => .Some(.Body)
-        32 => .Some(.Group)
-        33 => .Some(.AllGroups)
-        34 => .Some(.Assigned)
+        .ShortcutBody => .Some(.Body)
+        .ShortcutGroup => .Some(.Group)
+        .AllShortcutGroups => .Some(.AllGroups)
+        .AssignedShortcuts => .Some(.Assigned)
         _ => .None
     }
 }
 
 priv fn shortcut_has_focus(s: Shell) -> bool {
-    s.recording || s.key_panel.list_focus || s.field == 260
+    s.recording || s.key_panel.list_focus || s.field == .FilterShortcuts
 }
 
 // The selected stack can disappear when only one column or one split fits.
@@ -66,8 +66,8 @@ priv fn document_caret_visible(app: Editor) -> bool {
 
 // Typed search and recording share the prompt's input buffer. Filtering and
 // clearing without moving focus can still use the full command list.
-priv fn shortcut_needs_input(op: u64, mode: u64) -> bool {
-    op == 260 || op == 262 || (op == 269 && mode == 3)
+priv fn shortcut_needs_input(op: CommandOp, mode: CommandArg) -> bool {
+    op == .FilterShortcuts || op == .ChangeShortcut || (op == .ShortcutOptions && mode == .RecordSearch)
 }
 
 priv fn draw_shortcut_panel(mut f: ShellFrame, s: Shell, r: Box) {

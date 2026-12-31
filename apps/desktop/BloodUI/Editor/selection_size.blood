@@ -39,19 +39,22 @@ priv fn enclosing_rows(s: Input, branch: bool, parent: bool) -> Span {
     Span { start, len: end - start }
 }
 
-priv fn size_selection(mut s: Input, mode: u64) -> bool needs { GlyphMeasure } {
-    if mode > 4 || s.mark.is_some() || s.base.lines.is_empty() { return false }
+priv fn size_selection(mut s: Input, mode: CommandArg) -> bool needs { GlyphMeasure } {
+    if s.mark.is_some() || s.base.lines.is_empty() { return false }
+    if mode != .Word && mode != .Sentence && mode != .Paragraph &&
+       mode != .ExpandSelection && mode != .ContractSelection { return false }
     let previous = s.saved.selection
     let n = s.expansion.len()
     if n != 0 && s.expansion[n - 1].span != previous.span { s.expansion.clear() }
-    if mode == 4 {
+    if mode == .ContractSelection {
         if s.expansion.len() < 2 { return false }
         let _ = s.expansion.try_pop()
         s.saved.selection = s.expansion[s.expansion.len() - 1]
         return true
     }
-    if mode != 3 {
-        let span = if mode < 2 { linguistic_selection(s, mode == 1) } else { enclosing_rows(s, false, false) }
+    if mode != .ExpandSelection {
+        let span = if mode == .Paragraph { enclosing_rows(s, false, false) }
+                   else { linguistic_selection(s, mode == .Sentence) }
         s.expansion.clear()
         s.branches = BranchSelection {}
         return select_input(mut s, span)

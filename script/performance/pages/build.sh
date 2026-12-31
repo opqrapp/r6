@@ -14,6 +14,7 @@ trap 'find "$stage" -depth -delete' EXIT
 xcrun clang -O3 -Wall -Werror "$here/fixture.c" -lsqlite3 -o "$out/fixture"
 check_blood_basenames "${sources[@]}" "$here/probe.blood" "$here/text.blood"
 cp "${sources[@]}" "$here/probe.blood" "$here/text.blood" "$stage/"
+stage_command_codes "$ui" "$stage"
 cd "$stage"
 blood build outline --release --target macos-arm64 --emit staticlib --emit-header outline.h -o liboutline.a
 xcrun clang -O2 -fobjc-arc -I. -Wl,-dead_strip "$here/probe.m" "$ui/Native/Measure.m" \

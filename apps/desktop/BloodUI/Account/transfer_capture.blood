@@ -83,7 +83,7 @@ priv fn capture_transfer_paste(b: Backend, source: Workspace, target: Workspace,
 }
 
 priv fn new_transfer_selection(b: Backend, query: PanelRequest) -> TransferSelection fails { Issue } {
-    if query.command == 252 {
+    if query.command == .PasteTransfer {
         let clip = b.clipboard
         if !is_uuid(clip.marker) || clip.marker != std.text.ascii_upper_str(query.text) || clip.items.is_empty() {
             fail changed_transfer()
@@ -97,7 +97,7 @@ priv fn new_transfer_selection(b: Backend, query: PanelRequest) -> TransferSelec
         }
         fail changed_transfer()
     }
-    if query.command != 253 { fail invalid_entry() }
+    if query.command != .DropTransfer { fail invalid_entry() }
     let .Ok(drop) = try std.json.decode<SpaceDropRequest>(query.text) else { fail invalid_entry() }
     if drop.source == query.target || drop.items.is_empty() || drop.items.len() > 1024 { fail invalid_entry() }
     let selection = TransferSelection {

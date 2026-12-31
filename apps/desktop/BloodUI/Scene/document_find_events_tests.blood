@@ -1,0 +1,49 @@
+namespace outline
+
+test "document find commands round trip their native and control codes and reject unexpected arguments" {
+    let codes = [
+        (DocumentFindCommand.OpenFind, 147u64, 0u64),
+        (DocumentFindCommand.OpenReplace, 740u64, 0u64),
+        (DocumentFindCommand.ToggleReplace, 741u64, 0u64),
+        (DocumentFindCommand.FocusFind, 742u64, 0u64),
+        (DocumentFindCommand.FocusReplace, 742u64, 1u64),
+        (DocumentFindCommand.ReplaceOne, 743u64, 0u64),
+        (DocumentFindCommand.Background, 744u64, 0u64),
+        (DocumentFindCommand.Next, 44u64, 0u64),
+        (DocumentFindCommand.Previous, 44u64, 1u64),
+        (DocumentFindCommand.Close, 114u64, 0u64),
+        (DocumentFindCommand.Up, 121u64, 0u64),
+        (DocumentFindCommand.Down, 122u64, 0u64),
+        (DocumentFindCommand.Enter, 128u64, 0u64),
+        (DocumentFindCommand.ShiftEnter, 128u64, 1u64)
+    ]
+    let shell = new_shell(Catalog { workspace: "", entries: [], selected: 0 })
+    assert native_event_arg(shell, .Submit, 1, command_arg(.Submit, 1)) == .Value(1)
+    shell.field = .Find
+    for item in codes {
+        let (command, code, raw) = item
+        let target = document_find_hit_target(area(0.0, 0.0, 10.0, 10.0), command)
+        let op = target.op
+        assert command_code(op) == code && command_op(code) == .Some(op)
+        assert arg_code(target.a) == raw && target.b == .None
+        let a = native_event_arg(shell, op, raw, command_arg(op, raw))
+        assert target.a == a
+        assert decode_document_find(true, op, a, command_option(op, 0)) == .Some(command)
+        assert decode_document_find(true, op, a, command_option(op, 1)).is_none()
+        for invalid in [2u64, 99u64, u64.MAX] {
+            assert decode_document_find(true, op, command_arg(op, invalid), .None).is_none()
+        }
+    }
+    for op in [CommandOp.Find, .ReplaceInDocument, .ToggleDocumentReplace, .ReplaceDocumentMatch,
+               .DocumentFindBackground, .Dismiss, .PreviousChoice, .NextChoice] {
+        assert decode_document_find(true, op, command_arg(op, 1), .None).is_none()
+    }
+    for op in [CommandOp.Dismiss, .PreviousChoice, .NextChoice, .Submit] {
+        assert decode_document_find(false, op, .None, .None).is_none()
+    }
+    assert decode_document_find(true, .Submit, .DisconnectLink, .None).is_none()
+    assert decode_document_find(true, .FocusDocumentFind, .None, .None).is_none()
+    assert decode_document_find(true, .FindNext, .None, .None).is_none()
+    assert decode_document_find(true, .Idle, .None, .None).is_none()
+    for code in [739u64, 745u64, u64.MAX] { assert command_op(code).is_none() }
+}

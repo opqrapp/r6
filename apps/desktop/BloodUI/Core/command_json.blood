@@ -1,0 +1,189 @@
+namespace outline
+
+impl std.Json for CommandOp {
+    fn to_json(op: Self, mut out: [u8], mut at: u64) {
+        command_code(op).to_json(mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let code: u64 = std.Json.from_json(bytes, mut at)?
+        let .Some(op) = command_op(code) else {
+            fail std.json.Bad { at: start, expected: "known command code", found: .Number }
+        }
+        op
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json(bytes, mut at)?
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "command code", found: .Missing }
+    }
+}
+
+// A zero argument can mean “split right” or “no argument”. Read the whole
+// record before decoding the argument so JSON field order does not matter.
+@derive(std.Json)
+priv struct StoredKeyBinding {
+    op: u64
+    a: u64
+    key: str
+    mods: u64
+    second: str = ""
+    second_mods: u64 = 0
+    condition: u64 = 0
+    display: str = ""
+}
+
+impl std.Json for KeyBinding {
+    fn to_json(binding: Self, mut out: [u8], mut at: u64) {
+        let wire = StoredKeyBinding {
+            op: command_code(binding.op), a: arg_code(binding.a), key: binding.key.clone(), mods: binding.mods,
+            second: binding.second.clone(), second_mods: binding.second_mods, condition: binding.condition,
+            display: binding.display.clone()
+        }
+        wire.to_json(mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let wire: StoredKeyBinding = std.Json.from_json_at(bytes, mut at, depth)?
+        // Unknown legacy bindings are rejected by restore_bindings without losing the other preferences.
+        let op = command_op(wire.op) ?? .Idle
+        KeyBinding {
+            op, a: command_arg(op, wire.a), key: move wire.key, mods: wire.mods, second: move wire.second,
+            second_mods: wire.second_mods, condition: wire.condition, display: move wire.display
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "KeyBinding", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+priv struct WirePanelRow {
+    title: str
+    detail: str = ""
+    op: CommandOp = .Idle
+    a: u64 = 0
+    b: u64 = 0
+    branch: u64 = 0
+    excerpt: FindExcerpt = FindExcerpt {}
+}
+
+impl std.Json for PanelRow {
+    fn to_json(row: Self, mut out: [u8], mut at: u64) {
+        let wire = WirePanelRow {
+            title: row.title.clone(), detail: row.detail.clone(), op: row.op, a: arg_code(row.a), b: arg_code(row.b),
+            branch: row.branch, excerpt: row.excerpt.clone()
+        }
+        wire.to_json(mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let wire: WirePanelRow = std.Json.from_json_at(bytes, mut at, depth)?
+        let op = wire.op
+        PanelRow {
+            title: move wire.title, detail: move wire.detail, op, a: command_arg(op, wire.a),
+            b: command_option(op, wire.b), branch: wire.branch, excerpt: move wire.excerpt
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "PanelRow", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+priv struct NativeSidebarItem {
+    title: str = ""
+    symbol: str = ""
+    op: CommandOp = .Idle
+    a: u64 = 0
+    b: u64 = 0
+    enabled: bool = true
+    checked: bool = false
+}
+
+impl std.Json for SidebarItem {
+    fn to_json(item: Self, mut out: [u8], mut at: u64) {
+        let wire = NativeSidebarItem {
+            title: item.title.clone(), symbol: item.symbol.clone(), op: item.op,
+            a: arg_code(item.a), b: arg_code(item.b), enabled: item.enabled, checked: item.checked
+        }
+        wire.to_json(mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let wire: NativeSidebarItem = std.Json.from_json_at(bytes, mut at, depth)?
+        let op = wire.op
+        SidebarItem {
+            title: move wire.title, symbol: move wire.symbol, op, a: command_arg(op, wire.a),
+            b: command_option(op, wire.b), enabled: wire.enabled, checked: wire.checked
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "SidebarItem", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+priv struct NativePart {
+    group: u64
+    role: u64
+    label: str
+    op: CommandOp
+    a: u64
+    b: u64
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    enabled: bool
+    selected: bool
+    focused: bool = false
+}
+
+impl std.Json for Part {
+    fn to_json(part: Self, mut out: [u8], mut at: u64) {
+        let wire = NativePart {
+            group: part.group, role: part.role, label: part.label.clone(), op: part.op, a: arg_code(part.a),
+            b: arg_code(part.b), x: part.x, y: part.y, w: part.w, h: part.h,
+            enabled: part.enabled, selected: part.selected, focused: part.focused
+        }
+        wire.to_json(mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let wire: NativePart = std.Json.from_json_at(bytes, mut at, depth)?
+        let op = wire.op
+        Part {
+            group: wire.group, role: wire.role, label: move wire.label, op, a: command_arg(op, wire.a),
+            b: command_option(op, wire.b), x: wire.x, y: wire.y, w: wire.w, h: wire.h, enabled: wire.enabled,
+            selected: wire.selected, focused: wire.focused
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Part", found: .Missing }
+    }
+}

@@ -20,36 +20,36 @@ priv fn control_wash(f: ShellFrame) -> u64 {
 priv fn control_help(s: Shell, hit: Hit) -> str {
     if space_menu_button(hit.op) { return "항목 메뉴" }
     match hit.op {
-        109 => if hit.a == 0 || hit.b == 2 { "패널 닫기" } else { side_title(hit.a) }
-        500 => rail_label(s, hit.a)
-        101 => "탭 닫기"
-        103 => if hit.a == 0 { "오른쪽으로 분할" } else { "아래로 분할" }
-        106 => if hit.b == 1 { "새 문서" } else { "새 탭" }
-        284 => "계정 메뉴"
-        590 => "완료된 항목 숨기기"
-        107 => "앞으로"
-        108 => "뒤로"
-        110 => "즐겨찾기 전환"
-        602 => "즐겨찾기에서 삭제"
-        113 => "명령 팔레트  ${binding_label(effective_keys(s), 113, 0)}"
-        115 | 671 => "새 문서"
-        155 => "새 워크스페이스"
-        116 | 672 => "새 컬렉션"
-        119 => "더 보기"
-        120 => "탭 및 패널"
-        124 | 125 | 501 => "드래그하여 크기 조절"
-        136 => "항목 메뉴"
-        512 => "검색어 고정 전환"
-        515 => if s.find.history { "최근 문서" } else { "검색 기록" }
-        519 => "검색어 지우기"
-        100 | 111 | 149 => document_name(s, hit.a)
+        .Sidebar => if hit.a == .CloseSidebar || hit.b == .HideTool { "패널 닫기" } else { side_title(sidebar_tool(hit.a)) }
+        .DockTool => rail_label(s, sidebar_tool(hit.a))
+        .CloseTab => "탭 닫기"
+        .SplitPane => if hit.a == .Right { "오른쪽으로 분할" } else { "아래로 분할" }
+        .NewTab => if hit.b == .NewDocument { "새 문서" } else { "새 탭" }
+        .Account => "계정 메뉴"
+        .ToggleCompleted => "완료된 항목 숨기기"
+        .NextTab => "앞으로"
+        .PreviousTab => "뒤로"
+        .ToggleFavorite => "즐겨찾기 전환"
+        .RemovePin => "즐겨찾기에서 삭제"
+        .Palette => "명령 팔레트  ${binding_label(effective_keys(s), .Palette, .None)}"
+        .NewDocument | .SpaceNewDocument => "새 문서"
+        .NewWorkspace => "새 워크스페이스"
+        .NewCollection | .SpaceNewCollection => "새 컬렉션"
+        .MoreMenu => "더 보기"
+        .TabList => "탭 및 패널"
+        .ResizeSplit | .ResizeSidebar | .DockDivider => "드래그하여 크기 조절"
+        .ExplorerMenu => "항목 메뉴"
+        .PinSearch => "검색어 고정 전환"
+        .TogglePreview => if s.find.history { "최근 문서" } else { "검색 기록" }
+        .ClearSearch => "검색어 지우기"
+        .OpenDocument | .ToggleCollection | .OpenFile => document_name(s, arg_value(hit.a))
         _ => ""
     }
 }
 
 priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     if !app.ready || app.locked { return false }
-    if app.shell.menu.mode != 0 { return track_pane_menu(mut app, x, y, down) }
+    if app.shell.menu.mode != .Idle { return track_pane_menu(mut app, x, y, down) }
     // Hover-only actions must participate in the very first hit test.
     app.shell.pointer.x = x
     app.shell.pointer.y = y
@@ -62,14 +62,14 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
             let p: view Part = frame.parts[i]
             if p.group == SHORTCUT_CONTROLS {
                 label = p.label.clone()
-                if p.op == 262 && shortcut_draft_for(app.shell, p.a) is .Some(draft) {
+                if p.op == .ChangeShortcut && shortcut_draft_for(app.shell, arg_value(p.a)) is .Some(draft) {
                     label.push(" · 초안 ${shortcut_label(draft.stroke, true)}")
                 }
             } else if target.is_some() && (app.shell.gallery.active || overlay_mode(app.shell)) {
                 label = p.label.clone()
             } else if target is .Some(hit) && p.role <= RADIO && p.op == hit.op && p.a == hit.a && p.b == hit.b {
                 // Preserve shortcut and history hints that include extra context.
-                if p.op != 113 && p.op != 500 && p.op != 515 { label = p.label.clone() }
+                if p.op != .Palette && p.op != .DockTool && p.op != .TogglePreview { label = p.label.clone() }
             }
         }
     }
@@ -94,7 +94,7 @@ pub fn control_pointer(h: u64, x: f64, y: f64, down: bool) -> bool needs { Glyph
     if !std.f64.is_finite(x) || !std.f64.is_finite(y) { return false }
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
         let changed = track_controls(mut app, x, y, down)
-        if changed && app.shell.menu.mode != 0 { prepare_pane_menu(mut app) }
+        if changed && app.shell.menu.mode != .Idle { prepare_pane_menu(mut app) }
         changed
     } ?? false
 }
@@ -104,7 +104,7 @@ pub fn title_drag(h: u64, x: f64, y: f64) -> bool {
     if y < 0.0 || y >= 40.0 { return false }
     std.hot.try_with_box<Editor, bool>(h) { app =>
         if within(shortcut_panel_rect(app.shell, app.width, app.height), x, y) { return false }
-        !app.shell.file && app.shell.menu.mode == 0 && app.shell.account_menu == 0 && !overlay_mode(app.shell) && shell_hit(shell_frame(app.shell, app.width, app.height), x, y).is_none()
+        !app.shell.file && app.shell.menu.mode == .Idle && app.shell.account_menu == 0 && !overlay_mode(app.shell) && shell_hit(shell_frame(app.shell, app.width, app.height), x, y).is_none()
     } ?? false
 }
 
@@ -113,7 +113,7 @@ pub fn title_drag(h: u64, x: f64, y: f64) -> bool {
 pub fn tab_space(h: u64, x: f64, y: f64) -> u64 {
     std.hot.try_with_box<Editor, u64>(h) { app =>
         if !app.ready || app.locked || app.shell.file || app.shell.gallery.active ||
-           app.shell.menu.mode != 0 || app.shell.account_menu != 0 || app.shell.attachment_form.is_some() || overlay_mode(app.shell) ||
+           app.shell.menu.mode != .Idle || app.shell.account_menu != 0 || app.shell.attachment_form.is_some() || overlay_mode(app.shell) ||
            within(app.bounds, x, y) { return 0 }
         let frame = shell_frame(app.shell, app.width, app.height)
         if shell_hit(frame, x, y).is_some() { return 0 }
@@ -122,12 +122,12 @@ pub fn tab_space(h: u64, x: f64, y: f64) -> u64 {
             if !within(r, x, y) { continue }
             let start = r.x + 4.0
             for hit in frame.hits {
-                if (hit.op == 126 || hit.op == 128) && within(r, hit.rect.x, hit.rect.y) {
+                if (hit.op == .SelectTab || hit.op == .Submit) && within(r, hit.rect.x, hit.rect.y) {
                     start = hit.rect.x + hit.rect.w
                 }
             }
             let end = r.x + r.w - TAB_ACTION_SPACE
-            if end > start + 4.0 && x >= start && x < end { return strip.a }
+            if end > start + 4.0 && x >= start && x < end { return arg_value(strip.a) }
         }
         0
     } ?? 0

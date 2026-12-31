@@ -18,10 +18,11 @@ priv fn when_context(e: ShortcutEvent, personal: bool) -> Map<str, str> {
     let panels = ["", "pins", "favorites", "search", "organizations", "inbox", "settings", "comments",
                   "sharing", "publication", "workspaces", "palette", "more", "tabs", "shortcuts", "settings"]
     let visible = if e.sidebar < panels.len() { panels[e.sidebar].clone() } else { "" }
-    let editor = e.document != 0 && e.field == 0
-    let input = editor || e.field != 0
-    let search = e.field == 112
-    let side = search || (e.field != 0 && e.sidebar != 0)
+    let editor = e.document != 0 && e.field == .Idle
+    let input = editor || e.field != .Idle
+    let document_search = e.field == .Find || e.field == .ReplaceInDocument
+    let search = e.field == .Search || document_search
+    let side = e.field == .Search || (!document_search && e.field != .Idle && e.sidebar != 0)
     let context = Map.new<str, str>()
     context.insert("editorTextFocus", "$editor")
     context.insert("editorFocus", "$editor")

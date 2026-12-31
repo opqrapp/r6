@@ -14,13 +14,13 @@ priv fn thumb_page() -> Editor needs { GlyphMeasure } {
     app
 }
 
-priv fn pointer_at(op: u64, x: f64, y: f64) -> Event {
+priv fn pointer_at(op: CommandOp, x: f64, y: f64) -> Event {
     Event { op, a: 1, b: 0, c: u64.MAX, d: 0, x, y }
 }
 
-// The native poll reports the pointer, and a = 1 for legacy scrollers.
+// An active pointer and the scrollbar style are independent poll options.
 priv fn poll_at(x: f64, y: f64) -> Event {
-    Event { op: 30, a: 0, b: 1, c: 0, d: 0, x, y }
+    Event { op: .Poll, option: .PointerActive, a: 0, b: 0, c: 0, d: 0, x, y }
 }
 
 priv fn drawn_thumb(app: Editor, bounds: Box) -> Option<Box> {
@@ -43,9 +43,12 @@ test "a hovered page thumb outlasts polls and drags from the pressed point witho
         assert app.scroll_ticks == 0 && limit > 0.0 && thumb.h + 300.0 < b.h
         let x = b.x + b.w - 5.0
         let y = thumb.y + thumb.h * 0.5
+        let poll = poll_at(x, y)
+        assert tick_scrollbars(mut app, Event { arg: .ClassicScroll, ..poll }) && app.classic_scroll
+        assert tick_scrollbars(mut app, poll) && !app.classic_scroll
         // A hidden thumb leaves the right margin to the body.
         assert drawn_thumb(app, b).is_none() && thumb_target(app, x, y).is_none()
-        assert !grab_thumb(mut app, pointer_at(20, x, y)) && app.grip.is_none()
+        assert !grab_thumb(mut app, pointer_at(.MouseDown, x, y)) && app.grip.is_none()
         // The wheel shows every page scrollbar for two polls, as shell_pointer does.
         app.scroll_ticks = 2
         set_scroll(mut app, 0.0)
@@ -56,25 +59,25 @@ test "a hovered page thumb outlasts polls and drags from the pressed point witho
         assert pointer_cursor(app, x, y, false) == 7
         for _ in 0..4 { assert !tick_scrollbars(mut app, poll_at(-1.0, -1.0)) }
         assert app.scroll_ticks == 1 && drawn_thumb(app, b).is_some()
-        assert grab_thumb(mut app, pointer_at(20, x, y)) && pointer_cursor(app, x, y, false) == 8
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, y)) && pointer_cursor(app, x, y, false) == 8
         // Wheel momentum after the press neither scrolls nor drops the grip.
-        assert thumb_drag_event(mut app, Event { op: 19, a: 0, b: y.to_u64(), c: 0, d: 0, x, y: 40.0 }) == .Some(false)
+        assert thumb_drag_event(mut app, Event { op: .Scroll, a: 0, b: y.to_u64(), c: 0, d: 0, x, y: 40.0 }) == .Some(false)
         assert app.grip.is_some() && app.scroll == 0.0
         // Leaving the page sideways still tracks the vertical motion.
-        assert thumb_drag_event(mut app, pointer_at(21, b.x - 240.0, y + 300.0)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.Drag, b.x - 240.0, y + 300.0)) == .Some(true)
         let .Some(moved) = thumb_rect(b, app.layout.height, app.scroll) else { assert false; return }
         assert app.scroll > 0.0 && std.f64.abs(moved.y - thumb.y - 300.0) < 0.01
         assert !app.dragging && app.text_drag.is_none()
         // A held thumb survives polls away from it, then clamps at both ends.
         for _ in 0..3 { assert !tick_scrollbars(mut app, poll_at(-1.0, -1.0)) }
         assert app.scroll_ticks == 1
-        assert thumb_drag_event(mut app, pointer_at(21, x + 400.0, b.y + b.h + 900.0)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x + 400.0, b.y + b.h + 900.0)) == .Some(true)
         assert app.scroll == limit
         // The page's bottom edge lies outside it, as within excludes it.
         assert thumb_target(app, x, b.y + b.h).is_none()
-        assert thumb_drag_event(mut app, pointer_at(21, x, b.y - 900.0)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, b.y - 900.0)) == .Some(true)
         assert app.scroll == 0.0
-        assert thumb_drag_event(mut app, pointer_at(22, x, y)) == .Some(true) && app.grip.is_none()
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y)) == .Some(true) && app.grip.is_none()
         let after = app.docs[1].input.saved.selection
         assert after.span == selection.span && after.anchor == selection.anchor
         // Once the pointer leaves, the timer hides it even under a stale poll on the thumb,
@@ -82,8 +85,8 @@ test "a hovered page thumb outlasts polls and drags from the pressed point witho
         let _ = track_controls(mut app, -1.0, -1.0, false)
         assert !tick_scrollbars(mut app, poll_at(x, y)) && tick_scrollbars(mut app, poll_at(x, y))
         assert app.scroll_ticks == 0 && drawn_thumb(app, b).is_none()
-        assert !grab_thumb(mut app, pointer_at(20, x, y)) && pointer_cursor(app, x, y, false) != 7
-        assert pointer_down(mut app, pointer_at(20, x, y)) && app.dragging
+        assert !grab_thumb(mut app, pointer_at(.MouseDown, x, y)) && pointer_cursor(app, x, y, false) != 7
+        assert pointer_down(mut app, pointer_at(.MouseDown, x, y)) && app.dragging
         assert app.docs[1].input.saved.selection.span.start > 0
     }
 }
@@ -96,22 +99,22 @@ test "a grabbed thumb ends on Escape, cancel, blur or a replaced page and ignore
         let .Some(thumb) = thumb_rect(b, app.layout.height, 0.0) else { assert false; return }
         let x = b.x + b.w - 5.0
         let y = thumb.y + 4.0
-        for op in [5u64, 38, 17] {
+        for op in [CommandOp.Cancel, .CancelDrag, .Focus] {
             // Native Escape outranks the IME only while drag_status is positive.
-            assert drag_status(app) == 0 && grab_thumb(mut app, pointer_at(20, x, y)) && drag_status(app) == 1
-            assert thumb_drag_event(mut app, pointer_at(18, x, y)).is_none()
+            assert drag_status(app) == 0 && grab_thumb(mut app, pointer_at(.MouseDown, x, y)) && drag_status(app) == 1
+            assert thumb_drag_event(mut app, pointer_at(.Blink, x, y)).is_none()
             assert thumb_drag_event(mut app, poll_at(x, y)).is_none() && app.grip.is_some()
             let done = thumb_drag_event(mut app, Event { op, a: 0, b: 0, c: 0, d: 0, x, y })
-            if op == 17 { assert done.is_none() } else { assert done == .Some(true) }
+            if op == .Focus { assert done.is_none() } else { assert done == .Some(true) }
             assert app.grip.is_none() && drag_status(app) == 0
-            assert thumb_drag_event(mut app, pointer_at(21, x, y + 200.0)).is_none() && app.scroll == 0.0
+            assert thumb_drag_event(mut app, pointer_at(.Drag, x, y + 200.0)).is_none() && app.scroll == 0.0
         }
         // Splitting moves the grabbed body into an inactive sheet, so the drag ends unscrolled.
-        assert grab_thumb(mut app, pointer_at(20, x, y))
-        assert split_pane(mut app.shell, 0)
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, y))
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         assert app.others.len() == 1
-        assert thumb_drag_event(mut app, pointer_at(21, x, y + 200.0)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, y + 200.0)) == .Some(true)
         assert app.grip.is_none() && app.scroll == 0.0 && app.others[0].scroll == 0.0
     }
 }
@@ -119,7 +122,7 @@ test "a grabbed thumb ends on Escape, cancel, blur or a replaced page and ignore
 test "an inactive split scrolls by its thumb without taking focus, the tab or the selection" {
     provide { GlyphMeasure } {
         let app = thumb_page()
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         assert app.others.len() == 1
         let pane = app.shell.active
@@ -129,18 +132,18 @@ test "an inactive split scrolls by its thumb without taking focus, the tab or th
         let .Some(thumb) = thumb_rect(sheet, app.others[0].layout.height, app.others[0].scroll) else { assert false; return }
         let x = sheet.x + sheet.w - 5.0
         let y = thumb.y + thumb.h * 0.5
-        assert !grab_thumb(mut app, pointer_at(20, x, y))
+        assert !grab_thumb(mut app, pointer_at(.MouseDown, x, y))
         app.scroll_ticks = 2
         assert drawn_thumb(app, sheet).is_some() && drawn_thumb(app, app.bounds).is_some()
         let _ = track_controls(mut app, x, y, false)
         assert pointer_cursor(app, x, y, false) == 7
         assert !tick_scrollbars(mut app, poll_at(x, y)) && !tick_scrollbars(mut app, poll_at(x, y))
         assert app.scroll_ticks == 1
-        assert grab_thumb(mut app, pointer_at(20, x, y))
-        assert thumb_drag_event(mut app, pointer_at(21, x + 300.0, y + 120.0)) == .Some(true)
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, y))
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x + 300.0, y + 120.0)) == .Some(true)
         let .Some(moved) = thumb_rect(sheet, app.others[0].layout.height, app.others[0].scroll) else { assert false; return }
         assert std.f64.abs(moved.y - thumb.y - 120.0) < 0.01 && app.scroll == 0.0
-        assert thumb_drag_event(mut app, pointer_at(22, x, y)) == .Some(true) && app.grip.is_none()
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y)) == .Some(true) && app.grip.is_none()
         assert app.shell.active == pane && current_tab(app.shell) == tab
         assert app.docs[1].input.saved.selection.span == selection
     }
@@ -172,16 +175,16 @@ test "a thumb keeps its grip through tall unmeasured rows in one drag" {
         let b = app.bounds
         let .Some(thumb) = thumb_rect(b, app.layout.height, 0.0) else { assert false; return }
         let x = b.x + b.w - 5.0
-        assert grab_thumb(mut app, pointer_at(20, x, thumb.y + thumb.h * 0.5))
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, thumb.y + thumb.h * 0.5))
         let y = b.y + b.h * 0.9
-        assert thumb_drag_event(mut app, pointer_at(21, x, y)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, y)) == .Some(true)
         let .Some(moved) = thumb_rect(b, app.layout.height, app.scroll) else { assert false; return }
         let gap = moved.y + moved.h * 0.5 - y
         assert gap > -1.0 && gap < 1.0
         // The same pointer maps to the same offset once the height settles.
         let scroll = app.scroll
-        assert thumb_drag_event(mut app, pointer_at(21, x, y)) == .Some(true) && app.scroll == scroll
-        assert thumb_drag_event(mut app, pointer_at(22, x, y)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, y)) == .Some(true) && app.scroll == scroll
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y)) == .Some(true)
         assert app.docs[1].input.saved.selection.span == selection
     }
 }
@@ -189,25 +192,25 @@ test "a thumb keeps its grip through tall unmeasured rows in one drag" {
 test "an inactive split thumb keeps its grip through tall unmeasured rows in one drag" {
     provide { GlyphMeasure } {
         let app = five_line_page()
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         assert app.others.len() == 1 && app.others[0].layout.resume.row > 0
         app.scroll_ticks = 2
         let rect = app.others[0].bounds
         let .Some(thumb) = thumb_rect(rect, app.others[0].layout.height, app.others[0].scroll) else { assert false; return }
         let x = rect.x + rect.w - 5.0
-        assert grab_thumb(mut app, pointer_at(20, x, thumb.y + thumb.h * 0.5))
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, thumb.y + thumb.h * 0.5))
         let y = rect.y + rect.h * 0.9
-        assert thumb_drag_event(mut app, pointer_at(21, x, y)) == .Some(true) && app.scroll == 0.0
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, y)) == .Some(true) && app.scroll == 0.0
         let .Some(moved) = thumb_rect(rect, app.others[0].layout.height, app.others[0].scroll) else { assert false; return }
         let gap = moved.y + moved.h * 0.5 - y
         assert gap > -1.0 && gap < 1.0
         // The sheet scrolls by a delta, so allow rounding but no movement.
         let scroll = app.others[0].scroll
-        assert thumb_drag_event(mut app, pointer_at(21, x, y)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, y)) == .Some(true)
         let shift = app.others[0].scroll - scroll
         assert shift > -0.01 && shift < 0.01
-        assert thumb_drag_event(mut app, pointer_at(22, x, y)) == .Some(true) && app.grip.is_none()
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y)) == .Some(true) && app.grip.is_none()
     }
 }
 
@@ -220,14 +223,14 @@ test "a thumb reaches the end of a progressive layout in one drag and returns to
         let b = app.bounds
         let .Some(thumb) = thumb_rect(b, app.layout.height, 0.0) else { assert false; return }
         let x = b.x + b.w - 5.0
-        assert grab_thumb(mut app, pointer_at(20, x, thumb.y + 2.0))
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, thumb.y + 2.0))
         // One drag to the page's bottom edge, the track end at any height, measures the rest and stays at the end.
-        assert thumb_drag_event(mut app, pointer_at(21, x, b.y + b.h)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, b.y + b.h)) == .Some(true)
         assert app.layout.resume.row == 0 && app.scroll == app.layout.height - b.h
         compare_prefix(app, all_fragments(app))
-        assert thumb_drag_event(mut app, pointer_at(21, x, b.y - 400.0)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, b.y - 400.0)) == .Some(true)
         assert app.scroll == 0.0 && app.grip.is_some()
-        assert thumb_drag_event(mut app, pointer_at(22, x, b.y)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, b.y)) == .Some(true)
         assert app.docs[1].input.saved.selection.span == selection
     }
 }
@@ -235,7 +238,7 @@ test "a thumb reaches the end of a progressive layout in one drag and returns to
 test "an inactive split thumb reaches the end of a progressive layout in one drag" {
     provide { GlyphMeasure } {
         let app = long_page()
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         assert app.others.len() == 1 && app.others[0].layout.resume.row > 0
         app.scroll_ticks = 2
@@ -243,11 +246,11 @@ test "an inactive split thumb reaches the end of a progressive layout in one dra
         let .Some(thumb) = thumb_rect(rect, app.others[0].layout.height, app.others[0].scroll) else { assert false; return }
         let x = rect.x + rect.w - 5.0
         let y = thumb.y + thumb.h * 0.5
-        assert grab_thumb(mut app, pointer_at(20, x, y))
-        assert thumb_drag_event(mut app, pointer_at(21, x, rect.y + rect.h)) == .Some(true)
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, y))
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, rect.y + rect.h)) == .Some(true)
         assert app.others[0].layout.resume.row == 0 && app.scroll == 0.0
         assert app.others[0].scroll == app.others[0].layout.height - rect.h
-        assert thumb_drag_event(mut app, pointer_at(22, x, y)) == .Some(true) && app.grip.is_none()
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y)) == .Some(true) && app.grip.is_none()
     }
 }
 
@@ -263,20 +266,20 @@ test "a thumb dragged past the estimated track end keeps its grip as measuring s
         let .Some(thumb) = thumb_rect(b, app.layout.height, 0.0) else { assert false; return }
         assert app.layout.resume.row > 0 && thumb.h > 30.0
         let x = b.x + b.w - 5.0
-        assert grab_thumb(mut app, pointer_at(20, x, thumb.y + 2.0))
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, thumb.y + 2.0))
         // Just past the estimated track end, the grabbed point stays under the pointer on the final thumb.
         let y = b.y + b.h - thumb.h + 3.0
-        assert thumb_drag_event(mut app, pointer_at(21, x, y)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, y)) == .Some(true)
         let .Some(moved) = thumb_rect(b, app.layout.height, app.scroll) else { assert false; return }
         assert app.layout.resume.row == 0 && moved.h + 3.0 < thumb.h
         assert moved.y <= y && y < moved.y + moved.h
         // The same pointer stays put, and one point lower never scrolls back.
         let scroll = app.scroll
-        assert thumb_drag_event(mut app, pointer_at(21, x, y)) == .Some(true) && app.scroll == scroll
-        assert thumb_drag_event(mut app, pointer_at(21, x, y + 1.0)) == .Some(true) && app.scroll >= scroll
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, y)) == .Some(true) && app.scroll == scroll
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, y + 1.0)) == .Some(true) && app.scroll >= scroll
         // The page's bottom edge still reaches the measured end.
-        assert thumb_drag_event(mut app, pointer_at(21, x, b.y + b.h)) == .Some(true) && app.scroll == app.layout.height - b.h
-        assert thumb_drag_event(mut app, pointer_at(22, x, y)) == .Some(true) && app.grip.is_none()
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, b.y + b.h)) == .Some(true) && app.scroll == app.layout.height - b.h
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y)) == .Some(true) && app.grip.is_none()
         assert app.docs[1].input.saved.selection.span == selection
     }
 }
@@ -289,7 +292,7 @@ test "the find preview thumb scrolls the preview instead of opening the result" 
         app.focused = true
         let origin = current_tab(app.shell)
         assert move_icon(mut app.shell, 3, true, 0)
-        assert show_field(mut app.shell, 112, 0)
+        assert show_field(mut app.shell, .Search, 0)
         let rows = Vec.new<Row>()
         for i in 1..81 { rows.push(Row { id: i, depth: 0, text: "😀 한글 $i" }) }
         let page = PreviewPage {
@@ -307,14 +310,14 @@ test "the find preview thumb scrolls the preview instead of opening the result" 
         let x = rect.x + rect.w - 5.0
         let y = thumb.y + thumb.h * 0.5
         let .Some(hit) = shell_hit(frame, x, y) else { assert false; return }
-        assert hit.op == 128 && !grab_thumb(mut app, pointer_at(20, x, y))
+        assert hit.op == .Submit && !grab_thumb(mut app, pointer_at(.MouseDown, x, y))
         app.scroll_ticks = 2
-        assert grab_thumb(mut app, pointer_at(20, x, y))
-        assert thumb_drag_event(mut app, pointer_at(21, x - 300.0, y + 100.0)) == .Some(true)
-        assert thumb_drag_event(mut app, pointer_at(22, x, y)) == .Some(true) && app.grip.is_none()
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, y))
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x - 300.0, y + 100.0)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y)) == .Some(true) && app.grip.is_none()
         let end = if app.shell.find.peek is .Some(p) { p.scroll } else { -1.0 }
         assert start >= 0.0 && end > start && displayed_document(app.shell) == 3
-        assert app.shell.field == 112 && current_tab(app.shell) == origin
+        assert app.shell.field == .Search && current_tab(app.shell) == origin
         // Growing only the height clamps a scroll at the end to the new limit.
         assert scroll_preview(mut app.shell.find, rect.h, -100000.0)
         let bottom = if app.shell.find.peek is .Some(p) { p.scroll } else { -1.0 }
@@ -328,27 +331,27 @@ test "the find preview thumb scrolls the preview instead of opening the result" 
 test "an inactive split thumb drags during inline naming and keeps the field and focus" {
     provide { GlyphMeasure } {
         let app = thumb_page()
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         let pane = app.shell.active
         let tab = current_tab(app.shell)
-        assert show_field(mut app.shell, 115, 1)
+        assert show_field(mut app.shell, .NewDocument, 1)
         reflow(mut app)
         let active = app.active
         let slot = app.others.len()
         for k in 0..app.others.len() { if app.others[k].pane != pane { slot = k } }
-        assert app.shell.field == 115 && slot < app.others.len()
+        assert app.shell.field == .NewDocument && slot < app.others.len()
         let sheet = app.others[slot].bounds
         let start = app.others[slot].scroll
         let .Some(thumb) = thumb_rect(sheet, app.others[slot].layout.height, start) else { assert false; return }
         let x = sheet.x + sheet.w - 5.0
         let y = thumb.y + thumb.h * 0.5
         app.scroll_ticks = 2
-        assert drawn_thumb(app, sheet).is_some() && grab_thumb(mut app, pointer_at(20, x, y))
-        assert thumb_drag_event(mut app, pointer_at(21, x, y + 120.0)) == .Some(true)
-        assert thumb_drag_event(mut app, pointer_at(22, x, y)) == .Some(true) && app.grip.is_none()
+        assert drawn_thumb(app, sheet).is_some() && grab_thumb(mut app, pointer_at(.MouseDown, x, y))
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, y + 120.0)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y)) == .Some(true) && app.grip.is_none()
         assert app.others[slot].scroll > start
-        assert app.shell.field == 115 && app.active == active && app.focused
+        assert app.shell.field == .NewDocument && app.active == active && app.focused
         assert app.shell.active == pane && current_tab(app.shell) == tab
     }
 }
@@ -356,18 +359,18 @@ test "an inactive split thumb drags during inline naming and keeps the field and
 test "an inactive split thumb drags under a typed prompt and keeps its text and selection" {
     provide { GlyphMeasure } {
         let app = thumb_page()
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
         let pane = app.shell.active
         let tab = current_tab(app.shell)
-        start_prompt(mut app.shell, 150, 1, "댓글 쓰기", "초안")
+        start_prompt(mut app.shell, .AddComment, 1, "댓글 쓰기", "초안")
         app.docs[0].input = field_input(app.shell.query)
         reflow(mut app)
         let active = app.active
         let typed = app.docs[0].input.saved.selection.span
         let slot = app.others.len()
         for k in 0..app.others.len() { if app.others[k].pane != pane { slot = k } }
-        assert app.shell.field == 150 && slot < app.others.len()
+        assert app.shell.field == .AddComment && slot < app.others.len()
         let sheet = app.others[slot].bounds
         let start = app.others[slot].scroll
         let .Some(thumb) = thumb_rect(sheet, app.others[slot].layout.height, start) else { assert false; return }
@@ -377,17 +380,17 @@ test "an inactive split thumb drags under a typed prompt and keeps its text and 
         // A non-modal prompt leaves the pages to the wheel, so their thumbs answer as well.
         let _ = track_controls(mut app, x, y, false)
         assert pointer_cursor(app, x, y, false) == 7 && drawn_thumb(app, sheet).is_some()
-        assert grab_thumb(mut app, pointer_at(20, x, y)) && app.grip.is_some()
-        assert thumb_drag_event(mut app, pointer_at(21, x, y + 120.0)) == .Some(true)
-        assert thumb_drag_event(mut app, pointer_at(22, x, y + 120.0)) == .Some(true) && app.grip.is_none()
+        assert grab_thumb(mut app, pointer_at(.MouseDown, x, y)) && app.grip.is_some()
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, y + 120.0)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y + 120.0)) == .Some(true) && app.grip.is_none()
         assert app.others[slot].scroll > start
-        assert app.shell.field == 150 && app.shell.target == 1 && app.shell.query == "초안"
+        assert app.shell.field == .AddComment && app.shell.target == 1 && app.shell.query == "초안"
         assert app.docs[0].input.base.text == "초안"
         assert app.active == active && app.focused && app.docs[0].input.saved.selection.span == typed
         assert app.shell.active == pane && current_tab(app.shell) == tab
         // A modal overlay still keeps the pointer from the pages.
         assert thumb_target(app, x, y + 120.0).is_some()
-        app.shell.field = 540
-        assert !grab_thumb(mut app, pointer_at(20, x, y + 120.0))
+        app.shell.field = .CreateWorkspace
+        assert !grab_thumb(mut app, pointer_at(.MouseDown, x, y + 120.0))
     }
 }

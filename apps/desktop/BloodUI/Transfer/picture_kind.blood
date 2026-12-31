@@ -1,0 +1,41 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum PictureKind { Png, Jpeg, Tiff }
+
+priv fn picture_kind(code: u64) -> Option<PictureKind> {
+    match code {
+        1 => .Some(.Png)
+        2 => .Some(.Jpeg)
+        3 => .Some(.Tiff)
+        _ => .None
+    }
+}
+
+priv fn picture_code(kind: PictureKind) -> u64 {
+    match kind { .Png => 1, .Jpeg => 2, .Tiff => 3 }
+}
+
+// Worker payloads use the same format codes as the native image decoder.
+impl std.Json for PictureKind {
+    fn to_json(kind: Self, mut out: [u8], mut at: u64) {
+        picture_code(kind).to_json(mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let code: u64 = std.Json.from_json(bytes, mut at)?
+        let .Some(kind) = picture_kind(code) else {
+            fail std.json.Bad { at: start, expected: "image format", found: .Number }
+        }
+        kind
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json(bytes, mut at)?
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "image format", found: .Missing }
+    }
+}

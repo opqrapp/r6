@@ -27,8 +27,9 @@ priv struct State {
     invitations: u64 = 0
 }
 
-priv fn request(op: u64, id: u64, parent: u64, data: str) -> (bool, str) needs { Store } {
-    let ok = Store.call(op, id, parent, std.bytes.of_str(data)) == 1
+priv fn request(op: StoreOp, id: u64, arg: StoreArg, data: str) -> (bool, str) needs { Store } {
+    let .Some(raw) = store_argument_code(arg) else { return (false, invalid_entry().message) }
+    let ok = Store.call(store_code(op), id, raw, std.bytes.of_str(data)) == 1
     let bytes = Vec.new<u8>()
     let size = Store.result(mut bytes)
     if size == 0 { return (ok, "") }
@@ -65,7 +66,7 @@ priv fn load_buffer(mut app: Editor, id: u64, reload: bool) -> bool needs { Stor
             return false
         }
     }
-    let (ok, data) = request(if reload { 17 } else { 2 }, id, 1, "")
+    let (ok, data) = request(if reload { .ReloadDocument } else { .OpenDocument }, id, .AllowSection, "")
     if !ok { app.shell.message = move data; return false }
     let section = data.starts_with("section\n")
     let start = if section { 8u64 } else { 0u64 }
@@ -77,7 +78,10 @@ priv fn load_buffer(mut app: Editor, id: u64, reload: bool) -> bool needs { Stor
         let _ = set_completed_filter(mut input, true)
     }
     let buffer = Buffer { id, input, section, tokens: document_tokens(id) }
-    if existing is .Some(i) { app.docs[i] = move buffer }
+    if existing is .Some(i) {
+        invalidate_buffer_find(mut app, id)
+        app.docs[i] = move buffer
+    }
     else { app.docs.push(move buffer) }
     true
 }
@@ -120,24 +124,24 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool) -> 
     }
     if id == 0 { return true }
     if !load_buffer(mut app, id, false) { return false }
-    if !first && select { return shell_command(mut app.shell, 100, id, 0) }
+    if !first && select { return shell_command(mut app.shell, .OpenDocument, value_arg(id), .None) }
     true
 }
 
-priv fn catalog_change(mut app: Editor, op: u64, id: u64, parent: u64, data: str) -> bool needs { Store } {
+priv fn catalog_change(mut app: Editor, op: StoreOp, id: u64, parent: u64, data: str) -> bool needs { Store } {
     if !save_all(mut app) { return false }
-    if (op == 4 || op == 8 || op == 12) && all_tabs(app) >= 128 {
+    if (op == .CreateDocument || op == .CopyDocument || op == .ImportOutline) && all_tabs(app) >= 128 {
         app.shell.message = "열린 탭을 하나 닫아 주세요."
         return false
     }
-    let (ok, value) = request(op, id, parent, data)
+    let (ok, value) = request(op, id, .Value(parent), data)
     if !ok { app.shell.message = move value; return false }
-    apply_catalog(mut app, value, false, op == 4 || op == 8 || op == 12)
+    apply_catalog(mut app, value, false, op == .CreateDocument || op == .CopyDocument || op == .ImportOutline)
 }
 
 priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {
-    if retry { let _ = request(16, 0, 0, "") }
-    let (ok, result) = request(1, 0, 0, "")
+    if retry { let _ = request(.SyncNow, 0, .None, "") }
+    let (ok, result) = request(.Catalog, 0, .None, "")
     if !ok {
         app.waiting = true
         app.shell.message = move result
@@ -150,7 +154,7 @@ priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {
 }
 
 priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
-    let (ok, data) = request(13, 0, 0, "")
+    let (ok, data) = request(.Poll, 0, .None, "")
     if !ok {
         app.locked = app.ready
         app.waiting = false
@@ -195,13 +199,13 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
     if poll_presence(mut app, e) { changed = true }
     app.presence_tick = (app.presence_tick + 1) % 3
     if app.shell.sidebar == 17 && app.presence_tick == 0 && !app.panel_pending {
-        let _ = panel_action(mut app, 0, 0, "")
+        let _ = panel_action(mut app, .Idle, 0, "")
     }
     if state.changed || !state.stale.is_empty() {
         for id in state.stale {
             if buffer_index(app, id).is_some() { let _ = load_buffer(mut app, id, true) }
         }
-        let (loaded, catalog) = request(1, 0, 0, "")
+        let (loaded, catalog) = request(.Catalog, 0, .None, "")
         if loaded { let _ = apply_catalog(mut app, catalog, false, false) }
         changed = true
     }
@@ -214,7 +218,7 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
     if app.shell.find.fetching.is_some() || app.shell.find.peek.is_some() {
         changed = poll_find_preview(mut app) || changed
     }
-    if app.shell.sidebar == 16 && !app.panel_pending { changed = updates_panel(mut app, 0) || changed }
+    if app.shell.sidebar == 16 && !app.panel_pending { changed = updates_panel(mut app, .Idle) || changed }
     if app.panel_pending { changed = poll_panel(mut app) || changed }
     if app.shell.message.is_empty() && !state.sync.is_empty() {
         app.shell.message = state.sync.clone()

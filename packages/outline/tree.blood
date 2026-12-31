@@ -129,65 +129,6 @@ priv fn duplicate(mut tree: Tree, start: u64, stop: u64) -> u64 {
     first
 }
 
-// Both the insertion point and the source interval use coordinates before removal.
-priv fn destination(source: u64, stop: u64, base: u64, target: u64, target_end: u64,
-                    target_depth: u64, placement: u64, copy: bool) -> Option<(u64, u64)> {
-    if target >= target_end || target_end == u64.MAX || target_depth == u64.MAX { return .None }
-    if source <= target && target < stop { return .None }
-    let at = match placement {
-        1 => target
-        2 => target_end
-        3 => target + 1
-        _ => return .None
-    }
-    if source < at && at < stop { return .None }
-    let depth = target_depth + if placement == 3 { 1 } else { 0 }
-    if !copy && (at == source || at == stop) && depth == base { return .None }
-    .Some((at, depth))
-}
-
-// Both indices refer to the original preorder, including folded descendants.
-pub fn place_branch(mut tree: Tree, source: u64, target: u64, placement: u64, copy: bool) -> u64 {
-    let n = tree.rows.len()
-    if source >= n || target >= n || tree.next_id == 0 { return 0 }
-    let stop = after(tree.rows, source)
-    let base = tree.rows[source].depth
-    let end = if placement == 2 { after(tree.rows, target) } else { target + 1 }
-    let .Some((at, depth)) = destination(source, stop, base, target, end, tree.rows[target].depth,
-                                        placement, copy) else { return 0 }
-    let first = source
-    if copy {
-        if append_copies(mut tree, source, stop) == 0 { return 0 }
-        first = n
-        stop = tree.rows.len()
-    }
-    let id = tree.rows[first].id
-    for i in first..stop { tree.rows[i].depth = depth + (tree.rows[i].depth - base) }
-    if at < first { rotate(mut tree.rows, at, first, stop) }
-    if at > stop { rotate(mut tree.rows, first, stop, at) }
-    id
-}
-
-// The scratch tree owns just the source branch. Zero is a valid insertion index.
-pub fn relocate_branch(mut tree: Tree, source: u64, target: u64, target_end: u64,
-                       target_depth: u64, placement: u64, copy: bool) -> u64 {
-    let n = tree.rows.len()
-    if n == 0 || n > u64.MAX - source || tree.next_id == 0 || after(tree.rows, 0) != n { return u64.MAX }
-    if copy && n > u64.MAX - tree.next_id { return u64.MAX }
-    let base = tree.rows[0].depth
-    let .Some((at, depth)) = destination(source, source + n, base, target, target_end,
-                                        target_depth, placement, copy) else { return u64.MAX }
-    if depth > u64.MAX - n { return u64.MAX }
-    for i in 0..n {
-        tree.rows[i].depth = depth + (tree.rows[i].depth - base)
-        if copy {
-            tree.rows[i].id = tree.next_id
-            tree.next_id += 1
-        }
-    }
-    at
-}
-
 priv fn backspace(mut rows: Vec<Row>, at: u64) -> u64 {
     if at == 0 {
         if !rows[0].text.is_empty() { return 0 }
@@ -202,13 +143,13 @@ priv fn backspace(mut rows: Vec<Row>, at: u64) -> u64 {
 }
 
 // Text-mode commands act on rows, even when the selection cuts across branches.
-priv fn move_rows(mut rows: Vec<Row>, op: u64, start: u64, stop: u64, neighbor: str) -> u64 {
+priv fn move_rows(mut rows: Vec<Row>, op: TreeEdit, start: u64, stop: u64, neighbor: str) -> u64 {
     let n = rows.len()
     let id = rows[start].id
-    if op == 12 {
+    if op == .IndentRows {
         if start == 0 || rows[start - 1].depth < rows[start].depth { return 0 }
         for i in start..stop { rows[i].depth += 1 }
-    } else if op == 13 {
+    } else if op == .OutdentRows {
         let changed = false
         for i in start..stop {
             if rows[i].depth == 0 { continue }
@@ -226,7 +167,7 @@ priv fn move_rows(mut rows: Vec<Row>, op: u64, start: u64, stop: u64, neighbor: 
             if count == 0 { return 0 }
             width = count
         }
-        let up = op == 14
+        let up = op == .MoveRowsUp
         if (up && width > start) || (!up && width > n - stop) { return 0 }
         let first = if up { start - width } else { start }
         let last = if up { stop } else { stop + width }
@@ -240,21 +181,28 @@ priv fn move_rows(mut rows: Vec<Row>, op: u64, start: u64, stop: u64, neighbor: 
     id
 }
 
+@derive(Copy, Eq)
+pub enum TreeEdit {
+    Replace, ReplaceParagraphs, Split, SplitChild, NewChild, NewRowBelow, Backspace,
+    IndentBranches, OutdentBranches, MoveBranchesUp, MoveBranchesDown,
+    IndentRows, OutdentRows, MoveRowsUp, MoveRowsDown,
+    DuplicateRows, DeleteRows, Paste, PasteRows, GroupRows,
+}
+
 // Indices are inclusive in full preorder. Zero means rejected or unchanged.
-// Operation numbers match the Swift Edit enum.
-pub fn edit(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -> u64 {
+pub fn edit(mut tree: Tree, op: TreeEdit, start: u64, end: u64, text: str) -> u64 {
     if start > end || end >= tree.rows.len() || tree.next_id == 0 { return 0 }
-    if start != end && (op == 2 || op == 3 || op == 4 || op == 18) { return 0 }
+    if start != end && (op == .Split || op == .NewChild || op == .Backspace || op == .SplitChild) { return 0 }
     let depth = tree.rows[start].depth
     match op {
-        1 | 2 | 16 | 17 | 18 | 20 => return replace_rows(mut tree, op, start, end, text)
-        3 => return insert_empty(mut tree, start + 1, depth + 1)
-        4 => return backspace(mut tree.rows, start)
-        9 => return duplicate(mut tree, start, end + 1)
-        10 => return remove_rows(mut tree.rows, start, end + 1)
-        11 => return insert_empty(mut tree, end + 1, std.num.min(depth, tree.rows[end].depth + 1))
-        12 | 13 | 14 | 15 => return move_rows(mut tree.rows, op, start, end + 1, text)
-        19 => {
+        .Replace | .Split | .Paste | .PasteRows | .SplitChild | .ReplaceParagraphs => return replace_rows(mut tree, op, start, end, text)
+        .NewChild => return insert_empty(mut tree, start + 1, depth + 1)
+        .Backspace => return backspace(mut tree.rows, start)
+        .DuplicateRows => return duplicate(mut tree, start, end + 1)
+        .DeleteRows => return remove_rows(mut tree.rows, start, end + 1)
+        .NewRowBelow => return insert_empty(mut tree, end + 1, std.num.min(depth, tree.rows[end].depth + 1))
+        .IndentRows | .OutdentRows | .MoveRowsUp | .MoveRowsDown => return move_rows(mut tree.rows, op, start, end + 1, text)
+        .GroupRows => {
             let level = depth
             for i in start..end + 1 { level = std.num.min(level, tree.rows[i].depth) }
             let parent = insert_empty(mut tree, start, level)
@@ -263,7 +211,7 @@ pub fn edit(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -> u64 {
             attach(mut tree.rows, start + 1, end + 2)
             return parent
         }
-        _ => {}
+        .IndentBranches | .OutdentBranches | .MoveBranchesUp | .MoveBranchesDown => {}
     }
 
     let id = tree.rows[start].id
@@ -273,25 +221,25 @@ pub fn edit(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -> u64 {
         stop = after(tree.rows, stop)
     }
     match op {
-        5 => {
+        .IndentBranches => {
             if start == 0 || tree.rows[start - 1].depth < depth { return 0 }
             for i in start..stop { tree.rows[i].depth += 1 }
         }
-        6 => {
+        .OutdentBranches => {
             if depth == 0 { return 0 }
             let dest = stop
             while dest < tree.rows.len() && tree.rows[dest].depth >= depth { dest += 1 }
             for i in start..stop { tree.rows[i].depth -= 1 }
             rotate(mut tree.rows, start, stop, dest)
         }
-        7 => {
+        .MoveBranchesUp => {
             if start == 0 { return 0 }
             let prev = start - 1
             while prev > 0 && tree.rows[prev].depth > depth { prev -= 1 }
             if tree.rows[prev].depth != depth { return 0 }
             rotate(mut tree.rows, prev, start, stop)
         }
-        8 => {
+        .MoveBranchesDown => {
             if stop == tree.rows.len() || tree.rows[stop].depth != depth { return 0 }
             let dest = after(tree.rows, stop)
             rotate(mut tree.rows, start, stop, dest)

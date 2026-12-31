@@ -2,14 +2,14 @@ namespace outline
 
 priv fn await_other_preview(mut b: Backend, index: u64, ticket: u64, opening: bool)
     -> str needs { Workers, SQLite, Disk, RankEntropy, FindText, DocumentImages, Defaults } fails { Issue } {
-    let first = search_select(mut b, if opening { 510 } else { 53 }, ticket, index)?
+    let first = search_select(mut b, if opening { .FindResult } else { .PreviewResult }, ticket, index)?
     if opening {
         let .Ok(page) = try std.json.decode<PanelState>(first) else { fail invalid_entry() }
         assert page.pending
     } else { assert first.is_empty() }
     let deadline = FindText.clock() + 4_000_000_000
     while FindText.clock() < deadline {
-        let result = search_select(mut b, if opening { 510 } else { 640 }, ticket, index)?
+        let result = search_select(mut b, if opening { .FindResult } else { .PollPreview }, ticket, index)?
         if result.is_empty() { continue }
         if opening {
             let .Ok(page) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }
@@ -79,7 +79,7 @@ priv fn exercise_other_preview() needs { Disk, SQLite, RankEntropy, FindText, Wo
     let .Err(error) = try await_other_preview(mut b, 1, ticket, false) else { fail invalid_entry() }
     assert error.code == 409 && b.selected == initial && b.active == home.key
     b.profile.organizations.clear()
-    assert (try search_select(mut b, 53, ticket, 1)).is_err()
+    assert (try search_select(mut b, .PreviewResult, ticket, 1)).is_err()
     let before = search_version(other)?
     attach_personal(mut other, true, false)?
     let personal = create_personal(mut other, "개인용", .None, [workspace_text("개인")])?

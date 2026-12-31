@@ -23,14 +23,14 @@ test "caret clicks stretch around the midpoint; typing supersedes stretch and us
     let motion = EditorMotion { now: 10, enabled: true }
     let start = area(100.0, 20.0, 1.5, 25.0)
     let end = Box { x: 112.0, ..start }
-    let click = marker_event(20, 0, start.x, start.y)
+    let click = marker_event(.MouseDown, 0, start.x, start.y)
     begin_caret(mut motion, .Some(start), .Some(start), click, true)
     motion.now = 110
     let tall = shown_caret(motion, start)
     assert tall.h == 30.0 && tall.y == 17.5
     motion.now = 180
     assert shown_caret(motion, start).h == tall.h
-    let insert = Event { op: 3, ..click }
+    let insert = Event { op: .Insert, ..click }
     begin_caret(mut motion, .Some(start), .Some(end), insert, false)
     assert motion.caret.click.is_none() && motion.caret.impulses[0].duration == 55.0
     assert shown_caret(motion, end).x == start.x
@@ -61,11 +61,11 @@ test "delayed filtering fades just the checked branch for 80ms and slides later 
         assert row_progress(plan, 765) == 0.0 && row_progress(plan, 915) == 1.0
         assert !plan.offsets.contains(1) && plan.offsets.contains(4)
         assert !plan.departing.is_empty() && plan.height == 60.0
-        let blocked = marker_event(20, 0, app.bounds.x + 58.0, plan.boundary + 10.0)
+        let blocked = marker_event(.MouseDown, 0, app.bounds.x + 58.0, plan.boundary + 10.0)
         let visible = Event { y: blocked.y + plan.height, ..blocked }
         app.motion.rows = .Some(move plan)
-        assert moving_pointer(app, blocked) is .Some(t) && t.op == 0
-        assert moving_pointer(app, visible) is .Some(hit) && hit.y == blocked.y && hit.op == 20
+        assert moving_pointer(app, blocked) is .Some(t) && t.op == .Idle
+        assert moving_pointer(app, visible) is .Some(hit) && hit.y == blocked.y && hit.op == .MouseDown
         advance_motion(mut app, 765, true)
         let seen = false
         for cmd in scene_commands(app) {
@@ -85,7 +85,7 @@ test "fold can reverse without teleporting the following row; system reduce moti
         let old = capture_rows(app, caret_target(app))
         assert toggle_fold(mut app.docs[1].input, 2)
         reflow(mut app)
-        let e = marker_event(43, 0, 0.0, 0.0)
+        let e = marker_event(.Fold, 0, 0.0, 0.0)
         let .Some(plan) = plan_rows(app, old, e) else { assert false; return }
         assert plan.duration == 190.0 && plan.height == 30.0
         app.motion.rows = .Some(move plan)
@@ -108,14 +108,14 @@ test "branch focus uses the shared title, blocks early pointer hits and yields t
     provide { GlyphMeasure } {
         let app = moving_page()
         let old = capture_rows(app, caret_target(app))
-        assert focus_selection(mut app.docs[1].input, 0)
+        assert focus_selection(mut app.docs[1].input, .FocusBranch)
         reflow(mut app)
-        let e = marker_event(48, 0, 0.0, 0.0)
+        let e = marker_event(.FocusBranch, 0, 0.0, 0.0)
         let .Some(plan) = plan_rows(app, old, e) else { assert false; return }
         assert plan.focus && plan.duration == 330.0 && plan.offsets.contains(2)
         app.motion.rows = .Some(move plan)
-        assert moving_pointer(app, e) is .Some(hit) && hit.op == 0
-        assert input_event(mut app.docs[1].input, 2, 1, 0, u64.MAX, 0, "한")
+        assert moving_pointer(app, e) is .Some(hit) && hit.op == .Idle
+        assert input_event(mut app.docs[1].input, .Mark, 1, 0, u64.MAX, 0, "한")
         advance_motion(mut app, 124, true)
         assert !motion_active(app.motion)
     }

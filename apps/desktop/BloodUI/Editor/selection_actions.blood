@@ -1,11 +1,13 @@
 namespace outline
 
-priv fn format_style_button(mut f: ShellFrame, style: SelectionStyle, r: Box, value: u64, full: bool) {
+priv fn format_style_button(mut f: ShellFrame, style: SelectionStyle, r: Box, choice: CommandArg, full: bool) {
+    let value = style_index(choice)
+    assert valid_style(value)
     let icons = ["paragraphsign", "", "", "", "", "", "", "text.quote", "list.number", "square",
                  "checkmark.square", "curlybraces.square"]
     let names = ["본문", "제목 1", "제목 2", "제목 3", "제목 4", "제목 5", "제목 6", "인용",
                  "번호 목록", "할 일", "완료", "코드 블록"]
-    let hit = Hit { rect: r, op: 41, a: value, b: flag(full) }
+    let hit = Hit { rect: r, op: .SetStyle, a: choice, b: if full { .FullStyleList } else { .None } }
     let on = value == style.row
     let enabled = if value == CODE_STYLE { style.can_code } else { !style.multiline }
     if !full || icons[value].is_empty() {
@@ -33,7 +35,8 @@ priv fn format_menu_rect(bar: FormatBar, bounds: Box) -> Box {
 priv fn format_styles(mut f: ShellFrame, style: SelectionStyle, bar: FormatBar, bounds: Box) {
     let rect = format_menu_rect(bar, bounds)
     popover_surface(mut f, rect, 12.0)
-    let order = [0u64, 7, 11, 1, 2, 3, 4, 5, 6, 8, 9, 10]
+    let order: Vec<CommandArg> = [.Body, .Quote, .CodeBlock, .Heading1, .Heading2, .Heading3,
+                                  .Heading4, .Heading5, .Heading6, .NumberedList, .Task, .CompletedTask]
     let width = rect.w - 20.0
     for i in 0..order.len() {
         let row = if i < 3 { 0u64 } else if i < 9 { 1u64 } else { 2u64 }
@@ -47,17 +50,17 @@ priv fn format_styles(mut f: ShellFrame, style: SelectionStyle, bar: FormatBar, 
 
 priv fn format_action(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
     let .Some(bar) = format_bar(app) else { return false }
-    if p.op == 285 {
+    if p.op == .FormatMenu {
         app.shell.format.rows = !app.shell.format.rows
         app.shell.format.anchor = .Some(bar.rect)
         return true
     }
     app.shell.format.rows = false
-    let ok = invoke(mut app, p.op, p.a, 0, "")
-    if ok && p.op == 41 {
+    let ok = invoke(mut app, p.op, p.a, .None, "")
+    if ok && p.op == .SetStyle {
         app.shell.format.anchor = .Some(bar.rect)
-        if p.b == 1 {
-            let recent: Vec<u64> = [p.a]
+        if p.b == .FullStyleList {
+            let recent: Vec<CommandArg> = [p.a]
             for old in app.shell.format.recent {
                 if old != p.a { recent.push(old); break }
             }
@@ -76,11 +79,11 @@ priv fn format_action(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeas
 }
 
 priv fn format_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
-    if e.op == 21 && app.shell.format.pressed.is_some() {
+    if e.op == .Drag && app.shell.format.pressed.is_some() {
         let _ = track_controls(mut app, e.x, e.y, true)
         return .Some(true)
     }
-    if e.op == 22 {
+    if e.op == .MouseUp {
         let .Some(pressed) = std.mem.replace(mut app.shell.format.pressed, .None) else { return .None }
         let .Some(bar) = format_bar(app) else { return .Some(true) }
         let f = format_frame(app, bar)
@@ -88,7 +91,7 @@ priv fn format_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store,
         if !release_inside(pressed, current) { return .Some(true) }
         return .Some(format_action(mut app, current))
     }
-    if e.op != 20 { return .None }
+    if e.op != .MouseDown { return .None }
     let .Some(bar) = format_bar(app) else { return .None }
     let menu = app.shell.format.rows && within(format_menu_rect(bar, app.bounds), e.x, e.y)
     if !menu && !within(bar.rect, e.x, e.y) {

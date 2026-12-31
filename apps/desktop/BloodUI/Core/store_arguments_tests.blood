@@ -1,0 +1,41 @@
+namespace outline
+
+test "store options use the operation to distinguish overlapping flag codes and IDs" {
+    assert (try store_argument(.OpenDocument, 5, 1)) is .Ok(.AllowSection)
+    assert (try store_argument(.SlideBack, 5, 1)) is .Ok(.KeepHistory)
+    assert (try store_argument(.CollectSave, 5, 1)) is .Ok(.WaitForSave)
+    assert (try store_argument(.SaveRow, 5, 1)) is .Ok(.Value(1))
+    assert (try store_argument(.SaveRow, 5, u64.MAX)) is .Ok(.Value(u64.MAX))
+    assert store_argument_code(.Value(u64.MAX)) == .Some(u64.MAX)
+}
+
+test "search cancellation retains the native reason for clearing, composition and panel closure" {
+    let reasons: Vec<SearchCancellation> = [.Clear, .KeepCatalog, .ClosePanel]
+    for i in 0..reasons.len() {
+        let .Ok(.Cancel(reason)) = try store_argument(.CancelSearch, 3, i) else { assert false; return }
+        assert reason == reasons[i] && store_argument_code(.Cancel(reason)) == .Some(i)
+    }
+    assert (try store_argument(.CancelSearch, 3, 3)).is_err()
+}
+
+test "panel requests and polling use the same validated panel identifiers" {
+    let cases: Vec<(u64, PanelKind)> = [
+        (3, .Search), (4, .Organizations), (5, .Inbox), (7, .Comments),
+        (8, .Sharing), (9, .Publishing), (10, .Workspace), (17, .Readers)
+    ]
+    for entry in cases {
+        let (code, kind) = entry
+        let .Ok(.Panel(panel)) = try store_argument(.PollPanel, 1, code) else { assert false; return }
+        assert panel == kind && store_argument_code(.Panel(panel)) == .Some(code)
+        assert std.json.encode(panel) == "$code"
+        let request = PanelRequest { window: 1, panel, command: .Idle, target: 0, text: "", ranges: [] }
+        let .Ok(read) = try std.json.decode<PanelRequest>(std.json.encode(request)) else { assert false; return }
+        assert read.panel == kind
+    }
+    let invalid = r#"{"window":1,"panel":6,"command":0,"target":0,"text":"","ranges":[]}"#
+    assert (try std.json.decode<PanelRequest>(invalid)).is_err()
+    for code in [0u64, 1, 2, 6, 11, 16, 18, u64.MAX] {
+        assert (try store_argument(.PollPanel, 1, code)).is_err()
+        assert (try std.json.decode<PanelKind>("$code")).is_err()
+    }
+}

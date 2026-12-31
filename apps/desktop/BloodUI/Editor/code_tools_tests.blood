@@ -16,9 +16,9 @@ test "code header targets its own row and copies original line breaks without mo
         assert app.layout.languages.len() == 29 && app.layout.lines[1].header == "Swift"
         let y = app.layout.lines[1].y - CODE_HEADER + 12.0
         assert fragment_at_y(app.layout, y) == 1
-        assert pointer_down(mut app, marker_event(20, 0, 189.0, app.bounds.y + y))
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, 189.0, app.bounds.y + y))
         let .Ok(menu) = try std.json.decode<CodeChoices>(app.payload) else { assert false; return }
-        assert app.effect == 202 && menu.document == 500 && menu.row == 2 && menu.current == "swift"
+        assert app.effect == .Languages && menu.document == 500 && menu.row == 2 && menu.current == "swift"
         assert !choose_language(mut app, 501, 2, "blood")
         assert !choose_language(mut app, 500, 2, "unknown")
         assert choose_language(mut app, 500, 2, "blood")
@@ -28,8 +28,8 @@ test "code header targets its own row and copies original line breaks without mo
         assert app.docs[1].input.saved.tree.rows[1].language == "swift"
         app.writable = false
         assert !choose_language(mut app, 500, 2, "blood")
-        assert pointer_down(mut app, marker_event(20, 0, 479.0, app.bounds.y + y))
-        assert app.effect == 203 && app.payload == "let x = 1\n\n// 한글"
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, 479.0, app.bounds.y + y))
+        assert app.effect == .CopyCode && app.payload == "let x = 1\n\n// 한글"
         assert app.docs[1].input.saved.selection.span == caret_at(1)
     }
 }

@@ -1,0 +1,246 @@
+namespace outline
+
+// Keep unknown static choices distinct from IDs even when a saved binding
+// came from a newer app. Encoding the value again must preserve its bits.
+priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
+    match op {
+        .ChangeIndent => match raw {
+            0 => .DecreaseIndent
+            1 => .IncreaseIndent
+            _ => .Invalid(raw)
+        }
+        .Poll => optional_flag(raw, .ClassicScroll)
+        .Newline => optional_flag(raw, .ShiftReturn)
+        .Tab => optional_flag(raw, .BackTab)
+        .Autosave => optional_flag(raw, .BackgroundSave)
+        .DragTick => optional_flag(raw, .ModifiersChanged)
+        .Focus => optional_flag(raw, .Focused)
+        .Scroll => optional_flag(raw, .PreciseScroll)
+        .Move => match raw {
+            0 => .MoveBackward
+            1 => .MoveForward
+            2 => .MoveDocumentStart
+            3 => .MoveDocumentEnd
+            4 => .MoveParagraphStart
+            5 => .MoveParagraphEnd
+            6 => .MovePageUp
+            7 => .MovePageDown
+            _ => .Invalid(raw)
+        }
+        .VisualMove | .DeleteTo => match raw {
+            0 => .VisualUp
+            1 => .VisualDown
+            2 => .VisualLineStart
+            3 => .VisualLineEnd
+            4 => .VisualWordBackward
+            5 => .VisualWordForward
+            _ => .Invalid(raw)
+        }
+        .ControlKey => match raw {
+            1 => .ControlNextGroup
+            2 => .ControlPreviousGroup
+            3 => .ControlNext
+            4 => .ControlPrevious
+            5 => .ControlFirst
+            6 => .ControlLast
+            7 => .ControlActivate
+            8 => .ControlCancel
+            9 => .ControlMenu
+            _ => .Invalid(raw)
+        }
+        .EditRow => match raw {
+            3 => .NewChild
+            9 => .DuplicateRows
+            10 => .DeleteRows
+            11 => .NewRowBelow
+            12 => .Indent
+            13 => .Outdent
+            14 => .MoveRowsUp
+            15 => .MoveRowsDown
+            19 => .GroupRows
+            _ => .Invalid(raw)
+        }
+        .SetStyle => style_arg(raw)
+        .Fold => match raw {
+            0 => .Collapse
+            1 => .Expand
+            2 => .CollapseBranch
+            3 => .ExpandBranch
+            4 => .CollapseAll
+            5 => .ExpandAll
+            _ => .Invalid(raw)
+        }
+        .Find | .ReplaceInDocument | .ToggleDocumentReplace | .ReplaceDocumentMatch | .DocumentFindBackground =>
+            if raw == 0 { .None } else { .Invalid(raw) }
+        .FocusDocumentFind => match raw {
+            0 => .FindField
+            1 => .ReplaceField
+            _ => .Invalid(raw)
+        }
+        .FindNext => match raw {
+            0 => .FindNext
+            1 => .FindPrevious
+            _ => .Invalid(raw)
+        }
+        .InlineStyle => match raw {
+            1 => .Bold
+            2 => .Italic
+            4 => .Strikethrough
+            8 => .InlineCode
+            16 => .WebLink
+            _ => .Invalid(raw)
+        }
+        .FocusBranch => match raw {
+            0 => .FocusBranch
+            1 => .FocusParent
+            2 => .FocusHome
+            3 => .FocusOut
+            _ => .Invalid(raw)
+        }
+        .SelectRelative => match raw {
+            0 => .CurrentRow
+            1 => .Branch
+            2 => .Parent
+            3 => .FirstChild
+            4 => .PreviousSibling
+            5 => .NextSibling
+            _ => .Invalid(raw)
+        }
+        .AddSibling => match raw {
+            0 => .Before
+            1 => .After
+            _ => .Invalid(raw)
+        }
+        .SplitPane | .FocusDirection | .MoveDirection | .ResizeDirection => pane_direction(raw)
+        .NextTab | .PreviousTab => match raw {
+            0 => .TabOrder
+            1 => .VisitOrder
+            _ => .Invalid(raw)
+        }
+        .Sidebar | .DockTool | .DockDivider | .RestoreDock | .ExpandDock |
+        .DockAbove | .DockBelow | .MoveDock | .ReorderDock => tool_arg(raw)
+        .Setting => match raw {
+            0 => .ResetSize
+            1 => .ToggleWriting
+            2 => .SmallerText
+            3 => .LargerText
+            4 => .ToggleMotion
+            5 => .ToggleSystemScroll
+            6 => .SwapSidebar
+            7 => .ToggleSpacePin
+            8 => .ToggleReplacements
+            9 => .EditReplacements
+            10 => .ToggleRule
+            11 => .EditRuleInput
+            12 => .EditRuleOutput
+            13 => .AddRule
+            14 => .ResetRules
+            15 => .SaveRules
+            16 => .DeleteRule
+            20 => .SystemTheme
+            21 => .LightTheme
+            22 => .DarkTheme
+            30 => .DisplaySection
+            31 => .WorkspaceSection
+            32 => .AppSection
+            34 => .SyncMenu
+            _ => .Invalid(raw)
+        }
+        .ScrollList => match raw {
+            0 => .ScrollUp
+            1 => .ScrollDown
+            2 => .ExplorerUp
+            3 => .ExplorerDown
+            _ => .Invalid(raw)
+        }
+        .Sync => match raw {
+            0 => .ToggleSync
+            1 => .SyncNow
+            2 => .ConfigureSync
+            3 => .RecoverWorkspace
+            _ => .Invalid(raw)
+        }
+        .SwitchServer => match raw {
+            0 => .None
+            1 => .Beta
+            2 => .Production
+            _ => .Invalid(raw)
+        }
+        .ReorderTab | .CyclePane | .MoveToPane | .SwapPane => match raw {
+            0 => .Previous
+            1 => .Next
+            _ => .Invalid(raw)
+        }
+        .Account => match raw {
+            0 => .AccountMenu
+            1 => .AccountBack
+            2 => .AccountAppearance
+            3 => .EditProfile
+            4 => .ConfirmLogout
+            5 => .Logout
+            _ => .Invalid(raw)
+        }
+        .ChooseFont => match raw {
+            0 => .FontSettings
+            1 => .FontPicker
+            _ => .Invalid(raw)
+        }
+        .AttachmentAction => match raw {
+            0 => .OpenAttachment
+            1 => .CopyImage
+            2 => .SaveAttachment
+            _ => .Invalid(raw)
+        }
+        .FindOption => match raw {
+            0 => .CycleSearchKind
+            1 => .ToggleScope
+            2 => .MatchCase
+            4 => .WholeWord
+            8 => .Regex
+            10 => .SearchScope
+            11 => .SearchFilters
+            12 => .AllSpaces
+            13 => .CurrentDocument
+            16 => .SearchAll
+            17 => .SearchBody
+            18 => .SearchComments
+            19 => .SearchAttachments
+            20 => .AllMatches
+            _ => .Invalid(raw)
+        }
+        .MoreResults => match raw {
+            0 => .MoreResults
+            121 => .PreviousResult
+            122 => .NextResult
+            _ => .Invalid(raw)
+        }
+        .SelectText => match raw {
+            0 => .Word
+            1 => .Sentence
+            2 => .Paragraph
+            3 => .ExpandSelection
+            4 => .ContractSelection
+            _ => .Invalid(raw)
+        }
+        .ChoosePane => match raw {
+            4 => .SwapPanes
+            5 => .RelocateTab
+            _ => pane_direction(raw)
+        }
+        .ImageField => match command_op(raw) {
+            .Some(.ImageWidth) => .Field(.ImageWidth)
+            .Some(.ImageCaption) => .Field(.ImageCaption)
+            .Some(.ImageDescription) => .Field(.ImageDescription)
+            _ => .Invalid(raw)
+        }
+        _ => value_arg(raw)
+    }
+}
+
+priv fn optional_flag(raw: u64, enabled: CommandArg) -> CommandArg {
+    match raw {
+        0 => .None
+        1 => enabled
+        _ => .Invalid(raw)
+    }
+}

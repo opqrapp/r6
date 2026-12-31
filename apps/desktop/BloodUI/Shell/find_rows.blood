@@ -24,9 +24,9 @@ priv fn find_measure(text: str, size: f64) -> f64 needs { GlyphMeasure } {
 }
 
 priv fn find_icon(row: PanelRow) -> str {
-    if row.op == 513 { return if row.b == 1 { "pin.fill" } else { "clock" } }
-    if row.op == 149 { return "paperclip" }
-    if row.op == 100 { return "doc.text" }
+    if row.op == .RecallSearch { return if row.b == .PinnedSearch { "pin.fill" } else { "clock" } }
+    if row.op == .OpenFile { return "paperclip" }
+    if row.op == .OpenDocument { return "doc.text" }
     match row.excerpt.kind {
         1 => "text.alignleft"
         2 => "bubble.left"
@@ -66,13 +66,13 @@ priv fn prepare_find_rows(mut state: SearchState, f: ShellFrame) needs { GlyphMe
     if state.rows.is_empty() { return }
     let .Some(panel) = tool_rect(f, 3) else { return }
     let offset = for i in 0..state.rows.len() {
-        if state.rows[i].op == 510 { break i }
+        if state.rows[i].op == .FindResult { break i }
     } else { return }
     for hit in f.hits {
-        if hit.op != 510 || hit.rect.w != panel.w || hit.b != state.ticket { continue }
-        if hit.a >= state.rows.len() - offset { continue }
-        let i = offset + hit.a
-        if state.rows[i].op != 510 || state.rows[i].a != hit.a { continue }
+        if hit.op != .FindResult || hit.rect.w != panel.w || hit.b != value_arg(state.ticket) { continue }
+        if arg_value(hit.a) >= state.rows.len() - offset { continue }
+        let i = offset + arg_value(hit.a)
+        if state.rows[i].op != .FindResult || state.rows[i].a != hit.a { continue }
         let docs = hit.rect.h == DOCUMENT_ROW_HEIGHT
         if state.rows[i].excerpt.width == panel.w && state.rows[i].excerpt.documents == docs { continue }
         measure_find_row(mut state.rows[i], panel.w, docs)
@@ -161,7 +161,7 @@ priv fn find_row(mut f: ShellFrame, row: PanelRow, r: Box, chosen: bool) {
     document_card(mut f, r, chosen, chosen)
     let stacked = r.h == PANEL_DETAIL_HEIGHT
     let line = if stacked { 22.0 } else { r.h }
-    let icon_ink = if row.op == 513 && row.b == 1 { BROWSE_TINT } else { BROWSE_META }
+    let icon_ink = if row.op == .RecallSearch && row.b == .PinnedSearch { BROWSE_TINT } else { BROWSE_META }
     symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 14.0, line), find_icon(row), 13.0, icon_ink)
     let e: view FindExcerpt = row.excerpt
     let measured = !e.documents && e.width == r.w
@@ -190,7 +190,7 @@ priv fn find_rows(mut f: ShellFrame, s: Shell, r: Box, documents: bool) {
     let count = std.num.min(n, std.f64.floor(r.h / step).to_u64())
     if count == 0 { return }
     let start = search_start(s, count)
-    let index = std.num.min(if s.field == 112 { s.cursor } else { s.find.selection }, n - 1)
+    let index = std.num.min(if s.field == .Search { s.cursor } else { s.find.selection }, n - 1)
     for i in start..start + count {
         let y = r.y + (i - start).to_f64() * step
         let chosen = !s.find.lost && i == index
@@ -220,7 +220,7 @@ priv fn draw_history(mut f: ShellFrame, s: Shell, r: Box) {
         let row: view PanelRow = s.find.rows[i]
         if i == 0 || i == pinned {
             if at >= start && at < start + count {
-                let title = if row.b == 1 { "고정한 검색" } else { "최근 검색" }
+                let title = if row.b == .PinnedSearch { "고정한 검색" } else { "최근 검색" }
                 let label = area(r.x + PANEL_TEXT_X, r.y + PANEL_ROW_HEIGHT * (at - start).to_f64(), r.w - 2.0 * PANEL_TEXT_X, PANEL_ROW_HEIGHT)
                 caption(mut f, label, title, PANEL_META_SIZE, BROWSE_NOTE, true, false)
             }

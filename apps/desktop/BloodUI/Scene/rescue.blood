@@ -19,7 +19,7 @@ priv fn rescue_copy(mut app: Editor, source: u64, name: str) -> bool needs { Sto
     let section = app.docs[i].section
     let data = document_data(app.docs[i].input)
     if data.is_empty() { return false }
-    let (ok, receipt) = request(625, source, name.len(), "${name}${data}")
+    let (ok, receipt) = request(.CopyLiveDocument, source, .Value(name.len()), "${name}${data}")
     if !ok { app.shell.message = move receipt; return false }
     let .Ok(catalog) = try std.json.decode<Catalog>(receipt) else { return false }
     let copy = catalog.selected

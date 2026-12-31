@@ -96,7 +96,7 @@ priv fn shortcut_text_matches(q: ShortcutQuery, cmd: ShortcutCommand, row: KeyAs
 priv struct ShortcutOrder {
     index: u64
     group: u64
-    command: u64
+    command_index: u64
 }
 
 priv fn shortcut_group(category: str) -> u64 {
@@ -113,18 +113,18 @@ priv fn shortcut_results(bindings: ShortcutBindings, value: str) -> Vec<u64> {
     let results = Vec.new<ShortcutOrder>()
     for i in 0..bindings.rows.len() {
         let row: view KeyAssignment = bindings.rows[i]
-        let cmd: view ShortcutCommand = bindings.commands[row.command]
+        let cmd: view ShortcutCommand = bindings.commands[row.command_index]
         if !bindings.sync && cmd.sync_only { continue }
         let extension = cmd.id.starts_with("r6.command.") || cmd.id == "file.downloadWorkspace"
         if extra && !extension { continue }
         if extension && lower == "@source:default" && !shortcut_customized(bindings, cmd.id) { continue }
         let title = if cmd.category.is_empty() { cmd.title.clone() } else { "${cmd.category} › ${cmd.title}" }
         if !shortcut_text_matches(q, cmd, row, title) { continue }
-        results.push(ShortcutOrder { group: shortcut_group(cmd.category), command: row.command, index: i })
+        results.push(ShortcutOrder { group: shortcut_group(cmd.category), command_index: row.command_index, index: i })
     }
     results.sort_by { a, b =>
         if a.group != b.group { a.group.cmp(b.group) }
-        else if a.command != b.command { a.command.cmp(b.command) }
+        else if a.command_index != b.command_index { a.command_index.cmp(b.command_index) }
         else { a.index.cmp(b.index) }
     }
     results.map { row => row.index }

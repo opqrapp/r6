@@ -7,6 +7,7 @@ priv const FONT_SIZE: f64 = 18.0
 priv extern service GlyphMeasure {
     fn caption(bytes: [u8], size: f64, face: u64) -> f64 = "hg_os_caption_width";
     fn boundary(bytes: [u8], start: u64, length: u64, sentences: bool, mut result: [u64]) -> bool = "hg_os_boundary";
+    fn document_ranges(bytes: [u8], term: [u8], resume: u64, mut ranges: [u64]) -> u64 = "hg_os_document_ranges";
     fn equivalent(a: [u8], b: [u8]) -> bool = "hg_os_equivalent";
     fn hangul(family: [u8]) -> bool = "hg_os_hangul";
     fn open_fonts(family: [u8]) -> u64 = "hg_os_open_fonts";

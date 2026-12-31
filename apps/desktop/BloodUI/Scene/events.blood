@@ -2,8 +2,29 @@ namespace outline
 
 // The native adapter maps selectors and pointer events to this small wire format.
 // All ranges refer to the live projection, in UTF-16 units.
-@derive(Copy)
-priv struct Event { op: u64, a: u64, b: u64, c: u64, d: u64, x: f64, y: f64 }
+priv struct Event {
+    op: CommandOp
+    arg: CommandArg = .None, option: CommandArg = .None
+    // Text ranges, mouse state, timestamps and native control coordinates.
+    a: u64, b: u64, c: u64, d: u64, x: f64, y: f64
+}
+
+// Native Submit normally carries a list index. Editors reuse the same slot for a button or modifier.
+priv fn native_event_arg(s: Shell, op: CommandOp, raw: u64, arg: CommandArg) -> CommandArg {
+    if op == .Submit && raw == 1 {
+        if editing_link(s) { return .DisconnectLink }
+        if document_finding(s) { return .ShiftReturn }
+    }
+    arg
+}
+
+priv fn horizontal_move(e: Event) -> bool {
+    e.op == .Move && (e.arg == .MoveBackward || e.arg == .MoveForward)
+}
+
+priv fn vertical_move(e: Event) -> bool {
+    e.op == .VisualMove && (e.arg == .VisualUp || e.arg == .VisualDown)
+}
 
 priv fn paragraph(layout: Layout, index: u64) -> Span {
     let first = index
@@ -35,14 +56,14 @@ priv fn pointer_down(mut app: Editor, e: Event) -> bool {
            code_button(mut app, index, x, y) { return true }
         let grip = row_grip(app.layout.lines[index], app.docs[i].input.saved.focus, x, y)
         if grip == CHECKBOX_GRIP && app.writable {
-            return edit_command(mut app.docs[i].input, 42, row.id, 0, "")
+            return edit_command(mut app.docs[i].input, .ToggleTask, value_arg(row.id), .None, "")
         }
         if grip == BULLET_GRIP || grip == DISCLOSURE_GRIP {
             return press_row_handle(mut app, row.id, grip, e)
         }
         if (e.b == 0 && e.a == 1) || (e.b & 4) != 0 {
             let href = link_button_hit(app.layout.lines[index], x, y)
-            if !href.is_empty() { return set_effect(mut app, 200, href) }
+            if !href.is_empty() { return set_effect(mut app, .OpenURL, href) }
         }
         if e.b == 0 && image_down(mut app, index, e, y) { return true }
         if y >= app.layout.lines[index].y && y < app.layout.lines[index].y + app.layout.lines[index].h {
@@ -50,14 +71,14 @@ priv fn pointer_down(mut app: Editor, e: Event) -> bool {
                 if label_hit(app.layout.lines[index], x) is .Some(scalar) {
                     for token in app.docs[i].tokens {
                         if token.scalar == scalar && (token.kind == 1 || e.a == 2) {
-                            return set_effect(mut app, 201, "$scalar")
+                            return set_effect(mut app, .OpenToken, "$scalar")
                         }
                     }
                 }
             }
             if (e.b & 4) != 0 {
                 let url = link_hit(app.layout.lines[index], x)
-                if !url.is_empty() { return set_effect(mut app, 200, url) }
+                if !url.is_empty() { return set_effect(mut app, .OpenURL, url) }
             }
         }
     }
@@ -68,38 +89,44 @@ priv fn pointer_down(mut app: Editor, e: Event) -> bool {
         let word = Span { start: e.c, len: e.d }
         if valid_page_span(app.docs[i].input.base, word) { range = word }
     }
-    let mode = if (e.b & 1) != 0 && e.a == 1 { 1u64 } else { 2u64 }
+    let mode: CommandArg = if (e.b & 1) != 0 && e.a == 1 { .ExtendSelection } else { .SetAnchor }
     if !move_input(mut app.docs[i].input, range.start, mode) { return false }
     app.dragging = true
-    app.text_drag = .Some(TextDrag { anchor: range, count: e.a, pointer: e, tab: app.view_tab,
+    app.text_drag = .Some(TextDrag { anchor: range, count: e.a, pointer: e.clone(), tab: app.view_tab,
                                      document: app.docs[i].id, version: app.docs[i].input.version })
     if range.len == 0 { return true }
-    move_input(mut app.docs[i].input, range.start + range.len, 1)
+    move_input(mut app.docs[i].input, range.start + range.len, .ExtendSelection)
 }
 
 priv fn visual_destination(mut app: Editor, at: u64, e: Event) -> u64 {
-    if e.a >= 4 { return e.c }
+    if e.arg == .VisualWordBackward || e.arg == .VisualWordForward { return e.c }
     let index = fragment_at(app.layout, at)
-    if e.a == 2 { return app.layout.lines[index].range.start }
-    if e.a == 3 { return hit(app.layout, app.bounds.w, app.layout.lines[index].y + app.layout.lines[index].h * 0.5) }
+    if e.arg == .VisualLineStart { return app.layout.lines[index].range.start }
+    if e.arg == .VisualLineEnd {
+        return hit(app.layout, app.bounds.w, app.layout.lines[index].y + app.layout.lines[index].h * 0.5)
+    }
+    if e.arg != .VisualUp && e.arg != .VisualDown { return u64.MAX }
     let x = app.preferred ?? caret_box(app.layout, at).x
     app.preferred = .Some(x)
-    if e.a == 0 && index == 0 { return 0 }
-    if e.a == 1 && index + 1 == app.layout.lines.len() { return app.layout.length }
-    let next = if e.a == 0 { index - 1 } else { index + 1 }
+    if e.arg == .VisualUp && index == 0 { return 0 }
+    if e.arg == .VisualDown && index + 1 == app.layout.lines.len() { return app.layout.length }
+    let next = if e.arg == .VisualUp { index - 1 } else { index + 1 }
     hit(app.layout, x, app.layout.lines[next].y + app.layout.lines[next].h * 0.5)
 }
 
 priv fn visual_command(mut app: Editor, e: Event) -> bool {
     let i = app.active
     let selected = app.docs[i].input.saved.selection
-    if e.op == 25 && selected.span.len > 0 {
+    if e.op == .DeleteTo && selected.span.len > 0 {
         return insert_input(mut app.docs[i].input, "", selected.span)
     }
     let at = active_end(selected)
     let end = visual_destination(mut app, at, e)
     if end > app.layout.length { return false }
-    if e.op == 23 { return move_input(mut app.docs[i].input, end, flag(e.b == 1)) }
+    if e.op == .VisualMove {
+        let mode: CommandArg = if e.option == .ExtendSelection { .ExtendSelection } else { .MoveCaret }
+        return move_input(mut app.docs[i].input, end, mode)
+    }
     if end == at { return false }
     let start = std.num.min(at, end)
     let range = Span { start, len: std.num.max(at, end) - start }
@@ -108,25 +135,27 @@ priv fn visual_command(mut app: Editor, e: Event) -> bool {
 
 priv fn command(mut app: Editor, e: Event, text: str) -> bool needs { GlyphMeasure } {
     let i = app.active
-    if e.op == 12 && restore_replacement(mut app.docs[i].input) { return true }
+    if e.op == .DeleteBackward && restore_replacement(mut app.docs[i].input) { return true }
     app.docs[i].input.replaced = false
-    if i > 0 && e.op == 3 {
+    if i > 0 && e.op == .Insert {
         return type_with_rules(mut app.docs[i].input, app.shell.replacements, text, Span { start: e.c, len: e.d })
     }
-    if e.op >= 20 { app.docs[i].input.slash = .None }
-    if e.op <= 15 { return input_event(mut app.docs[i].input, e.op, e.a, e.b, e.c, e.d, text) }
+    if !is_before_pointer_op(e.op) { app.docs[i].input.slash = .None }
+    if is_text_input_op(e.op) {
+        return input_event(mut app.docs[i].input, e.op, e.a, e.b, e.c, e.d, text, e.arg, e.option)
+    }
     match e.op {
-        20 => pointer_down(mut app, e)
-        21 => extend_text_drag(mut app, e)
-        23 | 25 => visual_command(mut app, e)
-        24 => tab_key(mut app.docs[i].input, e.a == 1)
-        26 | 27 => {
+        .MouseDown => pointer_down(mut app, e)
+        .Drag => extend_text_drag(mut app, e)
+        .VisualMove | .DeleteTo => visual_command(mut app, e)
+        .Tab => tab_key(mut app.docs[i].input, e.arg == .BackTab)
+        .Cut | .Paste => {
             let span = app.docs[i].input.saved.selection.span
-            if e.op == 26 && span.len == 0 { return false }
-            let value = if e.op == 26 { "" } else { text }
+            if e.op == .Cut && span.len == 0 { return false }
+            let value = if e.op == .Cut { "" } else { text }
             insert_input(mut app.docs[i].input, value, span)
         }
-        28 => true
+        .Copy => true
         _ => false
     }
 }

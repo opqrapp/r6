@@ -1,0 +1,56 @@
+namespace outline
+
+// Only these sidebar tools issue panel requests. The saved layout, JSON
+// requests and dp_service use the same stable identifiers.
+@derive(Copy, Eq)
+priv enum PanelKind { Search, Organizations, Inbox, Comments, Sharing, Publishing, Workspace, Readers }
+
+priv fn panel_kind(code: u64) -> Option<PanelKind> {
+    match code {
+        3 => .Some(.Search)
+        4 => .Some(.Organizations)
+        5 => .Some(.Inbox)
+        7 => .Some(.Comments)
+        8 => .Some(.Sharing)
+        9 => .Some(.Publishing)
+        10 => .Some(.Workspace)
+        17 => .Some(.Readers)
+        _ => .None
+    }
+}
+
+priv fn panel_code(panel: PanelKind) -> u64 {
+    match panel {
+        .Search => 3
+        .Organizations => 4
+        .Inbox => 5
+        .Comments => 7
+        .Sharing => 8
+        .Publishing => 9
+        .Workspace => 10
+        .Readers => 17
+    }
+}
+
+impl std.Json for PanelKind {
+    fn to_json(panel: Self, mut out: [u8], mut at: u64) {
+        panel_code(panel).to_json(mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let code: u64 = std.Json.from_json(bytes, mut at)?
+        let .Some(panel) = panel_kind(code) else {
+            fail std.json.Bad { at: start, expected: "known panel code", found: .Number }
+        }
+        panel
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json(bytes, mut at)?
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "panel code", found: .Missing }
+    }
+}

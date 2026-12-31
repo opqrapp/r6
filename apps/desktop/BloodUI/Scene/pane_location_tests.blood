@@ -5,15 +5,15 @@ test "the front window keeps its nested split, preview, zoom and selection on re
         let app = empty_editor()
         app.shell = shell_fixture()
         let first = current_tab(app.shell)
-        assert split_pane(mut app.shell, 0)
+        assert split_pane(mut app.shell, .Right)
         assert resize_split(mut app.shell, app.shell.root, 660)
         let root = app.shell.root
-        assert shell_command(mut app.shell, 100, 3, 0)
+        assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
         let second = current_tab(app.shell)
         let window = create_window(mut app)
         assert move_between_windows(mut app, second, window, 0, 0)
         assert show_window(mut app, window)
-        assert split_pane(mut app.shell, 1)
+        assert split_pane(mut app.shell, .Down)
         let top = app.shell.root
         assert resize_split(mut app.shell, top, 370)
         app.shell.panes[0].preview = second
@@ -30,13 +30,13 @@ test "the front window keeps its nested split, preview, zoom and selection on re
         assert !restored.splits[1].down && restored.splits[1].ratio == 0.66
         assert restored.zoom && current_tab(restored) == selected
         assert restored.panes[0].preview == second && restored.panes[2].tab == first
-        assert select_tab(mut restored, first) && split_pane(mut restored, 0)
+        assert select_tab(mut restored, first) && split_pane(mut restored, .Right)
     }
 }
 
 test "deleting a document removes only its slots, preserving surviving panes and preview" {
     let s = shell_fixture()
-    assert split_pane(mut s, 1)
+    assert split_pane(mut s, .Down)
     assert open_tab(mut s, 3, s.active, false)
     let survivor = current_tab(s)
     s.panes[1].preview = survivor
@@ -71,10 +71,10 @@ test "duplicate documents restore separate UTF-16 carets, folds, filter, focus a
     input.saved.focus = 77
     input.saved.hide_completed = true
     refresh_folds(mut input, 0)
-    assert move_input(mut input, 1, 0)
+    assert move_input(mut input, 1, .MoveCaret)
     app.docs.push(Buffer { id: 2, input })
     app.active = 1
-    assert split_pane(mut app.shell, 1)
+    assert split_pane(mut app.shell, .Down)
     let tab = current_tab(app.shell)
     app.view_tab = tab
     app.scroll = 63.5
@@ -125,7 +125,7 @@ test "quitting with two windows keeps the detached layout and the other tabs rec
         let app = empty_editor()
         app.shell = shell_fixture()
         let first = current_tab(app.shell)
-        assert shell_command(mut app.shell, 100, 3, 0)
+        assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
         let second = current_tab(app.shell)
         let window = create_window(mut app)
         assert move_between_windows(mut app, second, window, 0, 0)

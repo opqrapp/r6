@@ -4,7 +4,7 @@ test "command palette overlays the original pane, keeps dock widths and traps hi
     let s = shell_fixture()
     let body = pane_bounds(s, 1120.0, 744.0)
     let doc = s.catalog.selected
-    assert shell_command(mut s, 113, 0, 0)
+    assert shell_command(mut s, .Palette, .None, .None)
     let f = shell_frame(s, 1120.0, 744.0)
     let .Some(rect) = f.side else { assert false; return }
     assert rect.x == 286.0 && rect.y == 74.0 && rect.w == 548.0 && rect.h == 346.0
@@ -12,42 +12,42 @@ test "command palette overlays the original pane, keeps dock widths and traps hi
     assert f.tools.is_empty() && f.entries.is_empty()
     assert shell_hit(f, 1100.0, 64.0).is_none()
     let .Some(hit) = shell_hit(f, 320.0, 141.0) else { assert false; return }
-    assert hit.op == 128 && hit.a == 1
+    assert hit.op == .Submit && hit.a == .Value(1)
     let next = pane_bounds(s, 1120.0, 744.0)
     assert next.x == body.x && next.y == body.y && next.w == body.w && next.h == body.h
-    assert shell_command(mut s, 121, 0, 0) && s.cursor == 0
-    for _ in 0..12 { assert shell_command(mut s, 122, 0, 0) }
+    assert shell_command(mut s, .PreviousChoice, .None, .None) && s.cursor == 0
+    for _ in 0..12 { assert shell_command(mut s, .NextChoice, .None, .None) }
     assert s.cursor == 12 && s.offset == 4
-    assert shell_command(mut s, 114, 0, 0)
-    assert s.field == 0 && s.sidebar == 1 && s.catalog.selected == doc
+    assert shell_command(mut s, .Dismiss, .None, .None)
+    assert s.field == .Idle && s.sidebar == 1 && s.catalog.selected == doc
 }
 
 test "inline replacement drafts survive editing but never leak into document typing on cancel" {
     let s = shell_fixture()
     let saved = s.replacements.clone()
-    assert shell_command(mut s, 118, 9, 0)
-    assert shell_command(mut s, 118, 10, 0)
+    assert shell_command(mut s, .Setting, .EditReplacements, .None)
+    assert shell_command(mut s, .Setting, .ToggleRule, .None)
     assert s.rule_draft != saved && s.replacements == saved
-    assert !shell_command(mut s, 118, 11, 0)
-    assert shell_command(mut s, 118, 12, 0)
+    assert !shell_command(mut s, .Setting, .EditRuleInput, .None)
+    assert shell_command(mut s, .Setting, .EditRuleOutput, .None)
     let f = shell_frame(s, 780.0, 480.0)
     let .Some(field) = f.field else { assert false; return }
     let .Some(popover) = f.side else { assert false; return }
     assert field.x == popover.x + 193.0 && field.y == popover.y + 142.0
     assert pane_bounds(s, 780.0, 480.0).y == 40.0
-    assert shell_command(mut s, 114, 0, 1) && s.sidebar == 1 && s.field == 0
+    assert shell_command(mut s, .Dismiss, .None, .CloseOverlay) && s.sidebar == 1 && s.field == .Idle
     assert s.replacements == saved
-    assert shell_command(mut s, 118, 9, 0) && s.rule_draft == saved
+    assert shell_command(mut s, .Setting, .EditReplacements, .None) && s.rule_draft == saved
 }
 
 test "shortcut panel leaves the settings tool in place" {
     let s = shortcut_table_fixture()
-    assert shell_command(mut s, 109, 6, 1)
+    assert shell_command(mut s, .Sidebar, .Settings, .ShowTool)
     focus_tool(mut s, SHORTCUT_TOOL)
     assert tool_visible(s, 6) && tool_visible(s, SHORTCUT_TOOL) && !overlay_mode(s)
     let panel = shortcut_panel_rect(s, 780.0, 480.0)
     assert panel.w > 0.0 && panel.x + panel.w == 780.0
-    assert shell_command(mut s, 109, SHORTCUT_TOOL, 2)
+    assert shell_command(mut s, .Sidebar, .ShortcutsTool, .HideTool)
     assert shortcut_panel_rect(s, 780.0, 480.0).w == 0.0 && s.sidebar == 6
     s.sidebar = 22
     let popup = overlay_rect(s, 780.0, 480.0)
@@ -67,7 +67,7 @@ test "font popover keeps disabled reset and size limits out of keyboard and poin
         assert shell_hit(f, r.x + 250.0, r.y + 102.0).is_some() == (size < 24.0)
         assert shell_hit(f, r.x + 220.0, r.y + 138.0).is_some() == (size != 18.0)
         let reset = for part in f.parts {
-            if part.op == 129 { break part.enabled }
+            if part.op == .ResetFont { break part.enabled }
         } else { assert false; return }
         assert reset == (size != 18.0)
     }
@@ -77,7 +77,7 @@ test "local palette offers document commands without sharing links" {
     let s = shell_fixture()
     s.query = "문서"
     let items = palette_matches(s)
-    for row in items { assert row.op != 233 && row.op != 234 && row.op != 235 && row.op != 145 }
+    for row in items { assert row.op != .OpenLink && row.op != .CopyDocumentLink && row.op != .CopyRowLink && row.op != .Sync }
     s.catalog.synced = true
     // 문서 및 파일 also matches the row link and server download commands.
     assert palette_matches(s).len() == items.len() + 4
@@ -85,7 +85,7 @@ test "local palette offers document commands without sharing links" {
 
 test "first recorded candidate gets its full key width before the next layout" {
     let s = shortcut_table_fixture()
-    s.key_mode = 262
+    s.key_mode = .ChangeShortcut
     s.recording = true
     let draft = new_shortcut_draft(s)
     draft.stroke = ShortcutStroke { key: "\u{f72d}", mods: 8 }
@@ -120,7 +120,7 @@ test "recording measures labels and the candidate and keeps special keys inside 
     provide { GlyphMeasure } {
         prepare_shortcut_caps(mut s)
         assert s.cap_widths.lookup("row:⌘O").is_some()
-        s.key_mode = 262
+        s.key_mode = .ChangeShortcut
         s.recording = true
         let draft = new_shortcut_draft(s)
         draft.stroke = ShortcutStroke { key: "\r", mods: 15 }
@@ -146,15 +146,15 @@ test "palette gear identifies the selected result even when two names share a bi
     let s = shell_fixture()
     s.key_items = binding_items(shortcut_fixture(false))
     s.closed = [s.catalog.selected]
-    assert shell_command(mut s, 113, 0, 0)
+    assert shell_command(mut s, .Palette, .None, .None)
     s.query = "닫은"
     let rows = shell_choices(s)
-    assert rows.len() == 2 && rows[0].op == 272 && rows[1].op == 272
+    assert rows.len() == 2 && rows[0].op == .ReopenTab && rows[1].op == .ReopenTab
     for i in 0..2 {
         s.cursor = i
         let f = shell_frame(s, 1120.0, 744.0)
         let gear = for p in f.parts {
-            if p.op == 130 { break p.b }
+            if p.op == .Shortcuts { break arg_value(p.b) }
         } else { u64.MAX }
         assert gear == i
     }
@@ -165,13 +165,13 @@ test "hover reveals Change in the indent without shifting the shortcut name or k
     let line = area(20.0, 100.0, 238.0, 22.0)
     let idle = ShellFrame {}
     draw_shortcut_row(mut idle, s, line, 0)
-    for p in idle.parts { assert p.op != 262 }
+    for p in idle.parts { assert p.op != .ChangeShortcut }
     let hover = ShellFrame { pointer: ControlPointer { x: 25.0, y: 110.0 } }
     draw_shortcut_row(mut hover, s, line, 0)
     let .Some(change) = shell_hit(hover, 25.0, 100.0) else { assert false; return }
-    assert change.op == 262 && change.a == 0 && change.rect.h == 22.0
+    assert change.op == .ChangeShortcut && change.a == .None && change.rect.h == 22.0
     let .Some(select) = shell_hit(hover, 200.0, 110.0) else { assert false; return }
-    assert select.op == 269 && select.b == 2
+    assert select.op == .ShortcutOptions && select.b == .SelectShortcut
     for draw in idle.draws {
         if draw.text.is_empty() { continue }
         let x = for d in hover.draws { if d.text == draw.text { break d.rect.x } } else { -1.0 }
@@ -193,7 +193,7 @@ test "shortcut recording displays the same special key names as saved bindings" 
 test "recorder feedback explains how to replace a candidate and keeps the conflict visible" {
     let s = shortcut_table_fixture()
     s.recording = true
-    s.key_mode = 262
+    s.key_mode = .ChangeShortcut
     for conflict in [false, true] {
         let draft = new_shortcut_draft(s)
         draft.stroke = ShortcutStroke { key: "k", mods: 1 }

@@ -197,25 +197,33 @@ priv fn primary_update(mut s: UpdateSession, dirty: bool) -> u64 {
     }
 }
 
-priv fn update_command(mut s: UpdateSession, op: u64, dirty: bool) -> u64 {
-    if op == 194 && s.phase == .Idle && !s.busy && s.can_check {
+priv fn update_command(mut s: UpdateSession, op: CommandOp, dirty: bool) -> u64 {
+    if op == .CheckUpdates && s.phase == .Idle && !s.busy && s.can_check {
         return recheck_update(mut s, .Check)
     }
-    if op == 195 { return primary_update(mut s, dirty) }
-    if op == 196 && s.cancel && s.phase == .Downloading {
+    if op == .InstallUpdate { return primary_update(mut s, dirty) }
+    if op == .CancelDownload && s.cancel && s.phase == .Downloading {
         s.cancel = false
         s.phase = .Available
         return UPDATE_CANCEL
     }
-    if op == 197 { return skip_update(mut s) }
-    if op == 198 && update_can_subscribe(s) {
+    if op == .SkipUpdate { return skip_update(mut s) }
+    if op == .BetaChannel && update_can_subscribe(s) {
         s.host.beta = !s.host.beta
         if !s.pending { reset_update(mut s) }
         return UPDATE_CHANNEL
     }
-    if op == 199 && s.allows_auto {
+    if op == .AutomaticUpdates && s.allows_auto {
         s.automatic = !s.automatic
         return UPDATE_AUTOMATIC
     }
     0
+}
+
+priv fn is_update_op(op: CommandOp) -> bool {
+    match op {
+        .CheckUpdates | .InstallUpdate | .CancelDownload | .SkipUpdate | .BetaChannel |
+        .AutomaticUpdates => true
+        _ => false
+    }
 }

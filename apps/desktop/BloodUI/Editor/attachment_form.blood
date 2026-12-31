@@ -12,7 +12,7 @@ priv struct AttachmentForm {
 }
 
 priv fn selected_picture(app: Editor) -> Option<AttachmentTarget> {
-    if !app.writable || app.shell.field != 0 { return .None }
+    if !app.writable || app.shell.field != .Idle { return .None }
     let i = selected_index(app)?
     let doc: view Buffer = app.docs[i]
     let span = doc.input.saved.selection.span
@@ -58,26 +58,30 @@ priv fn picture_anchor(layout: Layout, target: AttachmentTarget, scroll: f64) ->
     .Some(area(line.x + line.positions[column], line.y + line.h - height - scroll, width, height))
 }
 
-priv fn field_value(values: AttachmentFields, op: u64) -> str {
-    if op == 297 { values.name.clone() }
-    else if op == 295 { values.width.clone() }
+priv fn field_value(values: AttachmentFields, op: CommandOp) -> str {
+    if op == .ImageDescription { values.name.clone() }
+    else if op == .ImageWidth { values.width.clone() }
     else { values.caption.clone() }
 }
 
-priv fn record_field(mut values: AttachmentFields, op: u64, value: str) {
-    assert op >= 295 && op <= 297
-    if op == 297 { values.name = value.clone() }
-    else if op == 295 { values.width = value.clone() }
+priv fn record_field(mut values: AttachmentFields, op: CommandOp, value: str) {
+    assert is_image_field_op(op)
+    if op == .ImageDescription { values.name = value.clone() }
+    else if op == .ImageWidth { values.width = value.clone() }
     else { values.caption = value.clone() }
 }
 
-priv fn next_attachment_field(op: u64, back: bool) -> u64 {
-    assert op >= 295 && op <= 297
-    295 + (op - 295 + if back { 2u64 } else { 1u64 }) % 3
+priv fn next_attachment_field(op: CommandOp, back: bool) -> CommandOp {
+    assert is_image_field_op(op)
+    match op {
+        .ImageWidth => if back { .ImageDescription } else { .ImageCaption }
+        .ImageCaption => if back { .ImageWidth } else { .ImageDescription }
+        _ => if back { .ImageCaption } else { .ImageWidth }
+    }
 }
 
-priv fn focus_attachment_field(mut app: Editor, op: u64) -> bool {
-    if op < 295 || op > 297 || app.docs[0].input.mark.is_some() { return false }
+priv fn focus_attachment_field(mut app: Editor, op: CommandOp) -> bool {
+    if !is_image_field_op(op) || app.docs[0].input.mark.is_some() { return false }
     let .Some(form) = std.mem.replace(mut app.shell.attachment_form, .None) else { return false }
     record_field(mut form.fields, app.shell.field, app.docs[0].input.base.text)
     app.shell.field = op
@@ -86,7 +90,7 @@ priv fn focus_attachment_field(mut app: Editor, op: u64) -> bool {
     true
 }
 
-priv fn begin_attachment_form(mut app: Editor, target: AttachmentTarget, op: u64, i: u64, j: u64) {
+priv fn begin_attachment_form(mut app: Editor, target: AttachmentTarget, op: CommandOp, i: u64, j: u64) {
     let token: view Token = app.docs[i].tokens[j]
     let width = if token.preferred == 0 { "" } else { std.text.show(token.preferred) }
     let fields = AttachmentFields { name: token.name.clone(), width, caption: token.caption.clone() }
@@ -116,10 +120,10 @@ priv fn submit_attachment_form(mut app: Editor) -> bool needs { Store } {
     record_field(mut fields, app.shell.field, app.docs[0].input.base.text)
     if fields.name.trim().is_empty() {
         app.shell.message = "표시 이름을 입력하세요."
-        let _ = focus_attachment_field(mut app, 297)
+        let _ = focus_attachment_field(mut app, .ImageDescription)
         return false
     }
-    commit_attachment(mut app, 620, std.json.encode(fields))
+    commit_attachment(mut app, .ImageField, std.json.encode(fields))
 }
 
 priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
@@ -144,8 +148,8 @@ priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
     let panel = area(x, y, w, h)
     fill_shell(mut f, panel, BORDER, 10.0)
     fill_shell(mut f, area(x + 1.0, y + 1.0, w - 2.0, h - 2.0), CANVAS, 9.0)
-    f.hits.push(Hit { rect: panel, op: 620, a: s.field })
-    let ops: Vec<u64> = [297, 295, 296]
+    f.hits.push(Hit { rect: panel, op: .ImageField, a: .Field(s.field) })
+    let ops: Vec<CommandOp> = [.ImageDescription, .ImageWidth, .ImageCaption]
     let labels: Vec<str> = ["표시 이름", "너비", "설명"]
     for i in 0..3 {
         let op = ops[i]
@@ -154,7 +158,7 @@ priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
         let box = area(x + 68.0, row, w - 76.0, 24.0)
         let active = s.field == op
         let value = if active { "" } else { field_value(form.fields, op) }
-        let hint = if op == 295 { "자동 · 48~480pt" } else { labels[i].clone() }
+        let hint = if op == .ImageWidth { "자동 · 48~480pt" } else { labels[i].clone() }
         fill_shell(mut f, inset_box(box, -1.0), if active { FOCUS } else { BORDER }, 7.0)
         fill_shell(mut f, box, CANVAS, 6.0)
         if active { f.field = .Some(box) }
@@ -163,15 +167,15 @@ priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
             let ink = if value.is_empty() { MUTED } else { INK }
             caption(mut f, area(box.x + 6.0, row, box.w - 12.0, box.h), text, 13.0, ink, false, false)
         }
-        part(mut f, Hit { rect: box, op: 620, a: op }, labels[i], BUTTON, active, true)
+        part(mut f, Hit { rect: box, op: .ImageField, a: .Field(op) }, labels[i], BUTTON, active, true)
     }
     let status = if s.message.is_empty() { "이 위치에만 적용" } else { s.message.clone() }
     let red = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
     let ink = if s.message.is_empty() { SECONDARY } else { red }
     caption(mut f, area(x + 10.0, y + 96.0, w - 148.0, 17.0), status, 11.0, ink, false, false)
     let cancel = area(x + w - 136.0, y + 89.0, 60.0, 29.0)
-    dialog_button(mut f, Hit { rect: cancel, op: 114 }, "취소", true)
-    tool(mut f, area(x + w - 70.0, y + 90.0, 62.0, 28.0), "적용", 128, 0, true)
+    dialog_button(mut f, Hit { rect: cancel, op: .Dismiss }, "취소", true)
+    tool(mut f, area(x + w - 70.0, y + 90.0, 62.0, 28.0), "적용", .Submit, .None, true)
     for i in start..f.draws.len() {
         f.draws[i].floating = true
         if !s.theme.contrast { f.draws[i].color = sheet_color(f.draws[i].color) }

@@ -28,7 +28,7 @@ test "font settings preserve Hangul spans independently of persistent inline mar
     assert !font_setting(mut app.shell, 11.0, "Menlo")
     assert !font_setting(mut app.shell, 13.0, "/tmp/font")
     assert !font_setting(mut app.shell, 25.0, "")
-    assert shell_command(mut app.shell, 129, 0, 0)
+    assert shell_command(mut app.shell, .ResetFont, .None, .None)
     assert app.shell.family.is_empty() && app.shell.font == 18.0
     let runs: Vec<Run> = [Run { start: 1, len: 4, marks: 1, href: "" }]
     let shown = font_runs("x한가A🍏", runs)
@@ -47,5 +47,5 @@ test "Command-0 restores actual size without changing the editor font family" {
         assert s.font == 18.0 && s.family == "Menlo"
     }
     let .Some(expand) = shortcut_key(mut s, "0", 5) else { assert false; return }
-    assert expand.op == 43 && expand.a == 3
+    assert expand.op == .Fold && expand.a == .ExpandBranch
 }

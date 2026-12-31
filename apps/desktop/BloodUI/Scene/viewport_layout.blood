@@ -70,7 +70,7 @@ priv fn ensure_layout(mut app: Editor, offset: f64, through: u64) needs { GlyphM
 }
 
 // Extend against this tab's projection before clamping to the new measured height.
-priv fn scroll_sheet(mut sheet: Sheet, doc: Buffer, offset: f64) needs { GlyphMeasure } {
+priv fn scroll_sheet(mut sheet: Sheet, doc: Buffer, offset: f64, top: f64) needs { GlyphMeasure } {
     if extend_request(sheet.layout, offset, sheet.bounds.h, 0) is .Some(request) {
         let width = sheet.layout.width
         let size = sheet.layout.font
@@ -80,14 +80,25 @@ priv fn scroll_sheet(mut sheet: Sheet, doc: Buffer, offset: f64) needs { GlyphMe
             layout_region(mut sheet.layout, doc.input, width, size, doc.tokens, request)
         }
     }
-    let limit = std.f64.max(0.0, sheet.layout.height - sheet.bounds.h)
-    sheet.scroll = std.f64.clamp(offset, 0.0, limit)
+    // If the entire page fits below the find widget, both limits coincide.
+    let limit = std.f64.max(-top, sheet.layout.height - sheet.bounds.h)
+    sheet.scroll = std.f64.clamp(offset, -top, limit)
+}
+
+// The find widget extends only the owning sheet's scrollable range.
+priv fn sheet_scroll_top(s: Shell, sheet: Sheet) -> f64 {
+    if !document_finding(s) || sheet.tab != s.doc_find.tab ||
+       (s.doc_find.total == 0 && !s.doc_find.after_replace) { return 0.0 }
+    document_find_clearance(s, sheet.bounds)
 }
 
 priv fn scroll_inactive(mut app: Editor, j: u64, delta: f64) needs { GlyphMeasure } {
     let index = app.others[j].index
     let offset = app.others[j].scroll - delta
-    scroll_sheet(mut app.others[j], app.docs[index], offset)
+    let finding = document_finding(app.shell) && app.others[j].tab == app.shell.doc_find.tab
+    let top = sheet_scroll_top(app.shell, app.others[j])
+    scroll_sheet(mut app.others[j], app.docs[index], offset, top)
+    if finding { return }
     for state in mut app.views {
         if state.tab == app.others[j].tab { state.offset = app.others[j].scroll; break }
     }

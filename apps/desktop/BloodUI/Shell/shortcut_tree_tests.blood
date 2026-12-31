@@ -6,7 +6,7 @@ test "shortcut groups round trip their panel hit indices and reject invalid hits
         let index = shortcut_group_index(group)
         assert shortcut_group_at(index) == .Some(group)
         let hit = shortcut_panel_hit(area(0.0, 0.0, 1.0, 1.0), .Group, index)
-        assert shortcut_panel_action(hit.b) == .Some(.Group) && hit.a == index
+        assert shortcut_panel_action(hit.b) == .Some(.Group) && hit.a == value_arg(index)
     }
     assert !toggle_shortcut_group(mut s, SHORTCUT_GROUPS.len())
     assert !toggle_shortcut_group(mut s, u64.MAX)
@@ -53,7 +53,7 @@ test "shortcut popup follows the last visible row and keeps all controls on the 
     let .Some(before) = shortcut_anchor(s, table, 7) else { assert false; return }
     s.key_row = 7
     s.recording = true
-    s.key_mode = 262
+    s.key_mode = .ChangeShortcut
     s.key_items[7].reset = true
     let f = ShellFrame {}
     shortcut_popover(mut f, s, panel, 490.0, 300.0)
@@ -67,8 +67,8 @@ test "shortcut popup follows the last visible row and keeps all controls on the 
     for p in f.parts {
         assert p.x >= box.x && p.x + p.w <= box.x + box.w
         assert p.y >= box.y && p.y + p.h <= box.y + box.h
-        if p.op == 266 { remove = true }
-        if p.op == 267 { reset = true }
+        if p.op == .RemoveShortcut { remove = true }
+        if p.op == .RestoreShortcut { reset = true }
     }
     assert remove && reset
     for draw in f.draws { assert draw.floating }
@@ -95,7 +95,7 @@ test "the smallest panel fits three headings and four format commands without sc
     assert format > 0.0 && bold == format + 14.0
     let visible = 0u64
     for p in f.parts {
-        if p.op == 269 && p.b == 2 { visible += 1 }
+        if p.op == .ShortcutOptions && p.b == .SelectShortcut { visible += 1 }
         assert p.y >= panel.y && p.y + p.h <= panel.y + panel.h
     }
     assert visible == 4
@@ -124,7 +124,7 @@ test "persistent shortcut notices leave group and assignment controls available"
         }
     }
     s.recording = true
-    s.key_mode = 269
+    s.key_mode = .ShortcutOptions
     s.key_hint = "키 기록 중 · Esc로 종료"
     let f = ShellFrame {}
     shortcut_toolbar(mut f, s, panel)
@@ -162,7 +162,7 @@ test "shortcut filters and key search give every enabled panel control a unique 
         let s = shortcut_table_fixture()
         if recording {
             s.recording = true
-            s.key_mode = 269
+            s.key_mode = .ShortcutOptions
             s.key_hint = "키 기록 중 · Esc로 종료"
         } else { s.key_filter = "@source:user" }
         let f = ShellFrame {}
@@ -178,7 +178,7 @@ test "shortcut filters and key search give every enabled panel control a unique 
             assert focus_index(f.parts, stop_for(p)) == .Some(i)
             if p.label == first { found_first = true }
             if p.label == second { found_second = true }
-            if p.op == 269 && p.b == 2 { found_row = true }
+            if p.op == .ShortcutOptions && p.b == .SelectShortcut { found_row = true }
         }
         assert found_first && found_second && found_row
     }
@@ -190,7 +190,7 @@ test "a left split anchors the recorder on its right and uses the actual stack h
     s.side_width = 180.0
     s.key_row = 0
     s.recording = true
-    s.key_mode = 262
+    s.key_mode = .ChangeShortcut
     let panel = shortcut_panel_rect(s, 780.0, 420.0)
     let f = shell_frame(s, 780.0, 420.0)
     let .Some(rect) = tool_rect(f, SHORTCUT_TOOL) else { assert false; return }

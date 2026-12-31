@@ -27,7 +27,7 @@ priv fn tab_range(p: Pane, strip: Box) -> TabRange {
 }
 
 priv fn scroll_tabs(mut s: Shell, strip: Hit, delta: f64) -> bool {
-    let .Some(i) = pane_index(s, strip.a) else { return false }
+    let .Some(i) = pane_index(s, arg_value(strip.a)) else { return false }
     let range = tab_range(s.panes[i], strip.rect)
     let first = range.first
     if range.count >= s.panes[i].tabs.len() || delta == 0.0 { return true }
@@ -43,8 +43,8 @@ priv fn tab_close(mut f: ShellFrame, tab: Tab, r: Box, center: f64) {
     let hover = over_control(f, rect)
     if hover { fill_shell(mut f, inset_box(rect, 2.5), TAB_CLOSE_HOVER, 4.0) }
     symbol(mut f, rect, "xmark", 12.0, if hover { INK } else { SECONDARY })
-    let op = if tab.id == 0 { 114u64 } else { 101u64 }
-    part(mut f, Hit { rect, op, a: tab.id }, "탭 닫기", BUTTON, false, true)
+    let op: CommandOp = if tab.id == 0 { .Dismiss } else { .CloseTab }
+    part(mut f, Hit { rect, op, a: value_arg(tab.id) }, "탭 닫기", BUTTON, false, true)
 }
 
 priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, r: Box, center: f64) {
@@ -59,8 +59,8 @@ priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, r: Box, cente
     }
     let name = pane_tab_name(s, tab.document, f.name_counts)
     if tab.id == 0 && s.find.peek is .Some(peek) { name = peek.title.clone() }
-    let op = if tab.id == 0 { 128u64 } else { 126u64 }
-    part(mut f, Hit { rect: r, op, a: tab.id }, name, TAB_ITEM, current, true)
+    let op: CommandOp = if tab.id == 0 { .Submit } else { .SelectTab }
+    part(mut f, Hit { rect: r, op, a: value_arg(tab.id) }, name, TAB_ITEM, current, true)
     let color = if current { INK } else { SECONDARY }
     let lead = if r.w < 130.0 { 6.0 } else { 11.0 }
     let title = area(r.x + lead + 2.0, center - 9.0, title_width(r.w), 18.0)
@@ -80,7 +80,7 @@ priv fn pane_tabs(mut f: ShellFrame, s: Shell, p: Pane, strip: Box) {
         fill_shell(mut f, strip, FOOTER, 0.0)
         fill_shell(mut f, area(strip.x, strip.y + strip.h - 1.0, strip.w, 1.0), BORDER, 0.0)
     }
-    f.strips.push(Hit { rect: strip, op: 0, a: p.id })
+    f.strips.push(Hit { rect: strip, op: .Idle, a: value_arg(p.id) })
     let x = strip.x + 4.0
     for i in range.first..range.first + range.count {
         let r = area(x, strip.y + 3.0, range.width, strip.h - 3.0)

@@ -52,7 +52,7 @@ priv fn exercise_reopen() needs { Disk, SQLite, RankEntropy, Defaults, WorktreeF
     assert WorktreeFixture.link(std.bytes.of_str(primary.path), std.bytes.of_str(link), false)
     assert (try requested_copy_key(mut b, link)) is .Err(_)
     assert (try requested_copy_key(mut b, "$root/다른.r6workspace")) is .Err(_)
-    let request = PanelRequest { window: 0, panel: 10, command: 239, target: 0, text: recovery.path.clone(), ranges: [] }
+    let request = PanelRequest { window: 0, panel: .Workspace, command: .FollowLink, target: 0, text: recovery.path.clone(), ranges: [] }
     // A fresh server reply may reference the primary remote ID but must open the exact requested package.
     b.admin.stage = "open"
     let _ = accept_admin(mut b, request, 0, LibraryReply { choice: .Some(remote.clone()) })?

@@ -26,11 +26,11 @@ test "main menu state distinguishes tabs of the active pane and the current pinn
     app.docs.push(Buffer { id: 2, input: location_example() })
     assert main_menu_state(app) & 112 == 0
     let row = current_row(app)
-    app.shell.pins = [PanelRow { title: "가지", op: 601, a: 2, branch: row }]
+    app.shell.pins = [PanelRow { title: "가지", op: .OpenBranchPin, a: .Value(2), branch: row }]
     assert main_menu_state(app) & 64 != 0
     assert open_tab(mut app.shell, 3, 1, false)
     assert main_menu_state(app) & 112 == 32
-    assert split_pane(mut app.shell, 0)
+    assert split_pane(mut app.shell, .Right)
     assert main_menu_state(app) & 112 == 16
 }
 
@@ -39,7 +39,7 @@ test "the tab menu can return to a single retained tab from an empty workspace" 
     app.shell = shell_fixture()
     assert show_empty_workspace(mut app.shell, true)
     assert main_menu_state(app) & 32 != 0
-    assert shell_command(mut app.shell, 107, 0, 0)
+    assert shell_command(mut app.shell, .NextTab, .TabOrder, .None)
     assert app.shell.catalog.selected == 2
     assert main_menu_state(app) & 32 == 0
 }

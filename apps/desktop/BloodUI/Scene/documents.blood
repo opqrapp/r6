@@ -32,11 +32,11 @@ priv fn collect_documents(mut app: Editor) needs { Store } {
             }
         }
     }
-    let _ = request(19, 0, 0, std.json.encode(ids))
+    let _ = request(.RetainOpen, 0, .None, std.json.encode(ids))
 }
 
 priv fn document_tokens(id: u64) -> Vec<Token> needs { Store } {
-    let (ok, data) = request(31, id, 0, "")
+    let (ok, data) = request(.AttachmentLabels, id, .None, "")
     if !ok { return [] }
     let .Ok(tokens) = try std.json.decode<Vec<Token>>(data) else { return [] }
     tokens
@@ -48,13 +48,13 @@ priv fn open_token(mut app: Editor, scalar: u64) -> bool needs { Store } {
     for token in app.docs[i].tokens {
         if token.scalar != scalar { continue }
         if token.kind == 3 || token.kind == 2 {
-            let (ok, path) = request(35, id, scalar, "")
+            let (ok, path) = request(.PreviewAttachment, id, .Value(scalar), "")
             if !ok { app.shell.message = move path; return false }
-            return set_effect(mut app, 149, path)
+            return set_effect(mut app, .OpenFile, path)
         }
         let target = token.target
         if target == 0 { return false }
-        return shell_action(mut app, 100, target, 0)
+        return shell_action(mut app, .OpenDocument, value_arg(target), .None)
     }
     false
 }
@@ -71,7 +71,7 @@ priv fn insert_reference(mut app: Editor, page: bool, value: str) -> bool needs 
     let row = app.docs[i].input.base.lines[line]
     let start = span.start - row.start
     let query = std.json.encode(InsertRequest { start, len: span.len, value: value.clone() })
-    let (ok, data) = request(if page { 30 } else { 32 }, source, row.id, query)
+    let (ok, data) = request(if page { .NewPage } else { .InsertLink }, source, .Value(row.id), query)
     if !ok { app.shell.message = move data; return false }
     let .Ok(result) = try std.json.decode<InsertResult>(data) else { return false }
     let .Some(next) = document_input(result.body) else { return false }
@@ -95,7 +95,7 @@ priv fn transfer_branch(mut app: Editor, target: u64, copy: bool) -> bool needs 
         return false
     }
     let row = app.docs[i].input.base.lines[line].id
-    let (ok, catalog) = request(if copy { 34 } else { 33 }, source, target, "$row")
+    let (ok, catalog) = request(if copy { .CopyBranch } else { .MoveBranch }, source, .Value(target), "$row")
     if !ok { app.shell.message = move catalog; return false }
     if !copy && !load_buffer(mut app, source, true) { return false }
     if !load_buffer(mut app, target, true) { return false }

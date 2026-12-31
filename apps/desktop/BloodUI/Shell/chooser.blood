@@ -21,18 +21,18 @@ priv fn close_chooser(mut s: Shell) -> bool {
     true
 }
 
-priv fn choose_pane(mut s: Shell, action: u64, dest: u64, bounds: Box) -> bool {
+priv fn choose_pane(mut s: Shell, action: CommandArg, dest: u64, bounds: Box) -> bool {
     if s.menu.owner != s.active || s.menu.tab != current_tab(s) || dest == s.active { return false }
-    if (action == 5 && s.menu.mode != 119) || (action < 5 && s.menu.mode != 603) { return false }
+    if (action == .RelocateTab && s.menu.mode != .MoreMenu) || (action != .RelocateTab && s.menu.mode != .PaneChoices) { return false }
     let .Some(i) = pane_index(s, s.active) else { return false }
     let .Some(j) = pane_index(s, dest) else { return false }
     let zoom = s.zoom
     s.zoom = false
     let tab = current_tab(s)
     let ok = match action {
-        0 | 1 | 2 | 3 => shift_pane(mut s, dest, action, bounds)
-        4 => swap_panes(mut s, i, j)
-        5 => relocate_tab(mut s, tab, dest, 0)
+        .Right | .Down | .Left | .Up => shift_pane(mut s, dest, action, bounds)
+        .SwapPanes => swap_panes(mut s, i, j)
+        .RelocateTab => relocate_tab(mut s, tab, dest, 0)
         _ => false
     }
     if !ok { s.zoom = zoom; return false }

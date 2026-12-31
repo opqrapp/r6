@@ -14,7 +14,7 @@ priv fn inside_shortcut_popup(app: Editor, x: f64, y: f64) -> bool {
 priv fn leave_shortcut_by_pointer(mut app: Editor) needs { GlyphMeasure } {
     let tab = current_tab(app.shell)
     let offset: Option<f64> = .None
-    if app.shell.field == 260 {
+    if app.shell.field == .FilterShortcuts {
         for sheet in app.others {
             if sheet.tab == tab { offset = .Some(sheet.scroll); break }
         }
@@ -30,17 +30,18 @@ priv fn shortcut_click_target(app: Editor, e: Event) -> Option<Part> {
     let p = frame.parts[i].clone()
     if p.group != SHORTCUT_CONTROLS || !p.enabled { return .None }
     // A list position can refer to another binding after the composition commits.
-    if p.op == 269 && p.b == 2 {
-        if p.a >= app.shell.key_results.len() { return .None }
-        p.a = app.shell.key_results[p.a]
+    if p.op == .ShortcutOptions && p.b == .SelectShortcut {
+        let pos = arg_value(p.a)
+        if pos >= app.shell.key_results.len() { return .None }
+        p.a = value_arg(app.shell.key_results[pos])
     }
     .Some(move p)
 }
 
 priv fn finish_shortcut_click(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
-    let body = app.active != 0 && app.shell.field == 0
-    let search = app.active == 0 && app.shell.field == 260
-    if e.op != 20 || (!body && !search) { return false }
+    let body = app.active != 0 && app.shell.field == .Idle
+    let search = app.active == 0 && app.shell.field == .FilterShortcuts
+    if e.op != .MouseDown || (!body && !search) { return false }
     let before = shortcut_click_target(app, e)
     if !finish_active(mut app) { return false }
     commit_shortcut_search(mut app)
@@ -53,35 +54,35 @@ priv fn finish_shortcut_click(mut app: Editor, e: Event) -> bool needs { Store, 
 
 priv fn shortcut_panel_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     if !tool_visible(app.shell, SHORTCUT_TOOL) || overlay_mode(app.shell) || app.shell.rename.is_some() ||
-       app.shell.attachment_form.is_some() || app.shell.menu.mode != 0 { return .None }
-    if e.op != 20 && e.op != 36 && e.op != 19 { return .None }
-    let y = if e.op == 19 { e.b.to_f64() } else { e.y }
+       app.shell.attachment_form.is_some() || app.shell.menu.mode != .Idle { return .None }
+    if e.op != .MouseDown && e.op != .ContextMenu && e.op != .Scroll { return .None }
+    let y = if e.op == .Scroll { e.b.to_f64() } else { e.y }
     let panel = shortcut_panel_rect(app.shell, app.width, app.height)
     let in_panel = within(panel, e.x, y)
     let popup = !in_panel && inside_shortcut_popup(app, e.x, y)
-    if in_panel && e.op != 19 {
+    if in_panel && e.op != .Scroll {
         let frame = shell_frame(app.shell, app.width, app.height)
         if shell_hit(frame, e.x, y) is .Some(hit) {
             // The title, close/restore buttons and grips belong to the common dock.
-            if hit.op == 500 || hit.op == 109 || hit.op == 125 || hit.op == 501 { in_panel = false }
+            if hit.op == .DockTool || hit.op == .Sidebar || hit.op == .ResizeSidebar || hit.op == .DockDivider { in_panel = false }
         }
     }
     if !in_panel && !popup {
-        if e.op != 19 && shortcut_has_focus(app.shell) {
+        if e.op != .Scroll && shortcut_has_focus(app.shell) {
             if !finish_active(mut app) { return .Some(false) }
             commit_shortcut_search(mut app)
             leave_shortcut_by_pointer(mut app)
         }
         return .None
     }
-    if e.op == 19 {
+    if e.op == .Scroll {
         if popup { return .Some(true) }
         app.shell.pointer.x = e.x
         app.shell.pointer.y = y
         return .Some(shortcut_panel_scroll(mut app, e.y))
     }
-    if app.shell.field == 260 && inside(app, e.x, y) { return .None }
-    if e.op == 36 {
+    if app.shell.field == .FilterShortcuts && inside(app, e.x, y) { return .None }
+    if e.op == .ContextMenu {
         if app.docs[app.active].input.mark.is_some() { return .Some(true) }
         if !popup { let _ = shortcut_navigation(mut app, e) }
         return .Some(true)
@@ -106,9 +107,10 @@ priv fn shortcut_panel_pointer(mut app: Editor, e: Event) -> Option<bool> needs 
     .Some(true)
 }
 
-priv fn shortcut_command(op: u64) -> bool {
+priv fn shortcut_command(op: CommandOp) -> bool {
     match op {
-        130 | 132 | 260 | 262 | 266 | 267 | 269 => true
+        .Shortcuts | .CancelShortcut | .FilterShortcuts | .ChangeShortcut |
+        .RemoveShortcut | .RestoreShortcut | .ShortcutOptions => true
         _ => false
     }
 }

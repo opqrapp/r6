@@ -4,17 +4,17 @@ priv fn discussion_detail(mut b: Backend, space: Workspace, item: DiscussionCont
     -> Vec<PanelRow> needs { SQLite, Workers } fails { Issue } {
     let id = handle_for(mut b, space.key, thread.records[0].post.id)
     let rows = Vec.new<PanelRow>()
-    rows.push(PanelRow { title: "토의 목록", op: 173 })
-    rows.push(PanelRow { title: item.name.clone(), detail: discussion_quote(thread), op: 100, a: item.handle })
+    rows.push(PanelRow { title: "토의 목록", op: .ListThreads })
+    rows.push(PanelRow { title: item.name.clone(), detail: discussion_quote(thread), op: .OpenDocument, a: value_arg(item.handle) })
     message_rows(mut b, item, thread, mut rows)
     if item.writable {
         if thread.state.resolved {
-            rows.push(PanelRow { title: "토의 다시 열기", op: 172, a: id })
+            rows.push(PanelRow { title: "토의 다시 열기", op: .ReopenThread, a: value_arg(id) })
         } else {
-            rows.push(PanelRow { title: "답글 쓰기", op: 151, a: id })
-            rows.push(PanelRow { title: "해결하기", op: 171, a: id })
+            rows.push(PanelRow { title: "답글 쓰기", op: .Reply, a: value_arg(id) })
+            rows.push(PanelRow { title: "해결하기", op: .ResolveThread, a: value_arg(id) })
         }
-        if thread.state.delivery == COMMENT_FAILED { rows.push(PanelRow { title: "전송 다시 시도", op: 174 }) }
+        if thread.state.delivery == COMMENT_FAILED { rows.push(PanelRow { title: "전송 다시 시도", op: .RetryComment }) }
     }
     agent_rows(mut b, space, item, thread, id, mut rows)?
     rows
@@ -23,14 +23,14 @@ priv fn discussion_detail(mut b: Backend, space: Workspace, item: DiscussionCont
 priv fn discussion_open(mut b: Backend, space: Workspace, document: u64, query: PanelRequest)
     -> Vec<PanelRow> needs { Workers, SQLite } fails { Issue } {
     stop_agent(mut b.discussions)
-    if query.command == 174 {
+    if query.command == .RetryComment {
         if space.writable { retry_comments(space.db, comment_log(space.db)?)? }
         b.discussions.refresh = 0.0
         b.discussions.dirty = true
         discussion_wake(mut b.discussions)
         b.changed = true
     }
-    if query.panel == 5 { return discussion_inbox(mut b, space)? }
+    if query.panel == .Inbox { return discussion_inbox(mut b, space)? }
     if document == 0 { return [PanelRow { title: "토의를 열 문서를 선택하세요." }] }
     let item = discussion_item(b, space, document)?
     if !item.personal { discussion_document(mut b.discussions, item.document) }
@@ -39,11 +39,11 @@ priv fn discussion_open(mut b: Backend, space: Workspace, document: u64, query: 
 
 priv fn target_thread(b: Backend, query: PanelRequest) -> str fails { Issue } {
     match query.command {
-        176 | 178 | 179 => {
+        .RequestAgent | .ApplyProposal | .RejectProposal => {
             if !b.discussions.agents.commands.contains(query.target) { fail sync_conflict() }
             b.discussions.agents.thread.clone()
         }
-        530 | 531 | 532 => {
+        .EditComment | .DeleteComment | .Mention => {
             let .Some(action) = b.discussions.actions.lookup(query.target) else { fail sync_conflict() }
             action.thread.clone()
         }
@@ -57,16 +57,16 @@ priv fn target_thread(b: Backend, query: PanelRequest) -> str fails { Issue } {
 priv fn discussion_rows(mut b: Backend, document: u64, query: PanelRequest)
     -> Vec<PanelRow> needs { Workers, SQLite, AuthHost, RankEntropy } fails { Issue } {
     let space = current_space(b)?
-    if space.db == 0 || (query.panel != 5 && query.panel != 7) { fail invalid_entry() }
+    if space.db == 0 || (query.panel != .Inbox && query.panel != .Comments) { fail invalid_entry() }
     discussion_source(mut b, space)
     let command = query.command
-    if command == 0 || command == 173 || command == 174 {
+    if command == .Idle || command == .ListThreads || command == .RetryComment {
         return discussion_open(mut b, space, document, query)?
     }
-    let create = command == 150 || command == 533
+    let create = command == .AddComment || command == .AssignComment
     let thread = if create { "" } else { target_thread(b, query)? }
     let handle = document
-    if query.panel == 5 {
+    if query.panel == .Inbox {
         if create { fail invalid_entry() }
         let current = discussion_thread(space.db, comment_log(space.db)?, thread)?
         if current.state.preview >= current.stamps.len() { fail invalid_entry() }
@@ -74,10 +74,10 @@ priv fn discussion_rows(mut b: Backend, document: u64, query: PanelRequest)
     }
     let item = discussion_item(b, space, handle)?
     if !item.personal { discussion_document(mut b.discussions, item.document) }
-    if command == 170 || command == 175 || command == 176 || command == 178 || command == 179 {
+    if command == .OpenThread || command == .RefreshAgent || command == .RequestAgent || command == .ApplyProposal || command == .RejectProposal {
         let current = discussion_thread(item.db, item.log, thread)?
         if current.records[0].post.documentID != item.document { fail invalid_entry() }
-        if command == 170 {
+        if command == .OpenThread {
             if discussion_read(item.db, item.log, thread)? { b.changed = true; b.discussions.dirty = true }
         } else { agent_command(mut b, item, query, document, current)? }
         return discussion_detail(mut b, space, item, current)?
@@ -85,7 +85,7 @@ priv fn discussion_rows(mut b: Backend, document: u64, query: PanelRequest)
     let id = write_discussion(mut b, item, query, thread)?
     let found = comment_threads(item.db, item.log, item.document, id)?
     if found.is_empty() || found[0].state.deleted {
-        let back = PanelRequest { window: query.window, panel: query.panel, command: 173, target: 0, text: "", ranges: [] }
+        let back = PanelRequest { window: query.window, panel: query.panel, command: .ListThreads, target: 0, text: "", ranges: [] }
         return discussion_open(mut b, space, document, back)?
     }
     discussion_detail(mut b, space, item, found[0])?

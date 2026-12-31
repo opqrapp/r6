@@ -17,7 +17,7 @@ priv fn pane_tab_branch(app: Editor, pane: Pane, tab: u64, doc: Buffer) -> str {
 // move an item between mouse down and mouse up.
 priv fn describe_open_tabs(mut app: Editor) {
     for i in 0..app.shell.menu.main.rows.len() {
-        let tab = app.shell.menu.main.rows[i].a
+        let tab = arg_value(app.shell.menu.main.rows[i].a)
         let .Some((pane, slot)) = tab_location(app.shell, tab) else { continue }
         let doc = app.shell.panes[pane].tabs[slot].document
         let .Some(index) = buffer_index(app, doc) else { continue }
@@ -64,7 +64,7 @@ priv fn measure_pane_list(mut list: PaneList, nested: bool, width: f64, height: 
 
 priv fn prepare_pane_menu(mut app: Editor) needs { GlyphMeasure } {
     if app.shell.menu.main.measured == u64.MAX {
-        if app.shell.menu.mode == 120 { describe_open_tabs(mut app) }
+        if app.shell.menu.mode == .TabList { describe_open_tabs(mut app) }
     }
     measure_pane_list(mut app.shell.menu.main, false, app.width, app.height, app.width)
     if app.shell.menu.child.rows.is_empty() || app.shell.menu.child.measured == app.shell.menu.child.offset { return }
@@ -72,7 +72,7 @@ priv fn prepare_pane_menu(mut app: Editor) needs { GlyphMeasure } {
     // Fit the actual opening without covering the parent hit targets.
     let frame = shell_frame(app.shell, app.width, app.height)
     for h in frame.hits {
-        if h.op != 611 || h.b != 0 || h.a != app.shell.menu.main.index { continue }
+        if h.op != .PaneItem || h.b != .None || h.a != value_arg(app.shell.menu.main.index) { continue }
         let available = std.f64.max(h.rect.x, app.width - h.rect.x - h.rect.w) - 11.0
         measure_pane_list(mut app.shell.menu.child, true, app.width, app.height, std.f64.max(1.0, available))
         break

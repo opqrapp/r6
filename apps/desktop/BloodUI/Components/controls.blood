@@ -63,17 +63,17 @@ priv fn search_field(mut f: ShellFrame, r: Box, active: bool, label: str) {
         if !label.is_empty() {
             text.w -= 23.0
             let clear = area(r.x + r.w - 22.0, r.y + (r.h - 20.0) * 0.5, 20.0, 20.0)
-            icon_button(mut f, clear, "xmark.circle.fill", 519, 0, false)
+            icon_button(mut f, clear, "xmark.circle.fill", .ClearSearch, .None, false)
         }
         f.field = .Some(text)
     }
     else {
         caption(mut f, text, label, 13.0, SECONDARY, false, false)
-        part(mut f, Hit { rect: r, op: 112 }, "검색어 입력", BUTTON, false, true)
+        part(mut f, Hit { rect: r, op: .Search }, "검색어 입력", BUTTON, false, true)
     }
 }
 
-priv fn tool(mut f: ShellFrame, rect: Box, name: str, op: u64, a: u64, on: bool) {
+priv fn tool(mut f: ShellFrame, rect: Box, name: str, op: CommandOp, a: CommandArg, on: bool) {
     let icon = match name {
         "×" => "xmark"
         "＋" => "plus"
@@ -88,8 +88,8 @@ priv fn tool(mut f: ShellFrame, rect: Box, name: str, op: u64, a: u64, on: bool)
         icon_button(mut f, rect, icon, op, a, on)
         return
     }
-    let primary = op == 128
-    let raised = op == 114 || op == 115 || op == 116
+    let primary = op == .Submit
+    let raised = op == .Dismiss || op == .NewDocument || op == .NewCollection
     let hover = over_control(f, rect)
     let wash = if hover { control_wash(f) } else { RAISED }
     if primary { fill_shell(mut f, rect, if hover && f.pointer.down { ACCENT } else { PRIMARY }, 9.0) }
@@ -100,7 +100,7 @@ priv fn tool(mut f: ShellFrame, rect: Box, name: str, op: u64, a: u64, on: bool)
     part(mut f, Hit { rect, op, a }, name, BUTTON, on, true)
 }
 
-priv fn icon_button(mut f: ShellFrame, r: Box, icon: str, op: u64, a: u64, on: bool) {
+priv fn icon_button(mut f: ShellFrame, r: Box, icon: str, op: CommandOp, a: CommandArg, on: bool) {
     selection_surface(mut f, r, on)
     let ink = if on { ACCENT } else if over_control(f, r) { INK } else { SECONDARY }
     let size = if icon == "xmark" { 11.0 } else if r.h <= 26.0 { 14.0 } else { 16.0 }
@@ -126,7 +126,7 @@ priv fn segment(mut f: ShellFrame, rect: Box, text: str, hit: Hit, selected: boo
     if selected { raised_surface(mut f, inner, 6.0, RAISED) }
     else if over_control(f, rect) { fill_shell(mut f, inner, control_wash(f), 6.0) }
     caption(mut f, rect, text, 12.0, if selected { INK } else { SECONDARY }, selected, true)
-    part(mut f, hit, text, if hit.op == 118 || hit.op == 664 { RADIO } else { SWITCH }, selected, true)
+    part(mut f, hit, text, if hit.op == .Setting || hit.op == .SpaceHeader { RADIO } else { SWITCH }, selected, true)
 }
 
 priv fn theme_picker(mut f: ShellFrame, r: Box, mode: u64) {
@@ -136,6 +136,6 @@ priv fn theme_picker(mut f: ShellFrame, r: Box, mode: u64) {
     let w = track.w / 3.0
     for i in 0..3 {
         let part = area(track.x + w * i.to_f64(), track.y, w, track.h)
-        segment(mut f, part, names[i], Hit { rect: part, op: 118, a: 20 + i }, mode == i)
+        segment(mut f, part, names[i], Hit { rect: part, op: .Setting, a: theme_arg(i) }, mode == i)
     }
 }

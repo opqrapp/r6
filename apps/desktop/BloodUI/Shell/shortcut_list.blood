@@ -1,17 +1,17 @@
 namespace outline
 
-priv fn fixed_label(op: u64) -> str {
+priv fn fixed_label(op: CommandOp) -> str {
     match op {
-        140 => "⌘S"
-        141 => "⇧⌘S"
+        .Save => "⌘S"
+        .SaveAs => "⇧⌘S"
         _ => ""
     }
 }
 
-priv fn shortcut_icon(mut f: ShellFrame, r: Box, name: str, symbol_name: str, op: u64, a: u64) {
+priv fn shortcut_icon(mut f: ShellFrame, r: Box, name: str, symbol_name: str, op: CommandOp, a: CommandArg) {
     selection_surface(mut f, r, false)
     symbol(mut f, r, symbol_name, 16.0, SECONDARY)
-    part(mut f, Hit { rect: r, op, a }, name, BUTTON, false, true)
+    part(mut f, Hit { rect: r, op, a, b: default_option(op) }, name, BUTTON, false, true)
 }
 
 priv fn shortcut_symbols(value: str) -> Vec<str> {
@@ -94,7 +94,7 @@ priv fn shortcut_tool(mut f: ShellFrame, hit: Hit, title: str, selected: bool) {
 priv const SHORTCUT_SEARCH_ICON: u64 = 1
 
 priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
-    let editing = s.field == 260
+    let editing = s.field == .FilterShortcuts
     let empty = if editing { s.query.is_empty() } else { s.key_filter.is_empty() }
     if editing { fill_shell(mut f, inset_box(r, -2.0), FOCUS, 8.0) }
     raised_surface(mut f, r, 6.0, CANVAS)
@@ -103,12 +103,12 @@ priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
     if !empty {
         field.w -= 22.0
         let clear = area(r.x + r.w - 24.0, r.y, 24.0, r.h)
-        shortcut_icon(mut f, clear, "검색 지우기", "xmark.circle.fill", 269, SHORTCUT_SEARCH_ICON)
+        shortcut_icon(mut f, clear, "검색 지우기", "xmark.circle.fill", .ShortcutOptions, value_arg(SHORTCUT_SEARCH_ICON))
     }
     if editing { f.field = .Some(field) }
     else {
         let hit = area(r.x, r.y, field.w + 25.0, r.h)
-        part(mut f, Hit { rect: hit, op: 260 }, "명령 검색", BUTTON, false, true)
+        part(mut f, Hit { rect: hit, op: .FilterShortcuts }, "명령 검색", BUTTON, false, true)
     }
     if editing && !empty { return }
     let title = if empty && field.w < 138.0 { "명령·키 검색" }
@@ -121,7 +121,7 @@ priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
 }
 
 priv fn shortcut_title_actions(mut f: ShellFrame, s: Shell, r: Box, end: f64, y: f64) -> f64 {
-    let body = s.key_panel.list_focus || s.field == 260 || s.recording
+    let body = s.key_panel.list_focus || s.field == .FilterShortcuts || s.recording
     let undo = s.key_undo.is_some()
     let room = end - r.x - 76.0
     let wide = if body && undo { room >= 114.0 } else { room >= 58.0 }
@@ -136,7 +136,7 @@ priv fn shortcut_title_actions(mut f: ShellFrame, s: Shell, r: Box, end: f64, y:
     if undo {
         let w = if wide { 58.0 } else { 22.0 }
         x -= w
-        let hit = Hit { rect: area(x, y, w, 24.0), op: 269, b: 21 }
+        let hit = Hit { rect: area(x, y, w, 24.0), op: .ShortcutOptions, b: .CancelShortcutChanges }
         if wide { shortcut_tool(mut f, hit, "변경 취소", false) }
         else { panel_button(mut f, hit, "arrow.uturn.backward", "변경 취소", 13.0) }
     }
@@ -153,23 +153,23 @@ priv fn shortcut_toolbar(mut f: ShellFrame, s: Shell, r: Box) {
     if notice {
         let hint = area(x + 5.0, r.y + 24.0, right - x - 5.0, 15.0)
         caption(mut f, hint, message, 11.0, SECONDARY, false, false)
-        part(mut f, Hit { rect: hint, op: 0 }, message, LIST_ITEM, false, false)
+        part(mut f, Hit { rect: hint, op: .Idle }, message, LIST_ITEM, false, false)
     }
     fill_shell(mut f, area(r.x, r.y + 39.0, r.w, 1.0), BROWSE_LINE, 0.0)
     let search = area(x + 2.0, r.y + 45.0, r.w - 48.0, 27.0)
     shortcut_search_box(mut f, s, search)
     let keys = area(right - 26.0, search.y, 26.0, search.h)
     if s.recording && !editing_shortcut(s) {
-        shortcut_icon(mut f, keys, "찾기 종료", "stop.circle", 260, SHORTCUT_SEARCH_ICON)
+        shortcut_icon(mut f, keys, "찾기 종료", "stop.circle", .FilterShortcuts, value_arg(SHORTCUT_SEARCH_ICON))
     } else {
         selection_surface(mut f, keys, false)
         symbol(mut f, keys, "keyboard", 16.0, BROWSE_NOTE)
-        part(mut f, Hit { rect: keys, op: 269, b: 3 }, "키로 찾기", BUTTON, false, true)
+        part(mut f, Hit { rect: keys, op: .ShortcutOptions, b: .RecordSearch }, "키로 찾기", BUTTON, false, true)
     }
     let y = r.y + 76.0
     let mine = s.key_filter == "@source:user"
     let user = area(right - 50.0, y, 50.0, 22.0)
-    shortcut_tool(mut f, Hit { rect: user, op: 269, b: flag(!mine) }, "내 변경", mine)
+    shortcut_tool(mut f, Hit { rect: user, op: .ShortcutOptions, b: if mine { .AllShortcuts } else { .UserShortcuts } }, "내 변경", mine)
     if s.recording && !editing_shortcut(s) && !s.key_hint.is_empty() {
         caption(mut f, area(x + 3.0, y, user.x - x - 6.0, 22.0), s.key_hint, 11.0, SECONDARY, false, false)
         return

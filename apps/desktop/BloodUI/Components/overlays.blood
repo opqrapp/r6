@@ -1,11 +1,11 @@
 namespace outline
 
 priv fn overlay_mode(s: Shell) -> bool {
-    s.field == 540 || s.sidebar == 11 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
+    s.field == .CreateWorkspace || s.sidebar == 11 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
 }
 
 priv fn overlay_rect(s: Shell, width: f64, height: f64) -> Box {
-    if s.field == 540 { return workspace_bounds(s, width, height) }
+    if s.field == .CreateWorkspace { return workspace_bounds(s, width, height) }
     if s.sidebar == 23 { return transfer_bounds(s, width, height) }
     if s.sidebar == 11 {
         let w = std.f64.min(548.0, width - 48.0)
@@ -64,7 +64,7 @@ priv fn detail_header(mut f: ShellFrame, r: Box, title: str) {
     let close = area(r.x + r.w - 35.0, r.y + 5.0, 28.0, 28.0)
     selection_surface(mut f, close, false)
     symbol(mut f, close, "xmark", 13.0, SECONDARY)
-    part(mut f, Hit { rect: close, op: 114, b: 1 }, "닫기", BUTTON, false, true)
+    part(mut f, Hit { rect: close, op: .Dismiss, b: .CloseOverlay }, "닫기", BUTTON, false, true)
     fill_shell(mut f, area(r.x, r.y + 37.0, r.w, 1.0), BORDER, 0.75)
 }
 
@@ -85,12 +85,12 @@ priv fn font_detail(mut f: ShellFrame, s: Shell, r: Box) {
     fill_shell(mut f, dialog_bezel(family), TAB_INACTIVE, 6.0)
     selection_surface(mut f, family, false)
     caption(mut f, area(family.x + 12.0, family.y + 1.0, family.w - 38.0, family.h), font, 13.0, INK, false, false)
-    part(mut f, Hit { rect: family, op: 291, a: 1 }, font, BUTTON, false, true)
+    part(mut f, Hit { rect: family, op: .ChooseFont, a: .FontPicker }, font, BUTTON, false, true)
     symbol(mut f, area(x + 234.0, family.y, 22.0, 28.0), "chevron.up.chevron.down", 13.0, INK)
-    font_button(mut f, Hit { rect: area(x + 80.0, r.y + 87.0, 50.0, 30.0), op: 118, a: 2 }, "−", s.font > 12.0)
+    font_button(mut f, Hit { rect: area(x + 80.0, r.y + 87.0, 50.0, 30.0), op: .Setting, a: .SmallerText }, "−", s.font > 12.0)
     caption(mut f, area(x + 130.0, r.y + 93.0, 80.0, 18.0), "${s.font.to_u64()} pt", 13.0, INK, false, true)
-    font_button(mut f, Hit { rect: area(x + 210.0, r.y + 87.0, 50.0, 30.0), op: 118, a: 3 }, "+", s.font < 24.0)
-    font_button(mut f, Hit { rect: area(x + 154.0, r.y + 124.0, 106.0, 30.0), op: 129 },
+    font_button(mut f, Hit { rect: area(x + 210.0, r.y + 87.0, 50.0, 30.0), op: .Setting, a: .LargerText }, "+", s.font < 24.0)
+    font_button(mut f, Hit { rect: area(x + 154.0, r.y + 124.0, 106.0, 30.0), op: .ResetFont },
                 "기본값으로", s.font != 18.0 || !s.family.is_empty())
 }
 
@@ -136,7 +136,7 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
         f.draws.push(Draw { rect: area(0.0, 0.0, width, height), color: SHADE, opacity })
     }
     popover_surface(mut f, rect, 12.0)
-    if s.field == 540 { draw_workspace_form(mut f, s, rect) }
+    if s.field == .CreateWorkspace { draw_workspace_form(mut f, s, rect) }
     else {
         match s.sidebar {
             15 => replacement_list(mut f, s, rect)

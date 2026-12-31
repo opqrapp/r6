@@ -24,19 +24,19 @@ priv fn test_audio_export() needs { Disk, SQLite, RankEntropy, Workers, ChannelS
     let handle = inserted_attachment(mut b, space, "소리 자료", path)?
     let token = attachment_tokens(mut b, handle)?[0]
     assert token.audio && token.name == "발표.wav"
-    let _ = test_display_edit(mut b, handle, token, 0, 296, "회의 녹음")?
+    let _ = test_display_edit(mut b, handle, token, 0, .ImageCaption, "회의 녹음")?
     let updated = attachment_tokens(mut b, handle)?[0]
     assert updated.audio && updated.caption == "회의 녹음"
     let copy = "$directory/사본.wav"
     let marker = std.bytes.of_str("교체 전")
     for i in 0..2 {
-        let source = attachment_service(mut b, 35, handle, updated.scalar, "")?
+        let source = attachment_service(mut b, .PreviewAttachment, handle, updated.scalar, "")?
         assert file_read(source, 4096)? == wav
         if i == 1 {
             file_write(copy, marker, true)?
             file_write(source, marker, true)?
         }
-        let _ = attachment_service(mut b, 703, 0, 0, preview_target(source, copy))?
+        let _ = attachment_service(mut b, .ExportAttachment, 0, 0, preview_target(source, copy))?
         assert file_read(copy, 4096)? == wav && file_stat(source)?.kind == 0
         assert (try export_attachment(mut b, preview_target(source, copy))).is_err()
     }
@@ -48,7 +48,7 @@ priv fn test_audio_export() needs { Disk, SQLite, RankEntropy, Workers, ChannelS
     }
     assert file_read(protected, 4096)? == marker
     let stale = preview_attachment(mut b, handle, updated.scalar, false)?
-    let _ = test_display_edit(mut b, handle, updated, 0, 296, "바뀐 내용")?
+    let _ = test_display_edit(mut b, handle, updated, 0, .ImageCaption, "바뀐 내용")?
     assert (try export_attachment(mut b, preview_target(stale, copy))).is_err()
     assert (try preview_attachment(mut b, handle, token.scalar, false)).is_err()
     assert file_read(copy, 4096)? == wav && b.attachments.previews.is_empty()
@@ -70,7 +70,7 @@ priv fn test_attachment_files() needs { Disk, SQLite, RankEntropy, Workers, Chan
     let path = "$directory/나의 개요.r6"
     let outline = "{\"version\":2,\"rows\":[{\"id\":1,\"parent\":0,\"style\":0,\"text\":\"가져오는 문서\"}]}"
     file_write(path, std.bytes.of_str(outline), false)?
-    let _ = backend_modify(mut b, 12, 0, target, path)?
+    let _ = backend_modify(mut b, .ImportOutline, 0, target, path)?
     let handle = b.selected
     let doc = backend_entry(b, space, handle)?
     assert doc.parent == .Some(folder.id.clone()) && doc.name == "나의 개요"
@@ -79,12 +79,12 @@ priv fn test_attachment_files() needs { Disk, SQLite, RankEntropy, Workers, Chan
     let old = std.bytes.of_str("이전 자료")
     let new = std.bytes.of_str("이후 자료")
     file_write(input, old, false)?
-    assert (try backend_modify(mut b, 12, 0, target, input)).is_err()
+    assert (try backend_modify(mut b, .ImportOutline, 0, target, input)).is_err()
     let asset = import_asset(space, input)?
     let origin = create_entry(space, "file", "문서 자료.txt", .Some(folder.id.clone()), [], .Some(asset.clone()))?
     let file = handle_for(mut b, space.key, origin.id)
-    let token = attachment_service(mut b, 627, handle, file, "")?
-    let link = attachment_service(mut b, 628, handle, file, "")?
+    let token = attachment_service(mut b, .InsertFile, handle, file, "")?
+    let link = attachment_service(mut b, .InsertFileLink, handle, file, "")?
     let edits = first_row_body("한글$token$link")
     backend_save(mut b, handle, edits, 0, false)?
     let before = db_rows(space.db, doc.id)?
@@ -93,13 +93,13 @@ priv fn test_attachment_files() needs { Disk, SQLite, RankEntropy, Workers, Chan
     assert parts[2].kind == "link" && parts[2].file_id == .Some(origin.id.clone())
     let labels = attachment_tokens(mut b, handle)?
     assert labels.len() == 2 && labels[1].target == file
-    let witness = attachment_service(mut b, 704, file, 0, "")?
-    let _ = attachment_service(mut b, 705, 0, 0, witness)?
-    let previous = attachment_service(mut b, 10, file, 0, "")?
+    let witness = attachment_service(mut b, .CaptureFile, file, 0, "")?
+    let _ = attachment_service(mut b, .ValidateFile, 0, 0, witness)?
+    let previous = attachment_service(mut b, .OpenFile, file, 0, "")?
     assert file_read(previous, 4096)? == old
     file_write(input, new, true)?
-    let _ = attachment_service(mut b, 626, file, 0, input)?
-    assert (try attachment_service(mut b, 705, 0, 0, witness)).is_err()
+    let _ = attachment_service(mut b, .ReplaceFile, file, 0, input)?
+    assert (try attachment_service(mut b, .ValidateFile, 0, 0, witness)).is_err()
     assert (try export_attachment(mut b, preview_target(previous, "$directory/바뀜.txt"))).is_err()
     assert backend_entry(b, space, file)?.asset != origin.asset && db_rows(space.db, doc.id)? == before
     let expected = [old, new]
@@ -112,7 +112,7 @@ priv fn test_attachment_files() needs { Disk, SQLite, RankEntropy, Workers, Chan
     let local = first_row_body("사본의 내용$token$link")
     assert (try backend_save(mut b, handle, local, 0, false)).is_err()
     let name = "편집한 사본"
-    let _ = backend_modify(mut b, 625, handle, name.len(), "$name$local")?
+    let _ = backend_modify(mut b, .CopyLiveDocument, handle, name.len(), "$name$local")?
     let copy = backend_entry(b, space, b.selected)?
     assert copy.name == name && copy.parent == doc.parent && copy.id != doc.id
     assert db_rows(space.db, doc.id)?[0].content[0].text == .Some("외부 변경")

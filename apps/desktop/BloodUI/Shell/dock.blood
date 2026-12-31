@@ -23,19 +23,6 @@ priv fn is_dock_tool(mode: u64) -> bool {
     dock_tool(mode) != .Unknown
 }
 
-@derive(Copy, Eq)
-priv enum DockAction { Toggle, Open, Close, Restore }
-
-priv fn dock_action(code: u64) -> Option<DockAction> {
-    match code {
-        0 => .Some(.Toggle)
-        1 => .Some(.Open)
-        2 => .Some(.Close)
-        3 => .Some(.Restore)
-        _ => .None
-    }
-}
-
 // The status bar has its own order. Only explicit splits create groups.
 // A stack's focused tool selects the entire group containing that tool.
 @derive(std.Json, Copy)

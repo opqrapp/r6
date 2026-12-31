@@ -1,0 +1,53 @@
+namespace outline
+
+test "desktop command JSON keeps numeric codes and resolves zero in the operation's context" {
+    let saved = "[{\"a\":0,\"op\":103,\"key\":\"d\",\"mods\":1},{\"op\":115,\"a\":0,\"key\":\"n\",\"mods\":1}]"
+    let .Ok(keys) = try std.json.decode<Vec<KeyBinding>>(saved) else { assert false; return }
+    assert keys.len() == 2 && keys[0].op == .SplitPane && keys[0].a == .Right
+    assert keys[1].op == .NewDocument && keys[1].a == .None
+    let .Ok(wire) = try std.json.decode<Vec<StoredKeyBinding>>(std.json.encode(keys)) else { assert false; return }
+    assert wire[0].op == 103 && wire[0].a == 0 && wire[0].key == "d" && wire[0].mods == 1
+    assert wire[1].op == 115 && wire[1].a == 0 && wire[1].key == "n" && wire[1].mods == 1
+}
+
+test "an unknown saved shortcut falls back to idle while unknown panel commands fail" {
+    let saved = "{\"op\":999999,\"a\":0,\"key\":\"w\",\"mods\":1}"
+    let .Ok(binding) = try std.json.decode<KeyBinding>(saved) else { assert false; return }
+    assert binding.op == .Idle
+    assert (try std.json.decode<CommandOp>("999999")) is .Err(_)
+    assert (try std.json.decode<CommandOp>("\"103\"")) is .Err(_)
+    assert (try std.json.decode<KeyBinding>("{\"a\":0,\"key\":\"w\",\"mods\":1}")) is .Err(_)
+}
+
+test "panel rows preserve large target IDs and command-specific options in both directions" {
+    let row = PanelRow { title: "표시", op: .Sidebar, a: .Settings, b: .ShowTool, branch: 37 }
+    let target = PanelRow { title: "문서", op: .OpenDocument, a: .Value(u64.MAX), excerpt: FindExcerpt { heading: "머리말" } }
+    let items: Vec<PanelRow> = [row, target]
+    let rows = std.json.encode(items)
+    let .Ok(back) = try std.json.decode<Vec<PanelRow>>(rows) else { assert false; return }
+    assert back.len() == 2 && back[0].op == .Sidebar && back[0].a == .Settings && back[0].b == .ShowTool
+    assert back[0].branch == 37 && back[1].title == "문서" && back[1].excerpt.heading == "머리말"
+    assert back[1].op == .OpenDocument && back[1].a == .Value(u64.MAX) && back[1].b == .None
+    assert (try std.json.decode<PanelRow>("{\"title\":\"기본\"}")) is .Ok(plain) && plain.op == .Idle
+    assert (try std.json.decode<PanelRow>("{\"title\":\"오류\",\"op\":999999}")) is .Err(_)
+}
+
+@derive(Copy, std.Json)
+priv struct NativeCommandFields { op: u64, a: u64, b: u64 }
+
+test "native menu and accessibility JSON expose numeric command arguments" {
+    let menu = SidebarItem { title: "메뉴", op: .Sidebar, a: .Inbox, b: .ToggleTool, checked: true }
+    let payload = std.json.encode(menu)
+    let .Ok(fields) = try std.json.decode<NativeCommandFields>(payload) else { assert false; return }
+    assert fields.op == 109 && fields.a == 5 && fields.b == 0
+    let .Ok(item) = try std.json.decode<SidebarItem>(payload) else { assert false; return }
+    assert item.checked && item.op == .Sidebar && item.a == .Inbox && item.b == .ToggleTool
+
+    let part = Part { group: 1, role: 1, label: "그림 설명", op: .ImageField, a: .Field(.ImageCaption),
+                      b: .None, x: 0.0, y: 2.0, w: 30.0, h: 15.0, enabled: true, selected: false }
+    let data = std.json.encode(part)
+    let .Ok(control) = try std.json.decode<NativeCommandFields>(data) else { assert false; return }
+    assert control.op == 620 && control.a == 296 && control.b == 0
+    let .Ok(p) = try std.json.decode<Part>(data) else { assert false; return }
+    assert p.enabled && p.label == part.label && p.op == .ImageField && p.a == .Field(.ImageCaption) && p.b == .None
+}

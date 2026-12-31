@@ -9,7 +9,7 @@ priv struct ShortcutPreview {
 priv fn shortcut_save_enabled(s: Shell) -> bool {
     if !shortcut_candidate(s) { return false }
     let .Some(edit) = s.key_draft else { return false }
-    edit.command == 262 && edit.stroke.second.is_empty() && edit.preview.error.is_empty()
+    edit.command == .ChangeShortcut && edit.stroke.second.is_empty() && edit.preview.error.is_empty()
 }
 
 // Preview and save operate on the same row revision and use the same validator.
