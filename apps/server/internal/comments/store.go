@@ -79,6 +79,12 @@ func (p Post) checkTarget(ctx context.Context, tx *sql.Tx, user string) error {
 		return nil
 	}
 	var live bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM entries WHERE id=? AND kind='document')", p.DocumentID).Scan(&live); err != nil {
+		return err
+	}
+	if !live {
+		return ErrConflict
+	}
 	if p.TargetID != nil {
 		err := tx.QueryRowContext(ctx, "SELECT EXISTS("+liveMessage+
 			" AND m.id=? AND m.thread=? AND m.document=? AND m.author=?)",
