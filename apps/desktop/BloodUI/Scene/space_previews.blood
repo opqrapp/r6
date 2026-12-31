@@ -16,12 +16,19 @@ priv fn reset_previews(mut app: Editor, next: Catalog) needs { Store } {
     let account = app.shell.catalog.account != next.account || app.shell.catalog.badge.key != next.badge.key
     if !account && app.shell.catalog.activeSpace == next.activeSpace &&
        same_space_list(app.shell.catalog.spaces, next.spaces) { return }
+    // Windows of another organization or workspace keep their own workspace list.
+    let organization = app.shell.catalog.activeOrganization
+    let space = scope_space(app.shell.catalog)
     if !app.shell.catalog.spaces.is_empty() {
         let _ = request(646, 0, app.window, "")
-        for window in app.windows { let _ = request(646, 0, window.id, "") }
+        for window in app.windows {
+            if account || in_scope(window.shell.catalog, organization, space) { let _ = request(646, 0, window.id, "") }
+        }
     }
     reset_space_tree(mut app.shell, account)
-    for window in mut app.windows { reset_space_tree(mut window.shell, account) }
+    for window in mut app.windows {
+        if account || in_scope(window.shell.catalog, organization, space) { reset_space_tree(mut window.shell, account) }
+    }
 }
 
 priv fn reset_space_tree(mut s: Shell, account: bool) {

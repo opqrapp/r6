@@ -108,7 +108,7 @@ priv fn pane_menu_valid(s: Shell) -> bool {
 priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: bool) -> bool needs { Store, GlyphMeasure } {
     if !pane_menu_valid(app.shell) || app.locked || app.switching ||
        app.docs[app.active].input.mark.is_some() {
-        close_pane_menu(mut app.shell)
+        dismiss_pane_menu(mut app.shell)
         return false
     }
     if !pane_menu_select(mut app.shell, index, nested, true) { return false }
@@ -130,11 +130,18 @@ priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: 
             app.shell.menu.tab = tab
         }
     }
-    if row.op != 604 && row.op != 605 { close_pane_menu(mut app.shell) }
+    // The organization command closes its own menu once it knows the outcome.
+    if row.op != 604 && row.op != 605 && row.op != 751 { close_pane_menu(mut app.shell) }
     if row.op == 115 && !app.writable { return false }
     let ok = invoke(mut app, row.op, row.a, row.b, "")
     if !ok { close_pane_menu(mut app.shell) }
     ok
+}
+
+// Outside clicks and refused commits cancel the window organization menu like
+// Esc, so its keyboard opener regains focus. Other menus keep just closing.
+priv fn dismiss_pane_menu(mut s: Shell) {
+    if s.menu.mode == 750 { cancel_pane_menu(mut s) } else { close_pane_menu(mut s) }
 }
 
 priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
@@ -152,7 +159,7 @@ priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, Glyp
     let button = button_at(frame, e.x, e.y)
     if e.op == 20 {
         if button.is_none() && part_at(frame.parts, e.x, e.y).is_none() {
-            close_pane_menu(mut app.shell)
+            dismiss_pane_menu(mut app.shell)
             return true
         }
         app.shell.menu.tracking = true
@@ -167,7 +174,7 @@ priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, Glyp
     }
     app.shell.menu.tracking = false
     if button.is_none() && part_at(frame.parts, e.x, e.y).is_none() {
-        close_pane_menu(mut app.shell)
+        dismiss_pane_menu(mut app.shell)
         return true
     }
     let .Some(held) = std.mem.replace(mut app.shell.held, .None) else { return true }

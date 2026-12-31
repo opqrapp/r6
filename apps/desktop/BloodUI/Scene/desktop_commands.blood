@@ -35,7 +35,7 @@ priv fn shell_action(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { S
         if !load_buffer(mut app, a, false) { return false }
     }
     if op <= 108 || op == 126 || op == 127 {
-        if !save_all(mut app) { return false }
+        if !save_before_shell_action(mut app, op) { return false }
         blur_field(mut app.shell)
     }
     if op == 101 || op == 105 {
@@ -86,6 +86,7 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
         if op == 114 { return account_action(mut app, 1) }
     }
     if op != 118 && app.shell.account_menu != 0 { close_account(mut app.shell, true) }
+    if op == 750 || op == 751 { return organization_command(mut app, op, a) }
     if op >= 502 && op <= 507 { return move_dock_tool(mut app, op, a, b) }
     if op == 111 || op == 664 || op == 665 || (op >= 710 && op <= 712) {
         return collection_command(mut app, op, a, b)
@@ -333,11 +334,12 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
         }
         143 => {
             let .Some(i) = selected_index(app) else { return false }
-            if app.docs[i].section {
+            if app.docs[i].section && !stranded(app, app.docs[i]) {
                 app.shell.message = "전체 문서로 전환한 뒤 내보내세요."
                 return false
             }
             let data = export_document(app.docs[i])
+            if app.docs[i].section { app.shell.message = "현재 구간만 내보냅니다." }
             if !app.docs[i].tokens.is_empty() { app.shell.message = "사본에서 문서 링크와 첨부는 이름으로 표시됩니다." }
             if data.is_empty() { app.shell.message = "내용 또는 첨부 이름을 확인할 수 없습니다."; return false }
             set_effect(mut app, 143, data)

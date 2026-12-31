@@ -49,6 +49,16 @@ priv struct Editor {
     window: u64 = 0
     window_target: u64 = u64.MAX
     windows: Vec<ParkedWindow> = []
+    // Catalogs of parked windows by organization and workspace, their layouts in
+    // organizations they left, and the only switch in flight. See window_scopes.blood
+    // and organization_install.blood.
+    scopes: Vec<OrganizationScope> = []
+    stashes: Vec<OrganizationStash> = []
+    relocation: Option<Relocation> = .None
+    anchored: bool = false
+    catalog_stale: bool = false
+    unbound: bool = false
+    settings_read: bool = false
     view_tab: u64 = 0
     motion: EditorMotion = EditorMotion {}
     completion_fade: Option<CompletionFade> = .None
@@ -80,6 +90,7 @@ priv struct Editor {
     pinch: PanePinch = PanePinch {}
     panel_pending: bool = false
     panel_owner: u64 = 0
+    panel_document: u64 = 0
     requested_panel: u64 = 0
     space_intent: u64 = 0
     opening_preview: bool = false
@@ -181,6 +192,10 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     app.docs[old].offset = app.scroll
     let tab = current_tab(app.shell)
     if tab != previous_tab { app.hover = .None; app.layout.hover_row = 0; app.hidden_hint = 0 }
+    // A field opened over the same tab and document keeps that view for a switch made meanwhile.
+    if old != 0 && tab == previous_tab && app.shell.field != 0 && app.docs[old].id == app.shell.catalog.selected {
+        remember_view(mut app)
+    }
     restore_view(mut app, tab)
     update_path(mut app)
     if editing_link(app.shell) { measure_link(mut app.shell) }

@@ -43,12 +43,29 @@ priv fn save_display_name(mut app: Editor) -> bool needs { Store } {
     true
 }
 
-priv fn logout_account(mut app: Editor) -> bool needs { Store } {
-    if app.shell.account_menu != 4 || !current_account(app.shell) { return false }
+// Logout drops every window's documents. This window saves only its own
+// scope, so an edit, a composition or a write left anywhere refuses it.
+// Another window's composition is never committed from here.
+priv fn logout_account(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
+    if app.shell.account_menu != 4 || !current_account(app.shell) || !app.ready || app.locked { return false }
     if app.panel_pending || !save_all(mut app) {
         return account_failure(mut app.shell, "열린 문서를 저장한 뒤 다시 시도해 주세요.")
     }
-    preferences(mut app, true)
+    if app.writing.is_some() || dirty(app) {
+        let reason = "저장하지 않은 변경이나 입력 중인 글자가 다른 창에 있습니다. 그 창에서 저장하고 확정한 뒤 다시 시도해 주세요."
+        return account_failure(mut app.shell, reason)
+    }
+    // As at quit, every workspace an open window shows stores its layout once,
+    // so the next login opens it as it was left. This window stores its own.
+    let caller = app.window
+    store_layouts(mut app, scope_writers(app, caller), false)
+    // Binding this window again may read its list anew. Sign out only the
+    // account this window confirmed, with nothing left to save anywhere.
+    assert app.window == caller
+    if app.shell.account_menu != 4 || !current_account(app.shell) || app.panel_pending ||
+       app.writing.is_some() || dirty(app) {
+        return account_failure(mut app.shell, "창의 상태가 바뀌었습니다. 확인한 뒤 다시 시도해 주세요.")
+    }
     let (done, message) = request(29, 0, 0, app.shell.account_key)
     if !done { return account_failure(mut app.shell, message) }
     let width = app.width
@@ -61,7 +78,7 @@ priv fn logout_account(mut app: Editor) -> bool needs { Store } {
     true
 }
 
-priv fn account_action(mut app: Editor, action: u64) -> bool needs { Store } {
+priv fn account_action(mut app: Editor, action: u64) -> bool needs { Store, GlyphMeasure } {
     if action == 5 { return logout_account(mut app) }
     let opened = account_page(mut app.shell, action)
     if opened && action == 0 && current_account(app.shell) && app.shell.catalog.badge.portrait == 0 {

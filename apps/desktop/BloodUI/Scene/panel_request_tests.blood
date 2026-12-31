@@ -1,0 +1,137 @@
+namespace outline
+
+// A panel request (op 20) belongs to the window, document and panel that sent
+// it until its last step answers. Only that window polls it (op 21) with that
+// document and panel. A later request never replaces it, and rows about another
+// document never show. See panel_action and poll_panel in panels.blood.
+
+// The second window waits for a reply about its document 3 and the primary
+// window shows document 2 of the same workspace.
+priv fn asking_window(panel: u64) -> (Editor, u64) needs { GlyphMeasure } {
+    let app = organization_app()
+    let other = create_window(mut app)
+    assert other != 0 && show_window(mut app, other)
+    assert shell_command(mut app.shell, 100, 3, 0) && app.shell.catalog.selected == 3
+    app.shell.sidebar = panel
+    app.panel_pending = true
+    app.panel_owner = other
+    app.panel_document = 3
+    app.requested_panel = panel
+    (app, other)
+}
+
+priv fn kept_request(app: Editor, owner: u64, panel: u64) -> bool {
+    app.panel_pending && app.panel_owner == owner && app.panel_document == 3 && app.requested_panel == panel
+}
+
+test "only the window that asked polls a panel request, with its document and panel, through every step" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, other) = asking_window(4)
+        // The primary window, on document 2 and another panel, never polls it. A call would abort.
+        assert show_window(mut app, 0) && app.shell.catalog.selected == 2
+        app.shell.sidebar = 9
+        assert !poll_panel(mut app)
+        assert StoreScript.finish() == 0 && kept_request(app, other, 4)
+        // The window that asked polls with document 3 and panel 4, also while its tool shows the explorer.
+        assert show_window(mut app, other)
+        app.shell.sidebar = 1
+        expect_store(21, 3, 4, "")
+        reply_store(r#"{"pending":true}"#)
+        assert !poll_panel(mut app)
+        assert StoreScript.finish() == 0 && kept_request(app, other, 4)
+        expect_store(21, 3, 4, "")
+        reply_store(r#"{"rows":[{"title":"A팀","op":156,"a":5}]}"#)
+        assert poll_panel(mut app)
+        assert StoreScript.finish() == 0 && !app.panel_pending
+        assert app.shell.organizations.len() == 1 && app.shell.organizations[0].title == "A팀"
+    }
+}
+
+test "a reply about a document the window no longer shows is collected but never shown" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for panel in [4u64, 8, 9] {
+            let (app, other) = asking_window(panel)
+            app.shell.rows = [PanelRow { title: "읽을 책의 공유", op: 231, a: 7 }]
+            app.shell.organizations = [PanelRow { title: "A팀", op: 156, a: 5 }]
+            // The window opens document 2 of its workspace. Its read waits and keeps no rows of document 3.
+            assert shell_command(mut app.shell, 100, 2, 0) && app.shell.catalog.selected == 2
+            app.shell.sidebar = panel
+            assert !panel_action(mut app, 0, 0, "")
+            assert StoreScript.finish() == 0 && kept_request(app, other, panel)
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == 146
+            // Document 3's reply is still collected with document 3, through each step, and shows nothing.
+            app.shell.rows = []
+            expect_store(21, 3, panel, "")
+            reply_store(r#"{"pending":true}"#)
+            assert !poll_panel(mut app)
+            assert StoreScript.finish() == 0 && kept_request(app, other, panel) && app.shell.rows.is_empty()
+            expect_store(21, 3, panel, "")
+            reply_store(r#"{"rows":[{"title":"읽을 책의 공유","op":231,"a":9}]}"#)
+            assert poll_panel(mut app)
+            assert StoreScript.finish() == 0 && !app.panel_pending
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == 146
+        }
+        // The organization list read for document 3 leaves only a row to read it again.
+        let (app, other) = asking_window(4)
+        app.shell.organizations = [PanelRow { title: "A팀", op: 156, a: 5 }]
+        assert shell_command(mut app.shell, 100, 2, 0)
+        app.shell.sidebar = 1
+        expect_store(21, 3, 4, "")
+        reply_store(r#"{"rows":[{"title":"B팀","op":156,"a":6}]}"#)
+        assert poll_panel(mut app)
+        assert StoreScript.finish() == 0 && !app.panel_pending && app.window == other
+        assert app.shell.organizations.len() == 1 && app.shell.organizations[0].op == 146
+    }
+}
+
+test "a later request never replaces a pending one, its window, document, panel or lock" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for switching in [false, true] {
+            let (app, other) = asking_window(8)
+            app.switching = switching
+            app.opening_preview = true
+            app.space_intent = 5
+            // The primary window opens its inbox. The service would refuse it as busy. No call goes out.
+            assert show_window(mut app, 0)
+            app.shell.sidebar = 5
+            app.shell.rows = [PanelRow { title: "오늘 할 일", op: 170, a: 4 }]
+            assert !panel_action(mut app, 0, 0, "")
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == 146 && app.shell.inbox[0].op == 146
+            // An invitation from the organization list waits too, and says why.
+            app.shell.sidebar = 4
+            assert !panel_action(mut app, 156, 5, "guest@example.com")
+            assert app.shell.message == "진행 중인 요청을 먼저 완료해 주세요."
+            assert StoreScript.finish() == 0 && kept_request(app, other, 8) && app.switching == switching
+            assert app.opening_preview && app.space_intent == 5
+            // The window that asked, on its own document and panel, keeps its rows while it waits.
+            assert show_window(mut app, other)
+            app.shell.rows = [PanelRow { title: "불러오는 중…" }]
+            assert !panel_action(mut app, 0, 0, "")
+            assert StoreScript.finish() == 0 && kept_request(app, other, 8)
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == 0
+        }
+    }
+}
+
+test "following a tab into another workspace keeps a pending request, its window and its lock" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.shell.catalog = organization_catalog(10, 14, 0)
+        device_settings(mut app, true, "{}")
+        // Another window's change (or this window's read) about document 3 is still running.
+        app.panel_pending = true
+        app.panel_owner = 7
+        app.panel_document = 3
+        app.requested_panel = 8
+        expect_store(69, 0, 0, "")
+        expect_store(13, 0, 0, "")
+        adopt_space(mut app, organization_catalog(10, 15, 0))
+        assert StoreScript.finish() == 0 && app.shell.catalog.activeSpace == 15
+        assert kept_request(app, 7, 8) && !app.switching
+    }
+}

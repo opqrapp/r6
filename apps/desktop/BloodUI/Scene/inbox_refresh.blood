@@ -1,0 +1,29 @@
+namespace outline
+
+// A window arriving in another organization keeps the inbox's place but not
+// its rows. A visible inbox is read again for the workspace the window is
+// bound to. An organization without a workspace keeps the empty list.
+priv fn inbox_reload_needed(app: Editor) -> bool {
+    let s: view Shell = app.shell
+    if !s.inbox.is_empty() || s.file || !tool_visible(s, 5) || no_workspace(s.catalog) { return false }
+    // One service request at a time, as in panel_action.
+    app.ready && !app.locked && !app.unbound && app.relocation.is_none() && !app.panel_pending
+}
+
+// Reads like opening the inbox, but leaves the focused tool, the requested
+// panel and any pending space action alone. A failure is shown in the list.
+priv fn refresh_inbox(mut app: Editor) needs { Store } {
+    if !inbox_reload_needed(app) { return }
+    let query = std.json.encode(PanelRequest { window: app.window, panel: 5, command: 0, target: 0, text: "", ranges: [] })
+    let (ok, data) = request(20, app.shell.catalog.selected, 0, query)
+    if !ok {
+        let reason = if data.is_empty() { "받은 편지함을 읽지 못했습니다." } else { data.clone() }
+        app.shell.inbox = [PanelRow { title: reason }]
+    } else {
+        let .Ok(result) = try std.json.decode<PanelState>(data) else { return }
+        if result.pending { return }
+        app.shell.inbox = move result.rows
+    }
+    if app.shell.sidebar == 5 { app.shell.rows = app.shell.inbox.clone() }
+    assert app.shell.sidebar != 5 || app.shell.rows.len() == app.shell.inbox.len()
+}

@@ -1,0 +1,84 @@
+namespace outline
+
+// The house pane menu owns highlight, hover, type-ahead, Esc, outside clicks
+// and the keyboard opener. Arrows and hover only highlight; op 751 commits.
+// Each organization is a two-line row. An equal name moves its suffix to the
+// start of the second line so truncating a long name never hides it.
+priv fn organization_items(s: Shell) -> Vec<PaneItem> {
+    let rows: Vec<PaneItem> = [PaneItem { title: "이 창의 조직" }]
+    for choice in s.catalog.organizationChoices {
+        let current = choice.id == s.catalog.activeOrganization
+        let (name, suffix) = organization_name(s, choice)
+        let detail = organization_detail(choice)
+        if !suffix.is_empty() { detail = "$suffix · $detail" }
+        rows.push(PaneItem { title: name, icon: if current { "checkmark" } else { "" },
+                             badge: organization_icon(choice), detail, op: 751, a: choice.id })
+    }
+    rows
+}
+
+// height is the window height, so a current organization below the fold is
+// revealed with the same row heights the menu draws.
+priv fn toggle_organization_menu(mut s: Shell, height: f64) -> bool {
+    if s.menu.mode == 750 { cancel_pane_menu(mut s); return true }
+    if s.file || s.catalog.organizationChoices.is_empty() { return false }
+    let rows = organization_items(s)
+    let index = u64.MAX
+    for i in 0..rows.len() {
+        if rows[i].op == 751 && rows[i].a == s.catalog.activeOrganization { index = i }
+    }
+    if !present_pane_menu(mut s, 750, move rows) { return false }
+    if index != u64.MAX { reveal_pane_item(mut s.menu.main, index, height) }
+    assert s.menu.mode == 750 && s.menu.main.index == index
+    true
+}
+
+// Membership can change while the menu is open. Validate the live catalog.
+priv fn organization_rejection(s: Shell, id: u64) -> str {
+    if s.file || s.catalog.organizationChoices.is_empty() { return "이 창에서는 조직을 바꿀 수 없습니다." }
+    if organization_choice(s, id).is_none() { return "조직 목록이 바뀌었습니다. 다시 선택하세요." }
+    ""
+}
+
+// A commit that leaves the window where it was closes like Esc: the keyboard
+// opener regains focus and the editor or search below keeps its selection.
+priv fn keep_window_organization(mut s: Shell) {
+    if s.menu.mode == 750 { cancel_pane_menu(mut s) }
+    assert s.menu.mode != 750
+}
+
+// A choice refused while a request or a switch runs says why. Only the window
+// that asked for a switch is switching; the others wait for it.
+priv fn organization_busy(app: Editor) -> str {
+    if app.relocation.is_some() && !app.switching { return "다른 창에서 조직을 바꾸는 중입니다. 잠시 후 다시 시도하세요." }
+    "진행 중인 작업을 마친 후 다시 시도하세요."
+}
+
+priv fn organization_command(mut app: Editor, op: u64, id: u64) -> bool needs { Store } {
+    if op == 750 { return toggle_organization_menu(mut app.shell, app.height) }
+    assert op == 751
+    // The checked row and a repeated choice only close the menu.
+    if id != 0 && id == app.shell.catalog.activeOrganization {
+        keep_window_organization(mut app.shell)
+        return true
+    }
+    let problem = organization_rejection(app.shell, id)
+    if !problem.is_empty() {
+        app.shell.message = problem
+        keep_window_organization(mut app.shell)
+        return false
+    }
+    if app.switching || app.locked || app.panel_pending {
+        keep_window_organization(mut app.shell)
+        app.shell.message = organization_busy(app)
+        return false
+    }
+    // Installing the organization closes the menu. A pending switch closes it here.
+    if switch_window_organization(mut app, id) {
+        if app.shell.menu.mode == 750 { close_pane_menu(mut app.shell) }
+        return true
+    }
+    keep_window_organization(mut app.shell)
+    if app.shell.message.is_empty() { app.shell.message = "조직을 전환하지 못했습니다. 이 창은 그대로입니다." }
+    false
+}

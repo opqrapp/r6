@@ -11,7 +11,9 @@ priv fn search_catalog(mut app: Editor) needs { Store } {
 }
 
 // Re-read authorized results only after the destination tab has been selected.
+// A visible inbox emptied by the scope change is read here too.
 priv fn refresh_open_search(mut app: Editor) needs { Store } {
+    refresh_inbox(mut app)
     if !tool_visible(app.shell, 3) || app.shell.field != 0 { return }
     let term = app.shell.find.options.term.clone()
     begin_find(mut app, term)

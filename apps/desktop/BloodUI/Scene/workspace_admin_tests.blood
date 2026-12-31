@@ -1,0 +1,60 @@
+namespace outline
+
+// The window of organization 24 ("새 팀") with its form open on target 84.
+priv fn renewal_form_app() -> Editor {
+    let app = empty_editor()
+    app.shell = window_organization_shell(24)
+    let form = WorkspaceForm { owners: [PanelRow { title: "새 팀", a: 84, b: 2 }], organization: 24,
+                               document: app.shell.catalog.selected, space: app.shell.catalog.activeSpace }
+    assert open_workspace_form(mut app.shell, move form, 0) && app.shell.target == 84
+    app.shell.query = "세미나"
+    app
+}
+
+test "saving a workspace form asks its window for the target again and sends nothing it cannot read" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = renewal_form_app()
+        // The unit store replies empty, like a target that can no longer be read.
+        // An unlisted panel request (20) would abort the test.
+        expect_store(656, app.shell.catalog.selected, 0, "")
+        assert !submit_workspace(mut app, "세미나")
+        assert app.shell.name_error == "조직 또는 권한이 바뀌었습니다. 다시 열어 주세요."
+        assert app.shell.target == 84 && app.shell.field == 540 && !app.panel_pending
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a renewed target keeps the chosen owner row and refuses a gone, renamed or ambiguous one" {
+    let before: Vec<PanelRow> = [PanelRow { title: "개인", a: 82, b: 1 }, PanelRow { title: "새 팀", a: 84, b: 2 }]
+    let fresh: Vec<PanelRow> = [PanelRow { title: "개인", a: 90, b: 1 }, PanelRow { title: "새 팀", a: 91, b: 2 }]
+    assert renewed_owner(before, 84, fresh) == 91 && renewed_owner(before, 82, fresh) == 90
+    assert renewed_owner(before, 77, fresh) == 0
+    let renamed: Vec<PanelRow> = [PanelRow { title: "새 팀 · AB12", a: 91, b: 2 }]
+    assert renewed_owner(before, 84, renamed) == 0
+    let twice: Vec<PanelRow> = [PanelRow { title: "새 팀", a: 91, b: 2 }, PanelRow { title: "새 팀", a: 92, b: 2 }]
+    assert renewed_owner(before, 84, twice) == 0
+    let gone: Vec<PanelRow> = []
+    assert renewed_owner(before, 84, gone) == 0
+}
+
+test "a kept draft finds its single scoped owner after another window replaced its target" {
+    let app = renewal_form_app()
+    assert cancel_workspace(mut app.shell, true) && app.shell.workspace_form.owner == 84
+    let document = app.shell.workspace_form.document
+    let space = app.shell.workspace_form.space
+    let fresh = WorkspaceForm { owners: [PanelRow { title: "새 팀", a: 91, b: 2 }], organization: 24, document, space }
+    assert open_workspace_form(mut app.shell, move fresh, 0)
+    assert app.shell.target == 91 && app.shell.query == "세미나"
+    // Without organization choices a kept draft never takes the one owner left by itself.
+    let local = tree_shell_fixture()
+    let both = WorkspaceForm { owners: [PanelRow { title: "개인", a: 82, b: 1 }, PanelRow { title: "디자인", a: 83, b: 2 }],
+                               document: 2, space: 11 }
+    assert open_workspace_form(mut local, move both, 0) && local.target == 0
+    local.target = 83
+    local.query = "기록"
+    assert cancel_workspace(mut local, true)
+    let left = WorkspaceForm { owners: [PanelRow { title: "개인", a: 90, b: 1 }], document: 2, space: 11 }
+    assert open_workspace_form(mut local, move left, 0)
+    assert local.target == 0 && local.query == "기록"
+}
