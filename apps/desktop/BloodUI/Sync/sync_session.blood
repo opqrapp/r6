@@ -100,15 +100,19 @@ priv fn schedule_sync(mut b: Backend, space: Workspace, mut job: SyncJob, editin
     worker_submit(job.key, 2, std.json.encode(task))?
 }
 
+// b.paused is the bound workspace's own setting. Another window's workspace
+// keeps a job only while its own setting is off: sync_start reads it, and
+// pausing (bound workspace only) stops that workspace's job.
 priv fn sync_enabled(b: Backend, space: Workspace) -> bool {
-    b.phase == "ready" && !b.paused && !b.offline && !b.api.token.is_empty() &&
+    b.phase == "ready" && !(b.paused && space.key == b.active) && !b.offline && !b.api.token.is_empty() &&
     space.db != 0 && !space.local_only && !space.recovery
 }
 
-priv fn sync_start(mut b: Backend, space: u64) needs { Workers, SQLite } fails { Issue } {
+priv fn sync_start(mut b: Backend, space: u64) needs { Workers, SQLite, Disk, Defaults } fails { Issue } {
     sync_stop(mut b, space)
     let target = b.spaces[space_index(b, space)?].clone()
-    if !sync_enabled(b, target) || sync_binding(target.db)?.is_none() {
+    if !sync_enabled(b, target) || sync_binding(target.db)?.is_none() ||
+       (space != b.active && setting_read(b.suite, pause_key(target)?) == "true") {
         if b.offline && b.active == space { b.sync.status = "오프라인" }
         return
     }
@@ -154,6 +158,7 @@ priv fn sync_poll(mut b: Backend) needs { Workers, SQLite } fails { Issue } {
         if b.active == id { b.sync.status = job.status.clone() }
         b.sync.jobs.insert(id, move job)
     }
-    if b.offline { b.sync.status = "오프라인" }
+    // Without a bound workspace, keep the notice that closed or skipped it (org_restore, forfeit_space).
+    if b.offline && (b.active != 0 || b.sync.status.is_empty()) { b.sync.status = "오프라인" }
     if b.paused { b.sync.status = "일시 정지" }
 }

@@ -28,6 +28,9 @@ priv struct TransferSelection {
     preview: Map<u64, WorkspaceEntry> = Map.new<u64, WorkspaceEntry>()
     clipboard: str = ""
     paste_target: u64 = 0
+    // Not part of the selection: what a source window confirmed for the next
+    // drop request. See transfer_drop_origin.blood.
+    origin: Option<DropOrigin> = .None
 }
 
 priv fn transfer_folder(folder: Option<WorkspaceEntry>, index: Map<str, WorkspaceEntry>, separator: str)

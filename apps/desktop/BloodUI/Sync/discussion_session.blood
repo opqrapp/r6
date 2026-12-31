@@ -151,6 +151,13 @@ priv fn discussion_count(mut b: Backend, db: u64) needs { SQLite } fails { Issue
     b.discussions.dirty = false
 }
 
+// Op 13 reports the bound workspace only. Op 752 rebinds without stopping
+// this session, so until discussion_poll follows it counts the one left.
+priv fn discussion_unread(b: Backend) -> u64 {
+    if b.discussions.space != b.active { return 0 }
+    b.discussions.unread
+}
+
 priv fn discussion_poll(mut b: Backend) needs { Workers, SQLite, AuthHost } fails { Issue } {
     if b.phase != "ready" || b.active == 0 { discussion_stop(mut b); return }
     let space = current_space(b)?

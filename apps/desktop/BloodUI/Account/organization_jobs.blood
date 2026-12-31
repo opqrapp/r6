@@ -36,6 +36,8 @@ priv struct OrganizationResult {
     actions: Vec<OrganizationAction> = []
     error: Option<Issue> = .None
     profile: Option<AccountProfile> = .None
+    // The workspace list read after the profile; none when that read failed.
+    library: Option<LibraryReply> = .None
     invitations: Option<u64> = .None
     created: Option<AccountOrganization> = .None
     publication: Option<PublicationReply> = .None
@@ -166,13 +168,27 @@ priv fn organization_action(key: u64, task: OrganizationTask, action: Organizati
     fail invalid_account()
 }
 
+// A fresh profile travels with the workspace list, so a new membership arrives
+// with its workspaces. A failed list read still returns the profile.
+priv fn organization_library(key: u64, api: AccountAPI) -> Option<LibraryReply> needs { HTTP, Workers } {
+    if worker_cancelled(key) { return .None }
+    let list = LibraryReply {}
+    if (try library_refresh(api, mut list)) is .Err(_) { return .None }
+    .Some(move list)
+}
+
 priv fn run_organization_task(key: u64, task: OrganizationTask) -> OrganizationResult
         needs { HTTP, Workers, AuthHost } fails { Issue } {
     require_organization(key)?
     if task.query.panel == 4 {
-        if task.query.command == 0 { return organization_directory(key, task.api)? }
-        let .Some(action) = task.action else { fail account_http_failure(404, []) }
-        return organization_action(key, task, action)?
+        let result = OrganizationResult {}
+        if task.query.command == 0 { result = organization_directory(key, task.api)? }
+        else {
+            let .Some(action) = task.action else { fail account_http_failure(404, []) }
+            result = organization_action(key, task, action)?
+        }
+        if result.profile.is_some() { result.library = organization_library(key, task.api) }
+        return result
     }
     if task.query.panel == 8 { return sharing_panel(key, task)? }
     if task.query.panel == 9 { return publication_job(task)? }

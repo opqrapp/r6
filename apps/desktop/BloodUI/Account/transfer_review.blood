@@ -96,7 +96,9 @@ priv fn transfer_additions(mut b: Backend, mut rows: Vec<PanelRow>, plan: Transf
         let option = TransferOption { action: "exclude", item: .Some(item.clone()) }
         rows.push(transfer_option(mut b, "‘${item.name}’ 제외", "추가한 항목", move option))
     }
-    if !b.auth.transfer.selection.drop.is_empty() { return }
+    // A paste from another organization's workspace offers only the copied items
+    // and their links, never a listing of that workspace in this window.
+    if !b.auth.transfer.selection.drop.is_empty() || !org_matches(b, source) { return }
     let selected = workspace_index(plan.items)
     for item in db_explorer_entries(source)? {
         if item.draft || selected.contains(item.id) || !shown.insert(item.id.clone()) { continue }
@@ -105,11 +107,24 @@ priv fn transfer_additions(mut b: Backend, mut rows: Vec<PanelRow>, plan: Transf
     }
 }
 
+// Name the source the way transfer_title names the destination. Both passed
+// transfer_available, so an unknown organization means the profile changed.
+priv fn transfer_origin(profile: AccountProfile, source: Workspace) -> str fails { Issue } {
+    if source.org == profile.personal { return "개인  ›  ${source.name}" }
+    let .Some(group) = org_member(profile, source.org) else { fail changed_transfer() }
+    "${organization_title(profile, group)}  ›  ${source.name}"
+}
+
 priv fn review_transfer(mut b: Backend, source: Workspace, target: Workspace, move plan: TransferPlan)
         -> str needs { SQLite, Disk } fails { Issue } {
     let moving = b.auth.transfer.selection.moving
     let shared = plan.preview is .Some(preview) && preview.sourceShared == .Some(true)
     let scope = transfer_scope(source.org, target.org, b.profile.personal, moving, shared)
+    // The title names the destination organization; across organizations name the source too.
+    if source.org != target.org {
+        let origin = transfer_origin(b.profile, source)?
+        scope = "원본 $origin · $scope"
+    }
     let title = "${plan.title}  ›  ${plan.folder}"
     let rows: Vec<PanelRow> = [PanelRow { title, detail: scope }]
     for item in plan.items {
