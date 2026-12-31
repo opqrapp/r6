@@ -1,10 +1,13 @@
 #import <Foundation/Foundation.h>
+#import <Carbon/Carbon.h>
 #import "outline.h"
+#import "ShortcutInput.h"
 #import <assert.h>
 #import <math.h>
 
 extern uint64_t test_control_events(uint64_t app);
 extern void test_selection_toolbar(uint64_t app);
+extern void test_shortcut_prompt_dock(uint64_t app);
 extern void test_document_events(uint64_t app, uint64_t collection);
 extern void record_picture(double x, double y, double w, double h);
 extern uint64_t test_init(void);
@@ -18,6 +21,7 @@ extern uint64_t dp_shortcut_save(uint64_t expected, const uint8_t *bytes, size_t
 static uint64_t app;
 static size_t labels, quads;
 static BOOL hasExplorer, hasSearchLabel, renderingThumbnail;
+static double pageDownWidth;
 extern void test_find_events(uint64_t app, uint64_t first);
 extern void record_find_clear(double x, double y);
 
@@ -39,6 +43,7 @@ void hg_os_begin(uint64_t canvas, double width, double height, const uint8_t *fa
     else assert(width >= 780 && height >= 480);
     labels = quads = symbols = 0;
     hasExplorer = hasSearchLabel = NO;
+    pageDownWidth = 0;
     record_find_clear(0, 0);
 }
 void hg_os_clip(uint64_t canvas, double x, double y, double w, double h) {
@@ -62,6 +67,7 @@ void hg_os_text(uint64_t canvas, double x, double y, double w, double size, uint
     assert(label);
     if ([label isEqualToString:@"공간"]) hasExplorer = YES;
     if ([label isEqualToString:@"모든 공간 검색"]) hasSearchLabel = YES;
+    if (face == 14 && [label isEqualToString:@"PageDown"]) pageDownWidth = w;
     labels++;
 }
 void hg_os_image(uint64_t canvas, uint64_t document, uint64_t key, double x, double y, double w, double h, double opacity, bool floating) {
@@ -191,6 +197,7 @@ static void workspace(uint64_t collection) {
     CHECK(hg_render(app,1));
     KEY(130,0);
     CHECK(hg_render(app,1));
+    SEND(109,14,2,"");
     KEY(109,1);
     KEY(113,0);
     INPUT("새 컬렉션");
@@ -222,9 +229,21 @@ static void linkedDocuments(uint64_t collection) {
     KEY(14,3);
     KEY(8,0);
     INPUT("전달할 행");
+    // The chooser temporarily borrows the main column and returns to the dock.
+    KEY(109,7);
+    KEY(118,6);
+    KEY(130,0);
+    KEY(184,0);
+    KEY(109,0);
+    CHECK(!(GET(84) & 4));
     KEY(184,0);
     CHECK(hg_render(app,1) && GET(9) == source);
     SEND(184,linked,source,"");
+    CHECK(!(GET(84) & 4));
+    SEND(109,14,2,"");
+    CHECK(!(GET(84) & 4));
+    KEY(118,6);
+    KEY(109,1);
     CHECK([readKey(0) containsString:@"전달할 행"]);
     KEY(100,source);
     KEY(14,3);
@@ -234,9 +253,39 @@ static void linkedDocuments(uint64_t collection) {
     CHECK(![readKey(0) containsString:@"전달할 행"]);
     KEY(109,7);
     CHECK(hg_render(app,1));
-    KEY(109,1);
+    // Opening Shortcuts in the palette selects a dock tool. Closing it restores the other stack.
+    KEY(118,6);
+    CHECK(GET(84) & 4);
+    KEY(113,0);
+    INPUT("키보드 단축키 보기");
+    KEY(8,0);
+    CHECK(!GET(13) && !(GET(84) & 4));
+    KEY(113,0);
+    KEY(5,0);
+    CHECK(!GET(13) && !(GET(84) & 4));
+    SEND(109,14,2,"");
+    CHECK(!(GET(84) & 4));
+    KEY(130,0);
+    KEY(594,0);
+    CHECK(!(GET(84) & 5));
+    KEY(594,0);
+    KEY(118,6);
+    SEND(109,1,1,"");
+    KEY(109,7);
     KEY(150,0);
     INPUT("댓글 테스트");
+    KEY(130,0);
+    CHECK(GET(13) == 150 && [readKey(0) isEqualToString:@"댓글 테스트"]);
+    CHECK(!hg_action(app,260,0,0,0,0,0,0,NULL,0));
+    SEND(269,0,1,"");
+    SEND(269,0,0,"");
+    CHECK(GET(13) == 150 && [readKey(0) isEqualToString:@"댓글 테스트"]);
+    CHECK(!hg_action(app,269,0,3,0,0,0,0,NULL,0));
+    CHECK(!hg_action(app,262,0,0,0,0,0,0,NULL,0));
+    CHECK(!hg_action(app,594,0,0,0,0,0,0,NULL,0));
+    test_shortcut_prompt_dock(app);
+    SEND(109,14,2,"");
+    CHECK(GET(13) == 150 && [readKey(0) isEqualToString:@"댓글 테스트"]);
     KEY(8,0);
     CHECK(GET(13) == 0);
     CHECK(hg_render(app,1));
@@ -295,28 +344,73 @@ static void persistence(uint64_t collection) {
     INPUT("다시 읽기");
     KEY(8,0);
     CHECK([readKey(0) isEqualToString:@"저장한 내용"]);
+    // Opening and closing the panel rewraps the body. Keep its active end in view.
+    NSString *longLine = [@"" stringByPaddingToLength:3200 withString:@"줄바꿈 확인 " startingAtIndex:0];
+    INPUT(longLine.UTF8String);
+    uint64_t caret = GET(0);
+    double pos[6];
+    CHECK(hg_rect(app,caret,0,pos,6) && hg_hit(app,pos[0],pos[1]+5) == caret);
     SEND(35,1,0,"/");
+    CHECK(hg_rect(app,caret,0,pos,6) && hg_hit(app,pos[0],pos[1]+5) == caret);
+    SEND(109,14,2,"");
+    CHECK(hg_rect(app,caret,0,pos,6) && hg_hit(app,pos[0],pos[1]+5) == caret);
+    KEY(6,0);
+    CHECK([readKey(0) isEqualToString:@"저장한 내용"]);
+    SEND(35,1,0,"/");
+    HGShortcutPress held = {0};
+    // A space-only query must not move the next keystroke behind collapsed groups.
+    SEND(269,0,33,"");
+    KEY(260,0);
+    INPUT(" ");
+    KEY(23,1);
+    KEY(24,0);
+    CHECK(GET(13) == 260 && [readKey(0) isEqualToString:@" "]);
+    KEY(5,0);
+    SEND(269,0,33,"");
+    KEY(260,0);
+    CHECK(!shortcutRepeat(&held,kVK_LeftArrow,false,app));
+    CHECK(!shortcutRepeat(&held,kVK_LeftArrow,true,app));
+    CHECK(!shortcutRepeat(&held,kVK_ANSI_KeypadEnter,false,app));
+    KEY(8,0);
+    CHECK(!GET(HGShortcutFocus) && shortcutRepeat(&held,kVK_ANSI_KeypadEnter,true,app));
+    SEND(262,0,0,"");
+    CHECK(!shortcutRepeat(&held,kVK_Tab,false,app));
+    SEND(35,0,0,"\t");
+    CHECK(!GET(HGShortcutFocus) && shortcutRepeat(&held,kVK_Tab,true,app));
+    SEND(262,0,0,"");
+    CHECK(!shortcutRepeat(&held,kVK_Delete,false,app));
+    SEND(35,0,0,"\x7f");
+    KEY(132,0);
+    CHECK(shortcutRepeat(&held,kVK_Delete,true,app));
+    CHECK(!shortcutRepeat(&held,kVK_Delete,false,app));
+    CHECK(!shortcutRepeat(&held,kVK_Delete,true,app));
     // A captured key is only a proposal until Return.
     SEND(262,0,0,"");
+    CHECK(!hg_action(app,56,0,0,0,0,0,0,NULL,0));
+    CHECK(!hg_action(app,622,0,0,0,0,0,0,NULL,0));
+    CHECK(GET(HGShortcutFocus) && [readKey(0) isEqualToString:@"저장한 내용"]);
+    SEND(35,8,0,"\uf72d");
+    CHECK(hg_render(app,1) && pageDownWidth > 18);
     SEND(35,1,0,"n");
     CHECK(GET(16) && !GET(13));
+    CHECK(!shortcutRepeat(&held,kVK_Return,false,app));
     SEND(35,0,0,"\r");
     CHECK(!GET(16) && !GET(13));
+    CHECK(shortcutRepeat(&held,kVK_Return,true,app));
+    CHECK(!shortcutRepeat(&held,kVK_Return,false,app));
+    CHECK(!shortcutRepeat(&held,kVK_Return,true,app));
     SEND(262,0,0,"");
     SEND(35,1,0,"j");
     SEND(35,0,0,"\x1b");
-    CHECK(!GET(16) && !GET(13) && hg_shortcut_table(app));
-    SEND(35,5,0,"p");
-    CHECK(hg_shortcut_table(app));
+    CHECK(!GET(16) && !GET(13) && !hg_shortcut_table(app));
     SEND(262,0,0,"");
     SEND(35,1,0,"c");
     KEY(17,0);
     CHECK(hg_render(app,1));
     KEY(17,1);
-    SEND(35,0,0,"x");
-    SEND(35,0,0,"\r");
-    CHECK(GET(16) && !GET(13));
-    SEND(269,0,13,"");
+    CHECK(!GET(16) && !GET(13));
+    // Resume the same draft. Its conflict still prevents saving.
+    SEND(262,0,0,"");
     SEND(35,0,0,"\r");
     CHECK(GET(16) && !GET(13));
     // Shift-Tab stays in the recorder. Replace the candidate and save with Return.
@@ -325,14 +419,11 @@ static void persistence(uint64_t collection) {
     SEND(35,1,0,"j");
     SEND(35,0,0,"\r");
     CHECK(!GET(16) && !GET(13));
-    // The sheet owns command keys until it closes.
-    SEND(35,1,0,"j");
-    CHECK(!GET(19) && !GET(16) && !GET(13) && hg_shortcut_table(app));
-    KEY(114,0);
-    CHECK(!hg_shortcut_table(app));
+    // Use the new binding immediately, with the panel still on screen.
     SEND(35,1,0,"j");
     CHECK(GET(13) == 115 && !GET(19) && !GET(16));
     KEY(5,0);
+    SEND(109,14,2,"");
     KEY(118,9);
     KEY(118,13);
     INPUT("~>");
@@ -461,6 +552,19 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
     persistence(collection);
     savedShortcutChord();
     windows();
+    // A search in the opposite stack is passive while Shortcuts has focus.
+    KEY(118,6);
+    KEY(112,0);
+    KEY(130,0);
+    CHECK(!GET(13));
+    KEY(5,0);
+    CHECK(GET(29));
+    KEY(5,0);
+    CHECK(!GET(29));
+    SEND(109,14,2,"");
+    KEY(5,0);
+    CHECK(!GET(29));
+    KEY(118,6);
     KEY(5,0);
     CHECK(GET(29) && hg_render(app,1));
     NSString *before = readKey(0);
