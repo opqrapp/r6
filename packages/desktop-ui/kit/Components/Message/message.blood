@@ -19,7 +19,7 @@ pub fn message<Msg>(
             if spec.avatar is .Some(person) { avatar(mut v, "avatar", person, theme) }
         }
         v.col("content", ui.Box { align, gap: SPACE_XS }) { mut v =>
-            let st = v.style(ui.Style { font: type_font(.Small), color: .Some(p.muted) })
+            let st = v.style(ui.Style { font: theme.font(.Small), color: .Some(p.muted) })
             if !spec.author.is_empty() { v.text("author", spec.author, st) }
             body(mut v)
             if !spec.footer.is_empty() { v.text("footer", spec.footer, st) }

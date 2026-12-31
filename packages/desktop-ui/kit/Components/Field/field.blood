@@ -19,7 +19,7 @@ pub fn field<Msg: std.Storable>(
         if invalid || !info.hint.is_empty() {
             let style = v.style(ui.Style {
                 color: .Some(if invalid { p.danger } else { p.muted })
-                font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
+                font: theme.label_font(theme.control_type(), ui.FACE_REGULAR)
             })
             if invalid {
                 v.text_box("error", info.error, .Fill, .Hug, style)

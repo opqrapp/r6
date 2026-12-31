@@ -86,7 +86,7 @@ test "figma mixed checkbox fits its mark inside a full height keyboard action" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_figma)
     let assert .Some(action) = w.rect_of(id)
     let assert .Some(mark) = w.rect_of(box.child("mark"))
-    assert action.h == 24.0 && mark.w == 14.0 && mark.h == 14.0
+    assert action.h == 24.0 && mark.w == 16.0 && mark.h == 16.0
     assert w.a11y.speak(id).contains("mixed")
     w.input_with(mut s, .Focus { id }, draw_figma, update)
     w.input_with(mut s, .Key { key: .Space }, draw_figma, update)

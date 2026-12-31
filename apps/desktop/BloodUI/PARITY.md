@@ -33,6 +33,7 @@
 | UI 컴포넌트와 테마 | 보기 메뉴나 명령 팔레트에서 둘러보기를 연다. 실제 작업 창의 테마는 보기 메뉴나 설정에서 지정한다. | [예시와 조작법](Components/README.md) · [격리와 접근성 검사](Tests/ControlDriver.m) |
 | 한글 조합, 선택과 실행 취소 | 본문과 인라인 입력칸에서 조합 중인 문자열을 덮어쓰고 확정하거나 취소한다. 확정 전에는 이력에 들어가지 않는다. | [조합 상태](Core/composition.blood) · [이력](Core/history.blood) · [입력 검사](Core/input_tests.blood) |
 | 단어, 문장, 문단, 가지 선택 | 선택 메뉴에서 ⌃W, ⌃S, ⇧⌘L, ⇧⌘B를 쓴다. ⌥⌘↑와 ⌥⌘↓로 확장·축소한다. | [Blood 범위 계산](Editor/selection_size.blood) · [언어 경계](Native/Measure.m) · [선택 검사](Editor/selection_size_tests.blood) |
+| 커서와 선택 | Bike 1.22.2에서 확인한 방향별 선택 해제, 빈 줄과 짧은 줄을 지나는 열 유지, 자동 줄바꿈 경계, Esc 전후의 커서 위치, Return과 Backspace 동작을 검사한다. | [키보드](Scene/cursor_tests.blood) · [줄바꿈과 클릭](Scene/layout_tests.blood) · [Return](Core/return_tests.blood) · [Backspace](Core/backspace_tests.blood) |
 | 개요와 행 편집 | Esc로 개요 모드를 전환한다. ⌘Return으로 새 행, ⇧⌘Return으로 자식 행, ⇧⌘D로 복제, ⇧⌘K로 삭제한다. ⌃⌘ 방향키로 들여쓰기와 순서를 바꾼다. | [행 삽입](Editor/rows.blood) · [여러 가지 편집](Editor/branch_edit.blood) · [회귀 검사](Editor/branch_tests.blood) |
 | 접기와 집중 | ⌘9로 접고 개요 메뉴에서 펼친다. ⌥⌘9와 ⌥⌘0은 하위 가지까지 바꾼다. ⌘0은 본문 크기를 100%로 되돌린다. ⌥⌘→로 집중하고 ⌥⌘←로 이전 집중 위치를 복구한다. | [탐색](Editor/navigation.blood) · [경로](Scene/breadcrumbs.blood) |
 | 완료된 항목 숨기기 | 보기 메뉴나 활성 패널의 체크 아이콘으로 전환한다. 완료된 조상 아래의 가지를 함께 숨기며 숨겨진 행이 삭제되거나 복사되지 않도록 보호한다. 탭별 표시 상태를 복원한다. 체크박스를 누르면 즉시 저장 대상에 반영하고 표시만 625ms 지연한다. | [필터](Editor/completed.blood) · [지연과 입력 보호](Editor/completion_delay.blood) · [탭 상태](Scene/tab_views.blood) · [조합, 복사, Markdown, 이력 및 탭 검사](Editor/completed_tests.blood) |
@@ -47,7 +48,7 @@
 | 문서에서 찾기와 바꾸기 | ⌘F로 편집 중인 본문을 찾고 ⌥⌘F로 한 건씩 바꾼다. 별도 파일에서도 동작한다. | [입력과 이동](Scene/document_find_commands.blood) · [찾기 상자](Shell/document_find_frame.blood) · [검사](Scene/document_find_tests.blood) |
 | 검색 예시 열기 | 비동기화 개발 앱의 보기 메뉴에서 연다. 새 예제마다 별도 앱 프로세스와 전용 저장소를 쓰며 ‘회의록’과 ‘검색’ 결과로 시작한다. 저장된 조건과 최근 검색어도 함께 연다. | [별도 실행](Native/SearchExample.m) · [초기 검색](Scene/find_example.blood) · [검사](Search/search_store_tests.blood) |
 | 첨부와 이미지 편집 | 탐색기의 파일을 본문에 직접 첨부하거나 링크한다. 파일 교체 시 링크는 새 내용을 열고 직접 첨부한 사본은 유지한다. 이미지 너비를 끌어서 조절하며 같은 파일의 여러 위치 중 한 곳만 표시 이름, 너비와 설명을 변경한다. | [Blood 폼](Editor/attachment_form.blood) · [첨부 서비스 검사](Tests/Integration/attachment_display.blood) · [포인터 검사](Tests/InlinePictureDriver.m) |
-| 동기화와 공동 작업 | 동기화 프로필의 파일 메뉴에서 동기화 설정, 즉시 동기화, 일시 정지와 재개를 사용한다. ‘서버판 따로 가져오기’는 원본을 유지하고 새 위치에 비교용 사본을 연다. 창 상단의 공유 옆이나 추가 → 작업 공간 → 웹 게시에서 일반 문서와 개인 탭 문서를 게시한다. 기본 기간은 7일이며 미리보기에 실패해도 기존 링크를 중단할 수 있다. | [서비스](Backend/service.blood) · [서버판 사본](Backend/library_worker.blood) · [접속자](Tests/presence_session_tests.blood) · [게시](Account/publication_tests.blood) · [개인 게시](Tests/Integration/private_publication_panel.blood) · [미리보기 실패](Tests/Integration/account_publication_failure.blood) · [공간 관리](Tests/Integration/workspace_roundtrip.blood) |
+| 동기화와 공동 작업 | 동기화 프로필의 파일 메뉴에서 동기화 설정, 즉시 동기화, 일시 정지와 재개를 사용한다. ‘서버판 따로 가져오기’는 원본을 유지하고 새 위치에 비교용 사본을 연다. 문서 상단 바 맨 오른쪽의 지구본 또는 추가 → 작업 공간 → 웹 게시로 팝오버를 열어 일반 문서와 개인 탭 문서를 게시한다. 기본 기간은 7일이며 미리보기에 실패해도 기존 링크를 중단할 수 있다. | [서비스](Backend/service.blood) · [서버판 사본](Backend/library_worker.blood) · [접속자](Tests/presence_session_tests.blood) · [게시](Account/publication_tests.blood) · [개인 게시](Tests/Integration/private_publication_panel.blood) · [미리보기 실패](Tests/Integration/account_publication_failure.blood) · [공간 관리](Tests/Integration/workspace_roundtrip.blood) |
 
 ## main 화면을 맞춘 기준
 
@@ -69,8 +70,8 @@
 
 | 동작 | 기준과 확인 방법 |
 | --- | --- |
-| 삽입점 | [Blood](Editor/caret_motion.blood)에서 클릭한 지 100ms 뒤 높이가 120%가 된다. 70ms 유지한 뒤 130ms 동안 원래 크기로 돌아간다. 입력은 55ms, 연속 입력은 42ms다. 조합 중이거나 입력 도중 줄이 바뀌면 시각 이동을 멈춘다. |
-| 행과 가지 | 이전 화면의 시간과 가속 곡선을 [행별 위치](Editor/row_motion.blood)에 적용한다. 줄바꿈 155ms, 접기와 이동 190ms, 집중 330ms다. 연속 동작은 줄바꿈 105ms, 나머지는 135ms를 쓴다. [중간 위치 및 취소 검사](Editor/motion_tests.blood) |
+| 삽입점 | [Blood](Editor/caret_motion.blood)에서 클릭하거나 줄·문서 가장자리로 이동하면 즉시 목적지에서 높이 120%로 표시하고 150ms 동안 원래 크기로 돌아간다. 입력은 60ms, 연속 입력은 42ms다. 입력 뒤 1초 동안 켜진 채로 있다가 0.5초 간격으로 깜박인다. 조합 중이거나 입력 도중 줄이 바뀌면 시각 이동을 멈춘다. |
+| 행과 가지 | Return으로 행을 나누거나 추가할 때, 행을 삭제하거나 합칠 때는 첫 화면부터 결과와 커서를 최종 위치에 표시한다. [행 이동과 접기](Editor/row_motion.blood)는 190ms, 집중은 330ms, 연속 동작은 135ms 동안 움직인다. [즉시 반영과 애니메이션 검사](Editor/motion_tests.blood) |
 | 완료한 가지 | 체크한 가지는 80ms 동안 흐리게 한다. 40ms 뒤부터 아래 행이 150ms 동안 올라온다. [표시 중인 체크박스](Editor/row_presentation.blood)를 구분해 바로 아래 행에 클릭이 전달되지 않도록 한다. |
 | 최근 행 서식 | [서식 단추](Editor/format_motion.blood)는 최근 항목 영역 안에서만 160ms 동안 움직인다. 이웃 단추와 클릭 위치는 움직이지 않는다. [서식 검사](Editor/selection_tools_tests.blood) |
 | 텍스트와 행 드래그 | 더블클릭 후에는 단어, 트리플클릭 후에는 문단을 기준으로 [선택을 확장](Scene/text_drag.blood)한다. [행 손잡이](Scene/row_drag.blood)는 8pt부터 이동하고 위아래 24pt 안에서는 초당 30회 자동 스크롤한다. ⌥는 복사, Control은 놓기 금지, Esc는 취소다. [선택과 이력 검사](Editor/row_drop_tests.blood) |

@@ -101,3 +101,18 @@ test "an unavailable third workspace keeps the other two projected through a cli
         assert projected_tree(app.shell) && visible_preview_item(app.shell, 15, 32)
     }
 }
+
+test "a theme change recomputes cached workspace header and preview heights" {
+    provide { GlyphMeasure } {
+        let app = snapshot_fixture()
+        for style in [deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Figma] {
+            app.shell.theme.style = style
+            prepare_space_projection(mut app.shell)
+            assert projected_tree(app.shell)
+            let rows = space_rows(app.shell)
+            let .Some(i) = app.shell.spaceTree.projection.positions.lookup(31) else { assert false; return }
+            assert rows[0].op == .SpaceHeader && rows[0].height == navigation_height(style)
+            assert rows[i].op == .PreviewDocument && rows[i].height == navigation_height(style)
+        }
+    }
+}

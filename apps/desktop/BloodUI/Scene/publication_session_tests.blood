@@ -149,3 +149,90 @@ test "escaping the palette refreshes invalidated publication controls and detach
         }
     }
 }
+
+test "publication restores hidden columns after escaping the command palette" {
+    let s = shell_fixture()
+    assert toggle_columns(mut s)
+    assert s.sidebar == 0 && s.hidden_columns == 3
+    assert shell_command(mut s, .Sidebar, .Publishing, .ShowTool)
+    assert overlay_mode(s) && dock_widths(s, 900.0) == (0.0, 0.0)
+    assert shell_command(mut s, .Palette, .None, .None)
+    assert shell_command(mut s, .Dismiss, .None, .None) && publishing(s)
+    assert shell_command(mut s, .Dismiss, .None, .CloseOverlay)
+    assert !overlay_mode(s) && s.sidebar == 0 && s.hidden_columns == 3
+    assert toggle_columns(mut s) && tool_visible(s, sidebar_tool(.Spaces))
+}
+
+test "publication preserves narrow dock focus and invalidates auxiliary panel action keys" {
+    let s = shell_fixture()
+    assert place_tool(mut s, sidebar_tool(.Favorites), true, 0, false)
+    let (main, other) = dock_widths(s, 640.0)
+    assert main == 0.0 && other > 0.0
+    assert shell_command(mut s, .Sidebar, .Publishing, .ShowTool)
+    assert dock_widths(s, 640.0) == (main, other)
+    assert shell_command(mut s, .Sidebar, .Publishing, .ToggleTool)
+    assert s.sidebar == sidebar_tool(.Favorites)
+    assert shell_command(mut s, .Sidebar, .Sharing, .ShowTool)
+    s.rows = [PanelRow { title: "공유 해제", op: .Unshare, a: .Value(7) }]
+    assert shell_command(mut s, .Sidebar, .Publishing, .ShowTool)
+    assert s.rows.len() == 1 && s.rows[0].op == .Refresh
+    s.rows = [PanelRow { title: "게시", op: .Publish, a: .Value(51) }]
+    assert shell_command(mut s, .Dismiss, .None, .CloseOverlay)
+    assert s.sidebar == sidebar_tool(.Sharing) && s.rows.len() == 1 && s.rows[0].op == .Refresh
+}
+
+test "publication scroll respects detail rows and a click outside closes the popover" {
+    provide { Store, GlyphMeasure } {
+        let app = publication_editor()
+        for _ in 0..24 { app.shell.rows.push(PanelRow { title: "게시 기록", detail: "링크로 열람" }) }
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let .Some(side) = frame.side else { assert false; return }
+        let limit = frame.panel_limits[0]
+        assert limit > 0
+        let scroll = Event { x: side.x + 8.0, y: -800.0, ..body_event(.Scroll, 0, side.y.to_u64() + 8, 0) }
+        assert dispatch(mut app, scroll, "") && app.shell.offset == limit
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "") && app.shell.field == .Idle
+        assert dispatch(mut app, body_event(.MouseDown, 0, 0, 0), "")
+        assert !overlay_mode(app.shell) && app.shell.sidebar == sidebar_tool(.Spaces)
+        assert app.shell.web_panel.is_none() && app.shell.offset == 0
+    }
+}
+
+test "publication blocks body edits and pastes only into its confirmation field" {
+    provide { Store, GlyphMeasure } {
+        let app = publication_editor()
+        let selection = app.docs[1].input.saved.selection
+        let version = app.docs[1].input.version
+        let body = app.docs[1].input.base.text.clone()
+        for op in [CommandOp.Cut, .Paste, .DeleteTo, .DeleteBackward, .PasteRich, .PasteRows, .DeleteRows, .PasteImage, .NewRow] {
+            assert !dispatch(mut app, body_event(op, 0, 0, 0), "붙여넣기")
+        }
+        assert !invoke(mut app, .EditRow, .DeleteRows, .None, "")
+        assert !invoke(mut app, .NewRow, .None, .None, "")
+        assert app.docs[1].input.saved.selection == selection && app.docs[1].input.version == version
+        assert invoke(mut app, .Publish, .Value(51), .None, "") && app.active == 0
+        assert publishing(app.shell) && overlay_mode(app.shell) && !has_prompt_bar(app.shell)
+        assert dispatch(mut app, body_event(.Paste, 0, 0, 0), "오늘 할 일")
+        assert app.shell.query == "오늘 할 일" && app.docs[0].input.base.text == "오늘 할 일"
+        assert app.docs[1].input.base.text == body && app.docs[1].input.saved.selection == selection
+    }
+}
+
+test "document prompts replace the publication popover with a visible cancellable field" {
+    provide { Store, GlyphMeasure } {
+        for op in [CommandOp.MoveDocument, .SaveAs, .ReloadFile] {
+            let app = publication_editor()
+            let selection = app.docs[1].input.saved.selection
+            assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+            assert publishing(app.shell) && app.shell.field == .Idle
+            assert invoke(mut app, op, .None, .None, "")
+            assert !overlay_mode(app.shell) && app.shell.web_panel.is_none()
+            assert has_prompt_bar(app.shell) && app.shell.field == op && app.active == 0
+            let frame = shell_frame(app.shell, app.width, app.height)
+            assert frame.field.is_some()
+            assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+            assert app.shell.field == .Idle && app.active == 1 && !app.panel_pending
+            assert app.docs[1].input.saved.selection == selection
+        }
+    }
+}

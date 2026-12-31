@@ -7,18 +7,19 @@ pub fn input_group<Msg: std.Storable>(
     trailing: |mut ui.View<Msg>| -> (),
 ) {
     let p = theme.palette()
+    let font = theme.label_font(theme.control_type(), ui.FACE_REGULAR)
     let style = v.style(ui.Style {
-        radius: RADIUS_SM
+        radius: if theme.is_figma() { FIGMA_RADIUS } else { RADIUS_SM }
         pad: if theme.is_figma() { ui.Insets.xy(SPACE_SM, 0.0) } else { ui.Insets.xy(SPACE_SM, SPACE_XS) }
         focus_for: v.scope_id().child(key).child("input")
         ..field_surface(theme, p, field.read_only)
     })
     v.row(key, ui.Box { style, gap: SPACE_XS, align: .Center }, |mut v| {
-        let adornment = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR) })
+        let adornment = v.style(ui.Style { color: .Some(p.muted), font })
         if !prefix.is_empty() { v.text("prefix", prefix, adornment) }
         let edit = v.style(ui.Style {
-            font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR), color: .Some(p.ink)
-            bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(SPACE_XS, if theme.is_figma() { 3.0 } else { SPACE_SM })
+            font, color: .Some(p.ink), bg: .Some(ui.Color.clear())
+            pad: if theme.is_figma() { theme.label_insets(SPACE_XS, SPACE_XS) } else { ui.Insets.xy(SPACE_XS, SPACE_SM) }
         })
         let h: ui.Sizing = .Fixed(theme.compact_height(34.0))
         v.text_field("input", label, field, .{ style: edit, h }, |move change| send(move change))

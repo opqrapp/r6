@@ -46,7 +46,12 @@ test "edge plans reject impossible splits without changing ownership and keep ta
     assert tab_plan(s, 1120.0, 744.0, first, false, x, 340.0).is_none()
     for _ in 1..128 { assert open_tab(mut s, 3, 1, true) }
     let tab = current_tab(s)
+    // A UI3 dock gives back at most 8pt. Below 232 + 260 + 5 + 260 the split must fail.
+    assert tab_plan(s, 756.0, 744.0, tab, false, x, 340.0).is_none()
+    assert tab_plan(s, 757.0, 744.0, tab, false, x, 340.0).is_some()
+    s.side_width = 235.0
     assert tab_plan(s, s.side_width + 518.0, 744.0, tab, false, x, 340.0).is_none()
+    s.side_width = DEFAULT_SPACE_WIDTH
     assert current_tab(s) == tab && s.panes.len() == 1
     let .Some(d) = tab_plan(s, 1120.0, 744.0, tab, false, x, 340.0) else { assert false; return }
     let next = s.next_id

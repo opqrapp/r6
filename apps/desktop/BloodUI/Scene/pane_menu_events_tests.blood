@@ -119,8 +119,8 @@ test "open tabs distinguish save state while preserving full accessible paths" {
         let row = app.shell.menu.main.rows[0].clone()
         assert row.title.starts_with("1   저장 대기 · ") && row.icon == "checkmark"
         assert row.visible.contains("…") && row.visible.ends_with("👨‍👩‍👧‍👦")
-        let w = GlyphMeasure.caption(std.bytes.of_str(row.visible), 13.0, 0)
-        assert w + PANE_ITEM_LEAD + pane_item_trail(row) + 10.0 <= app.shell.menu.main.width
+        let w = GlyphMeasure.caption(std.bytes.of_str(row.visible), 11.0, caption_weight(.Figma, false))
+        assert w + PANE_ITEM_LEAD + pane_item_trail(row) + 16.0 <= app.shell.menu.main.width
         let f = shell_frame(app.shell, app.width, app.height)
         assert f.parts[0].label == row.title
         app.docs[1].save_failed = true

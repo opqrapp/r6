@@ -9,6 +9,11 @@ priv struct Event {
     a: u64, b: u64, c: u64, d: u64, x: f64, y: f64
 }
 
+priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
+    let shortcut: Option<(CommandOp, CommandArg)> = .None
+    dispatch_resolving(mut app, e, text, mut shortcut)
+}
+
 // Native Submit normally carries a list index. Editors reuse the same slot for a button or modifier.
 priv fn native_event_arg(s: Shell, op: CommandOp, raw: u64, arg: CommandArg) -> CommandArg {
     if op == .Submit && raw == 1 {
@@ -82,15 +87,16 @@ priv fn pointer_down(mut app: Editor, e: Event) -> bool {
             }
         }
     }
-    let at = hit(app.layout, e.x - origin_x(app), y)
-    let range = caret_at(at)
+    let stop = nearest_stop(app.layout.lines[index], e.x - origin_x(app), app.layout.length)
+    let range = caret_at(stop.offset)
     if e.a >= 3 { range = paragraph(app.layout, index) }
     if e.a == 2 && e.c != u64.MAX {
         let word = Span { start: e.c, len: e.d }
         if valid_page_span(app.docs[i].input.base, word) { range = word }
     }
     let mode: CommandArg = if (e.b & 1) != 0 && e.a == 1 { .ExtendSelection } else { .SetAnchor }
-    if !move_input(mut app.docs[i].input, range.start, mode) { return false }
+    let first = if range.start == stop.offset { stop } else { VisualStop { offset: range.start } }
+    if !move_to_stop(mut app.docs[i].input, first, mode) { return false }
     app.dragging = true
     app.text_drag = .Some(TextDrag { anchor: range, count: e.a, pointer: e.clone(), tab: app.view_tab,
                                      document: app.docs[i].id, version: app.docs[i].input.version })
@@ -98,20 +104,34 @@ priv fn pointer_down(mut app: Editor, e: Event) -> bool {
     move_input(mut app.docs[i].input, range.start + range.len, .ExtendSelection)
 }
 
-priv fn visual_destination(mut app: Editor, at: u64, e: Event) -> u64 {
-    if e.arg == .VisualWordBackward || e.arg == .VisualWordForward { return e.c }
-    let index = fragment_at(app.layout, at)
-    if e.arg == .VisualLineStart { return app.layout.lines[index].range.start }
-    if e.arg == .VisualLineEnd {
-        return hit(app.layout, app.bounds.w, app.layout.lines[index].y + app.layout.lines[index].h * 0.5)
-    }
-    if e.arg != .VisualUp && e.arg != .VisualDown { return u64.MAX }
-    let x = app.preferred ?? caret_box(app.layout, at).x
+priv fn move_to_stop(mut input: Input, stop: VisualStop, mode: CommandArg) -> bool {
+    if !move_input(mut input, stop.offset, mode) { return false }
+    input.saved.selection.affinity = stop.affinity
+    true
+}
+
+priv fn visual_destination(mut app: Editor, at: u64, e: Event) -> VisualStop {
+    if e.arg == .VisualWordBackward || e.arg == .VisualWordForward { return VisualStop { offset: e.c } }
+    let selected = app.docs[app.active].input.saved.selection
+    let affinity: Affinity = if at == active_end(selected) { selected.affinity } else { .Downstream }
+    let index = fragment_at(app.layout, at, affinity)
+    let line: view Fragment = app.layout.lines[index]
+    if e.arg == .VisualLineStart { return VisualStop { offset: line.range.start } }
+    if e.arg == .VisualLineEnd { return visual_stop(line, line.range.len, app.layout.length) }
+    if e.arg != .VisualUp && e.arg != .VisualDown { return VisualStop { offset: u64.MAX } }
+    let x = app.preferred ?? caret_box(app.layout, at, affinity).x
     app.preferred = .Some(x)
-    if e.arg == .VisualUp && index == 0 { return 0 }
-    if e.arg == .VisualDown && index + 1 == app.layout.lines.len() { return app.layout.length }
+    if e.arg == .VisualUp && index == 0 { return VisualStop { offset: 0 } }
+    if e.arg == .VisualDown && index + 1 == app.layout.lines.len() { return VisualStop { offset: app.layout.length } }
     let next = if e.arg == .VisualUp { index - 1 } else { index + 1 }
-    hit(app.layout, x, app.layout.lines[next].y + app.layout.lines[next].h * 0.5)
+    let target = nearest_stop(app.layout.lines[next], x, app.layout.length)
+    // A forward selection ending just after a newline continues in whole
+    // lines. Ordinary arrows and a backward selection keep the preferred x.
+    if e.arg == .VisualDown && e.option == .ExtendSelection && target.offset > selected.span.start &&
+       app.layout.lines[next].first && target.offset == app.layout.lines[next].range.start {
+        app.preferred = .Some(app.layout.lines[next].x)
+    }
+    target
 }
 
 priv fn visual_command(mut app: Editor, e: Event) -> bool {
@@ -120,12 +140,14 @@ priv fn visual_command(mut app: Editor, e: Event) -> bool {
     if e.op == .DeleteTo && selected.span.len > 0 {
         return insert_input(mut app.docs[i].input, "", selected.span)
     }
-    let at = active_end(selected)
-    let end = visual_destination(mut app, at, e)
+    let backward = e.arg == .VisualUp || e.arg == .VisualLineStart || e.arg == .VisualWordBackward
+    let at = movement_origin(selected, backward, e.option == .ExtendSelection)
+    let stop = visual_destination(mut app, at, e)
+    let end = stop.offset
     if end > app.layout.length { return false }
     if e.op == .VisualMove {
         let mode: CommandArg = if e.option == .ExtendSelection { .ExtendSelection } else { .MoveCaret }
-        return move_input(mut app.docs[i].input, end, mode)
+        return move_to_stop(mut app.docs[i].input, stop, mode)
     }
     if end == at { return false }
     let start = std.num.min(at, end)
@@ -137,6 +159,9 @@ priv fn command(mut app: Editor, e: Event, text: str) -> bool needs { GlyphMeasu
     let i = app.active
     if e.op == .DeleteBackward && restore_replacement(mut app.docs[i].input) { return true }
     app.docs[i].input.replaced = false
+    if i > 0 && e.op == .Newline && e.arg == .ShiftReturn {
+        return insert_before_selection(mut app.docs[i].input)
+    }
     if i > 0 && e.op == .Insert {
         return type_with_rules(mut app.docs[i].input, app.shell.replacements, text, Span { start: e.c, len: e.d })
     }

@@ -23,13 +23,18 @@ priv fn workspace_bounds(s: Shell, width: f64, height: f64) -> Box {
 }
 
 priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
-    let x = r.x + 18.0
-    let w = r.w - 36.0
-    caption(mut f, area(x, r.y + 13.0, w, 22.0), "새 워크스페이스", 14.0, INK, true, false)
-    caption(mut f, area(x, r.y + 45.0, 46.0, 36.0), "이름", 13.0, SECONDARY, false, false)
-    field_box(mut f, area(x + 44.0, r.y + 45.0, w - 44.0, 36.0))
-    let picker = area(x + 46.0, r.y + 89.0, w - 48.0, 30.0)
-    caption(mut f, area(x, picker.y, 46.0, picker.h), "조직", 13.0, SECONDARY, false, false)
+    let figma = f.style == .Figma
+    let inset = if figma { 16.0 } else { 18.0 }
+    let x = r.x + inset
+    let w = r.w - 2.0 * inset
+    let size = navigation_size(f.style)
+    let lead = if figma { 48.0 } else { 44.0 }
+    caption(mut f, area(x, r.y + 13.0, w, 22.0), "새 워크스페이스", if figma { 13.0 } else { 14.0 }, INK, true, false)
+    caption(mut f, area(x, r.y + 45.0, 46.0, 36.0), "이름", size, SECONDARY, false, false)
+    field_box(mut f, area(x + lead, r.y + 45.0, w - lead, 36.0))
+    let picker = if figma { area(x + lead, r.y + 91.0, w - lead, 24.0) }
+                 else { area(x + 46.0, r.y + 89.0, w - 48.0, 30.0) }
+    caption(mut f, area(x, picker.y, 46.0, picker.h), "조직", size, SECONDARY, false, false)
     let label = "조직 선택"
     for row in s.workspace_form.owners {
         if arg_value(row.a) == s.target { label = row.title.clone(); break }
@@ -37,16 +42,16 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
     let choose = (s.workspace_form.owners.len() > 1 || s.target == 0) && !s.workspace_form.pending
     picker_trigger(mut f, Hit { rect: picker, op: .WorkspaceOwner }, label, "조직 · $label", choose, s.target == 0)
     if !s.name_error.is_empty() {
-        caption(mut f, area(x, r.y + 122.0, w, 22.0), s.name_error, 12.0,
-                SYNTAX_PAIR | (0xff6961u64 << 24) | 0xc43121, false, false)
+        caption(mut f, area(x, r.y + 122.0, w, 22.0), s.name_error, navigation_size(f.style, 12.0), BROWSE_ALERT, false, false)
     }
-    let y = r.y + r.h - 46.0
-    let save = area(x + w - 72.0, y, 72.0, 30.0)
+    let h = if figma { 24.0 } else { 30.0 }
+    let y = r.y + r.h - 16.0 - h
+    let save = area(x + w - 72.0, y, 72.0, h)
     if s.workspace_form.pending {
-        caption(mut f, save, "만드는 중…", 12.0, SECONDARY, false, true)
+        caption(mut f, save, "만드는 중…", navigation_size(f.style, 12.0), SECONDARY, false, true)
         return
     }
-    tool(mut f, area(save.x - 70.0, y, 62.0, 30.0), "취소", .Dismiss, .None, false)
+    tool(mut f, area(save.x - 70.0, y, 62.0, h), "취소", .Dismiss, .None, false)
     if s.target != 0 && !s.query.trim().is_empty() {
         tool(mut f, save, "만들기", .Submit, .None, true)
     } else {

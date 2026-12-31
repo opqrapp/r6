@@ -1,11 +1,12 @@
 namespace outline
 
-// Keep both the organization and the last folder visible in a narrow panel.
+// Keep both the organization and the last folder visible.
 priv fn prepare_publication_path(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure } {
     let .Some(side) = frame.side else { return }
     let .Some(view) = s.web_panel else { return }
     if view.width == side.w { return }
-    let path = find_middle(view.context.location, side.w - 2.0 * PANEL_TEXT_X, PANEL_BODY_SIZE).clone()
+    let size = navigation_size(frame.style, PANEL_BODY_SIZE)
+    let path = find_middle(view.context.location, side.w - 2.0 * PANEL_TEXT_X, size, caption_weight(frame.style, false)).clone()
     let next = PublicationView { selection: view.selection, context: view.context.clone(), path, width: side.w }
     s.web_panel = .Some(move next)
 }
@@ -18,13 +19,22 @@ priv fn publication_row(mut f: ShellFrame, s: Shell, row: PanelRow, rect: Box) -
     let .Some(view) = s.web_panel else { return false }
     if row.op == .Idle && row.title == view.context.name && row.detail == view.context.location {
         caption(mut f, document_title_box(rect), publication_location(view), PANEL_META_SIZE, BROWSE_NOTE, false, false)
-        caption(mut f, document_body_box(rect), row.title, PANEL_TITLE_SIZE, BROWSE_INK, true, false)
+        caption(mut f, document_body_box(rect), row.title, navigation_size(f.style), BROWSE_INK, true, false)
+        return true
+    }
+    if row.op == .CopyPublicationLink && f.style == .Figma {
+        document_card(mut f, rect, false, false)
+        let body = document_body_box(rect)
+        caption(mut f, document_title_box(rect), row.title, 11.0, BROWSE_INK, true, false)
+        caption(mut f, body, transfer_label(row.detail, body.w, 11.0), 11.0, BROWSE_NOTE, false, false)
+        part(mut f, Hit { rect, op: row.op, a: row.a }, "${row.title} · ${row.detail}", BUTTON, false, true)
         return true
     }
     if row.op != .Publish && row.op != .ApplyAccess && row.op != .Unpublish { return false }
     let stop = row.op == .Unpublish
-    let card = inset_box(rect, PANEL_INSET)
-    paint_button(mut f, card, row.title, if stop { .Danger } else { .Secondary }, !stop, true)
+    let card = if f.style == .Figma { control_plate(f.style, Box { x: rect.x + 8.0, w: rect.w - 16.0, ..rect }) }
+               else { inset_box(rect, PANEL_INSET) }
+    paint_button(mut f, card, row.title, if stop { .Danger } else if f.style == .Figma { .Primary } else { .Secondary }, !stop, true)
     part(mut f, Hit { rect: card, op: row.op, a: row.a }, row.title, BUTTON, false, true)
     true
 }
@@ -39,18 +49,16 @@ priv fn publication_confirm_label(op: CommandOp) -> str {
     }
 }
 
-// Keep the confirmation in the panel so that entering a title doesn't move
-// the document or change the target of a click in another pane.
 priv fn publication_form(mut f: ShellFrame, s: Shell, rect: Box) {
     let .Some(view) = s.web_panel else { return }
     let x = rect.x + 12.0
-    let y = rect.y + 6.0
+    let y = rect.y + 4.0
     let w = rect.w - 24.0
     let op = s.field
     let label = publication_confirm_label(op)
     caption(mut f, area(x, y, w, 18.0), publication_location(view), 11.0, BROWSE_NOTE, false, false)
-    caption(mut f, area(x, y + 19.0, w, 23.0), view.context.name, 14.0, BROWSE_INK, true, false)
-    y += 48.0
+    caption(mut f, area(x, y + 19.0, w, 23.0), view.context.name, if f.style == .Figma { 13.0 } else { 14.0 }, BROWSE_INK, true, false)
+    y += 42.0
     let lines: Vec<str> = match op {
         .PublicationPeriod => ["1시간, 하루, 7일, 무기한", "또는 yyyy-MM-dd HH:mm"]
         .RemovePassword => ["링크로 누구나 열람합니다.", "‘해제’를 입력하세요."]
@@ -58,16 +66,17 @@ priv fn publication_form(mut f: ShellFrame, s: Shell, rect: Box) {
         _ => s.prompt.split(" · ")
     }
     for line in lines {
-        caption(mut f, area(x, y, w, 18.0), line, 12.0, BROWSE_INK, false, false)
-        y += 18.0
+        caption(mut f, area(x, y, w, 16.0), line, navigation_size(f.style, 12.0), BROWSE_INK, false, false)
+        y += 16.0
     }
     let hint = if op == .PublicationPeriod { "게시 기간 입력" }
                else if op == .RemovePassword { "암호 해제 확인" } else { "문서 이름을 입력하세요." }
     let message = if s.name_error.is_empty() { hint } else { s.name_error.clone() }
-    let ink = if s.name_error.is_empty() { BROWSE_NOTE } else { SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30 }
-    caption(mut f, area(x, y + 3.0, w, 21.0), message, 12.0, ink, false, false)
-    field_box(mut f, area(x, y + 27.0, w, 36.0))
+    let ink = if s.name_error.is_empty() { BROWSE_NOTE } else { BROWSE_ERROR }
+    let buttons = rect.y + rect.h - 38.0
+    caption(mut f, area(x, buttons - 62.0, w, 20.0), message, navigation_size(f.style, 12.0), ink, false, false)
+    field_box(mut f, area(x, buttons - 42.0, w, 36.0))
     let right = x + w
-    tool(mut f, area(right - 146.0, y + 71.0, 58.0, 30.0), "취소", .Dismiss, .None, false)
-    tool(mut f, area(right - 80.0, y + 71.0, 80.0, 30.0), label, .Submit, .None, true)
+    tool(mut f, control_plate(f.style, area(right - 146.0, buttons, 58.0, 30.0)), "취소", .Dismiss, .None, false)
+    tool(mut f, control_plate(f.style, area(right - 80.0, buttons, 80.0, 30.0)), label, .Submit, .None, true)
 }

@@ -94,6 +94,7 @@ typedef NS_ENUM(uint64_t, HGFoldMode) {
 typedef NS_ENUM(uint64_t, HGReturnMode) {
     HGPlainReturn = 0,
     HGShiftReturn = 1,
+    HGOptionReturn = 2,
 };
 
 typedef NS_ENUM(uint64_t, HGDocumentFindField) {

@@ -13,7 +13,7 @@ priv extern service Surface {
     fn present(canvas: u64) -> bool = "hg_os_present";
 }
 
-priv fn scene_content(app: Editor) -> (Vec<Draw>, Vec<Part>) {
+priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>) {
     if !app.ready || app.locked {
         let entry = entry_frame(app)
         return (std.mem.take(mut entry.draws), std.mem.take(mut entry.parts))
@@ -24,7 +24,7 @@ priv fn scene_content(app: Editor) -> (Vec<Draw>, Vec<Part>) {
     let show = scrollbars_shown(app)
     if frame.peek is .Some(rect) {
         if app.shell.find.peek is .Some(p) {
-            draw_find_page(mut out, p, rect, show)
+            draw_find_page(mut out, p, rect, show, app.shell.theme.style)
         }
     }
     for sheet in app.others {
@@ -33,10 +33,10 @@ priv fn scene_content(app: Editor) -> (Vec<Draw>, Vec<Part>) {
         let first = out.len()
         if sheet.local is .Some(input) {
             draw_page(mut out, input, sheet.layout, sheet.bounds,
-                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top)
+                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top, 0, app.shell.theme.style)
         } else {
             draw_page(mut out, app.docs[sheet.index].input, sheet.layout, sheet.bounds,
-                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top)
+                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top, 0, app.shell.theme.style)
         }
         if sheet.pane == app.shell.active && document_finding(app.shell) {
             let search: view DocumentFind = app.shell.doc_find
@@ -53,8 +53,13 @@ priv fn scene_content(app: Editor) -> (Vec<Draw>, Vec<Part>) {
     if editable_area(app) {
         let first = out.len()
         let height = scroll_height(app.layout, app.bounds.h, page_end(app.docs[app.active]))
+        let field = app.active == 0
+        let focused = app.focused && !app.shell.controls.active && (field || body_focus)
+        let parked = app.docs[app.active].parked.is_some()
+        let style_hint = app.writable && !parked && app.shell.field == .Idle && explorer_scope(app) == 0
         draw_page(mut out, app.docs[app.active].input, app.layout, app.bounds,
-                  origin_x(app), app.scroll, height, app.focused && !app.shell.controls.active && (app.active == 0 || body_focus), app.blink && app.docs[app.active].parked.is_none(), app.active == 0, show)
+                  origin_x(app), app.scroll, height, focused, app.blink && !parked, field, show,
+                  0.0, hangul_end, app.shell.theme.style, style_hint)
         if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
         if document_finding(app.shell) || app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) || (overlay_mode(app.shell) && app.active == 0) {
             for i in first..out.len() {
@@ -101,8 +106,8 @@ priv fn submit_desktop(canvas: u64, frame: ui.engine.Frame<u64>, content: Deskto
     true
 }
 
-priv fn paint(mut app: Editor, canvas: u64) -> bool needs { Surface } {
-    let (commands, parts) = scene_content(app)
+priv fn paint(mut app: Editor, canvas: u64, hangul_end: u64 = 0) -> bool needs { Surface } {
+    let (commands, parts) = scene_content(app, hangul_end)
     let content = prepare_content(app.shell, move commands, move parts)
     if app.motion.scenes.is_empty() {
         let window = if app.window == 0 { 1u64 } else { app.window }
@@ -117,6 +122,11 @@ priv fn paint(mut app: Editor, canvas: u64) -> bool needs { Surface } {
 
 @export("hg_render")
 pub fn editor_render(h: u64, canvas: u64) -> bool needs { Surface } {
+    editor_render_with_hangul(h, canvas, 0)
+}
+
+@export("hg_render_with_hangul")
+pub fn editor_render_with_hangul(h: u64, canvas: u64, hangul_end: u64) -> bool needs { Surface } {
     if canvas == 0 { return false }
-    std.hot.try_with_box_mut<Editor, bool>(h) { mut app => paint(mut app, canvas) } ?? false
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app => paint(mut app, canvas, hangul_end) } ?? false
 }

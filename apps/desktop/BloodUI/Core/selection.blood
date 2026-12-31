@@ -108,68 +108,81 @@ priv fn change_indent(mut s: Input, inward: bool) -> bool {
     if !indent_input(mut tree, s.base, range, inward) { return false }
     let page = project_waiting(tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
     let .Some(cursor) = mapped(page, s.base, tree, range, 1) else { return false }
+    let selection = s.saved.selection
     record_input(mut s, move tree, move page, cursor)
+    if range.len > 0 {
+        s.saved.selection.anchor = if selection.anchor == range.start + range.len {
+            cursor.start + cursor.len
+        } else { cursor.start }
+    }
     true
 }
 
-priv fn return_key(mut s: Input) -> bool {
-    if s.base.filtered_empty { return false }
-    let range = s.saved.selection.span
-    let first = line_at(s.base, range.start)
-    let last = line_at(s.base, range.start + range.len)
-    let index = s.base.lines[first].index
-    if first == last && s.saved.tree.rows[index].style == CODE_STYLE {
-        s.clock = 0
-        return code_line_break(mut s, range)
-    }
-    // Only a split inside one row's text joins nearby typing. An empty row
-    // made at either edge or a list stop is its own undo step.
-    let column = range.start - s.base.lines[first].start
-    if first == last && (column == 0 || column + range.len >= units(s.saved.tree.rows[index].text)) {
-        s.clock = 0
-    }
-    if first != last {
-        return insert_input(mut s, "\n", range)
-    }
-    let style = s.saved.tree.rows[index].style
-    if style >= 8 && style <= 10 && s.saved.tree.rows[index].text.is_empty() {
-        return style_selection(mut s, 0, false)
-    }
-    // Replacing all of a parent's text can place the new row after its subtree.
-    let before_parent = s.base.lines[first].parent && range.start == s.base.lines[first].start
-    if !before_parent && s.saved.focus == 0 && s.saved.folded.is_empty() && !s.saved.hide_completed {
-        return split_visible_row(mut s, first, range)
-    }
+@derive(Copy, Eq)
+priv enum BackspaceAction { Delete, ResetStyle, Keep }
+
+priv fn backspace_action(s: Input) -> BackspaceAction {
+    let selected = s.saved.selection.span
+    if selected.len > 0 || branch_mode(s) || s.base.filtered_empty || s.base.lines.is_empty() { return .Delete }
+    let line = s.base.lines[line_at(s.base, selected.start)]
+    if selected.start != line.start { return .Delete }
+    let row: view Row = s.saved.tree.rows[line.index]
+    if multiline_code(row) { return .Keep }
+    if style_arg(row.style) != .Body { return .ResetStyle }
+    if line.id == s.saved.focus { return .Keep }
+    .Delete
+}
+
+// Removing a leaf need not reveal or replace the preceding row's hidden descendants.
+priv fn join_leaf(mut s: Input, at: u64) -> bool {
+    assert at > 0 && !s.base.lines[at].parent
+    let line = s.base.lines[at]
+    let prior = s.base.lines[at - 1]
+    let rows: view Vec<Row> = s.saved.tree.rows
+    let .Ok(gap) = try line.index.checked_sub(prior.index) else { return false }
+    if gap != 1 && after(rows, prior.index) != line.index { return false }
+    let .Ok(end) = try line.start.checked_sub(1) else { return false }
     let tree = s.saved.tree.clone()
-    let id = if s.base.lines[first].id == s.saved.focus {
-        let column = range.start - s.base.lines[first].start
-        let body = splice(tree.rows[index].text, Span { start: column, len: range.len }, "\n")
-        edit(mut tree, .SplitChild, index, index, body)
-    } else { split_input(mut tree, s.base, range) }
-    if id == 0 { return false }
-    let page = project_waiting(tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
-    for line in page.lines {
-        if line.id == id {
-            if id != s.base.lines[first].id && style >= 8 && style <= 10 {
-                tree.rows[line.index].style = if style == 8 { 8 } else { 9 }
-            }
-            let cursor = caret_at(line.start)
-            record_replacement(mut s, move tree, move page, cursor, range, cursor.start)
-            return true
-        }
+    if !rows[line.index].text.is_empty() {
+        let joined = rows[prior.index].text.clone()
+        joined.push(rows[line.index].text)
+        if edit(mut tree, .Replace, prior.index, prior.index, joined) == 0 { return false }
     }
-    false
+    if edit(mut tree, .DeleteRows, line.index, line.index, "") == 0 { return false }
+    let page = project_waiting(tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
+    s.clock = 0
+    record_replacement(mut s, move tree, move page, caret_at(end), Span { start: end, len: 1 }, end)
+    true
 }
 
 priv fn delete_input(mut s: Input, proposed: Span, backward: bool) -> bool {
     let selected = s.saved.selection.span
     if selected.len > 0 { return insert_input(mut s, "", selected) }
     if proposed.start == u64.MAX {
+        if backward {
+            match backspace_action(s) {
+                .ResetStyle => {
+                    // Keep clearing the style separate from deleting text or merging rows.
+                    s.clock = 0
+                    return style_selection(mut s, style_index(.Body), false)
+                }
+                .Keep => return false
+                .Delete => {}
+            }
+        }
         let end = adjacent(s.base, selected.start, backward)
         if end == selected.start { return false }
         let start = std.num.min(selected.start, end)
-        let range = Span { start, len: std.num.max(selected.start, end) - start }
-        return insert_input(mut s, "", range)
+        let stop = std.num.max(selected.start, end)
+        let at = line_at(s.base, stop)
+        let line = s.base.lines[at]
+        if at > 0 && line.start == stop && !line.parent {
+            let row: view Row = s.saved.tree.rows[line.index]
+            if (backward && row.text.is_empty()) || (s.base.lines[at - 1].folded && !multiline_code(row)) {
+                return join_leaf(mut s, at)
+            }
+        }
+        return insert_input(mut s, "", Span { start, len: stop - start })
     }
     if proposed.len == 0 || !valid_page_span(s.base, proposed) { return false }
     let edge = if backward { proposed.start + proposed.len } else { proposed.start }
@@ -191,21 +204,29 @@ priv fn adjacent(page: Page, at: u64, backward: bool) -> u64 {
     at + units(page.text[pos..after_pos])
 }
 
+// Bike extends from the moving end but leaves a selection from the edge
+// facing the command. This also applies to a backwards selection.
+priv fn movement_origin(selection: Selection, backward: bool, extend: bool) -> u64 {
+    if extend { return active_end(selection) }
+    if backward { selection.span.start } else { selection.span.start + selection.span.len }
+}
+
 priv fn paragraph_edge(page: Page, at: u64, backward: bool) -> u64 {
-    let .Some(pos) = page_byte(page, at) else { return at }
-    let edge = pos
+    if page.lines.is_empty() { return at }
+    let i = line_at(page, at)
     if backward {
-        while edge > 0 && page.text.byte(edge - 1) != 10 { edge -= 1 }
-        if edge == pos && pos > 0 { return at - 1 }
-        return at - units(page.text[edge..pos])
+        if i > 0 && at == page.lines[i].start { return page.lines[i - 1].start }
+        return page.lines[i].start
     }
-    while edge < page.text.len() && page.text.byte(edge) != 10 { edge += 1 }
-    if edge == pos && pos < page.text.len() { return at + 1 }
-    at + units(page.text[pos..edge])
+    if i + 1 < page.lines.len() && at == page.lines[i + 1].start - 1 { i += 1 }
+    if i + 1 < page.lines.len() { return page.lines[i + 1].start - 1 }
+    let last = page.lines[i]
+    last.start + units(page.text[last.byte_start..page.text.len()])
 }
 
 priv fn navigate(mut s: Input, direction: CommandArg, option: CommandArg) -> bool {
-    let at = active_end(s.saved.selection)
+    let backward = direction == .MoveBackward || direction == .MoveParagraphStart
+    let at = movement_origin(s.saved.selection, backward, option == .ExtendSelection)
     let end = match direction {
         .MoveBackward | .MoveForward => adjacent(s.base, at, direction == .MoveBackward)
         .MoveDocumentStart => 0

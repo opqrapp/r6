@@ -55,10 +55,15 @@ test "UI3 menu keeps its opaque panel and current keyboard row until Escape" {
         let commands = menu().child("commands")
         let assert .Some(i) = w.slab.shown.find(commands)
         let panel = w.slab.shown.style[i]
-        let p = s.theme.palette()
-        assert panel.frost == 0.0 && panel.bg == .Some(p.surface) && panel.shadow_alpha > 0.0
+        let p = deskui.Theme.Figma { dark: false }.palette()
+        assert panel.frost == 0.0 && panel.bg == .Some(ui.Color.from_rgb(0x1e1e1e, 1.0))
+        assert panel.radius == 13.0 && panel.shadow_blur == 16.0 && panel.shadow_dy == 10.0
+        assert panel.pad.left == 8.0 && panel.pad.top == 8.0 && panel.shadow_alpha > 0.0
         let assert .Some(j) = w.slab.shown.find(commands.index(10).child("item"))
         let row = w.slab.shown.style[j]
+        assert row.radius == 5.0 && row.font.size_pt == 11.0 && row.font.line_height == 16.0
+        let assert .Some(disabled) = w.slab.shown.find(commands.index(20).child("item"))
+        assert w.slab.shown.style[disabled].hover_bg.is_none()
         assert w.slab.shown.presented[j].h == 24.0 && row.bg == .Some(p.accent) && row.color == .Some(p.on_accent)
         w.input_with(mut s, .Key { key: .Escape }, draw, update)
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
@@ -82,4 +87,26 @@ test "deskui dropdown arrows skip disabled actions and Enter invokes the focused
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Key { key: .Enter }, draw, update)
     assert s.menu.selected == .Some(30) && s.menu.focused is .None
+}
+
+test "UI3 disclosure activates the original trigger and arrow keys skip disabled commands" {
+    let s = Model { kind: .Dropdown, theme: .Figma { dark: false } }
+    let w = ui.Scene.open<deskui.BarAction>(64, 320.0, 360.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let id = menu().child("trigger")
+    let assert .Some(mark) = w.rect_of(id.child("mark"))
+    assert mark.w == 24.0 && mark.h == 24.0 && w.a11y.node(id.child("mark")).is_none()
+    assert w.a11y.speak(id).contains("Actions") && !w.a11y.speak(id).contains("▾")
+    let x = mark.x + 12.0
+    let y = mark.y + 12.0
+    w.input_with(mut s, .Down { x, y }, draw, update)
+    w.input_with(mut s, .Up { x, y }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.menu.focused == .Some(10) && w.focused() == id
+    w.input_with(mut s, .Key { key: .Down }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Key { key: .Enter }, draw, update)
+    assert s.menu.focused.is_none() && s.menu.selected == .Some(30)
 }

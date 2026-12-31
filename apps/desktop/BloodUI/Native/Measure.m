@@ -1,5 +1,5 @@
 #import <CoreText/CoreText.h>
-#import <AppKit/AppKit.h>
+#import "CaptionFaces.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -40,12 +40,40 @@ static NSString *familyName(const uint8_t *bytes, size_t length) {
     return [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
 }
 
+// These host slots match the named UI3 faces in deskui/Components/Typography.
+NSString *HGInterName(uint64_t face) {
+    switch (face) {
+        case HGInterRegular: return @"Inter-Regular";
+        case HGInterMedium: return @"Inter-Medium";
+        case HGInterSemiBold: return @"Inter-SemiBold";
+        default: return nil;
+    }
+}
+
+uint64_t HGCaptionWeight(uint64_t face) {
+    switch (face) {
+        case HGInterRegular: return 0;
+        case HGInterMedium: return 14;
+        case HGInterSemiBold: return 1;
+        default: return face;
+    }
+}
+
+// NanumSquareNeo has no Medium. Its Regular matches Inter Medium at 11 pt.
+NSUInteger HGCaptionHangulFace(uint64_t face) {
+    uint64_t weight = HGCaptionWeight(face);
+    return weight == 12 ? 7 : weight == 0 || face == HGInterMedium ? 5 : 6;
+}
+
 // Use the same cascading descriptor for Metal captions and their hit boxes.
 NSFont *HGCaptionFont(double size, uint64_t face) {
+    NSString *inter = HGInterName(face);
+    NSUInteger fallback = HGCaptionHangulFace(face);
+    face = HGCaptionWeight(face);
     NSFontWeight weight = face == 1 ? NSFontWeightSemibold : face == 12 ? NSFontWeightBold :
                           face == 14 ? NSFontWeightMedium : NSFontWeightRegular;
-    NSFont *base = [NSFont systemFontOfSize:size weight:weight];
-    NSUInteger fallback = face == 12 ? 7 : face == 0 ? 5 : 6;
+    NSFont *base = inter ? [NSFont fontWithName:inter size:size] : nil;
+    if (!base) base = [NSFont systemFontOfSize:size weight:weight];
     NSFont *korean = [NSFont fontWithName:HGFontName(nil, fallback) size:size];
     if (!korean) return base;
     NSFontDescriptor *descriptor = [base.fontDescriptor fontDescriptorByAddingAttributes:@{

@@ -105,15 +105,20 @@ priv fn format_tool(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
     let r = hit.rect
     let hover = enabled && over_control(f, r)
     let color = if !enabled { MUTED } else if on { ACCENT } else { INK }
-    if on || hover {
+    if f.style == .Figma && (on || hover) {
+        let side = std.f64.min(24.0, std.f64.min(r.w, r.h))
+        let plate = area(r.x + (r.w - side) * 0.5, r.y + (r.h - side) * 0.5, side, side)
+        selection_surface(mut f, plate, on)
+        if on { color = BROWSE_SELECTED }
+    } else if on || hover {
         let alpha = if on && hover { 0.30 } else if on || f.pointer.down { 0.23 } else { 0.14 }
         f.draws.push(Draw { rect: inset_box(r, 2.0), radius: 6.0, color, opacity: alpha })
     }
     if hit.op == .FormatMenu {
         format_rows_icon(mut f, r, on, color)
     } else if icon.is_empty() {
-        caption(mut f, r, "H${style_index(hit.a)}", 13.0, color, true, true)
-    } else { symbol(mut f, r, icon, size, color) }
+        caption(mut f, r, "H${style_index(hit.a)}", navigation_size(f.style), color, true, true)
+    } else { symbol(mut f, r, icon, size, color, .Tool) }
     if mixed { fill_shell(mut f, area(r.x + r.w * 0.5 - 5.0, r.y + r.h - 6.0, 10.0, 2.0), color, 1.0) }
     part(mut f, hit, label, if hit.op == .InlineStyle { SWITCH } else { BUTTON }, on, enabled)
 }

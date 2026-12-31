@@ -32,10 +32,15 @@ fn Choice.select(choice: Choice, group: ui.Id) -> Msg {
 fn segments(
     mut v: ui.View<Msg>, key: str, options: [Choice], width: f32, s: State, p: deskui.Palette,
 ) {
-    let track = v.style(ui.Style { bg: .Some(p.bg), radius: 7.0, pad: ui.Insets.all(2.0) })
-    let mac = s.theme.is_mac()
-    v.stack(key, ui.Box { style: track, w: .Fixed(width * options.len().to_f32() + 4.0), h: .Fixed(28.0) }, |mut v| {
-        if mac {
+    let figma = s.theme.is_figma()
+    let track = v.style(if figma { ui.Style {} } else {
+        ui.Style { bg: .Some(p.bg), radius: 7.0, pad: ui.Insets.all(2.0) }
+    })
+    let group = ui.Box {
+        style: track, w: .Fixed(width * options.len().to_f32() + 4.0), h: .Fixed(if figma { 24.0 } else { 28.0 })
+    }
+    v.stack(key, group, |mut v| {
+        if s.theme.is_mac() {
             for i in 0..options.len() {
                 if options[i].apply(s.settings) == s.settings {
                     deskui.segment_indicator(mut v, "indicator", options.len(), i, 0.0, s.theme)
@@ -43,15 +48,16 @@ fn segments(
                 }
             }
         }
-        v.row("options", ui.Box { h: .Fill }, |mut v| {
-            segment_buttons(mut v, options, s.settings, p)
+        v.row("options", ui.Box { h: .Fill, gap: if figma { deskui.SPACE_XS } else { 0.0 } }, |mut v| {
+            segment_buttons(mut v, options, s, p)
         })
     })
 }
 
 priv fn segment_buttons(
-    mut v: ui.View<Msg>, options: [Choice], settings: deskui.ThemeSettings, p: deskui.Palette,
+    mut v: ui.View<Msg>, options: [Choice], s: State, p: deskui.Palette,
 ) {
+    let settings = s.settings
     let group = v.scope_id()
     let mac = settings.style == .MacOS
     let figma = settings.style == .Figma
@@ -59,16 +65,17 @@ priv fn segment_buttons(
         let option = options[i]
         let title = option.label()
         let selected = option.apply(settings) == settings
+        let fill = if figma { p.bg } else { p.surface }
         let style = v.style(ui.Style {
-            bg: .Some(if selected && !mac { p.surface } else { ui.Color.clear() })
-            hover_bg: .Some(if mac { p.ink.with_alpha(0.035) } else if selected { p.surface }
-                else if figma { p.border } else { p.wash })
+            bg: .Some(if selected && !mac { fill } else { ui.Color.clear() })
+            hover_bg: .Some(if mac { p.ink.with_alpha(0.035) } else if selected || figma { fill } else { p.wash })
             pressed_bg: .Some(if mac { p.ink.with_alpha(0.08) } else { p.border })
             shadow_blur: if selected && settings.style == .Desk { 2.5 } else { 0.0 }
             shadow_alpha: if selected && settings.style == .Desk { 0.14 } else { 0.0 }
             shadow_dy: 1.0, radius: 5.0
             color: .Some(if selected { p.ink } else { p.muted })
-            font: ui.Font.aligned(12.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center)
+            font: if figma { ui.Font { align: .Center, ..s.theme.font(if selected { .H4 } else { .Body }) } }
+                else { ui.Font.aligned(12.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center) }
             focus_for: group.child(title)
         })
         v.button_box(title, title, .Fill, .Fixed(24.0), style, option.select(group))

@@ -18,7 +18,8 @@ pub fn show_hidden_hint(h: u64, x: f64, y: f64) -> bool needs { GlyphMeasure } {
         if app.hidden_hint == 0 || app.hidden_hint != hidden_bullet(app, x, y) { return false }
         let .Some(entry) = app.layout.cache.get_view(app.hidden_hint) else { return false }
         let title = hidden_label(app.layout.lines[entry.first].row.hidden_children)
-        app.hidden_hint_width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(title), 11.0, 14)) + 14.0
+        let style = app.shell.theme.style
+        app.hidden_hint_width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(title), 11.0, hint_face(style))) + 2.0 * hint_padding(style)
         true
     } ?? false
 }
@@ -32,6 +33,15 @@ priv fn draw_hidden_hint(mut out: Vec<Draw>, app: Editor) {
     let mid = bounds.y + line.y + line.h * 0.5 - app.scroll
     let w = app.hidden_hint_width
     let x = std.f64.max(bounds.x + 3.0, std.f64.min(bounds.x + line.gutter.left - 18.0, bounds.x + bounds.w - 3.0 - w))
+    if app.shell.theme.style == .Figma {
+        let y = if mid + 37.0 <= bounds.y + bounds.h - 3.0 { mid + 13.0 } else { std.f64.max(bounds.y + 3.0, mid - 37.0) }
+        out.push(Draw { rect: area(x, y, w, 24.0), radius: 5.0, color: UI3_MENU_SURFACE, clip: .Some(bounds), floating: true })
+        out.push(Draw {
+            rect: area(x + 8.0, y + 16.0, w - 16.0, 0.0), text: hidden_label(line.row.hidden_children),
+            color: UI3_MENU_INK, face: hint_face(.Figma), size: 11.0, clip: .Some(bounds), floating: true
+        })
+        return
+    }
     let y = if mid + 35.0 <= bounds.y + bounds.h - 3.0 { mid + 13.0 } else { std.f64.max(bounds.y + 3.0, mid - 35.0) }
     out.push(Draw { rect: area(x, y, w, 22.0), radius: 5.0, color: BORDER, clip: .Some(bounds), floating: true })
     out.push(Draw {

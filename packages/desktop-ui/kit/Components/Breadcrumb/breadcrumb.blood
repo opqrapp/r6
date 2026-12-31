@@ -10,13 +10,21 @@ pub fn breadcrumb<Msg>(
     mut v: ui.View<Msg>, key: str, path: [SelectItem], theme: Theme, send: |u64| -> Msg,
 ) {
     let p = theme.palette()
-    let muted = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR) })
-    let active = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM) })
-    v.row(key, ui.Box { w: .Hug, gap: SPACE_SM, align: .Center }, |mut v| {
+    let figma = theme.is_figma()
+    let size = if figma { theme.control_type() } else { TYPE_BODY }
+    let gap: f32 = if figma { SPACE_XS } else { SPACE_SM }
+    let muted = v.style(ui.Style {
+        color: .Some(p.muted), font: theme.control_font(ui.Font.sized(size, theme.fig_font(ui.FACE_REGULAR)))
+    })
+    let active = v.style(ui.Style {
+        color: .Some(p.ink), font: theme.control_font(ui.Font.sized(size, theme.fig_font(ui.FACE_MEDIUM)))
+    })
+    v.row(key, ui.Box { w: .Hug, gap, align: .Center }, |mut v| {
         for i in 0..path.len() {
-            v.row_ix(path[i].key, ui.Box { w: .Hug, gap: SPACE_SM, align: .Center }, |mut v| {
+            v.row_ix(path[i].key, ui.Box { w: .Hug, gap, align: .Center }, |mut v| {
                 if i > 0 {
-                    v.text("separator", "›", muted)
+                    if figma { icon(mut v, "separator", .RightSmall, theme, p.muted) }
+                    else { v.text("separator", "›", muted) }
                     v.decorative()
                 }
                 if breadcrumb_link(path, i) is .Some(k) {

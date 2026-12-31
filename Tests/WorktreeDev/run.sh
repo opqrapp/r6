@@ -8,6 +8,8 @@ mkdir -p "$fixture"/{script,bin,apps/desktop,apps/server}
 cp script/stop_app.m script/{build_and_run,dev_worktree,server,stop_app,desktop_resources}.sh "$fixture/script/"
 cp apps/desktop/Info.plist "$fixture/apps/desktop/"
 cp -R apps/desktop/Resources "$fixture/apps/desktop/"
+mkdir -p "$fixture/packages/desktop-ui"
+cp -R packages/desktop-ui/Resources "$fixture/packages/desktop-ui/"
 mkdir -p "$fixture/apps/desktop/Vendor"
 cp -R apps/desktop/Vendor/{SyntaxGrammars,NanumSquareNeo} "$fixture/apps/desktop/Vendor/"
 cd "$fixture"
@@ -98,6 +100,10 @@ check_dev_icon() {
   test "$(value "$1" CFBundleIconFile)" = AppIcon.icns
   test "$(find "$resources" -name 'AppIcon*.icns')" = "$resources/AppIcon.icns"
   cmp apps/desktop/Resources/Brand/AppIconDev.icns "$resources/AppIcon.icns"
+  for font in packages/desktop-ui/Resources/Inter/*.ttf; do
+    cmp "$font" "$resources/Fonts/${font##*/}"
+  done
+  cmp packages/desktop-ui/Resources/UI3.md "$resources/UI3.md"
 }
 
 source ./script/desktop_resources.sh

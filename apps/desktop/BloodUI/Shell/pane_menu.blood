@@ -11,6 +11,7 @@ priv struct PaneItem {
 }
 
 priv struct PaneList {
+    style: deskui.ThemeStyle = .Figma
     rows: Vec<PaneItem> = []
     index: u64 = u64.MAX
     offset: u64 = 0
@@ -40,7 +41,7 @@ priv fn pane_menu_command(op: CommandOp) -> bool {
 
 priv fn present_pane_menu(mut s: Shell, op: CommandOp, move rows: Vec<PaneItem>) -> bool {
     if rows.is_empty() || overlay_mode(s) || s.attachment_form.is_some() || editing_link(s) { return false }
-    s.menu = PaneMenu { mode: op, owner: s.active, tab: current_tab(s), main: PaneList { rows } }
+    s.menu = PaneMenu { mode: op, owner: s.active, tab: current_tab(s), main: PaneList { rows, style: s.theme.style } }
     true
 }
 

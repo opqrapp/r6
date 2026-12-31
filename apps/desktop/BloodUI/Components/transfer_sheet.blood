@@ -2,8 +2,8 @@ namespace outline
 
 // Match TransferSheet's 20 pt margins and fixed 72 pt action area. Offsets
 // count review items only, excluding the pinned heading and confirmation.
-priv fn transfer_row_height(row: PanelRow) -> f64 {
-    if row.b == .Value(4) { 32.0 } else { 29.0 }
+priv fn transfer_row_height(style: deskui.ThemeStyle, row: PanelRow) -> f64 {
+    if row.b == .Value(4) { 32.0 } else { navigation_height(style, 29.0) }
 }
 
 priv fn transfer_info_height(s: Shell) -> f64 {
@@ -16,7 +16,7 @@ priv fn transfer_bounds(s: Shell, width: f64, height: f64) -> Box {
     let total = 0.0f64
     if s.rows.len() > 2 {
         for i in 1..s.rows.len() - 1 {
-            total += transfer_row_height(s.rows[i])
+            total += transfer_row_height(s.theme.style, s.rows[i])
             if total >= 232.0 { break }
         }
     }
@@ -38,7 +38,7 @@ priv fn transfer_limit(s: Shell, r: Box) -> u64 {
     let room = transfer_body(s, r).h
     let first = s.rows.len() - 1
     while first > 1 {
-        let h = transfer_row_height(s.rows[first - 1])
+        let h = transfer_row_height(s.theme.style, s.rows[first - 1])
         if room < h { break }
         first -= 1
         room -= h
@@ -69,16 +69,19 @@ priv fn transfer_label(text: str, width: f64, size: f64) -> str {
 priv fn transfer_header(mut f: ShellFrame, s: Shell, r: Box) {
     let first: view PanelRow = s.rows[0]
     let last: view PanelRow = s.rows[s.rows.len() - 1]
-    symbol(mut f, area(r.x + 20.0, r.y + 21.0, 19.0, 21.0), "folder", 19.0, ACCENT)
+    symbol(mut f, area(r.x + 20.0, r.y + 21.0, 19.0, 21.0), "folder", 19.0, ACCENT, .Tool)
     let header = area(r.x + 46.0, r.y + 20.0, r.w - 66.0, 22.0)
-    caption(mut f, header, transfer_label(first.title, header.w, 15.0), 15.0, INK, true, false)
+    let size = if f.style == .Figma { 13.0 } else { 15.0 }
+    caption(mut f, header, transfer_label(first.title, header.w, size), size, INK, true, false)
     part(mut f, Hit { rect: header, op: .Idle }, first.title, LIST_ITEM, false, false)
     let lines = shell_rows(area(header.x, r.y + 44.0, header.w, 38.0), 2, 19.0)
     let index = 0u64
     for info in [first.detail.clone(), last.detail.clone()] {
         if info.is_empty() { continue }
         let line = lines[index]
-        caption(mut f, line, transfer_label(info, line.w, 13.0), 13.0, SECONDARY, false, false)
+        let body = navigation_size(f.style)
+        let tone = if f.style == .Figma && index > 0 { INK } else { SECONDARY }
+        caption(mut f, line, transfer_label(info, line.w, body), body, tone, false, false)
         part(mut f, Hit { rect: line, op: .Idle }, info, LIST_ITEM, false, false)
         index += 1
     }
@@ -99,15 +102,16 @@ priv fn transfer_line(mut f: ShellFrame, row: PanelRow, r: Box) {
     symbol(mut f, area(x, r.y, 16.0, r.h), icon, 16.0, if warning { orange } else { SECONDARY })
     let right = r.x + r.w
     if !row.detail.is_empty() && !warning {
-        let w = std.f64.min(r.w * 0.48, 15.0 + units(row.detail).to_f64() * 13.0)
-        let label = transfer_label(row.detail, w, 13.0)
+        let body = navigation_size(f.style)
+        let w = std.f64.min(r.w * 0.48, 15.0 + units(row.detail).to_f64() * body)
+        let label = transfer_label(row.detail, w, body)
         right -= w
         let detail = area(right, r.y, w, r.h)
-        caption(mut f, detail, label, 13.0, if choice { ACCENT } else { SECONDARY }, false, true)
+        caption(mut f, detail, label, body, if choice { ACCENT } else { SECONDARY }, false, true)
     }
     let text = area(x + 23.0, r.y, right - x - 28.0, r.h)
-    let size = if warning { 12.0 } else { 13.0 }
-    let ink = if warning { SECONDARY } else if choice && row.detail.is_empty() { ACCENT } else { INK }
+    let size = navigation_size(f.style, if warning { 12.0 } else { 13.0 })
+    let ink = if warning && f.style == .Figma { INK } else if warning { SECONDARY } else if choice && row.detail.is_empty() { ACCENT } else { INK }
     caption(mut f, text, transfer_label(row.title, text.w, size), size, ink, false, false)
     let name = if row.detail.is_empty() { row.title.clone() } else { "${row.title} · ${row.detail}" }
     let hit = Hit { rect: r, op: row.op, a: row.a, b: row.b }
@@ -120,10 +124,10 @@ priv fn transfer_footer(mut f: ShellFrame, row: PanelRow, r: Box) {
     let confirm = row.op == .ConfirmCopy || row.op == .ConfirmMove
     let w = std.f64.max(76.0, 24.0 + units(row.title).to_f64() * 13.0)
     if confirm { right -= std.f64.min(r.w * 0.55, w) + 6.0 }
-    let cancel = area(right - 76.0, y, 76.0, 32.0)
+    let cancel = control_plate(f.style, area(right - 76.0, y, 76.0, 32.0))
     dialog_button(mut f, Hit { rect: cancel, op: .Dismiss }, "취소", true)
     if !confirm { return }
-    let accept = area(right + 6.0, y, r.x + r.w - right - 24.0, 32.0)
+    let accept = control_plate(f.style, area(right + 6.0, y, r.x + r.w - right - 24.0, 32.0))
     let enabled = row.a != .None
     let title = transfer_label(row.title, accept.w, f.style.font_size().to_f64())
     paint_button(mut f, accept, title, .Primary, false, enabled)
@@ -146,7 +150,7 @@ priv fn draw_transfer_sheet(mut f: ShellFrame, s: Shell, rect: Box) {
     let sizes = Vec.new<ui.Sizing>()
     let room = body.h
     for i in start + 1..s.rows.len() - 1 {
-        let h = transfer_row_height(s.rows[i])
+        let h = transfer_row_height(s.theme.style, s.rows[i])
         if h > room { break }
         sizes.push(.Fixed(h.to_f32()))
         room -= h

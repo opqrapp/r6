@@ -23,10 +23,104 @@ test "floating field paint places marked Hangul above its background and below t
         let layout = empty_layout()
         layout_input(mut layout, input, 320.0, 14.0)
         let bounds = area(24.0, 64.0, 320.0, 36.0)
-        let out = Vec.new<Draw>()
-        draw_page(mut out, input, layout, bounds, bounds.x, 0.0, layout.height, true, true, true, false)
-        assert out.len() == 3 && out[0].color == MARKED_BACKGROUND
-        assert out[1].color == INK && out[1].text == "앞한뒤"
-        assert out[2].color == ACCENT && out[2].rect.x == bounds.x + caret_box(layout, 2).x
+        for blink in [true, false] {
+            let out = Vec.new<Draw>()
+            draw_page(mut out, input, layout, bounds, bounds.x, 0.0, layout.height, true, blink, true, false)
+            let glyph = flag(blink)
+            assert out.len() == glyph + 2
+            if blink { assert out[0].color == MARKED_BACKGROUND }
+            assert out[glyph].color == INK && out[glyph].text == "앞한뒤"
+            assert out[glyph + 1].color == ACCENT && out[glyph + 1].rect.x == bounds.x + caret_box(layout, 2).x
+        }
+        assert cancel_mark(mut input)
+        layout_input(mut layout, input, bounds.w, 14.0)
+        let cancelled = Vec.new<Draw>()
+        draw_page(mut cancelled, input, layout, bounds, bounds.x, 0.0, layout.height, true, true, true, false)
+        for item in cancelled {
+            assert item.color != MARKED_BACKGROUND
+        }
+    }
+}
+
+test "modeless Korean replacements highlight only the last typed syllable without marking it" {
+    provide { GlyphMeasure } {
+        let input = ready_input("😀한")
+        let current = caret_at(u64.MAX)
+        assert select_input(mut input, caret_at(3))
+        assert typed_input(mut input, "ㄱ", current)
+        let previous = Span { start: 3, len: 1 }
+        assert typed_input(mut input, "그", previous)
+        assert typed_input(mut input, "글", previous)
+        let layout = empty_layout()
+        let bounds = area(0.0, 68.0, 600.0, 360.0)
+        layout_input(mut layout, input, bounds.w, 18.0)
+        assert input.mark.is_none() && input.base.text == "😀한글"
+        assert input_query(input, 8, true) == 530
+        let plain = Vec.new<Draw>()
+        draw_page(mut plain, input, layout, bounds, 0.0, 0.0, layout.height, true, true, false, false)
+        for blink in [true, false] {
+            let out = Vec.new<Draw>()
+            draw_page(mut out, input, layout, bounds, 0.0, 0.0, layout.height, true, blink, false, false, 0.0, 4)
+            assert out.len() == plain.len() + flag(blink)
+            let box = false
+            let ink = false
+            let caret = false
+            for item in out {
+                if item.color == MARKED_BACKGROUND {
+                    assert !box && item.opacity == 1.0
+                    assert item.rect.x == caret_box(layout, 3).x
+                    assert item.rect.x + item.rect.w == caret_box(layout, 4).x
+                    box = true
+                }
+                if item.text.contains("글") { ink = true }
+                if item.color == INSERTION_ORANGE { caret = true }
+            }
+            assert box == blink && ink && caret
+        }
+        assert typed_input(mut input, "그", previous)
+        assert typed_input(mut input, "라", current)
+        layout_input(mut layout, input, bounds.w, 18.0)
+        assert input.base.text == "😀한그라" && input.mark.is_none()
+        assert composition_box(input, layout, true, 5) is .Some(range) && range.start == 4 && range.len == 1
+        assert composition_box(input, layout, true, 0).is_none()
+        assert composition_box(input, layout, false, 5).is_none()
+        assert select_input(mut input, caret_at(4))
+        assert composition_box(input, layout, true, 5).is_none()
+        assert typed_input(mut input, " ", current)
+        layout_input(mut layout, input, bounds.w, 18.0)
+        assert composition_box(input, layout, true, 5).is_none()
+    }
+}
+
+test "successive Korean inserts and marked updates keep the blink phase until a boundary" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        let tick = body_event(.Blink, 0, 0, 0)
+        let insert = body_event(.Insert, 0, 0, u64.MAX)
+        let replace = Event { op: .Insert, a: 1, b: 0, c: 0, d: 1, x: 0.0, y: 0.0 }
+        assert dispatch(mut app, tick, "") && !app.blink
+        assert dispatch(mut app, insert, "ㄱ") && app.blink
+        assert dispatch(mut app, tick, "") && !app.blink
+        for value in ["그", "글", "그"] {
+            assert dispatch(mut app, replace, value) && !app.blink
+        }
+        assert dispatch(mut app, body_event(.Insert, 1, 0, u64.MAX), "라") && !app.blink
+        assert body(app) == "그라" && input_query(app.docs[1].input, 8, true) == 530
+        assert dispatch(mut app, insert, " ") && app.blink
+        assert dispatch(mut app, tick, "") && !app.blink
+        assert dispatch(mut app, body_event(.Insert, 2, 0, u64.MAX), "ㅎ") && app.blink
+        assert dispatch(mut app, tick, "") && !app.blink
+        assert dispatch(mut app, insert, "a") && app.blink
+
+        let update = body_event(.Mark, 1, 0, u64.MAX)
+        assert dispatch(mut app, tick, "") && !app.blink
+        assert dispatch(mut app, update, "ㅎ") && app.blink
+        assert dispatch(mut app, tick, "") && !app.blink
+        assert dispatch(mut app, update, "한") && !app.blink
+        assert dispatch(mut app, body_event(.Finish, 0, 0, 0), "") && app.blink
+        assert dispatch(mut app, update, "ㄱ") && app.blink
+        assert dispatch(mut app, tick, "") && !app.blink
+        assert dispatch(mut app, update, "") && app.blink
+        assert app.docs[1].input.mark.is_none()
     }
 }

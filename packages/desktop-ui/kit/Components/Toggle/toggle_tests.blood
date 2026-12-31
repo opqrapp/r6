@@ -46,14 +46,14 @@ test "Figma toggle shows selection and preserves keyboard activation" {
     let p = theme.palette()
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_figma)
     let assert .Some(off) = w.slab.shown.find(id)
-    assert w.slab.shown.style[off].bg == .Some(p.bg)
+    assert w.slab.shown.style[off].bg == .Some(ui.Color.clear())
     w.input_with(mut s, .Focus { id }, draw_figma, update)
     w.input_with(mut s, .Key { key: .Space }, draw_figma, update)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_figma)
     let assert .Some(on) = w.slab.shown.find(id)
     let face = w.slab.shown.style[on]
-    assert w.slab.shown.presented[on].h == 24.0 && face.bg == .Some(p.wash)
-    assert face.hover_bg != face.pressed_bg && face.color == .Some(p.accent)
+    assert w.slab.shown.presented[on].h == 24.0 && face.bg == .Some(ui.Color.from_rgb(0x4a5878, 1.0))
+    assert face.hover_bg == .Some(ui.Color.from_rgb(0x536383, 1.0)) && face.color == .Some(p.ink)
     let assert .Some(node) = w.a11y.node(id)
     assert (node.flags & ui.SELECTED) != 0u8
 }

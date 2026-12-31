@@ -1,11 +1,12 @@
 namespace outline
 
-test "saving the tree remembers a workspace only inside an already confirmed organization" {
+test "personal workspace memory never confirms or overrides an organization" {
     provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, WorktreeFixture } {
         let b = Backend {}
         new_desktop_fixture(mut b)?
         defer end_desktop_fixture(mut b)
         b.api = AccountAPI { server: "server", user: "user" }
+        b.profile.personal = "mine"
         b.profile.organizations = [AccountOrganization { id: "mine", name: "개인", role: "owner" },
                                    AccountOrganization { id: "team", name: "공동", role: "owner" }]
         b.spaces[0].org = "mine"
@@ -21,6 +22,10 @@ test "saving the tree remembers a workspace only inside an already confirmed org
         let value = std.json.encode(ExplorerSetting { explorer: .Some(move tree) })
         save_settings(mut b, current, 0, value)?
         assert org_saved(b).is_none()
+        assert startup_org_choice(b) is .Some(personal) && personal.workspace == "current"
+        b.profile.personal = "team"
+        assert setting_read(b.suite, personal_workspace_key(b)).is_empty()
+        b.profile.personal = "mine"
         assert !setting_read(b.suite, "r6.blood.desktop.${current.id}").contains("explorer")
         org_remember(b, "team", "another")?
         save_settings(mut b, current, 0, value)?
@@ -36,6 +41,7 @@ test "saving the tree remembers a workspace only inside an already confirmed org
         let .Ok(restored) = try std.json.decode<ExplorerPreferences>(saved.encode()) else { assert false; return }
         assert restored.normal.offset == 5 && restored.spaces.len() == 1 && !restored.spaces[0].open
         b.api.user = "different"
+        assert setting_read(b.suite, personal_workspace_key(b)).is_empty()
         assert !settings_map(backend_preferences(mut b, false, 0, "")?).contains("explorer")
     }
 }
@@ -69,7 +75,8 @@ priv fn save_second_explorer(mut b: Backend) -> str
     assert tree.is_some()
     let value = std.json.encode(ExplorerSetting { explorer: tree })
     let _ = call_desktop(mut b, .SavePreferences, selected, .None, value)?
-    assert org_saved(b) is .Some(saved) && saved.workspace == second.remote
+    assert org_saved(b).is_none()
+    assert startup_org_choice(b) is .Some(saved) && saved.workspace == second.remote
     second.remote.clone()
 }
 
@@ -80,6 +87,7 @@ priv fn check_first_explorer_click(mut b: Backend, second: str)
     let current = current_space(b)?
     assert b.phase == "ready" && b.startup == 0 && refresh != 0 && b.available.is_empty()
     assert current.remote == second && current.key != home && home != 0
+    assert org_saved(b).is_none()
     let catalog = call_desktop(mut b, .Catalog)?
     let other = named_item(catalog, "둘째 폴더")?.id
     let selected = named_item(catalog, "둘째 문서")?.id

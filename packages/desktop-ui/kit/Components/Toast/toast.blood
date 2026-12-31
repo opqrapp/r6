@@ -29,10 +29,10 @@ fn toast_content<Msg>(
     }
     v.col("message", ui.Box { gap: SPACE_XS }) { mut v =>
         v.describe_live_polite()
-        let heading = v.style(ui.Style { color: .Some(color), font: ui.Font.sized(TYPE_BODY, ui.FACE_SEMIBOLD) })
+        let heading = v.style(ui.Style { color: .Some(color), font: theme.label_font(TYPE_BODY, ui.FACE_SEMIBOLD) })
         v.text_box("title", title, .Fill, .Hug, heading)
         if detail != "" {
-            let text = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR) })
+            let text = v.style(ui.Style { color: .Some(p.muted), font: theme.label_font(TYPE_BODY, ui.FACE_REGULAR) })
             v.text_box("detail", detail, .Fill, .Hug, text)
         }
     }

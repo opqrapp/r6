@@ -1,0 +1,58 @@
+namespace gallery
+
+test "UI3 gallery uses uploaded sidebar and control artwork without changing the action or selection" {
+    let theme = deskui.Theme.Figma { dark: false }
+    let source = deskui.IconSource.uploaded([
+        deskui.IconImage { kind: .Component, ink: theme.component_color(), image: ui.ImageId { raw: 10 } },
+        deskui.IconImage { kind: .Move, ink: theme.component_color(), image: ui.ImageId { raw: 11 } },
+        deskui.IconImage { kind: .Check, ink: theme.palette().control_mark, image: ui.ImageId { raw: 12 } },
+    ])
+    defer { let _ = source.detach() }
+    let s = State { theme: .Figma { dark: false, icons: source }, page: .Button }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let id = nav(.Button)
+    let assert .Some(node) = w.a11y.node(id)
+    assert (node.flags & ui.SELECTED) != 0u8 && w.a11y.node(id.child("icon")).is_none()
+    assert bounds(w, id.child("title")).x == bounds(w, nav(.Accordion).child("title")).x
+    let assert .Some(index) = w.slab.shown.find(id.child("icon").child("glyph"))
+    let hit = false
+    let heading = false
+    for image in w.slab.v.decl.images {
+        if image.node.to_u64() == index && image.image.raw == 11 { hit = true }
+        if image.image.raw == 10 { heading = true }
+    }
+    assert hit && heading
+    click(mut w, mut s, mut sh, stage(.Button).child("actions").child("save"))
+    assert s.saves == 1 && s.page == .Button
+}
+
+test "UI3 gallery keeps empty checkbox contrast through system refresh and icon upload" {
+    let settings = deskui.ThemeSettings { style: .Figma }
+    let source = deskui.IconSource.uploaded([])
+    defer { let _ = source.detach() }
+    let box = stage(.Checkbox).child("forms").child("all").child("indicator").child("box")
+    for dark in [false, true] {
+        let system = deskui.SystemAppearance { dark }
+        let s = State { settings, system, theme: settings.resolve(system), page: .Checkbox }
+        s.forms.checked = .Unchecked
+        let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        for contrast in [false, true, false] {
+            let changed = system.increase_contrast != contrast
+            system.increase_contrast = contrast
+            assert refresh_system(mut s, system) == changed
+            s.theme = bind_ui3_assets(s.theme, true, source)
+            assert !refresh_system(mut s, system)
+            w.invalidate()
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            let assert .Some(i) = w.slab.shown.find(box)
+            let p = s.theme.palette()
+            assert w.slab.shown.style[i].border == .Some(if contrast { p.muted } else { p.border })
+            assert w.slab.shown.style[i].bg == .Some(p.bg)
+        }
+    }
+}

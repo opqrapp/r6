@@ -8,11 +8,19 @@ pub fn tooltip<Msg>(
     hover_target(mut v, label, state, theme, send, move activate)
     v.describe(if state.visible() { ui.EXPANDED } else { 0u8 }, hint)
     if state.visible() && hint != "" {
-        let p = theme.palette()
+        let p = theme.menu_palette()
+        let figma = theme.is_figma()
+        let shadow = figma_elevation(.Tooltip, theme.is_dark())
         let style = v.style(ui.Style {
-            overlay: true, bg: .Some(p.ink), color: .Some(p.surface), radius: RADIUS_SM
-            font: ui.Font.sized(if theme.is_figma() { TYPE_CAPTION } else { TYPE_BODY }, ui.FACE_MEDIUM)
-            pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+            overlay: true
+            bg: .Some(if figma { p.surface } else { p.ink })
+            color: .Some(if figma { p.ink } else { p.surface })
+            radius: if figma { shadow.radius } else { RADIUS_SM }
+            shadow_blur: if figma { shadow.blur } else { 0.0 }
+            shadow_dy: if figma { shadow.offset } else { 0.0 }
+            shadow_alpha: if figma { shadow.opacity } else { 0.0 }
+            font: theme.label_font(TYPE_BODY, ui.FACE_MEDIUM)
+            pad: theme.label_insets(SPACE_SM, SPACE_SM)
         })
         v.text("hint", hint, style)
         v.decorative()

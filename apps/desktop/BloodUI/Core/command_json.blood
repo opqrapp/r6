@@ -68,6 +68,10 @@ impl std.Json for KeyBinding {
 
 @derive(std.Json)
 priv struct WirePanelRow {
+    @std.Json(omit_empty)
+    confirmation: Option<AccessConfirmation> = .None
+    @std.Json(omit_empty)
+    comment: Option<DiscussionLabel> = .None
     title: str
     detail: str = ""
     op: CommandOp = .Idle
@@ -80,8 +84,9 @@ priv struct WirePanelRow {
 impl std.Json for PanelRow {
     fn to_json(row: Self, mut out: [u8], mut at: u64) {
         let wire = WirePanelRow {
+            confirmation: row.confirmation.clone(),
             title: row.title.clone(), detail: row.detail.clone(), op: row.op, a: arg_code(row.a), b: arg_code(row.b),
-            branch: row.branch, excerpt: row.excerpt.clone()
+            branch: row.branch, excerpt: row.excerpt.clone(), comment: row.comment.clone()
         }
         wire.to_json(mut out, mut at)
     }
@@ -94,8 +99,9 @@ impl std.Json for PanelRow {
         let wire: WirePanelRow = std.Json.from_json_at(bytes, mut at, depth)?
         let op = wire.op
         PanelRow {
+            confirmation: move wire.confirmation,
             title: move wire.title, detail: move wire.detail, op, a: command_arg(op, wire.a),
-            b: command_option(op, wire.b), branch: wire.branch, excerpt: move wire.excerpt
+            b: command_option(op, wire.b), branch: wire.branch, excerpt: move wire.excerpt, comment: move wire.comment
         }
     }
 

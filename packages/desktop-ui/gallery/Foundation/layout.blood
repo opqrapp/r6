@@ -18,7 +18,7 @@ fn heading(mut v: ui.View<Msg>, key: str, text: str, p: deskui.Palette) {
 }
 
 fn section_heading(mut v: ui.View<Msg>, key: str, text: str, theme: deskui.Theme, p: deskui.Palette) {
-    label(mut v, key, text, if theme.is_figma() { 12.0 } else { 15.0 }, p.ink, ui.FACE_SEMIBOLD)
+    label(mut v, key, text, if theme.is_figma() { 11.0 } else { 15.0 }, p.ink, theme.fig_font(ui.FACE_SEMIBOLD))
 }
 
 fn line(mut v: ui.View<Msg>, p: deskui.Palette) {
@@ -30,11 +30,11 @@ fn title_row(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
     if s.theme.is_figma() {
         let component = s.theme.component_color()
         v.row("component", ui.Box { gap: deskui.SPACE_SM, align: .Center }) { mut v =>
-            v.system_symbol("icon", "square.grid.2x2", 16.0, 13.0, 2u8, .Color { color: component })
+            deskui.icon(mut v, "icon", .Component, s.theme, component)
             v.decorative()
-            label(mut v, "title", s.page.title(), 16.0, component, ui.FACE_SEMIBOLD)
+            label(mut v, "title", s.page.title(), 16.0, component, s.theme.fig_font(ui.FACE_SEMIBOLD))
         }
-        label(mut v, "intro", s.page.summary(), 12.0, p.muted, ui.FACE_REGULAR)
+        label(mut v, "intro", s.page.summary(), 11.0, p.muted, s.theme.fig_font(ui.FACE_REGULAR))
         return
     }
     label(mut v, "title", s.page.title(), if s.theme.is_mac() { 23.0 } else { 30.0 }, p.ink, ui.FACE_BOLD)

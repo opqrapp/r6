@@ -124,7 +124,7 @@ test "viewport layout keeps vertical navigation local at a boundary and in split
         assert select_input(mut app.docs[1].input, caret_at(last))
         reveal(mut app)
         let down = motion_event(.VisualMove, .VisualDown)
-        let next = visual_destination(mut app, last, down)
+        let next = visual_destination(mut app, last, down).offset
         assert next > last && next < app.layout.length
         assert split_pane(mut app.shell, .Right)
         reflow(mut app)

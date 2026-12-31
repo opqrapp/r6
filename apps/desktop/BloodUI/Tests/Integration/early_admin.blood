@@ -63,6 +63,7 @@ test "early organization selection keeps the launch lookup and creation publishe
         let launch = b.refresh
         let home = b.active
         assert launch != 0 && home != 0 && b.available.is_empty()
+        assert home == primary_key(b) && org_saved(b).is_none()
         let target = space_handle(mut b, team)
         let chosen = admin_request(mut b, .SwitchOrganization, target, "")?
         assert chosen.switched && b.active == 0 && b.organization == team && b.refresh == launch

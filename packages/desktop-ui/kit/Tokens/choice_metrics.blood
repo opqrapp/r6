@@ -9,13 +9,13 @@ pub struct Choice {
 }
 
 pub fn checkbox_size(style: ThemeStyle) -> Choice {
-    if style == .Figma { return Choice { side: 14.0, radius: 3.0, stroke: 1.0, mark: 9.0 } }
+    if style == .Figma { return Choice { side: 16.0, radius: FIGMA_RADIUS, stroke: 1.0, mark: 16.0 } }
     Choice { side: 16.0, radius: 4.0, stroke: 1.0, mark: 11.0 }
 }
 
-pub fn radio_size(style: ThemeStyle, selected: bool) -> Choice {
+pub fn radio_size(style: ThemeStyle, _selected: bool) -> Choice {
     let side = checkbox_size(style).side
-    let stroke: f32 = if style == .Figma && selected { 4.0 } else if style == .Desk { 1.5 } else { 1.0 }
+    let stroke: f32 = if style == .Desk { 1.5 } else { 1.0 }
     Choice { side, radius: side * 0.5, stroke, mark: 8.0 }
 }
 
@@ -24,6 +24,7 @@ pub struct Switch {
     pub w: f32
     pub h: f32
     pub thumb_w: f32
+    pub inset: f32 = 2.0
 }
 
 @derive(Copy)
@@ -33,14 +34,14 @@ pub fn switch_size(style: ThemeStyle) -> Switch {
     match style {
         .Desk => Switch { w: 36.0, h: 22.0, thumb_w: 18.0 }
         .MacOS => Switch { w: 32.0, h: 20.0, thumb_w: 16.0 }
-        .Figma => Switch { w: 24.0, h: 14.0, thumb_w: 10.0 }
+        .Figma => Switch { w: 32.0, h: 16.0, thumb_w: 14.0, inset: 1.0 }
     }
 }
 
-/// Stretch consumes travel. Both endpoints preserve the two-point inset.
+/// Stretch consumes travel. Both endpoints preserve the track inset.
 pub fn Switch.thumb(size: Switch, progress: f32) -> Thumb {
     let t = std.num.clamp(progress, 0.0f32, 1.0f32)
-    let travel = size.w - 4.0
+    let travel = size.w - 2.0 * size.inset
     let w = std.num.min(travel, size.thumb_w + 8.0 * t * (1.0 - t))
-    Thumb { x: 2.0 + t * (travel - w), y: 2.0, w, h: size.h - 4.0 }
+    Thumb { x: size.inset + t * (travel - w), y: size.inset, w, h: size.h - 2.0 * size.inset }
 }

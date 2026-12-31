@@ -1,5 +1,7 @@
 namespace outline
 
+priv const UPDATE_PANEL: u64 = 16
+
 priv fn update_byte_label(count: u64) -> str needs { Store } {
     let out = Vec.filled<u8>(128, 0)
     let n = Store.update_bytes(count, mut out)
@@ -15,8 +17,9 @@ priv fn update_title(s: UpdateSession) -> (str, CommandOp) needs { Store } {
         .Available => ("다운로드", .InstallUpdate)
         .Downloading => {
             let bytes = update_byte_label(s.received)
-            if update_progress(s).is_some() {
-                return ("다운로드 중 · $bytes / ${update_byte_label(s.expected)}", .Idle)
+            if update_progress(s) is .Some(progress) {
+                let percent = std.f64.floor(progress * 100.0).to_u64()
+                return ("다운로드 $percent% · $bytes / ${update_byte_label(s.expected)}", .Idle)
             }
             ("다운로드 중 · $bytes", .Idle)
         }

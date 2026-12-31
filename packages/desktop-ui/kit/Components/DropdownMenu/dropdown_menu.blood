@@ -8,12 +8,44 @@ pub fn dropdown_menu<Msg>(
     let layer_style = v.style(ui.Style { overlay: true })
     v.col(key, ui.Box { style: layer_style, gap: SPACE_XS }) { mut v =>
         let enabled = select_step(items, .None, .Next) is .Some
-        button(mut v, "trigger", "${label}  ▾", .{ disabled: !enabled }, theme, send(.Toggle))
+        if theme.is_figma() {
+            dropdown_trigger(mut v, label, enabled, select_enabled(items, state.focused), theme, send(.Toggle))
+        } else {
+            button(mut v, "trigger", "${label}  ▾", .{ disabled: !enabled }, theme, send(.Toggle))
+        }
         if enabled {
             v.on_input_masked(ui.InputMask.of(.Blur)) { move _ev => .Send(send(.Blur)) }
             menu_keys(mut v, state, send)
             menu_commands(mut v, items, state, theme, send)
         }
+    }
+}
+
+// A single hit target owns the label and disclosure, including the right edge.
+priv fn dropdown_trigger<Msg>(
+    mut v: ui.View<Msg>, label: str, enabled: bool, open: bool, theme: Theme, move msg: Msg,
+) {
+    let p = theme.palette()
+    let ink = if enabled { p.ink } else { p.muted }
+    let style = v.style(ui.Style {
+        bg: .Some(p.surface), hover_bg: if enabled { .Some(p.bg) } else { .None }
+        border_w: 1.0, border: .Some(if open { theme.focus_color() } else { p.border })
+        radius: FIGMA_RADIUS, pad: ui.Insets.xy(SPACE_SM, 0.0)
+        focus_for: v.scope_id().child("trigger")
+    })
+    let text = v.style(ui.Style {
+        color: .Some(ink), font: theme.control_font(ui.Font.sized(theme.control_type(), theme.control_face()))
+    })
+    v.row("trigger", ui.Box { style, w: .Hug, h: theme.control_height(32.0), align: .Center }) { mut v =>
+        if enabled { v.on_click(move msg) } else {
+            let _ = move msg
+            v.describe(ui.DISABLED, "")
+        }
+        v.describe_label(label)
+        v.text("label", label, text)
+        v.decorative()
+        icon(mut v, "mark", if open { Icon.ChevronUp } else { Icon.ChevronDown }, theme, ink)
+        v.decorative()
     }
 }
 
@@ -32,10 +64,12 @@ fn menu_commands<Msg>(
     send: |SelectAction| -> Msg,
 ) {
     if !select_enabled(items, state.focused) { return }
-    let p = theme.palette()
+    let p = theme.menu_palette()
     let figma = theme.is_figma()
     let height = theme.compact_height(30.0)
-    let style = v.style(ui.Style { pad: ui.Insets.all(SPACE_XS), ..nested_panel_style(theme, p) })
+    let style = v.style(ui.Style {
+        pad: ui.Insets.all(if figma { SPACE_SM } else { SPACE_XS }), ..nested_panel_style(theme, p)
+    })
     v.col("commands", ui.Box { style }) { mut v =>
         v.key(.Escape, ui.Mods {}, send(.Cancel))
         v.key(.Tab, ui.Mods {}, send(.Cancel))
@@ -43,13 +77,14 @@ fn menu_commands<Msg>(
             let k = item.key
             v.row_ix(k, ui.Box { h: .Fixed(height) }) { mut v =>
                 let active = state.focused == .Some(k)
-                let row = v.style(ui.Style {
-                    font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
-                    color: .Some(if item.disabled { p.muted } else if active && figma { p.on_accent } else { p.ink })
-                    bg: if active { .Some(if figma { p.accent } else { p.wash }) } else { .None }
-                    hover_bg: if item.disabled { .None } else if active && figma { .Some(p.accent) } else { .Some(p.wash) }
-                    radius: RADIUS_SM
-                    pad: if figma { theme.control_pad() } else { ui.Insets.xy(SPACE_SM, 5.0) }
+                let row = v.style(if figma { figma_menu_row(theme, p, active, item, ui.FACE_REGULAR) } else {
+                    ui.Style {
+                        font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
+                        color: .Some(if item.disabled { p.muted } else { p.ink })
+                        bg: if active { .Some(p.wash) } else { .None }
+                        hover_bg: if item.disabled { .None } else { .Some(p.wash) }
+                        radius: RADIUS_SM, pad: ui.Insets.xy(SPACE_SM, 5.0)
+                    }
                 })
                 if item.disabled {
                     v.text_box("item", item.label, .Fill, .Fill, row)

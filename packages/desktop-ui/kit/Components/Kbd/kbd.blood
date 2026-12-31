@@ -10,7 +10,7 @@ pub fn kbd<Msg>(mut v: ui.View<Msg>, key: str, glyph: str, spoken: str, theme: T
     let extent: ui.Sizing = if fill { .Fill } else { .Hug }
     let row = ui.Box { style, w: extent, h: extent, min_w: if fill { 0.0 } else { 24.0 }, justify: .Center }
     v.row(key, row) { mut v =>
-        let st = v.style(ui.Style { font: type_font(.Code), color: .Some(p.ink) })
+        let st = v.style(ui.Style { font: theme.font(.Code), color: .Some(p.ink) })
         if fill { v.text_box("glyph", glyph, extent, extent, st) }
         else { v.text("glyph", glyph, st) }
         if !spoken.is_empty() { v.describe_label(spoken) }

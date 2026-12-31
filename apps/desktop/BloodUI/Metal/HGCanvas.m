@@ -7,8 +7,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 
-extern NSFont *HGCaptionFont(double size, uint64_t face);
-extern NSString *HGFontName(NSString *family, uint64_t face);
+#import "CaptionFaces.h"
 
 // Blood UI orders fills, pictures and glyphs within each draw band.
 // Blood UI 0.0.27 stores TextRun.size_milli in 1/64 points.
@@ -24,10 +23,11 @@ enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
     NSMutableData *panelClips;
     HGOverlay overlay;
     BOOL ready;
+    CGFloat pixelScale;
     NSString *selectedFamily;
     HGPictures *pictures;
     HGSymbols *symbols;
-    uint8_t faces[16];
+    uint8_t faces[HGInterSemiBold + 1];
 }
 
 - (nullable instancetype)initWithLayer:(CAMetalLayer *)layer {
@@ -37,7 +37,18 @@ enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
     renderer = ui_metal_create((__bridge void *)layer, 1, 1, layer.contentsScale, false);
     if (!renderer) return nil;
     const uint8_t defaults[] = {0, 2, 16, 17, 4, 0, 2, 3, 0, 2, 16, 17, 3, 6, 1, 3};
-    memcpy(faces, defaults, sizeof(faces));
+    memcpy(faces, defaults, sizeof(defaults));
+    // Renderer slots 16–21 are built-in fallbacks and 22–26 are editor fonts.
+    const struct { HGInterFace face; uint8_t slot; } inter[] = {
+        {HGInterRegular, 27}, {HGInterMedium, 28}, {HGInterSemiBold, 29}
+    };
+    for (size_t i = 0; i < sizeof(inter) / sizeof(inter[0]); ++i) {
+        HGInterFace face = inter[i].face;
+        uint8_t slot = inter[i].slot;
+        NSData *name = [HGInterName(face) dataUsingEncoding:NSUTF8StringEncoding];
+        faces[face] = ui_metal_register_face(renderer, slot, name.bytes, name.length, 0)
+            ? slot : defaults[HGCaptionWeight(face)];
+    }
     for (uint32_t i = 2; i <= 7; ++i) {
         if (i == 4) continue;
         NSString *font = i == 2 ? @"Helvetica-Oblique" : i == 3 ? @"Helvetica-BoldOblique" : HGFontName(nil, i);
@@ -90,6 +101,7 @@ void hg_os_begin(uint64_t handle, double width, double height, const uint8_t *fa
                scale > 0 && isfinite(scale);
     if (!c->ready) return;
 
+    c->pixelScale = scale;
     ui_metal_resize(c->renderer, (uint32_t)ceil(width), (uint32_t)ceil(height), scale);
 }
 
@@ -182,7 +194,8 @@ static void appendText(uint64_t handle, double x, double y, double width, double
 // Mixed captions use CoreText origins and the registered Korean fallback in both paths.
 static bool captionRuns(double size, uint64_t face, const uint8_t *data, size_t length,
                         void (^visit)(double, double, uint64_t, NSData *)) {
-    if (face != 0 && face != 1 && face != 12 && face != 14) return false;
+    uint64_t weight = HGCaptionWeight(face);
+    if (weight != 0 && weight != 1 && weight != 12 && weight != 14) return false;
     size_t index = 0;
     while (index < length && data[index] < 128) ++index;
     if (index == length) return false;
@@ -192,7 +205,7 @@ static bool captionRuns(double size, uint64_t face, const uint8_t *data, size_t 
     NSAttributedString *value = [[NSAttributedString alloc] initWithString:text attributes:attrs];
     CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)value);
     if (!line) return false;
-    NSUInteger fallback = face == 12 ? 7 : face == 0 ? 5 : 6;
+    NSUInteger fallback = HGCaptionHangulFace(face);
     double width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
     for (id object in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
         CTRunRef run = (__bridge CTRunRef)object;
@@ -260,6 +273,11 @@ void hg_os_symbol(uint64_t handle, double x, double y, double side, uint64_t rgb
     if (!name || c->pictures.instances.length >= 512 * sizeof(ImageInst)) return;
     uint32_t texture = [c->symbols textureFor:name];
     if (!texture) return;
+    // A fractional grid cell would filter the 2x UI3 mask across adjacent pixels.
+    if ([name hasPrefix:@"icon."]) {
+        x = round(x * c->pixelScale) / c->pixelScale;
+        y = round(y * c->pixelScale) / c->pixelScale;
+    }
     ImageInst instance = {
         .flags = floating ? HGOverlayFlags(&c->overlay, HGImage) : 0,
         .image = texture, .rect = {x, y, side, side}, .clip = c->clip,

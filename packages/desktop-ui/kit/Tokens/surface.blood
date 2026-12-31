@@ -30,7 +30,7 @@ pub struct Face {
 }
 
 pub fn ThemeStyle.font_size(style: ThemeStyle) -> f32 {
-    if style == .Figma { 12.0 } else { 13.0 }
+    if style == .Figma { TYPE_CAPTION } else { 13.0 }
 }
 
 pub fn ThemeStyle.height(style: ThemeStyle, standard: f32) -> f32 {
@@ -45,7 +45,7 @@ pub fn selection_face(style: ThemeStyle, selected: bool, state: Interaction) -> 
     let fill: Tone = if selected { .Selection } else if state == .Pressed { .Press }
                     else if state == .Hover { .Hover } else { .Clear }
     Face {
-        fill, radius: if style == .Figma { 4.0 } else if selected { 5.0 } else { 7.0 }
+        fill, radius: if style == .Figma { FIGMA_RADIUS } else if selected { 5.0 } else { 7.0 }
         ink: if state == .Disabled { .Muted } else if selected { .Accent }
              else if state == .Idle { .Secondary } else { .Ink }
     }
@@ -56,8 +56,8 @@ pub fn field_face(style: ThemeStyle, focused: bool, state: Interaction) -> Face 
     Face {
         fill: if flat || state == .Disabled { .Background } else { .Surface }
         edge: if focused { .Focus } else if flat && state == .Idle { .Clear } else { .Border }
-        radius: if style == .MacOS { 4.0 } else { 6.0 }
-        stroke: if focused { 1.5 } else { 1.0 }
+        radius: if style == .Figma { FIGMA_RADIUS } else if style == .MacOS { 4.0 } else { 6.0 }
+        stroke: if focused && style != .Figma { 1.5 } else { 1.0 }
     }
 }
 
@@ -75,7 +75,7 @@ pub fn segment_face(style: ThemeStyle, selected: bool, state: Interaction) -> Fa
         fill: if selected { .Surface } else { base.fill }
         edge: if selected && style == .Desk { .Border } else { .Clear }
         ink: if selected { .Ink } else { .Secondary }
-        radius: if style == .Figma { 4.0 } else { 6.0 }
+        radius: if style == .Figma { FIGMA_RADIUS } else { 6.0 }
         shadow: selected && style == .MacOS
     }
 }
@@ -98,7 +98,7 @@ pub fn menu_item_face(style: ThemeStyle, state: Interaction) -> Face {
     Face {
         fill: if active { .Accent } else { .Clear }
         ink: if state == .Disabled { .Muted } else if active { .OnAccent } else { .Ink }
-        radius: if style == .Figma { 4.0 } else { 5.0 }
+        radius: if style == .Figma { FIGMA_RADIUS } else { 5.0 }
     }
 }
 
@@ -115,6 +115,19 @@ pub fn popover_metrics(style: ThemeStyle, dark: bool) -> PopoverMetrics {
     match style {
         .Desk => PopoverMetrics { radius: 10.0, blur: 16.0, offset: 4.0, opacity: 0.16, edge: 1.0 }
         .MacOS => PopoverMetrics { radius: 10.0, blur: 20.0, offset: 6.0, opacity: if dark { 0.38 } else { 0.21 }, edge: 0.75 }
-        .Figma => PopoverMetrics { radius: 12.0, blur: 12.0, offset: 2.0, opacity: if dark { 0.32 } else { 0.16 }, edge: 1.0 }
+        .Figma => figma_elevation(.Panel, dark)
     }
+}
+
+@derive(Copy)
+enum FigmaElevation { Tooltip, Panel, Modal }
+
+// Blood draws one shadow per surface. Use the wide layer of each UI3 elevation.
+fn figma_elevation(level: FigmaElevation, dark: bool) -> PopoverMetrics {
+    let (radius, blur, offset, opacity) = match level {
+        .Tooltip => (FIGMA_RADIUS, 12.0f32, 5.0f32, if dark { 0.35f32 } else { 0.13f32 })
+        .Panel => (13.0f32, 16.0f32, 10.0f32, if dark { 0.35f32 } else { 0.12f32 })
+        .Modal => (13.0f32, 24.0f32, 10.0f32, if dark { 0.45f32 } else { 0.18f32 })
+    }
+    PopoverMetrics { radius, blur, offset, opacity, edge: 0.0 }
 }

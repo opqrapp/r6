@@ -12,7 +12,7 @@ priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
     if kind == 0 {
         items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: .NewCollection, b: .ExplicitTarget })
     } else if kind == 2 {
-        items.push(SidebarItem { title: "새 문서", symbol: "square.and.pencil", op: .NewDocument, a: value_arg(id), b: .NumberedDocument })
+        items.push(SidebarItem { title: "새 문서", symbol: new_document_symbol(s.theme.style), op: .NewDocument, a: value_arg(id), b: .NumberedDocument })
         items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: .ImportOutline, a: value_arg(id) })
     } else if kind == 3 {
         items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: .OpenFile, a: value_arg(id) })

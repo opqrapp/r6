@@ -1,5 +1,12 @@
 namespace outline
 
+@derive(std.Json)
+priv struct AccessConfirmation {
+    scope: str
+    impact: str
+    member: str
+}
+
 priv fn collaboration_title(role: str) -> str {
     if role == "owner" { "소유자" } else if role == "editor" { "편집 가능" } else { "보기 전용" }
 }
@@ -11,7 +18,7 @@ priv fn sharing_rows(task: OrganizationTask, scope: ShareScope, document_name: s
     let doc = task.document
     let result = OrganizationResult {}
     let detail = if all { "워크스페이스 전체 공유" } else { "문서 공유" }
-    result.rows.push(PanelRow { title: name.clone(), detail })
+    result.rows.push(PanelRow { title: name.clone(), detail: detail.clone() })
     if all {
         result.rows.push(PanelRow { title: "문서 공유 보기", op: .Refresh })
     } else {
@@ -27,9 +34,17 @@ priv fn sharing_rows(task: OrganizationTask, scope: ShareScope, document_name: s
         if share_read_only(member) || member.userID == task.api.user || !task.organize { continue }
         let grant = ShareGrant { scope: scope.clone(), member: member.clone() }
         let id = organization_key(mut result, OrganizationAction { kind: "grant", grant: .Some(move grant) })
-        let title = if member.role == "viewer" { "편집 허용…" } else { "보기로 변경…" }
-        result.rows.push(PanelRow { title, detail: member.email.clone(), op: .ChangeAccess, a: value_arg(id) })
-        result.rows.push(PanelRow { title: "공유 해제…", detail: member.email.clone(), op: .Unshare, a: value_arg(id) })
+        let role = collaboration_title(member.role)
+        let next = if member.role == "viewer" { "편집 가능" } else { "보기 전용" }
+        for op in [CommandOp.ChangeAccess, CommandOp.Unshare] {
+            let impact = if op == .ChangeAccess { "$role → $next" } else { "$role → 공유 해제" }
+            let confirmation = AccessConfirmation {
+                scope: "$detail · $name", impact: impact.clone(), member: member.email.clone()
+            }
+            result.rows.push(PanelRow {
+                title: "$impact…", detail: member.email.clone(), op, a: value_arg(id), confirmation: .Some(move confirmation)
+            })
+        }
     }
     result
 }

@@ -2,6 +2,7 @@ namespace outline
 
 test "transfer sheet pins scope and impact, keeps review rows inert and tabs from cancel to the keyed controls" {
     let s = shell_fixture()
+    s.theme.style = .Desk
     s.sidebar = 23
     s.rows = [
         PanelRow { title: "워크스페이스  ›  공유  ›  기획", detail: "팀 전원이 편집할 수 있어요" },

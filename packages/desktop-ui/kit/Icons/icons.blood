@@ -1,0 +1,112 @@
+namespace deskui
+
+/// UI3 artboards retain their optical insets. DownSmall is for disclosures,
+/// while ChevronDown and ChevronUp use the full 24pt dropdown slot.
+@derive(Copy, Eq)
+pub enum Icon {
+    Check, Mixed, DownSmall, RightSmall, Component, ComponentSet, Kit, Adjust,
+    Boolean, Number, More, Plus, Close, Person, Page, Folder, Help, Info,
+    Warning, Link, Frame, Text, Rectangle, Image, Star, Home, Desktop, Branch,
+    DragHandle, Refresh, Approved, Locked, Unlocked, Visible, Hidden,
+    ChevronUp, ChevronDown, Search, Settings, Sidebar, People, Keyboard,
+    Comment, Bell, Trash, Pencil, List, Table, Command, Copy, Filter, Hand,
+    Move, Grid, CloseFilled, Back, Forward, LinkLarge, MoreLarge, StarLarge,
+    PlusLarge, FolderLarge, PageLarge, ComponentLarge,
+    StarSmall, SettingsSmall, ApprovedLarge, PencilSmall, SearchSmall, CommentSmall,
+    Bold, Italic, StrikeThrough, CodeSnippet, NumberList, CodeBlockSmall
+}
+
+pub fn Icon.side(kind: Icon) -> f32 {
+    match kind {
+        .ChevronUp | .ChevronDown | .Search | .Settings | .Sidebar | .People |
+        .Keyboard | .Comment | .Bell | .Trash | .Pencil | .List | .Table |
+        .Command | .Copy | .Filter | .Hand | .Move | .Grid | .CloseFilled |
+        .Back | .Forward | .LinkLarge | .MoreLarge | .StarLarge | .PlusLarge |
+        .FolderLarge | .PageLarge | .ComponentLarge | .StarSmall | .SettingsSmall |
+        .ApprovedLarge | .PencilSmall | .SearchSmall | .CommentSmall |
+        .Bold | .Italic | .StrikeThrough | .CodeSnippet | .NumberList | .CodeBlockSmall => 24.0
+        _ => 16.0
+    }
+}
+
+/// The second name is a usable system symbol when no UI3 mask is installed.
+pub fn Icon.names(kind: Icon) -> (str, str) {
+    match kind {
+        .Check => ("icon.16.check", "checkmark")
+        .Mixed => ("icon.16.mixed", "minus")
+        .DownSmall => ("icon.16.chevron.down", "chevron.down")
+        .RightSmall => ("icon.16.chevron.right", "chevron.right")
+        .Component => ("icon.16.component", "square.grid.2x2")
+        .ComponentSet => ("icon.16.component.set", "square.stack.3d.up")
+        .Kit => ("icon.16.ui.kit", "square.stack.3d.up.fill")
+        .Adjust => ("icon.16.adjust", "slider.horizontal.3")
+        .Boolean => ("icon.16.boolean", "switch.2")
+        .Number => ("icon.16.number", "number")
+        .More => ("icon.16.more", "ellipsis")
+        .Plus => ("icon.16.plus", "plus")
+        .Close => ("icon.16.close", "xmark")
+        .Person => ("icon.16.person", "person.fill")
+        .Page => ("icon.16.page", "doc.text")
+        .Folder => ("icon.16.folder", "folder")
+        .Help => ("icon.16.help", "questionmark.circle")
+        .Info => ("icon.16.info", "info.circle")
+        .Warning => ("icon.16.warning", "exclamationmark.triangle")
+        .Link => ("icon.16.link", "link")
+        .Frame => ("icon.16.frame", "number.square")
+        .Text => ("icon.16.text", "textformat")
+        .Rectangle => ("icon.16.rectangle", "rectangle")
+        .Image => ("icon.16.image", "photo")
+        .Star => ("icon.16.star", "star")
+        .Home => ("icon.16.home", "house")
+        .Desktop => ("icon.16.desktop", "desktopcomputer")
+        .Branch => ("icon.16.branch", "point.3.connected.trianglepath.dotted")
+        .DragHandle => ("icon.16.drag-handle", "line.3.horizontal")
+        .Refresh => ("icon.16.refresh", "arrow.triangle.2.circlepath")
+        .Approved => ("icon.16.approved.checkmark", "checkmark.circle")
+        .Locked => ("icon.16.lock.locked", "lock")
+        .Unlocked => ("icon.16.lock.unlocked", "lock.open")
+        .Visible => ("icon.16.visible", "eye")
+        .Hidden => ("icon.16.hidden", "eye.slash")
+        .ChevronUp => ("icon.24.chevron.up", "chevron.up")
+        .ChevronDown => ("icon.24.chevron.down", "chevron.down")
+        .Search => ("icon.24.search", "magnifyingglass")
+        .Settings => ("icon.24.settings", "gearshape")
+        .Sidebar => ("icon.24.sidebar.open", "sidebar.left")
+        .People => ("icon.24.people.small", "person.2")
+        .Keyboard => ("icon.24.keyboard.shortcuts.small", "keyboard")
+        .Comment => ("icon.24.comment", "bubble.left")
+        .Bell => ("icon.24.notification.bell.small", "bell")
+        .Trash => ("icon.24.trash", "trash")
+        .Pencil => ("icon.24.pencil", "pencil")
+        .List => ("icon.24.list-view", "list.bullet")
+        .Table => ("icon.24.table", "tablecells")
+        .Command => ("icon.24.command", "command")
+        .Copy => ("icon.24.copy.small", "doc.on.doc")
+        .Filter => ("icon.24.filter", "line.3.horizontal.decrease.circle")
+        .Hand => ("icon.24.hand", "hand.point.up.left")
+        .Move => ("icon.24.move", "cursorarrow")
+        .Grid => ("icon.24.grid-view", "square.grid.2x2")
+        .CloseFilled => ("icon.24.close.filled", "xmark.circle.fill")
+        .Back => ("icon.24.navigate.back", "chevron.left")
+        .Forward => ("icon.24.navigate.forward", "chevron.right")
+        .LinkLarge => ("icon.24.link", "link")
+        .MoreLarge => ("icon.24.more", "ellipsis")
+        .StarLarge => ("icon.24.star", "star")
+        .PlusLarge => ("icon.24.plus", "plus")
+        .FolderLarge => ("icon.24.folder", "folder")
+        .PageLarge => ("icon.24.page", "doc.text")
+        .ComponentLarge => ("icon.24.component", "square.grid.2x2")
+        .StarSmall => ("icon.24.star.small", "star")
+        .SettingsSmall => ("icon.24.settings.small", "gearshape")
+        .ApprovedLarge => ("icon.24.approved.checkmark", "checkmark.circle")
+        .PencilSmall => ("icon.24.pencil.small", "pencil")
+        .SearchSmall => ("icon.24.search.small", "magnifyingglass")
+        .CommentSmall => ("icon.24.comment.small", "bubble.left")
+        .Bold => ("icon.24.bold", "bold")
+        .Italic => ("icon.24.italic", "italic")
+        .StrikeThrough => ("icon.24.strike-through-false", "strikethrough")
+        .CodeSnippet => ("icon.24.codeSnippet", "chevron.left.forwardslash.chevron.right")
+        .NumberList => ("icon.24.number-list", "list.number")
+        .CodeBlockSmall => ("icon.24.code-block.small", "curlybraces.square")
+    }
+}

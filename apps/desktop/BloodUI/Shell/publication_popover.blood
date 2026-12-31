@@ -1,0 +1,48 @@
+namespace outline
+
+priv fn publication_origin(f: ShellFrame, s: Shell, width: f64) -> Box {
+    if f.publication_anchor is .Some(button) { return button }
+    for pane in f.panes {
+        if pane.id == s.active { return area(pane.rect.x + pane.rect.w - 6.0, pane.rect.y, 0.0, 0.0) }
+    }
+    area(width - 8.0, TITLE_BAR_HEIGHT, 0.0, 0.0)
+}
+
+priv fn publication_bounds(s: Shell, anchor: Box, width: f64, height: f64) -> Box {
+    let margin = 8.0
+    let gap = 6.0
+    let w = 388.0
+    let below = anchor.y + anchor.h + gap
+    let right = std.f64.clamp(anchor.x + anchor.w - w, margin, width - margin - w)
+    let bottom = height - margin
+    let desired = 248.0f64
+    let minimum = desired
+    if !publication_input(s.field) {
+        desired = 46.0
+        for row in s.rows {
+            desired += panel_row_height(row)
+            if desired >= 560.0 { break }
+        }
+        desired = std.f64.clamp(desired, 46.0 + PANEL_ROW_HEIGHT, 560.0)
+        minimum = std.f64.min(desired, 46.0 + 2.0 * PANEL_DETAIL_HEIGHT)
+    }
+    if bottom - below >= minimum {
+        return area(right, below, w, std.f64.min(desired, bottom - below))
+    }
+    // Even the leftmost 260 pt pane leaves 214 pt for the form.
+    let left_width = std.f64.min(w, anchor.x - gap - margin)
+    let h = std.f64.min(desired, bottom - TITLE_BAR_HEIGHT)
+    let y = std.f64.clamp(anchor.y, TITLE_BAR_HEIGHT, bottom - h)
+    area(anchor.x - gap - left_width, y, left_width, h)
+}
+
+priv fn draw_publication_popover(mut f: ShellFrame, s: Shell, rect: Box) {
+    f.panel_limits[0] = 0
+    detail_header(mut f, rect, "웹 게시")
+    let body = area(rect.x, rect.y + 38.0, rect.w, rect.h - 38.0)
+    if publication_input(s.field) {
+        publication_form(mut f, s, body)
+        return
+    }
+    panel_list(mut f, s, area(body.x, body.y + 4.0, body.w, body.h - 8.0), s.rows, s.sidebar)
+}

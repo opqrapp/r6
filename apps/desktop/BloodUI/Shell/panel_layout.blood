@@ -2,7 +2,7 @@ namespace outline
 
 // One grid for docked tools and search. Keep drawing,
 // hit testing and pagination in the same coordinate system.
-priv const DEFAULT_SPACE_WIDTH: f64 = 232.0
+priv const DEFAULT_SPACE_WIDTH: f64 = 240.0
 priv const TITLE_BAR_HEIGHT: f64 = 40.0
 priv const PANEL_HEADER_HEIGHT: f64 = 32.0
 priv const PANEL_ROW_HEIGHT: f64 = 26.0
@@ -17,6 +17,70 @@ priv const PANEL_META_SIZE: f64 = 11.0
 // Only the top right panel shares the tab strip. Prompts push both columns down.
 priv fn panel_header_height(y: f64) -> f64 {
     if y == 0.0 { TITLE_BAR_HEIGHT } else { PANEL_HEADER_HEIGHT }
+}
+
+// The UI3 navigation grid is independent of search notices and multi-line cards.
+priv fn ui3_navigation(style: deskui.ThemeStyle, mode: u64) -> bool {
+    if style != .Figma { return false }
+    match dock_tool(mode) {
+        .Explorer | .Favorites | .Settings => true
+        _ => false
+    }
+}
+
+priv fn navigation_header_height(style: deskui.ThemeStyle, mode: u64, y: f64) -> f64 {
+    if ui3_navigation(style, mode) { TITLE_BAR_HEIGHT } else { panel_header_height(y) }
+}
+
+priv fn navigation_height(style: deskui.ThemeStyle, standard: f64 = PANEL_ROW_HEIGHT) -> f64 {
+    if style == .Figma { 32.0 } else { standard }
+}
+
+priv fn navigation_inset(style: deskui.ThemeStyle) -> f64 {
+    if style == .Figma { 8.0 } else { PANEL_INSET }
+}
+
+priv fn navigation_size(style: deskui.ThemeStyle, standard: f64 = PANEL_TITLE_SIZE) -> f64 {
+    if style == .Figma { style.font_size().to_f64() } else { standard }
+}
+
+priv fn navigation_card(mut f: ShellFrame, r: Box, selected: bool) {
+    if f.style != .Figma { document_card(mut f, r, selected, false); return }
+    let face = deskui.selection_face(f.style, selected, contact(f, r))
+    draw_face(mut f, tree_surface(f.style, r), face)
+}
+
+// Spend only the extra width of a UI3 default column when it would cost
+// a horizontal split. Never write this temporary size into the archive.
+priv fn fit_navigation_widths(s: Shell, width: f64, a: f64, b: f64) -> (f64, f64) {
+    if s.theme.style != .Figma { return (a, b) }
+    let main = a == DEFAULT_SPACE_WIDTH
+    let other = b == DEFAULT_SPACE_WIDTH
+    if !main && !other { return (a, b) }
+    let leaf = PaneLimits {}
+    let target = leaf.width * 2.0 + 5.0
+    let room = width - a - b
+    let count = (flag(main) + flag(other)).to_f64()
+    let allowance = DEFAULT_SPACE_WIDTH - 232.0
+    let limits = pane_limits(s)
+    let root = limits.lookup(s.root) ?? leaf
+    let deficit = std.f64.max(0.0, std.f64.max(target, root.width) - room)
+    let share = if main && other { std.f64.ceil(deficit * 0.5) } else { deficit }
+    if share > allowance { return (a, b) }
+
+    // Compare actual leaf widths after both columns have rounded their share.
+    if root.width >= target && share < allowance {
+        let bounds = area(0.0, 0.0, room + share * count, root.height)
+        let current = split_frames(s, bounds, limits)
+        let prior = split_frames(s, Box { w: room + allowance * count, ..bounds }, limits)
+        for i in 0..current.len() {
+            if current[i].divider.is_none() && current[i].rect.w < target && prior[i].rect.w >= target {
+                share = allowance
+                break
+            }
+        }
+    }
+    (if main { a - share } else { a }, if other { b - share } else { b })
 }
 
 priv fn document_title_box(r: Box) -> Box {
@@ -42,15 +106,17 @@ priv fn document_card(mut f: ShellFrame, r: Box, selected: bool, current: bool) 
     }
 }
 
-priv fn panel_heading(mut f: ShellFrame, r: Box, end: f64, icon: str, title: str) {
+priv fn panel_heading(mut f: ShellFrame, r: Box, end: f64, icon: str, title: str, navigation: bool) {
     let y = r.y + (r.h - 24.0) * 0.5
-    let box = area(r.x + PANEL_INSET, y, 24.0, 24.0)
+    let inset = if navigation { navigation_inset(f.style) } else { PANEL_INSET }
+    let box = area(r.x + inset, y, 24.0, 24.0)
     let x = r.x + PANEL_TEXT_X
     if !icon.is_empty() {
         symbol(mut f, box, icon, 14.0, BROWSE_NOTE)
         x = box.x + box.w + 4.0
     }
     if !title.is_empty() && end > x + 4.0 {
-        caption(mut f, area(x, y, end - x - 4.0, box.h), title, PANEL_TITLE_SIZE, BROWSE_INK, true, false)
+        let size = if navigation { navigation_size(f.style) } else { PANEL_TITLE_SIZE }
+        caption(mut f, area(x, y, end - x - 4.0, box.h), title, size, BROWSE_INK, true, false)
     }
 }

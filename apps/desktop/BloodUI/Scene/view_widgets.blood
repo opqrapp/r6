@@ -69,13 +69,19 @@ priv fn widget_caption(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: Fram
     let ink = s.color ?? ui.Color.clear()
     let rgb = view_rgb(ink)
     let center = cmd.widget is .Button || cmd.widget is .Keycap || cmd.widget is .Count
-    if cmd.widget is .Button { selected } {
-        if selected { rgb = frame_rgb(colors, cmd.color) }
+    if cmd.widget is .Button { kind, selected } {
+        if selected && colors.figma && (kind == .Ghost || kind == .Secondary) {
+            rgb = frame_rgb(colors, BROWSE_SELECTED)
+        } else if selected && !colors.figma { rgb = frame_rgb(colors, cmd.color) }
     }
     let size = std.f64.min(s.font.effective_pt().to_f64(), r.h)
     let left = s.pad.left.to_f64()
     let right = s.pad.right.to_f64()
     let face = if s.font.face == ui.FACE_MONO { 4u64 } else if s.font.face == ui.FACE_MEDIUM { 14u64 } else { 0u64 }
+    if colors.figma {
+        let family = deskui.Theme.Figma { dark: colors.dark, inter: true }
+        if s.font.face != ui.FACE_MONO { face = family.fig_font(s.font.face).to_u64() }
+    }
     let required = Surface.label_width(canvas, size, face, bytes)
     if center {
         // Release padding first. Optical sizing can change the width after a resize.

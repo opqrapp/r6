@@ -95,10 +95,21 @@ priv fn nav_link(mut v: ui.View<Msg>, page: Page, selected: bool, theme: deskui.
         v.on_click(.Navigate { page })
         v.describe_label(key)
         v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.system_symbol("icon", page.icon(), 18.0, if figma { 12.0 } else { 14.0 }, 1u8, .Color { color: icon })
+        if figma {
+            let slot = ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(24.0, 24.0) }
+            v.row("icon", slot) { mut v =>
+                if page.ui3_icon() is .Some(kind) {
+                    deskui.icon(mut v, "glyph", kind, theme, icon)
+                } else {
+                    v.system_symbol("glyph", page.icon(), 18.0, 12.0, 1u8, .Color { color: icon })
+                }
+            }
+        } else {
+            v.system_symbol("icon", page.icon(), 18.0, 14.0, 1u8, .Color { color: icon })
+        }
         v.decorative()
         let face = if mac { ui.FACE_REGULAR } else if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
-        label(mut v, "title", key, if figma { 12.0 } else { 13.0 }, ink, face)
+        label(mut v, "title", key, if figma { 11.0 } else { 13.0 }, ink, theme.fig_font(face))
         v.decorative()
     }
 }
@@ -119,11 +130,15 @@ fn sidebar(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
                 style: mark, w: size, h: size, justify: .Center, align: .Center
             }) { mut v =>
                 let color = if figma { p.surface } else { p.on_accent }
-                v.system_symbol("layers", "square.stack.3d.up.fill", if figma { 16.0 } else { 21.0 },
-                    if figma { 12.0 } else { 17.0 }, 1u8, .Color { color })
+                if figma {
+                    deskui.icon(mut v, "layers", .Kit, s.theme, color)
+                } else {
+                    v.system_symbol("layers", "square.stack.3d.up.fill", 21.0, 17.0, 1u8, .Color { color })
+                }
                 v.decorative()
             }
-            label(mut v, "name", "Desk UI", if figma { 14.0 } else { 19.0 }, p.ink, ui.FACE_BOLD)
+            label(mut v, "name", "Desk UI", if figma { 14.0 } else { 19.0 }, p.ink,
+                if figma { s.theme.fig_font(ui.FACE_SEMIBOLD) } else { ui.FACE_BOLD })
         }
         v.spacer("top", .Fill, .Fixed(if figma { 12.0 } else { 20.0 }))
         v.row("filter", ui.Box.row(6.0)) { mut v =>
@@ -136,7 +151,7 @@ fn sidebar(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
         let query = s.search.value
         let count = result_count(query)
         v.row("heading", ui.Box { pad: ui.Insets.xy(10.0, 12.0) }) { mut v =>
-            label(mut v, "label", "컴포넌트  ${count}", 12.0, p.muted, ui.FACE_SEMIBOLD)
+            label(mut v, "label", "컴포넌트  ${count}", if figma { 11.0 } else { 12.0 }, p.muted, s.theme.fig_font(ui.FACE_SEMIBOLD))
         }
         v.scroll("links", ui.Box.fill()) { mut v =>
             if count == 0 {

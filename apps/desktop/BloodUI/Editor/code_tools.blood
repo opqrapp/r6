@@ -50,7 +50,7 @@ priv fn code_tool_at(line: Fragment, width: f64, x: f64, y: f64, writable: bool)
     .Some(action)
 }
 
-priv fn draw_code_header(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64) {
+priv fn draw_code_header(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64, style: deskui.ThemeStyle) {
     let w = std.f64.max(1.0, width - EDITOR_INSET - line.gutter.left)
     let rect = area(line.gutter.left, y - CODE_HEADER, w, CODE_HEADER + 7.0)
     out.push(Draw { rect, radius: 7.0, color: BLOCK_SURFACE, body: true })
@@ -59,7 +59,8 @@ priv fn draw_code_header(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64)
     if lang.w > 0.0 {
         out.push(Draw {
             rect: area(lang.x + 6.0, lang.y + 17.5, lang.w - 24.0, 0.0),
-            text: line.header.clone(), size: 12.0, face: 14, color: BLOCK_SECONDARY, body: true
+            text: line.header.clone(), size: navigation_size(style, 12.0), face: hint_face(style),
+            color: BLOCK_SECONDARY, body: true
         })
         out.push(Draw {
             rect: area(lang.x + lang.w - 15.0, lang.y + 8.0, 10.0, 10.0),

@@ -6,34 +6,37 @@ pub fn switch<Msg>(
 ) {
     let p = theme.palette()
     let size = switch_size(theme.style())
+    let figma = theme.is_figma()
     v.stack(key, ui.Box { h: theme.control_height(40.0) }) { mut v =>
         let owner = v.scope_id().child("action")
         let action = v.style(ui.Style {
-            font: ui.Font.sized(theme.control_type(), theme.control_face())
+            font: theme.control_font(ui.Font.sized(theme.control_type(), theme.control_face()))
             color: .Some(p.ink)
             bg: .Some(ui.Color.clear())
-            hover_bg: if theme.is_figma() { .Some(p.bg) } else { .None }
-            radius: if theme.is_figma() { RADIUS_SM } else { 0.0 }
-            pad: ui.Insets { left: 0.0, top: 0.0, right: size.w + SPACE_MD, bottom: 0.0 }
+            hover_bg: if figma { .Some(p.bg) } else { .None }
+            radius: if figma { FIGMA_RADIUS } else { 0.0 }
+            pad: if figma { theme.label_insets(size.w + SPACE_SM, 0.0) }
+                 else { ui.Insets { left: 0.0, top: 0.0, right: size.w + SPACE_MD, bottom: 0.0 } }
         })
         v.button_box("action", label, .Fill, .Fill, action, move msg)
         v.describe_switch(checked)
         v.row("overlay", ui.Box { h: .Fill, align: .Center }) { mut v =>
             v.decorative()
-            v.spacer("lead", .Fill, .Fill)
+            if !figma { v.spacer("lead", .Fill, .Fill) }
             let mac = theme.is_mac()
             let target: f32 = if checked { 1.0 } else { 0.0 }
             let t = if mac { ui.clamp01(v.spring("position", target, motion.SNAP)) } else { target }
             let knob = size.thumb(t)
             let color = if mac { ui.Color.mix_srgb(p.border, p.accent, t) }
                 else if checked { theme.focus_color() }
-                else if theme.is_figma() && theme.is_dark() { ui.Color.mix_srgb(p.surface, p.ink, 0.38) }
+                else if figma { p.border }
                 else { p.muted }
+            let contrast = theme is .Figma { increase_contrast: true }
             let track = v.style(ui.Style {
                 corners: .Capsule
                 bg: .Some(color)
-                border_w: if mac { 0.5 } else { 0.0 }
-                border: .Some(p.ink.with_alpha(0.12))
+                border_w: if contrast { 1.0 } else if mac { 0.5 } else { 0.0 }
+                border: .Some(if contrast { p.ink } else { p.ink.with_alpha(0.12) })
                 pad: ui.Insets { left: knob.x, top: knob.y, right: size.w - knob.x - knob.w, bottom: knob.y }
                 focus_for: owner
             })

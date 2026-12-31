@@ -34,22 +34,24 @@ priv fn document_search_row(mut f: ShellFrame, row: PanelRow, r: Box, selected: 
     let heading = if title_hit { passage.clone() } else { e.heading.clone() }
     let sample = if title_hit { e.sample.clone() } else { passage.clone() }
     let meta = if sample.is_empty() { body } else { document_meta_box(r) }
+    let meta_ink = if f.style == .Figma && selected { BROWSE_SELECTED_NOTE } else { BROWSE_META }
+    let note = if f.style == .Figma && selected { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }
     let ink = if selected { BROWSE_SELECTED } else { BROWSE_INK }
     if measured {
         let line = if title_hit { label } else { body }
         find_highlights(mut f, line, e.marks)
     }
-    caption(mut f, label, heading, PANEL_TITLE_SIZE, ink, true, false)
-    caption(mut f, body, sample, PANEL_BODY_SIZE, BROWSE_NOTE, false, false)
+    caption(mut f, label, heading, navigation_size(f.style), ink, true, false)
+    caption(mut f, body, sample, navigation_size(f.style, PANEL_BODY_SIZE), note, false, false)
     let icon = if row.op == .OpenFile || e.kind == 2 || e.kind == 3 { find_icon(row) } else { e.icon.clone() }
     let offset = if icon.is_empty() { 0.0 } else { 16.0 }
     if !icon.is_empty() { symbol(mut f, area(meta.x, meta.y, 12.0, meta.h), icon, 11.0, BROWSE_META) }
     let number = if measured { e.number } else { 0.0 }
     let path_box = area(meta.x + offset, meta.y, meta.w - offset - number, meta.h)
-    caption(mut f, path_box, path, PANEL_META_SIZE, BROWSE_META, false, false)
+    caption(mut f, path_box, path, PANEL_META_SIZE, meta_ink, false, false)
     if number > 0.0 {
         let counter = area(meta.x + meta.w - number, meta.y, number, meta.h)
-        caption(mut f, counter, e.ordinal, PANEL_META_SIZE, BROWSE_META, false, false)
+        caption(mut f, counter, e.ordinal, PANEL_META_SIZE, meta_ink, false, false)
     }
     let hit = Hit { rect: r, op: row.op, a: row.a, b: row.b }
     part(mut f, hit, "$heading $sample $path", LIST_ITEM, selected, true)

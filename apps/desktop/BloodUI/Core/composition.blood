@@ -171,7 +171,7 @@ priv fn input_event(mut s: Input, op: CommandOp, a: u64, b: u64, c: u64, d: u64,
     }
     if !finish_mark(mut s) { return false }
     match op {
-        .Newline => return_key(mut s)
+        .Newline => return_key(mut s, direction)
         .FoldRow => toggle_fold(mut s, a)
         .ChangeIndent => change_indent(mut s, direction == .IncreaseIndent)
         .Move => navigate(mut s, direction, option)

@@ -1,4 +1,5 @@
 #import "HGSymbols.h"
+#import "../../../../packages/desktop-ui/Resources/DeskUIIconMask.h"
 #import <CoreText/CoreText.h>
 
 extern NSFont *HGCaptionFont(double size, uint64_t face);
@@ -6,6 +7,7 @@ extern NSFont *HGCaptionFont(double size, uint64_t face);
 @implementation HGSymbols {
     UiMetal *_renderer;
     NSMutableDictionary<NSString *, NSNumber *> *_textures;
+    NSMutableDictionary<NSString *, NSNumber *> *_ui3;
     NSMutableDictionary<NSString *, NSNumber *> *_titles;
     NSMutableSet<NSString *> *_used;
 }
@@ -15,6 +17,7 @@ extern NSFont *HGCaptionFont(double size, uint64_t face);
     if (self) {
         _renderer = renderer;
         _textures = [NSMutableDictionary dictionary];
+        _ui3 = [NSMutableDictionary dictionary];
         _titles = [NSMutableDictionary dictionary];
         _used = [NSMutableSet set];
     }
@@ -24,6 +27,20 @@ extern NSFont *HGCaptionFont(double size, uint64_t face);
 // At most 64 system symbols at 48x48. Keep their coverage only, so changing
 // appearance, accent or focus never invalidates a texture or recolors a file.
 - (uint32_t)textureFor:(NSString *)name {
+    // The finite UI3 collection never consumes a slot in the system-symbol cache.
+    if ([name hasPrefix:@"icon."]) {
+        NSNumber *cached = _ui3[name];
+        if (cached) return cached.unsignedIntValue;
+        uint8_t pixels[48 * 48 * 4];
+        size_t side = DeskUIIconMask(name, 0xffffff, pixels, sizeof(pixels));
+        if (side) {
+            uint32_t id = ui_metal_upload_image(_renderer, 0, pixels, side * side * 4, (uint32_t)side, (uint32_t)side);
+            if (id) {
+                _ui3[name] = @(id);
+                return id;
+            }
+        }
+    }
     NSNumber *cached = _textures[name];
     if (cached) return cached.unsignedIntValue;
     if (_textures.count >= 64) return 0;

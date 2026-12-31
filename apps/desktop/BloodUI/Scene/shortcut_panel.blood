@@ -2,6 +2,7 @@ namespace outline
 
 // The dock owns layout and visibility. Only filter and editing state are window-local.
 priv struct ShortcutPanel {
+    titles: Map<u64, ShortcutTitle> = Map.new<u64, ShortcutTitle>()
     list_focus: bool = false
     cursor: u64 = 0
     offset: u64 = 0

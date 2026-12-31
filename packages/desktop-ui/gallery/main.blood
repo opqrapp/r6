@@ -143,7 +143,7 @@ fn on_host(
 fn show_gallery() -> u8 needs { ui.WindowHost, AppearanceHost } {
     let width: f32 = 980.0
     let height: f32 = 740.0
-    let settings = deskui.ThemeSettings { style: .MacOS }
+    let settings = deskui.ThemeSettings { style: .Figma }
     let system = read_system(settings)
     let state = State { settings, system, theme: settings.resolve(system) }
     let window = ui.Window.open(width, height, "Desk UI",

@@ -29,7 +29,7 @@ priv fn rail_button(mut f: ShellFrame, r: Box, s: Shell, mode: u64, name: str, s
     let muted = if f.style != .Desk { SECONDARY } else { SYNTAX_PAIR | (0x585655u64 << 24) | 0xb5b3af }
     let enabled = mode != 4 || explorer_library(s) || s.invitation_count != 0
     let ink = if enabled && over_control(f, r) { INK } else if selected { secondary } else { muted }
-    symbol(mut f, r, icon, 16.0, ink)
+    symbol(mut f, r, icon, 16.0, ink, .Tool)
     if !enabled { f.draws[f.draws.len() - 1].opacity = 0.45 }
     if selected { fill_shell(mut f, area(r.x + 9.0, r.y + 25.0, 12.0, 1.0), SECONDARY, 0.0) }
     if mode == 4 { badge(mut f, r, s.invitation_count, true) }

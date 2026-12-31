@@ -1,0 +1,146 @@
+namespace outline
+
+test "UI3 collaboration wraps a failed comment without losing its final line or the retry command" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        s.sidebar = sidebar_tool(.Comments)
+        let text = "첫 줄\n한글로 작성한 두 번째 줄을 👩🏽‍💻와 함께 빠짐없이 표시합니다.\n마지막 문장"
+        let message = PanelRow { title: text.clone(), detail: "나 · 전송 실패",
+                                 comment: .Some(DiscussionLabel { author: "나", failed: true }) }
+        let .Ok(copy) = try std.json.decode<PanelRow>(std.json.encode(message)) else { assert false; return }
+        s.rows = [copy, PanelRow { title: "전송 다시 시도", op: .RetryComment }]
+        let body = area(0.0, 40.0, 180.0, 80.0)
+        for i in 0..s.rows.len() { measure_panel_row(mut s.rows[i], body.w - 32.0, .Some(.Comments)) }
+        let lines = s.rows[0].content.lines
+        assert lines.len() >= 6 && lines[0].value == "나"
+        assert lines[lines.len() - 2].value == "마지막 문장" && lines[lines.len() - 1].role == .Failure
+        let f = ShellFrame {}
+        panel_list(mut f, s, body, s.rows, s.sidebar)
+        assert f.panel_limits[0] > 0 && f.hits.is_empty()
+        s.offset = f.panel_limits[0]
+        let last = ShellFrame {}
+        panel_list(mut last, s, body, s.rows, s.sidebar)
+        assert last.hits.len() == 1 && last.hits[0].op == .RetryComment
+        assert s.rows[0].title == text && s.rows[0].detail == "나 · 전송 실패"
+        for line in lines {
+            assert search_width(line.value, 11.0, caption_weight(.Figma, line.role == .Heading)) <= body.w - 32.0
+        }
+    }
+}
+
+test "UI3 collaboration keeps the conversation key and unread dot through measured inbox layout" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        s.inbox = [PanelRow { title: "● 기획", detail: "짧은 글", op: .OpenThread, a: .Value(27),
+                              comment: .Some(DiscussionLabel { author: "작성자", unread: true }) }]
+        focus_tool(mut s, sidebar_tool(.Inbox))
+        let first = shell_frame(s, 960.0, 580.0)
+        prepare_panel_text(mut s, first)
+        let frame = shell_frame(s, 960.0, 580.0)
+        let card = tree_row(frame, .OpenThread, 27)
+        assert card.h == 64.0 && s.inbox[0].content.unread
+        let .Some(hit) = shell_hit(frame, card.x + 12.0, card.y + 45.0) else { assert false; return }
+        assert hit.op == .OpenThread && hit.a == .Value(27)
+        assert s.inbox[0].title == "● 기획" && s.inbox[0].content.lines[1].value == "기획"
+    }
+}
+
+test "UI3 collaboration keeps account commands dark and profile confirmation on the panel surface" {
+    let s = shell_fixture()
+    s.catalog.account = "first@example.invalid"
+    s.catalog.badge = AccountBadge { key: "a", name: "이름", initial: "이" }
+    for page in [CommandArg.AccountMenu, .AccountAppearance, .AccountBack, .EditProfile, .AccountBack, .ConfirmLogout] {
+        assert account_page(mut s, page)
+        let frame = shell_frame(s, 960.0, 580.0)
+        let menu = s.account_menu == 1 || s.account_menu == 2
+        let surface = for d in frame.draws {
+            if d.floating && d.widget is .Popover { break d.color }
+        } else { 0u64 }
+        assert surface == (if menu { UI3_MENU_SURFACE } else { POPOVER })
+        if menu { assert frame.parts[1].h == 24.0 }
+    }
+}
+
+test "UI3 collaboration uses 24 point controls and keeps the workspace error row" {
+    let s = tree_shell_fixture()
+    assert open_workspace_form(mut s, workspace_form_fixture(), 0)
+    s.name_error = "다른 이름을 사용하세요."
+    s.target = 82
+    s.query = "기획"
+    let frame = shell_frame(s, 960.0, 580.0)
+    let .Some(rect) = frame.side else { assert false; return }
+    let .Some(field) = frame.field else { assert false; return }
+    let owner = tree_row(frame, .WorkspaceOwner, 0)
+    let save = tree_row(frame, .Submit, 0)
+    assert rect.h == 208.0 && owner.h == 24.0 && save.h == 24.0
+    assert field.x == owner.x + 10.0 && owner.y + owner.h < save.y
+}
+
+test "UI3 collaboration login feedback bounds long provider errors and preserves the brand slot" {
+    provide { GlyphMeasure } {
+        let text = ""
+        for _ in 0..36 { text.push("본문👩🏽‍💻긴오류") }
+        let feedback = login_feedback(text, .Figma)
+        assert feedback.len() == 4 && feedback[3].ends_with("…")
+        for line in feedback { assert search_width(line, 11.0, caption_weight(.Figma, false)) <= 352.0 }
+        let app = empty_editor()
+        app.width = 424.0
+        app.height = 262.0
+        app.login = .Some(LoginPrompt { subtitle: "로그인", branded: true, failed: true, feedback })
+        let frame = entry_frame(app)
+        assert frame.parts[0].h == 44.0 && frame.parts[0].w == 188.0
+        for draw in frame.draws {
+            if draw.clip is .Some(r) { assert r.y + r.h <= app.height }
+        }
+    }
+}
+
+test "UI3 collaboration separates share role, current grant, removal and the email confirmation" {
+    provide { GlyphMeasure } {
+        let task = OrganizationTask {
+            api: AccountAPI {}, workspace: "space", space_name: "전시", document: 4, org: "org", organize: true,
+            query: PanelRequest { window: 1, panel: .Sharing, command: .Idle, target: 0, text: "", ranges: [] }
+        }
+        let email = "very.long.collaboration.address@example.invalid"
+        let member = ShareMember { userID: "someone", email: email.clone(), role: "viewer" }
+        let result = sharing_rows(task, ShareScope { workspace: "space", document: "doc" }, "작품", [member])
+        let s = shell_fixture()
+        s.sidebar = sidebar_tool(.Sharing)
+        s.rows = move result.rows
+        let body = area(0.0, 40.0, 180.0, 720.0)
+        for i in 0..s.rows.len() { measure_panel_row(mut s.rows[i], body.w - 32.0, .Some(.Sharing)) }
+        s.field = .ShareRead
+        let f = ShellFrame {}
+        panel_list(mut f, s, body, s.rows, s.sidebar)
+        let choices = 0u64
+        for p in f.parts {
+            if p.role != RADIO { continue }
+            assert p.selected == (p.op == .ShareRead)
+            choices += 1
+        }
+        assert choices == 2
+        let change = s.rows[s.rows.len() - 2]
+        let revoke = s.rows[s.rows.len() - 1]
+        assert change.op == .ChangeAccess && revoke.op == .Unshare
+        assert change.title == "보기 전용 → 편집 가능…" && revoke.title == "보기 전용 → 공유 해제…"
+        let id = arg_value(change.a)
+        start_prompt(mut s, .ChangeAccess, id, prompt_title(.ChangeAccess), "")
+        assert s.prompt.contains("보기 전용 → 편집 가능") && s.prompt.contains(email)
+        assert s.query.is_empty() && s.target == id
+    }
+}
+
+test "UI3 collaboration transfer actions and warnings share a 32 point review grid" {
+    let s = shell_fixture()
+    s.sidebar = 23
+    s.rows = [
+        PanelRow { title: "기획  ›  새 문서", detail: "팀에 공개" },
+        PanelRow { title: "경고", b: .Value(4) },
+        PanelRow { title: "연결 포함", op: .MoveSpace, a: .Value(7) },
+        PanelRow { title: "이동", detail: "원본이 제거됩니다.", op: .ConfirmMove, a: .Value(8) }
+    ]
+    let frame = shell_frame(s, 640.0, 300.0)
+    assert tree_row(frame, .ConfirmMove, 8).h == 24.0
+    assert tree_row(frame, .MoveSpace, 7).h == 32.0
+    assert tree_row(frame, .Dismiss, 0).h == 24.0
+}

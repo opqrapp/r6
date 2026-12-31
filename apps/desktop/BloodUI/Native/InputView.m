@@ -22,6 +22,8 @@ static NSString *plain(id value) {
     NSPoint _startPoint;
     BOOL _tabDrag;
     BOOL _findCompositionKey;
+    BOOL _koreanKey;
+    NSUInteger _hangulEnd;
     __weak HGInputView *_explorerTarget;
 }
 
@@ -39,10 +41,23 @@ static NSString *plain(id value) {
                                     NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingCursorUpdate;
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil]];
     [self observeAppearance];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(inputSourceChanged:)
+        name:NSTextInputContextKeyboardSelectionDidChangeNotification object:nil];
     self.accessibilityElement = YES;
     self.accessibilityRole = NSAccessibilityTextAreaRole;
     self.accessibilityLabel = @"개요 편집기";
     return self;
+}
+
+- (void)inputSourceChanged:(NSNotification *)note {
+    [self clearHangulHint];
+}
+
+- (void)clearHangulHint {
+    _koreanKey = NO;
+    if (!_hangulEnd) return;
+    _hangulEnd = 0;
+    [self paint];
 }
 
 - (uint64_t)handle {
@@ -57,6 +72,16 @@ static NSString *plain(id value) {
     NSAssert(NSThread.isMainThread, @"Only the AppKit thread may dispatch editor events");
     BOOL fromIME = e.op == HGInsert || e.op == HGMark || e.op == HGFinish;
     BOOL viewOnly = e.op == HGDragTick || e.op == HGCompletionTick || e.op == HGBlink || e.op == HGScroll || e.op == HGResize || e.op == HGPoll || e.op == HGAutosave;
+    // Modeless Korean input commits each edit, including replacements of the preceding syllable.
+    // Keep its visual hint local to this view and never expose it as marked text to AppKit.
+    BOOL modeless = _koreanKey && e.op == HGInsert && text.length == 1 &&
+        hg_korean_glyph([text characterAtIndex:0]) && !self.hasMarkedText &&
+        ((e.c == UINT64_MAX && !e.d) || (e.d == 1 && e.c < NSNotFound && e.c + 1 == self.selectedRange.location));
+    if (modeless && _hangulEnd && NSEqualRanges(self.selectedRange, NSMakeRange(_hangulEnd, 0))) {
+        e.a = _hangulEnd;
+    }
+    BOOL continuing = (modeless && e.a) || (e.op == HGMark && text.length && self.hasMarkedText);
+    if (!viewOnly) _hangulEnd = 0;
     if (!viewOnly || e.op == HGScroll || e.op == HGResize) [self dismissControlHint];
     if (!viewOnly && e.op != HGKeyStroke && [self cancelPicture] && (e.op == HGCancel || e.op == HGUndo)) return YES;
     BOOL wasMarked = !viewOnly && !fromIME && self.hasMarkedText;
@@ -75,6 +100,10 @@ static NSString *plain(id value) {
         return NO;
     }
     if (!self.handle) { syncWorkspaceWindows(self, e.op); return NO; }
+    if (ok && modeless) {
+        NSRange caret = self.selectedRange;
+        if (!caret.length && caret.location != NSNotFound) _hangulEnd = caret.location;
+    }
     if (ok && (e.op == HGPalette || e.op == HGKeyStroke) && hg_query(self.handle, HGField) == HGPalette)
         [self refreshPaletteImage];
     if (previous || _explorerTarget) {
@@ -99,7 +128,7 @@ static NSString *plain(id value) {
                  e.op == HGDeleteTo || e.op == HGPaste || e.op == HGNewline;
     [self scheduleCompletionAfterTyping:ok && typed];
     [self paint];
-    [self scheduleBlink];
+    [self scheduleBlinkKeepingDeadline:continuing || (viewOnly && e.op != HGBlink) afterInput:!viewOnly];
     [self updateMenus];
     if (hg_query(self.handle, HGEffect)) [self runEffect];
     syncWorkspaceWindows(self, e.op);
@@ -139,13 +168,17 @@ static NSString *plain(id value) {
     }];
 }
 
-- (void)scheduleBlink {
+- (void)scheduleBlinkKeepingDeadline:(BOOL)keep afterInput:(BOOL)input {
+    uint64_t delay = hg_query(self.handle, HGBlinkDelay);
+    BOOL enabled = delay && delay != UINT64_MAX;
+    if (enabled && keep && _timer.valid) return;
     [_timer invalidate];
     _timer = nil;
-    uint64_t delay = hg_query(self.handle, HGBlinkDelay);
-    if (!delay || delay == UINT64_MAX) return;
+    if (!enabled) return;
+    BOOL composing = self.hasMarkedText || _hangulEnd != 0;
+    NSTimeInterval interval = composing ? delay / 1000.0 : (input ? 1.0 : 0.5);
     __weak HGInputView *weakView = self;
-    _timer = [NSTimer scheduledTimerWithTimeInterval:delay / 1000.0 repeats:NO block:^(__unused NSTimer *timer) {
+    _timer = [NSTimer scheduledTimerWithTimeInterval:interval repeats:NO block:^(__unused NSTimer *timer) {
         [weakView send:(HGEvent){.op = HGBlink} text:nil];
     }];
 }
@@ -159,7 +192,7 @@ static NSString *plain(id value) {
     self.layer.contentsScale = self.window.backingScaleFactor;
     __block BOOL ok;
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-        ok = hg_render(self.handle, (uintptr_t)(__bridge void *)self->_canvas);
+        ok = hg_render_with_hangul(self.handle, (uintptr_t)(__bridge void *)self->_canvas, self->_hangulEnd);
     }];
     [self scheduleMotion];
     return ok;
@@ -271,7 +304,7 @@ static NSString *plain(id value) {
     if (hg_query(self.handle,HGDraggedTab) && (_tabDrag || hypot(p.x - _startPoint.x, p.y - _startPoint.y) >= 4.0)) {
         _tabDrag = YES;
         [self previewTabDrag:event];
-        [NSCursor.closedHandCursor set];
+        [self showPointer:NSCursor.closedHandCursor];
         return;
     }
     HGPointerModifiers modifiers = ((event.modifierFlags & NSEventModifierFlagOption) ? HGPointerOption : 0) |
@@ -327,7 +360,11 @@ static NSString *plain(id value) {
         return;
     }
     // Deletion and Option-Return must reach the current input source first.
+    _koreanKey = !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) &&
+        [self.inputContext.selectedKeyboardInputSource hasPrefix:@"com.apple.inputmethod.Korean."] &&
+        !self.hasMarkedText;
     [self interpretKeyEvents:@[event]];
+    _koreanKey = NO;
 }
 
 - (void)doCommandBySelector:(SEL)selector {
@@ -350,12 +387,14 @@ static NSString *plain(id value) {
 - (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText { return @[]; }
 
 - (void)setMarkedText:(id)value selectedRange:(NSRange)selection replacementRange:(NSRange)range {
+    _koreanKey = NO;
     HGEvent e = {.op = HGMark, .a = offset(selection.location), .b = selection.length,
                  .c = offset(range.location), .d = range.length};
     if (![self send:e text:plain(value)]) NSBeep();
 }
 
 - (void)unmarkText {
+    [self clearHangulHint];
     if (self.hasMarkedText && ![self send:(HGEvent){.op = HGFinish} text:nil]) NSBeep();
 }
 

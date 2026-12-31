@@ -1,11 +1,20 @@
 namespace outline
 
+priv fn hint_padding(style: deskui.ThemeStyle) -> f64 {
+    if style == .Figma { 8.0 } else { 7.0 }
+}
+
+priv fn hint_face(style: deskui.ThemeStyle) -> u64 {
+    if style == .Figma { caption_weight(style, false) } else { 14 }
+}
+
 priv fn reveal_control_hint(mut app: Editor, x: f64, y: f64) -> bool needs { GlyphMeasure } {
     if !app.focused || !app.ready || app.locked || app.switching || app.shell.menu.mode != .Idle { return false }
     let p: view ControlPointer = app.shell.pointer
     let .Some(hit) = p.target else { return false }
     if p.down || p.help.is_empty() || !view_contains(hit.rect, x, y) { return false }
-    let width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(p.help), 11.0, 14)) + 14.0
+    let style = app.shell.theme.style
+    let width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(p.help), 11.0, hint_face(style))) + 2.0 * hint_padding(style)
     app.shell.pointer.hint_width = width
     true
 }
@@ -36,21 +45,29 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
     let .Some(i) = focus_index(parts, focus.stop) else { return }
     let button: view Part = parts[i]
     if !button.focused { return }
-    let width = units(button.label).to_f64() * 11.0 + 14.0
+    let width = units(button.label).to_f64() * 11.0 + 2.0 * hint_padding(app.shell.theme.style)
     draw_hint_box(mut out, app, part_rect(button), button.label, width)
 }
 
 priv fn draw_hint_box(mut out: Vec<Draw>, app: Editor, r: Box, label: str, width: f64) {
     let w = std.f64.min(width, app.width - 8.0)
-    if w <= 14.0 || app.height < 30.0 { return }
+    let style = app.shell.theme.style
+    let pad = hint_padding(style)
+    let h = if style == .Figma { 24.0 } else { 22.0 }
+    if w <= pad * 2.0 || app.height < h + 8.0 { return }
     let x = std.f64.max(4.0, std.f64.min(r.x + (r.w - w) * 0.5, app.width - w - 4.0))
     let below = r.y + r.h + 5.0
-    let y = if below + 26.0 <= app.height { below } else { std.f64.max(4.0, r.y - 27.0) }
-    let rect = area(x, y, w, 22.0)
-    out.push(Draw { rect, radius: 5.0, color: BORDER, floating: true })
-    out.push(Draw { rect: inset_box(rect, 1.0), radius: 4.0, color: POPOVER, floating: true })
+    let y = if below + h + 4.0 <= app.height { below } else { std.f64.max(4.0, r.y - h - 5.0) }
+    let rect = area(x, y, w, h)
+    if style == .Figma {
+        out.push(Draw { rect, radius: 5.0, color: UI3_MENU_SURFACE, floating: true })
+    } else {
+        out.push(Draw { rect, radius: 5.0, color: BORDER, floating: true })
+        out.push(Draw { rect: inset_box(rect, 1.0), radius: 4.0, color: POPOVER, floating: true })
+    }
     out.push(Draw {
-        rect: area(x + 7.0, y + 15.0, w - 14.0, 0.0), text: label.clone(),
-        color: INK, face: 14, size: 11.0, clip: .Some(rect), floating: true
+        rect: area(x + pad, y + h * 0.5 + 4.0, w - 2.0 * pad, 0.0), text: label.clone(),
+        color: if style == .Figma { UI3_MENU_INK } else { INK }, face: hint_face(style),
+        size: 11.0, clip: .Some(rect), floating: true
     })
 }

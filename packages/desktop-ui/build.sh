@@ -25,6 +25,8 @@ cmp package.lock "$stage/package.lock"
 blood pkg fetch --frozen
 
 if [[ ${1:-} == --test ]]; then
+    xcrun clang -fobjc-arc -Wall -Werror -framework AppKit Tests/UI3Assets.m -o "$stage/assets"
+    "$stage/assets"
     blood check --frozen
     blood lint --frozen
     blood test --frozen
@@ -37,6 +39,11 @@ blood build gallery.main --frozen -o "$stage/DeskUI"
 mkdir -p "$app/Contents/MacOS"
 cp gallery/Info.plist "$app/Contents/"
 mv "$stage/DeskUI" "$app/Contents/MacOS/DeskUI"
+(
+    cd ../..
+    source script/desktop_resources.sh
+    copy_ui3_resources "packages/desktop-ui/$app/Contents/Resources"
+)
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 printf '%s\n' "$PWD/$app"

@@ -89,10 +89,40 @@ priv fn draw_shortcut_group(mut f: ShellFrame, s: Shell, line: Box, item: Shortc
     selection_surface(mut f, line, false)
     symbol(mut f, area(line.x + 3.0, line.y, 10.0, line.h), arrow, 10.0, BROWSE_NOTE)
     symbol(mut f, area(line.x + 16.0, line.y, 12.0, line.h), "square.3.layers.3d", 12.0, BROWSE_NOTE)
-    caption(mut f, area(line.x + 31.0, line.y, line.w - 66.0, line.h), title, 13.0, BROWSE_INK, true, false)
+    caption(mut f, area(line.x + 31.0, line.y, line.w - 66.0, line.h), title, f.style.font_size().to_f64(), BROWSE_INK, true, false)
     let count = area(line.x + line.w - 32.0, line.y, 30.0, line.h)
     caption(mut f, count, "${item.count}", 11.0, BROWSE_META, false, true)
     part(mut f, hit, "$title ${item.count}개", BUTTON, open, true)
+}
+
+priv struct ShortcutTitle { full: str, visible: str, width: f64 }
+
+priv fn shortcut_key_width(s: Shell, label: str, available: f64) -> f64 {
+    let measured = if label.is_empty() { 30.0 } else { s.cap_widths.lookup("row:$label") ?? 56.0 }
+    // 45pt for row actions, 64pt minimum title and 5pt between columns.
+    std.f64.min(measured, available - 45.0 - 64.0 - 5.0)
+}
+
+// Shape only visible rows and keep the complete name in the accessibility part.
+priv fn prepare_shortcut_titles(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure } {
+    if frame.style != .Figma || !tool_visible(s, SHORTCUT_TOOL) { return }
+    let .Some(panel) = tool_rect(frame, SHORTCUT_TOOL) else { return }
+    let available = shortcut_table(panel).w - SHORTCUT_GUTTER
+    let titles = Map.new<u64, ShortcutTitle>()
+    for p in frame.parts {
+        if p.op != .ShortcutOptions || p.b != .SelectShortcut { continue }
+        let pos = arg_value(p.a)
+        let index = s.key_results[pos]
+        let row: view ShortcutItem = s.key_items[index]
+        let width = available - 50.0 - shortcut_key_width(s, row.label, available)
+        if s.key_panel.titles.remove(index) is .Some(old) && old.width == width && old.full == row.title {
+            titles.insert(index, move old)
+            continue
+        }
+        let name = fitted_tab_name(row.title, width, caption_weight(frame.style, false), false, command_key_size(frame.style))
+        titles.insert(index, ShortcutTitle { full: row.title.clone(), visible: move name, width })
+    }
+    s.key_panel.titles = move titles
 }
 
 priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64, right_inset: f64 = 8.0) {
@@ -107,23 +137,26 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64, righ
     let key = if empty { "미지정" } else { row.label.clone() }
     let scope = shortcut_scope(row.expression)
     let ink = if active { BROWSE_SELECTED } else { BROWSE_INK }
+    let note = if f.style == .Figma && active { BROWSE_SELECTED_NOTE } else { BROWSE_META }
     let name = "${row.title} · $scope · $key"
     part(mut f, Hit { rect: line, op: .ShortcutOptions, a: value_arg(pos), b: .SelectShortcut }, name, LIST_ITEM, active, true)
-    let measured = if empty { 30.0 } else { s.cap_widths.lookup("row:$key") ?? 56.0 }
     let left = line.x + 45.0
     let right = line.x + line.w - right_inset
     let gap = 5.0
-    let min_title = 64.0
-    let width = std.f64.min(measured, right - left - gap - min_title)
+    let width = shortcut_key_width(s, row.label, line.w - right_inset)
     let key_box = area(right - width, line.y, width, line.h)
     let title = area(left, line.y, key_box.x - left - gap, line.h)
-    caption(mut f, title, row.title, 12.0, ink, false, false)
-    caption(mut f, key_box, key, if empty { 11.0 } else { 12.0 },
-            if empty { BROWSE_META } else { ink }, false, false)
+    let visible = if f.style == .Figma && s.key_panel.titles.get_view(index) is .Some(label) &&
+                     label.width == title.w && label.full == row.title {
+        label.visible.clone()
+    } else { row.title.clone() }
+    caption(mut f, title, visible, command_key_size(f.style), ink, false, false)
+    caption(mut f, key_box, key, if empty { 11.0 } else { command_key_size(f.style) },
+            if empty { note } else { ink }, false, false)
     let change = area(line.x + 3.0, line.y, 36.0, line.h)
     if row.fixed || row.chord {
         let state = if row.fixed { "고정" } else { "두 단계" }
-        caption(mut f, change, state, 10.0, BROWSE_META, false, true)
+        caption(mut f, change, state, 10.0, note, false, true)
         return
     }
     let draft = shortcut_draft_for(s, index).is_some()

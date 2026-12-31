@@ -56,6 +56,9 @@ typedef NS_ENUM(uint64_t, HGQuery) {
     HGUnsavedWindow = 90,
     HGKeepsEmptyWindow = 91,
     HGQuitBlocker = 92,
+    HGWordActiveEnd = 93,
+    HGWordSelectionStart = 94,
+    HGWordSelectionEnd = 95,
 };
 
 typedef NS_ENUM(uint64_t, HGQuitState) {
@@ -83,6 +86,7 @@ typedef NS_ENUM(uint64_t, HGTextKey) {
     HGTextPointerHelp = 70,
     HGTextControls = 71,
     HGTextWorkspace = 85,
+    HGTextWordBody = 93,
 };
 
 typedef NS_ENUM(uint64_t, HGHostEffect) {

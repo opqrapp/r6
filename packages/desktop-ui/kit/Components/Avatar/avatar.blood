@@ -20,7 +20,11 @@ pub fn avatar<Msg>(mut v: ui.View<Msg>, key: str, spec: AvatarSpec, theme: Theme
         if !spec.image.is_none() {
             v.image("photo", ui.Size { w: d, h: d }, spec.image)
         } else if spec.initials.is_empty() {
-            v.system_symbol("person", "person.fill", d * 0.65, d * 0.48, 1u8, .Color { color: p.accent })
+            if theme.is_figma() && d >= 16.0 {
+                icon(mut v, "person", .Person, theme, p.accent)
+            } else {
+                v.system_symbol("person", "person.fill", d * 0.65, d * 0.48, 1u8, .Color { color: p.accent })
+            }
         } else {
             let text = v.style(ui.Style {
                 font: ui.Font.aligned(d * 0.34, ui.FACE_SEMIBOLD, .Center), color: .Some(p.accent)

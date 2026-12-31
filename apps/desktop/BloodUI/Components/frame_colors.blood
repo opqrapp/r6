@@ -5,6 +5,8 @@ priv struct FrameColors {
     roles: [u64; 30]
     dark: bool
     styled: bool
+    figma: bool = false
+    danger: u64 = 0
 }
 
 priv fn frame_colors(s: Shell) -> FrameColors {
@@ -13,6 +15,7 @@ priv fn frame_colors(s: Shell) -> FrameColors {
         roles: if s.night { DARK_COLORS } else { LIGHT_COLORS }
         dark: s.night
         styled: t.style != .Desk
+        figma: t.style == .Figma
     }
     if colors.styled {
         apply_palette(mut colors, t)
@@ -60,7 +63,7 @@ priv fn apply_palette(mut colors: FrameColors, t: Theme) {
     colors.roles[KEYCAP] = panel
     colors.roles[ON_ACCENT] = p.on_accent.to_u64()
     colors.roles[SIDEBAR] = panel
-    colors.roles[FOCUS] = if t.style == .Figma && !t.contrast { deskui.FIGMA_FOCUS.to_u64() } else { accent }
+    colors.roles[FOCUS] = if t.style == .Figma && !t.contrast { deskui.figma_focus(colors.dark).to_u64() } else { accent }
     colors.roles[PRIMARY] = accent
     colors.roles[TRACK] = border
     colors.roles[MATERIAL] = panel
@@ -70,12 +73,28 @@ priv fn apply_palette(mut colors: FrameColors, t: Theme) {
     colors.roles[POPOVER] = surface
     colors.roles[ROW_SELECTION] = p.wash.to_u64()
     colors.roles[MATERIAL_POPUP] = surface
+    if colors.figma {
+        colors.roles[SIDEBAR] = surface
+        colors.roles[ACTIVE_TAB] = panel
+        colors.roles[ROW_SELECTION] = deskui.figma_selection_rgb(colors.dark).to_u64()
+        let theme = deskui.Theme.Figma { dark: colors.dark, increase_contrast: t.contrast }
+        colors.roles[PRIMARY] = theme.figma_primary_rgb().to_u64()
+        colors.roles[ON_ACCENT] = p.control_mark.to_u64()
+        colors.danger = p.danger.to_u64()
+    }
 }
 
 // The browser's default colors are light/dark pairs like syntax, marker and
 // collaborator colors. Only reinterpret the browser's named pairs.
 priv fn frame_rgb(colors: FrameColors, role: u64) -> u64 {
     if role < SYNTAX_PAIR { return colors.roles[role] }
+    if colors.figma {
+        if role == BROWSE_SELECTED_NOTE && colors.roles[SECONDARY] == colors.roles[INK] { return colors.roles[INK] }
+        if role == BLOCK_SURFACE { return colors.roles[CODE_BACKGROUND] }
+        if role == BLOCK_SECONDARY { return colors.roles[SECONDARY] }
+        if role == BROWSE_ERROR || role == BROWSE_ALERT { return colors.danger }
+        if role == BROWSE_SELECTED && colors.dark { return colors.roles[INK] }
+    }
     if colors.styled {
         if role == BROWSE_SIDE { return colors.roles[SIDEBAR] }
         if role == BROWSE_PAPER { return colors.roles[RAISED] }

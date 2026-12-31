@@ -29,7 +29,7 @@ priv fn shift_selection(old: Input, mut next: Input, ids: Vec<u64>, back: bool) 
     let last = shifted_offset(old.base, next.base, ids, sel.span.start + sel.span.len)
     if start is .Some(a) && last is .Some(b) && a <= b {
         let anchor = if sel.anchor == u64.MAX { u64.MAX } else if sel.anchor == sel.span.start { a } else { b }
-        next.saved.selection = Selection { span: Span { start: a, len: b - a }, anchor }
+        next.saved.selection = Selection { span: Span { start: a, len: b - a }, anchor, affinity: sel.affinity }
     } else {
         next.saved.selection = Selection { span: caret_at(if back { units(next.base.text) } else { 0 }) }
     }
@@ -131,6 +131,7 @@ priv fn boundary_command(doc: Buffer, e: Event) -> Option<StoreOp> {
     let exact = e.op == .Move || delete
     if back {
         if doc.at_first || line != 0 || (exact && at != 0) { return .None }
+        if e.op == .DeleteBackward && backspace_action(doc.input) != .Delete { return .None }
         return .Some(.SlideBack)
     }
     if doc.at_last || line + 1 != doc.input.base.lines.len() { return .None }

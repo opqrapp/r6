@@ -162,7 +162,7 @@ test "preview ellipsis, secondary click and keyboard use the same workspace-scop
     let parent = tree_row(frame, .PreviewCollection, 1)
     let .Some(drop) = space_drop(app.shell, frame, parent.x + 55.0, parent.y + 5.0) else { assert false; return }
     assert drop.a == .Value(12) && drop.b == .Value(1)
-    assert drop.rect.y == tree_row(frame, .PreviewCollection, 1).y + 1.0
+    assert drop.rect.y == tree_row(frame, .PreviewCollection, 1).y + 4.0
     app.shell.catalog.spaces[1].canOrganize = false
     preview_select(mut app.shell, 12, 1, 0)
     let readonly = shell_frame(app.shell, app.width, app.height)

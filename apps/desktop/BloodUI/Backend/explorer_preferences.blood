@@ -137,9 +137,13 @@ priv fn save_explorer_preferences(b: Backend, active: Workspace, value: std.json
     if data.is_empty() || data.len() > 0x1000000 { return }
     setting_write(b.suite, key, data, true)?
     // Only an explicit organization choice may change the startup organization.
-    if !active.remote.is_empty() && org_saved(b) is .Some(choice) &&
-       choice.organization == active.org && choice.workspace != active.remote {
-        org_remember(b, active.org, active.remote)?
+    if active.remote.is_empty() || !org_scoped(b) { return }
+    if org_saved(b) is .Some(choice) {
+        if choice.organization == active.org && choice.workspace != active.remote {
+            org_remember(b, active.org, active.remote)?
+        }
+    } else if active.org == b.profile.personal {
+        setting_write(b.suite, personal_workspace_key(b), active.remote, true)?
     }
 }
 

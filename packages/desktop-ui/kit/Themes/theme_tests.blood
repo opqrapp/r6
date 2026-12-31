@@ -60,9 +60,9 @@ priv fn relief_buttons(theme: Theme, mut v: ui.View<u64>) {
     }
 }
 
-test "UI3 button and toggle labels retain contrast through hover and press" {
-    for dark in [false, true] {
-        let theme = Theme.Figma { dark }
+test "UI3 uses kit white on blue and readable labels throughout Increase Contrast" {
+    for (dark, contrast) in [(false, false), (true, false), (false, true), (true, true)] {
+        let theme = Theme.Figma { dark, increase_contrast: contrast }
         let w = ui.Scene.open<u64>(16, 220.0, 120.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(theme, mut sh, ui.OutlineText {}, relief_buttons)
@@ -72,6 +72,10 @@ test "UI3 button and toggle labels retain contrast through hover and press" {
             let assert .Some(ink) = face.color
             let assert .Some(hover) = face.hover_bg
             let assert .Some(pressed) = face.pressed_bg
+            if key == "save" {
+                assert ink == solid(0xffffff) && hover == solid(if contrast { 0x0069c2 } else { figma_focus(dark) })
+                if !contrast { continue }
+            }
             assert readable(ink, hover) && readable(ink, pressed)
         }
     }

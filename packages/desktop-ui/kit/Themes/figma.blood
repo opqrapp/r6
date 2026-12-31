@@ -1,7 +1,42 @@
 namespace deskui
 
 fn Theme.focus_color(theme: Theme) -> ui.Color {
-    if theme.is_figma() { solid(FIGMA_FOCUS) } else { theme.palette().accent }
+    if theme.is_figma() { solid(figma_focus(theme.is_dark())) } else { theme.palette().accent }
+}
+
+fn Theme.figma_disabled(theme: Theme) -> ui.Color {
+    solid(if theme.is_dark() { 0x757575 } else { 0xd9d9d9 })
+}
+
+fn Theme.figma_selection(theme: Theme, contact: bool) -> ui.Color {
+    if contact { return solid(if theme.is_dark() { 0x536383 } else { 0xbde3ff }) }
+    solid(figma_selection_rgb(theme.is_dark()))
+}
+
+pub fn figma_selection_rgb(dark: bool) -> u32 {
+    if dark { 0x4a5878 } else { 0xe5f4ff }
+}
+
+fn Theme.figma_check_edge(theme: Theme) -> ui.Color {
+    solid(if theme.is_dark() { 0x7cc4f8 } else { 0x007be5 })
+}
+
+// Preserve the kit's white label in both appearances. Increase Contrast
+// darkens the fill independently of the focus ring and text accent.
+pub fn Theme.figma_primary_rgb(theme: Theme) -> u32 {
+    if theme is .Figma { increase_contrast: true } { 0x0069c2 } else { figma_focus(theme.is_dark()) }
+}
+
+fn Theme.figma_primary_pressed(theme: Theme) -> ui.Color {
+    if theme is .Figma { increase_contrast: true } { return solid(0x00549e) }
+    solid(if theme.is_dark() { 0x0a6dc2 } else { 0x007be5 })
+}
+
+// The kit composites its 10% border over a panel in sRGB. The renderer
+// blends in linear RGB, so submit the already composited panel edge.
+fn Theme.figma_secondary_edge(theme: Theme) -> ui.Color {
+    if theme is .Figma { increase_contrast: true } { return theme.palette().muted }
+    solid(if theme.is_dark() { 0x424242 } else { 0xe5e5e5 })
 }
 
 /// Highlight reusable components independently of the active selection.

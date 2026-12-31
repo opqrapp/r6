@@ -6,11 +6,15 @@ priv struct AccountBadge { key: str = "", name: str = "", initial: str = "", slo
 priv fn editing_account(s: Shell) -> bool { s.field == .DisplayName }
 
 priv fn account_bounds(s: Shell, editor: Box) -> Box {
-    let height = match s.account_menu {
+    let height: f64 = match s.account_menu {
         2 => 149.0
         3 => 145.0
         4 => 186.0
         _ => if s.catalog.account.is_empty() { 105.0 } else { 216.0 }
+    }
+    if s.theme.style == .Figma {
+        if s.account_menu == 2 { height = 128.0 }
+        if s.account_menu == 1 { height = if s.catalog.account.is_empty() { 100.0 } else { 202.0 } }
     }
     area(editor.x + editor.w - 258.0, 40.0, 248.0, height + if s.account_error.is_empty() { 0.0 } else { 20.0 })
 }
@@ -35,50 +39,64 @@ priv fn account_mode_hint(s: Shell) -> str {
 
 priv fn measure_account_hints(mut s: Shell) needs { GlyphMeasure } {
     let binding = binding_label(effective_keys(s), .Sidebar, .Settings)
-    s.settings_hint_width = std.f64.min(find_measure(binding, 12.0), 116.0)
-    s.mode_hint_width = find_measure(account_mode_hint(s), 12.0)
+    let size = navigation_size(s.theme.style, 12.0)
+    let face = caption_weight(s.theme.style, false)
+    s.settings_hint_width = std.f64.min(search_width(binding, size, face), 116.0)
+    s.mode_hint_width = search_width(account_mode_hint(s), size, face)
 }
 
-priv fn account_row(mut f: ShellFrame, hit: Hit, name: str, icon: str, hint: str, w: f64) {
+priv fn menu_highlight(mut f: ShellFrame, rect: Box, dark: bool) {
+    if !dark { selection_surface(mut f, rect, false); return }
+    if over_control(f, rect) { fill_shell(mut f, rect, ui3_menu_active(f.contrast), 5.0) }
+}
+
+priv fn account_row(mut f: ShellFrame, hit: Hit, name: str, icon: str, hint: str, w: f64, menu: bool = false) {
     let r = hit.rect
-    selection_surface(mut f, r, false)
+    let dark = menu && f.style == .Figma
+    menu_highlight(mut f, r, dark)
+    let ink = if dark { UI3_MENU_INK } else { INK }
+    let note = if dark && (f.contrast || over_control(f, r)) { UI3_MENU_INK } else if dark { UI3_MENU_NOTE } else { SECONDARY }
     let columns = shell_cells(r, false, [
         .Fixed(11.0), .Fixed(16.0), .Fixed(10.0), .Fill, .Fixed(3.0), .Fixed(w.to_f32()), .Fixed(11.0)
     ])
-    symbol(mut f, columns[1], icon, 16.0, SECONDARY)
-    caption(mut f, columns[3], name, 13.0, INK, false, false)
+    symbol(mut f, columns[1], icon, 16.0, note)
+    caption(mut f, columns[3], name, navigation_size(f.style), ink, false, false)
     if w > 0.0 {
-        caption(mut f, columns[5], hint, 12.0, SECONDARY, false, true)
+        caption(mut f, columns[5], hint, navigation_size(f.style, 12.0), note, false, true)
     }
     let role = if hit.op == .Setting && theme_mode(hit.a) != u64.MAX { RADIO } else { BUTTON }
     part(mut f, hit, name, role, role == RADIO && !hint.is_empty(), true)
 }
 
 priv fn account_label(mut f: ShellFrame, body: Box, offset: f64, value: str) {
-    caption(mut f, area(body.x + 10.0, body.y + offset, body.w - 20.0, 20.0), value, 12.0, SECONDARY, false, false)
+    caption(mut f, area(body.x + 10.0, body.y + offset, body.w - 20.0, 20.0), value, navigation_size(f.style, 12.0), SECONDARY, false, false)
 }
 
-priv fn account_divider(mut f: ShellFrame, gap: Box) {
-    fill_shell(mut f, area(gap.x + 8.0, gap.y + 4.0, gap.w - 16.0, 1.0), BORDER, 0.0)
+priv fn account_divider(mut f: ShellFrame, gap: Box, menu: bool = false) {
+    let line = if menu && f.style == .Figma { UI3_MENU_DIVIDER } else { BORDER }
+    fill_shell(mut f, area(gap.x + 8.0, gap.y + std.f64.floor(gap.h * 0.5), gap.w - 16.0, 1.0), line, 0.0)
 }
 
-priv fn account_header(mut f: ShellFrame, body: Box, name: str) -> Box {
-    let rows = shell_cells(body, true, [.Fixed(32.0), .Fixed(9.0), .Fill])
+priv fn account_header(mut f: ShellFrame, body: Box, name: str, menu: bool = false) -> Box {
+    let ui3 = menu && f.style == .Figma
+    let rows = shell_cells(body, true, [
+        .Fixed(if ui3 { 24.0 } else { 32.0 }), .Fixed(if ui3 { 16.0 } else { 9.0 }), .Fill
+    ])
     let back = Hit { rect: rows[0], op: .Account, a: .AccountBack }
-    account_row(mut f, back, name, "chevron.left", "", 0.0)
-    account_divider(mut f, rows[1])
+    account_row(mut f, back, name, "chevron.left", "", 0.0, menu)
+    account_divider(mut f, rows[1], menu)
     rows[2]
 }
 
 priv fn account_appearance(mut f: ShellFrame, s: Shell, body: Box) {
-    let rows = shell_rows(account_header(mut f, body, "화면 모드"), 3, 32.0)
+    let rows = shell_rows(account_header(mut f, body, "화면 모드", true), 3, if f.style == .Figma { 24.0 } else { 32.0 })
     let names = ["시스템 설정 따르기", "라이트", "다크"]
     let icons = ["desktopcomputer", "sun.max", "moon"]
     for i in 0..3 {
         let rect = rows[i]
         let hit = Hit { rect, op: .Setting, a: theme_arg(i) }
         let checked = !s.theme.writing && s.theme.mode == i
-        account_row(mut f, hit, names[i], icons[i], if checked { "✓" } else { "" }, if checked { 10.0 } else { 0.0 })
+        account_row(mut f, hit, names[i], icons[i], if checked { "✓" } else { "" }, if checked { 10.0 } else { 0.0 }, true)
     }
 }
 
@@ -91,7 +109,7 @@ priv fn account_profile(mut f: ShellFrame, s: Shell, body: Box) {
         .Fixed(7.0), .Fill, .Fixed(1.0), .Fixed(22.0), .Fixed(22.0), .Fixed(7.0)
     ])
     let field = columns[1]
-    input_surface(mut f, inset_box(field, -2.0), true)
+    input_surface(mut f, control_plate(f.style, inset_box(field, -2.0)), true)
     f.field = .Some(area(field.x + 5.0, field.y, field.w - 10.0, field.h))
     let save = columns[3]
     let enabled = !s.query.trim().is_empty()
@@ -119,39 +137,46 @@ priv fn account_logout(mut f: ShellFrame, s: Shell, body: Box) {
 
 priv fn account_home(mut f: ShellFrame, s: Shell, body: Box) {
     let signed_in = !s.catalog.account.is_empty()
+    let metrics = pane_menu_metrics(f.style)
+    let line = if f.style == .Figma { metrics.row.to_f32() } else { 32.0 }
+    let divider = metrics.divider.to_f32()
     let sizes: Vec<ui.Sizing> = [
-        .Fixed(if signed_in { 58.0 } else { 20.0 }), .Fixed(9.0), .Fixed(32.0), .Fixed(32.0)
+        .Fixed(if signed_in { 58.0 } else { 20.0 }), .Fixed(divider), .Fixed(line), .Fixed(line)
     ]
     if signed_in {
-        sizes.push(.Fixed(32.0))
-        sizes.push(.Fixed(9.0))
-        sizes.push(.Fixed(32.0))
+        sizes.push(.Fixed(line))
+        sizes.push(.Fixed(divider))
+        sizes.push(.Fixed(line))
     }
     let rows = shell_cells(body, true, sizes)
     let y = rows[0].y
+    let dark = f.style == .Figma
+    let ink = if dark { UI3_MENU_INK } else { INK }
+    let note = if dark { UI3_MENU_NOTE } else { SECONDARY }
     if signed_in {
         let profile = rows[0]
-        selection_surface(mut f, profile, false)
+        menu_highlight(mut f, profile, dark)
+        if dark && (f.contrast || over_control(f, profile)) { note = ink }
         let badge = s.catalog.badge
         account_badge(mut f, badge, area(body.x + 9.0, y + 10.0, 38.0, 38.0))
-        caption(mut f, area(body.x + 57.0, y + 10.0, body.w - 88.0, 20.0), badge.name, 14.0, INK, true, false)
-        caption(mut f, area(body.x + 57.0, y + 30.0, body.w - 88.0, 18.0), s.catalog.account, 12.0, SECONDARY, false, false)
-        symbol(mut f, area(body.x + body.w - 26.0, y, 16.0, profile.h), "pencil", 16.0, SECONDARY)
+        caption(mut f, area(body.x + 57.0, y + 10.0, body.w - 88.0, 20.0), badge.name, if dark { 13.0 } else { 14.0 }, ink, true, false)
+        caption(mut f, area(body.x + 57.0, y + 30.0, body.w - 88.0, 18.0), s.catalog.account, navigation_size(f.style, 12.0), note, false, false)
+        symbol(mut f, area(body.x + body.w - 26.0, y, 16.0, profile.h), "pencil", 16.0, note)
         part(mut f, Hit { rect: profile, op: .Account, a: .EditProfile }, "내 프로필 편집", BUTTON, false, true)
     } else {
-        caption(mut f, area(body.x + 10.0, y, body.w - 20.0, 20.0), "이 Mac에서 사용 중", 12.0, SECONDARY, false, false)
+        caption(mut f, area(body.x + 10.0, y, body.w - 20.0, 20.0), "이 Mac에서 사용 중", navigation_size(f.style, 12.0), note, false, false)
     }
-    account_divider(mut f, rows[1])
+    account_divider(mut f, rows[1], true)
     let settings = Hit { rect: rows[2], op: .Sidebar, a: .Settings, b: .ToggleTool }
-    account_row(mut f, settings, "설정…", "gearshape", binding_label(effective_keys(s), .Sidebar, .Settings), s.settings_hint_width)
+    account_row(mut f, settings, "설정…", "gearshape", binding_label(effective_keys(s), .Sidebar, .Settings), s.settings_hint_width, true)
     let theme = Hit { rect: rows[3], op: .Account, a: .AccountAppearance }
-    account_row(mut f, theme, "화면 모드", "circle.lefthalf.filled", account_mode_hint(s), s.mode_hint_width)
+    account_row(mut f, theme, "화면 모드", "circle.lefthalf.filled", account_mode_hint(s), s.mode_hint_width, true)
     if signed_in {
         let orgs = Hit { rect: rows[4], op: .Sidebar, a: .Organizations, b: .ToggleTool }
-        account_row(mut f, orgs, "조직 관리", "building.2", "", 0.0)
-        account_divider(mut f, rows[5])
+        account_row(mut f, orgs, "조직 관리", "building.2", "", 0.0, true)
+        account_divider(mut f, rows[5], true)
         let logout = Hit { rect: rows[6], op: .Account, a: .ConfirmLogout }
-        account_row(mut f, logout, "로그아웃…", "rectangle.portrait.and.arrow.right", "", 0.0)
+        account_row(mut f, logout, "로그아웃…", "rectangle.portrait.and.arrow.right", "", 0.0, true)
     }
 }
 
@@ -161,13 +186,17 @@ priv fn draw_account(mut f: ShellFrame, s: Shell, editor: Box) {
     f.hits.clear()
     f.group = 5
     let r = account_bounds(s, editor)
-    popover_surface(mut f, r, 13.0)
-    let body = inset_box(r, 6.0)
+    let menu = f.style == .Figma && (s.account_menu == 1 || s.account_menu == 2)
+    popover_surface(mut f, r, 13.0, if menu { UI3_MENU_SURFACE } else { POPOVER })
+    let body = inset_box(r, if menu { 8.0 } else { 6.0 })
     if s.account_menu == 2 { account_appearance(mut f, s, body) }
     else if s.account_menu == 3 { account_profile(mut f, s, body) }
     else if s.account_menu == 4 { account_logout(mut f, s, body) }
     else { account_home(mut f, s, body) }
-    if !s.account_error.is_empty() { account_label(mut f, body, body.h - 20.0, s.account_error) }
+    if !s.account_error.is_empty() {
+        let error = area(body.x + 10.0, body.y + body.h - 20.0, body.w - 20.0, 20.0)
+        caption(mut f, error, s.account_error, navigation_size(f.style, 12.0), if menu { UI3_MENU_INK } else { BROWSE_ERROR }, false, false)
+    }
     show_focus(mut f, s.controls)
     for i in start..f.draws.len() { f.draws[i].floating = true }
 }

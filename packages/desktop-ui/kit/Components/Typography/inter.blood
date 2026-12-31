@@ -1,0 +1,22 @@
+namespace deskui
+
+// The desktop host reserves 16 and 17 for tab preview masks.
+const INTER_REGULAR: u8 = 18u8
+const INTER_MEDIUM: u8 = 19u8
+const INTER_SEMIBOLD: u8 = 20u8
+
+/// Bind the three UI3 weights to this window before setting Theme.Figma.inter.
+pub fn register_inter(mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    window.font(INTER_REGULAR, "Inter-Regular", 0u8) &&
+    window.font(INTER_MEDIUM, "Inter-Medium", 1u8) &&
+    window.font(INTER_SEMIBOLD, "Inter-SemiBold", 2u8)
+}
+
+/// Callers without the bundled family keep the corresponding host weight.
+pub fn Theme.fig_font(theme: Theme, fallback: u8) -> u8 {
+    if !(theme is .Figma { inter: true }) { return fallback }
+    if fallback == ui.FACE_REGULAR { return INTER_REGULAR }
+    if fallback == ui.FACE_MEDIUM { return INTER_MEDIUM }
+    if fallback == ui.FACE_SEMIBOLD { return INTER_SEMIBOLD }
+    fallback
+}

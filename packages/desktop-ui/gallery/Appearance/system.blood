@@ -1,6 +1,9 @@
 namespace gallery
 
 extern service AppearanceHost {
+    fn icon_rgba(name: [u8], rgb: u32, mut out: [u8]) -> u64 = "deskui_gallery_icon_rgba"
+    fn cursor(host: u64, kind: u32) = "deskui_gallery_cursor"
+    fn increase_contrast() -> u32 = "deskui_gallery_increase_contrast"
     fn reduce_motion() -> u32 = "deskui_gallery_reduce_motion"
     fn reduce_transparency() -> u32 = "deskui_gallery_reduce_transparency"
     fn system_dark() -> u32 = "deskui_gallery_dark"
@@ -10,6 +13,7 @@ extern service AppearanceHost {
 fn read_system(settings: deskui.ThemeSettings) -> deskui.SystemAppearance needs { AppearanceHost } {
     let system = deskui.SystemAppearance {
         dark: AppearanceHost.system_dark() == 1u32
+        increase_contrast: AppearanceHost.increase_contrast() == 1u32
         reduce_motion: AppearanceHost.reduce_motion() == 1u32
         reduce_transparency: AppearanceHost.reduce_transparency() == 1u32
     }
@@ -27,18 +31,27 @@ fn refresh_system(mut s: State, system: deskui.SystemAppearance) -> bool {
     true
 }
 
+fn bind_ui3_assets(theme: deskui.Theme, inter: bool, icons: deskui.IconSource) -> deskui.Theme {
+    let .Figma { dark, increase_contrast } = theme else { return theme }
+    .Figma { dark, increase_contrast, inter, icons }
+}
+
 // The event callback borrows the window, so apply window.set_theme between
 // batches. Poll AppKit at most twice a second unless the user changes mode.
 fn run_gallery(
     mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
 ) -> u8 needs { ui.WindowHost, AppearanceHost } {
     let host = window.host_handle()
+    let inter = deskui.register_inter(mut window)
+    let registered = deskui.IconSource.System
+    defer { release_ui3(mut window, registered) }
     let empty = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
     let events = std.buf.filled<ui.engine.HostEvent>(32, empty)
     let sampled = ui.WindowHost.now_ns()
     let mode = state.settings.appearance
     let dark = state.theme.is_dark()
     let active = false
+    let pointer = GalleryCursor.System
     state.display.reduce_motion = state.system.reduce_motion
     scene.prefer(state.system.motion_preference())
     loop {
@@ -58,8 +71,18 @@ fn run_gallery(
             dark = state.theme.is_dark()
             if !window.set_theme(if dark { .Dark } else { .Light }) { return 3 }
         }
+        if state.theme is .Figma { icons: .System } {
+            release_ui3(mut window, registered)
+            registered = upload_ui3(mut window, state.theme)
+            state.theme = bind_ui3_assets(state.theme, inter, registered)
+            scene.invalidate()
+        }
         state.theme.sync_press(mut scene)
         let kind = scene.step_host_with(state, mut window, draw)
+        if state.theme.is_figma() || pointer != .System {
+            pointer = gallery_cursor(state, scene)
+            AppearanceHost.cursor(host, pointer.raw())
+        }
         let next = scene.wants_frame()
         if !(kind is .Idle) || window.has_pending_submit() || active != next {
             let _ = window.present(mut scene, kind, next)

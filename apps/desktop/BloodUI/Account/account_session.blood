@@ -19,12 +19,12 @@ priv struct AuthState {
     transfer: TransferSession = TransferSession {}
 }
 
-priv fn show_account_prompt(mut b: Backend, message: str) {
+priv fn show_account_prompt(mut b: Backend, message: str, failed: bool = false) {
     let busy = b.auth.pending != 0
     let cancellable = b.auth.stage != "logout" && b.auth.stage != "save"
     b.auth.prompt = .Some(LoginPrompt {
         subtitle: b.auth.subtitle.clone(), branded: b.auth.branded, server: b.auth.server,
-        local: b.api.local, busy, cancellable
+        local: b.api.local, busy, cancellable, failed
     })
     b.phase = if busy { "opening" } else if !b.auth.locked.is_empty() { "locked" } else { "failed" }
     b.message = if message.is_empty() { "처음 로그인하면 ‘개인’과 ‘내 회사’ 조직이 만들어집니다." } else { message.clone() }
@@ -97,7 +97,7 @@ priv fn account_expire(mut b: Backend, keep_user: bool) needs { Workers, AuthHos
     clear_account_session(mut b, keep)
     let title = if keep && !b.api.local { "세션이 만료되었습니다. 같은 Google 계정으로 다시 로그인하세요." }
                 else { "세션이 만료되었습니다. 다시 로그인하세요." }
-    show_account_prompt(mut b, title)
+    show_account_prompt(mut b, title, true)
 }
 
 priv fn account_panel(mut b: Backend, op: StoreOp, a: u64, c: u64, value: str) -> str
@@ -136,7 +136,7 @@ priv fn finish_account_login(mut b: Backend, stage: str, move result: AccountRes
         needs { Workers, AuthHost } fails { Issue } {
     if result.error is .Some(issue) {
         if issue.code == 401 { remember_user(b.api, "") }
-        show_account_prompt(mut b, issue.message)
+        show_account_prompt(mut b, issue.message, true)
         return false
     }
     if stage == "logout" { show_account_prompt(mut b, ""); return false }
@@ -144,7 +144,7 @@ priv fn finish_account_login(mut b: Backend, stage: str, move result: AccountRes
     let expiry = saved.credentials.expiresAt + ACCOUNT_EPOCH
     if expiry <= AuthHost.now() || !saved_account_valid(saved, saved.credentials.userID) {
         remember_user(b.api, "")
-        show_account_prompt(mut b, account_authentication().message)
+        show_account_prompt(mut b, account_authentication().message, true)
         return false
     }
     if !b.auth.locked.is_empty() && b.auth.locked != saved.credentials.userID { fail account_authentication() }
@@ -202,10 +202,10 @@ priv fn account_poll(mut b: Backend) -> bool needs { Workers, AuthHost } fails {
     if result is .Ok(.None) { return false }
     b.auth.pending = 0
     let stage = std.mem.take(mut b.auth.stage)
-    if result is .Err(issue) { show_account_prompt(mut b, issue.message); return false }
+    if result is .Err(issue) { show_account_prompt(mut b, issue.message, true); return false }
     let .Ok(.Some(data)) = result else { fail invalid_account() }
     let .Ok(reply) = try std.json.decode<AccountResult>(data) else {
-        show_account_prompt(mut b, invalid_account().message)
+        show_account_prompt(mut b, invalid_account().message, true)
         return false
     }
     finish_account_login(mut b, stage, move reply)?

@@ -71,6 +71,8 @@ test "following a peer uses the viewport, preserves selection and stops on Escap
         app.focused = true
         app.shell.catalog.selected = 91
         app.shell.sidebar = 17
+        app.shell.rows = [PanelRow { title: "peer@example.invalid", detail: "보고 있음 · 따라가기",
+                                     op: .FollowPeer, a: .Value(8), b: .Value(91) }]
         app.bounds = area(0.0, 0.0, 580.0, 180.0)
         layout_buffer(mut app.layout, app.docs[1], 580.0, 18.0)
         app.peer_doc = 91
@@ -78,6 +80,7 @@ test "following a peer uses the viewport, preserves selection and stops on Escap
                                      viewport: 14, outline: false, color: 2, name: "동료" }]
         assert !toggle_follow(mut app, 8, 92)
         assert toggle_follow(mut app, 8, 91)
+        assert app.shell.rows[0].content.following
         assert app.scroll > 300.0 && app.following.row == 14
         assert app.docs[1].input.saved.selection.span == caret_at(1)
         assert presence_viewport(app, 1) == 14
@@ -92,6 +95,7 @@ test "following a peer uses the viewport, preserves selection and stops on Escap
         assert toggle_follow(mut app, 8, 91)
         app.peers.clear()
         track_peer(mut app)
+        assert !app.shell.rows[0].content.following
         assert app.following.client == 0 && app.docs[1].input.version == 0
     }
 }

@@ -9,9 +9,9 @@ priv fn space_notice(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, x: 
     if s.spaceTree.previews.get_view(space) is .Some(preview) && !preview.error.is_empty() {
         retry = true
         label = preview.error.clone()
-        color = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
+        color = BROWSE_ERROR
     }
-    caption(mut f, area(x + 25.0, r.y, r.x + r.w - x - 31.0, r.h), label, PANEL_BODY_SIZE, color, false, false)
+    caption(mut f, area(x + 25.0, r.y, r.x + r.w - x - 31.0, r.h), label, navigation_size(f.style, PANEL_BODY_SIZE), color, false, false)
     // Notices reserve their drop geometry, but only a failure has a keyboard action.
     if !retry { f.hits.push(hit.clone()) }
     part(mut f, hit, label, LIST_ITEM, false, retry)
@@ -65,10 +65,14 @@ priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u6
     part(mut f, hit, label, BUTTON, false, true)
 }
 
+priv fn new_document_symbol(style: deskui.ThemeStyle) -> str {
+    if style == .Figma { "plus" } else { "square.and.pencil" }
+}
+
 // Use the same scoped actions as the context menu. A preview's local ID
 // cannot be passed to the active workspace's inline editor.
 priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str, current: bool, focused: bool) -> f64 {
-    let right = h.rect.x + h.rect.w - PANEL_INSET
+    let right = h.rect.x + h.rect.w - navigation_inset(f.style)
     let root = h.op == .SpaceHeader
     let collection = h.op == .ToggleCollection || h.op == .PreviewCollection
     let hover = over_control(f, h.rect)
@@ -86,7 +90,8 @@ priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str,
             let parent = for workspace in s.catalog.spaces {
                 if workspace.id == space { break "${workspace.name} › $name" }
             } else { name.clone() }
-            tree_action(mut f, add, "square.and.pencil", "${parent}에 새 문서 만들기", tint)
+            let icon = new_document_symbol(f.style)
+            tree_action(mut f, add, icon, "${parent}에 새 문서 만들기", tint)
         }
     }
     if (hover || (focused && !current)) && space_has_menu(s, h) {
@@ -99,7 +104,7 @@ priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str,
 }
 
 priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent: u64) {
-    let x = r.x + PANEL_INSET + collection_indent(item.depth, r.w)
+    let x = r.x + navigation_inset(f.style) + collection_indent(item.depth, r.w)
     if item.op == .RetrySpace { space_notice(mut f, s, item, r, x); return }
     let root = item.op == .SpaceHeader
     let id = item.space
@@ -140,10 +145,10 @@ priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent
     let folder = if root { 0u64 } else { arg_value(hit.a) }
     let focused = selected && s.sidebar != 3
     let location = id == s.catalog.activeSpace && parent == folder
-    let box = tree_surface(r)
+    let box = tree_surface(f.style, r)
     if current || focused {
         fill_shell(mut f, box, BROWSE_PICK, 5.0)
-        if focused && !current { fill_shell(mut f, area(box.x, r.y + 5.0, 2.0, r.h - 10.0), BROWSE_STRIPE, 1.0) }
+        if focused && !current { fill_shell(mut f, area(box.x, box.y + 4.0, 2.0, box.h - 8.0), BROWSE_STRIPE, 1.0) }
     } else if over_control(f, r) { fill_shell(mut f, box, BROWSE_HOVER, 5.0) }
     let tint = if cut { BROWSE_META } else if current || location { BROWSE_TINT }
                else if s.theme.contrast { BROWSE_INK } else { BROWSE_META }
@@ -164,7 +169,8 @@ priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent
         right = std.f64.min(right - 17.0, text + units(name).to_f64() * PANEL_TITLE_SIZE)
         symbol(mut f, area(right + 4.0, r.y, 13.0, r.h), "person.2", 12.0, BROWSE_META)
     }
-    caption(mut f, area(text, r.y, right - text, r.h), name, if root || collection { PANEL_TITLE_SIZE } else { PANEL_BODY_SIZE }, ink, root || current, false)
+    let size = navigation_size(f.style, if root || collection { PANEL_TITLE_SIZE } else { PANEL_BODY_SIZE })
+    caption(mut f, area(text, r.y, right - text, r.h), name, size, ink, root || current, false)
 }
 
 // Resolve a document or attachment to its enclosing folder. If the parent
@@ -199,7 +205,7 @@ priv fn space_drop(s: Shell, f: ShellFrame, x: f64, y: f64) -> Option<Hit> {
             break
         }
     }
-    let rect = tree_surface(r)
+    let rect = tree_surface(f.style, r)
     .Some(Hit { rect, op: .DropSpace, a: value_arg(space), b: value_arg(target) })
 }
 

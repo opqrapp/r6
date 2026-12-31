@@ -83,9 +83,8 @@ priv fn check_revoked(mut b: Backend, k: LossKeys, team: str, plan: str) -> u64
     home_doc
 }
 
-// A new login whose fresh profile no longer lists the team while the bound
-// window shows a team document. The start closes the team instead of failing as
-// an authentication problem; the team window chooses again and the personal one keeps its document.
+// On login the service defaults to personal. The window that lost its team
+// rebinds before reading its catalog and must not inherit the personal workspace.
 priv fn check_relogin(mut b: Backend, k: LossKeys, app: AppPaths, narrowed: AccountProfile, home_doc: u64)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "0")? == "1" && b.active == k.notes
@@ -95,12 +94,13 @@ priv fn check_relogin(mut b: Backend, k: LossKeys, app: AppPaths, narrowed: Acco
     b.profile = narrowed.clone()
     b.phase = "opening"
     start_library(mut b, app)?
-    assert b.phase == "ready" && b.active == 0 && org_unselected(b)
+    assert b.phase == "ready" && b.active == k.home && org_bound(b) == narrowed.personal
     assert (try space_index(b, k.notes)) is .Err(_) && !b.documents.contains(note) && uuid_for(b, note).is_empty()
     assert b.documents.contains(home_doc)
     assert (try call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "$note")) is .Err(_) && org_unselected(b)
     let lost = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert lost.activeOrganization == 0 && lost.entries.is_empty() && lost.organizationChoices.len() == 1
+    assert (try call_desktop(mut b, .OpenDocument, home_doc)) is .Err(_)
     assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "$home_doc")? == "1" && b.active == k.home
     assert call_desktop(mut b, .OpenDocument, home_doc)?.contains("회수 뒤 저장")
 }

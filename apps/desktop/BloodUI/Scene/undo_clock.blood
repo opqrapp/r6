@@ -56,6 +56,14 @@ priv fn timed_finish(mut app: Editor, i: u64) -> bool {
     ok
 }
 
+priv fn finish_active(mut app: Editor) -> bool {
+    let i = app.active
+    if !app.docs[i].input.mark.is_some() { return true }
+    let ok = timed_finish(mut app, i)
+    if ok && i == 0 && document_finding(app.shell) { app.shell.query = app.docs[0].input.base.text.clone() }
+    ok
+}
+
 // Leaving a body for another document, tab, pane or field, typing in another
 // tab or window, or losing focus ends every open group. Typing afterwards
 // starts a new undo step. Repainting a background window does not.

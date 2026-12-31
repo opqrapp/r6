@@ -35,7 +35,12 @@ priv fn roster_rows(mut result: OrganizationResult, members: Vec<OrganizationMem
             let action = OrganizationAction { kind: "remove", group: .Some(group.clone()), member: .Some(member.clone()) }
             let key = organization_key(mut result, move action)
             let detail = "$name 접근 권한 제거 · 기기에 사본이 남을 수 있습니다."
-            result.rows.push(PanelRow { title: "$label 내보내기…", detail, op: .RemoveMember, a: value_arg(key) })
+            let confirmation = AccessConfirmation {
+                scope: "조직 · $name", impact: "접근 제거 · 기기에 사본이 남을 수 있습니다.", member: label.clone()
+            }
+            result.rows.push(PanelRow {
+                title: "$label 내보내기…", detail, op: .RemoveMember, a: value_arg(key), confirmation: .Some(move confirmation)
+            })
         } else {
             let detail = if member.role == "admin" { "관리자" } else { "멤버" }
             result.rows.push(PanelRow { title: label, detail })

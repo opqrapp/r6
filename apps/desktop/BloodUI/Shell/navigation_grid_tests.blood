@@ -1,0 +1,139 @@
+namespace outline
+
+test "UI3 default columns give back only the extra width a split needs without changing saved widths" {
+    let s = shell_fixture()
+    assert place_tool(mut s, 6, true, 0, false)
+    assert s.side_width == 240.0 && s.dock.other.width == 240.0
+    assert dock_widths(s, 1005.0) == (240.0, 240.0)
+    assert dock_widths(s, 1000.0) == (237.0, 237.0)
+    assert can_split(s, pane_bounds(s, 1000.0, 700.0), .Right)
+    assert split_pane(mut s, .Right)
+    for width in [989.0f64, 1000.0, 1005.0] {
+        let f = shell_frame(s, width, 700.0)
+        assert f.panes.len() == 2
+        for pane in f.panes { assert pane.rect.w >= 260.0 }
+    }
+    assert s.side_width == 240.0 && s.dock.other.width == 240.0
+    let saved = s.dock.clone()
+    saved.main.width = 232.0
+    saved.other.width = 232.0
+    restore_dock(mut s, .Some(saved))
+    assert dock_widths(s, 1000.0) == (232.0, 232.0)
+    assert pane_bounds(s, 1000.0, 700.0).w == 536.0
+    assert dock_widths(s, 680.0) == (180.0, 180.0)
+}
+
+test "UI3 navigation keeps a fixed pitch while a keyboard selection scrolls to the last complete row" {
+    let s = tree_shell_fixture()
+    for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+        s.theme.style = style
+        let figma = style == .Figma
+        let rows = space_rows(s)
+        assert rows[0].height == if figma { 32.0 } else { 26.0 }
+        assert rows[1].height == if figma { 32.0 } else { 28.0 }
+        assert rows[2].height == rows[0].height
+        let r = area(0.0, 0.0, 180.0, 120.0)
+        scroll_tree_row(mut s, r, rows, rows.len() - 1)
+        let f = control_frame(s)
+        explorer_list(mut f, s, r, 1)
+        let last = tree_row(f, .SpaceHeader, 13)
+        assert last.y + last.h <= r.h
+        assert dock_offset(s, 1) == list_limit(s, 1, r)
+        let plate = tree_surface(style, last)
+        assert plate.x == if figma { 8.0 } else { 6.0 }
+        assert plate.h == 24.0
+        let assert .Some(hit) = shell_hit(f, 80.0, last.y + last.h - 1.0)
+        assert hit.op == .SpaceHeader && hit.a == .Value(13)
+    }
+}
+
+test "UI3 settings keep the 32 point row clickable and expose a focused switch at minimum width" {
+    let s = shell_fixture()
+    s.catalog.synced = true
+    focus_settings(mut s)
+    for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+        s.theme.style = style
+        let f = control_frame(s)
+        f.group = 16
+        settings_list(mut f, s, area(0.0, 0.0, 170.0, 270.0 - navigation_header_height(style, 6, 40.0)))
+        show_focus(mut f, s.controls)
+        let figma = style == .Figma
+        assert f.panel_limits[6] == if figma { 4 } else { 2 }
+        let p = f.parts[1]
+        assert p.a == .ToggleWriting && p.role == SWITCH && p.focused
+        assert p.h == if figma { 32.0 } else { 26.0 }
+        let assert .Some(i) = action_at(f.parts, p.x + 1.0, p.y + p.h - 1.0)
+        assert i == 1
+        let toggles = 0u64
+        for draw in f.draws {
+            if !(draw.widget is .Switch || draw.widget is .Check) { continue }
+            assert (draw.widget is .Switch) == figma
+            assert draw.control.is_some()
+            toggles += 1
+        }
+        assert toggles == 3
+    }
+}
+
+test "UI3 settings track and thumb keep their geometry with a visible high contrast edge" {
+    let s = shell_fixture()
+    let row = settings_rows(s)[1]
+    for dark in [false, true] {
+        s.night = dark
+        for contrast in [false, true] {
+            s.theme.contrast = contrast
+            let f = control_frame(s)
+            f.group = 16
+            setting_item(mut f, s, area(0.0, 0.0, 170.0, 32.0), row)
+            let scene = ui.Scene.open<u64>(64, 170.0, 80.0)
+            let content = prepare_content(s, move f.draws, move f.parts)
+            step_desktop(mut scene, mut content, s.pointer, 170.0, 80.0, 0, .Instant)
+            let slot = ui.key("dotbeam").child("widget").index(content.commands[0].view_key)
+            let track = slot.child("switch").child("overlay").child("track")
+            let assert .Some(box) = scene.rect_of(track)
+            let assert .Some(thumb) = scene.rect_of(track.child("thumb"))
+            assert box.w == 32.0 && box.h == 16.0 && box.y == 8.0
+            assert thumb.w == 14.0 && thumb.h == 14.0
+            let assert .Some(i) = scene.slab.shown.find(track)
+            let style = scene.slab.shown.style[i]
+            assert style.border_w == if contrast { 1.0 } else { 0.0 }
+            if contrast { assert style.border == .Some(content.theme.palette().ink) }
+        }
+    }
+}
+
+test "nested panels preserve the horizontal split command at the old width boundary" {
+    let s = shell_fixture()
+    assert split_pane(mut s, .Right)
+    let width = 232.0 + 525.0 * 2.0 + 5.0
+    for p in s.panes {
+        let index = p.id
+        let tile = tile_for(s, pane_bounds(s, width, 744.0), index)
+        let assert .Some(rect) = tile
+        assert rect.w >= 525.0
+    }
+    assert can_split(s, pane_bounds(s, width, 744.0), .Right)
+    assert dock_widths(s, width + 8.0).0 == DEFAULT_SPACE_WIDTH
+}
+
+test "fitting the wider row preserves splits in the narrower row after column rounding" {
+    let s = shell_fixture()
+    let top = s.active
+    assert split_pane(mut s, .Down)
+    let bottom = s.active
+    assert split_pane(mut s, .Right)
+    let divider = s.splits[1].id
+    assert resize_split(mut s, divider, 665)
+    assert focus_pane(mut s, top)
+    assert split_pane(mut s, .Right)
+    assert split_pane(mut s, .Right)
+    assert focus_pane(mut s, bottom)
+    assert can_split(s, pane_bounds(s, 1029.0, 744.0), .Right)
+    assert place_tool(mut s, 6, true, 0, false)
+    assert can_split(s, pane_bounds(s, 1269.0, 744.0), .Right)
+
+    // A one-point deficit gives back two points with both columns visible.
+    assert resize_split(mut s, divider, 666)
+    assert dock_widths(s, 1269.0) == (239.0, 239.0)
+    assert can_split(s, pane_bounds(s, 1269.0, 744.0), .Right)
+}

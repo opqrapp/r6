@@ -10,6 +10,14 @@ set_desktop_name() {
     plutil -insert CFBundleDisplayName -string "$name" "$strings"
 }
 
+copy_ui3_resources() {
+    local source=packages/desktop-ui/Resources
+    mkdir -p "$1/Fonts"
+    cp "$source"/Inter/Inter-{Regular,Medium,SemiBold}.ttf "$1/Fonts/"
+    cp "$source/Inter/LICENSE.txt" "$1/Inter-LICENSE.txt"
+    cp "$source/UI3.md" "$1/"
+}
+
 copy_desktop_resources() {
     local icon
     case "${2:-}" in
@@ -17,7 +25,7 @@ copy_desktop_resources() {
         prod) icon=AppIcon.icns ;;
         *) echo "알 수 없는 데스크톱 빌드 종류입니다. ${2:-}" >&2; return 2 ;;
     esac
-    mkdir -p "$1/Fonts"
+    copy_ui3_resources "$1"
     cp "apps/desktop/Resources/Brand/$icon" "$1/AppIcon.icns"
     cp apps/desktop/Resources/Brand/GoogleSignIn.png "$1/"
     cp apps/desktop/Vendor/SyntaxGrammars/LICENSE "$1/SyntaxGrammars-LICENSE.txt"

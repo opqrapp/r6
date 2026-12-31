@@ -23,6 +23,8 @@ test "figma sidebar uses the selection wash only on the selected row" {
         let w = ui.Scene.open<SidebarAction>(32, 220.0, 180.0)
         let sh = ui.FakeShell {}
         let _ = w.step_with(theme, mut sh, ui.OutlineText {}, figma_sidebar)
+        let assert .Some(title) = w.slab.shown.find(ui.key("rail").child("top").child("title"))
+        assert w.slab.shown.style[title].font.line_height == 16.0
         let links = ui.key("rail").child("links")
         let assert .Some(i) = w.slab.shown.find(links.index(3).child("link"))
         let assert .Some(j) = w.slab.shown.find(links.index(4).child("link"))

@@ -28,8 +28,8 @@ priv fn document_find_field(mut f: ShellFrame, s: Shell, r: Box, value: str, rep
     input_surface(mut f, r, active)
     let text = area(r.x + 8.0, r.y, r.w - 16.0, r.h)
     if active { f.field = .Some(inset_box(r, 2.0)) }
-    if (active && s.query.is_empty()) || (!active && value.is_empty()) { caption(mut f, text, name, 13.0, MUTED, false, false) }
-    else if !active { caption(mut f, text, value, 13.0, INK, false, false) }
+    if (active && s.query.is_empty()) || (!active && value.is_empty()) { caption(mut f, text, name, navigation_size(f.style), MUTED, false, false) }
+    else if !active { caption(mut f, text, value, navigation_size(f.style), INK, false, false) }
     part(mut f, document_find_hit_target(r, if replace { .FocusReplace } else { .FocusFind }), name, BUTTON, active, true)
 }
 

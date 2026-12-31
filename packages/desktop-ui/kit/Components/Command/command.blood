@@ -102,10 +102,11 @@ fn command_list<Msg>(
             let height = theme.compact_height(29.0)
             v.row_ix(k, ui.Box { h: .Fixed(height) }, |mut v| {
                 let st = v.style(ui.Style {
-                    font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
+                    font: theme.label_font(theme.control_type(), ui.FACE_REGULAR)
                     color: .Some(if disabled { p.muted } else { p.ink })
                     bg: .Some(if active == .Some(k) { p.wash } else { p.surface })
-                    radius: RADIUS_SM, hover_bg: .Some(p.wash), pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+                    radius: if theme.is_figma() { FIGMA_RADIUS } else { RADIUS_SM }
+                    hover_bg: .Some(p.wash), pad: theme.label_insets(SPACE_SM, SPACE_SM)
                     focus_for: v.scope_id().child("item")
                 })
                 let flags = if selected == .Some(k) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
@@ -130,13 +131,17 @@ fn command_list<Msg>(
                     })
                 }
                 if selected == .Some(k) {
-                    v.system_symbol("checked", "checkmark", 18.0, 11.0, 2u8, .Color { color: p.accent })
+                    if theme.is_figma() {
+                        icon(mut v, "checked", .Check, theme, p.accent)
+                    } else {
+                        v.system_symbol("checked", "checkmark", 18.0, 11.0, 2u8, .Color { color: p.accent })
+                    }
                     v.decorative()
                 }
             })
         }
         if empty {
-            let style = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR) })
+            let style = v.style(ui.Style { color: .Some(p.muted), font: theme.label_font(TYPE_BODY, ui.FACE_REGULAR) })
             v.text("empty", "검색 결과가 없습니다.", style)
             v.describe_live_polite()
         }

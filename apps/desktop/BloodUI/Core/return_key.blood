@@ -1,0 +1,95 @@
+namespace outline
+
+priv fn continue_style(mut next: Row, previous: Row) {
+    if next.depth != previous.depth { return }
+    match style_arg(previous.style) {
+        .Task | .CompletedTask => { next.style = style_index(.Task) }
+        .NumberedList | .Quote => { next.style = previous.style }
+        .CodeBlock => {
+            next.style = CODE_STYLE
+            next.language = previous.language.clone()
+        }
+        _ => {}
+    }
+}
+
+// Option-Return moves the right half to the highest editable level. Reattach
+// children only when keeping their old depths would leave a gap in the tree.
+priv fn lift_split(s: Input, mut tree: Tree, id: u64, index: u64) -> bool {
+    let .Some(at) = row_index(tree, id) else { return false }
+    let limit = if s.saved.focus == 0 { 0u64 } else { s.saved.tree.rows[s.base.lines[0].index].depth + 1 }
+    if tree.rows[at].depth <= limit { return true }
+    if s.saved.hide_completed {
+        let stop = index + 1
+        while stop < s.saved.tree.rows.len() && s.saved.tree.rows[stop].depth > limit { stop += 1 }
+        if protected_rows(s, index, stop) { return false }
+    }
+    tree.rows[at].depth = limit
+    let n = tree.rows.len()
+    attach(mut tree.rows, at + 1, n)
+    true
+}
+
+priv fn return_key(mut s: Input, direction: CommandArg = .None) -> bool {
+    if s.base.filtered_empty { return false }
+    let range = s.saved.selection.span
+    let first = line_at(s.base, range.start)
+    let last = line_at(s.base, range.start + range.len)
+    let index = s.base.lines[first].index
+    if first == last && multiline_code(s.saved.tree.rows[index]) {
+        s.clock = 0
+        return code_line_break(mut s, range)
+    }
+    // Only a split inside one row's text joins nearby typing. An empty row
+    // made at either edge or a list stop is its own undo step.
+    let column = range.start - s.base.lines[first].start
+    if first == last && (column == 0 || column + range.len >= units(s.saved.tree.rows[index].text)) {
+        s.clock = 0
+    }
+    if first != last {
+        return insert_input(mut s, "\n", range)
+    }
+    let lift = direction == .OptionReturn
+    if lift { s.clock = 0 }
+    let blank = range.len == 0 && s.saved.tree.rows[index].text.is_empty()
+    if blank && style_arg(s.saved.tree.rows[index].style) != .Body {
+        return style_selection(mut s, style_index(.Body), false)
+    }
+    if range.len == 0 && column == 0 && s.base.lines[first].id == s.saved.focus {
+        // Keep the zoom title and place the blank inside the focused branch.
+        return new_outline_row(mut s, true)
+    }
+    // A split before an expanded parent must keep its subtree with the original row.
+    let before_parent = s.base.lines[first].parent && range.start == s.base.lines[first].start
+    if !lift && (blank || !before_parent) && s.saved.focus == 0 && s.saved.folded.is_empty() && !s.saved.hide_completed {
+        return split_visible_row(mut s, first, range)
+    }
+    if blank {
+        let next = s.saved.clone()
+        if insert_empty(mut next.tree, index, s.saved.tree.rows[index].depth) == 0 { return false }
+        let id = s.base.lines[first].id
+        if lift && !lift_split(s, mut next.tree, id, index) { return false }
+        return publish_row(mut s, move next, id, false)
+    }
+    let tree = s.saved.tree.clone()
+    let id = if s.base.lines[first].id == s.saved.focus {
+        let column = range.start - s.base.lines[first].start
+        let body = splice(tree.rows[index].text, Span { start: column, len: range.len }, "\n")
+        edit(mut tree, .SplitChild, index, index, body)
+    } else { split_input(mut tree, s.base, range) }
+    if id == 0 { return false }
+    if id != s.base.lines[first].id {
+        let .Some(at) = row_index(tree, id) else { return false }
+        continue_style(mut tree.rows[at], s.saved.tree.rows[index])
+    }
+    if lift && !lift_split(s, mut tree, id, index) { return false }
+    let page = project_waiting(tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
+    for line in page.lines {
+        if line.id == id {
+            let cursor = caret_at(line.start)
+            record_replacement(mut s, move tree, move page, cursor, range, cursor.start)
+            return true
+        }
+    }
+    false
+}

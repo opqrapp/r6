@@ -1,0 +1,73 @@
+namespace outline
+
+test "the active content header ends with an icon-only publication control at every width" {
+    let s = window_organization_shell(8)
+    s.catalog.synced = true
+    for left in [true, false] {
+        s.left = left
+        for width in [1120.0f64, 490.0] {
+            let live = width == 490.0
+            s.publication = PublicationIndicator { document: s.catalog.selected, active: live, confirmed: true }
+            let f = shell_frame(s, width, 744.0)
+            let .Some(anchor) = f.publication_anchor else { assert false; return }
+            let body = f.panes[0].rect
+            assert anchor.x + anchor.w == body.x + body.w - 6.0 && anchor.y + anchor.h == body.y
+            let .Some(button) = button_at(f, anchor.x + 13.0, anchor.y + 11.0) else { assert false; return }
+            assert button.op == .Sidebar && button.a == .Publishing && button.b == .ShowTool
+            assert button.label == (if live { "게시 중" } else { "웹 게시" }) && button.selected == live
+            assert button.role == BUTTON && button.w == 26.0
+            let .Some(done) = shell_hit(f, anchor.x - 13.0, anchor.y + 11.0) else { assert false; return }
+            assert done.op == .ToggleCompleted && done.rect.x + done.rect.w == anchor.x
+            let globe = false
+            for d in f.draws {
+                assert d.text != "웹 게시" && d.text != "게시 중"
+                if d.symbol == "globe" {
+                    assert within(anchor, d.rect.x, d.rect.y) && (!live || d.color == BROWSE_SELECTED)
+                    globe = true
+                }
+            }
+            assert globe
+            let picker = tree_row(f, .OrganizationMenu, 0)
+            let share = tree_row(f, .Sidebar, sidebar_tool(.Sharing))
+            let more = tree_row(f, .MoreMenu, 0)
+            assert picker.x + picker.w < share.x && share.x + share.w < more.x
+        }
+    }
+}
+
+test "local documents and new tabs show a neutral globe before their own status arrives" {
+    let s = shell_fixture()
+    for synced in [false, true] {
+        s.catalog.synced = synced
+        if synced { assert open_tab(mut s, 3, s.active, false) && publication_document(s) == 3 }
+        s.publication = PublicationIndicator { document: 2, active: true, confirmed: true }
+        let f = shell_frame(s, 1120.0, 744.0)
+        let .Some(anchor) = f.publication_anchor else { assert false; return }
+        let .Some(button) = button_at(f, anchor.x + 13.0, anchor.y + 11.0) else { assert false; return }
+        assert button.a == .Publishing && button.label == "웹 게시" && !button.selected
+    }
+}
+
+test "publication belongs only to the selected workspace document in the active pane" {
+    let s = shell_fixture()
+    s.catalog.synced = true
+    s.file = true
+    assert publication_document(s) == 0 && shell_frame(s, 1120.0, 744.0).publication_anchor.is_none()
+    s.file = false
+    assert split_pane(mut s, .Right)
+    for pane in [s.active, 1u64] {
+        assert focus_pane(mut s, pane)
+        let frame = shell_frame(s, 1120.0, 744.0)
+        let .Some(anchor) = frame.publication_anchor else { assert false; return }
+        let count = 0u64
+        for part in frame.parts {
+            if part.op == .Sidebar && part.a == .Publishing { count += 1 }
+        }
+        assert count == 1 && frame.panes.len() == 2
+        for view in frame.panes {
+            if view.id == pane { assert anchor.x + anchor.w == view.rect.x + view.rect.w - 6.0 }
+        }
+    }
+    s.catalog.selected = 3
+    assert shell_frame(s, 1120.0, 744.0).publication_anchor.is_none()
+}

@@ -84,14 +84,14 @@ priv fn active_drop(s: Shell, f: ShellFrame, list: Box, x: f64, y: f64, across: 
         target = preview_parent(s.catalog.entries, id)?
         for hit in f.entries {
             if arg_value(hit.a) != id && arg_value(hit.a) != target { continue }
-            rect = tree_surface(hit.rect)
+            rect = tree_surface(f.style, hit.rect)
             if arg_value(hit.a) == target { break }
         }
     }
     if target == 0 {
         for hit in f.hits {
             if hit.op != .SpaceHeader || arg_value(hit.a) != s.catalog.activeSpace { continue }
-            rect = tree_surface(hit.rect)
+            rect = tree_surface(f.style, hit.rect)
             break
         }
     }

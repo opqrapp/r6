@@ -1,0 +1,222 @@
+namespace outline
+
+// Shape at reflow time. Draw, accessibility and pointer passes use the same
+// measured lines, without changing the source rows used by edit and retry.
+@derive(Copy, Eq)
+priv enum PanelTextRole { Heading, Body, Quote, Note, Failure }
+
+priv struct PanelText {
+    value: str
+    role: PanelTextRole
+}
+
+priv struct PanelContent {
+    width: f64 = 0.0
+    unread: bool = false
+    following: bool = false
+    lines: Vec<PanelText> = []
+}
+
+// Bound glyph probes independently of the length of an unbroken URL. Always
+// advance at least one grapheme, including in very narrow split panels.
+priv fn panel_wrap(text: str, width: f64, size: f64, face: u64, limit: u64) -> Vec<str> needs { GlyphMeasure } {
+    let lines = Vec.new<str>()
+    if limit == 0 || text.is_empty() { return lines }
+    if text.len() <= 512 && !text.contains("\n") && search_width(text, size, face) <= width {
+        lines.push(text.clone())
+        return lines
+    }
+    let at = 0u64
+    while at < text.len() && lines.len() < limit {
+        let breaks: Vec<u64> = [at]
+        let end = at
+        while end < text.len() && breaks.len() <= 128 && text.byte(end) != 10 {
+            end = std.text.next_grapheme(text, end)
+            breaks.push(end)
+        }
+        let low = std.num.min(1, breaks.len() - 1)
+        let high = breaks.len() - 1
+        while low < high {
+            let mid = low + (high - low + 1) / 2
+            if search_width(text[at..breaks[mid]], size, face) <= width { low = mid }
+            else { high = mid - 1 }
+        }
+        end = breaks[low]
+        if lines.len() + 1 == limit && end < text.len() {
+            while low > 0 && search_width("${text[at..end]}…", size, face) > width {
+                low -= 1
+                end = breaks[low]
+            }
+            lines.push("${text[at..end]}…")
+            break
+        }
+        lines.push(text[at..end].clone())
+        at = end
+        if at < text.len() && text.byte(at) == 10 { at += 1 }
+    }
+    lines
+}
+
+priv fn panel_paragraph(mut content: PanelContent, text: str, role: PanelTextRole, limit: u64) needs { GlyphMeasure } {
+    let face = caption_weight(.Figma, role == .Heading)
+    for line in panel_wrap(text, content.width, 11.0, face, limit) {
+        content.lines.push(PanelText { value: line.clone(), role })
+    }
+}
+
+priv fn measure_panel_row(mut row: PanelRow, width: f64, kind: Option<PanelKind>) needs { GlyphMeasure } {
+    if row.content.width == width { return }
+    let content = PanelContent { width }
+    let discussion = kind == .Some(.Inbox) || kind == .Some(.Comments)
+    if discussion && row.comment is .Some(label) {
+        let title = if label.unread && row.title.starts_with("● ") { row.title["● ".len()..].clone() } else { row.title.clone() }
+        content.unread = label.unread
+        if label.unread { content.width -= 12.0 }
+        panel_paragraph(mut content, label.author, .Heading, 1)
+        if row.op == .Idle {
+            panel_paragraph(mut content, title, .Body, u64.MAX)
+        } else if kind == .Some(.Inbox) {
+            panel_paragraph(mut content, title, .Heading, 2)
+            panel_paragraph(mut content, row.detail, .Body, 3)
+        } else {
+            panel_paragraph(mut content, row.detail, .Quote, 2)
+            panel_paragraph(mut content, title, .Body, 3)
+        }
+        if label.pending { panel_paragraph(mut content, "전송 대기", .Note, 1) }
+        if label.failed { panel_paragraph(mut content, "전송 실패", .Failure, 1) }
+        content.width = width
+    } else if discussion && row.op == .OpenDocument {
+        panel_paragraph(mut content, row.title, .Heading, 1)
+        panel_paragraph(mut content, row.detail, .Quote, 3)
+    } else if row.op == .RetryComment {
+        panel_paragraph(mut content, row.detail, .Failure, 3)
+        panel_paragraph(mut content, row.title, .Heading, 1)
+    } else if discussion && (row.op == .EditComment || row.op == .DeleteComment || row.detail.is_empty()) {
+        panel_paragraph(mut content, row.title, if row.op == .DeleteComment { .Failure } else { .Heading }, 1)
+    } else if share_choice(row.op) {
+        panel_paragraph(mut content, row.title, .Heading, 1)
+        panel_paragraph(mut content, row.detail, .Note, 1)
+    } else if kind == .Some(.Sharing) || kind == .Some(.Organizations) || kind.is_none() {
+        let danger = row.op == .Unshare || row.op == .RemoveMember || row.op == .DeleteOrganization ||
+                     row.op == .DeleteAgent || row.op == .RevokeInvite
+        let action = row.op == .ChangeAccess || row.op == .Unshare
+        let note = if action { find_middle(row.detail, width * 2.0, 11.0, caption_weight(.Figma, false)).clone() } else { row.detail.clone() }
+        panel_paragraph(mut content, row.title, if danger { .Failure } else { .Heading }, 3)
+        panel_paragraph(mut content, note, .Note, 3)
+    }
+    row.content = move content
+}
+
+priv fn prepare_panel_text(mut s: Shell, f: ShellFrame) needs { GlyphMeasure } {
+    if f.style != .Figma { return }
+    for mode in [sidebar_tool(.Inbox), sidebar_tool(.Comments), sidebar_tool(.Sharing), sidebar_tool(.Organizations), UPDATE_PANEL] {
+        let .Some(r) = tool_rect(f, mode) else { continue }
+        let width = r.w - 32.0
+        if width <= 0.0 { continue }
+        let kind = panel_kind(mode)
+        if kind == .Some(.Inbox) {
+            for i in 0..s.inbox.len() { measure_panel_row(mut s.inbox[i], width, kind) }
+        } else if kind == .Some(.Organizations) {
+            for i in 0..s.organizations.len() { measure_panel_row(mut s.organizations[i], width, kind) }
+        } else if s.sidebar == mode {
+            for i in 0..s.rows.len() { measure_panel_row(mut s.rows[i], width, kind) }
+        }
+    }
+}
+
+@derive(Copy)
+priv struct PanelSlice {
+    index: u64
+    first: u64 = 0
+    count: u64 = 0
+    height: f64
+}
+
+// Continue long messages on the next scroll step. No command gets a second
+// action target and there is no change to the underlying row or its key.
+priv fn panel_slices(style: deskui.ThemeStyle, rows: Vec<PanelRow>, r: Box) -> Vec<PanelSlice> {
+    let result = Vec.new<PanelSlice>()
+    let capacity = std.f64.max(1.0, std.f64.floor((r.h - 16.0) / 16.0)).to_u64()
+    for i in 0..rows.len() {
+        let row: view PanelRow = rows[i]
+        if style != .Figma || row.content.lines.is_empty() || row.content.width != r.w - 32.0 {
+            result.push(PanelSlice { index: i, height: panel_row_height(row) })
+            continue
+        }
+        let first = 0u64
+        while first < row.content.lines.len() {
+            let count = std.num.min(capacity, row.content.lines.len() - first)
+            result.push(PanelSlice { index: i, first, count, height: 16.0 + 16.0 * count.to_f64() })
+            if row.op != .Idle { break }
+            first += count
+        }
+    }
+    result
+}
+
+priv fn share_choice(op: CommandOp) -> bool {
+    match op {
+        .ShareRead | .ShareWrite | .WorkspaceRead | .WorkspaceWrite => true
+        _ => false
+    }
+}
+
+priv fn panel_text_card(mut f: ShellFrame, s: Shell, row: PanelRow, slice: PanelSlice, rect: Box) {
+    let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
+    if share_choice(row.op) {
+        let selected = s.field == row.op
+        let radio = area(rect.x + 16.0, rect.y + 4.0, rect.w - 32.0, 24.0)
+        f.draws.push(Draw { rect: radio, text: row.title.clone(), color: BROWSE_INK, widget: .Radio { selected } })
+        part(mut f, hit, "${row.title} · ${row.detail}", RADIO, selected, true)
+        if rect.h >= 48.0 {
+            let note = area(radio.x, radio.y + 24.0, radio.w, rect.h - 32.0)
+            caption(mut f, note, transfer_label(row.detail, note.w, 11.0), 11.0, BROWSE_NOTE, false, false)
+        }
+        return
+    }
+    if row.op != .Idle { document_card(mut f, rect, false, false) }
+    let y = rect.y + 8.0
+    let lead = if row.content.unread { 12.0 } else { 0.0 }
+    if row.content.unread { fill_shell(mut f, area(rect.x + 14.0, y + 5.0, 6.0, 6.0), ACCENT, 3.0) }
+    for i in slice.first..slice.first + slice.count {
+        let line = row.content.lines[i]
+        let ink = match line.role {
+            .Quote | .Note => BROWSE_NOTE
+            .Failure => BROWSE_ERROR
+            _ => BROWSE_INK
+        }
+        if line.role == .Quote { fill_shell(mut f, area(rect.x + 10.0 + lead, y, 2.0, 16.0), BORDER, 0.0) }
+        caption(mut f, area(rect.x + 16.0 + lead, y, rect.w - 32.0 - lead, 16.0), line.value, 11.0, ink, line.role == .Heading, false)
+        y += 16.0
+    }
+    let name = if row.detail.is_empty() { row.title.clone() } else { "${row.title}, ${row.detail}" }
+    if row.comment is .Some(label) && label.unread { name = "읽지 않음 · $name" }
+    if row.op == .Idle && slice.count < row.content.lines.len() {
+        name = ""
+        for i in slice.first..slice.first + slice.count { name.push(row.content.lines[i].value) }
+    }
+    part(mut f, hit, name, if row.op == .Idle { LIST_ITEM } else { BUTTON }, false, row.op != .Idle)
+}
+
+
+// Presence snapshots can lag local input. The selected row follows the same
+// client as the editor border, even while a refresh is in flight.
+priv fn reader_card(mut f: ShellFrame, row: PanelRow, rect: Box) {
+    let active = row.content.following
+    if row.op == .FollowPeer { document_card(mut f, rect, active, false) }
+    let avatar = area(rect.x + 12.0, rect.y + (rect.h - 24.0) * 0.5, 24.0, 24.0)
+    let initial = row.title[0..std.text.next_grapheme(row.title, 0)].clone()
+    account_badge(mut f, AccountBadge { initial, slot: arg_value(row.a) }, avatar)
+    let label = area(rect.x + 44.0, rect.y + 6.0, rect.w - 56.0, 16.0)
+    let ink = if active { BROWSE_SELECTED } else { BROWSE_INK }
+    caption(mut f, label, transfer_label(row.title, label.w, 11.0), 11.0, ink, true, false)
+    let detail = row.detail.clone()
+    if row.op == .FollowPeer {
+        let split: Option<u64> = try std.text.rfind(row.detail, " · ")
+        let activity = if split is .Some(i) { row.detail[0..i].clone() } else { row.detail.clone() }
+        detail = if active { "따라가기 해제 · $activity" } else { "따라가기 · $activity" }
+    }
+    caption(mut f, Box { y: label.y + 16.0, ..label }, detail, 11.0, if active { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }, false, false)
+    let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
+    part(mut f, hit, "${row.title} · $detail", if row.op == .FollowPeer { BUTTON } else { LIST_ITEM }, active, row.op == .FollowPeer)
+}

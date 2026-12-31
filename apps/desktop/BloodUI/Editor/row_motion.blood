@@ -74,7 +74,7 @@ priv fn capture_rows(app: Editor, caret: Option<Box>) -> RowCapture {
     let input: view Input = app.docs[app.active].input
     let rows = viewport_rows(app)
     let draws = Vec.new<Draw>()
-    draw_page(mut draws, input, app.layout, app.bounds, app.bounds.x, app.scroll, app.layout.height, false, false, false, false)
+    draw_page(mut draws, input, app.layout, app.bounds, app.bounds.x, app.scroll, app.layout.height, false, false, false, false, 0.0, 0, app.shell.theme.style)
     if app.motion.rows is .Some(previous) {
         let p = row_progress(previous, app.motion.now)
         for i in 0..rows.len() {
@@ -112,7 +112,7 @@ priv fn plan_rows(app: Editor, old: RowCapture, e: Event) -> Option<RowMotion> {
     let focus = old.focus != input.saved.focus
     let completion = e.op == .CompletionTick
     let split = !focus && !completion && old.total != input.saved.tree.rows.len() &&
-                (e.op == .Newline || e.op == .DeleteBackward || e.op == .DeleteForward || e.op == .AddSibling || e.op == .KeyStroke || e.op == .EditRow)
+                (e.op == .KeyStroke || e.op == .EditRow)
     if !focus && !split && old.scroll != app.scroll { return .None }
     if completion && old.count == input.base.lines.len() { return .None }
     let rows = viewport_rows(app)

@@ -1,7 +1,13 @@
 namespace deskui
 
 priv fn button_colors(p: Palette, kind: ui.kit.ButtonKind, theme: Theme) -> (ui.Color, ui.Color, ui.Color) {
-    // Slab applies hover, press and disabled opacity over this resting face.
+    if theme.is_figma() {
+        if kind is .Primary {
+            let fill = theme.figma_primary_rgb()
+            return (solid(fill), p.control_mark, ui.Color.clear())
+        }
+        if kind is .Secondary { return (ui.Color.clear(), p.ink, theme.figma_secondary_edge()) }
+    }
     let shape: ButtonKind = match kind {
         .Primary => .Primary
         .Secondary => .Secondary
@@ -22,35 +28,44 @@ pub fn button<Msg>(
     let metrics = theme.button_metrics(spec.size)
     let width: ui.Sizing = if spec.fill { .Fill } else { .Hug }
     let height: ui.Sizing = .Fixed(std.f32.min(metrics.h, max_height ?? metrics.h))
-    let font = ui.Font.aligned(metrics.font_pt, theme.control_face(), .Center)
+    let font = theme.control_font(ui.Font.aligned(metrics.font_pt, theme.control_face(), .Center))
+    let figma = theme.is_figma()
+    let defaults = ui.kit.ButtonStyle {}
+    let primary = spec.kind is .Primary
     let shadow = if spec.kind is .Ghost { ui.Style {} } else { theme.control_shadow() }
     let base = ui.Style {
         bg: .Some(bg)
         border: .Some(border)
         border_w: if border.a > 0.0 { 1.0 } else { 0.0 }
-        radius: spec.radius
+        radius: if figma && spec.radius == defaults.radius { FIGMA_RADIUS } else { spec.radius }
         pad: metrics.pad
         ..shadow
     }
     if spec.disabled {
         let _ = move msg
-        let style = v.style(ui.Style { opacity: 0.45, ..base })
+        let disabled = if figma && primary { ui.Style { bg: .Some(theme.figma_disabled()), ..base } }
+            else if figma { base } else { ui.Style { opacity: 0.45, ..base } }
+        let ink = if figma && primary { p.surface } else if figma { p.muted } else { fg }
+        let style = v.style(disabled)
         v.row(key, ui.Box { style, w: width, h: height, align: .Center }) { mut v =>
             v.describe(ui.DISABLED, "")
             v.describe_label(label)
-            let text = v.style(ui.Style { font, color: .Some(fg) })
+            let text = v.style(ui.Style { font, color: .Some(ink) })
             v.text_box("label", label, width, .Hug, text)
             v.decorative()
         }
         return
     }
-    let tint = if theme.is_figma() { p.ink } else if spec.kind is .Primary { p.on_accent } else { p.accent }
+    let tint = if primary { p.on_accent } else { p.accent }
     let fill = if spec.kind is .Ghost { p.surface } else { bg }
+    let hover = if figma && primary { bg } else if figma { p.bg } else { ui.Color.over_srgb(fill, tint, 0.05) }
+    let pressed = if figma && primary { theme.figma_primary_pressed() }
+        else if figma { p.bg } else { ui.Color.over_srgb(fill, tint, 0.10) }
     let face = ui.Style {
         font
         color: .Some(fg)
-        hover_bg: .Some(ui.Color.over_srgb(fill, tint, 0.05))
-        pressed_bg: .Some(ui.Color.over_srgb(fill, tint, if theme.is_figma() { 0.13 } else { 0.10 }))
+        hover_bg: .Some(hover)
+        pressed_bg: .Some(pressed)
         focus_for: v.scope_id().child(key)
         ..base
     }

@@ -10,7 +10,12 @@ pub enum Theme {
         solid_surfaces: bool = false
         pressed: Option<ui.Id> = .None
     }
-    Figma { dark: bool }
+    Figma {
+        dark: bool
+        increase_contrast: bool = false
+        inter: bool = false
+        icons: IconSource = .System
+    }
 }
 
 pub fn Theme.is_dark(theme: Theme) -> bool {

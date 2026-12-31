@@ -187,7 +187,7 @@ priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
     let scroll = app.scroll
     ensure_layout(mut app, scroll, selection.span.start + selection.span.len)
     let at = active_end(selection)
-    let box = caret_box(app.layout, at)
+    let box = caret_box(app.layout, at, selection.affinity)
     let margin = if app.active == 0 { 0.0 } else { 10.0 }
     let natural = scroll_limit(app.layout, app.bounds.h, false)
     let next = reveal_offset(app.scroll, box, app.bounds.h, natural, margin)
@@ -221,7 +221,10 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     let frame = shell_frame(app.shell, app.width, app.height)
     prepare_tab_titles(mut app.shell, frame)
     prepare_publication_path(mut app.shell, frame)
+    prepare_panel_text(mut app.shell, frame)
+    mark_following(mut app)
     prepare_shortcut_caps(mut app.shell)
+    prepare_shortcut_titles(mut app.shell, frame)
     prepare_palette_labels(mut app.shell, frame)
     prepare_find_rows(mut app.shell.find, frame)
     if frame.peek is .Some(r) { layout_preview(mut app.shell, r) }
@@ -288,7 +291,8 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     let moved = tab == app.undo_tab && app.shell.active != app.undo_pane
     if old != 0 && (current != old || tab != previous_tab || moved) { close_undo_groups(mut app) }
     app.scroll = app.docs[current].offset
-    let size = if current != 0 { app.shell.font } else if app.shell.field == .Palette || editing_link(app.shell) { 15.0 } else { 13.0 }
+    let standard = if app.shell.field == .Palette || editing_link(app.shell) { 15.0 } else { 13.0 }
+    let size = if current != 0 { app.shell.font } else { navigation_size(app.shell.theme.style, standard) }
     let width = if current == 0 { 1000000.0 } else { std.f64.max(bounds.w, 96.0) }
     layout_family(mut app.layout, if current == 0 { "" } else { app.shell.family.clone() })
     app.layout.inset = if current > 0 && app.shell.file { 36.0 } else { 6.0 }

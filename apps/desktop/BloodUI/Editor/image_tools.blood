@@ -111,7 +111,8 @@ priv fn image_toolbar(bounds: Box, image: Box, top: f64, bottom: f64, grip: Box,
 priv fn draw_image_tools(mut out: Vec<Draw>, app: Editor) {
     let .Some(tools) = image_tools(app) else { return }
     let b = tools.picture
-    let surface = SYNTAX_PAIR | (0x202020u64 << 24) | 0x202020
+    let style = app.shell.theme.style
+    let surface = if style == .Figma { UI3_MENU_SURFACE } else { SYNTAX_PAIR | (0x202020u64 << 24) | 0x202020 }
     if tools.selected {
         for rect in [area(b.x - 1.0, b.y - 1.0, b.w + 2.0, 2.0), area(b.x - 1.0, b.y + b.h - 1.0, b.w + 2.0, 2.0),
                      area(b.x - 1.0, b.y, 2.0, b.h), area(b.x + b.w - 1.0, b.y, 2.0, b.h)] {
@@ -133,8 +134,8 @@ priv fn draw_image_tools(mut out: Vec<Draw>, app: Editor) {
     out.push(Draw { rect: bar, radius: 8.0, color: surface, floating: true })
     if app.resizing.is_some() {
         out.push(Draw {
-            rect: area(bar.x, bar.y + 16.0, bar.w, 0.0), text: tools.buttons[0].clone(), size: 12.0,
-            face: 13, centered: true, color: CONTROL_MARK, floating: true
+            rect: area(bar.x, bar.y + 16.0, bar.w, 0.0), text: tools.buttons[0].clone(),
+            size: navigation_size(style, 12.0), face: if style == .Figma { caption_weight(style, false) } else { 13 }, centered: true, color: CONTROL_MARK, floating: true
         })
         return
     }
@@ -147,7 +148,7 @@ priv fn draw_image_tools(mut out: Vec<Draw>, app: Editor) {
         }
         out.push(Draw {
             rect: area(cell.x + (cell.w - 16.0) * 0.5, cell.y + (cell.h - 16.0) * 0.5, 16.0, 16.0),
-            symbol: icon, color: CONTROL_MARK, floating: true
+            symbol: icon, symbol_role: .Tool, color: CONTROL_MARK, floating: true
         })
     }
 }

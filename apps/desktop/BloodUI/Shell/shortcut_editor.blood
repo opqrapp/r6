@@ -37,18 +37,18 @@ priv fn shortcut_feedback(mut f: ShellFrame, s: Shell, box: Box) {
         text = "다른 키로 다시 입력하거나 Return으로 저장"
         if !edit.preview.error.is_empty() {
             text = edit.preview.error.clone()
-            color = SYNTAX_PAIR | (0xff6961u64 << 24) | 0xc43121
+            color = BROWSE_ALERT
         }
         if !edit.preview.link.is_empty() && !edit.preview.query.is_empty() {
             let link = area(box.x, box.y + box.h, box.w, 21.0)
-            caption(mut f, link, edit.preview.link, 12.0, ACCENT, false, false)
+            caption(mut f, link, edit.preview.link, navigation_size(f.style, 12.0), ACCENT, false, false)
             part(mut f, Hit { rect: link, op: .ShortcutOptions, a: value_arg(s.key_row), b: .ShowConflicts }, edit.preview.link, BUTTON, false, true)
         }
     }
     let lines = shortcut_error_lines(text, box.w)
     for i in 0..lines.len() {
         let y = box.y + 16.0 * i.to_f64()
-        caption(mut f, area(box.x, y, box.w, 17.0), lines[i], 12.0, color, false, false)
+        caption(mut f, area(box.x, y, box.w, 17.0), lines[i], navigation_size(f.style, 12.0), color, false, false)
     }
 }
 
@@ -63,10 +63,10 @@ priv fn shortcut_editor(mut f: ShellFrame, s: Shell, r: Box) {
     let current = "현재 $label   ·   $scope"
     caption(mut f, area(left, r.y + 28.0, width, 17.0), current, 11.0, SECONDARY, false, false)
     let caps = area(left, r.y + 53.0, width, 32.0)
-    input_surface(mut f, caps, true)
+    input_surface(mut f, control_plate(f.style, caps), true)
     let keys = recorded_label(s)
     if keys.is_empty() {
-        caption(mut f, caps, "새 단축키를 누르세요", 12.0, SECONDARY, false, true)
+        caption(mut f, caps, "새 단축키를 누르세요", navigation_size(f.style, 12.0), SECONDARY, false, true)
     } else {
         shortcut_caps(mut f, inset_box(caps, 5.0), keys, s.cap_widths)
     }

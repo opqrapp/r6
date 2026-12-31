@@ -153,22 +153,22 @@ priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
     for i in 0..3 {
         let op = ops[i]
         let row = y + 8.0 + 27.0 * i.to_f64()
-        caption(mut f, area(x + 10.0, row + 3.0, 54.0, 19.0), labels[i], 12.0, INK, false, false)
+        caption(mut f, area(x + 10.0, row + 3.0, 54.0, 19.0), labels[i], navigation_size(f.style, 12.0), INK, false, false)
         let box = area(x + 68.0, row, w - 76.0, 24.0)
         let active = s.field == op
         let value = if active { "" } else { field_value(form.fields, op) }
         let hint = if op == .ImageWidth { "자동 · 48~480pt" } else { labels[i].clone() }
-        input_surface(mut f, inset_box(box, -1.0), active)
+        input_surface(mut f, if f.style == .Figma { box } else { inset_box(box, -1.0) }, active)
         if active { f.field = .Some(box) }
         if !active || s.query.is_empty() {
             let text = if value.is_empty() { hint.clone() } else { value.clone() }
             let ink = if value.is_empty() { MUTED } else { INK }
-            caption(mut f, area(box.x + 6.0, row, box.w - 12.0, box.h), text, 13.0, ink, false, false)
+            caption(mut f, area(box.x + 6.0, row, box.w - 12.0, box.h), text, navigation_size(f.style), ink, false, false)
         }
         part(mut f, Hit { rect: box, op: .ImageField, a: .Field(op) }, labels[i], BUTTON, active, true)
     }
     let status = if s.message.is_empty() { "이 위치에만 적용" } else { s.message.clone() }
-    let red = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
+    let red = BROWSE_ERROR
     let ink = if s.message.is_empty() { SECONDARY } else { red }
     caption(mut f, area(x + 10.0, y + 96.0, w - 148.0, 17.0), status, 11.0, ink, false, false)
     let cancel = area(x + w - 136.0, y + 89.0, 60.0, 29.0)

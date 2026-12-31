@@ -1,0 +1,35 @@
+namespace outline
+
+priv extern service CaptionFixture {
+    fn take_ink() -> u64 = "hg_take_caption_ink"
+}
+
+test "selected UI3 submit keeps its primary ink at the text surface in both appearances" {
+    provide { Surface, CaptionFixture } {
+        for (dark, contrast) in [(false, false), (true, false), (false, true), (true, true)] {
+            let s = shell_fixture()
+            s.theme.style = .Figma
+            apply_environment(mut s, if dark { 2 } else { 1 }, if contrast { 2 } else { 0 }, 0x007aff)
+            let f = control_frame(s)
+            let rect = area(44.0, 20.0, 88.0, 32.0)
+            tool(mut f, rect, "만들기", .Submit, .None, true)
+            let content = prepare_content(s, move f.draws, move f.parts)
+            let scene = ui.Scene.open<u64>(32, 300.0, 110.0)
+            for down in [false, true] {
+                let pointer = ControlPointer { x: if down { 70.0 } else { 0.0 }, y: 37.0, down }
+                step_desktop(mut scene, mut content, pointer, 300.0, 110.0, 0, .Instant)
+                let cmd: view Draw = content.commands[0]
+                let assert .Some(node) = scene.slab.shown.find(control_id(cmd))
+                let shown: view ui.engine.Shown = scene.slab.shown
+                let style = widget_style(shown.style[node], shown.state[node], cmd, content.colors)
+                let assert .Some(fill) = style.bg
+                let expected = if contrast { if down { 0x00549e } else { 0x0069c2 } }
+                               else if down { if dark { 0x0a6dc2 } else { 0x007be5 } }
+                               else { deskui.figma_focus(dark).to_u64() }
+                assert view_rgb(fill) == expected
+                widget_caption(1, rect, style, cmd, content.colors, 1.0, std.bytes.of_str(cmd.text))
+                assert CaptionFixture.take_ink() == 0xffffff
+            }
+        }
+    }
+}

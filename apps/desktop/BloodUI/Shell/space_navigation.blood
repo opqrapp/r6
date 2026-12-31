@@ -109,8 +109,8 @@ priv fn scroll_tree_row(mut s: Shell, r: Box, rows: Vec<ListedEntry>, i: u64) {
 
 priv fn tree_row_offset(s: Shell, r: Box, rows: Vec<ListedEntry>, i: u64) -> Option<u64> {
     if i >= rows.len() || r.h < rows[i].height { return .None }
-    let available = r.h - tree_padding(r.h)
-    let start = std.num.min(dock_offset(s, 1), tree_limit(rows, r.h))
+    let available = r.h - tree_padding(s.theme.style, r.h)
+    let start = std.num.min(dock_offset(s, 1), tree_limit(s.theme.style, rows, r.h))
     if i >= start && i < list_page_end(rows, start, available) { return .None }
     .Some(if i < start { i } else { list_page_start(rows, i + 1, available) })
 }

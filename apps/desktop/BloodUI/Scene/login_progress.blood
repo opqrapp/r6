@@ -6,6 +6,11 @@ priv fn login_progress(mut f: ShellFrame, x: f64, y: f64, tick: u64, dark: bool)
     let weights = [66u64, 58, 49, 42, 34, 27, 18, 10]
     let base = scene_rgb(FOOTER, dark)
     let ink = scene_rgb(INK, dark)
+    if f.style == .Figma {
+        let palette = deskui.packed_palette(f.style, dark, 0)
+        base = palette.surface.to_u64()
+        ink = palette.ink.to_u64()
+    }
     for i in 0..8 {
         let rgb = blend_rgb(base, ink, weights[(tick + 8 - i) % 8])
         let color = SYNTAX_PAIR | (rgb << 24) | rgb

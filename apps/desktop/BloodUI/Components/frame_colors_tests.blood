@@ -10,14 +10,20 @@ test "styled frames share controls and browser colors while preserving literal c
             let p = deskui.packed_palette(style, dark, 0xffd60a)
             let f = frame_colors(s)
             assert frame_rgb(f, CANVAS) == p.surface.to_u64() && s.theme.solid
-            assert frame_rgb(f, BROWSE_SIDE) == p.bg.to_u64()
+            let figma = style == .Figma
+            assert frame_rgb(f, BROWSE_SIDE) == (if figma { p.surface } else { p.bg }).to_u64()
+            assert frame_rgb(f, ACTIVE_TAB) == (if figma { p.bg } else { p.surface }).to_u64()
+            assert frame_rgb(f, FOOTER) == p.bg.to_u64()
             assert frame_rgb(f, TAB_INACTIVE) != frame_rgb(f, FOOTER)
             assert frame_rgb(f, ACTIVE_TAB) != frame_rgb(f, TAB_INACTIVE)
-            assert frame_rgb(f, BROWSE_SELECTED) == p.accent.to_u64()
-            assert frame_rgb(f, BROWSE_PICK) == p.wash.to_u64()
-            assert frame_rgb(f, PRIMARY) == p.accent.to_u64()
-            assert frame_rgb(f, ON_ACCENT) == p.on_accent.to_u64()
+            assert frame_rgb(f, BROWSE_SELECTED) == (if figma && dark { p.ink } else { p.accent }).to_u64()
+            assert frame_rgb(f, BROWSE_PICK) == (if figma && dark { 0x4a5878 } else { p.wash }).to_u64()
+            assert frame_rgb(f, PRIMARY) == (if figma { deskui.figma_focus(dark) } else { p.accent }).to_u64()
+            assert frame_rgb(f, ON_ACCENT) == (if figma { p.control_mark } else { p.on_accent }).to_u64()
             assert frame_rgb(f, CONTROL_MARK) == 0xffffff
+            for role in [BROWSE_ALERT, BROWSE_ERROR] {
+                assert frame_rgb(f, role) == (if figma { p.danger.to_u64() } else { scene_rgb(role, dark) })
+            }
             assert frame_rgb(f, syntax) == scene_rgb(syntax, dark)
             apply_environment(mut s, 0, 10, 0xffd60a)
             assert theme_rgb(s, CANVAS) == 0x19211d

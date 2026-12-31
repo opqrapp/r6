@@ -17,9 +17,12 @@ priv fn pane_geometry(s: Shell, body: Box) -> Vec<PaneRect> {
 }
 
 priv fn split_geometry(s: Shell, body: Box) -> Vec<PaneRect> {
+    if s.splits.is_empty() { return [PaneRect { id: s.active, rect: body }] }
+    split_frames(s, body, pane_limits(s))
+}
+
+priv fn split_frames(s: Shell, body: Box, limits: Map<u64, PaneLimits>) -> Vec<PaneRect> {
     let single = PaneRect { id: s.active, rect: body }
-    if s.splits.is_empty() { return [single] }
-    let limits = pane_limits(s)
     let root = limits.lookup(s.root) ?? PaneLimits {}
     if body.w < root.width || body.h < root.height { return [single] }
     let items: Vec<PaneRect> = [PaneRect { id: s.root, rect: body }]
@@ -59,8 +62,10 @@ priv fn split_ratio(shell: Shell, width: f64, height: f64, id: u64, x: f64, y: f
 }
 
 priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
-    let actions = shell_cells(area(r.x, r.y + 6.0, r.w, 22.0), false,
-                              [.Fixed(20.0), .Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(6.0)])
+    let publish = p.id == s.active && p.document != 0 && p.document == publication_document(s)
+    let actions = shell_cells(area(r.x, r.y + 6.0, r.w, 22.0), false, [
+        .Fixed(20.0), .Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(if publish { 26.0 } else { 0.0 }), .Fixed(6.0)
+    ])
     let focused = !p.trail.is_empty()
     let pinned = if focused {
         for pin in s.pins {
@@ -74,6 +79,7 @@ priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
     let completed = Hit { rect: actions[3], op: .ToggleCompleted, b: value_arg(p.id) }
     pane_button(mut f, completed, if hidden { "checkmark.circle.fill" } else { "checkmark.circle" },
                 if hidden { "완료된 항목 보기" } else { "완료된 항목 숨기기" }, 15.0, hidden)
+    if publish { publication_button(mut f, s, actions[4]) }
     draw_path(mut f, s, p, actions[1])
 }
 
@@ -91,13 +97,16 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     pane_tabs(mut f, s, p, strip)
     if p.document == 0 {
         let mid = r.y + r.h * 0.5
+        let figma = f.style == .Figma
+        let size = if figma { 13.0 } else { 15.0 }
+        let ink = if figma { INK } else { SECONDARY }
         let empty = empty_organization_title(s)
         if !empty.is_empty() {
-            caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), empty, 15.0, SECONDARY, false, true)
-            caption(mut f, area(r.x, mid - 16.0, r.w, 20.0), "다른 조직의 문서는 여기에 표시되지 않습니다.", 12.0, SECONDARY, false, true)
+            caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), empty, size, ink, figma, true)
+            caption(mut f, area(r.x, mid - 16.0, r.w, 20.0), "다른 조직의 문서는 여기에 표시되지 않습니다.", navigation_size(f.style, 12.0), SECONDARY, false, true)
             return
         }
-        caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), "공간이나 컬렉션에서 문서를 여세요", 15.0, SECONDARY, false, true)
+        caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), "공간이나 컬렉션에서 문서를 여세요", size, ink, figma, true)
         if can_create_entry(s, .NewDocument, import_folder(s)) {
             tool(mut f, area(r.x + r.w * 0.5 - 58.0, mid, 116.0, 34.0), "＋ 새 문서", .NewDocument, .None, true)
         }

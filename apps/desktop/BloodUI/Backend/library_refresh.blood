@@ -264,12 +264,11 @@ priv fn poll_library(mut b: Backend)
     finish_library_start(mut b, reply, false)?
 }
 
-// A verified account can use its last confirmed local owner copy immediately.
-// Do not turn a missing choice into an implicit choice of a different copy.
+// Resume only the exact owner copy selected for startup, before network inventory.
 priv fn can_resume_local_library(b: Backend) -> bool needs { Defaults } {
     if b.active != 0 || !b.documents.is_empty() || b.refresh != 0 ||
        !b.library.pending_roles.is_empty() || b.startup != 0 { return false }
-    let .Some(saved) = org_saved(b) else { return false }
+    let .Some(saved) = startup_org_choice(b) else { return false }
     if saved.workspace.is_empty() { return false }
     for space in b.spaces {
         if space.org == saved.organization && space.remote == saved.workspace && !space.recovery {

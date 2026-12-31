@@ -19,6 +19,7 @@ fonts=(apps/desktop/Vendor/NanumSquareNeo/NanumSquareNeoOTF-{Rg,Bd,Eb}.otf)
 resources=(
   apps/desktop/Resources/Brand/AppIconDev.icns
   apps/desktop/Resources/Brand/GoogleSignIn.png
+  packages/desktop-ui/Resources/{UI3.md,Inter/LICENSE.txt,Inter/Inter-{Regular,Medium,SemiBold}.ttf}
   apps/desktop/Vendor/{SyntaxGrammars,NanumSquareNeo}/LICENSE
 )
 for path in "${fonts[@]}" "${resources[@]}"; do
@@ -35,6 +36,8 @@ if [[ ${1:-} == --check-worktree ]]; then
   [[ $CFFIXED_USER_HOME == "$PWD/.build/profile."* ]]
   [[ -x "${0%/MacOS/r6}/Helpers/r6-sync-server" ]]
   [[ -e "${0%/MacOS/r6}/Resources/Fonts/NanumSquareNeoOTF-Bd.otf" ]]
+  [[ -e "${0%/MacOS/r6}/Resources/Fonts/Inter-Medium.ttf" ]]
+  [[ -e "${0%/MacOS/r6}/Resources/UI3.md" ]]
 else
   [[ $CFFIXED_USER_HOME == "$PWD/.build/checks-home."* ]]
 fi

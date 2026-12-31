@@ -52,13 +52,13 @@ priv fn requested_prompt_column(s: Shell, other: bool) -> bool {
 }
 
 priv fn stack_mode(s: Shell, other: bool) -> u64 {
-    let active = s.sidebar
+    let active = dock_sidebar(s)
     // The destination chooser borrows the main column until it closes.
     if active == 19 && !other { return active }
     if (s.hidden_columns & (1u64 << flag(other))) != 0 &&
        !(is_dock_tool(active) && s.dock.other.icons.contains(active) == other) { return 0 }
     let selected = if other { s.dock.other.active } else { s.dock.main.active }
-    if overlay_mode(s) { return selected }
+    if overlay_mode(s) && !publishing(s) { return selected }
     if requested_prompt_column(s, other) && (selected != 0 || is_dock_tool(active)) { return selected }
     if !is_dock_tool(active) { return if other { s.dock.other.active } else { active } }
     if other == s.dock.other.icons.contains(active) { return active }
@@ -142,6 +142,12 @@ priv fn toggle_tool(mut s: Shell, mode: u64, action: CommandArg) -> bool {
     if !keep {
         blur_field(mut s)
         s.offset = 0
+    }
+    if panel_kind(target) == .Some(.Publishing) {
+        if closing {
+            if publishing(s) { leave_modal(mut s) }
+        } else { open_publication(mut s) }
+        return true
     }
     if !is_dock_tool(target) {
         s.sidebar = if closing { 0 } else { target }

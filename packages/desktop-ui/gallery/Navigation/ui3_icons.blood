@@ -1,0 +1,38 @@
+namespace gallery
+
+// Keep a system symbol when the kit has no equivalent for that control.
+fn Page.ui3_icon(page: Page) -> Option<deskui.Icon> {
+    match page {
+        .Accordion | .DropdownMenu | .NativeSelect | .Select => .Some(.DownSmall)
+        .Alert => .Some(.Info)
+        .AlertDialog => .Some(.Warning)
+        .AspectRatio => .Some(.Frame)
+        .Attachment | .Form => .Some(.Page)
+        .Avatar => .Some(.Person)
+        .Breadcrumb => .Some(.RightSmall)
+        .Bubble | .Message | .MessageScroller => .Some(.Comment)
+        .Button | .ContextMenu => .Some(.Move)
+        .ButtonGroup | .ToggleGroup => .Some(.ComponentSet)
+        .Card | .Dialog | .Popover | .Sheet => .Some(.Rectangle)
+        .Checkbox => .Some(.Check)
+        .Combobox => .Some(.SearchSmall)
+        .Command => .Some(.Command)
+        .DataTable | .Table => .Some(.Table)
+        .Drawer | .Sidebar => .Some(.Sidebar)
+        .Field | .Input | .InputGroup | .Textarea | .Typography => .Some(.Text)
+        .HoverCard => .Some(.Hand)
+        .InputOTP => .Some(.Number)
+        .Item | .NavigationMenu | .Questionnaire => .Some(.List)
+        .Kbd => .Some(.Keyboard)
+        .Marker => .Some(.Approved)
+        .Pagination => .Some(.More)
+        .Resizable => .Some(.DragHandle)
+        .Slider => .Some(.Adjust)
+        .Spinner => .Some(.Refresh)
+        .Switch => .Some(.Boolean)
+        .Sonner | .Toast => .Some(.Bell)
+        .Tooltip => .Some(.Help)
+        .Trace => .Some(.Branch)
+        _ => .None
+    }
+}

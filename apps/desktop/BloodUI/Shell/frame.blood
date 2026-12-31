@@ -8,6 +8,7 @@ priv struct Viewport { id: u64, tab: u64, document: u64, rect: Box }
 priv struct ShellFrame {
     style: deskui.ThemeStyle = .Figma
     dark: bool = false
+    contrast: bool = false
     group: u64 = 1
     gallery: bool = false
     parts: Vec<Part> = []
@@ -26,6 +27,7 @@ priv struct ShellFrame {
     name_counts: Map<str, u64> = Map.new<str, u64>()
     field: Option<Box> = .None
     rename_box: Option<Box> = .None
+    publication_anchor: Option<Box> = .None
     side: Option<Box> = .None
     // Index 0 belongs to the single auxiliary sidebar sharing Shell.offset.
     panel_limits: [u64; 7] = [0, 0, 0, 0, 0, 0, 0]
@@ -59,16 +61,31 @@ priv fn has_prompt_bar(s: Shell) -> bool {
 }
 
 priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
-    fill_shell(mut f, area(0.0, 40.0, width, 88.0), FOOTER, 0.0)
-    caption(mut f, area(22.0, 44.0, width - 44.0, 24.0), s.prompt, 13.0, INK, true, false)
+    let figma = f.style == .Figma
+    fill_shell(mut f, area(0.0, 40.0, width, 88.0), if figma { SIDEBAR } else { FOOTER }, 0.0)
+    if s.access_confirmation is .Some(info) {
+        // Keep the effect intact, even when both identifiers need shortening.
+        let impact_width = if s.field == .RemoveMember { 256.0 } else { 152.0 }
+        let scope = area(22.0, 41.0, width - 56.0 - impact_width, 16.0)
+        let impact = area(scope.x + scope.w + 12.0, scope.y, impact_width, scope.h)
+        let member = area(scope.x, 57.0, width - 44.0, 16.0)
+        caption(mut f, scope, transfer_label(info.scope, scope.w, 11.0), 11.0, INK, true, false)
+        caption(mut f, impact, info.impact, 11.0, INK, true, false)
+        let email = transfer_label(info.member, member.w - 96.0, 11.0)
+        caption(mut f, member, "이메일 재입력 · $email", 11.0, INK, false, false)
+        part(mut f, Hit { rect: area(scope.x, scope.y, member.w, 32.0), op: .Idle }, s.prompt, LIST_ITEM, false, false)
+    } else {
+        caption(mut f, area(22.0, 44.0, width - 44.0, 24.0), s.prompt, navigation_size(f.style), INK, true, false)
+    }
     field_box(mut f, area(20.0, 74.0, width - 180.0, 36.0))
-    tool(mut f, area(width - 147.0, 76.0, 58.0, 32.0), "취소", .Dismiss, .None, false)
-    tool(mut f, area(width - 82.0, 76.0, 62.0, 32.0), "확인", .Submit, .None, true)
+    tool(mut f, control_plate(f.style, area(width - 147.0, 76.0, 58.0, 32.0)), "취소", .Dismiss, .None, false)
+    tool(mut f, control_plate(f.style, area(width - 82.0, 76.0, 62.0, 32.0)), "확인", .Submit, .None, true)
     fill_shell(mut f, area(0.0, 127.0, width, 1.0), BORDER, 0.0)
 }
 
 priv fn control_frame(shell: Shell) -> ShellFrame {
-    ShellFrame { style: shell.theme.style, dark: shell.night, pointer: shell.pointer.clone(), popovers: shell.popovers.clone() }
+    ShellFrame { style: shell.theme.style, dark: shell.night, contrast: shell.theme.contrast,
+                 pointer: shell.pointer.clone(), popovers: shell.popovers.clone() }
 }
 
 priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {

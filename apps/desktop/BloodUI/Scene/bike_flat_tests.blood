@@ -1,0 +1,167 @@
+namespace outline
+
+test "Bike replay 001 flat row 2 → → → → ↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .Up], .Caret(4))
+    }
+}
+
+test "Bike replay 002 flat row 2 → → → → ↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .Down], .Caret(26))
+    }
+}
+
+test "Bike replay 003 flat row 2 → → → → ⌘←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .CommandLeft], .Caret(11))
+    }
+}
+
+test "Bike replay 004 flat row 2 → → → → ⌘→" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .CommandRight], .Caret(21))
+    }
+}
+
+test "Bike replay 005 flat row 2 → → → → ⌘↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .CommandUp], .Caret(0))
+    }
+}
+
+test "Bike replay 006 flat row 2 → → → → ⌘↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .CommandDown], .Caret(43))
+    }
+}
+
+test "Bike replay 007 flat row 2 → → → → ⇧→ ⇧→ ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftRight, .ShiftRight, .Left], .Caret(15))
+    }
+}
+
+test "Bike replay 008 flat row 2 → → → → ⇧← ⇧← →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftLeft, .ShiftLeft, .Right], .Caret(15))
+    }
+}
+
+test "Bike replay 009 flat row 2 → → → → ⇧← ⇧← ⇧→ ⇧→ ⇧→" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(
+            .Flat, 2,
+            [.Right, .Right, .Right, .Right, .ShiftLeft, .ShiftLeft, .ShiftRight, .ShiftRight, .ShiftRight],
+            .Selected(15, 16, "e")
+        )
+    }
+}
+
+test "Bike replay 010 flat row 2 → → → → ⇧→ ⇧→ ↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftRight, .ShiftRight, .Up], .Caret(4))
+    }
+}
+
+test "Bike replay 011 flat row 2 → → → → ⇧← ⇧← ↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftLeft, .ShiftLeft, .Down], .Caret(26))
+    }
+}
+
+test "Bike replay 012 flat row 2 → → → → ⇧→ ⇧→ ↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftRight, .ShiftRight, .Down], .Caret(28))
+    }
+}
+
+test "Bike replay 013 flat row 2 → → → → ⇧← ⇧← ↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftLeft, .ShiftLeft, .Up], .Caret(2))
+    }
+}
+
+test "Bike replay 014 flat row 2 → → → → ⇧↓ ⇧↓ ⇧↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftDown, .ShiftDown, .ShiftUp], .Selected(15, 26, "efghij\nabcd"))
+    }
+}
+
+test "Bike replay 015 flat row 2 → → → → ⇧↓ ⇧↑ ⇧↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftDown, .ShiftUp, .ShiftUp], .Selected(15, 4, "efghij\nabcd"))
+    }
+}
+
+test "Bike replay 016 flat row 2 → → → → ⇧↓ ↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftDown, .Up], .Caret(4))
+    }
+}
+
+test "Bike replay 017 flat row 2 → → → → ⇧↑ ↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftUp, .Down], .Caret(26))
+    }
+}
+
+test "Bike replay 018 flat row 2 → → → → ⇧↑ ←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftUp, .Left], .Caret(4))
+    }
+}
+
+test "Bike replay 019 flat row 2 → → → → ⇧↓ →" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftDown, .Right], .Caret(26))
+    }
+}
+
+test "Bike replay 020 flat row 2 → → → → ⇧↑ ⌘→" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftUp, .CommandRight], .Caret(21))
+    }
+}
+
+test "Bike replay 021 flat row 2 → → → → ⇧↓ ⌘←" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftDown, .CommandLeft], .Caret(11))
+    }
+}
+
+test "Bike replay 022 flat row 2 → → → → ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .OptionUp], .Caret(11))
+    }
+}
+
+test "Bike replay 023 flat row 2 → → → → ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .OptionDown], .Caret(21))
+    }
+}
+
+test "Bike replay 024 flat row 2 → → → → ⌥↑ ⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .OptionUp, .OptionUp], .Caret(0))
+    }
+}
+
+test "Bike replay 025 flat row 2 → → → → ⌥↓ ⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .OptionDown, .OptionDown], .Caret(32))
+    }
+}
+
+test "Bike replay 026 flat row 2 → → → → ⇧⌥↑" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftOptionUp], .Selected(15, 11, "abcd"))
+    }
+}
+
+test "Bike replay 027 flat row 2 → → → → ⇧⌥↓" {
+    provide { Store, GlyphMeasure } {
+        assert_bike_replay(.Flat, 2, [.Right, .Right, .Right, .Right, .ShiftOptionDown], .Selected(15, 21, "efghij"))
+    }
+}

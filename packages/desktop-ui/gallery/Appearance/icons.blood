@@ -1,0 +1,43 @@
+namespace gallery
+
+// View.image retains opacity but has no RGB tint. Each distinct mask/ink
+// combination is uploaded once for the active appearance, never during draw.
+priv fn upload_icon(
+    mut window: ui.Window, mut images: Vec<deskui.IconImage>, kind: deskui.Icon, ink: ui.Color,
+) needs { ui.WindowHost, AppearanceHost } {
+    for image in images { if image.kind == kind && image.ink == ink { return } }
+    let (name, _) = kind.names()
+    let rgb = (ui.linear_to_srgb_u8(ink.r).to_u32() << 16) |
+              (ui.linear_to_srgb_u8(ink.g).to_u32() << 8) | ui.linear_to_srgb_u8(ink.b).to_u32()
+    let pixels = [0u8; 9216]
+    let side = AppearanceHost.icon_rgba(std.bytes.of_str(name), rgb, mut pixels)
+    if side != 32 && side != 48 { return }
+    let image = window.upload_image(pixels, side, side)
+    if !image.is_none() { images.push(deskui.IconImage { kind, ink, image }) }
+}
+
+fn upload_ui3(mut window: ui.Window, theme: deskui.Theme) -> deskui.IconSource needs { ui.WindowHost, AppearanceHost } {
+    let p = theme.palette()
+    let images = Vec.with_capacity<deskui.IconImage>(64)
+    let component = theme.component_color()
+    for page in PAGES {
+        if page.ui3_icon() is .Some(kind) { upload_icon(mut window, mut images, kind, component) }
+    }
+    for (kind, ink) in [
+        (deskui.Icon.Component, component), (deskui.Icon.Kit, p.surface),
+        (deskui.Icon.Check, p.control_mark), (deskui.Icon.Mixed, p.control_mark),
+        (deskui.Icon.ChevronDown, p.ink), (deskui.Icon.ChevronUp, p.ink),
+        (deskui.Icon.ChevronDown, p.muted), (deskui.Icon.ChevronUp, p.muted),
+        (deskui.Icon.RightSmall, p.muted), (deskui.Icon.Check, p.accent), (deskui.Icon.Approved, p.ok),
+        (deskui.Icon.Info, p.accent), (deskui.Icon.Warning, p.warn), (deskui.Icon.Warning, p.danger),
+        (deskui.Icon.Person, p.accent), (deskui.Icon.PageLarge, p.accent),
+    ] {
+        upload_icon(mut window, mut images, kind, ink)
+    }
+    deskui.IconSource.uploaded(move images)
+}
+
+fn release_ui3(mut window: ui.Window, source: deskui.IconSource) needs { ui.WindowHost } {
+    let images = source.detach()
+    for entry in images { window.release_image(entry.image) }
+}

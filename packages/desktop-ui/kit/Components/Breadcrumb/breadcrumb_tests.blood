@@ -11,3 +11,24 @@ test "deskui breadcrumb only links enabled ancestors" {
     assert breadcrumb_link(path, 2) is .None
     assert breadcrumb_link(path, u64.MAX) is .None
 }
+
+priv fn breadcrumb_fixture(theme: Theme, mut v: ui.View<u64>) {
+    let path = [SelectItem { key: 1, label: "Home" }, SelectItem { key: 2, label: "Current" }]
+    breadcrumb(mut v, "trail", path, theme, |key| key)
+}
+
+test "Figma breadcrumb preserves the current page and keeps its separator decorative" {
+    let w = ui.Scene.open<u64>(24, 300.0, 48.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    for theme in [Theme.Figma { dark: true }, Theme.Light] {
+        w.invalidate()
+        let _ = w.step_with(theme, mut sh, ui.OutlineText {}, breadcrumb_fixture)
+        let current = ui.key("trail").index(2)
+        let assert .Some(node) = w.a11y.node(current.child("name"))
+        assert (node.flags & ui.SELECTED) != 0u8
+        assert w.a11y.node(current.child("separator")).is_none()
+        assert w.a11y.speak(ui.key("trail").index(1).child("link")).contains("Home")
+        assert w.slab.v.decl.icons.len() == (if theme.is_figma() { 1u64 } else { 0u64 })
+    }
+}

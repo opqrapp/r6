@@ -83,6 +83,8 @@ test "Figma input preserves focus and selection when changing style" {
     let face = w.slab.shown.style[ix]
     assert w.slab.shown.presented[ix].h == 24.0 && w.focused() == id
     assert face.focus_for == id && face.hover_border != face.pressed_border
+    assert face.radius == 5.0 && face.pad.left == 8.0 && face.font.line_height == 16.0
+    assert face.pressed_border == .Some(ui.Color.from_rgb(0x0c8ce9, 1.0))
     let edit = ui.FieldChange { operation: .Paste, text: "한", selection: field.selection }
     assert w.edit_field_with(mut field, id, edit, draw_figma, update)
     assert field.value == "a한c"

@@ -86,6 +86,8 @@ test "figma radio ring follows keyboard selection without a transition" {
     w.input_with(mut s, .Key { key: .Down }, draw_figma, update)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_figma)
     let assert .Some(i) = w.slab.shown.find(last.child("indicator").child("ring"))
-    assert w.slab.shown.presented[i].w == 14.0 && w.slab.shown.style[i].border_w == 4.0
+    assert w.slab.shown.presented[i].w == 16.0 && w.slab.shown.style[i].border_w == 1.0
+    let assert .Some(dot) = w.rect_of(last.child("indicator").child("ring").child("dot"))
+    assert dot.w == 8.0 && dot.h == 8.0
     assert s == .Some(30) && w.focused() == last.child("action")
 }

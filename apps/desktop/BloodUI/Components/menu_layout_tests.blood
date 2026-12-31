@@ -17,6 +17,13 @@ test "menu view rows align the palette hover, shortcut gear and fixed click boun
     assert gear.op == .Shortcuts && gear.b == .Value(1)
     assert gear.rect.y == row.rect.y + 2.0 && gear.rect.x + gear.rect.w == row.rect.x + row.rect.w - 4.0
     assert shell_hit(f, 100.0, 192.0).is_none()
+    let plate = for draw in f.draws {
+        if draw.color == ROW_SELECTION { break draw.rect.h == 24.0 }
+    } else { false }
+    let gear_ink = for draw in f.draws {
+        if draw.symbol == "gearshape" && draw.rect.y > 160.0 { break draw.color == BROWSE_SELECTED_NOTE }
+    } else { false }
+    assert plate && gear_ink
 }
 
 test "menu view rows exclude dividers, keep child anchors and omit a leading separator after scroll" {
@@ -29,16 +36,74 @@ test "menu view rows exclude dividers, keep child anchors and omit a leading sep
     let r = pane_list_bounds(list, anchor, false, 600.0, 300.0)
     let f = ShellFrame {}
     let assert .Some(selected) = draw_pane_list(mut f, list, r, false, 300.0)
-    assert selected.y == 77.0 && selected.h == 40.0 && r.h == 105.0
-    for y in [68.0f64, 72.0, 76.0] { assert shell_hit(f, 58.0, y).is_none() }
+    assert selected.y == 88.0 && selected.h == 40.0 && r.h == 120.0
+    for y in [72.0f64, 80.0, 87.0] { assert shell_hit(f, 58.0, y).is_none() }
     let assert .Some(row) = shell_hit(f, 58.0, selected.y)
     assert row.op == .PaneItem && row.a == .Value(1) && row.rect.y == selected.y
     list.offset = 1
     let next = pane_list_bounds(list, anchor, false, 600.0, 300.0)
     let scrolled = ShellFrame {}
     let assert .Some(top) = draw_pane_list(mut scrolled, list, next, false, 300.0)
-    assert top.y == 46.0 && next.h == 74.0
-    assert over_control(ShellFrame { pointer: ControlPointer { x: 58.0, y: 46.0 } }, top)
-    let assert .Some(hit) = shell_hit(scrolled, 58.0, 46.0)
+    assert top.y == 48.0 && next.h == 80.0
+    assert over_control(ShellFrame { pointer: ControlPointer { x: 58.0, y: 48.0 } }, top)
+    let assert .Some(hit) = shell_hit(scrolled, 58.0, 48.0)
     assert hit.a == .Value(1) && hit.rect.y == top.y
+}
+
+test "UI3 menus keep a four point gap on either side, clear divider hits and leave forms unchanged" {
+    let s = shell_fixture()
+    let list = PaneList { rows: [
+        PaneItem { title: "문서", op: .OpenDocument, key: "⌘O" },
+        PaneItem { title: "닫기", op: .CloseTab, divider: true }
+    ], index: 0 }
+    for dark in [false, true] {
+        s.night = dark
+        for contrast in [false, true] {
+            s.theme.contrast = contrast
+            let f = control_frame(s)
+            let r = pane_list_bounds(list, area(20.0, 20.0, 0.0, 0.0), false, 600.0, 300.0)
+            let assert .Some(row) = draw_pane_list(mut f, list, r, false, 300.0)
+            assert row.h == 24.0 && row.x == 28.0 && row.y == 28.0 && r.h == 80.0
+            assert f.parts[0].h == 24.0 && f.parts[1].y == 68.0
+            assert shell_hit(f, 60.0, 54.0).is_none()
+            let child = pane_list_bounds(list, row, true, 600.0, 300.0)
+            assert child.x == r.x + r.w + 4.0 && child.y == r.y
+            let left = pane_list_bounds(list, Box { x: 400.0, ..row }, true, 600.0, 300.0)
+            assert left.x + left.w == 388.0
+            assert scene_rgb(f.draws[0].color, dark) == 0x1e1e1e
+            assert scene_rgb(f.draws[1].color, dark) == (if contrast { 0x0069c2 } else { 0x0d99ff })
+            for cmd in f.draws {
+                if cmd.text.is_empty() { continue }
+                assert cmd.size == 11.0 && scene_rgb(cmd.color, dark) == 0xffffff
+            }
+            popover_surface(mut f, area(300.0, 20.0, 240.0, 160.0), 12.0)
+            assert f.draws[f.draws.len() - 1].color == POPOVER
+            let scene = ui.Scene.open<u64>(64, 600.0, 300.0)
+            let content = prepare_content(s, move f.draws, move f.parts)
+            step_desktop(mut scene, mut content, s.pointer, 600.0, 300.0, 0, .Instant)
+            let layers = desktop_layers(content.commands, scene.slab.v.decl)
+            let assert .Widget { root } = layers[0]
+            let assert .Some(bg) = scene.slab.v.decl.style_of(root + 1).bg
+            assert view_rgb(bg) == 0x1e1e1e
+        }
+    }
+}
+
+test "UI3 shortcut labels fit a narrow table and retain their full accessible command" {
+    provide { GlyphMeasure } {
+        let s = shortcut_table_fixture()
+        let title = "한글과 이모지 👨‍👩‍👧‍👦 가 포함된 긴 단축키 명령 이름을 표시하기"
+        s.key_items[0].title = title.clone()
+        prepare_shortcut_caps(mut s)
+        let frame = shell_frame(s, 490.0, 300.0)
+        prepare_shortcut_titles(mut s, frame)
+        let assert .Some(label) = s.key_panel.titles.lookup(0)
+        assert label.full == title && label.visible.ends_with("…")
+        let actual = shell_frame(s, 490.0, 300.0)
+        let found = for cmd in actual.draws {
+            if cmd.text == label.visible { break cmd.rect.w == label.width && cmd.size == 11.0 }
+        } else { false }
+        let spoken = for p in actual.parts { if p.label.starts_with(title) { break true } } else { false }
+        assert found && spoken
+    }
 }
