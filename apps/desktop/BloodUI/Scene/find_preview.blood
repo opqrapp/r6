@@ -153,15 +153,15 @@ priv fn layout_preview(mut s: Shell, r: Box) needs { GlyphMeasure } {
     if p.layout.lines.is_empty() || p.layout.width != r.w || p.layout.font != s.font || p.layout.family != s.family {
         layout_family(mut p.layout, s.family)
         layout_buffer(mut p.layout, p.buffer, r.w, s.font)
-        let limit = std.f64.max(0.0, p.layout.height - r.h)
         if !p.selected.is_empty() {
             let rect = caret_box(p.layout, p.selected[0].start)
             if rect.y < p.scroll || rect.y + rect.h > p.scroll + r.h {
                 p.scroll = rect.y + (rect.h - r.h) * 0.5
             }
         }
-        p.scroll = std.f64.clamp(p.scroll, 0.0, limit)
     }
+    let limit = std.f64.max(0.0, p.layout.height - r.h)
+    p.scroll = std.f64.clamp(p.scroll, 0.0, limit)
     s.find.peek = .Some(move p)
 }
 

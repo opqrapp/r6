@@ -12,6 +12,8 @@ priv struct TextDrag {
 priv fn drag_status(app: Editor) -> u64 {
     let status = std.num.max(row_drag_status(app), explorer_drag_status(app))
     if status != 0 { return status }
+    // A held page thumb lets the native Escape cancel it before the IME.
+    if app.grip is .Some(g) && thumb_grip(g) { return 1 }
     if app.dragging && app.text_drag is .Some(drag) {
         if drag.pointer.op == 20 { return 1 }
         if text_scroll_velocity(app, drag.pointer.y) != 0.0 { return 3 }

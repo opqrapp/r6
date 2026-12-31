@@ -74,13 +74,7 @@ priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphM
         if changed { reflow(mut app) }
         return .Some(changed)
     }
-    let hide = false
-    if e.op == 30 {
-        let classic = e.a == 1
-        hide = classic != app.classic_scroll || app.scroll_ticks == 1
-        app.classic_scroll = classic
-        if app.scroll_ticks > 0 { app.scroll_ticks -= 1 }
-    }
+    let hide = e.op == 30 && tick_scrollbars(mut app, e)
     if app.shell.file {
         if e.op == 32 { return .Some(true) }
         if e.op == 30 { return .Some(hide) }
@@ -188,6 +182,7 @@ priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphM
 priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
     if e.op == 606 { return completion_tick(mut app, e) }
     if row_drag_event(mut app, e) is .Some(done) { return done }
+    if thumb_drag_event(mut app, e) is .Some(done) { return done }
     if explorer_drag_event(mut app, e) is .Some(done) {
         if e.op == 39 && app.shell.files.drag.loading != 0 && poll_receiving_space(mut app, e.c) { return true }
         return done
@@ -256,6 +251,8 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         app.shell.files.focused = false
     }
     if control(mut app, e) is .Some(done) { return done }
+    // An unowned drag after a cancelled grab must not reach input that commits the IME.
+    if e.op == 21 && !app.dragging { return false }
     if e.op == 35 {
         if app.docs[app.active].input.mark.is_some() { return false }
         app.shell.key_context = key_context(app.docs[app.active].input, app.writable)

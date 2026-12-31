@@ -18,7 +18,7 @@ priv fn scene_commands(app: Editor) -> Vec<Draw> {
     }
     let frame = shell_frame(app.shell, app.width, app.height)
     let out = std.mem.take(mut frame.draws)
-    let show = app.scroll_ticks > 0 || (app.shell.system_scroll && app.classic_scroll)
+    let show = scrollbars_shown(app)
     if frame.peek is .Some(rect) {
         if app.shell.find.peek is .Some(p) {
             draw_find_page(mut out, p, rect, show)
