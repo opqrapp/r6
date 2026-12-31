@@ -2,6 +2,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 
+extern void presentArchive(HGInputView *view, HGHostEffect effect, NSString *payload);
 extern void handleAttachmentEffect(HGInputView *view, HGHostEffect effect, NSString *payload);
 extern void showEditorFonts(HGInputView *view, NSString *current);
 extern void showSidebarMenu(HGInputView *view, NSString *payload);
@@ -73,6 +74,8 @@ static char pollKey, queueKey, fontKey;
 }
 
 - (BOOL)flushEdits {
+    // The timer of this session must keep polling until the receipt arrives.
+    if (hg_query(self.sessionHandle, HGArchivePending)) { NSBeep(); return NO; }
     if (self.hasMarkedText && ![self send:(HGEvent){.op = HGCopy} text:nil]) return NO;
     if (!hg_query(self.handle, HGDirty)) return YES;
     if (hg_query(self.handle, HGUntitledFile)) {
@@ -236,6 +239,11 @@ static char pollKey, queueKey, fontKey;
         return;
     }
 #endif
+    if (effect == HGEffectArchiveList || effect == HGEffectArchivePreview ||
+        effect == HGEffectArchiveComplete || effect == HGEffectArchiveError) {
+        presentArchive(self, effect, payload);
+        return;
+    }
     if (effect == HGEffectSidebarMenu) { showSidebarMenu(self, payload); return; }
     if (effect == HGEffectGallery) { showComponentGallery(); return; }
     if (effect == HGEffectPasteImage) { [self beginPicture]; return; }
