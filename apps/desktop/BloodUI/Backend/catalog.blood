@@ -64,7 +64,7 @@ priv fn explorer_spaces(mut b: Backend) -> Vec<ExplorerSpace> {
             let organize = space.organize && ((!space.remote.is_empty() && !space.root.is_empty()) || space.published)
             let transfer = organize && !b.paused && !b.offline && group.role != "guest"
             result.push(ExplorerSpace { id: space.key, organization, group: title.clone(), name: space.name.clone(),
-                                       personal, canTransfer: transfer, canOrganize: organize, shared: space.shared })
+                                       personal, primary: space.default_space, canTransfer: transfer, canOrganize: organize, shared: space.shared })
         }
         if start == result.len() {
             let notice = if b.offline { "저장된 워크스페이스가 없습니다." } else { "워크스페이스가 없습니다." }
