@@ -1,0 +1,38 @@
+namespace outline
+
+test "local link preview is bound to the original editable selection" {
+    let app = empty_editor()
+    app.docs.push(Buffer { id: 10, input: ready_input("한글") })
+    app.active = 1
+    app.ready = true
+    app.writable = true
+    let original = paste_target(app)
+    assert !original.is_empty() && original == paste_target(app)
+    app.docs[1].input.saved.selection = Selection { span: caret_at(1) }
+    assert original != paste_target(app)
+    app.docs[1].input.saved.selection = Selection { span: caret_at(0) }
+    assert original == paste_target(app)
+    assert choose_branch(mut app.docs[1].input, 0, false, false)
+    assert original != paste_target(app)
+    app.docs[1].input.branches = BranchSelection {}
+    app.window = 2
+    assert original != paste_target(app)
+    app.window = 0
+    app.docs[1].input.version += 1
+    assert original != paste_target(app)
+    app.writable = false
+    assert paste_target(app).is_empty()
+}
+
+test "parked paste refuses a preview and direct edits if the selection cannot resume" {
+    provide { Store, GlyphMeasure } {
+        let app = parked_find_editor()
+        app.docs[1].conflict = true
+        assert paste_target(app).is_empty()
+        let clip = external_clip([Row { id: 1, depth: 0, text: "자료" }])
+        assert !run_command(mut app, .PasteRich, .None, .None, clip)
+        assert !run_command(mut app, .PasteRows, .None, .None, "자료")
+        assert app.docs[1].parked.is_some() && app.docs[1].input.base.text == "이번\n이번"
+        assert app.docs[1].input.prior.is_empty()
+    }
+}

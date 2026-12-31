@@ -14,6 +14,13 @@ priv fn editing_link(s: Shell) -> bool {
     s.field == .EditLink && s.format.link.is_some()
 }
 
+priv fn begin_link_prompt(mut app: Editor) -> str {
+    let at = app.docs[app.active].input.saved.selection.span.start
+    let value = link_at(app.docs[app.active].input, at)
+    begin_link(mut app, value)
+    if local_link_reference(value) { "" } else { value }
+}
+
 priv fn begin_link(mut app: Editor, value: str) {
     if app.shell.file { return }
     let .Some(bar) = format_bar(app) else { return }
