@@ -27,9 +27,16 @@
 | 선택 댓글과 멘션 | [인용 위치](../apps/desktop/BloodUI/Scene/comment_selection.blood), [댓글 패널](../apps/desktop/BloodUI/Sync/discussion_panel.blood), [서버 댓글 이력](../apps/server/internal/comments) | [인용](../apps/desktop/BloodUI/Sync/discussion_tests.blood), [대화와 공유](../apps/desktop/BloodUI/Tests/Integration/comment_roundtrip.blood) |
 | 댓글로 아웃라인과 파일 편집 | [변경안 검토](../apps/desktop/BloodUI/Sync/discussion_agents.blood), [모델 도구](../apps/server/internal/agents/edits.go), [변경안 생성](../apps/server/agent_plan.go), [승인과 저장](../apps/server/agent_decision.go) | [댓글 전송과 변경안](../apps/desktop/BloodUI/Tests/Integration/comment_roundtrip.blood), [승인 후 동기화](../apps/server/agent_decision_test.go), [권한 변경과 충돌](../apps/server/agent_protection_test.go) |
 
+## 명령과 인수 설계 원칙
+
+- 명령과 방향·모드처럼 선택지가 정해진 인수는 열거형으로 정의한다. 예를 들어 패널을 오른쪽으로 나누는 동작은 `SplitPane`과 `Right`로 표현한다. 문서 ID나 행 위치처럼 실행 시 결정되는 값은 역할을 알 수 있는 이름의 인수로 전달한다.
+- 숫자 코드는 Objective-C와 Blood 사이의 호출이나 기존 저장 형식을 읽고 쓰는 경계에서만 변환한다. 같은 규약의 번호와 이름은 한 곳에서 관리한다. 명령 번호와 저장소 요청 번호처럼 의미가 다른 코드는 값이 같아도 별도 타입으로 구분한다.
+- 내부에서는 열거형의 항목을 명시해 분기한다. 번호 범위나 선언 순서로 명령을 분류하거나, 번호를 더하고 빼서 다른 명령을 만들지 않는다. 숫자에 상수 이름만 붙이고 같은 방식으로 계산하는 것도 피한다.
+- 경계 테스트에서 기존 번호와 인수의 왕복 변환을 확인한다. 알 수 없는 번호나 허용되지 않은 인수 조합으로 명령이 실행되지 않는지 검사한다. 내부 동작 테스트도 호출부와 같은 열거형을 쓴다.
+
 ## 메뉴 명령을 추가할 때
 
-1. [AppKit 메뉴](../apps/desktop/BloodUI/Native/Menu.m)와 [명령 팔레트](../apps/desktop/BloodUI/Shell/palette.blood)에 같은 명령 번호 `op`와 인수 `a`를 사용한다. [Blood 명령 분기](../apps/desktop/BloodUI/Scene/dispatch.blood)와 [데스크톱 명령](../apps/desktop/BloodUI/Scene/desktop_commands.blood)에서 번호 충돌과 처리 순서를 확인한다.
+1. [AppKit 메뉴](../apps/desktop/BloodUI/Native/Menu.m), [명령 팔레트](../apps/desktop/BloodUI/Shell/palette.blood), 단축키와 클릭이 같은 동작에 대해 같은 명령과 인수를 전달하도록 한다. [Blood 명령 분기](../apps/desktop/BloodUI/Scene/dispatch.blood)와 [데스크톱 명령](../apps/desktop/BloodUI/Scene/desktop_commands.blood)에서 처리 순서를 확인한다.
 2. [메뉴 상태](../apps/desktop/BloodUI/Scene/queries.blood)와 [네이티브 검증](../apps/desktop/BloodUI/Native/Commands.m)을 맞춘다. 팔레트가 열리기 전의 선택과 실행 시점의 활성 패널을 구분한다. 쓰기 명령은 실제 실행 직전에도 대상과 편집 권한을 확인한다.
 3. [기본 키](../apps/desktop/BloodUI/Shell/bindings.blood)와 [명령 ID](../apps/desktop/BloodUI/Services/shortcut_commands.blood)를 확인한다. 제목이 바뀌어도 기존 ID를 유지한다. [단축키 서비스](../apps/desktop/BloodUI/Services/shortcut_engine.blood)는 [macOS 설정](../apps/desktop/BloodUI/Native/ShortcutStorage.m)을 통해 사용자 규칙을 `r6.blood.commandBindings.v1`에 저장한다. 이전 설정 복원도 함께 검사한다.
 4. [키 해석기](../apps/desktop/BloodUI/Services/shortcut_bindings.blood)는 충돌하지 않는 단일 키를 메뉴에 연결한다. 조건식과 두 키 조합은 [현재 편집 상태](../apps/desktop/BloodUI/Scene/shortcut_input.blood)를 반영한다. 조건을 추가하면 [조건식 문법](../apps/desktop/BloodUI/Services/shortcut_conditions.blood)과 [허용 키 및 맥락 값](../apps/desktop/BloodUI/Services/shortcut_context.blood)을 함께 확인한다.
