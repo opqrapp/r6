@@ -1,0 +1,98 @@
+namespace outline
+
+test "document replace prioritizes untouched adjacent text without counting overlapping matches" {
+    provide { GlyphMeasure } {
+        let s = ready_input("aaaa")
+        let f = DocumentFind { term: "aa" }
+        collect_document_matches(mut f, s, true)
+        assert f.total == 2 && f.ordinal == 1
+        assert replace_document_match(mut s, f.hits[0], "aa", "a")
+        collect_replacement_matches(mut f, s)
+        assert s.base.text == "aaa" && f.total == 1 && f.ordinal == 1 && f.hits[0].start == 1
+        let ordinary = document_matches(s, "aa")
+        assert ordinary.len() == 1 && ordinary[0].start == 0
+        assert replace_document_match(mut s, f.hits[0], "aa", "a")
+        collect_replacement_matches(mut f, s)
+        assert s.base.text == "aa" && f.total == 1 && f.ordinal == 0
+        assert history_step(mut s, false) && s.base.text == "aaa"
+    }
+}
+
+test "document replace resumes in UTF-16 after a decomposed syllable and continues across rows" {
+    provide { GlyphMeasure } {
+        let s = ready_input("🍏가가가가")
+        s.saved.tree.rows.push(Row { id: 2, depth: 0, text: "가가가" })
+        s.saved.tree.next_id = 3
+        s.base = project(s.saved.tree, [])
+        let f = DocumentFind { term: "가가" }
+        collect_document_matches(mut f, s, true)
+        assert f.total == 3 && replace_document_match(mut s, f.hits[0], "가가", "가")
+        collect_replacement_matches(mut f, s)
+        assert f.total == 2 && f.ordinal == 1 && f.hits[0].start == 4 && f.hits[0].length == 2
+        assert replace_document_match(mut s, f.hits[0], "가가", "")
+        collect_replacement_matches(mut f, s)
+        assert f.total == 1 && f.ordinal == 1 && f.hits[0].row == 1 && f.hits[0].start == 0
+    }
+}
+
+test "document replace deletion resumes at the join and retains an earlier hit when it does not compete" {
+    provide { GlyphMeasure } {
+        let s = ready_input("aababa")
+        let f = DocumentFind { term: "aba" }
+        collect_document_matches(mut f, s, true)
+        assert f.total == 1 && replace_document_match(mut s, f.hits[0], "aba", "")
+        collect_replacement_matches(mut f, s)
+        assert s.base.text == "aba" && f.total == 1 && f.ordinal == 0
+        let adjacent = ready_input("aaaa")
+        let pair = DocumentFind { term: "aa" }
+        collect_document_matches(mut pair, adjacent, true)
+        assert replace_document_match(mut adjacent, pair.hits[0], "aa", "")
+        collect_replacement_matches(mut pair, adjacent)
+        assert pair.total == 1 && pair.ordinal == 1 && pair.hits[0].start == 0
+    }
+}
+
+test "find and replace open on the selected overlapping occurrence" {
+    provide { GlyphMeasure } {
+        for replace in [false, true] {
+            let app = undo_editor(["aaaa"], 0)
+            let selected = Span { start: 1, len: 2 }
+            assert select_input(mut app.docs[1].input, selected)
+            assert start_document_find(mut app, replace)
+            assert app.shell.doc_find.term == "aa" && app.shell.doc_find.total == 1
+            let .Some(hit) = document_find_hit(app.shell.doc_find) else { assert false; return }
+            assert hit.start == 1 && hit.length == 2
+            if !replace {
+                assert close_document_find(mut app) && app.docs[1].input.saved.selection.span == selected
+                for previous in [false, true] {
+                    assert repeat_document_find(mut app, previous) && app.docs[1].input.saved.selection.span == selected
+                }
+                continue
+            }
+            assert app.shell.field == 740
+            app.shell.query = "X"
+            update_document_field(mut app)
+            assert document_find_action(mut app, .ReplaceOne)
+            assert app.docs[1].input.base.text == "aXa"
+            assert history_step(mut app.docs[1].input, false)
+            assert app.docs[1].input.base.text == "aaaa" && app.docs[1].input.saved.selection.span == selected
+        }
+    }
+}
+
+test "repeat find keeps the selected overlapping occurrence across rows until the document changes" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["aaaa", "aa"], 0)
+        let middle = Span { start: 1, len: 2 }
+        let last = Span { start: 5, len: 2 }
+        assert select_input(mut app.docs[1].input, middle)
+        assert start_document_find(mut app, false) && close_document_find(mut app)
+        for previous in [false, true] {
+            assert repeat_document_find(mut app, previous) && app.docs[1].input.saved.selection.span == last
+            assert repeat_document_find(mut app, previous) && app.docs[1].input.saved.selection.span == middle
+        }
+        assert insert_input(mut app.docs[1].input, "!", caret_at(7))
+        assert repeat_document_find(mut app, false)
+        assert app.docs[1].input.saved.selection.span == Span { start: 0, len: 2 }
+    }
+}
