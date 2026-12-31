@@ -1,0 +1,78 @@
+namespace outline
+
+// The service receives a valid role downgrade and a revocation together, but
+// cannot persist either. A second identical panel response must be processed.
+priv fn check_index_failure(mut b: Backend, space: Workspace, reply: OrganizationResult, planned: u64, noted: u64)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let file = library_index(b.library)?
+    file_move(file, "$file.backup")?
+    create_folder(file)?
+    let before = b.access_revision
+    let key = space_for(b, planned)
+    let _ = b.editing.insert(planned)
+    let result = organization_accept(mut b, space, reply.clone())?
+    assert Disk.change(2, std.bytes.of_str(file), [])
+    file_move("$file.backup", file)?
+    assert b.access_revision != before && !b.documents.contains(noted) && b.active == 0
+    let lost = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert lost.activeSpace == 0 && lost.entries.is_empty() && lost.heldDocuments.is_none()
+    assert result.contains("다시 읽기") && b.editing.contains(planned) && b.documents.contains(planned)
+    let target = b.spaces[space_index(b, key)?]
+    assert !target.writable && !target.organize && !b.sync.jobs.contains(key)
+    let saved = load_library(b.library.app, b.api, b.suite)?
+    assert saved.denied.contains(target.remote) && saved.denied.contains(space.remote)
+    assert (try call_desktop(mut b, .ReloadDocument, planned)) is .Err(_)
+}
+
+test "failed copies index write blocks a changed guest grant and retries an identical list" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_guest_list(true)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+priv fn check_pending_login(mut b: Backend, profile: AccountProfile, org: u64, key: u64, doc: u64)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let api = b.api.clone()
+    let app = b.library.app.clone()
+    let version = b.versions.lookup(doc)
+    let remote = current_space(b)?.remote
+    account_expire(mut b, true)
+    assert b.auth.locked == api.user && b.api.user.is_empty()
+    b.auth.prompt = .None
+    b.auth.locked = ""
+    b.api = api.clone()
+    b.profile = profile.clone()
+    b.auth.badge = saved_badge(api, profile)
+    b.phase = "opening"
+    b.offline = true
+    start_library(mut b, app)?
+    assert b.documents.contains(doc) && b.editing.contains(doc) && b.versions.lookup(doc) == version
+    assert call_desktop(mut b, .BindWindow, org, .Value(key), "$doc")? == "0"
+    assert b.active == key && !current_space(b)?.writable && !b.sync.jobs.contains(key)
+    let held = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert held.badge.key == account_badge_key(api) && held.activeOrganization == org && held.activeSpace == key
+    assert held.entries.is_empty() && held.heldDocuments is .Some(ids) && ids.contains(doc)
+    assert (try call_desktop(mut b, .OpenDocument, doc)) is .Err(_)
+    assert load_library(app, api, b.suite)?.denied.contains(remote)
+}
+
+test "same account reauthentication retains unverified editors without enabling offline access" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_profile_without_list(true)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+// A document-only grant cannot be installed over a previously unrestricted
+// workspace. In particular it must not keep the old binding and its handles.
+priv fn check_changed_document_scope(mut b: Backend, home: AccountWorkspace, plan: AccountWorkspace, planned: u64)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let limited = plan.clone()
+    limited.role = .Some("viewer")
+    limited.document = .Some(uuid())
+    let reply = guest_list_reply(b.profile, [home.clone(), limited])
+    let current = current_space(b)?
+    let _ = organization_accept(mut b, current, move reply)?
+    assert b.active == 0 && b.library.denied.contains(plan.id)
+    assert !b.documents.contains(planned) && space_for(b, planned) == 0
+    assert (try call_desktop(mut b, .ReloadDocument, planned)) is .Err(_)
+}

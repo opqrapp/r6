@@ -18,6 +18,9 @@ priv struct Catalog {
     welcome: bool = false
     starterCompany: u64 = 0
     activeSpace: u64 = 0, spaces: Vec<ExplorerSpace> = []
+    // While workspace access is unverified, return only handles of already open buffers.
+    @std.Json(omit_empty)
+    heldDocuments: Option<Vec<u64>> = .None
     // A comparison copy keeps activeSpace 0 for the explorer. Its store key scopes and binds its windows.
     recoverySpace: u64 = 0
     activeOrganization: u64 = 0, organizationChoices: Vec<OrganizationChoice> = []

@@ -195,13 +195,11 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         // Lost memberships close at once. New ones open only with their listed workspaces.
         // A guest's role in each workspace is only in the list, so a changed list applies under the same profile.
         let fresh = profile != b.profile
-        let applied = false
-        if reply.library is .Some(list) {
-            let same = b.library.pending_roles.is_empty() && !fresh && list.profile == .Some(b.profile.clone()) && list.list == b.available &&
-                       list.trash == b.trash
-            if !same { applied = (try apply_library_refresh(mut b, list)) is .Ok(_) }
-        }
-        if fresh && !applied { apply_known_profile(mut b, profile)? }
+        if reply.library is .Some(list) && list.refreshed && list.profile.is_some() {
+            let same = !b.library.refresh_failed && b.library.pending_roles.is_empty() && !fresh &&
+                       list.profile == .Some(b.profile.clone()) && list.list == b.available && list.trash == b.trash
+            if !same && (try apply_library_refresh(mut b, list)) is .Err(issue) { return remote_error(issue) }
+        } else if fresh { apply_known_profile(mut b, profile)? }
         b.auth.remote.access = b.access_revision
         if !b.library.pending_roles.is_empty() {
             reply.rows.push(PanelRow { title: "다시 읽기", detail: pending_role_issue().message, op: .Refresh })

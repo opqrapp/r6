@@ -26,6 +26,7 @@ priv struct Library {
     denied: Set<str> = Set.new<str>()
     // Membership confirmed, but workspace grants for the new role are unknown.
     pending_roles: Set<str> = Set.new<str>()
+    refresh_failed: bool = false
 }
 
 priv fn library_index(library: Library) -> str needs { Disk } fails { Issue } {

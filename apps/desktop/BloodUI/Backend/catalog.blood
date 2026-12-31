@@ -76,14 +76,29 @@ priv fn explorer_spaces(mut b: Backend, org: str) -> Vec<ExplorerSpace> {
     result
 }
 
-priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Disk, Defaults } fails { Issue } {
-    if role_pending(b) {
-        // The scene keeps the already loaded tabs when this read fails.
-        b.changed = false
-        fail pending_role_issue()
+// A reauthenticated editor needs account and scope identity to resume. Do
+// not query a suspended store or include handles from a revoked workspace.
+priv fn held_catalog(mut b: Backend, space: Workspace) -> str {
+    assert !space.writable && b.active == space.key
+    let handles = Vec.new<u64>()
+    for id in b.documents.keys_view() {
+        if (try space_index(b, space_for(b, id))) is .Ok(i) && b.spaces[i].org == space.org { handles.push(id) }
     }
+    let organization = space_handle(mut b, space.org)
+    let spaces = explorer_spaces(mut b, space.org)
+    let choices = org_choices(mut b)
+    let active = if space.recovery { 0u64 } else { space.key }
+    let recovery = if space.recovery { space.key } else { 0u64 }
+    b.changed = false
+    std.json.encode(Catalog { workspace: space.name.clone(), selected: 0, entries: [], activeSpace: active, spaces,
+                              recoverySpace: recovery, activeOrganization: organization, organizationChoices: choices,
+                              account: b.profile.email.clone(), badge: b.auth.badge.clone(), heldDocuments: .Some(move handles) })
+}
+
+priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Disk, Defaults } fails { Issue } {
     if b.active == 0 && b.phase == "ready" && org_scoped(b) { return org_catalog(mut b) }
     let space = current_space(b)?
+    if role_pending(b) { return held_catalog(mut b, space) }
     let scope = if org_scoped(b) { space.org.clone() } else { "" }
     let entries = db_explorer_entries(space)?
     let (items, welcome) = explorer_items(mut b, space, move entries)

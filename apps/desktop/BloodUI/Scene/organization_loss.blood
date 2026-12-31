@@ -84,7 +84,7 @@ priv fn forget_lost_reads(mut s: Shell, window: u64, own: bool, next: Catalog) n
 // Ordinary refreshes and moves inside the organization keep everything.
 priv fn forget_lost_access(mut app: Editor, next: Catalog) needs { Store } {
     let own = own_access_lost(app.shell.catalog, next)
-    if !own && !listed_space_lost(app.shell.catalog, next) { return }
+    if !own && next.heldDocuments.is_none() && !listed_space_lost(app.shell.catalog, next) { return }
     let organization = app.shell.catalog.activeOrganization
     let space = scope_space(app.shell.catalog)
     forget_lost_reads(mut app.shell, app.window, own, next)

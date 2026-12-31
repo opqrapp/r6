@@ -195,3 +195,23 @@ test "a relogin keeps the binding's access and shows no count read for another w
     settle_rebound(mut app, true, 0)
     assert !app.writable && app.shell.unread_count == 0
 }
+
+test "a relogin with pending grants unlocks just the existing read-only editors without loading a store" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, window) = resume_fixture()
+        let tab = current_tab(app.shell)
+        let .Some(i) = buffer_index(app, 3) else { assert false; return }
+        app.docs[i].input.version = 1
+        let next = app.shell.catalog.clone()
+        next.entries.clear()
+        next.heldDocuments = .Some([2, 3])
+        next.selected = 0
+        app.writable = true
+        assert resume_session(mut app, std.json.encode(next)) == .Some(true)
+        assert StoreScript.finish() == 0
+        assert app.ready && !app.locked && !app.waiting && !app.writable && app.window == window
+        assert current_tab(app.shell) == tab && pending(app.docs[i]) && resume_view_at(app.views, tab, 40.0, 3)
+        assert entry_index(app.shell.catalog, 3).is_some() && local_tab(app.windows[0].shell, 2) != 0
+    }
+}

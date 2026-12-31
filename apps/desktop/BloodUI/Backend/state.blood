@@ -44,11 +44,11 @@ priv fn command_sync(mut b: Backend, retry: bool)
         }
         return
     }
-    let space = current_space(b)?
-    if b.library.pending_roles.contains(space.org) {
+    if b.phase == "ready" && role_pending(b) {
         if retry { refresh_catalog(mut b)?; return }
         fail pending_role_issue()
     }
+    let space = current_space(b)?
     if sync_binding(space.db)?.is_none() { fail Issue { message: "이 워크스페이스는 이 Mac에만 저장됩니다." } }
     discussion_stop(mut b)
     private_stop(mut b)

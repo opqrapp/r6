@@ -80,7 +80,7 @@ test "live panel profile closes a lost team at once and opens a joined team with
 // The list read failed or cannot be applied. The lost team closes in this
 // window and in a parked one; the new organization stays out of the choices
 // until a full refresh lists its workspaces.
-priv fn exercise_profile_without_list()
+priv fn exercise_profile_without_list(reauthenticate: bool = false)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let root = scratch_folder()?
     defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
@@ -115,7 +115,7 @@ priv fn exercise_profile_without_list()
     assert window_choice(mut b, 1, ours, k_notes)?.switched && b.active == k_notes
     assert call_desktop(mut b, .BindWindow, ours, .Value(k_plan), "0")? == "1" && b.parked_spaces.contains(k_notes)
     let doc = loss_document(mut b)?
-    check_role_retry(mut b, doc, personal, team, home, plan, notes)?
+    check_role_retry(mut b, doc, personal, team, home, plan, notes, reauthenticate)?
     let before = b.access_revision
     let next = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
                                 organizations: [personal.clone(), joined.clone()] }
@@ -151,7 +151,7 @@ test "a panel profile without its workspace list closes a lost team and does not
 // A new role confirms membership but says nothing about individual grants.
 // Simulate the two panel replies, keeping an unsaved editor in the first space.
 priv fn check_role_retry(mut b: Backend, doc: u64, personal: AccountOrganization, team: AccountOrganization,
-                         home: AccountWorkspace, plan: AccountWorkspace, notes: AccountWorkspace)
+                         home: AccountWorkspace, plan: AccountWorkspace, notes: AccountWorkspace, reauthenticate: bool)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let member = team.clone()
     member.role = "member"
@@ -172,7 +172,8 @@ priv fn check_role_retry(mut b: Backend, doc: u64, personal: AccountOrganization
         assert b.versions.lookup(doc) == version && b.parked_spaces.contains(k_notes)
         assert rows.contains("다시 읽기") && !current_space(b)?.writable && !b.sync.jobs.contains(key)
         assert (try call_desktop(mut b, .OpenDocument, doc)) is .Err(_)
-        assert (try call_desktop(mut b, .Catalog)) is .Err(_)
+        let held = read_catalog(call_desktop(mut b, .Catalog)?)?
+        assert held.entries.is_empty() && held.heldDocuments is .Some(ids) && ids.contains(doc)
         let query = PanelRequest { window: 1, panel: .Sharing, command: .Idle, target: 0, text: "", ranges: [] }
         assert (try call_desktop(mut b, .Panel, doc, .None, std.json.encode(query))) is .Err(_)
         let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"미확인 편집"}]}"#
@@ -185,6 +186,7 @@ priv fn check_role_retry(mut b: Backend, doc: u64, personal: AccountOrganization
         assert load_library(b.library.app, b.api, b.suite)?.denied.contains(plan.id)
         assert call_desktop(mut b, .BindWindow, ours, .Value(key), "$doc")? == "0"
     }
+    if reauthenticate { check_pending_login(mut b, profile, ours, key, doc)? }
     let list: Vec<AccountWorkspace> = [home.clone(), plan.clone(), notes.clone()]
     for i in 1..list.len() {
         list[i].role = .Some("editor")
@@ -211,7 +213,7 @@ priv fn guest_list_reply(profile: AccountProfile, list: Vec<AccountWorkspace>) -
 // A guest keeps the same profile while two windows pause sync. One shared
 // workspace makes the guest a viewer and the other is revoked; only the panel's
 // list reports it. An unchanged list changes nothing.
-priv fn exercise_guest_list()
+priv fn exercise_guest_list(index_failure: bool = false)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let root = scratch_folder()?
     defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
@@ -266,6 +268,7 @@ priv fn exercise_guest_list()
     viewer.role = .Some("viewer")
     let downgraded = guest_list_reply(profile, [home.clone(), viewer])
     let current = current_space(b)?
+    if index_failure { check_index_failure(mut b, current, downgraded, planned, noted)? }
     let rows = organization_accept(mut b, current, move downgraded)?
     b.offline = true
     assert !rows.is_empty() && b.profile == profile && b.access_revision != before
@@ -290,6 +293,7 @@ priv fn exercise_guest_list()
     assert (try call_desktop(mut b, .SaveDocument, planned, .None, edit)) is .Err(_)
     let body = call_desktop(mut b, .OpenDocument, planned)?
     assert body.contains("계획 문서") && !body.contains("권한 변경 뒤") && b.saving == 0
+    check_changed_document_scope(mut b, home, plan, planned)?
 }
 
 test "a panel list under the same guest profile applies a changed role and a revoked workspace in both windows" {
