@@ -3,17 +3,26 @@ namespace outline
 priv fn finish_active(mut app: Editor) -> bool {
     let i = app.active
     if !app.docs[i].input.mark.is_some() { return true }
-    timed_finish(mut app, i)
+    let ok = timed_finish(mut app, i)
+    if ok && i == 0 && document_finding(app.shell) { app.shell.query = app.docs[0].input.base.text.clone() }
+    ok
 }
 
 priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
     if app.shell.file && !file_command(op) { return false }
+    let finding = document_finding(app.shell)
+    let find = decode_document_find(finding, op, a, b)
+    if find.is_none() && is_document_find_op(finding, op) { return false }
+    let opening = find == .Some(DocumentFindCommand.OpenFind) || find == .Some(DocumentFindCommand.OpenReplace)
+    if opening && !can_open_document_find(app) { return false }
     if op == .FollowPeer { return toggle_follow(mut app, arg_value(a), arg_value(b)) }
     if app.following.client != 0 { app.following = Follow {} }
     let search_tool = op == .Sidebar && a == .Search
     if app.shell.field == .Search && app.docs[0].input.mark.is_some() &&
        (field_search_command(op) || search_tool || op == .Dismiss) { return false }
-    if is_editor_op(op) && (app.shell.field != .Idle || explorer_scope(app) >= 4) { return false }
+    if find.is_some() && app.docs[app.active].input.mark.is_some() { return false }
+    if is_editor_op(op) && !(finding && find.is_some()) &&
+       (app.shell.field != .Idle || explorer_scope(app) >= 4) { return false }
     if (editing_name(app.shell) || app.shell.field == .CreateWorkspace) &&
        (op == .Submit || op == .Dismiss) && app.docs[0].input.mark.is_some() { return false }
     if (app.shell.attachment_form.is_some() || editing_account(app.shell)) &&
@@ -25,6 +34,11 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     }
     if !finish_active(mut app) { return false }
     let field = app.shell.field
+    let stay = finding && op == .Dismiss && app.shell.doc_find.ordinal == 0 && !app.shell.doc_find.after_replace
+    if finding && find.is_none() && op != .Save {
+        remember_view(mut app)
+        dismiss_field(mut app.shell)
+    }
     let before = app.shell.catalog.selected
     let tab = current_tab(app.shell)
     let close_search = field == .Search && (op == .Dismiss || (search_tool && (b == .ToggleTool || b == .HideTool)))
@@ -41,7 +55,9 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
         pin_preview(mut app.shell, tab)
     }
     if app.shell.field != field || (op == .Submit && field == .EditReplacement) || op == .Rename || op == .NewDocument || op == .NewCollection ||
-       ((op == .Search || op == .Find) && app.shell.field == .Search) {
+       (op == .Search && app.shell.field == .Search) ||
+       ((opening || find == .Some(DocumentFindCommand.FocusFind) || find == .Some(DocumentFindCommand.FocusReplace)) &&
+        document_finding(app.shell)) {
         app.docs[0].input = field_input(app.shell.query)
         if op == .FindExample && app.shell.field == .Search {
             let _ = move_input(mut app.docs[0].input, units(app.shell.query), .MoveCaret)
@@ -58,7 +74,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     }
     reflow(mut app)
     // Escape restores the document viewport, even when its caret is offscreen.
-    if (field == .Search || field == .Rename || field == .CreateWorkspace) && op == .Dismiss { return ok }
+    if stay || ((field == .Search || field == .Rename || field == .CreateWorkspace) && op == .Dismiss) { return ok }
     if field != app.shell.field || before != app.shell.catalog.selected ||
        op == .Submit || op == .AttachFile || op == .InsertImage || is_editor_reveal_op(op) || is_editor_op(op) { reveal(mut app) }
     ok
@@ -274,6 +290,9 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
     app.blink = true
     if !vertical_move(e) { app.preferred = .None }
     if i == 0 && !marked {
+        if document_finding(app.shell) && (e.op == .Newline || e.op == .Tab) {
+            return document_find_key(mut app, e)
+        }
         if e.op == .Tab && app.shell.attachment_form.is_some() {
             let next = next_attachment_field(app.shell.field, e.arg == .BackTab)
             return invoke(mut app, .ImageField, .Field(next), .None, "")
@@ -292,6 +311,7 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         return true
     }
     if i == 0 && (text.contains("\n") || text.contains("\r") || e.op == .Tab) { return false }
+    if i == 0 && document_finding(app.shell) && !text.is_empty() && normalize(text).contains("\n") { return false }
     if app.docs[i].parked.is_some() {
         if e.op == .MouseDown { app.docs[i].parked = .None }
         else if (is_text_input_op(e.op) || is_keyboard_edit_op(e.op)) && !resume_history(mut app, true) { return false }
@@ -354,8 +374,7 @@ pub fn editor_action(h: u64, code: u64, a: u64, b: u64, c: u64, d: u64,
     let option = command_option(op, b)
     if arg is .Invalid(_) || option is .Invalid(_) { return false }
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
-        // Submit normally carries a list index. In the link editor it selects the unlink button.
-        let primary: CommandArg = if op == .Submit && editing_link(app.shell) && a == 1 { .DisconnectLink } else { arg }
+        let primary = native_event_arg(app.shell, op, a, arg)
         let event = Event { op, arg: primary, option, a, b, c, d, x, y }
         if app.shell.gallery.active { return gallery_event(mut app, event, text) }
         if app.ready && !app.locked && !app.switching && app.shell.field == .Idle &&

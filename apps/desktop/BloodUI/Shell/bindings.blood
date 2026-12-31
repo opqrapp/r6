@@ -40,6 +40,7 @@ priv fn default_keys() -> Vec<KeyBinding> {
         KeyBinding { op: .Fold, a: .ExpandBranch, key: "0", mods: 5 },
         KeyBinding { op: .ToggleNavigation, a: .None, key: "s", mods: 9 },
         KeyBinding { op: .Find, a: .None, key: "f", mods: 1 },
+        KeyBinding { op: .ReplaceInDocument, a: .None, key: "f", mods: 5 },
         KeyBinding { op: .Search, a: .None, key: "k", mods: 1 },
         KeyBinding { op: .Palette, a: .None, key: "p", mods: 3 },
         KeyBinding { op: .Sidebar, a: .Settings, key: ",", mods: 1 },
@@ -166,6 +167,15 @@ priv fn restore_bindings(mut shell: Shell, bindings: Vec<KeyBinding>) {
         } else { false }
         if !known { return }
         accepted.push(key.clone())
+    }
+    // Migrate an older Option-Command-F assignment before enabling new defaults.
+    if binding_index(accepted, .ReplaceInDocument, .None).is_none() {
+        let claimed = for key in accepted {
+            if key.key == "f" && key.mods == 5 && key.condition == 0 { break true }
+        } else { false }
+        if claimed {
+            let .Ok(_) = try accepted.insert(0, KeyBinding { op: .ReplaceInDocument, a: .None, key: "", mods: 0 }) else { return }
+        }
     }
     let old = std.mem.replace(mut shell.bindings, move accepted)
     let keys = effective_keys(shell)

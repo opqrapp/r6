@@ -238,7 +238,6 @@ priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, t
 
 priv fn prompt_title(op: CommandOp) -> str {
     match op {
-        .Find => "이 문서에서 찾기"
         .EditLink => "선택한 글자의 웹 주소 · 빈칸으로 확인하면 링크 해제"
         .AddComment => "댓글 쓰기"
         .Reply => "답글 쓰기"

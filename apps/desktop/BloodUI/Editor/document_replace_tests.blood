@@ -1,0 +1,70 @@
+namespace outline
+
+test "document replace retains a complete styled link and shifts following styles with a single undo" {
+    let s = ready_input("앞회의뒤")
+    let link = Run { start: 1, len: 2, marks: 1, href: "https://example.org" }
+    let tail = Run { start: 3, len: 1, marks: 2, href: "" }
+    s.saved.runs.insert(1, [link.clone(), tail.clone()])
+    let hit = FindMark { row: 0, start: 1, length: 2, selected: true }
+    assert replace_document_match(mut s, hit, "회의", "🍏!")
+    assert s.base.text == "앞🍏!뒤" && s.saved.tree.rows[0].id == 1 && s.saved.selection.span == caret_at(4)
+    let .Some(runs) = s.saved.runs.lookup(1) else { assert false; return }
+    assert runs.len() == 2 && runs[0].len == 3 && runs[0].href == link.href && runs[0].marks == 1
+    assert runs[1].start == 4 && runs[1].marks == 2
+    assert s.prior.len() == 1 && history_step(mut s, false) && s.base.text == "앞회의뒤"
+    assert s.saved.runs.lookup(1) == .Some([link.clone(), tail.clone()])
+    assert history_step(mut s, true) && s.base.text == "앞🍏!뒤"
+    assert s.saved.runs.lookup(1) == .Some(runs.clone())
+}
+
+test "document replace rejects missing, stale, partial grapheme and mixed style targets before editing" {
+    let s = ready_input("가뒤")
+    s.saved.runs.insert(1, [Run { start: 2, len: 1, marks: 2, href: "" }])
+    let hit = FindMark { row: 0, start: 0, length: 2, selected: true }
+    assert !replace_document_match(mut s, hit, "가", "A")
+    assert !replace_document_match(mut s, FindMark { length: 1, ..hit }, "ᄀ", "A")
+    assert !replace_document_match(mut s, FindMark { length: 3, ..hit }, "가뒤", "A")
+    assert !replace_document_match(mut s, FindMark { start: u64.MAX, ..hit }, "가", "A")
+    for invalid in ["\n", "\u{2028}", "\u{e001}", "\u{fffc}"] {
+        assert !replace_document_match(mut s, hit, "가", invalid)
+    }
+    assert s.base.text == "가뒤" && s.prior.is_empty()
+    assert replace_document_match(mut s, hit, "가", "")
+    assert s.base.text == "뒤" && s.saved.selection.span == caret_at(0)
+    let .Some(runs) = s.saved.runs.lookup(1) else { assert false; return }
+    assert runs.len() == 1 && runs[0].start == 0 && runs[0].len == 1
+}
+
+test "document replace preserves empty rows, ignores typing rules and separates consecutive undo steps" {
+    let s = ready_input("a")
+    let hit = FindMark { row: 0, start: 0, length: 1, selected: true }
+    assert replace_document_match(mut s, hit, "a", "a") && s.prior.is_empty()
+    s.clock = 10
+    assert replace_document_match(mut s, hit, "a", "->") && s.base.text == "->"
+    s.clock = 20
+    assert replace_document_match(mut s, FindMark { length: 2, ..hit }, "->", "")
+    assert s.base.text.is_empty() && s.saved.tree.rows.len() == 1 && s.saved.tree.rows[0].id == 1
+    assert history_step(mut s, false) && s.base.text == "->"
+    assert history_step(mut s, false) && s.base.text == "a"
+}
+
+test "document replace accepts adjacent identical file runs and rejects different links, marks and gaps" {
+    let source = ready_input("앞회의뒤")
+    let hit = FindMark { row: 0, start: 1, length: 2, selected: true }
+    let first = Run { start: 0, len: 2, marks: 1, href: "https://example.org" }
+    let second = Run { start: 2, len: 2, marks: 1, href: "https://example.org" }
+    source.saved.runs.insert(1, [first.clone(), second.clone()])
+    let .Some(s) = document_input(document_data(source)) else { assert false; return }
+    assert s.saved.runs.lookup(1) == .Some([first.clone(), second.clone()])
+    assert replace_document_match(mut s, hit, "회의", "미팅!")
+    assert s.base.text == "앞미팅!뒤"
+    assert s.saved.runs.lookup(1) == .Some([Run { start: 0, len: 5, marks: 1, href: first.href.clone() }])
+    assert history_step(mut s, false) && s.saved.runs.lookup(1) == .Some([first.clone(), second.clone()])
+    for other in [Run { start: 2, len: 2, marks: 2, href: first.href.clone() },
+                  Run { start: 2, len: 2, marks: 1, href: "https://example.net" },
+                  Run { start: 3, len: 1, marks: 1, href: first.href.clone() }] {
+        source.saved.runs.insert(1, [first.clone(), other.clone()])
+        assert !replace_document_match(mut source, hit, "회의", "미팅!")
+        assert source.base.text == "앞회의뒤" && source.prior.is_empty()
+    }
+}

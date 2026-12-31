@@ -9,6 +9,15 @@ priv struct Event {
     a: u64, b: u64, c: u64, d: u64, x: f64, y: f64
 }
 
+// Native Submit normally carries a list index. Editors reuse the same slot for a button or modifier.
+priv fn native_event_arg(s: Shell, op: CommandOp, raw: u64, arg: CommandArg) -> CommandArg {
+    if op == .Submit && raw == 1 {
+        if editing_link(s) { return .DisconnectLink }
+        if document_finding(s) { return .ShiftReturn }
+    }
+    arg
+}
+
 priv fn horizontal_move(e: Event) -> bool {
     e.op == .Move && (e.arg == .MoveBackward || e.arg == .MoveForward)
 }

@@ -66,6 +66,7 @@ priv fn palette_actions() -> Vec<PanelRow> {
         PanelRow { title: "명령 팔레트…", op: .Palette },
         PanelRow { title: "모든 공간 검색…", op: .Search },
         PanelRow { title: "현재 문서에서 찾기…", op: .Find },
+        PanelRow { title: "현재 문서에서 바꾸기…", op: .ReplaceInDocument },
         PanelRow { title: "완료된 항목 숨기기", op: .ToggleCompleted },
         PanelRow { title: "사이드바 가리기", op: .ToggleNavigation },
         PanelRow { title: "컬렉션에서 보기", op: .RevealDocument },

@@ -20,7 +20,7 @@ priv enum CommandArg {
     Body, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Quote, NumberedList, Task,
     CompletedTask, CodeBlock,
     Collapse, Expand, CollapseBranch, ExpandBranch, CollapseAll, ExpandAll,
-    FindNext, FindPrevious,
+    FindNext, FindPrevious, FindField, ReplaceField, KeepSearchScope,
     Bold, Italic, Strikethrough, InlineCode, WebLink,
     FocusBranch, FocusParent, FocusHome, FocusOut,
     CurrentRow, Branch, Parent, FirstChild, PreviousSibling, NextSibling,

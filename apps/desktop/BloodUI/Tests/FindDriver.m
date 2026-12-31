@@ -4,6 +4,8 @@
 #import "CommandQueries.h"
 #import <assert.h>
 
+extern void clickPart(uint64_t handle, HGAction op, NSInteger arg);
+
 static double clearX, clearY;
 
 void record_find_clear(double x, double y) {
@@ -46,9 +48,53 @@ static void waitForFind(uint64_t app, BOOL preview) {
 }
 
 void test_find_events(uint64_t app, uint64_t first) {
+    CHECK(r6_test_find_account_draft());
     KEY(HGFind,HGNoArgument);
+    CHECK(GET(HGField) == HGFind && !GET(HGFindPreviewDocument));
+    SEND(HGMark,1,0,"번");
+    KEY(HGNewline,HGPlainReturn);
+    CHECK(GET(HGField) == HGFind && [readKey(HGTextBody) isEqualToString:@"번"]);
+    INPUT("째");
+    CHECK(hg_render(app,1) && GET(HGField) == HGFind);
+    clickPart(app,HGFindNext,HGFindBackward);
+    clickPart(app,HGToggleDocumentReplace,HGNoArgument);
+    CHECK(GET(HGField) == HGReplaceInDocument);
+    clickPart(app,HGFocusDocumentFind,HGFindField);
+    CHECK(GET(HGField) == HGFind);
+    KEY(HGCancel,HGNoArgument);
+    CHECK(!GET(HGField) && GET(HGSelectionStart) == 5 && GET(HGSelectionLength) == 2);
+    // Cache an earlier caret in this tab before replacing and leaving directly.
+    SEND(HGSelect,0,0,"");
+    uint64_t editedTab = GET(HGCurrentTab);
+    KEY(HGNextTab,HGTabPosition);
+    uint64_t otherTab = GET(HGCurrentTab);
+    CHECK(otherTab != editedTab);
+    KEY(HGSelectTab,editedTab);
+    CHECK(!GET(HGSelectionStart) && !GET(HGSelectionLength));
+    KEY(HGReplaceInDocument,HGNoArgument);
+    CHECK(GET(HGField) == HGReplaceInDocument);
+    INPUT("번");
+    clickPart(app,HGReplaceDocumentMatch,HGNoArgument);
+    KEY(HGSelectTab,otherTab);
+    CHECK(!GET(HGField) && GET(HGCurrentTab) == otherTab);
+    KEY(HGSelectTab,editedTab);
+    CHECK(GET(HGSelectionStart) == 6 && !GET(HGSelectionLength));
+    CHECK([readKey(HGTextBody) isEqualToString:@"한글\n두 번"]);
+    KEY(HGUndo,HGNoArgument);
+    CHECK([readKey(HGTextBody) isEqualToString:@"한글\n두 번째"]);
+    // Advanced sidebar search can still limit results to this document.
+    KEY(HGSearch,HGNoArgument);
+    KEY(HGFindOption,HGFindCurrentDocument);
     CHECK(GET(HGField) == HGSearch);
     INPUT("번째");
+    waitForFind(app, YES);
+    // Switching to local find hides the preview without borrowing its term.
+    KEY(HGFind,HGNoArgument);
+    INPUT("한글");
+    CHECK(GET(HGField) == HGFind && !GET(HGFindPreviewDocument) && [readKey(HGTextBody) isEqualToString:@"한글"]);
+    KEY(HGSearch,HGNoArgument);
+    CHECK(GET(HGField) == HGSearch && [readKey(HGTextBody) isEqualToString:@"번째"]);
+    KEY(HGFindOption,HGFindCurrentDocument);
     waitForFind(app, YES);
     CHECK(clearX > 0 && clearY > 0);
     CHECK(hg_action(app,HGMouseDown,1,0,0,0,clearX,clearY,NULL,0));
@@ -93,4 +139,26 @@ void test_find_events(uint64_t app, uint64_t first) {
     CHECK(!GET(HGField) && GET(HGSelectionStart) == 0 && !GET(HGSelectionLength) && [readKey(HGTextBody) isEqualToString:@"본문"]);
     KEY(HGCancel,HGNoArgument);
     CHECK([readKey(HGTextBody) isEqualToString:@"본문"]);
+}
+
+void test_file_find(uint64_t app) {
+    KEY(HGReplaceInDocument,HGNoArgument);
+    CHECK(GET(HGField) == HGFind && hg_render(app,1));
+    INPUT("번째");
+    KEY(HGTab,HGNoArgument);
+    CHECK(GET(HGField) == HGReplaceInDocument);
+    KEY(HGNewline,HGPlainReturn);
+    SEND(HGMark,1,0,"번");
+    KEY(HGNewline,HGPlainReturn);
+    CHECK(GET(HGField) == HGReplaceInDocument);
+    KEY(HGCancel,HGNoArgument);
+    CHECK([readKey(HGTextBody) isEqualToString:@"한글\n두 번째"] && !GET(HGDirty));
+    KEY(HGReplaceInDocument,HGNoArgument);
+    INPUT("번");
+    KEY(HGNewline,HGPlainReturn);
+    KEY(HGCancel,HGNoArgument);
+    CHECK([readKey(HGTextBody) isEqualToString:@"한글\n두 번"] && GET(HGSelectionStart) == 6 && !GET(HGSelectionLength));
+    KEY(HGUndo,HGNoArgument);
+    CHECK([readKey(HGTextBody) isEqualToString:@"한글\n두 번째"]);
+    SEND(HGSelect,0,0,"");
 }

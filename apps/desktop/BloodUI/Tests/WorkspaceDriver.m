@@ -20,6 +20,7 @@ extern uint64_t dp_shortcut_save(uint64_t expected, const uint8_t *bytes, size_t
 static uint64_t app;
 static size_t labels, quads;
 static BOOL hasExplorer, hasSearchLabel, renderingThumbnail;
+extern void test_file_find(uint64_t app);
 extern void test_find_events(uint64_t app, uint64_t first);
 extern void record_find_clear(double x, double y);
 
@@ -253,6 +254,7 @@ static void standalone(void) {
     app = hg_file_open(500, (const uint8_t *)"test.r6", 7, data.bytes, data.length);
     CHECK(app && GET(HGIsFileWindow) && [readKey(HGTextBody) isEqualToString:body]);
     CHECK(hg_render(app,1) && !hasExplorer);
+    test_file_find(app);
     SEND(HGMark,1,0,"ㄱ");
     CHECK(GET(HGMarkedLength) == 1 && !hg_file_close(app));
     INPUT("가");

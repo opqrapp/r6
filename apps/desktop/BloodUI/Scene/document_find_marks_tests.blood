@@ -1,0 +1,32 @@
+namespace outline
+
+test "document find paints only measured matches when a tall picture ends the viewport prefix" {
+    provide { GlyphMeasure } {
+        let rows = Vec.new<Row>()
+        rows.push(Row { id: 1, depth: 0, text: "x" })
+        rows.push(Row { id: 2, depth: 0, text: "\u{e005}" })
+        rows.push(Row { id: 3, depth: 0, text: "x" })
+        for id in 4..=256 { rows.push(Row { id, depth: 0, text: "" }) }
+        let doc = sample("", "", move rows, caret_at(0), [])
+        let photo = Picture { document: 7, key: 9011, width: 250, height: 500, preferred: 250, caption: "" }
+        let token = Token { scalar: 0xe005, kind: 3, name: "사진.png", target: 0, image: .Some(photo) }
+        let bounds = area(0.0, 0.0, 620.0, 200.0)
+        let request = pane_request(empty_editor(), doc.input, 0.0, bounds.h, 0)
+        let layout = empty_layout()
+        layout_region(mut layout, doc.input, bounds.w, 18.0, [token], request)
+        assert layout.resume.row == 2 && layout.lines.len() == 2
+        assert layout.lines[1].h == 524.0 && fragment_at_y(layout, bounds.h) == 1
+        let hits = document_matches(doc.input, "x")
+        assert hits.len() == 2
+        hits[0].selected = true
+        let (matches, selected, folded) = find_marks(doc.input, hits)
+        assert matches.len() == 1 && matches[0].start == fragment_limit(layout.lines[1])
+        assert matches[0].start < layout.length && selected.len() == 1
+        let out = Vec.new<Draw>()
+        draw_find_marks(mut out, layout, bounds, 0.0, matches, selected, folded)
+        assert out.len() == 2 && out[1].color == INSERTION_ORANGE
+        out.clear()
+        draw_find_marks(mut out, layout, bounds, 0.0, selected, matches, folded)
+        assert out.len() == 1 && out[0].rect.y < layout.lines[1].y
+    }
+}

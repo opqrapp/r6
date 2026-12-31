@@ -9,7 +9,7 @@ static BOOL allowedInFileWindow(HGAction op) {
         case HGSelectRelative: case HGAddSibling: case HGToggleFold: case HGClearStyle:
         case HGSplitCode: case HGIndent: case HGOutdent: case HGPasteRich: case HGDeleteRows: case HGPasteRows:
         case HGCloseTab: case HGSetting: case HGSave: case HGSaveAs: case HGExportOutline:
-        case HGFind: case HGEditLink: case HGLanguages: case HGReloadFile:
+        case HGFind: case HGReplaceInDocument: case HGEditLink: case HGLanguages: case HGReloadFile:
         case HGToggleCompleted: case HGSelectText: case HGOutlineMode: case HGFocusOut: case HGNewRow:
             return YES;
         default:
@@ -202,6 +202,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
         if (hg_query(self.handle, HGIsFileWindow) && !allowedInFileWindow(op)) return NO;
         uint64_t option = [item.representedObject unsignedLongLongValue];
         switch (op) {
+            case HGFindNext: case HGFind: case HGReplaceInDocument:
             case HGFirstSection: case HGLastSection: return hg_query(self.handle, HGDocument) != 0;
             case HGPreviousSection: case HGNextSection: case HGWholeDocument: return hg_query(self.handle, HGSectionDocument) == 1;
             case HGNewDocument: case HGImportOutline: return (hg_query(self.handle, HGMainMenuState) & HGCanCreateDocument) != 0;

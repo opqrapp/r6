@@ -85,6 +85,9 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         if op == .Dismiss { return account_action(mut app, .AccountBack) }
     }
     if op != .Setting && app.shell.account_menu != 0 { close_account(mut app.shell, true) }
+    if decode_document_find(document_finding(app.shell), op, a, b) is .Some(command) {
+        return document_find_action(mut app, command)
+    }
     if is_dock_op(op) { return move_dock_tool(mut app, op, a, b) }
     if op == .ToggleCollection || op == .SpaceHeader || op == .PreviewCollection || is_disclosure_command(op) {
         return collection_command(mut app, op, arg_value(a), arg_value(b))
@@ -99,17 +102,10 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
     if is_space_op(op) { return space_command(mut app, op, arg_value(a), arg_value(b)) }
     if op == .Gallery { return set_effect(mut app, .Gallery, "") }
     if op == .FindExample { return start_example(mut app) }
-    if op == .Search && (app.shell.find.options.flags & 1) != 0 {
+    if op == .Search && b == .None && (app.shell.find.options.flags & 1) != 0 {
         remember_find_position(mut app.shell)
         app.shell.find.options.flags = app.shell.find.options.flags & 14
         app.shell.find.options.occurrence = ""
-    }
-    if op == .Find && !app.shell.file {
-        if selected_index(app).is_none() { return false }
-        remember_find_position(mut app.shell)
-        app.shell.find.options.flags = app.shell.find.options.flags | 1
-        app.shell.find.options.occurrence = ""
-        return shell_action(mut app, .Search, .None, .None)
     }
     if op == .NewWorkspace { return begin_workspace(mut app, 0) }
     if op == .WorkspaceOwner { return choose_workspace_owner(mut app, arg_value(a)) }
@@ -207,8 +203,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
     if is_editor_op(op) {
         if app.active == 0 && is_paste_or_delete_op(op) { return false }
         let .Some(i) = selected_index(app) else { return false }
-        if !app.writable && op != .Fold && op != .FindNext && op != .FocusBranch && op != .SelectRelative { return false }
-        if op == .FindNext { return edit_command(mut app.docs[i].input, op, a, b, app.find) }
+        if !app.writable && op != .Fold && op != .FocusBranch && op != .SelectRelative { return false }
         return timed_edit_command(mut app, i, op, a, b, text)
     }
     if op == .SwitchServer && app.shell.sidebar == 16 && (a == .Beta || a == .Production) {
@@ -299,7 +294,6 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         if op == .AddComment { app.shell.sidebar = 7 }
         if op == .ShareRead || op == .ShareWrite { app.shell.sidebar = 8 }
         let initial = ""
-        if op == .Find { initial = app.find.clone() }
         if op == .EditLink && app.active > 0 {
             let at = app.docs[app.active].input.saved.selection.span.start
             initial = link_at(app.docs[app.active].input, at)

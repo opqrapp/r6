@@ -21,6 +21,7 @@ static NSString *plain(id value) {
     BOOL _retryPending;
     NSPoint _startPoint;
     BOOL _tabDrag;
+    BOOL _findCompositionKey;
     __weak HGInputView *_explorerTarget;
 }
 
@@ -292,6 +293,26 @@ static NSString *plain(id value) {
 }
 
 - (void)keyDown:(NSEvent *)event {
+    BOOL enter = event.keyCode == 36 || event.keyCode == 76;
+    if (enter || event.keyCode == 48 || event.keyCode == 53 || event.keyCode == 125 || event.keyCode == 126) {
+        HGAction field = hg_query(self.handle, HGField);
+        if (field == HGFind || field == HGReplaceInDocument) {
+            if (self.hasMarkedText) {
+                // The IME can commit and forward a selector in the same key event.
+                _findCompositionKey = YES;
+                [self interpretKeyEvents:@[event]];
+                _findCompositionKey = NO;
+                return;
+            }
+            if (enter) {
+                if (field == HGReplaceInDocument && event.isARepeat) return;
+                if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return;
+                BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+                [self send:(HGEvent){.op = HGNewline, .a = shift ? HGShiftReturn : HGPlainReturn} text:nil];
+                return;
+            }
+        }
+    }
     if (_tabDrag && event.keyCode == 53) {
         _tabDrag = NO;
         [self previewTabDrag:nil];
@@ -309,6 +330,7 @@ static NSString *plain(id value) {
 }
 
 - (void)doCommandBySelector:(SEL)selector {
+    if (_findCompositionKey && !self.hasMarkedText) return;
     if (![self handleCommand:selector]) [super doCommandBySelector:selector];
 }
 

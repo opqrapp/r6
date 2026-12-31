@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn field_search_command(op: CommandOp) -> bool {
-    op == .Search || op == .Find || op == .PreviousChoice || op == .NextChoice || op == .Submit || is_find_op(op)
+    op == .Search || op == .Find || op == .ReplaceInDocument || op == .PreviousChoice || op == .NextChoice || op == .Submit || is_find_op(op)
 }
 
 priv fn search_catalog(mut app: Editor) needs { Store } {
@@ -55,7 +55,6 @@ priv fn begin_find(mut app: Editor, term: str) needs { Store } {
         search_history(mut app.shell.find)
         return
     }
-    if (app.shell.find.options.flags & 8) == 0 { app.find = term.trim().clone() }
     let titles = find_titles(app.shell)
     app.shell.find.rows = move titles
     if !save_all(mut app) { app.shell.find.notice = app.shell.message.clone(); return }

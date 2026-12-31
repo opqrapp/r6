@@ -74,10 +74,12 @@ priv fn binding_items(bindings: ShortcutBindings) -> Vec<ShortcutItem> {
     items
 }
 
-priv fn suppress_list_key(old: ShortcutBindings, key: ShortcutStroke, rules: Vec<ShortcutRule>, restoring: bool) -> bool {
-    for edit in old.rules { if edit.id == "app.keyboardShortcuts" && edit.removal { return false } }
+// A shortcut added after the user assigned its key must yield to that saved rule.
+priv fn suppress_new_default(old: ShortcutBindings, cmd: ShortcutCommand, rules: Vec<ShortcutRule>, restoring: bool) -> bool {
+    if cmd.id != "app.keyboardShortcuts" && cmd.id != "search.replaceCurrentDocument" { return false }
+    for edit in old.rules { if edit.id == cmd.id && edit.removal { return false } }
     for rule in rules {
-        if !rule.removal && rule.expression.is_empty() && overlapping_keys(key, rule.stroke) &&
+        if !rule.removal && rule.expression.is_empty() && overlapping_keys(cmd.stroke, rule.stroke) &&
            (restoring || old.rules.contains(rule)) { return true }
     }
     false
@@ -119,7 +121,7 @@ priv fn build_shortcuts(old: ShortcutBindings, rules: Vec<ShortcutRule>, restori
     for i in 0..old.commands.len() {
         let cmd: view ShortcutCommand = old.commands[i]
         if cmd.stroke.key.is_empty() || removed.contains(cmd.id) { continue }
-        if cmd.id == "app.keyboardShortcuts" && suppress_list_key(old, cmd.stroke, rules, restoring) { continue }
+        if suppress_new_default(old, cmd, rules, restoring) { continue }
         active.push(KeyAssignment { command_index: i, stroke: cmd.stroke.clone() })
         let _ = assigned.insert(i)
     }

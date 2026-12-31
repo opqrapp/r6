@@ -74,13 +74,9 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
         ok = recover_document(mut app, target)
     } else if op == .CreateWorkspace {
         return submit_workspace(mut app, text)
-    } else if op == .Find || op == .EditLink {
+    } else if op == .EditLink {
         let .Some(i) = selected_index(app) else { return false }
-        if op == .Find {
-            app.find = text.clone()
-            ok = edit_command(mut app.docs[i].input, .FindNext, .FindNext, .None, text)
-            if !ok { app.shell.message = "일치하는 내용이 없습니다." }
-        } else if app.writable {
+        if app.writable {
             ok = edit_command(mut app.docs[i].input, .InlineStyle, .WebLink, .None, text)
         }
     } else if op == .NewPage {

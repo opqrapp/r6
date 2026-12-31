@@ -129,6 +129,9 @@ priv fn show_find_page(mut app: Editor, data: str) -> bool {
     let offset = find_view(mut input, app, page.document)
     let hidden = reveal_find_row(mut input, page)
     let (matches, selected, folded) = find_marks(input, page.marks)
+    if selected.is_empty() && input.saved.selection.span.len > 0 {
+        selected.push(input.saved.selection.span)
+    }
     // Search ranges have their own highlight, independent of the editor selection.
     let caret = Selection { span: caret_at(input.saved.selection.span.start) }
     input.saved.selection = preview_selection(app, page.document, input.base) ?? caret

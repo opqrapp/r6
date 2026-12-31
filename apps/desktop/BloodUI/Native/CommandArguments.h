@@ -91,6 +91,16 @@ typedef NS_ENUM(uint64_t, HGFoldMode) {
     HGUnfoldAll = 5,
 };
 
+typedef NS_ENUM(uint64_t, HGReturnMode) {
+    HGPlainReturn = 0,
+    HGShiftReturn = 1,
+};
+
+typedef NS_ENUM(uint64_t, HGDocumentFindField) {
+    HGFindField = 0,
+    HGReplaceField = 1,
+};
+
 typedef NS_ENUM(uint64_t, HGFindDirection) {
     HGFindForward = 0,
     HGFindBackward = 1,
@@ -185,6 +195,7 @@ typedef NS_ENUM(uint64_t, HGAttachmentOption) {
 
 typedef NS_ENUM(uint64_t, HGFindFilter) {
     HGFindCaseSensitive = 2,
+    HGFindCurrentDocument = 13,
 };
 
 typedef NS_ENUM(uint64_t, HGSelectionUnit) {

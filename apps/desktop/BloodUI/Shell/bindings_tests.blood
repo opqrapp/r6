@@ -80,3 +80,19 @@ test "shortcut list hit geometry and menu dispatch agree after remapping" {
     assert action.op == .NewDocument && shell_command(mut s, action.op, value_arg(id), action.b)
     assert s.field == .NewDocument && shell_frame(s, 780.0, 480.0).field.is_some()
 }
+
+test "legacy replace key assignments survive migration" {
+    provide { Store } {
+        let s = shell_fixture()
+        assert menu_key(s, .ReplaceInDocument, .None) == 5 * 256 + 102
+        for field in [CommandOp.Find, .ReplaceInDocument] {
+            s.field = field
+            assert key_matches(s, 4) && !key_matches(s, 1)
+        }
+        restore_bindings(mut s, [KeyBinding { op: .Search, a: .None, key: "f", mods: 5 }])
+        assert menu_key(s, .ReplaceInDocument, .None) == 0 && menu_key(s, .Search, .None) == 5 * 256 + 102
+        let keys = shortcut_fixture(false)
+        migrate_shortcuts(mut keys, s.bindings)
+        assert key_op(keys, "alt+cmd+f", "") == .Some(.Search)
+    }
+}

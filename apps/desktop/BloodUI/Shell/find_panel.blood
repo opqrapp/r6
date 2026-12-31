@@ -140,7 +140,7 @@ priv fn find_input_box(mut f: ShellFrame, s: Shell, box: Box, current: bool) {
     else {
         caption(mut f, label, term, PANEL_TITLE_SIZE, BROWSE_INK, false, false)
         let target = area(box.x, box.y, box.w - reserve, box.h)
-        part(mut f, Hit { rect: target, op: if current { .Find } else { .Search } }, "검색어 입력", BUTTON, false, true)
+        part(mut f, Hit { rect: target, op: .Search, b: if current { .KeepSearchScope } else { .None } }, "검색어 입력", BUTTON, false, true)
     }
     if term.is_empty() {
         let hint = if current { "현재 문서에서 찾기" } else { "제목과 본문 검색" }

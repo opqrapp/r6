@@ -137,6 +137,8 @@ static void viewMenu(NSMenu *view) {
     command(view, @"명령 팔레트…", @"P", HGPalette, HGNoArgument);
     command(view, @"모든 공간 검색…", @"k", HGSearch, HGNoArgument);
     command(view, @"현재 문서에서 찾기…", @"f", HGFind, HGNoArgument);
+    modified(view, @"현재 문서에서 바꾸기…", @"f", HGReplaceInDocument, HGNoArgument,
+             NSEventModifierFlagOption | NSEventModifierFlagCommand);
     command(view, @"완료된 항목 숨기기", @"", HGToggleCompleted, HGNoArgument);
 #ifndef R6_RELEASE
     if (dp_find_example_available() || dp_find_example_active())

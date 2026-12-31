@@ -47,10 +47,10 @@ priv fn thumbs_enabled(app: Editor) -> bool {
         s.account_menu == 0 && !overlay_mode(s)
 }
 
-priv fn add_thumb(mut out: Vec<PageThumb>, page: PageThumb, layout: Layout, scroll: f64) {
+priv fn add_thumb(mut out: Vec<PageThumb>, page: PageThumb, layout: Layout, scroll: f64, top: f64 = 0.0) {
     if layout.lines.is_empty() { return }
-    let .Some(rect) = thumb_rect(page.bounds, layout.height, scroll) else { return }
-    out.push(PageThumb { rect, height: layout.height, ..page })
+    let .Some(rect) = thumb_rect(page.bounds, layout.height + top, scroll + top) else { return }
+    out.push(PageThumb { rect, height: layout.height + top, ..page })
 }
 
 // The pages draw_page gives a scrollbar: the body, inactive splits and the
@@ -71,7 +71,7 @@ priv fn page_thumbs(app: Editor, peek: Option<Box>) -> Vec<PageThumb> {
         let page = PageThumb {
             op: .SheetThumb, slot: j, tab: sheet.tab, document: app.docs[sheet.index].id, bounds: sheet.bounds
         }
-        add_thumb(mut out, page, sheet.layout, sheet.scroll)
+        add_thumb(mut out, page, sheet.layout, sheet.scroll, sheet_scroll_top(app.shell, sheet))
     }
     if peek is .Some(rect) && app.shell.find.peek is .Some(p) && !p.buffer.input.base.filtered_empty {
         add_thumb(mut out, PageThumb { op: .PreviewThumb, document: p.document, bounds: rect }, p.layout, p.scroll)
@@ -144,9 +144,11 @@ priv fn move_thumb(mut app: Editor, t: PageThumb, top: f64) -> f64 needs { Glyph
     if t.op == .SheetThumb {
         let j = t.slot
         assert j < app.others.len()
-        let delta = app.others[j].scroll - thumb_offset(t.bounds, app.others[j].layout.height, top)
+        let inset = sheet_scroll_top(app.shell, app.others[j])
+        let offset = thumb_offset(t.bounds, app.others[j].layout.height + inset, top) - inset
+        let delta = app.others[j].scroll - offset
         scroll_inactive(mut app, j, delta)
-        return app.others[j].layout.height
+        return app.others[j].layout.height + inset
     }
     let delta = if app.shell.find.peek is .Some(p) { p.scroll - thumb_offset(t.bounds, p.layout.height, top) }
                 else { 0.0 }

@@ -78,7 +78,7 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     f.group = 2
     rail(mut f, shell, width, height - 29.0)
     f.group = 3
-    if is_prompt_field(shell.field) && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { prompt_bar(mut f, shell, width) }
+    if is_prompt_field(shell.field) && !document_finding(shell) && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { prompt_bar(mut f, shell, width) }
     fill_shell(mut f, body, CANVAS, 0.0)
     draw_stack(mut f, shell, width, body, false)
     draw_stack(mut f, shell, width, body, true)

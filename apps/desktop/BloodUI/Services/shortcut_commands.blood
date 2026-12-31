@@ -44,6 +44,7 @@ priv fn shortcut_id(op: CommandOp, a: CommandArg) -> str {
     if op == .FocusBranch && a == .FocusHome { return "outline.goHome" }
     if op == .Search { return "search.open" }
     if op == .Find { return "search.currentDocument" }
+    if op == .ReplaceInDocument { return "search.replaceCurrentDocument" }
     if op == .AddComment { return "comment.add" }
     if op == .EditLink { return "edit.editWebLink" }
     if op == .PasteImage { return "edit.pasteImage" }
@@ -106,7 +107,7 @@ priv fn shortcut_category(op: CommandOp, a: CommandArg) -> str {
     }
     if op == .DuplicateWindow || op == .CyclePane || op == .MoveToPane || op == .SwapPane || op == .ClosePane { return "창과 패널" }
     if op == .SetStyle || op == .InlineStyle || op == .ClearStyle || op == .SplitCode || op == .Languages { return "서식" }
-    if op == .Search || op == .Find || op == .Sidebar || op == .Palette || op == .Setting ||
+    if op == .Search || op == .Find || op == .ReplaceInDocument || op == .Sidebar || op == .Palette || op == .Setting ||
        op == .ResetFont || op == .ToggleCompleted || op == .ToggleNavigation || op == .RevealDocument { return "보기" }
     if is_editor_op(op) || op == .MoveBranch || op == .CopyBranch || op == .OutlineMode || op == .FocusOut ||
         op == .NewRow || op == .ToggleBranchPin { return "개요" }

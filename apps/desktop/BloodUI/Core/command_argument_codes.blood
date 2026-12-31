@@ -57,6 +57,8 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .ExpandAll => 5
         .FindNext => 0
         .FindPrevious => 1
+        .FindField => 0
+        .ReplaceField | .KeepSearchScope => 1
         .Bold | .Italic | .Strikethrough | .InlineCode | .WebLink => inline_bit(arg)
         .FocusBranch => 0
         .FocusParent => 1

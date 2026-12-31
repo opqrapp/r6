@@ -70,6 +70,13 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             5 => .ExpandAll
             _ => .Invalid(raw)
         }
+        .Find | .ReplaceInDocument | .ToggleDocumentReplace | .ReplaceDocumentMatch | .DocumentFindBackground =>
+            if raw == 0 { .None } else { .Invalid(raw) }
+        .FocusDocumentFind => match raw {
+            0 => .FindField
+            1 => .ReplaceField
+            _ => .Invalid(raw)
+        }
         .FindNext => match raw {
             0 => .FindNext
             1 => .FindPrevious

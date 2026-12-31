@@ -1,0 +1,144 @@
+namespace outline
+
+priv fn can_replace_document(app: Editor, i: u64) -> bool {
+    if !app.ready || app.locked || app.switching || !app.writable || !document_find_owner(app.shell) ||
+       selected_index(app) != .Some(i) || app.docs[i].conflict || app.docs[i].input.mark.is_some() { return false }
+    if app.shell.file { return true }
+    let id = app.docs[i].id
+    let .Some(entry) = entry_index(app.shell.catalog, id) else { return false }
+    app.shell.catalog.entries[entry].kind == 1 && !other_space(app.shell, id)
+}
+
+priv fn invalidate_document_matches(mut f: DocumentFind, input: Input) needs { GlyphMeasure } {
+    f.original_folds.clear()
+    collect_document_matches(mut f, input, false)
+    choose_document_match(mut f, input, 0)
+    f.notice = FIND_STALE
+}
+
+priv fn prepare_document_find(mut app: Editor) needs { GlyphMeasure } {
+    if !document_finding(app.shell) { return }
+    if !document_find_owner(app.shell) || selected_index(app).is_none() {
+        dismiss_field(mut app.shell)
+        return
+    }
+    let .Some(i) = selected_index(app) else { return }
+    update_document_field(mut app)
+    let writable = can_replace_document(app, i)
+    let input: view Input = app.docs[i].input
+    if !current_document_match(app.shell.doc_find, input) {
+        invalidate_document_matches(mut app.shell.doc_find, input)
+    }
+    app.shell.doc_find.writable = writable
+    let scope = document_find_scope(app.docs[i])
+    if !writable {
+        if !scope.is_empty() { scope.push(" · ") }
+        scope.push("읽기 전용")
+    }
+    app.shell.doc_find.scope = move scope
+}
+
+// Only folded matches need a private projection. The live view and its undo
+// history remain untouched when a user types, clears or browses the matches.
+priv fn document_find_projection(input: Input, f: DocumentFind) -> Option<Input> {
+    let hit = document_find_hit(f)?
+    let restore = restore_find_folds(f, input) && f.original_folds != input.saved.folded
+    if !restore && (input.saved.folded.is_empty() || drop_line(input.base, f.row_id).is_some()) { return .None }
+    let saved = input.saved.clone()
+    if restore { saved.folded = f.original_folds.clone() }
+    reveal_ancestors(mut saved, hit.row)
+    if saved.folded == input.saved.folded { return .None }
+    let base = project_waiting(saved.tree, saved.folded, saved.focus, saved.hide_completed, saved.waiting_rows)
+    saved.selection = Selection { span: caret_at(0) }
+    .Some(Input { saved, base, ready: true })
+}
+
+priv fn layout_document_find(mut layout: Layout, mut f: DocumentFind, input: Input, tokens: Vec<Token>,
+                             bounds: Box, offset: f64, font: f64, top: f64, original: f64) -> f64
+    needs { GlyphMeasure } {
+    let (matches, selected, folded) = find_marks(input, f.hits)
+    f.matches = move matches
+    f.selected = move selected
+    f.folded = move folded
+    // Keep manual scrolling until the visible area changes or a new target is chosen.
+    let reveal = f.reveal || layout.width != bounds.w || f.viewport_height != bounds.h || f.clearance != top
+    f.viewport_height = bounds.h
+    f.clearance = top
+    f.reveal = false
+    // After the last replacement the caret remains a scroll target, never a match.
+    let inserted = f.after_replace && f.ordinal == 0
+    let target = inserted || !f.selected.is_empty()
+    let y = if reveal && !target { original } else { offset }
+    let through = if inserted { active_end(input.saved.selection) }
+                  else if !f.selected.is_empty() { f.selected[0].start } else { 0u64 }
+    let request = if input.base.lines.len() < 256 { LayoutRequest {} } else {
+        LayoutRequest { bottom: std.f64.max(0.0, y) + 2.0 * bounds.h, through }
+    }
+    layout_region(mut layout, input, bounds.w, font, tokens, request)
+    let limit = std.f64.max(0.0, layout.height - bounds.h)
+    y = std.f64.clamp(y, -top, limit)
+    if !target || !reveal { return y }
+    let box = caret_box(layout, through)
+    // The first line can be underneath the floating widget even at scroll 0.
+    let space = std.f64.min(top, std.f64.max(0.0, bounds.h - box.h))
+    if box.y < y + space || box.y + box.h > y + bounds.h {
+        y = box.y - space - std.f64.max(0.0, bounds.h - space - box.h) * 0.5
+    }
+    // A distant match can be the last measured row. Centering it exposes
+    // more rows below it than the original viewport requested.
+    if extend_request(layout, y, bounds.h, through) is .Some(extra) {
+        layout_region(mut layout, input, bounds.w, font, tokens, extra)
+    }
+    std.f64.clamp(y, -space, std.f64.max(0.0, layout.height - bounds.h))
+}
+
+priv fn document_find_sheet(mut app: Editor, move layout: Layout, pane: Viewport, index: u64, offset: f64)
+    -> Sheet needs { GlyphMeasure } {
+    let doc: view Buffer = app.docs[index]
+    let local = document_find_projection(doc.input, app.shell.doc_find)
+    let top = document_find_clearance(app.shell, pane.rect)
+    let font = app.shell.font
+    let scroll = if local is .Some(input) {
+        layout_document_find(mut layout, mut app.shell.doc_find, input, doc.tokens, pane.rect, offset, font, top, doc.offset)
+    } else {
+        layout_document_find(mut layout, mut app.shell.doc_find, doc.input, doc.tokens, pane.rect, offset, font, top, doc.offset)
+    }
+    Sheet { local, tab: pane.tab, pane: pane.id, index, bounds: pane.rect, layout, scroll }
+}
+
+// Loading another revision or section can reset Input.version to the same
+// value. Retire every window's hit list before replacing the shared buffer.
+priv fn invalidate_buffer_find(mut app: Editor, id: u64) {
+    if app.shell.doc_find.document == id {
+        app.shell.doc_find.version = u64.MAX
+        app.shell.doc_find.original_folds.clear()
+    }
+    for window in mut app.windows {
+        if window.shell.doc_find.document == id {
+            window.shell.doc_find.version = u64.MAX
+            window.shell.doc_find.original_folds.clear()
+        }
+    }
+}
+
+// A click falls through to the normal editor hit test. Preserve the exact
+// projection and offset for that event, including the first row's clearance.
+// The editor clamps the offset again when it reflows after pointer_down.
+priv fn resume_find_body(mut app: Editor, offset: f64) -> bool needs { GlyphMeasure } {
+    if !finish_active(mut app) || !document_find_owner(app.shell) { return false }
+    let .Some(i) = selected_index(app) else { return false }
+    if !current_document_match(app.shell.doc_find, app.docs[i].input) {
+        reflow(mut app)
+        return false
+    }
+    if document_find_hit(app.shell.doc_find) is .Some(hit) &&
+       (restore_find_folds(app.shell.doc_find, app.docs[i].input) ||
+        drop_line(app.docs[i].input.base, app.shell.doc_find.row_id).is_none()) &&
+       !show_document_match(mut app.docs[i].input, hit, app.shell.doc_find) { return false }
+    dismiss_field(mut app.shell)
+    reflow(mut app)
+    if app.active != i { return false }
+    set_scroll(mut app, offset)
+    if offset < 0.0 { app.scroll = offset }
+    true
+}

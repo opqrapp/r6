@@ -75,3 +75,20 @@ test "range selection options and motion modifier bits share the wire without ov
         assert arg_code(command_option(op, u64.MAX)) == u64.MAX
     }
 }
+
+test "document find distinguishes both fields and rejects unexpected options before dispatch" {
+    for op in [CommandOp.Find, CommandOp.ReplaceInDocument, CommandOp.ToggleDocumentReplace,
+               CommandOp.ReplaceDocumentMatch, CommandOp.DocumentFindBackground] {
+        assert command_arg(op, 0) == .None && command_arg(op, 1) == .Invalid(1)
+        assert command_option(op, 1) == .Invalid(1)
+    }
+    assert command_arg(.FocusDocumentFind, 0) == .FindField
+    assert command_arg(.FocusDocumentFind, 1) == .ReplaceField
+    assert command_arg(.FocusDocumentFind, 2) == .Invalid(2)
+    assert command_option(.FocusDocumentFind, 1) == .Invalid(1)
+    assert command_option(.FindNext, 1) == .Invalid(1)
+    assert command_option(.Search, 0) == .None
+    assert command_option(.Search, 1) == .KeepSearchScope
+    assert command_option(.Search, 2) == .Invalid(2)
+    assert arg_code(.KeepSearchScope) == 1 && arg_code(.CurrentDocument) == 13
+}

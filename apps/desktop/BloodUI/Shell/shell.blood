@@ -92,6 +92,7 @@ priv struct Shell {
     rows: Vec<PanelRow> = []
     results: Vec<Entry> = []
     find: SearchState = SearchState {}
+    doc_find: DocumentFind = DocumentFind {}
     attachment_form: Option<AttachmentForm> = .None
     attachment_drafts: Vec<AttachmentForm> = []
     workspace_form: WorkspaceForm = WorkspaceForm {}
@@ -172,6 +173,16 @@ priv fn toggle_id(mut ids: Vec<u64>, id: u64) {
 }
 
 priv fn dismiss_field(mut shell: Shell) {
+    if document_finding(shell) {
+        let term = std.mem.replace(mut shell.doc_find.term, "")
+        shell.doc_find = DocumentFind {
+            document: shell.doc_find.document, term, version: shell.doc_find.version,
+            anchor_row: shell.doc_find.anchor_row, anchor_column: shell.doc_find.anchor_column
+        }
+        shell.field = .Idle
+        shell.query = ""
+        return
+    }
     if shell.field == .Idle { return }
     if shell.field == .Search {
         shell.find.selection = shell.cursor
