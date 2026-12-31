@@ -72,6 +72,7 @@ priv struct Shell {
     root: u64 = 1
     splits: Vec<PaneSplit> = []
     next_id: u64 = 2
+    pendingTabs: Vec<PendingWorkspaceTab> = []
     visit: u64 = 0
     visits: Vec<u64> = []
     closed: Vec<u64> = []

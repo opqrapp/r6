@@ -1,0 +1,91 @@
+namespace outline
+
+// Keep the old opened array readable. A foreign slot is an empty local UUID,
+// paired with its exact source package and grant in this side table.
+@derive(std.Json)
+priv struct SavedWorkspaceTab {
+    slot: u64
+    owner: str
+    document: str
+    revision: i64
+}
+
+@derive(std.Json)
+priv struct RestoredWorkspaceTab { entry: Entry, revision: i64 }
+
+priv fn tab_owner(b: Backend, space: Workspace) -> str {
+    let scope: Vec<str> = [b.api.user.clone(), space.server.clone(), space.org.clone(), space.remote.clone(),
+                           space.id.clone(), space.grant.clone()]
+    sha_hex(std.bytes.of_str(std.json.encode(scope)))
+}
+
+priv fn archived_workspace_tab(b: Backend, active: Workspace, handle: u64, slot: u64) -> Option<SavedWorkspaceTab> {
+    let owner = space_for(b, handle)
+    if owner == active.key || active.recovery || !org_scoped(b) { return .None }
+    let .Ok(i) = try space_index(b, owner) else { return .None }
+    let space: view Workspace = b.spaces[i]
+    if space.recovery || space.org != active.org || space.id.is_empty() || b.library.denied.contains(space.remote) { return .None }
+    // A tab waiting for a grant has a stable handle but no body or location yet.
+    let document = uuid_for(b, handle)
+    if document.is_empty() { return .None }
+    let revision = if b.documents.get_view(handle) is .Some(doc) { doc.revision } else { 0i64 }
+    .Some(SavedWorkspaceTab { slot, owner: tab_owner(b, space), document, revision })
+}
+
+// Resolve only session handles here. Device settings and explorer-only reads
+// must never open packages or start workers.
+priv fn resolve_workspace_tabs(mut b: Backend, active: Workspace, mut json: Map<str,std.json.Value>,
+                               mut opened: Vec<u64>, mut valid: Set<u64>) fails { Issue } {
+    let .Some(data) = json.remove("workspaceTabs") else { return }
+    if active.recovery || !org_scoped(b) || opened.len() > 128 { return }
+    let .Ok(tabs) = try std.json.decode<Vec<SavedWorkspaceTab>>(data.encode()) else { return }
+    if tabs.is_empty() || tabs.len() > opened.len() { return }
+    let owners = Map.new<str,u64>()
+    for space in b.spaces {
+        if space.key == active.key || space.org != active.org || space.recovery || space.id.is_empty() ||
+           b.library.denied.contains(space.remote) || b.library.pending_roles.contains(space.org) { continue }
+        owners.insert(tab_owner(b, space), space.key)
+    }
+    let matched = Vec.new<SavedWorkspaceTab>()
+    for tab in tabs {
+        if tab.slot >= opened.len() || opened[tab.slot] != 0 || tab.document.is_empty() { continue }
+        let .Some(owner) = owners.lookup(tab.owner) else { continue }
+        opened[tab.slot] = handle_for(mut b, owner, tab.document)
+        let _ = valid.insert(tab.slot)
+        matched.push(tab.clone())
+    }
+    json.insert("workspaceTabs", preference_json(std.json.encode(matched))?)
+}
+
+priv fn restore_tab_document(mut b: Backend, handle: u64, data: str) -> str
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let .Ok(tab) = try std.json.decode<SavedWorkspaceTab>(data) else { fail invalid_entry() }
+    let key = space_for(b, handle)
+    let active = current_space(b)?
+    let choice = b.spaces[space_index(b, key)?].clone()
+    org_check(b, choice)?
+    if !org_scoped(b) || active.recovery || key == active.key || choice.recovery ||
+       choice.org != active.org || choice.id.is_empty() || tab.owner != tab_owner(b, choice) ||
+       tab.document != uuid_for(b, handle) || (!choice.grant.is_empty() && choice.grant != tab.document) {
+        fail invalid_entry()
+    }
+    if b.offline {
+        // library_choices already filtered cached copies by organization role.
+        // As for a manual offline open, open_cached_space rechecks the binding.
+        if choice.root.is_empty() || choice.remote.is_empty() || choice.server.is_empty() { fail invalid_entry() }
+    } else if !local_preview_owner(b, choice) {
+        if b.refresh != 0 && b.available.is_empty() { return "pending" }
+        let remote = remote_detail(b.available, choice.remote)?
+        if remote.org != choice.org || remote.deleted == .Some(true) || b.library.refresh_failed ||
+           (remote.document.clone() ?? "") != choice.grant { fail invalid_entry() }
+        let _ = choose_binding(b.api, b.profile, remote)?
+    }
+    let space = open_cached_space(mut b, key)?
+    fresh_catalog_index(mut b, space)?
+    let item = backend_entry(b, space, handle)?
+    let body = backend_open_document(mut b, handle, false, true, true)?
+    let entry = Entry { id: handle, parent: u64.MAX, kind: 1, name: "${item.name} · ${space.name}",
+                        personal: item.personal || item.draft }
+    let header = std.json.encode(RestoredWorkspaceTab { entry, revision: item.revision })
+    "$header\n$body"
+}

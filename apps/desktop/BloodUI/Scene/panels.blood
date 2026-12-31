@@ -34,6 +34,7 @@ priv struct Preferences {
     bindings: Vec<KeyBinding>
     pinned: bool
     opened: Vec<u64>
+    workspaceTabs: Vec<SavedWorkspaceTab> = []
     archive: Option<PaneArchive>
 }
 
@@ -100,7 +101,7 @@ priv fn preferences(mut app: Editor, save: bool) needs { Store } {
     if !pins_loaded { app.shell.favorites = move p.favorites }
     app.shell.collapsed = move p.collapsed
     if p.archive is .Some(snapshot) && p.opened.len() <= 128 {
-        resume_panes(mut app, p.opened, snapshot)
+        resume_panes(mut app, p.opened, snapshot, p.workspaceTabs)
     }
     restore_dock(mut app.shell, p.dock)
     restore_explorer(mut app, move p.explorer)

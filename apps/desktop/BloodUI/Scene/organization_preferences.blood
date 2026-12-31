@@ -83,7 +83,7 @@ priv fn read_arrival_preferences(mut app: Editor, pinned: bool) needs { Store } 
     app.shell.collapsed = move p.collapsed
     let next = app.shell.next_id
     let stored = arrival_layout(app, move p.archive)
-    if p.opened.len() <= 128 && stored is .Some(layout) { resume_panes(mut app, p.opened, layout) }
+    if p.opened.len() <= 128 && stored is .Some(layout) { resume_panes(mut app, p.opened, layout, p.workspaceTabs) }
     app.shell.next_id = std.num.max(app.shell.next_id, next)
     restore_dock(mut app.shell, p.dock)
     restore_explorer(mut app, move p.explorer)

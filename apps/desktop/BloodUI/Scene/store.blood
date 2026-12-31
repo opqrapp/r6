@@ -72,6 +72,10 @@ priv fn load_buffer(mut app: Editor, id: u64, reload: bool) -> bool needs { Stor
     }
     let (ok, data) = request(if reload { .ReloadDocument } else { .OpenDocument }, id, .AllowSection, "")
     if !ok { app.shell.message = move data; return false }
+    install_buffer(mut app, id, existing, data)
+}
+
+priv fn install_buffer(mut app: Editor, id: u64, existing: Option<u64>, data: str) -> bool needs { Store } {
     let section = data.starts_with("section\n")
     let start = if section { 8u64 } else { 0u64 }
     let .Some(input) = document_input(data[start..data.len()]) else {
@@ -146,6 +150,7 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         app.shell.catalog = move catalog
         prune_missing(mut app)
         resume_explorer_catalog(mut app)
+        retry_workspace_tabs(mut app)
         if scroll is .Some(anchor) {
             populate_open_spaces(mut app)
             restore_tree_scroll(mut app.shell, anchor)

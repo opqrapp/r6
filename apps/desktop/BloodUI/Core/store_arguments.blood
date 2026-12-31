@@ -7,7 +7,7 @@ priv enum SearchCancellation { Clear, KeepCatalog, ClosePanel }
 
 @derive(Copy)
 priv enum StoreArg {
-    None, Value(u64), AllowSection, WaitForSave, KeepHistory,
+    None, Value(u64), AllowSection, RestoreTab, WaitForSave, KeepHistory,
     Cancel(SearchCancellation), Panel(PanelKind), Path(PathKind), Picture(PictureKind)
 }
 
@@ -34,7 +34,12 @@ priv fn store_argument(op: StoreOp, id: u64, raw: u64) -> StoreArg fails { Issue
             2 => .Cancel(.ClosePanel)
             _ => fail invalid_entry()
         }
-        .OpenDocument | .ReloadDocument => if raw == 1 { .AllowSection } else { .None }
+        .OpenDocument | .ReloadDocument => match raw {
+            0 => .None
+            1 => .AllowSection
+            2 => if op == .OpenDocument { .RestoreTab } else { fail invalid_entry() }
+            _ => fail invalid_entry()
+        }
         .CollectSave => if raw == 1 { .WaitForSave } else { .None }
         .SlideBack | .SlideForward | .SlideStart | .SlideEnd => if raw == 1 { .KeepHistory } else { .None }
         _ => if raw == 0 { .None } else { .Value(raw) }
@@ -47,7 +52,7 @@ priv fn store_argument_code(arg: StoreArg) -> Option<u64> {
         .Value(value) => .Some(value)
         .Panel(kind) => .Some(panel_code(kind))
         .AllowSection | .WaitForSave | .KeepHistory | .Cancel(.KeepCatalog) => .Some(1)
-        .Cancel(.ClosePanel) => .Some(2)
+        .RestoreTab | .Cancel(.ClosePanel) => .Some(2)
         .Path(_) | .Picture(_) => .None
     }
 }

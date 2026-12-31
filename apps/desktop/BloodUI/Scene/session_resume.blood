@@ -20,9 +20,11 @@ priv fn resume_session(mut app: Editor, data: str) -> Option<bool> needs { Store
     app.login_menu = 0
     app.shell.message = ""
     let tabs = all_tabs(app)
+    // A grant that arrived with this login can also release saved tabs.
+    let waiting = std.num.min(app.shell.pendingTabs.len(), 128 - std.num.min(tabs, 128))
     // Other scopes are marked stale and read their catalog when entered.
     let resumed = apply_catalog(mut app, data, false, false)
-    assert app.ready && !app.locked && all_tabs(app) <= tabs
+    assert app.ready && !app.locked && all_tabs(app) <= tabs + waiting
     .Some(resumed)
 }
 

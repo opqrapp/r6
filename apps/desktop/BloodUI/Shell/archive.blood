@@ -19,7 +19,7 @@ priv struct PaneArchive {
 }
 
 priv fn archive_panes(s: Shell) -> (Vec<u64>, Option<PaneArchive>) {
-    if s.catalog.selected == 0 { return ([], .None) }
+    if s.catalog.selected == 0 && tab_count(s) == 0 { return ([], .None) }
     let opened = Vec.new<u64>()
     let groups = Vec.new<SavedGroup>()
     for pane in s.panes {

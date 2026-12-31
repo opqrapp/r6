@@ -164,7 +164,7 @@ priv fn window_layout(s: Shell, window: u64) -> Shell {
 // PaneLayout.appendWindow in main joins the frontmost layout and each
 // remaining layout at a vertical divider. Never mutate the live split trees.
 priv fn archive_layout(app: Editor) -> (Vec<u64>, Option<PaneArchive>) {
-    if app.windows.is_empty() { return archive_panes(app.shell) }
+    if app.windows.is_empty() && app.shell.pendingTabs.is_empty() { return archive_panes(app.shell) }
     let layout = window_layout(app.shell, app.window)
     let next = app.shell.next_id
     // Each workspace stores only the windows that show it.
@@ -181,6 +181,13 @@ priv fn archive_layout(app: Editor) -> (Vec<u64>, Option<PaneArchive>) {
         layout.splits.push(PaneSplit { id: next, first: layout.root, last: tree.root, down: false })
         layout.root = next
         next += 1
+    }
+    layout.next_id = next
+    archive_pending_tabs(app, mut layout, app.shell, app.window)
+    for other in app.windows {
+        if same_scope(other.shell.catalog, app.shell.catalog) {
+            archive_pending_tabs(app, mut layout, other.shell, other.id)
+        }
     }
     archive_panes(layout)
 }
