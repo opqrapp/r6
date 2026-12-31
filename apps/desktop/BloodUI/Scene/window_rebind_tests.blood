@@ -60,3 +60,22 @@ test "a window whose shared workspace was revoked drops the closed document befo
         }
     }
 }
+
+test "local typing skips other organizations only when their catalogs are current" {
+    provide { GlyphMeasure } {
+        let (app, second) = company_windows()
+        assert refresh_peers(app, .Insert)
+        assert show_window(mut app, second)
+        assert install_organization(mut app, organization_catalog(8, 11, 2))
+        let third = create_window(mut app)
+        assert third != 0 && show_window(mut app, third)
+        assert install_organization(mut app, organization_catalog(10, 0, 0))
+        assert show_window(mut app, 0) && scopes_consistent(app)
+        assert !refresh_peers(app, .Insert) && !refresh_peers(app, .DeleteBackward)
+        assert !refresh_peers(app, .Focus) && !refresh_peers(app, .Finish)
+        assert refresh_peers(app, .Poll) && refresh_peers(app, .ChooseOrganization)
+        assert refresh_peers(app, .CloseTab) && refresh_peers(app, .DuplicateWindow)
+        mark_scopes_stale(mut app)
+        assert refresh_peers(app, .Insert) && refresh_peers(app, .Focus)
+    }
+}

@@ -212,6 +212,28 @@ priv fn merge_window(app: Editor) -> u64 {
     u64.MAX
 }
 
+// A local edit cannot change another organization's windows. Within the
+// same organization even tabs in different workspaces can share a document.
+priv fn refresh_peers(app: Editor, op: CommandOp) -> bool {
+    match op {
+        .Insert | .Mark | .Finish | .DeleteBackward | .DeleteForward | .DeleteTo | .Focus => {}
+        _ => return true
+    }
+    let org = app.shell.catalog.activeOrganization
+    if org == 0 || !app.ready || app.locked || app.switching || app.catalog_stale || app.unbound { return true }
+    for window in app.windows {
+        if window_organization(window) == org { return true }
+    }
+    for scope in app.scopes { if scope.stale || scope.unbound { return true } }
+    false
+}
+
+@export("hg_refresh_peers")
+pub fn window_refresh_needed(h: u64, code: u64) -> bool {
+    let .Some(op) = command_op(code) else { return true }
+    std.hot.try_with_box<Editor, bool>(h) { app => refresh_peers(app, op) } ?? true
+}
+
 @export("hg_use_window")
 pub fn use_window(h: u64, id: u64) -> bool needs { Store, GlyphMeasure } {
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app => enter_window(mut app, id) } ?? false

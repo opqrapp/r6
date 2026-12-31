@@ -132,7 +132,10 @@ void syncWorkspaceWindows(HGInputView *source, HGAction op) {
     uint64_t handle = source.sessionHandle;
     uint64_t target = hg_query(handle, HGWindowTarget);
     if (target == UINT64_MAX && !detached.count) return;
-    if (source.handle && source.hasMarkedText) return;
+    if (source.handle) {
+        if (source.hasMarkedText) return;
+        if (target == UINT64_MAX && !hg_refresh_peers(handle, op)) return;
+    }
     if (op == HGBlink || op == HGResize || op == HGScroll || op == HGDrag) return;
     refreshing = YES;
     if (target != UINT64_MAX) {
