@@ -139,7 +139,7 @@ priv fn row_scroll_delta(app: Editor, e: Event) -> f64 {
     if !app.writable || !source.movable || !inside(app, e.x, e.y) { return 0.0 }
     let y = e.y - app.bounds.y
     let delta = (std.f64.max(0.0, y - app.bounds.h + 24.0) - std.f64.max(0.0, 24.0 - y)) * 0.5
-    let limit = std.f64.max(0.0, app.layout.height - app.bounds.h)
+    let limit = scroll_limit(app.layout, app.bounds.h, page_end(app.docs[app.active]))
     std.f64.clamp(app.scroll + delta, 0.0, limit) - app.scroll
 }
 

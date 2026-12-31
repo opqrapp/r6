@@ -54,7 +54,7 @@ priv fn document_find_projection(input: Input, f: DocumentFind) -> Option<Input>
 }
 
 priv fn layout_document_find(mut layout: Layout, mut f: DocumentFind, input: Input, tokens: Vec<Token>,
-                             bounds: Box, offset: f64, font: f64, top: f64, original: f64) -> f64
+                             bounds: Box, offset: f64, font: f64, top: f64, original: f64, end: bool) -> f64
     needs { GlyphMeasure } {
     let (matches, selected, folded) = find_marks(input, f.hits)
     f.matches = move matches
@@ -75,7 +75,7 @@ priv fn layout_document_find(mut layout: Layout, mut f: DocumentFind, input: Inp
         LayoutRequest { bottom: std.f64.max(0.0, y) + 2.0 * bounds.h, through }
     }
     layout_region(mut layout, input, bounds.w, font, tokens, request)
-    let limit = std.f64.max(0.0, layout.height - bounds.h)
+    let limit = scroll_limit(layout, bounds.h, end)
     y = std.f64.clamp(y, -top, limit)
     if !target || !reveal { return y }
     let box = caret_box(layout, through)
@@ -89,7 +89,7 @@ priv fn layout_document_find(mut layout: Layout, mut f: DocumentFind, input: Inp
     if extend_request(layout, y, bounds.h, through) is .Some(extra) {
         layout_region(mut layout, input, bounds.w, font, tokens, extra)
     }
-    std.f64.clamp(y, -space, std.f64.max(0.0, layout.height - bounds.h))
+    std.f64.clamp(y, -space, scroll_limit(layout, bounds.h, end))
 }
 
 priv fn document_find_sheet(mut app: Editor, move layout: Layout, pane: Viewport, index: u64, offset: f64)
@@ -99,9 +99,9 @@ priv fn document_find_sheet(mut app: Editor, move layout: Layout, pane: Viewport
     let top = document_find_clearance(app.shell, pane.rect)
     let font = app.shell.font
     let scroll = if local is .Some(input) {
-        layout_document_find(mut layout, mut app.shell.doc_find, input, doc.tokens, pane.rect, offset, font, top, doc.offset)
+        layout_document_find(mut layout, mut app.shell.doc_find, input, doc.tokens, pane.rect, offset, font, top, doc.offset, page_end(doc))
     } else {
-        layout_document_find(mut layout, mut app.shell.doc_find, doc.input, doc.tokens, pane.rect, offset, font, top, doc.offset)
+        layout_document_find(mut layout, mut app.shell.doc_find, doc.input, doc.tokens, pane.rect, offset, font, top, doc.offset, page_end(doc))
     }
     Sheet { local, tab: pane.tab, pane: pane.id, index, bounds: pane.rect, layout, scroll }
 }

@@ -149,7 +149,7 @@ test "the first result stays clear when the pane path returns or the replacement
             let bounds = area(0.0, 0.0, 260.0, height)
             let top = document_find_clearance(app.shell, bounds)
             offset = layout_document_find(mut layout, mut app.shell.doc_find, app.docs[1].input,
-                                          [], bounds, offset, app.shell.font, top, 0.0)
+                                          [], bounds, offset, app.shell.font, top, 0.0, true)
             assert caret_box(layout, 0).y - offset >= top
         }
         assert document_find_action(mut app, .ReplaceOne)
@@ -211,7 +211,7 @@ test "wheel and thumb scrolling return to the first match in workspace and stand
             let y = bar.y + bar.h * 0.5
             let .Some(target) = thumb_target(app, x, y) else { assert false; return }
             assert target.rect.y == bar.y && target.rect.h == bar.h
-            assert target.height == app.others[0].layout.height + top
+            assert target.height == scroll_height(app.others[0].layout, bounds.h, true) + top
             assert grab_thumb(mut app, pointer_at(.MouseDown, x, y))
             assert thumb_drag_event(mut app, pointer_at(.Drag, x, bounds.y)) == .Some(true)
             assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, bounds.y)) == .Some(true)

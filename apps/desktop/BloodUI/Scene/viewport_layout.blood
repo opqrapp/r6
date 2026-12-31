@@ -81,7 +81,7 @@ priv fn scroll_sheet(mut sheet: Sheet, doc: Buffer, offset: f64, top: f64) needs
         }
     }
     // If the entire page fits below the find widget, both limits coincide.
-    let limit = std.f64.max(-top, sheet.layout.height - sheet.bounds.h)
+    let limit = std.f64.max(-top, scroll_end(sheet.layout, sheet.bounds.h, page_end(doc)))
     sheet.scroll = std.f64.clamp(offset, -top, limit)
 }
 

@@ -154,7 +154,7 @@ priv fn inside(app: Editor, x: f64, y: f64) -> bool {
 
 priv fn set_scroll(mut app: Editor, requested: f64) needs { GlyphMeasure } {
     ensure_layout(mut app, requested, 0)
-    let limit = std.f64.max(0.0, app.layout.height - app.bounds.h)
+    let limit = scroll_limit(app.layout, app.bounds.h, page_end(app.docs[app.active]))
     let next = std.f64.clamp(requested, 0.0, limit)
     if app.scroll != next {
         app.scroll_ticks = 2
@@ -172,8 +172,8 @@ priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
     let at = active_end(selection)
     let box = caret_box(app.layout, at)
     let margin = if app.active == 0 { 0.0 } else { 10.0 }
-    let target = std.f64.max(app.scroll, box.y + box.h + margin - app.bounds.h)
-    let next = std.f64.min(target, box.y - margin)
+    let natural = scroll_limit(app.layout, app.bounds.h, false)
+    let next = reveal_offset(app.scroll, box, app.bounds.h, natural, margin)
     set_scroll(mut app, next)
 }
 
@@ -224,7 +224,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
         } else {
             layout_sheet(mut layout, app, app.docs[index].input, index, pane.rect, offset)
         }
-        let scroll = std.f64.clamp(offset, 0.0, std.f64.max(0.0, layout.height - pane.rect.h))
+        let scroll = std.f64.clamp(offset, 0.0, scroll_limit(layout, pane.rect.h, page_end(app.docs[index])))
         panes.push(Sheet { local, tab: pane.tab, pane: pane.id, index, bounds: pane.rect, layout, scroll })
     }
     // Move the incoming cache last: the outgoing pane may appear later in the frame.

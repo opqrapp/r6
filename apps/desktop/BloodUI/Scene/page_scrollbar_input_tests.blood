@@ -17,7 +17,7 @@ test "a page thumb drags beside the attachment settings popover and keeps its dr
         assert app.shell.field == .ImageDescription && active == 0 && app.others.len() > 0
         let sheet = app.others[0].bounds
         let start = app.others[0].scroll
-        let .Some(thumb) = thumb_rect(sheet, app.others[0].layout.height, start) else { assert false; return }
+        let .Some(thumb) = thumb_rect(sheet, scroll_height(app.others[0].layout, sheet.h, true), start) else { assert false; return }
         let x = sheet.x + sheet.w - 5.0
         let y = thumb.y + thumb.h * 0.5
         let panel = area(0.0, 0.0, 0.0, 0.0)
@@ -47,7 +47,7 @@ test "a drag after a cancelled thumb grab finds no owner and keeps the Hangul co
         reflow(mut app)
         app.scroll_ticks = 2
         let b = app.bounds
-        let .Some(thumb) = thumb_rect(b, app.layout.height, 0.0) else { assert false; return }
+        let .Some(thumb) = thumb_rect(b, scroll_height(app.layout, b.h, true), 0.0) else { assert false; return }
         let x = b.x + b.w - 5.0
         let y = thumb.y + 4.0
         assert !app.dragging && grab_thumb(mut app, pointer_at(.MouseDown, x, y)) && drag_status(app) == 1

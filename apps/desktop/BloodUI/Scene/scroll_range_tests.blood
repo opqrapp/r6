@@ -1,0 +1,272 @@
+namespace outline
+
+priv fn last_edge(layout: Layout) -> f64 {
+    let (top, _) = row_edges(layout.lines[layout.lines.len() - 1], true, layout.font)
+    top
+}
+
+test "the last line rises to the page top and typing or Return there keeps the page" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["장소 예약", "초대장 보내기"], 0)
+        assert app.layout.lines.len() == 2 && app.layout.height < app.bounds.h
+        let end = units(app.docs[1].input.base.text)
+        assert select_input(mut app.docs[1].input, caret_at(end))
+        set_scroll(mut app, 1000000.0)
+        let last: view Fragment = app.layout.lines[1]
+        let above: view Fragment = app.layout.lines[0]
+        let pad = last.y - app.scroll
+        assert app.scroll == last_edge(app.layout) && pad > 0.0 && pad <= app.layout.inset
+        assert above.y + above.h <= app.scroll
+        assert scroll_height(app.layout, app.bounds.h, true) == app.scroll + app.bounds.h
+        let top = app.scroll
+        // act skips dispatch, which reveals the caret after every body command.
+        key(mut app, 1000, "가")
+        reveal(mut app)
+        assert app.scroll == top
+        assert press(mut app, 2000, .Newline, 0)
+        reveal(mut app)
+        assert app.scroll == top && app.layout.lines.len() == 3
+        mark(mut app, 3000, "ㄴ")
+        reveal(mut app)
+        assert app.scroll == top
+        set_scroll(mut app, 1000000.0)
+        assert app.scroll == last_edge(app.layout) && app.scroll > top
+    }
+}
+
+test "one-fragment pages stay put and a wrapped last row aligns flush" {
+    provide { GlyphMeasure } {
+        for text in ["", "한 줄"] {
+            let app = undo_editor([text.clone()], 0)
+            set_scroll(mut app, 1000000.0)
+            assert app.layout.lines.len() == 1 && app.scroll == 0.0
+            assert scroll_height(app.layout, app.bounds.h, true) == app.layout.height
+        }
+        let long = "자동 줄바꿈이 일어나도록 아주 긴 문장을 한 행에 적습니다. 자동 줄바꿈이 일어나도록 아주 긴 문장을 한 행에 적습니다. 자동 줄바꿈이 일어나도록 아주 긴 문장을 한 행에 적습니다. 자동 줄바꿈이 일어나도록 아주 긴 문장을 한 행에 적습니다."
+        let app = undo_editor([long], 0)
+        let n = app.layout.lines.len()
+        assert n >= 2 && app.layout.lines[0].row.id == app.layout.lines[n - 1].row.id
+        set_scroll(mut app, 1000000.0)
+        let last: view Fragment = app.layout.lines[n - 1]
+        let above: view Fragment = app.layout.lines[n - 2]
+        assert app.scroll == last.y && above.y + above.h == last.y
+    }
+}
+
+test "code rows keep their header and box out of the page top" {
+    provide { GlyphMeasure } {
+        let rows: Vec<Row> = [
+            Row { id: 1, depth: 0, text: "메모" },
+            Row { id: 2, depth: 0, text: code_lines("let 끝 = 1"), style: CODE_STYLE }
+        ]
+        let doc = sample("", "", move rows, caret_at(0), [])
+        let app = undo_editor(["임시"], 0)
+        app.docs[1].input = move doc.input
+        reflow(mut app)
+        set_scroll(mut app, 1000000.0)
+        let code: view Fragment = app.layout.lines[app.layout.lines.len() - 1]
+        assert code.style == CODE_STYLE && app.scroll == code.y - CODE_HEADER
+        let after: Vec<Row> = [
+            Row { id: 1, depth: 0, text: code_lines("let 앞 = 1"), style: CODE_STYLE },
+            Row { id: 2, depth: 0, text: "끝 행" }
+        ]
+        let next = sample("", "", move after, caret_at(0), [])
+        app.docs[1].input = move next.input
+        reflow(mut app)
+        set_scroll(mut app, 1000000.0)
+        let n = app.layout.lines.len()
+        let box: view Fragment = app.layout.lines[n - 2]
+        let last: view Fragment = app.layout.lines[n - 1]
+        assert box.style == CODE_STYLE && box.y + box.h + 8.0 <= app.scroll
+        assert last.y - app.scroll > 0.0 && last.y - app.scroll <= app.layout.inset
+    }
+}
+
+test "a section before the document end stops at its content for continuous scrolling" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["첫 행", "둘째 행", "셋째 행"], 0)
+        app.docs[1].section = true
+        app.docs[1].at_last = false
+        set_scroll(mut app, 1000000.0)
+        assert app.scroll == std.f64.max(0.0, app.layout.height - app.bounds.h)
+        app.docs[1].at_last = true
+        set_scroll(mut app, 1000000.0)
+        assert app.scroll == last_edge(app.layout) && app.scroll > 0.0
+    }
+}
+
+test "a row drag that starts past the content end does not pull the page back" {
+    provide { GlyphMeasure } {
+        let app = row_drag_sample(5)
+        set_scroll(mut app, 1000000.0)
+        let top = app.scroll
+        assert top == last_edge(app.layout) && app.layout.height < app.bounds.h
+        let last: view Fragment = app.layout.lines[4]
+        let x = app.bounds.x + 33.0
+        let y = app.bounds.y + last.y - top + last.h * 0.5
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y))
+        assert drag_row(mut app, marker_event(.Drag, 0, x, y + 85.0))
+        assert row_drag_status(app) == 2
+        let tick = Event { op: .DragTick, a: 0, b: 0, c: 33, d: 0, x: 0.0, y: 0.0 }
+        assert row_drag_event(mut app, tick) == .Some(true) && app.scroll == top
+        assert row_drag_event(mut app, marker_event(.Cancel, 0, 0.0, 0.0)) == .Some(true)
+    }
+}
+
+test "jumping to the last section measures it and shows its end at the page bottom" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        app.docs[1].section = true
+        app.docs[1].at_last = true
+        assert app.layout.resume.row > 0
+        show_page_end(mut app)
+        let full = all_fragments(app)
+        assert app.layout.resume.row == 0 && app.layout.height == full.height
+        let natural = full.height - app.bounds.h
+        assert app.scroll == natural && natural < last_edge(full)
+    }
+}
+
+test "deleting, undoing and clearing at the raised last row clamp to the new last line" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["첫 행", "둘째 행", "셋째 행"], 0)
+        assert select_input(mut app.docs[1].input, caret_at(units("첫 행\n둘째 행\n")))
+        set_scroll(mut app, 1000000.0)
+        let raised = app.scroll
+        assert raised == last_edge(app.layout)
+        assert press(mut app, 1000, .DeleteBackward, u64.MAX)
+        reveal(mut app)
+        assert app.layout.lines.len() == 2 && app.scroll == last_edge(app.layout) && app.scroll < raised
+        assert step(mut app, 2000, false)
+        reveal(mut app)
+        let caret = caret_box(app.layout, active_end(app.docs[1].input.saved.selection))
+        assert caret.y >= app.scroll && caret.y + caret.h <= app.scroll + app.bounds.h
+        assert press(mut app, 3000, .SelectAll, 0)
+        assert press(mut app, 4000, .DeleteBackward, u64.MAX)
+        reveal(mut app)
+        assert app.layout.lines.len() == 1 && app.scroll == 0.0
+    }
+}
+
+test "an inactive split wheels to its raised last line, keeps it on reflow and stops early in a section" {
+    provide { GlyphMeasure } {
+        let app = thumb_page()
+        assert split_pane(mut app.shell, .Right)
+        reflow(mut app)
+        assert app.others.len() == 1
+        scroll_inactive(mut app, 0, -1000000.0)
+        let raised = last_edge(app.others[0].layout)
+        assert app.others[0].scroll == raised
+        reflow(mut app)
+        assert app.others[0].scroll == raised
+        app.scroll_ticks = 2
+        let bounds = app.others[0].bounds
+        let .Some(bar) = drawn_thumb(app, bounds) else { assert false; return }
+        assert std.f64.abs(bar.y + bar.h - bounds.y - bounds.h) < 0.01
+        let index = app.others[0].index
+        app.docs[index].section = true
+        app.docs[index].at_last = false
+        scroll_inactive(mut app, 0, -1000000.0)
+        assert app.others[0].scroll == app.others[0].layout.height - bounds.h
+    }
+}
+
+// As in the AppKit editor, a relayout keeps the pixel offset and only clamps
+// it to the new range, so a shorter page can leave space below the last line.
+test "a wider pane keeps the offset within the new scroll range" {
+    provide { GlyphMeasure } {
+        let long = "자동 줄바꿈이 일어나도록 아주 긴 문장을 한 행에 적습니다. 자동 줄바꿈이 일어나도록 아주 긴 문장을 한 행에 적습니다."
+        let lines = Vec.new<str>()
+        for _ in 0..40 { lines.push(long.clone()) }
+        let app = undo_editor(lines, 0)
+        let natural = app.layout.height - app.bounds.h
+        assert natural > 0.0
+        set_scroll(mut app, natural)
+        let tall = app.layout.height
+        app.width = app.width * 2.0
+        reflow(mut app)
+        assert app.layout.height < tall
+        assert app.scroll == std.f64.min(natural, last_edge(app.layout))
+    }
+}
+
+test "typing on the last line at the natural end keeps the content bottom at the page bottom" {
+    provide { GlyphMeasure } {
+        let lines = Vec.new<str>()
+        for i in 0..60 { lines.push("행 $i") }
+        let app = undo_editor(lines, 0)
+        assert select_input(mut app.docs[1].input, caret_at(units(app.docs[1].input.base.text)))
+        reveal(mut app)
+        assert app.scroll == app.layout.height - app.bounds.h
+        key(mut app, 1000, "가")
+        reveal(mut app)
+        assert app.scroll == app.layout.height - app.bounds.h
+        assert press(mut app, 2000, .Newline, 0)
+        reveal(mut app)
+        assert app.scroll == app.layout.height - app.bounds.h
+    }
+}
+
+test "a wrapped last line raised flush stays put at fractional fonts and pane heights" {
+    provide { GlyphMeasure } {
+        let long = "자동 줄바꿈이 일어나도록 아주 긴 문장을 한 행에 적습니다. 자동 줄바꿈이 일어나도록 아주 긴 문장을 한 행에 적습니다. 자동 줄바꿈이 일어나도록 아주 긴 문장을 한 행에 적습니다. 자동 줄바꿈이 일어나도록 아주 긴 문장을 한 행에 적습니다."
+        for font in [16.0f64, 17.0, 20.0] {
+            let app = undo_editor([long.clone()], 0)
+            app.shell.font = font
+            reflow(mut app)
+            assert select_input(mut app.docs[1].input, caret_at(units(app.docs[1].input.base.text)))
+            let n = app.layout.lines.len()
+            assert n >= 2 && !app.layout.lines[n - 1].first
+            for k in 0..80 {
+                app.bounds.h = 300.0 + k.to_f64() * 0.5
+                set_scroll(mut app, 1000000.0)
+                assert app.scroll == app.layout.lines[n - 1].y
+                reveal(mut app)
+                assert app.scroll == app.layout.lines[n - 1].y
+            }
+        }
+    }
+}
+
+test "a long lazily measured page keeps its raised last line through reflow and typing" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        assert app.layout.resume.row > 0
+        set_scroll(mut app, 1000000.0)
+        let top = app.scroll
+        assert app.layout.resume.row == 0 && top == last_edge(app.layout)
+        reflow(mut app)
+        assert app.layout.resume.row == 0 && app.scroll == top
+        assert select_input(mut app.docs[1].input, caret_at(units(app.docs[1].input.base.text)))
+        key(mut app, 1000, "가")
+        reveal(mut app)
+        assert app.layout.resume.row == 0 && app.scroll == top
+        assert press(mut app, 2000, .Newline, 0)
+        reveal(mut app)
+        assert app.layout.resume.row == 0 && app.scroll == top
+    }
+}
+
+test "a folded last branch and a taller window still raise the last visible row" {
+    provide { GlyphMeasure } {
+        let rows: Vec<Row> = [
+            Row { id: 1, depth: 0, text: "일정" },
+            Row { id: 2, depth: 0, text: "준비" },
+            Row { id: 3, depth: 1, text: "초대장" }
+        ]
+        let doc = sample("", "", move rows, caret_at(0), [2])
+        let app = undo_editor(["임시"], 0)
+        app.docs[1].input = move doc.input
+        reflow(mut app)
+        let n = app.layout.lines.len()
+        assert n == 2 && app.layout.lines[n - 1].row.id == 2 && app.layout.lines[n - 1].row.folded
+        set_scroll(mut app, 1000000.0)
+        let raised = app.scroll
+        assert raised == last_edge(app.layout) && raised > 0.0
+        app.height = app.height + 180.0
+        reflow(mut app)
+        assert app.scroll == raised
+        set_scroll(mut app, 1000000.0)
+        assert app.scroll == last_edge(app.layout)
+    }
+}

@@ -47,10 +47,10 @@ priv fn thumbs_enabled(app: Editor) -> bool {
         s.account_menu == 0 && !overlay_mode(s)
 }
 
-priv fn add_thumb(mut out: Vec<PageThumb>, page: PageThumb, layout: Layout, scroll: f64, top: f64 = 0.0) {
+priv fn add_thumb(mut out: Vec<PageThumb>, page: PageThumb, layout: Layout, height: f64, scroll: f64, top: f64 = 0.0) {
     if layout.lines.is_empty() { return }
-    let .Some(rect) = thumb_rect(page.bounds, layout.height + top, scroll + top) else { return }
-    out.push(PageThumb { rect, height: layout.height + top, ..page })
+    let .Some(rect) = thumb_rect(page.bounds, height + top, scroll + top) else { return }
+    out.push(PageThumb { rect, height: height + top, ..page })
 }
 
 // The pages draw_page gives a scrollbar: the body, inactive splits and the
@@ -61,7 +61,7 @@ priv fn page_thumbs(app: Editor, peek: Option<Box>) -> Vec<PageThumb> {
     let i = app.active
     if i != 0 && !app.docs[i].input.base.filtered_empty {
         let page = PageThumb { op: .BodyThumb, tab: app.view_tab, document: app.docs[i].id, bounds: app.bounds }
-        add_thumb(mut out, page, app.layout, app.scroll)
+        add_thumb(mut out, page, app.layout, scroll_height(app.layout, app.bounds.h, page_end(app.docs[i])), app.scroll)
     }
     for j in 0..app.others.len() {
         let sheet: view Sheet = app.others[j]
@@ -71,10 +71,11 @@ priv fn page_thumbs(app: Editor, peek: Option<Box>) -> Vec<PageThumb> {
         let page = PageThumb {
             op: .SheetThumb, slot: j, tab: sheet.tab, document: app.docs[sheet.index].id, bounds: sheet.bounds
         }
-        add_thumb(mut out, page, sheet.layout, sheet.scroll, sheet_scroll_top(app.shell, sheet))
+        let height = scroll_height(sheet.layout, sheet.bounds.h, page_end(app.docs[sheet.index]))
+        add_thumb(mut out, page, sheet.layout, height, sheet.scroll, sheet_scroll_top(app.shell, sheet))
     }
     if peek is .Some(rect) && app.shell.find.peek is .Some(p) && !p.buffer.input.base.filtered_empty {
-        add_thumb(mut out, PageThumb { op: .PreviewThumb, document: p.document, bounds: rect }, p.layout, p.scroll)
+        add_thumb(mut out, PageThumb { op: .PreviewThumb, document: p.document, bounds: rect }, p.layout, p.layout.height, p.scroll)
     }
     out
 }
@@ -137,18 +138,21 @@ priv fn grip_top(bounds: Box, height: f64, y: f64, grip: f64) -> f64 {
 // Scroll the grabbed page with the wheel's helpers. Returns its new height.
 priv fn move_thumb(mut app: Editor, t: PageThumb, top: f64) -> f64 needs { GlyphMeasure } {
     if t.op == .BodyThumb {
-        let offset = thumb_offset(t.bounds, app.layout.height, top)
+        let end = page_end(app.docs[app.active])
+        let offset = thumb_offset(t.bounds, scroll_height(app.layout, app.bounds.h, end), top)
         set_scroll(mut app, offset)
-        return app.layout.height
+        return scroll_height(app.layout, app.bounds.h, end)
     }
     if t.op == .SheetThumb {
         let j = t.slot
         assert j < app.others.len()
         let inset = sheet_scroll_top(app.shell, app.others[j])
-        let offset = thumb_offset(t.bounds, app.others[j].layout.height + inset, top) - inset
+        let end = page_end(app.docs[app.others[j].index])
+        let height = scroll_height(app.others[j].layout, app.others[j].bounds.h, end)
+        let offset = thumb_offset(t.bounds, height + inset, top) - inset
         let delta = app.others[j].scroll - offset
         scroll_inactive(mut app, j, delta)
-        return app.others[j].layout.height + inset
+        return scroll_height(app.others[j].layout, app.others[j].bounds.h, end) + inset
     }
     let delta = if app.shell.find.peek is .Some(p) { p.scroll - thumb_offset(t.bounds, p.layout.height, top) }
                 else { 0.0 }

@@ -23,7 +23,7 @@ test "document and gutter geometry match the 18 point compact page and its scale
         assert row_grip(layout.lines[0], 0, 18.0, 18.0) == DISCLOSURE_GRIP
         assert row_grip(layout.lines[2], 0, 84.0, 78.0) == CHECKBOX_GRIP
         let out = Vec.new<Draw>()
-        draw_page(mut out, doc.input, layout, area(0.0, 68.0, 888.0, 600.0), 0.0, 0.0, false, false, false, false)
+        draw_page(mut out, doc.input, layout, area(0.0, 68.0, 888.0, 600.0), 0.0, 0.0, layout.height, false, false, false, false)
         let guide = false
         let bullet = false
         for item in out {
@@ -134,7 +134,7 @@ test "a marked syllable has a separate fill and no persistent style after commit
         let layout = empty_layout()
         layout_input(mut layout, s, 600.0, 18.0)
         let out = Vec.new<Draw>()
-        draw_page(mut out, s, layout, area(0.0, 68.0, 600.0, 360.0), 0.0, 0.0, true, true, false, false)
+        draw_page(mut out, s, layout, area(0.0, 68.0, 600.0, 360.0), 0.0, 0.0, layout.height, true, true, false, false)
         let marked = false
         let ink = false
         for command in out {
