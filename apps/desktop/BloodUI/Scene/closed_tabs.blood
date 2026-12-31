@@ -142,8 +142,7 @@ priv fn reopen_tab(mut app: Editor) -> bool needs { Store } {
         }
         if closed.location is .Some(record) && buffer_index(app, doc) is .Some(index) &&
            pane_view_record(app.docs[index].input.saved.tree, doc, closed.hide, record) is .Some(state) {
-            if app.views.len() >= 128 { let _ = app.views.try_remove(0) }
-            app.views.push(move state)
+            append_tab_view(mut app, move state)
         }
         return true
     }

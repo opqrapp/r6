@@ -214,3 +214,34 @@ test "a returning window drops pins and panel rows of a workspace or document go
     assert current_tab(app.shell) == focus && tab_count(app.shell) == tabs && app.shell.sidebar == 7
     assert app.stashes.len() == 1 && app.stashes[0].organization == 9 && scopes_consistent(app)
 }
+
+test "replacing previews keeps tab positions in both another window and a stashed organization" {
+    provide { GlyphMeasure } {
+        let (app, window) = resume_fixture()
+        app.locked = false
+        let first = local_tab(app.windows[0].shell, 3)
+        let second = local_tab(app.shell, 3)
+        let back = app.shell.catalog.clone()
+        let next = organization_catalog(10, 15, 31)
+        next.entries.push(Entry { id: 32, parent: 0, kind: 1, name: "다른 문서" })
+        app.docs.push(Buffer { id: 31, input: ready_input("미리 보기") })
+        app.docs.push(Buffer { id: 32, input: ready_input("다른 문서") })
+        assert install_organization(mut app, move next)
+        for i in 0..140 {
+            let previous = current_tab(app.shell)
+            app.active = buffer_index(app, app.shell.catalog.selected) ?? 0
+            app.view_tab = previous
+            assert app.active > 0 && previous != 0
+            remember_view(mut app)
+            assert replace_preview(mut app.shell, previous, if i % 2 == 0 { 32 } else { 31 })
+            assert app.views.len() <= 128
+        }
+        assert resume_view_at(app.views, first, 12.0, 1)
+        assert resume_view_at(app.views, second, 40.0, 3)
+        assert install_organization(mut app, move back)
+        assert app.window == window && current_tab(app.shell) == second
+        restore_view(mut app, second)
+        let n = buffer_index(app, 3) ?? 0
+        assert n != 0 && app.docs[n].offset == 40.0 && app.docs[n].input.saved.selection.span == caret_at(3)
+    }
+}

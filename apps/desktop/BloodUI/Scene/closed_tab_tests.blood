@@ -67,3 +67,28 @@ test "moving and replacing a preview preserves its strip slot and the selected b
     assert current_tab(s) != previous && s.panes[0].preview == current_tab(s)
     assert !replace_preview(mut s, previous, 3)
 }
+
+test "reopening a tab at the view limit preserves the other window and the stashed layout" {
+    provide { Store, GlyphMeasure } {
+        let (app, window) = resume_fixture()
+        app.locked = false
+        app.writable = true
+        let .Some(p) = window_index(app, 0) else { assert false; return }
+        let .Some(k) = stash_index(app, window, 9) else { assert false; return }
+        let other = local_tab(app.windows[p].shell, 3)
+        let kept = local_tab(app.stashes[k].shell, 21)
+        let local = current_tab(app.shell)
+        assert open_tab(mut app.shell, 2, app.shell.active, false)
+        let tab = current_tab(app.shell)
+        app.active = 1
+        app.view_tab = tab
+        app.scroll = 57.0
+        assert move_input(mut app.docs[1].input, 2, .MoveCaret)
+        assert close_workspace_tab(mut app, .CloseTab, tab)
+        for i in 0..125 { app.views.push(resume_view(1000 + i, 2, 0.0, 0)) }
+        assert app.views.len() == 128 && reopen_tab(mut app)
+        assert current_tab(app.shell) == tab && app.views.len() == 4
+        assert resume_view_at(app.views, other, 12.0, 1) && resume_view_at(app.views, local, 40.0, 3)
+        assert resume_view_at(app.views, kept, 7.0, 0) && resume_view_at(app.views, tab, 57.0, 2)
+    }
+}

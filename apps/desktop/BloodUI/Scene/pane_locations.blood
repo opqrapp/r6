@@ -91,9 +91,9 @@ priv fn restore_locations(mut app: Editor, opened: Vec<u64>, snapshot: PaneArchi
                     break pane_view_record(app.docs[i].input.saved.tree, document, hide, location)
                 }
             } else { .None }
-            if saved is .Some(state) { app.views.push(move state) }
+            if saved is .Some(state) { append_tab_view(mut app, move state) }
             else if hide {
-                app.views.push(TabView {
+                append_tab_view(mut app, TabView {
                     tab, document, hide_completed: true, offset: 0.0,
                     selection: Selection { span: caret_at(0) }, focus: 0, folded: [], branches: BranchSelection {}
                 })

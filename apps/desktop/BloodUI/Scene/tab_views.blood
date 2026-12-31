@@ -31,7 +31,30 @@ priv fn remember_view(mut app: Editor) {
     for j in 0..app.views.len() {
         if app.views[j].tab == tab { app.views[j] = move state; return }
     }
-    if app.views.len() >= 128 { let _ = app.views.try_remove(0) }
+    append_tab_view(mut app, move state)
+}
+
+priv fn collect_view_tabs(s: Shell, mut tabs: Set<u64>) {
+    for pane in s.panes {
+        for tab in pane.tabs { let _ = tabs.insert(tab.id) }
+    }
+}
+
+// A tab can outlive the window's current organization. Only reclaim views
+// when full, and never displace a live tab for a preview that just closed.
+priv fn append_tab_view(mut app: Editor, move state: TabView) {
+    if app.views.len() >= 128 {
+        let tabs = Set.new<u64>()
+        collect_view_tabs(app.shell, mut tabs)
+        for window in app.windows { collect_view_tabs(window.shell, mut tabs) }
+        for stash in app.stashes { collect_view_tabs(stash.shell, mut tabs) }
+        let i = app.views.len()
+        while i > 0 {
+            i -= 1
+            if !tabs.contains(app.views[i].tab) { let _ = app.views.try_remove(i) }
+        }
+        if app.views.len() >= 128 || !tabs.contains(state.tab) { return }
+    }
     app.views.push(move state)
 }
 
