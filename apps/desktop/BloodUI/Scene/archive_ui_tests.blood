@@ -154,3 +154,54 @@ test "an archive list refresh applies a downgrade before the next window poll" {
         assert StoreScript.finish() == 0
     }
 }
+
+test "archive restore collects cached spaces even without removed tabs and after a failed catalog refresh" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.shell = new_shell(organization_catalog(8, 11, 0))
+        app.archive_job = .ArchiveCommit
+        assert !archive_response(mut app, true, "") && app.archive_job == .ArchiveCommit
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"회사","selected":0,"entries":[],"activeOrganization":8,"activeSpace":11}"#)
+        expect_store(.CancelSpacePreview, 0, .None, "")
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[11]")
+        assert archive_response(mut app, true, std.json.encode(ArchiveResult {}))
+        assert app.effect == .ArchiveComplete && StoreScript.finish() == 0
+
+        app.shell = new_shell(organization_catalog(8, 11, 2))
+        app.archive_job = .ArchiveCommit
+        expect_store(.Catalog, 0, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[11]")
+        assert archive_response(mut app, true, std.json.encode(ArchiveResult { removed: [2] }))
+        assert tab_count(app.shell) == 0 && StoreScript.finish() == 0
+    }
+}
+
+test "archive preview, recheck and failure retain stashed and unsaved documents only at completion" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.shell = new_shell(organization_catalog(8, 11, 2))
+        app.stashes.push(OrganizationStash { window: 0, organization: 9, shell: new_shell(organization_catalog(9, 13, 3)) })
+        app.docs.push(Buffer { id: 5, input: ready_input("미저장") })
+        app.docs[1].input.version = 1
+        let item = ArchiveItem { key: 811, scope: 12, group: "팀", name: "계획", kind: "folder",
+                                 count: 2, restoreCount: 2, detail: "새 문서" }
+        for op in [CommandOp.ArchivePreview, .ArchiveCommit] {
+            app.archive_job = op
+            assert !archive_response(mut app, true, "") && app.archive_job == op
+            expect_store(.RetainOpen, 0, .None, "[2,3,5,11,13]")
+            assert archive_response(mut app, true, std.json.encode(ArchiveResult { recheck: true, items: [item.clone()] }))
+            assert app.effect == .ArchivePreview && StoreScript.finish() == 0
+            app.archive_job = op
+            expect_store(.Catalog, 0, .None, "")
+            expect_store(.RetainOpen, 0, .None, "[2,3,5,11,13]")
+            assert archive_response(mut app, false, "요청 실패")
+            assert app.effect == .ArchiveError && StoreScript.finish() == 0
+        }
+    }
+}

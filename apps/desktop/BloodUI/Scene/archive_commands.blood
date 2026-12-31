@@ -10,7 +10,6 @@ priv fn archive_error(mut app: Editor, message: str) -> bool {
 priv fn refresh_after_archive(mut app: Editor, result: ArchiveResult) -> bool needs { Store } {
     if !result.removed.is_empty() {
         forget_archived_tabs(mut app, result.removed)
-        collect_documents(mut app)
     }
     if result.switched {
         if !switch_workspace(mut app, 0, false) { return false }
@@ -48,13 +47,16 @@ priv fn archive_effect(op: CommandOp, result: ArchiveResult) -> HostEffect {
 }
 
 priv fn archive_response(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
+    if ok && data.is_empty() { return false }
+    let op = std.mem.replace(mut app.archive_job, .Idle)
+    // Even a preview or a restore without removed tabs can open a cached space.
+    // Keep it through the job, then retain only the references left after refresh.
+    defer { if op == .ArchiveCommit || op == .ArchivePreview { collect_documents(mut app) } }
     if !ok {
         // A failed worker can have learned of a revocation or sign-out.
         refresh_window_access(mut app, true)
         return archive_error(mut app, data)
     }
-    if data.is_empty() { return false }
-    let op = std.mem.replace(mut app.archive_job, .Idle)
     let result = match try std.json.decode<ArchiveResult>(data) {
         .Ok(value) => value
         .Err(_) => {
