@@ -36,12 +36,8 @@ priv fn begin_workspace(mut app: Editor, owner: u64) -> bool needs { Store } {
         app.shell.message = "이 창의 조직에서 워크스페이스를 만들 권한이 없습니다."
         return false
     }
-    let frame = shell_frame(app.shell, app.width, app.height)
     let form = WorkspaceForm { owners: move owners, organization: app.shell.catalog.activeOrganization,
         document: app.shell.catalog.selected, space: app.shell.catalog.activeSpace }
-    for hit in frame.hits {
-        if hit.op == .NewWorkspace { form.anchor = hit.rect; break }
-    }
     open_workspace_form(mut app.shell, move form, owner)
 }
 

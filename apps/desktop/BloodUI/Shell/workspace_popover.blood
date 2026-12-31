@@ -1,7 +1,6 @@
 namespace outline
 
 priv struct WorkspaceForm {
-    anchor: Box = Box { x: 12.0, y: 40.0, w: 20.0, h: 24.0 }
     owners: Vec<PanelRow> = []
     pending: bool = false
     draft: str = ""
@@ -12,11 +11,12 @@ priv struct WorkspaceForm {
     organization: u64 = 0
 }
 
-priv fn workspace_bounds(s: Shell, width: f64, height: f64) -> Box {
-    let anchor = s.workspace_form.anchor
+priv fn workspace_bounds(s: Shell, width: f64, height: f64, trigger: Option<Box>) -> Box {
+    let on_left = s.left != s.dock.other.icons.contains(1)
+    let anchor = trigger ?? area(if on_left { 12.0 } else { width - 32.0 }, 40.0, 20.0, 24.0)
     let w = 336.0
     let h = if s.name_error.is_empty() { 184.0 } else { 208.0 }
-    let left = if s.left { anchor.x - 10.0 } else { anchor.x + anchor.w - w + 10.0 }
+    let left = if on_left { anchor.x - 10.0 } else { anchor.x + anchor.w - w + 10.0 }
     let x = std.f64.clamp(left, 10.0, width - w - 10.0)
     let y = std.f64.clamp(anchor.y + anchor.h + 5.0, 10.0, height - h - 10.0)
     area(x, y, w, h)

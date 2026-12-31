@@ -210,6 +210,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
     if op == .ChooseFont && a == .FontSettings && !app.shell.file {
         blur_field(mut app.shell)
         if !overlay_mode(app.shell) { app.shell.previous = app.shell.sidebar }
+        app.shell.from_settings_row = b == .Settings
         app.shell.sidebar = 22
         return true
     }

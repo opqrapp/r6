@@ -16,7 +16,7 @@ priv fn preset_input(rules: Replacements, index: u64) -> bool {
 }
 
 // A new pair reaches the saved settings only after both strings validate.
-priv fn replacement_setting(mut s: Shell, op: CommandArg, index: u64) -> bool {
+priv fn replacement_setting(mut s: Shell, op: CommandArg, target: CommandArg) -> bool {
     if op == .ToggleReplacements {
         if s.sidebar == 15 { s.rule_draft.enabled = !s.rule_draft.enabled }
         else { s.replacements.enabled = !s.replacements.enabled }
@@ -27,11 +27,13 @@ priv fn replacement_setting(mut s: Shell, op: CommandArg, index: u64) -> bool {
         if !overlay_mode(s) { s.previous = s.sidebar }
         s.rule_draft = s.replacements.clone()
         s.message = ""
+        s.from_settings_row = target == .Settings
         s.sidebar = 15
         s.offset = 0
         return true
     }
     if s.sidebar != 15 { return false }
+    let index = arg_value(target)
     let n = s.rule_draft.rules.len()
     if op == .SaveRules {
         if s.field != .Idle || !valid_replacements(s.rule_draft) { return false }

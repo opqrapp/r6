@@ -4,8 +4,18 @@ priv fn overlay_mode(s: Shell) -> bool {
     s.field == .CreateWorkspace || publishing(s) || s.sidebar == 11 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
 }
 
-priv fn overlay_rect(s: Shell, width: f64, height: f64) -> Box {
-    if s.field == .CreateWorkspace { return workspace_bounds(s, width, height) }
+priv fn overlay_trigger(f: ShellFrame, s: Shell) -> Option<Box> {
+    if s.field == .CreateWorkspace {
+        for hit in f.hits { if hit.op == .NewWorkspace { return .Some(hit.rect) } }
+    } else if s.from_settings_row && (s.sidebar == 15 || s.sidebar == 22) {
+        let arg: CommandArg = if s.sidebar == 15 { .EditReplacements } else { .FontSettings }
+        for hit in f.hits { if hit.a == arg && hit.b == .Settings { return .Some(hit.rect) } }
+    }
+    .None
+}
+
+priv fn overlay_rect(s: Shell, width: f64, height: f64, trigger: Option<Box> = .None) -> Box {
+    if s.field == .CreateWorkspace { return workspace_bounds(s, width, height, trigger) }
     if s.sidebar == 23 { return transfer_bounds(s, width, height) }
     if s.sidebar == 11 {
         let w = std.f64.min(548.0, width - 48.0)
@@ -17,6 +27,12 @@ priv fn overlay_rect(s: Shell, width: f64, height: f64) -> Box {
     if s.sidebar == 15 || s.sidebar == 22 {
         let w = if s.sidebar == 15 { 396.0 } else { 292.0 }
         let h = std.f64.min(height - 32.0, if s.sidebar == 15 { 384.0 } else { 168.0 })
+        if trigger is .Some(row) {
+            let left = s.left != s.dock.other.icons.contains(6)
+            let x = if left { row.x + row.w + 5.0 } else { row.x - w - 5.0 }
+            let y = row.y + (row.h - h) * 0.5
+            return area(std.f64.clamp(x, 8.0, width - w - 8.0), std.f64.clamp(y, 16.0, height - h - 16.0), w, h)
+        }
         let margin = std.f64.clamp(s.dock.main.width + 5.0, 8.0, width - w - 8.0)
         let x = if s.left { margin } else { width - margin - w }
         let anchor = if s.sidebar == 15 { 118.0 } else { 252.0 }
@@ -105,6 +121,7 @@ priv fn sheet_color(role: u64) -> u64 {
 
 priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     let start = f.draws.len()
+    let trigger = overlay_trigger(f, s)
     f.parts.clear()
     f.hits.clear()
     f.entries.clear()
@@ -115,7 +132,7 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     f.group = 40 + s.sidebar
     let publication = publishing(s) && s.field != .CreateWorkspace
     let rect = if publication { publication_bounds(s, publication_origin(f, s, width), width, height) }
-               else { overlay_rect(s, width, height) }
+               else { overlay_rect(s, width, height, trigger) }
     f.side = .Some(rect)
     if s.sidebar == 11 || s.sidebar == 23 {
         // Metal blends the shade in linear RGB. A 12% sRGB shade over paper

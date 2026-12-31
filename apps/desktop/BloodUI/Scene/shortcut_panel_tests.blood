@@ -229,12 +229,12 @@ test "shortcuts leave unsaved replacement rules, link input and transfer review 
     provide { Store } {
         let app = empty_editor()
         app.shell = shell_fixture()
-        assert replacement_setting(mut app.shell, .EditReplacements, 0)
-        assert replacement_setting(mut app.shell, .ToggleRule, 0)
+        assert replacement_setting(mut app.shell, .EditReplacements, .None)
+        assert replacement_setting(mut app.shell, .ToggleRule, .None)
         assert !open_shortcut_settings(mut app)
         assert app.shell.sidebar == 15 && app.shell.rule_draft != app.shell.replacements
-        assert replacement_setting(mut app.shell, .ToggleRule, 0)
-        assert replacement_setting(mut app.shell, .AddRule, 0)
+        assert replacement_setting(mut app.shell, .ToggleRule, .None)
+        assert replacement_setting(mut app.shell, .AddRule, .None)
         app.shell.query = "치환"
         assert !open_shortcut_settings(mut app)
         assert app.shell.field == .EditReplacement && app.shell.query == "치환"

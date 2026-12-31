@@ -59,6 +59,7 @@ priv struct Shell {
     zoom: bool = false
     sidebar: u64 = 1
     folded_settings: Vec<u64> = []
+    from_settings_row: bool = false
     dock: DockLayout = DockLayout {}
     hidden_columns: u64 = 0
     prompt_columns: u64 = 0
@@ -336,7 +337,7 @@ priv fn shell_command(mut shell: Shell, op: CommandOp, a: CommandArg, b: Command
             }
             if theme_mode(a) != u64.MAX { choose_theme(mut shell, theme_mode(a)); return true }
             if change_setting(mut shell, a) { return true }
-            replacement_setting(mut shell, a, arg_value(b))
+            replacement_setting(mut shell, a, b)
         }
         .MoreMenu => show_more_menu(mut shell, .None)
         .TabList => show_open_tabs(mut shell)

@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn workspace_form_fixture() -> WorkspaceForm {
-    WorkspaceForm { anchor: area(176.0, 48.0, 26.0, 26.0), owners: [
+    WorkspaceForm { owners: [
         PanelRow { title: "개인", a: .Value(82), b: .Value(1) }, PanelRow { title: "디자인", a: .Value(83), b: .Value(2) }
     ], document: 2, space: 11 }
 }
@@ -11,12 +11,13 @@ test "workspace creation stays anchored without changing the editor or picking a
     app.shell = tree_shell_fixture()
     let body = pane_bounds(app.shell, 980.0, 712.0)
     let tab = current_tab(app.shell)
+    let add = tree_row(shell_frame(app.shell, 980.0, 712.0), .NewWorkspace, 0)
     assert open_workspace_form(mut app.shell, workspace_form_fixture(), 0)
     assert app.shell.target == 0 && overlay_mode(app.shell)
     let frame = shell_frame(app.shell, 980.0, 712.0)
     assert frame.field.is_some() && frame.entries.is_empty()
     let .Some(panel) = frame.side else { assert false; return }
-    assert panel.y > 74.0 && panel.x <= 176.0 && panel.x + panel.w >= 202.0
+    assert panel.y == add.y + add.h + 5.0 && panel.x == add.x - 10.0
     assert tree_row(frame, .WorkspaceOwner, 0).y > panel.y
     assert !choose_workspace_owner(mut app, 91)
     assert choose_workspace_owner(mut app, 83) && app.shell.target == 83
@@ -46,4 +47,22 @@ test "single organization is selected and the workspace form fits a narrow windo
     assert panel.x > 0.0 && panel.x + panel.w < 490.0 && panel.y + panel.h < 300.0
     s.workspace_form.pending = true
     assert !cancel_workspace(mut s, false)
+}
+
+test "an open workspace form follows the explorer button across window and dock changes" {
+    let s = tree_shell_fixture()
+    let reference = tree_shell_fixture()
+    assert open_workspace_form(mut s, workspace_form_fixture(), 0)
+    s.query = "새 공간"
+    for width in [980.0f64, 1120.0] {
+        for left in [false, true] {
+            s.left = left
+            reference.left = left
+            let add = tree_row(shell_frame(reference, width, 712.0), .NewWorkspace, 0)
+            let assert .Some(r) = shell_frame(s, width, 712.0).side
+            if left { assert r.x == add.x - 10.0 }
+            else { assert r.x + r.w == add.x + add.w + 10.0 }
+            assert r.y == add.y + add.h + 5.0 && s.query == "새 공간"
+        }
+    }
 }

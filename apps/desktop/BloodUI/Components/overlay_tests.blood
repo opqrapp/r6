@@ -205,3 +205,35 @@ test "recorder feedback explains how to replace a candidate and keeps the confli
         assert f.draws[0].text.contains("사용 중") == conflict
     }
 }
+
+test "settings details follow the visible row while direct commands retain their own origin" {
+    provide { Store, GlyphMeasure } {
+        for arg in [CommandArg.FontSettings, .EditReplacements] {
+            let app = undo_editor([""], 0)
+            app.unbound = true // Exercise settings activation without persisting preferences.
+            app.width = 1120.0
+            app.height = 744.0
+            app.shell.left = arg == .FontSettings
+            app.shell.catalog.synced = true
+            assert shell_command(mut app.shell, .Sidebar, .Settings, .ShowTool)
+            let f = interactive_frame(app)
+            let op: CommandOp = if arg == .FontSettings { .ChooseFont } else { .Setting }
+            let stop = ControlStop { group: 16, op, a: arg, b: .Settings }
+            let assert .Some(i) = focus_index(f.parts, stop)
+            let p: view Part = f.parts[i]
+            let event = Event { op: .ActivateControl, a: i, b: command_code(p.op), c: arg_code(p.a),
+                                d: arg_code(p.b), x: 0.0, y: 0.0 }
+            assert control_key(mut app, event, p.label)
+            let assert .Some(r) = shell_frame(app.shell, app.width, app.height).side
+            assert r.y + r.h * 0.5 == p.y + p.h * 0.5
+            if app.shell.left { assert r.x == p.x + p.w + 5.0 }
+            else { assert r.x + r.w + 5.0 == p.x }
+            let inside = marker_event(.MouseDown, 0, r.x + 1.0, r.y + r.h - 1.0)
+            assert modal_event(mut app, inside) == .Some(true) && overlay_mode(app.shell)
+            leave_modal(mut app.shell)
+            assert run_command(mut app, op, arg, .None, "")
+            let assert .Some(command) = shell_frame(app.shell, app.width, app.height).side
+            assert command.y == if arg == .FontSettings { 168.0 } else { 16.0 }
+        }
+    }
+}

@@ -55,7 +55,8 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
         let right = PANEL_TEXT_X + 16.0
         caption(mut f, area(r.x + x, r.y, r.w - x - right, r.h), row.title, navigation_size(f.style), BROWSE_INK, false, false)
     }
-    let hit = Hit { rect: r, op: row.op, a: row.a }
+    let detail = row.a == .FontSettings || row.a == .EditReplacements
+    let hit = Hit { rect: r, op: row.op, a: row.a, b: if detail { .Settings } else { .None } }
     part(mut f, hit, row.title, if check { SWITCH } else { BUTTON }, checked, true)
 }
 
