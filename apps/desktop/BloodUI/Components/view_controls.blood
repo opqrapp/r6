@@ -61,9 +61,3 @@ priv fn setting_check(mut f: ShellFrame, rect: Box, label: str, checked: bool, f
     }
     f.draws.push(Draw { rect, text: label.clone(), color: BROWSE_INK, widget: .Check { selected: checked } })
 }
-
-priv fn style_option(mut f: ShellFrame, r: Box, title: str, selected: bool, hit: Hit) {
-    let rect = area(r.x + PANEL_TEXT_X, r.y, r.w - 2.0 * PANEL_TEXT_X, r.h)
-    f.draws.push(Draw { rect, text: title.clone(), color: BROWSE_INK, widget: .Radio { selected } })
-    part(mut f, hit, title, RADIO, selected, true)
-}

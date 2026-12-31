@@ -32,7 +32,6 @@ priv enum CommandArg {
     ResetSize, ToggleWriting, SmallerText, LargerText, ToggleMotion, ToggleSystemScroll,
     SwapSidebar, ToggleSpacePin, ToggleReplacements, EditReplacements, ToggleRule, EditRuleInput,
     EditRuleOutput, AddRule, ResetRules, SaveRules, DeleteRule, SystemTheme, LightTheme, DarkTheme,
-    DeskStyle, MacOSStyle, FigmaStyle, StyleSection,
     DisplaySection, WorkspaceSection, AppSection, SyncMenu,
     ScrollUp, ScrollDown, ExplorerUp, ExplorerDown,
     ToggleSync, SyncNow, ConfigureSync, RecoverWorkspace,

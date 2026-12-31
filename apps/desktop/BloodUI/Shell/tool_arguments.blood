@@ -54,7 +54,6 @@ priv fn setting_section(arg: CommandArg) -> u64 {
         .DisplaySection => 30
         .WorkspaceSection => 31
         .AppSection => 32
-        .StyleSection => 33
         .SyncMenu => 34
         _ => u64.MAX
     }

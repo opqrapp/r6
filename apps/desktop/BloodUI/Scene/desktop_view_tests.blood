@@ -32,7 +32,9 @@ test "one desktop View owns interleaved editor text, fills, icons, pictures and 
     assert slot.image.raw == 4 && f.draws[slot.image.raw.to_u64() - 1].picture == u64.MAX
     assert scene.slab.laid.target[slot.node.to_u64()].y == bounds.y.to_f32()
     let assert .Widget { root } = layers[6]
-    assert d.kind[root + 1] is .Button && scene.slab.laid.target[root + 1].y == 300.0
+    let button = scene.slab.laid.target[root + 1]
+    assert d.kind[root + 1] is .Button && button.y == 304.0 && button.h == 24.0
+    assert f.parts[0].y == 300.0 && f.parts[0].h == 32.0
     let assert .Some(block) = scene.routing.current
     assert scene.bindings[block].msgs.len() == 2
 }
@@ -46,7 +48,7 @@ test "real Desk UI controls are laid out in the selected theme and retain their 
         paint_button(mut f, rect, "적용", .Primary, true, true)
         setting_check(mut f, rect, "야간 집필 테마", true, false)
         toggle_switch(mut f, rect, "이동 효과", true)
-        style_option(mut f, rect, "Figma UI3", true, Hit { rect, op: .Setting, a: .FigmaStyle })
+        f.draws.push(Draw { rect, text: "선택", color: BROWSE_INK, widget: .Radio { selected: true } })
         input_surface(mut f, rect, true)
         let scene = ui.Scene.open<u64>(64, 450.0, 320.0)
         let content = prepare_content(s, f.draws.clone(), f.parts.clone())

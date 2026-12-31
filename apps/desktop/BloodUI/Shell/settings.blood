@@ -7,12 +7,6 @@ priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
         rows.push(PanelRow { title: "편집기 이동 효과", op: .Setting, a: .ToggleMotion })
         rows.push(PanelRow { title: "macOS 스크롤 막대", op: .Setting, a: .ToggleSystemScroll })
         rows.push(PanelRow { title: "편집기 폰트", detail: "textformat", op: .ChooseFont, a: .FontSettings })
-        rows.push(PanelRow { title: "UI 스타일", op: .Setting, a: .StyleSection })
-        if !s.folded_settings.contains(setting_section(.StyleSection)) {
-            rows.push(PanelRow { title: "기본", op: .Setting, a: .DeskStyle })
-            rows.push(PanelRow { title: "macOS", op: .Setting, a: .MacOSStyle })
-            rows.push(PanelRow { title: "Figma UI3", op: .Setting, a: .FigmaStyle })
-        }
     }
     if s.catalog.synced {
         rows.push(PanelRow { title: "워크스페이스", op: .Setting, a: .WorkspaceSection })
@@ -30,7 +24,7 @@ priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
 }
 
 priv fn setting_heading_arg(arg: CommandArg) -> bool {
-    arg == .DisplaySection || arg == .WorkspaceSection || arg == .AppSection || arg == .StyleSection
+    arg == .DisplaySection || arg == .WorkspaceSection || arg == .AppSection
 }
 
 priv fn setting_heading(mut f: ShellFrame, r: Box, row: PanelRow, open: bool) {
@@ -71,10 +65,7 @@ priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
         let row: view PanelRow = rows[i]
         let rect = cells[i - start]
         document_card(mut f, rect, false, false)
-        if ui_style(row.a) is .Some(style) {
-            let hit = Hit { rect, op: row.op, a: row.a }
-            style_option(mut f, rect, row.title, s.theme.style == style, hit)
-        } else if row.op == .Setting && setting_heading_arg(row.a) {
+        if row.op == .Setting && setting_heading_arg(row.a) {
             setting_heading(mut f, rect, row, !s.folded_settings.contains(setting_section(row.a)))
         } else {
             setting_item(mut f, s, rect, row)

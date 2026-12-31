@@ -59,8 +59,6 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
         }
         if key == 74 { return flag(app.shell.gallery.active) }
         if key == 73 { return flag(app.shell.controls.active) }
-        if key == 93 { return arg_code(ui_style_arg(app.shell.theme.style)) }
-        if key == 94 { return flag(app.shell.theme.style_changed) }
         if key == 72 { return flag(app.shell.theme.writing) }
         if key == 70 { return app.shell.theme.mode }
         if key == 71 { return flag(app.shell.theme.changed) }

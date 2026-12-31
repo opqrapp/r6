@@ -4,7 +4,7 @@
 
 ## 공통 화면 구성
 
-[Desk UI](../../../packages/desktop-ui/README.md)의 공통 컨트롤을 사용한다. **설정 → 화면 → UI 스타일**에서 기본, macOS, Figma UI3를 선택한다. 창의 밝기와 야간 집필은 그대로 유지한다.
+닷빔은 모든 창에서 [Desk UI](../../../packages/desktop-ui/README.md)의 **Figma UI3** 스타일을 사용한다. 화면 모드와 야간 집필은 독립적으로 조절할 수 있다.
 
 [창의 배치](Shell/shell_layout.blood)는 `ui.View`의 행과 열로 도크, 분할선, 편집기와 목록의 영역을 정한다. [클릭 판정](Components/view_picking.blood)은 Blood UI가 배치한 영역을 사용한다. 비활성 버튼도 아래에 있는 버튼으로 클릭이 넘어가지 않도록 입력을 막는다. 편집기는 글자의 위치와 줄바꿈, 선택 범위, 한글 입력 조합을 관리한다.
 

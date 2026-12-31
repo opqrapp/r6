@@ -24,7 +24,7 @@ test "shell frames carry Desk UI style and brightness into the controls without 
     apply_environment(mut s, 2, 0, 0x007aff)
     let styles: Vec<deskui.ThemeStyle> = [.Desk, .MacOS, .Figma]
     for style in styles {
-        assert shell_command(mut s, .Setting, ui_style_arg(style), .None)
+        s.theme.style = style
         let f = shell_frame(s, 920.0, 640.0)
         assert f.style == style && f.dark
         f.draws.clear()

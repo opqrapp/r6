@@ -9,7 +9,7 @@ test "settings opens on the first checkbox and arrow keys stop at both boundarie
     assert frame.parts[i].focused && frame.parts[i].role == SWITCH
     let ring = false
     for draw in frame.draws {
-        if draw.color == FOCUS && draw.rect.w == 22.0 && draw.rect.h == 22.0 { ring = true }
+        if draw.color == FOCUS && draw.rect.w == 20.0 && draw.rect.h == 20.0 { ring = true }
     }
     assert ring
     assert move_stop(mut s.controls, frame.parts, .ControlNext)

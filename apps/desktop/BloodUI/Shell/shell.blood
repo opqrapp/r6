@@ -345,11 +345,6 @@ priv fn shell_command(mut shell: Shell, op: CommandOp, a: CommandArg, b: Command
             true
         }
         .Setting => {
-            if ui_style(a) is .Some(style) {
-                if b != .None { return false }
-                choose_ui_style(mut shell, style)
-                return true
-            }
             if setting_heading_arg(a) {
                 toggle_id(mut shell.folded_settings, setting_section(a))
                 return true

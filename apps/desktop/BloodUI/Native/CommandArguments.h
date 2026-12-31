@@ -165,9 +165,6 @@ typedef NS_ENUM(uint64_t, HGSettingOption) {
     HGSettingSystem = 20,
     HGSettingLight = 21,
     HGSettingDark = 22,
-    HGSettingDeskStyle = 23,
-    HGSettingMacOSStyle = 24,
-    HGSettingFigmaStyle = 25,
 };
 
 typedef NS_ENUM(uint64_t, HGSyncOption) {

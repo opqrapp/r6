@@ -100,10 +100,7 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .SystemTheme => 20
         .LightTheme => 21
         .DarkTheme => 22
-        .DeskStyle => 23
-        .MacOSStyle => 24
-        .FigmaStyle => 25
-        .StyleSection | .DisplaySection | .WorkspaceSection | .AppSection | .SyncMenu => setting_section(arg)
+        .DisplaySection | .WorkspaceSection | .AppSection | .SyncMenu => setting_section(arg)
         .ScrollUp => 0
         .ScrollDown => 1
         .ExplorerUp => 2

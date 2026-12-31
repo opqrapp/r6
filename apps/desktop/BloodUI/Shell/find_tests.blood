@@ -282,7 +282,7 @@ test "find field retains a clear button after Return and clips at whole clusters
     let focus = shell_frame(s, 1120.0, 744.0)
     let .Some(panel) = tool_rect(focus, 3) else { assert false; return }
     let ring = false
-    for d in focus.draws { if d.color == BROWSE_STRIPE && d.rect.w == panel.w - 16.0 && d.rect.h == 28.0 { ring = true } }
+    for d in focus.draws { if d.color == FOCUS && d.rect.w == panel.w - 16.0 && d.rect.h == 28.0 { ring = true } }
     assert ring
     blur_field(mut s)
     focus_tool(mut s, 3)

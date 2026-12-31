@@ -1,5 +1,4 @@
 #import "InputView.h"
-#import "UIStyle.h"
 #import <QuartzCore/QuartzCore.h>
 
 // Traffic lights, titlebar drag and system palettes stay
@@ -54,7 +53,6 @@ static NSString *const nightKey = @"r6.nightTheme";
 #ifndef R6_RELEASE
     gallery = gallery || dp_find_example_active();
 #endif
-    BOOL styleChanged = syncUIStyle(handle, defaults, gallery);
     BOOL changed = !gallery && hg_query(handle, HGThemeChanged) == 1;
     if (gallery) {
         mode = hg_query(handle, HGThemeMode);
@@ -85,6 +83,6 @@ static NSString *const nightKey = @"r6.nightTheme";
     if (!hg_environment(handle, mode, flags, accent)) return;
     if (self.window.appearance != appearance && ![self.window.appearance.name isEqual:appearance.name])
         self.window.appearance = appearance;
-    if (changed || styleChanged) [NSNotificationCenter.defaultCenter postNotificationName:modeKey object:self];
+    if (changed) [NSNotificationCenter.defaultCenter postNotificationName:modeKey object:self];
 }
 @end

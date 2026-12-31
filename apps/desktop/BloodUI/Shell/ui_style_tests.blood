@@ -1,46 +1,37 @@
 namespace outline
 
-test "UI style settings round trip through native arguments without changing appearance" {
+test "Figma UI3 is the desktop default across appearance updates and night writing" {
     let s = shell_fixture()
-    assert shell_command(mut s, .Setting, .LightTheme, .None)
-    assert shell_command(mut s, .Setting, .ToggleWriting, .None)
-    let choices: Vec<CommandArg> = [.MacOSStyle, .FigmaStyle, .DeskStyle]
-    for choice in choices {
-        assert command_arg(.Setting, arg_code(choice)) == choice
-        assert shell_command(mut s, .Setting, choice, .None)
-        assert ui_style_arg(s.theme.style) == choice && s.theme.style_changed
-        assert s.theme.writing && s.night && s.theme.mode == 1 && s.theme.changed
-        apply_environment(mut s, 1, 8, 0x0a84ff)
-        assert ui_style_arg(s.theme.style) == choice && s.theme.style_changed
-        assert !s.theme.changed && s.theme.writing && s.night
+    let frame = ShellFrame {}
+    assert frame.style == .Figma && view_theme(s).is_figma()
+    for dark in [false, true] {
+        apply_environment(mut s, 0, flag(dark), 0xffd60a)
+        let palette = deskui.packed_palette(.Figma, dark, 0xffd60a)
+        assert view_theme(s) == deskui.Theme.Figma { dark }
+        assert theme_rgb(s, CANVAS) == palette.surface.to_u64()
+        assert theme_rgb(s, ACCENT) == palette.accent.to_u64()
         assert shell_command(mut s, .Setting, .ToggleWriting, .None)
-        assert !s.night && ui_style_arg(s.theme.style) == choice
+        assert view_theme(s) == deskui.Theme.Figma { dark: true }
         assert shell_command(mut s, .Setting, .ToggleWriting, .None)
+        assert view_theme(s) == deskui.Theme.Figma { dark }
     }
-    assert !shell_command(mut s, .Setting, .MacOSStyle, .Value(1))
-    assert command_arg(.Setting, 26) == .Invalid(26) && s.theme.style == .Desk
 }
 
-test "the style radios share row hit targets and accessibility selection in a narrow dock" {
+test "settings skip the retired style section and reject its native arguments" {
     let s = shell_fixture()
-    let choices: Vec<CommandArg> = [.DeskStyle, .MacOSStyle, .FigmaStyle]
-    let names = ["기본", "macOS", "Figma UI3"]
-    let body = area(0.0, 0.0, 160.0, 540.0)
-    for choice in choices {
-        assert shell_command(mut s, .Setting, choice, .None)
+    for code in [23u64, 24u64, 25u64, 33u64] {
+        let arg = command_arg(.Setting, code)
+        assert arg == .Invalid(code) && !shell_command(mut s, .Setting, arg, .None)
+    }
+    assert !s.theme.changed && s.theme.style == .Figma
+    for synced in [false, true] {
+        s.catalog.synced = synced
         let f = control_frame(s)
         f.group = 16
-        settings_list(mut f, s, body)
-        for i in 0..choices.len() {
-            let stop = ControlStop { group: 16, op: .Setting, a: choices[i] }
-            let .Some(index) = focus_index(f.parts, stop) else { assert false; return }
-            let p: view Part = f.parts[index]
-            assert p.role == RADIO && p.label == names[i] && p.selected == (choice == choices[i])
-            let .Some(hit) = shell_hit(f, body.w - 5.0, p.y + p.h * 0.5) else { assert false; return }
-            assert hit.op == .Setting && hit.a == choices[i]
-        }
+        settings_list(mut f, s, area(0.0, 0.0, 160.0, 540.0))
+        let assert .Some(index) = focus_index(f.parts, ControlStop { group: 16, op: .ChooseFont, a: .FontSettings })
+        let next: view Part = f.parts[index + 1]
+        assert next.a == if synced { .WorkspaceSection } else { .AppSection }
+        for p in f.parts { assert p.role != RADIO && p.label != "UI 스타일" }
     }
-    assert shell_command(mut s, .Setting, .StyleSection, .None)
-    for row in settings_rows(s) { assert ui_style(row.a).is_none() }
-    assert s.theme.style == .Figma
 }

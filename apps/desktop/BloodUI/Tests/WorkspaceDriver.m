@@ -3,7 +3,6 @@
 #import "outline.h"
 #import "../Metal/HGOverlay.h"
 #import "ShortcutInput.h"
-#import "UIStyle.h"
 #import "CommandArguments.h"
 #import "CommandQueries.h"
 #import <assert.h>
@@ -209,26 +208,6 @@ static void workspace(uint64_t collection) {
     CHECK(GET(HGWritingMode) && GET(HGThemeChanged));
     KEY(HGSetting,HGSettingSystem);
     CHECK(hg_environment(app,0,1,0x0a84ff) && GET(HGNight) && !GET(HGThemeChanged));
-    NSString *suite = NSUUID.UUID.UUIDString;
-    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
-    [defaults setObject:@"unknown" forKey:uiStyleKey];
-    CHECK(!syncUIStyle(app, defaults, NO) && GET(HGUIStyle) == HGSettingDeskStyle);
-    CHECK(!hg_apply_ui_style(app,HGSettingLight));
-    KEY(HGSetting,HGSettingMacOSStyle);
-    CHECK(GET(HGUIStyleChanged) && !GET(HGThemeChanged));
-    CHECK(hg_environment(app,0,1,0x0a84ff) && GET(HGUIStyleChanged));
-    CHECK(!syncUIStyle(app, defaults, YES) && [[defaults stringForKey:uiStyleKey] isEqual:@"unknown"]);
-    CHECK(syncUIStyle(app, defaults, NO) && [[defaults stringForKey:uiStyleKey] isEqual:@"macOS"]);
-    CHECK(!GET(HGUIStyleChanged) && GET(HGUIStyle) == HGSettingMacOSStyle);
-    KEY(HGSetting,HGSettingMacOSStyle);
-    CHECK(!GET(HGUIStyleChanged));
-    [defaults setObject:@"figma" forKey:uiStyleKey];
-    CHECK(!syncUIStyle(app, defaults, YES) && GET(HGUIStyle) == HGSettingFigmaStyle);
-    CHECK(!GET(HGUIStyleChanged) && [[defaults stringForKey:uiStyleKey] isEqual:@"figma"]);
-    CHECK(hg_apply_ui_style(app, HGSettingDeskStyle));
-    CHECK(!syncUIStyle(app, defaults, NO) && GET(HGUIStyle) == HGSettingFigmaStyle);
-    [defaults removePersistentDomainForName:suite];
-    CHECK(!syncUIStyle(app, defaults, NO) && GET(HGUIStyle) == HGSettingDeskStyle);
     KEY(HGSetting,HGSettingLight);
     CHECK(!GET(HGNight) && GET(HGThemeMode) == 1);
     CHECK(!hg_environment(app,3,0,0));
@@ -237,21 +216,11 @@ static void workspace(uint64_t collection) {
     KEY(HGSetting,HGSettingSmaller);
     KEY(HGSidebar,HGToolSettings);
     CHECK(hg_render(app,1));
-    // Arrow from night writing to Figma UI3. Activation keeps the radio focused.
-    for (int row = 0; row < 7; ++row) KEY(HGControlKey,HGControlNext);
+    CHECK(GET(HGControlsActive));
     KEY(HGControlKey,HGControlActivate);
-    CHECK(GET(HGUIStyle) == HGSettingFigmaStyle && GET(HGControlsActive) && GET(HGWritingMode));
-    KEY(HGControlKey,HGControlPrevious);
-    KEY(HGControlKey,HGControlActivate);
-    CHECK(GET(HGUIStyle) == HGSettingMacOSStyle && GET(HGThemeMode) == 1);
-    for (NSNumber *style in @[@(HGSettingDeskStyle), @(HGSettingFigmaStyle), @(HGSettingMacOSStyle)]) {
-        clickPart(app, HGSetting, style.integerValue);
-        CHECK(hg_render(app,1) && GET(HGUIStyle) == style.unsignedLongLongValue);
-        CHECK(GET(HGUIStyleChanged) && GET(HGWritingMode) && GET(HGThemeMode) == 1);
-        CHECK(syncUIStyle(app, defaults, NO) && !GET(HGUIStyleChanged));
-    }
-    [defaults removePersistentDomainForName:suite];
-    CHECK(!syncUIStyle(app, defaults, NO) && GET(HGUIStyle) == HGSettingDeskStyle);
+    CHECK(GET(HGControlsActive) && !GET(HGWritingMode) && !GET(HGNight) && GET(HGThemeMode) == 1);
+    clickPart(app, HGSetting, HGSettingNightWriting);
+    CHECK(hg_render(app,1) && GET(HGWritingMode) && GET(HGNight) && GET(HGThemeMode) == 1);
     KEY(HGShortcuts,HGNoArgument);
     CHECK(hg_render(app,1));
     SEND(HGSidebar,HGToolShortcuts,HGPanelHide,"");
