@@ -55,7 +55,8 @@ test "unsupported options stay invalid and retain their original wire value" {
 
 test "native argument and option codecs preserve all choices and gaps" {
     assert arg_code(command_arg(.ImageField, 297)) == 297
-    for code in 0..=command_code(.PreviewThumb) {
+    assert !native_command(.ShortcutThumb)
+    for code in 0..=command_code(.ShortcutThumb) {
         let .Some(op) = command_op(code) else { continue }
         assert command_option(op, 0) == default_option(op)
         for raw in 0..=command_code(.AttachmentAction) {
@@ -70,7 +71,7 @@ test "store requests and desktop commands have independent numeric namespaces" {
     assert store_op(1) == .Some(.Catalog)
     assert command_op(710) == .Some(.ToggleSpace)
     assert store_op(710) == .Some(.OpenOutline)
-    for code in 0..=store_code(.ResumeParked) {
+    for code in 0..=store_code(.CloseOrganizationRead) {
         if store_op(code) is .Some(op) { assert store_code(op) == code }
     }
     assert command_op(u64.MAX).is_none() && store_op(u64.MAX).is_none()
@@ -105,4 +106,18 @@ test "document find distinguishes both fields and rejects unexpected options bef
     assert command_option(.Search, 1) == .KeepSearchScope
     assert command_option(.Search, 2) == .Invalid(2)
     assert arg_code(.KeepSearchScope) == 1 && arg_code(.CurrentDocument) == 13
+}
+
+test "window organization selection separates menu commands, panel requests and store operations" {
+    assert command_op(750) == .Some(.OrganizationMenu) && command_arg(.OrganizationMenu, 0) == .None
+    assert command_arg(.OrganizationMenu, 1) == .Invalid(1)
+    assert command_op(751) == .Some(.ChooseOrganization) && command_arg(.ChooseOrganization, 42) == .Value(42)
+    assert command_arg(.ChooseOrganization, 0) == .Invalid(0) && command_option(.ChooseOrganization, 1) == .Invalid(1)
+    assert command_op(753) == .Some(.SwitchOrganization) && !native_command(.SwitchOrganization)
+    assert store_op(752) == .Some(.BindWindow) && store_op(754) == .Some(.ConfirmOrganization)
+    assert store_op(755) == .Some(.CloseOrganizationRead)
+    assert (try store_argument(.CloseOrganizationRead, 0, 4)) is .Ok(.Panel(.Organizations))
+    assert (try store_argument(.CloseOrganizationRead, 0, 6)).is_err()
+    for code in [752u64, 754, 755] { assert command_op(code).is_none() }
+    for code in [750u64, 751, 753] { assert store_op(code).is_none() }
 }

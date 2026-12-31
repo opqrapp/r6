@@ -8,9 +8,9 @@ priv fn archive_error(mut app: Editor, message: str) -> bool {
 }
 
 priv fn refresh_after_archive(mut app: Editor, result: ArchiveResult) -> bool needs { Store } {
-    close_archived_tabs(mut app.shell, result.removed)
-    for window in mut app.windows { close_archived_tabs(mut window.shell, result.removed) }
-    if !result.removed.is_empty() { collect_documents(mut app) }
+    if !result.removed.is_empty() {
+        forget_archived_tabs(mut app, result.removed)
+    }
     if result.switched {
         if !switch_workspace(mut app, 0, false) { return false }
     } else {
@@ -47,9 +47,16 @@ priv fn archive_effect(op: CommandOp, result: ArchiveResult) -> HostEffect {
 }
 
 priv fn archive_response(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
-    if !ok { return archive_error(mut app, data) }
-    if data.is_empty() { return false }
+    if ok && data.is_empty() { return false }
     let op = std.mem.replace(mut app.archive_job, .Idle)
+    // Even a preview or a restore without removed tabs can open a cached space.
+    // Keep it through the job, then retain only the references left after refresh.
+    defer { if op == .ArchiveCommit || op == .ArchivePreview { collect_documents(mut app) } }
+    if !ok {
+        // A failed worker can have learned of a revocation or sign-out.
+        refresh_window_access(mut app, true)
+        return archive_error(mut app, data)
+    }
     let result = match try std.json.decode<ArchiveResult>(data) {
         .Ok(value) => value
         .Err(_) => {
@@ -59,6 +66,11 @@ priv fn archive_response(mut app: Editor, ok: bool, data: str) -> bool needs { S
         }
     }
     app.shell.message = ""
+    if result.refreshAccess {
+        refresh_window_access(mut app, true)
+        forget_organization_rows(mut app.shell)
+        for w in mut app.windows { forget_organization_rows(mut w.shell) }
+    }
     let effect = archive_effect(op, result)
     if effect == .ArchiveError { return archive_error(mut app, "대상을 다시 선택하세요.") }
     if effect != .ArchiveComplete { return set_effect(mut app, effect, data) }
@@ -80,7 +92,7 @@ priv fn archive_poll_owner(app: Editor, e: Event) -> bool {
 
 priv fn archive_wait_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     if archive_poll_owner(app, e) {
-        let (ok, data) = request(.PollArchive, app.shell.catalog.selected, .None, "")
+        let (ok, data) = request(.PollArchive, app.window, .None, "")
         if !archive_response(mut app, ok, data) { return .Some(false) }
         reflow(mut app)
         return .Some(true)
@@ -92,7 +104,7 @@ priv fn archive_wait_event(mut app: Editor, e: Event) -> Option<bool> needs { St
 }
 
 priv fn archive_command(mut app: Editor, op: CommandOp, entry: u64, space: u64, text: str) -> bool needs { Store } {
-    if app.shell.file || app.archive_job != .Idle { return false }
+    if app.shell.file || organization_unchosen(app.shell) || app.archive_job != .Idle { return false }
     let query = ""
     if op == .ArchivePreview {
         restore_archive_origin(mut app)
@@ -101,14 +113,15 @@ priv fn archive_command(mut app: Editor, op: CommandOp, entry: u64, space: u64, 
         query = std.json.encode(ArchiveRequest { action: "preview", space, entry, window: app.window })
     } else if op == .ArchiveList && entry == 0 && space == 0 {
         app.archive_next = .None
-        query = std.json.encode(ArchiveRequest { action: "list" })
+        query = std.json.encode(ArchiveRequest { action: "list", window: app.window })
     } else if op == .ArchiveCommit && entry == 0 && space == 0 {
         let .Ok(value) = try std.json.decode<ArchiveRequest>(text) else { return false }
         let .Ok(action) = try archive_action(value.action) else { return false }
         if action == .List || action == .Preview || value.keys.is_empty() { return false }
-        query = text.clone()
+        value.window = app.window
+        query = std.json.encode(value)
     } else { return false }
-    if app.panel_pending || app.switching {
+    if app.panel_pending || app.switching || app.relocation.is_some() {
         return archive_error(mut app, "진행 중인 작업을 마친 뒤 다시 시도하세요.")
     }
     for doc in app.docs {

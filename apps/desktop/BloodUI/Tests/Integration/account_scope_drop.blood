@@ -1,0 +1,166 @@
+namespace outline
+
+// Two windows show different workspaces of one organization. The source
+// window confirms its active items under its own binding (key 1, window 51);
+// the receiver bound to its own workspace (key 2, window 52) then reviews.
+
+priv fn scope_drop_remote(space: Workspace) -> AccountWorkspace {
+    AccountWorkspace { id: space.remote.clone(), org: space.org.clone(), name: space.name.clone(),
+                       published: true, migrate: false, role: .Some("owner") }
+}
+
+priv fn scope_drop_query(window: u64, target: u64, drop: SpaceDropRequest) -> PanelRequest {
+    PanelRequest { window, panel: .Workspace, command: .DropTransfer, target, text: std.json.encode(drop), ranges: [] }
+}
+
+// Confirm under the source binding, then ask from the receiver's binding.
+priv fn scope_drop_select(mut b: Backend, source: u64, target: u64, confirmed: SpaceDropRequest,
+                          asked: PanelRequest) -> TransferSelection needs { SQLite, Disk } fails { Issue } {
+    b.active = source
+    let _ = confirm_drop_origin(mut b, scope_drop_query(51, source, confirmed))?
+    assert b.auth.transfer.selection.origin is .Some(record) && record.entries.len() == confirmed.items.len()
+    b.active = target
+    let result = try take_transfer_selection(mut b, asked)
+    assert b.auth.transfer.selection.origin.is_none()
+    if result is .Err(issue) { fail issue.clone() }
+    let .Ok(selection) = result else { fail invalid_entry() }
+    selection
+}
+
+priv fn check_scope_drop_guards(mut b: Backend, source: Workspace, target: Workspace, drop: SpaceDropRequest)
+        needs { SQLite, Disk } fails { Issue } {
+    let origin = scope_drop_query(51, source.key, drop)
+    let review = scope_drop_query(52, target.key, drop)
+    assert drop_origin_request(origin) && !drop_origin_request(review)
+    // Only the window the drop names, bound to its source, confirms it.
+    b.active = target.key
+    assert (try confirm_drop_origin(mut b, origin)) is .Err(_) && b.auth.transfer.selection.origin.is_none()
+    b.active = source.key
+    let elsewhere = origin.clone()
+    elsewhere.window = 52
+    assert (try confirm_drop_origin(mut b, elsewhere)) is .Err(_)
+    let renamed = drop.clone()
+    renamed.items[1].name = "다른 이름"
+    assert (try confirm_drop_origin(mut b, scope_drop_query(51, source.key, renamed))) is .Err(_)
+    b.available[0].role = .Some("viewer")
+    assert (try confirm_drop_origin(mut b, origin)) is .Err(_) && b.auth.transfer.selection.origin.is_none()
+    b.available[0].role = .Some("owner")
+    b.profile.organizations[0].role = "guest"
+    assert (try confirm_drop_origin(mut b, origin)) is .Err(_)
+    b.profile.organizations[0].role = "admin"
+    // A changed access revision or another target folder needs a new confirmation.
+    let _ = confirm_drop_origin(mut b, origin)?
+    b.active = target.key
+    b.access_revision += 1
+    assert (try take_transfer_selection(mut b, review)) is .Err(_) && b.auth.transfer.selection.origin.is_none()
+    let root = drop.clone()
+    root.folder = 0
+    assert (try scope_drop_select(mut b, source.key, target.key, drop, scope_drop_query(52, target.key, root))) is .Err(_)
+    // The same root drop is accepted here, but never into or from another organization.
+    let _ = scope_drop_select(mut b, source.key, target.key, root, scope_drop_query(52, target.key, root))?
+    assert (try scope_drop_select(mut b, source.key, target.key, root, scope_drop_query(52, 3, root))) is .Err(_)
+    assert (try scope_drop_select(mut b, source.key, 3, root, scope_drop_query(52, target.key, root))) is .Err(_)
+}
+
+priv fn check_scope_drop_stale(mut b: Backend, source: Workspace, target: Workspace, drop: SpaceDropRequest,
+                               moved: WorkspaceEntry) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    // The source changing after the confirmation fails the capture.
+    let stale = scope_drop_select(mut b, source.key, target.key, drop, scope_drop_query(52, target.key, drop))?
+    update_entry(source, moved.id, "변경", .None)?
+    assert (try capture_transfer_drop(b, source, target, mut stale)) is .Err(_)
+    update_entry(source, moved.id, moved.name, .None)?
+    // A folder of another workspace is never the receiver's target.
+    let wrong = drop.clone()
+    wrong.folder = drop.items[0].id
+    let other = scope_drop_select(mut b, source.key, target.key, wrong, scope_drop_query(52, target.key, wrong))?
+    assert (try capture_transfer_drop(b, source, target, mut other)) is .Err(_)
+}
+
+priv fn check_scope_drop_review(mut b: Backend, source: Workspace, target: Workspace, drop: SpaceDropRequest,
+                                folder: WorkspaceEntry) needs { SQLite, Disk, RankEntropy, Workers } fails { Issue } {
+    // A collection never lands inside another collection, so the mixed drop has no plan.
+    let mixed = scope_drop_select(mut b, source.key, target.key, drop, scope_drop_query(52, target.key, drop))?
+    assert mixed.preview.len() == drop.items.len()
+    capture_transfer_drop(b, source, target, mut mixed)?
+    assert mixed.initial.len() == 2 && mixed.initial[0].kind == "folder" && mixed.initial[1].kind == "document"
+    assert (try transfer_plan(b, source, target, mixed)) is .Err(_)
+    let documents = drop.clone()
+    documents.items = [drop.items[1].clone()]
+    let selection = scope_drop_select(mut b, source.key, target.key, documents,
+                                      scope_drop_query(52, target.key, documents))?
+    capture_transfer_drop(b, source, target, mut selection)?
+    assert selection.initial.len() == 1 && selection.initial[0].kind == "document"
+    assert selection.folder is .Some(chosen) && chosen.id == folder.id
+    b.auth.transfer.selection = selection.clone()
+    let plan = transfer_plan(b, source, target, selection)?
+    assert plan.items.len() == 1 && plan.folder == "상위  ›  대상"
+    let rows = review_transfer(mut b, source, target, plan.clone())?
+    let .Ok(panel) = try std.json.decode<PanelState>(rows) else { fail invalid_entry() }
+    let confirm = fixture_command(panel, .ConfirmCopy)?
+    assert confirm.title == "1개 복사" && b.auth.transfer.confirmation == arg_value(confirm.a) && confirm.a != .None
+    b.auth.transfer.committing = true
+    let result = stage_transfer(mut b, source, target)?
+    let .Ok(receipt) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }
+    assert receipt.transferredSpace == target.key && receipt.transferred.len() == 1
+    let entries = workspace_index(db_entries(target.db)?)
+    assert entries.len() == 3 && db_entries(source.db)?.len() == 3
+    for id in receipt.transferred {
+        let .Some(item) = entries.lookup(uuid_for(b, id)) else { fail invalid_entry() }
+        assert space_for(b, id) == target.key && item.parent == .Some(folder.id.clone())
+    }
+}
+
+priv fn scope_drop_checks() needs { Workers, SQLite, Disk, RankEntropy, Defaults, ChannelStorage } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let source = open_package("$root/source.r6workspace", true, false)?
+    defer close_package(source)
+    let target = open_package("$root/target.r6workspace", true, false)?
+    defer close_package(target)
+    source.key = 1
+    target.key = 2
+    source.local_only = true
+    target.local_only = true
+    source.org = ACCOUNT_TEAM
+    target.org = ACCOUNT_TEAM
+    source.remote = ACCOUNT_ALICE
+    target.remote = ACCOUNT_BOB
+    let first = create_entry(source, "folder", "폴더", .None, [], .None)?
+    let _ = create_entry(source, "document", "하위", .Some(first.id.clone()), [workspace_text("안건")], .None)?
+    let moved = create_entry(source, "document", "다른 문서", .None, [workspace_text("기타")], .None)?
+    let parent = create_entry(target, "folder", "상위", .None, [], .None)?
+    let folder = create_entry(target, "folder", "대상", .Some(parent.id.clone()), [], .None)?
+    let elsewhere = Workspace { id: ACCOUNT_DOCUMENT, name: "영업", root: "", db: 0, key: 3,
+                                remote: ACCOUNT_SPACE, org: ACCOUNT_LINE }
+    let b = Backend { profile: account_test_profile(), phase: "ready", next_id: 10, active: source.key,
+                      spaces: [source.clone(), target.clone(), elsewhere],
+                      available: [scope_drop_remote(source), scope_drop_remote(target)] }
+    b.api.user = ACCOUNT_ALICE
+    let listed = db_explorer_entries(source)?
+    let (shown, _) = explorer_items(mut b, source, move listed)
+    let items = Vec.new<Entry>()
+    for item in shown { if item.parent == 0 { items.push(item.clone()) } }
+    assert items.len() == 2 && items[0].kind == 2 && items[1].name == "다른 문서"
+    let drop = SpaceDropRequest { source: source.key, items, folder: handle_for(mut b, target.key, folder.id),
+                                  moving: false, window: 51 }
+    // Without a confirmation the receiver has no snapshot of the source window's active items.
+    let review = scope_drop_query(52, target.key, drop)
+    b.active = target.key
+    assert (try take_transfer_selection(mut b, review)) is .Err(_)
+    // The service routes the confirmation without starting a transfer.
+    b.active = source.key
+    assert transfer_start(mut b, 0, scope_drop_query(51, source.key, drop))? == ""
+    assert b.auth.transfer.selection.origin.is_some() && !transfer_active(b) && b.auth.transfer.selection.drop.is_empty()
+    b.active = target.key
+    let routed = take_transfer_selection(mut b, review)?
+    assert routed.preview.len() == drop.items.len() && b.auth.transfer.selection.origin.is_none()
+    check_scope_drop_guards(mut b, source, target, drop)?
+    check_scope_drop_stale(mut b, source, target, drop, moved)?
+    check_scope_drop_review(mut b, source, target, drop, folder)?
+}
+
+test "a drop between two workspaces of one organization confirms the source window's active items" {
+    provide { Workers, SQLite, Disk, RankEntropy, Defaults, ChannelStorage } {
+        if (try scope_drop_checks()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

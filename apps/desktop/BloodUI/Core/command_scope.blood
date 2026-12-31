@@ -3,8 +3,8 @@ namespace outline
 // Local hits and login controls are never accepted as native menu commands.
 priv fn native_command(op: CommandOp) -> bool {
     match op {
-        .Idle | .PaneItem | .LoginMenu | .LoginServer | .DropSpace | .PalettePaste |
-        .BodyThumb | .SheetThumb | .PreviewThumb => false
+        .Idle | .SwitchOrganization | .PaneItem | .LoginMenu | .LoginServer | .DropSpace | .PalettePaste |
+        .BodyThumb | .SheetThumb | .PreviewThumb | .ShortcutThumb => false
         _ => true
     }
 }

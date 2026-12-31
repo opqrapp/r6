@@ -336,7 +336,11 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGFocusDocumentFind = 742,
     HGReplaceDocumentMatch = 743,
     HGDocumentFindBackground = 744,
+    HGOrganizationMenu = 750,
+    HGChooseOrganization = 751,
+    HGSwitchOrganization = 753,
     HGBodyThumb = 980,
     HGSheetThumb = 981,
     HGPreviewThumb = 982,
+    HGShortcutThumb = 983,
 };

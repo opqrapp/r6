@@ -49,6 +49,16 @@ priv struct Editor {
     window: u64 = 0
     window_target: u64 = u64.MAX
     windows: Vec<ParkedWindow> = []
+    // Catalogs of parked windows by organization and workspace, their layouts in
+    // organizations they left, and the only switch in flight. See window_scopes.blood
+    // and organization_install.blood.
+    scopes: Vec<OrganizationScope> = []
+    stashes: Vec<OrganizationStash> = []
+    relocation: Option<Relocation> = .None
+    anchored: bool = false
+    catalog_stale: bool = false
+    unbound: bool = false
+    settings_read: bool = false
     view_tab: u64 = 0
     // Tab and pane of the latest grouped body edit, shared by every window.
     undo_tab: u64 = 0
@@ -84,7 +94,7 @@ priv struct Editor {
     web_request: Option<PublicationOwner> = .None
     panel_pending: bool = false
     panel_owner: u64 = 0
-    panel_origin: PanelOrigin = PanelOrigin {}
+    panel_document: u64 = 0
     archive_job: CommandOp = .Idle
     archive_origin: Option<ArchiveOrigin> = .None
     archive_next: Option<TreeTarget> = .None
@@ -190,6 +200,10 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     app.docs[old].offset = app.scroll
     let tab = current_tab(app.shell)
     if tab != previous_tab { app.hover = .None; app.layout.hover_row = 0; app.hidden_hint = 0 }
+    // A field opened over the same tab and document keeps that view for a switch made meanwhile.
+    if old != 0 && tab == previous_tab && app.shell.field != .Idle && app.docs[old].id == app.shell.catalog.selected {
+        remember_view(mut app)
+    }
     restore_view(mut app, tab)
     prepare_document_find(mut app)
     update_path(mut app)

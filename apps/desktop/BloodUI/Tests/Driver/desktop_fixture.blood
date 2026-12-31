@@ -23,24 +23,137 @@ pub fn desktop_fixture(h: u64) -> bool {
     } ?? false
 }
 
+// The local workspace belongs to the personal organization while an account is
+// set, as a cached copy does. Count two adds an organization to the same
+// account. Count zero restores the plain local workspace.
 @export("r6_test_account")
 pub fn fixture_picker_account(h: u64, count: u64) -> bool {
     std.hot.try_with_box_mut<Backend, bool>(h) { mut b =>
         if b.active == 0 || count > 2 { return false }
+        let .Ok(i) = try space_index(b, b.active) else { return false }
+        let user = b.api.user.clone()
+        let personal = b.profile.personal.clone()
+        b.spaces[i].org = ""
         b.profile = AccountProfile {}
         b.changed = true
         b.admin = Administration {}
         b.api = AccountAPI {}
         if count == 0 { return true }
         provide { RankEntropy } {
-            let group = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
-            b.api = AccountAPI { server: channel_origin(CHANNEL_DEV), user: uuid() }
-            b.profile = AccountProfile { user: b.api.user.clone(), personal: group.id.clone(),
+            if user.is_empty() { user = uuid() }
+            if personal.is_empty() { personal = uuid() }
+            let group = AccountOrganization { id: personal.clone(), name: "개인", role: "admin" }
+            b.spaces[i].org = personal.clone()
+            b.api = AccountAPI { server: channel_origin(CHANNEL_DEV), user }
+            b.profile = AccountProfile { user: b.api.user.clone(), personal,
                                          email: "test@example.invalid", organizations: [group] }
             if count == 2 { b.profile.organizations.push(AccountOrganization { id: uuid(), name: "기획", role: "admin" }) }
         }
         true
     } ?? false
+}
+
+// Personal, member and empty guest organizations. Each nonempty one owns a real
+// SQLite package and document. No server runs here, so the copies are offline.
+priv fn organization_accounts(mut b: Backend) -> str needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    if !b.suite.starts_with("r6.desktop-tests.") || b.spaces.len() != 1 { fail invalid_entry() }
+    let home = space_index(b, b.active)?
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let plan = AccountOrganization { id: uuid(), name: "기획", role: "member" }
+    let guest = AccountOrganization { id: uuid(), name: "외부", role: "guest" }
+    let store = open_package("${b.library.app.support}/기획 공간.r6workspace", true, false)?
+    errdefer close_package(store)
+    let item = create_entry(store, "document", "기획 문서", .None, [workspace_text("기획 공통 문구")], .None)?
+    store.key = issue_id(mut b)
+    store.org = plan.id.clone()
+    store.remote = uuid()
+    let document = handle_for(mut b, store.key, item.id)
+    b.spaces[home].org = personal.id.clone()
+    b.spaces[home].remote = uuid()
+    b.spaces.push(move store)
+    b.api = AccountAPI { server: channel_origin(CHANNEL_DEV), user: uuid() }
+    b.profile = AccountProfile { user: b.api.user.clone(), personal: personal.id.clone(), email: "test@example.invalid",
+                                 organizations: [personal.clone(), plan.clone(), guest.clone()] }
+    b.admin = Administration {}
+    b.offline = true
+    b.changed = true
+    let ids = Vec.with_capacity<u64>(4)
+    for group in b.profile.organizations.clone() { ids.push(space_handle(mut b, group.id)) }
+    ids.push(document)
+    assert ids.len() == 4 && b.spaces.len() == 2 && b.spaces[home].org == personal.id
+    std.json.encode(ids)
+}
+
+// The startup restore start_library runs once the library is ready. saved 0
+// keeps what op 754 stored, 1 has no confirmed choice as a new account, and 2
+// a confirmed choice whose membership was removed since.
+@export("r6_test_restart")
+pub fn fixture_restart(h: u64, saved: u64) -> bool {
+    std.hot.try_with_box_mut<Backend, bool>(h) { mut b =>
+        if !b.suite.starts_with("r6.desktop-tests.") || !org_scoped(b) || saved > 2 { return false }
+        provide { Disk, SQLite, RankEntropy, Workers, Defaults } {
+            if saved == 1 { org_forget(b) }
+            if saved == 2 {
+                let lost = std.json.encode(SavedOrgChoice { organization: uuid() })
+                if (try setting_write(b.suite, org_choice_key(b), lost, false)) is .Err(_) { return false }
+                let .Some(choice) = org_saved(b) else { return false }
+                if org_member(b.profile, choice.organization).is_some() { return false }
+            }
+            if saved == 1 && org_saved(b).is_some() { return false }
+            let home = 0u64
+            for space in b.spaces {
+                if space.org == b.profile.personal && !space.recovery { home = space.key; break }
+            }
+            if home == 0 { return false }
+            if (try org_restore(mut b, home)) is .Err(_) || b.phase != "ready" { return false }
+            // shortcut: these packages have no server binding, so op 753 cannot reopen one
+            // that op 19 released as it reopens a real copy. Keep them open as parked; bind
+            // the fixture to a server once a test needs that reopen.
+            let open = Vec.with_capacity<u64>(b.spaces.len())
+            for space in b.spaces {
+                if space.db != 0 && space.key != b.active && !space.recovery { open.push(space.key) }
+            }
+            for key in open { let _ = b.parked_spaces.insert(key) }
+            assert !b.parked_spaces.contains(b.active)
+            true
+        }
+    } ?? false
+}
+
+@export("r6_test_organizations")
+pub fn fixture_organizations(h: u64, mut out: [u8]) -> u64 {
+    let data = std.hot.try_with_box_mut<Backend, str>(h) { mut b =>
+        provide { Disk, SQLite, RankEntropy } {
+            match try organization_accounts(mut b) {
+                .Ok(value) => value
+                .Err(_) => ""
+            }
+        }
+    } ?? ""
+    write(data, mut out)
+}
+
+@derive(std.Json)
+priv struct FixtureWindow {
+    organization: u64
+    space: u64
+    documents: Vec<u64>
+    tree: u64
+    choices: Vec<OrganizationChoice>
+}
+
+// The scoped catalog of the window that currently owns the editor state.
+// tree counts the explorer's workspaces and entries.
+@export("r6_test_window")
+pub fn fixture_window(h: u64, mut out: [u8]) -> u64 {
+    let data = std.hot.try_with_box<Editor, str>(h) { app =>
+        let documents = Vec.new<u64>()
+        for item in app.shell.catalog.entries { if item.kind == 1 { documents.push(item.id) } }
+        let tree = app.shell.catalog.spaces.len() + app.shell.catalog.entries.len()
+        std.json.encode(FixtureWindow { organization: app.shell.catalog.activeOrganization, space: app.shell.catalog.activeSpace,
+                                        documents, tree, choices: app.shell.catalog.organizationChoices.clone() })
+    } ?? ""
+    write(data, mut out)
 }
 
 @export("r6_test_outline")

@@ -1,0 +1,38 @@
+namespace outline
+
+// An unsaved buffer whose document the live catalog no longer lists, as after
+// its access was revoked. It can never be saved here again. missing_tabs keeps
+// its tabs until the user exports or copies it and discards it explicitly (187).
+priv fn stranded(app: Editor, doc: Buffer) -> bool {
+    pending(doc) && entry_index(app.shell.catalog, doc.id).is_none()
+}
+
+// Whether save_listed may write the other documents after this one's save
+// was refused. Only a stranded buffer is passed over, and it keeps its failure.
+// A listed document and a standalone file still stop the save at once.
+priv fn stranded_save(app: Editor, id: u64) -> bool {
+    if app.shell.file || id == 0 { return false }
+    let .Some(i) = buffer_index(app, id) else { return false }
+    stranded(app, app.docs[i])
+}
+
+// A failed binding or save alone does not establish a loss of write access.
+priv fn read_only_workspace(app: Editor) -> bool {
+    !app.shell.file && !app.unbound && !app.writable &&
+        (app.shell.catalog.readOnly || app.shell.catalog.heldDocuments.is_some())
+}
+
+// Selecting an existing pane, tab or visit keeps every buffer. An edit
+// that cannot be written after a downgrade must stay reachable for export.
+priv fn save_before_shell_action(mut app: Editor, op: CommandOp) -> bool needs { Store } {
+    let selects = op == .FocusPane || op == .NextTab || op == .PreviousTab || op == .SelectTab
+    if !selects || app.shell.file { return save_all(mut app) }
+    // Returning from a suspended tab must not require a write to its workspace.
+    if read_only_workspace(app) || (!app.writable && !tab_access_ready(app.shell)) { return true }
+    let saving = Vec.with_capacity<u64>(app.docs.len())
+    for i in 1..app.docs.len() {
+        if !stranded(app, app.docs[i]) { saving.push(app.docs[i].id) }
+    }
+    assert saving.len() < app.docs.len()
+    save_listed(mut app, false, .Some(move saving))
+}

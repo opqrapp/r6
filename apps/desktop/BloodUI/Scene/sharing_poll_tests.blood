@@ -1,81 +1,26 @@
 namespace outline
 
-priv fn pending_sharing(op: CommandOp) -> Editor needs { GlyphMeasure } {
-    let app = undo_editor(["공유 대상"], 0)
-    app.shell.catalog.synced = true
-    assert shell_command(mut app.shell, .Sidebar, .Sharing, .ShowTool)
-    app.requested_panel = .Some(.Sharing)
-    app.panel_origin = panel_origin(app, .Sharing, op)
-    app.panel_pending = true
-    app
-}
-
-test "sharing drains the original document after switching to publication and another tab" {
-    provide { GlyphMeasure } {
-        let app = pending_sharing(.Idle)
-        assert !discard_other_panel(mut app, .Sharing) && app.panel_pending
-        assert shell_command(mut app.shell, .Sidebar, .Publishing, .ShowTool)
-        assert open_tab(mut app.shell, 3, app.shell.active, false)
-        app.shell.rows = [PanelRow { title: "다시 읽기", op: .Refresh }]
-        assert panel_poll_document(app, .Sharing) == 2 && app.shell.catalog.selected == 3
-        assert panel_poll_document(app, .Search) == 3
-        assert discard_other_panel(mut app, .Sharing)
-        assert !app.panel_pending && app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
-        assert !panel_locked(mut app, .Publishing)
-    }
-}
-
-test "a sharing reply stays with its original panel and window even after its timer is reassigned" {
-    provide { GlyphMeasure } {
-        let app = pending_sharing(.Idle)
-        assert shell_command(mut app.shell, .Sidebar, .Publishing, .ShowTool)
-        assert discard_other_panel(mut app, .Sharing) && !app.panel_pending
-        let other = pending_sharing(.ShareWrite)
-        other.window = 5
-        other.panel_owner = other.window
-        assert panel_locked(mut other, .Sharing) && other.panel_pending
-        assert discard_other_panel(mut other, .Sharing) && !other.panel_pending
-    }
-}
-
-test "a sharing change on the previous tab leaves a retry for the new document" {
-    provide { GlyphMeasure } {
-        let app = pending_sharing(.Unshare)
-        assert open_tab(mut app.shell, 3, app.shell.active, false)
-        assert panel_locked(mut app, .Sharing) && app.panel_pending
-        assert panel_poll_document(app, .Sharing) == 2
-        assert discard_other_panel(mut app, .Sharing)
-        assert !app.panel_pending && app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
-        assert !panel_locked(mut app, .Sharing)
-    }
-}
-
-test "organization and workspace jobs keep the initiating document until their final receipt" {
-    provide { GlyphMeasure } {
-        for side in [PanelKind.Organizations, PanelKind.Workspace] {
-            for op in [CommandOp.Idle, CommandOp.NewOrganization] {
-                if side == .Workspace && op != .Idle { continue }
-                let app = undo_editor(["원래 문서"], 0)
-                app.requested_panel = .Some(side)
-                app.panel_origin = panel_origin(app, side, op)
-                app.panel_pending = true
-                app.shell.sidebar = panel_code(.Publishing)
-                assert open_tab(mut app.shell, 3, app.shell.active, false)
-                assert panel_poll_document(app, side) == 2
-                assert panel_locked(mut app, .Sharing) == (side == .Workspace || op != .Idle)
-                assert panel_waiting(side, true, "")
-                assert panel_waiting(side, true, std.json.encode(PanelState { pending: true }))
-                assert !panel_waiting(side, true, remote_rows([]))
-                assert !panel_waiting(side, false, "오류")
-                // Organizations use the existing background cache. A workspace
-                // listing no longer owns any visible controls after the switch.
-                assert discard_other_panel(mut app, side) == (side == .Workspace)
-                if side == .Workspace { assert !app.panel_pending }
-                else {
-                    app.switching = true
-                    assert !discard_other_panel(mut app, side) && app.panel_pending
-                }
-            }
+test "publication waits while the original window collects another panel's final reply" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for panel in [PanelKind.Organizations, PanelKind.Sharing, PanelKind.Workspace] {
+            let (app, other) = asking_window(panel)
+            assert show_window(mut app, 0)
+            app.shell.sidebar = panel_code(.Publishing)
+            app.shell.rows = [PanelRow { title: "불러오는 중…" }]
+            assert !panel_action(mut app, .Idle, 0, "") && kept_request(app, other, panel)
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
+            assert !poll_panel(mut app) && StoreScript.finish() == 0
+            assert show_window(mut app, other)
+            assert shell_command(mut app.shell, .OpenDocument, .Value(2), .None)
+            app.shell.sidebar = panel_code(.Publishing)
+            expect_store(.PollPanel, 3, .Panel(panel), "")
+            reply_store(r#"{"pending":true}"#)
+            assert !poll_panel(mut app) && kept_request(app, other, panel)
+            expect_store(.PollPanel, 3, .Panel(panel), "")
+            reply_store(r#"{"rows":[{"title":"이전 작업"}]}"#)
+            assert poll_panel(mut app) && !app.panel_pending && StoreScript.finish() == 0
+            assert show_window(mut app, 0) && app.shell.rows[0].op == .Refresh
         }
     }
 }

@@ -29,12 +29,16 @@ priv fn fixture_organization_panel(mut b: Backend)
     let initial = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
     let create = fixture_command(initial, .NewOrganization)?
     let created = fixture_panel(mut b, .Organizations, .NewOrganization, create.a, "디자인")?
-    assert created.switched && created.rows.is_empty() && b.active != original.key
+    // Creating an organization registers its company workspace without moving this window.
+    assert !created.switched && b.active == original.key && !created.rows.is_empty()
+    assert created.rows[0].title == "‘디자인’ 조직과 회사 작업공간을 만들었습니다."
     assert !b.auth.remote.changing && b.admin.worker == 0
+    let owner = for group in b.profile.organizations { if group.name == "디자인" { break group.clone() } } else { fail invalid_account() }
+    assert owner.role == "admin" && owner.id != original.org
+    let chosen = fixture_panel(mut b, .Workspace, .SwitchOrganization, .Value(space_handle(mut b, owner.id)), "0")?
+    assert chosen.switched && b.active != original.key && b.admin.worker == 0
     let company = current_space(b)?
-    assert company.name == "회사 작업공간" && company.org != original.org
-    let .Some(owner) = managed_organization(b.profile, company.org) else { fail invalid_account() }
-    assert owner.name == "디자인"
+    assert company.name == "회사 작업공간" && company.org == owner.id
     let catalog = read_catalog(backend_catalog(mut b, 0)?)?
     assert catalog.activeSpace == company.key && catalog.entries.len() == 2
     assert catalog.entries[0].kind == 2 && catalog.entries[0].name == "업무" && catalog.entries[0].parent == 0

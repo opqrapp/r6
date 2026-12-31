@@ -3,6 +3,8 @@ namespace outline
 // A context menu temporarily selects its target. Archive restores the previous
 // keyboard selection before requesting a preview, so cancel needs no rollback.
 priv struct ArchiveOrigin {
+    window: u64
+    organization: u64
     files: ExplorerSelection
     header: CommandOp
     id: u64
@@ -15,6 +17,7 @@ priv struct ArchiveOrigin {
 priv fn remember_archive_origin(mut app: Editor) {
     let tree: view SpaceTree = app.shell.spaceTree
     app.archive_origin = .Some(ArchiveOrigin {
+        window: app.window, organization: app.shell.catalog.activeOrganization,
         files: app.shell.files.clone(), header: tree.headerOp, id: tree.headerID,
         space: tree.selectedSpace, items: tree.selectedItems.clone(), anchor: tree.anchor, lead: tree.lead
     })
@@ -22,6 +25,7 @@ priv fn remember_archive_origin(mut app: Editor) {
 
 priv fn restore_archive_origin(mut app: Editor) {
     let .Some(origin) = std.mem.replace(mut app.archive_origin, .None) else { return }
+    if origin.window != app.window || origin.organization != app.shell.catalog.activeOrganization { return }
     app.shell.files = move origin.files
     app.shell.spaceTree.headerOp = origin.header
     app.shell.spaceTree.headerID = origin.id
@@ -90,5 +94,18 @@ priv fn close_archived_tabs(mut s: Shell, removed: Vec<u64>) {
     for id in removed {
         if s.closed.contains(id) { toggle_id(mut s.closed, id) }
         if s.files.cut.contains(id) { toggle_id(mut s.files.cut, id) }
+    }
+}
+
+// The store returns document handles, unique across the whole session.
+// Closed tabs can also be kept in a scope while a different window is live.
+priv fn forget_archived_tabs(mut app: Editor, removed: Vec<u64>) {
+    close_archived_tabs(mut app.shell, removed)
+    for window in mut app.windows { close_archived_tabs(mut window.shell, removed) }
+    for stash in mut app.stashes { close_archived_tabs(mut stash.shell, removed) }
+    for scope in mut app.scopes {
+        for id in removed {
+            if scope.closed.contains(id) { toggle_id(mut scope.closed, id) }
+        }
     }
 }

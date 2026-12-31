@@ -22,6 +22,7 @@ priv struct LibraryReply {
     committed: u64 = 0
     retired: Vec<str> = []
     error: Option<Issue> = .None
+    denied_remote: str = ""
     choice: Option<AccountWorkspace> = .None
     profile: Option<AccountProfile> = .None
     list: Vec<AccountWorkspace> = []
@@ -33,7 +34,10 @@ priv struct LibraryReply {
 }
 
 priv fn library_refresh(api: AccountAPI, mut reply: LibraryReply) needs { HTTP } fails { Issue } {
-    let profile = account_me(api)?
+    library_refresh_list(api, mut reply, account_me(api)?)?
+}
+
+priv fn library_refresh_list(api: AccountAPI, mut reply: LibraryReply, move profile: AccountProfile) needs { HTTP } fails { Issue } {
     let list = account_workspaces(api, "", false)?
     let trash = Vec.new<AccountWorkspace>()
     match try account_workspaces(api, "", true) {
@@ -92,7 +96,17 @@ priv fn run_library_task(key: u64, task: LibraryTask, mut reply: LibraryReply)
     if action == "open" || action == "download" || action == "recover" || action == "preview" {
         let remote = if action == "download" && task.target is .Some(value) {
             value.clone()
-        } else { account_workspace(task.api, task.id)? }
+        } else {
+            // Only the workspace metadata GET can deny the whole workspace.
+            // A missing entry or download is not proof of revoked access.
+            match try account_workspace(task.api, task.id) {
+                .Ok(item) => item
+                .Err(issue) => {
+                    if issue.code == 403 || issue.code == 404 { reply.denied_remote = task.id.clone() }
+                    fail issue.clone()
+                }
+            }
+        }
         let _ = choose_binding(task.api, task.profile, remote)?
         if remote.id != task.id || remote.deleted == .Some(true) { fail revision_conflict() }
         if action == "preview" && task.path.is_empty() { reply.preview = preview_download(task.api, task.profile, remote)? }

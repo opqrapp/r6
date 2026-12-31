@@ -4,6 +4,7 @@ priv fn command_option(op: CommandOp, raw: u64) -> CommandArg {
     match op {
         .Poll => optional_flag(raw, .PointerActive)
         .Search => optional_flag(raw, .KeepSearchScope)
+        .OrganizationMenu | .ChooseOrganization | .SwitchOrganization |
         .Find | .FindNext | .ReplaceInDocument | .ToggleDocumentReplace | .FocusDocumentFind |
         .ReplaceDocumentMatch | .DocumentFindBackground => if raw == 0 { .None } else { .Invalid(raw) }
         .Move | .VisualMove => match raw {

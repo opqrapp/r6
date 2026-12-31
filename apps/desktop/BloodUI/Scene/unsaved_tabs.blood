@@ -1,0 +1,89 @@
+namespace outline
+
+// Unsaved text stays where a window can answer for it. A relogin that rebuilds
+// the live window from the service (another account, a local store or a file
+// window; see session_resume.blood) brings it back here, and quitting asks once
+// every window saved its own documents. Logout uses the same test through dirty(app).
+
+// An open document whose text or composition is not saved yet.
+priv fn unsaved_buffer(doc: Buffer) -> bool {
+    doc.id != 0 && (pending(doc) || doc.input.mark.is_some())
+}
+
+// The documents a layout shows with unsaved text, in tab order, each once.
+priv fn unsaved_documents(app: Editor, s: Shell) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for pane in s.panes {
+        for tab in pane.tabs {
+            if ids.contains(tab.document) { continue }
+            let .Some(i) = buffer_index(app, tab.document) else { continue }
+            if unsaved_buffer(app.docs[i]) { ids.push(tab.document) }
+        }
+    }
+    assert ids.len() <= tab_count(s)
+    ids
+}
+
+// What a relogin keeps of the live window it rebuilds: the device-wide next
+// ID, and for the same account the tabs holding unsaved text and its focus.
+priv struct ReloginCarry {
+    account: str
+    next_id: u64
+    selected: u64
+    documents: Vec<u64>
+}
+
+priv fn relogin_carry(app: Editor) -> ReloginCarry {
+    ReloginCarry { account: app.shell.catalog.badge.key.clone(), next_id: app.shell.next_id,
+                   selected: app.shell.catalog.selected, documents: unsaved_documents(app, app.shell) }
+}
+
+// Called after the live shell was rebuilt. An unsaved tab returns to this
+// window, also for a document its new catalog no longer lists, so the text
+// is never left only in a layout of a lost organization. It stays in memory
+// until the user exports or discards it; the service writes only documents
+// of the bound workspace. Clean tabs and another account's text never return.
+priv fn keep_unsaved_tabs(mut app: Editor, carry: ReloginCarry) {
+    // Parked windows keep their tab and window IDs.
+    app.shell.next_id = std.num.max(app.shell.next_id, carry.next_id)
+    if app.shell.catalog.badge.key != carry.account { return }
+    assert !app.shell.panes.is_empty()
+    let k = pane_index(app.shell, app.shell.active) ?? 0
+    let first = 0u64
+    for id in carry.documents {
+        let .Some(i) = buffer_index(app, id) else { continue }
+        if !unsaved_buffer(app.docs[i]) || local_tab(app.shell, id) != 0 { continue }
+        if app.shell.next_id == u64.MAX { break }
+        let tab = app.shell.next_id
+        app.shell.next_id += 1
+        app.shell.panes[k].tabs.push(Tab { id: tab, document: id })
+        if first == 0 { first = tab }
+    }
+    // Focus returns to the text typed last, or to kept text in an empty pane.
+    let back = if carry.documents.contains(carry.selected) { local_tab(app.shell, carry.selected) } else { 0u64 }
+    let focus = if back != 0 { back } else if current_tab(app.shell) == 0 { first } else { 0u64 }
+    if focus == 0 { return }
+    let selected = select_tab(mut app.shell, focus)
+    assert selected && current_tab(app.shell) == focus
+}
+
+// Quitting after every window saved its own documents: 1 while a write is
+// still in flight, 2 for unsaved text or a composition left anywhere.
+priv fn quit_blocker(app: Editor) -> u64 {
+    if app.writing.is_some() { return 1 }
+    if dirty(app) { return 2 }
+    0
+}
+
+// The window that shows unsaved text, so quitting can bring it forward.
+// u64.MAX when only a kept layout or no tab holds it.
+priv fn unsaved_window(app: Editor) -> u64 {
+    for doc in app.docs {
+        if !unsaved_buffer(doc) { continue }
+        if local_tab(app.shell, doc.id) != 0 { return app.window }
+        for w in app.windows {
+            if local_tab(w.shell, doc.id) != 0 { return w.id }
+        }
+    }
+    u64.MAX
+}

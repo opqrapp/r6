@@ -1,6 +1,6 @@
 namespace outline
 
-priv fn archive_cleanup(mut b: Backend) needs { Workers, SQLite, Disk } {
+priv fn archive_cleanup(mut b: Backend) needs { Workers, SQLite, Disk, Defaults } {
     release_admin_leases(mut b.admin)
     b.archive.pending = .None
     b.admin.worker = 0
@@ -34,13 +34,14 @@ priv fn close_archive_entries(mut b: Backend, target: ArchiveTarget) needs { Dis
 
 priv fn close_archive_space(mut b: Backend, id: str)
     needs { Workers, SQLite, Disk, Defaults, RankEntropy } fails { Issue } {
-    b.archive.result.switched = current_space(b)?.remote == id
+    b.archive.result.switched = b.active != 0 && current_space(b)?.remote == id
     for key in b.documents.keys() {
         if (try space_index(b, space_for(b, key))) is .Ok(i) && b.spaces[i].remote == id {
             forget_archive_handle(mut b, key)
         }
     }
     let _ = remove_open_copies(mut b, id)?
+    b.access_revision += 1
     let _ = b.library.denied.insert(id.clone())
     save_denied(b)?
 }
@@ -48,9 +49,13 @@ priv fn close_archive_space(mut b: Backend, id: str)
 priv fn finish_archive(mut b: Backend, request: ArchiveRequest, reply: LibraryReply)
     -> str needs { Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost } fails { Issue } {
     let op = archive_action(request.action)?
+    let organization = org_bound(b)
     let total = b.archive.completed + reply.committed
     if reply.recheck {
         if reply.refreshed { apply_library_refresh(mut b, reply)? }
+        if org_bound(b) != organization || role_pending(b) { fail revision_conflict() }
+        b.archive.result.refreshAccess = b.archive.revision != b.access_revision
+        b.archive.revision = b.access_revision
         return recheck_archive(mut b, request, reply.archive)?
     }
     if reply.uncertain { b.archive.result.locked = true }
@@ -84,7 +89,14 @@ priv fn finish_archive(mut b: Backend, request: ArchiveRequest, reply: LibraryRe
             if reply.archive.len() != 1 || reply.archive[0].workspace != space.remote ||
                reply.archive[0].id != uuid_for(b, request.entry) { fail revision_conflict() }
         }
-        for record in reply.archive { add_remote_archive(mut b, record.clone(), op == .Preview)? }
+        // A list refresh can remove this organization or change its grants.
+        if org_bound(b) != organization || role_pending(b) { fail revision_conflict() }
+        b.archive.result.refreshAccess = b.archive.revision != b.access_revision
+        b.archive.revision = b.access_revision
+        for record in reply.archive {
+            if op == .List && !org_allows(b, record.org) { continue }
+            add_remote_archive(mut b, record.clone(), op == .Preview)?
+        }
         if op == .List { local_archive_list(mut b, reply.personal)? }
         if op == .Preview && b.archive.result.items.len() != 1 { fail invalid_entry() }
     }
@@ -97,11 +109,18 @@ priv fn begin_archive(mut b: Backend, document: u64, data: str)
        b.archive.pending.is_some() { fail Issue { message: "진행 중인 작업을 마친 뒤 다시 시도하세요." } }
     let .Ok(query) = try std.json.decode<ArchiveRequest>(data) else { fail invalid_entry() }
     let op = archive_action(query.action)?
+    if org_unselected(b) { fail choose_org_issue() }
+    let organization = org_bound(b)
+    if !b.api.user.is_empty() && org_member(b.profile, organization).is_none() { fail lost_org_issue() }
+    if op != .List && op != .Preview && (b.archive.window != query.window ||
+       b.archive.organization != organization || b.archive.revision != b.access_revision) {
+        fail revision_conflict()
+    }
     if b.refresh != 0 { worker_cancel(b.refresh); b.refresh = 0 }
     errdefer archive_cleanup(mut b)
     let jobs = Vec.new<ArchiveJob>()
     if op == .List || op == .Preview {
-        b.archive = ArchiveSession {}
+        b.archive = ArchiveSession { organization, window: query.window, revision: b.access_revision }
         if !query.keys.is_empty() || !query.word.is_empty() || !query.name.is_empty() ||
            !query.parent.is_empty() { fail invalid_entry() }
         if op == .List {
@@ -139,12 +158,22 @@ priv fn begin_archive(mut b: Backend, document: u64, data: str)
     ""
 }
 
-priv fn poll_archive(mut b: Backend)
+priv fn poll_archive(mut b: Backend, window: u64)
     -> str needs { Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost } fails { Issue } {
     let .Some(query) = b.archive.pending.clone() else { fail invalid_entry() }
     if b.admin.worker == 0 { fail invalid_entry() }
+    if query.window != window { fail revision_conflict() }
     errdefer archive_cleanup(mut b)
     let .Some(reply) = library_reply(b.admin.worker)? else { return "" }
+    if reply.error is .Some(error) && error.code == 401 {
+        stop_jobs(mut b)
+        account_expire(mut b, b.selected != 0)
+        fail error.clone()
+    }
+    if role_pending(b) { fail pending_role_issue() }
+    if b.admin.organization != org_bound(b) || b.admin.revision != b.access_revision {
+        fail revision_conflict()
+    }
     let result = finish_archive(mut b, query, reply)?
     archive_cleanup(mut b)
     result

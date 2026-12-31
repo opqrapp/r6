@@ -56,3 +56,52 @@ test "search backend service submits detached reads, preserves Find Next and fen
         if (try check_search_service()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }
+
+// A comparison copy can be the search origin. A result in another workspace
+// must resolve to its primary even when its comparison copy is open too.
+priv fn check_comparison_result(mut b: Backend, preferred: u64, expected: u64, term: str)
+    needs { Disk, SQLite, RankEntropy, FindText, Workers, DocumentImages, Defaults } fails { Issue } {
+    defer reset_search(mut b)
+    let options = SearchOptions { term: term.clone(), kind: 1 }
+    let ticket = find_number(search_service(mut b, .StartSearch, 1, preferred, std.json.encode(options))?)?
+    let deadline = FindText.clock() + 4_000_000_000
+    let raw = ""
+    while raw.is_empty() && FindText.clock() < deadline { raw = search_service(mut b, .PollSearch, 1, ticket, "")? }
+    let .Ok(results) = try std.json.decode<SearchPage>(raw) else { fail worker_error() }
+    assert !results.pending && results.rows.len() == 1
+    let preview = search_service(mut b, .PreviewResult, 0, ticket, "")?
+    while preview.is_empty() && FindText.clock() < deadline {
+        preview = search_service(mut b, .PollPreview, 0, ticket, "")?
+    }
+    let .Ok(page) = try std.json.decode<PreviewPage>(preview) else { fail worker_error() }
+    assert page.body.contains(term)
+    while FindText.clock() < deadline {
+        let receipt = search_service(mut b, .FindResult, ticket, 0, "0")?
+        let .Ok(opened) = try std.json.decode<PanelState>(receipt) else { fail worker_error() }
+        if opened.pending { continue }
+        assert opened.switched == (expected != b.active) && space_for(b, opened.jump) == expected
+        return
+    }
+    fail worker_error()
+}
+
+test "a search destination rejects ambiguous primary copies and other organizations" {
+    provide { Disk, SQLite, RankEntropy, Defaults } {
+        let group = AccountOrganization { id: "A", name: "개인", role: "admin" }
+        let other = AccountOrganization { id: "B", name: "회사", role: "admin" }
+        let b = Backend { organization: "A", api: AccountAPI { user: "owner" },
+                          profile: AccountProfile { user: "owner", organizations: [group, other] } }
+        let doc = FindDocument { workspace: "remote", id: "document", title: "회의록", path: "기록" }
+        let place = Workspace { id: "", remote: "remote", org: "B", key: 1, db: 0, name: "기록", root: "" }
+        b.spaces.push(place.clone())
+        assert (try find_destination(mut b, doc)).is_err()
+        place.org = "A"
+        place.key = 2
+        b.spaces.push(place.clone())
+        let .Ok(found) = try find_destination(mut b, doc) else { assert false; return }
+        assert found.key == 2
+        place.key = 3
+        b.spaces.push(move place)
+        assert (try find_destination(mut b, doc)).is_err()
+    }
+}

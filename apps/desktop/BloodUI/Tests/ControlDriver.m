@@ -58,13 +58,15 @@ static void workspacePopoverChecks(uint64_t app) {
     uint64_t document = hg_query(app,HGDocument), tab = hg_query(app,HGCurrentTab);
     uint64_t start = hg_query(app,HGSelectionStart), length = hg_query(app,HGSelectionLength);
     assert(document && tab && !findPart(app,HGNewWorkspace,0));
+    // The window's organization is the only owner, even when the account
+    // manages another one. A name alone enables creation.
     for (uint64_t count = 1; count <= 2; ++count) {
         assert(test_workspace_account(count));
         assert(hg_action(app,HGPoll,0,0,0,0,0,0,NULL,0));
         clickPart(app,HGNewWorkspace,0);
         assert(hg_query(app,HGField) == HGCreateWorkspace && hg_query(app,HGDocument) == document);
-        NSDictionary *picker = findPart(app,HGWorkspaceOwner,0);
-        assert(count == 1 ? !picker : [picker[@"enabled"] boolValue]);
+        NSDictionary *picker = findPart(app,HGWorkspaceOwner,-1);
+        assert(!picker || ![picker[@"enabled"] boolValue]);
         assert([findPart(app,HGDismiss,0)[@"enabled"] boolValue]);
         NSDictionary *create = findPart(app,HGSubmit,0);
         assert(create && ![create[@"enabled"] boolValue]);
@@ -76,7 +78,7 @@ static void workspacePopoverChecks(uint64_t app) {
         uint8_t resumed[32];
         assert(hg_text(app,HGTextBody,resumed,sizeof(resumed)) == strlen(name) && !memcmp(resumed,name,strlen(name)));
         create = findPart(app,HGSubmit,0);
-        assert(create && [create[@"enabled"] boolValue] == (count == 1));
+        assert(create && [create[@"enabled"] boolValue]);
         assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
         assert(!hg_query(app,HGField) && hg_query(app,HGDocument) == document && hg_query(app,HGCurrentTab) == tab);
         assert(hg_query(app,HGSelectionStart) == start && hg_query(app,HGSelectionLength) == length);

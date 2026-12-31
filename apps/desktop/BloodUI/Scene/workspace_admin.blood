@@ -26,8 +26,18 @@ priv fn begin_workspace(mut app: Editor, owner: u64) -> bool needs { Store } {
     if !ok { app.shell.message = move data; return false }
     let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
     if result.rows.is_empty() { return false }
+    let owners = window_owners(app.shell, result.rows)
+    let scoped = !app.shell.catalog.organizationChoices.is_empty()
+    let listed = owner == 0
+    for row in owners {
+        if arg_value(row.a) == owner { listed = true }
+    }
+    if scoped && (owners.is_empty() || !listed) {
+        app.shell.message = "이 창의 조직에서 워크스페이스를 만들 권한이 없습니다."
+        return false
+    }
     let frame = shell_frame(app.shell, app.width, app.height)
-    let form = WorkspaceForm { owners: move result.rows,
+    let form = WorkspaceForm { owners: move owners, organization: app.shell.catalog.activeOrganization,
         document: app.shell.catalog.selected, space: app.shell.catalog.activeSpace }
     for hit in frame.hits {
         if hit.op == .NewWorkspace { form.anchor = hit.rect; break }
@@ -37,6 +47,7 @@ priv fn begin_workspace(mut app: Editor, owner: u64) -> bool needs { Store } {
 
 priv fn open_workspace_form(mut s: Shell, move form: WorkspaceForm, owner: u64) -> bool {
     let resume = s.workspace_form.document == form.document && s.workspace_form.space == form.space &&
+                 s.workspace_form.organization == form.organization &&
                  !s.workspace_form.draft.is_empty() && (owner == 0 || s.workspace_form.owner == owner)
     let name = if resume { s.workspace_form.draft.clone() } else { "" }
     let preferred = if resume { s.workspace_form.owner } else { owner }
@@ -45,7 +56,10 @@ priv fn open_workspace_form(mut s: Shell, move form: WorkspaceForm, owner: u64) 
         if arg_value(row.a) == preferred { target = arg_value(row.a); break }
     }
     if owner != 0 && target == 0 { s.message = "조직을 다시 선택하세요."; return false }
-    if preferred == 0 && form.owners.len() == 1 { target = arg_value(form.owners[0].a) }
+    // A scoped form lists only its window's organization, so a draft whose target
+    // another window replaced (op 656) keeps that single owner.
+    let scoped = !s.catalog.organizationChoices.is_empty()
+    if (preferred == 0 || scoped) && target == 0 && form.owners.len() == 1 { target = arg_value(form.owners[0].a) }
     start_prompt(mut s, .CreateWorkspace, target, "새 워크스페이스", name)
     s.workspace_form = move form
     s.controls.active = false
@@ -60,6 +74,7 @@ priv fn cancel_workspace(mut s: Shell, suspend: bool) -> bool {
         form.owner = s.target
         form.document = s.workspace_form.document
         form.space = s.workspace_form.space
+        form.organization = s.workspace_form.organization
     }
     dismiss_field(mut s)
     s.workspace_form = move form
@@ -91,10 +106,48 @@ priv fn submit_workspace(mut app: Editor, name: str) -> bool needs { Store } {
         return false
     }
     if name.is_empty() { app.shell.name_error = "이름을 입력하세요."; return false }
-    let target = app.shell.target
-    if target == 0 { app.shell.name_error = "조직을 선택하세요."; return false }
+    if app.shell.target == 0 { app.shell.name_error = "조직을 선택하세요."; return false }
+    let problem = workspace_owner_problem(app.shell)
+    if !problem.is_empty() { app.shell.name_error = problem; return false }
     app.shell.name_error = ""
+    let target = renew_workspace_target(mut app)
+    if target == 0 {
+        if app.shell.name_error.is_empty() { app.shell.name_error = "조직 또는 권한이 바뀌었습니다. 다시 열어 주세요." }
+        return false
+    }
     let ok = panel_action(mut app, .CreateWorkspace, target, name)
     if !ok && app.shell.name_error.is_empty() { app.shell.name_error = app.shell.message.clone() }
     ok
+}
+
+// Another window's op 656 may replace this form's one-time target. Saving asks
+// again in this window, where the service checks the organization, document and
+// admin role, and keeps the chosen owner row.
+priv fn renew_workspace_target(mut app: Editor) -> u64 needs { Store } {
+    let (ok, data) = request(.CreationChoices, app.shell.catalog.selected, .None, "")
+    if !ok { app.shell.name_error = move data; return 0 }
+    let .Ok(result) = try std.json.decode<PanelState>(data) else { return 0 }
+    let owners = window_owners(app.shell, result.rows)
+    let target = renewed_owner(app.shell.workspace_form.owners, app.shell.target, owners)
+    if target == 0 { return 0 }
+    app.shell.workspace_form.owners = move owners
+    app.shell.target = target
+    target
+}
+
+// The fresh row with the chosen row's title and position. Zero when it is gone
+// or ambiguous: the organization, its title or the admin role changed.
+priv fn renewed_owner(previous: Vec<PanelRow>, chosen: u64, fresh: Vec<PanelRow>) -> u64 {
+    assert chosen != 0
+    let picked: Option<PanelRow> = for row in previous {
+        if arg_value(row.a) == chosen { break .Some(row.clone()) }
+    } else { .None }
+    let .Some(owner) = picked else { return 0 }
+    let found = 0u64
+    for row in fresh {
+        if row.title != owner.title || row.b != owner.b { continue }
+        if found != 0 { return 0 }
+        found = arg_value(row.a)
+    }
+    found
 }

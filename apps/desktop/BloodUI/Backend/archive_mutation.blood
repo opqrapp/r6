@@ -29,10 +29,10 @@ priv fn archive_workspace_job(mut b: Backend, request: ArchiveRequest, target: A
        remote.document.is_some() || target.remote != .Some(remote.clone()) { fail revision_conflict() }
     if op == .Archive {
         require_archive_sync(b, b.spaces[space_index(b, target.space)?])?
-        if current_space(b)?.remote == remote.id {
-            let fallback = primary_key(b)
-            if fallback == 0 || fallback == b.active { fail invalid_entry() }
-            let _ = open_cached_space(mut b, fallback)?
+        if b.active != 0 && current_space(b)?.remote == remote.id {
+            let fallback = trash_fallback(b, remote.id)
+            if fallback == b.active || (fallback == 0 && org_bound(b).is_empty()) { fail invalid_entry() }
+            if fallback != 0 { let _ = open_cached_space(mut b, fallback)? }
             private_stop(mut b)
         }
         prepare_trash(mut b, remote)?
@@ -108,6 +108,9 @@ priv fn apply_local_selection(mut b: Backend, request: ArchiveRequest, space: Wo
 priv fn prepare_archive_mutation(mut b: Backend, request: ArchiveRequest, mut jobs: Vec<ArchiveJob>)
     needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
     let targets = checked_archive_targets(b.archive, request, b.api.user)?
+    for target in targets {
+        if !org_allows(b, target.record.org) { fail other_org_issue() }
+    }
     let local = Map.new<u64, Vec<ArchiveRecord>>()
     let personal = targets[0].personal
     for target in targets {

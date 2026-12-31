@@ -41,6 +41,7 @@ priv struct ArchiveResult {
     items: Vec<ArchiveItem> = []
     removed: Vec<u64> = []
     switched: bool = false
+    refreshAccess: bool = false
     message: str = ""
     recheck: bool = false
     locked: bool = false
@@ -88,6 +89,9 @@ priv struct ArchiveTarget {
 }
 
 priv struct ArchiveSession {
+    window: u64 = 0
+    organization: str = ""
+    revision: u64 = 0
     targets: Map<u64, ArchiveTarget> = Map.new<u64, ArchiveTarget>()
     pending: Option<ArchiveRequest> = .None
     completed: u64 = 0

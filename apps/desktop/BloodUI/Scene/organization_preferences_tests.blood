@@ -1,0 +1,45 @@
+namespace outline
+
+test "only the first workspace since a launch without one reads the stored settings" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell.catalog = organization_catalog(0, 0, 0)
+    assert catalog_unchosen(app.shell.catalog) && preferences_unread(app)
+    // A file window has no workspace settings. Another window with a workspace has read them.
+    let window = create_window(mut app)
+    assert window != 0 && preferences_unread(app)
+    app.windows[0].shell.file = true
+    app.windows[0].shell.catalog = organization_catalog(9, 13, 21)
+    assert preferences_unread(app)
+    app.windows[0].shell.file = false
+    assert !preferences_unread(app)
+    let _ = app.windows.try_remove(0)
+    // An empty organization first, then one with a workspace.
+    assert install_organization(mut app, organization_catalog(10, 0, 0))
+    assert empty_organization(app.shell.catalog) && preferences_unread(app)
+    assert install_organization(mut app, organization_catalog(9, 13, 21))
+    assert app.stashes.len() == 1 && !preferences_unread(app)
+    // The layout left in that workspace keeps every later arrival a save.
+    assert install_organization(mut app, organization_catalog(10, 0, 0))
+    assert no_workspace(app.shell.catalog) && app.stashes[0].organization == 9 && !preferences_unread(app)
+}
+
+test "an arriving window reads input rules without a stored layout and stored tabs only alone" {
+    let data = r#"{"favorites":[],"collapsed":[],"opened":[],"replacements":{"enabled":false,"rules":[{"from":"->","to":"→"}]}}"#
+    let .Some(stored) = stored_rules(data) else { assert false; return }
+    assert !stored.enabled && stored.rules.len() == 1 && stored.rules[0].to == "→"
+    assert stored_rules("{}").is_none() && stored_rules("잘못된 응답").is_none()
+    assert stored_rules(r#"{"replacements":{"enabled":true,"rules":[{"from":"-","to":"→"}]}}"#).is_none()
+    let app = organization_app()
+    assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
+    let tab = current_tab(app.shell)
+    let (_, archive) = archive_windows(app)
+    let .Some(snapshot) = archive else { assert false; return }
+    let parked = snapshot.clone()
+    parked.parked = .Some([tab])
+    let .Some(layout) = arrival_layout(app, .Some(parked.clone())) else { assert false; return }
+    assert layout.parked.is_none() && layout.groups.len() == snapshot.groups.len() && layout.active == snapshot.active
+    assert arrival_layout(app, .None).is_none()
+    let window = create_window(mut app)
+    assert window != 0 && arrival_layout(app, .Some(move parked)).is_none()
+}

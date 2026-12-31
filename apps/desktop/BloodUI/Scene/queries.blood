@@ -76,6 +76,11 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
             return 0
         }
         if key == 27 { return if app.panel_pending || app.archive_job != .Idle { app.panel_owner } else { u64.MAX } }
+        // WorkspaceWindows.m closes a detached window without tabs unless it chose its organization.
+        if key == 91 { return flag(keeps_empty_window(app)) }
+        // App.m asks after every window saved its own documents. See unsaved_tabs.blood.
+        if key == 92 { return quit_blocker(app) }
+        if key == 90 { return unsaved_window(app) }
         if key == 29 { return flag(app.active > 0 && branch_mode(app.docs[app.active].input)) }
         if key == 20 { return flag(app.shell.file) }
         if key == 9 { return app.shell.catalog.selected }

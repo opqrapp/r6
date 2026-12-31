@@ -1,0 +1,150 @@
+namespace outline
+
+// A workspace this account can no longer open: sync or comments were refused
+// (403 or 404), it was trashed, or a fresh profile no longer lists it or its
+// organization. It closes where it is open or bound, so a retry or a new login
+// never fails on it, and windows of other workspaces keep working. Unsaved text
+// stays in the windows that show it; nothing is written back to the workspace.
+
+// A copy in this account's library. Another account's store is never forfeited:
+// rebuild_choices still refuses it as an authentication problem.
+priv fn owned_copy(library: Library, space: Workspace) -> bool {
+    if space.root.is_empty() { return false }
+    for copy in library.copies {
+        if copy.path == space.root && copy.localID == space.id { return true }
+    }
+    false
+}
+
+// A comparison copy is never listed: it shares its remote with the primary
+// copy. It stays while this account may still open that remote with the same
+// document scope, as requested_copy_key checks, whether or not its file is
+// still on disk. Its library entry carries the latest grant to apply.
+priv fn recovery_copy(library: Library, profile: AccountProfile, space: Workspace) -> Option<WorkspaceCopy> {
+    assert space.recovery
+    if space.remote.is_empty() || library.denied.contains(space.remote) { return .None }
+    for copy in library.copies {
+        if copy.path != space.root || copy.localID != space.id || copy.isRecovery != .Some(true) { continue }
+        if copy.remoteID != .Some(space.remote.clone()) || copy.organizationID != space.org { return .None }
+        let .Some(group) = org_member(profile, copy.organizationID) else { return .None }
+        if !organization_allows(group, copy.access) { return .None }
+        // Another document scope is another grant: the copy closes instead of changing scope.
+        let scope = if copy.access is .Some(grant) { grant.document.clone() ?? "" } else { "" }
+        if scope != space.grant { return .None }
+        return .Some(copy.clone())
+    }
+    .None
+}
+
+// Close one workspace's documents, handles, sync and binding. Its record stays
+// for rebuild_choices to release. A tab left on one of its documents fails
+// instead of reaching this store again.
+priv fn forfeit_space(mut b: Backend, key: u64) needs { Workers } {
+    assert key != 0
+    // A background save writes this Mac's copy. Let it finish so the edit stays on disk.
+    if b.saving != 0 && space_for(b, b.saving) == key {
+        let id = b.saving
+        // A save that fails or never finishes is dropped with the workspace.
+        if (try collect_save(mut b, id, true)) is .Err(_) || b.saving == id {
+            b.saving = 0
+            b.write = .None
+        }
+    }
+    sync_stop(mut b, key)
+    if b.discussions.space == key { discussion_stop(mut b) }
+    if b.private_sync.origin == key { private_stop(mut b) }
+    let org = ""
+    if (try space_index(b, key)) is .Ok(i) {
+        org = b.spaces[i].org.clone()
+        if b.clipboard.store == b.spaces[i].id { b.clipboard = DesktopClipboard {} }
+        let remote = b.spaces[i].remote.clone()
+        if !remote.is_empty() && b.auth.presence.workspace == remote { stop_presence_visit(mut b) }
+    }
+    let owned = Vec.new<u64>()
+    for pair in b.owners.entries() { if pair.1 == key { owned.push(pair.0) } }
+    for handle in owned {
+        let id = uuid_for(b, handle)
+        let _ = b.handles.remove("${key}:${id}")
+        let _ = b.uuids.remove(handle)
+        let _ = b.owners.remove(handle)
+        let _ = b.documents.remove(handle)
+        let _ = b.parked.remove(handle)
+        let _ = b.retained.remove(handle)
+        let _ = b.versions.remove(handle)
+        if b.selected == handle { b.selected = 0 }
+    }
+    let _ = b.parked_spaces.remove(key)
+    if b.active == key {
+        // Its window lists the organization again, or chooses one when that is gone too.
+        b.active = 0
+        b.selected = 0
+        b.paused = false
+        b.organization = if org_member(b.profile, org).is_some() { org.clone() } else { "" }
+        b.sync.status = "워크스페이스에 접근할 수 없어 닫았습니다."
+    }
+    b.changed = true
+    assert b.active != key && !b.parked_spaces.contains(key)
+    assert b.saving == 0 || space_for(b, b.saving) != key
+}
+
+// Before rebuild_choices drops what the fresh profile and choices no longer
+// list: close those of this account's copies where they are open or bound.
+priv fn forfeit_lost_spaces(mut b: Backend) needs { Disk, Workers } {
+    let fresh = library_choices(b.library, b.api, b.profile, b.available)
+    let lost = Vec.new<u64>()
+    for space in b.spaces {
+        if !owned_copy(b.library, space) { continue }
+        if b.library.pending_roles.contains(space.org) && !b.library.denied.contains(space.remote) { continue }
+        let listed = for next in fresh { if next.root == space.root { break true } } else { false }
+        if space.recovery { listed = recovery_copy(b.library, b.profile, space).is_some() }
+        if !listed { lost.push(space.key) }
+    }
+    for key in lost { forfeit_space(mut b, key) }
+    // A window bound to an organization without a workspace loses it with its membership.
+    if b.active == 0 && !b.organization.is_empty() && org_member(b.profile, b.organization).is_none() {
+        b.organization = ""
+    }
+}
+
+// The worker tags only a denial of the requested metadata, not an error
+// reading the contents of the workspace after a successful lookup.
+priv fn library_access_error(mut b: Backend, requested: str, reply: LibraryReply)
+    needs { Disk, SQLite, Workers, Defaults, AuthHost } fails { Issue } {
+    let .Some(issue) = reply.error else { fail invalid_entry() }
+    if issue.code == 401 {
+        stop_jobs(mut b)
+        account_expire(mut b, b.selected != 0)
+        fail issue.clone()
+    }
+    if (issue.code != 403 && issue.code != 404) || reply.denied_remote.is_empty() { return }
+    if reply.denied_remote != requested { fail revision_conflict() }
+    b.revoked = remote_key(b, requested)?
+    deny_access(mut b)
+}
+
+// Metadata, sync or comments were refused. Deny this workspace and close it with
+// its comparison copies, then let a fresh catalog decide which organizations
+// and workspaces stay.
+priv fn revoke_space(mut b: Backend, key: u64) needs { Disk, SQLite, Workers, Defaults } fails { Issue } {
+    let i = space_index(b, key)?
+    let space = b.spaces[i].clone()
+    if space.recovery || space.remote.is_empty() { fail invalid_entry() }
+    if space.root.is_empty() {
+        if space.db != 0 || space.server != b.api.server { fail invalid_entry() }
+    } else if !owned_copy(b.library, space) { fail invalid_entry() }
+    // An earlier catalog or admin reply may still include this workspace.
+    // Retire only the catalog job so this denial starts its own fresh read.
+    b.access_revision += 1
+    if b.refresh != 0 { worker_cancel(b.refresh); b.refresh = 0 }
+    let _ = b.library.denied.insert(space.remote.clone())
+    let saved = try save_denied(b)
+    // A remote-only space has no owned copy but can already have preview handles.
+    if space.root.is_empty() { forfeit_space(mut b, key) }
+    // Its comparison copies share the remote and close with it.
+    forfeit_lost_spaces(mut b)
+    assert b.active != key && !b.parked_spaces.contains(key)
+    rebuild_choices(mut b)?
+    assert (try space_index(b, key)) is .Err(_)
+    if saved is .Err(issue) { b.message = issue.message.clone() }
+    if !b.offline { refresh_catalog(mut b)? }
+}

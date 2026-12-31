@@ -4,7 +4,8 @@ priv fn wait_for_catalog(mut b: Backend)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     for _ in 0..1000 {
         poll_backend(mut b)?
-        if b.startup == 0 && b.refresh == 0 && b.phase == "ready" { return }
+        // A fresh account opens on its organization list; choose the personal one as a window does.
+        if b.startup == 0 && b.refresh == 0 && b.phase == "ready" { choose_personal(mut b)?; return }
         WorktreeFixture.pause()
     }
     fail worker_error()
@@ -42,13 +43,16 @@ priv fn menu_action(mut b: Backend, command: CommandOp, remote: str) -> u64 fail
 }
 
 priv fn check_starter_spaces(mut b: Backend)
-    needs { Disk, SQLite, RankEntropy, Defaults, Workers, WorktreeFixture } fails { Issue } {
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let home = current_space(b)?
     let list = read_catalog(backend_catalog(mut b, 0)?)?
     assert list.welcome && list.entries.len() == 6 && list.entries[1].name == "첫 노트"
     assert list.selected == list.entries[1].id && list.workspace == "개인 작업공간"
-    assert list.starterCompany != 0 && list.starterCompany != home.key
-    let company = b.spaces[space_index(b, list.starterCompany)?].clone()
+    // The starter company is another organization: no implicit link or preview.
+    let personal = space_handle(mut b, b.profile.personal)
+    assert list.starterCompany == 0 && list.activeOrganization == personal && list.organizationChoices.len() == 2
+    for item in list.spaces { assert item.organization == personal && item.id != 0 }
+    let company = b.spaces[space_index(b, remote_key(b, b.library.starter_company)?)?].clone()
     assert company.org != b.profile.personal && company.name == "회사 작업공간"
     assert company.remote == b.library.starter_company && !company.default_space
     assert company.root.is_empty() != b.api.local && company.published != b.api.local
@@ -57,20 +61,18 @@ priv fn check_starter_spaces(mut b: Backend)
     let before = b.library.copies.clone()
     prepare_starter_company(mut b)?
     assert b.library.copies == before
-    let data = sidebar_preview(mut b, .StartSpacePreview, company.key, 1)?
-    for _ in 0..1000 {
-        let .Ok(page) = try std.json.decode<SpacePreview>(data) else { fail invalid_entry() }
-        if !page.pending {
-            assert page.entries.len() == 2 && page.entries[0].name == "업무"
-            assert page.entries[1].name == "첫 업무 노트" && page.entries[1].parent == page.entries[0].id
-            assert b.active == home.key && b.library.copies == before
-            let _ = sidebar_preview(mut b, .CancelSpacePreview, company.key, 1)?
-            return
-        }
-        WorktreeFixture.pause()
-        data = sidebar_preview(mut b, .PollSpacePreview, company.key, 1)?
-    }
-    fail worker_error()
+    assert (try sidebar_preview(mut b, .StartSpacePreview, company.key, 1)).is_err() && b.library.copies == before
+    // An explicit choice opens the company work note, then returns to the personal workspace.
+    let team = space_handle(mut b, company.org)
+    let chosen = admin_request(mut b, .SwitchOrganization, team, "0")?
+    assert chosen.switched && b.active == company.key && b.organization == company.org
+    let work = read_catalog(backend_catalog(mut b, 0)?)?
+    assert work.activeOrganization == team && work.activeSpace == company.key && work.starterCompany == 0
+    assert work.entries.len() == 2 && work.entries[0].name == "업무" && work.entries[1].name == "첫 업무 노트"
+    assert work.entries[1].parent == work.entries[0].id
+    for item in work.spaces { assert item.organization == team }
+    let back = admin_request(mut b, .SwitchOrganization, personal, "${home.key}")?
+    assert back.switched && b.active == home.key && current_space(b)?.id == home.id
 }
 
 priv fn verify_workspace_isolation(mut b: Backend)
@@ -81,7 +83,8 @@ priv fn verify_workspace_isolation(mut b: Backend)
     let _ = call_desktop(mut b, .OpenDocument, original)?
     let _ = call_desktop(mut b, .SaveDocument, original, .None, r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"첫 공간"}]}"#)?
     let .Ok(menu) = try std.json.decode<PanelState>(call_desktop(mut b, .CreationChoices, original)?) else { fail invalid_entry() }
-    assert menu.rows.len() == 2
+    // A window creates workspaces only in its own organization.
+    assert menu.rows.len() == 1
     let personal = for row in menu.rows { if row.b == .Value(1) && row.op == .WorkspaceOwner { break arg_value(row.a) } } else { fail invalid_entry() }
     let result = admin_request(mut b, .CreateWorkspace, personal, "  새 공간  ")?
     let second = current_space(b)?

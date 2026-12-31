@@ -27,6 +27,8 @@ static double pageDownWidth;
 extern void test_file_find(uint64_t app);
 extern void test_find_events(uint64_t app, uint64_t first);
 extern void record_find_clear(double x, double y);
+extern void test_window_events(uint64_t app);
+extern void test_window_organizations(uint64_t app, uint64_t collection);
 
 static size_t symbols;
 void hg_os_symbol(uint64_t canvas, double x, double y, double side, uint64_t rgb, double opacity, bool floating,
@@ -482,7 +484,6 @@ static void savedShortcutChord(void) {
 }
 
 static void windows(void) {
-    uint64_t original = GET(HGDocument);
     uint64_t tab = GET(HGCurrentTab);
     uint64_t count = GET(HGTabCount);
     double bounds[8];
@@ -496,50 +497,7 @@ static void windows(void) {
     renderingThumbnail = YES;
     CHECK(hg_tab_render(app, tab, 1) && labels >= 2 && quads >= 3);
     renderingThumbnail = NO;
-    KEY(HGMove,HGMoveDocumentEnd);
-    SEND(HGMark,1,0,"ㅎ");
-    KEY(HGDuplicateWindow,HGNoArgument);
-    uint64_t child = GET(HGWindowTarget);
-    CHECK(child && child != UINT64_MAX && GET(HGMarkedStart) == UINT64_MAX);
-    KEY(HGCancelDrag,HGNoArgument);
-    CHECK(hg_use_window(app,child));
-    CHECK(GET(HGDocument) == original && GET(HGCurrentTab) != tab && GET(HGTabCount) == 1);
-    uint64_t other = GET(HGCurrentTab);
-    INPUT("창 간 편집");
-    CHECK(hg_use_window(app,0) && GET(HGCurrentTab) == tab);
-    CHECK([readKey(HGTextBody) hasSuffix:@"창 간 편집"]);
-    KEY(HGUndo,HGNoArgument);
-    CHECK(hg_use_window(app,child) && ![readKey(HGTextBody) hasSuffix:@"창 간 편집"]);
-    KEY(HGRedo,HGNoArgument);
-    CHECK([readKey(HGTextBody) hasSuffix:@"창 간 편집"]);
-    KEY(HGSave,HGNoArgument);
-    CHECK(!hg_drop_tab(app,other,UINT64_MAX,450,200));
-    CHECK(GET(HGTabCount) == 1 && GET(HGWindowID) == child);
-    CHECK(!hg_drop_tab(app,other,0,450,200));
-    CHECK(GET(HGTabCount) == 1 && GET(HGWindowID) == child && GET(HGCurrentTab) == other);
-    CHECK(hg_drop_tab(app,other,0,bounds[2],bounds[3]));
-    CHECK(GET(HGTabCount) == 0 && GET(HGWindowTarget) == 0);
-    KEY(HGCancelDrag,HGNoArgument);
-    CHECK(hg_close_window(app,child));
-    CHECK(GET(HGWindowID) == 0 && GET(HGTabCount) == count + 1 && GET(HGCurrentTab) == other);
-    CHECK(!hg_use_window(app,child));
-    KEY(HGDetachTab,HGNoArgument);
-    uint64_t detached = GET(HGWindowTarget);
-    CHECK(detached && detached != UINT64_MAX);
-    KEY(HGCancelDrag,HGNoArgument);
-    CHECK(hg_use_window(app,detached) && GET(HGCurrentTab) == other);
-    KEY(HGDetachTab,HGNoArgument);
-    KEY(HGCancelDrag,HGNoArgument);
-    CHECK(hg_close_window(app,detached));
-    CHECK(GET(HGCurrentTab) == other && GET(HGTabCount) == count + 1);
-    KEY(HGCloseTab,other);
-    CHECK(GET(HGTabCount) == count);
-    KEY(HGReopenTab,HGNoArgument);
-    CHECK(GET(HGTabCount) == count + 1 && GET(HGCurrentTab) == other && GET(HGDocument) == original);
-    KEY(HGCloseTab,other);
-    CHECK(GET(HGTabCount) == count);
-    KEY(HGOpenDocument,original);
-    KEY(HGSave,HGNoArgument);
+    test_window_events(app);
 }
 
 uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH) {
@@ -585,6 +543,7 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
     KEY(HGCancel,HGNoArgument);
     CHECK(!GET(HGBranchMode));
     test_document_events(app, collection);
+    test_window_organizations(app, collection);
     KEY(HGStop,HGNoArgument);
     return 73;
 }
@@ -598,6 +557,6 @@ int main(void) {
         assert(!blood_last_trap_code() && code == 73);
         blood_thread_leave();
         test_cleanup();
-        puts("Blood UI · 한글 · 실제 SQLite · 서식 · 탭과 분할 · 찾기 · 명령 팔레트 통합 통과");
+        puts("Blood UI · 한글 · 실제 SQLite · 서식 · 탭과 분할 · 찾기 · 명령 팔레트 · 창별 조직 통합 통과");
     }
 }

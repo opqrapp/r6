@@ -11,7 +11,7 @@ priv fn archive_test_result(mut b: Backend, query: ArchiveRequest)
             return result
         }
         WorktreeFixture.pause()
-        value = call_desktop(mut b, .PollArchive, selected)?
+        value = call_desktop(mut b, .PollArchive, query.window)?
     }
     fail worker_error()
 }
@@ -37,6 +37,10 @@ priv fn verify_archive_roundtrip(mut b: Backend, folder: u64, document: u64)
     let tree = archive_test_request(mut b, preview)?
     assert tree.items.len() == 1 && tree.items[0].count == 2
     let move_tree = ArchiveRequest { action: "archive", keys: [tree.items[0].key] }
+    move_tree.window = 7
+    assert (try archive_test_request(mut b, move_tree)).is_err()
+    move_tree.window = preview.window
+    assert db_explorer_entries(space)?.len() == 2
     let _ = call_desktop(mut b, .RenameEntry, document, .None, "확인 뒤 변경")?
     if !b.api.local { sync_stop(mut b, 0); fixture_sync(space, b.api, true)? }
     let changed = archive_test_request(mut b, move_tree)?
@@ -265,5 +269,45 @@ test "archive honors each inactive workspace pause when clearing private documen
         }
         let _ = finish_archive(mut b, purge, LibraryReply { committed: 1 })?
         assert b.archive.result.message.contains("서버 확인 1개 · 이 Mac에만 반영 1개")
+    }
+}
+
+test "archive in an empty organization only lists its own private and managed records" {
+    provide { Disk, SQLite, RankEntropy, Workers, Defaults, AuthHost, Helper, ChannelStorage, DocumentImages, FindText } {
+        let team = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
+        let other = AccountOrganization { id: uuid(), name: "다른 팀", role: "admin" }
+        let b = Backend { phase: "ready", organization: team.id.clone(), api: AccountAPI { user: uuid() } }
+        b.profile.organizations = [team.clone(), other.clone()]
+        let mine = ArchiveRecord { kind: "document", workspace: uuid(), org: team.id.clone(), name: "개인",
+                                   id: uuid(), detail: "", count: 1, token: uuid(), parent: "" }
+        let foreign = mine.clone()
+        foreign.org = other.id.clone()
+        foreign.name = "다른 팀 개인"
+        foreign.workspace = uuid()
+        let list = ArchiveRequest { action: "list", window: 4 }
+        let remote = LibraryReply { archive: [foreign.clone()], personal: [foreign.clone(), mine.clone()] }
+        let _ = finish_archive(mut b, list, remote)?
+        let result = b.archive.result
+        assert result.scopes.len() == 2 && result.scopes[1].group == "조직 · 팀"
+        assert result.items.len() == 1 && result.items[0].name == mine.name && result.items[0].scope == 0
+        let space = Workspace { id: uuid(), root: "", name: "다른 팀", key: 3, db: 0,
+                                remote: foreign.workspace.clone(), org: other.id.clone() }
+        b.spaces = [space]
+        let preview = ArchiveRequest { action: "preview", space: 3 }
+        assert (try archive_preview_job(mut b, preview)).is_err()
+        b.offline = true
+        let _ = begin_archive(mut b, 0, std.json.encode(list))?
+        assert b.archive.organization == team.id && b.archive.window == list.window
+        let _ = b.library.pending_roles.insert(team.id.clone())
+        let commit = ArchiveRequest { action: "purge", window: list.window, keys: [1] }
+        for query in [list.clone(), commit] {
+            let denied = try call_desktop(mut b, .Archive, 0, .None, std.json.encode(query))
+            assert denied is .Err(issue) && issue.message == pending_role_issue().message
+        }
+        let _ = b.library.pending_roles.remove(team.id)
+        b.profile.organizations = [other.clone()]
+        assert (try begin_archive(mut b, 0, std.json.encode(list))).is_err()
+        b.organization = ""
+        assert (try begin_archive(mut b, 0, std.json.encode(list))).is_err()
     }
 }

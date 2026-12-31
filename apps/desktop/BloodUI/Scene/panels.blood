@@ -10,6 +10,7 @@ priv struct PanelState {
     rows: Vec<PanelRow> = [], pending: bool = false, switched: bool = false, jump: u64 = 0, line: u64 = 0,
     start: u64 = 0, length: u64 = 0, thread: u64 = 0
     activatedItem: u64 = 0, openedFile: u64 = 0
+    refreshAccess: bool = false, notice: str = ""
     transferredFrom: u64 = 0, transferredSpace: u64 = 0, transferred: Vec<u64> = []
 }
 
@@ -36,7 +37,8 @@ priv struct Preferences {
 }
 
 priv fn write_preferences(mut app: Editor, quitting: bool) needs { Store } {
-    if app.shell.file { return }
+    // Without a bound workspace the service would store this layout elsewhere.
+    if app.shell.file || app.unbound || no_workspace(app.shell.catalog) || app.shell.catalog.heldDocuments.is_some() { return }
     let (opened, archive) = archive_windows(app)
     if archive.is_none() && all_tabs(app) > 0 && app.windows.len() > 0 {
         app.shell.message = "패널이 많아 이전 배치를 유지합니다."
@@ -47,6 +49,9 @@ priv fn write_preferences(mut app: Editor, quitting: bool) needs { Store } {
         layout.parked = parked_tabs(app)
         archive = .Some(move layout)
     }
+    // The rules and font are the device's. Never store them before reading them.
+    if !app.settings_read { read_device_settings(mut app) }
+    if !app.settings_read { return }
     let data = std.json.encode(Preferences {
         dock: archived_dock(app), family: app.shell.family.clone(),
         replacements: app.shell.replacements.clone(), opened, archive, pinned: app.shell.pinned, font: app.shell.font, night: app.shell.theme.writing, left: app.shell.left,
@@ -62,12 +67,11 @@ priv fn preferences(mut app: Editor, save: bool) needs { Store } {
     if save { write_preferences(mut app, false); return }
     let pins_loaded = branch_pins(mut app, .ListPins, 0)
     let (ok, data) = request(.LoadPreferences, 0, .None, "")
+    // Launch and relogin read into a shell just built with the default rules and font.
+    app.settings_read = false
+    device_settings(mut app, ok, data)
     if !ok { load_shortcuts(mut app); return }
-    if (try std.json.decode<EditorFont>(data)) is .Ok(font) {
-        let _ = font_setting(mut app.shell, font.font, font.family)
-    }
     let .Ok(p) = try std.json.decode<Preferences>(data) else { load_shortcuts(mut app); return }
-    if valid_replacements(p.replacements) { app.shell.replacements = move p.replacements }
     restore_bindings(mut app.shell, p.bindings)
     load_shortcuts(mut app)
     if p.night && !app.shell.theme.configured { toggle_writing(mut app.shell) }
@@ -126,6 +130,8 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     if result.switched {
         let editing = app.space_intent != .Idle
         if !switch_workspace(mut app, result.jump, editing || result.openedFile != 0) { return false }
+        // Without a document jump, even a tabless switch must release the previous workspace.
+        if result.jump == 0 { collect_documents(mut app) }
         if editing { return resume_space_action(mut app, result.activatedItem) }
         if result.openedFile != 0 {
             let opened = shell_action(mut app, .OpenDocument, value_arg(result.openedFile), .None)
@@ -179,10 +185,14 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
 }
 
 priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> bool needs { Store } {
+    // One service request at a time. A failed reply would clear the switch's poll.
+    if app.relocation.is_some() {
+        app.shell.message = "다른 창에서 조직을 바꾸는 중입니다. 잠시 후 다시 시도하세요."
+        return false
+    }
     let requested: Option<PanelKind> = if op == .CreateWorkspace { .Some(.Workspace) } else { panel_kind(app.shell.sidebar) }
     let .Some(side) = requested else { return false }
     if !prepare_publication_request(mut app, side, op) { return false }
-    if panel_locked(mut app, side) { return false }
     let review = op == .PasteTransfer || op == .DropTransfer || is_transfer_op(op)
     let creates_space = op == .CreateWorkspace || op == .NewOrganization
     for parked in app.windows {
@@ -192,6 +202,16 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> 
         }
     }
     if side == .Search && op != .FindResult { return false }
+    // A pending request keeps its window, document, panel and lock. A later request,
+    // or the service's busy reply to it, would replace them. See poll_panel.
+    if app.panel_pending {
+        let asked = app.panel_owner == app.window && app.panel_document == app.shell.catalog.selected &&
+                    app.requested_panel == requested
+        // A read for another window, document or panel keeps no rows it did not ask for.
+        if op == .Idle && !asked { offer_reread(mut app.shell) }
+        if op != .Idle { app.shell.message = "진행 중인 요청을 먼저 완료해 주세요." }
+        return false
+    }
     let opening = op == .ActivateSpace || op == .PreviewItem || op == .Sync || creates_space || op == .OpenWorkspace || op == .OpenLink || op == .FollowLink || op == .FindResult
     if opening && all_tabs(app) >= 128 {
         app.shell.message = "열린 탭을 하나 닫아 주세요."
@@ -205,7 +225,9 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> 
             }
         }
     }
-    if side != .Publishing && !save_all(mut app) { return false }
+    // A read-only editor may need this account read to regain permission to save.
+    let retry = !app.writable && side == .Organizations && op == .Idle
+    if side != .Publishing && !retry && !save_all(mut app) { return false }
     if review || op == .PreviewItem || op == .ActivateSpace { report_edits(mut app) }
     if op == .TrashWorkspace || opening { preferences(mut app, true) }
     let item = target
@@ -218,9 +240,9 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> 
         if op != .AddComment && op != .AssignComment { item = parts[0].row }
         ranges = move parts
     }
+    let document = app.shell.catalog.selected
     let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item, text: text.clone(), ranges })
-    app.panel_origin = panel_origin(app, side, op)
-    let (ok, data) = request(.Panel, app.panel_origin.document, .None, query)
+    let (ok, data) = request(.Panel, document, .None, query)
     if !ok && side == .Publishing && op == .PublicationPeriod {
         app.shell.name_error = data
         return false
@@ -228,7 +250,8 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> 
     if op != .ActivateSpace { app.space_intent = .Idle }
     app.opening_preview = op == .PreviewItem
     app.keep_explorer_focus = app.opening_preview
-    app.requested_panel = .Some(side)
+    app.requested_panel = requested
+    app.panel_document = document
     if side == .Publishing {
         app.shell.web_panel = .None
         if publication_input(app.shell.field) { dismiss_field(mut app.shell) }
@@ -244,20 +267,67 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str) -> 
     status
 }
 
+// A link or workspace choice can also learn about an access change.
+// Mark sibling scopes before any window consumes the service's change flag.
+// A switch reads its new catalog through the ordinary adoption path.
+priv fn apply_panel_access(mut app: Editor, side: PanelKind, data: str) needs { Store } {
+    if side != .Workspace && side != .Organizations { return }
+    let .Ok(reply) = try std.json.decode<PanelState>(data) else { return }
+    if reply.switched || reply.refreshAccess || (side == .Organizations && !reply.pending) {
+        for w in mut app.windows { forget_organization_rows(mut w.shell) }
+        if side == .Workspace { forget_organization_rows(mut app.shell) }
+    }
+    if side != .Organizations && !reply.refreshAccess { return }
+    refresh_window_access(mut app, reply.refreshAccess && !reply.switched)
+}
+
+priv fn refresh_window_access(mut app: Editor, immediate: bool) needs { Store } {
+    app.catalog_stale = true
+    mark_scopes_stale(mut app)
+    if immediate {
+        reload_catalog(mut app)
+        if app.catalog_stale { app.writable = false }
+    }
+}
+
+// Only the window that asked polls, with the document and panel it asked with,
+// until the last step answers. A window now showing another document collects
+// the reply, so the service frees its worker, but shows none of its rows.
 priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
+    if app.relocation.is_some() { return poll_relocation(mut app) }
+    assert app.panel_pending
+    if app.panel_owner != app.window { return false }
     let .Some(side) = app.requested_panel else { return false }
     if side == .Publishing { return poll_publication(mut app) }
-    let (ok, data) = request(.PollPanel, panel_poll_document(app, side), .Panel(side), "")
-    if panel_waiting(side, ok, data) { return false }
-    if discard_other_panel(mut app, side) { return true }
-    if app.requested_panel == panel_kind(app.shell.sidebar) || app.switching { return update_panel(mut app, ok, data) }
+    let document = app.panel_document
+    let (ok, data) = request(.PollPanel, document, .Panel(side), "")
+    if ok && data.is_empty() { return false }
+    if ok { apply_panel_access(mut app, side, data) }
+    let moved = document != app.shell.catalog.selected
+    if app.switching || (!moved && app.requested_panel == panel_kind(app.shell.sidebar)) { return update_panel(mut app, ok, data) }
     app.panel_pending = false
     if !ok { app.shell.message = data.clone(); return true }
     let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
+    app.panel_pending = result.pending
+    if result.pending { return false }
+    if moved {
+        if app.requested_panel == panel_kind(app.shell.sidebar) { offer_reread(mut app.shell) }
+        else if side == .Organizations { forget_organization_rows(mut app.shell) }
+        return true
+    }
     if result.switched || result.jump != 0 { return update_panel(mut app, ok, data) }
     if side == .Organizations { app.shell.organizations = move result.rows }
     else if side == .Inbox { app.shell.inbox = move result.rows }
     true
+}
+
+// Rows and action keys of another document, panel or window never show here.
+// The row reads this panel again (op 146) once the pending request answered.
+priv fn offer_reread(mut s: Shell) {
+    s.rows = [PanelRow { title: "다시 읽기", op: .Refresh }]
+    s.offset = 0
+    cache_tools(mut s)
+    assert s.sidebar != 4 || (s.organizations.len() == 1 && s.organizations[0].op == .Refresh)
 }
 
 priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, text: str) {

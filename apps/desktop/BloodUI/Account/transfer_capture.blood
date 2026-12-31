@@ -100,15 +100,13 @@ priv fn new_transfer_selection(b: Backend, query: PanelRequest) -> TransferSelec
     if query.command != .DropTransfer { fail invalid_entry() }
     let .Ok(drop) = try std.json.decode<SpaceDropRequest>(query.text) else { fail invalid_entry() }
     if drop.source == query.target || drop.items.is_empty() || drop.items.len() > 1024 { fail invalid_entry() }
+    // A drop never crosses the bound organization, even from another window.
+    for key in [drop.source, query.target] { org_check(b, b.spaces[space_index(b, key)?])? }
     let selection = TransferSelection {
         source: drop.source, target: query.target, moving: drop.moving, chose_folder: true, drop: query.text.clone()
     }
     // Capture both windows before authorization can replace an inactive preview.
-    if drop.source != b.active {
-        for item in drop.items {
-            selection.preview.insert(item.id, preview_snapshot(b, drop.source, drop.window, item.id)?)
-        }
-    }
+    if drop.source != b.active { selection.preview = drop_source_snapshots(b, drop, query.text)? }
     if drop.folder != 0 && query.target != b.active {
         selection.preview.insert(drop.folder, preview_snapshot(b, query.target, query.window, drop.folder)?)
     }

@@ -61,6 +61,18 @@ HGInputView *pollTarget(HGInputView *source) {
     return primary;
 }
 
+// The key window saves its own edits under its own binding, also while the
+// timer polls the window of a pending organization switch.
+HGInputView *autosaveTarget(HGInputView *source) {
+    HGInputView *polled = pollTarget(source);
+    if (!primary || !detached.count || polled.sessionHandle != primary.sessionHandle) return polled;
+    if (primary.window.keyWindow) return primary;
+    for (HGWorkspaceWindow *child in detached.allValues) {
+        if (child.window.keyWindow) return child.view;
+    }
+    return polled;
+}
+
 BOOL flushWorkspaceWindows(void) {
     for (HGWorkspaceWindow *child in detached.allValues) {
         if (![child.view flushEdits]) return NO;
@@ -120,7 +132,10 @@ void syncWorkspaceWindows(HGInputView *source, HGAction op) {
     uint64_t handle = source.sessionHandle;
     uint64_t target = hg_query(handle, HGWindowTarget);
     if (target == UINT64_MAX && !detached.count) return;
-    if (source.handle && source.hasMarkedText) return;
+    if (source.handle) {
+        if (source.hasMarkedText) return;
+        if (target == UINT64_MAX && !hg_refresh_peers(handle, op)) return;
+    }
     if (op == HGBlink || op == HGResize || op == HGScroll || op == HGDrag) return;
     refreshing = YES;
     if (target != UINT64_MAX) {
@@ -135,7 +150,8 @@ void syncWorkspaceWindows(HGInputView *source, HGAction op) {
             child.removing = YES;
             [child.window close];
             [primary.window makeKeyAndOrderFront:nil];
-        } else if (!hg_query(handle,HGTabCount) && !hg_query(handle,HGField)) {
+        } else if (!hg_query(handle,HGTabCount) && !hg_query(handle,HGField) && !hg_query(handle,HGKeepsEmptyWindow)) {
+            // A window that chose its organization stays open, even for an empty one.
             [child.window performClose:nil];
         } else if (child.view != source) {
             refreshView(child.view);

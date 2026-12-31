@@ -126,9 +126,45 @@ static void stopApplicationLoop(NSApplication *app) {
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return YES; }
 
+// Each window saves only its own organization's documents, so a window's
+// flush may pass over text another layout holds. Once every window has
+// saved, text still unsaved, a composition or a write in flight refuses
+// quitting like logout does. The window that shows the text comes forward;
+// text no window shows may only be dropped by an explicit choice.
+- (BOOL)keepsUnsavedEdits {
+    uint64_t session = _view.sessionHandle;
+    HGQuitState blocker = session ? hg_query(session, HGQuitBlocker) : HGQuitReady;
+    if (blocker != HGQuitSaving && blocker != HGQuitUnsaved) return NO;
+    uint64_t owner = hg_query(session, HGUnsavedWindow);
+    // Only text no real window holds may be dropped; a window that AppKit
+    // fails to find still owns its text, so quitting stops instead.
+    BOOL discardable = blocker == HGQuitUnsaved && owner == UINT64_MAX;
+    BOOL shown = NO;
+    for (NSWindow *window in NSApp.windows) {
+        if (owner == UINT64_MAX) break;
+        if (![window.initialFirstResponder isKindOfClass:HGInputView.class]) continue;
+        HGInputView *candidate = (HGInputView *)window.initialFirstResponder;
+        if (candidate.sessionHandle != session || candidate.workspaceID != owner) continue;
+        [window makeKeyAndOrderFront:nil];
+        shown = YES;
+        break;
+    }
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"저장하지 않은 변경이 남아 있어 종료하지 않았습니다.";
+    if (blocker == HGQuitSaving) alert.informativeText = @"변경을 저장하는 중입니다. 잠시 후 다시 종료하세요.";
+    else if (shown) alert.informativeText = @"이 창에서 입력 중인 글자를 확정하거나, 저장할 수 없는 문서를 사본으로 내보내거나 변경을 버린 뒤 다시 종료하세요.";
+    else if (!discardable) alert.informativeText = @"변경이 있는 창을 앞으로 가져오지 못했습니다. 윈도우 메뉴에서 그 창을 찾아 변경을 처리한 뒤 다시 종료하세요.";
+    else alert.informativeText = @"열린 창에 표시되지 않은 변경입니다. 다른 조직에 남겨 둔 배치라면 그 조직으로 돌아가 처리하세요. 버린 변경은 되돌릴 수 없습니다.";
+    [alert addButtonWithTitle:@"계속 편집"];
+    if (discardable) [alert addButtonWithTitle:@"변경을 버리고 종료"].hasDestructiveAction = YES;
+    NSModalResponse reply = [alert runModal];
+    return !(discardable && reply == NSAlertSecondButtonReturn);
+}
+
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     // Return through hg_main so Blood releases the editor before process exit.
     if (!flushWorkspaceWindows() || !flushFileWindows() || ![_view flushEdits]) return NSTerminateCancel;
+    if ([self keepsUnsavedEdits]) return NSTerminateCancel;
 #ifdef R6_RELEASE
     if (requestedServer && (!canSwitchUpdateServer() || !dp_choose_server(requestedServer))) {
         NSAlert *alert = [NSAlert new];

@@ -1,8 +1,9 @@
 namespace outline
 
-priv fn validate_workspace_action(b: Backend, cmd: CommandOp, target: u64, name: str) -> bool needs { Disk } {
+priv fn validate_workspace_action(b: Backend, cmd: CommandOp, target: u64, name: str, document: u64 = 12)
+    -> bool needs { Disk } {
     let query = PanelRequest { window: 0, panel: .Workspace, command: cmd, target, text: name.clone(), ranges: [] }
-    (try admin_validate(b, 12, query)) is .Ok(_)
+    (try admin_validate(b, document, query)) is .Ok(_)
 }
 
 priv fn creation_menu(mut b: Backend, document: u64) -> Vec<PanelRow> fails { Issue } {
@@ -75,5 +76,63 @@ priv fn check_workspace_actions() needs { Disk, RankEntropy } fails { Issue } {
 test "workspace actions bind organization permissions, document and current server revision" {
     provide { Disk, RankEntropy } {
         if (try check_workspace_actions()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+// Both windows have no selected document. The account administers both
+// organizations, so only the window binding distinguishes their action keys.
+priv fn check_bound_workspace_actions() needs { Disk, RankEntropy } fails { Issue } {
+    let left = AccountOrganization { id: uuid(), name: "기획", role: "admin" }
+    let right = AccountOrganization { id: uuid(), name: "개발", role: "admin" }
+    let b = Backend { api: AccountAPI { user: uuid() }, phase: "ready" }
+    b.profile.organizations = [left.clone(), right.clone()]
+    for group in b.profile.organizations.clone() {
+        let remote = AccountWorkspace { id: uuid(), org: group.id.clone(), name: "${group.name} 공간",
+            published: true, migrate: false, manage: .Some(true), revision: .Some(3) }
+        let old = remote.clone()
+        old.id = uuid()
+        old.name = "${group.name} 보관"
+        old.deleted = .Some(true)
+        b.trash.push(move old)
+        let key = issue_id(mut b)
+        b.spaces.push(Workspace { id: uuid(), name: remote.name.clone(), root: "", db: 0,
+            key, org: group.id.clone(), remote: remote.id.clone() })
+        b.available.push(move remote)
+    }
+    let .Ok(empty) = try std.json.decode<PanelState>(admin_rows(mut b, 0)) else { fail invalid_entry() }
+    assert empty.rows.len() == 2 && empty.rows[0].op == .RefreshWorkspaces && b.admin.actions.is_empty()
+    assert empty.rows[1].title == choose_org_issue().message && empty.rows[1].op == .Idle
+    assert empty.rows[1].a == .None && empty.rows[1].b == .None
+    for i in 0..b.spaces.len() {
+        b.active = b.spaces[i].key
+        let .Ok(menu) = try std.json.decode<PanelState>(admin_rows(mut b, 0)) else { fail invalid_entry() }
+        let other = b.profile.organizations[1 - i].name.clone()
+        let count = 0u64
+        assert b.admin.actions.len() == 4
+        for row in menu.rows {
+            assert !row.title.contains(other) && !row.detail.contains(other)
+            let text = match row.op {
+                .CreateWorkspace | .RenameWorkspace => "새 이름"
+                .TrashWorkspace => "아카이브"
+                .RestoreWorkspace => "복원"
+                _ => ""
+            }
+            if text.is_empty() { continue }
+            count += 1
+            let key = arg_value(row.a)
+            assert validate_workspace_action(b, row.op, key, text, 0)
+            b.active = b.spaces[1 - i].key
+            assert !validate_workspace_action(b, row.op, key, text, 0)
+            b.active = 0
+            assert !validate_workspace_action(b, row.op, key, text, 0)
+            b.active = b.spaces[i].key
+        }
+        assert count == 4
+    }
+}
+
+test "workspace management lists and accepts actions only in the window's organization" {
+    provide { Disk, RankEntropy } {
+        if (try check_bound_workspace_actions()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }

@@ -8,6 +8,8 @@ priv struct WorkspaceForm {
     owner: u64 = 0
     document: u64 = 0
     space: u64 = 0
+    // The window organization the form was opened for. Zero without choices.
+    organization: u64 = 0
 }
 
 priv fn workspace_bounds(s: Shell, width: f64, height: f64) -> Box {

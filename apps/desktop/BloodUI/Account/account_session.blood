@@ -90,9 +90,12 @@ priv fn clear_account_session(mut b: Backend, keep_user: bool) needs { Workers, 
 }
 
 priv fn account_expire(mut b: Backend, keep_user: bool) needs { Workers, AuthHost } {
+    // Another window may have an unsaved buffer even after access loss closed
+    // its store. Keep that user's login restriction until the editor releases it.
+    let keep = keep_user || !b.documents.is_empty() || !b.editing.is_empty()
     remember_user(b.api, "")
-    clear_account_session(mut b, keep_user)
-    let title = if keep_user && !b.api.local { "세션이 만료되었습니다. 같은 Google 계정으로 다시 로그인하세요." }
+    clear_account_session(mut b, keep)
+    let title = if keep && !b.api.local { "세션이 만료되었습니다. 같은 Google 계정으로 다시 로그인하세요." }
                 else { "세션이 만료되었습니다. 다시 로그인하세요." }
     show_account_prompt(mut b, title)
 }

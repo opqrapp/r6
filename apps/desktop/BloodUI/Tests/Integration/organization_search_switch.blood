@@ -1,0 +1,107 @@
+namespace outline
+
+// The service may finish an organization choice (op 753) that its window then
+// fails to install, for example when the first document does not open. The
+// window binds back (op 752) and still opens its results, also with the search
+// tool closed for ⌘G. Only an installed choice ends that window's search (op 52),
+// also in an empty organization. Other workspace opens end it at once, as before,
+// and another window's search always stays.
+
+@derive(Copy)
+priv struct SearchSwitchKeys { home: u64, plan: u64, notes: u64, mine: u64, ours: u64, vacant: u64, doc: u64 }
+
+// Window 1 searches the bound organization. Its ticket stays until op 52.
+priv fn switch_search(mut b: Backend, doc: u64) -> u64
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let options = std.json.encode(SearchOptions { term: "문서" })
+    let ticket = find_number(call_desktop(mut b, .StartSearch, 1, .Value(doc), options)?)?
+    let deadline = FindText.clock() + 4_000_000_000
+    let raw = ""
+    while raw.is_empty() && FindText.clock() < deadline { raw = call_desktop(mut b, .PollSearch, 1, .Value(ticket))? }
+    let .Ok(found) = try std.json.decode<SearchPage>(raw) else { fail worker_error() }
+    assert !found.rows.is_empty() && !found.pending
+    ticket
+}
+
+priv fn search_ticket_kept(b: Backend, ticket: u64) -> bool { (try find_session(b.finding, ticket, b.access_revision)).is_ok() }
+
+// The window could not install the choice: it binds its home workspace again
+// and opens its first result there.
+priv fn opens_after_failure(mut b: Backend, k: SearchSwitchKeys, ticket: u64) -> bool
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "${k.doc}")? == "1" && b.active == k.home
+    let query = PanelRequest { window: 1, panel: .Search, command: .FindResult, target: ticket, text: "0", ranges: [] }
+    let reply = call_desktop(mut b, .Panel, k.doc, .None, std.json.encode(query))?
+    let .Ok(opened) = try std.json.decode<PanelState>(reply) else { fail invalid_entry() }
+    !opened.switched && opened.jump == k.doc
+}
+
+priv fn check_search_switch(mut b: Backend, k: SearchSwitchKeys)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let other = FindSession { window: 9, ticket: 77, revision: b.access_revision, origin: k.home, options: SearchOptions { term: "문서" } }
+    begin_find_session(mut b.finding, move other)?
+    let ticket = switch_search(mut b, k.doc)?
+    assert window_choice(mut b, 1, k.ours, k.notes)?.switched && b.active == k.notes && search_ticket_kept(b, ticket)
+    assert opens_after_failure(mut b, k, ticket)?
+    // ⌘G keeps a closed search tool's ticket. A failed empty organization keeps it too.
+    let _ = call_desktop(mut b, .CancelSearch, 1, .Cancel(.ClosePanel))?
+    assert search_ticket_kept(b, ticket)
+    assert window_choice(mut b, 1, k.vacant, 0)?.switched && b.active == 0 && search_ticket_kept(b, ticket)
+    assert opens_after_failure(mut b, k, ticket)?
+    // Installing the empty organization ends this window's search only.
+    assert window_choice(mut b, 1, k.vacant, 0)?.switched && b.active == 0
+    assert call_desktop(mut b, .BindWindow, k.vacant, .None, "0")? == "0" && call_desktop(mut b, .CancelSearch, 1, .Cancel(.Clear))?.is_empty()
+    assert !search_ticket_kept(b, ticket) && search_ticket_kept(b, 77)
+    // Installing a workspace of another organization does the same.
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "${k.doc}")? == "1"
+    let next = switch_search(mut b, k.doc)?
+    assert window_choice(mut b, 1, k.ours, k.notes)?.switched && search_ticket_kept(b, next)
+    assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.notes), "0")? == "1" && call_desktop(mut b, .CancelSearch, 1, .Cancel(.Clear))?.is_empty()
+    assert !search_ticket_kept(b, next) && search_ticket_kept(b, 77)
+    // Opening another workspace of the organization (op 162) still ends it at once.
+    let last = switch_search(mut b, 0)?
+    assert admin_request_offline(mut b, k.plan)?.switched && b.active == k.plan
+    assert !search_ticket_kept(b, last) && search_ticket_kept(b, 77)
+}
+
+priv fn exercise_organization_search_switch()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let team = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
+    let empty = AccountOrganization { id: uuid(), name: "빈 조직", role: "admin" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                   organizations: [personal.clone(), team.clone(), empty.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let plan = AccountWorkspace { id: uuid(), name: "팀 계획", org: team.id.clone(), published: true, migrate: false }
+    let notes = AccountWorkspace { id: uuid(), name: "팀 기록", org: team.id.clone(), published: true, migrate: false }
+    window_package(mut b, home, "홈 문서")?
+    window_package(mut b, plan, "계획 문서")?
+    window_package(mut b, notes, "기록 문서")?
+    b.available = [home.clone(), plan.clone(), notes.clone()]
+    rebuild_choices(mut b)?
+    let start = primary_key(b)
+    activate_choice(mut b, start)?
+    let doc = named_item(call_desktop(mut b, .Catalog)?, "홈 문서")?.id
+    let _ = call_desktop(mut b, .OpenDocument, doc)?
+    let k = SearchSwitchKeys { home: remote_key(b, home.id)?, plan: remote_key(b, plan.id)?, notes: remote_key(b, notes.id)?,
+                               mine: space_handle(mut b, personal.id), ours: space_handle(mut b, team.id),
+                               vacant: space_handle(mut b, empty.id), doc }
+    assert k.home == start && doc != 0
+    check_search_switch(mut b, k)?
+}
+
+test "an organization choice keeps the window's search until the window installs it" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_organization_search_switch()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

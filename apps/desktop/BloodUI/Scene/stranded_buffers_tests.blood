@@ -1,0 +1,179 @@
+namespace outline
+
+// The window shows documents 2, 5 and 3 in one pane, and 3 is selected.
+// Access to 2 and 5 was revoked after both were edited: the catalog no longer
+// lists them, their buffers stay unsaved and the window lost its binding, so
+// nothing can be written. Unit builds abort on any service call, so each save
+// below is refused, or finds nothing to write, before a request is sent.
+priv fn stranded_app() -> Editor {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    app.shell.catalog.entries.push(Entry { id: 5, parent: 0, kind: 1, name: "회의록" })
+    assert open_tab(mut app.shell, 5, 1, false) && open_tab(mut app.shell, 3, 1, false)
+    app.docs.push(Buffer { id: 2, input: ready_input("오늘 할 일") })
+    app.docs.push(Buffer { id: 5, input: ready_input("회의록") })
+    app.docs.push(Buffer { id: 3, input: ready_input("읽을 책") })
+    app.docs[1].input.version = 1
+    app.docs[2].input.version = 1
+    let k = app.shell.catalog.entries.len()
+    while k > 0 {
+        k -= 1
+        let id = app.shell.catalog.entries[k].id
+        if id == 2 || id == 5 { let _ = app.shell.catalog.entries.try_remove(k) }
+    }
+    app.unbound = true
+    app.writable = false
+    assert stranded(app, app.docs[1]) && stranded(app, app.docs[2]) && !stranded(app, app.docs[3])
+    assert app.shell.catalog.selected == 3 && tab_count(app.shell) == 3
+    app
+}
+
+test "unsaved tabs of a revoked document are reached again, exported and offered a discard without saving" {
+    provide { Store, GlyphMeasure } {
+        let app = stranded_app()
+        let revoked = local_tab(app.shell, 2)
+        let other = local_tab(app.shell, 5)
+        assert revoked != 0 && other != 0
+        // A full save still refuses the revoked buffer. It used to hold every tab switch.
+        assert !save_all(mut app) && app.docs[1].save_failed
+        assert run_command(mut app, .SelectTab, .Value(revoked), .None, "")
+        assert app.shell.catalog.selected == 2 && current_tab(app.shell) == revoked
+        assert pending(app.docs[1]) && app.docs[1].saved == 0 && pending(app.docs[2])
+        assert run_command(mut app, .ExportOutline, .None, .None, "") && app.effect == .ExportOutline && app.payload.contains("오늘 할 일")
+        // Every other unsaved tab is reached by its strip and by cycling.
+        assert run_command(mut app, .SelectTab, .Value(other), .None, "") && app.shell.catalog.selected == 5
+        assert run_command(mut app, .NextTab, .TabOrder, .None, "") && app.shell.catalog.selected == 3
+        assert run_command(mut app, .NextTab, .TabOrder, .None, "") && app.shell.catalog.selected == 2
+        // Discarding asks for the confirmation word on this document only.
+        assert run_command(mut app, .ReloadFile, .None, .None, "") && app.shell.field == .ReloadFile && app.shell.target == 2
+        assert pending(app.docs[1]) && pending(app.docs[2]) && tab_count(app.shell) == 3
+    }
+}
+
+test "a failed save of a listed document still holds tab selection and closing a revoked tab" {
+    provide { Store, GlyphMeasure } {
+        let app = stranded_app()
+        let revoked = local_tab(app.shell, 2)
+        // Document 3 is still listed. Its refused save keeps the window where it is.
+        app.docs[3].input.version = 1
+        assert !run_command(mut app, .SelectTab, .Value(revoked), .None, "")
+        assert app.docs[3].save_failed && app.shell.catalog.selected == 3 && current_tab(app.shell) != revoked
+        app.docs[3].saved = 1
+        // Closing a revoked tab without the explicit discard would hide its unsaved text.
+        assert !run_command(mut app, .CloseTab, .Value(revoked), .None, "") && tab_location(app.shell, revoked).is_some()
+        assert pending(app.docs[1]) && app.docs[1].saved == 0
+    }
+}
+
+test "a revoked section exports its own rows while a clean listed one is reopened whole first" {
+    provide { Store, GlyphMeasure } {
+        let app = stranded_app()
+        app.docs[3].section = true
+        assert !run_command(mut app, .ExportOutline, .None, .None, "") && app.effect == .Idle
+        assert app.shell.message == "전체 문서로 전환한 뒤 내보내세요."
+        app.docs[1].section = true
+        let revoked = local_tab(app.shell, 2)
+        assert run_command(mut app, .SelectTab, .Value(revoked), .None, "")
+        assert run_command(mut app, .ExportOutline, .None, .None, "") && app.effect == .ExportOutline && app.payload.contains("오늘 할 일")
+        assert app.shell.message == "현재 구간만 내보냅니다." && pending(app.docs[1])
+    }
+}
+
+test "a viewer can return to an unsaved tab after verification and export the full buffer or section" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for section in [false, true] {
+            let app = organization_app()
+            app.shell.catalog.account = "viewer@example.invalid"
+            app.shell.catalog.badge = AccountBadge { key: "viewer", name: "파도", initial: "파" }
+            app.docs.push(Buffer { id: 2, input: ready_input("저장 전 문장"), section })
+            app.docs.push(Buffer { id: 3, input: ready_input("읽을 책") })
+            app.docs[1].input.version = 1
+            let first = current_tab(app.shell)
+            assert open_tab(mut app.shell, 3, 1, false)
+            let second = current_tab(app.shell)
+            assert select_tab(mut app.shell, first)
+            let held = app.shell.catalog.clone()
+            held.heldDocuments = .Some([2, 3])
+            held.entries.clear()
+            assert apply_catalog(mut app, std.json.encode(held), false, false, true)
+            assert !app.writable && run_command(mut app, .SelectTab, value_arg(second), .None, "")
+            assert app.shell.catalog.selected == 3 && pending(app.docs[1])
+
+            let viewer = app.shell.catalog.clone()
+            viewer.heldDocuments = .None
+            viewer.readOnly = true
+            assert apply_catalog(mut app, std.json.encode(viewer), false, false, true)
+            assert !app.writable && tab_access_ready(app.shell) && !stranded(app, app.docs[1])
+            expect_store(.LoadPreferences, 0, .None, "")
+            assert run_command(mut app, .SelectTab, value_arg(first), .None, "")
+            assert StoreScript.finish() == 0 && app.shell.catalog.selected == 2
+            assert run_command(mut app, .ExportOutline, .None, .None, "")
+            assert app.effect == .ExportOutline && app.payload.contains("저장 전 문장")
+            if section { assert app.shell.message == "현재 구간만 내보냅니다." }
+            assert pending(app.docs[1]) && !app.docs[1].save_failed
+            assert !run_command(mut app, .Save, .None, .None, "")
+            assert !run_command(mut app, .CloseTab, value_arg(first), .None, "")
+            assert current_tab(app.shell) == first && tab_count(app.shell) == 2 && quit_blocker(app) == 2
+            assert account_page(mut app.shell, .AccountMenu) && account_page(mut app.shell, .ConfirmLogout)
+            assert !logout_account(mut app) && current_account(app.shell)
+            close_account(mut app.shell, false)
+            assert run_command(mut app, .ReloadFile, .None, .None, "") && app.shell.target == 2
+            app.docs[0].input = field_input("취소")
+            assert !submit_field(mut app) && pending(app.docs[1]) && tab_count(app.shell) == 2
+        }
+    }
+}
+
+test "an unbound catalog cannot use a previous viewer grant to bypass a failed save" {
+    provide { Store, GlyphMeasure } {
+        let app = stranded_app()
+        app.shell.catalog.readOnly = true
+        app.docs[3].input.version = 1
+        app.docs[3].section = true
+        assert !save_before_shell_action(mut app, .FocusPane) && app.docs[3].save_failed
+        assert !run_command(mut app, .ExportOutline, .None, .None, "") && app.effect == .Idle
+        assert pending(app.docs[3]) && app.shell.catalog.selected == 3
+    }
+}
+
+test "a writable workspace cannot edit an unlisted tab before polling and rechecks access on return" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = stranded_app()
+        app.unbound = false
+        app.writable = true
+        app.shell.catalog.activeOrganization = 8
+        app.shell.catalog.activeSpace = 11
+        app.shell.catalog.organizationChoices = organization_choices()
+        let listed = current_tab(app.shell)
+        let revoked = local_tab(app.shell, 2)
+        let insert = Event { op: .Insert, a: 0, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert run_command(mut app, .SelectTab, value_arg(revoked), .None, "")
+        reflow(mut app)
+        assert app.active == 1 && !app.writable && !tab_access_ready(app.shell)
+        assert !dispatch(mut app, insert, "새") && app.docs[1].input.version == 1
+        assert run_command(mut app, .ExportOutline, .None, .None, "") && app.payload.contains("오늘 할 일")
+        expect_store(.BindWindow, 8, .Value(11), "3")
+        reply_store("1")
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert run_command(mut app, .SelectTab, value_arg(listed), .None, "")
+        reflow(mut app)
+        assert app.active == 3 && app.writable && tab_access_ready(app.shell)
+        assert dispatch(mut app, insert, "새") && pending(app.docs[3])
+        assert pending(app.docs[1]) && app.docs[1].saved == 0 && StoreScript.finish() == 0
+    }
+}
+
+test "empty selections and standalone files do not require a catalog entry" {
+    let s = shell_fixture()
+    s.catalog.entries.clear()
+    assert !tab_access_ready(s)
+    s.file = true
+    assert tab_access_ready(s)
+    s.file = false
+    s.catalog.selected = 0
+    assert tab_access_ready(s)
+}

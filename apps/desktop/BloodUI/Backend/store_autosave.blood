@@ -69,7 +69,8 @@ priv fn collect_save(mut b: Backend, handle: u64, wait: bool) -> str needs { Wor
     let .Ok(reply) = try std.json.decode<SaveReply>(value) else { fail worker_error() }
     if reply.error is .Some(issue) { fail issue.clone() }
     let .Some(open) = b.documents.get_view(handle) else { fail revision_conflict() }
-    if b.active != completed.space || (b.versions.lookup(handle) ?? 0) != completed.version ||
+    // Another window may be bound now. The write belongs to its own document and store.
+    if space_for(b, handle) != completed.space || (b.versions.lookup(handle) ?? 0) != completed.version ||
        open.revision != completed.document.revision { fail revision_conflict() }
     b.sync.typing = TypingSession { space: completed.space, handle, version: completed.version,
                                     revision: reply.revision, owner: move reply.owner }

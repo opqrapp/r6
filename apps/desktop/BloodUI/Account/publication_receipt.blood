@@ -18,7 +18,10 @@ priv fn publication_write_result(mut b: Backend, document: u64, move result: Org
     if !publication_receipt_owner(b, target) { return remote_rows([]) }
     if result.error is .Some(issue) {
         let receipt = publication_receipt(target, issue.message)
-        if issue.code == 401 { account_expire(mut b, b.selected != 0) }
+        if issue.code == 401 {
+            stop_jobs(mut b)
+            account_expire(mut b, b.selected != 0)
+        }
         return receipt
     }
     let .Some(reply) = result.publication else { return publication_receipt(target, publication_uncertain().message) }

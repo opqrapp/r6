@@ -38,6 +38,8 @@ priv struct OrganizationResult {
     actions: Vec<OrganizationAction> = []
     error: Option<Issue> = .None
     profile: Option<AccountProfile> = .None
+    // The latest profile, with a workspace list only if refreshed.
+    library: Option<LibraryReply> = .None
     invitations: Option<u64> = .None
     created: Option<AccountOrganization> = .None
     publication: Option<PublicationReply> = .None
@@ -168,13 +170,40 @@ priv fn organization_action(key: u64, task: OrganizationTask, action: Organizati
     fail invalid_account()
 }
 
+// A fresh profile travels with the workspace list, so a new membership arrives
+// with its workspaces. A failed list read still returns the profile.
+priv fn organization_library(api: AccountAPI) -> Option<LibraryReply> needs { HTTP } fails { Issue } {
+    match try account_me(api) {
+        .Ok(profile) => .Some(organization_list(api, profile)?)
+        .Err(issue) => {
+            if issue.code == 401 { fail issue.clone() }
+            .None
+        }
+    }
+}
+
+priv fn organization_list(api: AccountAPI, profile: AccountProfile) -> LibraryReply needs { HTTP } fails { Issue } {
+    let list = LibraryReply {}
+    if (try library_refresh_list(api, mut list, profile.clone())) is .Err(issue) {
+        if issue.code == 401 { fail issue.clone() }
+        // Discard incomplete lists, but keep the last successful membership check.
+        return LibraryReply { profile: .Some(profile.clone()) }
+    }
+    list
+}
+
 priv fn run_organization_task(key: u64, task: OrganizationTask) -> OrganizationResult
         needs { HTTP, Workers, AuthHost } fails { Issue } {
     require_organization(key)?
     if task.query.panel == .Organizations {
-        if task.query.command == .Idle { return organization_directory(key, task.api)? }
-        let .Some(action) = task.action else { fail account_http_failure(404, []) }
-        return organization_action(key, task, action)?
+        let result = OrganizationResult {}
+        if task.query.command == .Idle { result = organization_directory(key, task.api)? }
+        else {
+            let .Some(action) = task.action else { fail account_http_failure(404, []) }
+            result = organization_action(key, task, action)?
+        }
+        if result.profile.is_some() && !worker_cancelled(key) { result.library = organization_library(task.api)? }
+        return result
     }
     if task.query.panel == .Sharing { return sharing_panel(key, task)? }
     if task.query.panel == .Publishing { return publication_job(task)? }

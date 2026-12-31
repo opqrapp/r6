@@ -18,6 +18,7 @@ priv fn editing_ids(app: Editor) -> Vec<u64> {
     if app.row_drag.is_some() { ids.push(app.shell.catalog.selected) }
     editing_field(mut ids, app.shell)
     for saved in app.windows { editing_field(mut ids, saved.shell) }
+    for stash in app.stashes { editing_field(mut ids, stash.shell) }
     ids
 }
 

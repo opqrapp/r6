@@ -53,6 +53,15 @@ typedef NS_ENUM(uint64_t, HGQuery) {
     HGSectionDocument = 87,
     HGShortcutFocus = 88,
     HGArchivePending = 89,
+    HGUnsavedWindow = 90,
+    HGKeepsEmptyWindow = 91,
+    HGQuitBlocker = 92,
+};
+
+typedef NS_ENUM(uint64_t, HGQuitState) {
+    HGQuitReady = 0,
+    HGQuitSaving = 1,
+    HGQuitUnsaved = 2,
 };
 
 typedef NS_ENUM(uint64_t, HGAppearanceMode) {

@@ -35,7 +35,7 @@ priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandAr
         if !load_buffer(mut app, arg_value(a), false) { return false }
     }
     if is_tab_op(op) || op == .SelectTab || op == .MoveTab {
-        if !save_all(mut app) { return false }
+        if !save_before_shell_action(mut app, op) { return false }
         blur_field(mut app.shell)
     }
     if op == .CloseTab || op == .ClosePane {
@@ -91,6 +91,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         if op == .Dismiss { return account_action(mut app, .AccountBack) }
     }
     if op != .Setting && app.shell.account_menu != 0 { close_account(mut app.shell, true) }
+    if op == .OrganizationMenu || op == .ChooseOrganization { return organization_command(mut app, op, arg_value(a)) }
     if decode_document_find(document_finding(app.shell), op, a, b) is .Some(command) {
         return document_find_action(mut app, command)
     }
@@ -351,11 +352,13 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         }
         .ExportOutline => {
             let .Some(i) = selected_index(app) else { return false }
-            if app.docs[i].section {
+            let rescue = stranded(app, app.docs[i]) || (pending(app.docs[i]) && read_only_workspace(app))
+            if app.docs[i].section && !rescue {
                 app.shell.message = "전체 문서로 전환한 뒤 내보내세요."
                 return false
             }
             let data = export_document(app.docs[i])
+            if app.docs[i].section { app.shell.message = "현재 구간만 내보냅니다." }
             if !app.docs[i].tokens.is_empty() { app.shell.message = "사본에서 문서 링크와 첨부는 이름으로 표시됩니다." }
             if data.is_empty() { app.shell.message = "내용 또는 첨부 이름을 확인할 수 없습니다."; return false }
             set_effect(mut app, .ExportOutline, data)
@@ -377,6 +380,9 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
             let target = refresh_target(app.shell, a)
             if target == .Publishing { return panel_action(mut app, .Refresh, 0, "") }
             if target != .None && target != .Spaces { return false }
+            if target == .None && !app.writable && panel_kind(app.shell.sidebar) == .Some(.Organizations) {
+                return panel_action(mut app, .Idle, 0, "")
+            }
             if !save_all(mut app) { return false }
             let (ok, data) = request(.Catalog, 0, .None, "")
             if !ok { return false }

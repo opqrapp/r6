@@ -85,7 +85,9 @@ priv fn preview_document(mut app: Editor, doc: u64, permanent: bool) -> bool nee
         if permanent { pin_preview(mut app.shell, id) }
         return select_tab(mut app.shell, id)
     }
+    // Links and search results never move focus to another organization's window.
     for j in 0..app.windows.len() {
+        if window_organization(app.windows[j]) != app.shell.catalog.activeOrganization { continue }
         let existing = local_tab(app.windows[j].shell, doc)
         if existing == 0 { continue }
         if permanent { pin_preview(mut app.windows[j].shell, existing) }
@@ -125,7 +127,7 @@ pub fn drop_tab(h: u64, tab: u64, dest: u64, x: f64, y: f64) -> bool needs { Sto
         app.grip = .None
         app.shell.pane_hint = .None
         if !app.ready || app.locked || app.shell.file || app.switching ||
-           tab_location(app.shell, tab).is_none() { return false }
+           tab_location(app.shell, tab).is_none() || !same_organization(app, dest) { return false }
         let source = app.window
         if !show_window(mut app, dest) { return false }
         let plan = tab_plan(app.shell, app.width, app.height, tab, dest != source, x, y)

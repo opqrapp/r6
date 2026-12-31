@@ -46,6 +46,10 @@ priv fn command_sync(mut b: Backend, retry: bool)
         }
         return
     }
+    if b.phase == "ready" && role_pending(b) {
+        if retry { refresh_catalog(mut b)?; return }
+        fail pending_role_issue()
+    }
     let space = current_space(b)?
     if sync_binding(space.db)?.is_none() { fail Issue { message: "이 워크스페이스는 이 Mac에만 저장됩니다." } }
     discussion_stop(mut b)
@@ -73,17 +77,42 @@ priv fn poll_backend(mut b: Backend)
     let offline = b.offline
     poll_library(mut b)?
     if b.phase != "ready" { return }
-    if offline && !b.offline { let key = b.active; sync_start(mut b, key)? }
+    if offline && !b.offline && b.active != 0 { let key = b.active; sync_start(mut b, key)? }
     sync_poll(mut b)?
+    if role_pending(b) {
+        b.sync.status = pending_role_issue().message
+        return
+    }
     private_poll(mut b)?
     discussion_poll(mut b)?
+}
+
+// Sync or comments name the one workspace they lost (403 or 404). Close only
+// that one so windows of other workspaces keep working. Anything else locks.
+priv fn deny_access(mut b: Backend) needs { Disk, SQLite, Workers, Defaults } {
+    let revoked = b.revoked
+    b.revoked = 0
+    if revoked != 0 && (try revoke_space(mut b, revoked)) is .Ok(_) { return }
+    b.message = "워크스페이스 접근 권한을 다시 확인해 주세요."
+    if (try space_index(b, revoked)) is .Ok(i) {
+        let _ = b.library.denied.insert(b.spaces[i].remote.clone())
+        if (try save_denied(b)) is .Err(error) { b.message.push(" ${error.message}") }
+    }
+    stop_jobs(mut b)
+    b.phase = "locked"
+    assert b.revoked == 0
 }
 
 priv fn stale_documents(b: Backend, selected: u64) -> (Vec<u64>, Option<bool>) needs { Disk, SQLite } fails { Issue } {
     let result = Vec.new<u64>()
     let personal: Option<bool> = .None
     for space in b.spaces {
-        if space.db == 0 { continue }
+        if space.db == 0 || b.library.pending_roles.contains(space.org) { continue }
+        // A parked workspace without tabs is checked again when its window is bound.
+        if space.key != b.active {
+            let open = for key in b.documents.keys_view() { if space_for(b, key) == space.key { break true } } else { false }
+            if !open { continue }
+        }
         if !space.server.is_empty() { check_copy(space, b.api.user)? }
         let entries = workspace_index(db_explorer_entries(space)?)
         for key in b.documents.keys_view() {
@@ -106,14 +135,7 @@ priv fn backend_state(mut b: Backend, selected: u64) -> str
             stop_jobs(mut b)
             account_expire(mut b, b.selected != 0)
         } else if issue.code == 403 || issue.code == 404 || b.revoked != 0 {
-            b.message = "워크스페이스 접근 권한을 다시 확인해 주세요."
-            if (try space_index(b, b.revoked)) is .Ok(i) {
-                let _ = b.library.denied.insert(b.spaces[i].remote.clone())
-                if (try save_denied(b)) is .Err(error) { b.message.push(" ${error.message}") }
-            }
-            b.revoked = 0
-            stop_jobs(mut b)
-            b.phase = "locked"
+            deny_access(mut b)
         } else if b.phase == "opening" {
             b.phase = "failed"
             b.message = issue.message.clone()
@@ -123,38 +145,55 @@ priv fn backend_state(mut b: Backend, selected: u64) -> str
     let (stale, personal): (Vec<u64>, Option<bool>) = if ready { stale_documents(b, selected)? } else { (Vec.new<u64>(), .None) }
     let publication = poll_publication_watch(mut b, selected, personal)
     let status = if !b.private_sync.notice.is_empty() { b.private_sync.notice.clone() } else { b.sync.status.clone() }
-    let writable = ready && current_space(b)?.writable
-    std.json.encode(State { publication, phase: b.phase.clone(), portrait: b.auth.badge.portrait, login: b.auth.prompt.clone(),
+    let writable = ready && b.active != 0 && current_space(b)?.writable
+    std.json.encode(State { publication, phase: b.phase.clone(), accountKey: b.auth.badge.key.clone(),
+                            portrait: b.auth.badge.portrait, login: b.auth.prompt.clone(),
                             message: b.message.clone(), sync: status, writable, changed: b.changed || !stale.is_empty(),
-                            stale, unread: if ready { b.discussions.unread } else { 0 },
+                            stale, unread: if ready { discussion_unread(b) } else { 0 },
                             invitations: if b.offline { 0 } else { b.auth.invitations } })
 }
 
 priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Workers } fails { Issue } {
-    let space = current_space(b)?
-    let entries = workspace_index(db_explorer_entries(space)?)
+    // A workspace awaiting role verification has no authoritative listing yet.
+    let listed = b.active != 0 && !role_pending(b)
+    let entries = if listed { workspace_index(db_explorer_entries(current_space(b)?)?) }
+                  else { Map.new<str, WorkspaceEntry>() }
     let keys = b.documents.keys()
     let retained = Set.new<u64>()
+    // A remote archive batch still owns its packages until the receipt.
+    if b.archive.pending is .Some(query) {
+        for key in query.keys {
+            if b.archive.targets.get_view(key) is .Some(target) { let _ = retained.insert(target.space) }
+        }
+    }
     for key in keys {
         let owner = space_for(b, key)
-        if handles.contains(key) && (owner != space.key || entries.contains(uuid_for(b, key))) {
+        let present = owner != b.active || !listed || entries.contains(uuid_for(b, key))
+        if key == b.saving || (handles.contains(key) && present) {
             let _ = retained.insert(owner)
         } else {
             let _ = b.parked.remove(key)
             let _ = b.retained.remove(key)
             let _ = b.documents.remove(key)
             let _ = b.versions.remove(key)
-            let _ = b.editing.remove(key)
         }
     }
     for i in 0..b.spaces.len() {
         let previous = b.spaces[i].clone()
-        if previous.db == 0 || previous.key == b.active || retained.contains(previous.key) || previous.recovery { continue }
+        if previous.db == 0 || previous.key == b.active || retained.contains(previous.key) ||
+           handles.contains(previous.key) { continue }
+        // Local stores with no account binding cannot reopen via open_cached_space.
+        if previous.server.is_empty() && b.parked_spaces.contains(previous.key) { continue }
         sync_stop(mut b, previous.key)
+        if b.private_sync.origin == previous.key { private_stop(mut b) }
+        if b.discussions.space == previous.key { discussion_stop(mut b) }
+        if space_for(b, b.auth.presence.document) == previous.key { stop_presence_visit(mut b) }
         release_choice(previous)
         b.spaces[i].db = 0
         b.spaces[i].lease = -1
         b.spaces[i].personal_db = 0
+        let _ = b.parked_spaces.remove(previous.key)
+        assert !b.sync.jobs.contains(previous.key) && !b.parked_spaces.contains(previous.key)
     }
     private_wake(mut b)
 }
@@ -164,9 +203,11 @@ priv fn backend_tabs(mut b: Backend, op: StoreOp, id: u64, value: str) -> str
     if op == .FollowTab {
         let owner = space_for(b, id)
         if b.active == owner || !b.documents.contains(id) || b.saving != 0 { fail invalid_entry() }
+        org_check(b, b.spaces[space_index(b, owner)?])?
         let space = open_cached_space(mut b, owner)?
         let _ = backend_entry(b, space, id)?
-        activate_choice(mut b, owner)?
+        // A pending organization request goes on for the window that polls it. See activate_choice.
+        activate_choice(mut b, owner, true)?
         return backend_catalog(mut b, id)?
     }
     let .Ok(keys) = try std.json.decode<Vec<u64>>(value) else { fail invalid_entry() }

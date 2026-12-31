@@ -163,7 +163,10 @@ priv fn poll_publication(mut app: Editor) -> bool needs { Store } {
         if !valid { app.web_request = .Some(PublicationOwner { detached: true, ..owner }) }
         return false
     }
-    if !valid { reset_publication_loading(mut app, owner) }
+    if !valid {
+        reset_publication_loading(mut app, owner)
+        if publishing(app.shell) && app.shell.rows.is_empty() { refresh_publication_rows(mut app.shell) }
+    }
     app.web_request = .None
     app.panel_pending = false
     if ok && receive_publication_receipt(mut app.shell, valid, data) { return true }
@@ -194,10 +197,31 @@ priv fn receive_publication_receipt(mut s: Shell, valid: bool, data: str) -> boo
     true
 }
 
+priv fn retry_panel_loading(mut s: Shell) {
+    let .Some(side) = panel_kind(s.sidebar) else { return }
+    if s.rows.len() > 1 || (!s.rows.is_empty() && s.rows[0].op != .Idle && s.rows[0].op != .Refresh) { return }
+    let title = match side {
+        .Publishing => "현재 문서의 게시 상태 확인"
+        .Sharing => "현재 문서의 공유 상태 확인"
+        .Organizations => "조직 목록 다시 읽기"
+        .Workspace => "워크스페이스 다시 읽기"
+        .Comments => "댓글 다시 읽기"
+        .Inbox => "받은 편지함 다시 읽기"
+        .Readers => "접속자 다시 읽기"
+        .Search => return
+    }
+    s.rows = [PanelRow { title, op: .Refresh }]
+    s.offset = 0
+    cache_tools(mut s)
+}
+
 // Polling may detach the request before the next reflow. Re-read its owner.
 priv fn publication_waiting(mut app: Editor) -> bool {
     let .Some(owner) = app.web_request else { return false }
-    if owner.detached || owner.window != app.window { retry_panel_loading(mut app.shell) }
+    if owner.detached || owner.window != app.window || !publication_selected(app.shell, owner.selection) {
+        if publishing(app.shell) && !owner.detached && app.window == owner.window { refresh_publication_rows(mut app.shell) }
+        else { retry_panel_loading(mut app.shell) }
+    }
     app.shell.message = "웹 게시 요청을 처리하고 있습니다."
     true
 }
@@ -205,12 +229,8 @@ priv fn publication_waiting(mut app: Editor) -> bool {
 // Other operations can replace the shared panel session. Keep polling a
 // submitted write until its receipt arrives, even when its pane has closed.
 priv fn prepare_publication_request(mut app: Editor, side: PanelKind, op: CommandOp) -> bool needs { Store } {
-    if app.panel_pending && app.web_request is .Some(owner) {
-        if owner.detached || (owner.window == app.window && !publication_selected(app.shell, owner.selection)) {
-            let _ = poll_publication(mut app)
-        }
-        if publication_waiting(mut app) { return false }
-    }
+    // The original window is the only one allowed to poll its bound workspace.
+    if app.panel_pending && publication_waiting(mut app) { return false }
     if side != .Publishing { return true }
     app.shell.web_retry = false
     if app.panel_pending {

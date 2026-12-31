@@ -105,3 +105,103 @@ test "only the owning window can collect an archive request and a find result po
     assert !archive_poll_owner(app, Event { d: 10, ..poll })
     assert !archive_poll_owner(app, Event { op: .Stop, ..poll })
 }
+
+test "archiving a document removes its kept tabs without changing another organization's selection" {
+    let app = space_drag_fixture()
+    let other = shell_fixture()
+    assert shell_command(mut other, .OpenDocument, .Value(3), .None)
+    app.stashes.push(OrganizationStash { window: 12, organization: 8, shell: other })
+    app.scopes.push(OrganizationScope { organization: 8, space: 11, catalog: app.shell.catalog.clone(), closed: [3, 5] })
+    let selected = current_tab(app.shell)
+    forget_archived_tabs(mut app, [3])
+    assert local_tab(app.stashes[0].shell, 3) == 0 && !app.stashes[0].shell.closed.contains(3)
+    assert app.scopes[0].closed == [5] && current_tab(app.shell) == selected
+}
+
+test "archive selection stays in the window and organization that opened the menu" {
+    for other in [false, true] {
+        let app = space_drag_fixture()
+        remember_archive_origin(mut app)
+        if other { app.window = 12 } else { app.shell.catalog.activeOrganization = 999 }
+        app.shell.spaceTree.selectedItems = [86]
+        restore_archive_origin(mut app)
+        assert app.shell.spaceTree.selectedItems == [86]
+    }
+}
+
+test "archive polling and pending writes have separate native queries" {
+    let app = empty_editor()
+    app.archive_job = .ArchiveList
+    app.panel_owner = 12
+    let handle = std.hot.box_new(move app)
+    assert editor_query(handle, 27) == 12 && editor_query(handle, 89) == 1
+    assert editor_query(handle, 92) == 0
+    assert std.hot.try_box_drop<Editor>(handle)
+}
+
+test "an archive list refresh applies a downgrade before the next window poll" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.writable = true
+        app.shell.catalog = organization_catalog(8, 11, 0)
+        app.archive_job = .ArchiveList
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"회사","selected":0,"entries":[],"activeOrganization":8,"activeSpace":11,"readOnly":true,"organizationChoices":[{"id":8,"title":"회사","role":"guest"}]}"#)
+        assert archive_response(mut app, true, std.json.encode(ArchiveResult { refreshAccess: true }))
+        assert app.archive_job == .Idle && !app.writable && !app.catalog_stale
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "archive restore collects cached spaces even without removed tabs and after a failed catalog refresh" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.shell = new_shell(organization_catalog(8, 11, 0))
+        app.archive_job = .ArchiveCommit
+        assert !archive_response(mut app, true, "") && app.archive_job == .ArchiveCommit
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"회사","selected":0,"entries":[],"activeOrganization":8,"activeSpace":11}"#)
+        expect_store(.CancelSpacePreview, 0, .None, "")
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[11]")
+        assert archive_response(mut app, true, std.json.encode(ArchiveResult {}))
+        assert app.effect == .ArchiveComplete && StoreScript.finish() == 0
+
+        app.shell = new_shell(organization_catalog(8, 11, 2))
+        app.archive_job = .ArchiveCommit
+        expect_store(.Catalog, 0, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[11]")
+        assert archive_response(mut app, true, std.json.encode(ArchiveResult { removed: [2] }))
+        assert tab_count(app.shell) == 0 && StoreScript.finish() == 0
+    }
+}
+
+test "archive preview, recheck and failure retain stashed and unsaved documents only at completion" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.shell = new_shell(organization_catalog(8, 11, 2))
+        app.stashes.push(OrganizationStash { window: 0, organization: 9, shell: new_shell(organization_catalog(9, 13, 3)) })
+        app.docs.push(Buffer { id: 5, input: ready_input("미저장") })
+        app.docs[1].input.version = 1
+        let item = ArchiveItem { key: 811, scope: 12, group: "팀", name: "계획", kind: "folder",
+                                 count: 2, restoreCount: 2, detail: "새 문서" }
+        for op in [CommandOp.ArchivePreview, .ArchiveCommit] {
+            app.archive_job = op
+            assert !archive_response(mut app, true, "") && app.archive_job == op
+            expect_store(.RetainOpen, 0, .None, "[2,3,5,11,13]")
+            assert archive_response(mut app, true, std.json.encode(ArchiveResult { recheck: true, items: [item.clone()] }))
+            assert app.effect == .ArchivePreview && StoreScript.finish() == 0
+            app.archive_job = op
+            expect_store(.Catalog, 0, .None, "")
+            expect_store(.RetainOpen, 0, .None, "[2,3,5,11,13]")
+            assert archive_response(mut app, false, "요청 실패")
+            assert app.effect == .ArchiveError && StoreScript.finish() == 0
+        }
+    }
+}

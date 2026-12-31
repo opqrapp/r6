@@ -6,6 +6,8 @@ priv struct OrganizationSession {
     company: str = ""
     access: u64 = 0
     space: u64 = 0
+    // Windows without a workspace all have space 0; the bound organization tells them apart.
+    org: str = ""
     document: u64 = 0
     panel: Option<PanelKind> = .None
     item: Option<WorkspaceEntry> = .None
@@ -50,7 +52,7 @@ priv fn organization_current(b: Backend, space: Workspace, doc: u64, panel: Pane
                             target: Option<PublicationTarget>, withdrawing: bool)
         -> bool needs { SQLite } fails { Issue } {
     let state = b.auth.remote
-    if state.space != b.active || state.document != doc || state.panel != .Some(panel) ||
+    if state.space != b.active || state.org != org_bound(b) || state.document != doc || state.panel != .Some(panel) ||
        state.access != b.access_revision || b.offline || b.api.user != b.profile.user { return false }
     if panel == .Publishing {
         let .Some(current) = target else { return false }
@@ -63,12 +65,22 @@ priv fn organization_current(b: Backend, space: Workspace, doc: u64, panel: Pane
     true
 }
 
+// The organization list (panel 4) belongs to the account. It also serves a window
+// without a workspace: an empty organization, or none chosen yet (org "" then).
+priv fn organization_space_for(b: Backend, panel: PanelKind) -> Workspace fails { Issue } {
+    let vacant = b.active == 0 && b.phase == "ready" && (!b.organization.is_empty() || org_unselected(b))
+    if panel == .Organizations && vacant {
+        return Workspace { id: "", name: "", root: "", db: 0, org: b.organization.clone(), writable: false, organize: false }
+    }
+    current_space(b)?
+}
+
 priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
         -> str needs { SQLite, Workers, Disk } fails { Issue } {
     if b.auth.remote.changing { fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." } }
-    let space = current_space(b)?
-    if b.offline || b.api.user.is_empty() || b.api.user != b.profile.user { fail account_authentication() }
     let panel = query.panel
+    let space = organization_space_for(b, panel)?
+    if b.offline || b.api.user.is_empty() || b.api.user != b.profile.user { fail account_authentication() }
     if panel != .Organizations && panel != .Sharing && panel != .Publishing { fail invalid_account() }
     let command = query.command
     let withdrawing = panel == .Publishing && command == .Unpublish
@@ -119,7 +131,7 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
     let key = issue_id(mut b)
     worker_submit(key, 6, std.json.encode(task))?
     b.auth.remote = OrganizationSession {
-        job: key, changing: task.query.command != .Idle, access: b.access_revision, space: b.active,
+        job: key, changing: task.query.command != .Idle, access: b.access_revision, space: b.active, org: org_bound(b),
         document, panel: .Some(panel), item: task.item.clone(), window: query.window, target, withdrawing
     }
     remote_rows([PanelRow { title: "불러오는 중…" }], true)
@@ -161,6 +173,12 @@ priv fn publication_finish(mut b: Backend, space: Workspace, move reply: Publica
     })
 }
 
+// The creating window stays in its organization until the user chooses the new one.
+priv fn company_created(name: str) -> str {
+    remote_rows([PanelRow { title: "‘$name’ 조직과 회사 작업공간을 만들었습니다.", detail: "조직 선택에서 전환할 수 있습니다." },
+                 PanelRow { title: "조직 목록으로", op: .Refresh }])
+}
+
 priv fn company_open_error(name: str, issue: Issue) -> str {
     let title = "‘$name’ 조직을 만들었지만 회사 작업공간을 열지 못했습니다."
     remote_rows([PanelRow { title, detail: issue.message.clone() }, PanelRow { title: "조직 목록으로", op: .Refresh }])
@@ -191,10 +209,13 @@ priv fn start_company_workspace(mut b: Backend, group: AccountOrganization)
 }
 
 priv fn organization_accept(mut b: Backend, space: Workspace, move reply: OrganizationResult)
-        -> str needs { SQLite, Workers, AuthHost, RankEntropy, Disk } fails { Issue } {
+        -> str needs { SQLite, Workers, AuthHost, RankEntropy, Disk, Defaults } fails { Issue } {
     if reply.error is .Some(issue) {
         let error = remote_error(issue)
-        if issue.code == 401 { account_expire(mut b, b.selected != 0) }
+        if issue.code == 401 {
+            stop_jobs(mut b)
+            account_expire(mut b, b.selected != 0)
+        }
         return error
     }
     if reply.created is .Some(group) {
@@ -206,9 +227,29 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
     }
     if reply.publication is .Some(result) { return publication_finish(mut b, space, result.clone())? }
     if reply.invitations is .Some(n) { b.auth.invitations = n }
-    if reply.profile is .Some(profile) && profile != b.profile {
-        refresh_profile(mut b, profile)?
+    // Directory rows and their action keys were built under the first profile.
+    let stale = false
+    if reply.library is .Some(list) && list.profile.is_some() && list.profile != reply.profile {
+        reply.profile = list.profile.clone()
+        stale = !reply.actions.is_empty()
+    }
+    if reply.profile is .Some(profile) {
+        // Lost memberships close at once. New ones open only with their listed workspaces.
+        // A guest's role in each workspace is only in the list, so a changed list applies under the same profile.
+        let fresh = profile != b.profile
+        if reply.library is .Some(list) && list.refreshed && list.profile.is_some() {
+            let same = !b.library.refresh_failed && b.library.pending_roles.is_empty() && !fresh &&
+                       list.profile == .Some(b.profile.clone()) && list.list == b.available && list.trash == b.trash
+            if !same && (try apply_library_refresh(mut b, list)) is .Err(issue) { return remote_error(issue) }
+        } else if fresh { apply_known_profile(mut b, profile)? }
         b.auth.remote.access = b.access_revision
+        if stale {
+            let detail = if b.library.pending_roles.is_empty() { "조직 정보가 변경되었습니다." } else { pending_role_issue().message }
+            return remote_rows([PanelRow { title: "다시 읽기", detail, op: .Refresh }])
+        }
+        if !b.library.pending_roles.is_empty() {
+            reply.rows.push(PanelRow { title: "다시 읽기", detail: pending_role_issue().message, op: .Refresh })
+        }
     }
     let handles = Vec.new<u64>()
     for action in move reply.actions {
@@ -253,7 +294,7 @@ priv fn organization_poll(mut b: Backend, document: u64, panel: PanelKind)
     let .Some(payload) = worker_collect(b.auth.remote.job, false)? else { return "" }
     b.auth.remote.job = 0
     b.auth.remote.changing = false
-    let space = current_space(b)?
+    let space = organization_space_for(b, panel)?
     let target: Option<PublicationTarget> = if panel == .Publishing { .Some(publication_target(b, space, doc)?) } else { .None }
     if !organization_current(b, space, doc, panel, target, b.auth.remote.withdrawing)? { fail publication_conflict() }
     let .Ok(reply) = try std.json.decode<OrganizationResult>(payload) else { fail invalid_account() }

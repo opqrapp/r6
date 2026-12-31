@@ -3,56 +3,31 @@ namespace outline
 priv fn save_denied(b: Backend) needs { Defaults } fails { Issue } {
     let values = Vec.new<str>()
     for id in b.library.denied.items_view() { values.push(id.clone()) }
+    // An offline restart must not resurrect cached grants from the previous role.
+    for copy in b.library.copies {
+        if b.library.pending_roles.contains(copy.organizationID) && copy.remoteID is .Some(id) { values.push(id.clone()) }
+    }
     setting_write(b.suite, b.library.denied_key, std.json.encode(values), false)?
-}
-
-priv fn cache_remote(mut b: Backend, remote: AccountWorkspace) needs { Disk, SQLite } fails { Issue } {
-    let next = Vec.new<AccountWorkspace>()
-    let seen = false
-    let primary = remote.primary == .Some(true) && remote.org == b.profile.personal
-    for item in b.available {
-        if item.id == remote.id { next.push(remote.clone()); seen = true }
-        else {
-            let other = item.clone()
-            if primary && other.org == remote.org { other.primary = .Some(false) }
-            next.push(move other)
-        }
-    }
-    if !seen { next.push(remote.clone()) }
-    b.available = move next
-    let _ = b.library.denied.remove(remote.id)
-    let copies = b.library.copies.clone()
-    let selected = copies.len()
-    for i in 0..copies.len() {
-        if copies[i].remoteID == .Some(remote.id.clone()) && copies[i].organizationID == remote.org {
-            copies[i].name = remote.name.clone()
-            copies[i].access = workspace_access(remote)
-            if primary && (selected == copies.len() || copies[i].isDefault == .Some(true)) &&
-               visible_copy(b.library, copies[i], b.profile) {
-                selected = i
-            }
-        }
-    }
-    if selected != copies.len() {
-        for i in 0..copies.len() {
-            copies[i].isDefault = if i == selected { .Some(true) } else { .None }
-        }
-    }
-    if copies != b.library.copies { save_copies(mut b.library, move copies)? }
-    rebuild_choices(mut b)?
 }
 
 priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply)
     needs { Disk, SQLite, Workers, AuthHost, Defaults } fails { Issue } {
     let .Some(profile) = reply.profile else { fail invalid_account() }
     if !reply.refreshed || profile.user != b.api.user { fail account_authentication() }
-    let changed = b.offline || b.available != reply.list || b.trash != reply.trash
-    if b.profile != profile { refresh_profile(mut b, profile)? }
+    let changed = !b.library.pending_roles.is_empty() || b.offline || b.available != reply.list || b.trash != reply.trash
+    if !account_profile_valid(profile, b.api.user) { fail account_authentication() }
+    let affected = Set.new<str>()
+    for group in profile.organizations {
+        if b.library.pending_roles.contains(group.id) ||
+           (org_member(b.profile, group.id) is .Some(old) && old.role != group.role) {
+            let _ = affected.insert(group.id.clone())
+        }
+    }
     let removed = Set.new<str>()
     for remote in reply.trash { let _ = removed.insert(remote.id.clone()) }
     for id in reply.retired {
         let _ = removed.insert(id.clone())
-        let _ = b.library.denied.insert(id.clone())
+        if b.library.denied.insert(id.clone()) { changed = true }
     }
     let visible = Map.new<str, AccountWorkspace>()
     b.available = []
@@ -67,18 +42,110 @@ priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply)
     for i in 0..copies.len() {
         let .Some(id) = copies[i].remoteID else { continue }
         if visible.get_view(id) is .Some(current) && current.org == copies[i].organizationID {
+            // A different document scope cannot reuse the existing package binding.
+            let previous: Option<str> = if copies[i].access is .Some(old) { old.document.clone() } else { .None }
+            if previous != current.document {
+                let _ = b.library.denied.insert(id.clone())
+                continue
+            }
             copies[i].name = current.name.clone()
             copies[i].access = workspace_access(current)
-        } else if removed.contains(id) || (copies[i].access is .Some(access) && access.role != "owner") {
+            if copies[i].access != b.library.copies[i].access { let _ = affected.insert(current.org.clone()) }
+        } else if removed.contains(id) || b.library.pending_roles.contains(copies[i].organizationID) ||
+                  (copies[i].access is .Some(access) && access.role != "owner") {
             let _ = b.library.denied.insert(id.clone())
         }
     }
-    save_denied(b)?
-    if copies != b.library.copies { save_copies(mut b.library, move copies)? }
+    if changed { b.access_revision += 1 }
+    b.library.refresh_failed = true
+    if b.profile != profile {
+        if (try refresh_profile(mut b, profile)) is .Err(issue) {
+            suspend_failed_refresh(mut b, move affected)?
+            fail issue.clone()
+        }
+    }
+    let pending = std.mem.replace(mut b.library.pending_roles, Set.new<str>())
+    if copies != b.library.copies && (try save_copies(mut b.library, move copies)) is .Err(issue) {
+        suspend_failed_refresh(mut b, move affected)?
+        fail issue.clone()
+    }
+    if (try save_denied(b)) is .Err(issue) {
+        suspend_failed_refresh(mut b, move affected)?
+        fail issue.clone()
+    }
     b.offline = false
     b.auth.invitations = reply.invites
-    if changed { b.access_revision += 1 }
+    // Workspaces this account lost close where they are open before the choices drop them.
+    forfeit_lost_spaces(mut b)
+    if (try rebuild_choices(mut b)) is .Err(issue) {
+        suspend_failed_refresh(mut b, move affected)?
+        fail issue.clone()
+    }
+    b.library.refresh_failed = false
+    if b.active != 0 && pending.contains(org_bound(b)) {
+        // A sync worker failure does not invalidate the newly verified grants.
+        let key = b.active
+        if (try sync_start(mut b, key)) is .Err(issue) { b.sync.status = issue.message.clone() }
+    }
+}
+
+// A failed metadata write cannot leave old grants usable. Revocations take
+// effect immediately. An identical full list can retry the remaining updates.
+priv fn suspend_failed_refresh(mut b: Backend, move affected: Set<str>)
+    needs { Workers, Disk, SQLite, Defaults } fails { Issue } {
+    b.library.pending_roles = move affected
+    suspend_pending_roles(mut b)
+    forfeit_lost_spaces(mut b)
+    let saved = try save_denied(b)
     rebuild_choices(mut b)?
+    if saved is .Err(issue) { fail issue.clone() }
+}
+
+priv fn suspend_pending_roles(mut b: Backend) needs { Workers } {
+    for i in 0..b.spaces.len() {
+        if !b.library.pending_roles.contains(b.spaces[i].org) { continue }
+        b.spaces[i].writable = false
+        b.spaces[i].organize = false
+        let key = b.spaces[i].key
+        sync_stop(mut b, key)
+        if b.private_sync.origin == key { private_stop(mut b) }
+        if b.discussions.space == key { discussion_stop(mut b) }
+        if !b.spaces[i].remote.is_empty() && b.auth.presence.workspace == b.spaces[i].remote { stop_presence_visit(mut b) }
+    }
+}
+
+priv fn role_pending(b: Backend) -> bool {
+    !b.library.pending_roles.is_empty() && b.library.pending_roles.contains(org_bound(b))
+}
+
+priv fn pending_role_issue() -> Issue {
+    Issue { message: "역할이 바뀌어 워크스페이스 권한 확인이 필요합니다. 조직 목록을 다시 읽어 주세요." }
+}
+
+// A panel 4 profile whose workspace list could not be read. Lost memberships
+// close at once. New groups wait for their list. Changed roles retain the
+// existing editors but lose all workspace operations until the next full list.
+priv fn apply_known_profile(mut b: Backend, profile: AccountProfile)
+    needs { Disk, SQLite, Workers, AuthHost, Defaults } fails { Issue } {
+    if !account_profile_valid(profile, b.api.user) { fail account_authentication() }
+    let before = b.profile.organizations.len()
+    let known = profile.clone()
+    known.organizations = []
+    let pending = Set.new<str>()
+    for group in profile.organizations {
+        let .Some(old) = org_member(b.profile, group.id) else { continue }
+        known.organizations.push(group.clone())
+        if old.role != group.role || b.library.pending_roles.contains(group.id) { let _ = pending.insert(group.id.clone()) }
+    }
+    b.library.pending_roles = move pending
+    suspend_pending_roles(mut b)
+    let updated = try refresh_profile(mut b, known)
+    forfeit_lost_spaces(mut b)
+    rebuild_choices(mut b)?
+    if !b.library.pending_roles.is_empty() { save_denied(b)? }
+    if updated is .Err(issue) { fail issue.clone() }
+    assert b.profile.organizations.len() <= before
+    assert b.active == 0 || org_member(b.profile, org_bound(b)).is_some()
 }
 
 priv fn start_library_worker(mut b: Backend, task: LibraryTask) -> u64 needs { Workers } fails { Issue } {
@@ -108,12 +175,35 @@ priv fn primary_key(b: Backend) -> u64 {
 
 priv fn start_library(mut b: Backend, app: AppPaths) needs { Disk, Defaults, Workers, SQLite, RankEntropy } fails { Issue } {
     if !account_profile_valid(b.profile, b.api.user) { fail invalid_account() }
-    b.library = load_library(app, b.api, b.suite)?
+    let loaded = load_library(app, b.api, b.suite)?
+    // An expired session can leave an empty workspace open. Its leases and
+    // handles must not follow a different server or user into rebuild_choices.
+    if !b.library.root.is_empty() && b.library.root != loaded.root {
+        if b.selected != 0 || !b.documents.is_empty() || !b.editing.is_empty() ||
+           b.saving != 0 || b.write.is_some() { fail account_authentication() }
+        stop_jobs(mut b)
+        release_spaces(mut b)
+        b.access_revision += 1
+    }
+    // Only this live session can distinguish a temporary offline block from
+    // an actual denial. After a cold launch the persisted blocks all stand.
+    if loaded.root == b.library.root && !b.library.pending_roles.is_empty() {
+        for org in b.library.pending_roles.items_view() {
+            if org_member(b.profile, org).is_some() { let _ = loaded.pending_roles.insert(org.clone()) }
+        }
+        for copy in loaded.copies {
+            if !loaded.pending_roles.contains(copy.organizationID) { continue }
+            if copy.remoteID is .Some(id) && !b.library.denied.contains(id) { let _ = loaded.denied.remove(id) }
+        }
+    }
+    b.library = move loaded
     b.available = []
     b.trash = []
+    // A retry or a new login closes what the fresh profile and denials no longer list.
+    forfeit_lost_spaces(mut b)
     rebuild_choices(mut b)?
     let cached = primary_key(b)
-    if b.offline && cached != 0 { activate_choice(mut b, cached)?; return }
+    if b.offline && cached != 0 { org_restore(mut b, cached)?; return }
     let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "initial" }
     b.startup = start_library_worker(mut b, task)?
     b.startup_stage = "initial"
@@ -145,7 +235,7 @@ priv fn poll_library(mut b: Backend)
         let cached = primary_key(b)
         if b.startup_stage == "initial" && cached != 0 && login_connection_lost(error.code) {
             b.offline = true
-            activate_choice(mut b, cached)?
+            org_restore(mut b, cached)?
             return
         }
         if cached != 0 && (error.code == 403 || error.code == 404) {
@@ -176,5 +266,6 @@ priv fn poll_library(mut b: Backend)
     }
     if !reply.path.is_empty() { install_download(mut b, id, reply.path)? }
     save_denied(b)?
-    activate_choice(mut b, id)?
+    // The personal default is ready. Return to the last explicitly chosen organization.
+    org_restore(mut b, id)?
 }

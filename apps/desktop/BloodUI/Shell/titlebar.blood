@@ -51,10 +51,11 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     if body.x > 0.0 { fill_shell(mut f, area(body.x - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
     if end < width { fill_shell(mut f, area(end - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
     let more = end - 71.0
-    let start = if body.x == 0.0 { 88.0 } else { body.x }
-    let tools = publication_button(mut f, s, start, more)
+    let left = if body.x == 0.0 { ORGANIZATION_BUTTON_X } else { body.x }
+    let tools = publication_button(mut f, s, left, more)
+    if s.catalog.synced { tools -= 30.0 }
+    let start = organization_button(mut f, s, body, tools)
     if s.catalog.synced {
-        tools -= 30.0
         let share = Hit { rect: area(tools, 7.0, 26.0, 26.0), op: .Sidebar, a: .Sharing, b: .ToggleTool }
         pane_button(mut f, share, "person.2", "공유", 17.0, false)
     }
