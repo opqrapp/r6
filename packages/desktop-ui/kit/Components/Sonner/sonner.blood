@@ -1,0 +1,20 @@
+namespace deskui
+
+/// Stable queue IDs keep an older dismissal or timeout from affecting newer items.
+pub fn sonner<Msg>(
+    mut v: ui.View<Msg>, key: str, queue: ui.kit.ToastQueue, theme: Theme, dismiss: |u64| -> Msg,
+) {
+    if queue.is_empty() { return }
+    let style = v.style(floating_style(theme.palette()))
+    v.col(key, ui.Box { gap: SPACE_SM }) { mut v =>
+        for item in queue.items() {
+            v.row_ix(item.id, ui.Box { style, align: .Center, gap: SPACE_SM }) { mut v =>
+                toast_content(mut v, item.title, item.detail, item.tone, theme)
+                if item.dismissible {
+                    button(mut v, "dismiss", "닫기", .{ kind: .Ghost, size: .Sm }, theme, dismiss(item.id))
+                    v.on_key(.Escape, ui.Mods {}, dismiss(item.id))
+                }
+            }
+        }
+    }
+}

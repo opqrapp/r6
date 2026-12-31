@@ -1,0 +1,31 @@
+namespace deskui.toggle_tests
+
+@derive(Copy)
+enum Msg { Toggle }
+
+priv fn draw(spec: deskui.ToggleSpec, mut v: ui.View<Msg>) {
+    deskui.toggle(mut v, "pin", "고정", spec, .Dark, .Toggle)
+}
+
+priv fn update(mut s: deskui.ToggleSpec, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Toggle => s.pressed = !s.pressed }
+    cmds
+}
+
+test "toggle reflects selected state even when subsequently disabled" {
+    let s = deskui.ToggleSpec { pressed: false }
+    let w = ui.Scene.open<Msg>(16, 260.0, 60.0)
+    let sh = ui.FakeShell {}
+    let id = ui.key("pin")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Activate { id }, draw, update)
+    assert s.pressed
+    s.disabled = true
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let assert .Some(locked) = w.a11y.node(id)
+    assert (locked.flags & ui.SELECTED) != 0u8
+    assert (locked.flags & ui.DISABLED) != 0u8
+    w.input_with(mut s, .Activate { id }, draw, update)
+    assert s.pressed
+}

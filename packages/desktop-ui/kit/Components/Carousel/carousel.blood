@@ -1,0 +1,57 @@
+namespace deskui
+
+pub fn carousel_step(index: u64, count: u64, step: FocusStep) -> Option<u64> {
+    if index >= count { return .None }
+    if step is .Previous {
+        if index == 0 { return .None }
+        return .Some(index - 1)
+    }
+    if index + 1 >= count { return .None }
+    .Some(index + 1)
+}
+
+pub fn carousel<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, index: u64, count: u64, theme: Theme,
+    send: |u64| -> Msg, slide: |mut ui.View<Msg>, u64| -> (),
+) {
+    if index >= count { return }
+    let p = theme.palette()
+    let previous = carousel_step(index, count, .Previous)
+    let next = carousel_step(index, count, .Next)
+    let style = v.style(ui.Style {
+        bg: .Some(p.bg), radius: RADIUS_MD, pad: ui.Insets.all(SPACE_LG)
+        focus_for: v.scope_id().child(key).child("slide")
+    })
+    v.row(key, ui.Box { gap: SPACE_SM, align: .Center }, |mut v| {
+        if previous is .Some(i) {
+            button(mut v, "prev", "‹", .{}, theme, send(i))
+            v.describe_label("이전 슬라이드")
+            v.on_key(.Left, ui.Mods {}, send(i))
+        } else {
+            button(mut v, "prev", "‹", .{ disabled: true }, theme, send(index))
+        }
+        v.col("slide", ui.Box { style, align: .Center, gap: SPACE_SM }, |mut v| {
+            v.on_click(send(index))
+            v.describe_label("슬라이드 ${index + 1} / ${count}")
+            if previous is .Some(i) { v.on_key(.Left, ui.Mods {}, send(i)) }
+            if next is .Some(i) { v.on_key(.Right, ui.Mods {}, send(i)) }
+            v.on_drag(|ev| {
+                if ev.kind is .End {
+                    if ev.dx < -24.0 && next is .Some(i) { return .Some(send(i)) }
+                    if ev.dx > 24.0 && previous is .Some(i) { return .Some(send(i)) }
+                }
+                .None
+            })
+            slide(mut v, index)
+            let st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(TYPE_CAPTION, ui.FACE_REGULAR) })
+            v.text("position", "${index + 1} / ${count}", st)
+        })
+        if next is .Some(i) {
+            button(mut v, "next", "›", .{}, theme, send(i))
+            v.describe_label("다음 슬라이드")
+            v.on_key(.Right, ui.Mods {}, send(i))
+        } else {
+            button(mut v, "next", "›", .{ disabled: true }, theme, send(index))
+        }
+    })
+}

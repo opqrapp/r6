@@ -1,0 +1,18 @@
+namespace deskui
+
+/// One rotation per unit of phase. The caller controls cadence and reduced motion.
+pub fn spinner<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, size: f32, phase: f32, theme: Theme,
+) {
+    if !(size > 0.0 && std.f32.is_finite(size)) { return }
+    let p = theme.palette()
+    let turn: f32 = 6.2831853
+    let start = (ui.clamp01(phase) - 0.25) * turn
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut ctx =>
+        let center = ui.canvas.Pt.new(size * 0.5, size * 0.5)
+        let stroke = ui.canvas.StrokeStyle { width: size * 0.10, ink: p.accent }
+        ctx.arc(center, size * 0.4, 0.0, turn, ui.canvas.StrokeStyle { ink: p.wash, ..stroke })
+        ctx.arc(center, size * 0.4, start, start + 0.72 * turn, stroke)
+    }
+    if label.is_empty() { v.decorative() } else { v.describe_image(label) }
+}

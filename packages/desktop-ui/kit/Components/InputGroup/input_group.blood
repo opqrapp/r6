@@ -1,0 +1,26 @@
+namespace deskui
+
+/// Prefix and suffix are outside the editable value. The trailing slot accepts actions.
+pub fn input_group<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, label: str, field: ui.TextField,
+    prefix: str, suffix: str, theme: Theme, send: |move ui.FieldChange| -> Msg,
+    trailing: |mut ui.View<Msg>| -> (),
+) {
+    let p = theme.palette()
+    let style = v.style(ui.Style {
+        bg: .Some(if field.read_only { p.bg } else { p.surface })
+        border: .Some(p.border), border_w: 1.0, radius: RADIUS_SM
+        pad: ui.Insets.xy(SPACE_SM, SPACE_XS), focus_for: v.scope_id().child(key).child("input")
+    })
+    v.row(key, ui.Box { style, gap: SPACE_XS, align: .Center }, |mut v| {
+        let adornment = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR) })
+        if !prefix.is_empty() { v.text("prefix", prefix, adornment) }
+        let edit = v.style(ui.Style {
+            font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR), color: .Some(p.ink)
+            bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(SPACE_XS, SPACE_SM)
+        })
+        v.text_field("input", label, field, .{ style: edit }, |move change| send(move change))
+        if !suffix.is_empty() { v.text("suffix", suffix, adornment) }
+        trailing(mut v)
+    })
+}

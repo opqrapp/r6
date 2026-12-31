@@ -1,0 +1,19 @@
+namespace deskui
+
+priv fn render_separator(_state: u64, mut v: ui.View<u64>) {
+    v.col("case", ui.Box {}) { mut v =>
+        separator(mut v, "row", .Horizontal, .Dark)
+        v.row("line", ui.Box.fixed(100.0, 40.0)) { mut v => separator(mut v, "col", .Vertical, .Dark) }
+    }
+}
+
+test "deskui Separator fills only its requested axis" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_separator)
+    let root = ui.key("case")
+    let assert .Some(h) = w.slab.shown.find(root.child("row"))
+    let assert .Some(v) = w.slab.shown.find(root.child("line").child("col"))
+    assert w.slab.shown.presented[h].h == 1.0 && w.slab.shown.presented[h].w == 320.0
+    assert w.slab.shown.presented[v].w == 1.0 && w.slab.shown.presented[v].h == 40.0
+}

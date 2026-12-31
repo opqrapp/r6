@@ -1,0 +1,80 @@
+namespace deskui
+
+@derive(Copy, Eq, Show)
+pub enum ResizeAction {
+    Start
+    Drag { dx: f32 }
+    End { dx: f32 }
+    Cancel
+    Step { step: FocusStep }
+    Center
+}
+
+@derive(Copy)
+pub struct ResizeState {
+    pub width: f32
+    pub left: f32
+    pub minimum: f32 = 64.0
+    pub origin: Option<f32> = .None
+}
+
+priv const DIVIDER_PT: f32 = 18.0
+
+pub fn ResizeState.position(s: ResizeState, value: f32) -> f32 {
+    let available = s.width - DIVIDER_PT
+    if !std.f32.is_finite(available) || available <= 0.0 { return 0.0 }
+    if !std.f32.is_finite(value) || !std.f32.is_finite(s.minimum) ||
+        s.minimum < 0.0 || s.minimum >= available * 0.5 { return available * 0.5 }
+    if value < s.minimum { return s.minimum }
+    if value > available - s.minimum { return available - s.minimum }
+    value
+}
+
+pub fn ResizeState.apply(mut s: ResizeState, action: ResizeAction) {
+    match action {
+        .Start => s.origin = .Some(s.position(s.left))
+        .Drag { dx } | .End { dx } => {
+            if s.origin is .Some(x) { s.left = s.position(x + dx) }
+            if action is .End { s.origin = .None }
+        }
+        .Cancel => {
+            if s.origin is .Some(x) { s.left = s.position(x) }
+            s.origin = .None
+        }
+        .Center => s.left = s.position((s.width - DIVIDER_PT) * 0.5)
+        .Step { step } => {
+            let dx: f32 = if step is .Next { SPACE_MD } else { -SPACE_MD }
+            s.left = s.position(s.left + dx)
+        }
+    }
+}
+
+pub fn resizable<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, state: ResizeState, theme: Theme,
+    send: |ResizeAction| -> Msg, left: |mut ui.View<Msg>| -> (), right: |mut ui.View<Msg>| -> (),
+) {
+    if !std.f32.is_finite(state.width) || state.width <= DIVIDER_PT { return }
+    let p = theme.palette()
+    let style = v.style(ui.Style {
+        bg: .Some(p.bg), hover_bg: .Some(p.wash), color: .Some(p.muted)
+        pad: ui.Insets.all(1.0),
+        font: ui.Font.aligned(TYPE_BODY, ui.FACE_BOLD, .Center)
+        focus_for: v.scope_id().child(key).child("divider")
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: state.width }, h: .Fill }, |mut v| {
+        v.col("left", ui.Box { w: .Fixed { pt: state.position(state.left) }, h: .Fill }, left)
+        v.button_box("divider", "⋮", .Fixed { pt: DIVIDER_PT }, .Fill, style, send(.Center))
+        v.describe_label("패널 너비 조절")
+        v.on_key(.Left, ui.Mods {}, send(.Step { step: .Previous }))
+        v.on_key(.Right, ui.Mods {}, send(.Step { step: .Next }))
+        v.on_drag(|ev| {
+            match ev.kind {
+                .Start => .Some(send(.Start))
+                .Move => .Some(send(.Drag { dx: ev.dx }))
+                .End => .Some(send(.End { dx: ev.dx }))
+                .Cancel => .Some(send(.Cancel))
+            }
+        })
+        v.col("right", ui.Box.fill(), right)
+    })
+}

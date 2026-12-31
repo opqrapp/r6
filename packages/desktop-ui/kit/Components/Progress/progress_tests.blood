@@ -1,0 +1,20 @@
+namespace deskui
+
+priv fn render_progress(_state: u64, mut v: ui.View<u64>) {
+    v.col("case", ui.Box {}) { mut v =>
+        progress(mut v, "low", "Low", -0.5, 200.0, .Dark)
+        progress(mut v, "mid", "Mid", 0.25, 200.0, .Dark)
+        progress(mut v, "high", "High", 2.0, 200.0, .Dark)
+    }
+}
+
+test "deskui Progress clamps both limits and paints a proportional fill" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_progress)
+    let root = ui.key("case")
+    assert w.slab.shown.find(root.child("low").child("fill")).is_none()
+    let assert .Some(part) = w.slab.shown.find(root.child("mid").child("fill"))
+    let assert .Some(full) = w.slab.shown.find(root.child("high").child("fill"))
+    assert w.slab.shown.presented[part].w == 50.0 && w.slab.shown.presented[full].w == 200.0
+}

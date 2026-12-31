@@ -1,0 +1,32 @@
+namespace deskui
+
+@derive(Copy, Eq, Show)
+pub enum FocusStep { Previous, Next }
+
+/// Return the previous or next enabled key with wraparound. None entries are skipped.
+pub fn step_focus(
+    count: u64,
+    current: Option<u64>,
+    step: FocusStep,
+    key_at: |u64| -> Option<u64>,
+) -> Option<u64> {
+    let first: Option<u64> = .None
+    let last: Option<u64> = .None
+    let previous: Option<u64> = .None
+    let found = false
+    for i in 0..count {
+        let .Some(key) = key_at(i) else { continue }
+        if first is .None { first = .Some(key) }
+        if found && step is .Next { return .Some(key) }
+        if current == .Some(key) {
+            previous = last
+            found = true
+        }
+        last = .Some(key)
+    }
+    if step is .Previous {
+        if previous is .Some { return previous }
+        return last
+    }
+    first
+}

@@ -1,0 +1,88 @@
+namespace gallery
+
+const QUESTIONS: [deskui.SelectItem; 2] = [
+    .{ key: 1, label: "언제 저장되나요?" },
+    .{ key: 2, label: "설정을 되돌릴 수 있나요?" },
+]
+
+fn overlays_preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    let page = s.page
+    match page {
+        .Accordion => {
+            v.col("faq", ui.Box { w: .Fixed { pt: 320.0 } }) { mut v =>
+                deskui.accordion(mut v, "sections", QUESTIONS, s.overlays.section, s.theme,
+                    |key| overlay(.Section { key })) { mut v, id =>
+                    let answer = if id == QUESTIONS[0].key { "예제의 값은 창을 닫을 때 사라집니다." }
+                        else { "초기화 버튼을 누르면 이 예제만 복원됩니다." }
+                    tip(mut v, answer, p)
+                }
+            }
+        }
+        .Collapsible => {
+            v.col("files", ui.Box { w: .Fixed { pt: 290.0 } }) { mut v =>
+                deskui.collapsible(mut v, "more", "첨부 파일 2개", s.overlays.expanded, s.theme,
+                    overlay(.Expand)) { mut v =>
+                    label(mut v, "first", "회의록.pdf", 13.0, p.ink, ui.FACE_REGULAR)
+                    tip(mut v, "예산안.xlsx", p)
+                }
+            }
+        }
+        .ContextMenu | .DropdownMenu | .Menubar | .NavigationMenu => preview_menu(mut v, s, p)
+        .HoverCard => {
+            v.col("profile", ui.Box { w: .Fixed { pt: 260.0 } }) { mut v =>
+                deskui.hover_card(mut v, "author", "@yuri", s.overlays.hover, s.theme,
+                    |event| overlay(.Hover { event }), overlay(.Follow)) { mut v =>
+                    heading(mut v, "name", "김유리", p)
+                    tip(mut v, "글을 쓰고 앱을 디자인합니다.", p)
+                    let title = if s.overlays.following { "팔로우 취소" } else { "팔로우" }
+                    deskui.button(mut v, "follow", title, .{ size: .Sm }, s.theme, overlay(.Follow))
+                }
+            }
+            tip(mut v, if s.overlays.following { "팔로우 중" } else { "이름에 포인터를 올려 보세요." }, p)
+        }
+        .Tooltip => {
+            let title = if s.overlays.pinned { "고정 해제" } else { "고정" }
+            let hint = if s.overlays.pinned { "원래 위치로 돌려놓습니다." } else { "목록 맨 위로 이동합니다." }
+            deskui.tooltip(mut v, "pin", title, hint, s.overlays.hover, s.theme,
+                |event| overlay(.Hover { event }), overlay(.Pin))
+        }
+        .Popover => {
+            v.col("options", ui.Box { w: .Fixed { pt: 260.0 } }) { mut v =>
+                deskui.popover(mut v, "view", "보기 옵션", s.overlays.open, s.theme,
+                    |open| if open { overlay(.Open { page }) } else { overlay(.Close { page }) }) { mut v =>
+                    deskui.switch(mut v, "grid", "격자 표시", s.overlays.grid, s.theme, overlay(.Grid))
+                }
+            }
+            tip(mut v, if s.overlays.grid { "격자 켜짐" } else { "격자 꺼짐" }, p)
+        }
+        .Toast => {
+            deskui.button(mut v, "save", "변경 사항 저장", .{}, s.theme, overlay(.Notify { page, tone: .Success }))
+            tip(mut v, if s.overlays.saved { "저장 완료" } else { "저장 전" }, p)
+        }
+        .Sonner => {
+            v.row("actions", ui.Box { w: .Hug, gap: deskui.SPACE_SM }) { mut v =>
+                deskui.button(mut v, "success", "성공 알림", .{}, s.theme, overlay(.Notify { page, tone: .Success }))
+                deskui.button(mut v, "error", "오류 알림", .{}, s.theme, overlay(.Notify { page, tone: .Error }))
+            }
+            tip(mut v, "최대 3개까지 표시하고 4초 뒤 자동으로 닫습니다.", p)
+        }
+        .AlertDialog => {
+            deskui.button(mut v, "open", "초안 삭제", .{ kind: .Danger, disabled: s.overlays.deleted },
+                s.theme, overlay(.Open { page }))
+            tip(mut v, if s.overlays.deleted { "초안을 삭제했습니다." } else { "초안 1개" }, p)
+        }
+        .Dialog => {
+            deskui.button(mut v, "open", "알림 설정", .{}, s.theme, overlay(.Open { page }))
+            tip(mut v, if s.overlays.daily { "매일 알림" } else { "알림 꺼짐" }, p)
+        }
+        .Drawer => {
+            deskui.button(mut v, "open", "목표 조정", .{}, s.theme, overlay(.Open { page }))
+            tip(mut v, "하루에 ${s.overlays.target}쪽 읽기", p)
+        }
+        .Sheet => {
+            deskui.button(mut v, "open", "목록 설정", .{}, s.theme, overlay(.Open { page }))
+            tip(mut v, if s.overlays.compact { "좁은 간격" } else { "보통 간격" }, p)
+        }
+        _ => {}
+    }
+}

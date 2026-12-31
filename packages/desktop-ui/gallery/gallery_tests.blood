@@ -1,0 +1,121 @@
+namespace gallery
+
+fn nav(page: Page) -> ui.Id {
+    ui.key("desk").child("gallery").child("sidebar").child("links").child(page.title())
+}
+
+fn bounds(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect needs { std.test.Asserts } {
+    let assert .Some(ix) = w.slab.shown.find(id)
+    w.slab.shown.presented[ix]
+}
+
+fn click(mut w: ui.Scene<Msg>, mut s: State, mut sh: ui.FakeShell, id: ui.Id) needs { std.test.Asserts } {
+    let r = bounds(w, id)
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    assert r.w > 0.0 && r.h > 0.0
+    w.input_with(mut s, .Down { x, y }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Up { x, y }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+test "gallery navigation, actions and reset are scoped to the live example" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(768, 980.0, 740.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let save = stage(.Button).child("actions").child("save")
+    click(mut w, mut s, mut sh, save)
+    assert s.saves == 1
+    let lock = stage(.Button).child("actions").child("lock")
+    click(mut w, mut s, mut sh, lock)
+    click(mut w, mut s, mut sh, save)
+    assert s.locked && s.saves == 1
+    click(mut w, mut s, mut sh, lock)
+    assert !s.locked
+    click(mut w, mut s, mut sh, content(.Button).child("header").child("top").child("theme"))
+    assert s.theme == .Dark && s.saves == 1
+    click(mut w, mut s, mut sh, nav(.Badge))
+    assert s.page == .Badge
+    let mail = stage(.Badge).child("mail")
+    click(mut w, mut s, mut sh, mail.child("read"))
+    assert !s.unread && w.slab.shown.find(mail.child("unread")).is_none()
+    click(mut w, mut s, mut sh, content(.Badge).child("preview").child("tools").child("reset"))
+    assert s.unread && s.saves == 1
+    click(mut w, mut s, mut sh, nav(.Switch))
+    click(mut w, mut s, mut sh, stage(.Switch).child("settings").child("alerts").child("action"))
+    assert !s.notifications
+    click(mut w, mut s, mut sh, nav(.Button))
+    assert s.saves == 1 && s.theme == .Dark
+}
+
+test "gallery input accepts Hangul and emoji and can be cleared" {
+    let s = State { page: .Input }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let row = stage(.Input).child("form").child("line")
+    let id = row.child("name")
+    w.input_with(mut s, .Focus { id }, draw, on)
+    let change = ui.FieldChange { operation: .Commit, text: "값🍐", selection: .{} }
+    assert w.edit_field_with(mut s, id, change, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.field.value == "값🍐"
+    click(mut w, mut s, mut sh, row.child("clear"))
+    assert s.field.value.is_empty()
+}
+
+test "gallery select can change the interval without losing the committed value on Escape" {
+    let s = State { page: .Select }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let select = stage(.Select).child("settings").child("interval")
+    let trigger = select.child("field").child("trigger")
+    click(mut w, mut s, mut sh, trigger)
+    assert s.interval.focused == .Some(10)
+    let end = select.child("menu").index(30).child("item")
+    assert bounds(w, end).bottom() <= MIN_HEIGHT
+    w.input_with(mut s, .Key { key: .Down }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.interval.focused == .Some(30) && s.interval.selected == .Some(10)
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.interval.focused.is_none() && s.interval.selected == .Some(10)
+    click(mut w, mut s, mut sh, trigger)
+    click(mut w, mut s, mut sh, end)
+    assert s.interval.selected == .Some(30) && s.interval.focused.is_none()
+}
+
+test "gallery pages retain accessible navigation and readable sections at both window sizes" {
+    let fails = ""
+    for size in [ui.Size { w: MIN_WIDTH, h: MIN_HEIGHT }, ui.Size { w: 980.0, h: 740.0 }] {
+        for page in PAGES {
+            let w = ui.Scene.open<Msg>(768, size.w, size.h)
+            let sh = ui.FakeShell {}
+            let theme: deskui.Theme = if size.w == MIN_WIDTH { .Light } else { .Dark }
+            let s = State { page, theme }
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            let assert .Some(link) = w.a11y.node(nav(page))
+            assert (link.flags & ui.SELECTED) != 0u8 && w.a11y.speak(nav(page)).contains(page.title())
+            let preview = bounds(w, stage(page))
+            let code = bounds(w, content(page).child("usage").child("source").child("code"))
+            let props = bounds(w, content(page).child("props"))
+            if page.group() == .Forms {
+                let form = bounds(w, stage(page).child("forms"))
+                assert form.w <= 420.0 && form.bottom() <= size.h
+            }
+            assert preview.h >= 140.0 && preview.bottom() <= code.y && preview.y < size.h
+            assert code.right() < size.w && code.bottom() <= props.y && props.h > 90.0
+            let cfg = ui.LayoutLintConfig { theme: if theme == .Light { .Light } else { .Dark } }
+            for issue in ui.lint_layout(w, cfg) {
+                fails.push("${page.title()} ${issue.node} ${issue.detail}\n")
+            }
+        }
+    }
+    assert fails == ""
+}

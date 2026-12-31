@@ -1,0 +1,142 @@
+namespace deskui
+
+pub enum CommandAction {
+    Edit { change: ui.FieldChange }
+    Move { step: FocusStep }
+    Press { key: u64 }
+    Choose { key: u64 }
+    Blur
+    Cancel
+}
+
+pub struct CommandState {
+    pub query: ui.TextField = ui.TextField {}
+    pub focused: Option<u64> = .None
+    pub pressed: bool = false
+}
+
+priv fn matches_command(item: SelectItem, query: str) -> bool {
+    query.is_empty() || std.text.lower(item.label).contains(query)
+}
+
+priv fn command_step(items: [SelectItem], query: str, current: Option<u64>, step: FocusStep) -> Option<u64> {
+    step_focus(items.len(), current, step, |i| {
+        if !items[i].disabled && matches_command(items[i], query) { .Some(items[i].key) } else { .None }
+    })
+}
+
+priv fn command_enabled(items: [SelectItem], query: str, key: u64) -> bool {
+    for item in items { if item.key == key { return !item.disabled && matches_command(item, query) } }
+    false
+}
+
+priv fn active_command(items: [SelectItem], query: str, focused: Option<u64>) -> Option<u64> {
+    if focused is .Some(k) && command_enabled(items, query, k) { return focused }
+    command_step(items, query, .None, .Next)
+}
+
+/// Return an enabled key only for a confirmed, still visible result.
+pub fn CommandState.apply(mut s: CommandState, items: [SelectItem], move action: CommandAction) -> Option<u64> {
+    if s.query.read_only { return .None }
+    if action is .Blur && s.pressed { return .None }
+    s.pressed = false
+    match move action {
+        .Edit { change } => {
+            if s.query.apply_change(change) is .Changed { s.focused = .None }
+        }
+        .Move { step } => {
+            let query = std.text.lower(s.query.value.trim())
+            s.focused = command_step(items, query, active_command(items, query, s.focused), step)
+        }
+        .Press { key } => {
+            if command_enabled(items, std.text.lower(s.query.value.trim()), key) {
+                s.pressed = true
+                s.focused = .Some(key)
+            }
+        }
+        .Choose { key } => {
+            if command_enabled(items, std.text.lower(s.query.value.trim()), key) {
+                s.query.set("")
+                s.focused = .None
+                return .Some(key)
+            }
+        }
+        .Cancel => {
+            s.query.set("")
+            s.focused = .None
+        }
+        .Blur => {}
+    }
+    .None
+}
+
+pub fn command<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, items: [SelectItem], s: CommandState,
+    theme: Theme, send: |move CommandAction| -> Msg,
+) {
+    command_list(mut v, key, label, items, s, .None, theme, send)
+}
+
+fn command_list<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, items: [SelectItem], s: CommandState,
+    selected: Option<u64>, theme: Theme, send: |move CommandAction| -> Msg,
+) {
+    let p = theme.palette()
+    let query = std.text.lower(s.query.value.trim())
+    let active = active_command(items, query, s.focused)
+    v.col(key, ui.Box { gap: SPACE_XS }, |mut v| {
+        input(mut v, "search", label, s.query, theme, |move change| send(.Edit { change: move change }))
+        if !s.query.read_only {
+            v.on_key(.Up, ui.Mods {}, send(.Move { step: .Previous }))
+            v.on_key(.Down, ui.Mods {}, send(.Move { step: .Next }))
+            v.on_key(.Escape, ui.Mods {}, send(.Cancel))
+            if active is .Some(k) { v.on_key(.Enter, ui.Mods {}, send(.Choose { key: k })) }
+            v.on_input_masked(ui.InputMask.of(.Blur)) { move _ev => .Send(send(.Blur)) }
+        }
+        let empty = true
+        for item in items {
+            if !matches_command(item, query) { continue }
+            empty = false
+            let k = item.key
+            let disabled = item.disabled || s.query.read_only
+            v.row_ix(k, ui.Box { h: .Fixed(29.0) }, |mut v| {
+                let st = v.style(ui.Style {
+                    font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR), color: .Some(if disabled { p.muted } else { p.ink })
+                    bg: .Some(if active == .Some(k) { p.wash } else { p.surface })
+                    radius: RADIUS_SM, hover_bg: .Some(p.wash), pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+                    focus_for: v.scope_id().child("item")
+                })
+                let flags = if selected == .Some(k) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
+                if disabled {
+                    v.text_box("item", item.label, .Fill, .Fill, st)
+                    v.describe(flags | ui.DISABLED, "")
+                } else {
+                    v.button_box("item", item.label, .Fill, .Fill, st, send(.Choose { key: k }))
+                    v.describe(flags, "")
+                    v.on_key(.Escape, ui.Mods {}, send(.Cancel))
+                    v.on_drag(|ev| {
+                        match ev.kind {
+                            .Start => .Some(send(.Press { key: k }))
+                            .Move => .None
+                            .End => if ev.rect.contains(ev.x, ev.y) {
+                                .Some(send(.Choose { key: k }))
+                            } else {
+                                .Some(send(.Cancel))
+                            }
+                            .Cancel => .Some(send(.Cancel))
+                        }
+                    })
+                }
+                if selected == .Some(k) {
+                    v.system_symbol("checked", "checkmark", 18.0, 11.0, 2u8, .Color { color: p.accent })
+                    v.decorative()
+                }
+            })
+        }
+        if empty {
+            let style = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR) })
+            v.text("empty", "검색 결과가 없습니다.", style)
+            v.describe_live_polite()
+        }
+    })
+}

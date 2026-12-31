@@ -1,0 +1,13 @@
+namespace deskui
+
+test "deskui sidebar rejects hidden or disabled commands" {
+    let items = [SelectItem { key: 3, label: "Inbox" }, SelectItem { key: 4, label: "Team", disabled: true }]
+    let s = SidebarState { selected: 3 }
+    s.apply(items, .Select { key: 4 })
+    assert s.selected == 3
+    s.apply(items, .Toggle)
+    s.apply(items, .Select { key: 42 })
+    assert s.collapsed && s.selected == 3
+    s.apply(items, .Toggle)
+    assert !s.collapsed && s.selected == 3
+}

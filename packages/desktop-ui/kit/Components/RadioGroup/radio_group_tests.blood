@@ -1,0 +1,42 @@
+namespace deskui.radio_group_tests
+
+const ITEMS: [deskui.SelectItem; 3] = [
+    deskui.SelectItem { key: 10, label: "첫째" },
+    deskui.SelectItem { key: 20, label: "둘째", disabled: true },
+    deskui.SelectItem { key: 30, label: "셋째" },
+]
+
+@derive(Copy)
+enum Msg { Pick { choice: deskui.RadioChoice } }
+
+priv fn draw(s: Option<u64>, mut v: ui.View<Msg>) {
+    deskui.radio_group(mut v, "radio", ITEMS, s, .Light, |choice| .Pick { choice })
+}
+
+priv fn update(mut s: Option<u64>, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Pick { choice } => {
+            s = .Some(choice.key)
+            cmds.focus(choice.target)
+        }
+    }
+    cmds
+}
+
+test "radio arrows skip disabled items and transfer both keyboard and semantic focus" {
+    let s: Option<u64> = .Some(10)
+    let w = ui.Scene.open<Msg>(64, 260.0, 160.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let group = ui.key("radio")
+    let first = group.index(10).child("content").child("action")
+    let last = group.index(30).child("content").child("action")
+    w.input_with(mut s, .Focus { id: first }, draw, update)
+    w.input_with(mut s, .Key { key: .Down }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let assert .Some(node) = w.a11y.node(last)
+    assert node.role is .RadioButton && (node.flags & ui.CHECKED) != 0u8
+    assert s == .Some(30) && w.focused() == last
+    w.input_with(mut s, .Key { key: .Right }, draw, update)
+    assert s == .Some(10)
+}

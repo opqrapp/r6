@@ -1,0 +1,21 @@
+namespace deskui
+
+/// Keyboard arrows change the committed choice directly while the popup is closed.
+pub fn native_select_apply(mut state: SelectState, items: [SelectItem], action: SelectAction) {
+    state.reconcile(items)
+    if state.focused is .None && action is .Move { step } {
+        if select_step(items, state.selected, step) is .Some(key) { state.selected = .Some(key) }
+        return
+    }
+    state.apply(items, action)
+}
+
+pub fn native_select<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, items: [SelectItem],
+    state: SelectState, theme: Theme, send: |SelectAction| -> Msg,
+) {
+    v.col(key, ui.Box { gap: SPACE_XS }, |mut v| {
+        field_label(mut v, "label", label, false, theme)
+        select(mut v, "choice", label, items, state, theme, send)
+    })
+}

@@ -1,0 +1,114 @@
+namespace deskui
+
+/// Draw a controlled select. Route the returned actions through SelectState.apply.
+pub fn select<Msg>(
+    mut v: ui.View<Msg>, key: str, placeholder: str,
+    items: [SelectItem], state: SelectState, theme: Theme, send: |SelectAction| -> Msg,
+) {
+    let p = theme.palette()
+    let enabled = select_step(items, .None, .Next) is .Some
+    let open = select_enabled(items, state.focused)
+    let index: Option<u64> = .None
+    for i in 0..items.len() {
+        if state.selected == .Some(items[i].key) { index = .Some(i) }
+    }
+    v.col(key, ui.Box { h: .Hug, gap: SPACE_XS }, |mut v| {
+        v.stack("field", ui.Box { h: .Fixed { pt: 32.0 } }, |mut v| {
+            let trigger = v.scope_id().child("trigger")
+            let st = v.style(ui.Style {
+                font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
+                pad: ui.Insets { left: SPACE_MD, right: 30.0, top: 6.0, bottom: 6.0 }
+                radius: RADIUS_SM
+                bg: .Some(p.surface)
+                border_w: 1.0
+                border: .Some(if open { p.accent } else { p.border })
+                color: .Some(if enabled && index is .Some { p.ink } else { p.muted })
+                focus_for: trigger
+            })
+            if enabled {
+                if index is .Some(i) {
+                    v.button_box("trigger", items[i].label, .Fill, .Fill, st, send(.Toggle))
+                } else {
+                    v.button_box("trigger", placeholder, .Fill, .Fill, st, send(.Toggle))
+                }
+                v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+                v.on_input_masked(ui.InputMask.of(.Blur)) { move _ev => .Send(send(.Blur)) }
+                v.on_key(.Down, ui.Mods {}, send(.Move { step: .Next }))
+                v.on_key(.Up, ui.Mods {}, send(.Move { step: .Previous }))
+                if open && state.focused is .Some(k) {
+                    // Tab would otherwise enter the menu row that Blur immediately removes.
+                    v.on_key(.Tab, ui.Mods {}, send(.Cancel))
+                    v.on_key(.Escape, ui.Mods {}, send(.Cancel))
+                    v.on_key(.Enter, ui.Mods {}, send(.Choose { key: k }))
+                    v.on_key(.Space, ui.Mods {}, send(.Choose { key: k }))
+                }
+            } else {
+                if index is .Some(i) {
+                    v.text_box("trigger", items[i].label, .Fill, .Fill, st)
+                } else {
+                    v.text_box("trigger", placeholder, .Fill, .Fill, st)
+                }
+                v.describe(ui.DISABLED, "")
+            }
+            v.row("arrow", ui.Box { h: .Fill, align: .Center }, |mut v| {
+                v.decorative()
+                v.spacer("leading", .Fill, .Fill)
+                v.system_symbol("mark", if open { "chevron.up" } else { "chevron.down" },
+                    14.0, 11.0, 1u8, .Color { color: p.muted })
+                v.spacer("trailing", .Fixed { pt: SPACE_MD }, .Fill)
+            })
+        })
+        if open {
+            let menu = v.style(ui.Style {
+                overlay: true
+                bg: .Some(p.surface)
+                border: .Some(p.border)
+                border_w: 1.0
+                radius: RADIUS_MD
+                shadow_blur: 12.0
+                shadow_dy: SPACE_XS
+                shadow_alpha: 0.18
+                pad: ui.Insets.all(SPACE_XS)
+            })
+            v.col("menu", ui.Box { h: .Hug, style: menu }, |mut v| {
+                for item in items {
+                    let k = item.key
+                    let chosen = state.selected == .Some(k)
+                    let active = state.focused == .Some(k)
+                    v.row_ix(k, ui.Box { h: .Fixed { pt: 30.0 } }, |mut v| {
+                        let ink = if item.disabled { p.muted } else if chosen { p.accent } else { p.ink }
+                        let row = v.style(ui.Style {
+                            font: ui.Font.sized(TYPE_BODY, if chosen { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+                            color: .Some(ink)
+                            bg: .Some(if active { p.wash } else { ui.Color.clear() })
+                            hover_bg: .Some(p.wash)
+                            pad: ui.Insets.xy(SPACE_SM, 5.0)
+                            radius: RADIUS_SM
+                        })
+                        let flags = if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
+                        if item.disabled {
+                            v.text_box("item", item.label, .Fill, .Fill, row)
+                            v.describe(flags | ui.DISABLED, "")
+                        } else {
+                            v.button_box("item", item.label, .Fill, .Fill, row, send(.Choose { key: k }))
+                            v.describe(flags, "")
+                            v.on_key(.Escape, ui.Mods {}, send(.Cancel))
+                            v.on_drag(|ev| {
+                                match ev.kind {
+                                    .Start => .Some(send(.Press { key: k }))
+                                    .End => if ev.rect.contains(ev.x, ev.y) {
+                                        .Some(send(.Choose { key: k }))
+                                    } else {
+                                        .Some(send(.Cancel))
+                                    }
+                                    .Cancel => .Some(send(.Cancel))
+                                    .Move => .None
+                                }
+                            })
+                        }
+                    })
+                }
+            })
+        }
+    })
+}

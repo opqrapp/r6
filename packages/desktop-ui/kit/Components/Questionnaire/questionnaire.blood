@@ -1,0 +1,147 @@
+namespace deskui
+
+/// Keep answers with their question so backtracking never reassigns answers.
+pub struct Question {
+    pub title: str
+    pub items: Vec<SelectItem> = []
+    pub mode: ChoiceMode = .Single
+    pub allow_text: bool = false
+    pub optional: bool = false
+    pub picks: ToggleSelection = ToggleSelection {}
+    pub text: ui.TextField = ui.TextField {}
+    pub skipped: bool = false
+}
+
+pub fn Question.answered(q: Question) -> bool {
+    if q.optional && q.skipped { return true }
+    if q.allow_text && !q.text.value.trim().is_empty() { return true }
+    for key in q.picks.keys { if select_enabled(q.items, .Some(key)) { return true } }
+    false
+}
+
+pub struct QuestionnaireState {
+    pub questions: Vec<Question>
+    pub index: u64 = 0
+    pub complete: bool = false
+    pub invalid: bool = false
+}
+
+pub enum QuestionAction {
+    Pick { key: u64 }
+    Radio { choice: RadioChoice }
+    Edit { change: ui.FieldChange }
+    Previous
+    Next
+    Skip
+}
+
+priv fn answer_choice(mut q: Question, key: u64) {
+    if !select_enabled(q.items, .Some(key)) { return }
+    q.skipped = false
+    if q.mode == .Single {
+        q.text.set("")
+        q.picks.keys = [key]
+    } else {
+        q.picks.apply(q.items, q.mode, key)
+    }
+}
+
+priv fn advance_question(mut s: QuestionnaireState) {
+    if !s.questions[s.index].answered() {
+        s.invalid = true
+        return
+    }
+    if s.index + 1 < s.questions.len() {
+        s.index += 1
+        return
+    }
+    for i in 0..s.questions.len() {
+        if !s.questions[i].answered() {
+            s.index = i
+            s.invalid = true
+            return
+        }
+    }
+    s.complete = true
+}
+
+/// Route the returned keyboard target to cmds.focus.
+pub fn QuestionnaireState.apply(mut s: QuestionnaireState, move action: QuestionAction) -> Option<ui.Id> {
+    let i = s.index
+    if s.complete || i >= s.questions.len() { return .None }
+    s.invalid = false
+    match move action {
+        .Pick { key } => answer_choice(mut s.questions[i], key)
+        .Radio { choice } => {
+            answer_choice(mut s.questions[i], choice.key)
+            return .Some(choice.target)
+        }
+        .Edit { change } => {
+            if !s.questions[i].allow_text { return .None }
+            if s.questions[i].text.apply_change(change) is .Changed {
+                s.questions[i].skipped = false
+                if s.questions[i].mode == .Single && !s.questions[i].text.value.trim().is_empty() {
+                    s.questions[i].picks.keys = []
+                }
+            }
+        }
+        .Previous => { if i > 0 { s.index -= 1 } }
+        .Skip => {
+            if !s.questions[i].optional { return .None }
+            s.questions[i].skipped = true
+            s.questions[i].picks.keys = []
+            s.questions[i].text.set("")
+            advance_question(mut s)
+        }
+        .Next => advance_question(mut s)
+    }
+    .None
+}
+
+pub fn questionnaire<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, s: QuestionnaireState, theme: Theme,
+    send: |move QuestionAction| -> Msg,
+) {
+    if s.index >= s.questions.len() { return }
+    let p = theme.palette()
+    let q: view Question = s.questions[s.index]
+    v.col(key, ui.Box { gap: SPACE_SM }, |mut v| {
+        if s.complete {
+            field_label(mut v, "done", "응답을 제출했습니다.", false, theme)
+            v.describe_live_polite()
+        } else {
+            v.col_ix(s.index, ui.Box { gap: SPACE_SM }, |mut v| {
+                let title = "${s.index + 1} / ${s.questions.len()}   ${q.title}"
+                field_label(mut v, "question", title, s.invalid, theme)
+                if q.mode == .Single {
+                    let chosen: Option<u64> = if q.picks.keys.is_empty() { .None } else { .Some(q.picks.keys[0]) }
+                    radio_group(mut v, "choices", q.items, chosen, theme, |choice| send(.Radio { choice }))
+                } else {
+                    for item in q.items {
+                        let k = item.key
+                        v.row_ix(k, ui.Box {}, |mut v| {
+                            checkbox(mut v, "choice", item.label, if q.picks.has(k) { .Checked } else { .Unchecked },
+                                item.disabled, theme, send(.Pick { key: k }))
+                        })
+                    }
+                }
+                if q.allow_text {
+                    input(mut v, "text", "직접 입력", q.text, theme, |move change| send(.Edit { change: move change }))
+                    v.on_key(.Enter, ui.Mods {}, send(.Next))
+                }
+            })
+            if s.invalid {
+                let st = v.style(ui.Style { color: .Some(p.danger), font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM) })
+                v.text("error", if q.optional { "응답하거나 건너뛰세요." } else { "답변을 입력하세요." }, st)
+                v.describe_live_polite()
+            }
+            v.row("actions", ui.Box.row(SPACE_SM), |mut v| {
+                button(mut v, "back", "이전", .{ disabled: s.index == 0 }, theme, send(.Previous))
+                v.spacer("space", .Fill, .Hug)
+                if q.optional { button(mut v, "skip", "건너뛰기", .{ kind: .Ghost }, theme, send(.Skip)) }
+                let next = if s.index + 1 == s.questions.len() { "제출" } else { "다음" }
+                button(mut v, "next", next, .{ kind: .Primary }, theme, send(.Next))
+            })
+        }
+    })
+}

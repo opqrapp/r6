@@ -1,0 +1,20 @@
+namespace deskui
+
+priv fn render_message(_state: u64, mut v: ui.View<u64>) {
+    message(mut v, "case", .{ author: "시온", footer: "Sent", side: .Outgoing }, .Light) { mut v =>
+        bubble(mut v, "reply", "Body", .{ side: .Outgoing }, .Light) { mut _v => }
+    }
+}
+
+test "deskui Message positions the reply between author and delivery state" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_message)
+    let root = ui.key("case")
+    let row = root.child("content")
+    let assert .Some(head) = w.slab.shown.find(row.child("author"))
+    let assert .Some(body) = w.slab.shown.find(row.child("reply"))
+    let assert .Some(foot) = w.slab.shown.find(row.child("footer"))
+    assert w.slab.shown.presented[head].bottom() < w.slab.shown.presented[body].y
+    assert w.slab.shown.presented[body].bottom() < w.slab.shown.presented[foot].y
+}

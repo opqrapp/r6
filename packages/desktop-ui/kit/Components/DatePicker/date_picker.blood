@@ -1,0 +1,48 @@
+namespace deskui
+
+@derive(Copy, Eq, Show)
+pub enum DatePickerAction { Toggle, Calendar { action: CalendarAction } }
+
+@derive(Copy, Eq, Show)
+pub struct DatePickerState {
+    pub calendar: CalendarState
+    pub open: bool = false
+}
+
+pub fn DatePickerState.apply(mut s: DatePickerState, action: DatePickerAction) {
+    match action {
+        .Toggle => {
+            if s.open { s.calendar.apply(.Cancel) }
+            s.open = !s.open
+        }
+        .Calendar { action: event } => {
+            if !s.open { return }
+            if event is .Choose { date } {
+                if !date.valid() || date.year != s.calendar.cursor.year || date.month != s.calendar.cursor.month { return }
+            }
+            s.calendar.apply(event)
+            if event is .Cancel || event is .Choose { s.open = false }
+        }
+    }
+}
+
+pub fn date_picker<Msg>(
+    mut v: ui.View<Msg>, key: str, placeholder: str, state: DatePickerState,
+    theme: Theme, send: |DatePickerAction| -> Msg,
+) {
+    v.col(key, ui.Box { w: .Fixed { pt: 254.0 }, gap: SPACE_XS }, |mut v| {
+        if state.calendar.selected is .Some(d) {
+            button(mut v, "date", "${d.year}년 ${d.month}월 ${d.day}일  ⌄", .{ fill: true }, theme, send(.Toggle))
+        } else {
+            button(mut v, "date", placeholder, .{ fill: true }, theme, send(.Toggle))
+        }
+        v.describe(if state.open { ui.EXPANDED } else { 0u8 }, "")
+        if state.open {
+            v.on_key(.Escape, ui.Mods {}, send(.Toggle))
+            let layer = v.style(ui.Style { overlay: true, blocks_input: true, shadow_blur: 10.0, shadow_alpha: 0.18 })
+            v.col("panel", ui.Box { style: layer }, |mut v| {
+                calendar(mut v, "picker", state.calendar, theme, |action| send(.Calendar { action }))
+            })
+        }
+    })
+}

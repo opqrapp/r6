@@ -1,0 +1,45 @@
+namespace deskui
+
+/// Mixed indicates that only some children are selected.
+pub fn checked_next(state: ui.kit.CheckState) -> ui.kit.CheckState {
+    if state is .Checked { .Unchecked } else { .Checked }
+}
+
+pub fn checkbox<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, state: ui.kit.CheckState,
+    disabled: bool, theme: Theme, move msg: Msg,
+) {
+    let p = theme.palette()
+    let active = !(state is .Unchecked)
+    v.stack(key, ui.Box { h: .Fixed(28.0) }, |mut v| {
+        let id = v.scope_id().child("action")
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM)
+            color: .Some(if disabled { p.muted } else { p.ink })
+            bg: .Some(ui.Color.clear())
+            pad: ui.Insets { left: SPACE_XL, top: SPACE_XS, bottom: SPACE_XS, right: 0.0 }
+        })
+        if disabled {
+            v.text_box("action", label, .Fill, .Fill, st)
+            v.describe(ui.DISABLED, "")
+        } else {
+            v.button_box("action", label, .Fill, .Fill, st, move msg)
+        }
+        v.describe_switch(state is .Checked)
+        if state is .Indeterminate { v.describe(0u8, "mixed") }
+        v.row("indicator", ui.Box { h: .Fill, align: .Center }, |mut v| {
+            v.decorative()
+            let fill = if disabled { p.muted } else { p.accent }
+            let box = v.style(ui.Style {
+                radius: SPACE_XS, border_w: 1.0, border: .Some(if active { fill } else { p.muted })
+                bg: .Some(if active { fill } else { p.surface }), focus_for: id
+            })
+            v.stack("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: box }, |mut v| {
+                if active {
+                    let icon = if state is .Checked { "checkmark" } else { "minus" }
+                    v.system_symbol("mark", icon, 16.0, 11.0, 2u8, .Color { color: p.on_accent })
+                }
+            })
+        })
+    })
+}

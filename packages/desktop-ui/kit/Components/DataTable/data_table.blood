@@ -1,0 +1,111 @@
+namespace deskui
+
+pub enum DataTableAction {
+    Filter { change: ui.FieldChange }
+    Sort { column: u64 }
+    Go { page: u64 }
+    Select { key: u64 }
+}
+
+pub struct DataTableState {
+    pub query: ui.TextField = ui.TextField {}
+    pub column: Option<u64> = .None
+    pub descending: bool = false
+    pub page: u64 = 1
+    pub size: u64 = 5
+    pub selected: Option<u64> = .None
+}
+
+pub fn DataTableState.order(s: DataTableState, rows: [TableRow], columns: u64) -> Vec<u64> {
+    let indices: Vec<u64> = []
+    for i in 0..rows.len() {
+        if s.query.value.is_empty() {
+            indices.push(i)
+            continue
+        }
+        for col in 0..rows[i].cells.len() {
+            if col >= columns { break }
+            if rows[i].cells[col].contains(s.query.value) {
+                indices.push(i)
+                break
+            }
+        }
+    }
+    if s.column is .Some(c) && c < columns {
+        indices.sort_by(|a, b| {
+            let x = table_cell(rows[a], c)
+            let y = table_cell(rows[b], c)
+            if s.descending { std.text.cmp(y, x) } else { std.text.cmp(x, y) }
+        })
+    }
+    indices
+}
+
+pub fn DataTableState.apply(mut s: DataTableState, rows: [TableRow], columns: u64, move action: DataTableAction) {
+    match move action {
+        .Filter { change } => {
+            let previous = s.query.value.clone()
+            let _ = s.query.apply_change(change)
+            if previous != s.query.value { s.page = 1 }
+        }
+        .Sort { column } => {
+            if column >= columns { return }
+            s.descending = s.column == .Some(column) && !s.descending
+            s.column = .Some(column)
+            s.page = 1
+        }
+        .Go { page } => s.page = page_number(page, page_count(s.order(rows, columns).len(), s.size))
+        .Select { key } => {
+            let indices = s.order(rows, columns)
+            let page = page_number(s.page, page_count(indices.len(), s.size))
+            if page == 0 { return }
+            for i in (page - 1) * s.size..indices.len() {
+                if i / s.size >= page { break }
+                if rows[indices[i]].key == key {
+                    s.selected = if s.selected == .Some(key) { .None } else { .Some(key) }
+                    return
+                }
+            }
+        }
+    }
+}
+
+pub fn data_table<Msg>(
+    mut v: ui.View<Msg>, key: str, headers: [str], rows: [TableRow],
+    state: DataTableState, theme: Theme, send: |move DataTableAction| -> Msg,
+) {
+    let p = theme.palette()
+    let order = state.order(rows, headers.len())
+    let count = page_count(order.len(), state.size)
+    let page = page_number(state.page, count)
+    v.col(key, ui.Box { gap: SPACE_SM }, |mut v| {
+        input(mut v, "filter", "표에서 검색", state.query, theme, |move change| send(.Filter { change: move change }))
+        v.row("headers", ui.Box { gap: SPACE_XS }, |mut v| {
+            for i in 0..headers.len() {
+                let mark = if state.column != .Some(i) { "↕" } else if state.descending { "↓" } else { "↑" }
+                button(mut v, "${i}", "${headers[i]} ${mark}", .{ fill: true, size: .Sm }, theme, send(.Sort { column: i }))
+            }
+        })
+        if page == 0 {
+            let st = v.style(ui.Style { color: .Some(p.muted) })
+            v.text("empty", "검색 결과가 없습니다.", st)
+        } else {
+            for i in (page - 1) * state.size..order.len() {
+                if i / state.size >= page { break }
+                let ix = order[i]
+                let id = rows[ix].key
+                let active = state.selected == .Some(id)
+                let style = v.style(ui.Style {
+                    bg: .Some(if active { p.wash } else { p.surface }), hover_bg: .Some(p.bg)
+                    radius: RADIUS_SM, focus_for: v.scope_id().index(id)
+                })
+                v.row_ix(id, ui.Box { style }, |mut v| {
+                    v.on_click(send(.Select { key: id }))
+                    v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    table_cells(mut v, rows[ix], headers.len(), p)
+                })
+            }
+            pagination(mut v, "pages", page, count, theme, |target| send(.Go { page: target }))
+        }
+    })
+}

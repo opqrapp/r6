@@ -1,0 +1,15 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum SeparatorAxis { Horizontal, Vertical }
+
+pub fn separator<Msg>(mut v: ui.View<Msg>, key: str, axis: SeparatorAxis, theme: Theme) {
+    let st = v.style(ui.Style { bg: .Some(theme.palette().border) })
+    let edge: ui.Sizing = .Fixed { pt: 1.0 }
+    let (w, h) = match axis {
+        .Horizontal => (ui.Sizing.Fill, edge)
+        .Vertical => (edge, ui.Sizing.Fill)
+    }
+    v.rect(key, ui.Box { w, h, style: st })
+    v.decorative()
+}

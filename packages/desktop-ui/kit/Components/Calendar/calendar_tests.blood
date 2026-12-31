@@ -1,0 +1,20 @@
+namespace deskui
+
+test "deskui calendar Gregorian weekdays, leap years and range edges" {
+    let d = CalendarDate { year: 2024, month: 2, day: 29 }
+    assert d.valid() && d.first_weekday() == 4
+    let century = CalendarDate { year: 1900, ..d }
+    assert !century.valid()
+    let millennium = CalendarDate { year: 2000, ..d }
+    assert millennium.valid()
+    let first = CalendarDate { year: 1, month: 1, day: 1 }
+    let last = CalendarDate { year: 9999, month: 12, day: 31 }
+    assert first.adjacent(.Previous) is .None && last.adjacent(.Next) is .None
+    let s = CalendarState { cursor: CalendarDate { year: 2024, month: 1, day: 31 } }
+    s.apply(.Choose { date: d })
+    assert s.selected is .None
+    s.apply(.Browse { step: .Next })
+    assert s.cursor == d
+    s.apply(.Choose { date: d })
+    assert s.selected == .Some(d)
+}

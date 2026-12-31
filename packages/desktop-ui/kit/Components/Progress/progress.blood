@@ -1,0 +1,19 @@
+namespace deskui
+
+pub fn progress<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, fraction: f32, width: f32, theme: Theme,
+) {
+    if !(width > 0.0 && std.f32.is_finite(width)) { return }
+    let p = theme.palette()
+    let value = ui.clamp01(fraction)
+    let bg = v.style(ui.Style { bg: .Some(p.wash), radius: SPACE_XS, clip_children: true })
+    v.row(key, ui.Box { style: bg, ..ui.Box.fixed(width, SPACE_SM) }) { mut v =>
+        v.describe_label(label)
+        v.describe_range(value, 0.0, 1.0)
+        if value > 0.0 {
+            let ink = v.style(ui.Style { bg: .Some(p.accent), radius: SPACE_XS })
+            v.rect("fill", ui.Box { style: ink, ..ui.Box.fixed(width * value, SPACE_SM) })
+            v.decorative()
+        }
+    }
+}

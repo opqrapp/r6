@@ -1,0 +1,25 @@
+namespace deskui.sonner_tests
+
+fn draw(q: ui.kit.ToastQueue, mut v: ui.View<u64>) {
+    deskui.sonner(mut v, "stack", q, .Dark, |id| id)
+}
+
+fn update(mut q: ui.kit.ToastQueue, move msg: u64, move cmds: ui.Cmds<u64>) -> ui.Cmds<u64> {
+    let _ = q.dismiss(msg)
+    move cmds
+}
+
+test "deskui sonner targets the original queue id after eviction" {
+    let w = ui.Scene.open<u64>(48, 360.0, 270.0)
+    let sh = ui.FakeShell {}
+    let q = ui.kit.ToastQueue.with_max(2)
+    let old = q.push(.Info, "A", "", 0u32, true)
+    let b = q.push(.Success, "B", "", 0u32, true)
+    let c = q.push(.Error, "C", "", 0u32, false)
+    let _ = w.step_with(q, mut sh, ui.OutlineText {}, draw)
+    assert w.slab.shown.find(ui.key("stack").index(old)) is .None
+    assert w.a11y.node(ui.key("stack").index(c).child("dismiss")) is .None
+    let id = ui.key("stack").index(b).child("dismiss")
+    w.input_with(mut q, .Activate { id }, draw, update)
+    assert q.len() == 1 && q.items()[0].id == c
+}

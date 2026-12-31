@@ -1,0 +1,21 @@
+namespace deskui
+
+priv fn counts(count: u64, mut v: ui.View<u64>) {
+    v.row("metrics", ui.Box {}) { mut v =>
+        badge(mut v, "state", "Ready", .Ok, .Dark)
+        count_badge(mut v, "none", "Empty", 0, .Dark)
+        count_badge(mut v, "new", "Unread", count, .Dark)
+    }
+}
+
+test "deskui controls cap visible badge and retain exact accessible count" {
+    assert count_text(1) == "1" && count_text(99) == "99"
+    assert count_text(100) == "99+" && count_text(std.u64.MAX) == "99+"
+    let w = ui.Scene.open<u64>(16, 300.0, 50.0)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(137u64, mut sh, ui.OutlineText {}, counts)
+    let root = ui.key("metrics")
+    assert w.slab.shown.find(root.child("none")) is .None
+    let id = root.child("new").child("label")
+    assert w.a11y.speak(id).contains("Unread 137")
+}

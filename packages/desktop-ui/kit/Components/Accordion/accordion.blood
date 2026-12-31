@@ -1,0 +1,32 @@
+namespace deskui
+
+/// The active section is identified by a stable key, independent of its position.
+pub fn accordion<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, sections: [SelectItem], active: Option<u64>, theme: Theme,
+    choose: |Option<u64>| -> Msg, body: |mut ui.View<Msg>, u64| -> (),
+) {
+    let p = theme.palette()
+    v.col(key, ui.Box {}) { mut v =>
+        for section in sections {
+            let id = section.key
+            let expanded = active == .Some(id)
+            v.col_ix(id, ui.Box {}) { mut v =>
+                if section.disabled {
+                    let muted = v.style(ui.Style { color: .Some(p.muted), pad: ui.Insets.all(SPACE_SM) })
+                    v.text("trigger", section.label, muted)
+                    v.describe(ui.DISABLED, "")
+                } else {
+                    let next: Option<u64> = if expanded { .None } else { .Some(id) }
+                    disclosure_button(mut v, section.label, expanded, theme, choose(next))
+                    if expanded {
+                        v.col("content", ui.Box { pad: ui.Insets.xy(SPACE_SM, SPACE_SM) }) { mut v =>
+                            body(mut v, id)
+                        }
+                    }
+                }
+                let rule = v.style(ui.Style { bg: .Some(p.border) })
+                v.rect("rule", ui.Box { style: rule, h: .Fixed { pt: 1.0 } })
+            }
+        }
+    }
+}

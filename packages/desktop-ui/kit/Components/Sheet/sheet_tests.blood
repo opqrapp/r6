@@ -1,0 +1,18 @@
+namespace deskui.modal_tests
+
+test "deskui sheet aligns its panel with the requested edge" {
+    for side in [deskui.SheetSide.Left, .Right, .Top, .Bottom] {
+        let s = Model { kind: .Sheet, side }
+        let w = ui.Scene.open<Msg>(64, 600.0, 440.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let r = rect(w, panel())
+        match side {
+            .Left => { assert r.x == 0.0 && r.right() < 600.0 }
+            .Right => { assert r.right() == 600.0 && r.x > 0.0 }
+            .Top => { assert r.y == 0.0 && r.bottom() < 440.0 }
+            .Bottom => { assert r.bottom() == 440.0 && r.y > 0.0 }
+        }
+    }
+}

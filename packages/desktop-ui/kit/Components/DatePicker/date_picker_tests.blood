@@ -1,0 +1,18 @@
+namespace deskui
+
+test "deskui date picker commits only while open and cancels month browsing" {
+    let d = CalendarDate { year: 2026, month: 12, day: 31 }
+    let s = DatePickerState { calendar: CalendarState { cursor: d } }
+    s.apply(.Calendar { action: .Choose { date: d } })
+    assert s.calendar.selected is .None
+    s.apply(.Toggle)
+    s.apply(.Calendar { action: .Choose { date: d } })
+    assert !s.open && s.calendar.selected == .Some(d)
+    s.apply(.Toggle)
+    s.apply(.Calendar { action: .Browse { step: .Next } })
+    assert s.calendar.cursor.year == 2027
+    s.apply(.Calendar { action: .Choose { date: d } })
+    assert s.open && s.calendar.cursor.year == 2027
+    s.apply(.Calendar { action: .Cancel })
+    assert !s.open && s.calendar.cursor == d
+}

@@ -1,0 +1,36 @@
+namespace deskui
+
+/// Page numbers are one-based. Zero pages has no active page.
+pub fn page_number(current: u64, count: u64) -> u64 {
+    if current > count { return count }
+    if current == 0 && count > 0 { return 1 }
+    current
+}
+
+pub fn page_count(rows: u64, size: u64) -> u64 {
+    if rows == 0 || size == 0 { return 0 }
+    (rows - 1) / size + 1
+}
+
+pub fn pagination<Msg>(
+    mut v: ui.View<Msg>, key: str, current: u64, count: u64, theme: Theme, send: |u64| -> Msg,
+) {
+    let page = page_number(current, count)
+    if page == 0 { return }
+    let start = if page > 2 { page - 2 } else { 1u64 }
+    if count > 5 && start > count - 4 { start = count - 4 }
+    if count <= 5 { start = 1 }
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: SPACE_XS }, |mut v| {
+        button(mut v, "prev", "이전", .{ size: .Sm, kind: .Ghost, disabled: page == 1 }, theme, send(page - 1))
+        for offset in 0..5 {
+            if offset > count - start { break }
+            let number = start + offset
+            let chosen = page == number
+            button(mut v, "${number}", "${number}",
+                .{ size: .Sm, kind: if chosen { .Secondary } else { .Ghost } }, theme, send(number))
+            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+        let next = if page < count { page + 1 } else { page }
+        button(mut v, "next", "다음", .{ size: .Sm, kind: .Ghost, disabled: page == count }, theme, send(next))
+    })
+}

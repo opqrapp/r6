@@ -1,0 +1,14 @@
+namespace deskui.combobox_tests
+
+test "combobox cancel preserves selection and stale events cannot choose while closed" {
+    let items = [deskui.SelectItem { key: 9, label: "서울" }, deskui.SelectItem { key: 10, label: "제주" }]
+    let trigger = ui.key("trigger")
+    let search = ui.key("search")
+    let s = deskui.ComboboxState { selected: .Some(9) }
+    assert s.apply(items, .Open { search }) == .Some(search)
+    s.search.query.set("제")
+    assert s.apply(items, .Search { move_action: .Cancel, trigger }) == .Some(trigger)
+    assert !s.open && s.selected == .Some(9) && s.search.query.value.is_empty()
+    assert s.apply(items, .Search { move_action: .Choose { key: 10 }, trigger }).is_none()
+    assert s.selected == .Some(9)
+}

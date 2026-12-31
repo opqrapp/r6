@@ -1,0 +1,121 @@
+namespace gallery
+
+const TAGS: [deskui.SelectItem; 3] = [
+    .{ key: 1, label: "진행 중" },
+    .{ key: 2, label: "검토 중", disabled: true },
+    .{ key: 3, label: "완료" },
+]
+const SORT_OPTIONS: [deskui.SelectItem; 3] = [
+    .{ key: 1, label: "제목순" },
+    .{ key: 2, label: "수정일순" },
+    .{ key: 3, label: "생성일순" },
+]
+const FORMAT_GROUPS: [deskui.SelectItem; 2] = [
+    .{ key: 1, label: "정렬" },
+    .{ key: 2, label: "글자" },
+]
+const ALIGNMENTS: [deskui.SelectItem; 2] = [
+    .{ key: 1, label: "왼쪽 정렬" },
+    .{ key: 2, label: "가운데 정렬" },
+]
+const FACES: [deskui.SelectItem; 2] = [
+    .{ key: 3, label: "보통" },
+    .{ key: 4, label: "굵게" },
+]
+const LIBRARY_GROUPS: [deskui.SelectItem; 2] = [
+    .{ key: 1, label: "시작하기" },
+    .{ key: 2, label: "가이드" },
+]
+const INTRO_LINKS: [deskui.SelectItem; 2] = [
+    .{ key: 1, label: "개요" },
+    .{ key: 2, label: "설치" },
+]
+const GUIDE_LINKS: [deskui.SelectItem; 2] = [
+    .{ key: 3, label: "테마" },
+    .{ key: 4, label: "접근성" },
+]
+
+fn menu_items(page: Page, group: Option<u64>) -> Vec<deskui.SelectItem> {
+    match page {
+        .ContextMenu => TAGS.to_vec()
+        .DropdownMenu => SORT_OPTIONS.to_vec()
+        .Menubar => if group == .Some(FORMAT_GROUPS[1].key) { FACES.to_vec() } else { ALIGNMENTS.to_vec() }
+        _ => if group == .Some(LIBRARY_GROUPS[1].key) { GUIDE_LINKS.to_vec() } else { INTRO_LINKS.to_vec() }
+    }
+}
+
+fn update_menu(mut s: OverlaysState, page: Page, event: deskui.BarAction) {
+    match event {
+        .Open { group } => {
+            s.group = .Some(group)
+            s.menu = deskui.SelectState {}
+            s.menu.apply(menu_items(page, s.group), .Toggle)
+        }
+        .Command { action } => {
+            s.menu.apply(menu_items(page, s.group), action)
+            if action is .Choose && s.menu.selected is .Some {
+                match page {
+                    .ContextMenu => s.tag = s.menu.selected
+                    .DropdownMenu => s.order = s.menu.selected
+                    .Menubar => s.format = s.menu.selected
+                    .NavigationMenu => s.destination = s.menu.selected
+                    _ => {}
+                }
+            }
+            if s.menu.focused is .None {
+                s.group = .None
+                s.menu = deskui.SelectState {}
+            }
+        }
+    }
+}
+
+fn selected_name(items: [deskui.SelectItem], selected: Option<u64>, fallback: str) -> str {
+    for item in items {
+        if selected == .Some(item.key) { return item.label.clone() }
+    }
+    fallback.clone()
+}
+
+fn preview_menu(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    let page = s.page
+    let group = s.overlays.group
+    let items = menu_items(page, group)
+    v.col("example", ui.Box { w: .Fixed { pt: 260.0 }, gap: deskui.SPACE_SM }) { mut v =>
+        match page {
+            .ContextMenu => {
+                deskui.context_menu(mut v, "menu", "상태를 바꾸려면 우클릭", items, s.overlays.menu,
+                    s.theme, |action| overlay(.Menu { page, event: .Command { action } }))
+                tip(mut v, selected_name(TAGS, s.overlays.tag, "상태 없음"), p)
+            }
+            .DropdownMenu => {
+                deskui.dropdown_menu(mut v, "menu", "정렬 기준", items, s.overlays.menu,
+                    s.theme, |action| overlay(.Menu { page, event: .Command { action } }))
+                tip(mut v, selected_name(SORT_OPTIONS, s.overlays.order, "기본 정렬"), p)
+            }
+            .Menubar => {
+                deskui.menubar(mut v, "menu", FORMAT_GROUPS, group, items, s.overlays.menu,
+                    s.theme, |event| overlay(.Menu { page, event }))
+                let face = selected_name(FACES, s.overlays.format, "선택한 서식이 여기에 표시됩니다.")
+                tip(mut v, selected_name(ALIGNMENTS, s.overlays.format, face), p)
+            }
+            .NavigationMenu => {
+                deskui.navigation_menu(mut v, "menu", LIBRARY_GROUPS, group, items, s.overlays.menu,
+                    s.theme, |event| overlay(.Menu { page, event }))
+                let guide = selected_name(GUIDE_LINKS, s.overlays.destination, "문서 홈")
+                let name = selected_name(INTRO_LINKS, s.overlays.destination, guide)
+                label(mut v, "page", name, 15.0, p.ink, ui.FACE_SEMIBOLD)
+                tip(mut v, guide_summary(s.overlays.destination), p)
+            }
+            _ => {}
+        }
+    }
+}
+
+fn guide_summary(destination: Option<u64>) -> str {
+    if destination == .Some(INTRO_LINKS[0].key) { return "화면을 구성하는 기본 요소를 살펴보세요." }
+    if destination == .Some(INTRO_LINKS[1].key) { return "Blood 워크스페이스에 deskui를 추가하세요." }
+    if destination == .Some(GUIDE_LINKS[0].key) { return "상단에서 라이트·다크 모드를 전환하세요." }
+    if destination == .Some(GUIDE_LINKS[1].key) { return "Tab으로 다음 컨트롤에 이동하세요." }
+    "메뉴에서 읽을 문서를 선택하세요."
+}

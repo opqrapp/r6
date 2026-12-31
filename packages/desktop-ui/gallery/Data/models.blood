@@ -1,0 +1,152 @@
+namespace gallery
+
+const INITIAL_DATE: deskui.CalendarDate = deskui.CalendarDate { year: 2026, month: 5, day: 13 }
+const HEADERS: [str; 3] = ["문서", "담당", "상태"]
+const SECTIONS: [deskui.SelectItem; 3] = [
+    deskui.SelectItem { key: 1, label: "개요" },
+    deskui.SelectItem { key: 2, label: "일정" },
+    deskui.SelectItem { key: 3, label: "자료" },
+]
+const TRAIL: [deskui.SelectItem; 3] = [
+    deskui.SelectItem { key: 1, label: "홈" },
+    deskui.SelectItem { key: 2, label: "프로젝트" },
+    deskui.SelectItem { key: 3, label: "여름 호" },
+]
+const VIEWS: [deskui.ChartDatum; 6] = [
+    deskui.ChartDatum { key: 1, name: "1월", value: 62 },
+    deskui.ChartDatum { key: 2, name: "2월", value: 84 },
+    deskui.ChartDatum { key: 3, name: "3월", value: 57 },
+    deskui.ChartDatum { key: 4, name: "4월", value: 103 },
+    deskui.ChartDatum { key: 5, name: "5월", value: 94 },
+    deskui.ChartDatum { key: 6, name: "6월", value: 125 },
+]
+const STEPS: [deskui.TraceEntry; 3] = [
+    deskui.TraceEntry { key: 10, status: .Success, title: "문서 찾기", detail: "여름 호와 관련된 문서 6개를 찾았습니다." },
+    deskui.TraceEntry { key: 20, status: .Success, title: "담당자 확인", detail: "다연, 한결, 이든이 참여합니다." },
+    deskui.TraceEntry { key: 30, status: .Failed, title: "참고 자료 불러오기", detail: "첨부 파일의 위치를 확인하세요." },
+]
+const CHAT: [deskui.TranscriptLine; 8] = [
+    deskui.TranscriptLine { key: 1, author: "한결", text: "여름 호의 주제는 뭔가요?" },
+    deskui.TranscriptLine { key: 2, author: "다연", text: "이번엔 작은 섬을 소개해요." },
+    deskui.TranscriptLine { key: 3, author: "한결", text: "사진은 언제 도착할까요?" },
+    deskui.TranscriptLine { key: 4, author: "다연", text: "금요일에 받을 예정이에요." },
+    deskui.TranscriptLine { key: 5, author: "이든", text: "지도 초안도 보냈어요." },
+    deskui.TranscriptLine { key: 6, author: "한결", text: "검토한 뒤 알려 드릴게요." },
+    deskui.TranscriptLine { key: 7, author: "다연", text: "표지 후보 세 장을 더 올렸어요." },
+    deskui.TranscriptLine { key: 8, author: "이든", text: "저는 두 번째가 좋아요." },
+]
+const EXCERPT: str = "fn issue() -> str {\n-    \"봄 호\"\n+    \"여름 호\"\n}"
+
+fn sample_rows() -> [deskui.TableRow; 6] {
+    [
+        deskui.TableRow { key: 1, cells: ["여름 호", "다연", "검토"] },
+        deskui.TableRow { key: 2, cells: ["섬 지도", "이든", "초안"] },
+        deskui.TableRow { key: 3, cells: ["표지", "한결", "초안"] },
+        deskui.TableRow { key: 4, cells: ["촬영 계획", "다연", "완료"] },
+        deskui.TableRow { key: 5, cells: ["사진", "한결", "검토"] },
+        deskui.TableRow { key: 6, cells: ["목차", "이든", "완료"] },
+    ]
+}
+
+struct DataState {
+    calendar: deskui.CalendarState = deskui.CalendarState { cursor: INITIAL_DATE }
+    picker: deskui.DatePickerState = deskui.DatePickerState { calendar: deskui.CalendarState { cursor: INITIAL_DATE } }
+    slide: u64 = 0
+    kind: deskui.ChartKind = .Bar
+    bar: u64 = 4
+    grid: deskui.DataTableState = deskui.DataTableState { size: 3 }
+    page: u64 = 1
+    divider: deskui.ResizeState = deskui.ResizeState { width: 350.0, left: 132.0, minimum: 86.0 }
+    scroll_key: u64 = 0
+    sidebar: deskui.SidebarState = deskui.SidebarState { selected: 1 }
+    more: bool = false
+    tab: u64 = 1
+    depth: u64 = 3
+    chat: deskui.TranscriptState = deskui.TranscriptState { visible: 3 }
+    length: u64 = 5
+    opened: Option<u64> = .Some(10)
+    copy_requested: bool = false
+    copied: Option<bool> = .None
+}
+
+enum DataMsg {
+    Calendar { event: deskui.CalendarAction }
+    Picker { event: deskui.DatePickerAction }
+    Slide { index: u64 }
+    Kind { kind: deskui.ChartKind }
+    Bar { key: u64 }
+    Grid { event: deskui.DataTableAction }
+    Go { page: u64 }
+    Resize { event: deskui.ResizeAction }
+    Sidebar { event: deskui.SidebarAction }
+    More
+    Tab { key: u64 }
+    Depth { key: u64 }
+    Read { event: deskui.TranscriptAction }
+    Add
+    Trace { key: u64 }
+    Copy
+}
+
+fn data_update(mut s: DataState, move action: DataMsg) {
+    match move action {
+        .Calendar { event } => s.calendar.apply(event)
+        .Picker { event } => s.picker.apply(event)
+        .Slide { index } => { if index < SECTIONS.len() { s.slide = index } }
+        .Kind { kind } => s.kind = kind
+        .Bar { key } => { if key > 0 && key <= VIEWS.len() { s.bar = key } }
+        .Grid { event } => s.grid.apply(sample_rows(), HEADERS.len(), move event)
+        .Go { page } => s.page = deskui.page_number(page, 12)
+        .Resize { event } => s.divider.apply(event)
+        .Sidebar { event } => s.sidebar.apply(SECTIONS, event)
+        .More => s.more = !s.more
+        .Tab { key } => { if key > 0 && key <= SECTIONS.len() { s.tab = key } }
+        .Depth { key } => { if key > 0 && key <= TRAIL.len() { s.depth = key } }
+        .Read { event } => s.chat.apply(CHAT[0..s.length], event)
+        .Add => { if s.length < CHAT.len() { s.length += 1 } }
+        .Trace { key } => s.opened = deskui.trace_toggle(STEPS, s.opened, key)
+        .Copy => s.copy_requested = true
+    }
+}
+
+fn data_reset(mut s: DataState, page: Page) {
+    let defaults = DataState {}
+    match page {
+        .Calendar => s.calendar = defaults.calendar
+        .DatePicker => s.picker = defaults.picker
+        .Carousel => s.slide = defaults.slide
+        .Chart => {
+            s.bar = defaults.bar
+            s.kind = defaults.kind
+        }
+        .DataTable => s.grid = deskui.DataTableState { size: 3 }
+        .Pagination => s.page = defaults.page
+        .Resizable => s.divider = defaults.divider
+        .ScrollArea => { if s.scroll_key < u64.MAX { s.scroll_key += 1 } }
+        .Sidebar => s.sidebar = defaults.sidebar
+        .Table => s.more = false
+        .Tabs => s.tab = defaults.tab
+        .Breadcrumb => s.depth = defaults.depth
+        .MessageScroller => {
+            s.chat = defaults.chat
+            s.length = defaults.length
+        }
+        .Trace => s.opened = defaults.opened
+        .CodeBlock => {
+            s.copy_requested = false
+            s.copied = .None
+        }
+        _ => {}
+    }
+}
+
+fn data_close(mut s: DataState) {
+    s.picker.apply(.Calendar { action: .Cancel })
+    s.divider.apply(.Cancel)
+}
+
+fn data_effects(mut s: DataState, host: u64) needs { ui.WindowHost } {
+    if !s.copy_requested { return }
+    s.copy_requested = false
+    s.copied = .Some(ui.engine.host_clipboard_write(host, EXCERPT))
+}

@@ -1,0 +1,12 @@
+namespace deskui.focus_tests
+
+test "deskui_select focus skips gaps and wraps both ways" {
+    let keys: [Option<u64>; 4] = [.None, .Some(99), .None, .Some(0)]
+    assert deskui.step_focus(keys.len(), .Some(99), .Next, |i| keys[i]) == .Some(0)
+    assert deskui.step_focus(keys.len(), .Some(0), .Next, |i| keys[i]) == .Some(99)
+    assert deskui.step_focus(keys.len(), .Some(99), .Previous, |i| keys[i]) == .Some(0)
+    assert deskui.step_focus(keys.len(), .Some(0), .Previous, |i| keys[i]) == .Some(99)
+    assert deskui.step_focus(keys.len(), .Some(42), .Previous, |i| keys[i]) == .Some(0)
+    assert deskui.step_focus(0, .None, .Next, |i| keys[i]) is .None
+    assert deskui.step_focus(1, .None, .Next, |i| keys[i]) is .None
+}

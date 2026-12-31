@@ -1,0 +1,34 @@
+namespace deskui.button_tests
+
+@derive(Copy)
+enum Msg { Enabled, Disabled }
+@derive(Copy)
+struct Model { enabled: bool = false, disabled: bool = false }
+
+priv fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.col("actions", ui.Box {}) { mut v =>
+        deskui.button(mut v, "save", "Save", .{ kind: .Primary }, .Light, .Enabled)
+        deskui.button(mut v, "lock", "Locked", .{ disabled: true }, .Light, .Disabled)
+    }
+}
+
+priv fn update(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Enabled => s.enabled = true
+        .Disabled => s.disabled = true
+    }
+    cmds
+}
+
+test "deskui controls disabled button cannot dispatch" {
+    let app = Model {}
+    let w = ui.Scene.open<Msg>(16, 250.0, 100.0)
+    let sh = ui.Window.headless(.Light)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+    let locked = ui.key("actions").child("lock")
+    let .Some(node) = w.a11y.node(locked) else { assert false; return }
+    assert (node.flags & ui.DISABLED) != 0u8 && node.label_len == 6
+    w.input_with(mut app, .Activate { id: locked }, draw, update)
+    w.input_with(mut app, .Activate { id: ui.key("actions").child("save") }, draw, update)
+    assert app.enabled && !app.disabled
+}

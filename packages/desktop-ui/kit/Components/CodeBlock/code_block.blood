@@ -1,0 +1,52 @@
+namespace deskui
+
+@derive(Copy, Eq, Show)
+pub enum CodeLine { Normal, Addition, Deletion }
+
+pub fn code_line(line: str) -> CodeLine {
+    if line.starts_with("+") && !line.starts_with("+++ ") { return .Addition }
+    if line.starts_with("-") && !line.starts_with("--- ") { return .Deletion }
+    .Normal
+}
+
+pub struct CodeOptions {
+    pub title: str = ""
+    pub numbered: bool = true
+    pub diff: bool = false
+}
+
+pub fn code_block<Msg>(
+    mut v: ui.View<Msg>, key: str, source: str, options: CodeOptions, theme: Theme, move copy: Msg,
+) {
+    let p = theme.palette()
+    let frame = v.style(ui.Style {
+        bg: .Some(p.bg), border: .Some(p.border), border_w: 1.0
+        pad: ui.Insets.all(SPACE_MD), radius: RADIUS_MD
+    })
+    let caption = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(TYPE_CAPTION, ui.FACE_MONO) })
+    let group = v.open_col(key, ui.Box { style: frame, gap: SPACE_XS })
+    defer v.end(move group)
+    let header = v.open_row("header", ui.Box { align: .Center })
+    v.text_box("title", options.title, .Fill, .Hug, caption)
+    button(mut v, "copy", "복사", .{ size: .Sm }, theme, move copy)
+    v.end(move header)
+    let number = 0u64
+    for line in source.split("\n") {
+        number += 1
+        let ink = if options.diff {
+            match code_line(line) {
+                .Normal => p.ink
+                .Addition => p.ok
+                .Deletion => p.danger
+            }
+        } else { p.ink }
+        let style = v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(TYPE_BODY, ui.FACE_MONO) })
+        v.row_ix(number, ui.Box { gap: SPACE_SM, min_h: 16.0 }, |mut v| {
+            if options.numbered {
+                v.text_box("number", "${number}", .Fixed { pt: 30.0 }, .Hug, caption)
+                v.decorative()
+            }
+            v.text_box("line", line, .Fill, .Hug, style)
+        })
+    }
+}

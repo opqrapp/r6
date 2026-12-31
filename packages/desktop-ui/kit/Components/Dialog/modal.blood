@@ -1,0 +1,69 @@
+namespace deskui
+
+@derive(Copy)
+enum ModalKind { Alert, Dialog, Drawer, Sheet { side: SheetSide } }
+
+fn floating_style(p: Palette) -> ui.Style {
+    ui.Style {
+        overlay: true
+        bg: .Some(p.surface)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: RADIUS_MD
+        shadow_blur: 16.0
+        shadow_alpha: 0.16
+        shadow_dy: SPACE_XS
+        pad: ui.Insets.all(SPACE_MD)
+    }
+}
+
+/// Declare as the last child of a window-sized stack to isolate background focus and shortcuts.
+fn modal<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, title: str, kind: ModalKind, theme: Theme,
+    close: || -> Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    let p = theme.palette()
+    let scrim = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(Theme.Light.palette().ink.with_alpha(0.46))
+    })
+    let stack = v.open_stack(key, ui.Box { style: scrim, h: .Fill })
+    v.rect("backdrop", ui.Box.fill())
+    if !(kind is .Alert) { v.on_click(close()) }
+    v.decorative()
+    let vertical: ui.Justify = match kind {
+        .Drawer | .Sheet { side: .Bottom } => .End
+        .Sheet { side: .Top } => .Start
+        _ => .Center
+    }
+    let horizontal: ui.Align = match kind {
+        .Sheet { side: .Left } => .Start
+        .Sheet { side: .Right } => .End
+        _ => .Center
+    }
+    let side = kind is .Sheet { side: .Left } | .Sheet { side: .Right }
+    let frame = v.open_col("frame", ui.Box { h: .Fill, align: horizontal, justify: vertical })
+    let panel = v.style(ui.Style {
+        blocks_input: true, pad: ui.Insets.all(SPACE_XL), ..floating_style(p)
+    })
+    let max_w: f32 = if side { 356.0 } else if kind is .Sheet { 0.0 } else { 420.0 }
+    v.col("panel", ui.Box {
+        style: panel, h: if side { .Fill } else { .Hug }, max_w, gap: SPACE_MD
+    }) { mut v =>
+        v.describe_dialog()
+        v.describe_label(title)
+        v.key(.Escape, ui.Mods {}, close())
+        if kind is .Drawer { drawer_handle(mut v, p, close) }
+        v.row("heading", ui.Box { align: .Center }) { mut v =>
+            let text = v.style(ui.Style {
+                font: ui.Font.sized(TYPE_TITLE, ui.FACE_SEMIBOLD), color: .Some(p.ink)
+            })
+            v.text_box("title", title, .Fill, .Hug, text)
+            if !(kind is .Alert) {
+                button(mut v, "close", "닫기", .{ size: .Sm, kind: .Ghost }, theme, close())
+            }
+        }
+        body(mut v)
+    }
+    v.end(move frame)
+    v.end(move stack)
+}

@@ -1,0 +1,51 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum Theme { Light, Dark }
+
+pub struct Palette {
+    bg: ui.Color
+    surface: ui.Color
+    ink: ui.Color
+    muted: ui.Color
+    border: ui.Color
+    accent: ui.Color
+    wash: ui.Color
+    on_accent: ui.Color
+    danger: ui.Color
+    ok: ui.Color
+    warn: ui.Color
+}
+
+fn solid(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+pub fn Theme.palette(theme: Theme) -> Palette {
+    match theme {
+        .Light => Palette {
+            bg: solid(0xf5f7fa)
+            surface: solid(0xffffff)
+            ink: solid(0x182231)
+            muted: solid(0x536276)
+            border: solid(0xd6dde7)
+            accent: solid(0x2155ce)
+            wash: solid(0xe8efff)
+            on_accent: solid(0xffffff)
+            danger: solid(0xb32635)
+            ok: solid(0x116643)
+            warn: solid(0x854700)
+        }
+        .Dark => Palette {
+            bg: solid(0x12161e)
+            surface: solid(0x1d2430)
+            ink: solid(0xf0f4fa)
+            muted: solid(0xabb9cd)
+            border: solid(0x394658)
+            accent: solid(0x90b5ff)
+            wash: solid(0x263b60)
+            on_accent: solid(0x101e38)
+            danger: solid(0xff9a9f)
+            ok: solid(0x75d9a9)
+            warn: solid(0xffc578)
+        }
+    }
+}

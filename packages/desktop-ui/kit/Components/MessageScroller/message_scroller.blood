@@ -1,0 +1,110 @@
+namespace deskui
+
+pub struct TranscriptLine {
+    pub key: u64
+    pub author: str
+    pub text: str
+}
+
+/// A missing anchor follows the newest message. Otherwise keep the first visible key stable.
+@derive(Copy)
+pub struct TranscriptState {
+    pub anchor: Option<u64> = .None
+    pub visible: u64 = 4
+    pub pending: f32 = 0.0
+}
+
+@derive(Copy)
+pub enum TranscriptAction {
+    Jump { key: u64 }
+    Step { step: FocusStep }
+    Scroll { dy: f32 }
+    Latest
+}
+
+pub fn TranscriptState.first(s: TranscriptState, lines: [TranscriptLine]) -> u64 {
+    if s.visible == 0 || lines.len() <= s.visible { return 0 }
+    let latest = lines.len() - s.visible
+    if s.anchor is .Some(k) {
+        for i in 0..latest { if lines[i].key == k { return i } }
+    }
+    latest
+}
+
+priv fn transcript_step(mut s: TranscriptState, lines: [TranscriptLine], step: FocusStep) {
+    let first = s.first(lines)
+    let last = lines.len() - s.visible
+    if step is .Previous && first > 0 { s.anchor = .Some(lines[first - 1].key) }
+    if step is .Next {
+        s.anchor = if first + 1 >= last { .None } else { .Some(lines[first + 1].key) }
+    }
+}
+
+pub fn TranscriptState.apply(mut s: TranscriptState, lines: [TranscriptLine], action: TranscriptAction) {
+    if s.visible == 0 || lines.len() <= s.visible {
+        s.anchor = .None
+        s.pending = 0.0
+        return
+    }
+    let last = lines.len() - s.visible
+    if !(action is .Scroll) { s.pending = 0.0 }
+    match action {
+        .Latest => s.anchor = .None
+        .Jump { key } => {
+            for i in 0..lines.len() {
+                if lines[i].key == key {
+                    s.anchor = if i < last { .Some(key) } else { .None }
+                    break
+                }
+            }
+        }
+        .Step { step } => transcript_step(mut s, lines, step)
+        .Scroll { dy } => {
+            if !std.f32.is_finite(dy) { return }
+            s.pending += dy
+            if s.pending >= 24.0 || s.pending <= -24.0 {
+                let step: FocusStep = if s.pending < 0.0 { .Previous } else { .Next }
+                s.pending = 0.0
+                transcript_step(mut s, lines, step)
+            }
+        }
+    }
+}
+
+pub fn message_scroller<Msg>(
+    mut v: ui.View<Msg>, key: str, lines: [TranscriptLine], state: TranscriptState,
+    theme: Theme, send: |TranscriptAction| -> Msg,
+) {
+    if state.visible == 0 { return }
+    let first = state.first(lines)
+    let bottom = lines.len() - first <= state.visible
+    let p = theme.palette()
+    let frame = v.style(ui.Style {
+        bg: .Some(p.bg), radius: RADIUS_MD, pad: ui.Insets.all(SPACE_MD)
+    })
+    let author = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(TYPE_CAPTION, ui.FACE_MEDIUM) })
+    let text = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR) })
+    v.col(key, ui.Box { style: frame, gap: SPACE_MD }, |mut v| {
+        v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| {
+            if ev.kind is .Wheel { dy, .. } {
+                if (dy < 0.0 && first > 0) || (dy > 0.0 && !bottom) {
+                    return .Send(send(.Scroll { dy }))
+                }
+            }
+            .Pass
+        })
+        for i in first..lines.len() {
+            if i - first >= state.visible { break }
+            v.row_ix(lines[i].key, ui.Box { gap: SPACE_SM }, |mut v| {
+                v.text_box("author", lines[i].author, .Fixed { pt: 48.0 }, .Hug, author)
+                v.text_box("message", lines[i].text, .Fill, .Hug, text)
+            })
+        }
+        v.row("controls", ui.Box { gap: SPACE_XS }, |mut v| {
+            button(mut v, "older", "이전", .{ size: .Sm, disabled: first == 0 }, theme, send(.Step { step: .Previous }))
+            button(mut v, "newer", "다음", .{ size: .Sm, disabled: bottom }, theme, send(.Step { step: .Next }))
+            v.spacer("space", .Fill, .Hug)
+            button(mut v, "latest", "맨 아래로 ↓", .{ size: .Sm, disabled: bottom }, theme, send(.Latest))
+        })
+    })
+}

@@ -1,0 +1,63 @@
+namespace deskui
+
+/// Send focus to target after a keyboard change with cmds.focus(choice.target).
+@derive(Copy)
+pub struct RadioChoice {
+    pub key: u64
+    pub target: ui.Id
+}
+
+priv fn radio_choice(group: ui.Id, key: u64) -> RadioChoice {
+    RadioChoice { key, target: group.index(key).child("content").child("action") }
+}
+
+pub fn radio_group<Msg>(
+    mut v: ui.View<Msg>, key: str, items: [SelectItem], selected: Option<u64>,
+    theme: Theme, send: |RadioChoice| -> Msg,
+) {
+    let p = theme.palette()
+    v.col(key, ui.Box { gap: SPACE_XS }, |mut v| {
+        let group = v.scope_id()
+        for item in items {
+            let chosen = selected == .Some(item.key)
+            v.row_ix(item.key, ui.Box { h: .Fixed(28.0) }, |mut v| {
+                let id = radio_choice(group, item.key)
+                let st = v.style(ui.Style {
+                    color: .Some(if item.disabled { p.muted } else { p.ink })
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(p.wash), radius: RADIUS_SM
+                    font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM)
+                    pad: ui.Insets { left: SPACE_XL, top: SPACE_XS, right: 0.0, bottom: SPACE_XS }
+                    focus_for: id.target
+                })
+                v.stack("content", ui.Box { h: .Fill }, |mut v| {
+                    if item.disabled {
+                        v.text_box("action", item.label, .Fill, .Fill, st)
+                        v.describe(ui.DISABLED, "")
+                    } else {
+                        v.button_box("action", item.label, .Fill, .Fill, st, send(id))
+                        for step in [FocusStep.Previous, FocusStep.Next] {
+                            let .Some(k) = select_step(items, .Some(item.key), step) else { continue }
+                            let target = radio_choice(group, k)
+                            v.on_key(if step == .Next { .Down } else { .Up }, ui.Mods {}, send(target))
+                            v.on_key(if step == .Next { .Right } else { .Left }, ui.Mods {}, send(target))
+                        }
+                    }
+                    v.describe_radio(chosen)
+                    v.row("indicator", ui.Box { h: .Fill, align: .Center }, |mut v| {
+                        v.decorative()
+                        let ring = v.style(ui.Style {
+                            corners: .Circle, pad: ui.Insets.all(SPACE_XS), border_w: 1.5
+                            border: .Some(if chosen { p.accent } else { p.muted })
+                        })
+                        v.row("ring", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: ring }, |mut v| {
+                            if chosen {
+                                let dot = v.style(ui.Style { corners: .Circle, bg: .Some(p.accent) })
+                                v.rect("dot", ui.Box { h: .Fill, style: dot })
+                            }
+                        })
+                    })
+                })
+            })
+        }
+    })
+}

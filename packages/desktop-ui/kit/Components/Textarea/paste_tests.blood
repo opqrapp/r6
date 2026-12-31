@@ -1,0 +1,129 @@
+namespace deskui.textarea_paste_tests
+
+struct Demo {
+    notes: deskui.TextareaState = deskui.TextareaState {}
+    clipboard: Option<str> = .None
+    requested: bool = false
+}
+
+priv fn draw(s: Demo, mut v: ui.View<deskui.TextareaChange>) {
+    deskui.textarea(mut v, "notes", "메모", s.notes, .Light, |move event| move event)
+}
+
+priv fn on(
+    mut s: Demo, move event: deskui.TextareaChange, move cmds: ui.Cmds<deskui.TextareaChange>,
+) -> ui.Cmds<deskui.TextareaChange> {
+    let raw: Option<str> = if event.action is .Paste {
+        s.requested = true
+        s.clipboard.clone()
+    } else { .None }
+    if s.notes.apply(move event, move raw) is .Some(id) { cmds.focus(id) }
+    move cmds
+}
+
+priv fn line(i: u64) -> ui.Id { ui.key("notes").index(i).child("line") }
+
+priv fn paste(mut s: Demo, move text: str) -> ui.Id {
+    let w = ui.Scene.open<deskui.TextareaChange>(64, 360.0, 240.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Focus { id: line(0) }, draw, on)
+    w.clipboard = move text
+    w.input_with(mut s, .Key { key: .Char { ch: 'v' }, mods: .{ cmd: true } }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.focused()
+}
+
+test "textarea command paste replaces live selection and focuses the last pasted line" {
+    let raw = "한글\r\n두 번째\n마지막"
+    let s = Demo { clipboard: .Some(raw.clone()) }
+    s.notes.lines[0].set("첫🍐끝")
+    let w = ui.Scene.open<deskui.TextareaChange>(64, 360.0, 240.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Focus { id: line(0) }, draw, on)
+    w.input_with(mut s, .Key { key: .Left }, draw, on)
+    w.input_with(mut s, .Key { key: .Left, mods: .{ shift: true } }, draw, on)
+    assert !s.requested
+    w.clipboard = move raw
+    w.input_with(mut s, .Key { key: .Char { ch: 'v' }, mods: .{ cmd: true } }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.requested && s.notes.value() == "첫한글\n두 번째\n마지막끝"
+    assert w.focused() == line(2)
+    assert s.notes.lines[2].selection.caret == "마지막".len()
+}
+
+test "textarea missing changed oversized or read-only clipboard cannot replace text" {
+    let s = Demo {}
+    s.notes.lines[0].set("보존")
+    s.notes.lines[0].select_all()
+    let _ = paste(mut s, "a\nb")
+    assert s.requested && s.notes.value() == "보존"
+    s.clipboard = .Some("different")
+    let _ = paste(mut s, "a\nb")
+    assert s.notes.value() == "보존" && s.notes.lines[0].selected() == "보존"
+    let large = std.text.join(Vec.filled<str>(1025, "a"), "\n")
+    s.clipboard = .Some(large.clone())
+    let _ = paste(mut s, move large)
+    assert s.notes.value() == "보존" && s.notes.lines[0].selected() == "보존"
+    s.notes.read_only = true
+    s.requested = false
+    s.clipboard = .Some("a\nb")
+    let _ = paste(mut s, "a\nb")
+    assert !s.requested && s.notes.value() == "보존"
+}
+
+test "textarea single-line paste preserves standard editing" {
+    let s = Demo {}
+    assert paste(mut s, "한글") == line(0)
+    assert !s.requested && s.notes.value() == "한글"
+    s.clipboard = .Some("두 단어")
+    assert paste(mut s, "두 단어") == line(0)
+    assert s.requested && s.notes.value() == "한글두 단어"
+}
+
+test "textarea Return splits at the live caret after Left and Backspace rejoins at the start" {
+    let s = Demo {}
+    s.notes.lines[0].set("one two")
+    let w = ui.Scene.open<deskui.TextareaChange>(64, 360.0, 240.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Focus { id: line(0) }, draw, on)
+    for _i in 0..3 {
+        w.input_with(mut s, .Key { key: .Left }, draw, on)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    }
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.notes.value() == "one \ntwo" && w.focused() == line(1)
+    w.input_with(mut s, .Key { key: .Right }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Key { key: .Up }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.focused() == line(0) && s.notes.lines[0].selection.caret == 1
+    w.input_with(mut s, .Key { key: .Down }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.focused() == line(1) && s.notes.lines[1].selection.caret == 1
+    w.input_with(mut s, .Key { key: .Backspace }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.notes.value() == "one \nwo"
+    w.input_with(mut s, .Key { key: .Backspace }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.notes.value() == "one wo" && w.focused() == line(0)
+}
+
+test "textarea preedit remains uncommitted and composition commits once before splitting" {
+    let s = Demo {}
+    let w = ui.Scene.open<deskui.TextareaChange>(64, 360.0, 240.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Focus { id: line(0) }, draw, on)
+    w.input_with(mut s, .Preedit { text: "하", cursor_end: 3 }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.notes.value().is_empty() && w.eph.preedit.is_some()
+    w.input_with(mut s, .Commit { text: "한", composed: true }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !s.requested && s.notes.value() == "한" && w.eph.preedit.is_none()
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.notes.value() == "한\n"
+}

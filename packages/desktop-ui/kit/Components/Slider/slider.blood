@@ -1,0 +1,10 @@
+namespace deskui
+
+/// Use Blood's slider for pointer capture, RTL, keyboard steps and finite range handling.
+pub fn slider<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, value: f32, spec: ui.kit.SliderSpec,
+    theme: Theme, send: |f32| -> Msg,
+) {
+    let position = ui.kit.slider_snap(value, spec)
+    ui.kit.slider(mut v, key, label, position, spec, if theme == .Dark { .Dark } else { .Light }, send)
+}

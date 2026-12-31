@@ -1,0 +1,91 @@
+namespace gallery
+
+test "overlay gallery modals isolate the preview and restore the launcher on Escape" {
+    for page in [Page.Dialog, Page.AlertDialog, Page.Sheet, Page.Drawer] {
+        let s = State { page }
+        let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let trigger = stage(page).child("open")
+        click(mut w, mut s, mut sh, trigger)
+        assert s.overlays.open && !s.overlays.deleted
+        let panel = ui.key("desk").child("modal").child("frame").child("panel")
+        let r = bounds(w, panel)
+        assert r.x >= 0.0 && r.right() <= MIN_WIDTH && r.y >= 0.0 && r.bottom() <= MIN_HEIGHT
+        if page == .AlertDialog {
+            assert w.focused() == panel.child("actions").child("cancel")
+        }
+        w.input_with(mut s, .Key { key: .Escape }, draw, on)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        assert !s.overlays.open && !s.overlays.deleted
+        assert w.focused() == trigger
+    }
+}
+
+test "overlay gallery an expired toast cannot undo its replacement or dismiss newer notices" {
+    let s = State { page: .Toast }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let save = stage(.Toast).child("save")
+    click(mut w, mut s, mut sh, save)
+    assert s.overlays.saved && s.overlays.notices.len() == 1
+    let id = s.overlays.notices.items()[0].id
+    click(mut w, mut s, mut sh, save)
+    ui.dispatch_with(mut w, mut s, overlay(.Dismiss { id }), draw, on)
+    ui.dispatch_with(mut w, mut s, overlay(.Undo { id }), draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.overlays.saved && s.overlays.notices.len() == 1
+    let stack = ui.key("desk").child("notifications").child("stack")
+    click(mut w, mut s, mut sh, stack.child("notice").child("action"))
+    assert !s.overlays.saved && s.overlays.notices.is_empty()
+}
+
+test "overlay gallery menu selection survives navigation and resets only its own example" {
+    let s = State { page: .DropdownMenu }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let menu = stage(.DropdownMenu).child("example").child("menu")
+    click(mut w, mut s, mut sh, menu.child("trigger"))
+    let id = SORT_OPTIONS[2].key
+    click(mut w, mut s, mut sh, menu.child("commands").index(id).child("item"))
+    assert s.overlays.order == .Some(id) && s.overlays.menu.focused is .None
+    click(mut w, mut s, mut sh, menu.child("trigger"))
+    ui.dispatch_with(mut w, mut s, .Navigate { page: .Collapsible }, draw, on)
+    ui.dispatch_with(mut w, mut s, .Reset, draw, on)
+    assert s.overlays.order == .Some(id) && s.overlays.menu.focused is .None
+    ui.dispatch_with(mut w, mut s, .Navigate { page: .DropdownMenu }, draw, on)
+    ui.dispatch_with(mut w, mut s, .Reset, draw, on)
+    assert s.overlays.order is .None
+}
+
+test "overlay gallery popover keeps inner switches interactive and returns focus on outside click or Escape" {
+    let s = State { page: .Popover }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let view = stage(.Popover).child("options").child("view")
+    let trigger = view.child("trigger")
+    let grid = view.child("panel").child("grid").child("action")
+    click(mut w, mut s, mut sh, trigger)
+    assert s.overlays.open && !s.overlays.grid
+    click(mut w, mut s, mut sh, grid)
+    assert s.overlays.open && s.overlays.grid
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !s.overlays.open && w.focused() == trigger
+    click(mut w, mut s, mut sh, trigger)
+    assert s.overlays.open
+    click(mut w, mut s, mut sh, grid)
+    assert s.overlays.open && !s.overlays.grid
+    click(mut w, mut s, mut sh, content(.Popover).child("header").child("top").child("theme"))
+    assert !s.overlays.open && w.focused() == trigger && s.theme == .Light
+    click(mut w, mut s, mut sh, trigger)
+    click(mut w, mut s, mut sh, view.child("panel").child("close"))
+    assert !s.overlays.open && w.focused() == trigger
+}

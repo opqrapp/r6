@@ -1,0 +1,124 @@
+namespace gallery
+
+test "gallery data divider drag and carousel swipe route real pointer coordinates" {
+    let s = State { page: .Resizable }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let divider = stage(.Resizable).child("split").child("panes").child("divider")
+    let rect = bounds(w, divider)
+    let x = rect.x + 6.0
+    let y = rect.y + 10.0
+    w.input_with(mut s, .Down { x, y }, draw, on)
+    w.input_with(mut s, .Move { x: x + 42.0, y }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.data.divider.left == 174.0
+    w.input_with(mut s, .Up { x: x + 42.0, y }, draw, on)
+    assert s.data.divider.left == 174.0 && s.data.divider.origin is .None
+    s.page = .Carousel
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let card = bounds(w, stage(.Carousel).child("slides").child("slide"))
+    let start = card.x + card.w * 0.5
+    let mid = card.y + card.h * 0.5
+    w.input_with(mut s, .Down { x: start, y: mid }, draw, on)
+    w.input_with(mut s, .Up { x: start - 60.0, y: mid }, draw, on)
+    assert s.data.slide == 1
+    data_reset(mut s.data, .Carousel)
+    assert s.data.slide == 0 && s.data.divider.left == 174.0
+}
+
+test "gallery data picker selects a date and dismisses on navigation" {
+    let s = State { page: .DatePicker }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let picker = stage(.DatePicker).child("picker")
+    click(mut w, mut s, mut sh, picker.child("date"))
+    assert s.data.picker.open
+    let grid = picker.child("panel").child("picker")
+    click(mut w, mut s, mut sh, grid.index(2).child("3"))
+    assert !s.data.picker.open && s.data.picker.calendar.selected == .Some(INITIAL_DATE)
+    click(mut w, mut s, mut sh, picker.child("date"))
+    let _ = on(mut s, .Navigate { page: .Tabs }, ui.Cmds.new<Msg>())
+    assert !s.data.picker.open && s.data.picker.calendar.selected == .Some(INITIAL_DATE)
+}
+
+test "gallery data table reorders, selects by key and filters with text input" {
+    let s = State { page: .DataTable }
+    let w = ui.Scene.open<Msg>(768, 980.0, 740.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let grid = stage(.DataTable).child("grid")
+    click(mut w, mut s, mut sh, grid.child("headers").child("0"))
+    assert s.data.grid.column == .Some(0)
+    click(mut w, mut s, mut sh, grid.index(6))
+    assert s.data.grid.selected == .Some(6)
+    click(mut w, mut s, mut sh, grid.child("filter"))
+    w.input_with(mut s, .Commit { text: "검토" }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.data.grid.order(sample_rows(), 3).len() == 2
+    assert w.slab.shown.find(grid.index(6)) is .None
+}
+
+test "gallery data code block copy reaches the host boundary only via explicit activation" {
+    let s = State { page: .CodeBlock }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !s.data.copy_requested
+    click(mut w, mut s, mut sh, stage(.CodeBlock).child("code").child("header").child("copy"))
+    assert s.data.copy_requested
+    provide { ui.WindowHost } { data_effects(mut s.data, 0) }
+    assert !s.data.copy_requested && s.data.copied == .Some(false)
+}
+
+test "gallery chart switches all six plots and selects from canvas or accessible legend" {
+    let s = State { page: .Chart }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let root = stage(.Chart)
+    let chart = root.child("chart")
+    for kind in CHART_KINDS {
+        click(mut w, mut s, mut sh, root.child("types").child(chart_title(kind)))
+        assert s.data.kind == kind
+        assert ui.lint_layout(w, ui.LayoutLintConfig { theme: .Light }).is_empty()
+        let legend = chart.index(0).index(2)
+        click(mut w, mut s, mut sh, legend)
+        assert s.data.bar == 2
+        let assert .Some(entry) = w.a11y.node(legend)
+        assert (entry.flags & ui.SELECTED) != 0u8
+        // The speak helper replaces non-ASCII bytes, so verify the UTF-8 label directly.
+        let bytes = w.a11y.curr.name_bytes()
+        let expected_name = std.bytes.of_str(VIEWS[1].name)
+        assert entry.label_len.to_u64() == expected_name.len()
+        for i in 0..expected_name.len() {
+            assert bytes[entry.label_at.to_u64() + i] == expected_name[i]
+        }
+        assert w.a11y.speak(legend).contains("button, 84, selected")
+        w.input_with(mut s, .Key { key: .Tab }, draw, on)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Space }, draw, on)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        assert s.data.bar == 3
+        let rect = bounds(w, chart.child("plot"))
+        let x = rect.x + 181.0
+        let y = rect.y + 16.0
+        w.input_with(mut s, .Down { x, y }, draw, on)
+        w.input_with(mut s, .Up { x, y }, draw, on)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let expected = match kind {
+            .Bar | .Line | .Area => 4u64
+            .Pie | .Radar | .Radial => 1u64
+        }
+        assert s.data.bar == expected
+    }
+    data_reset(mut s.data, .Chart)
+    assert s.data.kind == .Bar && s.data.bar == 4
+}

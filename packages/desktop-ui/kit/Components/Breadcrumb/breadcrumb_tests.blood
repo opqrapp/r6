@@ -1,0 +1,13 @@
+namespace deskui
+
+test "deskui breadcrumb only links enabled ancestors" {
+    let path = [
+        SelectItem { key: 9, label: "Home" },
+        SelectItem { key: 2, label: "Team", disabled: true },
+        SelectItem { key: 1, label: "Plan" },
+    ]
+    assert breadcrumb_link(path, 0) == .Some(9)
+    assert breadcrumb_link(path, 1) is .None
+    assert breadcrumb_link(path, 2) is .None
+    assert breadcrumb_link(path, u64.MAX) is .None
+}

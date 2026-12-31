@@ -1,0 +1,23 @@
+namespace deskui.field_tests
+
+@derive(Copy)
+enum Msg { Press }
+
+priv fn draw(error: str, mut v: ui.View<Msg>) {
+    let info = deskui.FieldInfo { title: "이름", hint: "Two letters", error: error.clone() }
+    deskui.field(mut v, "name", info, .Light, |mut v| {
+        deskui.button(mut v, "choose", "선택", .{}, .Light, .Press)
+    })
+}
+
+test "field replaces help with an accessible validation error without removing the control" {
+    let w = ui.Scene.open<Msg>(32, 320.0, 180.0)
+    let sh = ui.FakeShell {}
+    let group = ui.key("name")
+    let _ = w.step_with("", mut sh, ui.OutlineText {}, draw)
+    assert w.a11y.speak(group.child("hint")).contains("Two letters")
+    w.invalidate()
+    let _ = w.step_with("Required", mut sh, ui.OutlineText {}, draw)
+    assert w.a11y.speak(group.child("error")).contains("Required")
+    assert w.a11y.node(group.child("hint")).is_none() && w.a11y.node(group.child("choose")).is_some()
+}

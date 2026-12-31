@@ -1,0 +1,75 @@
+namespace deskui
+
+/// Use the same stable keys and disabled-item behavior as Select.
+pub fn dropdown_menu<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, items: [SelectItem], state: SelectState,
+    theme: Theme, send: |SelectAction| -> Msg,
+) {
+    let layer_style = v.style(ui.Style { overlay: true })
+    v.col(key, ui.Box { style: layer_style, gap: SPACE_XS }) { mut v =>
+        let enabled = select_step(items, .None, .Next) is .Some
+        button(mut v, "trigger", "${label}  ▾", .{ disabled: !enabled }, theme, send(.Toggle))
+        if enabled {
+            v.on_input_masked(ui.InputMask.of(.Blur)) { move _ev => .Send(send(.Blur)) }
+            menu_keys(mut v, state, send)
+            menu_commands(mut v, items, state, theme, send)
+        }
+    }
+}
+
+fn menu_keys<Msg>(mut v: ui.View<Msg>, state: SelectState, send: |SelectAction| -> Msg) {
+    v.describe(if state.focused is .Some { ui.EXPANDED } else { 0u8 }, "")
+    v.on_key(.Down, ui.Mods {}, send(.Move { step: .Next }))
+    v.on_key(.Up, ui.Mods {}, send(.Move { step: .Previous }))
+    if state.focused is .Some(k) {
+        v.on_key(.Enter, ui.Mods {}, send(.Choose { key: k }))
+        v.on_key(.Space, ui.Mods {}, send(.Choose { key: k }))
+    }
+}
+
+fn menu_commands<Msg>(
+    mut v: ui.View<Msg>, items: [SelectItem], state: SelectState, theme: Theme,
+    send: |SelectAction| -> Msg,
+) {
+    if !select_enabled(items, state.focused) { return }
+    let p = theme.palette()
+    let style = v.style(ui.Style { overlay: false, pad: ui.Insets.all(SPACE_XS), ..floating_style(p) })
+    v.col("commands", ui.Box { style }) { mut v =>
+        v.key(.Escape, ui.Mods {}, send(.Cancel))
+        v.key(.Tab, ui.Mods {}, send(.Cancel))
+        for item in items {
+            let k = item.key
+            v.row_ix(k, ui.Box { h: .Fixed { pt: 30.0 } }) { mut v =>
+                let active = state.focused == .Some(k)
+                let row = v.style(ui.Style {
+                    font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
+                    color: .Some(if item.disabled { p.muted } else { p.ink })
+                    bg: if active { .Some(p.wash) } else { .None }
+                    hover_bg: if item.disabled { .None } else { .Some(p.wash) }
+                    radius: RADIUS_SM
+                    pad: ui.Insets.xy(SPACE_SM, 5.0)
+                })
+                if item.disabled {
+                    v.text_box("item", item.label, .Fill, .Fill, row)
+                    v.describe(ui.DISABLED, "")
+                } else {
+                    v.button_box("item", item.label, .Fill, .Fill, row, send(.Choose { key: k }))
+                    v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    // Preserve the trigger's open menu between native Blur and pointer release.
+                    v.on_drag(|ev| {
+                        match ev.kind {
+                            .Start => .Some(send(.Press { key: k }))
+                            .End => if ev.rect.contains(ev.x, ev.y) {
+                                .Some(send(.Choose { key: k }))
+                            } else {
+                                .Some(send(.Cancel))
+                            }
+                            .Cancel => .Some(send(.Cancel))
+                            .Move => .None
+                        }
+                    })
+                }
+            }
+        }
+    }
+}

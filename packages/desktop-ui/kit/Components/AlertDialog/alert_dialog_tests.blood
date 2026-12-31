@@ -1,0 +1,14 @@
+namespace deskui.modal_tests
+
+test "deskui alert dialog requires explicit confirmation and ignores the backdrop" {
+    let s = Model { kind: .Alert }
+    let w = ui.Scene.open<Msg>(64, 600.0, 440.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 5.0, y: 5.0 }, draw, update)
+    w.input_with(mut s, .Up { x: 5.0, y: 5.0 }, draw, update)
+    assert s.open && !s.confirmed && !s.behind
+    w.input_with(mut s, .Activate { id: panel().child("actions").child("confirm") }, draw, update)
+    assert !s.open && s.confirmed
+}

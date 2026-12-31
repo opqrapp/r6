@@ -1,0 +1,98 @@
+namespace gallery
+
+fn Page.sample(page: Page) -> str {
+    match page {
+        .Button => "deskui.button(mut v, \"save\", \"저장\",\n    .{ kind: .Primary, disabled: s.locked }, theme, .Save)"
+        .Badge => "deskui.badge(mut v, \"ready\", \"완료\", .Ok, theme)\ndeskui.count_badge(mut v, \"unread\", \"읽지 않은 편지\", 128, theme)"
+        .Input => "deskui.input(mut v, \"name\", \"표시 이름\", s.field, theme,\n    |move change| .Edit { change: move change })"
+        .Switch => "deskui.switch(mut v, \"alerts\", \"일정 알림\",\n    s.notifications, theme, .ToggleNotifications)"
+        .Select => "deskui.select(mut v, \"interval\", \"알림 시점\", INTERVALS,\n    s.interval, theme, |action| .Choose { action })"
+        _ => match page.group() {
+            .Forms => forms_sample(page)
+            .Overlays => overlays_sample(page)
+            .Data => data_sample(page)
+            .Display => display_sample(page)
+            .Basics => ""
+        }
+    }
+}
+
+fn usage(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    let page = s.page
+    v.col("usage", ui.Box { gap: deskui.SPACE_MD }) { mut v =>
+        v.row("heading", ui.Box.row(8.0)) { mut v =>
+            heading(mut v, "label", "사용 예제", p)
+            v.spacer("space", .Fill, .Hug)
+            let status = match s.sample_copy {
+                .Idle | .Requested => "Blood"
+                .Copied => "복사했습니다"
+                .Failed => "복사하지 못했습니다"
+            }
+            label(mut v, "language", status, 12.0, p.muted, ui.FACE_REGULAR)
+            v.describe_live_polite()
+            deskui.button(mut v, "copy", "복사", .{ size: .Sm }, s.theme, .CopyExample)
+        }
+        let bg = ui.Color.from_rgb(0x182332u32, 1.0)
+        let fg = ui.Color.from_rgb(0xd7e6ffu32, 1.0)
+        let st = v.style(ui.Style { bg: .Some(bg), radius: deskui.RADIUS_MD, pad: ui.Insets.all(18.0) })
+        v.col("source", ui.Box { style: st }) { mut v =>
+            let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(fg) })
+            v.text_box("code", page.sample(), .Fill, .Hug, mono)
+        }
+    }
+}
+
+fn property(mut v: ui.View<Msg>, name: str, kind: str, detail: str, p: deskui.Palette) {
+    v.col("property-${name}", ui.Box {}) { mut v =>
+        line(mut v, p)
+        v.row("row", ui.Box { pad: ui.Insets.xy(0.0, 12.0), align: .Center, gap: 10.0 }) { mut v =>
+            let field = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(12.0, ui.FACE_MONO) })
+            let ty = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(12.0, ui.FACE_MONO) })
+            v.text_box("name", name, .Fixed { pt: 92.0 }, .Hug, field)
+            v.text_box("kind", kind, .Fixed { pt: 130.0 }, .Hug, ty)
+            let desc = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+            v.text_box("detail", detail, .Fill, .Hug, desc)
+        }
+    }
+}
+
+fn properties(mut v: ui.View<Msg>, page: Page, p: deskui.Palette) {
+    v.col("props", ui.Box {}) { mut v =>
+        heading(mut v, "title", "주요 속성", p)
+        v.spacer("space", .Fill, .Fixed { pt: 12.0 })
+        match page {
+            .Button => {
+                property(mut v, "kind", "ButtonKind", "Primary, Secondary, Ghost, Danger", p)
+                property(mut v, "size", "ButtonSize", "Sm, Md, Lg", p)
+                property(mut v, "disabled", "bool", "비활성 버튼은 명령을 보내지 않습니다.", p)
+            }
+            .Badge => {
+                property(mut v, "label", "str", "상태 이름 또는 숫자의 의미입니다.", p)
+                property(mut v, "tone", "BadgeTone", "색과 함께 상태를 설명하는 이름을 씁니다.", p)
+                property(mut v, "count", "u64", "0은 숨기고 100부터 99+로 표시합니다.", p)
+            }
+            .Input => {
+                property(mut v, "label", "str", "입력칸의 접근성 이름입니다.", p)
+                property(mut v, "field", "ui.TextField", "앱에서 텍스트와 선택 범위를 보관합니다.", p)
+                property(mut v, "send", "FieldChange → Msg", "변경을 받아 apply_change로 적용합니다.", p)
+            }
+            .Switch => {
+                property(mut v, "label", "str", "전환할 설정의 이름입니다.", p)
+                property(mut v, "checked", "bool", "앱에서 관리하는 현재 상태입니다.", p)
+                property(mut v, "msg", "Msg", "활성화하면 앱이 상태를 전환합니다.", p)
+            }
+            .Select => {
+                property(mut v, "items", "[SelectItem]", "순서가 바뀌어도 고유 키를 유지합니다.", p)
+                property(mut v, "selected", "Option<u64>", "확정한 항목의 키입니다.", p)
+                property(mut v, "focused", "Option<u64>", "탐색 중인 항목입니다. 닫으면 비워집니다.", p)
+            }
+            _ => match page.group() {
+                .Forms => forms_properties(mut v, page, p)
+                .Overlays => overlays_properties(mut v, page, p)
+                .Data => data_properties(mut v, page, p)
+                .Display => display_properties(mut v, page, p)
+                .Basics => {}
+            }
+        }
+    }
+}

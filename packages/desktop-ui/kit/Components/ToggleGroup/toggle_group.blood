@@ -1,0 +1,40 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum ChoiceMode { Single, Multiple }
+
+pub struct ToggleSelection {
+    pub keys: Vec<u64> = []
+}
+
+pub fn ToggleSelection.has(s: ToggleSelection, key: u64) -> bool {
+    for k in s.keys { if k == key { return true } }
+    false
+}
+
+pub fn ToggleSelection.apply(mut s: ToggleSelection, items: [SelectItem], mode: ChoiceMode, key: u64) {
+    if !select_enabled(items, .Some(key)) { return }
+    let next: Vec<u64> = []
+    for item in items {
+        let present = s.has(item.key)
+        if item.key == key {
+            if !present { next.push(item.key) }
+        } else if mode == .Multiple && present {
+            next.push(item.key)
+        }
+    }
+    s.keys = move next
+}
+
+pub fn toggle_group<Msg>(
+    mut v: ui.View<Msg>, key: str, items: [SelectItem], selection: ToggleSelection,
+    theme: Theme, send: |u64| -> Msg,
+) {
+    v.row(key, ui.Box { gap: SPACE_XS, w: .Hug }, |mut v| {
+        for item in items {
+            v.row_ix(item.key, ui.Box { w: .Hug }, |mut v| {
+                toggle(mut v, "toggle", item.label, .{ pressed: selection.has(item.key), disabled: item.disabled }, theme, send(item.key))
+            })
+        }
+    })
+}

@@ -1,0 +1,18 @@
+namespace deskui.command_tests
+
+test "command filtering skips disabled rows and refuses stale choices" {
+    let items = [
+        deskui.SelectItem { key: 1, label: "공유" },
+        deskui.SelectItem { key: 2, label: "Add task" },
+        deskui.SelectItem { key: 3, label: "Add file", disabled: true },
+        deskui.SelectItem { key: 4, label: "Add page" },
+    ]
+    let s = deskui.CommandState {}
+    let change = ui.FieldChange { operation: .Commit, text: "aDd", selection: .{} }
+    assert s.apply(items, .Edit { change: move change }).is_none()
+    assert s.apply(items, .Move { step: .Next }).is_none() && s.focused == .Some(4)
+    assert s.apply(items, .Choose { key: 1 }).is_none()
+    assert s.apply(items, .Choose { key: 3 }).is_none()
+    assert s.apply(items, .Choose { key: 4 }) == .Some(4)
+    assert s.focused.is_none() && s.query.value.is_empty()
+}

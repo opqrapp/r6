@@ -1,0 +1,18 @@
+namespace deskui
+
+fn drawer_handle<Msg: std.Storable>(mut v: ui.View<Msg>, p: Palette, close: || -> Msg) {
+    v.row("handle", ui.Box { h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.on_drag(|ev| {
+            if ev.kind is .End && ev.dy >= 36.0 { .Some(close()) } else { .None }
+        })
+        let st = v.style(ui.Style { radius: 3.0, bg: .Some(p.border) })
+        v.rect("grip", ui.Box { style: st, w: .Fixed { pt: 60.0 }, h: .Fixed { pt: 6.0 } })
+    }
+}
+
+pub fn drawer<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, open: bool, title: str, theme: Theme,
+    close: || -> Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    if open { modal(mut v, key, title, .Drawer, theme, close, body) }
+}

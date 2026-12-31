@@ -1,0 +1,21 @@
+namespace deskui
+
+pub fn tooltip<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, hint: str, state: HoverState, theme: Theme,
+    send: |HoverAction| -> Msg, move activate: Msg,
+) {
+    let group = v.open_col(key, ui.Box { align: .Center, gap: SPACE_XS })
+    hover_target(mut v, label, state, theme, send, move activate)
+    v.describe(if state.visible() { ui.EXPANDED } else { 0u8 }, hint)
+    if state.visible() && hint != "" {
+        let p = theme.palette()
+        let style = v.style(ui.Style {
+            overlay: true, bg: .Some(p.ink), color: .Some(p.surface), radius: RADIUS_SM
+            font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM), pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+        })
+        v.text("hint", hint, style)
+        v.decorative()
+    }
+    v.end(move group)
+    hover_region(mut v, state, send)
+}

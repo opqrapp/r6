@@ -1,0 +1,110 @@
+namespace gallery
+
+fn data_summary(page: Page) -> str {
+    match page {
+        .Calendar => "달을 이동하고 그레고리력의 날짜를 고릅니다."
+        .DatePicker => "선택기를 열고 날짜를 확정하거나 Esc로 닫습니다."
+        .Carousel => "이전·다음 버튼 또는 드래그로 카드를 넘깁니다."
+        .Chart => "여섯 가지 차트로 전환하고 도형과 범례에서 값을 선택합니다."
+        .DataTable => "문서를 검색하고 열을 정렬하거나 행을 선택합니다."
+        .Pagination => "번호로 원하는 페이지를 열고 앞뒤로 이동합니다."
+        .Resizable => "구분선을 드래그해 두 영역의 폭을 조절합니다."
+        .ScrollArea => "정해진 높이 안에서 긴 내용을 스크롤합니다."
+        .Sidebar => "목록에서 항목을 선택하고 패널을 접거나 펼칩니다."
+        .Table => "열 제목과 행을 맞춰 읽기 전용 표로 표시합니다."
+        .Tabs => "탭을 선택해 같은 자리에서 내용을 전환합니다."
+        .Breadcrumb => "현재 위치를 확인하고 상위 경로로 이동합니다."
+        .MessageScroller => "새 메시지를 따라가거나 대화의 읽던 위치를 유지합니다."
+        .Trace => "작업 단계의 진행 상태와 세부 결과를 확인합니다."
+        .CodeBlock => "코드를 줄 번호와 함께 표시하고 원문을 복사합니다."
+        _ => ""
+    }
+}
+
+fn data_sample(page: Page) -> str {
+    match page {
+        .Calendar => "deskui.calendar(mut v, \"days\", state, theme,\n    |event| .Calendar { event })"
+        .DatePicker => "deskui.date_picker(mut v, \"date\", \"날짜 선택\",\n    state, theme, |event| .Picker { event })"
+        .Carousel => "deskui.carousel(mut v, \"cards\", index, count,\n    theme, |index| .Slide { index }, slide)"
+        .Chart => "deskui.chart(mut v, \"visits\", kind, data,\n    selected, theme, |key| .Bar { key })"
+        .DataTable => "deskui.data_table(mut v, \"grid\", headers, rows,\n    state, theme, |move event|\n        .Grid { event: move event })"
+        .Pagination => "deskui.pagination(mut v, \"pages\", page, count,\n    theme, |page| .Go { page })"
+        .Resizable => "deskui.resizable(mut v, \"split\", state, theme,\n    |event| .Resize { event }, left, right)"
+        .ScrollArea => "deskui.scroll_area(mut v, \"history\", 132.0,\n    theme, draw_history)"
+        .Sidebar => "deskui.sidebar(mut v, \"rail\", \"문서\", items,\n    state, theme, |event| .Sidebar { event })"
+        .Table => "deskui.table(mut v, \"issues\", headers, rows, theme)"
+        .Tabs => "deskui.tabs(mut v, \"tabs\", items, selected,\n    theme, |key| .Tab { key })"
+        .Breadcrumb => "deskui.breadcrumb(mut v, \"path\", path,\n    theme, |key| .Depth { key })"
+        .MessageScroller => "deskui.message_scroller(mut v, \"chat\", lines,\n    state, theme, |event| .Read { event })"
+        .Trace => "deskui.trace(mut v, \"steps\", entries, opened,\n    theme, |key| .Trace { key })"
+        .CodeBlock => "deskui.code_block(mut v, \"code\", source,\n    .{ title: \"issue.blood\", diff: true },\n    theme, .Copy)"
+        _ => ""
+    }
+}
+
+fn data_properties(mut v: ui.View<Msg>, page: Page, p: deskui.Palette) {
+    match page {
+        .Calendar => {
+            property(mut v, "cursor", "CalendarDate", "표시할 달에 속하는 유효한 날짜입니다.", p)
+            property(mut v, "selected", "Option<CalendarDate>", "선택한 날짜를 달 이동 중에도 유지합니다.", p)
+        }
+        .DatePicker => {
+            property(mut v, "placeholder", "str", "선택 전 버튼에 표시할 문구입니다.", p)
+            property(mut v, "open", "bool", "날짜를 고르면 달력을 닫습니다.", p)
+        }
+        .Carousel => {
+            property(mut v, "index", "u64", "첫 카드는 0이며 양 끝에서 멈춥니다.", p)
+            property(mut v, "slide", "콜백", "현재 카드의 본문을 그립니다.", p)
+        }
+        .Chart => {
+            property(mut v, "kind", "ChartKind", "막대, 선, 영역, 원, 레이더, 방사형을 지원합니다.", p)
+            property(mut v, "data", "[ChartDatum]", "고유 키와 이름, 음이 아닌 정수 값입니다.", p)
+            property(mut v, "selected", "Option<u64>", "선택한 항목의 키를 유지합니다.", p)
+        }
+        .DataTable => {
+            property(mut v, "query", "ui.TextField", "표시하는 열의 텍스트에서 검색합니다.", p)
+            property(mut v, "size", "u64", "한 페이지에 표시할 행 수입니다.", p)
+        }
+        .Pagination => {
+            property(mut v, "current", "u64", "첫 페이지 번호는 1입니다.", p)
+            property(mut v, "count", "u64", "페이지가 없으면 컨트롤을 숨깁니다.", p)
+        }
+        .Resizable => {
+            property(mut v, "width", "f32", "구분선을 포함한 전체 너비입니다.", p)
+            property(mut v, "minimum", "f32", "양쪽 영역이 유지할 최소 너비입니다.", p)
+        }
+        .ScrollArea => {
+            property(mut v, "height", "f32", "스크롤 영역의 높이를 pt로 지정합니다.", p)
+            property(mut v, "content", "콜백", "세로로 이어질 내용을 그립니다.", p)
+        }
+        .Sidebar => {
+            property(mut v, "items", "[SelectItem]", "이름과 고유 키, 비활성 상태입니다.", p)
+            property(mut v, "collapsed", "bool", "접어도 선택값을 유지합니다.", p)
+        }
+        .Table => {
+            property(mut v, "headers", "[str]", "표시할 열의 순서를 정합니다.", p)
+            property(mut v, "rows", "[TableRow]", "고유 키와 셀 문자열을 전달합니다.", p)
+        }
+        .Tabs => {
+            property(mut v, "items", "[SelectItem]", "비활성 항목은 탐색에서 건너뜁니다.", p)
+            property(mut v, "current", "u64", "선택한 탭의 고유 키입니다.", p)
+        }
+        .Breadcrumb => {
+            property(mut v, "path", "[SelectItem]", "최상위부터 현재 위치까지 나열합니다.", p)
+            property(mut v, "send", "u64 → Msg", "선택한 상위 항목의 키를 보냅니다.", p)
+        }
+        .MessageScroller => {
+            property(mut v, "anchor", "Option<u64>", "맨 위에 보이는 메시지의 키입니다.", p)
+            property(mut v, "visible", "u64", "화면에 표시하는 메시지 수입니다.", p)
+        }
+        .Trace => {
+            property(mut v, "entries", "[TraceEntry]", "상태, 제목과 상세 내용입니다.", p)
+            property(mut v, "opened", "Option<u64>", "펼친 단계의 고유 키입니다.", p)
+        }
+        .CodeBlock => {
+            property(mut v, "numbered", "bool", "줄 번호 표시 여부를 정합니다.", p)
+            property(mut v, "diff", "bool", "추가한 줄과 삭제한 줄에 색을 입힙니다.", p)
+        }
+        _ => {}
+    }
+}

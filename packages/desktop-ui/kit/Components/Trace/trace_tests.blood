@@ -1,0 +1,12 @@
+namespace deskui
+
+test "deskui trace ignores removed and detail-free steps" {
+    let items = [
+        TraceEntry { key: 2, status: .Success, title: "Fetch", detail: "3 results" },
+        TraceEntry { key: 8, status: .Running, title: "Check", detail: "" },
+    ]
+    assert trace_toggle(items, .None, 2) == .Some(2)
+    assert trace_toggle(items, .Some(2), 8) == .Some(2)
+    assert trace_toggle(items, .Some(2), 2) is .None
+    assert trace_toggle(items, .None, 4) is .None
+}

@@ -1,0 +1,52 @@
+namespace deskui
+
+priv fn button_colors(p: Palette, kind: ui.kit.ButtonKind) -> (ui.Color, ui.Color, ui.Color) {
+    match kind {
+        .Primary => (p.accent, p.on_accent, ui.Color.clear())
+        .Secondary => (p.surface, p.ink, p.border)
+        .Ghost => (ui.Color.clear(), p.ink, ui.Color.clear())
+        .Danger => (p.surface, p.danger, p.danger.with_alpha(0.45))
+    }
+}
+
+pub fn button<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str,
+    spec: ui.kit.ButtonStyle, theme: Theme, move msg: Msg,
+) {
+    let p = theme.palette()
+    let (bg, fg, border) = button_colors(p, spec.kind)
+    let metrics = spec.size.metrics()
+    let width: ui.Sizing = if spec.fill { .Fill } else { .Hug }
+    let height: ui.Sizing = .Fixed { pt: metrics.h }
+    let font = ui.Font.aligned(metrics.font_pt, ui.FACE_MEDIUM, .Center)
+    let base = ui.Style {
+        bg: .Some(bg)
+        border: .Some(border)
+        border_w: if border.a > 0.0 { 1.0 } else { 0.0 }
+        radius: spec.radius
+        pad: metrics.pad
+    }
+    if spec.disabled {
+        let _ = move msg
+        let style = v.style(ui.Style { opacity: 0.45, ..base })
+        v.row(key, ui.Box { style, w: width, h: height, align: .Center }) { mut v =>
+            v.describe(ui.DISABLED, "")
+            v.describe_label(label)
+            let text = v.style(ui.Style { font, color: .Some(fg) })
+            v.text_box("label", label, width, .Hug, text)
+            v.decorative()
+        }
+        return
+    }
+    let tint = if spec.kind is .Primary { p.on_accent } else { p.accent }
+    let fill = if spec.kind is .Ghost { p.surface } else { bg }
+    let style = v.style(ui.Style {
+        font
+        color: .Some(fg)
+        hover_bg: .Some(ui.Color.over_srgb(fill, tint, 0.05))
+        pressed_bg: .Some(ui.Color.over_srgb(fill, tint, 0.10))
+        focus_for: v.scope_id().child(key)
+        ..base
+    })
+    v.button_box(key, label, width, height, style, move msg)
+}

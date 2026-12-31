@@ -1,0 +1,62 @@
+namespace deskui.menu_tests
+
+const ITEMS: [deskui.SelectItem; 3] = [
+    .{ key: 10, label: "A" },
+    .{ key: 20, label: "B", disabled: true },
+    .{ key: 30, label: "C" },
+]
+
+@derive(Copy)
+enum Kind { Dropdown, Context, Menubar, Navigation }
+
+@derive(Copy)
+struct Model {
+    kind: Kind
+    menu: deskui.SelectState = deskui.SelectState {}
+    group: Option<u64> = .None
+}
+
+fn draw(s: Model, mut v: ui.View<deskui.BarAction>) {
+    v.col("root", ui.Box {}) { mut v =>
+        match s.kind {
+            .Dropdown => deskui.dropdown_menu(mut v, "menu", "Actions", ITEMS, s.menu, .Light,
+                |action| .Command { action })
+            .Context => deskui.context_menu(mut v, "menu", "Right click", ITEMS, s.menu, .Dark,
+                |action| .Command { action })
+            .Menubar => deskui.menubar(mut v, "menu", ITEMS, s.group, ITEMS, s.menu, .Light, |event| event)
+            .Navigation => deskui.navigation_menu(mut v, "menu", ITEMS, s.group, ITEMS, s.menu, .Dark, |event| event)
+        }
+    }
+}
+
+fn update(mut s: Model, move msg: deskui.BarAction, move cmds: ui.Cmds<deskui.BarAction>) -> ui.Cmds<deskui.BarAction> {
+    match msg {
+        .Open { group } => {
+            s.group = .Some(group)
+            s.menu.apply(ITEMS, .Cancel)
+            s.menu.apply(ITEMS, .Toggle)
+        }
+        .Command { action } => s.menu.apply(ITEMS, action)
+    }
+    move cmds
+}
+
+fn menu() -> ui.Id { ui.key("root").child("menu") }
+
+test "deskui dropdown arrows skip disabled actions and Enter invokes the focused one" {
+    let s = Model { kind: .Dropdown }
+    let w = ui.Scene.open<deskui.BarAction>(64, 320.0, 360.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Focus { id: menu().child("trigger") }, draw, update)
+    w.input_with(mut s, .Key { key: .Down }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.menu.focused == .Some(10)
+    let assert .Some(node) = w.a11y.node(menu().child("commands").index(20).child("item"))
+    assert (node.flags & ui.DISABLED) != 0u8
+    w.input_with(mut s, .Key { key: .Down }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Key { key: .Enter }, draw, update)
+    assert s.menu.selected == .Some(30) && s.menu.focused is .None
+}

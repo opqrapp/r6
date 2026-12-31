@@ -1,0 +1,19 @@
+namespace deskui
+
+priv fn render_item(_state: u64, mut v: ui.View<u64>) {
+    item(mut v, "case", "Profile", "Notes", .Light,
+        |mut m| avatar(mut m, "picture", .{ name: "S", initials: "S" }, .Light),
+        |mut a| button(mut a, "follow", "Follow", .{}, .Light, 1u64))
+}
+
+test "deskui Item arranges media and actions around its copy" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_item)
+    let root = ui.key("case")
+    let assert .Some(pic) = w.slab.shown.find(root.child("picture"))
+    let assert .Some(name) = w.slab.shown.find(root.child("content"))
+    let assert .Some(act) = w.slab.shown.find(root.child("follow"))
+    assert w.slab.shown.presented[pic].right() < w.slab.shown.presented[name].x
+    assert w.slab.shown.presented[name].right() < w.slab.shown.presented[act].x
+}

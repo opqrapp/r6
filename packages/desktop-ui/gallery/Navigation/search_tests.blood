@@ -1,0 +1,61 @@
+namespace gallery
+
+test "gallery search accepts mixed case slugs compact imports and Korean descriptions" {
+    assert Page.InputOTP.matches("InPut-otp")
+    assert Page.DataTable.matches("data_table")
+    assert Page.DatePicker.matches("datepick")
+    assert Page.Direction.matches("방향")
+    assert result_count("MessageScroller") == 1
+    assert result_count("not-a-component") == 0
+    assert result_count("") == PAGES.len()
+}
+
+test "gallery filters to a distant page and clears without resetting the chosen example" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let filter = ui.key("desk").child("gallery").child("sidebar").child("filter")
+    let id = filter.child("search")
+    w.input_with(mut s, .Focus { id }, draw, on)
+    let change = ui.FieldChange { operation: .Commit, text: "progress", selection: .{} }
+    assert w.edit_field_with(mut s, id, change, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.slab.shown.find(nav(.Button)).is_none()
+    assert bounds(w, nav(.Progress)).bottom() < MIN_HEIGHT
+    click(mut w, mut s, mut sh, nav(.Progress))
+    assert s.page == .Progress
+    click(mut w, mut s, mut sh, stage(.Progress).child("example").child("adjust").child("more"))
+    click(mut w, mut s, mut sh, filter.child("clear"))
+    assert s.search.value.is_empty() && s.page == .Progress && s.display.progress == 50
+    assert w.slab.shown.find(nav(.Button)).is_some()
+    click(mut w, mut s, mut sh, content(.Progress).child("preview").child("tools").child("reset"))
+    assert s.display.progress == 40
+}
+
+test "gallery has unique links, examples and descriptions for the entire catalog" {
+    assert PAGES.len() == 68
+    for i in 0..PAGES.len() {
+        let page = PAGES[i]
+        assert !page.summary().is_empty() && page.sample().contains("deskui.")
+        for j in 0..i {
+            assert page != PAGES[j] && page.title() != PAGES[j].title()
+        }
+    }
+}
+
+test "gallery copies only the chosen sample on request and clears feedback on navigation" {
+    let s = State { page: .CodeBlock }
+    let w = ui.Scene.open<Msg>(768, 980.0, 740.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let copy = content(.CodeBlock).child("usage").child("heading").child("copy")
+    assert s.sample_copy == .Idle
+    click(mut w, mut s, mut sh, copy)
+    assert s.sample_copy == .Requested && !s.data.copy_requested
+    assert s.page.sample().contains("deskui.code_block(")
+    let _ = on(mut s, .Navigate { page: .Tabs }, ui.Cmds.new<Msg>())
+    assert s.sample_copy == .Idle
+}

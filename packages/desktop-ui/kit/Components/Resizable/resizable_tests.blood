@@ -1,0 +1,17 @@
+namespace deskui
+
+test "deskui divider drag uses its original position and respects both minimums" {
+    let s = ResizeState { width: 318.0, left: 100.0 }
+    s.apply(.Start)
+    s.apply(.Drag { dx: 20.0 })
+    s.apply(.Drag { dx: 30.0 })
+    assert s.left == 130.0
+    s.apply(.Cancel)
+    assert s.left == 100.0
+    s.apply(.Start)
+    s.apply(.End { dx: 900.0 })
+    assert s.left == 236.0 && s.origin is .None
+    s.apply(.Start)
+    s.apply(.End { dx: -900.0 })
+    assert s.left == 64.0
+}

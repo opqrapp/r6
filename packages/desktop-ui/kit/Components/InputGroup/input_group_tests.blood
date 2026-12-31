@@ -1,0 +1,33 @@
+namespace deskui.input_group_tests
+
+enum Msg { Edit { change: ui.FieldChange }, Clear }
+
+priv fn draw(s: ui.TextField, mut v: ui.View<Msg>) {
+    deskui.input_group(mut v, "group", "주소", s, "https://", ".com", .Light,
+        |move change| .Edit { change: move change },
+        |mut v| deskui.button(mut v, "clear", "지우기", .{}, .Light, .Clear))
+}
+
+priv fn update(mut s: ui.TextField, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Edit { change } => { let _ = s.apply_change(change) }
+        .Clear => s.set("")
+    }
+    cmds
+}
+
+test "input group edits only the inner value and dispatches independent clear" {
+    let s = ui.TextField {}
+    let w = ui.Scene.open<Msg>(32, 360.0, 90.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let group = ui.key("group")
+    let id = group.child("input")
+    w.input_with(mut s, .Focus { id }, draw, update)
+    let edit = ui.FieldChange { operation: .Paste, selection: .{}, text: "dotbeam" }
+    assert w.edit_field_with(mut s, id, edit, draw, update)
+    assert s.value == "dotbeam"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Activate { id: group.child("clear") }, draw, update)
+    assert s.value.is_empty() && w.a11y.speak(group.child("suffix")).contains(".com")
+}

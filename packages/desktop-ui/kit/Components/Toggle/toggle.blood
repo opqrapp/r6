@@ -1,0 +1,32 @@
+namespace deskui
+
+@derive(Copy)
+pub struct ToggleSpec {
+    pub pressed: bool
+    pub disabled: bool = false
+}
+
+pub fn toggle<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, spec: ToggleSpec,
+    theme: Theme, move msg: Msg,
+) {
+    let pressed = spec.pressed
+    let disabled = spec.disabled
+    let p = theme.palette()
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(TYPE_BODY, ui.FACE_MEDIUM, .Center)
+        radius: RADIUS_SM, border_w: 1.0, border: .Some(if pressed { p.accent } else { p.border })
+        bg: .Some(if pressed { p.wash } else { p.surface })
+        hover_bg: .Some(p.wash), focus_for: v.scope_id().child(key)
+        color: .Some(if disabled { p.muted } else if pressed { p.accent } else { p.ink })
+        pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
+    })
+    let flags = if pressed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
+    if disabled {
+        v.text_box(key, label, .Hug, .Fixed(34.0), st)
+        v.describe(flags | ui.DISABLED, "")
+    } else {
+        v.button_box(key, label, .Hug, .Fixed(34.0), st, move msg)
+        v.describe(flags, "")
+    }
+}

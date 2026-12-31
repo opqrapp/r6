@@ -1,0 +1,17 @@
+namespace deskui.native_select_tests
+
+test "native select arrows immediately commit only while closed" {
+    let items = [
+        deskui.SelectItem { key: 1, label: "First" },
+        deskui.SelectItem { key: 2, label: "Locked", disabled: true },
+        deskui.SelectItem { key: 3, label: "Last" },
+    ]
+    let state = deskui.SelectState { selected: .Some(1) }
+    deskui.native_select_apply(mut state, items, .Move { step: .Next })
+    assert state.selected == .Some(3) && state.focused.is_none()
+    deskui.native_select_apply(mut state, items, .Toggle)
+    deskui.native_select_apply(mut state, items, .Move { step: .Previous })
+    assert state.selected == .Some(3) && state.focused == .Some(1)
+    deskui.native_select_apply(mut state, items, .Cancel)
+    assert state.selected == .Some(3) && state.focused.is_none()
+}

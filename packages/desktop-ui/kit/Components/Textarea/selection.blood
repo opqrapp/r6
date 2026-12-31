@@ -1,0 +1,55 @@
+namespace deskui
+
+/// The scene normally keeps caret-only changes in its own ephemera. Keep
+/// them in the caller's line too, since Return and vertical arrows need them.
+fn textarea_selection(mut field: ui.TextField, event: ui.InputEvent) {
+    match event.kind {
+        .Key { key, .. } => {
+            let selection = field.selection
+            if key is .Escape {
+                field.select(selection.caret, selection.caret)
+                return
+            }
+            let .Move { unit, right, extend } = ui.edit_key(key, event.mods) else { return }
+            let caret = if !extend && unit is .Grapheme && !selection.is_empty() {
+                if right { selection.end() } else { selection.start() }
+            } else {
+                ui.edit_step(std.bytes.of_str(field.value), 0, field.value.len(), selection.caret, right, unit)
+            }
+            field.select(if extend { selection.anchor } else { caret }, caret)
+        }
+        .Down { button: .Left, .. } | .Move | .Up { button: .Left } => {
+            let x = event.x - SPACE_XS
+            let at = field.hit(x)
+            if event.kind is .Down {
+                field.press(at, x, event.mods.shift, event.time_ns)
+            } else {
+                field.drag(at)
+                if event.kind is .Up { field.release() }
+            }
+        }
+        .Cancel | .Blur => field.release()
+        _ => {}
+    }
+}
+
+fn textarea_tracks(field: ui.TextField, event: ui.InputEvent) -> bool {
+    match event.kind {
+        .Key { key, .. } => {
+            if key is .Escape { return !field.selection.is_empty() }
+            ui.edit_key(key, event.mods) is .Move
+        }
+        .Down { button: .Left, .. } => true
+        .Move | .Up { button: .Left } | .Cancel | .Blur => field.pointer.down
+        _ => false
+    }
+}
+
+/// Shape the clicked line only. Headless callers use the same path with host zero.
+pub fn TextareaState.prepare_selection(mut s: TextareaState, change: TextareaChange, host: u64) needs { ui.WindowHost } {
+    if change.line >= s.lines.len() || s.read_only { return }
+    let .Selection { event } = change.action else { return }
+    if !(event.kind is .Down | .Move | .Up) { return }
+    let width = ui.nonneg_f32(event.rect.w - 2.0 * SPACE_XS)
+    s.lines[change.line].layout(host, .{ size: TYPE_BODY, face: ui.FACE_REGULAR }, width)
+}

@@ -1,0 +1,16 @@
+namespace deskui
+
+priv fn render_marker(_state: u64, mut v: ui.View<u64>) {
+    marker(mut v, "case", "Today", .Divider, .Dark)
+}
+
+test "deskui Marker places rules around its label" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_marker)
+    let root = ui.key("case")
+    let assert .Some(before) = w.slab.shown.find(root.child("before"))
+    let assert .Some(after) = w.slab.shown.find(root.child("after"))
+    assert w.slab.shown.presented[before].w > 0.0
+    assert w.slab.shown.presented[after].x > 160.0
+}

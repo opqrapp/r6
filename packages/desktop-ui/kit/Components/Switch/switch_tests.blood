@@ -1,0 +1,27 @@
+namespace deskui.switch_tests
+
+@derive(Copy)
+enum Msg { Toggle }
+
+priv fn draw(checked: bool, mut v: ui.View<Msg>) {
+    deskui.switch(mut v, "alerts", "Alerts", checked, .Dark, .Toggle)
+}
+
+priv fn update(mut checked: bool, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Toggle => checked = !checked }
+    cmds
+}
+
+test "deskui controls switch reflects caller state at a stable action" {
+    let w = ui.Scene.open<Msg>(16, 250.0, 60.0)
+    let sh = ui.Window.headless(.Dark)
+    let checked = false
+    let _ = w.step_with(checked, mut sh, ui.OutlineText {}, draw)
+    let id = ui.key("alerts").child("action")
+    let .Some(off) = w.a11y.node(id) else { assert false; return }
+    assert off.role is .Switch && (off.flags & ui.CHECKED) == 0u8
+    w.input_with(mut checked, .Activate { id }, draw, update)
+    let _ = w.step_with(checked, mut sh, ui.OutlineText {}, draw)
+    let .Some(on) = w.a11y.node(id) else { assert false; return }
+    assert checked && on.role is .Switch && (on.flags & ui.CHECKED) != 0u8
+}

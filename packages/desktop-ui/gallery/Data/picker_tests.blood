@@ -1,0 +1,14 @@
+namespace gallery
+
+test "date picker cancels on a click outside and restores focus without activating the covered button" {
+    let s = State { page: .DatePicker }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let trigger = stage(.DatePicker).child("picker").child("date")
+    click(mut w, mut s, mut sh, trigger)
+    assert s.data.picker.open
+    click(mut w, mut s, mut sh, content(.DatePicker).child("header").child("top").child("theme"))
+    assert s.theme == .Light && !s.data.picker.open && w.focused() == trigger
+}

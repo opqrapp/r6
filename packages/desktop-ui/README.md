@@ -1,0 +1,64 @@
+# Desk UI
+
+Blood로 만든 데스크톱 앱에서 쓰는 공통 컴포넌트 모음이다. [라이브러리](kit/package.blood)의 패키지 이름은 `deskui`다. [갤러리](gallery/main.blood)는 같은 워크스페이스에서 이 패키지를 사용하는 예제 앱이다. 닷빔 계정이나 문서, 동기화 서버를 사용하지 않는다.
+
+[전체 컴포넌트 68종](CATALOG.md)에서 사용법과 소스를 찾을 수 있다. [shadcn/ui의 All Components](https://ui.shadcn.com/docs/components) 66종에 Form과 Sonner를 더했다. 컴포넌트의 역할과 조작을 Blood로 구현했으며 React, CSS, 브라우저 런타임을 사용하지 않는다. Blocks와 AI Elements는 공식 사이트에서 별도로 관리하는 목록이다.
+
+## 갤러리 빌드
+
+Apple Silicon Mac에서 Xcode 또는 Command Line Tools와 Blood 0.0.27을 사용한다. 저장소 루트에서 실행한다. 처음에는 Blood가 잠금 파일에 있는 외부 패키지를 내려받는다.
+
+```sh
+./packages/desktop-ui/build.sh
+```
+
+빌드가 끝나면 `packages/desktop-ui/dist/Desk UI.app`을 Finder에서 열 수 있다. 왼쪽 목록에서 컴포넌트를 선택하면 미리보기와 Blood 호출 예제, 주요 속성을 볼 수 있다. 이름, `input_otp` 같은 함수 이름 또는 한국어 설명으로 검색한다. 사용 예제의 복사 버튼은 현재 예제의 호출 코드를 시스템 클립보드에 쓴다. 상단에서 라이트·다크 모드를 바꾼다. 초기화는 현재 예제에만 적용한다. 창을 닫으면 상태가 사라진다.
+
+| 예제 | 직접 확인할 동작 |
+| --- | --- |
+| [Button](kit/Components/Button/README.md) | 저장 횟수를 확인한다. 잠근 뒤 저장을 눌러도 횟수가 늘지 않는다. |
+| [Badge](kit/Components/Badge/README.md) | 128개를 99+로 표시한다. 모두 읽으면 숫자가 사라진다. |
+| [Input](kit/Components/Input/README.md) | 한글과 이모지를 입력하고 선택, 붙여넣기, 실행 취소와 지우기를 시험한다. |
+| [Switch](kit/Components/Switch/README.md) | 설정 이름이나 스위치를 클릭한다. 키보드에서는 Tab으로 이동해 Space로 전환한다. |
+| [Select](kit/Components/Select/README.md) | 목록을 열고 방향키로 이동한다. 비활성 항목을 건너뛰며 Return은 확정하고 Esc는 취소한다. |
+| [Combobox](kit/Components/Combobox/README.md) | 지역을 검색하고 방향키와 Return으로 고른다. Esc로 취소해 이전 값을 확인한다. |
+| [Chart](kit/Components/Chart/README.md) | 막대·선·영역·원·레이더·방사형 중 하나를 고른 뒤 그래프와 범례로 값을 선택한다. |
+| [Data Table](kit/Components/DataTable/README.md) | 열 제목을 눌러 정렬하고 ‘검토’로 검색한다. 필터를 비워 다음 쪽으로 이동한다. |
+| [Dialog](kit/Components/Dialog/README.md) | 대화상자에서 스위치를 바꾸고 Esc로 닫아 실행 버튼으로 포커스가 돌아오는지 확인한다. |
+| [Message Scroller](kit/Components/MessageScroller/README.md) | 이전 대화로 이동하고 메시지를 추가한다. 읽던 위치가 유지되는지 확인한 뒤 최신 대화로 이동한다. |
+| [Questionnaire](kit/Components/Questionnaire/README.md) | 선택과 직접 입력을 번갈아 사용하고 이전 단계의 답을 수정한다. |
+
+## 다른 앱에서 사용하기
+
+[워크스페이스](workspace.blood)는 `kit`과 `gallery` 두 멤버만 갖는다. [갤러리의 의존성 선언](gallery/package.blood)처럼 같은 워크스페이스에 있는 앱이 `deskui`를 경로로 참조하고, 화면과 입력을 처리하는 `ui`를 직접 선언한다. 앱을 추가하면 두 패키지의 공통 상위에서 워크스페이스 멤버를 지정한다. Blood에서 별도 워크스페이스 사이의 `.Path` 참조는 허용되지 않는다.
+
+앱은 상태를 소유하고 동작을 자신의 메시지 타입으로 연결한다. 키는 표시 이름이 바뀌어도 유지하고 같은 부모 안에서 중복되지 않게 한다. 아래 호출을 포함한 예제는 [미리보기](gallery/Components/examples.blood)와 [메시지 처리](gallery/main.blood)에서 확인할 수 있다.
+
+```blood
+deskui.button(mut v, "save", "저장", .{ kind: .Primary }, theme, .Save)
+deskui.switch(mut v, "alerts", "일정 알림", s.notifications, theme, .ToggleNotifications)
+```
+
+- [Tokens](kit/Tokens/scale.blood)는 간격, 모서리 반경과 글자 크기를 정의한다. [Themes](kit/Themes/theme.blood)에서 `deskui.Theme.Light.palette()`와 `deskui.Theme.Dark.palette()`로 의미별 색상을 얻는다.
+- [Focus](kit/Behaviors/Focus/focus.blood)는 렌더링 없이 이전·다음 항목의 키를 찾는다. [SelectState](kit/Components/Select/select_state.blood)는 탐색 중인 항목과 확정한 항목을 구분한다.
+- [Components](kit/Components)는 `ui.View`에 컨트롤을 그린다. 버튼 규격과 스위치 치수 등은 `ui.kit`에서 가져오고, 색상과 동작은 Desk UI의 공통 규칙을 적용한다.
+
+[폼과 입력](gallery/Forms/examples.blood), [오버레이](gallery/Overlays/layer.blood), [데이터](gallery/Data/preview.blood), [표시 요소](gallery/Display/examples.blood)의 예제를 참고한다. 대화상자와 시트는 창의 최상위 스택에 배치한다. 복사, 파일 전송, 예약된 알림 만료 등 외부 작업은 사용하는 앱이 담당한다.
+
+### 데스크톱에서의 차이
+
+- Native Select는 Blood의 목록과 키보드 탐색을 사용한다. 메뉴를 열지 않고 방향키로 값을 바꿀 수 있다. Select가 펼쳐진 상태에서는 Tab 한 번으로 목록을 닫고 다음 Tab으로 포커스를 옮긴다.
+- Textarea는 줄 단위로 입력, 선택과 실행 취소를 관리한다. 여러 줄 붙여넣기와 줄 나누기를 지원한다. 자동 줄바꿈과 여러 줄에 걸친 드래그 선택은 지원하지 않는다.
+- Chart는 음이 아닌 정수 값을 한 번에 최대 12개 표시한다. 더 긴 자료는 페이지나 기간으로 나눠서 전달한다.
+- Data Table에는 문자열 정렬, 검색, 페이지 이동과 단일 행 선택이 있다. Message Scroller는 메시지 단위로 스크롤하고 고유 키로 읽던 위치를 보존한다.
+- Typography는 Blood의 활자 크기와 행간을 정한다. HTML이나 마크다운 해석은 사용 앱이 맡는다.
+
+기존 닷빔 앱은 자체 화면과 Blood UI v0.0.22의 Metal 렌더러를 유지한다. 이 워크스페이스의 v0.0.27 잠금 파일은 갤러리와 라이브러리에만 적용된다.
+
+## 검증
+
+```sh
+./packages/desktop-ui/build.sh --test
+```
+
+패키지 검사, 린트, 창을 열지 않는 단위·통합 테스트와 갤러리 실행 파일 컴파일을 수행한다. 저장소의 `./script/test.sh --no-ui`에도 이 과정이 포함된다. [갤러리 검사](gallery/gallery_tests.blood)는 가상 입력과 글꼴 측정 대역을 사용한다. 실제 macOS 한글 조합과 후보창 위치, VoiceOver 낭독, 화면의 글자와 색상은 별도로 확인한다.

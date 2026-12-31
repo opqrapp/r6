@@ -1,0 +1,32 @@
+namespace deskui
+
+/// Only ancestors are actionable. The final element is the current page.
+pub fn breadcrumb_link(path: [SelectItem], index: u64) -> Option<u64> {
+    if index >= path.len() || index + 1 == path.len() || path[index].disabled { return .None }
+    .Some(path[index].key)
+}
+
+pub fn breadcrumb<Msg>(
+    mut v: ui.View<Msg>, key: str, path: [SelectItem], theme: Theme, send: |u64| -> Msg,
+) {
+    let p = theme.palette()
+    let muted = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR) })
+    let active = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM) })
+    v.row(key, ui.Box { w: .Hug, gap: SPACE_SM, align: .Center }, |mut v| {
+        for i in 0..path.len() {
+            v.row_ix(path[i].key, ui.Box { w: .Hug, gap: SPACE_SM, align: .Center }, |mut v| {
+                if i > 0 {
+                    v.text("separator", "›", muted)
+                    v.decorative()
+                }
+                if breadcrumb_link(path, i) is .Some(k) {
+                    button(mut v, "link", path[i].label, .{ kind: .Ghost, size: .Sm }, theme, send(k))
+                } else {
+                    let current = i + 1 == path.len()
+                    v.text("name", path[i].label, if current { active } else { muted })
+                    v.describe(if current { ui.SELECTED } else { ui.DISABLED }, "")
+                }
+            })
+        }
+    })
+}

@@ -1,0 +1,32 @@
+namespace deskui
+
+/// A secondary press takes focus so the same trigger owns arrows, Return and Blur.
+pub fn context_menu<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, items: [SelectItem], state: SelectState,
+    theme: Theme, send: |SelectAction| -> Msg,
+) {
+    let layer_style = v.style(ui.Style { overlay: true })
+    v.col(key, ui.Box { style: layer_style, gap: SPACE_XS }) { mut v =>
+        let p = theme.palette()
+        let style = v.style(ui.Style {
+            color: .Some(p.ink), border: .Some(p.border), border_w: 1.0, radius: RADIUS_MD
+            pad: ui.Insets.all(SPACE_LG), focus_for: v.scope_id().child("target")
+            font: ui.Font.aligned(TYPE_BODY, ui.FACE_MEDIUM, .Center)
+        })
+        v.text_box("target", label, .Fill, .Hug, style)
+        v.on_input_masked(ui.InputMask.of(.Down).with(.Blur).with(.Key)) { move ev =>
+            match move ev.kind {
+                .Down { button, clicks: _ } => {
+                    if button is .Right || (button is .Left && ev.mods.ctrl) {
+                        if state.focused is .Some { .Take } else { .Send(send(.Toggle)) }
+                    } else if state.focused is .Some { .Send(send(.Cancel)) } else { .Pass }
+                }
+                .Blur => .Send(send(.Blur))
+                .Key { key: .Enter, repeat: _ } | .Key { key: .Space, repeat: _ } => .Send(send(.Toggle))
+                _ => .Pass
+            }
+        }
+        menu_keys(mut v, state, send)
+        menu_commands(mut v, items, state, theme, send)
+    }
+}

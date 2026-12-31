@@ -1,0 +1,76 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum BarAction {
+    Open { group: u64 }
+    Command { action: SelectAction }
+}
+
+/// Supply the current group's commands and reset their focus when changing group.
+pub fn menubar<Msg>(
+    mut v: ui.View<Msg>, key: str, groups: [SelectItem], group: Option<u64>,
+    items: [SelectItem], state: SelectState, theme: Theme, send: |BarAction| -> Msg,
+) {
+    menu_strip(mut v, key, groups, group, items, state, theme, .Commands, send)
+}
+
+@derive(Copy)
+enum StripKind { Commands, Navigation }
+
+fn menu_strip<Msg>(
+    mut v: ui.View<Msg>, key: str, groups: [SelectItem], group: Option<u64>,
+    items: [SelectItem], state: SelectState, theme: Theme, kind: StripKind, send: |BarAction| -> Msg,
+) {
+    let p = theme.palette()
+    let open = select_enabled(groups, group) && state.focused is .Some
+    let layer_style = v.style(ui.Style { overlay: true })
+    v.col(key, ui.Box { style: layer_style, gap: SPACE_XS }) { mut v =>
+        let style = v.style(ui.Style {
+            border: .Some(p.border), border_w: if kind is .Commands { 1.0 } else { 0.0 }
+            radius: RADIUS_MD, pad: ui.Insets.all(SPACE_XS)
+        })
+        v.row("bar", ui.Box { gap: SPACE_XS, style, w: .Hug }) { mut v =>
+            for entry in groups {
+                let id = entry.key
+                let current = group == .Some(id) && open
+                v.row_ix(id, ui.Box.hug()) { mut v =>
+                    let label = if kind is .Navigation { "${entry.label}  ▾" } else { entry.label }
+                    let spec = ui.kit.ButtonStyle {
+                        size: .Sm, disabled: entry.disabled, kind: if current { .Secondary } else { .Ghost }
+                    }
+                    let toggle: BarAction = if current { .Command { action: .Cancel } } else { .Open { group: id } }
+                    button(mut v, "trigger", label, spec, theme, send(toggle))
+                    if entry.disabled { return }
+                    v.describe(if current { ui.EXPANDED } else { 0u8 }, "")
+                    let from: Option<u64> = if open { group } else { .Some(id) }
+                    if select_step(groups, from, .Previous) is .Some(prev) {
+                        v.on_key(.Left, ui.Mods {}, send(.Open { group: prev }))
+                    }
+                    if select_step(groups, from, .Next) is .Some(next) {
+                        v.on_key(.Right, ui.Mods {}, send(.Open { group: next }))
+                    }
+                    if open {
+                        menu_keys(mut v, state, |a| send(.Command { action: a }))
+                    } else {
+                        v.on_key(.Down, ui.Mods {}, send(.Open { group: id }))
+                    }
+                    v.on_input_masked(ui.InputMask.of(.Move).with(.Blur)) { move ev =>
+                        match move ev.kind {
+                            .Move => if !current && (open || kind is .Navigation) {
+                                .Send(send(.Open { group: id }))
+                            } else { .Pass }
+                            .Blur => .Send(send(.Command { action: .Blur }))
+                            _ => .Pass
+                        }
+                    }
+                }
+            }
+        }
+        if open { menu_commands(mut v, items, state, theme, |a| send(.Command { action: a })) }
+    }
+    if kind is .Navigation {
+        v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { move ev =>
+            if open && ev.kind is .Leave { .Send(send(.Command { action: .Cancel })) } else { .Pass }
+        }
+    }
+}

@@ -1,0 +1,148 @@
+namespace deskui
+
+/// Gregorian dates from 0001-01-01 through 9999-12-31.
+@derive(Copy, Eq, Show)
+pub struct CalendarDate {
+    pub year: u64
+    pub month: u64
+    pub day: u64
+}
+
+pub fn CalendarDate.days(d: CalendarDate) -> u64 {
+    if d.year < 1 || d.year > 9999 || d.month < 1 || d.month > 12 { return 0 }
+    if d.month == 2 {
+        let leap = d.year % 4 == 0 && (d.year % 100 != 0 || d.year % 400 == 0)
+        return if leap { 29 } else { 28 }
+    }
+    if d.month == 4 || d.month == 6 || d.month == 9 || d.month == 11 { return 30 }
+    31
+}
+
+pub fn CalendarDate.valid(d: CalendarDate) -> bool {
+    d.day > 0 && d.day <= d.days()
+}
+
+pub fn CalendarDate.first_weekday(d: CalendarDate) -> u64 {
+    if !d.valid() { return 0 }
+    let year = d.year - 1
+    let elapsed = year * 365 + year / 4 - year / 100 + year / 400
+    for month in 1..d.month {
+        let prior = CalendarDate { month, ..d }
+        elapsed += prior.days()
+    }
+    (elapsed + 1) % 7
+}
+
+pub fn CalendarDate.adjacent(d: CalendarDate, step: FocusStep) -> Option<CalendarDate> {
+    if !d.valid() { return .None }
+    let other = d
+    if step is .Next {
+        if d.month < 12 { other.month += 1 }
+        else {
+            if d.year == 9999 { return .None }
+            other.year += 1
+            other.month = 1
+        }
+    } else {
+        if d.month > 1 { other.month -= 1 }
+        else {
+            if d.year == 1 { return .None }
+            other.year -= 1
+            other.month = 12
+        }
+    }
+    if other.day > other.days() { other.day = other.days() }
+    .Some(other)
+}
+
+@derive(Copy, Eq, Show)
+pub enum CalendarAction {
+    Browse { step: FocusStep }
+    Choose { date: CalendarDate }
+    Cancel
+}
+
+@derive(Copy, Eq, Show)
+pub struct CalendarState {
+    pub cursor: CalendarDate
+    pub selected: Option<CalendarDate> = .None
+}
+
+pub fn CalendarState.apply(mut s: CalendarState, action: CalendarAction) {
+    match action {
+        .Browse { step } => {
+            if s.cursor.adjacent(step) is .Some(d) { s.cursor = d }
+        }
+        .Choose { date } => {
+            if date.valid() && date.year == s.cursor.year && date.month == s.cursor.month {
+                s.selected = .Some(date)
+                s.cursor = date
+            }
+        }
+        .Cancel => { if s.selected is .Some(d) { s.cursor = d } }
+    }
+}
+
+priv fn month_control<Msg>(
+    mut v: ui.View<Msg>, key: str, title: str, d: CalendarDate,
+    step: FocusStep, theme: Theme, send: |CalendarAction| -> Msg,
+) {
+    let disabled = d.adjacent(step) is .None
+    button(mut v, key, title, .{ size: .Sm, kind: .Ghost, disabled }, theme, send(.Browse { step }))
+    if !disabled { v.on_key(.Escape, ui.Mods {}, send(.Cancel)) }
+}
+
+pub fn calendar<Msg>(
+    mut v: ui.View<Msg>, key: str, state: CalendarState, theme: Theme,
+    send: |CalendarAction| -> Msg,
+) {
+    let d = state.cursor
+    if !d.valid() { return }
+    let start = d.first_weekday()
+    let days = d.days()
+    let p = theme.palette()
+    let frame = v.style(ui.Style {
+        border: .Some(p.border), border_w: 1.0, radius: RADIUS_MD
+        bg: .Some(p.surface), pad: ui.Insets.all(SPACE_SM)
+    })
+    v.col(key, ui.Box { w: .Fixed { pt: 254.0 }, style: frame, gap: SPACE_XS }, |mut v| {
+        v.row("month", ui.Box { align: .Center }, |mut v| {
+            month_control(mut v, "before", "이전", d, .Previous, theme, send)
+            let title = v.style(ui.Style { font: ui.Font.aligned(TYPE_BODY, ui.FACE_MEDIUM, .Center), color: .Some(p.ink) })
+            v.text_box("caption", "${d.year}년 ${d.month}월", .Fill, .Hug, title)
+            month_control(mut v, "after", "다음", d, .Next, theme, send)
+        })
+        v.row("week", ui.Box {}, |mut v| {
+            let caption = v.style(ui.Style { font: ui.Font.aligned(TYPE_CAPTION, ui.FACE_MEDIUM, .Center), color: .Some(p.muted) })
+            for name in ["일", "월", "화", "수", "목", "금", "토"] {
+                v.text_box(name, name, .Fill, .Hug, caption)
+            }
+        })
+        let weeks = (start + days + 6) / 7
+        for row in 0..weeks {
+            v.row_ix(row, ui.Box { h: .Fixed { pt: 26.0 } }, |mut v| {
+                for col in 0..7 {
+                    let cell = row * 7 + col
+                    let id = "${col}"
+                    if cell < start || cell >= start + days {
+                        v.spacer(id, .Fill, .Fill)
+                        continue
+                    }
+                    let date = CalendarDate { day: cell + 1 - start, ..d }
+                    let active = state.selected == .Some(date)
+                    let style = v.style(ui.Style {
+                        font: ui.Font.aligned(TYPE_BODY, ui.FACE_MEDIUM, .Center)
+                        bg: .Some(if active { p.accent } else { p.surface })
+                        color: .Some(if active { p.on_accent } else { p.ink })
+                        hover_bg: .Some(if active { p.accent } else { p.wash })
+                        radius: RADIUS_SM, focus_for: v.scope_id().child(id)
+                    })
+                    v.button_box(id, "${date.day}", .Fill, .Fill, style, send(.Choose { date }))
+                    v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    v.describe_label("${date.year}년 ${date.month}월 ${date.day}일")
+                    v.on_key(.Escape, ui.Mods {}, send(.Cancel))
+                }
+            })
+        }
+    })
+}

@@ -1,0 +1,19 @@
+namespace deskui
+
+pub fn card<Msg>(
+    mut v: ui.View<Msg>, key: str, theme: Theme, body: |mut ui.View<Msg>| -> (),
+) {
+    let p = theme.palette()
+    let style = v.style(ui.Style {
+        bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border)
+        radius: RADIUS_MD, pad: ui.Insets.all(SPACE_LG)
+    })
+    v.col(key, ui.Box { style, gap: SPACE_MD }) { mut v => body(mut v) }
+}
+
+pub fn card_header<Msg>(mut v: ui.View<Msg>, key: str, title: str, subtitle: str, theme: Theme) {
+    v.col(key, ui.Box.col(SPACE_XS)) { mut v =>
+        typography(mut v, "title", title, .H4, theme)
+        if !subtitle.is_empty() { typography(mut v, "subtitle", subtitle, .Muted, theme) }
+    }
+}

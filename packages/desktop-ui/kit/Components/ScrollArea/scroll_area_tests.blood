@@ -1,0 +1,26 @@
+namespace deskui
+
+priv fn viewport_draw(rows: u64, mut v: ui.View<u64>) {
+    v.col("root", ui.Box {}, |mut v| {
+        scroll_area(mut v, "area", 100.0, .Light, |mut v| {
+            for i in 0..rows { v.spacer("${i}", .Fill, .Fixed { pt: 25.0 }) }
+        })
+    })
+}
+
+priv fn viewport_on(mut _n: u64, move _msg: u64, move cmds: ui.Cmds<u64>) -> ui.Cmds<u64> { cmds }
+
+test "deskui scroll area uses native wheel and fits shorter content" {
+    let w = ui.Scene.open<u64>(64, 240.0, 300.0)
+    let sh = ui.FakeShell {}
+    let rows = 10u64
+    w.prefer(.Instant)
+    let _ = w.step_with(rows, mut sh, ui.OutlineText {}, viewport_draw)
+    w.input_with(mut rows, .Wheel { x: 10.0, y: 10.0, dy: 500.0 }, viewport_draw, viewport_on)
+    let _ = w.step_with(rows, mut sh, ui.OutlineText {}, viewport_draw)
+    assert w.scroll_of(ui.key("root").child("area")) == 152.0 // Includes both 1pt borders.
+    rows = 3
+    w.invalidate()
+    let _ = w.step_with(rows, mut sh, ui.OutlineText {}, viewport_draw)
+    assert w.scroll_of(ui.key("root").child("area")) == 0.0
+}

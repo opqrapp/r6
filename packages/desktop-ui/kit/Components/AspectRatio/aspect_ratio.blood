@@ -1,0 +1,17 @@
+namespace deskui
+
+/// Invalid or unrepresentable frame sizes are omitted.
+pub fn aspect_size(width: f32, ratio: f32) -> Option<ui.Size> {
+    if !(width > 0.0 && ratio > 0.0) { return .None }
+    let height = width / ratio
+    if !(height > 0.0 && std.f32.is_finite(height) && std.f32.is_finite(width)) { return .None }
+    .Some(ui.Size { w: width, h: height })
+}
+
+pub fn aspect_ratio<Msg>(
+    mut v: ui.View<Msg>, key: str, width: f32, ratio: f32, body: |mut ui.View<Msg>| -> (),
+) {
+    let .Some(size) = aspect_size(width, ratio) else { return }
+    let style = v.style(ui.Style { clip_children: true })
+    v.stack(key, ui.Box { style, ..ui.Box.fixed(size.w, size.h) }) { mut v => body(mut v) }
+}

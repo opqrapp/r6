@@ -1,0 +1,20 @@
+namespace deskui
+
+priv fn luminance(c: ui.Color) -> f32 {
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+}
+
+priv fn readable(ink: ui.Color, fill: ui.Color) -> bool {
+    let a = luminance(ink) + 0.05
+    let b = luminance(fill) + 0.05
+    a >= 4.5 * b || b >= 4.5 * a
+}
+
+test "deskui controls keep body and accent text legible in both themes" {
+    for theme in [Theme.Light, Theme.Dark] {
+        let p = theme.palette()
+        assert readable(p.ink, p.bg) && readable(p.muted, p.surface)
+        assert readable(p.on_accent, p.accent) && readable(p.accent, p.wash)
+        assert readable(p.ink, p.surface) && readable(p.muted, p.bg)
+    }
+}

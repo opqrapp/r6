@@ -1,0 +1,9 @@
+namespace deskui
+
+test "deskui tabs recover missing or unavailable selections" {
+    let items = [SelectItem { key: 1, label: "A", disabled: true }, SelectItem { key: 8, label: "B" }]
+    assert tab_key(items, 1) == .Some(8)
+    assert tab_key(items, 3) == .Some(8)
+    let empty: [SelectItem; 0] = []
+    assert tab_key(empty, 8) is .None
+}

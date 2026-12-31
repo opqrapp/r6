@@ -1,0 +1,17 @@
+namespace deskui
+
+priv fn render_spinner(_state: u64, mut v: ui.View<u64>) {
+    v.col("wrapper", ui.Box.fill()) { mut v =>
+        spinner(mut v, "case", "Loading", 30.0, 0.5, .Dark)
+    }
+}
+
+test "deskui Spinner exposes the accessible loading state at the requested size" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_spinner)
+    let root = ui.key("wrapper").child("case")
+    let assert .Some(ix) = w.slab.shown.find(root)
+    assert w.slab.shown.presented[ix].w == 30.0
+    assert w.a11y.speak(root).contains("Loading")
+}

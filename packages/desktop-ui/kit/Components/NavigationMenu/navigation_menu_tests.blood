@@ -1,0 +1,21 @@
+namespace deskui.menu_tests
+
+test "deskui navigation menu opens on hover and dismisses on pointer exit" {
+    let s = Model { kind: .Navigation }
+    let w = ui.Scene.open<deskui.BarAction>(64, 320.0, 360.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let id = menu().child("bar").index(10).child("trigger")
+    let assert .Some(i) = w.slab.shown.find(id)
+    let r = w.slab.shown.presented[i]
+    w.input_with(mut s, .Move { x: r.x + 4.0, y: r.y + 4.0 }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.group == .Some(10) && s.menu.focused is .Some
+    let assert .Some(item) = w.slab.shown.find(menu().child("commands").index(10).child("item"))
+    let content = w.slab.shown.presented[item]
+    w.input_with(mut s, .Move { x: content.x + 6.0, y: content.y + 4.0 }, draw, update)
+    assert s.menu.focused is .Some
+    w.input_with(mut s, .Move { x: 10.0, y: 340.0 }, draw, update)
+    assert s.menu.focused is .None
+}

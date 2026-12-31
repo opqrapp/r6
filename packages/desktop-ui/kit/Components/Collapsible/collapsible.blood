@@ -1,0 +1,28 @@
+namespace deskui
+
+fn disclosure_button<Msg>(
+    mut v: ui.View<Msg>, label: str, open: bool, theme: Theme, move toggle: Msg,
+) {
+    let p = theme.palette()
+    let style = v.style(ui.Style {
+        color: .Some(p.ink)
+        font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM)
+        focus_for: v.scope_id().child("trigger")
+        hover_bg: .Some(p.wash)
+        radius: RADIUS_SM
+        pad: ui.Insets.xy(SPACE_SM, SPACE_SM)
+    })
+    let arrow = if open { "▾" } else { "▸" }
+    v.button_box("trigger", "${arrow}  ${label}", .Fill, .Fixed { pt: 34.0 }, style, move toggle)
+    v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+}
+
+pub fn collapsible<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, open: bool, theme: Theme, move toggle: Msg,
+    body: |mut ui.View<Msg>| -> (),
+) {
+    let group = v.open_col(key, ui.Box { gap: SPACE_XS })
+    disclosure_button(mut v, label, open, theme, move toggle)
+    if open { v.col("content", ui.Box { pad: ui.Insets.xy(SPACE_SM, SPACE_XS) }, body) }
+    v.end(move group)
+}

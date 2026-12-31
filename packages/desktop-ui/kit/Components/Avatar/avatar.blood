@@ -1,0 +1,32 @@
+namespace deskui
+
+pub struct AvatarSpec {
+    name: str
+    initials: str
+    image: ui.ImageId = ui.ImageId.none()
+    diameter: f32 = 36.0
+    square: bool = false
+}
+
+pub fn avatar<Msg>(mut v: ui.View<Msg>, key: str, spec: AvatarSpec, theme: Theme) {
+    let p = theme.palette()
+    let d = spec.diameter
+    if !(d > 0.0 && std.f32.is_finite(d)) { return }
+    let style = v.style(ui.Style {
+        radius: if spec.square { RADIUS_SM } else { d * 0.5 }
+        clip_children: true, bg: .Some(p.wash)
+    })
+    v.row(key, ui.Box { style, align: .Center, justify: .Center, ..ui.Box.fixed(d, d) }) { mut v =>
+        if !spec.image.is_none() {
+            v.image("photo", ui.Size { w: d, h: d }, spec.image)
+        } else if spec.initials.is_empty() {
+            v.system_symbol("person", "person.fill", d * 0.65, d * 0.48, 1u8, .Color { color: p.accent })
+        } else {
+            let text = v.style(ui.Style {
+                font: ui.Font.aligned(d * 0.34, ui.FACE_SEMIBOLD, .Center), color: .Some(p.accent)
+            })
+            v.text("initials", spec.initials, text)
+        }
+        v.describe_image(spec.name)
+    }
+}

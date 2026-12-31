@@ -1,0 +1,20 @@
+namespace deskui
+
+priv fn render_direction(_state: u64, mut v: ui.View<u64>) {
+    direction(mut v, "case", .RightToLeft) { mut v =>
+        v.row("row", ui.Box {}) { mut v =>
+            if v.rtl() { v.rect("first", ui.Box.fixed(20.0, 20.0)) }
+            v.rect("second", ui.Box.fixed(20.0, 20.0))
+        }
+    }
+}
+
+test "deskui Direction propagates right to left layout to child rows" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_direction)
+    let root = ui.key("case")
+    let assert .Some(first) = w.slab.shown.find(root.child("row").child("first"))
+    let assert .Some(second) = w.slab.shown.find(root.child("row").child("second"))
+    assert w.slab.shown.presented[first].x > w.slab.shown.presented[second].x
+}

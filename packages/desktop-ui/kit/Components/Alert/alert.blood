@@ -1,0 +1,30 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum AlertTone { Info, Success, Warning, Destructive }
+
+pub fn alert<Msg>(
+    mut v: ui.View<Msg>, key: str, title: str, detail: str, tone: AlertTone, theme: Theme,
+) {
+    let p = theme.palette()
+    let (symbol, ink) = match tone {
+        .Info => ("info.circle", p.accent)
+        .Success => ("checkmark.circle", p.ok)
+        .Warning => ("exclamationmark.triangle", p.warn)
+        .Destructive => ("exclamationmark.octagon", p.danger)
+    }
+    let style = v.style(ui.Style {
+        bg: .Some(p.surface), border: .Some(if tone == .Destructive { p.danger } else { p.border })
+        radius: RADIUS_MD, border_w: 1.0, pad: ui.Insets.all(SPACE_LG)
+    })
+    v.row(key, ui.Box { style, gap: SPACE_MD }) { mut v =>
+        v.system_symbol("symbol", symbol, 18.0, 15.0, 1u8, .Color { color: ink })
+        v.decorative()
+        v.col("copy", ui.Box.col(SPACE_XS)) { mut v =>
+            let text = v.style(ui.Style { font: type_font(.H4), color: .Some(ink) })
+            v.text_box("title", title, .Fill, .Hug, text)
+            v.describe_live_polite()
+            if !detail.is_empty() { typography(mut v, "detail", detail, .Muted, theme) }
+        }
+    }
+}

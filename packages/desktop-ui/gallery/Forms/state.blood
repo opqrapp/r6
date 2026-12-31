@@ -1,0 +1,163 @@
+namespace gallery
+
+const PERIODS: [deskui.SelectItem; 3] = [
+    deskui.SelectItem { key: 1, label: "일" },
+    deskui.SelectItem { key: 2, label: "주" },
+    deskui.SelectItem { key: 3, label: "월" },
+]
+
+const TYPE_STYLES: [deskui.SelectItem; 3] = [
+    deskui.SelectItem { key: 1, label: "굵게" },
+    deskui.SelectItem { key: 2, label: "기울임" },
+    deskui.SelectItem { key: 3, label: "밑줄" },
+]
+
+const CITIES: [deskui.SelectItem; 4] = [
+    deskui.SelectItem { key: 1, label: "서울" },
+    deskui.SelectItem { key: 2, label: "부산", disabled: true },
+    deskui.SelectItem { key: 3, label: "제주" },
+    deskui.SelectItem { key: 4, label: "전주" },
+]
+
+const COMMANDS: [deskui.SelectItem; 3] = [
+    deskui.SelectItem { key: 1, label: "새 개요 만들기" },
+    deskui.SelectItem { key: 2, label: "새 메모 만들기" },
+    deskui.SelectItem { key: 3, label: "선택 복제", disabled: true },
+]
+
+priv fn survey() -> deskui.QuestionnaireState {
+    deskui.QuestionnaireState { questions: [
+        deskui.Question {
+            title: "주로 어디에서 작업하나요?"
+            items: [
+                deskui.SelectItem { key: 1, label: "집" },
+                deskui.SelectItem { key: 2, label: "사무실" },
+            ]
+            allow_text: true
+        },
+        deskui.Question {
+            title: "관심 있는 주제를 모두 선택하세요."
+            mode: .Multiple
+            optional: true
+            items: [
+                deskui.SelectItem { key: 1, label: "팀 협업" },
+                deskui.SelectItem { key: 2, label: "개인 기록" },
+            ]
+        },
+        deskui.Question { title: "더 필요한 기능이 있나요?", allow_text: true, optional: true },
+    ] }
+}
+
+struct FormsState {
+    period: Option<u64> = .None
+    checked: ui.kit.CheckState = .Indeterminate
+    alias: ui.TextField = ui.TextField {}
+    host: ui.TextField = ui.TextField {}
+    otp: ui.TextField = ui.TextField {}
+    name: ui.TextField = ui.TextField {}
+    zone: deskui.SelectState = deskui.SelectState { selected: .Some(1) }
+    interval: Option<u64> = .Some(5)
+    volume: f32 = 40.0
+    notes: deskui.TextareaState = deskui.TextareaState {}
+    pinned: bool = false
+    styles: deskui.ToggleSelection = deskui.ToggleSelection {}
+    city: deskui.ComboboxState = deskui.ComboboxState {}
+    command: deskui.CommandState = deskui.CommandState {}
+    last_command: Option<u64> = .None
+    title: ui.TextField = ui.TextField {}
+    status: deskui.FormStatus = .Editing
+    survey: deskui.QuestionnaireState = survey()
+}
+
+enum FormsMsg {
+    Period { key: u64 }
+    Check
+    Alias { change: ui.FieldChange }
+    Host { change: ui.FieldChange }
+    ClearHost
+    Otp { change: ui.FieldChange }
+    Focus { id: ui.Id }
+    Name { change: ui.FieldChange }
+    Zone { action: deskui.SelectAction }
+    Radio { choice: deskui.RadioChoice }
+    Volume { value: f32 }
+    Notes { event: deskui.TextareaChange }
+    Pin
+    Style { key: u64 }
+    City { event: deskui.ComboboxAction }
+    Command { event: deskui.CommandAction }
+    Title { change: ui.FieldChange }
+    Submit
+    Survey { event: deskui.QuestionAction }
+}
+
+fn forms_update(mut s: FormsState, move message: FormsMsg, mut cmds: ui.Cmds<Msg>, move clipboard: Option<str>) {
+    match move message {
+        .Period { key } => s.period = .Some(key)
+        .Check => s.checked = deskui.checked_next(s.checked)
+        .Alias { change } => { let _ = s.alias.apply_change(change) }
+        .Host { change } => { let _ = s.host.apply_change(change) }
+        .ClearHost => s.host.set("")
+        .Otp { change } => { let _ = deskui.otp_apply(mut s.otp, .Six, change) }
+        .Focus { id } => cmds.focus(id)
+        .Name { change } => { let _ = s.name.apply_change(change) }
+        .Zone { action } => deskui.native_select_apply(mut s.zone, CITIES, action)
+        .Radio { choice } => {
+            s.interval = .Some(choice.key)
+            cmds.focus(choice.target)
+        }
+        .Volume { value } => s.volume = value
+        .Notes { event } => {
+            if s.notes.apply(move event, move clipboard) is .Some(id) { cmds.focus(id) }
+        }
+        .Pin => s.pinned = !s.pinned
+        .Style { key } => s.styles.apply(TYPE_STYLES, .Multiple, key)
+        .City { event } => {
+            if s.city.apply(CITIES, move event) is .Some(id) { cmds.focus(id) }
+        }
+        .Command { event } => {
+            if s.command.apply(COMMANDS, move event) is .Some(key) { s.last_command = .Some(key) }
+        }
+        .Title { change } => {
+            if s.title.apply_change(change) is .Changed { s.status = .Editing }
+        }
+        .Submit => { let _ = s.status.submit(!s.title.value.trim().is_empty()) }
+        .Survey { event } => {
+            if s.survey.apply(move event) is .Some(id) { cmds.focus(id) }
+        }
+    }
+}
+
+fn forms_close(mut s: FormsState) {
+    s.city.close()
+    s.zone.apply(CITIES, .Cancel)
+    s.command.pressed = false
+}
+
+fn forms_reset(mut s: FormsState, page: Page) {
+    match page {
+        .ButtonGroup => s.period = .None
+        .Checkbox => s.checked = .Indeterminate
+        .Field => s.alias = ui.TextField {}
+        .InputGroup => s.host = ui.TextField {}
+        .InputOTP => s.otp = ui.TextField {}
+        .Label => s.name = ui.TextField {}
+        .NativeSelect => s.zone = deskui.SelectState { selected: .Some(1) }
+        .RadioGroup => s.interval = .Some(5)
+        .Slider => s.volume = 40.0
+        .Textarea => s.notes = deskui.TextareaState {}
+        .Toggle => s.pinned = false
+        .ToggleGroup => s.styles = deskui.ToggleSelection {}
+        .Combobox => s.city = deskui.ComboboxState {}
+        .Command => {
+            s.command = deskui.CommandState {}
+            s.last_command = .None
+        }
+        .Form => {
+            s.title = ui.TextField {}
+            s.status = .Editing
+        }
+        .Questionnaire => s.survey = survey()
+        _ => {}
+    }
+}

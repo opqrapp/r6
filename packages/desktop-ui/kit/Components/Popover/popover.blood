@@ -1,0 +1,28 @@
+namespace deskui
+
+/// A non-modal, anchored panel. Its content can emit the same close action as Escape.
+pub fn popover<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, label: str, open: bool, theme: Theme,
+    change: |bool| -> Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    v.col(key, ui.Box { gap: SPACE_XS, align: .Center }) { mut v =>
+        button(mut v, "trigger", label, .{}, theme, change(!open))
+        v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+        if open {
+            let style = v.style(ui.Style { blocks_input: true, ..floating_style(theme.palette()) })
+            v.col("panel", ui.Box { style, gap: SPACE_SM }) { mut v =>
+                v.key(.Escape, ui.Mods {}, change(false))
+                body(mut v)
+                button(mut v, "close", "닫기", .{ kind: .Ghost, size: .Sm }, theme, change(false))
+            }
+        }
+    }
+}
+
+/// Place last in the window stack. Keep it on the base layer so the anchored overlay wins hit tests.
+pub fn popover_backdrop<Msg>(mut v: ui.View<Msg>, key: str, open: bool, move close: Msg) {
+    if !open { return }
+    v.rect(key, ui.Box.fill())
+    v.on_click(move close)
+    v.decorative()
+}

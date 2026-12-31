@@ -1,0 +1,36 @@
+namespace deskui.checkbox_tests
+
+@derive(Copy)
+enum Msg { Toggle }
+
+priv fn draw(s: ui.kit.CheckState, mut v: ui.View<Msg>) {
+    v.col("choices", ui.Box {}) { mut v =>
+        deskui.checkbox(mut v, "all", "All", s, false, .Light, .Toggle)
+        deskui.checkbox(mut v, "locked", "Locked", .Unchecked, true, .Light, .Toggle)
+    }
+}
+
+priv fn update(mut s: ui.kit.CheckState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Toggle => s = deskui.checked_next(s) }
+    cmds
+}
+
+test "checkbox mixed state becomes checked on Space and disabled does not dispatch" {
+    let s = ui.kit.CheckState.Indeterminate
+    let w = ui.Scene.open<Msg>(64, 260.0, 100.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let choices = ui.key("choices")
+    let id = choices.child("all").child("action")
+    assert w.a11y.speak(id).contains("mixed")
+    w.input_with(mut s, .Focus { id }, draw, update)
+    w.input_with(mut s, .Key { key: .Space }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let assert .Some(node) = w.a11y.node(id)
+    assert s == .Checked && (node.flags & ui.CHECKED) != 0u8
+    let locked = choices.child("locked").child("action")
+    let assert .Some(disabled) = w.a11y.node(locked)
+    assert (disabled.flags & ui.DISABLED) != 0u8
+    w.input_with(mut s, .Activate { id: locked }, draw, update)
+    assert s == .Checked && deskui.checked_next(s) == .Unchecked
+}

@@ -1,0 +1,83 @@
+namespace deskui
+
+pub struct ComboboxState {
+    pub selected: Option<u64> = .None
+    pub open: bool = false
+    pub search: CommandState = CommandState {}
+}
+
+pub enum ComboboxAction {
+    Open { search: ui.Id }
+    Close
+    Search { move_action: CommandAction, trigger: ui.Id }
+}
+
+pub fn ComboboxState.close(mut state: ComboboxState) {
+    state.open = false
+    state.search = CommandState {}
+}
+
+/// Focus the returned id through cmds.focus when opening or confirming.
+pub fn ComboboxState.apply(
+    mut state: ComboboxState, items: [SelectItem], move action: ComboboxAction,
+) -> Option<ui.Id> {
+    match move action {
+        .Open { search } => {
+            if select_step(items, .None, .Next) is .None { return .None }
+            state.open = true
+            state.search.focused = state.selected
+            return .Some(search)
+        }
+        .Close => state.close()
+        .Search { move_action, trigger } => {
+            if !state.open { return .None }
+            if move_action is .Cancel {
+                state.close()
+                return .Some(trigger)
+            }
+            if move_action is .Blur && !state.search.pressed {
+                state.close()
+                return .None
+            }
+            if state.search.apply(items, move move_action) is .Some(key) {
+                state.selected = .Some(key)
+                state.close()
+                return .Some(trigger)
+            }
+        }
+    }
+    .None
+}
+
+pub fn combobox<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, placeholder: str, items: [SelectItem],
+    state: ComboboxState, theme: Theme, send: |move ComboboxAction| -> Msg,
+) {
+    let p = theme.palette()
+    let title = placeholder.clone()
+    for item in items {
+        if state.selected == .Some(item.key) { title = item.label.clone() }
+    }
+    let enabled = select_step(items, .None, .Next) is .Some
+    v.col(key, ui.Box { gap: SPACE_XS }, |mut v| {
+        let search = v.scope_id().child("menu").child("list").child("search")
+        let trigger = v.scope_id().child("trigger")
+        let toggle = if state.open { send(.Close) } else { send(.Open { search }) }
+        button(mut v, "trigger", "$title  ⌄", .{ fill: true, disabled: !enabled }, theme, move toggle)
+        if enabled {
+            v.describe(if state.open { ui.EXPANDED } else { 0u8 }, "")
+            v.on_key(.Down, ui.Mods {}, send(.Open { search }))
+        }
+        if state.open && enabled {
+            let style = v.style(ui.Style {
+                overlay: true, bg: .Some(p.surface), border: .Some(p.border), border_w: 1.0
+                radius: RADIUS_MD, shadow_blur: 10.0, shadow_dy: SPACE_XS, shadow_alpha: 0.18
+                pad: ui.Insets.all(SPACE_XS)
+            })
+            v.col("menu", ui.Box { style }, |mut v| {
+                command_list(mut v, "list", placeholder, items, state.search, state.selected, theme,
+                    |move move_action| send(.Search { move_action: move move_action, trigger }))
+            })
+        }
+    })
+}

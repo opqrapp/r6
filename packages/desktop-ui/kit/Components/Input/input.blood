@@ -1,0 +1,20 @@
+namespace deskui
+
+pub fn input<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str,
+    field: ui.TextField, theme: Theme, send: |move ui.FieldChange| -> Msg,
+) {
+    let p = theme.palette()
+    let id = v.scope_id().child(key)
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
+        color: .Some(p.ink)
+        bg: .Some(if field.read_only { p.bg } else { p.surface })
+        border: .Some(p.border)
+        border_w: 1.0
+        pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
+        radius: RADIUS_SM
+        focus_for: id
+    })
+    v.text_field(key, label, field, .{ style }, |move change| send(move change))
+}

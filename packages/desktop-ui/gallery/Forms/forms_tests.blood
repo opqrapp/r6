@@ -1,0 +1,86 @@
+namespace gallery
+
+test "forms gallery combo focuses search filters selects then cancels without losing selection" {
+    let s = State { page: .Combobox }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let city = stage(.Combobox).child("forms").child("city")
+    let menu = city.child("menu").child("list")
+    let search = menu.child("search")
+    click(mut w, mut s, mut sh, city.child("trigger"))
+    assert s.forms.city.open && w.focused() == search
+    let paste = ui.FieldChange { operation: .Paste, text: "주", selection: .{} }
+    assert w.edit_field_with(mut s, search, paste, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.slab.shown.find(menu.index(1).child("item")).is_none()
+    w.input_with(mut s, .Key { key: .Down }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.forms.city.selected == .Some(4) && !s.forms.city.open
+    click(mut w, mut s, mut sh, city.child("trigger"))
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.forms.city.selected == .Some(4) && !s.forms.city.open
+    click(mut w, mut s, mut sh, city.child("trigger"))
+    click(mut w, mut s, mut sh, menu.index(3).child("item"))
+    assert s.forms.city.selected == .Some(3) && !s.forms.city.open
+}
+
+test "forms gallery reset touches only current page and label focuses input" {
+    let s = State { page: .Label }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let root = stage(.Label).child("forms")
+    click(mut w, mut s, mut sh, root.child("label"))
+    assert w.focused() == root.child("name")
+    s.forms.name.set("다람")
+    s.forms.pinned = true
+    click(mut w, mut s, mut sh, content(.Label).child("preview").child("tools").child("reset"))
+    assert s.forms.pinned && s.forms.name.value.is_empty()
+}
+
+test "gallery combobox closes on a second trigger click" {
+    let s = State { page: .Combobox }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let trigger = stage(.Combobox).child("forms").child("city").child("trigger")
+    click(mut w, mut s, mut sh, trigger)
+    assert s.forms.city.open
+    click(mut w, mut s, mut sh, trigger)
+    assert !s.forms.city.open
+}
+
+test "textarea drag selection is preserved through Return" {
+    let s = State { page: .Textarea }
+    let id = stage(.Textarea).child("forms").child("notes").index(0).child("line")
+    s.forms.notes.lines[0].set("abcd")
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let assert .Some(rect) = w.rect_of(id)
+    let left = rect.x + deskui.SPACE_XS
+    let y = rect.y + 12.0
+    provide { ui.WindowHost } {
+        for ev in [ui.Input.Down { x: left + 7.0, y }, ui.Input.Move { x: left + 21.0, y },
+            ui.Input.Up { x: left + 21.0, y }] {
+            w.input_with(mut s, ev.clone(), draw, |mut app, move action, move cmds| {
+                if action is .Forms { action: form } && form is .Notes { event } {
+                    app.forms.notes.prepare_selection(event, 0)
+                }
+                on(mut app, move action, move cmds)
+            })
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        }
+    }
+    assert w.focused() == id
+    assert s.forms.notes.lines[0].selected() == "bc"
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.forms.notes.value() == "a\nd"
+}

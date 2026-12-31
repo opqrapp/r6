@@ -1,0 +1,112 @@
+namespace gallery
+
+priv fn form_msg(move action: FormsMsg) -> Msg { .Forms { action: move action } }
+
+priv fn active_label(items: [deskui.SelectItem], selected: Option<u64>, fallback: str) -> str {
+    for item in items { if selected == .Some(item.key) { return item.label.clone() } }
+    fallback.clone()
+}
+
+priv fn title_form(mut v: ui.View<Msg>, f: FormsState, theme: deskui.Theme) {
+    let error = if f.status == .Invalid { "공백 외의 문자를 입력하세요." } else { "" }
+    let hint = if f.status == .Submitted { "제출했습니다. 다시 입력하면 수정할 수 있습니다." } else { "필수 입력" }
+    let label = if f.status == .Submitted { "제출 완료" } else { "제출" }
+    deskui.form(mut v, "form", label, f.status, theme, form_msg(.Submit), |mut v| {
+        deskui.field(mut v, "title", .{ title: "문서 제목", hint: hint.clone(), error: error.clone() }, theme, |mut v| {
+            deskui.input(mut v, "input", "문서 제목", f.title, theme,
+                |move change| form_msg(.Title { change: move change }))
+            v.on_key(.Enter, ui.Mods {}, form_msg(.Submit))
+        })
+    })
+}
+
+fn forms_preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    let theme = s.theme
+    let f: view FormsState = s.forms
+    v.col("forms", ui.Box { w: .Fixed(340.0), gap: deskui.SPACE_SM }, |mut v| {
+        match s.page {
+            .ButtonGroup => {
+                deskui.button_group(mut v, "periods", PERIODS, .Horizontal, theme, |key| form_msg(.Period { key }))
+                let unit = active_label(PERIODS, f.period, "시간")
+                tip(mut v, "$unit 단위로 일정을 표시합니다.", p)
+            }
+            .Checkbox => {
+                deskui.checkbox(mut v, "all", "모든 알림 받기", f.checked, false, theme, form_msg(.Check))
+                deskui.checkbox(mut v, "policy", "필수 공지", .Checked, true, theme, form_msg(.Check))
+                tip(mut v, "첫 항목은 일부 선택 상태에서 시작합니다.", p)
+            }
+            .Field => {
+                let error = if f.alias.value.contains(" ") { "이름에 공백을 사용할 수 없습니다." } else { "" }
+                deskui.field(mut v, "alias", .{ title: "사용자 이름", hint: "공백 없이 입력하세요.", error }, theme,
+                    |mut v| {
+                        deskui.input(mut v, "input", "사용자 이름", f.alias, theme,
+                            |move change| form_msg(.Alias { change: move change }))
+                    })
+            }
+            .InputGroup => {
+                deskui.input_group(mut v, "host", "사이트 이름", f.host, "https://", ".com", theme,
+                    |move change| form_msg(.Host { change: move change }),
+                    |mut v| {
+                        deskui.button(mut v, "clear", "지우기", .{ kind: .Ghost, size: .Sm, disabled: f.host.value.is_empty() },
+                            theme, form_msg(.ClearHost))
+                    })
+                tip(mut v, "사이트 이름만 바꿀 수 있습니다.", p)
+            }
+            .InputOTP => {
+                deskui.input_otp(mut v, "otp", "연습용 숫자 여섯 자리", f.otp, .Six, theme,
+                    |move change| form_msg(.Otp { change: move change }))
+                let n = f.otp.value.len()
+                tip(mut v, if n == 6 { "여섯 자리를 입력했습니다." } else { "연습용 숫자를 입력하세요.  $n / 6" }, p)
+            }
+            .Label => {
+                let id = v.scope_id().child("name")
+                deskui.label(mut v, "label", "표시 이름", false, theme, form_msg(.Focus { id }))
+                deskui.input(mut v, "name", "표시 이름", f.name, theme, |move change| form_msg(.Name { change: move change }))
+                tip(mut v, "제목을 누르면 입력칸으로 이동합니다.", p)
+            }
+            .NativeSelect => {
+                deskui.native_select(mut v, "zone", "지역", CITIES, f.zone, theme, |action| form_msg(.Zone { action }))
+                tip(mut v, "목록을 닫은 상태에서 ↑ ↓로 선택해 보세요.", p)
+            }
+            .RadioGroup => {
+                deskui.radio_group(mut v, "interval", INTERVALS, f.interval, theme, |choice| form_msg(.Radio { choice }))
+                tip(mut v, "방향키로 이동하면 알림 시점이 바뀝니다.", p)
+            }
+            .Slider => {
+                let volume = f.volume.to_u64()
+                deskui.field_label(mut v, "name", "음량   $volume%", false, theme)
+                deskui.slider(mut v, "volume", "음량", f.volume, .{ max: 100.0, step: 5.0, width: 320.0 }, theme,
+                    |value| form_msg(.Volume { value }))
+                tip(mut v, "손잡이를 끌거나 방향키로 5%씩 조정하세요.", p)
+            }
+            .Textarea => {
+                deskui.textarea(mut v, "notes", "메모", f.notes, theme, |move event| form_msg(.Notes { event: move event }))
+                tip(mut v, "Return 줄바꿈    ⌘V 여러 줄 붙여넣기   ${f.notes.lines.len()}줄", p)
+            }
+            .Toggle => {
+                deskui.toggle(mut v, "pin", "상단 고정", .{ pressed: f.pinned }, theme, form_msg(.Pin))
+                tip(mut v, if f.pinned { "고정했습니다." } else { "고정하지 않았습니다." }, p)
+            }
+            .ToggleGroup => {
+                deskui.toggle_group(mut v, "styles", TYPE_STYLES, f.styles, theme, |key| form_msg(.Style { key }))
+                tip(mut v, "선택한 서식   ${f.styles.keys.len()}개", p)
+            }
+            .Combobox => {
+                deskui.combobox(mut v, "city", "도시 검색", CITIES, f.city, theme,
+                    |move event| form_msg(.City { event: move event }))
+                tip(mut v, "‘주’를 입력해 제주와 전주를 찾아보세요.", p)
+            }
+            .Command => {
+                deskui.command(mut v, "commands", "명령 검색", COMMANDS, f.command, theme,
+                    |move event| form_msg(.Command { event: move event }))
+                let last = active_label(COMMANDS, f.last_command, "없음")
+                tip(mut v, "마지막으로 선택한 명령   $last", p)
+            }
+            .Form => title_form(mut v, f, theme)
+            .Questionnaire => {
+                deskui.questionnaire(mut v, "survey", f.survey, theme, |move event| form_msg(.Survey { event: move event }))
+            }
+            _ => {}
+        }
+    })
+}

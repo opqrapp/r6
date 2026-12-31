@@ -1,0 +1,31 @@
+namespace deskui.input_tests
+
+enum Msg { Edit { change: ui.FieldChange } }
+
+priv fn draw(field: ui.TextField, mut v: ui.View<Msg>) {
+    deskui.input(mut v, "name", "Name", field, .Light, |move change| Msg.Edit { change: move change })
+}
+
+priv fn update(mut field: ui.TextField, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Edit { change } => { let _ = field.apply_change(change) }
+    }
+    cmds
+}
+
+test "deskui controls input preserves selection and refuses read only edits" {
+    let w = ui.Scene.open<Msg>(16, 250.0, 60.0)
+    let sh = ui.Window.headless(.Light)
+    let field = ui.TextField { value: "abc" }
+    let _ = w.step_with(field, mut sh, ui.OutlineText {}, draw)
+    let id = ui.key("name")
+    w.input_with(mut field, .Focus { id }, draw, update)
+    let edit = ui.FieldChange {
+        operation: .Paste, text: "한", selection: .{ anchor: 3, caret: 0 }
+    }
+    assert w.edit_field_with(mut field, id, edit, draw, update)
+    assert field.value == "한" && field.selection.caret == 3
+    field.read_only = true
+    let _ = w.step_with(field, mut sh, ui.OutlineText {}, draw)
+    assert !w.edit_field_with(mut field, id, edit, draw, update)
+}

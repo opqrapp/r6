@@ -1,0 +1,127 @@
+namespace gallery
+
+struct OverlaysState {
+    open: bool = false
+    deleted: bool = false
+    daily: bool = false
+    target: u64 = 5
+    compact: bool = false
+    grid: bool = false
+    section: Option<u64> = .Some(1)
+    expanded: bool = false
+    hover: deskui.HoverState = deskui.HoverState {}
+    following: bool = false
+    pinned: bool = false
+    menu: deskui.SelectState = deskui.SelectState {}
+    group: Option<u64> = .None
+    tag: Option<u64> = .None
+    order: Option<u64> = .None
+    format: Option<u64> = .None
+    destination: Option<u64> = .None
+    saved: bool = false
+    notices: ui.kit.ToastQueue = ui.kit.ToastQueue.with_max(3)
+}
+
+@derive(Copy)
+enum OverlaysMsg {
+    Open { page: Page }
+    Close { page: Page }
+    Decide { decision: deskui.AlertDecision }
+    Daily
+    Compact
+    Grid
+    Less
+    More
+    Section { key: Option<u64> }
+    Expand
+    Hover { event: deskui.HoverAction }
+    Follow
+    Pin
+    Menu { page: Page, event: deskui.BarAction }
+    Notify { page: Page, tone: ui.kit.ToastTone }
+    Dismiss { id: u64 }
+    Undo { id: u64 }
+}
+
+fn overlay(action: OverlaysMsg) -> Msg { .Overlays { action } }
+
+fn overlays_close(mut s: OverlaysState) {
+    s.open = false
+    s.hover = deskui.HoverState {}
+    s.menu = deskui.SelectState {}
+    s.group = .None
+    s.notices.dismiss_all()
+}
+
+fn overlays_reset(mut s: OverlaysState, page: Page) {
+    overlays_close(mut s)
+    match page {
+        .AlertDialog => s.deleted = false
+        .Dialog => s.daily = false
+        .Drawer => s.target = 5
+        .Sheet => s.compact = false
+        .Popover => s.grid = false
+        .Accordion => s.section = .Some(1)
+        .Collapsible => s.expanded = false
+        .HoverCard => s.following = false
+        .Tooltip => s.pinned = false
+        .ContextMenu => s.tag = .None
+        .DropdownMenu => s.order = .None
+        .Menubar => s.format = .None
+        .NavigationMenu => s.destination = .None
+        .Toast => s.saved = false
+        _ => {}
+    }
+}
+
+fn overlay_trigger(page: Page) -> ui.Id {
+    let root = stage(page)
+    if page == .Popover { return root.child("options").child("view").child("trigger") }
+    root.child("open")
+}
+
+fn close_modal(mut s: OverlaysState, page: Page, mut cmds: ui.Cmds<Msg>) {
+    s.open = false
+    cmds.focus(overlay_trigger(page))
+}
+
+fn overlays_update(mut s: OverlaysState, move action: OverlaysMsg, mut cmds: ui.Cmds<Msg>) {
+    match action {
+        .Open { page } => {
+            s.open = true
+            if page != .Popover {
+                let panel = ui.key("desk").child("modal").child("frame").child("panel")
+                if page == .AlertDialog { cmds.focus(panel.child("actions").child("cancel")) }
+                else { cmds.focus(panel.child("heading").child("close")) }
+            }
+        }
+        .Close { page } => close_modal(mut s, page, mut cmds)
+        .Decide { decision } => {
+            if !s.open { return }
+            if decision == .Confirm { s.deleted = true }
+            close_modal(mut s, .AlertDialog, mut cmds)
+        }
+        .Daily => s.daily = !s.daily
+        .Compact => s.compact = !s.compact
+        .Grid => s.grid = !s.grid
+        .Less => { if s.target > 1 { s.target -= 1 } }
+        .More => { if s.target < 10 { s.target += 1 } }
+        .Section { key } => s.section = key
+        .Expand => s.expanded = !s.expanded
+        .Hover { event } => s.hover.apply(event)
+        .Follow => s.following = !s.following
+        .Pin => s.pinned = !s.pinned
+        .Menu { page, event } => update_menu(mut s, page, event)
+        .Notify { page, tone } => {
+            if page == .Toast {
+                s.saved = true
+                s.notices.dismiss_all()
+            }
+            let title = if tone == .Error { "연결을 확인해 주세요." } else { "변경 사항을 저장했습니다." }
+            let id = s.notices.push(tone, title, "", 4000u32, true)
+            cmds.after(std.time.seconds(4), overlay(.Dismiss { id }))
+        }
+        .Dismiss { id } => { let _ = s.notices.dismiss(id) }
+        .Undo { id } => { if s.notices.dismiss(id) { s.saved = false } }
+    }
+}

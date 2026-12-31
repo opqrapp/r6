@@ -1,0 +1,66 @@
+namespace deskui
+
+test "deskui chart scales proportional values and handles empty data" {
+    assert bar_ratio(0, 0) == 0.0 && bar_ratio(3, 12) == 0.25
+    assert bar_ratio(20, 10) == 1.0 && bar_ratio(u64.MAX, u64.MAX) == 1.0
+}
+
+test "deskui all chart kinds respect canvas budgets for empty, single, zero and full datasets" {
+    let empty: [ChartDatum; 0] = []
+    let zero = [ChartDatum { key: 1, name: "A", value: 0 }]
+    let large = [ChartDatum { key: 1, name: "A", value: u64.MAX }]
+    let full: Vec<ChartDatum> = []
+    for i in 0..CHART_LIMIT {
+        full.push(ChartDatum { key: i, name: "Data", value: u64.MAX - i })
+    }
+    let p = Theme.Dark.palette()
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 360.0, CHART_HEIGHT), 0)
+    for kind in [ChartKind.Bar, .Line, .Area, .Pie, .Radar, .Radial] {
+        c.begin()
+        plot_chart(mut c, kind, empty, .None, p)
+        assert c.tri_len() == 0 && c.len() == 0
+        plot_chart(mut c, kind, zero, .Some(1), p)
+        assert c.len() > 0 && c.dropped() == 0
+        c.begin()
+        plot_chart(mut c, kind, large, .Some(1), p)
+        assert c.len() + c.tri_len() > 0 && c.dropped() == 0
+        c.begin()
+        plot_chart(mut c, kind, full, .Some(3), p)
+        assert c.dropped() == 0
+        match kind {
+            .Area => assert c.tri_len() == 2 * (CHART_LIMIT - 1)
+            .Pie => assert c.tri_len() >= 96 && c.tri_len() <= 96 + CHART_LIMIT
+            .Radar => assert c.tri_len() == CHART_LIMIT
+            .Radial => assert c.len() == 2 * CHART_LIMIT
+            .Line => assert c.len() == 2 * CHART_LIMIT + 2
+            .Bar => assert c.len() == CHART_LIMIT + 3
+        }
+    }
+    full.push(ChartDatum { key: CHART_LIMIT, name: "Extra", value: 1 })
+    c.begin()
+    plot_chart(mut c, .Pie, full, .None, p)
+    assert c.tri_len() == 0 && c.len() == 0 && c.dropped() == 0
+}
+
+test "deskui chart selection respects weighted pie sectors and zero totals" {
+    let values = [
+        ChartDatum { key: 7, name: "Zero", value: 0 },
+        ChartDatum { key: 12, name: "Small", value: 1 },
+        ChartDatum { key: 9, name: "Large", value: 3 },
+    ]
+    let top = ui.canvas.Pt.new(190.0, 30.0)
+    let left = ui.canvas.Pt.new(130.0, 72.0)
+    assert chart_hit(.Pie, values, 360.0, top) == .Some(12)
+    assert chart_hit(.Pie, values, 360.0, left) == .Some(9)
+    assert chart_hit(.Pie, values[0..1], 360.0, top) is .None
+    assert chart_hit(.Radial, values, 360.0, left) == .Some(7)
+    assert chart_hit(.Radar, values, 360.0, top) == .Some(7)
+}
+
+test "deskui chart legend uses fewer columns for narrow charts or long values" {
+    let small = [ChartDatum { key: 1, name: "1월", value: 10 }]
+    let large = [ChartDatum { key: 1, name: "1월", value: u64.MAX }]
+    assert chart_columns(small, 360.0) == 6
+    assert chart_columns(small, 160.0) == 3
+    assert chart_columns(large, 160.0) == 1
+}

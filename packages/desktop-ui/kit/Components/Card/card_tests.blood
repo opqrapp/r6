@@ -1,0 +1,19 @@
+namespace deskui
+
+priv fn render_card(_state: u64, mut v: ui.View<u64>) {
+    card(mut v, "case", .Dark) { mut v =>
+        card_header(mut v, "head", "Title", "", .Dark)
+        button(mut v, "save", "Save", .{}, .Dark, 1u64)
+    }
+}
+
+test "deskui Card allows controls below its optional header" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_card)
+    let root = ui.key("case")
+    let assert .Some(head) = w.slab.shown.find(root.child("head"))
+    let assert .Some(save) = w.slab.shown.find(root.child("save"))
+    assert w.slab.shown.presented[head].bottom() < w.slab.shown.presented[save].y
+    assert w.slab.shown.find(root.child("head").child("subtitle")).is_none()
+}

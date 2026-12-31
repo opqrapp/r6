@@ -1,0 +1,144 @@
+namespace deskui.select_tests
+
+const OPTIONS: [deskui.SelectItem; 3] = [
+    deskui.SelectItem { key: 10, label: "Quiet" },
+    deskui.SelectItem { key: 20, label: "Loud", disabled: true },
+    deskui.SelectItem { key: 30, label: "Normal" },
+]
+
+@derive(Copy, Eq, Show)
+enum Msg { Change { action: deskui.SelectAction }, Other }
+
+@derive(Copy)
+struct Demo {
+    choice: deskui.SelectState = deskui.SelectState { selected: .Some(10) }
+    hit: bool = false
+}
+
+fn draw(s: Demo, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box {}, |mut v| {
+        deskui.select(mut v, "mode", "Select", OPTIONS, s.choice, .Dark, |a| .Change { action: a })
+        v.button("other", "Other", .Other)
+        v.on_key(.Down, ui.Mods {}, .Other)
+    })
+}
+
+fn update(mut s: Demo, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Change { action } => s.choice.apply(OPTIONS, action)
+        .Other => s.hit = true
+    }
+    cmds
+}
+
+fn click(mut w: ui.Scene<Msg>, mut s: Demo, mut sh: ui.FakeShell, id: ui.Id) needs { std.test.Asserts } {
+    let assert .Some(ix) = w.slab.shown.find(id)
+    let r = w.slab.shown.presented[ix]
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    w.input_with(mut s, .Down { x, y }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Up { x, y }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+test "deskui_select trigger owns keyboard navigation and cancellation" {
+    let s = Demo {}
+    let w = ui.Scene.open<Msg>(128, 320.0, 360.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let field = ui.key("root").child("mode")
+    let trigger = field.child("field").child("trigger")
+    click(mut w, mut s, mut sh, trigger)
+    assert s.choice.focused == .Some(10)
+    w.input_with(mut s, .Key { key: .Down }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.choice.focused == .Some(30)
+    assert s.choice.selected == .Some(10)
+    w.input_with(mut s, .Key { key: .Escape }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.choice.focused is .None && s.choice.selected == .Some(10)
+    w.input_with(mut s, .Key { key: .Up }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Key { key: .Enter }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.choice.focused is .None && s.choice.selected == .Some(30)
+}
+
+test "deskui_select pointer picks by key and outside click dismisses" {
+    let s = Demo {}
+    let w = ui.Scene.open<Msg>(128, 320.0, 360.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let field = ui.key("root").child("mode")
+    let trigger = field.child("field").child("trigger")
+    click(mut w, mut s, mut sh, trigger)
+    let menu = field.child("menu")
+    click(mut w, mut s, mut sh, menu.index(30).child("item"))
+    assert s.choice.selected == .Some(30) && s.choice.focused is .None
+    click(mut w, mut s, mut sh, trigger)
+    assert s.choice.focused == .Some(30)
+    w.input_with(mut s, .Down { x: 200.0, y: 300.0 }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.choice.focused is .None
+    w.input_with(mut s, .Up { x: 200.0, y: 300.0 }, draw, update)
+    click(mut w, mut s, mut sh, trigger)
+    w.input_with(mut s, .Key { key: .Tab }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.choice.focused is .None
+    assert w.focused() == trigger
+    w.input_with(mut s, .Key { key: .Tab }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.focused() == ui.key("root").child("other")
+    w.input_with(mut s, .Key { key: .Down }, draw, update)
+    assert s.hit && s.choice.focused is .None
+}
+
+test "deskui_select revalidates moved, disabled and deleted keys before choosing" {
+    let choice = deskui.SelectState { selected: .Some(10) }
+    choice.apply(OPTIONS, .Toggle)
+    choice.apply(OPTIONS, .Choose { key: 20 })
+    assert choice.selected == .Some(10) && choice.focused == .Some(10)
+    choice.apply(OPTIONS, .Move { step: .Next })
+    let changed = [
+        deskui.SelectItem { key: 30, label: "Renamed" },
+        deskui.SelectItem { key: 10, label: "Quiet" },
+    ]
+    choice.reconcile(changed)
+    assert choice.selected == .Some(10) && choice.focused == .Some(30)
+    choice.apply(changed, .Choose { key: 30 })
+    assert choice.selected == .Some(30) && choice.focused is .None
+    choice.apply(changed, .Toggle)
+    let disabled = [deskui.SelectItem { key: 30, label: "Renamed", disabled: true }]
+    choice.apply(disabled, .Choose { key: 30 })
+    assert choice.selected == .Some(30) && choice.focused is .None
+    choice.apply(disabled, .Toggle)
+    assert choice.focused is .None
+    let empty: [deskui.SelectItem; 0] = []
+    choice.apply(empty, .Move { step: .Previous })
+    assert choice.selected is .None && choice.focused is .None
+}
+
+test "deskui_select pointer release outside the original row cancels" {
+    let s = Demo {}
+    let w = ui.Scene.open<Msg>(128, 320.0, 360.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let field = ui.key("root").child("mode")
+    click(mut w, mut s, mut sh, field.child("field").child("trigger"))
+    let menu = field.child("menu")
+    let assert .Some(disabled) = w.a11y.node(menu.index(20).child("item"))
+    assert (disabled.flags & ui.DISABLED) != 0u8
+    let assert .Some(ix) = w.slab.shown.find(menu.index(30).child("item"))
+    let r = w.slab.shown.presented[ix]
+    w.input_with(mut s, .Down { x: r.x + 2.0, y: r.y + 2.0 }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.choice.selected == .Some(10) && s.choice.focused == .Some(30)
+    w.input_with(mut s, .Up { x: 10.0, y: 300.0 }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.choice.focused is .None && s.choice.selected == .Some(10)
+    assert !s.choice.pressed
+}
