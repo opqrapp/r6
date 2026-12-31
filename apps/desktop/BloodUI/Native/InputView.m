@@ -271,7 +271,7 @@ static NSString *plain(id value) {
     if (hg_query(self.handle,HGDraggedTab) && (_tabDrag || hypot(p.x - _startPoint.x, p.y - _startPoint.y) >= 4.0)) {
         _tabDrag = YES;
         [self previewTabDrag:event];
-        [NSCursor.closedHandCursor set];
+        [self showPointer:NSCursor.closedHandCursor];
         return;
     }
     HGPointerModifiers modifiers = ((event.modifierFlags & NSEventModifierFlagOption) ? HGPointerOption : 0) |

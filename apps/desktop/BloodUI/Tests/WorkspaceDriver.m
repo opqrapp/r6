@@ -2,6 +2,7 @@
 #import <Carbon/Carbon.h>
 #import "outline.h"
 #import "../Metal/HGOverlay.h"
+#import "CaptionFaces.h"
 #import "ShortcutInput.h"
 #import "CommandArguments.h"
 #import "CommandQueries.h"
@@ -38,7 +39,8 @@ void hg_os_symbol(uint64_t canvas, double x, double y, double side, uint64_t rgb
     assert(opacity > 0 && opacity <= 1);
     (void)floating;
     assert(canvas == 1 && isfinite(x+y+side) && side > 0 && rgb <= 0xffffff && name && count);
-    if (count == strlen("xmark.circle.fill") && !memcmp(name, "xmark.circle.fill", count)) {
+    if ((count == strlen("xmark.circle.fill") && !memcmp(name, "xmark.circle.fill", count)) ||
+        (count == strlen("icon.24.close.filled") && !memcmp(name, "icon.24.close.filled", count))) {
         record_find_clear(x + side / 2, y + side / 2);
     }
     symbols++;
@@ -75,20 +77,20 @@ void hg_os_fill(uint64_t canvas, double x, double y, double w, double h,
 }
 extern double hg_os_caption_width(const uint8_t *, size_t, double, uint64_t);
 double hg_os_label_width(uint64_t canvas, double size, uint64_t face, const uint8_t *bytes, size_t count) {
-    assert(canvas == 1 && bytes && count && size > 0 && face < 16);
+    assert(canvas == 1 && bytes && count && size > 0 && (face < 16 || HGInterName(face)));
     return hg_os_caption_width(bytes, count, size, face);
 }
 void hg_os_text(uint64_t canvas, double x, double y, double w, double size, uint64_t rgb,
                 double opacity, bool body, bool center, uint64_t face, bool floating, const uint8_t *data, size_t count) {
     (void)floating;
-    assert(canvas == 1 && isfinite(x + y + w + size) && rgb <= 0xffffff && face < 18 && opacity >= 0 && opacity <= 1);
+    assert(canvas == 1 && isfinite(x + y + w + size) && rgb <= 0xffffff && (face < 18 || HGInterName(face)) && opacity >= 0 && opacity <= 1);
     (void)body;
     (void)center;
     NSString *label = [[NSString alloc] initWithBytes:data length:count encoding:NSUTF8StringEncoding];
     assert(label);
     if ([label isEqualToString:@"공간"]) hasExplorer = YES;
     if ([label isEqualToString:@"모든 공간 검색"]) hasSearchLabel = YES;
-    if (face == 14 && [label isEqualToString:@"PageDown"]) pageDownWidth = w;
+    if (HGCaptionWeight(face) == 14 && [label isEqualToString:@"PageDown"]) pageDownWidth = w;
     labels++;
 }
 void hg_os_image(uint64_t canvas, uint64_t document, uint64_t key, double x, double y, double w, double h, double opacity, bool floating) {

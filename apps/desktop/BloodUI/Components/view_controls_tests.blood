@@ -42,3 +42,23 @@ test "shell frames carry Desk UI style and brightness into the controls without 
         assert f.draws[0].radius == deskui.badge_size(style, 123, false).radius.to_f64()
     }
 }
+
+test "UI3 search artwork fits the 24pt surface without moving the Hangul editing target" {
+    for style in [deskui.ThemeStyle.Figma, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Desk] {
+        let f = ShellFrame { style, gallery: true }
+        let r = area(20.0, 40.0, 208.0, 38.0)
+        search_field(mut f, r, true, "한글")
+        let assert .Some(text) = f.field
+        assert text.x == 44.0 && text.y == 42.0 && text.h == 34.0 && text.w == 151.0
+        let plate = f.draws[0].rect
+        let icon = f.draws[1].rect
+        if style == .Figma {
+            assert plate.h == 24.0 && plate.y == 47.0
+            assert icon.x + (icon.w + deskui.Icon.Search.side().to_f64()) * 0.5 <= text.x
+        } else {
+            assert plate.h == 38.0 && plate.y == 40.0 && icon.x == 31.0
+        }
+        let assert .Some(clear) = button_at(f, r.x + r.w - 3.0, r.y + 19.0)
+        assert clear.op == .ClearSearch && clear.enabled && !clear.label.is_empty()
+    }
+}

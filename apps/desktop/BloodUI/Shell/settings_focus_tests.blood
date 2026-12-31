@@ -7,9 +7,10 @@ test "settings opens on the first checkbox and arrow keys stop at both boundarie
     let frame = shell_frame(s, 1000.0, 690.0)
     let .Some(i) = focus_index(frame.parts, s.controls.stop) else { assert false; return }
     assert frame.parts[i].focused && frame.parts[i].role == SWITCH
+    let ring_side = deskui.checkbox_size(frame.style).side.to_f64() + 6.0
     let ring = false
     for draw in frame.draws {
-        if draw.color == FOCUS && draw.rect.w == 20.0 && draw.rect.h == 20.0 { ring = true }
+        if draw.color == FOCUS && draw.rect.w == ring_side && draw.rect.h == ring_side { ring = true }
     }
     assert ring
     assert move_stop(mut s.controls, frame.parts, .ControlNext)

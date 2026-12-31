@@ -98,8 +98,8 @@ priv const SHORTCUT_SEARCH_ICON: u64 = 1
 priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
     let editing = s.field == .FilterShortcuts
     let empty = if editing { s.query.is_empty() } else { s.key_filter.is_empty() }
-    input_surface(mut f, r, editing)
-    symbol(mut f, area(r.x + 5.0, r.y, 16.0, r.h), "magnifyingglass", 12.0, BROWSE_NOTE)
+    input_surface(mut f, control_plate(f.style, r), editing)
+    search_symbol(mut f, r, area(r.x + 5.0, r.y, 16.0, r.h), 12.0, BROWSE_NOTE)
     let field = area(r.x + 25.0, r.y, r.w - 30.0, r.h)
     if !empty {
         field.w -= 22.0

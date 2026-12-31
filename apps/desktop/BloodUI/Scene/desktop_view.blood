@@ -20,6 +20,7 @@ priv enum ViewWidget {
 priv fn view_theme(s: Shell) -> deskui.Theme {
     let settings = deskui.ThemeSettings { style: s.theme.style }
     settings.resolve(deskui.SystemAppearance {
+        increase_contrast: s.theme.contrast
         dark: s.night, accent: s.theme.system_accent.to_u32(), reduce_transparency: s.theme.solid
     })
 }
@@ -169,6 +170,9 @@ priv fn declare_media(mut v: ui.View<u64>, cmd: Draw, index: u64, colors: FrameC
 
 priv fn declare_desktop(content: DesktopContent, mut v: ui.View<u64>) {
     let root = v.open_stack("dotbeam", ui.Box { h: .Fill })
+    let theme = if content.theme is .Figma { dark, inter, increase_contrast } {
+        deskui.Theme.Figma { dark, inter, increase_contrast, icons: .Named }
+    } else { content.theme }
     // Paint marks must precede the first child of their group.
     for cmd in content.commands {
         if visible_request(cmd) && cmd.widget is .Plain && cmd.symbol.is_empty() && cmd.picture == 0 {
@@ -181,7 +185,7 @@ priv fn declare_desktop(content: DesktopContent, mut v: ui.View<u64>) {
         if cmd.widget is .Plain {
             if cmd.picture != 0 || !cmd.symbol.is_empty() { declare_media(mut v, cmd, i, content.colors) }
         } else {
-            declare_widget(mut v, cmd, i, content.theme, content.colors)
+            declare_widget(mut v, cmd, i, theme, content.colors)
         }
     }
     declare_actions(mut v, content.parts)

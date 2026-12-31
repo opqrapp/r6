@@ -37,7 +37,11 @@ priv fn gallery_input(mut f: ShellFrame, s: Shell, r: Box) {
     else { field_box(mut f, field) }
     if s.query.is_empty() {
         let hint = if s.gallery.search { "오른쪽 목록에서 검색" } else { "한글을 입력하세요" }
-        if f.field is .Some(bounds) { caption(mut f, bounds, hint, 13.0, MUTED, false, false) }
+        if f.field is .Some(bounds) {
+            let inset = if f.style == .Figma { deskui.SPACE_SM.to_f64() } else { 0.0 }
+            let label = area(bounds.x + inset, bounds.y, bounds.w - inset, bounds.h)
+            caption(mut f, label, hint, f.style.font_size().to_f64(), MUTED, false, false)
+        }
     }
     caption(mut f, area(r.x, r.y + 93.0, r.w, 22.0), "한글 조합 · 선택 · 실행 취소", 12.0, SECONDARY, false, false)
 }

@@ -114,3 +114,50 @@ test "compact count badges and shortcut keys occupy their view slots without cli
         }
     }
 }
+
+test "UI3 named masks reach the desktop renderer only for the Figma theme" {
+    let s = shell_fixture()
+    for style in [deskui.ThemeStyle.Figma, deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS] {
+        s.theme.style = style
+        let f = control_frame(s)
+        setting_check(mut f, area(30.0, 12.0, 160.0, 32.0), "야간 집필 테마", true, false)
+        let scene = ui.Scene.open<u64>(64, 450.0, 320.0)
+        let content = prepare_content(s, move f.draws, move f.parts)
+        step_desktop(mut scene, mut content, s.pointer, 450.0, 320.0, 0, .Instant)
+        let d: view ui.engine.Decl = scene.slab.v.decl
+        assert content.colors.figma == (style == .Figma)
+        assert d.icons.len() == 1
+        let node = d.icons[0].node.to_u64()
+        let from = d.text_at[node].to_u64()
+        let data = d.bytes.items.slice_u8(from, from + d.text_len[node].to_u64())
+        let assert .Ok(name) = try std.text.from_utf8_slice(data)
+        assert name == (if style == .Figma { "icon.16.check" } else { "checkmark" })
+        if style == .Figma { assert scene.slab.laid.target[node].w == 16.0 }
+    }
+    assert desktop_icon("chevron.down", 8.0) == .Some(deskui.Icon.DownSmall)
+    assert desktop_icon("magnifyingglass", 16.0) == .Some(deskui.Icon.Search)
+    assert desktop_icon("rectangle.stack", 14.0) == .Some(deskui.Icon.Folder)
+    assert desktop_icon("waveform", 16.0).is_none()
+}
+
+test "UI3 desktop keeps empty checkbox contrast when binding named icons" {
+    let s = shell_fixture()
+    s.theme.style = .Figma
+    for dark in [false, true] {
+        s.night = dark
+        for contrast in [false, true] {
+            s.theme.contrast = contrast
+            let f = control_frame(s)
+            setting_check(mut f, area(30.0, 12.0, 160.0, 32.0), "야간 집필 테마", false, false)
+            let scene = ui.Scene.open<u64>(64, 450.0, 320.0)
+            let content = prepare_content(s, move f.draws, move f.parts)
+            step_desktop(mut scene, mut content, s.pointer, 450.0, 320.0, 0, .Instant)
+            let slot = ui.key("dotbeam").child("widget").index(content.commands[0].view_key)
+            let box = slot.child("check").child("indicator").child("box")
+            let assert .Some(i) = scene.slab.shown.find(box)
+            let p = content.theme.palette()
+            assert scene.slab.shown.style[i].border == .Some(if contrast { p.muted } else { p.border })
+            assert scene.slab.shown.style[i].bg == .Some(p.bg)
+        }
+    }
+}

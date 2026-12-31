@@ -133,8 +133,8 @@ priv fn find_input_box(mut f: ShellFrame, s: Shell, box: Box, current: bool) {
         fill_shell(mut f, inset_box(box, -2.0), BROWSE_PICK, 7.0)
         fill_shell(mut f, box, BROWSE_STRIPE, 5.0)
         fill_shell(mut f, inset_box(box, 1.0), BROWSE_PAPER, 4.0)
-    } else { input_surface(mut f, box, active) }
-    symbol(mut f, area(box.x + 6.0, box.y, 16.0, box.h), "magnifyingglass", 12.0, BROWSE_NOTE)
+    } else { input_surface(mut f, control_plate(f.style, box), active) }
+    search_symbol(mut f, box, area(box.x + 6.0, box.y, 16.0, box.h), 12.0, BROWSE_NOTE)
     let reserve = if term.is_empty() { 6.0 } else { 26.0 }
     let input = area(box.x + 22.0, box.y + 2.0, box.w - 22.0 - reserve, box.h - 4.0)
     let label = area(input.x + 5.0, input.y, input.w - 5.0, input.h)

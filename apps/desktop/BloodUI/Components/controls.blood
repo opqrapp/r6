@@ -43,16 +43,29 @@ priv fn input_surface(mut f: ShellFrame, rect: Box, focused: bool) {
     draw_face(mut f, rect, face)
 }
 
+// Center the UI3 face without shrinking the editing or pointer target.
+priv fn control_plate(style: deskui.ThemeStyle, r: Box) -> Box {
+    if style != .Figma { return r }
+    let h = std.f64.min(r.h, style.height(r.h.to_f32()).to_f64())
+    Box { y: r.y + (r.h - h) * 0.5, h, ..r }
+}
+
+priv fn search_symbol(mut f: ShellFrame, r: Box, icon: Box, size: f64, color: u64) {
+    let side = deskui.Icon.Search.side().to_f64()
+    let slot = if f.style == .Figma { area(r.x, r.y, side, r.h) } else { icon }
+    symbol(mut f, slot, "magnifyingglass", size, color)
+}
+
 priv fn field_box(mut f: ShellFrame, rect: Box) {
-    input_surface(mut f, rect, true)
+    input_surface(mut f, control_plate(f.style, rect), true)
     f.field = .Some(area(rect.x + 10.0, rect.y + 2.0, rect.w - 20.0, 32.0))
 }
 
 priv fn search_field(mut f: ShellFrame, r: Box, active: bool, label: str) {
     let compact = !f.gallery
-    input_surface(mut f, r, active)
+    input_surface(mut f, control_plate(f.style, r), active)
     if !compact {
-        symbol(mut f, area(r.x + 9.0, r.y, 18.0, r.h), "magnifyingglass", 14.0, SECONDARY)
+        search_symbol(mut f, r, area(r.x + 9.0, r.y, 18.0, r.h), 14.0, SECONDARY)
     }
     let text = if compact { area(r.x, r.y, r.w - 6.0, r.h) }
                else { area(r.x + 24.0, r.y + 2.0, r.w - 34.0, r.h - 4.0) }
@@ -94,7 +107,7 @@ priv fn tool(mut f: ShellFrame, rect: Box, name: str, op: CommandOp, a: CommandA
 
 priv fn icon_button(mut f: ShellFrame, r: Box, icon: str, op: CommandOp, a: CommandArg, on: bool) {
     let face = deskui.button_face(f.style, .Ghost, contact(f, r), on)
-    draw_face(mut f, r, face)
+    draw_face(mut f, control_plate(f.style, r), face)
     let ink = view_tone(face.ink)
     let size = if icon == "xmark" { 11.0 } else if r.h <= 26.0 { 14.0 } else { 16.0 }
     symbol(mut f, r, icon, size, ink)

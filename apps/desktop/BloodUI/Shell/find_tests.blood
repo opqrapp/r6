@@ -272,23 +272,37 @@ test "find navigation stops at both ends, pages by identity and refuses stale cl
 }
 
 test "find field retains a clear button after Return and clips at whole clusters" {
-    let s = shell_fixture()
-    s.left = false
-    s.find.options.flags = 1
-    assert move_icon(mut s, 3, true, 0)
-    assert show_field(mut s, .Search, 0)
-    s.find.options.term = "검색"
-    s.query = "검색"
-    let focus = shell_frame(s, 1120.0, 744.0)
-    let .Some(panel) = tool_rect(focus, 3) else { assert false; return }
-    let ring = false
-    for d in focus.draws { if d.color == FOCUS && d.rect.w == panel.w - 16.0 && d.rect.h == 28.0 { ring = true } }
-    assert ring
-    blur_field(mut s)
-    focus_tool(mut s, 3)
-    let f = shell_frame(s, 1120.0, 744.0)
-    let .Some(clear) = shell_hit(f, panel.x + panel.w - 23.0, panel.y + 48.0) else { assert false; return }
-    assert clear.op == .ClearSearch && f.field.is_none()
+    for style in [deskui.ThemeStyle.Figma, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Desk] {
+        let s = shell_fixture()
+        s.left = false
+        s.find.options.flags = 1
+        assert move_icon(mut s, 3, true, 0)
+        assert show_field(mut s, .Search, 0)
+        s.find.options.term = "검색"
+        s.query = "검색"
+        s.theme.style = style
+        let focus = shell_frame(s, 1120.0, 744.0)
+        let assert .Some(panel) = tool_rect(focus, 3)
+        let assert .Some(input) = focus.field
+        assert input.h == 24.0
+        let edge = if style == .Desk { BROWSE_STRIPE } else { FOCUS }
+        let height = if style == .Figma { 24.0 } else { 28.0 }
+        let ring = false
+        for d in focus.draws {
+            if d.color != edge || d.rect.w != panel.w - 16.0 { continue }
+            if d.rect.h == height && d.rect.y + height * 0.5 == input.y + 12.0 { ring = true }
+        }
+        assert ring
+        blur_field(mut s)
+        focus_tool(mut s, 3)
+        let f = shell_frame(s, 1120.0, 744.0)
+        let assert .Some(clear) = shell_hit(f, panel.x + panel.w - 23.0, panel.y + 48.0)
+        assert clear.op == .ClearSearch && f.field.is_none()
+        for y in [input.y - 1.0, input.y + input.h + 1.0] {
+            let assert .Some(hit) = shell_hit(f, input.x, y)
+            assert hit.op == .Search
+        }
+    }
     provide { GlyphMeasure } {
         assert find_passage("가😀한글", find_measure("가😀", 13.0), 13.0, 0) == "가😀"
     }

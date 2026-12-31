@@ -33,6 +33,18 @@ priv fn submit_layer(canvas: u64, frame: ui.engine.Frame<u64>, layer: ViewLayer,
             let assert .Some(ink) = style.color
             let x = std.f64.min(0.0, cmd.rect.x) + r.x.to_f64()
             let y = std.f64.min(0.0, cmd.rect.y) + r.y.to_f64() + dy
+            // UI3 names include their optical padding. Center the full source
+            // frame around the original symbol without changing its hit target.
+            if colors.figma && desktop_icon(cmd.symbol, r.w.to_f64()) is .Some(icon) {
+                let (mask, _) = icon.names()
+                let side = icon.side().to_f64()
+                let left = x + (r.w.to_f64() - side) * 0.5
+                let top = y + (r.h.to_f64() - side) * 0.5
+                if !clipped { Surface.clip(canvas, left, top, side, side) }
+                Surface.glyph(canvas, left, top, side, view_rgb(ink), style.opacity.to_f64(), cmd.floating,
+                              std.bytes.of_str(mask))
+                return
+            }
             if !clipped { Surface.clip(canvas, x, y, r.w.to_f64(), r.h.to_f64()) }
             Surface.glyph(canvas, x, y, r.w.to_f64(), view_rgb(ink), style.opacity.to_f64(), cmd.floating,
                           d.bytes.items.slice_u8(start, start + d.text_len[node].to_u64()))

@@ -1,4 +1,5 @@
 #import "InputView.h"
+#import "../../../../packages/desktop-ui/Resources/DeskUICursor.h"
 
 @implementation HGInputView (PointerHover)
 
@@ -24,12 +25,20 @@
 }
 
 - (void)cursorAt:(NSPoint)p flags:(NSEventModifierFlags)flags {
-    if (hg_pane_menu_state(self.handle)) { [NSCursor.arrowCursor set]; return; }
+    if (hg_pane_menu_state(self.handle)) { [self showPointer:NSCursor.arrowCursor]; return; }
     uint64_t kind = hg_editor_cursor(self.handle, p.x, p.y, (flags & NSEventModifierFlagCommand) != 0);
     NSCursor *cursor = kind == 6 ? NSCursor.resizeUpDownCursor : kind == 7 ? NSCursor.openHandCursor :
                        kind == 8 ? NSCursor.closedHandCursor : kind == 5 ? NSCursor.operationNotAllowedCursor : kind == 4 ? NSCursor.dragCopyCursor :
                        kind == 3 ? NSCursor.arrowCursor : kind == 2 ? NSCursor.resizeLeftRightCursor : kind == 1 ? NSCursor.pointingHandCursor :
                        hg_hit(self.handle, p.x, p.y) == UINT64_MAX ? NSCursor.arrowCursor : NSCursor.IBeamCursor;
+    [self showPointer:cursor];
+}
+
+- (void)showPointer:(NSCursor *)cursor {
+    if (hg_uses_ui3_cursor(self.handle)) {
+        if (!DeskUIPointerInside(self)) return;
+        cursor = DeskUICursor(cursor);
+    }
     [cursor set];
 }
 

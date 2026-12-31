@@ -1,0 +1,51 @@
+namespace outline
+
+// Preserve file-type and state-specific symbols that have no UI3 equivalent.
+// The editor keeps the original names for hit targets and accessibility.
+priv fn desktop_icon(name: str, side: f64) -> Option<deskui.Icon> {
+    let large = side >= 16.0
+    match name {
+        "chevron.down" => .Some(.DownSmall)
+        "chevron.right" => .Some(.RightSmall)
+        "chevron.up" => .Some(.ChevronUp)
+        "chevron.left" | "arrow.backward" => .Some(.Back)
+        "arrow.forward" => .Some(.Forward)
+        "checkmark" => .Some(.Check)
+        "checkmark.circle" => .Some(.Approved)
+        "xmark" => .Some(.Close)
+        "xmark.circle.fill" => .Some(.CloseFilled)
+        "plus" => .Some(if large { deskui.Icon.PlusLarge } else { deskui.Icon.Plus })
+        "minus" => .Some(.Mixed)
+        "ellipsis" => .Some(if large { deskui.Icon.MoreLarge } else { deskui.Icon.More })
+        "magnifyingglass" => .Some(.Search)
+        "gearshape" => .Some(.Settings)
+        "star" => .Some(if large { deskui.Icon.StarLarge } else { deskui.Icon.Star })
+        "person.crop.circle" | "person" => .Some(.Person)
+        "person.2" => .Some(.People)
+        "sidebar.left" => .Some(.Sidebar)
+        "keyboard" => .Some(.Keyboard)
+        "folder" | "rectangle.stack" => .Some(if large { deskui.Icon.FolderLarge } else { deskui.Icon.Folder })
+        "doc" | "doc.text" | "doc.text.fill" => .Some(if large { deskui.Icon.PageLarge } else { deskui.Icon.Page })
+        "lock" => .Some(.Locked)
+        "lock.open" => .Some(.Unlocked)
+        "desktopcomputer" => .Some(.Desktop)
+        "link" => .Some(if large { deskui.Icon.LinkLarge } else { deskui.Icon.Link })
+        "eye" => .Some(.Visible)
+        "eye.slash" => .Some(.Hidden)
+        "trash" => .Some(.Trash)
+        "pencil" | "square.and.pencil" => .Some(.Pencil)
+        "exclamationmark.circle" | "exclamationmark.triangle" => .Some(.Warning)
+        "info.circle" => .Some(.Info)
+        "questionmark.circle" => .Some(.Help)
+        "doc.on.doc" => .Some(.Copy)
+        "list.bullet" => .Some(.List)
+        "photo" => .Some(.Image)
+        "house" => .Some(.Home)
+        "bell" => .Some(.Bell)
+        "bubble.left" | "message" => .Some(.Comment)
+        "arrow.clockwise" => .Some(.Refresh)
+        "slider.horizontal.3" => .Some(.Adjust)
+        "square.grid.2x2" => .Some(.Grid)
+        _ => .None
+    }
+}

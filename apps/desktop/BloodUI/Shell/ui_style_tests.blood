@@ -8,6 +8,7 @@ test "Figma UI3 is the desktop default across appearance updates and night writi
         apply_environment(mut s, 0, flag(dark), 0xffd60a)
         let palette = deskui.packed_palette(.Figma, dark, 0xffd60a)
         assert view_theme(s) == deskui.Theme.Figma { dark }
+        assert theme_rgb(s, FOCUS) == deskui.figma_focus(dark).to_u64()
         assert theme_rgb(s, CANVAS) == palette.surface.to_u64()
         assert theme_rgb(s, ACCENT) == palette.accent.to_u64()
         assert shell_command(mut s, .Setting, .ToggleWriting, .None)
