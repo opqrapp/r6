@@ -1,0 +1,126 @@
+namespace outline
+
+// Tab T of organization 8 shows document 2: a branch with a foldable child
+// and a top-level row after it. Document 3 opens in another tab.
+priv fn org_view_app() -> Editor {
+    let app = organization_app()
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "묶음" },
+        Row { id: 2, depth: 1, text: "접을 가지" },
+        Row { id: 3, depth: 2, text: "숨은 줄" },
+        Row { id: 4, depth: 1, text: "바꿀 단어" },
+        Row { id: 5, depth: 0, text: "원래 문장" }
+    ], caret_at(0), [])
+    app.docs.push(Buffer { id: 2, input: move doc.input })
+    app.docs.push(Buffer { id: 3, input: ready_input("읽을 책") })
+    app
+}
+
+// The catalog organization 8 sends when the window comes back.
+priv fn org_view_home() -> Catalog {
+    let c = organization_catalog(8, 11, 0)
+    c.entries = tree_shell_fixture().catalog.entries.clone()
+    c
+}
+
+// A span `at` units into a visible row.
+priv fn org_view_span(s: Input, id: u64, at: u64, len: u64) -> Span {
+    for line in s.base.lines {
+        if line.id == id { return Span { start: line.start + at, len } }
+    }
+    assert false
+    caret_at(0)
+}
+
+priv fn org_view_text(s: Input, id: u64) -> str {
+    let .Some(i) = row_index(s.saved.tree, id) else { assert false; return "" }
+    s.saved.tree.rows[i].text.clone()
+}
+
+test "a search left open across a switch back keeps the tab's newer selection, fold and focus for typing" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = org_view_app()
+        reflow(mut app)
+        let t = current_tab(app.shell)
+        let .Some(i) = buffer_index(app, 2) else { assert false; return }
+        assert app.active == i && app.view_tab == t
+        // X in the top-level row is remembered when another tab opens.
+        let x = org_view_span(app.docs[i].input, 5, 0, 2)
+        assert select_input(mut app.docs[i].input, x)
+        assert shell_command(mut app.shell, 100, 3, 0)
+        reflow(mut app)
+        assert current_tab(app.shell) != t
+        assert select_tab(mut app.shell, t)
+        reflow(mut app)
+        assert app.active == i && app.docs[i].input.saved.selection.span == x
+        // Back in T: focus the branch, fold its child and select Y.
+        assert select_input(mut app.docs[i].input, org_view_span(app.docs[i].input, 1, 0, 0))
+        assert focus_selection(mut app.docs[i].input, 0)
+        assert toggle_fold(mut app.docs[i].input, 2)
+        let y = org_view_span(app.docs[i].input, 4, 0, 2)
+        assert select_input(mut app.docs[i].input, y)
+        reflow(mut app)
+        // ⌘K opens the search over the same tab. It only cancels this window's ticket.
+        expect_store(52, 0, 0, "")
+        assert invoke(mut app, 112, 0, 0, "")
+        assert StoreScript.finish() == 0
+        assert app.shell.field == 112 && app.active == 0 && app.view_tab == t
+        // A → B → A with the search left open.
+        assert install_organization(mut app, organization_catalog(9, 13, 21))
+        reflow(mut app)
+        assert install_organization(mut app, org_view_home())
+        app.writable = true
+        reflow(mut app)
+        assert current_tab(app.shell) == t && app.active == i && app.shell.field == 0
+        assert app.docs[i].input.saved.selection.span == y
+        assert app.docs[i].input.saved.focus == 1 && app.docs[i].input.saved.folded == [2]
+        // Typing replaces Y only.
+        assert dispatch(mut app, Event { op: 3, a: 0, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }, "새")
+        assert org_view_text(app.docs[i].input, 4) == "새 단어"
+        assert org_view_text(app.docs[i].input, 5) == "원래 문장"
+        assert app.docs[i].input.saved.selection.span == caret_at(y.start + 1)
+    }
+}
+
+// A long document 2 in organization 8, its caret at the top and its view far below.
+priv fn org_view_scrolled() -> Editor needs { GlyphMeasure } {
+    let rows = Vec.new<Row>()
+    for k in 0..160u64 { rows.push(Row { id: k + 1, depth: 0, text: "줄 $k" }) }
+    let doc = sample("", "", move rows, caret_at(0), [])
+    let app = organization_app()
+    app.docs.push(Buffer { id: 2, input: move doc.input })
+    reflow(mut app)
+    set_scroll(mut app, 2400.0)
+    reflow(mut app)
+    app
+}
+
+test "a switch back keeps the kept scroll with the caret offscreen and only a restoring choice skips the reveal" {
+    provide { GlyphMeasure } {
+        let app = org_view_scrolled()
+        let kept = app.scroll
+        let caret = caret_box(app.layout, 0)
+        assert app.active == 1 && kept > 0.0 && caret.y + caret.h < kept
+        // A switch finished by a later poll only reflows (control, op 30).
+        assert install_organization(mut app, organization_catalog(9, 13, 21))
+        reflow(mut app)
+        assert install_organization(mut app, org_view_home())
+        reflow(mut app)
+        assert app.active == 1 && app.scroll == kept && !app.reveal_pending
+        // A choice answered at once (invoke, op 751) checks for the kept layout first.
+        assert install_organization(mut app, organization_catalog(9, 13, 21))
+        reflow(mut app)
+        assert returning_layout(app, 751, 8)
+        // The current organization, a first visit and other commands reveal as before.
+        assert !returning_layout(app, 751, 9) && !returning_layout(app, 751, 10) && !returning_layout(app, 750, 8)
+        // A refused or pending choice leaves organization 9, so invoke still reveals.
+        assert app.shell.catalog.activeOrganization != 8
+        assert install_organization(mut app, org_view_home())
+        reflow(mut app)
+        assert app.shell.catalog.activeOrganization == 8 && app.active == 1 && app.scroll == kept
+        // The reveal invoke now skips would jump to the caret.
+        reveal(mut app)
+        assert app.scroll < kept
+    }
+}
