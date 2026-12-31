@@ -1,7 +1,9 @@
 namespace outline
 
 priv fn resume_panes(mut app: Editor, opened: Vec<u64>, snapshot: PaneArchive) needs { Store } {
-    if opened.is_empty() || opened.len() > 128 { return }
+    // The stored layout joins every window for the next launch. A window still
+    // open may hold its tab IDs or show its tabs, so only a lone window takes it.
+    if opened.is_empty() || opened.len() > 128 || !app.windows.is_empty() { return }
     for id in opened {
         if id == 0 { continue }
         if entry_index(app.shell.catalog, id).is_none() || !load_buffer(mut app, id, false) { return }
@@ -39,7 +41,11 @@ priv fn prune_missing(mut app: Editor) needs { Store } {
     let closed = missing_tabs(app, app.shell)
     let changed = !closed.is_empty()
     for id in closed { let _ = close_tab(mut app.shell, id) }
+    // Windows of other organizations and workspaces are checked against their own catalog.
+    let organization = app.shell.catalog.activeOrganization
+    let space = scope_space(app.shell.catalog)
     for i in 0..app.windows.len() {
+        if !in_scope(app.windows[i].shell.catalog, organization, space) { continue }
         let tabs = missing_tabs(app, app.windows[i].shell)
         for id in tabs {
             let _ = close_tab(mut app.windows[i].shell, id)

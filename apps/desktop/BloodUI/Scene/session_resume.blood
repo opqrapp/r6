@@ -1,0 +1,42 @@
+namespace outline
+
+// A relogin or a reopened service of the same account keeps every open window
+// as it was: the live window's organization, tabs, splits and tab IDs, the
+// other windows, the layouts kept in organizations they left and each tab's
+// selection and scroll. Only the catalog is read again, as a refresh does,
+// with the access the service gives now. Clean tabs of documents that are gone
+// close; unsaved text and compositions stay in their own tabs. The stored
+// layout joins every window for the next launch and is never applied to open
+// windows. Another account, a first start or a file window is rebuilt by
+// start_store instead and never sees these layouts. .None leaves it to that.
+priv fn resume_session(mut app: Editor, data: str) -> Option<bool> needs { Store } {
+    if !app.ready || app.shell.file { return .None }
+    let account = app.shell.catalog.badge.key.clone()
+    let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return .None }
+    if account.is_empty() || catalog.badge.key != account { return .None }
+    app.locked = false
+    app.waiting = false
+    app.login = .None
+    app.login_menu = 0
+    app.shell.message = ""
+    let tabs = all_tabs(app)
+    // Other scopes are marked stale and read their catalog when entered.
+    let resumed = apply_catalog(mut app, data, false, false)
+    assert app.ready && !app.locked && all_tabs(app) <= tabs
+    .Some(resumed)
+}
+
+// poll_store read the state before it bound the window again, so on a relogin
+// the state may describe another workspace. Keep the access the binding gave;
+// the count waits for the next poll unless the workspace changed.
+priv fn settle_rebound(mut app: Editor, access: bool, space: u64) {
+    app.writable = app.writable && access && !no_workspace(app.shell.catalog)
+    if app.unbound || no_workspace(app.shell.catalog) || bound_space(app.shell.catalog) != space {
+        app.shell.unread_count = 0
+    }
+}
+
+// Op 13 counts the bound workspace. A window without its own has nothing unread.
+priv fn polled_unread(app: Editor, state: State) -> u64 {
+    if app.unbound || no_workspace(app.shell.catalog) { 0u64 } else { state.unread }
+}

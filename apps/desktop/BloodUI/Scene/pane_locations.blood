@@ -65,7 +65,16 @@ priv fn restore_locations(mut app: Editor, opened: Vec<u64>, snapshot: PaneArchi
     let hidden = snapshot.hidden ?? []
     let locations = snapshot.locations ?? []
     if hidden.len() > opened.len() || locations.len() > opened.len() { return }
-    app.views.clear()
+    // Only this layout's tabs take stored views. Other windows and kept layouts keep theirs.
+    let restored = Set.new<u64>()
+    for group in snapshot.groups {
+        for tab in group.tabs { let _ = restored.insert(tab) }
+    }
+    let k = app.views.len()
+    while k > 0 {
+        k -= 1
+        if restored.contains(app.views[k].tab) { let _ = app.views.try_remove(k) }
+    }
     app.view_tab = 0
     let slot = 0u64
     for group in snapshot.groups {

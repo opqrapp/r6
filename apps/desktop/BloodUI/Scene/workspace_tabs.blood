@@ -25,6 +25,9 @@ priv fn other_space(s: Shell, id: u64) -> bool {
 priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     let selected = app.shell.catalog.selected
     reset_previews(mut app, catalog)
+    // Other windows stay in their workspace. A new workspace is listed in all of them.
+    rescope_live(mut app, catalog)
+    mark_scopes_stale(mut app)
     app.shell.catalog = catalog.clone()
     reveal_active_space(mut app.shell)
     app.shell.catalog.selected = selected
@@ -41,13 +44,21 @@ priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     let visible = (app.shell.hidden_columns & (1u64 << flag(other))) == 0
     app.shell.sidebar = if visible && app.shell.dock.focus == 3 { 3 } else { 1 }
     app.shell.message = ""
-    app.panel_pending = false
-    app.switching = false
+    // A pending request keeps its window, document and poll: a tab followed into
+    // another workspace (op 60) keeps it in the service too, and a switch reply is
+    // never pending. Its window collects it. See poll_panel.
     prune_missing(mut app)
+    // The first workspace since an empty launch brings the device-wide rules and font.
+    if !app.settings_read && !app.shell.file && !no_workspace(app.shell.catalog) { read_device_settings(mut app) }
+    // Pinned branches and favorites are the bound workspace's own, not the ones left.
+    if !app.shell.file && !no_workspace(app.shell.catalog) { let _ = branch_pins(mut app, 69, 0) }
+    // Unread conversations are counted per workspace. Invitations are the account's.
+    app.shell.unread_count = 0
     let (ok, data) = request(13, 0, 0, "")
     app.writable = false
     if ok && (try std.json.decode<State>(data)) is .Ok(info) {
-        app.writable = info.writable
+        app.writable = info.writable && !no_workspace(app.shell.catalog)
+        app.shell.unread_count = info.unread
         for id in info.stale {
             if buffer_index(app, id).is_some() { let _ = load_buffer(mut app, id, true) }
         }
@@ -66,6 +77,7 @@ priv fn follow_tab_store(mut app: Editor) -> bool needs { Store } {
         return false
     }
     let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return false }
+    if foreign_catalog(app, catalog) { return keep_organization(mut app) }
     adopt_space(mut app, catalog)
     refresh_open_search(mut app)
     true
@@ -87,6 +99,7 @@ priv fn switch_workspace(mut app: Editor, jump: u64, skip_reveal: bool) -> bool 
     let (ok, data) = request(1, 0, 0, "")
     if !ok { app.shell.message = move data; return false }
     let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return false }
+    if foreign_catalog(app, catalog) { return keep_organization(mut app) }
     blur_field(mut app.shell)
     adopt_space(mut app, catalog)
     if jump != 0 { return true }

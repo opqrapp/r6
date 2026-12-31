@@ -61,6 +61,18 @@ HGInputView *pollTarget(HGInputView *source) {
     return primary;
 }
 
+// The key window saves its own edits under its own binding, also while the
+// timer polls the window of a pending organization switch.
+HGInputView *autosaveTarget(HGInputView *source) {
+    HGInputView *polled = pollTarget(source);
+    if (!primary || !detached.count || polled.sessionHandle != primary.sessionHandle) return polled;
+    if (primary.window.keyWindow) return primary;
+    for (HGWorkspaceWindow *child in detached.allValues) {
+        if (child.window.keyWindow) return child.view;
+    }
+    return polled;
+}
+
 BOOL flushWorkspaceWindows(void) {
     for (HGWorkspaceWindow *child in detached.allValues) {
         if (![child.view flushEdits]) return NO;
@@ -135,7 +147,8 @@ void syncWorkspaceWindows(HGInputView *source, uint64_t op) {
             child.removing = YES;
             [child.window close];
             [primary.window makeKeyAndOrderFront:nil];
-        } else if (!hg_query(handle,24) && !hg_query(handle,13)) {
+        } else if (!hg_query(handle,24) && !hg_query(handle,13) && !hg_query(handle,88)) {
+            // A window that chose its organization stays open, even for an empty one.
             [child.window performClose:nil];
         } else if (child.view != source) {
             refreshView(child.view);

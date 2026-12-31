@@ -9,6 +9,7 @@ priv struct ParkedWindow {
     width: f64
     height: f64
     focused: bool = false
+    anchored: bool = false
     find: str = ""
     scroll: f64 = 0.0
     layout: Layout
@@ -47,9 +48,30 @@ priv fn current_tab(s: Shell) -> u64 {
     s.panes[i].tab
 }
 
+// Op 13 counts unread conversations in the live window's workspace only.
+// Every window of that scope shows the same count. A window of another scope
+// keeps the count of its own workspace until it is polled again.
+priv fn share_unread(mut app: Editor) {
+    let organization = app.shell.catalog.activeOrganization
+    let space = scope_space(app.shell.catalog)
+    let count = app.shell.unread_count
+    for w in mut app.windows {
+        if in_scope(w.shell.catalog, organization, space) { w.shell.unread_count = count }
+    }
+}
+
+// What the other windows of a scope show, or 0 until this window is polled.
+priv fn scope_unread(app: Editor, organization: u64, space: u64) -> u64 {
+    for w in app.windows {
+        if in_scope(w.shell.catalog, organization, space) { return w.shell.unread_count }
+    }
+    0
+}
+
 priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     if id == app.window { return true }
     let .Some(i) = window_index(app, id) else { return false }
+    share_unread(mut app)
     let .Some(other) = app.windows.try_remove(i) else { return false }
     remember_view(mut app)
     std.mem.swap(mut app.window, mut other.id)
@@ -81,16 +103,15 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     std.mem.swap(mut app.layout, mut other.layout)
     std.mem.swap(mut app.others, mut other.others)
     std.mem.swap(mut app.docs[0], mut other.field)
-    // Keep a single set of workspace-wide data, including the next unique ID.
+    std.mem.swap(mut app.anchored, mut other.anchored)
     std.mem.swap(mut app.shell, mut other.shell)
-    std.mem.swap(mut app.shell.catalog, mut other.shell.catalog)
-    std.mem.swap(mut app.shell.catalog.selected, mut other.shell.catalog.selected)
+    // Keep a single set of device-wide data, including the next unique ID.
+    // Windows of one organization and workspace also share its catalog and lists.
     std.mem.swap(mut app.shell.next_id, mut other.shell.next_id)
-    std.mem.swap(mut app.shell.favorites, mut other.shell.favorites)
-    std.mem.swap(mut app.shell.pins, mut other.shell.pins)
-    std.mem.swap(mut app.shell.closed, mut other.shell.closed)
     std.mem.swap(mut app.shell.replacements, mut other.shell.replacements)
-    app.shell.unread_count = other.shell.unread_count
+    exchange_organization(mut app, mut other.shell)
+    // Invitations belong to the account. The unread count was shared above.
+    assert !same_scope(app.shell.catalog, other.shell.catalog) || app.shell.unread_count == other.shell.unread_count
     app.shell.invitation_count = other.shell.invitation_count
     app.shell.font = other.shell.font
     app.shell.family = other.shell.family.clone()
@@ -98,6 +119,7 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     app.shell.system_scroll = other.shell.system_scroll
     app.shell.night = other.shell.night
     app.shell.theme = other.shell.theme
+    if relocation_lock(app) is .Some(locked) { app.switching = locked }
     app.windows.push(move other)
     app.active = 0
     app.view_tab = 0
@@ -107,7 +129,7 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
 }
 
 priv fn all_tabs(app: Editor) -> u64 {
-    let count = tab_count(app.shell)
+    let count = tab_count(app.shell) + stashed_tabs(app)
     for saved in app.windows { count += tab_count(saved.shell) }
     count
 }
@@ -116,7 +138,10 @@ priv fn create_window(mut app: Editor) -> u64 {
     if app.windows.len() >= 15 || app.shell.next_id > u64.MAX - 2 { return 0 }
     let id = app.shell.next_id
     app.shell.next_id += 1
-    let shell = new_shell(Catalog { workspace: "", entries: [], selected: 0 })
+    // A new window starts in the organization of the window it came from.
+    let origin = placeholder_catalog(app.shell.catalog)
+    origin.selected = 0
+    let shell = new_shell(move origin)
     inherit_dock(mut shell, app.shell)
     let field = Buffer { id: 0, input: field_input("") }
     app.windows.push(ParkedWindow { id, shell, field, width: app.width, height: app.height, layout: empty_layout() })
@@ -137,12 +162,19 @@ priv fn receive_tab(mut s: Shell, tab: Tab, pane: u64, before: u64) -> bool {
 priv fn move_between_windows(mut app: Editor, id: u64, dest: u64, pane: u64, before: u64) -> bool {
     let .Some((i, j)) = tab_location(app.shell, id) else { return false }
     let .Some(w) = window_index(app, dest) else { return false }
+    if !same_organization(app, dest) { return false }
+    // A window waiting for its organization switch would hide the tab in its old layout.
+    if app.relocation is .Some(plan) && plan.owner == dest && !plan.abandoned { return false }
     let target = if pane == 0 { app.windows[w].shell.active } else { pane }
     let tab = app.shell.panes[i].tabs[j]
     if !receive_tab(mut app.windows[w].shell, tab, target, before) { return false }
     let removed = remove_tab(mut app.shell, i, j)
     assert removed
     app.windows[w].shell.zoom = false
+    // Another workspace of the organization lists the tab once it reads its catalog again.
+    let organization = window_organization(app.windows[w])
+    let space = scope_space(app.windows[w].shell.catalog)
+    if scope_index(app, organization, space) is .Some(k) { app.scopes[k].stale = true }
     app.window_target = dest
     true
 }
@@ -152,7 +184,12 @@ priv fn detach(mut app: Editor, tab: u64, copy: bool) -> bool needs { Store } {
     let id = if tab == 0 { current_tab(app.shell) } else { tab }
     let .Some((i, j)) = tab_location(app.shell, id) else { return false }
     if !copy && app.window != 0 && tab_count(app.shell) == 1 {
-        return move_between_windows(mut app, id, 0, 0, 0)
+        let home = merge_window(app)
+        if home == u64.MAX {
+            app.shell.message = "워크스페이스를 연 같은 조직의 창이 없어 탭을 옮길 수 없습니다."
+            return false
+        }
+        return move_between_windows(mut app, id, home, 0, 0)
     }
     if copy && all_tabs(app) >= 128 { return false }
     let dest = create_window(mut app)
@@ -167,24 +204,63 @@ priv fn detach(mut app: Editor, tab: u64, copy: bool) -> bool needs { Store } {
     true
 }
 
+// A single detached tab rejoins the primary window, or another window of
+// the same organization when the primary window cannot take it.
+priv fn merge_window(app: Editor) -> u64 {
+    if same_organization(app, 0) { return 0 }
+    for w in app.windows {
+        if same_organization(app, w.id) { return w.id }
+    }
+    u64.MAX
+}
+
 @export("hg_use_window")
-pub fn use_window(h: u64, id: u64) -> bool needs { GlyphMeasure } {
-    std.hot.try_with_box_mut<Editor, bool>(h) { mut app => show_window(mut app, id) } ?? false
+pub fn use_window(h: u64, id: u64) -> bool needs { Store, GlyphMeasure } {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app => enter_window(mut app, id) } ?? false
+}
+
+// A window closing while it owns a pending request keeps it, and stays open
+// until it answers: another window would poll it with its own document and
+// never get a reply, and the service would keep its worker and refuse every
+// later request. Only a read of panel 4, 8 or 9 stops in the window's own
+// binding (op 755). A switch of organization (op 753) is collected without its
+// window. Another window's request never keeps this one open. False refuses.
+priv fn stop_window_read(mut app: Editor) -> bool needs { Store } {
+    assert app.window != 0
+    if !app.panel_pending || app.panel_owner != app.window || app.relocation.is_some() { return true }
+    let panel = app.requested_panel
+    if !app.switching && (panel == 4 || panel == 8 || panel == 9) {
+        let (ok, data) = request(755, 0, panel, "")
+        if ok && data == "1" {
+            app.panel_pending = false
+            app.panel_owner = 0
+            assert !app.panel_pending && app.panel_owner == 0
+            return true
+        }
+    }
+    app.shell.message = "진행 중인 작업을 마친 후 창을 닫으세요."
+    assert app.panel_pending && app.panel_owner == app.window
+    false
 }
 
 @export("hg_close_window")
 pub fn close_window(h: u64, id: u64) -> bool needs { Store, GlyphMeasure } {
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
-        if id == 0 || !show_window(mut app, id) || !finish_active(mut app) || !save_all(mut app) { return false }
-        if !show_window(mut app, 0) { return false }
+        if id == 0 || !enter_window(mut app, id) || !finish_active(mut app) || !save_all(mut app) { return false }
+        if !stop_window_read(mut app) { return false }
+        if !enter_window(mut app, 0) { return false }
         let .Some(i) = window_index(app, id) else { return false }
         let .Some(old) = app.windows.try_remove(i) else { return false }
-        for pane in old.shell.panes {
-            for tab in pane.tabs { closed_document(mut app.shell, tab.document) }
+        // Reopen Closed Tab never brings another workspace's document here.
+        if same_scope(old.shell.catalog, app.shell.catalog) {
+            for pane in old.shell.panes {
+                for tab in pane.tabs { closed_document(mut app.shell, tab.document) }
+            }
         }
         if !old.shell.catalog.spaces.is_empty() || !old.shell.spaceTree.openSpaces.is_empty() {
             let _ = request(646, 0, id, "")
         }
+        forget_window(mut app, id)
         if app.panel_owner == id { app.panel_owner = 0 }
         collect_documents(mut app)
         reflow(mut app)
