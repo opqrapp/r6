@@ -1,0 +1,225 @@
+namespace outline
+
+// Recover a rejected edit only when the user has superseded it. Keep the
+// correction's ticket: later operations still refer to it as their base.
+priv struct QueuedEdit {
+    position: i64
+    op: SyncOperation
+    prior: Vec<SyncChange> = []
+    mergeable: bool
+}
+
+priv fn queue_tail(db: u64) -> str needs { SQLite } fails { Issue } {
+    let sql = "SELECT coalesce((SELECT operation FROM sync_outbox ORDER BY position DESC LIMIT 1),'')"
+    db_one(db, sql, [])?.string(0)?
+}
+
+priv fn queued_entry(db: u64, entry: str, after: i64) -> Option<QueuedEdit> needs { SQLite } fails { Issue } {
+    let sql = r#"SELECT o.position,o.operation,o.payload,b.changes,p.mergeable FROM sync_pending p
+        JOIN sync_outbox o ON p.position=o.position LEFT JOIN sync_previous b ON b.position=o.position
+        WHERE p.entry=? AND p.position>? ORDER BY p.position LIMIT 1"#
+    let records = db_query(db, sql, [.Some(entry.clone()), .Some("$after")])?
+    if records.is_empty() { return .None }
+    let row = records[0]
+    let op = decode_sync(row.string(2)?)?
+    if op.operation != row.string(1)? || op.changes.len() != 1 || op.changes[0].id != entry { return .None }
+    let edit = QueuedEdit { position: row.number(0)?, op, mergeable: row.number(4)? == 1 }
+    let change = edit.op.changes[0]
+    if change.kind == "document" && change.base.is_some() {
+        let .Some(json) = row.optional(3)? else { return .Some(move edit) }
+        let .Ok(prior) = try std.json.decode<Vec<SyncChange>>(json) else { fail corrupt_data() }
+        if prior.len() != 1 || prior[0].id != entry || prior[0].base != change.base ||
+           prior[0].kind != change.kind { fail corrupt_data() }
+        decode_sync_rows(mut prior)?
+        edit.prior = move prior
+    }
+    .Some(move edit)
+}
+
+// A folded request can express only one boundary. If either save's
+// boundary no longer survives, leave both originals queued for recovery.
+priv fn keeps_boundary(edit: QueuedEdit, combined: Option<SyncBoundary>)
+    -> bool needs { RankEntropy } fails { Issue } {
+    if edit.prior.is_empty() { return true }
+    let .Some(old) = recorded_boundary(edit.prior[0].rows, edit.op.changes[0].rows)? else { return true }
+    let .Some(next) = combined else { return false }
+    old.split == next.split && old.whole == next.whole && old.head == next.head && old.tail == next.tail
+}
+
+// Old clients erased predecessors and spans before sending to a legacy
+// server. Only a complete overwrite of the same row can replace that edit.
+priv fn fold_legacy_row(db: u64, first: QueuedEdit, mut last: QueuedEdit) -> bool needs { SQLite } fails { Issue } {
+    let a = first.op.changes[0]
+    let b = last.op.changes[0]
+    if !first.prior.is_empty() || a.rows.len() != 1 || b.rows.len() != 1 ||
+       !a.removed.is_empty() || !b.removed.is_empty() || a.name != b.name || a.parent != b.parent ||
+       a.rows[0].crdt.is_some() || !same_location(a.rows[0], b.rows[0]) ||
+       (try validate_outgoing_content(last.op)) is .Err(_) { return false }
+    if sync_version(db, a.id)? != .Some(last.op.operation.clone()) { return false }
+    if !last.prior.is_empty() {
+        let prior = last.prior[0]
+        if prior.rows.len() != 1 || !prior.removed.is_empty() || prior.name != a.name || prior.parent != a.parent {
+            return false
+        }
+        let original = replicas(db, first.op.changes, true)?
+        let .Some(saved) = original.get_view(a.rows[0].id) else { return false }
+        if saved.row != prior.rows[0] { return false }
+    }
+    // The new spans started at the rejected text, not the server's base.
+    // The version check above ensures no later local edit depends on them.
+    let _ = db_apply(db, "DELETE FROM sync_crdt WHERE row=?", [.Some(a.rows[0].id.clone())])?
+    last.op.changes[0].rows[0].crdt = .None
+    last.op.changes[0].base = a.base.clone()
+    last.op.seed = first.op.seed
+    last.prior = []
+    last.mergeable = first.mergeable && last.mergeable && a.base.is_some()
+    true
+}
+
+// The earliest before-image and the latest after-image are both in local
+// coordinates. A row inserted and then deleted disappears from both sides.
+priv fn fold_document(db: u64, first: QueuedEdit, mut last: QueuedEdit)
+    -> bool needs { SQLite, RankEntropy } fails { Issue } {
+    if last.prior.is_empty() || (first.prior.is_empty() && first.op.changes[0].base.is_some()) {
+        return fold_legacy_row(db, first, mut last)?
+    }
+    last.mergeable = false
+    let doc = ReplicaDocument {}
+    if !first.prior.is_empty() {
+        for row in first.prior[0].rows { doc.previous.insert(row.id.clone(), row.clone()) }
+    }
+    for item in replicas(db, first.op.changes, true)?.values_view() {
+        doc.updated.insert(item.row.id.clone(), item.row.clone())
+    }
+    for row in last.prior[0].rows {
+        if doc.updated.get_view(row.id) is .Some(saved) {
+            if saved != row { fail corrupt_data() }
+        } else {
+            if doc.previous.contains(row.id) { fail corrupt_data() }
+            doc.previous.insert(row.id.clone(), row.clone())
+        }
+    }
+    let change = last.op.changes[0].clone()
+    for id in change.removed { let _ = doc.updated.remove(id) }
+    for item in replicas(db, last.op.changes, true)?.values_view() {
+        doc.updated.insert(item.row.id.clone(), item.row.clone())
+    }
+    if doc.previous.len() > SYNC_MAX_ROWS || doc.updated.len() > SYNC_MAX_ROWS { fail sync_too_large() }
+    change.rows = sorted_replica(doc.updated)
+    change.removed = row_difference(doc.previous, doc.updated)
+    change.base = first.op.changes[0].base.clone()
+    let previous = sorted_replica(doc.previous)
+    let boundary = order_boundary(previous, mut change.rows)?
+    if !keeps_boundary(first, boundary)? || !keeps_boundary(last, boundary)? { return false }
+    last.prior = first.prior.clone()
+    if !last.prior.is_empty() {
+        last.prior[0].rows = move previous
+        last.prior[0].removed = row_difference(doc.updated, doc.previous)
+    }
+    let combined = outgoing(db, [change], last.op.workspace, first.op.seed)?
+    combined.operation = last.op.operation.clone()
+    last.op = move combined
+    true
+}
+
+// A rebase changes the UUID, but not the queue position. Keep the first
+// request and before-image at each position until its exact receipt arrives.
+priv fn ensure_folded(db: u64) needs { SQLite } fails { Issue } {
+    db_exec(db, r#"CREATE TABLE IF NOT EXISTS sync_folded (
+        operation TEXT PRIMARY KEY, payload TEXT NOT NULL, previous TEXT,
+        target INTEGER NOT NULL REFERENCES sync_outbox(position) ON DELETE CASCADE
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS sync_folded_target ON sync_folded(target)"#)?
+}
+
+priv fn preserve_rejected(db: u64, op: SyncOperation) needs { SQLite } fails { Issue } {
+    if (try validate_outgoing_content(op)) is .Ok(_) { return }
+    ensure_folded(db)?
+    // Later edits of these entries may contain the correction. Copy them
+    // before any rebase can replace their original base or predecessor.
+    let keep = r#"INSERT INTO sync_folded
+        SELECT o.operation,o.payload,b.changes,o.position
+        FROM sync_outbox o LEFT JOIN sync_previous b ON b.position=o.position
+        WHERE o.position IN (
+            SELECT later.position FROM sync_outbox head
+            JOIN sync_pending first ON first.position=head.position
+            JOIN sync_pending later ON later.entry=first.entry AND later.position>=first.position
+            WHERE head.operation=?
+        ) AND NOT EXISTS(SELECT 1 FROM sync_folded WHERE target=o.position)"#
+    let _ = db_apply(db, keep, [.Some(op.operation.clone())])?
+}
+
+priv fn store_fold(db: u64, first: i64, last: QueuedEdit) needs { SQLite } fails { Issue } {
+    let target = last.position
+    assert first < target
+    ensure_folded(db)?
+    let keep = r#"INSERT INTO sync_folded SELECT o.operation,o.payload,b.changes,o.position
+        FROM sync_outbox o LEFT JOIN sync_previous b ON b.position=o.position
+        WHERE o.position IN (?,?) AND NOT EXISTS(SELECT 1 FROM sync_folded WHERE target=o.position)"#
+    let _ = db_apply(db, keep, [.Some("$target"), .Some("$first")])?
+    let _ = db_apply(db, "UPDATE sync_folded SET target=? WHERE target=?", [.Some("$target"), .Some("$first")])?
+    replace_pending(db, target, last.op)?
+    if last.prior.is_empty() {
+        let _ = db_apply(db, "DELETE FROM sync_previous WHERE position=?", [.Some("$target")])?
+    } else {
+        // The on-disk CRDT may already include even later edits.
+        record_previous(db, last.prior, target, [])?
+    }
+    let flag = if last.mergeable { "1" } else { "0" }
+    let sql = "UPDATE sync_pending SET mergeable=? WHERE position=?"
+    if db_apply(db, sql, [.Some(flag), .Some("$target")])? != 1 { fail corrupt_data() }
+    if db_apply(db, "DELETE FROM sync_outbox WHERE position=?", [.Some("$first")])? != 1 { fail corrupt_data() }
+}
+
+priv fn fold_correction(db: u64, rejected: SyncOperation, key: u64)
+    -> bool needs { SQLite, RankEntropy, Workers } fails { Issue } {
+    if rejected.changes.len() != 1 { return false }
+    let id = rejected.changes[0].id
+    let .Some(first) = queued_entry(db, id, 0)? else { return false }
+    if first.op != rejected { return false }
+    loop {
+        if worker_cancelled(key) { fail sync_cancelled() }
+        let .Some(last) = queued_entry(db, id, first.position)? else { return false }
+        let a = first.op.changes[0]
+        let b = last.op.changes[0]
+        if last.op.seed || last.op.workspace != first.op.workspace || b.kind != a.kind ||
+           b.base != .Some(first.op.operation.clone()) { return false }
+        // Moving creation or a rename past another edit may invalidate its links or sibling names.
+        if first.prior.is_empty() || first.prior[0].parent != a.parent || first.prior[0].name != a.name {
+            let sql = "SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE position>? AND position<?)"
+            if db_one(db, sql, [.Some("${first.position}"), .Some("${last.position}")])?.number(0)? != 0 { return false }
+        }
+        if a.kind == "document" {
+            if !fold_document(db, first, mut last)? { return false }
+        } else if a.kind == "file" {
+            last.mergeable = false
+            last.op.changes[0].base = a.base.clone()
+            last.op.seed = first.op.seed
+        } else { return false }
+        store_fold(db, first.position, last)?
+        if (try validate_outgoing_content(last.op)) is .Ok(_) { return true }
+        first = move last
+    }
+}
+
+priv fn repair_rejected_content(key: u64, db: u64, binding: SyncBinding, through: i64, payload: str, code: i64,
+                               mut report: SyncReport) -> bool needs { SQLite, Workers, RankEntropy } fails { Issue } {
+    let rejected = decode_sync(payload)?
+    let .Err(reason) = try validate_outgoing_content(rejected) else { return false }
+    if reason.code != code || rejected.changes.is_empty() { return false }
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    check_worker(key, db, binding)?
+    if sync_cursor(db)? != through || pending_sync(db)? != .Some(payload.clone()) { fail sync_cancelled() }
+    let tail = queue_tail(db)?
+    if !fold_correction(db, rejected, key)? {
+        report.blocked_tail = tail
+        let name = rejected.changes[0].name
+        let message = if code == 413 { "128 MiB를 넘는 첨부를 제거하거나 더 작은 파일로 교체해 주세요." }
+                      else { reason.message.clone() }
+        fail Issue { message: "‘$name’의 전송 대기 기록을 확인해 주세요. $message", code }
+    }
+    if worker_cancelled(key) { fail sync_cancelled() }
+    db_exec(db, "COMMIT")?
+    true
+}
