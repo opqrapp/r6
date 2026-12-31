@@ -1,0 +1,59 @@
+namespace outline
+
+test "a page thumb drags beside the attachment settings popover and keeps its draft and focus" {
+    provide { GlyphMeasure } {
+        let app = thumb_page()
+        start_prompt(mut app.shell, 297, 1, "표시 이름", "초안")
+        // Row 999 holds no token, so reflow keeps the left anchor and the right thumb stays clear.
+        let target = AttachmentTarget { document: 2, session: 0, version: 0, row: 999, index: 0, start: 0, scalar: 0 }
+        app.shell.attachment_form = .Some(AttachmentForm {
+            target, fields: AttachmentFields { name: "초안", width: "", caption: "" }, anchor: area(8.0, 40.0, 40.0, 20.0)
+        })
+        app.docs[0].input = field_input(app.shell.query)
+        reflow(mut app)
+        app.scroll_ticks = 2
+        let active = app.active
+        let typed = app.docs[0].input.saved.selection.span
+        assert app.shell.field == 297 && active == 0 && app.others.len() > 0
+        let sheet = app.others[0].bounds
+        let start = app.others[0].scroll
+        let .Some(thumb) = thumb_rect(sheet, app.others[0].layout.height, start) else { assert false; return }
+        let x = sheet.x + sheet.w - 5.0
+        let y = thumb.y + thumb.h * 0.5
+        let panel = area(0.0, 0.0, 0.0, 0.0)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        for h in frame.hits { if h.op == 620 { panel = h.rect } }
+        assert panel.w > 0.0 && !within(panel, x, y) && drawn_thumb(app, sheet).is_some()
+        assert !grab_thumb(mut app, pointer_at(20, panel.x + panel.w - 5.0, panel.y + panel.h * 0.5)) && app.grip.is_none()
+        assert grab_thumb(mut app, pointer_at(20, x, y)) && app.grip.is_some()
+        assert thumb_drag_event(mut app, pointer_at(21, x, y + 120.0)) == .Some(true)
+        assert thumb_drag_event(mut app, pointer_at(22, x, y + 120.0)) == .Some(true) && app.grip.is_none()
+        assert app.others[0].scroll > start && app.shell.field == 297 && app.active == active
+        assert app.docs[0].input.saved.selection.span == typed
+        let kept = false
+        if app.shell.attachment_form is .Some(form) {
+            kept = form.target == target && form.fields.name == "초안" && form.anchor.x == 8.0
+        }
+        assert kept
+    }
+}
+
+// After a cancelled grab the next drag has no owner, so dispatch leaves the composition alone.
+test "a drag after a cancelled thumb grab finds no owner and keeps the Hangul composition" {
+    provide { GlyphMeasure } {
+        let app = thumb_page()
+        let doc = app.active
+        assert mark_input(mut app.docs[doc].input, "가", caret_at(1), caret_at(u64.MAX))
+        reflow(mut app)
+        app.scroll_ticks = 2
+        let b = app.bounds
+        let .Some(thumb) = thumb_rect(b, app.layout.height, 0.0) else { assert false; return }
+        let x = b.x + b.w - 5.0
+        let y = thumb.y + 4.0
+        assert !app.dragging && grab_thumb(mut app, pointer_at(20, x, y)) && drag_status(app) == 1
+        let cancel = Event { op: 38, a: 0, b: 0, c: 0, d: 0, x, y }
+        assert thumb_drag_event(mut app, cancel) == .Some(true) && app.grip.is_none() && !app.dragging
+        assert thumb_drag_event(mut app, pointer_at(21, x, y + 200.0)).is_none() && !app.dragging
+        assert app.scroll == 0.0 && app.docs[doc].input.mark.is_some()
+    }
+}
