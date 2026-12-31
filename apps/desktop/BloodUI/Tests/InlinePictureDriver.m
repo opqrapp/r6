@@ -7,6 +7,7 @@
 
 // No window, Metal device, event loop or pasteboard. Inspect the commands
 // sent to the test surface and feed their coordinates back into Blood.
+extern void clickMenuItem(uint64_t app, NSString *label);
 static CGRect picture;
 
 void record_picture(double x, double y, double w, double h) {
@@ -73,9 +74,7 @@ void test_picture_events(uint64_t app, uint64_t collection) {
     KEY(HGRedo);
     assert(drawnWidth(app) == 220);
     HIT(HGContextMenu);
-    assert(hg_query(app, HGEffect) == HGEffectAttachmentMenu);
-    KEY(HGClearEffect);
-    KEY(HGImageCaption);
+    clickMenuItem(app, @"설명 편집…");
     assert(hg_query(app, HGField) == HGImageCaption);
     SEND(HGMark, 0, 0, "화");
     SEND(HGInsert, 0, 0, "화면 설명");
@@ -106,13 +105,11 @@ void test_picture_events(uint64_t app, uint64_t collection) {
     KEY(HGRedo);
     assert(drawnWidth(app) == 245);
     HIT(HGContextMenu);
-    KEY(HGClearEffect);
-    KEY(HGImageDescription);
+    clickMenuItem(app, @"표시 설정…");
     SEND(HGInsert, 0, 0, "취소할 이름");
     KEY(HGCancel);
     assert(hg_query(app, HGField) == HGIdle && drawnWidth(app) == 245);
     HIT(HGContextMenu);
-    KEY(HGClearEffect);
-    KEY(HGResetImageWidth);
+    clickMenuItem(app, @"자동 너비");
     assert(drawnWidth(app) == 190 && !hg_query(app, HGDirty));
 }

@@ -54,6 +54,19 @@ void clickPart(uint64_t handle, HGAction op, NSInteger arg) {
     clickControl(handle,p);
 }
 
+void clickMenuItem(uint64_t app, NSString *label) {
+    assert(!hg_query(app,HGEffect) && hg_pane_menu_state(app));
+    for (NSDictionary *item in parts(app)) {
+        if ([item[@"op"] unsignedLongLongValue] == HGPaneItem && [item[@"label"] isEqualToString:label]) {
+            clickControl(app,item);
+            assert(!hg_pane_menu_state(app));
+            return;
+        }
+    }
+    fprintf(stderr, "메뉴 항목을 찾지 못했습니다. %s\n", label.UTF8String);
+    assert(false);
+}
+
 static void workspacePopoverChecks(uint64_t app) {
     uint64_t document = hg_query(app,HGDocument), tab = hg_query(app,HGCurrentTab);
     uint64_t start = hg_query(app,HGSelectionStart), length = hg_query(app,HGSelectionLength);
@@ -338,6 +351,8 @@ void test_selection_toolbar(uint64_t app) {
     assert(findPart(app,HGSetStyle,HGStyleBody) && findPart(app,HGSetStyle,HGStyleHeading6) && ![findPart(app,HGSetStyle,HGStyleCodeBlock)[@"enabled"] boolValue]);
     assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
     assert(!findPart(app,HGSetStyle,HGStyleHeading6) && findPart(app,HGInlineStyle,HGStyleBold));
+    assert([findPart(app,HGFormatMenu,0)[@"focused"] boolValue]);
+    assert(hg_query(app,HGSelectionStart) == first && hg_query(app,HGSelectionLength) == length);
 }
 
 static void modalChecks(uint64_t app) {

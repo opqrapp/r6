@@ -70,6 +70,12 @@ enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
 }
 @end
 
+#ifdef R6_NATIVE_CHECKS
+BOOL saveCheckFrame(HGCanvas *canvas, NSString *path) {
+    return canvas && ui_metal_screenshot(canvas->renderer, path.fileSystemRepresentation);
+}
+#endif
+
 static HGCanvas *canvas(uint64_t handle) {
     return (__bridge HGCanvas *)(void *)(uintptr_t)handle;
 }

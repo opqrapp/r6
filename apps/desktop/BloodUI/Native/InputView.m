@@ -204,6 +204,13 @@ static NSString *plain(id value) {
     return ok;
 }
 
+#ifdef R6_NATIVE_CHECKS
+- (BOOL)saveCheckFrame:(NSString *)path {
+    extern BOOL saveCheckFrame(HGCanvas *, NSString *);
+    return self.window.visible && [self present] && saveCheckFrame(_canvas, path);
+}
+#endif
+
 - (void)paint {
     if ([self present] || _retryPending) return;
     _retryPending = YES;
