@@ -185,7 +185,7 @@ priv fn palette_matches(s: Shell) -> Vec<PanelRow> {
             if !text.contains(word) { break false }
         } else { true }
         if matched { rest.push(move row); continue }
-        let category = command_category(row.op, row.a)
+        let category = palette_category(s, row).replace(" ", "")
         let key = if command_binding(s, row) is .Some(index) {
             "${s.key_items[index].id} ${s.key_items[index].label}"
         } else { "" }

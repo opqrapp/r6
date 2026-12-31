@@ -20,3 +20,24 @@ test "the command palette filters image and link actions using the originating e
     assert matches.len() == 4
     for i in 0..4 { assert matches[i].op == 103 && matches[i].a == i }
 }
+
+test "the palette searches by the same menu as shortcut settings" {
+    let s = shell_fixture()
+    for query in ["작업 공간 새로고침", "작업공간 새로고침"] {
+        s.query = query.clone()
+        let rows = palette_matches(s)
+        assert rows.len() == 1 && rows[0].op == 146
+    }
+}
+
+test "local share panel has no shortcut gear for the unavailable sync command" {
+    let s = shell_fixture()
+    for sync in [false, true] {
+        s.shortcuts = shortcut_fixture(sync)
+        s.key_items = binding_items(s.shortcuts)
+        s.query = if sync { "파일 공유" } else { "작업 공간 공유" }
+        let rows = palette_matches(s)
+        assert rows.len() == 1 && rows[0].op == 109 && rows[0].a == 8
+        assert command_binding(s, rows[0]).is_some() == sync
+    }
+}

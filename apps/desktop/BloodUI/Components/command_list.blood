@@ -1,21 +1,17 @@
 namespace outline
 
-priv fn command_category(op: u64, a: u64) -> str {
-    if op == 130 || (op == 109 && a == 6) { return "닷빔" }
-    if op == 591 || (op == 49 && a == 1) { return "선택" }
-    if op == 148 || op == 150 || op == 621 || op == 622 { return "편집" }
-    if op == 41 || op == 45 || op == 52 || op == 53 || op == 153 { return "서식" }
-    if (op >= 40 && op < 60) || op == 183 || op == 184 || op == 592 || op == 593 ||
-       op == 599 || op == 600 { return "개요" }
-    if op == 597 || op == 598 { return "패널 위치 및 크기" }
-    if (op >= 101 && op <= 108) || (op >= 270 && op <= 278) || op == 120 ||
-       op == 596 || op == 603 { return "탭과 패널" }
-    if op == 109 || op == 112 || op == 113 || op == 118 || op == 129 ||
-       op == 147 || op == 590 || op == 594 || op == 595 || op == 662 { return "보기" }
-    "파일"
+// The local share panel is available without the sync-only file command.
+priv fn local_share_panel(s: Shell, row: PanelRow) -> bool {
+    !s.shortcuts.sync && row.op == 109 && row.a == 8
+}
+
+priv fn palette_category(s: Shell, row: PanelRow) -> str {
+    if local_share_panel(s, row) { return "작업 공간" }
+    shortcut_category(row.op, row.a)
 }
 
 priv fn command_binding(s: Shell, row: PanelRow) -> Option<u64> {
+    if local_share_panel(s, row) { return .None }
     for i in 0..s.key_items.len() {
         if s.key_items[i].op == row.op && (row.op == 117 || s.key_items[i].a == row.a) { return .Some(i) }
     }
@@ -74,7 +70,7 @@ priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
         part(mut f, Hit { rect: box, op: 128, a: i + 1 }, row.title, BUTTON, active, true)
         let right = box.x + box.w
         let tab = s.sidebar == 13
-        let category = if tab { row.detail.clone() } else { command_category(row.op, row.a) }
+        let category = if tab { row.detail.clone() } else { palette_category(s, row) }
         let key = command_binding(s, row)
         let shortcut = if key is .Some(j) { s.key_items[j].label.clone() } else { "" }
         let reserve = if tab { 8.0 } else { 38.0 }
@@ -95,7 +91,7 @@ priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
             let gear = area(right - 32.0, box.y + 2.0, 28.0, 28.0)
             selection_surface(mut f, gear, false)
             symbol(mut f, gear, "gearshape", 15.0, SECONDARY)
-            part(mut f, Hit { rect: gear, op: 130, a: j + 1 }, "${row.title} 단축키 설정", BUTTON, false, true)
+            part(mut f, Hit { rect: gear, op: 130, a: j + 1, b: i }, "${row.title} 단축키 설정", BUTTON, false, true)
         }
     }
 }

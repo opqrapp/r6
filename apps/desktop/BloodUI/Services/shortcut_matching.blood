@@ -92,6 +92,8 @@ priv fn shortcut_text_matches(q: ShortcutQuery, cmd: ShortcutCommand, row: KeyAs
 
 priv struct ShortcutOrder {
     index: u64
+    group: u64
+    command: u64
     assigned: bool
     title: str
     id: str
@@ -108,6 +110,18 @@ priv fn shortcut_order(a: ShortcutOrder, b: ShortcutOrder) -> std.Ordering needs
 }
 
 priv fn shortcut_matches(bindings: ShortcutBindings, value: str, precedence: bool) -> ShortcutMatches needs { Store } {
+    shortcut_results(bindings, value, precedence, false)
+}
+
+priv fn shortcut_group(category: str) -> u64 {
+    let menus = ["닷빔", "파일", "편집", "선택", "개요", "보기", "탭과 패널", "패널 위치 및 크기",
+                 "윈도우", "추가", "화면 모드", "서식", "행 및 가지", "문서 및 파일", "작업 공간", "창과 패널"]
+    for i in 0..menus.len() { if menus[i] == category { return i } }
+    menus.len()
+}
+
+priv fn shortcut_results(bindings: ShortcutBindings, value: str, precedence: bool, grouped: bool)
+    -> ShortcutMatches needs { Store } {
     let lower = std.text.lower(value.trim())
     let extra = lower == "@source:blood"
     let q = shortcut_query(if extra { "" } else { value.clone() })
@@ -118,7 +132,7 @@ priv fn shortcut_matches(bindings: ShortcutBindings, value: str, precedence: boo
         if !bindings.sync && cmd.sync_only { continue }
         let extension = cmd.id.starts_with("r6.command.") || cmd.id == "file.downloadWorkspace"
         if extra && !extension { continue }
-        if extension && (lower.is_empty() || lower == "@source:default") && !shortcut_customized(bindings, cmd.id) { continue }
+        if extension && lower == "@source:default" && !shortcut_customized(bindings, cmd.id) { continue }
         let title = if cmd.category.is_empty() { cmd.title.clone() } else { "${cmd.category} › ${cmd.title}" }
         if !shortcut_text_matches(q, cmd, row, title) { continue }
         let show = q.command.is_some()
@@ -126,9 +140,17 @@ priv fn shortcut_matches(bindings: ShortcutBindings, value: str, precedence: boo
             let id = std.text.lower(cmd.id)
             for term in q.terms { if id.contains(term) { show = true; break } }
         }
-        results.push(ShortcutOrder { index: i, assigned: !row.stroke.key.is_empty(), title, id: cmd.id.clone(), show })
+        results.push(ShortcutOrder {
+            group: shortcut_group(cmd.category), command: row.command,
+            index: i, assigned: !row.stroke.key.is_empty(), title, id: cmd.id.clone(), show })
     }
-    if !precedence { results.sort_by { a, b => shortcut_order(a, b) } }
+    if grouped {
+        results.sort_by { a, b =>
+            if a.group != b.group { a.group.cmp(b.group) }
+            else if a.command != b.command { a.command.cmp(b.command) }
+            else { a.index.cmp(b.index) }
+        }
+    } else if !precedence { results.sort_by { a, b => shortcut_order(a, b) } }
     let rows = Vec.new<ShortcutMatch>()
     for i in 0..results.len() {
         let item: view ShortcutOrder = results[if precedence { results.len() - 1 - i } else { i }]

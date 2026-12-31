@@ -52,8 +52,11 @@ test "shortcut service searches default, user and system keys and gates sync com
         let component = shortcut_matches(bindings, "컴포넌트", false)
         assert !extra.rows.is_empty() && !component.rows.is_empty()
         let index = component.rows[0].index
-        let visible = shortcut_matches(bindings, "", false)
-        for row in visible.rows { assert row.index != index }
+        for grouped in [false, true] {
+            let visible = shortcut_results(bindings, "", false, grouped)
+            let found = for row in visible.rows { if row.index == index { break true } } else { false }
+            assert found
+        }
         let fixed = key_edit(bindings, "copy:", "cmd+y", 262, "")
         assert (try edit_shortcuts(bindings, fixed)).is_err()
         assert key_op(bindings, "cmd+o", "r6") == 631
