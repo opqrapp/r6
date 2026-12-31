@@ -214,8 +214,10 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
         return .None
     }
     let target = shell_hit(f, e.x, y)
+    // These act on the tree selection. The window organization menu (750) keeps
+    // it too, so a canceled menu returns to the focused tree or preview rows.
     if target is .Some(hit) {
-        if hit.op == 115 || hit.op == 671 || hit.op == 155 {
+        if hit.op == 115 || hit.op == 671 || hit.op == 155 || hit.op == 750 {
             return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
         }
     }

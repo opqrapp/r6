@@ -18,6 +18,7 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     if end < width { fill_shell(mut f, area(end - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
     let more = end - 71.0
     let tools = if s.catalog.synced { more - 30.0 } else { more }
+    let start = organization_button(mut f, s, body, tools)
     if s.catalog.synced {
         let share = Hit { rect: area(tools, 7.0, 26.0, 26.0), op: 109, a: 8 }
         pane_button(mut f, share, "person.2", "공유", 17.0, false)
@@ -32,7 +33,6 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     if s.catalog.account.is_empty() { symbol(mut f, icon, "person.crop.circle", 24.0, SECONDARY) }
     else { account_badge(mut f, s.catalog.badge, icon) }
     part(mut f, account, "계정 메뉴", BUTTON, false, true)
-    let start = if body.x == 0.0 { 88.0 } else { body.x }
     area(start, 0.0, std.f64.max(0.0, tools - 6.0 - start), TITLE_BAR_HEIGHT)
 }
 

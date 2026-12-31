@@ -190,6 +190,15 @@ priv fn scroll_tool_range(mut s: Shell, mode: u64, limit: u64, down: bool, step:
 // A detached window starts with the same tools, then owns its own scroll,
 // selection and request state. Drafts and command prompts never move with it.
 priv fn inherit_dock(mut child: Shell, source: Shell) {
+    inherit_tools(mut child, source)
+    // It opens in the same workspace, so the inbox is the same one.
+    child.inbox = source.inbox.clone()
+    if child.sidebar == 5 { child.rows = child.inbox.clone() }
+}
+
+// Only the arrangement: columns, split groups, widths and the focused tool.
+// The organization directory lists the whole account, so it comes along.
+priv fn inherit_tools(mut child: Shell, source: Shell) {
     child.left = source.left
     child.dock = source.dock.clone()
     child.hidden_columns = source.hidden_columns
@@ -198,13 +207,34 @@ priv fn inherit_dock(mut child: Shell, source: Shell) {
     child.pinned = source.pinned
     child.sidebar = if source.sidebar == 0 { 0u64 } else { child.dock.focus }
     child.organizations = source.organizations.clone()
-    child.inbox = source.inbox.clone()
     if child.sidebar == 4 { child.rows = child.organizations.clone() }
-    if child.sidebar == 5 { child.rows = child.inbox.clone() }
 }
 
+// Inbox rows name one workspace's documents and quote its comments. A layout
+// arriving in another organization keeps its place and reads them again.
+priv fn forget_inbox(mut s: Shell) {
+    s.inbox.clear()
+    if s.sidebar == 5 { s.rows.clear() }
+    s.dock_offsets[5] = 0
+    assert s.inbox.is_empty() && (s.sidebar != 5 || s.rows.is_empty())
+}
+
+// Organization rows carry the service's action keys, and an organization
+// switch cancels them. A list shown before offers only to read it again, so
+// no row or the create button sends a stale key, and the focus stays put.
+priv fn forget_organization_rows(mut s: Shell) {
+    if s.organizations.is_empty() { return }
+    s.organizations = [PanelRow { title: "다시 읽기", op: 146 }]
+    if s.sidebar == 4 { s.rows = s.organizations.clone() }
+    s.dock_offsets[4] = 0
+    assert s.organizations.len() == 1 && (s.sidebar != 4 || s.rows.len() == 1)
+}
+
+// Windows of one workspace store one layout, and the primary window's tools
+// win there as before. A window of another scope stores its own tools.
 priv fn archived_dock(app: Editor) -> Option<DockLayout> {
-    let dock = if app.window != 0 && window_index(app, 0) is .Some(i) {
+    let dock = if app.window != 0 && window_index(app, 0) is .Some(i) &&
+                  same_scope(app.windows[i].shell.catalog, app.shell.catalog) {
         app.windows[i].shell.dock.clone()
     } else { app.shell.dock.clone() }
     // Closing Settings or hiding the stock column is a window-local action.

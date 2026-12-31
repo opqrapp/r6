@@ -102,6 +102,12 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     pane_tabs(mut f, s, p, strip)
     if p.document == 0 {
         let mid = r.y + r.h * 0.5
+        let empty = empty_organization_title(s)
+        if !empty.is_empty() {
+            caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), empty, 15.0, SECONDARY, false, true)
+            caption(mut f, area(r.x, mid - 16.0, r.w, 20.0), "다른 조직의 문서는 여기에 표시되지 않습니다.", 12.0, SECONDARY, false, true)
+            return
+        }
         caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), "공간이나 컬렉션에서 문서를 여세요", 15.0, SECONDARY, false, true)
         if can_create_entry(s, 115, import_folder(s)) {
             tool(mut f, area(r.x + r.w * 0.5 - 58.0, mid, 116.0, 34.0), "＋ 새 문서", 115, 0, true)

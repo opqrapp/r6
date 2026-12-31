@@ -2,10 +2,12 @@ namespace outline
 
 // Transient lists never take over the dock or editor field. Keep stable IDs
 // for every action so updates to the catalog cannot retarget an open menu.
+// A detail line makes a two-line row; badge is a fixed symbol after the icon.
 priv struct PaneItem {
     title: str, icon: str = "", key: str = "", divider: bool = false
     op: u64 = 0, a: u64 = 0, b: u64 = 0, child: bool = false
     leaf: str = "", visible: str = "", key_width: f64 = 44.0
+    detail: str = "", badge: str = ""
 }
 
 priv struct PaneList {
@@ -31,8 +33,9 @@ priv struct PaneMenu {
     typed: u64 = 0
 }
 
+// Opening these menus keeps a live search or palette and its selection.
 priv fn pane_menu_command(op: u64) -> bool {
-    op == 119 || op == 120 || op == 106 || op == 603
+    op == 119 || op == 120 || op == 106 || op == 603 || op == 750
 }
 
 priv fn present_pane_menu(mut s: Shell, op: u64, move rows: Vec<PaneItem>) -> bool {

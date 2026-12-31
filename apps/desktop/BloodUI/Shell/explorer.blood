@@ -161,7 +161,7 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
     } else if total == 0 {
         if mode == 2 {
             side_hint(mut f, r, "즐겨찾기가 없습니다")
-        } else { side_hint(mut f, r, "워크스페이스가 없습니다") }
+        } else { side_hint(mut f, r, space_tree_hint(s)) }
         return
     }
     let parent = displayed_collection(s)

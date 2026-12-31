@@ -7,12 +7,20 @@ priv struct Entry {
     personal: bool = false
 }
 
+// id is the ExplorerSpace.organization handle, title is organization_title and
+// role is admin, member or guest. No choices keeps the local and file behavior.
+@derive(std.Json)
+priv struct OrganizationChoice { id: u64, title: str, role: str, personal: bool = false, count: u64 = 0 }
+
 @derive(std.Json)
 priv struct Catalog {
     workspace: str, selected: u64, entries: Vec<Entry>
     welcome: bool = false
     starterCompany: u64 = 0
     activeSpace: u64 = 0, spaces: Vec<ExplorerSpace> = []
+    // A comparison copy keeps activeSpace 0 for the explorer. Its store key scopes and binds its windows.
+    recoverySpace: u64 = 0
+    activeOrganization: u64 = 0, organizationChoices: Vec<OrganizationChoice> = []
     synced: bool = false, account: str = "", badge: AccountBadge = AccountBadge {}
 }
 

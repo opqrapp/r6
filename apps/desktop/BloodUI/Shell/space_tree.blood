@@ -33,10 +33,28 @@ priv struct SpaceTree {
     lead: u64 = 0
 }
 
+// An account window that has not chosen an organization, or lost it.
+// Without choices the window keeps the local and file behavior.
+priv fn organization_unchosen(s: Shell) -> bool {
+    !s.catalog.organizationChoices.is_empty() && s.catalog.activeOrganization == 0
+}
+
+// The chosen organization opened no workspace. Its listed ones stay peers.
+// A comparison copy without documents is still a workspace (see empty_organization).
+priv fn organization_vacant(s: Shell) -> bool {
+    s.catalog.activeOrganization != 0 && s.catalog.activeSpace == 0 && s.catalog.recoverySpace == 0 &&
+        s.catalog.entries.is_empty()
+}
+
 // Zero is the local workspace only when the service has no account rows.
 // In an account the same ID denotes an empty organization, never a target.
+priv fn local_root(s: Shell) -> bool {
+    s.catalog.spaces.is_empty() && !organization_unchosen(s) && !organization_vacant(s)
+}
+
 priv fn known_space(s: Shell, id: u64) -> bool {
-    if s.catalog.spaces.is_empty() { return id == s.catalog.activeSpace }
+    if organization_unchosen(s) { return false }
+    if local_root(s) { return id == s.catalog.activeSpace }
     if id == 0 { return false }
     for space in s.catalog.spaces {
         if space.id == id { return true }
@@ -50,7 +68,7 @@ priv fn space_label(s: Shell, index: u64) -> str {
 }
 
 priv fn space_open(s: Shell, id: u64) -> bool {
-    if id == 0 && !s.catalog.spaces.is_empty() { return false }
+    if id == 0 && !local_root(s) { return false }
     if id == s.catalog.activeSpace { return (editing_name(s) && s.rename.is_none()) || !s.spaceTree.closedSpaces.contains(id) }
     s.spaceTree.openSpaces.contains(id)
 }
@@ -200,7 +218,8 @@ priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space
 
 priv fn space_rows(s: Shell) -> Vec<ListedEntry> {
     let rows = Vec.new<ListedEntry>()
-    if s.catalog.spaces.is_empty() { append_workspace(mut rows, s, 0, s.catalog.activeSpace) }
+    if organization_unchosen(s) { return rows }
+    if local_root(s) { append_workspace(mut rows, s, 0, s.catalog.activeSpace) }
     for index in 0..s.catalog.spaces.len() {
         let space = s.catalog.spaces[index].id
         if space != 0 { append_workspace(mut rows, s, index, space) }
@@ -210,4 +229,13 @@ priv fn space_rows(s: Shell) -> Vec<ListedEntry> {
 
 priv fn space_tree_count(s: Shell) -> u64 {
     space_rows(s).len()
+}
+
+// The organization button sits at the top left of the title bar in either layout.
+priv fn space_tree_hint(s: Shell) -> str {
+    if organization_unchosen(s) { return "왼쪽 위에서 조직을 선택하세요" }
+    let empty = empty_organization_title(s)
+    if !empty.is_empty() { return empty }
+    if active_organization(s) is .Some(choice) && choice.role == "guest" { return "공유받은 항목이 없습니다" }
+    "워크스페이스가 없습니다"
 }

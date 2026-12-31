@@ -155,7 +155,7 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             let refresh = if mode == 1 { Hit { rect, op: 146 } } else { Hit { rect, op: 109, a: mode, b: 1 } }
             panel_button(mut f, refresh, "arrow.clockwise", "새로고침", 14.0)
         }
-        if mode == 1 && explorer_library(s) {
+        if mode == 1 && explorer_library(s) && can_add_workspace(s) {
             end = workspace_button(mut f, r.x, y, end, slot)
         }
         let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, 24.0)
