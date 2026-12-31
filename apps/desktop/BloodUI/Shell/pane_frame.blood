@@ -64,7 +64,7 @@ priv fn split_ratio(shell: Shell, width: f64, height: f64, id: u64, x: f64, y: f
 }
 
 priv fn pane_bounds(shell: Shell, width: f64, height: f64) -> Box {
-    let top = if shell.field >= 140 && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { 128.0 } else { 40.0 }
+    let top = if has_prompt_bar(shell) { 128.0 } else { 40.0 }
     let (main, second) = dock_widths(shell, width)
     let x = if shell.left { main } else { second }
     area(x, top, width - main - second, height - top - 29.0)

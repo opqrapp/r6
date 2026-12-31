@@ -55,12 +55,17 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     app.shell.pointer.y = y
     let target: Option<Hit> = .None
     let label = ""
-    if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != 0 || (overlay_mode(app.shell) || !within(app.bounds, x, y))) {
+    if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != 0 || (overlay_mode(app.shell) || editing_shortcut(app.shell) || !within(app.bounds, x, y))) {
         let frame = shell_frame(app.shell, app.width, app.height)
         target = shell_hit(frame, x, y)
         if part_at(frame.parts, x, y) is .Some(i) {
             let p: view Part = frame.parts[i]
-            if target.is_some() && (app.shell.gallery.active || overlay_mode(app.shell)) {
+            if p.group == SHORTCUT_CONTROLS {
+                label = p.label.clone()
+                if p.op == 262 && shortcut_draft_for(app.shell, p.a) is .Some(draft) {
+                    label.push(" · 초안 ${shortcut_label(draft.stroke, true)}")
+                }
+            } else if target.is_some() && (app.shell.gallery.active || overlay_mode(app.shell)) {
                 label = p.label.clone()
             } else if target is .Some(hit) && p.role <= RADIO && p.op == hit.op && p.a == hit.a && p.b == hit.b {
                 // Preserve shortcut and history hints that include extra context.
@@ -98,6 +103,7 @@ pub fn control_pointer(h: u64, x: f64, y: f64, down: bool) -> bool needs { Glyph
 pub fn title_drag(h: u64, x: f64, y: f64) -> bool {
     if y < 0.0 || y >= 40.0 { return false }
     std.hot.try_with_box<Editor, bool>(h) { app =>
+        if within(shortcut_panel_rect(app.shell, app.width, app.height), x, y) { return false }
         !app.shell.file && app.shell.menu.mode == 0 && app.shell.account_menu == 0 && !overlay_mode(app.shell) && shell_hit(shell_frame(app.shell, app.width, app.height), x, y).is_none()
     } ?? false
 }

@@ -1,6 +1,7 @@
 namespace outline
 
 priv fn side_title(mode: u64) -> str {
+    if dock_tool(mode) == .Shortcuts { return "단축키" }
     match mode {
         1 => "공간"
         2 => "즐겨찾기"
@@ -15,7 +16,6 @@ priv fn side_title(mode: u64) -> str {
         11 => "명령 팔레트"
         12 => "더 보기"
         13 => "탭 및 패널"
-        14 => "키보드 단축키"
         15 => "입력 치환"
         16 => "소프트웨어 업데이트"
         17 => "접속자 및 열람 기록"
@@ -33,7 +33,6 @@ priv fn side_count(s: Shell) -> u64 {
         2 => std.num.max(s.favorites.len(), s.pins.len())
         3 => std.num.max(s.find.rows.len(), s.results.len())
         6 => settings_rows(s).len()
-        14 => if s.key_revision == 0 { palette_actions().len() } else { s.key_results.len() }
         15 => s.replacements.rules.len()
         11 => shell_choices(s).len()
         19 => s.choices.len()
@@ -155,7 +154,6 @@ priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {
         6 => settings_list(mut f, s, r)
         11 => panel_list(mut f, s, r, shell_choices(s), mode)
         19 => panel_list(mut f, s, r, s.choices, mode)
-        14 => shortcut_list(mut f, s, r)
         15 => replacement_list(mut f, s, r)
         _ => panel_list(mut f, s, r, s.rows, mode)
     }

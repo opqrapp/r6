@@ -4,7 +4,9 @@ namespace outline
 // asynchronously. Esc restores the previous sidebar, including an empty one.
 priv fn begin_chooser(mut s: Shell, mode: u64, move choices: Vec<PanelRow>) {
     blur_field(mut s)
-    if s.sidebar != 19 { s.previous = s.sidebar }
+    if s.sidebar != 19 {
+        s.previous = s.sidebar
+    }
     s.choices = move choices
     s.sidebar = mode
     s.choice_owner = s.active

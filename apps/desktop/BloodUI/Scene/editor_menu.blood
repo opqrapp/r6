@@ -24,7 +24,12 @@ priv fn reveal_document(mut s: Shell, target: u64) -> bool {
 
 priv fn editor_menu(mut app: Editor, op: u64, a: u64) -> bool needs { Store, GlyphMeasure } {
     if op == 594 {
-        if app.shell.sidebar > 6 { return shell_action(mut app, 109, 0, 0) }
+        // A prompt submits through its owning sidebar. Hiding it would lose the draft.
+        if has_prompt_bar(app.shell) {
+            app.shell.message = "먼저 위 입력을 마쳐 주세요."
+            return false
+        }
+        if app.shell.sidebar != 0 && !is_dock_tool(app.shell.sidebar) { return shell_action(mut app, 109, 0, 0) }
         if !toggle_columns(mut app.shell) { return false }
         if app.shell.field == 112 { search_catalog(mut app) }
         return true

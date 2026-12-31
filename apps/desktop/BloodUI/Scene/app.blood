@@ -179,6 +179,7 @@ priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
 }
 
 priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
+    layout_shortcut_panel(mut app)
     let old = app.active
     let previous_tab = app.view_tab
     app.docs[old].offset = app.scroll

@@ -41,10 +41,10 @@ priv fn shell_action(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { S
     if op == 101 || op == 105 {
         if !close_workspace_tab(mut app, op, id) { return false }
     } else if !shell_command(mut app.shell, op, id, b) { return false }
-    if op == 109 && a == 6 && app.shell.sidebar == 6 && b != 2 {
+    if op == 109 && a == 6 && app.shell.sidebar == 6 && b != 2 && !has_prompt_bar(app.shell) {
         focus_settings(mut app.shell)
     }
-    if op == 109 && app.shell.sidebar == 2 { let _ = branch_pins(mut app, 69, 0) }
+    if op == 109 && app.shell.sidebar == 2 && !has_prompt_bar(app.shell) { let _ = branch_pins(mut app, 69, 0) }
     if op == 112 || (op == 109 && app.shell.field == 112) { search_catalog(mut app) }
     if op >= 133 && op <= 135 {
         preferences(mut app, true)
@@ -52,7 +52,7 @@ priv fn shell_action(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { S
     }
     let changed = old != app.shell.catalog.selected
     if changed && !follow_tab_store(mut app) { return false }
-    if changed || op == 109 {
+    if changed || (op == 109 && !has_prompt_bar(app.shell)) {
         let side = app.shell.sidebar
         if side == 4 || side == 5 || (side >= 7 && side <= 10) || side == 17 {
             let _ = panel_action(mut app, 0, 0, "")
@@ -145,9 +145,25 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
     if op >= 540 && op <= 544 { return workspace_admin(mut app, op, a) }
     if op >= 530 && op <= 533 { return comment_prompt(mut app.shell, op, a) }
     if op >= 509 && op <= 519 { return find_action(mut app, op, a, b) }
-    if op >= 260 && op <= 269 { return shortcut_action(mut app, op, a, b) }
-    if op == 130 { return open_shortcut_settings(mut app) }
-    if op == 132 && app.shell.sidebar == 14 { return cancel_shortcut_recording(mut app.shell) }
+    if op == 269 && shortcut_panel_action(b) is .Some(action) {
+        if action != .Group && a != 0 { return false }
+        return shortcut_panel_command(mut app, action, a)
+    }
+    if op == 260 || op == 262 || op == 266 || op == 267 || op == 269 {
+        return shortcut_action(mut app, op, a, b)
+    }
+    if op == 130 || (op == 109 && a == SHORTCUT_TOOL &&
+       (dock_action(b) == .Some(.Open) || (dock_action(b) == .Some(.Toggle) && !tool_visible(app.shell, SHORTCUT_TOOL)))) {
+        if !open_shortcut_settings(mut app) { return false }
+        preferences(mut app, true)
+        return true
+    }
+    if op == 132 && tool_visible(app.shell, SHORTCUT_TOOL) {
+        let palette = app.shell.key_origin.is_some()
+        let ok = cancel_shortcut_recording(mut app.shell)
+        if ok && palette { preferences(mut app, true) }
+        return ok
+    }
     if op == 281 { return navigate_path(mut app, a) }
     if op == 282 {
         if app.shell.sidebar != 18 { app.shell.previous = app.shell.sidebar }

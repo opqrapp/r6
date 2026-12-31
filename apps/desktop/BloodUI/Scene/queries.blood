@@ -33,6 +33,14 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
             for doc in app.docs { if pending(doc) { return doc.id } }
             return 0
         }
+        if key == 88 {
+            // Native key repeats compare focus before and after the original press.
+            let s: view Shell = app.shell
+            if !tool_visible(s, SHORTCUT_TOOL) { return 0 }
+            let controls = s.controls.active && s.controls.stop.group == SHORTCUT_CONTROLS
+            return flag(controls) | (flag(s.recording) << 1) | (flag(s.key_panel.list_focus) << 2) |
+                   (flag(s.field == 260) << 3)
+        }
         if key == 87 { return flag(app.shell.sections.contains(app.shell.catalog.selected)) }
         if key == 84 { return main_menu_state(app) }
         if key == 82 { return flag(motion_active(app.motion)) }
@@ -141,7 +149,7 @@ pub fn editor_text(h: u64, key: u64, mut out: [u8]) -> u64 {
 @export("hg_hit")
 pub fn editor_hit(h: u64, x: f64, y: f64) -> u64 {
     std.hot.try_with_box<Editor, u64>(h) { app =>
-        if !inside(app, x, y) { return u64.MAX }
+        if !inside(app, x, y) || inside_shortcut_popup(app, x, y) { return u64.MAX }
         hit(app.layout, x - origin_x(app), y - app.bounds.y + app.scroll)
     } ?? u64.MAX
 }

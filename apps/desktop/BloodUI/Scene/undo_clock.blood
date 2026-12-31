@@ -80,7 +80,7 @@ priv fn close_on_shell_focus(mut app: Editor) {
 }
 
 priv fn shell_takes_keys(app: Editor) -> bool {
-    app.shell.controls.active || overlay_mode(app.shell) || app.shell.menu.mode != 0 ||
+    app.shell.controls.active || overlay_mode(app.shell) || shortcut_has_focus(app.shell) || app.shell.menu.mode != 0 ||
         app.shell.account_menu != 0 || explorer_scope(app) != 0
 }
 

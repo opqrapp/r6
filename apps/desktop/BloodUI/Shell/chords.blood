@@ -88,7 +88,7 @@ priv fn conflicts(key: KeyBinding, other: KeyBinding) -> bool {
 
 priv fn change_condition(mut shell: Shell, index: u64) -> bool {
     let commands = palette_actions()
-    if shell.sidebar != 14 || index >= commands.len() { return false }
+    if !tool_visible(shell, SHORTCUT_TOOL) || shell.key_revision != 0 || index >= commands.len() { return false }
     let cmd: view PanelRow = commands[index]
     if fixed_command(cmd.op) { return false }
     let keys = effective_keys(shell)
