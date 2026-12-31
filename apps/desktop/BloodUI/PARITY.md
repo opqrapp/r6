@@ -34,7 +34,7 @@
 | 문서 보존 | 일반 문서로 생성하며 탭을 닫아도 유지된다. | [탭 닫기](Scene/closed_tabs.blood) · [SQLite 검사](Tests/WorkspaceDriver.m) |
 | 문서와 탐색기 | ⌘N과 ⌥⌘N으로 문서·폴더 이름을 입력한다. ⌃⌘S로 사이드바를 전환한다. 보기 메뉴에서 현재 문서를 탐색기에 표시한다. 파일 메뉴에서 새 개요 파일 만들기, 열기, 가져오기, 사본 저장과 내보내기를 이용한다. | [탐색기](Shell/explorer.blood) · [명령](Scene/editor_menu.blood) · [별도 파일](Scene/standalone.blood) · [파일 검사](Tests/WorkspaceDriver.m) |
 | 파일 저장과 충돌 복구 | 독립 창에서 ⌘N으로 새 개요를 만든 뒤 ⌘S로 위치를 정한다. ⇧⌘S는 독립 창에서 다른 이름으로 저장하고 워크스페이스에서는 사본을 만든다. 충돌 중인 탭은 편집한 내용을 새 문서에 저장한 뒤 그 사본으로 전환한다. | [개요 저장](Backend/standalone_service.blood) · [충돌 복구](Scene/rescue.blood) · [검사](Tests/Integration/outline_file_tests.blood) |
-| 서식, 코드, 치환과 키 설정 | ⌘L로 웹 링크를 편집한다. 설정에서 글꼴·모양·입력 치환과 단축키 조건을 변경한다. 코드 언어 29개의 문법과 분석기를 Blood로 실행한다. | [서식](Editor/formatting.blood) · [치환](Editor/replacements.blood) · [단축키 검사](Shell/bindings_tests.blood) · [조건식 검사](Services/shortcut_conditions_tests.blood) · [구문 검사](Editor/syntax_tests.blood) |
+| 서식, 코드, 치환과 키 설정 | ⌘L로 웹 링크를 편집한다. 설정에서 글꼴·모양·입력 치환과 단축키를 변경한다. 코드 언어 29개의 문법과 분석기를 Blood로 실행한다. | [서식](Editor/formatting.blood) · [치환](Editor/replacements.blood) · [단축키 검사](Shell/bindings_tests.blood) · [조건식 검사](Services/shortcut_conditions_tests.blood) · [구문 검사](Editor/syntax_tests.blood) |
 | 워크스페이스 검색과 미리보기 | ⌘K로 모든 공간의 문서 제목과 본문을 검색한다. 방향키는 결과 선택만 바꾸고 Return으로 문서를 연다. ⌘F는 현재 문서의 일치 위치를 미리 보여 준다. | [Blood 미리보기](Scene/find_preview.blood) · [개발용 검색 예시](Search/search_example.blood) · [서비스 검사](Tests/Integration/search_preview_tests.blood) |
 | 검색 예시 열기 | 비동기화 개발 앱의 보기 메뉴에서 연다. 새 예제마다 별도 앱 프로세스와 전용 저장소를 쓰며 ‘회의록’과 ‘검색’ 결과로 시작한다. 저장된 조건과 최근 검색어도 함께 연다. | [별도 실행](Native/SearchExample.m) · [초기 검색](Scene/find_example.blood) · [검사](Search/search_store_tests.blood) |
 | 첨부와 이미지 편집 | 탐색기의 파일을 본문에 직접 첨부하거나 링크한다. 파일 교체 시 링크는 새 내용을 열고 직접 첨부한 사본은 유지한다. 이미지 너비를 끌어서 조절하며 같은 파일의 여러 위치 중 한 곳만 표시 이름, 너비와 설명을 변경한다. | [Blood 폼](Editor/attachment_form.blood) · [첨부 서비스 검사](Tests/Integration/attachment_display.blood) · [포인터 검사](Tests/InlinePictureDriver.m) |
@@ -48,7 +48,7 @@
 | --- | --- |
 | 본문과 탭 | 기본 본문 18pt, 상단 40pt, 사이드 패널 헤더 32pt, 한 줄 행 26pt, 두 줄 행 44pt, 검색 결과의 세 줄 행 62pt. 패널 제목은 13pt, 발췌는 12pt, 경로는 11pt로 표시한다. 본문에는 나눔스퀘어 네오, 컨트롤에는 시스템 서체를 사용한다. |
 | 명령 검색 | 폭 548pt, 결과 하나당 32pt, 최대 아홉 줄. 현재 문서와 양쪽 패널의 위치를 유지한다. |
-| 단축키 변경 | 검색창에서 ↓로 목록에 들어가 선택한 행에서 키를 기록한다. 새 조합은 직전 후보를 대체한다. Return으로 저장하고 Esc 한 번으로 취소한다. 창을 전환하면 기록이 멈춘다. 고급 규칙에서만 ⇧Tab으로 조건을 편집한다. [입력 검사](Scene/shortcut_rows_tests.blood) |
+| 단축키 변경 | 검색창에서 ↓로 목록에 들어가 선택한 행에서 키를 기록한다. 새 조합은 직전 후보를 대체한다. Return으로 저장하고 Esc 한 번으로 취소한다. 창을 전환하면 기록이 멈춘다. 키를 바꿔도 기존 적용 조건은 유지된다. [입력 검사](Scene/shortcut_rows_tests.blood) |
 | 입력 치환과 글꼴 | 각각 396×384pt, 292×168pt의 상세 창. 치환 규칙은 저장할 때 적용하며 본문 크기와 서체가 기본값일 때 초기화 버튼을 비활성화한다. |
 | 탐색기 이름 편집 | 28pt 임시 행과 24pt 입력칸에 확인과 취소 버튼을 배치한다. 메뉴와 단축키는 현재 선택을 따르고 빈 공간의 메뉴는 최상위에 만든다. 오류는 그 행에서 수정한다. [행 조작 검사](Shell/entry_name_tests.blood) |
 | 탭과 패널 | [팝업](Components/pane_popup.blood)에서 새 탭, 열린 탭, 더 보기, 탭 우클릭, 패널 재배치와 하위 메뉴를 표시한다. 방향키·Return으로 선택하고 Esc와 바깥 클릭으로 취소한다. [조작 검사](Shell/pane_menu_tests.blood) |

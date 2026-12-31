@@ -96,7 +96,7 @@ fnox exec -- ./script/build_and_run.sh --with-sync --build
 | 탐색기와 도구 | 양쪽 도구의 배치와 높이를 바꾼다. 여러 문서나 파일을 선택해 복사하거나 옮기고 잘못된 컬렉션 이동이 거부되는지 확인한다. | [도구 배치](Shell/dock.blood) · [붙여넣기](Tests/Integration/clipboard_store_tests.blood) |
 | 개요 모드 | Esc를 누른 뒤 ⌘클릭으로 떨어진 가지를 고른다. 복제·삭제 후 한 번의 ⌘Z로 자식 행까지 복원한다. | [가지 편집](Editor/branch_edit.blood) · [회귀 검사](Editor/branch_tests.blood) |
 | 검색 | 초성·단어·정규식으로 찾는다. ⌘K에서 방향키로 결과를 골라 Esc로 돌아가거나 Return으로 해당 위치에 이동한다. | [검색 서비스](Search/search_service.blood) · [일치 범위 검사](Services/find_match_tests.blood) · [순서 검사](Services/find_order_tests.blood) · [통합 검사](Tests/WorkspaceDriver.m) |
-| 단축키와 코드 | 키 조합을 지정하고 고급 규칙에서 적용 조건을 편집한다. 코드 언어를 바꿔 강조와 복사 결과를 확인한다. | [조건식](Services/shortcut_conditions_tests.blood) · [문법 분석](Editor/syntax_reference_tests.blood) |
+| 단축키와 코드 | 키 조합을 지정하고 변경을 취소한다. 코드 언어를 바꿔 강조와 복사 결과를 확인한다. | [단축키 복원](Scene/shortcut_restore_tests.blood) · [문법 분석](Editor/syntax_reference_tests.blood) |
 | 첨부 | 이미지를 선택하고 표시 설정에서 이름, 너비와 한글 설명을 변경한다. Tab으로 입력칸을 옮긴 뒤 확인하거나 Esc로 취소한다. 오디오는 Quick Look으로 연다. | [이미지 조작 검사](Tests/InlinePictureDriver.m) |
 | 공간과 전송 | 공간을 바꿔도 열어 둔 탭을 유지한다. 다른 공간에 붙여넣을 때 대상 컬렉션, 이름 충돌, 링크와 원본 제거 여부를 검토한다. | [원본 저장소](Backend/state.blood) · [검토 검사](Account/account_transfer_tests.blood) · [서버 전송 검사](Tests/Integration/account_transfer_roundtrip.blood) |
 | 공동 작업 | 열린 개인 문서의 조합과 미저장 변경을 보호한다. 두 기기에서 선택 구절에 댓글을 달고 상대의 위치를 따라간다. | [위치 변환](Account/presence_positions.blood) · [공동 작업 검사](Tests/Integration/account_collaboration.blood) · [편집 보호](Scene/sync_edits.blood) |
