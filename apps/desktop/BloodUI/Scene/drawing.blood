@@ -1,6 +1,6 @@
 namespace outline
 
-priv const MARKED_BACKGROUND: u64 = SYNTAX_PAIR | (0x735e18u64 << 24) | 0xffeca3
+priv const MARKED_BACKGROUND: u64 = SYNTAX_PAIR | (0x735e18u64 << 24) | 0xffcc33
 priv const INSERTION_ORANGE: u64 = SYNTAX_PAIR | (0xff9230u64 << 24) | 0xff8d28
 
 // The text rect starts at the left baseline. Its width limits the visible run.
@@ -45,8 +45,23 @@ priv fn highlights(mut out: Vec<Draw>, layout: Layout, range: Span, visible: Spa
     }
 }
 
+// The Korean input source can replace a committed syllable without creating marked text.
+priv fn composition_box(input: Input, layout: Layout, focused: bool, hangul_end: u64) -> Option<Span> {
+    if input.mark is .Some(mark) { return .Some(mark.range) }
+    if !focused || hangul_end == 0 || hangul_end > layout.length ||
+       input.saved.selection.span != caret_at(hangul_end) || branch_mode(input) { return .None }
+    let start = hangul_end - 1
+    let line: view Fragment = layout.lines[fragment_at(layout, start)]
+    let glyph = substring(line.text, Span { start: start - line.range.start, len: 1 })
+    for c in glyph.chars() {
+        if korean_glyph(c) { return .Some(Span { start, len: 1 }) }
+    }
+    .None
+}
+
 priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box, origin: f64,
-                  scroll: f64, height: f64, focused: bool, blink: bool, field: bool, show_scroll: bool, scroll_top: f64 = 0.0) {
+                  scroll: f64, height: f64, focused: bool, blink: bool, field: bool, show_scroll: bool, scroll_top: f64 = 0.0,
+                  hangul_end: u64 = 0) {
     if layout.lines.is_empty() || bounds.w <= 0.0 || bounds.h <= 0.0 { return }
     if input.base.filtered_empty {
         out.push(Draw { rect: area(bounds.x + 20.0, bounds.y + 31.0, bounds.w - 40.0, 0.0),
@@ -80,9 +95,10 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
     let visible = Span { start, len: end - start }
     let color = if focused { SELECTION } else { INACTIVE_SELECTION }
     highlights(mut out, layout, selected.span, visible, dy, color, false)
-    if input.mark is .Some(mark) {
+    let composition = composition_box(input, layout, focused, hangul_end)
+    if (!focused || blink) && composition is .Some(range) {
         let index = out.len()
-        highlights(mut out, layout, mark.range, visible, dy, MARKED_BACKGROUND, false)
+        highlights(mut out, layout, range, visible, dy, MARKED_BACKGROUND, false)
         for j in index..out.len() { out[j].radius = 0.0 }
     }
     // Floating fields preserve submission order across Metal draw bands.
@@ -94,7 +110,7 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
             out.push(Draw { rect, color: INK, text: line.text.clone(), size: line.size })
         }
     }
-    if focused && blink && selected.span.len == 0 && !branch_mode(input) {
+    if focused && (blink || composition.is_some()) && selected.span.len == 0 && !branch_mode(input) {
         let box = caret_box(layout, edge)
         let rect = area(box.x, box.y + dy, box.w, box.h)
         out.push(Draw { rect, row_id: layout.lines[fragment_at(layout, edge)].row.id, radius: 0.75, color: if field { ACCENT } else { INSERTION_ORANGE } })

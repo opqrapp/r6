@@ -116,7 +116,7 @@ priv fn input_query(s: Input, key: u64, focused: bool) -> u64 {
         4 => flag(s.mark.is_some() || !s.prior.is_empty())
         5 => flag(s.mark.is_none() && !s.future.is_empty())
         7 => active_end(selected)
-        8 => if focused && selected.span.len == 0 && s.mark.is_none() { 530 } else { 0 }
+        8 => if focused && (s.mark.is_some() || selected.span.len == 0) { 530 } else { 0 }
         _ => u64.MAX
     }
 }

@@ -16,6 +16,9 @@ priv fn font_setting(mut shell: Shell, size: f64, family: str) -> bool {
 priv const FALLBACK_FACE: u64 = 32
 priv const MARKED_FACE: u64 = 64
 
+@export("hg_korean_glyph")
+pub fn editor_korean_glyph(c: u32) -> bool { korean_glyph(c) }
+
 priv fn korean_glyph(c: u32) -> bool {
     (c >= 0xac00 && c <= 0xd7a3) || (c >= 0x3131 && c <= 0x318e) ||
     (c >= 0x1100 && c <= 0x11ff) || (c >= 0xa960 && c <= 0xa97f) ||

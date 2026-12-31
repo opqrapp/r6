@@ -318,7 +318,10 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
     let i = app.active
     if app.docs[i].input.base.filtered_empty && e.op != .Undo && e.op != .Redo { return false }
     let marked = app.docs[i].input.mark.is_some()
-    app.blink = true
+    let updating_mark = marked && e.op == .Mark && !text.is_empty()
+    let continuing_hangul = e.op == .Insert && !marked && e.a != 0 &&
+                            app.docs[i].input.saved.selection.span == caret_at(e.a)
+    if !updating_mark && !continuing_hangul { app.blink = true }
     if !vertical_move(e) { app.preferred = .None }
     if i == 0 && !marked {
         if document_finding(app.shell) && (e.op == .Newline || e.op == .Tab) {
