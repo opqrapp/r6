@@ -70,7 +70,7 @@ deskui.button(mut v, "save", "저장", .{ kind: .Primary }, theme, .Save)
 | [선택 컨트롤](kit/Tokens/choice_metrics.blood) | `2012:55462` · `2015:20366` · `2015:24698` | 체크박스 한 변과 라디오 지름 16, 라디오 내부 점 8, 스위치 32×16, 손잡이 14, 안쪽 여백 1. 행 전체를 누를 수 있다. |
 | [탭](kit/Components/Tabs/tabs.blood) · [배지](kit/Components/Badge/badge.blood) | `2015:27759` · `2012:35078` | 탭 높이 24, 간격 4. 배지 높이 16, 좌우 여백 4. 둘 다 반경 5. |
 | [메뉴와 툴팁](kit/Tokens/figma_menu.blood) | `2327:96388` · `2327:96030` · `2015:39096` | 두 모드에서 배경 #1E1E1E. 메뉴 반경 13, 안쪽 여백 8, 항목 높이 24. 고정폭 Select는 왼쪽만 8, 내용에 맞는 DropdownMenu 버튼은 양쪽에 8을 둔다. 툴팁 반경 5, 가로·세로 여백 8·4. |
-| [아이콘](kit/Icons/icons.blood) · [커서](Resources/DeskUICursor.h) | `1:530873` · `2012:308103` | 16·24 프레임의 아이콘 76종과 32 프레임의 커서 8종을 원본의 여백까지 포함해 2배 해상도로 렌더링했다. 세로 조절 커서는 가로 조절 커서를 90도 돌렸다. |
+| [아이콘](kit/Icons/icons.blood) · [커서](Resources/DeskUICursor.h) | [Hugeicons Free](Resources/Hugeicons.json) · macOS | 16·24pt 컨트롤에 맞춘 아이콘과 시스템 기본 커서를 사용한다. |
 
 #### 호스트에서 쓰기
 
@@ -83,7 +83,7 @@ deskui.icon(mut v, "search", .Search, theme, theme.palette().ink)
 v.decorative()
 ```
 
-- 기본 설정은 호스트의 글꼴과 심볼로 동작한다. [갤러리](gallery/Appearance/system.blood)는 창마다 `deskui.register_inter`로 서체를 등록하고 [색을 입힌 마스크](gallery/Appearance/icons.blood)를 올린다. 테마 교체와 창 종료 시 `detach()`가 돌려준 이미지는 해당 창에서 해제한다. 닷빔의 Metal 렌더러는 `.Named`로 [마스크 이름](kit/Icons/render.blood)을 해석한다. 키트에 대응하는 그림이 없는 항목은 시스템 심볼을 유지한다. [원본과 라이선스](Resources/UI3.md)도 두 앱에 같이 넣는다.
+- 기본 설정은 호스트의 글꼴과 심볼로 동작한다. [갤러리](gallery/Appearance/system.blood)는 창마다 `deskui.register_inter`로 서체를 등록하고 [색을 입힌 마스크](gallery/Appearance/icons.blood)를 올린다. 테마 교체와 창 종료 시 `detach()`가 돌려준 이미지는 해당 창에서 해제한다. 닷빔의 Metal 렌더러와 네이티브 메뉴는 모든 테마에서 [같은 목록](Resources/Hugeicons.json)으로 아이콘을 찾는다. 새 키를 추가할 때는 [생성 방법](Resources/UI3.md)에 따라 마스크를 갱신한다. [원본과 라이선스](Resources/UI3.md)도 두 앱에 같이 넣는다.
 - [팔레트](kit/Themes/packed_palette.blood)의 패널은 `surface`, 입력면은 `bg`를 쓴다. 선택 행은 `figma_selection_rgb`로 배경을 정하고 다크에서는 흰 글자를 쓴다. 기본 버튼은 원본의 #0D99FF·#0C8CE9에 흰 글자를 올린다. 대비는 2.99:1·3.53:1이다. 시스템의 대비 증가를 켜면 흰 글자를 유지하고 배경은 #0069C2, 누른 상태는 #00549E를 써서 두 상태 모두 4.5:1을 넘긴다.
 - 2배율 Mac 창에서 원본 글자 기준선과 비교해 [Inter 11/16 컨트롤의 글자](kit/Tokens/controls.blood)를 1pt 올렸다. 행·아이콘·클릭 영역은 유지한다. 보조 버튼은 Figma의 10% 테두리와 같은 색이 나오도록 패널 배경에 미리 합성한 #E5E5E5·#424242를 사용한다.
 - Blood가 표면마다 지원하는 그림자는 한 겹이라 원본에서 [가장 넓은 그림자](kit/Tokens/surface.blood)를 택했다. 한글은 호스트의 대체 서체를 쓰고 문서 본문과 Textarea는 입력 위치와 렌더링을 맞추기 위해 기존 글꼴 경로를 유지한다. Slider도 Blood 기본 색을 따른다.

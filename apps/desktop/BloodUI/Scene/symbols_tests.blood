@@ -1,0 +1,38 @@
+namespace outline
+
+test "document selection and collection icons keep distinct keys in every theme" {
+    let s = shell_fixture()
+    let names = ["doc.text", "doc.text.fill", "rectangle.stack", "folder", "waveform"]
+    for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+        s.theme.style = style
+        let f = control_frame(s)
+        for name in names { symbol(mut f, area(0.0, 0.0, 16.0, 24.0), name, 14.0, SECONDARY) }
+        assert f.draws.len() == names.len()
+        for i in 0..names.len() {
+            let d = f.draws[i]
+            assert d.symbol == names[i] && d.rect.w == 14.0 && d.rect.x == 1.0
+        }
+    }
+}
+
+test "filled switches keep the whole pane target and requested size across themes" {
+    let s = shell_fixture()
+    let rect = area(40.0, 24.0, 26.0, 22.0)
+    for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+        s.theme.style = style
+        let f = control_frame(s)
+        pane_button(mut f, Hit { rect, op: .ToggleFavorite }, "star.fill", "즐겨찾기에서 제거", 17.0, true)
+        pane_button(mut f, Hit { rect, op: .ToggleCompleted }, "checkmark.circle.fill", "완료된 항목 보기", 15.0, true)
+        symbol(mut f, rect, "star.fill", 14.0, INK)
+        let widths = [17.0f64, 15.0, 14.0]
+        let count = 0u64
+        for d in f.draws {
+            if d.symbol.is_empty() { continue }
+            assert d.symbol == (if count == 1 { "checkmark.circle.fill" } else { "star.fill" })
+            assert d.rect.w == widths[count] && d.rect.x + d.rect.w * 0.5 == 53.0
+            count += 1
+        }
+        assert count == 3 && f.parts.len() == 2
+        for p in f.parts { assert p.w == rect.w && p.h == rect.h && p.selected }
+    }
+}

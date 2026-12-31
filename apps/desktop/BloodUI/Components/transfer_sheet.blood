@@ -69,7 +69,7 @@ priv fn transfer_label(text: str, width: f64, size: f64) -> str {
 priv fn transfer_header(mut f: ShellFrame, s: Shell, r: Box) {
     let first: view PanelRow = s.rows[0]
     let last: view PanelRow = s.rows[s.rows.len() - 1]
-    symbol(mut f, area(r.x + 20.0, r.y + 21.0, 19.0, 21.0), "folder", 19.0, ACCENT, .Tool)
+    symbol(mut f, area(r.x + 20.0, r.y + 21.0, 19.0, 21.0), "folder", 19.0, ACCENT)
     let header = area(r.x + 46.0, r.y + 20.0, r.w - 66.0, 22.0)
     let size = if f.style == .Figma { 13.0 } else { 15.0 }
     caption(mut f, header, transfer_label(first.title, header.w, size), size, INK, true, false)

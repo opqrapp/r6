@@ -2,32 +2,19 @@
 #import "../Resources/DeskUIIconMask.h"
 #include <assert.h>
 
-static void checkMask(NSString *name) {
+static size_t checkMask(NSString *name) {
     uint8_t rgba[48 * 48 * 4] = {};
     size_t side = DeskUIIconMask(name, 0x0d99ff, rgba, sizeof(rgba));
     assert(side == ([name hasPrefix:@"icon.16."] ? 32 : 48));
-    bool solid = false, clear = false;
+    size_t ink = 0;
+    bool clear = false;
     for (size_t i = 0; i < side * side * 4; i += 4) {
         assert(rgba[i] == 13 && rgba[i + 1] == 153 && rgba[i + 2] == 255);
-        solid |= rgba[i + 3] != 0;
+        ink += rgba[i + 3];
         clear |= rgba[i + 3] == 0;
     }
-    assert(solid && clear);
-}
-
-// Measure the visible shape at 50% coverage, excluding UI3's optical insets.
-static void checkInk(NSString *name, CGFloat width, CGFloat height) {
-    uint8_t rgba[48 * 48 * 4] = {};
-    size_t side = DeskUIIconMask(name, 0x0d99ff, rgba, sizeof(rgba));
-    CGRect bounds = CGRectNull;
-    for (size_t y = 0; y < side; ++y) {
-        for (size_t x = 0; x < side; ++x) {
-            if (rgba[(y * side + x) * 4 + 3] >= 128) {
-                bounds = CGRectUnion(bounds, CGRectMake(x, y, 1, 1));
-            }
-        }
-    }
-    assert(bounds.size.width == width * 2 && bounds.size.height == height * 2);
+    assert(ink > side * 255 && clear);
+    return ink;
 }
 
 int main(void) {
@@ -41,19 +28,21 @@ int main(void) {
             [keys addObject:part];
         }
         assert(keys.count == 76);
-        checkInk(@"icon.16.plus", 12, 12);
-        checkInk(@"icon.24.star.small", 16, 15.5);
-        checkInk(@"icon.24.settings.small", 13, 14);
-        checkInk(@"icon.24.approved.checkmark", 14, 14);
-        checkInk(@"icon.24.pencil.small", 14, 14);
-        checkInk(@"icon.24.search.small", 13, 13);
-        checkInk(@"icon.24.comment.small", 12, 12);
-        checkInk(@"icon.24.bold", 9, 12);
-        checkInk(@"icon.24.italic", 8, 12);
-        checkInk(@"icon.24.strike-through-false", 14, 13);
-        checkInk(@"icon.24.codeSnippet", 16, 10);
-        checkInk(@"icon.24.number-list", 12, 11);
-        checkInk(@"icon.24.code-block.small", 12, 12);
+        NSData *json = [NSData dataWithContentsOfFile:@"Resources/Hugeicons.json"];
+        NSDictionary *catalog = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+        assert(catalog.count == DeskUIIconCatalog().count);
+        for (NSString *key in catalog) {
+            checkMask(key);
+            if ([key hasPrefix:@"icon."]) assert([keys containsObject:key]);
+        }
+        for (NSString *key in @[@"doc.text", @"star", @"pin", @"tray", @"person", @"checkmark.circle"]) {
+            assert(checkMask([key stringByAppendingString:@".fill"]) > checkMask(key));
+        }
+        assert(![DeskUIIconPNG(@"rectangle.stack") isEqual:DeskUIIconPNG(@"folder")]);
+        assert(DeskUIIconTemplate(@"rectangle.stack.badge.plus").isTemplate);
+        assert(DeskUIIconTemplate(@"unknown.icon") == nil);
+        uint8_t tiny[4] = {};
+        assert(!DeskUIIconMask(@"doc.text", 0, tiny, sizeof(tiny)));
         for (NSString *name in @[@"Inter-Regular", @"Inter-Medium", @"Inter-SemiBold"]) {
             NSString *path = [NSString stringWithFormat:@"Resources/Inter/%@.ttf", name];
             CGDataProviderRef file = CGDataProviderCreateWithFilename(path.fileSystemRepresentation);
@@ -65,6 +54,6 @@ int main(void) {
             CGFontRelease(font);
             CGDataProviderRelease(file);
         }
-        puts("UI3 assets passed (76 masks, 3 fonts)");
+        printf("Desk UI assets passed (%lu Hugeicons keys, 3 fonts)\n", (unsigned long)catalog.count);
     }
 }

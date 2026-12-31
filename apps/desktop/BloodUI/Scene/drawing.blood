@@ -14,7 +14,6 @@ priv struct Draw {
     color: u64
     text: str = ""
     symbol: str = ""
-    symbol_role: SymbolRole = .Row
     size: f64 = 0.0
     body: bool = false
     centered: bool = false

@@ -7,7 +7,6 @@ extern NSFont *HGCaptionFont(double size, uint64_t face);
 @implementation HGSymbols {
     UiMetal *_renderer;
     NSMutableDictionary<NSString *, NSNumber *> *_textures;
-    NSMutableDictionary<NSString *, NSNumber *> *_ui3;
     NSMutableDictionary<NSString *, NSNumber *> *_titles;
     NSMutableSet<NSString *> *_used;
 }
@@ -17,59 +16,26 @@ extern NSFont *HGCaptionFont(double size, uint64_t face);
     if (self) {
         _renderer = renderer;
         _textures = [NSMutableDictionary dictionary];
-        _ui3 = [NSMutableDictionary dictionary];
         _titles = [NSMutableDictionary dictionary];
         _used = [NSMutableSet set];
     }
     return self;
 }
 
-// At most 64 system symbols at 48x48. Keep their coverage only, so changing
-// appearance, accent or focus never invalidates a texture or recolors a file.
+// Only keys in the bundled catalog can allocate a texture. Tint at submission
+// so an appearance or focus change can reuse the same coverage.
 - (uint32_t)textureFor:(NSString *)name {
-    // The finite UI3 collection never consumes a slot in the system-symbol cache.
-    if ([name hasPrefix:@"icon."]) {
-        NSNumber *cached = _ui3[name];
-        if (cached) return cached.unsignedIntValue;
-        uint8_t pixels[48 * 48 * 4];
-        size_t side = DeskUIIconMask(name, 0xffffff, pixels, sizeof(pixels));
-        if (side) {
-            uint32_t id = ui_metal_upload_image(_renderer, 0, pixels, side * side * 4, (uint32_t)side, (uint32_t)side);
-            if (id) {
-                _ui3[name] = @(id);
-                return id;
-            }
-        }
-    }
     NSNumber *cached = _textures[name];
     if (cached) return cached.unsignedIntValue;
-    if (_textures.count >= 64) return 0;
-    NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
-    if (!image) image = [NSImage imageWithSystemSymbolName:@"questionmark.circle" accessibilityDescription:nil];
-    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPointSize:16
-                                                                                       weight:NSFontWeightMedium];
-    image = [image imageWithSymbolConfiguration:config] ?: image;
-    CGFloat length = MAX(image.size.width, image.size.height);
-    if (!(length > 0)) return 0;
-    enum { Side = 48 };
-    uint8_t pixels[Side * Side * 4] = {0};
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(pixels, Side, Side, 8, Side * 4, space,
-        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(space);
-    if (!ctx) return 0;
-    [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
-    CGFloat w = image.size.width * Side / length, h = image.size.height * Side / length;
-    [image drawInRect:NSMakeRect((Side-w)/2, (Side-h)/2, w, h) fromRect:NSZeroRect
-            operation:NSCompositingOperationSourceOver fraction:1];
-    [NSGraphicsContext restoreGraphicsState];
-    CGContextRelease(ctx);
-    for (size_t i = 0; i < sizeof(pixels); i += 4) pixels[i] = pixels[i+1] = pixels[i+2] = 255;
-    uint32_t texture = ui_metal_upload_image(_renderer, 0, pixels, sizeof(pixels), Side, Side);
+    uint8_t pixels[48 * 48 * 4];
+    size_t side = DeskUIIconMask(name, 0xffffff, pixels, sizeof(pixels));
+    if (!side) return 0;
+    uint32_t texture = ui_metal_upload_image(_renderer, 0, pixels, side * side * 4,
+                                              (uint32_t)side, (uint32_t)side);
     if (texture) _textures[name] = @(texture);
     return texture;
 }
+
 // Unlike a Latin italic face, the same shear on every Core Text run
 // also inclines Hangul. Blood supplies the fitted title and the clip.
 // Cache only visible 13pt tab masks. Each is at most 52 KiB at 2x.

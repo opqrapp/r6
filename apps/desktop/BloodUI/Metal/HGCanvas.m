@@ -279,11 +279,9 @@ void hg_os_symbol(uint64_t handle, double x, double y, double side, uint64_t rgb
     if (!name || c->pictures.instances.length >= 512 * sizeof(ImageInst)) return;
     uint32_t texture = [c->symbols textureFor:name];
     if (!texture) return;
-    // A fractional grid cell would filter the 2x UI3 mask across adjacent pixels.
-    if ([name hasPrefix:@"icon."]) {
-        x = round(x * c->pixelScale) / c->pixelScale;
-        y = round(y * c->pixelScale) / c->pixelScale;
-    }
+    // Snap the mask origin to avoid blurring small strokes between pixels.
+    x = round(x * c->pixelScale) / c->pixelScale;
+    y = round(y * c->pixelScale) / c->pixelScale;
     ImageInst instance = {
         .flags = floating ? HGOverlayFlags(&c->overlay, HGImage) : 0,
         .image = texture, .rect = {x, y, side, side}, .clip = c->clip,

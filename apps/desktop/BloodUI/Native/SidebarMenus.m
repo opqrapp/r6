@@ -1,3 +1,4 @@
+#import "../../../../packages/desktop-ui/Resources/DeskUIIconMask.h"
 #import "InputView.h"
 
 @implementation HGInputView (SidebarMenus)
@@ -36,7 +37,7 @@ void showSidebarMenu(HGInputView *view, NSString *payload) {
             item.representedObject = row;
         }
         NSString *symbol = row[@"symbol"];
-        if (symbol.length) item.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+        if (symbol.length) item.image = DeskUIIconTemplate(symbol);
         if (op == HGCut || op == HGPaste || op == HGCopy) {
             item.action = @selector(performEdit:);
             item.enabled = [view canEditExplorer:op];

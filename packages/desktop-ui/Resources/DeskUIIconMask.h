@@ -1,10 +1,24 @@
 #pragma once
 #import <AppKit/AppKit.h>
-#import "UI3Icons.h"
+#import "Hugeicons.h"
+
+static inline NSData *DeskUIIconPNG(NSString *name) {
+    NSString *png = DeskUIIconCatalog()[name];
+    return png ? [[NSData alloc] initWithBase64EncodedString:png options:0] : nil;
+}
+
+static inline NSImage *DeskUIIconTemplate(NSString *name) {
+    NSData *png = DeskUIIconPNG(name);
+    if (!png) return nil;
+    NSImage *image = [[NSImage alloc] initWithData:png];
+    image.size = NSMakeSize(16, 16);
+    image.template = YES;
+    return image;
+}
 
 // Both renderers accept straight-alpha RGBA8. Preserve the PNG's coverage,
 // including the transparent artboard margin and the holes in filled paths.
-static size_t DeskUIIconMask(NSString *name, uint32_t rgb, uint8_t *pixels, size_t capacity) {
+static inline size_t DeskUIIconMask(NSString *name, uint32_t rgb, uint8_t *pixels, size_t capacity) {
     NSData *data = DeskUIIconPNG(name);
     if (!data || !pixels) return 0;
     NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:data];

@@ -1,13 +1,42 @@
-# UI3 assets
+# Dotbeam and Desk UI assets
 
-The icons and pointers in UI3Icons.h and UI3Cursors.h are adapted from
-[UI3 – Figma’s UI Kit](https://www.figma.com/community/file/1486123838948777078/ui3-figmas-ui-kit)
-by Figma, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-The original 16 and 24 px icon frames were converted into tintable 2× alpha masks.
-The 32 px cursor frames were rendered at 2× with their outlines and shadows.
-The vertical resize pointer is a quarter-turn of the horizontal one.
-Hotspots were chosen from the visible shapes. Source node IDs accompany each image.
-These adaptations are independent of Figma.
+## Hugeicons Free
+
+[Hugeicons Stroke Rounded](https://hugeicons.com/) artwork from
+`@hugeicons/core-free-icons` 4.5.2 is rasterized as tintable masks.
+Dotbeam adapts the filled states from the free line drawings.
+To update the mapping, edit `Hugeicons.json` and run the following from this directory.
+
+```sh
+tools=$(mktemp -d)
+npm install --prefix "$tools" --ignore-scripts @hugeicons/core-free-icons@4.5.2 @resvg/resvg-js@2.6.2
+NODE_PATH="$tools/node_modules" node generate-icons.cjs
+```
+
+MIT License
+
+Copyright (c) 2025 Hugeicons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+## Inter
 
 [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) by the Inter Project Authors
 is distributed unmodified under the SIL Open Font License 1.1.
