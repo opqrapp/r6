@@ -10,6 +10,8 @@ priv struct AdminTarget {
 priv struct Administration {
     actions: Map<u64, AdminTarget> = Map.new<u64, AdminTarget>()
     worker: u64 = 0
+    refresh_after_worker: bool = false
+    creating_request: str = ""
     stage: str = ""
     requested_remote: str = ""
     query: Option<PanelRequest> = .None

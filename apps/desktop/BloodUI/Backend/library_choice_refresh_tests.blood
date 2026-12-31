@@ -1,0 +1,63 @@
+namespace outline
+
+priv fn pending_owner_workspace() -> AccountWorkspace {
+    AccountWorkspace { id: "remote", org: "org", name: "새 공간", migrate: false,
+                       role: .Some("owner"), published: false, manage: .Some(false) }
+}
+
+test "only the owner's first publication can add management without changing the grant" {
+    let pending = pending_owner_workspace()
+    let published = pending.clone()
+    published.published = true
+    published.manage = .Some(true)
+    assert same_workspace_grant(pending, published)
+    let b = Backend { available: [pending.clone()] }
+    assert creation_keeps_access(b, [published.clone()])
+    let changed = published.clone()
+    changed.manage = .Some(false)
+    assert !same_workspace_grant(published, changed) && !same_workspace_grant(changed, published)
+    changed.role = .Some("viewer")
+    assert !same_workspace_grant(pending, changed) && !creation_keeps_access(b, [changed.clone()])
+    changed = published.clone()
+    changed.org = "other"
+    assert !same_workspace_grant(pending, changed) && !creation_keeps_access(b, [changed.clone()])
+    b.available = [published.clone()]
+    assert !creation_keeps_access(b, []) && !creation_keeps_access(b, [pending])
+}
+
+test "a shared document cannot carry a preview across scope or key changes" {
+    let shared = pending_owner_workspace()
+    shared.role = .Some("viewer")
+    shared.published = true
+    shared.document = .Some("first")
+    shared.document_key = .Some("key")
+    let b = Backend { available: [shared.clone()] }
+    let next = shared.clone()
+    next.document = .Some("second")
+    assert !creation_keeps_access(b, [next.clone()])
+    next = shared.clone()
+    next.document_key = .Some("other")
+    assert !creation_keeps_access(b, [next])
+}
+
+test "only an allowed local owner copy can disappear and return during registration" {
+    let pending = pending_owner_workspace()
+    let published = pending.clone()
+    published.published = true
+    published.manage = .Some(true)
+    let local = Workspace { id: "copy", name: "새 공간", root: "local", db: 0,
+                            remote: "remote", org: "org", role: "owner" }
+    let b = Backend { spaces: [local], available: [pending.clone()] }
+    assert creation_keeps_access(b, [])
+    b.available = []
+    assert creation_keeps_access(b, [published.clone()])
+    b.spaces[0].role = "editor"
+    assert !creation_keeps_access(b, [published.clone()])
+    b.available = [pending.clone()]
+    assert !creation_keeps_access(b, [])
+    b.spaces[0].role = "owner"
+    let _ = b.library.denied.insert("remote")
+    assert !creation_keeps_access(b, [])
+    b.available = []
+    assert !creation_keeps_access(b, [published])
+}

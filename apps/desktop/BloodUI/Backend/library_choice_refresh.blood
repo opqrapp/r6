@@ -1,5 +1,41 @@
 namespace outline
 
+// The initial upload enables administration for the existing owner. The
+// document grant stays the same. A demotion always invalidates old handles.
+priv fn same_workspace_grant(old: AccountWorkspace, next: AccountWorkspace) -> bool {
+    if old.id != next.id || old.org != next.org || workspace_access(old) != workspace_access(next) ||
+       old.document_key != next.document_key || old.deleted != next.deleted { return false }
+    if old.manage == next.manage { return true }
+    !old.published && next.published && next.role == .Some("owner") &&
+        next.document.is_none() && next.manage == .Some(true)
+}
+
+// Before registration the list may omit local workspaces awaiting their
+// first upload, or include them for the first time. Only accept such a
+// difference for an existing local owner in the same organization.
+priv fn creation_keeps_access(b: Backend, list: Vec<AccountWorkspace>) -> bool {
+    let local = Map.new<str, str>()
+    for space in b.spaces {
+        if !space.recovery && !space.remote.is_empty() && !space.root.is_empty() &&
+           space.role == "owner" && space.grant.is_empty() && !b.library.denied.contains(space.remote) {
+            local.insert(space.remote.clone(), space.org.clone())
+        }
+    }
+    let positions = Map.new<str, u64>()
+    for i in 0..list.len() { positions.insert(list[i].id.clone(), i) }
+    for old in b.available {
+        if positions.remove(old.id) is .Some(i) {
+            if !same_workspace_grant(old, list[i]) || (old.published && !list[i].published) { return false }
+        } else if old.published || old.role != .Some("owner") || local.lookup(old.id) != .Some(old.org.clone()) {
+            return false
+        }
+    }
+    for i in positions.values_view() {
+        if list[i].role != .Some("owner") || local.lookup(list[i].id) != .Some(list[i].org.clone()) { return false }
+    }
+    true
+}
+
 // A single workspace response cannot clear a previous denial or establish
 // the other grants of an organization awaiting a complete list.
 priv fn cache_remote(mut b: Backend, remote: AccountWorkspace)
@@ -10,7 +46,7 @@ priv fn cache_remote(mut b: Backend, remote: AccountWorkspace)
     for item in b.available {
         if item.id != remote.id { continue }
         if item.org != remote.org { fail revision_conflict() }
-        changed = workspace_access(item) != grant || item.manage != remote.manage
+        changed = !same_workspace_grant(item, remote)
         break
     }
     let different_scope = for copy in b.library.copies {

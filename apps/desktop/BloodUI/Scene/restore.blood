@@ -1,14 +1,52 @@
 namespace outline
 
-priv fn resume_panes(mut app: Editor, opened: Vec<u64>, snapshot: PaneArchive) needs { Store } {
+priv fn resume_panes(mut app: Editor, saved: Vec<u64>, archive: PaneArchive, tabs: Vec<SavedWorkspaceTab> = []) needs { Store } {
     // The stored layout joins every window for the next launch. A window still
     // open may hold its tab IDs or show its tabs, so only a lone window takes it.
-    if opened.is_empty() || opened.len() > 128 || !app.windows.is_empty() { return }
-    for id in opened {
+    if saved.is_empty() || saved.len() > 128 || !app.windows.is_empty() || !valid_pane_tree(archive) { return }
+    let opened = saved.clone()
+    let snapshot = archive.clone()
+    let revisions = Map.new<u64,i64>()
+    let waiting = Vec.new<PendingWorkspaceTab>()
+    for tab in tabs {
+        if tab.slot >= opened.len() { continue }
+        let id = opened[tab.slot]
         if id == 0 { continue }
-        if entry_index(app.shell.catalog, id).is_none() || !load_buffer(mut app, id, false) { return }
+        if !revisions.contains(id) {
+            let result = resume_workspace_tab(mut app, id, tab)
+            if result is .Loaded(revision) { revisions.insert(id, revision) }
+            if result is .Pending && pending_workspace_tab(snapshot, id, tab) is .Some(pending) {
+                waiting.push(move pending)
+            }
+        }
+        if !revisions.contains(id) { opened[tab.slot] = 0 }
+        else if revisions.lookup(id) != .Some(tab.revision) && snapshot.locations is .Some(records) {
+            let kept = Vec.new<PaneLocation>()
+            for record in records { if record.slot != tab.slot { kept.push(record.clone()) } }
+            snapshot.locations = .Some(move kept)
+        }
     }
-    if !restore_panes(mut app.shell, opened, snapshot) { return }
+    for i in 0..opened.len() {
+        let id = opened[i]
+        if id == 0 { continue }
+        if entry_index(app.shell.catalog, id).is_none() || !load_buffer(mut app, id, false) { opened[i] = 0 }
+    }
+    if !restore_panes(mut app.shell, opened, snapshot) {
+        if !waiting.is_empty() && waiting.len() == opened.len() {
+            app.shell.pendingTabs = move waiting
+        }
+        return
+    }
+    app.shell.pendingTabs = move waiting
+    // Missing local documents can move selection to an inactive package.
+    // Keep the current binding until a deliberate tab selection follows it.
+    if other_space(app.shell, app.shell.catalog.selected) {
+        let local = for id in opened {
+            if id != 0 && !other_space(app.shell, id) { break local_tab(app.shell, id) }
+        } else { 0u64 }
+        if local != 0 { let _ = select_tab(mut app.shell, local) }
+        else { let _ = show_empty_workspace(mut app.shell, true) }
+    }
     restore_locations(mut app, opened, snapshot)
     restore_parked_tabs(mut app, snapshot)
 }

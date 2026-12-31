@@ -135,7 +135,10 @@ priv fn advance_sync(mut b: Backend, space: Workspace, mut job: SyncJob)
     } else {
         let .Some(payload) = worker_collect(job.key, false)? else { return }
         let .Ok(report) = try std.json.decode<SyncReport>(payload) else { fail worker_error() }
-        if report.received { b.changed = true }
+        if report.received {
+            b.changed = true
+            let _ = b.preview_changes.insert(space.key)
+        }
         sync_result(mut job, report)
         if report.error is .Some(issue) && (issue.code == 401 || issue.code == 403 || issue.code == 404) {
             if issue.code != 401 { b.revoked = space.key }

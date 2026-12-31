@@ -7,6 +7,11 @@ priv struct PreviewRead {
     job: u64
     space: u64
     revision: u64
+    snapshot: u64 = 0
+    verify_after_switch: bool = false
+    metadata_only: bool = false
+    local_guide: Option<bool> = .None
+    welcome: bool = false
     result: Option<SpacePreview> = .None
     captured: Map<u64, WorkspaceEntry> = Map.new<u64, WorkspaceEntry>()
 }
@@ -27,12 +32,12 @@ priv fn preview_download(api: AccountAPI, profile: AccountProfile, remote: Accou
     snapshot.entries
 }
 
-priv fn preview_local(space: Workspace, api: AccountAPI) -> Vec<WorkspaceEntry>
+priv fn preview_reader(space: Workspace, api: AccountAPI) -> Workspace
     needs { SQLite, Disk, RankEntropy } fails { Issue } {
     let reader = open_package(space.root, false, true)?
-    defer close_package(reader)
+    errdefer close_package(reader)
     db_exec(reader.db, "BEGIN")?
-    defer db_rollback(reader.db)
+    errdefer db_rollback(reader.db)
     if reader.id != space.id { fail revision_conflict() }
     if !space.remote.is_empty() {
         reader.server = api.server.clone()
@@ -42,28 +47,79 @@ priv fn preview_local(space: Workspace, api: AccountAPI) -> Vec<WorkspaceEntry>
         reader.local_only = api.local
         check_copy(reader, api.user)?
     }
+    move reader
+}
+
+priv fn preview_local(space: Workspace, api: AccountAPI) -> Vec<WorkspaceEntry>
+    needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let reader = preview_reader(space, api)?
+    defer close_package(reader)
+    defer db_rollback(reader.db)
     attach_personal(mut reader, false, true)?
     db_explorer_entries(reader)?
 }
 
-priv fn reset_backend_previews(mut b: Backend) needs { Workers } {
-    for pair in b.previews.entries() { if pair.1.job != 0 { worker_cancel(pair.1.job) } }
+priv fn reset_backend_previews(mut b: Backend) needs { Workers, SQLite, Disk } {
+    for page in b.previews.values_view() { if page.job != 0 { worker_cancel(page.job) } }
     b.previews = Map.new<str, PreviewRead>()
+    release_unused_previews(mut b)
 }
 
-priv fn finish_preview_read(mut b: Backend, space: Workspace, mut job: PreviewRead, move entries: Vec<WorkspaceEntry>)
+priv fn finish_preview_read(mut b: Backend, space: Workspace, mut job: PreviewRead, move entries: Vec<WorkspaceEntry>, recheck: bool = false)
     needs { Defaults } fails { Issue } {
     if entries.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
+    // Replace the whole capture so removed handles cannot survive a refresh.
+    job.snapshot = 0
+    job.captured = Map.with_capacity<u64, WorkspaceEntry>(entries.len())
     for item in entries {
         let id = handle_for(mut b, space.key, item.id)
         job.captured.insert(id, item.clone())
     }
-    let (result, _) = explorer_items(mut b, space, move entries)
-    job.result = .Some(SpacePreview { entries: result })
+    let (result, welcome) = explorer_items(mut b, space, move entries)
+    job.welcome = welcome
+    job.local_guide = if space.root.is_empty() { .None } else { .Some(space.default_space && !space.recovery) }
+    job.result = .Some(SpacePreview { snapshotID: issue_id(mut b), entries: result, recheck })
 }
 
-priv fn sidebar_preview(mut b: Backend, op: StoreOp, key: u64, window: u64) -> str
+priv fn accept_preview_reply(mut b: Backend, space: Workspace, mut job: PreviewRead, reply: LibraryReply, hint: str = "")
     needs { Workers, SQLite, Disk, RankEntropy, Defaults, AuthHost } fails { Issue } {
+    let recheck = space.root.is_empty()
+    if reply.error is .Some(error) {
+        library_access_error(mut b, space.remote, reply)?
+        if !retry_transport(error.code) || job.result.is_none() || (!space.root.is_empty() && !local_preview_owner(b, space)) {
+            fail error.clone()
+        }
+        recheck = true
+    } else {
+        let .Some(remote) = reply.choice else { fail invalid_entry() }
+        if remote.org != space.org || remote.id != space.remote || (remote.document.clone() ?? "") != space.grant ||
+           (remote.role.clone() ?? "") != space.role || remote.deleted == .Some(true) {
+            fail revision_conflict()
+        }
+        if !space.root.is_empty() { recheck = !sync_verified_preview(mut b, space)? }
+    }
+    if job.metadata_only && b.spaces[space_index(b, space.key)?].db == 0 {
+        // Validate the package identity again, without reading and sorting all rows twice.
+        let reader = preview_reader(space, b.api)?
+        db_rollback(reader.db)
+        close_package(reader)
+    } else if !job.metadata_only && !(space.root.is_empty() && reply.error.is_some()) {
+        let current = b.spaces[space_index(b, space.key)?].clone()
+        if current.db != 0 { preview_from_catalog(mut b, current, mut job, hint, false)? }
+        else {
+            let entries = if current.root.is_empty() { reply.preview.clone() } else { preview_local(current, b.api)? }
+            finish_preview_read(mut b, current, mut job, move entries)?
+        }
+    }
+    job.metadata_only = false
+    let .Some(page) = std.mem.replace(mut job.result, .None) else { fail invalid_entry() }
+    page.recheck = recheck
+    job.result = .Some(move page)
+}
+
+priv fn sidebar_preview(mut b: Backend, op: StoreOp, key: u64, window: u64, hint: str = "") -> str
+    needs { Workers, SQLite, Disk, RankEntropy, Defaults, AuthHost } fails { Issue } {
+    defer release_unused_previews(mut b)
     let scope = "$window:$key"
     if op == .CancelSpacePreview && key == 0 {
         // Key zero closes every preview this window opened, including a closed window's.
@@ -78,49 +134,71 @@ priv fn sidebar_preview(mut b: Backend, op: StoreOp, key: u64, window: u64) -> s
         if b.previews.remove(scope) is .Some(old) && old.job != 0 { worker_cancel(old.job) }
         if op == .CancelSpacePreview { return "" }
     }
+    let job = if op == .StartSpacePreview {
+        PreviewRead { job: 0, space: key, revision: b.access_revision }
+    } else {
+        let .Some(prior) = b.previews.remove(scope) else { fail invalid_entry() }
+        move prior
+    }
+    errdefer { if job.job != 0 { worker_cancel(job.job) } }
+    if job.revision != b.access_revision { fail revision_conflict() }
     let space = b.spaces[space_index(b, key)?].clone()
     if space.key == b.active || space.recovery { fail invalid_entry() }
+    if b.library.denied.contains(space.remote) || b.library.pending_roles.contains(space.org) { fail lost_org_issue() }
     org_check(b, space)?
     // Without a workspace the window is bound by its chosen organization alone. Recheck the membership.
     if b.active == 0 && org_scoped(b) && org_member(b.profile, space.org).is_none() { fail lost_org_issue() }
-    if op == .StartSpacePreview {
+    // Polling a completed preview rechecks it after a switch. RetainOpen may
+    // have closed the local package since the window captured its rows.
+    if job.job == 0 {
         if space.remote.is_empty() { fail Issue { message: "등록 대기 중 · 메뉴에서 다시 시도하세요." } }
-        let job = PreviewRead { job: 0, space: key, revision: b.access_revision }
-        if b.offline || space.db != 0 {
+        let owner = space.db == 0 && !space.root.is_empty() && local_preview_owner(b, space)
+        let verify = !b.offline && (job.verify_after_switch || (space.db == 0 && !(owner && b.api.local)))
+        job.verify_after_switch = false
+        job.metadata_only = verify && owner && op == .StartSpacePreview
+        if b.offline && space.root.is_empty() && job.result.is_some() {
+            // Keep the last authorized remote snapshot until the account reconnects.
+            let .Some(page) = std.mem.replace(mut job.result, .None) else { fail invalid_entry() }
+            page.recheck = true
+            job.result = .Some(move page)
+        } else if !verify || job.metadata_only {
             if space.root.is_empty() { fail Issue { message: "이 Mac에서 열 수 있는 사본이 없습니다." } }
-            let entries = if space.db == 0 { preview_local(space, b.api)? } else { db_explorer_entries(space)? }
-            finish_preview_read(mut b, space, mut job, move entries)?
-        } else {
+            let recheck = !space.local_only && (b.offline || (space.db != 0 && !sync_verified_preview(mut b, space)?))
+            if space.db != 0 { preview_from_catalog(mut b, space, mut job, hint, recheck)? }
+            else {
+                let entries = preview_local(space, b.api)?
+                finish_preview_read(mut b, space, mut job, move entries, recheck)?
+            }
+        }
+        if verify {
             let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "preview",
                                      id: space.remote.clone(), path: space.root.clone() }
             job.job = start_library_worker(mut b, task)?
         }
-        b.previews.insert(scope.clone(), move job)
-    }
-    let .Some(job) = b.previews.remove(scope) else { fail invalid_entry() }
-    if job.revision != b.access_revision { worker_cancel(job.job); fail revision_conflict() }
-    if job.job != 0 && library_reply(job.job)? is .Some(reply) {
+    } else if library_reply(job.job)? is .Some(reply) {
         job.job = 0
-        if reply.error is .Some(error) {
-            library_access_error(mut b, space.remote, reply)?
-            fail error.clone()
-        }
-        let .Some(remote) = reply.choice else { fail invalid_entry() }
-        if remote.org != space.org || remote.id != space.remote || (remote.document.clone() ?? "") != space.grant {
-            fail revision_conflict()
-        }
-        let entries = if space.root.is_empty() { reply.preview.clone() } else { preview_local(space, b.api)? }
-        finish_preview_read(mut b, space, mut job, move entries)?
+        accept_preview_reply(mut b, space, mut job, reply, hint)?
     }
-    let data = if job.result is .Some(result) { std.json.encode(result) }
-               else { std.json.encode(SpacePreview { pending: true }) }
+    let data = if (job.job == 0 || op == .StartSpacePreview) && job.result is .Some(result) {
+        if job.job == 0 { std.json.encode(result) }
+        else { std.json.encode(SpacePreview { snapshotID: result.snapshotID, refreshing: true, entries: result.entries.clone() }) }
+    } else { std.json.encode(SpacePreview { pending: true }) }
     b.previews.insert(scope, move job)
     data
 }
 
 priv fn preview_snapshot(b: Backend, space: u64, window: u64, handle: u64) -> WorkspaceEntry fails { Issue } {
     let .Some(job) = b.previews.get_view("$window:$space") else { fail revision_conflict() }
-    if job.space != space || job.revision != b.access_revision || job.job != 0 { fail revision_conflict() }
+    // A refresh leaves the displayed snapshot usable. Each action still
+    // compares the clicked item with the current store and checks access.
+    if job.space != space || job.revision != b.access_revision || job.result.is_none() { fail revision_conflict() }
+    if job.snapshot != 0 {
+        if space_for(b, handle) != space { fail revision_conflict() }
+        let .Some(cache) = b.catalogs.get_view(space) else { fail revision_conflict() }
+        if cache.snapshot != job.snapshot { fail revision_conflict() }
+        let .Some(item) = cache.index.lookup(uuid_for(b, handle)) else { fail revision_conflict() }
+        return item
+    }
     let .Some(old) = job.captured.lookup(handle) else { fail revision_conflict() }
     if space_for(b, handle) != space || old.id != uuid_for(b, handle) { fail revision_conflict() }
     old

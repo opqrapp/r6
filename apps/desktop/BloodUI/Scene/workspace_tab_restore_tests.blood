@@ -1,0 +1,91 @@
+namespace outline
+
+priv fn reply_workspace_tab(tab: SavedWorkspaceTab, revision: i64) needs { StoreScript } {
+    expect_store(.OpenDocument, 71, .RestoreTab, std.json.encode(tab))
+    let entry = Entry { id: 71, parent: u64.MAX, name: "회의록 · 팀", kind: 1 }
+    let header = std.json.encode(RestoredWorkspaceTab { entry, revision })
+    let body = document_data(ready_input("기록"))
+    reply_store("$header\n$body")
+    expect_store(.AttachmentLabels, 71, .None, "")
+}
+
+test "workspace tab restoration skips missing grants and checks each saved revision" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for revision in [1i64, 2] {
+            let app = empty_editor()
+            app.shell = shell_fixture()
+            app.docs.push(Buffer { id: 2, input: ready_input("계획") })
+            let s = shell_fixture()
+            s.catalog.entries.push(Entry { id: 71, parent: u64.MAX, kind: 1, name: "회의록 · 팀" })
+            s.catalog.entries.push(Entry { id: 72, parent: u64.MAX, kind: 1, name: "사라진 문서" })
+            assert open_tab(mut s, 71, s.active, false)
+            let tab = current_tab(s)
+            assert open_tab(mut s, 72, s.active, false)
+            assert select_tab(mut s, local_tab(s, 2))
+            let (opened, state) = archive_panes(s)
+            let .Some(layout) = state else { assert false; return }
+            layout.locations = .Some([PaneLocation { slot: 1, tab, caret: 1, offset: 12.0 }])
+            let first = SavedWorkspaceTab { slot: 1, document: "a", owner: "team", revision: 1 }
+            let lost = SavedWorkspaceTab { slot: 2, document: "b", owner: "lost", revision: 1 }
+            reply_workspace_tab(first, revision)
+            expect_store(.OpenDocument, 72, .RestoreTab, std.json.encode(lost))
+            resume_panes(mut app, opened, layout, [first, lost])
+            assert app.shell.catalog.selected == 2 && tab_count(app.shell) == 2
+            assert local_tab(app.shell, 71) == tab && other_space(app.shell, 71)
+            assert local_tab(app.shell, 72) == 0 && buffer_index(app, 72).is_none()
+            assert app.views.is_empty() == (revision != 1) && StoreScript.finish() == 0
+        }
+    }
+}
+
+test "workspace tab restoration waits for the grant without changing the current selection" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.shell = shell_fixture()
+        app.docs.push(Buffer { id: 2, input: ready_input("계획") })
+        let s = shell_fixture()
+        s.catalog.entries.push(Entry { id: 71, parent: u64.MAX, kind: 1, name: "회의록 · 팀" })
+        s.catalog.entries.push(Entry { id: 72, parent: u64.MAX, kind: 1, name: "사라진 문서" })
+        assert open_tab(mut s, 71, s.active, false)
+        assert select_tab(mut s, local_tab(s, 2))
+        let (opened, state) = archive_panes(s)
+        let .Some(layout) = state else { assert false; return }
+        let tab = SavedWorkspaceTab { slot: 1, document: "a", owner: "team", revision: 1 }
+        expect_store(.OpenDocument, 71, .RestoreTab, std.json.encode(tab))
+        reply_store("pending")
+        resume_panes(mut app, opened, layout, [tab.clone()])
+        assert app.shell.pendingTabs.len() == 1 && tab_count(app.shell) == 1
+        assert open_tab(mut app.shell, 3, app.shell.active, false)
+        let (saved, snapshot) = archive_windows(app)
+        assert saved == [2u64, 71, 3] && snapshot.is_some() && tab_count(app.shell) == 2
+        reply_workspace_tab(tab, 1)
+        retry_workspace_tabs(mut app)
+        assert app.shell.catalog.selected == 3 && app.shell.pendingTabs.is_empty()
+        assert tab_count(app.shell) == 3 && app.shell.panes[0].tabs[1].document == 71
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "workspace tab restoration on relogin respects the limit across windows and stashes" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let (app, _) = resume_fixture()
+        let tab = SavedWorkspaceTab { slot: 1, document: "a", owner: "team", revision: 1 }
+        let waiting = PendingWorkspaceTab { id: 71, pane: app.shell.active, index: 1, tab: tab.clone() }
+        app.shell.pendingTabs = [waiting.clone(), waiting.clone()]
+        let before = all_tabs(app)
+        for _ in before..127u64 { assert open_tab(mut app.shell, 3, app.shell.active, true) }
+        let data = std.json.encode(app.shell.catalog.clone())
+        reply_workspace_tab(tab, 1)
+        assert resume_session(mut app, data) == .Some(true)
+        assert all_tabs(app) == 128 && resume_ids_unique(app) && local_tab(app.shell, 71) != 0
+        assert app.shell.catalog.selected == 3 && app.shell.pendingTabs.is_empty()
+        app.shell.pendingTabs = [waiting]
+        let (saved, _) = archive_windows(app)
+        let matches = 0u64
+        for document in saved { if document == 71 { matches += 1 } }
+        assert matches == 1 && StoreScript.finish() == 0
+    }
+}

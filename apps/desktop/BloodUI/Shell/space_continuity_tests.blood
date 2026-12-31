@@ -1,0 +1,104 @@
+namespace outline
+
+priv fn continuity_tree() -> Shell {
+    let s = tree_shell_fixture()
+    assert toggle_space(mut s, 12)
+    let page = SpacePreview { entries: s.catalog.entries.clone() }
+    s.spaceTree.previews.insert(12, move page)
+    s
+}
+
+test "a workspace switch transfers nested disclosures both ways with independent equal IDs" {
+    let s = continuity_tree()
+    s.catalog.entries.push(Entry { id: 6, parent: 1, name: "하위", kind: 2 })
+    s.collapsed = [1]
+    let first = s.catalog.clone()
+    let second = s.catalog.clone()
+    second.activeSpace = 12
+    second.entries.push(Entry { id: 7, parent: 0, name: "새 컬렉션", kind: 2 })
+    assert toggle_space_folder(mut s, 12, 1)
+    handoff_space_tree(mut s, second)
+    s.catalog = move second
+    assert space_open(s, 11) && space_open(s, 12)
+    assert !space_folder_open(s, 11, 1) && space_folder_open(s, 11, 6)
+    assert space_folder_open(s, 12, 1) && !space_folder_open(s, 12, 6)
+    assert !space_folder_open(s, 12, 7)
+    s.collapsed = [7]
+    handoff_space_tree(mut s, first)
+    s.catalog = move first
+    assert s.collapsed == [1] && space_folder_open(s, 11, 6)
+    assert space_folder_open(s, 12, 6) && !space_folder_open(s, 12, 7)
+}
+
+test "a folded workspace stays folded and a tab of another space never opens an empty one" {
+    let s = tree_shell_fixture()
+    let next = s.catalog.clone()
+    next.activeSpace = 12
+    assert toggle_space(mut s, 11)
+    handoff_space_tree(mut s, next)
+    s.catalog = next.clone()
+    assert !space_open(s, 11)
+    s.catalog.entries = [Entry { id: 2, parent: u64.MAX, name: "다른 공간", kind: 1 }]
+    next.activeSpace = 11
+    handoff_space_tree(mut s, next)
+    s.catalog = move next
+    assert !space_open(s, 12) && !space_open(s, 11)
+    assert toggle_space(mut s, 11)
+    let other = s.catalog.clone()
+    other.activeSpace = 12
+    s.catalog.entries.clear()
+    handoff_space_tree(mut s, other)
+    s.catalog = move other
+    assert space_open(s, 11)
+}
+
+test "a disclosed folder in a tabless workspace keeps its contents on screen" {
+    let s = tree_shell_fixture()
+    s.catalog.entries = [Entry { id: 1, parent: 0, name: "기록", kind: 2 },
+                         Entry { id: 4, parent: 1, name: "사진.png", kind: 3 }]
+    s.panes[0].tabs.clear()
+    let next = s.catalog.clone()
+    next.activeSpace = 12
+    handoff_space_tree(mut s, next)
+    s.catalog = move next
+    assert space_open(s, 11) && space_folder_open(s, 11, 1)
+}
+
+test "normal and pinned offsets follow their own top rows through insertions and removal" {
+    let s = continuity_tree()
+    assert space_rows(s).len() == 9
+    s.dock_offsets[1] = 7
+    s.explorer_offset = 2
+    let before = capture_tree_scroll(s)
+    s.catalog.entries.push(Entry { id: 9, parent: 0, name: "추가", kind: 1 })
+    restore_tree_scroll(mut s, before)
+    assert s.dock_offsets[1] == 8 && s.explorer_offset == 2
+    let added = capture_tree_scroll(s)
+    s.collapsed = [1]
+    restore_tree_scroll(mut s, added)
+    assert s.dock_offsets[1] == 6 && s.explorer_offset == 2
+}
+
+test "a clicked preview remains at its visible position when promoted to the active catalog" {
+    let s = continuity_tree()
+    s.pinned = true
+    s.explorer_offset = 5
+    preview_select(mut s, 12, 3, 0)
+    let anchor = capture_tree_scroll(s, 110.0)
+    let next = s.catalog.clone()
+    next.activeSpace = 12
+    next.entries = [
+        Entry { id: 1, parent: 0, name: "기록", kind: 2 },
+        Entry { id: 9, parent: 0, name: "추가", kind: 1 },
+        Entry { id: 3, parent: 0, name: "읽을 책", kind: 1 }
+    ]
+    let previous = SpacePreview { entries: s.catalog.entries.clone() }
+    handoff_space_tree(mut s, next)
+    s.catalog = move next
+    s.spaceTree.previews.insert(11, move previous)
+    clear_preview_selection(mut s)
+    restore_tree_scroll(mut s, anchor)
+    assert s.explorer_offset == 6 && s.dock_offsets[1] == 0
+    let item = space_rows(s)[s.explorer_offset + 2]
+    assert item.op == .Idle && s.catalog.entries[item.index].id == 3
+}

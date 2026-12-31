@@ -102,12 +102,19 @@ int64_t dp_worker_collect(uint64_t key, bool wait, uint8_t *bytes, size_t capaci
 
 // Notify only after the group completes so the main thread can collect
 // immediately. A cancelled request must not wake a new owner of the key.
-void dp_worker_notify_find(uint64_t key, uint64_t window, uint64_t ticket) {
+static void notifyWhenReady(uint64_t key, NSNotificationName name, NSDictionary *info) {
     DPJob *job = jobFor(key);
     if (!job) return;
     dispatch_group_notify(job.group, dispatch_get_main_queue(), ^{
         if (jobFor(key) != job) return;
-        [NSNotificationCenter.defaultCenter postNotificationName:@"R6DesktopFindReady" object:nil
-                                                      userInfo:@{@"window": @(window), @"ticket": @(ticket)}];
+        [NSNotificationCenter.defaultCenter postNotificationName:name object:nil userInfo:info];
     });
+}
+
+void dp_worker_notify_find(uint64_t key, uint64_t window, uint64_t ticket) {
+    notifyWhenReady(key, @"R6DesktopFindReady", @{@"window": @(window), @"ticket": @(ticket)});
+}
+
+void dp_worker_notify_workspace(uint64_t key, uint64_t window, uint64_t document) {
+    notifyWhenReady(key, @"R6DesktopWorkspaceReady", @{@"window": @(window), @"document": @(document)});
 }

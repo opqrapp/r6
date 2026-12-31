@@ -1,0 +1,201 @@
+namespace outline
+
+// The wire uses session handles. Both the active space and previews describe
+// open folders, including descendants hidden behind a closed parent.
+@derive(std.Json)
+priv struct ExplorerPreferenceSpace {
+    id: u64
+    open: bool
+    folders: Vec<u64>
+}
+
+@derive(std.Json)
+priv struct ExplorerPreferences {
+    spaces: Vec<ExplorerPreferenceSpace>
+    normal: TreeScrollPoint
+    pinned: TreeScrollPoint
+    isPinned: bool = false
+    awaitingCatalog: bool = false
+    awaitingNormal: bool = false
+    awaitingPinned: bool = false
+}
+
+@derive(std.Json)
+priv struct SavedExplorerSpace {
+    id: str
+    open: bool
+    folders: Vec<str>
+}
+
+@derive(std.Json)
+priv struct SavedExplorerRow { space: str, item: str, distance: u64 }
+
+@derive(std.Json)
+priv struct SavedExplorerPoint {
+    offset: u64
+    primary: Option<SavedExplorerRow>
+    fallback: Option<SavedExplorerRow>
+}
+
+@derive(std.Json)
+priv struct SavedExplorer {
+    spaces: Vec<SavedExplorerSpace>
+    normal: SavedExplorerPoint
+    pinned: SavedExplorerPoint
+    isPinned: bool
+}
+
+priv fn explorer_setting_key(b: Backend, active: Workspace) -> Option<str> {
+    if active.recovery || b.library.pending_roles.contains(active.org) ||
+       b.library.denied.contains(active.remote) { return .None }
+    if org_scoped(b) {
+        if org_member(b.profile, active.org).is_none() { return .None }
+        let scope = sha_hex(std.bytes.of_str(active.org))
+        return .Some("${org_choice_key(b)}.explorer.$scope")
+    }
+    if !b.api.user.is_empty() || !active.org.is_empty() || !b.profile.organizations.is_empty() ||
+       active.id.is_empty() { return .None }
+    .Some("r6.blood.explorer.local.${active.id}")
+}
+
+// A remote choice may gain a local copy between launches. Its identity
+// remains the same unless its restricted document grant changes.
+priv fn explorer_space_ids(b: Backend, active: Workspace) -> Map<u64, str> {
+    let ids = Map.new<u64, str>()
+    if !org_scoped(b) {
+        ids.insert(0, active.id.clone())
+        return ids
+    }
+    for space in b.spaces {
+        if space.org != active.org || space.recovery || b.library.denied.contains(space.remote) { continue }
+        let id = if space.remote.is_empty() { "local:${space.id}" } else { "remote:${space.remote}" }
+        ids.insert(space.key, sha_hex(std.bytes.of_str("$id\0${space.grant}")))
+    }
+    ids
+}
+
+priv fn explorer_owner(b: Backend, space: u64) -> u64 {
+    if space == 0 { b.active } else { space }
+}
+
+priv fn save_explorer_row(b: Backend, ids: Map<u64, str>, anchor: Option<TreeScrollRow>) -> Option<SavedExplorerRow> {
+    let .Some(row) = anchor else { return .None }
+    let space = ids.lookup(row.space)?
+    let item = ""
+    if row.item != 0 {
+        if space_for(b, row.item) != explorer_owner(b, row.space) { return .None }
+        item = b.uuids.lookup(row.item)?
+    }
+    .Some(SavedExplorerRow { space, item, distance: row.distance })
+}
+
+priv fn save_explorer_point(b: Backend, ids: Map<u64, str>, point: TreeScrollPoint) -> SavedExplorerPoint {
+    SavedExplorerPoint { offset: point.offset, primary: save_explorer_row(b, ids, point.primary),
+                         fallback: save_explorer_row(b, ids, point.fallback) }
+}
+
+priv fn encode_explorer(b: Backend, active: Workspace, tree: ExplorerPreferences, previous: str = "") -> str {
+    let ids = explorer_space_ids(b, active)
+    let spaces = Vec.new<SavedExplorerSpace>()
+    let seen = Set.new<u64>()
+    for space in tree.spaces {
+        let .Some(id) = ids.lookup(space.id) else { continue }
+        if !seen.insert(space.id) { continue }
+        let folders = Vec.new<str>()
+        for handle in space.folders {
+            if space_for(b, handle) != explorer_owner(b, space.id) { continue }
+            if b.uuids.lookup(handle) is .Some(folder) { folders.push(move folder) }
+        }
+        spaces.push(SavedExplorerSpace { id, open: space.open, folders })
+    }
+    if spaces.is_empty() { return "" }
+    let normal = save_explorer_point(b, ids, tree.normal)
+    let pinned = save_explorer_point(b, ids, tree.pinned)
+    // Saving a tab or quitting before the server replies must not discard
+    // the undisplayed part of this organization's last tree.
+    if tree.awaitingCatalog && (try std.json.decode<SavedExplorer>(previous)) is .Ok(old) {
+        let current = Map.new<str, SavedExplorerSpace>()
+        for space in spaces { current.insert(space.id.clone(), space.clone()) }
+        let merged = Vec.new<SavedExplorerSpace>()
+        for saved in old.spaces { merged.push(current.remove(saved.id) ?? saved.clone()) }
+        for space in spaces {
+            if current.contains(space.id) { merged.push(space.clone()) }
+        }
+        spaces = move merged
+        if tree.awaitingNormal { normal = old.normal.clone() }
+        if tree.awaitingPinned { pinned = old.pinned.clone() }
+    }
+    std.json.encode(SavedExplorer { spaces, normal, pinned, isPinned: tree.isPinned })
+}
+
+priv fn save_explorer_preferences(b: Backend, active: Workspace, value: std.json.Value)
+    needs { Defaults } fails { Issue } {
+    let .Some(key) = explorer_setting_key(b, active) else { return }
+    let .Ok(tree) = try std.json.decode<ExplorerPreferences>(value.encode()) else { return }
+    let previous = if tree.awaitingCatalog { setting_read(b.suite, key) } else { "" }
+    let data = encode_explorer(b, active, tree, previous)
+    if data.is_empty() || data.len() > 0x1000000 { return }
+    setting_write(b.suite, key, data, true)?
+    // Only an explicit organization choice may change the startup organization.
+    if active.remote.is_empty() || !org_scoped(b) { return }
+    if org_saved(b) is .Some(choice) {
+        if choice.organization == active.org && choice.workspace != active.remote {
+            org_remember(b, active.org, active.remote)?
+        }
+    } else if active.org == b.profile.personal {
+        setting_write(b.suite, personal_workspace_key(b), active.remote, true)?
+    }
+}
+
+priv fn load_explorer_row(mut b: Backend, keys: Map<str, u64>, anchor: Option<SavedExplorerRow>) -> Option<TreeScrollRow> {
+    let .Some(row) = anchor else { return .None }
+    let space = keys.lookup(row.space)?
+    let owner = explorer_owner(b, space)
+    let item = if row.item.is_empty() { 0u64 } else { handle_for(mut b, owner, row.item) }
+    .Some(TreeScrollRow { space, item, distance: row.distance })
+}
+
+priv fn load_explorer_point(mut b: Backend, keys: Map<str, u64>, point: SavedExplorerPoint) -> TreeScrollPoint {
+    let primary = load_explorer_row(mut b, keys, point.primary)
+    let fallback = load_explorer_row(mut b, keys, point.fallback)
+    TreeScrollPoint { offset: point.offset, primary, fallback }
+}
+
+// Reserve handles only. The catalog and fresh preview reads still determine
+// which rows exist and can be displayed, without opening other stores here.
+priv fn decode_explorer(mut b: Backend, active: Workspace, data: str) -> Option<ExplorerPreferences> {
+    let .Ok(tree) = try std.json.decode<SavedExplorer>(data) else { return .None }
+    let ids = explorer_space_ids(b, active)
+    let keys = Map.new<str, u64>()
+    for key in ids.keys_view() {
+        if ids.lookup(key) is .Some(id) { keys.insert(move id, key) }
+    }
+    let spaces = Vec.new<ExplorerPreferenceSpace>()
+    let seen = Set.new<u64>()
+    for space in tree.spaces {
+        let .Some(id) = keys.lookup(space.id) else { continue }
+        if !seen.insert(id) { continue }
+        let owner = explorer_owner(b, id)
+        let folders = Vec.new<u64>()
+        for folder in space.folders {
+            if !folder.is_empty() { folders.push(handle_for(mut b, owner, folder)) }
+        }
+        spaces.push(ExplorerPreferenceSpace { id, open: space.open, folders })
+    }
+    // An owner copy can start before the network inventory. Do not allocate
+    // session handles for any missing workspace until its grant is known.
+    let awaitingCatalog = spaces.len() < tree.spaces.len() && (b.refresh != 0 || b.offline)
+    if spaces.is_empty() && !awaitingCatalog { return .None }
+    let normal = load_explorer_point(mut b, keys, tree.normal)
+    let pinned = load_explorer_point(mut b, keys, tree.pinned)
+    let awaitingNormal = awaitingCatalog && tree.normal.primary.is_some() && normal.primary.is_none()
+    let awaitingPinned = awaitingCatalog && tree.pinned.primary.is_some() && pinned.primary.is_none()
+    .Some(ExplorerPreferences { spaces, normal, pinned, isPinned: tree.isPinned,
+                                awaitingCatalog, awaitingNormal, awaitingPinned })
+}
+
+priv fn load_explorer_preferences(mut b: Backend, active: Workspace) -> Option<ExplorerPreferences> needs { Defaults } {
+    let key = explorer_setting_key(b, active)?
+    let data = setting_read(b.suite, key)
+    decode_explorer(mut b, active, data)
+}

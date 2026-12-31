@@ -81,8 +81,8 @@ test "a window entering another workspace of its organization reads that workspa
         // 14 lists 21 only as the title of the tab this window keeps.
         let y = company_catalog(14, 31)
         y.entries.push(Entry { id: 21, parent: u64.MAX, kind: 1, name: "회의록 · 일정" })
-        expect_store(.CancelSpacePreview, 0, .None, "")
-        expect_store(.CancelSpacePreview, 0, .Value(window), "")
+        expect_store(.StartSpacePreview, 13, .None, "")
+        reply_store(r#"{"entries":[{"id":21,"parent":0,"kind":1,"name":"회의록"}]}"#)
         expect_store(.ListPins, 21, .None, "")
         reply_store(r#"[{"title":"기획","op":607,"a":31}]"#)
         expect_store(.Poll, 0, .None, "")

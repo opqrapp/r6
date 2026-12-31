@@ -7,6 +7,22 @@ priv fn admin_pending(mut b: Backend, task: LibraryTask) -> str needs { Workers 
     b.admin.active = b.active
     b.admin.organization = org_bound(b)
     b.admin.worker = start_library_worker(mut b, task)?
+    // Only an actual worker supersedes the launch lookup. A single workspace
+    // reply cannot restore the rest of the account's remote-only workspaces.
+    if b.refresh != 0 {
+        worker_cancel(b.refresh)
+        b.refresh = 0
+        b.admin.refresh_after_worker = true
+    }
+    // A switch can span several workers, including a download or registration.
+    if b.admin.query is .Some(query) && query.panel == .Workspace {
+        match query.command {
+            .PreviewItem | .OpenWorkspace | .ActivateSpace | .CreateWorkspace => {
+                Workers.notify_workspace(b.admin.worker, query.window, b.admin.document)
+            }
+            _ => {}
+        }
+    }
     std.json.encode(PanelState { pending: true })
 }
 
@@ -62,8 +78,10 @@ priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> st
         return org_chosen(mut b, query, 0, copy_conflict_notice())?
     }
     let .Ok(next) = opened else { fail invalid_entry() }
-    let result = if query.command == .PreviewItem || query.command == .ActivateSpace { resolve_preview(b, query, next)? }
-                 else { PanelState { switched: true } }
+    let result = if query.command == .PreviewItem || query.command == .ActivateSpace {
+        index_preview_target(mut b, next, query.window)?
+        resolve_preview(b, query, next)?
+    } else { PanelState { switched: true } }
     if query.command == .SwitchOrganization { park_active(mut b) }
     activate_choice(mut b, key)?
     // An op 753 window ends its search (op 52) once it installed the choice. One
@@ -75,7 +93,12 @@ priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> st
 priv fn begin_admin(mut b: Backend, document: u64, query: PanelRequest) -> str
     needs { Disk, SQLite, Workers, RankEntropy, Defaults } fails { Issue } {
     if b.admin.worker != 0 { fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." } }
-    if b.refresh != 0 { worker_cancel(b.refresh); b.refresh = 0 }
+    // A local read does not supersede the account refresh started at launch.
+    if query.command == .PreviewItem && !b.offline && local_owner_document(b, query)? {
+        let key = query.target
+        if !b.api.local { check_owner_in_background(mut b, key, query.window)? }
+        return switch_admin_target(mut b, query, key)?
+    }
     b.admin.document = document
     b.admin.query = .Some(query.clone())
     let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "refresh" }
@@ -129,8 +152,12 @@ priv fn admin_after_refresh(mut b: Backend, query: PanelRequest, document: u64) 
     let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), name: title.clone(), action: "register" }
     if query.command == .CreateWorkspace {
         let copy = registration_copy(mut b.library, b.api, b.profile, title, target.group.id, "")?
+        let request = copy.requestID.clone()
         task.item = .Some(copy)
         rebuild_choices(mut b)?
+        let pending = admin_pending(mut b, task)?
+        b.admin.creating_request = request
+        return pending
     } else {
         let .Some(remote) = target.remote else { fail invalid_entry() }
         if query.command == .TrashWorkspace {
@@ -176,6 +203,7 @@ priv fn remove_open_copies(mut b: Backend, remote: str) -> bool
                 switched = true
             }
         }
+        let _ = b.catalogs.remove(space.key)
         release_choice(space)
         let _ = b.parked_spaces.remove(space.key)
     }
@@ -226,7 +254,7 @@ priv fn accept_admin(mut b: Backend, query: PanelRequest, document: u64, reply: 
     if reply.refreshed {
         let switched = false
         if b.admin.stage == "trash" && reply.choice is .Some(remote) { switched = remove_open_copies(mut b, remote.id)? }
-        apply_library_refresh(mut b, reply)?
+        apply_library_refresh(mut b, reply, query.command == .CreateWorkspace)?
         if b.admin.stage == "refresh" { return admin_after_refresh(mut b, query, document)? }
         if switched { return std.json.encode(PanelState { switched: true }) }
         return admin_rows(mut b, document)
@@ -263,6 +291,11 @@ priv fn admin_poll(mut b: Backend, document: u64) -> str
     if b.admin.worker == 0 || b.admin.document != document { fail invalid_entry() }
     let .Some(reply) = library_reply(b.admin.worker)? else { return std.json.encode(PanelState { pending: true }) }
     b.admin.worker = 0
+    if !b.admin.creating_request.is_empty() {
+        // A failed registration is now visible for retry with the same ID.
+        b.admin.creating_request = ""
+        b.changed = true
+    }
     defer { if b.admin.worker == 0 { release_admin_leases(mut b.admin) } }
     // The reply belongs to the window that asked. Another bound window drops it instead of switching.
     if b.admin.active != b.active || b.admin.organization != org_bound(b) || b.admin.revision != b.access_revision {

@@ -66,7 +66,11 @@ priv fn read_arrival_preferences(mut app: Editor, pinned: bool) needs { Store } 
     let (ok, data) = request(.LoadPreferences, 0, .None, "")
     device_settings(mut app, ok, data)
     if !ok { load_shortcuts(mut app); return }
-    let .Ok(p) = try std.json.decode<Preferences>(data) else { load_shortcuts(mut app); return }
+    let .Ok(p) = try std.json.decode<Preferences>(data) else {
+        load_shortcuts(mut app)
+        restore_explorer_only(mut app, data)
+        return
+    }
     restore_bindings(mut app.shell, p.bindings)
     load_shortcuts(mut app)
     if p.night && !app.shell.theme.configured { toggle_writing(mut app.shell) }
@@ -79,9 +83,10 @@ priv fn read_arrival_preferences(mut app: Editor, pinned: bool) needs { Store } 
     app.shell.collapsed = move p.collapsed
     let next = app.shell.next_id
     let stored = arrival_layout(app, move p.archive)
-    if p.opened.len() <= 128 && stored is .Some(layout) { resume_panes(mut app, p.opened, layout) }
+    if p.opened.len() <= 128 && stored is .Some(layout) { resume_panes(mut app, p.opened, layout, p.workspaceTabs) }
     app.shell.next_id = std.num.max(app.shell.next_id, next)
     restore_dock(mut app.shell, p.dock)
+    restore_explorer(mut app, move p.explorer)
 }
 
 // A later arrival stores nothing, so the stored layout where it arrives stays.

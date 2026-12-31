@@ -1,0 +1,129 @@
+namespace outline
+
+// A projection holds positions, never titles, selection, or permissions.
+// The same entry index addresses the live catalog and its preview when the
+// backend confirms the same snapshot. Resolve commands at the point of use.
+priv struct ProjectedSpace {
+    style: deskui.ThemeStyle
+    id: u64
+    first: u64
+    end: u64
+    snapshot: u64 = 0
+    notice: bool = false
+    expanded: Vec<u64> = []
+    collapsed: Vec<u64> = []
+}
+
+priv struct SpaceProjection {
+    spaces: Vec<ProjectedSpace> = []
+    rows: Vec<ListedEntry> = []
+    positions: Map<u64, u64> = Map.new<u64, u64>()
+}
+
+priv fn projected_space_matches(s: Shell, part: ProjectedSpace, index: u64) -> bool {
+    let id = s.catalog.spaces[index].id
+    if id != part.id || part.style != s.theme.style { return false }
+    if !space_open(s, id) { return part.snapshot == 0 && !part.notice }
+    if part.notice {
+        if id == s.catalog.activeSpace { return false }
+        let .Some(page) = s.spaceTree.previews.get_view(id) else { return true }
+        return page.pending || !page.error.is_empty()
+    }
+    if part.snapshot == 0 { return false }
+    if id == s.catalog.activeSpace {
+        return part.snapshot == s.catalog.snapshotID && part.collapsed == s.collapsed
+    }
+    let .Some(page) = s.spaceTree.previews.get_view(id) else { return false }
+    if page.pending || !page.error.is_empty() || page.snapshotID != part.snapshot { return false }
+    if s.spaceTree.previewFolders.get_view(id) is .Some(open) { return part.expanded == open }
+    part.expanded.is_empty()
+}
+
+priv fn projected_tree(s: Shell) -> bool {
+    let spaces: view Vec<ProjectedSpace> = s.spaceTree.projection.spaces
+    if spaces.is_empty() || spaces.len() != s.catalog.spaces.len() || organization_unchosen(s) { return false }
+    for i in 0..spaces.len() {
+        if !projected_space_matches(s, spaces[i], i) { return false }
+    }
+    true
+}
+
+priv fn projected_item(s: Shell, row: ListedEntry) -> ListedEntry {
+    if row.op == .SpaceHeader || row.op == .RetrySpace { return row }
+    if row.space == s.catalog.activeSpace { return ListedEntry { op: .Idle, ..row } }
+    if row.op != .Idle { return row }
+    let .Some(page) = s.spaceTree.previews.get_view(row.space) else { assert false; return row }
+    ListedEntry { op: preview_operation(page.entries[row.index].kind), ..row }
+}
+
+priv fn project_workspace(mut layout: SpaceProjection, s: Shell, i: u64) -> bool {
+    let id = s.catalog.spaces[i].id
+    if id == 0 { return false }
+    let first = layout.rows.len()
+    let old: view SpaceProjection = s.spaceTree.projection
+    if i < old.spaces.len() && projected_space_matches(s, old.spaces[i], i) {
+        let part = old.spaces[i].clone()
+        for j in part.first..part.end { layout.rows.push(old.rows[j]) }
+        part.first = first
+        part.end = layout.rows.len()
+        layout.spaces.push(move part)
+        return true
+    }
+    let part = ProjectedSpace { id, first, end: first, style: s.theme.style }
+    if space_open(s, id) {
+        if id == s.catalog.activeSpace {
+            if s.catalog.snapshotID == 0 { return false }
+            part.snapshot = s.catalog.snapshotID
+            part.collapsed = s.collapsed.clone()
+            part.expanded = opposite_folders(s.catalog.entries, s.collapsed)
+        } else if s.spaceTree.previews.get_view(id) is .Some(page) && !page.pending && page.error.is_empty() {
+            if page.snapshotID == 0 { return false }
+            part.snapshot = page.snapshotID
+            part.expanded = s.spaceTree.previewFolders.lookup(id) ?? []
+            part.collapsed = opposite_folders(page.entries, part.expanded)
+        } else {
+            // Both pending and failed reads occupy a single RetrySpace row.
+            // Its current label and actions come from the live preview.
+            part.notice = true
+        }
+    }
+    append_workspace(mut layout.rows, s, i, id)
+    part.end = layout.rows.len()
+    layout.spaces.push(move part)
+    true
+}
+
+priv fn prepare_space_projection(mut s: Shell) {
+    if s.catalog.spaces.is_empty() || organization_unchosen(s) || projected_tree(s) { return }
+    let layout = SpaceProjection {}
+    for i in 0..s.catalog.spaces.len() {
+        if !project_workspace(mut layout, s, i) { return }
+    }
+    layout.positions = Map.with_capacity<u64, u64>(layout.rows.len())
+    for i in 0..layout.rows.len() {
+        let row = projected_item(s, layout.rows[i])
+        if row.op == .SpaceHeader { continue }
+        if tree_target(s, row) is .Some(target) { layout.positions.insert(target.id, i) }
+    }
+    s.spaceTree.projection = move layout
+}
+
+priv fn visible_preview_item(s: Shell, space: u64, item: u64) -> bool {
+    if space == s.catalog.activeSpace { return false }
+    if !projected_tree(s) { return preview_order(s, space).contains(item) }
+    let .Some(i) = s.spaceTree.projection.positions.lookup(item) else { return false }
+    s.spaceTree.projection.rows[i].space == space
+}
+
+// The active workspace stores closed folders and previews store open ones.
+// Retain both representations so switching does not walk every document.
+priv fn matching_folders(s: Shell, catalog: Catalog, folds: Vec<u64>, activating_preview: bool) -> Vec<u64> {
+    if catalog.snapshotID != 0 {
+        for part in s.spaceTree.projection.spaces {
+            if part.id != catalog.activeSpace || part.snapshot != catalog.snapshotID { continue }
+            if activating_preview && part.collapsed == folds { return part.expanded.clone() }
+            if !activating_preview && part.expanded == folds { return part.collapsed.clone() }
+        }
+    }
+    opposite_folders(catalog.entries, folds)
+}

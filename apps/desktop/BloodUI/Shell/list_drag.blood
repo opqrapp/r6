@@ -48,10 +48,31 @@ priv fn source_positions(entries: Vec<Entry>) -> Map<u64, u64> {
     positions
 }
 
-priv fn capture_list_source(mut drag: ListDrag, entries: Vec<Entry>, selected: Vec<u64>, id: u64) -> bool {
+// A press can turn into a drag. Capture only the selected entries, and look
+// them up again on release so a changed source never silently replaces one.
+priv fn selected_positions(s: Shell, space: u64, entries: Vec<Entry>, ids: Vec<u64>) -> Map<u64, u64> {
+    let result = Map.with_capacity<u64, u64>(ids.len())
+    if projected_tree(s) {
+        for id in ids {
+            let .Some(at) = s.spaceTree.projection.positions.lookup(id) else { break }
+            let row = s.spaceTree.projection.rows[at]
+            if row.space != space || row.index >= entries.len() || entries[row.index].id != id { break }
+            result.insert(id, row.index)
+        }
+        if result.len() == ids.len() { return result }
+    }
+    // The selection may include hidden rows, or a refresh may be in flight.
+    if ids.len() != 1 { return source_positions(entries) }
+    for i in 0..entries.len() {
+        if entries[i].id == ids[0] { result.insert(ids[0], i); break }
+    }
+    result
+}
+
+priv fn capture_list_source(s: Shell, mut drag: ListDrag, entries: Vec<Entry>, selected: Vec<u64>, id: u64) -> bool {
     if selected.len() > 100000 { return false }
     let ids: Vec<u64> = if selected.contains(id) { selected.clone() } else { [id] }
-    let positions = source_positions(entries)
+    let positions = selected_positions(s, drag.source_space, entries, ids)
     let seen = Set.new<u64>()
     for item in ids {
         let .Some(i) = positions.lookup(item) else { return false }
@@ -84,12 +105,12 @@ priv fn list_press(s: Shell, g: Hit, e: Event) -> Option<ListDrag> {
         let .Some(preview) = s.spaceTree.previews.get_view(arg_value(g.b)) else { return .None }
         if preview.pending || !preview.error.is_empty() { return .None }
         drag.source_space = arg_value(g.b)
-        if !capture_list_source(mut drag, preview.entries, s.spaceTree.selectedItems, arg_value(g.a)) { return .None }
+        if !capture_list_source(s, mut drag, preview.entries, s.spaceTree.selectedItems, arg_value(g.a)) { return .None }
     } else {
         if g.op != .OpenDocument && g.op != .ToggleCollection && g.op != .OpenFile { return .None }
         if s.files.focused {
-            if !capture_list_source(mut drag, s.catalog.entries, s.files.items, arg_value(g.a)) { return .None }
-        } else if !capture_list_source(mut drag, s.catalog.entries, [], arg_value(g.a)) { return .None }
+            if !capture_list_source(s, mut drag, s.catalog.entries, s.files.items, arg_value(g.a)) { return .None }
+        } else if !capture_list_source(s, mut drag, s.catalog.entries, [], arg_value(g.a)) { return .None }
     }
     .Some(move drag)
 }
@@ -114,15 +135,15 @@ priv fn same_list_source(s: Shell, g: Hit) -> bool {
         if drag.source_space != s.spaceTree.selectedSpace || arg_value(g.b) != drag.source_space { return false }
         let .Some(preview) = s.spaceTree.previews.get_view(arg_value(g.b)) else { return false }
         return !preview.pending && preview.error.is_empty() &&
-               source_unchanged(drag, preview.entries, s.spaceTree.selectedItems, arg_value(g.a))
+               source_unchanged(s, drag, preview.entries, s.spaceTree.selectedItems, arg_value(g.a))
     }
-    if !s.files.focused { return source_unchanged(drag, s.catalog.entries, [arg_value(g.a)], arg_value(g.a)) }
-    source_unchanged(drag, s.catalog.entries, s.files.items, arg_value(g.a))
+    if !s.files.focused { return source_unchanged(s, drag, s.catalog.entries, [arg_value(g.a)], arg_value(g.a)) }
+    source_unchanged(s, drag, s.catalog.entries, s.files.items, arg_value(g.a))
 }
 
-priv fn source_unchanged(drag: ListDrag, entries: Vec<Entry>, selected: Vec<u64>, id: u64) -> bool {
+priv fn source_unchanged(s: Shell, drag: ListDrag, entries: Vec<Entry>, selected: Vec<u64>, id: u64) -> bool {
     if !selected.contains(id) || selected.len() != drag.sources.len() { return false }
-    let positions = source_positions(entries)
+    let positions = selected_positions(s, drag.source_space, entries, selected)
     for i in 0..drag.sources.len() {
         let old: view Entry = drag.sources[i]
         if selected[i] != old.id { return false }

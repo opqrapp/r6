@@ -3,6 +3,7 @@
 #import <assert.h>
 
 extern uint64_t test_init(void);
+extern void checkWorkspaceCreation(HGInputView *view);
 extern void checkBloodEditing(HGInputView *view, NSArray<NSString *> *arguments);
 
 extern void benchmarkBlood(HGInputView *view, NSArray<NSString *> *args);
@@ -99,7 +100,9 @@ uint64_t hg_os_run(uint64_t h, double width, double height, double minW, double 
         assert(!hg_query(h, HGMotionEnabled));
     }
     if (profile) {
-        checkPersonalCopy(view, [args containsObject:@"--restart"]);
+        BOOL restart = [args containsObject:@"--restart"];
+        checkPersonalCopy(view, restart);
+        if (restart) checkWorkspaceCreation(view);
     } else if ([args containsObject:@"--history-memory"] || [args containsObject:@"--explorer-benchmark"] ||
                [args containsObject:@"--benchmark"]) {
         benchmarkBlood(view, args);

@@ -21,12 +21,14 @@ priv fn space_panel(mut app: Editor, op: CommandOp, space: u64, data: str) -> bo
         app.shell.message = "다른 창의 전송 확인을 마친 뒤 다시 시도하세요."
         return false
     }
+    // Navigation borrows the workspace service without displaying its panel.
+    if op != .DropTransfer { return panel_action(mut app, op, space, data, true) }
     let previous = app.shell.sidebar
     app.shell.sidebar = 10
     app.shell.rows.clear()
     app.shell.offset = 0
     let ok = panel_action(mut app, op, space, data)
-    if !ok && op == .DropTransfer { app.shell.sidebar = previous }
+    if !ok { app.shell.sidebar = previous }
     ok
 }
 
@@ -44,7 +46,7 @@ priv fn space_command(mut app: Editor, op: CommandOp, a: u64, b: u64) -> bool ne
         }
         return false
     }
-    if !preview_order(app.shell, b).contains(a) { return false }
+    if !visible_preview_item(app.shell, b, a) { return false }
     if op != .PreviewDocument && op != .PreviewFile { return false }
     space_panel(mut app, .PreviewItem, b, std.text.show(a))
 }

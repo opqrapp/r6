@@ -1,0 +1,61 @@
+namespace outline
+
+test "a late authorized workspace restores only new folds then waits for its preview row" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        app.shell.spaceTree = SpaceTree {}
+        let full = company_catalog(13, 21)
+        app.shell.catalog = full.clone()
+        app.shell.catalog.spaces = [full.spaces[0].clone()]
+        let first = ExplorerPreferenceSpace { id: 13, open: true, folders: [] }
+        let point = TreeScrollPoint { offset: 7 }
+        let initial = ExplorerPreferences { spaces: [first], normal: point.clone(), pinned: point.clone(),
+            awaitingCatalog: true, awaitingNormal: true, awaitingPinned: true }
+        restore_explorer(mut app, .Some(move initial))
+        assert toggle_space(mut app.shell, 13)
+        let before = (app.shell.dock_offsets[1], app.shell.explorer_offset)
+        app.shell.explorer_offset = 0
+        respect_explorer_input(mut app.shell, .Scroll, before)
+        expect_store(.LoadPreferences, 0, .None, "")
+        reply_store(r#"{"explorer":{"spaces":[{"id":14,"open":true,"folders":[30]},{"id":13,"open":true,"folders":[]}],"normal":{"offset":7,"primary":{"space":14,"item":32,"distance":0}},"pinned":{"offset":7,"primary":{"space":14,"item":32,"distance":0}}}}"#)
+        expect_store(.StartSpacePreview, 14, .None, "")
+        reply_store(r#"{"pending":true}"#)
+        assert apply_catalog(mut app, std.json.encode(full), false, false, true)
+        assert !space_open(app.shell, 13) && space_open(app.shell, 14) && space_folder_open(app.shell, 14, 30)
+        assert app.shell.spaceTree.restoring.normal.is_some() && app.shell.spaceTree.restoring.pinned.is_none()
+        let .Some(saved) = archive_explorer(app.shell) else { assert false; return }
+        assert saved.normal.primary is .Some(row) && row.item == 32
+        expect_store(.PollSpacePreview, 14, .None, "")
+        reply_store(r#"{"entries":[{"id":30,"parent":0,"kind":2,"name":"묶음"},{"id":31,"parent":30,"kind":1,"name":"가"},{"id":32,"parent":30,"kind":1,"name":"나"}]}"#)
+        let pinned = capture_tree_scroll(app.shell)
+        assert poll_space_previews(mut app)
+        assert app.shell.dock_offsets[1] == 3 && app.shell.spaceTree.restoring.normal.is_none()
+        assert pinned.pinned.primary is .Some(top) && top.space == 13
+        assert app.shell.explorer_offset == 4 && StoreScript.finish() == 0
+    }
+}
+
+test "initial pending rows keep each scroll anchor until navigation takes over" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = handoff_fixture()
+        app.shell.spaceTree = SpaceTree {}
+        let remote = ExplorerPreferenceSpace { id: 14, open: true, folders: [] }
+        let anchor = TreeScrollPoint { offset: 20, primary: .Some(TreeScrollRow { space: 14, item: 32, distance: 0 }) }
+        let snapshot = ExplorerPreferences { spaces: [remote], normal: anchor.clone(), pinned: anchor }
+        expect_store(.StartSpacePreview, 14, .None, "")
+        reply_store(r#"{"pending":true}"#)
+        restore_explorer(mut app, .Some(move snapshot))
+        assert app.shell.spaceTree.restoring.normal.is_some() && app.shell.spaceTree.restoring.pinned.is_some()
+        take_explorer_navigation(mut app.shell, .OpenDocument)
+        assert app.shell.spaceTree.restoring.normal.is_none() && app.shell.spaceTree.restoring.pinned.is_none()
+        app.shell.dock_offsets[1] = 0
+        app.shell.explorer_offset = 0
+        expect_store(.PollSpacePreview, 14, .None, "")
+        reply_store(r#"{"entries":[{"id":32,"parent":0,"kind":1,"name":"도착"}]}"#)
+        assert poll_space_previews(mut app)
+        assert app.shell.dock_offsets[1] == 0 && app.shell.explorer_offset == 0
+        assert StoreScript.finish() == 0
+    }
+}

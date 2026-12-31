@@ -1,0 +1,60 @@
+namespace outline
+
+priv fn read_snapshot_catalog(mut b: Backend, previous: u64) -> Catalog
+    needs { SQLite, Disk, Defaults } fails { Issue } {
+    let data = backend_catalog(mut b, 0, "[$previous]")?
+    let .Ok(result) = try std.json.decode<Catalog>(data) else { fail bad_document() }
+    result
+}
+
+priv fn exercise_catalog_index() needs { Disk, SQLite, RankEntropy, Defaults } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/catalog.r6workspace", true, false)?
+    defer close_package(space)
+    let b = Backend { phase: "ready" }
+    space.key = issue_id(mut b)
+    let folder = create_entry(space, "folder", "작업", .None, [], .None)?
+    let parent: Option<str> = .Some(folder.id.clone())
+    let source = create_entry(space, "document", "이전", parent, [], .None)?
+    let personal = create_personal(mut space, "비공개", parent, [])?
+    b.spaces.push(space.clone())
+    b.active = space.key
+
+    let first = read_snapshot_catalog(mut b, 0)?
+    assert !first.reused && first.snapshotID != 0 && first.entries.len() == 3
+    let handle = handle_for(mut b, space.key, source.id)
+    let _ = backend_open_document(mut b, handle, false)?
+    let same = read_snapshot_catalog(mut b, first.snapshotID)?
+    assert same.reused && same.entries.is_empty() && same.selected == handle
+    let job = PreviewRead { job: 0, revision: b.access_revision, space: space.key }
+    preview_from_catalog(mut b, space, mut job, "${first.snapshotID}", false)?
+    assert job.result is .Some(page) && page.reused && page.entries.is_empty()
+    b.previews.insert("1:${space.key}", move job)
+    assert preview_snapshot(b, space.key, 1, handle)?.name == "이전"
+
+    let peer = open_package(space.root, false, false)?
+    defer close_package(peer)
+    let _ = update_entry(peer, source.id, "변경됨", parent)?
+    assert backend_entry(b, space, handle)?.name == "변경됨"
+    let changed = read_snapshot_catalog(mut b, same.snapshotID)?
+    assert !changed.reused && changed.snapshotID != same.snapshotID
+    assert preview_snapshot(b, space.key, 1, handle)?.name == "이전"
+    let _ = update_personal(space, personal.id, "개인", parent)?
+    let private_change = read_snapshot_catalog(mut b, changed.snapshotID)?
+    assert !private_change.reused && private_change.snapshotID != changed.snapshotID
+    b.access_revision += 1
+    assert (try preview_snapshot(b, space.key, 1, handle)).is_err()
+    let access = read_snapshot_catalog(mut b, private_change.snapshotID)?
+    assert !access.reused && access.entries.len() == 3
+    attach_personal(mut peer, false, false)?
+    peer.key = space.key
+    b.spaces[0] = peer.clone()
+    assert !read_snapshot_catalog(mut b, access.snapshotID)?.reused
+}
+
+test "catalog snapshots reuse sorted rows until external writes, private changes, grants or connection replacement" {
+    provide { Disk, SQLite, RankEntropy, Defaults } {
+        if (try exercise_catalog_index()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

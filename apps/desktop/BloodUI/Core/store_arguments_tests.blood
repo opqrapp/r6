@@ -2,6 +2,10 @@ namespace outline
 
 test "store options use the operation to distinguish overlapping flag codes and IDs" {
     assert (try store_argument(.OpenDocument, 5, 1)) is .Ok(.AllowSection)
+    assert (try store_argument(.OpenDocument, 5, 2)) is .Ok(.RestoreTab)
+    assert store_argument_code(.RestoreTab) == .Some(2)
+    assert (try store_argument(.ReloadDocument, 5, 2)).is_err()
+    assert (try store_argument(.OpenDocument, 5, 3)).is_err()
     assert (try store_argument(.SlideBack, 5, 1)) is .Ok(.KeepHistory)
     assert (try store_argument(.CollectSave, 5, 1)) is .Ok(.WaitForSave)
     assert (try store_argument(.SaveRow, 5, 1)) is .Ok(.Value(1))

@@ -75,7 +75,103 @@ priv fn check_starter_spaces(mut b: Backend)
     assert back.switched && b.active == home.key && current_space(b)?.id == home.id
 }
 
-priv fn verify_workspace_isolation(mut b: Backend)
+priv fn verify_preview_after_switch(mut b: Backend, space: u64, original: u64, selected: u64)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let window = 1u64
+    let page = call_desktop(mut b, .StartSpacePreview, space, .Value(window))?
+    assert page.contains("이전 문서")
+    assert call_desktop(mut b, .PollSpacePreview, space, .Value(window))? == page
+    let item = preview_snapshot(b, space, window, original)?
+    assert item.name == "이전 문서"
+
+    // Replacing the only preview tab hands its store to the visible sidebar.
+    let connection = b.spaces[space_index(b, space)?].connection.clone()
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$selected]")?
+    assert b.spaces[space_index(b, space)?].db != 0 && !b.offline
+    let .Ok(released) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+    assert released.previewChanges.contains(space) != b.api.local && b.preview_changes.is_empty()
+    let waiting = call_desktop(mut b, .PollSpacePreview, space, .Value(window))?
+    let .Ok(pending) = try std.json.decode<SpacePreview>(waiting) else { fail invalid_entry() }
+    assert pending.pending != b.api.local && preview_snapshot(b, space, window, original)? == item
+    assert (try preview_snapshot(b, space, 2, original)).is_err()
+    for _ in 0..1000 {
+        WorktreeFixture.pause()
+        let data = call_desktop(mut b, .PollSpacePreview, space, .Value(window))?
+        let .Ok(result) = try std.json.decode<SpacePreview>(data) else { fail invalid_entry() }
+        if result.pending { continue }
+        assert data.contains("이전 문서") && preview_snapshot(b, space, window, original)? == item
+        assert b.spaces[space_index(b, space)?].connection == connection
+        assert b.preview_leases.contains(space)
+        // An access change invalidates the snapshot even before the next worker reply.
+        let _ = call_desktop(mut b, .PollSpacePreview, space, .Value(window))?
+        b.access_revision += 1
+        assert (try preview_snapshot(b, space, window, original)).is_err()
+        assert (try call_desktop(mut b, .PollSpacePreview, space, .Value(window))).is_err()
+        assert !b.previews.contains("$window:$space")
+        assert b.spaces[space_index(b, space)?].db == 0 && !b.catalogs.contains(space)
+        return
+    }
+    fail worker_error()
+}
+
+priv fn verify_local_preview_open(mut b: Backend, space: u64, original: u64, selected: u64)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let slot = space_index(b, space)?
+    assert b.spaces[slot].db == 0
+    let data = call_desktop(mut b, .StartSpacePreview, space, .Value(1))?
+    let .Ok(page) = try std.json.decode<SpacePreview>(data) else { fail invalid_entry() }
+    assert !page.pending && page.refreshing != b.api.local && data.contains("이전 문서")
+    assert b.spaces[slot].db == 0
+    let cached = b.spaces[slot].clone()
+    let saved = PreviewRead { job: 0, space, revision: b.access_revision, metadata_only: true, result: .Some(page.clone()) }
+    let timeout = LibraryReply { error: .Some(Issue { code: -1001, message: "연결 시간 초과" }) }
+    accept_preview_reply(mut b, cached, mut saved, timeout)?
+    let .Some(kept) = saved.result else { fail invalid_entry() }
+    assert kept.entries == page.entries && kept.recheck
+    let remote = cached.clone()
+    remote.root = ""
+    accept_preview_reply(mut b, remote, mut saved, timeout)?
+    let .Some(retried) = saved.result else { fail invalid_entry() }
+    assert retried.entries == page.entries && retried.recheck
+    let mismatch = cached.clone()
+    mismatch.id = uuid()
+    saved.metadata_only = true
+    assert (try accept_preview_reply(mut b, mismatch, mut saved, timeout)).is_err()
+    let query = PanelRequest { window: 1, panel: .Workspace, command: .PreviewItem,
+                               target: space, text: "$original", ranges: [] }
+    assert local_owner_document(b, query)?
+    b.spaces[slot].role = "editor"
+    assert !local_owner_document(b, query)?
+    let shared = b.spaces[slot].clone()
+    assert (try accept_preview_reply(mut b, shared, mut saved, timeout)).is_err()
+    let tentative = call_desktop(mut b, .StartSpacePreview, space, .Value(2))?
+    let .Ok(loading) = try std.json.decode<SpacePreview>(tentative) else { fail invalid_entry() }
+    assert loading.pending && loading.entries.is_empty()
+    let _ = call_desktop(mut b, .CancelSpacePreview, space, .Value(2))?
+    b.spaces[slot].role = "owner"
+    let _ = b.library.denied.insert(b.spaces[slot].remote.clone())
+    assert !local_owner_document(b, query)?
+    let _ = b.library.denied.remove(b.spaces[slot].remote)
+    let result = call_desktop(mut b, .Panel, selected, .None, std.json.encode(query))?
+    let .Ok(opened) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }
+    assert opened.switched && !opened.pending && opened.jump == original && b.active == space
+    let active = read_snapshot_catalog(mut b, page.snapshotID)?
+    assert active.reused && active.snapshotID == page.snapshotID
+    for entry in active.entries { assert entry.parent == u64.MAX }
+    let _ = call_desktop(mut b, .CancelSpacePreview, space, .Value(1))?
+    assert b.owner_checks.contains(space) != b.api.local
+    assert call_desktop(mut b, .OpenDocument, original)?.contains("첫 공간")
+    let _ = call_desktop(mut b, .FollowTab, selected)?
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$selected]")?
+    for _ in 0..1000 {
+        if b.owner_checks.is_empty() { return }
+        WorktreeFixture.pause()
+        poll_owner_checks(mut b)?
+    }
+    fail worker_error()
+}
+
+priv fn verify_workspace_isolation(mut b: Backend, fixture: SyncFixture)
     needs { HTTP, Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let first = current_space(b)?
     let folder = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "기존 컬렉션")?, "기존 컬렉션")?.id
@@ -108,7 +204,8 @@ priv fn verify_workspace_isolation(mut b: Backend)
     for item in back.entries { assert item.name != "새 컬렉션" && item.name != "새 문서" }
     let again = read_catalog(call_desktop(mut b, .FollowTab, new_document)?)?
     assert again.selected == new_document && again.activeSpace == second.key
-    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$new_document]")?
+    verify_preview_after_switch(mut b, first.key, original, new_document)?
+    verify_local_preview_open(mut b, first.key, original, new_document)?
     let only = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert only.entries.len() == 2 && only.entries[0].name == "새 컬렉션" && only.entries[1].name == "새 문서"
     let local = preview_local(second, b.api)?
@@ -116,6 +213,7 @@ priv fn verify_workspace_isolation(mut b: Backend)
     if !b.api.local {
         sync_stop(mut b, 0)
         fixture_sync(second, b.api, true)?
+        verify_closed_preview_sync(mut b, fixture, first.key, new_document)?
     }
     let _ = admin_request(mut b, .RefreshWorkspaces, 0, "")?
     let rename = menu_action(mut b, .RenameWorkspace, second.remote)?
@@ -173,7 +271,7 @@ priv fn exercise_workspace_service(local: bool)
     }
     wait_for_catalog(mut b)?
     check_starter_spaces(mut b)?
-    verify_workspace_isolation(mut b)?
+    verify_workspace_isolation(mut b, f)?
 }
 
 test "live workspace creation keeps the new sidebar empty, restores tabs and keeps identities across trash" {

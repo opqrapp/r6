@@ -24,6 +24,7 @@ priv fn rescue_copy(mut app: Editor, source: u64, name: str) -> bool needs { Sto
     let .Ok(catalog) = try std.json.decode<Catalog>(receipt) else { return false }
     let copy = catalog.selected
     if copy == 0 || copy == source || !load_buffer(mut app, copy, false) { return false }
+    app.shell.catalog.snapshotID = catalog.snapshotID
     app.shell.catalog.entries = move catalog.entries
     replace_copy_tabs(mut app.shell, source, copy)
     for window in mut app.windows { replace_copy_tabs(mut window.shell, source, copy) }

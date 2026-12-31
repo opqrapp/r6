@@ -116,7 +116,6 @@ priv fn begin_archive(mut b: Backend, document: u64, data: str)
        b.archive.organization != organization || b.archive.revision != b.access_revision) {
         fail revision_conflict()
     }
-    if b.refresh != 0 { worker_cancel(b.refresh); b.refresh = 0 }
     errdefer archive_cleanup(mut b)
     let jobs = Vec.new<ArchiveJob>()
     if op == .List || op == .Preview {

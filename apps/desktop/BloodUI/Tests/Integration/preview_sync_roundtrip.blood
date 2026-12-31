@@ -1,0 +1,59 @@
+namespace outline
+
+priv fn verify_closed_preview_sync(mut b: Backend, fixture: SyncFixture, key: u64, selected: u64)
+    needs { Workers, Disk, SQLite, RankEntropy, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let index = space_index(b, key)?
+    let active = b.active
+    assert active != key && b.spaces[index].db == 0 && !b.sync.jobs.contains(key)
+    let source = open_package(b.spaces[index].root, false, false)?
+    let .Some(binding) = sync_binding(source.db)? else { fail invalid_entry() }
+    fixture_sync(source, b.api, true)?
+    close_package(source)
+    let peer = fixture_store(fixture, "다른 기기", true)?
+    defer close_package(peer)
+    fixture_connect(mut peer, binding, false)?
+    fixture_sync(peer, b.api, false)?
+
+    let paused = pause_key(b.spaces[index])?
+    setting_write(b.suite, paused, "true", false)?
+    let _ = call_desktop(mut b, .StartSpacePreview, key, .Value(1))?
+    for _ in 0..1000 {
+        WorktreeFixture.pause()
+        let data = call_desktop(mut b, .PollSpacePreview, key, .Value(1))?
+        if data.contains("이전 문서") { break }
+    }
+    let .Some(read) = b.previews.get_view("1:$key") else { fail invalid_entry() }
+    assert read.job == 0 && b.spaces[index].db == 0 && !b.sync.jobs.contains(key)
+    let _ = call_desktop(mut b, .CancelSpacePreview, key, .Value(1))?
+    setting_write(b.suite, paused, "", false)?
+
+    let first = call_desktop(mut b, .StartSpacePreview, key, .Value(1))?
+    assert first.contains("이전 문서") && b.spaces[index].db == 0
+    for _ in 0..1000 {
+        WorktreeFixture.pause()
+        let data = call_desktop(mut b, .PollSpacePreview, key, .Value(1))?
+        if data.contains("이전 문서") { break }
+    }
+    assert b.preview_leases.contains(key) && b.sync.jobs.contains(key)
+    let db = b.spaces[index].db
+    let second = call_desktop(mut b, .StartSpacePreview, key, .Value(2))?
+    assert db != 0 && second.contains("이전 문서") && b.spaces[index].db == db
+    let _ = call_desktop(mut b, .CancelSpacePreview, key, .Value(1))?
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$selected]")?
+    assert b.spaces[index].db == db && b.sync.jobs.contains(key)
+
+    let _ = create_entry(peer, "document", "다른 기기에서 만든 문서", .None, [workspace_text("원격 수정")], .None)?
+    fixture_sync(peer, b.api, true)?
+    for _ in 0..1000 {
+        WorktreeFixture.pause()
+        let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+        if !state.previewChanges.contains(key) { continue }
+        let updated = call_desktop(mut b, .PollSpacePreview, key, .Value(2))?
+        if !updated.contains("다른 기기에서 만든 문서") { continue }
+        assert updated.contains("이전 문서") && b.active == active && b.selected == selected
+        let _ = call_desktop(mut b, .CancelSpacePreview, key, .Value(2))?
+        assert b.spaces[index].db == 0 && !b.preview_leases.contains(key) && !b.sync.jobs.contains(key)
+        return
+    }
+    fail worker_error()
+}

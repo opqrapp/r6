@@ -1,0 +1,154 @@
+namespace outline
+
+test "personal workspace memory never confirms or overrides an organization" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, WorktreeFixture } {
+        let b = Backend {}
+        new_desktop_fixture(mut b)?
+        defer end_desktop_fixture(mut b)
+        b.api = AccountAPI { server: "server", user: "user" }
+        b.profile.personal = "mine"
+        b.profile.organizations = [AccountOrganization { id: "mine", name: "개인", role: "owner" },
+                                   AccountOrganization { id: "team", name: "공동", role: "owner" }]
+        b.spaces[0].org = "mine"
+        b.spaces[0].remote = "current"
+        let current = current_space(b)?
+        let tree = ExplorerPreferences {
+            spaces: [ExplorerPreferenceSpace { id: current.key, open: false, folders: [] }],
+            normal: TreeScrollPoint { offset: 5 }, pinned: TreeScrollPoint { offset: 0 }
+        }
+        let key = "r6.blood.desktop.${current.id}"
+        let layout = r#"{"archive":{"groups":[{"tabs":[1]}]},"opened":["previous"],"width":320}"#
+        setting_write(b.suite, key, layout, true)?
+        let value = std.json.encode(ExplorerSetting { explorer: .Some(move tree) })
+        save_settings(mut b, current, 0, value)?
+        assert org_saved(b).is_none()
+        assert startup_org_choice(b) is .Some(personal) && personal.workspace == "current"
+        b.profile.personal = "team"
+        assert setting_read(b.suite, personal_workspace_key(b)).is_empty()
+        b.profile.personal = "mine"
+        assert !setting_read(b.suite, "r6.blood.desktop.${current.id}").contains("explorer")
+        org_remember(b, "team", "another")?
+        save_settings(mut b, current, 0, value)?
+        assert org_saved(b) is .Some(previous) && previous.organization == "team" && previous.workspace == "another"
+        org_remember(b, "mine", "first")?
+        save_settings(mut b, current, 0, value)?
+        assert org_saved(b) is .Some(updated) && updated.organization == "mine" && updated.workspace == "current"
+        save_settings(mut b, current, 0, r#"{"explorer":null}"#)?
+        assert setting_read(b.suite, key) == layout
+        save_settings(mut b, current, 0, "{}")?
+        let result = settings_map(backend_preferences(mut b, false, 0, "")?)
+        let .Some(saved) = result.lookup("explorer") else { assert false; return }
+        let .Ok(restored) = try std.json.decode<ExplorerPreferences>(saved.encode()) else { assert false; return }
+        assert restored.normal.offset == 5 && restored.spaces.len() == 1 && !restored.spaces[0].open
+        b.api.user = "different"
+        assert setting_read(b.suite, personal_workspace_key(b)).is_empty()
+        assert !settings_map(backend_preferences(mut b, false, 0, "")?).contains("explorer")
+    }
+}
+
+priv fn save_second_explorer(mut b: Backend) -> str
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let home = primary_key(b)
+    assert home != 0 && home == b.active
+    let folder = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "재시작 폴더")?, "재시작 폴더")?.id
+    let doc = named_item(call_desktop(mut b, .CreateDocument, 0, .Value(folder), "다시 열 문서")?, "다시 열 문서")?.id
+    let _ = call_desktop(mut b, .OpenDocument, doc)?
+    let choices = call_desktop(mut b, .CreationChoices, doc)?
+    let .Ok(menu) = try std.json.decode<PanelState>(choices) else { fail invalid_entry() }
+    assert menu.rows.len() == 1 && menu.rows[0].op == .WorkspaceOwner
+    let created = admin_request(mut b, .CreateWorkspace, arg_value(menu.rows[0].a), "둘째 공간")?
+    let second = current_space(b)?
+    assert created.switched && second.key != home && primary_key(b) == home
+    let other = named_item(call_desktop(mut b, .CreateCollection, 0, .None, "둘째 폴더")?, "둘째 폴더")?.id
+    let selected = named_item(call_desktop(mut b, .CreateDocument, 0, .Value(other), "둘째 문서")?, "둘째 문서")?.id
+    let shell = new_shell(read_catalog(call_desktop(mut b, .Catalog)?)?)
+    let data = call_desktop(mut b, .StartSpacePreview, home, .Value(1))?
+    let .Ok(page) = try std.json.decode<SpacePreview>(data) else { fail invalid_entry() }
+    install_space_preview(mut shell.spaceTree, home, move page)
+    assert toggle_space(mut shell, home) && toggle_space_folder(mut shell, home, folder)
+    assert toggle_space(mut shell, second.key)
+    shell.collapsed = []
+    shell.pinned = true
+    shell.dock_offsets[1] = 1
+    shell.explorer_offset = 2
+    let tree = archive_explorer(shell)
+    assert tree.is_some()
+    let value = std.json.encode(ExplorerSetting { explorer: tree })
+    let _ = call_desktop(mut b, .SavePreferences, selected, .None, value)?
+    assert org_saved(b).is_none()
+    assert startup_org_choice(b) is .Some(saved) && saved.workspace == second.remote
+    second.remote.clone()
+}
+
+priv fn check_first_explorer_click(mut b: Backend, second: str)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let refresh = b.refresh
+    let home = primary_key(b)
+    let current = current_space(b)?
+    assert b.phase == "ready" && b.startup == 0 && refresh != 0 && b.available.is_empty()
+    assert current.remote == second && current.key != home && home != 0
+    assert org_saved(b).is_none()
+    let catalog = call_desktop(mut b, .Catalog)?
+    let other = named_item(catalog, "둘째 폴더")?.id
+    let selected = named_item(catalog, "둘째 문서")?.id
+    let shell = new_shell(read_catalog(catalog)?)
+    let settings = call_desktop(mut b, .LoadPreferences)?
+    let .Ok(saved) = try std.json.decode<ExplorerSetting>(settings) else { fail invalid_entry() }
+    let .Some(tree) = saved.explorer else { fail invalid_entry() }
+    restore_disclosures(mut shell, move tree.spaces)
+    assert tree.isPinned && space_open(shell, home) && !space_open(shell, current.key)
+    assert space_folder_open(shell, current.key, other)
+    // Neither the library nor the preview worker has been polled.
+    let data = call_desktop(mut b, .StartSpacePreview, home, .Value(1))?
+    let .Ok(page) = try std.json.decode<SpacePreview>(data) else { fail invalid_entry() }
+    assert !page.pending && page.refreshing && page.error.is_empty()
+    let doc = for entry in page.entries {
+        if entry.name == "다시 열 문서" {
+            assert space_folder_open(shell, home, entry.parent)
+            break entry.id
+        }
+    } else { fail invalid_entry() }
+    install_space_preview(mut shell.spaceTree, home, move page)
+    restore_tree_scroll(mut shell, TreeScroll { normal: move tree.normal, pinned: move tree.pinned, height: 0.0 })
+    assert shell.dock_offsets[1] == 1 && shell.explorer_offset == 2
+    let query = PanelRequest { window: 1, panel: .Workspace, command: .PreviewItem, target: home, text: "$doc", ranges: [] }
+    let reply = call_desktop(mut b, .Panel, selected, .None, std.json.encode(query))?
+    let .Ok(opened) = try std.json.decode<PanelState>(reply) else { fail invalid_entry() }
+    assert opened.switched && !opened.pending && opened.jump == doc && b.active == home
+    assert b.refresh == refresh && b.owner_checks.contains(home)
+    let _ = call_desktop(mut b, .CancelSpacePreview, home, .Value(1))?
+    let _ = call_desktop(mut b, .OpenDocument, doc)?
+    for _ in 0..1000 {
+        poll_backend(mut b)?
+        assert b.active == home && b.selected == doc
+        if b.refresh == 0 && b.owner_checks.is_empty() {
+            assert !b.offline && !b.available.is_empty() && b.phase == "ready"
+            return
+        }
+        WorktreeFixture.pause()
+    }
+    fail worker_error()
+}
+
+test "cold launch restores the second workspace and keeps the first local preview click through refresh" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        fixture_start(mut f)?
+        let suite = "com.opqrapp.r6.dev.${uuid()}"
+        let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+        let api = fixture_account(f, f.token, "Explorer")?
+        let b = Backend { suite: suite.clone(), next_id: fixture_worker(), phase: "opening", api: api.clone(), profile: account_me(api)? }
+        defer { stop_backend(mut b); WorktreeFixture.clear(std.bytes.of_str(suite)) }
+        start_library(mut b, app)?
+        wait_for_catalog(mut b)?
+        let second = save_second_explorer(mut b)?
+        stop_backend(mut b)
+        b.suite = suite.clone()
+        b.phase = "opening"
+        b.api = api.clone()
+        b.profile = account_me(api)?
+        start_library(mut b, app)?
+        check_first_explorer_click(mut b, second)?
+    }
+}

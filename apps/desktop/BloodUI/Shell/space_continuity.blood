@@ -1,0 +1,116 @@
+namespace outline
+
+// The live catalog records closed folders and a preview records open ones.
+// Include descendants of folded parents so opening them restores the same tree.
+priv fn opposite_folders(entries: Vec<Entry>, folds: Vec<u64>) -> Vec<u64> {
+    let excluded = Set.new<u64>()
+    for id in folds { let _ = excluded.insert(id) }
+    let result = Vec.new<u64>()
+    for entry in entries {
+        if entry.kind == 2 && !excluded.contains(entry.id) { result.push(entry.id) }
+    }
+    result
+}
+
+// Called before replacing the catalog, within one account and organization.
+priv fn handoff_space_tree(mut s: Shell, next: Catalog) {
+    let old = s.catalog.activeSpace
+    let new_space = next.activeSpace
+    if old == 0 || new_space == 0 || old == new_space { return }
+    // A folder or a file may be visible even when no document tab is open.
+    // Foreign tab titles never appear in the tree.
+    let listed = for entry in s.catalog.entries { if entry.parent == 0 { break true } } else { false }
+    if listed { set_fold(mut s.spaceTree.openSpaces, old, !s.spaceTree.closedSpaces.contains(old)) }
+    let open = matching_folders(s, s.catalog, s.collapsed, true)
+    s.spaceTree.previewFolders.insert(old, move open)
+    let folders = s.spaceTree.previewFolders.remove(new_space) ?? []
+    s.collapsed = matching_folders(s, next, folders, false)
+}
+
+// The row key survives promotion from a preview to the active catalog.
+// Only headers have a zero item ID. Loading notices have no stable identity.
+@derive(Copy, std.Json)
+priv struct TreeScrollRow { space: u64, item: u64, distance: u64 }
+
+@derive(std.Json)
+priv struct TreeScrollPoint {
+    offset: u64
+    fallback: Option<TreeScrollRow> = .None
+    primary: Option<TreeScrollRow> = .None
+}
+
+priv struct TreeScroll { normal: TreeScrollPoint, pinned: TreeScrollPoint, height: f64 }
+
+priv fn tree_scroll_row(s: Shell, row: ListedEntry, distance: u64) -> Option<TreeScrollRow> {
+    let target = tree_target(s, projected_item(s, row))?
+    let item = if row.op == .SpaceHeader { 0u64 } else { target.id }
+    .Some(TreeScrollRow { space: row.space, item, distance })
+}
+
+priv fn tree_scroll_point(s: Shell, rows: Vec<ListedEntry>, offset: u64, height: f64, focus: Option<u64>) -> TreeScrollPoint {
+    let start = if height > 0.0 { std.num.min(offset, tree_limit(s.theme.style, rows, height)) } else { offset }
+    let point = TreeScrollPoint { offset: start }
+    if start >= rows.len() { return point }
+    point.primary = tree_scroll_row(s, rows[start], 0)
+    let end = if height > 0.0 { list_page_end(rows, start, height - tree_padding(s.theme.style, height)) } else { rows.len() }
+    if focus is .Some(i) && i > start && i < end {
+        point.fallback = point.primary
+        point.primary = tree_scroll_row(s, rows[i], i - start)
+    } else if start + 1 < end {
+        point.fallback = tree_scroll_row(s, rows[start + 1], 1)
+    }
+    point
+}
+
+priv fn capture_tree_scroll(s: Shell, height: f64 = 0.0) -> TreeScroll {
+    if projected_tree(s) {
+        let focus: Option<u64> = if height > 0.0 && s.spaceTree.selectedSpace != 0 {
+            s.spaceTree.projection.positions.lookup(s.spaceTree.lead)
+        } else { .None }
+        return capture_tree_rows(s, s.spaceTree.projection.rows, height, focus)
+    }
+    let rows = space_rows(s)
+    let focus: Option<u64> = if height > 0.0 && s.spaceTree.selectedSpace != 0 { tree_position(s, rows) } else { .None }
+    capture_tree_rows(s, rows, height, focus)
+}
+
+priv fn capture_tree_rows(s: Shell, rows: Vec<ListedEntry>, height: f64, focus: Option<u64>) -> TreeScroll {
+    let normal = tree_scroll_point(s, rows, s.dock_offsets[1], height, if s.pinned { .None } else { focus })
+    let pinned = tree_scroll_point(s, rows, s.explorer_offset, height, if s.pinned { focus } else { .None })
+    TreeScroll { normal, pinned, height }
+}
+
+priv fn tree_scroll_index(s: Shell, rows: Vec<ListedEntry>, anchor: TreeScrollRow) -> Option<u64> {
+    for i in 0..rows.len() {
+        if rows[i].space != anchor.space { continue }
+        let .Some(row) = tree_scroll_row(s, rows[i], 0) else { continue }
+        if row.item == anchor.item { return .Some(i - std.num.min(i, anchor.distance)) }
+    }
+    .None
+}
+
+priv fn restored_tree_offset(s: Shell, rows: Vec<ListedEntry>, point: TreeScrollPoint) -> u64 {
+    if point.primary is .Some(row) {
+        if point.offset < rows.len() && row.distance < rows.len() - point.offset &&
+           tree_scroll_row(s, rows[point.offset + row.distance], row.distance) is .Some(same) &&
+           row.space == same.space && row.item == same.item { return point.offset }
+        if tree_scroll_index(s, rows, row) is .Some(i) { return i }
+    }
+    if point.fallback is .Some(row) && tree_scroll_index(s, rows, row) is .Some(i) { return i }
+    point.offset
+}
+
+priv fn restore_tree_scroll(mut s: Shell, anchor: TreeScroll) {
+    let (normal, pinned) = if projected_tree(s) {
+        tree_offsets(s, s.spaceTree.projection.rows, anchor)
+    } else { tree_offsets(s, space_rows(s), anchor) }
+    s.dock_offsets[1] = normal
+    s.explorer_offset = pinned
+}
+
+priv fn tree_offsets(s: Shell, rows: Vec<ListedEntry>, anchor: TreeScroll) -> (u64, u64) {
+    let limit = if anchor.height > 0.0 { tree_limit(s.theme.style, rows, anchor.height) } else { rows.len() }
+    let normal = restored_tree_offset(s, rows, anchor.normal)
+    let pinned = restored_tree_offset(s, rows, anchor.pinned)
+    (std.num.min(limit, normal), std.num.min(limit, pinned))
+}

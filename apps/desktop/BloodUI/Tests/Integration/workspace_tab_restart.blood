@@ -1,0 +1,108 @@
+namespace outline
+
+@derive(std.Json)
+priv struct RestartedTabs { opened: Vec<u64>, workspaceTabs: Vec<SavedWorkspaceTab> = [] }
+
+test "workspace tab restoration rebinds a cold package and rejects a different grant" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        fixture_start(mut f)?
+        let suite = "com.opqrapp.r6.dev.${uuid()}"
+        let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+        let api = fixture_account(f, f.token, "Tabs")?
+        let b = Backend { suite: suite.clone(), next_id: fixture_worker(), phase: "opening", api: api.clone(), profile: account_me(api)? }
+        defer { stop_backend(mut b); WorktreeFixture.clear(std.bytes.of_str(suite)) }
+        start_library(mut b, app)?
+        wait_for_catalog(mut b)?
+        let second = save_second_explorer(mut b)?
+        let catalog = call_desktop(mut b, .Catalog)?
+        let selected = named_item(catalog, "둘째 문서")?.id
+        let original = named_item(catalog, "다시 열 문서 · 개인 작업공간")?.id
+        let opened: Vec<u64> = [original, selected, original]
+        let _ = call_desktop(mut b, .SavePreferences, selected, .None, std.json.encode(RestartedTabs { opened }))?
+        stop_backend(mut b)
+        b.suite = suite.clone()
+        b.phase = "opening"
+        b.api = api.clone()
+        b.profile = account_me(api)?
+        start_library(mut b, app)?
+        let active = current_space(b)?
+        let home = primary_key(b)
+        let index = space_index(b, home)?
+        assert active.remote == second && b.refresh != 0 && b.available.is_empty()
+        let data = call_desktop(mut b, .LoadPreferences)?
+        let .Ok(saved) = try std.json.decode<RestartedTabs>(data) else { fail invalid_entry() }
+        assert saved.opened.len() == 3 && saved.workspaceTabs.len() == 2
+        let id = saved.opened[0]
+        assert id != 0 && id != original && saved.opened[2] == id && space_for(b, id) == home
+        assert space_for(b, saved.opened[1]) == active.key && b.spaces[index].db == 0
+        let request = std.json.encode(saved.workspaceTabs[0])
+        assert (try call_desktop(mut b, .OpenDocument, id)).is_err()
+        b.spaces[index].grant = "different"
+        assert (try call_desktop(mut b, .OpenDocument, id, .RestoreTab, request)).is_err()
+        b.spaces[index].grant = ""
+        assert b.spaces[index].db == 0
+        let result = call_desktop(mut b, .OpenDocument, id, .RestoreTab, request)?
+        assert result.contains("다시 열 문서 · 개인 작업공간") && b.documents.contains(id)
+        assert b.active == active.key && b.spaces[index].db != 0
+        let _ = call_desktop(mut b, .FollowTab, id)?
+        assert b.active == home && b.selected == id
+    }
+}
+
+test "workspace tab restoration offline reopens only authorized cached member and guest packages" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        let root = scratch_folder()?
+        defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+        let suite = "r6.tests.${uuid()}"
+        defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+        let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+        for role in ["member", "guest"] {
+            let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+            let group = AccountOrganization { id: uuid(), name: "팀", role: role.clone() }
+            let profile = AccountProfile { user: api.user.clone(), personal: uuid(), organizations: [group.clone()] }
+            let b = Backend { suite: suite.clone(), api: api.clone(), profile, phase: "ready", offline: true,
+                              library: load_library(app, api, suite)?, next_id: fixture_worker() }
+            defer release_spaces(mut b)
+            let home = AccountWorkspace { id: uuid(), org: group.id.clone(), name: "기본", published: true, migrate: false,
+                                          role: .Some(if role == "member" { "editor" } else { "viewer" }),
+                                          inherited: .Some(role == "member") }
+            let other = home.clone()
+            other.id = uuid()
+            other.name = "다른 공간"
+            window_package(mut b, home, "기본 문서")?
+            window_package(mut b, other, "다른 문서")?
+            rebuild_choices(mut b)?
+            let first = remote_key(b, home.id)?
+            let second = remote_key(b, other.id)?
+            activate_choice(mut b, second)?
+            let id = named_item(call_desktop(mut b, .Catalog)?, "다른 문서")?.id
+            let _ = call_desktop(mut b, .OpenDocument, id)?
+            activate_choice(mut b, first)?
+            let data = std.json.encode(RestartedTabs { opened: [id] })
+            let _ = call_desktop(mut b, .SavePreferences, 0, .None, data)?
+            release_spaces(mut b)
+            rebuild_choices(mut b)?
+            let start = remote_key(b, home.id)?
+            activate_choice(mut b, start)?
+            let saved = call_desktop(mut b, .LoadPreferences)?
+            let .Ok(tabs) = try std.json.decode<RestartedTabs>(saved) else { fail invalid_entry() }
+            let handle = tabs.opened[0]
+            let request = std.json.encode(tabs.workspaceTabs[0])
+            assert b.available.is_empty() && !b.documents.contains(handle)
+            // Saving again before reading the body must preserve the pending slot.
+            let _ = call_desktop(mut b, .SavePreferences, 0, .None, saved)?
+            let .Ok(again) = try std.json.decode<RestartedTabs>(call_desktop(mut b, .LoadPreferences)?) else { fail invalid_entry() }
+            assert again.opened == tabs.opened && again.workspaceTabs.len() == 1
+            let _ = b.library.denied.insert(other.id.clone())
+            assert (try restore_tab_document(mut b, handle, request)).is_err()
+            let _ = b.library.denied.remove(other.id)
+            let _ = b.library.pending_roles.insert(group.id.clone())
+            assert (try restore_tab_document(mut b, handle, request)).is_err()
+            let _ = b.library.pending_roles.remove(group.id)
+            assert !b.documents.contains(handle) && restore_tab_document(mut b, handle, request)?.contains("다른 문서")
+            assert b.active == start && b.documents.contains(handle)
+        }
+    }
+}

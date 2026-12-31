@@ -1,0 +1,61 @@
+namespace outline
+
+// A single click replaces the previous preview tab. Its visible workspace
+// keeps the open store until its last preview is cancelled or loses access.
+priv fn retain_preview_store(mut b: Backend, space: Workspace) -> bool {
+    if space.remote.is_empty() || b.library.denied.contains(space.remote) ||
+       b.library.pending_roles.contains(space.org) { return false }
+    let verify = !b.offline && !b.api.local
+    let visible = false
+    for name in b.previews.keys() {
+        let .Some(page) = b.previews.get_view(name) else { continue }
+        if page.space != space.key || page.revision != b.access_revision || page.result.is_none() { continue }
+        if page.snapshot != 0 { visible = true }
+        if verify && page.job == 0 && b.previews.remove(name) is .Some(job) {
+            job.verify_after_switch = true
+            b.previews.insert(name.clone(), move job)
+            let _ = b.preview_changes.insert(space.key)
+        }
+    }
+    if visible { let _ = b.preview_leases.insert(space.key) }
+    visible
+}
+
+// Opening a tab, binding a window or starting an archive takes ownership back.
+priv fn release_unused_previews(mut b: Backend) needs { Workers, SQLite, Disk } {
+    if b.preview_leases.is_empty() { return }
+    let visible = Set.new<u64>()
+    for page in b.previews.values_view() {
+        if page.revision == b.access_revision && page.result.is_some() { let _ = visible.insert(page.space) }
+    }
+    for key in b.preview_leases.items() {
+        if visible.contains(key) && b.active != key { continue }
+        let _ = b.preview_leases.remove(key)
+        if b.active == key { continue }
+        let .Ok(index) = try space_index(b, key) else { continue }
+        sync_stop(mut b, key)
+        retire_catalog(mut b, key)
+        release_choice(b.spaces[index])
+        b.spaces[index].db = 0
+        b.spaces[index].lease = -1
+        b.spaces[index].personal_db = 0
+    }
+}
+
+// A metadata GET verifies the grant but never brings down changed entries.
+// Use the same package, edit guards, outbox and cursor as the active editor.
+priv fn sync_verified_preview(mut b: Backend, space: Workspace) -> bool
+    needs { Disk, SQLite, RankEntropy, Workers, Defaults } fails { Issue } {
+    if space.local_only || b.sync.jobs.contains(space.key) { return true }
+    if b.offline || b.phase != "ready" || b.api.token.is_empty() || b.library.refresh_failed ||
+       b.archive.pending.is_some() || b.archive.stopped == space.key || (b.admin.stage == "trash" && b.admin.worker != 0) {
+        return false
+    }
+    if setting_read(b.suite, pause_key(space)?) == "true" { return true }
+    if space.db == 0 {
+        let _ = open_cached_space(mut b, space.key)?
+        let _ = b.preview_leases.insert(space.key)
+    }
+    sync_start(mut b, space.key)?
+    b.sync.jobs.contains(space.key)
+}

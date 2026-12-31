@@ -1,6 +1,6 @@
 namespace outline
 
-priv fn stop_jobs(mut b: Backend) needs { Disk, Workers } {
+priv fn stop_jobs(mut b: Backend) needs { SQLite, Disk, Workers } {
     for key in [b.startup, b.refresh, b.admin.worker] { if key != 0 { worker_cancel(key) } }
     reset_publication(mut b)
     release_admin_leases(mut b.admin)
@@ -17,6 +17,9 @@ priv fn stop_jobs(mut b: Backend) needs { Disk, Workers } {
     transfer_cancel(mut b)
     reset_search(mut b)
     reset_backend_previews(mut b)
+    for check in b.owner_checks.values_view() { worker_cancel(check.worker) }
+    b.owner_checks = Map.new<u64, OwnerCheck>()
+    b.preview_changes = Set.new<u64>()
     reset_attachments(mut b)
     b.clipboard = DesktopClipboard {}
 }
@@ -76,8 +79,10 @@ priv fn poll_backend(mut b: Backend)
     if ready && b.phase != "ready" { stop_jobs(mut b) }
     let offline = b.offline
     poll_library(mut b)?
+    release_unused_previews(mut b)
     if b.phase != "ready" { return }
     if offline && !b.offline && b.active != 0 { let key = b.active; sync_start(mut b, key)? }
+    poll_owner_checks(mut b)?
     sync_poll(mut b)?
     if role_pending(b) {
         b.sync.status = pending_role_issue().message
@@ -103,10 +108,11 @@ priv fn deny_access(mut b: Backend) needs { Disk, SQLite, Workers, Defaults } {
     assert b.revoked == 0
 }
 
-priv fn stale_documents(b: Backend, selected: u64) -> (Vec<u64>, Option<bool>) needs { Disk, SQLite } fails { Issue } {
+priv fn stale_documents(mut b: Backend, selected: u64) -> (Vec<u64>, Option<bool>) needs { Disk, SQLite } fails { Issue } {
     let result = Vec.new<u64>()
     let personal: Option<bool> = .None
-    for space in b.spaces {
+    for i in 0..b.spaces.len() {
+        let space = b.spaces[i].clone()
         if space.db == 0 || b.library.pending_roles.contains(space.org) { continue }
         // A parked workspace without tabs is checked again when its window is bound.
         if space.key != b.active {
@@ -114,7 +120,9 @@ priv fn stale_documents(b: Backend, selected: u64) -> (Vec<u64>, Option<bool>) n
             if !open { continue }
         }
         if !space.server.is_empty() { check_copy(space, b.api.user)? }
-        let entries = workspace_index(db_explorer_entries(space)?)
+        fresh_catalog_index(mut b, space)?
+        let .Some(cache) = b.catalogs.get_view(space.key) else { fail invalid_entry() }
+        let entries: view Map<str, WorkspaceEntry> = cache.index
         for key in b.documents.keys_view() {
             if space_for(b, key) != space.key { continue }
             if key == selected && space.key == b.active && entries.get_view(uuid_for(b, key)) is .Some(item) &&
@@ -142,11 +150,13 @@ priv fn backend_state(mut b: Backend, selected: u64) -> str
         } else { fail issue.clone() }
     }
     let ready = b.phase == "ready"
-    let (stale, personal): (Vec<u64>, Option<bool>) = if ready { stale_documents(b, selected)? } else { (Vec.new<u64>(), .None) }
+    let (stale, personal): (Vec<u64>, Option<bool>) = if ready { stale_documents(mut b, selected)? } else { (Vec.new<u64>(), .None) }
     let publication = poll_publication_watch(mut b, selected, personal)
     let status = if !b.private_sync.notice.is_empty() { b.private_sync.notice.clone() } else { b.sync.status.clone() }
     let writable = ready && b.active != 0 && current_space(b)?.writable
-    std.json.encode(State { publication, phase: b.phase.clone(), accountKey: b.auth.badge.key.clone(),
+    let previewChanges = b.preview_changes.items()
+    b.preview_changes = Set.new<u64>()
+    std.json.encode(State { previewChanges, publication, phase: b.phase.clone(), accountKey: b.auth.badge.key.clone(),
                             portrait: b.auth.badge.portrait, login: b.auth.prompt.clone(),
                             message: b.message.clone(), sync: status, writable, changed: b.changed || !stale.is_empty(),
                             stale, unread: if ready { discussion_unread(b) } else { 0 },
@@ -156,8 +166,10 @@ priv fn backend_state(mut b: Backend, selected: u64) -> str
 priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Workers } fails { Issue } {
     // A workspace awaiting role verification has no authoritative listing yet.
     let listed = b.active != 0 && !role_pending(b)
-    let entries = if listed { workspace_index(db_explorer_entries(current_space(b)?)?) }
-                  else { Map.new<str, WorkspaceEntry>() }
+    if listed {
+        let current = current_space(b)?
+        fresh_catalog_index(mut b, current)?
+    }
     let keys = b.documents.keys()
     let retained = Set.new<u64>()
     // A remote archive batch still owns its packages until the receipt.
@@ -168,7 +180,8 @@ priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Wor
     }
     for key in keys {
         let owner = space_for(b, key)
-        let present = owner != b.active || !listed || entries.contains(uuid_for(b, key))
+        let present = owner != b.active || !listed ||
+                      (b.catalogs.get_view(owner) is .Some(cache) && cache.index.contains(uuid_for(b, key)))
         if key == b.saving || (handles.contains(key) && present) {
             let _ = retained.insert(owner)
         } else {
@@ -181,18 +194,24 @@ priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Wor
     for i in 0..b.spaces.len() {
         let previous = b.spaces[i].clone()
         if previous.db == 0 || previous.key == b.active || retained.contains(previous.key) ||
-           handles.contains(previous.key) { continue }
+           handles.contains(previous.key) {
+            let _ = b.preview_leases.remove(previous.key)
+            continue
+        }
+        if b.preview_leases.contains(previous.key) { continue }
         // Local stores with no account binding cannot reopen via open_cached_space.
         if previous.server.is_empty() && b.parked_spaces.contains(previous.key) { continue }
-        sync_stop(mut b, previous.key)
         if b.private_sync.origin == previous.key { private_stop(mut b) }
         if b.discussions.space == previous.key { discussion_stop(mut b) }
         if space_for(b, b.auth.presence.document) == previous.key { stop_presence_visit(mut b) }
+        let _ = b.parked_spaces.remove(previous.key)
+        if retain_preview_store(mut b, previous) { continue }
+        sync_stop(mut b, previous.key)
+        retire_catalog(mut b, previous.key)
         release_choice(previous)
         b.spaces[i].db = 0
         b.spaces[i].lease = -1
         b.spaces[i].personal_db = 0
-        let _ = b.parked_spaces.remove(previous.key)
         assert !b.sync.jobs.contains(previous.key) && !b.parked_spaces.contains(previous.key)
     }
     private_wake(mut b)
@@ -208,7 +227,7 @@ priv fn backend_tabs(mut b: Backend, op: StoreOp, id: u64, value: str) -> str
         let _ = backend_entry(b, space, id)?
         // A pending organization request goes on for the window that polls it. See activate_choice.
         activate_choice(mut b, owner, true)?
-        return backend_catalog(mut b, id)?
+        return backend_catalog(mut b, id, value)?
     }
     let .Ok(keys) = try std.json.decode<Vec<u64>>(value) else { fail invalid_entry() }
     let handles = Set.new<u64>()

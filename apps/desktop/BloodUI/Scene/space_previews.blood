@@ -12,10 +12,10 @@ priv fn same_space_list(items: Vec<ExplorerSpace>, next: Vec<ExplorerSpace>) -> 
 
 // Entries and service handles belong to the account and to a single window.
 // Retain disclosure across workspace changes, never across account changes.
-priv fn reset_previews(mut app: Editor, next: Catalog) needs { Store } {
+priv fn reset_previews(mut app: Editor, mut next: Catalog) needs { Store } {
     let account = app.shell.catalog.account != next.account || app.shell.catalog.badge.key != next.badge.key
     if !account && app.shell.catalog.activeSpace == next.activeSpace &&
-       same_space_list(app.shell.catalog.spaces, next.spaces) { return }
+       (same_space_list(app.shell.catalog.spaces, next.spaces) || align_workspace_rows(app.shell.catalog, mut next)) { return }
     // Windows of another organization or workspace keep their own workspace list.
     let organization = app.shell.catalog.activeOrganization
     let space = scope_space(app.shell.catalog)
@@ -48,15 +48,64 @@ priv fn preview_response(ok: bool, data: str) -> SpacePreview {
     SpacePreview { error: "$error · 다시 시도" }
 }
 
-priv fn refresh_preview(mut app: Editor, space: u64, op: StoreOp) -> bool needs { Store } {
-    let (ok, data) = request(op, space, .Value(app.window), "")
+priv fn read_space_preview(app: Editor, space: u64, op: StoreOp) -> SpacePreview needs { Store } {
+    let hint = ""
+    if op == .PollSpacePreview && app.shell.spaceTree.previews.get_view(space) is .Some(old) &&
+       old.refreshing && old.snapshotID != 0 && old.accessRevision == app.shell.catalog.accessRevision {
+        hint = std.text.show(old.snapshotID)
+    }
+    let (ok, data) = request(op, space, .Value(app.window), hint)
     let page = preview_response(ok, data)
-    if op == .PollSpacePreview && page.pending { return false }
     page.accessRevision = app.shell.catalog.accessRevision
+    page.checkedAt = app.motion.now
+    move page
+}
+
+priv fn refresh_preview(mut app: Editor, space: u64, op: StoreOp) -> bool needs { Store } {
+    let page = read_space_preview(app, space, op)
+    if op == .PollSpacePreview && page.pending { return false }
+    if op == .PollSpacePreview && app.shell.spaceTree.previews.get_view(space) is .Some(old) && old.refreshing {
+        return reconcile_preview(mut app.shell, space, move page)
+    }
     let reveal = !page.pending && app.shell.spaceTree.selectedSpace == space
+    // A first response above the viewport replaces its single loading row.
+    let scroll = capture_tree_scroll(app.shell)
     install_space_preview(mut app.shell.spaceTree, space, move page)
     if reveal { reveal_transferred(mut app.shell, space) }
+    else { restore_tree_scroll(mut app.shell, scroll) }
+    resume_explorer_scroll(mut app.shell)
     true
+}
+
+// A folded preview can give up its local sync lease without losing its rows.
+// Remote snapshots have no such lease and can be used during revalidation.
+priv fn fold_preview(mut app: Editor, id: u64) -> bool needs { Store } {
+    let .Some(page) = app.shell.spaceTree.previews.remove(id) else { return false }
+    let keep = page.accessRevision == app.shell.catalog.accessRevision && !page.pending && page.error.is_empty()
+    if !keep || !page.recheck || page.leased { let _ = request(.CancelSpacePreview, id, .Value(app.window), "") }
+    if keep {
+        page.detached = true
+        app.shell.spaceTree.previews.insert(id, move page)
+    }
+    if app.shell.spaceTree.selectedSpace == id { clear_preview_selection(mut app.shell) }
+    !keep
+}
+
+priv fn poll_open_preview(mut app: Editor, id: u64) -> bool needs { Store } {
+    let op: StoreOp = .StartSpacePreview
+    if app.shell.spaceTree.previews.get_view(id) is .Some(page) &&
+       page.accessRevision == app.shell.catalog.accessRevision {
+        if !page.detached || (page.recheck && !page.leased) {
+            // The server is the only change source for remote-only previews.
+            // Retry transient failures on the same cadence, never every frame.
+            let now = app.motion.now
+            let due = page.recheck && (page.detached || (now >= page.checkedAt && now - page.checkedAt >= 30000))
+            if !page.pending && !page.refreshing && !due { return false }
+            if due && !page.refreshing { mark_preview_refresh(mut app.shell, id) }
+            op = .PollSpacePreview
+        }
+    }
+    refresh_preview(mut app, id, op)
 }
 
 priv fn poll_space_previews(mut app: Editor) -> bool needs { Store } {
@@ -68,26 +117,17 @@ priv fn poll_space_previews(mut app: Editor) -> bool needs { Store } {
         if item.id == 0 || item.id == app.shell.catalog.activeSpace { continue }
         let visible = space_open(app.shell, item.id)
         if !visible {
-            if app.shell.spaceTree.previews.get_view(item.id).is_some() { closed.push(item.id) }
+            if app.shell.spaceTree.previews.get_view(item.id) is .Some(page) &&
+               (!page.detached || page.accessRevision != app.shell.catalog.accessRevision) {
+                closed.push(item.id)
+            }
         } else { spaces.push(item.id) }
     }
     for id in closed {
-        let _ = request(.CancelSpacePreview, id, .Value(app.window), "")
-        let _ = app.shell.spaceTree.previews.remove(id)
-        if app.shell.spaceTree.selectedSpace == id { clear_preview_selection(mut app.shell) }
-        changed = true
+        if fold_preview(mut app, id) { changed = true }
     }
     for id in spaces {
-        let op: StoreOp = .StartSpacePreview
-        if app.shell.spaceTree.previews.get_view(id) is .Some(page) {
-            // The service checks the snapshot's access revision even when
-            // this window joined another scope with an identical space list.
-            if page.accessRevision == app.shell.catalog.accessRevision {
-                if !page.pending { continue }
-                op = .PollSpacePreview
-            }
-        }
-        if refresh_preview(mut app, id, op) { changed = true }
+        if poll_open_preview(mut app, id) { changed = true }
     }
     changed
 }

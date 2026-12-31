@@ -1,0 +1,139 @@
+namespace outline
+
+// A pause can change canTransfer without changing what the account can read.
+// Never carry rows between accounts, organizations or access revisions.
+priv fn same_tree_owner(old: Catalog, next: Catalog) -> bool {
+    old.activeOrganization != 0 && old.activeOrganization == next.activeOrganization &&
+    next.activeSpace != 0 && old.recoverySpace == 0 && next.recoverySpace == 0 &&
+    old.account == next.account && old.badge.key == next.badge.key &&
+    old.heldDocuments.is_none() && next.heldDocuments.is_none()
+}
+
+// Registration can move just-published spaces ahead of local copies. Keep
+// existing headers in place, with fresh metadata, and append new ones.
+priv fn align_workspace_rows(old: Catalog, mut next: Catalog) -> bool {
+    if !same_tree_owner(old, next) { return false }
+    let positions = Map.with_capacity<u64, u64>(next.spaces.len())
+    for i in 0..next.spaces.len() { positions.insert(next.spaces[i].id, i) }
+    if !positions.contains(next.activeSpace) { return false }
+    let source = old.activeSpace == 0
+    let order = Vec.new<u64>()
+    let reordered = false
+    for space in old.spaces {
+        if space.id == 0 { continue }
+        let .Some(i) = positions.remove(space.id) else { return false }
+        if space.organization != next.spaces[i].organization || space.shared != next.spaces[i].shared ||
+           space.canOrganize != next.spaces[i].canOrganize { return false }
+        if space.id == old.activeSpace { source = true }
+        if i != order.len() { reordered = true }
+        order.push(i)
+    }
+    if !source { return false }
+    if reordered {
+        let aligned = Vec.new<ExplorerSpace>()
+        for i in order { aligned.push(next.spaces[i].clone()) }
+        for space in next.spaces {
+            if positions.contains(space.id) { aligned.push(space.clone()) }
+        }
+        next.spaces = move aligned
+    }
+    // Ordering the new headers is safe across revisions. Cached contents
+    // are not, even if every header has the same displayed permissions.
+    old.accessRevision == next.accessRevision
+}
+
+// Use the same bounds as the explorer without drawing a second window frame.
+priv fn explorer_height(app: Editor) -> f64 {
+    let other = app.shell.dock.other.icons.contains(1)
+    let layout = shell_layout(app.shell, app.width, app.height)
+    for tool in stack_layout(app.shell, layout, other).tools {
+        if arg_value(tool.a) == 1 { return tool.rect.h - panel_header_height(tool.rect.y) }
+    }
+    0.0
+}
+
+priv fn begin_space_switch(mut app: Editor, mut next: Catalog) -> Option<TreeScroll> needs { Store } {
+    if app.shell.catalog.activeSpace == next.activeSpace || !align_workspace_rows(app.shell.catalog, mut next) {
+        if next.reused { let _ = promote_preview(mut app.shell.spaceTree, mut next) }
+        reset_previews(mut app, mut next)
+        return .None
+    }
+    if app.shell.spaceTree.selectedSpace != next.activeSpace { clear_preview_selection(mut app.shell) }
+    let scroll = capture_tree_scroll(app.shell, explorer_height(app))
+    let present = promote_preview(mut app.shell.spaceTree, mut next)
+    handoff_space_tree(mut app.shell, next)
+    clear_preview_selection(mut app.shell)
+    if present {
+        let _ = request(.CancelSpacePreview, next.activeSpace, .Value(app.window), "")
+    }
+    .Some(move scroll)
+}
+
+priv fn mark_preview_refresh(mut s: Shell, space: u64) {
+    let .Some(page) = s.spaceTree.previews.remove(space) else { return }
+    if !page.pending && page.error.is_empty() { page.refreshing = true }
+    s.spaceTree.previews.insert(space, move page)
+}
+
+priv fn schedule_preview_changes(mut app: Editor, spaces: Vec<u64>) {
+    for space in spaces {
+        mark_preview_refresh(mut app.shell, space)
+        for window in mut app.windows { mark_preview_refresh(mut window.shell, space) }
+    }
+}
+
+// The catalog appends titles for tabs in other workspaces. Excerpts and those
+// trailing titles can change on a tab switch without changing a single tree row.
+priv fn same_tree_rows(a: Vec<Entry>, b: Vec<Entry>) -> bool {
+    let i = 0u64
+    while i < a.len() && i < b.len() {
+        if a[i].parent == u64.MAX || b[i].parent == u64.MAX { break }
+        if a[i].id != b[i].id || a[i].parent != b[i].parent || a[i].kind != b[i].kind ||
+           a[i].name != b[i].name || a[i].personal != b[i].personal { return false }
+        i += 1
+    }
+    (i == a.len() || a[i].parent == u64.MAX) && (i == b.len() || b[i].parent == u64.MAX)
+}
+
+// A local edit can affect a preview in a different window without a sync event.
+priv fn changing_tree(mut app: Editor, next: Catalog) -> Option<TreeScroll> {
+    if !same_tree_owner(app.shell.catalog, next) || app.shell.catalog.activeSpace != next.activeSpace { return .None }
+    if !same_tree_rows(app.shell.catalog.entries, next.entries) {
+        for window in mut app.windows { mark_preview_refresh(mut window.shell, next.activeSpace) }
+    } else if same_space_list(app.shell.catalog.spaces, next.spaces) { return .None }
+    .Some(capture_tree_scroll(app.shell))
+}
+
+// Keep the previous rows throughout a background check. A failed check replaces
+// them with the error, just like an initial read that failed.
+priv fn reconcile_preview(mut s: Shell, space: u64, move page: SpacePreview) -> bool {
+    if s.spaceTree.previews.get_view(space) is .Some(old) && page.error.is_empty() &&
+       ((page.reused && page.snapshotID != 0 && old.snapshotID == page.snapshotID) ||
+        (!page.reused && same_tree_rows(old.entries, page.entries))) {
+        let .Some(previous) = s.spaceTree.previews.remove(space) else { return false }
+        previous.snapshotID = page.snapshotID
+        previous.leased = page.leased
+        previous.refreshing = page.refreshing
+        previous.recheck = page.recheck
+        previous.checkedAt = page.checkedAt
+        previous.detached = false
+        s.spaceTree.previews.insert(space, move previous)
+        return false
+    }
+    let scroll = capture_tree_scroll(s)
+    let positions = source_positions(page.entries)
+    if s.spaceTree.selectedSpace == space {
+        for id in s.spaceTree.selectedItems {
+            if !positions.contains(id) { clear_preview_selection(mut s); break }
+        }
+    }
+    if s.spaceTree.previews.remove(space) is .Some(old) {
+        for i in 0..old.entries.len() {
+            let .Some(j) = positions.lookup(old.entries[i].id) else { continue }
+            if old.entries[i] == page.entries[j] { std.mem.swap(mut old.entries[i], mut page.entries[j]) }
+        }
+    }
+    install_space_preview(mut s.spaceTree, space, move page)
+    restore_tree_scroll(mut s, scroll)
+    true
+}

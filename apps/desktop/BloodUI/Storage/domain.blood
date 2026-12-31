@@ -44,6 +44,7 @@ priv struct Workspace {
     name: str
     root: str
     db: u64
+    connection: str = ""
     personal_db: u64 = 0
     personal_root: str = ""
     personal_id: str = ""

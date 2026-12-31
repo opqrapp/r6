@@ -22,29 +22,36 @@ priv fn save_settings(mut b: Backend, space: Workspace, document: u64, value: st
     needs { Defaults, Disk, SQLite } fails { Issue } {
     if value.len() >= 1048576 { fail invalid_entry() }
     let .Ok(json) = try std.json.decode<Map<str, std.json.Value>>(value) else { fail invalid_entry() }
-    let available = Map.new<u64,str>()
-    for entry in db_explorer_entries(space)? {
-        let key = handle_for(mut b, space.key, entry.id)
-        available.insert(key, entry.id.clone())
+    // A tree-only save leaves pane slots, selection and device settings intact.
+    if json.len() == 1 && json.lookup("explorer") is .Some(tree) {
+        save_explorer_preferences(b, space, tree)?
+        return
     }
+    fresh_catalog_index(mut b, space)?
+    let .Some(available) = b.catalogs.get_view(space.key) else { fail invalid_entry() }
+    let tabs = Vec.new<SavedWorkspaceTab>()
     let revisions = Map.new<str,i64>()
     for key in ["favorites", "collapsed", "opened"] {
         let stored = Vec.new<str>()
         if json.lookup(key) is .Some(list) && (try std.json.decode<Vec<u64>>(list.encode())) is .Ok(handles) {
             if key == "opened" && handles.len() > 128 { fail invalid_entry() }
             for handle in handles {
-                if available.lookup(handle) is .Some(id) {
+                if space_for(b, handle) == space.key && b.uuids.lookup(handle) is .Some(id) && available.index.contains(id) {
                     if key == "opened" && b.documents.get_view(handle) is .Some(doc) {
                         revisions.insert(id.clone(), doc.revision)
                     }
                     stored.push(move id)
-                } else if key == "opened" { stored.push("") }
+                } else if key == "opened" {
+                    if archived_workspace_tab(b, space, handle, stored.len()) is .Some(tab) { tabs.push(move tab) }
+                    stored.push("")
+                }
             }
         }
         json.insert(key.clone(), preference_json(std.json.encode(stored))?)
     }
     json.insert("locationRevisions", preference_json(std.json.encode(revisions))?)
-    if available.lookup(document) is .Some(id) {
+    json.insert("workspaceTabs", preference_json(std.json.encode(tabs))?)
+    if space_for(b, document) == space.key && b.uuids.lookup(document) is .Some(id) && available.index.contains(id) {
         setting_write(b.suite, "r6.document.${space.id}", std.json.encode(id), false)?
         b.selected = document
     }
@@ -58,7 +65,9 @@ priv fn save_settings(mut b: Backend, space: Workspace, document: u64, value: st
     if json.lookup("replacements") is .Some(rules) {
         setting_write(b.suite, "r6.editor.inputReplacements", rules.encode(), true)?
     }
+    let explorer = json.remove("explorer")
     setting_write(b.suite, "r6.blood.desktop.${space.id}", std.json.encode(json), true)?
+    if explorer is .Some(tree) { save_explorer_preferences(b, space, tree)? }
 }
 
 priv fn filter_locations(mut json: Map<str,std.json.Value>, valid: Set<u64>) fails { Issue } {
@@ -81,6 +90,10 @@ priv fn backend_preferences(mut b: Backend, save: bool, document: u64, data: str
     let space = current_space(b)?
     if save { save_settings(mut b, space, document, data)?; return "" }
     let json = settings_map(setting_read(b.suite, "r6.blood.desktop.${space.id}"))
+    let _ = json.remove("explorer")
+    if load_explorer_preferences(mut b, space) is .Some(tree) {
+        json.insert("explorer", preference_json(std.json.encode(tree))?)
+    }
     let font = setting_read(b.suite, "r6.editor.font")
     if (try std.json.decode<StoredFont>(font)) is .Ok(setting) {
         json.insert("font", std.json.Value.from_u64(setting.size))
@@ -91,20 +104,21 @@ priv fn backend_preferences(mut b: Backend, save: bool, document: u64, data: str
     }
     let rules = setting_read(b.suite, "r6.editor.inputReplacements")
     if (try std.json.Value.parse(rules)) is .Ok(value) { json.insert("replacements", move value) }
-    let entries = workspace_index(db_explorer_entries(space)?)
+    fresh_catalog_index(mut b, space)?
     let revisions = settings_map((json.remove("locationRevisions") ?? .Null).encode())
     let valid = Set.new<u64>()
     for key in ["favorites", "collapsed", "opened"] {
         let ids = stored_strings((json.lookup(key) ?? .Null).encode())
         let handles = Vec.new<u64>()
         for id in ids {
-            if entries.get_view(id) is .Some(item) && (key != "opened" || item.kind == "document") {
+            if b.catalogs.get_view(space.key) is .Some(cache) && cache.index.get_view(id) is .Some(item) && (key != "opened" || item.kind == "document") {
                 if key == "opened" && (revisions.lookup(id) ?? .Null).as_i64() == .Some(item.revision) {
                     let _ = valid.insert(handles.len())
                 }
                 handles.push(handle_for(mut b, space.key, id))
             } else if key == "opened" { handles.push(0) }
         }
+        if key == "opened" { resolve_workspace_tabs(mut b, space, mut json, mut handles, mut valid)? }
         json.insert(key.clone(), preference_json(std.json.encode(handles))?)
     }
     filter_locations(mut json, valid)?

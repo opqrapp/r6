@@ -60,7 +60,7 @@ priv fn open_package(path: str, create: bool, reader: bool) -> Workspace
         if !create { package_journal(db, root)? }
         upgrade_package(db, version)?
     }
-    Workspace { id, name: title, root, db }
+    Workspace { id, name: title, root, db, connection: uuid() }
 }
 
 priv fn close_package(space: Workspace) needs { SQLite } {

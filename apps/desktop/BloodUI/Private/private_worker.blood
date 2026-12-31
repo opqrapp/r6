@@ -99,7 +99,10 @@ priv fn private_poll(mut b: Backend) needs { Workers, RankEntropy, Disk, SQLite 
     if report is .Some(result) {
         b.private_sync.folders = result.folders
         b.private_sync.oversized = result.oversized.clone()
-        if result.changed { b.changed = true }
+        if result.changed {
+            b.changed = true
+            let _ = b.preview_changes.insert(space.key)
+        }
         delay = if result.retry { 200 } else if items.is_empty() { 20000 } else { 8000 }
         let notice = ""
         if result.error is .Some(error) {

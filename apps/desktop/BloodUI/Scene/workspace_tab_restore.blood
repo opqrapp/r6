@@ -1,0 +1,74 @@
+namespace outline
+
+priv enum WorkspaceTabResult { Pending, Missing, Loaded(i64) }
+
+priv struct PendingWorkspaceTab {
+    id: u64
+    pane: u64
+    index: u64
+    tab: SavedWorkspaceTab
+}
+
+priv fn pending_workspace_tab(snapshot: PaneArchive, id: u64, tab: SavedWorkspaceTab) -> Option<PendingWorkspaceTab> {
+    let index = tab.slot
+    for group in snapshot.groups {
+        if index < group.tabs.len() {
+            return .Some(PendingWorkspaceTab { id, pane: group.id, index, tab: tab.clone() })
+        }
+        index -= group.tabs.len()
+    }
+    .None
+}
+
+priv fn resume_workspace_tab(mut app: Editor, id: u64, tab: SavedWorkspaceTab) -> WorkspaceTabResult needs { Store } {
+    if buffer_index(app, id).is_some() || entry_index(app.shell.catalog, id).is_some() { return .Missing }
+    let (ok, data) = request(.OpenDocument, id, .RestoreTab, std.json.encode(tab))
+    if !ok { return .Missing }
+    if data == "pending" { return .Pending }
+    let .Ok(end) = try data.find("\n") else { return .Missing }
+    let .Ok(header) = try std.json.decode<RestoredWorkspaceTab>(data[0..end]) else { return .Missing }
+    if header.entry.id != id || header.entry.parent != u64.MAX || header.entry.kind != 1 ||
+       !install_buffer(mut app, id, .None, data[end + 1..data.len()]) { return .Missing }
+    app.shell.catalog.entries.push(move header.entry)
+    .Loaded(header.revision)
+}
+
+// Only a fresh grant can release a delayed tab. Keep the current selection,
+// including any tabs the user has visited while the catalog was loading.
+priv fn retry_workspace_tabs(mut app: Editor) needs { Store } {
+    if app.shell.pendingTabs.is_empty() || app.shell.catalog.heldDocuments.is_some() { return }
+    let waiting = std.mem.replace(mut app.shell.pendingTabs, [])
+    let restored = Set.new<u64>()
+    for pending in waiting {
+        if app.shell.next_id == u64.MAX || all_tabs(app) >= 128 { break }
+        let id = pending.id
+        if !restored.contains(id) {
+            let result = resume_workspace_tab(mut app, id, pending.tab)
+            if result is .Pending { app.shell.pendingTabs.push(pending.clone()); continue }
+            if result is .Missing { continue }
+            let _ = restored.insert(id)
+        }
+        insert_workspace_tab(mut app.shell, pending, pending.pane)
+    }
+}
+
+priv fn insert_workspace_tab(mut shell: Shell, pending: PendingWorkspaceTab, pane: u64) {
+    let i = pane_index(shell, pane) ?? pane_index(shell, shell.active) ?? 0
+    if i >= shell.panes.len() || shell.next_id == u64.MAX { return }
+    let index = std.num.min(pending.index, shell.panes[i].tabs.len())
+    let tab = Tab { id: shell.next_id, document: pending.id }
+    let inserted = try shell.panes[i].tabs.insert(index, tab)
+    assert inserted.is_ok()
+    shell.next_id += 1
+}
+
+// Store pending slots only in the snapshot. A manual open has already
+// supplied a live tab and must not be duplicated by a pending restore.
+priv fn archive_pending_tabs(app: Editor, mut layout: Shell, source: Shell, window: u64) {
+    for pending in source.pendingTabs {
+        if tab_count(layout) >= 128 || layout.next_id > u64.MAX - 512 { break }
+        if buffer_index(app, pending.id).is_some() { continue }
+        let pane = if pending.pane == 1 && window != 0 { window } else { pending.pane }
+        insert_workspace_tab(mut layout, pending, pane)
+    }
+}

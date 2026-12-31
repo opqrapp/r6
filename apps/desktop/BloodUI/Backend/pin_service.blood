@@ -59,11 +59,10 @@ priv fn backend_pins(mut b: Backend, op: StoreOp, document: u64, row: u64)
         let saved = settings_map(setting_read(b.suite, "r6.blood.desktop.${space.id}"))
         change.favorites = stored_strings((saved.lookup("favorites") ?? .Null).encode())
     }
-    let entries = Map.new<str,PinEntry>()
-    for item in db_explorer_entries(space)? {
-        let doc = item.kind == "document"
-        if doc { change.documents.push(item.id.clone()) }
-        entries.insert(item.id.clone(), PinEntry { name: item.name.clone(), parent: item.parent.clone(), document: doc })
+    fresh_catalog_index(mut b, space)?
+    let .Some(cache) = b.catalogs.get_view(space.key) else { fail invalid_entry() }
+    for id in change.favorites {
+        if cache.index.get_view(id) is .Some(item) && item.kind == "document" { change.documents.push(id.clone()) }
     }
     let missing = Issue { message: "즐겨찾기에 추가한 가지를 찾을 수 없습니다." }
     let .Some(selection) = edited_pins(change, op) else {
@@ -83,9 +82,22 @@ priv fn backend_pins(mut b: Backend, op: StoreOp, document: u64, row: u64)
         if doc.window.is_some() { fail outside_section() }
         fail revision_conflict()
     }
+    let entries = Map.new<str, PinEntry>()
     let headers = Map.new<str, PinHeader>()
     for pin in selection.pins {
-        if pin.branch && pin_header(space, pin.id)? is .Some(header) { headers.insert(pin.id.clone(), move header) }
+        let id = pin.id.clone()
+        if pin.branch {
+            let .Some(header) = pin_header(space, pin.id)? else { continue }
+            id = header.owner.clone()
+            headers.insert(pin.id.clone(), move header)
+        }
+        // The pin catalog needs only each target and its path to the root.
+        while !entries.contains(id) {
+            let .Some(item) = cache.index.get_view(id) else { break }
+            entries.insert(id.clone(), PinEntry { name: item.name.clone(), parent: item.parent.clone(), document: item.kind == "document" })
+            let .Some(parent) = item.parent else { break }
+            id = parent.clone()
+        }
     }
     pin_rows(mut b, space, PinCatalog { entries, headers, pins: selection.pins.clone() })
 }

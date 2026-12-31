@@ -172,6 +172,7 @@ priv fn open_choice(app: AppPaths, api: AccountAPI, mut space: Workspace)
     let opened = space.clone()
     opened.lease = lease
     opened.db = package.db
+    opened.connection = package.connection.clone()
     errdefer close_package(opened)
     if package.id != space.id { fail revision_conflict() }
     check_copy(opened, api.user)?

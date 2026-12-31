@@ -42,9 +42,24 @@ static BOOL refreshing;
     HGInputView *target = window.unsignedLongLongValue ? detached[window].view : primary;
     if (target && ticket) [target send:(HGEvent){.op = HGPoll, .d = ticket} text:nil];
 }
+
+- (void)workspaceRequestReady:(NSNotification *)notification {
+    if (self != primary || refreshing || !self.sessionHandle) return;
+    NSNumber *window = notification.userInfo[@"window"];
+    NSNumber *document = notification.userInfo[@"document"];
+    if (!window || !document || hg_query(self.sessionHandle, HGPanelOwner) != window.unsignedLongLongValue) return;
+    HGWorkspaceWindow *child = detached[window];
+    HGInputView *target = window.unsignedLongLongValue ? child.view : self;
+    if (child.removing || !target.window || target.sessionHandle != self.sessionHandle) return;
+    // Bind the owner before checking its selection. The timer remains the fallback.
+    if (!target.handle || hg_query(self.sessionHandle, HGDocument) != document.unsignedLongLongValue) return;
+    [target poll];
+}
 @end
 
 void registerWorkspace(HGInputView *view) {
+    [NSNotificationCenter.defaultCenter addObserver:view selector:@selector(workspaceRequestReady:)
+                                              name:@"R6DesktopWorkspaceReady" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:view selector:@selector(findResultsReady:)
                                               name:@"R6DesktopFindReady" object:nil];
     primary = view;
