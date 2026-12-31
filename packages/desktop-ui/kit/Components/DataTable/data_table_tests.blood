@@ -1,0 +1,23 @@
+namespace deskui
+
+test "deskui data table sorts filtered rows and rejects stale off-page selections" {
+    let rows = [
+        TableRow { key: 12, cells: ["beta", "열림"] },
+        TableRow { key: 13, cells: ["alpha", "열림"] },
+        TableRow { key: 14, cells: ["delta", "완료"] },
+    ]
+    let s = DataTableState { size: 1 }
+    s.query.set("열림")
+    s.apply(rows, 2, .Sort { column: 0 })
+    let first = s.order(rows, 2)
+    assert first.len() == 2 && first[0] == 1
+    s.apply(rows, 2, .Select { key: 12 })
+    assert s.selected is .None
+    s.apply(rows, 2, .Sort { column: 0 })
+    assert s.order(rows, 2)[0] == 0
+    s.apply(rows, 2, .Select { key: 12 })
+    s.apply(rows, 2, .Go { page: 40 })
+    assert s.page == 2 && s.selected == .Some(12)
+    s.query.set("없음")
+    assert s.order(rows, 2).is_empty()
+}

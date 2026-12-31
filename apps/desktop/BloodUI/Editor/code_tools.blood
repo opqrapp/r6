@@ -21,25 +21,41 @@ priv fn code_title(items: Vec<CodeLanguage>, id: str) -> str {
     id.clone()
 }
 
-priv fn code_copy_box(x: f64, y: f64, width: f64) -> Box {
-    if width - EDITOR_INSET - x < 48.0 { return area(0.0, 0.0, 0.0, 0.0) }
-    area(width - EDITOR_INSET - 33.0, y - CODE_HEADER + 4.0, 26.0, 26.0)
+@derive(Copy, Eq)
+priv enum CodeTool { Language, Copy }
+
+@derive(Copy)
+priv struct CodeHeaderTools { language: Box, copy: Box }
+
+priv fn code_header_tools(line: Fragment, y: f64, width: f64) -> CodeHeaderTools {
+    let left = line.gutter.left + 8.0
+    let available = width - EDITOR_INSET - left
+    let has_copy = width - EDITOR_INSET - line.x >= 48.0
+    let limit = available - (if has_copy { 33.0 } else { 0.0 }) - 4.0
+    let title = if limit < 44.0 { 0.0 } else { std.f64.min(limit, line.header_width + 30.0) }
+    let row = area(left, y - CODE_HEADER + 4.0, std.f64.max(0.0, available), 26.0)
+    let cells = shell_cells(row, false, [
+        .Fixed(title.to_f32()), .Fill, .Fixed(if has_copy { 26.0 } else { 0.0 }),
+        .Fixed(if has_copy { 7.0 } else { 0.0 })
+    ])
+    CodeHeaderTools { language: cells[0], copy: cells[2] }
 }
 
-priv fn code_language_box(line: Fragment, y: f64, width: f64) -> Box {
-    let left = line.gutter.left + 8.0
-    let copy = code_copy_box(line.x, y, width)
-    let right = if copy.w == 0.0 { width - EDITOR_INSET } else { copy.x }
-    let limit = right - left - 4.0
-    if limit < 44.0 { return area(0.0, 0.0, 0.0, 0.0) }
-    area(left, y - CODE_HEADER + 4.0, std.f64.min(limit, line.header_width + 30.0), 26.0)
+priv fn code_tool_at(line: Fragment, width: f64, x: f64, y: f64, writable: bool) -> Option<CodeTool> {
+    let tools = code_header_tools(line, line.y, width)
+    let actions: Vec<CodeTool> = [.Language, .Copy]
+    let index = view_pick_index([tools.language, tools.copy], x, y)?
+    let action = actions[index]
+    if action == .Language && !writable { return .None }
+    .Some(action)
 }
 
 priv fn draw_code_header(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64) {
     let w = std.f64.max(1.0, width - EDITOR_INSET - line.gutter.left)
     let rect = area(line.gutter.left, y - CODE_HEADER, w, CODE_HEADER + 7.0)
     out.push(Draw { rect, radius: 7.0, color: BLOCK_SURFACE, body: true })
-    let lang = code_language_box(line, y, width)
+    let tools = code_header_tools(line, y, width)
+    let lang = tools.language
     if lang.w > 0.0 {
         out.push(Draw {
             rect: area(lang.x + 6.0, lang.y + 17.5, lang.w - 24.0, 0.0),
@@ -50,7 +66,7 @@ priv fn draw_code_header(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64)
             symbol: "chevron.down", color: BLOCK_SECONDARY, body: true
         })
     }
-    let copy = code_copy_box(line.x, y, width)
+    let copy = tools.copy
     if copy.w > 0.0 {
         out.push(Draw {
             rect: area(copy.x + 6.0, copy.y + 6.0, 14.0, 14.0),
@@ -65,7 +81,7 @@ priv fn show_languages(mut app: Editor, id: u64) -> bool {
     let .Some(entry) = app.layout.cache.get_view(id) else { return false }
     if entry.style != CODE_STYLE { return false }
     let line: view Fragment = app.layout.lines[entry.first]
-    let button = code_language_box(line, line.y, app.bounds.w)
+    let button = code_header_tools(line, line.y, app.bounds.w).language
     let request = CodeChoices {
         document: app.docs[i].id, row: id, current: app.docs[i].input.saved.tree.rows[line.row.index].language.clone(),
         items: app.layout.languages.clone(), x: app.bounds.x + button.x,
@@ -91,12 +107,8 @@ priv fn choose_language(mut app: Editor, doc: u64, row: u64, language: str) -> b
 priv fn code_button(mut app: Editor, index: u64, x: f64, y: f64) -> bool {
     let i = app.active
     let row = app.layout.lines[index].row
-    let left = app.layout.lines[index].x
-    let top = app.layout.lines[index].y
-    if contains_point(code_language_box(app.layout.lines[index], top, app.bounds.w), x, y) {
-        return show_languages(mut app, row.id)
-    }
-    if !contains_point(code_copy_box(left, top, app.bounds.w), x, y) { return false }
+    let .Some(action) = code_tool_at(app.layout.lines[index], app.bounds.w, x, y, app.writable) else { return false }
+    if action == .Language { return show_languages(mut app, row.id) }
     let body = std.text.replace(app.docs[i].input.saved.tree.rows[row.index].text, "\u{2028}", "\n")
     let plain = plain_captions(app.docs[i], body)
     app.shell.message = "코드를 복사했습니다."

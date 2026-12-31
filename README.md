@@ -7,7 +7,7 @@
 
 **생각이 자라는 공간.**
 
-닷빔(dotbeam)은 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS 아웃라이너입니다. 워크스페이스마다 폴더와 개요 문서, 일반 파일을 모아 관리합니다. [탐색기](apps/desktop/BloodUI/README.md#공간에서-문서-찾기)에서 여러 조직과 워크스페이스를 함께 펼치고 다른 조직의 문서도 같은 창에서 열 수 있습니다.
+닷빔(dotbeam)은 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS 아웃라이너입니다. 워크스페이스마다 폴더와 개요 문서, 일반 파일을 모아 관리합니다. [창마다 조직을 하나 골라](apps/desktop/BloodUI/README.md#창마다-조직-고르기) 그 조직의 워크스페이스와 문서를 탐색기에서 엽니다. 한 창에서 조직을 바꿔도 다른 창은 원래 조직에서 계속 편집할 수 있습니다.
 
 [브랜드 가이드와 원본](docs/brand/README.md) · [데스크톱 앱 사용법과 단축키](apps/desktop/BloodUI/README.md) · [문서 공유와 공동 편집](docs/collaboration.md) · [워크스페이스 저장 설계](docs/workspace-storage.md) · [코드 구성 원칙](docs/engineering.md) · [MVP 기획 문서](output/pdf/r6-mvp.pdf)
 
@@ -19,6 +19,7 @@
 | [apps/mobile](apps/mobile) | 모바일 앱 예정 |
 | [apps/server](apps/server/README.md) | Google 로그인과 조직별 워크스페이스를 관리하는 Go·SQLite 서버 |
 | [packages/outline](packages/outline) | Blood로 구현한 개요 트리, 편집 규칙, `.r6` 파일 형식과 테스트 |
+| [packages/desktop-ui](packages/desktop-ui) | 닷빔과 Blood 앱이 공유하는 데스크톱 UI 컴포넌트, 테마와 예제 갤러리 |
 | [script](script) | 저장소 루트에서 실행하는 빌드와 검사 명령 |
 
 제품별 코드와 테스트는 해당 `apps` 폴더에 둡니다. 여러 제품에서 쓰는 문서 규칙은 `packages/outline`에서 관리합니다. 데스크톱 빌드는 Blood 정적 라이브러리와 macOS API를 호출하는 Objective-C 코드를 Clang으로 연결합니다.
@@ -29,7 +30,7 @@
 
 ## macOS 앱 실행
 
-Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Xcode 또는 Command Line Tools, Go 1.27과 [Blood](https://blood-lang.org/)가 필요합니다. 코어와 데스크톱은 [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27)을 사용합니다. [Metal 렌더러](apps/desktop/BloodUI/package.blood)는 앱이 글자 크기를 1/16 포인트 단위로 전달하는 규약에 맞춰 v0.0.22에 별도로 고정합니다. 빌드할 때 [패키지 잠금 파일](apps/desktop/BloodUI/package.lock)과 일치하는 소스를 Blood의 공유 캐시에서 확인합니다.
+Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Xcode 또는 Command Line Tools, Go 1.27과 [Blood](https://blood-lang.org/)가 필요합니다. 코어와 데스크톱은 [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27)을 사용합니다. 닷빔과 [Desk UI](packages/desktop-ui)는 [같은 잠금 파일](packages/desktop-ui/package.lock)로 Blood UI 0.0.27과 Metal 렌더러를 사용합니다. [네이티브 호스트](apps/desktop/BloodUI/Metal/HGCanvas.m)는 이 버전의 글자 크기 규약에 맞춰 1/64 포인트 단위로 전달합니다.
 
 ```sh
 ~/.blood/bin/blood toolchain install 0.0.27
@@ -52,19 +53,19 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. [Blood 빌드](apps/
 
 ### 여러 워크트리에서 개발하기
 
-추가 워크트리에서 **Run**이나 `./script/build_and_run.sh`를 실행하면 로컬 개발 계정의 워크스페이스가 열립니다. Google 로그인을 시험하려면 **앱 메뉴 → 로그아웃…**을 선택하세요. 저장된 Google 계정이 있으면 다음 실행 때 그 계정을 먼저 복원합니다. 개발 계정으로 돌아가려면 로그아웃 후 앱을 다시 여세요.
+추가 워크트리에서 **Run**이나 `./script/build_and_run.sh`를 처음 실행하면 로컬 개발 계정으로 창이 열리고 제목줄의 조직 목록이 펼쳐집니다. **개인**을 고르면 개인 작업공간이 열리고 다음 실행부터는 고른 조직에서 시작합니다. Google 로그인을 시험하려면 **앱 메뉴 → 로그아웃…**을 선택하세요. 저장된 Google 계정이 있으면 다음 실행 때 그 계정을 먼저 복원합니다. 개발 계정으로 돌아가려면 로그아웃 후 앱을 다시 여세요.
 
 동기화까지 확인하려면 같은 디렉터리에서 `./script/build_and_run.sh --with-sync`를 실행하세요. 두 앱을 동시에 열 수 있으며 워크스페이스, 최근 목록, 설정이 분리됩니다.
 
-동기화 앱에서 Google로 로그인하면 개인 기본 워크스페이스가 바로 열립니다. 첫 동기화가 끝나면 **파일 → 서버판 따로 가져오기…**로 사본을 열면 두 창의 변경 사항을 비교할 수 있습니다. 워크트리를 제거하기 전에 `./script/build_and_run.sh --stop`으로 이 워크트리의 두 앱과 서버를 종료하세요. [자료 보관 위치와 격리 범위](docs/sync-environments.md#추가-워크트리에서-개발할-때)를 확인하세요.
+동기화 앱에서 처음 Google로 로그인하면 창 제목줄의 조직 목록이 펼쳐집니다. **개인**을 고르면 개인 기본 워크스페이스가 열립니다. 첫 동기화가 끝나면 **파일 → 서버판 따로 가져오기…**로 사본을 열면 두 창의 변경 사항을 비교할 수 있습니다. 워크트리를 제거하기 전에 `./script/build_and_run.sh --stop`으로 이 워크트리의 두 앱과 서버를 종료하세요. [자료 보관 위치와 격리 범위](docs/sync-environments.md#추가-워크트리에서-개발할-때)를 확인하세요.
 
 ## 여러 Mac에서 동기화
 
-두 Mac에서 같은 동기화 서버를 선택하고 Google 계정으로 로그인합니다. 앱의 업데이트 구독은 Mac마다 다르게 설정해도 됩니다. 처음 가입하면 개인 조직과 관리자 멤버십이 생성됩니다. 개인 조직의 기본 워크스페이스가 자동으로 열립니다. 두 번째 Mac에서도 같은 계정으로 로그인하면 해당 공간을 자동으로 내려받습니다. 기존 파일은 [가져오기와 충돌 복구](apps/desktop/README.md#다른-mac과-동기화)를 확인하세요.
+두 Mac에서 같은 동기화 서버를 선택하고 Google 계정으로 로그인합니다. 앱의 업데이트 구독은 Mac마다 다르게 설정해도 됩니다. 처음 가입하면 개인 조직과 관리자 멤버십이 생성되고 창 제목줄의 조직 목록이 펼쳐집니다. 조직을 고르면 그 조직의 기본 워크스페이스가 열리며, 각 Mac은 계정과 서버마다 마지막으로 고른 조직을 기억합니다. 두 번째 Mac에서도 같은 계정으로 로그인해 조직을 고르면 해당 공간을 내려받습니다. 기존 파일은 [가져오기와 충돌 복구](apps/desktop/README.md#다른-mac과-동기화)를 확인하세요.
 
-다른 사람과 여러 공간을 함께 쓰려면 **조직 관리**에서 새 조직을 만드세요. 관리자가 멤버를 추가하면 그 조직에서 게시한 모든 워크스페이스를 함께 편집할 수 있습니다.
+다른 사람과 여러 공간을 함께 쓰려면 **조직 관리**에서 새 조직을 만들고 창 제목줄에서 그 조직을 고르세요. 관리자가 멤버를 추가하면 그 조직에서 게시한 모든 워크스페이스를 함께 편집할 수 있습니다.
 
-다른 계정과 함께 쓰려면 **파일 → 공유하기…**에서 상대방의 이메일과 권한을 지정하세요. **이 문서만**이 기본입니다. 상대방은 **탐색기 → 공유받은 항목**(두 사람 아이콘)에서 문서를 엽니다. [공동 편집 안내](docs/collaboration.md)에서 권한 범위와 상대방 따라가기를 확인하세요.
+다른 계정과 함께 쓰려면 **파일 → 공유하기…**에서 상대방의 이메일과 권한을 지정하세요. **이 문서만**이 기본입니다. 상대방은 창 제목줄의 조직 버튼에서 **게스트 · 공유받은 항목만**으로 표시된 조직을 고른 뒤 **공간**에서 공유받은 항목을 엽니다. [공동 편집 안내](docs/collaboration.md)에서 권한 범위와 상대방 따라가기를 확인하세요.
 
 동기화된 문서의 본문에서 [`@`로 사람이나 에이전트를 선택](apps/desktop/README.md#본문에서-사람에게-할당하거나-에이전트에게-요청하기)하면 `@이름`이 그 자리에 남습니다. 사람을 고르면 해당 행이 상대의 **인박스**에 할당되고, [조직 에이전트](apps/desktop/README.md#조직-에이전트와-대화하기)를 고르면 행 아래에 지시문을 댓글로 쓸 수 있습니다.
 
@@ -101,7 +102,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 ./script/ui-native audit --no-motion
 ```
 
-`./script/test.sh`는 [파일 길이 검사](script/check_structure.sh) 후 Blood 단위 검사와 [데스크톱 통합 검사](apps/desktop/BloodUI/Tests/Integration), 조합·편집, 파일 저장·재열기, [워크트리별 앱 격리 검사](Tests/WorktreeDev)를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.27에서 테스트 링커는 선택된 macOS SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
+`./script/test.sh`는 [파일 길이 검사](script/check_structure.sh) 후 Blood 단위 검사와 [데스크톱 통합 검사](apps/desktop/BloodUI/Tests/Integration), 조합·편집, 파일 저장·재열기, [워크트리별 앱 격리 검사](Tests/WorktreeDev)를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. [창별 조직 검사](apps/desktop/BloodUI/Tests/OrganizationDriver.m)는 임시 SQLite에 만든 두 조직의 문서로 한 창만 조직을 바꾸고 다른 창의 편집과 실행 취소 공유, 조직이 다른 창 사이의 탭 이동 거절을 확인합니다. Blood 0.0.27에서 테스트 링커는 선택된 macOS SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
 
 [단축키와 명령](Tests/DesktopCommands/run.sh), [접속자와 열람 기록](Tests/DesktopPresence/run.sh), [웹 링크와 선택 도구](Tests/WebLinks/run.sh)는 각 스크립트로 따로 검사할 수 있습니다. 전체 검사에서도 같은 Blood 테스트를 실행합니다.
 

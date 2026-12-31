@@ -1,0 +1,180 @@
+namespace deskui
+
+/// One Blood field per logical line preserves the native IME and per-line undo.
+/// The UI package only sends FieldChange for single-line controls.
+pub struct TextareaState {
+    pub lines: Vec<ui.TextField> = [ui.TextField {}]
+    pub read_only: bool = false
+}
+
+pub enum TextareaAction {
+    Edit { change: ui.FieldChange }
+    /// The single-line editor flattened a possible line break. Supply the original clipboard text.
+    Paste { change: ui.FieldChange }
+    Selection { event: ui.InputEvent }
+    Break
+    Join
+    Move { step: FocusStep }
+}
+
+pub struct TextareaChange {
+    pub root: ui.Id
+    pub line: u64
+    pub action: TextareaAction
+}
+
+pub fn TextareaState.value(s: TextareaState) -> str {
+    let lines: Vec<str> = []
+    for line in s.lines { lines.push(line.value.clone()) }
+    std.text.join(lines, "\n")
+}
+
+priv fn line_field(text: str, caret: u64) -> ui.TextField {
+    let field = ui.TextField {}
+    field.set(text)
+    field.select(caret, caret)
+    move field
+}
+
+/// Check the allocation budget before splitting or modifying the selection.
+/// CRLF counts as one separator. Each output line owns a TextField and a view.
+priv fn fits_multiline(text: str) -> bool {
+    if text.len() > ui.FIELD_HISTORY_BYTES { return false }
+    let breaks: u64 = 0
+    let cr = false
+    for byte in std.bytes.of_str(text) {
+        if byte == 13u8 || (byte == 10u8 && !cr) {
+            if breaks == 1023 { return false }
+            breaks += 1
+        }
+        cr = byte == 13u8
+    }
+    true
+}
+
+priv fn break_line(mut s: TextareaState, i: u64, text: str) -> u64 {
+    let parts = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if parts.len() < 2 { return i }
+    let selection = s.lines[i].selection
+    let value = s.lines[i].value
+    let first = "${value[0..selection.start()]}${parts[0]}"
+    let last = parts.len() - 1
+    let tail = ui.field_single_line(parts[last])
+    let end = "${tail}${value[selection.end()..value.len()]}"
+    let next: Vec<ui.TextField> = []
+    for j in 0..i { next.push(s.lines[j].clone()) }
+    next.push(line_field(first, first.len()))
+    for j in 1..last { next.push(line_field(parts[j], parts[j].len())) }
+    let target = next.len()
+    next.push(line_field(end, tail.len()))
+    for j in i + 1..s.lines.len() { next.push(s.lines[j].clone()) }
+    s.lines = move next
+    target
+}
+
+priv fn join_line(mut s: TextareaState, i: u64) -> u64 {
+    if i == 0 || s.lines[i].selection.end() != 0 { return i }
+    let previous = i - 1
+    let value = "${s.lines[previous].value}${s.lines[i].value}"
+    let next: Vec<ui.TextField> = []
+    for j in 0..previous { next.push(s.lines[j].clone()) }
+    next.push(line_field(value, s.lines[previous].value.len()))
+    for j in i + 1..s.lines.len() { next.push(s.lines[j].clone()) }
+    s.lines = move next
+    previous
+}
+
+/// Pass the returned id to cmds.focus to continue editing on the target line.
+pub fn TextareaState.apply(
+    mut s: TextareaState, move event: TextareaChange, move clipboard: Option<str> = .None,
+) -> Option<ui.Id> {
+    let i = event.line
+    if i >= s.lines.len() { return .None }
+    let target = i
+    let restore = event.action is .Paste
+    match move event.action {
+        .Paste { change } | .Edit { change } => {
+            if s.read_only && !(change.operation is .Select) { return .None }
+            if change.basis is .Some(rev) && rev != s.lines[i].rev { return .None }
+            if restore {
+                let .Some(raw) = move clipboard else { return .None }
+                if !(change.operation is .Paste) || raw.is_empty() || raw.len() > ui.FIELD_HISTORY_BYTES {
+                    return .None
+                }
+                if ui.field_single_line(raw) != change.text { return .None }
+                change.text = move raw
+            }
+            if change.operation is .Backspace && change.selection.end() == 0 && i > 0 {
+                s.lines[i].select(0, 0)
+                target = join_line(mut s, i)
+            } else if (change.operation is .Paste || change.operation is .Commit || change.operation is .Type)
+                && (change.text.contains("\n") || change.text.contains("\r")) {
+                if !fits_multiline(change.text) { return .None }
+                s.lines[i].select(change.selection.anchor, change.selection.caret)
+                target = break_line(mut s, i, change.text)
+            } else {
+                let _ = s.lines[i].apply_change(change)
+                return .None
+            }
+        }
+        .Selection { event: input } => textarea_selection(mut s.lines[i], input)
+        .Break => if !s.read_only { target = break_line(mut s, i, "\n") }
+        .Join => if !s.read_only { target = join_line(mut s, i) }
+        .Move { step } => {
+            if step == .Previous && i > 0 { target = i - 1 }
+            if step == .Next && i + 1 < s.lines.len() { target = i + 1 }
+            let at = s.lines[i].selection.caret
+            s.lines[target].select(at, at)
+        }
+    }
+    if target == i { .None } else { .Some(event.root.index(target).child("line")) }
+}
+
+pub fn textarea<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, label: str, state: TextareaState,
+    theme: Theme, send: |move TextareaChange| -> Msg,
+) {
+    let p = theme.palette()
+    let st = v.style(ui.Style {
+        radius: RADIUS_SM, pad: ui.Insets.all(SPACE_SM)
+        ..field_surface(theme, p, state.read_only)
+    })
+    v.col(key, ui.Box { min_h: 84.0, style: st }, |mut v| {
+        let root = v.scope_id()
+        v.describe_label(label)
+        for line in 0..state.lines.len() {
+            v.row_ix(line, ui.Box { h: .Fixed(26.0) }, |mut v| {
+                let style = v.style(ui.Style {
+                    font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR), color: .Some(p.ink)
+                    bg: .Some(ui.Color.clear()), pad: ui.Insets.all(SPACE_XS)
+                    focus_for: v.scope_id().child("line")
+                })
+                let field = ui.TextField { read_only: state.read_only, ..state.lines[line].clone() }
+                v.text_field("line", if line == 0 { label } else { "" }, field, .{ style, h: .Fill },
+                    |move change| {
+                        // Use the engine's paste edit so Shift+arrow and drag selections stay current.
+                        let request = change.operation is .Paste && change.text.contains(" ")
+                            && !change.text.contains("\n") && !change.text.contains("\r")
+                        let action: TextareaAction = if request {
+                            .Paste { change: move change }
+                        } else {
+                            .Edit { change: move change }
+                        }
+                        send(.{ root, line, action: move action })
+                    })
+                v.describe_label(label)
+                v.on_key(.Up, ui.Mods {}, send(.{ root, line, action: .Move { step: .Previous } }))
+                v.on_key(.Down, ui.Mods {}, send(.{ root, line, action: .Move { step: .Next } }))
+                if !state.read_only {
+                    v.on_key(.Enter, ui.Mods {}, send(.{ root, line, action: .Break }))
+                    let mask = ui.InputMask.of(.Key).with(.Down).with(.Move).with(.Up).with(.Cancel).with(.Blur)
+                    v.on_input_masked(mask) { move event =>
+                        if textarea_tracks(field, event) {
+                            .Send(send(.{ root, line, action: .Selection { event: move event } }))
+                        } else { .Pass }
+                    }
+                }
+            })
+        }
+    })
+}

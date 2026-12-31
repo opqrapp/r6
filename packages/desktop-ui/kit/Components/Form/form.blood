@@ -1,0 +1,22 @@
+namespace deskui
+
+/// Call submit with the current validation result, including for keyboard submission.
+@derive(Copy, Eq)
+pub enum FormStatus { Editing, Invalid, Submitted }
+
+pub fn FormStatus.submit(mut status: FormStatus, valid: bool) -> bool {
+    if status == .Submitted { return false }
+    status = if valid { .Submitted } else { .Invalid }
+    valid
+}
+
+pub fn form<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, submit_label: str, status: FormStatus, theme: Theme,
+    move submit: Msg, fields: |mut ui.View<Msg>| -> (),
+) {
+    v.col(key, ui.Box { gap: SPACE_MD }, |mut v| {
+        fields(mut v)
+        button(mut v, "submit", submit_label, .{ kind: .Primary, disabled: status == .Submitted },
+            theme, move submit)
+    })
+}

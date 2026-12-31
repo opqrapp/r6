@@ -28,23 +28,80 @@ priv fn archive_windows(app: Editor) -> (Vec<u64>, Option<PaneArchive>) {
 }
 
 // HGStop is delivered to the primary view, even when a detached window
-// was frontmost. Leave the shared session bound to its caller after saving.
+// was frontmost. Every workspace an open window shows stores its layout once,
+// so the one the next launch opens is current.
 priv fn save_front_layout(mut app: Editor, front: u64) needs { Store, GlyphMeasure } {
+    store_layouts(mut app, layout_writers(app, front), true)
+}
+
+// Each writer stores its workspace's layout under its own binding, at quit
+// with its parked tabs and at logout without. Leave the shared session bound
+// to its caller after saving.
+priv fn store_layouts(mut app: Editor, writers: Vec<u64>, quitting: bool) needs { Store, GlyphMeasure } {
+    // Before the session is ready enter_window binds nothing, and a write would land elsewhere.
+    assert app.ready && !app.locked
     let caller = app.window
-    let resume = if app.windows.len() == 1 { std.num.max(app.window, app.windows[0].id) } else { front }
-    if resume != caller { let _ = show_window(mut app, resume) }
-    write_preferences(mut app, true)
+    for id in writers {
+        // A window that is gone never stores the live window's layout in its place.
+        if !enter_window(mut app, id) { continue }
+        assert app.window == id
+        write_preferences(mut app, quitting)
+    }
     if caller != app.window {
-        let returned = show_window(mut app, caller)
+        let returned = enter_window(mut app, caller)
         assert returned
     }
+}
+
+// The window that stores each scope's layout at quit: the frontmost one for
+// its scope, the caller for its own, then the first window of each other
+// scope. Kept layouts of organizations no window shows keep what they stored.
+priv fn layout_writers(app: Editor, front: u64) -> Vec<u64> {
+    // With one detached window of the same scope, that window stores it and parks the other's tabs.
+    let single = app.windows.len() == 1 && same_scope(app.windows[0].shell.catalog, app.shell.catalog)
+    scope_writers(app, if single { std.num.max(app.window, app.windows[0].id) } else { front })
+}
+
+// One writer for each scope an open window shows: first for its own, the
+// caller for its own, then the first window of each other scope.
+priv fn scope_writers(app: Editor, first: u64) -> Vec<u64> {
+    let order: Vec<u64> = [first, app.window]
+    for w in app.windows { order.push(w.id) }
+    let seen = Vec.new<(u64, u64)>()
+    let writers = Vec.new<u64>()
+    for id in order {
+        let .Some((organization, space)) = shown_scope(app, id) else { continue }
+        let stored = for (o, s) in seen { if o == organization && s == space { break true } } else { false }
+        if stored { continue }
+        seen.push((organization, space))
+        if layout_scope(app, organization, space) { writers.push(id) }
+    }
+    assert writers.len() <= seen.len() && seen.len() <= app.windows.len() + 1
+    writers
+}
+
+priv fn shown_scope(app: Editor, id: u64) -> Option<(u64, u64)> {
+    if id == app.window { return .Some((app.shell.catalog.activeOrganization, scope_space(app.shell.catalog))) }
+    let i = window_index(app, id)?
+    .Some((window_organization(app.windows[i]), scope_space(app.windows[i].shell.catalog)))
+}
+
+// As in write_preferences, a scope without a workspace or binding stores
+// nothing. Without its record a parked scope could only store a placeholder.
+priv fn layout_scope(app: Editor, organization: u64, space: u64) -> bool {
+    if in_scope(app.shell.catalog, organization, space) {
+        return !app.shell.file && !app.unbound && !no_workspace(app.shell.catalog)
+    }
+    let .Some(i) = scope_index(app, organization, space) else { return false }
+    !app.scopes[i].unbound && !no_workspace(app.scopes[i].catalog)
 }
 
 // With one detached window, AppKit reopens its tabs after normal quit.
 // Keep the merged archive intact for recovery. Never park an
 // empty landing window, or more tabs than Reopen Closed Tab can retain.
 priv fn parked_tabs(app: Editor) -> Option<Vec<u64>> {
-    if app.windows.len() != 1 || app.window == 0 || app.shell.catalog.selected == 0 { return .None }
+    if app.windows.len() != 1 || app.window == 0 || app.shell.catalog.selected == 0 ||
+       !same_scope(app.windows[0].shell.catalog, app.shell.catalog) { return .None }
     let ids = Vec.new<u64>()
     for pane in app.windows[0].shell.panes {
         for tab in pane.tabs {
@@ -105,7 +162,9 @@ priv fn archive_layout(app: Editor) -> (Vec<u64>, Option<PaneArchive>) {
     if app.windows.is_empty() && excluded.is_empty() { return archive_panes(app.shell) }
     let layout = window_layout(app.shell, app.window, excluded)
     let next = app.shell.next_id
+    // Each workspace stores only the windows that show it.
     for other in app.windows {
+        if !same_scope(other.shell.catalog, app.shell.catalog) { continue }
         let tree = window_layout(other.shell, other.id, excluded)
         if tree.catalog.selected == 0 { continue }
         if layout.catalog.selected == 0 { layout = move tree; continue }

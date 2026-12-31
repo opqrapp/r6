@@ -1,0 +1,99 @@
+namespace outline
+
+// The settings a window takes when it enters an organization. Saving writes
+// the device-wide input rules and font and the workspace's layout, so the
+// first workspace an app shows reads them like a launch would.
+
+@derive(std.Json)
+priv struct DeviceRules { replacements: Replacements }
+
+// Launch reads stored settings only with a workspace. Until a window other
+// than a file window shows one, the live values are still defaults.
+priv fn preferences_unread(app: Editor) -> bool {
+    if !no_workspace(app.shell.catalog) { return false }
+    for w in app.windows {
+        if !w.shell.file && !no_workspace(w.shell.catalog) { return false }
+    }
+    for stash in app.stashes {
+        if !no_workspace(stash.shell.catalog) { return false }
+    }
+    true
+}
+
+// The device-wide rules come with every reply, also for a workspace that has
+// stored no layout of its own yet.
+priv fn stored_rules(data: str) -> Option<Replacements> {
+    let .Ok(device) = try std.json.decode<DeviceRules>(data) else { return .None }
+    if !valid_replacements(device.replacements) { return .None }
+    .Some(move device.replacements)
+}
+
+// app.settings_read: the live rules and font are the stored ones, read since
+// the shells were built. Only a settings object counts. After a failed or cut
+// reply write_preferences stores nothing, so defaults never replace them.
+priv fn device_settings(mut app: Editor, ok: bool, data: str) {
+    if !ok { return }
+    let .Ok(_) = try std.json.decode<Map<str, std.json.Value>>(data) else { return }
+    if (try std.json.decode<EditorFont>(data)) is .Ok(font) {
+        let _ = font_setting(mut app.shell, font.font, font.family)
+    }
+    if stored_rules(data) is .Some(rules) { app.shell.replacements = rules.clone() }
+    app.settings_read = true
+}
+
+// For a first workspace that came without a launch or arrival read, as after
+// 540 or 254. Only the device-wide values: the window keeps its tabs and IDs.
+priv fn read_device_settings(mut app: Editor) needs { Store } {
+    assert !app.settings_read && !app.shell.file
+    let (ok, data) = request(.LoadPreferences, 0, .None, "")
+    device_settings(mut app, ok, data)
+}
+
+// Tab, pane and split IDs share one counter with window IDs, so a stored
+// layout could reuse an ID another window holds. Only a lone window takes it.
+// No detached window reopens here, so its parked tabs stay in this one.
+priv fn arrival_layout(app: Editor, move archive: Option<PaneArchive>) -> Option<PaneArchive> {
+    if !app.windows.is_empty() { return .None }
+    let .Some(snapshot) = archive else { return .None }
+    let layout = snapshot
+    layout.parked = .None
+    .Some(move layout)
+}
+
+// Like preferences(false) at launch, for the window that entered the first
+// workspace. Other windows keep their layouts and the next ID only grows.
+priv fn read_arrival_preferences(mut app: Editor, pinned: bool) needs { Store } {
+    let (ok, data) = request(.LoadPreferences, 0, .None, "")
+    device_settings(mut app, ok, data)
+    if !ok { load_shortcuts(mut app); return }
+    let .Ok(p) = try std.json.decode<Preferences>(data) else { load_shortcuts(mut app); return }
+    restore_bindings(mut app.shell, p.bindings)
+    load_shortcuts(mut app)
+    if p.night && !app.shell.theme.configured { toggle_writing(mut app.shell) }
+    app.shell.left = p.left
+    app.shell.pinned = p.pinned
+    app.shell.motion = p.motion
+    app.shell.system_scroll = p.system_scroll
+    app.shell.side_width = std.f64.clamp(p.width, 180.0, 400.0)
+    if !pinned { app.shell.favorites = move p.favorites }
+    app.shell.collapsed = move p.collapsed
+    let next = app.shell.next_id
+    let stored = arrival_layout(app, move p.archive)
+    if p.opened.len() <= 128 && stored is .Some(layout) { resume_panes(mut app, p.opened, layout) }
+    app.shell.next_id = std.num.max(app.shell.next_id, next)
+    restore_dock(mut app.shell, p.dock)
+}
+
+// A later arrival stores nothing, so the stored layout where it arrives stays.
+// The switch stored the one it left and quitting stores each shown one. Only
+// a failed read is tried again. An empty organization has nothing to read.
+priv fn settle_preferences(mut app: Editor, unread: bool, pinned: bool) needs { Store } {
+    if app.shell.file || no_workspace(app.shell.catalog) { return }
+    if !unread {
+        if !app.settings_read { read_device_settings(mut app) }
+        return
+    }
+    read_arrival_preferences(mut app, pinned)
+    collect_documents(mut app)
+    assert !no_workspace(app.shell.catalog)
+}

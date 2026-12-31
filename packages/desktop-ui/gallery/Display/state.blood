@@ -1,0 +1,99 @@
+namespace gallery
+
+@derive(Copy)
+struct DisplayState {
+    rtl: bool = false
+    square: bool = false
+    portrait: bool = false
+    failed: bool = false
+    attached: bool = true
+    liked: bool = false
+    expanded: bool = false
+    saved: bool = false
+    has_item: bool = false
+    subscribed: bool = false
+    progress: u64 = 40
+    loading: bool = true
+    spinning: bool = true
+    reduce_motion: bool = false
+    animating: bool = false
+    pending: bool = false
+    frame: u64 = 0
+}
+
+@derive(Copy)
+enum DisplayMsg {
+    Flip, Shape, Ratio, Alert, Attach, Like, Expand, SaveCard, CreateItem, Subscribe,
+    Less, More, Load, Spin, Tick,
+    ReduceMotion { enabled: bool }
+}
+
+fn display_schedule(mut s: DisplayState, mut cmds: ui.Cmds<Msg>) {
+    if s.animating && !s.reduce_motion && !s.pending {
+        s.pending = true
+        cmds.after(std.time.millis(50), .Display { action: .Tick })
+    }
+}
+
+fn display_enter(mut s: DisplayState, page: Page, mut cmds: ui.Cmds<Msg>) {
+    s.animating = (page == .Skeleton && s.loading) || (page == .Spinner && s.spinning)
+    display_schedule(mut s, mut cmds)
+}
+
+fn display_update(mut s: DisplayState, move action: DisplayMsg, mut cmds: ui.Cmds<Msg>) {
+    match action {
+        .Flip => s.rtl = !s.rtl
+        .Shape => s.square = !s.square
+        .Ratio => s.portrait = !s.portrait
+        .Alert => s.failed = !s.failed
+        .Attach => s.attached = !s.attached
+        .Like => s.liked = !s.liked
+        .Expand => s.expanded = !s.expanded
+        .SaveCard => s.saved = !s.saved
+        .CreateItem => s.has_item = true
+        .Subscribe => s.subscribed = !s.subscribed
+        .Less => { if s.progress >= 10 { s.progress -= 10 } }
+        .More => { if s.progress <= 90 { s.progress += 10 } }
+        .Load => {
+            s.loading = !s.loading
+            display_enter(mut s, .Skeleton, mut cmds)
+        }
+        .Spin => {
+            s.spinning = !s.spinning
+            display_enter(mut s, .Spinner, mut cmds)
+        }
+        .ReduceMotion { enabled } => {
+            s.reduce_motion = enabled
+            display_schedule(mut s, mut cmds)
+        }
+        .Tick => {
+            s.pending = false
+            if s.animating && !s.reduce_motion {
+                s.frame = if s.frame >= 19 { 0 } else { s.frame + 1 }
+                display_schedule(mut s, mut cmds)
+            }
+        }
+    }
+}
+
+fn display_reset(mut s: DisplayState, page: Page, mut cmds: ui.Cmds<Msg>) {
+    match page {
+        .Direction => s.rtl = false
+        .Avatar => s.square = false
+        .AspectRatio => s.portrait = false
+        .Alert => s.failed = false
+        .Attachment => s.attached = true
+        .Bubble => {
+            s.liked = false
+            s.expanded = false
+        }
+        .Card => s.saved = false
+        .Empty => s.has_item = false
+        .Item => s.subscribed = false
+        .Progress => s.progress = 40
+        .Skeleton => s.loading = true
+        .Spinner => s.spinning = true
+        _ => {}
+    }
+    display_enter(mut s, page, mut cmds)
+}

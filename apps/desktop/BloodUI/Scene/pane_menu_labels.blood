@@ -48,14 +48,17 @@ priv fn measure_pane_list(mut list: PaneList, nested: bool, width: f64, height: 
         reserve = reserve || row.child
         if !scrolling {
             let text = GlyphMeasure.caption(std.bytes.of_str(row.title), 13.0, 0)
-            natural = std.f64.max(natural, 12.0 + PANE_ITEM_LEAD + text + pane_item_trail(row))
+            if !row.detail.is_empty() {
+                text = std.f64.max(text, GlyphMeasure.caption(std.bytes.of_str(row.detail), 11.0, 0))
+            }
+            natural = std.f64.max(natural, 12.0 + pane_item_lead(row) + text + pane_item_trail(row))
         }
     }
     let limit = std.f64.min(pane_list_limit(width, reserve), available)
     list.width = if scrolling { limit } else { std.f64.min(std.f64.ceil(natural), limit) }
     for i in list.offset..end {
         let row: view PaneItem = list.rows[i]
-        let room = list.width - 10.0 - PANE_ITEM_LEAD - pane_item_trail(row)
+        let room = list.width - 10.0 - pane_item_lead(row) - pane_item_trail(row)
         let visible = fitted_tab_name(row.title, room, 0, true)
         list.rows[i].visible = move visible
     }

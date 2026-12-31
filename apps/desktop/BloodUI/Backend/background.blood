@@ -18,6 +18,7 @@ pub fn run_background(key: u64, kind: u64, bytes: [u8]) {
             9 => private_work(key, payload)
             10 => library_work(key, payload)
             11 => save_work(payload)
+            PUBLICATION_WORKER => publication_work(payload)
             _ => std.json.encode(worker_error())
         }
         Workers.finish(key, std.bytes.of_str(response))

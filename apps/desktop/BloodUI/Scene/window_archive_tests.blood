@@ -1,0 +1,99 @@
+namespace outline
+
+// The primary window and window `same` show workspace 11 of organization 8.
+// Window `other` shows workspace 13 of organization 9, held in its record.
+priv fn quitting_scopes() -> (Editor, u64, u64) {
+    let app = organization_app()
+    let same = create_window(mut app)
+    let other = create_window(mut app)
+    assert same != 0 && other != 0 && app.windows[1].id == other
+    app.windows[1].shell.catalog.activeOrganization = 9
+    app.windows[1].shell.catalog.activeSpace = 13
+    app.scopes.push(OrganizationScope { organization: 9, space: 13, catalog: organization_catalog(9, 13, 21) })
+    assert scopes_consistent(app)
+    (move app, same, other)
+}
+
+test "each open workspace stores its layout once at quit, through its frontmost window" {
+    let (app, same, other) = quitting_scopes()
+    assert layout_writers(app, other) == [other, 0]
+    assert layout_writers(app, same) == [same, other]
+    assert layout_writers(app, 0) == [0, other]
+    // Without a known frontmost window the caller and the first window of each other scope store.
+    assert layout_writers(app, 999) == [0, other]
+}
+
+test "a scope without a binding, a workspace or its record stores nothing at quit" {
+    let (app, same, other) = quitting_scopes()
+    app.scopes[0].unbound = true
+    assert layout_writers(app, other) == [0]
+    app.scopes[0].unbound = false
+    app.unbound = true
+    assert layout_writers(app, same) == [other] && layout_writers(app, 0) == [other]
+    app.unbound = false
+    // An empty organization, and a window that must choose its organization again.
+    for organization in [10u64, 0] {
+        app.windows[1].shell.catalog.activeOrganization = organization
+        app.windows[1].shell.catalog.activeSpace = 0
+        app.scopes.clear()
+        app.scopes.push(OrganizationScope { organization, space: 0, catalog: organization_catalog(organization, 0, 0) })
+        assert scopes_consistent(app) && layout_writers(app, other) == [0]
+    }
+    // A parked scope that lost its record has only a placeholder to store.
+    app.windows[1].shell.catalog.activeOrganization = 9
+    app.windows[1].shell.catalog.activeSpace = 13
+    app.scopes.clear()
+    assert !scopes_consistent(app) && layout_writers(app, other) == [0]
+}
+
+// Windows of one workspace store one layout, so the primary window's tools
+// still win there. A window of another workspace stores the tools it shows.
+test "a window of another workspace archives its own tool layout" {
+    provide { GlyphMeasure } {
+        let (app, same, other) = quitting_scopes()
+        assert place_tool(mut app.shell, 2, true, 0, false) && app.shell.dock.other.icons == [SHORTCUT_TOOL, 2]
+        // Organization 9, workspace 13: its own column, kept for its own archive.
+        assert show_window(mut app, other)
+        assert place_tool(mut app.shell, 4, true, 0, false) && app.shell.dock.other.icons == [SHORTCUT_TOOL, 4]
+        let .Some(moved) = archived_dock(app) else { assert false; return }
+        assert moved.other.icons == [SHORTCUT_TOOL, 4]
+        // The other window of workspace 11 stores the layout the primary shows there.
+        assert show_window(mut app, same)
+        assert app.shell.dock.other.icons == [SHORTCUT_TOOL]
+        let .Some(shared) = archived_dock(app) else { assert false; return }
+        assert shared.other.icons == [SHORTCUT_TOOL, 2]
+        assert show_window(mut app, 0) && scopes_consistent(app)
+    }
+}
+
+test "one detached window of the same workspace still stores it, as before" {
+    let app = organization_app()
+    let window = create_window(mut app)
+    assert window != 0
+    assert layout_writers(app, 0) == [window] && layout_writers(app, window) == [window]
+    app.unbound = true
+    assert layout_writers(app, window).is_empty()
+}
+
+test "quitting binds another workspace to store its layout, then binds the caller again" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, _, other) = quitting_scopes()
+        // The caller's own binding failed, so only workspace 13 stores at quit.
+        app.unbound = true
+        expect_store(.BindWindow, 9, .Value(13), "0")
+        expect_store(.BindWindow, 8, .Value(11), std.text.show(app.shell.catalog.selected))
+        save_front_layout(mut app, 0)
+        assert StoreScript.finish() == 0
+        assert app.window == 0 && !app.unbound && app.shell.catalog.activeOrganization == 8
+        // Its window shows no document, so it kept the stored layout instead of writing an empty one.
+        let .Some(k) = window_index(app, other) else { assert false; return }
+        assert app.windows[k].shell.message == "패널이 많아 이전 배치를 유지합니다."
+        // A scope whose binding failed is never entered, even when its window is in front.
+        let .Some(r) = scope_index(app, 9, 13) else { assert false; return }
+        app.scopes[r].unbound = true
+        app.unbound = true
+        save_front_layout(mut app, other)
+        assert StoreScript.finish() == 0 && app.window == 0 && scopes_consistent(app)
+    }
+}

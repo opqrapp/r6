@@ -1,11 +1,42 @@
 namespace outline
 
+@derive(std.Json, Copy, Eq)
+priv struct PublicationIndicator {
+    document: u64 = 0
+    active: bool = false
+    confirmed: bool = false
+    denied_document: u64 = 0
+}
+
+priv fn publication_document(s: Shell) -> u64 {
+    if s.file || s.catalog.selected == 0 { return 0 }
+    let .Some(i) = pane_index(s, s.active) else { return 0 }
+    if s.panes[i].document != s.catalog.selected { return 0 }
+    s.catalog.selected
+}
+
+priv fn publication_width(s: Shell, available: f64) -> f32 {
+    let id = publication_document(s)
+    if !s.catalog.synced || id == 0 || s.publication.document != id || available < 60.0 { return 0.0 }
+    if available < 330.0 { 26.0 } else { 62.0 }
+}
+
+priv fn publication_button(mut f: ShellFrame, s: Shell, rect: Box) {
+    let active = s.publication.active
+    let label = if active { "게시 중" } else { "웹 게시" }
+    let hit = Hit { rect, op: .Sidebar, a: .Publishing, b: .ShowTool }
+    if rect.w == 26.0 { pane_button(mut f, hit, "globe", label, 16.0, active) }
+    else {
+        paint_button(mut f, rect, label, .Secondary, active, true)
+        part(mut f, hit, label, BUTTON, active, true)
+    }
+}
+
 priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f64, on: bool) {
     let rect = hit.rect
-    let hover = over_control(f, rect)
-    if hover { fill_shell(mut f, inset_box(rect, 1.0), control_wash(f), 5.0) }
-    let color = if on { ACCENT } else if hover { INK } else { SECONDARY }
-    symbol(mut f, rect, icon, size, color)
+    let face = deskui.button_face(f.style, .Ghost, contact(f, rect), on)
+    draw_face(mut f, inset_box(rect, 1.0), face)
+    symbol(mut f, rect, icon, size, view_tone(face.ink))
     part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true)
 }
 
@@ -16,14 +47,23 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     fill_shell(mut f, area(body.x, TITLE_BAR_HEIGHT - 1.0, end - body.x, 1.0), BORDER, 0.0)
     if body.x > 0.0 { fill_shell(mut f, area(body.x - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
     if end < width { fill_shell(mut f, area(end - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
-    let more = end - 71.0
-    let tools = if s.catalog.synced { more - 30.0 } else { more }
+    let left = if body.x == 0.0 { ORGANIZATION_BUTTON_X } else { body.x }
+    let publish = publication_width(s, end - left - 71.0)
+    let share_width = if s.catalog.synced { 26.0f32 } else { 0.0f32 }
+    let buttons = shell_cells(area(left, 7.0, end - left, 26.0), false, [
+        .Fill, .Fixed(share_width), .Fixed(if s.catalog.synced { 4.0 } else { 0.0 }),
+        .Fixed(publish), .Fixed(if publish > 0.0 { 4.0 } else { 0.0 }),
+        .Fixed(26.0), .Fixed(6.0), .Fixed(34.0), .Fixed(5.0)
+    ])
+    if publish > 0.0 { publication_button(mut f, s, buttons[3]) }
+    let tools = buttons[1].x
+    let start = organization_button(mut f, s, body, tools)
     if s.catalog.synced {
-        let share = Hit { rect: area(tools, 7.0, 26.0, 26.0), op: .Sidebar, a: .Sharing, b: .ToggleTool }
+        let share = Hit { rect: buttons[1], op: .Sidebar, a: .Sharing, b: .ToggleTool }
         pane_button(mut f, share, "person.2", "공유", 17.0, false)
     }
-    pane_button(mut f, Hit { rect: area(more, 7.0, 26.0, 26.0), op: .MoreMenu }, "ellipsis", "더 보기", 13.0, false)
-    let account = Hit { rect: area(end - 39.0, 3.0, 34.0, 34.0), op: .Account, a: .AccountMenu }
+    pane_button(mut f, Hit { rect: buttons[5], op: .MoreMenu }, "ellipsis", "더 보기", 13.0, false)
+    let account = Hit { rect: Box { y: 3.0, h: 34.0, ..buttons[7] }, op: .Account, a: .AccountMenu }
     let icon = inset_box(account.rect, 5.0)
     if s.account_menu != 0 || over_control(f, account.rect) {
         fill_shell(mut f, inset_box(icon, -3.25), SECONDARY, 15.25)
@@ -32,7 +72,6 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     if s.catalog.account.is_empty() { symbol(mut f, icon, "person.crop.circle", 24.0, SECONDARY) }
     else { account_badge(mut f, s.catalog.badge, icon) }
     part(mut f, account, "계정 메뉴", BUTTON, false, true)
-    let start = if body.x == 0.0 { 88.0 } else { body.x }
     area(start, 0.0, std.f64.max(0.0, tools - 6.0 - start), TITLE_BAR_HEIGHT)
 }
 
@@ -54,10 +93,10 @@ priv fn use_title_strips(s: Shell, geometry: Vec<PaneRect>, body: Box, tabs: Box
 
 priv fn tab_buttons(mut f: ShellFrame, pane: u64, strip: Box) {
     if f.gallery { return }
-    let x = strip.x + strip.w - TAB_ACTION_SPACE
     let y = strip.y + (strip.h - 26.0) * 0.5
-    let right = Hit { rect: area(x, y, 26.0, 26.0), op: .SplitPane, b: value_arg(pane), a: .Right }
-    let down = Hit { rect: area(x + 26.0, y, 26.0, 26.0), op: .SplitPane, a: .Down, b: value_arg(pane) }
+    let cells = shell_cells(area(strip.x, y, strip.w, 26.0), false, [.Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(4.0)])
+    let right = Hit { rect: cells[1], op: .SplitPane, b: value_arg(pane), a: .Right }
+    let down = Hit { rect: cells[2], op: .SplitPane, a: .Down, b: value_arg(pane) }
     pane_button(mut f, right, "rectangle.split.2x1", "오른쪽으로 분할", 17.0, false)
     pane_button(mut f, down, "rectangle.split.1x2", "아래로 분할", 17.0, false)
 }

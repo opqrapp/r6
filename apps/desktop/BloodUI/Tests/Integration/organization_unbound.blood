@@ -1,0 +1,253 @@
+namespace outline
+
+// A window bound to an organization without a workspace, or to none, still
+// refreshes a document another window keeps open: its remote reread (op 17) and
+// its link and attachment labels (op 31), also after that window's save receipt.
+// Opening, saving and unopened documents still need the window's own workspace.
+// Previews (644, 645) work only in the window's chosen organization.
+
+@derive(Copy)
+priv struct UnboundKeys { home: u64, plan: u64, mine: u64, vacant: u64, source: u64, linked: u64 }
+
+// The home document links to another document and holds an attachment.
+priv fn linked_package(mut b: Backend, remote: AccountWorkspace)
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let path = library_destination(b.library, remote.name)?
+    let store = open_package(path, true, false)?
+    defer close_package(store)
+    let target = create_entry(store, "document", "대상", .None, [workspace_text("대상 본문")], .None)?
+    let asset = import_bytes(store, "text/plain", std.bytes.of_str("첨부"))?
+    let row = WorkspaceRow { id: uuid(), depth: 0, content: [
+        StoredPart { kind: "text", text: .Some("참조 ") },
+        StoredPart { kind: "link", file_id: .Some(target.id.clone()), name: .Some("대상") },
+        StoredPart { kind: "file", asset_id: .Some(asset) }
+    ] }
+    let _ = create_entry(store, "document", "원문", .None, [row], .None)?
+    enable_sync(store.db, choose_binding(b.api, b.profile, remote)?, true)?
+    remember_copy(mut b.library, verified_copy(b.profile, b.api, remote, path)?)?
+}
+
+// The link target, or zero unless the attachment is labeled as well.
+priv fn unbound_link(data: str) -> u64 fails { Issue } {
+    let .Ok(tokens) = try std.json.decode<Vec<Token>>(data) else { fail bad_document() }
+    let target = 0u64
+    let attached = false
+    for token in tokens {
+        if token.kind == 1 { target = token.target }
+        if token.kind == 3 { attached = true }
+    }
+    if attached { target } else { 0u64 }
+}
+
+// Only a document open in another window, in a store this account still reads, refreshes.
+priv fn check_unbound_handles(mut b: Backend, k: UnboundKeys, home: str)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert b.active == 0 && b.documents.contains(k.source) && !b.documents.contains(k.linked)
+    assert (try call_desktop(mut b, .ReloadDocument, k.linked, .AllowSection)) is .Err(_) && (try call_desktop(mut b, .AttachmentLabels, k.linked)) is .Err(_)
+    assert (try call_desktop(mut b, .ReloadDocument, 0, .AllowSection)) is .Err(_) && (try call_desktop(mut b, .AttachmentLabels, 0)) is .Err(_)
+    assert (try call_desktop(mut b, .OpenDocument, k.source)) is .Err(_) && b.selected == 0
+    assert (try call_desktop(mut b, .SaveDocument, k.source, .None, "{}")) is .Err(_) && b.saving == 0
+    // A lost membership or a revoked workspace refreshes nothing.
+    let profile = b.profile.clone()
+    b.profile.organizations = []
+    for group in profile.organizations { if group.id != profile.personal { b.profile.organizations.push(group.clone()) } }
+    let lost = try call_desktop(mut b, .ReloadDocument, k.source, .AllowSection)
+    let unlabeled = try call_desktop(mut b, .AttachmentLabels, k.source)
+    b.profile = profile.clone()
+    assert lost is .Err(_) && unlabeled is .Err(_)
+    let _ = b.library.denied.insert(home.clone())
+    let revoked = try call_desktop(mut b, .ReloadDocument, k.source, .AllowSection)
+    let hidden = try call_desktop(mut b, .AttachmentLabels, k.source)
+    let _ = b.library.denied.remove(home)
+    assert revoked is .Err(_) && hidden is .Err(_)
+}
+
+// A remote change reaches the home window's document while this window is in front.
+priv fn check_unbound_refresh(mut b: Backend, k: UnboundKeys, store: Workspace, id: str) -> str
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let rows = db_rows(store.db, id)?
+    rows.push(workspace_text("원격 변경"))
+    fixture_save(store, id, move rows)?
+    let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+    assert state.stale.contains(k.source)
+    let body = call_desktop(mut b, .ReloadDocument, k.source, .AllowSection)?
+    assert body.contains("원격 변경") && b.active == 0 && b.selected == 0
+    let .Ok(after) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+    assert after.stale.is_empty()
+    assert unbound_link(call_desktop(mut b, .AttachmentLabels, k.source)?)? == k.linked
+    body
+}
+
+// A save the home window started completes while this window is in front. Its receipt relabels.
+priv fn check_unbound_receipt(mut b: Backend, k: UnboundKeys, body: str)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "${k.source}")? == "1" && b.selected == k.source
+    let _ = call_desktop(mut b, .QueueDocument, k.source, .None, body.replace("원격 변경", "영수증 저장"))?
+    assert b.saving == k.source
+    assert call_desktop(mut b, .BindWindow, k.vacant, .None, "0")? == "0" && b.active == 0
+    let _ = call_desktop(mut b, .CollectSave, k.source, .WaitForSave)?
+    assert b.saving == 0 && b.active == 0
+    assert unbound_link(call_desktop(mut b, .AttachmentLabels, k.source)?)? == k.linked
+}
+
+// An unchosen window refreshes the open document too but previews nothing. The empty
+// organization previews only its own workspaces and opens a document from the preview.
+priv fn check_unbound_previews(mut b: Backend, k: UnboundKeys, fresh: AccountWorkspace)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert call_desktop(mut b, .BindWindow, 0, .None, "0")? == "0" && org_unselected(b)
+    assert call_desktop(mut b, .ReloadDocument, k.source, .AllowSection)?.contains("영수증 저장")
+    assert unbound_link(call_desktop(mut b, .AttachmentLabels, k.source)?)? == k.linked
+    assert (try call_desktop(mut b, .OpenDocument, k.source)) is .Err(_)
+    assert (try call_desktop(mut b, .StartSpacePreview, k.home, .Value(1))) is .Err(issue) && issue.message == "조직을 먼저 선택하세요."
+    assert call_desktop(mut b, .BindWindow, k.vacant, .None, "0")? == "0" && b.active == 0
+    assert (try call_desktop(mut b, .StartSpacePreview, k.plan, .Value(1))) is .Err(issue) && issue.message.starts_with("다른 조직")
+    window_package(mut b, fresh, "새 문서")?
+    b.available.push(fresh.clone())
+    rebuild_choices(mut b)?
+    let key = remote_key(b, fresh.id)?
+    assert b.active == 0 && b.spaces[space_index(b, key)?].db == 0
+    // A membership lost while the window stays bound to the organization previews nothing.
+    let profile = b.profile.clone()
+    let chosen = b.organization.clone()
+    b.profile.organizations = []
+    for group in profile.organizations { if group.id != chosen { b.profile.organizations.push(group.clone()) } }
+    let lost = try call_desktop(mut b, .StartSpacePreview, key, .Value(1))
+    b.profile = profile.clone()
+    assert lost is .Err(issue) && issue.message.starts_with("조직 권한이 바뀌었습니다")
+    let .Ok(page) = try std.json.decode<SpacePreview>(call_desktop(mut b, .StartSpacePreview, key, .Value(1))?) else { fail invalid_entry() }
+    let item = 0u64
+    for entry in page.entries { if entry.kind == 1 && entry.name == "새 문서" { item = entry.id } }
+    assert !page.pending && item != 0 && call_desktop(mut b, .PollSpacePreview, key, .Value(1))?.contains("새 문서")
+    let query = PanelRequest { window: 1, panel: .Workspace, command: .PreviewItem, target: key, text: "$item", ranges: [] }
+    let .Ok(opened) = try std.json.decode<PanelState>(call_desktop(mut b, .Panel, 0, .None, std.json.encode(query))?) else {
+        fail invalid_entry()
+    }
+    assert opened.switched && opened.jump == item && b.active == key
+    assert call_desktop(mut b, .OpenDocument, item)?.contains("새 문서")
+}
+
+priv fn exercise_unbound_documents()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let team = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
+    let empty = AccountOrganization { id: uuid(), name: "빈 조직", role: "admin" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                   organizations: [personal.clone(), team.clone(), empty.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let plan = AccountWorkspace { id: uuid(), name: "팀 계획", org: team.id.clone(), published: true, migrate: false }
+    linked_package(mut b, home)?
+    window_package(mut b, plan, "계획 문서")?
+    b.available = [home.clone(), plan.clone()]
+    rebuild_choices(mut b)?
+    let start = primary_key(b)
+    activate_choice(mut b, start)?
+    let listed = call_desktop(mut b, .Catalog)?
+    let source = named_item(listed, "원문")?
+    let linked = named_item(listed, "대상")?
+    let k = UnboundKeys { home: remote_key(b, home.id)?, plan: remote_key(b, plan.id)?, mine: space_handle(mut b, personal.id),
+                          vacant: space_handle(mut b, empty.id), source: source.id, linked: linked.id }
+    assert k.home == start && k.source != 0 && k.linked != 0
+    let store = current_space(b)?
+    let id = uuid_for(b, k.source)
+    let _ = call_desktop(mut b, .OpenDocument, k.source)?
+    assert unbound_link(call_desktop(mut b, .AttachmentLabels, k.source)?)? == k.linked
+    // The front window chooses the empty organization. The home window keeps its tab.
+    let vacancy = window_choice(mut b, 2, k.vacant, 0)?
+    assert vacancy.switched && b.active == 0 && b.organization == empty.id && b.parked_spaces.contains(k.home)
+    check_unbound_handles(mut b, k, home.id)?
+    let body = check_unbound_refresh(mut b, k, store, id)?
+    check_unbound_receipt(mut b, k, body)?
+    let fresh = AccountWorkspace { id: uuid(), name: "새 공간", org: empty.id.clone(), published: true, migrate: false }
+    check_unbound_previews(mut b, k, fresh)?
+}
+
+test "a window without a workspace refreshes another window's open document and previews only its chosen organization" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_unbound_documents()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+// Poll a preview this window started until it lists the workspace.
+priv fn unbound_preview(mut b: Backend, key: u64) -> Vec<Entry>
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let data = call_desktop(mut b, .StartSpacePreview, key, .None)?
+    for _ in 0..1000 {
+        let .Ok(page) = try std.json.decode<SpacePreview>(data) else { fail invalid_entry() }
+        if !page.pending { return page.entries.clone() }
+        WorktreeFixture.pause()
+        data = call_desktop(mut b, .PollSpacePreview, key, .None)?
+    }
+    fail worker_error()
+}
+
+// Saved on an empty organization, the account gains a workspace there from another
+// device. After a restart the window lists it without a copy here, previews it and
+// opens its document. Another organization and an unchosen window preview nothing.
+priv fn exercise_remote_vacancy()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let device = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(device), []) }
+    let suite = "com.opqrapp.r6.dev.${uuid()}"
+    let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+    let b = Backend { suite: suite.clone(), next_id: fixture_worker(), phase: "opening", library: Library { app: app.clone() } }
+    defer { stop_backend(mut b); WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let api = fixture_account(f, f.token, "Vacancy")?
+    let group = organization_create(api, "빈 조직")?
+    b.api = api.clone()
+    b.profile = account_me(api)?
+    start_library(mut b, app)?
+    wait_for_catalog(mut b)?
+    let vacant = space_handle(mut b, group.id)
+    let chosen = admin_request(mut b, .SwitchOrganization, vacant, "0")?
+    assert chosen.switched && b.active == 0 && b.organization == group.id
+    assert call_desktop(mut b, .ConfirmOrganization, vacant, .None)? == "1"
+    let remote = account_register(api, group.id, "원격 공간", uuid())?
+    let other = open_package("$device/원격 공간.r6workspace", true, false)?
+    defer close_package(other)
+    let _ = create_entry(other, "document", "원격 문서", .None, [workspace_text("원격 본문")], .None)?
+    fixture_connect(mut other, choose_binding(api, b.profile, remote)?, true)?
+    fixture_sync(other, api, true)?
+    // Restart on the saved choice.
+    stop_backend(mut b)
+    b.suite = suite.clone()
+    b.phase = "opening"
+    b.library = Library { app: app.clone() }
+    b.api = api.clone()
+    b.profile = account_me(api)?
+    start_library(mut b, app)?
+    wait_for_catalog(mut b)?
+    let key = remote_key(b, remote.id)?
+    let home = primary_key(b)
+    vacant = space_handle(mut b, group.id)
+    assert b.active == 0 && b.organization == group.id && home != 0 && b.spaces[space_index(b, key)?].root.is_empty()
+    let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert listed.activeOrganization == vacant && listed.spaces.len() == 1 && listed.spaces[0].id == key
+    assert (try call_desktop(mut b, .StartSpacePreview, home, .None)) is .Err(_)
+    assert call_desktop(mut b, .BindWindow, 0, .None, "0")? == "0" && (try call_desktop(mut b, .StartSpacePreview, key, .None)) is .Err(_)
+    assert call_desktop(mut b, .BindWindow, vacant, .None, "0")? == "0" && b.organization == group.id
+    let doc = 0u64
+    for item in unbound_preview(mut b, key)? { if item.kind == 1 && item.name == "원격 문서" { doc = item.id } }
+    assert doc != 0
+    let opened = admin_request(mut b, .PreviewItem, key, "$doc")?
+    assert opened.switched && opened.jump == doc && b.active == key
+    assert call_desktop(mut b, .OpenDocument, doc)?.contains("원격 본문")
+}
+
+test "live restart on a saved empty organization previews and opens a workspace added on another device" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } {
+        if (try exercise_remote_vacancy()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

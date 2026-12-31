@@ -1,0 +1,213 @@
+namespace outline
+
+priv fn archive_for_test(space: Workspace, item: WorkspaceEntry)
+    -> ArchiveRecord needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let result = local_archive(space, item.personal, LocalArchive { op: .Preview, id: item.id.clone() })?
+    assert result.len() == 1
+    let _ = local_archive(space, item.personal, LocalArchive { op: .Archive, id: item.id.clone(), token: result[0].token.clone() })?
+    let saved = local_archive(space, item.personal, LocalArchive { op: .List })?
+    for record in saved {
+        if record.id == item.id {
+            assert record.token != result[0].token && record.count == result[0].count
+            return record.clone()
+        }
+    }
+    fail corrupt_data()
+}
+
+priv fn exercise_local_archive() needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/local", true, false)?
+    defer close_package(space)
+    let folder = create_entry(space, "folder", "자료", .None, [], .None)?
+    let parent: Option<str> = .Some(folder.id.clone())
+    let stale = local_archive(space, false, LocalArchive { op: .Preview, id: folder.id.clone() })?
+    let asset = import_bytes(space, "text/plain", std.bytes.of_str("첨부"))?
+    let row = workspace_text("내용")
+    row.content.push(StoredPart { kind: "file", asset_id: .Some(asset.clone()) })
+    let doc = create_entry(space, "document", "문서", parent, [row.clone()], .None)?
+    let _ = local_comment(space.db, doc.id, row.id, 1.0, "내용", "댓글")?
+    let extra = create_entry(space, "document", "별도", parent, [], .None)?
+    let personal = create_personal(mut space, "개인", parent, [])?
+    assert (try local_archive(space, false, LocalArchive { op: .Archive, id: folder.id.clone(), token: stale[0].token.clone() })).is_err()
+    let separate = archive_for_test(space, extra)?
+    let saved = archive_for_test(space, folder)?
+    assert saved.count == 2 && db_entries(space.db)?.is_empty()
+    let all = db_entries(space.db, true)?
+    assert all.len() == 3 && all[0].name == folder.name && all[1].parent == parent
+    let reader = open_package(space.root, false, true)?
+    defer close_package(reader)
+    attach_personal(mut reader, false, true)?
+    let reopened = local_archive(reader, false, LocalArchive { op: .List })?
+    assert reopened.len() == 2 && reopened[0].token == saved.token
+    assert (try db_rows(space.db, doc.id)).is_err()
+    assert (try db_transfer_selection(space, [doc.clone()])).is_err()
+    let active = db_explorer_entries(space)?
+    assert active.len() == 1 && active[0].id == personal.id && active[0].parent.is_none()
+    assert (try local_archive(space, false, LocalArchive { op: .Restore, id: extra.id.clone(), token: separate.token.clone() })).is_err()
+    let _ = local_archive(space, false, LocalArchive { op: .Restore, id: extra.id.clone(), token: separate.token.clone(), parent: "/" })?
+    let _ = create_entry(space, "folder", "자료", .None, [], .None)?
+    assert (try local_archive(space, false, LocalArchive { op: .Restore, id: folder.id.clone(), token: saved.token.clone() })).is_err()
+    let _ = local_archive(space, false, LocalArchive { op: .Restore, id: folder.id.clone(), token: saved.token.clone(), name: "기록" })?
+    let restored = db_entries(space.db)?
+    assert restored[0].name == "기록" && restored[1].id == doc.id && restored[1].parent == parent
+    assert db_rows(space.db, doc.id)? == [row.clone()]
+    assert comment_snapshot(space.db)?.messages[0].body == "댓글"
+    let latest = archive_for_test(space, folder)?
+    assert (try local_archive(space, false, LocalArchive { op: .Purge, id: folder.id.clone(), token: saved.token.clone() })).is_err()
+    let _ = local_archive(space, false, LocalArchive { op: .Purge, id: folder.id.clone(), token: latest.token.clone() })?
+    assert local_archive(space, false, LocalArchive { op: .List })?.is_empty()
+    assert comment_snapshot(space.db)?.messages.is_empty()
+    assert file_list("${space.root}/assets")?.is_empty()
+    assert db_explorer_entries(space)?.len() == 3
+}
+
+test "local archive isolates separate roots and private documents, restores in order and rejects stale purge" {
+    provide { SQLite, Disk, RankEntropy } {
+        if (try exercise_local_archive()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}
+
+priv fn exercise_archive_links() needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/links", true, false)?
+    defer close_package(space)
+    let doc = create_entry(space, "document", "대상", .None, [], .None)?
+    let row = workspace_text("참조")
+    row.content.push(StoredPart { kind: "link", file_id: .Some(doc.id.clone()) })
+    let other = create_entry(space, "document", "링크", .None, [row.clone()], .None)?
+    let target = archive_for_test(space, doc)?
+    assert (try local_archive(space, false, LocalArchive { op: .Purge, id: doc.id.clone(), token: target.token.clone() })).is_err()
+    assert db_rows(space.db, other.id)? == [row]
+    let _ = local_archive(space, false, LocalArchive { op: .Restore, id: doc.id.clone(), token: target.token.clone() })?
+    assert db_entries(space.db)?.len() == 2
+    let fresh = archive_for_test(space, doc)?
+    let referring = archive_for_test(space, other)?
+    assert (try local_archive_purge(space, false, [referring.clone(), target.clone()])).is_err()
+    assert local_archive(space, false, LocalArchive { op: .List })?.len() == 2
+    local_archive_purge(space, false, [fresh, referring])?
+    assert db_entries(space.db, true)?.is_empty()
+}
+
+test "local archive protects external links and keeps referring documents readable" {
+    provide { SQLite, Disk, RankEntropy } {
+        if (try exercise_archive_links()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}
+
+priv fn exercise_private_archiving() needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let first = open_package("$temp/first", true, false)?
+    defer close_package(first)
+    let second = open_package("$temp/second", true, false)?
+    defer close_package(second)
+    attach_personal(mut second, true, false)?
+    let note = create_personal(mut first, "일기", .None, [workspace_text("비공개")])?
+    let saved = archive_for_test(first, note)?
+    let source = personal_store(first)?
+    let target = personal_store(second)?
+    assert db_explorer_entries(first)?.is_empty() && pending_saved_documents(source.db)?.len() == 1
+    let bytes = private_payload(source, note.id, 2)?
+    let content = decode_private_content(std.bytes.of_str(bytes), 1)?
+    assert content.archive.archived.is_some()
+    let _ = private_install(target, note.id, content, PrivateVersion {})?
+    assert db_explorer_entries(second)?.is_empty()
+    assert local_archive(second, true, LocalArchive { op: .List })?[0].name == "일기"
+    let _ = local_archive(first, true, LocalArchive { op: .Restore, id: note.id.clone(), token: saved.token.clone(), name: "새 일기", parent: "/" })?
+    let latest = private_payload(source, note.id, 3)?
+    let restored = decode_private_content(std.bytes.of_str(latest), 2)?
+    let _ = private_install(target, note.id, restored, private_version(target.db, note.id)?)?
+    assert db_explorer_entries(second)?[0].name == "새 일기"
+    record_private(source.db, note.id, .Some(PrivateVersion { local: 3, remote: 2 }))?
+    let again = archive_for_test(first, note)?
+    assert (try local_archive(first, true, LocalArchive { op: .Restore, id: note.id.clone(), token: again.token.clone() })).is_err()
+    assert (try local_archive(first, true, LocalArchive { op: .Purge, id: note.id.clone(), token: again.token.clone() })).is_err()
+    record_private(source.db, note.id, .Some(PrivateVersion { local: 4, remote: 3 }))?
+    let _ = local_archive(first, true, LocalArchive { op: .Purge, id: note.id.clone(), token: again.token.clone() })?
+    assert private_revision(source.db, note.id)?.is_none()
+}
+
+test "local archive propagates private archive and restore through private sync" {
+    provide { SQLite, Disk, RankEntropy } {
+        if (try exercise_private_archiving()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}
+
+priv fn exercise_archive_restore_destination() needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/destination", true, false)?
+    defer close_package(space)
+    let asset = import_bytes(space, "text/plain", std.bytes.of_str("읽기"))?
+    let row = workspace_text("첨부")
+    row.content.push(StoredPart { kind: "file", asset_id: .Some(asset.clone()) })
+    let kept = create_entry(space, "document", "남길 문서", .None, [row.clone()], .None)?
+    row.id = new_row_id()
+    let item = create_entry(space, "document", "옮길 문서", .None, [row], .None)?
+    let saved = archive_for_test(space, item)?
+    let a = create_entry(space, "folder", "원본", .None, [], .None)?
+    let b = create_entry(space, "folder", "보조", .None, [], .None)?
+    let target = create_entry(space, "folder", "자료", .Some(a.id.clone()), [], .None)?
+    let duplicate = create_entry(space, "folder", "자료", .Some(b.id.clone()), [], .None)?
+    assert (try local_archive(space, false, LocalArchive { op: .Restore, id: item.id.clone(), token: saved.token.clone(), parent: "자료" })).is_err()
+    update_entry(space, duplicate.id, "다른 자료", duplicate.parent)?
+    let _ = local_archive(space, false, LocalArchive { op: .Restore, id: item.id.clone(), token: saved.token.clone(), parent: "자료" })?
+    assert db_entries(space.db)?[1].parent == .Some(target.id.clone())
+    let latest = archive_for_test(space, item)?
+    let _ = local_archive(space, false, LocalArchive { op: .Purge, id: item.id.clone(), token: latest.token.clone() })?
+    assert db_rows(space.db, kept.id)?[0].content[1].asset_id == .Some(asset.clone())
+    assert file_digest(asset_path(space, asset)?)?.hash == sha_hex(std.bytes.of_str("읽기"))
+}
+
+test "local archive requires a unique destination and retains shared attachments" {
+    provide { SQLite, Disk, RankEntropy } {
+        if (try exercise_archive_restore_destination()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}
+
+priv fn check_private_archive_titles() needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/titles", true, false)?
+    defer close_package(space)
+    let title = std.text.repeat("한a", 256)
+    assert title.len() == 1024
+    let note = create_personal(mut space, title, .None, [])?
+    let store = personal_store(space)?
+    assert (try archive_private(store.db, note.id, "${title}a", .None, uuid())).is_err()
+    record_private(store.db, note.id, .Some(PrivateVersion { local: 1, remote: 1 }))?
+    let ordinary = create_entry(space, "document", title, .None, [], .None)?
+    let visible = db_explorer_entries(space)?
+    assert visible[1].id == note.id && visible[1].name == "$title 2"
+    let saved = archive_for_test(space, note)?
+    assert saved.name == title && db_entries(store.db, true)?[0].name == title
+    let bytes = private_payload(store, note.id, 2)?
+    let content = decode_private_content(std.bytes.of_str(bytes), 2)?
+    assert content.archive.name == title && content.archive.archived.is_some()
+    record_private(store.db, note.id, .Some(PrivateVersion { local: 2, remote: 2 }))?
+    let restore = LocalArchive { op: .Restore, id: note.id.clone(), token: saved.token.clone() }
+    assert (try local_archive(space, true, restore)).is_err()
+    update_entry(space, ordinary.id, "다른 제목", .None)?
+    let _ = local_archive(space, true, restore)?
+    assert db_entries(store.db)?[0].name == title
+
+    let folder = create_entry(space, "folder", "개인 자료", .None, [], .None)?
+    let second = create_personal(mut space, title, .Some(folder.id.clone()), [])?
+    let _ = archive_for_test(space, folder)?
+    let roots = db_explorer_entries(space)?
+    assert roots[2].id == second.id && roots[2].name == "$title 2"
+    let another = archive_for_test(space, second)?
+    assert another.name == title
+    local_archive_purge(space, true, [another])?
+    assert private_revision(store.db, second.id)?.is_none()
+    assert db_entries(store.db)?[0].id == note.id
+}
+
+test "local archive preserves private titles at the byte limit despite explorer name collisions" {
+    provide { SQLite, Disk, RankEntropy } {
+        if (try check_private_archive_titles()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

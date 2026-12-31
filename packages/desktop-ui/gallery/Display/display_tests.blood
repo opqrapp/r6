@@ -1,0 +1,40 @@
+namespace gallery
+
+test "gallery schedules one animation timer and stops ticking when the page is hidden" {
+    let d = DisplayState {}
+    let cmds = ui.Cmds.new<Msg>()
+    display_enter(mut d, .Spinner, mut cmds)
+    display_enter(mut d, .Skeleton, mut cmds)
+    assert d.pending && cmds.len() == 1
+    display_update(mut d, .Tick, mut cmds)
+    assert d.frame == 1 && cmds.len() == 2
+    display_enter(mut d, .Button, mut cmds)
+    display_update(mut d, .Tick, mut cmds)
+    assert d.frame == 1 && !d.pending && !d.animating && cmds.len() == 2
+}
+
+test "gallery keeps attached files and reactions independent when resetting a page" {
+    let d = DisplayState {}
+    let cmds = ui.Cmds.new<Msg>()
+    display_update(mut d, .Attach, mut cmds)
+    display_update(mut d, .Like, mut cmds)
+    display_update(mut d, .Expand, mut cmds)
+    display_reset(mut d, .Bubble, mut cmds)
+    assert !d.liked && !d.expanded && !d.attached
+    display_reset(mut d, .Attachment, mut cmds)
+    assert d.attached
+}
+
+test "reducing motion stops loading timers, ignores the queued tick and resumes once" {
+    let d = DisplayState {}
+    let cmds = ui.Cmds.new<Msg>()
+    display_enter(mut d, .Spinner, mut cmds)
+    display_update(mut d, .ReduceMotion { enabled: true }, mut cmds)
+    display_update(mut d, .Tick, mut cmds)
+    assert !d.pending && d.frame == 0 && cmds.len() == 1
+    display_enter(mut d, .Skeleton, mut cmds)
+    assert !d.pending
+    display_update(mut d, .ReduceMotion { enabled: false }, mut cmds)
+    display_update(mut d, .ReduceMotion { enabled: false }, mut cmds)
+    assert d.pending && cmds.len() == 2
+}

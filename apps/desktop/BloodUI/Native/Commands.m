@@ -2,6 +2,10 @@
 
 static NSPasteboardType const outlineType = @"com.opqrapp.pado.rich-text";
 
+static BOOL shortcutOwnsClipboard(uint64_t handle) {
+    return hg_query(handle, HGShortcutFocus) && hg_query(handle, HGField) == HGIdle;
+}
+
 static BOOL allowedInFileWindow(HGAction op) {
     switch (op) {
         case HGEditRow: case HGSetStyle: case HGToggleTask: case HGFold: case HGFindNext:
@@ -129,6 +133,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 }
 
 - (void)rowClipboard:(NSMenuItem *)item {
+    if (shortcutOwnsClipboard(self.handle)) return;
     if (hg_query(self.handle, HGField) || ![self send:(HGEvent){.op = HGCopy} text:nil]) return;
     if (item.tag == HGPasteRows) {
         NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
@@ -141,6 +146,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 }
 
 - (void)performEdit:(NSMenuItem *)item {
+    if (shortcutOwnsClipboard(self.handle)) return;
     HGAction action = item.tag;
     if ([self performExplorerEdit:action]) return;
     NSPasteboard *board = NSPasteboard.generalPasteboard;
@@ -173,6 +179,9 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     HGAction op = item.tag;
+    if ((item.action == @selector(performEdit:) || item.action == @selector(rowClipboard:) ||
+         (item.action == @selector(performCommand:) && op == HGPasteImage)) &&
+        shortcutOwnsClipboard(self.handle)) return NO;
 #ifndef R6_RELEASE
     if (item.action == @selector(openFindExample:)) return dp_find_example_available() && hg_query(self.handle, HGReady) == 1;
     if (dp_find_example_active()) {

@@ -1,0 +1,143 @@
+namespace gallery
+
+const SECTIONS_BODY: [str; 3] = ["작은 섬을 소개하는 여름 호", "5월 13일 · 표지 검토", "지도와 사진 12장"]
+
+fn panel_label(mut v: ui.View<Msg>, title: str, p: deskui.Palette) {
+    let style = v.style(ui.Style { bg: .Some(p.wash), radius: deskui.RADIUS_SM })
+    v.col("pane", ui.Box { style, align: .Center, justify: .Center, h: .Fill }, |mut v| {
+        label(mut v, "title", title, deskui.TYPE_BODY, p.ink, ui.FACE_MEDIUM)
+    })
+}
+
+const CHART_KINDS: [deskui.ChartKind; 6] = [.Bar, .Line, .Area, .Pie, .Radar, .Radial]
+
+fn chart_title(kind: deskui.ChartKind) -> str {
+    match kind {
+        .Bar => "막대"
+        .Line => "선"
+        .Area => "영역"
+        .Pie => "원"
+        .Radar => "레이더"
+        .Radial => "방사형"
+    }
+}
+
+fn chart_picker(mut v: ui.View<Msg>, s: State) {
+    v.row("types", ui.Box { gap: deskui.SPACE_XS, w: .Fixed { pt: 400.0 } }, |mut v| {
+        for kind in CHART_KINDS {
+            let title = chart_title(kind)
+            let active = kind == s.data.kind
+            deskui.button(mut v, title, title, .{
+                fill: true, size: .Sm, kind: if active { .Primary } else { .Secondary }
+            }, s.theme, .Data { action: .Kind { kind } })
+            v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+    })
+}
+
+fn data_preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    match s.page {
+        .Calendar => {
+            deskui.calendar(mut v, "calendar", s.data.calendar, s.theme,
+                |event| .Data { action: .Calendar { event } })
+            if s.data.calendar.selected is .Some(d) {
+                tip(mut v, "선택한 날짜   ${d.year}년 ${d.month}월 ${d.day}일", p)
+            } else { tip(mut v, "달을 옮긴 뒤 날짜를 선택하세요.", p) }
+        }
+        .DatePicker => {
+            deskui.date_picker(mut v, "picker", "날짜 선택  ⌄", s.data.picker, s.theme,
+                |event| .Data { action: .Picker { event } })
+            if !s.data.picker.open { tip(mut v, "달력을 열고 날짜를 고르세요. Esc로 닫습니다.", p) }
+        }
+        .Carousel => {
+            deskui.carousel(mut v, "slides", s.data.slide, SECTIONS.len(), s.theme,
+                |index| .Data { action: .Slide { index } }, |mut v, index| {
+                    heading(mut v, "heading", SECTIONS[index].label, p)
+                    label(mut v, "body", SECTIONS_BODY[index], deskui.TYPE_BODY, p.ink, ui.FACE_REGULAR)
+                })
+            tip(mut v, "카드를 좌우로 드래그하거나 화살표를 누르세요.", p)
+        }
+        .Chart => {
+            chart_picker(mut v, s)
+            deskui.chart(mut v, "chart", s.data.kind, VIEWS, .Some(s.data.bar), s.theme,
+                |key| .Data { action: .Bar { key } })
+            let i = s.data.bar - 1
+            tip(mut v, "${VIEWS[i].name} 방문자   ${VIEWS[i].value}명", p)
+        }
+        .DataTable => {
+            deskui.data_table(mut v, "grid", HEADERS, sample_rows(), s.data.grid, s.theme,
+                |move event| .Data { action: .Grid { event: move event } })
+            if s.data.grid.selected is .Some(k) {
+                let rows = sample_rows()
+                tip(mut v, "선택한 문서   ${rows[k - 1].cells[0]}", p)
+            } else { tip(mut v, "‘검토’를 검색하거나 열 제목을 눌러 정렬하세요.", p) }
+        }
+        .Pagination => {
+            deskui.pagination(mut v, "pages", s.data.page, 12, s.theme,
+                |page| .Data { action: .Go { page } })
+            tip(mut v, "문서 ${s.data.page * 5 - 4}–${s.data.page * 5} / 60", p)
+        }
+        .Resizable => {
+            v.col("split", ui.Box { w: .Fixed { pt: 350.0 }, h: .Fixed { pt: 120.0 } }, |mut v| {
+                deskui.resizable(mut v, "panes", s.data.divider, s.theme,
+                    |event| .Data { action: .Resize { event } },
+                    |mut v| panel_label(mut v, "목록", p),
+                    |mut v| panel_label(mut v, "본문", p))
+            })
+            tip(mut v, "구분선을 드래그하거나 ← → 키로 폭을 바꾸세요.", p)
+        }
+        .ScrollArea => {
+            deskui.scroll_area(mut v, "versions-${s.data.scroll_key}", 132.0, s.theme, |mut v| {
+                for i in 0..24 {
+                    v.row_ix(i, ui.Box { pad: ui.Insets.all(deskui.SPACE_SM) }, |mut v| {
+                        label(mut v, "title", "여름 호 · 수정본 ${24 - i}", 13.0, p.ink, ui.FACE_MEDIUM)
+                    })
+                }
+            })
+            tip(mut v, "목록 위에서 스크롤해 이전 수정본을 살펴보세요.", p)
+        }
+        .Sidebar => {
+            v.row("workspace", ui.Box { h: .Fixed { pt: 164.0 }, gap: deskui.SPACE_MD }, |mut v| {
+                deskui.sidebar(mut v, "rail", "여름 호", SECTIONS, s.data.sidebar, s.theme,
+                    |event| .Data { action: .Sidebar { event } })
+                panel_label(mut v, SECTIONS_BODY[s.data.sidebar.selected - 1], p)
+            })
+        }
+        .Table => {
+            let rows = sample_rows()
+            let count = if s.data.more { rows.len() } else { 3u64 }
+            deskui.table(mut v, "table", HEADERS, rows[0..count], s.theme)
+            deskui.button(mut v, "more", if s.data.more { "접기" } else { "모두 보기" },
+                .{ size: .Sm }, s.theme, .Data { action: .More })
+        }
+        .Tabs => {
+            deskui.tabs(mut v, "tabs", SECTIONS, s.data.tab, s.theme,
+                |key| .Data { action: .Tab { key } })
+            heading(mut v, "body", SECTIONS_BODY[s.data.tab - 1], p)
+        }
+        .Breadcrumb => {
+            deskui.breadcrumb(mut v, "trail", TRAIL[0..s.data.depth], s.theme,
+                |key| .Data { action: .Depth { key } })
+            if s.data.depth < TRAIL.len() {
+                deskui.button(mut v, "return", "여름 호 열기", .{ size: .Sm }, s.theme,
+                    .Data { action: .Depth { key: TRAIL.len() } })
+            } else { tip(mut v, "상위 경로를 눌러 해당 위치로 이동하세요.", p) }
+        }
+        .MessageScroller => {
+            deskui.message_scroller(mut v, "chat", CHAT[0..s.data.length], s.data.chat, s.theme,
+                |event| .Data { action: .Read { event } })
+            deskui.button(mut v, "add", "메시지 추가", .{ size: .Sm, disabled: s.data.length == CHAT.len() },
+                s.theme, .Data { action: .Add })
+        }
+        .Trace => deskui.trace(mut v, "steps", STEPS, s.data.opened, s.theme,
+            |key| .Data { action: .Trace { key } })
+        .CodeBlock => {
+            deskui.code_block(mut v, "code", EXCERPT, .{ title: "issue.blood", diff: true },
+                s.theme, .Data { action: .Copy })
+            if s.data.copied is .Some(ok) {
+                tip(mut v, if ok { "원문을 복사했습니다." } else { "복사하지 못했습니다." }, p)
+            }
+        }
+        _ => {}
+    }
+}

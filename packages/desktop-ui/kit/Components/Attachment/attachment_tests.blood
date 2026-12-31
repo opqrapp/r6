@@ -1,0 +1,15 @@
+namespace deskui
+
+priv fn render_attachment(_state: u64, mut v: ui.View<u64>) {
+    let file = AttachmentSpec { name: "notes", metadata: "text", status: .Uploading { fraction: 1.2 } }
+    attachment(mut v, "case", file, .Light) { mut _v => }
+}
+
+test "deskui Attachment clamps upload progress and replaces metadata" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_attachment)
+    let root = ui.key("case")
+    assert w.a11y.speak(root.child("info").child("upload")).contains("100%")
+    assert w.slab.shown.find(root.child("info").child("meta")).is_none()
+}

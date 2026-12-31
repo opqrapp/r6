@@ -16,8 +16,15 @@ priv fn name_target(s: Shell, op: CommandOp, id: u64, explicit: bool) -> u64 {
     id
 }
 
+// Only a workspace this window may organize takes new or renamed entries.
+// Without an organization, or in an empty one, nothing is writable.
+priv fn can_write_tree(s: Shell) -> bool {
+    if organization_unchosen(s) { return false }
+    local_root(s) || can_organize_space(s, s.catalog.activeSpace)
+}
+
 priv fn can_create_entry(s: Shell, op: CommandOp, parent: u64) -> bool {
-    if !s.catalog.spaces.is_empty() && !can_organize_space(s, s.catalog.activeSpace) { return false }
+    if !can_write_tree(s) { return false }
     if op == .NewCollection { return parent == 0 }
     if op != .NewDocument || parent == 0 { return false }
     let .Some(i) = entry_index(s.catalog, parent) else { return false }
@@ -45,8 +52,7 @@ priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {
     }
     let trailing = if folder { PANEL_INSET } else { 51.0 }
     let rect = area(x + left, y + 2.0, width - left - trailing, 24.0)
-    fill_shell(mut f, inset_box(rect, -2.5), FOCUS, 8.5)
-    fill_shell(mut f, rect, SYNTAX_PAIR | (0x3a3636u64 << 24) | 0xffffff, 6.0)
+    input_surface(mut f, inset_box(rect, -1.5), true)
     if s.query.is_empty() {
         caption(mut f, inset_box(rect, 4.0), hint, 13.0, MUTED, false, false)
     }
@@ -64,7 +70,7 @@ priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {
 priv struct DocumentRename { space: u64, original: str }
 
 priv fn can_rename_document(s: Shell) -> bool {
-    s.catalog.spaces.is_empty() || can_organize_space(s, s.catalog.activeSpace)
+    can_write_tree(s)
 }
 
 priv fn valid_document_rename(s: Shell) -> bool {
@@ -95,7 +101,7 @@ priv fn draw_document_rename(mut f: ShellFrame, s: Shell, width: f64, height: f6
     let y = anchor.y + anchor.h + 2.0
     if y + h > height - 8.0 { y = std.f64.max(8.0, anchor.y - h - 2.0) }
     let box = area(x, y, w, h)
-    f.rename_box = .Some(box)
+    f.rename_box = .Some(displayed_popover(s, 4, box))
     f.parts.clear()
     f.hits.clear()
     f.group = 4

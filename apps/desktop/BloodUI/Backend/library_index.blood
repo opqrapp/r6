@@ -24,6 +24,9 @@ priv struct Library {
     starter_company: str = ""
     copies: Vec<WorkspaceCopy> = []
     denied: Set<str> = Set.new<str>()
+    // Membership confirmed, but workspace grants for the new role are unknown.
+    pending_roles: Set<str> = Set.new<str>()
+    refresh_failed: bool = false
 }
 
 priv fn library_index(library: Library) -> str needs { Disk } fails { Issue } {
@@ -101,6 +104,7 @@ priv fn remember_copy(mut library: Library, copy: WorkspaceCopy) needs { Disk } 
 
 priv fn visible_copy(library: Library, item: WorkspaceCopy, profile: AccountProfile, include_recovery: bool = false)
     -> bool needs { Disk } {
+    if library.pending_roles.contains(item.organizationID) { return false }
     if !include_recovery && item.isRecovery == .Some(true) { return false }
     if library.denied.contains(item.remoteID.clone() ?? "") { return false }
     if (try check_path(library.app, item.path, "Workspaces")) is .Err(_) { return false }
@@ -156,6 +160,7 @@ priv fn library_choices(library: Library, api: AccountAPI, profile: AccountProfi
     }
     let result = Vec.new<Workspace>()
     for remote in available {
+        if library.pending_roles.contains(remote.org) { continue }
         if (try choose_binding(api, profile, remote)) is .Err(_) || library.denied.contains(remote.id) { continue }
         let space = Workspace { id: "", name: remote.name.clone(), root: "", db: 0, org: remote.org.clone(),
                                 local_only: api.local, remote: remote.id.clone(), server: api.server.clone() }

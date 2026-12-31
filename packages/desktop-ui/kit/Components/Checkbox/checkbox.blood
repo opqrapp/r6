@@ -1,0 +1,77 @@
+namespace deskui
+
+/// Mixed indicates that only some children are selected.
+pub fn checked_next(state: ui.kit.CheckState) -> ui.kit.CheckState {
+    if state is .Checked { .Unchecked } else { .Checked }
+}
+
+priv fn choice_progress<Msg>(mut v: ui.View<Msg>, mac: bool, key: str, selected: bool) -> f32 {
+    let target: f32 = if selected { 1.0 } else { 0.0 }
+    if mac { ui.clamp01(v.spring(key, target, motion.SWIFT)) } else { target }
+}
+
+priv fn choice_highlight(mac: bool, p: Palette, color: ui.Color) -> Option<ui.Gradient> {
+    if !mac { return .None }
+    .Some(ui.Gradient {
+        vertical: true
+        from: ui.Color.mix_srgb(color, p.control_mark, 0.075)
+        to: color
+    })
+}
+
+pub fn checkbox<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, state: ui.kit.CheckState,
+    disabled: bool, theme: Theme, move msg: Msg,
+) {
+    let p = theme.palette()
+    let figma = theme.is_figma()
+    let choice = checkbox_size(theme.style())
+    let side = choice.side
+    let active = !(state is .Unchecked)
+    v.stack(key, ui.Box { h: theme.control_height(28.0) }, |mut v| {
+        let id = v.scope_id().child("action")
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(theme.control_type(), theme.control_face())
+            color: .Some(if disabled { p.muted } else { p.ink })
+            bg: .Some(ui.Color.clear())
+            hover_bg: if figma && !disabled { .Some(p.bg) } else { .None }
+            radius: if figma { RADIUS_SM } else { 0.0 }
+            pad: ui.Insets { left: side + SPACE_SM, top: SPACE_XS, bottom: SPACE_XS, right: 0.0 }
+        })
+        if disabled {
+            v.text_box("action", label, .Fill, .Fill, st)
+            v.describe(ui.DISABLED, "")
+        } else {
+            v.button_box("action", label, .Fill, .Fill, st, move msg)
+        }
+        v.describe_switch(state is .Checked)
+        if state is .Indeterminate { v.describe(0u8, "mixed") }
+        v.row("indicator", ui.Box { h: .Fill, align: .Center }, |mut v| {
+            v.decorative()
+            let fill = if disabled { p.muted } else { theme.focus_color() }
+            let mac = theme.is_mac()
+            // Mixed and checked share the fill, but each mark has its own response.
+            let check = choice_progress(mut v, mac, "check", state is .Checked)
+            let mixed = choice_progress(mut v, mac, "mixed", state is .Indeterminate)
+            let t = ui.clamp01(check + mixed)
+            let color = if mac { ui.Color.mix_srgb(p.surface, fill, t) } else if active { fill } else { p.surface }
+            let edge = if mac { ui.Color.mix_srgb(p.border, fill, t) } else if active { fill } else { p.muted }
+            let mark = if check >= mixed { check } else { mixed }
+            let inset = if mac { 2.0 * (1.0 - mark) } else { 0.0 }
+            let box = v.style(ui.Style {
+                radius: choice.radius, border_w: choice.stroke, border: .Some(edge)
+                pad: ui.Insets.all(inset), gradient: choice_highlight(mac, p, color)
+                bg: .Some(color), focus_for: id
+                ..theme.control_shadow()
+            })
+            v.stack("box", ui.Box { w: .Fixed(side), h: .Fixed(side), style: box }, |mut v| {
+                if mark > 0.0 {
+                    let icon = if check >= mixed { "checkmark" } else { "minus" }
+                    let ink = if figma { p.control_mark } else { p.on_accent }
+                    v.system_symbol("mark", icon, side - 2.0 * inset, choice.mark - inset, 2u8,
+                        .Color { color: ink.scale_alpha(mark) })
+                }
+            })
+        })
+    })
+}

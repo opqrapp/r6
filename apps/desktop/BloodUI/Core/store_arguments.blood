@@ -15,7 +15,8 @@ priv enum StoreArg {
 // originate in native file pickers and never need encoding by the scene.
 priv fn store_argument(op: StoreOp, id: u64, raw: u64) -> StoreArg fails { Issue } {
     match op {
-        .PollPanel => {
+        .Archive | .PollArchive => if raw == 0 { .None } else { fail invalid_entry() }
+        .PollPanel | .CloseOrganizationRead => {
             let .Some(kind) = panel_kind(raw) else { fail invalid_entry() }
             .Panel(kind)
         }

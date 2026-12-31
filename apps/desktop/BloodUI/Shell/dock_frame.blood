@@ -8,7 +8,9 @@ priv fn dock_widths(s: Shell, width: f64) -> (f64, f64) {
     if !other { return (std.f64.min(s.side_width, room), 0.0) }
     if !main { return (0.0, std.f64.min(s.dock.other.width, room)) }
     if room < 360.0 {
-        if s.dock.other.icons.contains(s.sidebar) { return (0.0, std.f64.min(s.dock.other.width, room)) }
+        let requested = requested_prompt_column(s, s.dock.other.icons.contains(s.dock.focus))
+        let focus = if requested { s.dock.focus } else { s.sidebar }
+        if s.dock.other.icons.contains(focus) { return (0.0, std.f64.min(s.dock.other.width, room)) }
         return (std.f64.min(s.side_width, room), 0.0)
     }
     let a = s.side_width
@@ -20,31 +22,35 @@ priv fn dock_widths(s: Shell, width: f64) -> (f64, f64) {
 
 priv fn rail_width(count: u64) -> f64 {
     if count == 0 { return 40.0 }
-    count.to_f64() * 30.0 + if count == 6 { 0.0 } else { 18.0 }
+    count.to_f64() * 30.0 + if count >= 6 { 0.0 } else { 18.0 }
 }
 
 priv fn rail_origin(count: u64, width: f64, left: bool) -> f64 {
-    let pad = if count == 6 { 0.0 } else { 6.0 }
+    let pad = if count >= 6 { 0.0 } else { 6.0 }
     if left { pad } else { width - pad - count.to_f64() * 30.0 }
 }
 
 priv fn dock_symbol(mode: u64) -> str {
-    match mode {
-        1 => "sidebar.left"
-        2 => "star"
-        3 => "magnifyingglass"
-        4 => "building.2"
-        5 => "tray"
-        6 => "gearshape"
-        _ => ""
+    match dock_tool(mode) {
+        .Explorer => "sidebar.left"
+        .Favorites => "star"
+        .Find => "magnifyingglass"
+        .Organizations => "building.2"
+        .Inbox => "tray"
+        .Settings => "gearshape"
+        .Shortcuts => "keyboard"
+        .Unknown => ""
     }
 }
 
 priv fn dock_rail(mut f: ShellFrame, s: Shell, icons: Vec<u64>, x: f64, y: f64) {
+    let bounds = area(x, y, 30.0 * icons.len().to_f64(), 28.0)
+    let cells = shell_cells(bounds, false, Vec.filled<ui.Sizing>(icons.len(), .Fixed(30.0)))
     for i in 0..icons.len() {
         let mode = icons[i]
-        let rect = area(x + 30.0 * i.to_f64(), y, 30.0, 28.0)
-        rail_button(mut f, rect, s, mode, dock_symbol(mode), tool_visible(s, mode))
+        let rect = cells[i]
+        let selected = if f.gallery { tool_visible(s, mode) } else { tool_rect(f, mode).is_some() }
+        rail_button(mut f, rect, s, mode, dock_symbol(mode), selected)
     }
 }
 
@@ -60,7 +66,7 @@ priv fn dock_strip(mut f: ShellFrame, s: Shell, width: f64, y: f64, other: bool)
         fill_shell(mut f, area(if left { 0.0 } else { width - side }, y, side, 29.0), BROWSE_SIDE, 0.0)
         fill_shell(mut f, area(edge, y, 1.0, 29.0), BROWSE_LINE, 0.0)
     } else if !icons.is_empty() {
-        let pad = if icons.len() == 6 { 0.0 } else { 6.0 }
+        let pad = if icons.len() >= 6 { 0.0 } else { 6.0 }
         let edge = if left { strip - pad - 1.0 } else { width - strip + pad }
         let background = area(x - pad, y + 1.0, strip - pad, 28.0)
         f.draws.push(Draw { rect: background, color: INK, opacity: 0.03 })
@@ -73,8 +79,8 @@ priv fn dock_strip(mut f: ShellFrame, s: Shell, width: f64, y: f64, other: bool)
 priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
     let paper = SYNTAX_PAIR | (0x262423u64 << 24) | scene_rgb(MATERIAL, false)
     let edge = SYNTAX_PAIR | (0x403e3du64 << 24) | scene_rgb(BORDER, false)
-    fill_shell(mut f, area(0.0, y, width, 29.0), paper, 0.0)
-    fill_shell(mut f, area(0.0, y, width, 1.0), if s.theme.contrast { BORDER } else { edge }, 0.0)
+    fill_shell(mut f, area(0.0, y, width, 29.0), if f.style == .Desk { paper } else { MATERIAL }, 0.0)
+    fill_shell(mut f, area(0.0, y, width, 1.0), if s.theme.contrast || f.style != .Desk { BORDER } else { edge }, 0.0)
     let left = dock_strip(mut f, s, width, y, !s.left)
     let right = dock_strip(mut f, s, width, y, s.left)
     let save = area(width - right - 59.0, y + 4.0, 25.0, 22.0)
@@ -87,27 +93,10 @@ priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
 
 priv fn panel_button(mut f: ShellFrame, hit: Hit, name: str, label: str, size: f64) {
     let r = hit.rect
-    let hovered = over_control(f, r)
-    if hovered { fill_shell(mut f, inset_box(r, 2.0), BROWSE_PICK, 4.0) }
-    symbol(mut f, r, name, size, if hovered { BROWSE_INK } else { BROWSE_NOTE })
+    let face = deskui.button_face(f.style, .Ghost, contact(f, r), false)
+    draw_face(mut f, inset_box(r, 2.0), face)
+    symbol(mut f, r, name, size, view_tone(face.ink))
     part(mut f, hit, label, BUTTON, false, true)
-}
-
-priv fn workspace_button(mut f: ShellFrame, x: f64, y: f64, end: f64, slot: f64) -> f64 {
-    let label = "새 워크스페이스"
-    let width = 116.0
-    // Leave room for the panel title after reserving refresh, close and optional restore.
-    if end - x < PANEL_TEXT_X + 38.0 + width {
-        let rect = area(end - slot, y, slot, 24.0)
-        panel_button(mut f, Hit { rect, op: .NewWorkspace }, "macwindow.badge.plus", label, 15.0)
-        return rect.x
-    }
-    let rect = area(end - width, y, width, 24.0)
-    let hovered = over_control(f, rect)
-    if hovered { fill_shell(mut f, inset_box(rect, 2.0), BROWSE_PICK, 4.0) }
-    caption(mut f, rect, "＋ 새 워크스페이스", PANEL_BODY_SIZE, BROWSE_INK, false, true)
-    part(mut f, Hit { rect, op: .NewWorkspace }, label, BUTTON, false, true)
-    rect.x
 }
 
 priv fn can_restore_tool(s: Shell, mode: u64) -> bool {
@@ -121,7 +110,7 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
     let slot = if compact { 20.0 } else { 24.0 }
     let end = r.x + r.w - PANEL_INSET - slot
     let close = area(end, y, slot, 24.0)
-    let tool = mode <= 6
+    let tool = is_dock_tool(mode)
     let hit = Hit { rect: close, op: .Sidebar, a: if tool { tool_arg(mode) } else { .CloseSidebar }, b: if tool { .HideTool } else { .ToggleTool } }
     panel_button(mut f, hit, "xmark", if mode == 3 { "검색 닫기" } else { "패널 닫기" }, 12.0)
     let title = side_title(mode)
@@ -131,6 +120,7 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             let rect = area(end, y, slot, 24.0)
             panel_button(mut f, Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .RestoreTool }, "rectangle.split.1x2", "복원", 14.0)
         }
+        if mode == SHORTCUT_TOOL { end = shortcut_title_actions(mut f, s, r, end, y) }
         if mode == 3 {
             if !s.find.history {
                 end -= 48.0
@@ -152,11 +142,18 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
         if mode == 4 || (mode == 1 && explorer_library(s)) {
             end -= slot
             let rect = area(end, y, slot, 24.0)
-            let refresh = if mode == 1 { Hit { rect, op: .Refresh } } else { Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .ShowTool } }
+            let refresh = if mode == 1 { Hit { rect, op: .Refresh, a: .Spaces } } else { Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .ShowTool } }
             panel_button(mut f, refresh, "arrow.clockwise", "새로고침", 14.0)
         }
-        if mode == 1 && explorer_library(s) {
-            end = workspace_button(mut f, r.x, y, end, slot)
+        if mode == 1 && explorer_library(s) && !organization_unchosen(s) {
+            end -= slot
+            let rect = area(end, y, slot, 24.0)
+            panel_button(mut f, Hit { rect, op: .ArchiveList }, "archivebox", "아카이브", 15.0)
+            if can_add_workspace(s) {
+                end -= slot
+                let add = area(end, y, slot, 24.0)
+                panel_button(mut f, Hit { rect: add, op: .NewWorkspace }, "macwindow.badge.plus", "새 워크스페이스", 15.0)
+            }
         }
         let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, 24.0)
         part(mut f, Hit { rect, op: .DockTool, a: tool_arg(mode), b: .ShowTool }, title, BUTTON, true, true)
@@ -166,14 +163,15 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
 }
 
 priv fn tool_minimum(mode: u64) -> f64 {
-    match mode {
-        1 => 160.0
-        2 => PANEL_HEADER_HEIGHT + 48.0
-        3 => 190.0
-        4 => 150.0
-        5 => 240.0
-        6 => 270.0
-        _ => 90.0
+    match dock_tool(mode) {
+        .Explorer => 160.0
+        .Favorites => PANEL_HEADER_HEIGHT + 48.0
+        .Find => 190.0
+        .Organizations => 150.0
+        .Inbox => 240.0
+        .Settings => 270.0
+        .Shortcuts => 152.0
+        .Unknown => 90.0
     }
 }
 
@@ -219,37 +217,67 @@ priv fn stack_bounds(body: Box, left: bool) -> Box {
     Box { y: 0.0, h: body.y + body.h, ..body }
 }
 
-priv fn draw_stack(mut f: ShellFrame, s: Shell, width: f64, body: Box, other: bool) {
-    let (main, second) = dock_widths(s, width)
-    let w = if other { second } else { main }
-    if w == 0.0 { return }
-    let left = s.left != other
-    let x = if left { 0.0 } else { width - w }
-    let bounds = stack_bounds(body, left)
+priv struct PlacedToolStack {
+    tools: Vec<Hit> = []
+    grips: Vec<Box> = []
+}
+
+priv fn stack_layout(s: Shell, window: ShellLayout, other: bool) -> PlacedToolStack {
+    let bounds = if other { window.other } else { window.main }
+    if bounds.w == 0.0 { return PlacedToolStack {} }
     let parts = shown_tools(s, other)
     if stack_minimum(parts, bounds) > bounds.h {
         parts = [ToolPart { mode: stack_mode(s, other) }]
     }
     let heights = stack_heights(parts, bounds)
-    let y = bounds.y
+    let sizes = Vec.new<ui.Sizing>()
     for i in 0..parts.len() {
-        let mode = parts[i].mode
-        let rect = area(x, y, w, heights[i])
+        if i > 0 { sizes.push(.Fixed(7.0)) }
+        if i + 1 == parts.len() { sizes.push(.Fill) }
+        else { sizes.push(.Fixed(heights[i].to_f32())) }
+    }
+    let cells = shell_cells(bounds, true, sizes)
+    let layout = PlacedToolStack {}
+    for i in 0..parts.len() {
+        let rect = cells[i * 2]
+        if i + 1 < parts.len() { layout.grips.push(cells[i * 2 + 1]) }
+        layout.tools.push(Hit { rect, op: .Idle, a: value_arg(parts[i].mode), b: value_arg(flag(other)) })
+    }
+    layout
+}
+
+priv fn shortcut_panel_rect(s: Shell, width: f64, height: f64) -> Box {
+    let empty = area(0.0, 0.0, 0.0, 0.0)
+    if width < 490.0 || height < 300.0 || s.file || s.gallery.active || !tool_visible(s, SHORTCUT_TOOL) { return empty }
+    let other = s.dock.other.icons.contains(SHORTCUT_TOOL)
+    let layout = stack_layout(s, shell_layout(s, width, height), other)
+    for item in layout.tools { if arg_value(item.a) == SHORTCUT_TOOL { return item.rect } }
+    empty
+}
+
+priv fn draw_stack(mut f: ShellFrame, s: Shell, stack: PlacedToolStack, bounds: Box, other: bool) {
+    let layout: view Vec<Hit> = stack.tools
+    if layout.is_empty() { return }
+    let left = s.left != other
+    let x = layout[0].rect.x
+    let w = layout[0].rect.w
+    for i in 0..layout.len() {
+        let mode = arg_value(layout[i].a)
+        let rect = layout[i].rect
         if mode == 1 { f.explorer = .Some(rect) }
         if mode == s.sidebar { f.side = .Some(rect) }
-        f.tools.push(Hit { rect, op: .Idle, a: value_arg(mode), b: value_arg(flag(other)) })
         f.group = 10 + mode
-        draw_sidebar(mut f, s, rect, mode)
-        y += heights[i]
-        if i + 1 == parts.len() { continue }
-        let grip = area(x, y, w, 7.0)
+        if mode == SHORTCUT_TOOL { draw_shortcut_panel(mut f, s, rect) }
+        else { draw_sidebar(mut f, s, rect, mode) }
+        if i + 1 == layout.len() { continue }
+        let grip = stack.grips[i]
+        let y = grip.y
         fill_shell(mut f, grip, BROWSE_SIDE, 0.0)
         fill_shell(mut f, area(x, y + 3.0, w, 1.0), BROWSE_LINE, 0.0)
         fill_shell(mut f, area(x + w * 0.5 - 14.0, y + 2.0, 28.0, 3.0), MUTED, 1.5)
-        f.hits.push(Hit { rect: grip, op: .DockDivider, a: tool_arg(mode), b: tool_arg(parts[i + 1].mode) })
-        y += 7.0
+        f.hits.push(Hit { rect: grip, op: .DockDivider, a: tool_arg(mode), b: tool_arg(arg_value(layout[i + 1].a)) })
     }
-    let edge = if left { w - 0.5 } else { width - w - 0.5 }
+    let edge = if left { w - 0.5 } else { x - 0.5 }
     fill_shell(mut f, area(edge, bounds.y, 1.0, bounds.h), if s.theme.contrast { BORDER } else { BROWSE_LINE }, 0.0)
     f.hits.push(Hit { rect: area(edge - 3.0, bounds.y, 7.0, bounds.h), op: .ResizeSidebar, b: if other { .OtherDock } else { .None } })
 }

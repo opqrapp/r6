@@ -1,0 +1,181 @@
+namespace gallery
+
+@derive(Copy, Eq)
+enum Page {
+    Button, Badge, Input, Switch, Select, Accordion,
+    Alert, AlertDialog, AspectRatio, Attachment, Avatar, Breadcrumb,
+    Bubble, ButtonGroup, Calendar, Card, Carousel, Chart,
+    Checkbox, CodeBlock, Collapsible, Combobox, Command, ContextMenu,
+    DataTable, DatePicker, Dialog, Direction, Drawer, DropdownMenu,
+    Empty, Field, Form, HoverCard, InputGroup, InputOTP,
+    Item, Kbd, Label, Marker, Menubar, Message,
+    MessageScroller, NativeSelect, NavigationMenu, Pagination, Popover, Progress,
+    Questionnaire, RadioGroup, Resizable, ScrollArea, Separator, Sheet,
+    Sidebar, Skeleton, Slider, Sonner, Spinner, Table,
+    Tabs, Textarea, Toast, Toggle, ToggleGroup, Tooltip,
+    Trace, Typography,
+}
+
+const PAGES: [Page; 68] = [
+    .Button, .Badge, .Input, .Switch, .Select, .Accordion,
+    .Alert, .AlertDialog, .AspectRatio, .Attachment, .Avatar, .Breadcrumb,
+    .Bubble, .ButtonGroup, .Calendar, .Card, .Carousel, .Chart,
+    .Checkbox, .CodeBlock, .Collapsible, .Combobox, .Command, .ContextMenu,
+    .DataTable, .DatePicker, .Dialog, .Direction, .Drawer, .DropdownMenu,
+    .Empty, .Field, .Form, .HoverCard, .InputGroup, .InputOTP,
+    .Item, .Kbd, .Label, .Marker, .Menubar, .Message,
+    .MessageScroller, .NativeSelect, .NavigationMenu, .Pagination, .Popover, .Progress,
+    .Questionnaire, .RadioGroup, .Resizable, .ScrollArea, .Separator, .Sheet,
+    .Sidebar, .Skeleton, .Slider, .Sonner, .Spinner, .Table,
+    .Tabs, .Textarea, .Toast, .Toggle, .ToggleGroup, .Tooltip,
+    .Trace, .Typography,
+]
+
+@derive(Copy, Eq)
+enum Group { Basics, Forms, Overlays, Data, Display }
+
+fn Page.group(page: Page) -> Group {
+    match page {
+        .Button => .Basics
+        .Badge => .Basics
+        .Input => .Basics
+        .Switch => .Basics
+        .Select => .Basics
+        .ButtonGroup => .Forms
+        .Checkbox => .Forms
+        .Field => .Forms
+        .InputGroup => .Forms
+        .InputOTP => .Forms
+        .Label => .Forms
+        .NativeSelect => .Forms
+        .RadioGroup => .Forms
+        .Slider => .Forms
+        .Textarea => .Forms
+        .Toggle => .Forms
+        .ToggleGroup => .Forms
+        .Combobox => .Forms
+        .Command => .Forms
+        .Form => .Forms
+        .Questionnaire => .Forms
+        .AlertDialog => .Overlays
+        .ContextMenu => .Overlays
+        .Dialog => .Overlays
+        .Drawer => .Overlays
+        .DropdownMenu => .Overlays
+        .HoverCard => .Overlays
+        .Menubar => .Overlays
+        .NavigationMenu => .Overlays
+        .Popover => .Overlays
+        .Sheet => .Overlays
+        .Toast => .Overlays
+        .Tooltip => .Overlays
+        .Sonner => .Overlays
+        .Accordion => .Overlays
+        .Collapsible => .Overlays
+        .Calendar => .Data
+        .Carousel => .Data
+        .Chart => .Data
+        .DataTable => .Data
+        .DatePicker => .Data
+        .Pagination => .Data
+        .Resizable => .Data
+        .ScrollArea => .Data
+        .Sidebar => .Data
+        .Table => .Data
+        .Tabs => .Data
+        .Breadcrumb => .Data
+        .MessageScroller => .Data
+        .Trace => .Data
+        .CodeBlock => .Data
+        .Alert => .Display
+        .AspectRatio => .Display
+        .Attachment => .Display
+        .Avatar => .Display
+        .Bubble => .Display
+        .Card => .Display
+        .Direction => .Display
+        .Empty => .Display
+        .Item => .Display
+        .Kbd => .Display
+        .Marker => .Display
+        .Message => .Display
+        .Progress => .Display
+        .Separator => .Display
+        .Skeleton => .Display
+        .Spinner => .Display
+        .Typography => .Display
+    }
+}
+
+fn Page.title(page: Page) -> str {
+    match page {
+        .Button => "Button"
+        .Badge => "Badge"
+        .Input => "Input"
+        .Switch => "Switch"
+        .Select => "Select"
+        .Accordion => "Accordion"
+        .Alert => "Alert"
+        .AlertDialog => "Alert Dialog"
+        .AspectRatio => "Aspect Ratio"
+        .Attachment => "Attachment"
+        .Avatar => "Avatar"
+        .Breadcrumb => "Breadcrumb"
+        .Bubble => "Bubble"
+        .ButtonGroup => "Button Group"
+        .Calendar => "Calendar"
+        .Card => "Card"
+        .Carousel => "Carousel"
+        .Chart => "Chart"
+        .Checkbox => "Checkbox"
+        .CodeBlock => "Code Block"
+        .Collapsible => "Collapsible"
+        .Combobox => "Combobox"
+        .Command => "Command"
+        .ContextMenu => "Context Menu"
+        .DataTable => "Data Table"
+        .DatePicker => "Date Picker"
+        .Dialog => "Dialog"
+        .Direction => "Direction"
+        .Drawer => "Drawer"
+        .DropdownMenu => "Dropdown Menu"
+        .Empty => "Empty"
+        .Field => "Field"
+        .Form => "Form"
+        .HoverCard => "Hover Card"
+        .InputGroup => "Input Group"
+        .InputOTP => "Input OTP"
+        .Item => "Item"
+        .Kbd => "Kbd"
+        .Label => "Label"
+        .Marker => "Marker"
+        .Menubar => "Menubar"
+        .Message => "Message"
+        .MessageScroller => "Message Scroller"
+        .NativeSelect => "Native Select"
+        .NavigationMenu => "Navigation Menu"
+        .Pagination => "Pagination"
+        .Popover => "Popover"
+        .Progress => "Progress"
+        .Questionnaire => "Questionnaire"
+        .RadioGroup => "Radio Group"
+        .Resizable => "Resizable"
+        .ScrollArea => "Scroll Area"
+        .Separator => "Separator"
+        .Sheet => "Sheet"
+        .Sidebar => "Sidebar"
+        .Skeleton => "Skeleton"
+        .Slider => "Slider"
+        .Sonner => "Sonner"
+        .Spinner => "Spinner"
+        .Table => "Table"
+        .Tabs => "Tabs"
+        .Textarea => "Textarea"
+        .Toast => "Toast"
+        .Toggle => "Toggle"
+        .ToggleGroup => "Toggle Group"
+        .Tooltip => "Tooltip"
+        .Trace => "Trace"
+        .Typography => "Typography"
+    }
+}

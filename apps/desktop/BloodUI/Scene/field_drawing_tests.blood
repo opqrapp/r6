@@ -1,0 +1,32 @@
+namespace outline
+
+test "floating field paint keeps selected text above the active and inactive selection" {
+    provide { GlyphMeasure } {
+        let input = field_input("닷빔")
+        let layout = empty_layout()
+        layout_input(mut layout, input, 320.0, 14.0)
+        let bounds = area(24.0, 64.0, 320.0, 36.0)
+        for focused in [true, false] {
+            let out = Vec.new<Draw>()
+            draw_page(mut out, input, layout, bounds, bounds.x, 0.0, layout.height, focused, true, true, false)
+            let background = if focused { SELECTION } else { INACTIVE_SELECTION }
+            assert out.len() == 2 && out[0].color == background
+            assert out[1].color == INK && out[1].text == "닷빔"
+        }
+    }
+}
+
+test "floating field paint places marked Hangul above its background and below the caret" {
+    provide { GlyphMeasure } {
+        let input = field_input("앞뒤")
+        assert mark_input(mut input, "한", caret_at(1), caret_at(1))
+        let layout = empty_layout()
+        layout_input(mut layout, input, 320.0, 14.0)
+        let bounds = area(24.0, 64.0, 320.0, 36.0)
+        let out = Vec.new<Draw>()
+        draw_page(mut out, input, layout, bounds, bounds.x, 0.0, layout.height, true, true, true, false)
+        assert out.len() == 3 && out[0].color == MARKED_BACKGROUND
+        assert out[1].color == INK && out[1].text == "앞한뒤"
+        assert out[2].color == ACCENT && out[2].rect.x == bounds.x + caret_box(layout, 2).x
+    }
+}

@@ -49,6 +49,16 @@ priv struct Editor {
     window: u64 = 0
     window_target: u64 = u64.MAX
     windows: Vec<ParkedWindow> = []
+    // Catalogs of parked windows by organization and workspace, their layouts in
+    // organizations they left, and the only switch in flight. See window_scopes.blood
+    // and organization_install.blood.
+    scopes: Vec<OrganizationScope> = []
+    stashes: Vec<OrganizationStash> = []
+    relocation: Option<Relocation> = .None
+    anchored: bool = false
+    catalog_stale: bool = false
+    unbound: bool = false
+    settings_read: bool = false
     view_tab: u64 = 0
     // Tab and pane of the latest grouped body edit, shared by every window.
     undo_tab: u64 = 0
@@ -81,8 +91,13 @@ priv struct Editor {
     menu_revision: u64 = 1
     side_drag: bool = false
     pinch: PanePinch = PanePinch {}
+    web_request: Option<PublicationOwner> = .None
     panel_pending: bool = false
     panel_owner: u64 = 0
+    panel_document: u64 = 0
+    archive_job: CommandOp = .Idle
+    archive_origin: Option<ArchiveOrigin> = .None
+    archive_next: Option<TreeTarget> = .None
     requested_panel: Option<PanelKind> = .None
     space_intent: CommandOp = .Idle
     opening_preview: bool = false
@@ -149,7 +164,7 @@ priv fn contains_point(rect: Box, x: f64, y: f64) -> bool {
 }
 
 priv fn inside(app: Editor, x: f64, y: f64) -> bool {
-    editable_area(app) && contains_point(app.bounds, x, y)
+    editable_area(app) && contains_point(displayed_input(app), x, y)
 }
 
 priv fn set_scroll(mut app: Editor, requested: f64) needs { GlyphMeasure } {
@@ -178,11 +193,17 @@ priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
 }
 
 priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
+    reconcile_publication(mut app)
+    layout_shortcut_panel(mut app)
     let old = app.active
     let previous_tab = app.view_tab
     app.docs[old].offset = app.scroll
     let tab = current_tab(app.shell)
     if tab != previous_tab { app.hover = .None; app.layout.hover_row = 0; app.hidden_hint = 0 }
+    // A field opened over the same tab and document keeps that view for a switch made meanwhile.
+    if old != 0 && tab == previous_tab && app.shell.field != .Idle && app.docs[old].id == app.shell.catalog.selected {
+        remember_view(mut app)
+    }
     restore_view(mut app, tab)
     prepare_document_find(mut app)
     update_path(mut app)
@@ -196,6 +217,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     for doc in app.docs { if doc.section { app.shell.sections.push(doc.id) } }
     let frame = shell_frame(app.shell, app.width, app.height)
     prepare_tab_titles(mut app.shell, frame)
+    prepare_publication_path(mut app.shell, frame)
     prepare_shortcut_caps(mut app.shell)
     prepare_palette_labels(mut app.shell, frame)
     prepare_find_rows(mut app.shell.find, frame)

@@ -32,3 +32,74 @@ test "creating consecutive workspaces only keeps previews the user expanded" {
     assert show_empty_workspace(mut s, false) && space_open(s, 13)
     assert space_open(s, 11) && !space_open(s, 12)
 }
+
+priv fn held_tab_editor() -> Editor needs { Store, GlyphMeasure } {
+    let app = organization_app()
+    assert install_organization(mut app, organization_catalog(9, 13, 21))
+    app.docs.push(Buffer { id: 21, input: ready_input("일정") })
+    app.docs.push(Buffer { id: 31, input: ready_input("기획") })
+    app.shell.catalog.entries.push(Entry { id: 31, parent: u64.MAX, kind: 1, name: "기획" })
+    assert open_tab(mut app.shell, 31, app.shell.active, false)
+    assert select_tab(mut app.shell, local_tab(app.shell, 21))
+    let held = app.shell.catalog.clone()
+    held.entries.clear()
+    held.heldDocuments = .Some([21, 31])
+    assert apply_catalog(mut app, std.json.encode(held), false, false, true)
+    let tab = local_tab(app.shell, 31)
+    assert shell_action(mut app, .SelectTab, value_arg(tab), .None)
+    reflow(mut app)
+    assert app.shell.catalog.selected == 31 && !app.writable && !tab_access_ready(app.shell)
+    app
+}
+
+test "a held cross-workspace tab allows retry and the organization menu without following the tab" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = held_tab_editor()
+        app.shell.sidebar = 4
+        let handle = std.hot.box_new(move app)
+        for _ in 0..2 {
+            assert editor_action(handle, command_code(.OrganizationMenu), 0, 0, 0, 0, 0.0, 0.0, [])
+        }
+        let query = PanelRequest { window: 0, panel: .Organizations, command: .Idle, target: 0, text: "", ranges: [] }
+        expect_store(.Panel, 31, .None, std.json.encode(query))
+        reply_store(r#"{"pending":true}"#)
+        assert editor_action(handle, command_code(.Refresh), 0, 0, 0, 0, 0.0, 0.0, [])
+        let retry = std.hot.try_with_box<Editor, bool>(handle) { editor =>
+            editor.panel_pending && editor.requested_panel == .Some(.Organizations) &&
+                editor.shell.catalog.selected == 31 && editor.shell.catalog.activeSpace == 13 && !editor.writable
+        } ?? false
+        assert retry && std.hot.try_box_drop<Editor>(handle) && StoreScript.finish() == 0
+    }
+}
+
+test "a verified tab waits for its own workspace and never traps edits in the previous one" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for dirty in [true, false] {
+            let app = held_tab_editor()
+            if dirty { app.docs[1].input.version = 1 }
+            let verified = app.shell.catalog.clone()
+            verified.heldDocuments = .None
+            app.writable = true
+            assert apply_catalog(mut app, std.json.encode(verified), false, false, true)
+            assert !app.writable && !tab_access_ready(app.shell)
+            if dirty {
+                assert follow_tab_store(mut app) && !app.writable
+                assert save_before_shell_action(mut app, .SelectTab)
+                assert select_tab(mut app.shell, local_tab(app.shell, 21)) && tab_access_ready(app.shell)
+                assert pending(app.docs[1]) && !app.docs[1].save_failed && StoreScript.finish() == 0
+                continue
+            }
+            expect_store(.LoadPreferences, 0, .None, "")
+            expect_store(.FollowTab, 31, .None, "")
+            reply_store(r#"{"workspace":"기획","selected":31,"entries":[{"id":31,"parent":0,"kind":1,"name":"기획"},{"id":21,"parent":18446744073709551615,"kind":1,"name":"일정"}],"activeSpace":14,"activeOrganization":9}"#)
+            expect_store(.LoadPreferences, 0, .None, "")
+            expect_store(.ListPins, 31, .None, "")
+            expect_store(.Poll, 0, .None, "")
+            reply_store(r#"{"phase":"ready","writable":true,"message":"","sync":"","changed":false,"stale":[]}"#)
+            assert follow_tab_store(mut app) && StoreScript.finish() == 0
+            assert app.writable && app.shell.catalog.activeSpace == 14 && tab_access_ready(app.shell)
+        }
+    }
+}

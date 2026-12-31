@@ -1,0 +1,33 @@
+namespace deskui
+
+test "deskui sidebar rejects hidden or disabled commands" {
+    let items = [SelectItem { key: 3, label: "Inbox" }, SelectItem { key: 4, label: "Team", disabled: true }]
+    let s = SidebarState { selected: 3 }
+    s.apply(items, .Select { key: 4 })
+    assert s.selected == 3
+    s.apply(items, .Toggle)
+    s.apply(items, .Select { key: 42 })
+    assert s.collapsed && s.selected == 3
+    s.apply(items, .Toggle)
+    assert !s.collapsed && s.selected == 3
+}
+
+priv fn figma_sidebar(theme: Theme, mut v: ui.View<SidebarAction>) {
+    let items = [SelectItem { key: 3, label: "Inbox" }, SelectItem { key: 4, label: "Team" }]
+    sidebar(mut v, "rail", "Notes", items, .{ selected: 3 }, theme, |action| action)
+}
+
+test "figma sidebar uses the selection wash only on the selected row" {
+    for dark in [false, true] {
+        let theme = Theme.Figma { dark }
+        let w = ui.Scene.open<SidebarAction>(32, 220.0, 180.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(theme, mut sh, ui.OutlineText {}, figma_sidebar)
+        let links = ui.key("rail").child("links")
+        let assert .Some(i) = w.slab.shown.find(links.index(3).child("link"))
+        let assert .Some(j) = w.slab.shown.find(links.index(4).child("link"))
+        assert w.slab.shown.presented[i].h == 24.0
+        assert w.slab.shown.style[i].bg == .Some(theme.palette().wash)
+        assert w.slab.shown.style[j].bg == .Some(ui.Color.clear())
+    }
+}

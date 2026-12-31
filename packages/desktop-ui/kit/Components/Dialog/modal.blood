@@ -1,0 +1,126 @@
+namespace deskui
+
+@derive(Copy)
+enum ModalKind { Alert, Dialog, Drawer, Sheet { side: SheetSide } }
+
+// Keep controls visible to hit testing and accessibility from their first frame.
+fn mac_overlay(theme: Theme) -> ui.Style {
+    // The calendar draws its own edge.
+    ui.Style { border_w: 0.0, ..overlay_style(theme) }
+}
+
+priv fn overlay_style(theme: Theme) -> ui.Style {
+    let popup = popover_metrics(theme.style(), theme.is_dark())
+    let base = ui.Style {
+        overlay: true
+        radius: popup.radius
+        shadow_blur: popup.blur
+        shadow_alpha: popup.opacity
+        shadow_dy: popup.offset
+        border_w: popup.edge
+    }
+    if !theme.is_mac() { return base }
+    ui.Style { enter_dy: -3.0, transition: .Curve(motion.LEAD.enter), ..base }
+}
+
+pub fn floating_style(theme: Theme, p: Palette) -> ui.Style {
+    if theme.is_mac() {
+        let alpha = if theme.is_dark() { 0.95 } else { 0.88 }
+        let solid = theme.reduce_transparency()
+        return ui.Style {
+            bg: .Some(if solid { p.surface } else { p.surface.with_alpha(alpha) })
+            frost: if solid { 0.0 } else { 0.9 }
+            border: .Some(p.ink.with_alpha(if theme.is_dark() { 0.14 } else { 0.18 }))
+            pad: ui.Insets.all(SPACE_MD)
+            ..overlay_style(theme)
+        }
+    }
+    ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(p.border)
+        pad: ui.Insets.all(SPACE_MD)
+        ..overlay_style(theme)
+    }
+}
+
+// Explicit overlays enable frost. The parent still owns focus and input.
+fn nested_panel_style(theme: Theme, p: Palette) -> ui.Style {
+    ui.Style {
+        overlay: theme.is_mac(), blocks_input: !theme.is_mac()
+        ..floating_style(theme, p)
+    }
+}
+
+fn picker_style(theme: Theme, p: Palette, blur: f32) -> ui.Style {
+    let style = floating_style(theme, p)
+    style.pad = ui.Insets.all(SPACE_XS)
+    if !theme.is_mac() && !theme.is_figma() {
+        style.shadow_blur = blur
+        style.shadow_alpha = 0.18
+    }
+    style
+}
+
+/// Declare as the last child of a window-sized stack to isolate background focus and shortcuts.
+fn modal<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, open: bool, title: str, kind: ModalKind, theme: Theme,
+    close: || -> Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    // Track the trigger even while closed, without retaining a hidden input layer.
+    let scale = if theme.is_mac() {
+        v.spring(key, if open { 1.0 } else { 0.985 }, motion.SWIFT)
+    } else { 1.0 }
+    if !open { return }
+    let p = theme.palette()
+    let shade = if theme.is_mac() || theme.is_figma() {
+        solid(0x000000).with_alpha(0.32)
+    } else { Theme.Light.palette().ink.with_alpha(0.46) }
+    let scrim = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(shade)
+    })
+    let stack = v.open_stack(key, ui.Box { style: scrim, h: .Fill })
+    v.rect("backdrop", ui.Box.fill())
+    if !(kind is .Alert) { v.on_click(close()) }
+    v.decorative()
+    let vertical: ui.Justify = match kind {
+        .Drawer | .Sheet { side: .Bottom } => .End
+        .Sheet { side: .Top } => .Start
+        _ => .Center
+    }
+    let horizontal: ui.Align = match kind {
+        .Sheet { side: .Left } => .Start
+        .Sheet { side: .Right } => .End
+        _ => .Center
+    }
+    let side = kind is .Sheet { side: .Left } | .Sheet { side: .Right }
+    let frame = v.open_col("frame", ui.Box { h: .Fill, align: horizontal, justify: vertical })
+    let panel = v.style(ui.Style {
+        scale, enter_dy: 0.0, transition: .Inherit
+        anchor_x: match horizontal { .Start => 0.0, .End => 1.0, _ => 0.5 }
+        anchor_y: match vertical { .Start => 0.0, .End => 1.0, _ => 0.5 }
+        blocks_input: true, pad: ui.Insets.all(if theme.is_figma() { SPACE_LG } else { SPACE_XL })
+        ..floating_style(theme, p)
+    })
+    let max_w: f32 = if side { 356.0 } else if kind is .Sheet { 0.0 } else { 420.0 }
+    v.col("panel", ui.Box {
+        style: panel, h: if side { .Fill } else { .Hug }, max_w, gap: SPACE_MD
+    }) { mut v =>
+        v.describe_dialog()
+        v.describe_label(title)
+        v.key(.Escape, ui.Mods {}, close())
+        if kind is .Drawer { drawer_handle(mut v, p, close) }
+        v.row("heading", ui.Box { align: .Center }) { mut v =>
+            let text = v.style(ui.Style {
+                font: if theme.is_figma() { theme.font(.H3) } else { ui.Font.sized(TYPE_TITLE, ui.FACE_SEMIBOLD) }
+                color: .Some(p.ink)
+            })
+            v.text_box("title", title, .Fill, .Hug, text)
+            if !(kind is .Alert) {
+                button(mut v, "close", "닫기", .{ size: .Sm, kind: .Ghost }, theme, close())
+            }
+        }
+        body(mut v)
+    }
+    v.end(move frame)
+    v.end(move stack)
+}

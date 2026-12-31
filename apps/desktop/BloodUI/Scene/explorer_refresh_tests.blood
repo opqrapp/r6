@@ -1,0 +1,28 @@
+namespace outline
+
+test "opposite explorer refresh cannot reset a publication draft or request a paused link" {
+    let s = tree_shell_fixture()
+    assert place_tool(mut s, sidebar_tool(.Spaces), true, 0, false)
+    assert shell_command(mut s, .Sidebar, .Publishing, .ShowTool)
+    assert publishing(s) && tool_visible(s, sidebar_tool(.Spaces))
+    for title in ["설정 초기화", "기존 링크 확인"] {
+        s.rows = [PanelRow { title: title.clone(), op: .Refresh }]
+        let frame = shell_frame(s, 1280.0, 800.0)
+        let explorer = false
+        let publication = false
+        for hit in frame.hits {
+            if hit.op != .Refresh { continue }
+            let source = command_arg(hit.op, arg_code(hit.a))
+            assert source == hit.a
+            if source == .Spaces {
+                assert refresh_target(s, source) == .Spaces
+                explorer = true
+            } else {
+                assert source == .None && refresh_target(s, source) == .Publishing
+                publication = true
+            }
+        }
+        assert explorer && publication
+    }
+    assert command_arg(.Refresh, arg_code(.Favorites)) is .Invalid(_)
+}

@@ -4,6 +4,7 @@ priv fn command_option(op: CommandOp, raw: u64) -> CommandArg {
     match op {
         .Poll => optional_flag(raw, .PointerActive)
         .Search => optional_flag(raw, .KeepSearchScope)
+        .OrganizationMenu | .ChooseOrganization | .SwitchOrganization |
         .Find | .FindNext | .ReplaceInDocument | .ToggleDocumentReplace | .FocusDocumentFind |
         .ReplaceDocumentMatch | .DocumentFindBackground => if raw == 0 { .None } else { .Invalid(raw) }
         .Move | .VisualMove => match raw {
@@ -107,6 +108,10 @@ priv fn command_option(op: CommandOp, raw: u64) -> CommandArg {
             20 => .AdvancedShortcuts
             21 => .CancelShortcutChanges
             22 => .DismissShortcutMenu
+            31 => .ShortcutBody
+            32 => .ShortcutGroup
+            33 => .AllShortcutGroups
+            34 => .AssignedShortcuts
             _ => .Invalid(raw)
         }
         .OpenInTab => match raw {

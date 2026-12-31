@@ -1,0 +1,30 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum ButtonGroupDirection { Horizontal, Vertical }
+
+/// Adjacent actions share a border. Each button remains a separate Tab stop.
+pub fn button_group<Msg>(
+    mut v: ui.View<Msg>, key: str, items: [SelectItem], direction: ButtonGroupDirection,
+    theme: Theme, send: |u64| -> Msg,
+) {
+    if items.is_empty() { return }
+    let p = theme.palette()
+    let style = v.style(ui.Style {
+        radius: RADIUS_SM, bg: .Some(p.border), clip_children: true, pad: ui.Insets.all(1.0)
+    })
+    let box = ui.Box { style, gap: 1.0 }
+    match direction {
+        .Horizontal => v.row(key, box, |mut v| group_actions(mut v, items, theme, send))
+        .Vertical => v.col(key, box, |mut v| group_actions(mut v, items, theme, send))
+    }
+}
+
+priv fn group_actions<Msg>(mut v: ui.View<Msg>, items: [SelectItem], theme: Theme, send: |u64| -> Msg) {
+    for item in items {
+        v.row_ix(item.key, ui.Box {}, |mut v| {
+            button(mut v, "action", item.label, .{ radius: 0.0, fill: true, disabled: item.disabled },
+                theme, send(item.key))
+        })
+    }
+}

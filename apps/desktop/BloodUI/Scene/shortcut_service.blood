@@ -35,14 +35,17 @@ priv struct ShortcutChange {
 
 priv fn install_shortcuts(mut app: Editor, move bindings: ShortcutBindings, revision: u64) -> bool needs { Store } {
     let previous = selected_shortcut(app.shell)
-    app.shell.key_items = binding_items(bindings)
+    let items = binding_items(bindings)
+    remap_shortcut_drafts(mut app.shell, items)
+    app.shell.key_items = move items
     app.shell.key_undo = .None
     app.shell.key_origin = .None
     app.shell.key_revision = revision
-    app.shell.key_hint = if bindings.recovered { "일부 설정을 기본값으로 복구했습니다." } else { "" }
+    app.shell.key_hint = if bindings.recovered { SHORTCUT_RECOVERY_NOTICE } else { "" }
     app.shell.shortcuts = move bindings
     app.shell.recording = false
-    app.shell.key_paused = false
+    app.shell.key_mode = .Idle
+    app.shell.prefix = ""
     app.shell.waiting_key = .None
     app.shell.key_draft = .None
     app.menu_revision += 1
@@ -68,6 +71,7 @@ priv fn load_shortcuts(mut app: Editor) needs { Store } {
 
 priv fn refresh_shortcuts(mut app: Editor) -> bool needs { Store } {
     if app.shell.key_revision == Store.shortcut_revision() { return false }
+    if app.shell.recording { yield_shortcut_focus(mut app.shell) }
     load_shortcuts(mut app)
     true
 }
@@ -91,7 +95,20 @@ priv fn save_shortcut(mut app: Editor, change: ShortcutChange) -> bool needs { S
         app.shell.key_mode = .Idle
         return key_command(mut app.shell, .CancelShortcut, 0)
     }
-    return commit_shortcuts(mut app, move next, true)
+    let target = selected_shortcut(app.shell)
+    if !commit_shortcuts(mut app, move next, true) { return false }
+    if change.command == .ChangeShortcut && target is .Some(old) {
+        let updated = old.clone()
+        updated.label = shortcut_label(change.stroke, true)
+        updated.expression = change.expression.trim()
+        let exact = restore_shortcut_selection(mut app.shell, .Some(updated.clone()))
+        if !exact && !app.shell.key_filter.is_empty() {
+            if !search_shortcuts(mut app.shell, "") { return false }
+            let _ = restore_shortcut_selection(mut app.shell, .Some(move updated))
+        }
+        reveal_shortcut_selection(mut app)
+    }
+    true
 }
 
 priv fn commit_shortcuts(mut app: Editor, move next: ShortcutBindings, remember: bool) -> bool needs { Store } {
@@ -112,44 +129,54 @@ priv fn commit_shortcuts(mut app: Editor, move next: ShortcutBindings, remember:
 }
 
 priv fn shortcut_action(mut app: Editor, op: CommandOp, index: u64, mode: CommandArg) -> bool needs { Store } {
-    if app.shell.sidebar != 14 { return false }
+    if !tool_visible(app.shell, SHORTCUT_TOOL) { return false }
+    if has_prompt_bar(app.shell) && shortcut_needs_input(op, mode) { return false }
     if op == .ShortcutOptions && mode == .DismissShortcutMenu { return true }
     if op != .FilterShortcuts && op != .ChangeShortcut && op != .RemoveShortcut && op != .RestoreShortcut && op != .ShortcutOptions { return false }
     if (op == .RemoveShortcut || op == .RestoreShortcut) && mode != .None && mode != value_arg(app.shell.key_revision) { return false }
     if op == .ChangeShortcut && (index >= app.shell.key_items.len() || app.shell.key_items[index].chord ||
                      app.shell.key_items[index].fixed || !app.shell.key_results.contains(index)) { return false }
     if op == .ShortcutOptions && mode == .ShowConflicts { return show_shortcut_matches(mut app.shell, index) }
-    if op == .ShortcutOptions && mode == .ResumeShortcut {
-        if index != app.shell.key_row || !app.focused { return false }
-        return resume_shortcut(mut app.shell)
-    }
     if op == .ShortcutOptions && mode == .SaveShortcut {
         if !shortcut_save_enabled(app.shell) { return false }
         if !app.shell.recording || index != app.shell.key_row || index >= app.shell.key_items.len() { return false }
         let .Some(draft) = app.shell.key_draft else { return false }
         if draft.index != app.shell.key_items[index].index { return false }
         let change = draft.clone()
+        release_shortcut_explorer_focus(mut app.shell)
         return save_shortcut(mut app, change)
     }
     let row_action = op == .ShortcutOptions && (mode == .CopyCommandId || mode == .CopyCommandTitle ||
                      mode == .MatchingShortcuts || mode == .ShortcutRowMenu)
     if op == .ShortcutOptions && !row_action && mode != .AllShortcuts && mode != .UserShortcuts &&
        mode != .SelectShortcut && mode != .RecordSearch && mode != .CancelShortcutChanges { return false }
-    let _ = key_command(mut app.shell, .CancelShortcut, 0)
+    if op == .ShortcutOptions && mode == .SelectShortcut && index >= app.shell.key_results.len() { return false }
+    release_shortcut_explorer_focus(mut app.shell)
+    if app.shell.recording { yield_shortcut_focus(mut app.shell) }
+    let opens_menu = (op == .ShortcutOptions && mode == .ShortcutRowMenu) ||
+                     ((op == .RemoveShortcut || op == .RestoreShortcut) && mode == .None)
+    if !opens_menu { app.shell.key_panel.list_focus = false }
+    cancel_chord(mut app.shell)
     if op == .FilterShortcuts {
         if app.shell.key_filter.starts_with("@") && !search_shortcuts(mut app.shell, "") { return false }
         return focus_shortcut_search(mut app)
     }
-    if app.shell.field == .FilterShortcuts { finish_shortcut_field(mut app.shell) }
+    if op == .ShortcutOptions && mode == .AllShortcuts {
+        if !search_shortcuts(mut app.shell, "") { return false }
+        if has_prompt_bar(app.shell) { return true }
+        return focus_shortcut_search(mut app)
+    }
+    finish_shortcut_field(mut app.shell)
     if row_action { return shortcut_row_action(mut app, index, mode) }
     if op == .ShortcutOptions && mode == .SelectShortcut {
-        if index >= app.shell.key_results.len() { return false }
-        app.shell.cursor = index
+        app.shell.key_panel.cursor = index
         app.shell.key_selected = true
         return true
     }
     if op == .ShortcutOptions {
         if mode == .RecordSearch {
+            blur_field(mut app.shell)
+            focus_tool(mut app.shell, SHORTCUT_TOOL)
             app.shell.key_mode = .ShortcutOptions
             app.shell.recording = true
             app.shell.key_hint = "키 기록 중 · Esc로 종료"
@@ -157,19 +184,18 @@ priv fn shortcut_action(mut app: Editor, op: CommandOp, index: u64, mode: Comman
         }
         if mode == .CancelShortcutChanges { return undo_shortcut(mut app) }
         if mode == .UserShortcuts { return search_shortcuts(mut app.shell, "@source:user") }
-        if !search_shortcuts(mut app.shell, "") { return false }
-        return focus_shortcut_search(mut app)
+        return false
     }
     if index >= app.shell.key_items.len() || app.shell.key_items[index].fixed { return false }
     let row = app.shell.key_items[index].index
     for i in 0..app.shell.key_results.len() {
-        if app.shell.key_results[i] == index { app.shell.cursor = i; app.shell.key_selected = true; break }
+        if app.shell.key_results[i] == index { app.shell.key_panel.cursor = i; app.shell.key_selected = true; break }
     }
     if op == .ChangeShortcut {
-        app.shell.key_draft = .None
-        app.shell.key_mode = op
-        app.shell.key_row = index
-        app.shell.recording = true
+        blur_field(mut app.shell)
+        focus_tool(mut app.shell, SHORTCUT_TOOL)
+        reveal_shortcut_selection(mut app)
+        begin_shortcut_recording(mut app.shell, index)
         return true
     }
     if mode == .None { return confirm_shortcut(mut app, op, index) }

@@ -1,0 +1,103 @@
+namespace outline
+
+// The source window shows workspace 11 of organization 8. The receiver
+// shows workspace 12 of the same organization; its scope keeps the catalog.
+priv fn scope_drop_fixture() -> Editor {
+    let app = window_drag_fixture()
+    app.shell.catalog.activeOrganization = 8
+    let theirs = app.shell.catalog.clone()
+    theirs.workspace = "기록"
+    theirs.activeSpace = 12
+    theirs.selected = 21
+    theirs.entries = [Entry { id: 21, parent: 0, name: "받은 자료", kind: 2 },
+                      Entry { id: 22, parent: 21, name: "회의록", kind: 1 }]
+    // The receiver keeps its own selection apart from the record's.
+    app.windows[0].shell.catalog = placeholder_catalog(theirs)
+    app.windows[0].shell.catalog.selected = 22
+    app.windows[0].shell.spaceTree = SpaceTree {}
+    app.scopes.push(OrganizationScope { organization: 8, space: 12, catalog: theirs })
+    assert scopes_consistent(app) && !same_scope(app.windows[0].shell.catalog, app.shell.catalog)
+    app
+}
+
+priv fn scope_drop_event(mut app: Editor, id: u64) -> Event {
+    let f = receiving_frame(mut app)
+    window_drag_event(app, row_hit(f, id))
+}
+
+test "a receiver showing another workspace of the organization hits its own folder and keeps both catalogs" {
+    let app = scope_drop_fixture()
+    let g = press_file(mut app, 3)
+    let e = scope_drop_event(mut app, 22)
+    assert explorer_drag_event(mut app, e) == .Some(true)
+    let .Some(h) = app.shell.files.drag.target else { assert false; return }
+    assert h.op == .DropSpace && h.a == .Value(12) && h.b == .Value(21) && list_cursor(app) == 3
+    assert app.shell.catalog.activeSpace == 11 && app.shell.catalog.entries.len() == 4 && app.shell.catalog.selected == 2
+    assert app.windows[0].shell.catalog.entries.is_empty() && app.windows[0].shell.catalog.selected == 22
+    assert app.scopes[0].catalog.entries.len() == 2 && app.scopes[0].catalog.selected == 21
+    let incoming = app.windows[0].shell.files.drag.clone()
+    assert incoming.workspace == "기록" && incoming.active_space == 12 && incoming.source_space == 11
+    let .Some(drop) = receiving_review(mut app, g, Event { op: .MouseUp, ..e }) else { assert false; return }
+    assert drop.a == .Value(12) && drop.b == .Value(21) && needs_source_confirmation(app, app.windows[0].id)
+    let .Ok(request) = try std.json.decode<SpaceDropRequest>(space_review(app, drop)) else { assert false; return }
+    assert request.source == 11 && request.folder == 21 && request.window == app.window && request.items.len() == 1
+    clear_list_drag(mut app)
+    assert app.windows[0].shell.files.drag.mode == 0 && app.scopes[0].catalog.entries.len() == 2
+    assert app.window_target == u64.MAX && scopes_consistent(app)
+}
+
+test "another organization, a missing or unbound scope and a workspace-less receiver show no target" {
+    for reason in [1u64, 2, 3, 4] {
+        let app = scope_drop_fixture()
+        let g = press_file(mut app, 3)
+        let e = scope_drop_event(mut app, 22)
+        if reason == 1 {
+            app.windows[0].shell.catalog.activeOrganization = 9
+            app.scopes[0].organization = 9
+            app.scopes[0].catalog.activeOrganization = 9
+        }
+        if reason == 2 { app.scopes.clear() }
+        if reason == 3 { app.scopes[0].unbound = true }
+        if reason == 4 {
+            app.windows[0].shell.catalog.activeSpace = 0
+            app.scopes[0].space = 0
+            app.scopes[0].catalog.activeSpace = 0
+            app.scopes[0].catalog.entries.clear()
+        }
+        assert explorer_drag_event(mut app, e) == .Some(true)
+        assert app.shell.files.drag.target.is_none() && list_cursor(app) == 5
+        assert app.windows[0].shell.files.drag.mode == 0
+        assert receiving_review(mut app, g, Event { op: .MouseUp, ..e }).is_none()
+        clear_list_drag(mut app)
+        assert app.window_target == u64.MAX && app.grip.is_none()
+    }
+}
+
+test "a receiver folder that changed, lost transfer or became private after the highlight rejects the release" {
+    for reason in [1u64, 2, 3] {
+        let app = scope_drop_fixture()
+        let g = press_file(mut app, 3)
+        let e = scope_drop_event(mut app, 22)
+        assert explorer_drag_event(mut app, e) == .Some(true) && app.shell.files.drag.target.is_some()
+        if reason == 1 { app.scopes[0].catalog.entries[0].kind = 1 }
+        if reason == 2 { app.scopes[0].catalog.spaces[1].canTransfer = false }
+        if reason == 3 { app.scopes[0].catalog.entries[0].personal = true }
+        assert receiving_review(mut app, g, Event { op: .MouseUp, ..e }).is_none()
+        clear_list_drag(mut app)
+        assert app.windows[0].shell.files.drag.mode == 0 && app.scopes[0].catalog.entries.len() == 2
+        assert app.window_target == u64.MAX && app.grip.is_none() && app.focused
+    }
+}
+
+test "only an active source dropped on another workspace's receiver is confirmed in its own window first" {
+    let shared = window_drag_fixture()
+    let _ = press_file(mut shared, 3)
+    assert !needs_source_confirmation(shared, shared.windows[0].id)
+    let app = scope_drop_fixture()
+    preview_select(mut app.shell, 12, 3, 0)
+    let _ = preview_press_fixture(mut app, 3)
+    assert app.shell.files.drag.source_space == 12 && !needs_source_confirmation(app, app.windows[0].id)
+    let active = scope_drop_fixture()
+    let _ = press_file(mut active, 3)
+    assert needs_source_confirmation(active, active.windows[0].id) && !needs_source_confirmation(active, 999)
+}

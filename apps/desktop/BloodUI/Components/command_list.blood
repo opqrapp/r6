@@ -33,62 +33,72 @@ priv fn prepare_palette_labels(mut s: Shell, frame: ShellFrame) needs { GlyphMea
 }
 
 priv fn command_header(mut f: ShellFrame, r: Box, value: str) {
-    let input = area(r.x + 42.0, r.y + 11.0, r.w - 98.0, 24.0)
+    let columns = shell_cells(area(r.x, r.y + 10.0, r.w, 24.0), false,
+                              [.Fixed(16.0), .Fixed(18.0), .Fixed(8.0), .Fill, .Fixed(10.0), .Fixed(36.0), .Fixed(10.0)])
+    let input = Box { y: r.y + 11.0, ..columns[3] }
     f.field = .Some(area(input.x - 8.0, input.y, input.w + 8.0, input.h))
     if value.is_empty() { caption(mut f, input, "명령 검색", 15.0, SECONDARY, false, false) }
-    symbol(mut f, area(r.x + 16.0, r.y + 13.0, 18.0, 18.0), "magnifyingglass", 16.0, SECONDARY)
-    let cancel = area(r.x + r.w - 46.0, r.y + 10.0, 36.0, 24.0)
+    symbol(mut f, Box { y: r.y + 13.0, h: 18.0, ..columns[1] }, "magnifyingglass", 16.0, SECONDARY)
+    let cancel = columns[5]
     selection_surface(mut f, cancel, false)
     caption(mut f, cancel, "Esc", 12.0, SECONDARY, false, true)
     part(mut f, Hit { rect: cancel, op: .Dismiss, b: .CloseOverlay }, "명령 팔레트 닫기", BUTTON, false, true)
-    fill_shell(mut f, area(r.x, r.y + 44.0, r.w, 1.0), BORDER, 0.0)
 }
 
 priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
     let palette = s.sidebar == 11
     let rows = shell_choices(s)
-    if palette { command_header(mut f, r, s.query) }
-    let top = if palette { 51.0 } else { 6.0 }
+    let sections = shell_cells(r, true, [
+        .Fixed(if palette { 44.0 } else { 0.0 }), .Fixed(if palette { 1.0 } else { 0.0 }),
+        .Fixed(6.0), .Fill, .Fixed(6.0)
+    ])
+    if palette {
+        command_header(mut f, sections[0], s.query)
+        fill_shell(mut f, sections[1], BORDER, 0.0)
+    }
+    let body = sections[3]
     let step = if palette { 32.0 } else { 26.0 }
-    let visible = std.f64.floor((r.h - top - 6.0) / step).to_u64()
+    let visible = std.f64.floor(body.h / step).to_u64()
     let count = std.num.min(rows.len(), visible)
     let start = std.num.min(s.offset, rows.len() - count)
     if count == 0 {
         let label = if palette { "일치하는 명령이 없습니다." } else { "열린 탭이 없습니다." }
-        caption(mut f, area(r.x, r.y + top, r.w, step), label, 13.0, SECONDARY, false, true)
+        caption(mut f, Box { h: step, ..body }, label, 13.0, SECONDARY, false, true)
     }
+    let cells = shell_rows(Box { x: body.x + 6.0, w: body.w - 12.0, ..body }, count, step)
     for i in start..start + count {
         let row: view PanelRow = rows[i]
-        let box = area(r.x + 6.0, r.y + top + step * (i - start).to_f64(), r.w - 12.0, step)
+        let box = cells[i - start]
         let active = i == s.cursor
         let hover = over_control(f, box)
         let selected = active || hover
-        if selected {
-            let bg = if hover && f.pointer.down { TAB_CLOSE_HOVER } else if active { ROW_SELECTION } else { HOVER }
-            fill_shell(mut f, inset_box(box, 1.0), bg, 6.0)
-        }
+        let state = contact(f, box)
+        let face = deskui.selection_face(f.style, active && state != .Pressed, state)
+        draw_face(mut f, inset_box(box, 1.0), face)
         part(mut f, Hit { rect: box, op: .Submit, a: value_arg(i + 1) }, row.title, BUTTON, active, true)
-        let right = box.x + box.w
         let tab = s.sidebar == 13
         let category = if tab { row.detail.clone() } else { palette_category(s, row) }
         let key = command_binding(s, row)
         let shortcut = if key is .Some(j) { s.key_items[j].label.clone() } else { "" }
-        let reserve = if tab { 8.0 } else { 38.0 }
+        let reserve: f32 = if tab { 8.0 } else { 38.0 }
         let label = if tab { category.clone() } else { shortcut.clone() }
         let estimate = units(label).to_f64() * 12.0
         let key_w = if tab { std.f64.min(115.0, estimate) }
                     else { std.f64.min(box.w * 0.42, s.palette.keys.lookup(label) ?? estimate) }
-        let room = box.w - reserve - key_w - 24.0
+        let columns = shell_cells(box, false, [
+            .Fixed(12.0), .Fill, .Fixed(12.0), .Fixed(key_w.to_f32()), .Fixed(reserve)
+        ])
+        let room = columns[1].w
         let w = if tab { units(row.title).to_f64() * 11.8 }
                 else { s.palette.titles.lookup(row.title) ?? room }
-        let title = area(box.x + 12.0, box.y, if tab { std.f64.min(w, box.w - 24.0) } else { room }, step)
+        let title = Box { w: if tab { std.f64.min(w, box.w - 24.0) } else { room }, ..columns[1] }
         caption_face(mut f, title, row.title, 13.0, INK, if palette && active { 14 } else { 0 }, false)
         if palette {
             caption(mut f, area(box.x + 20.0 + w, box.y + 1.0, room - w - 8.0, step), category, 11.0, SECONDARY, false, false)
         }
-        caption(mut f, area(right - reserve - key_w, box.y, key_w, step), label, 12.0, SECONDARY, false, tab)
+        caption(mut f, columns[3], label, 12.0, SECONDARY, false, tab)
         if palette && selected && key is .Some(j) && !s.key_items[j].fixed {
-            let gear = area(right - 32.0, box.y + 2.0, 28.0, 28.0)
+            let gear = area(columns[4].x + 6.0, box.y + 2.0, 28.0, 28.0)
             selection_surface(mut f, gear, false)
             symbol(mut f, gear, "gearshape", 15.0, SECONDARY)
             part(mut f, Hit { rect: gear, op: .Shortcuts, a: value_arg(j + 1), b: value_arg(i) }, "${row.title} 단축키 설정", BUTTON, false, true)

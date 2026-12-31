@@ -1,0 +1,17 @@
+namespace deskui
+
+priv fn render_skeleton(_state: u64, mut v: ui.View<u64>) {
+    v.col("wrapper", ui.Box.fill()) { mut v =>
+        skeleton(mut v, "case", .{ w: 48.0, h: 40.0 }, .Circle, 0.5, .Dark)
+    }
+}
+
+test "deskui Skeleton fits a decorative circle in the smaller dimension" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_skeleton)
+    let root = ui.key("wrapper").child("case")
+    let assert .Some(ix) = w.slab.shown.find(root)
+    let rect = w.slab.shown.presented[ix]
+    assert rect.w == 40.0 && rect.h == rect.w && w.a11y.node(root).is_none()
+}

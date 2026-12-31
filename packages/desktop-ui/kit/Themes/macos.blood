@@ -1,0 +1,11 @@
+namespace deskui
+
+priv fn linear_rgb(c: ui.Color) -> LinearRGB {
+    LinearRGB { r: c.r, g: c.g, b: c.b }
+}
+
+fn apply_mac_tints(mut p: Palette, dark: bool) {
+    let (accent, wash) = mac_tints(dark, linear_rgb(p.accent), linear_rgb(p.wash))
+    p.accent = ui.Color { r: accent.r, g: accent.g, b: accent.b, a: 1.0 }
+    p.wash = ui.Color { r: wash.r, g: wash.g, b: wash.b, a: 1.0 }
+}

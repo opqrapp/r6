@@ -51,6 +51,17 @@ typedef NS_ENUM(uint64_t, HGQuery) {
     HGMainMenuState = 84,
     HGFindResultCount = 86,
     HGSectionDocument = 87,
+    HGShortcutFocus = 88,
+    HGArchivePending = 89,
+    HGUnsavedWindow = 90,
+    HGKeepsEmptyWindow = 91,
+    HGQuitBlocker = 92,
+};
+
+typedef NS_ENUM(uint64_t, HGQuitState) {
+    HGQuitReady = 0,
+    HGQuitSaving = 1,
+    HGQuitUnsaved = 2,
 };
 
 typedef NS_ENUM(uint64_t, HGAppearanceMode) {
@@ -100,6 +111,10 @@ typedef NS_ENUM(uint64_t, HGHostEffect) {
     HGEffectNewFile = HGNewFile,
     HGEffectChooseFile = HGChooseFile,
     HGEffectGallery = HGGallery,
+    HGEffectArchiveList = HGArchiveList,
+    HGEffectArchivePreview = HGArchivePreview,
+    HGEffectArchiveComplete = HGArchiveCommit,
+    HGEffectArchiveError = 208,
 };
 
 // Shared with main_menu_state in Scene/queries.blood.

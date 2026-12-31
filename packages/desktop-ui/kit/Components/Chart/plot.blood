@@ -1,0 +1,159 @@
+namespace deskui
+
+const CHART_TURN: f32 = 6.2831853
+const CHART_TOP: f32 = -1.5707963
+const CHART_RADIUS: f32 = 60.0
+const CHART_HEIGHT: f32 = 144.0
+const CHART_FLOOR: f32 = 132.0
+
+fn chart_ink(p: Palette, i: u64) -> ui.Color {
+    let colors = [p.accent, p.ok, p.warn, p.danger, ui.Color.mix_srgb(p.accent, p.danger, 0.5), p.muted]
+    let color = colors[i % colors.len()]
+    if i < colors.len() { return color }
+    ui.Color.mix_srgb(color, p.surface, 0.32)
+}
+
+fn chart_center(width: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(width * 0.5, CHART_HEIGHT * 0.5)
+}
+
+fn chart_polar(center: ui.canvas.Pt, radius: f32, angle: f32) -> ui.canvas.Pt {
+    center.translate(std.f32.cos(angle) * radius, std.f32.sin(angle) * radius)
+}
+
+fn chart_total(data: [ChartDatum]) -> f64 {
+    let total = 0.0f64
+    for entry in data { total += entry.value.to_f64() }
+    total
+}
+
+fn plot_point(mut c: ui.canvas.Ctx, point: ui.canvas.Pt, ink: ui.Color, active: bool) {
+    let radius: f32 = if active { 3.0 } else { 1.8 }
+    c.arc(point, radius, 0.0, CHART_TURN, .{ width: radius * 2.0, ink })
+}
+
+fn plot_cartesian(
+    mut c: ui.canvas.Ctx, kind: ChartKind, data: [ChartDatum], peak: u64, selected: Option<u64>, p: Palette,
+) {
+    let slot = c.bounds.w / data.len().to_f32()
+    for y in [12.0f32, 72.0f32, CHART_FLOOR] {
+        c.line(.{ x: 1.0, y }, .{ x: c.bounds.w - 1.0, y }, .{ ink: p.border })
+    }
+    let prior = ui.canvas.Pt.new(0.0, CHART_FLOOR)
+    for i in 0..data.len() {
+        let active = selected == .Some(data[i].key)
+        let height = bar_ratio(data[i].value, peak) * 120.0
+        let point = ui.canvas.Pt.new((i.to_f32() + 0.5) * slot, CHART_FLOOR - height)
+        let foot = ui.canvas.Pt.new(point.x, CHART_FLOOR)
+        if kind is .Bar {
+            let ink = if active { p.accent } else { p.accent.with_alpha(0.52) }
+            let width = std.num.min<f32>(slot * 0.65, 48.0)
+            if height > 0.0 { c.line(foot, point, .{ ink, width }) }
+            else if active { plot_point(mut c, foot, p.accent, true) }
+        } else {
+            if i > 0 {
+                if kind is .Area {
+                    let base = ui.canvas.Pt.new(prior.x, CHART_FLOOR)
+                    let fill = p.accent.with_alpha(0.2)
+                    c.tri_solid(base, prior, point, fill, 0u32)
+                    c.tri_solid(base, point, foot, fill, 0u32)
+                }
+                c.line(prior, point, .{ ink: p.accent, width: 2.0 })
+            }
+            plot_point(mut c, point, if active { p.ink } else { p.accent }, active)
+        }
+        prior = point
+    }
+}
+
+fn plot_pie(mut c: ui.canvas.Ctx, data: [ChartDatum], selected: Option<u64>, p: Palette) {
+    let center = chart_center(c.bounds.w)
+    let total = chart_total(data)
+    if total == 0.0 {
+        c.arc(center, CHART_RADIUS, 0.0, CHART_TURN, .{ ink: p.border })
+        return
+    }
+    let running = 0.0f64
+    let start = CHART_TOP
+    for i in 0..data.len() {
+        if data[i].value == 0 { continue }
+        running += data[i].value.to_f64()
+        let end = CHART_TOP + (running / total).to_f32() * CHART_TURN
+        let active = selected == .Some(data[i].key)
+        let radius = if active { CHART_RADIUS + 5.0 } else { CHART_RADIUS }
+        let ink = chart_ink(p, i)
+        // Split each wedge into at most one extra triangle per datum beyond the 96 global steps.
+        let point = chart_polar(center, radius, start)
+        for n in 1..98 {
+            let angle = std.num.min<f32>(end, start + CHART_TURN * n.to_f32() / 96.0)
+            let next = chart_polar(center, radius, angle)
+            c.tri_solid(center, point, next, ink, 0u32)
+            point = next
+            if angle >= end { break }
+        }
+        start = end
+    }
+}
+
+fn chart_band(index: u64, count: u64) -> f32 {
+    let spacing = (CHART_RADIUS - SPACE_SM) / count.to_f32()
+    CHART_RADIUS - (index.to_f32() + 0.5) * spacing
+}
+
+fn plot_radial(
+    mut c: ui.canvas.Ctx, data: [ChartDatum], peak: u64, selected: Option<u64>, p: Palette,
+) {
+    let center = chart_center(c.bounds.w)
+    let spacing = (CHART_RADIUS - SPACE_SM) / data.len().to_f32()
+    for i in 0..data.len() {
+        let r = chart_band(i, data.len())
+        let ink = chart_ink(p, i)
+        let width = spacing * (if selected == .Some(data[i].key) { 0.92f32 } else { 0.55f32 })
+        c.arc(center, r, CHART_TOP, CHART_TOP + CHART_TURN, .{ ink: p.border, width })
+        let span = CHART_TURN * bar_ratio(data[i].value, peak)
+        if span > 0.0 { c.arc(center, r, CHART_TOP, CHART_TOP + span, .{ ink, width }) }
+    }
+}
+
+fn plot_radar(
+    mut c: ui.canvas.Ctx, data: [ChartDatum], peak: u64, selected: Option<u64>, p: Palette,
+) {
+    let center = chart_center(c.bounds.w)
+    let step = CHART_TURN / data.len().to_f32()
+    for i in 0..data.len() {
+        let next = (i + 1) % data.len()
+        let a = CHART_TOP + i.to_f32() * step
+        let b = CHART_TOP + next.to_f32() * step
+        let rim = chart_polar(center, CHART_RADIUS, a)
+        c.line(center, rim, .{ ink: p.border })
+        if data.len() >= 3 {
+            for r in [CHART_RADIUS * 0.5, CHART_RADIUS] {
+                c.line(chart_polar(center, r, a), chart_polar(center, r, b), .{ ink: p.border })
+            }
+        }
+        let point = chart_polar(center, CHART_RADIUS * bar_ratio(data[i].value, peak), a)
+        if data.len() >= 3 {
+            let end = chart_polar(center, CHART_RADIUS * bar_ratio(data[next].value, peak), b)
+            c.tri_solid(center, point, end, p.accent.with_alpha(0.2), 0u32)
+            c.line(point, end, .{ ink: p.accent, width: 2.0 })
+        } else {
+            c.line(center, point, .{ ink: p.accent, width: 2.0 })
+        }
+        let active = selected == .Some(data[i].key)
+        plot_point(mut c, point, if active { p.ink } else { p.accent }, active)
+    }
+}
+
+fn plot_chart(
+    mut c: ui.canvas.Ctx, kind: ChartKind, data: [ChartDatum], selected: Option<u64>, p: Palette,
+) {
+    if data.len() == 0 || data.len() > CHART_LIMIT { return }
+    let peak = 0u64
+    for entry in data { if entry.value > peak { peak = entry.value } }
+    match kind {
+        .Line | .Bar | .Area => plot_cartesian(mut c, kind, data, peak, selected, p)
+        .Pie => plot_pie(mut c, data, selected, p)
+        .Radar => plot_radar(mut c, data, peak, selected, p)
+        .Radial => plot_radial(mut c, data, peak, selected, p)
+    }
+}

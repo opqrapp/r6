@@ -1,0 +1,192 @@
+namespace outline
+
+// enter_window binds a window after show_window laid it out. When the binding
+// reads the list again and closes tabs, the window lays out once more before
+// AppKit paints it. organization_app and organization_catalog are in
+// window_organization_tests.blood, StoreScript in organization_loss_tests.blood.
+
+priv fn draws_text(app: Editor, text: str) -> bool {
+    for cmd in scene_commands(app) {
+        if cmd.text.contains(text) { return true }
+    }
+    false
+}
+
+test "a window whose shared workspace was revoked drops the closed document before it paints" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for unsaved in [false, true] {
+            let app = organization_app()
+            // The primary window shows document 21 of guest organization 9's shared workspace 13 in a split.
+            assert install_organization(mut app, organization_catalog(9, 13, 21))
+            app.docs.push(Buffer { id: 21, input: ready_input("기밀 본문") })
+            let .Some(d) = buffer_index(app, 21) else { assert false; return }
+            if unsaved { app.docs[d].saved = app.docs[d].input.version + 1 }
+            assert pending(app.docs[d]) == unsaved && split_pane(mut app.shell, .Right)
+            reflow(mut app)
+            assert app.active == d && app.others.len() == 1 && app.others[0].index == d && draws_text(app, "기밀")
+            // A second window opens 21 too, then moves to the personal organization and keeps that layout.
+            let window = create_window(mut app)
+            assert window != 0 && show_window(mut app, window) && shell_command(mut app.shell, .OpenDocument, .Value(21), .None)
+            assert install_organization(mut app, organization_catalog(8, 11, 2))
+            let .Some(k) = stash_index(app, window, 9) else { assert false; return }
+            assert local_tab(app.stashes[k].shell, 21) != 0
+            // Op 19 lists what the other window and kept layouts show, so 21 stays in memory.
+            let kept = Vec.new<u64>()
+            shell_documents(mut kept, app.shell)
+            for stash in app.stashes { shell_documents(mut kept, stash.shell) }
+            assert kept.contains(21)
+            kept.push(11)
+            kept.push(13)
+            // Workspace 13 was revoked; organization 9 keeps another shared workspace.
+            expect_store(.BindWindow, 9, .Value(13), "21")
+            reply_store("2")
+            expect_store(.Catalog, 0, .None, "")
+            reply_store(r#"{"workspace":"","selected":0,"entries":[],"spaces":[{"id":14,"organization":9,"group":"","name":"Y","shared":true,"canTransfer":false}],"activeOrganization":9,"organizationChoices":[{"id":8,"title":"P","role":"admin"},{"id":9,"title":"T","role":"guest"}]}"#)
+            if !unsaved { expect_store(.RetainOpen, 0, .None, std.json.encode(kept)) }
+            assert enter_window(mut app, 0) && StoreScript.finish() == 0
+            assert app.window == 0 && no_workspace(app.shell.catalog) && !app.writable && !app.catalog_stale
+            assert buffer_index(app, 21) == .Some(d) && scopes_consistent(app)
+            if unsaved {
+                // Unsaved text keeps its tabs and stays on screen to be copied out.
+                assert local_tab(app.shell, 21) != 0 && app.shell.catalog.selected == 21
+                assert app.active == d && app.view_tab == current_tab(app.shell) && app.others.len() == 1
+                assert draws_text(app, "기밀")
+                continue
+            }
+            // With no further input the window shows neither the closed tab nor the other pane's sheet.
+            assert local_tab(app.shell, 21) == 0 && app.shell.catalog.selected == 0
+            assert app.active == 0 && app.view_tab == 0 && app.others.is_empty() && !draws_text(app, "기밀")
+        }
+    }
+}
+
+test "local typing skips other organizations only when their catalogs are current" {
+    provide { GlyphMeasure } {
+        let (app, second) = company_windows()
+        assert refresh_peers(app, .Insert)
+        assert show_window(mut app, second)
+        assert install_organization(mut app, organization_catalog(8, 11, 2))
+        let third = create_window(mut app)
+        assert third != 0 && show_window(mut app, third)
+        assert install_organization(mut app, organization_catalog(10, 0, 0))
+        assert show_window(mut app, 0) && scopes_consistent(app)
+        assert !refresh_peers(app, .Insert) && !refresh_peers(app, .DeleteBackward)
+        assert !refresh_peers(app, .Focus) && !refresh_peers(app, .Finish)
+        assert refresh_peers(app, .Poll) && refresh_peers(app, .ChooseOrganization)
+        assert refresh_peers(app, .CloseTab) && refresh_peers(app, .DuplicateWindow)
+        mark_scopes_stale(mut app)
+        assert refresh_peers(app, .Insert) && refresh_peers(app, .Focus)
+    }
+}
+
+test "an organization reply invalidates sibling catalogs even when the revoked window reads first" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, other) = company_windows()
+        app.stashes.clear()
+        app.docs.push(Buffer { id: 21, input: ready_input("일정") })
+        app.docs.push(Buffer { id: 31, input: ready_input("취소된 본문") })
+        assert show_window(mut app, other) && open_tab(mut app.shell, 31, app.shell.active, false)
+        assert show_window(mut app, 0)
+        app.shell.catalog.entries.push(Entry { id: 31, name: "취소", parent: u64.MAX, kind: 1 })
+        assert open_tab(mut app.shell, 31, app.shell.active, false)
+        assert select_tab(mut app.shell, local_tab(app.shell, 21))
+        read_workspace(mut app.shell)
+        app.shell.find.rows[0].title = "취소된 본문"
+        app.shell.find.identities = ["31:1"]
+        // The request started on 31. The user has since changed both tab and tool.
+        app.panel_pending = true
+        app.panel_document = 31
+        app.requested_panel = .Some(.Organizations)
+        expect_store(.PollPanel, 31, .Panel(.Organizations), "")
+        reply_store(r#"{"rows":[{"title":"기획"}]}"#)
+        assert poll_panel(mut app) && StoreScript.finish() == 0
+        assert app.catalog_stale && app.scopes[0].stale
+
+        expect_store(.BindWindow, 9, .Value(14), "31")
+        reply_store("2")
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"","selected":0,"entries":[],"activeOrganization":9}"#)
+        expect_store(.CancelSpacePreview, 0, .Value(other), "")
+        expect_store(.RetainOpen, 0, .None, "[21,31,13]")
+        assert enter_window(mut app, other) && StoreScript.finish() == 0
+        assert tab_count(app.shell) == 0 && buffer_index(app, 31).is_some()
+
+        expect_store(.BindWindow, 9, .Value(13), "21")
+        reply_store("1")
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"일정","selected":21,"entries":[{"id":21,"parent":0,"kind":1,"name":"일정"}],"activeOrganization":9,"activeSpace":13,"spaces":[{"id":13,"organization":9,"group":"","name":"일정","canTransfer":false}]}"#)
+        expect_store(.CancelSpacePreview, 0, .None, "")
+        expect_search_cancel(0)
+        expect_store(.RetainOpen, 0, .None, "[21,13]")
+        assert enter_window(mut app, 0) && StoreScript.finish() == 0
+        assert !app.catalog_stale && app.shell.catalog.selected == 21 && app.writable
+        assert local_tab(app.shell, 31) == 0 && buffer_index(app, 31).is_none()
+        assert forgot_results(app.shell) && !draws_text(app, "취소된 본문")
+    }
+}
+
+test "only the choosing window keeps the copy conflict notice after other windows bind" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = organization_app()
+        let other = create_window(mut app)
+        assert other != 0
+        app.relocation = .Some(Relocation { owner: 0, organization: 9, document: 2 })
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"팀","selected":0,"entries":[],"activeOrganization":9}"#)
+        expect_store(.BindWindow, 9, .None, "0")
+        reply_store("0")
+        expect_store(.CancelSpacePreview, 0, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[2,11]")
+        expect_store(.ConfirmOrganization, 9, .None, "")
+        reply_store("1")
+        let reply = std.json.encode(PanelState { switched: true, notice: copy_conflict_notice() })
+        assert finish_relocation(mut app, true, reply) && StoreScript.finish() == 0
+        assert app.shell.message == copy_conflict_notice()
+        expect_store(.BindWindow, 8, .Value(11), "0")
+        reply_store("1")
+        assert enter_window(mut app, other) && !app.shell.message.contains("사본")
+        expect_store(.BindWindow, 9, .None, "0")
+        reply_store("0")
+        assert enter_window(mut app, 0) && StoreScript.finish() == 0
+        assert app.shell.message == copy_conflict_notice() && app.shell.catalog.activeOrganization == 9
+    }
+}
+
+test "returning from a suspended sibling tab rechecks write access in the same workspace" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for sentinel in [false, true] {
+            let app = organization_app()
+            app.docs.push(Buffer { id: 2, input: ready_input("일정") })
+            app.docs.push(Buffer { id: 3, input: ready_input("미저장") })
+            app.docs[2].input.version = 1
+            let other = create_window(mut app)
+            assert other != 0 && show_window(mut app, other)
+            assert open_tab(mut app.shell, 3, app.shell.active, false)
+            assert show_window(mut app, 0) && app.writable
+            let .Some(i) = entry_index(app.shell.catalog, 3) else { assert false; return }
+            if sentinel { app.shell.catalog.entries[i].parent = u64.MAX }
+            else { let _ = app.shell.catalog.entries.try_remove(i) }
+            let insert = Event { op: .Insert, a: 0, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }
+            for allowed in [false, true] {
+                assert enter_window(mut app, other) && !app.writable && app.active == 2
+                assert !tab_access_ready(app.shell) && pending(app.docs[2])
+                expect_store(.BindWindow, 8, .Value(11), "2")
+                reply_store(if allowed { "1" } else { "0" })
+                assert enter_window(mut app, 0) && app.active == 1 && app.writable == allowed
+                assert dispatch(mut app, insert, "새") == allowed && pending(app.docs[1]) == allowed
+                assert StoreScript.finish() == 0
+            }
+            app.shell.catalog.readOnly = true
+            app.writable = false
+            assert enter_window(mut app, other) && enter_window(mut app, 0) && !app.writable
+            app.shell.catalog.readOnly = false
+            app.shell.catalog.heldDocuments = .Some([2, 3])
+            assert enter_window(mut app, other) && enter_window(mut app, 0) && !app.writable
+            assert pending(app.docs[2]) && StoreScript.finish() == 0
+        }
+    }
+}

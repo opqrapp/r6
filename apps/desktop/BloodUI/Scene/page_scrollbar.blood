@@ -1,7 +1,7 @@
 namespace outline
 
-// A grabbed thumb reuses the pointer grip: a is the tab, b the document and
-// rect.y the pressed fraction of the thumb height. No shell hit uses these ops.
+// A thumb grip stores the pressed fraction of its height in rect.y.
+// Page grips also use a for the tab and b for the document.
 // 1e15 lies far past any 268435456-byte document, so extend_request measures to the end before the scroll clamps.
 priv const THUMB_END: f64 = 1000000000000000.0
 
@@ -16,7 +16,7 @@ priv struct PageThumb {
     height: f64 = 0.0
 }
 
-priv fn thumb_grip(g: Hit) -> bool { g.op == .BodyThumb || g.op == .SheetThumb || g.op == .PreviewThumb }
+priv fn thumb_grip(g: Hit) -> bool { g.op == .BodyThumb || g.op == .SheetThumb || g.op == .PreviewThumb || g.op == .ShortcutThumb }
 
 priv fn scrollbars_shown(app: Editor) -> bool {
     app.scroll_ticks > 0 || (app.shell.system_scroll && app.classic_scroll)
@@ -87,30 +87,40 @@ priv fn preview_rect(app: Editor) -> Option<Box> {
     shell_frame(app.shell, app.width, app.height).peek
 }
 
-// Controls drawn over the body keep their own clicks.
-priv fn over_body_control(app: Editor, x: f64, y: f64) -> bool {
-    if !app.shell.file && page_button(app) is .Some(r) && contains_point(r, x, y) { return true }
-    if image_tools(app) is .Some(tools) { return contains_point(tools.toolbar, x, y) }
-    false
-}
-
 // The whole track answers hover; only the thumb's span takes a press.
 @derive(Copy, Eq)
 priv enum StripSpan { Thumb, Track }
 
-// The 4pt bar is hard to aim at, so its zone spans the page's right margin.
-priv fn strip_page(app: Editor, x: f64, y: f64, span: StripSpan) -> Option<PageThumb> {
-    let found: Option<PageThumb> = .None
-    for t in page_thumbs(app, preview_rect(app)) {
+// The 4pt bar has a 12pt hit zone, clipped to its own viewport. page_thumbs
+// appends the find preview last so the frontmost visible thumb wins.
+priv fn pick_page_thumb(pages: Vec<PageThumb>, x: f64, y: f64, span: StripSpan) -> Option<PageThumb> {
+    let zones = Vec.with_capacity<Box>(pages.len())
+    for t in pages {
         let rows = match span { .Thumb => t.rect, .Track => t.bounds }
         let zone = area(t.bounds.x + t.bounds.w - 12.0, rows.y, 12.0, rows.h)
-        if within(zone, x, y) && within(t.bounds, x, y) { found = .Some(t); break }
+        zones.push(widget_clip(zone, .Some(t.bounds)))
     }
-    let t = found?
-    if format_hit(app, x, y).is_some() || (t.op == .BodyThumb && over_body_control(app, x, y)) { return .None }
-    // Only a strip hit pays for the shell frame. The preview's open hit lies beneath it.
+    let i = view_pick_index(zones, x, y)?
+    .Some(pages[i].clone())
+}
+
+// Disabled scopes have no click message but still cover the scrollbar.
+// Only the preview's unlabeled open action sits behind its own thumb.
+priv fn thumb_blocked(frame: ShellFrame, t: PageThumb, x: f64, y: f64) -> bool {
+    let pick = shell_pick(frame, x, y)
+    if pick.part.is_some() { return true }
+    let .Some(hit) = pick.hit else { return false }
+    t.op != .PreviewThumb || hit.op != .Submit
+}
+
+// The page whose strip holds a point, unless another control is drawn over it.
+priv fn strip_page(app: Editor, x: f64, y: f64, span: StripSpan) -> Option<PageThumb> {
+    let t = pick_page_thumb(page_thumbs(app, preview_rect(app)), x, y, span)?
+    if editor_controls(app) is .Some(tools) && thumb_blocked(tools, t, x, y) { return .None }
+    if t.op == .BodyThumb && image_tools(app) is .Some(image) &&
+       view_pick_index([image.toolbar], x, y).is_some() { return .None }
     let frame = shell_frame(app.shell, app.width, app.height)
-    if shell_hit(frame, x, y) is .Some(h) && (h.op != .Submit || t.op != .PreviewThumb) { return .None }
+    if thumb_blocked(frame, t, x, y) { return .None }
     .Some(t)
 }
 
@@ -133,10 +143,11 @@ priv fn reveal_track(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
 priv fn grab_thumb(mut app: Editor, e: Event) -> bool {
     if e.op != .MouseDown { return false }
     let .Some(t) = thumb_target(app, e.x, e.y) else { return false }
-    let grab = e.y - t.rect.y
-    assert grab >= 0.0 && grab < t.rect.h
-    // A fraction keeps the grip when extending the layout resizes the thumb.
-    app.grip = .Some(Hit { rect: area(0.0, grab / t.rect.h, 0.0, 0.0), op: t.op, a: value_arg(t.tab), b: value_arg(t.document) })
+    assert t.rect.h > 0.0
+    // View picks f32 points. Clamp rounding at the original f64 edges before
+    // retaining the grip fraction across layout extensions.
+    let grab = std.f64.clamp((e.y - t.rect.y) / t.rect.h, 0.0, 1.0)
+    app.grip = .Some(Hit { rect: area(0.0, grab, 0.0, 0.0), op: t.op, a: value_arg(t.tab), b: value_arg(t.document) })
     true
 }
 
@@ -211,7 +222,10 @@ priv fn drag_thumb(mut app: Editor, g: Hit, e: Event) -> bool needs { GlyphMeasu
 priv fn thumb_drag_event(mut app: Editor, e: Event) -> Option<bool> needs { GlyphMeasure } {
     let .Some(g) = app.grip else { return .None }
     if !thumb_grip(g) { return .None }
-    if e.op == .Drag { return .Some(drag_thumb(mut app, g, e)) }
+    if e.op == .Drag {
+        if g.op == .ShortcutThumb { return .Some(drag_shortcut_thumb(mut app, g.rect.y, e.y)) }
+        return .Some(drag_thumb(mut app, g, e))
+    }
     // Wheel momentum after the press would otherwise drop the grip and scroll under it.
     if e.op == .Scroll { return .Some(false) }
     if e.op == .Blink || e.op == .Poll || e.op == .Autosave || e.op == .ClearEffect || e.op == .DragTick || e.op == .CompletionTick ||

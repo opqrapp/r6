@@ -1,0 +1,295 @@
+namespace outline
+
+// An account starts on its organization list until a window chooses one by
+// op 753 and, after installing it, confirms it by op 754. Only a confirmed
+// choice returns after a restart. Window turns (op 752) never raise the
+// change flag or keep the active workspace parked.
+
+priv struct ChoiceIds { personal: str, team: str, empty: str, guest: str, home: str, plan: str }
+
+// The first screen without a confirmed choice lists organizations only. The
+// personal default copy is already prepared; reading a layout or pins stays quiet.
+priv fn check_unchosen(mut b: Backend) -> Catalog
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert org_unselected(b) && b.phase == "ready" && primary_key(b) != 0
+    let first = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert first.activeOrganization == 0 && first.activeSpace == 0 && first.selected == 0
+    assert first.entries.is_empty() && first.spaces.is_empty()
+    assert first.organizationChoices.len() == b.profile.organizations.len()
+    assert call_desktop(mut b, .LoadPreferences)?.is_empty() && call_desktop(mut b, .ListPins)? == "[]"
+    assert call_desktop(mut b, .SavePreferences, 0, .None, "{}")?.is_empty()
+    assert (try call_desktop(mut b, .CreateDocument, 0, .None, "새 문서")) is .Err(_) && org_unselected(b)
+    first
+}
+
+// Live fixtures start like a window: choose the personal organization, then confirm it.
+priv fn choose_personal(mut b: Backend)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    if !org_unselected(b) { return }
+    let _ = check_unchosen(mut b)?
+    let personal = space_handle(mut b, b.profile.personal)
+    let chosen = admin_request(mut b, .SwitchOrganization, personal, "0")?
+    if !chosen.switched || b.active == 0 || b.active != primary_key(b) {
+        fail Issue { message: "개인 조직을 선택하지 못했습니다." }
+    }
+    let key = b.active
+    if call_desktop(mut b, .ConfirmOrganization, personal, .Value(key))? != "1" { fail invalid_entry() }
+}
+
+// Two windows of different organizations take turns. Each turn only rebinds.
+priv fn check_window_moves(mut b: Backend, k: WindowKeys)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "0")? == "1"
+    let moved = window_choice(mut b, 1, k.ours, k.plan)?
+    assert moved.switched && b.active == k.plan && b.parked_spaces.contains(k.home)
+    let _ = call_desktop(mut b, .Catalog)?
+    assert !b.changed
+    for _ in 0..3 {
+        assert call_desktop(mut b, .BindWindow, k.mine, .Value(k.home), "0")? == "1" && !b.changed
+        assert b.parked_spaces.contains(k.plan) && !b.parked_spaces.contains(k.home)
+        assert call_desktop(mut b, .BindWindow, k.ours, .Value(k.plan), "0")? == "1" && !b.changed
+        assert b.parked_spaces.contains(k.home) && !b.parked_spaces.contains(k.plan)
+    }
+    let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+    assert !state.changed
+    // A workspace this window leaves by an ordinary open is released; the other window's stays open.
+    let opened = admin_request_offline(mut b, k.notes)?
+    assert opened.switched && b.active == k.notes && !b.parked_spaces.contains(k.plan)
+    let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[${k.home}]")?
+    assert b.spaces[space_index(b, k.plan)?].db == 0 && b.spaces[space_index(b, k.home)?].db != 0
+}
+
+// Start as the app does after a restart: offline, with cached copies only.
+priv fn restart_backend(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str) -> Backend
+    needs { Disk, SQLite, RankEntropy, Workers, Defaults } fails { Issue } {
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), offline: true, phase: "opening",
+                      next_id: fixture_worker() }
+    errdefer release_spaces(mut b)
+    start_library(mut b, app)?
+    assert b.phase == "ready"
+    b
+}
+
+priv fn expect_restore(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, org: str, workspace: str)
+    needs { Disk, SQLite, RankEntropy, Workers, Defaults } fails { Issue } {
+    let b = restart_backend(app, api, profile, suite)?
+    defer release_spaces(mut b)
+    let opened = if b.active == 0 { "" } else { current_space(b)?.remote.clone() }
+    let bound = org_bound(b)
+    if bound != org || opened != workspace || (org.is_empty() && !org_unselected(b)) {
+        fail Issue { message: "다시 시작한 조직 선택이 다릅니다. 조직 $bound · 공간 $opened" }
+    }
+}
+
+// Nothing opens, creates, searches or is remembered before the first choice. The
+// first choice, the personal organization too, goes through op 753 and op 754.
+priv fn check_first_choice(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let b = restart_backend(app, api, profile, suite)?
+    defer release_spaces(mut b)
+    let _ = check_unchosen(mut b)?
+    let home = remote_key(b, ids.home)?
+    let mine = space_handle(mut b, ids.personal)
+    assert primary_key(b) == home && (try admin_request_offline(mut b, home)) is .Err(_) && b.active == 0
+    let query = PanelRequest { window: 1, panel: .Workspace, command: .Idle, target: 0, text: "", ranges: [] }
+    let .Ok(menu) = try std.json.decode<PanelState>(call_desktop(mut b, .Panel, 0, .None, std.json.encode(query))?) else {
+        fail invalid_entry()
+    }
+    assert menu.rows.len() > 1
+    for row in menu.rows { assert row.op != .OpenWorkspace && row.op != .CreateWorkspace }
+    b.offline = false
+    let refused = try window_rows(mut b)
+    b.offline = true
+    let .Err(creation) = refused else { fail invalid_entry() }
+    assert creation.message == "조직을 먼저 선택하세요."
+    let options = std.json.encode(SearchOptions { term: "문서" })
+    assert (try call_desktop(mut b, .StartSearch, 3, .None, options)) is .Err(_)
+    assert call_desktop(mut b, .BindWindow, 0, .None, "0")? == "0" && org_unselected(b)
+    assert (try call_desktop(mut b, .ConfirmOrganization, mine, .None)) is .Err(_)
+    let chosen = window_choice(mut b, 1, mine, 0)?
+    assert chosen.switched && b.active == home && b.organization == ids.personal
+    assert call_desktop(mut b, .ConfirmOrganization, mine, .Value(home))? == "1"
+}
+
+// The window chose but another window was bound before it confirmed, as when it
+// closes or fails to load the choice. Nothing is remembered.
+priv fn check_unconfirmed(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let b = restart_backend(app, api, profile, suite)?
+    defer release_spaces(mut b)
+    let home = remote_key(b, ids.home)?
+    let plan = remote_key(b, ids.plan)?
+    let mine = space_handle(mut b, ids.personal)
+    let ours = space_handle(mut b, ids.team)
+    assert b.active == home && b.organization == ids.personal
+    let moved = window_choice(mut b, 1, ours, plan)?
+    assert moved.switched && b.active == plan
+    assert call_desktop(mut b, .BindWindow, mine, .Value(home), "0")? == "1"
+    assert (try call_desktop(mut b, .ConfirmOrganization, ours, .Value(plan))) is .Err(_)
+}
+
+// Only the settings write fails. The window learns why and the earlier choice stays.
+priv fn check_unsaved_choice(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let b = restart_backend(app, api, profile, suite)?
+    defer release_spaces(mut b)
+    let plan = remote_key(b, ids.plan)?
+    let ours = space_handle(mut b, ids.team)
+    let moved = window_choice(mut b, 1, ours, plan)?
+    assert moved.switched && b.active == plan
+    // NSUserDefaults refuses the global domain as a suite, so this write fails.
+    b.suite = "NSGlobalDomain"
+    let unsaved = try call_desktop(mut b, .ConfirmOrganization, ours, .Value(plan))
+    b.suite = suite.clone()
+    let .Err(issue) = unsaved else { fail invalid_entry() }
+    assert issue.message.starts_with("조직 선택을 저장하지 못했습니다.")
+}
+
+// Restart, choose an organization by op 753 and confirm it by op 754.
+priv fn confirm_after_restart(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, org: str, workspace: str)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let b = restart_backend(app, api, profile, suite)?
+    defer release_spaces(mut b)
+    let handle = space_handle(mut b, org)
+    let preferred = if workspace.is_empty() { 0u64 } else { remote_key(b, workspace)? }
+    let chosen = window_choice(mut b, 1, handle, preferred)?
+    assert chosen.switched && b.active == preferred && org_bound(b) == org
+    assert call_desktop(mut b, .ConfirmOrganization, handle, .Value(preferred))? == "1"
+}
+
+// Restart with the confirmed team copy's folder left but its assets or database
+// gone. The window lists the team with the reason instead of failing the launch,
+// never the personal default, and nothing is remembered until a choice that opens.
+priv fn enter_past_broken(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds, conflict: bool = false)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let b = restart_backend(app, api, profile, suite)?
+    defer release_spaces(mut b)
+    let ours = space_handle(mut b, ids.team)
+    let mine = space_handle(mut b, ids.personal)
+    let plan = remote_key(b, ids.plan)?
+    let home = remote_key(b, ids.home)?
+    assert b.active == 0 && b.organization == ids.team && primary_key(b) == home
+    let rejected = b.spaces[space_index(b, plan)?]
+    assert rejected.db == 0 && rejected.lease < 0 && b.documents.is_empty()
+    let reason = "마지막으로 연 워크스페이스를 열 수 없습니다."
+    let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+    assert state.phase == "ready" && !state.writable && state.sync.starts_with(reason) && state.sync.len() > reason.len()
+    let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert listed.activeOrganization == ours && listed.activeSpace == 0 && listed.entries.is_empty()
+    assert listed.spaces.len() == 2
+    let .Some(saved) = org_saved(b) else { fail invalid_entry() }
+    assert saved.organization == ids.team && saved.workspace == ids.plan
+    // A session denial still propagates to the login handler instead of appearing as a broken file.
+    let _ = b.library.denied.insert(ids.plan.clone())
+    let .Err(auth) = try org_restore(mut b, home) else { fail invalid_entry() }
+    assert auth.code == 401
+    let _ = b.library.denied.remove(ids.plan)
+    // Choosing the broken copy again fails in place, as before, and cannot be confirmed.
+    assert (try window_choice(mut b, 1, ours, plan)) is .Err(_) && b.active == 0 && b.organization == ids.team
+    assert (try call_desktop(mut b, .ConfirmOrganization, ours, .Value(plan))) is .Err(_)
+    if conflict {
+        // Leaving the team and returning must not trap its other workspace
+        // behind an automatic attempt to open the same broken default.
+        assert window_choice(mut b, 1, mine, 0)?.switched && b.active == home
+        for i in 0..b.spaces.len() {
+            if b.spaces[i].org == ids.team { b.spaces[i].default_space = b.spaces[i].key == plan }
+        }
+        let _ = b.library.denied.insert(ids.plan.clone())
+        let .Err(denied) = try window_choice(mut b, 1, ours, 0) else { fail invalid_entry() }
+        assert denied.code == 401 && b.active == home
+        let _ = b.library.denied.remove(ids.plan)
+        let returning = window_choice(mut b, 1, ours, 0)?
+        assert returning.switched && b.active == 0 && org_bound(b) == ids.team
+        let team = read_catalog(call_desktop(mut b, .Catalog)?)?
+        assert team.activeSpace == 0 && team.spaces.len() == 2 && team.entries.is_empty()
+        assert call_desktop(mut b, .BindWindow, ours, .None, "0")? == "0"
+        assert call_desktop(mut b, .BindWindow, mine, .Value(home), "0")? == "1"
+        assert !b.sync.status.contains("사본")
+        assert call_desktop(mut b, .BindWindow, ours, .None, "0")? == "0"
+        assert returning.notice == copy_conflict_notice() && b.spaces[space_index(b, plan)?].db == 0
+        let .Err(mismatch) = try admin_request_offline(mut b, plan) else { fail invalid_entry() }
+        assert mismatch.code == 409 && b.active == 0
+    }
+    // Another team workspace and the personal organization open explicitly.
+    let notes = for space in b.spaces {
+        if space.org == ids.team && space.key != plan && !space.recovery { break space.key }
+    } else { 0u64 }
+    let opened = admin_request_offline(mut b, notes)?
+    assert notes != 0 && opened.switched && b.active == notes
+    let .Ok(after) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+    assert !after.sync.starts_with(reason)
+    let chosen = window_choice(mut b, 1, mine, 0)?
+    assert chosen.switched && b.active == home && call_desktop(mut b, .ConfirmOrganization, mine, .Value(home))? == "1"
+}
+
+// File loss, a different local ID and a different account binding all leave
+// the copy closed. Repairing each in place makes it usable again.
+priv fn check_broken_copy(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let library = load_library(app, api, suite)?
+    let root = for copy in library.copies {
+        if copy.remoteID == .Some(ids.plan.clone()) { break copy.path.clone() }
+    } else { "" }
+    assert !root.is_empty()
+    for part in ["assets", "workspace.sqlite"] {
+        confirm_after_restart(app, api, profile, suite, ids.team, ids.plan)?
+        file_move("${root}/${part}", "${root}/${part}.moved")?
+        enter_past_broken(app, api, profile, suite, ids)?
+        file_move("${root}/${part}.moved", "${root}/${part}")?
+    }
+    confirm_after_restart(app, api, profile, suite, ids.team, ids.plan)?
+    library = load_library(app, api, suite)?
+    let original = library.copies.clone()
+    let swapped = library.copies.clone()
+    for i in 0..swapped.len() {
+        if swapped[i].remoteID == .Some(ids.plan.clone()) { swapped[i].localID = uuid() }
+    }
+    save_copies(mut library, move swapped)?
+    expect_restore(app, api, profile, suite, ids.team, "")?
+    enter_past_broken(app, api, profile, suite, ids, true)?
+    assert load_library(app, api, suite)?.copies == library.copies
+    save_copies(mut library, move original)?
+    confirm_after_restart(app, api, profile, suite, ids.team, ids.plan)?
+    let other = uuid()
+    replace_fixture_user(root, api.user, other)?
+    expect_restore(app, api, profile, suite, ids.team, "")?
+    enter_past_broken(app, api, profile, suite, ids, true)?
+    replace_fixture_user(root, other, api.user)?
+    confirm_after_restart(app, api, profile, suite, ids.team, ids.plan)?
+    expect_restore(app, api, profile, suite, ids.team, ids.plan)?
+}
+
+priv fn replace_fixture_user(root: str, expected: str, replacement: str)
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let space = open_package(root, false, false)?
+    defer close_package(space)
+    assert db_one(space.db, "SELECT user_id FROM account_binding", [])?.string(0)? == expected
+    let _ = db_apply(space.db, "UPDATE account_binding SET user_id=?", [.Some(replacement.clone())])?
+}
+
+priv fn check_choice_memory(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    expect_restore(app, api, profile, suite, "", "")?
+    check_first_choice(app, api, profile, suite, ids)?
+    expect_restore(app, api, profile, suite, ids.personal, ids.home)?
+    check_unconfirmed(app, api, profile, suite, ids)?
+    expect_restore(app, api, profile, suite, ids.personal, ids.home)?
+    check_unsaved_choice(app, api, profile, suite, ids)?
+    expect_restore(app, api, profile, suite, ids.personal, ids.home)?
+    confirm_after_restart(app, api, profile, suite, ids.team, ids.plan)?
+    expect_restore(app, api, profile, suite, ids.team, ids.plan)?
+    check_relogin_release(app, api, profile, suite, ids)?
+    // A lost membership is forgotten. The list opens again, never the personal default.
+    let narrowed = profile.clone()
+    narrowed.organizations = []
+    for group in profile.organizations { if group.id != ids.team { narrowed.organizations.push(group.clone()) } }
+    expect_restore(app, api, narrowed, suite, "", "")?
+    expect_restore(app, api, profile, suite, "", "")?
+    // Empty and guest organizations are remembered without a workspace.
+    confirm_after_restart(app, api, profile, suite, ids.empty, "")?
+    expect_restore(app, api, profile, suite, ids.empty, "")?
+    confirm_after_restart(app, api, profile, suite, ids.guest, "")?
+    expect_restore(app, api, profile, suite, ids.guest, "")?
+    // A last copy that cannot be opened no longer blocks every launch.
+    check_broken_copy(app, api, profile, suite, ids)?
+}

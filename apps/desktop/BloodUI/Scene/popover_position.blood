@@ -1,0 +1,71 @@
+namespace outline
+
+// A group can own more than one surface (the format bar and its submenu).
+// Only the same surface in the last successfully presented frame can move input.
+@derive(Copy)
+priv struct PopoverPosition { group: u64, rect: Box, dy: f64, field: bool = false }
+
+@derive(Copy)
+priv struct PartPlacement { before: u64, target_y: f64 }
+
+priv fn popover_offset(positions: Vec<PopoverPosition>, group: u64, r: Box) -> f64 {
+    for p in positions {
+        if p.group == group && p.rect.x == r.x && p.rect.y == r.y &&
+           p.rect.w == r.w && p.rect.h == r.h { return p.dy }
+    }
+    0.0
+}
+
+priv fn displayed_popover(s: Shell, group: u64, r: Box) -> Box {
+    Box { y: r.y + popover_offset(s.popovers, group, r), ..r }
+}
+
+priv fn displayed_input(app: Editor) -> Box {
+    let r = app.bounds
+    if app.active == 0 {
+        for p in app.shell.popovers {
+            if within(p.rect, r.x + r.w * 0.5, r.y + r.h * 0.5) && p.field {
+                return Box { y: r.y + p.dy, ..r }
+            }
+        }
+    }
+    r
+}
+
+// Press and release compare the unmoving layout identity. Their point tests
+// still use the independently presented position at each event.
+priv fn logical_part(f: ShellFrame, index: u64) -> Part {
+    let p = f.parts[index].clone()
+    if index < f.part_order.len() { p.y = f.part_order[index].target_y }
+    move p
+}
+
+@derive(Copy, Eq)
+priv enum PopupLayer { Inherit, Field, Detached }
+
+priv struct PopupProjection {
+    positions: Vec<PopoverPosition> = []
+    dy: f64 = 0.0
+}
+
+// The surface itself inherits its slot transform. Foreground marks (including
+// clips) follow it once, and the editor field can resume after document layers.
+priv fn layer_offset(mut projection: PopupProjection, frame: ui.engine.Frame<u64>,
+                     layer: ViewLayer, cmd: Draw) -> f64 {
+    if cmd.widget is .Popover { group } {
+        projection.dy = 0.0
+        if layer is .Widget { root } {
+            let dy = (frame.shown.presented[root].y - frame.laid.target[root].y).to_f64()
+            projection.positions.push(PopoverPosition { group, rect: cmd.rect, dy })
+            projection.dy = dy
+        }
+        return 0.0
+    }
+    if cmd.popup_layer == .Field && !projection.positions.is_empty() {
+        let last = projection.positions.len() - 1
+        projection.positions[last].field = true
+        return projection.positions[last].dy
+    }
+    if !cmd.floating || cmd.popup_layer == .Detached { projection.dy = 0.0 }
+    projection.dy
+}

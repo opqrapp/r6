@@ -57,7 +57,7 @@ priv fn extend_text_drag(mut app: Editor, e: Event) -> bool needs { GlyphMeasure
         return false
     }
     app.text_drag = .Some(TextDrag { pointer: e.clone(), ..drag.clone() })
-    let y = std.f64.clamp(e.y - app.bounds.y, 0.0, app.bounds.h) + app.scroll
+    let y = std.f64.clamp(e.y - displayed_input(app).y, 0.0, app.bounds.h) + app.scroll
     let at = hit(app.layout, e.x - origin_x(app), y)
     if drag.count < 2 { return move_input(mut app.docs[i].input, at, .ExtendSelection) }
     let target = if drag.count >= 3 { paragraph(app.layout, fragment_at_y(app.layout, y)) }

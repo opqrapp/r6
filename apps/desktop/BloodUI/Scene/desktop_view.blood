@@ -1,0 +1,222 @@
+namespace outline
+
+// Layout requests can be moved, clipped or suppressed by the editor before the
+// view is built. Only the final, visible frame allocates Blood UI nodes.
+@derive(Copy)
+priv enum ViewWidget {
+    Plain
+    Button { kind: ui.kit.ButtonKind, state: deskui.Interaction, selected: bool }
+    Select { enabled: bool, placeholder: bool }
+    Check { selected: bool }
+    Radio { selected: bool }
+    Switch { selected: bool }
+    Keycap
+    Count { count: u64 }
+    Popover { group: u64 }
+    Indicator { group: u64, count: u64, selected: u64, gap: f32 }
+    Panel { face: deskui.Face }
+}
+
+priv fn view_theme(s: Shell) -> deskui.Theme {
+    let settings = deskui.ThemeSettings { style: s.theme.style }
+    settings.resolve(deskui.SystemAppearance {
+        dark: s.night, accent: s.theme.system_accent.to_u32(), reduce_transparency: s.theme.solid
+    })
+}
+
+// Each child of the window stack occupies the same screen coordinates as
+// its host target. Negative origins are applied at submission, outside the
+// non-negative inset range supported by the layout engine.
+priv fn view_slot(r: Box) -> ui.Box {
+    let x = std.f32.max(0.0, r.x.to_f32())
+    let y = std.f32.max(0.0, r.y.to_f32())
+    let pad = ui.Insets { left: x, top: y }
+    ui.Box { w: .Fixed(x + r.w.to_f32()), h: .Fixed(y + r.h.to_f32()), pad, snap: false }
+}
+
+priv fn panel_style(face: deskui.Face, role: u64, colors: FrameColors) -> ui.Style {
+    let fill = if face.edge == .Clear { role } else { view_tone(face.fill) }
+    let bg = ui.Color.from_rgb(frame_rgb(colors, fill).to_u32(), 1.0)
+    let edge = ui.Color.from_rgb(frame_rgb(colors, role).to_u32(), 1.0)
+    ui.Style {
+        bg: if face.fill == .Clear { .None } else { .Some(bg) }
+        border: if face.edge == .Clear { .None } else { .Some(edge) }
+        border_w: if face.edge == .Clear { 0.0 } else { face.stroke }
+        radius: face.radius, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: if face.shadow { 0.14 } else { 0.0 }
+    }
+}
+
+priv fn declare_widget(mut v: ui.View<u64>, request: Draw, index: u64, theme: deskui.Theme, colors: FrameColors) {
+    let bounds = view_slot(request.rect)
+    if request.widget is .Popover {
+        // The slot is the first new child of the live window. The engine
+        // only starts an enter transition at that boundary, once per menu.
+        let popup = deskui.floating_style(theme, theme.palette())
+        bounds.style = v.style(ui.Style { enter_dy: popup.enter_dy, transition: popup.transition })
+    }
+    let slot = v.open_col_at("widget", request.view_key, ui.Box { justify: .Center, align: .Center, ..bounds })
+    match request.widget {
+        .Button { kind, state } => {
+            let spec = ui.kit.ButtonStyle {
+                kind, size: if request.rect.h < 24.0 { .Sm } else { .Md }
+                disabled: state == .Disabled, fill: true
+                radius: request.radius.to_f32()
+            }
+            deskui.button(mut v, "button", request.text, spec, theme, index, .Some(request.rect.h.to_f32()))
+        }
+        .Select { enabled, placeholder } => {
+            // The native font chooser and organization menu own the choices.
+            // Desk UI owns the closed trigger, including its arrow and spring.
+            let item = deskui.SelectItem { key: request.view_key, label: request.text.clone(), disabled: !enabled }
+            let state = deskui.SelectState { selected: if placeholder { .None } else { .Some(item.key) } }
+            deskui.select(mut v, "select", request.text, [item], state, theme, |_action| index)
+        }
+        .Check { selected } => {
+            let state: ui.kit.CheckState = if selected { .Checked } else { .Unchecked }
+            deskui.checkbox(mut v, "check", request.text, state, false, theme, index)
+        }
+        .Radio { selected } => {
+            let item = deskui.SelectItem { key: request.view_key, label: request.text.clone() }
+            let value: Option<u64> = if selected { .Some(request.view_key) } else { .None }
+            deskui.radio_group(mut v, "radio", [item], value, theme, |_choice| index)
+        }
+        .Switch { selected } => deskui.switch(mut v, "switch", request.text, selected, theme, index)
+        .Keycap => deskui.kbd(mut v, "key", request.text, request.text, theme, true)
+        .Count { count } => deskui.count_badge(mut v, "count", "알림", count, theme, true)
+        .Indicator { count, selected, gap } => {
+            deskui.segment_indicator(mut v, "indicator", count, selected, gap, theme)
+        }
+        .Popover => {
+            let surface = deskui.floating_style(theme, theme.palette())
+            if !colors.styled {
+                surface.bg = .Some(ui.Color.from_rgb(frame_rgb(colors, request.color).to_u32(), 1.0))
+                surface.border = .Some(ui.Color.from_rgb(frame_rgb(colors, BORDER).to_u32(), 1.0))
+            }
+            let style = v.style(ui.Style {
+                radius: request.radius.to_f32(), pad: ui.Insets {}, enter_dy: 0.0, transition: .Inherit
+                ..surface
+            })
+            v.rect("popover", ui.Box { style, h: .Fill })
+        }
+        .Panel { face } => {
+            let style = v.style(panel_style(face, request.color, colors))
+            v.rect("panel", ui.Box { style, h: .Fill })
+        }
+        .Plain => assert false
+    }
+    v.end(move slot)
+}
+
+// Blood UI stores fills and text in separate columns. Retain their interleaving
+// with images and controls, including the foreground band of a floating sheet.
+@derive(Copy)
+priv enum ViewLayer {
+    Skip
+    Fill { mark: u64 }
+    Text { run: u64 }
+    Symbol { node: u64 }
+    Picture { image: u64 }
+    Widget { root: u64 }
+}
+
+priv fn view_font(cmd: Draw, custom: bool) -> ui.Font {
+    let own = cmd.editor && custom && (cmd.face < 4 || cmd.face == 12)
+    let face = if !own { cmd.face } else if cmd.face == 12 { 15 } else { 8 + cmd.face }
+    return ui.Font.aligned(cmd.size.to_f32(), face.to_u8(), if cmd.centered { .Center } else { .Left })
+}
+
+priv fn visible_request(cmd: Draw) -> bool {
+    if !(cmd.opacity.to_f32() > 0.0 && cmd.rect.w.to_f32() > 0.0) { return false }
+    if cmd.widget is .Plain && cmd.size > 0.0 && cmd.symbol.is_empty() && cmd.picture == 0 {
+        return !cmd.text.is_empty() && cmd.size.to_f32() > 0.0
+    }
+    cmd.rect.h.to_f32() > 0.0
+}
+
+priv fn declare_mark(mut v: ui.View<u64>, cmd: Draw, colors: FrameColors, custom: bool) {
+    let r = cmd.rect
+    let ink = ui.Color.from_rgb(frame_rgb(colors, cmd.color).to_u32(), ui.clamp01(cmd.opacity.to_f32()))
+    if cmd.size > 0.0 {
+        // HGCanvas places the exact CoreText baseline. Give its two-em line
+        // box a real height even for a zero-height editor run.
+        let at = ui.Rect.new(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), (cmd.size * 2.0).to_f32())
+        let ok = v.paint_text(cmd.text, ui.PaintText { at, color: ink, font: view_font(cmd, custom) })
+        assert ok
+    } else {
+        let at = ui.Rect.new(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32())
+        let ok = v.paint_rect(ui.PaintRect { at, fill: ink, radius: std.f32.max(0.0, cmd.radius.to_f32()) })
+        assert ok
+    }
+}
+
+priv fn declare_media(mut v: ui.View<u64>, cmd: Draw, index: u64, colors: FrameColors) {
+    let r = cmd.rect
+    let size = ui.Size { w: r.w.to_f32(), h: r.h.to_f32() }
+    let slot = v.open_stack_ix(index, view_slot(r))
+    if !cmd.symbol.is_empty() {
+        let ink = ui.Color.from_rgb(frame_rgb(colors, cmd.color).to_u32(), 1.0)
+        let id = v.style(ui.Style { color: .Some(ink), opacity: cmd.opacity.to_f32() })
+        v.system_symbol_styled("symbol", cmd.symbol, size.w, size.w, 0u8, .StyleInk, id)
+    } else {
+        // These are frame-local slots. Never narrow a document or asset ID,
+        // especially the sign-in artwork's u64.MAX sentinel, to an ImageId.
+        assert index < ui.IMAGE_EXTERNAL.to_u64() - 1
+        let id = v.style(ui.Style { opacity: cmd.opacity.to_f32() })
+        v.image_styled("image", size, ui.ImageId { raw: (index + 1).to_u32() }, id)
+    }
+    v.end(move slot)
+}
+
+priv fn declare_desktop(content: DesktopContent, mut v: ui.View<u64>) {
+    let root = v.open_stack("dotbeam", ui.Box { h: .Fill })
+    // Paint marks must precede the first child of their group.
+    for cmd in content.commands {
+        if visible_request(cmd) && cmd.widget is .Plain && cmd.symbol.is_empty() && cmd.picture == 0 {
+            declare_mark(mut v, cmd, content.colors, content.custom)
+        }
+    }
+    for i in 0..content.commands.len() {
+        let cmd: view Draw = content.commands[i]
+        if !visible_request(cmd) { continue }
+        if cmd.widget is .Plain {
+            if cmd.picture != 0 || !cmd.symbol.is_empty() { declare_media(mut v, cmd, i, content.colors) }
+        } else {
+            declare_widget(mut v, cmd, i, content.theme, content.colors)
+        }
+    }
+    declare_actions(mut v, content.parts)
+    v.end(move root)
+}
+
+// Walk only top-level slots. Each kit control owns its complete subtree,
+// including indicator nodes that can appear and disappear during a spring.
+priv fn desktop_layers(commands: Vec<Draw>, d: ui.engine.Decl) -> Vec<ViewLayer> {
+    let layers = Vec.with_capacity<ViewLayer>(commands.len())
+    let root = 1u64
+    let image = 0u64
+    let run = 0u64
+    let mark = 0u64
+    for cmd in commands {
+        if !visible_request(cmd) {
+            layers.push(.Skip)
+        } else if !(cmd.widget is .Plain) {
+            layers.push(.Widget { root })
+            root = d.end[root].to_u64()
+        } else if !cmd.symbol.is_empty() {
+            layers.push(.Symbol { node: root + 1 })
+            root = d.end[root].to_u64()
+        } else if cmd.picture != 0 {
+            layers.push(.Picture { image })
+            image += 1
+            root = d.end[root].to_u64()
+        } else if cmd.size > 0.0 {
+            layers.push(.Text { run })
+            run += 1
+        } else {
+            layers.push(.Fill { mark })
+            mark += 1
+        }
+    }
+    assert run == d.paint_texts.len() && mark == d.paints.len() && image == d.images.len()
+    move layers
+}

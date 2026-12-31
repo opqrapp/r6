@@ -10,11 +10,32 @@ pub fn explorer_window_drag(h: u64) -> bool {
     } ?? false
 }
 
-// Only the live shell owns the catalog. Borrow it for a parked window's
-// layout without changing document selection, editor focus or IME state.
+// A parked window lays out its own catalog: the live one when it shows this
+// window's workspace, otherwise the one its scope keeps. Borrow it without
+// changing document selection, editor focus or IME state.
 priv fn swap_drag_catalog(mut app: Editor, index: u64) {
-    std.mem.swap(mut app.shell.catalog, mut app.windows[index].shell.catalog)
-    std.mem.swap(mut app.shell.catalog.selected, mut app.windows[index].shell.catalog.selected)
+    let organization = window_organization(app.windows[index])
+    let space = scope_space(app.windows[index].shell.catalog)
+    if in_scope(app.shell.catalog, organization, space) {
+        std.mem.swap(mut app.shell.catalog, mut app.windows[index].shell.catalog)
+        std.mem.swap(mut app.shell.catalog.selected, mut app.windows[index].shell.catalog.selected)
+    } else if scope_index(app, organization, space) is .Some(j) {
+        std.mem.swap(mut app.scopes[j].catalog, mut app.windows[index].shell.catalog)
+        std.mem.swap(mut app.scopes[j].catalog.selected, mut app.windows[index].shell.catalog.selected)
+    }
+    assert in_scope(app.windows[index].shell.catalog, organization, space)
+}
+
+// Another workspace's receiver needs the record its scope keeps, bound to
+// this account. Without it the drop would hit rows the window does not show.
+priv fn receiving_catalog_ready(app: Editor, index: u64) -> bool {
+    let organization = window_organization(app.windows[index])
+    let space = scope_space(app.windows[index].shell.catalog)
+    if in_scope(app.shell.catalog, organization, space) { return true }
+    let .Some(j) = scope_index(app, organization, space) else { return false }
+    let scope: view OrganizationScope = app.scopes[j]
+    !scope.unbound && !no_workspace(scope.catalog) && scope.catalog.account == app.shell.catalog.account &&
+        scope.catalog.badge.key == app.shell.catalog.badge.key
 }
 
 priv fn clear_receiving_window(mut app: Editor) {
@@ -35,7 +56,8 @@ priv fn clear_receiving_window(mut app: Editor) {
 priv fn can_receive_drag(app: Editor, index: u64) -> bool {
     let window: view ParkedWindow = app.windows[index]
     let s: view Shell = window.shell
-    if window.id == app.window || window.grip.is_some() || s.field != .Idle || s.file ||
+    if window.id == app.window || window_organization(window) != app.shell.catalog.activeOrganization ||
+       !receiving_catalog_ready(app, index) || window.grip.is_some() || s.field != .Idle || s.file ||
        s.menu.mode != .Idle || s.account_menu != 0 || s.gallery.active || overlay_mode(s) ||
        !tool_visible(s, 1) || app.panel_pending || app.switching { return false }
     if s.files.drag.mode != 0 && s.files.drag.origin != app.window { return false }
@@ -45,10 +67,11 @@ priv fn can_receive_drag(app: Editor, index: u64) -> bool {
     transfer_allowed(app.shell, drag.source_space)
 }
 
-priv fn incoming_drag(origin: u64, drag: ListDrag) -> ListDrag {
+// The receiver restores the folds it opened against its own catalog c.
+priv fn incoming_drag(origin: u64, drag: ListDrag, c: Catalog) -> ListDrag {
     ListDrag { mode: 1, origin, active: true, count: drag.sources.len(),
-               account: drag.account.clone(), accountKey: drag.accountKey.clone(),
-               workspace: drag.workspace.clone(), source_space: drag.source_space, active_space: drag.active_space,
+               account: c.account.clone(), accountKey: c.badge.key.clone(),
+               workspace: c.workspace.clone(), source_space: drag.source_space, active_space: c.activeSpace,
                title: drag.title.clone(), icon: drag.icon.clone() }
 }
 
@@ -60,7 +83,8 @@ priv fn receiving_target(s: Shell, frame: ShellFrame, x: f64, y: f64) -> Option<
     let source = s.files.drag.source_space
     let target = if space_drop(s, frame, x, y) is .Some(h) { h }
                  else { active_drop(s, frame, list, x, y, true)? }
-    if arg_value(target.a) == source || !transfer_allowed(s, arg_value(target.a)) { return .None }
+    if arg_value(target.a) == source || !transfer_allowed(s, arg_value(target.a)) ||
+       (target.b != .None && private_target(s, arg_value(target.a), arg_value(target.b))) { return .None }
     .Some(target)
 }
 
@@ -100,13 +124,14 @@ priv fn receiving_window_drag(mut app: Editor, g: Hit, e: Event) -> bool {
     if dest != app.shell.files.drag.destination { clear_receiving_window(mut app) }
     let .Some(i) = window_index(app, dest) else { return reject_receiving_window(mut app) }
     if !can_receive_drag(app, i) { return reject_receiving_window(mut app) }
-    if app.windows[i].shell.files.drag.origin != app.window {
-        if !same_list_source(app.shell, g) { return reject_receiving_window(mut app) }
-        let incoming = incoming_drag(app.window, app.shell.files.drag)
-        app.windows[i].shell.files.drag = move incoming
-    }
+    let joining = app.windows[i].shell.files.drag.origin != app.window
+    if joining && !same_list_source(app.shell, g) { return reject_receiving_window(mut app) }
     app.shell.files.drag.destination = dest
     swap_drag_catalog(mut app, i)
+    if joining {
+        let incoming = incoming_drag(app.window, app.shell.files.drag, app.windows[i].shell.catalog)
+        app.windows[i].shell.files.drag = move incoming
+    }
     let changed = receiving_feedback(mut app.windows[i], e)
     swap_drag_catalog(mut app, i)
     let feedback: view ListDrag = app.windows[i].shell.files.drag
@@ -158,6 +183,32 @@ priv fn receiving_review(mut app: Editor, g: Hit, e: Event) -> Option<Hit> {
     .Some(current)
 }
 
+// The service binds one workspace per window. A receiver bound to another
+// workspace has no preview of what this window shows as active, so this
+// window confirms those items under its own binding before leaving.
+priv fn needs_source_confirmation(app: Editor, dest: u64) -> bool {
+    let .Some(i) = window_index(app, dest) else { return false }
+    app.shell.files.drag.source_space == app.shell.catalog.activeSpace &&
+        !same_scope(app.windows[i].shell.catalog, app.shell.catalog)
+}
+
+// Op 20 · 253 naming its own source; see transfer_drop_origin.blood. As a
+// review in this window would, refuse a composition and store edits first.
+priv fn confirm_window_source(mut app: Editor, space: u64, data: str) -> bool needs { Store } {
+    for i in 1..app.docs.len() {
+        if app.docs[i].input.mark.is_none() && !app.docs[i].conflict { continue }
+        app.shell.message = "조합을 확정하고 저장 충돌을 해결한 뒤 다시 시도하세요."
+        return false
+    }
+    if !save_all(mut app) { return false }
+    let query = PanelRequest { window: app.window, panel: .Workspace, command: .DropTransfer, target: space,
+                               text: data.clone(), ranges: [] }
+    let (ok, reply) = request(.Panel, app.shell.catalog.selected, .None, std.json.encode(query))
+    if ok { return true }
+    app.shell.message = if reply.is_empty() { "원본 항목이 바뀌었습니다. 다시 선택해 주세요." } else { move reply }
+    false
+}
+
 priv fn receiving_window_release(mut app: Editor, g: Hit, e: Event) -> bool needs { Store, GlyphMeasure } {
     let .Some(drop) = receiving_review(mut app, g, e) else {
         clear_list_drag(mut app)
@@ -166,11 +217,14 @@ priv fn receiving_window_release(mut app: Editor, g: Hit, e: Event) -> bool need
     let source = app.window
     let dest = app.shell.files.drag.destination
     let data = space_review(app, drop)
+    let confirm = needs_source_confirmation(app, dest)
+    let space = app.shell.files.drag.source_space
     clear_list_drag(mut app)
-    if !show_window(mut app, dest) { return true }
+    if confirm && !confirm_window_source(mut app, space, data) { return true }
+    if !enter_window(mut app, dest) { return true }
     let ok = space_panel(mut app, .DropTransfer, arg_value(drop.a), data)
     reflow(mut app)
-    if !show_window(mut app, source) { return false }
+    if !enter_window(mut app, source) { return false }
     if ok { app.window_target = dest }
     true
 }

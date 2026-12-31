@@ -10,6 +10,7 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             _ => .Invalid(raw)
         }
         .Poll => optional_flag(raw, .ClassicScroll)
+        .Refresh => optional_flag(raw, .Spaces)
         .Newline => optional_flag(raw, .ShiftReturn)
         .Tab => optional_flag(raw, .BackTab)
         .Autosave => optional_flag(raw, .BackgroundSave)
@@ -70,7 +71,8 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             5 => .ExpandAll
             _ => .Invalid(raw)
         }
-        .Find | .ReplaceInDocument | .ToggleDocumentReplace | .ReplaceDocumentMatch | .DocumentFindBackground =>
+        .ChooseOrganization | .SwitchOrganization => if raw == 0 { .Invalid(raw) } else { .Value(raw) }
+        .OrganizationMenu | .Find | .ReplaceInDocument | .ToggleDocumentReplace | .ReplaceDocumentMatch | .DocumentFindBackground =>
             if raw == 0 { .None } else { .Invalid(raw) }
         .FocusDocumentFind => match raw {
             0 => .FindField

@@ -1,0 +1,34 @@
+namespace deskui.hover_tests
+
+fn draw(s: deskui.HoverState, mut v: ui.View<deskui.HoverAction>) {
+    let root = v.open_col("root", ui.Box {})
+    deskui.hover_card(mut v, "profile", "Author", s, .Light, |event| event, .Dismiss) { mut v =>
+        v.button("follow", "Follow", .Dismiss)
+    }
+    v.end(move root)
+}
+
+fn update(mut s: deskui.HoverState, move msg: deskui.HoverAction,
+    move cmds: ui.Cmds<deskui.HoverAction>) -> ui.Cmds<deskui.HoverAction> {
+    s.apply(msg)
+    move cmds
+}
+
+test "deskui hover card stays open over interactive content and closes on exit" {
+    let w = ui.Scene.open<deskui.HoverAction>(32, 320.0, 320.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let s = deskui.HoverState {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Move { x: 160.0, y: 12.0 }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.visible()
+    let assert .Some(i) = w.slab.shown.find(ui.key("root").child("profile").child("card").child("follow"))
+    let r = w.slab.shown.presented[i]
+    let assert .Some(root) = w.slab.shown.find(ui.key("root").child("profile"))
+    assert w.slab.shown.presented[root].contains(r.x + 4.0, r.y + 4.0)
+    w.input_with(mut s, .Move { x: r.x + 4.0, y: r.y + 4.0 }, draw, update)
+    assert s.visible()
+    w.input_with(mut s, .Move { x: 20.0, y: 300.0 }, draw, update)
+    assert !s.visible()
+}

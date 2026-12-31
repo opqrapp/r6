@@ -1,0 +1,16 @@
+namespace deskui.toast_tests
+
+fn draw(action: bool, mut v: ui.View<deskui.ToastAction>) {
+    let notice = deskui.Toast { title: "Saved", action: if action { "Undo" } else { "" } }
+    deskui.toast(mut v, "toast", notice, .Light, |event| event)
+}
+
+test "deskui toast always has a dismiss button and only exposes an action when supplied" {
+    let sh = ui.FakeShell {}
+    for action in [true, false] {
+        let w = ui.Scene.open<deskui.ToastAction>(32, 360.0, 200.0)
+        let _ = w.step_with(action, mut sh, ui.OutlineText {}, draw)
+        assert w.a11y.node(ui.key("toast").child("dismiss")) is .Some
+        assert (w.a11y.node(ui.key("toast").child("action")) is .Some) == action
+    }
+}

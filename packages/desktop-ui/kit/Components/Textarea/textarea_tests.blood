@@ -1,0 +1,19 @@
+namespace deskui.textarea_tests
+
+test "textarea splits a Unicode selection joins and handles multiline paste" {
+    let state = deskui.TextareaState {}
+    let root = ui.key("notes")
+    state.lines[0].set("첫🍐끝")
+    state.lines[0].select(7, 3)
+    let id = state.apply(.{ root, line: 0, action: .Break })
+    assert id == .Some(root.index(1).child("line"))
+    assert state.value() == "첫\n끝"
+    let _ = state.apply(.{ root, line: 1, action: .Join })
+    assert state.value() == "첫끝" && state.lines[0].selection.caret == 3
+    let change = ui.FieldChange { operation: .Paste, selection: .{ anchor: 3, caret: 3 }, text: "\r\n두 번째\n" }
+    let _ = state.apply(.{ root, line: 0, action: .Edit { change: move change } })
+    assert state.value() == "첫\n두 번째\n끝"
+    state.read_only = true
+    assert state.apply(.{ root, line: 0, action: .Break }).is_none()
+    assert state.lines.len() == 3
+}

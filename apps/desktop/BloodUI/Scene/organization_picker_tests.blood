@@ -1,0 +1,279 @@
+namespace outline
+
+priv fn window_organization_app() -> Editor {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = window_organization_shell(9)
+    app.width = 1120.0
+    app.height = 744.0
+    app
+}
+
+priv fn organization_event(op: CommandOp, arg: CommandArg, x: f64, y: f64) -> Event {
+    Event { op, arg, a: if op == .MouseDown { 1 } else { 0 }, b: 0, c: 0, d: 0, x, y }
+}
+
+// A live search with a partial selection that every no-switch exit must keep.
+priv fn searching_organization_app() -> Editor {
+    let app = window_organization_app()
+    assert shell_command(mut app.shell, .Search, .None, .None)
+    app.shell.query = "한글"
+    app.docs[0].input = field_input("한글")
+    app.docs[0].input.saved.selection = Selection { span: Span { start: 1, len: 1 }, anchor: 1 }
+    app
+}
+
+priv fn kept_search(app: Editor) -> bool {
+    let at = app.docs[0].input.saved.selection
+    app.shell.field == .Search && app.shell.sidebar == 3 && app.shell.query == "한글" &&
+    at.span.start == 1 && at.span.len == 1 && app.shell.catalog.activeOrganization == 9
+}
+
+// Routes an event like hg_action: the dispatcher, then the menu's measured rows.
+priv fn organization_route(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    let ok = dispatch(mut app, e, "")
+    if app.shell.menu.mode != .Idle { prepare_pane_menu(mut app) }
+    ok
+}
+
+// A press and its release at the same point, as AppKit sends a click.
+priv fn organization_click(mut app: Editor, x: f64, y: f64) -> bool needs { Store, GlyphMeasure } {
+    let pressed = organization_route(mut app, organization_event(.MouseDown, .None, x, y))
+    organization_route(mut app, organization_event(.MouseUp, .None, x, y)) && pressed
+}
+
+priv fn click_organization_button(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let button = tree_row(frame, .OrganizationMenu, 0)
+    organization_click(mut app, button.x + button.w * 0.5, button.y + button.h * 0.5)
+}
+
+priv fn click_organization_row(mut app: Editor, index: u64) -> bool needs { Store, GlyphMeasure } {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let row = tree_row(frame, .PaneItem, index)
+    organization_click(mut app, row.x + 20.0, row.y + 20.0)
+}
+
+test "the window menu lists every organization in two lines and checks only the current one" {
+    let s = window_organization_shell(9)
+    assert toggle_organization_menu(mut s, 744.0)
+    let rows = s.menu.main.rows.clone()
+    assert s.menu.mode == .OrganizationMenu && rows.len() == 7
+    assert rows[0].op == .Idle && rows[0].title == "이 창의 조직" && rows[0].detail.is_empty()
+    assert s.menu.main.index == 2 && rows[2].a == .Value(9)
+    for i in 1..rows.len() {
+        assert rows[i].op == .ChooseOrganization && arg_value(rows[i].a) == s.catalog.organizationChoices[i - 1].id && rows[i].key.is_empty()
+        assert (rows[i].icon == "checkmark") == (i == 2)
+    }
+    assert rows[1].badge == "person.crop.circle" && rows[2].badge == "building.2"
+    assert rows[1].detail == "내 계정 · 워크스페이스 2" && rows[2].detail == "관리자 · 워크스페이스 2"
+    assert rows[3].title == "한빛" && rows[3].detail == "AB1203 · 멤버 · 워크스페이스 1"
+    assert rows[4].title == "한빛" && rows[4].detail == "CB52F1 · 멤버 · 워크스페이스 1"
+    assert rows[2].title == "내 회사" && rows[6].title == "새 팀"
+    assert rows[5].detail == "게스트 · 공유받은 항목만" && rows[6].detail == "관리자 · 비어 있음"
+    let frame = shell_frame(s, 1120.0, 744.0)
+    let first = tree_row(frame, .PaneItem, 1)
+    assert first.x == 93.0 && first.y == 66.0 && first.h == 40.0
+    assert tree_row(frame, .PaneItem, 2).y == 106.0 && tree_row(frame, .PaneItem, 6).y == 266.0
+    for h in frame.hits { assert h.op == .PaneItem }
+    let heading = for p in frame.parts {
+        if p.label == "이 창의 조직" { break !p.enabled && p.h == 22.0 }
+    } else { false }
+    let spoken = for p in frame.parts {
+        if p.op == .PaneItem && p.a == .Value(3) { break p.label == "한빛, AB1203 · 멤버 · 워크스페이스 1" }
+    } else { false }
+    assert heading && spoken && part_at(frame.parts, 700.0, 500.0).is_none()
+    let twin = tree_row(frame, .PaneItem, 3)
+    let current = tree_row(frame, .PaneItem, 2)
+    let top = false
+    let bottom = false
+    let badge = false
+    let checks = 0u64
+    for d in frame.draws {
+        if d.text == "한빛" && d.clip is .Some(c) && c.y == twin.y + 4.0 {
+            top = d.size == 13.0 && c.h == 17.0 && c.x == twin.x + PANE_BADGE_LEAD
+        }
+        if d.text == rows[3].detail && d.clip is .Some(c) {
+            bottom = d.size == 11.0 && c.y == twin.y + 21.0 && c.x == twin.x + PANE_BADGE_LEAD
+        }
+        if d.symbol == "building.2" && d.rect.y == twin.y + 12.0 { badge = d.rect.x == twin.x + PANE_ITEM_LEAD + 4.0 }
+        if d.symbol == "checkmark" && d.floating {
+            checks += 1
+            assert d.rect.x == current.x + 6.0 && d.rect.y == current.y + 13.0
+        }
+    }
+    assert top && bottom && badge && checks == 1
+    assert toggle_organization_menu(mut s, 744.0) && s.menu.mode == .Idle && s.catalog.activeOrganization == 9
+    s.catalog.activeOrganization = 0
+    assert toggle_organization_menu(mut s, 744.0) && s.menu.main.index == u64.MAX && s.menu.main.offset == 0
+    for row in s.menu.main.rows { assert row.icon.is_empty() }
+}
+
+test "arrows, hover and typing only highlight and Esc restores the keyboard opener" {
+    let app = window_organization_app()
+    assert toggle_organization_menu(mut app.shell, app.height)
+    app.shell.menu.opener = .Some(ControlStop { group: 1, op: .OrganizationMenu })
+    let down = organization_event(.VisualMove, .VisualDown, 0.0, 0.0)
+    assert navigate_pane_menu(mut app, down, "")
+    assert app.shell.menu.main.index == 3 && app.shell.catalog.activeOrganization == 9
+    let up = Event { arg: .VisualUp, ..down }
+    for _ in 0..3 { assert navigate_pane_menu(mut app, up, "") }
+    assert app.shell.menu.main.index == 6
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let row = tree_row(frame, .PaneItem, 4)
+    assert track_pane_menu(mut app, row.x + 8.0, row.y + 8.0, false)
+    assert app.shell.menu.main.index == 4 && app.shell.menu.mode == .OrganizationMenu
+    assert track_pane_menu(mut app, row.x + 8.0, 50.0, false)
+    assert app.shell.menu.main.index == u64.MAX
+    assert navigate_pane_menu(mut app, Event { op: .Insert, ..down }, "모")
+    assert app.shell.menu.main.index == 5 && app.shell.catalog.activeOrganization == 9
+    assert navigate_pane_menu(mut app, Event { op: .Cancel, ..down }, "")
+    assert app.shell.menu.mode == .Idle && app.shell.catalog.activeOrganization == 9
+    assert app.shell.controls.active && app.shell.controls.stop.op == .OrganizationMenu
+}
+
+test "a commit checks the live catalog and windows without choices keep the local title bar" {
+    let s = window_organization_shell(9)
+    for id in [21u64, 23, 24] { assert organization_rejection(s, id).is_empty() }
+    assert organization_rejection(s, 77) == "조직 목록이 바뀌었습니다. 다시 선택하세요."
+    assert !organization_rejection(s, 0).is_empty()
+    s.catalog.activeOrganization = 24
+    let form = WorkspaceForm { owners: [PanelRow { title: "새 팀", a: .Value(84), b: .Value(2) }], organization: 24 }
+    assert open_workspace_form(mut s, move form, 0)
+    assert overlay_mode(s) && !toggle_organization_menu(mut s, 744.0) && s.menu.mode == .Idle
+    let opened = window_organization_shell(9)
+    opened.file = true
+    assert !organization_rejection(opened, 21).is_empty() && !toggle_organization_menu(mut opened, 744.0)
+    let local = tree_shell_fixture()
+    assert !organization_rejection(local, 9).is_empty() && !toggle_organization_menu(mut local, 744.0)
+    let frame = shell_frame(local, 1120.0, 744.0)
+    for h in frame.hits { assert h.op != .OrganizationMenu }
+}
+
+test "a title bar click opens over a live search and every exit without a switch keeps its selection" {
+    provide { Store, GlyphMeasure } {
+        let app = searching_organization_app()
+        assert click_organization_button(mut app)
+        assert app.shell.menu.mode == .OrganizationMenu && app.shell.menu.opener.is_none() && kept_search(app)
+        // The checked row only closes the menu.
+        assert click_organization_row(mut app, 2)
+        assert app.shell.menu.mode == .Idle && kept_search(app) && !app.shell.controls.active
+        // An outside click is swallowed by the menu, and its release edits nothing.
+        assert click_organization_button(mut app)
+        assert organization_route(mut app, organization_event(.MouseDown, .None, 700.0, 500.0))
+        assert app.shell.menu.mode == .Idle && kept_search(app)
+        let _ = organization_route(mut app, organization_event(.MouseUp, .None, 700.0, 500.0))
+        assert app.shell.menu.mode == .Idle && kept_search(app) && !app.shell.controls.active
+        // A switch that cannot start leaves the window as it was.
+        assert click_organization_button(mut app)
+        app.panel_pending = true
+        assert !click_organization_row(mut app, 3)
+        assert app.shell.menu.mode == .Idle && kept_search(app) && !app.shell.controls.active
+        app.panel_pending = false
+        // Membership changed while the menu was open.
+        assert click_organization_button(mut app)
+        app.shell.catalog.organizationChoices[2].id = 77
+        assert !click_organization_row(mut app, 3)
+        assert app.shell.menu.mode == .Idle && kept_search(app) && !app.shell.controls.active
+        assert app.shell.message == "조직 목록이 바뀌었습니다. 다시 선택하세요."
+    }
+}
+
+priv fn opener_focused(app: Editor) -> bool {
+    app.shell.controls.active && app.shell.controls.stop.op == .OrganizationMenu && app.shell.controls.stop.group == 1
+}
+
+test "a keyboard opener regains focus after Esc, an outside click, the current row or a refused choice" {
+    provide { Store, GlyphMeasure } {
+        let app = searching_organization_app()
+        let press = organization_event(.ControlKey, .ControlActivate, 0.0, 0.0)
+        let enter = organization_event(.Newline, .None, 0.0, 0.0)
+        let outside = organization_event(.MouseDown, .None, 700.0, 500.0)
+        app.shell.controls.active = true
+        app.shell.controls.stop = ControlStop { group: 1, op: .OrganizationMenu }
+        // Return on the checked row, an outside click and its release, then Esc.
+        for step in [enter.clone(), outside.clone(), organization_event(.Cancel, .None, 0.0, 0.0)] {
+            assert organization_route(mut app, press)
+            assert app.shell.menu.mode == .OrganizationMenu && !app.shell.controls.active && kept_search(app)
+            assert app.shell.menu.opener is .Some(stop) && stop.op == .OrganizationMenu && stop.group == 1
+            assert organization_route(mut app, step)
+            if step.op == .MouseDown { let _ = organization_route(mut app, Event { op: .MouseUp, a: 0, ..outside }) }
+            assert app.shell.menu.mode == .Idle && kept_search(app) && opener_focused(app)
+        }
+        assert organization_route(mut app, press)
+        assert organization_route(mut app, organization_event(.VisualMove, .VisualDown, 0.0, 0.0))
+        assert app.shell.menu.main.index == 3
+        app.panel_pending = true
+        assert !organization_route(mut app, enter)
+        assert app.shell.menu.mode == .Idle && kept_search(app) && opener_focused(app)
+        app.panel_pending = false
+        // The window menu command closes the open menu like Esc.
+        assert organization_route(mut app, press) && app.shell.menu.mode == .OrganizationMenu
+        assert organization_route(mut app, organization_event(.OrganizationMenu, .None, 0.0, 0.0))
+        assert app.shell.menu.mode == .Idle && kept_search(app) && opener_focused(app)
+        assert organization_route(mut app, press) && app.shell.menu.mode == .OrganizationMenu
+        assert organization_command(mut app, .OrganizationMenu, 0) && app.shell.menu.mode == .Idle
+        assert kept_search(app) && opener_focused(app)
+    }
+}
+
+test "a current organization below the fold is revealed and scrolling and arrows use the two-line height" {
+    let app = window_organization_app()
+    app.height = 400.0
+    for i in 0..10u64 {
+        app.shell.catalog.organizationChoices.push(OrganizationChoice { id: 40 + i, title: "팀 $i", role: "member", count: 1 })
+    }
+    app.shell.catalog.activeOrganization = 49
+    assert toggle_organization_menu(mut app.shell, app.height)
+    let last = app.shell.menu.main.rows.len() - 1
+    let offset = app.shell.menu.main.offset
+    assert last == 16 && app.shell.menu.main.index == last && offset == 8
+    assert pane_list_end(app.shell.menu.main, app.height) == last + 1
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let bottom = tree_row(frame, .PaneItem, last)
+    assert bottom.h == 40.0 && bottom.y + bottom.h <= app.height - 8.0
+    let shown = 0u64
+    for h in frame.hits {
+        assert h.op == .PaneItem && arg_value(h.a) >= offset && arg_value(h.a) <= last && h.rect.h == 40.0
+        shown += 1
+    }
+    assert shown == last + 1 - offset
+    scroll_pane_list(mut app.shell.menu.main, 48.0, app.height)
+    assert app.shell.menu.main.offset == offset - 3 && app.shell.menu.main.index == u64.MAX
+    let down = organization_event(.VisualMove, .VisualDown, 0.0, 0.0)
+    assert navigate_pane_menu(mut app, down, "")
+    assert app.shell.menu.main.index == 1 && app.shell.menu.main.offset == 1
+    assert navigate_pane_menu(mut app, Event { arg: .VisualUp, ..down }, "")
+    assert app.shell.menu.main.index == last && app.shell.menu.main.offset == offset
+}
+
+test "long equal names keep their suffix on the second line and the measured menu fits both lines" {
+    provide { GlyphMeasure } {
+        let app = window_organization_app()
+        let long = "한빛 미디어 디자인 연구소 서울 본사 브랜드 경험 디자인 전략 기획실 제이팀"
+        app.shell.catalog.organizationChoices[2].title = "$long · AB1203"
+        app.shell.catalog.organizationChoices[3].title = "$long · CB52F1"
+        assert toggle_organization_menu(mut app.shell, app.height)
+        prepare_pane_menu(mut app)
+        let list = app.shell.menu.main.clone()
+        let row = list.rows[3].clone()
+        assert row.title == long && row.detail == "AB1203 · 멤버 · 워크스페이스 1"
+        assert row.visible.contains("…") && list.width == 410.0
+        let room = list.width - 10.0 - PANE_BADGE_LEAD - pane_item_trail(row)
+        assert GlyphMeasure.caption(std.bytes.of_str(row.visible), 13.0, 0) <= room
+        for i in 1..list.rows.len() {
+            let detail = GlyphMeasure.caption(std.bytes.of_str(list.rows[i].detail), 11.0, 0)
+            assert detail <= list.width - 10.0 - PANE_BADGE_LEAD - pane_item_trail(list.rows[i])
+        }
+        assert list.rows[1].visible == "개인"
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let r = tree_row(frame, .PaneItem, 3)
+        let name = false
+        let suffix = false
+        for d in frame.draws {
+            if d.text == row.visible && d.clip is .Some(c) && c.y == r.y + 4.0 { name = c.x == r.x + PANE_BADGE_LEAD }
+            if d.text == row.detail && d.clip is .Some(c) { suffix = c.y == r.y + 21.0 && c.x + c.w <= r.x + r.w }
+        }
+        assert name && suffix
+    }
+}

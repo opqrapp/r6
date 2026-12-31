@@ -29,7 +29,7 @@ test "settings arrow navigation reaches the last row in a short dock" {
     assert frame.panel_limits[6] > 0
     let keys: Vec<CommandArg> = [.ControlNext, .ControlPrevious]
     for key in keys {
-        for _ in 0..12 {
+        for _ in 0..settings_rows(s).len() {
             if scroll_settings_key(mut s, frame, key) { frame = shell_frame(s, 960.0, 320.0) }
             assert move_stop(mut s.controls, frame.parts, key)
             assert focus_index(frame.parts, s.controls.stop).is_some()

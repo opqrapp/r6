@@ -17,6 +17,7 @@ import (
 // in the public tree never expands into another user's private documents.
 type transferArchive struct {
 	Name     string           `json:"name"`
+	Archived string           `json:"archived"`
 	Saved    bool             `json:"isSaved"`
 	Location jsontext.Value   `json:"location"`
 	Comments []jsontext.Value `json:"comments"`
@@ -83,7 +84,7 @@ func (p *transferPlan) loadPrivate(ctx context.Context) error {
 			return transferBlock("transfer-published")
 		}
 		var archive transferArchive
-		if err := json.Unmarshal(raw, &archive, json.RejectUnknownMembers(true)); err != nil || !archive.Saved {
+		if err := json.Unmarshal(raw, &archive, json.RejectUnknownMembers(true)); err != nil || !archive.Saved || archive.Archived != "" {
 			return errInvalid
 		}
 		if p.Request.Move && len(archive.Comments) > 0 {

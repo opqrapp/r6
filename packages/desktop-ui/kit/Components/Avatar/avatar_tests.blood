@@ -1,0 +1,18 @@
+namespace deskui
+
+priv fn render_avatar(_state: u64, mut v: ui.View<u64>) {
+    v.col("wrapper", ui.Box.fill()) { mut v =>
+        avatar(mut v, "case", .{ name: "Dana", initials: "D", diameter: 42.0 }, .Dark)
+    }
+}
+
+test "deskui Avatar falls back to initials at the requested size" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_avatar)
+    let root = ui.key("wrapper").child("case")
+    assert w.slab.shown.find(root.child("initials")).is_some()
+    assert w.slab.shown.find(root.child("photo")).is_none()
+    let assert .Some(ix) = w.slab.shown.find(root)
+    assert w.slab.shown.presented[ix].w == 42.0
+}

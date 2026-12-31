@@ -1,0 +1,128 @@
+namespace deskui
+
+/// Draw a controlled select. Route the returned actions through SelectState.apply.
+pub fn select<Msg>(
+    mut v: ui.View<Msg>, key: str, placeholder: str,
+    items: [SelectItem], state: SelectState, theme: Theme, send: |SelectAction| -> Msg,
+) {
+    let p = theme.palette()
+    let mac = theme.is_mac()
+    let figma = theme.is_figma()
+    let enabled = select_step(items, .None, .Next) is .Some
+    let open = select_enabled(items, state.focused)
+    let index: Option<u64> = .None
+    for i in 0..items.len() {
+        if state.selected == .Some(items[i].key) { index = .Some(i) }
+    }
+    v.col(key, ui.Box { h: .Hug, gap: SPACE_XS }, |mut v| {
+        v.stack("field", ui.Box { h: theme.control_height(32.0) }, |mut v| {
+            let trigger = v.scope_id().child("trigger")
+            let face = ui.Style {
+                font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
+                pad: if figma {
+                    ui.Insets { right: SPACE_XL, ..theme.control_pad() }
+                } else if mac {
+                    ui.Insets { left: SPACE_SM, right: 28.0, top: SPACE_XS, bottom: SPACE_XS }
+                } else {
+                    ui.Insets { left: SPACE_MD, right: 30.0, top: 6.0, bottom: 6.0 }
+                }
+                radius: RADIUS_SM
+                bg: .Some(if figma { p.bg } else { p.surface })
+                hover_border: if figma && enabled && !open { .Some(p.border) } else { .None }
+                pressed_border: if figma && enabled { .Some(theme.focus_color()) } else { .None }
+                border_w: 1.0
+                border: .Some(if open { theme.focus_color() } else if figma { ui.Color.clear() } else { p.border })
+                color: .Some(if enabled && index is .Some { p.ink } else { p.muted })
+                focus_for: trigger
+                ..theme.control_shadow()
+            }
+            let st = v.style(if enabled { control_surface(mut v, "trigger", theme, face) } else { face })
+            if enabled {
+                if index is .Some(i) {
+                    v.button_box("trigger", items[i].label, .Fill, .Fill, st, send(.Toggle))
+                } else {
+                    v.button_box("trigger", placeholder, .Fill, .Fill, st, send(.Toggle))
+                }
+                v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+                v.on_input_masked(ui.InputMask.of(.Blur)) { move _ev => .Send(send(.Blur)) }
+                v.on_key(.Down, ui.Mods {}, send(.Move { step: .Next }))
+                v.on_key(.Up, ui.Mods {}, send(.Move { step: .Previous }))
+                if open && state.focused is .Some(k) {
+                    // Tab would otherwise enter the menu row that Blur immediately removes.
+                    v.on_key(.Tab, ui.Mods {}, send(.Cancel))
+                    v.on_key(.Escape, ui.Mods {}, send(.Cancel))
+                    v.on_key(.Enter, ui.Mods {}, send(.Choose { key: k }))
+                    v.on_key(.Space, ui.Mods {}, send(.Choose { key: k }))
+                }
+            } else {
+                if index is .Some(i) {
+                    v.text_box("trigger", items[i].label, .Fill, .Fill, st)
+                } else {
+                    v.text_box("trigger", placeholder, .Fill, .Fill, st)
+                }
+                v.describe(ui.DISABLED, "")
+            }
+            v.row("arrow", ui.Box { h: .Fill, align: .Center }, |mut v| {
+                v.decorative()
+                v.spacer("leading", .Fill, .Fill)
+                if mac {
+                    let badge = v.style(ui.Style {
+                        bg: .Some(if enabled { p.accent } else { p.muted }), radius: 5.0
+                    })
+                    v.row("mark", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: badge }, |mut v| {
+                        v.system_symbol("chevrons", "chevron.up.chevron.down", 20.0, 10.0, 2u8,
+                            .Color { color: p.on_accent })
+                    })
+                    v.spacer("trailing", .Fixed(3.0), .Fill)
+                } else {
+                    v.system_symbol("mark", if open { "chevron.up" } else { "chevron.down" },
+                        14.0, if figma { 9.0 } else { 11.0 }, 1u8, .Color { color: p.muted })
+                    v.spacer("trailing", .Fixed(if figma { SPACE_SM } else { SPACE_MD }), .Fill)
+                }
+            })
+        })
+        if open {
+            let compact = mac || figma
+            let menu = v.style(picker_style(theme, p, 12.0))
+            v.col("menu", ui.Box { h: .Hug, style: menu }, |mut v| {
+                for item in items {
+                    let k = item.key
+                    let chosen = state.selected == .Some(k)
+                    let active = state.focused == .Some(k)
+                    v.row_ix(k, ui.Box { h: .Fixed(if compact { 24.0 } else { 30.0 }) }, |mut v| {
+                        let ink = if item.disabled { p.muted } else if chosen { p.accent } else { p.ink }
+                        let row = v.style(ui.Style {
+                            font: ui.Font.sized(theme.control_type(), if chosen { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+                            color: .Some(if compact && active { p.on_accent } else { ink })
+                            bg: .Some(if !active { ui.Color.clear() } else if compact { p.accent } else { p.wash })
+                            hover_bg: .Some(if compact && active { p.accent } else { p.wash })
+                            pad: ui.Insets.xy(SPACE_SM, if compact { 3.0 } else { 5.0 })
+                            radius: RADIUS_SM
+                        })
+                        let flags = if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
+                        if item.disabled {
+                            v.text_box("item", item.label, .Fill, .Fill, row)
+                            v.describe(flags | ui.DISABLED, "")
+                        } else {
+                            v.button_box("item", item.label, .Fill, .Fill, row, send(.Choose { key: k }))
+                            v.describe(flags, "")
+                            v.on_key(.Escape, ui.Mods {}, send(.Cancel))
+                            v.on_drag(|ev| {
+                                match ev.kind {
+                                    .Start => .Some(send(.Press { key: k }))
+                                    .End => if ev.rect.contains(ev.x, ev.y) {
+                                        .Some(send(.Choose { key: k }))
+                                    } else {
+                                        .Some(send(.Cancel))
+                                    }
+                                    .Cancel => .Some(send(.Cancel))
+                                    .Move => .None
+                                }
+                            })
+                        }
+                    })
+                }
+            })
+        }
+    })
+}

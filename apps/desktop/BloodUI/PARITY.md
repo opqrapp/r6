@@ -47,7 +47,7 @@
 | 문서에서 찾기와 바꾸기 | ⌘F로 편집 중인 본문을 찾고 ⌥⌘F로 한 건씩 바꾼다. 별도 파일에서도 동작한다. | [입력과 이동](Scene/document_find_commands.blood) · [찾기 상자](Shell/document_find_frame.blood) · [검사](Scene/document_find_tests.blood) |
 | 검색 예시 열기 | 비동기화 개발 앱의 보기 메뉴에서 연다. 새 예제마다 별도 앱 프로세스와 전용 저장소를 쓰며 ‘회의록’과 ‘검색’ 결과로 시작한다. 저장된 조건과 최근 검색어도 함께 연다. | [별도 실행](Native/SearchExample.m) · [초기 검색](Scene/find_example.blood) · [검사](Search/search_store_tests.blood) |
 | 첨부와 이미지 편집 | 탐색기의 파일을 본문에 직접 첨부하거나 링크한다. 파일 교체 시 링크는 새 내용을 열고 직접 첨부한 사본은 유지한다. 이미지 너비를 끌어서 조절하며 같은 파일의 여러 위치 중 한 곳만 표시 이름, 너비와 설명을 변경한다. | [Blood 폼](Editor/attachment_form.blood) · [첨부 서비스 검사](Tests/Integration/attachment_display.blood) · [포인터 검사](Tests/InlinePictureDriver.m) |
-| 동기화와 공동 작업 | 동기화 프로필의 파일 메뉴에서 동기화 설정, 즉시 동기화, 일시 정지와 재개를 사용한다. ‘서버판 따로 가져오기’는 원본을 유지하고 새 위치에 비교용 사본을 연다. 공유, 게시, 토의와 조직은 보기 메뉴에 있다. | [서비스](Backend/service.blood) · [서버판 사본](Backend/library_worker.blood) · [접속자](Tests/presence_session_tests.blood) · [게시](Account/publication_tests.blood) · [공간 관리](Tests/Integration/workspace_roundtrip.blood) |
+| 동기화와 공동 작업 | 동기화 프로필의 파일 메뉴에서 동기화 설정, 즉시 동기화, 일시 정지와 재개를 사용한다. ‘서버판 따로 가져오기’는 원본을 유지하고 새 위치에 비교용 사본을 연다. 창 상단의 공유 옆이나 추가 → 작업 공간 → 웹 게시에서 일반 문서와 개인 탭 문서를 게시한다. 기본 기간은 7일이며 미리보기에 실패해도 기존 링크를 중단할 수 있다. | [서비스](Backend/service.blood) · [서버판 사본](Backend/library_worker.blood) · [접속자](Tests/presence_session_tests.blood) · [게시](Account/publication_tests.blood) · [개인 게시](Tests/Integration/private_publication_panel.blood) · [미리보기 실패](Tests/Integration/account_publication_failure.blood) · [공간 관리](Tests/Integration/workspace_roundtrip.blood) |
 
 ## main 화면을 맞춘 기준
 
@@ -57,7 +57,7 @@
 | --- | --- |
 | 본문과 탭 | 기본 본문 18pt, 상단 40pt, 사이드 패널 헤더 32pt, 한 줄 행 26pt, 두 줄 행 44pt, 검색 결과의 세 줄 행 62pt. 패널 제목은 13pt, 발췌는 12pt, 경로는 11pt로 표시한다. 본문에는 나눔스퀘어 네오, 컨트롤에는 시스템 서체를 사용한다. |
 | 명령 검색 | 폭 548pt, 결과 하나당 32pt, 최대 아홉 줄. 현재 문서와 양쪽 패널의 위치를 유지한다. |
-| 단축키 변경 | 검색창에서 ↓로 목록에 들어가 선택한 행에서 키를 기록한다. 새 조합은 직전 후보를 대체한다. Return으로 저장하고 Esc 한 번으로 취소한다. 창을 전환하면 기록이 멈춘다. 키를 바꿔도 기존 적용 조건은 유지된다. [입력 검사](Scene/shortcut_rows_tests.blood) |
+| 단축키 변경 | 하단 상태바의 키보드 아이콘으로 패널을 열고 닫는다. 아이콘이나 패널 제목을 끌어 왼쪽이나 오른쪽에 배치하거나 다른 패널과 위아래로 나눈다. 경계선을 끌어 너비와 분할 높이를 조절한다. 그룹은 24pt, 명령은 22pt 높이로 표시한다. 행 앞쪽의 변경을 누르거나 검색창에서 ↓로 선택하고 Return을 누르면 패널에서 본문 쪽으로 팝오버가 열려 키를 기록한다. 새 조합은 직전 후보를 대체한다. Return으로 저장하고 Esc 한 번으로 취소한다. 창을 전환하면 기록이 멈춘다. 키를 바꿔도 기존 적용 조건은 유지된다. [입력 검사](Scene/shortcut_rows_tests.blood) |
 | 입력 치환과 글꼴 | 각각 396×384pt, 292×168pt의 상세 창. 치환 규칙은 저장할 때 적용하며 본문 크기와 서체가 기본값일 때 초기화 버튼을 비활성화한다. |
 | 탐색기 이름 편집 | 28pt 임시 행과 24pt 입력칸에 확인과 취소 버튼을 배치한다. 메뉴와 단축키는 현재 선택을 따르고 빈 공간의 메뉴는 최상위에 만든다. 오류는 그 행에서 수정한다. [행 조작 검사](Shell/entry_name_tests.blood) |
 | 탭과 패널 | [팝업](Components/pane_popup.blood)에서 새 탭, 열린 탭, 더 보기, 탭 우클릭, 패널 재배치와 하위 메뉴를 표시한다. 방향키·Return으로 선택하고 Esc와 바깥 클릭으로 취소한다. [조작 검사](Shell/pane_menu_tests.blood) |

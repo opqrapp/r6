@@ -17,7 +17,7 @@ priv fn account_transfer_message(code: str) -> str {
     }
 }
 
-priv fn account_http_failure(status: i64, body: [u8]) -> Issue {
+priv fn account_http_failure(status: i64, body: [u8], archive: bool = false) -> Issue {
     if status == 401 { return account_authentication() }
     if status == 404 { return Issue { code: 404, message: "워크스페이스를 찾을 수 없거나 접근 권한이 없습니다." } }
     if status == 429 { return Issue { code: 429, message: "요청이 너무 많습니다. 잠시 후 다시 시도하세요." } }
@@ -35,6 +35,13 @@ priv fn account_http_failure(status: i64, body: [u8]) -> Issue {
             return Issue { code: status, message: "서버의 저장 공간이 부족합니다." }
         }
         if status == 409 {
+            if code == "archive-shared-private" { return Issue { code: status, message: "직접 공유에 연결된 개인 자료가 있습니다. 공유받은 사용자가 개인 자료를 옮긴 뒤 다시 시도하세요." } }
+            if code == "archive-private" { return Issue { code: status, message: "개인 자료가 남아 있습니다. 워크스페이스를 복원한 뒤 개인 문서를 옮겨 주세요." } }
+            if code == "archive-link-pending" { return Issue { code: status, message: "연결한 문서도 아카이브에 있습니다. 연결 대상을 먼저 복원하세요." } }
+            if code == "archive-name" { return Issue { code: status, message: "같은 이름이 있습니다. 새 이름을 입력하세요." } }
+            if code == "archive-parent" { return Issue { code: status, message: "복원할 컬렉션을 다시 선택하세요." } }
+            if code == "archive-referenced" { return Issue { code: status, message: "다른 문서에서 이 항목을 연결하고 있습니다. 연결을 해제한 뒤 다시 시도하세요." } }
+            if archive { return Issue { code: status, message: "대상이나 하위 자료가 바뀌었습니다. 다시 확인하세요." } }
             if code.starts_with("transfer-") { return Issue { code: status, message: account_transfer_message(code) } }
             return Issue { code: status, message: "요청한 워크스페이스의 등록 정보가 일치하지 않습니다." }
         }
@@ -57,7 +64,7 @@ priv fn account_http(api: AccountAPI, method: str, path: str, body: str,
         roles: path == "me" || path.starts_with("me?"), view: view.clone() ?? "", timeout: 20
     }
     let reply = http_send(request, std.bytes.of_str(body))?
-    if reply.status < 200 || reply.status > 299 { fail account_http_failure(reply.status, reply.body) }
+    if reply.status < 200 || reply.status > 299 { fail account_http_failure(reply.status, reply.body, path == "archive") }
     std.mem.take(mut reply.body)
 }
 

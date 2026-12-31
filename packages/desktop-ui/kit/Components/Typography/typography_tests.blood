@@ -1,0 +1,19 @@
+namespace deskui
+
+test "deskui Typography levels retain their visual order and code face" {
+    assert type_font(.H1).size_pt > type_font(.H2).size_pt
+    assert type_font(.H2).size_pt > type_font(.H3).size_pt
+    assert type_font(.H4).size_pt > type_font(.Body).size_pt
+    assert type_font(.Code).face == ui.FACE_MONO
+    assert type_font(.Body).line_height > type_font(.Body).size_pt
+}
+
+test "UI3 uses compact text without changing the default hierarchy" {
+    let theme = Theme.Figma { dark: true }
+    assert theme.font(.H1).size_pt > theme.font(.H2).size_pt
+    assert theme.font(.H3).size_pt > theme.font(.H4).size_pt
+    assert theme.font(.Body).size_pt == 12.0 && theme.font(.Body).line_height == 16.0
+    assert theme.font(.Code).face == ui.FACE_MONO
+    assert Theme.Light.font(.Body).size_pt == TYPE_BODY
+    assert Theme.MacOS { dark: false, accent: 0x007aff }.font(.H1).size_pt == type_font(.H1).size_pt
+}

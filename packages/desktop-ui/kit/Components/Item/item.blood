@@ -1,0 +1,20 @@
+namespace deskui
+
+pub fn item<Msg>(
+    mut v: ui.View<Msg>, key: str, title: str, description: str, theme: Theme,
+    media: |mut ui.View<Msg>| -> (), actions: |mut ui.View<Msg>| -> (),
+) {
+    let p = theme.palette()
+    let style = v.style(ui.Style {
+        bg: .Some(p.surface), border: .Some(p.border), border_w: 1.0
+        radius: RADIUS_MD, pad: ui.Insets.all(SPACE_MD)
+    })
+    v.row(key, ui.Box { style, align: .Center, gap: SPACE_MD }) { mut v =>
+        media(mut v)
+        v.col("content", ui.Box.col(SPACE_XS)) { mut v =>
+            typography(mut v, "title", title, .H4, theme)
+            if !description.is_empty() { typography(mut v, "description", description, .Muted, theme) }
+        }
+        actions(mut v)
+    }
+}

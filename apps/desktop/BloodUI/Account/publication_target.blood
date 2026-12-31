@@ -1,0 +1,72 @@
+namespace outline
+
+@derive(Eq)
+priv struct PublicationTarget {
+    item: WorkspaceEntry
+    binding: SyncBinding
+    store: str
+    location: str
+}
+
+priv fn publication_group(b: Backend, space: Workspace, doc: u64) -> AccountOrganization fails { Issue } {
+    if b.offline || b.api.user.is_empty() || b.api.user != b.profile.user { fail account_authentication() }
+    if b.active != space.key || space_for(b, doc) != space.key || space.recovery || space.local_only ||
+       space.server != b.api.server || space.remote.is_empty() || !space.grant.is_empty() ||
+       !space.organize || !space.writable {
+        fail Issue { message: "동기화된 작업 공간에서 게시 관리 권한을 확인하세요." }
+    }
+    let .Some(group) = managed_organization(b.profile, space.org) else {
+        fail Issue { message: "조직 관리자만 웹 게시를 관리할 수 있습니다." }
+    }
+    group
+}
+
+priv fn publication_target(b: Backend, space: Workspace, doc: u64)
+        -> PublicationTarget needs { SQLite, Disk } fails { Issue } {
+    let group = publication_group(b, space, doc)?
+    check_copy(space, b.api.user)?
+    let .Some(binding) = sync_binding(space.db)? else { fail publication_pending() }
+    let entries = workspace_index(db_explorer_entries(space)?)
+    let .Some(item) = entries.lookup(uuid_for(b, doc)) else { fail invalid_entry() }
+    if item.kind != "document" || !is_uuid(item.id) || item.draft { fail invalid_entry() }
+    let store = repository_for(space, item)?
+    let location = "${organization_title(b.profile, group)} › ${space.name}"
+    if item.personal {
+        if space.org != b.profile.personal || store.root != personal_path(space, binding) ||
+           db_workspace_id(store.db)? != store.id || db_binding(store.db)?.is_some() ||
+           !saved_documents(store.db)?.contains(item.id) {
+            fail Issue { message: "개인 조직에 직접 저장한 개인 탭 문서만 게시할 수 있습니다." }
+        }
+        // The explorer may add a suffix to avoid a collision with an ordinary document.
+        item.name = db_one(store.db, "SELECT name FROM entries WHERE id=?", [.Some(item.id.clone())])?.string(0)?
+        location.push(" › 개인 탭")
+    }
+    let folders = Vec.new<str>()
+    let parent = item.parent.clone()
+    while parent is .Some(id) {
+        if folders.len() >= entries.len() { fail corrupt_data() }
+        let .Some(folder) = entries.get_view(id) else { fail corrupt_data() }
+        if folder.kind != "folder" { fail corrupt_data() }
+        folders.push(folder.name.clone())
+        parent = folder.parent.clone()
+    }
+    for i in 0..folders.len() { location.push(" › ${folders[folders.len() - i - 1]}") }
+    PublicationTarget { item, binding, store: store.id.clone(), location }
+}
+
+// The outbox tracks ordinary edits. A personal upload has its own local/remote
+// revision pair and an outstanding receipt until the server acknowledges it.
+priv fn publication_revision(b: Backend, space: Workspace, doc: u64, item: WorkspaceEntry)
+        -> str needs { SQLite } fails { Issue } {
+    let .Some(cached) = b.documents.get_view(doc) else { return "" }
+    if b.paused || b.saving == doc || cached.revision != item.revision { return "" }
+    if item.personal {
+        let version = private_version(personal_store(space)?.db, item.id)?
+        if version.local != item.revision || version.remote <= 0 || version.sent.is_some() ||
+           !version.pending.is_empty() { return "" }
+        return "${version.remote}"
+    }
+    let sql = "SELECT EXISTS(SELECT 1 FROM sync_pending WHERE entry=?)"
+    if db_one(space.db, sql, [.Some(item.id.clone())])?.number(0)? != 0 { return "" }
+    sync_version(space.db, item.id)? ?? ""
+}

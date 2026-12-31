@@ -1,0 +1,10 @@
+namespace deskui.form_tests
+
+test "form only accepts a valid submission once until edited" {
+    let status = deskui.FormStatus.Editing
+    assert !status.submit(false) && status == .Invalid
+    assert status.submit(true) && status == .Submitted
+    assert !status.submit(true) && status == .Submitted
+    status = .Editing
+    assert status.submit(true)
+}

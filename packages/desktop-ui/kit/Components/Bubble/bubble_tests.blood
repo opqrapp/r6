@@ -1,0 +1,34 @@
+namespace deskui
+
+priv fn render_bubble(_state: u64, mut v: ui.View<u64>) {
+    bubble(mut v, "case", "좋아요", .{ side: .Outgoing, joined: true }, .Light) { mut v =>
+        button(mut v, "like", "♥", .{}, .Light, 1u64)
+    }
+}
+
+test "deskui Bubble aligns outgoing reactions at the trailing edge" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_bubble)
+    let root = ui.key("case")
+    let assert .Some(ix) = w.slab.shown.find(root.child("surface"))
+    assert w.slab.shown.presented[ix].right() == 320.0
+    assert w.slab.shown.find(root.child("surface").child("like")).is_some()
+}
+
+priv fn render_long_reply(_state: u64, mut v: ui.View<u64>) {
+    let reply = "Please send the meeting notes when you have a moment. Then we can confirm the next review date."
+    v.col("root", ui.Box.fill()) { mut v =>
+        bubble(mut v, "reply", reply, .{ side: .Outgoing }, .Light) { mut _v => }
+    }
+}
+
+test "deskui Bubble wraps a long reply in a narrow conversation" {
+    let w = ui.Scene.open<u64>(32, 200.0, 300.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_long_reply)
+    let text = ui.key("root").child("reply").child("surface").child("body")
+    let assert .Some(ix) = w.slab.shown.find(text)
+    let frame = w.slab.shown.presented[ix]
+    assert frame.x >= 0.0 && frame.right() <= 200.0 && frame.h > 36.0
+}

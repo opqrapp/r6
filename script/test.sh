@@ -19,6 +19,7 @@ if [[ " $* " == *" --sync "* ]]; then
   python3 apps/server/deploy/test-handoff.py .build/r6-sync-server
 fi
 ./script/performance/macpages/check.sh
+./packages/desktop-ui/build.sh --test
 ./script/build_core.sh --test
 ./apps/desktop/BloodUI/build.sh --test
 ./apps/desktop/BloodUI/build.sh --checks

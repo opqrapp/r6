@@ -1,0 +1,81 @@
+namespace deskui
+
+/// Opaque sRGB colors packed as 0xRRGGBB.
+@derive(Copy, Eq)
+pub struct PackedPalette {
+    pub bg: u32
+    pub surface: u32
+    pub ink: u32
+    pub muted: u32
+    pub border: u32
+    pub accent: u32
+    pub wash: u32
+    pub on_accent: u32
+    pub control_mark: u32
+    pub danger: u32
+    pub ok: u32
+    pub warn: u32
+}
+
+pub fn packed_palette(style: ThemeStyle, dark: bool, system_accent: u32) -> PackedPalette {
+    match style {
+        .MacOS => mac_palette(dark, system_accent)
+        .Figma => figma_palette(dark)
+        .Desk => if dark { desk_dark() } else { desk_light() }
+    }
+}
+
+priv fn desk_light() -> PackedPalette {
+    PackedPalette {
+        bg: 0xf5f7fa
+        surface: 0xffffff
+        ink: 0x182231
+        muted: 0x536276
+        border: 0xd6dde7
+        accent: 0x2155ce
+        wash: 0xe8efff
+        on_accent: 0xffffff
+        control_mark: 0xffffff
+        danger: 0xb32635
+        ok: 0x116643
+        warn: 0x854700
+    }
+}
+
+priv fn desk_dark() -> PackedPalette {
+    PackedPalette {
+        bg: 0x12161e
+        surface: 0x1d2430
+        ink: 0xf0f4fa
+        muted: 0xabb9cd
+        border: 0x394658
+        accent: 0x90b5ff
+        wash: 0x263b60
+        on_accent: 0x101e38
+        control_mark: 0x101e38
+        danger: 0xff9a9f
+        ok: 0x75d9a9
+        warn: 0xffc578
+    }
+}
+
+// UI3 uses neutral panels, recessed fields, blue selection and purple components.
+// Separate the focus stroke from text and button fills for small-label contrast.
+priv fn figma_palette(dark: bool) -> PackedPalette {
+    PackedPalette {
+        bg: if dark { 0x383838 } else { 0xf5f5f5 }
+        surface: if dark { 0x2c2c2c } else { 0xffffff }
+        ink: if dark { 0xffffff } else { 0x1e1e1e }
+        muted: if dark { 0xbdbdbd } else { 0x666666 }
+        border: if dark { 0x484848 } else { 0xe6e6e6 }
+        accent: if dark { 0x74c3ff } else { 0x0069c2 }
+        wash: if dark { 0x183b55 } else { 0xe5f4ff }
+        on_accent: if dark { 0x101c26 } else { 0xffffff }
+        control_mark: 0xffffff
+        danger: if dark { 0xff9c8e } else { 0xb52b14 }
+        ok: if dark { 0x79d7ae } else { 0x00724d }
+        warn: if dark { 0xffcd80 } else { 0x935600 }
+    }
+}
+
+pub const FIGMA_FOCUS: u32 = 0x0d99ff

@@ -155,11 +155,13 @@ static NSString *plain(id value) {
     uint64_t handle = self.handle;
     if (!handle) return NO;
     [self syncAppearance:handle];
+    [self advanceMotion];
     self.layer.contentsScale = self.window.backingScaleFactor;
     __block BOOL ok;
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
         ok = hg_render(self.handle, (uintptr_t)(__bridge void *)self->_canvas);
     }];
+    [self scheduleMotion];
     return ok;
 }
 
@@ -296,21 +298,20 @@ static NSString *plain(id value) {
     BOOL enter = event.keyCode == 36 || event.keyCode == 76;
     if (enter || event.keyCode == 48 || event.keyCode == 53 || event.keyCode == 125 || event.keyCode == 126) {
         HGAction field = hg_query(self.handle, HGField);
-        if (field == HGFind || field == HGReplaceInDocument) {
-            if (self.hasMarkedText) {
-                // The IME can commit and forward a selector in the same key event.
-                _findCompositionKey = YES;
-                [self interpretKeyEvents:@[event]];
-                _findCompositionKey = NO;
-                return;
-            }
-            if (enter) {
-                if (field == HGReplaceInDocument && event.isARepeat) return;
-                if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return;
-                BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
-                [self send:(HGEvent){.op = HGNewline, .a = shift ? HGShiftReturn : HGPlainReturn} text:nil];
-                return;
-            }
+        BOOL documentFind = field == HGFind || field == HGReplaceInDocument;
+        if ((documentFind || field == HGFilterShortcuts) && self.hasMarkedText) {
+            // The IME can commit and forward a selector in the same key event.
+            _findCompositionKey = YES;
+            [self interpretKeyEvents:@[event]];
+            _findCompositionKey = NO;
+            return;
+        }
+        if (enter && documentFind) {
+            if (field == HGReplaceInDocument && event.isARepeat) return;
+            if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return;
+            BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+            [self send:(HGEvent){.op = HGNewline, .a = shift ? HGShiftReturn : HGPlainReturn} text:nil];
+            return;
         }
     }
     if (_tabDrag && event.keyCode == 53) {

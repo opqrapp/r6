@@ -8,15 +8,24 @@ priv fn row_grip(line: Fragment, focus: u64, x: f64, y: f64) -> u64 {
     if !line.first { return 0 }
     let left = line.gutter.left
     let top = line.y + line.h * 0.5 - 11.0
-    if (line.style == 9 || line.style == 10) &&
-       contains_point(area(left - 2.0, top, 22.0, 22.0), x, y) { return CHECKBOX_GRIP }
     let focused = line.row.id == focus
-    let disclosure = line.gutter.expanded || line.row.folded
-    if focused && !disclosure { return 0 }
-    let extra = if disclosure { 10.0 } else { 0.0 }
-    if !contains_point(area(left - 29.0 - extra, top, 22.0 + extra, 22.0), x, y) { return 0 }
-    if disclosure && (focused || x < left - 27.0) { return DISCLOSURE_GRIP }
-    BULLET_GRIP
+    let targets = Vec.with_capacity<Box>(3)
+    let grips = Vec.with_capacity<u64>(3)
+    if !focused {
+        targets.push(area(left - 29.0, top, 22.0, 22.0))
+        grips.push(BULLET_GRIP)
+    }
+    if line.gutter.expanded || line.row.folded {
+        // Disclosure wins the two-point overlap and owns a focused root's whole handle.
+        targets.push(area(left - 39.0, top, if focused { 32.0 } else { 12.0 }, 22.0))
+        grips.push(DISCLOSURE_GRIP)
+    }
+    if line.style == 9 || line.style == 10 {
+        targets.push(area(left - 2.0, top, 22.0, 22.0))
+        grips.push(CHECKBOX_GRIP)
+    }
+    let .Some(index) = view_pick_index(targets, x, y) else { return 0 }
+    grips[index]
 }
 
 priv fn hover_grip(app: Editor, x: f64, y: f64) -> u64 {
@@ -39,7 +48,7 @@ priv fn shell_pointer_cursor(app: Editor, x: f64, y: f64) -> u64 {
         if grip_pane(g) && app.side_drag { return 8 }
     }
     let .Some(hit) = app.shell.pointer.target else { return 0 }
-    if !within(hit.rect, x, y) { return 0 }
+    if !view_contains(hit.rect, x, y) { return 0 }
     if space_menu_button(hit.op) || is_disclosure_command(hit.op) { return 1 }
     match hit.op {
         .OpenDocument | .ToggleCollection | .NewCollection | .OpenFile | .FindResult | .RecallSearch | .OpenBranchPin | .OpenPin | .SpaceGroup | .SpaceHeader | .PreviewCollection | .PreviewDocument | .PreviewFile | .RetrySpace | .OpenSpace | .SpaceNewDocument | .SpaceNewCollection => 1
@@ -60,13 +69,16 @@ priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
     }
     if app.resizing.is_some() { return 2 }
     if app.dragging { return 0 }
+    if app.grip is .Some(g) && g.op == .ShortcutThumb { return shell_pointer_cursor(app, x, y) }
+    if inside_shortcut_popup(app, x, y) { return 0 }
     let chrome = shell_pointer_cursor(app, x, y)
     if chrome != 0 { return chrome }
     if format_hit(app, x, y).is_some() { return 1 }
+    if page_hit(app, x, y).is_some() { return 1 }
     if thumb_target(app, x, y).is_some() { return 7 }
     if app.active == 0 || app.layout.lines.is_empty() || !inside(app, x, y) { return 0 }
     if image_tools(app) is .Some(tools) {
-        if contains_point(tools.toolbar, x, y) { return 1 }
+        if image_tool_at(tools, x, y).is_some() { return 1 }
     }
     let px = x - app.bounds.x
     let py = y - app.bounds.y + app.scroll
@@ -75,24 +87,20 @@ priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
     if grip != 0 && (grip != CHECKBOX_GRIP || app.writable) { return 1 }
     if app.docs[app.active].input.mark.is_some() { return 0 }
     if !line.header.is_empty() && py < line.y {
-        if contains_point(code_copy_box(line.x, line.y, app.bounds.w), px, py) ||
-           (app.writable && contains_point(code_language_box(line, line.y, app.bounds.w), px, py)) { return 1 }
+        if code_tool_at(line, app.bounds.w, px, py, app.writable).is_some() { return 1 }
     }
     if !link_button_hit(line, px, py).is_empty() { return 1 }
     if py < line.y || py >= line.y + line.h { return 0 }
     if command && !link_hit(line, px).is_empty() { return 1 }
     for label in line.labels {
-        let left = line.x + line.positions[label.at]
-        let right = line.x + line.positions[label.at + 1]
-        if px < left || px >= right { continue }
-        if label.kind == 1 { return 1 }
-        let .Some(image) = label.image else { continue }
-        let (_, height) = picture_size(image, right - left)
-        let bottom = line.y + line.h
-        if py < bottom - height - 24.0 { continue }
-        let box = image_grip(app, right, bottom - height - 24.0, height)
-        if right - left >= 48.0 && contains_point(box, px, py) { return 2 }
-        return 1
+        if label.kind == 1 {
+            let left = line.x + line.positions[label.at]
+            let right = line.x + line.positions[label.at + 1]
+            if px >= left && px < right { return 1 }
+        }
+        if image_region_at(app, line, label, px, py) is .Some(picked) {
+            return if picked == .Grip { 2 } else { 1 }
+        }
     }
     0
 }
@@ -100,24 +108,6 @@ priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
 @export("hg_editor_cursor")
 pub fn editor_cursor(h: u64, x: f64, y: f64, command: bool) -> u64 {
     std.hot.try_with_box<Editor, u64>(h) { app => pointer_cursor(app, x, y, command) } ?? 0
-}
-
-priv fn page_button(app: Editor) -> Option<Box> {
-    if app.active == 0 || !app.writable || !app.focused || app.layout.lines.is_empty() { return .None }
-    let span = slash_span(app.docs[app.active].input)?
-    let caret = caret_box(app.layout, span.start)
-    let bounds = app.bounds
-    let y = bounds.y + caret.y - app.scroll
-    if y + caret.h <= bounds.y || y >= bounds.y + bounds.h { return .None }
-    let x = std.f64.max(4.0, std.f64.min(caret.x, bounds.w - 182.0))
-    let top = if y + caret.h + 40.0 < bounds.y + bounds.h { y + caret.h + 3.0 }
-              else { std.f64.max(bounds.y, y - 38.0) }
-    .Some(area(bounds.x + x, top, 178.0, 34.0))
-}
-
-priv fn page_button_hit(app: Editor, e: Event) -> bool {
-    let .Some(rect) = page_button(app) else { return false }
-    contains_point(rect, e.x, e.y)
 }
 
 priv fn draw_editor_overlay(mut out: Vec<Draw>, app: Editor) {
@@ -137,18 +127,4 @@ priv fn draw_editor_overlay(mut out: Vec<Draw>, app: Editor) {
     draw_hidden_hint(mut out, app)
     if app.shell.file { return }
     draw_image_tools(mut out, app)
-    let .Some(rect) = page_button(app) else { return }
-    out.push(Draw { rect, color: BORDER, radius: 8.0, clip: .Some(app.bounds) })
-    out.push(Draw {
-        rect: area(rect.x + 1.0, rect.y + 1.0, rect.w - 2.0, rect.h - 2.0),
-        radius: 7.0, color: ACTIVE_TAB, clip: .Some(app.bounds)
-    })
-    out.push(Draw {
-        rect: area(rect.x + 12.0, rect.y + 22.0, 92.0, 0.0),
-        color: ACCENT, text: "새 페이지", size: 14.0, face: 1, clip: .Some(app.bounds)
-    })
-    out.push(Draw {
-        rect: area(rect.x + 100.0, rect.y + 22.0, 74.0, 0.0),
-        color: SECONDARY, text: "/page ↩", size: 13.0, face: 4, clip: .Some(app.bounds)
-    })
 }

@@ -1,0 +1,121 @@
+namespace gallery
+
+fn display_summary(page: Page) -> str {
+    match page {
+        .Alert => "중요한 상태와 사용자가 취할 수 있는 조치를 안내합니다."
+        .AspectRatio => "너비와 가로세로 비율로 콘텐츠 높이를 계산합니다."
+        .Attachment => "파일의 이름, 크기, 업로드 상태와 동작을 한 줄에 모읍니다."
+        .Avatar => "프로필 사진을 보여 주고 사진이 없으면 이니셜로 대체합니다."
+        .Bubble => "대화 내용을 말풍선에 담고 반응이나 추가 동작을 붙입니다."
+        .Card => "관련 있는 정보와 동작을 같은 영역에 묶습니다."
+        .Direction => "하위 요소의 읽기 방향과 정렬을 한 번에 전환합니다."
+        .Empty => "목록이 비어 있는 이유와 첫 동작을 안내합니다."
+        .Item => "목록 한 행에 미디어와 설명, 동작을 함께 배치합니다."
+        .Kbd => "키보드 단축키를 키캡 모양으로 표시합니다."
+        .Marker => "대화 사이에 날짜, 진행 상태나 시스템 안내를 표시합니다."
+        .Message => "보낸 사람, 본문과 전송 상태를 대화 단위로 묶습니다."
+        .Progress => "작업이 얼마나 진행됐는지 막대로 표시합니다."
+        .Separator => "가로선이나 세로선으로 콘텐츠를 구분합니다."
+        .Skeleton => "불러올 내용의 크기에 맞춰 자리를 미리 잡습니다."
+        .Spinner => "완료 시점을 알 수 없는 작업의 진행 상태를 표시합니다."
+        .Typography => "제목과 본문, 인용문에 일관된 서식을 적용합니다."
+        _ => ""
+    }
+}
+
+fn display_sample(page: Page) -> str {
+    match page {
+        .Alert => "deskui.alert(mut v, \"retry\", \"저장 실패\",\n    \"남은 공간을 확인하세요.\", .Destructive, theme)"
+        .AspectRatio => "deskui.aspect_ratio(mut v, \"photo\", 240.0, 1.5) { mut v =>\n    v.image(\"cover\", .{ w: 240.0, h: 160.0 }, image)\n}"
+        .Attachment => "deskui.attachment(mut v, \"file\", .{\n    name: \"노트.pdf\", metadata: \"PDF · 820 KB\"\n}, theme) { mut v =>\n    deskui.button(mut v, \"remove\", \"제거\", .{}, theme, .Remove)\n}"
+        .Avatar => "deskui.avatar(mut v, \"me\", .{\n    name: \"안시온\", initials: \"시온\", diameter: 36.0\n}, theme)"
+        .Bubble => "deskui.bubble(mut v, \"reply\", \"좋아요.\", .{\n    side: .Outgoing, tone: .Accent\n}, theme) { mut _v => }"
+        .Card => "deskui.card(mut v, \"book\", theme) { mut v =>\n    deskui.card_header(mut v, \"head\", \"산책\", \"사진 8장\", theme)\n}"
+        .Direction => "deskui.direction(mut v, \"rtl\", .RightToLeft) { mut v =>\n    deskui.typography(mut v, \"text\", \"مرحبا\", .Body, theme)\n}"
+        .Empty => "deskui.empty(mut v, \"notes\", .{ title: \"노트가 없습니다\" },\n    theme) { mut v =>\n    deskui.button(mut v, \"new\", \"만들기\", .{}, theme, .New)\n}"
+        .Item => "deskui.item(mut v, \"row\", \"뉴스레터\", \"격주 발행\", theme,\n    |mut _v| {}, |mut a| deskui.button(mut a, \"join\",\n        \"구독\", .{}, theme, .Subscribe))"
+        .Kbd => "deskui.kbd(mut v, \"cmd\", \"⌘\", \"Command\", theme)"
+        .Marker => "deskui.marker(mut v, \"date\", \"오늘\", .Divider, theme)"
+        .Message => "deskui.message(mut v, \"post\", .{ author: \"시온\" }, theme) {\n    mut v => deskui.typography(mut v, \"body\", \"안녕!\",\n        .Body, theme)\n}"
+        .Progress => "deskui.progress(mut v, \"bar\", \"전송\", 0.4, 300.0, theme)"
+        .Separator => "deskui.separator(mut v, \"line\", .Horizontal, theme)"
+        .Skeleton => "deskui.skeleton(mut v, \"face\", .{ w: 40.0, h: 40.0 },\n    .Circle, phase, theme)"
+        .Spinner => "deskui.spinner(mut v, \"loading\", \"불러오는 중\", 32.0,\n    phase, theme)"
+        .Typography => "deskui.typography(mut v, \"headline\", \"한강을 따라\",\n    .H2, theme)"
+        _ => ""
+    }
+}
+
+fn display_properties(mut v: ui.View<Msg>, page: Page, p: deskui.Palette) {
+    match page {
+        .Alert => {
+            property(mut v, "tone", "AlertTone", "Info, Success, Warning, Destructive", p)
+            property(mut v, "detail", "str", "사용자가 할 수 있는 조치를 함께 알려 줍니다.", p)
+        }
+        .AspectRatio => {
+            property(mut v, "width", "f32", "프레임 너비를 포인트 단위로 전달합니다.", p)
+            property(mut v, "ratio", "f32", "너비를 높이로 나눈 양수입니다.", p)
+        }
+        .Attachment => {
+            property(mut v, "preview", "ui.ImageId", "이미지가 없을 때 문서 아이콘을 씁니다.", p)
+            property(mut v, "status", "UploadStatus", "Ready, Uploading, Failed 상태를 표시합니다.", p)
+        }
+        .Avatar => {
+            property(mut v, "image", "ui.ImageId", "앱이 등록한 이미지입니다.", p)
+            property(mut v, "initials", "str", "빈 문자열이면 사람 아이콘을 사용합니다.", p)
+        }
+        .Bubble => {
+            property(mut v, "side", "MessageSide", "보낸 글은 끝, 받은 글은 시작에 정렬합니다.", p)
+            property(mut v, "tone", "BubbleTone", "Default, Outline, Accent를 지원합니다.", p)
+        }
+        .Card => {
+            property(mut v, "body", "View → ()", "헤더, 본문, 푸터를 자유롭게 조합합니다.", p)
+            property(mut v, "subtitle", "str", "헤더의 부연 설명을 비우면 제목만 보입니다.", p)
+        }
+        .Direction => {
+            property(mut v, "flow", "ui.Direction", "LeftToRight, RightToLeft, Inherit", p)
+            property(mut v, "body", "View → ()", "내부에서 v.rtl()로 유효한 방향을 확인합니다.", p)
+        }
+        .Empty => {
+            property(mut v, "icon", "str", "비어 있으면 아이콘을 생략합니다.", p)
+            property(mut v, "actions", "View → ()", "빈 상태에서 실행할 작업을 배치합니다.", p)
+        }
+        .Item => {
+            property(mut v, "media", "View → ()", "왼쪽에 사진이나 아이콘을 그립니다.", p)
+            property(mut v, "actions", "View → ()", "오른쪽에 독립적인 조작을 배치합니다.", p)
+        }
+        .Kbd => {
+            property(mut v, "glyph", "str", "화면에 표시할 키 기호입니다.", p)
+            property(mut v, "spoken", "str", "화면 읽기 프로그램이 읽을 키 이름입니다.", p)
+        }
+        .Marker => {
+            property(mut v, "kind", "MarkerKind", "Status, Note, Bordered, Divider", p)
+            property(mut v, "text", "str", "내용을 짧은 한 줄로 작성합니다.", p)
+        }
+        .Message => {
+            property(mut v, "avatar", "Option<AvatarSpec>", "보낸 쪽에 따라 좌우에 표시합니다.", p)
+            property(mut v, "footer", "str", "시간이나 전송 결과를 본문 아래에 둡니다.", p)
+        }
+        .Progress => {
+            property(mut v, "fraction", "f32", "0부터 1까지의 진행률입니다.", p)
+            property(mut v, "width", "f32", "막대 전체 너비를 지정합니다.", p)
+        }
+        .Separator => {
+            property(mut v, "axis", "SeparatorAxis", "Horizontal은 가로, Vertical은 세로입니다.", p)
+            property(mut v, "theme", "Theme", "테마에 맞는 경계선 색을 사용합니다.", p)
+        }
+        .Skeleton => {
+            property(mut v, "shape", "SkeletonShape", "Line, Panel, Circle을 지원합니다.", p)
+            property(mut v, "phase", "f32", "한 주기 동안 0에서 1로 바꿉니다.", p)
+        }
+        .Spinner => {
+            property(mut v, "phase", "f32", "한 바퀴를 0부터 1까지 표현합니다.", p)
+            property(mut v, "label", "str", "생략하면 장식용으로 처리합니다.", p)
+        }
+        .Typography => {
+            property(mut v, "role", "TypeRole", "H1–H4, Lead, Body, Small, Muted, Quote, Code", p)
+            property(mut v, "text", "str", "부모의 폭에 맞춰 본문을 표시합니다.", p)
+        }
+        _ => {}
+    }
+}

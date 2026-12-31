@@ -1,0 +1,94 @@
+namespace outline
+
+priv fn presented_menu(mut scene: ui.Scene<u64>, mut s: Shell, now: u64) {
+    let f = control_frame(s)
+    draw_pane_menu(mut f, s, 640.0, 480.0)
+    let content = prepare_content(s, move f.draws, move f.parts)
+    step_desktop(mut scene, mut content, s.pointer, 640.0, 480.0, now, .Full)
+    let layers = desktop_layers(content.commands, scene.slab.v.decl)
+    let projection = PopupProjection {}
+    for i in 0..layers.len() {
+        let _ = layer_offset(mut projection, scene.slab, layers[i], content.commands[i])
+    }
+    s.popovers = std.mem.take(mut projection.positions)
+}
+
+test "presented menu edges route hover, press, release and accessibility across independent submenu motion" {
+    let s = shell_fixture()
+    s.theme.style = .MacOS
+    let scene = ui.Scene.open<u64>(32, 640.0, 480.0)
+    let empty = prepare_content(s, [], [])
+    step_desktop(mut scene, mut empty, s.pointer, 640.0, 480.0, 1_000_000_000, .Full)
+    let rows: Vec<PaneItem> = [PaneItem { title: "첫째", op: .Submit }, PaneItem { title: "둘째", op: .Dismiss }]
+    s.menu = PaneMenu { mode: .MoreMenu, context: .Some(area(60.0, 80.0, 0.0, 0.0)),
+                        main: PaneList { rows: rows.clone(), index: 0 } }
+    let target = shell_frame(s, 640.0, 480.0)
+    let x = target.parts[1].x + 12.0
+    let y = target.parts[1].y - 1.0
+    assert part_at(target.parts, x, y) == .Some(0)
+    presented_menu(mut scene, mut s, 1_010_000_000)
+    assert s.popovers.len() == 1 && s.popovers[0].dy == -3.0
+    let first = shell_frame(s, 640.0, 480.0)
+    assert first.parts[1].y == target.parts[1].y - 3.0
+    assert action_at(first.parts, x, y) == .Some(1)
+    let assert .Some(hit) = shell_hit(first, x, y)
+    assert hit.a == value_arg(1)
+    let assert .Some(held) = button_at(first, x, y)
+    assert held.y == target.parts[1].y
+    let expected = std.json.encode(first.parts)
+    assert action_json(move first) == expected
+
+    presented_menu(mut scene, mut s, 2_010_000_000)
+    let settled = shell_frame(s, 640.0, 480.0)
+    let assert .Some(other) = button_at(settled, x, y)
+    let assert .Some(same) = button_at(settled, x, y + 3.0)
+    assert !release_inside(held, other) && release_inside(held, same)
+    s.menu.child = PaneList { rows }
+    presented_menu(mut scene, mut s, 2_020_000_000)
+    assert s.popovers.len() == 2 && s.popovers[0].dy == 0.0 && s.popovers[1].dy == -3.0
+    let nested = shell_frame(s, 640.0, 480.0)
+    assert nested.parts[1].y == target.parts[1].y
+    let child = part_rect(nested.parts[3])
+    assert child.y == target.parts[1].y - 3.0
+    assert part_at(nested.parts, child.x + 12.0, y) == .Some(3)
+    assert part_at(nested.parts, x, y) == .Some(0)
+}
+
+test "presented popup fields and equal-group format surfaces use only their own offset" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell.field = .Palette
+    app.bounds = area(30.0, 50.0, 100.0, 20.0)
+    let parent = area(20.0, 40.0, 180.0, 50.0)
+    let child = area(20.0, 94.0, 180.0, 80.0)
+    app.shell.popovers = [PopoverPosition { group: 90, rect: parent, dy: -1.0, field: true },
+                          PopoverPosition { group: 90, rect: child, dy: -3.0 }]
+    assert inside(app, 50.0, 49.0) && !inside(app, 50.0, 69.5)
+    let f = control_frame(app.shell)
+    popover_surface(mut f, parent, 12.0)
+    assert f.lift == 0.0
+    f.group = 90
+    popover_surface(mut f, child, 12.0)
+    f.pointer = ControlPointer { x: 26.0, y: 91.0 }
+    assert over_control(f, child)
+    assert displayed_popover(app.shell, 90, parent).y == 39.0
+    assert displayed_popover(app.shell, 90, child).y == 91.0
+    assert displayed_popover(app.shell, 91, child).y == child.y
+}
+
+test "detached draws reset lift while the popup field and its clip resume the same offset" {
+    let scene = ui.Scene.open<u64>(32, 640.0, 480.0)
+    let r = area(20.0, 94.0, 180.0, 80.0)
+    let position = PopoverPosition { group: 90, rect: r, dy: -3.0 }
+    let projection = PopupProjection { positions: [position], dy: position.dy }
+    let draw = Draw { rect: r, color: INK, floating: true, clip: .Some(r) }
+    assert layer_offset(mut projection, scene.slab, .Skip, draw) == -3.0
+    draw.floating = false
+    assert layer_offset(mut projection, scene.slab, .Skip, draw) == 0.0
+    draw.floating = true
+    draw.popup_layer = .Field
+    assert layer_offset(mut projection, scene.slab, .Skip, draw) == -3.0
+    assert projection.positions[0].field
+    draw.popup_layer = .Detached
+    assert layer_offset(mut projection, scene.slab, .Skip, draw) == 0.0
+}

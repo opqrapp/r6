@@ -1,0 +1,40 @@
+namespace outline
+
+test "View thumb picks clip the twelve point zone and prefer the preview over overlapping pages" {
+    let bounds = area(18.25, 43.5, 120.0, 80.0)
+    let rect = area(131.25, 39.5, 4.0, 32.0)
+    let pages: Vec<PageThumb> = [PageThumb { op: .BodyThumb, document: 1, bounds, rect }]
+    assert pick_page_thumb(pages, 126.0, 43.5, .Thumb).is_none()
+    assert pick_page_thumb(pages, 126.25, 43.25, .Thumb).is_none()
+    let assert .Some(body) = pick_page_thumb(pages, 126.25, 43.5, .Thumb)
+    assert body.op == .BodyThumb
+    assert pick_page_thumb(pages, 138.25, 43.5, .Thumb).is_none()
+    assert pick_page_thumb(pages, 126.25, 71.5, .Thumb).is_none()
+    let narrow = area(130.25, 43.5, 8.0, 24.0)
+    pages.push(PageThumb { op: .SheetThumb, document: 2, bounds: narrow, rect })
+    let assert .Some(sheet) = pick_page_thumb(pages, 130.25, 43.5, .Thumb)
+    assert sheet.op == .SheetThumb
+    pages.push(PageThumb { op: .PreviewThumb, document: 3, bounds: narrow, rect })
+    let assert .Some(front) = pick_page_thumb(pages, 130.25, 43.5, .Thumb)
+    assert front.op == .PreviewThumb
+    let assert .Some(left) = pick_page_thumb(pages, 130.0, 43.5, .Thumb)
+    let assert .Some(below) = pick_page_thumb(pages, 130.25, 67.5, .Thumb)
+    assert left.op == .BodyThumb && below.op == .BodyThumb
+}
+
+test "View thumb scopes block disabled controls and distinguish the raw preview open action" {
+    let rect = area(110.0, 40.0, 12.0, 30.0)
+    let preview = PageThumb { op: .PreviewThumb, document: 2, bounds: rect, rect }
+    let body = PageThumb { op: .BodyThumb, document: 1, bounds: rect, rect }
+    let f = ShellFrame {}
+    let hit = Hit { rect, op: .Submit }
+    f.hits.push(hit.clone())
+    assert !thumb_blocked(f, preview, 115.0, 46.0)
+    assert thumb_blocked(f, body, 115.0, 46.0)
+    part(mut f, hit, "확인", BUTTON, false, false)
+    assert shell_hit(f, 115.0, 46.0).is_none()
+    assert thumb_blocked(f, preview, 115.0, 46.0)
+    assert thumb_blocked(f, body, 115.0, 46.0)
+    part(mut f, hit, "적용", BUTTON, false, true)
+    assert thumb_blocked(f, preview, 115.0, 46.0)
+}

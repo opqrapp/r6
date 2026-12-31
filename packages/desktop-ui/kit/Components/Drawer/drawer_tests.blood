@@ -1,0 +1,19 @@
+namespace deskui.modal_tests
+
+test "deskui drawer only dismisses after dragging the handle far enough down" {
+    let s = Model { kind: .Drawer }
+    let w = ui.Scene.open<Msg>(64, 600.0, 440.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let r = rect(w, panel().child("handle"))
+    assert rect(w, panel()).bottom() == 440.0
+    for distance in [10.0f32, 60.0] {
+        let x = r.x + 10.0
+        let y = r.y + 4.0
+        w.input_with(mut s, .Down { x, y }, draw, update)
+        w.input_with(mut s, .Move { x, y: y + distance }, draw, update)
+        w.input_with(mut s, .Up { x, y: y + distance }, draw, update)
+        assert s.open == (distance < 36.0)
+    }
+}

@@ -1,0 +1,58 @@
+namespace outline
+
+priv fn publication_receipt(target: PublicationTarget, message: str) -> str {
+    let receipt = "$message · ${target.location} › ${target.item.name}"
+    std.json.encode(PanelState { publication_receipt: receipt })
+}
+
+priv fn publication_receipt_owner(b: Backend, target: PublicationTarget) -> bool {
+    target.binding.account is .Some(owner) && !owner.user.is_empty() &&
+    owner.user == b.api.user && owner.user == b.profile.user && target.binding.server == b.api.server
+}
+
+// Only the original, still-current panel can receive a new draft or a link.
+// The outcome of a PUT already submitted never depends on the latest local revision.
+priv fn publication_write_result(mut b: Backend, document: u64, move result: OrganizationResult)
+        -> str needs { SQLite, Disk, Workers, AuthHost } fails { Issue } {
+    let .Some(target) = b.auth.remote.target else { fail publication_conflict() }
+    if !publication_receipt_owner(b, target) { return remote_rows([]) }
+    if result.error is .Some(issue) {
+        let receipt = publication_receipt(target, issue.message)
+        if issue.code == 401 {
+            stop_jobs(mut b)
+            account_expire(mut b, b.selected != 0)
+        }
+        return receipt
+    }
+    let .Some(reply) = result.publication else { return publication_receipt(target, publication_uncertain().message) }
+    if reply.rows.is_empty() || !reply.mutation.is_empty() { return publication_receipt(target, publication_uncertain().message) }
+    if document != 0 && document == b.auth.remote.document && b.active == b.auth.remote.space &&
+       b.access_revision == b.auth.remote.access && (try current_space(b)) is .Ok(space) &&
+       (try publication_target(b, space, document)) is .Ok(current) && current == target {
+        return publication_finish(mut b, space, reply.clone())?
+    }
+    // Detaching the panel does not detach a second pane watching the same
+    // document. Never seed a new watch or undo a later access denial.
+    if b.publication.key is .Some(key) && b.publication.allowed && !b.publication.status.denied &&
+       b.auth.remote.document == key.document && b.auth.remote.space == b.active &&
+       b.auth.remote.access == key.access && key.store == target.store && key.remote == target.binding.workspace &&
+       key.personal == target.item.personal && uuid_for(b, key.document) == target.item.id {
+        record_publication(mut b, key.document, reply.active, reply.expiresAt)
+    }
+    publication_receipt(target, reply.rows[0].title)
+}
+
+priv fn collect_publication_write(mut b: Backend, document: u64)
+        -> str needs { SQLite, Disk, Workers, AuthHost } fails { Issue } {
+    let collected = try worker_collect(b.auth.remote.job, false)
+    if collected is .Ok(pending) && pending.is_none() { return "" }
+    b.auth.remote.job = 0
+    b.auth.remote.changing = false
+    b.auth.remote.writing = false
+    if collected is .Ok(value) && value is .Some(payload) &&
+       (try std.json.decode<OrganizationResult>(payload)) is .Ok(reply) {
+        return publication_write_result(mut b, document, reply.clone())?
+    }
+    let unknown = OrganizationResult { error: .Some(publication_uncertain()) }
+    publication_write_result(mut b, document, move unknown)?
+}

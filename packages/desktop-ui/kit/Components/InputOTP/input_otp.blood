@@ -1,0 +1,90 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum OtpLength { Four, Six, Eight }
+
+pub fn OtpLength.count(length: OtpLength) -> u64 {
+    match length { .Four => 4, .Six => 6, .Eight => 8 }
+}
+
+priv fn otp_digits(value: str, length: OtpLength) -> bool {
+    if value.len() > length.count() { return false }
+    for byte in std.bytes.of_str(value) {
+        if byte < 48u8 || byte > 57u8 { return false }
+    }
+    true
+}
+
+/// Reject invalid replacements atomically, including pastes over a selection.
+pub fn otp_apply(mut field: ui.TextField, length: OtpLength, change: ui.FieldChange) -> ui.FieldAction {
+    if field.read_only { return .Pass }
+    if change.operation is .Paste || change.operation is .Type || change.operation is .Commit {
+        if !otp_digits(change.text, length) { return .Pass }
+        let start = change.selection.start()
+        let end = change.selection.end()
+        if end > field.value.len() || field.value.len() - (end - start) > length.count() - change.text.len() {
+            return .Pass
+        }
+    }
+    field.apply_change(change)
+}
+
+priv const OTP_SLOT: f32 = 32.0
+
+/// CoreText ignores letter_spacing for hit testing. Publish one stop per slot
+/// so selection and the native caret use exactly the same grid as the digits.
+priv fn otp_editor(field: ui.TextField) -> ui.TextField {
+    let editor = ui.TextField {
+        value: field.value.clone(), selection: field.selection, rev: field.rev, read_only: field.read_only
+    }
+    for i in 0..=field.value.len() {
+        editor.line.bytes.push(i)
+        editor.line.x.push(i.to_f32() * OTP_SLOT)
+    }
+    editor.line.width = field.value.len().to_f32() * OTP_SLOT
+    editor.line.dirty = false
+    move editor
+}
+
+pub fn input_otp<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, field: ui.TextField, length: OtpLength,
+    theme: Theme, send: |move ui.FieldChange| -> Msg,
+) {
+    let p = theme.palette()
+    // Leave room for the native caret without triggering horizontal scroll.
+    let width = length.count().to_f32() * OTP_SLOT + 1.5
+    if !otp_digits(field.value, length) {
+        input(mut v, key, label, field, theme, send)
+        return
+    }
+    let box = ui.Box { w: .Fixed(width), h: .Fixed(42.0) }
+    v.stack(key, box, |mut v| {
+        let style = v.style(ui.Style {
+            font: ui.Font.sized(20.0, ui.FACE_MONO)
+            bg: .Some(if field.read_only { p.bg } else { p.surface })
+            color: .Some(ui.Color.clear()), caret_ink: .Some(p.accent)
+            radius: RADIUS_SM, border: .Some(p.border), border_w: 1.0
+            pad: ui.Insets.xy(0.0, SPACE_SM), focus_for: v.scope_id().child("code")
+        })
+        v.text_field("code", label, otp_editor(field), .{ h: .Fill, style }, |move change| send(move change))
+        v.row("slots", ui.Box { h: .Fill }, |mut v| {
+            v.decorative()
+            let rule = v.style(ui.Style { bg: .Some(p.border) })
+            let font = v.style(ui.Style {
+                font: ui.Font.aligned(20.0, ui.FACE_MONO, .Center), color: .Some(p.ink)
+            })
+            for i in 0..length.count() {
+                v.row_ix(i, ui.Box { w: .Fixed(OTP_SLOT), h: .Fill, align: .Center }, |mut v| {
+                    if i < field.value.len() {
+                        v.text_box("digit", field.value[i..i + 1], .Fill, .Hug, font)
+                    } else {
+                        v.spacer("slot", .Fill, .Fill)
+                    }
+                    if i + 1 < length.count() {
+                        v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
+                    }
+                })
+            }
+        })
+    })
+}

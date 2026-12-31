@@ -1,0 +1,160 @@
+namespace gallery
+
+fn display_button(mut v: ui.View<Msg>, key: str, text: str, action: DisplayMsg, theme: deskui.Theme) {
+    deskui.button(mut v, key, text, .{ size: .Sm }, theme, .Display { action })
+}
+
+fn display_preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    let t = s.theme
+    let d = s.display
+    v.col("example", ui.Box { w: .Fixed { pt: 376.0 }, align: .Center, gap: 14.0 }) { mut v =>
+        match s.page {
+            .Alert => {
+                if d.failed {
+                    deskui.alert(mut v, "sync", "저장할 수 없습니다", "남은 저장 공간을 확인하세요.", .Destructive, t)
+                } else {
+                    deskui.alert(mut v, "sync", "백업 완료", "오늘 작성한 문서 12개를 저장했습니다.", .Success, t)
+                }
+                display_button(mut v, "change", if d.failed { "성공 보기" } else { "오류 보기" }, .Alert, t)
+            }
+            .AspectRatio => {
+                let ratio = if d.portrait { 1.0f32 } else { 16.0f32 / 9.0f32 }
+                deskui.aspect_ratio(mut v, "frame", 206.0, ratio) { mut v =>
+                    let st = v.style(ui.Style { bg: .Some(p.wash), radius: 10.0 })
+                    v.col("landscape", ui.Box {
+                        style: st, align: .Center, justify: .Center, h: .Fill, gap: 8.0
+                    }) { mut v =>
+                        v.system_symbol("art", "mountain.2.fill", 48.0, 38.0, 1u8, .Color { color: p.accent })
+                        label(mut v, "ratio", if d.portrait { "1 ∶ 1" } else { "16 ∶ 9" }, 12.0, p.accent, ui.FACE_MONO)
+                    }
+                }
+                display_button(mut v, "change", "비율 전환", .Ratio, t)
+            }
+            .Attachment => {
+                if d.attached {
+                    deskui.attachment(mut v, "file", .{ name: "산책 노트.pdf", metadata: "PDF  ·  820 KB" }, t) { mut v =>
+                        display_button(mut v, "remove", "제거", .Attach, t)
+                    }
+                } else {
+                    display_button(mut v, "undo", "첨부 복원", .Attach, t)
+                }
+            }
+            .Avatar => {
+                v.row("people", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                    deskui.avatar(mut v, "a", .{ name: "안시온", initials: "시온", diameter: 48.0, square: d.square }, t)
+                    deskui.avatar(mut v, "b", .{ name: "이하늘", initials: "HN", square: d.square }, t)
+                    deskui.avatar(mut v, "c", .{ name: "게스트", initials: "", diameter: 28.0, square: d.square }, t)
+                }
+                display_button(mut v, "shape", "모양 전환", .Shape, t)
+            }
+            .Bubble => {
+                deskui.bubble(mut v, "ask", "이번 주 독서 모임은 어디인가요?", .{}, t) { mut _v => }
+                let detail = if d.expanded { "토요일 오후 두 시, 시립도서관 3층입니다." } else { "시립도서관입니다." }
+                deskui.bubble(mut v, "reply", detail, .{ side: .Outgoing, tone: .Accent }, t) { mut v =>
+                    v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                        display_button(mut v, "expand", if d.expanded { "접기" } else { "일정 보기" }, .Expand, t)
+                        display_button(mut v, "reaction", if d.liked { "♥ 1" } else { "♡" }, .Like, t)
+                    }
+                }
+            }
+            .Card => {
+                deskui.card(mut v, "card", t) { mut v =>
+                    deskui.card_header(mut v, "head", "봄의 식물 기록", "관찰 일지  ·  사진 8장", t)
+                    deskui.separator(mut v, "line", .Horizontal, t)
+                    display_button(mut v, "save", if d.saved { "저장 취소" } else { "보관함에 저장" }, .SaveCard, t)
+                }
+            }
+            .Direction => {
+                let flow: ui.Direction = if d.rtl { .RightToLeft } else { .LeftToRight }
+                deskui.direction(mut v, "order", flow) { mut v =>
+                    v.row("steps", ui.Box { gap: 8.0, justify: .Center }) { mut v =>
+                        deskui.badge(mut v, "a", "01", .Accent, t)
+                        label(mut v, "arrow", if v.rtl() { "←" } else { "→" }, 15.0, p.muted, ui.FACE_MEDIUM)
+                        deskui.badge(mut v, "b", "02", .Neutral, t)
+                    }
+                }
+                display_button(mut v, "flip", if d.rtl { "왼쪽부터 읽기" } else { "오른쪽부터 읽기" }, .Flip, t)
+            }
+            .Empty => {
+                if d.has_item {
+                    deskui.card_header(mut v, "result", "첫 번째 노트", "방금 생성됨", t)
+                } else {
+                    deskui.empty(mut v, "empty", .{ icon: "book.closed", title: "노트가 없습니다" }, t) { mut v =>
+                        display_button(mut v, "create", "첫 노트 만들기", .CreateItem, t)
+                    }
+                }
+            }
+            .Item => {
+                deskui.item(mut v, "author", "산책자의 편지", "격주 월요일 아침 발행", t,
+                    |mut media| deskui.avatar(mut media, "icon", .{ name: "산책자", initials: "산" }, t),
+                    |mut actions| display_button(mut actions, "join",
+                        if d.subscribed { "구독 취소" } else { "구독" }, .Subscribe, t))
+            }
+            .Kbd => {
+                v.row("keys", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    label(mut v, "action", "명령 팔레트 열기   ", 13.0, p.ink, ui.FACE_MEDIUM)
+                    deskui.kbd(mut v, "command", "⌘", "Command", t)
+                    deskui.kbd(mut v, "k", "K", "K", t)
+                }
+            }
+            .Marker => {
+                deskui.marker(mut v, "day", "오늘", .Divider, t)
+                deskui.marker(mut v, "done", "새 대화가 시작되었습니다.", .Bordered, t)
+                deskui.marker(mut v, "files", "파일 4개 저장 완료", .Status, t)
+            }
+            .Message => {
+                deskui.message(mut v, "question", .{
+                    author: "시온", avatar: .Some(deskui.AvatarSpec { name: "안시온", initials: "시온" })
+                }, t) { mut v =>
+                    deskui.bubble(mut v, "body", "기록을 함께 볼까요?", .{}, t) { mut _v => }
+                }
+                deskui.message(mut v, "answer", .{ author: "나", side: .Outgoing, footer: "오전 10시 · 전송됨" }, t) { mut v =>
+                    deskui.bubble(mut v, "body", "좋아요!", .{ side: .Outgoing, tone: .Accent }, t) { mut _v => }
+                }
+            }
+            .Progress => {
+                deskui.progress(mut v, "bar", "파일 전송", d.progress.to_f32() / 100.0, 300.0, t)
+                v.row("adjust", ui.Box { w: .Hug, gap: 16.0, align: .Center }) { mut v =>
+                    deskui.button(mut v, "less", "−10", .{ disabled: d.progress == 0 }, t, .Display { action: .Less })
+                    label(mut v, "value", "${d.progress}%", 13.0, p.ink, ui.FACE_MONO)
+                    deskui.button(mut v, "more", "+10", .{ disabled: d.progress == 100 }, t, .Display { action: .More })
+                }
+            }
+            .Separator => {
+                deskui.typography(mut v, "title", "작업 공간", .H4, t)
+                deskui.separator(mut v, "line", .Horizontal, t)
+                v.row("items", ui.Box { h: .Fixed { pt: 20.0 }, align: .Center, gap: 14.0 }) { mut v =>
+                    label(mut v, "docs", "문서", 13.0, p.ink, ui.FACE_MEDIUM)
+                    deskui.separator(mut v, "gap", .Vertical, t)
+                    label(mut v, "files", "첨부 파일", 13.0, p.ink, ui.FACE_MEDIUM)
+                }
+            }
+            .Skeleton => {
+                if d.loading {
+                    let phase = d.frame.to_f32() / 20.0
+                    v.row("profile", ui.Box { w: .Hug, gap: 14.0, align: .Center }) { mut v =>
+                        deskui.skeleton(mut v, "face", .{ w: 44.0, h: 44.0 }, .Circle, phase, t)
+                        v.col("info", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                            deskui.skeleton(mut v, "title", .{ w: 132.0, h: 14.0 }, .Line, phase, t)
+                            deskui.skeleton(mut v, "name", .{ w: 192.0, h: 12.0 }, .Line, phase, t)
+                        }
+                    }
+                } else {
+                    deskui.card_header(mut v, "profile", "안시온", "오늘 새 노트를 하나 추가했습니다.", t)
+                }
+                display_button(mut v, "load", if d.loading { "로드 완료" } else { "다시 로드" }, .Load, t)
+            }
+            .Spinner => {
+                if d.spinning { deskui.spinner(mut v, "wait", "불러오는 중", 36.0, d.frame.to_f32() / 20.0, t) }
+                display_button(mut v, "start", if d.spinning { "중지" } else { "시작" }, .Spin, t)
+            }
+            .Typography => {
+                deskui.typography(mut v, "h", "한강을 따라", .H2, t)
+                deskui.typography(mut v, "lead", "이른 아침, 망원에서 출발했다.", .Lead, t)
+                deskui.typography(mut v, "body", "물결에 반사된 빛이 강 건너편까지 이어졌다.", .Body, t)
+                deskui.typography(mut v, "quote", "돌아갈 때는 느린 길을 택했다.", .Quote, t)
+            }
+            _ => {}
+        }
+    }
+}

@@ -1,0 +1,76 @@
+namespace deskui
+
+/// Send focus to target after a keyboard change with cmds.focus(choice.target).
+@derive(Copy)
+pub struct RadioChoice {
+    pub key: u64
+    pub target: ui.Id
+}
+
+priv fn radio_choice(group: ui.Id, key: u64) -> RadioChoice {
+    RadioChoice { key, target: group.index(key).child("content").child("action") }
+}
+
+pub fn radio_group<Msg>(
+    mut v: ui.View<Msg>, key: str, items: [SelectItem], selected: Option<u64>,
+    theme: Theme, send: |RadioChoice| -> Msg,
+) {
+    let p = theme.palette()
+    let figma = theme.is_figma()
+    v.col(key, ui.Box { gap: SPACE_XS }, |mut v| {
+        let group = v.scope_id()
+        for item in items {
+            let chosen = selected == .Some(item.key)
+            let choice = radio_size(theme.style(), chosen)
+            let side = choice.side
+            v.row_ix(item.key, ui.Box { h: theme.control_height(28.0) }, |mut v| {
+                let id = radio_choice(group, item.key)
+                let st = v.style(ui.Style {
+                    color: .Some(if item.disabled { p.muted } else { p.ink })
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(if figma { p.bg } else { p.wash }), radius: RADIUS_SM
+                    font: ui.Font.sized(theme.control_type(), theme.control_face())
+                    pad: ui.Insets { left: side + SPACE_SM, top: SPACE_XS, right: 0.0, bottom: SPACE_XS }
+                    focus_for: id.target
+                })
+                v.stack("content", ui.Box { h: .Fill }, |mut v| {
+                    if item.disabled {
+                        v.text_box("action", item.label, .Fill, .Fill, st)
+                        v.describe(ui.DISABLED, "")
+                    } else {
+                        v.button_box("action", item.label, .Fill, .Fill, st, send(id))
+                        for step in [FocusStep.Previous, FocusStep.Next] {
+                            let .Some(k) = select_step(items, .Some(item.key), step) else { continue }
+                            let target = radio_choice(group, k)
+                            v.on_key(if step == .Next { .Down } else { .Up }, ui.Mods {}, send(target))
+                            v.on_key(if step == .Next { .Right } else { .Left }, ui.Mods {}, send(target))
+                        }
+                    }
+                    v.describe_radio(chosen)
+                    v.row("indicator", ui.Box { h: .Fill, align: .Center }, |mut v| {
+                        v.decorative()
+                        let mac = theme.is_mac()
+                        let t = choice_progress(mut v, mac, "selection", chosen)
+                        let color = ui.Color.mix_srgb(p.surface, p.accent, t)
+                        let edge = if mac { ui.Color.mix_srgb(p.border, p.accent, t) }
+                            else if chosen && !(figma && item.disabled) { theme.focus_color() } else { p.muted }
+                        let ring = v.style(ui.Style {
+                            corners: .Circle, pad: ui.Insets.all(SPACE_XS + 3.0 * (1.0 - t))
+                            border_w: choice.stroke
+                            bg: if mac { .Some(color) } else if figma { .Some(p.surface) } else { .None }
+                            border: .Some(edge)
+                            gradient: choice_highlight(mac, p, color)
+                            ..theme.control_shadow()
+                        })
+                        v.row("ring", ui.Box { w: .Fixed(side), h: .Fixed(side), style: ring }, |mut v| {
+                            if t > 0.0 && !figma {
+                                let ink = if mac { p.on_accent.scale_alpha(t) } else { p.accent }
+                                let dot = v.style(ui.Style { corners: .Circle, bg: .Some(ink) })
+                                v.rect("dot", ui.Box { h: .Fill, style: dot })
+                            }
+                        })
+                    })
+                })
+            })
+        }
+    })
+}

@@ -1,0 +1,91 @@
+namespace outline
+
+// Resolve system colors once per frame, including both linear and sRGB conversions.
+priv struct FrameColors {
+    roles: [u64; 30]
+    dark: bool
+    styled: bool
+}
+
+priv fn frame_colors(s: Shell) -> FrameColors {
+    let t = s.theme
+    let colors = FrameColors {
+        roles: if s.night { DARK_COLORS } else { LIGHT_COLORS }
+        dark: s.night
+        styled: t.style != .Desk
+    }
+    if colors.styled {
+        apply_palette(mut colors, t)
+    } else if t.accent != 0 {
+        colors.roles[ACCENT] = t.accent
+        colors.roles[PRIMARY] = t.action
+        colors.roles[FOCUS] = t.ring
+    }
+    if t.writing { colors.roles[CANVAS] = 0x19211d }
+    if t.contrast {
+        colors.roles[BORDER] = colors.roles[SECONDARY]
+        colors.roles[RIM] = colors.roles[SECONDARY]
+        colors.roles[MUTED] = colors.roles[SECONDARY]
+        colors.roles[SECONDARY] = colors.roles[INK]
+    }
+    // Match RowDrawing's green sRGB wash before Metal composites in linear RGB.
+    colors.roles[BRANCH_SELECTION] = blend_rgb(colors.roles[CANVAS], colors.roles[BRANCH_SELECTION], 32)
+    colors
+}
+
+priv fn apply_palette(mut colors: FrameColors, t: Theme) {
+    let p = deskui.packed_palette(t.style, colors.dark, t.system_accent.to_u32())
+    let panel = p.bg.to_u64()
+    let surface = p.surface.to_u64()
+    let ink = p.ink.to_u64()
+    let accent = p.accent.to_u64()
+    let border = p.border.to_u64()
+    let hover = blend_rgb(panel, ink, 7)
+    let press = blend_rgb(panel, ink, 14)
+    colors.roles[CANVAS] = surface
+    colors.roles[FOOTER] = panel
+    colors.roles[BORDER] = border
+    colors.roles[INK] = ink
+    colors.roles[SECONDARY] = p.muted.to_u64()
+    colors.roles[MUTED] = p.muted.to_u64()
+    colors.roles[ACCENT] = accent
+    colors.roles[ACTIVE_TAB] = surface
+    colors.roles[SELECTION] = blend_rgb(surface, accent, 30)
+    colors.roles[INACTIVE_SELECTION] = press
+    colors.roles[CODE_BACKGROUND] = panel
+    colors.roles[HOVER] = hover
+    colors.roles[PRESS] = press
+    colors.roles[RAISED] = surface
+    colors.roles[RIM] = border
+    colors.roles[KEYCAP] = panel
+    colors.roles[ON_ACCENT] = p.on_accent.to_u64()
+    colors.roles[SIDEBAR] = panel
+    colors.roles[FOCUS] = if t.style == .Figma && !t.contrast { deskui.FIGMA_FOCUS.to_u64() } else { accent }
+    colors.roles[PRIMARY] = accent
+    colors.roles[TRACK] = border
+    colors.roles[MATERIAL] = panel
+    colors.roles[TAB_INACTIVE] = hover
+    colors.roles[TAB_OUTLINE] = border
+    colors.roles[TAB_CLOSE_HOVER] = press
+    colors.roles[POPOVER] = surface
+    colors.roles[ROW_SELECTION] = p.wash.to_u64()
+    colors.roles[MATERIAL_POPUP] = surface
+}
+
+// The browser's default colors are light/dark pairs like syntax, marker and
+// collaborator colors. Only reinterpret the browser's named pairs.
+priv fn frame_rgb(colors: FrameColors, role: u64) -> u64 {
+    if role < SYNTAX_PAIR { return colors.roles[role] }
+    if colors.styled {
+        if role == BROWSE_SIDE { return colors.roles[SIDEBAR] }
+        if role == BROWSE_PAPER { return colors.roles[RAISED] }
+        if role == BROWSE_INK { return colors.roles[INK] }
+        if role == BROWSE_NOTE { return colors.roles[SECONDARY] }
+        if role == BROWSE_META { return colors.roles[MUTED] }
+        if role == BROWSE_TINT || role == BROWSE_SELECTED || role == BROWSE_STRIPE { return colors.roles[ACCENT] }
+        if role == BROWSE_PICK { return colors.roles[ROW_SELECTION] }
+        if role == BROWSE_LINE { return colors.roles[BORDER] }
+        if role == BROWSE_HOVER { return colors.roles[HOVER] }
+    }
+    scene_rgb(role, colors.dark)
+}

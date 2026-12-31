@@ -119,7 +119,8 @@ func replaceGrants(ctx context.Context, tx *sql.Tx, org, user string, removing b
 	const limit = 2 * MaxSpaces
 	rows, err := tx.QueryContext(ctx, `SELECT w.id,CASE WHEN g.document<>'' THEN g.id ELSE '' END
         FROM workspaces w LEFT JOIN grants g ON g.workspace_id=w.id AND g.user_id=?
-        WHERE w.organization_id=? AND (? OR g.id IS NOT NULL) LIMIT ?`, user, org, removing, limit+1)
+        WHERE w.organization_id=? AND (? OR g.id IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM purged_workspaces p WHERE p.id=w.id) LIMIT ?`, user, org, removing, limit+1)
 	if err != nil {
 		return nil, err
 	}

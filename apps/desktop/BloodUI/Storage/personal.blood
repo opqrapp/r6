@@ -110,6 +110,13 @@ priv fn set_draft_parent(db: u64, id: str, parent: Option<str>) needs { SQLite }
     } else { install_draft_location(db, id, .Some(DraftLocation { parent: parent.clone() }))? }
 }
 
+priv fn check_private_capacity(db: u64) needs { SQLite } fails { Issue } {
+    // Archived private snapshots still count toward the server's tab limit.
+    if db_entries(db, true)?.len() >= PRIVATE_TAB_LIMIT {
+        fail Issue { message: "개인 문서 수 한도에 도달했습니다. 아카이브를 비우거나 자료를 옮겨 주세요." }
+    }
+}
+
 priv fn create_personal(mut space: Workspace, name: str, parent: Option<str>, rows: Vec<WorkspaceRow>)
     -> WorkspaceEntry needs { SQLite, Disk, RankEntropy } fails { Issue } {
     if name.len() > 1024 || scoped_links(space.db)? { fail invalid_entry() }
@@ -118,7 +125,7 @@ priv fn create_personal(mut space: Workspace, name: str, parent: Option<str>, ro
     let db = personal.db
     db_exec(db, "BEGIN IMMEDIATE")?
     errdefer db_rollback(db)
-    if db_entries(db)?.len() >= 256 { fail Issue { message: "사용하지 않는 탭을 닫고 다시 시도하세요." } }
+    check_private_capacity(db)?
     check_destination(db_explorer_entries(space)?, name, parent, "")?
     let item = WorkspaceEntry { id: uuid(), kind: "document", name: name.clone(), revision: 1, personal: true }
     let edit = db_insert(personal, item, rows)?

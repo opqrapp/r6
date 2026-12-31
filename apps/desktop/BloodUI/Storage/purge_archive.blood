@@ -1,0 +1,74 @@
+namespace outline
+
+// Validate the whole selection before changing any row. A link between two
+// selected roots is internal even when the target was archived first.
+priv fn local_archive_purge(space: Workspace, personal: bool, records: Vec<ArchiveRecord>)
+    needs { SQLite, Disk } fails { Issue } {
+    if records.is_empty() { fail invalid_entry() }
+    let expected = Map.new<str, str>()
+    for record in records {
+        if !is_uuid(record.id) || record.workspace != space.remote || record.org != space.org ||
+           expected.contains(record.id) { fail invalid_entry() }
+        expected.insert(record.id.clone(), record.token.clone())
+    }
+    let store = if personal { personal_store(space)? } else { space.clone() }
+    let other = begin_local_archive(space, personal, true)?
+    defer { if other != 0 { db_rollback(other) } }
+    errdefer db_rollback(store.db)
+    let cleanup = purge_selection(space, store, expected)?
+    db_exec(store.db, "COMMIT")?
+    for path in cleanup { file_remove(path) }
+}
+
+priv fn purge_selection(space: Workspace, store: Workspace, expected: Map<str, str>)
+    -> Vec<str> needs { SQLite, Disk } fails { Issue } {
+    let roots = Vec.with_capacity<str>(expected.len())
+    let items = Vec.new<WorkspaceEntry>()
+    for record in archived_records(space, store, "")? {
+        let .Some(token) = expected.get_view(record.id) else { continue }
+        if token != record.token { fail revision_conflict() }
+        require_private_archive_receipt(store, record.id)?
+        roots.push(record.id.clone())
+        for item in move archived_entries(store, record.id)? { items.push(move item) }
+    }
+    if roots.len() != expected.len() { fail revision_conflict() }
+    purge_local_archive(space, store, roots, items)?
+}
+
+// Remove only the selected tree's bytes. Other entries and separately
+// archived documents can share an asset by hash. Unlink after COMMIT.
+priv fn purge_local_archive(space: Workspace, store: Workspace, roots: Vec<str>, items: Vec<WorkspaceEntry>)
+    -> Vec<str> needs { SQLite, Disk } fails { Issue } {
+    let db = store.db
+    db_check_removal(space, items, true)?
+    let args: Vec<Option<str>> = [.Some(std.json.encode(roots))]
+    let selected = "SELECT id FROM entry_archive WHERE root IN (SELECT value FROM json_each(?1))"
+    let assets = db_query(db, "SELECT asset_id FROM entries WHERE id IN ($selected) AND asset_id IS NOT NULL
+        UNION SELECT a.asset_id FROM row_assets a JOIN rows r ON r.id=a.row_id WHERE r.document_id IN ($selected)", args)?
+    if store.personal && sync_binding(space.db)?.is_some() {
+        for id in roots { record_private_close(db, id, "close")? }
+    } else {
+        if db_table(db, "comment_log")? {
+            let _ = db_apply(db, "DELETE FROM comment_log WHERE document IN ($selected)", args)?
+        }
+        if db_table(db, "sync_crdt")? {
+            let _ = db_apply(db, "DELETE FROM sync_crdt WHERE row IN (SELECT id FROM rows WHERE document_id IN ($selected))", args)?
+        }
+        if store.personal {
+            let _ = db_apply(db, "DELETE FROM private_versions WHERE id IN ($selected)", args)?
+        }
+        let _ = db_apply(db, "DELETE FROM rows WHERE document_id IN ($selected)", args)?
+        if db_apply(db, "DELETE FROM entries WHERE id IN ($selected)", args)? != items.len().to_i64() {
+            fail revision_conflict()
+        }
+    }
+    if db_one(db, "SELECT EXISTS($selected)", args)?.number(0)? != 0 { fail corrupt_data() }
+    let cleanup = Vec.new<str>()
+    let unused = r#"DELETE FROM assets WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM row_assets WHERE asset_id=?1)
+        AND NOT EXISTS(SELECT 1 FROM entries WHERE asset_id=?1)"#
+    for row in assets {
+        let id = row.string(0)?
+        if db_apply(db, unused, [.Some(id.clone())])? == 1 { cleanup.push(asset_location(store, id)?) }
+    }
+    cleanup
+}

@@ -1,0 +1,32 @@
+namespace deskui
+
+pub struct FieldInfo {
+    pub title: str
+    pub hint: str = ""
+    pub error: str = ""
+}
+
+/// One labeled group for any control. Reuse title as the child's accessible name.
+pub fn field<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, info: FieldInfo, theme: Theme, control: |mut ui.View<Msg>| -> (),
+) {
+    let p = theme.palette()
+    let invalid = !info.error.is_empty()
+    v.col(key, ui.Box { gap: SPACE_XS }, |mut v| {
+        v.describe_label(info.title)
+        field_label(mut v, "label", info.title, invalid, theme)
+        control(mut v)
+        if invalid || !info.hint.is_empty() {
+            let style = v.style(ui.Style {
+                color: .Some(if invalid { p.danger } else { p.muted })
+                font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
+            })
+            if invalid {
+                v.text_box("error", info.error, .Fill, .Hug, style)
+                v.describe_live_polite()
+            } else {
+                v.text_box("hint", info.hint, .Fill, .Hug, style)
+            }
+        }
+    })
+}

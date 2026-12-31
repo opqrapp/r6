@@ -29,12 +29,16 @@ priv fn fixture_organization_panel(mut b: Backend)
     let initial = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
     let create = fixture_command(initial, .NewOrganization)?
     let created = fixture_panel(mut b, .Organizations, .NewOrganization, create.a, "디자인")?
-    assert created.switched && created.rows.is_empty() && b.active != original.key
+    // Creating an organization registers its company workspace without moving this window.
+    assert !created.switched && b.active == original.key && !created.rows.is_empty()
+    assert created.rows[0].title == "‘디자인’ 조직과 회사 작업공간을 만들었습니다."
     assert !b.auth.remote.changing && b.admin.worker == 0
+    let owner = for group in b.profile.organizations { if group.name == "디자인" { break group.clone() } } else { fail invalid_account() }
+    assert owner.role == "admin" && owner.id != original.org
+    let chosen = fixture_panel(mut b, .Workspace, .SwitchOrganization, .Value(space_handle(mut b, owner.id)), "0")?
+    assert chosen.switched && b.active != original.key && b.admin.worker == 0
     let company = current_space(b)?
-    assert company.name == "회사 작업공간" && company.org != original.org
-    let .Some(owner) = managed_organization(b.profile, company.org) else { fail invalid_account() }
-    assert owner.name == "디자인"
+    assert company.name == "회사 작업공간" && company.org == owner.id
     let catalog = read_catalog(backend_catalog(mut b, 0)?)?
     assert catalog.activeSpace == company.key && catalog.entries.len() == 2
     assert catalog.entries[0].kind == 2 && catalog.entries[0].name == "업무" && catalog.entries[0].parent == 0
@@ -72,19 +76,46 @@ priv fn fixture_publication_panel(mut b: Backend, item: WorkspaceEntry)
     let path = "publications/${item.id}"
     let initial = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
     let period = fixture_command(initial, .PublicationPeriod)?
+    assert period.detail == "7일" && fixture_command(initial, .Publish)?.detail.contains("7일")
+    assert initial.publication is .Some(context) && !context.active && context.name == item.name && context.location.contains(space.name)
     let draft = fixture_panel(mut b, .Publishing, .PublicationPeriod, period.a, "1시간")?
     assert fixture_command(draft, .PublicationPeriod)?.detail == "1시간"
     let stale = fixture_panel(mut b, .Publishing, .Publish, period.a, item.name)?
     assert stale.rows[0].title == "요청을 완료하지 못했습니다."
     assert account_publication(b.api, space.remote, path, "")?.path.is_empty()
     let fresh = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
-    let ready = fixture_panel(mut b, .Publishing, .PublicationPeriod, fixture_command(fresh, .PublicationPeriod)?.a, "1시간")?
-    let published = fixture_panel(mut b, .Publishing, .Publish, fixture_command(ready, .Publish)?.a, item.name)?
+    let start = AuthHost.now().to_i64()
+    let published = fixture_panel(mut b, .Publishing, .Publish, fixture_command(fresh, .Publish)?.a, item.name)?
     let copy = fixture_command(published, .CopyPublicationLink)?
     assert copy.a == value_arg(b.selected) && published.rows[0].title == "게시 설정을 적용했습니다."
     read_public_page(copy.detail, "제품 회의", 200)?
-    let online = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
-    let stopped = fixture_panel(mut b, .Publishing, .Unpublish, fixture_command(online, .Unpublish)?.a, item.name)?
+    let state = account_publication(b.api, space.remote, path, "", .Summary)?
+    assert state.expiresAt >= start + 604800 && state.expiresAt <= AuthHost.now().to_i64() + 604800
+    assert fixture_command(published, .PublicationPeriod)?.detail == account_formatted_date(state.expiresAt)
+    assert published.publication is .Some(active) && active.active
+    let change = fixture_panel(mut b, .Publishing, .EditPassword, fixture_command(published, .EditPassword)?.a, "")?
+    let selected = b.auth.remote.publication.clone()
+    for input in ["8일", "2020-01-01 00:00", "2099-02-30 12:00"] {
+        let key = fixture_command(change, .PublicationPeriod)?.a
+        assert (try fixture_panel(mut b, .Publishing, .PublicationPeriod, key, input)) is .Err(_)
+        assert b.auth.remote.job == 0 && b.auth.remote.publication == selected
+    }
+    let prompt = fixture_panel(mut b, .Publishing, .ApplyAccess, fixture_command(change, .ApplyAccess)?.a, item.name)?
+    let online = fixture_panel(mut b, .Publishing, .PublicationPassword, fixture_command(prompt, .PublicationPassword)?.a, "검사 암호")?
+    let locked = account_publication(b.api, space.remote, path, "", .Summary)?
+    assert locked.locked && locked.expiresAt == state.expiresAt && locked.path == state.path
+    read_public_page(copy.detail, "게시 암호", 200)?
+    assert fixture_command(online, .CopyPublicationLink)?.detail == copy.detail
+    fixture_edit(space, item.id, 0, "다음 회의 안건")?
+    fixture_sync(space, b.api, true)?
+    let doc = b.selected
+    let _ = backend_open_document(mut b, doc, true)?
+    let review = fixture_panel(mut b, .Publishing, .Idle, .None, "")?
+    let updated = fixture_panel(mut b, .Publishing, .Publish, fixture_command(review, .Publish)?.a, item.name)?
+    let revised = account_publication(b.api, space.remote, path, "")?
+    assert revised.version != locked.version && revised.locked && revised.expiresAt == locked.expiresAt && revised.path == locked.path
+    assert revised.posted is .Some(edition) && publication_text(edition.rows[0]) == "다음 회의 안건"
+    let stopped = fixture_panel(mut b, .Publishing, .Unpublish, fixture_command(updated, .Unpublish)?.a, item.name)?
     assert stopped.rows[0].title == "게시를 중단했습니다."
     read_public_page(copy.detail, "", 404)?
 }
@@ -153,6 +184,7 @@ priv fn account_panel_checks()
     let _ = backend_open_document(mut b, doc, false)?
     fixture_publication_panel(mut b, item)?
     fixture_presence_panel(mut b, f, item, row.id)?
+    fixture_publication_failure(mut b, f, item)?
 }
 
 test "live account panel commands check publication drafts and participant follow" {

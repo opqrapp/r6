@@ -1,0 +1,176 @@
+namespace outline
+
+// The native viewport starts at zero. An offscreen prefix must not shift
+// the right or bottom edge when converted to a non-negative View inset.
+priv fn action_bounds(r: Box) -> Box {
+    let x = std.f64.max(0.0, r.x)
+    let y = std.f64.max(0.0, r.y)
+    area(x, y, std.f64.max(0.0, r.w + (r.x - x)), std.f64.max(0.0, r.h + (r.y - y)))
+}
+
+priv fn action_box(r: Box) -> ui.Box {
+    ui.Box { w: .Fixed(r.w.to_f32()), h: .Fixed(r.h.to_f32()), snap: false }
+}
+
+priv fn action_size(parts: Vec<Part>, hits: Vec<Hit>) -> ui.Size {
+    let w = 0.0f64
+    let h = 0.0f64
+    for p in parts {
+        w = std.f64.max(w, p.x + p.w)
+        h = std.f64.max(h, p.y + p.h)
+    }
+    for hit in hits {
+        w = std.f64.max(w, hit.rect.x + hit.rect.w)
+        h = std.f64.max(h, hit.rect.y + hit.rect.h)
+    }
+    ui.Size { w: w.to_f32(), h: h.to_f32() }
+}
+
+priv struct ShellPick {
+    part: Option<u64> = .None
+    hit: Option<Hit> = .None
+}
+
+@derive(Copy, Eq)
+priv enum PartFilter { All, ShortcutRow }
+
+@derive(Copy)
+priv struct ActionNode { node: u64, part: Option<u64> }
+
+priv fn declare_pick(mut v: ui.View<u64>, mut nodes: Vec<ActionNode>, box: Box,
+                     index: u64, enabled: bool, part_index: Option<u64>) {
+    let r = action_bounds(box)
+    let slot = v.open_stack_at("action", nodes.len(), view_slot(r))
+    nodes.push(ActionNode { node: v.node_count(), part: part_index })
+    let target = v.open_stack("target", action_box(r))
+    if enabled { v.on_click(index) }
+    v.end(move target)
+    v.end(move slot)
+}
+
+// Maintain declaration order across labeled controls and the shell's raw
+// targets. Only enabled parts occupy a position in the legacy hit list.
+priv fn pick_controls(parts: Vec<Part>, hits: Vec<Hit>, order: Vec<PartPlacement>, x: f64, y: f64,
+                      filter: PartFilter) -> ShellPick {
+    if (parts.is_empty() && hits.is_empty()) || x < 0.0 || y < 0.0 { return ShellPick {} }
+    let size = action_size(parts, hits)
+    let cap = std.num.max(parts.len(), hits.len())
+    let v = ui.View.new<u64>(cap, size.w, size.h)
+    let root = v.open_stack("controls", ui.Box.fill())
+    let nodes = Vec.with_capacity<ActionNode>(cap)
+    let cursor = 0u64
+    for i in 0..parts.len() {
+        let p: view Part = parts[i]
+        if i < order.len() {
+            while cursor < order[i].before {
+                declare_pick(mut v, mut nodes, hits[cursor].rect, cursor, true, .None)
+                cursor += 1
+            }
+            if p.enabled { cursor += 1 }
+        }
+        if filter == .ShortcutRow && (p.op != .ShortcutOptions || p.b != .SelectShortcut) { continue }
+        declare_pick(mut v, mut nodes, part_rect(p), i, p.enabled, .Some(i))
+    }
+    for i in cursor..hits.len() { declare_pick(mut v, mut nodes, hits[i].rect, i, true, .None) }
+    v.end(move root)
+    v.finish_build()
+    let .Some(item) = pick_view_node(v, nodes, x, y) else { return ShellPick {} }
+    let .Some(slot) = v.decl.msg[item.node] else { return ShellPick { part: item.part } }
+    let index = v.msgs[slot.to_u64()]
+    if item.part.is_none() { return ShellPick { hit: .Some(hits[index]) } }
+    let p: view Part = parts[index]
+    let hit = Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b }
+    ShellPick { part: .Some(index), hit: .Some(hit) }
+}
+
+priv fn shell_pick(frame: ShellFrame, x: f64, y: f64) -> ShellPick {
+    pick_controls(frame.parts, frame.hits, frame.part_order, x, y, .All)
+}
+
+priv fn part_at(parts: Vec<Part>, x: f64, y: f64, filter: PartFilter = .All) -> Option<u64> {
+    pick_controls(parts, [], [], x, y, filter).part
+}
+
+priv fn action_at(parts: Vec<Part>, x: f64, y: f64) -> Option<u64> {
+    let pick = pick_controls(parts, [], [], x, y, .All)
+    if pick.hit.is_none() { return .None }
+    pick.part
+}
+
+// Drop zones and row context omit the row's individual buttons.
+priv fn raw_hit_at(hits: Vec<Hit>, x: f64, y: f64) -> Option<Hit> {
+    pick_controls([], hits, [], x, y, .All).hit
+}
+
+priv fn pick_view_node(v: ui.View<u64>, nodes: Vec<ActionNode>, x: f64, y: f64) -> Option<ActionNode> {
+    let layout = action_layout(v)
+    let regions = Vec.with_capacity<ui.authority.Region>(nodes.len())
+    // A disabled control is still a scope for hover and menu dismissal. It
+    // wins the pick without a click message, blocking the controls below.
+    for item in nodes {
+        let node = item.node
+        let r = layout.target[node]
+        let action: ui.engine.Action = if v.decl.msg[node].is_some() { .Press } else { .Scope }
+        let owner = ui.authority.Owner { key: v.decl.id[node].bits, gen: 1 }
+        let target = ui.authority.Target { owner, window: v.window, epoch: 1, action: action.to_u32() }
+        regions.push(ui.authority.Region { x: r.x, y: r.y, w: r.w, h: r.h, target: .Some(target) })
+    }
+    // The table exists for one synchronous lookup and never escapes this frame.
+    let stamp = ui.authority.Stamp { window: v.window, rev: 1 }
+    let .Some((_, row)) = ui.authority.pick_region_below(stamp, regions.view_of(), .Control,
+        x.to_f32(), y.to_f32(), regions.len()) else { return .None }
+    .Some(nodes[row])
+}
+
+// Editor fragments may have negative origins or a large document offset.
+// Translate to local coordinates before narrowing the geometry to View points.
+priv struct LocalTargets {
+    tree: ui.View<u64>
+    nodes: Vec<ActionNode>
+    origin: Box
+}
+
+priv fn local_targets(bounds: Vec<Box>) -> LocalTargets {
+    assert !bounds.is_empty()
+    let left = bounds[0].x
+    let top = bounds[0].y
+    let right = left
+    let bottom = top
+    for r in bounds {
+        left = std.f64.min(left, r.x)
+        top = std.f64.min(top, r.y)
+        right = std.f64.max(right, r.x + r.w)
+        bottom = std.f64.max(bottom, r.y + r.h)
+    }
+    let origin = area(left, top, right - left, bottom - top)
+    let tree = ui.View.new<u64>(bounds.len(), origin.w.to_f32(), origin.h.to_f32())
+    let root = tree.open_stack("targets", ui.Box.fill())
+    let nodes = Vec.with_capacity<ActionNode>(bounds.len())
+    for i in 0..bounds.len() {
+        let r = bounds[i]
+        if r.w <= 0.0 || r.h <= 0.0 { continue }
+        let local = area(r.x - left, r.y - top, r.w, r.h)
+        declare_pick(mut tree, mut nodes, local, i, true, .None)
+    }
+    tree.end(move root)
+    tree.finish_build()
+    LocalTargets { tree: move tree, nodes: move nodes, origin }
+}
+
+priv fn view_pick_index(bounds: Vec<Box>, x: f64, y: f64) -> Option<u64> {
+    if bounds.is_empty() { return .None }
+    let targets = local_targets(bounds)
+    let picked = pick_view_node(targets.tree, targets.nodes, x - targets.origin.x, y - targets.origin.y)?
+    let slot = targets.tree.decl.msg[picked.node]?
+    .Some(targets.tree.msgs[slot.to_u64()])
+}
+
+// Single surfaces also consume pointer input, including their empty padding.
+priv fn view_contains(r: Box, x: f64, y: f64) -> bool {
+    r.w > 0.0 && r.h > 0.0 && view_pick_index([r], x, y).is_some()
+}
+
+priv fn unclaimed(frame: ShellFrame, x: f64, y: f64) -> bool {
+    let pick = shell_pick(frame, x, y)
+    pick.hit.is_none() && pick.part.is_none()
+}

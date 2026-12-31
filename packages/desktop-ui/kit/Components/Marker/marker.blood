@@ -1,0 +1,24 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum MarkerKind { Status, Note, Bordered, Divider }
+
+pub fn marker<Msg>(mut v: ui.View<Msg>, key: str, text: str, kind: MarkerKind, theme: Theme) {
+    let p = theme.palette()
+    let border = if kind == .Bordered { 1.0f32 } else { 0.0f32 }
+    let style = v.style(ui.Style {
+        border_w: border, border: .Some(p.border), radius: RADIUS_SM
+        pad: if kind == .Bordered { ui.Insets.all(SPACE_SM) } else { ui.Insets.all(0.0) }
+    })
+    v.row(key, ui.Box { style, gap: SPACE_MD, align: .Center, justify: .Center }) { mut v =>
+        if kind == .Divider { separator(mut v, "before", .Horizontal, theme) }
+        if kind == .Status {
+            v.system_symbol("status", "checkmark.circle", 15.0, 13.0, 1u8, .Color { color: p.ok })
+            v.decorative()
+        }
+        let st = v.style(ui.Style { color: .Some(p.muted), font: type_font(.Small) })
+        v.text("caption", text, st)
+        if kind == .Status { v.describe_live_polite() }
+        if kind == .Divider { separator(mut v, "after", .Horizontal, theme) }
+    }
+}

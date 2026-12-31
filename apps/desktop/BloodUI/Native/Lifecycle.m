@@ -2,6 +2,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 
+extern void presentArchive(HGInputView *view, HGHostEffect effect, NSString *payload);
 extern void handleAttachmentEffect(HGInputView *view, HGHostEffect effect, NSString *payload);
 extern void showEditorFonts(HGInputView *view, NSString *current);
 extern void showSidebarMenu(HGInputView *view, NSString *payload);
@@ -10,16 +11,31 @@ extern bool dp_invitation_link(const void *url);
 extern bool dp_outline_path(const uint8_t *path, size_t length);
 extern void *dp_file_choice(uint64_t target);
 extern bool dp_check_file_choice(const void *choice);
+extern HGInputView *autosaveTarget(HGInputView *source);
 static char pollKey, queueKey, fontKey;
 
 @implementation HGInputView (Lifecycle)
+
+// Dirty covers every window's documents, so read it before binding this one.
+// The window then saves only its own documents under its own binding.
+- (void)autosaveEdits {
+    if (self.hasMarkedText || self.window.attachedSheet) return;
+    uint64_t session = self.sessionHandle;
+    if (!hg_query(session, HGReady) || !hg_query(session, HGDirty) || hg_query(self.handle, HGUntitledFile)) return;
+    [self send:(HGEvent){.op = HGAutosave, .a = HGSaveBackground} text:nil];
+}
 
 - (void)start {
     [self connectKeys];
     [self send:(HGEvent){.op = HGStart} text:nil];
     __weak HGInputView *weak = self;
     NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:0.75 repeats:YES block:^(__unused NSTimer *t) {
-        [pollTarget(weak) poll];
+        // A pending organization switch is polled in its own window. The key
+        // window still saves the edits made there in the meantime.
+        HGInputView *target = pollTarget(weak);
+        [target poll];
+        HGInputView *editing = autosaveTarget(target);
+        if (editing != target) [editing autosaveEdits];
     }];
     objc_setAssociatedObject(self, &pollKey, timer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self poll];
@@ -52,8 +68,7 @@ static char pollKey, queueKey, fontKey;
     NSArray *queue = objc_getAssociatedObject(self, &queueKey);
     objc_setAssociatedObject(self, &queueKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     for (NSURL *url in queue) [self openWhenReady:url];
-    if (!self.hasMarkedText && !self.window.attachedSheet && !hg_query(self.handle, HGUntitledFile) && hg_query(self.handle, HGDirty))
-        [self send:(HGEvent){.op = HGAutosave, .a = HGSaveBackground} text:nil];
+    if (autosaveTarget(self) == self) [self autosaveEdits];
     if (hg_query(self.handle, HGIsFileWindow)) self.window.documentEdited = hg_query(self.handle, HGDirty) != 0;
     if (hg_query(self.handle, HGIsFileWindow)) {
         NSString *name = [self textForKey:HGTextDocumentName];
@@ -73,6 +88,8 @@ static char pollKey, queueKey, fontKey;
 }
 
 - (BOOL)flushEdits {
+    // The timer of this session must keep polling until the receipt arrives.
+    if (hg_query(self.sessionHandle, HGArchivePending)) { NSBeep(); return NO; }
     if (self.hasMarkedText && ![self send:(HGEvent){.op = HGCopy} text:nil]) return NO;
     if (!hg_query(self.handle, HGDirty)) return YES;
     if (hg_query(self.handle, HGUntitledFile)) {
@@ -236,6 +253,11 @@ static char pollKey, queueKey, fontKey;
         return;
     }
 #endif
+    if (effect == HGEffectArchiveList || effect == HGEffectArchivePreview ||
+        effect == HGEffectArchiveComplete || effect == HGEffectArchiveError) {
+        presentArchive(self, effect, payload);
+        return;
+    }
     if (effect == HGEffectSidebarMenu) { showSidebarMenu(self, payload); return; }
     if (effect == HGEffectGallery) { showComponentGallery(); return; }
     if (effect == HGEffectPasteImage) { [self beginPicture]; return; }

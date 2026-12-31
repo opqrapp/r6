@@ -1,0 +1,55 @@
+namespace deskui
+
+/// A gradient replaces the renderer's state fills. Only take over painting
+/// when the host supplies press updates. Other hosts retain built-in feedback.
+fn control_surface<Msg>(
+    mut v: ui.View<Msg>, key: str, theme: Theme, base: ui.Style,
+) -> ui.Style {
+    let .MacOS { dark, pressed } = theme else { return base }
+    let fill = base.bg ?? ui.Color.clear()
+    if fill.a == 0.0 { return base }
+    let p = theme.palette()
+    let primary = fill == p.accent
+    let edge = if primary { p.on_accent.with_alpha(0.20) } else { base.border ?? p.border }
+    let shade = if primary { solid(if dark { 0xffffff } else { 0x000000 }) } else { p.ink }
+    // The shaded edge approaches tinted labels as the face sinks. Keep a
+    // margin for the gradient even at rest, especially on a selected toggle.
+    let ink = base.color ?? p.ink
+    let tinted = !primary && ink != p.ink
+    let depth: f32 = if primary { 0.15 } else if tinted { 0.045 } else { 0.10 }
+    let stroke = ui.Style {
+        color: if tinted { .Some(ui.Color.mix_srgb(ink, p.ink, 0.25)) } else { base.color }
+        border: .Some(edge), border_w: if primary { 0.5 } else { base.border_w }
+        hover_border: .Some(ui.Color.mix_srgb(edge, p.ink, 0.12))
+        pressed_border: .Some(ui.Color.mix_srgb(edge, p.ink, 0.24))
+        ..base
+    }
+    let .Some(contact) = pressed else {
+        return ui.Style {
+            pressed_bg: .Some(ui.Color.mix_srgb(fill, shade, depth))
+            ..stroke
+        }
+    }
+    let id = v.scope_id().child(key)
+    let held = contact == id
+    let t = ui.clamp01(v.spring(key, if held { 1.0 } else { 0.0 }, CONTROL_PRESS))
+    let hover = v.is_hovered(id)
+    let pressure = if held { 0.24 + 0.76 * t } else { t }
+    let idle = if hover { ui.Color.mix_srgb(fill, p.ink, 0.025) } else { fill }
+    let down = ui.Color.mix_srgb(fill, shade, depth)
+    let face = ui.Color.mix_srgb(idle, down, pressure)
+    let top = ui.Color.mix_srgb(face, solid(0xffffff), if dark && !tinted { 0.065 } else { 0.035 })
+    let bottom = ui.Color.mix_srgb(face, solid(0x000000), if dark { 0.045 } else { 0.05 })
+    let relief = ui.Gradient {
+        vertical: true
+        from: ui.Color.mix_srgb(top, bottom, pressure)
+        to: ui.Color.mix_srgb(bottom, top, pressure)
+    }
+    ui.Style {
+        gradient: .Some(relief)
+        shadow_blur: 2.5 - 1.5 * pressure
+        shadow_dy: 1.0 - pressure
+        shadow_alpha: (if dark { 0.24 } else { 0.15 }) * (1.0 - pressure)
+        ..stroke
+    }
+}

@@ -33,8 +33,10 @@ priv fn document_meta_box(r: Box) -> Box {
 
 priv fn document_card(mut f: ShellFrame, r: Box, selected: bool, current: bool) {
     let card = area(r.x + PANEL_INSET, r.y, r.w - 2.0 * PANEL_INSET, r.h - 2.0)
-    if selected || current { fill_shell(mut f, card, BROWSE_PICK, 5.0) }
-    else if over_control(f, card) { fill_shell(mut f, card, BROWSE_HOVER, 5.0) }
+    let face = deskui.selection_face(f.style, selected || current, contact(f, card))
+    if f.style == .Desk && face.fill == .Selection { fill_shell(mut f, card, BROWSE_PICK, 5.0) }
+    else if f.style == .Desk && face.fill == .Hover { fill_shell(mut f, card, BROWSE_HOVER, 5.0) }
+    else { draw_face(mut f, card, face) }
     if current {
         fill_shell(mut f, area(card.x, card.y + 8.0, 2.0, card.h - 16.0), BROWSE_STRIPE, 1.0)
     }

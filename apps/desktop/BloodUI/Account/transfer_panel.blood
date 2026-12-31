@@ -67,7 +67,8 @@ priv fn transfer_start(mut b: Backend, document: u64, query: PanelRequest)
     }
     if b.paused { fail sync_busy() }
     if op == .PasteTransfer || op == .DropTransfer {
-        start.selection = new_transfer_selection(b, query)?
+        if op == .DropTransfer && drop_origin_request(query) { return confirm_drop_origin(mut b, query)? }
+        start.selection = take_transfer_selection(mut b, query)?
         b.auth.transfer = move start
     } else if is_transfer_op(op) {
         let moving = op == .ConfirmMove || op == .MoveSpace
@@ -102,11 +103,16 @@ priv fn accept_document_link(mut b: Backend, link: DocumentLink, reply: Transfer
     let .Some(profile) = reply.profile else { fail invalid_account() }
     let .Some(remote) = reply.remote else { fail invalid_account() }
     if document_locator(remote, link.document) != .Some(link.key.clone()) { fail changed_transfer() }
-    refresh_profile(mut b, profile)?
-    b.auth.transfer.access = b.access_revision
+    // The link verifies one workspace, not the grants of every organization.
+    // Close lost memberships before rebuilding choices for its destination.
+    apply_known_profile(mut b, profile)?
+    if org_member(b.profile, remote.org).is_none() { fail other_org_issue() }
     cache_remote(mut b, remote)?
+    b.auth.transfer.access = b.access_revision
     let key = space_handle(mut b, remote.id)
     let space = b.spaces[space_index(b, key)?].clone()
+    // A link never downloads or opens another organization's workspace implicitly.
+    org_check(b, space)?
     if b.auth.transfer.downloads.lookup(key) is .Some(path) {
         install_download(mut b, key, path)?
     } else if space.root.is_empty() {

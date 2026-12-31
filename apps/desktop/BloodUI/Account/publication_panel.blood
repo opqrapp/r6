@@ -1,22 +1,31 @@
 namespace outline
 
-priv fn publication_heading(state: PublicationState, request: PublicationCommand,
-                            applied: bool) -> Vec<PanelRow> {
-    let active = !state.version.is_empty()
+priv fn publication_heading(state: PublicationState, request: PublicationCommand) -> Vec<PanelRow> {
     let rows = Vec.new<PanelRow>()
-    if applied {
-        let title = if active { "게시 설정을 적용했습니다." } else { "게시를 중단했습니다." }
-        rows.push(PanelRow { title, detail: request.name.clone() })
-    } else {
-        let detail = if active { "웹 게시 중" } else { "비공개" }
-        rows.push(PanelRow { title: request.name.clone(), detail })
+    if !request.result.is_empty() {
+        rows.push(PanelRow { title: request.result.clone(), detail: "${request.location} › ${request.name}" })
     }
-    if active {
+    rows.push(PanelRow { title: request.name.clone(), detail: request.location.clone() })
+    if !state.version.is_empty() {
         let detail = "${request.server}${state.path}"
         rows.push(PanelRow { title: "웹 주소 복사", detail, op: .CopyPublicationLink, a: value_arg(request.document) })
     }
-    if applied { rows.push(PanelRow { title: "게시 상태 새로 고침", op: .Refresh }) }
     rows
+}
+
+priv fn publication_stop(key: u64) -> PanelRow {
+    PanelRow { title: "게시 중단…", detail: "기존 주소에서 문서와 첨부를 더 이상 열람할 수 없습니다.", op: .Unpublish, a: value_arg(key) }
+}
+
+priv fn publication_summary(state: PublicationState, request: PublicationCommand, draft: PublicationDraft) -> PublicationReply {
+    let rows = publication_heading(state, request)
+    let active = !state.version.is_empty()
+    if active { rows.push(publication_stop(draft.key)) }
+    let status = if active { "게시 중" } else { "비공개" }
+    rows.push(PanelRow { title: status, detail: request.notice.clone() })
+    rows.push(PanelRow { title: "게시와 변경을 보류합니다.", detail: "원본을 확인한 뒤 다시 시도하세요." })
+    rows.push(PanelRow { title: "다시 시도", op: .Refresh })
+    PublicationReply { rows, draft: std.json.encode(draft), active, expiresAt: state.expiresAt }
 }
 
 priv fn publication_controls(mut rows: Vec<PanelRow>, state: PublicationState, request: PublicationCommand,
@@ -24,9 +33,15 @@ priv fn publication_controls(mut rows: Vec<PanelRow>, state: PublicationState, r
     let key = draft.key
     let active = !state.version.is_empty()
     let locked = draft.password == "change" || (state.locked && draft.password == "keep")
-    // An empty detail asks the native host to format the existing local date.
-    let period = if draft.period.is_empty() && state.expiresAt == 0 { "무기한" } else { draft.period.clone() }
-    rows.push(PanelRow { title: "게시 기간…", detail: period, op: .PublicationPeriod, a: value_arg(key) })
+    let period = if !draft.period.is_empty() { draft.period.clone() }
+                 else if state.expiresAt == 0 { "무기한" } else { request.deadline.clone() }
+    let status = if active { "게시 중" } else { "비공개" }
+    let public_title = if state.posted is .Some(posted) { posted.title.clone() } else { current.title.clone() }
+    rows.push(PanelRow { title: "공개 제목 · $status", detail: public_title })
+    if state.posted is .Some(posted) && posted.title != current.title {
+        rows.push(PanelRow { title: "변경 내용 게시 시 공개 제목", detail: current.title.clone() })
+    }
+    rows.push(PanelRow { title: "게시 기간…", detail: period.clone(), op: .PublicationPeriod, a: value_arg(key) })
     let password = if state.locked { "암호 변경" } else { "암호 설정" }
     let hint = if draft.password == "change" { "확정 후 보안 입력" } else { "" }
     rows.push(PanelRow { title: password, detail: hint, op: .EditPassword, a: value_arg(key) })
@@ -34,19 +49,24 @@ priv fn publication_controls(mut rows: Vec<PanelRow>, state: PublicationState, r
         rows.push(PanelRow { title: "암호 해제…", detail: "링크가 있으면 누구나 열람", op: .RemovePassword, a: value_arg(key) })
     }
     let access = if locked { "암호를 아는 사람만 열람" } else { "링크로 누구나 열람" }
-    let scope = "전체 ${current.rows.len()}행 · 직접 첨부 ${current.files.len()}개"
-    rows.push(PanelRow { title: access, detail: scope })
+    let settings = active && (draft.password != "keep" || !draft.period.is_empty())
+    let scope = if settings && state.posted is .Some(posted) {
+        "게시본 ${posted.rows.len()}행 · 원본 첨부 ${posted.files.len()}개"
+    } else { "전체 ${current.rows.len()}행 · 원본 첨부 ${current.files.len()}개" }
+    let impact = "$period · $access"
+    rows.push(PanelRow { title: access, detail: scope.clone() })
+    rows.push(PanelRow { title: "접힌 행과 숨긴 행도 공개됩니다.", detail: "첨부 원본도 공개됩니다." })
     if !review.removed.is_empty() {
         rows.push(PanelRow { title: "기존 첨부 확인", detail: review.removed.clone() })
     }
-    if active && (draft.password != "keep" || !draft.period.is_empty()) {
-        rows.push(PanelRow { title: "접근 설정 적용…", detail: request.name.clone(), op: .ApplyAccess, a: value_arg(key) })
+    if settings {
+        rows.push(PanelRow { title: "접근 설정 적용…", detail: "$impact · $scope", op: .ApplyAccess, a: value_arg(key) })
     } else if !active || review.changed {
         let title = if active { "변경 내용 게시…" } else { "문서 전체와 첨부 게시…" }
-        rows.push(PanelRow { title, detail: request.name.clone(), op: .Publish, a: value_arg(key) })
+        rows.push(PanelRow { title, detail: "$impact · $scope", op: .Publish, a: value_arg(key) })
     }
     if active {
-        rows.push(PanelRow { title: "게시 중단…", detail: "기존 주소에서 더 이상 열람할 수 없습니다.", op: .Unpublish, a: value_arg(key) })
+        rows.push(publication_stop(key))
         let title = if draft.posted { "현재 원본 보기" } else { "게시본 보기" }
         let op: CommandOp = if draft.posted { .HidePublication } else { .ShowPublication }
         rows.push(PanelRow { title, detail: "변경 ${review.count}행", op, a: value_arg(key) })
@@ -55,19 +75,31 @@ priv fn publication_controls(mut rows: Vec<PanelRow>, state: PublicationState, r
 }
 
 priv fn publication_panel(state: PublicationState, request: PublicationCommand) -> PublicationReply {
-    let .Some(current) = state.current else {
-        return PublicationReply { rows: publication_heading(state, request, true) }
-    }
     let op = request.op
-    let draft = PublicationDraft { key: request.key, source: current.source.clone(), version: state.version.clone() }
+    let draft = PublicationDraft { key: request.key, name: request.name.clone(), source: "", version: state.version.clone() }
     if op != .Idle {
         let .Ok(previous) = try std.json.decode<PublicationDraft>(request.draft) else {
             return PublicationReply { error: "conflict" }
         }
-        if previous.key != request.target || previous.version != state.version || previous.source != current.source ||
+        if previous.key != request.target || previous.version != state.version || previous.name != request.name ||
            (previous.awaiting && op != .PublicationPassword) { return PublicationReply { error: "conflict" } }
+        // A withdrawal is tied to the public edition, independent of the source.
+        if op == .Unpublish { return publication_mutation(move previous, request, state) }
         draft = move previous
         draft.key = request.key
+    }
+    let .Some(current) = state.current else {
+        if op != .Idle { return PublicationReply { error: "conflict" } }
+        return publication_summary(state, request, draft)
+    }
+    if op == .Idle {
+        draft.source = current.source.clone()
+        if state.version.is_empty() {
+            draft.period = "7일"
+            draft.duration = .Some(604800)
+        }
+    } else {
+        if draft.source != current.source { return PublicationReply { error: "conflict" } }
         if op == .PublicationPeriod {
             if !publication_period(mut draft, request) {
                 return PublicationReply { error: "지금보다 늦은 종료 시각을 입력하세요." }
@@ -79,12 +111,12 @@ priv fn publication_panel(state: PublicationState, request: PublicationCommand) 
         } else if op == .ShowPublication || op == .HidePublication {
             draft.posted = op == .ShowPublication
             draft.page = PublicationPage {}
-        } else if op == .Publish || op == .Unpublish || op == .PublicationPassword || op == .ApplyAccess {
-            return publication_mutation(move draft, request, current)
+        } else if op == .Publish || op == .PublicationPassword || op == .ApplyAccess {
+            return publication_mutation(move draft, request, state)
         } else if op != .NextPublication && op != .PreviousPublication { return PublicationReply { error: "invalid" } }
     }
     let review = publication_review(current, state.posted)
-    let rows = publication_heading(state, request, false)
+    let rows = publication_heading(state, request)
     publication_controls(mut rows, state, request, draft, review, current)
     let valid = if draft.posted && state.posted is .Some(posted) {
         publication_page(mut rows, mut draft, op, posted, review.posted)
@@ -92,5 +124,5 @@ priv fn publication_panel(state: PublicationState, request: PublicationCommand) 
         publication_page(mut rows, mut draft, op, current, review.current)
     }
     if !valid { return PublicationReply { error: "conflict" } }
-    PublicationReply { rows, draft: std.json.encode(draft), expiresAt: state.expiresAt }
+    PublicationReply { rows, draft: std.json.encode(draft), active: !state.version.is_empty(), expiresAt: state.expiresAt }
 }

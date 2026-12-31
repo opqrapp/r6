@@ -10,6 +10,7 @@ priv fn open_search_panel(mut b: Backend, document: u64, request: PanelRequest)
         b.opening_search = .Some(request.clone())
     } else if state.switched {
         let key = space_for(b, state.jump)
+        org_check(b, b.spaces[space_index(b, key)?])?
         activate_choice(mut b, key)?
         b.selected = state.jump
     }
@@ -21,19 +22,36 @@ priv fn backend_poll_panel(mut b: Backend, document: u64, panel: PanelKind)
     fails { Issue } {
     if panel == .Search {
         let .Some(query) = std.mem.replace(mut b.opening_search, .None) else { return "" }
-        if b.search_document != document { return remote_rows([]) }
+        if b.search_document != document || !search_reply_bound(b, query) { return remote_rows([]) }
         return open_search_panel(mut b, document, query)?
     }
+    let revision = b.access_revision
+    let result = match try panel_worker_reply(mut b, document, panel) {
+        .Ok(data) => data
+        .Err(issue) => remote_error(issue)
+    }
+    // The timer read State before this reply. Report a changed grant on
+    // this reply too, including any failure after the grants were applied.
+    if (panel == .Organizations || panel == .Workspace) && (revision != b.access_revision || b.phase != "ready") {
+        // A link may have verified roles and started a download in the same step.
+        if result.is_empty() { return std.json.encode(PanelState { pending: true, refreshAccess: true }) }
+        let .Ok(state) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }
+        state.refreshAccess = true
+        return std.json.encode(state)
+    }
+    result
+}
+
+priv fn panel_worker_reply(mut b: Backend, document: u64, panel: PanelKind)
+    -> str needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
     if panel == .Workspace {
+        if b.archive.pending.is_some() { return "" }
         if transfer_active(b) { return transfer_poll(mut b, document)? }
         if b.admin.worker == 0 { return "" }
         if b.admin.query is .Some(query) && query.panel != panel { return "" }
         return admin_poll(mut b, document)?
     }
-    match try organization_poll(mut b, document, panel) {
-        .Ok(data) => data
-        .Err(issue) => remote_error(issue)
-    }
+    organization_poll(mut b, document, panel)?
 }
 
 priv fn backend_panel(mut b: Backend, document: u64, data: str)
@@ -42,6 +60,16 @@ priv fn backend_panel(mut b: Backend, document: u64, data: str)
     let .Ok(query) = try std.json.decode<PanelRequest>(data) else { fail invalid_entry() }
     if b.auth.remote.changing || b.admin.worker != 0 || transfer_active(b) {
         fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." }
+    }
+    if role_pending(b) && query.panel != .Organizations {
+        if query.panel != .Workspace || (query.command != .SwitchOrganization &&
+           query.command != .Idle && query.command != .RefreshWorkspaces) { fail pending_role_issue() }
+    }
+    if query.panel == .Publishing && query.command == .PublicationPeriod {
+        let date = AuthHost.local_date(std.bytes.of_str(query.text))
+        if parse_publication_period(query.text, date, AuthHost.now().to_i64()).is_none() {
+            fail Issue { message: "기간이나 미래 시각을 입력하세요." }
+        }
     }
     b.opening_search = .None
     if query.panel == .Inbox || query.panel == .Comments { return discussion_panel(mut b, document, query)? }
@@ -55,6 +83,33 @@ priv fn backend_panel(mut b: Backend, document: u64, data: str)
     }
     if query.panel == .Readers { return presence_panel(b, document, query)? }
     organization_start(mut b, document, query)?
+}
+
+// A window without a workspace reaches only documents another window keeps open,
+// in an open store of an organization this account still belongs to and may read.
+priv fn check_open_elsewhere(b: Backend, handle: u64) fails { Issue } {
+    assert b.active == 0
+    if handle == 0 || !b.documents.contains(handle) { fail invalid_entry() }
+    let space = b.spaces[space_index(b, space_for(b, handle))?]
+    if space.db == 0 { fail invalid_entry() }
+    if !space.org.is_empty() && org_member(b.profile, space.org).is_none() { fail lost_org_issue() }
+    if !space.remote.is_empty() && b.library.denied.contains(space.remote) { fail account_authentication() }
+}
+
+// Op 755: a window closing during its organization read (panel 4, 8 or 9) stops
+// only that read. The app polls one panel request at a time and sends this only
+// while the closing window owns it, in that window's binding. "1" means no read
+// is left, so a late reply never reaches another window. "0" means a change or
+// a company workspace runs and keeps its reply. Transfers and switches go on.
+priv fn close_organization_read(mut b: Backend, panel: PanelKind) -> str needs { Workers } fails { Issue } {
+    if panel != .Organizations && panel != .Sharing && panel != .Publishing { fail invalid_account() }
+    if b.auth.remote.changing || !b.auth.remote.company.is_empty() { return "0" }
+    if b.auth.remote.job == 0 { return "1" }
+    if b.auth.remote.panel != .Some(panel) { return "0" }
+    worker_cancel(b.auth.remote.job)
+    b.auth.remote = OrganizationSession {}
+    assert b.auth.remote.job == 0 && b.auth.remote.panel.is_none()
+    "1"
 }
 
 priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: str) -> str
@@ -74,6 +129,12 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         }
         return backend_catalog(mut b, 0)?
     }
+    if op == .BindWindow { return rebind_window(mut b, a, c, value)? }
+    if op == .ConfirmOrganization { return confirm_org_choice(b, a, c)? }
+    if op == .CloseOrganizationRead {
+        let .Panel(panel) = arg else { fail invalid_account() }
+        return close_organization_read(mut b, panel)?
+    }
     if b.example {
         if op == .FindExample { return find_example_settings() }
         if op == .LoadPreferences || op == .SavePreferences || op == .Presence { return "" }
@@ -81,7 +142,7 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         if !example_allowed(op) && op != .ExportAttachment { fail Issue { message: "검색 예시는 별도의 로컬 공간만 사용합니다." } }
     }
     match op {
-        .Poll => return backend_state(mut b)?
+        .Poll => return backend_state(mut b, a)?
         .ToggleSync | .SyncNow => { command_sync(mut b, op == .SyncNow)?; return "" }
         .CancelLogin => return account_panel(mut b, op, a, c, value)?
         .SaveFile | .ReloadFile | .SaveFileAs | .OpenOutline | .CloseOutline |
@@ -97,7 +158,21 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         _ => {}
     }
 
-    let _ = current_space(b)?
+    if role_pending(b) {
+        // Preserve tab bookkeeping and allow a retry or a switch to a different organization.
+        match op {
+            .RetainOpen | .EditingDocuments | .Panel | .PollPanel | .PollArchive | .CancelSearch | .CancelSpacePreview |
+            .CancelTransfer | .Logout | .SetDisplayName | .RefreshPicture => {}
+            .Presence => return ""
+            _ => fail pending_role_issue()
+        }
+    }
+    let unbound = b.active == 0 && b.phase == "ready" && org_scoped(b)
+    if unbound && (op == .LoadPreferences || op == .SavePreferences) { return "" }
+    if unbound && op == .ListPins { return "[]" }
+    // A different window can still reload a document or relabel its attachments.
+    if unbound && (op == .ReloadDocument || op == .AttachmentLabels) { check_open_elsewhere(b, a)? }
+    else if !unbound || !org_free_op(op) { let _ = current_space(b)? }
     match op {
         .ResumeHistory | .ResumeParked => resume_edits(mut b, a, op == .ResumeParked)?
         .SlideBack | .SlideForward | .SlideStart | .SlideEnd => backend_slide(mut b, a, op, arg is .KeepHistory, value)?
@@ -112,6 +187,8 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         .CreateDocument | .CreateCollection | .RenameEntry | .MoveEntry | .CopyDocument |
         .ImportOutline | .CopyLiveDocument => backend_modify(mut b, op, a, c, value)?
         .RetainOpen | .EditingDocuments | .FollowTab => backend_tabs(mut b, op, a, value)?
+        .Archive => begin_archive(mut b, a, value)?
+        .PollArchive => poll_archive(mut b, a)?
         .Panel => backend_panel(mut b, a, value)?
         .PollPanel => {
             let .Panel(panel) = arg else { fail invalid_entry() }

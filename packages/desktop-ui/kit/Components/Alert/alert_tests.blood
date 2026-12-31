@@ -1,0 +1,16 @@
+namespace deskui
+
+priv fn render_alert(_state: u64, mut v: ui.View<u64>) {
+    v.col("wrapper", ui.Box.fill()) { mut v =>
+        alert(mut v, "case", "Warning", "", .Warning, .Dark)
+    }
+}
+
+test "deskui Alert omits empty detail and announces its title" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_alert)
+    let root = ui.key("wrapper").child("case")
+    assert w.a11y.speak(root.child("copy").child("title")).contains("Warning")
+    assert w.slab.shown.find(root.child("copy").child("detail")).is_none()
+}

@@ -6,7 +6,9 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         if e.op == .Scroll || e.op == .ContextMenu { return .Some(true) }
         if e.op != .MouseDown || inside(app, e.x, e.y) { return .None }
         let frame = shell_frame(app.shell, app.width, app.height)
-        if shell_hit(frame, e.x, e.y) is .Some(hit) {
+        let pick = shell_pick(frame, e.x, e.y)
+        if disabled_scope(pick) { return .Some(true) }
+        if pick.hit is .Some(hit) {
             return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
         }
         if frame.rename_box is .Some(box) && within(box, e.x, e.y) { return .Some(true) }
@@ -24,7 +26,9 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
     if list_pointer(mut app, e) is .Some(ok) { return .Some(ok) }
     if e.op == .ContextMenu {
         let frame = shell_frame(app.shell, app.width, app.height)
-        if shell_hit(frame, e.x, e.y) is .Some(hit) {
+        let pick = shell_pick(frame, e.x, e.y)
+        if disabled_scope(pick) { return .Some(true) }
+        if pick.hit is .Some(hit) {
             if hit.op == .SelectTab {
                 if hit.a != value_arg(current_tab(app.shell)) && !invoke(mut app, .SelectTab, hit.a, .None, "") { return .Some(false) }
                 if !show_more_menu(mut app.shell, .Some(area(e.x, e.y, 0.0, 0.0))) { return .Some(false) }
@@ -119,9 +123,9 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         if frame.peek is .Some(rect) && within(rect, e.x, e.b.to_f64()) {
             return .Some(scroll_preview(mut app.shell.find, rect.h, delta))
         }
-        for j in 0..app.others.len() {
-            let rect = app.others[j].bounds
-            if !within(rect, e.x, e.b.to_f64()) { continue }
+        let sheets = Vec.with_capacity<Box>(app.others.len())
+        for sheet in app.others { sheets.push(sheet.bounds) }
+        if view_pick_index(sheets, e.x, e.b.to_f64()) is .Some(j) {
             scroll_inactive(mut app, j, delta)
             return .Some(true)
         }
@@ -130,7 +134,9 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         return .Some(true)
     }
     app.grip = .None
-    if shell_hit(frame, e.x, e.y) is .Some(h) {
+    let pick = shell_pick(frame, e.x, e.y)
+    if disabled_scope(pick) { return .Some(true) }
+    if pick.hit is .Some(h) {
         if h.op == .ImageField && inside(app, e.x, e.y) { return .None }
         if explorer_at(frame, e.x, e.y) != 0 && (h.op == .OpenDocument || h.op == .ToggleCollection || h.op == .OpenFile) {
             begin_list_press(mut app, h, e)
@@ -163,8 +169,10 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         return .Some(invoke(mut app, h.op, h.a, h.b, ""))
     }
     if inside(app, e.x, e.y) { return .None }
-    for pane in frame.panes {
-        if !within(pane.rect, e.x, e.y) { continue }
+    let panes = Vec.with_capacity<Box>(frame.panes.len())
+    for pane in frame.panes { panes.push(pane.rect) }
+    if view_pick_index(panes, e.x, e.y) is .Some(index) {
+        let pane = frame.panes[index]
         let offset: Option<f64> = .None
         for sheet in app.others {
             if sheet.tab == pane.tab { offset = .Some(sheet.scroll); break }

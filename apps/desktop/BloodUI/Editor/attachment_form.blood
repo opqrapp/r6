@@ -146,9 +146,8 @@ priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
     let y = std.f64.floor(std.f64.clamp(preferred, top + 4.0, std.f64.max(top + 4.0, bottom - h - 4.0)))
     let start = f.draws.len()
     let panel = area(x, y, w, h)
-    fill_shell(mut f, panel, BORDER, 10.0)
-    fill_shell(mut f, area(x + 1.0, y + 1.0, w - 2.0, h - 2.0), CANVAS, 9.0)
-    f.hits.push(Hit { rect: panel, op: .ImageField, a: .Field(s.field) })
+    popover_surface(mut f, panel, 10.0)
+    f.hits.push(Hit { rect: Box { y: panel.y + f.lift, ..panel }, op: .ImageField, a: .Field(s.field) })
     let ops: Vec<CommandOp> = [.ImageDescription, .ImageWidth, .ImageCaption]
     let labels: Vec<str> = ["표시 이름", "너비", "설명"]
     for i in 0..3 {
@@ -159,8 +158,7 @@ priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
         let active = s.field == op
         let value = if active { "" } else { field_value(form.fields, op) }
         let hint = if op == .ImageWidth { "자동 · 48~480pt" } else { labels[i].clone() }
-        fill_shell(mut f, inset_box(box, -1.0), if active { FOCUS } else { BORDER }, 7.0)
-        fill_shell(mut f, box, CANVAS, 6.0)
+        input_surface(mut f, inset_box(box, -1.0), active)
         if active { f.field = .Some(box) }
         if !active || s.query.is_empty() {
             let text = if value.is_empty() { hint.clone() } else { value.clone() }
@@ -178,6 +176,6 @@ priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
     tool(mut f, area(x + w - 70.0, y + 90.0, 62.0, 28.0), "적용", .Submit, .None, true)
     for i in start..f.draws.len() {
         f.draws[i].floating = true
-        if !s.theme.contrast { f.draws[i].color = sheet_color(f.draws[i].color) }
+        if f.style == .Desk && !s.theme.contrast { f.draws[i].color = sheet_color(f.draws[i].color) }
     }
 }

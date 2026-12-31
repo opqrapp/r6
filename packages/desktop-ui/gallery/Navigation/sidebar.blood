@@ -1,0 +1,184 @@
+namespace gallery
+
+fn Page.icon(page: Page) -> str {
+    match page {
+        .Accordion => "chevron.down"
+        .Alert => "exclamationmark.circle"
+        .AlertDialog => "exclamationmark.bubble"
+        .AspectRatio => "aspectratio"
+        .Attachment => "paperclip"
+        .Avatar => "person.crop.circle"
+        .Badge => "app.badge"
+        .Breadcrumb => "chevron.right.2"
+        .Bubble => "bubble.left"
+        .Button => "cursorarrow.click"
+        .ButtonGroup => "rectangle.split.3x1"
+        .Calendar => "calendar"
+        .Card => "rectangle"
+        .Carousel => "rectangle.stack"
+        .Chart => "chart.bar"
+        .Checkbox => "checkmark.square"
+        .CodeBlock => "chevron.left.forwardslash.chevron.right"
+        .Collapsible => "arrow.up.and.down"
+        .Combobox => "text.magnifyingglass"
+        .Command => "command"
+        .ContextMenu => "cursorarrow"
+        .DataTable => "tablecells.fill"
+        .DatePicker => "calendar.badge.clock"
+        .Dialog => "macwindow"
+        .Direction => "arrow.left.arrow.right"
+        .Drawer => "tray"
+        .DropdownMenu => "line.3.horizontal.decrease.circle"
+        .Empty => "tray"
+        .Field => "list.bullet.rectangle"
+        .Form => "list.clipboard"
+        .HoverCard => "hand.point.up.left"
+        .Input => "character.cursor.ibeam"
+        .InputGroup => "textformat.abc"
+        .InputOTP => "number.square"
+        .Item => "list.bullet"
+        .Kbd => "keyboard"
+        .Label => "tag"
+        .Marker => "bookmark"
+        .Menubar => "menubar.rectangle"
+        .Message => "message"
+        .MessageScroller => "bubble.left.and.bubble.right"
+        .NativeSelect => "chevron.up.chevron.down"
+        .NavigationMenu => "signpost.right"
+        .Pagination => "ellipsis"
+        .Popover => "rectangle.portrait.on.rectangle.portrait"
+        .Progress => "gauge"
+        .Questionnaire => "list.number"
+        .RadioGroup => "smallcircle.filled.circle"
+        .Resizable => "arrow.left.and.right"
+        .ScrollArea => "scroll"
+        .Select => "chevron.up.chevron.down"
+        .Separator => "minus"
+        .Sheet => "sidebar.right"
+        .Sidebar => "sidebar.left"
+        .Skeleton => "rectangle.dashed"
+        .Slider => "slider.horizontal.3"
+        .Sonner => "square.stack"
+        .Spinner => "arrow.triangle.2.circlepath"
+        .Switch => "switch.2"
+        .Table => "tablecells"
+        .Tabs => "rectangle.split.3x1"
+        .Textarea => "text.alignleft"
+        .Toast => "bell"
+        .Toggle => "pin"
+        .ToggleGroup => "bold.italic.underline"
+        .Tooltip => "questionmark.circle"
+        .Trace => "point.3.connected.trianglepath.dotted"
+        .Typography => "textformat.size"
+    }
+}
+
+priv fn nav_link(mut v: ui.View<Msg>, page: Page, selected: bool, theme: deskui.Theme, p: deskui.Palette) {
+    let mac = theme.is_mac()
+    let figma = theme.is_figma()
+    let active = selected && mac
+    let ink = if figma { p.ink } else if active { p.on_accent }
+        else if selected { p.accent } else if mac { p.ink } else { p.muted }
+    let icon = if figma { theme.component_color() } else if mac && !active { p.accent } else { ink }
+    let hover = if figma && !selected { p.bg } else if active { p.accent } else { p.wash }
+    let key = page.title()
+    let style = v.style(ui.Style {
+        bg: .Some(if active { p.accent } else if selected { p.wash } else { ui.Color.clear() })
+        hover_bg: .Some(hover)
+        pressed_bg: .Some(if active { p.accent } else { p.border })
+        focus_for: v.scope_id().child(key)
+        radius: if figma { 5.0 } else if mac { deskui.RADIUS_SM } else { deskui.RADIUS_MD }
+        pad: ui.Insets.xy(if figma { 8.0 } else { 12.0 }, 0.0)
+    })
+    let height: f32 = if figma { 24.0 } else if mac { 28.0 } else { 34.0 }
+    v.row(key, ui.Box { h: .Fixed(height), gap: if figma { 6.0 } else { 10.0 }, align: .Center, style }) { mut v =>
+        v.on_click(.Navigate { page })
+        v.describe_label(key)
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.system_symbol("icon", page.icon(), 18.0, if figma { 12.0 } else { 14.0 }, 1u8, .Color { color: icon })
+        v.decorative()
+        let face = if mac { ui.FACE_REGULAR } else if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+        label(mut v, "title", key, if figma { 12.0 } else { 13.0 }, ink, face)
+        v.decorative()
+    }
+}
+
+fn sidebar(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    let figma = s.theme.is_figma()
+    let style = v.style(ui.Style {
+        bg: .Some(if figma { p.surface } else { p.bg })
+        pad: if figma { ui.Insets.xy(8.0, 12.0) } else { ui.Insets.xy(14.0, 24.0) }
+    })
+    v.col("sidebar", ui.Box { w: .Fixed { pt: 216.0 }, h: .Fill, style }) { mut v =>
+        v.row("brand", ui.Box { gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
+            let mark = v.style(ui.Style {
+                bg: .Some(if figma { p.ink } else { p.accent }), radius: if figma { 5.0 } else { 9.0 }
+            })
+            let size = ui.Sizing.Fixed(if figma { 22.0 } else { 32.0 })
+            v.row("mark", ui.Box {
+                style: mark, w: size, h: size, justify: .Center, align: .Center
+            }) { mut v =>
+                let color = if figma { p.surface } else { p.on_accent }
+                v.system_symbol("layers", "square.stack.3d.up.fill", if figma { 16.0 } else { 21.0 },
+                    if figma { 12.0 } else { 17.0 }, 1u8, .Color { color })
+                v.decorative()
+            }
+            label(mut v, "name", "Desk UI", if figma { 14.0 } else { 19.0 }, p.ink, ui.FACE_BOLD)
+        }
+        v.spacer("top", .Fill, .Fixed(if figma { 12.0 } else { 20.0 }))
+        v.row("filter", ui.Box.row(6.0)) { mut v =>
+            deskui.input(mut v, "search", "컴포넌트 검색", s.search, s.theme,
+                |move change| .Search { change: move change })
+            if !s.search.value.is_empty() {
+                deskui.button(mut v, "clear", "지우기", .{ kind: .Ghost, size: .Sm }, s.theme, .ClearSearch)
+            }
+        }
+        let query = s.search.value
+        let count = result_count(query)
+        v.row("heading", ui.Box { pad: ui.Insets.xy(10.0, 12.0) }) { mut v =>
+            label(mut v, "label", "컴포넌트  ${count}", 12.0, p.muted, ui.FACE_SEMIBOLD)
+        }
+        v.scroll("links", ui.Box.fill()) { mut v =>
+            if count == 0 {
+                tip(mut v, "검색 결과가 없습니다.", p)
+            }
+            for page in PAGES {
+                if page.matches(query) { nav_link(mut v, page, s.page == page, s.theme, p) }
+            }
+        }
+    }
+}
+
+fn result_count(query: str) -> u64 {
+    if query.is_empty() { return PAGES.len() }
+    let total = 0u64
+    for page in PAGES {
+        if page.matches(query) { total += 1 }
+    }
+    total
+}
+
+// Component names are ASCII. Match both "input otp" and compact imports such as "input_otp".
+fn name_separator(c: u8) -> bool {
+    c == 32u8 || c == 45u8 || c == 95u8
+}
+
+fn Page.matches(page: Page, query: str) -> bool {
+    if query.is_empty() { return true }
+    let title = page.title()
+    if page.summary().contains(query) { return true }
+    for start in 0..title.len() {
+        let i = start
+        let match_found = for j in 0..query.len() {
+            let c = query.byte(j)
+            if name_separator(c) { continue }
+            if i < title.len() && name_separator(title.byte(i)) { i += 1 }
+            if i >= title.len() || std.text.ascii_lower(title.byte(i)) != std.text.ascii_lower(c) {
+                break false
+            }
+            i += 1
+        } else { true }
+        if match_found { return true }
+    }
+    false
+}

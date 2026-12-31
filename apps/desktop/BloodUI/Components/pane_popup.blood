@@ -14,14 +14,32 @@ priv fn pane_menu_anchor(f: ShellFrame, s: Shell) -> Box {
     area(8.0, 40.0, 0.0, 0.0)
 }
 
-priv fn pane_list_end(list: PaneList, height: f64) -> u64 {
-    let y = 12.0f64
+priv const PANE_ITEM_LEAD: f64 = 26.0
+priv const PANE_BADGE_LEAD: f64 = 54.0
+
+// End, bounds, drawing, hits, measuring and reveal all use this height.
+priv fn pane_item_height(item: PaneItem) -> f64 {
+    if item.detail.is_empty() { 22.0 } else { 40.0 }
+}
+
+priv fn pane_item_lead(item: PaneItem) -> f64 {
+    if item.badge.is_empty() { PANE_ITEM_LEAD } else { PANE_BADGE_LEAD }
+}
+
+priv fn pane_list_page(list: PaneList, height: f64) -> (u64, f64) {
+    let used = 12.0f64
     for i in list.offset..list.rows.len() {
-        if i > list.offset && list.rows[i].divider { y += 9.0 }
-        y += 22.0
-        if y > height - 16.0 { return i }
+        let gap = if i > list.offset && list.rows[i].divider { 9.0 } else { 0.0 }
+        let next = used + gap + pane_item_height(list.rows[i])
+        if next > height - 16.0 { return (i, used) }
+        used = next
     }
-    list.rows.len()
+    (list.rows.len(), used)
+}
+
+priv fn pane_list_end(list: PaneList, height: f64) -> u64 {
+    let (end, _) = pane_list_page(list, height)
+    end
 }
 
 priv fn pane_list_limit(width: f64, reserve: bool) -> f64 {
@@ -29,21 +47,14 @@ priv fn pane_list_limit(width: f64, reserve: bool) -> f64 {
     std.f64.clamp(available, 1.0, 410.0)
 }
 
-priv const PANE_ITEM_LEAD: f64 = 26.0
-
 priv fn pane_item_trail(item: PaneItem) -> f64 {
     if item.child { 24.0 } else if item.key.is_empty() { 9.0 } else { item.key_width + 18.0 }
 }
 
 priv fn pane_list_bounds(list: PaneList, anchor: Box, nested: bool, width: f64, height: f64) -> Box {
-    let last = pane_list_end(list, height)
+    let (_, h) = pane_list_page(list, height)
     let w = list.width
     if w == 0.0 { w = std.f64.min(if nested { 154.0 } else { 198.0 }, pane_list_limit(width, true)) }
-    let h = 12.0f64
-    for i in list.offset..last {
-        if i > list.offset && list.rows[i].divider { h += 9.0 }
-        h += 22.0
-    }
     let x = anchor.x
     if nested {
         x = anchor.x + anchor.w + 3.0
@@ -58,40 +69,61 @@ priv fn pane_list_bounds(list: PaneList, anchor: Box, nested: bool, width: f64, 
 priv fn pane_menu_item(mut f: ShellFrame, item: PaneItem, hit: Hit, active: bool) {
     let enabled = item.child || item.op != .Idle
     let r = hit.rect
-    if active && enabled { fill_shell(mut f, r, ACCENT, 5.0) }
-    let ink = if !enabled { MUTED } else if active { ON_ACCENT } else { INK }
+    let state: deskui.Interaction = if !enabled { .Disabled } else if active { .Hover } else { .Idle }
+    let face = deskui.menu_item_face(f.style, state)
+    draw_face(mut f, r, face)
+    let ink = view_tone(face.ink)
     if !item.icon.is_empty() {
         symbol(mut f, area(r.x + 3.0, r.y, 20.0, r.h), item.icon, 14.0, ink)
     }
-    let right = r.x + r.w
-    let lead = PANE_ITEM_LEAD
+    let columns = shell_cells(r, false, [
+        .Fixed(pane_item_lead(item).to_f32()), .Fill, .Fixed(pane_item_trail(item).to_f32())
+    ])
+    let right = columns[2].x + columns[2].w
+    let note = if active && enabled { ink } else { SECONDARY }
+    if !item.badge.is_empty() {
+        symbol(mut f, area(r.x + PANE_ITEM_LEAD, r.y, 24.0, r.h), item.badge, 16.0, note)
+    }
     let label = if item.visible.is_empty() { item.title.clone() } else { item.visible.clone() }
-    let box = area(r.x + lead, r.y, r.w - lead - pane_item_trail(item), r.h)
-    caption(mut f, box, label, 13.0, ink, false, false)
+    let box = columns[1]
+    if item.detail.is_empty() { caption(mut f, box, label, 13.0, ink, false, false) }
+    else {
+        caption(mut f, Box { y: r.y + 4.0, h: 17.0, ..box }, label, 13.0, ink, false, false)
+        caption(mut f, Box { y: r.y + 21.0, h: 15.0, ..box }, item.detail, 11.0, note, false, false)
+    }
     if item.child { symbol(mut f, area(right - 21.0, r.y, 17.0, r.h), "chevron.right", 11.0, ink) }
     if !item.key.is_empty() {
-        let color = if active { ON_ACCENT } else { SECONDARY }
         let key = area(right - 9.0 - item.key_width, r.y, item.key_width, r.h)
-        caption(mut f, key, item.key, 13.0, color, false, true)
+        caption(mut f, key, item.key, 13.0, note, false, true)
     }
-    part(mut f, hit, item.title, BUTTON, active, enabled)
+    // VoiceOver reads the name, then the detail that tells equal names apart.
+    let name = if item.detail.is_empty() { item.title.clone() } else { "${item.title}, ${item.detail}" }
+    part(mut f, hit, name, BUTTON, active, enabled)
 }
 
 priv fn draw_pane_list(mut f: ShellFrame, list: PaneList, rect: Box, nested: bool, height: f64) -> Option<Box> {
     popover_surface(mut f, rect, 12.0)
     let anchor: Option<Box> = .None
     let last = pane_list_end(list, height)
-    let y = rect.y + 6.0
+    let sizes = Vec.new<ui.Sizing>()
+    for i in list.offset..last {
+        if i > list.offset && list.rows[i].divider { sizes.push(.Fixed(9.0)) }
+        sizes.push(.Fixed(pane_item_height(list.rows[i]).to_f32()))
+    }
+    let bounds = area(rect.x + 5.0, rect.y + 6.0, rect.w - 10.0, rect.h - 12.0)
+    let cells = shell_cells(bounds, true, sizes)
+    let at = 0u64
     for i in list.offset..last {
         let item: view PaneItem = list.rows[i]
         if i > list.offset && item.divider {
-            fill_shell(mut f, area(rect.x + 12.0, y + 4.0, rect.w - 24.0, 1.0), BORDER, 0.0)
-            y += 9.0
+            let gap = cells[at]
+            fill_shell(mut f, area(gap.x + 7.0, gap.y + 4.0, gap.w - 14.0, 1.0), BORDER, 0.0)
+            at += 1
         }
-        let r = area(rect.x + 5.0, y, rect.w - 10.0, 22.0)
+        let r = cells[at]
+        at += 1
         if i == list.index { anchor = .Some(r) }
         pane_menu_item(mut f, item, Hit { rect: r, op: .PaneItem, a: value_arg(i), b: if nested { .ChildMenu } else { .None } }, i == list.index)
-        y += r.h
     }
     side_scrollbar(mut f, rect, list.rows.len(), last - list.offset, list.offset)
     anchor

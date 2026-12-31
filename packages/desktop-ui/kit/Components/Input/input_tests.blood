@@ -1,0 +1,89 @@
+namespace deskui.input_tests
+
+enum Msg { Edit { change: ui.FieldChange } }
+
+priv fn draw(field: ui.TextField, mut v: ui.View<Msg>) {
+    deskui.input(mut v, "name", "Name", field, .Light, |move change| Msg.Edit { change: move change })
+}
+
+priv fn update(mut field: ui.TextField, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Edit { change } => { let _ = field.apply_change(change) }
+    }
+    cmds
+}
+
+test "deskui controls input preserves selection and refuses read only edits" {
+    let w = ui.Scene.open<Msg>(16, 250.0, 60.0)
+    let sh = ui.Window.headless(.Light)
+    let field = ui.TextField { value: "abc" }
+    let _ = w.step_with(field, mut sh, ui.OutlineText {}, draw)
+    let id = ui.key("name")
+    w.input_with(mut field, .Focus { id }, draw, update)
+    let edit = ui.FieldChange {
+        operation: .Paste, text: "한", selection: .{ anchor: 3, caret: 0 }
+    }
+    assert w.edit_field_with(mut field, id, edit, draw, update)
+    assert field.value == "한" && field.selection.caret == 3
+    field.read_only = true
+    let _ = w.step_with(field, mut sh, ui.OutlineText {}, draw)
+    assert !w.edit_field_with(mut field, id, edit, draw, update)
+}
+
+priv fn draw_mac(field: ui.TextField, mut v: ui.View<Msg>) {
+    let theme = deskui.Theme.MacOS { dark: false, accent: 0x007aff }
+    v.col("form", ui.Box {}) { mut v =>
+        deskui.input(mut v, "name", "Name", field, theme, |move change| Msg.Edit { change: move change })
+    }
+}
+
+priv fn draw_standard(field: ui.TextField, mut v: ui.View<Msg>) {
+    v.col("form", ui.Box {}) { mut v => draw(field, mut v) }
+}
+
+test "switching to mac geometry keeps the focused input editable" {
+    let w = ui.Scene.open<Msg>(16, 250.0, 60.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Light)
+    let field = ui.TextField { value: "abc" }
+    let id = ui.key("form").child("name")
+    let _ = w.step_with(field, mut sh, ui.OutlineText {}, draw_standard)
+    let assert .Some(before) = w.slab.shown.find(id)
+    assert w.slab.shown.presented[before].h == 34.0
+    w.input_with(mut field, .Focus { id }, draw_standard, update)
+    w.invalidate()
+    let _ = w.step_with(field, mut sh, ui.OutlineText {}, draw_mac)
+    let assert .Some(after) = w.slab.shown.find(id)
+    assert w.slab.shown.presented[after].h == 26.0 && w.focused() == id
+    let edit = ui.FieldChange {
+        operation: .Paste, text: "한", selection: .{ anchor: 0, caret: 3 }
+    }
+    assert w.edit_field_with(mut field, id, edit, draw_mac, update)
+    assert field.value == "한" && field.selection.caret == 3
+}
+
+priv fn draw_figma(field: ui.TextField, mut v: ui.View<Msg>) {
+    v.col("form", ui.Box {}) { mut v =>
+        deskui.input(mut v, "name", "Name", field, .Figma { dark: true }, |move change| .Edit { change: move change })
+    }
+}
+
+test "Figma input preserves focus and selection when changing style" {
+    let w = ui.Scene.open<Msg>(16, 250.0, 60.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let field = ui.TextField { value: "abc" }
+    field.select(1, 2)
+    let id = ui.key("form").child("name")
+    let _ = w.step_with(field, mut sh, ui.OutlineText {}, draw_standard)
+    w.input_with(mut field, .Focus { id }, draw_standard, update)
+    w.invalidate()
+    let _ = w.step_with(field, mut sh, ui.OutlineText {}, draw_figma)
+    let assert .Some(ix) = w.slab.shown.find(id)
+    let face = w.slab.shown.style[ix]
+    assert w.slab.shown.presented[ix].h == 24.0 && w.focused() == id
+    assert face.focus_for == id && face.hover_border != face.pressed_border
+    let edit = ui.FieldChange { operation: .Paste, text: "한", selection: field.selection }
+    assert w.edit_field_with(mut field, id, edit, draw_figma, update)
+    assert field.value == "a한c"
+}

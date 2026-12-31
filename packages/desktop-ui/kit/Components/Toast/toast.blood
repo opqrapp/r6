@@ -1,0 +1,53 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum ToastAction { Dismiss, Act }
+
+pub struct Toast {
+    pub title: str
+    pub detail: str = ""
+    pub action: str = ""
+    pub tone: ui.kit.ToastTone = .Info
+}
+
+fn toast_style(theme: Theme) -> ui.Style {
+    ui.Style {
+        enter_dy: if theme.is_mac() { SPACE_XS } else { 0.0 }
+        ..floating_style(theme, theme.palette())
+    }
+}
+
+fn toast_content<Msg>(
+    mut v: ui.View<Msg>, title: str, detail: str, tone: ui.kit.ToastTone, theme: Theme,
+) {
+    let p = theme.palette()
+    let color = match tone {
+        .Info => p.ink
+        .Success => p.ok
+        .Warning => p.warn
+        .Error => p.danger
+    }
+    v.col("message", ui.Box { gap: SPACE_XS }) { mut v =>
+        v.describe_live_polite()
+        let heading = v.style(ui.Style { color: .Some(color), font: ui.Font.sized(TYPE_BODY, ui.FACE_SEMIBOLD) })
+        v.text_box("title", title, .Fill, .Hug, heading)
+        if detail != "" {
+            let text = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR) })
+            v.text_box("detail", detail, .Fill, .Hug, text)
+        }
+    }
+}
+
+pub fn toast<Msg>(
+    mut v: ui.View<Msg>, key: str, notice: Toast, theme: Theme, send: |ToastAction| -> Msg,
+) {
+    let style = v.style(toast_style(theme))
+    v.row(key, ui.Box { style, align: .Center, gap: SPACE_SM }) { mut v =>
+        toast_content(mut v, notice.title, notice.detail, notice.tone, theme)
+        if notice.action != "" {
+            button(mut v, "action", notice.action, .{ size: .Sm }, theme, send(.Act))
+        }
+        button(mut v, "dismiss", "닫기", .{ kind: .Ghost, size: .Sm }, theme, send(.Dismiss))
+        v.on_key(.Escape, ui.Mods {}, send(.Dismiss))
+    }
+}

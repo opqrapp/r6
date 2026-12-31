@@ -1,0 +1,64 @@
+namespace outline
+
+// Windows bound to different workspaces of one organization share this
+// service. A receiving window has no preview of what the source window shows
+// as its active workspace, so the source window first confirms the dragged
+// items under its own binding. The record serves the next drop request only,
+// for this exact request text, source window and access revision.
+priv struct DropOrigin {
+    window: u64
+    space: u64
+    access: u64
+    request: str
+    entries: Map<u64, WorkspaceEntry> = Map.new<u64, WorkspaceEntry>()
+}
+
+// Op 20 with command 253 that names the drop's own source as its target.
+priv fn drop_origin_request(query: PanelRequest) -> bool {
+    if query.command != .DropTransfer { return false }
+    let .Ok(drop) = try std.json.decode<SpaceDropRequest>(query.text) else { return false }
+    drop.source == query.target
+}
+
+// Checks the source as a review in its own window would, while the service
+// is bound to that window. Editors are checked again when the drop is captured.
+priv fn confirm_drop_origin(mut b: Backend, query: PanelRequest) -> str needs { SQLite, Disk } fails { Issue } {
+    b.auth.transfer.selection.origin = .None
+    let .Ok(drop) = try std.json.decode<SpaceDropRequest>(query.text) else { fail invalid_entry() }
+    if drop.source != query.target || drop.window != query.window { fail invalid_entry() }
+    let source = current_space(b)?
+    if source.key != drop.source { fail changed_transfer() }
+    let _ = transfer_available(b, source.key)?
+    let index = workspace_index(db_explorer_entries(source)?)
+    let selected = transfer_drop_items(b, source.key, drop.items, index)?
+    let entries = Map.new<u64, WorkspaceEntry>()
+    for i in 0..selected.len() { entries.insert(drop.items[i].id, selected[i].clone()) }
+    assert entries.len() == drop.items.len()
+    b.auth.transfer.selection.origin = .Some(DropOrigin {
+        window: query.window, space: source.key, access: b.access_revision, request: query.text.clone(), entries
+    })
+    ""
+}
+
+// An inactive source compares with the preview its window read. A source
+// that window shows as active compares with the entries it confirmed.
+priv fn drop_source_snapshots(b: Backend, drop: SpaceDropRequest, text: str)
+        -> Map<u64, WorkspaceEntry> fails { Issue } {
+    if b.auth.transfer.selection.origin is .Some(origin) && origin.window == drop.window &&
+       origin.space == drop.source && origin.access == b.access_revision && origin.request == text {
+        return origin.entries.clone()
+    }
+    let snapshots = Map.new<u64, WorkspaceEntry>()
+    for item in drop.items { snapshots.insert(item.id, preview_snapshot(b, drop.source, drop.window, item.id)?) }
+    snapshots
+}
+
+// Accepted or not, the next request uses up a confirmed origin.
+priv fn take_transfer_selection(mut b: Backend, query: PanelRequest) -> TransferSelection fails { Issue } {
+    let result = try new_transfer_selection(b, query)
+    b.auth.transfer.selection.origin = .None
+    if result is .Err(issue) { fail issue.clone() }
+    let .Ok(selection) = result else { fail invalid_entry() }
+    assert selection.origin.is_none()
+    selection
+}

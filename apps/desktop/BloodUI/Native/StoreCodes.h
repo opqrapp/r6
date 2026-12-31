@@ -99,6 +99,11 @@ typedef NS_ENUM(uint64_t, HGStoreOp) {
     HGStoreSlideEnd = 728,
     HGStoreResumeHistory = 729,
     HGStoreResumeParked = 730,
+    HGStoreArchive = 731,
+    HGStorePollArchive = 732,
+    HGStoreBindWindow = 752,
+    HGStoreConfirmOrganization = 754,
+    HGStoreCloseOrganizationRead = 755,
 };
 
 uint64_t dp_service(HGStoreOp op, uint64_t document, uint64_t argument, const uint8_t *data, size_t size);

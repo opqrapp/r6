@@ -12,9 +12,12 @@ priv fn sharing_rows(task: OrganizationTask, scope: ShareScope, document_name: s
     let result = OrganizationResult {}
     let detail = if all { "워크스페이스 전체 공유" } else { "문서 공유" }
     result.rows.push(PanelRow { title: name.clone(), detail })
-    let switch_title = if all { "문서 공유 보기" } else { "워크스페이스 전체 공유 보기" }
-    result.rows.push(PanelRow { title: switch_title, op: if all { .Refresh } else { .WorkspaceAccess }, a: value_arg(doc) })
-    if !all { result.rows.push(PanelRow { title: "문서 링크 복사", detail: "현재 권한 유지", op: .CopyDocumentLink, a: value_arg(doc) }) }
+    if all {
+        result.rows.push(PanelRow { title: "문서 공유 보기", op: .Refresh })
+    } else {
+        result.rows.push(PanelRow { title: "워크스페이스 전체 공유 보기", op: .WorkspaceAccess, a: value_arg(doc) })
+        result.rows.push(PanelRow { title: "문서 링크 복사", detail: "현재 권한 유지", op: .CopyDocumentLink, a: value_arg(doc) })
+    }
     if task.organize {
         result.rows.push(PanelRow { title: "보기 권한으로 공유…", detail: name.clone(), op: if all { .WorkspaceRead } else { .ShareRead }, a: value_arg(doc) })
         result.rows.push(PanelRow { title: "편집 권한으로 공유…", detail: name.clone(), op: if all { .WorkspaceWrite } else { .ShareWrite }, a: value_arg(doc) })

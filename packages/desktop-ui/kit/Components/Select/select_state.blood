@@ -1,0 +1,87 @@
+namespace deskui
+
+/// Keys must be unique within a select and stable across reordering.
+pub struct SelectItem {
+    pub key: u64
+    pub label: str
+    pub disabled: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum SelectAction {
+    Toggle
+    Press { key: u64 }
+    Blur
+    Move { step: FocusStep }
+    Choose { key: u64 }
+    Cancel
+}
+
+/// Only Choose can change the selection. No focused key means closed.
+@derive(Copy, Eq, Show)
+pub struct SelectState {
+    pub selected: Option<u64> = .None
+    pub focused: Option<u64> = .None
+    pub pressed: bool = false
+}
+
+fn select_step(items: [SelectItem], current: Option<u64>, step: FocusStep) -> Option<u64> {
+    step_focus(items.len(), current, step, |i| {
+        if items[i].disabled { .None } else { .Some(items[i].key) }
+    })
+}
+
+fn select_enabled(items: [SelectItem], key: Option<u64>) -> bool {
+    let .Some(k) = key else { return false }
+    for item in items {
+        if item.key == k { return !item.disabled }
+    }
+    false
+}
+
+/// Close a stale menu and forget keys that have left the list.
+pub fn SelectState.reconcile(mut state: SelectState, items: [SelectItem]) {
+    if !select_enabled(items, state.focused) { state.focused = .None }
+    if state.focused is .None { state.pressed = false }
+    if state.selected is .Some(key) {
+        for item in items {
+            if item.key == key { return }
+        }
+        state.selected = .None
+    }
+}
+
+pub fn SelectState.apply(mut state: SelectState, items: [SelectItem], action: SelectAction) {
+    state.reconcile(items)
+    // A menu press moves native focus off the trigger before pointer release.
+    if action is .Blur && state.pressed { return }
+    state.pressed = false
+    match action {
+        .Press { key } => {
+            if state.focused is .Some && select_enabled(items, .Some(key)) {
+                state.focused = .Some(key)
+                state.pressed = true
+            }
+        }
+        .Toggle => {
+            if state.focused is .Some {
+                state.focused = .None
+            } else if select_enabled(items, state.selected) {
+                state.focused = state.selected
+            } else {
+                state.focused = select_step(items, .None, .Next)
+            }
+        }
+        .Move { step } => {
+            let from = if state.focused is .Some { state.focused } else { state.selected }
+            state.focused = select_step(items, from, step)
+        }
+        .Choose { key } => {
+            if state.focused is .Some && select_enabled(items, .Some(key)) {
+                state.selected = .Some(key)
+                state.focused = .None
+            }
+        }
+        .Cancel | .Blur => state.focused = .None
+    }
+}

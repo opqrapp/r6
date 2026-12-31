@@ -1,32 +1,27 @@
 namespace outline
 
 priv fn selected_shortcut(s: Shell) -> Option<ShortcutItem> {
-    if s.sidebar != 14 || !s.key_selected || s.cursor >= s.key_results.len() { return .None }
-    let index = s.key_results[s.cursor]
+    if !tool_visible(s, SHORTCUT_TOOL) || !s.key_selected || s.key_panel.cursor >= s.key_results.len() { return .None }
+    let index = s.key_results[s.key_panel.cursor]
     if index >= s.key_items.len() { return .None }
     .Some(s.key_items[index].clone())
 }
 
-// The same command can have several rules. Prefer the exact binding across
-// filtering, then fall back to the command when an edit replaced that binding.
-priv fn restore_shortcut_selection(mut s: Shell, previous: Option<ShortcutItem>) {
-    let cursor = s.cursor
-    let offset = s.offset
+// Filtering may fall back to the same command. A save must know whether
+// the actual key and scope were found, even when another rule is visible.
+priv fn restore_shortcut_selection(mut s: Shell, previous: Option<ShortcutItem>) -> bool {
     s.key_selected = false
-    if s.sidebar != 14 { return }
-    s.cursor = 0
-    s.offset = 0
-    let .Some(old) = previous else { return }
+    if !tool_visible(s, SHORTCUT_TOOL) { return false }
+    s.key_panel.cursor = 0
+    let .Some(old) = previous else { return false }
     for i in 0..s.key_results.len() {
         let row: view ShortcutItem = s.key_items[s.key_results[i]]
         if row.id != old.id { continue }
-        let same = row.label == old.label && row.expression == old.expression && row.custom == old.custom
-        if same || !s.key_selected { s.cursor = i; s.key_selected = true }
-        if same { break }
+        let same = row.label == old.label && row.expression == old.expression
+        if same || !s.key_selected { s.key_panel.cursor = i; s.key_selected = true }
+        if same { return true }
     }
-    if s.key_selected {
-        s.offset = if s.cursor == cursor { offset } else { s.cursor - std.num.min(s.cursor, 2) }
-    }
+    false
 }
 
 priv fn apply_shortcut_search(mut s: Shell, value: str, rows: Vec<u64>, previous: Option<ShortcutItem>) -> bool {
@@ -38,9 +33,27 @@ priv fn apply_shortcut_search(mut s: Shell, value: str, rows: Vec<u64>, previous
         let .Some(i) = local.remove(row) else { return false }
         results.push(i)
     }
+    let changed = value != s.key_filter
+    if changed && s.key_filter.is_empty() {
+        s.key_panel.search_origin = .Some(ShortcutSelection {
+            selected: previous.clone(), offset: s.key_panel.offset
+        })
+    }
     s.key_results = move results
     s.key_filter = value.clone()
-    restore_shortcut_selection(mut s, previous)
+    if changed {
+        reset_shortcut_folds(mut s)
+        s.key_panel.offset = 0
+        if value.is_empty() {
+            let origin = std.mem.replace(mut s.key_panel.search_origin, .None)
+            if origin is .Some(old) {
+                s.key_panel.offset = old.offset
+                let _ = restore_shortcut_selection(mut s, old.selected)
+                return true
+            }
+        }
+    }
+    let _ = restore_shortcut_selection(mut s, previous)
     true
 }
 
@@ -59,12 +72,26 @@ priv fn search_shortcuts(mut s: Shell, value: str) -> bool needs { Store } {
 }
 
 priv fn filter_shortcuts(mut app: Editor) -> bool needs { Store } {
-    if app.docs[0].input.mark.is_some() || app.shell.query == app.shell.key_filter { return true }
-    let value = app.shell.query.clone()
+    if app.docs[0].input.mark.is_some() { return true }
+    let value = app.shell.query.trim()
+    if value == app.shell.key_filter { return true }
     search_shortcuts(mut app.shell, value)
 }
 
+// A blur may commit marked text without sending the usual text-change event.
+priv fn commit_shortcut_search(mut app: Editor) needs { Store } {
+    if app.shell.field != .FilterShortcuts || !tool_visible(app.shell, SHORTCUT_TOOL) || app.docs[0].input.mark.is_some() { return }
+    app.shell.query = app.docs[0].input.base.text.clone()
+    let _ = filter_shortcuts(mut app)
+}
+
+priv fn release_shortcut_explorer_focus(mut s: Shell) {
+    release_file_focus(mut s)
+    clear_preview_selection(mut s)
+}
+
 priv fn finish_shortcut_field(mut s: Shell) {
+    if s.field != .FilterShortcuts { return }
     let cursor = s.cursor
     let offset = s.offset
     dismiss_field(mut s)
@@ -77,6 +104,7 @@ priv fn focus_shortcut_search(mut app: Editor) -> bool {
     let value = app.shell.key_filter.clone()
     finish_shortcut_field(mut app.shell)
     start_prompt(mut app.shell, .FilterShortcuts, 0, "단축키 검색", value)
+    focus_tool(mut app.shell, SHORTCUT_TOOL)
     // invoke replaces the input only when the active field changes.
     if focused {
         app.docs[0].input = field_input(value)
@@ -86,30 +114,82 @@ priv fn focus_shortcut_search(mut app: Editor) -> bool {
 }
 
 priv fn open_shortcut_settings(mut app: Editor) -> bool needs { Store } {
+    if editing_link(app.shell) || app.shell.sidebar == 23 { return false }
+    if app.shell.sidebar == 15 && (app.shell.field == .EditReplacement || app.shell.rule_draft != app.shell.replacements) {
+        return false
+    }
+    if app.shell.field == .CreateWorkspace {
+        if app.shell.workspace_form.pending || app.docs[0].input.mark.is_some() { return false }
+        // invoke may have committed the last syllable without a text-change event.
+        app.shell.query = app.docs[0].input.base.text.clone()
+        if !cancel_workspace(mut app.shell, true) { return false }
+    } else {
+        if overlay_mode(app.shell) { leave_modal(mut app.shell) }
+        release_shortcut_explorer_focus(mut app.shell)
+    }
+    app.shell.controls.active = false
     let _ = refresh_shortcuts(mut app)
-    if !shell_command(mut app.shell, .Shortcuts, .None, .None) { return false }
-    if app.shell.key_revision == 0 { return true }
-    app.shell.key_selected = false
-    app.shell.key_origin = .None
-    app.shell.key_undo = .None
-    app.shell.key_mode = .Idle
-    app.shell.key_draft = .None
-    if !search_shortcuts(mut app.shell, "") { return false }
-    focus_shortcut_search(mut app)
+    yield_shortcut_focus(mut app.shell)
+    if app.shell.sidebar == 19 { let _ = close_chooser(mut app.shell) }
+    shell_command(mut app.shell, .Shortcuts, .None, .None)
+}
+
+priv struct ShortcutSelection {
+    selected: Option<ShortcutItem>
+    offset: u64
+}
+
+priv struct ShortcutDockOrigin {
+    layout: DockLayout
+    sidebar: u64
+    hidden: u64
+    last: u64
+}
+
+priv fn shortcut_dock_origin(s: Shell) -> ShortcutDockOrigin {
+    ShortcutDockOrigin { layout: s.dock.clone(), sidebar: s.sidebar, hidden: s.hidden_columns, last: s.last_tool }
 }
 
 priv struct ShortcutOrigin {
     query: str
     cursor: u64
     offset: u64
+    dock: ShortcutDockOrigin
+    filter: str
+    results: Vec<u64>
+    tree: ShortcutTree
+    selected: bool
+    panel_cursor: u64
+    panel_offset: u64
+    search_origin: Option<ShortcutSelection>
+}
+
+priv fn palette_shortcut_origin(s: Shell, query: str, cursor: u64, offset: u64, dock: ShortcutDockOrigin) -> ShortcutOrigin {
+    ShortcutOrigin {
+        query: query.clone(), cursor, offset, dock: dock.clone(),
+        filter: s.key_filter.clone(), results: s.key_results.clone(), tree: s.key_panel.tree,
+        selected: s.key_selected, panel_cursor: s.key_panel.cursor, panel_offset: s.key_panel.offset,
+        search_origin: s.key_panel.search_origin.clone()
+    }
 }
 
 priv fn cancel_shortcut_recording(mut s: Shell) -> bool {
+    if !s.recording { return false }
     let origin = std.mem.replace(mut s.key_origin, .None)
     s.key_draft = .None
-    if !key_command(mut s, .CancelShortcut, 0) { return false }
+    yield_shortcut_focus(mut s)
     if origin is .Some(old) {
-        leave_modal(mut s)
+        s.dock = old.dock.layout.clone()
+        s.sidebar = old.dock.sidebar
+        s.hidden_columns = old.dock.hidden
+        s.last_tool = old.dock.last
+        s.key_filter = old.filter.clone()
+        s.key_results = old.results.clone()
+        s.key_panel.tree = old.tree
+        s.key_selected = old.selected
+        s.key_panel.cursor = old.panel_cursor
+        s.key_panel.offset = old.panel_offset
+        s.key_panel.search_origin = old.search_origin.clone()
         if !show_field(mut s, .Palette, 0) { return false }
         s.query = old.query.clone()
         s.cursor = old.cursor

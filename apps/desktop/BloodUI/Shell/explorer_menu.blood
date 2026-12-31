@@ -2,6 +2,8 @@ namespace outline
 
 priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
     let items = Vec.new<SidebarItem>()
+    // The root menu only creates or pastes, so a window without a writable workspace has none.
+    if id == 0 && !can_write_tree(s) { return items }
     let kind = 0u64
     if id != 0 {
         let .Some(i) = entry_index(s.catalog, id) else { return [] }
@@ -47,10 +49,14 @@ priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
         items.push(SidebarItem { title: "다른 공간 복사…", op: .CopySpace, a: value_arg(id) })
         items.push(SidebarItem { title: "다른 공간 이동…", op: .MoveSpace, a: value_arg(id) })
     }
+    if kind == 1 || kind == 2 {
+        append_archive_item(mut items, s, s.catalog.activeSpace, id)
+    }
     items
 }
 
 priv fn open_explorer_menu(mut app: Editor, id: u64) -> bool {
+    remember_archive_origin(mut app)
     clear_preview_selection(mut app.shell)
     let rows = explorer_menu(app.shell, id)
     if rows.is_empty() { return false }

@@ -1,0 +1,30 @@
+namespace deskui.accordion_tests
+
+const SECTIONS: [deskui.SelectItem; 2] = [.{ key: 1, label: "First" }, .{ key: 2, label: "Second" }]
+
+fn draw(s: Option<u64>, mut v: ui.View<Option<u64>>) {
+    deskui.accordion(mut v, "faq", SECTIONS, s, .Light, |id| id) { mut v, id =>
+        v.label("Section ${id}")
+    }
+}
+
+fn update(mut s: Option<u64>, move msg: Option<u64>, move cmds: ui.Cmds<Option<u64>>) -> ui.Cmds<Option<u64>> {
+    s = msg
+    move cmds
+}
+
+test "deskui accordion switches sections and can collapse the last open section" {
+    let s: Option<u64> = .Some(1)
+    let w = ui.Scene.open<Option<u64>>(64, 320.0, 320.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let faq = ui.key("faq")
+    let id = faq.index(2).child("trigger")
+    w.input_with(mut s, .Activate { id }, draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s == .Some(2) && w.slab.shown.find(faq.index(1).child("content")) is .None
+    let assert .Some(node) = w.a11y.node(id)
+    assert (node.flags & ui.EXPANDED) != 0u8
+    w.input_with(mut s, .Activate { id }, draw, update)
+    assert s is .None
+}

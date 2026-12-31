@@ -1,0 +1,70 @@
+namespace deskui
+
+fn Theme.style(theme: Theme) -> ThemeStyle {
+    match theme {
+        .Light | .Dark => .Desk
+        .MacOS => .MacOS
+        .Figma => .Figma
+    }
+}
+
+fn Theme.tone(theme: Theme, p: Palette, tone: Tone) -> ui.Color {
+    match tone {
+        .Clear => ui.Color.clear()
+        .Surface | .Popover | .ActiveTab => p.surface
+        .Background | .Key | .InactiveTab => p.bg
+        .Ink => p.ink
+        .Secondary | .Muted => p.muted
+        .Accent | .Primary => p.accent
+        .Focus => theme.focus_color()
+        .OnAccent => p.on_accent
+        .Border => p.border
+        .Selection | .Hover => p.wash
+        .Press => ui.Color.over_srgb(p.surface, p.accent, 0.10)
+        .Mark => p.control_mark
+    }
+}
+
+fn Theme.control_type(theme: Theme) -> f32 { theme.style().font_size() }
+
+fn Theme.control_face(theme: Theme) -> u8 {
+    if theme.is_mac() { ui.FACE_REGULAR } else { ui.FACE_MEDIUM }
+}
+
+fn Theme.control_height(theme: Theme, standard: f32) -> ui.Sizing {
+    .Fixed(theme.style().height(standard))
+}
+
+// Menu rows and decorated fields keep their own heights outside UI3.
+fn Theme.compact_height(theme: Theme, standard: f32) -> f32 {
+    if theme.is_figma() { theme.style().height(standard) } else { standard }
+}
+
+fn Theme.control_pad(theme: Theme) -> ui.Insets {
+    if theme.is_figma() { return ui.Insets.xy(SPACE_SM, 3.0) }
+    if theme.is_mac() { ui.Insets.xy(SPACE_SM, SPACE_XS) } else { ui.Insets.xy(SPACE_MD, SPACE_SM) }
+}
+
+fn Theme.control_shadow(theme: Theme) -> ui.Style {
+    if !theme.is_mac() { return ui.Style {} }
+    ui.Style { shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.13 }
+}
+
+fn Theme.button_metrics(theme: Theme, size: ui.kit.ButtonSize) -> ui.kit.ButtonMetrics {
+    let base = size.metrics()
+    if theme.is_figma() {
+        return match size {
+            .Sm => ui.kit.ButtonMetrics { h: 20.0, font_pt: TYPE_CAPTION, pad: ui.Insets.xy(6.0, 2.0), ..base }
+            .Md => ui.kit.ButtonMetrics {
+                h: theme.style().height(base.h), font_pt: theme.control_type(), pad: theme.control_pad(), ..base
+            }
+            .Lg => ui.kit.ButtonMetrics { h: 32.0, font_pt: TYPE_BODY, pad: ui.Insets.xy(SPACE_MD, 6.0), ..base }
+        }
+    }
+    if !theme.is_mac() { return base }
+    match size {
+        .Sm => ui.kit.ButtonMetrics { h: 22.0, font_pt: 12.0, pad: ui.Insets.xy(SPACE_SM, 2.0), ..base }
+        .Md => ui.kit.ButtonMetrics { h: theme.style().height(base.h), pad: ui.Insets.xy(SPACE_MD, SPACE_XS), ..base }
+        .Lg => ui.kit.ButtonMetrics { h: 32.0, pad: ui.Insets.xy(SPACE_LG, 6.0), ..base }
+    }
+}

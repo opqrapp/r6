@@ -38,8 +38,8 @@ priv fn desktop_document_window(db: u64, document: str, revision: i64, records: 
     move reader.doc
 }
 
-priv fn read_document(db: u64, document: str, revision: i64) -> DocumentReader needs { SQLite } fails { Issue } {
-    let current = db_revision(db, document)?
+priv fn read_document(db: u64, document: str, revision: i64, include_archived: bool = false) -> DocumentReader needs { SQLite } fails { Issue } {
+    let current = db_revision(db, document, include_archived)?
     if revision != 0 && current != revision { fail revision_conflict() }
     let measured = db_one(db, "SELECT count(*) FROM rows WHERE document_id=?", [.Some(document.clone())])?.number(0)?
     if measured <= 0 { fail corrupt_data() }
@@ -68,7 +68,7 @@ priv fn read_document(db: u64, document: str, revision: i64) -> DocumentReader n
         }
     }
     let read = if revision == 0 { reader.rows.len() } else { reader.doc.tree.rows.len() }
-    if read != measured.to_u64() || db_revision(db, document)? != current { fail revision_conflict() }
+    if read != measured.to_u64() || db_revision(db, document, include_archived)? != current { fail revision_conflict() }
     reader.doc.tree.next_id = reader.doc.tree.rows.len() + 1
     reader
 }

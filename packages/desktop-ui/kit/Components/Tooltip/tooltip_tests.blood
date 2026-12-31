@@ -1,0 +1,22 @@
+namespace deskui.hover_tests
+
+fn tooltip_draw(s: deskui.HoverState, mut v: ui.View<deskui.HoverAction>) {
+    deskui.tooltip(mut v, "pin", "Pin", "Move up", s, .Dark, |event| event, .Dismiss)
+}
+
+test "deskui tooltip ignores further movement after Escape until focus and hover both end" {
+    let w = ui.Scene.open<deskui.HoverAction>(32, 320.0, 320.0)
+    let sh = ui.FakeShell {}
+    let s = deskui.HoverState {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, tooltip_draw)
+    w.input_with(mut s, .Focus { id: ui.key("pin").child("trigger") }, tooltip_draw, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, tooltip_draw)
+    assert s.visible() && w.slab.shown.find(ui.key("pin").child("hint")) is .Some
+    w.input_with(mut s, .Key { key: .Escape }, tooltip_draw, update)
+    s.apply(.Enter)
+    s.apply(.Blur)
+    assert !s.visible()
+    s.apply(.Leave)
+    s.apply(.Enter)
+    assert s.visible()
+}

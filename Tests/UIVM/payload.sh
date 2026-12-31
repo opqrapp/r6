@@ -120,12 +120,18 @@ if ./script/ui-native app "$bundle" >>native.log 2>error; then exit 1; fi
 
 # Exercise the build drivers with fake tools and verify argument and exit status propagation.
 export PATH="$PWD/bin:$PATH"
-mkdir -p apps/desktop/BloodUI script/performance/macpages
+mkdir -p apps/desktop/BloodUI packages/desktop-ui script/performance/macpages
 for path in apps/desktop/BloodUI/build.sh bin/{go,python3,xcrun} script/{check_structure,desktop/sign_checks,performance/macpages/check}.sh \
             Tests/WorktreeDev/{run,sign_checks}.sh Tests/{Structure,DesktopUpdates}/run.sh Tests/UIVM/payload.sh; do
   printf '#!/bin/bash\nexit 0\n' > "$path"
   chmod +x "$path"
 done
+cat > packages/desktop-ui/build.sh <<'MOCK'
+#!/bin/bash
+[[ $# == 1 && $1 == --test ]] || exit 1
+echo deskui >> "$calls"
+MOCK
+chmod +x packages/desktop-ui/build.sh
 cat > apps/desktop/BloodUI/build.sh <<'MOCK'
 #!/bin/bash
 case "$1" in
@@ -143,17 +149,21 @@ printf '#!/bin/bash\nexit 0\n' > script/build_core.sh
 chmod +x script/ui-native script/build_core.sh
 for mode in checks audit; do
   driver=script/checks-driver.sh
-  if [[ $mode == audit ]]; then driver=apps/desktop/Tests/EditingAudit/run.sh; fi
+  expected=$'deskui\nbuild'
+  if [[ $mode == audit ]]; then
+    driver=apps/desktop/Tests/EditingAudit/run.sh
+    expected=build
+  fi
   for actions in false true; do
     : > "$calls"
     status=0
     GITHUB_ACTIONS=$actions /bin/bash "$driver" --no-motion || status=$?
-    [[ $status == 41 && $(cat "$calls") == $'build\n'"native $mode --no-motion" ]]
+    [[ $status == 41 && $(cat "$calls") == "$expected"$'\n'"native $mode --no-motion" ]]
   done
 done
 : > "$calls"
 GITHUB_ACTIONS=true /bin/bash script/checks-driver.sh --no-ui >build.log
-[[ $(cat "$calls") == build ]]
+[[ $(cat "$calls") == $'deskui\nbuild' ]]
 if /bin/bash script/checks-driver.sh --no-motion --no-ui 2>error; then exit 1; fi
-[[ $(cat "$calls") == build ]]
+[[ $(cat "$calls") == $'deskui\nbuild' ]]
 echo 'UI 검사 파일 범위와 임시 홈, 인수 전달, 네이티브 검사와 배포 시 UI 생략 확인'

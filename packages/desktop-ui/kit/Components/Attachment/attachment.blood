@@ -1,0 +1,48 @@
+namespace deskui
+
+pub enum UploadStatus {
+    Ready
+    Uploading { fraction: f32 }
+    Failed { reason: str }
+}
+
+pub struct AttachmentSpec {
+    name: str
+    metadata: str
+    preview: ui.ImageId = ui.ImageId.none()
+    status: UploadStatus = .Ready
+}
+
+pub fn attachment<Msg>(
+    mut v: ui.View<Msg>, key: str, file: AttachmentSpec, theme: Theme,
+    actions: |mut ui.View<Msg>| -> (),
+) {
+    let p = theme.palette()
+    let style = v.style(ui.Style {
+        bg: .Some(p.bg), radius: RADIUS_MD, pad: ui.Insets.all(SPACE_MD)
+    })
+    v.row(key, ui.Box { style, gap: SPACE_MD, align: .Center }) { mut v =>
+        if file.preview.is_none() {
+            v.system_symbol("icon", "doc.text", 32.0, 24.0, 1u8, .Color { color: p.accent })
+        } else {
+            v.image("thumbnail", ui.Size { w: 36.0, h: 36.0 }, file.preview)
+        }
+        v.decorative()
+        v.col("info", ui.Box.col(SPACE_XS)) { mut v =>
+            typography(mut v, "name", file.name, .H4, theme)
+            match file.status {
+                .Ready => typography(mut v, "meta", file.metadata, .Muted, theme)
+                .Uploading { fraction } => {
+                    let percent = (ui.clamp01(fraction) * 100.0).to_u64()
+                    typography(mut v, "upload", "${percent}%", .Muted, theme)
+                }
+                .Failed { reason } => {
+                    let st = v.style(ui.Style { color: .Some(p.danger), font: type_font(.Body) })
+                    v.text_box("error", reason, .Fill, .Hug, st)
+                    v.describe_live_polite()
+                }
+            }
+        }
+        actions(mut v)
+    }
+}

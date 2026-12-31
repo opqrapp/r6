@@ -1,0 +1,97 @@
+namespace outline
+
+priv fn press_frame(mut scene: ui.Scene<u64>, mut content: DesktopContent, pointer: ControlPointer,
+                    now: u64, pref: ui.MotionPref) -> ui.Style needs { std.test.Asserts } {
+    step_desktop(mut scene, mut content, pointer, 300.0, 110.0, now, pref)
+    let id = control_id(content.commands[0])
+    let assert .Some(node) = scene.slab.shown.find(id)
+    scene.slab.shown.style[node]
+}
+
+test "the Mac button samples gallery press, drag-out and return springs without moving its hit area" {
+    let s = shell_fixture()
+    s.theme.style = .MacOS
+    let f = control_frame(s)
+    let r = area(44.0, 20.0, 88.0, 32.0)
+    tool(mut f, r, "확인", .Submit, .None, false)
+    let scene = ui.Scene.open<u64>(32, 300.0, 110.0)
+    let content = prepare_content(s, move f.draws, move f.parts)
+    let id = control_id(content.commands[0])
+    let mouse = ControlPointer { x: 70.0, y: 37.0 }
+    let idle = press_frame(mut scene, mut content, mouse, 1_000_000_000, .Full)
+    let assert .Some(rest) = scene.rect_of(id)
+    assert rest.h == 26.0 && rest.y == 23.0 && rest.x == 44.0
+    assert idle.gradient.is_some() && idle.shadow_blur == 2.5
+    mouse.down = true
+    let down = press_frame(mut scene, mut content, mouse, 1_000_000_000, .Full)
+    assert down.shadow_alpha < idle.shadow_alpha
+    let held = press_frame(mut scene, mut content, mouse, 1_180_000_000, .Full)
+    let assert .Some(gradient) = held.gradient
+    assert held.shadow_alpha == 0.0 && gradient.from.b < gradient.to.b
+    assert scene.rect_of(id) == .Some(rest)
+    mouse.down = false
+    let up = press_frame(mut scene, mut content, mouse, 1_180_000_000, .Full)
+    assert up.shadow_dy == 0.0 && scene.wants_frame_now()
+    let half = press_frame(mut scene, mut content, mouse, 1_230_000_000, .Full)
+    assert half.shadow_dy > 0.0 && half.shadow_dy < idle.shadow_dy
+    let end = press_frame(mut scene, mut content, mouse, 2_000_000_000, .Full)
+    assert end.shadow_alpha == idle.shadow_alpha && !scene.wants_frame_now()
+    mouse.down = true
+    let reduced = press_frame(mut scene, mut content, mouse, 2_100_000_000, .Reduced)
+    assert reduced.shadow_alpha == 0.0
+    mouse.x = 220.0
+    let away = press_frame(mut scene, mut content, mouse, 2_120_000_000, .Reduced)
+    assert away.shadow_alpha == idle.shadow_alpha && !scene.wants_frame_now()
+}
+
+priv fn switch_frame(mut scene: ui.Scene<u64>, checked: bool, now: u64, pref: ui.MotionPref)
+    -> f32 needs { std.test.Asserts } {
+    let s = shell_fixture()
+    s.theme.style = .MacOS
+    let f = control_frame(s)
+    let r = area(20.0, 16.0, 240.0, 32.0)
+    if checked { symbol(mut f, r, "star", 14.0, INK) }
+    toggle_switch(mut f, r, "이동 효과", checked)
+    let content = prepare_content(s, move f.draws, move f.parts)
+    step_desktop(mut scene, mut content, s.pointer, 300.0, 110.0, now, pref)
+    let key = content.commands[content.commands.len() - 1].view_key
+    let id = ui.key("dotbeam").child("widget").index(key).child("switch").child("overlay").child("track").child("thumb")
+    let assert .Some(r) = scene.rect_of(id)
+    r.x
+}
+
+test "a switch keeps its spring across unrelated insertions while other windows and instant mode stay independent" {
+    let a = ui.Scene.open_in<u64>(1, 32, 300.0, 110.0)
+    let b = ui.Scene.open_in<u64>(2, 32, 300.0, 110.0)
+    let start = switch_frame(mut a, false, 1_000_000_000, .Full)
+    let down = switch_frame(mut a, true, 1_010_000_000, .Full)
+    let middle = switch_frame(mut a, true, 1_050_000_000, .Full)
+    assert a.wants_frame_now() && start == down && middle > down
+    let end = switch_frame(mut b, true, 1_050_000_000, .Full)
+    assert !b.wants_frame_now() && end > middle
+    assert switch_frame(mut a, true, 2_000_000_000, .Full) == end
+    assert !a.wants_frame_now()
+    assert switch_frame(mut a, false, 2_010_000_000, .Instant) == start
+    assert !a.wants_frame_now()
+}
+
+test "a popover inherits the gallery entry motion and settles even when the window is not editing" {
+    let scene = ui.Scene.open<u64>(32, 300.0, 220.0)
+    let s = shell_fixture()
+    s.theme.style = .MacOS
+    let empty = prepare_content(s, [], [])
+    step_desktop(mut scene, mut empty, s.pointer, 300.0, 220.0, 1_000_000_000, .Full)
+    let f = control_frame(s)
+    popover_surface(mut f, area(22.0, 45.0, 180.0, 110.0), 11.0)
+    assert f.draws.len() == 1
+    let menu = prepare_content(s, move f.draws, [])
+    step_desktop(mut scene, mut menu, s.pointer, 300.0, 220.0, 1_010_000_000, .Full)
+    let layers = desktop_layers(menu.commands, scene.slab.v.decl)
+    let assert .Widget { root } = layers[0]
+    let popup = deskui.floating_style(menu.theme, menu.theme.palette())
+    let y = scene.slab.shown.presented[root + 1].y
+    assert y == 45.0 + popup.enter_dy && scene.wants_frame_now()
+    assert scene.slab.shown.style[root + 1].shadow_blur == popup.shadow_blur
+    step_desktop(mut scene, mut menu, s.pointer, 300.0, 220.0, 2_010_000_000, .Full)
+    assert scene.slab.shown.presented[root + 1].y == 45.0 && !scene.wants_frame_now()
+}

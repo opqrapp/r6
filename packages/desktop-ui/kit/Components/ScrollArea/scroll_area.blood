@@ -1,0 +1,13 @@
+namespace deskui
+
+/// A fixed viewport. The UI scene retains a scroll offset per key.
+pub fn scroll_area<Msg>(
+    mut v: ui.View<Msg>, key: str, height: f32, theme: Theme, content: |mut ui.View<Msg>| -> (),
+) {
+    if !std.f32.is_finite(height) || height <= 0.0 { return }
+    let p = theme.palette()
+    let style = v.style(ui.Style {
+        bg: .Some(p.surface), border: .Some(p.border), border_w: 1.0, radius: RADIUS_MD
+    })
+    v.scroll(key, ui.Box { style, h: .Fixed { pt: height } }, content)
+}

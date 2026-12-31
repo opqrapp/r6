@@ -6,10 +6,18 @@ priv struct Hit { rect: Box, op: CommandOp, a: CommandArg = .None, b: CommandArg
 priv struct Viewport { id: u64, tab: u64, document: u64, rect: Box }
 
 priv struct ShellFrame {
+    style: deskui.ThemeStyle = .Figma
+    dark: bool = false
     group: u64 = 1
     gallery: bool = false
     parts: Vec<Part> = []
+    // Number of preceding shell hits, including grips and unlabeled backgrounds.
+    part_order: Vec<PartPlacement> = []
+    popovers: Vec<PopoverPosition> = []
+    lift: f64 = 0.0
+    block_shortcut_input: bool = false
     pointer: ControlPointer = ControlPointer {}
+    key_popup: Option<Box> = .None
     peek: Option<Box> = .None
     draws: Vec<Draw> = []
     hits: Vec<Hit> = []
@@ -32,12 +40,7 @@ priv fn within(rect: Box, x: f64, y: f64) -> bool {
 }
 
 priv fn shell_hit(frame: ShellFrame, x: f64, y: f64) -> Option<Hit> {
-    let i = frame.hits.len()
-    while i > 0 {
-        i -= 1
-        if within(frame.hits[i].rect, x, y) { return .Some(frame.hits[i]) }
-    }
-    .None
+    shell_pick(frame, x, y).hit
 }
 
 priv fn rail(mut f: ShellFrame, s: Shell, width: f64, y: f64) {
@@ -50,6 +53,11 @@ priv fn rail(mut f: ShellFrame, s: Shell, width: f64, y: f64) {
     }
 }
 
+priv fn has_prompt_bar(s: Shell) -> bool {
+    is_prompt_field(s.field) && !publication_input(s.field) && s.field != .FilterShortcuts && !document_finding(s) && !overlay_mode(s) && !editing_link(s) &&
+        !editing_account(s) && s.attachment_form.is_none()
+}
+
 priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
     fill_shell(mut f, area(0.0, 40.0, width, 88.0), FOOTER, 0.0)
     caption(mut f, area(22.0, 44.0, width - 44.0, 24.0), s.prompt, 13.0, INK, true, false)
@@ -59,8 +67,12 @@ priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
     fill_shell(mut f, area(0.0, 127.0, width, 1.0), BORDER, 0.0)
 }
 
+priv fn control_frame(shell: Shell) -> ShellFrame {
+    ShellFrame { style: shell.theme.style, dark: shell.night, pointer: shell.pointer.clone(), popovers: shell.popovers.clone() }
+}
+
 priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
-    let f = ShellFrame { pointer: shell.pointer.clone() }
+    let f = control_frame(shell)
     if width < 490.0 || height < 300.0 { return f }
     if shell.gallery.active {
         gallery_frame(mut f, shell, width, height)
@@ -73,16 +85,27 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
         show_focus(mut f, shell.controls)
         return f
     }
-    let body = pane_bounds(shell, width, height)
+    let layout = shell_layout(shell, width, height)
+    let body = layout.body
     let tabs = toolbar(mut f, shell, width, body)
+    // The rails and panels must agree when a window cannot fit both stacks.
+    let main = stack_layout(shell, layout, false)
+    let other = stack_layout(shell, layout, true)
+    for item in main.tools { f.tools.push(item.clone()) }
+    for item in other.tools { f.tools.push(item.clone()) }
     f.group = 2
-    rail(mut f, shell, width, height - 29.0)
+    rail(mut f, shell, width, layout.rail.y)
     f.group = 3
-    if is_prompt_field(shell.field) && !document_finding(shell) && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { prompt_bar(mut f, shell, width) }
+    if has_prompt_bar(shell) { prompt_bar(mut f, shell, width) }
     fill_shell(mut f, body, CANVAS, 0.0)
-    draw_stack(mut f, shell, width, body, false)
-    draw_stack(mut f, shell, width, body, true)
+    draw_stack(mut f, shell, main, layout.main, false)
+    draw_stack(mut f, shell, other, layout.other, true)
     draw_panes(mut f, shell, body, tabs)
+    if editing_shortcut(shell) && !overlay_mode(shell) && shell.menu.mode == .Idle && shell.account_menu == 0 &&
+       tool_rect(f, SHORTCUT_TOOL) is .Some(panel) {
+        f.group = SHORTCUT_CONTROLS
+        shortcut_popover(mut f, shell, panel, width, height)
+    }
     if shell.menu.mode != .Idle { draw_pane_menu(mut f, shell, width, height); return f }
     if overlay_mode(shell) { draw_modal(mut f, shell, width, height); return f }
     if shell.rename.is_some() { draw_document_rename(mut f, shell, width, height); return f }

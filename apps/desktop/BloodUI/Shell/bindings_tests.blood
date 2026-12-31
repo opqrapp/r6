@@ -65,14 +65,11 @@ test "invalid stored keys cannot claim clipboard shortcuts or bypass a disabled 
     assert menu_key(s, .NewDocument, .None) != 0 && s.bindings.is_empty()
 }
 
-test "shortcut list hit geometry and menu dispatch agree after remapping" {
+test "legacy binding still dispatches the mapped menu action after remapping" {
     let s = shell_fixture()
     assert shell_command(mut s, .Shortcuts, .None, .None)
-    let frame = shell_frame(s, 780.0, 480.0)
-    let .Some(rect) = frame.side else { assert false; return }
-    let .Some(row) = shell_hit(frame, rect.x + 30.0, rect.y + 90.0) else { assert false; return }
-    assert row.op == .RecordShortcut && row.a == value_arg(key_row_for(.NewDocument, .None))
-    assert shell_command(mut s, row.op, row.a, row.b)
+    assert tool_visible(s, SHORTCUT_TOOL) && !overlay_mode(s)
+    assert shell_command(mut s, .RecordShortcut, value_arg(key_row_for(.NewDocument, .None)), .None)
     let .Some(save) = shortcut_key(mut s, "r", 9) else { assert false; return }
     assert save.op == .BindingsChanged
     let .Some(action) = shortcut_key(mut s, "R", 9) else { assert false; return }

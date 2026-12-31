@@ -1,0 +1,9 @@
+namespace deskui
+
+test "deskui pagination clamps empty and partially filled page ranges" {
+    assert page_count(11, 5) == 3 && page_count(10, 5) == 2
+    assert page_count(u64.MAX, 1) == u64.MAX
+    assert page_count(10, 0) == 0
+    assert page_number(0, 5) == 1 && page_number(6, 5) == 5
+    assert page_number(3, 0) == 0
+}

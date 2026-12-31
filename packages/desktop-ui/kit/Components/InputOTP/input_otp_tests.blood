@@ -1,0 +1,69 @@
+namespace deskui.input_otp_tests
+
+test "otp preserves leading zeros and rejects invalid replacements atomically" {
+    let field = ui.TextField {}
+    let paste = ui.FieldChange { operation: .Paste, selection: .{}, text: "0012" }
+    assert deskui.otp_apply(mut field, .Four, paste) is .Changed
+    assert field.value == "0012" && field.selection.caret == 4
+    let invalid = ui.FieldChange { operation: .Type, text: "한", selection: .{ anchor: 4, caret: 0 } }
+    assert deskui.otp_apply(mut field, .Four, invalid) is .Pass
+    assert deskui.otp_apply(mut field, .Four, paste) is .Pass
+    assert field.value == "0012" && field.selection.caret == 4
+    let replace = ui.FieldChange { operation: .Paste, text: "99", selection: .{ anchor: 4, caret: 2 } }
+    assert deskui.otp_apply(mut field, .Four, replace) is .Changed && field.value == "0099"
+    field.read_only = true
+    assert deskui.otp_apply(mut field, .Four, replace) is .Pass
+}
+
+enum Msg { Edit { change: ui.FieldChange } }
+
+priv fn draw(field: ui.TextField, mut v: ui.View<Msg>) {
+    deskui.input_otp(mut v, "otp", "Code", field, .Six, .Light, |move change| .Edit { change: move change })
+}
+
+priv fn update(mut field: ui.TextField, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Edit { change } => { let _ = deskui.otp_apply(mut field, .Six, change) } }
+    cmds
+}
+
+test "otp slot positions, caret and selection are independent of text measurement" {
+    let w = ui.Scene.open<Msg>(64, 280.0, 80.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let field = ui.TextField { value: "012345" }
+    let metrics = ui.OutlineText { advance: 7.0 }
+    let _ = w.step_with(field, mut sh, metrics, draw)
+    let root = ui.key("otp")
+    let id = root.child("code")
+    let assert .Some(rect) = w.rect_of(id)
+    assert w.slab.v.fields.len() == 1
+    assert w.a11y.speak(id).contains("Code") && w.a11y.speak(id).contains("012345")
+    for i in 0..6u64 {
+        let digit = root.child("slots").index(i).child("digit")
+        let assert .Some(r) = w.rect_of(digit)
+        assert r.x == rect.x + i.to_f32() * 32.0 && r.w >= 31.0
+        assert w.a11y.node(digit).is_none()
+    }
+    let x = rect.x + 96.0
+    let y = rect.y + 18.0
+    w.input_with(mut field, .Down { x, y }, draw, update)
+    w.input_with(mut field, .Up { x, y }, draw, update)
+    let _ = w.step_with(field, mut sh, metrics, draw)
+    assert w.focused() == id && w.eph.caret is .Some(at) && at.at == 3
+    assert w.slab.shown.field_paints[0].mark.at.x == 96.0
+    let select = ui.FieldChange { operation: .Select, selection: .{ anchor: 3, caret: 1 } }
+    assert w.edit_field_with(mut field, id, select, draw, update)
+    let _ = w.step_with(field, mut sh, metrics, draw)
+    assert w.slab.shown.field_paints[0].mark.at.w == 64.0
+    w.input_with(mut field, .Key { key: .Backspace }, draw, update)
+    let _ = w.step_with(field, mut sh, metrics, draw)
+    assert field.value == "0345"
+    let paste = ui.FieldChange { operation: .Paste, text: "98", selection: field.selection }
+    assert w.edit_field_with(mut field, id, paste, draw, update)
+    assert field.value == "098345" && field.selection.caret == 3
+    let _ = w.step_with(field, mut sh, metrics, draw)
+    w.input_with(mut field, .Key { key: .End }, draw, update)
+    let _ = w.step_with(field, mut sh, metrics, draw)
+    assert w.slab.shown.field_paints[0].mark.at.x == 192.0
+    assert w.slab.shown.field_slides[0].dx == 0.0
+}

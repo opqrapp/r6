@@ -1,0 +1,51 @@
+namespace outline
+
+test "publication waits while the original window collects another panel's final reply" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for panel in [PanelKind.Organizations, PanelKind.Sharing, PanelKind.Workspace] {
+            let (app, other) = asking_window(panel)
+            assert show_window(mut app, 0)
+            app.shell.sidebar = panel_code(.Publishing)
+            app.shell.rows = [PanelRow { title: "불러오는 중…" }]
+            assert !panel_action(mut app, .Idle, 0, "") && kept_request(app, other, panel)
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
+            assert !poll_panel(mut app) && StoreScript.finish() == 0
+            assert show_window(mut app, other)
+            assert shell_command(mut app.shell, .OpenDocument, .Value(2), .None)
+            app.shell.sidebar = panel_code(.Publishing)
+            expect_store(.PollPanel, 3, .Panel(panel), "")
+            reply_store(r#"{"pending":true}"#)
+            assert !poll_panel(mut app) && kept_request(app, other, panel)
+            expect_store(.PollPanel, 3, .Panel(panel), "")
+            reply_store(r#"{"rows":[{"title":"이전 작업"}]}"#)
+            assert poll_panel(mut app) && !app.panel_pending && StoreScript.finish() == 0
+            assert show_window(mut app, 0) && app.shell.rows[0].op == .Refresh
+        }
+    }
+}
+
+test "a detached publication write leaves a retry on the newly selected panel before reflow" {
+    provide { GlyphMeasure } {
+        for side in [PanelKind.Publishing, PanelKind.Sharing, PanelKind.Organizations] {
+            let app = publication_editor()
+            let owner = PublicationOwner { window: app.window, selection: publication_selection(app.shell), content: true }
+            app.panel_pending = true
+            app.shell.web_panel = .None
+            app.shell.rows = [PanelRow { title: "불러오는 중…" }]
+            assert open_tab(mut app.shell, 3, app.shell.active, false)
+            app.shell.sidebar = panel_code(side)
+            app.web_request = .Some(PublicationOwner { detached: true, ..owner })
+            let selection = publication_selection(app.shell)
+            assert publication_waiting(mut app) && !owner.detached
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Refresh
+            if side == .Sharing { assert app.shell.rows[0].title == "현재 문서의 공유 상태 확인" }
+            if side == .Organizations { assert app.shell.organizations[0].op == .Refresh }
+            reset_publication_loading(mut app, owner)
+            assert app.shell.rows[0].op == .Refresh && publication_selection(app.shell) == selection
+            app.shell.rows = [PanelRow { title: "새 문서", op: .CopyDocumentLink }]
+            assert publication_waiting(mut app)
+            assert app.shell.rows[0].op == .CopyDocumentLink && publication_selection(app.shell) == selection
+        }
+    }
+}

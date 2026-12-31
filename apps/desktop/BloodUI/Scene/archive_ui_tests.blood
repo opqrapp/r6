@@ -1,0 +1,207 @@
+namespace outline
+
+test "archive commands and effects round trip through the typed host boundary" {
+    for op in [CommandOp.ArchiveList, .ArchivePreview, .ArchiveCommit] {
+        assert command_op(command_code(op)) == .Some(op) && native_command(op) && is_desktop_op(op)
+    }
+    assert host_effect_code(.ArchivePreview) == command_code(.ArchivePreview)
+    assert host_effect_code(.ArchiveList) == command_code(.ArchiveList)
+    assert host_effect_code(.ArchiveComplete) == command_code(.ArchiveCommit)
+    assert host_effect_code(.ArchiveError) != host_effect_code(.ArchiveComplete)
+}
+
+test "archive menu distinguishes roots, empty space, files and equal IDs in another workspace" {
+    let s = tree_shell_fixture()
+    for row in explorer_menu(s, 0) { assert row.op != .ArchivePreview }
+    for row in explorer_menu(s, 4) { assert row.op != .ArchivePreview }
+    let rect = area(0.0, 0.0, 240.0, 25.0)
+    for id in [1u64, 2] {
+        let rows = explorer_menu(s, id)
+        let item = rows[rows.len() - 1]
+        assert item.op == .ArchivePreview && item.a == value_arg(id) && item.b == .Value(11) && item.enabled
+        let op: CommandOp = if id == 1 { .PreviewCollection } else { .PreviewDocument }
+        let others = space_item_menu(s, Hit { op, a: value_arg(id), b: .Value(12), rect })
+        let last = others[others.len() - 1]
+        assert last.op == .ArchivePreview && last.a == item.a && last.b == .Value(12)
+    }
+    let root = space_item_menu(s, Hit { op: .SpaceHeader, a: .Value(12), rect })
+    assert root[3].op == .ArchivePreview && root[3].a == .None && root[3].b == .Value(12)
+    s.catalog.spaces[1].primary = true
+    let protected = space_item_menu(s, Hit { op: .SpaceHeader, a: .Value(12), rect })
+    assert !protected[3].enabled && protected[3].title.contains("기본")
+    explorer_select(mut s, 2, 0)
+    explorer_select(mut s, 3, 4)
+    let multiple = explorer_menu(s, 3)
+    assert !multiple[multiple.len() - 1].enabled
+}
+
+test "archive restores the selection before preview and preserves the open Korean editor" {
+    let app = space_drag_fixture()
+    app.docs.push(Buffer { id: 2, input: field_input("가나다라마바사") })
+    app.active = 1
+    app.docs[1].input.saved.selection = Selection { span: Span { start: 2, len: 3 }, anchor: 2 }
+    app.scroll = 115.0
+    release_file_focus(mut app.shell)
+    assert open_explorer_menu(mut app, 3)
+    assert app.shell.files.focused
+    restore_archive_origin(mut app)
+    assert !app.shell.files.focused && app.shell.catalog.selected == 2 && app.scroll == 115.0
+    let selection = current_selection(app.docs[1].input)
+    assert selection.anchor == 2 && selection.span.start == 2 && selection.span.len == 3
+    assert archive_fallback(app.shell, 11, 3).is_none()
+    preview_select(mut app.shell, 12, 1, 0)
+    preview_select(mut app.shell, 12, 3, 4)
+    assert open_explorer_menu(mut app, 2)
+    restore_archive_origin(mut app)
+    assert app.shell.spaceTree.selectedItems == [1, 3] && app.shell.spaceTree.selectedSpace == 12
+}
+
+test "archive focus skips descendants and falls back to previous sibling then parent" {
+    let s = tree_shell_fixture()
+    explorer_select(mut s, 1, 0)
+    let .Some(next) = archive_fallback(s, 11, 1) else { assert false; return }
+    assert next.id == 3 && next.space == 0
+    let .Some(previous) = archive_fallback(s, 11, 3) else { assert false; return }
+    assert previous.id == 1 && previous.op == .ToggleCollection
+    let _ = s.catalog.entries.try_remove(3)
+    let .Some(parent) = archive_fallback(s, 11, 2) else { assert false; return }
+    assert parent.id == 1 && parent.op == .ToggleCollection
+    let .Some(root) = archive_fallback(s, 11, 0) else { assert false; return }
+    assert root.id == 12 && root.op == .SpaceHeader
+}
+
+test "archive closes affected copies in all panes without adding deleted documents to reopen" {
+    let s = shell_fixture()
+    assert shell_command(mut s, .SplitPane, .Right, .None)
+    assert shell_command(mut s, .OpenDocument, .Value(3), .None)
+    let tab = current_tab(s)
+    close_archived_tabs(mut s, [2])
+    assert current_tab(s) == tab && tab_count(s) == 1 && s.catalog.selected == 3
+    assert !s.closed.contains(2)
+    close_archived_tabs(mut s, [3])
+    assert s.catalog.selected == 0 && tab_count(s) == 0 && !s.closed.contains(3)
+}
+
+test "a changed archive preview needs a new confirmation and a locked receipt consumes the old action" {
+    let changed = ArchiveResult {
+        recheck: true, message: "다시 확인하세요.",
+        items: [ArchiveItem { key: 811, scope: 12, group: "팀", name: "계획", kind: "folder",
+                              count: 2, restoreCount: 2, detail: "새 문서" }]
+    }
+    assert archive_effect(.ArchiveCommit, changed) == .ArchivePreview
+    assert archive_effect(.ArchiveCommit, ArchiveResult { locked: true, ..changed }) == .ArchiveComplete
+    assert archive_effect(.ArchiveCommit, ArchiveResult { recheck: true }) == .ArchiveError
+    assert archive_effect(.ArchiveList, ArchiveResult { message: "동기화 대기" }) == .ArchiveList
+}
+
+test "only the owning window can collect an archive request and a find result poll cannot consume it" {
+    let app = empty_editor()
+    app.panel_owner = 12
+    app.archive_job = .ArchiveCommit
+    let poll = body_event(.Poll, 0, 0, 0)
+    assert !archive_poll_owner(app, poll)
+    app.window = 12
+    assert archive_poll_owner(app, poll)
+    assert !archive_poll_owner(app, Event { d: 10, ..poll })
+    assert !archive_poll_owner(app, Event { op: .Stop, ..poll })
+}
+
+test "archiving a document removes its kept tabs without changing another organization's selection" {
+    let app = space_drag_fixture()
+    let other = shell_fixture()
+    assert shell_command(mut other, .OpenDocument, .Value(3), .None)
+    app.stashes.push(OrganizationStash { window: 12, organization: 8, shell: other })
+    app.scopes.push(OrganizationScope { organization: 8, space: 11, catalog: app.shell.catalog.clone(), closed: [3, 5] })
+    let selected = current_tab(app.shell)
+    forget_archived_tabs(mut app, [3])
+    assert local_tab(app.stashes[0].shell, 3) == 0 && !app.stashes[0].shell.closed.contains(3)
+    assert app.scopes[0].closed == [5] && current_tab(app.shell) == selected
+}
+
+test "archive selection stays in the window and organization that opened the menu" {
+    for other in [false, true] {
+        let app = space_drag_fixture()
+        remember_archive_origin(mut app)
+        if other { app.window = 12 } else { app.shell.catalog.activeOrganization = 999 }
+        app.shell.spaceTree.selectedItems = [86]
+        restore_archive_origin(mut app)
+        assert app.shell.spaceTree.selectedItems == [86]
+    }
+}
+
+test "archive polling and pending writes have separate native queries" {
+    let app = empty_editor()
+    app.archive_job = .ArchiveList
+    app.panel_owner = 12
+    let handle = std.hot.box_new(move app)
+    assert editor_query(handle, 27) == 12 && editor_query(handle, 89) == 1
+    assert editor_query(handle, 92) == 0
+    assert std.hot.try_box_drop<Editor>(handle)
+}
+
+test "an archive list refresh applies a downgrade before the next window poll" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.writable = true
+        app.shell.catalog = organization_catalog(8, 11, 0)
+        app.archive_job = .ArchiveList
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"회사","selected":0,"entries":[],"activeOrganization":8,"activeSpace":11,"readOnly":true,"organizationChoices":[{"id":8,"title":"회사","role":"guest"}]}"#)
+        assert archive_response(mut app, true, std.json.encode(ArchiveResult { refreshAccess: true }))
+        assert app.archive_job == .Idle && !app.writable && !app.catalog_stale
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "archive restore collects cached spaces even without removed tabs and after a failed catalog refresh" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.shell = new_shell(organization_catalog(8, 11, 0))
+        app.archive_job = .ArchiveCommit
+        assert !archive_response(mut app, true, "") && app.archive_job == .ArchiveCommit
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"회사","selected":0,"entries":[],"activeOrganization":8,"activeSpace":11}"#)
+        expect_store(.CancelSpacePreview, 0, .None, "")
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[11]")
+        assert archive_response(mut app, true, std.json.encode(ArchiveResult {}))
+        assert app.effect == .ArchiveComplete && StoreScript.finish() == 0
+
+        app.shell = new_shell(organization_catalog(8, 11, 2))
+        app.archive_job = .ArchiveCommit
+        expect_store(.Catalog, 0, .None, "")
+        expect_store(.RetainOpen, 0, .None, "[11]")
+        assert archive_response(mut app, true, std.json.encode(ArchiveResult { removed: [2] }))
+        assert tab_count(app.shell) == 0 && StoreScript.finish() == 0
+    }
+}
+
+test "archive preview, recheck and failure retain stashed and unsaved documents only at completion" {
+    provide { Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.shell = new_shell(organization_catalog(8, 11, 2))
+        app.stashes.push(OrganizationStash { window: 0, organization: 9, shell: new_shell(organization_catalog(9, 13, 3)) })
+        app.docs.push(Buffer { id: 5, input: ready_input("미저장") })
+        app.docs[1].input.version = 1
+        let item = ArchiveItem { key: 811, scope: 12, group: "팀", name: "계획", kind: "folder",
+                                 count: 2, restoreCount: 2, detail: "새 문서" }
+        for op in [CommandOp.ArchivePreview, .ArchiveCommit] {
+            app.archive_job = op
+            assert !archive_response(mut app, true, "") && app.archive_job == op
+            expect_store(.RetainOpen, 0, .None, "[2,3,5,11,13]")
+            assert archive_response(mut app, true, std.json.encode(ArchiveResult { recheck: true, items: [item.clone()] }))
+            assert app.effect == .ArchivePreview && StoreScript.finish() == 0
+            app.archive_job = op
+            expect_store(.Catalog, 0, .None, "")
+            expect_store(.RetainOpen, 0, .None, "[2,3,5,11,13]")
+            assert archive_response(mut app, false, "요청 실패")
+            assert app.effect == .ArchiveError && StoreScript.finish() == 0
+        }
+    }
+}

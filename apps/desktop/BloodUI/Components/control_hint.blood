@@ -4,7 +4,7 @@ priv fn reveal_control_hint(mut app: Editor, x: f64, y: f64) -> bool needs { Gly
     if !app.focused || !app.ready || app.locked || app.switching || app.shell.menu.mode != .Idle { return false }
     let p: view ControlPointer = app.shell.pointer
     let .Some(hit) = p.target else { return false }
-    if p.down || p.help.is_empty() || !within(hit.rect, x, y) { return false }
+    if p.down || p.help.is_empty() || !view_contains(hit.rect, x, y) { return false }
     let width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(p.help), 11.0, 14)) + 14.0
     app.shell.pointer.hint_width = width
     true

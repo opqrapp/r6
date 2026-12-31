@@ -27,6 +27,11 @@ priv fn search_documents(mut snapshot: FindSnapshot, space: Workspace, source: F
     let notes = comment_snapshot(db)?
     let versions = Map.new<str, PrivateVersion>()
     if personal {
+        if db_table(db, "entry_archive")? {
+            for row in db_query(db, "SELECT id FROM entry_archive", [])? {
+                let _ = snapshot.closing.insert(row.string(0)?)
+            }
+        }
         versions = private_versions(db, "")?
         for id in versions.keys_view() {
             if versions.get_view(id) is .Some(v) && private_closing(v) { let _ = snapshot.closing.insert(id.clone()) }

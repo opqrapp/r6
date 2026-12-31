@@ -48,6 +48,7 @@ priv fn find_remote_private(mut remote: FindSnapshot, local: FindSnapshot, sourc
         let .Ok(content) = fetched else { fail sync_invalid() }
         if content.size > remaining { fail sync_too_large() }
         remaining -= content.size
+        if content.archive.archived.is_some() { continue }
         tabs.push(find_private_document(source, head.id, content)?)
     }
     for doc in move tabs { remote.documents.push(move doc) }

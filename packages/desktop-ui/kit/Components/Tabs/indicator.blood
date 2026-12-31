@@ -1,0 +1,32 @@
+namespace deskui
+
+/// Put this row behind the equally sized buttons in a stack. Only the plate
+/// travels. The keys, text, focus ring and pointer targets stay in place.
+pub fn segment_indicator<Msg>(
+    mut v: ui.View<Msg>, key: str, count: u64, selected: u64, gap: f32, theme: Theme,
+) {
+    if selected >= count { return }
+    let p = theme.palette()
+    let face = segment_face(theme.style(), true, .Idle)
+    let top = ui.Color.mix_srgb(p.surface, solid(0xffffff), if theme.is_dark() { 0.14 } else { 0.0 })
+    let bottom = ui.Color.mix_srgb(p.surface, p.border, if theme.is_dark() { 0.36 } else { 0.14 })
+    let style = v.style(ui.Style {
+        bg: .Some(theme.tone(p, face.fill)), radius: face.radius
+        gradient: .Some(ui.Gradient { from: top, to: bottom, vertical: true })
+        shadow_blur: 2.5, shadow_alpha: 0.18, shadow_dy: 1.0
+        transition: .Curve(motion.SWIFT.enter)
+    })
+    v.row(key, ui.Box { gap, h: .Fill }, |mut v| {
+        v.decorative()
+        let group = v.scope_id().bits
+        for i in 0..count {
+            v.row_ix(i, ui.Box.fill(), |mut v| {
+                if i == selected {
+                    v.rect("plate", ui.Box { style, h: .Fill })
+                    v.shared("deskui-segment-${group}")
+                    v.decorative()
+                }
+            })
+        }
+    })
+}

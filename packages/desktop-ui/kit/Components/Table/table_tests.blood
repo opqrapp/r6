@@ -1,0 +1,7 @@
+namespace deskui
+
+test "deskui table pads short rows without shifting columns" {
+    let row = TableRow { key: 100, cells: ["결제", "완료"] }
+    assert table_cell(row, 0) == "결제" && table_cell(row, 1) == "완료"
+    assert table_cell(row, 2).is_empty() && table_cell(row, u64.MAX).is_empty()
+}

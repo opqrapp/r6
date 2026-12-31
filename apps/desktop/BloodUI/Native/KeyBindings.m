@@ -1,4 +1,5 @@
 #import "InputView.h"
+#import "ShortcutInput.h"
 #import <objc/runtime.h>
 
 static char monitorKey, revisionKey, chordKey;
@@ -72,10 +73,12 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
 
 - (void)connectKeys {
     __weak HGInputView *weak = self;
+    __block HGShortcutPress held = {0};
     id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
         HGInputView *view = weak;
-        if (!view || e.window != view.window || view.window.firstResponder != view ||
-            view.window.attachedSheet || view.hasMarkedText) return e;
+        if (!view || e.window != view.window || view.window.firstResponder != view || view.window.attachedSheet) return e;
+        if (shortcutRepeat(&held, e.keyCode, e.isARepeat, view.handle)) return nil;
+        if (view.hasMarkedText) return e;
         NSEventModifierFlags f = e.modifierFlags;
         BOOL recording = hg_query(view.handle, HGRecordingShortcut);
         if (recording && e.isARepeat) return nil;
@@ -88,6 +91,8 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
                         (f & NSEventModifierFlagShift ? HGKeyShift : 0) |
                         (f & NSEventModifierFlagOption ? HGKeyOption : 0) |
                         (f & NSEventModifierFlagControl ? HGKeyControl : 0);
+        // Let keyDown: cancel the drag before Escape reaches the recorder.
+        if (recording && e.keyCode == 53 && !mods && hg_query(view.handle, HGDragStatus) > 0) return e;
         BOOL handled = [view send:(HGEvent){.op = HGKeyStroke, .a = mods} text:keyName(e)];
         [objc_getAssociatedObject(view, &chordKey) invalidate];
         if (hg_query(view.handle, HGAwaitingChord)) {

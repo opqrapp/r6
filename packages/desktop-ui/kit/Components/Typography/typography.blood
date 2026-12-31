@@ -1,0 +1,51 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum TypeRole { H1, H2, H3, H4, Lead, Body, Small, Muted, Quote, Code }
+
+pub fn type_font(role: TypeRole) -> ui.Font {
+    let (pt, face) = match role {
+        .H1 => (30.0f32, ui.FACE_BOLD)
+        .H2 => (24.0f32, ui.FACE_BOLD)
+        .H3 => (TYPE_TITLE, ui.FACE_SEMIBOLD)
+        .H4 => (15.0f32, ui.FACE_SEMIBOLD)
+        .Lead => (16.0f32, ui.FACE_REGULAR)
+        .Body => (TYPE_BODY, ui.FACE_REGULAR)
+        .Small => (TYPE_CAPTION, ui.FACE_MEDIUM)
+        .Muted => (TYPE_BODY, ui.FACE_REGULAR)
+        .Quote => (14.0f32, ui.FACE_REGULAR)
+        .Code => (12.0f32, ui.FACE_MONO)
+    }
+    ui.Font { line_height: pt * 1.45, ..ui.Font.sized(pt, face) }
+}
+
+/// Use the same hierarchy for custom labels as the built-in Typography component.
+pub fn Theme.font(theme: Theme, role: TypeRole) -> ui.Font {
+    let base = type_font(role)
+    if !theme.is_figma() { return base }
+    let size: f32 = match role {
+        .H1 => 22.0
+        .H2 => TYPE_TITLE
+        .H3 => 15.0
+        .H4 | .Lead => TYPE_BODY
+        .Body | .Quote | .Muted => theme.control_type()
+        .Small | .Code => TYPE_CAPTION
+    }
+    ui.Font { line_height: if size <= 12.0 { 16.0 } else { size * 1.4 }, ..ui.Font.sized(size, base.face) }
+}
+
+pub fn typography<Msg>(mut v: ui.View<Msg>, key: str, text: str, role: TypeRole, theme: Theme) {
+    let p = theme.palette()
+    let ink = if role == .Muted || role == .Lead { p.muted } else { p.ink }
+    let st = v.style(ui.Style { color: .Some(ink), font: theme.font(role) })
+    if role == .Quote {
+        let bar = v.style(ui.Style { bg: .Some(p.accent) })
+        v.row(key, ui.Box { gap: SPACE_MD }) { mut v =>
+            v.rect("bar", ui.Box { style: bar, w: .Fixed { pt: 3.0 }, h: .Fill })
+            v.text_box("text", text, .Fill, .Hug, st)
+        }
+        return
+    }
+    v.text_box(key, text, .Fill, .Hug, st)
+    if role == .H1 || role == .H2 || role == .H3 || role == .H4 { v.describe_heading() }
+}

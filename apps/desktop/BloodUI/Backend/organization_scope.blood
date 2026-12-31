@@ -1,0 +1,209 @@
+namespace outline
+
+// A window works inside one organization. Ordinary opens stay inside the bound
+// organization; only an explicit choice (panel 10, op 753) crosses a boundary.
+// Organization handles share the owner-0 handle table with workspace keys.
+
+@derive(std.Json)
+priv struct SavedOrgChoice { organization: str, workspace: str = "" }
+
+priv fn other_org_issue() -> Issue {
+    Issue { code: 403, message: "다른 조직의 워크스페이스입니다. 조직을 먼저 전환하세요." }
+}
+
+priv fn lost_org_issue() -> Issue {
+    Issue { code: 403, message: "조직 권한이 바뀌었습니다. 조직을 다시 선택하세요." }
+}
+
+priv fn choose_org_issue() -> Issue {
+    Issue { code: 403, message: "조직을 먼저 선택하세요." }
+}
+
+// Local example and file windows have no organization to choose.
+priv fn org_scoped(b: Backend) -> bool {
+    !b.example && !b.api.user.is_empty() && !b.profile.organizations.is_empty()
+}
+
+// An account window that has not chosen an organization opens, creates and searches nothing.
+priv fn org_unselected(b: Backend) -> bool {
+    org_scoped(b) && b.active == 0 && b.organization.is_empty()
+}
+
+priv fn org_member(profile: AccountProfile, id: str) -> Option<AccountOrganization> {
+    if id.is_empty() { return .None }
+    for group in profile.organizations { if group.id == id { return .Some(group.clone()) } }
+    .None
+}
+
+priv fn org_for_handle(b: Backend, handle: u64) -> Option<AccountOrganization> {
+    if handle == 0 || space_for(b, handle) != 0 { return .None }
+    let id = uuid_for(b, handle)
+    if b.handles.lookup("0:$id") != .Some(handle) { return .None }
+    org_member(b.profile, id)
+}
+
+// The open workspace decides the bound organization. Without one, the
+// explicitly chosen organization stays bound (an empty organization).
+priv fn org_bound(b: Backend) -> str {
+    if b.active != 0 {
+        for space in b.spaces { if space.key == b.active { return space.org.clone() } }
+    }
+    b.organization.clone()
+}
+
+// A window without a bound organization allows everything only outside account scope.
+priv fn org_allows(b: Backend, org: str) -> bool {
+    let bound = org_bound(b)
+    if bound.is_empty() { !org_unselected(b) } else { org == bound }
+}
+
+priv fn org_matches(b: Backend, space: Workspace) -> bool { org_allows(b, space.org) }
+
+priv fn org_check(b: Backend, space: Workspace) fails { Issue } {
+    if org_unselected(b) { fail choose_org_issue() }
+    if !org_matches(b, space) { fail other_org_issue() }
+}
+
+// Personal, member, guest and empty organizations, in profile order.
+priv fn org_choices(mut b: Backend) -> Vec<OrganizationChoice> {
+    if !org_scoped(b) { return [] }
+    let groups = b.profile.organizations.clone()
+    let result = Vec.with_capacity<OrganizationChoice>(groups.len())
+    for group in groups {
+        let count = 0u64
+        for space in b.spaces {
+            if space.org == group.id && !space.recovery { count += 1 }
+        }
+        let id = space_handle(mut b, group.id)
+        result.push(OrganizationChoice { id, title: organization_title(b.profile, group), role: group.role.clone(),
+                                         personal: group.id == b.profile.personal, count })
+    }
+    assert result.len() == b.profile.organizations.len()
+    result
+}
+
+// Prefer the requested workspace, then the organization default, then the
+// first one. Zero means the organization has no workspace to open here.
+priv fn org_space(b: Backend, org: str, preferred: u64, cached: bool, except: str = "") -> u64 {
+    let first = 0u64
+    let primary = 0u64
+    for space in b.spaces {
+        if space.org != org || space.recovery || (!except.is_empty() && space.remote == except) { continue }
+        if cached && (space.root.is_empty() || space.remote.is_empty()) { continue }
+        if space.key == preferred { return space.key }
+        if first == 0 { first = space.key }
+        if primary == 0 && space.default_space { primary = space.key }
+    }
+    if primary != 0 { primary } else { first }
+}
+
+// Op 753 targets an organization handle; text names the window's preferred workspace.
+priv fn org_choice_space(b: Backend, query: PanelRequest) -> u64 fails { Issue } {
+    let .Some(group) = org_for_handle(b, query.target) else { fail lost_org_issue() }
+    if b.library.pending_roles.contains(group.id) { fail pending_role_issue() }
+    let preferred = if query.text.is_empty() { 0u64 } else { find_number(query.text)? }
+    org_space(b, group.id, preferred, b.offline)
+}
+
+// Complete a choice that opens no other workspace: the bound one, or none.
+// Op 754 remembers it and op 52 ends its search once the window has installed it.
+priv fn org_chosen(mut b: Backend, query: PanelRequest, key: u64, notice: str = "") -> str needs { Workers } fails { Issue } {
+    let .Some(group) = org_for_handle(b, query.target) else { fail lost_org_issue() }
+    if key != 0 && key != b.active { fail invalid_entry() }
+    if key == 0 {
+        park_active(mut b)
+        org_enter(mut b, group.id)?
+    }
+    assert org_bound(b) == group.id
+    std.json.encode(PanelState { switched: true, notice: notice.clone() })
+}
+
+priv fn org_choice_key(b: Backend) -> str {
+    let digest = sha_hex(std.bytes.of_str("${b.api.server}\0${b.api.user}"))
+    "r6.organizationChoice.$digest"
+}
+
+// Another account or server uses another key.
+priv fn org_remember(b: Backend, org: str, workspace: str) needs { Defaults } fails { Issue } {
+    if !org_scoped(b) || org_member(b.profile, org).is_none() { fail lost_org_issue() }
+    let value = std.json.encode(SavedOrgChoice { organization: org.clone(), workspace: workspace.clone() })
+    if (try setting_write(b.suite, org_choice_key(b), value, false)) is .Err(_) {
+        fail Issue { message: "조직 선택을 저장하지 못했습니다. 다음 실행 때 조직을 다시 선택하세요." }
+    }
+}
+
+// Op 754: a window installed its op 753 choice. a is the organization handle and c
+// the workspace it shows, zero for none. A closed or failed window never sends it,
+// so an unfinished choice is never restored. Returns "1" once remembered.
+priv fn confirm_org_choice(b: Backend, org: u64, key: u64) -> str needs { Defaults } fails { Issue } {
+    if !org_scoped(b) { return "0" }
+    let .Some(group) = org_for_handle(b, org) else { fail lost_org_issue() }
+    if b.phase != "ready" || b.active != key || org_bound(b) != group.id {
+        fail Issue { message: "창의 조직이 바뀌어 선택을 저장하지 않았습니다." }
+    }
+    let workspace = if key == 0 { "" } else { b.spaces[space_index(b, key)?].remote.clone() }
+    org_remember(b, group.id, workspace)?
+    "1"
+}
+
+priv fn org_forget(b: Backend) needs { Defaults } {
+    if (try setting_write(b.suite, org_choice_key(b), "", false)) is .Err(_) { return }
+}
+
+priv fn org_saved(b: Backend) -> Option<SavedOrgChoice> needs { Defaults } {
+    if !org_scoped(b) { return .None }
+    let .Ok(choice) = try std.json.decode<SavedOrgChoice>(setting_read(b.suite, org_choice_key(b))) else { return .None }
+    .Some(move choice)
+}
+
+priv fn copy_conflict_notice() -> str {
+    "저장된 사본 정보가 다릅니다. 다른 공간을 선택하거나 원래 사본을 복원하세요."
+}
+
+// Restore the last confirmed organization at startup. Without one, or after a
+// lost membership (forgotten), open on the organization list: even the personal
+// organization is chosen by op 753. Its default copy is already prepared. Never
+// open another organization's default in its place: without a cached workspace,
+// bind the organization and list its workspaces.
+priv fn org_restore(mut b: Backend, fallback: u64)
+    needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
+    if !org_scoped(b) { activate_choice(mut b, fallback)?; return }
+    let .Some(choice) = org_saved(b) else { org_enter(mut b, "")?; return }
+    if org_member(b.profile, choice.organization).is_none() {
+        org_forget(b)
+        org_enter(mut b, "")?
+        return
+    }
+    let preferred = 0u64
+    if !choice.workspace.is_empty() && (try remote_key(b, choice.workspace)) is .Ok(key) { preferred = key }
+    let key = org_space(b, choice.organization, preferred, true)
+    if key == 0 { org_enter(mut b, choice.organization)?; return }
+    // Storage and copy conflicts affect this workspace only. Authentication and
+    // access errors still reach the session handler. Never replace the saved copy.
+    if (try open_cached_space(mut b, key)) is .Err(issue) {
+        if issue.code != 0 && issue.code != 409 { fail issue.clone() }
+        org_enter(mut b, choice.organization)?
+        let reason = if issue.code == 409 { copy_conflict_notice() } else { issue.message.clone() }
+        b.sync.status = "마지막으로 연 워크스페이스를 열 수 없습니다. $reason"
+        assert b.active == 0 && org_bound(b) == choice.organization
+        return
+    }
+    activate_choice(mut b, key)?
+}
+
+// No workspace is open: list only the bound organization's workspaces. A
+// removed membership reports no organization so the window must choose again.
+priv fn org_catalog(mut b: Backend) -> str {
+    let group = org_member(b.profile, b.organization)
+    let org = if group is .Some(found) { found.id.clone() } else { "" }
+    let title = if group is .Some(found) { organization_title(b.profile, found) } else { "조직을 선택하세요" }
+    let active = if org.is_empty() { 0u64 } else { space_handle(mut b, org) }
+    let spaces = if org.is_empty() { Vec.new<ExplorerSpace>() } else { explorer_spaces(mut b, org) }
+    let choices = org_choices(mut b)
+    b.selected = 0
+    b.changed = false
+    std.json.encode(Catalog { workspace: title, selected: 0, entries: [], activeSpace: 0, spaces,
+                              accessRevision: b.access_revision,
+                              activeOrganization: active, organizationChoices: choices,
+                              account: b.profile.email.clone(), badge: b.auth.badge.clone() })
+}

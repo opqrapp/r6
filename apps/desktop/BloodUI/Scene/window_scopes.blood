@@ -1,0 +1,296 @@
+namespace outline
+
+// Windows that show one organization and workspace share its catalog,
+// favorites, pins and closed documents. Without an organization every window
+// shares one, as before. Scopes that are not live wait here, one record for
+// each organization and workspace that still has a parked window.
+priv struct OrganizationScope {
+    organization: u64
+    space: u64
+    catalog: Catalog
+    favorites: Vec<u64> = []
+    pins: Vec<PanelRow> = []
+    closed: Vec<u64> = []
+    writable: bool = false
+    stale: bool = false
+    unbound: bool = false
+}
+
+// The only organization switch in flight. Only its window is locked.
+@derive(Copy)
+priv struct Relocation {
+    owner: u64
+    organization: u64
+    document: u64
+    abandoned: bool = false
+}
+
+// Parked windows of the live scope keep only their own selection. The account
+// and choices stay so a rebuilt record is not taken for another account.
+priv fn placeholder_catalog(c: Catalog) -> Catalog {
+    Catalog { workspace: "", selected: c.selected, entries: [], activeSpace: c.activeSpace, recoverySpace: c.recoverySpace,
+              activeOrganization: c.activeOrganization, organizationChoices: c.organizationChoices.clone(),
+              account: c.account.clone(), badge: c.badge.clone() }
+}
+
+// An organization without a workspace has no service target to write to.
+// A comparison copy is a workspace even without documents or a selection.
+priv fn empty_organization(c: Catalog) -> bool {
+    c.activeOrganization != 0 && c.activeSpace == 0 && c.recoverySpace == 0 && c.entries.is_empty()
+}
+
+// An account window that has not chosen an organization, or lost it.
+priv fn catalog_unchosen(c: Catalog) -> bool {
+    c.activeOrganization == 0 && !c.organizationChoices.is_empty()
+}
+
+// Neither an empty nor an unchosen organization may write or store a layout.
+priv fn no_workspace(c: Catalog) -> bool {
+    empty_organization(c) || catalog_unchosen(c)
+}
+
+// The workspace part of a scope. Windows without an organization share one.
+// Comparison copies of one organization are apart by their store key.
+priv fn scope_space(c: Catalog) -> u64 {
+    if c.activeOrganization == 0 { 0u64 } else { bound_space(c) }
+}
+
+priv fn in_scope(c: Catalog, organization: u64, space: u64) -> bool {
+    c.activeOrganization == organization && scope_space(c) == space
+}
+
+priv fn same_scope(a: Catalog, b: Catalog) -> bool {
+    in_scope(a, b.activeOrganization, scope_space(b))
+}
+
+priv fn window_organization(w: ParkedWindow) -> u64 { w.shell.catalog.activeOrganization }
+
+priv fn scope_index(app: Editor, organization: u64, space: u64) -> Option<u64> {
+    for i in 0..app.scopes.len() {
+        if app.scopes[i].organization == organization && app.scopes[i].space == space { return .Some(i) }
+    }
+    .None
+}
+
+priv fn scope_windows(app: Editor, organization: u64, space: u64) -> u64 {
+    let count = 0u64
+    for w in app.windows {
+        if in_scope(w.shell.catalog, organization, space) { count += 1 }
+    }
+    count
+}
+
+// A window that has not chosen an organization, or not opened one of its
+// workspaces, would close a tab it was given when it restores its layout.
+priv fn holds_tabs(c: Catalog) -> bool {
+    !catalog_unchosen(c) && (c.activeOrganization == 0 || scope_space(c) != 0)
+}
+
+// Tabs and drops never cross an organization boundary or reach a window
+// without a workspace.
+priv fn same_organization(app: Editor, window: u64) -> bool {
+    if window == app.window { return true }
+    let .Some(i) = window_index(app, window) else { return false }
+    window_organization(app.windows[i]) == app.shell.catalog.activeOrganization && holds_tabs(app.windows[i].shell.catalog)
+}
+
+// A tab dragged in from another organization's window, or over a window
+// without a workspace, shows no drop target here.
+priv fn foreign_tab(app: Editor, tab: u64) -> bool {
+    for w in app.windows {
+        if tab_location(w.shell, tab).is_some() {
+            return window_organization(w) != app.shell.catalog.activeOrganization || !holds_tabs(app.shell.catalog)
+        }
+    }
+    false
+}
+
+// Another window shows the document in the workspace that lists it as its own.
+// A scope record that does not list it, as one rebuilt after a relogin, never owns it.
+priv fn owned_elsewhere(app: Editor, id: u64) -> bool {
+    assert id != 0
+    for w in app.windows {
+        if local_tab(w.shell, id) == 0 || same_scope(w.shell.catalog, app.shell.catalog) { continue }
+        let .Some(k) = scope_index(app, window_organization(w), scope_space(w.shell.catalog)) else { continue }
+        let .Some(i) = entry_index(app.scopes[k].catalog, id) else { continue }
+        if app.scopes[k].catalog.entries[i].parent != u64.MAX { return true }
+    }
+    false
+}
+
+// The service saves only into the bound workspace. A document shown only by
+// windows or layouts of other scopes waits for its own window to save it.
+// So does another workspace's tab here while its own window still shows it;
+// without that window this one keeps refusing the save, which holds the tab.
+priv fn foreign_document(app: Editor, id: u64) -> bool {
+    if other_space(app.shell, id) && owned_elsewhere(app, id) { return true }
+    if local_tab(app.shell, id) != 0 { return false }
+    let elsewhere = false
+    for w in app.windows {
+        if local_tab(w.shell, id) == 0 { continue }
+        if same_scope(w.shell.catalog, app.shell.catalog) { return false }
+        elsewhere = true
+    }
+    for stash in app.stashes {
+        if local_tab(stash.shell, id) != 0 { elsewhere = true }
+    }
+    elsewhere
+}
+
+// A missing record is rebuilt from the service when the window is entered.
+priv fn take_scope(mut app: Editor, organization: u64, space: u64, move fallback: Catalog) -> OrganizationScope {
+    let missing = OrganizationScope { organization, space, catalog: fallback, stale: true }
+    let .Some(i) = scope_index(app, organization, space) else { return missing }
+    let .Some(scope) = app.scopes.try_remove(i) else { return missing }
+    scope
+}
+
+priv fn joined_scope(mut app: Editor, organization: u64, space: u64) -> Option<OrganizationScope> {
+    let .Some(i) = scope_index(app, organization, space) else { return .None }
+    app.scopes.try_remove(i)
+}
+
+priv fn left_scope(app: Editor, mut s: Shell) -> OrganizationScope {
+    let organization = s.catalog.activeOrganization
+    let space = scope_space(s.catalog)
+    let held = placeholder_catalog(s.catalog)
+    OrganizationScope {
+        organization, space, catalog: std.mem.replace(mut s.catalog, move held),
+        favorites: std.mem.replace(mut s.favorites, []), pins: std.mem.replace(mut s.pins, []),
+        closed: std.mem.replace(mut s.closed, []),
+        writable: app.writable, stale: app.catalog_stale, unbound: app.unbound
+    }
+}
+
+// Called by show_window after the shells were swapped: app.shell is the
+// incoming window with a placeholder catalog, parked is the outgoing one.
+priv fn exchange_organization(mut app: Editor, mut parked: Shell) {
+    if same_scope(app.shell.catalog, parked.catalog) {
+        std.mem.swap(mut app.shell.catalog, mut parked.catalog)
+        std.mem.swap(mut app.shell.catalog.selected, mut parked.catalog.selected)
+        std.mem.swap(mut app.shell.favorites, mut parked.favorites)
+        std.mem.swap(mut app.shell.pins, mut parked.pins)
+        std.mem.swap(mut app.shell.closed, mut parked.closed)
+        return
+    }
+    let organization = app.shell.catalog.activeOrganization
+    let space = scope_space(app.shell.catalog)
+    let left = left_scope(app, mut parked)
+    let selected = app.shell.catalog.selected
+    let fallback = placeholder_catalog(app.shell.catalog)
+    let scope = take_scope(mut app, organization, space, move fallback)
+    app.writable = scope.writable
+    app.catalog_stale = scope.stale
+    app.unbound = scope.unbound
+    app.shell.catalog = move scope.catalog
+    app.shell.catalog.selected = selected
+    app.shell.favorites = move scope.favorites
+    app.shell.pins = move scope.pins
+    app.shell.closed = move scope.closed
+    app.scopes.push(move left)
+    assert in_scope(app.shell.catalog, organization, space) && scope_index(app, organization, space).is_none()
+}
+
+// The live window moved to another workspace or lost its organization.
+// Windows left in the old scope keep a copy; a joined scope shares its lists.
+// A scope no window shows yet starts empty until its own lists are read.
+priv fn rescope_live(mut app: Editor, next: Catalog) {
+    if same_scope(app.shell.catalog, next) { return }
+    let organization = app.shell.catalog.activeOrganization
+    let space = scope_space(app.shell.catalog)
+    if scope_windows(app, organization, space) > 0 {
+        app.scopes.push(OrganizationScope {
+            organization, space, catalog: app.shell.catalog.clone(), favorites: app.shell.favorites.clone(),
+            pins: app.shell.pins.clone(), closed: app.shell.closed.clone(),
+            writable: app.writable, stale: app.catalog_stale, unbound: app.unbound
+        })
+    }
+    match joined_scope(mut app, next.activeOrganization, scope_space(next)) {
+        .Some(scope) => {
+            app.shell.favorites = move scope.favorites
+            app.shell.pins = move scope.pins
+            app.shell.closed = move scope.closed
+        }
+        .None => {
+            app.shell.favorites.clear()
+            app.shell.pins.clear()
+            app.shell.closed.clear()
+        }
+    }
+    assert scope_index(app, next.activeOrganization, scope_space(next)).is_none()
+}
+
+// A change made here may rename what other workspaces list. Each reads its
+// catalog again when its window is entered; that refresh marks nothing.
+priv fn mark_scopes_stale(mut app: Editor) {
+    for scope in mut app.scopes { scope.stale = true }
+}
+
+// A relogin replaces the live catalog. Give every parked scope a record
+// again and drop records the live window or no window uses.
+priv fn repair_scopes(mut app: Editor) {
+    let live = app.shell.catalog.activeOrganization
+    let here = scope_space(app.shell.catalog)
+    let i = app.scopes.len()
+    while i > 0 {
+        i -= 1
+        let organization = app.scopes[i].organization
+        let space = app.scopes[i].space
+        let duplicate = scope_index(app, organization, space) != .Some(i)
+        if duplicate || (organization == live && space == here) || scope_windows(app, organization, space) == 0 {
+            let _ = app.scopes.try_remove(i)
+        } else { app.scopes[i].stale = true }
+    }
+    for j in 0..app.windows.len() {
+        let organization = window_organization(app.windows[j])
+        let space = scope_space(app.windows[j].shell.catalog)
+        if (organization == live && space == here) || scope_index(app, organization, space).is_some() { continue }
+        let catalog = placeholder_catalog(app.windows[j].shell.catalog)
+        app.scopes.push(OrganizationScope { organization, space, catalog, stale: true })
+    }
+}
+
+priv fn scopes_consistent(app: Editor) -> bool {
+    for i in 0..app.scopes.len() {
+        let organization = app.scopes[i].organization
+        let space = app.scopes[i].space
+        if in_scope(app.shell.catalog, organization, space) || scope_windows(app, organization, space) == 0 { return false }
+        for j in 0..i {
+            if app.scopes[j].organization == organization && app.scopes[j].space == space { return false }
+        }
+    }
+    for w in app.windows {
+        if same_scope(w.shell.catalog, app.shell.catalog) { continue }
+        if scope_index(app, window_organization(w), scope_space(w.shell.catalog)).is_none() { return false }
+    }
+    true
+}
+
+// A closed window takes its layouts, its scope record and any switch it
+// started. The service still answers that switch; its result is dropped.
+priv fn forget_window(mut app: Editor, id: u64) {
+    let i = app.stashes.len()
+    while i > 0 {
+        i -= 1
+        if app.stashes[i].window == id { let _ = app.stashes.try_remove(i) }
+    }
+    let j = app.scopes.len()
+    while j > 0 {
+        j -= 1
+        if scope_windows(app, app.scopes[j].organization, app.scopes[j].space) == 0 { let _ = app.scopes.try_remove(j) }
+    }
+    let .Some(plan) = app.relocation else { return }
+    if plan.owner == id { app.relocation = .Some(Relocation { owner: 0, abandoned: true, ..plan }) }
+}
+
+priv fn relocation_lock(app: Editor) -> Option<bool> {
+    let .Some(plan) = app.relocation else { return .None }
+    .Some(!plan.abandoned && plan.owner == app.window)
+}
+
+// A window that chose its organization, or must choose one, stays open without tabs.
+priv fn keeps_empty_window(app: Editor) -> bool {
+    if app.anchored || catalog_unchosen(app.shell.catalog) { return true }
+    let .Some(plan) = app.relocation else { return false }
+    !plan.abandoned && plan.owner == app.window
+}

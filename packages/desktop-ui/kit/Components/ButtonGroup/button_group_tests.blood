@@ -1,0 +1,33 @@
+namespace deskui.button_group_tests
+
+@derive(Copy)
+enum Msg { Run { key: u64 } }
+
+priv fn draw(s: u64, mut v: ui.View<Msg>) {
+    let items = [
+        deskui.SelectItem { key: 4, label: "A" },
+        deskui.SelectItem { key: 9, label: "B", disabled: true },
+    ]
+    deskui.button_group(mut v, "group", items, .Horizontal, .Light, |key| .Run { key })
+}
+
+priv fn update(mut s: u64, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Run { key } => s = key }
+    cmds
+}
+
+test "button group routes stable item keys independently including disabled actions" {
+    let s: u64 = 0
+    let w = ui.Scene.open<Msg>(32, 320.0, 90.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let group = ui.key("group")
+    let enabled = group.index(4).child("action")
+    let locked = group.index(9).child("action")
+    let assert .Some(left) = w.rect_of(enabled)
+    let assert .Some(right) = w.rect_of(locked)
+    assert left.w > 0.0 && right.w > 0.0 && left.right() <= right.x
+    w.input_with(mut s, .Activate { id: enabled }, draw, update)
+    w.input_with(mut s, .Activate { id: locked }, draw, update)
+    assert s == 4
+}

@@ -1,0 +1,42 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum MessageSide { Incoming, Outgoing }
+
+@derive(Copy, Eq)
+pub enum BubbleTone { Default, Outline, Accent }
+
+@derive(Copy)
+pub struct BubbleSpec {
+    side: MessageSide = .Incoming
+    tone: BubbleTone = .Default
+    joined: bool = false
+}
+
+pub fn bubble<Msg>(
+    mut v: ui.View<Msg>, key: str, text: str, spec: BubbleSpec, theme: Theme,
+    extra: |mut ui.View<Msg>| -> (),
+) {
+    let p = theme.palette()
+    let (bg, ink) = match spec.tone {
+        .Default => (p.bg, p.ink)
+        .Outline => (p.surface, p.ink)
+        .Accent => (p.accent, p.on_accent)
+    }
+    let outgoing = spec.side == .Outgoing
+    let r = RADIUS_MD
+    let corner = if spec.joined { SPACE_XS } else { r }
+    let radii = if outgoing { ui.CornerRadii.new(r, corner, r, r) } else { ui.CornerRadii.new(corner, r, r, r) }
+    let style = v.style(ui.Style {
+        bg: .Some(bg), radii: .Some(radii), pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
+        border: .Some(p.border), border_w: if spec.tone == .Outline { 1.0 } else { 0.0 }
+    })
+    let align: ui.Align = if outgoing { .End } else { .Start }
+    v.col(key, ui.Box { align }) { mut v =>
+        v.col("surface", ui.Box { style, gap: SPACE_SM, w: .Hug }) { mut v =>
+            let st = v.style(ui.Style { color: .Some(ink), font: type_font(.Body) })
+            v.text("body", text, st)
+            extra(mut v)
+        }
+    }
+}

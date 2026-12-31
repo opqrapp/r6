@@ -73,13 +73,14 @@ priv fn transfer_header(mut f: ShellFrame, s: Shell, r: Box) {
     let header = area(r.x + 46.0, r.y + 20.0, r.w - 66.0, 22.0)
     caption(mut f, header, transfer_label(first.title, header.w, 15.0), 15.0, INK, true, false)
     part(mut f, Hit { rect: header, op: .Idle }, first.title, LIST_ITEM, false, false)
-    let y = r.y + 44.0
+    let lines = shell_rows(area(header.x, r.y + 44.0, header.w, 38.0), 2, 19.0)
+    let index = 0u64
     for info in [first.detail.clone(), last.detail.clone()] {
         if info.is_empty() { continue }
-        let line = area(header.x, y, header.w, 19.0)
+        let line = lines[index]
         caption(mut f, line, transfer_label(info, line.w, 13.0), 13.0, SECONDARY, false, false)
         part(mut f, Hit { rect: line, op: .Idle }, info, LIST_ITEM, false, false)
-        y += 19.0
+        index += 1
     }
 }
 
@@ -124,13 +125,8 @@ priv fn transfer_footer(mut f: ShellFrame, row: PanelRow, r: Box) {
     if !confirm { return }
     let accept = area(right + 6.0, y, r.x + r.w - right - 24.0, 32.0)
     let enabled = row.a != .None
-    let bezel = dialog_bezel(accept)
-    fill_shell(mut f, bezel, if enabled { ACCENT } else { MUTED }, 6.0)
-    if enabled && over_control(f, accept) && f.pointer.down {
-        f.draws.push(Draw { rect: bezel, color: SHADE, opacity: 0.16, radius: 6.0 })
-    }
-    let title = transfer_label(row.title, accept.w, 13.0)
-    dialog_label(mut f, accept, title, ON_ACCENT)
+    let title = transfer_label(row.title, accept.w, f.style.font_size().to_f64())
+    paint_button(mut f, accept, title, .Primary, false, enabled)
     f.group += 1
     part(mut f, Hit { rect: accept, op: row.op, a: row.a, b: row.b }, row.title, BUTTON, false, enabled)
 }
@@ -147,15 +143,19 @@ priv fn draw_transfer_sheet(mut f: ShellFrame, s: Shell, rect: Box) {
     let limit = transfer_limit(s, rect)
     let start = std.num.min(s.offset, limit)
     let width = body.w - if limit > 0 { 16.0 } else { 0.0 }
-    let y = body.y
-    let count = 0u64
+    let sizes = Vec.new<ui.Sizing>()
+    let room = body.h
     for i in start + 1..s.rows.len() - 1 {
         let h = transfer_row_height(s.rows[i])
-        if y + h > body.y + body.h { break }
-        f.group = 1000 + i
-        transfer_line(mut f, s.rows[i], area(body.x, y, width, h))
-        y += h
-        count += 1
+        if h > room { break }
+        sizes.push(.Fixed(h.to_f32()))
+        room -= h
     }
-    side_scrollbar(mut f, body, s.rows.len() - 2, count, start)
+    let cells = shell_cells(Box { w: width, ..body }, true, sizes)
+    for j in 0..cells.len() {
+        let i = start + 1 + j
+        f.group = 1000 + i
+        transfer_line(mut f, s.rows[i], cells[j])
+    }
+    side_scrollbar(mut f, body, s.rows.len() - 2, cells.len(), start)
 }

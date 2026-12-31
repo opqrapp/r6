@@ -1,0 +1,328 @@
+namespace outline
+
+// The organization panel (panel 4) receives a fresh profile. In the window that
+// asked, a lost membership closes at once, even while its sync is paused, and a
+// new one opens only with its listed workspaces, never as an empty organization.
+
+// The member accepts in the panel and opens the team's published workspace by op 753.
+priv fn join_from_panel(mut b: Backend, team: AccountOrganization, remote: AccountWorkspace) -> u64
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let listed = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let joined = fixture_panel(mut b, .Organizations, .AcceptInvite, fixture_command(listed, .AcceptInvite)?.a, "참여")?
+    assert joined.rows[0].title == "참여했습니다." && !b.auth.remote.changing
+    let ours = space_handle(mut b, team.id)
+    let shared = remote_key(b, remote.id)?
+    let menu = read_catalog(call_desktop(mut b, .Catalog)?)?
+    let choice = for item in menu.organizationChoices { if item.id == ours { break item.clone() } } else { fail invalid_account() }
+    assert choice.count == 1 && choice.role == "member" && b.spaces[space_index(b, shared)?].root.is_empty()
+    let opened = admin_request(mut b, .SwitchOrganization, ours, "0")?
+    assert opened.switched && b.active == shared && b.organization == team.id
+    let doc = named_item(call_desktop(mut b, .Catalog)?, "공동 문서")?.id
+    assert call_desktop(mut b, .OpenDocument, doc)?.contains("공동 본문")
+    doc
+}
+
+priv fn exercise_panel_profile()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let device = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(device), []) }
+    let owner = fixture_account(f, f.token, "owner")?
+    let peer = fixture_account(f, uuid(), "member")?
+    let team = organization_create(owner, "연구")?
+    let remote = account_register(owner, team.id, "연구 노트", uuid())?
+    let store = open_package("$device/연구 노트.r6workspace", true, false)?
+    defer close_package(store)
+    let _ = create_entry(store, "document", "공동 문서", .None, [workspace_text("공동 본문")], .None)?
+    fixture_connect(mut store, choose_binding(owner, account_me(owner)?, remote)?, true)?
+    fixture_sync(store, owner, true)?
+    let suite = "com.opqrapp.r6.dev.${uuid()}"
+    let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+    let b = Backend { suite: suite.clone(), next_id: fixture_worker(), phase: "opening", library: Library { app: app.clone() } }
+    defer { stop_backend(mut b); WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    b.api = peer.clone()
+    b.profile = account_me(peer)?
+    start_library(mut b, app)?
+    wait_for_catalog(mut b)?
+    let home = b.active
+    let mine = space_handle(mut b, b.profile.personal)
+    let _ = organization_invite(owner, team.id, account_me(peer)?.email, "")?
+    let doc = join_from_panel(mut b, team, remote)?
+    let ours = space_handle(mut b, team.id)
+    let shared = b.active
+    // Paused sync never reports the removal. The next organization list does.
+    let _ = call_desktop(mut b, .ToggleSync)?
+    assert b.paused
+    let _ = organization_remove(owner, team.id, peer.user)?
+    let before = b.access_revision
+    let reread = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    assert reread.refreshAccess && !reread.rows.is_empty() && b.access_revision != before && org_member(b.profile, team.id).is_none()
+    assert b.active == 0 && b.organization.is_empty() && !b.documents.contains(doc) && !b.parked_spaces.contains(shared)
+    let lost = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert lost.activeOrganization == 0 && lost.activeSpace == 0 && lost.entries.is_empty()
+    for item in lost.organizationChoices { assert item.id != ours }
+    let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+    assert state.phase == "ready" && !state.writable
+    let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"회수 뒤 편집"}]}"#
+    assert (try call_desktop(mut b, .SaveDocument, doc, .None, edit)) is .Err(_)
+    assert (try call_desktop(mut b, .BindWindow, ours, .Value(shared), "$doc")) is .Err(_)
+    assert call_desktop(mut b, .BindWindow, mine, .Value(home), "0")? == "1" && b.active == home
+}
+
+test "live panel profile closes a lost team at once and opens a joined team with its published workspace" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } {
+        if (try exercise_panel_profile()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+// The list read failed or cannot be applied. The lost team closes in this
+// window and in a parked one; the new organization stays out of the choices
+// until a full refresh lists its workspaces.
+priv fn exercise_profile_without_list(reauthenticate: bool = false)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let team = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
+    let joined = AccountOrganization { id: uuid(), name: "연구", role: "member" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                   organizations: [personal.clone(), team.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let plan = AccountWorkspace { id: uuid(), name: "팀 계획", org: team.id.clone(), published: true, migrate: false }
+    let notes = AccountWorkspace { id: uuid(), name: "팀 기록", org: team.id.clone(), published: true, migrate: false }
+    window_package(mut b, home, "홈 문서")?
+    window_package(mut b, plan, "계획 문서")?
+    window_package(mut b, notes, "기록 문서")?
+    b.available = [home.clone(), plan.clone(), notes.clone()]
+    rebuild_choices(mut b)?
+    activate_choice(mut b, primary_key(b))?
+    let mine = space_handle(mut b, personal.id)
+    let ours = space_handle(mut b, team.id)
+    let k_home = remote_key(b, home.id)?
+    let k_plan = remote_key(b, plan.id)?
+    let k_notes = remote_key(b, notes.id)?
+    // Another window keeps the team notes; this one shows a team plan document.
+    assert window_choice(mut b, 1, ours, k_notes)?.switched && b.active == k_notes
+    assert call_desktop(mut b, .BindWindow, ours, .Value(k_plan), "0")? == "1" && b.parked_spaces.contains(k_notes)
+    let doc = loss_document(mut b)?
+    check_role_retry(mut b, doc, personal, team, home, plan, notes, reauthenticate)?
+    let before = b.access_revision
+    let next = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                organizations: [personal.clone(), joined.clone()] }
+    // An unrefreshed list cannot be applied, like a list that was never read.
+    let unusable = LibraryReply { profile: .Some(next.clone()) }
+    let reply = OrganizationResult { rows: [PanelRow { title: "조직 목록" }], profile: .Some(next), library: .Some(unusable) }
+    let space = current_space(b)?
+    let rows = organization_accept(mut b, space, move reply)?
+    b.offline = true
+    assert !rows.is_empty() && b.access_revision != before && b.profile.organizations == [personal.clone()]
+    assert b.active == 0 && b.organization.is_empty() && !b.documents.contains(doc)
+    assert (try space_index(b, k_plan)) is .Err(_) && (try space_index(b, k_notes)) is .Err(_)
+    assert !b.parked_spaces.contains(k_notes) && b.parked_spaces.contains(k_home)
+    let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert listed.activeOrganization == 0 && listed.entries.is_empty()
+    assert listed.organizationChoices.len() == 1 && listed.organizationChoices[0].id == mine
+    let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+    assert state.phase == "ready" && !state.writable
+    let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"회수 뒤 편집"}]}"#
+    assert (try call_desktop(mut b, .SaveDocument, doc, .None, edit)) is .Err(_)
+    assert (try call_desktop(mut b, .BindWindow, ours, .Value(k_notes), "0")) is .Err(_)
+    let research = space_handle(mut b, joined.id)
+    assert (try window_choice(mut b, 1, research, 0)) is .Err(_) && b.active == 0 && b.organization.is_empty()
+    assert call_desktop(mut b, .BindWindow, mine, .Value(k_home), "0")? == "1" && b.active == k_home
+}
+
+test "a panel profile without its workspace list closes a lost team and does not offer a new one as empty" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_profile_without_list()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+// A new role confirms membership but says nothing about individual grants.
+// Simulate the two panel replies, keeping an unsaved editor in the first space.
+priv fn check_role_retry(mut b: Backend, doc: u64, personal: AccountOrganization, team: AccountOrganization,
+                         home: AccountWorkspace, plan: AccountWorkspace, notes: AccountWorkspace, reauthenticate: bool)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let member = team.clone()
+    member.role = "member"
+    let profile = AccountProfile { user: b.api.user.clone(), personal: personal.id.clone(),
+                                   organizations: [personal.clone(), member] }
+    let space = current_space(b)?
+    let key = space.key
+    let version = b.versions.lookup(doc)
+    let _ = b.editing.insert(doc)
+    let ours = space_handle(mut b, team.id)
+    let mine = space_handle(mut b, personal.id)
+    let k_home = remote_key(b, home.id)?
+    let k_notes = remote_key(b, notes.id)?
+    for attempt in 0..2 {
+        let partial = OrganizationResult { profile: .Some(profile.clone()) }
+        if attempt == 0 {
+            // The directory still saw the admin. The second /me saw a member,
+            // then the list failed. Never issue the earlier admin's action.
+            partial.profile = .Some(b.profile.clone())
+            partial.library = .Some(LibraryReply { profile: .Some(profile.clone()) })
+            let key = organization_key(mut partial, OrganizationAction { kind: "invite", group: .Some(team.clone()) })
+            partial.rows.push(PanelRow { title: "멤버 초대", op: .InviteEmail, a: value_arg(key) })
+        }
+        let rows = organization_accept(mut b, space, move partial)?
+        assert !rows.contains("멤버 초대") && b.auth.remote.actions.is_empty()
+        assert b.active == key && b.documents.contains(doc) && b.editing.contains(doc)
+        assert b.versions.lookup(doc) == version && b.parked_spaces.contains(k_notes)
+        assert rows.contains("다시 읽기") && !current_space(b)?.writable && !b.sync.jobs.contains(key)
+        assert (try call_desktop(mut b, .OpenDocument, doc)) is .Err(_)
+        let held = read_catalog(call_desktop(mut b, .Catalog)?)?
+        assert held.entries.is_empty() && held.heldDocuments is .Some(ids) && ids.contains(doc)
+        let query = PanelRequest { window: 1, panel: .Sharing, command: .Idle, target: 0, text: "", ranges: [] }
+        assert (try call_desktop(mut b, .Panel, doc, .None, std.json.encode(query))) is .Err(_)
+        let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"미확인 편집"}]}"#
+        assert (try call_desktop(mut b, .QueueDocument, doc, .None, edit)) is .Err(_) && b.saving == 0
+        assert (try call_desktop(mut b, .StartSearch, 1, .Value(doc), std.json.encode(SearchOptions { term: "문서" }))) is .Err(_)
+        assert call_desktop(mut b, .BindWindow, ours, .Value(k_notes), "0")? == "0"
+        assert call_desktop(mut b, .BindWindow, mine, .Value(k_home), "0")? == "1"
+        assert (try call_desktop(mut b, .ReloadDocument, doc)) is .Err(_)
+        assert (try call_desktop(mut b, .AttachmentLabels, doc)) is .Err(_)
+        assert load_library(b.library.app, b.api, b.suite)?.denied.contains(plan.id)
+        assert call_desktop(mut b, .BindWindow, ours, .Value(key), "$doc")? == "0"
+    }
+    if reauthenticate { check_pending_login(mut b, profile, ours, key, doc)? }
+    let list: Vec<AccountWorkspace> = [home.clone(), plan.clone(), notes.clone()]
+    for i in 1..list.len() {
+        list[i].role = .Some("editor")
+        list[i].inherited = .Some(true)
+    }
+    let verified = guest_list_reply(profile, list)
+    let _ = organization_accept(mut b, space, move verified)?
+    assert b.active == key && b.documents.contains(doc) && b.editing.contains(doc)
+    assert b.versions.lookup(doc) == version && current_space(b)?.writable
+    assert call_desktop(mut b, .OpenDocument, doc)?.contains("계획 문서")
+    assert !load_library(b.library.app, b.api, b.suite)?.denied.contains(plan.id)
+    let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"검증 후 저장"}]}"#
+    let _ = call_desktop(mut b, .SaveDocument, doc, .None, edit)?
+    assert call_desktop(mut b, .ReloadDocument, doc)?.contains("검증 후 저장")
+    assert b.parked_spaces.contains(k_notes) && b.parked_spaces.contains(k_home)
+}
+
+// A panel 4 reply with the same profile and a verified list.
+priv fn guest_list_reply(profile: AccountProfile, list: Vec<AccountWorkspace>) -> OrganizationResult {
+    let library = LibraryReply { profile: .Some(profile.clone()), list: list.clone(), refreshed: true }
+    OrganizationResult { rows: [PanelRow { title: "조직 목록" }], profile: .Some(profile.clone()), library: .Some(library) }
+}
+
+// A guest keeps the same profile while two windows pause sync. One shared
+// workspace makes the guest a viewer and the other is revoked; only the panel's
+// list reports it. An unchanged list changes nothing.
+priv fn exercise_guest_list(index_failure: bool = false, single: bool = false)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let visitor = AccountOrganization { id: uuid(), name: "손님", role: "guest" }
+    // Synced bindings let each window pause; offline without a token, sync never reaches a server.
+    let api = AccountAPI { server: "https://example.invalid", user: uuid() }
+    let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(),
+                                   organizations: [personal.clone(), visitor.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let home = AccountWorkspace { id: uuid(), name: "개인 공간", org: personal.id.clone(), published: true, migrate: false,
+                                  primary: .Some(true) }
+    let plan = AccountWorkspace { id: uuid(), name: "공유 계획", org: visitor.id.clone(), published: true, migrate: false,
+                                  role: .Some("editor") }
+    let notes = AccountWorkspace { id: uuid(), name: "공유 기록", org: visitor.id.clone(), published: true, migrate: false,
+                                   role: .Some("editor") }
+    window_package(mut b, home, "홈 문서")?
+    window_package(mut b, plan, "계획 문서")?
+    window_package(mut b, notes, "기록 문서")?
+    b.available = [home.clone(), plan.clone(), notes.clone()]
+    rebuild_choices(mut b)?
+    activate_choice(mut b, primary_key(b))?
+    let guest = space_handle(mut b, visitor.id)
+    let k_plan = remote_key(b, plan.id)?
+    let k_notes = remote_key(b, notes.id)?
+    assert window_choice(mut b, 1, guest, k_plan)?.switched && b.active == k_plan
+    let planned = loss_document(mut b)?
+    let _ = call_desktop(mut b, .ToggleSync)?
+    assert b.paused
+    assert call_desktop(mut b, .BindWindow, guest, .Value(k_notes), "0")? == "1" && b.parked_spaces.contains(k_plan)
+    // The plan stays open in its window, so the notes list also carries its inactive tab title.
+    let listed = call_desktop(mut b, .Catalog)?
+    assert read_catalog(listed.clone())?.entries.len() == 2
+    let tab = named_item(listed.clone(), "계획 문서 · 공유 계획")?
+    assert tab.id == planned && tab.parent == u64.MAX
+    let noted = named_item(listed, "기록 문서")?.id
+    let _ = call_desktop(mut b, .OpenDocument, noted)?
+    let _ = call_desktop(mut b, .ToggleSync)?
+    assert b.paused
+    let before = b.access_revision
+    b.changed = false
+    let unchanged = guest_list_reply(profile, [home.clone(), plan.clone(), notes.clone()])
+    let space = current_space(b)?
+    let _ = organization_accept(mut b, space, move unchanged)?
+    assert b.access_revision == before && !b.changed && b.active == k_notes && b.documents.contains(planned)
+    let viewer = plan.clone()
+    viewer.role = .Some("viewer")
+    if single { check_single_grant(mut b, home, plan, notes, planned, noted)?; return }
+    let downgraded = guest_list_reply(profile, [home.clone(), viewer])
+    let current = current_space(b)?
+    if index_failure { check_index_failure(mut b, current, downgraded, planned, noted)? }
+    let rows = organization_accept(mut b, current, move downgraded)?
+    b.offline = true
+    assert !rows.is_empty() && b.profile == profile && b.access_revision != before
+    assert b.auth.remote.access == b.access_revision
+    // The revoked notes' window lists the guest organization; its document is closed.
+    assert b.active == 0 && b.organization == visitor.id && !b.documents.contains(noted)
+    assert b.parked_spaces.contains(k_plan) && b.documents.contains(planned)
+    let lost = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert lost.activeOrganization == guest && lost.activeSpace == 0 && lost.entries.is_empty()
+    assert lost.spaces.len() == 1 && lost.spaces[0].id == k_plan
+    let .Ok(closed) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+    assert closed.phase == "ready" && !closed.writable
+    let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"권한 변경 뒤 편집"}]}"#
+    assert (try call_desktop(mut b, .SaveDocument, noted, .None, edit)) is .Err(_)
+    assert call_desktop(mut b, .BindWindow, guest, .Value(k_notes), "$noted")? == "2" && b.active == 0
+    // The plan's window still reads its paused document but binds read-only and saves nothing.
+    assert call_desktop(mut b, .BindWindow, guest, .Value(k_plan), "$planned")? == "0" && b.active == k_plan && b.paused
+    let kept = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert kept.activeSpace == k_plan && kept.readOnly && kept.entries.len() == 1 && kept.entries[0].id == planned
+    let .Ok(viewing) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+    assert viewing.phase == "ready" && !viewing.writable
+    assert (try call_desktop(mut b, .SaveDocument, planned, .None, edit)) is .Err(_)
+    let body = call_desktop(mut b, .OpenDocument, planned)?
+    assert body.contains("계획 문서") && !body.contains("권한 변경 뒤") && b.saving == 0
+    check_changed_document_scope(mut b, home, plan, planned)?
+}
+
+test "a panel list under the same guest profile applies a changed role and a revoked workspace in both windows" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        if (try exercise_guest_list()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "a failed organization list retains the latest profile while a failed second profile leaves the directory intact" {
+    provide { HTTP } {
+        // Empty server rejects the next request locally. A missing token returns 401.
+        let api = AccountAPI {}
+        let profile = AccountProfile { user: "member", personal: "", organizations: [] }
+        let .Ok(reply) = try organization_list(api, profile) else { assert false; return }
+        assert !reply.refreshed && reply.profile == .Some(profile.clone()) && reply.list.is_empty()
+        let .Ok(missing) = try organization_library(api) else { assert false; return }
+        assert missing.is_none()
+        let expired = AccountAPI { server: "https://example.invalid" }
+        let .Err(issue) = try organization_list(expired, profile) else { assert false; return }
+        assert issue.code == 401
+    }
+}

@@ -1,0 +1,252 @@
+namespace outline
+
+// A tab may display the same document as another pane. Once the original
+// selection is lost, returning to it must not revive an outstanding approval.
+@derive(Eq, Copy)
+priv struct PublicationSelection {
+    space: u64
+    document: u64
+    tab: u64
+    pane: u64
+}
+
+priv struct PublicationView {
+    selection: PublicationSelection
+    context: PublicationContext
+    path: str = ""
+    width: f64 = 0.0
+}
+
+@derive(Copy)
+priv struct PublicationOwner {
+    window: u64
+    selection: PublicationSelection
+    detached: bool = false
+    content: bool
+}
+
+priv fn publishing(s: Shell) -> bool { panel_kind(s.sidebar) == .Some(.Publishing) }
+
+priv fn publication_selection(s: Shell) -> PublicationSelection {
+    PublicationSelection { space: s.catalog.activeSpace, document: s.catalog.selected,
+                           tab: current_tab(s), pane: s.active }
+}
+
+priv fn publication_selected(s: Shell, selection: PublicationSelection) -> bool {
+    publishing(s) && selection.tab != 0 && publication_document(s) != 0 && selection == publication_selection(s)
+}
+
+priv fn refresh_publication_rows(mut s: Shell) {
+    s.web_panel = .None
+    // Temporary tools restore the previous sidebar, but share its rows.
+    // Wait for the tool to close before replacing its own controls.
+    s.web_retry = !publishing(s) && panel_kind(s.previous) == .Some(.Publishing)
+    if publication_input(s.field) { dismiss_field(mut s) }
+    if publishing(s) {
+        s.rows = [PanelRow { title: "현재 문서의 게시 상태 확인", op: .Refresh }]
+        s.offset = 0
+    }
+}
+
+priv fn apply_publication_indicator(mut s: Shell, status: PublicationIndicator) -> bool {
+    let changed = s.publication != status
+    if s.web_panel is .Some(view) {
+        let doc = view.selection.document
+        if status.document == doc && !status.confirmed { return false }
+        if doc != 0 && (status.denied_document == doc ||
+           (status.document == doc && status.confirmed && view.context.active != status.active)) {
+            refresh_publication_rows(mut s)
+            changed = true
+        }
+    }
+    s.publication = status
+    changed
+}
+
+priv fn reconcile_publication(mut app: Editor) {
+    if !app.panel_pending { app.web_request = .None }
+    if app.shell.web_retry && publishing(app.shell) { refresh_publication_rows(mut app.shell) }
+    if app.shell.web_panel is .Some(view) && !publication_selected(app.shell, view.selection) {
+        refresh_publication_rows(mut app.shell)
+    }
+    if app.web_request is .Some(owner) && owner.window == app.window && !owner.detached &&
+       !publication_selected(app.shell, owner.selection) {
+        app.web_request = .Some(PublicationOwner { detached: true, ..owner })
+        refresh_publication_rows(mut app.shell)
+    }
+}
+
+// A background rendering pass may visit every parked window. Only a real
+// change of key window cancels another window's outstanding confirmation.
+priv fn focus_publication(mut app: Editor) {
+    if app.web_request is .Some(owner) && owner.window != app.window && !owner.detached {
+        app.web_request = .Some(PublicationOwner { detached: true, ..owner })
+    }
+    for i in 0..app.windows.len() {
+        if publication_input(app.windows[i].shell.field) { dismiss_field(mut app.windows[i].shell) }
+        // A secure sheet can return after its window has lost and regained focus.
+        let awaiting = for row in app.windows[i].shell.rows {
+            if row.op == .PublicationPassword { break true }
+        } else { false }
+        if awaiting { refresh_publication_rows(mut app.windows[i].shell) }
+    }
+}
+
+priv fn publication_input(op: CommandOp) -> bool {
+    match op {
+        .Publish | .Unpublish | .ApplyAccess | .PublicationPeriod | .RemovePassword => true
+        _ => false
+    }
+}
+
+priv fn is_publication_action(op: CommandOp) -> bool {
+    match op {
+        .PublicationPassword | .CopyPublicationLink | .EditPassword | .ShowPublication |
+        .HidePublication | .NextPublication | .PreviousPublication => true
+        _ => publication_input(op)
+    }
+}
+
+priv fn publication_action_valid(s: Shell, op: CommandOp, a: CommandArg) -> bool {
+    let .Some(view) = s.web_panel else { return false }
+    if !publication_selected(s, view.selection) || a == .None { return false }
+    for row in s.rows { if row.op == op && row.a == a { return true } }
+    false
+}
+
+priv fn start_publication_field(mut s: Shell, op: CommandOp, a: CommandArg) -> bool {
+    if !publication_action_valid(s, op, a) { return false }
+    for row in s.rows {
+        if row.op != op || row.a != a { continue }
+        let detail = row.detail.clone()
+        start_prompt(mut s, op, arg_value(a), detail, "")
+        return true
+    }
+    false
+}
+
+priv fn publication_field_text(op: CommandOp, input: str) -> str {
+    if op == .PublicationPeriod || op == .RemovePassword { return std.text.trim(input) }
+    input.clone()
+}
+
+priv fn valid_publication_input(mut app: Editor, text: str) -> bool {
+    let op = app.shell.field
+    let key = app.shell.target
+    if app.docs[0].input.mark.is_some() || !publication_action_valid(app.shell, op, value_arg(key)) { return false }
+    let .Some(view) = app.shell.web_panel else { return false }
+    let error = match op {
+        .PublicationPeriod => if text.is_empty() { "기간을 입력하세요." } else { "" }
+        .RemovePassword => if text != "해제" { "‘해제’를 입력하세요." } else { "" }
+        _ => if text != view.context.name { "문서 이름을 확인하세요." } else { "" }
+    }
+    if !error.is_empty() { app.shell.name_error = error; return false }
+    true
+}
+
+priv fn publication_can_send(app: Editor, owner: PublicationOwner) -> bool {
+    if owner.detached || owner.window != app.window || !publication_selected(app.shell, owner.selection) { return false }
+    if !owner.content { return true }
+    let .Some(i) = selected_index(app) else { return false }
+    let doc: view Buffer = app.docs[i]
+    !pending(doc) && !doc.conflict && doc.input.mark.is_none()
+}
+
+// Zero tells the backend to abandon the preflight, or drain a PUT already
+// sent. Its result belongs to the old document, never the newly selected tab.
+priv fn poll_publication(mut app: Editor) -> bool needs { Store } {
+    let .Some(owner) = app.web_request else { return false }
+    let valid = publication_can_send(app, owner)
+    let doc = if valid { owner.selection.document } else { 0u64 }
+    let (ok, data) = request(.PollPanel, doc, .Panel(.Publishing), "")
+    if ok && data.is_empty() {
+        if !valid { app.web_request = .Some(PublicationOwner { detached: true, ..owner }) }
+        return false
+    }
+    if !valid {
+        reset_publication_loading(mut app, owner)
+        if publishing(app.shell) && app.shell.rows.is_empty() { refresh_publication_rows(mut app.shell) }
+    }
+    app.web_request = .None
+    app.panel_pending = false
+    if ok && receive_publication_receipt(mut app.shell, valid, data) { return true }
+    if valid { return update_panel(mut app, ok, data) }
+    true
+}
+
+priv fn reset_publication_loading(mut app: Editor, owner: PublicationOwner) {
+    if owner.window == app.window {
+        if publication_selected(app.shell, owner.selection) { reset_loading_row(mut app.shell) }
+    } else if window_index(app, owner.window) is .Some(i) {
+        if publication_selected(app.windows[i].shell, owner.selection) { reset_loading_row(mut app.windows[i].shell) }
+    }
+}
+
+priv fn reset_loading_row(mut s: Shell) {
+    if s.web_panel.is_none() && s.rows.len() == 1 && s.rows[0].op == .Idle { refresh_publication_rows(mut s) }
+}
+
+priv fn receive_publication_receipt(mut s: Shell, valid: bool, data: str) -> bool {
+    let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
+    if result.publication_receipt.is_empty() { return false }
+    s.message = result.publication_receipt.clone()
+    if valid { refresh_publication_rows(mut s) }
+    true
+}
+
+priv fn retry_panel_loading(mut s: Shell) {
+    let .Some(side) = panel_kind(s.sidebar) else { return }
+    if s.rows.len() > 1 || (!s.rows.is_empty() && s.rows[0].op != .Idle && s.rows[0].op != .Refresh) { return }
+    let title = match side {
+        .Publishing => "현재 문서의 게시 상태 확인"
+        .Sharing => "현재 문서의 공유 상태 확인"
+        .Organizations => "조직 목록 다시 읽기"
+        .Workspace => "워크스페이스 다시 읽기"
+        .Comments => "댓글 다시 읽기"
+        .Inbox => "받은 편지함 다시 읽기"
+        .Readers => "접속자 다시 읽기"
+        .Search => return
+    }
+    s.rows = [PanelRow { title, op: .Refresh }]
+    s.offset = 0
+    cache_tools(mut s)
+}
+
+// Polling may detach the request before the next reflow. Re-read its owner.
+priv fn publication_waiting(mut app: Editor) -> bool {
+    let .Some(owner) = app.web_request else { return false }
+    if owner.detached || owner.window != app.window || !publication_selected(app.shell, owner.selection) {
+        if publishing(app.shell) && !owner.detached && app.window == owner.window { refresh_publication_rows(mut app.shell) }
+        else { retry_panel_loading(mut app.shell) }
+    }
+    app.shell.message = "웹 게시 요청을 처리하고 있습니다."
+    true
+}
+
+// Other operations can replace the shared panel session. Keep polling a
+// submitted write until its receipt arrives, even when its pane has closed.
+priv fn prepare_publication_request(mut app: Editor, side: PanelKind, op: CommandOp) -> bool needs { Store } {
+    // The original window is the only one allowed to poll its bound workspace.
+    if app.panel_pending && publication_waiting(mut app) { return false }
+    if side != .Publishing { return true }
+    app.shell.web_retry = false
+    if app.panel_pending {
+        refresh_publication_rows(mut app.shell)
+        app.shell.message = "진행 중인 요청을 먼저 완료하세요."
+        return false
+    }
+    if !publication_selected(app.shell, publication_selection(app.shell)) {
+        app.shell.rows = [PanelRow { title: "게시할 문서를 선택하세요." }]
+        return false
+    }
+    if op == .Publish || op == .PublicationPassword {
+        if !save_all(mut app) {
+            app.shell.name_error = "저장을 완료해 주세요."
+            return false
+        }
+    } else if op == .Idle || op == .Refresh {
+        // A failed local save must never lock the owner out of link management.
+        if selected_index(app) is .Some(i) && pending(app.docs[i]) { let _ = save_all(mut app) }
+    }
+    true
+}

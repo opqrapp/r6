@@ -1,0 +1,58 @@
+namespace deskui
+
+@derive(Copy, Eq, Show)
+pub enum TraceStatus { Running, Success, Failed }
+
+pub struct TraceEntry {
+    pub key: u64
+    pub status: TraceStatus
+    pub title: str
+    pub detail: str
+}
+
+pub fn trace_toggle(entries: [TraceEntry], opened: Option<u64>, key: u64) -> Option<u64> {
+    if opened == .Some(key) { return .None }
+    for entry in entries {
+        if entry.key == key && !entry.detail.is_empty() { return .Some(key) }
+    }
+    opened
+}
+
+pub fn trace<Msg>(
+    mut v: ui.View<Msg>, key: str, entries: [TraceEntry], opened: Option<u64>,
+    theme: Theme, send: |u64| -> Msg,
+) {
+    let p = theme.palette()
+    v.col(key, ui.Box { gap: SPACE_XS }, |mut v| {
+        for entry in entries {
+            let id = entry.key
+            let active = opened == .Some(id) && !entry.detail.is_empty()
+            let (label, ink) = match entry.status {
+                .Running => ("진행", p.accent)
+                .Success => ("완료", p.ok)
+                .Failed => ("실패", p.danger)
+            }
+            v.col_ix(id, ui.Box { gap: SPACE_XS }, |mut v| {
+                v.row("step", ui.Box { align: .Center, gap: SPACE_SM }, |mut v| {
+                    let status = v.style(ui.Style { font: ui.Font.sized(TYPE_CAPTION, ui.FACE_MEDIUM), color: .Some(ink) })
+                    v.text("status", label, status)
+                    if entry.detail.is_empty() {
+                        let st = v.style(ui.Style { color: .Some(p.ink) })
+                        v.text("title", entry.title, st)
+                    } else {
+                        let mark = if active { "⌄" } else { "›" }
+                        button(mut v, "toggle", "${mark}  ${entry.title}", .{ size: .Sm, kind: .Ghost }, theme, send(id))
+                        v.describe(if active { ui.EXPANDED } else { 0u8 }, "")
+                    }
+                })
+                if active {
+                    let info = v.style(ui.Style {
+                        font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR), color: .Some(p.muted)
+                        bg: .Some(p.bg), radius: RADIUS_SM, pad: ui.Insets.all(SPACE_SM)
+                    })
+                    v.text_box("detail", entry.detail, .Fill, .Hug, info)
+                }
+            })
+        }
+    })
+}

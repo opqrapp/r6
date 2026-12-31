@@ -1,0 +1,27 @@
+namespace deskui.slider_tests
+
+@derive(Copy)
+enum Msg { Set { value: f32 } }
+
+priv fn draw(value: f32, mut v: ui.View<Msg>) {
+    deskui.slider(mut v, "volume", "음량", value, .{ max: 100.0, step: 5.0 }, .Dark, |next| .Set { value: next })
+}
+
+priv fn update(mut s: f32, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Set { value } => s = value }
+    cmds
+}
+
+test "slider aligns keyboard steps to grid and clamps both ends" {
+    let value: f32 = 23.0
+    let w = ui.Scene.open<Msg>(48, 260.0, 70.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(value, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut value, .Focus { id: ui.key("volume").child("action") }, draw, update)
+    w.input_with(mut value, .Key { key: .Right }, draw, update)
+    assert value == 30.0
+    w.input_with(mut value, .Key { key: .End }, draw, update)
+    assert value == 100.0
+    w.input_with(mut value, .Key { key: .Home }, draw, update)
+    assert value == 0.0
+}

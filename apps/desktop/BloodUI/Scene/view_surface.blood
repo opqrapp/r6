@@ -1,0 +1,50 @@
+namespace outline
+
+// Keep the editor's interleaved layer order while using the gallery's GPU
+// constructors. A gradient uses the shadow lanes for direction and rim.
+priv fn widget_quads(at: ui.Rect, s: ui.Style, dark: bool, alpha: f32)
+    -> (Option<ui.engine.QuadInst>, ui.engine.QuadInst, Option<ui.engine.QuadInst>) {
+    let clear = ui.Color.clear()
+    let clip = ui.Rect.zero()
+    let rs = ui.engine.resolve_corner_radii(s, at)
+    let squircle = s.corners is .Squircle || (s.corners is .Rounded && s.squircle)
+    let flags = if squircle { ui.engine.QUAD_SQUIRCLE } else { 0u32 }
+    if s.overlay { flags |= ui.engine.QUAD_OVERLAY }
+    let frost = if s.overlay { s.frost * alpha } else { 0.0 }
+    let width = std.f32.max(0.0, s.border_w)
+    let shadow = ui.clamp01(s.shadow_alpha)
+    if s.gradient is .Some(g) {
+        let edge = s.border ?? clear
+        let separate = width > 0.0 && edge.a > 0.0
+        let rim = if separate { 0.0 } else { width }
+        let ink = if separate { 0.0 } else { g.rim_alpha }
+        let face = ui.engine.gradient_quad(at, clip, flags, rs[0], g.from, g.to, g.vertical, rim, ink, alpha)
+        if frost > 0.0 { face = ui.engine.frosted(face, frost) }
+        let under: Option<ui.engine.QuadInst> = .None
+        let over: Option<ui.engine.QuadInst> = .None
+        if s.shadow_blur.to_f16().to_f32() > 0.01 && (shadow * alpha).to_f16().to_f32() > 0.001 {
+            let q = ui.engine.quad(at, clip, ui.engine.QUAD_RECT, flags, rs[0], 0.0, clear, clear,
+                                   s.shadow_blur, s.shadow_dy, shadow, alpha)
+            under = .Some(q.with_radii(rs[0], rs[1], rs[2], rs[3]))
+        }
+        if separate {
+            let q = ui.engine.quad(at, clip, ui.engine.QUAD_RECT, flags, rs[0], width, clear, edge,
+                                   0.0, 0.0, 0.0, alpha)
+            over = .Some(q.with_radii(rs[0], rs[1], rs[2], rs[3]))
+        }
+        return (under, face.with_radii(rs[0], rs[1], rs[2], rs[3]), over)
+    }
+    let border = s.border ?? if width <= 0.0 { clear } else if dark { ui.Theme.dark().border } else { ui.Theme.light().border }
+    let q = ui.engine.quad(at, clip, ui.engine.QUAD_RECT, flags, rs[0], width, s.bg ?? clear, border,
+                           s.shadow_blur, s.shadow_dy, shadow, alpha)
+    if frost > 0.0 { q = ui.engine.frosted(q, frost) }
+    (.None, q.with_radii(rs[0], rs[1], rs[2], rs[3]), .None)
+}
+
+priv fn widget_surface(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: FrameColors, opacity: f64) needs { Surface } {
+    let at = ui.Rect.new(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32())
+    let (under, face, over) = widget_quads(at, s, colors.dark, ui.clamp01(opacity.to_f32()))
+    if under is .Some(q) { Surface.quad(canvas, [q], cmd.floating) }
+    Surface.quad(canvas, [face], cmd.floating)
+    if over is .Some(q) { Surface.quad(canvas, [q], cmd.floating) }
+}

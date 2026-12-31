@@ -1,0 +1,64 @@
+namespace deskui.tabs_tests
+
+const SECTIONS: [deskui.SelectItem; 3] = [
+    deskui.SelectItem { key: 5, label: "Inbox" },
+    deskui.SelectItem { key: 8, label: "Today" },
+    deskui.SelectItem { key: 9, label: "Archive" },
+]
+
+fn draw(key: u64, mut v: ui.View<u64>) {
+    let theme = deskui.Theme.MacOS { dark: false, accent: 0x007aff }
+    deskui.tabs(mut v, "filter", SECTIONS, key, theme, |tab| tab)
+}
+
+fn choose(mut key: u64, move msg: u64, move cmds: ui.Cmds<u64>) -> ui.Cmds<u64> {
+    key = msg
+    cmds
+}
+
+test "mac tabs slide only the indicator and finish immediately when motion is reduced" {
+    let key = 5u64
+    let w = ui.Scene.open<u64>(32, 320.0, 64.0)
+    let sh = ui.FakeShell {}
+    let indicator = ui.key("filter").child("indicator")
+    let links = ui.key("filter").child("items")
+    let target = links.index(9).child("link")
+    w.input_with(mut key, .Tick { now_ns: 1_000_000_000 }, draw, choose)
+    let _ = w.step_with(key, mut sh, ui.OutlineText {}, draw)
+    let assert .Some(left) = w.rect_of(indicator.index(0).child("plate"))
+    let assert .Some(right) = w.rect_of(target)
+    assert left.w > 0.0 && left.x < right.x
+    w.input_with(mut key, .Activate { id: target }, draw, choose)
+    let _ = w.step_with(key, mut sh, ui.OutlineText {}, draw)
+    assert key == 9
+    w.input_with(mut key, .Tick { now_ns: 1_050_000_000 }, draw, choose)
+    let _ = w.step_with(key, mut sh, ui.OutlineText {}, draw)
+    let assert .Some(mid) = w.rect_of(indicator.index(2).child("plate"))
+    assert mid.x > left.x && mid.x < right.x && w.rect_of(target) == .Some(right)
+    w.prefer(.Reduced)
+    let _ = w.step_with(key, mut sh, ui.OutlineText {}, draw)
+    let assert .Some(end) = w.rect_of(indicator.index(2).child("plate"))
+    assert end == right
+}
+
+priv fn draw_figma(key: u64, mut v: ui.View<u64>) {
+    v.col("panel", ui.Box.fill()) { mut v =>
+        deskui.tabs(mut v, "filter", SECTIONS, key, .Figma { dark: false }, |tab| tab)
+    }
+}
+
+test "figma tabs select a flat surface on a gray track with arrow keys" {
+    let key = 5u64
+    let w = ui.Scene.open<u64>(32, 320.0, 64.0)
+    let sh = ui.FakeShell {}
+    let root = ui.key("panel").child("filter")
+    let _ = w.step_with(key, mut sh, ui.OutlineText {}, draw_figma)
+    w.input_with(mut key, .Focus { id: root.index(5).child("link") }, draw_figma, choose)
+    w.input_with(mut key, .Key { key: .Right }, draw_figma, choose)
+    let _ = w.step_with(key, mut sh, ui.OutlineText {}, draw_figma)
+    let assert .Some(i) = w.slab.shown.find(root.index(8).child("link"))
+    let style = w.slab.shown.style[i]
+    let theme = deskui.Theme.Figma { dark: false }
+    assert key == 8 && w.slab.shown.presented[i].h == 24.0
+    assert style.bg == .Some(theme.palette().surface) && style.shadow_alpha == 0.0
+}

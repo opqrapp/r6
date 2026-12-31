@@ -93,15 +93,17 @@ priv struct UpdateWorkspace {
     name: Option<str> = .None
     @std.Json(omit_empty)
     deleted: Option<bool> = .None
+    @std.Json(omit_empty)
+    token: Option<str> = .None
 }
 
 priv fn account_update_workspace(api: AccountAPI, workspace: AccountWorkspace, name: Option<str>,
-                                 deleted: Option<bool>) -> AccountWorkspace needs { HTTP } fails { Issue } {
+                                 deleted: Option<bool>, token: Option<str> = .None) -> AccountWorkspace needs { HTTP } fails { Issue } {
     if !is_uuid(workspace.id) || workspace.manage != .Some(true) || name.is_some() == deleted.is_some() {
         fail invalid_account()
     }
     let .Some(revision) = workspace.revision else { fail invalid_account() }
-    let update = UpdateWorkspace { revision, name: name.clone(), deleted }
+    let update = UpdateWorkspace { revision, name: name.clone(), deleted, token: token.clone() }
     let bytes = account_http(api, "PATCH", "workspaces/${workspace.id}", std.json.encode(update))?
     let result = account_decode<AccountWorkspace>(bytes)?
     check_account_workspace(result, workspace.org, deleted ?? false)?

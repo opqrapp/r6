@@ -1,0 +1,8 @@
+namespace deskui
+
+pub fn dialog<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, open: bool, title: str, theme: Theme,
+    close: || -> Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    modal(mut v, key, open, title, .Dialog, theme, close, body)
+}

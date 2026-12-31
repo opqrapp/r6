@@ -1,0 +1,51 @@
+namespace outline
+
+// Inspect the current state using only read operations. Missing list rows
+// are not receipts: they can mean access was revoked or a peer restored.
+priv fn archive_observed(api: AccountAPI, rpc: ArchiveRPC) -> bool needs { HTTP } fails { Issue } {
+    let op = archive_action(rpc.action)?
+    if op == .Restore {
+        let preview = ArchiveRPC { action: "preview", workspace: rpc.workspace.clone(), id: rpc.id.clone() }
+        let rows = archive_http(api, preview)?
+        return rows.len() == 1 && rows[0].workspace == rpc.workspace && rows[0].id == rpc.id
+    }
+    if op == .Purge && !rpc.id.is_empty() { return false }
+    let action = if op == .Archive { "list" } else { "retired" }
+    for item in move archive_http(api, ArchiveRPC { action })? {
+        if item.workspace == rpc.workspace && item.id == rpc.id { return true }
+    }
+    false
+}
+
+priv fn verify_archive_failure(key: u64, api: AccountAPI, job: ArchiveJob, error: Issue, mut reply: LibraryReply)
+    needs { HTTP, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let op = archive_action(job.rpc.action)?
+    if op == .Preview || op == .List { return }
+    if error.code == 409 && op == .Archive {
+        let query = ArchiveRPC { action: "preview", workspace: job.rpc.workspace.clone(), id: job.rpc.id.clone() }
+        if (try archive_http(api, query)) is .Ok(records) && records.len() == 1 {
+            if records[0].workspace == query.workspace && records[0].id == query.id &&
+               records[0].token != job.rpc.token {
+                reply.archive = move records
+                reply.recheck = true
+                reply.error = .None
+            }
+        }
+        return
+    }
+    if error.code > 0 && error.code < 500 && error.code != 408 { return }
+    reply.uncertain = true
+    reply.error = .Some(Issue { message: "서버 응답이 끊겨 처리 여부를 확인하지 못했습니다. 연결 후 목록을 다시 확인하세요." })
+    let observed = try archive_observed(api, job.rpc)
+    if observed is .Ok(true) {
+        reply.committed += 1
+        reply.error = .Some(Issue { message: "다시 조회한 서버에 요청한 상태가 반영되어 있습니다." })
+    }
+    if !job.path.is_empty() && op != .Purge {
+        // Members can move ordinary entries but cannot read the admin list.
+        // Pull the change feed even if an exact receipt cannot be established.
+        if (try download_archive_change(key, api, job)) is .Err(_) {
+            reply.error = .Some(Issue { message: "서버 응답과 이 Mac의 동기화 상태를 다시 확인하세요." })
+        }
+    }
+}

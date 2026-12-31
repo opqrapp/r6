@@ -1,0 +1,4 @@
+namespace deskui
+
+// The downstroke is faster than the return. Neither moves the hit rectangle.
+const CONTROL_PRESS: motion.Token = motion.Token { enter: motion.INSTANT.enter, exit: motion.SWIFT.enter }

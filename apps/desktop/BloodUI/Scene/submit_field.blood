@@ -6,9 +6,13 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     if op == .EditReplacement {
         return submit_replacement(mut app.shell, app.docs[0].input.base.text)
     }
+    if publication_input(op) {
+        let text = publication_field_text(op, app.docs[0].input.base.text)
+        return valid_publication_input(mut app, text) && panel_action(mut app, op, target, text)
+    }
     let text = std.text.trim(app.docs[0].input.base.text)
     if op == .FilterShortcuts {
-        if app.shell.sidebar != 14 { return false }
+        if !tool_visible(app.shell, SHORTCUT_TOOL) || app.docs[0].input.mark.is_some() { return false }
         if text != app.shell.key_filter && !search_shortcuts(mut app.shell, text) { return false }
         finish_shortcut_field(mut app.shell)
         return true

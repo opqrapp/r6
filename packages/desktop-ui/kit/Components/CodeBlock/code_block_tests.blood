@@ -1,0 +1,7 @@
+namespace deskui
+
+test "deskui code block distinguishes diff content and file headers" {
+    assert code_line("+new") == .Addition && code_line("-old") == .Deletion
+    assert code_line("--- file") == .Normal && code_line("+++ file") == .Normal
+    assert code_line(" 그대로") == .Normal
+}

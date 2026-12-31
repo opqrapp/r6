@@ -5,9 +5,17 @@ priv fn private_payload(store: Workspace, id: str, revision: i64)
     let db = store.db
     db_exec(db, "BEGIN")?
     defer db_rollback(db)
+    private_payload_locked(store, id, revision)?
+}
+
+priv fn private_payload_locked(store: Workspace, id: str, revision: i64)
+    -> str needs { SQLite, Disk } fails { Issue } {
+    let db = store.db
     if private_revision(db, id)? != .Some(revision) || !db_table(db, "private_client")? { fail sync_conflict() }
     let name = db_one(db, "SELECT name FROM entries WHERE id=?", [.Some(id.clone())])?.string(0)?
-    let archive = PrivateArchive { name, location: draft_location(db, id)?, rows: db_rows(db, id)?, files: [] }
+    let reader = read_document(db, id, 0, true)?
+    let archive = PrivateArchive { name, location: draft_location(db, id)?, rows: move reader.rows,
+                                   archived: archive_stamp(db, id)?, files: [] }
     if archive.rows.len() > SYNC_MAX_ROWS { fail sync_too_large() }
     if saved_documents(db)?.contains(id) { archive.isSaved = .Some(true) }
     let comments = draft_comments(db, id)?

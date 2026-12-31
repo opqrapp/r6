@@ -157,8 +157,9 @@ test "outline highlight follows just the selected rows across drag animation fra
         assert out.len() == 2 && out[0].row_id == 2 && out[1].row_id == 5
         assert out[0].color == BRANCH_SELECTION && out[0].opacity == 1.0
         choose_theme(mut app.shell, 2)
-        assert theme_rgb(app.shell, BRANCH_SELECTION) == 0x2e5932
+        let highlight = theme_rgb(app.shell, BRANCH_SELECTION)
+        assert highlight == 0x346139
         toggle_writing(mut app.shell)
-        assert theme_rgb(app.shell, BRANCH_SELECTION) != 0x2e5932
+        assert theme_rgb(app.shell, BRANCH_SELECTION) != highlight
     }
 }

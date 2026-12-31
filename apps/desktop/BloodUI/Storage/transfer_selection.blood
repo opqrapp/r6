@@ -1,6 +1,6 @@
 namespace outline
 
-priv fn db_transfer_selection(space: Workspace, roots: Vec<WorkspaceEntry>) -> Vec<WorkspaceEntry>
+priv fn db_transfer_selection(space: Workspace, roots: Vec<WorkspaceEntry>, archiving: bool = false) -> Vec<WorkspaceEntry>
     needs { SQLite, Disk } fails { Issue } {
     if roots.is_empty() || scoped_links(space.db)? { fail invalid_entry() }
     let entries = db_explorer_entries(space)?
@@ -25,6 +25,7 @@ priv fn db_transfer_selection(space: Workspace, roots: Vec<WorkspaceEntry>) -> V
         for id in children.take_or_default(folder) {
             if !seen.insert(id.clone()) { continue }
             let .Some(item) = index.lookup(id) else { fail corrupt_data() }
+            if archiving && item.personal { continue }
             if item.personal || item.draft {
                 fail Issue { message: "개인 문서가 들어 있는 컬렉션입니다. 옮길 항목을 직접 선택하세요." }
             }
@@ -32,7 +33,7 @@ priv fn db_transfer_selection(space: Workspace, roots: Vec<WorkspaceEntry>) -> V
             result.push(move item)
         }
     }
-    if result.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
+    if !archiving && result.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
     result
 }
 
@@ -67,11 +68,11 @@ priv fn db_transfer_links(space: Workspace, items: Vec<WorkspaceEntry>) -> Map<s
     links
 }
 
-priv fn db_check_removal(space: Workspace, items: Vec<WorkspaceEntry>) needs { SQLite } fails { Issue } {
+priv fn db_check_removal(space: Workspace, items: Vec<WorkspaceEntry>, purge: bool = false) needs { SQLite } fails { Issue } {
     let index = workspace_index(items)
     for item in items {
         let db = if item.personal { personal_store(space)?.db } else { space.db }
-        if item.kind == "document" && !comment_threads(db, comment_log(db)?, item.id, "")?.is_empty() {
+        if !purge && item.kind == "document" && !comment_threads(db, comment_log(db)?, item.id, "")?.is_empty() {
             fail Issue { message: "‘${item.name}’에 댓글이 남아 있습니다. 원본을 유지하려면 복사하세요." }
         }
         if item.personal { continue }

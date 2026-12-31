@@ -1,0 +1,43 @@
+namespace deskui
+
+@derive(Copy)
+pub struct ToggleSpec {
+    pub pressed: bool
+    pub disabled: bool = false
+}
+
+pub fn toggle<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, spec: ToggleSpec,
+    theme: Theme, move msg: Msg,
+) {
+    let pressed = spec.pressed
+    let disabled = spec.disabled
+    let p = theme.palette()
+    let figma = theme.is_figma()
+    let fill = if pressed { p.wash } else if figma { p.bg } else { p.surface }
+    // Keep the blue label readable on its wash. The stroke signals contact.
+    let hover = if pressed { 0.02f32 } else { 0.05f32 }
+    let down = if pressed { 0.035f32 } else { 0.13f32 }
+    let face = ui.Style {
+        font: ui.Font.aligned(theme.control_type(), theme.control_face(), .Center)
+        radius: RADIUS_SM, border_w: 1.0
+        border: .Some(if figma { ui.Color.clear() } else if pressed { p.accent } else { p.border })
+        pressed_border: if figma && !disabled { .Some(theme.focus_color()) } else { .None }
+        bg: .Some(fill)
+        hover_bg: .Some(if figma { ui.Color.mix_srgb(fill, p.ink, hover) } else { p.wash })
+        pressed_bg: if figma { .Some(ui.Color.mix_srgb(fill, p.ink, down)) } else { .None }
+        focus_for: v.scope_id().child(key)
+        color: .Some(if disabled { p.muted } else if pressed { p.accent } else { p.ink })
+        pad: theme.control_pad()
+        ..theme.control_shadow()
+    }
+    let st = v.style(if disabled { face } else { control_surface(mut v, key, theme, face) })
+    let flags = if pressed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
+    if disabled {
+        v.text_box(key, label, .Hug, theme.control_height(34.0), st)
+        v.describe(flags | ui.DISABLED, "")
+    } else {
+        v.button_box(key, label, .Hug, theme.control_height(34.0), st, move msg)
+        v.describe(flags, "")
+    }
+}

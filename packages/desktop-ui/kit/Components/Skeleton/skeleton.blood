@@ -1,0 +1,23 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum SkeletonShape { Line, Panel, Circle }
+
+/// Phase runs from 0 to 1 per pulse. Hold it still for reduced motion.
+pub fn skeleton<Msg>(
+    mut v: ui.View<Msg>, key: str, size: ui.Size, shape: SkeletonShape, phase: f32, theme: Theme,
+) {
+    if !(size.w > 0.0 && size.h > 0.0 && std.f32.is_finite(size.w) && std.f32.is_finite(size.h)) { return }
+    let d = std.num.min<f32>(size.w, size.h)
+    let radius = match shape {
+        .Line => RADIUS_SM
+        .Panel => RADIUS_MD
+        .Circle => d * 0.5
+    }
+    let box = if shape == .Circle { ui.Box.fixed(d, d) } else { ui.Box.fixed(size.w, size.h) }
+    let pos = ui.clamp01(phase)
+    let opacity = 0.55 + 0.9 * std.num.min<f32>(pos, 1.0 - pos)
+    let style = v.style(ui.Style { radius, bg: .Some(theme.palette().border), opacity })
+    v.rect(key, ui.Box { style, ..box })
+    v.decorative()
+}

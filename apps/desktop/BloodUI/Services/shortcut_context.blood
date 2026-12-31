@@ -16,7 +16,7 @@ priv fn known_when_key(key: str) -> bool {
 
 priv fn when_context(e: ShortcutEvent, personal: bool) -> Map<str, str> {
     let panels = ["", "pins", "favorites", "search", "organizations", "inbox", "settings", "comments",
-                  "sharing", "publication", "workspaces", "palette", "more", "tabs", "settings", "settings"]
+                  "sharing", "publication", "workspaces", "palette", "more", "tabs", "shortcuts", "settings"]
     let visible = if e.sidebar < panels.len() { panels[e.sidebar].clone() } else { "" }
     let editor = e.document != 0 && e.field == .Idle
     let input = editor || e.field != .Idle
@@ -32,8 +32,8 @@ priv fn when_context(e: ShortcutEvent, personal: bool) -> Map<str, str> {
     context.insert("editorHasMultipleSelections", "${e.multiple}")
     context.insert("editorReadonly", "${!e.writable}")
     context.insert("sideBarFocus", "$side")
-    context.insert("sideBarVisible", "${e.sidebar != 0}")
-    context.insert("searchViewletVisible", "${e.sidebar == 3}")
+    context.insert("sideBarVisible", "${e.sidebar != 0 || e.shortcuts_visible}")
+    context.insert("searchViewletVisible", "${e.search_visible}")
     context.insert("searchInputFocus", "$search")
     context.insert("panelFocus", "$side")
     context.insert("activePanel", if side { visible.clone() } else { "" })

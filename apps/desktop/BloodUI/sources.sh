@@ -21,3 +21,26 @@ stage_command_codes() {
     awk -f "$src/command_codes.awk" "$src/Native/CommandCodes.h" > "$stage/command_codes.generated.blood"
     awk -v store=1 -f "$src/command_codes.awk" "$src/Native/StoreCodes.h" > "$stage/store_codes.generated.blood"
 }
+
+stage_desktop_manifest() {
+    # The standalone updates suite still uses the original package and toolchain.
+    sed '/^    toolchain:/c\
+    deps: [\
+        Dep { name: "deskui", source: .Path { path: "../kit" } }\
+        Dep { name: "ui", source: .Path { path: "../ui" }, allow_ffi: true }\
+        Dep { name: "ui.authority", source: .Path { path: "../ui.authority" } }\
+    ]
+' "$1" > "$2/package.blood"
+}
+
+stage_desktop_workspace() {
+    local src=$1 stage=$2
+    shift 2
+    check_blood_basenames "${sources[@]}" "$@"
+    mkdir "$stage/outline"
+    cp "${sources[@]}" "$@" "$stage/outline/"
+    stage_command_codes "$src" "$stage/outline"
+    stage_desktop_manifest "$src/Core/package.blood" "$stage/outline"
+    source "$src/renderer.sh"
+    stage_ui_packages "$stage"
+}

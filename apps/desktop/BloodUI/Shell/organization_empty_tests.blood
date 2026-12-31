@@ -1,0 +1,94 @@
+namespace outline
+
+// The catalog the service sends before a choice, after a lost membership or
+// for an organization without a workspace to open.
+priv fn unbound_shell(active: u64) -> Shell {
+    let s = new_shell(Catalog { workspace: "조직을 선택하세요", selected: 0, entries: [] })
+    s.catalog.account = "me@example.com"
+    s.catalog.organizationChoices = [
+        OrganizationChoice { id: 8, title: "개인", role: "admin", personal: true, count: 1 },
+        OrganizationChoice { id: 9, title: "내 회사", role: "admin", count: 1 },
+        OrganizationChoice { id: 23, title: "모래", role: "guest" },
+        OrganizationChoice { id: 24, title: "새 팀", role: "admin" }
+    ]
+    s.catalog.activeOrganization = active
+    s
+}
+
+priv fn frame_draws(f: ShellFrame, text: str) -> bool {
+    for d in f.draws {
+        if d.text == text { return true }
+    }
+    false
+}
+
+// The document pane may say the same thing. Only the tree's own hint counts.
+priv fn tree_says(f: ShellFrame, text: str) -> bool {
+    let .Some(tree) = f.tree_body else { return false }
+    for d in f.draws {
+        if d.text != text { continue }
+        if d.clip is .Some(r) && within(tree, r.x, r.y) { return true }
+    }
+    false
+}
+
+priv fn frame_hits(f: ShellFrame, op: CommandOp) -> bool {
+    for h in f.hits {
+        if h.op == op { return true }
+    }
+    false
+}
+
+// No root row, no inline editor, no creating menu or button anywhere.
+priv fn assert_tree_unwritable(s: Shell) {
+    assert space_rows(s).is_empty() && space_tree_count(s) == 0
+    assert !known_space(s, 0) && !space_open(s, 0)
+    assert !can_create_entry(s, .NewCollection, 0) && !can_create_entry(s, .NewDocument, 0) && !can_rename_document(s)
+    assert explorer_menu(s, 0).is_empty()
+    let f = shell_frame(s, 1120.0, 744.0)
+    assert !frame_hits(f, .SpaceHeader) && !frame_hits(f, .NewDocument) && !frame_hits(f, .NewCollection)
+    assert !frame_draws(f, s.catalog.workspace)
+}
+
+test "a window without an organization shows no local root and asks for a choice" {
+    let s = unbound_shell(0)
+    assert_tree_unwritable(s)
+    assert !toggle_space(mut s, 0) && !reveal_space(mut s, 0)
+    assert !show_field(mut s, .NewCollection, 0) && s.field == .Idle && s.drafts.is_empty()
+    let f = shell_frame(s, 1120.0, 744.0)
+    assert tree_says(f, "왼쪽 위에서 조직을 선택하세요")
+    // A lost membership can leave the last workspace rows behind. They stay hidden and read-only.
+    let stale = tree_shell_fixture()
+    stale.catalog.organizationChoices = s.catalog.organizationChoices.clone()
+    assert space_rows(stale).is_empty() && !can_create_entry(stale, .NewCollection, 0)
+    assert !can_rename_document(stale) && !known_space(stale, 11) && explorer_menu(stale, 0).is_empty()
+}
+
+test "an empty organization reuses its title and keeps the admin workspace button" {
+    let s = unbound_shell(24)
+    assert_tree_unwritable(s)
+    let f = shell_frame(s, 1120.0, 744.0)
+    assert tree_says(f, empty_organization_title(s)) && frame_hits(f, .NewWorkspace)
+    // The service lists such an organization with an ID 0 notice row.
+    s.catalog.spaces = [ExplorerSpace { id: 0, organization: 24, group: "새 팀",
+                                        name: "워크스페이스가 없습니다.", canTransfer: false }]
+    assert_tree_unwritable(s)
+    let notice = shell_frame(s, 1120.0, 744.0)
+    assert tree_says(notice, "‘새 팀’에 아직 워크스페이스가 없습니다") && frame_hits(notice, .NewWorkspace)
+    let guest = unbound_shell(23)
+    assert_tree_unwritable(guest)
+    let shared = shell_frame(guest, 1120.0, 744.0)
+    assert tree_says(shared, "공유받은 항목이 없습니다") && !frame_hits(shared, .NewWorkspace)
+}
+
+test "an organization without an open workspace still lists its own workspaces read-only" {
+    let s = unbound_shell(9)
+    s.catalog.spaces = [ExplorerSpace { id: 31, organization: 9, group: "내 회사", name: "설계",
+                                        canTransfer: false, canOrganize: true }]
+    let rows = space_rows(s)
+    assert rows.len() == 1 && rows[0].op == .SpaceHeader && rows[0].space == 31 && known_space(s, 31)
+    assert !known_space(s, 0) && !can_create_entry(s, .NewCollection, 0) && explorer_menu(s, 0).is_empty()
+    let local = shell_fixture()
+    assert space_rows(local)[0].op == .SpaceHeader && space_rows(local)[0].space == 0
+    assert can_create_entry(local, .NewCollection, 0) && !explorer_menu(local, 0).is_empty()
+}

@@ -1,0 +1,63 @@
+namespace outline
+
+// Desk UI owns the control state and geometry. Keep native colors symbolic
+// until the frame is composited, so appearance and accessibility still apply.
+priv fn view_tone(tone: deskui.Tone) -> u64 {
+    match tone {
+        .Clear => CANVAS
+        .Surface => RAISED
+        .Background => FOOTER
+        .Ink => INK
+        .Secondary => SECONDARY
+        .Muted => MUTED
+        .Accent => ACCENT
+        .Primary => PRIMARY
+        .OnAccent => ON_ACCENT
+        .Border => RIM
+        .Focus => FOCUS
+        .Selection => ROW_SELECTION
+        .Hover => HOVER
+        .Press => PRESS
+        .Mark => CONTROL_MARK
+        .Key => KEYCAP
+        .Popover => POPOVER
+        .ActiveTab => ACTIVE_TAB
+        .InactiveTab => TAB_INACTIVE
+    }
+}
+
+priv fn contact(f: ShellFrame, r: Box) -> deskui.Interaction {
+    deskui.interaction(.{ inside: over_control(f, r), down: f.pointer.down })
+}
+
+priv fn draw_face(mut f: ShellFrame, r: Box, face: deskui.Face) {
+    if r.w <= 0.0 || r.h <= 0.0 || (face.fill == .Clear && face.edge == .Clear) { return }
+    // Resolve the fill and stroke together when the View creates its style.
+    let role = if face.edge != .Clear { face.edge } else { face.fill }
+    f.draws.push(Draw { rect: r, color: view_tone(role), widget: .Panel { face } })
+}
+
+priv fn paint_button(mut f: ShellFrame, r: Box, title: str, kind: ui.kit.ButtonKind, on: bool, enabled: bool) {
+    let state = deskui.interaction(.{ enabled, inside: over_control(f, r), down: f.pointer.down })
+    let shape: deskui.ButtonKind = match kind {
+        .Primary => .Primary
+        .Secondary | .Danger => .Secondary
+        .Ghost => .Ghost
+    }
+    let face = deskui.button_face(f.style, shape, state, on)
+    f.draws.push(Draw {
+        widget: .Button { kind, state, selected: on }
+        rect: r, radius: face.radius.to_f64(), text: title.clone()
+        color: view_tone(face.ink), size: f.style.font_size().to_f64()
+    })
+}
+
+priv fn setting_check(mut f: ShellFrame, rect: Box, label: str, checked: bool, focused: bool) {
+    if focused {
+        let choice = deskui.checkbox_size(f.style)
+        let side = choice.side.to_f64()
+        let box = area(rect.x, rect.y + (rect.h - side) * 0.5, side, side)
+        fill_shell(mut f, inset_box(box, -3.0), FOCUS, choice.radius.to_f64() + 3.0)
+    }
+    f.draws.push(Draw { rect, text: label.clone(), color: BROWSE_INK, widget: .Check { selected: checked } })
+}

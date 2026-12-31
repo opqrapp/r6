@@ -23,6 +23,10 @@ priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
     rows
 }
 
+priv fn setting_heading_arg(arg: CommandArg) -> bool {
+    arg == .DisplaySection || arg == .WorkspaceSection || arg == .AppSection
+}
+
 priv fn setting_heading(mut f: ShellFrame, r: Box, row: PanelRow, open: bool) {
     let icon = if open { "chevron.down" } else { "chevron.right" }
     symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 14.0, r.h), icon, 10.0, BROWSE_NOTE)
@@ -36,25 +40,17 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
     let checked = check && if row.a == .ToggleWriting { s.theme.writing } else if row.a == .ToggleMotion { s.motion } else { s.system_scroll }
     let icon = area(r.x + PANEL_TEXT_X, r.y, 16.0, r.h)
     if check {
-        let box = area(icon.x, r.y + (r.h - 16.0) * 0.5, 16.0, 16.0)
         let focus = s.controls.stop
-        if s.controls.active && focus.group == 16 && focus.op == row.op && focus.a == row.a {
-            fill_shell(mut f, inset_box(box, -3.0), FOCUS, 7.5)
-        }
-        if checked {
-            fill_shell(mut f, box, ACCENT, 4.5)
-            symbol(mut f, box, "checkmark", 12.0, ON_ACCENT)
-        } else {
-            fill_shell(mut f, box, BROWSE_META, 4.5)
-            fill_shell(mut f, inset_box(box, 1.0), BROWSE_PAPER, 3.5)
-        }
+        let focused = s.controls.active && focus.group == 16 && focus.op == row.op && focus.a == row.a
+        let control = area(icon.x, r.y, r.w - 2.0 * PANEL_TEXT_X, r.h)
+        setting_check(mut f, control, row.title, checked, focused)
     } else {
         symbol(mut f, icon, row.detail, 14.0, BROWSE_NOTE)
         symbol(mut f, area(r.x + r.w - PANEL_TEXT_X - 12.0, r.y, 12.0, r.h), "chevron.right", 10.0, BROWSE_META)
+        let x = PANEL_TEXT_X + 22.0
+        let right = PANEL_TEXT_X + 16.0
+        caption(mut f, area(r.x + x, r.y, r.w - x - right, r.h), row.title, PANEL_TITLE_SIZE, BROWSE_INK, false, false)
     }
-    let x = PANEL_TEXT_X + 22.0
-    let right = if check { PANEL_TEXT_X } else { PANEL_TEXT_X + 16.0 }
-    caption(mut f, area(r.x + x, r.y, r.w - x - right, r.h), row.title, PANEL_TITLE_SIZE, BROWSE_INK, false, false)
     let hit = Hit { rect: r, op: row.op, a: row.a }
     part(mut f, hit, row.title, if check { SWITCH } else { BUTTON }, checked, true)
 }
@@ -64,11 +60,12 @@ priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
     let count = std.num.min(rows.len(), std.f64.floor(r.h / PANEL_ROW_HEIGHT).to_u64())
     f.panel_limits[6] = rows.len() - count
     let start = std.num.min(dock_offset(s, 6), f.panel_limits[6])
+    let cells = shell_rows(r, count, PANEL_ROW_HEIGHT)
     for i in start..start + count {
         let row: view PanelRow = rows[i]
-        let rect = area(r.x, r.y + (i - start).to_f64() * PANEL_ROW_HEIGHT, r.w, PANEL_ROW_HEIGHT)
+        let rect = cells[i - start]
         document_card(mut f, rect, false, false)
-        if row.op == .Setting && (row.a == .DisplaySection || row.a == .WorkspaceSection || row.a == .AppSection) {
+        if row.op == .Setting && setting_heading_arg(row.a) {
             setting_heading(mut f, rect, row, !s.folded_settings.contains(setting_section(row.a)))
         } else {
             setting_item(mut f, s, rect, row)

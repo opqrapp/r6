@@ -1,0 +1,44 @@
+namespace outline
+
+test "menu view rows align the palette hover, shortcut gear and fixed click boundaries" {
+    let s = shell_fixture()
+    s.key_items = binding_items(shortcut_fixture(false))
+    s.closed = [s.catalog.selected]
+    assert shell_command(mut s, .Palette, .None, .None)
+    s.query = "닫은"
+    let bounds = area(40.0, 80.0, 548.0, 122.0)
+    let f = ShellFrame { lift: -3.0, pointer: ControlPointer { x: 100.0, y: 160.0 } }
+    command_list(mut f, s, bounds)
+    let assert .Some(first) = shell_hit(f, 100.0, 159.0)
+    let assert .Some(row) = shell_hit(f, 100.0, 160.0)
+    assert first.a == .Value(1) && row.op == .Submit && row.a == .Value(2)
+    assert row.rect.y == 160.0 && row.rect.h == 32.0
+    let assert .Some(gear) = shell_hit(f, 565.0, 176.0)
+    assert gear.op == .Shortcuts && gear.b == .Value(1)
+    assert gear.rect.y == row.rect.y + 2.0 && gear.rect.x + gear.rect.w == row.rect.x + row.rect.w - 4.0
+    assert shell_hit(f, 100.0, 192.0).is_none()
+}
+
+test "menu view rows exclude dividers, keep child anchors and omit a leading separator after scroll" {
+    let list = PaneList { rows: [
+        PaneItem { title: "열기", op: .OpenDocument },
+        PaneItem { title: "패널", detail: "오른쪽", child: true, divider: true },
+        PaneItem { title: "닫기", op: .CloseTab }
+    ], index: 1 }
+    let anchor = area(20.0, 40.0, 16.0, 0.0)
+    let r = pane_list_bounds(list, anchor, false, 600.0, 300.0)
+    let f = ShellFrame {}
+    let assert .Some(selected) = draw_pane_list(mut f, list, r, false, 300.0)
+    assert selected.y == 77.0 && selected.h == 40.0 && r.h == 105.0
+    for y in [68.0f64, 72.0, 76.0] { assert shell_hit(f, 58.0, y).is_none() }
+    let assert .Some(row) = shell_hit(f, 58.0, selected.y)
+    assert row.op == .PaneItem && row.a == .Value(1) && row.rect.y == selected.y
+    list.offset = 1
+    let next = pane_list_bounds(list, anchor, false, 600.0, 300.0)
+    let scrolled = ShellFrame {}
+    let assert .Some(top) = draw_pane_list(mut scrolled, list, next, false, 300.0)
+    assert top.y == 46.0 && next.h == 74.0
+    assert over_control(ShellFrame { pointer: ControlPointer { x: 58.0, y: 46.0 } }, top)
+    let assert .Some(hit) = shell_hit(scrolled, 58.0, 46.0)
+    assert hit.a == .Value(1) && hit.rect.y == top.y
+}

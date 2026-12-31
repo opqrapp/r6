@@ -1,0 +1,64 @@
+namespace outline
+
+// Indices are local to this completed frame. A press keeps the command identity,
+// never the index, since a modal or a new layout can replace every control.
+priv fn declare_actions(mut v: ui.View<u64>, parts: Vec<Part>) {
+    for i in 0..parts.len() {
+        let p: view Part = parts[i]
+        let r = action_bounds(part_rect(p))
+        let slot = v.open_stack_at("action", i, view_slot(r))
+        let target = v.open_stack("target", action_box(r))
+        if p.enabled { v.on_click(i) }
+        let flags = if p.enabled { 0u8 } else { ui.DISABLED }
+        if p.role == SWITCH { v.describe_switch(p.selected) }
+        else if p.role == RADIO { v.describe_radio(p.selected) }
+        else if p.selected { flags |= ui.SELECTED }
+        if p.role == TAB_ITEM || p.role == LIST_ITEM { flags |= ui.SELECTABLE }
+        if flags != 0u8 { v.describe(flags, "") }
+        v.describe_label(p.label)
+        v.end(move target)
+        v.end(move slot)
+    }
+}
+
+priv fn action_view(parts: Vec<Part>) -> ui.View<u64> {
+    let size = action_size(parts, [])
+    let v = ui.View.new<u64>(parts.len(), size.w, size.h)
+    let root = v.open_stack("controls", ui.Box.fill())
+    declare_actions(mut v, parts)
+    v.end(move root)
+    v.finish_build()
+    move v
+}
+
+priv fn action_layout(v: ui.View<u64>) -> ui.engine.Laid {
+    let layout = ui.engine.Laid.new(v.node_count())
+    ui.engine.place(v.decl, v.vw, v.vh, ui.OutlineText {}, mut layout)
+    move layout
+}
+
+priv fn action_json(move frame: ShellFrame) -> str {
+    let v = action_view(frame.parts)
+    let layout = action_layout(v)
+    let i = 0u64
+    let flags = 0u8
+    for mark in v.decl.marks {
+        flags |= mark.flags
+        if mark.extra != ui.engine.MARK_LABEL { continue }
+        let start = mark.value_at.to_u64()
+        let end = start + mark.value_len.to_u64()
+        let .Ok(label) = try std.text.from_utf8_slice(v.decl.bytes.view_of()[start..end]) else { return "[]" }
+        let r = layout.target[mark.node.to_u64()]
+        frame.parts[i].x = r.x.to_f64()
+        frame.parts[i].y = r.y.to_f64()
+        frame.parts[i].w = r.w.to_f64()
+        frame.parts[i].h = r.h.to_f64()
+        frame.parts[i].label = move label
+        frame.parts[i].enabled = v.decl.msg[mark.node.to_u64()].is_some() && (flags & ui.DISABLED) == 0u8
+        frame.parts[i].selected = (flags & (ui.CHECKED | ui.SELECTED)) != 0u8
+        flags = 0u8
+        i += 1
+    }
+    assert i == frame.parts.len()
+    std.json.encode(frame.parts)
+}

@@ -1,0 +1,70 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum Theme {
+    Light
+    Dark
+    MacOS {
+        dark: bool
+        accent: u32
+        solid_surfaces: bool = false
+        pressed: Option<ui.Id> = .None
+    }
+    Figma { dark: bool }
+}
+
+pub fn Theme.is_dark(theme: Theme) -> bool {
+    match theme {
+        .Light => false
+        .Dark => true
+        .MacOS { dark } | .Figma { dark } => dark
+    }
+}
+
+pub fn Theme.is_mac(theme: Theme) -> bool { theme is .MacOS }
+pub fn Theme.is_figma(theme: Theme) -> bool { theme is .Figma }
+
+pub fn Theme.reduce_transparency(theme: Theme) -> bool {
+    if theme is .MacOS { solid_surfaces } { solid_surfaces } else { false }
+}
+
+pub struct Palette {
+    bg: ui.Color
+    surface: ui.Color
+    ink: ui.Color
+    muted: ui.Color
+    border: ui.Color
+    accent: ui.Color
+    wash: ui.Color
+    on_accent: ui.Color
+    control_mark: ui.Color
+    danger: ui.Color
+    ok: ui.Color
+    warn: ui.Color
+}
+
+fn solid(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+pub fn Theme.palette(theme: Theme) -> Palette {
+    let p = match theme {
+        .MacOS { dark, accent } => mac_base(dark, accent)
+        .Figma { dark } => packed_palette(.Figma, dark, 0)
+        .Light | .Dark => packed_palette(.Desk, theme.is_dark(), 0)
+    }
+    let result = Palette {
+        bg: solid(p.bg)
+        surface: solid(p.surface)
+        ink: solid(p.ink)
+        muted: solid(p.muted)
+        border: solid(p.border)
+        accent: solid(p.accent)
+        wash: solid(p.wash)
+        on_accent: solid(p.on_accent)
+        control_mark: solid(p.control_mark)
+        danger: solid(p.danger)
+        ok: solid(p.ok)
+        warn: solid(p.warn)
+    }
+    if theme is .MacOS { dark } { apply_mac_tints(mut result, dark) }
+    result
+}

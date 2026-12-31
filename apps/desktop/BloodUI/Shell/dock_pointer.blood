@@ -31,16 +31,16 @@ priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x
     if x < 0.0 || x >= width || y < 0.0 || y >= height { return .None }
     if y >= height - 28.0 { return .Some(rail_drop(s, width, height, mode, x)) }
     let left = x < width * 0.5
-    let body = stack_bounds(pane_bounds(s, width, height), left)
-    if y < body.y { return .None }
+    let window = shell_layout(s, width, height)
     let other = left != s.left
-    let (main, second) = dock_widths(s, width)
-    let w = if other { second } else { main }
+    let body = if other { window.other } else { window.main }
+    if y < body.y { return .None }
+    let w = body.w
     if left && x >= std.f64.max(w, 56.0) { return .None }
     if !left && width - x > std.f64.max(w, 56.0) { return .None }
     for part in f.tools {
         let target = arg_value(part.a)
-        if !within(part.rect, x, y) || target == mode || target > 6 { continue }
+        if !within(part.rect, x, y) || target == mode || !is_dock_tool(target) { continue }
         let rect = part.rect
         let ratio = (y - rect.y) / rect.h
         if ratio > 0.32 && ratio < 0.68 { break }
@@ -58,7 +58,7 @@ priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x
 }
 
 priv fn move_icon(mut s: Shell, mode: u64, other: bool, index: u64) -> bool {
-    if mode == 0 || mode > 6 { return false }
+    if !is_dock_tool(mode) { return false }
     let d = s.dock.clone()
     let from = d.other.icons.contains(mode)
     let reveal = tool_visible(s, mode)
@@ -69,6 +69,9 @@ priv fn move_icon(mut s: Shell, mode: u64, other: bool, index: u64) -> bool {
             if other { select_tool(mut d.other, mode) }
             else { select_tool(mut d.main, mode) }
             d.focus = mode
+        } else if d.focus == mode {
+            // A hidden column can still remember the icon just detached.
+            d.focus = if d.main.active != 0 { d.main.active } else { d.other.active }
         }
     }
     if from { toggle_id(mut d.other.icons, mode) }
@@ -82,8 +85,8 @@ priv fn move_icon(mut s: Shell, mode: u64, other: bool, index: u64) -> bool {
     s.dock = move d
     s.pinned = s.dock.other.icons.contains(1)
     if reveal && other != from {
+        if s.field == .Search || (editing_name(s) && s.rename.is_none()) { blur_field(mut s) }
         reveal_tool_column(mut s, mode)
-        s.sidebar = mode
     }
     true
 }
@@ -136,13 +139,12 @@ priv fn end_dock_drag(mut app: Editor, e: Event, grip: Hit) -> bool needs { Stor
     let f = shell_frame(app.shell, app.width, app.height)
     let .Some(drop) = dock_drop(app.shell, f, app.width, app.height, mode, e.x, e.y) else { return true }
     if !finish_active(mut app) { return false }
-    blur_field(mut app.shell)
     if drop.icon is .Some(i) {
         if !move_icon(mut app.shell, mode, drop.other, i) { return false }
     } else {
-        if !place_tool(mut app.shell, mode, drop.other, drop.target, drop.above) { return false }
+        if !place_tool(mut app.shell, mode, drop.other, drop.target, drop.above, true) { return false }
     }
-    if app.shell.sidebar == mode && (mode == 4 || mode == 5) {
+    if !has_prompt_bar(app.shell) && app.shell.sidebar == mode && (mode == 4 || mode == 5) {
         let _ = panel_action(mut app, .Idle, 0, "")
     }
     reflow(mut app)
@@ -191,7 +193,7 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     if e.op != .Scroll && e.op != .MouseDown { return .None }
     let y = if e.op == .Scroll { e.b.to_f64() } else { e.y }
     let body = pane_bounds(app.shell, app.width, app.height)
-    if within(body, e.x, y) && e.x >= body.x + 4.0 && e.x < body.x + body.w - 4.0 {
+    if view_contains(area(body.x + 4.0, body.y, body.w - 8.0, body.h), e.x, y) {
         if e.op == .MouseDown {
             app.shell.files.focused = false
             app.shell.files.locate = 0
@@ -201,9 +203,10 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     }
     let f = shell_frame(app.shell, app.width, app.height)
     if e.op == .Scroll {
-        for item in f.tools {
+        if raw_hit_at(f.tools, e.x, y) is .Some(item) {
             let mode = arg_value(item.a)
-            if mode > 6 || !within(item.rect, e.x, y) { continue }
+            if !is_dock_tool(mode) { return .None }
+            if dock_tool(mode) == .Shortcuts { return .None }
             if mode == 3 && !app.shell.find.history {
                 return .Some(wheel_find(mut app, e, item.rect))
             }
@@ -219,8 +222,11 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
         return .None
     }
     let target = shell_hit(f, e.x, y)
+    // These act on the tree selection. The window organization menu (750) keeps
+    // it too, so a canceled menu returns to the focused tree or preview rows.
     if target is .Some(hit) {
-        if hit.op == .NewDocument || hit.op == .SpaceNewDocument || hit.op == .NewWorkspace {
+        if hit.op == .NewDocument || hit.op == .SpaceNewDocument || hit.op == .NewWorkspace ||
+           hit.op == .OrganizationMenu || hit.op == .ArchiveList || hit.op == .ExplorerMenu || space_menu_button(hit.op) {
             return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
         }
     }
@@ -237,10 +243,10 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
         return .Some(true)
     }
     if h.op == .Sidebar && h.b != .ToggleTool { return .Some(invoke(mut app, h.op, h.a, h.b, "")) }
-    for item in f.tools {
+    if raw_hit_at(f.tools, e.x, y) is .Some(item) {
         let mode = arg_value(item.a)
-        if (mode == 4 || mode == 5) && within(item.rect, e.x, y) && app.shell.sidebar != mode {
-            if !finish_active(mut app) { return .Some(false) }
+        if (mode == 4 || mode == 5) && app.shell.sidebar != mode {
+            if has_prompt_bar(app.shell) || !finish_active(mut app) { return .Some(false) }
             blur_field(mut app.shell)
             focus_tool(mut app.shell, mode)
             return .Some(invoke(mut app, h.op, h.a, h.b, ""))

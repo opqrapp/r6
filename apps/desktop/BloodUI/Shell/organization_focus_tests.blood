@@ -1,0 +1,74 @@
+namespace outline
+
+// Tree states the window organization button must not take away:
+// 0 files in the active workspace with a revealed row, 1 a preview selection
+// in another workspace, 2 a selected workspace header.
+priv fn organization_focus_app(state: u64) -> Editor {
+    assert state < 3
+    let app = empty_editor()
+    app.ready = true
+    app.width = 1120.0
+    app.height = 744.0
+    app.shell = window_organization_shell(8)
+    assert toggle_space(mut app.shell, 12)
+    app.shell.spaceTree.previews.insert(12, SpacePreview { entries: app.shell.catalog.entries.clone() })
+    if state == 0 {
+        explorer_select(mut app.shell, 2, 0)
+        explorer_select(mut app.shell, 3, 4)
+        app.shell.files.locate = 4
+    } else if state == 1 {
+        preview_select(mut app.shell, 12, 2, 0)
+        preview_select(mut app.shell, 12, 3, 4)
+    } else {
+        app.shell.spaceTree.headerOp = .SpaceHeader
+        app.shell.spaceTree.headerID = 12
+    }
+    assert kept_tree_focus(app, state)
+    app
+}
+
+priv fn kept_tree_focus(app: Editor, state: u64) -> bool {
+    if explorer_scope(app) != 3 + state || app.shell.catalog.activeOrganization != 8 { return false }
+    if state == 0 {
+        return app.shell.files.focused && app.shell.files.items == [2, 3] && app.shell.files.lead == 3 &&
+               app.shell.files.locate == 4 && app.shell.spaceTree.selectedSpace == 0
+    }
+    if state == 1 {
+        return !app.shell.files.focused && app.shell.spaceTree.selectedSpace == 12 &&
+               app.shell.spaceTree.selectedItems == [2, 3] && app.shell.spaceTree.anchor == 3 &&
+               app.shell.spaceTree.lead == 3
+    }
+    app.shell.spaceTree.headerOp == .SpaceHeader && app.shell.spaceTree.headerID == 12 &&
+    app.shell.spaceTree.selectedSpace == 0
+}
+
+priv fn organization_focus_event(op: CommandOp, x: f64, y: f64) -> Event {
+    Event { op, a: 1, b: 0, c: 0, d: 0, x, y }
+}
+
+// Goes through dispatch like AppKit: the press is held and the release re-enters
+// shell_pointer, which used to drop the tree focus before opening the menu.
+priv fn press_organization_button(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let button = tree_row(frame, .OrganizationMenu, 0)
+    let down = organization_focus_event(.MouseDown, button.x + button.w * 0.5, button.y + button.h * 0.5)
+    dispatch(mut app, down, "") && dispatch(mut app, Event { op: .MouseUp, ..down }, "")
+}
+
+test "a pointer opened window organization menu keeps the tree focus and preview selection after Esc or an outside click" {
+    provide { Store, GlyphMeasure } {
+        for state in 0..3u64 {
+            let app = organization_focus_app(state)
+            assert press_organization_button(mut app)
+            assert app.shell.menu.mode == .OrganizationMenu && kept_tree_focus(app, state)
+            // Esc belongs to the menu. The tree would clear a preview selection.
+            assert dispatch(mut app, organization_focus_event(.Cancel, 0.0, 0.0), "")
+            assert app.shell.menu.mode == .Idle && kept_tree_focus(app, state)
+            assert press_organization_button(mut app) && app.shell.menu.mode == .OrganizationMenu
+            let outside = organization_focus_event(.MouseDown, 700.0, 500.0)
+            assert dispatch(mut app, outside, "") && app.shell.menu.mode == .Idle
+            assert dispatch(mut app, Event { op: .MouseUp, ..outside }, "")
+            assert kept_tree_focus(app, state)
+        }
+    }
+}

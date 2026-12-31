@@ -4,6 +4,8 @@ priv struct ShortcutEvent {
     stroke: ShortcutStroke
     field: CommandOp
     sidebar: u64
+    shortcuts_visible: bool = false
+    search_visible: bool = false
     tabs: u64
     panes: u64
     group: u64
@@ -14,6 +16,18 @@ priv struct ShortcutEvent {
     code: bool
     file: bool
     language: str
+}
+
+// A narrow window can hide one column or collapse a split to its active tool.
+priv fn search_panel_visible(app: Editor) -> bool {
+    let s: view Shell = app.shell
+    let search = sidebar_tool(.Search)
+    if !tool_visible(s, search) { return false }
+    let layout = shell_layout(s, app.width, app.height)
+    for item in stack_layout(s, layout, s.dock.other.icons.contains(search)).tools {
+        if item.a == .Value(search) { return true }
+    }
+    false
 }
 
 priv fn shortcut_event(app: Editor, move stroke: ShortcutStroke) -> ShortcutEvent {
@@ -40,8 +54,11 @@ priv fn shortcut_event(app: Editor, move stroke: ShortcutStroke) -> ShortcutEven
             if code { language = if current.language.is_empty() { "plaintext" } else { current.language.clone() } }
         }
     }
+    let sidebar = app.shell.sidebar
+    let search_visible = search_panel_visible(app)
     ShortcutEvent {
-        stroke, field: app.shell.field, sidebar: app.shell.sidebar, tabs, panes: app.shell.panes.len(), group,
+        stroke, field: app.shell.field, sidebar, shortcuts_visible: shortcut_panel_rect(app.shell, app.width, app.height).w > 0.0, search_visible,
+        tabs, panes: app.shell.panes.len(), group,
         document: doc, writable: app.writable && doc != 0, selection: selected, multiple, code,
         file: app.shell.file, language
     }
@@ -60,10 +77,8 @@ priv fn recorded_search_stroke(mut s: Shell, key: str, mods: u64) -> ShortcutStr
 priv fn capture_shortcut(mut app: Editor, key: str, mods: u64) -> Hit needs { Store } {
     let rect = area(0.0, 0.0, 0.0, 0.0)
     let consumed = Hit { rect, op: .Idle }
-    if app.shell.key_paused {
-        if key == "\u{1b}" && mods == 0 { return Hit { rect, op: .CancelShortcut } }
-        return consumed
-    }
+    let second = app.shell.key_mode == .ShortcutOptions && !app.shell.prefix.is_empty()
+    if key == "\t" && mods == 0 && !second { return shortcut_panel_hit(rect, .Body, 0) }
     if app.shell.key_mode == .ShortcutOptions {
         if key == "\u{1b}" && mods == 0 { return Hit { rect, op: .FilterShortcuts } }
         if key.is_empty() { app.shell.prefix = ""; return consumed }
@@ -94,7 +109,8 @@ priv fn capture_shortcut(mut app: Editor, key: str, mods: u64) -> Hit needs { St
 
 priv fn shortcut_input(mut app: Editor, key: str, mods: u64) -> Option<Hit> needs { Store } {
     if shortcut_table_key(app.shell, key, mods) is .Some(hit) { return .Some(move hit) }
-    if app.shell.sidebar == 14 && app.shell.key_revision != 0 && !app.shell.recording {
+    if tool_visible(app.shell, SHORTCUT_TOOL) && !app.shell.recording &&
+       (app.shell.key_panel.list_focus || app.shell.field == .FilterShortcuts) {
         return shortcut_window_key(app.shell, key, mods)
     }
     if mods == 1 && (key == "[" || key == "]") && !app.shell.recording &&

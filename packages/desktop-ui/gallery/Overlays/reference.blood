@@ -1,0 +1,109 @@
+namespace gallery
+
+fn overlays_summary(page: Page) -> str {
+    match page {
+        .Accordion => "한 번에 한 항목을 펼치고 같은 제목을 다시 누르면 접습니다."
+        .Collapsible => "제목을 눌러 관련 내용을 한꺼번에 펼치거나 접습니다."
+        .Dialog => "작업에 집중하도록 배경 입력을 막는 대화상자를 엽니다."
+        .AlertDialog => "결과를 알려 주고 중요한 동작을 실행하기 전에 다시 묻습니다."
+        .Drawer => "아래에서 열린 패널의 손잡이를 아래로 끌면 닫힙니다."
+        .Sheet => "창 가장자리에서 작업 패널을 열어 설정을 조정합니다."
+        .Popover => "버튼 아래에 간단한 설정과 작업을 담은 패널을 엽니다."
+        .HoverCard => "이름에 포인터를 올리면 관련 정보와 작업이 나타납니다."
+        .Tooltip => "버튼에 포인터를 올리거나 Tab으로 이동하면 설명을 보여 줍니다."
+        .ContextMenu => "대상을 우클릭해 해당 항목에 적용할 작업을 선택합니다."
+        .DropdownMenu => "버튼에서 명령 목록을 열어 한 가지 동작을 선택합니다."
+        .Menubar => "여러 명령 메뉴를 나란히 두고 좌우 방향키로 전환합니다."
+        .NavigationMenu => "분류에 포인터를 올리고 링크를 선택해 문서를 이동합니다."
+        .Toast => "작업 결과와 실행 취소 버튼을 잠시 표시합니다."
+        .Sonner => "여러 알림을 쌓아 두고 각 알림을 따로 닫습니다."
+        _ => ""
+    }
+}
+
+fn overlays_sample(page: Page) -> str {
+    match page {
+        .Accordion => "deskui.accordion(mut v, \"faq\", sections, active, theme,\n    |key| .Pick { key }, answer)"
+        .Collapsible => "deskui.collapsible(mut v, \"more\", \"파일\", open,\n    theme, .Toggle, files)"
+        .Dialog => "deskui.dialog(mut v, \"dialog\", open, \"알림 설정\",\n    theme, || .Close, settings)"
+        .AlertDialog => "deskui.alert_dialog(mut v, \"alert\", open, prompt,\n    theme, decide)"
+        .Drawer => "deskui.drawer(mut v, \"goal\", open, \"독서 목표\",\n    theme, || .Close, goal)"
+        .Sheet => "deskui.sheet(mut v, \"view\", open, \"목록 설정\",\n    .Right, theme, || .Close, settings)"
+        .Popover => "deskui.popover(mut v, \"view\", \"보기 옵션\", open,\n    theme, change, settings)\ndeskui.popover_backdrop(mut v, \"outside\", open, .Close)"
+        .HoverCard => "deskui.hover_card(mut v, \"author\", \"@yuri\", hover,\n    theme, send, .Follow, profile)"
+        .Tooltip => "deskui.tooltip(mut v, \"pin\", \"고정\", hint, hover,\n    theme, send, .Pin)"
+        .ContextMenu => "deskui.context_menu(mut v, \"status\", \"상태\", items,\n    menu, theme, send)"
+        .DropdownMenu => "deskui.dropdown_menu(mut v, \"sort\", \"정렬\", items,\n    menu, theme, send)"
+        .Menubar => "deskui.menubar(mut v, \"bar\", groups, group, items,\n    menu, theme, send)"
+        .NavigationMenu => "deskui.navigation_menu(mut v, \"nav\", groups, group,\n    links, menu, theme, send)"
+        .Toast => "deskui.toast(mut v, \"save\", notice, theme, send)"
+        .Sonner => "deskui.sonner(mut v, \"stack\", notices, theme,\n    |id| .Dismiss { id })"
+        _ => ""
+    }
+}
+
+fn overlays_properties(mut v: ui.View<Msg>, page: Page, p: deskui.Palette) {
+    match page {
+        .Accordion => {
+            property(mut v, "sections", "[SelectItem]", "비활성 항목은 열리지 않습니다.", p)
+            property(mut v, "active", "Option<u64>", "펴 둔 항목의 고유 키입니다.", p)
+        }
+        .Collapsible => {
+            property(mut v, "open", "bool", "접으면 자식 컨트롤도 사라집니다.", p)
+            property(mut v, "toggle", "Msg", "제목을 누르면 전환 요청을 보냅니다.", p)
+        }
+        .Dialog => {
+            property(mut v, "open", "bool", "창 전체 스택의 마지막에 그립니다.", p)
+            property(mut v, "close", "() → Msg", "닫기, 배경 클릭, Esc에 반응합니다.", p)
+        }
+        .AlertDialog => {
+            property(mut v, "prompt", "AlertPrompt", "제목, 영향과 확인 버튼 이름입니다.", p)
+            property(mut v, "decide", "AlertDecision → Msg", "확인 동작만 실행을 허용합니다.", p)
+        }
+        .Drawer => {
+            property(mut v, "body", "View → ()", "하단 패널에 넣을 내용입니다.", p)
+            property(mut v, "close", "() → Msg", "손잡이를 아래로 36pt 이상 끌어 닫습니다.", p)
+        }
+        .Sheet => {
+            property(mut v, "side", "SheetSide", "Left, Right, Top, Bottom 중 선택합니다.", p)
+            property(mut v, "close", "() → Msg", "배경 클릭과 Esc로도 닫습니다.", p)
+        }
+        .Popover => {
+            property(mut v, "open", "bool", "버튼 아래에 패널을 표시합니다.", p)
+            property(mut v, "change", "bool → Msg", "바깥 클릭, 닫기, Esc로 닫습니다.", p)
+        }
+        .HoverCard => {
+            property(mut v, "state", "HoverState", "포인터와 키보드 포커스를 추적합니다.", p)
+            property(mut v, "body", "View → ()", "카드에서 버튼을 누를 수 있습니다.", p)
+        }
+        .Tooltip => {
+            property(mut v, "hint", "str", "동작을 설명하는 짧은 문구입니다.", p)
+            property(mut v, "activate", "Msg", "버튼을 누르면 원래 동작이 실행됩니다.", p)
+        }
+        .ContextMenu => {
+            property(mut v, "items", "[SelectItem]", "대상에 적용할 명령 목록입니다.", p)
+            property(mut v, "send", "SelectAction → Msg", "우클릭과 Control 클릭으로 엽니다.", p)
+        }
+        .DropdownMenu => {
+            property(mut v, "items", "[SelectItem]", "키와 이름, 비활성 상태를 지정합니다.", p)
+            property(mut v, "state", "SelectState", "방향키로 이동하고 Return으로 실행합니다.", p)
+        }
+        .Menubar => {
+            property(mut v, "group", "Option<u64>", "열어 둔 메뉴의 고유 키입니다.", p)
+            property(mut v, "send", "BarAction → Msg", "메뉴 열기와 명령 선택을 구분합니다.", p)
+        }
+        .NavigationMenu => {
+            property(mut v, "links", "[SelectItem]", "현재 분류의 이동 대상입니다.", p)
+            property(mut v, "send", "BarAction → Msg", "분류가 바뀌면 링크 목록을 갱신합니다.", p)
+        }
+        .Toast => {
+            property(mut v, "notice", "Toast", "제목과 설명, 선택 동작을 지정합니다.", p)
+            property(mut v, "send", "ToastAction → Msg", "실행과 닫기를 구분합니다.", p)
+        }
+        .Sonner => {
+            property(mut v, "queue", "ToastQueue", "알림의 크기 제한과 순서를 관리합니다.", p)
+            property(mut v, "dismiss", "u64 → Msg", "고유 키에 해당하는 알림만 닫습니다.", p)
+        }
+        _ => {}
+    }
+}

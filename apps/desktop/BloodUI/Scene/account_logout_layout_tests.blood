@@ -1,0 +1,61 @@
+namespace outline
+
+// Logout stores the layout of every workspace an open window shows, once and
+// under that workspace's binding, as quitting does but without parked tabs.
+// Op 24 is longer than StoreScript holds, so each write shows as the device
+// settings read it begins with (23): an empty reply leaves them unread and
+// stores nothing. logout_fixture is in account_logout_tests.blood and
+// StoreScript in organization_loss_tests.blood.
+
+test "logout stores each open workspace's layout from its own window, then signs out from the caller" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = logout_fixture()
+        let own = std.text.show(app.shell.catalog.selected)
+        let other = std.text.show(app.windows[0].shell.catalog.selected)
+        assert !app.settings_read
+        // This window stores organization 8, then the other window organization 9 in its binding.
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.BindWindow, 9, .Value(13), other)
+        expect_store(.LoadPreferences, 0, .None, "")
+        // This window is bound again before op 29 signs its account out.
+        expect_store(.BindWindow, 8, .Value(11), own)
+        expect_store(.Logout, 0, .None, "logout")
+        assert logout_account(mut app)
+        assert StoreScript.finish() == 0 && app.waiting && app.windows.is_empty()
+        assert app.shell.message == "로그아웃 중입니다."
+    }
+}
+
+test "logout sends no op 29 when binding this window again brings another account" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = logout_fixture()
+        // Without a workspace list the changed account resets no previews (646).
+        app.shell.catalog.spaces = []
+        let window = app.windows[0].id
+        let own = std.text.show(app.shell.catalog.selected)
+        let other = std.text.show(app.windows[0].shell.catalog.selected)
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.BindWindow, 9, .Value(13), other)
+        expect_store(.LoadPreferences, 0, .None, "")
+        // The workspace changed meanwhile ("2"), so this window reads its list again.
+        expect_store(.BindWindow, 8, .Value(11), own)
+        reply_store("2")
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"개인","selected":2,"entries":[{"id":2,"parent":0,"kind":1,"name":"오늘 할 일"}],"activeSpace":11,"activeOrganization":8,"account":"other@example.invalid","badge":{"key":"other"}}"#)
+        assert !logout_account(mut app)
+        assert StoreScript.finish() == 0 && app.ready && !app.waiting && app.window == 0
+        assert app.shell.catalog.badge.key == "other" && app.shell.account_menu == 0 && !current_account(app.shell)
+        assert app.windows.len() == 1 && window_index(app, window).is_some()
+    }
+}
+
+test "logout stores a workspace two windows show from this window, where quitting uses the detached one" {
+    let app = organization_app()
+    let window = create_window(mut app)
+    assert window != 0
+    assert scope_writers(app, 0) == [0] && layout_writers(app, 0) == [window]
+    let (scoped, _, other) = quitting_scopes()
+    assert scope_writers(scoped, 0) == [0, other]
+}

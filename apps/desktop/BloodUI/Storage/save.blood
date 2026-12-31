@@ -71,7 +71,7 @@ priv fn insert_page(space: Workspace, page: WorkspaceEntry) -> LocalEdit
        personal != (page.personal || page.draft) { fail invalid_entry() }
     if personal {
         if page.parent.is_some() || page.name.len() > 1024 { fail invalid_entry() }
-        if db_entries(db)?.len() >= 256 { fail Issue { message: "사용하지 않는 탭을 닫고 다시 시도하세요." } }
+        check_private_capacity(db)?
     }
     db_insert(space, page, [workspace_text(page.name)])?
 }

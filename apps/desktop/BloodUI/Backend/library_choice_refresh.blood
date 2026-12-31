@@ -1,0 +1,77 @@
+namespace outline
+
+// A single workspace response cannot clear a previous denial or establish
+// the other grants of an organization awaiting a complete list.
+priv fn cache_remote(mut b: Backend, remote: AccountWorkspace)
+    needs { Disk, SQLite, Workers, Defaults } fails { Issue } {
+    if b.library.denied.contains(remote.id) { fail lost_org_issue() }
+    let grant = workspace_access(remote)
+    let changed = false
+    for item in b.available {
+        if item.id != remote.id { continue }
+        if item.org != remote.org { fail revision_conflict() }
+        changed = workspace_access(item) != grant || item.manage != remote.manage
+        break
+    }
+    let different_scope = for copy in b.library.copies {
+        if copy.remoteID != .Some(remote.id.clone()) || copy.organizationID != remote.org { continue }
+        let scope: Option<str> = if copy.access is .Some(old) { old.document.clone() } else { .None }
+        if scope != remote.document { break true }
+        if copy.access != grant { changed = true }
+    } else { false }
+    if different_scope {
+        // Never relabel a package bound to another document scope.
+        b.access_revision += 1
+        b.library.refresh_failed = true
+        let _ = b.library.denied.insert(remote.id.clone())
+        let pending = b.library.pending_roles.clone()
+        suspend_failed_refresh(mut b, move pending)?
+        fail revision_conflict()
+    }
+    if b.library.pending_roles.contains(remote.org) { fail pending_role_issue() }
+    if changed { b.access_revision += 1 }
+    if (try install_remote_choice(mut b, remote)) is .Err(issue) {
+        if changed {
+            b.library.refresh_failed = true
+            let affected = b.library.pending_roles.clone()
+            let _ = affected.insert(remote.org.clone())
+            suspend_failed_refresh(mut b, move affected)?
+        }
+        fail issue.clone()
+    }
+}
+
+priv fn install_remote_choice(mut b: Backend, remote: AccountWorkspace) needs { Disk, SQLite } fails { Issue } {
+    let next = Vec.new<AccountWorkspace>()
+    let seen = false
+    let primary = remote.primary == .Some(true) && remote.org == b.profile.personal
+    for item in b.available {
+        if item.id == remote.id { next.push(remote.clone()); seen = true }
+        else {
+            let other = item.clone()
+            if primary && other.org == remote.org { other.primary = .Some(false) }
+            next.push(move other)
+        }
+    }
+    if !seen { next.push(remote.clone()) }
+    let copies = b.library.copies.clone()
+    let selected = copies.len()
+    for i in 0..copies.len() {
+        if copies[i].remoteID == .Some(remote.id.clone()) && copies[i].organizationID == remote.org {
+            copies[i].name = remote.name.clone()
+            copies[i].access = workspace_access(remote)
+            if primary && (selected == copies.len() || copies[i].isDefault == .Some(true)) &&
+               visible_copy(b.library, copies[i], b.profile) {
+                selected = i
+            }
+        }
+    }
+    if selected != copies.len() {
+        for i in 0..copies.len() {
+            copies[i].isDefault = if i == selected { .Some(true) } else { .None }
+        }
+    }
+    if copies != b.library.copies { save_copies(mut b.library, move copies)? }
+    b.available = move next
+    rebuild_choices(mut b)?
+}

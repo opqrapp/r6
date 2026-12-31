@@ -1,0 +1,17 @@
+namespace deskui
+
+test "deskui transcript keeps a reading anchor across prepend and append" {
+    let lines = [
+        TranscriptLine { key: 9, author: "A", text: "1" },
+        TranscriptLine { key: 7, author: "B", text: "2" },
+        TranscriptLine { key: 5, author: "C", text: "3" },
+        TranscriptLine { key: 3, author: "D", text: "4" },
+    ]
+    let s = TranscriptState { visible: 1 }
+    s.apply(lines[1..3], .Scroll { dy: -30.0 })
+    assert s.anchor == .Some(7) && s.first(lines) == 1
+    s.apply(lines, .Jump { key: 5 })
+    assert s.first(lines) == 2
+    s.apply(lines, .Latest)
+    assert s.anchor is .None && s.first(lines) == 3
+}

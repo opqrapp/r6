@@ -8,6 +8,8 @@ priv struct PrivateFile { asset: SyncAsset, bytes: str, id: str }
 @derive(std.Json)
 priv struct PrivateArchive {
     @std.Json(omit_empty)
+    archived: Option<str> = .None
+    @std.Json(omit_empty)
     comments: Option<Vec<DraftComment>> = .None
     files: Vec<PrivateFile>
     @std.Json(omit_empty)
@@ -35,6 +37,7 @@ priv fn decode_private_content(data: [u8], revision: i64) -> PrivateContent fail
     let .Ok(archive) = try std.json.decode_bytes<PrivateArchive>(data) else { fail sync_invalid() }
     if archive.rows.is_empty() || archive.rows.len() > SYNC_MAX_ROWS || archive.name.len() > 1024 ||
        !workspace_valid_name(archive.name) { fail sync_invalid() }
+    if archive.archived is .Some(stamp) && !is_uuid(stamp) { fail sync_invalid() }
     let seen = Set.new<str>()
     let references = Set.new<str>()
     let depth = 0u64

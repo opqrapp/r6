@@ -14,11 +14,15 @@ test "the sidebar shortcut hides and restores both columns including split group
     assert toggle_columns(mut s) && tool_visible(s, 6)
 }
 
-test "a new window keeps the six icons at left and restores the explorer after a temporary search" {
+test "a new window adds Shortcuts on the right and restores the explorer after search" {
     let s = tree_shell_fixture()
-    assert s.dock.main.icons == [1, 2, 3, 4, 5, 6] && s.dock.other.icons.is_empty()
+    assert s.dock.main.icons == [1, 2, 3, 4, 5, 6] && s.dock.other.icons == [SHORTCUT_TOOL]
     let f = shell_frame(s, 1000.0, 690.0)
-    assert shell_hit(f, 979.0, 675.0).is_none()
+    let .Some(shortcuts) = shell_hit(f, 979.0, 675.0) else { assert false; return }
+    assert shortcuts.op == .DockTool && shortcuts.a == .ShortcutsTool
+    assert !tool_visible(s, SHORTCUT_TOOL)
+    assert shell_command(mut s, .Sidebar, shortcuts.a, shortcuts.b) && tool_visible(s, SHORTCUT_TOOL)
+    assert shell_command(mut s, .Sidebar, shortcuts.a, shortcuts.b) && !tool_visible(s, SHORTCUT_TOOL)
     for i in 0..6 {
         let .Some(icon) = shell_hit(f, 15.0 + i.to_f64() * 30.0, 675.0) else { assert false; return }
         assert icon.op == .DockTool && icon.a == tool_arg(i + 1) && icon.rect.w == 30.0
@@ -139,7 +143,7 @@ test "tool content, offsets and compact fallback are isolated by panel" {
     assert !valid_dock(broken)
     let clean = shell_fixture()
     restore_dock(mut clean, .Some(broken))
-    assert valid_dock(clean.dock) && clean.sidebar == 1 && clean.dock.other.icons.is_empty()
+    assert valid_dock(clean.dock) && clean.sidebar == 1 && clean.dock.other.icons == [SHORTCUT_TOOL]
 }
 
 test "switching windows retains the visible tools, service rows and scrolling for each window" {
@@ -173,8 +177,8 @@ test "the example find rail opens the opposite column without taking the explore
     let root = tree_row(frame, .SpaceHeader, 0)
     assert root.y == tree.y + PANEL_HEADER_HEIGHT + PANEL_INSET && root.h == PANEL_ROW_HEIGHT
     assert folder.y == root.y + root.h && folder.h == COLLECTION_ROW_HEIGHT
-    let .Some(button) = shell_hit(frame, 1099.0, 730.0) else { assert false; return }
-    assert button.op == .DockTool && button.a == .Search && button.rect.x == 1084.0
+    let .Some(button) = shell_hit(frame, 1069.0, 730.0) else { assert false; return }
+    assert button.op == .DockTool && button.a == .Search && button.rect.x == 1054.0
     assert button.rect.y == 716.0 && button.rect.w == 30.0 && button.rect.h == 28.0
     assert toggle_tool(mut s, sidebar_tool(button.a), button.b)
     let opened = shell_frame(s, 1120.0, 744.0)
@@ -245,9 +249,9 @@ test "a detached window inherits hidden columns but a fresh session opens the de
 }
 
 test "all tools use the same full-height right panel and respect a shared prompt" {
-    for mode in 1..7 {
+    for mode in [1u64, 2, 3, 4, 5, 6, SHORTCUT_TOOL] {
         let s = shell_fixture()
-        s.left = false
+        s.left = mode == SHORTCUT_TOOL
         if mode != 1 { assert shell_command(mut s, .Sidebar, tool_arg(mode), .ToggleTool) }
         let frame = shell_frame(s, 1120.0, 744.0)
         let .Some(panel) = tool_rect(frame, mode) else { assert false; return }
@@ -280,4 +284,114 @@ test "older dock archives ignore the removed list width without resetting the sp
     assert s.side_width == 294.0 && !std.json.encode(s.dock).contains("listWidth")
     let body = pane_bounds(s, 1000.0, 690.0)
     assert body.x == 294.0 && body.w == 706.0
+}
+
+test "legacy rails keep icon order, widths, splits and focus when adding Shortcuts" {
+    let s = shell_fixture()
+    assert place_tool(mut s, 2, false, 1, true)
+    assert place_tool(mut s, 6, true, 0, false)
+    assert place_tool(mut s, 3, true, 6, true)
+    assert move_icon(mut s, 3, true, 0)
+    let legacy = s.dock.clone()
+    legacy.main.width = 231.0
+    legacy.other.width = 303.0
+    legacy.other.icons = [3, 6]
+    let encoded = std.json.encode(legacy)
+    let .Ok(saved) = try std.json.decode<DockLayout>(encoded) else { assert false; return }
+    restore_dock(mut s, .Some(saved))
+    legacy.other.icons.push(SHORTCUT_TOOL)
+    assert std.json.encode(s.dock) == std.json.encode(legacy)
+    assert s.sidebar == 3 && s.side_width == 231.0 && !tool_visible(s, SHORTCUT_TOOL)
+    assert valid_dock(s.dock) && dock_tool(14) == .Shortcuts
+    for mode in [0u64, 7, 13, 15, 19] {
+        assert !is_dock_tool(mode) && !place_tool(mut s, mode, false, 0, false)
+        assert !move_icon(mut s, mode, true, 0)
+    }
+    legacy.main.icons[0] = SHORTCUT_TOOL
+    assert !valid_dock(legacy)
+}
+
+test "Shortcuts can split, resize, maximize, restore and change rails" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    let mode = SHORTCUT_TOOL
+    let body = pane_bounds(app.shell, 1200.0, 820.0)
+    let split = for row in dock_menu(app.shell, mode, body) {
+        if row.op == .DockBelow && row.b == .Spaces { break true }
+    } else { false }
+    assert split && place_tool(mut app.shell, mode, false, 1, false)
+    let frame = shell_frame(app.shell, 1200.0, 820.0)
+    let .Some(rect) = tool_rect(frame, mode) else { assert false; return }
+    let .Some(drop) = dock_drop(app.shell, frame, 1200.0, 820.0, 2, 32.0, rect.y + 10.0) else { assert false; return }
+    assert drop.target == mode && drop.above
+    let .Some(grip) = shell_hit(frame, 32.0, rect.y - 3.5) else { assert false; return }
+    assert grip.op == .DockDivider && grip.b == .ShortcutsTool
+    assert resize_group(mut app.shell.dock.main, frame, grip, rect.y - 60.0)
+    assert shell_command(mut app.shell, .ResizeSidebar, .Value(310), .None)
+    assert move_icon(mut app.shell, mode, false, 1)
+    let layout = std.json.encode(app.shell.dock)
+    assert place_tool(mut app.shell, mode, false, 0, false)
+    let restored = shell_fixture()
+    restore_dock(mut restored, archived_dock(app))
+    assert tool_visible(restored, mode) && !tool_visible(restored, 1)
+    assert shell_command(mut restored, .Sidebar, .ShortcutsTool, .RestoreTool) && tool_visible(restored, 1)
+    assert layout == std.json.encode(restored.dock)
+    assert move_icon(mut restored, mode, true, 0)
+    assert tool_visible(restored, mode) && tool_visible(restored, 1)
+    assert valid_dock(restored.dock) && restored.dock.other.icons == [mode]
+}
+
+test "a prompt keeps its submitting sidebar as Shortcuts moves across both columns" {
+    let s = shell_fixture()
+    s.sidebar = 7
+    start_prompt(mut s, .Reply, 42, "답글 쓰기", "작성 중")
+    assert toggle_tool(mut s, SHORTCUT_TOOL, .ShowTool)
+    assert tool_visible(s, SHORTCUT_TOOL) && stack_mode(s, false) == 7
+    assert move_icon(mut s, SHORTCUT_TOOL, false, 0)
+    assert tool_visible(s, SHORTCUT_TOOL) && s.sidebar == 7
+    assert toggle_tool(mut s, SHORTCUT_TOOL, .HideTool)
+    assert !tool_visible(s, SHORTCUT_TOOL) && stack_mode(s, false) == 7
+    assert place_tool(mut s, SHORTCUT_TOOL, true, 0, false)
+    assert s.sidebar == 7 && s.field == .Reply && s.target == 42 && s.query == "작성 중"
+    assert place_tool(mut s, 2, true, SHORTCUT_TOOL, true)
+    s.sidebar = 7
+    assert move_icon(mut s, 2, false, 0)
+    assert s.sidebar == 7 && s.field == .Reply && s.target == 42 && s.query == "작성 중"
+}
+
+test "moving an open tool onto an editor ends hidden input and preserves name drafts" {
+    for field in [CommandOp.NewDocument, .NewCollection, .Search] {
+        let s = shell_fixture()
+        let target = if field == .NewDocument { 1u64 } else { 0u64 }
+        assert toggle_tool(mut s, SHORTCUT_TOOL, .ShowTool)
+        assert show_field(mut s, field, target)
+        s.query = "초안"
+        assert !move_icon(mut s, SHORTCUT_TOOL, false, 99)
+        assert move_icon(mut s, SHORTCUT_TOOL, true, 0)
+        assert s.field == field && s.query == "초안"
+        assert move_icon(mut s, SHORTCUT_TOOL, false, 0)
+        assert s.field == .Idle && tool_visible(s, SHORTCUT_TOOL)
+        if field != .Search {
+            assert show_field(mut s, field, target) && s.query == "초안"
+        }
+    }
+}
+
+test "moving a closed icon leaves live input alone" {
+    let s = shell_fixture()
+    assert show_field(mut s, .NewDocument, 1)
+    s.query = "작성 중"
+    assert move_icon(mut s, SHORTCUT_TOOL, false, 0)
+    assert s.field == .NewDocument && s.query == "작성 중" && !tool_visible(s, SHORTCUT_TOOL)
+}
+
+test "moving the last focused icon in either direction keeps both columns hidden" {
+    let s = shell_fixture()
+    for other in [false, true] {
+        assert toggle_tool(mut s, SHORTCUT_TOOL, .ShowTool)
+        assert toggle_columns(mut s) && s.dock.focus == SHORTCUT_TOOL
+        assert move_icon(mut s, SHORTCUT_TOOL, other, 0)
+        assert valid_dock(s.dock) && s.dock.other.icons.contains(SHORTCUT_TOOL) == other
+        assert s.hidden_columns == 3 && s.sidebar == 0 && !tool_visible(s, SHORTCUT_TOOL)
+    }
 }

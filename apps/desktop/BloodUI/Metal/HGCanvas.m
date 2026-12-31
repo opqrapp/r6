@@ -1,6 +1,6 @@
 #import "HGCanvas.h"
 #import "ui_abi.h"
-#import "../ui_clips.h"
+#import "HGOverlay.h"
 #import "HGPictures.h"
 #import "HGSymbols.h"
 
@@ -11,6 +11,8 @@ extern NSFont *HGCaptionFont(double size, uint64_t face);
 extern NSString *HGFontName(NSString *family, uint64_t face);
 
 // Blood UI orders fills, pictures and glyphs within each draw band.
+// Blood UI 0.0.27 stores TextRun.size_milli in 1/64 points.
+static const double TextUnitsPerPoint = 64.0;
 enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
 
 @implementation HGCanvas {
@@ -20,6 +22,7 @@ enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
     NSMutableData *quads, *runs, *bytes;
     blood_f32x4 clip;
     NSMutableData *panelClips;
+    HGOverlay overlay;
     BOOL ready;
     NSString *selectedFamily;
     HGPictures *pictures;
@@ -79,6 +82,7 @@ void hg_os_begin(uint64_t handle, double width, double height, const uint8_t *fa
     selectFamily(c, family, count);
     [c->pictures begin];
     [c->symbols beginTitles];
+    c->overlay = (HGOverlay){0};
     c->panelClips.length = 0;
     c->quads.length = c->runs.length = c->bytes.length = 0;
     CGFloat scale = c->surface.contentsScale;
@@ -98,6 +102,19 @@ static float linear(uint8_t channel) {
     return s <= 0.04045f ? s / 12.92f : powf((s + 0.055f) / 1.055f, 2.4f);
 }
 
+void hg_os_quad(uint64_t handle, const QuadInst *instances, size_t count, bool floating) {
+    HGCanvas *c = canvas(handle);
+    if (!c->ready) return;
+    if (count != 1 || !instances || c->quads.length >= MaxQuads * sizeof(QuadInst)) {
+        c->ready = NO;
+        return;
+    }
+    QuadInst q = instances[0];
+    q.clip = c->clip;
+    if (floating) q.flags |= HGOverlayFlags(&c->overlay, HGQuad);
+    [c->quads appendBytes:&q length:sizeof(q)];
+}
+
 void hg_os_fill(uint64_t handle, double x, double y, double width, double height,
                 double radius, uint64_t rgb, double opacity, bool body, bool floating) {
     HGCanvas *c = canvas(handle);
@@ -115,7 +132,7 @@ void hg_os_fill(uint64_t handle, double x, double y, double width, double height
         .fill = {linear(rgb >> 16) * alpha, linear(rgb >> 8) * alpha, linear(rgb) * alpha, alpha}
     };
     if (body) q.clip = c->clip;
-    if (floating) q.flags = 1u << UI_FLAG_DRAW_BAND_SHIFT;
+    if (floating) q.flags = HGOverlayFlags(&c->overlay, HGQuad);
     [c->quads appendBytes:&q length:sizeof(q)];
 }
 
@@ -126,7 +143,7 @@ static void appendText(uint64_t handle, double x, double y, double width, double
     uint8_t font = face < sizeof(c->faces) ? c->faces[face] : 0;
     float metrics[4];
     if (c->runs.length >= MaxRuns * sizeof(TextRun) || length > MaxTextBytes - c->bytes.length ||
-        !(size >= 1 && size <= UINT16_MAX / 16.0) || !ui_metal_font_metrics(c->renderer, size, font, metrics)) {
+        !(size >= 1 && size <= UINT16_MAX / TextUnitsPerPoint) || !ui_metal_font_metrics(c->renderer, size, font, metrics)) {
         c->ready = NO;
         return;
     }
@@ -138,7 +155,7 @@ static void appendText(uint64_t handle, double x, double y, double width, double
         .rect = {x, top, width, height},
         .byte_off = (uint32_t)c->bytes.length,
         .byte_len = (uint32_t)length,
-        .size_milli = (uint16_t)lround(size * 16),
+        .size_milli = (uint16_t)lround(size * TextUnitsPerPoint),
         .face = font,
         .align = center ? 1 : 0,
         .rgba = {(uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb, (uint8_t)lround(255 * opacity)}
@@ -153,19 +170,64 @@ static void appendText(uint64_t handle, double x, double y, double width, double
             ClipRect clip = {.rect = c->clip};
             [c->panelClips appendBytes:&clip length:sizeof(clip)];
         }
-        const uint32_t clipAndBand[] = {index, 1, 0, 0};
+        HGOverlayFlags(&c->overlay, HGText);
+        const uint32_t clipAndBand[] = {index, c->overlay.band, 0, 0};
         memcpy(&run.clip, clipAndBand, sizeof(run.clip));
-        run.align |= UI_RUN_CLIP_INDEX | UI_RUN_BANDED;
+        run.align |= HGRunOverlay | UI_RUN_CLIP_INDEX | UI_RUN_BANDED;
     }
     [c->bytes appendBytes:data length:length];
     [c->runs appendBytes:&run length:sizeof(run)];
 }
 
-// Body runs are already segmented in Blood. UI captions arrive as whole strings.
-// Consult CoreText only for mixed scripts and keep the origin of each cascade run.
+// Mixed captions use CoreText origins and the registered Korean fallback in both paths.
+static bool captionRuns(double size, uint64_t face, const uint8_t *data, size_t length,
+                        void (^visit)(double, double, uint64_t, NSData *)) {
+    if (face != 0 && face != 1 && face != 12 && face != 14) return false;
+    size_t index = 0;
+    while (index < length && data[index] < 128) ++index;
+    if (index == length) return false;
+    NSString *text = [[NSString alloc] initWithBytes:data length:length encoding:NSUTF8StringEncoding];
+    if (!text) return false;
+    NSDictionary *attrs = @{NSFontAttributeName: HGCaptionFont(size, face)};
+    NSAttributedString *value = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)value);
+    if (!line) return false;
+    NSUInteger fallback = face == 12 ? 7 : face == 0 ? 5 : 6;
+    double width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    for (id object in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
+        CTRunRef run = (__bridge CTRunRef)object;
+        NSDictionary *attributes = (__bridge NSDictionary *)CTRunGetAttributes(run);
+        NSFont *font = attributes[NSFontAttributeName];
+        BOOL korean = [font.fontName isEqualToString:HGFontName(nil, fallback)];
+        CFRange range = CTRunGetStringRange(run);
+        NSString *part = [text substringWithRange:NSMakeRange(range.location, range.length)];
+        visit(width, CTLineGetOffsetForStringIndex(line, range.location, NULL),
+              korean ? fallback : face, [part dataUsingEncoding:NSUTF8StringEncoding]);
+    }
+    CFRelease(line);
+    return true;
+}
+
+double hg_os_label_width(uint64_t handle, double size, uint64_t face, const uint8_t *data, size_t length) {
+    HGCanvas *c = canvas(handle);
+    if (!c->ready || !data || !length || face >= sizeof(c->faces) || !(size >= 1 && size <= 256)) return 0;
+    if (length > 1048576) return DBL_MAX;
+    @autoreleasepool {
+        __block double required = 0;
+        if (captionRuns(size, face, data, length, ^(double lineWidth, double origin, uint64_t slot, NSData *part) {
+            double extent = origin + ui_metal_measure_text(c->renderer, part.bytes, part.length,
+                                                          size, c->faces[slot], NULL, 0);
+            // Centering uses the CoreText line width. Reserve a matching margin
+            // on both sides if the Metal face extends past that line.
+            required = MAX(required, lineWidth + 2 * MAX(0, extent - lineWidth));
+        })) return required;
+        return ui_metal_measure_text(c->renderer, data, length, size, c->faces[face], NULL, 0);
+    }
+}
+
 void hg_os_text(uint64_t handle, double x, double y, double width, double size, uint64_t rgb, double opacity,
                 bool body, bool center, uint64_t face, bool floating, const uint8_t *data, size_t length) {
-    if (!data || !length || length > MaxTextBytes || !(size >= 1 && size <= UINT16_MAX / 16.0)) return;
+    if (!data || !length || length > MaxTextBytes || !(size >= 1 && size <= UINT16_MAX / TextUnitsPerPoint)) return;
     if (face == 16 || face == 17) {
         HGCanvas *c = canvas(handle);
         if (!c->ready || width <= 0) return;
@@ -173,7 +235,7 @@ void hg_os_text(uint64_t handle, double x, double y, double width, double size, 
         uint32_t mask = [c->symbols preview:name selected:face == 17];
         if (mask && c->pictures.instances.length < 512 * sizeof(ImageInst)) {
             ImageInst title = {
-                .flags = floating ? 1u << UI_FLAG_DRAW_BAND_SHIFT : 0,
+                .flags = floating ? HGOverlayFlags(&c->overlay, HGImage) : 0,
                 .image = mask, .rect = {x, y - 14, 166, 20}, .clip = c->clip,
                 .uv = {0, 0, 1, 1}, .tint = {linear(rgb >> 16), linear(rgb >> 8), linear(rgb), (float)opacity}
             };
@@ -182,35 +244,11 @@ void hg_os_text(uint64_t handle, double x, double y, double width, double size, 
         }
         face -= 16;
     }
-    if (face == 0 || face == 1 || face == 12 || face == 14) {
-        size_t index = 0;
-        while (index < length && data[index] < 128) ++index;
-        if (index < length) {
-            NSString *text = [[NSString alloc] initWithBytes:data length:length encoding:NSUTF8StringEncoding];
-            if (!text) return;
-            NSDictionary *attrs = @{NSFontAttributeName: HGCaptionFont(size, face)};
-            NSAttributedString *value = [[NSAttributedString alloc] initWithString:text attributes:attrs];
-            CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)value);
-            if (!line) return;
-            NSUInteger fallback = face == 12 ? 7 : face == 0 ? 5 : 6;
-            double offset = center ? MAX(0, (width - CTLineGetTypographicBounds(line, NULL, NULL, NULL)) / 2) : 0;
-            for (id object in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
-                CTRunRef run = (__bridge CTRunRef)object;
-                NSDictionary *attributes = (__bridge NSDictionary *)CTRunGetAttributes(run);
-                NSFont *font = attributes[NSFontAttributeName];
-                BOOL korean = [font.fontName isEqualToString:HGFontName(nil, fallback)];
-                CFRange range = CTRunGetStringRange(run);
-                double left = offset + CTLineGetOffsetForStringIndex(line, range.location, NULL);
-                if (left >= width) continue;
-                NSString *part = [text substringWithRange:NSMakeRange(range.location, range.length)];
-                NSData *bytes = [part dataUsingEncoding:NSUTF8StringEncoding];
-                appendText(handle, x + left, y, width - left, size, rgb, opacity, body, false,
-                           korean ? fallback : face, floating, bytes.bytes, bytes.length);
-            }
-            CFRelease(line);
-            return;
-        }
-    }
+    if (captionRuns(size, face, data, length, ^(double lineWidth, double origin, uint64_t slot, NSData *part) {
+        double left = origin + (center ? MAX(0, (width - lineWidth) / 2) : 0);
+        if (left < width) appendText(handle, x + left, y, width - left, size, rgb, opacity, body, false,
+                                     slot, floating, part.bytes, part.length);
+    })) return;
     appendText(handle, x, y, width, size, rgb, opacity, body, center, face, floating, data, length);
 }
 
@@ -223,7 +261,7 @@ void hg_os_symbol(uint64_t handle, double x, double y, double side, uint64_t rgb
     uint32_t texture = [c->symbols textureFor:name];
     if (!texture) return;
     ImageInst instance = {
-        .flags = floating ? 1u << UI_FLAG_DRAW_BAND_SHIFT : 0,
+        .flags = floating ? HGOverlayFlags(&c->overlay, HGImage) : 0,
         .image = texture, .rect = {x, y, side, side}, .clip = c->clip,
         .uv = {0, 0, 1, 1}, .tint = {linear(rgb >> 16), linear(rgb >> 8), linear(rgb), (float)opacity}
     };
@@ -234,7 +272,8 @@ void hg_os_image(uint64_t handle, uint64_t document, uint64_t key, double x, dou
     HGCanvas *c = canvas(handle);
     if (!c->ready || w <= 0 || h <= 0) return;
     blood_f32x4 rect = {x, y, w, h};
-    [c->pictures appendDocument:document key:key rect:rect clip:c->clip opacity:opacity floating:floating];
+    uint32_t flags = floating ? HGOverlayFlags(&c->overlay, HGImage) : 0;
+    [c->pictures appendDocument:document key:key rect:rect clip:c->clip opacity:opacity flags:flags];
 }
 
 bool hg_os_present(uint64_t handle) {

@@ -1,0 +1,61 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum HoverAction { Enter, Leave, Focus, Blur, Dismiss }
+
+@derive(Copy, Eq)
+pub struct HoverState {
+    pub inside: bool = false
+    pub focused: bool = false
+    pub dismissed: bool = false
+}
+
+pub fn HoverState.visible(s: HoverState) -> bool { !s.dismissed && (s.inside || s.focused) }
+
+pub fn HoverState.apply(mut s: HoverState, action: HoverAction) {
+    match action {
+        .Enter => s.inside = true
+        .Leave => s.inside = false
+        .Focus => s.focused = true
+        .Blur => s.focused = false
+        .Dismiss => s.dismissed = true
+    }
+    if !s.inside && !s.focused { s.dismissed = false }
+}
+
+fn hover_target<Msg>(
+    mut v: ui.View<Msg>, label: str, state: HoverState, theme: Theme,
+    send: |HoverAction| -> Msg, move activate: Msg,
+) {
+    button(mut v, "trigger", label, .{ kind: .Ghost }, theme, move activate)
+    v.describe(if state.visible() { ui.EXPANDED } else { 0u8 }, "")
+    v.on_input_masked(ui.InputMask.focus_change()) { move ev =>
+        if ev.kind is .Focus { .Send(send(.Focus)) } else { .Send(send(.Blur)) }
+    }
+    if state.visible() { v.key(.Escape, ui.Mods {}, send(.Dismiss)) }
+}
+
+fn hover_region<Msg>(mut v: ui.View<Msg>, state: HoverState, send: |HoverAction| -> Msg) {
+    v.on_input_masked(ui.InputMask.of(.Move).with(.Leave)) { move ev =>
+        match move ev.kind {
+            .Move => if state.inside { .Take } else { .Send(send(.Enter)) }
+            .Leave => .Send(send(.Leave))
+            _ => .Pass
+        }
+    }
+}
+
+pub fn hover_card<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, label: str, state: HoverState, theme: Theme,
+    send: |HoverAction| -> Msg, move activate: Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    let layer_style = v.style(ui.Style { overlay: true })
+    let group = v.open_col(key, ui.Box { style: layer_style, align: .Center })
+    hover_target(mut v, label, state, theme, send, move activate)
+    if state.visible() {
+        let style = v.style(nested_panel_style(theme, theme.palette()))
+        v.col("card", ui.Box { style, gap: SPACE_SM }, body)
+    }
+    v.end(move group)
+    hover_region(mut v, state, send)
+}

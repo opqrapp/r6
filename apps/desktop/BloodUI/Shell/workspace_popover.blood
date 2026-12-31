@@ -8,6 +8,8 @@ priv struct WorkspaceForm {
     owner: u64 = 0
     document: u64 = 0
     space: u64 = 0
+    // The window organization the form was opened for. Zero without choices.
+    organization: u64 = 0
 }
 
 priv fn workspace_bounds(s: Shell, width: f64, height: f64) -> Box {
@@ -33,13 +35,7 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
         if arg_value(row.a) == s.target { label = row.title.clone(); break }
     }
     let choose = (s.workspace_form.owners.len() > 1 || s.target == 0) && !s.workspace_form.pending
-    raised_surface(mut f, picker, 7.0, if choose && over_control(f, picker) { control_wash(f) } else { RAISED })
-    caption(mut f, area(picker.x + 9.0, picker.y, picker.w - 36.0, picker.h),
-            label, 13.0, if s.target == 0 { SECONDARY } else { INK }, false, false)
-    if choose {
-        symbol(mut f, area(picker.x + picker.w - 25.0, picker.y, 22.0, picker.h), "chevron.up.chevron.down", 12.0, SECONDARY)
-        part(mut f, Hit { rect: picker, op: .WorkspaceOwner }, "조직 · $label", BUTTON, false, true)
-    }
+    picker_trigger(mut f, Hit { rect: picker, op: .WorkspaceOwner }, label, "조직 · $label", choose, s.target == 0)
     if !s.name_error.is_empty() {
         caption(mut f, area(x, r.y + 122.0, w, 22.0), s.name_error, 12.0,
                 SYNTAX_PAIR | (0xff6961u64 << 24) | 0xc43121, false, false)
@@ -54,8 +50,7 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
     if s.target != 0 && !s.query.trim().is_empty() {
         tool(mut f, save, "만들기", .Submit, .None, true)
     } else {
-        fill_shell(mut f, save, TAB_INACTIVE, 8.0)
-        dialog_label(mut f, save, "만들기", MUTED)
+        paint_button(mut f, save, "만들기", .Secondary, false, false)
         part(mut f, Hit { rect: save, op: .Submit }, "만들기", BUTTON, false, false)
     }
 }

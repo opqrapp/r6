@@ -4,6 +4,7 @@ namespace outline
 // Each window owns its presentation state. The committed layout, accessibility
 // ranges and IME candidate rectangle always describe the destination.
 priv struct EditorMotion {
+    scenes: Vec<ui.Scene<u64>> = []
     enabled: bool = false
     now: u64 = 0
     caret: CaretMotion = CaretMotion {}

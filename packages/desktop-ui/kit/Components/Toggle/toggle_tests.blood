@@ -1,0 +1,59 @@
+namespace deskui.toggle_tests
+
+@derive(Copy)
+enum Msg { Toggle }
+
+priv fn draw(spec: deskui.ToggleSpec, mut v: ui.View<Msg>) {
+    deskui.toggle(mut v, "pin", "고정", spec, .Dark, .Toggle)
+}
+
+priv fn update(mut s: deskui.ToggleSpec, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .Toggle => s.pressed = !s.pressed }
+    cmds
+}
+
+test "toggle reflects selected state even when subsequently disabled" {
+    let s = deskui.ToggleSpec { pressed: false }
+    let w = ui.Scene.open<Msg>(16, 260.0, 60.0)
+    let sh = ui.FakeShell {}
+    let id = ui.key("pin")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Activate { id }, draw, update)
+    assert s.pressed
+    s.disabled = true
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let assert .Some(locked) = w.a11y.node(id)
+    assert (locked.flags & ui.SELECTED) != 0u8
+    assert (locked.flags & ui.DISABLED) != 0u8
+    w.input_with(mut s, .Activate { id }, draw, update)
+    assert s.pressed
+}
+
+priv fn draw_figma(s: deskui.ToggleSpec, mut v: ui.View<Msg>) {
+    v.row("actions", ui.Box {}) { mut v =>
+        deskui.toggle(mut v, "pin", "고정", s, .Figma { dark: true }, .Toggle)
+    }
+}
+
+test "Figma toggle shows selection and preserves keyboard activation" {
+    let s = deskui.ToggleSpec { pressed: false }
+    let w = ui.Scene.open<Msg>(16, 260.0, 60.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let id = ui.key("actions").child("pin")
+    let theme = deskui.Theme.Figma { dark: true }
+    let p = theme.palette()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_figma)
+    let assert .Some(off) = w.slab.shown.find(id)
+    assert w.slab.shown.style[off].bg == .Some(p.bg)
+    w.input_with(mut s, .Focus { id }, draw_figma, update)
+    w.input_with(mut s, .Key { key: .Space }, draw_figma, update)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_figma)
+    let assert .Some(on) = w.slab.shown.find(id)
+    let face = w.slab.shown.style[on]
+    assert w.slab.shown.presented[on].h == 24.0 && face.bg == .Some(p.wash)
+    assert face.hover_bg != face.pressed_bg && face.color == .Some(p.accent)
+    let assert .Some(node) = w.a11y.node(id)
+    assert (node.flags & ui.SELECTED) != 0u8
+}

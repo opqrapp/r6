@@ -5,12 +5,12 @@ test "the preview menu shows only actions valid in the owning workspace" {
     let hit = Hit { op: .PreviewDocument, a: .Value(2), b: .Value(12), rect: area(0.0, 0.0, 200.0, 22.0) }
     let doc = space_item_menu(s, hit)
     assert doc[0].op == .PreviewDocument && doc[0].b == .Value(12) && doc[0].a == .Value(2)
-    assert doc.len() == 3 && doc[2].op == .SpaceRename
+    assert doc.len() == 5 && doc[2].op == .SpaceRename
     let root = space_item_menu(s, Hit { op: .SpaceHeader, a: .Value(12), b: .None, ..hit })
-    assert root.len() == 2 && root[0].op == .OpenSpace
+    assert root.len() == 4 && root[0].op == .OpenSpace
     assert root[1].op == .SpaceNewCollection && root[1].a == .None && root[1].b == .Value(12)
     let collection = space_item_menu(s, Hit { op: .PreviewCollection, a: .Value(1), ..hit })
-    assert collection.len() == 5 && collection[0].op == .SpaceNewDocument && collection[1].op == .SpaceImport
+    assert collection.len() == 7 && collection[0].op == .SpaceNewDocument && collection[1].op == .SpaceImport
     assert collection[0].a == .Value(1) && collection[0].b == .Value(12) && collection[1].a == .Value(1) && collection[1].b == .Value(12)
     assert collection[3].op == .SpaceRename && collection[4].op == .SpaceMove
     let file = space_item_menu(s, Hit { op: .PreviewFile, a: .Value(4), ..hit })
@@ -101,4 +101,45 @@ test "cancelling an inactive source keeps both editor tabs, Korean selection and
     assert !invalidate_transfer_preview(mut app.shell, 11)
     assert invalidate_transfer_preview(mut app.shell, 12)
     assert app.shell.spaceTree.selectedItems.is_empty() && app.shell.catalog.selected == 3
+}
+
+test "a changed access revision restarts only outdated disclosed previews in each window" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = space_drag_fixture()
+        app.shell.catalog.activeOrganization = 8
+        app.shell.catalog.organizationChoices = organization_choices()
+        preview_select(mut app.shell, 12, 3, 0)
+        let other = create_window(mut app)
+        assert other != 0 && show_window(mut app, other)
+        assert toggle_space(mut app.shell, 12)
+        install_space_preview(mut app.shell.spaceTree, 12, SpacePreview { pending: true })
+        let next = app.shell.catalog.clone()
+        next.accessRevision = 1
+        assert apply_catalog(mut app, std.json.encode(next), false, false, true)
+        let page = r#"{"entries":[{"id":3,"parent":0,"kind":1,"name":"새 목록"}]}"#
+        expect_store(.StartSpacePreview, 12, .Value(other), "")
+        reply_store(page)
+        assert poll_space_previews(mut app) && !poll_space_previews(mut app)
+        assert show_window(mut app, 0)
+        expect_store(.StartSpacePreview, 12, .None, "")
+        reply_store(page)
+        assert poll_space_previews(mut app) && !poll_space_previews(mut app)
+        assert space_open(app.shell, 12) && app.shell.spaceTree.selectedItems == [3]
+        assert StoreScript.finish() == 0
+
+        // Returning joins the other window's scope with a newer catalog.
+        let back = app.shell.catalog.clone()
+        back.accessRevision = 2
+        assert install_organization(mut app, organization_catalog(9, 13, 21))
+        assert install_organization(mut app, move back)
+        expect_store(.StartSpacePreview, 12, .None, "")
+        reply_store(page)
+        assert poll_space_previews(mut app) && app.shell.spaceTree.selectedItems == [3]
+        assert show_window(mut app, other) && app.shell.catalog.accessRevision == 2
+        expect_store(.StartSpacePreview, 12, .Value(other), "")
+        reply_store(page)
+        assert poll_space_previews(mut app) && !poll_space_previews(mut app)
+        assert StoreScript.finish() == 0
+    }
 }

@@ -1,0 +1,18 @@
+namespace deskui.collapsible_tests
+
+fn draw(s: bool, mut v: ui.View<bool>) {
+    deskui.collapsible(mut v, "files", "Files", s, .Dark, !s) { mut v =>
+        v.button("inner", "Open file", false)
+    }
+}
+
+test "deskui collapsible removes child controls from the accessibility tree while closed" {
+    let w = ui.Scene.open<bool>(32, 320.0, 200.0)
+    let sh = ui.FakeShell {}
+    let id = ui.key("files").child("content").child("inner")
+    let _ = w.step_with(false, mut sh, ui.OutlineText {}, draw)
+    assert w.a11y.node(id) is .None
+    let expanded = ui.Scene.open<bool>(32, 320.0, 200.0)
+    let _ = expanded.step_with(true, mut sh, ui.OutlineText {}, draw)
+    assert expanded.a11y.node(id) is .Some
+}

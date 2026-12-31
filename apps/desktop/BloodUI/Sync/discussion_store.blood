@@ -22,7 +22,7 @@ priv fn discussion_item(b: Backend, space: Workspace, handle: u64) -> Discussion
         db = space.personal_db
         rows = db_query(db, sql, [.Some(document.clone())])?
     }
-    if rows.is_empty() { fail invalid_entry() }
+    if rows.is_empty() || is_archived(db, document)? { fail invalid_entry() }
     let personal = db != space.db
     let log = comment_log(db)?
     if !log.document.is_empty() && log.document != document { fail invalid_entry() }

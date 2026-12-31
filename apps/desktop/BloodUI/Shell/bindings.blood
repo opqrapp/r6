@@ -206,22 +206,18 @@ priv fn assign_binding(mut s: Shell, binding: KeyBinding, reset: bool) -> bool {
     true
 }
 
+priv const SHORTCUT_RECOVERY_NOTICE: str = "일부 설정을 기본값으로 복구했습니다."
+
 priv fn key_command(mut s: Shell, op: CommandOp, index: u64) -> bool {
     s.recording = false
-    s.key_paused = false
     s.record_chord = false
     s.prefix = ""
-    s.key_hint = ""
+    if op != .Shortcuts || s.key_hint != SHORTCUT_RECOVERY_NOTICE { s.key_hint = "" }
     if op == .Shortcuts {
-        blur_field(mut s)
-        if !overlay_mode(s) { s.previous = s.sidebar }
-        s.cursor = 0
-        s.sidebar = 14
-        s.offset = 0
-        return true
+        return toggle_tool(mut s, SHORTCUT_TOOL, .ShowTool)
     }
-    if s.sidebar != 14 { return false }
-    if op == .CancelShortcut { return true }
+    if op == .CancelShortcut { return tool_visible(s, SHORTCUT_TOOL) }
+    if !tool_visible(s, SHORTCUT_TOOL) || s.key_revision != 0 { return false }
     if op == .ResetBindings { s.bindings.clear(); return true }
     let commands = palette_actions()
     if index >= commands.len() { return false }

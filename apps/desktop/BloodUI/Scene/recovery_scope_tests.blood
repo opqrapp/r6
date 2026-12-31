@@ -1,0 +1,118 @@
+namespace outline
+
+// Comparison copies R1 (store 41) and R2 (42) of organization 9 list no
+// explorer workspace, so their activeSpace is 0 like the organization's empty
+// window. Their store keys keep the three scopes apart and bind them (op 752).
+priv fn copy_catalog(store: u64, document: u64) -> Catalog {
+    let c = organization_catalog(9, 0, document)
+    c.workspace = "계획 (비교용 사본)"
+    c.recoverySpace = store
+    c
+}
+
+test "a comparison copy is a workspace of its own scope even without a document" {
+    let copy = copy_catalog(42, 0)
+    assert copy.activeSpace == 0 && copy.selected == 0 && copy.entries.is_empty()
+    assert !empty_organization(copy) && !no_workspace(copy) && scope_space(copy) == 42 && bound_space(copy) == 42
+    let held = placeholder_catalog(copy)
+    assert held.recoverySpace == 42 && held.activeSpace == 0 && same_scope(held, copy)
+    let vacant = organization_catalog(9, 0, 0)
+    assert empty_organization(vacant) && scope_space(vacant) == 0 && bound_space(vacant) == 0
+    assert !same_scope(copy, vacant) && !same_scope(copy, copy_catalog(41, 21))
+    // Another copy or the empty window binds again; another selection in the same copy does not.
+    assert rebinds(copy, 9, 41, 21) && rebinds(copy, 9, 0, 0) && rebinds(vacant, 9, 42, 0) && !rebinds(copy, 9, 42, 31)
+    let s = tree_shell_fixture()
+    s.catalog = copy.clone()
+    assert !organization_vacant(s)
+    s.catalog = vacant.clone()
+    assert organization_vacant(s)
+    // Without an organization every window shares one scope, as before.
+    copy.activeOrganization = 0
+    assert scope_space(copy) == 0
+}
+
+test "two comparison copies of one organization keep their own lists and bind their own store" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = organization_app()
+        assert install_organization(mut app, copy_catalog(41, 21))
+        app.writable = true
+        app.shell.favorites = [21]
+        app.shell.pins = [PanelRow { title: "R1", op: .OpenPin, a: .Value(21) }]
+        app.shell.closed = [21]
+        // A new window of R1 stays in R1 without a binding: the script lists no call.
+        let window = create_window(mut app)
+        assert window != 0 && enter_window(mut app, window) && app.shell.catalog.recoverySpace == 41
+        assert app.shell.favorites == [21] && scopes_consistent(app)
+        // It opens R2, which has no document: R2 starts with its own lists.
+        let r2 = copy_catalog(42, 0)
+        rescope_live(mut app, r2)
+        assert app.shell.favorites.is_empty() && app.shell.pins.is_empty() && app.shell.closed.is_empty()
+        app.shell.catalog = move r2
+        app.shell.pins = [PanelRow { title: "R2", op: .OpenPin, a: .Value(42) }]
+        app.writable = false
+        assert scope_index(app, 9, 41).is_some() && scopes_consistent(app)
+        // R1 binds its store and lists 21 as its own, so typing asks no op 60.
+        expect_store(.BindWindow, 9, .Value(41), "21")
+        reply_store("1")
+        assert enter_window(mut app, 0) && StoreScript.finish() == 0
+        assert app.shell.catalog.recoverySpace == 41 && app.shell.catalog.activeSpace == 0 && app.writable
+        assert !other_space(app.shell, 21) && !foreign_document(app, 21)
+        assert app.shell.favorites == [21] && app.shell.closed == [21]
+        assert app.shell.pins.len() == 1 && app.shell.pins[0].title == "R1"
+        let .Some(k) = scope_index(app, 9, 42) else { assert false; return }
+        assert app.scopes[k].pins.len() == 1 && app.scopes[k].pins[0].title == "R2" && app.scopes[k].favorites.is_empty()
+        // R2 without a selected document binds its store too, never the organization alone.
+        expect_store(.BindWindow, 9, .Value(42), "0")
+        reply_store("1")
+        assert enter_window(mut app, window) && StoreScript.finish() == 0
+        assert app.shell.catalog.recoverySpace == 42 && !no_workspace(app.shell.catalog) && app.writable
+        assert app.shell.pins.len() == 1 && app.shell.pins[0].title == "R2" && app.shell.favorites.is_empty()
+        assert scope_index(app, 9, 41).is_some() && scopes_consistent(app)
+        // R1's tab is saved by R1's window, never into R2's binding.
+        assert foreign_document(app, 21)
+    }
+}
+
+test "a comparison copy and the empty window of its organization keep their own lists and bindings" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = organization_app()
+        assert install_organization(mut app, copy_catalog(41, 21))
+        app.writable = true
+        app.shell.favorites = [21]
+        let window = create_window(mut app)
+        assert window != 0 && enter_window(mut app, window)
+        let vacant = organization_catalog(9, 0, 0)
+        rescope_live(mut app, vacant)
+        app.shell.catalog = move vacant
+        app.writable = false
+        assert app.shell.favorites.is_empty() && organization_vacant(app.shell) && scopes_consistent(app)
+        expect_store(.BindWindow, 9, .Value(41), "21")
+        reply_store("1")
+        assert enter_window(mut app, 0) && StoreScript.finish() == 0
+        assert app.shell.catalog.entries[0].id == 21 && app.shell.favorites == [21] && app.writable
+        assert !organization_vacant(app.shell)
+        expect_store(.BindWindow, 9, .None, "0")
+        reply_store("0")
+        assert enter_window(mut app, window) && StoreScript.finish() == 0
+        assert app.shell.catalog.entries.is_empty() && app.shell.favorites.is_empty() && !app.writable
+        assert organization_vacant(app.shell) && no_workspace(app.shell.catalog) && scopes_consistent(app)
+        assert foreign_document(app, 21)
+        // A layout kept in the copy asks op 753 for the organization's default, never the copy.
+        assert show_window(mut app, 0) && install_organization(mut app, organization_catalog(8, 11, 2))
+        assert preferred_space(app, 9) == 0
+    }
+}
+
+test "a relogin compares a comparison copy by the store key its binding used" {
+    let app = organization_app()
+    app.shell.catalog = copy_catalog(41, 21)
+    app.shell.unread_count = 3
+    settle_rebound(mut app, true, 41)
+    assert app.writable && app.shell.unread_count == 3
+    // The window came back in another copy without a document: its count waits for the next poll.
+    app.shell.catalog = copy_catalog(42, 0)
+    settle_rebound(mut app, true, 41)
+    assert app.writable && app.shell.unread_count == 0
+}

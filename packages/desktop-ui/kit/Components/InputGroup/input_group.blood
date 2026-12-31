@@ -1,0 +1,28 @@
+namespace deskui
+
+/// Prefix and suffix are outside the editable value. The trailing slot accepts actions.
+pub fn input_group<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, label: str, field: ui.TextField,
+    prefix: str, suffix: str, theme: Theme, send: |move ui.FieldChange| -> Msg,
+    trailing: |mut ui.View<Msg>| -> (),
+) {
+    let p = theme.palette()
+    let style = v.style(ui.Style {
+        radius: RADIUS_SM
+        pad: if theme.is_figma() { ui.Insets.xy(SPACE_SM, 0.0) } else { ui.Insets.xy(SPACE_SM, SPACE_XS) }
+        focus_for: v.scope_id().child(key).child("input")
+        ..field_surface(theme, p, field.read_only)
+    })
+    v.row(key, ui.Box { style, gap: SPACE_XS, align: .Center }, |mut v| {
+        let adornment = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR) })
+        if !prefix.is_empty() { v.text("prefix", prefix, adornment) }
+        let edit = v.style(ui.Style {
+            font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR), color: .Some(p.ink)
+            bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(SPACE_XS, if theme.is_figma() { 3.0 } else { SPACE_SM })
+        })
+        let h: ui.Sizing = .Fixed(theme.compact_height(34.0))
+        v.text_field("input", label, field, .{ style: edit, h }, |move change| send(move change))
+        if !suffix.is_empty() { v.text("suffix", suffix, adornment) }
+        trailing(mut v)
+    })
+}

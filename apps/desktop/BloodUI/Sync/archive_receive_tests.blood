@@ -1,0 +1,53 @@
+namespace outline
+
+// One poll may receive the other device's edit, archive and restore before
+// the old tab has reloaded. A matching ID must never authorize the old save.
+priv fn verify_archive_receive(failed: bool) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let db = test_sync_db()?
+    defer { assert sql_close(db) }
+    let owner = WorkspaceAccount { user: TEST_SYNC_ID, org: TEST_SYNC_DOC, local_only: false }
+    db_install_account(db, owner)?
+    let seed = sample_sync_operation()
+    seed.changes[0].rows = [sample_sync_row("이전 본문")]
+    receive_sync(db, event_for(seed, 1)?, SyncFiles {})?
+    let revision = db_revision(db, TEST_SYNC_DOC)?
+    let stale = SaveRequest { id: TEST_SYNC_DOC, revision, rows: db_rows(db, TEST_SYNC_DOC)? }
+    let log = comment_log(db)?
+    comment_schema(db)?
+    let record = CommentRecord { post: example_comment(), author: example_sender(), delivery: 1 }
+    comment_insert(db, log, record)?
+    if failed { reject_comment(db, log, TEST_COMMENT_ID)? }
+    let edit = sample_sync_operation()
+    edit.operation = uuid()
+    edit.seed = false
+    edit.changes[0].base = .Some(seed.operation.clone())
+    edit.changes[0].rows = [sample_sync_row("다른 기기에서 수정한 본문")]
+    receive_sync(db, event_for(edit, 2)?, SyncFiles {})?
+    let before = db_revision(db, TEST_SYNC_DOC)?
+    assert before > revision
+    let change = SyncChange { id: TEST_SYNC_DOC, kind: "removed", name: "", base: .Some(edit.operation.clone()),
+                              rows: [], removed: [] }
+    let remove = SyncOperation { archived: .Some(true), workspace: TEST_SYNC_DOC, operation: uuid(), seed: false, changes: [change], assets: [] }
+    receive_sync(db, event_for(remove, 3)?, SyncFiles {})?
+    assert pending_comment(db, log, false)?.is_none() && comment_snapshot(db)?.messages.is_empty()
+    let restore = edit.clone()
+    restore.operation = uuid()
+    restore.changes[0].base = .None
+    receive_sync(db, event_for(restore, 4)?, SyncFiles {})?
+    assert sync_cursor(db)? == 4 && db_revision(db, TEST_SYNC_DOC)? > before
+    let space = Workspace { id: TEST_SYNC_ID, db, name: "복원", root: "" }
+    assert (try db_save(space, stale)).is_err()
+    assert db_rows(db, TEST_SYNC_DOC)?[0].content[0].text == .Some("다른 기기에서 수정한 본문")
+    let thread = discussion_thread(db, log, TEST_COMMENT_ID)?
+    assert thread.state.delivery == COMMENT_FAILED && thread.records[0].post == example_comment()
+    retry_comments(db, log)?
+    assert pending_comment(db, log, true)? == .Some(example_comment())
+}
+
+test "archive pulls preserve failed comments and reject stale saves after one-poll restoration" {
+    provide { SQLite, Disk, RankEntropy } {
+        for failed in [false, true] {
+            if (try verify_archive_receive(failed)) is .Err(issue) { std.test.fail_msg(issue.message) }
+        }
+    }
+}

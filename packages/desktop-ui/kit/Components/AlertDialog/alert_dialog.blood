@@ -1,0 +1,29 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum AlertDecision { Cancel, Confirm }
+
+pub struct AlertPrompt {
+    pub title: str
+    pub description: str
+    pub confirm: str
+    pub cancel: str = "취소"
+    pub destructive: bool = false
+}
+
+pub fn alert_dialog<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, open: bool, prompt: AlertPrompt, theme: Theme,
+    decide: fn(AlertDecision) -> Msg,
+) {
+    modal(mut v, key, open, prompt.title, .Alert, theme, || decide(.Cancel)) { mut v =>
+        let desc = v.style(ui.Style {
+            color: .Some(theme.palette().muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
+        })
+        v.text_box("description", prompt.description, .Fill, .Hug, desc)
+        v.row("actions", ui.Box { justify: .End, gap: SPACE_SM }) { mut v =>
+            button(mut v, "cancel", prompt.cancel, .{}, theme, decide(.Cancel))
+            let kind: ui.kit.ButtonKind = if prompt.destructive { .Danger } else { .Primary }
+            button(mut v, "confirm", prompt.confirm, .{ kind }, theme, decide(.Confirm))
+        }
+    }
+}

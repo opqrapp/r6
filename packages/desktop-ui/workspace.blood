@@ -1,0 +1,4 @@
+Workspace {
+    members: ["kit", "gallery"]
+    toolchain: "0.0.27"
+}

@@ -1,0 +1,17 @@
+namespace deskui
+
+priv fn render_empty(_state: u64, mut v: ui.View<u64>) {
+    empty(mut v, "case", .{ title: "No files" }, .Light) { mut v =>
+        button(mut v, "add", "Add", .{}, .Light, 1u64)
+    }
+}
+
+test "deskui Empty keeps the recovery action without optional media or detail" {
+    let w = ui.Scene.open<u64>(32, 320.0, 220.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0u64, mut sh, ui.OutlineText {}, render_empty)
+    let root = ui.key("case")
+    assert w.slab.shown.find(root.child("icon")).is_none()
+    assert w.slab.shown.find(root.child("detail")).is_none()
+    assert w.a11y.speak(root.child("add")).contains("Add")
+}

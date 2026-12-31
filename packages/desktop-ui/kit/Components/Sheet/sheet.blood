@@ -1,0 +1,11 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum SheetSide { Left, Right, Top, Bottom }
+
+pub fn sheet<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, open: bool, title: str, side: SheetSide, theme: Theme,
+    close: || -> Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    modal(mut v, key, open, title, .Sheet { side }, theme, close, body)
+}

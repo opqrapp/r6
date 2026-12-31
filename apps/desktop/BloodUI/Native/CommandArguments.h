@@ -146,6 +146,7 @@ typedef NS_ENUM(uint64_t, HGSidebarTool) {
     HGToolSharing = 8,
     HGToolPublication = 9,
     HGToolWorkspace = 10,
+    HGToolShortcuts = 14,
     HGToolReaders = 17,
 };
 
@@ -155,6 +156,7 @@ typedef NS_ENUM(uint64_t, HGSettingOption) {
     HGSettingSmaller = 2,
     HGSettingLarger = 3,
     HGSettingMotion = 4,
+    HGSettingSidebarSide = 6,
     HGSettingReplacements = 9,
     HGSettingReplacementInput = 11,
     HGSettingReplacementOutput = 12,
@@ -223,11 +225,26 @@ typedef NS_ENUM(uint64_t, HGCreateMode) {
 };
 
 typedef NS_ENUM(uint64_t, HGShortcutOption) {
+    HGShortcutAll = 0,
+    HGShortcutUser = 1,
+    HGShortcutSelect = 2,
+    HGShortcutRecordSearch = 3,
+    HGShortcutSave = 12,
     HGShortcutResumeRecording = 13,
+    HGShortcutBody = 31,
+    HGShortcutGroup = 32,
+    HGAllShortcutGroups = 33,
+    HGAssignedShortcuts = 34,
 };
 
 typedef NS_ENUM(uint64_t, HGPanelVisibility) {
     HGPanelShow = 1,
+    HGPanelHide = 2,
+};
+
+typedef NS_ENUM(uint64_t, HGDockColumn) {
+    HGDockMain = 0,
+    HGDockOther = 1,
 };
 
 typedef NS_ENUM(uint64_t, HGArgument) {

@@ -18,6 +18,7 @@ priv const PRESS: u64 = 12
 priv const RAISED: u64 = 13
 priv const RIM: u64 = 14
 priv const KEYCAP: u64 = 15
+priv const CONTROL_MARK: u64 = SYNTAX_PAIR | 0xffffffffffff
 priv const ON_ACCENT: u64 = 16
 priv const SIDEBAR: u64 = 17
 priv const FOCUS: u64 = 18
@@ -53,6 +54,8 @@ priv const DARK_COLORS: [u64; 30] = [
 
 @derive(Copy)
 priv struct Theme {
+    style: deskui.ThemeStyle = .Figma
+    system_accent: u64 = 0x007aff
     mode: u64 = 0
     writing: bool = false
     changed: bool = false
@@ -100,24 +103,7 @@ priv fn toggle_writing(mut s: Shell) {
 }
 
 priv fn theme_rgb(s: Shell, role: u64) -> u64 {
-    let t = s.theme
-    // RowDrawing composites system green in sRGB. Compositing directly in
-    // the linear Metal target makes the same 32% wash much too bright.
-    if role == BRANCH_SELECTION {
-        let paper = if t.writing { 0x19211du64 } else { scene_rgb(CANVAS, s.night) }
-        return blend_rgb(paper, scene_rgb(role, s.night), 32)
-    }
-    if role == CANVAS && t.writing { return 0x19211d }
-    if t.contrast {
-        if role == BORDER || role == RIM || role == MUTED { return scene_rgb(SECONDARY, s.night) }
-        if role == SECONDARY { return scene_rgb(INK, s.night) }
-    }
-    if t.accent != 0 {
-        if role == ACCENT { return t.accent }
-        if role == PRIMARY { return t.action }
-        if role == FOCUS { return t.ring }
-    }
-    scene_rgb(role, s.night)
+    frame_rgb(frame_colors(s), role)
 }
 
 priv fn apply_environment(mut s: Shell, mode: u64, flags: u64, accent: u64) {
@@ -127,7 +113,10 @@ priv fn apply_environment(mut s: Shell, mode: u64, flags: u64, accent: u64) {
     let solid = (flags & 4) != 0
     let writing = (flags & 8) != 0
     s.night = writing || mode == 2 || (mode == 0 && system_dark)
-    let t = Theme { mode, writing, configured: true, system_dark, contrast, solid: solid || contrast }
+    let t = Theme {
+        style: s.theme.style, system_accent: accent,
+        mode, writing, configured: true, system_dark, contrast, solid: solid || contrast
+    }
     let base = scene_rgb(CANVAS, s.night)
     // Bound the brightness of yellow, graphite and custom system accents.
     let brightness = (accent >> 16) * 3 + ((accent >> 8) & 255) * 6 + (accent & 255)

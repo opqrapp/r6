@@ -1,0 +1,108 @@
+namespace outline
+
+// The window owns its scene. AppKit submits the committed frame in editor
+// paint order, so no intermediate GPU buffer or second paint projection.
+@derive(Copy)
+priv struct DesktopHost {}
+
+impl ui.engine.Backend for DesktopHost {
+    fn present(mut _host: DesktopHost, _d: ui.engine.Decl, _s: ui.engine.Shown,
+               _out: ui.engine.Projected, _kind: ui.engine.FrameKind) {}
+    fn access(mut _host: DesktopHost, _a: ui.engine.Access) {}
+    fn fullscreen(mut _host: DesktopHost) {}
+    fn projects_paint() -> bool { false }
+}
+
+priv struct DesktopContent {
+    commands: Vec<Draw>
+    parts: Vec<Part>
+    custom: bool
+    colors: FrameColors
+    theme: deskui.Theme
+    held: Option<ControlStop> = .None
+}
+
+// Keep a spring attached to its control when a preceding text run or icon
+// disappears. Only repeated instances of the same label share an ordinal.
+priv fn widget_scope(widget: ViewWidget) -> str {
+    match widget {
+        .Button => "button"
+        .Select => "select"
+        .Radio => "radio"
+        .Check => "check"
+        .Switch => "switch"
+        .Panel => "panel"
+        .Popover => "popover"
+        .Indicator => "indicator"
+        .Count => "badge"
+        .Keycap => "keycap"
+        .Plain => "media"
+    }
+}
+
+priv fn control_id(cmd: Draw) -> ui.Id {
+    let slot = ui.Id.root().child("dotbeam").child("widget").index(cmd.view_key)
+    match cmd.widget {
+        .Button => slot.child("button")
+        .Select => slot.child("select").child("field").child("trigger")
+        .Check => slot.child("check").child("action")
+        .Switch => slot.child("switch").child("action")
+        .Radio => slot.child("radio").index(cmd.view_key).child("content").child("action")
+        _ => ui.Id.none()
+    }
+}
+
+priv fn prepare_content(s: Shell, move commands: Vec<Draw>, move parts: Vec<Part>) -> DesktopContent {
+    let counts = Map.new<u64, u64>()
+    for cmd in mut commands {
+        if cmd.widget is .Plain { continue }
+        let name = ui.Id.root().child(widget_scope(cmd.widget))
+        // Updating the choice must not reset the trigger's release spring.
+        if !(cmd.widget is .Select) { name = name.child(cmd.text) }
+        if cmd.control is .Some((stop, _)) { name = name.index(stop.group) }
+        if cmd.widget is .Popover { group } { name = name.index(group) }
+        if cmd.widget is .Indicator { group } { name = name.index(group) }
+        let n = counts.lookup(name.bits) ?? 0
+        counts.insert(name.bits, n + 1)
+        cmd.view_key = name.index(n).bits
+    }
+    let held: Option<ControlStop> = if s.held is .Some(p) { .Some(stop_for(p)) } else { .None }
+    DesktopContent {
+        held, commands: move commands, parts: move parts, custom: !s.family.is_empty()
+        colors: frame_colors(s), theme: view_theme(s)
+    }
+}
+
+priv fn desktop_contact(content: DesktopContent, pointer: ControlPointer) -> Option<(ui.Id, f64)> {
+    if pointer.x < 0.0 || pointer.y < 0.0 { return .None }
+    let .Some(index) = action_at(content.parts, pointer.x, pointer.y) else { return .None }
+    let p: view Part = content.parts[index]
+    if pointer.down && content.held is .Some(stop) && !matches_part(p, stop) { return .None }
+    if pointer.target is .Some(hit) && (hit.op != p.op || hit.a != p.a || hit.b != p.b) { return .None }
+    for cmd in content.commands {
+        let .Some((stop, lift)) = cmd.control else { continue }
+        if !matches_part(p, stop) || !visible_request(cmd) { continue }
+        if cmd.widget is .Button { state: .Disabled } { continue }
+        return .Some((control_id(cmd), lift))
+    }
+    .None
+}
+
+priv fn step_desktop(mut scene: ui.Scene<u64>, mut content: DesktopContent, pointer: ControlPointer,
+                     width: f64, height: f64, now_ns: u64, pref: ui.MotionPref) {
+    scene.prefer(pref)
+    scene.now_ns = std.num.max(scene.now_ns, now_ns)
+    scene.slab.v.vw = width.to_f32()
+    scene.slab.v.vh = height.to_f32()
+    let (hover, lift) = desktop_contact(content, pointer) ?? (ui.Id.none(), 0.0)
+    scene.eph.pointer_x = pointer.x.to_f32()
+    // sync_press checks the trigger's own scene rect, before Metal applies
+    // the enclosing popover offset. Picking above uses the displayed point.
+    scene.eph.pointer_y = (pointer.y - lift).to_f32()
+    let _ = scene.eph.hover_to(hover)
+    let _ = scene.eph.press_to(if pointer.down { hover } else { ui.Id.none() })
+    content.theme.sync_press(mut scene)
+    scene.invalidate()
+    let host = DesktopHost {}
+    let _ = scene.step_with(content, mut host, ui.OutlineText {}, declare_desktop)
+}

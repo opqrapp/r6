@@ -1,0 +1,31 @@
+namespace deskui
+
+pub struct EmptySpec {
+    icon: str = ""
+    title: str
+    detail: str = ""
+}
+
+pub fn empty<Msg>(
+    mut v: ui.View<Msg>, key: str, spec: EmptySpec, theme: Theme,
+    actions: |mut ui.View<Msg>| -> (),
+) {
+    let p = theme.palette()
+    let style = v.style(ui.Style {
+        radius: RADIUS_MD, bg: .Some(p.bg), pad: ui.Insets.all(SPACE_XL)
+    })
+    v.col(key, ui.Box { style, gap: SPACE_SM, align: .Center }) { mut v =>
+        if !spec.icon.is_empty() {
+            v.system_symbol("icon", spec.icon, 34.0, 26.0, 1u8, .Color { color: p.muted })
+            v.decorative()
+        }
+        let head = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.aligned(TYPE_TITLE, ui.FACE_SEMIBOLD, .Center) })
+        v.text_box("title", spec.title, .Fill, .Hug, head)
+        v.describe_heading()
+        if !spec.detail.is_empty() {
+            let muted = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.aligned(TYPE_BODY, ui.FACE_REGULAR, .Center) })
+            v.text_box("detail", spec.detail, .Fill, .Hug, muted)
+        }
+        actions(mut v)
+    }
+}

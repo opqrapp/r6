@@ -1,0 +1,24 @@
+Package {
+    name: "gallery"
+    entry: "gallery.main"
+    ffi: .Some { value: Ffi {
+        symbols: [
+            "deskui_gallery_dark", "deskui_gallery_accent",
+            "deskui_gallery_reduce_motion", "deskui_gallery_reduce_transparency",
+        ]
+        macos: Link {
+            c_sources: ["Appearance/System.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit"]
+        }
+    } }
+    deps: [
+        Dep { name: "deskui", source: .Path { path: "../kit" } }
+        Dep {
+            name: "ui"
+            source: .Blood
+            allow_ffi: true
+            allow_callbacks: ["blood_ui_live_relayout_cb"]
+        }
+    ]
+}

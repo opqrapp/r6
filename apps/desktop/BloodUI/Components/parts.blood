@@ -24,11 +24,26 @@ priv struct Part {
     focused: bool = false
 }
 
-priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, enabled: bool) {
-    let r = hit.rect
+priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, available: bool) {
+    let r = Box { y: hit.rect.y + f.lift, ..hit.rect }
     if r.w <= 0.0 || r.h <= 0.0 { return }
-    if enabled { f.hits.push(hit.clone()) }
+    let enabled = available && !(f.block_shortcut_input && shortcut_needs_input(hit.op, hit.b))
+    let before = f.hits.len()
+    if enabled { f.hits.push(Hit { rect: r, ..hit }) }
     if name.is_empty() || f.parts.len() >= 1024 { return }
+    if f.parts.is_empty() { f.part_order.clear() }
+    f.part_order.push(PartPlacement { before, target_y: hit.rect.y })
+    // The visible caption can be truncated or empty. Associate the preceding
+    // kit control with its native action before either string is transformed.
+    if !f.draws.is_empty() {
+        let i = f.draws.len() - 1
+        let widget = f.draws[i].widget
+        if (widget is .Button || widget is .Select || widget is .Check || widget is .Radio || widget is .Switch) &&
+           f.draws[i].control.is_none() {
+            let stop = ControlStop { group: f.group, op: hit.op, a: hit.a, b: hit.b }
+            f.draws[i].control = .Some((stop, f.lift))
+        }
+    }
     f.parts.push(Part { group: f.group, role, label: name.clone(), op: hit.op, a: hit.a, b: hit.b,
                         x: r.x, y: r.y, w: r.w, h: r.h, enabled, selected })
 }
@@ -55,18 +70,8 @@ priv fn icon_label(icon: str, op: CommandOp, a: CommandArg) -> str {
 
 priv fn part_rect(p: Part) -> Box { area(p.x, p.y, p.w, p.h) }
 
-priv fn part_at(parts: Vec<Part>, x: f64, y: f64) -> Option<u64> {
-    let i = parts.len()
-    while i > 0 {
-        i -= 1
-        if within(part_rect(parts[i]), x, y) { return .Some(i) }
-    }
-    .None
-}
-
 priv fn visible_parts(app: Editor) -> str {
-    if !app.ready || app.locked { return std.json.encode(entry_frame(app).parts) }
+    if !app.ready || app.locked { return action_json(entry_frame(app)) }
     if app.switching { return "[]" }
-    let frame = interactive_frame(app)
-    std.json.encode(frame.parts)
+    action_json(interactive_frame(app))
 }

@@ -1,0 +1,10 @@
+namespace deskui
+
+test "deskui carousel refuses out of range slides at either end" {
+    assert carousel_step(0, 0, .Next) is .None
+    assert carousel_step(0, 2, .Previous) is .None
+    assert carousel_step(0, 2, .Next) == .Some(1)
+    assert carousel_step(1, 2, .Previous) == .Some(0)
+    assert carousel_step(1, 2, .Next) is .None
+    assert carousel_step(u64.MAX, u64.MAX, .Next) is .None
+}

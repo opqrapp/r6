@@ -7,7 +7,7 @@ priv fn hidden_bullet(app: Editor, x: f64, y: f64) -> u64 {
     let line: view Fragment = app.layout.lines[fragment_at_y(app.layout, py)]
     if !line.first || line.row.hidden_children == 0 { return 0 }
     let rect = area(line.gutter.left - 27.0, line.y + line.h * 0.5 - 9.0, 18.0, 18.0)
-    if contains_point(rect, x - app.bounds.x, py) { line.row.id } else { 0 }
+    if view_contains(rect, x - app.bounds.x, py) { line.row.id } else { 0 }
 }
 
 priv fn hidden_label(count: u64) -> str { "완료 항목 ${count}개 숨김" }

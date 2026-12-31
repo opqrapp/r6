@@ -1,0 +1,59 @@
+namespace deskui
+
+priv fn button_colors(p: Palette, kind: ui.kit.ButtonKind, theme: Theme) -> (ui.Color, ui.Color, ui.Color) {
+    // Slab applies hover, press and disabled opacity over this resting face.
+    let shape: ButtonKind = match kind {
+        .Primary => .Primary
+        .Secondary => .Secondary
+        .Ghost => .Ghost
+        .Danger => return (p.surface, p.danger, p.danger.with_alpha(0.45))
+    }
+    let face = button_face(theme.style(), shape, .Idle, false)
+    let ink = if kind is .Ghost { p.ink } else { theme.tone(p, face.ink) }
+    (theme.tone(p, face.fill), ink, theme.tone(p, face.edge))
+}
+
+pub fn button<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str,
+    spec: ui.kit.ButtonStyle, theme: Theme, move msg: Msg, max_height: Option<f32> = .None,
+) {
+    let p = theme.palette()
+    let (bg, fg, border) = button_colors(p, spec.kind, theme)
+    let metrics = theme.button_metrics(spec.size)
+    let width: ui.Sizing = if spec.fill { .Fill } else { .Hug }
+    let height: ui.Sizing = .Fixed(std.f32.min(metrics.h, max_height ?? metrics.h))
+    let font = ui.Font.aligned(metrics.font_pt, theme.control_face(), .Center)
+    let shadow = if spec.kind is .Ghost { ui.Style {} } else { theme.control_shadow() }
+    let base = ui.Style {
+        bg: .Some(bg)
+        border: .Some(border)
+        border_w: if border.a > 0.0 { 1.0 } else { 0.0 }
+        radius: spec.radius
+        pad: metrics.pad
+        ..shadow
+    }
+    if spec.disabled {
+        let _ = move msg
+        let style = v.style(ui.Style { opacity: 0.45, ..base })
+        v.row(key, ui.Box { style, w: width, h: height, align: .Center }) { mut v =>
+            v.describe(ui.DISABLED, "")
+            v.describe_label(label)
+            let text = v.style(ui.Style { font, color: .Some(fg) })
+            v.text_box("label", label, width, .Hug, text)
+            v.decorative()
+        }
+        return
+    }
+    let tint = if theme.is_figma() { p.ink } else if spec.kind is .Primary { p.on_accent } else { p.accent }
+    let fill = if spec.kind is .Ghost { p.surface } else { bg }
+    let face = ui.Style {
+        font
+        color: .Some(fg)
+        hover_bg: .Some(ui.Color.over_srgb(fill, tint, 0.05))
+        pressed_bg: .Some(ui.Color.over_srgb(fill, tint, if theme.is_figma() { 0.13 } else { 0.10 }))
+        focus_for: v.scope_id().child(key)
+        ..base
+    }
+    let style = v.style(control_surface(mut v, key, theme, face))
+    v.button_box(key, label, width, height, style, move msg)
+}

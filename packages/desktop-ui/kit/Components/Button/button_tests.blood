@@ -1,0 +1,88 @@
+namespace deskui.button_tests
+
+@derive(Copy)
+enum Msg { Enabled, Disabled }
+@derive(Copy)
+struct Model { enabled: bool = false, disabled: bool = false }
+
+priv fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.col("actions", ui.Box {}) { mut v =>
+        deskui.button(mut v, "save", "Save", .{ kind: .Primary }, .Light, .Enabled)
+        deskui.button(mut v, "lock", "Locked", .{ disabled: true }, .Light, .Disabled)
+    }
+}
+
+priv fn update(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Enabled => s.enabled = true
+        .Disabled => s.disabled = true
+    }
+    cmds
+}
+
+test "deskui controls disabled button cannot dispatch" {
+    let app = Model {}
+    let w = ui.Scene.open<Msg>(16, 250.0, 100.0)
+    let sh = ui.Window.headless(.Light)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+    let locked = ui.key("actions").child("lock")
+    let .Some(node) = w.a11y.node(locked) else { assert false; return }
+    assert (node.flags & ui.DISABLED) != 0u8 && node.label_len == 6
+    w.input_with(mut app, .Activate { id: locked }, draw, update)
+    w.input_with(mut app, .Activate { id: ui.key("actions").child("save") }, draw, update)
+    assert app.enabled && !app.disabled
+}
+
+priv fn draw_sizes(theme: deskui.Theme, mut v: ui.View<Msg>) {
+    v.col("sizes", ui.Box {}) { mut v =>
+        deskui.button(mut v, "small", "작게", .{ size: .Sm }, theme, .Enabled)
+        deskui.button(mut v, "normal", "저장", .{ kind: .Primary }, theme, .Enabled)
+        deskui.button(mut v, "large", "크게", .{ size: .Lg, disabled: true }, theme, .Disabled)
+    }
+}
+
+test "mac buttons use compact heights and standard buttons keep kit sizing" {
+    let w = ui.Scene.open<Msg>(32, 250.0, 150.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    for theme in [deskui.Theme.Light, deskui.Theme.Dark,
+        deskui.Theme.MacOS { dark: false, accent: 0x007aff },
+        deskui.Theme.MacOS { dark: true, accent: 0x007aff }] {
+        w.invalidate()
+        let _ = w.step_with(theme, mut sh, ui.OutlineText {}, draw_sizes)
+        let sizes = ui.key("sizes")
+        let assert .Some(sm) = w.slab.shown.find(sizes.child("small"))
+        let assert .Some(md) = w.slab.shown.find(sizes.child("normal"))
+        let assert .Some(lg) = w.slab.shown.find(sizes.child("large"))
+        assert w.slab.shown.presented[sm].h == (if theme.is_mac() { 22.0 } else { 26.0 })
+        assert w.slab.shown.presented[md].h == (if theme.is_mac() { 26.0 } else { 32.0 })
+        assert w.slab.shown.presented[lg].h == (if theme.is_mac() { 32.0 } else { 40.0 })
+        let assert .Some(node) = w.a11y.node(sizes.child("large"))
+        assert (node.flags & ui.DISABLED) != 0u8
+    }
+}
+
+test "Figma buttons keep flat neutral and primary faces at compact heights" {
+    let w = ui.Scene.open<Msg>(32, 250.0, 150.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    for dark in [false, true] {
+        let theme = deskui.Theme.Figma { dark }
+        let p = theme.palette()
+        w.invalidate()
+        let _ = w.step_with(theme, mut sh, ui.OutlineText {}, draw_sizes)
+        let sizes = ui.key("sizes")
+        let assert .Some(sm) = w.slab.shown.find(sizes.child("small"))
+        let assert .Some(md) = w.slab.shown.find(sizes.child("normal"))
+        let assert .Some(lg) = w.slab.shown.find(sizes.child("large"))
+        assert w.slab.shown.presented[sm].h == 20.0
+        assert w.slab.shown.presented[md].h == 24.0
+        assert w.slab.shown.presented[lg].h == 32.0
+        let secondary = w.slab.shown.style[sm]
+        assert secondary.bg == .Some(p.bg) && secondary.border_w == 0.0
+        assert secondary.hover_bg != secondary.bg && secondary.pressed_bg != secondary.hover_bg
+        let primary = w.slab.shown.style[md]
+        assert primary.bg == .Some(p.accent) && primary.color == .Some(p.on_accent)
+        assert primary.shadow_alpha == 0.0 && primary.gradient is .None
+    }
+}

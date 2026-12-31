@@ -1,0 +1,9 @@
+namespace deskui
+
+/// A navigation strip additionally opens on hover and closes when leaving the strip and its links.
+pub fn navigation_menu<Msg>(
+    mut v: ui.View<Msg>, key: str, groups: [SelectItem], group: Option<u64>,
+    links: [SelectItem], state: SelectState, theme: Theme, send: |BarAction| -> Msg,
+) {
+    menu_strip(mut v, key, groups, group, links, state, theme, .Navigation, send)
+}

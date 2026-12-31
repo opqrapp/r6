@@ -1,0 +1,75 @@
+namespace deskui
+
+@derive(Copy)
+struct LinearRGB { r: f32, g: f32, b: f32 }
+
+priv fn linear_channel(byte: u32) -> f32 {
+    let s = (byte & 255).to_f32() / 255.0
+    if s <= 0.04045 { s / 12.92 } else { std.f32.pow((s + 0.055) / 1.055, 2.4) }
+}
+
+priv fn linear(rgb: u32) -> LinearRGB {
+    LinearRGB { r: linear_channel(rgb >> 16), g: linear_channel(rgb >> 8), b: linear_channel(rgb) }
+}
+
+priv fn srgb_channel(x: f32) -> u32 {
+    let s = if x <= 0.0031308 { 12.92 * x } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 }
+    (255.0 * s + 0.5).to_u32()
+}
+
+priv fn packed(rgb: LinearRGB) -> u32 {
+    (srgb_channel(rgb.r) << 16) | (srgb_channel(rgb.g) << 8) | srgb_channel(rgb.b)
+}
+
+priv fn tint(base: LinearRGB, color: LinearRGB, amount: f32) -> LinearRGB {
+    LinearRGB {
+        r: base.r + (color.r - base.r) * amount
+        g: base.g + (color.g - base.g) * amount
+        b: base.b + (color.b - base.b) * amount
+    }
+}
+
+// Accent is both text on tinted rows and a fill behind a label. Preserve the
+// system hue where possible, including graphite and very bright accent colors.
+priv fn mac_accent(color: LinearRGB, dark: bool) -> LinearRGB {
+    let y = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+    if dark && y < 0.38 {
+        return tint(color, LinearRGB { r: 1.0, g: 1.0, b: 1.0 }, (0.38 - y) / (1.0 - y))
+    }
+    if !dark && y > 0.14 {
+        return tint(LinearRGB { r: 0.0, g: 0.0, b: 0.0 }, color, 0.14 / y)
+    }
+    color
+}
+
+/// Linear renderers can tint the system color without rounding it to sRGB first.
+fn mac_tints(dark: bool, system: LinearRGB, base: LinearRGB) -> (LinearRGB, LinearRGB) {
+    let accent = mac_accent(system, dark)
+    (accent, tint(base, accent, if dark { 0.075 } else { 0.13 }))
+}
+
+priv fn mac_palette(dark: bool, system: u32) -> PackedPalette {
+    let p = mac_base(dark, system)
+    let (accent, wash) = mac_tints(dark, linear(p.accent), linear(p.wash))
+    PackedPalette { accent: packed(accent), wash: packed(wash), ..p }
+}
+
+/// Before tinting, accent holds the system color and wash holds the underlying surface.
+fn mac_base(dark: bool, system: u32) -> PackedPalette {
+    let bg: u32 = if dark { 0x1e1e1e } else { 0xf2f2f7 }
+    let surface: u32 = if dark { 0x2c2c2e } else { 0xffffff }
+    PackedPalette {
+        bg
+        surface
+        ink: if dark { 0xf5f5f7 } else { 0x1d1d1f }
+        muted: if dark { 0xb9b9bf } else { 0x606066 }
+        border: if dark { 0x48484a } else { 0xd1d1d6 }
+        accent: system
+        wash: if dark { bg } else { surface }
+        on_accent: if dark { 0x101014 } else { 0xffffff }
+        control_mark: 0xffffff
+        danger: if dark { 0xff928c } else { 0xbc2821 }
+        ok: if dark { 0x76da86 } else { 0x167339 }
+        warn: if dark { 0xffc165 } else { 0x915000 }
+    }
+}

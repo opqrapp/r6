@@ -10,6 +10,8 @@ priv fn release_spaces(mut b: Backend) needs { SQLite, Disk } {
     b.spaces = []
     b.active = 0
     b.selected = 0
+    b.organization = ""
+    b.parked_spaces = Set.new<u64>()
     b.documents = Map.new<u64, DesktopDocument>()
     b.editing = Set.new<u64>()
     b.handles = Map.new<str, u64>()
@@ -40,23 +42,44 @@ priv fn rebuild_choices(mut b: Backend) needs { Disk, SQLite } fails { Issue } {
         }
     }
     for old in b.spaces {
-        if old.recovery {
+        // Only existing windows keep their bindings while the list is unavailable.
+        if b.library.pending_roles.contains(old.org) && !b.library.denied.contains(old.remote) {
+            assert !old.writable && !old.organize
             fresh.push(old.clone())
+            let _ = retained.insert(old.key)
+            continue
+        }
+        // A comparison copy stays only while its remote may be opened (forfeit_lost_spaces closed it otherwise).
+        // It takes the latest role, so a guest made a viewer no longer writes it.
+        if old.recovery && recovery_copy(b.library, b.profile, old) is .Some(copy) {
+            let kept = old.clone()
+            apply_grant(mut kept, copy.access)
+            assert kept.key == old.key && kept.grant == old.grant
+            fresh.push(move kept)
             let _ = retained.insert(old.key)
         }
         if retained.contains(old.key) { continue }
+        // forfeit_lost_spaces already closed this account's lost copies. A store still
+        // open here belongs to another account or moved under another key.
         if old.key == b.active { fail account_authentication() }
         for handle in b.documents.keys_view() {
             if space_for(b, handle) == old.key { fail account_authentication() }
         }
     }
-    for old in b.spaces { if !retained.contains(old.key) { release_choice(old) } }
+    let dropped = Vec.new<u64>()
+    for old in b.spaces {
+        if retained.contains(old.key) { continue }
+        release_choice(old)
+        dropped.push(old.key)
+    }
+    for key in dropped { let _ = b.parked_spaces.remove(key) }
     b.spaces = move fresh
     b.changed = true
 }
 
 priv fn open_cached_space(mut b: Backend, key: u64) -> Workspace needs { SQLite, Disk, RankEntropy } fails { Issue } {
     let index = space_index(b, key)?
+    if b.library.pending_roles.contains(b.spaces[index].org) { fail pending_role_issue() }
     if !b.spaces[index].server.is_empty() {
         if b.library.denied.contains(b.spaces[index].remote) { fail account_authentication() }
         open_choice(b.library.app, b.api, mut b.spaces[index])?
@@ -87,21 +110,21 @@ priv fn pause_key(space: Workspace) -> str needs { Disk } fails { Issue } {
     "r6.sync.paused.$digest"
 }
 
-priv fn activate_choice(mut b: Backend, key: u64)
+// A tab followed into another workspace of the organization (op 60) keeps the
+// organization request a window still polls. That window collects it in its own
+// binding, where it answers or fails its origin check (organization_current).
+priv fn activate_choice(mut b: Backend, key: u64, follow: bool = false)
     needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
     let next = open_cached_space(mut b, key)?
-    if b.active != 0 && b.active != key {
-        let previous = space_index(b, b.active)?
-        b.spaces[previous].selection = b.selected
-        let retained = for id in b.documents.keys_view() { if space_for(b, id) == b.active { break true } } else { false }
-        if !retained { let prior = b.active; sync_stop(mut b, prior) }
-    }
-    reset_search(mut b)
-    reset_backend_previews(mut b)
+    leave_active_space(mut b, key)?
+    // Searches and previews belong to windows. Stale ones fail their origin check.
     private_stop(mut b)
     discussion_stop(mut b)
-    organization_cancel(mut b)
+    if follow || b.auth.remote.writing { transfer_cancel(mut b) } else { organization_cancel(mut b) }
     b.active = key
+    // Active is never parked; a workspace left by an ordinary open is released by op 19.
+    let _ = b.parked_spaces.remove(key)
+    b.organization = next.org.clone()
     b.selected = next.selection
     if b.selected == 0 {
         let saved = setting_read(b.suite, "r6.document.${next.id}")
@@ -120,6 +143,8 @@ priv fn activate_choice(mut b: Backend, key: u64)
 
 priv fn account_jump(mut b: Backend, key: u64, doc: str, row: str) -> PanelState
     needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
+    // A document link never moves the window into another organization.
+    org_check(b, b.spaces[space_index(b, key)?])?
     let space = open_cached_space(mut b, key)?
     let .Some(item) = workspace_index(db_entries(space.db)?).lookup(doc) else { fail invalid_entry() }
     if item.kind != "document" || (!space.grant.is_empty() && space.grant != doc) { fail invalid_entry() }

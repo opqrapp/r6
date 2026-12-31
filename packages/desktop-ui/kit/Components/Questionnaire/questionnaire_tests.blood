@@ -1,0 +1,21 @@
+namespace deskui.questionnaire_tests
+
+test "questionnaire rechecks answers and distinguishes skipping from required text" {
+    let s = deskui.QuestionnaireState { questions: [
+        deskui.Question { title: "첫 질문", items: [deskui.SelectItem { key: 9, label: "집" }], allow_text: true },
+        deskui.Question { title: "둘째", optional: true, allow_text: true },
+    ] }
+    let _ = s.apply(.Skip)
+    let _ = s.apply(.Next)
+    assert s.index == 0 && s.invalid
+    let _ = s.apply(.Pick { key: 9 })
+    let _ = s.apply(.Next)
+    assert s.index == 1 && !s.complete
+    let _ = s.apply(.Previous)
+    assert s.questions[0].picks.has(9)
+    let _ = s.apply(.Edit { change: .{ operation: .Commit, selection: .{}, text: "카페" } })
+    assert s.questions[0].picks.keys.is_empty() && s.questions[0].answered()
+    let _ = s.apply(.Next)
+    let _ = s.apply(.Skip)
+    assert s.complete && s.questions[1].skipped && s.questions[0].text.value == "카페"
+}

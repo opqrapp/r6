@@ -1,0 +1,133 @@
+namespace outline
+
+// The scene and native sheet carry short-lived keys. Storage identifiers and
+// server tokens never come back from a menu or a user-editable field.
+@derive(std.Json)
+priv struct ArchiveRequest {
+    action: str
+    window: u64 = 0
+    space: u64 = 0
+    entry: u64 = 0
+    keys: Vec<u64> = []
+    word: str = ""
+    name: str = ""
+    parent: str = ""
+}
+
+@derive(std.Json)
+priv struct ArchiveItem {
+    key: u64
+    scope: u64
+    group: str
+    name: str
+    kind: str
+    count: u64
+    restoreCount: u64
+    nested: u64 = 0
+    shared: u64 = 0
+    detail: str
+    canPurge: bool = true
+}
+
+@derive(std.Json)
+priv struct ArchiveScope {
+    scope: u64
+    group: str
+}
+
+@derive(std.Json)
+priv struct ArchiveResult {
+    scopes: Vec<ArchiveScope> = []
+    items: Vec<ArchiveItem> = []
+    removed: Vec<u64> = []
+    switched: bool = false
+    refreshAccess: bool = false
+    message: str = ""
+    recheck: bool = false
+    locked: bool = false
+}
+
+@derive(std.Json, Eq)
+priv struct ArchiveRecord {
+    workspace: str
+    id: str
+    kind: str
+    name: str
+    org: str
+    token: str
+    count: u64
+    detail: str
+    parent: str
+    restoreCount: u64 = 0
+    nested: u64 = 0
+    shared: u64 = 0
+}
+
+@derive(Copy, Eq)
+priv enum ArchiveAction { List, Preview, Archive, Restore, Purge }
+
+priv fn archive_action(value: str) -> ArchiveAction fails { Issue } {
+    match value {
+        "list" => .List
+        "preview" => .Preview
+        "archive" => .Archive
+        "restore" => .Restore
+        "purge" => .Purge
+        _ => fail invalid_entry()
+    }
+}
+
+priv struct ArchiveTarget {
+    record: ArchiveRecord
+    personal: bool
+    user: str
+    active: bool
+    available: bool = true
+    space: u64
+    snapshot: str = ""
+    remote: Option<AccountWorkspace> = .None
+}
+
+priv struct ArchiveSession {
+    window: u64 = 0
+    organization: str = ""
+    revision: u64 = 0
+    targets: Map<u64, ArchiveTarget> = Map.new<u64, ArchiveTarget>()
+    pending: Option<ArchiveRequest> = .None
+    completed: u64 = 0
+    stagedPersonal: bool = false
+    stopped: u64 = 0
+    original: Option<WorkspaceEntry> = .None
+    result: ArchiveResult = ArchiveResult {}
+}
+
+// Mutations are always scoped to exactly one selection that was reviewed.
+// In particular an empty list must never mean "everything".
+priv fn checked_archive_targets(session: ArchiveSession, request: ArchiveRequest, user: str)
+    -> Vec<ArchiveTarget> fails { Issue } {
+    let action = archive_action(request.action)?
+    if request.keys.is_empty() || (action != .Purge && request.keys.len() != 1) ||
+       (action != .Restore && (!request.name.is_empty() || !request.parent.is_empty())) ||
+       request.space != 0 || request.entry != 0 { fail invalid_entry() }
+    let seen = Set.new<u64>()
+    let result = Vec.new<ArchiveTarget>()
+    let word = ""
+    for key in request.keys {
+        let .Some(target) = session.targets.lookup(key) else { fail revision_conflict() }
+        if !target.available || !seen.insert(key) || target.user != user || target.active != (action == .Archive) {
+            fail revision_conflict()
+        }
+        if !result.is_empty() && (target.personal != result[0].personal ||
+            (!target.personal && target.record.org != result[0].record.org)) { fail invalid_entry() }
+        let space = target.record.kind == "workspace"
+        match action {
+            .Archive => if space { word = "아카이브" }
+            .Restore => if space { word = "복원" }
+            .Purge => if space || target.record.count > 1 || request.keys.len() > 1 { word = "영구 삭제" }
+            _ => fail invalid_entry()
+        }
+        result.push(move target)
+    }
+    if !word.is_empty() && request.word.trim() != word { fail Issue { message: "확인하려면 ‘$word’ 입력이 필요합니다." } }
+    result
+}

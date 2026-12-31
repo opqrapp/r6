@@ -1,0 +1,74 @@
+namespace gallery
+
+extern service AppearanceHost {
+    fn reduce_motion() -> u32 = "deskui_gallery_reduce_motion"
+    fn reduce_transparency() -> u32 = "deskui_gallery_reduce_transparency"
+    fn system_dark() -> u32 = "deskui_gallery_dark"
+    fn accent(dark: u32) -> u32 = "deskui_gallery_accent"
+}
+
+fn read_system(settings: deskui.ThemeSettings) -> deskui.SystemAppearance needs { AppearanceHost } {
+    let system = deskui.SystemAppearance {
+        dark: AppearanceHost.system_dark() == 1u32
+        reduce_motion: AppearanceHost.reduce_motion() == 1u32
+        reduce_transparency: AppearanceHost.reduce_transparency() == 1u32
+    }
+    let dark = settings.resolve(system).is_dark()
+    system.accent = AppearanceHost.accent(if dark { 1u32 } else { 0u32 })
+    system
+}
+
+fn refresh_system(mut s: State, system: deskui.SystemAppearance) -> bool {
+    let before = s.settings.resolve(s.system)
+    s.system = system
+    let next = s.settings.resolve(system)
+    if before == next { return false }
+    s.theme = next
+    true
+}
+
+// The event callback borrows the window, so apply window.set_theme between
+// batches. Poll AppKit at most twice a second unless the user changes mode.
+fn run_gallery(
+    mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
+) -> u8 needs { ui.WindowHost, AppearanceHost } {
+    let host = window.host_handle()
+    let empty = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    let events = std.buf.filled<ui.engine.HostEvent>(32, empty)
+    let sampled = ui.WindowHost.now_ns()
+    let mode = state.settings.appearance
+    let dark = state.theme.is_dark()
+    let active = false
+    state.display.reduce_motion = state.system.reduce_motion
+    scene.prefer(state.system.motion_preference())
+    loop {
+        let now = ui.WindowHost.now_ns()
+        if mode != state.settings.appearance || (now >= sampled && now - sampled >= 500_000_000) {
+            mode = state.settings.appearance
+            sampled = now
+            let system = read_system(state.settings)
+            if system.reduce_motion != state.system.reduce_motion {
+                scene.prefer(system.motion_preference())
+                let change = DisplayMsg.ReduceMotion { enabled: system.reduce_motion }
+                ui.dispatch_with(mut scene, mut state, .Display { action: change }, draw, on)
+            }
+            if refresh_system(mut state, system) { scene.invalidate() }
+        }
+        if dark != state.theme.is_dark() {
+            dark = state.theme.is_dark()
+            if !window.set_theme(if dark { .Dark } else { .Light }) { return 3 }
+        }
+        state.theme.sync_press(mut scene)
+        let kind = scene.step_host_with(state, mut window, draw)
+        let next = scene.wants_frame()
+        if !(kind is .Idle) || window.has_pending_submit() || active != next {
+            let _ = window.present(mut scene, kind, next)
+            active = next
+        }
+        let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
+        let alive = window.poll_inputs_with(16, mut into, mut scene, mut state,
+            ui.OutlineText {}, draw, |mut s, move msg, move cmds| on_host(mut s, move msg, move cmds, host))
+        if !alive { break }
+    }
+    0
+}

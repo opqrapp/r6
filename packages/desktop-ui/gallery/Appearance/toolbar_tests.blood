@@ -1,0 +1,119 @@
+namespace gallery
+
+test "gallery mode and style selectors work independently and preserve inputs" {
+    let s = State { page: .Input }
+    s.search.set("Input")
+    s.field.set("메모 🍐")
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let mode = toolbar().child("mode").child("options")
+    let style = toolbar().child("style").child("options")
+    let mac = style.child("macOS")
+    click(mut w, mut s, mut sh, mac)
+    assert s.theme.is_mac() && !s.theme.is_dark()
+    let assert .Some(selected) = w.a11y.node(mac)
+    assert (selected.flags & ui.CHECKED) != 0u8
+    assert w.focused() == mac
+    click(mut w, mut s, mut sh, mode.child("라이트"))
+    assert s.settings.appearance == .Light
+    w.input_with(mut s, .Key { key: .Right }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.theme.is_mac() && s.theme.is_dark() && w.focused() == mode.child("다크")
+    click(mut w, mut s, mut sh, style.child("기본"))
+    assert s.theme == .Dark && s.settings.appearance == .Dark
+    click(mut w, mut s, mut sh, mode.child("시스템"))
+    assert s.settings.appearance == .System && s.theme == .Light
+    assert s.page == .Input && s.search.value == "Input" && s.field.value == "메모 🍐"
+}
+
+test "UI3 is reachable by pointer and arrow keys at minimum width without losing the example" {
+    let s = State { page: .Input }
+    s.search.set("Input")
+    s.field.set("한글 🍐")
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let styles = toolbar().child("style").child("options")
+    let modes = toolbar().child("mode").child("options")
+    let figma = styles.child("Figma UI3")
+    let mac = styles.child("macOS")
+    let id = stage(.Input).child("form").child("line").child("name")
+    click(mut w, mut s, mut sh, figma)
+    assert s.theme == deskui.Theme.Figma { dark: false } && w.focused() == figma
+    assert bounds(w, id).h == 24.0 && bounds(w, nav(.Input)).h == 24.0
+    let assert .Some(selected) = w.a11y.node(figma)
+    assert (selected.flags & ui.CHECKED) != 0u8
+    w.input_with(mut s, .Key { key: .Left }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.focused() == mac && s.theme.is_mac() && bounds(w, id).h == 26.0
+    w.input_with(mut s, .Key { key: .Right }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.theme.is_figma() && w.focused() == figma
+    assert bounds(w, figma).right() < bounds(w, modes.child("시스템")).x
+    assert bounds(w, modes.child("다크")).right() <= MIN_WIDTH
+    click(mut w, mut s, mut sh, modes.child("다크"))
+    assert s.theme == deskui.Theme.Figma { dark: true }
+    click(mut w, mut s, mut sh, styles.child("기본"))
+    assert s.theme == .Dark && s.page == .Input
+    assert s.search.value == "Input" && s.field.value == "한글 🍐"
+}
+
+test "a system change preserves open content and a pinned mode ignores late brightness updates" {
+    let s = State { page: .Dialog }
+    s.settings.style = .MacOS
+    s.overlays.open = true
+    let system = deskui.SystemAppearance { dark: true, accent: 0x007aff }
+    assert refresh_system(mut s, system)
+    assert s.overlays.open && s.theme.is_dark()
+    assert !refresh_system(mut s, system)
+    let p = s.theme.palette()
+    system.accent = 0x009844
+    assert refresh_system(mut s, system)
+    assert s.theme.palette().accent != p.accent && s.overlays.open
+    s.settings.appearance = .Dark
+    system.dark = false
+    assert !refresh_system(mut s, system)
+    assert s.theme.is_dark() && s.overlays.open && !s.system.dark
+}
+
+test "style change keeps a toast actionable and page reset preserves the chosen theme" {
+    let s = State { page: .Toast }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    click(mut w, mut s, mut sh, stage(.Toast).child("save"))
+    click(mut w, mut s, mut sh, toolbar().child("style").child("options").child("macOS"))
+    assert s.theme.is_mac() && s.overlays.notices.len() == 1
+    let stack = ui.key("desk").child("notifications").child("stack")
+    click(mut w, mut s, mut sh, stack.child("notice").child("action"))
+    assert !s.overlays.saved && s.overlays.notices.is_empty()
+    click(mut w, mut s, mut sh, content(.Toast).child("preview").child("tools").child("reset"))
+    assert s.theme.is_mac()
+}
+
+test "polling system settings during a button press preserves the current contact" {
+    let settings = deskui.ThemeSettings { style: .MacOS }
+    let system = deskui.SystemAppearance {}
+    let s = State { settings, system, theme: settings.resolve(system) }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Reduced)
+    let sh = ui.FakeShell {}
+    s.theme.sync_press(mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let save = stage(.Button).child("actions").child("save")
+    let r = bounds(w, save)
+    let x = r.x + 4.0
+    let y = r.y + 4.0
+    w.input_with(mut s, .Down { x, y }, draw, on)
+    s.theme.sync_press(mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !refresh_system(mut s, system)
+    let assert .MacOS { pressed } = s.theme
+    assert pressed == .Some(save) && s.saves == 0
+    w.input_with(mut s, .Up { x, y }, draw, on)
+    s.theme.sync_press(mut w)
+    assert s.saves == 1 && bounds(w, save) == r
+}

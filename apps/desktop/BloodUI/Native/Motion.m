@@ -18,10 +18,9 @@ static uint64_t uptimeMS(void) {
         [link invalidate];
         return;
     }
-    [view advanceMotion];
-    if (hg_query(view.handle, HGMotionActive) != 1) {
-        [link invalidate];
-        view.motionDisplay = nil;
+    if (!view.window.visible || view.hiddenOrHasHiddenAncestor) {
+        [view stopMotion];
+        return;
     }
     [view paint];
 }

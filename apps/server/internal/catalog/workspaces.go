@@ -62,7 +62,7 @@ func (s *Store) Register(ctx context.Context, user string, r Registration) (stri
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM workspaces WHERE organization_id=?", r.OrganizationID).Scan(&count); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM workspaces WHERE organization_id=? AND id NOT IN (SELECT id FROM purged_workspaces)", r.OrganizationID).Scan(&count); err != nil {
 		return "", err
 	}
 	if count >= MaxSpaces {
@@ -109,7 +109,8 @@ const accessible = `WITH access(id,source,document,role,inherited) AS (
      a.role='owner' AND EXISTS(SELECT 1 FROM legacy_bindings b WHERE b.workspace_id=w.id AND b.user_id=?1),w.rowid
      FROM access a JOIN workspaces w ON w.id=a.source JOIN users u ON u.id=?1
      LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
-     WHERE (a.role='owner' OR coalesce(d.deleted,0)=0)`
+     WHERE (a.role='owner' OR coalesce(d.deleted,0)=0)
+       AND NOT EXISTS(SELECT 1 FROM purged_workspaces p WHERE p.id=w.id)`
 
 func scanWorkspace(row interface{ Scan(...any) error }) (Workspace, error) {
 	var ws Workspace
@@ -174,7 +175,7 @@ func (s *Store) Candidates(ctx context.Context, user, org string, after Workspac
 func (s *Store) WorkspaceProjections(ctx context.Context, org string) (map[string]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT w.id,(SELECT json_group_array(g.id) FROM grants g
         WHERE g.workspace_id=w.id AND g.document<>'')
-        FROM workspaces w WHERE w.organization_id=? LIMIT ?`, org, MaxSpaces+1)
+        FROM workspaces w WHERE w.organization_id=? AND w.id NOT IN (SELECT id FROM purged_workspaces) LIMIT ?`, org, MaxSpaces+1)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,146 @@
+namespace outline
+
+test "the shortcut thumb uses the last page even when a heading costs one visible row" {
+    let s = shortcut_table_fixture()
+    assert !s.system_scroll
+    let panel = area(0.0, 0.0, 170.0, 280.0)
+    let table = shortcut_table(panel)
+    let lines = shortcut_lines(s)
+    assert shortcut_end(lines, table, 0) == 7 && shortcut_begin(lines, table, lines.len()) == 1
+    for first in [0u64, 1] {
+        s.key_panel.offset = first
+        let f = ShellFrame {}
+        shortcut_list(mut f, s, panel)
+        let .Some(hit) = shell_hit(f, table.x + table.w - 4.0, table.y + 40.0) else { assert false; return }
+        assert hit.op == .ShortcutThumb && hit.rect.h == table.h * 8.0 / 9.0
+        if first == 0 { assert hit.rect.y == table.y }
+        else { assert hit.rect.y + hit.rect.h == table.y + table.h }
+        let drawn = for d in f.draws {
+            if d.color == BROWSE_META && d.rect.y == hit.rect.y && d.rect.h == hit.rect.h && d.rect.w == 3.0 { break true }
+        } else { false }
+        assert drawn
+    }
+    for h in [104.0f64, 304.0] {
+        let f = ShellFrame {}
+        shortcut_list(mut f, s, area(0.0, 0.0, 170.0, h))
+        for hit in f.hits { assert hit.op != .ShortcutThumb }
+    }
+}
+
+test "the shortcut thumb owns its gutter on either side and drags outside without selecting a row" {
+    provide { GlyphMeasure } {
+        for left in [true, false] {
+            let app = window_editor()
+            app.shell = shortcut_table_fixture()
+            app.shell.left = left
+            app.width = 980.0
+            app.height = 300.0
+            app.shell.key_selected = true
+            app.shell.key_panel.cursor = 3
+            app.shell.key_filter = "열기"
+            reveal_shortcut_group(mut app.shell, 0)
+            reflow(mut app)
+            let table = shortcut_body(app)
+            let x = table.x + table.w - 4.0
+            let y = table.y + 6.0
+            let frame = shell_frame(app.shell, app.width, app.height)
+            assert part_at(frame.parts, x, y).is_none() && part_at(frame.parts, x, y + 24.0).is_none()
+            let _ = track_controls(mut app, x, y, false)
+            assert pointer_cursor(app, x, y, false) == 0
+            let .Some(hit) = shell_hit(frame, x, y) else { assert false; return }
+            assert grab_shortcut_thumb(mut app, hit, pointer_at(.MouseDown, x, y))
+            assert drag_status(app) == 1 && pointer_cursor(app, x, y, false) == 8
+            assert thumb_drag_event(mut app, pointer_at(.Drag, -1.0, y)) == .Some(true)
+            assert app.shell.key_panel.offset == 0
+            assert thumb_drag_event(mut app, pointer_at(.Drag, -1.0, table.y + table.h)) == .Some(true)
+            let lines = shortcut_lines(app.shell)
+            assert app.shell.key_panel.offset == shortcut_begin(lines, table, lines.len())
+            assert shortcut_anchor(app.shell, table, 7).is_some() && app.shell.key_panel.cursor == 3
+            assert app.shell.key_selected && app.shell.key_filter == "열기"
+            let release = if left { CommandOp.MouseUp } else { CommandOp.CancelDrag }
+            assert thumb_drag_event(mut app, pointer_at(release, -1.0, y)) == .Some(true)
+            assert app.grip.is_none() && app.shell.held.is_none()
+        }
+    }
+}
+
+test "dragging the shortcut thumb past the recorder anchor ends capture" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        app.shell = shortcut_table_fixture()
+        app.width = 980.0
+        app.height = 300.0
+        app.shell.key_mode = .ChangeShortcut
+        app.shell.recording = true
+        let draft = new_shortcut_draft(app.shell)
+        draft.stroke = ShortcutStroke { key: "y", mods: 1 }
+        app.shell.key_draft = .Some(move draft)
+        reflow(mut app)
+        let table = shortcut_body(app)
+        let x = table.x + table.w - 4.0
+        let y = table.y + 3.0
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let .Some(popup) = frame.key_popup else { assert false; return }
+        let px = popup.x + popup.w * 0.5
+        let py = popup.y + popup.h * 0.5
+        assert pointer_cursor(app, px, py, false) == 0
+        let .Some(hit) = shell_hit(frame, x, y) else { assert false; return }
+        assert grab_shortcut_thumb(mut app, hit, pointer_at(.MouseDown, x, y))
+        assert app.shell.recording && app.grip.is_some()
+        assert pointer_cursor(app, px, py, false) == 8
+        assert thumb_drag_event(mut app, pointer_at(.Cancel, px, py)) == .Some(true)
+        assert app.grip.is_none() && app.shell.recording && shortcut_candidate(app.shell)
+        assert grab_shortcut_thumb(mut app, hit, pointer_at(.MouseDown, x, y))
+        assert thumb_drag_event(mut app, pointer_at(.Drag, x, table.y + table.h)) == .Some(true)
+        assert !app.shell.recording && app.shell.key_panel.offset == 2
+    }
+}
+
+test "the shortcut thumb stays visible but ignores the pointer during attachment settings" {
+    let s = shortcut_table_fixture()
+    let target = AttachmentTarget { document: 2, session: 0, version: 0, row: 999, index: 0, start: 0, scalar: 0 }
+    s.attachment_form = .Some(AttachmentForm {
+        target, fields: AttachmentFields { name: "초안", width: "", caption: "" }, anchor: area(8.0, 40.0, 40.0, 20.0)
+    })
+    let panel = area(0.0, 0.0, 170.0, 280.0)
+    let table = shortcut_table(panel)
+    let f = ShellFrame {}
+    shortcut_list(mut f, s, panel)
+    let x = table.x + table.w - 4.0
+    let y = table.y + 6.0
+    let drawn = for d in f.draws {
+        if d.color == BROWSE_META && d.rect.w == 3.0 && within(d.rect, x, y) { break true }
+    } else { false }
+    assert drawn && shell_hit(f, x, y).is_none()
+}
+
+priv fn shortcut_thumb_under_pointer(app: Editor, x: f64, y: f64) -> bool {
+    assert pointer_cursor(app, x, y, false) == 0
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let .Some(hit) = shell_hit(frame, x, y) else { return false }
+    hit.op == .ShortcutThumb
+}
+
+test "the shortcut thumb moves past a stationary arrow cursor on wheel and keyboard navigation" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        app.shell = shortcut_table_fixture()
+        app.width = 980.0
+        app.height = 300.0
+        reflow(mut app)
+        let table = shortcut_body(app)
+        let x = table.x + table.w - 4.0
+        let y = table.y + table.h - 6.0
+        scroll_shortcuts(mut app.shell, table, -999.0)
+        let _ = track_controls(mut app, x, y, false)
+        assert shortcut_thumb_under_pointer(app, x, y)
+        scroll_shortcuts(mut app.shell, table, 999.0)
+        assert !shortcut_thumb_under_pointer(app, x, y)
+        step_shortcut(mut app.shell, table, .Last)
+        assert shortcut_thumb_under_pointer(app, x, y)
+        step_shortcut(mut app.shell, table, .First)
+        assert !shortcut_thumb_under_pointer(app, x, y)
+        scroll_shortcuts(mut app.shell, table, -999.0)
+        assert shortcut_thumb_under_pointer(app, x, y)
+    }
+}

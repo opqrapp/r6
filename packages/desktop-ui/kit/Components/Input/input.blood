@@ -1,0 +1,28 @@
+namespace deskui
+
+fn field_surface(theme: Theme, p: Palette, read_only: bool) -> ui.Style {
+    let face = field_face(theme.style(), false, if read_only { .Disabled } else { .Idle })
+    let flat = face.edge == .Clear
+    ui.Style {
+        bg: .Some(theme.tone(p, face.fill)), border: .Some(theme.tone(p, face.edge))
+        border_w: face.stroke, radius: face.radius
+        hover_border: if flat { .Some(p.border) } else { .None }
+        pressed_border: if flat { .Some(theme.focus_color()) } else { .None }
+    }
+}
+
+pub fn input<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str,
+    field: ui.TextField, theme: Theme, send: |move ui.FieldChange| -> Msg,
+) {
+    let p = theme.palette()
+    let id = v.scope_id().child(key)
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(theme.control_type(), ui.FACE_REGULAR)
+        color: .Some(p.ink)
+        pad: theme.control_pad()
+        focus_for: id
+        ..field_surface(theme, p, field.read_only)
+    })
+    v.text_field(key, label, field, .{ style, h: theme.control_height(34.0) }, |move change| send(move change))
+}

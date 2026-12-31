@@ -25,7 +25,7 @@ priv fn drop_site(s: Shell, w: f64, h: f64, x: f64, y: f64) -> Option<DropSite> 
     if s.file || s.gallery.active || overlay_mode(s) || w < 490.0 || h < 300.0 { return .None }
     let body = pane_bounds(s, w, h)
     let geometry = pane_geometry(s, body)
-    let f = ShellFrame {}
+    let f = control_frame(s)
     let tabs = toolbar(mut f, s, w, body)
     let integrated = use_title_strips(s, geometry, body, tabs)
     for node in geometry {
@@ -138,6 +138,7 @@ pub fn tab_hover(h: u64, tab: u64, x: f64, y: f64) -> bool {
         app.shell.pane_hint = .None
         if tab == 0 || !app.ready || app.locked || app.switching { return true }
         let external = tab_location(app.shell, tab).is_none()
+        if external && foreign_tab(app, tab) { return true }
         let drag = if external { 0u64 } else { tab }
         if tab_plan(app.shell, app.width, app.height, tab, external, x, y) is .Some(d) {
             let title = if d.strip { "" } else if d.edge == 4 { "탭 이동" } else { "나란히 열기" }

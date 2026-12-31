@@ -1,0 +1,88 @@
+namespace gallery
+
+fn Page.summary(page: Page) -> str {
+    match page {
+        .Button => "클릭하거나 키보드로 한 가지 동작을 실행합니다."
+        .Badge => "짧은 이름이나 숫자로 상태와 알림 수를 표시합니다."
+        .Input => "한 줄을 입력하고 선택한 글자를 바꾸거나 실행을 취소합니다."
+        .Switch => "두 가지 상태를 오가며 변경을 즉시 적용합니다."
+        .Select => "목록을 열어 여러 항목 가운데 하나를 선택합니다."
+        _ => match page.group() {
+            .Forms => forms_summary(page)
+            .Overlays => overlays_summary(page)
+            .Data => data_summary(page)
+            .Display => display_summary(page)
+            .Basics => ""
+        }
+    }
+}
+
+fn tip(mut v: ui.View<Msg>, value: str, p: deskui.Palette) {
+    label(mut v, "note", value, deskui.TYPE_BODY, p.muted, ui.FACE_REGULAR)
+}
+
+fn buttons(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    v.row("actions", ui.Box { w: .Hug, align: .Center, gap: deskui.SPACE_MD }) { mut v =>
+        deskui.button(mut v, "save", "저장", .{ kind: .Primary, disabled: s.locked }, s.theme, .Save)
+        let lock = if s.locked { "잠금 해제" } else { "잠그기" }
+        deskui.button(mut v, "lock", lock, .{}, s.theme, .ToggleLock)
+    }
+    tip(mut v, "저장 버튼을 ${s.saves}번 눌렀습니다.", p)
+}
+
+fn badges(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    v.row("status", ui.Box { w: .Hug, gap: deskui.SPACE_SM }) { mut v =>
+        deskui.badge(mut v, "draft", "초안", .Neutral, s.theme)
+        deskui.badge(mut v, "review", "검토 중", .Accent, s.theme)
+        deskui.badge(mut v, "ready", "완료", .Ok, s.theme)
+        deskui.badge(mut v, "pending", "대기", .Warn, s.theme)
+        deskui.badge(mut v, "error", "오류", .Danger, s.theme)
+    }
+    v.row("mail", ui.Box { w: .Hug, align: .Center, gap: deskui.SPACE_SM }) { mut v =>
+        label(mut v, "name", "받은 편지함", 13.0, p.ink, ui.FACE_MEDIUM)
+        deskui.count_badge(mut v, "unread", "읽지 않은 편지", if s.unread { 128 } else { 0 }, s.theme)
+        let action = if s.unread { "모두 읽음" } else { "읽지 않음" }
+        deskui.button(mut v, "read", action, .{ size: .Sm }, s.theme, .ToggleRead)
+    }
+}
+
+fn text_input(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    v.col("form", ui.Box { w: .Fixed { pt: 340.0 }, gap: 8.0 }) { mut v =>
+        label(mut v, "name", "표시 이름", 13.0, p.ink, ui.FACE_MEDIUM)
+        v.row("line", ui.Box.row(deskui.SPACE_SM)) { mut v =>
+            deskui.input(mut v, "name", "표시 이름", s.field, s.theme,
+                |move change| .Edit { change: move change })
+            deskui.button(mut v, "clear", "지우기", .{ disabled: s.field.value.is_empty() }, s.theme, .Clear)
+        }
+        tip(mut v, "한글이나 이모지를 입력하고 ⌘Z로 되돌려 보세요.", p)
+    }
+}
+
+fn examples(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    match s.page {
+        .Button => buttons(mut v, s, p)
+        .Badge => badges(mut v, s, p)
+        .Input => text_input(mut v, s, p)
+        .Switch => {
+            v.col("settings", ui.Box { w: .Fixed { pt: 280.0 } }) { mut v =>
+                deskui.switch(mut v, "alerts", "일정 알림", s.notifications, s.theme, .ToggleNotifications)
+            }
+            tip(mut v, if s.notifications { "알림이 켜졌습니다." } else { "알림이 꺼졌습니다." }, p)
+        }
+        .Select => {
+            v.col("settings", ui.Box { w: .Fixed { pt: 280.0 }, gap: 8.0 }) { mut v =>
+                label(mut v, "name", "알림 시점", 13.0, p.ink, ui.FACE_MEDIUM)
+                deskui.select(mut v, "interval", "알림 시점", INTERVALS, s.interval, s.theme,
+                    |action| .Choose { action })
+            }
+            tip(mut v, "↑ ↓ 이동      Return 선택      Esc 취소", p)
+        }
+        _ => match s.page.group() {
+            .Forms => forms_preview(mut v, s, p)
+            .Overlays => overlays_preview(mut v, s, p)
+            .Data => data_preview(mut v, s, p)
+            .Display => display_preview(mut v, s, p)
+            .Basics => {}
+        }
+    }
+}

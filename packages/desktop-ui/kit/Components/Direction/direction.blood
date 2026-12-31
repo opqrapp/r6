@@ -1,0 +1,9 @@
+namespace deskui
+
+/// Descendants inherit the writing direction. Use v.rtl() for custom icons and keyboard commands.
+pub fn direction<Msg>(
+    mut v: ui.View<Msg>, key: str, flow: ui.Direction, body: |mut ui.View<Msg>| -> (),
+) {
+    let style = v.style(ui.Style { direction: flow })
+    v.col(key, ui.Box { style }) { mut v => body(mut v) }
+}

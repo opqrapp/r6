@@ -1,0 +1,45 @@
+namespace deskui
+
+pub struct TableRow {
+    pub key: u64
+    pub cells: Vec<str>
+}
+
+pub fn table_cell(row: TableRow, column: u64) -> str {
+    if column >= row.cells.len() { return "" }
+    row.cells[column].clone()
+}
+
+fn table_cells<Msg>(mut v: ui.View<Msg>, row: TableRow, columns: u64, p: Palette) {
+    let style = v.style(ui.Style {
+        color: .Some(p.ink), font: ui.Font.sized(TYPE_BODY, ui.FACE_REGULAR)
+        pad: ui.Insets.xy(SPACE_SM, SPACE_XS)
+    })
+    for i in 0..columns {
+        v.text_box("${i}", table_cell(row, i), .Fill, .Hug, style)
+    }
+}
+
+pub fn table<Msg>(
+    mut v: ui.View<Msg>, key: str, headers: [str], rows: [TableRow], theme: Theme,
+) {
+    let p = theme.palette()
+    let head = v.style(ui.Style {
+        color: .Some(p.muted), font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM)
+        pad: ui.Insets.xy(SPACE_SM, SPACE_SM)
+    })
+    let stripe = v.style(ui.Style { bg: .Some(p.bg), radius: RADIUS_SM })
+    v.col(key, ui.Box { gap: SPACE_XS }, |mut v| {
+        v.row("head", ui.Box { style: stripe }, |mut v| {
+            for i in 0..headers.len() {
+                v.text_box("${i}", headers[i], .Fill, .Hug, head)
+            }
+        })
+        for i in 0..rows.len() {
+            let style = if i % 2 == 1 { stripe } else { ui.StyleId.none() }
+            v.row_ix(rows[i].key, ui.Box { style }, |mut v| {
+                table_cells(mut v, rows[i], headers.len(), p)
+            })
+        }
+    })
+}

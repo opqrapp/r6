@@ -1,0 +1,19 @@
+namespace deskui.toggle_group_tests
+
+test "toggle group single or multiple ignores disabled items and allows clearing" {
+    let items = [
+        deskui.SelectItem { key: 3, label: "Bold" },
+        deskui.SelectItem { key: 7, label: "Locked", disabled: true },
+        deskui.SelectItem { key: 8, label: "Italic" },
+    ]
+    let state = deskui.ToggleSelection {}
+    state.apply(items, .Multiple, 3)
+    state.apply(items, .Multiple, 7)
+    state.apply(items, .Multiple, 8)
+    assert state.has(3) && state.has(8) && !state.has(7)
+    state.apply(items, .Multiple, 3)
+    state.apply(items, .Single, 3)
+    assert state.has(3) && !state.has(8)
+    state.apply(items, .Single, 3)
+    assert state.keys.is_empty()
+}

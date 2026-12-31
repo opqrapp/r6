@@ -1,0 +1,73 @@
+namespace outline
+
+// The inbox badge counts unread conversations of the window's own workspace.
+// poll_store sets the live window's count from op 13; the tests set it the same way.
+
+test "windows with 0 and 3 unread keep their own count when focus moves between organizations" {
+    provide { GlyphMeasure } {
+        let app = organization_app()
+        app.shell.invitation_count = 2
+        let window = create_window(mut app)
+        assert window != 0 && show_window(mut app, window) && app.shell.unread_count == 0
+        assert install_organization(mut app, organization_catalog(9, 13, 21))
+        assert app.shell.unread_count == 0 && app.shell.invitation_count == 2
+        app.shell.unread_count = 3
+        assert rail_label(app.shell, 5) == "인박스 · 읽지 않은 대화 3개"
+        assert show_window(mut app, 0)
+        assert app.shell.unread_count == 0 && rail_label(app.shell, 5) == side_title(5)
+        // Invitations belong to the account and follow every window.
+        app.shell.invitation_count = 4
+        assert show_window(mut app, window)
+        assert app.shell.unread_count == 3 && app.shell.invitation_count == 4
+        assert show_window(mut app, 0) && app.shell.unread_count == 0 && app.shell.invitation_count == 4
+    }
+}
+
+test "an empty organization never shows the unread count of the workspace it came from" {
+    provide { GlyphMeasure } {
+        let app = organization_app()
+        app.shell.unread_count = 3
+        let window = create_window(mut app)
+        assert window != 0 && show_window(mut app, window) && app.shell.unread_count == 3
+        assert install_organization(mut app, organization_catalog(10, 0, 0))
+        assert empty_organization(app.shell.catalog) && app.shell.unread_count == 0
+        assert show_window(mut app, 0) && app.shell.unread_count == 3
+        app.shell.unread_count = 5
+        assert show_window(mut app, window) && app.shell.unread_count == 0
+        // Its kept layout comes back with the workspace's count now, not the one it left with.
+        let returning = organization_catalog(8, 11, 0)
+        returning.entries = tree_shell_fixture().catalog.entries.clone()
+        assert install_organization(mut app, move returning)
+        assert app.shell.unread_count == 5 && scopes_consistent(app)
+    }
+}
+
+test "windows of one workspace show its latest count after another organization's window was live" {
+    provide { GlyphMeasure } {
+        let app = organization_app()
+        let second = create_window(mut app)
+        let other = create_window(mut app)
+        assert second != 0 && other != 0 && show_window(mut app, other)
+        assert install_organization(mut app, organization_catalog(9, 13, 21))
+        app.shell.unread_count = 3
+        assert show_window(mut app, 0) && app.shell.unread_count == 0
+        app.shell.unread_count = 4
+        assert show_window(mut app, other) && app.shell.unread_count == 3
+        assert show_window(mut app, second) && app.shell.unread_count == 4
+        // Reading the conversations in one window clears the badge of the others.
+        app.shell.unread_count = 0
+        assert show_window(mut app, 0) && app.shell.unread_count == 0
+        assert show_window(mut app, other) && app.shell.unread_count == 3
+    }
+}
+
+test "op 13 reports unread conversations of the bound workspace only" {
+    let b = Backend { phase: "ready", active: 2, discussions: DiscussionSession { space: 1, unread: 3, dirty: false } }
+    assert discussion_unread(b) == 0
+    b.active = 1
+    assert discussion_unread(b) == 3
+    b.active = 0
+    assert discussion_unread(b) == 0
+    b.discussions = DiscussionSession {}
+    assert discussion_unread(b) == 0
+}
