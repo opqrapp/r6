@@ -28,7 +28,7 @@ F6로 조작을 시작한다. Tab과 ⇧Tab은 그룹 사이를 이동한다. �
 ```blood
 selection_surface(mut f, rect, selected)
 caption(mut f, inset_box(rect, 4.0), name, 13.0, INK, selected, false)
-part(mut f, Hit { rect, op: 100, a: id }, name, LIST_ITEM, selected, true)
+part(mut f, Hit { rect, op: .OpenDocument, a: value_arg(id) }, name, LIST_ITEM, selected, true)
 ```
 
 ## 구현을 참고한 곳
