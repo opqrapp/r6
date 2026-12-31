@@ -60,9 +60,24 @@ priv fn composition_box(input: Input, layout: Layout, focused: bool, hangul_end:
     .None
 }
 
+priv fn draw_style_hint(mut out: Vec<Draw>, line: Fragment, font: f64, width: f64, dy: f64) {
+    let style = style_arg(line.style)
+    if style == .Body { return }
+    let name = row_style_name(style)
+    let size = std.f64.min(font, line.size)
+    let x = line.x + 6.0
+    let available = width - EDITOR_INSET - x
+    if name.is_empty() || available < units(name).to_f64() * size { return }
+    out.push(Draw {
+        rect: area(x, line.y + dy + line.baseline, available, 0.0),
+        color: if style == .CodeBlock { BLOCK_SECONDARY } else { EDITOR_SECONDARY },
+        size, text: move name, body: true, editor: true
+    })
+}
+
 priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box, origin: f64,
                   scroll: f64, height: f64, focused: bool, blink: bool, field: bool, show_scroll: bool, scroll_top: f64 = 0.0,
-                  hangul_end: u64 = 0, theme: deskui.ThemeStyle = .Desk) {
+                  hangul_end: u64 = 0, theme: deskui.ThemeStyle = .Desk, style_hint: bool = true) {
     if layout.lines.is_empty() || bounds.w <= 0.0 || bounds.h <= 0.0 { return }
     if input.base.filtered_empty {
         out.push(Draw { rect: area(bounds.x + 20.0, bounds.y + 31.0, bounds.w - 40.0, 0.0),
@@ -79,12 +94,17 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
         draw_branches(mut out, input, layout, first, last, bounds.w, dy)
     }
     if !field {
+        let hint = style_hint && focused && selected.span.len == 0 && input.mark.is_none() && !branch_mode(input)
         for i in first..=last {
             let line: view Fragment = layout.lines[i]
             let tail = i + 1 == layout.lines.len() || layout.lines[i + 1].first
             let start = out.len()
             draw_guides(mut out, line, tail, layout.font, dy)
             draw_fragment(mut out, line, bounds.w, line.y + dy, layout.hover_row == line.row.id, tail, theme)
+            // An empty paragraph inside a multiline code row is only one of its fragments.
+            if hint && line.first && tail && line.range == selected.span {
+                draw_style_hint(mut out, line, layout.font, bounds.w, dy)
+            }
             for j in start..out.len() {
                 out[j].row_id = line.row.id
                 if line.gutter.completed { out[j].opacity *= 0.72 }

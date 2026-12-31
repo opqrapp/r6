@@ -53,8 +53,13 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
     if editable_area(app) {
         let first = out.len()
         let height = scroll_height(app.layout, app.bounds.h, page_end(app.docs[app.active]))
+        let field = app.active == 0
+        let focused = app.focused && !app.shell.controls.active && (field || body_focus)
+        let parked = app.docs[app.active].parked.is_some()
+        let style_hint = app.writable && !parked && app.shell.field == .Idle && explorer_scope(app) == 0
         draw_page(mut out, app.docs[app.active].input, app.layout, app.bounds,
-                  origin_x(app), app.scroll, height, app.focused && !app.shell.controls.active && (app.active == 0 || body_focus), app.blink && app.docs[app.active].parked.is_none(), app.active == 0, show, 0.0, hangul_end, app.shell.theme.style)
+                  origin_x(app), app.scroll, height, focused, app.blink && !parked, field, show,
+                  0.0, hangul_end, app.shell.theme.style, style_hint)
         if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
         if document_finding(app.shell) || app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) || (overlay_mode(app.shell) && app.active == 0) {
             for i in first..out.len() {

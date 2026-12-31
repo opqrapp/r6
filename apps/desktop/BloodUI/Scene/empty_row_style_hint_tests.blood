@@ -1,0 +1,106 @@
+namespace outline
+
+priv fn has_row_hint(app: Editor, label: str) -> bool {
+    let found = false
+    for item in scene_commands(app) {
+        if !item.body || item.text != label { continue }
+        assert !found
+        found = true
+    }
+    found
+}
+
+test "each empty styled row shows its menu name beside the caret in regular body-sized text" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        assert !has_row_hint(app, "본문")
+        for (style, label) in [
+            (CommandArg.Heading1, "제목 1"), (.Heading2, "제목 2"), (.Heading3, "제목 3"),
+            (.Heading4, "제목 4"), (.Heading5, "제목 5"), (.Heading6, "제목 6"), (.Quote, "인용"),
+            (.NumberedList, "번호 목록"), (.Task, "할 일"), (.CompletedTask, "완료"), (.CodeBlock, "코드 블록")
+        ] {
+            assert edit_command(mut app.docs[1].input, .SetStyle, style, .None, "")
+            reflow(mut app)
+            let saved = document_data(app.docs[1].input)
+            let line: view Fragment = app.layout.lines[0]
+            let x = app.bounds.x + caret_box(app.layout, 0).x
+            let found = false
+            for item in scene_commands(app) {
+                if !item.body || item.text != label { continue }
+                assert !found && item.face == 0 && item.size > 0.0 && item.size <= app.layout.font
+                assert item.color == (if style == .CodeBlock { BLOCK_SECONDARY } else { EDITOR_SECONDARY })
+                assert item.rect.x == x + 6.0 && item.rect.y == app.bounds.y + line.y + line.baseline
+                assert hit(app.layout, item.rect.x - app.bounds.x + 12.0, line.y + line.baseline) == 0
+                found = true
+            }
+            assert found && body(app).is_empty() && plain_rows(app.docs[1]).is_empty()
+            assert document_data(app.docs[1].input) == saved && document_matches(app.docs[1].input, label).is_empty()
+        }
+    }
+}
+
+test "only a live writable text caret shows a hint, even during the off phase of blinking" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["", ""], 0)
+        assert edit_command(mut app.docs[1].input, .SetStyle, .Quote, .None, "")
+        assert select_input(mut app.docs[1].input, caret_at(1))
+        assert edit_command(mut app.docs[1].input, .SetStyle, .Quote, .None, "")
+        reflow(mut app)
+        app.blink = false
+        assert has_row_hint(app, "인용")
+        app.focused = false
+        assert !has_row_hint(app, "인용")
+        app.focused = true
+        explorer_select(mut app.shell, 2, 0)
+        assert explorer_scope(app) != 0 && !has_row_hint(app, "인용")
+        app.shell.files.focused = false
+        app.writable = false
+        assert !has_row_hint(app, "인용")
+        app.writable = true
+        app.docs[1].section = true
+        app.docs[1].parked = .Some(ready_input("앞 구간"))
+        assert !has_row_hint(app, "인용")
+        app.docs[1].parked = .None
+        app.docs[1].section = false
+        assert enter_branches(mut app.docs[1].input) && !has_row_hint(app, "인용")
+        assert exit_outline(mut app.docs[1].input)
+        assert select_input(mut app.docs[1].input, Span { start: 0, len: 1 })
+        assert !has_row_hint(app, "인용")
+        assert select_input(mut app.docs[1].input, caret_at(1))
+        assert shell_command(mut app.shell, .SplitPane, .Right, .None)
+        reflow(mut app)
+        assert app.others.len() == 1 && has_row_hint(app, "인용")
+        find_fixture(mut app, "x")
+        assert app.active == 0 && !has_row_hint(app, "인용")
+    }
+}
+
+test "the first marked syllable hides a hint until cancellation and any content keeps it hidden" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        assert edit_command(mut app.docs[1].input, .SetStyle, .Task, .None, "")
+        reflow(mut app)
+        assert has_row_hint(app, "할 일")
+        mark(mut app, 1000, "ㅎ")
+        assert app.docs[1].input.mark.is_some() && !has_row_hint(app, "할 일")
+        assert cancel_mark(mut app.docs[1].input)
+        reflow(mut app)
+        assert has_row_hint(app, "할 일")
+        key(mut app, 1200, " ")
+        assert !has_row_hint(app, "할 일")
+
+        let file = undo_editor(["\u{e005}"], 0)
+        file.docs[1].tokens.push(Token { scalar: 0xe005, name: "사진.png", kind: 3, target: 0 })
+        assert edit_command(mut file.docs[1].input, .SetStyle, .Quote, .None, "")
+        reflow(mut file)
+        assert !has_row_hint(file, "인용")
+
+        let code = undo_editor([""], 0)
+        assert edit_command(mut code.docs[1].input, .SetStyle, .CodeBlock, .None, "")
+        assert insert_input(mut code.docs[1].input, "a\n\nb", caret_at(0))
+        assert select_input(mut code.docs[1].input, caret_at(2))
+        reflow(mut code)
+        assert code.layout.lines.len() == 3
+        assert code.layout.lines[1].text.is_empty() && !has_row_hint(code, "코드 블록")
+    }
+}
