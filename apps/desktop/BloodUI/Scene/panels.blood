@@ -4,6 +4,7 @@ namespace outline
 priv struct PanelState { rows: Vec<PanelRow> = [], pending: bool = false, switched: bool = false, jump: u64 = 0, line: u64 = 0,
     start: u64 = 0, length: u64 = 0, thread: u64 = 0
     activatedItem: u64 = 0, openedFile: u64 = 0
+    refreshAccess: bool = false
     transferredFrom: u64 = 0, transferredSpace: u64 = 0, transferred: Vec<u64> = []
 }
 
@@ -254,6 +255,10 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
     if side == .Organizations {
         app.catalog_stale = true
         mark_scopes_stale(mut app)
+        if ok && (try std.json.decode<PanelState>(data)) is .Ok(reply) && reply.refreshAccess {
+            reload_catalog(mut app)
+            if app.catalog_stale { app.writable = false }
+        }
     }
     let moved = document != app.shell.catalog.selected
     if app.switching || (!moved && app.requested_panel == panel_kind(app.shell.sidebar)) { return update_panel(mut app, ok, data) }

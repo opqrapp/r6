@@ -31,10 +31,19 @@ priv fn backend_poll_panel(mut b: Backend, document: u64, panel: PanelKind)
         if b.admin.query is .Some(query) && query.panel != panel { return "" }
         return admin_poll(mut b, document)?
     }
-    match try organization_poll(mut b, document, panel) {
+    let revision = b.access_revision
+    let result = match try organization_poll(mut b, document, panel) {
         .Ok(data) => data
         .Err(issue) => remote_error(issue)
     }
+    // The timer read State before this reply. Report a changed grant on
+    // this reply too, including any failure after the grants were applied.
+    if panel == .Organizations && (revision != b.access_revision || b.phase != "ready") {
+        let .Ok(state) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }
+        state.refreshAccess = true
+        return std.json.encode(state)
+    }
+    result
 }
 
 priv fn backend_panel(mut b: Backend, document: u64, data: str)

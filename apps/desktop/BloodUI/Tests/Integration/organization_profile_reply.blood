@@ -58,7 +58,7 @@ priv fn exercise_panel_profile()
     let _ = organization_remove(owner, team.id, peer.user)?
     let before = b.access_revision
     let reread = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
-    assert !reread.rows.is_empty() && b.access_revision != before && org_member(b.profile, team.id).is_none()
+    assert reread.refreshAccess && !reread.rows.is_empty() && b.access_revision != before && org_member(b.profile, team.id).is_none()
     assert b.active == 0 && b.organization.is_empty() && !b.documents.contains(doc) && !b.parked_spaces.contains(shared)
     let lost = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert lost.activeOrganization == 0 && lost.activeSpace == 0 && lost.entries.is_empty()
@@ -287,7 +287,7 @@ priv fn exercise_guest_list(index_failure: bool = false)
     // The plan's window still reads its paused document but binds read-only and saves nothing.
     assert call_desktop(mut b, .BindWindow, guest, .Value(k_plan), "$planned")? == "0" && b.active == k_plan && b.paused
     let kept = read_catalog(call_desktop(mut b, .Catalog)?)?
-    assert kept.activeSpace == k_plan && kept.entries.len() == 1 && kept.entries[0].id == planned
+    assert kept.activeSpace == k_plan && kept.readOnly && kept.entries.len() == 1 && kept.entries[0].id == planned
     let .Ok(viewing) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
     assert viewing.phase == "ready" && !viewing.writable
     assert (try call_desktop(mut b, .SaveDocument, planned, .None, edit)) is .Err(_)

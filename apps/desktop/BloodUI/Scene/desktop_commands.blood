@@ -327,7 +327,8 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         }
         .ExportOutline => {
             let .Some(i) = selected_index(app) else { return false }
-            if app.docs[i].section && !stranded(app, app.docs[i]) {
+            let rescue = stranded(app, app.docs[i]) || (pending(app.docs[i]) && read_only_workspace(app))
+            if app.docs[i].section && !rescue {
                 app.shell.message = "전체 문서로 전환한 뒤 내보내세요."
                 return false
             }

@@ -90,7 +90,7 @@ priv fn held_catalog(mut b: Backend, space: Workspace) -> str {
     let active = if space.recovery { 0u64 } else { space.key }
     let recovery = if space.recovery { space.key } else { 0u64 }
     b.changed = false
-    std.json.encode(Catalog { workspace: space.name.clone(), selected: 0, entries: [], activeSpace: active, spaces,
+    std.json.encode(Catalog { workspace: space.name.clone(), selected: 0, entries: [], activeSpace: active, spaces, readOnly: true,
                               recoverySpace: recovery, activeOrganization: organization, organizationChoices: choices,
                               account: b.profile.email.clone(), badge: b.auth.badge.clone(), heldDocuments: .Some(move handles) })
 }
@@ -146,7 +146,7 @@ priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Di
     let recovery = if space.recovery { space.key } else { 0u64 }
     let catalog = Catalog { welcome, starterCompany: starter, workspace: title, selected: b.selected, entries: items, activeSpace: active, spaces,
                             recoverySpace: recovery, activeOrganization: organization, organizationChoices: choices,
-                            synced: sync_binding(space.db)?.is_some(), account: b.profile.email.clone(), badge: b.auth.badge.clone() }
+                            readOnly: !space.writable, synced: sync_binding(space.db)?.is_some(), account: b.profile.email.clone(), badge: b.auth.badge.clone() }
     std.json.encode(catalog)
 }
 

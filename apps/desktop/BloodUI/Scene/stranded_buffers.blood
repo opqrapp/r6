@@ -16,14 +16,19 @@ priv fn stranded_save(app: Editor, id: u64) -> bool {
     stranded(app, app.docs[i])
 }
 
-// Selecting an existing pane, tab or visit keeps every buffer. Every other
-// document is saved as save_all does, so its failed save still holds the
-// window. A stranded buffer stays as it is and never blocks reaching it.
+// A failed binding or save alone does not establish a loss of write access.
+priv fn read_only_workspace(app: Editor) -> bool {
+    !app.shell.file && !app.unbound && !app.writable &&
+        (app.shell.catalog.readOnly || app.shell.catalog.heldDocuments.is_some())
+}
+
+// Selecting an existing pane, tab or visit keeps every buffer. An edit
+// that cannot be written after a downgrade must stay reachable for export.
 priv fn save_before_shell_action(mut app: Editor, op: CommandOp) -> bool needs { Store } {
     let selects = op == .FocusPane || op == .NextTab || op == .PreviousTab || op == .SelectTab
     if !selects || app.shell.file { return save_all(mut app) }
     // Returning from a suspended tab must not require a write to its workspace.
-    if !app.writable && !tab_access_ready(app.shell) { return true }
+    if read_only_workspace(app) || (!app.writable && !tab_access_ready(app.shell)) { return true }
     let saving = Vec.with_capacity<u64>(app.docs.len())
     for i in 1..app.docs.len() {
         if !stranded(app, app.docs[i]) { saving.push(app.docs[i].id) }

@@ -66,7 +66,7 @@ test "a failed save of a listed document still holds tab selection and closing a
     }
 }
 
-test "only a revoked section exports its own rows, a listed one is reopened whole first" {
+test "a revoked section exports its own rows while a clean listed one is reopened whole first" {
     provide { Store, GlyphMeasure } {
         let app = stranded_app()
         app.docs[3].section = true
@@ -77,5 +77,63 @@ test "only a revoked section exports its own rows, a listed one is reopened whol
         assert run_command(mut app, .SelectTab, .Value(revoked), .None, "")
         assert run_command(mut app, .ExportOutline, .None, .None, "") && app.effect == .ExportOutline && app.payload.contains("오늘 할 일")
         assert app.shell.message == "현재 구간만 내보냅니다." && pending(app.docs[1])
+    }
+}
+
+test "a viewer can return to an unsaved tab after verification and export the full buffer or section" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for section in [false, true] {
+            let app = organization_app()
+            app.shell.catalog.account = "viewer@example.invalid"
+            app.shell.catalog.badge = AccountBadge { key: "viewer", name: "파도", initial: "파" }
+            app.docs.push(Buffer { id: 2, input: ready_input("저장 전 문장"), section })
+            app.docs.push(Buffer { id: 3, input: ready_input("읽을 책") })
+            app.docs[1].input.version = 1
+            let first = current_tab(app.shell)
+            assert open_tab(mut app.shell, 3, 1, false)
+            let second = current_tab(app.shell)
+            assert select_tab(mut app.shell, first)
+            let held = app.shell.catalog.clone()
+            held.heldDocuments = .Some([2, 3])
+            held.entries.clear()
+            assert apply_catalog(mut app, std.json.encode(held), false, false, true)
+            assert !app.writable && run_command(mut app, .SelectTab, value_arg(second), .None, "")
+            assert app.shell.catalog.selected == 3 && pending(app.docs[1])
+
+            let viewer = app.shell.catalog.clone()
+            viewer.heldDocuments = .None
+            viewer.readOnly = true
+            assert apply_catalog(mut app, std.json.encode(viewer), false, false, true)
+            assert !app.writable && tab_access_ready(app.shell) && !stranded(app, app.docs[1])
+            expect_store(.LoadPreferences, 0, .None, "")
+            assert run_command(mut app, .SelectTab, value_arg(first), .None, "")
+            assert StoreScript.finish() == 0 && app.shell.catalog.selected == 2
+            assert run_command(mut app, .ExportOutline, .None, .None, "")
+            assert app.effect == .ExportOutline && app.payload.contains("저장 전 문장")
+            if section { assert app.shell.message == "현재 구간만 내보냅니다." }
+            assert pending(app.docs[1]) && !app.docs[1].save_failed
+            assert !run_command(mut app, .Save, .None, .None, "")
+            assert !run_command(mut app, .CloseTab, value_arg(first), .None, "")
+            assert current_tab(app.shell) == first && tab_count(app.shell) == 2 && quit_blocker(app) == 2
+            assert account_page(mut app.shell, .AccountMenu) && account_page(mut app.shell, .ConfirmLogout)
+            assert !logout_account(mut app) && current_account(app.shell)
+            close_account(mut app.shell, false)
+            assert run_command(mut app, .ReloadFile, .None, .None, "") && app.shell.target == 2
+            app.docs[0].input = field_input("취소")
+            assert !submit_field(mut app) && pending(app.docs[1]) && tab_count(app.shell) == 2
+        }
+    }
+}
+
+test "an unbound catalog cannot use a previous viewer grant to bypass a failed save" {
+    provide { Store, GlyphMeasure } {
+        let app = stranded_app()
+        app.shell.catalog.readOnly = true
+        app.docs[3].input.version = 1
+        app.docs[3].section = true
+        assert !save_before_shell_action(mut app, .FocusPane) && app.docs[3].save_failed
+        assert !run_command(mut app, .ExportOutline, .None, .None, "") && app.effect == .Idle
+        assert pending(app.docs[3]) && app.shell.catalog.selected == 3
     }
 }
