@@ -18,6 +18,7 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
     if app.resizing.is_some() && (e.op == 21 || e.op == 22) { return .Some(drag_image(mut app, e)) }
     if e.op == 20 && image_tool_click(mut app, e) is .Some(ok) { return .Some(ok) }
     if e.op == 36 && attachment_menu(mut app, e) { return .Some(true) }
+    if grab_thumb(mut app, e) { return .Some(true) }
     if dock_pointer(mut app, e) is .Some(ok) { return .Some(ok) }
     if list_pointer(mut app, e) is .Some(ok) { return .Some(ok) }
     if e.op == 36 {
@@ -94,6 +95,9 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
     if e.op == 19 {
         app.hover = .None
         app.scroll_ticks = 2
+        // Wheel events skip native hover tracking, so the thumb's hover keys off this point.
+        app.shell.pointer.x = e.x
+        app.shell.pointer.y = e.b.to_f64()
         for strip in frame.strips {
             if within(strip.rect, e.x, e.b.to_f64()) {
                 if e.a != 0 { return .Some(true) }

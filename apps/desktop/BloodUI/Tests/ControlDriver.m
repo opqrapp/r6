@@ -301,6 +301,9 @@ uint64_t test_control_events(uint64_t app) {
     }
     assert(i < items.count);
     assert(hg_action(app,2,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"ㅎ",3));
+    // A leftover move from a canceled handle must not commit the composition.
+    assert(!hg_action(app,21,0,0,0,0,230,150,NULL,0));
+    assert(hg_query(app,2) != UINT64_MAX && hg_query(app,3) == 1);
     assert(!command(app,1) && !hg_query(app,73));
     assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
     return collection;

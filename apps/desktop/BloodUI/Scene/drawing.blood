@@ -89,10 +89,10 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
         let rect = area(box.x, box.y + dy, box.w, box.h)
         out.push(Draw { rect, row_id: layout.lines[fragment_at(layout, edge)].row.id, radius: 0.75, color: if field { ACCENT } else { INSERTION_ORANGE } })
     }
-    if show_scroll && !field && layout.height > bounds.h {
-        let h = std.f64.max(24.0, bounds.h * bounds.h / layout.height)
-        let y = bounds.y + (bounds.h - h) * scroll / (layout.height - bounds.h)
-        out.push(Draw { rect: area(bounds.w - 7.0, y, 4.0, h), radius: 2.0, color: MUTED })
+    // Page draws are relative to origin, which is bounds.x wherever a scrollbar shows.
+    let page = area(0.0, bounds.y, bounds.w, bounds.h)
+    if show_scroll && !field && thumb_rect(page, layout.height, scroll) is .Some(rect) {
+        out.push(Draw { rect, radius: 2.0, color: MUTED })
     }
     for j in begin..out.len() {
         out[j].rect.x += origin
