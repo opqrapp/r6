@@ -26,6 +26,7 @@ priv struct ShellFrame {
     name_counts: Map<str, u64> = Map.new<str, u64>()
     field: Option<Box> = .None
     rename_box: Option<Box> = .None
+    publication_anchor: Option<Box> = .None
     side: Option<Box> = .None
     // Index 0 belongs to the single auxiliary sidebar sharing Shell.offset.
     panel_limits: [u64; 7] = [0, 0, 0, 0, 0, 0, 0]

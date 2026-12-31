@@ -1,8 +1,10 @@
 namespace outline
 
 priv fn leave_modal(mut s: Shell) {
+    let publication = publishing(s)
     dismiss_field(mut s)
-    s.sidebar = s.previous
+    if publication { close_publication(mut s) }
+    else { s.sidebar = s.previous }
     s.offset = 0
     s.cursor = 0
     s.controls.active = false
@@ -46,7 +48,7 @@ priv fn modal_activate(mut app: Editor, p: Part) -> bool needs { Store, GlyphMea
         reflow(mut app)
         return ok
     }
-    if p.op == .Submit && p.a != .None && mode <= 13 {
+    if p.op == .Submit && p.a != .None && mode == 11 {
         app.shell.cursor = arg_value(p.a) - 1
         return invoke(mut app, .Submit, .None, .None, "")
     }
@@ -60,6 +62,17 @@ priv fn modal_activate(mut app: Editor, p: Part) -> bool needs { Store, GlyphMea
     invoke(mut app, p.op, p.a, p.b, "")
 }
 
+// Native shortcuts and palette choices can target the selected document
+// directly, even when the popover has no text field.
+priv fn publication_blocks_edit(op: CommandOp) -> bool {
+    if is_editor_op(op) || is_file_editor_op(op) || is_attachment_op(op) { return true }
+    match op {
+        .NewRow | .NewPage | .MoveBranch | .CopyBranch | .EditLink | .Languages | .ChooseLanguage |
+        .PasteImage | .InsertImage | .AttachFile | .InsertFile | .InsertFileLink | .ImageSettings | .ImageField => true
+        _ => false
+    }
+}
+
 priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     let mode = app.shell.sidebar
     let input = app.shell.field != .Idle
@@ -71,6 +84,11 @@ priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, Gl
     if app.shell.field == .CreateWorkspace && (e.op == .Scroll || vertical_move(e)) { return .Some(true) }
     if e.op == .Scroll {
         let step = std.f64.clamp(std.f64.abs(e.y) / 16.0, 1.0, 30.0).to_u64()
+        if publishing(app.shell) {
+            if input { return .Some(true) }
+            let frame = shell_frame(app.shell, app.width, app.height)
+            return .Some(scroll_tool_range(mut app.shell, mode, frame.panel_limits[0], e.y < 0.0, step))
+        }
         let r = overlay_rect(app.shell, app.width, app.height)
         let n = side_count(app.shell)
         let visible = if mode == 15 { (r.h - 224.0) / 32.0 }
@@ -84,7 +102,11 @@ priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, Gl
     }
     if e.op == .MouseDown || e.op == .ContextMenu {
         if input && within(displayed_input(app), e.x, e.y) { return .None }
-        let r = overlay_rect(app.shell, app.width, app.height)
+        let r = if publishing(app.shell) {
+            let frame = shell_frame(app.shell, app.width, app.height)
+            let .Some(side) = frame.side else { return .Some(true) }
+            side
+        } else { overlay_rect(app.shell, app.width, app.height) }
         if !view_contains(displayed_popover(app.shell, 40 + mode, r), e.x, e.y) && !composing {
             return .Some(invoke(mut app, .Dismiss, .None, .CloseOverlay, ""))
         }
@@ -100,10 +122,11 @@ priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, Gl
         return .Some(move_stop(mut app.shell.controls, frame.parts, if e.arg != .BackTab { .ControlNextGroup } else { .ControlPreviousGroup }))
     }
     if !input && !app.shell.recording {
-        if vertical_move(e) && mode <= 13 {
+        if vertical_move(e) && mode == 11 {
             return .Some(invoke(mut app, if e.arg == .VisualUp { .PreviousChoice } else { .NextChoice }, .None, .None, ""))
         }
-        if e.op == .Newline && mode <= 13 { return .Some(invoke(mut app, .Submit, .None, .None, "")) }
+        if e.op == .Newline && mode == 11 { return .Some(invoke(mut app, .Submit, .None, .None, "")) }
+        if publishing(app.shell) && is_keyboard_edit_op(e.op) { return .Some(false) }
         if is_text_input_op(e.op) || e.op == .VisualMove || e.op == .Copy { return .Some(false) }
     }
     .None

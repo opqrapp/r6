@@ -27,6 +27,32 @@ priv struct PublicationOwner {
 
 priv fn publishing(s: Shell) -> bool { panel_kind(s.sidebar) == .Some(.Publishing) }
 
+// The palette also uses previous. Keep its return path separate from the
+// dock behind the publication popover, including a deliberately empty dock.
+priv fn dock_sidebar(s: Shell) -> u64 {
+    if publishing(s) { s.web_return } else { s.sidebar }
+}
+
+priv fn open_publication(mut s: Shell) {
+    if !publishing(s) {
+        if overlay_mode(s) { leave_modal(mut s) }
+        s.web_return = s.sidebar
+        s.sidebar = panel_code(.Publishing)
+    }
+    refresh_publication_rows(mut s)
+}
+
+priv fn close_publication(mut s: Shell) {
+    s.sidebar = s.web_return
+    s.web_panel = .None
+    s.web_retry = false
+    // A publication read replaces the auxiliary panel's action keys.
+    s.rows.clear()
+    if s.sidebar == panel_code(.Organizations) { s.rows = s.organizations.clone() }
+    else if s.sidebar == panel_code(.Inbox) { s.rows = s.inbox.clone() }
+    else if panel_kind(s.sidebar).is_some() && !is_dock_tool(s.sidebar) { offer_reread(mut s) }
+}
+
 priv fn publication_selection(s: Shell) -> PublicationSelection {
     PublicationSelection { space: s.catalog.activeSpace, document: s.catalog.selected,
                            tab: current_tab(s), pane: s.active }
@@ -237,6 +263,14 @@ priv fn prepare_publication_request(mut app: Editor, side: PanelKind, op: Comman
     }
     if !publication_selected(app.shell, publication_selection(app.shell)) {
         app.shell.rows = [PanelRow { title: "게시할 문서를 선택하세요." }]
+        return false
+    }
+    if !app.shell.catalog.synced {
+        refresh_publication_rows(mut app.shell)
+        app.shell.rows = [PanelRow {
+            title: "로컬 문서는 게시할 수 없습니다.",
+            detail: "동기화된 워크스페이스가 필요합니다."
+        }]
         return false
     }
     if op == .Publish || op == .PublicationPassword {

@@ -1,0 +1,72 @@
+namespace outline
+
+test "a click on the document globe opens its settings without publishing or moving the document" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["회의 준비"], 1)
+        app.unbound = true
+        app.shell.catalog.synced = true
+        app.shell.publication = PublicationIndicator { document: app.shell.catalog.selected }
+        let before = shell_frame(app.shell, app.width, app.height)
+        let .Some(button) = before.publication_anchor else { assert false; return }
+        let click = pointer_at(.MouseDown, button.x + 12.0, button.y + 10.0)
+        assert dispatch(mut app, click, "") && !publishing(app.shell)
+        let query = PanelRequest { window: app.window, panel: .Publishing, command: .Idle, target: 0, text: "", ranges: [] }
+        expect_store(.Panel, app.shell.catalog.selected, .None, std.json.encode(query))
+        let period = command_code(.PublicationPeriod)
+        let context = r#"{"name":"일정","location":"개인","active":false}"#
+        let row_data = "{\"title\":\"게시 기간…\",\"detail\":\"7일\",\"op\":$period,\"a\":51}"
+        reply_store("{\"publication\":$context,\"rows\":[$row_data]}")
+        assert dispatch(mut app, Event { op: .MouseUp, ..click }, "")
+        assert StoreScript.finish() == 0 && publishing(app.shell) && app.shell.web_panel.is_some()
+        let opened = shell_frame(app.shell, app.width, app.height)
+        let .Some(popup) = opened.side else { assert false; return }
+        assert popup.y > button.y + button.h && within(popup, click.x, popup.y + 1.0)
+        assert opened.panes[0].rect.x == before.panes[0].rect.x && opened.panes[0].rect.w == before.panes[0].rect.w
+        let row = tree_row(opened, .PublicationPeriod, 51)
+        for op in [CommandOp.MouseDown, CommandOp.MouseUp] {
+            assert dispatch(mut app, pointer_at(op, row.x + 20.0, row.y + 12.0), "")
+        }
+        assert app.active == 0 && app.shell.field == .PublicationPeriod
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert publishing(app.shell) && app.shell.field == .Idle
+        assert dispatch(mut app, click, "")
+        assert !overlay_mode(app.shell) && app.shell.sidebar == sidebar_tool(.Spaces)
+        assert app.active == 1 && app.docs[1].input.base.text == "회의 준비"
+    }
+}
+
+test "local publication from the globe, palette and refresh explains sync without saving or requesting a panel" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["회의 준비"], 1)
+        app.unbound = true
+        key(mut app, 100, "의")
+        assert !app.shell.catalog.synced && pending(app.docs[1])
+        let selection = publication_selection(app.shell)
+        let before = shell_frame(app.shell, app.width, app.height)
+        let .Some(button) = before.publication_anchor else { assert false; return }
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            assert dispatch(mut app, pointer_at(op, button.x + 12.0, button.y + 10.0), "")
+        }
+        for palette in [false, true] {
+            if palette {
+                assert invoke(mut app, .Palette, .None, .None, "")
+                assert dispatch(mut app, body_event(.Paste, 0, 0, 0), "웹 게시 보기")
+                assert invoke(mut app, .Submit, .None, .None, "")
+            }
+            assert publishing(app.shell) && app.shell.web_panel.is_none()
+            let opened = shell_frame(app.shell, app.width, app.height)
+            let .Some(popup) = opened.side else { assert false; return }
+            assert popup.y > button.y + button.h
+            assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Idle
+            assert app.shell.rows[0].detail.contains("동기화된 워크스페이스")
+            assert !invoke(mut app, .Refresh, .None, .None, "")
+            assert app.shell.rows[0].detail.contains("동기화된 워크스페이스")
+            assert !app.panel_pending && app.web_request.is_none() && pending(app.docs[1])
+            assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+            assert !publishing(app.shell) && publication_selection(app.shell) == selection
+        }
+        assert StoreScript.finish() == 0
+    }
+}

@@ -106,6 +106,7 @@ priv struct Shell {
     collapsed: Vec<u64> = []
     web_panel: Option<PublicationView> = .None
     web_retry: bool = false
+    web_return: u64 = 0
     rows: Vec<PanelRow> = []
     results: Vec<Entry> = []
     find: SearchState = SearchState {}

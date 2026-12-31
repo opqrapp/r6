@@ -1,0 +1,24 @@
+namespace outline
+
+@derive(std.Json, Copy, Eq)
+priv struct PublicationIndicator {
+    document: u64 = 0
+    active: bool = false
+    confirmed: bool = false
+    denied_document: u64 = 0
+}
+
+priv fn publication_document(s: Shell) -> u64 {
+    if s.file || s.catalog.selected == 0 { return 0 }
+    let .Some(i) = pane_index(s, s.active) else { return 0 }
+    if s.panes[i].document != s.catalog.selected { return 0 }
+    s.catalog.selected
+}
+
+priv fn publication_button(mut f: ShellFrame, s: Shell, rect: Box) {
+    let active = s.catalog.synced && s.publication.document == s.catalog.selected && s.publication.active
+    let label = if active { "게시 중" } else { "웹 게시" }
+    let hit = Hit { rect, op: .Sidebar, a: .Publishing, b: .ShowTool }
+    f.publication_anchor = .Some(rect)
+    pane_button(mut f, hit, "globe", label, 16.0, active)
+}
