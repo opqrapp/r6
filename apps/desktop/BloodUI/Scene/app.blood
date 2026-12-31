@@ -218,6 +218,8 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     let frame = shell_frame(app.shell, app.width, app.height)
     prepare_tab_titles(mut app.shell, frame)
     prepare_publication_path(mut app.shell, frame)
+    prepare_panel_text(mut app.shell, frame)
+    mark_following(mut app)
     prepare_shortcut_caps(mut app.shell)
     prepare_shortcut_titles(mut app.shell, frame)
     prepare_palette_labels(mut app.shell, frame)

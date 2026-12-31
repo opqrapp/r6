@@ -7,6 +7,15 @@ priv fn discussion_quote(thread: CommentConversation) -> str {
     std.text.join(quotes, "\n")
 }
 
+// Keep unread and delivery state independent of user-supplied names or body text.
+@derive(std.Json)
+priv struct DiscussionLabel {
+    author: str
+    unread: bool = false
+    pending: bool = false
+    failed: bool = false
+}
+
 priv struct InboxMessage { date: f64, sequence: i64, row: PanelRow }
 
 priv fn append_discussion_error(session: DiscussionSession, mut rows: Vec<PanelRow>) {
@@ -29,7 +38,9 @@ priv fn discussion_inbox(mut b: Backend, space: Workspace) -> Vec<PanelRow> need
         let message = thread.records[thread.stamps[state.preview].content].post
         let detail = if state.assigned && root.mentions.contains(log.user) { discussion_quote(thread) }
                      else { message.body.clone() ?? "" }
-        let row = PanelRow { title: "$prefix$name", detail, op: .OpenThread, a: value_arg(id) }
+        let author = thread.records[state.preview].author
+        let label = DiscussionLabel { author: author.authorEmail.clone(), unread: state.unread }
+        let row = PanelRow { title: "$prefix$name", detail, op: .OpenThread, a: value_arg(id), comment: .Some(move label) }
         items.push(InboxMessage { date: latest.createdAt, sequence: latest.seq, row })
     }
     items.sort_by { a, b =>
@@ -87,7 +98,13 @@ priv fn discussion_list(mut b: Backend, item: DiscussionContext, query: PanelReq
             if !stamp.message || stamp.removed { continue }
             let body = thread.records[stamp.content].post.body.clone() ?? ""
             let id = handle_for(mut b, b.active, thread.records[0].post.id)
-            rows.push(PanelRow { title: "$prefix$body", detail: discussion_quote(thread), op: .OpenThread, a: value_arg(id) })
+            let author = thread.records[j].author
+            let label = DiscussionLabel {
+                author: author.authorEmail.clone(), unread: state.unread && !state.resolved,
+                failed: stamp.delivery == COMMENT_FAILED, pending: stamp.delivery != COMMENT_SENT && stamp.delivery != COMMENT_FAILED
+            }
+            rows.push(PanelRow { title: "$prefix$body", detail: discussion_quote(thread), op: .OpenThread,
+                                 a: value_arg(id), comment: .Some(move label) })
             break
         }
     }
@@ -108,10 +125,14 @@ priv fn message_rows(mut b: Backend, item: DiscussionContext, thread: CommentCon
         let author = if mine { "나" } else { record.author.authorEmail.clone() }
         if record.author.isAgent { author.push(" · 에이전트") }
         if stamp.edit { author.push(" · 수정됨") }
-        if stamp.delivery == 1 { author.push(" · 전송 대기") }
-        if stamp.delivery == 2 { author.push(" · 전송 실패") }
+        let label = DiscussionLabel {
+            author: author.clone(), failed: stamp.delivery == COMMENT_FAILED,
+            pending: stamp.delivery != COMMENT_SENT && stamp.delivery != COMMENT_FAILED
+        }
+        if label.pending { author.push(" · 전송 대기") }
+        if label.failed { author.push(" · 전송 실패") }
         let body = post.body.clone() ?? ""
-        rows.push(PanelRow { title: body.clone(), detail: author })
+        rows.push(PanelRow { title: body.clone(), detail: author, comment: .Some(move label) })
         if !item.writable || !mine || stamp.delivery != COMMENT_SENT { continue }
         let action = DiscussionAction { command: .EditComment, thread: id.clone(), document: item.document.clone(),
                                        message: record.post.id.clone(), content: post.id.clone() }

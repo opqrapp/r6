@@ -16,7 +16,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     let opening = find == .Some(DocumentFindCommand.OpenFind) || find == .Some(DocumentFindCommand.OpenReplace)
     if opening && !can_open_document_find(app) { return false }
     if op == .FollowPeer { return toggle_follow(mut app, arg_value(a), arg_value(b)) }
-    if app.following.client != 0 { app.following = Follow {} }
+    if app.following.client != 0 { set_follow(mut app, Follow {}) }
     let search_tool = op == .Sidebar && a == .Search
     if app.shell.field == .Search && app.docs[0].input.mark.is_some() &&
        (field_search_command(op) || search_tool || op == .Dismiss) { return false }

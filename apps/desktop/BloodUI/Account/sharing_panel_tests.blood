@@ -19,3 +19,61 @@ test "sharing scope switch round trips the document handle only for workspace ac
         }
     }
 }
+
+priv fn check_access_prompt(move rows: Vec<PanelRow>, op: CommandOp, scope: str, impact: str, email: str) {
+    let .Ok(panel) = try std.json.decode<PanelState>(remote_rows(move rows)) else { assert false; return }
+    let s = shell_fixture()
+    s.sidebar = if op == .RemoveMember { sidebar_tool(.Organizations) } else { sidebar_tool(.Sharing) }
+    s.rows = move panel.rows
+    let target = for row in s.rows {
+        if row.op == op { break arg_value(row.a) }
+    } else { 0u64 }
+    assert target != 0
+    for _ in 0..12 { s.rows.push(PanelRow { title: "다른 멤버" }) }
+    cache_tools(mut s)
+    start_prompt(mut s, op, target, prompt_title(op), "초안")
+    if op == .RemoveMember { assert scroll_tool(mut s, s.sidebar, true, 12) }
+    else { s.offset = 12 }
+    let f = shell_frame(s, 490.0, 300.0)
+    assert s.query == "초안" && s.target == target
+    let lines = Vec.new<str>()
+    for draw in f.draws {
+        if draw.rect.y >= 40.0 && draw.rect.y < 74.0 && !draw.text.is_empty() { lines.push(draw.text.clone()) }
+    }
+    assert lines.len() == 3 && lines[0] == scope && lines[1] == impact
+    assert lines[2].starts_with("이메일 재입력 · ") && lines[2].ends_with("@example.invalid")
+    assert s.prompt.contains(email) && s.prompt.contains(scope) && s.prompt.contains(impact)
+    let accessible = false
+    for item in f.parts {
+        if item.label == s.prompt { accessible = true }
+        assert item.op != op
+    }
+    assert accessible
+    blur_field(mut s)
+    assert s.access_confirmation.is_none()
+}
+
+test "access confirmation keeps scope and impact above a scrolled sharing list" {
+    let task = OrganizationTask {
+        api: AccountAPI {}, workspace: "space", space_name: "전시", document: 4, org: "org", organize: true,
+        query: PanelRequest { window: 1, panel: .Sharing, command: .Idle, target: 0, text: "", ranges: [] }
+    }
+    let email = "very.long.collaboration.address.for.the.exhibition@example.invalid"
+    let member = ShareMember { userID: "someone", email: email.clone(), role: "editor" }
+    for all in [false, true] {
+        let scope = ShareScope { workspace: "space", document: if all { "" } else { "doc" } }
+        let result = sharing_rows(task, scope, "작품", [member.clone()])
+        let name = if all { "워크스페이스 전체 공유 · 전시" } else { "문서 공유 · 작품" }
+        check_access_prompt(result.rows.clone(), .ChangeAccess, name, "편집 가능 → 보기 전용", email)
+        check_access_prompt(move result.rows, .Unshare, name, "편집 가능 → 공유 해제", email)
+    }
+}
+
+test "member removal keeps organization and device copy warning above a scrolled roster" {
+    let profile = account_test_profile()
+    let email = "bob@example.invalid"
+    let other = OrganizationMember { userID: ACCOUNT_BOB, email: email.clone(), role: "member" }
+    let result = OrganizationResult {}
+    roster_rows(mut result, [other], [], profile.organizations[0], profile)
+    check_access_prompt(move result.rows, .RemoveMember, "조직 · 개발", "접근 제거 · 기기에 사본이 남을 수 있습니다.", email)
+}

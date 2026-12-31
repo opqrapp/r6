@@ -30,6 +30,9 @@ priv struct Catalog {
 }
 
 priv struct PanelRow {
+    confirmation: Option<AccessConfirmation> = .None
+    content: PanelContent = PanelContent {}
+    comment: Option<DiscussionLabel> = .None
     title: str
     detail: str = ""
     op: CommandOp = .Idle
@@ -119,6 +122,7 @@ priv struct Shell {
     pending_server: CommandArg = .None
     query: str = ""
     prompt: str = ""
+    access_confirmation: Option<AccessConfirmation> = .None
     message: str = ""
     name_error: str = ""
     rename: Option<DocumentRename> = .None
@@ -223,6 +227,7 @@ priv fn dismiss_field(mut shell: Shell) {
     shell.pending_server = .None
     shell.query = ""
     shell.prompt = ""
+    shell.access_confirmation = .None
     if shell.rename.is_some() { shell.rename = .None; return }
     if creating { return }
     shell.cursor = 0

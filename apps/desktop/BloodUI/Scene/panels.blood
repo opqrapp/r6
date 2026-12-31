@@ -336,6 +336,15 @@ priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, t
     shell.field = op
     shell.target = target
     shell.prompt = title.clone()
+    if op == .ChangeAccess || op == .Unshare || op == .RemoveMember {
+        for row in shell.rows {
+            if row.op != op || row.a != value_arg(target) { continue }
+            let .Some(info) = row.confirmation else { continue }
+            shell.prompt = "${info.scope} · ${info.impact} · 이메일 재입력 · ${info.member}"
+            shell.access_confirmation = .Some(info.clone())
+            break
+        }
+    }
     shell.query = text.clone()
 }
 

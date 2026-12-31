@@ -248,7 +248,7 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         app.waiting = state.phase == "opening"
         if state.login is .Some(value) {
             let prompt = value.clone()
-            prompt.feedback = login_feedback(state.message)
+            prompt.feedback = login_feedback(state.message, app.shell.theme.style)
             app.login = .Some(move prompt)
         } else { app.login = .None }
         if app.waiting || app.login.is_none() { app.login_menu = 0 }

@@ -8,14 +8,29 @@ priv struct Follow {
     viewport: bool = false
 }
 
+priv fn mark_following(mut app: Editor) {
+    if app.shell.sidebar != sidebar_tool(.Readers) { return }
+    let client = app.following.client
+    for i in 0..app.shell.rows.len() {
+        if app.shell.rows[i].op != .FollowPeer { continue }
+        let active = client != 0 && value_arg(client) == app.shell.rows[i].a
+        app.shell.rows[i].content.following = active
+    }
+}
+
+priv fn set_follow(mut app: Editor, target: Follow) {
+    app.following = target
+    mark_following(mut app)
+}
+
 priv fn stop_on_input(mut app: Editor, e: Event) -> bool {
     if e.op == .Cancel {
-        app.following = Follow {}
+        set_follow(mut app, Follow {})
         return true
     }
     if is_text_input_op(e.op) || (e.op == .Focus && e.arg != .Focused) || e.op == .Scroll ||
        (e.op == .MouseDown && inside(app, e.x, e.y)) || is_keyboard_edit_op(e.op) || e.op == .KeyStroke {
-        app.following = Follow {}
+        set_follow(mut app, Follow {})
     }
     false
 }
@@ -24,14 +39,14 @@ priv fn toggle_follow(mut app: Editor, client: u64, doc: u64) -> bool needs { Gl
     if client == 0 || doc == 0 || app.shell.sidebar != 17 || doc != app.peer_doc ||
        doc != app.shell.catalog.selected || app.active == 0 || app.docs[app.active].id != doc { return false }
     if app.following.client == client {
-        app.following = Follow {}
+        set_follow(mut app, Follow {})
         return true
     }
     if app.docs[app.active].input.mark.is_some() || app.row_drag.is_some() || app.shell.field != .Idle {
         app.shell.message = "입력을 확정한 뒤 다시 시도하세요."
         return false
     }
-    app.following = Follow { client }
+    set_follow(mut app, Follow { client })
     track_peer(mut app)
     app.following.client == client
 }
@@ -53,7 +68,7 @@ priv fn follow_target(app: Editor) -> Option<Follow> {
 priv fn track_peer(mut app: Editor) needs { GlyphMeasure } {
     if app.following.client == 0 { return }
     let .Some(target) = follow_target(app) else {
-        app.following = Follow {}
+        set_follow(mut app, Follow {})
         return
     }
     let i = app.active
@@ -63,7 +78,7 @@ priv fn track_peer(mut app: Editor) needs { GlyphMeasure } {
         reveal_ancestors(mut app.docs[i].input.saved, index)
         refresh_folds(mut app.docs[i].input, 0)
         reflow(mut app)
-        if app.active != i { app.following = Follow {}; return }
+        if app.active != i { set_follow(mut app, Follow {}); return }
     }
     let .Some(at) = peer_position(app.docs[i].input, app.layout, target.row, target.column) else { return }
     let rect = caret_box(app.layout, at)
