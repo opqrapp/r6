@@ -25,7 +25,7 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
     if root {
         items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: .SpaceNewCollection, b: value_arg(space) })
     } else if h.op == .PreviewCollection {
-        items.push(SidebarItem { title: "새 문서", symbol: "square.and.pencil", op: .SpaceNewDocument, a: value_arg(id), b: value_arg(space) })
+        items.push(SidebarItem { title: "새 문서", symbol: new_document_symbol(s.theme.style), op: .SpaceNewDocument, a: value_arg(id), b: value_arg(space) })
         items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: .SpaceImport, a: value_arg(id), b: value_arg(space) })
     } else if h.op == .PreviewFile {
         items.push(SidebarItem { title: "파일 교체…", symbol: "arrow.triangle.2.circlepath", op: .SpaceReplace, a: value_arg(id), b: value_arg(space) })

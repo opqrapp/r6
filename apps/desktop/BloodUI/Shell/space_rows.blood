@@ -65,6 +65,10 @@ priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u6
     part(mut f, hit, label, BUTTON, false, true)
 }
 
+priv fn new_document_symbol(style: deskui.ThemeStyle) -> str {
+    if style == .Figma { "plus" } else { "square.and.pencil" }
+}
+
 // Use the same scoped actions as the context menu. A preview's local ID
 // cannot be passed to the active workspace's inline editor.
 priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str, current: bool, focused: bool) -> f64 {
@@ -86,7 +90,8 @@ priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str,
             let parent = for workspace in s.catalog.spaces {
                 if workspace.id == space { break "${workspace.name} › $name" }
             } else { name.clone() }
-            tree_action(mut f, add, "square.and.pencil", "${parent}에 새 문서 만들기", tint)
+            let icon = new_document_symbol(f.style)
+            tree_action(mut f, add, icon, "${parent}에 새 문서 만들기", tint)
         }
     }
     if (hover || (focused && !current)) && space_has_menu(s, h) {

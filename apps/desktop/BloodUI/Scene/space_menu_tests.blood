@@ -1,5 +1,28 @@
 namespace outline
 
+test "collection buttons and menus use the same new document icon in both workspaces" {
+    let s = tree_shell_fixture()
+    let rect = area(20.0, 80.0, 200.0, 24.0)
+    let preview = Hit { op: .PreviewCollection, a: .Value(1), b: .Value(12), rect }
+    for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+        s.theme.style = style
+        let expected = if style == .Figma { "plus" } else { "square.and.pencil" }
+        let active = explorer_menu(s, 1)
+        let other = space_item_menu(s, preview)
+        assert active[0].op == .NewDocument && active[0].symbol == expected
+        assert other[0].op == .SpaceNewDocument && other[0].symbol == expected
+        assert other[3].op == .SpaceRename && other[3].symbol == "pencil"
+        for row in [Hit { op: .ToggleCollection, a: .Value(1), rect }, preview.clone()] {
+            let frame = control_frame(s)
+            let space = if row.op == .ToggleCollection { 11u64 } else { 12u64 }
+            let _ = tree_actions(mut frame, s, row, space, "기록", false, false)
+            assert frame.draws[0].symbol == expected
+            assert frame.draws[0].rect.w == 12.0 && frame.draws[0].rect.h == 12.0
+            assert frame.hits[0].rect.w == 24.0 && frame.hits[0].rect.h == 24.0
+        }
+    }
+}
+
 test "the preview menu shows only actions valid in the owning workspace" {
     let s = tree_shell_fixture()
     let hit = Hit { op: .PreviewDocument, a: .Value(2), b: .Value(12), rect: area(0.0, 0.0, 200.0, 22.0) }
