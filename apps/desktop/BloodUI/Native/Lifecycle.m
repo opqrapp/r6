@@ -259,6 +259,11 @@ static char pollKey, queueKey, fontKey;
         return;
     }
     if (effect == HGEffectSidebarMenu) { showSidebarMenu(self, payload); return; }
+    if (effect == HGEffectCutFiles || effect == HGEffectCopyFiles || effect == HGEffectPasteFiles) {
+        HGAction action = effect == HGEffectCutFiles ? HGCut : effect == HGEffectCopyFiles ? HGCopy : HGPaste;
+        if (![self performExplorerEdit:action]) NSBeep();
+        return;
+    }
     if (effect == HGEffectGallery) { showComponentGallery(); return; }
     if (effect == HGEffectPasteImage) { [self beginPicture]; return; }
     if (effect == HGEffectRecovery) { [self chooseRecoveryDestination:payload]; return; }

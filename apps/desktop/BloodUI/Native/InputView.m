@@ -94,12 +94,18 @@ static NSString *plain(id value) {
     if (e.op == HGDrag || e.op == HGMouseUp || (previous && e.op == HGDragTick)) {
         _explorerTarget = explorerDestination(self, &e, _startPoint);
     }
+    BOOL openingMenu = !viewOnly && !fromIME && !hg_pane_menu_state(self.handle);
     BOOL ok = hg_action(self.handle, e.op, e.a, e.b, e.c, e.d, e.x, e.y, data, bytes.length);
     if (blood_last_trap_code()) {
         NSLog(@"Blood input error: %s", blood_last_trap_msg());
         return NO;
     }
     if (!self.handle) { syncWorkspaceWindows(self, e.op); return NO; }
+    if (ok && openingMenu && hg_pane_menu_state(self.handle)) {
+        if (![self canEditExplorer:HGCopy]) hg_disable_menu_edit(self.handle, HGCopy);
+        if (![self canEditExplorer:HGCut]) hg_disable_menu_edit(self.handle, HGCut);
+        if (![self canEditExplorer:HGPaste]) hg_disable_menu_edit(self.handle, HGPaste);
+    }
     if (ok && modeless) {
         NSRange caret = self.selectedRange;
         if (!caret.length && caret.location != NSNotFound) _hangulEnd = caret.location;

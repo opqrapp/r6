@@ -71,7 +71,7 @@ test "UI3 menus keep a four point gap on either side, clear divider hits and lea
             let left = pane_list_bounds(list, Box { x: 400.0, ..row }, true, 600.0, 300.0)
             assert left.x + left.w == 388.0
             assert scene_rgb(f.draws[0].color, dark) == 0x1e1e1e
-            assert scene_rgb(f.draws[1].color, dark) == (if contrast { 0x0069c2 } else { 0x0d99ff })
+            assert scene_rgb(f.draws[1].color, dark) == (if contrast { 0x0069c2 } else { deskui.figma_focus(dark).to_u64() })
             for cmd in f.draws {
                 if cmd.text.is_empty() { continue }
                 assert cmd.size == 11.0 && scene_rgb(cmd.color, dark) == 0xffffff

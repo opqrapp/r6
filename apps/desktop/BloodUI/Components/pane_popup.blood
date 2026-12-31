@@ -19,10 +19,10 @@ priv const UI3_MENU_SURFACE: u64 = SYNTAX_PAIR | 0x1e1e1e1e1e1e
 priv const UI3_MENU_INK: u64 = SYNTAX_PAIR | 0xffffffffffff
 priv const UI3_MENU_NOTE: u64 = SYNTAX_PAIR | 0xbdbdbdbdbdbd
 priv const UI3_MENU_DISABLED: u64 = SYNTAX_PAIR | 0x787878787878
-priv const UI3_MENU_DIVIDER: u64 = SYNTAX_PAIR | 0x444444444444
+priv const UI3_MENU_DIVIDER: u64 = SYNTAX_PAIR | 0x383838383838
 
 priv fn ui3_menu_active(contrast: bool) -> u64 {
-    SYNTAX_PAIR | if contrast { 0x0069c20069c2 } else { 0x0d99ff0d99ff }
+    SYNTAX_PAIR | if contrast { 0x0069c20069c2 } else { 0x0c8ce90d99ff }
 }
 
 @derive(Copy)
@@ -34,6 +34,11 @@ priv fn pane_menu_metrics(style: deskui.ThemeStyle) -> PaneMenuMetrics {
     // Child offsets start at the inner row edge. UI3 leaves 4pt between surfaces.
     if style == .Figma { return PaneMenuMetrics { x: 8.0, y: 8.0, row: 24.0, divider: 16.0, child_offset: 12.0 } }
     PaneMenuMetrics { x: 5.0, y: 6.0, row: 22.0, divider: 9.0, child_offset: 3.0 }
+}
+
+// Figma UI3 Menu examples 2327:96374 and 2327:96388.
+priv fn pane_default_width(style: deskui.ThemeStyle, nested: bool) -> f64 {
+    if style == .Figma { 208.0 } else if nested { 154.0 } else { 198.0 }
 }
 
 priv const PANE_ITEM_LEAD: f64 = 26.0
@@ -77,7 +82,7 @@ priv fn pane_item_trail(item: PaneItem) -> f64 {
 priv fn pane_list_bounds(list: PaneList, anchor: Box, nested: bool, width: f64, height: f64) -> Box {
     let (_, h) = pane_list_page(list, height)
     let w = list.width
-    if w == 0.0 { w = std.f64.min(if nested { 154.0 } else { 198.0 }, pane_list_limit(width, true)) }
+    if w == 0.0 { w = std.f64.min(pane_default_width(list.style, nested), pane_list_limit(width, true)) }
     let metrics = pane_menu_metrics(list.style)
     let x = anchor.x
     if nested {
@@ -87,6 +92,11 @@ priv fn pane_list_bounds(list: PaneList, anchor: Box, nested: bool, width: f64, 
         }
     } else if x + w > width - 8.0 { x = anchor.x + anchor.w - w }
     let y = anchor.y - if nested { metrics.y } else { 0.0 }
+    if !nested && anchor.h > 0.0 {
+        let below = anchor.y + anchor.h + 4.0
+        let above = anchor.y - h - 4.0
+        y = if below + h > height - 8.0 && (above >= 8.0 || anchor.y > height - below) { above } else { below }
+    }
     area(std.f64.clamp(x, 8.0, width - w - 8.0), std.f64.clamp(y, 8.0, height - h - 8.0), w, h)
 }
 
@@ -101,8 +111,9 @@ priv fn pane_menu_item(mut f: ShellFrame, item: PaneItem, hit: Hit, active: bool
         if active && enabled { fill_shell(mut f, r, ui3_menu_active(f.contrast), face.radius.to_f64()) }
         ink = if enabled { UI3_MENU_INK } else { UI3_MENU_DISABLED }
     } else { draw_face(mut f, r, face) }
-    if !item.icon.is_empty() {
-        symbol(mut f, area(r.x + 3.0, r.y, 20.0, r.h), item.icon, 14.0, ink)
+    if item.checked || !item.icon.is_empty() {
+        let icon = if item.checked { "checkmark" } else { item.icon.clone() }
+        symbol(mut f, area(r.x + 3.0, r.y, 20.0, r.h), icon, 14.0, ink)
     }
     let columns = shell_cells(r, false, [
         .Fixed(pane_item_lead(item).to_f32()), .Fill, .Fixed(pane_item_trail(item).to_f32())
@@ -149,8 +160,8 @@ priv fn draw_pane_list(mut f: ShellFrame, list: PaneList, rect: Box, nested: boo
         if i > list.offset && item.divider {
             let gap = cells[at]
             let color = if f.style == .Figma { UI3_MENU_DIVIDER } else { BORDER }
-            let y = gap.y + std.f64.floor(gap.h * 0.5)
-            fill_shell(mut f, area(gap.x + 7.0, y, gap.w - 14.0, 1.0), color, 0.0)
+            if f.style == .Figma { fill_shell(mut f, area(rect.x, gap.y + 7.0, rect.w, 1.0), color, 0.0) }
+            else { fill_shell(mut f, area(gap.x + 7.0, gap.y + 4.0, gap.w - 14.0, 1.0), color, 0.0) }
             at += 1
         }
         let r = cells[at]
@@ -179,6 +190,11 @@ priv fn draw_pane_menu(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     let focused = if menu.child.index != u64.MAX { 82u64 } else { 81u64 }
     for i in 0..f.parts.len() {
         if f.parts[i].group == focused && f.parts[i].selected { f.parts[i].focused = true }
+        if menu.command.is_some() {
+            let index = arg_value(f.parts[i].a)
+            f.parts[i].selected = menu.main.rows[index].checked
+            f.parts[i].checked = menu.main.rows[index].checked
+        }
     }
     for i in begin..f.draws.len() { f.draws[i].floating = true }
 }

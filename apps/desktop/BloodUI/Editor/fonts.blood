@@ -50,3 +50,32 @@ priv fn layout_family(mut layout: Layout, family: str) needs { GlyphMeasure } {
     layout.hangul = GlyphMeasure.hangul(std.bytes.of_str(family))
     layout.cache.clear()
 }
+
+// AppKit supplies the localized list of installed families. The editor owns
+// the current choice, scrolling, keyboard focus and the eventual ApplyFont.
+priv fn present_fonts(mut app: Editor, families: Vec<str>) -> bool needs { GlyphMeasure } {
+    if families.is_empty() || app.shell.theme.style != .Figma { return false }
+    let rows = Vec.with_capacity<PaneItem>(families.len())
+    for i in 0..families.len() {
+        let family = if i == 0 { "" } else { families[i].clone() }
+        if family.len() > 512 || family.starts_with(".") || family.contains("/") { continue }
+        rows.push(PaneItem {
+            title: families[i].clone(), op: .ApplyFont, checked: family == app.shell.family,
+            divider: i == 1, text: move family
+        })
+    }
+    let anchor = command_menu_anchor(app, .ChooseFont, .FontPicker)
+    if !present_command_menu(mut app, move rows, anchor) { return false }
+    prepare_pane_menu(mut app)
+    true
+}
+
+@export("hg_present_fonts")
+pub fn present_font_choices(h: u64, data: [u8]) -> bool needs { GlyphMeasure } {
+    if data.len() > 4 * 1024 * 1024 { return false }
+    let .Ok(json) = try std.text.from_utf8_slice(data) else { return false }
+    let .Ok(families) = try std.json.decode<Vec<str>>(json) else { return false }
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        present_fonts(mut app, families)
+    } ?? false
+}

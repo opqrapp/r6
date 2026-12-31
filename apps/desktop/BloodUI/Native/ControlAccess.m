@@ -46,6 +46,7 @@ static NSAccessibilityRole nativeRole(uint64_t role) {
         element.accessibilityFocused = [part[@"focused"] boolValue];
         if (role == 2 || role == 3 || role == 4) element.accessibilityValue = part[@"selected"];
         element.accessibilitySelected = [part[@"selected"] boolValue];
+        if (menuItem && [part[@"checked"] boolValue]) element.accessibilityValue = @"✓";
         NSRect rect = NSMakeRect([part[@"x"] doubleValue], [part[@"y"] doubleValue],
                                  [part[@"w"] doubleValue], [part[@"h"] doubleValue]);
         element.accessibilityFrame = [self.window convertRectToScreen:[self convertRect:rect toView:nil]];

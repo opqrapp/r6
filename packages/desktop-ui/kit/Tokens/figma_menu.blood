@@ -5,10 +5,8 @@ namespace deskui
 fn Theme.menu_palette(theme: Theme) -> Palette {
     let p = theme.palette()
     if !theme.is_figma() { return p }
-    let active = Theme.Figma { dark: false }.palette()
     Palette {
         surface: solid(0x1e1e1e), ink: solid(0xffffff), muted: solid(0xffffff).with_alpha(0.4)
-        accent: active.accent, on_accent: active.on_accent
         ..p
     }
 }

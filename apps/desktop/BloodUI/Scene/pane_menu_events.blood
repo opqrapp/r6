@@ -98,6 +98,7 @@ priv fn pane_menu_select(mut s: Shell, index: u64, nested: bool, expand: bool) -
 
 priv fn pane_menu_valid(s: Shell) -> bool {
     if s.menu.mode == .Idle || s.menu.owner != s.active || s.menu.tab != current_tab(s) { return false }
+    if s.menu.command is .Some(origin) && !command_menu_valid(s, origin) { return false }
     if s.menu.source is .Some((source, tab)) {
         let .Some(i) = pane_index(s, source) else { return false }
         if s.panes[i].tab != tab { return false }
@@ -107,7 +108,8 @@ priv fn pane_menu_valid(s: Shell) -> bool {
 
 priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: bool) -> bool needs { Store, GlyphMeasure } {
     if !pane_menu_valid(app.shell) || app.locked || app.switching ||
-       app.docs[app.active].input.mark.is_some() {
+       app.docs[app.active].input.mark.is_some() ||
+       (app.shell.menu.command.is_some() && app.docs[0].input.mark.is_some()) {
         dismiss_pane_menu(mut app.shell)
         return false
     }
@@ -119,6 +121,7 @@ priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: 
         return true
     }
     if row.op == .Idle { return false }
+    if app.shell.menu.command.is_some() { return apply_menu_command(mut app, row) }
     if app.shell.menu.source is .Some((source, tab)) && source != app.shell.active {
         if row.op == .SplitPane || row.op == .ZoomPane { row.b = value_arg(source) }
         if row.op == .ChoosePane {

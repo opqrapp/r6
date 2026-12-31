@@ -163,6 +163,7 @@ priv struct NativePart {
     enabled: bool
     selected: bool
     focused: bool = false
+    checked: bool = false
 }
 
 impl std.Json for Part {
@@ -170,7 +171,7 @@ impl std.Json for Part {
         let wire = NativePart {
             group: part.group, role: part.role, label: part.label.clone(), op: part.op, a: arg_code(part.a),
             b: arg_code(part.b), x: part.x, y: part.y, w: part.w, h: part.h,
-            enabled: part.enabled, selected: part.selected, focused: part.focused
+            enabled: part.enabled, selected: part.selected, focused: part.focused, checked: part.checked
         }
         wire.to_json(mut out, mut at)
     }
@@ -185,7 +186,7 @@ impl std.Json for Part {
         Part {
             group: wire.group, role: wire.role, label: move wire.label, op, a: command_arg(op, wire.a),
             b: command_option(op, wire.b), x: wire.x, y: wire.y, w: wire.w, h: wire.h, enabled: wire.enabled,
-            selected: wire.selected, focused: wire.focused
+            selected: wire.selected, focused: wire.focused, checked: wire.checked
         }
     }
 

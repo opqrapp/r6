@@ -17,6 +17,7 @@ priv fn image_test_editor() -> Editor needs { GlyphMeasure } {
 test "an image click selects one UTF-16 unit and double click opens the original" {
     provide { GlyphMeasure } {
         let app = image_test_editor()
+        app.shell.theme.style = .MacOS
         let x = caret_box(app.layout, 3).x + app.bounds.x + 9.0
         let e = marker_event(.MouseDown, 0, x, 80.0)
         assert pointer_down(mut app, e)
@@ -163,4 +164,30 @@ test "trusted clipboard image inserts before a branch without replacing any of i
     assert s.saved.tree.rows.len() == old + 1 && branch_mode(s)
     assert s.saved.tree.rows[0].text == "\u{e002}"
     assert history_step(mut s, false) && s.base.text == before
+}
+
+test "UI3 image menus keep the clicked occurrence and recheck access before editing" {
+    provide { Store, GlyphMeasure } {
+        let app = image_test_editor()
+        app.shell = new_shell(Catalog { selected: 9, workspace: "검사", entries: [
+            Entry { id: 9, parent: 0, kind: 1, name: "그림" }
+        ] })
+        app.shell.theme.style = .Figma
+        let x = caret_box(app.layout, 3).x + app.bounds.x + 9.0
+        let event = marker_event(.ContextMenu, 0, x, 80.0)
+        assert attachment_menu(mut app, event) && app.effect == .Idle
+        let assert .Some(target) = app.attachment
+        assert target.start == 3 && app.shell.menu.main.rows.len() == 7
+        assert app.shell.menu.main.rows[1].a == .CopyImage && app.shell.menu.main.rows[3].divider
+        assert app.shell.menu.main.rows[4].op == .ResetImageWidth && app.shell.menu.main.rows[4].checked
+        assert app.shell.menu.main.rows[5].op == .ImageCaption
+        app.writable = false
+        assert !pane_menu_activate(mut app, 5, false, true)
+        assert app.shell.attachment_form.is_none()
+        assert show_attachment_menu(mut app, AttachmentMenu {
+            x, y: 80.0, image: false, writable: false, automatic: false
+        })
+        assert app.shell.menu.main.rows.len() == 2
+        assert app.shell.menu.main.rows[0].a == .OpenAttachment && app.shell.menu.main.rows[1].a == .SaveAttachment
+    }
 }

@@ -44,6 +44,7 @@ test "archive restores the selection before preview and preserves the open Korea
     release_file_focus(mut app.shell)
     assert open_explorer_menu(mut app, 3)
     assert app.shell.files.focused
+    cancel_pane_menu(mut app.shell)
     restore_archive_origin(mut app)
     assert !app.shell.files.focused && app.shell.catalog.selected == 2 && app.scroll == 115.0
     let selection = current_selection(app.docs[1].input)
@@ -52,6 +53,7 @@ test "archive restores the selection before preview and preserves the open Korea
     preview_select(mut app.shell, 12, 1, 0)
     preview_select(mut app.shell, 12, 3, 4)
     assert open_explorer_menu(mut app, 2)
+    cancel_pane_menu(mut app.shell)
     restore_archive_origin(mut app)
     assert app.shell.spaceTree.selectedItems == [1, 3] && app.shell.spaceTree.selectedSpace == 12
 }

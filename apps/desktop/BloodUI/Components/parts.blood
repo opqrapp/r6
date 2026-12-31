@@ -27,6 +27,7 @@ priv struct Part {
     enabled: bool
     selected: bool
     focused: bool = false
+    checked: bool = false
 }
 
 priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, available: bool,

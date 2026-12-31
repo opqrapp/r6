@@ -162,7 +162,7 @@ priv fn image_tool_click(mut app: Editor, e: Event) -> Option<bool> needs { Stor
             x: tools.toolbar.x, y: tools.toolbar.y + tools.toolbar.h + 2.0,
             image: true, automatic: tools.automatic, writable: app.writable && !app.docs[app.active].conflict
         }
-        return .Some(set_effect(mut app, .AttachmentMenu, std.json.encode(menu)))
+        return .Some(show_attachment_menu(mut app, menu))
     }
     if action == .Open { return .Some(invoke(mut app, .AttachmentAction, .OpenAttachment, .None, "")) }
     .Some(invoke(mut app, .ImageCaption, .None, .None, ""))

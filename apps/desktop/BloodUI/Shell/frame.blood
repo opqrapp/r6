@@ -99,7 +99,8 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     if shell.file {
         fill_shell(mut f, area(0.0, 0.0, width, height), CANVAS, 0.0)
         draw_file(mut f, shell, width, height)
-        show_focus(mut f, shell.controls)
+        if shell.menu.mode != .Idle { draw_pane_menu(mut f, shell, width, height) }
+        else { show_focus(mut f, shell.controls) }
         return f
     }
     let layout = shell_layout(shell, width, height)
@@ -123,8 +124,9 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
         f.group = SHORTCUT_CONTROLS
         shortcut_popover(mut f, shell, panel, width, height)
     }
+    if overlay_mode(shell) { draw_modal(mut f, shell, width, height) }
     if shell.menu.mode != .Idle { draw_pane_menu(mut f, shell, width, height); return f }
-    if overlay_mode(shell) { draw_modal(mut f, shell, width, height); return f }
+    if overlay_mode(shell) { return f }
     if shell.rename.is_some() { draw_document_rename(mut f, shell, width, height); return f }
     if editing_link(shell) {
         for pane in f.panes {

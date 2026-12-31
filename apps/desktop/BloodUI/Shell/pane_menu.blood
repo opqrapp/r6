@@ -8,6 +8,7 @@ priv struct PaneItem {
     op: CommandOp = .Idle, a: CommandArg = .None, b: CommandArg = .None, child: bool = false
     leaf: str = "", visible: str = "", key_width: f64 = 44.0
     detail: str = "", badge: str = ""
+    checked: bool = false, text: str = ""
 }
 
 priv struct PaneList {
@@ -27,6 +28,7 @@ priv struct PaneMenu {
     child: PaneList = PaneList {}
     context: Option<Box> = .None
     source: Option<(u64, u64)> = .None
+    command: Option<CommandMenuSource> = .None
     opener: Option<ControlStop> = .None
     deferred: bool = false
     tracking: bool = false

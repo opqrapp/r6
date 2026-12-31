@@ -1,0 +1,84 @@
+namespace outline
+
+test "UI3 scope and filters move focus independently from checks and preserve the live query on escape" {
+    provide { Store, GlyphMeasure } {
+        let app = searching_organization_app()
+        for arg in [CommandArg.SearchScope, .SearchFilters] {
+            assert find_action(mut app, .FindOption, arg, .None)
+            assert app.effect == .Idle && app.shell.menu.command.is_some()
+            prepare_pane_menu(mut app)
+            let assert .Some(anchor) = app.shell.menu.context
+            assert anchor.h == 24.0 && app.shell.menu.main.index == 0
+            assert dispatch(mut app, pane_menu_key(.ControlKey, .ControlNext), "")
+            let f = shell_frame(app.shell, app.width, app.height)
+            assert f.parts[0].selected && f.parts[0].checked && !f.parts[0].focused
+            assert !f.parts[1].selected && !f.parts[1].checked && f.parts[1].focused
+            assert f.parts[0].y == anchor.y + anchor.h + 12.0
+            assert f.parts[0].h == 24.0 && f.parts[0].w == 192.0
+            let .Ok(parts) = try std.json.decode<Vec<Part>>(visible_parts(app)) else { assert false; return }
+            assert parts[0].checked && !parts[1].checked && parts[1].focused
+            assert dispatch(mut app, pane_menu_key(.Cancel, .None), "")
+            assert app.shell.menu.mode == .Idle && kept_search(app)
+        }
+        assert mark_input(mut app.docs[0].input, "글", caret_at(1), caret_at(1))
+        assert !invoke(mut app, .FindOption, .SearchScope, .None, "")
+        assert app.docs[0].input.mark.is_some() && app.shell.menu.mode == .Idle
+    }
+}
+
+test "disabled scope is skipped and the non UI3 host retains its original menu" {
+    let app = empty_editor()
+    let choices = find_menu(app.shell, true)
+    assert present_sidebar_menu(mut app, choices)
+    assert app.shell.menu.main.rows[1].op == .Idle
+    step_pane_list(mut app.shell.menu.main, false, app.height)
+    assert app.shell.menu.main.index == 0
+    cancel_pane_menu(mut app.shell)
+    app.shell.theme.style = .MacOS
+    assert present_sidebar_menu(mut app, choices) && app.effect == .SidebarMenu
+    assert app.payload == std.json.encode(choices) && app.shell.menu.mode == .Idle
+}
+
+test "explorer commands revalidate the target and route clipboard commands to the host" {
+    provide { Store, GlyphMeasure } {
+        let app = window_organization_app()
+        assert open_explorer_menu(mut app, 2)
+        let copy = for i in 0..app.shell.menu.main.rows.len() {
+            if app.shell.menu.main.rows[i].op == .Copy { break i }
+        } else { u64.MAX }
+        assert copy != u64.MAX
+        explorer_select(mut app.shell, 3, 0)
+        assert !pane_menu_activate(mut app, copy, false, false)
+        assert app.effect == .Idle && app.shell.menu.mode == .Idle
+        assert open_explorer_menu(mut app, 2)
+        app.shell.catalog.accessRevision += 1
+        assert !pane_menu_activate(mut app, copy, false, true) && app.effect == .Idle
+        assert open_explorer_menu(mut app, 2)
+        assert pane_menu_activate(mut app, copy, false, true) && app.effect == .CopyFiles
+        assert host_effect_code(app.effect) == command_code(.CopyFiles)
+    }
+}
+
+test "the owner and font lists keep the underlying panel and anchor above a bottom trigger" {
+    provide { Store, GlyphMeasure } {
+        let app = window_organization_app()
+        assert open_workspace_form(mut app.shell, workspace_form_fixture(), 82)
+        assert choose_workspace_owner(mut app, 0)
+        assert app.shell.menu.main.rows[0].checked && app.shell.menu.main.rows[1].a == .Value(83)
+        let f = shell_frame(app.shell, app.width, app.height)
+        assert f.field.is_some() && f.parts.len() == 2 && f.parts[0].op == .PaneItem
+        assert pane_menu_activate(mut app, 1, false, true) && app.shell.target == 83
+        assert app.shell.field == .CreateWorkspace && app.shell.menu.mode == .Idle
+        let fonts = window_organization_app()
+        fonts.unbound = true
+        fonts.shell.sidebar = 22
+        fonts.shell.family = "Inter"
+        assert present_fonts(mut fonts, ["닷빔 기본", "Inter", "나눔"])
+        assert fonts.shell.menu.main.rows[1].checked && fonts.shell.menu.main.index == 1
+        let trigger = area(1000.0, 700.0, 64.0, 24.0)
+        let rect = pane_list_bounds(fonts.shell.menu.main, trigger, false, fonts.width, fonts.height)
+        assert rect.y + rect.h == trigger.y - 4.0 && rect.x + rect.w <= fonts.width - 8.0
+        assert pane_menu_activate(mut fonts, 2, false, true)
+        assert fonts.shell.family == "나눔" && fonts.shell.sidebar == 22
+    }
+}

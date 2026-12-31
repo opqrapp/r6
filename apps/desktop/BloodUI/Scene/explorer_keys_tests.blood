@@ -155,8 +155,11 @@ test "preview ellipsis, secondary click and keyboard use the same workspace-scop
     let .Some(hit) = shell_hit(frame, x, y) else { assert false; return }
     let row = space_row_hit(hit)
     assert row.op == .PreviewFile && row.a == .Value(4) && row.b == .Value(12)
-    assert focused_tree_menu(mut app) && app.effect == .SidebarMenu
-    assert app.payload == std.json.encode(space_item_menu(app.shell, row))
+    assert focused_tree_menu(mut app) && app.shell.menu.command.is_some()
+    let commands = space_item_menu(app.shell, row)
+    assert app.shell.menu.main.rows[0].op == commands[0].op
+    assert app.shell.menu.main.rows[0].a == .Value(4) && app.shell.menu.main.rows[0].b == .Value(12)
+    cancel_pane_menu(mut app.shell)
     let .Some(button_drop) = space_drop(app.shell, frame, x, y) else { assert false; return }
     assert button_drop.a == .Value(12) && button_drop.b == .Value(1)
     let parent = tree_row(frame, .PreviewCollection, 1)

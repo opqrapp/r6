@@ -305,7 +305,7 @@ test "only the active panel field or list intercepts document shortcuts" {
 }
 
 test "shortcut row and confirmation menus preserve the previous list focus on dismissal" {
-    provide { Store } {
+    provide { Store, GlyphMeasure } {
         let app = empty_editor()
         focus_tool(mut app.shell, SHORTCUT_TOOL)
         assert install_shortcuts(mut app, shortcut_fixture(false), Store.shortcut_revision())
@@ -318,9 +318,16 @@ test "shortcut row and confirmation menus preserve the previous list focus on di
             app.shell.key_panel.list_focus = focused
             assert shortcut_action(mut app, .ShortcutOptions, index, .ShortcutRowMenu)
             assert app.shell.key_panel.list_focus == focused
-            assert shortcut_action(mut app, .RemoveShortcut, index, .None)
+            let remove = for i in 0..app.shell.menu.main.rows.len() {
+                if app.shell.menu.main.rows[i].op == .RemoveShortcut { break i }
+            } else { u64.MAX }
+            app.shell.menu.context = .Some(area(230.0, 170.0, 0.0, 0.0))
+            assert pane_menu_activate(mut app, remove, false, true)
+            let assert .Some(anchor) = app.shell.menu.context
+            assert anchor.x == 230.0 && anchor.y == 170.0
             assert app.shell.key_panel.list_focus == focused
-            assert shortcut_action(mut app, .ShortcutOptions, 0, .DismissShortcutMenu)
+            assert app.shell.menu.main.rows[2].b == .DismissShortcutMenu
+            assert pane_menu_activate(mut app, 2, false, true) && app.shell.menu.mode == .Idle
             assert app.shell.key_panel.list_focus == focused
         }
     }

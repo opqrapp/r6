@@ -41,7 +41,7 @@ priv fn measure_pane_list(mut list: PaneList, nested: bool, width: f64, height: 
     let padding = 2.0 * pane_menu_metrics(list.style).x
     let scrolling = end < list.rows.len() || list.offset > 0
     let reserve = nested
-    let natural = if nested { 154.0 } else { 198.0 }
+    let natural = pane_default_width(list.style, nested)
     for i in list.offset..end {
         if !list.rows[i].key.is_empty() {
             let key = GlyphMeasure.caption(std.bytes.of_str(list.rows[i].key), size, face)
@@ -58,7 +58,9 @@ priv fn measure_pane_list(mut list: PaneList, nested: bool, width: f64, height: 
         }
     }
     let limit = std.f64.min(pane_list_limit(width, reserve), available)
-    list.width = if scrolling { limit } else { std.f64.min(std.f64.ceil(natural), limit) }
+    // The built-in language names fit the UI3 menu even when the list scrolls.
+    let wide = scrolling && list.rows[0].op != .ChooseLanguage
+    list.width = if wide { limit } else { std.f64.min(std.f64.ceil(natural), limit) }
     for i in list.offset..end {
         let row: view PaneItem = list.rows[i]
         let room = list.width - padding - pane_item_lead(row) - pane_item_trail(row)

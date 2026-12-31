@@ -47,7 +47,9 @@ test "shortcut removal and reset require confirmation of the current revision an
         assert menu[0].title.contains("2개") && menu[1].title.contains("⌘O")
         assert menu[1].b == value_arg(revision) && menu[1].op == .RestoreShortcut
         assert shortcut_action(mut app, .RemoveShortcut, index, .None)
-        assert app.effect == .SidebarMenu && Store.shortcut_revision() == revision
+        assert app.shell.menu.command.is_some() && Store.shortcut_revision() == revision
+        assert app.shell.menu.main.rows[1].b == value_arg(revision)
+        cancel_pane_menu(mut app.shell)
         assert shortcut_action(mut app, .RemoveShortcut, index, value_arg(revision))
         assert key_op(app.shell.shortcuts, "cmd+y", "r6") == .None
         assert !shortcut_action(mut app, .RestoreShortcut, index, value_arg(revision))

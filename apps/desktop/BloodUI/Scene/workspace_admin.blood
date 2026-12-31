@@ -91,7 +91,7 @@ priv fn choose_workspace_owner(mut app: Editor, selection: u64) -> bool {
         choices.push(SidebarItem { title: row.title.clone(), symbol: icon, op: .WorkspaceOwner, a: row.a,
                                   checked: arg_value(row.a) == app.shell.target })
     }
-    present_sidebar_menu(mut app, choices)
+    present_sidebar_menu(mut app, choices, .WorkspaceOwner)
 }
 
 priv fn submit_workspace(mut app: Editor, name: str) -> bool needs { Store } {

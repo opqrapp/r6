@@ -10,9 +10,22 @@ priv struct SidebarItem {
     checked: bool = false
 }
 
-priv fn present_sidebar_menu(mut app: Editor, rows: Vec<SidebarItem>) -> bool {
+priv fn present_sidebar_menu(mut app: Editor, rows: Vec<SidebarItem>,
+                             trigger: CommandOp = .Idle, arg: CommandArg = .None) -> bool {
     if rows.is_empty() { return false }
-    set_effect(mut app, .SidebarMenu, std.json.encode(rows))
+    if app.shell.theme.style != .Figma { return set_effect(mut app, .SidebarMenu, std.json.encode(rows)) }
+    let items = Vec.new<PaneItem>()
+    let divider = false
+    for row in rows {
+        if row.title.is_empty() { divider = !items.is_empty(); continue }
+        items.push(PaneItem {
+            title: row.title.clone(), icon: row.symbol.clone(), checked: row.checked, divider,
+            op: if row.enabled { row.op } else { .Idle }, a: row.a, b: row.b
+        })
+        divider = false
+    }
+    let anchor = command_menu_anchor(app, trigger, arg)
+    present_command_menu(mut app, move items, anchor)
 }
 
 priv fn settings_menu(s: Shell, section: u64) -> Vec<SidebarItem> {

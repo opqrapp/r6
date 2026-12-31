@@ -24,6 +24,7 @@ priv enum HostEffect {
     CopyPublicationLink,
     SwitchServer,
     SidebarMenu,
+    CutFiles, CopyFiles, PasteFiles,
     PasteImage,
     SaveFileAs,
     ReplaceFile,
@@ -79,6 +80,9 @@ priv fn host_effect_code(kind: HostEffect) -> u64 {
         .CopyPublicationLink => command_code(.CopyPublicationLink)
         .SwitchServer => command_code(.SwitchServer)
         .SidebarMenu => command_code(.FindOption)
+        .CutFiles => command_code(.CutFiles)
+        .CopyFiles => command_code(.CopyFiles)
+        .PasteFiles => command_code(.PasteFiles)
         .PasteImage => command_code(.PasteImage)
         .SaveFileAs => command_code(.SaveFileAs)
         .ReplaceFile => command_code(.ReplaceFile)

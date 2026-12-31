@@ -85,7 +85,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         return update_pins(mut app, .ToggleBranchPin, arg_value(a), focus)
     }
     if op == .Setting && a == .SyncMenu {
-        return present_sidebar_menu(mut app, settings_menu(app.shell, setting_section(a)))
+        return present_sidebar_menu(mut app, settings_menu(app.shell, setting_section(a)), op, a)
     }
     if op == .Account { return account_action(mut app, a) }
     if op == .Logout { return account_action(mut app, .ConfirmLogout) }

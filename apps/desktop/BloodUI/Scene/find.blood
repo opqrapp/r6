@@ -143,7 +143,7 @@ priv fn find_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         if !show_field(mut app.shell, .Search, 0) { return false }
     }
     if op == .FindOption && (a == .SearchScope || a == .SearchFilters) {
-        return present_sidebar_menu(mut app, find_menu(app.shell, a == .SearchScope))
+        return present_sidebar_menu(mut app, find_menu(app.shell, a == .SearchScope), op, a)
     }
     if op == .PinSearch {
         if app.shell.find.pending || app.shell.find.invalid || ((app.shell.find.options.flags & 1) != 0 && app.shell.catalog.selected == 0) {

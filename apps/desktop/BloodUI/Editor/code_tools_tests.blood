@@ -3,6 +3,7 @@ namespace outline
 test "code header targets its own row and copies original line breaks without moving the selection" {
     provide { GlyphMeasure } {
         let app = empty_editor()
+        app.shell.theme.style = .MacOS
         let doc = sample("", "", [
             Row { id: 1, depth: 0, text: "머리" },
             Row { id: 2, depth: 1, text: code_lines("let x = 1\n\n// 한글"), style: CODE_STYLE, language: "swift" }
@@ -31,5 +32,44 @@ test "code header targets its own row and copies original line breaks without mo
         assert pointer_down(mut app, marker_event(.MouseDown, 0, 479.0, app.bounds.y + y))
         assert app.effect == .CopyCode && app.payload == "let x = 1\n\n// 한글"
         assert app.docs[1].input.saved.selection.span == caret_at(1)
+    }
+}
+
+test "UI3 languages retain unknown names and route a long list selection to the header row" {
+    provide { Store, GlyphMeasure } {
+        let app = empty_editor()
+        app.shell = new_shell(Catalog { selected: 500, workspace: "검사", entries: [
+            Entry { id: 500, parent: 0, kind: 1, name: "코드" }
+        ] })
+        app.shell.theme.style = .Figma
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "머리" },
+            Row { id: 2, depth: 1, text: "example", style: CODE_STYLE, language: "custom" }
+        ], caret_at(1), [])
+        app.docs.push(Buffer { id: 500, input: move doc.input })
+        app.ready = true
+        app.writable = true
+        app.focused = true
+        reflow(mut app)
+        assert show_languages(mut app, 2) && app.effect == .Idle
+        assert app.shell.menu.main.rows.len() == 31
+        prepare_pane_menu(mut app)
+        assert app.shell.menu.main.width == 208.0
+        let unsupported = app.shell.menu.main.rows[1].clone()
+        assert unsupported.title == "custom (미지원)" && unsupported.checked && unsupported.op == .Idle
+        assert app.shell.menu.main.rows[2].divider
+        let last = app.shell.menu.main.rows.len() - 1
+        let language = app.shell.menu.main.rows[last].text.clone()
+        assert !language.is_empty()
+        reveal_pane_item(mut app.shell.menu.main, last, 180.0)
+        assert app.shell.menu.main.offset > 0 && pane_list_end(app.shell.menu.main, 180.0) == last + 1
+        assert pane_menu_activate(mut app, last, false, true)
+        assert app.docs[1].input.saved.tree.rows[1].language == language
+        assert app.docs[1].input.saved.selection.span == caret_at(1)
+        assert show_languages(mut app, 2)
+        assert app.shell.menu.main.rows.len() == 30 && app.shell.menu.main.rows[last - 1].checked
+        app.docs[1].conflict = true
+        assert !pane_menu_activate(mut app, 0, false, true)
+        assert app.docs[1].input.saved.tree.rows[1].language == language
     }
 }

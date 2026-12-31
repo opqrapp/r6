@@ -1,0 +1,93 @@
+namespace outline
+
+// A command list can outlive a catalog refresh. Never retarget an action
+// to a different document, permission revision, or set of selected files.
+priv struct CommandMenuSource {
+    space: u64
+    organization: u64
+    revision: u64
+    document: u64
+    files: Vec<u64>
+    shortcuts: u64
+}
+
+priv fn command_menu_valid(s: Shell, source: CommandMenuSource) -> bool {
+    source.space == s.catalog.activeSpace && source.organization == s.catalog.activeOrganization &&
+    source.revision == s.catalog.accessRevision && source.document == s.catalog.selected &&
+    source.files == s.files.items && source.shortcuts == s.key_revision
+}
+
+priv fn present_command_menu(mut app: Editor, move rows: Vec<PaneItem>, anchor: Box) -> bool {
+    if rows.is_empty() || app.shell.theme.style != .Figma || app.shell.menu.mode != .Idle ||
+       app.docs[app.active].input.mark.is_some() || app.docs[0].input.mark.is_some() { return false }
+    let source = CommandMenuSource {
+        space: app.shell.catalog.activeSpace, organization: app.shell.catalog.activeOrganization,
+        revision: app.shell.catalog.accessRevision, document: app.shell.catalog.selected,
+        files: app.shell.files.items.clone(), shortcuts: app.shell.key_revision
+    }
+    let menu = PaneMenu {
+        mode: .PaneItem, owner: app.shell.active, tab: current_tab(app.shell), command: .Some(move source),
+        context: .Some(anchor), main: PaneList { rows, style: app.shell.theme.style }
+    }
+    if app.shell.controls.active { menu.opener = .Some(app.shell.controls.stop) }
+    for i in 0..menu.main.rows.len() {
+        if menu.main.rows[i].checked && menu.main.rows[i].op != .Idle {
+            reveal_pane_item(mut menu.main, i, app.height)
+            break
+        }
+    }
+    app.shell.controls.active = false
+    app.shell.held = .None
+    app.shell.menu = move menu
+    true
+}
+
+priv fn command_menu_anchor(app: Editor, trigger: CommandOp, arg: CommandArg) -> Box {
+    let s: view Shell = app.shell
+    let frame = shell_frame(s, app.width, app.height)
+    for p in frame.parts {
+        if trigger != .Idle && p.op == trigger && p.a == arg { return part_rect(p) }
+        if trigger == .Idle && p.focused { return part_rect(p) }
+    }
+    if s.files.focused || s.spaceTree.selectedSpace != 0 || s.spaceTree.headerOp != .Idle {
+        for p in frame.parts {
+            if p.group == 11 && p.selected &&
+               (p.op == .OpenDocument || p.op == .ToggleCollection || p.op == .OpenFile ||
+                is_space_item_op(p.op)) { return part_rect(p) }
+        }
+    }
+    if s.pointer.target is .Some(hit) { return hit.rect }
+    area(std.f64.max(s.pointer.x, 8.0), std.f64.max(s.pointer.y, 8.0), 0.0, 0.0)
+}
+
+priv fn apply_menu_command(mut app: Editor, row: PaneItem) -> bool needs { Store, GlyphMeasure } {
+    let anchor = app.shell.menu.context
+    let opener = app.shell.menu.opener
+    close_pane_menu(mut app.shell)
+    let ok = match row.op {
+        .Cut => set_effect(mut app, .CutFiles, "")
+        .Copy => set_effect(mut app, .CopyFiles, "")
+        .Paste => set_effect(mut app, .PasteFiles, "")
+        _ => invoke(mut app, row.op, row.a, row.b, row.text)
+    }
+    // A second-step confirmation belongs to the original button or click.
+    if app.shell.menu.command.is_some() {
+        app.shell.menu.context = anchor
+        app.shell.menu.opener = opener
+    }
+    ok
+}
+
+// The host checks pasteboard availability on opening and again at execution.
+@export("hg_disable_menu_edit")
+pub fn disable_menu_edit(h: u64, code: u64) -> bool {
+    let .Some(op) = command_op(code) else { return false }
+    if op != .Copy && op != .Cut && op != .Paste { return false }
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        if app.shell.menu.command.is_none() { return false }
+        for item in mut app.shell.menu.main.rows {
+            if item.op == op { item.op = .Idle }
+        }
+        true
+    } ?? false
+}

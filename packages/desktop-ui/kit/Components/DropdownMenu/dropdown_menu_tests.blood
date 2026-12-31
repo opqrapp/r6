@@ -55,7 +55,7 @@ test "UI3 menu keeps its opaque panel and current keyboard row until Escape" {
         let commands = menu().child("commands")
         let assert .Some(i) = w.slab.shown.find(commands)
         let panel = w.slab.shown.style[i]
-        let p = deskui.Theme.Figma { dark: false }.palette()
+        let p = deskui.Theme.Figma { dark }.palette()
         assert panel.frost == 0.0 && panel.bg == .Some(ui.Color.from_rgb(0x1e1e1e, 1.0))
         assert panel.radius == 13.0 && panel.shadow_blur == 16.0 && panel.shadow_dy == 10.0
         assert panel.pad.left == 8.0 && panel.pad.top == 8.0 && panel.shadow_alpha > 0.0
