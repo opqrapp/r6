@@ -11,6 +11,8 @@ extern NSFont *HGCaptionFont(double size, uint64_t face);
 extern NSString *HGFontName(NSString *family, uint64_t face);
 
 // Blood UI orders fills, pictures and glyphs within each draw band.
+// Blood UI 0.0.27 stores TextRun.size_milli in 1/64 points.
+static const double TextUnitsPerPoint = 64.0;
 enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
 
 @implementation HGCanvas {
@@ -126,7 +128,7 @@ static void appendText(uint64_t handle, double x, double y, double width, double
     uint8_t font = face < sizeof(c->faces) ? c->faces[face] : 0;
     float metrics[4];
     if (c->runs.length >= MaxRuns * sizeof(TextRun) || length > MaxTextBytes - c->bytes.length ||
-        !(size >= 1 && size <= UINT16_MAX / 16.0) || !ui_metal_font_metrics(c->renderer, size, font, metrics)) {
+        !(size >= 1 && size <= UINT16_MAX / TextUnitsPerPoint) || !ui_metal_font_metrics(c->renderer, size, font, metrics)) {
         c->ready = NO;
         return;
     }
@@ -138,7 +140,7 @@ static void appendText(uint64_t handle, double x, double y, double width, double
         .rect = {x, top, width, height},
         .byte_off = (uint32_t)c->bytes.length,
         .byte_len = (uint32_t)length,
-        .size_milli = (uint16_t)lround(size * 16),
+        .size_milli = (uint16_t)lround(size * TextUnitsPerPoint),
         .face = font,
         .align = center ? 1 : 0,
         .rgba = {(uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb, (uint8_t)lround(255 * opacity)}
@@ -165,7 +167,7 @@ static void appendText(uint64_t handle, double x, double y, double width, double
 // Consult CoreText only for mixed scripts and keep the origin of each cascade run.
 void hg_os_text(uint64_t handle, double x, double y, double width, double size, uint64_t rgb, double opacity,
                 bool body, bool center, uint64_t face, bool floating, const uint8_t *data, size_t length) {
-    if (!data || !length || length > MaxTextBytes || !(size >= 1 && size <= UINT16_MAX / 16.0)) return;
+    if (!data || !length || length > MaxTextBytes || !(size >= 1 && size <= UINT16_MAX / TextUnitsPerPoint)) return;
     if (face == 16 || face == 17) {
         HGCanvas *c = canvas(handle);
         if (!c->ready || width <= 0) return;

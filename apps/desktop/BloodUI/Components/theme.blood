@@ -54,7 +54,7 @@ priv const DARK_COLORS: [u64; 30] = [
 
 @derive(Copy)
 priv struct Theme {
-    style: deskcanvas.ThemeStyle = .Desk
+    style: deskui.ThemeStyle = .Desk
     style_changed: bool = false
     system_accent: u64 = 0x007aff
     mode: u64 = 0

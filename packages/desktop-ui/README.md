@@ -10,11 +10,10 @@ Blood로 만든 데스크톱 앱에서 쓰는 공통 컴포넌트 모음이다. 
 
 | 위치 | 역할 |
 | --- | --- |
-| [canvas](canvas) | 창과 외부 라이브러리에 의존하지 않는 Blood 패키지 `deskcanvas`. 색상과 컨트롤의 상태별 모양, 치수를 계산한다. |
-| [kit](kit) | Blood `ui.View`를 쓰는 앱을 위한 `deskui` 컴포넌트와 입력 처리, 모션을 제공한다. |
-| [gallery](gallery) | `deskui`로 만든 별도 예제 앱이다. 닷빔의 설정을 읽거나 쓰지 않는다. |
+| [kit](kit) | Blood `ui.View`에 선언하는 `deskui` 컴포넌트와 공통 테마, 배치와 상호작용을 제공한다. |
+| [gallery](gallery) | `deskui` 예제 앱이다. 닷빔의 설정을 읽거나 쓰지 않는다. |
 
-닷빔은 [그리기 어댑터](../../apps/desktop/BloodUI/Components/deskui_canvas.blood)에서 공통 컨트롤을 Metal 그리기 명령으로 변환한다. 버튼, 입력란, 체크박스, 라디오 버튼, 스위치, 배지, 키캡, 탭, 메뉴와 팝오버에 적용한다. 닷빔이 기존 클릭 영역, 키보드 포커스, 한글 입력, 드래그와 접근성 요소를 관리한다. 독립 갤러리의 `ui.View` 전용 애니메이션과 닷빔의 전환 효과는 각 호스트에서 처리한다.
+닷빔과 갤러리는 같은 `deskui`와 Blood UI 버전을 쓴다. [닷빔의 화면 선언](../../apps/desktop/BloodUI/Scene/desktop_view.blood)에서 갤러리와 같은 버튼, 체크박스, 라디오, 스위치, 키캡과 배지를 만든다. 편집기처럼 이미 글자 위치와 줄바꿈을 계산한 영역은 `View.paint_text`와 `View.paint_rect`로 표현한다.
 
 ## 갤러리 빌드
 
@@ -98,7 +97,7 @@ state.theme.sync_press(mut scene)
 
 ## 다른 앱에서 사용하기
 
-[워크스페이스](workspace.blood)는 `canvas`, `kit`, `gallery`로 구성한다. [갤러리의 의존성 선언](gallery/package.blood)처럼 같은 워크스페이스에 있는 앱이 `deskui`를 경로로 참조하고, 화면과 입력을 처리하는 `ui`를 직접 선언한다. 앱을 추가하면 공통 상위 폴더에서 사용하는 패키지와 앱을 모두 워크스페이스 멤버로 지정한다. Blood에서 별도 워크스페이스 사이의 `.Path` 참조는 허용되지 않는다.
+[워크스페이스](workspace.blood)는 `kit`과 `gallery`로 구성한다. [갤러리의 의존성 선언](gallery/package.blood)처럼 같은 워크스페이스에 있는 앱이 `deskui`를 경로로 참조하고, 화면과 입력을 처리하는 `ui`를 직접 선언한다. 앱을 추가하면 공통 상위 폴더에서 사용하는 패키지와 앱을 모두 워크스페이스 멤버로 지정한다. Blood에서 별도 워크스페이스 사이의 `.Path` 참조는 허용되지 않는다.
 
 앱은 상태를 소유하고 동작을 자신의 메시지 타입으로 연결한다. 키는 표시 이름이 바뀌어도 유지하고 같은 부모 안에서 중복되지 않게 한다. 아래 호출을 포함한 예제는 [미리보기](gallery/Components/examples.blood)와 [메시지 처리](gallery/main.blood)에서 확인할 수 있다.
 
@@ -109,7 +108,7 @@ deskui.switch(mut v, "alerts", "일정 알림", s.notifications, theme, .ToggleN
 
 - [Tokens](kit/Tokens/scale.blood)는 간격, 모서리 반경과 글자 크기를 정의한다. [Themes](kit/Themes/theme.blood)에서 `deskui.Theme.Light.palette()`와 `deskui.Theme.Dark.palette()`로 의미별 색상을 얻는다.
 - [Focus](kit/Behaviors/Focus/focus.blood)는 렌더링 없이 이전·다음 항목의 키를 찾는다. [SelectState](kit/Components/Select/select_state.blood)는 탐색 중인 항목과 확정한 항목을 구분한다.
-- [Components](kit/Components)는 `ui.View`에 컨트롤을 그린다. `ui.kit`의 버튼 옵션과 [공통 컨트롤](canvas/Controls)의 상태별 모양, 치수를 사용한다.
+- [Components](kit/Components)는 `ui.View`에 컨트롤을 그린다. `ui.kit`의 버튼 옵션과 [공통 컨트롤](kit/Tokens)의 상태별 모양, 치수를 사용한다.
 
 [폼과 입력](gallery/Forms/examples.blood), [오버레이](gallery/Overlays/layer.blood), [데이터](gallery/Data/preview.blood), [표시 요소](gallery/Display/examples.blood)의 예제를 참고한다. 대화상자와 시트는 창의 최상위 스택에 배치한다. 복사, 파일 전송, 예약된 알림 만료 등 외부 작업은 사용하는 앱이 담당한다.
 
@@ -121,22 +120,11 @@ deskui.switch(mut v, "alerts", "일정 알림", s.notifications, theme, .ToggleN
 - Data Table에는 문자열 정렬, 검색, 페이지 이동과 단일 행 선택이 있다. Message Scroller는 메시지 단위로 스크롤하고 고유 키로 읽던 위치를 보존한다.
 - Typography는 Blood의 활자 크기와 행간을 정한다. HTML이나 마크다운 해석은 사용 앱이 맡는다.
 
-### 별도 렌더러를 쓰는 앱
+### 닷빔처럼 기존 창에 넣기
 
-닷빔은 Blood UI v0.0.22의 Metal 렌더러를 직접 링크한다. 정적 라이브러리에 `ui`의 창과 네이티브 링크 옵션을 넣을 수 없어 [빌드 스크립트](../../apps/desktop/BloodUI/sources.sh)가 앱과 `canvas`를 같은 임시 워크스페이스에 넣는다. Blood 툴체인은 0.0.27이다. [키트의 선언](kit/package.blood)처럼 앱 패키지 옆에 `canvas`가 있다면 다음 의존성을 쓴다.
+갤러리는 Blood의 `ui.Window`와 `ui.Scene`으로 창과 이벤트 루프를 관리한다. 닷빔은 기존 AppKit 창에서 `ui.View`를 만들고 `ui.engine.place`로 배치한다. [Metal 연결 코드](../../apps/desktop/BloodUI/Scene/view_metal.blood)는 뷰에 저장된 문자, 사각형, 심벌, 그림과 위젯을 그린다. [입력 연결 코드](../../apps/desktop/BloodUI/Components/view_actions.blood)는 클릭 메시지와 접근성 정보를 생성한다. 한글 조합, 문서별 편집 상태, 탭 이동과 드래그는 닷빔이 관리한다. 애니메이션은 각 앱의 이벤트 루프를 따른다.
 
-```blood
-Dep { name: "deskcanvas", source: .Path { path: "../canvas" } }
-```
-
-호스트가 포인터 위치와 버튼 상태를 넘기면 `Face`에서 배경, 테두리, 글자색 역할과 모서리 반경을 얻는다. 색상 역할은 [팔레트](canvas/Palette)와 운영체제의 접근성 설정을 반영해 그리는 시점에 해석한다.
-
-```blood
-let style = deskcanvas.ThemeStyle.Figma
-let state = deskcanvas.interaction(.{ inside: true, down: false })
-let face = deskcanvas.button(style, .Secondary, state, false)
-let colors = deskcanvas.palette(style, false, 0x007aff)
-```
+닷빔은 Blood 모듈을 정적 라이브러리로 빌드한다. [패키지 준비 스크립트](../../apps/desktop/BloodUI/renderer.sh)는 잠금 파일과 일치하는 의존성을 임시 워크스페이스로 복사한다. 이 복사본에서만 macOS 창과 프레임워크 링크 설정을 분리한다. 최종 실행 파일을 만들 때 닷빔의 네이티브 호스트와 같은 버전의 Metal 코드를 직접 링크한다. 의존성을 올릴 때는 임시 패키지 선언과 글꼴 단위, 이미지와 클립의 전달 규약을 함께 확인한다.
 
 ## 검증
 

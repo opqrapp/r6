@@ -1,0 +1,30 @@
+namespace outline
+
+test "View messages preserve native identity, focus and disabled accessibility states" {
+    let f = ShellFrame {}
+    let r = area(12.25, 5.0, 90.0, 20.0)
+    part(mut f, Hit { rect: r, op: .Submit }, "선택됨", RADIO, true, false)
+    part(mut f, Hit { rect: area(120.0, 5.0, 30.0, 20.0), op: .Dismiss }, "접기", SWITCH, true, true)
+    f.parts[1].focused = true
+    let v = action_view(f.parts)
+    assert v.msgs.len() == 1 && v.msgs[0] == 1
+    assert button_at(f, 12.25, 5.0).is_none()
+    let .Some(p) = button_at(f, 120.0, 5.0) else { assert false; return }
+    assert p.op == .Dismiss && p.focused
+    let expected = std.json.encode(f.parts)
+    assert action_json(move f) == expected
+}
+
+test "View click routing respects disabled overlays, raw hits and discarded modal targets" {
+    let f = ShellFrame {}
+    let r = area(1.0, 1.0, 30.0, 40.0)
+    let hit = Hit { rect: r, op: .Submit }
+    part(mut f, hit, "아래", BUTTON, false, true)
+    part(mut f, hit, "위", BUTTON, false, false)
+    assert button_at(f, 3.0, 4.0).is_none()
+    f.parts.clear()
+    assert action_view(f.parts).msgs.is_empty()
+    part(mut f, hit, "대화상자", BUTTON, false, true)
+    f.hits.push(Hit { rect: r, op: .Dismiss })
+    assert button_at(f, 3.0, 4.0).is_none()
+}

@@ -2,13 +2,13 @@ namespace deskui
 
 priv fn button_colors(p: Palette, kind: ui.kit.ButtonKind, theme: Theme) -> (ui.Color, ui.Color, ui.Color) {
     // Slab applies hover, press and disabled opacity over this resting face.
-    let shape: deskcanvas.ButtonKind = match kind {
+    let shape: ButtonKind = match kind {
         .Primary => .Primary
         .Secondary => .Secondary
         .Ghost => .Ghost
         .Danger => return (p.surface, p.danger, p.danger.with_alpha(0.45))
     }
-    let face = deskcanvas.button(theme.canvas_style(), shape, .Idle, false)
+    let face = button_face(theme.style(), shape, .Idle, false)
     let ink = if kind is .Ghost { p.ink } else { theme.tone(p, face.ink) }
     (theme.tone(p, face.fill), ink, theme.tone(p, face.edge))
 }

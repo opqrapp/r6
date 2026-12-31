@@ -10,7 +10,7 @@ fn mac_overlay(theme: Theme) -> ui.Style {
 }
 
 priv fn overlay_style(theme: Theme) -> ui.Style {
-    let popup = deskcanvas.popover(theme.canvas_style(), theme.is_dark())
+    let popup = popover_metrics(theme.style(), theme.is_dark())
     let base = ui.Style {
         overlay: true
         radius: popup.radius

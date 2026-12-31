@@ -1,7 +1,7 @@
 namespace deskui
 
 fn Theme.focus_color(theme: Theme) -> ui.Color {
-    if theme.is_figma() { solid(deskcanvas.FIGMA_FOCUS) } else { theme.palette().accent }
+    if theme.is_figma() { solid(FIGMA_FOCUS) } else { theme.palette().accent }
 }
 
 /// Highlight reusable components independently of the active selection.

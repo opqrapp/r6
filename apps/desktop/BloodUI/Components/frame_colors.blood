@@ -34,7 +34,7 @@ priv fn frame_colors(s: Shell) -> FrameColors {
 }
 
 priv fn apply_palette(mut colors: FrameColors, t: Theme) {
-    let p = deskcanvas.palette(t.style, colors.dark, t.system_accent.to_u32())
+    let p = deskui.packed_palette(t.style, colors.dark, t.system_accent.to_u32())
     let panel = p.bg.to_u64()
     let surface = p.surface.to_u64()
     let ink = p.ink.to_u64()
@@ -60,7 +60,7 @@ priv fn apply_palette(mut colors: FrameColors, t: Theme) {
     colors.roles[KEYCAP] = panel
     colors.roles[ON_ACCENT] = p.on_accent.to_u64()
     colors.roles[SIDEBAR] = panel
-    colors.roles[FOCUS] = if t.style == .Figma && !t.contrast { deskcanvas.FIGMA_FOCUS.to_u64() } else { accent }
+    colors.roles[FOCUS] = if t.style == .Figma && !t.contrast { deskui.FIGMA_FOCUS.to_u64() } else { accent }
     colors.roles[PRIMARY] = accent
     colors.roles[TRACK] = border
     colors.roles[MATERIAL] = panel

@@ -47,9 +47,9 @@ fn solid(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
 pub fn Theme.palette(theme: Theme) -> Palette {
     let p = match theme {
-        .MacOS { dark, accent } => deskcanvas.mac_base(dark, accent)
-        .Figma { dark } => deskcanvas.palette(.Figma, dark, 0)
-        .Light | .Dark => deskcanvas.palette(.Desk, theme.is_dark(), 0)
+        .MacOS { dark, accent } => mac_base(dark, accent)
+        .Figma { dark } => packed_palette(.Figma, dark, 0)
+        .Light | .Dark => packed_palette(.Desk, theme.is_dark(), 0)
     }
     let result = Palette {
         bg: solid(p.bg)

@@ -1,7 +1,7 @@
 namespace deskui
 
 fn field_surface(theme: Theme, p: Palette, read_only: bool) -> ui.Style {
-    let face = deskcanvas.field(theme.canvas_style(), false, if read_only { .Disabled } else { .Idle })
+    let face = field_face(theme.style(), false, if read_only { .Disabled } else { .Idle })
     let flat = face.edge == .Clear
     ui.Style {
         bg: .Some(theme.tone(p, face.fill)), border: .Some(theme.tone(p, face.edge))

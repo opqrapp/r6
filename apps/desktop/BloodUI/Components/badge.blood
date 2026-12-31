@@ -13,11 +13,14 @@ priv fn rail_label(s: Shell, mode: u64) -> str {
 priv fn badge(mut f: ShellFrame, rect: Box, count: u64, dot: bool) {
     if count == 0 { return }
     let x = rect.x + 0.5 * rect.w + 5.0
-    let size = deskcanvas.badge(f.style, count, dot)
+    let size = deskui.badge_size(f.style, count, dot)
     let y = if dot { rect.y + 2.0 } else { rect.y }
     let box = area(x, y, size.width.to_f64(), size.height.to_f64())
-    fill_shell(mut f, box, if dot { ACCENT } else { PRIMARY }, size.radius.to_f64())
-    if !dot { caption(mut f, box, deskcanvas.count_text(count), 10.0, ON_ACCENT, true, true) }
+    if dot { fill_shell(mut f, box, ACCENT, size.radius.to_f64()); return }
+    f.draws.push(Draw {
+        rect: box, color: ON_ACCENT, radius: size.radius.to_f64(), text: deskui.count_text(count)
+        widget: .Count { count }
+    })
 }
 
 priv fn rail_button(mut f: ShellFrame, r: Box, s: Shell, mode: u64, name: str, selected: bool) {

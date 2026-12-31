@@ -2,7 +2,7 @@ namespace deskui
 
 pub fn kbd<Msg>(mut v: ui.View<Msg>, key: str, glyph: str, spoken: str, theme: Theme) {
     let p = theme.palette()
-    let face = deskcanvas.keycap(theme.canvas_style())
+    let face = keycap_face(theme.style())
     let style = v.style(ui.Style {
         bg: .Some(theme.tone(p, face.fill)), border: .Some(theme.tone(p, face.edge)), border_w: face.stroke
         radius: SPACE_XS, pad: ui.Insets.xy(6.0, 3.0)

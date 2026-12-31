@@ -1,4 +1,4 @@
-namespace deskcanvas
+namespace deskui
 
 /// Semantic paint, resolved by the host at draw time (including increased contrast).
 @derive(Copy, Eq)
@@ -41,7 +41,7 @@ pub fn ThemeStyle.height(style: ThemeStyle, standard: f32) -> f32 {
     }
 }
 
-pub fn selection(style: ThemeStyle, selected: bool, state: Interaction) -> Face {
+pub fn selection_face(style: ThemeStyle, selected: bool, state: Interaction) -> Face {
     let fill: Tone = if selected { .Selection } else if state == .Pressed { .Press }
                     else if state == .Hover { .Hover } else { .Clear }
     Face {
@@ -51,7 +51,7 @@ pub fn selection(style: ThemeStyle, selected: bool, state: Interaction) -> Face 
     }
 }
 
-pub fn field(style: ThemeStyle, focused: bool, state: Interaction) -> Face {
+pub fn field_face(style: ThemeStyle, focused: bool, state: Interaction) -> Face {
     let flat = style == .Figma && state != .Disabled
     Face {
         fill: if flat || state == .Disabled { .Background } else { .Surface }
@@ -61,7 +61,7 @@ pub fn field(style: ThemeStyle, focused: bool, state: Interaction) -> Face {
     }
 }
 
-pub fn keycap(style: ThemeStyle) -> Face {
+pub fn keycap_face(style: ThemeStyle) -> Face {
     Face {
         fill: .Key, edge: .Border, ink: .Secondary
         radius: if style == .Figma { 4.0 } else { 5.0 }
@@ -69,8 +69,8 @@ pub fn keycap(style: ThemeStyle) -> Face {
     }
 }
 
-pub fn segment(style: ThemeStyle, selected: bool, state: Interaction) -> Face {
-    let base = selection(style, false, state)
+pub fn segment_face(style: ThemeStyle, selected: bool, state: Interaction) -> Face {
+    let base = selection_face(style, false, state)
     Face {
         fill: if selected { .Surface } else { base.fill }
         edge: if selected && style == .Desk { .Border } else { .Clear }
@@ -83,9 +83,9 @@ pub fn segment(style: ThemeStyle, selected: bool, state: Interaction) -> Face {
 @derive(Copy, Eq)
 pub enum TabState { Active, Inactive, Unselected }
 
-pub fn tab(style: ThemeStyle, tab_state: TabState, state: Interaction) -> Face {
+pub fn tab_face(style: ThemeStyle, tab_state: TabState, state: Interaction) -> Face {
     let current = tab_state != .Unselected
-    let base = segment(style, current, state)
+    let base = segment_face(style, current, state)
     if current {
         return Face { fill: if tab_state == .Active { .ActiveTab } else { .InactiveTab }, edge: .Clear, ..base }
     }
@@ -93,7 +93,7 @@ pub fn tab(style: ThemeStyle, tab_state: TabState, state: Interaction) -> Face {
     base
 }
 
-pub fn menu_item(style: ThemeStyle, state: Interaction) -> Face {
+pub fn menu_item_face(style: ThemeStyle, state: Interaction) -> Face {
     let active = state == .Hover || state == .Pressed
     Face {
         fill: if active { .Accent } else { .Clear }
@@ -103,7 +103,7 @@ pub fn menu_item(style: ThemeStyle, state: Interaction) -> Face {
 }
 
 @derive(Copy)
-pub struct Popover {
+pub struct PopoverMetrics {
     pub radius: f32
     pub blur: f32
     pub offset: f32
@@ -111,10 +111,10 @@ pub struct Popover {
     pub edge: f32
 }
 
-pub fn popover(style: ThemeStyle, dark: bool) -> Popover {
+pub fn popover_metrics(style: ThemeStyle, dark: bool) -> PopoverMetrics {
     match style {
-        .Desk => Popover { radius: 10.0, blur: 16.0, offset: 4.0, opacity: 0.16, edge: 1.0 }
-        .MacOS => Popover { radius: 10.0, blur: 20.0, offset: 6.0, opacity: if dark { 0.38 } else { 0.21 }, edge: 0.75 }
-        .Figma => Popover { radius: 12.0, blur: 12.0, offset: 2.0, opacity: if dark { 0.32 } else { 0.16 }, edge: 1.0 }
+        .Desk => PopoverMetrics { radius: 10.0, blur: 16.0, offset: 4.0, opacity: 0.16, edge: 1.0 }
+        .MacOS => PopoverMetrics { radius: 10.0, blur: 20.0, offset: 6.0, opacity: if dark { 0.38 } else { 0.21 }, edge: 0.75 }
+        .Figma => PopoverMetrics { radius: 12.0, blur: 12.0, offset: 2.0, opacity: if dark { 0.32 } else { 0.16 }, edge: 1.0 }
     }
 }

@@ -1,4 +1,4 @@
-namespace deskcanvas
+namespace deskui
 
 test "buttons cancel their pressed appearance outside the target and respect disabled controls" {
     assert interaction(.{ inside: true, down: false }) == .Hover
@@ -6,16 +6,16 @@ test "buttons cancel their pressed appearance outside the target and respect dis
     assert interaction(.{ inside: false, down: true }) == .Idle
     assert interaction(.{ enabled: false, inside: true, down: true }) == .Disabled
     for style in [ThemeStyle.Desk, ThemeStyle.MacOS, ThemeStyle.Figma] {
-        assert button(style, .Ghost, .Pressed, false).fill == .Press
-        assert button(style, .Secondary, .Disabled, false).ink == .Muted
-        assert button(style, .Primary, .Disabled, false).fill == .Muted
-        assert menu_item(style, .Disabled).fill == .Clear
-        assert menu_item(style, .Hover).ink == .OnAccent
-        assert tab(style, .Active, .Idle).fill == .ActiveTab
-        assert tab(style, .Inactive, .Idle).fill == .InactiveTab
-        assert tab(style, .Unselected, .Idle).fill == .Clear
-        assert field(style, true, .Idle).edge == .Focus
-        assert (field(style, false, .Idle).edge == .Clear) == (style == .Figma)
+        assert button_face(style, .Ghost, .Pressed, false).fill == .Press
+        assert button_face(style, .Secondary, .Disabled, false).ink == .Muted
+        assert button_face(style, .Primary, .Disabled, false).fill == .Muted
+        assert menu_item_face(style, .Disabled).fill == .Clear
+        assert menu_item_face(style, .Hover).ink == .OnAccent
+        assert tab_face(style, .Active, .Idle).fill == .ActiveTab
+        assert tab_face(style, .Inactive, .Idle).fill == .InactiveTab
+        assert tab_face(style, .Unselected, .Idle).fill == .Clear
+        assert field_face(style, true, .Idle).edge == .Focus
+        assert (field_face(style, false, .Idle).edge == .Clear) == (style == .Figma)
     }
 }
 
@@ -32,5 +32,5 @@ test "switch animation stays inside the track even for a spring overshoot" {
         }
     }
     assert count_text(99) == "99" && count_text(100) == "99+"
-    assert badge(.Figma, 100, false).width > badge(.Figma, 99, false).width
+    assert badge_size(.Figma, 100, false).width > badge_size(.Figma, 99, false).width
 }

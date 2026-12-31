@@ -3,7 +3,7 @@ namespace outline
 // Buttons commit on release inside the same live control. Tabs, explorer
 // entries and the draggable rail keep their own drag recognizers.
 priv fn button_at(f: ShellFrame, x: f64, y: f64) -> Option<Part> {
-    let .Some(i) = part_at(f.parts, x, y) else { return .None }
+    let .Some(i) = action_at(f.parts, x, y) else { return .None }
     let p: view Part = f.parts[i]
     if !p.enabled || (!f.gallery && (p.role == LIST_ITEM || p.role == TAB_ITEM || p.op == .DockTool)) { return .None }
     let .Some(hit) = shell_hit(f, x, y) else { return .None }

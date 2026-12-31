@@ -2,15 +2,15 @@ namespace outline
 
 test "Desk UI keeps the whole target clickable across styles and during pointer movement" {
     let r = area(10.0, 20.0, 80.0, 32.0)
-    let styles: Vec<deskcanvas.ThemeStyle> = [.Desk, .MacOS, .Figma]
+    let styles: Vec<deskui.ThemeStyle> = [.Desk, .MacOS, .Figma]
     for style in styles {
         let f = ShellFrame { style, pointer: ControlPointer { x: r.x, y: r.y, down: true } }
         tool(mut f, r, "확인", .Submit, .None, true)
         let .Some(p) = button_at(f, r.x, r.y) else { assert false; return }
         assert p.h == r.h && p.w == r.w && p.label == "확인"
-        assert f.draws[0].rect.h == style.height(32.0).to_f64()
-        assert f.draws[0].color == PRIMARY && f.draws[1].color == SHADE
-        assert f.draws[2].text == p.label && f.draws[2].size == style.font_size().to_f64()
+        assert f.draws.len() == 1 && f.draws[0].rect.h == r.h
+        assert f.draws[0].widget is .Button { state: .Pressed }
+        assert f.draws[0].text == p.label && f.draws[0].size == style.font_size().to_f64()
         let .Some(last) = button_at(f, r.x + r.w - 1.0, r.y + r.h - 1.0) else { assert false; return }
         assert release_inside(p, last)
         assert button_at(f, r.x + r.w, r.y).is_none()
@@ -22,7 +22,7 @@ test "Desk UI keeps the whole target clickable across styles and during pointer 
 test "shell frames carry Desk UI style and brightness into the controls without resizing native inputs" {
     let s = shell_fixture()
     apply_environment(mut s, 2, 0, 0x007aff)
-    let styles: Vec<deskcanvas.ThemeStyle> = [.Desk, .MacOS, .Figma]
+    let styles: Vec<deskui.ThemeStyle> = [.Desk, .MacOS, .Figma]
     for style in styles {
         assert shell_command(mut s, .Setting, ui_style_arg(style), .None)
         let f = shell_frame(s, 920.0, 640.0)
@@ -34,13 +34,11 @@ test "shell frames carry Desk UI style and brightness into the controls without 
         assert text.x == 18.0 && text.y == 10.0 && text.w == 100.0 && text.h == 32.0
         assert f.draws[0].color == FOCUS
         f.draws.clear()
-        toggle_switch(mut f, rect, true)
-        let track = deskcanvas.switch_size(style)
-        assert f.draws[0].rect.w == track.w.to_f64()
-        assert f.draws[1].rect.w == track.thumb_w.to_f64() && f.draws[1].color == CONTROL_MARK
+        toggle_switch(mut f, rect, "이동 효과", true)
+        assert f.draws.len() == 1 && f.draws[0].widget is .Switch { selected: true }
         f.draws.clear()
         badge(mut f, rect, 123, false)
-        assert f.draws[1].text == "99+"
-        assert f.draws[0].radius == deskcanvas.badge(style, 123, false).radius.to_f64()
+        assert f.draws.len() == 1 && f.draws[0].text == "99+"
+        assert f.draws[0].radius == deskui.badge_size(style, 123, false).radius.to_f64()
     }
 }

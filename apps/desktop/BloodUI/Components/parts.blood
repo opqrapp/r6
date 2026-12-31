@@ -65,8 +65,7 @@ priv fn part_at(parts: Vec<Part>, x: f64, y: f64) -> Option<u64> {
 }
 
 priv fn visible_parts(app: Editor) -> str {
-    if !app.ready || app.locked { return std.json.encode(entry_frame(app).parts) }
+    if !app.ready || app.locked { return action_json(entry_frame(app)) }
     if app.switching { return "[]" }
-    let frame = interactive_frame(app)
-    std.json.encode(frame.parts)
+    action_json(interactive_frame(app))
 }

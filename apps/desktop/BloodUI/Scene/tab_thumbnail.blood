@@ -110,6 +110,6 @@ pub fn render_tab_thumbnail(h: u64, tab: u64, canvas: u64) -> bool needs { Surfa
     std.hot.try_with_box<Editor, bool>(h) { app =>
         if !app.ready || app.locked || app.switching || app.shell.file { return false }
         let draws = tab_thumbnail(app, tab)
-        !draws.is_empty() && paint_commands(app, canvas, draws, 272.0, thumbnail_height(app))
+        !draws.is_empty() && paint_commands(app, canvas, draws, [], 272.0, thumbnail_height(app))
     } ?? false
 }

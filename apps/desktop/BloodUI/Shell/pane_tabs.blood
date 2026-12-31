@@ -51,14 +51,14 @@ priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, r: Box, cente
     let current = tab.id == p.tab
     let hover = over_control(f, r)
     let plate = area(r.x + 2.0, center - 14.0, r.w - 4.0, 28.0)
-    let state: deskcanvas.TabState = if !current { .Unselected } else if p.id == s.active { .Active } else { .Inactive }
-    let tab_face = deskcanvas.tab(f.style, state, contact(f, r))
+    let state: deskui.TabState = if !current { .Unselected } else if p.id == s.active { .Active } else { .Inactive }
+    let tab_face = deskui.tab_face(f.style, state, contact(f, r))
     draw_face(mut f, plate, tab_face)
     let name = pane_tab_name(s, tab.document, f.name_counts)
     if tab.id == 0 && s.find.peek is .Some(peek) { name = peek.title.clone() }
     let op: CommandOp = if tab.id == 0 { .Submit } else { .SelectTab }
     part(mut f, Hit { rect: r, op, a: value_arg(tab.id) }, name, TAB_ITEM, current, true)
-    let color = canvas_tone(tab_face.ink)
+    let color = view_tone(tab_face.ink)
     let lead = if r.w < 130.0 { 6.0 } else { 11.0 }
     let title = area(r.x + lead + 2.0, center - 9.0, title_width(r.w), 18.0)
     if s.tab_titles.get_view(tab.id) is .Some(label) {

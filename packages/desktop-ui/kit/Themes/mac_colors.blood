@@ -1,7 +1,7 @@
-namespace deskcanvas
+namespace deskui
 
 @derive(Copy)
-pub struct LinearRGB { pub r: f32, pub g: f32, pub b: f32 }
+struct LinearRGB { r: f32, g: f32, b: f32 }
 
 priv fn linear_channel(byte: u32) -> f32 {
     let s = (byte & 255).to_f32() / 255.0
@@ -43,22 +43,22 @@ priv fn mac_accent(color: LinearRGB, dark: bool) -> LinearRGB {
 }
 
 /// Linear renderers can tint the system color without rounding it to sRGB first.
-pub fn mac_tints(dark: bool, system: LinearRGB, base: LinearRGB) -> (LinearRGB, LinearRGB) {
+fn mac_tints(dark: bool, system: LinearRGB, base: LinearRGB) -> (LinearRGB, LinearRGB) {
     let accent = mac_accent(system, dark)
     (accent, tint(base, accent, if dark { 0.075 } else { 0.13 }))
 }
 
-priv fn mac_palette(dark: bool, system: u32) -> Palette {
+priv fn mac_palette(dark: bool, system: u32) -> PackedPalette {
     let p = mac_base(dark, system)
     let (accent, wash) = mac_tints(dark, linear(p.accent), linear(p.wash))
-    Palette { accent: packed(accent), wash: packed(wash), ..p }
+    PackedPalette { accent: packed(accent), wash: packed(wash), ..p }
 }
 
 /// Before tinting, accent holds the system color and wash holds the underlying surface.
-pub fn mac_base(dark: bool, system: u32) -> Palette {
+fn mac_base(dark: bool, system: u32) -> PackedPalette {
     let bg: u32 = if dark { 0x1e1e1e } else { 0xf2f2f7 }
     let surface: u32 = if dark { 0x2c2c2e } else { 0xffffff }
-    Palette {
+    PackedPalette {
         bg
         surface
         ink: if dark { 0xf5f5f7 } else { 0x1d1d1f }

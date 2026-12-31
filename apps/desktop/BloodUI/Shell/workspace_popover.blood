@@ -35,8 +35,8 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
         if arg_value(row.a) == s.target { label = row.title.clone(); break }
     }
     let choose = (s.workspace_form.owners.len() > 1 || s.target == 0) && !s.workspace_form.pending
-    let state: deskcanvas.Interaction = if choose { contact(f, picker) } else { .Disabled }
-    draw_face(mut f, picker, deskcanvas.button(f.style, .Secondary, state, false))
+    let state: deskui.Interaction = if choose { contact(f, picker) } else { .Disabled }
+    draw_face(mut f, picker, deskui.button_face(f.style, .Secondary, state, false))
     caption(mut f, area(picker.x + 9.0, picker.y, picker.w - 36.0, picker.h),
             label, 13.0, if s.target == 0 { SECONDARY } else { INK }, false, false)
     if choose {

@@ -76,7 +76,7 @@ priv fn shortcut_caps(mut f: ShellFrame, r: Box, value: str, measured: Map<str, 
     for i in 0..keys.len() {
         let w = widths[i] * scale
         let box = area(x, r.y + (r.h - h) * 0.5, w, h)
-        let face = deskcanvas.keycap(f.style)
+        let face = deskui.keycap_face(f.style)
         face.radius *= scale.to_f32()
         draw_face(mut f, box, face)
         let label = area(x, box.y + scale, w, h)

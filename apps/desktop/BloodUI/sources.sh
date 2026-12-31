@@ -24,8 +24,12 @@ stage_command_codes() {
 
 stage_desktop_manifest() {
     # The standalone updates suite still uses the original package and toolchain.
-    sed 's|^    toolchain: .*|    deps: [Dep { name: "deskcanvas", source: .Path { path: "../canvas" } }]|' \
-        "$1" > "$2/package.blood"
+    sed '/^    toolchain:/c\
+    deps: [\
+        Dep { name: "deskui", source: .Path { path: "../kit" } }\
+        Dep { name: "ui", source: .Path { path: "../ui" }, allow_ffi: true }\
+    ]
+' "$1" > "$2/package.blood"
 }
 
 stage_desktop_workspace() {
@@ -36,11 +40,6 @@ stage_desktop_workspace() {
     cp "${sources[@]}" "$@" "$stage/outline/"
     stage_command_codes "$src" "$stage/outline"
     stage_desktop_manifest "$src/Core/package.blood" "$stage/outline"
-    cp -R packages/desktop-ui/canvas "$stage/"
-    cat > "$stage/workspace.blood" <<'BLOOD'
-Workspace {
-    members: ["canvas", "outline"]
-    toolchain: "0.0.27"
-}
-BLOOD
+    source "$src/renderer.sh"
+    stage_ui_packages "$stage"
 }

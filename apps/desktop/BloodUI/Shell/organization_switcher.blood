@@ -84,8 +84,8 @@ priv fn organization_button(mut f: ShellFrame, s: Shell, body: Box, tools: f64) 
     let rect = organization_button_rect(s, body, tools)
     assert rect.x + rect.w < tools
     let open = s.menu.mode == .OrganizationMenu
-    let state: deskcanvas.Interaction = if open { .Pressed } else { contact(f, rect) }
-    draw_face(mut f, rect, deskcanvas.button(f.style, .Ghost, state, false))
+    let state: deskui.Interaction = if open { .Pressed } else { contact(f, rect) }
+    draw_face(mut f, rect, deskui.button_face(f.style, .Ghost, state, false))
     let current = active_organization(s)
     let title = "조직 선택"
     let full = "조직 선택"

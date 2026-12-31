@@ -1,11 +1,11 @@
-namespace deskcanvas
+namespace deskui
 
 @derive(Copy, Eq)
 pub enum ButtonKind { Primary, Secondary, Ghost }
 
 /// A button's hit target stays fixed even if the visible bezel is shorter.
-pub fn button(style: ThemeStyle, kind: ButtonKind, state: Interaction, selected: bool) -> Face {
-    if kind == .Ghost { return selection(style, selected, state) }
+pub fn button_face(style: ThemeStyle, kind: ButtonKind, state: Interaction, selected: bool) -> Face {
+    if kind == .Ghost { return selection_face(style, selected, state) }
     let shadow = style == .MacOS && state != .Pressed
     if kind == .Primary {
         return Face {
@@ -38,9 +38,9 @@ pub struct Badge {
     pub radius: f32
 }
 
-pub const FIGMA_BADGE_RADIUS: f32 = 5.0
+const FIGMA_BADGE_RADIUS: f32 = 5.0
 
-pub fn badge(style: ThemeStyle, count: u64, dot: bool) -> Badge {
+pub fn badge_size(style: ThemeStyle, count: u64, dot: bool) -> Badge {
     if dot { return Badge { width: 8.0, height: 8.0, radius: 4.0 } }
     let width: f32 = if count > 99 { 26.0 } else if count > 9 { 20.0 } else { 15.0 }
     Badge { width, height: 15.0, radius: if style == .Figma { FIGMA_BADGE_RADIUS } else { 7.5 } }

@@ -4,10 +4,10 @@ test "styled frames share controls and browser colors while preserving literal c
     let s = shell_fixture()
     let syntax = SYNTAX_PAIR | (0xff8ac6u64 << 24) | 0x9a246b
     for dark in [false, true] {
-        for style in [deskcanvas.ThemeStyle.MacOS, deskcanvas.ThemeStyle.Figma] {
+        for style in [deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Figma] {
             s.theme.style = style
             apply_environment(mut s, if dark { 2 } else { 1 }, 4, 0xffd60a)
-            let p = deskcanvas.palette(style, dark, 0xffd60a)
+            let p = deskui.packed_palette(style, dark, 0xffd60a)
             let f = frame_colors(s)
             assert frame_rgb(f, CANVAS) == p.surface.to_u64() && s.theme.solid
             assert frame_rgb(f, BROWSE_SIDE) == p.bg.to_u64()

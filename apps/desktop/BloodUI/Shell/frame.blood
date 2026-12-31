@@ -6,7 +6,7 @@ priv struct Hit { rect: Box, op: CommandOp, a: CommandArg = .None, b: CommandArg
 priv struct Viewport { id: u64, tab: u64, document: u64, rect: Box }
 
 priv struct ShellFrame {
-    style: deskcanvas.ThemeStyle = .Desk
+    style: deskui.ThemeStyle = .Desk
     dark: bool = false
     group: u64 = 1
     gallery: bool = false

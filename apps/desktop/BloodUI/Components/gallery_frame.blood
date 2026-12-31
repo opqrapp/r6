@@ -17,8 +17,7 @@ priv fn gallery_buttons(mut f: ShellFrame, s: Shell, r: Box) {
 
 priv fn gallery_toggle(mut f: ShellFrame, r: Box, name: str, op: CommandOp, a: CommandArg, on: bool) {
     selection_surface(mut f, r, false)
-    caption(mut f, area(r.x + 4.0, r.y, r.w - 56.0, r.h), name, 13.0, INK, false, false)
-    toggle_switch(mut f, r, on)
+    toggle_switch(mut f, r, name, on)
     part(mut f, Hit { rect: r, op, a }, name, SWITCH, on, true)
 }
 

@@ -14,8 +14,8 @@ if [[ $mode == --demo ]]; then sources+=(Tests/WorktreeDev/{Demo*,Transfers/demo
 if [[ $mode == --test || $mode == --checks || $mode == --audit ]]; then
     sources+=("$src"/Tests/Driver/*.blood)
 fi
-stage_desktop_workspace "$src" "$stage"
 export PATH="$PATH:$HOME/.blood/bin"
+stage_desktop_workspace "$src" "$stage"
 cd "$stage/outline"
 if [[ -z ${1:-} ]]; then
     # Only a successful dev build with exactly the same staged inputs is reusable.
@@ -23,14 +23,14 @@ if [[ -z ${1:-} ]]; then
         blood --version
         (cd -P "$(xcrun --show-sdk-path)" && pwd)
         xcrun clang --version
-        shasum -a 256 "$src/core.sh" ./*.blood ../workspace.blood
-        find ../canvas -name '*.blood' -type f -exec shasum -a 256 {} + | LC_ALL=C sort
+        shasum -a 256 "$src"/{core,sources,renderer}.sh "$src/../../../packages/desktop-ui/package.lock" ./*.blood ../workspace.blood
+        find ../kit -name '*.blood' -type f -exec shasum -a 256 {} + | LC_ALL=C sort
     } | shasum -a 256)
     if [[ -s "$out/liboutline.a" && -s "$out/outline.h" && -f "$out/core.key" &&
           "$(<"$out/core.key")" == "$key" ]]; then exit 0; fi
 fi
 blood check
-blood lint
+blood lint outline
 if [[ ${1:-} == --check ]]; then exit; fi
 blood build outline --release --target macos-arm64 --emit staticlib \
   --emit-header outline.h -o liboutline.a

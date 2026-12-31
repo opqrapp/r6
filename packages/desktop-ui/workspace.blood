@@ -1,4 +1,4 @@
 Workspace {
-    members: ["canvas", "kit", "gallery"]
+    members: ["kit", "gallery"]
     toolchain: "0.0.27"
 }

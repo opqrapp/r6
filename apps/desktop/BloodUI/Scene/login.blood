@@ -108,7 +108,7 @@ priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
     let picker = p.server == CHANNEL_BETA || p.server == CHANNEL_PROD
     if picker {
         let r = area(x - 60.0, y + 76.0, 120.0, 24.0)
-        let face = deskcanvas.button(f.style, .Secondary, contact(f, r), false)
+        let face = deskui.button_face(f.style, .Secondary, contact(f, r), false)
         draw_face(mut f, r, face)
         symbol(mut f, area(x + 37.0, r.y, 18.0, 24.0), "chevron.up.chevron.down", 12.0, SECONDARY)
         part(mut f, Hit { rect: r, op: .LoginMenu }, "계정 및 동기화 서버", BUTTON, false, !p.busy)

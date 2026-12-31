@@ -25,7 +25,7 @@ priv fn publication_row(mut f: ShellFrame, s: Shell, row: PanelRow, rect: Box) -
     let stop = row.op == .Unpublish
     let ink = if stop { SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30 } else { ACCENT }
     let card = inset_box(rect, PANEL_INSET)
-    let face = deskcanvas.button(f.style, .Secondary, contact(f, card), !stop)
+    let face = deskui.button_face(f.style, .Secondary, contact(f, card), !stop)
     draw_face(mut f, card, face)
     caption(mut f, card, row.title, PANEL_TITLE_SIZE, ink, true, true)
     part(mut f, Hit { rect: card, op: row.op, a: row.a }, row.title, BUTTON, false, true)

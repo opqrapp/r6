@@ -11,10 +11,10 @@ priv extern service Surface {
     fn present(canvas: u64) -> bool = "hg_os_present";
 }
 
-priv fn scene_commands(app: Editor) -> Vec<Draw> {
+priv fn scene_content(app: Editor) -> (Vec<Draw>, Vec<Part>) {
     if !app.ready || app.locked {
         let entry = entry_frame(app)
-        return std.mem.take(mut entry.draws)
+        return (std.mem.take(mut entry.draws), std.mem.take(mut entry.parts))
     }
     let frame = shell_frame(app.shell, app.width, app.height)
     let out = std.mem.take(mut frame.draws)
@@ -61,39 +61,31 @@ priv fn scene_commands(app: Editor) -> Vec<Draw> {
     if format_bar(app) is .Some(bar) {
         let tools = format_frame(app, bar)
         for draw in tools.draws { out.push(draw.clone()) }
+        for part in tools.parts { frame.parts.push(part.clone()) }
     }
     draw_pane_drop(mut out, app)
     draw_list_drag(mut out, app)
     draw_control_hint(mut out, app, frame.parts)
-    out
+    (move out, std.mem.take(mut frame.parts))
+}
+
+priv fn scene_commands(app: Editor) -> Vec<Draw> {
+    let (commands, _) = scene_content(app)
+    move commands
 }
 
 priv fn paint(app: Editor, canvas: u64) -> bool needs { Surface } {
-    let commands = scene_commands(app)
-    paint_commands(app, canvas, commands, app.width, app.height)
+    let (commands, parts) = scene_content(app)
+    paint_commands(app, canvas, commands, parts, app.width, app.height)
 }
 
-priv fn paint_commands(app: Editor, canvas: u64, commands: Vec<Draw>, width: f64, height: f64) -> bool needs { Surface } {
-    Surface.begin(canvas, width, height, std.bytes.of_str(app.shell.family))
+priv fn paint_commands(app: Editor, canvas: u64, commands: Vec<Draw>, parts: Vec<Part>,
+                       width: f64, height: f64) -> bool needs { Surface } {
     let colors = frame_colors(app.shell)
-    for cmd in commands {
-        if cmd.opacity <= 0.0 { continue }
-        let r = cmd.rect
-        let rgb = frame_rgb(colors, cmd.color)
-        if cmd.clip is .Some(c) { Surface.clip(canvas, c.x, c.y, c.w, c.h) }
-        if !cmd.symbol.is_empty() {
-            if cmd.clip.is_none() { Surface.clip(canvas, r.x, r.y, r.w, r.h) }
-            Surface.glyph(canvas, r.x, r.y, r.w, rgb, cmd.opacity, cmd.floating, std.bytes.of_str(cmd.symbol))
-        } else if cmd.picture != 0 {
-            Surface.image(canvas, cmd.document, cmd.picture, r.x, r.y, r.w, r.h, cmd.opacity, cmd.floating)
-        } else if cmd.size == 0.0 {
-            Surface.fill(canvas, r.x, r.y, r.w, r.h, cmd.radius, rgb, cmd.opacity, cmd.clip.is_some(), cmd.floating)
-        } else if !cmd.text.is_empty() {
-            let custom = cmd.editor && (cmd.face < 4 || cmd.face == 12) && !app.shell.family.is_empty()
-            let face = if !custom { cmd.face } else if cmd.face == 12 { 15 } else { 8 + cmd.face }
-            Surface.text(canvas, r.x, r.y, r.w, cmd.size, rgb, cmd.opacity, cmd.clip.is_some(),
-                         cmd.centered, face, cmd.floating, std.bytes.of_str(cmd.text))
-        }
+    let frame = desktop_view(app.shell, commands, parts, width, height, colors)
+    Surface.begin(canvas, width, height, std.bytes.of_str(app.shell.family))
+    for i in 0..frame.layers.len() {
+        submit_layer(canvas, frame, frame.layers[i], commands[i], colors)
     }
     Surface.present(canvas)
 }

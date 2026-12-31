@@ -1,6 +1,6 @@
 namespace outline
 
-priv fn ui_style(arg: CommandArg) -> Option<deskcanvas.ThemeStyle> {
+priv fn ui_style(arg: CommandArg) -> Option<deskui.ThemeStyle> {
     match arg {
         .DeskStyle => .Some(.Desk)
         .MacOSStyle => .Some(.MacOS)
@@ -9,7 +9,7 @@ priv fn ui_style(arg: CommandArg) -> Option<deskcanvas.ThemeStyle> {
     }
 }
 
-priv fn ui_style_arg(style: deskcanvas.ThemeStyle) -> CommandArg {
+priv fn ui_style_arg(style: deskui.ThemeStyle) -> CommandArg {
     match style {
         .Desk => .DeskStyle
         .MacOS => .MacOSStyle
@@ -17,7 +17,7 @@ priv fn ui_style_arg(style: deskcanvas.ThemeStyle) -> CommandArg {
     }
 }
 
-priv fn choose_ui_style(mut s: Shell, style: deskcanvas.ThemeStyle) {
+priv fn choose_ui_style(mut s: Shell, style: deskui.ThemeStyle) {
     if s.theme.style == style { return }
     s.theme.style = style
     s.theme.style_changed = true

@@ -8,6 +8,12 @@ out=".build/desktop-blood/${mode#--}"
 export PATH="$PATH:$HOME/.blood/bin"
 "$ui/core.sh" "${1:-}"
 source "$ui/renderer.sh"
+renderer=$(ui_package_path ui)
+digest=${renderer##*/}
+[[ "$digest" =~ ^[0-9a-f]{64}$ && -s "$renderer/mac/metal_mac.m" ]]
+# Keep the Makefile inputs relative even when the package cache contains spaces.
+mac="$out/ui-$digest"
+ln -sfn "$renderer/mac" "$mac"
 flags=(-mmacosx-version-min=15.0 -arch arm64 -fobjc-arc -std=c23 -O2 -DR6_DESKTOP_BACKEND -I"$ui/Native" -I"$mac" -I"$out")
 objects=()
 extra=()

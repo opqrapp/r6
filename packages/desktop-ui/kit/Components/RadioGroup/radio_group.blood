@@ -21,7 +21,7 @@ pub fn radio_group<Msg>(
         let group = v.scope_id()
         for item in items {
             let chosen = selected == .Some(item.key)
-            let choice = deskcanvas.radio(theme.canvas_style(), chosen)
+            let choice = radio_size(theme.style(), chosen)
             let side = choice.side
             v.row_ix(item.key, ui.Box { h: theme.control_height(28.0) }, |mut v| {
                 let id = radio_choice(group, item.key)

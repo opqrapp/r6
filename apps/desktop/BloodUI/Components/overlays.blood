@@ -30,7 +30,7 @@ priv fn overlay_rect(s: Shell, width: f64, height: f64) -> Box {
 }
 
 priv fn popover_surface(mut f: ShellFrame, r: Box, default_radius: f64) {
-    let surface = deskcanvas.popover(f.style, f.dark)
+    let surface = deskui.popover_metrics(f.style, f.dark)
     let radius = if f.style == .Desk { default_radius } else { surface.radius.to_f64() }
     // Approximate the kit shadow with concentric Metal fills from outside in.
     for i in 0..10 {
@@ -71,7 +71,7 @@ priv fn font_detail(mut f: ShellFrame, s: Shell, r: Box) {
     caption(mut f, area(x + 2.0, r.y + 55.0, 74.0, 18.0), "서체", 13.0, INK, false, false)
     caption(mut f, area(x + 2.0, r.y + 93.0, 74.0, 18.0), "본문 크기", 13.0, INK, false, false)
     let family = area(x + 80.0, r.y + 50.0, 180.0, 28.0)
-    let face = deskcanvas.button(f.style, .Secondary, contact(f, family), false)
+    let face = deskui.button_face(f.style, .Secondary, contact(f, family), false)
     draw_face(mut f, family, face)
     caption(mut f, area(family.x + 12.0, family.y + 1.0, family.w - 38.0, family.h), font, 13.0, INK, false, false)
     part(mut f, Hit { rect: family, op: .ChooseFont, a: .FontPicker }, font, BUTTON, false, true)

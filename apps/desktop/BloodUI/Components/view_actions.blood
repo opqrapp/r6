@@ -1,0 +1,71 @@
+namespace outline
+
+// Indices are local to this completed frame. A press keeps the command identity,
+// never the index, since a modal or a new layout can replace every control.
+priv fn declare_actions(mut v: ui.View<u64>, parts: Vec<Part>) {
+    for i in 0..parts.len() {
+        let p: view Part = parts[i]
+        let pad = ui.Insets { left: p.x.to_f32(), top: p.y.to_f32(), right: 0.0, bottom: 0.0 }
+        let slot = v.open_stack_at("action", i, ui.Box.fill().with_pad(pad))
+        let target = v.open_stack("target", ui.Box.fixed(p.w.to_f32(), p.h.to_f32()))
+        if p.enabled { v.on_click(i) }
+        let flags = if p.enabled { 0u8 } else { ui.DISABLED }
+        if p.role == SWITCH { v.describe_switch(p.selected) }
+        else if p.role == RADIO { v.describe_radio(p.selected) }
+        else if p.selected { flags |= ui.SELECTED }
+        if p.role == TAB_ITEM || p.role == LIST_ITEM { flags |= ui.SELECTABLE }
+        if flags != 0u8 { v.describe(flags, "") }
+        v.describe_label(p.label)
+        v.end(move target)
+        v.end(move slot)
+    }
+}
+
+priv fn action_view(parts: Vec<Part>) -> ui.View<u64> {
+    // Native input uses the original f64 rectangles, without a second layout pass.
+    let v = ui.View.new<u64>(parts.len(), 0.0, 0.0)
+    let root = v.open_stack("controls", ui.Box.fill())
+    declare_actions(mut v, parts)
+    v.end(move root)
+    v.finish_build()
+    move v
+}
+
+priv fn action_at(parts: Vec<Part>, x: f64, y: f64) -> Option<u64> {
+    if parts.is_empty() { return .None }
+    let v = action_view(parts)
+    let i = parts.len()
+    let m = v.decl.marks.len()
+    while m > 0 && i > 0 {
+        m -= 1
+        let mark = v.decl.marks[m]
+        if mark.extra != ui.engine.MARK_LABEL { continue }
+        i -= 1
+        if !within(part_rect(parts[i]), x, y) { continue }
+        // A disabled topmost target blocks controls behind it.
+        let .Some(slot) = v.decl.msg[mark.node.to_u64()] else { return .None }
+        return .Some(v.msgs[slot.to_u64()])
+    }
+    .None
+}
+
+// Keep native command arguments, focus and f64 bounds alongside View semantics.
+priv fn action_json(move frame: ShellFrame) -> str {
+    let v = action_view(frame.parts)
+    let i = 0u64
+    let flags = 0u8
+    for mark in v.decl.marks {
+        flags |= mark.flags
+        if mark.extra != ui.engine.MARK_LABEL { continue }
+        let start = mark.value_at.to_u64()
+        let end = start + mark.value_len.to_u64()
+        let .Ok(label) = try std.text.from_utf8_slice(v.decl.bytes.view_of()[start..end]) else { return "[]" }
+        frame.parts[i].label = move label
+        frame.parts[i].enabled = v.decl.msg[mark.node.to_u64()].is_some() && (flags & ui.DISABLED) == 0u8
+        frame.parts[i].selected = (flags & (ui.CHECKED | ui.SELECTED)) != 0u8
+        flags = 0u8
+        i += 1
+    }
+    assert i == frame.parts.len()
+    std.json.encode(frame.parts)
+}

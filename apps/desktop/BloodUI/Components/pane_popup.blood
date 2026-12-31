@@ -68,10 +68,10 @@ priv fn pane_list_bounds(list: PaneList, anchor: Box, nested: bool, width: f64, 
 priv fn pane_menu_item(mut f: ShellFrame, item: PaneItem, hit: Hit, active: bool) {
     let enabled = item.child || item.op != .Idle
     let r = hit.rect
-    let state: deskcanvas.Interaction = if !enabled { .Disabled } else if active { .Hover } else { .Idle }
-    let face = deskcanvas.menu_item(f.style, state)
+    let state: deskui.Interaction = if !enabled { .Disabled } else if active { .Hover } else { .Idle }
+    let face = deskui.menu_item_face(f.style, state)
     draw_face(mut f, r, face)
-    let ink = canvas_tone(face.ink)
+    let ink = view_tone(face.ink)
     if !item.icon.is_empty() {
         symbol(mut f, area(r.x + 3.0, r.y, 20.0, r.h), item.icon, 14.0, ink)
     }

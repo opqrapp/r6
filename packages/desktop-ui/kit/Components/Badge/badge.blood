@@ -17,7 +17,7 @@ priv fn chip<Msg>(
     let style = v.style(ui.Style {
         bg: .Some(bg)
         corners: if figma { .Rounded } else { .Capsule }
-        radius: if figma { deskcanvas.FIGMA_BADGE_RADIUS } else { 0.0 }
+        radius: if figma { FIGMA_BADGE_RADIUS } else { 0.0 }
         pad: if figma { ui.Insets.xy(6.0, 2.0) } else { ui.Insets.xy(SPACE_SM, SPACE_XS) }
     })
     v.row(key, ui.Box { style, w: .Hug, h: .Hug, align: .Center }) { mut v =>
@@ -38,5 +38,5 @@ pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: ui.kit.BadgeT
 pub fn count_badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: u64, theme: Theme) {
     if count == 0 { return }
     let p = theme.palette()
-    chip(mut v, key, "$label $count", deskcanvas.count_text(count), p.accent, p.on_accent, theme.is_figma())
+    chip(mut v, key, "$label $count", count_text(count), p.accent, p.on_accent, theme.is_figma())
 }

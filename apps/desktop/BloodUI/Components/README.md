@@ -19,7 +19,8 @@ F6로 조작을 시작한다. Tab과 ⇧Tab은 그룹 사이를 이동한다. �
 
 ## 컴포넌트를 추가할 때
 
-- [Desk UI의 canvas](../../../../packages/desktop-ui/canvas)에서 버튼과 필드, 선택 상태, 스위치 치수, 배지와 팝오버 모양을 결정한다. [deskui_canvas.blood](deskui_canvas.blood)가 이를 닷빔 그리기 명령으로 바꾸고 [frame_colors.blood](frame_colors.blood)가 한 프레임에서 쓸 역할별 색상을 계산한다.
+- [Desk UI](../../../../packages/desktop-ui/kit)에서 공통 위젯과 스타일을 정의한다. [화면 선언](../Scene/desktop_view.blood)은 실제로 표시할 컨트롤을 `ui.View`에 배치하고, [입력 선언](view_actions.blood)은 클릭과 접근성에 같은 대상을 사용한다.
+- [view_controls.blood](view_controls.blood)에서 버튼과 설정 선택 행을 구성한다. [frame_colors.blood](frame_colors.blood)에서 편집기와 패널이 쓸 역할별 색상을 계산한다.
 - [controls.blood](controls.blood)에서 표면, 캡션, 심벌, 입력 필드, 세그먼트, 스위치와 키캡을 조합한다. [badge.blood](badge.blood)의 숫자 배지는 99+까지 표시하며 접근성 이름에는 실제 수를 남긴다.
 - 화면별 의미와 상태는 호출자가 소유한다. [parts.blood](parts.blood)의 `part`에 그리기와 같은 사각형을 넘겨 클릭 영역과 접근성 요소를 함께 만든다. 이름은 아이콘 코드 대신 사용자가 하는 동작으로 쓴다. 비활성 요소도 상태를 노출한다.
 - 같은 그룹의 명령과 두 인수는 각 항목을 구분해야 한다. [focus.blood](focus.blood)는 그룹별 마지막 위치를 기억한다. [press.blood](press.blood)는 누른 뒤 놓을 때 명령, 이름, 위치와 크기를 다시 확인한다. 끌어서 이동할 수 있는 본래 탭, 목록과 도구 막대는 각자의 드래그 처리를 사용한다.

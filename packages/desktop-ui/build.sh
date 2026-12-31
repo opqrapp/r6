@@ -16,9 +16,8 @@ export PATH="$(dirname "$(xcrun --find clang)"):$PATH:$HOME/.blood/bin"
 mkdir -p .build
 stage=$(mktemp -d "$PWD/.build/build.XXXXXXXX")
 trap 'find "$stage" -depth -delete' EXIT
-mkdir "$stage/canvas" "$stage/kit" "$stage/gallery"
+mkdir "$stage/kit" "$stage/gallery"
 cp workspace.blood package.lock "$stage/"
-cp canvas/package.blood "$stage/canvas/"
 cp kit/package.blood "$stage/kit/"
 cp gallery/package.blood "$stage/gallery/"
 (cd "$stage" && blood pkg fetch)

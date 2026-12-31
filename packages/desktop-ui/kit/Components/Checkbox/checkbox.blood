@@ -25,7 +25,7 @@ pub fn checkbox<Msg>(
 ) {
     let p = theme.palette()
     let figma = theme.is_figma()
-    let choice = deskcanvas.checkbox(theme.canvas_style())
+    let choice = checkbox_size(theme.style())
     let side = choice.side
     let active = !(state is .Unchecked)
     v.stack(key, ui.Box { h: theme.control_height(28.0) }, |mut v| {

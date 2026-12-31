@@ -34,12 +34,12 @@ priv fn raised_surface(mut f: ShellFrame, r: Box, radius: f64, fill: u64) {
 }
 
 priv fn selection_surface(mut f: ShellFrame, r: Box, active: bool) {
-    let face = deskcanvas.selection(f.style, active, contact(f, r))
+    let face = deskui.selection_face(f.style, active, contact(f, r))
     draw_face(mut f, r, face)
 }
 
 priv fn input_surface(mut f: ShellFrame, rect: Box, focused: bool) {
-    let face = deskcanvas.field(f.style, focused, contact(f, rect))
+    let face = deskui.field_face(f.style, focused, contact(f, rect))
     draw_face(mut f, rect, face)
 }
 
@@ -87,15 +87,15 @@ priv fn tool(mut f: ShellFrame, rect: Box, name: str, op: CommandOp, a: CommandA
     }
     let primary = op == .Submit
     let raised = op == .Dismiss || op == .NewDocument || op == .NewCollection
-    let kind: deskcanvas.ButtonKind = if primary { .Primary } else if raised { .Secondary } else { .Ghost }
+    let kind: deskui.ButtonKind = if primary { .Primary } else if raised { .Secondary } else { .Ghost }
     paint_button(mut f, rect, name, kind, on, true)
     part(mut f, Hit { rect, op, a }, name, BUTTON, on, true)
 }
 
 priv fn icon_button(mut f: ShellFrame, r: Box, icon: str, op: CommandOp, a: CommandArg, on: bool) {
-    let face = deskcanvas.button(f.style, .Ghost, contact(f, r), on)
+    let face = deskui.button_face(f.style, .Ghost, contact(f, r), on)
     draw_face(mut f, r, face)
-    let ink = canvas_tone(face.ink)
+    let ink = view_tone(face.ink)
     let size = if icon == "xmark" { 11.0 } else if r.h <= 26.0 { 14.0 } else { 16.0 }
     symbol(mut f, r, icon, size, ink)
     part(mut f, Hit { rect: r, op, a }, icon_label(icon, op, a), BUTTON, on, true)
@@ -103,26 +103,18 @@ priv fn icon_button(mut f: ShellFrame, r: Box, icon: str, op: CommandOp, a: Comm
 
 priv fn keycap(mut f: ShellFrame, r: Box, text: str) {
     let inset = area(r.x + 5.0, r.y + (r.h - 21.0) * 0.5, r.w - 10.0, 21.0)
-    let face = deskcanvas.keycap(f.style)
-    draw_face(mut f, inset, face)
-    caption(mut f, inset, text, 11.0, canvas_tone(face.ink), false, true)
+    f.draws.push(Draw { rect: inset, color: SECONDARY, text: text.clone(), widget: .Keycap })
 }
 
-priv fn toggle_switch(mut f: ShellFrame, r: Box, on: bool) {
-    let size = deskcanvas.switch_size(f.style)
-    let thumb = size.thumb(if on { 1.0 } else { 0.0 })
-    let w = size.w.to_f64()
-    let h = size.h.to_f64()
-    let track = area(r.x + r.w - w - 9.0, r.y + (r.h - h) * 0.5, w, h)
-    fill_shell(mut f, track, if on { PRIMARY } else { MUTED }, h * 0.5)
-    let knob = area(track.x + thumb.x.to_f64(), track.y + thumb.y.to_f64(), thumb.w.to_f64(), thumb.h.to_f64())
-    fill_shell(mut f, knob, CONTROL_MARK, knob.h * 0.5)
+priv fn toggle_switch(mut f: ShellFrame, r: Box, label: str, on: bool) {
+    let rect = area(r.x + 4.0, r.y, r.w - 13.0, r.h)
+    f.draws.push(Draw { rect, color: INK, text: label.clone(), widget: .Switch { selected: on } })
 }
 
 priv fn segment(mut f: ShellFrame, rect: Box, text: str, hit: Hit, selected: bool) {
-    let face = deskcanvas.segment(f.style, selected, contact(f, rect))
+    let face = deskui.segment_face(f.style, selected, contact(f, rect))
     draw_face(mut f, inset_box(rect, 1.0), face)
-    caption(mut f, rect, text, 12.0, canvas_tone(face.ink), selected, true)
+    caption(mut f, rect, text, 12.0, view_tone(face.ink), selected, true)
     part(mut f, hit, text, if hit.op == .Setting || hit.op == .SpaceHeader { RADIO } else { SWITCH }, selected, true)
 }
 

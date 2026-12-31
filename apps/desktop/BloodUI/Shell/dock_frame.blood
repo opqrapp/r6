@@ -91,9 +91,9 @@ priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
 
 priv fn panel_button(mut f: ShellFrame, hit: Hit, name: str, label: str, size: f64) {
     let r = hit.rect
-    let face = deskcanvas.button(f.style, .Ghost, contact(f, r), false)
+    let face = deskui.button_face(f.style, .Ghost, contact(f, r), false)
     draw_face(mut f, inset_box(r, 2.0), face)
-    symbol(mut f, r, name, size, canvas_tone(face.ink))
+    symbol(mut f, r, name, size, view_tone(face.ink))
     part(mut f, hit, label, BUTTON, false, true)
 }
 

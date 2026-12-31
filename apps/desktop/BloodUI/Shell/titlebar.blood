@@ -34,9 +34,9 @@ priv fn publication_button(mut f: ShellFrame, s: Shell, start: f64, end: f64) ->
 
 priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f64, on: bool) {
     let rect = hit.rect
-    let face = deskcanvas.button(f.style, .Ghost, contact(f, rect), on)
+    let face = deskui.button_face(f.style, .Ghost, contact(f, rect), on)
     draw_face(mut f, inset_box(rect, 1.0), face)
-    symbol(mut f, rect, icon, size, canvas_tone(face.ink))
+    symbol(mut f, rect, icon, size, view_tone(face.ink))
     part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true)
 }
 

@@ -30,7 +30,7 @@
 
 ## macOS 앱 실행
 
-Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Xcode 또는 Command Line Tools, Go 1.27과 [Blood](https://blood-lang.org/)가 필요합니다. 코어와 데스크톱은 [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27)을 사용합니다. [Metal 렌더러](apps/desktop/BloodUI/package.blood)는 앱이 글자 크기를 1/16 포인트 단위로 전달하는 규약에 맞춰 v0.0.22에 별도로 고정합니다. 빌드할 때 [패키지 잠금 파일](apps/desktop/BloodUI/package.lock)과 일치하는 소스를 Blood의 공유 캐시에서 확인합니다.
+Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Xcode 또는 Command Line Tools, Go 1.27과 [Blood](https://blood-lang.org/)가 필요합니다. 코어와 데스크톱은 [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27)을 사용합니다. 닷빔과 [Desk UI](packages/desktop-ui)는 [같은 잠금 파일](packages/desktop-ui/package.lock)로 Blood UI 0.0.27과 Metal 렌더러를 사용합니다. [네이티브 호스트](apps/desktop/BloodUI/Metal/HGCanvas.m)는 이 버전의 글자 크기 규약에 맞춰 1/64 포인트 단위로 전달합니다.
 
 ```sh
 ~/.blood/bin/blood toolchain install 0.0.27

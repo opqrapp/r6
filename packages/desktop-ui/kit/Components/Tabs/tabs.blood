@@ -14,7 +14,7 @@ fn nav_entry<Msg>(
     let active = selected == .Some(item.key)
     let mac = theme.is_mac()
     let figma = theme.is_figma()
-    let tab = deskcanvas.tab(theme.canvas_style(), if active { .Active } else { .Unselected }, .Idle)
+    let tab = tab_face(theme.style(), if active { .Active } else { .Unselected }, .Idle)
     let highlighted = mac && active && vertical
     let selected_bg = if highlighted { p.accent } else if figma && vertical { p.wash } else { theme.tone(p, tab.fill) }
     let selected_ink = if highlighted { p.on_accent } else if mac || figma { p.ink } else { p.accent }

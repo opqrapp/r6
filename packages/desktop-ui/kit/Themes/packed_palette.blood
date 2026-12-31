@@ -1,8 +1,8 @@
-namespace deskcanvas
+namespace deskui
 
 /// Opaque sRGB colors packed as 0xRRGGBB.
 @derive(Copy, Eq)
-pub struct Palette {
+pub struct PackedPalette {
     pub bg: u32
     pub surface: u32
     pub ink: u32
@@ -17,7 +17,7 @@ pub struct Palette {
     pub warn: u32
 }
 
-pub fn palette(style: ThemeStyle, dark: bool, system_accent: u32) -> Palette {
+pub fn packed_palette(style: ThemeStyle, dark: bool, system_accent: u32) -> PackedPalette {
     match style {
         .MacOS => mac_palette(dark, system_accent)
         .Figma => figma_palette(dark)
@@ -25,8 +25,8 @@ pub fn palette(style: ThemeStyle, dark: bool, system_accent: u32) -> Palette {
     }
 }
 
-priv fn desk_light() -> Palette {
-    Palette {
+priv fn desk_light() -> PackedPalette {
+    PackedPalette {
         bg: 0xf5f7fa
         surface: 0xffffff
         ink: 0x182231
@@ -42,8 +42,8 @@ priv fn desk_light() -> Palette {
     }
 }
 
-priv fn desk_dark() -> Palette {
-    Palette {
+priv fn desk_dark() -> PackedPalette {
+    PackedPalette {
         bg: 0x12161e
         surface: 0x1d2430
         ink: 0xf0f4fa
@@ -61,8 +61,8 @@ priv fn desk_dark() -> Palette {
 
 // UI3 uses neutral panels, recessed fields, blue selection and purple components.
 // Separate the focus stroke from text and button fills for small-label contrast.
-priv fn figma_palette(dark: bool) -> Palette {
-    Palette {
+priv fn figma_palette(dark: bool) -> PackedPalette {
+    PackedPalette {
         bg: if dark { 0x383838 } else { 0xf5f5f5 }
         surface: if dark { 0x2c2c2c } else { 0xffffff }
         ink: if dark { 0xffffff } else { 0x1e1e1e }

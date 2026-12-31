@@ -5,7 +5,7 @@ pub fn switch<Msg>(
     checked: bool, theme: Theme, move msg: Msg,
 ) {
     let p = theme.palette()
-    let size = deskcanvas.switch_size(theme.canvas_style())
+    let size = switch_size(theme.style())
     v.stack(key, ui.Box { h: theme.control_height(40.0) }) { mut v =>
         let owner = v.scope_id().child("action")
         let action = v.style(ui.Style {

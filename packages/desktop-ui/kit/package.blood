@@ -1,7 +1,6 @@
 Package {
     name: "deskui"
     deps: [
-        Dep { name: "deskcanvas", source: .Path { path: "../canvas" } }
         Dep { name: "motion", source: .Blood }
         Dep {
             name: "ui"
