@@ -1,0 +1,224 @@
+namespace outline
+
+priv fn press_backspace(mut s: Input) -> bool {
+    input_event(mut s, .DeleteBackward, u64.MAX, 0, u64.MAX, 0, "")
+}
+
+priv fn last_child_input() -> Input {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "a" },
+        Row { id: 2, depth: 1, text: "할 일" },
+        Row { id: 3, depth: 2, text: "상세" },
+        Row { id: 4, depth: 0, text: "b" }
+    ], caret_at(2), [])
+    move doc.input
+}
+
+test "Bike Backspace resets a formatted row at its start without changing the folded branch or inline marks" {
+    for style in [CommandArg.Task, .CompletedTask, .NumberedList, .Quote, .Heading1, .Heading2, .Heading3,
+                  .Heading4, .Heading5, .Heading6, .CodeBlock] {
+        let s = last_child_input()
+        assert toggle_fold(mut s, 2)
+        if style != .CodeBlock {
+            assert select_input(mut s, Span { start: 2, len: 1 })
+            assert edit_command(mut s, .InlineStyle, .Bold, .None, "")
+            assert move_input(mut s, 2, .MoveCaret)
+        }
+        let plain = document_data(s)
+        assert edit_command(mut s, .SetStyle, style, .None, "")
+        let styled = document_data(s)
+        assert press_backspace(mut s) && document_data(s) == plain
+        assert s.saved.selection.span == caret_at(2) && s.saved.folded == [2]
+        assert history_step(mut s, false) && document_data(s) == styled
+    }
+}
+
+test "Bike Backspace joins the only child to its visible parent in and out of focus" {
+    for focused in [false, true] {
+        for text in ["", "할 일"] {
+            let doc = sample("", "", [
+                Row { id: 1, depth: 0, text: "봄🌷" },
+                Row { id: 2, depth: 1, text: text.clone() },
+                Row { id: 3, depth: 0, text: "끝" }
+            ], caret_at(0), [])
+            let s = move doc.input
+            if focused { assert focus_selection(mut s, .FocusBranch) }
+            assert !press_backspace(mut s)
+            assert move_input(mut s, 4, .MoveCaret)
+            let original = document_data(s)
+            assert press_backspace(mut s) && s.saved.selection.span == caret_at(3)
+            assert shape(s.saved.tree) == "1.0 3.0 " && s.saved.tree.rows[0].text == "봄🌷${text}"
+            assert s.saved.focus == flag(focused)
+            assert history_step(mut s, false) && document_data(s) == original && s.saved.selection.span == caret_at(4)
+        }
+    }
+}
+
+test "Backspace protects hidden children and multiline code at its start" {
+    let hidden = last_child_input()
+    hidden.saved.tree.rows[2].style = style_index(.CompletedTask)
+    assert set_completed_filter(mut hidden, true) && hidden.base.text == "a\n할 일\nb"
+    let filtered = document_data(hidden)
+    assert !press_backspace(mut hidden) && document_data(hidden) == filtered
+
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "x" },
+        Row { id: 2, depth: 1, text: code_lines("a\nb"), style: CODE_STYLE, language: "swift" }
+    ], caret_at(2), [])
+    let before = document_data(doc.input)
+    assert !press_backspace(mut doc.input) && document_data(doc.input) == before
+    assert doc.input.prior.is_empty() && doc.input.saved.selection.span == caret_at(2)
+    assert move_input(mut doc.input, 4, .MoveCaret) && press_backspace(mut doc.input)
+    assert doc.input.base.text == "x\nab" && doc.input.saved.tree.rows[1].language == "swift"
+}
+
+test "selection, forward Delete and an explicit deletion range keep ordinary deletion semantics" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "x" },
+        Row { id: 2, depth: 0, text: "abc", style: style_index(.Task) }
+    ], Span { start: 2, len: 1 }, [])
+    assert press_backspace(mut doc.input) && doc.input.base.text == "x\nbc"
+    assert input_event(mut doc.input, .DeleteForward, u64.MAX, 0, u64.MAX, 0, "")
+    assert doc.input.base.text == "x\nc" && style_arg(doc.input.saved.tree.rows[1].style) == .Task
+    assert input_event(mut doc.input, .DeleteBackward, 1, 1, u64.MAX, 0, "")
+    assert doc.input.base.text == "xc"
+}
+
+test "outline Backspace deletes the whole task branch" {
+    let s = last_child_input()
+    assert edit_command(mut s, .SetStyle, .Task, .None, "")
+    assert enter_branches(mut s)
+    let back = body_event(.DeleteBackward, u64.MAX, 0, u64.MAX)
+    assert branch_input(mut s, back, "", true) == .Some(true)
+    assert s.base.text == "a\nb" && s.saved.tree.rows.len() == 2
+}
+
+test "Backspace after Return at level two removes only the new sibling in its own undo step" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["a", "봄🌷"], 5)
+        assert press(mut app, 1000, .Tab, 0)
+        let original = document_data(app.docs[1].input)
+        assert press(mut app, 1010, .Newline, 0)
+        assert app.docs[1].input.saved.tree.rows[2].depth == 1
+        let split = document_data(app.docs[1].input)
+        let version = app.docs[1].input.version
+        assert press(mut app, 1020, .DeleteBackward, u64.MAX)
+        assert document_data(app.docs[1].input) == original && app.docs[1].input.saved.selection.span == caret_at(5)
+        assert app.docs[1].input.version > version && text_save_index(app.docs[1].input, version).is_none()
+        let .Some(saved) = document_input(document_data(app.docs[1].input)) else { assert false; return }
+        assert saved.base.text == "a\n봄🌷" && saved.saved.tree.rows[1].depth == 1
+        key(mut app, 1030, "x")
+        assert step(mut app, 1040, false) && document_data(app.docs[1].input) == original
+        assert step(mut app, 1050, false) && document_data(app.docs[1].input) == split
+        assert app.docs[1].input.saved.selection.span == caret_at(6)
+        assert step(mut app, 1060, true) && document_data(app.docs[1].input) == original
+        assert app.docs[1].input.saved.selection.span == caret_at(5)
+    }
+}
+
+test "Backspace resets an empty styled sibling without motion before removing it" {
+    provide { Store, GlyphMeasure } {
+        for style in [CommandArg.Task, .CompletedTask, .NumberedList, .Quote] {
+            let app = undo_editor(["a", "b"], 3)
+            assert press(mut app, 1000, .Tab, 0) && press(mut app, 1010, .Newline, 0)
+            let plain = document_data(app.docs[1].input)
+            assert edit_command(mut app.docs[1].input, .SetStyle, style, .None, "")
+            reflow(mut app)
+            advance_motion(mut app, 1020, true)
+            assert motion_allowed(app)
+            assert animated_dispatch(mut app, body_event(.DeleteBackward, u64.MAX, 0, u64.MAX), "")
+            assert !motion_active(app.motion) && document_data(app.docs[1].input) == plain
+            assert app.docs[1].input.saved.selection.span == caret_at(4)
+            advance_motion(mut app, 1030, true)
+            assert animated_dispatch(mut app, body_event(.DeleteBackward, u64.MAX, 0, u64.MAX), "")
+            assert !motion_active(app.motion) && body(app) == "a\nb"
+            assert app.docs[1].input.saved.selection.span == caret_at(3)
+            assert step(mut app, 1040, false) && document_data(app.docs[1].input) == plain
+            assert step(mut app, 1050, false) && style_arg(app.docs[1].input.saved.tree.rows[2].style) == style
+        }
+    }
+}
+
+test "Bike Backspace joins the previous visible line and preserves folded children and rich text" {
+    for text in ["", "한글"] {
+        for folded in [false, true] {
+            let doc = sample("", "", [
+                Row { id: 1, depth: 0, text: "a" },
+                Row { id: 2, depth: 1, text: "봄🌷", style: style_index(.Task) },
+                Row { id: 3, depth: 2, text: "자식" },
+                Row { id: 4, depth: 1, text: text.clone() },
+                Row { id: 5, depth: 0, text: "b" }
+            ], caret_at(9), [])
+            let s = move doc.input
+            if !text.is_empty() {
+                assert select_input(mut s, Span { start: 9, len: 1 })
+                assert edit_command(mut s, .InlineStyle, .Bold, .None, "")
+                assert move_input(mut s, 9, .MoveCaret)
+            }
+            if folded { assert toggle_fold(mut s, 2) }
+            let before = document_data(s)
+            assert press_backspace(mut s) && s.saved.selection.span == caret_at(if folded { 5 } else { 8 })
+            assert shape(s.saved.tree) == "1.0 2.1 3.2 5.0 "
+            assert s.saved.tree.rows[1].text == (if folded { "봄🌷${text}" } else { "봄🌷" })
+            assert s.saved.tree.rows[2].text == (if folded { "자식" } else { "자식${text}" })
+            assert s.saved.folded.contains(2) == folded && style_arg(s.saved.tree.rows[1].style) == .Task
+            if !text.is_empty() {
+                let .Some(runs) = s.saved.runs.lookup(if folded { 2 } else { 3 }) else { assert false; return }
+                assert runs.len() == 1 && runs[0].start == (if folded { 3 } else { 2 })
+            }
+            assert history_step(mut s, false) && document_data(s) == before
+        }
+    }
+}
+
+test "Backspace never crosses a hidden sibling or a focus boundary to remove an empty leaf" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "a" },
+        Row { id: 2, depth: 1, text: "b" },
+        Row { id: 3, depth: 1, text: "숨김", style: style_index(.CompletedTask) },
+        Row { id: 4, depth: 1, text: "" }
+    ], caret_at(7), [])
+    let s = move doc.input
+    let original = document_data(s)
+    assert set_completed_filter(mut s, true) && s.base.text == "a\nb\n"
+    assert !press_backspace(mut s) && document_data(s) == original
+    assert set_completed_filter(mut s, false) && focus_selection(mut s, .FocusBranch)
+    assert s.saved.focus == 4 && !press_backspace(mut s) && document_data(s) == original
+}
+
+test "hidden children of the preceding sibling survive removing an empty leaf inside focus" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "a" },
+        Row { id: 2, depth: 1, text: "b" },
+        Row { id: 3, depth: 2, text: "숨김", style: style_index(.CompletedTask) },
+        Row { id: 4, depth: 1, text: "" }
+    ], caret_at(0), [])
+    let s = move doc.input
+    assert focus_selection(mut s, .FocusBranch) && set_completed_filter(mut s, true)
+    assert move_input(mut s, 4, .MoveCaret) && press_backspace(mut s)
+    assert s.saved.selection.span == caret_at(3) && s.saved.focus == 1 && s.base.text == "a\nb"
+    assert set_completed_filter(mut s, false) && s.base.text == "a\nb\n숨김"
+    assert s.saved.tree.rows[2].depth == 2 && style_arg(s.saved.tree.rows[2].style) == .CompletedTask
+}
+
+test "Bike Backspace merges a last child and keeps its descendants" {
+    let s = last_child_input()
+    let original = document_data(s)
+    assert press_backspace(mut s) && s.saved.selection.span == caret_at(1)
+    assert s.base.text == "a할 일\n상세\nb" && shape(s.saved.tree) == "1.0 3.1 4.0 "
+    assert history_step(mut s, false) && document_data(s) == original
+}
+
+test "Bike forward Delete at a fold joins the next visible leaf without exposing the children" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "접힌" },
+        Row { id: 2, depth: 1, text: "하위" },
+        Row { id: 3, depth: 0, text: "행" }
+    ], caret_at(2), [1])
+    let s = move doc.input
+    let original = document_data(s)
+    assert input_event(mut s, .DeleteForward, u64.MAX, 0, u64.MAX, 0, "")
+    assert s.base.text == "접힌행" && s.saved.folded == [1] && s.saved.selection.span == caret_at(2)
+    assert s.saved.tree.rows[1].text == "하위" && s.saved.tree.rows[1].depth == 1
+    assert history_step(mut s, false) && document_data(s) == original
+}
