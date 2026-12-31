@@ -77,7 +77,10 @@ priv fn load_buffer(mut app: Editor, id: u64, reload: bool) -> bool needs { Stor
         let _ = set_completed_filter(mut input, true)
     }
     let buffer = Buffer { id, input, section, tokens: document_tokens(id) }
-    if existing is .Some(i) { app.docs[i] = move buffer }
+    if existing is .Some(i) {
+        invalidate_buffer_find(mut app, id)
+        app.docs[i] = move buffer
+    }
     else { app.docs.push(move buffer) }
     true
 }

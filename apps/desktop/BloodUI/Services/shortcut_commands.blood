@@ -44,6 +44,7 @@ priv fn shortcut_id(op: u64, a: u64) -> str {
     if op == 48 && a == 2 { return "outline.goHome" }
     if op == 112 { return "search.open" }
     if op == 147 { return "search.currentDocument" }
+    if op == 740 { return "search.replaceCurrentDocument" }
     if op == 150 { return "comment.add" }
     if op == 148 { return "edit.editWebLink" }
     if op == 622 { return "edit.pasteImage" }
@@ -99,7 +100,7 @@ priv fn shortcut_category(op: u64, a: u64) -> str {
     }
     if op == 271 || op == 275 || op == 276 || op == 278 || op == 105 { return "창과 패널" }
     if op == 41 || op == 45 || op == 52 || op == 53 || op == 153 { return "서식" }
-    if op == 112 || op == 147 || op == 109 || op == 113 || op == 118 ||
+    if op == 112 || op == 147 || op == 740 || op == 109 || op == 113 || op == 118 ||
        op == 129 || op == 590 || op == 594 || op == 595 { return "보기" }
     if (op >= 40 && op <= 59) || op == 183 || op == 184 || op == 592 || op == 593 ||
         op == 599 || op == 600 { return "개요" }

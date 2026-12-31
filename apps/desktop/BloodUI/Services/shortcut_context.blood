@@ -20,8 +20,9 @@ priv fn when_context(e: ShortcutEvent, personal: bool) -> Map<str, str> {
     let visible = if e.sidebar < panels.len() { panels[e.sidebar].clone() } else { "" }
     let editor = e.document != 0 && e.field == 0
     let input = editor || e.field != 0
-    let search = e.field == 112
-    let side = search || (e.field != 0 && e.sidebar != 0)
+    let document_search = e.field == 147 || e.field == 740
+    let search = e.field == 112 || document_search
+    let side = e.field == 112 || (!document_search && e.field != 0 && e.sidebar != 0)
     let context = Map.new<str, str>()
     context.insert("editorTextFocus", "$editor")
     context.insert("editorFocus", "$editor")

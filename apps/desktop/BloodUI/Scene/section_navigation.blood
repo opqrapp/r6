@@ -17,6 +17,7 @@ priv fn navigate_section(mut app: Editor, op: u64, target: u64) -> bool needs { 
     let .Some(input) = document_input(data) else { return false }
     let buffer = Buffer { id, input, section: op != 724, at_first: op == 720, at_last: op == 723, tokens: document_tokens(id) }
     if buffer_index(app, id) is .Some(index) {
+        invalidate_buffer_find(mut app, id)
         app.docs[index] = move buffer
         if app.active == index {
             app.layout = empty_layout()

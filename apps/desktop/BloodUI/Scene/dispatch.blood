@@ -3,17 +3,26 @@ namespace outline
 priv fn finish_active(mut app: Editor) -> bool {
     let i = app.active
     if !app.docs[i].input.mark.is_some() { return true }
-    timed_finish(mut app, i)
+    let ok = timed_finish(mut app, i)
+    if ok && i == 0 && document_finding(app.shell) { app.shell.query = app.docs[0].input.base.text.clone() }
+    ok
 }
 
 priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool needs { Store, GlyphMeasure } {
     if app.shell.file && !file_command(op) { return false }
+    let finding = document_finding(app.shell)
+    let find = decode_document_find(finding, op, a, b)
+    if find.is_none() && decode_document_find(finding, op, 0, 0).is_some() { return false }
+    let opening = find == .Some(DocumentFindCommand.OpenFind) || find == .Some(DocumentFindCommand.OpenReplace)
+    if opening && !can_open_document_find(app) { return false }
     if op == 294 { return toggle_follow(mut app, a, b) }
     if app.following.client != 0 { app.following = Follow {} }
     let search_tool = op == 109 && a == 3
     if app.shell.field == 112 && app.docs[0].input.mark.is_some() &&
        (field_search_command(op) || search_tool || op == 114) { return false }
-    if op >= 40 && op <= 60 && (app.shell.field != 0 || explorer_scope(app) >= 4) { return false }
+    if find.is_some() && app.docs[app.active].input.mark.is_some() { return false }
+    if op >= 40 && op <= 60 && !(finding && find.is_some()) &&
+       (app.shell.field != 0 || explorer_scope(app) >= 4) { return false }
     if (editing_name(app.shell) || app.shell.field == 540) &&
        (op == 128 || op == 114) && app.docs[0].input.mark.is_some() { return false }
     if (app.shell.attachment_form.is_some() || editing_account(app.shell)) &&
@@ -25,6 +34,11 @@ priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool need
     }
     if !finish_active(mut app) { return false }
     let field = app.shell.field
+    let stay = finding && op == 114 && app.shell.doc_find.ordinal == 0 && !app.shell.doc_find.after_replace
+    if finding && find.is_none() && op != 140 {
+        remember_view(mut app)
+        dismiss_field(mut app.shell)
+    }
     let before = app.shell.catalog.selected
     let tab = current_tab(app.shell)
     let close_search = field == 112 && (op == 114 || (search_tool && (b == 0 || b == 2)))
@@ -41,7 +55,9 @@ priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool need
         pin_preview(mut app.shell, tab)
     }
     if app.shell.field != field || (op == 128 && field == 193) || op == 117 || op == 115 || op == 116 ||
-       ((op == 112 || op == 147) && app.shell.field == 112) {
+       (op == 112 && app.shell.field == 112) ||
+       ((opening || find == .Some(DocumentFindCommand.FocusFind) || find == .Some(DocumentFindCommand.FocusReplace)) &&
+        document_finding(app.shell)) {
         app.docs[0].input = field_input(app.shell.query)
         if op == 630 && app.shell.field == 112 {
             let _ = move_input(mut app.docs[0].input, units(app.shell.query), 0)
@@ -58,7 +74,7 @@ priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool need
     }
     reflow(mut app)
     // Escape restores the document viewport, even when its caret is offscreen.
-    if (field == 112 || field == 117 || field == 540) && op == 114 { return ok }
+    if stay || ((field == 112 || field == 117 || field == 540) && op == 114) { return ok }
     if field != app.shell.field || before != app.shell.catalog.selected ||
        op == 128 || op == 186 || op == 623 || (op >= 590 && op <= 602) || (op >= 40 && op <= 60) { reveal(mut app) }
     ok
@@ -274,13 +290,24 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
     app.blink = true
     if e.op != 23 || e.a > 1 { app.preferred = .None }
     if i == 0 && !marked {
+        if document_finding(app.shell) {
+            if e.op == 8 {
+                if e.a > 1 || e.b != 0 { return false }
+                return invoke_document_find(mut app, if e.a == 0 { .Enter } else { .ShiftEnter })
+            }
+            if e.op == 24 {
+                let target = if document_find_field_active(app.shell, true) { DocumentFindCommand.FocusFind }
+                             else { DocumentFindCommand.FocusReplace }
+                return invoke_document_find(mut app, target)
+            }
+        }
         if e.op == 24 && app.shell.attachment_form.is_some() {
             let next = next_attachment_field(app.shell.field, e.a != 0)
             return invoke(mut app, 620, next, 0, "")
         }
         if e.op == 8 { return invoke(mut app, 128, 0, 0, "") }
         if e.op == 5 { return invoke(mut app, 114, 0, 0, "") }
-        if e.op == 23 && e.a < 2 { return invoke(mut app, 121 + e.a, 0, 0, "") }
+        if e.op == 23 && e.a < 2 { return invoke(mut app, if e.a == 0 { 121 } else { 122 }, 0, 0, "") }
     }
     if marked && i == 0 && (e.op == 8 || e.op == 24) {
         let _ = finish_active(mut app)
@@ -290,6 +317,7 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         return true
     }
     if i == 0 && (text.contains("\n") || text.contains("\r") || e.op == 24) { return false }
+    if i == 0 && document_finding(app.shell) && !text.is_empty() && normalize(text).contains("\n") { return false }
     if app.docs[i].parked.is_some() {
         if e.op == 20 { app.docs[i].parked = .None }
         else if (e.op < 16 || (e.op >= 23 && e.op <= 28)) && !resume_history(mut app, true) { return false }
@@ -350,7 +378,7 @@ pub fn editor_action(h: u64, op: u64, a: u64, b: u64, c: u64, d: u64,
     if op > 299 && (op < 500 || op > 519) && (op < 530 || op > 569) &&
        (op < 590 || op > 610) && (op < 620 || op > 631) &&
        (op < 660 || op == 670 || op > 677) && !space_menu_button(op) &&
-       (op < 710 || op > 712) && (op < 720 || op > 724) { return false }
+       (op < 710 || op > 712) && (op < 720 || op > 724) && decode_document_find(false, op, a, b).is_none() { return false }
     let .Ok(text) = try std.text.from_utf8_slice(data) else { return false }
     let event = Event { op, a, b, c, d, x, y }
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>

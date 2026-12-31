@@ -9,7 +9,6 @@ priv struct ParkedWindow {
     width: f64
     height: f64
     focused: bool = false
-    find: str = ""
     scroll: f64 = 0.0
     layout: Layout
     others: Vec<Sheet> = []
@@ -56,7 +55,6 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     std.mem.swap(mut app.width, mut other.width)
     std.mem.swap(mut app.height, mut other.height)
     std.mem.swap(mut app.focused, mut other.focused)
-    std.mem.swap(mut app.find, mut other.find)
     std.mem.swap(mut app.motion, mut other.motion)
     std.mem.swap(mut app.completion_fade, mut other.completion_fade)
     std.mem.swap(mut app.row_source, mut other.row_source)

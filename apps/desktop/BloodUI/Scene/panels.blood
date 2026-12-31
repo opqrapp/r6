@@ -238,7 +238,6 @@ priv fn start_prompt(mut shell: Shell, op: u64, target: u64, title: str, text: s
 
 priv fn prompt_title(op: u64) -> str {
     match op {
-        147 => "이 문서에서 찾기"
         148 => "선택한 글자의 웹 주소 · 빈칸으로 확인하면 링크 해제"
         150 => "댓글 쓰기"
         151 => "답글 쓰기"

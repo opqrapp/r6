@@ -86,6 +86,9 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
         if op == 114 { return account_action(mut app, 1) }
     }
     if op != 118 && app.shell.account_menu != 0 { close_account(mut app.shell, true) }
+    if decode_document_find(document_finding(app.shell), op, a, b) is .Some(command) {
+        return document_find_action(mut app, command)
+    }
     if op >= 502 && op <= 507 { return move_dock_tool(mut app, op, a, b) }
     if op == 111 || op == 664 || op == 665 || (op >= 710 && op <= 712) {
         return collection_command(mut app, op, a, b)
@@ -100,17 +103,10 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
     if op >= 663 && op <= 669 { return space_command(mut app, op, a, b) }
     if op == 662 { return set_effect(mut app, 662, "") }
     if op == 630 { return start_example(mut app) }
-    if op == 112 && (app.shell.find.options.flags & 1) != 0 {
+    if op == 112 && b == 0 && (app.shell.find.options.flags & 1) != 0 {
         remember_find_position(mut app.shell)
         app.shell.find.options.flags = app.shell.find.options.flags & 14
         app.shell.find.options.occurrence = ""
-    }
-    if op == 147 && !app.shell.file {
-        if selected_index(app).is_none() { return false }
-        remember_find_position(mut app.shell)
-        app.shell.find.options.flags = app.shell.find.options.flags | 1
-        app.shell.find.options.occurrence = ""
-        return shell_action(mut app, 112, 0, 0)
     }
     if op == 155 { return begin_workspace(mut app, 0) }
     if op == 546 { return choose_workspace_owner(mut app, a) }
@@ -204,8 +200,7 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
     if op >= 40 && op <= 60 {
         if app.active == 0 && op >= 56 { return false }
         let .Some(i) = selected_index(app) else { return false }
-        if !app.writable && op != 43 && op != 44 && op != 48 && op != 49 { return false }
-        if op == 44 { return edit_command(mut app.docs[i].input, op, a, b, app.find) }
+        if !app.writable && op != 43 && op != 48 && op != 49 { return false }
         return timed_edit_command(mut app, i, op, a, b, text)
     }
     if op == 251 && app.shell.sidebar == 16 && (a == 1 || a == 2) {
@@ -295,7 +290,6 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
         if op == 150 { app.shell.sidebar = 7 }
         if op == 152 || op == 161 { app.shell.sidebar = 8 }
         let initial = ""
-        if op == 147 { initial = app.find.clone() }
         if op == 148 && app.active > 0 {
             let at = app.docs[app.active].input.saved.selection.span.start
             initial = link_at(app.docs[app.active].input, at)

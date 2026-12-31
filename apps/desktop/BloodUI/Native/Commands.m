@@ -180,9 +180,10 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
         if (item.tag == 187 && hg_query(self.handle, 35)) return NO;
         if (item.tag == 629 || (item.tag == 115 && hg_query(self.handle, 20))) return YES;
         if (hg_query(self.handle, 20) && item.tag >= 100 &&
-            ![@[@101,@118,@140,@141,@143,@147,@148,@153,@187,@590,@591,@592,@593,@599] containsObject:@(item.tag)]) return NO;
+            ![@[@101,@118,@140,@141,@143,@147,@148,@153,@187,@590,@591,@592,@593,@599,@740] containsObject:@(item.tag)]) return NO;
         uint64_t option = [item.representedObject unsignedLongLongValue];
         switch (item.tag) {
+            case 44: case 147: case 740:
             case 720: case 723: return hg_query(self.handle, HGDocument) != 0;
             case 721: case 722: case 724: return hg_query(self.handle, 87) == 1;
             case 115: case 142: return (hg_query(self.handle, 84) & HGNewDocument) != 0;

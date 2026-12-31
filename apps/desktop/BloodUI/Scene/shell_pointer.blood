@@ -1,6 +1,7 @@
 namespace outline
 
 priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if document_finding(app.shell) && (e.op == 20 || e.op == 36) && inside(app, e.x, e.y) { return .None }
     if app.shell.rename.is_some() {
         if e.op == 19 || e.op == 36 { return .Some(true) }
         if e.op != 20 || inside(app, e.x, e.y) { return .None }
@@ -167,6 +168,10 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         let offset: Option<f64> = .None
         for sheet in app.others {
             if sheet.tab == pane.tab { offset = .Some(sheet.scroll); break }
+        }
+        if document_finding(app.shell) && pane.id == app.shell.active {
+            if !resume_find_body(mut app, offset ?? 0.0) { return .Some(false) }
+            return .None
         }
         if !invoke(mut app, 102, pane.id, 0, "") { return .Some(false) }
         if offset is .Some(scroll) { restore_clicked_scroll(mut app, pane.tab, scroll) }

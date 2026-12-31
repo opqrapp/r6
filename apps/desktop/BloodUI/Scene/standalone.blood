@@ -31,8 +31,8 @@ pub fn file_close(handle: u64) -> bool {
 
 priv fn file_command(op: u64) -> bool {
     op < 100 || (op >= 590 && op <= 593) || op == 599 || op == 114 || op == 118 || op == 128 || op == 140 ||
-    op == 141 || op == 143 || op == 147 || op == 148 || op == 153 || op == 187 || op == 290 || op == 293 ||
-    op == 624 || op == 625 || op == 629 || op == 631
+    op == 141 || op == 143 || op == 148 || op == 153 || op == 187 || op == 290 || op == 293 ||
+    op == 624 || op == 625 || op == 629 || op == 631 || decode_document_find(true, op, 0, 0).is_some()
 }
 
 priv fn discard_untitled(mut app: Editor, closing: u64) -> bool {
@@ -61,10 +61,12 @@ priv fn save_file_as(mut app: Editor, id: u64, path: str) -> bool needs { Store 
 }
 
 priv fn draw_file(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
-    let top = if s.field == 0 { 0.0 } else { 132.0 }
-    if s.field != 0 { prompt_bar(mut f, s, width) }
+    let prompt = s.field != 0 && !document_finding(s)
+    let top = if prompt { 132.0 } else { 0.0 }
+    if prompt { prompt_bar(mut f, s, width) }
     let rect = area(0.0, top, width, height - top - 36.0)
-    f.panes.push(Viewport { id: 1, tab: 1, document: s.catalog.selected, rect })
+    if document_finding(s) { draw_document_find(mut f, s, rect) }
+    f.panes.push(Viewport { id: 1, tab: current_tab(s), document: s.catalog.selected, rect })
     fill_shell(mut f, area(0.0, height - 36.0, width, 36.0), FOOTER, 0.0)
     caption(mut f, area(15.0, height - 36.0, width - 312.0, 36.0), s.message, 13.0, SECONDARY, false, false)
     tool(mut f, area(width - 290.0, height - 32.0, 54.0, 28.0), "저장", 140, 0, false)

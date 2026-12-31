@@ -53,6 +53,7 @@ priv fn install_slide(mut app: Editor, reply: SlideReply, op: u64) -> bool needs
     let retained = if has_edits(app.docs[i].input) {
         Option.Some(std.mem.replace(mut app.docs[i].input, blank_input()))
     } else { std.mem.replace(mut app.docs[i].retained, .None) }
+    invalidate_buffer_find(mut app, id)
     app.docs[i] = Buffer { id, input, section: true, at_first: reply.first, at_last: reply.last,
                            parked, retained, saved: version, tokens: document_tokens(id) }
     let j = app.views.len()
@@ -155,6 +156,7 @@ priv fn resume_history(mut app: Editor, parked: bool = false) -> bool needs { St
     let previous = if parked { std.mem.replace(mut app.docs[i].parked, .None) }
                    else { std.mem.replace(mut app.docs[i].retained, .None) }
     let .Some(input) = previous else { return false }
+    invalidate_buffer_find(mut app, id)
     app.docs[i].input = move input
     // A resumed history never continues typing from before it was set aside.
     app.docs[i].input.group = 0

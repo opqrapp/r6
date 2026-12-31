@@ -68,15 +68,9 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
         ok = recover_document(mut app, target)
     } else if op == 540 {
         return submit_workspace(mut app, text)
-    } else if op == 147 || op == 148 {
+    } else if op == 148 {
         let .Some(i) = selected_index(app) else { return false }
-        if op == 147 {
-            app.find = text.clone()
-            ok = edit_command(mut app.docs[i].input, 44, 0, 0, text)
-            if !ok { app.shell.message = "일치하는 내용이 없습니다." }
-        } else if app.writable {
-            ok = edit_command(mut app.docs[i].input, 45, 16, 0, text)
-        }
+        if app.writable { ok = edit_command(mut app.docs[i].input, 45, 16, 0, text) }
     } else if op == 157 {
         if text.is_empty() { return false }
         ok = insert_reference(mut app, true, text)

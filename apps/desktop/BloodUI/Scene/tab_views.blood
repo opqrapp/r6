@@ -14,11 +14,14 @@ priv struct TabView {
 
 priv fn remember_view(mut app: Editor) {
     let tab = app.view_tab
-    let i = app.active
+    // A find field owns app.scroll, and its preview may have a private
+    // projection. Only the live buffer has the caret and folds after a replace.
+    let finding = app.active == 0 && document_finding(app.shell) && app.shell.doc_find.tab == tab
+    let i = if finding { buffer_index(app, app.shell.doc_find.document) ?? 0 } else { app.active }
     if tab == 0 || i == 0 || i >= app.docs.len() || app.docs[i].input.mark.is_some() { return }
-    let _ = hide_waiting(mut app.docs[i].input)
+    if !finding { let _ = hide_waiting(mut app.docs[i].input) }
     let state = TabView {
-        tab, document: app.docs[i].id, offset: app.scroll,
+        tab, document: app.docs[i].id, offset: if finding { app.docs[i].offset } else { app.scroll },
         selection: app.docs[i].input.saved.selection,
         hide_completed: app.docs[i].input.saved.hide_completed,
         focus_trail: app.docs[i].input.focus_trail.clone(),

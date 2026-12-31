@@ -64,7 +64,7 @@ priv fn split_ratio(shell: Shell, width: f64, height: f64, id: u64, x: f64, y: f
 }
 
 priv fn pane_bounds(shell: Shell, width: f64, height: f64) -> Box {
-    let top = if shell.field >= 140 && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { 128.0 } else { 40.0 }
+    let top = if shell.field >= 140 && !document_finding(shell) && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { 128.0 } else { 40.0 }
     let (main, second) = dock_widths(shell, width)
     let x = if shell.left { main } else { second }
     area(x, top, width - main - second, height - top - 29.0)
@@ -108,11 +108,15 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
         }
         return
     }
-    pane_header(mut f, s, p, header)
-    if s.active == p.id && s.completed_empty && rect.h >= 70.0 {
+    let finding = s.active == p.id && document_finding(s)
+    if !finding || document_find_clearance(s, rect) == document_find_height(s) {
+        pane_header(mut f, s, p, header)
+    }
+    if !finding && s.active == p.id && s.completed_empty && rect.h >= 70.0 {
         tool(mut f, area(rect.x + 20.0, rect.y + 42.0, 144.0, 28.0),
              "완료된 항목 보기", 590, 0, false)
     }
+    if finding { draw_document_find(mut f, s, rect) }
     f.panes.push(Viewport { id: p.id, tab: p.tab, document: p.document, rect })
 }
 

@@ -129,6 +129,7 @@ static void viewMenu(NSMenu *view) {
     command(view, @"명령 팔레트…", @"P", 113, 0);
     command(view, @"모든 공간 검색…", @"k", 112, 0);
     command(view, @"현재 문서에서 찾기…", @"f", 147, 0);
+    modified(view, @"현재 문서에서 바꾸기…", @"f", 740, 0, NSEventModifierFlagOption | NSEventModifierFlagCommand);
     command(view, @"완료된 항목 숨기기", @"", 590, 0);
 #ifndef R6_RELEASE
     if (dp_find_example_available() || dp_find_example_active())
