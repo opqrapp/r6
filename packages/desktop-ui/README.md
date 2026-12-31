@@ -41,7 +41,7 @@ Apple Silicon Mac에서 Xcode 또는 Command Line Tools와 Blood 0.0.27을 사�
 
 ## 스타일과 화면 모드
 
-갤러리는 **macOS · 시스템**으로 시작한다. 상단에서 **기본 / macOS / Figma UI3**와 **시스템 / 라이트 / 다크**를 독립적으로 고른다. 좌우 방향키로도 선택할 수 있다. 전환해도 검색어, 입력 값과 현재 예제를 유지한다. 설정은 창을 닫을 때까지만 유지한다.
+갤러리는 **Figma UI3 · 시스템**으로 시작한다. 상단에서 **기본 / macOS / Figma UI3**와 **시스템 / 라이트 / 다크**를 독립적으로 고른다. 좌우 방향키로도 선택할 수 있다. 전환해도 검색어, 입력 값과 현재 예제를 유지한다. 설정은 창을 닫을 때까지만 유지한다.
 
 - **기본**은 기존 `Theme.Light`와 `Theme.Dark`를 쓴다.
 - **Figma UI3**는 회색 캔버스와 고정 패널, 파란 선택 영역, 보라색 컴포넌트 표시와 24pt 컨트롤을 쓴다. 시스템 강조색을 바꿔도 UI3의 색은 유지한다.
@@ -61,18 +61,39 @@ deskui.button(mut v, "save", "저장", .{ kind: .Primary }, theme, .Save)
 
 ### Figma UI3
 
-[Figma의 UI3 설계 설명](https://www.figma.com/blog/our-approach-to-designing-ui3/)과 [플러그인 색상 변수](https://developers.figma.com/docs/plugins/css-variables/)를 참고해 만든 Blood 스타일이다. [공개 플러그인 템플릿의 치수 예시](https://bromso.github.io/figma-plugin-template/docs/guides/theming)를 참고하고 한글 가독성과 글자 대비에 맞춰 조정했다. Figma 파일이나 계정 연결 없이 동작한다.
+[Figma가 공개한 UI3 키트](https://www.figma.com/community/file/1486123838948777078/ui3-figmas-ui-kit)의 컴포넌트 프레임과 글자 속성을 기준으로 삼았다. 아래 ID는 [작업에 사용한 사본](https://www.figma.com/design/bUo4hhdrOf1hBn6BEIcOkz/?node-id=1-547037)에서 찾을 수 있다. 키트의 1px을 앱의 1pt에 대응시켰다. 앱 실행에는 Figma 계정이나 네트워크 연결이 필요 없다.
+
+| 기준 | 원본 노드 | 적용값 |
+| --- | --- | --- |
+| [Typography](kit/Components/Typography/typography.blood) | `1:547037` | Inter SemiBold 제목 24/32, 15/25, 13/22. Medium 본문 11/16. Regular 작은 글자 9/14. 슬래시 뒤는 줄 높이이며 작은 글자는 예시 문구보다 레이어 속성을 우선했다. |
+| [버튼·입력](kit/Tokens/controls.blood) | `2012:48558` · `2028:79256` | 기본 높이 24, 좌우 여백 8, 반경 5. 버튼의 작은 크기 20과 큰 크기 32도 지원한다. |
+| [선택 컨트롤](kit/Tokens/choice_metrics.blood) | `2012:55462` · `2015:20366` · `2015:24698` | 체크박스 한 변과 라디오 지름 16, 라디오 내부 점 8, 스위치 32×16, 손잡이 14, 안쪽 여백 1. 행 전체를 누를 수 있다. |
+| [탭](kit/Components/Tabs/tabs.blood) · [배지](kit/Components/Badge/badge.blood) | `2015:27759` · `2012:35078` | 탭 높이 24, 간격 4. 배지 높이 16, 좌우 여백 4. 둘 다 반경 5. |
+| [메뉴와 툴팁](kit/Tokens/figma_menu.blood) | `2327:96388` · `2327:96030` · `2015:39096` | 두 모드에서 배경 #1E1E1E. 메뉴 반경 13, 안쪽 여백 8, 항목 높이 24. 고정폭 Select는 왼쪽만 8, 내용에 맞는 DropdownMenu 버튼은 양쪽에 8을 둔다. 툴팁 반경 5, 가로·세로 여백 8·4. |
+| [아이콘](kit/Icons/icons.blood) · [커서](Resources/DeskUICursor.h) | `1:530873` · `2012:308103` | 16·24 프레임의 아이콘 64종과 32 프레임의 커서 8종을 원본의 여백까지 포함해 2배 해상도로 렌더링했다. 세로 조절 커서는 가로 조절 커서를 90도 돌렸다. |
+
+#### 호스트에서 쓰기
 
 ```blood
 let settings = deskui.ThemeSettings { style: .Figma, appearance: .System }
 let theme = settings.resolve(system)
 deskui.button(mut v, "save", "저장", .{ kind: .Primary }, theme, .Save)
 deskui.input(mut v, "title", "제목", s.title, theme, |move change| .Edit { change: move change })
+deskui.icon(mut v, "search", .Search, theme, theme.palette().ink)
+v.decorative()
 ```
 
-- [팔레트](kit/Themes/figma.blood)의 `surface`는 패널, `bg`는 입력 배경, `wash`는 선택 영역이다. `theme.component_color()`로 컴포넌트 이름과 아이콘을 구분한다.
-- [버튼](kit/Tokens/controls.blood)은 크기별로 20·24·32pt다. 스위치는 24×14pt, 체크박스와 라디오 표시는 14pt이고 행 전체를 눌러 전환한다. 탭과 선택 컨트롤은 즉시 전환한다. 메뉴는 불투명한 표면과 짧은 그림자를 쓴다.
-- `theme.font(.Body)`는 12pt 글자와 16pt 줄 높이를 쓴다. 글꼴과 아이콘은 Blood의 시스템 자원을 사용한다. Textarea는 포인터와 글자 위치를 같은 기준으로 계산하도록 13pt를 유지한다. Slider는 Blood의 밝기별 기본 색을 쓴다.
+- 기본 설정은 호스트의 글꼴과 심볼로 동작한다. [갤러리](gallery/Appearance/system.blood)는 창마다 `deskui.register_inter`로 서체를 등록하고 [색을 입힌 마스크](gallery/Appearance/icons.blood)를 올린다. 테마 교체와 창 종료 시 `detach()`가 돌려준 이미지는 해당 창에서 해제한다. 닷빔의 Metal 렌더러는 `.Named`로 [마스크 이름](kit/Icons/render.blood)을 해석한다. 키트에 대응하는 그림이 없는 항목은 시스템 심볼을 유지한다. [원본과 라이선스](Resources/UI3.md)도 두 앱에 같이 넣는다.
+- [팔레트](kit/Themes/packed_palette.blood)의 패널·입력·선택 영역은 각각 `surface`, `bg`, `wash`를 쓴다. 기본 버튼과 포커스, 선택 표시에는 원본 파랑 #0D99FF·#0C8CE9를 쓴다. 이 색에 흰 글자를 올리면 대비가 각각 2.99:1·3.53:1이다. 기본 버튼의 글자는 #0D0D0D로 맞췄다. 대비는 라이트 6.49:1, 다크 5.50:1이다. 눌렀을 때도 4.5:1을 넘기도록 다크의 눌림 색상만 #0A6DC2에서 #0A7BDC로 보정했다.
+- 2배율 Mac 창에서 원본 글자 기준선과 비교해 [Inter 11/16 컨트롤의 글자](kit/Tokens/controls.blood)를 1pt 올렸다. 행·아이콘·클릭 영역은 유지한다. 보조 버튼은 Figma의 10% 테두리와 같은 색이 나오도록 패널 배경에 미리 합성한 #E5E5E5·#424242를 사용한다.
+- Blood가 표면마다 지원하는 그림자는 한 겹이라 원본에서 [가장 넓은 그림자](kit/Tokens/surface.blood)를 택했다. 한글은 호스트의 대체 서체를 쓰고 문서 본문과 Textarea는 입력 위치와 렌더링을 맞추기 위해 기존 글꼴 경로를 유지한다. Slider도 Blood 기본 색을 따른다.
+- 커서의 클릭 기준점은 벡터 모양에서 추정했다. 예를 들어 화살표는 좌상단에서 (4, 4), 손가락은 (16, 6)이다. 시스템의 대비 증가나 VoiceOver를 켜면 시스템 커서를 사용한다.
+
+#### 공식 자료와 대조한 항목
+
+- [Figma Pattern Library](https://www.figma.com/blog/figma-pattern-library/)의 색상 역할과 컴포넌트 상태 구분을 참고해 값과 상태별 적용을 분리했다. [아이콘 제작 인터뷰](https://www.youtube.com/watch?v=A5LTtk3rr7Q)의 영문 자막에서 윤곽과 시각적인 무게를 확인하고, 도형만 잘라 확대하지 않고 원본 프레임을 유지했다.
+- [UI3 개편 배경](https://www.figma.com/blog/behind-our-redesign-ui3/)과 [설계 과정과 피드백](https://www.figma.com/blog/our-approach-to-designing-ui3/)을 참고해 고정 패널과 읽을 수 있는 이름을 유지했다. [UI3 전환 안내](https://www.figma.com/blog/making-the-move-to-ui3-a-guide-to-figmas-next-chapter/)에 맞춰 스타일 전환 시 입력 값과 단축키를 보존했다.
+- 도움말의 [작업 영역과 탭](https://help.figma.com/hc/ko/articles/15297425105303), [도구와 패널](https://help.figma.com/hc/ko/articles/360039832014), [동작 검색](https://help.figma.com/hc/ko/articles/23570416033943)을 참고해 선택 상태, 비활성 항목, 방향키와 Return 동작을 비교했다.
 
 ### macOS의 눌림과 전환
 

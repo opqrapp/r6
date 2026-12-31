@@ -3,11 +3,12 @@ Package {
     entry: "gallery.main"
     ffi: .Some { value: Ffi {
         symbols: [
-            "deskui_gallery_dark", "deskui_gallery_accent",
+            "deskui_gallery_cursor", "deskui_gallery_icon_rgba",
+            "deskui_gallery_dark", "deskui_gallery_accent", "deskui_gallery_increase_contrast",
             "deskui_gallery_reduce_motion", "deskui_gallery_reduce_transparency",
         ]
         macos: Link {
-            c_sources: ["Appearance/System.m"]
+            c_sources: ["Appearance/System.m", "Appearance/Cursor.m", "Appearance/Icons.m"]
             c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit"]
         }

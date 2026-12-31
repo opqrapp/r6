@@ -1,0 +1,39 @@
+namespace gallery
+
+@derive(Copy, Eq)
+enum GalleryCursor { System, Arrow, Click, Text, Resize, OpenHand, ClosedHand }
+
+// Wire values for deskui_gallery_cursor in Cursor.m.
+fn GalleryCursor.raw(c: GalleryCursor) -> u32 {
+    match c {
+        .System => 0u32
+        .Arrow => 1u32
+        .Click => 2u32
+        .Text => 3u32
+        .Resize => 4u32
+        .OpenHand => 5u32
+        .ClosedHand => 6u32
+    }
+}
+
+fn gallery_cursor(s: State, scene: ui.Scene<Msg>) -> GalleryCursor {
+    if !s.theme.is_figma() { return .System }
+    let id = scene.hovered()
+    if s.page == .Resizable {
+        let divider = stage(.Resizable).child("split").child("panes").child("divider")
+        if id == divider || s.data.divider.origin.is_some() { return .Resize }
+    }
+    if s.page == .Carousel {
+        let slide = stage(.Carousel).child("slides").child("slide")
+        if scene.drag_id() == slide || scene.pressed() == slide { return .ClosedHand }
+        if id == slide { return .OpenHand }
+    }
+    if id.is_none() { return .Arrow }
+    let .Some(node) = scene.a11y.node(id) else { return .Arrow }
+    if (node.flags & ui.DISABLED) != 0u8 { return .Arrow }
+    match node.role {
+        .TextField => .Text
+        .Button | .Switch | .RadioButton | .ListItem => .Click
+        _ => .Arrow
+    }
+}

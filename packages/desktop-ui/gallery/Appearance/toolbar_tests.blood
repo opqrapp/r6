@@ -42,6 +42,9 @@ test "UI3 is reachable by pointer and arrow keys at minimum width without losing
     let id = stage(.Input).child("form").child("line").child("name")
     click(mut w, mut s, mut sh, figma)
     assert s.theme == deskui.Theme.Figma { dark: false } && w.focused() == figma
+    assert bounds(w, toolbar().child("style")).h == 24.0
+    let assert .Some(i) = w.slab.shown.find(figma)
+    assert w.slab.shown.style[i].font.size_pt == 11.0
     assert bounds(w, id).h == 24.0 && bounds(w, nav(.Input)).h == 24.0
     let assert .Some(selected) = w.a11y.node(figma)
     assert (selected.flags & ui.CHECKED) != 0u8

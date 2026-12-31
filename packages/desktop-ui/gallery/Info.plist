@@ -12,6 +12,8 @@
     <string>APPL</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>ko</string>
+    <key>ATSApplicationFontsPath</key>
+    <string>Fonts/</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
