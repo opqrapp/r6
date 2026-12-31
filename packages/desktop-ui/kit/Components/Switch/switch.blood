@@ -5,11 +5,11 @@ pub fn switch<Msg>(
     checked: bool, theme: Theme, move msg: Msg,
 ) {
     let p = theme.palette()
-    let size = ui.kit.COMPACT_SWITCH
-    v.stack(key, ui.Box { h: .Fixed { pt: 40.0 } }) { mut v =>
+    let size = if theme.is_mac() { MAC_SWITCH } else { ui.kit.COMPACT_SWITCH }
+    v.stack(key, ui.Box { h: theme.control_height(40.0) }) { mut v =>
         let owner = v.scope_id().child("action")
         let action = v.style(ui.Style {
-            font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM)
+            font: ui.Font.sized(TYPE_BODY, theme.control_face())
             color: .Some(p.ink)
             bg: .Some(ui.Color.clear())
             pad: ui.Insets { left: 0.0, top: 0.0, right: size.w + SPACE_MD, bottom: 0.0 }
@@ -22,12 +22,17 @@ pub fn switch<Msg>(
             let knob = size.thumb(if checked { 1.0 } else { 0.0 }, 0.0)
             let track = v.style(ui.Style {
                 corners: .Capsule
-                bg: .Some(if checked { p.accent } else { p.muted })
+                bg: .Some(if checked { p.accent } else if theme.is_mac() { p.border } else { p.muted })
                 pad: ui.Insets { left: knob.x, top: knob.y, right: size.w - knob.x - knob.w, bottom: knob.y }
                 focus_for: owner
             })
             v.row("track", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: track }) { mut v =>
-                let thumb = v.style(ui.Style { corners: .Capsule, bg: .Some(p.on_accent) })
+                let thumb = v.style(ui.Style {
+                    corners: .Capsule, bg: .Some(p.control_mark)
+                    border_w: if theme.is_mac() { 0.5 } else { 0.0 }
+                    border: .Some(p.border.with_alpha(0.5))
+                    ..theme.control_shadow()
+                })
                 v.rect("thumb", ui.Box { w: .Fixed(knob.w), h: .Fixed(knob.h), style: thumb })
             }
         }

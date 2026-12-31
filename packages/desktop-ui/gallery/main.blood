@@ -17,6 +17,8 @@ struct State {
     data: DataState = DataState {}
     display: DisplayState = DisplayState {}
     page: Page = .Button
+    settings: deskui.ThemeSettings = deskui.ThemeSettings {}
+    system: deskui.SystemAppearance = deskui.SystemAppearance {}
     theme: deskui.Theme = .Light
     saves: u64 = 0
     locked: bool = false
@@ -36,7 +38,7 @@ enum Msg {
     Search { change: ui.FieldChange }
     ClearSearch
     CopyExample
-    ToggleTheme
+    SetTheme { choice: Choice, focus: ui.Id }
     Reset
     Save
     ToggleLock
@@ -77,12 +79,17 @@ fn on_with_clipboard(
             s.page = page
             display_enter(mut s.display, page, mut cmds)
         }
-        .ToggleTheme => {
-            s.theme = if s.theme == .Light { .Dark } else { .Light }
-            s.interval.apply(INTERVALS, .Cancel)
-            forms_close(mut s.forms)
-            overlays_close(mut s.overlays)
-            data_close(mut s.data)
+        .SetTheme { choice, focus } => {
+            let settings = choice.apply(s.settings)
+            if s.settings != settings {
+                s.settings = settings
+                s.theme = s.settings.resolve(s.system)
+                s.interval.apply(INTERVALS, .Cancel)
+                forms_close(mut s.forms)
+                overlays_close_menus(mut s.overlays)
+                data_close(mut s.data)
+            }
+            cmds.focus(focus)
         }
         .Reset => match s.page {
             .Button => {
@@ -115,34 +122,39 @@ fn on_with_clipboard(
 const MIN_WIDTH: f32 = 760.0
 const MIN_HEIGHT: f32 = 500.0
 
-fn show_gallery() -> u8 needs { ui.WindowHost } {
+fn on_host(
+    mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>, host: u64,
+) -> ui.Cmds<Msg> needs { ui.WindowHost } {
+    let next = if msg is .Forms { action } && action is .Notes { event } {
+        s.forms.notes.prepare_selection(event, host)
+        let raw: Option<str> = if event.action is .Paste { ui.engine.host_clipboard_read(host) } else { .None }
+        on_with_clipboard(mut s, move msg, move cmds, move raw)
+    } else {
+        on(mut s, move msg, move cmds)
+    }
+    data_effects(mut s.data, host)
+    if s.sample_copy == .Requested {
+        let copied = ui.engine.host_clipboard_write(host, s.page.sample())
+        s.sample_copy = if copied { .Copied } else { .Failed }
+    }
+    move next
+}
+
+fn show_gallery() -> u8 needs { ui.WindowHost, AppearanceHost } {
     let width: f32 = 980.0
     let height: f32 = 740.0
-    let window = ui.Window.open(width, height, "Desk UI", .Light,
+    let settings = deskui.ThemeSettings { style: .MacOS }
+    let system = read_system(settings)
+    let state = State { settings, system, theme: settings.resolve(system) }
+    let window = ui.Window.open(width, height, "Desk UI",
+        if state.theme.is_dark() { .Dark } else { .Light },
         .Standard { min_w_pt: MIN_WIDTH, min_h_pt: MIN_HEIGHT })
     if !window.is_open() { return 2 }
     defer window.close()
     let scene = ui.Scene.open<Msg>(768, width, height)
-    let state = State {}
-    let host = window.host_handle()
-    window.run_with(mut scene, mut state, 16, draw, |mut s, move msg, move cmds| {
-        let next = if msg is .Forms { action } && action is .Notes { event } {
-            s.forms.notes.prepare_selection(event, host)
-            let raw: Option<str> = if event.action is .Paste { ui.engine.host_clipboard_read(host) } else { .None }
-            on_with_clipboard(mut s, move msg, move cmds, move raw)
-        } else {
-            on(mut s, move msg, move cmds)
-        }
-        data_effects(mut s.data, host)
-        if s.sample_copy == .Requested {
-            let copied = ui.engine.host_clipboard_write(host, s.page.sample())
-            s.sample_copy = if copied { .Copied } else { .Failed }
-        }
-        move next
-    })
-    0
+    run_gallery(mut window, mut scene, mut state)
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost } { show_gallery() }
+    provide { ui.WindowHost, AppearanceHost } { show_gallery() }
 }

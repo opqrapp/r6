@@ -73,24 +73,27 @@ fn Page.icon(page: Page) -> str {
     }
 }
 
-fn nav_link(mut v: ui.View<Msg>, page: Page, selected: bool, p: deskui.Palette) {
-    let ink = if selected { p.accent } else { p.muted }
+priv fn nav_link(mut v: ui.View<Msg>, page: Page, selected: bool, theme: deskui.Theme, p: deskui.Palette) {
+    let mac = theme.is_mac()
+    let active = selected && mac
+    let ink = if active { p.on_accent } else if selected { p.accent } else if mac { p.ink } else { p.muted }
+    let icon = if mac && !active { p.accent } else { ink }
     let key = page.title()
     let style = v.style(ui.Style {
-        bg: .Some(if selected { p.wash } else { ui.Color.clear() })
-        hover_bg: .Some(p.wash)
-        pressed_bg: .Some(p.border)
+        bg: .Some(if active { p.accent } else if selected { p.wash } else { ui.Color.clear() })
+        hover_bg: .Some(if active { p.accent } else { p.wash })
+        pressed_bg: .Some(if active { p.accent } else { p.border })
         focus_for: v.scope_id().child(key)
-        radius: deskui.RADIUS_MD
+        radius: if mac { deskui.RADIUS_SM } else { deskui.RADIUS_MD }
         pad: ui.Insets.xy(12.0, 0.0)
     })
-    v.row(key, ui.Box { h: .Fixed { pt: 34.0 }, gap: 10.0, align: .Center, style }) { mut v =>
+    v.row(key, ui.Box { h: .Fixed { pt: if mac { 28.0 } else { 34.0 } }, gap: 10.0, align: .Center, style }) { mut v =>
         v.on_click(.Navigate { page })
         v.describe_label(key)
         v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.system_symbol("icon", page.icon(), 18.0, 14.0, 1u8, .Color { color: ink })
+        v.system_symbol("icon", page.icon(), 18.0, 14.0, 1u8, .Color { color: icon })
         v.decorative()
-        let face = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+        let face = if mac { ui.FACE_REGULAR } else if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
         label(mut v, "title", key, 13.0, ink, face)
         v.decorative()
     }
@@ -127,7 +130,7 @@ fn sidebar(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
                 tip(mut v, "검색 결과가 없습니다.", p)
             }
             for page in PAGES {
-                if page.matches(query) { nav_link(mut v, page, s.page == page, p) }
+                if page.matches(query) { nav_link(mut v, page, s.page == page, s.theme, p) }
             }
         }
     }

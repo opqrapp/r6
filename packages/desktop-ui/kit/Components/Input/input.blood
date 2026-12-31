@@ -12,9 +12,9 @@ pub fn input<Msg>(
         bg: .Some(if field.read_only { p.bg } else { p.surface })
         border: .Some(p.border)
         border_w: 1.0
-        pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
-        radius: RADIUS_SM
+        pad: theme.control_pad()
+        radius: if theme.is_mac() { SPACE_XS } else { RADIUS_SM }
         focus_for: id
     })
-    v.text_field(key, label, field, .{ style }, |move change| send(move change))
+    v.text_field(key, label, field, .{ style, h: theme.control_height(34.0) }, |move change| send(move change))
 }

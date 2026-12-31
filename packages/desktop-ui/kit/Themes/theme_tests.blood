@@ -18,3 +18,20 @@ test "deskui controls keep body and accent text legible in both themes" {
         assert readable(p.ink, p.surface) && readable(p.muted, p.bg)
     }
 }
+
+test "macOS accents remain legible on labels and selected rows across light and dark modes" {
+    let samples: [u32; 11] = [
+        0x007aff, 0x0a84ff, 0xff375f, 0xff9f0a, 0xffd60a, 0x30d158,
+        0xbf5af2, 0x8e8e93, 0x000000, 0xffffff, 0x00ffff,
+    ]
+    for dark in [false, true] {
+        for accent in samples {
+            let theme = Theme.MacOS { dark, accent }
+            let p = theme.palette()
+            assert readable(p.ink, p.bg) && readable(p.muted, p.surface)
+            assert readable(p.on_accent, p.accent) && readable(p.accent, p.wash)
+            assert readable(p.ink, p.surface) && readable(p.muted, p.bg)
+            assert readable(p.accent, p.surface) && readable(p.accent, p.bg)
+        }
+    }
+}

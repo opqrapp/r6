@@ -25,3 +25,31 @@ test "deskui controls switch reflects caller state at a stable action" {
     let .Some(on) = w.a11y.node(id) else { assert false; return }
     assert checked && on.role is .Switch && (on.flags & ui.CHECKED) != 0u8
 }
+
+priv fn draw_mac(checked: bool, mut v: ui.View<Msg>) {
+    let theme = deskui.Theme.MacOS { dark: true, accent: 0x007aff }
+    deskui.switch(mut v, "alerts", "Alerts", checked, theme, .Toggle)
+}
+
+test "mac switch thumb moves within its compact track on Space" {
+    let w = ui.Scene.open<Msg>(16, 250.0, 60.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let checked = false
+    let _ = w.step_with(checked, mut sh, ui.OutlineText {}, draw_mac)
+    let id = ui.key("alerts").child("action")
+    let track = ui.key("alerts").child("overlay").child("track")
+    let assert .Some(i) = w.slab.shown.find(track)
+    let assert .Some(j) = w.slab.shown.find(track.child("thumb"))
+    let r = w.slab.shown.presented[i]
+    let off = w.slab.shown.presented[j]
+    assert r.w == 32.0 && r.h == 20.0 && off.x == r.x + 2.0
+    w.input_with(mut checked, .Focus { id }, draw_mac, update)
+    w.input_with(mut checked, .Key { key: .Space }, draw_mac, update)
+    let _ = w.step_with(checked, mut sh, ui.OutlineText {}, draw_mac)
+    let assert .Some(k) = w.slab.shown.find(track.child("thumb"))
+    let on = w.slab.shown.presented[k]
+    assert checked && on.x > off.x && on.x + on.w == r.x + r.w - 2.0
+    let assert .Some(node) = w.a11y.node(id)
+    assert node.role is .Switch && (node.flags & ui.CHECKED) != 0u8
+}

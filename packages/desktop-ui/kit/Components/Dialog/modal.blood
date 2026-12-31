@@ -23,8 +23,9 @@ fn modal<Msg: std.Storable>(
     close: || -> Msg, body: |mut ui.View<Msg>| -> (),
 ) {
     let p = theme.palette()
+    let shade = if theme.is_mac() { solid(0x000000).with_alpha(0.32) } else { Theme.Light.palette().ink.with_alpha(0.46) }
     let scrim = v.style(ui.Style {
-        overlay: true, blocks_input: true, bg: .Some(Theme.Light.palette().ink.with_alpha(0.46))
+        overlay: true, blocks_input: true, bg: .Some(shade)
     })
     let stack = v.open_stack(key, ui.Box { style: scrim, h: .Fill })
     v.rect("backdrop", ui.Box.fill())

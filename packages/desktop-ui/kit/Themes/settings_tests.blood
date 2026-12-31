@@ -1,0 +1,20 @@
+namespace deskui
+
+test "system brightness follows the host and explicit modes take priority in both styles" {
+    for dark in [true, false] {
+        let system = SystemAppearance { dark, accent: 0xaa2288 }
+        assert ThemeSettings {}.resolve(system) == if dark { Theme.Dark } else { Theme.Light }
+        for style in [ThemeStyle.Desk, ThemeStyle.MacOS] {
+            let settings = ThemeSettings { style }
+            assert settings.resolve(system).is_dark() == dark
+            assert settings.resolve(system).is_mac() == (style == .MacOS)
+            settings.appearance = .Light
+            assert !settings.resolve(system).is_dark()
+            settings.appearance = .Dark
+            assert settings.resolve(system).is_dark()
+            if style == .MacOS {
+                assert settings.resolve(system) == Theme.MacOS { dark: true, accent: system.accent }
+            }
+        }
+    }
+}

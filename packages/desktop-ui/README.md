@@ -12,7 +12,7 @@ Apple Silicon Mac에서 Xcode 또는 Command Line Tools와 Blood 0.0.27을 사�
 ./packages/desktop-ui/build.sh
 ```
 
-빌드가 끝나면 `packages/desktop-ui/dist/Desk UI.app`을 Finder에서 열 수 있다. 왼쪽 목록에서 컴포넌트를 선택하면 미리보기와 Blood 호출 예제, 주요 속성을 볼 수 있다. 이름, `input_otp` 같은 함수 이름 또는 한국어 설명으로 검색한다. 사용 예제의 복사 버튼은 현재 예제의 호출 코드를 시스템 클립보드에 쓴다. 상단에서 라이트·다크 모드를 바꾼다. 초기화는 현재 예제에만 적용한다. 창을 닫으면 상태가 사라진다.
+빌드가 끝나면 `packages/desktop-ui/dist/Desk UI.app`을 Finder에서 열 수 있다. 왼쪽 목록에서 컴포넌트를 선택하면 미리보기와 Blood 호출 예제, 주요 속성을 볼 수 있다. 이름, `input_otp` 같은 함수 이름 또는 한국어 설명으로 검색한다. 사용 예제의 복사 버튼은 현재 예제의 호출 코드를 시스템 클립보드에 쓴다. 상단의 스타일과 화면 모드를 바꾸면 같은 예제에서 두 디자인을 비교할 수 있다. 초기화는 현재 예제에만 적용한다. 창을 닫으면 상태가 사라진다.
 
 | 예제 | 직접 확인할 동작 |
 | --- | --- |
@@ -27,6 +27,25 @@ Apple Silicon Mac에서 Xcode 또는 Command Line Tools와 Blood 0.0.27을 사�
 | [Dialog](kit/Components/Dialog/README.md) | 대화상자에서 스위치를 바꾸고 Esc로 닫아 실행 버튼으로 포커스가 돌아오는지 확인한다. |
 | [Message Scroller](kit/Components/MessageScroller/README.md) | 이전 대화로 이동하고 메시지를 추가한다. 읽던 위치가 유지되는지 확인한 뒤 최신 대화로 이동한다. |
 | [Questionnaire](kit/Components/Questionnaire/README.md) | 선택과 직접 입력을 번갈아 사용하고 이전 단계의 답을 수정한다. |
+
+## macOS 스타일과 화면 모드
+
+갤러리는 **macOS · 시스템**으로 시작한다. 상단에서 **기본 / macOS**와 **시스템 / 라이트 / 다크**를 독립적으로 고른다. 좌우 방향키로도 선택할 수 있다. 전환해도 검색어, 입력 값과 현재 예제를 유지한다. 설정은 창을 닫을 때까지만 유지한다.
+
+- **기본**은 기존 `Theme.Light`와 `Theme.Dark`를 쓴다.
+- **macOS**는 중성 배경과 시스템 강조색을 사용한다. 버튼과 입력창의 기본 높이는 26pt이며 팝업 선택기, 스위치, 체크박스, 라디오 버튼, 토글, 탭과 사이드바의 형태와 간격도 달라진다. 글자와 배경이 잘 구분되도록 강조색 밝기를 보정한다. Slider는 Blood 기본 슬라이더의 모드별 색을 쓴다.
+- **시스템**은 macOS의 화면 모드를 따라간다. 라이트나 다크를 고르면 해당 밝기를 유지한다. 갤러리는 [AppKit 호스트](gallery/Appearance/System.m)에서 [시스템 모드](https://developer.apple.com/documentation/appkit/nsapplication/effectiveappearance)와 [강조색](https://developer.apple.com/documentation/appkit/nscolor/controlaccentcolor)을 읽고 [창 제목 막대와 본문](gallery/Appearance/system.blood)을 함께 갱신한다. 시스템 설정에는 쓰지 않는다.
+
+컨트롤은 Blood가 그린다. 키트는 AppKit에 직접 접근하지 않는다. 다른 앱은 [ThemeSettings](kit/Themes/settings.blood)에 선택을 보관하고 시스템 설정이 바뀌면 새 값으로 `resolve`를 호출한다. 아래 예제는 어두운 화면과 파란색 강조색을 전달한다.
+
+```blood
+let settings = deskui.ThemeSettings { style: .MacOS, appearance: .System }
+let system = deskui.SystemAppearance { dark: true, accent: 0x0a84ff }
+let theme = settings.resolve(system)
+deskui.button(mut v, "save", "저장", .{ kind: .Primary }, theme, .Save)
+```
+
+이미 `Theme`을 직접 분기하는 앱은 새 `.MacOS` 항목을 처리한다. 밝기만 필요하면 `theme.is_dark()`를 쓴다. `Palette`를 직접 생성하면 `control_mark`에 스위치 손잡이 색을 지정한다.
 
 ## 다른 앱에서 사용하기
 

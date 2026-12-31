@@ -15,16 +15,18 @@ pub fn button<Msg>(
 ) {
     let p = theme.palette()
     let (bg, fg, border) = button_colors(p, spec.kind)
-    let metrics = spec.size.metrics()
+    let metrics = theme.button_metrics(spec.size)
     let width: ui.Sizing = if spec.fill { .Fill } else { .Hug }
     let height: ui.Sizing = .Fixed { pt: metrics.h }
-    let font = ui.Font.aligned(metrics.font_pt, ui.FACE_MEDIUM, .Center)
+    let font = ui.Font.aligned(metrics.font_pt, theme.control_face(), .Center)
+    let shadow = if spec.kind is .Ghost { ui.Style {} } else { theme.control_shadow() }
     let base = ui.Style {
         bg: .Some(bg)
         border: .Some(border)
         border_w: if border.a > 0.0 { 1.0 } else { 0.0 }
         radius: spec.radius
         pad: metrics.pad
+        ..shadow
     }
     if spec.disabled {
         let _ = move msg

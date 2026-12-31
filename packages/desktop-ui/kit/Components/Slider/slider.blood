@@ -6,5 +6,5 @@ pub fn slider<Msg: std.Clone>(
     theme: Theme, send: |f32| -> Msg,
 ) {
     let position = ui.kit.slider_snap(value, spec)
-    ui.kit.slider(mut v, key, label, position, spec, if theme == .Dark { .Dark } else { .Light }, send)
+    ui.kit.slider(mut v, key, label, position, spec, if theme.is_dark() { .Dark } else { .Light }, send)
 }

@@ -20,12 +20,12 @@ pub fn radio_group<Msg>(
         let group = v.scope_id()
         for item in items {
             let chosen = selected == .Some(item.key)
-            v.row_ix(item.key, ui.Box { h: .Fixed(28.0) }, |mut v| {
+            v.row_ix(item.key, ui.Box { h: theme.control_height(28.0) }, |mut v| {
                 let id = radio_choice(group, item.key)
                 let st = v.style(ui.Style {
                     color: .Some(if item.disabled { p.muted } else { p.ink })
                     bg: .Some(ui.Color.clear()), hover_bg: .Some(p.wash), radius: RADIUS_SM
-                    font: ui.Font.sized(TYPE_BODY, ui.FACE_MEDIUM)
+                    font: ui.Font.sized(TYPE_BODY, theme.control_face())
                     pad: ui.Insets { left: SPACE_XL, top: SPACE_XS, right: 0.0, bottom: SPACE_XS }
                     focus_for: id.target
                 })
@@ -45,13 +45,17 @@ pub fn radio_group<Msg>(
                     v.describe_radio(chosen)
                     v.row("indicator", ui.Box { h: .Fill, align: .Center }, |mut v| {
                         v.decorative()
+                        let mac = theme.is_mac()
                         let ring = v.style(ui.Style {
-                            corners: .Circle, pad: ui.Insets.all(SPACE_XS), border_w: 1.5
-                            border: .Some(if chosen { p.accent } else { p.muted })
+                            corners: .Circle, pad: ui.Insets.all(SPACE_XS)
+                            border_w: if mac { 1.0 } else { 1.5 }
+                            bg: if mac { .Some(if chosen { p.accent } else { p.surface }) } else { .None }
+                            border: .Some(if chosen { p.accent } else if mac { p.border } else { p.muted })
+                            ..theme.control_shadow()
                         })
                         v.row("ring", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: ring }, |mut v| {
                             if chosen {
-                                let dot = v.style(ui.Style { corners: .Circle, bg: .Some(p.accent) })
+                                let dot = v.style(ui.Style { corners: .Circle, bg: .Some(if mac { p.on_accent } else { p.accent }) })
                                 v.rect("dot", ui.Box { h: .Fill, style: dot })
                             }
                         })

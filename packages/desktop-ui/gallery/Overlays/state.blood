@@ -45,11 +45,15 @@ enum OverlaysMsg {
 
 fn overlay(action: OverlaysMsg) -> Msg { .Overlays { action } }
 
-fn overlays_close(mut s: OverlaysState) {
+fn overlays_close_menus(mut s: OverlaysState) {
     s.open = false
     s.hover = deskui.HoverState {}
     s.menu = deskui.SelectState {}
     s.group = .None
+}
+
+fn overlays_close(mut s: OverlaysState) {
+    overlays_close_menus(mut s)
     s.notices.dismiss_all()
 }
 

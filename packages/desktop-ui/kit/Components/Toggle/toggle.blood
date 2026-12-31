@@ -14,19 +14,20 @@ pub fn toggle<Msg>(
     let disabled = spec.disabled
     let p = theme.palette()
     let st = v.style(ui.Style {
-        font: ui.Font.aligned(TYPE_BODY, ui.FACE_MEDIUM, .Center)
+        font: ui.Font.aligned(TYPE_BODY, theme.control_face(), .Center)
         radius: RADIUS_SM, border_w: 1.0, border: .Some(if pressed { p.accent } else { p.border })
         bg: .Some(if pressed { p.wash } else { p.surface })
         hover_bg: .Some(p.wash), focus_for: v.scope_id().child(key)
         color: .Some(if disabled { p.muted } else if pressed { p.accent } else { p.ink })
-        pad: ui.Insets.xy(SPACE_MD, SPACE_SM)
+        pad: theme.control_pad()
+        ..theme.control_shadow()
     })
     let flags = if pressed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
     if disabled {
-        v.text_box(key, label, .Hug, .Fixed(34.0), st)
+        v.text_box(key, label, .Hug, theme.control_height(34.0), st)
         v.describe(flags | ui.DISABLED, "")
     } else {
-        v.button_box(key, label, .Hug, .Fixed(34.0), st, move msg)
+        v.button_box(key, label, .Hug, theme.control_height(34.0), st, move msg)
         v.describe(flags, "")
     }
 }

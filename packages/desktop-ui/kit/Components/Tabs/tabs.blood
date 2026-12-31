@@ -8,15 +8,22 @@ pub fn tab_key(items: [SelectItem], selected: u64) -> Option<u64> {
 
 fn nav_entry<Msg>(
     mut v: ui.View<Msg>, item: SelectItem, selected: Option<u64>,
-    p: Palette, vertical: bool, previous: Option<u64>, next: Option<u64>, send: |u64| -> Msg,
+    theme: Theme, vertical: bool, previous: Option<u64>, next: Option<u64>, send: |u64| -> Msg,
 ) {
+    let p = theme.palette()
     let active = selected == .Some(item.key)
+    let mac = theme.is_mac()
+    let highlighted = mac && active && vertical
+    let selected_bg = if highlighted { p.accent } else { p.surface }
+    let selected_ink = if highlighted { p.on_accent } else if mac { p.ink } else { p.accent }
+    let shadow = if active && !vertical { theme.control_shadow() } else { ui.Style {} }
     let st = v.style(ui.Style {
-        bg: .Some(if active { p.surface } else { ui.Color.clear() })
-        color: .Some(if item.disabled { p.muted } else if active { p.accent } else { p.ink })
-        hover_bg: .Some(p.wash), radius: RADIUS_SM
-        font: ui.Font.aligned(TYPE_BODY, ui.FACE_MEDIUM, if vertical { .Left } else { .Center })
+        bg: .Some(if active { selected_bg } else { ui.Color.clear() })
+        color: .Some(if item.disabled { p.muted } else if active { selected_ink } else { p.ink })
+        hover_bg: .Some(if mac && active { selected_bg } else { p.wash }), radius: RADIUS_SM
+        font: ui.Font.aligned(TYPE_BODY, theme.control_face(), if vertical { .Left } else { .Center })
         pad: ui.Insets.xy(SPACE_SM, SPACE_XS), focus_for: v.scope_id().child("link")
+        ..shadow
     })
     if item.disabled {
         v.text_box("link", item.label, .Fill, .Fill, st)
@@ -37,11 +44,13 @@ pub fn tabs<Msg>(
     let selected = tab_key(items, current)
     let previous = select_step(items, selected, .Previous)
     let next = select_step(items, selected, .Next)
-    let style = v.style(ui.Style { bg: .Some(p.bg), radius: RADIUS_MD, pad: ui.Insets.all(SPACE_XS) })
-    v.row(key, ui.Box { style, gap: SPACE_XS, h: .Fixed { pt: 36.0 } }, |mut v| {
+    let inset = if theme.is_mac() { 2.0 } else { SPACE_XS }
+    let height: f32 = if theme.is_mac() { 28.0 } else { 36.0 }
+    let style = v.style(ui.Style { bg: .Some(p.bg), radius: RADIUS_MD, pad: ui.Insets.all(inset) })
+    v.row(key, ui.Box { style, gap: inset, h: .Fixed(height) }, |mut v| {
         for item in items {
             v.row_ix(item.key, ui.Box.fill(), |mut v| {
-                nav_entry(mut v, item, selected, p, false, previous, next, send)
+                nav_entry(mut v, item, selected, theme, false, previous, next, send)
             })
         }
     })

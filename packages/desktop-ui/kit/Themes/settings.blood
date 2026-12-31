@@ -1,0 +1,32 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub enum ThemeStyle { Desk, MacOS }
+
+@derive(Copy, Eq)
+pub enum Appearance { System, Light, Dark }
+
+@derive(Copy, Eq)
+pub struct ThemeSettings {
+    pub style: ThemeStyle = .Desk
+    pub appearance: Appearance = .System
+}
+
+/// Host snapshot. Accent is packed sRGB (0xRRGGBB), independent of the selected style.
+@derive(Copy, Eq)
+pub struct SystemAppearance {
+    pub dark: bool = false
+    pub accent: u32 = 0x007aff
+}
+
+pub fn ThemeSettings.resolve(settings: ThemeSettings, system: SystemAppearance) -> Theme {
+    let dark = match settings.appearance {
+        .System => system.dark
+        .Light => false
+        .Dark => true
+    }
+    match settings.style {
+        .Desk => if dark { .Dark } else { .Light }
+        .MacOS => .MacOS { dark, accent: system.accent }
+    }
+}

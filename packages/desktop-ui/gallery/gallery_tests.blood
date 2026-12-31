@@ -1,5 +1,7 @@
 namespace gallery
 
+fn toolbar() -> ui.Id { ui.key("desk").child("gallery").child("browser").child("toolbar") }
+
 fn nav(page: Page) -> ui.Id {
     ui.key("desk").child("gallery").child("sidebar").child("links").child(page.title())
 }
@@ -35,7 +37,7 @@ test "gallery navigation, actions and reset are scoped to the live example" {
     assert s.locked && s.saves == 1
     click(mut w, mut s, mut sh, lock)
     assert !s.locked
-    click(mut w, mut s, mut sh, content(.Button).child("header").child("top").child("theme"))
+    click(mut w, mut s, mut sh, toolbar().child("mode").child("다크"))
     assert s.theme == .Dark && s.saves == 1
     click(mut w, mut s, mut sh, nav(.Badge))
     assert s.page == .Badge
@@ -94,26 +96,32 @@ test "gallery select can change the interval without losing the committed value 
 test "gallery pages retain accessible navigation and readable sections at both window sizes" {
     let fails = ""
     for size in [ui.Size { w: MIN_WIDTH, h: MIN_HEIGHT }, ui.Size { w: 980.0, h: 740.0 }] {
-        for page in PAGES {
-            let w = ui.Scene.open<Msg>(768, size.w, size.h)
-            let sh = ui.FakeShell {}
-            let theme: deskui.Theme = if size.w == MIN_WIDTH { .Light } else { .Dark }
-            let s = State { page, theme }
-            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-            let assert .Some(link) = w.a11y.node(nav(page))
-            assert (link.flags & ui.SELECTED) != 0u8 && w.a11y.speak(nav(page)).contains(page.title())
-            let preview = bounds(w, stage(page))
-            let code = bounds(w, content(page).child("usage").child("source").child("code"))
-            let props = bounds(w, content(page).child("props"))
-            if page.group() == .Forms {
-                let form = bounds(w, stage(page).child("forms"))
-                assert form.w <= 420.0 && form.bottom() <= size.h
-            }
-            assert preview.h >= 140.0 && preview.bottom() <= code.y && preview.y < size.h
-            assert code.right() < size.w && code.bottom() <= props.y && props.h > 90.0
-            let cfg = ui.LayoutLintConfig { theme: if theme == .Light { .Light } else { .Dark } }
-            for issue in ui.lint_layout(w, cfg) {
-                fails.push("${page.title()} ${issue.node} ${issue.detail}\n")
+        for style in [deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS] {
+            for dark in [true, false] {
+                let system = deskui.SystemAppearance { dark }
+                let settings = deskui.ThemeSettings { style }
+                let theme = settings.resolve(system)
+                for page in PAGES {
+                    let w = ui.Scene.open<Msg>(768, size.w, size.h)
+                    let sh = ui.FakeShell {}
+                    let s = State { page, settings, system, theme }
+                    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+                    let assert .Some(link) = w.a11y.node(nav(page))
+                    assert (link.flags & ui.SELECTED) != 0u8 && w.a11y.speak(nav(page)).contains(page.title())
+                    let preview = bounds(w, stage(page))
+                    let code = bounds(w, content(page).child("usage").child("source").child("code"))
+                    let props = bounds(w, content(page).child("props"))
+                    if page.group() == .Forms {
+                        let form = bounds(w, stage(page).child("forms"))
+                        assert form.w <= 420.0 && form.bottom() <= size.h
+                    }
+                    assert preview.h >= 140.0 && preview.bottom() <= code.y && preview.y < size.h
+                    assert code.right() < size.w && code.bottom() <= props.y && props.h > 90.0
+                    let cfg = ui.LayoutLintConfig { theme: if theme.is_dark() { .Dark } else { .Light } }
+                    for issue in ui.lint_layout(w, cfg) {
+                        fails.push("${page.title()} ${issue.node} ${issue.detail}\n")
+                    }
+                }
             }
         }
     }

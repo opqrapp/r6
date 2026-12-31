@@ -32,8 +32,8 @@ fn usage(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
             v.describe_live_polite()
             deskui.button(mut v, "copy", "복사", .{ size: .Sm }, s.theme, .CopyExample)
         }
-        let bg = ui.Color.from_rgb(0x182332u32, 1.0)
-        let fg = ui.Color.from_rgb(0xd7e6ffu32, 1.0)
+        let bg = if s.theme.is_mac() { p.bg } else { ui.Color.from_rgb(0x182332u32, 1.0) }
+        let fg = if s.theme.is_mac() { p.ink } else { ui.Color.from_rgb(0xd7e6ffu32, 1.0) }
         let st = v.style(ui.Style { bg: .Some(bg), radius: deskui.RADIUS_MD, pad: ui.Insets.all(18.0) })
         v.col("source", ui.Box { style: st }) { mut v =>
             let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(fg) })

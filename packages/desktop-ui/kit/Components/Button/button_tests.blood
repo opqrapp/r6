@@ -32,3 +32,32 @@ test "deskui controls disabled button cannot dispatch" {
     w.input_with(mut app, .Activate { id: ui.key("actions").child("save") }, draw, update)
     assert app.enabled && !app.disabled
 }
+
+priv fn draw_sizes(theme: deskui.Theme, mut v: ui.View<Msg>) {
+    v.col("sizes", ui.Box {}) { mut v =>
+        deskui.button(mut v, "small", "작게", .{ size: .Sm }, theme, .Enabled)
+        deskui.button(mut v, "normal", "저장", .{ kind: .Primary }, theme, .Enabled)
+        deskui.button(mut v, "large", "크게", .{ size: .Lg, disabled: true }, theme, .Disabled)
+    }
+}
+
+test "mac buttons use compact heights and standard buttons keep kit sizing" {
+    let w = ui.Scene.open<Msg>(32, 250.0, 150.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    for theme in [deskui.Theme.Light, deskui.Theme.Dark,
+        deskui.Theme.MacOS { dark: false, accent: 0x007aff },
+        deskui.Theme.MacOS { dark: true, accent: 0x007aff }] {
+        w.invalidate()
+        let _ = w.step_with(theme, mut sh, ui.OutlineText {}, draw_sizes)
+        let sizes = ui.key("sizes")
+        let assert .Some(sm) = w.slab.shown.find(sizes.child("small"))
+        let assert .Some(md) = w.slab.shown.find(sizes.child("normal"))
+        let assert .Some(lg) = w.slab.shown.find(sizes.child("large"))
+        assert w.slab.shown.presented[sm].h == (if theme.is_mac() { 22.0 } else { 26.0 })
+        assert w.slab.shown.presented[md].h == (if theme.is_mac() { 26.0 } else { 32.0 })
+        assert w.slab.shown.presented[lg].h == (if theme.is_mac() { 32.0 } else { 40.0 })
+        let assert .Some(node) = w.a11y.node(sizes.child("large"))
+        assert (node.flags & ui.DISABLED) != 0u8
+    }
+}

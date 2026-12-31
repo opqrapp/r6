@@ -42,8 +42,8 @@ pub fn sidebar<Msg>(
         if !state.collapsed {
             v.scroll("links", ui.Box.fill(), |mut v| {
                 for item in items {
-                    v.row_ix(item.key, ui.Box { h: .Fixed { pt: 30.0 } }, |mut v| {
-                        nav_entry(mut v, item, selected, p, true, previous, next, |k| send(.Select { key: k }))
+                    v.row_ix(item.key, ui.Box { h: .Fixed { pt: if theme.is_mac() { 28.0 } else { 30.0 } } }, |mut v| {
+                        nav_entry(mut v, item, selected, theme, true, previous, next, |k| send(.Select { key: k }))
                     })
                 }
             })
