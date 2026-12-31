@@ -22,7 +22,11 @@ priv fn format_style_enabled(style: SelectionStyle, choice: CommandArg) -> bool 
     if choice == .CodeBlock { style.can_code } else { !style.multiline }
 }
 
-priv fn format_style_button(mut f: ShellFrame, style: SelectionStyle, r: Box, choice: CommandArg, full: bool) {
+@derive(Copy, Eq)
+priv enum FormatStyleButton { Recent, Grid, Strip }
+
+priv fn format_style_button(mut f: ShellFrame, style: SelectionStyle, r: Box, choice: CommandArg, mode: FormatStyleButton) {
+    let full = mode != .Recent
     let value = style_index(choice)
     assert valid_style(value)
     let icons = ["paragraphsign", "", "", "", "", "", "", "text.quote", "list.number", "square",
@@ -39,8 +43,13 @@ priv fn format_style_button(mut f: ShellFrame, style: SelectionStyle, r: Box, ch
     if on || (enabled && over_control(f, r)) {
         f.draws.push(Draw { rect: inset_box(r, 2.0), radius: 6.0, color, opacity: if on { 0.23 } else { 0.14 } })
     }
-    symbol(mut f, area(r.x + 6.0, r.y, 16.0, r.h), icons[value], 15.0, color)
-    caption(mut f, area(r.x + 25.0, r.y, r.w - 28.0, r.h), name, 13.0, color, false, false)
+    let centered = mode == .Strip && f.style == .Figma
+    let label = r
+    if !centered {
+        symbol(mut f, area(r.x + 6.0, r.y, 16.0, r.h), icons[value], 15.0, color)
+        label = area(r.x + 25.0, r.y, r.w - 28.0, r.h)
+    }
+    caption(mut f, label, name, navigation_size(f.style), color, false, centered)
     part(mut f, hit, name, BUTTON, on, enabled)
 }
 

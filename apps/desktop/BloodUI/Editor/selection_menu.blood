@@ -71,7 +71,8 @@ priv fn format_menu_navigation(mut f: ShellFrame, menu: FormatMenuLayout) {
         pane_button(mut f, hit, "chevron.left", "서식 막대로 돌아가기", 12.0, false)
     } else {
         symbol(mut f, area(back.x, y, 22.0, 28.0), "chevron.left", 12.0, ACCENT)
-        caption(mut f, area(back.x + 23.0, y, back.w - 23.0, 28.0), "막대로 돌아가기", 12.0, ACCENT, false, false)
+        let label = area(back.x + 23.0, y, back.w - 23.0, 28.0)
+        caption(mut f, label, "막대로 돌아가기", navigation_size(f.style, 12.0), ACCENT, false, false)
         part(mut f, hit, "서식 막대로 돌아가기", BUTTON, false, true)
     }
     for next in [false, true] {
@@ -95,7 +96,7 @@ priv fn format_styles(mut f: ShellFrame, style: SelectionStyle, menu: FormatMenu
         let content = area(r.x + 34.0, r.y + 4.0, r.w - 94.0, 36.0)
         let cells = shell_cells(content, false, Vec.filled<ui.Sizing>(menu.count, .Fill))
         for i in 0..menu.count {
-            format_style_button(mut f, style, cells[i], choices[menu.first + i], true)
+            format_style_button(mut f, style, cells[i], choices[menu.first + i], .Strip)
         }
         return
     }
@@ -106,9 +107,17 @@ priv fn format_styles(mut f: ShellFrame, style: SelectionStyle, menu: FormatMenu
         let count = if row == 1 { 6u64 } else { 3u64 }
         let width = if row == 1 { 216.0 } else { r.w - 20.0 }
         let line = area(r.x + 10.0, y + (row - start).to_f64() * 40.0, width, 36.0)
-        let cells = shell_cells(line, false, Vec.filled<ui.Sizing>(count, .Fill))
+        let sizes = Vec.filled<ui.Sizing>(count, .Fill)
+        // Reserve 50pt for the longest Korean labels after the icon and padding.
+        if f.style == .Figma && row != 1 && width < 3.0 * 78.0 {
+            for i in 0..count {
+                let choice = choices[format_row_start(row) + i]
+                if choice == .CodeBlock || choice == .NumberedList { sizes[i] = .Fixed(78.0) }
+            }
+        }
+        let cells = shell_cells(line, false, sizes)
         for i in 0..count {
-            format_style_button(mut f, style, cells[i], choices[format_row_start(row) + i], true)
+            format_style_button(mut f, style, cells[i], choices[format_row_start(row) + i], .Grid)
         }
     }
 }

@@ -99,3 +99,59 @@ test "all visible menu controls stay in the active split and share their present
         }
     }
 }
+
+test "UI3 style grids fit Korean labels at both width limits and preserve heading targets" {
+    provide { GlyphMeasure } {
+        for width in [236.0f64, 258.0] {
+            for mode in [FormatMenuMode.Detached, FormatMenuMode.Rows] {
+                let height = if mode == .Detached { 136.0 } else { 152.0 }
+                let menu = FormatMenuLayout { rect: area(0.0, 0.0, width, height), mode }
+                let f = ShellFrame { style: .Figma }
+                format_styles(mut f, SelectionStyle { row: style_index(.Body) }, menu)
+                let labels = 0u64
+                let headings = 0u64
+                let back = false
+                for d in f.draws {
+                    if d.text.is_empty() { continue }
+                    let heading = d.text.starts_with("H")
+                    assert d.size == 11.0 && d.face == caption_weight(.Figma, heading)
+                    assert GlyphMeasure.caption(std.bytes.of_str(d.text), d.size, d.face) <= d.rect.w
+                    if d.text == "막대로 돌아가기" { back = true; continue }
+                    if heading { headings += 1; assert d.rect.w == 36.0 && d.centered }
+                    if d.text == "코드 블록" || d.text == "번호 목록" { assert d.rect.w >= 50.0 }
+                    labels += 1
+                }
+                assert labels == 12 && headings == 6 && back == (mode == .Rows)
+                for p in f.parts {
+                    if p.op == .SetStyle { assert p.h == 36.0 && p.b == .FullStyleList }
+                }
+            }
+        }
+    }
+}
+
+test "UI3 style strips center the full name without losing the original action" {
+    provide { GlyphMeasure } {
+        let choices = format_choices()
+        for count in [1u64, 2u64] {
+            let width = if count == 1 { 164.0 } else { 242.0 }
+            for first in [2u64, 9u64] {
+                let menu = FormatMenuLayout { rect: area(0.0, 0.0, width, 44.0), mode: .Strip, first, count }
+                let f = ShellFrame { style: .Figma }
+                format_styles(mut f, SelectionStyle { row: style_index(.Body) }, menu)
+                let labels = 0u64
+                for d in f.draws {
+                    assert d.symbol != "curlybraces.square" && d.symbol != "list.number"
+                    if d.text.is_empty() { continue }
+                    let p = f.parts[3 + labels]
+                    assert p.op == .SetStyle && p.b == .FullStyleList && p.h == 36.0
+                    assert p.a == choices[first + labels] && p.label == row_style_name(p.a)
+                    assert d.size == 11.0 && d.centered && d.rect.x == p.x && d.rect.w == p.w
+                    assert GlyphMeasure.caption(std.bytes.of_str(d.text), d.size, d.face) <= d.rect.w
+                    labels += 1
+                }
+                assert labels == count
+            }
+        }
+    }
+}

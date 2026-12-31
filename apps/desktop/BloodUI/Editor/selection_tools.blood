@@ -189,7 +189,7 @@ priv fn format_strip(mut f: ShellFrame, app: Editor, state: SelectionStyle, bar:
     for i in 0..bar.recent {
         let rect = cells[next + i]
         let first = f.draws.len()
-        format_style_button(mut f, state, rect, app.shell.format.recent[i], false)
+        format_style_button(mut f, state, rect, app.shell.format.recent[i], .Recent)
         if app.motion.recent is .Some(slide) && i < slide.count {
             slide_recent(mut f, first, strip, bar.side, slide_age(app.motion.now, slide.started))
         }
