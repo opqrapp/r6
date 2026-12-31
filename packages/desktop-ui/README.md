@@ -122,7 +122,9 @@ deskui.switch(mut v, "alerts", "일정 알림", s.notifications, theme, .ToggleN
 
 ### 닷빔처럼 기존 창에 넣기
 
-갤러리는 Blood의 `ui.Window`와 `ui.Scene`으로 창과 이벤트 루프를 관리한다. 닷빔은 기존 AppKit 창에서 `ui.View`를 만들고 `ui.engine.place`로 배치한다. [Metal 연결 코드](../../apps/desktop/BloodUI/Scene/view_metal.blood)는 뷰에 저장된 문자, 사각형, 심벌, 그림과 위젯을 그린다. [입력 연결 코드](../../apps/desktop/BloodUI/Components/view_actions.blood)는 클릭 메시지와 접근성 정보를 생성한다. 한글 조합, 문서별 편집 상태, 탭 이동과 드래그는 닷빔이 관리한다. 애니메이션은 각 앱의 이벤트 루프를 따른다.
+갤러리와 닷빔은 창마다 `ui.Scene`을 유지한다. [닷빔의 장면 갱신](../../apps/desktop/BloodUI/Scene/view_scene.blood)은 `Theme.sync_press`와 `Scene.step_with`를 사용해 버튼의 눌림과 복귀, 스위치, 체크박스와 라디오 버튼을 갤러리와 같은 시점에 계산한다. 닷빔은 AppKit의 화면 갱신 신호를 받고 장면과 편집기의 움직임이 모두 끝나면 갱신을 멈춘다. 탭 미리보기는 움직임을 끈 별도 장면이다.
+
+[창 배치](../../apps/desktop/BloodUI/Shell/shell_layout.blood)와 [클릭 판정](../../apps/desktop/BloodUI/Components/view_picking.blood)은 `ui.View`에 선언한 영역을 `ui.engine.place`로 배치한다. [Metal 연결 코드](../../apps/desktop/BloodUI/Scene/view_surface.blood)는 갤러리와 같은 그림자, 그라디언트, 테두리와 배경 흐림을 문서와 겹침 순서에 맞춰 제출한다. AppKit이 창과 입력기를 맡고 닷빔이 글자 위치, 문서 선택과 드래그 상태를 관리한다.
 
 닷빔은 Blood 모듈을 정적 라이브러리로 빌드한다. [패키지 준비 스크립트](../../apps/desktop/BloodUI/renderer.sh)는 잠금 파일과 일치하는 의존성을 임시 워크스페이스로 복사한다. 이 복사본에서만 macOS 창과 프레임워크 링크 설정을 분리한다. 최종 실행 파일을 만들 때 닷빔의 네이티브 호스트와 같은 버전의 Metal 코드를 직접 링크한다. 의존성을 올릴 때는 임시 패키지 선언과 글꼴 단위, 이미지와 클립의 전달 규약을 함께 확인한다.
 

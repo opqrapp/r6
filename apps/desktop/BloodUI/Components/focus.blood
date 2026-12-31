@@ -106,7 +106,7 @@ priv fn show_focus(mut f: ShellFrame, focus: FocusScope) {
     let .Some(i) = focus_index(f.parts, focus.stop) else { return }
     f.parts[i].focused = true
     if focus.stop.group == 16 && f.parts[i].role == SWITCH { return }
-    let r = inset_box(part_rect(f.parts[i]), 1.0)
+    let r = inset_box(part_rect(logical_part(f, i)), 1.0)
     let edge = 2.0
     fill_shell(mut f, area(r.x, r.y, r.w, edge), FOCUS, 1.0)
     fill_shell(mut f, area(r.x, r.y + r.h - edge, r.w, edge), FOCUS, 1.0)
@@ -118,6 +118,7 @@ priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeas
     if !p.enabled || app.docs[app.active].input.mark.is_some() { return false }
     app.shell.controls.active = false
     if p.op == .PaneItem { return pane_menu_activate(mut app, arg_value(p.a), p.b == .ChildMenu, true) }
+    if p.op == .NewPage { return page_action(mut app, p) }
     if app.shell.gallery.active { return gallery_select(mut app, p) }
     if p.group == 90 { return format_action(mut app, p) }
     if overlay_mode(app.shell) { return modal_activate(mut app, p) }

@@ -83,9 +83,9 @@ priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, Gl
         return .Some(true)
     }
     if e.op == .MouseDown || e.op == .ContextMenu {
-        if input && within(app.bounds, e.x, e.y) { return .None }
+        if input && within(displayed_input(app), e.x, e.y) { return .None }
         let r = overlay_rect(app.shell, app.width, app.height)
-        if !within(r, e.x, e.y) && !composing {
+        if !view_contains(displayed_popover(app.shell, 40 + mode, r), e.x, e.y) && !composing {
             return .Some(invoke(mut app, .Dismiss, .None, .CloseOverlay, ""))
         }
         return .Some(true)

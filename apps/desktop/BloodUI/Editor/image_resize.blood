@@ -1,13 +1,31 @@
 namespace outline
 
-priv fn image_grip(app: Editor, right: f64, top: f64, height: f64) -> Box {
+priv fn image_grip(app: Editor, right: f64, top: f64, height: f64, width: f64) -> Box {
     let visible = std.f64.max(top, app.scroll)
     let bottom = std.f64.min(top + height, app.scroll + app.bounds.h)
-    if !app.writable || app.docs[app.active].conflict || right > app.bounds.w || visible >= bottom {
+    if width < 48.0 || !app.writable || app.docs[app.active].conflict || right > app.bounds.w || visible >= bottom {
         return area(0.0, 0.0, 0.0, 0.0)
     }
     let h = std.f64.min(46.0, bottom - visible)
     area(right - 18.0, (visible + bottom - h) * 0.5, 18.0, h)
+}
+
+@derive(Copy, Eq)
+priv enum ImageRegion { Picture, Grip }
+
+// Pointer and hover use document coordinates. The caption belongs to the
+// image, but the resize handle is centered over the visible photograph.
+priv fn image_region_at(app: Editor, line: Fragment, label: InlineLabel, x: f64, y: f64) -> Option<ImageRegion> {
+    let .Some(photo) = label.image else { return .None }
+    let left = line.x + line.positions[label.at]
+    let width = line.positions[label.at + 1] - line.positions[label.at]
+    let (_, height) = picture_size(photo, width)
+    let top = line.y + line.h - height - 24.0
+    let picture = area(left, top, width, height + 24.0)
+    let grip = image_grip(app, left + width, top, height, width)
+    let regions = [ImageRegion.Picture, ImageRegion.Grip]
+    let index = view_pick_index([picture, grip], x, y)?
+    .Some(regions[index])
 }
 
 priv fn image_down(mut app: Editor, index: u64, e: Event, y: f64) -> bool {
@@ -15,19 +33,15 @@ priv fn image_down(mut app: Editor, index: u64, e: Event, y: f64) -> bool {
     let line: view Fragment = app.layout.lines[index]
     let x = e.x - app.bounds.x
     for label in line.labels {
-        let .Some(photo) = label.image else { continue }
-        let left = line.x + line.positions[label.at]
-        let width = line.positions[label.at + 1] - line.positions[label.at]
-        let bottom = line.y + line.h
-        let (_, height) = picture_size(photo, width)
-        if x < left || x >= left + width || y < bottom - height - 24.0 || y >= bottom { continue }
+        let .Some(picked) = image_region_at(app, line, label, x, y) else { continue }
         if e.a >= 2 {
             app.effect = .OpenToken
             app.payload = std.text.show(label.scalar)
             return true
         }
-        let grip = image_grip(app, left + width, bottom - height - 24.0, height)
-        if width >= 48.0 && contains_point(grip, x, y) {
+        if picked == .Grip {
+            let assert .Some(photo) = label.image
+            let width = line.positions[label.at + 1] - line.positions[label.at]
             let .Some(target) = attachment_target(app.docs[i], line, label) else { return false }
             let maximum = std.f64.clamp(960.0 * photo.width.to_f64() / photo.height.to_f64(), 48.0, 480.0)
             let limit = std.f64.clamp(app.bounds.w - line.x - EDITOR_INSET, 48.0, maximum)

@@ -5,7 +5,7 @@ namespace outline
 priv fn inside_shortcut_popup(app: Editor, x: f64, y: f64) -> bool {
     if !editing_shortcut(app.shell) { return false }
     let frame = shell_frame(app.shell, app.width, app.height)
-    if frame.key_popup is .Some(r) { return within(r, x, y) }
+    if frame.key_popup is .Some(r) { return view_contains(r, x, y) }
     false
 }
 
@@ -26,8 +26,8 @@ priv fn leave_shortcut_by_pointer(mut app: Editor) needs { GlyphMeasure } {
 
 priv fn shortcut_click_target(app: Editor, e: Event) -> Option<Part> {
     let frame = shell_frame(app.shell, app.width, app.height)
-    let .Some(i) = part_at(frame.parts, e.x, e.y) else { return .None }
-    let p = frame.parts[i].clone()
+    let .Some(i) = shell_pick(frame, e.x, e.y).part else { return .None }
+    let p = logical_part(frame, i)
     if p.group != SHORTCUT_CONTROLS || !p.enabled { return .None }
     // A list position can refer to another binding after the composition commits.
     if p.op == .ShortcutOptions && p.b == .SelectShortcut {
@@ -54,9 +54,9 @@ priv fn finish_shortcut_click(mut app: Editor, e: Event) -> bool needs { Store, 
 
 priv fn grab_shortcut_thumb(mut app: Editor, hit: Hit, e: Event) -> bool {
     if e.op != .MouseDown || hit.op != .ShortcutThumb { return false }
-    assert within(hit.rect, e.x, e.y)
+    assert hit.rect.h > 0.0
     app.shell.held = .None
-    let grab = (e.y - hit.rect.y) / hit.rect.h
+    let grab = std.f64.clamp((e.y - hit.rect.y) / hit.rect.h, 0.0, 1.0)
     app.grip = .Some(Hit { rect: area(0.0, grab, 0.0, 0.0), op: .ShortcutThumb })
     true
 }
@@ -67,7 +67,7 @@ priv fn shortcut_panel_pointer(mut app: Editor, e: Event) -> Option<bool> needs 
     if e.op != .MouseDown && e.op != .ContextMenu && e.op != .Scroll { return .None }
     let y = if e.op == .Scroll { e.b.to_f64() } else { e.y }
     let panel = shortcut_panel_rect(app.shell, app.width, app.height)
-    let in_panel = within(panel, e.x, y)
+    let in_panel = view_contains(panel, e.x, y)
     let popup = !in_panel && inside_shortcut_popup(app, e.x, y)
     if in_panel && e.op != .Scroll {
         let frame = shell_frame(app.shell, app.width, app.height)
@@ -102,11 +102,13 @@ priv fn shortcut_panel_pointer(mut app: Editor, e: Event) -> Option<bool> needs 
     app.shell.pointer.y = y
     if app.docs[app.active].input.mark.is_some() && !finish_shortcut_click(mut app, e) { return .Some(true) }
     let frame = shell_frame(app.shell, app.width, app.height)
-    if part_at(frame.parts, e.x, y) is .Some(i) {
+    let pick = shell_pick(frame, e.x, y)
+    if pick.part is .Some(i) {
         let p: view Part = frame.parts[i]
         if p.group == SHORTCUT_CONTROLS {
+            if pick.hit.is_none() { return .Some(true) }
             if p.role == LIST_ITEM { return .Some(activate_part(mut app, p)) }
-            app.shell.held = button_at(frame, e.x, y)
+            app.shell.held = picked_button(frame, pick)
             return .Some(true)
         }
     }

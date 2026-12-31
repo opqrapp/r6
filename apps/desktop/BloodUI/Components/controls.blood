@@ -87,7 +87,7 @@ priv fn tool(mut f: ShellFrame, rect: Box, name: str, op: CommandOp, a: CommandA
     }
     let primary = op == .Submit
     let raised = op == .Dismiss || op == .NewDocument || op == .NewCollection
-    let kind: deskui.ButtonKind = if primary { .Primary } else if raised { .Secondary } else { .Ghost }
+    let kind: ui.kit.ButtonKind = if primary { .Primary } else if raised { .Secondary } else { .Ghost }
     paint_button(mut f, rect, name, kind, on, true)
     part(mut f, Hit { rect, op, a }, name, BUTTON, on, true)
 }
@@ -111,9 +111,18 @@ priv fn toggle_switch(mut f: ShellFrame, r: Box, label: str, on: bool) {
     f.draws.push(Draw { rect, color: INK, text: label.clone(), widget: .Switch { selected: on } })
 }
 
+// A single track sits below all labels. Its plate can travel across cells
+// without clipping to the selected button or moving any hit target.
+priv fn segment_track(mut f: ShellFrame, track: Box, count: u64, selected: u64) {
+    if f.style != .MacOS || selected >= count { return }
+    let group = ui.Id.root().child("segments").index(f.group).bits
+    f.draws.push(Draw { rect: inset_box(track, 1.0), color: RAISED,
+                        widget: .Indicator { group, count, selected, gap: 2.0 } })
+}
+
 priv fn segment(mut f: ShellFrame, rect: Box, text: str, hit: Hit, selected: bool) {
     let face = deskui.segment_face(f.style, selected, contact(f, rect))
-    draw_face(mut f, inset_box(rect, 1.0), face)
+    if !selected || f.style != .MacOS { draw_face(mut f, inset_box(rect, 1.0), face) }
     caption(mut f, rect, text, 12.0, view_tone(face.ink), selected, true)
     part(mut f, hit, text, if hit.op == .Setting || hit.op == .SpaceHeader { RADIO } else { SWITCH }, selected, true)
 }
@@ -122,9 +131,10 @@ priv fn theme_picker(mut f: ShellFrame, r: Box, mode: u64) {
     let names = ["시스템", "라이트", "다크"]
     let track = inset_box(r, 2.0)
     fill_shell(mut f, track, TRACK, 8.0)
-    let w = track.w / 3.0
+    segment_track(mut f, track, 3, mode)
+    let cells = shell_cells(track, false, [.Fill, .Fill, .Fill])
     for i in 0..3 {
-        let part = area(track.x + w * i.to_f64(), track.y, w, track.h)
+        let part = cells[i]
         segment(mut f, part, names[i], Hit { rect: part, op: .Setting, a: theme_arg(i) }, mode == i)
     }
 }

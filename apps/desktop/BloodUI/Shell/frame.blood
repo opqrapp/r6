@@ -11,6 +11,11 @@ priv struct ShellFrame {
     group: u64 = 1
     gallery: bool = false
     parts: Vec<Part> = []
+    // Number of preceding shell hits, including grips and unlabeled backgrounds.
+    part_order: Vec<PartPlacement> = []
+    popovers: Vec<PopoverPosition> = []
+    lift: f64 = 0.0
+    block_shortcut_input: bool = false
     pointer: ControlPointer = ControlPointer {}
     key_popup: Option<Box> = .None
     peek: Option<Box> = .None
@@ -35,12 +40,7 @@ priv fn within(rect: Box, x: f64, y: f64) -> bool {
 }
 
 priv fn shell_hit(frame: ShellFrame, x: f64, y: f64) -> Option<Hit> {
-    let i = frame.hits.len()
-    while i > 0 {
-        i -= 1
-        if within(frame.hits[i].rect, x, y) { return .Some(frame.hits[i]) }
-    }
-    .None
+    shell_pick(frame, x, y).hit
 }
 
 priv fn rail(mut f: ShellFrame, s: Shell, width: f64, y: f64) {
@@ -68,7 +68,7 @@ priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
 }
 
 priv fn control_frame(shell: Shell) -> ShellFrame {
-    ShellFrame { style: shell.theme.style, dark: shell.night, pointer: shell.pointer.clone() }
+    ShellFrame { style: shell.theme.style, dark: shell.night, pointer: shell.pointer.clone(), popovers: shell.popovers.clone() }
 }
 
 priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
@@ -85,20 +85,21 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
         show_focus(mut f, shell.controls)
         return f
     }
-    let body = pane_bounds(shell, width, height)
+    let layout = shell_layout(shell, width, height)
+    let body = layout.body
     let tabs = toolbar(mut f, shell, width, body)
     // The rails and panels must agree when a window cannot fit both stacks.
-    let main = stack_layout(shell, width, body, false)
-    let other = stack_layout(shell, width, body, true)
-    for item in main { f.tools.push(item.clone()) }
-    for item in other { f.tools.push(item.clone()) }
+    let main = stack_layout(shell, layout, false)
+    let other = stack_layout(shell, layout, true)
+    for item in main.tools { f.tools.push(item.clone()) }
+    for item in other.tools { f.tools.push(item.clone()) }
     f.group = 2
-    rail(mut f, shell, width, height - 29.0)
+    rail(mut f, shell, width, layout.rail.y)
     f.group = 3
     if has_prompt_bar(shell) { prompt_bar(mut f, shell, width) }
     fill_shell(mut f, body, CANVAS, 0.0)
-    draw_stack(mut f, shell, main, body, false)
-    draw_stack(mut f, shell, other, body, true)
+    draw_stack(mut f, shell, main, layout.main, false)
+    draw_stack(mut f, shell, other, layout.other, true)
     draw_panes(mut f, shell, body, tabs)
     if editing_shortcut(shell) && !overlay_mode(shell) && shell.menu.mode == .Idle && shell.account_menu == 0 &&
        tool_rect(f, SHORTCUT_TOOL) is .Some(panel) {

@@ -37,15 +37,20 @@ priv fn format_styles(mut f: ShellFrame, style: SelectionStyle, bar: FormatBar, 
     popover_surface(mut f, rect, 12.0)
     let order: Vec<CommandArg> = [.Body, .Quote, .CodeBlock, .Heading1, .Heading2, .Heading3,
                                   .Heading4, .Heading5, .Heading6, .NumberedList, .Task, .CompletedTask]
-    let width = rect.w - 20.0
-    for i in 0..order.len() {
-        let row = if i < 3 { 0u64 } else if i < 9 { 1u64 } else { 2u64 }
-        let column = if i < 3 { i } else if i < 9 { i - 3 } else { i - 9 }
-        let side = if row == 1 { std.f64.min(36.0, width / 6.0) } else { width / 3.0 }
-        let x = rect.x + 10.0 + column.to_f64() * side
-        let y = rect.y + 10.0 + row.to_f64() * 40.0
-        format_style_button(mut f, style, area(x, y, side, 36.0), order[i], true)
+    let body = inset_box(rect, 10.0)
+    let rows = shell_cells(body, true, [.Fixed(36.0), .Fixed(4.0), .Fixed(36.0), .Fixed(4.0), .Fixed(36.0)])
+    let index = 0u64
+    for row in [0u64, 2, 4] {
+        let headings = row == 2
+        let count = if headings { 6u64 } else { 3u64 }
+        let width = if headings { std.f64.min(216.0, body.w) } else { body.w }
+        let cells = shell_cells(Box { w: width, ..rows[row] }, false, Vec.filled<ui.Sizing>(count, .Fill))
+        for cell in cells {
+            format_style_button(mut f, style, cell, order[index], true)
+            index += 1
+        }
     }
+    assert index == order.len()
 }
 
 priv fn format_action(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
@@ -78,6 +83,12 @@ priv fn format_action(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeas
     ok
 }
 
+priv fn on_format_surface(app: Editor, bar: FormatBar, x: f64, y: f64) -> bool {
+    let targets: Vec<Box> = [displayed_popover(app.shell, 90, bar.rect)]
+    if app.shell.format.rows { targets.push(displayed_popover(app.shell, 90, format_menu_rect(bar, app.bounds))) }
+    view_pick_index(targets, x, y).is_some()
+}
+
 priv fn format_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     if e.op == .Drag && app.shell.format.pressed.is_some() {
         let _ = track_controls(mut app, e.x, e.y, true)
@@ -93,8 +104,7 @@ priv fn format_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store,
     }
     if e.op != .MouseDown { return .None }
     let .Some(bar) = format_bar(app) else { return .None }
-    let menu = app.shell.format.rows && within(format_menu_rect(bar, app.bounds), e.x, e.y)
-    if !menu && !within(bar.rect, e.x, e.y) {
+    if !on_format_surface(app, bar, e.x, e.y) {
         app.shell.format.rows = false
         app.shell.format.anchor = .None
         return .None
@@ -106,16 +116,23 @@ priv fn format_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store,
 
 priv fn format_hit(app: Editor, x: f64, y: f64) -> Option<Part> {
     let .Some(bar) = format_bar(app) else { return .None }
-    if !within(bar.rect, x, y) && !(app.shell.format.rows && within(format_menu_rect(bar, app.bounds), x, y)) {
-        return .None
-    }
-    button_at(format_frame(app, bar), x, y)
+    if !on_format_surface(app, bar, x, y) { return .None }
+    let f = format_frame(app, bar)
+    let .Some(i) = action_at(f.parts, x, y) else { return .None }
+    .Some(f.parts[i].clone())
+}
+
+priv fn editor_controls(app: Editor) -> Option<ShellFrame> {
+    if format_bar(app) is .Some(bar) { return .Some(format_frame(app, bar)) }
+    page_frame(app)
 }
 
 priv fn interactive_frame(app: Editor) -> ShellFrame {
     let f = shell_frame(app.shell, app.width, app.height)
-    if format_bar(app) is .Some(bar) {
-        let tools = format_frame(app, bar)
+    if editor_controls(app) is .Some(tools) {
+        let before = f.hits.len()
+        for offset in tools.part_order { f.part_order.push(PartPlacement { before: before + offset.before, ..offset }) }
+        for hit in tools.hits { f.hits.push(hit.clone()) }
         for p in tools.parts { f.parts.push(p.clone()) }
     }
     f

@@ -60,19 +60,23 @@ priv fn shortcut_start(s: Shell, body: Box, reveal: bool) -> u64 {
     shortcut_begin(lines, body, cursor + 1)
 }
 
+priv fn shortcut_cells(lines: Vec<ShortcutLine>, body: Box, first: u64) -> Vec<Box> {
+    let end = shortcut_end(lines, body, first)
+    let sizes = Vec.new<ui.Sizing>()
+    for i in first..end { sizes.push(.Fixed(shortcut_line_height(lines[i]).to_f32())) }
+    shell_cells(body, true, sizes)
+}
+
 // Only a fully visible command can anchor a recorder. Scrolling never forces
 // the list back to the selected command.
 priv fn shortcut_anchor(s: Shell, body: Box, index: u64) -> Option<Box> {
     let lines = shortcut_lines(s)
     let first = std.num.min(s.key_panel.offset, shortcut_begin(lines, body, lines.len()))
-    let end = shortcut_end(lines, body, first)
-    let y = body.y
-    for i in first..end {
-        let h = shortcut_line_height(lines[i])
+    let cells = shortcut_cells(lines, body, first)
+    for i in first..first + cells.len() {
         if lines[i].pos is .Some(pos) && s.key_results[pos] == index {
-            return .Some(area(body.x, y, body.w, h))
+            return .Some(cells[i - first])
         }
-        y += h
     }
     .None
 }
@@ -126,8 +130,6 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64, righ
     if !draft && !active && !over_control(f, line) { return }
     let label = if draft { "초안" } else { "변경" }
     let bezel = inset_box(change, 2.0)
-    let face = deskui.button_face(f.style, .Secondary, contact(f, change), false)
-    draw_face(mut f, bezel, face)
-    caption(mut f, bezel, label, 11.0, BROWSE_SELECTED, false, true)
+    paint_button(mut f, bezel, label, .Secondary, false, true)
     part(mut f, Hit { rect: change, op: .ChangeShortcut, a: value_arg(index) }, "${row.title} 단축키 $label · $scope · $key", BUTTON, false, true)
 }

@@ -30,19 +30,10 @@ priv fn overlay_rect(s: Shell, width: f64, height: f64) -> Box {
 }
 
 priv fn popover_surface(mut f: ShellFrame, r: Box, default_radius: f64) {
+    f.lift = popover_offset(f.popovers, f.group, r)
     let surface = deskui.popover_metrics(f.style, f.dark)
     let radius = if f.style == .Desk { default_radius } else { surface.radius.to_f64() }
-    // Approximate the kit shadow with concentric Metal fills from outside in.
-    for i in 0..10 {
-        let spread = (10 - i).to_f64() * surface.blur.to_f64() * 0.0875
-        let box = inset_box(r, 0.0 - spread)
-        box.y += surface.offset.to_f64()
-        let opacity = (2 + i).to_f64() * surface.opacity.to_f64() / 65.0
-        f.draws.push(Draw { rect: box, color: SHADE, radius: radius + spread, opacity })
-    }
-    let edge = surface.edge.to_f64()
-    fill_shell(mut f, r, BORDER, radius)
-    fill_shell(mut f, inset_box(r, edge), POPOVER, radius - edge)
+    f.draws.push(Draw { rect: r, color: POPOVER, radius, widget: .Popover { group: f.group } })
 }
 
 priv fn dialog_button(mut f: ShellFrame, hit: Hit, label: str, raised: bool) {
@@ -64,6 +55,15 @@ priv fn font_button(mut f: ShellFrame, hit: Hit, label: str, enabled: bool) {
     part(mut f, hit, label, BUTTON, false, enabled)
 }
 
+priv fn picker_trigger(mut f: ShellFrame, hit: Hit, label: str, name: str, enabled: bool, placeholder: bool) {
+    let rect = hit.rect
+    let h = f.style.height(32.0).to_f64()
+    rect.y += (rect.h - h) * 0.5
+    rect.h = h
+    f.draws.push(Draw { rect, color: INK, text: label.clone(), widget: .Select { enabled, placeholder } })
+    part(mut f, Hit { rect, ..hit }, name, BUTTON, false, enabled)
+}
+
 priv fn font_detail(mut f: ShellFrame, s: Shell, r: Box) {
     detail_header(mut f, r, "편집기 글꼴")
     let x = r.x + 16.0
@@ -71,11 +71,7 @@ priv fn font_detail(mut f: ShellFrame, s: Shell, r: Box) {
     caption(mut f, area(x + 2.0, r.y + 55.0, 74.0, 18.0), "서체", 13.0, INK, false, false)
     caption(mut f, area(x + 2.0, r.y + 93.0, 74.0, 18.0), "본문 크기", 13.0, INK, false, false)
     let family = area(x + 80.0, r.y + 50.0, 180.0, 28.0)
-    let face = deskui.button_face(f.style, .Secondary, contact(f, family), false)
-    draw_face(mut f, family, face)
-    caption(mut f, area(family.x + 12.0, family.y + 1.0, family.w - 38.0, family.h), font, 13.0, INK, false, false)
-    part(mut f, Hit { rect: family, op: .ChooseFont, a: .FontPicker }, font, BUTTON, false, true)
-    symbol(mut f, area(x + 234.0, family.y, 22.0, 28.0), "chevron.up.chevron.down", 13.0, INK)
+    picker_trigger(mut f, Hit { rect: family, op: .ChooseFont, a: .FontPicker }, font, font, true, false)
     font_button(mut f, Hit { rect: area(x + 80.0, r.y + 87.0, 50.0, 30.0), op: .Setting, a: .SmallerText }, "−", s.font > 12.0)
     caption(mut f, area(x + 130.0, r.y + 93.0, 80.0, 18.0), "${s.font.to_u64()} pt", 13.0, INK, false, true)
     font_button(mut f, Hit { rect: area(x + 210.0, r.y + 87.0, 50.0, 30.0), op: .Setting, a: .LargerText }, "+", s.font < 24.0)

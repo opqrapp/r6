@@ -101,7 +101,7 @@ priv fn shortcut_popover(mut f: ShellFrame, s: Shell, r: Box, width: f64, height
     let mid = line.y + line.h * 0.5
     let top = std.f64.clamp(mid - h * 0.5, 8.0, height - 29.0 - h - 8.0)
     let box = area(x, top, w, h)
-    let surface = area(if left { x - 10.0 } else { x }, top, w + 10.0, h)
+    let surface = area(if left { x - 10.0 } else { x }, displayed_popover(s, f.group, box).y, w + 10.0, h)
     f.key_popup = .Some(surface)
     f.hits.push(Hit { rect: surface, op: .ShortcutOptions, b: .DismissShortcutMenu })
     let first = f.draws.len()

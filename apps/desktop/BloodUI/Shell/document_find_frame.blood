@@ -52,35 +52,40 @@ priv fn draw_document_find(mut f: ShellFrame, s: Shell, bounds: Box) {
     let first = f.draws.len()
     f.hits.push(document_find_hit_target(box, .Background))
     raised_surface(mut f, box, 7.0, POPOVER)
-    let left = box.x + 3.0
-    let right = box.x + box.w - 3.0
-    let y = box.y + if compact { 2.0 } else { 3.0 }
-    let row = if compact { 20.0 } else { 24.0 }
-    let toggle = document_find_hit_target(area(left, y, 22.0, row), .ToggleReplace)
-    let icon = if search.expanded { "chevron.down" } else { "chevron.right" }
-    pane_button(mut f, toggle, icon, if search.expanded { "바꾸기 접기" } else { "바꾸기 펼치기" }, 12.0, false)
+    let inner = Box { x: box.x + 3.0, w: box.w - 6.0, ..box }
+    let row = if compact { 20.0f32 } else { 24.0f32 }
+    let rows = shell_cells(inner, true, [
+        .Fixed(if compact { 2.0 } else { 3.0 }), .Fixed(row),
+        .Fixed(if search.expanded { 2.0 } else { 0.0 }), .Fixed(if search.expanded { row } else { 0.0 }),
+        .Fill
+    ])
     let count = if search.term.is_empty() { "" } else { "${search.ordinal} / ${search.total}" }
     let length = std.f64.clamp(count.len().to_f64() * 6.5 + 8.0, 48.0, 86.0)
-    let counter = area(right - 66.0 - length, y, length, row)
-    let term = area(left + 22.0, y, counter.x - left - 22.0, row)
-    document_find_field(mut f, s, term, search.term, false)
-    caption(mut f, counter, count, 11.0, SECONDARY, false, true)
-    let previous = document_find_hit_target(area(right - 66.0, y, 22.0, row), .Previous)
-    let next = document_find_hit_target(area(right - 44.0, y, 22.0, row), .Next)
-    let close = document_find_hit_target(area(right - 22.0, y, 22.0, row), .Close)
+    let controls = shell_cells(rows[1], false, [
+        .Fixed(22.0), .Fill, .Fixed(length.to_f32()), .Fixed(22.0), .Fixed(22.0), .Fixed(22.0)
+    ])
+    let toggle = document_find_hit_target(controls[0], .ToggleReplace)
+    let icon = if search.expanded { "chevron.down" } else { "chevron.right" }
+    pane_button(mut f, toggle, icon, if search.expanded { "바꾸기 접기" } else { "바꾸기 펼치기" }, 12.0, false)
+    document_find_field(mut f, s, controls[1], search.term, false)
+    caption(mut f, controls[2], count, 11.0, SECONDARY, false, true)
+    let previous = document_find_hit_target(controls[3], .Previous)
+    let next = document_find_hit_target(controls[4], .Next)
+    let close = document_find_hit_target(controls[5], .Close)
     pane_button(mut f, previous, "arrow.up", "이전 찾기", 13.0, false)
     pane_button(mut f, next, "arrow.down", "다음 찾기", 13.0, false)
     pane_button(mut f, close, "xmark", "찾기 닫기", 11.0, false)
     if search.expanded {
-        let input = area(term.x, y + row + 2.0, right - 70.0 - term.x, row)
-        document_find_field(mut f, s, input, search.replacement, true)
-        let apply = document_find_hit_target(area(right - 66.0, input.y, 66.0, row), .ReplaceOne)
+        let replace = shell_cells(rows[3], false, [.Fixed(22.0), .Fill, .Fixed(4.0), .Fixed(66.0)])
+        document_find_field(mut f, s, replace[1], search.replacement, true)
+        let apply = document_find_hit_target(replace[3], .ReplaceOne)
         let title = if search.replacement.is_empty() { "일치 삭제" } else { "바꾸기" }
         let enabled = search.writable && search.ordinal != 0
         font_button(mut f, apply, title, enabled)
     }
     let status_h = if compact { 14.0 } else { 16.0 }
-    let status = area(left + 1.0, box.y + box.h - status_h - 2.0, right - left - 2.0, status_h)
+    let footer = rows[4]
+    let status = area(footer.x + 1.0, footer.y + footer.h - status_h - 2.0, footer.w - 2.0, status_h)
     if search.notice.is_empty() {
         caption(mut f, status, search.scope, 11.0, SECONDARY, false, false)
     } else if search.scope.is_empty() {

@@ -23,7 +23,7 @@ priv fn overlay_style(theme: Theme) -> ui.Style {
     ui.Style { enter_dy: -3.0, transition: .Curve(motion.LEAD.enter), ..base }
 }
 
-fn floating_style(theme: Theme, p: Palette) -> ui.Style {
+pub fn floating_style(theme: Theme, p: Palette) -> ui.Style {
     if theme.is_mac() {
         let alpha = if theme.is_dark() { 0.95 } else { 0.88 }
         let solid = theme.reduce_transparency()

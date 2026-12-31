@@ -147,7 +147,7 @@ priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
     let start = f.draws.len()
     let panel = area(x, y, w, h)
     popover_surface(mut f, panel, 10.0)
-    f.hits.push(Hit { rect: panel, op: .ImageField, a: .Field(s.field) })
+    f.hits.push(Hit { rect: Box { y: panel.y + f.lift, ..panel }, op: .ImageField, a: .Field(s.field) })
     let ops: Vec<CommandOp> = [.ImageDescription, .ImageWidth, .ImageCaption]
     let labels: Vec<str> = ["표시 이름", "너비", "설명"]
     for i in 0..3 {

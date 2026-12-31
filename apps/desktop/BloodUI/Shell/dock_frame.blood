@@ -44,9 +44,11 @@ priv fn dock_symbol(mode: u64) -> str {
 }
 
 priv fn dock_rail(mut f: ShellFrame, s: Shell, icons: Vec<u64>, x: f64, y: f64) {
+    let bounds = area(x, y, 30.0 * icons.len().to_f64(), 28.0)
+    let cells = shell_cells(bounds, false, Vec.filled<ui.Sizing>(icons.len(), .Fixed(30.0)))
     for i in 0..icons.len() {
         let mode = icons[i]
-        let rect = area(x + 30.0 * i.to_f64(), y, 30.0, 28.0)
+        let rect = cells[i]
         let selected = if f.gallery { tool_visible(s, mode) } else { tool_rect(f, mode).is_some() }
         rail_button(mut f, rect, s, mode, dock_symbol(mode), selected)
     }
@@ -215,24 +217,31 @@ priv fn stack_bounds(body: Box, left: bool) -> Box {
     Box { y: 0.0, h: body.y + body.h, ..body }
 }
 
-priv fn stack_layout(s: Shell, width: f64, body: Box, other: bool) -> Vec<Hit> {
-    let (main, second) = dock_widths(s, width)
-    let w = if other { second } else { main }
-    if w == 0.0 { return [] }
-    let left = s.left != other
-    let x = if left { 0.0 } else { width - w }
-    let bounds = stack_bounds(body, left)
+priv struct PlacedToolStack {
+    tools: Vec<Hit> = []
+    grips: Vec<Box> = []
+}
+
+priv fn stack_layout(s: Shell, window: ShellLayout, other: bool) -> PlacedToolStack {
+    let bounds = if other { window.other } else { window.main }
+    if bounds.w == 0.0 { return PlacedToolStack {} }
     let parts = shown_tools(s, other)
     if stack_minimum(parts, bounds) > bounds.h {
         parts = [ToolPart { mode: stack_mode(s, other) }]
     }
     let heights = stack_heights(parts, bounds)
-    let y = bounds.y
-    let layout = Vec.new<Hit>()
+    let sizes = Vec.new<ui.Sizing>()
     for i in 0..parts.len() {
-        let rect = area(x, y, w, heights[i])
-        layout.push(Hit { rect, op: .Idle, a: value_arg(parts[i].mode), b: value_arg(flag(other)) })
-        y += rect.h + 7.0
+        if i > 0 { sizes.push(.Fixed(7.0)) }
+        if i + 1 == parts.len() { sizes.push(.Fill) }
+        else { sizes.push(.Fixed(heights[i].to_f32())) }
+    }
+    let cells = shell_cells(bounds, true, sizes)
+    let layout = PlacedToolStack {}
+    for i in 0..parts.len() {
+        let rect = cells[i * 2]
+        if i + 1 < parts.len() { layout.grips.push(cells[i * 2 + 1]) }
+        layout.tools.push(Hit { rect, op: .Idle, a: value_arg(parts[i].mode), b: value_arg(flag(other)) })
     }
     layout
 }
@@ -241,15 +250,15 @@ priv fn shortcut_panel_rect(s: Shell, width: f64, height: f64) -> Box {
     let empty = area(0.0, 0.0, 0.0, 0.0)
     if width < 490.0 || height < 300.0 || s.file || s.gallery.active || !tool_visible(s, SHORTCUT_TOOL) { return empty }
     let other = s.dock.other.icons.contains(SHORTCUT_TOOL)
-    let layout = stack_layout(s, width, pane_bounds(s, width, height), other)
-    for item in layout { if arg_value(item.a) == SHORTCUT_TOOL { return item.rect } }
+    let layout = stack_layout(s, shell_layout(s, width, height), other)
+    for item in layout.tools { if arg_value(item.a) == SHORTCUT_TOOL { return item.rect } }
     empty
 }
 
-priv fn draw_stack(mut f: ShellFrame, s: Shell, layout: Vec<Hit>, body: Box, other: bool) {
+priv fn draw_stack(mut f: ShellFrame, s: Shell, stack: PlacedToolStack, bounds: Box, other: bool) {
+    let layout: view Vec<Hit> = stack.tools
     if layout.is_empty() { return }
     let left = s.left != other
-    let bounds = stack_bounds(body, left)
     let x = layout[0].rect.x
     let w = layout[0].rect.w
     for i in 0..layout.len() {
@@ -261,8 +270,8 @@ priv fn draw_stack(mut f: ShellFrame, s: Shell, layout: Vec<Hit>, body: Box, oth
         if mode == SHORTCUT_TOOL { draw_shortcut_panel(mut f, s, rect) }
         else { draw_sidebar(mut f, s, rect, mode) }
         if i + 1 == layout.len() { continue }
-        let y = rect.y + rect.h
-        let grip = area(x, y, w, 7.0)
+        let grip = stack.grips[i]
+        let y = grip.y
         fill_shell(mut f, grip, BROWSE_SIDE, 0.0)
         fill_shell(mut f, area(x, y + 3.0, w, 1.0), BROWSE_LINE, 0.0)
         fill_shell(mut f, area(x + w * 0.5 - 14.0, y + 2.0, 28.0, 3.0), MUTED, 1.5)

@@ -1,10 +1,13 @@
 namespace outline
 
+priv const LOGIN_CONTROLS: u64 = 95
+
 priv fn entry_frame(app: Editor) -> ShellFrame {
     if app.login is .Some(prompt) { return login_frame(app, prompt) }
     let x = app.width * 0.5
     let y = app.height * 0.5
     let f = control_frame(app.shell)
+    f.group = LOGIN_CONTROLS
     fill_shell(mut f, area(0.0, 0.0, app.width, app.height), MATERIAL, 0.0)
     symbol(mut f, area(x - 32.0, y - 138.0, 64.0, 60.0), "square.stack.3d.up", 52.0, ACCENT)
     caption(mut f, area(0.0, y - 72.0, app.width, 40.0), "닷빔", 26.0, INK, true, true)
@@ -101,6 +104,7 @@ priv fn login_options(mut f: ShellFrame, p: LoginPrompt, x: f64, y: f64, confirm
 
 priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
     let f = control_frame(app.shell)
+    f.group = LOGIN_CONTROLS
     let x = app.width * 0.5
     let y = (app.height - 262.0) * 0.5
     fill_shell(mut f, area(0.0, 0.0, app.width, app.height), FOOTER, 0.0)
@@ -108,12 +112,10 @@ priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
     let picker = p.server == CHANNEL_BETA || p.server == CHANNEL_PROD
     if picker {
         let r = area(x - 60.0, y + 76.0, 120.0, 24.0)
-        let face = deskui.button_face(f.style, .Secondary, contact(f, r), false)
-        draw_face(mut f, r, face)
-        symbol(mut f, area(x + 37.0, r.y, 18.0, 24.0), "chevron.up.chevron.down", 12.0, SECONDARY)
-        part(mut f, Hit { rect: r, op: .LoginMenu }, "계정 및 동기화 서버", BUTTON, false, !p.busy)
+        picker_trigger(mut f, Hit { rect: r, op: .LoginMenu }, p.subtitle, "계정 및 동기화 서버", !p.busy, false)
+    } else {
+        caption(mut f, area(x - 177.5, y + 77.0, 355.0, 16.0), p.subtitle, 13.0, SECONDARY, false, true)
     }
-    caption(mut f, area(x - 177.5, y + 77.0, 355.0, 16.0), p.subtitle, 13.0, SECONDARY, false, true)
     let offset = if picker { 4.0 } else { 0.0 }
     login_button(mut f, p, area(x - 94.0, y + 117.0 + offset, 188.0, 44.0))
     let top = y + 176.0 + offset
@@ -128,7 +130,9 @@ priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
         caption(mut f, line, p.feedback[i], 12.0, SECONDARY, false, true)
     }
     if picker && !p.busy && app.login_menu > 0 {
+        let first = f.draws.len()
         login_options(mut f, p, x, y, app.login_menu == 2)
+        for i in first..f.draws.len() { f.draws[i].floating = true }
     }
     f
 }
@@ -152,12 +156,9 @@ priv fn login_action(mut app: Editor, op: CommandOp) -> bool needs { Store } {
     false
 }
 
-priv fn login_event(mut app: Editor, e: Event) -> bool needs { Store } {
+priv fn login_event(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    if button_event(mut app, e, true) is .Some(result) { return result }
     if e.op == .Cancel { return login_action(mut app, .Cancel) }
     if e.op == .Newline && !app.waiting { return login_action(mut app, .Submit) }
-    if e.op != .MouseDown { return false }
-    let .Some(hit) = shell_hit(entry_frame(app), e.x, e.y) else {
-        return login_action(mut app, .Dismiss)
-    }
-    login_action(mut app, hit.op)
+    e.op == .MouseDown && login_action(mut app, .Dismiss)
 }

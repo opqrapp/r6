@@ -53,7 +53,7 @@ priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, r: Box, cente
     let plate = area(r.x + 2.0, center - 14.0, r.w - 4.0, 28.0)
     let state: deskui.TabState = if !current { .Unselected } else if p.id == s.active { .Active } else { .Inactive }
     let tab_face = deskui.tab_face(f.style, state, contact(f, r))
-    draw_face(mut f, plate, tab_face)
+    if !current || f.style != .MacOS { draw_face(mut f, plate, tab_face) }
     let name = pane_tab_name(s, tab.document, f.name_counts)
     if tab.id == 0 && s.find.peek is .Some(peek) { name = peek.title.clone() }
     let op: CommandOp = if tab.id == 0 { .Submit } else { .SelectTab }
@@ -78,15 +78,28 @@ priv fn pane_tabs(mut f: ShellFrame, s: Shell, p: Pane, strip: Box) {
         fill_shell(mut f, area(strip.x, strip.y + strip.h - 1.0, strip.w, 1.0), BORDER, 0.0)
     }
     f.strips.push(Hit { rect: strip, op: .Idle, a: value_arg(p.id) })
-    let x = strip.x + 4.0
+    let bounds = area(strip.x + 4.0, strip.y + 3.0, strip.w - 4.0, strip.h - 3.0)
+    let cells = shell_cells(bounds, false, Vec.filled<ui.Sizing>(range.count, .Fixed(range.width.to_f32())))
+    if f.style == .MacOS && range.width > 4.0 {
+        for i in 0..range.count {
+            let tab = p.tabs[range.first + i]
+            if tab.id != p.tab { continue }
+            let group = ui.Id.root().child("tabs").index(flag(f.gallery)).index(p.id).bits
+            let track = area(bounds.x + 2.0, center - 14.0, range.width * range.count.to_f64() - 4.0, 28.0)
+            let opacity = if s.pane_hint is .Some(hint) && hint.drag == tab.id { 0.65 }
+                          else if p.id == s.active { 1.0 } else { 0.72 }
+            f.draws.push(Draw { rect: track, color: ACTIVE_TAB, opacity,
+                                widget: .Indicator { group, count: range.count, selected: i, gap: 4.0 } })
+            break
+        }
+    }
     for i in range.first..range.first + range.count {
-        let r = area(x, strip.y + 3.0, range.width, strip.h - 3.0)
+        let r = cells[i - range.first]
         let first = f.draws.len()
         tab_header(mut f, s, p, p.tabs[i], r, center)
         if s.pane_hint is .Some(hint) && hint.drag == p.tabs[i].id {
             for j in first..f.draws.len() { f.draws[j].opacity *= 0.65 }
         }
-        x += range.width
     }
     tab_buttons(mut f, p.id, strip)
 }

@@ -13,19 +13,22 @@ priv fn badge_colors(p: Palette, tone: ui.kit.BadgeTone) -> (ui.Color, ui.Color)
 
 priv fn chip<Msg>(
     mut v: ui.View<Msg>, key: str, label: str, visible: str, bg: ui.Color, fg: ui.Color, figma: bool,
+    fill: bool = false,
 ) {
     let style = v.style(ui.Style {
         bg: .Some(bg)
         corners: if figma { .Rounded } else { .Capsule }
         radius: if figma { FIGMA_BADGE_RADIUS } else { 0.0 }
-        pad: if figma { ui.Insets.xy(6.0, 2.0) } else { ui.Insets.xy(SPACE_SM, SPACE_XS) }
+        pad: if fill { ui.Insets {} } else if figma { ui.Insets.xy(6.0, 2.0) } else { ui.Insets.xy(SPACE_SM, SPACE_XS) }
     })
-    v.row(key, ui.Box { style, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+    let extent: ui.Sizing = if fill { .Fill } else { .Hug }
+    v.row(key, ui.Box { style, w: extent, h: extent, align: .Center }) { mut v =>
         let text = v.style(ui.Style {
-            font: ui.Font.sized(TYPE_CAPTION, ui.FACE_MEDIUM)
+            font: if fill { ui.Font.aligned(10.0, ui.FACE_MEDIUM, .Center) } else { ui.Font.sized(TYPE_CAPTION, ui.FACE_MEDIUM) }
             color: .Some(fg)
         })
-        v.text("label", visible, text)
+        if fill { v.text_box("label", visible, extent, extent, text) }
+        else { v.text("label", visible, text) }
         v.describe_label(label)
     }
 }
@@ -35,8 +38,8 @@ pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: ui.kit.BadgeT
     chip(mut v, key, label, label, bg, fg, theme.is_figma())
 }
 
-pub fn count_badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: u64, theme: Theme) {
+pub fn count_badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: u64, theme: Theme, fill: bool = false) {
     if count == 0 { return }
     let p = theme.palette()
-    chip(mut v, key, "$label $count", count_text(count), p.accent, p.on_accent, theme.is_figma())
+    chip(mut v, key, "$label $count", count_text(count), p.accent, p.on_accent, theme.is_figma(), fill)
 }

@@ -31,11 +31,11 @@ priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x
     if x < 0.0 || x >= width || y < 0.0 || y >= height { return .None }
     if y >= height - 28.0 { return .Some(rail_drop(s, width, height, mode, x)) }
     let left = x < width * 0.5
-    let body = stack_bounds(pane_bounds(s, width, height), left)
-    if y < body.y { return .None }
+    let window = shell_layout(s, width, height)
     let other = left != s.left
-    let (main, second) = dock_widths(s, width)
-    let w = if other { second } else { main }
+    let body = if other { window.other } else { window.main }
+    if y < body.y { return .None }
+    let w = body.w
     if left && x >= std.f64.max(w, 56.0) { return .None }
     if !left && width - x > std.f64.max(w, 56.0) { return .None }
     for part in f.tools {
@@ -193,7 +193,7 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     if e.op != .Scroll && e.op != .MouseDown { return .None }
     let y = if e.op == .Scroll { e.b.to_f64() } else { e.y }
     let body = pane_bounds(app.shell, app.width, app.height)
-    if within(body, e.x, y) && e.x >= body.x + 4.0 && e.x < body.x + body.w - 4.0 {
+    if view_contains(area(body.x + 4.0, body.y, body.w - 8.0, body.h), e.x, y) {
         if e.op == .MouseDown {
             app.shell.files.focused = false
             app.shell.files.locate = 0
@@ -203,9 +203,9 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     }
     let f = shell_frame(app.shell, app.width, app.height)
     if e.op == .Scroll {
-        for item in f.tools {
+        if raw_hit_at(f.tools, e.x, y) is .Some(item) {
             let mode = arg_value(item.a)
-            if !is_dock_tool(mode) || !within(item.rect, e.x, y) { continue }
+            if !is_dock_tool(mode) { return .None }
             if dock_tool(mode) == .Shortcuts { return .None }
             if mode == 3 && !app.shell.find.history {
                 return .Some(wheel_find(mut app, e, item.rect))
@@ -243,9 +243,9 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
         return .Some(true)
     }
     if h.op == .Sidebar && h.b != .ToggleTool { return .Some(invoke(mut app, h.op, h.a, h.b, "")) }
-    for item in f.tools {
+    if raw_hit_at(f.tools, e.x, y) is .Some(item) {
         let mode = arg_value(item.a)
-        if (mode == 4 || mode == 5) && within(item.rect, e.x, y) && app.shell.sidebar != mode {
+        if (mode == 4 || mode == 5) && app.shell.sidebar != mode {
             if has_prompt_bar(app.shell) || !finish_active(mut app) { return .Some(false) }
             blur_field(mut app.shell)
             focus_tool(mut app.shell, mode)

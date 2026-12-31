@@ -110,6 +110,12 @@ pub fn render_tab_thumbnail(h: u64, tab: u64, canvas: u64) -> bool needs { Surfa
     std.hot.try_with_box<Editor, bool>(h) { app =>
         if !app.ready || app.locked || app.switching || app.shell.file { return false }
         let draws = tab_thumbnail(app, tab)
-        !draws.is_empty() && paint_commands(app, canvas, draws, [], 272.0, thumbnail_height(app))
+        if draws.is_empty() { return false }
+        let height = thumbnail_height(app)
+        let scene = ui.Scene.open<u64>(32, 272.0, height.to_f32())
+        let content = prepare_content(app.shell, move draws, [])
+        step_desktop(mut scene, mut content, ControlPointer {}, 272.0, height, 0, .Instant)
+        let positions = Vec.new<PopoverPosition>()
+        submit_desktop(canvas, scene.slab, content, app.shell.family, mut positions)
     } ?? false
 }

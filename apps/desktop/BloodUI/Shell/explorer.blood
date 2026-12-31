@@ -152,36 +152,41 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
     }
     let end = list_page_end(order, start, available)
     let count = end - start
-    let y = r.y + padding
-    let x = r.x
-    let w = r.w
-    if editing && (at == order.len() || count == 0) {
-        inline_name(mut f, s, x, y, w)
-        y += height
-    } else if total == 0 {
-        if mode == 2 {
-            side_hint(mut f, r, "즐겨찾기가 없습니다")
-        } else { side_hint(mut f, r, space_tree_hint(s)) }
+    let leading_draft = editing && (at == total || count == 0)
+    if total == 0 && !leading_draft {
+        if mode == 2 { side_hint(mut f, r, "즐겨찾기가 없습니다") }
+        else { side_hint(mut f, r, space_tree_hint(s)) }
         return
     }
+    let sizes: Vec<ui.Sizing> = [.Fixed(padding.to_f32())]
+    if leading_draft { sizes.push(.Fixed(height.to_f32())) }
+    for i in start..end {
+        let gap = if i == start { 0.0 } else { space_gap(order[i]) }
+        let row = if replace && i == at { 0.0 } else { order[i].height }
+        let draft = if editing && i == at { height } else { 0.0 }
+        sizes.push(.Fixed((gap + row + draft).to_f32()))
+    }
+    let cells = shell_cells(r, true, sizes)
+    if leading_draft { inline_name(mut f, s, r.x, cells[1].y, r.w) }
+    let first = 1 + flag(leading_draft)
     let parent = displayed_collection(s)
     for i in start..end {
         let item = order[i]
-        if i != start { y += space_gap(item) }
-        if i != at || s.field != .Rename {
-            let rect = area(x, y, w, item.height)
+        let cell = cells[first + (i - start)]
+        if i != at || !replace {
+            let gap = if i == start { 0.0 } else { space_gap(item) }
+            let rect = area(cell.x, cell.y + gap, cell.w, item.height)
             if mode == 1 { space_row(mut f, s, item, rect, parent) }
             else { favorite_entry(mut f, s, item, rect) }
-            y += item.height
         }
         if editing && i == at {
-            let depth = if s.field == .Rename { item.depth } else { item.depth + 1 }
-            let indent = if mode == 1 { PANEL_INSET + collection_indent(depth, w) } else { 0.0 }
-            if s.field == .Rename {
-                fill_shell(mut f, tree_surface(area(x, y, w, COLLECTION_ROW_HEIGHT)), BROWSE_PICK, 5.0)
+            let depth = if replace { item.depth } else { item.depth + 1 }
+            let indent = if mode == 1 { PANEL_INSET + collection_indent(depth, cell.w) } else { 0.0 }
+            let y = cell.y + cell.h - height
+            if replace {
+                fill_shell(mut f, tree_surface(area(cell.x, y, cell.w, COLLECTION_ROW_HEIGHT)), BROWSE_PICK, 5.0)
             }
-            inline_name(mut f, s, x + indent, y, w - indent)
-            y += height
+            inline_name(mut f, s, cell.x + indent, y, cell.w - indent)
         }
     }
     side_scrollbar(mut f, r, total, count, start)

@@ -1,0 +1,65 @@
+namespace outline
+
+test "a mirrored workspace shares the editor, rail and dock divider positions" {
+    let s = shell_fixture()
+    s.left = false
+    assert place_tool(mut s, 2, false, 1, true)
+    assert place_tool(mut s, 6, true, 0, false)
+    let window = shell_layout(s, 1300.0, 800.0)
+    assert window.other.x == 0.0 && window.other.y == TITLE_BAR_HEIGHT
+    assert window.body.x == window.other.w && window.main.y == 0.0
+    assert window.main.x == window.body.x + window.body.w
+    assert window.main.x + window.main.w == 1300.0
+    assert window.rail.y == 771.0 && window.body.y + window.body.h == window.rail.y
+    let stack = stack_layout(s, window, false)
+    assert stack.tools.len() == 2 && stack.grips.len() == 1
+    let grip = stack.grips[0]
+    assert grip.y == stack.tools[0].rect.h && grip.y + grip.h == stack.tools[1].rect.y
+    let f = shell_frame(s, 1300.0, 800.0)
+    assert f.panes.len() == 1 && f.panes[0].rect.x == window.body.x && f.panes[0].rect.w == window.body.w
+    let .Some(hit) = shell_hit(f, grip.x + 16.0, grip.y + 3.0) else { assert false; return }
+    assert hit.op == .DockDivider && hit.rect.y == grip.y && hit.rect.h == grip.h
+}
+
+test "nested view splits preserve the focused pane and divider targets after collapse" {
+    let s = shell_fixture()
+    assert split_pane(mut s, .Right)
+    assert split_pane(mut s, .Down)
+    let root = s.root
+    assert resize_split(mut s, root, 1)
+    let narrow = shell_frame(s, 500.0, 400.0)
+    assert narrow.panes.len() == 1 && narrow.panes[0].id == s.active
+    let f = shell_frame(s, 1400.0, 820.0)
+    let body = pane_bounds(s, 1400.0, 820.0)
+    assert f.panes.len() == 3 && f.panes[0].rect.w == 260.0
+    let x = body.x + 260.0
+    assert f.panes[1].rect.x == x + 5.0 && f.panes[2].rect.x == x + 5.0
+    let .Some(row) = shell_hit(f, x + 2.5, body.y + 80.0) else { assert false; return }
+    assert row.op == .ResizeSplit && row.a == value_arg(s.root) && row.b == .Right
+    let y = f.panes[1].rect.y + f.panes[1].rect.h
+    let .Some(col) = shell_hit(f, x + 60.0, y + 2.5) else { assert false; return }
+    assert col.op == .ResizeSplit && col.b == .Down && col.rect.y == y
+    assert f.panes[2].rect.y + f.panes[2].rect.h == body.y + body.h
+}
+
+test "narrow columns keep the focused dock and exclude clipped settings rows" {
+    let s = shell_fixture()
+    assert place_tool(mut s, 6, true, 0, false)
+    for left in [true, false] {
+        s.left = left
+        let window = shell_layout(s, 490.0, 300.0)
+        assert window.main.w == 0.0 && window.body.w == 320.0 && window.other.w == 170.0
+        assert window.other.x == if left { 320.0 } else { 0.0 }
+        assert window.body.x == if left { 0.0 } else { 170.0 }
+        let frame = shell_frame(s, 490.0, 300.0)
+        assert frame.tools.len() == 1 && frame.tools[0].a == .Value(6)
+        let x = window.other.x + 32.0
+        let start = window.other.y + panel_header_height(window.other.y)
+        let count = std.f64.floor((window.rail.y - start) / PANEL_ROW_HEIGHT)
+        let end = start + count * PANEL_ROW_HEIGHT
+        assert shell_hit(frame, x, end - 1.0).is_some()
+        assert shell_hit(frame, x, end).is_none()
+        let wide = shell_layout(s, 680.0, 300.0)
+        assert wide.main.w == 180.0 && wide.other.w == 180.0 && wide.body.w == 320.0
+    }
+}

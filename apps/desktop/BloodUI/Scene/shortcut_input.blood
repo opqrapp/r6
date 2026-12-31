@@ -23,8 +23,8 @@ priv fn search_panel_visible(app: Editor) -> bool {
     let s: view Shell = app.shell
     let search = sidebar_tool(.Search)
     if !tool_visible(s, search) { return false }
-    let body = pane_bounds(s, app.width, app.height)
-    for item in stack_layout(s, app.width, body, s.dock.other.icons.contains(search)) {
+    let layout = shell_layout(s, app.width, app.height)
+    for item in stack_layout(s, layout, s.dock.other.icons.contains(search)).tools {
         if item.a == .Value(search) { return true }
     }
     false

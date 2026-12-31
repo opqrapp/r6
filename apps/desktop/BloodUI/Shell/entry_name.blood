@@ -101,7 +101,7 @@ priv fn draw_document_rename(mut f: ShellFrame, s: Shell, width: f64, height: f6
     let y = anchor.y + anchor.h + 2.0
     if y + h > height - 8.0 { y = std.f64.max(8.0, anchor.y - h - 2.0) }
     let box = area(x, y, w, h)
-    f.rename_box = .Some(box)
+    f.rename_box = .Some(displayed_popover(s, 4, box))
     f.parts.clear()
     f.hits.clear()
     f.group = 4

@@ -42,10 +42,8 @@ priv fn reveal_parent(mut s: Shell, id: u64) {
 }
 
 priv fn explorer_at(frame: ShellFrame, x: f64, y: f64) -> u64 {
-    for item in frame.entries {
-        if within(item.rect, x, y) { return arg_value(item.a) }
-    }
-    0
+    let .Some(item) = raw_hit_at(frame.entries, x, y) else { return 0 }
+    arg_value(item.a)
 }
 
 priv fn transfer_allowed(s: Shell, id: u64) -> bool {

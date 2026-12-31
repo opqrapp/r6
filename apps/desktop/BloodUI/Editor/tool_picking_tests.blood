@@ -1,0 +1,58 @@
+namespace outline
+
+test "editor View picking keeps signed fragment coordinates and resolves overlapping half-open targets" {
+    let y = 100000000.25
+    let bounds: Vec<Box> = [area(-9.5, y, 20.0, 30.0), area(2.5, y, 0.0, 20.0), area(2.5, y, 8.0, 12.0)]
+    assert view_pick_index(bounds, -9.5, y) == .Some(0)
+    assert view_pick_index(bounds, 2.5, y) == .Some(2)
+    assert view_pick_index(bounds, 2.5, y + 12.0) == .Some(0)
+    assert view_pick_index(bounds, 10.5, y).is_none()
+    assert view_pick_index([], 0.0, 0.0).is_none()
+}
+
+test "image toolbar View cells preserve padding, action boundaries and read-only overflow" {
+    provide { GlyphMeasure } {
+        let app = image_test_editor()
+        app.focused = true
+        assert select_input(mut app.docs[1].input, Span { start: 3, len: 1 })
+        let assert .Some(tools) = image_tools(app)
+        let bar = tools.toolbar
+        assert image_tool_at(tools, bar.x + 1.0, bar.y).is_none()
+        assert image_tool_at(tools, bar.x + 2.0, bar.y) == .Some(.Open)
+        assert image_tool_at(tools, bar.x + 30.0, bar.y) == .Some(.Caption)
+        assert image_tool_at(tools, bar.x + 58.0, bar.y) == .Some(.Menu)
+        assert image_tool_at(tools, bar.x + 86.0, bar.y).is_none()
+        assert image_tool_at(tools, bar.x + 58.0, bar.y + bar.h).is_none()
+        let draws = Vec.new<Draw>()
+        draw_image_tools(mut draws, app)
+        for draw in draws {
+            if draw.symbol.is_empty() { continue }
+            let r = draw.rect
+            let assert .Some(tool) = image_tool_at(tools, r.x + r.w * 0.5, r.y + r.h * 0.5)
+            if draw.symbol == "captions.bubble" { assert tool == .Caption }
+            if draw.symbol == "ellipsis" { assert tool == .Menu }
+        }
+        app.writable = false
+        let assert .Some(readonly) = image_tools(app)
+        assert image_tool_at(readonly, readonly.toolbar.x + 30.0, readonly.toolbar.y) == .Some(.Menu)
+        assert image_tool_cells(area(0.0, 0.0, 0.0, 28.0), 1).is_empty()
+    }
+}
+
+test "code header View picks the visible language and copy cells without activating hidden commands" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [Row { id: 1, depth: 0, text: "value", style: CODE_STYLE }], caret_at(0), [])
+        let layout = empty_layout()
+        layout_input(mut layout, doc.input, 500.0, 18.0)
+        let line: view Fragment = layout.lines[0]
+        let header = code_header_tools(line, line.y, 500.0)
+        let lang = header.language
+        let copy = header.copy
+        assert lang.w > 0.0 && copy.w == 26.0
+        assert code_tool_at(line, 500.0, lang.x, lang.y, true) == .Some(.Language)
+        assert code_tool_at(line, 500.0, lang.x, lang.y, false).is_none()
+        assert code_tool_at(line, 500.0, copy.x, copy.y, false) == .Some(.Copy)
+        assert code_tool_at(line, 500.0, copy.x + copy.w, copy.y, true).is_none()
+        assert code_tool_at(line, 30.0, lang.x, lang.y, true).is_none()
+    }
+}

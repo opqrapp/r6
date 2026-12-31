@@ -66,9 +66,10 @@ priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
     let count = std.num.min(rows.len(), std.f64.floor(r.h / PANEL_ROW_HEIGHT).to_u64())
     f.panel_limits[6] = rows.len() - count
     let start = std.num.min(dock_offset(s, 6), f.panel_limits[6])
+    let cells = shell_rows(r, count, PANEL_ROW_HEIGHT)
     for i in start..start + count {
         let row: view PanelRow = rows[i]
-        let rect = area(r.x, r.y + (i - start).to_f64() * PANEL_ROW_HEIGHT, r.w, PANEL_ROW_HEIGHT)
+        let rect = cells[i - start]
         document_card(mut f, rect, false, false)
         if ui_style(row.a) is .Some(style) {
             let hit = Hit { rect, op: row.op, a: row.a }

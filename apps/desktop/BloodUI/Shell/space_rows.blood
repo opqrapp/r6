@@ -172,7 +172,7 @@ priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent
 priv fn space_drop(s: Shell, f: ShellFrame, x: f64, y: f64) -> Option<Hit> {
     let list = list_bounds(f, 1)?
     if !within(list, x, y) { return .None }
-    let hit = space_row_hit(shell_hit(f, x, y)?)
+    let hit = space_row_hit(raw_hit_at(f.hits, x, y)?)
     if hit.op == .NewCollection && arg_value(hit.a) == 0 { hit = Hit { rect: hit.rect, op: .SpaceHeader, a: value_arg(s.catalog.activeSpace) } }
     if !is_space_item_op(hit.op) { return .None }
     if arg_value(hit.a) == 0 && (hit.op != .SpaceHeader || !s.catalog.spaces.is_empty()) { return .None }

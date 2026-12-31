@@ -4,7 +4,9 @@ priv extern service Surface {
     fn glyph(canvas: u64, x: f64, y: f64, side: f64, rgb: u64, opacity: f64, floating: bool, name: [u8]) = "hg_os_symbol";
     fn begin(canvas: u64, width: f64, height: f64, family: [u8]) = "hg_os_begin";
     fn clip(canvas: u64, x: f64, y: f64, w: f64, h: f64) = "hg_os_clip";
+    fn quad(canvas: u64, instances: [ui.engine.QuadInst], floating: bool) = "hg_os_quad";
     fn fill(canvas: u64, x: f64, y: f64, w: f64, h: f64, radius: f64, rgb: u64, opacity: f64, body: bool, floating: bool) = "hg_os_fill";
+    fn label_width(canvas: u64, size: f64, face: u64, bytes: [u8]) -> f64 = "hg_os_label_width";
     fn text(canvas: u64, x: f64, y: f64, width: f64, size: f64, rgb: u64, opacity: f64, body: bool,
             center: bool, face: u64, floating: bool, bytes: [u8]) = "hg_os_text";
     fn image(canvas: u64, document: u64, key: u64, x: f64, y: f64, w: f64, h: f64, opacity: f64, floating: bool) = "hg_os_image";
@@ -18,6 +20,7 @@ priv fn scene_content(app: Editor) -> (Vec<Draw>, Vec<Part>) {
     }
     let frame = shell_frame(app.shell, app.width, app.height)
     let out = std.mem.take(mut frame.draws)
+    let shell_end = out.len()
     let show = scrollbars_shown(app)
     if frame.peek is .Some(rect) {
         if app.shell.find.peek is .Some(p) {
@@ -52,20 +55,27 @@ priv fn scene_content(app: Editor) -> (Vec<Draw>, Vec<Part>) {
                   origin_x(app), app.scroll, app.focused && !app.shell.controls.active && (app.active == 0 || body_focus), app.blink && app.docs[app.active].parked.is_none(), app.active == 0, show)
         if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
         if document_finding(app.shell) || app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) || (overlay_mode(app.shell) && app.active == 0) {
-            for i in first..out.len() { out[i].floating = true }
+            for i in first..out.len() {
+                out[i].floating = true
+                if app.active == 0 && !document_finding(app.shell) { out[i].popup_layer = .Field }
+            }
         }
     }
     draw_peers(mut out, app)
     draw_completion_fade(mut out, app)
     if app.active > 0 && body_focus { draw_editor_overlay(mut out, app) }
-    if format_bar(app) is .Some(bar) {
-        let tools = format_frame(app, bar)
+    for i in shell_end..out.len() {
+        if out[i].popup_layer != .Field { out[i].popup_layer = .Detached }
+    }
+    if editor_controls(app) is .Some(tools) {
         for draw in tools.draws { out.push(draw.clone()) }
         for part in tools.parts { frame.parts.push(part.clone()) }
     }
+    let detached = out.len()
     draw_pane_drop(mut out, app)
     draw_list_drag(mut out, app)
     draw_control_hint(mut out, app, frame.parts)
+    for i in detached..out.len() { out[i].popup_layer = .Detached }
     (move out, std.mem.take(mut frame.parts))
 }
 
@@ -74,24 +84,37 @@ priv fn scene_commands(app: Editor) -> Vec<Draw> {
     move commands
 }
 
-priv fn paint(app: Editor, canvas: u64) -> bool needs { Surface } {
-    let (commands, parts) = scene_content(app)
-    paint_commands(app, canvas, commands, parts, app.width, app.height)
+priv fn submit_desktop(canvas: u64, frame: ui.engine.Frame<u64>, content: DesktopContent,
+                       family: str, mut displayed: Vec<PopoverPosition>) -> bool needs { Surface } {
+    let layers = desktop_layers(content.commands, frame.v.decl)
+    Surface.begin(canvas, frame.v.vw.to_f64(), frame.v.vh.to_f64(), std.bytes.of_str(family))
+    let projection = PopupProjection {}
+    for i in 0..layers.len() {
+        let cmd: view Draw = content.commands[i]
+        let dy = layer_offset(mut projection, frame, layers[i], cmd)
+        submit_layer(canvas, frame, layers[i], cmd, content.colors, dy)
+    }
+    if !Surface.present(canvas) { return false }
+    displayed = std.mem.take(mut projection.positions)
+    true
 }
 
-priv fn paint_commands(app: Editor, canvas: u64, commands: Vec<Draw>, parts: Vec<Part>,
-                       width: f64, height: f64) -> bool needs { Surface } {
-    let colors = frame_colors(app.shell)
-    let frame = desktop_view(app.shell, commands, parts, width, height, colors)
-    Surface.begin(canvas, width, height, std.bytes.of_str(app.shell.family))
-    for i in 0..frame.layers.len() {
-        submit_layer(canvas, frame, frame.layers[i], commands[i], colors)
+priv fn paint(mut app: Editor, canvas: u64) -> bool needs { Surface } {
+    let (commands, parts) = scene_content(app)
+    let content = prepare_content(app.shell, move commands, move parts)
+    if app.motion.scenes.is_empty() {
+        let window = if app.window == 0 { 1u64 } else { app.window }
+        app.motion.scenes.push(ui.Scene.open_in<u64>(window, 128, app.width.to_f32(), app.height.to_f32()))
     }
-    Surface.present(canvas)
+    let now = std.u64.saturating_mul(app.motion.now, 1_000_000)
+    let system = deskui.SystemAppearance { reduce_motion: !app.motion.enabled }
+    let pref = if app.shell.motion { system.motion_preference() } else { ui.MotionPref.Instant }
+    step_desktop(mut app.motion.scenes[0], mut content, app.shell.pointer, app.width, app.height, now, pref)
+    submit_desktop(canvas, app.motion.scenes[0].slab, content, app.shell.family, mut app.shell.popovers)
 }
 
 @export("hg_render")
 pub fn editor_render(h: u64, canvas: u64) -> bool needs { Surface } {
     if canvas == 0 { return false }
-    std.hot.try_with_box<Editor, bool>(h) { app => paint(app, canvas) } ?? false
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app => paint(mut app, canvas) } ?? false
 }

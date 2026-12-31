@@ -1,0 +1,112 @@
+namespace outline
+
+priv fn picker_scene(s: Shell, workspace: bool) -> DesktopContent {
+    let f = control_frame(s)
+    let panel = area(20.0, 10.0, 336.0, 184.0)
+    if workspace { draw_workspace_form(mut f, s, panel) }
+    else { font_detail(mut f, s, panel) }
+    prepare_content(s, move f.draws, move f.parts)
+}
+
+test "font and organization pickers use the gallery trigger and keep its spring when the choice changes" {
+    let s = shell_fixture()
+    s.theme.style = .MacOS
+    s.workspace_form = workspace_form_fixture()
+    for workspace in [false, true] {
+        let scene = ui.Scene.open<u64>(64, 400.0, 220.0)
+        let content = picker_scene(s, workspace)
+        let op: CommandOp = if workspace { .WorkspaceOwner } else { .ChooseFont }
+        let index = for i in 0..content.commands.len() {
+            if content.commands[i].widget is .Select { break i }
+        } else { content.commands.len() }
+        assert index < content.commands.len()
+        let trigger = control_id(content.commands[index])
+        let r = content.commands[index].rect
+        let pointer = ControlPointer { x: r.x + r.w - 8.0, y: r.y + r.h * 0.5 }
+        let assert .Some(part) = action_at(content.parts, pointer.x, pointer.y)
+        assert content.parts[part].op == op && desktop_contact(content, pointer) == .Some((trigger, 0.0))
+        step_desktop(mut scene, mut content, pointer, 400.0, 220.0, 1_000_000_000, .Full)
+        let assert .Some(node) = scene.slab.shown.find(trigger)
+        let assert .Some(box) = scene.rect_of(trigger)
+        assert box.x == r.x.to_f32() && box.y == r.y.to_f32() && box.h == r.h.to_f32()
+        let idle = scene.slab.shown.style[node]
+        assert idle.gradient.is_some() && idle.shadow_blur == 2.5
+        pointer.down = true
+        step_desktop(mut scene, mut content, pointer, 400.0, 220.0, 1_010_000_000, .Full)
+        step_desktop(mut scene, mut content, pointer, 400.0, 220.0, 1_200_000_000, .Full)
+        assert scene.slab.shown.style[node].shadow_alpha == 0.0
+        if workspace { s.target = 83 } else { s.family = "서체 변경" }
+        let changed = picker_scene(s, workspace)
+        pointer.down = false
+        assert desktop_contact(changed, pointer) == .Some((trigger, 0.0))
+        step_desktop(mut scene, mut changed, pointer, 400.0, 220.0, 1_200_000_000, .Full)
+        step_desktop(mut scene, mut changed, pointer, 400.0, 220.0, 1_250_000_000, .Full)
+        let mid = scene.slab.shown.style[node]
+        assert mid.shadow_dy > 0.0 && mid.shadow_dy < idle.shadow_dy
+        step_desktop(mut scene, mut changed, pointer, 400.0, 220.0, 2_000_000_000, .Full)
+        assert scene.slab.shown.style[node].shadow_alpha == idle.shadow_alpha && !scene.wants_frame_now()
+    }
+}
+
+test "the visible top edge of a moving picker presses its spring" {
+    let s = shell_fixture()
+    s.theme.style = .MacOS
+    let panel = area(20.0, 10.0, 336.0, 184.0)
+    s.popovers.push(PopoverPosition { group: 1, rect: panel, dy: -3.0 })
+    let f = control_frame(s)
+    popover_surface(mut f, panel, 12.0)
+    let r = area(26.0, 28.0, 170.0, 26.0)
+    picker_trigger(mut f, Hit { rect: r, op: .ChooseFont, a: .FontPicker }, "서체", "서체", true, false)
+    let content = prepare_content(s, move f.draws, move f.parts)
+    let scene = ui.Scene.open<u64>(32, 400.0, 220.0)
+    let pointer = ControlPointer { x: r.x + 12.0, y: r.y - 2.0 }
+    step_desktop(mut scene, mut content, pointer, 400.0, 220.0, 1_000_000_000, .Full)
+    let assert .Some(node) = scene.slab.shown.find(control_id(content.commands[1]))
+    let idle = scene.slab.shown.style[node].shadow_alpha
+    pointer.down = true
+    step_desktop(mut scene, mut content, pointer, 400.0, 220.0, 1_010_000_000, .Full)
+    assert scene.slab.shown.style[node].shadow_alpha < idle
+}
+
+test "the login server picker opens on release inside and cancels if it becomes disabled" {
+    provide { Store, GlyphMeasure } {
+        let app = empty_editor()
+        app.width = 424.0
+        app.height = 262.0
+        app.shell.theme.style = .MacOS
+        let prompt = LoginPrompt { subtitle: "운영 서버", server: CHANNEL_PROD }
+        app.login = .Some(prompt.clone())
+        let down = Event { op: .MouseDown, a: 1, b: 0, c: u64.MAX, d: 0, x: 212.0, y: 86.0 }
+        let up = Event { op: .MouseUp, ..down }
+        assert login_event(mut app, down) && app.login_menu == 0
+        assert login_event(mut app, Event { x: 10.0, ..up }) && app.login_menu == 0
+        assert login_event(mut app, down)
+        app.login = .Some(LoginPrompt { busy: true, ..prompt.clone() })
+        assert login_event(mut app, up) && app.login_menu == 0
+        app.login = .Some(prompt.clone())
+        assert login_event(mut app, down) && app.login_menu == 0
+        assert login_event(mut app, up) && app.login_menu == 1
+    }
+}
+
+test "a fixed workspace organization has no clickable trigger in any theme" {
+    let s = shell_fixture()
+    s.workspace_form = workspace_form_fixture()
+    let _ = s.workspace_form.owners.try_remove(1)
+    s.target = 82
+    for style in [deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Figma] {
+        s.theme.style = style
+        let content = picker_scene(s, true)
+        let scene = ui.Scene.open<u64>(64, 400.0, 220.0)
+        step_desktop(mut scene, mut content, s.pointer, 400.0, 220.0, 0, .Instant)
+        let found = false
+        for cmd in content.commands {
+            if !(cmd.widget is .Select) { continue }
+            let assert .Some(node) = scene.slab.shown.find(control_id(cmd))
+            assert scene.slab.v.decl.kind[node] is .Text
+            assert action_at(content.parts, cmd.rect.x + 1.0, cmd.rect.y + 1.0).is_none()
+            found = true
+        }
+        assert found
+    }
+}

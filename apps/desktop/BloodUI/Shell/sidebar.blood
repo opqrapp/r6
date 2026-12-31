@@ -105,23 +105,25 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
     f.panel_limits[if mode <= 6 { mode } else { 0 }] = limit
     let start = std.num.min(dock_offset(s, mode), limit)
     if keyboard && s.offset == 0 { start = std.num.min(limit, panel_page_start(rows, cursor + 1, r.h)) }
-    let y = r.y
-    let count = 0u64
+    let sizes = Vec.new<ui.Sizing>()
+    let remaining = r.h
     for i in start..rows.len() {
+        let line = panel_row_height(rows[i])
+        if remaining < line { break }
+        sizes.push(.Fixed(line.to_f32()))
+        remaining -= line
+    }
+    let cells = shell_cells(r, true, sizes)
+    for i in start..start + cells.len() {
         let row: view PanelRow = rows[i]
-        let line = panel_row_height(row)
-        if y + line > r.y + r.h { break }
-        let rect = area(r.x, y, r.w, line)
-        if mode == sidebar_tool(.Publishing) && publication_row(mut f, s, row, rect) {
-            count += 1
-            y += line
-            continue
-        }
+        let rect = cells[i - start]
+        let y = rect.y
+        if mode == sidebar_tool(.Publishing) && publication_row(mut f, s, row, rect) { continue }
         let selected = keyboard && cursor == i
         if row.op != .Idle { document_card(mut f, rect, selected, false) }
         let heading = (mode == 17 || mode == 10 || mode == 4) && row.detail.is_empty() && row.op == .Idle
         let color = if selected { BROWSE_SELECTED } else if heading { BROWSE_NOTE } else { BROWSE_INK }
-        let label = if row.detail.is_empty() { area(r.x + PANEL_TEXT_X, y, r.w - 2.0 * PANEL_TEXT_X, line) }
+        let label = if row.detail.is_empty() { area(r.x + PANEL_TEXT_X, y, r.w - 2.0 * PANEL_TEXT_X, rect.h) }
                     else { document_title_box(rect) }
         if palette {
             let key = if fixed_command(row.op) { fixed_label(row.op) } else { binding_label(keys, row.op, row.a) }
@@ -138,10 +140,8 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
             let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
             part(mut f, hit, row.title, BUTTON, selected, true)
         }
-        count += 1
-        y += line
     }
-    side_scrollbar(mut f, r, rows.len(), count, start)
+    side_scrollbar(mut f, r, rows.len(), cells.len(), start)
 }
 
 priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {

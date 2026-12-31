@@ -164,7 +164,7 @@ priv fn contains_point(rect: Box, x: f64, y: f64) -> bool {
 }
 
 priv fn inside(app: Editor, x: f64, y: f64) -> bool {
-    editable_area(app) && contains_point(app.bounds, x, y)
+    editable_area(app) && contains_point(displayed_input(app), x, y)
 }
 
 priv fn set_scroll(mut app: Editor, requested: f64) needs { GlyphMeasure } {

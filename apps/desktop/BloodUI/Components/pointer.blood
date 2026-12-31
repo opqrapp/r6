@@ -10,7 +10,8 @@ priv struct ControlPointer {
 }
 
 priv fn over_control(f: ShellFrame, r: Box) -> bool {
-    within(r, f.pointer.x, f.pointer.y)
+    let rect = ui.Rect.new(r.x.to_f32(), (r.y + f.lift).to_f32(), r.w.to_f32(), r.h.to_f32())
+    rect.contains(f.pointer.x.to_f32(), f.pointer.y.to_f32())
 }
 
 priv fn control_help(s: Shell, hit: Hit) -> str {
@@ -45,17 +46,21 @@ priv fn control_help(s: Shell, hit: Hit) -> str {
 }
 
 priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
-    if !app.ready || app.locked { return false }
-    if app.shell.menu.mode != .Idle { return track_pane_menu(mut app, x, y, down) }
+    let entry = !app.ready || app.locked
+    if !entry && app.shell.menu.mode != .Idle { return track_pane_menu(mut app, x, y, down) }
     // Hover-only actions must participate in the very first hit test.
     app.shell.pointer.x = x
     app.shell.pointer.y = y
     let target: Option<Hit> = .None
     let label = ""
-    if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != 0 || (overlay_mode(app.shell) || editing_shortcut(app.shell) || !within(app.bounds, x, y))) {
-        let frame = shell_frame(app.shell, app.width, app.height)
+    if entry {
+        let frame = entry_frame(app)
         target = shell_hit(frame, x, y)
-        if part_at(frame.parts, x, y) is .Some(i) {
+    } else if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != 0 || (overlay_mode(app.shell) || editing_shortcut(app.shell) || !within(displayed_input(app), x, y))) {
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let pick = shell_pick(frame, x, y)
+        target = pick.hit
+        if pick.part is .Some(i) {
             let p: view Part = frame.parts[i]
             if p.group == SHORTCUT_CONTROLS {
                 label = p.label.clone()
@@ -70,9 +75,11 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
             }
         }
     }
-    if format_hit(app, x, y) is .Some(p) {
+    if !entry && format_hit(app, x, y) is .Some(p) {
         target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
         label = p.label.clone()
+    } else if !entry && page_hit(app, x, y) is .Some(p) {
+        target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
     }
     let changed = target.is_some() != app.shell.pointer.target.is_some() || app.shell.pointer.down != down
     if target is .Some(hit) && app.shell.pointer.target is .Some(old) {
@@ -91,7 +98,7 @@ pub fn control_pointer(h: u64, x: f64, y: f64, down: bool) -> bool needs { Glyph
     if !std.f64.is_finite(x) || !std.f64.is_finite(y) { return false }
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
         let changed = track_controls(mut app, x, y, down)
-        if changed && app.shell.menu.mode != .Idle { prepare_pane_menu(mut app) }
+        if changed && app.ready && !app.locked && app.shell.menu.mode != .Idle { prepare_pane_menu(mut app) }
         changed
     } ?? false
 }
@@ -100,8 +107,9 @@ pub fn control_pointer(h: u64, x: f64, y: f64, down: bool) -> bool needs { Glyph
 pub fn title_drag(h: u64, x: f64, y: f64) -> bool {
     if y < 0.0 || y >= 40.0 { return false }
     std.hot.try_with_box<Editor, bool>(h) { app =>
-        if within(shortcut_panel_rect(app.shell, app.width, app.height), x, y) { return false }
-        !app.shell.file && app.shell.menu.mode == .Idle && app.shell.account_menu == 0 && !overlay_mode(app.shell) && shell_hit(shell_frame(app.shell, app.width, app.height), x, y).is_none()
+        if view_contains(shortcut_panel_rect(app.shell, app.width, app.height), x, y) { return false }
+        !app.shell.file && app.shell.menu.mode == .Idle && app.shell.account_menu == 0 && !overlay_mode(app.shell) &&
+            unclaimed(shell_frame(app.shell, app.width, app.height), x, y)
     } ?? false
 }
 
@@ -113,19 +121,17 @@ pub fn tab_space(h: u64, x: f64, y: f64) -> u64 {
            app.shell.menu.mode != .Idle || app.shell.account_menu != 0 || app.shell.attachment_form.is_some() || overlay_mode(app.shell) ||
            within(app.bounds, x, y) { return 0 }
         let frame = shell_frame(app.shell, app.width, app.height)
-        if shell_hit(frame, x, y).is_some() { return 0 }
-        for strip in frame.strips {
-            let r = strip.rect
-            if !within(r, x, y) { continue }
-            let start = r.x + 4.0
-            for hit in frame.hits {
-                if (hit.op == .SelectTab || hit.op == .Submit) && within(r, hit.rect.x, hit.rect.y) {
-                    start = hit.rect.x + hit.rect.w
-                }
+        if !unclaimed(frame, x, y) { return 0 }
+        let .Some(strip) = raw_hit_at(frame.strips, x, y) else { return 0 }
+        let r = strip.rect
+        let start = r.x + 4.0
+        for hit in frame.hits {
+            if (hit.op == .SelectTab || hit.op == .Submit) && within(r, hit.rect.x, hit.rect.y) {
+                start = hit.rect.x + hit.rect.w
             }
-            let end = r.x + r.w - TAB_ACTION_SPACE
-            if end > start + 4.0 && x >= start && x < end { return arg_value(strip.a) }
         }
+        let space = area(start, r.y, r.x + r.w - TAB_ACTION_SPACE - start, r.h)
+        if space.w > 4.0 && view_contains(space, x, y) { return arg_value(strip.a) }
         0
     } ?? 0
 }

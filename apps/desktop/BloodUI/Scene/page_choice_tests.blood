@@ -1,0 +1,79 @@
+namespace outline
+
+priv fn page_choice_fixture() -> Editor needs { GlyphMeasure } {
+    let app = undo_editor([""], 0)
+    app.shell.theme.style = .MacOS
+    app.docs[1].input.markdown = true
+    assert input_event(mut app.docs[1].input, .Insert, 0, 0, u64.MAX, 0, "/page")
+    reflow(mut app)
+    app
+}
+
+test "the slash suggestion uses the presented menu for its pointer and accessibility action" {
+    provide { Store, GlyphMeasure } {
+        let app = page_choice_fixture()
+        let assert .Some(box) = page_button(app)
+        let scene = ui.Scene.open<u64>(32, app.width.to_f32(), app.height.to_f32())
+        let empty = prepare_content(app.shell, [], [])
+        step_desktop(mut scene, mut empty, app.shell.pointer, app.width, app.height, 1_000_000_000, .Full)
+        let (commands, parts) = scene_content(app)
+        let content = prepare_content(app.shell, move commands, move parts)
+        step_desktop(mut scene, mut content, app.shell.pointer, app.width, app.height, 1_010_000_000, .Full)
+        let layers = desktop_layers(content.commands, scene.slab.v.decl)
+        let projection = PopupProjection {}
+        for i in 0..layers.len() {
+            let cmd: view Draw = content.commands[i]
+            let dy = layer_offset(mut projection, scene.slab, layers[i], cmd)
+            if cmd.widget is .Popover { group: PAGE_CHOICE } {
+                let assert .Widget { root } = layers[i]
+                let menu = deskui.floating_style(content.theme, content.theme.palette())
+                assert scene.slab.shown.style[root + 1].shadow_blur == menu.shadow_blur
+            }
+            if cmd.text == "/page ↩" { assert dy == -3.0 && cmd.floating }
+        }
+        assert projection.positions.len() == 1 && projection.positions[0].dy == -3.0
+        app.shell.popovers = move projection.positions
+        let x = box.x + 10.0
+        let y = box.y - 2.0
+        assert pointer_cursor(app, x, y, false) == 1
+        let frame = interactive_frame(app)
+        let assert .Some(i) = action_at(frame.parts, x, y)
+        assert frame.parts[i].op == .NewPage && frame.parts[i].y == box.y - 3.0
+        assert dispatch(mut app, marker_event(.MouseDown, 0, x, y), "")
+        assert app.shell.field == .Idle && app.docs[1].input.saved.selection.span.len == 0
+        app.shell.popovers.clear()
+        assert dispatch(mut app, marker_event(.MouseUp, 0, x, y + 3.0), "")
+        assert app.shell.field == .NewPage && app.shell.target == app.docs[1].id
+        assert app.docs[1].input.saved.selection.span == Span { start: 0, len: 5 }
+    }
+}
+
+test "a slash suggestion cancels when released outside or after its source changes" {
+    provide { Store, GlyphMeasure } {
+        let app = page_choice_fixture()
+        let assert .Some(r) = page_button(app)
+        let down = marker_event(.MouseDown, 0, r.x + 8.0, r.y + 10.0)
+        let up = Event { op: .MouseUp, ..down }
+        assert button_event(mut app, down) == .Some(true)
+        assert button_event(mut app, Event { x: r.x + r.w, ..up }) == .Some(true)
+        assert app.shell.field == .Idle
+        assert button_event(mut app, down) == .Some(true)
+        app.docs[1].id += 1
+        assert button_event(mut app, up) == .Some(true)
+        assert app.shell.field == .Idle
+        app.docs[1].id -= 1
+        assert button_event(mut app, down) == .Some(true)
+        app.docs[1].input.saved.selection.span = caret_at(3)
+        assert button_event(mut app, up) == .Some(true)
+        assert app.shell.field == .Idle
+        app.docs[1].input.saved.selection.span = caret_at(5)
+        assert button_event(mut app, down) == .Some(true)
+        app.docs[1].input.version += 1
+        assert button_event(mut app, up) == .Some(true)
+        assert app.shell.field == .Idle && app.docs[1].input.base.text == "/page"
+        assert button_event(mut app, down) == .Some(true)
+        app.writable = false
+        assert button_event(mut app, up) == .Some(true)
+        assert app.shell.field == .Idle && page_frame(app).is_none()
+    }
+}

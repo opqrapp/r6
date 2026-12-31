@@ -12,25 +12,29 @@ test "one desktop View owns interleaved editor text, fills, icons, pictures and 
     f.draws.push(Draw { rect: area(1.0, 3.0, 0.0, 10.0), color: INK })
     tool(mut f, area(80.0, 300.0, 80.0, 32.0), "확인", .Submit, .None, true)
     s.family = "사용자 서체"
-    let frame = desktop_view(s, f.draws, f.parts, 600.0, 400.0, frame_colors(s))
-    let d: view ui.engine.Decl = frame.tree.decl
-    assert frame.layers.len() == 7 && frame.layers[4] is .Skip && frame.layers[5] is .Skip
-    let assert .Fill { mark } = frame.layers[0]
+    let scene = ui.Scene.open<u64>(64, 600.0, 400.0)
+    let content = prepare_content(s, f.draws.clone(), f.parts.clone())
+    step_desktop(mut scene, mut content, s.pointer, 600.0, 400.0, 0, .Instant)
+    let layers = desktop_layers(content.commands, scene.slab.v.decl)
+    let d: view ui.engine.Decl = scene.slab.v.decl
+    assert layers.len() == 7 && layers[4] is .Skip && layers[5] is .Skip
+    let assert .Fill { mark } = layers[0]
     assert d.paints[mark].mark.at.x == 32.25 && d.paints[mark].mark.radius == 3.0
-    let assert .Text { run } = frame.layers[1]
+    let assert .Text { run } = layers[1]
     let t = d.paint_texts[run]
     assert t.x == -1.0 && t.y == 91.25 && t.h == 34.0 && t.face == 8
     assert t.byte_len.to_u64() == "한글 👋".len()
-    let assert .Symbol { node } = frame.layers[2]
-    assert d.kind[node] is .Icon && frame.layout.target[node].w == 14.0
-    assert frame.layout.target[node].x == f.draws[2].rect.x.to_f32()
-    let assert .Picture { image } = frame.layers[3]
+    let assert .Symbol { node } = layers[2]
+    assert d.kind[node] is .Icon && scene.slab.laid.target[node].w == 14.0
+    assert scene.slab.laid.target[node].x == f.draws[2].rect.x.to_f32()
+    let assert .Picture { image } = layers[3]
     let slot = d.images[image]
     assert slot.image.raw == 4 && f.draws[slot.image.raw.to_u64() - 1].picture == u64.MAX
-    assert frame.layout.target[slot.node.to_u64()].y == bounds.y.to_f32()
-    let assert .Widget { root } = frame.layers[6]
-    assert d.kind[root + 1] is .Button && frame.layout.target[root + 1].y == 300.0
-    assert frame.tree.msgs.len() == 2
+    assert scene.slab.laid.target[slot.node.to_u64()].y == bounds.y.to_f32()
+    let assert .Widget { root } = layers[6]
+    assert d.kind[root + 1] is .Button && scene.slab.laid.target[root + 1].y == 300.0
+    let assert .Some(block) = scene.routing.current
+    assert scene.bindings[block].msgs.len() == 2
 }
 
 test "real Desk UI controls are laid out in the selected theme and retain their compact targets" {
@@ -44,24 +48,67 @@ test "real Desk UI controls are laid out in the selected theme and retain their 
         toggle_switch(mut f, rect, "이동 효과", true)
         style_option(mut f, rect, "Figma UI3", true, Hit { rect, op: .Setting, a: .FigmaStyle })
         input_surface(mut f, rect, true)
-        let frame = desktop_view(s, f.draws, f.parts, 450.0, 320.0, frame_colors(s))
-        let d: view ui.engine.Decl = frame.tree.decl
-        let assert .Widget { root: button } = frame.layers[0]
-        let assert .Widget { root: check } = frame.layers[1]
-        let assert .Widget { root: toggle } = frame.layers[2]
-        let assert .Widget { root: radio } = frame.layers[3]
-        let assert .Widget { root: field } = frame.layers[4]
+        let scene = ui.Scene.open<u64>(64, 450.0, 320.0)
+        let content = prepare_content(s, f.draws.clone(), f.parts.clone())
+        step_desktop(mut scene, mut content, s.pointer, 450.0, 320.0, 0, .Instant)
+        let layers = desktop_layers(content.commands, scene.slab.v.decl)
+        let d: view ui.engine.Decl = scene.slab.v.decl
+        let assert .Widget { root: button } = layers[0]
+        let assert .Widget { root: check } = layers[1]
+        let assert .Widget { root: toggle } = layers[2]
+        let assert .Widget { root: radio } = layers[3]
+        let assert .Widget { root: field } = layers[4]
         assert d.style_of(button + 1).font.effective_pt() == style.font_size()
-        assert frame.layout.target[button + 1].h == style.height(32.0)
+        assert scene.slab.laid.target[button + 1].h == style.height(32.0)
         assert d.icons.len() == 1 && d.icons[0].node.to_u64() > check
         let track = deskui.switch_size(style)
         let found = false
         for i in toggle + 1..d.end[toggle].to_u64() {
-            let box = frame.layout.target[i]
+            let box = scene.slab.laid.target[i]
             if box.w == track.w && box.h == track.h { found = true }
         }
         assert found && d.end[radio].to_u64() > radio + 2
-        assert frame.layout.target[field + 1].w == rect.w.to_f32()
+        assert scene.slab.laid.target[field + 1].w == rect.w.to_f32()
         assert d.style_of(field + 1).border_w > 0.0
+    }
+}
+
+test "compact action buttons fit the shortcut row and preserve destructive emphasis" {
+    let s = shell_fixture()
+    for style in [deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Figma] {
+        s.theme.style = style
+        let f = control_frame(s)
+        paint_button(mut f, area(10.0, 10.0, 32.0, 18.0), "변경", .Secondary, false, true)
+        paint_button(mut f, area(10.0, 40.0, 140.0, 32.0), "게시 중단…", .Danger, false, true)
+        let scene = ui.Scene.open<u64>(32, 200.0, 100.0)
+        let content = prepare_content(s, move f.draws, [])
+        step_desktop(mut scene, mut content, s.pointer, 200.0, 100.0, 0, .Instant)
+        let assert .Some(shortcut) = scene.rect_of(control_id(content.commands[0]))
+        assert shortcut.h == 18.0 && shortcut.y == 10.0
+        let assert .Some(stop) = scene.slab.shown.find(control_id(content.commands[1]))
+        let assert .Some(ink) = scene.slab.shown.style[stop].color
+        assert ink.r > ink.g && ink.r > ink.b
+        if style == .MacOS { assert scene.slab.shown.style[stop].gradient.is_some() }
+    }
+}
+
+test "compact count badges and shortcut keys occupy their view slots without clipping larger gallery frames" {
+    let s = shell_fixture()
+    let f = control_frame(s)
+    badge(mut f, area(0.0, 4.0, 30.0, 28.0), 3, false)
+    badge(mut f, area(40.0, 4.0, 30.0, 28.0), 103, false)
+    keycap(mut f, area(100.0, 8.0, 77.0, 31.0), "⇧⌘P")
+    let scene = ui.Scene.open<u64>(32, 200.0, 100.0)
+    let content = prepare_content(s, move f.draws, [])
+    step_desktop(mut scene, mut content, s.pointer, 200.0, 100.0, 0, .Instant)
+    let layers = desktop_layers(content.commands, scene.slab.v.decl)
+    for i in 0..layers.len() {
+        let assert .Widget { root } = layers[i]
+        let target = content.commands[i].rect
+        for node in root + 1..root + 3 {
+            let box = scene.slab.shown.presented[node]
+            assert box.x == target.x.to_f32() && box.y == target.y.to_f32()
+            assert box.w == target.w.to_f32() && box.h == target.h.to_f32()
+        }
     }
 }

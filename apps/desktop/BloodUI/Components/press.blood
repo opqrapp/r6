@@ -3,12 +3,21 @@ namespace outline
 // Buttons commit on release inside the same live control. Tabs, explorer
 // entries and the draggable rail keep their own drag recognizers.
 priv fn button_at(f: ShellFrame, x: f64, y: f64) -> Option<Part> {
-    let .Some(i) = action_at(f.parts, x, y) else { return .None }
+    picked_button(f, shell_pick(f, x, y))
+}
+
+// A disabled control owns the point even though it has no click action.
+priv fn disabled_scope(pick: ShellPick) -> bool {
+    pick.part.is_some() && pick.hit.is_none()
+}
+
+priv fn picked_button(f: ShellFrame, pick: ShellPick) -> Option<Part> {
+    let .Some(i) = pick.part else { return .None }
     let p: view Part = f.parts[i]
     if !p.enabled || (!f.gallery && (p.role == LIST_ITEM || p.role == TAB_ITEM || p.op == .DockTool)) { return .None }
-    let .Some(hit) = shell_hit(f, x, y) else { return .None }
+    let .Some(hit) = pick.hit else { return .None }
     if hit.op != p.op || hit.a != p.a || hit.b != p.b { return .None }
-    .Some(f.parts[i].clone())
+    .Some(logical_part(f, i))
 }
 
 priv fn release_inside(p: Part, current: Part) -> bool {
@@ -16,12 +25,19 @@ priv fn release_inside(p: Part, current: Part) -> bool {
     p.x == current.x && p.y == current.y && p.w == current.w && p.h == current.h
 }
 
-priv fn button_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<bool> needs { Store, GlyphMeasure } {
     if e.op == .MouseDown {
         app.shell.held = .None
-        if within(app.bounds, e.x, e.y) && app.shell.account_menu == 0 && !overlay_mode(app.shell) && app.shell.attachment_form.is_none() { return .None }
-        let f = shell_frame(app.shell, app.width, app.height)
-        let .Some(p) = button_at(f, e.x, e.y) else { return .None }
+        if !entry && page_frame(app) is .Some(page) && button_at(page, e.x, e.y) is .Some(p) {
+            app.shell.held = .Some(move p)
+            return .Some(true)
+        }
+        if !entry && within(displayed_input(app), e.x, e.y) && app.shell.account_menu == 0 &&
+           !overlay_mode(app.shell) && app.shell.attachment_form.is_none() { return .None }
+        let f = if entry { entry_frame(app) } else { shell_frame(app.shell, app.width, app.height) }
+        let pick = shell_pick(f, e.x, e.y)
+        if disabled_scope(pick) { return .Some(true) }
+        let .Some(p) = picked_button(f, pick) else { return .None }
         app.shell.held = .Some(move p)
         return .Some(true)
     }
@@ -37,9 +53,16 @@ priv fn button_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     }
     if e.op != .MouseUp { return .None }
     let .Some(held) = std.mem.replace(mut app.shell.held, .None) else { return .Some(false) }
-    let f = shell_frame(app.shell, app.width, app.height)
+    if held.op == .NewPage {
+        let .Some(page) = page_frame(app) else { return .Some(true) }
+        let .Some(p) = button_at(page, e.x, e.y) else { return .Some(true) }
+        if !release_inside(held, p) { return .Some(true) }
+        return .Some(activate_part(mut app, p))
+    }
+    let f = if entry { entry_frame(app) } else { shell_frame(app.shell, app.width, app.height) }
     let .Some(p) = button_at(f, e.x, e.y) else { return .Some(true) }
     if !release_inside(held, p) { return .Some(true) }
+    if entry { return .Some(login_action(mut app, p.op)) }
     let shortcut = p.group == SHORTCUT_CONTROLS && p.op != .Sidebar
     if shortcut || app.shell.gallery.active || app.shell.account_menu != 0 || editing_link(app.shell) || overlay_mode(app.shell) {
         return .Some(activate_part(mut app, p))

@@ -147,8 +147,9 @@ priv fn replacement_list(mut f: ShellFrame, s: Shell, r: Box) {
         if s.target < start { start = s.target }
         if s.target >= start + count { start = s.target + 1 - count }
     }
+    let cells = shell_rows(area(x, y + 92.0, r.w, r.h - 224.0), count, 32.0)
     for i in start..start + count {
-        let line = y + 92.0 + (i - start).to_f64() * 32.0
+        let line = cells[i - start].y
         let edit = s.field == .EditReplacement && s.target == i
         let from = if i == n { draft_source(s) } else { s.rule_draft.rules[i].from.clone() }
         let to = if i == n { "" } else { s.rule_draft.rules[i].to.clone() }

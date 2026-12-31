@@ -35,14 +35,7 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
         if arg_value(row.a) == s.target { label = row.title.clone(); break }
     }
     let choose = (s.workspace_form.owners.len() > 1 || s.target == 0) && !s.workspace_form.pending
-    let state: deskui.Interaction = if choose { contact(f, picker) } else { .Disabled }
-    draw_face(mut f, picker, deskui.button_face(f.style, .Secondary, state, false))
-    caption(mut f, area(picker.x + 9.0, picker.y, picker.w - 36.0, picker.h),
-            label, 13.0, if s.target == 0 { SECONDARY } else { INK }, false, false)
-    if choose {
-        symbol(mut f, area(picker.x + picker.w - 25.0, picker.y, 22.0, picker.h), "chevron.up.chevron.down", 12.0, SECONDARY)
-        part(mut f, Hit { rect: picker, op: .WorkspaceOwner }, "조직 · $label", BUTTON, false, true)
-    }
+    picker_trigger(mut f, Hit { rect: picker, op: .WorkspaceOwner }, label, "조직 · $label", choose, s.target == 0)
     if !s.name_error.is_empty() {
         caption(mut f, area(x, r.y + 122.0, w, 22.0), s.name_error, 12.0,
                 SYNTAX_PAIR | (0xff6961u64 << 24) | 0xc43121, false, false)

@@ -28,3 +28,38 @@ test "View click routing respects disabled overlays, raw hits and discarded moda
     f.hits.push(Hit { rect: r, op: .Dismiss })
     assert button_at(f, 3.0, 4.0).is_none()
 }
+
+test "View picks fractional half-open edges and clips the same negative prefix for VoiceOver" {
+    let f = ShellFrame {}
+    let left = area(-7.5, 4.25, 20.0, 17.5)
+    let right = area(12.5, 4.25, 34.75, 17.5)
+    part(mut f, Hit { rect: left, op: .Submit }, "왼쪽", BUTTON, false, true)
+    part(mut f, Hit { rect: right, op: .Dismiss }, "오른쪽", BUTTON, false, true)
+    assert shell_hit(f, -1.0, 4.25).is_none()
+    assert shell_pick(f, 0.0, 4.25).part == .Some(0)
+    assert shell_pick(f, 12.5, 4.25).part == .Some(1)
+    assert shell_hit(f, 47.25, 4.25).is_none()
+    assert shell_hit(f, 12.5, 21.75).is_none()
+    f.parts[0].x = 0.0
+    f.parts[0].w = 12.5
+    let expected = std.json.encode(f.parts)
+    f.parts[0].x = left.x
+    f.parts[0].w = left.w
+    assert action_json(move f) == expected
+}
+
+test "View orders shell grips, disabled scopes and active controls in a single pick" {
+    let f = ShellFrame {}
+    let r = area(10.25, 15.5, 96.0, 24.0)
+    f.hits.push(Hit { rect: r, op: .ResizeSplit })
+    part(mut f, Hit { rect: r, op: .Submit }, "비활성", BUTTON, false, false)
+    let blocked = shell_pick(f, r.x, r.y)
+    assert blocked.hit.is_none() && blocked.part == .Some(0)
+    assert action_at(f.parts, r.x, r.y).is_none()
+    f.hits.push(Hit { rect: r, op: .ResizeSidebar })
+    let .Some(grip) = shell_hit(f, r.x, r.y) else { assert false; return }
+    assert grip.op == .ResizeSidebar
+    part(mut f, Hit { rect: r, op: .Dismiss }, "취소", BUTTON, false, true)
+    let .Some(p) = button_at(f, r.x, r.y) else { assert false; return }
+    assert p.op == .Dismiss
+}

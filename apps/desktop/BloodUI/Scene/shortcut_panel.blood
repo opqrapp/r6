@@ -72,17 +72,7 @@ priv fn shortcut_needs_input(op: CommandOp, mode: CommandArg) -> bool {
 
 priv fn draw_shortcut_panel(mut f: ShellFrame, s: Shell, r: Box) {
     f.group = SHORTCUT_CONTROLS
-    let first = f.parts.len()
-    let first_hit = f.hits.len()
+    f.block_shortcut_input = has_prompt_bar(s)
     shortcut_list(mut f, s, r)
-    if has_prompt_bar(s) {
-        for i in first..f.parts.len() {
-            if shortcut_needs_input(f.parts[i].op, f.parts[i].b) { f.parts[i].enabled = false }
-        }
-        let i = f.hits.len()
-        while i > first_hit {
-            i -= 1
-            if shortcut_needs_input(f.hits[i].op, f.hits[i].b) { let _ = f.hits.try_remove(i) }
-        }
-    }
+    f.block_shortcut_input = false
 }

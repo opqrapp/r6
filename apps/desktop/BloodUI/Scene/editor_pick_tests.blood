@@ -1,0 +1,39 @@
+namespace outline
+
+test "editor View grips keep disclosure precedence and the task checkbox on the same first line" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "할 일", style: 9 },
+            Row { id: 2, depth: 1, text: "하위 항목" }
+        ], caret_at(0), [])
+        let layout = empty_layout()
+        layout_input(mut layout, doc.input, 640.0, 18.0)
+        let line: view Fragment = layout.lines[0]
+        let mid = line.y + line.h * 0.5
+        let left = line.gutter.left
+        assert row_grip(line, 0, left - 28.0, mid) == DISCLOSURE_GRIP
+        assert row_grip(line, 0, left - 27.0, mid) == BULLET_GRIP
+        assert row_grip(line, line.row.id, left - 18.0, mid) == DISCLOSURE_GRIP
+        assert row_grip(line, line.row.id, left + 9.0, mid) == CHECKBOX_GRIP
+        assert row_grip(line, 0, left + 20.0, mid) == 0
+    }
+}
+
+test "editor View grips match the scrolled image cursor and press and disappear on conflict" {
+    provide { GlyphMeasure } {
+        let app = image_test_editor()
+        app.focused = true
+        app.scroll = 26.0
+        assert select_input(mut app.docs[1].input, Span { start: 3, len: 1 })
+        let assert .Some(tools) = image_tools(app)
+        let x = tools.grip.x + tools.grip.w * 0.5
+        let y = tools.grip.y + tools.grip.h * 0.5
+        assert pointer_cursor(app, x, y, false) == 2
+        app.docs[1].conflict = true
+        let assert .Some(locked) = image_tools(app)
+        assert locked.grip.w == 0.0 && pointer_cursor(app, x, y, false) == 1
+        app.docs[1].conflict = false
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y))
+        assert app.resizing.is_some()
+    }
+}

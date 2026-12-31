@@ -6,7 +6,9 @@
 
 [Desk UI](../../../packages/desktop-ui/README.md)의 공통 컨트롤을 사용한다. **설정 → 화면 → UI 스타일**에서 기본, macOS, Figma UI3를 선택한다. 창의 밝기와 야간 집필은 그대로 유지한다.
 
-로그인부터 편집기, 탭 미리보기까지 [하나의 화면 선언 경로](Scene/desktop_view.blood)를 사용한다. [화면 구성](Scene/paint.blood)은 문서와 셸이 계산한 위치, 클립, 겹침 순서를 모은다. 그 결과를 `ui.View`에 선언하고 Blood UI가 배치한 위젯과 텍스트를 [Metal 호스트](Scene/view_metal.blood)에 전달한다. 한글 입력 조합과 편집기 명령의 실행은 닷빔에서 처리한다.
+[창의 배치](Shell/shell_layout.blood)는 `ui.View`의 행과 열로 도크, 분할선, 편집기와 목록의 영역을 정한다. [클릭 판정](Components/view_picking.blood)은 Blood UI가 배치한 영역을 사용한다. 비활성 버튼도 아래에 있는 버튼으로 클릭이 넘어가지 않도록 입력을 막는다. 편집기는 글자의 위치와 줄바꿈, 선택 범위, 한글 입력 조합을 관리한다.
+
+[화면 선언](Scene/desktop_view.blood)은 로그인부터 편집기, 탭 미리보기까지 동일하다. [창마다 유지하는 장면](Scene/view_scene.blood)이 공통 컨트롤의 모션을 계산하고 [Metal 호스트](Scene/view_metal.blood)가 문서와 위젯을 겹침 순서대로 그린다. 탭 미리보기는 별도 장면을 써서 작업 창의 모션과 입력 상태를 보존한다.
 
 ## 바로 둘러보기
 

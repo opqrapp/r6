@@ -55,16 +55,23 @@ priv fn link_box(line: Fragment, item: LinkButton, y: f64) -> Box {
     area(x, mid - item.side * 0.5, item.side, item.side)
 }
 
+priv fn link_anchors(line: Fragment, y: f64) -> Vec<Box> {
+    let bounds = Vec.with_capacity<Box>(line.buttons.len())
+    for item in line.buttons { bounds.push(link_box(line, item, y)) }
+    bounds
+}
+
 priv fn link_button_hit(line: Fragment, x: f64, y: f64) -> str {
-    for item in line.buttons {
-        if contains_point(link_box(line, item, line.y), x, y) { return item.href.clone() }
-    }
-    ""
+    let .Some(i) = view_pick_index(link_anchors(line, line.y), x, y) else { return "" }
+    line.buttons[i].href.clone()
 }
 
 priv fn draw_link_buttons(mut out: Vec<Draw>, line: Fragment, y: f64) {
-    for button in line.buttons {
-        let r = link_box(line, button, y)
+    if line.buttons.is_empty() { return }
+    let targets = local_targets(link_anchors(line, y))
+    let layout = action_layout(targets.tree)
+    for item in targets.nodes {
+        let r = placed_box(layout, item.node, targets.origin)
         out.push(Draw {
             rect: area(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0),
             color: ACCENT, body: true, symbol: "arrow.up.right.square"

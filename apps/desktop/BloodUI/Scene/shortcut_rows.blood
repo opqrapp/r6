@@ -23,9 +23,8 @@ priv fn shortcut_row_menu(row: ShortcutItem, index: u64) -> Vec<SidebarItem> {
 priv fn open_shortcut_menu(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
     if editing_shortcut(app.shell) || app.shell.recording { return true }
     let f = shell_frame(app.shell, app.width, app.height)
-    let pos = for p in f.parts {
-        if p.op == .ShortcutOptions && p.b == .SelectShortcut && within(part_rect(p), e.x, e.y) { break arg_value(p.a) }
-    } else { return true }
+    let .Some(i) = part_at(f.parts, e.x, e.y, .ShortcutRow) else { return true }
+    let pos = arg_value(f.parts[i].a)
     if app.shell.field == .FilterShortcuts && !invoke(mut app, .Submit, .None, .None, "") { return true }
     if pos >= app.shell.key_results.len() { return true }
     release_shortcut_explorer_focus(mut app.shell)

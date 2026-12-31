@@ -206,14 +206,11 @@ priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
     let first = std.num.min(s.key_panel.offset, limit)
     let thumb = side_thumb(body, lines.len(), lines.len() - limit, first)
     let gutter = if thumb.is_some() { SHORTCUT_GUTTER } else { 0.0 }
-    let end = shortcut_end(lines, body, first)
-    let y = body.y
-    for i in first..end {
-        let h = shortcut_line_height(lines[i])
-        let line = area(body.x, y, body.w - gutter, h)
+    let cells = shortcut_cells(lines, Box { w: body.w - gutter, ..body }, first)
+    for i in first..first + cells.len() {
+        let line = cells[i - first]
         if lines[i].pos is .Some(pos) { draw_shortcut_row(mut f, s, line, pos, SHORTCUT_GUTTER - gutter) }
         else { draw_shortcut_group(mut f, s, line, lines[i]) }
-        y += h
     }
     if thumb is .Some(rect) {
         fill_shell(mut f, rect, BROWSE_META, 1.5)

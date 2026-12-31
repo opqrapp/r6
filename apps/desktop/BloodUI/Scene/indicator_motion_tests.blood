@@ -1,0 +1,54 @@
+namespace outline
+
+priv fn indicator_positions(mut scene: ui.Scene<u64>, selected: u64, now: u64, pref: ui.MotionPref)
+    -> Vec<f32> needs { std.test.Asserts } {
+    let s = shell_fixture()
+    s.theme.style = .MacOS
+    assert open_tab(mut s, 3, 1, false)
+    let tab = s.panes[0].tabs[selected].id
+    assert select_tab(mut s, tab)
+    let f = control_frame(s)
+    pane_tabs(mut f, s, s.panes[0], area(20.0, 40.0, 440.0, 34.0))
+    theme_picker(mut f, area(20.0, 100.0, 244.0, 34.0), selected)
+    let assert .Some(hit) = shell_hit(f, 200.0, 59.0)
+    assert hit.op == .SelectTab && hit.a == value_arg(s.panes[0].tabs[1].id)
+    let content = prepare_content(s, move f.draws, move f.parts)
+    step_desktop(mut scene, mut content, s.pointer, 500.0, 160.0, now, pref)
+    let xs = Vec.new<f32>()
+    for cmd in content.commands {
+        if !(cmd.widget is .Indicator) { continue }
+        let slot = ui.key("dotbeam").child("widget").index(cmd.view_key)
+        let plate = slot.child("indicator").index(selected).child("plate")
+        let assert .Some(i) = scene.slab.shown.find(plate)
+        let style = scene.slab.shown.style[i]
+        assert style.gradient.is_some() && style.shadow_blur == 2.5 && style.shadow_alpha == 0.18
+        xs.push(scene.slab.shown.presented[i].x)
+    }
+    assert xs.len() == 2
+    move xs
+}
+
+test "desktop indicators slide below fixed tabs and segments and settle immediately with reduced motion" {
+    let scene = ui.Scene.open<u64>(48, 500.0, 160.0)
+    let start = indicator_positions(mut scene, 0, 1_000_000_000, .Full)
+    let _ = indicator_positions(mut scene, 1, 1_010_000_000, .Full)
+    let mid = indicator_positions(mut scene, 1, 1_060_000_000, .Full)
+    let end = indicator_positions(mut scene, 1, 2_000_000_000, .Full)
+    assert start[0] == 26.0 && end[0] == 192.0
+    assert start[1] == 23.0 && end[1] == 103.0
+    for i in 0..2 { assert start[i] < mid[i] && mid[i] < end[i] }
+    let back = indicator_positions(mut scene, 0, 2_010_000_000, .Reduced)
+    assert back == start
+}
+
+test "desktop indicators keep Desk and Figma tabs and segments flat" {
+    let s = shell_fixture()
+    let styles: Vec<deskui.ThemeStyle> = [.Desk, .Figma]
+    for style in styles {
+        s.theme.style = style
+        let f = control_frame(s)
+        pane_tabs(mut f, s, s.panes[0], area(20.0, 40.0, 440.0, 34.0))
+        theme_picker(mut f, area(20.0, 100.0, 244.0, 34.0), 1)
+        for cmd in f.draws { assert !(cmd.widget is .Indicator) }
+    }
+}

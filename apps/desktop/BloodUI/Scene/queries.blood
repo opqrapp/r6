@@ -44,7 +44,10 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
         if key == 89 { return flag(app.archive_job != .Idle) }
         if key == 87 { return flag(app.shell.sections.contains(app.shell.catalog.selected)) }
         if key == 84 { return main_menu_state(app) }
-        if key == 82 { return flag(motion_active(app.motion)) }
+        if key == 82 {
+            let scene = !app.motion.scenes.is_empty() && app.motion.scenes[0].wants_frame_now()
+            return flag(scene || motion_active(app.motion))
+        }
         if key == 81 { return drag_status(app) }
         if key == 79 { return flag(app.login.is_some()) }
         if key == 80 { return flag(app.login.is_some() && app.waiting) }
@@ -158,7 +161,7 @@ pub fn editor_text(h: u64, key: u64, mut out: [u8]) -> u64 {
 pub fn editor_hit(h: u64, x: f64, y: f64) -> u64 {
     std.hot.try_with_box<Editor, u64>(h) { app =>
         if !inside(app, x, y) || inside_shortcut_popup(app, x, y) { return u64.MAX }
-        hit(app.layout, x - origin_x(app), y - app.bounds.y + app.scroll)
+        hit(app.layout, x - origin_x(app), y - displayed_input(app).y + app.scroll)
     } ?? u64.MAX
 }
 
@@ -172,7 +175,7 @@ pub fn editor_rect(h: u64, start: u64, len: u64, mut out: [f64]) -> bool needs {
         let scroll = app.scroll
         ensure_layout(mut app, scroll, through)
         let (rect, span) = first_rect(app.layout, Span { start, len }, at)
-        [rect.x + origin_x(app), rect.y + app.bounds.y - app.scroll, rect.w, rect.h, span.start.to_f64(), span.len.to_f64()]
+        [rect.x + origin_x(app), rect.y + displayed_input(app).y - app.scroll, rect.w, rect.h, span.start.to_f64(), span.len.to_f64()]
     } ?? []
     result.len() == 6 && std.slice.copy_from(mut out, result) == 6
 }

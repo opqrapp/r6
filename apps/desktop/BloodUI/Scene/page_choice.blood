@@ -1,0 +1,58 @@
+namespace outline
+
+priv const PAGE_CHOICE: u64 = 96
+
+// The text engine supplies the caret anchor only. A single menu row owns
+// the visible labels, the target and the accessible action.
+priv fn page_button(app: Editor) -> Option<Box> {
+    if app.active == 0 || !editable_area(app) || !app.writable || !app.focused ||
+       app.docs[app.active].input.slash.is_none() || app.docs[app.active].conflict ||
+       app.layout.lines.is_empty() || app.row_drag.is_some() || app.row_target.is_some() ||
+       app.shell.file || app.shell.field != .Idle || app.shell.gallery.active ||
+       app.shell.menu.mode != .Idle || app.shell.account_menu != 0 ||
+       overlay_mode(app.shell) || shortcut_has_focus(app.shell) { return .None }
+    let span = slash_span(app.docs[app.active].input)?
+    let caret = caret_box(app.layout, span.start)
+    let bounds = app.bounds
+    let y = bounds.y + caret.y - app.scroll
+    if y + caret.h <= bounds.y || y >= bounds.y + bounds.h || bounds.w < 96.0 || bounds.h < 42.0 { return .None }
+    let w = std.f64.min(178.0, bounds.w - 8.0)
+    let x = std.f64.clamp(caret.x, 4.0, bounds.w - w - 4.0)
+    let top = if y + caret.h + 40.0 < bounds.y + bounds.h { y + caret.h + 3.0 }
+              else { std.f64.max(bounds.y + 4.0, y - 38.0) }
+    .Some(area(bounds.x + x, top, w, 34.0))
+}
+
+priv fn page_frame(app: Editor) -> Option<ShellFrame> {
+    let r = page_button(app)?
+    let f = control_frame(app.shell)
+    f.group = PAGE_CHOICE
+    popover_surface(mut f, r, 8.0)
+    if over_control(f, r) { selection_surface(mut f, inset_box(r, 4.0), true) }
+    let cells = shell_cells(inset_box(r, 8.0), false, [.Fill, .Fixed(if r.w >= 150.0 { 68.0 } else { 0.0 })])
+    caption(mut f, cells[0], "새 페이지", 14.0, ACCENT, true, true)
+    caption_face(mut f, cells[1], "/page ↩", 13.0, SECONDARY, 4, true)
+    let doc: view Buffer = app.docs[app.active]
+    let span = slash_span(doc.input)?
+    // Keep the animated surface stable as the user types. A press belongs
+    // only to this tab and range in this version of the source document.
+    f.group = ui.key("page-choice").index(current_tab(app.shell)).index(span.start).index(span.len).bits
+    let hit = Hit { rect: r, op: .NewPage, a: value_arg(doc.id), b: value_arg(doc.input.version) }
+    part(mut f, hit, "새 페이지", BUTTON, false, true)
+    show_focus(mut f, app.shell.controls)
+    for draw in mut f.draws { draw.floating = true }
+    .Some(move f)
+}
+
+priv fn page_hit(app: Editor, x: f64, y: f64) -> Option<Part> {
+    let frame = page_frame(app)?
+    let index = action_at(frame.parts, x, y)?
+    .Some(frame.parts[index].clone())
+}
+
+priv fn page_action(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
+    let .Some(frame) = page_frame(app) else { return false }
+    if frame.parts.is_empty() || !matches_part(frame.parts[0], stop_for(p)) { return false }
+    if !select_page_command(mut app.docs[app.active].input) { return false }
+    invoke(mut app, .NewPage, .None, .None, "")
+}

@@ -1,19 +1,5 @@
 namespace outline
 
-// The scene owns the hit rectangle. Desk UI can place a shorter bezel or a
-// taller action row inside it, with its indicator and label moving together.
-priv fn widget_box(cmd: Draw, content: ui.Rect, node: ui.Rect) -> Box {
-    let r = cmd.rect
-    if cmd.widget is .Keycap || cmd.widget is .Count { return r }
-    if cmd.widget is .Button {
-        let h = std.f64.min(r.h, content.h.to_f64())
-        return area(r.x, r.y + (r.h - h) * 0.5, r.w, h)
-    }
-    let x = r.x + (node.x - content.x).to_f64()
-    let y = r.y + (r.h - content.h.to_f64()) * 0.5 + (node.y - content.y).to_f64()
-    area(x, y, node.w.to_f64(), node.h.to_f64())
-}
-
 priv fn widget_clip(r: Box, clip: Option<Box>) -> Box {
     let .Some(c) = clip else { return r }
     let x = std.f64.max(r.x, c.x)
@@ -21,46 +7,22 @@ priv fn widget_clip(r: Box, clip: Option<Box>) -> Box {
     area(x, y, std.f64.min(r.x + r.w, c.x + c.w) - x, std.f64.min(r.y + r.h, c.y + c.h) - y)
 }
 
-priv fn widget_fill(canvas: u64, r: Box, radius: f64, color: ui.Color, opacity: f64, floating: bool) needs { Surface } {
-    if color.a <= 0.0 || r.w <= 0.0 || r.h <= 0.0 { return }
-    Surface.fill(canvas, r.x, r.y, r.w, r.h, radius, view_rgb(color), opacity * color.a.to_f64(), true, floating)
-}
-
-priv fn widget_surface(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: FrameColors, opacity: f64) needs { Surface } {
-    let radius = if s.corners is .Circle || s.corners is .Capsule {
-        std.f64.min(r.w, r.h) * 0.5
-    } else { s.radius.to_f64() }
-    let fill = s.bg ?? ui.Color.clear()
-    let border = s.border ?? ui.Color.clear()
-    let selected_fill = false
-    let shadow = s.shadow_alpha.to_f64()
-    if cmd.widget is .Button { kind, state, selected } {
-        if cmd.radius > 0.0 { radius = cmd.radius }
-        if state == .Hover {
-            fill = s.hover_bg ?? fill
-            border = s.hover_border ?? border
+priv fn widget_style(base: ui.Style, state: u8, cmd: Draw, colors: FrameColors) -> ui.Style {
+    let s = base
+    if (state & (ui.engine.HOVER | ui.engine.PRESS)) != 0u8 {
+        if s.hover_bg.is_some() { s.bg = s.hover_bg }
+        if s.hover_border.is_some() { s.border = s.hover_border }
+    }
+    if (state & ui.engine.PRESS) != 0u8 {
+        if s.pressed_bg.is_some() { s.bg = s.pressed_bg }
+        if s.pressed_border.is_some() { s.border = s.pressed_border }
+    }
+    if cmd.widget is .Button { kind, selected } {
+        if selected && (kind == .Ghost || (kind == .Secondary && state == 0u8)) {
+            s.bg = .Some(ui.Color.from_rgb(frame_rgb(colors, ROW_SELECTION).to_u32(), 1.0))
         }
-        if state == .Pressed {
-            fill = s.pressed_bg ?? fill
-            border = s.pressed_border ?? border
-            shadow = 0.0
-        }
-        selected_fill = selected && (kind == .Ghost || (kind == .Secondary && state == .Idle))
     }
-    if shadow > 0.0 {
-        Surface.fill(canvas, r.x, r.y + s.shadow_dy.to_f64(), r.w, r.h, radius, 0, shadow * opacity, true, cmd.floating)
-    }
-    let stroke = if border.a > 0.0 { s.border_w.to_f64() } else { 0.0 }
-    if stroke > 0.0 { widget_fill(canvas, r, radius, border, opacity, cmd.floating) }
-    let inner = inset_box(r, stroke)
-    let corner = std.f64.max(0.0, radius - stroke)
-    if selected_fill || (stroke > 0.0 && s.bg.is_none()) {
-        // The unfilled Desk radio ring needs its interior punched out.
-        let rgb = frame_rgb(colors, if selected_fill { ROW_SELECTION } else { BROWSE_PAPER })
-        Surface.fill(canvas, inner.x, inner.y, inner.w, inner.h, corner, rgb, opacity, true, cmd.floating)
-    } else {
-        widget_fill(canvas, inner, corner, fill, opacity, cmd.floating)
-    }
+    s
 }
 
 priv fn widget_icon(canvas: u64, d: ui.engine.Decl, i: u64, r: Box, cmd: Draw, opacity: f64) needs { Surface } {
@@ -76,17 +38,30 @@ priv fn widget_icon(canvas: u64, d: ui.engine.Decl, i: u64, r: Box, cmd: Draw, o
     }
 }
 
-// OutlineText has a fixed advance. Budget a full em for non-ASCII clusters
-// and release horizontal padding before shortening an action label.
-priv fn widget_label_ems(text: str) -> f64 {
+// Binary-search complete grapheme clusters, keeping both ends of the label.
+priv fn shortened_widget_label(canvas: u64, bytes: [u8], size: f64, face: u64, width: f64) -> str needs { Surface } {
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return "…" }
+    let offsets: Vec<u64> = [0]
     let at = 0u64
-    let width = 0.0
     while at < text.len() {
-        let next = std.text.next_grapheme(text, at)
-        width += if next - at == 1 { 0.61 } else { 1.0 }
-        at = next
+        at = std.text.next_grapheme(text, at)
+        offsets.push(at)
     }
-    width
+    let count = offsets.len() - 1
+    let low = 0u64
+    let high = count
+    let best = "…"
+    while high - low > 1 {
+        let keep = low + (high - low) / 2
+        let start = offsets[keep - keep / 2]
+        let end = offsets[count - keep / 2]
+        let candidate = splice_bytes(text, (start, end), "…")
+        if Surface.label_width(canvas, size, face, std.bytes.of_str(candidate)) <= width {
+            best = move candidate
+            low = keep
+        } else { high = keep }
+    }
+    move best
 }
 
 priv fn widget_caption(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: FrameColors,
@@ -97,14 +72,16 @@ priv fn widget_caption(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: Fram
     if cmd.widget is .Button { selected } {
         if selected { rgb = frame_rgb(colors, cmd.color) }
     }
-    let size = if cmd.widget is .Count { 10.0 } else { std.f64.min(s.font.effective_pt().to_f64(), r.h) }
+    let size = std.f64.min(s.font.effective_pt().to_f64(), r.h)
     let left = s.pad.left.to_f64()
     let right = s.pad.right.to_f64()
-    let ems = widget_label_ems(cmd.text)
+    let face = if s.font.face == ui.FACE_MONO { 4u64 } else if s.font.face == ui.FACE_MEDIUM { 14u64 } else { 0u64 }
+    let required = Surface.label_width(canvas, size, face, bytes)
     if center {
-        let required = ems * size
-        if required > r.w {
-            size = std.f64.min(size, std.f64.max(10.0, size * r.w / required))
+        // Release padding first. Optical sizing can change the width after a resize.
+        while required > r.w && size > 10.0 {
+            size = std.f64.max(10.0, std.f64.min(size - 0.25, size * r.w / required))
+            required = Surface.label_width(canvas, size, face, bytes)
         }
         let room = std.f64.max(0.0, r.w - required)
         left = std.f64.min(left, room * 0.5)
@@ -112,10 +89,9 @@ priv fn widget_caption(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: Fram
     }
     let width = r.w - left - right
     if width <= 0.0 { return }
-    let face = if s.font.face == ui.FACE_MONO { 4u64 } else if s.font.face == ui.FACE_MEDIUM { 14u64 } else { 0u64 }
     let baseline = r.y + std.f64.floor((r.h + size * 0.72) * 0.5)
-    if ems * size > width + 0.01 {
-        let label = transfer_label(cmd.text, width, size)
+    if required > width + 0.01 {
+        let label = shortened_widget_label(canvas, bytes, size, face, width)
         Surface.text(canvas, r.x + left, baseline, width, size, rgb, opacity * ink.a.to_f64(), true,
                      center, face, cmd.floating, std.bytes.of_str(label))
     } else {
@@ -124,27 +100,30 @@ priv fn widget_caption(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: Fram
     }
 }
 
-priv fn submit_widget(canvas: u64, d: ui.engine.Decl, laid: ui.engine.Laid, root: u64,
-                      cmd: Draw, colors: FrameColors) needs { Surface } {
+priv fn submit_widget(canvas: u64, d: ui.engine.Decl, shown: ui.engine.Shown, root: u64,
+                      cmd: Draw, colors: FrameColors, dy: f64) needs { Surface } {
     let first = root + 1
     let end = d.end[root].to_u64()
     if first >= end || cmd.opacity <= 0.0 { return }
-    let bounds = if d.style_of(first).shadow_alpha > 0.0 { inset_box(cmd.rect, -1.0) } else { cmd.rect }
-    let clip = widget_clip(bounds, cmd.clip)
+    let clip = widget_clip(cmd.rect, cmd.clip)
     if clip.w <= 0.0 || clip.h <= 0.0 { return }
-    Surface.clip(canvas, clip.x, clip.y, clip.w, clip.h)
-    // A radio group fills the slot, but its single row has its own height.
-    let row = if cmd.widget is .Radio && first + 1 < end { first + 1 } else { first }
-    let content = laid.target[row]
-    let base = cmd.opacity * d.style_of(first).opacity.to_f64()
     for i in first..end {
-        let s = d.style_of(i)
-        let opacity = if i == first { base } else { base * s.opacity.to_f64() }
-        let r = widget_box(cmd, content, laid.target[i])
+        let s = widget_style(shown.style[i], shown.state[i], cmd, colors)
+        let opacity = cmd.opacity * shown.alpha[i].to_f64()
+        let at = shown.presented[i]
+        let r = area(at.x.to_f64() + std.f64.min(0.0, cmd.rect.x),
+                     at.y.to_f64() + std.f64.min(0.0, cmd.rect.y) + dy, at.w.to_f64(), at.h.to_f64())
         if r.w <= 0.0 || r.h <= 0.0 || opacity <= 0.0 { continue }
-        if s.bg.is_some() || s.border_w > 0.0 {
+        if s.bg.is_some() || s.border_w > 0.0 || s.gradient.is_some() || s.shadow_alpha > 0.0 {
+            let pad = if s.shadow_alpha > 0.0 {
+                s.shadow_blur.to_f64() * 2.4 + std.f64.abs(s.shadow_dy.to_f64()) + 2.0
+            } else { 0.0 }
+            let c = widget_clip(inset_box(cmd.rect, -pad), cmd.clip)
+            Surface.clip(canvas, c.x, c.y + dy, c.w, c.h)
             widget_surface(canvas, r, s, cmd, colors, opacity)
         }
+        if !(d.kind[i] is .Icon) && d.text_len[i] == 0 { continue }
+        Surface.clip(canvas, clip.x, clip.y + dy, clip.w, clip.h)
         if d.kind[i] is .Icon {
             widget_icon(canvas, d, i, r, cmd, opacity)
         } else if d.text_len[i] > 0 && (d.kind[i] is .Text || d.kind[i] is .Button) {

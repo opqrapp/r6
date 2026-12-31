@@ -155,11 +155,13 @@ static NSString *plain(id value) {
     uint64_t handle = self.handle;
     if (!handle) return NO;
     [self syncAppearance:handle];
+    [self advanceMotion];
     self.layer.contentsScale = self.window.backingScaleFactor;
     __block BOOL ok;
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
         ok = hg_render(self.handle, (uintptr_t)(__bridge void *)self->_canvas);
     }];
+    [self scheduleMotion];
     return ok;
 }
 

@@ -15,13 +15,13 @@ priv fn button_colors(p: Palette, kind: ui.kit.ButtonKind, theme: Theme) -> (ui.
 
 pub fn button<Msg>(
     mut v: ui.View<Msg>, key: str, label: str,
-    spec: ui.kit.ButtonStyle, theme: Theme, move msg: Msg,
+    spec: ui.kit.ButtonStyle, theme: Theme, move msg: Msg, max_height: Option<f32> = .None,
 ) {
     let p = theme.palette()
     let (bg, fg, border) = button_colors(p, spec.kind, theme)
     let metrics = theme.button_metrics(spec.size)
     let width: ui.Sizing = if spec.fill { .Fill } else { .Hug }
-    let height: ui.Sizing = .Fixed { pt: metrics.h }
+    let height: ui.Sizing = .Fixed(std.f32.min(metrics.h, max_height ?? metrics.h))
     let font = ui.Font.aligned(metrics.font_pt, theme.control_face(), .Center)
     let shadow = if spec.kind is .Ghost { ui.Style {} } else { theme.control_shadow() }
     let base = ui.Style {

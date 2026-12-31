@@ -28,6 +28,7 @@ stage_desktop_manifest() {
     deps: [\
         Dep { name: "deskui", source: .Path { path: "../kit" } }\
         Dep { name: "ui", source: .Path { path: "../ui" }, allow_ffi: true }\
+        Dep { name: "ui.authority", source: .Path { path: "../ui.authority" } }\
     ]
 ' "$1" > "$2/package.blood"
 }

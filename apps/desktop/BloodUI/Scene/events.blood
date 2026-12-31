@@ -46,7 +46,7 @@ priv fn pointer_down(mut app: Editor, e: Event) -> bool {
     app.row_dragged = false
     app.row_disclosure = false
     if !inside(app, e.x, e.y) { return false }
-    let y = e.y - app.bounds.y + app.scroll
+    let y = e.y - displayed_input(app).y + app.scroll
     let index = fragment_at_y(app.layout, y)
     let x = e.x - app.bounds.x
     let row = app.layout.lines[index].row

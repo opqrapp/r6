@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <Carbon/Carbon.h>
 #import "outline.h"
+#import "../Metal/HGOverlay.h"
 #import "ShortcutInput.h"
 #import "UIStyle.h"
 #import "CommandArguments.h"
@@ -56,6 +57,15 @@ void hg_os_begin(uint64_t canvas, double width, double height, const uint8_t *fa
 void hg_os_clip(uint64_t canvas, double x, double y, double w, double h) {
     assert(canvas == 1 && isfinite(x + y + w + h) && w > 0 && h > 0);
 }
+void hg_os_quad(uint64_t canvas, const QuadInst *instances, size_t count, bool floating) {
+    (void)floating;
+    assert(canvas == 1 && instances && count == 1);
+    QuadInst q = instances[0];
+    assert(isfinite(q.rect.x + q.rect.y + q.rect.z + q.rect.w) && q.rect.z > 0 && q.rect.w > 0);
+    assert(q.fill.w >= 0 && q.fill.w <= 1 && q.second_ink.w >= 0 && q.second_ink.w <= 1);
+    assert(q.shadow.w >= 0 && q.shadow.w <= 1);
+    quads++;
+}
 void hg_os_fill(uint64_t canvas, double x, double y, double w, double h,
                 double radius, uint64_t rgb, double opacity, bool body, bool floating) {
     assert(opacity > 0 && opacity <= 1);
@@ -63,6 +73,11 @@ void hg_os_fill(uint64_t canvas, double x, double y, double w, double h,
     assert(canvas == 1 && isfinite(x + y + w + h) && radius >= 0 && rgb <= 0xffffff);
     (void)body;
     quads++;
+}
+extern double hg_os_caption_width(const uint8_t *, size_t, double, uint64_t);
+double hg_os_label_width(uint64_t canvas, double size, uint64_t face, const uint8_t *bytes, size_t count) {
+    assert(canvas == 1 && bytes && count && size > 0 && face < 16);
+    return hg_os_caption_width(bytes, count, size, face);
 }
 void hg_os_text(uint64_t canvas, double x, double y, double w, double size, uint64_t rgb,
                 double opacity, bool body, bool center, uint64_t face, bool floating, const uint8_t *data, size_t count) {
@@ -537,9 +552,21 @@ static void windows(void) {
     test_window_events(app);
 }
 
+static void overlayOrder(void) {
+    HGOverlay overlay = {0};
+    assert(HGOverlayFlags(&overlay, HGQuad) == UI_FLAG_OVERLAY);
+    assert(ui_draw_band(HGOverlayFlags(&overlay, HGImage)) == 0);
+    assert(ui_draw_band(HGOverlayFlags(&overlay, HGText)) == 0);
+    assert(ui_draw_band(HGOverlayFlags(&overlay, HGQuad)) == 1);
+    assert(ui_draw_band(HGOverlayFlags(&overlay, HGText)) == 1);
+    assert(ui_draw_band(HGOverlayFlags(&overlay, HGImage)) == 2);
+    assert(ui_draw_band(HGOverlayFlags(&overlay, HGQuad)) == 3);
+}
+
 uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH) {
     assert(h && w >= minW && height >= minH);
     app = h;
+    overlayOrder();
     CHECK(test_init() == 1);
     KEY(HGStart,HGNoArgument);
     KEY(HGFocus,YES);

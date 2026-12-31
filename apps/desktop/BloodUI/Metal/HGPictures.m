@@ -1,5 +1,4 @@
 #import "HGPictures.h"
-#import "../ui_clips.h"
 #import <CoreGraphics/CoreGraphics.h>
 
 extern CGImageRef dp_thumbnail(uint64_t document, uint64_t key) CF_RETURNS_RETAINED;
@@ -96,13 +95,13 @@ static NSData *rgba(CGImageRef image, size_t width, size_t height) {
     return slot->texture;
 }
 
-- (void)appendDocument:(uint64_t)document key:(uint64_t)key rect:(blood_f32x4)rect clip:(blood_f32x4)clip opacity:(double)opacity floating:(BOOL)floating {
+- (void)appendDocument:(uint64_t)document key:(uint64_t)key rect:(blood_f32x4)rect clip:(blood_f32x4)clip opacity:(double)opacity flags:(uint32_t)flags {
     if (!key || _instances.length >= MaxPlacements * sizeof(ImageInst)) return;
     @autoreleasepool {
         uint32_t texture = [self textureFor:document key:key];
         if (!texture) return;
         ImageInst instance = {
-            .flags = floating ? 1u << UI_FLAG_DRAW_BAND_SHIFT : 0,
+            .flags = flags,
             .image = texture, .rect = rect, .clip = clip, .uv = {0, 0, 1, 1}, .tint = {1, 1, 1, (float)opacity}
         };
         [_instances appendBytes:&instance length:sizeof(instance)];

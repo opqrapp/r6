@@ -156,9 +156,10 @@ priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, Glyp
         }
         return true
     }
-    let button = button_at(frame, e.x, e.y)
+    let pick = shell_pick(frame, e.x, e.y)
+    let button = picked_button(frame, pick)
     if e.op == .MouseDown {
-        if button.is_none() && part_at(frame.parts, e.x, e.y).is_none() {
+        if pick.part.is_none() {
             dismiss_pane_menu(mut app.shell)
             return true
         }
@@ -173,7 +174,7 @@ priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, Glyp
         return true
     }
     app.shell.menu.tracking = false
-    if button.is_none() && part_at(frame.parts, e.x, e.y).is_none() {
+    if pick.part.is_none() {
         dismiss_pane_menu(mut app.shell)
         return true
     }

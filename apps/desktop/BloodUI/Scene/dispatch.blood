@@ -183,7 +183,7 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
     if app.shell.account_menu != 0 && (e.op == .MouseDown || e.op == .ContextMenu || e.op == .Scroll) {
         if e.op == .Scroll { return .Some(true) }
         let editor = pane_bounds(app.shell, app.width, app.height)
-        if !within(account_bounds(app.shell, editor), e.x, e.y) {
+        if !view_contains(displayed_popover(app.shell, 5, account_bounds(app.shell, editor)), e.x, e.y) {
             close_account(mut app.shell, true)
             reflow(mut app)
             return .Some(true)
@@ -357,7 +357,7 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         if !finish_active(mut app) { return false }
         reflow(mut app)
     }
-    if !app.shell.file && i > 0 && app.writable && !marked && (e.op == .Newline || (e.op == .MouseDown && !returning_click && page_button_hit(app, e))) &&
+    if !app.shell.file && i > 0 && app.writable && !app.docs[i].conflict && !marked && e.op == .Newline &&
        select_page_command(mut app.docs[i].input) {
         return invoke(mut app, .NewPage, .None, .None, "")
     }

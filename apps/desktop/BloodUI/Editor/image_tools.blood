@@ -9,7 +9,24 @@ priv struct ImageTools {
     grip: Box
     selected: bool
     buttons: Vec<str>
+    actions: Vec<ImageTool>
+    cells: Vec<Box>
     automatic: bool
+}
+
+@derive(Copy, Eq)
+priv enum ImageTool { Open, Caption, Menu }
+
+priv fn image_tool_at(tools: ImageTools, x: f64, y: f64) -> Option<ImageTool> {
+    let index = view_pick_index(tools.cells, x, y)?
+    .Some(tools.actions[index])
+}
+
+priv fn image_tool_cells(bar: Box, count: u64) -> Vec<Box> {
+    if bar.w <= 0.0 || count == 0 { return [] }
+    let pad = if bar.w > 28.0 { 2.0 } else { 0.0 }
+    let row = area(bar.x + pad, bar.y, bar.w - pad * 2.0, bar.h)
+    shell_cells(row, false, Vec.filled<ui.Sizing>(count, .Fill))
 }
 
 priv fn image_tools(app: Editor) -> Option<ImageTools> {
@@ -37,24 +54,34 @@ priv fn image_tools(app: Editor) -> Option<ImageTools> {
         let bottom = std.f64.min(y + height, box.y + box.h)
         if top >= bottom { return .None }
         let editing = app.writable && !doc.conflict
-        let local = image_grip(app, x + width - box.x, y - box.y + app.scroll, height)
+        let local = image_grip(app, x + width - box.x, y - box.y + app.scroll, height, width)
         let grip = area(local.x + box.x, local.y + box.y - app.scroll, local.w, local.h)
         let selection = doc.input.saved.selection.span
         let selected = selection.start == at && selection.len == 1
         let tail = at - line.row.start + 1 == units(doc.input.saved.tree.rows[line.row.index].text)
         let buttons = Vec.new<str>()
+        let actions = Vec.new<ImageTool>()
         let toolbar = image_toolbar(box, picture, top, bottom, grip, editing, tail)
         if app.resizing is .Some(drag) {
             buttons.push("${drag.width}pt")
             toolbar = area(std.f64.max(box.x, grip.x - 53.0), grip.y + grip.h * 0.5 - 12.0, 52.0, 24.0)
         } else {
             if toolbar.w > 28.0 {
-                buttons.push("열기")
-                if editing { buttons.push("설명") }
+                actions.push(.Open)
+                if editing { actions.push(.Caption) }
             }
-            buttons.push("•••")
+            actions.push(.Menu)
+            for action in actions {
+                buttons.push(match action {
+                    .Open => "열기"
+                    .Caption => "설명"
+                    .Menu => "•••"
+                })
+            }
         }
-        return .Some(ImageTools { target, picture, toolbar, buttons, grip, selected, automatic: label.preferred == 0 })
+        let cells = image_tool_cells(toolbar, actions.len())
+        return .Some(ImageTools { target, picture, toolbar, buttons, actions, cells, grip, selected,
+                                  automatic: label.preferred == 0 })
     }
     .None
 }
@@ -111,12 +138,15 @@ priv fn draw_image_tools(mut out: Vec<Draw>, app: Editor) {
         })
         return
     }
-    let inset = if bar.w > 28.0 { 2.0 } else { 0.0 }
-    for i in 0..tools.buttons.len() {
-        let icon = if i + 1 == tools.buttons.len() { "ellipsis" }
-                   else if i == 0 { "plus.magnifyingglass" } else { "captions.bubble" }
+    for i in 0..tools.cells.len() {
+        let cell = tools.cells[i]
+        let icon = match tools.actions[i] {
+            .Open => "plus.magnifyingglass"
+            .Caption => "captions.bubble"
+            .Menu => "ellipsis"
+        }
         out.push(Draw {
-            rect: area(bar.x + inset + i.to_f64() * 28.0 + 6.0, bar.y + inset + 6.0, 16.0, 16.0),
+            rect: area(cell.x + (cell.w - 16.0) * 0.5, cell.y + (cell.h - 16.0) * 0.5, 16.0, 16.0),
             symbol: icon, color: CONTROL_MARK, floating: true
         })
     }
@@ -124,20 +154,16 @@ priv fn draw_image_tools(mut out: Vec<Draw>, app: Editor) {
 
 priv fn image_tool_click(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     let tools = image_tools(app)?
-    if app.resizing.is_some() || !contains_point(tools.toolbar, e.x, e.y) { return .None }
-    let inset = if tools.toolbar.w > 28.0 { 2.0 } else { 0.0 }
-    let offset = e.x - tools.toolbar.x - inset
-    if offset < 0.0 || offset >= tools.toolbar.w - 2.0 * inset { return .None }
-    let button = (offset / 28.0).to_u64()
+    let action = image_tool_at(tools, e.x, e.y)?
     app.attachment = .Some(tools.target)
-    if button + 1 == tools.buttons.len() {
+    if action == .Menu {
         let menu = AttachmentMenu {
             x: tools.toolbar.x, y: tools.toolbar.y + tools.toolbar.h + 2.0,
             image: true, automatic: tools.automatic, writable: app.writable && !app.docs[app.active].conflict
         }
         return .Some(set_effect(mut app, .AttachmentMenu, std.json.encode(menu)))
     }
-    if button == 0 { return .Some(invoke(mut app, .AttachmentAction, .OpenAttachment, .None, "")) }
+    if action == .Open { return .Some(invoke(mut app, .AttachmentAction, .OpenAttachment, .None, "")) }
     .Some(invoke(mut app, .ImageCaption, .None, .None, ""))
 }
 
@@ -146,18 +172,13 @@ priv fn hovered_image(app: Editor, x: f64, y: f64) -> Option<u64> {
        app.layout.lines.is_empty() || app.docs[app.active].input.mark.is_some() { return .None }
     if app.hover.is_some() && image_tools(app) is .Some(tools) {
         let r = tools.toolbar
-        if contains_point(area(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0), x, y) { return app.hover }
+        if r.w > 0.0 && view_pick_index([inset_box(r, -4.0)], x, y).is_some() { return app.hover }
     }
     let py = y - app.bounds.y + app.scroll
     let index = fragment_at_y(app.layout, py)
     let line: view Fragment = app.layout.lines[index]
-    let px = x - app.bounds.x - line.x
     for label in line.labels {
-        if px < line.positions[label.at] || px >= line.positions[label.at + 1] { continue }
-        let .Some(photo) = label.image else { continue }
-        let width = line.positions[label.at + 1] - line.positions[label.at]
-        let (_, height) = picture_size(photo, width)
-        if py >= line.y + line.h - height - 24.0 && py < line.y + line.h {
+        if image_region_at(app, line, label, x - app.bounds.x, py).is_some() {
             return .Some(line.range.start + label.at)
         }
     }

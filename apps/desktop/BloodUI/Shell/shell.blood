@@ -125,6 +125,7 @@ priv struct Shell {
     theme: Theme = Theme {}
     held: Option<Part> = .None
     controls: FocusScope = FocusScope {}
+    popovers: Vec<PopoverPosition> = []
     pointer: ControlPointer = ControlPointer {}
     font: f64 = FONT_SIZE
     family: str = ""

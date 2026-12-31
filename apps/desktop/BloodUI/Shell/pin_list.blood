@@ -35,10 +35,11 @@ priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
     let count = std.num.min(n, std.f64.floor(r.h / PANEL_ROW_HEIGHT).to_u64())
     f.panel_limits[2] = n - count
     let start = std.num.min(dock_offset(s, 2), n - count)
+    let cells = shell_rows(r, count, PANEL_ROW_HEIGHT)
     for i in start..start + count {
         let pin: view PanelRow = s.pins[i]
-        let y = r.y + PANEL_ROW_HEIGHT * (i - start).to_f64()
-        let rect = area(r.x, y, r.w, PANEL_ROW_HEIGHT)
+        let rect = cells[i - start]
+        let y = rect.y
         let chosen = pin.op == .OpenPin && pin.a != .None && value_arg(displayed_document(s)) == pin.a
         document_card(mut f, rect, chosen, false)
         let icon = if pin.op == .OpenBranchPin { "arrow.triangle.branch" } else { "doc.text" }

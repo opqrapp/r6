@@ -36,16 +36,11 @@ priv fn split_geometry(s: Shell, body: Box) -> Vec<PaneRect> {
         let upper = span - 5.0 - if cut.down { b.height } else { b.width }
         assert lower <= upper
         let size = std.f64.clamp(std.f64.floor((span + 5.0) * cut.ratio - 4.5), lower, upper)
-        let rest = span - size - 5.0
-        let first = if cut.down { Box { h: size, ..r } } else { Box { w: size, ..r } }
-        let last = if cut.down { Box { y: r.y + size + 5.0, h: rest, ..r } }
-                   else { Box { x: r.x + size + 5.0, w: rest, ..r } }
-        let line = if cut.down { Box { y: r.y + size, h: 5.0, ..r } }
-                   else { Box { x: r.x + size, w: 5.0, ..r } }
-        items[i - 1].divider = .Some(line)
+        let cells = shell_cells(r, cut.down, [.Fixed(size.to_f32()), .Fixed(5.0), .Fill])
+        items[i - 1].divider = .Some(cells[1])
         items[i - 1].down = cut.down
-        items.push(PaneRect { id: cut.first, rect: first })
-        items.push(PaneRect { id: cut.last, rect: last })
+        items.push(PaneRect { id: cut.first, rect: cells[0] })
+        items.push(PaneRect { id: cut.last, rect: cells[2] })
         assert items.len() <= 127
     }
     items
@@ -63,36 +58,30 @@ priv fn split_ratio(shell: Shell, width: f64, height: f64, id: u64, x: f64, y: f
     0
 }
 
-priv fn pane_bounds(shell: Shell, width: f64, height: f64) -> Box {
-    let top = if has_prompt_bar(shell) { 128.0 } else { 40.0 }
-    let (main, second) = dock_widths(shell, width)
-    let x = if shell.left { main } else { second }
-    area(x, top, width - main - second, height - top - 29.0)
-}
-
 priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
-    let x = r.x + r.w - 58.0
-    let y = r.y + 6.0
+    let actions = shell_cells(area(r.x, r.y + 6.0, r.w, 22.0), false,
+                              [.Fixed(20.0), .Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(6.0)])
     let focused = !p.trail.is_empty()
     let pinned = if focused {
         for pin in s.pins {
             if pin.op == .OpenBranchPin && arg_value(pin.a) == p.document && pin.branch == arg_value(p.trail[0].a) { break true }
         } else { false }
     } else { s.favorites.contains(p.document) }
-    let star = Hit { rect: area(x, y, 26.0, 22.0), op: if focused { .ToggleBranchPin } else { .ToggleFavorite }, a: value_arg(p.document), b: value_arg(p.id) }
+    let star = Hit { rect: actions[2], op: if focused { .ToggleBranchPin } else { .ToggleFavorite }, a: value_arg(p.document), b: value_arg(p.id) }
     pane_button(mut f, star, if pinned { "star.fill" } else { "star" },
                 if pinned { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" }, 17.0, pinned)
     let hidden = p.hide_completed
-    let completed = Hit { rect: area(x + 26.0, y, 26.0, 22.0), op: .ToggleCompleted, b: value_arg(p.id) }
+    let completed = Hit { rect: actions[3], op: .ToggleCompleted, b: value_arg(p.id) }
     pane_button(mut f, completed, if hidden { "checkmark.circle.fill" } else { "checkmark.circle" },
                 if hidden { "완료된 항목 보기" } else { "완료된 항목 숨기기" }, 15.0, hidden)
-    draw_path(mut f, s, p, area(r.x + 20.0, y, r.w - 78.0, 22.0))
+    draw_path(mut f, s, p, actions[1])
 }
 
 priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
-    let top = if strip.y == 0.0 { r.y } else { strip.y + strip.h }
-    let header = area(r.x, top, r.w, 28.0)
-    let rect = area(r.x, top + 28.0, r.w, r.y + r.h - top - 28.0)
+    let tab_height = if strip.y == 0.0 { 0.0f32 } else { strip.h.to_f32() }
+    let cells = shell_cells(r, true, [.Fixed(tab_height), .Fixed(28.0), .Fill])
+    let header = cells[1]
+    let rect = cells[2]
     if s.field == .Search && s.active == p.id {
         if s.find.peek is .Some(peek) {
             draw_find_tab(mut f, s, p, strip, header, rect, peek)

@@ -1,0 +1,52 @@
+namespace outline
+
+test "disabled find actions consume a full click without selecting the pane behind them" {
+    provide { Store, GlyphMeasure } {
+        for last in [false, true] {
+            let app = undo_editor(["회의 준비"], 1)
+            find_fixture(mut app, if last { "회의" } else { "없음" })
+            assert document_find_action(mut app, .OpenReplace)
+            if last {
+                assert document_find_action(mut app, .ReplaceOne)
+                assert app.shell.doc_find.after_replace
+            } else {
+                app.shell.query = "자료"
+                update_document_field(mut app)
+            }
+            app.docs[0].input = field_input(app.shell.query)
+            reflow(mut app)
+            assert app.shell.doc_find.ordinal == 0 && app.shell.field == .ReplaceInDocument
+            let input = current_selection(app.docs[0].input)
+            let cursor = current_selection(app.docs[1].input)
+            let body = app.docs[1].input.base.text.clone()
+            let query = app.shell.query.clone()
+            let notice = app.shell.doc_find.notice.clone()
+            let version = app.docs[1].input.version
+            let f = shell_frame(app.shell, app.width, app.height)
+            let index = for i in 0..f.parts.len() {
+                if f.parts[i].op == .ReplaceDocumentMatch { break i }
+            } else { f.parts.len() }
+            assert index < f.parts.len() && !f.parts[index].enabled
+            let r = part_rect(f.parts[index])
+            let x = r.x + r.w * 0.5
+            let y = r.y + r.h * 0.5
+            let pick = shell_pick(f, x, y)
+            assert pick.part == .Some(index) && pick.hit.is_none()
+            for op in [CommandOp.MouseDown, CommandOp.MouseUp] {
+                assert dispatch(mut app, marker_event(op, 0, x, y), "")
+                assert app.active == 0 && app.shell.field == .ReplaceInDocument
+                assert app.shell.held.is_none() && !app.dragging && app.grip.is_none()
+                assert app.shell.query == query && app.shell.doc_find.notice == notice
+                assert current_selection(app.docs[0].input) == input
+                assert current_selection(app.docs[1].input) == cursor
+                assert app.docs[1].input.base.text == body && app.docs[1].input.version == version
+            }
+            // A separate click on the unobstructed pane must still resume editing.
+            let pane = app.others[0].bounds
+            let down = marker_event(.MouseDown, 0, pane.x + 80.0, pane.y + pane.h * 0.5)
+            assert dispatch(mut app, down, "")
+            assert app.active == 1 && !document_finding(app.shell)
+            assert dispatch(mut app, Event { op: .MouseUp, ..down }, "")
+        }
+    }
+}

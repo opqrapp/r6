@@ -25,9 +25,11 @@ priv fn gallery_input(mut f: ShellFrame, s: Shell, r: Box) {
     f.group = 4
     let track = area(r.x + r.w - 160.0, r.y, 160.0, 30.0)
     fill_shell(mut f, track, TRACK, 7.0)
+    segment_track(mut f, track, 2, if s.gallery.search { 0 } else { 1 })
     let names = ["검색", "텍스트"]
+    let cells = shell_cells(track, false, [.Fill, .Fill])
     for i in 0..2 {
-        let rect = area(track.x + i.to_f64() * 80.0, track.y, 80.0, 30.0)
+        let rect = cells[i]
         segment(mut f, rect, names[i], Hit { rect, op: .SpaceHeader, a: value_arg(i) }, s.gallery.search == (i == 0))
     }
     let field = area(r.x, r.y + 47.0, r.w, 38.0)
@@ -47,19 +49,21 @@ priv fn gallery_navigation(mut f: ShellFrame, s: Shell, r: Box) {
     let add = area(r.x + r.w - 30.0, top + 5.0, 26.0, 26.0)
     panel_button(mut f, Hit { rect: add, op: .NewTab, a: .Value(1) }, "plus", "예시 탭 추가", 13.0)
     f.group = 7
-    let y = top + 47.0
+    let rows = shell_rows(area(r.x, top + 47.0, r.w, 123.0), s.catalog.entries.len(), 37.0)
+    let visible = 0u64
     for item in s.catalog.entries {
         if s.gallery.search && !s.query.is_empty() && !item.name.contains(s.query) { continue }
-        let row = area(r.x, y, r.w, 34.0)
+        let row = Box { h: 34.0, ..rows[visible] }
+        let y = row.y
         let selected = s.catalog.selected == item.id
         selection_surface(mut f, row, selected)
         let color = if selected { ACCENT } else { SECONDARY }
         symbol(mut f, area(row.x + 9.0, y, 22.0, row.h), "doc.text", 15.0, color)
         caption(mut f, area(row.x + 40.0, y, row.w - 44.0, row.h), item.name, 13.0, INK, selected, false)
         part(mut f, Hit { rect: row, op: .OpenDocument, a: value_arg(item.id) }, item.name, LIST_ITEM, selected, true)
-        y += 37.0
+        visible += 1
     }
-    if y == top + 47.0 { side_hint(mut f, area(r.x, y, r.w, 76.0), "일치하는 결과가 없습니다") }
+    if visible == 0 { side_hint(mut f, area(r.x, top + 47.0, r.w, 76.0), "일치하는 결과가 없습니다") }
     f.group = 8
     fill_shell(mut f, area(r.x, top + 170.0, r.w, 1.0), BORDER, 0.0)
     caption(mut f, area(r.x, top + 187.0, r.w, 25.0), "도구 막대와 알림 배지", 13.0, SECONDARY, true, false)
@@ -73,9 +77,9 @@ priv fn gallery_colors(mut f: ShellFrame, s: Shell, r: Box) {
                   "버튼 글자", "사이드바", "포커스", "기본 동작", "선택기", "창 재질", "비활성 탭",
                   "탭 테두리", "탭 닫기", "팝오버", "선택한 행", "그림자", "서식 막대", "개요 선택"]
     assert labels.len() == LIGHT_COLORS.len()
-    let w = r.w / labels.len().to_f64()
+    let swatches = shell_cells(r, false, Vec.filled<ui.Sizing>(labels.len(), .Fill))
     for i in 0..labels.len() {
-        let box = area(r.x + w * i.to_f64(), r.y, w, 32.0)
+        let box = swatches[i]
         let selected = s.gallery.swatch == i
         if selected { fill_shell(mut f, box, ACCENT, 8.0) }
         raised_surface(mut f, inset_box(box, 3.0), 5.0, i)
@@ -109,8 +113,9 @@ priv fn gallery_frame(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     gallery_colors(mut f, s, area(x, y + 376.0, w, 32.0))
     let keys = ["F6", "Tab", "← →", "Space", "Esc"]
     let hints = ["포커스", "다음 그룹", "이동", "선택", "입력으로"]
+    let columns = shell_cells(area(x, y + 434.0, w, 32.0), false, Vec.filled<ui.Sizing>(5, .Fill))
     for i in 0..5 {
-        let dx = x + w * i.to_f64() / 5.0
+        let dx = columns[i].x
         keycap(mut f, area(dx, y + 434.0, 64.0, 32.0), keys[i])
         caption(mut f, area(dx + 66.0, y + 434.0, 78.0, 32.0), hints[i], 12.0, SECONDARY, false, false)
     }

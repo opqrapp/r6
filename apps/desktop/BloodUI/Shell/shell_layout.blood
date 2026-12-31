@@ -1,0 +1,78 @@
+namespace outline
+
+priv struct ShellLayout {
+    body: Box
+    main: Box
+    other: Box
+    rail: Box
+}
+
+priv fn placed_box(layout: ui.engine.Laid, index: u64, origin: Box) -> Box {
+    let r = layout.target[index]
+    area(origin.x + r.x.to_f64(), origin.y + r.y.to_f64(), r.w.to_f64(), r.h.to_f64())
+}
+
+priv fn shell_layout(s: Shell, width: f64, height: f64) -> ShellLayout {
+    let (main, other) = dock_widths(s, width)
+    let left = if s.left { main } else { other }
+    let right = if s.left { other } else { main }
+    let top = if has_prompt_bar(s) { 128.0 } else { TITLE_BAR_HEIGHT }
+    let w = width.to_f32()
+    let h = height.to_f32()
+    let v = ui.View.new<u64>(7, w, h)
+    let window = v.open_col("window", ui.Box.fill())
+    v.spacer("title", .Fill, .Fixed(top.to_f32()))
+    let row = v.open_row("workspace", ui.Box.fill())
+    let start = v.node_count()
+    v.spacer("left", .Fixed(left.to_f32()), .Fill)
+    v.spacer("editor", .Fill, .Fill)
+    v.spacer("right", .Fixed(right.to_f32()), .Fill)
+    v.end(move row)
+    let rail = v.node_count()
+    v.spacer("rail", .Fill, .Fixed(29.0))
+    v.end(move window)
+    v.finish_build()
+    let layout = ui.engine.Laid.new(v.node_count())
+    ui.engine.place(v.decl, w, h, ui.OutlineText {}, mut layout)
+    let origin = area(0.0, 0.0, width, height)
+    let a = placed_box(layout, start, origin)
+    let b = stack_bounds(placed_box(layout, start + 2, origin), false)
+    ShellLayout {
+        body: placed_box(layout, start + 1, origin)
+        main: if s.left { a } else { b }
+        other: if s.left { b } else { a }
+        rail: placed_box(layout, rail, origin)
+    }
+}
+
+priv fn pane_bounds(shell: Shell, width: f64, height: f64) -> Box {
+    shell_layout(shell, width, height).body
+}
+
+// Keep the shell's f64 window coordinates at the boundary of each local view.
+priv fn shell_cells(bounds: Box, down: bool, sizes: Vec<ui.Sizing>) -> Vec<Box> {
+    if sizes.is_empty() { return [] }
+    let w = bounds.w.to_f32()
+    let h = bounds.h.to_f32()
+    let v = ui.View.new<u64>(sizes.len() + 1, w, h)
+    if down {
+        let col = v.open_col("column", ui.Box.fill())
+        for size in sizes { v.spacer("", .Fill, size) }
+        v.end(move col)
+    } else {
+        let row = v.open_row("row", ui.Box.fill())
+        for size in sizes { v.spacer("", size, .Fill) }
+        v.end(move row)
+    }
+    v.finish_build()
+    let layout = ui.engine.Laid.new(v.node_count())
+    ui.engine.place(v.decl, w, h, ui.OutlineText {}, mut layout)
+    assert layout.target.len() == sizes.len() + 1
+    let result = Vec.with_capacity<Box>(sizes.len())
+    for i in 0..sizes.len() { result.push(placed_box(layout, i + 1, bounds)) }
+    result
+}
+
+priv fn shell_rows(bounds: Box, count: u64, height: f64) -> Vec<Box> {
+    shell_cells(bounds, true, Vec.filled<ui.Sizing>(count, .Fixed(height.to_f32())))
+}
