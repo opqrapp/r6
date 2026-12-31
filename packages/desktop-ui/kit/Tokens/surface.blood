@@ -122,7 +122,7 @@ pub fn popover_metrics(style: ThemeStyle, dark: bool) -> PopoverMetrics {
 @derive(Copy)
 enum FigmaElevation { Tooltip, Panel, Modal }
 
-// Blood draws one shadow per surface. Use the wide layer of each UI3 elevation.
+// Each style carries the wide shadow. The desktop host adds the near layer for popovers.
 fn figma_elevation(level: FigmaElevation, dark: bool) -> PopoverMetrics {
     let (radius, blur, offset, opacity) = match level {
         .Tooltip => (FIGMA_RADIUS, 12.0f32, 5.0f32, if dark { 0.35f32 } else { 0.13f32 })

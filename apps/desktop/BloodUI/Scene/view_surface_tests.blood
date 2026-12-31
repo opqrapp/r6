@@ -85,3 +85,43 @@ test "popover frost matches the gallery and respects reduced transparency" {
         compare_surface_lanes(face.shadow, expected.shadow)
     }
 }
+
+test "UI3 common popovers submit both shadows and an inset edge while command menus keep their own surface" {
+    let s = shell_fixture()
+    s.theme.style = .Figma
+    for dark in [false, true] {
+        s.night = dark
+        for contrast in [false, true] {
+            s.theme.contrast = contrast
+            let f = control_frame(s)
+            popover_surface(mut f, area(12.0, 18.0, 240.0, 46.0), 12.0)
+            popover_surface(mut f, area(12.0, 70.0, 164.0, 120.0), 12.0, UI3_MENU_SURFACE)
+            let scene = ui.Scene.open<u64>(16, 320.0, 240.0)
+            let content = prepare_content(s, move f.draws, move f.parts)
+            step_desktop(mut scene, mut content, s.pointer, 320.0, 240.0, 0, .Instant)
+            let layers = desktop_layers(content.commands, scene.slab.v.decl)
+            let shown: view ui.engine.Shown = scene.slab.shown
+            for i in 0..layers.len() {
+                let assert .Widget { root } = layers[i]
+                let style = shown.style[root + 1]
+                let shared = figma_popover(content.commands[i], content.colors)
+                let (under, face, over) = widget_quads(shown.presented[root + 1], style, dark, 0.5, shared)
+                let wide = std.simd.f16x4.to_array(face.shadow)
+                assert wide[0].to_f32() == 16.0 && wide[1].to_f32() == 10.0 && over.is_none()
+                if content.commands[i].color == UI3_MENU_SURFACE {
+                    assert under.is_none() && style.border_w == 0.0
+                    continue
+                }
+                let assert .Some(near) = under
+                compare_surface_lanes(near.radii, face.radii)
+                assert std.simd.f16x4.to_array(near.fill)[3].to_f32() == 0.0
+                let shadow = std.simd.f16x4.to_array(near.shadow)
+                assert shadow[0].to_f32() == 5.0 && shadow[1].to_f32() == 2.0
+                let opacity = if dark { 0.175f32 } else { 0.075f32 }
+                assert shadow[3].to_f32() == opacity.to_f16().to_f32()
+                assert std.simd.f16x4.to_array(face.border)[0].to_f32() == 1.0
+                assert style.border == deskui.popover_style(content.theme).border
+            }
+        }
+    }
+}

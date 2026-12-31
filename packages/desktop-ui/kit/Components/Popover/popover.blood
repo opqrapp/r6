@@ -1,5 +1,22 @@
 namespace deskui
 
+pub fn popover_style(theme: Theme) -> ui.Style {
+    let p = theme.palette()
+    let style = floating_style(theme, p)
+    if theme is .Figma { dark, increase_contrast } {
+        // Precompose the inset edge in sRGB, before the renderer blends in linear RGB.
+        let edge = if increase_contrast { p.muted } else { solid(if dark { 0x6b6b6b } else { 0xcacacb }) }
+        style.border = .Some(edge)
+        style.border_w = 1.0
+    }
+    style
+}
+
+/// The desktop host draws this transparent layer beneath the wide panel shadow.
+pub fn figma_popover_shadow(dark: bool) -> ui.Style {
+    ui.Style { shadow_blur: 5.0, shadow_dy: 2.0, shadow_alpha: if dark { 0.35 } else { 0.15 } }
+}
+
 /// A non-modal, anchored panel. Its content can emit the same close action as Escape.
 pub fn popover<Msg: std.Storable>(
     mut v: ui.View<Msg>, key: str, label: str, open: bool, theme: Theme,
@@ -9,7 +26,7 @@ pub fn popover<Msg: std.Storable>(
         button(mut v, "trigger", label, .{}, theme, change(!open))
         v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
         if open {
-            let style = v.style(floating_style(theme, theme.palette()))
+            let style = v.style(popover_style(theme))
             v.col("panel", ui.Box { style, gap: SPACE_SM }) { mut v =>
                 v.key(.Escape, ui.Mods {}, change(false))
                 body(mut v)

@@ -19,3 +19,22 @@ test "kit fields and floating panels use shared roles while preserving keyboard 
         if theme.is_mac() { assert mac_overlay(theme).border_w == 0.0 }
     }
 }
+
+test "UI3 popovers preserve the panel and wide shadow with a stronger high contrast inset edge" {
+    for dark in [false, true] {
+        for contrast in [false, true] {
+            let theme = Theme.Figma { dark, increase_contrast: contrast }
+            let p = theme.palette()
+            let panel = popover_style(theme)
+            let edge = if contrast { p.muted } else { solid(if dark { 0x6b6b6b } else { 0xcacacb }) }
+            assert panel.bg == .Some(p.surface) && panel.radius == 13.0
+            assert panel.border_w == 1.0 && panel.border == .Some(edge)
+            assert panel.shadow_dy == 10.0 && panel.shadow_blur == 16.0
+            assert panel.shadow_alpha == (if dark { 0.35 } else { 0.12 })
+            let near = figma_popover_shadow(dark)
+            assert near.shadow_dy == 2.0 && near.shadow_blur == 5.0
+            assert near.shadow_alpha == (if dark { 0.35 } else { 0.15 })
+            assert floating_style(theme, p).border_w == 0.0
+        }
+    }
+}

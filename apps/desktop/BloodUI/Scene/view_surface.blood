@@ -2,7 +2,7 @@ namespace outline
 
 // Keep the editor's interleaved layer order while using the gallery's GPU
 // constructors. A gradient uses the shadow lanes for direction and rim.
-priv fn widget_quads(at: ui.Rect, s: ui.Style, dark: bool, alpha: f32)
+priv fn widget_quads(at: ui.Rect, s: ui.Style, dark: bool, alpha: f32, popover: bool = false)
     -> (Option<ui.engine.QuadInst>, ui.engine.QuadInst, Option<ui.engine.QuadInst>) {
     let clear = ui.Color.clear()
     let clip = ui.Rect.zero()
@@ -38,12 +38,20 @@ priv fn widget_quads(at: ui.Rect, s: ui.Style, dark: bool, alpha: f32)
     let q = ui.engine.quad(at, clip, ui.engine.QUAD_RECT, flags, rs[0], width, s.bg ?? clear, border,
                            s.shadow_blur, s.shadow_dy, shadow, alpha)
     if frost > 0.0 { q = ui.engine.frosted(q, frost) }
-    (.None, q.with_radii(rs[0], rs[1], rs[2], rs[3]), .None)
+    let under: Option<ui.engine.QuadInst> = .None
+    if popover {
+        let near = deskui.figma_popover_shadow(dark)
+        let layer = ui.engine.quad(at, clip, ui.engine.QUAD_RECT, flags, rs[0], 0.0, clear, clear,
+                                   near.shadow_blur, near.shadow_dy, near.shadow_alpha, alpha)
+        under = .Some(layer.with_radii(rs[0], rs[1], rs[2], rs[3]))
+    }
+    (under, q.with_radii(rs[0], rs[1], rs[2], rs[3]), .None)
 }
 
 priv fn widget_surface(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: FrameColors, opacity: f64) needs { Surface } {
     let at = ui.Rect.new(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32())
-    let (under, face, over) = widget_quads(at, s, colors.dark, ui.clamp01(opacity.to_f32()))
+    let alpha = ui.clamp01(opacity.to_f32())
+    let (under, face, over) = widget_quads(at, s, colors.dark, alpha, figma_popover(cmd, colors))
     if under is .Some(q) { Surface.quad(canvas, [q], cmd.floating) }
     Surface.quad(canvas, [face], cmd.floating)
     if over is .Some(q) { Surface.quad(canvas, [q], cmd.floating) }
