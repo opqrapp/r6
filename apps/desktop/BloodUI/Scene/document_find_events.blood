@@ -1,0 +1,68 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum DocumentFindCommand {
+    OpenFind, OpenReplace, ToggleReplace, FocusFind, FocusReplace, ReplaceOne, Background,
+    Next, Previous, Close, Up, Down, Enter, ShiftEnter
+}
+
+// The menu, saved shortcuts and hit targets share this numeric event format.
+priv fn document_find_code(command: DocumentFindCommand) -> (u64, u64) {
+    match command {
+        .OpenFind => (147, 0)
+        .OpenReplace => (740, 0)
+        .ToggleReplace => (741, 0)
+        .FocusFind => (742, 0)
+        .FocusReplace => (742, 1)
+        .ReplaceOne => (743, 0)
+        .Background => (744, 0)
+        .Next => (44, 0)
+        .Previous => (44, 1)
+        .Close => (114, 0)
+        .Up => (121, 0)
+        .Down => (122, 0)
+        .Enter => (128, 0)
+        .ShiftEnter => (128, 1)
+    }
+}
+
+priv fn decode_document_find(finding: bool, op: u64, a: u64, b: u64) -> Option<DocumentFindCommand> {
+    if b != 0 { return .None }
+    let command = match op {
+        147 => DocumentFindCommand.OpenFind
+        740 => DocumentFindCommand.OpenReplace
+        741 => DocumentFindCommand.ToggleReplace
+        742 => if a == 0 { DocumentFindCommand.FocusFind } else { DocumentFindCommand.FocusReplace }
+        743 => DocumentFindCommand.ReplaceOne
+        744 => DocumentFindCommand.Background
+        44 => if a == 0 { DocumentFindCommand.Next } else { DocumentFindCommand.Previous }
+        _ => {
+            // Shared editing commands belong to the widget only while a field is open.
+            if !finding { return .None }
+            match op {
+                114 => DocumentFindCommand.Close
+                121 => DocumentFindCommand.Up
+                122 => DocumentFindCommand.Down
+                128 => if a == 0 { DocumentFindCommand.Enter } else { DocumentFindCommand.ShiftEnter }
+                _ => { return .None }
+            }
+        }
+    }
+    if document_find_code(command).1 != a { return .None }
+    .Some(command)
+}
+
+priv fn document_find_hit_target(rect: Box, command: DocumentFindCommand) -> Hit {
+    let (op, a) = document_find_code(command)
+    Hit { rect, op, a }
+}
+
+priv fn document_find_field_active(s: Shell, replace: bool) -> bool {
+    let command = if replace { DocumentFindCommand.OpenReplace } else { DocumentFindCommand.OpenFind }
+    s.field == document_find_code(command).0
+}
+
+priv fn invoke_document_find(mut app: Editor, command: DocumentFindCommand) -> bool needs { Store, GlyphMeasure } {
+    let (op, a) = document_find_code(command)
+    invoke(mut app, op, a, 0, "")
+}

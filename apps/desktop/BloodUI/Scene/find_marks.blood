@@ -37,42 +37,44 @@ priv fn find_marks(input: Input, marks: Vec<FindMark>) -> (Vec<Span>, Vec<Span>,
         if mark.selected { selected.push(span) }
         else { matches.push(span) }
     }
-    if selected.is_empty() && input.saved.selection.span.len > 0 {
-        selected.push(input.saved.selection.span)
-    }
     (move matches, move selected, move folded)
 }
 
 priv fn draw_find_page(mut out: Vec<Draw>, p: FindPreview, bounds: Box, show: bool) {
     if p.layout.lines.is_empty() || bounds.w <= 0.0 || bounds.h <= 0.0 { return }
     draw_page(mut out, p.buffer.input, p.layout, bounds, bounds.x, p.scroll, false, false, false, show)
-    let first = fragment_at_y(p.layout, p.scroll)
-    let last = fragment_at_y(p.layout, p.scroll + bounds.h)
-    let start = p.layout.lines[first].range.start
-    let end = if last + 1 < p.layout.lines.len() { p.layout.lines[last + 1].range.start }
-              else { p.layout.length }
+    draw_find_marks(mut out, p.layout, bounds, p.scroll, p.matches, p.selected, p.folded)
+}
+
+priv fn draw_find_marks(mut out: Vec<Draw>, layout: Layout, bounds: Box, scroll: f64,
+                        matches: Vec<Span>, selected: Vec<Span>, folded: Map<u64, u64>) {
+    if layout.lines.is_empty() || bounds.w <= 0.0 || bounds.h <= 0.0 { return }
+    let first = fragment_at_y(layout, scroll)
+    let last = fragment_at_y(layout, scroll + bounds.h)
+    let start = layout.lines[first].range.start
+    let end = fragment_limit(layout.lines[last])
     let visible = Span { start, len: end - start }
     let origin = out.len()
     let background = SYNTAX_PAIR | (0x473e24u64 << 24) | 0xfff2bf
     let active = SYNTAX_PAIR | (0x736224u64 << 24) | 0xffe26e
     let badge = SYNTAX_PAIR | (0xffd60au64 << 24) | 0xffcc00
     for i in first..=last {
-        let line: view Fragment = p.layout.lines[i]
+        let line: view Fragment = layout.lines[i]
         if !line.first || !line.row.folded { continue }
-        let .Some(n) = p.folded.lookup(line.row.id) else { continue }
-        let y = std.f64.floor(line.y + bounds.y - p.scroll + (line.h - 16.0) * 0.5)
+        let .Some(n) = folded.lookup(line.row.id) else { continue }
+        let y = std.f64.floor(line.y + bounds.y - scroll + (line.h - 16.0) * 0.5)
         let w = std.f64.max(18.0, std.text.show(n).len().to_f64() * 6.5 + 8.0)
         let x = bounds.w - EDITOR_INSET + 3.0
         out.push(Draw { rect: area(x, y, w, 16.0), radius: 8.0, color: badge, opacity: 0.3 })
         out.push(Draw { rect: area(x, y + 11.5, w, 0.0), size: 10.0, face: 1, color: INK, text: "$n", centered: true })
     }
     let marks = out.len()
-    for range in p.matches {
-        highlights(mut out, p.layout, range, visible, bounds.y - p.scroll, background, false)
+    for range in matches {
+        highlights(mut out, layout, range, visible, bounds.y - scroll, background, false)
     }
-    for range in p.selected {
-        highlights(mut out, p.layout, range, visible, bounds.y - p.scroll, active, false)
-        highlights(mut out, p.layout, range, visible, bounds.y - p.scroll, INSERTION_ORANGE, true)
+    for range in selected {
+        highlights(mut out, layout, range, visible, bounds.y - scroll, active, false)
+        highlights(mut out, layout, range, visible, bounds.y - scroll, INSERTION_ORANGE, true)
     }
     for j in marks..out.len() {
         out[j].radius = 0.0
