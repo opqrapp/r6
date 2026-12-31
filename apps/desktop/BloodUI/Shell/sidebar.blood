@@ -139,7 +139,14 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
                 keycap(mut f, area(label.x + label.w, y, 58.0, rect.h), key)
             }
         }
-        caption(mut f, label, row.title, navigation_size(f.style, if heading { PANEL_BODY_SIZE } else { PANEL_TITLE_SIZE }), color, heading || selected, false)
+        let add = panel_add_mark(row)
+        if add {
+            symbol(mut f, Box { w: 14.0, ..label }, "plus", 14.0, color)
+            label.x += 16.0
+            label.w -= 16.0
+        }
+        let title = if add { row.title["＋ ".len()..].clone() } else { row.title.clone() }
+        caption(mut f, label, title, navigation_size(f.style, if heading { PANEL_BODY_SIZE } else { PANEL_TITLE_SIZE }), color, heading || selected, false)
         if !row.detail.is_empty() {
             let note = if selected && f.style == .Figma { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }
             caption(mut f, document_body_box(rect), row.detail, navigation_size(f.style, PANEL_BODY_SIZE), note, false, false)

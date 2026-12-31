@@ -63,7 +63,7 @@ priv fn navigate_path(mut app: Editor, row: u64) -> bool {
 }
 
 priv fn crumb_separator(mut f: ShellFrame, x: f64, rect: Box, gap: f64) {
-    caption(mut f, area(x, rect.y, gap, rect.h), "›", 16.0, SECONDARY, false, true)
+    symbol(mut f, area(x, rect.y, gap, rect.h), "chevron.right", 12.0, SECONDARY)
 }
 
 priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
@@ -100,7 +100,7 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
     let n = path.len()
     if hidden {
         let more = area(x, rect.y, if compact { 18.0 } else { 24.0 }, rect.h)
-        caption(mut f, more, "…", navigation_size(f.style), SECONDARY, false, true)
+        symbol(mut f, more, "ellipsis", 14.0, SECONDARY)
         f.hits.push(Hit { rect: more, op: .PathMenu, b: value_arg(pane.id) })
         x += more.w
         if !compact {

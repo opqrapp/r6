@@ -33,8 +33,7 @@ priv fn account_badge(mut f: ShellFrame, badge: AccountBadge, r: Box) {
 
 priv fn account_mode_hint(s: Shell) -> str {
     let modes = ["시스템", "라이트", "다크"]
-    let mode = if s.theme.writing { "야간 집필" } else { modes[s.theme.mode] }
-    "$mode  ›"
+    if s.theme.writing { "야간 집필" } else { modes[s.theme.mode].clone() }
 }
 
 priv fn measure_account_hints(mut s: Shell) needs { GlyphMeasure } {
@@ -50,22 +49,26 @@ priv fn menu_highlight(mut f: ShellFrame, rect: Box, dark: bool) {
     if over_control(f, rect) { fill_shell(mut f, rect, ui3_menu_active(f.contrast), 5.0) }
 }
 
-priv fn account_row(mut f: ShellFrame, hit: Hit, name: str, icon: str, hint: str, w: f64, menu: bool = false) {
+priv fn account_row(mut f: ShellFrame, hit: Hit, name: str, icon: str, hint: str, w: f64,
+                    menu: bool = false, checked: bool = false) {
     let r = hit.rect
     let dark = menu && f.style == .Figma
     menu_highlight(mut f, r, dark)
     let ink = if dark { UI3_MENU_INK } else { INK }
     let note = if dark && (f.contrast || over_control(f, r)) { UI3_MENU_INK } else if dark { UI3_MENU_NOTE } else { SECONDARY }
+    let mark = if checked { "checkmark" } else if hit.a == .AccountAppearance { "chevron.right" } else { "" }
     let columns = shell_cells(r, false, [
-        .Fixed(11.0), .Fixed(16.0), .Fixed(10.0), .Fill, .Fixed(3.0), .Fixed(w.to_f32()), .Fixed(11.0)
+        .Fixed(11.0), .Fixed(16.0), .Fixed(10.0), .Fill, .Fixed(3.0), .Fixed(w.to_f32()),
+        .Fixed(if mark.is_empty() { 0.0 } else { 16.0 }), .Fixed(11.0)
     ])
     symbol(mut f, columns[1], icon, 16.0, note)
     caption(mut f, columns[3], name, navigation_size(f.style), ink, false, false)
     if w > 0.0 {
         caption(mut f, columns[5], hint, navigation_size(f.style, 12.0), note, false, true)
     }
+    if !mark.is_empty() { symbol(mut f, columns[6], mark, 13.0, note) }
     let role = if hit.op == .Setting && theme_mode(hit.a) != u64.MAX { RADIO } else { BUTTON }
-    part(mut f, hit, name, role, role == RADIO && !hint.is_empty(), true)
+    part(mut f, hit, name, role, checked, true)
 }
 
 priv fn account_label(mut f: ShellFrame, body: Box, offset: f64, value: str) {
@@ -96,7 +99,7 @@ priv fn account_appearance(mut f: ShellFrame, s: Shell, body: Box) {
         let rect = rows[i]
         let hit = Hit { rect, op: .Setting, a: theme_arg(i) }
         let checked = !s.theme.writing && s.theme.mode == i
-        account_row(mut f, hit, names[i], icons[i], if checked { "✓" } else { "" }, if checked { 10.0 } else { 0.0 }, true)
+        account_row(mut f, hit, names[i], icons[i], "", 0.0, true, checked)
     }
 }
 

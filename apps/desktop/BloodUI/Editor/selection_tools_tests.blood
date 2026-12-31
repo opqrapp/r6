@@ -26,7 +26,15 @@ test "selection toolbar places inline actions above Korean text, with the row to
     let f = format_frame(app, bar)
     assert f.parts.len() == 7 && f.parts[6].op == .FormatMenu
     assert f.parts[4].op == .EditLink && f.parts[5].op == .AddComment
-    for draw in f.draws { assert draw.floating }
+    let found = false
+    for draw in f.draws {
+        assert draw.floating
+        if draw.symbol == "textformat" {
+            assert format_fits(draw.rect, part_rect(f.parts[6]))
+            found = true
+        }
+    }
+    assert found
     let .Some(bold) = format_hit(app, 100.0, 339.0) else { assert false; return }
     assert bold.op == .InlineStyle && bold.a == .Bold && !bold.selected
     assert inline_command(mut app.docs[1].input, bold.a, "")

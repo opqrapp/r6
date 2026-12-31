@@ -115,22 +115,11 @@ priv fn format_tool(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
     part(mut f, hit, label, if hit.op == .InlineStyle { SWITCH } else { BUTTON }, on, enabled, content)
 }
 
-// Match the editor's capital T and paragraph strokes, including the
-// first baseline which is shorter to make room for the letter.
 priv fn format_rows_icon(mut f: ShellFrame, r: Box, expanded: bool, color: u64) {
-    let x = r.x + 9.0
-    let y = r.y + 9.0
-    fill_shell(mut f, area(x + 0.25, y + 2.25, 9.5, 1.5), color, 0.75)
-    fill_shell(mut f, area(x + 0.25, y + 2.25, 1.5, 3.5), color, 0.75)
-    fill_shell(mut f, area(x + 8.25, y + 2.25, 1.5, 3.5), color, 0.75)
-    fill_shell(mut f, area(x + 4.25, y + 3.0, 1.5, 8.0), color, 0.75)
-    fill_shell(mut f, area(x + 2.25, y + 10.25, 5.5, 1.5), color, 0.75)
-    for i in 0..3 {
-        fill_shell(mut f, area(x + 11.25, y + 2.25 + i.to_f64() * 4.0, 6.5, 1.5), color, 0.75)
-    }
-    fill_shell(mut f, area(x + 0.25, y + 14.25, 17.5, 1.5), color, 0.75)
+    let x = r.x + (r.w - 31.0) * 0.5
+    symbol(mut f, area(x, r.y, 18.0, r.h), "textformat", 18.0, color)
     let icon = if expanded { "chevron.up" } else { "chevron.down" }
-    symbol(mut f, area(x + 20.0, y, 11.0, 18.0), icon, 11.0, color)
+    symbol(mut f, area(x + 20.0, r.y, 11.0, r.h), icon, 11.0, color)
 }
 
 priv fn format_divider(mut f: ShellFrame, x: f64, bar: FormatBar) {

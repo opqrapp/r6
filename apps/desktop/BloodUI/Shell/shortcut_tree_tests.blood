@@ -103,6 +103,23 @@ test "the smallest panel fits three headings and four format commands without sc
     assert visible == 4
 }
 
+test "assignment filter keeps one accessible checkbox and its full target in both states" {
+    let s = shortcut_table_fixture()
+    let panel = shortcut_panel_rect(s, 490.0, 300.0)
+    for checked in [false, true] {
+        s.key_panel.assigned = checked
+        let f = ShellFrame {}
+        shortcut_toolbar(mut f, s, panel)
+        let mark = if checked { "checkmark.square" } else { "square" }
+        let mark_rect: Option<Box> = for d in f.draws { if d.symbol == mark { break .Some(d.rect) } } else { .None }
+        let assert .Some(rect) = mark_rect
+        let assert .Some(i) = action_at(f.parts, rect.x + 7.0, rect.y + 7.0)
+        let p = f.parts[i]
+        assert p.b == .AssignedShortcuts && p.label == "지정됨" && p.selected == checked
+        assert p.role == SWITCH && p.w == 56.0 && p.h == 22.0
+    }
+}
+
 test "persistent shortcut notices leave group and assignment controls available" {
     let s = shortcut_table_fixture()
     let panel = shortcut_panel_rect(s, 490.0, 300.0)

@@ -91,8 +91,16 @@ priv fn shortcut_caps(mut f: ShellFrame, r: Box, value: str, measured: Map<str, 
 priv fn shortcut_tool(mut f: ShellFrame, hit: Hit, title: str, selected: bool) {
     selection_surface(mut f, hit.rect, selected)
     let tint = if selected { BROWSE_SELECTED } else { BROWSE_NOTE }
-    caption(mut f, hit.rect, title, 11.0, tint, false, true)
-    part(mut f, hit, title, BUTTON, selected, true)
+    let label = hit.rect
+    let filter = hit.b == .AssignedShortcuts
+    if filter {
+        let mark = area(label.x + 3.0, label.y, 14.0, label.h)
+        symbol(mut f, mark, if selected { "checkmark.square" } else { "square" }, 14.0, tint)
+        label.x += 16.0
+        label.w -= 16.0
+    }
+    caption(mut f, label, title, 11.0, tint, false, true)
+    part(mut f, hit, title, if filter { SWITCH } else { BUTTON }, selected, true)
 }
 
 // The search icons share actions with other controls. Keep their F6 stops distinct.
@@ -185,9 +193,7 @@ priv fn shortcut_toolbar(mut f: ShellFrame, s: Shell, r: Box) {
     if groups.w < 82.0 { title = if open { "모두 접기" } else { "모두 펼침" } }
     shortcut_tool(mut f, shortcut_panel_hit(groups, .AllGroups, 0), title, false)
     if s.key_filter.is_empty() {
-        let checked = s.key_panel.assigned
-        let label = if checked { "✓ 지정됨" } else { "□ 지정됨" }
-        shortcut_tool(mut f, shortcut_panel_hit(filter, .Assigned, 0), label, checked)
+        shortcut_tool(mut f, shortcut_panel_hit(filter, .Assigned, 0), "지정됨", s.key_panel.assigned)
     } else {
         caption(mut f, filter, "전체 검색", 11.0, BROWSE_NOTE, false, true)
     }

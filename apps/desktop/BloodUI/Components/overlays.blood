@@ -66,10 +66,12 @@ priv fn detail_header(mut f: ShellFrame, r: Box, title: str) {
     fill_shell(mut f, area(r.x, r.y + 37.0, r.w, 1.0), BORDER, 0.75)
 }
 
-priv fn font_button(mut f: ShellFrame, hit: Hit, label: str, enabled: bool) {
+priv fn font_button(mut f: ShellFrame, hit: Hit, label: str, enabled: bool, icon: str = "") {
     let rect = control_plate(f.style, hit.rect)
-    paint_button(mut f, rect, label, .Secondary, false, enabled)
-    part(mut f, Hit { rect, ..hit }, label, BUTTON, false, enabled)
+    let content: ControlContent = if icon.is_empty() { .Standard } else { .IconOnly }
+    paint_button(mut f, rect, if icon.is_empty() { label } else { "" }, .Secondary, false, enabled)
+    part(mut f, Hit { rect, ..hit }, label, BUTTON, false, enabled, content)
+    if !icon.is_empty() { symbol(mut f, rect, icon, 16.0, if enabled { INK } else { MUTED }) }
 }
 
 priv fn picker_trigger(mut f: ShellFrame, hit: Hit, label: str, name: str, enabled: bool, placeholder: bool) {
@@ -90,9 +92,11 @@ priv fn font_detail(mut f: ShellFrame, s: Shell, r: Box) {
     caption(mut f, area(x + 2.0, r.y + 93.0, 74.0, 18.0), "본문 크기", size, INK, false, false)
     let family = area(x + 80.0, r.y + 50.0, 180.0, 28.0)
     picker_trigger(mut f, Hit { rect: family, op: .ChooseFont, a: .FontPicker }, font, font, true, false)
-    font_button(mut f, Hit { rect: area(x + 80.0, r.y + 87.0, 50.0, 30.0), op: .Setting, a: .SmallerText }, "−", s.font > 12.0)
+    font_button(mut f, Hit { rect: area(x + 80.0, r.y + 87.0, 50.0, 30.0), op: .Setting, a: .SmallerText },
+                "편집기 글자 작게", s.font > 12.0, "minus")
     caption(mut f, area(x + 130.0, r.y + 93.0, 80.0, 18.0), "${s.font.to_u64()} pt", size, INK, false, true)
-    font_button(mut f, Hit { rect: area(x + 210.0, r.y + 87.0, 50.0, 30.0), op: .Setting, a: .LargerText }, "+", s.font < 24.0)
+    font_button(mut f, Hit { rect: area(x + 210.0, r.y + 87.0, 50.0, 30.0), op: .Setting, a: .LargerText },
+                "편집기 글자 크게", s.font < 24.0, "plus")
     font_button(mut f, Hit { rect: area(x + 154.0, r.y + 124.0, 106.0, 30.0), op: .ResetFont },
                 "기본값으로", s.font != 18.0 || !s.family.is_empty())
 }

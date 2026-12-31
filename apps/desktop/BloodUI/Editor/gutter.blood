@@ -111,10 +111,10 @@ priv fn draw_marker(mut out: Vec<Draw>, line: Fragment, y: f64, hovered: bool) {
     if hovered {
         out.push(Draw { rect: area(x - 9.0, mid - 9.0, 18.0, 18.0), color: INK, opacity: 0.14, radius: 9.0, body: true })
         if line.gutter.expanded || line.row.folded {
-            out.push(Draw { rect: area(x - 19.25, mid - 0.75, 8.5, 1.5), color: SECONDARY, radius: 0.75, body: true })
-            if line.row.folded {
-                out.push(Draw { rect: area(x - 15.75, mid - 4.25, 1.5, 8.5), color: SECONDARY, radius: 0.75, body: true })
-            }
+            out.push(Draw {
+                rect: area(x - 21.0, mid - 6.0, 12.0, 12.0), color: SECONDARY, body: true,
+                symbol: if line.row.folded { "plus" } else { "minus" }
+            })
         }
     }
     out.push(Draw {

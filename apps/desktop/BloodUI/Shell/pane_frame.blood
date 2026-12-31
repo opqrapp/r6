@@ -108,7 +108,10 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
         }
         caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), "공간이나 컬렉션에서 문서를 여세요", size, ink, figma, true)
         if can_create_entry(s, .NewDocument, import_folder(s)) {
-            tool(mut f, area(r.x + r.w * 0.5 - 58.0, mid, 116.0, 34.0), "＋ 새 문서", .NewDocument, .None, true)
+            let button = area(r.x + r.w * 0.5 - 58.0, mid, 116.0, 34.0)
+            tool(mut f, button, "새 문서", .NewDocument, .None, true)
+            let tint = if figma { BROWSE_SELECTED } else { ACCENT }
+            symbol(mut f, area(button.x + 10.0, mid, 18.0, button.h), "plus", 16.0, tint)
         }
         return
     }

@@ -1,4 +1,5 @@
 #import "ArchiveSheet.h"
+#import "../../../../packages/desktop-ui/Resources/DeskUIIconMask.h"
 #import <objc/runtime.h>
 
 static char archiveSheetKey;
@@ -74,7 +75,9 @@ void presentArchive(HGInputView *view, HGHostEffect effect, NSString *payload) {
     _filter.delegate = self;
     [self.contentView addSubview:_filter];
     _selectAllButton = [self button:@"전체 선택" action:@selector(selectScope) rect:NSMakeRect(345, 400, 162, 32)];
-    _more = [self button:@"⋯" action:@selector(menuActions:) rect:NSMakeRect(507, 400, 42, 32)];
+    _more = [self button:@"" action:@selector(menuActions:) rect:NSMakeRect(507, 400, 42, 32)];
+    _more.image = DeskUIIconTemplate(@"ellipsis");
+    _more.imagePosition = NSImageOnly;
     _more.toolTip = @"아카이브 비우기";
     _more.accessibilityLabel = @"아카이브 작업";
     _scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 200, 526, 194)];

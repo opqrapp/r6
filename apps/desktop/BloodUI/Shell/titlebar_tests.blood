@@ -101,10 +101,19 @@ test "account popup keeps app and appearance actions isolated from editor hits" 
     let home = shell_frame(s, 1120.0, 744.0)
     assert home.parts.len() == 2 && home.parts[0].op == .Sidebar && home.parts[0].a == .Settings
     assert home.parts[1].op == .Account && home.parts[1].a == .AccountAppearance
+    let arrow = for d in home.draws { if d.floating && d.symbol == "chevron.right" { break true } } else { false }
+    assert arrow
     assert shell_hit(home, 96.0, 20.0).is_none()
     s.account_menu = 2
     let theme = shell_frame(s, 1120.0, 744.0)
     assert theme.parts.len() == 4 && theme.parts[1].selected
+    let checks = 0u64
+    for d in theme.draws {
+        if !d.floating || d.symbol != "checkmark" { continue }
+        assert within(part_rect(theme.parts[1]), d.rect.x, d.rect.y)
+        checks += 1
+    }
+    assert checks == 1
     for mode in 0..3 {
         let part = theme.parts[mode + 1]
         assert part.role == RADIO && part.op == .Setting && part.a == theme_arg(mode)

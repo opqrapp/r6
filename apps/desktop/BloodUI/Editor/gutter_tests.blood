@@ -72,10 +72,18 @@ test "disclosure folds while an ordinary bullet focuses without a drag below eig
         app.bounds = area(0.0, 68.0, 800.0, 360.0)
         layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
         assert hover_grip(app, 18.0, 86.0) == 1
+        let marks = Vec.new<Draw>()
+        draw_marker(mut marks, app.layout.lines[0], 74.0, true)
+        let minus = for d in marks { if d.symbol == "minus" { break d.rect.x } } else { -1.0 }
+        assert minus == 12.0
         assert pointer_down(mut app, marker_event(.MouseDown, 0, 18.0, 86.0))
         assert drop_row(mut app, marker_event(.MouseUp, 0, 18.0, 86.0))
         assert app.docs[1].input.saved.folded.contains(1) && app.docs[1].input.saved.focus == 0
         layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
+        marks.clear()
+        draw_marker(mut marks, app.layout.lines[0], 74.0, true)
+        let plus = for d in marks { if d.symbol == "plus" { break d.rect.x } } else { -1.0 }
+        assert plus == minus
         assert pointer_down(mut app, marker_event(.MouseDown, 0, 33.0, 86.0))
         assert drag_row(mut app, marker_event(.Drag, 0, 39.0, 86.0))
         assert !app.row_dragged && app.row_target.is_none()

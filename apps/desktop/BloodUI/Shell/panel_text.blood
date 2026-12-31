@@ -64,6 +64,13 @@ priv fn panel_paragraph(mut content: PanelContent, text: str, role: PanelTextRol
     }
 }
 
+// Only creation actions use a leading plus as a mark. Preserve literal names
+// including an existing agent whose name happens to start with the same text.
+priv fn panel_add_mark(row: PanelRow) -> bool {
+    (row.op == .CreateWorkspace && row.title.starts_with("＋ ")) ||
+        (row.op == .AddAgent && row.title == "＋ 에이전트 추가")
+}
+
 priv fn measure_panel_row(mut row: PanelRow, width: f64, kind: Option<PanelKind>) needs { GlyphMeasure } {
     if row.content.width == width { return }
     let content = PanelContent { width }
@@ -101,7 +108,11 @@ priv fn measure_panel_row(mut row: PanelRow, width: f64, kind: Option<PanelKind>
                      row.op == .DeleteAgent || row.op == .RevokeInvite
         let action = row.op == .ChangeAccess || row.op == .Unshare
         let note = if action { find_middle(row.detail, width * 2.0, 11.0, caption_weight(.Figma, false)).clone() } else { row.detail.clone() }
-        panel_paragraph(mut content, row.title, if danger { .Failure } else { .Heading }, 3)
+        if panel_add_mark(row) {
+            content.width = std.f64.max(0.0, width - 16.0)
+            panel_paragraph(mut content, row.title["＋ ".len()..].clone(), .Heading, 3)
+            content.width = width
+        } else { panel_paragraph(mut content, row.title, if danger { .Failure } else { .Heading }, 3) }
         panel_paragraph(mut content, note, .Note, 3)
     }
     row.content = move content
@@ -176,10 +187,12 @@ priv fn panel_text_card(mut f: ShellFrame, s: Shell, row: PanelRow, slice: Panel
     }
     if row.op != .Idle { document_card(mut f, rect, false, false) }
     let y = rect.y + 8.0
-    let lead = if row.content.unread { 12.0 } else { 0.0 }
+    let add = panel_add_mark(row)
+    if add { symbol(mut f, area(rect.x + 16.0, y, 14.0, 16.0), "plus", 14.0, BROWSE_INK) }
     if row.content.unread { fill_shell(mut f, area(rect.x + 14.0, y + 5.0, 6.0, 6.0), ACCENT, 3.0) }
     for i in slice.first..slice.first + slice.count {
         let line = row.content.lines[i]
+        let lead = if row.content.unread { 12.0 } else if add && line.role == .Heading { 16.0 } else { 0.0 }
         let ink = match line.role {
             .Quote | .Note => BROWSE_NOTE
             .Failure => BROWSE_ERROR

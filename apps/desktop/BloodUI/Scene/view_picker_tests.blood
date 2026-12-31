@@ -8,6 +8,26 @@ priv fn picker_scene(s: Shell, workspace: bool) -> DesktopContent {
     prepare_content(s, move f.draws, move f.parts)
 }
 
+test "font size icons keep the button labels, targets and font size limits" {
+    let s = shell_fixture()
+    for size in [12.0f64, 24.0] {
+        s.font = size
+        let f = control_frame(s)
+        font_detail(mut f, s, area(20.0, 10.0, 336.0, 184.0))
+        for p in f.parts {
+            if p.a != .SmallerText && p.a != .LargerText { continue }
+            let minus = p.a == .SmallerText
+            assert p.content == .IconOnly && p.enabled == (if minus { size > 12.0 } else { size < 24.0 })
+            assert p.label == (if minus { "편집기 글자 작게" } else { "편집기 글자 크게" })
+            let mark = if minus { "minus" } else { "plus" }
+            let found = for d in f.draws {
+                if d.symbol == mark { break within(part_rect(p), d.rect.x, d.rect.y) }
+            } else { false }
+            assert found
+        }
+    }
+}
+
 test "font and organization pickers use the gallery trigger and keep its spring when the choice changes" {
     let s = shell_fixture()
     s.theme.style = .MacOS
