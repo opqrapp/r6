@@ -10,12 +10,13 @@ priv fn save_denied(b: Backend) needs { Defaults } fails { Issue } {
     setting_write(b.suite, b.library.denied_key, std.json.encode(values), false)?
 }
 
-priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply)
+priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply, keep_local: bool = false)
     needs { Disk, SQLite, Workers, AuthHost, Defaults } fails { Issue } {
     let .Some(profile) = reply.profile else { fail invalid_account() }
     if !reply.refreshed || profile.user != b.api.user { fail account_authentication() }
-    let changed = !b.library.pending_roles.is_empty() || b.offline || b.available != reply.list || b.trash != reply.trash
     if !account_profile_valid(profile, b.api.user) { fail account_authentication() }
+    let changed = !b.library.pending_roles.is_empty() || b.offline || b.trash != reply.trash ||
+        (b.available != reply.list && (!keep_local || b.profile != profile || !creation_keeps_access(b, reply.list)))
     let affected = Set.new<str>()
     for group in profile.organizations {
         if b.library.pending_roles.contains(group.id) ||
@@ -82,6 +83,7 @@ priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply)
         fail issue.clone()
     }
     b.library.refresh_failed = false
+    b.admin.refresh_after_worker = false
     if b.active != 0 && pending.contains(org_bound(b)) {
         // A sync worker failure does not invalidate the newly verified grants.
         let key = b.active
@@ -205,6 +207,13 @@ priv fn start_library(mut b: Backend, app: AppPaths) needs { Disk, Defaults, Wor
     let cached = primary_key(b)
     if b.offline && cached != 0 { org_restore(mut b, cached)?; return }
     let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "initial" }
+    if cached != 0 && can_resume_local_library(b) {
+        org_restore(mut b, cached)?
+        // Never rebind the window when this background lookup completes.
+        b.refresh_revision = b.access_revision
+        b.refresh = start_library_worker(mut b, task)?
+        return
+    }
     b.startup = start_library_worker(mut b, task)?
     b.startup_stage = "initial"
 }
@@ -218,14 +227,22 @@ priv fn refresh_catalog(mut b: Backend) needs { Workers } fails { Issue } {
 
 priv fn poll_library(mut b: Backend)
     needs { Disk, SQLite, RankEntropy, Workers, Defaults, AuthHost } fails { Issue } {
-    if b.refresh != 0 {
+    if b.admin.worker == 0 && b.admin.refresh_after_worker {
+        refresh_catalog(mut b)?
+        b.admin.refresh_after_worker = false
+    }
+    if b.refresh != 0 && b.admin.worker == 0 {
         if library_reply(b.refresh)? is .Some(reply) {
             b.refresh = 0
-            if b.refresh_revision != b.access_revision { return }
+            if b.refresh_revision != b.access_revision {
+                refresh_catalog(mut b)?
+                return
+            }
             if reply.error is .Some(error) {
                 if login_connection_lost(error.code) { b.offline = true }
                 else { fail error.clone() }
-            } else { apply_library_refresh(mut b, reply)? }
+            } else if reply.choice.is_some() { finish_library_start(mut b, reply, true)? }
+            else { apply_library_refresh(mut b, reply)? }
         }
     }
     if b.startup == 0 { return }
@@ -244,28 +261,52 @@ priv fn poll_library(mut b: Backend)
         }
         fail error.clone()
     }
+    finish_library_start(mut b, reply, false)?
+}
+
+// A verified account can use its last confirmed local owner copy immediately.
+// Do not turn a missing choice into an implicit choice of a different copy.
+priv fn can_resume_local_library(b: Backend) -> bool needs { Defaults } {
+    if b.active != 0 || !b.documents.is_empty() || b.refresh != 0 ||
+       !b.library.pending_roles.is_empty() || b.startup != 0 { return false }
+    let .Some(saved) = org_saved(b) else { return false }
+    if saved.workspace.is_empty() { return false }
+    for space in b.spaces {
+        if space.org == saved.organization && space.remote == saved.workspace && !space.recovery {
+            return local_preview_owner(b, space)
+        }
+    }
+    false
+}
+
+priv fn finish_library_start(mut b: Backend, reply: LibraryReply, resumed: bool)
+    needs { Disk, SQLite, RankEntropy, Workers, Defaults, AuthHost } fails { Issue } {
     let .Some(remote) = reply.choice else { fail invalid_account() }
     if remote.org != b.profile.personal || remote.document.is_some() || (remote.role.clone() ?? "owner") != "owner" {
         fail invalid_account()
     }
-    if b.startup_stage == "initial" {
-        apply_library_refresh(mut b, reply)?
+    if reply.refreshed {
+        apply_library_refresh(mut b, reply, resumed)?
         b.library.starter_company = remote.starterCompanyID.clone() ?? ""
         prepare_starter_company(mut b)?
     }
     b.offline = false
     cache_remote(mut b, remote)?
     let id = remote_key(b, remote.id)?
-    if b.startup_stage == "initial" && b.spaces[space_index(b, id)?].root.is_empty() {
+    if reply.refreshed && b.spaces[space_index(b, id)?].root.is_empty() {
         let path = library_destination(b.library, remote.name)?
         let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "download",
                                  id: remote.id.clone(), path, target: .Some(remote.clone()) }
-        b.startup_stage = "download"
-        b.startup = start_library_worker(mut b, task)?
+        if resumed {
+            b.refresh_revision = b.access_revision
+            b.refresh = start_library_worker(mut b, task)?
+        } else {
+            b.startup_stage = "download"
+            b.startup = start_library_worker(mut b, task)?
+        }
         return
     }
     if !reply.path.is_empty() { install_download(mut b, id, reply.path)? }
     save_denied(b)?
-    // The personal default is ready. Return to the last explicitly chosen organization.
-    org_restore(mut b, id)?
+    if !resumed { org_restore(mut b, id)? }
 }

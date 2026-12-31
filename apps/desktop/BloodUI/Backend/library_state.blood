@@ -82,9 +82,19 @@ priv fn open_cached_space(mut b: Backend, key: u64) -> Workspace needs { SQLite,
     if b.library.pending_roles.contains(b.spaces[index].org) { fail pending_role_issue() }
     if !b.spaces[index].server.is_empty() {
         if b.library.denied.contains(b.spaces[index].remote) { fail account_authentication() }
+        let closed = b.spaces[index].db == 0
         open_choice(b.library.app, b.api, mut b.spaces[index])?
+        // Another window can edit and close this package before the metadata reply arrives.
+        if closed {
+            for scope in b.previews.keys() {
+                let .Some(page) = b.previews.remove(scope) else { continue }
+                if page.space == key { page.metadata_only = false }
+                b.previews.insert(scope.clone(), move page)
+            }
+        }
     }
     if b.spaces[index].db == 0 { fail invalid_entry() }
+    let _ = b.preview_leases.remove(key)
     b.spaces[index].clone()
 }
 

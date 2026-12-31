@@ -17,6 +17,10 @@ priv struct ExplorerSpace {
 priv struct SpacePreview {
     accessRevision: u64 = 0
     pending: bool = false
+    refreshing: bool = false
+    recheck: bool = false
+    checkedAt: u64 = 0
+    detached: bool = false
     entries: Vec<Entry> = []
     error: str = ""
 }
@@ -124,7 +128,7 @@ priv fn space_scroll_target(s: Shell, space: u64, rows: Vec<ListedEntry>) -> Opt
 priv fn reveal_space(mut s: Shell, space: u64) -> bool {
     if !known_space(s, space) { return false }
     if s.spaceTree.headerOp != .Idle || s.spaceTree.selectedSpace != space { clear_preview_selection(mut s) }
-    // The active space opens by default. Revealing it must not request a preview after switching away.
+    // Active disclosure is implicit. A switch preserves the rows actually shown here.
     if space != s.catalog.activeSpace { set_fold(mut s.spaceTree.openSpaces, space, true) }
     set_fold(mut s.spaceTree.closedSpaces, space, false)
     let .Some(i) = space_scroll_target(s, space, space_rows(s)) else { return false }

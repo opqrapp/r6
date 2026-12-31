@@ -63,6 +63,9 @@ priv fn explorer_spaces(mut b: Backend, org: str) -> Vec<ExplorerSpace> {
         let start = result.len()
         for space in b.spaces {
             if space.org != group.id || space.recovery { continue }
+            // A grant refresh during creation must not publish a temporary header.
+            if space.remote.is_empty() && !b.admin.creating_request.is_empty() &&
+               space.request_id == b.admin.creating_request { continue }
             let organize = space.organize && ((!space.remote.is_empty() && !space.root.is_empty()) || space.published)
             let transfer = organize && !b.paused && !b.offline && group.role != "guest"
             result.push(ExplorerSpace { id: space.key, organization, group: title.clone(), name: space.name.clone(),

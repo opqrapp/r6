@@ -17,6 +17,9 @@ priv struct Backend {
     library: Library = Library {}
     archive: ArchiveSession = ArchiveSession {}
     admin: Administration = Administration {}
+    owner_checks: Map<u64, OwnerCheck> = Map.new<u64, OwnerCheck>()
+    preview_leases: Set<u64> = Set.new<u64>()
+    preview_changes: Set<u64> = Set.new<u64>()
     previews: Map<str, PreviewRead> = Map.new<str, PreviewRead>()
     available: Vec<AccountWorkspace> = []
     trash: Vec<AccountWorkspace> = []

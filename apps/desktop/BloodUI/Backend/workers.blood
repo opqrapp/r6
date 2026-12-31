@@ -5,6 +5,7 @@ priv shareable extern service Workers {
     fn finish(key: u64, output: [u8]) = "dp_worker_finish"
     fn notify_find(key: u64, window: u64, ticket: u64) = "dp_worker_notify_find"
     fn cancel(key: u64) = "dp_worker_cancel"
+    fn notify_workspace(key: u64, window: u64, document: u64) = "dp_worker_notify_workspace"
     fn delay(key: u64, ms: u64) -> bool = "dp_worker_delay"
     fn collect(key: u64, wait: bool, mut output: [u8]) -> i64 = "dp_worker_collect"
 }

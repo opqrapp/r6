@@ -1,6 +1,6 @@
 namespace outline
 
-priv fn stop_jobs(mut b: Backend) needs { Disk, Workers } {
+priv fn stop_jobs(mut b: Backend) needs { SQLite, Disk, Workers } {
     for key in [b.startup, b.refresh, b.admin.worker] { if key != 0 { worker_cancel(key) } }
     reset_publication(mut b)
     release_admin_leases(mut b.admin)
@@ -17,6 +17,9 @@ priv fn stop_jobs(mut b: Backend) needs { Disk, Workers } {
     transfer_cancel(mut b)
     reset_search(mut b)
     reset_backend_previews(mut b)
+    for check in b.owner_checks.values_view() { worker_cancel(check.worker) }
+    b.owner_checks = Map.new<u64, OwnerCheck>()
+    b.preview_changes = Set.new<u64>()
     reset_attachments(mut b)
     b.clipboard = DesktopClipboard {}
 }
@@ -76,8 +79,10 @@ priv fn poll_backend(mut b: Backend)
     if ready && b.phase != "ready" { stop_jobs(mut b) }
     let offline = b.offline
     poll_library(mut b)?
+    release_unused_previews(mut b)
     if b.phase != "ready" { return }
     if offline && !b.offline && b.active != 0 { let key = b.active; sync_start(mut b, key)? }
+    poll_owner_checks(mut b)?
     sync_poll(mut b)?
     if role_pending(b) {
         b.sync.status = pending_role_issue().message
@@ -146,7 +151,9 @@ priv fn backend_state(mut b: Backend, selected: u64) -> str
     let publication = poll_publication_watch(mut b, selected, personal)
     let status = if !b.private_sync.notice.is_empty() { b.private_sync.notice.clone() } else { b.sync.status.clone() }
     let writable = ready && b.active != 0 && current_space(b)?.writable
-    std.json.encode(State { publication, phase: b.phase.clone(), accountKey: b.auth.badge.key.clone(),
+    let previewChanges = b.preview_changes.items()
+    b.preview_changes = Set.new<u64>()
+    std.json.encode(State { previewChanges, publication, phase: b.phase.clone(), accountKey: b.auth.badge.key.clone(),
                             portrait: b.auth.badge.portrait, login: b.auth.prompt.clone(),
                             message: b.message.clone(), sync: status, writable, changed: b.changed || !stale.is_empty(),
                             stale, unread: if ready { discussion_unread(b) } else { 0 },
@@ -181,13 +188,19 @@ priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Wor
     for i in 0..b.spaces.len() {
         let previous = b.spaces[i].clone()
         if previous.db == 0 || previous.key == b.active || retained.contains(previous.key) ||
-           handles.contains(previous.key) { continue }
+           handles.contains(previous.key) {
+            let _ = b.preview_leases.remove(previous.key)
+            continue
+        }
+        if b.preview_leases.contains(previous.key) { continue }
         // Local stores with no account binding cannot reopen via open_cached_space.
         if previous.server.is_empty() && b.parked_spaces.contains(previous.key) { continue }
         sync_stop(mut b, previous.key)
         if b.private_sync.origin == previous.key { private_stop(mut b) }
         if b.discussions.space == previous.key { discussion_stop(mut b) }
         if space_for(b, b.auth.presence.document) == previous.key { stop_presence_visit(mut b) }
+        // A preview taken before closing the package now needs its online access check.
+        if !b.offline && !b.api.local && !previous.remote.is_empty() { let _ = b.preview_changes.insert(previous.key) }
         release_choice(previous)
         b.spaces[i].db = 0
         b.spaces[i].lease = -1

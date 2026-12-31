@@ -189,7 +189,6 @@ priv fn company_open_error(name: str, issue: Issue) -> str {
 priv fn start_company_workspace(mut b: Backend, group: AccountOrganization)
         -> str needs { SQLite, Disk, Workers, RankEntropy, AuthHost } fails { Issue } {
     if b.admin.worker != 0 || group.id == b.profile.personal || group.role != "admin" { fail invalid_account() }
-    if b.refresh != 0 { worker_cancel(b.refresh); b.refresh = 0 }
     let profile = b.profile.clone()
     let groups = Vec.new<AccountOrganization>()
     for item in profile.organizations { if item.id != group.id { groups.push(item.clone()) } }

@@ -1,0 +1,74 @@
+namespace outline
+
+// One metadata request per workspace, independent of the window that started it.
+// Never let an old response update a newer access revision.
+priv struct OwnerCheck { worker: u64, revision: u64 }
+
+priv fn local_preview_owner(b: Backend, space: Workspace) -> bool {
+    if space.recovery || space.remote.is_empty() || space.role != "owner" ||
+       !space.grant.is_empty() || space.shared || !space.writable || b.library.refresh_failed ||
+       b.library.pending_roles.contains(space.org) || b.library.denied.contains(space.remote) ||
+       managed_organization(b.profile, space.org).is_none() { return false }
+    for copy in b.library.copies {
+        if copy.path != space.root || copy.localID != space.id || copy.organizationID != space.org ||
+           copy.remoteID != .Some(space.remote.clone()) || copy.isRecovery == .Some(true) { continue }
+        let .Some(access) = copy.access else { return false }
+        return access.role == "owner" && access.document.is_none()
+    }
+    false
+}
+
+priv fn local_owner_document(b: Backend, query: PanelRequest) -> bool fails { Issue } {
+    let space = b.spaces[space_index(b, query.target)?].clone()
+    org_check(b, space)?
+    if space.key == b.active || !local_preview_owner(b, space) { return false }
+    let id = find_number(query.text)?
+    preview_snapshot(b, space.key, query.window, id)?.kind == "document"
+}
+
+priv fn check_owner_in_background(mut b: Backend, key: u64, window: u64) needs { Workers } fails { Issue } {
+    if b.owner_checks.get_view(key) is .Some(check) && check.revision == b.access_revision { return }
+    if b.owner_checks.remove(key) is .Some(old) { worker_cancel(old.worker) }
+    let scope = "$window:$key"
+    let .Some(page) = b.previews.remove(scope) else { fail revision_conflict() }
+    // A local preview's worker checks the same metadata. Keep it through
+    // CancelSpacePreview when this workspace becomes active.
+    let worker = page.job
+    page.job = 0
+    b.previews.insert(scope, move page)
+    if worker == 0 {
+        let space = b.spaces[space_index(b, key)?].clone()
+        let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(),
+                                 action: "open", id: space.remote.clone() }
+        worker = start_library_worker(mut b, task)?
+    }
+    b.owner_checks.insert(key, OwnerCheck { worker, revision: b.access_revision })
+}
+
+priv fn poll_owner_checks(mut b: Backend) needs { Workers } fails { Issue } {
+    for key in b.owner_checks.keys() {
+        let .Some(check) = b.owner_checks.remove(key) else { continue }
+        if check.revision != b.access_revision || (try space_index(b, key)).is_err() {
+            worker_cancel(check.worker)
+            continue
+        }
+        let .Some(reply) = library_reply(check.worker)? else {
+            b.owner_checks.insert(key, move check)
+            continue
+        }
+        if reply.error is .Some(issue) {
+            // Only metadata is requested. A rejected binding also means that
+            // this local owner's access can no longer be trusted.
+            if issue.code == 403 || issue.code == 404 { b.revoked = key }
+            if retry_transport(issue.code) { continue }
+            fail issue.clone()
+        }
+        let .Some(remote) = reply.choice else { fail invalid_account() }
+        let space = b.spaces[space_index(b, key)?].clone()
+        if remote.id != space.remote || remote.org != space.org || remote.role != .Some("owner") ||
+           remote.document.is_some() || remote.deleted == .Some(true) {
+            b.revoked = key
+            fail lost_org_issue()
+        }
+    }
+}

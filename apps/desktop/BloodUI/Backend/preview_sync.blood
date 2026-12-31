@@ -1,0 +1,40 @@
+namespace outline
+
+// Only stores opened for a verified sidebar preview have this lifetime.
+// Opening a tab, binding a window or starting an archive takes ownership back.
+priv fn release_unused_previews(mut b: Backend) needs { Workers, SQLite, Disk } {
+    if b.preview_leases.is_empty() { return }
+    let visible = Set.new<u64>()
+    for page in b.previews.values_view() {
+        if page.revision == b.access_revision && page.result.is_some() { let _ = visible.insert(page.space) }
+    }
+    for key in b.preview_leases.items() {
+        if visible.contains(key) && b.active != key { continue }
+        let _ = b.preview_leases.remove(key)
+        if b.active == key { continue }
+        let .Ok(index) = try space_index(b, key) else { continue }
+        sync_stop(mut b, key)
+        release_choice(b.spaces[index])
+        b.spaces[index].db = 0
+        b.spaces[index].lease = -1
+        b.spaces[index].personal_db = 0
+    }
+}
+
+// A metadata GET verifies the grant but never brings down changed entries.
+// Use the same package, edit guards, outbox and cursor as the active editor.
+priv fn sync_verified_preview(mut b: Backend, space: Workspace) -> bool
+    needs { Disk, SQLite, RankEntropy, Workers, Defaults } fails { Issue } {
+    if space.local_only || b.sync.jobs.contains(space.key) { return true }
+    if b.offline || b.phase != "ready" || b.api.token.is_empty() || b.library.refresh_failed ||
+       b.archive.pending.is_some() || b.archive.stopped == space.key || (b.admin.stage == "trash" && b.admin.worker != 0) {
+        return false
+    }
+    if setting_read(b.suite, pause_key(space)?) == "true" { return true }
+    if space.db == 0 {
+        let _ = open_cached_space(mut b, space.key)?
+        let _ = b.preview_leases.insert(space.key)
+    }
+    sync_start(mut b, space.key)?
+    b.sync.jobs.contains(space.key)
+}
