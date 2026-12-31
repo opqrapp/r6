@@ -60,10 +60,13 @@ test "a parked publication request keeps its original nonzero workspace and only
         app.shell.rows = [PanelRow { title: "불러오는 중…" }]
         let other = mirror_window(mut app)
         assert show_window(mut app, other)
-        assert app.shell.catalog.activeSpace == 91 && app.windows[0].shell.catalog.activeSpace == 0
-        let wrong = PublicationSelection { tab: owner.selection.tab + 1, ..owner.selection }
-        reset_publication_loading(mut app, PublicationOwner { selection: wrong, ..owner })
-        assert app.windows[0].shell.rows[0].op == .Idle
+        assert app.shell.catalog.activeSpace == 91 && app.windows[0].shell.catalog.activeSpace == 91
+        let other_tab = PublicationSelection { tab: owner.selection.tab + 1, ..owner.selection }
+        let other_space = PublicationSelection { space: 92, ..owner.selection }
+        for wrong in [other_tab, other_space] {
+            reset_publication_loading(mut app, PublicationOwner { selection: wrong, ..owner })
+            assert app.windows[0].shell.rows[0].op == .Idle
+        }
         reset_publication_loading(mut app, owner)
         assert app.window == other && app.windows[0].shell.rows[0].op == .Refresh
         app.windows[0].shell.rows = [PanelRow { title: "새 작업", op: .Publish }]

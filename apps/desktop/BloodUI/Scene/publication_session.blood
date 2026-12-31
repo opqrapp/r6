@@ -178,10 +178,7 @@ priv fn reset_publication_loading(mut app: Editor, owner: PublicationOwner) {
     if owner.window == app.window {
         if publication_selected(app.shell, owner.selection) { reset_loading_row(mut app.shell) }
     } else if window_index(app, owner.window) is .Some(i) {
-        // Parked windows retain their selected handle, tab and pane. Only
-        // the current window holds the shared workspace catalog.
-        let selection = PublicationSelection { space: app.windows[i].shell.catalog.activeSpace, ..owner.selection }
-        if publication_selected(app.windows[i].shell, selection) { reset_loading_row(mut app.windows[i].shell) }
+        if publication_selected(app.windows[i].shell, owner.selection) { reset_loading_row(mut app.windows[i].shell) }
     }
 }
 
