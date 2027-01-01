@@ -181,12 +181,13 @@ priv fn render_find_result(mut b: Backend, session: Option<u64>, index: Option<u
     std.json.encode(page)
 }
 
-priv fn commit_find_result(mut b: Backend, session: u64, index: u64, move target: LocatedFind) -> str fails { Issue } {
+priv fn commit_find_result(mut b: Backend, session: u64, index: u64, move target: LocatedFind,
+                           body: Option<FindBodyRow>) -> str fails { Issue } {
     let results: view FindResults = b.finding.windows[session].results
     let findSection: Option<FindSection> = .None
     // Until the destination window accepts the jump, its buffer and the
     // service must both keep using the section's local row numbers.
-    if b.documents.get_view(target.handle) is .Some(open) && open.window.is_some() {
+    if body.is_none() && b.documents.get_view(target.handle) is .Some(open) && open.window.is_some() {
         let local = find_lookup(target.now, open)?
         match try locate_result(results, index, target.now, local, open) {
             .Ok(_) => { target.doc = open.to_owned() }
@@ -197,6 +198,12 @@ priv fn commit_find_result(mut b: Backend, session: u64, index: u64, move target
     }
     let lookup = find_lookup(target.now, target.doc)?
     let spot = locate_result(results, index, target.now, lookup, target.doc)?
+    // A body click addresses the full revision shown in search, even if
+    // the original match also happens to fit in the open section.
+    if body is .Some(row) {
+        if row.revision != target.doc.revision || row.index >= target.doc.tree.rows.len() { fail find_changed() }
+        spot = FindLocation { line: target.doc.tree.rows[row.index].id }
+    }
     let searchMarks = result_marks(results, index, target.now, lookup)
     if b.documents.get_view(target.handle) is .Some(open) && open.window.is_some() && target.doc.window.is_none() {
         let .Some(row) = target.doc.ids.lookup(spot.line) else { fail find_changed() }

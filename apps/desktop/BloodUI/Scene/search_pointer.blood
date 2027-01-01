@@ -1,0 +1,73 @@
+namespace outline
+
+// Reopening a remote result may assign new row IDs. Keep the original row
+// and UTF-16 column only for this verified open, never a raw pointer event.
+priv struct SearchClick {
+    document: u64
+    source: FindBodyRow
+    text: str
+    column: u64
+    affinity: Affinity
+}
+
+priv fn search_click_at(sheet: Sheet, input: Input, e: Event, revision: i64) -> Option<SearchClick> {
+    if sheet.layout.lines.is_empty() || input.base.filtered_empty { return .None }
+    let i = fragment_at_y(sheet.layout, e.y - sheet.bounds.y + sheet.scroll)
+    let line: view Fragment = sheet.layout.lines[i]
+    let stop = nearest_stop(line, e.x - sheet.bounds.x, sheet.layout.length)
+    if line.row.index >= input.saved.tree.rows.len() || stop.offset < line.row.start { return .None }
+    let row: view Row = input.saved.tree.rows[line.row.index]
+    let source = FindBodyRow { revision, index: line.row.index }
+    .Some(SearchClick { document: sheet.document, source, text: row.text.clone(),
+                        column: stop.offset - line.row.start, affinity: stop.affinity })
+}
+
+priv fn position_search_result(mut doc: Buffer, result: PanelState, click: Option<SearchClick>) {
+    if click is .Some(c) && (c.document == 0 || c.document == doc.id) &&
+       c.source.index < doc.input.saved.tree.rows.len() &&
+       doc.input.saved.tree.rows[c.source.index].text == c.text &&
+       c.column <= units(c.text) {
+        let id = doc.input.saved.tree.rows[c.source.index].id
+        reveal_find_row(mut doc.input, id, c.column, 0)
+        doc.input.saved.selection.affinity = c.affinity
+        return
+    }
+    if result.line != 0 { select_find_hit(mut doc.input, result.line, result.start, 0) }
+}
+
+// Synchronous commits return the original event to the ordinary editor when
+// the verified destination still has the same row under the pointer.
+priv fn resume_search_body(mut app: Editor, pane: Viewport, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if app.panel_pending || app.shell.find.fetching.is_some() || app.shell.find.lost { return .Some(true) }
+    let .Some(target) = app.shell.find.target else { return .Some(false) }
+    if target.ticket != app.shell.find.ticket || app.shell.find.selection != app.shell.cursor { return .Some(true) }
+    let offset = 0.0
+    let click: Option<SearchClick> = .None
+    for sheet in app.others {
+        if !sheet.search || sheet.pane != pane.id { continue }
+        offset = sheet.scroll
+        if sheet.index is .Some(i) { click = search_click_at(sheet, app.docs[i].input, e, target.revision) }
+        else if target.detached is .Some(doc) {
+            click = search_click_at(sheet, doc.input, e, target.revision)
+        }
+        break
+    }
+    let .Some(point) = click else { return .Some(false) }
+    app.search_click = .Some(point.clone())
+    let opened = invoke(mut app, .Submit, .None, .None, "")
+    if app.panel_pending { return .Some(opened) }
+    app.search_click = .None
+    if !opened || app.active == 0 || app.window_target != u64.MAX || app.shell.field != .Idle ||
+       (point.document != 0 && point.document != app.docs[app.active].id) { return .Some(opened) }
+    app.reveal_pending = false
+    if !inside(app, e.x, e.y) || app.layout.lines.is_empty() { return .Some(true) }
+    set_scroll(mut app, offset)
+    let line = fragment_at_y(app.layout, e.y - app.bounds.y + app.scroll)
+    let row = app.layout.lines[line].row.index
+    if row != point.source.index || row >= app.docs[app.active].input.saved.tree.rows.len() ||
+       app.docs[app.active].input.saved.tree.rows[row].text != point.text {
+        reveal(mut app)
+        return .Some(true)
+    }
+    .None
+}

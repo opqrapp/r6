@@ -33,7 +33,12 @@ priv struct PanelState {
 }
 
 @derive(std.Json)
+priv struct FindBodyRow { revision: i64, index: u64 }
+
+@derive(std.Json)
 priv struct PanelRequest {
+    @std.Json(omit_empty)
+    findBody: Option<FindBodyRow> = .None
     window: u64, panel: PanelKind, command: CommandOp, target: u64, text: str, ranges: Vec<CommentRange>
     @std.Json(omit_empty)
     initialAccess: Vec<RegistrationGrant> = []
@@ -48,6 +53,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     app.panel_pending = false
     app.switching = false
     let search = app.requested_panel == .Some(.Search)
+    let click = std.mem.replace(mut app.search_click, .None)
     let creating = app.shell.field == .CreateWorkspace && app.requested_panel == .Some(.Workspace)
     if !ok && creating {
         app.shell.workspace_form.pending = false
@@ -77,7 +83,8 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     if search && !result.searchFilePath.is_empty() {
         return set_effect(mut app, .OpenFile, result.searchFilePath)
     }
-    if search && result.jump != 0 && route_find_tab(mut app, result) is .Some(routed) { return routed }
+    if search && result.jump != 0 && route_find_tab(mut app, result, click) is .Some(routed) { return routed }
+    if search && result.pending { app.search_click = click.clone() }
     if tree && !result.switched {
         if result.pending { app.tree_request = true; return true }
         app.space_intent = .Idle
@@ -131,10 +138,10 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
             else { refresh_open_search(mut app) }
         }
         app.navigation.jump = true
-        if result.line != 0 && buffer_index(app, id) is .Some(i) {
+        if (result.line != 0 || click.is_some()) && buffer_index(app, id) is .Some(i) {
             restore_view(mut app, current_tab(app.shell))
-            let length = if app.requested_panel == .Some(.Search) { 0u64 } else { result.length }
-            select_find_hit(mut app.docs[i].input, result.line, result.start, length)
+            if search { position_search_result(mut app.docs[i], result, click) }
+            else { select_find_hit(mut app.docs[i].input, result.line, result.start, result.length) }
             app.reveal_pending = true
         }
         if search { remember_search_marks(mut app, id, result.searchMarks) }
@@ -233,7 +240,9 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
     }
     let document = app.shell.catalog.selected
     let initialAccess = if op == .CreateWorkspace { app.shell.workspace_form.grants.clone() } else { [] }
-    let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item,
+    let findBody: Option<FindBodyRow> = .None
+    if op == .FindResult && app.search_click is .Some(click) { findBody = .Some(click.source.clone()) }
+    let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item, findBody,
                                                text: text.clone(), ranges, initialAccess })
     let (ok, data) = request(.Panel, document, .None, query)
     if !ok && side == .Publishing && op == .PublicationPeriod {

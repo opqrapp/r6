@@ -29,7 +29,7 @@ priv fn test_preview_thumbnail(mut b: Backend, handle: u64, original: Picture)
     let session = FindSession { ticket, window: 0, revision: b.access_revision, origin: b.active, options: SearchOptions {} }
     begin_find_session(mut b.finding, move session)?
     let preview = search_title_preview(mut b, handle, "$ticket")?
-    let .Ok(page) = try std.json.decode<PreviewPage>(preview) else { fail invalid_entry() }
+    let .Ok(page) = try std.json.decode<SearchDocument>(preview) else { fail invalid_entry() }
     let .Some(photo) = page.tokens[0].image else { fail missing_asset() }
     assert photo.document == ticket && photo.key != original.key
     assert ImageFixture.thumbnail(document_thumbnail(b, ticket, photo.key), 960, 480)

@@ -107,7 +107,7 @@ priv fn result_marks(results: FindResults, selection: u64, now: FindDocument, lo
 }
 
 priv fn find_preview_result(session: FindSession, selection: Option<u64>, now: FindDocument,
-                            doc: DesktopDocument, handle: u64, move labels: Vec<Token>) -> PreviewPage fails { Issue } {
+                            doc: DesktopDocument, handle: u64, move labels: Vec<Token>) -> SearchDocument fails { Issue } {
     let spot = FindLocation {}
     let detail = now.title.clone()
     let marks = Vec.new<FindMark>()
@@ -128,8 +128,8 @@ priv fn find_preview_result(session: FindSession, selection: Option<u64>, now: F
     }
     let body = document_body(doc)
     if body.is_empty() { fail bad_document() }
-    PreviewPage {
-        title: now.title.clone(), detail: search_prefix(detail, 220), document: handle, body,
+    SearchDocument {
+        title: now.title.clone(), detail: search_prefix(detail, 220), document: handle, revision: doc.revision, body,
         line: spot.line, start: spot.start, length: spot.length, tokens: labels, marks
     }
 }
@@ -153,8 +153,8 @@ priv fn preview_file_name(session: FindSession, index: u64, handle: u64, item: W
         }
     }
     let span = hit.ranges[0]
-    std.json.encode(PreviewPage {
-        title: item.name.clone(), detail: file.path.clone(), document: handle, body: document_body(doc),
+    std.json.encode(SearchDocument {
+        title: item.name.clone(), detail: file.path.clone(), document: handle, revision: doc.revision, body: document_body(doc),
         line: doc.tree.rows[0].id, start: span.start, length: span.len, tokens: [], marks
     })
 }

@@ -4,7 +4,8 @@ priv fn open_search_panel(mut b: Backend, document: u64, request: PanelRequest)
     -> str needs { Workers, SQLite, Disk, RankEntropy, FindText, DocumentImages, Defaults } fails { Issue } {
     if request.command != .FindResult { fail invalid_entry() }
     if !search_reply_bound(b, request) { fail find_revoked() }
-    let value = search_service(mut b, .FindResult, request.target, document, request.text)?
+    let index = find_number(request.text)?
+    let value = search_select(mut b, .FindResult, request.target, index, document, .None, request.findBody)?
     let .Ok(state) = try std.json.decode<PanelState>(value) else { fail invalid_entry() }
     if state.pending {
         b.search_document = document

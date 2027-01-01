@@ -65,7 +65,7 @@ priv fn exercise_other_preview() needs { Disk, SQLite, RankEntropy, FindText, Wo
     assert page.rows[0].excerpt.knownDocument == expected && page.rows[1].excerpt.knownDocument == expected
     assert expected != sibling
     let value = await_other_preview(mut b, 1, ticket, false, .Some(0))?
-    let .Ok(preview) = try std.json.decode<PreviewPage>(value) else { fail invalid_entry() }
+    let .Ok(preview) = try std.json.decode<SearchDocument>(value) else { fail invalid_entry() }
     let .Some((tree, _)) = stored_document(preview.body) else { fail invalid_rows() }
     assert tree.rows.len() == 30 && tree.rows[0].text == "행 0" && tree.rows[29].text == "행 29"
     assert tree.rows[14].depth == 1 && preview.start == 6 && preview.length == 2

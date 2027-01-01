@@ -1,7 +1,7 @@
 namespace outline
 
-priv fn find_tab_fixture(document: u64) -> FindPreview {
-    FindPreview { title: "일치", document, buffer: Buffer { id: 0, input: field_input("일치") },
+priv fn find_tab_fixture(document: u64) -> SearchTarget {
+    SearchTarget { title: "일치", document, detached: .Some(Buffer { id: document, input: field_input("일치") }),
                   matches: [], selected: [], folded: Map.new<u64, u64>() }
 }
 
@@ -16,13 +16,13 @@ test "search paints the permanent tab in its split and restores both panes on es
     let left = s.active
     let count = tab_count(s)
     assert show_field(mut s, .Search, 0)
-    s.find.peek = .Some(find_tab_fixture(3))
+    s.find.target = .Some(find_tab_fixture(3))
     let frame = shell_frame(s, 1400.0, 800.0)
-    assert frame.panes.len() == 1 && frame.panes[0].id == left
-    let .Some(body) = frame.peek else { assert false; return }
+    assert frame.panes.len() == 2 && frame.panes[0].id == left
+    assert frame.panes[1].search && frame.panes[1].tab == existing
+    let body = frame.panes[1].rect
     assert body.x > frame.panes[0].rect.x && find_display_pane(s) == right
-    let .Some(hit) = shell_pick(frame, body.x + 10.0, body.y + 10.0).hit else { assert false; return }
-    assert hit.op == .Submit
+    assert shell_pick(frame, body.x + 10.0, body.y + 10.0).hit.is_none()
     let selected = false
     for part in frame.parts {
         if part.role != TAB_ITEM { continue }
@@ -32,12 +32,12 @@ test "search paints the permanent tab in its split and restores both panes on es
     assert selected
     s.zoom = true
     assert pane_geometry(s, area(0.0, 0.0, 900.0, 540.0))[0].id == right
-    assert shell_frame(s, 1400.0, 800.0).peek.is_some() && s.active == left
+    assert shell_frame(s, 1400.0, 800.0).panes[0].search && s.active == left
     s.zoom = false
-    s.find.peek = .Some(find_tab_fixture(8))
+    s.find.target = .Some(find_tab_fixture(8))
     let other = shell_frame(s, 1400.0, 800.0)
-    assert other.panes.len() == 1 && other.panes[0].id == right
-    assert other.panes[0].tab == existing && find_display_pane(s) == left
+    assert other.panes.len() == 2 && other.panes[0].search && other.panes[1].id == right
+    assert other.panes[1].tab == existing && find_display_pane(s) == left
     let italic = false
     for d in other.draws {
         assert d.text != "임시" && d.text != "편집"
@@ -54,12 +54,12 @@ test "search paints the permanent tab in its split and restores both panes on es
     assert temporary == 1 && current_tab(s) == original && tab_count(s) == count
     dismiss_field(mut s)
     let restored = shell_frame(s, 1400.0, 800.0)
-    assert restored.peek.is_none() && restored.panes.len() == 2
+    assert restored.panes.len() == 2 && !restored.panes[0].search
     assert restored.panes[0].tab == original && restored.panes[1].tab == existing
     assert s.active == left && s.catalog.selected == 2
 }
 
-test "search header reserves space only for split buttons or matches outside the document" {
+test "search keeps the same editor bounds while loading and highlighting results" {
     let s = shell_fixture()
     assert show_field(mut s, .Search, 0)
     s.find.rows = [PanelRow { title: "본문", op: .FindResult, excerpt: FindExcerpt { kind: 1, heading: "일치" } }]
@@ -69,27 +69,24 @@ test "search header reserves space only for split buttons or matches outside the
     s.find.fetching = .Some(0)
     let waiting = ShellFrame {}
     draw_pane(mut waiting, s, s.panes[0], pane, strip)
-    let loading = for d in waiting.draws {
-        if d.text == "문서를 여는 중…" { break d.clip }
-    } else { .None }
-    let assert .Some(clip) = loading
-    assert clip.y == pane.y && clip.h == pane.h
+    assert waiting.panes.len() == 1 && !waiting.panes[0].search
+    assert waiting.panes[0].document == s.catalog.selected
     s.find.fetching = .None
-    s.find.peek = .Some(find_tab_fixture(8))
+    s.find.target = .Some(find_tab_fixture(8))
     let body = ShellFrame {}
     draw_pane(mut body, s, s.panes[0], pane, strip)
-    let assert .Some(full) = body.peek
-    assert full.y == pane.y && full.h == pane.h
+    let full = body.panes[0].rect
+    assert full.y == waiting.panes[0].rect.y && full.h == waiting.panes[0].rect.h
     let narrow = ShellFrame {}
     draw_pane(mut narrow, s, s.panes[0], pane, Box { w: 160.0, ..strip })
-    let assert .Some(below) = narrow.peek
+    let below = narrow.panes[0].rect
     assert below.y == pane.y + 28.0
     assert_split_buttons(narrow, s.active)
     for kind in [2u64, 3u64, 4u64] {
         s.find.rows[0].excerpt = FindExcerpt { kind, width: 120.0, passage: "일치 구절", marks: [0.0, 24.0] }
         let frame = ShellFrame {}
         draw_pane(mut frame, s, s.panes[0], pane, strip)
-        let assert .Some(rect) = frame.peek
+        let rect = frame.panes[0].rect
         assert rect.y == below.y && frame_draws(frame, "일치 구절")
         let marked = for d in frame.draws {
             if d.rect.y >= pane.y && d.rect.y < rect.y && d.rect.w == 24.0 && d.rect.h == 15.0 { break true }
@@ -129,7 +126,7 @@ test "confirming a search result activates the owning window only after verifica
         assert move_between_windows(mut app, existing, window, 0, 0)
         app.window_target = u64.MAX
         assert show_field(mut app.shell, .Search, 0)
-        app.shell.find.peek = .Some(find_tab_fixture(3))
+        app.shell.find.target = .Some(find_tab_fixture(3))
         assert find_display_pane(app.shell) == app.shell.active && app.window_target == u64.MAX
         dismiss_field(mut app.shell)
         let mark = FindMark { row: 0, start: 2, length: 2, selected: true }
@@ -177,8 +174,8 @@ test "a switched hit in another window refreshes the source ticket and preserves
         assert poll_find(mut app) && app.shell.find.selection == 1 && app.shell.dock_offsets[3] == 1
         let hit = Hit { rect: area(0.0, 0.0, 10.0, 10.0), op: .FindResult, b: .Value(43) }
         expect_store(.PreviewResult, 0, .Value(43), "")
-        reply_store(repeated_preview_page(app, false))
-        assert click_find_result(mut app, hit, 1) && app.shell.find.peek.is_some()
+        reply_store(repeated_search_document(app, false))
+        assert click_find_result(mut app, hit, 1) && app.shell.find.target.is_some()
         assert app.shell.cursor == 0 && app.shell.find.notice.is_empty() && StoreScript.finish() == 0
     }
 }
@@ -203,7 +200,7 @@ test "a slow document leaves the second search hit under the pointer for the dou
         let waiting = shell_frame(app.shell, app.width, app.height)
         let assert .Some(second) = shell_pick(waiting, x, y).hit
         assert second.op == first.op && second.a == first.a && second.b == first.b
-        assert second.rect.y == rect.y && frame_draws(waiting, "문서를 여는 중…")
+        assert second.rect.y == rect.y && waiting.panes[0].document == app.shell.catalog.selected
         assert StoreScript.finish() == 0
     }
 }

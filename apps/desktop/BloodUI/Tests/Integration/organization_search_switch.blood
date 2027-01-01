@@ -118,7 +118,7 @@ priv fn exercise_organization_search_switch()
     while preview.is_empty() && FindText.clock() < deadline {
         preview = call_desktop(mut b, .PollPreview, first + 1, .Value(ticket))?
     }
-    let .Ok(viewed) = try std.json.decode<PreviewPage>(preview) else { fail worker_error() }
+    let .Ok(viewed) = try std.json.decode<SearchDocument>(preview) else { fail worker_error() }
     assert viewed.marks.len() == 2 && viewed.marks[1].selected && b.active == 0 && b.selected == 0
     assert call_desktop(mut b, .CancelPreview, 0, .Value(ticket))?.is_empty()
     let opened = open_named_result(mut b, page, "홈 문서", "개인 공간")?
@@ -173,7 +173,7 @@ priv fn check_search_destinations(mut b: Backend, k: SearchSwitchKeys)
     for row in page.rows {
         if row.excerpt.heading != "문서.txt" || row.detail != "팀 계획" { continue }
         let data = search_select(mut b, .PreviewResult, ticket, arg_value(row.a))?
-        let .Ok(preview) = try std.json.decode<PreviewPage>(data) else { fail invalid_entry() }
+        let .Ok(preview) = try std.json.decode<SearchDocument>(data) else { fail invalid_entry() }
         assert preview.body.contains("문서.txt") && preview.marks.len() == 1 && preview.marks[0].length == 2
         assert b.active == k.plan && b.selected == before
         inspected = true

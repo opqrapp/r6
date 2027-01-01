@@ -28,7 +28,7 @@ priv fn check_search_service() needs { Disk, SQLite, RankEntropy, FindText, Work
         let .Ok(page) = try std.json.decode<SearchPage>(response) else { fail worker_error() }
         assert !page.pending && page.rows.len() == 10 && b.finding.cache.len() == 1
         let preview = search_service(mut b, .PreviewResult, 1, ticket, "")?
-        let .Ok(data) = try std.json.decode<PreviewPage>(preview) else { fail invalid_entry() }
+        let .Ok(data) = try std.json.decode<SearchDocument>(preview) else { fail invalid_entry() }
         assert data.line == 6 && data.marks.len() == 2 && data.marks[1].selected
         assert b.documents.is_empty() && b.selected == 0
         assert (try search_service(mut b, .PollSearch, 11, ticket, "")).is_err()
@@ -73,7 +73,7 @@ priv fn check_comparison_result(mut b: Backend, preferred: u64, expected: u64, t
     while preview.is_empty() && FindText.clock() < deadline {
         preview = search_service(mut b, .PollPreview, 0, ticket, "")?
     }
-    let .Ok(page) = try std.json.decode<PreviewPage>(preview) else { fail worker_error() }
+    let .Ok(page) = try std.json.decode<SearchDocument>(preview) else { fail worker_error() }
     assert page.body.contains(term)
     while FindText.clock() < deadline {
         let receipt = search_service(mut b, .FindResult, ticket, 0, "0")?
@@ -116,11 +116,17 @@ test "search backend defers a hit outside the open section until its exact UUID 
         b.active = space.key
         b.spaces.push(space.clone())
         let rows = Vec.new<WorkspaceRow>()
-        for i in 0..4097 { rows.push(workspace_text(if i == 3999 || i == 1 { "본문 일치" } else { "행 $i" })) }
+        for i in 0..4097 {
+            let text = if i == 3999 || i == 69 { "본문 일치" }
+                       else if i == 6 || i == 70 || i == 134 { "반복 행" } else { "행 $i" }
+            rows.push(workspace_text(text))
+        }
         let item = create_entry(space, "document", "기록", .None, rows, .None)?
         let id = handle_for(mut b, space.key, item.id)
+        let first = backend_open_document(mut b, id, false, true)?
+        assert first.starts_with("section\n")
+        let _ = backend_section(mut b, id, .NextSection, "")?
         let before = backend_open_document(mut b, id, false, true)?
-        assert before.starts_with("section\n")
         let source = authorized_find_source(b, space, false)?
         let doc = search_local_document(source, item, "기록", rows, [], PrivateVersion {})?
         let options = SearchOptions { term: "일치" }
@@ -132,9 +138,27 @@ test "search backend defers a hit outside the open section until its exact UUID 
                                              revision: b.access_revision, options, results })
         let near = search_select(mut b, .FindResult, ticket, 0)?
         let assert .Ok(local) = try std.json.decode<PanelState>(near)
-        assert local.findSection.is_none() && local.line == 2
+        assert local.findSection.is_none() && local.line == 6
+        let shown = search_select(mut b, .PreviewResult, ticket, 0)?
+        let assert .Ok(full) = try std.json.decode<SearchDocument>(shown)
+        assert full.line == 70 && full.revision == item.revision
+        let request = PanelRequest { window: 1, panel: .Search, command: .FindResult, target: ticket, text: "0", ranges: [] }
+        request.findBody = .Some(FindBodyRow { revision: 0, index: 70 })
+        assert (try open_search_panel(mut b, id, request)).is_err()
+        request.findBody = .Some(FindBodyRow { revision: full.revision, index: rows.len() })
+        assert (try open_search_panel(mut b, id, request)).is_err()
+        // The same text occurs before, inside and after the current section.
+        for index in [6u64, 70u64, 134u64] {
+            request.findBody = .Some(FindBodyRow { revision: full.revision, index })
+            let opened = open_search_panel(mut b, id, request)?
+            let assert .Ok(clicked) = try std.json.decode<PanelState>(opened)
+            let assert .Some(section) = clicked.findSection
+            assert clicked.line == index + 1 && section.line == clicked.line && section.row == rows[index].id
+            assert clicked.searchMarks[0].selected && clicked.searchMarks[0].row == 69
+            assert backend_open_document(mut b, id, false, true)? == before
+        }
         let preview = search_select(mut b, .PreviewResult, ticket, 1)?
-        let assert .Ok(page) = try std.json.decode<PreviewPage>(preview)
+        let assert .Ok(page) = try std.json.decode<SearchDocument>(preview)
         let far = search_select(mut b, .FindResult, ticket, 1)?
         let assert .Ok(result) = try std.json.decode<PanelState>(far)
         let assert .Some(hit) = result.findSection
