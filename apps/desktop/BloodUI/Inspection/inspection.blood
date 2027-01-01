@@ -1,6 +1,6 @@
 namespace outline
 
-// Only glossary entries and visible ordinals may cross the clipboard boundary.
+// Only glossary entries and visible ordinals may cross the path clipboard boundary.
 @derive(Copy)
 priv struct InspectItem {
     term: UITerm

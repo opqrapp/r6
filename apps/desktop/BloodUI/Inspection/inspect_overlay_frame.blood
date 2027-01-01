@@ -32,8 +32,9 @@ priv fn inspect_panel(app: Editor) -> InspectPanel {
     }
     if !cells.is_empty() { y += row_h + 4.0 }
     if pinned {
-        cells.push(InspectCell { rect: area(w - 268.0, y, 84.0, 28.0), button: .Again, label: "다시 찍기" })
-        cells.push(InspectCell { rect: area(w - 180.0, y, 74.0, 28.0), button: .Close, label: "닫기 Esc" })
+        cells.push(InspectCell { rect: area(w - 362.0, y, 84.0, 28.0), button: .Again, label: "다시 찍기" })
+        cells.push(InspectCell { rect: area(w - 274.0, y, 74.0, 28.0), button: .Close, label: "닫기 Esc" })
+        cells.push(InspectCell { rect: area(w - 196.0, y, 94.0, 28.0), button: .CopyImage, label: "이미지 복사" })
         cells.push(InspectCell { rect: area(w - 98.0, y, 88.0, 28.0), button: .Copy, label: "경로 복사" })
         y += 32.0
     }
@@ -93,8 +94,8 @@ priv fn draw_inspector(mut out: Vec<Draw>, app: Editor) {
         }
     }
     if pinned {
-        let help = if s.feedback.is_empty() { "선택한 범위만 복사  ⌘C" } else { s.feedback.clone() }
-        caption(mut f, area(r.x + 14.0, r.y + r.h - 38.0, r.w - 290.0, 28.0), help, 12.0, SECONDARY, false, false)
+        let help = if s.feedback.is_empty() { "경로 복사  ⌘C" } else { s.feedback.clone() }
+        caption(mut f, area(r.x + 14.0, r.y + r.h - 38.0, r.w - 380.0, 28.0), help, 12.0, SECONDARY, false, false)
     }
     for draw in f.draws {
         let item = draw.clone()

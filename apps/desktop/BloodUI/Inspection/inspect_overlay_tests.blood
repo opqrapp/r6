@@ -6,37 +6,37 @@ test "only a pinned glossary path is copyable and the editor keeps the original 
     let r = shell_layout(app.shell, app.width, app.height).rail
     let x = r.x + r.w * 0.5
     let y = r.y + r.h * 0.5
-    assert !inspect_gesture(mut app, .Begin, -1.0, -1.0)
+    assert inspect_gesture(mut app, .Begin, -1.0, -1.0) == .None
     assert app.shell.inspector.mode == .Tracking
-    assert !inspect_gesture(mut app, .Move, x, y)
+    assert inspect_gesture(mut app, .Move, x, y) == .None
     assert inspect_copy_text(app.shell.inspector).is_empty()
-    assert !inspect_gesture(mut app, .Copy, x, y)
-    assert !inspect_gesture(mut app, .Down, x, y)
-    assert !inspect_gesture(mut app, .Up, x, y)
+    assert inspect_gesture(mut app, .Copy, x, y) == .None
+    assert inspect_gesture(mut app, .Down, x, y) == .None
+    assert inspect_gesture(mut app, .Up, x, y) == .None
     assert app.shell.inspector.mode == .Pinned
     let window = ui_term_name(.Window)
     let rail = ui_term_name(.StatusBar)
     let path = "${window} → ${rail}"
     assert inspect_copy_text(app.shell.inspector) == path
-    assert !inspect_gesture(mut app, .Move, 0.0, 0.0)
+    assert inspect_gesture(mut app, .Move, 0.0, 0.0) == .None
     assert inspect_copy_text(app.shell.inspector) == path
-    assert !inspect_gesture(mut app, .Parent, x, y)
+    assert inspect_gesture(mut app, .Parent, x, y) == .None
     assert inspect_copy_text(app.shell.inspector) == window
-    assert !inspect_gesture(mut app, .Child, x, y)
+    assert inspect_gesture(mut app, .Child, x, y) == .None
     assert inspect_copy_text(app.shell.inspector) == path
-    assert inspect_gesture(mut app, .Copy, x, y)
+    assert inspect_gesture(mut app, .Copy, x, y) == .Path
     let commands = scene_commands(app)
     assert !commands.is_empty() && kept_search(app)
     assert create_window(mut app) != 0
     assert app.windows[0].shell.inspector.mode == .Off
-    assert !inspect_gesture(mut app, .Cancel, x, y)
+    assert inspect_gesture(mut app, .Cancel, x, y) == .None
     assert app.shell.inspector.mode == .Off && kept_search(app)
     assert inspect_copy_text(app.shell.inspector).is_empty()
 }
 
 test "pinned controls require a matching press and release and never pass through" {
     let app = searching_organization_app()
-    assert !inspect_gesture(mut app, .Pin, 60.0, 12.0)
+    assert inspect_gesture(mut app, .Pin, 60.0, 12.0) == .None
     assert app.shell.inspector.mode == .Pinned
     let panel = inspect_panel(app)
     let tested = false
@@ -45,20 +45,20 @@ test "pinned controls require a matching press and release and never pass throug
         let y = cell.rect.y + 1.0
         assert inspect_button_at(app, x, y) == cell.button
         if cell.button == .Level(1) {
-            assert !inspect_gesture(mut app, .Down, x, y)
-            assert !inspect_gesture(mut app, .Up, x, y)
+            assert inspect_gesture(mut app, .Down, x, y) == .None
+            assert inspect_gesture(mut app, .Up, x, y) == .None
             assert inspect_copy_text(app.shell.inspector) == ui_term_name(.Window)
         }
         if cell.button != .Copy { continue }
         tested = true
-        assert !inspect_gesture(mut app, .Down, x, y)
-        assert !inspect_gesture(mut app, .Up, 0.0, 0.0)
-        assert !inspect_gesture(mut app, .Up, x, y)
-        assert !inspect_gesture(mut app, .Down, x, y)
-        assert inspect_gesture(mut app, .Up, x, y)
-        assert !inspect_gesture(mut app, .Down, x, y)
-        assert !inspect_gesture(mut app, .Cancel, x, y)
-        assert !inspect_gesture(mut app, .Up, x, y)
+        assert inspect_gesture(mut app, .Down, x, y) == .None
+        assert inspect_gesture(mut app, .Up, 0.0, 0.0) == .None
+        assert inspect_gesture(mut app, .Up, x, y) == .None
+        assert inspect_gesture(mut app, .Down, x, y) == .None
+        assert inspect_gesture(mut app, .Up, x, y) == .Path
+        assert inspect_gesture(mut app, .Down, x, y) == .None
+        assert inspect_gesture(mut app, .Cancel, x, y) == .None
+        assert inspect_gesture(mut app, .Up, x, y) == .None
     }
     assert tested && kept_search(app)
 }
@@ -72,6 +72,38 @@ test "inspection never steals a live drag or shortcut recording" {
     assert !inspect_enabled(app)
     app.grip = .None
     app.shell.recording = true
-    assert !inspect_gesture(mut app, .Pin, 12.0, 12.0)
+    assert inspect_gesture(mut app, .Pin, 12.0, 12.0) == .None
     assert app.shell.inspector.mode == .Off && kept_search(app)
+}
+
+test "inspection image uses the selected level without drawing the inspector" {
+    let app = searching_organization_app()
+    provide { GlyphMeasure } { reflow(mut app) }
+    let rail = shell_layout(app.shell, app.width, app.height).rail
+    let x = rail.x + rail.w * 0.5
+    let y = rail.y + rail.h * 0.5
+    let before = scene_commands(app)
+    assert inspection_rect(app).is_none()
+    assert inspect_gesture(mut app, .Pin, x, y) == .None
+    assert inspection_rect(app) == .Some(rail)
+    assert inspect_gesture(mut app, .Parent, x, y) == .None
+    assert inspection_rect(app) == .Some(area(0.0, 0.0, app.width, app.height))
+    assert inspect_gesture(mut app, .Child, x, y) == .None
+    let panel = inspect_panel(app)
+    let tested = false
+    for cell in panel.cells {
+        if cell.button != .CopyImage { continue }
+        let left = cell.rect.x + 1.0
+        let top = cell.rect.y + 1.0
+        assert inspect_gesture(mut app, .Down, left, top) == .None
+        assert inspect_gesture(mut app, .Up, 0.0, 0.0) == .None
+        assert inspect_gesture(mut app, .Down, left, top) == .None
+        assert inspect_gesture(mut app, .Up, left, top) == .Image
+        tested = true
+    }
+    let (image, _) = scene_content(app, 0, .InspectionImage)
+    assert tested && inspection_rect(app) == .Some(rail)
+    assert image.len() == before.len() && image.len() < scene_commands(app).len()
+    assert inspect_gesture(mut app, .Copy, x, y) == .Path
+    assert kept_search(app)
 }

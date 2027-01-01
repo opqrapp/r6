@@ -1,4 +1,5 @@
 #import "InputView.h"
+#import "../Metal/HGCanvas.h"
 
 // Wire values in Inspection/inspect_overlay.blood. The editor owns the pinned
 // glossary path and all drawing, including the controls and their hit regions.
@@ -8,7 +9,7 @@ typedef NS_ENUM(uint64_t, HGInspectionInput) {
 };
 
 typedef NS_ENUM(uint64_t, HGInspectionResult) {
-    InspectOff, InspectTracking, InspectPinned, InspectWriteClipboard
+    InspectOff, InspectTracking, InspectPinned, InspectWriteClipboard, InspectWriteImage
 };
 
 @implementation HGInputView (Inspection)
@@ -20,9 +21,29 @@ typedef NS_ENUM(uint64_t, HGInspectionResult) {
         !hg_query(self.handle, HGDragStatus) && !hg_query(self.handle, HGRecordingShortcut);
 }
 
+- (BOOL)copyInspectionImage {
+    double rect[4];
+    if (!hg_inspection_bounds(self.handle, rect, 4)) return NO;
+    HGCanvas *canvas = [[HGCanvas alloc] initWithCaptureRect:NSMakeRect(rect[0], rect[1], rect[2], rect[3])];
+    if (!canvas) return NO;
+    __block BOOL rendered;
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        rendered = hg_inspection_render(self.handle, (uintptr_t)(__bridge void *)canvas);
+    }];
+    NSData *png = rendered ? canvas.capturePNG : nil;
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    if (!png.length || ![item setData:png forType:NSPasteboardTypePNG]) return NO;
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    [board clearContents];
+    return [board writeObjects:@[item]];
+}
+
 - (void)inspect:(HGInspectionInput)action at:(NSPoint)p {
     HGInspectionResult result = hg_inspection(self.handle, action, p.x, p.y);
-    if (result == InspectWriteClipboard) {
+    if (result == InspectWriteImage) {
+        BOOL copied = [self copyInspectionImage];
+        result = hg_inspection(self.handle, copied ? InspectCopied : InspectFailed, 0, 0);
+    } else if (result == InspectWriteClipboard) {
         NSString *path = [self textForKey:HGTextInspection];
         BOOL copied = path.length && [self copyText:path rich:nil];
         result = hg_inspection(self.handle, copied ? InspectCopied : InspectFailed, 0, 0);

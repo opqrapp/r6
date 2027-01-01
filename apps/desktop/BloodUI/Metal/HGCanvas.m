@@ -24,6 +24,7 @@ enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
     HGOverlay overlay;
     BOOL ready;
     CGFloat pixelScale;
+    NSRect capture;
     NSString *selectedFamily;
     HGPictures *pictures;
     HGSymbols *symbols;
@@ -31,10 +32,26 @@ enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
 }
 
 - (nullable instancetype)initWithLayer:(CAMetalLayer *)layer {
+    return [self initWithSurface:layer capture:NSZeroRect];
+}
+
+- (nullable instancetype)initWithCaptureRect:(NSRect)rect {
+    if (NSIsEmptyRect(rect) || !isfinite(rect.origin.x) || !isfinite(rect.origin.y)) return nil;
+    // Enclose the selected area on the 2x pixel grid. Bound the readback to 128 MiB.
+    NSRect pixels = NSIntegralRect(NSMakeRect(rect.origin.x * 2, rect.origin.y * 2,
+                                             rect.size.width * 2, rect.size.height * 2));
+    CGFloat w = ceil(pixels.size.width / 2), h = ceil(pixels.size.height / 2);
+    if (!(w > 0 && h > 0 && w <= 8192 && h <= 8192 && w * h <= 8388608)) return nil;
+    return [self initWithSurface:nil capture:pixels];
+}
+
+- (nullable instancetype)initWithSurface:(CAMetalLayer *)layer capture:(NSRect)pixels {
     self = [super init];
     if (!self) return nil;
     surface = layer;
-    renderer = ui_metal_create((__bridge void *)layer, 1, 1, layer.contentsScale, false);
+    capture = NSMakeRect(pixels.origin.x / 2, pixels.origin.y / 2,
+                         pixels.size.width / 2, pixels.size.height / 2);
+    renderer = ui_metal_create((__bridge void *)layer, 1, 1, layer ? layer.contentsScale : 2, !layer);
     if (!renderer) return nil;
     const uint8_t defaults[] = {0, 2, 16, 17, 4, 0, 2, 3, 0, 2, 16, 17, 3, 6, 1, 3};
     memcpy(faces, defaults, sizeof(defaults));
@@ -63,6 +80,27 @@ enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
     bytes = [NSMutableData data];
     panelClips = [NSMutableData data];
     return self;
+}
+
+- (nullable NSData *)capturePNG {
+    if (surface || !renderer) return nil;
+    size_t w = 2 * (size_t)ceil(capture.size.width);
+    size_t h = 2 * (size_t)ceil(capture.size.height);
+    size_t size = w * h * 4;
+    NSMutableData *pixels = [NSMutableData dataWithLength:size];
+    if (!pixels || ui_metal_read_pixels(renderer, pixels.mutableBytes, size) != size) return nil;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+    // Only expose the selected pixels, excluding any padding to whole Metal points.
+    CGImageRef image = space && provider ? CGImageCreate(capture.size.width * 2, capture.size.height * 2, 8, 32,
+        w * 4, space, kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst,
+        provider, NULL, false, kCGRenderingIntentDefault) : NULL;
+    CGDataProviderRelease(provider);
+    CGColorSpaceRelease(space);
+    if (!image) return nil;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+    CGImageRelease(image);
+    return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
 
 - (void)dealloc {
@@ -102,7 +140,11 @@ void hg_os_begin(uint64_t handle, double width, double height, const uint8_t *fa
     c->overlay = (HGOverlay){0};
     c->panelClips.length = 0;
     c->quads.length = c->runs.length = c->bytes.length = 0;
-    CGFloat scale = c->surface.contentsScale;
+    CGFloat scale = c->surface ? c->surface.contentsScale : 2;
+    if (!c->surface) {
+        width = c->capture.size.width;
+        height = c->capture.size.height;
+    }
     c->ready = width > 0 && height > 0 && width <= UINT32_MAX && height <= UINT32_MAX &&
                scale > 0 && isfinite(scale);
     if (!c->ready) return;
@@ -112,7 +154,8 @@ void hg_os_begin(uint64_t handle, double width, double height, const uint8_t *fa
 }
 
 void hg_os_clip(uint64_t handle, double x, double y, double w, double h) {
-    canvas(handle)->clip = (blood_f32x4){x, y, w, h};
+    HGCanvas *c = canvas(handle);
+    c->clip = (blood_f32x4){x - c->capture.origin.x, y - c->capture.origin.y, w, h};
 }
 
 static float linear(uint8_t channel) {
@@ -128,6 +171,8 @@ void hg_os_quad(uint64_t handle, const QuadInst *instances, size_t count, bool f
         return;
     }
     QuadInst q = instances[0];
+    q.rect[0] -= c->capture.origin.x;
+    q.rect[1] -= c->capture.origin.y;
     q.clip = c->clip;
     if (floating) q.flags |= HGOverlayFlags(&c->overlay, HGQuad);
     [c->quads appendBytes:&q length:sizeof(q)];
@@ -145,7 +190,7 @@ void hg_os_fill(uint64_t handle, double x, double y, double width, double height
     // before coverage so translucent hovers and fades never add white.
     float alpha = (float)opacity;
     QuadInst q = {
-        .rect = {x, y, width, height},
+        .rect = {x - c->capture.origin.x, y - c->capture.origin.y, width, height},
         .radii = {radius, radius, radius, radius},
         .fill = {linear(rgb >> 16) * alpha, linear(rgb >> 8) * alpha, linear(rgb) * alpha, alpha}
     };
@@ -248,8 +293,10 @@ void hg_os_text(uint64_t handle, double x, double y, double width, double size, 
                 bool body, bool center, uint64_t face, bool floating, bool previewItalic,
                 const uint8_t *data, size_t length) {
     if (!data || !length || length > MaxTextBytes || !(size >= 1 && size <= UINT16_MAX / TextUnitsPerPoint)) return;
+    HGCanvas *c = canvas(handle);
+    x -= c->capture.origin.x;
+    y -= c->capture.origin.y;
     if (previewItalic) {
-        HGCanvas *c = canvas(handle);
         if (!c->ready || width <= 0) return;
         NSString *name = [[NSString alloc] initWithBytes:data length:length encoding:NSUTF8StringEncoding];
         uint32_t mask = [c->symbols preview:name size:size face:face];
@@ -281,8 +328,8 @@ void hg_os_symbol(uint64_t handle, double x, double y, double side, uint64_t rgb
     uint32_t texture = [c->symbols textureFor:name];
     if (!texture) return;
     // Snap the mask origin to avoid blurring small strokes between pixels.
-    x = round(x * c->pixelScale) / c->pixelScale;
-    y = round(y * c->pixelScale) / c->pixelScale;
+    x = round(x * c->pixelScale) / c->pixelScale - c->capture.origin.x;
+    y = round(y * c->pixelScale) / c->pixelScale - c->capture.origin.y;
     ImageInst instance = {
         .flags = floating ? HGOverlayFlags(&c->overlay, HGImage) : 0,
         .image = texture, .rect = {x, y, side, side}, .clip = c->clip,
@@ -294,7 +341,7 @@ void hg_os_symbol(uint64_t handle, double x, double y, double side, uint64_t rgb
 void hg_os_image(uint64_t handle, uint64_t document, uint64_t key, double x, double y, double w, double h, double opacity, bool floating) {
     HGCanvas *c = canvas(handle);
     if (!c->ready || w <= 0 || h <= 0) return;
-    blood_f32x4 rect = {x, y, w, h};
+    blood_f32x4 rect = {x - c->capture.origin.x, y - c->capture.origin.y, w, h};
     uint32_t flags = floating ? HGOverlayFlags(&c->overlay, HGImage) : 0;
     [c->pictures appendDocument:document key:key rect:rect clip:c->clip opacity:opacity flags:flags];
 }

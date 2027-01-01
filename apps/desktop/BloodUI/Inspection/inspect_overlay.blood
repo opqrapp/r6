@@ -4,7 +4,10 @@ namespace outline
 priv enum InspectMode { Off, Tracking, Pinned }
 
 @derive(Copy, Eq)
-priv enum InspectButton { None, Level(u64), Again, Close, Copy }
+priv enum InspectButton { None, Level(u64), Again, Close, Copy, CopyImage }
+
+@derive(Copy, Eq)
+priv enum InspectCopy { None, Path, Image }
 
 @derive(Copy, Eq)
 priv enum InspectGesture {
@@ -54,29 +57,29 @@ priv fn inspect_enabled(app: Editor) -> bool {
         app.row_drag.is_none() && drag_status(app) == 0
 }
 
-priv fn inspect_gesture(mut app: Editor, gesture: InspectGesture, x: f64, y: f64) -> bool {
+priv fn inspect_gesture(mut app: Editor, gesture: InspectGesture, x: f64, y: f64) -> InspectCopy {
     if gesture == .Cancel || !inspect_enabled(app) {
         app.shell.inspector = InspectOverlay {}
-        return false
+        return .None
     }
     let mode = app.shell.inspector.mode
     if gesture == .Begin || gesture == .Pin || gesture == .Again {
         inspect_at(mut app, x, y, gesture == .Pin)
-        return false
+        return .None
     }
-    if mode == .Off { return false }
+    if mode == .Off { return .None }
     if mode == .Tracking {
         if gesture == .Move || gesture == .Down { inspect_at(mut app, x, y, gesture == .Down) }
-        return false
+        return .None
     }
     if gesture == .Down {
         app.shell.inspector.pressed = inspect_button_at(app, x, y)
-        return false
+        return .None
     }
     if gesture == .Up {
         let button = app.shell.inspector.pressed
         app.shell.inspector.pressed = .None
-        if button == .None || button != inspect_button_at(app, x, y) { return false }
+        if button == .None || button != inspect_button_at(app, x, y) { return .None }
         match button {
             .Close => { app.shell.inspector = InspectOverlay {} }
             .Again => { inspect_at(mut app, x, y, false) }
@@ -84,10 +87,11 @@ priv fn inspect_gesture(mut app: Editor, gesture: InspectGesture, x: f64, y: f64
                 app.shell.inspector.count = n
                 app.shell.inspector.feedback = ""
             }
-            .Copy => { return true }
+            .Copy => { return .Path }
+            .CopyImage => { return .Image }
             .None => {}
         }
-        return false
+        return .None
     }
     let count = app.shell.inspector.count
     if gesture == .Parent && count > 1 { app.shell.inspector.count -= 1 }
@@ -95,7 +99,7 @@ priv fn inspect_gesture(mut app: Editor, gesture: InspectGesture, x: f64, y: f64
     if count != app.shell.inspector.count { app.shell.inspector.feedback = "" }
     if gesture == .Copied { app.shell.inspector.feedback = "복사됨" }
     if gesture == .Failed { app.shell.inspector.feedback = "복사 실패" }
-    gesture == .Copy
+    if gesture == .Copy { .Path } else { .None }
 }
 
 // Wire values match HGInspectionInput and HGInspectionResult in Inspection.m.
@@ -117,7 +121,11 @@ pub fn inspection_input(h: u64, code: u64, x: f64, y: f64) -> u64 {
         _ => { return 0 }
     }
     std.hot.try_with_box_mut<Editor, u64>(h) { mut app =>
-        if inspect_gesture(mut app, gesture, x, y) { return 3 }
+        match inspect_gesture(mut app, gesture, x, y) {
+            .Path => { return 3 }
+            .Image => { return 4 }
+            .None => {}
+        }
         match app.shell.inspector.mode {
             .Off => 0
             .Tracking => 1
