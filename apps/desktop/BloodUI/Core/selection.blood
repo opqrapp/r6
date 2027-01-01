@@ -132,10 +132,9 @@ priv fn backspace_action(s: Input) -> BackspaceAction {
     if selected.start != line.start { return .Delete }
     let row: view Row = s.saved.tree.rows[line.index]
     if multiline_code(row) { return .Keep }
-    // At a completed boundary, a task joins like a plain row without losing its checkbox.
+    // Preserve an unchecked task when the join crosses filtered rows.
     if at > 0 && style_arg(row.style) == .Task && !row.text.is_empty() {
         let prior = s.base.lines[at - 1]
-        if style_arg(s.saved.tree.rows[prior.index].style) == .CompletedTask { return .Keep }
         if protected_rows(s, prior.index, line.index) || line.hidden_children > 0 { return .Delete }
     }
     if style_arg(row.style) != .Body { return .ResetStyle }
@@ -150,7 +149,9 @@ priv fn join_leaf(mut s: Input, at: u64) -> bool {
     let prior = s.base.lines[at - 1]
     let rows: view Vec<Row> = s.saved.tree.rows
     let .Ok(gap) = try line.index.checked_sub(prior.index) else { return false }
-    if !rows[line.index].text.is_empty() && gap != 1 && after(rows, prior.index) != line.index { return false }
+    if gap != 1 && after(rows, prior.index) != line.index {
+        if !rows[line.index].text.is_empty() || !protected_rows(s, prior.index, line.index) { return false }
+    }
     let .Ok(end) = try line.start.checked_sub(1) else { return false }
     let tree = s.saved.tree.clone()
     if !rows[line.index].text.is_empty() {
@@ -219,10 +220,9 @@ priv fn delete_input(mut s: Input, proposed: Span, backward: bool) -> bool {
             let prior = s.base.lines[at - 1]
             let row: view Row = s.saved.tree.rows[line.index]
             if backward && !line.parent && row.text.is_empty() { return join_leaf(mut s, at) }
-            if backward && style_arg(s.saved.tree.rows[prior.index].style) == .CompletedTask { return false }
-            if prior.folded && protected_rows(s, prior.index, line.index) { return false }
-            if !prior.parent && (!backward && style_arg(row.style) == .CompletedTask ||
-               protected_rows(s, prior.index, line.index) || line.hidden_children > 0) {
+            let hidden = protected_rows(s, prior.index, line.index)
+            if prior.folded && hidden { return false }
+            if !prior.parent && (hidden || line.hidden_children > 0) {
                 return prepend_leaf(mut s, prior, line, start)
             }
             if !line.parent && prior.folded && !multiline_code(row) { return join_leaf(mut s, at) }

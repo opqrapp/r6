@@ -41,7 +41,7 @@ test "Return places a new first child before hidden children only when a child i
     }
 }
 
-test "a second Return on a task outdents past trailing hidden siblings but stays before visible ones" {
+test "a second Return on a task outdents past hidden siblings and resets the style when shown" {
     for hide in [false, true] {
         let doc = sample("", "", [
             Row { id: 1, depth: 0, text: "A" },
@@ -60,8 +60,8 @@ test "a second Return on a task outdents past trailing hidden siblings but stays
             assert shape(s.saved.tree) == "1.0 2.1 3.1 4.2 6.0 5.0 "
             assert s.saved.selection.span == caret_at(4)
         } else {
-            assert shape(s.saved.tree) == "1.0 2.1 7.1 6.1 3.1 4.2 5.0 "
-            assert style_arg(s.saved.tree.rows[2].style) == .Task && s.saved.selection.span == caret_at(5)
+            assert shape(s.saved.tree) == "1.0 2.1 6.1 3.1 4.2 5.0 "
+            assert style_arg(s.saved.tree.rows[2].style) == .Body && s.saved.selection.span == caret_at(4)
         }
         assert history_step(mut s, false) && document_data(s) == before
     }
@@ -77,4 +77,23 @@ test "Return at the last blank child of a zoom title stays inside the branch" {
     assert focus_selection(mut s, .FocusBranch) && move_input(mut s, 2, .MoveCaret)
     assert return_key(mut s) && s.saved.focus == 1
     assert shape(s.saved.tree) == "1.0 4.1 2.1 3.0 "
+}
+
+test "Return only lifts a blank child beside an actually hidden completed sibling" {
+    for done in [false, true] {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "다른 가지", style: style_index(.CompletedTask) },
+            Row { id: 2, depth: 0, text: "P" },
+            Row { id: 3, depth: 1, text: "A", style: style_index(if done { .CompletedTask } else { .Task }) },
+            Row { id: 4, depth: 2, text: "B" },
+            Row { id: 5, depth: 1, text: "" }
+        ], caret_at(0), [])
+        let s = move doc.input
+        assert set_completed_filter(mut s, true) && move_input(mut s, units(s.base.text), .MoveCaret)
+        let before = document_data(s)
+        assert return_key(mut s)
+        let expected = if done { "1.0 2.0 3.1 4.2 5.0 " } else { "1.0 2.0 3.1 4.2 6.1 5.1 " }
+        assert shape(s.saved.tree) == expected
+        assert history_step(mut s, false) && document_data(s) == before
+    }
 }
