@@ -21,11 +21,13 @@ priv struct PrivatePresence {
 
 @derive(std.Json)
 priv struct PrivateIndex {
+    privateAssets: Option<bool> = .None
     tabs: Vec<PrivateHead>
     folder: Option<DraftFolderWire> = .None
 }
 
 priv struct PrivateListing {
+    transfer: PrivateTransfer = .Inline
     tabs: Vec<PrivateHead>
     folder: Option<DraftFolder> = .None
 }
@@ -67,6 +69,7 @@ priv fn decode_private_index(bytes: [u8]) -> PrivateListing fails { Issue } {
         }
     }
     let reply = PrivateListing { tabs: index.tabs }
+    if index.privateAssets == .Some(true) { reply.transfer = .Separate }
     if index.folder is .Some(wire) { reply.folder = .Some(decode_folder(wire)?) }
     reply
 }
@@ -76,18 +79,20 @@ priv fn private_listing(api: AccountAPI, binding: SyncBinding, client: str, open
     if open.len() > PRIVATE_TAB_LIMIT { fail sync_too_large() }
     let presence = PrivatePresence { clientID: client.clone(), open: open.clone() }
     if folder is .Some(item) { presence.folder = .Some(encode_folder(item)) }
-    let bytes = private_post(api, binding, "private-tabs", std.json.encode(presence), 128 << 10)?
+    let request = sync_request(api, binding, "POST", "private-tabs", 128 << 10)?
+    request.private_assets = true
+    let bytes = sync_send(request, std.bytes.of_str(std.json.encode(presence)))?
     decode_private_index(bytes)?
 }
 
-priv fn private_content(api: AccountAPI, binding: SyncBinding, id: str)
+priv fn private_content(api: AccountAPI, binding: SyncBinding, id: str, transfer: PrivateTransfer = .Inline)
     -> PrivateContent needs { HTTP } fails { Issue } {
     if !is_uuid(id) { fail sync_invalid() }
-    let bytes = sync_read(api, binding, "private-tabs/$id", 96 << 20)?
+    let bytes = sync_read(api, binding, private_tab_path(id, transfer), 96 << 20)?
     let .Ok(doc) = try std.json.decode_bytes<PrivateDocument>(bytes) else { fail sync_invalid() }
     if doc.id != id || doc.revision <= 0 { fail sync_invalid() }
     let data = private_bytes(doc.data)?
-    decode_private_content(data, doc.revision)?
+    decode_private_content(data, doc.revision, transfer)?
 }
 
 priv fn private_expected(base: i64, action: str, force: bool, size: u64) -> i64 fails { Issue } {
@@ -100,13 +105,13 @@ priv fn private_expected(base: i64, action: str, force: bool, size: u64) -> i64 
 }
 
 priv fn update_private(api: AccountAPI, binding: SyncBinding, id: str, client: str,
-                       base: i64, action: str, bytes: [u8], force: bool)
+                       base: i64, action: str, bytes: [u8], force: bool, transfer: PrivateTransfer = .Inline)
     -> i64 needs { HTTP } fails { Issue } {
     if !is_uuid(id) || !is_uuid(client) { fail sync_invalid() }
     let next = private_expected(base, action, force, bytes.len())?
     let mutation = PrivateMutation { clientID: client.clone(), base, action: action.clone(), force }
     if action == "write" { mutation.data = .Some(std.enc.base64_str(bytes, .Standard)) }
-    let response = private_post(api, binding, "private-tabs/$id", std.json.encode(mutation), 4096)?
+    let response = private_post(api, binding, private_tab_path(id, transfer), std.json.encode(mutation), 4096)?
     let .Ok(receipt) = try std.json.decode_bytes<PrivateReceipt>(response) else { fail sync_invalid() }
     if receipt.id != id || receipt.revision != next { fail sync_invalid() }
     next

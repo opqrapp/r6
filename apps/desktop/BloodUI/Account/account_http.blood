@@ -52,7 +52,7 @@ priv fn account_http_failure(status: i64, body: [u8], archive: bool = false) -> 
 // AccountAPI.server is selected from the current channel before login.
 // Only login routes can be called without credentials.
 priv fn account_http(api: AccountAPI, method: str, path: str, body: str,
-                     view: Option<str> = .None) -> Vec<u8> needs { HTTP } fails { Issue } {
+                     view: Option<str> = .None, timeout: u64 = 20) -> Vec<u8> needs { HTTP } fails { Issue } {
     if api.server.is_empty() || path.is_empty() || path.starts_with("/") || path.contains("..") ||
        path.contains("#") { fail invalid_account() }
     if body.len() > (64u64 << 10) { fail account_size() }
@@ -61,7 +61,7 @@ priv fn account_http(api: AccountAPI, method: str, path: str, body: str,
     if (login || local) != api.token.is_empty() { fail account_authentication() }
     let request = HttpRequest {
         method: method.clone(), url: "${api.server}/v1/$path", token: api.token.clone(), worktree: api.worktree.clone(),
-        roles: path == "me" || path.starts_with("me?"), view: view.clone() ?? "", timeout: 20
+        roles: path == "me" || path.starts_with("me?"), view: view.clone() ?? "", timeout: timeout
     }
     let reply = http_send(request, std.bytes.of_str(body))?
     if reply.status < 200 || reply.status > 299 { fail account_http_failure(reply.status, reply.body, path == "archive") }

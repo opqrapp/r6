@@ -106,6 +106,7 @@ static NSMutableURLRequest *httpRequest(NSDictionary *fields, const uint8_t *bod
     NSString *view = fields[@"view"];
     if (view.length) [request setValue:view forHTTPHeaderField:@"X-R6-View"];
     if ([fields[@"roles"] boolValue]) [request setValue:@"1" forHTTPHeaderField:@"X-R6-Organization-Roles"];
+    if ([fields[@"private_assets"] boolValue]) [request setValue:@"1" forHTTPHeaderField:@"X-Private-Assets"];
     if (length || [request.HTTPMethod isEqualToString:@"PUT"]) {
         [request setValue:fields[@"content_type"] forHTTPHeaderField:@"Content-Type"];
         request.HTTPBody = [NSData dataWithBytes:body length:length];

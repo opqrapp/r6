@@ -1,0 +1,155 @@
+namespace outline
+
+@derive(Eq, Copy)
+priv enum PrivateTransfer { Inline, Separate }
+
+priv fn private_tab_path(id: str, transfer: PrivateTransfer) -> str {
+    if transfer == .Separate { return "private-tabs/$id?assets=1" }
+    "private-tabs/$id"
+}
+
+// A direct push or search result open has no listing. Probe without changing presence.
+priv fn private_transfer(api: AccountAPI, binding: SyncBinding) -> PrivateTransfer needs { HTTP } fails { Issue } {
+    let reply = http_send(sync_request(api, binding, "HEAD", "private-tabs", 0)?, [])?
+    if reply.status == 404 || reply.status == 405 { return .Inline }
+    check_sync_status(reply.status)?
+    if reply.status != 200 { fail sync_invalid() }
+    .Separate
+}
+
+// The inline archive must still fit on older Macs. Validation bounds size to 128 MiB.
+priv fn reserve_private_bytes(asset: SyncAsset, mut remaining: u64) fails { Issue } {
+    validate_sync_asset(asset)?
+    let encoded = ((asset.size.to_u64() + 2) / 3) * 4
+    if encoded > remaining { fail sync_too_large() }
+    remaining -= encoded
+}
+
+priv fn private_original(store: Workspace, file: PrivateFile) -> Vec<u8> needs { SQLite, Disk } fails { Issue } {
+    let bytes = file_read(asset_path(store, file.id)?, file.asset.size.to_u64())?
+    verify_sync_asset(file.asset, bytes)?
+    bytes
+}
+
+priv fn private_manifest(archive: PrivateArchive) -> str fails { Issue } {
+    let payload = std.json.encode(archive)
+    if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
+    let remaining = SYNC_MAX_BYTES - payload.len()
+    for file in archive.files { reserve_private_bytes(file.asset, mut remaining)? }
+    payload
+}
+
+priv const PRIVATE_BATCH_LIMIT: u64 = 1024
+
+@derive(std.Json)
+priv struct PrivateProbe { hash: str, size: i64 }
+
+priv fn private_missing(peer: PrivatePeer, id: str, files: Vec<PrivateFile>)
+    -> Set<str> needs { Workers, SQLite, HTTP } fails { Issue } {
+    let missing = Set.new<str>()
+    if files.len() == 1 {
+        private_check(peer)?
+        let path = "private-tabs/$id/assets/${files[0].asset.hash}"
+        let reply = http_send(sync_request(peer.api, peer.binding, "HEAD", path, 0)?, [])?
+        if reply.status == 404 { let _ = missing.insert(files[0].asset.hash.clone()) }
+        else if reply.status != 200 { check_sync_status(reply.status)?; fail sync_invalid() }
+        return move missing
+    }
+    let start = 0u64
+    while start < files.len() {
+        private_check(peer)?
+        let end = start + std.num.min(PRIVATE_BATCH_LIMIT, files.len() - start)
+        let batch = Vec.new<PrivateProbe>()
+        let requested = Set.new<str>()
+        for i in start..end {
+            let asset = files[i].asset
+            if !requested.insert(asset.hash.clone()) { fail sync_invalid() }
+            batch.push(PrivateProbe { hash: asset.hash.clone(), size: asset.size })
+        }
+        let path = "private-tabs/$id/assets"
+        let reply = private_post(peer.api, peer.binding, path, std.json.encode(batch), 128 << 10)?
+        let .Ok(hashes) = try std.json.decode_bytes<Vec<str>>(reply) else { fail sync_invalid() }
+        for hash in hashes {
+            if !requested.remove(hash) || !missing.insert(hash.clone()) { fail sync_invalid() }
+        }
+        start = end
+    }
+    missing
+}
+
+priv fn private_upload(peer: PrivatePeer, id: str, local: i64)
+    -> str needs { Workers, Disk, SQLite, HTTP } fails { Issue } {
+    if !is_uuid(id) { fail sync_invalid() }
+    let archive = private_snapshot(peer.store, id, local)?
+    let payload = private_manifest(archive)?
+    let missing = private_missing(peer, id, archive.files)?
+    for file in archive.files {
+        if !missing.contains(file.asset.hash) { continue }
+        private_check(peer)?
+        let path = "private-tabs/$id/assets/${file.asset.hash}"
+        let bytes = private_original(peer.store, file)?
+        private_check(peer)?
+        let request = sync_request(peer.api, peer.binding, "PUT", path, 4096)?
+        request.content_type = "application/octet-stream"
+        let _ = sync_send(request, bytes)?
+    }
+    payload
+}
+
+// An upgrade can happen while an inline write is awaiting its receipt. Compare
+// the original response bytes for that revision before treating it as a conflict.
+priv fn private_remote(peer: PrivatePeer, id: str, expected: PrivateVersion)
+    -> PrivateContent needs { Workers, SQLite, HTTP } fails { Issue } {
+    let content = private_content(peer.api, peer.binding, id, peer.transfer)?
+    if peer.transfer == .Separate && expected.digest is .Some(digest) && content.digest != digest &&
+       content.revision != expected.remote && !content.archive.files.is_empty() {
+        private_check(peer)?
+        let inline = private_content(peer.api, peer.binding, id)?
+        if inline.revision != content.revision { fail sync_busy() }
+        return move inline
+    }
+    content
+}
+
+priv fn private_fill(mut content: PrivateContent, move inline: PrivateContent) fails { Issue } {
+    if inline.revision != content.revision { fail sync_busy() }
+    if inline.archive.files.len() != content.archive.files.len() { fail sync_invalid() }
+    for i in 0..content.archive.files.len() {
+        let file = inline.archive.files[i]
+        if file.id != content.archive.files[i].id || file.asset != content.archive.files[i].asset { fail sync_invalid() }
+    }
+    content.archive.files = move inline.archive.files
+}
+
+// Fetch outside the write transaction. The original wire digest still identifies a lost receipt.
+priv fn private_download(peer: PrivatePeer, id: str, mut content: PrivateContent)
+    needs { Workers, Disk, SQLite, HTTP } fails { Issue } {
+    if peer.transfer == .Inline { return }
+    if !is_uuid(id) { fail sync_invalid() }
+    let missing = Vec.new<u64>()
+    for i in 0..content.archive.files.len() {
+        if !content.archive.files[i].bytes.is_empty() { continue }
+        let asset = content.archive.files[i].asset
+        if asset.size == 0 { continue }
+        // Installation checks the local hash and size under the writer lock.
+        if sync_asset_path(peer.store, asset)?.is_some() { continue }
+        missing.push(i)
+        // Bound requests even when a new device has none of a large tab's files.
+        if missing.len() >= 128 {
+            private_check(peer)?
+            let inline = private_content(peer.api, peer.binding, id)?
+            private_check(peer)?
+            private_fill(mut content, move inline)?
+            return
+        }
+    }
+    for i in missing {
+        let asset = content.archive.files[i].asset
+        private_check(peer)?
+        let path = "private-tabs/$id/assets/${asset.hash}"
+        let bytes = sync_read(peer.api, peer.binding, path, std.num.max(4096u64, asset.size.to_u64()))?
+        verify_sync_asset(asset, bytes)?
+        content.archive.files[i].bytes = std.enc.base64_str(bytes, .Standard)
+    }
+    private_check(peer)?
+}

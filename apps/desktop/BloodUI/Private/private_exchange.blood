@@ -2,14 +2,33 @@ namespace outline
 
 priv fn private_payload(store: Workspace, id: str, revision: i64)
     -> str needs { SQLite, Disk } fails { Issue } {
-    let db = store.db
-    db_exec(db, "BEGIN")?
-    defer db_rollback(db)
+    db_exec(store.db, "BEGIN")?
+    defer db_rollback(store.db)
     private_payload_locked(store, id, revision)?
 }
 
 priv fn private_payload_locked(store: Workspace, id: str, revision: i64)
     -> str needs { SQLite, Disk } fails { Issue } {
+    let archive = private_snapshot_locked(store, id, revision)?
+    for i in 0..archive.files.len() {
+        let bytes = private_original(store, archive.files[i])?
+        archive.files[i].bytes = std.enc.base64_str(bytes, .Standard)
+    }
+    let payload = std.json.encode(archive)
+    if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
+    payload
+}
+
+priv fn private_snapshot(store: Workspace, id: str, revision: i64)
+    -> PrivateArchive needs { SQLite, Disk } fails { Issue } {
+    let db = store.db
+    db_exec(db, "BEGIN")?
+    defer db_rollback(db)
+    private_snapshot_locked(store, id, revision)?
+}
+
+priv fn private_snapshot_locked(store: Workspace, id: str, revision: i64)
+    -> PrivateArchive needs { SQLite, Disk } fails { Issue } {
     let db = store.db
     if private_revision(db, id)? != .Some(revision) || !db_table(db, "private_client")? { fail sync_conflict() }
     let name = db_one(db, "SELECT name FROM entries WHERE id=?", [.Some(id.clone())])?.string(0)?
@@ -31,17 +50,14 @@ priv fn private_payload_locked(store: Workspace, id: str, revision: i64)
             validate_sync_asset(asset)?
             if asset.size.to_u64() > remaining { fail sync_too_large() }
             remaining -= asset.size.to_u64()
-            let data = file_read(asset_path(store, key)?, asset.size.to_u64())?
-            verify_sync_asset(asset, data)?
-            archive.files.push(PrivateFile { asset, bytes: std.enc.base64_str(data, .Standard), id: key.clone() })
+            archive.files.push(PrivateFile { asset, bytes: "", id: key.clone() })
         }
     }
-    let payload = std.json.encode(archive)
-    if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
-    payload
+    archive
 }
 
 priv struct PrivatePeer {
+    transfer: PrivateTransfer = .Inline
     key: u64
     api: AccountAPI
     binding: SyncBinding
@@ -84,8 +100,8 @@ priv fn private_send(peer: PrivatePeer, id: str, local: i64)
     if private_closing(expected) { fail sync_conflict() }
     if expected.local == local && expected.remote > 0 { return move expected }
     let sending = expected.clone()
-    if expected.sent is .Some(sent) && sent != local {
-        let reply = try private_content(peer.api, peer.binding, id)
+    if expected.sent is .Some(sent) {
+        let reply = try private_remote(peer, id, expected)
         private_check(peer)?
         if reply is .Ok(remote) && remote.revision != expected.remote {
             if expected.digest != .Some(remote.digest.clone()) { fail sync_conflict() }
@@ -93,14 +109,19 @@ priv fn private_send(peer: PrivatePeer, id: str, local: i64)
         }
         if reply is .Err(error) && (error.code != 404 || expected.remote != 0) { fail error.clone() }
     }
-    let payload = private_payload(peer.store, id, local)?
+    if sending.local == local && sending.remote > 0 {
+        private_receipt(db, id, expected, .Some(sending.clone()))?
+        return move sending
+    }
+    let payload = if peer.transfer == .Separate { private_upload(peer, id, local)? }
+                  else { private_payload(peer.store, id, local)? }
     let bytes = std.bytes.of_str(payload)
     private_check(peer)?
     if private_revision(db, id)? != .Some(local) { fail sync_busy() }
     sending.sent = .Some(local)
     sending.digest = .Some(sha_hex(bytes))
     private_receipt(db, id, expected, .Some(sending.clone()))?
-    let remote = update_private(peer.api, peer.binding, id, peer.client, sending.remote, "write", bytes, false)?
+    let remote = update_private(peer.api, peer.binding, id, peer.client, sending.remote, "write", bytes, false, peer.transfer)?
     private_check(peer)?
     let version = PrivateVersion { local, remote }
     private_receipt(db, id, sending, .Some(version.clone()))?
@@ -110,6 +131,7 @@ priv fn private_send(peer: PrivatePeer, id: str, local: i64)
 priv fn private_push(key: u64, api: AccountAPI, space: Workspace, id: str, local: i64)
     -> PrivateVersion needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
     let peer = private_peer(key, api, space)?
+    peer.transfer = private_transfer(api, peer.binding)?
     let version = private_send(peer, id, local)?
     if version.local != local || version.remote <= 0 || private_revision(peer.store.db, id)? != .Some(local) {
         fail sync_conflict()
@@ -120,7 +142,7 @@ priv fn private_push(key: u64, api: AccountAPI, space: Workspace, id: str, local
 priv fn private_pull(peer: PrivatePeer, id: str, expected: PrivateVersion)
     -> str needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
     if private_closing(expected) { fail sync_conflict() }
-    let reply = try private_content(peer.api, peer.binding, id)
+    let reply = try private_remote(peer, id, expected)
     private_check(peer)?
     if private_revision(peer.primary, id)?.is_some() { return private_retire(peer.store, id, expected)? }
     if reply is .Err(error) {
@@ -128,6 +150,7 @@ priv fn private_pull(peer: PrivatePeer, id: str, expected: PrivateVersion)
         fail error.clone()
     }
     let .Ok(content) = reply else { fail sync_invalid() }
+    private_download(peer, id, mut content)?
     private_install(peer.store, id, content, expected)?
 }
 
@@ -138,5 +161,7 @@ priv fn private_fetch(key: u64, api: AccountAPI, space: Workspace, id: str, revi
     let state = private_version(peer.store.db, id)?
     if private_closing(state) { fail sync_conflict() }
     if private_revision(peer.store.db, id)? is .Some(local) && (state.local != local || revision <= state.remote) { return }
+    peer.transfer = private_transfer(api, peer.binding)?
+    private_check(peer)?
     let _ = private_pull(peer, id, state)?
 }

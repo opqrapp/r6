@@ -51,10 +51,12 @@ priv fn send_transfer(api: AccountAPI, source: str, request: TransferRequest) ->
     if !is_uuid(source) || !is_uuid(request.destination) || source == request.destination { fail invalid_account() }
     if body.len() > (16u64 << 10) { fail account_size() }
     let path = "workspaces/$source/transfers"
+    // A commit can upload many attachments before the receipt is ready.
+    let timeout = if request.preview || request.approval.is_some() { 20u64 } else { 240u64 }
     // The first POST may have committed. Reuse the exact request ID and bytes
     // for one retry instead of duplicating the transfer.
     for attempt in 0..2 {
-        let reply = try account_http(api, "POST", path, body)
+        let reply = try account_http(api, "POST", path, body, .None, timeout)
         if reply is .Ok(bytes) { return transfer_receipt(request, bytes)? }
         let .Err(issue) = reply else { fail invalid_account() }
         if issue.code == 403 { fail Issue { code: 403, message: "두 워크스페이스의 멤버만 이동하거나 복사할 수 있어요." } }

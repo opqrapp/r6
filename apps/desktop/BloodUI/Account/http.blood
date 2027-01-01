@@ -15,6 +15,7 @@ priv struct HttpRequest {
     worktree: str = ""
     view: str = ""
     roles: bool = false
+    private_assets: bool = false
     max_bytes: u64 = 2097152
     timeout: u64 = 35
     poll: bool = false

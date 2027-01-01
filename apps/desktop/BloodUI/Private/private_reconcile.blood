@@ -27,7 +27,7 @@ priv fn accept_private_folder(peer: PrivatePeer, current: DraftFolder, remote: D
 }
 
 priv fn refresh_private(peer: PrivatePeer, task: PrivateTask, mut report: PrivateReport)
-    -> Vec<PrivateHead> needs { Disk, Workers, SQLite, RankEntropy, HTTP } fails { Issue } {
+    -> PrivateListing needs { Disk, Workers, SQLite, RankEntropy, HTTP } fails { Issue } {
     let current = draft_folder(peer.store.db)?
     let update: Option<DraftFolder> = .None
     if task.folders && current is .Some(item) && item.pending { update = current.clone() }
@@ -38,14 +38,14 @@ priv fn refresh_private(peer: PrivatePeer, task: PrivateTask, mut report: Privat
         report.folders = false
         let fallback = private_listing(peer.api, peer.binding, peer.client, task.open, .None)?
         private_check(peer)?
-        return move fallback.tabs
+        return move fallback
     }
     let .Ok(list) = reply else { fail sync_invalid() }
     if current is .Some(from) && list.folder is .Some(to) && accept_private_folder(peer, from, to)? {
         report.changed = true
         if draft_folder(peer.store.db)? is .Some(item) && item.pending { report.retry = true }
     }
-    list.tabs
+    list
 }
 
 // A reconciliation can succeed by installing a newer body or scheduling a
@@ -63,7 +63,7 @@ priv fn flush_private_close(peer: PrivatePeer, id: str, version: PrivateVersion)
     private_check(peer)?
     if reply is .Err(issue) && issue.code != 410 {
         if !closing || issue.code != 409 { fail issue.clone() }
-        let content = private_content(peer.api, peer.binding, id)?
+        let content = private_remote(peer, id, version)?
         private_check(peer)?
         // A successful write can have lost its receipt just before a close.
         // A different payload belongs to a newer edit and must be restored.
@@ -72,6 +72,7 @@ priv fn flush_private_close(peer: PrivatePeer, id: str, version: PrivateVersion)
             retry.remote = content.revision
             private_receipt(peer.store.db, id, version, .Some(move retry))?
         } else {
+            private_download(peer, id, mut content)?
             private_receipt(peer.store.db, id, version, .None)?
             let backup = private_install(peer.store, id, content, PrivateVersion {})?
             return PrivateCloseResult { closed: false, backup }
@@ -114,15 +115,16 @@ priv fn private_reconcile(peer: PrivatePeer, id: str, head: Option<PrivateHead>,
     ""
 }
 
-priv fn synchronize_private(peer: PrivatePeer, task: PrivateTask, mut report: PrivateReport)
+priv fn synchronize_private(mut peer: PrivatePeer, task: PrivateTask, mut report: PrivateReport)
     needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
     let index = refresh_private(peer, task, mut report)?
+    peer.transfer = index.transfer
     let heads = Map.new<str, PrivateHead>()
     let versions = private_versions(peer.store.db, "")?
     let local = Map.new<str, i64>()
     let ids = Set.new<str>()
     for key in versions.keys_view() { let _ = ids.insert(key.clone()) }
-    for head in move index {
+    for head in move index.tabs {
         let _ = ids.insert(head.id.clone())
         heads.insert(head.id.clone(), move head)
     }

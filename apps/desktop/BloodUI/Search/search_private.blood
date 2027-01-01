@@ -40,7 +40,7 @@ priv fn find_remote_private(mut remote: FindSnapshot, local: FindSnapshot, sourc
                 continue
             }
         }
-        let fetched = try private_content(api, binding, head.id)
+        let fetched = try private_content(api, binding, head.id, index.transfer)
         if fetched is .Err(error) {
             if error.code == 410 { continue }
             fail error.clone()
