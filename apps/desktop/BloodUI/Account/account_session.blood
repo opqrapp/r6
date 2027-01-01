@@ -27,7 +27,7 @@ priv fn show_account_prompt(mut b: Backend, message: str, failed: bool = false, 
         local: b.api.local, busy, cancellable, failed, automatic
     })
     b.phase = if busy { "opening" } else if !b.auth.locked.is_empty() { "locked" } else { "failed" }
-    b.message = if message.is_empty() { "처음 로그인하면 ‘개인’과 ‘내 회사’ 조직이 만들어집니다." } else { message.clone() }
+    b.message = message.clone()
 }
 
 priv fn start_account_task(mut b: Backend, move task: AccountTask, message: str, automatic: bool = false)

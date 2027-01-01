@@ -91,9 +91,3 @@ priv fn prepare_transfer(plan: TransferPlan, proposed: TransferRequest, result: 
     if result.approval == .Some("required") { confirmation.approval = .Some("request") }
     confirmation
 }
-
-priv fn transfer_scope(source: str, target: str, personal: str, moving: bool, shared: bool) -> str {
-    if source == target && !shared { return "공유 범위가 같아요" }
-    if target == personal { return if moving { "현재 나만 볼 수 있어요" } else { "사본은 현재 나만 볼 수 있어요" } }
-    if moving { "팀 전원이 편집할 수 있어요" } else { "팀 전원이 사본을 편집할 수 있어요" }
-}

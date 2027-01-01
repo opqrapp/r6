@@ -1,0 +1,175 @@
+namespace outline
+
+@derive(std.Json)
+priv struct ManagementOffer {
+    workspaceID: str
+    workspaceName: str
+    organizationID: str
+    revision: str
+    sender: str
+    review: ManagementReview
+    stale: bool
+}
+
+@derive(std.Json)
+priv struct ManagementInbox { transfers: Vec<ManagementOffer> }
+
+@derive(std.Json)
+priv struct ManagementInput { action: str, organizationID: str, revision: str, preview: str = "" }
+
+@derive(std.Json)
+priv struct ManagerRoles { admin: u64, editor: u64, viewer: u64, document: u64, none: u64 }
+
+@derive(std.Json)
+priv struct ManagementReview {
+    name: str
+    sourceName: str
+    destinationName: str
+    senderAfter: str
+    former: ManagerRoles
+    incoming: ManagerRoles
+    teams: u64
+    teamEditors: u64
+    people: u64
+    editors: u64
+    documents: u64
+    web: u64
+    privateCount: u64
+    preview: str
+}
+
+priv fn manager_counts(roles: ManagerRoles) -> str {
+    let names = Vec.new<str>()
+    if roles.admin > 0 { names.push("관리 ${roles.admin}명") }
+    if roles.editor > 0 { names.push("편집 ${roles.editor}명") }
+    if roles.viewer > 0 { names.push("보기 ${roles.viewer}명") }
+    if roles.document > 0 { names.push("문서만 ${roles.document}명") }
+    if roles.none > 0 { names.push("접근 없음 ${roles.none}명") }
+    std.text.join(names, " · ")
+}
+
+priv fn management_impact(mut result: OrganizationResult, info: ManagementReview, sender: str) fails { Issue } {
+    if info.teams < info.teamEditors || info.people < info.editors || info.preview.is_empty() { fail invalid_account() }
+    let after = match info.senderAfter {
+        "owner" => "관리"
+        "editor" => "편집"
+        "viewer" => "보기"
+        "document" => "공유 문서만"
+        "none" => "접근 없음"
+        _ => { fail invalid_account() }
+    }
+    result.rows.push(PanelRow { title: sender.clone(), detail: "관리 → $after" })
+    if info.former.admin + info.former.editor + info.former.viewer + info.former.none + info.former.document > 1 {
+        result.rows.push(PanelRow { title: "기존 관리자 이관 후", detail: manager_counts(info.former) })
+    }
+    result.rows.push(PanelRow { title: "새 관리자", detail: "${manager_counts(info.incoming)} → 전원 관리" })
+    result.rows.push(PanelRow { title: "기존 공유 유지", detail: "일반 멤버에게 자동 공유되지 않습니다." })
+    if info.teams > 0 {
+        result.rows.push(PanelRow { title: "조직", detail: "보기 ${info.teams - info.teamEditors}곳 · 편집 ${info.teamEditors}곳" })
+    }
+    if info.people > 0 {
+        result.rows.push(PanelRow { title: "개인", detail: "보기 ${info.people - info.editors}명 · 편집 ${info.editors}명" })
+    }
+    if info.people + info.teams == 0 { result.rows.push(PanelRow { title: "공간 전체 공유 없음" }) }
+    result.rows.push(PanelRow { title: "문서 공유 ${info.documents}건", detail: "웹 게시 ${info.web}건 유지" })
+}
+
+priv fn management_offers(mut result: OrganizationResult, api: AccountAPI, profile: AccountProfile)
+        needs { HTTP } fails { Issue } {
+    let data = match try account_http(api, "GET", "management", "") {
+        .Ok(bytes) => bytes
+        .Err(issue) => {
+            if issue.code == 404 { return }
+            fail issue
+        }
+    }
+    let inbox = account_decode<ManagementInbox>(data)?
+    if inbox.transfers.len() > 8192 { fail invalid_account() }
+    for item in inbox.transfers {
+        let .Some(group) = managed_organization(profile, item.organizationID) else { fail invalid_account() }
+        if !is_uuid(item.workspaceID) || !is_uuid(item.revision) { fail invalid_account() }
+        let dest = if item.organizationID == profile.personal { "나" } else { organization_title(profile, group) }
+        let id = organization_key(mut result, OrganizationAction { kind: "management", offer: .Some(item.clone()) })
+        result.rows.push(PanelRow { title: item.workspaceName.clone(), detail: "${item.review.sourceName} → $dest" })
+        if item.review.privateCount > 0 {
+            result.rows.push(PanelRow { title: "개인 탭 웹 게시 중", detail: "요청자에게 게시 중단을 요청하세요." })
+        } else if item.stale {
+            result.rows.push(PanelRow { title: "이관 조건이 달라졌습니다.", detail: "새 요청이 필요합니다." })
+        } else {
+            management_impact(mut result, item.review, item.sender)?
+            result.rows.push(PanelRow { title: "관리 인수…", op: .AcceptManagement, a: value_arg(id) })
+        }
+        result.rows.push(PanelRow { title: "이관 거절…", op: .DeclineManagement, a: value_arg(id) })
+    }
+}
+
+priv fn send_management(api: AccountAPI, space: str, input: ManagementInput) needs { HTTP } fails { Issue } {
+    if !is_uuid(space) || !is_uuid(input.organizationID) { fail invalid_account() }
+    if (try account_http(api, "POST", "workspaces/$space/management", std.json.encode(input))) is .Err(problem) {
+        if problem.code == 409 { fail Issue { message: "관리자와 공유·게시 상태를 다시 확인하세요. 개인 탭 웹 게시는 먼저 중단하세요." } }
+        fail problem.clone()
+    }
+}
+
+priv fn respond_management(task: OrganizationTask, item: ManagementOffer) -> OrganizationResult needs { HTTP } fails { Issue } {
+    let accept = task.query.command == .AcceptManagement
+    if !accept && task.query.command != .DeclineManagement { fail invalid_account() }
+    organization_confirm(task.query.text, if accept { "인수" } else { "거절" })?
+    send_management(task.api, item.workspaceID, ManagementInput {
+        action: if accept { "accept" } else { "decline" }, organizationID: item.organizationID.clone(), revision: item.revision.clone(), preview: item.review.preview.clone()
+    })?
+    let result = organization_done(if accept { "관리를 인수했습니다." } else { "이관을 거절했습니다." }, item.workspaceName)
+    result.profile = .Some(account_me(task.api)?)
+    result
+}
+
+priv fn management_destination(profile: AccountProfile, id: str) -> str {
+    if id == profile.personal { return "나" }
+    if org_member(profile, id) is .Some(group) { return organization_title(profile, group) }
+    short_id(id, [])
+}
+
+priv fn manage_space(task: OrganizationTask, profile: AccountProfile, current: SpaceSharing, move edit: SpaceEdit)
+        -> OrganizationResult needs { HTTP } fails { Issue } {
+    if task.primary || edit.cancelID != current.transferID {
+        fail Issue { message: "이관 상태가 바뀌었습니다. 다시 확인하세요." }
+    }
+    let cancel = edit.cancelID.is_some()
+    let target = if cancel {
+        let .Some(id) = current.transferOrganizationID else { fail invalid_account() }
+        id.clone()
+    } else {
+        let .Some(group) = edit.manager else { fail invalid_account() }
+        if !profile.organizations.contains(group) || group.id == task.org || group.role == "guest" { fail invalid_account() }
+        group.id.clone()
+    }
+    if edit.command == .ReviewManager {
+        let dest = management_destination(profile, target)
+        let result = OrganizationResult {}
+        let title = if cancel { "이관 요청 취소" } else { "관리 이관 요청" }
+        if cancel {
+            result.rows.push(PanelRow { title: "${task.space_name} → $dest", detail: "현재 관리 유지" })
+        } else {
+            let input = ManagementInput { action: "review", organizationID: target.clone(), revision: current.revision.clone() }
+            let data = account_http(task.api, "POST", "workspaces/${task.workspace}/management", std.json.encode(input))?
+            let info = account_decode<ManagementReview>(data)?
+            result.rows.push(PanelRow { title: info.name.clone(), detail: "${info.sourceName} → ${info.destinationName}" })
+            if info.privateCount > 0 {
+                result.rows.push(PanelRow { title: "개인 탭 웹 게시 ${info.privateCount}건", detail: "게시를 중단한 뒤 다시 요청하세요." })
+                space_edit_back(mut result, task)
+                return result
+            }
+            management_impact(mut result, info, "나")?
+            edit.preview = .Some(info.preview.clone())
+        }
+        edit.command = .CommitManager
+        space_edit_row(mut result, title, "", move edit)
+        space_edit_back(mut result, task)
+        return result
+    }
+    send_management(task.api, task.workspace, ManagementInput {
+        action: if cancel { "cancel" } else { "request" }, organizationID: target.clone(), revision: edit.cancelID.clone() ?? current.revision.clone(),
+        preview: edit.preview.clone() ?? ""
+    })?
+    space_access_rows(task, profile, read_space_sharing(task.api, task.workspace)?)
+}

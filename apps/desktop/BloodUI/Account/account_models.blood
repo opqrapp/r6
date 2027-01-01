@@ -52,6 +52,7 @@ priv struct AccountWorkspace {
     manage: Option<bool> = .None
     role: Option<str> = .None
     inherited: Option<bool> = .None
+    explicitAccess: Option<bool> = .None
     @std.Json(rename: "documentID")
     document: Option<str> = .None
     @std.Json(rename: "documentKey")
@@ -64,4 +65,5 @@ priv struct CollaborationAccess {
     @std.Json(rename: "documentID")
     document: Option<str> = .None
     inherited: Option<bool> = .None
+    explicitAccess: Option<bool> = .None
 }

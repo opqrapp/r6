@@ -10,7 +10,7 @@ priv fn invitation_rows(mut result: OrganizationResult, invitations: Vec<Organiz
         if invite.replacesShares {
             result.rows.push(PanelRow { title: "기존 개별 공유가 조직 권한으로 바뀝니다.", detail: "탈퇴해도 복구되지 않습니다." })
         }
-        result.rows.push(PanelRow { title: "$name 참여…", detail: "전체 문서 편집 및 기록 열람", op: .AcceptInvite, a: value_arg(key) })
+        result.rows.push(PanelRow { title: "$name 참여…", op: .AcceptInvite, a: value_arg(key) })
         result.rows.push(PanelRow { title: "$name 초대 거절…", detail: "참여하려면 다시 초대받아야 합니다.", op: .RejectInvite, a: value_arg(key) })
     }
 }
@@ -32,18 +32,25 @@ priv fn roster_rows(mut result: OrganizationResult, members: Vec<OrganizationMem
     for member in members {
         let label = member_label(member, members)
         if admin && member.role == "member" && member.userID != profile.user {
-            let action = OrganizationAction { kind: "remove", group: .Some(group.clone()), member: .Some(member.clone()) }
+            let action = OrganizationAction { kind: "remove", email: label.clone(), note: name.clone(), group: .Some(group.clone()), member: .Some(member.clone()) }
             let key = organization_key(mut result, move action)
-            let detail = "$name 접근 권한 제거 · 기기에 사본이 남을 수 있습니다."
-            let confirmation = AccessConfirmation {
-                scope: "조직 · $name", impact: "접근 제거 · 기기에 사본이 남을 수 있습니다.", member: label.clone()
-            }
-            result.rows.push(PanelRow {
-                title: "$label 내보내기…", detail, op: .RemoveMember, a: value_arg(key), confirmation: .Some(move confirmation)
-            })
+            result.rows.push(PanelRow { title: "$label 내보내기…", detail: name.clone(), op: .ReviewRemoval, a: value_arg(key) })
+            result.rows.push(PanelRow { title: "내보내고 관리 공간에서 차단…", detail: label.clone(),
+                                        op: .ReviewBlock, a: value_arg(key) })
         } else {
             let detail = if member.role == "admin" { "관리자" } else { "멤버" }
-            result.rows.push(PanelRow { title: label, detail })
+            result.rows.push(PanelRow { title: label.clone(), detail })
+        }
+        if admin && member.userID != profile.user && group.id != profile.personal {
+            let promote = member.role == "member"
+            let title = if promote { "관리자로 변경…" } else { "멤버로 변경…" }
+            let impact = if promote { "관리자 · 관리 공간 전체 접근, 이관 요청 취소" }
+                         else { "멤버 · 공유만 유지, 초대·이관 요청 취소" }
+            let confirmation = AccessConfirmation { scope: "조직 · $name", impact, member: label.clone() }
+            let action = OrganizationAction { kind: "role", group: .Some(group.clone()), member: .Some(member.clone()) }
+            let key = organization_key(mut result, move action)
+            result.rows.push(PanelRow { title, detail: label, op: .ChangeMemberRole,
+                                        a: value_arg(key), confirmation: .Some(move confirmation) })
         }
     }
     if !admin { return }
@@ -84,6 +91,7 @@ priv fn organization_directory(key: u64, api: AccountAPI) -> OrganizationResult 
     result.rows.push(PanelRow { title: profile.email.clone(), detail: "내 계정" })
     result.rows.push(PanelRow { title: "＋ 조직 만들기", op: .NewOrganization, a: value_arg(create) })
     invitation_rows(mut result, organization_invitations(api, "")?)
+    if !api.local { management_offers(mut result, api, profile)? }
     for group in profile.organizations {
         require_organization(key)?
         let admin = group.role == "admin"
@@ -91,6 +99,10 @@ priv fn organization_directory(key: u64, api: AccountAPI) -> OrganizationResult 
         let role = if admin { "관리자" } else if group.role == "member" { "멤버" } else { "게스트" }
         result.rows.push(PanelRow { title: name.clone(), detail: role })
         if group.id == profile.personal || group.role == "guest" { continue }
+        if admin && !api.local {
+            let spaces = organization_key(mut result, OrganizationAction { kind: "spaces", group: .Some(group.clone()) })
+            result.rows.push(PanelRow { title: "연결된 공간", detail: name.clone(), op: .OrganizationSpaces, a: value_arg(spaces) })
+        }
         let members = organization_members(api, group.id)?
         let sent = if admin { organization_invitations(api, group.id)? } else { [] }
         roster_rows(mut result, members, sent, group, profile)
@@ -112,5 +124,37 @@ priv fn organization_directory(key: u64, api: AccountAPI) -> OrganizationResult 
         }
     }
     result.profile = .Some(move profile)
+    result
+}
+
+@derive(std.Json)
+priv struct OrganizationSpace { id: str, name: str, managed: bool, role: str }
+
+@derive(std.Json)
+priv struct OrganizationSpaces { spaces: Vec<OrganizationSpace> }
+
+priv fn organization_spaces(api: AccountAPI, group: AccountOrganization) -> OrganizationResult needs { HTTP } fails { Issue } {
+    let path = organization_path(group.id)?
+    let response = organization_request(api, "GET", "$path/spaces", "")?
+    let list = account_decode<OrganizationSpaces>(response)?
+    if list.spaces.len() > 512 { fail invalid_account() }
+    let result = OrganizationResult {}
+    let summary = if list.spaces.is_empty() { "연결된 공간 없음" } else { "연결된 공간" }
+    result.rows.push(PanelRow { title: group.name.clone(), detail: summary })
+    for space in list.spaces {
+        if !is_uuid(space.id) || space.name.is_empty() { fail invalid_account() }
+        let detail = if space.managed { "관리" } else { "" }
+        if !space.role.is_empty() {
+            let role = effect_label(space.role)?
+            detail = if space.managed { "관리 · 멤버 $role" } else { "멤버 $role" }
+        }
+        let others = Vec.new<str>()
+        for item in list.spaces {
+            if space.id != item.id && space.name == item.name { others.push(item.id.clone()) }
+        }
+        let title = if others.is_empty() { space.name.clone() } else { "${space.name} · ${short_id(space.id, others)}" }
+        result.rows.push(PanelRow { title, detail })
+    }
+    result.rows.push(PanelRow { title: "조직 목록으로", op: .Refresh })
     result
 }

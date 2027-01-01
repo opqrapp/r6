@@ -76,10 +76,15 @@ priv fn account_workspace(api: AccountAPI, id: str) -> AccountWorkspace needs { 
 }
 
 @derive(std.Json)
-priv struct RegisterWorkspace { organizationID: str, name: str, requestID: str }
+priv struct RegisterWorkspace {
+    organizationID: str, name: str, requestID: str
+    @std.Json(omit_empty)
+    access: Option<Vec<RegistrationGrant>> = .None
+}
 
-priv fn account_register(api: AccountAPI, org: str, name: str, request_id: str) -> AccountWorkspace needs { HTTP } fails { Issue } {
-    let registration = RegisterWorkspace { organizationID: org.clone(), name: name.clone(), requestID: request_id.clone() }
+priv fn account_register(api: AccountAPI, org: str, name: str, request_id: str,
+                         access: Option<Vec<RegistrationGrant>> = .None) -> AccountWorkspace needs { HTTP } fails { Issue } {
+    let registration = RegisterWorkspace { organizationID: org.clone(), name: name.clone(), requestID: request_id.clone(), access: access.clone() }
     let bytes = account_http(api, "POST", "workspaces", std.json.encode(registration))?
     let result = account_decode<AccountWorkspace>(bytes)?
     check_account_workspace(result, org, false)?

@@ -14,6 +14,7 @@ priv struct HttpRequest {
     token: str = ""
     worktree: str = ""
     view: str = ""
+    organization: str = ""
     roles: bool = false
     max_bytes: u64 = 2097152
     timeout: u64 = 35

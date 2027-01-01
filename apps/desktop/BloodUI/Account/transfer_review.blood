@@ -98,7 +98,7 @@ priv fn transfer_additions(mut b: Backend, mut rows: Vec<PanelRow>, plan: Transf
     }
     // A paste from another organization's workspace offers only the copied items
     // and their links, never a listing of that workspace in this window.
-    if !b.auth.transfer.selection.drop.is_empty() || !org_matches(b, source) { return }
+    if !b.auth.transfer.selection.drop.is_empty() || !org_allows(b, source.org) { return }
     let selected = workspace_index(plan.items)
     for item in db_explorer_entries(source)? {
         if item.draft || selected.contains(item.id) || !shown.insert(item.id.clone()) { continue }
@@ -118,8 +118,7 @@ priv fn transfer_origin(profile: AccountProfile, source: Workspace) -> str fails
 priv fn review_transfer(mut b: Backend, source: Workspace, target: Workspace, move plan: TransferPlan)
         -> str needs { SQLite, Disk } fails { Issue } {
     let moving = b.auth.transfer.selection.moving
-    let shared = plan.preview is .Some(preview) && preview.sourceShared == .Some(true)
-    let scope = transfer_scope(source.org, target.org, b.profile.personal, moving, shared)
+    let scope = "도착 공간의 공유 설정 적용"
     // The title names the destination organization; across organizations name the source too.
     if source.org != target.org {
         let origin = transfer_origin(b.profile, source)?

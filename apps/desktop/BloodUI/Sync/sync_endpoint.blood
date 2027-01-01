@@ -18,8 +18,10 @@ priv fn sync_request(api: AccountAPI, binding: SyncBinding, method: str, path: s
     if binding.account is .Some(account) && (account.local_only || account.user != api.user) {
         fail account_authentication()
     }
+    let organization = if binding.account is .Some(owner) { owner.org.clone() } else { "" }
+    if !organization.is_empty() && !account_uuid(organization) { fail account_authentication() }
     let url = "${binding.server}/v1/workspaces/${binding.workspace}/$path"
-    HttpRequest { method: method.clone(), url, token: api.token.clone(), worktree: api.worktree.clone(), max_bytes }
+    HttpRequest { method: method.clone(), url, organization, token: api.token.clone(), worktree: api.worktree.clone(), max_bytes }
 }
 
 priv fn check_sync_status(status: i64) fails { Issue } {

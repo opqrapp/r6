@@ -9,9 +9,12 @@ priv struct OrganizationAction {
     invitation: Option<OrganizationInvitation> = .None
     member: Option<OrganizationMember> = .None
     grant: Option<ShareGrant> = .None
+    edit: Option<SpaceEdit> = .None
+    offer: Option<ManagementOffer> = .None
     agent: Option<AgentDraft> = .None
     email: str = ""
     note: str = ""
+    removal: Option<RemovalRequest> = .None
 }
 
 @derive(std.Json)
@@ -23,6 +26,7 @@ priv struct OrganizationTask {
     space_name: str
     org: str
     organize: bool
+    primary: bool = false
     item: Option<WorkspaceEntry> = .None
     action: Option<OrganizationAction> = .None
     publication: str = ""
@@ -41,7 +45,6 @@ priv struct OrganizationResult {
     // The latest profile, with a workspace list only if refreshed.
     library: Option<LibraryReply> = .None
     invitations: Option<u64> = .None
-    created: Option<AccountOrganization> = .None
     publication: Option<PublicationReply> = .None
 }
 
@@ -84,7 +87,7 @@ priv fn invitation_form(group: AccountOrganization, action: OrganizationAction, 
     let result = OrganizationResult {}
     let id = organization_key(mut result, edit.clone())
     result.rows = [
-        PanelRow { title: group.name.clone(), detail: "참여하면 모든 문서를 편집하고 이전 기록을 볼 수 있습니다." },
+        PanelRow { title: group.name.clone(), detail: "이 조직과 공유한 공간에 접근할 수 있습니다." },
         PanelRow { title: edit.email.clone(), detail: "초대할 이메일 수정…", op: .InviteEmail, a: value_arg(id) },
         PanelRow { title: "초대 메시지…", detail: edit.note.clone(), op: .InviteMessage, a: value_arg(id) },
         PanelRow { title: "초대 보내기…", detail: edit.email.clone(), op: .SendInvite, a: value_arg(id) },
@@ -124,9 +127,12 @@ priv fn organization_action(key: u64, task: OrganizationTask, action: Organizati
         -> OrganizationResult needs { HTTP, Workers, AuthHost } fails { Issue } {
     let op = task.query.command
     let text = task.query.text
+    if action.offer is .Some(offer) { return respond_management(task, offer)? }
     if action.kind == "create" && op == .NewOrganization {
         let group = organization_create(task.api, text)?
-        return OrganizationResult { created: .Some(group) }
+        let result = organization_done("‘${group.name}’ 조직을 만들었습니다.", "")
+        result.profile = .Some(account_me(task.api)?)
+        return result
     }
     if action.group.is_some() {
         verify_organization_action(action, op, account_me(task.api)?)?
@@ -134,20 +140,34 @@ priv fn organization_action(key: u64, task: OrganizationTask, action: Organizati
     }
     if action.invitation.is_some() { return invitation_action(key, task, action)? }
     let .Some(group) = action.group else { fail invalid_account() }
+    if action.kind == "spaces" && op == .OrganizationSpaces {
+        return organization_spaces(task.api, group)?
+    }
     if action.kind == "invite" {
         if op != .SendInvite { return invitation_form(group, action, task.query)? }
         organization_confirm(text, "초대")?
         let sent = organization_invite(task.api, group.id, action.email, action.note)?
         return organization_done("참여 초대를 만들었습니다.", "${sent.email} · ${sent.mailStatus}")
     }
-    if action.kind == "remove" && op == .RemoveMember && action.member is .Some(member) {
+    if action.kind == "role" && op == .ChangeMemberRole && action.member is .Some(member) {
         organization_confirm(text, member.email)?
-        let members = organization_members(task.api, group.id)?
-        if member.role != "member" || member.userID == task.api.user || !members.contains(member) {
-            fail account_http_failure(404, [])
-        }
+        if !organization_members(task.api, group.id)?.contains(member) { fail account_http_failure(409, []) }
         require_organization(key)?
-        let _ = organization_remove(task.api, group.id, member.userID)?
+        organization_change_role(task.api, group.id, member)?
+        return organization_done("역할을 변경했습니다.", member.email)
+    }
+    if action.kind == "remove" && action.member is .Some(member) {
+        if op == .ReviewRemoval || op == .ReviewBlock {
+            let review = removal_preview(task.api, group.id, member.userID, op == .ReviewBlock)?
+            if review.member != member { fail Issue { message: "멤버가 바뀌었습니다. 목록을 다시 확인하세요." } }
+            return removal_rows(action, review, op == .ReviewBlock)?
+        }
+        let .Some(request) = action.removal else { fail invalid_account() }
+        let expected = if request.block { CommandOp.BlockMember } else { CommandOp.RemoveMember }
+        if op != expected { fail invalid_account() }
+        organization_confirm(text, member.email)?
+        require_organization(key)?
+        let _ = organization_remove(task.api, group.id, member.userID, request)?
         return organization_done("멤버를 내보냈습니다.", member.email)
     }
     if action.kind == "exit" && (op == .LeaveOrganization || op == .DeleteOrganization) {

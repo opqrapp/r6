@@ -20,10 +20,11 @@ priv fn organization_request(api: AccountAPI, method: str, path: str, body: str)
         .Err(issue) => issue
     }
     let reason = match problem.code {
-        404 => if method == "POST" { "현재 서버에서는 조직을 만들 수 없습니다." }
+        404 => if method == "POST" && !path.contains("/members/") { "현재 서버에서는 조직을 만들 수 없습니다." }
                else { "조직이나 멤버를 찾을 수 없거나 접근 권한이 없습니다." }
         403 => "이 조직에서 해당 작업을 할 권한이 없습니다."
-        409 => if method == "GET" || path.contains("/members/") { "멤버 정보가 바뀌었습니다. 조직 목록을 새로 고쳐 주세요." }
+        409 => if path.contains("/removal") { "권한이 바뀌었습니다. 영향을 다시 확인하세요." }
+               else if method == "GET" || path.contains("/members/") { "멤버 정보가 바뀌었습니다. 조직 목록을 새로 고쳐 주세요." }
                else if method == "POST" { "이미 같은 이름의 조직을 관리하고 있습니다. 조직 목록을 새로고침해 확인하세요." }
                else { "조직에 남은 항목이 있습니다. 항목을 만든 기기에서 등록과 동기화를 마친 뒤 탐색기에서 모두 아카이브로 옮겨 주세요." }
         507 => "계정당 조직 수 또는 조직당 멤버 수 한도에 도달했습니다."
@@ -71,11 +72,21 @@ priv fn organization_members(api: AccountAPI, id: str) -> Vec<OrganizationMember
     organization_roster(api.user, bytes)?
 }
 
-priv fn organization_remove(api: AccountAPI, id: str, member: str) -> Vec<OrganizationMember> needs { HTTP } fails { Issue } {
-    if !is_uuid(member) || member == api.user { fail invalid_account() }
+@derive(std.Json)
+priv struct MemberRoleChange { expected: str, role: str }
+
+priv fn organization_change_role(api: AccountAPI, id: str, member: OrganizationMember) needs { HTTP } fails { Issue } {
+    if !is_uuid(member.userID) || member.userID == api.user { fail invalid_account() }
+    let role = match member.role {
+        "member" => "admin"
+        "admin" => "member"
+        _ => fail invalid_account()
+    }
+    let body = std.json.encode(MemberRoleChange { expected: member.role.clone(), role: role.clone() })
     let path = organization_path(id)?
-    let bytes = organization_request(api, "DELETE", "$path/members/$member", "")?
-    let roster = organization_roster(api.user, bytes)?
-    for other in roster { if other.userID == member { fail invalid_account() } }
-    roster
+    let bytes = organization_request(api, "PUT", "$path/members/${member.userID}", body)?
+    for entry in organization_roster(api.user, bytes)? {
+        if entry.userID == member.userID && entry.role == role { return }
+    }
+    fail invalid_account()
 }

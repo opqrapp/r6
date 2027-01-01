@@ -1,0 +1,207 @@
+namespace outline
+
+@derive(std.Json, Eq)
+priv struct SpaceRecipient {
+    @std.Json(omit_empty)
+    grantID: Option<str> = .None
+    @std.Json(omit_empty)
+    organizationID: Option<str> = .None
+    @std.Json(omit_empty)
+    email: Option<str> = .None
+    @std.Json(omit_empty)
+    name: Option<str> = .None
+    role: str = "viewer"
+}
+
+@derive(std.Json)
+priv struct AccessEffect {
+    @std.Json(omit_empty)
+    grantID: Option<str> = .None
+    email: str
+    before: str
+    after: str
+}
+
+@derive(std.Json)
+priv struct SpaceSharing {
+    revision: str
+    access: Vec<SpaceRecipient>
+    @std.Json(omit_empty)
+    transferOrganizationID: Option<str> = .None
+    @std.Json(omit_empty)
+    transferID: Option<str> = .None
+    @std.Json(omit_empty)
+    preview: Option<str> = .None
+    @std.Json(omit_empty)
+    effects: Option<Vec<AccessEffect>> = .None
+}
+
+// Retain only the proposed difference under a one-use action handle.
+// The server rechecks the revision in the same transaction as the change.
+@derive(std.Json)
+priv struct SpaceEdit {
+    revision: str
+    command: CommandOp
+    before: Option<SpaceRecipient> = .None
+    after: Option<SpaceRecipient> = .None
+    manager: Option<AccountOrganization> = .None
+    cancelID: Option<str> = .None
+    preview: Option<str> = .None
+}
+
+priv fn space_edit_op(op: CommandOp) -> bool {
+    match op {
+        .ReplaceWithViewer | .ReplaceWithEditor | .InspectGrant | .ChooseGrant | .ReviewGrant | .CommitGrant |
+        .ChooseManager | .ReviewManager | .CommitManager => true
+        _ => false
+    }
+}
+
+priv fn space_edit_row(mut result: OrganizationResult, title: str, detail: str, move edit: SpaceEdit) {
+    let op = edit.command
+    assert space_edit_op(op)
+    let handle = organization_key(mut result, OrganizationAction { kind: "access", edit: .Some(move edit) })
+    result.rows.push(PanelRow { title: title.clone(), detail: detail.clone(), op, a: value_arg(handle) })
+}
+
+priv fn read_space_sharing(api: AccountAPI, id: str, body: str = "", preview: bool = false) -> SpaceSharing needs { HTTP } fails { Issue } {
+    if !is_uuid(id) { fail invalid_account() }
+    let method = if body.is_empty() { "GET" } else if preview { "POST" } else { "PUT" }
+    let bytes = match try account_http(api, method, "workspaces/$id/access", body) {
+        .Ok(value) => value
+        .Err(issue) => {
+            if issue.code == 409 { fail Issue { message: "공유 대상이나 권한이 바뀌었습니다. 다시 확인하세요." } }
+            if issue.code == 404 && !body.is_empty() { fail Issue { message: "공유할 계정이나 조직을 확인하세요." } }
+            fail issue
+        }
+    }
+    let current = account_decode<SpaceSharing>(bytes)?
+    if current.revision.len() != 64 || current.access.len() > 160 { fail invalid_account() }
+    if current.transferOrganizationID.is_some() != current.transferID.is_some() { fail invalid_account() }
+    if current.transferID is .Some(request_id) && !is_uuid(request_id) { fail invalid_account() }
+    for entry in current.access {
+        if entry.role != "editor" && entry.role != "viewer" { fail invalid_account() }
+        if entry.organizationID.is_some() == entry.email.is_some() || entry.email.is_some() != entry.grantID.is_some() {
+            fail invalid_account()
+        }
+        if entry.grantID is .Some(id) && !is_uuid(id) { fail invalid_account() }
+        if entry.organizationID is .Some(org) && (!is_uuid(org) || entry.name.is_none()) { fail invalid_account() }
+    }
+    current
+}
+
+priv fn grant_label(current: SpaceSharing, email: str, grant: Option<str>) -> str {
+    let .Some(id) = grant else { return email.clone() }
+    let others = Vec.new<str>()
+    for entry in current.access {
+        if entry.grantID is .Some(other) && other != id && entry.email is .Some(address) &&
+           std.text.lower(address) == std.text.lower(email) {
+            others.push(other.clone())
+        }
+    }
+    if others.is_empty() { return email.clone() }
+    "${short_id(id, others)} · $email"
+}
+
+priv fn recipient_name(profile: AccountProfile, current: SpaceSharing, entry: SpaceRecipient) -> str {
+    if entry.email is .Some(email) { return grant_label(current, email, entry.grantID) }
+    let id = entry.organizationID.clone() ?? ""
+    if org_member(profile, id) is .Some(group) { return organization_title(profile, group) }
+    let name = entry.name.clone() ?? ""
+    "$name · ${short_id(id, [])}"
+}
+
+priv fn access_label(role: str) -> str {
+    if role == "editor" { "편집" } else { "보기" }
+}
+
+priv fn space_access_rows(task: OrganizationTask, profile: AccountProfile, current: SpaceSharing) -> OrganizationResult {
+    let result = OrganizationResult {}
+    let name = if task.org == profile.personal { "나" }
+               else if org_member(profile, task.org) is .Some(owner) { organization_title(profile, owner) } else { "" }
+    result.rows.push(PanelRow { title: task.space_name.clone(), detail: "관리 · $name" })
+    if task.item.is_some() { result.rows.push(PanelRow { title: "문서 공유 보기", op: .Refresh }) }
+    for entry in current.access {
+        let edit = SpaceEdit { revision: current.revision.clone(), command: .InspectGrant, before: .Some(entry.clone()) }
+        let role = access_label(entry.role)
+        let detail = if entry.organizationID.is_some() { "조직 전체 · $role" } else { role.clone() }
+        space_edit_row(mut result, recipient_name(profile, current, entry), detail, move edit)
+    }
+    for op in [CommandOp.WorkspaceRead, CommandOp.WorkspaceWrite] {
+        let role = if op == .WorkspaceRead { "보기" } else { "편집" }
+        result.rows.push(PanelRow { title: "이메일로 추가 · $role", op, a: value_arg(task.document) })
+    }
+    space_edit_row(mut result, "＋ 조직 추가", "", SpaceEdit { revision: current.revision.clone(), command: .ChooseGrant })
+    if current.transferOrganizationID is .Some(id) {
+        space_edit_row(mut result, "이관 요청 취소…", management_destination(profile, id),
+                       SpaceEdit { revision: current.revision.clone(), command: .ReviewManager, cancelID: current.transferID.clone() })
+    } else if profile.organizations.len() > 1 && !task.primary {
+        space_edit_row(mut result, "관리 이관…", "", SpaceEdit { revision: current.revision.clone(), command: .ChooseManager })
+    }
+    result
+}
+
+priv fn space_changes(current: SpaceSharing, edit: SpaceEdit) -> Vec<SpaceRecipient> fails { Issue } {
+    if current.revision != edit.revision || (edit.before.is_none() && edit.after.is_none()) { fail invalid_account() }
+    if edit.before is .Some(old) && !current.access.contains(old) { fail invalid_account() }
+    let entries = Vec.new<SpaceRecipient>()
+    for entry in current.access {
+        if edit.before == .Some(entry.clone()) { continue }
+        if edit.after is .Some(next) && (entry.organizationID.is_some() && entry.organizationID == next.organizationID ||
+           next.grantID.is_some() && entry.grantID == next.grantID ||
+           next.grantID.is_none() && entry.email is .Some(email) && next.email is .Some(other) &&
+           std.text.lower(other) == std.text.lower(email)) {
+            fail Issue { message: "이미 공유 중입니다." }
+        }
+        entries.push(entry.clone())
+    }
+    if edit.after is .Some(next) { entries.push(next.clone()) }
+    entries
+}
+
+priv fn edit_space_access(key: u64, task: OrganizationTask) -> OrganizationResult needs { Workers, HTTP } fails { Issue } {
+    let op = task.query.command
+    let profile = account_me(task.api)?
+    if managed_organization(profile, task.org).is_none() { fail invalid_account() }
+    let current = read_space_sharing(task.api, task.workspace)?
+    require_organization(key)?
+    if op == .WorkspaceAccess || op == .Idle { return space_access_rows(task, profile, current) }
+    let edit = SpaceEdit { command: op, revision: current.revision.clone() }
+    if op == .WorkspaceRead || op == .WorkspaceWrite {
+        if task.document != task.query.target { fail invalid_account() }
+        let email = invitation_email(task.query.text)?
+        let role = if op == .WorkspaceWrite { "editor" } else { "viewer" }
+        edit.after = .Some(SpaceRecipient { email: .Some(email), role })
+        edit.command = .ReviewGrant
+    } else {
+        let .Some(action) = task.action else { fail invalid_account() }
+        let .Some(saved) = action.edit else { fail invalid_account() }
+        if saved.command != op || saved.revision != current.revision {
+            fail Issue { message: "공유 대상이나 권한이 바뀌었습니다. 다시 확인하세요." }
+        }
+        edit = saved.clone()
+        if op == .ReplaceWithViewer || op == .ReplaceWithEditor {
+            let .Some(old) = edit.before else { fail invalid_account() }
+            let email = invitation_email(task.query.text)?
+            if old.email is .Some(previous) && std.text.lower(previous) == std.text.lower(email) {
+                fail Issue { message: "다른 이메일을 입력하세요." }
+            }
+            let role = if op == .ReplaceWithEditor { "editor" } else { "viewer" }
+            edit.after = .Some(SpaceRecipient { email: .Some(email), role })
+            edit.command = .ReviewGrant
+        }
+    }
+    match edit.command {
+        .InspectGrant => inspect_grant(task, profile, current, edit)?
+        .ChooseGrant | .ChooseManager => choose_share_group(task, profile, current, edit)
+        .ReviewGrant => review_space_grant(key, task, profile, current, move edit)?
+        .CommitGrant => {
+            if edit.preview.is_none() { fail invalid_account() }
+            let changes = SpaceSharing { revision: current.revision.clone(), access: space_changes(current, edit)?, preview: edit.preview.clone() }
+            let updated = read_space_sharing(task.api, task.workspace, std.json.encode(changes))?
+            space_access_rows(task, profile, updated)
+        }
+        .ReviewManager | .CommitManager => manage_space(task, profile, current, move edit)?
+        _ => { fail invalid_account() }
+    }
+}

@@ -81,7 +81,7 @@ priv fn schedule_sync(mut b: Backend, space: Workspace, mut job: SyncJob, editin
     needs { Workers, SQLite } fails { Issue } {
     let .Some(binding) = sync_binding(space.db)? else { fail sync_cancelled() }
     if !space.remote.is_empty() && binding.workspace != space.remote { fail sync_cancelled() }
-    if binding.account is .Some(owner) && (owner.document != space.grant || owner.user != b.api.user) {
+    if binding.account is .Some(owner) && (owner.document != space.grant || owner.user != b.api.user || owner.org != space.org) {
         fail sync_cancelled()
     }
     let documents = Vec.new<str>()
