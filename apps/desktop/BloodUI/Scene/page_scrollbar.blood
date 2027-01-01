@@ -111,6 +111,7 @@ priv fn thumb_blocked(frame: ShellFrame, t: PageThumb, x: f64, y: f64) -> bool {
 // The page whose strip holds a point, unless another control is drawn over it.
 priv fn strip_page(app: Editor, x: f64, y: f64, span: StripSpan) -> Option<PageThumb> {
     let t = pick_page_thumb(page_thumbs(app, preview_rect(app)), x, y, span)?
+    if over_presented_popover(app.shell, x, y) { return .None }
     if editor_controls(app) is .Some(tools) && thumb_blocked(tools, t, x, y) { return .None }
     if t.op == .BodyThumb && image_tools(app) is .Some(image) &&
        view_pick_index([image.toolbar], x, y).is_some() { return .None }

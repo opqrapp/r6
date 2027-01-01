@@ -189,8 +189,9 @@ priv fn hovered_image(app: Editor, x: f64, y: f64) -> Option<u64> {
 @export("hg_hover_image")
 pub fn hover_image(h: u64, x: f64, y: f64) -> bool {
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
-        let next = hovered_image(app, x, y)
-        let row = hover_grip(app, x, y)
+        let covered = modal_surface(app.shell) || over_presented_popover(app.shell, x, y)
+        let next: Option<u64> = if covered { .None } else { hovered_image(app, x, y) }
+        let row = if covered { 0u64 } else { hover_grip(app, x, y) }
         if app.hover == next && app.layout.hover_row == row { return false }
         app.layout.hover_row = row
         app.hover = next

@@ -10,6 +10,7 @@ priv struct ControlPointer {
 }
 
 priv fn over_control(f: ShellFrame, r: Box) -> bool {
+    if f.block_hover { return false }
     let rect = ui.Rect.new(r.x.to_f32(), (r.y + f.lift).to_f32(), r.w.to_f32(), r.h.to_f32())
     rect.contains(f.pointer.x.to_f32(), f.pointer.y.to_f32())
 }

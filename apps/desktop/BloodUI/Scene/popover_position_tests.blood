@@ -131,3 +131,75 @@ test "format popovers own their padding and disabled buttons while actions keep 
         if compact { assert disabled }
     }
 }
+
+priv fn row_ellipsis(frame: ShellFrame, row: Box) -> bool {
+    for d in frame.draws {
+        if d.symbol == "ellipsis" && within(row, d.rect.x, d.rect.y) { return true }
+    }
+    false
+}
+
+test "popup hover selects the menu without revealing explorer actions and restores them on close" {
+    let app = space_drag_fixture()
+    let row = tree_row(shell_frame(app.shell, app.width, app.height), .SpaceHeader, 11)
+    let x = row.x + 140.0
+    let y = row.y + row.h * 0.5
+    app.shell.pointer = ControlPointer { x, y }
+    assert row_ellipsis(shell_frame(app.shell, app.width, app.height), row)
+    app.shell.menu = PaneMenu { mode: .ContextMenu, context: .Some(area(x - 32.0, y - 20.0, 0.0, 0.0)),
+        main: PaneList { rows: [PaneItem { title: "열기", op: .Submit }] } }
+    assert track_controls(mut app, x, y, false)
+    let menu = shell_frame(app.shell, app.width, app.height)
+    assert app.shell.menu.main.index == 0 && menu.parts[0].selected
+    assert !row_ellipsis(menu, row)
+    close_pane_menu(mut app.shell)
+    assert track_controls(mut app, x, y, false)
+    assert row_ellipsis(shell_frame(app.shell, app.width, app.height), row)
+}
+
+test "popup hover highlights an account action above the explorer" {
+    let s = tree_shell_fixture()
+    s.account_menu = 1
+    let account = shell_frame(s, 1100.0, 740.0)
+    let rect = part_rect(account.parts[0])
+    let x = rect.x + 24.0
+    let y = rect.y + rect.h * 0.5
+    s.pointer = ControlPointer { x, y }
+    let menu = shell_frame(s, 1100.0, 740.0)
+    let highlighted = for d in menu.draws {
+        if d.rect == rect && d.color == ui3_menu_active(s.theme.contrast) { break true }
+    } else { false }
+    assert highlighted
+    s.account_menu = 0
+    let background = shell_frame(s, 1100.0, 740.0)
+    let assert .Some(hit) = shell_hit(background, x, y)
+    assert row_ellipsis(background, hit.rect) && !row_ellipsis(menu, hit.rect)
+}
+
+test "popup hover clears a covered editor grip at the presented position" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["행"], 0)
+        let line = app.layout.lines[0]
+        let x = app.bounds.x + line.gutter.left - 18.0
+        let y = app.bounds.y + line.y + line.h * 0.5 - app.scroll
+        assert hover_grip(app, x, y) == 1
+        app.layout.hover_row = 1
+        app.shell.popovers = [PopoverPosition { group: 90, rect: area(x - 8.0, y + 2.0, 80.0, 32.0), dy: -3.0 }]
+        let handle = std.hot.box_new(move app)
+        assert hover_image(handle, x, y)
+        assert !hover_image(handle, x, y)
+        assert hover_image(handle, x, y - 2.0)
+        assert std.hot.try_box_drop<Editor>(handle)
+    }
+}
+
+test "popup hover over padding does not reveal a covered scrollbar track" {
+    provide { GlyphMeasure } {
+        let app = thumb_page()
+        let x = app.bounds.x + app.bounds.w - 5.0
+        let y = app.bounds.y + 20.0
+        app.shell.popovers = [PopoverPosition { group: 90, rect: area(x - 79.0, y, 80.0, 32.0), dy: 0.0 }]
+        assert !reveal_track(mut app, x, y, false)
+        assert reveal_track(mut app, x, y - 1.0, false)
+    }
+}

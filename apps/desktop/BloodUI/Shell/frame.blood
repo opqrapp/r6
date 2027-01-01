@@ -18,6 +18,7 @@ priv struct ShellFrame {
     lift: f64 = 0.0
     block_shortcut_input: bool = false
     pointer: ControlPointer = ControlPointer {}
+    block_hover: bool = false
     key_popup: Option<Box> = .None
     peek: Option<Box> = .None
     draws: Vec<Draw> = []
@@ -90,6 +91,11 @@ priv fn control_frame(shell: Shell) -> ShellFrame {
                  pointer: shell.pointer.clone(), popovers: shell.popovers.clone() }
 }
 
+priv fn modal_surface(s: Shell) -> bool {
+    s.menu.mode != .Idle || (!s.file && (s.space_share.is_some() || overlay_mode(s) || s.rename.is_some() ||
+        editing_link(s) || s.account_menu != 0 || s.attachment_form.is_some()))
+}
+
 priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     let f = control_frame(shell)
     if width < 490.0 || height < 300.0 { return f }
@@ -98,9 +104,13 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
         show_focus(mut f, shell.controls)
         return f
     }
+    // Background controls paint before the popup replaces their hit targets.
+    let modal = modal_surface(shell)
+    f.block_hover = modal || (editing_shortcut(shell) && over_presented_popover(shell, f.pointer.x, f.pointer.y))
     if shell.file {
         fill_shell(mut f, area(0.0, 0.0, width, height), CANVAS, 0.0)
         draw_file(mut f, shell, width, height)
+        f.block_hover = false
         if shell.menu.mode != .Idle { draw_pane_menu(mut f, shell, width, height) }
         else { show_focus(mut f, shell.controls) }
         return f
@@ -122,8 +132,8 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     draw_stack(mut f, shell, other, layout.other, true)
     draw_panes(mut f, shell, body, tabs)
     // Modal surfaces discard the background tracks before declaring their own.
-    if shell.space_share.is_some() || overlay_mode(shell) || shell.menu.mode != .Idle || shell.rename.is_some() ||
-       editing_link(shell) || shell.account_menu != 0 || shell.attachment_form.is_some() { f.scrollbars.clear() }
+    if modal { f.scrollbars.clear() }
+    f.block_hover = false
     if shell.space_share.is_some() { draw_space_share(mut f, shell, width, height); return f }
     if shell.trash.popup != .None {
         draw_trash_popup(mut f, shell)
@@ -134,8 +144,11 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
         f.group = SHORTCUT_CONTROLS
         shortcut_popover(mut f, shell, panel, width, height)
     }
+    // A picker menu can itself cover a modal form.
+    f.block_hover = shell.menu.mode != .Idle
     if overlay_mode(shell) { draw_modal(mut f, shell, width, height) }
     if shell.rename.is_some() && !overlay_mode(shell) { draw_document_rename(mut f, shell, width, height) }
+    f.block_hover = false
     if shell.menu.mode != .Idle { draw_pane_menu(mut f, shell, width, height); return f }
     if overlay_mode(shell) || shell.rename.is_some() { return f }
     if editing_link(shell) {

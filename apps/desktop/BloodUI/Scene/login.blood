@@ -105,6 +105,8 @@ priv fn login_frame(mut f: ShellFrame, app: Editor, p: LoginPrompt) {
     let figma = f.style == .Figma
     caption(mut f, area(x - 192.0, y + 44.0, 384.0, 26.0), "워크스페이스에 로그인", if figma { 18.0 } else { 21.0 }, INK, true, true)
     let picker = p.server == CHANNEL_BETA || p.server == CHANNEL_PROD
+    let options = picker && !p.busy && app.login_menu > 0
+    f.block_hover = options
     if picker {
         let r = area(x - 60.0, y + 76.0, 120.0, 24.0)
         picker_trigger(mut f, Hit { rect: r, op: .LoginMenu }, p.subtitle, "계정 및 동기화 서버", !p.busy, false)
@@ -125,7 +127,8 @@ priv fn login_frame(mut f: ShellFrame, app: Editor, p: LoginPrompt) {
                    else { area(x - 166.5, top + dy, 355.0, 16.0) }
         caption(mut f, line, p.feedback[i], navigation_size(f.style, 12.0), if figma && p.failed { BROWSE_ERROR } else { SECONDARY }, false, true)
     }
-    if picker && !p.busy && app.login_menu > 0 {
+    if options {
+        f.block_hover = false
         let first = f.draws.len()
         login_options(mut f, p, x, y, app.login_menu == 2)
         for i in first..f.draws.len() { f.draws[i].floating = true }
