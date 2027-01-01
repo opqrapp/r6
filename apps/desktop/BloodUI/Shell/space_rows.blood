@@ -74,34 +74,43 @@ priv fn new_document_symbol(style: deskui.ThemeStyle) -> str {
 
 // Use the same scoped actions as the context menu. A preview's local ID
 // cannot be passed to the active workspace's inline editor.
-priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str, current: bool, focused: bool) -> f64 {
-    let right = h.rect.x + h.rect.w - PANEL_INSET
+priv fn tree_buttons(s: Shell, h: Hit, space: u64, name: str, style: deskui.ThemeStyle,
+                     menu: bool) -> Vec<deskui.PanelButton<PanelCommand>> {
+    let buttons = Vec.new<deskui.PanelButton<PanelCommand>>()
     let root = h.op == .SpaceHeader
     let collection = h.op == .ToggleCollection || h.op == .PreviewCollection
-    let hover = over_control(f, h.rect)
-    let y = h.rect.y + (h.rect.h - 24.0) * 0.5
     if (root || collection) && (s.catalog.spaces.is_empty() || can_organize_space(s, space)) {
         let active = space == s.catalog.activeSpace
-        let tint = if current { BROWSE_TINT } else { BROWSE_META }
-        right -= 24.0
-        let rect = area(right, y, 24.0, 24.0)
         if root {
-            let add = Hit { rect, op: if active { .NewCollection } else { .SpaceNewCollection }, b: if active { .ExplicitTarget } else { value_arg(space) } }
-            tree_action(mut f, add, "rectangle.stack.badge.plus", "${name}에 새 컬렉션 만들기", tint)
+            let command = PanelCommand { op: if active { .NewCollection } else { .SpaceNewCollection },
+                                         b: if active { .ExplicitTarget } else { value_arg(space) } }
+            buttons.push(.{ command, icon: "rectangle.stack.badge.plus", label: "${name}에 새 컬렉션 만들기" })
         } else {
-            let add = Hit { rect, op: if active { .NewDocument } else { .SpaceNewDocument }, a: h.a, b: if active { .NumberedDocument } else { value_arg(space) } }
+            let command = PanelCommand { op: if active { .NewDocument } else { .SpaceNewDocument },
+                                         a: h.a, b: if active { .NumberedDocument } else { value_arg(space) } }
             let parent = for workspace in s.catalog.spaces {
                 if workspace.id == space { break "${workspace.name} › $name" }
             } else { name.clone() }
-            let icon = new_document_symbol(f.style)
-            tree_action(mut f, add, icon, "${parent}에 새 문서 만들기", tint)
+            buttons.push(.{ command, icon: new_document_symbol(style), label: "${parent}에 새 문서 만들기" })
         }
     }
-    if (hover || (focused && !current)) && space_has_menu(s, h) {
+    if menu && space_has_menu(s, h) {
+        let local = h.op == .ToggleCollection || h.op == .OpenDocument || h.op == .OpenFile
+        let command = PanelCommand { op: if local { .ExplorerMenu } else { space_menu_command(h.op) }, a: h.a, b: h.b }
+        buttons.push(.{ command, icon: "ellipsis", label: "$name 작업" })
+    }
+    buttons
+}
+
+priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str, current: bool, focused: bool) -> f64 {
+    let right = h.rect.x + h.rect.w - PANEL_INSET
+    let y = h.rect.y + (h.rect.h - 24.0) * 0.5
+    let menu = over_control(f, h.rect) || (focused && !current)
+    for button in tree_buttons(s, h, space, name, f.style, menu) {
         right -= 24.0
-        let op: CommandOp = if h.op == .ToggleCollection || h.op == .OpenDocument || h.op == .OpenFile { .ExplorerMenu } else { space_menu_command(h.op) }
-        let menu = Hit { rect: area(right, y, 24.0, 24.0), op, a: h.a, b: h.b }
-        tree_action(mut f, menu, "ellipsis", "$name 작업", BROWSE_META)
+        let hit = panel_hit(area(right, y, 24.0, 24.0), button.command)
+        let tint = if current && !space_menu_button(hit.op) && hit.op != .ExplorerMenu { BROWSE_TINT } else { BROWSE_META }
+        tree_action(mut f, hit, button.icon, button.label, tint)
     }
     right - 3.0
 }

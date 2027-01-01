@@ -1,0 +1,29 @@
+namespace outline
+
+test "service panel replies update the owning list without running navigation" {
+    for side in [PanelKind.Inbox, .Comments, .Sharing, .Readers, .Workspace] {
+        let app = empty_editor()
+        app.shell.sidebar = panel_code(side)
+        app.shell.offset = 9
+        let reply = PanelReply {
+            result: PanelState { rows: [PanelRow { title: "목록" }], pending: true },
+            side: .Some(side), switching: true, writing_org: false, tree: false, creating: false, click: .None
+        }
+        assert update_panel_reply(mut app, move reply) is .Finish(true)
+        assert app.panel_pending && app.switching && app.panel_owner == app.window
+        assert app.shell.rows.len() == 1 && app.shell.rows[0].title == "목록" && app.shell.offset == 0
+        if side == .Inbox { assert app.shell.inbox.len() == 1 }
+    }
+}
+
+test "a workspace reply requests navigation without overwriting the current panel" {
+    let app = empty_editor()
+    app.shell.rows = [PanelRow { title: "열린 목록" }]
+    let reply = PanelReply {
+        result: PanelState { switched: true, jump: 11 }, side: .Some(.Workspace),
+        switching: true, writing_org: false, tree: false, creating: true, click: .None
+    }
+    let .Navigate(next) = update_panel_reply(mut app, move reply) else { assert false; return }
+    assert !app.panel_pending && !app.switching && next.creating && next.result.jump == 11
+    assert app.shell.rows[0].title == "열린 목록"
+}

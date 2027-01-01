@@ -1,54 +1,59 @@
 namespace outline
 
-priv fn side_title(mode: u64) -> str {
-    if dock_tool(mode) == .Shortcuts { return "단축키" }
-    if dock_tool(mode) == .Trash { return "휴지통" }
-    match mode {
-        1 => "공간"
-        2 => "즐겨찾기"
-        3 => "찾기"
-        4 => "조직 관리"
-        5 => "인박스"
-        6 => "설정"
-        7 => "댓글"
-        8 => "공유"
-        9 => "웹 게시"
-        10 => "워크스페이스"
-        11 => "명령 팔레트"
-        13 => "탭 및 패널"
-        15 => "입력 치환"
-        16 => "소프트웨어 업데이트"
-        17 => "접속자 및 열람 기록"
-        18 => "현재 가지 경로"
-        19 => "대상 문서 선택"
-        20 => "패널 이동 및 교환"
-        21 => "새 탭"
-        _ => ""
+// Only this projection interprets auxiliary IDs from the saved sidebar layout.
+@derive(Copy, Eq)
+priv enum SidebarBody {
+    Explorer, Favorites, Find, Organizations, Inbox, Settings, Shortcuts, Trash
+    Palette, Choices, Replacements, Rows
+}
+
+priv struct SidebarView {
+    title: str
+    body: SidebarBody = .Rows
+}
+
+priv fn sidebar_view(mode: u64) -> SidebarView {
+    match dock_tool(mode) {
+        .Explorer => .{ title: "공간", body: .Explorer }
+        .Favorites => .{ title: "즐겨찾기", body: .Favorites }
+        .Find => .{ title: "찾기", body: .Find }
+        .Organizations => .{ title: "조직 관리", body: .Organizations }
+        .Inbox => .{ title: "인박스", body: .Inbox }
+        .Settings => .{ title: "설정", body: .Settings }
+        .Shortcuts => .{ title: "단축키", body: .Shortcuts }
+        .Trash => .{ title: "휴지통", body: .Trash }
+        .Unknown => match mode {
+            7 => .{ title: "댓글" }
+            8 => .{ title: "공유" }
+            9 => .{ title: "웹 게시" }
+            10 => .{ title: "워크스페이스" }
+            11 => .{ title: "명령 팔레트", body: .Palette }
+            13 => .{ title: "탭 및 패널" }
+            15 => .{ title: "입력 치환", body: .Replacements }
+            16 => .{ title: "소프트웨어 업데이트" }
+            17 => .{ title: "접속자 및 열람 기록" }
+            18 => .{ title: "현재 가지 경로" }
+            19 => .{ title: "대상 문서 선택", body: .Choices }
+            20 => .{ title: "패널 이동 및 교환" }
+            21 => .{ title: "새 탭" }
+            _ => .{ title: "" }
+        }
     }
 }
+
+priv fn side_title(mode: u64) -> str { sidebar_view(mode).title }
 
 priv fn side_count(s: Shell) -> u64 {
-    match s.sidebar {
-        1 => space_tree_count(s)
-        2 => std.num.max(s.favorites.len(), s.pins.len())
-        3 => std.num.max(s.find.rows.len(), s.results.len())
-        6 => settings_rows(s).len()
-        15 => replacement_row_count(s)
-        11 => shell_choices(s).len()
-        19 => s.choices.len()
+    match sidebar_view(s.sidebar).body {
+        .Explorer => space_tree_count(s)
+        .Favorites => std.num.max(s.favorites.len(), s.pins.len())
+        .Find => std.num.max(s.find.rows.len(), s.results.len())
+        .Settings => settings_rows(s).len()
+        .Replacements => replacement_row_count(s)
+        .Palette => shell_choices(s).len()
+        .Choices => s.choices.len()
         _ => s.rows.len()
     }
-}
-
-priv fn side_header(mut f: ShellFrame, s: Shell, r: Box, mode: u64) -> f64 {
-    dock_title(mut f, s, mode, r)
-    let y = r.y + PANEL_HEADER_HEIGHT
-    if mode == 3 { return find_header(mut f, s, r, y) }
-    if mode == 11 && s.field == .Palette {
-        search_field(mut f, panel_input_box(r, y), true, "")
-        return y + FIND_INPUT_HEIGHT
-    }
-    y
 }
 
 priv fn side_hint(mut f: ShellFrame, r: Box, text: str) {
@@ -65,65 +70,60 @@ priv fn panel_row_height(style: deskui.ThemeStyle, row: PanelRow) -> f64 {
 // Count back only as far as the start of one page. A detail on one row
 // must not pad every other row or hide the last item when scrolling.
 priv fn panel_page_start(rows: Vec<PanelSlice>, end: u64, height: f64) -> u64 {
-    let start = end
-    let remaining = height
-    while start > 0 {
-        let line = rows[start - 1].height
-        if remaining < line { break }
-        remaining -= line
-        start -= 1
-    }
-    start
+    deskui.panel_page_begin(end, height, |i| rows[i].height)
+}
+
+@derive(Copy, Eq)
+priv enum SidebarCard { Organization, Text, Reader, Publication, Heading, Action }
+
+priv fn sidebar_card(style: deskui.ThemeStyle, kind: Option<PanelKind>, row: PanelRow, slice: PanelSlice) -> SidebarCard {
+    if kind == .Some(.Organizations) { return .Organization }
+    if slice.count > 0 { return .Text }
+    if kind == .Some(.Readers) && style == .Figma && !row.detail.is_empty() && row.title.contains("@") { return .Reader }
+    if kind == .Some(.Publishing) { return .Publication }
+    if (kind == .Some(.Readers) || kind == .Some(.Workspace)) && row.detail.is_empty() && row.op == .Idle { return .Heading }
+    .Action
 }
 
 priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mode: u64) {
+    let body = sidebar_view(mode).body
     if rows.is_empty() {
-        if mode == 4 { return }
-        let text = if mode == 3 || mode == 11 { "일치하는 결과가 없습니다" }
-                   else if mode == 5 { "새 알림이 없습니다" } else { "표시할 항목이 없습니다" }
+        if body == .Organizations { return }
+        let text = if body == .Find || body == .Palette { "일치하는 결과가 없습니다" }
+                   else if body == .Inbox { "새 알림이 없습니다" } else { "표시할 항목이 없습니다" }
         side_hint(mut f, r, text)
         return
     }
-    let keyboard = (mode == 3 && s.field == .Search) || (mode == 11 && s.field == .Palette)
+    let keyboard = (body == .Find && s.field == .Search) || (body == .Palette && s.field == .Palette)
     let cursor = std.num.min(s.cursor, rows.len() - 1)
-    let palette = mode == 11
+    let palette = body == .Palette
     let keys = if palette { effective_keys(s) } else { [] }
-    let organization = mode == sidebar_tool(.Organizations)
-    let slices = panel_slices(f.style, rows, r, organization)
+    let kind = panel_kind(mode)
+    let slices = panel_slices(f.style, rows, r, kind == .Some(.Organizations))
     let limit = panel_page_start(slices, slices.len(), r.h)
-    f.panel_limits[if mode <= 6 { mode } else { 0 }] = limit
+    f.panel_limits[if mode < f.panel_limits.len() { mode } else { 0 }] = limit
     let start = std.num.min(dock_offset(s, mode), limit)
     if keyboard && s.offset == 0 { start = std.num.min(limit, panel_page_start(slices, cursor + 1, r.h)) }
-    let sizes = Vec.new<ui.Sizing>()
-    let remaining = r.h
-    for i in start..slices.len() {
-        let line = slices[i].height
-        if remaining < line { break }
-        sizes.push(.Fixed(line.to_f32()))
-        remaining -= line
-    }
-    let cells = shell_cells(r, true, sizes)
+    let cells = variable_panel_cells(r, start, slices.len(), |i| slices[i].height)
     for i in start..start + cells.len() {
         let slice = slices[i]
         let row: view PanelRow = rows[slice.index]
         let rect = cells[i - start]
-        if organization {
-            organization_form_row(mut f, row, slice, rect)
-            continue
-        }
-        if slice.count > 0 { panel_text_card(mut f, s, row, slice, rect); continue }
-        if f.style == .Figma && mode == sidebar_tool(.Readers) && !row.detail.is_empty() && row.title.contains("@") {
-            reader_card(mut f, row, rect)
-            continue
+        let card = sidebar_card(f.style, kind, row, slice)
+        match card {
+            .Organization => { organization_form_row(mut f, row, slice, rect); continue }
+            .Text => { panel_text_card(mut f, s, row, slice, rect); continue }
+            .Reader => { reader_card(mut f, row, rect); continue }
+            .Publication => if publication_row(mut f, s, row, rect) { continue }
+            .Heading | .Action => {}
         }
         let y = rect.y
-        if mode == sidebar_tool(.Publishing) && publication_row(mut f, s, row, rect) { continue }
         let selected = keyboard && cursor == i
         if row.op != .Idle {
             if row.detail.is_empty() { navigation_card(mut f, rect, selected) }
             else { document_card(mut f, rect, selected, false) }
         }
-        let heading = (mode == 17 || mode == 10 || mode == 4) && row.detail.is_empty() && row.op == .Idle
+        let heading = card == .Heading
         let color = if selected { BROWSE_SELECTED } else if heading { BROWSE_NOTE } else { BROWSE_INK }
         let label = if row.detail.is_empty() { area(r.x + PANEL_TEXT_X, y, r.w - 2.0 * PANEL_TEXT_X, rect.h) }
                     else { document_title_box(rect) }
@@ -147,7 +147,7 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
             caption(mut f, document_body_box(rect), row.detail, navigation_size(f.style, PANEL_BODY_SIZE), note, false, false)
         }
         if row.op != .Idle {
-            let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
+            let hit = panel_row_hit(row, rect)
             let name = update_action_label(row.op, row.title, s.update.version) ?? row.title.clone()
             part(mut f, hit, name, BUTTON, selected, true)
         }
@@ -156,20 +156,30 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
 }
 
 priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {
+    let body = sidebar_view(mode).body
+    if body == .Trash { draw_trash_panel(mut f, s, rect); return }
+    if body == .Shortcuts { draw_shortcut_panel(mut f, s, rect); return }
     fill_shell(mut f, rect, BROWSE_SIDE, 0.0)
-    let y = side_header(mut f, s, rect, mode)
+    dock_title(mut f, s, mode, rect)
+    let y = rect.y + PANEL_HEADER_HEIGHT
+    if body == .Find { y = find_header(mut f, s, rect, y) }
+    if body == .Palette && s.field == .Palette {
+        search_field(mut f, panel_input_box(rect, y), true, "")
+        y += FIND_INPUT_HEIGHT
+    }
     let r = area(rect.x, y, rect.w, rect.y + rect.h - y)
     if r.h <= 0.0 { return }
-    if mode == 1 { f.tree_body = .Some(r) }
-    match mode {
-        1 | 2 => explorer_list(mut f, s, r, mode)
-        3 => find_list(mut f, s, r)
-        4 => draw_directory(mut f, s, r)
-        5 => panel_list(mut f, s, r, s.inbox, mode)
-        6 => settings_list(mut f, s, r)
-        11 => panel_list(mut f, s, r, shell_choices(s), mode)
-        19 => panel_list(mut f, s, r, s.choices, mode)
-        15 => replacement_list(mut f, s, r)
-        _ => if !publishing(s) { panel_list(mut f, s, r, s.rows, mode) }
+    if body == .Explorer { f.tree_body = .Some(r) }
+    match body {
+        .Explorer | .Favorites => explorer_list(mut f, s, r, mode)
+        .Find => find_list(mut f, s, r)
+        .Organizations => draw_directory(mut f, s, r)
+        .Inbox => panel_list(mut f, s, r, s.inbox, mode)
+        .Settings => settings_list(mut f, s, r)
+        .Palette => panel_list(mut f, s, r, shell_choices(s), mode)
+        .Choices => panel_list(mut f, s, r, s.choices, mode)
+        .Replacements => replacement_list(mut f, s, r)
+        .Rows => if !publishing(s) { panel_list(mut f, s, r, s.rows, mode) }
+        .Trash | .Shortcuts => {}
     }
 }

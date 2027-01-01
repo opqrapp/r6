@@ -101,76 +101,16 @@ priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
 }
 
 priv fn panel_button(mut f: ShellFrame, hit: Hit, name: str, label: str, size: f64, enabled: bool = true) {
-    let r = hit.rect
-    let state = deskui.interaction(.{ enabled, inside: over_control(f, r), down: f.pointer.down })
-    let face = deskui.button_face(f.style, .Ghost, state, false)
-    draw_face(mut f, inset_box(r, 2.0), face)
-    symbol(mut f, r, name, size, view_tone(face.ink))
-    part(mut f, hit, label, BUTTON, false, enabled, .IconOnly)
+    let button = deskui.PanelButton<PanelCommand> {
+        command: panel_command(hit), icon: name.clone(), label: label.clone()
+        style: .Icon { size, inset: 2.0 }, enabled
+    }
+    draw_panel_button(mut f, hit.rect, button, |command| command)
 }
 
 priv fn can_restore_tool(s: Shell, mode: u64) -> bool {
     if s.dock.other.icons.contains(mode) { return s.dock.other.previous.is_some() }
     s.dock.main.previous.is_some()
-}
-
-priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
-    let y = r.y + (PANEL_HEADER_HEIGHT - PANEL_BUTTON_SIZE) * 0.5
-    let compact = mode == 1 && r.w < 192.0 && (can_restore_tool(s, mode) || s.catalog.organizationChoices.len() > 1)
-    let slot = if compact { 20.0 } else { PANEL_BUTTON_SIZE }
-    let end = r.x + r.w - PANEL_INSET - slot
-    let close = area(end, y, slot, PANEL_BUTTON_SIZE)
-    let tool = is_dock_tool(mode)
-    let hit = Hit { rect: close, op: .Sidebar, a: if tool { tool_arg(mode) } else { .CloseSidebar }, b: if tool { .HideTool } else { .ToggleTool } }
-    panel_button(mut f, hit, "xmark", if mode == 3 { "검색 닫기" } else { "패널 닫기" }, deskui.Icon.Close.side().to_f64())
-    let title = side_title(mode)
-    if tool {
-        if can_restore_tool(s, mode) {
-            end -= slot
-            let rect = area(end, y, slot, PANEL_BUTTON_SIZE)
-            panel_button(mut f, Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .RestoreTool }, "rectangle.split.1x2", "복원", 16.0)
-        }
-        if mode == TRASH_TOOL { end = trash_title_actions(mut f, s.trash, end, y) }
-        if mode == SHORTCUT_TOOL { end = shortcut_title_actions(mut f, s, r, end, y) }
-        if mode == 3 {
-            title = if (s.find.options.flags & 1) == 0 { "검색" } else { "찾기" }
-            if find_tools_height(s, r.w) == 0.0 {
-                end = find_toolbar(mut f, s, end, y, true)
-            } else if !s.find.history {
-                end -= 2.0 * PANEL_BUTTON_SIZE
-                find_arrows(mut f, s, end, y)
-            }
-        }
-        if mode == 4 {
-            let id = for row in s.organizations {
-                if row.op == .NewOrganization { break arg_value(row.a) }
-            } else { 0u64 }
-            end -= PANEL_BUTTON_SIZE
-            let add = area(end, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
-            let create = Hit { rect: add, op: .NewOrganization, a: value_arg(id) }
-            panel_button(mut f, create, "plus", "조직 만들기", deskui.Icon.Plus.side().to_f64(), id != 0 && !s.orgTree.pending)
-        }
-        if mode == 4 || (mode == 1 && explorer_library(s)) {
-            end -= slot
-            let rect = area(end, y, slot, PANEL_BUTTON_SIZE)
-            let refresh = if mode == 1 { Hit { rect, op: .Refresh, a: .Spaces } } else { Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .ShowTool } }
-            panel_button(mut f, refresh, "arrow.clockwise", "새로고침", deskui.Icon.Refresh.side().to_f64())
-        }
-        if mode == 1 && s.catalog.organizationChoices.len() > 1 {
-            end -= slot
-            organization_filter_button(mut f, s, area(end, y, slot, PANEL_BUTTON_SIZE))
-        }
-        if mode == 1 && explorer_library(s) && can_add_workspace(s) {
-            end -= slot
-            let add = area(end, y, slot, PANEL_BUTTON_SIZE)
-            panel_button(mut f, Hit { rect: add, op: .NewWorkspace }, "macwindow.badge.plus", "새 워크스페이스", 15.0)
-        }
-        let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, PANEL_BUTTON_SIZE)
-        part(mut f, Hit { rect, op: .DockTool, a: tool_arg(mode), b: .ShowTool }, title, BUTTON, true, true)
-    }
-    let x = r.x + PANEL_TEXT_X
-    let label = area(x, y, end - x - 4.0, PANEL_BUTTON_SIZE)
-    caption(mut f, label, title, PANEL_TITLE_SIZE, BROWSE_INK, true, false)
 }
 
 priv fn tool_minimum(mode: u64) -> f64 {
@@ -275,12 +215,10 @@ priv fn draw_stack(mut f: ShellFrame, s: Shell, stack: PlacedToolStack, bounds: 
     for i in 0..layout.len() {
         let mode = arg_value(layout[i].a)
         let rect = layout[i].rect
-        if mode == 1 { f.explorer = .Some(rect) }
+        if dock_tool(mode) == .Explorer { f.explorer = .Some(rect) }
         if mode == s.sidebar { f.side = .Some(rect) }
         f.group = 10 + mode
-        if mode == TRASH_TOOL { draw_trash_panel(mut f, s, rect) }
-        else if mode == SHORTCUT_TOOL { draw_shortcut_panel(mut f, s, rect) }
-        else { draw_sidebar(mut f, s, rect, mode) }
+        draw_sidebar(mut f, s, rect, mode)
         if i + 1 == layout.len() { continue }
         let grip = stack.grips[i]
         let y = grip.y

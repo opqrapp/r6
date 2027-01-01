@@ -1,0 +1,202 @@
+namespace outline
+
+// A reply owns the rows and the original click. Moving it into navigation
+// keeps the potentially large result set out of a second allocation.
+priv struct PanelReply {
+    result: PanelState
+    switching: bool
+    writing_org: bool
+    side: Option<PanelKind>
+    click: Option<SearchClick>
+    creating: bool
+    tree: bool
+}
+
+priv enum PanelReplyEffect {
+    Finish(bool)
+    Organization(PanelState)
+    OpenFile(str)
+    Navigate(PanelReply)
+    SearchFailed(str)
+    Transfer(PanelState)
+}
+
+priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
+    // Registration and download may each yield a pending reply. Keep the
+    // selection fixed until the operation finishes or reports an error.
+    let switching = app.switching
+    let tree = std.mem.replace(mut app.tree_request, false)
+    app.panel_pending = false
+    app.switching = false
+    let directory = app.requested_panel == .Some(.Organizations)
+    if directory && awaiting_revocation(app.shell) { return receive_revoke(mut app, ok, data) }
+    if directory && app.shell.orgTree.wizard.busy {
+        app.panel_owner = app.window
+        return wizard_reply(mut app, ok, data)
+    }
+    let writing_org = directory && app.shell.orgTree.pending
+    if !ok && writing_org {
+        organization_input_error(mut app.shell, data)
+        return false
+    }
+    let search = app.requested_panel == .Some(.Search)
+    let click = std.mem.replace(mut app.search_click, .None)
+    let creating = app.shell.field == .CreateWorkspace && app.requested_panel == .Some(.Workspace)
+    if !ok && creating {
+        app.shell.workspace_form.pending = false
+        app.shell.name_error = data.clone()
+        return false
+    }
+    if !ok {
+        app.shell.message = data.clone()
+        if tree { app.space_intent = .Idle; return false }
+        if search { fail_find_open(mut app, data); return false }
+        if app.requested_panel == .Some(.Publishing) {
+            app.shell.rows = [PanelRow { title: data.clone() }, PanelRow { title: "다시 읽기", op: .Refresh }]
+        } else if app.shell.sidebar == panel_code(.Organizations) && app.shell.catalog.account.is_empty() { app.shell.rows.clear() }
+        else { app.shell.rows = [PanelRow { title: data.clone() }] }
+        cache_tools(mut app.shell)
+        return false
+    }
+    let .Ok(result) = try std.json.decode<PanelState>(data) else {
+        if writing_org { organization_input_error(mut app.shell, "조직 목록을 다시 읽어 주세요.") }
+        return false
+    }
+    let msg = PanelReply { result, switching, writing_org, side: app.requested_panel, click, creating, tree }
+    deskui.dispatch_panel(mut app, move msg, update_panel_reply,
+        |mut host, move effect| run_panel_reply(mut host, move effect))
+}
+
+priv fn update_panel_reply(mut app: Editor, move reply: PanelReply) -> PanelReplyEffect {
+    let result: view PanelState = reply.result
+    if reply.side == .Some(.Publishing) && result.publication is .Some(context) {
+        let selection = publication_selection(app.shell)
+        app.shell.web_panel = .Some(PublicationView { selection, context: context.clone() })
+        app.shell.publication = PublicationIndicator { document: selection.document, active: context.active, confirmed: true }
+    }
+    app.panel_pending = result.pending
+    app.switching = reply.switching && result.pending
+    app.panel_owner = app.window
+    if reply.writing_org { return .Organization(move reply.result) }
+    if reply.side == .Some(.Search) && !result.searchFilePath.is_empty() {
+        return .OpenFile(move reply.result.searchFilePath)
+    }
+    if result.switched || (result.jump != 0 && !reply.tree && !reply.creating) {
+        return .Navigate(move reply)
+    }
+    if reply.side == .Some(.Search) && result.pending { app.search_click = move reply.click }
+    if reply.tree {
+        if result.pending { app.tree_request = true; return .Finish(true) }
+        app.space_intent = .Idle
+        app.shell.message = "워크스페이스를 열지 못했습니다."
+        if !result.rows.is_empty() {
+            let row: view PanelRow = result.rows[0]
+            app.shell.message = if row.detail.is_empty() { row.title.clone() } else { row.detail.clone() }
+        }
+        return .Finish(true)
+    }
+    if reply.creating {
+        app.shell.workspace_form.pending = result.pending
+        if result.pending { return .Finish(true) }
+        app.shell.name_error = "워크스페이스를 만들 수 없습니다."
+        if !result.rows.is_empty() && !result.rows[0].detail.is_empty() {
+            app.shell.name_error = result.rows[0].detail.clone()
+        }
+        return .Finish(true)
+    }
+    if result.transferredSpace != 0 { return .Transfer(move reply.result) }
+    if reply.side == .Some(.Search) && !result.pending && result.jump == 0 && !result.rows.is_empty() {
+        let row: view PanelRow = result.rows[0]
+        let reason = if row.detail.is_empty() { row.title.clone() } else { row.detail.clone() }
+        return .SearchFailed(reason)
+    }
+    install_panel_rows(mut app, move reply.result, reply.side)
+    .Finish(true)
+}
+
+priv fn install_panel_rows(mut app: Editor, move result: PanelState, side: Option<PanelKind>) {
+    app.shell.rows = move result.rows
+    cache_tools(mut app.shell)
+    if side == .Some(.Organizations) && !result.pending { install_directory(mut app) }
+    app.shell.offset = 0
+    if !result.pending { present_transfer_sheet(mut app.shell) }
+}
+
+priv fn complete_panel_transfer(mut app: Editor, result: PanelState) -> bool needs { Store } {
+    app.shell.sidebar = sidebar_tool(.Spaces)
+    transferred_items(mut app, result.transferredFrom, result.transferredSpace, result.transferred)
+    if !result.rows.is_empty() { app.shell.message = result.rows[0].title.clone() }
+    true
+}
+
+priv fn run_panel_reply(mut app: Editor, move effect: PanelReplyEffect) -> deskui.PanelStep<PanelReply> needs { Store } {
+    match effect {
+        .Finish(ok) => .Finish(ok)
+        .Organization(result) => .Finish(receive_organization_write(mut app, result))
+        .OpenFile(path) => .Finish(set_effect(mut app, .OpenFile, path))
+        .SearchFailed(reason) => { fail_find_open(mut app, reason); .Finish(false) }
+        .Transfer(result) => .Finish(complete_panel_transfer(mut app, result))
+        .Navigate(reply) => .Finish(navigate_panel_reply(mut app, move reply))
+    }
+}
+
+priv fn navigate_panel_reply(mut app: Editor, move reply: PanelReply) -> bool needs { Store } {
+    let search = reply.side == .Some(.Search)
+    let click = move reply.click
+    let result = move reply.result
+    if search && result.jump != 0 && route_find_tab(mut app, result, click) is .Some(routed) { return routed }
+    if search && result.pending { app.search_click = click.clone() }
+    if result.switched {
+        let editing = app.space_intent != .Idle
+        if !switch_workspace(mut app, result.jump, reply.creating || editing || result.openedFile != 0, search) { return false }
+        // Without a document jump, even a tabless switch must release the previous workspace.
+        if result.jump == 0 { collect_documents(mut app) }
+        if editing { return resume_space_action(mut app, result.activatedItem) }
+        if result.openedFile != 0 {
+            let opened = shell_action(mut app, .OpenDocument, value_arg(result.openedFile), .None)
+            if opened { refresh_open_search(mut app) }
+            return opened
+        }
+        if result.jump == 0 { app.navigation.jump = true; return true }
+    }
+    if result.jump != 0 {
+        let id = result.jump
+        if !load_panel_buffer(mut app, result) { return false }
+        if search {
+            if !commit_find_tab(mut app, id) { return false }
+        } else if result.pinJump {
+            if !preview_document(mut app, id, !app.opening_preview, true) { return false }
+        } else if app.opening_preview {
+            if !preview_document(mut app, id, false) { return false }
+            if app.keep_explorer_focus && app.window_target == u64.MAX { explorer_select(mut app.shell, id, 0) }
+        } else if !shell_command(mut app.shell, .OpenDocument, value_arg(id), .None) { return false }
+        if !search && !result.pinJump {
+            if result.switched { reveal_tree_item(mut app, id) }
+            if app.shell.dock.focus == sidebar_tool(.Search) && app.shell.sidebar == panel_code(.Workspace) {
+                app.shell.sidebar = sidebar_tool(.Search)
+            }
+            else if app.shell.sidebar != sidebar_tool(.Search) { app.shell.sidebar = sidebar_tool(.Spaces) }
+        }
+        if result.switched {
+            if search { refresh_inbox(mut app) }
+            else { refresh_open_search(mut app) }
+        }
+        app.navigation.jump = true
+        if (result.line != 0 || click.is_some()) && buffer_index(app, id) is .Some(i) {
+            restore_view(mut app, current_tab(app.shell))
+            if search { position_search_result(mut app.docs[i], result, click) }
+            else { select_find_hit(mut app.docs[i].input, result.line, result.start, result.length) }
+            app.reveal_pending = true
+        }
+        if search { remember_search_marks(mut app, id, result.searchMarks) }
+        collect_documents(mut app)
+        preferences(mut app, true)
+        if result.thread != 0 {
+            app.shell.sidebar = panel_code(.Comments)
+            return panel_action(mut app, .OpenThread, result.thread, "")
+        }
+    }
+    if result.transferredSpace != 0 { return complete_panel_transfer(mut app, result) }
+    install_panel_rows(mut app, move result, reply.side)
+    true
+}

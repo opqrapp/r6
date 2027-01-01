@@ -35,15 +35,10 @@ priv fn transfer_body(s: Shell, r: Box) -> Box {
 // warning and ordinary row heights don't divide the viewport evenly.
 priv fn transfer_limit(s: Shell, r: Box) -> u64 {
     if s.rows.len() <= 2 { return 0 }
-    let room = transfer_body(s, r).h
-    let first = s.rows.len() - 1
-    while first > 1 {
-        let h = transfer_row_height(s.theme.style, s.rows[first - 1])
-        if room < h { break }
-        first -= 1
-        room -= h
-    }
-    std.num.min(first - 1, s.rows.len() - 3)
+    let count = s.rows.len() - 2
+    let start = deskui.panel_page_begin(count, transfer_body(s, r).h,
+        |i| transfer_row_height(s.theme.style, s.rows[i + 1]))
+    std.num.min(start, count - 1)
 }
 
 // Layout is also used for hit testing, without a glyph-measurement service.
@@ -114,7 +109,7 @@ priv fn transfer_line(mut f: ShellFrame, row: PanelRow, r: Box) {
     let ink = if warning && f.style == .Figma { INK } else if warning { SECONDARY } else if choice && row.detail.is_empty() { ACCENT } else { INK }
     caption(mut f, text, transfer_label(row.title, text.w, size), size, ink, false, false)
     let name = if row.detail.is_empty() { row.title.clone() } else { "${row.title} · ${row.detail}" }
-    let hit = Hit { rect: r, op: row.op, a: row.a, b: row.b }
+    let hit = panel_row_hit(row, r)
     part(mut f, hit, name, if choice { BUTTON } else { LIST_ITEM }, false, choice && row.a != .None)
 }
 
@@ -130,9 +125,10 @@ priv fn transfer_footer(mut f: ShellFrame, row: PanelRow, r: Box) {
     let accept = control_plate(f.style, area(right + 6.0, y, r.x + r.w - right - 24.0, 32.0))
     let enabled = row.a != .None
     let title = transfer_label(row.title, accept.w, f.style.font_size().to_f64())
-    paint_button(mut f, accept, title, .Primary, false, enabled)
     f.group += 1
-    part(mut f, Hit { rect: accept, op: row.op, a: row.a, b: row.b }, row.title, BUTTON, false, enabled)
+    draw_action_button(mut f, accept, .{
+        command: .{ op: row.op, a: row.a, b: row.b }, title, label: row.title.clone(), kind: .Primary, enabled
+    })
 }
 
 priv fn draw_transfer_sheet(mut f: ShellFrame, s: Shell, rect: Box) {
@@ -147,15 +143,8 @@ priv fn draw_transfer_sheet(mut f: ShellFrame, s: Shell, rect: Box) {
     let limit = transfer_limit(s, rect)
     let start = std.num.min(s.offset, limit)
     let width = body.w - if limit > 0 { 16.0 } else { 0.0 }
-    let sizes = Vec.new<ui.Sizing>()
-    let room = body.h
-    for i in start + 1..s.rows.len() - 1 {
-        let h = transfer_row_height(s.theme.style, s.rows[i])
-        if h > room { break }
-        sizes.push(.Fixed(h.to_f32()))
-        room -= h
-    }
-    let cells = shell_cells(Box { w: width, ..body }, true, sizes)
+    let cells = variable_panel_cells(Box { w: width, ..body }, start, s.rows.len() - 2,
+        |i| transfer_row_height(s.theme.style, s.rows[i + 1]))
     for j in 0..cells.len() {
         let i = start + 1 + j
         f.group = 1000 + i

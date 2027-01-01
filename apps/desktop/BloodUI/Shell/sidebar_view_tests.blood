@@ -1,0 +1,28 @@
+namespace outline
+
+test "sidebar projects commands for each visible dock independently of the active tool" {
+    let s = shell_fixture()
+    s.organizations = [PanelRow { op: .NewOrganization, title: "조직 만들기", a: .Value(91) }]
+    s.orgTree.pending = true
+    let mode = sidebar_tool(.Organizations)
+    let buttons = dock_title_buttons(s, mode)
+    assert sidebar_view(mode).body == .Organizations && buttons.len() == 3
+    assert buttons[0].command.a == .Organizations && buttons[0].command.b == .HideTool
+    assert buttons[1].command.op == .NewOrganization && buttons[1].command.a == .Value(91) && !buttons[1].enabled
+    assert buttons[2].command.b == .ShowTool && buttons[2].enabled
+    let comment = dock_title_buttons(s, sidebar_tool(.Comments))
+    assert comment.len() == 1 && comment[0].command.a == .CloseSidebar
+    let row = PanelRow { title: "댓글", op: .Idle }
+    assert sidebar_card(.Figma, .Some(.Comments), row, .{ index: 0, count: 3, height: 64.0 }) == .Text
+    assert sidebar_card(.Figma, .Some(.Readers), row, .{ index: 0, height: 32.0 }) == .Heading
+}
+
+test "sidebar projects one inline draft without copying rows outside the viewport" {
+    let s = shell_fixture()
+    s.field = .NewCollection
+    let panel = area(0.0, 0.0, 190.0, 72.0)
+    let order = Vec.filled<ListedEntry>(5000, .{ index: 1, depth: 0, height: 32.0 })
+    let projected = explorer_view(s, .Figma, panel, sidebar_tool(.Spaces), order)
+    assert projected.leading_draft && projected.cells.len() == 2
+    assert projected.start == 0 && projected.end == 1 && !projected.replace
+}
