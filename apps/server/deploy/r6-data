@@ -156,20 +156,62 @@ def check_comments(db, minimum):
     return total
 
 
+def check_private_originals(db, folder):
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='private_tabs'").fetchone():
+        return
+    root = folder / "private-assets"
+    require(not root.is_symlink(), "개인 첨부 폴더가 링크입니다.")
+    # Skip legacy opaque snapshots and inline base64 without loading them into Python.
+    for workspace, author, tab, raw in db.execute("""SELECT workspace,author,id,data FROM private_tabs
+            WHERE instr(data,'@private-v1') > 0"""):
+        try:
+            archive = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        entries = archive.get("files") if isinstance(archive, dict) else None
+        if not isinstance(entries, list):
+            continue
+        scope = hashlib.sha256("\0".join((workspace, author, tab)).encode()).hexdigest()
+        target = root / scope
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("bytes") != "@private-v1":
+                continue
+            asset = entry.get("asset")
+            require(isinstance(asset, dict), "개인 첨부 메타데이터 누락")
+            name, size = asset.get("hash"), asset.get("size")
+            require(isinstance(name, str) and HASH.fullmatch(name) and type(size) is int
+                    and 0 <= size <= 64 << 20, "개인 첨부 해시 또는 크기 오류")
+            path = target / name
+            require(not target.is_symlink() and not path.is_symlink() and path.is_file()
+                    and path.stat().st_size == size, "개인 첨부 원본 누락 또는 크기 오류")
+
+
+def asset_bytes(folder):
+    require(not folder.is_symlink(), "원본 경로가 링크입니다.")
+    total = 0
+    if folder.exists():
+        for item in folder.iterdir():
+            require(item.is_file() and not item.is_symlink(), "원본 파일 오류")
+            total += item.stat().st_size
+            if not item.name.startswith(".upload-"):
+                require(HASH.fullmatch(item.name) and digest(item) == item.name, "원본 해시 오류")
+    return total
+
+
 def check_space(folder, *, published, sharing=None, minimum_comments=0, restoring=False):
-    total = count = 0
+    count = 0
     grants = [] if sharing is None else sharing.execute(
         "SELECT id,document FROM grants WHERE workspace_id=?", (folder.name,)).fetchall()
     published = published or bool(grants)
     require(not folder.is_symlink(), "공간이 링크입니다.")
     assets = folder / "assets"
-    if assets.exists():
-        require(not assets.is_symlink(), "원본 경로가 링크입니다.")
-        for item in assets.iterdir():
-            require(item.is_file() and not item.is_symlink(), "원본 파일 오류")
-            total += item.stat().st_size
-            if not item.name.startswith(".upload-"):
-                require(HASH.fullmatch(item.name) and digest(item) == item.name, "원본 해시 오류")
+    total = asset_bytes(assets)
+    private = folder / "private-assets"
+    require(not private.is_symlink(), "개인 첨부 경로가 링크입니다.")
+    if private.exists():
+        for scope in private.iterdir():
+            require(HASH.fullmatch(scope.name) and scope.is_dir(), "개인 첨부 범위 오류")
+            total += asset_bytes(scope)
     db_path = folder / "workspace.sqlite"
     if not published and not db_path.exists():
         require(not minimum_comments, "댓글 이력 누락")
@@ -189,6 +231,7 @@ def check_space(folder, *, published, sharing=None, minimum_comments=0, restorin
             count += 1
         require(not published or count, "최초 게시가 완료되지 않았습니다.")
         total += check_comments(db, minimum_comments)
+        check_private_originals(db, folder)
         for name, size in db.execute("SELECT hash,size FROM assets"):
             require(HASH.fullmatch(name) and (assets / name).stat().st_size == size, "원본 누락 또는 크기 오류")
         rows, = db.execute("SELECT count(*) FROM rows").fetchone()

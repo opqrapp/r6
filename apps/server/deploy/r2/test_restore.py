@@ -94,6 +94,23 @@ class Recovery(unittest.TestCase):
             self.recover(checkpoint=checkpoint)
         self.assertEqual(list(self.root.iterdir()), [self.v2])
 
+    def test_private_reference_never_uses_matching_shared_or_other_scope_bytes(self):
+        scope = hashlib.sha256(f"{ALIAS}\0{USER}\0{DOC}".encode()).hexdigest()
+        entry = {"bytes": "@private-v1", "asset": {"hash": ASSET, "size": 5}}
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("CREATE TABLE private_tabs(workspace,author,id,data)")
+            db.execute("INSERT INTO private_tabs VALUES(?,?,?,?)",
+                       (ALIAS, USER, DOC, json.dumps({"files": [entry]}).encode()))
+        key = f"{PREFIX}/private-assets/{SPACE}/{scope}/{ASSET}"
+        self.s3.objects[key.replace(scope, ASSET)] = b"asset"
+        self.rejected()
+        self.s3.objects[key] = b"wrong"
+        self.rejected()
+        self.s3.objects[key] = b"asset"
+        self.assertEqual(self.recover(), (3, 3))
+        path = self.target / "v2" / SPACE / "private-assets" / scope / ASSET
+        self.assertEqual(path.read_bytes(), b"asset")
+
     def test_published_absent_and_empty(self):
         self.assertEqual(self.index, {"channel": "beta", "workspaces": {SPACE: 1, NEW: 0, EMPTY: 0}})
         self.assertFalse((self.v2 / NEW).exists())

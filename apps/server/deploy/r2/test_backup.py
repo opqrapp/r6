@@ -88,6 +88,29 @@ class Backup(unittest.TestCase):
                 backup.run(self.args)
         self.assertEqual(self.s3.puts.count(self.index), 1)
 
+    def test_private_manifest_requires_its_own_original_before_publish(self):
+        self.prepare()
+        scope = digest(f"{SECOND}\0{FIRST}\0{SECOND}".encode())
+        path = self.space.parent / "private-assets" / scope / self.asset.name
+        entry = {"bytes": "@private-v1", "asset": {"hash": self.asset.name, "size": 7}}
+        with closing(sqlite3.connect(self.space)) as db, db:
+            db.execute("CREATE TABLE private_tabs(workspace,author,id,data)")
+            db.execute("INSERT INTO private_tabs VALUES(?,?,?,?)",
+                       (SECOND, FIRST, SECOND, json.dumps({"files": [entry]}).encode()))
+        with patch.object(backup, "sync", return_value=9):
+            with self.assertRaises(ValueError):
+                backup.run(self.args)
+            self.assertNotIn(self.index, self.s3.objects)
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"example")
+            backup.run(self.args)
+            self.assertEqual(self.s3.puts[-2:], [
+                f"{self.prefix}/private-assets/{FIRST}/{scope}/{path.name}", self.index])
+            path.write_bytes(b"short")
+            with self.assertRaises(ValueError):
+                backup.run(self.args)
+        self.assertEqual(self.s3.puts.count(self.index), 1)
+
     def test_preserve_last_checkpoint_when_an_original_or_workspace_disappears(self):
         self.prepare()
         with patch.object(backup, "sync", return_value=9):
