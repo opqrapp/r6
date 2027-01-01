@@ -23,10 +23,12 @@ priv fn control_help(s: Shell, p: Part) -> str {
 priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     let entry = !app.ready || app.locked
     if !entry && app.shell.menu.mode != .Idle { return track_pane_menu(mut app, x, y, down) }
+    let old_x = app.shell.pointer.x
+    let old_y = app.shell.pointer.y
     // Hover-only actions must participate in the very first hit test.
     app.shell.pointer.x = x
     app.shell.pointer.y = y
-    let revealed = !entry && reveal_track(mut app, x, y, down)
+    let scrollbar_changed = !entry && (reveal_track(mut app, x, y, down) || page_hover_changed(app, old_x, old_y, x, y))
     let target: Option<Hit> = .None
     let help = ""
     if entry {
@@ -34,9 +36,15 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
         target = shell_hit(frame, x, y)
     } else if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != 0 || (overlay_mode(app.shell) || editing_shortcut(app.shell) || !within(displayed_input(app), x, y))) {
         let frame = shell_frame(app.shell, app.width, app.height)
+        scrollbar_changed = track_side_scrollbars(mut app, frame, old_x, old_y, down) || scrollbar_changed
         let pick = shell_pick(frame, x, y)
         target = pick.hit
         if pick.part is .Some(i) { help = control_help(app.shell, frame.parts[i]) }
+    } else if scrollbars_shown(app) && old_x >= 0.0 && old_y >= 0.0 &&
+              (x < 0.0 || y < 0.0 || !within(displayed_input(app), old_x, old_y)) {
+        // Crossing directly from a panel to text or leaving the window skips shell picking.
+        let frame = shell_frame(app.shell, app.width, app.height)
+        scrollbar_changed = track_side_scrollbars(mut app, frame, old_x, old_y, down) || scrollbar_changed
     }
     if !entry && format_hit(app, x, y) is .Some(p) {
         target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
@@ -51,7 +59,7 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
                   hit.rect.x != old.rect.x || hit.rect.y != old.rect.y ||
                   hit.rect.w != old.rect.w || hit.rect.h != old.rect.h
     }
-    if !changed && help == app.shell.pointer.help { return revealed }
+    if !changed && help == app.shell.pointer.help { return scrollbar_changed }
     app.shell.pointer = ControlPointer { x, y, down, help, target }
     true
 }

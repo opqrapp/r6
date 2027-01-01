@@ -134,6 +134,12 @@ priv fn rule_action(mut f: ShellFrame, hit: Hit, label: str) {
     part(mut f, hit, label, BUTTON, false, true)
 }
 
+// Both wheel bounds and the indicator include unsaved edits and the draft row.
+priv fn replacement_row_count(s: Shell) -> u64 {
+    let n = s.rule_draft.rules.len()
+    n + flag(s.field == .EditReplacement && s.target == n)
+}
+
 priv fn replacement_list(mut f: ShellFrame, s: Shell, r: Box) {
     detail_header(mut f, r, "입력 치환")
     let x = r.x + 16.0
@@ -153,15 +159,15 @@ priv fn replacement_list(mut f: ShellFrame, s: Shell, r: Box) {
     caption(mut f, area(x + 186.0, y + 68.0, 68.0, 20.0), "결과", size, INK, true, false)
     caption(mut f, area(x + 271.0, y + 68.0, 63.0, 20.0), "사용", size, INK, true, false)
     let n = s.rule_draft.rules.len()
-    let adding = s.field == .EditReplacement && s.target == n
-    let total = n + flag(adding)
-    let count = std.num.min(total, std.f64.floor((r.h - 224.0) / 32.0).to_u64())
+    let total = replacement_row_count(s)
+    let body = area(r.x, y + 92.0, r.w, r.h - 224.0)
+    let count = std.num.min(total, std.f64.floor(body.h / 32.0).to_u64())
     let start = std.num.min(s.offset, total - count)
     if s.field == .EditReplacement {
         if s.target < start { start = s.target }
         if s.target >= start + count { start = s.target + 1 - count }
     }
-    let cells = shell_rows(area(x, y + 92.0, r.w, r.h - 224.0), count, 32.0)
+    let cells = shell_rows(body, count, 32.0)
     for i in start..start + count {
         let line = cells[i - start].y
         let edit = s.field == .EditReplacement && s.target == i
@@ -181,6 +187,7 @@ priv fn replacement_list(mut f: ShellFrame, s: Shell, r: Box) {
             rule_check(mut f, area(x + 272.0, line, 22.0, 26.0), "$from 사용", s.rule_draft.rules[i].enabled, .ToggleRule, i)
         }
     }
+    side_scrollbar(mut f, body, total, count, start)
     let bottom = r.y + r.h - 44.0
     rule_action(mut f, Hit { rect: area(x - 5.0, bottom, 88.0, 30.0), op: .Setting, a: .AddRule }, "규칙 추가")
     rule_action(mut f, Hit { rect: area(x + 83.0, bottom, 118.0, 30.0), op: .Setting, a: .ResetRules }, "기본 규칙 복원")

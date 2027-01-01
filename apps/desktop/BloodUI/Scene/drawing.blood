@@ -137,8 +137,10 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
     }
     // Page draws are relative to origin, which is bounds.x wherever a scrollbar shows.
     let page = area(0.0, bounds.y, bounds.w, bounds.h)
-    if show_scroll && !field && thumb_rect(page, height + scroll_top, scroll + scroll_top) is .Some(rect) {
-        out.push(Draw { rect, radius: 2.0, color: MUTED })
+    if !field && thumb_rect(page, height + scroll_top, scroll + scroll_top) is .Some(rect) {
+        // Stable viewport identity, independent of the scroll offset or text runs.
+        let key = ui.Id.root().child("page").index(bounds.x.to_u64()).index(bounds.y.to_u64())
+        out.push(scrollbar_draw(rect, show_scroll, key.bits))
     }
     for j in begin..out.len() {
         out[j].rect.x += origin

@@ -49,12 +49,12 @@ priv fn drag_shortcut_thumb(mut app: Editor, grab: f64, y: f64) -> bool needs { 
     let body = shortcut_body(app)
     let lines = shortcut_lines(app.shell)
     let limit = shortcut_begin(lines, body, lines.len())
-    let .Some(thumb) = side_thumb(body, lines.len(), lines.len() - limit, 0) else {
+    let .Some(thumb) = deskui.scrollbar_thumb(body.h, (lines.len() - limit).to_f64(), lines.len().to_f64(), 0.0) else {
         app.grip = .None
         return true
     }
     assert limit > 0 && thumb.h < body.h
-    let fraction = std.f64.clamp((y - grab * thumb.h - body.y) / (body.h - thumb.h), 0.0, 1.0)
+    let fraction = thumb.drag_fraction(body.h, y - body.y, grab)
     let before = app.shell.key_panel.offset
     app.shell.key_panel.offset = std.f64.round(fraction * limit.to_f64()).to_u64()
     finish_shortcut_scroll(mut app, before)

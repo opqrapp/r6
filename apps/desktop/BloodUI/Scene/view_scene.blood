@@ -26,6 +26,7 @@ priv struct DesktopContent {
 // disappears. Only repeated instances of the same label share an ordinal.
 priv fn widget_scope(widget: ViewWidget) -> str {
     match widget {
+        .Scrollbar => "scrollbar"
         .Button => "button"
         .Select => "select"
         .Radio => "radio"
@@ -60,6 +61,7 @@ priv fn prepare_content(s: Shell, move commands: Vec<Draw>, move parts: Vec<Part
         // Updating the choice must not reset the trigger's release spring.
         if !(cmd.widget is .Select) { name = name.child(cmd.text) }
         if cmd.control is .Some((stop, _)) { name = name.index(stop.group) }
+        if cmd.widget is .Scrollbar { group } { name = name.index(group) }
         if cmd.widget is .Popover { group } { name = name.index(group) }
         if cmd.widget is .Indicator { group } { name = name.index(group) }
         let n = counts.lookup(name.bits) ?? 0

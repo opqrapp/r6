@@ -24,17 +24,13 @@ priv fn scrollbars_shown(app: Editor) -> bool {
 
 // Drawing, hovering and dragging share this geometry.
 priv fn thumb_rect(bounds: Box, height: f64, scroll: f64) -> Option<Box> {
-    if bounds.h <= 0.0 || height <= bounds.h { return .None }
-    let h = std.f64.max(24.0, bounds.h * bounds.h / height)
-    if h >= bounds.h { return .None }
-    let y = bounds.y + (bounds.h - h) * scroll / (height - bounds.h)
-    .Some(area(bounds.x + bounds.w - 7.0, y, 4.0, h))
+    scrollbar_slot(bounds, bounds.h, height, scroll)
 }
 
-// The inverse of thumb_rect, clamped at the top. The track end asks for THUMB_END.
-priv fn thumb_offset(bounds: Box, height: f64, top: f64) -> f64 {
-    let .Some(thumb) = thumb_rect(bounds, height, 0.0) else { return 0.0 }
-    let fraction = std.f64.clamp((top - bounds.y) / (bounds.h - thumb.h), 0.0, 1.0)
+// Only the editor knows how to extend an incompletely measured page.
+priv fn thumb_offset(bounds: Box, height: f64, y: f64, grip: f64) -> f64 {
+    let .Some(thumb) = deskui.scrollbar_thumb(bounds.h, bounds.h, height, 0.0) else { return 0.0 }
+    let fraction = thumb.drag_fraction(bounds.h, y - bounds.y, grip)
     if fraction == 1.0 { return THUMB_END }
     fraction * (height - bounds.h)
 }
@@ -91,14 +87,13 @@ priv fn preview_rect(app: Editor) -> Option<Box> {
 @derive(Copy, Eq)
 priv enum StripSpan { Thumb, Track }
 
-// The 4pt bar has a 12pt hit zone, clipped to its own viewport. page_thumbs
+// The variable-width bar has a fixed hit zone, clipped to its own viewport. page_thumbs
 // appends the find preview last so the frontmost visible thumb wins.
 priv fn pick_page_thumb(pages: Vec<PageThumb>, x: f64, y: f64, span: StripSpan) -> Option<PageThumb> {
     let zones = Vec.with_capacity<Box>(pages.len())
     for t in pages {
         let rows = match span { .Thumb => t.rect, .Track => t.bounds }
-        let zone = area(t.bounds.x + t.bounds.w - 12.0, rows.y, 12.0, rows.h)
-        zones.push(widget_clip(zone, .Some(t.bounds)))
+        zones.push(scrollbar_strip(t.bounds, rows))
     }
     let i = view_pick_index(zones, x, y)?
     .Some(pages[i].clone())
@@ -143,10 +138,7 @@ priv fn reveal_track(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
 priv fn grab_thumb(mut app: Editor, e: Event) -> bool {
     if e.op != .MouseDown { return false }
     let .Some(t) = thumb_target(app, e.x, e.y) else { return false }
-    assert t.rect.h > 0.0
-    // View picks f32 points. Clamp rounding at the original f64 edges before
-    // retaining the grip fraction across layout extensions.
-    let grab = std.f64.clamp((e.y - t.rect.y) / t.rect.h, 0.0, 1.0)
+    let grab = scrollbar_press(t.rect, e.y)
     app.grip = .Some(Hit { rect: area(0.0, grab, 0.0, 0.0), op: t.op, a: value_arg(t.tab), b: value_arg(t.document) })
     true
 }
@@ -158,18 +150,11 @@ priv fn grabbed_thumb(app: Editor, g: Hit) -> Option<PageThumb> {
     .None
 }
 
-// The thumb top that keeps the grabbed fraction under the pointer at this height.
-priv fn grip_top(bounds: Box, height: f64, y: f64, grip: f64) -> f64 {
-    assert grip >= 0.0 && grip <= 1.0
-    let .Some(thumb) = thumb_rect(bounds, height, 0.0) else { return y }
-    y - grip * thumb.h
-}
-
 // Scroll the grabbed page with the wheel's helpers. Returns its new height.
-priv fn move_thumb(mut app: Editor, t: PageThumb, top: f64) -> f64 needs { GlyphMeasure } {
+priv fn move_thumb(mut app: Editor, t: PageThumb, y: f64, grip: f64) -> f64 needs { GlyphMeasure } {
     if t.op == .BodyThumb {
         let end = page_end(app.docs[app.active])
-        let offset = thumb_offset(t.bounds, scroll_height(app.layout, app.bounds.h, end), top)
+        let offset = thumb_offset(t.bounds, scroll_height(app.layout, app.bounds.h, end), y, grip)
         set_scroll(mut app, offset)
         return scroll_height(app.layout, app.bounds.h, end)
     }
@@ -179,12 +164,12 @@ priv fn move_thumb(mut app: Editor, t: PageThumb, top: f64) -> f64 needs { Glyph
         let inset = sheet_scroll_top(app.shell, app.others[j])
         let end = page_end(app.docs[app.others[j].index])
         let height = scroll_height(app.others[j].layout, app.others[j].bounds.h, end)
-        let offset = thumb_offset(t.bounds, height + inset, top) - inset
+        let offset = thumb_offset(t.bounds, height + inset, y, grip) - inset
         let delta = app.others[j].scroll - offset
         scroll_inactive(mut app, j, delta)
         return scroll_height(app.others[j].layout, app.others[j].bounds.h, end) + inset
     }
-    let delta = if app.shell.find.peek is .Some(p) { p.scroll - thumb_offset(t.bounds, p.layout.height, top) }
+    let delta = if app.shell.find.peek is .Some(p) { p.scroll - thumb_offset(t.bounds, p.layout.height, y, grip) }
                 else { 0.0 }
     let _ = scroll_preview(mut app.shell.find, t.bounds.h, delta)
     t.height
@@ -196,21 +181,20 @@ priv fn drag_thumb(mut app: Editor, g: Hit, e: Event) -> bool needs { GlyphMeasu
         return true
     }
     let grip = g.rect.y
-    let top = grip_top(t.bounds, t.height, e.y, grip)
     let previous = t.height
-    let height = move_thumb(mut app, t, top)
+    let height = move_thumb(mut app, t, e.y, grip)
     // Extending a progressive layout resizes the track and the thumb, so map the
     // pointer again with each new height until it settles, at most three times.
     let tries = 0u64
     while height != previous && tries < 3 {
         previous = height
-        height = move_thumb(mut app, t, grip_top(t.bounds, previous, e.y, grip))
+        height = move_thumb(mut app, t, e.y, grip)
         tries += 1
     }
     // Still unsettled: measure the rest of this page once, then map with its final height.
     if height != previous {
-        let last = move_thumb(mut app, t, THUMB_END)
-        let settled = move_thumb(mut app, t, grip_top(t.bounds, last, e.y, grip))
+        let last = move_thumb(mut app, t, THUMB_END, 0.0)
+        let settled = move_thumb(mut app, t, e.y, grip)
         assert settled == last
     }
     app.scroll_ticks = 2
@@ -236,8 +220,13 @@ priv fn thumb_drag_event(mut app: Editor, e: Event) -> Option<bool> needs { Glyp
 }
 
 priv fn thumb_kept(app: Editor, x: f64, y: f64) -> bool {
-    if app.grip is .Some(g) && thumb_grip(g) { return grabbed_thumb(app, g).is_some() }
-    strip_page(app, x, y, .Track).is_some()
+    if app.grip is .Some(g) && thumb_grip(g) {
+        return g.op == .ShortcutThumb || grabbed_thumb(app, g).is_some()
+    }
+    if x < 0.0 || y < 0.0 { return false }
+    if strip_page(app, x, y, .Track).is_some() { return true }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    side_track_at(frame, x, y).is_some()
 }
 
 // Each poll ages the transient scrollbars. A grabbed thumb, or a track under

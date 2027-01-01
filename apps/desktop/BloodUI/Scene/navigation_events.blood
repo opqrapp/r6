@@ -69,6 +69,13 @@ priv fn dispatch_resolving(mut app: Editor, e: Event, text: str,
     app.navigation.replay = false
     app.navigation.jump = false
     if observe && !focus { navigation_departure(mut app) }
+    // Menus and panels may consume the wheel before it reaches the page.
+    // Momentum during a grab must not change its tracked pointer.
+    if e.op == .Scroll && app.grip.is_none() {
+        app.scroll_ticks = 2
+        app.shell.pointer.x = e.x
+        app.shell.pointer.y = e.b.to_f64()
+    }
     let ok = dispatch_input(mut app, e, text, mut shortcut)
     if app.navigation.replay { return ok }
     let changed = org != app.shell.catalog.activeOrganization

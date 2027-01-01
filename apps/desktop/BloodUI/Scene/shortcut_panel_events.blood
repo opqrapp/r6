@@ -54,9 +54,9 @@ priv fn finish_shortcut_click(mut app: Editor, e: Event) -> bool needs { Store, 
 
 priv fn grab_shortcut_thumb(mut app: Editor, hit: Hit, e: Event) -> bool {
     if e.op != .MouseDown || hit.op != .ShortcutThumb { return false }
-    assert hit.rect.h > 0.0
+    if !scrollbars_shown(app) { return false }
     app.shell.held = .None
-    let grab = std.f64.clamp((e.y - hit.rect.y) / hit.rect.h, 0.0, 1.0)
+    let grab = scrollbar_press(hit.rect, e.y)
     app.grip = .Some(Hit { rect: area(0.0, grab, 0.0, 0.0), op: .ShortcutThumb })
     true
 }
@@ -88,8 +88,6 @@ priv fn shortcut_panel_pointer(mut app: Editor, e: Event) -> Option<bool> needs 
     }
     if e.op == .Scroll {
         if popup { return .Some(true) }
-        app.shell.pointer.x = e.x
-        app.shell.pointer.y = y
         return .Some(shortcut_panel_scroll(mut app, e.y))
     }
     if app.shell.field == .FilterShortcuts && inside(app, e.x, y) { return .None }

@@ -1,0 +1,56 @@
+namespace outline
+
+priv fn check_modal_scrollbar(mut app: Editor) needs { Store, GlyphMeasure, std.test.Asserts } {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let assert .Some(panel) = frame.side
+    assert frame.scrollbars.len() == 1
+    let bar = frame.scrollbars[0]
+    assert bar.track.x + bar.track.w == panel.x + panel.w
+    assert bar.track.y > panel.y && bar.track.y + bar.track.h < panel.y + panel.h
+    assert bar.thumb.y == bar.track.y && bar.thumb.h < bar.track.h
+    assert frame.draws[bar.draw].widget is .Scrollbar { state: .Hidden }
+    let x = bar.track.x + bar.track.w - 4.0
+    let y = bar.track.y + 8.0
+    assert track_controls(mut app, x, y, false)
+    let _ = present_scrollbars(mut frame, app)
+    assert frame.draws[bar.draw].widget is .Scrollbar { state: .Expanded }
+    let _ = track_controls(mut app, -1.0, -1.0, false)
+    for _ in 0..2 { let _ = tick_scrollbars(mut app, poll_at(x, y)) }
+    assert !scrollbars_shown(app)
+    let wheel = Event { op: .Scroll, a: 0, b: y.to_u64(), c: 0, d: 0, x, y: -16.0 }
+    assert dispatch(mut app, wheel, "") && scrollbars_shown(app)
+    let moved = shell_frame(app.shell, app.width, app.height)
+    assert app.shell.offset == 1 && moved.scrollbars.len() == 1
+    assert moved.scrollbars[0].thumb.y > bar.thumb.y && app.grip.is_none()
+}
+
+test "palette scrollbar follows wheel movement without taking a command row click" {
+    provide { Store, GlyphMeasure } {
+        let app = window_editor()
+        assert shell_command(mut app.shell, .Palette, .None, .None)
+        reflow(mut app)
+        check_modal_scrollbar(mut app)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let track = frame.scrollbars[0].track
+        let assert .Some(row) = shell_hit(frame, track.x + 1.0, track.y + 8.0)
+        assert row.op == .Submit && row.a == .Value(2)
+    }
+}
+
+test "replacement scrollbar fits between the headings and footer and follows the visible rules" {
+    provide { Store, GlyphMeasure } {
+        let app = window_editor()
+        app.height = 480.0
+        assert shell_command(mut app.shell, .Setting, .EditReplacements, .None)
+        assert shell_frame(app.shell, app.width, app.height).scrollbars.is_empty()
+        app.shell.rule_draft.rules.push(ReplacementRule { from: "!!", to: "‼" })
+        reflow(mut app)
+        check_modal_scrollbar(mut app)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(panel) = frame.side
+        let track = frame.scrollbars[0].track
+        assert track.y == panel.y + 142.0 && track.h == 160.0
+        let assert .Some(row) = shell_hit(frame, panel.x + 200.0, track.y + 8.0)
+        assert row.op == .Setting && row.a == .EditRuleOutput && row.b == .Value(1)
+    }
+}

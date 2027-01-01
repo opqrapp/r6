@@ -26,7 +26,7 @@ priv fn poll_at(x: f64, y: f64) -> Event {
 priv fn drawn_thumb(app: Editor, bounds: Box) -> Option<Box> {
     for draw in scene_commands(app) {
         let r = draw.rect
-        if draw.color == MUTED && draw.size == 0.0 && r.w == 4.0 && r.x == bounds.x + bounds.w - 7.0 {
+        if draw.widget is .Scrollbar { state } && state != .Hidden && draw.clip == .Some(bounds) {
             return .Some(r)
         }
     }

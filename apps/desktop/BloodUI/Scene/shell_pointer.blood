@@ -123,10 +123,6 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
     let frame = shell_frame(app.shell, app.width, app.height)
     if e.op == .Scroll {
         app.hover = .None
-        app.scroll_ticks = 2
-        // Wheel events skip native hover tracking, so the thumb's hover keys off this point.
-        app.shell.pointer.x = e.x
-        app.shell.pointer.y = e.b.to_f64()
         for strip in frame.strips {
             if within(strip.rect, e.x, e.b.to_f64()) {
                 return .Some(scroll_tabs(mut app.shell, strip, e.y, e.arg))

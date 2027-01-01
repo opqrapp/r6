@@ -1,0 +1,52 @@
+namespace outline
+
+// A list indicator never replaces its underlying row as the pointer target.
+// Menus and nested popovers are appended after the surfaces below them.
+priv fn side_track_at(frame: ShellFrame, x: f64, y: f64) -> Option<SideBarTrack> {
+    let i = frame.scrollbars.len()
+    while i > 0 {
+        i -= 1
+        let bar = frame.scrollbars[i]
+        if !within(bar.track, x, y) { continue }
+        assert bar.draw < frame.draws.len()
+        for j in bar.draw + 1..frame.draws.len() {
+            let draw: view Draw = frame.draws[j]
+            if draw.widget is .Popover { group } {
+                let lift = popover_offset(frame.popovers, group, draw.rect)
+                if within(draw.rect, x, y - lift) { return .None }
+            }
+        }
+        return .Some(bar)
+    }
+    .None
+}
+
+priv fn hovered_side_thumb(bar: Option<SideBarTrack>, x: f64, y: f64) -> Option<u64> {
+    if bar is .Some(b) && within(b.track, x, y) && y >= b.thumb.y && y < b.thumb.y + b.thumb.h { return .Some(b.draw) }
+    .None
+}
+
+priv fn track_side_scrollbars(mut app: Editor, frame: ShellFrame, old_x: f64, old_y: f64, down: bool) -> bool {
+    if frame.scrollbars.is_empty() { return false }
+    let x = app.shell.pointer.x
+    let y = app.shell.pointer.y
+    let current = side_track_at(frame, x, y)
+    if !scrollbars_shown(app) {
+        if down || current.is_none() { return false }
+        app.scroll_ticks = 2
+        return true
+    }
+    let previous = side_track_at(frame, old_x, old_y)
+    hovered_side_thumb(previous, old_x, old_y) != hovered_side_thumb(current, x, y)
+}
+
+// Only invalidate presentation here. The actual pick still checks blockers
+// and drag ownership, including the preview above an inactive sheet.
+priv fn page_hover_changed(app: Editor, old_x: f64, old_y: f64, x: f64, y: f64) -> bool {
+    if !scrollbars_shown(app) || !thumbs_allowed(app) { return false }
+    for t in page_thumbs(app, preview_rect(app)) {
+        let zone = scrollbar_strip(t.bounds, t.rect)
+        if within(zone, old_x, old_y) != within(zone, x, y) { return true }
+    }
+    false
+}
