@@ -154,6 +154,7 @@ priv fn format_hit(app: Editor, x: f64, y: f64) -> Option<Part> {
 }
 
 priv fn editor_controls(app: Editor) -> Option<ShellFrame> {
+    if app.shell.space_share.is_some() { return .None }
     if format_bar(app) is .Some(bar) { return .Some(format_frame(app, bar)) }
     page_frame(app)
 }

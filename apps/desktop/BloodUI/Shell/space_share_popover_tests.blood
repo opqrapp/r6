@@ -1,0 +1,80 @@
+namespace outline
+
+test "space sharing stays beside either tree and within a short window" {
+    let left = area(10.0, 96.0, 240.0, 28.0)
+    let right = area(810.0, 96.0, 240.0, 28.0)
+    let a = space_share_bounds(left, 1060.0, 620.0, 300.0)
+    let b = space_share_bounds(right, 1060.0, 620.0, 300.0)
+    assert a.x > left.x + left.w && b.x + b.w < right.x && a.y == b.y
+    let small = space_share_bounds(right, 490.0, 300.0, 900.0)
+    assert small.x > 0.0 && small.x + small.w < 490.0
+    assert small.y >= TITLE_BAR_HEIGHT && small.y + small.h < 300.0
+    let s = tree_shell_fixture()
+    let f = shell_frame(s, 1100.0, 700.0)
+    for id in [11u64, 12u64] {
+        let rect = tree_row(f, .SpaceHeader, id)
+        assert space_share_anchor(s, 1100.0, 700.0, id) == rect
+    }
+}
+
+test "long workspace audiences scroll independently and hit the last action without clicking through" {
+    provide { GlyphMeasure } {
+        let s = tree_shell_fixture()
+        let sheet = SpaceSharePopover { space: 12, anchor: area(260.0, 100.0, 22.0, 22.0), selection: publication_selection(s) }
+        for i in 0..160 {
+            sheet.rows.push(PanelRow { title: "long.user.name.in.the.exhibition.department.$i@example.test", detail: "보기",
+                                       op: .InspectGrant, a: value_arg(i + 1) })
+        }
+        sheet.rows.push(PanelRow { title: "＋ 조직 추가", op: .ChooseGrant, a: .Value(888) })
+        s.space_share = .Some(move sheet)
+        prepare_space_share_rows(mut s)
+        let first = shell_frame(s, 490.0, 300.0)
+        assert first.panel_limits[0] > 0
+        let item = tree_row(first, .InspectGrant, 1)
+        assert item.h >= 46.0
+        let previous = s.offset
+        for _ in 0..6 { scroll_space_share(mut s, first.panel_limits[0], -900.0) }
+        let last = shell_frame(s, 490.0, 300.0)
+        let .Some(box) = last.side else { assert false; return }
+        let add = tree_row(last, .ChooseGrant, 888)
+        let .Some(hit) = shell_hit(last, add.x + 10.0, add.y + 10.0) else { assert false; return }
+        assert hit.op == .ChooseGrant && hit.a == .Value(888)
+        assert s.offset == previous && shell_hit(last, 2.0, 120.0).is_none()
+        for p in last.parts {
+            assert p.group == SPACE_SHARE_GROUP && p.x >= box.x && p.x + p.w <= box.x + box.w
+            assert p.y >= box.y && p.y + p.h <= box.y + box.h
+        }
+        s.field = .WorkspaceWrite
+        s.prompt = "이메일로 추가 · 편집"
+        let input = shell_frame(s, 490.0, 300.0)
+        let .Some(field) = input.field else { assert false; return }
+        let confirm = tree_row(input, .Submit, 0)
+        assert field.y + field.h < confirm.y && !has_prompt_bar(s)
+    }
+}
+
+test "workspace popover releases only inside the same control and keeps its input above the surface" {
+    provide { Store, GlyphMeasure } {
+        let app = space_share_fixture()
+        let anchor = area(12.0, 50.0, 220.0, 28.0)
+        app.shell.space_share = .Some(SpaceSharePopover {
+            space: 12, anchor, selection: publication_selection(app.shell),
+            rows: [PanelRow { title: "이메일로 추가 · 편집", op: .WorkspaceWrite, a: .Value(2) }]
+        })
+        reflow(mut app)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let row = tree_row(frame, .WorkspaceWrite, 2)
+        assert dispatch(mut app, list_event(.MouseDown, row), "")
+        assert dispatch(mut app, list_event(.MouseUp, area(0.0, 0.0, 0.0, 0.0)), "")
+        assert app.shell.field == .Idle
+        assert dispatch(mut app, list_event(.MouseDown, row), "")
+        assert dispatch(mut app, list_event(.MouseUp, row), "")
+        assert app.shell.field == .WorkspaceWrite && app.active == 0
+        app.docs[0].input = field_input("x@example.invalid")
+        reflow(mut app)
+        let floating = for d in scene_commands(app) {
+            if d.floating && d.popup_layer == .Field { break true }
+        } else { false }
+        assert floating
+    }
+}

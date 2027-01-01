@@ -104,7 +104,7 @@ priv fn measure_panel_row(mut row: PanelRow, width: f64, kind: Option<PanelKind>
         panel_paragraph(mut content, row.title, .Heading, 1)
         panel_paragraph(mut content, row.detail, .Note, 1)
     } else if kind == .Some(.Sharing) || kind == .Some(.Organizations) || kind.is_none() {
-        let danger = row.op == .Unshare || row.op == .RemoveMember || row.op == .DeleteOrganization ||
+        let danger = row.op == .Unshare || row.op == .BlockMember || row.op == .RemoveMember || row.op == .DeleteOrganization ||
                      row.op == .DeleteAgent || row.op == .RevokeInvite
         let action = row.op == .ChangeAccess || row.op == .Unshare
         let note = if action { find_middle(row.detail, width * 2.0, 11.0, caption_weight(.Figma, false)).clone() } else { row.detail.clone() }
@@ -167,7 +167,7 @@ priv fn panel_slices(style: deskui.ThemeStyle, rows: Vec<PanelRow>, r: Box) -> V
 
 priv fn share_choice(op: CommandOp) -> bool {
     match op {
-        .ShareRead | .ShareWrite | .WorkspaceRead | .WorkspaceWrite => true
+        .ShareRead | .ShareWrite | .WorkspaceRead | .WorkspaceWrite | .ReplaceWithViewer | .ReplaceWithEditor => true
         _ => false
     }
 }

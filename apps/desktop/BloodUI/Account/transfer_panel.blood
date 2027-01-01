@@ -111,7 +111,7 @@ priv fn accept_document_link(mut b: Backend, link: DocumentLink, reply: Transfer
     b.auth.transfer.access = b.access_revision
     let key = space_handle(mut b, remote.id)
     let space = b.spaces[space_index(b, key)?].clone()
-    // A link never downloads or opens another organization's workspace implicitly.
+    // Check the library grant as well as the remote link.
     org_check(b, space)?
     if b.auth.transfer.downloads.lookup(key) is .Some(path) {
         install_download(mut b, key, path)?

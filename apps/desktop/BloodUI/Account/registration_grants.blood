@@ -1,0 +1,34 @@
+namespace outline
+
+@derive(std.Json)
+priv struct CreationGroup { id: str, title: str }
+
+@derive(std.Json, Eq)
+priv struct RegistrationGrant {
+    @std.Json(omit_empty)
+    organizationID: Option<str> = .None
+    @std.Json(omit_empty)
+    email: Option<str> = .None
+    role: str = "viewer"
+}
+
+priv fn check_creation_grants(b: Backend, grants: Vec<RegistrationGrant>) fails { Issue } {
+    if grants.is_empty() { return }
+    if b.api.local || grants.len() > 128 { fail invalid_entry() }
+    let seen = Set.new<str>()
+    for grant in grants {
+        if grant.role != "viewer" && grant.role != "editor" { fail invalid_entry() }
+        if grant.organizationID.is_some() == grant.email.is_some() { fail invalid_entry() }
+        if grant.organizationID is .Some(id) {
+            let .Some(group) = org_member(b.profile, id) else { fail lost_org_issue() }
+            if id == b.profile.personal || group.role == "guest" || b.library.pending_roles.contains(id) {
+                fail lost_org_issue()
+            }
+            if !seen.insert(id.clone()) { fail invalid_entry() }
+        } else if grant.email is .Some(raw) {
+            let address = std.text.lower(invitation_email(raw)?)
+            if address == std.text.lower(b.profile.email) || !seen.insert(address) { fail invalid_entry() }
+        }
+    }
+    if std.json.encode(grants).len() > (63u64 << 10) { fail account_size() }
+}

@@ -54,7 +54,7 @@ priv fn exercise_metadata_loss()
         assert (try accept_admin(mut b, query, 0, failed)).is_err()
         assert b.documents.contains(doc) && b.access_revision == before && !b.library.denied.contains(plan)
     }
-    let _ = organization_remove(owner, team.id, peer.user)?
+    let _ = fixture_remove_member(owner, team.id, peer.user)?
     assert (try account_workspace(peer, plan)) is .Err(issue) && (issue.code == 403 || issue.code == 404)
     assert (try admin_request(mut b, .SwitchOrganization, shared, "$key")).is_err()
     assert b.active == home && b.phase == "ready" && b.access_revision > before && b.refresh != 0

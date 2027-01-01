@@ -1,6 +1,6 @@
 namespace outline
 
-// Two windows of one backend each open a new workspace form (op 656) in their
+// Two windows of one backend each open a new workspace form (op 656) from their
 // own organization. A later request replaces an earlier form's one-time target,
 // so saving asks again in its window (renew_workspace_target), and a creation
 // in flight keeps its target until the service replies.
@@ -18,7 +18,7 @@ priv fn window_form_rows(mut b: Backend, document: u64) -> Vec<PanelRow> fails {
     state.rows
 }
 
-// The window's shell as begin_workspace leaves it: the form open on its only owner.
+// The window's shell as begin_workspace leaves it: the form opens on its personal owner.
 priv fn open_form_window(mut b: Backend, org: AccountOrganization, document: u64) -> Shell fails { Issue } {
     bind_form_window(mut b, org)
     let handle = space_handle(mut b, org.id)
@@ -27,9 +27,9 @@ priv fn open_form_window(mut b: Backend, org: AccountOrganization, document: u64
                             activeOrganization: handle, organizationChoices: move choices }
     let s = Shell { catalog: move catalog, panes: [Pane { id: 1 }] }
     let owners = window_owners(s, window_form_rows(mut b, document)?)
-    assert owners.len() == 1 && owners[0].title == org.name
+    assert owners.len() == 2 && owners[0].detail == b.profile.personal
     let form = WorkspaceForm { owners: move owners, organization: handle, document }
-    assert open_workspace_form(mut s, move form, 0) && s.target != 0
+    assert open_workspace_form(mut s, move form, 0) && s.target == arg_value(s.workspace_form.owners[0].a)
     s
 }
 
@@ -86,11 +86,12 @@ priv fn check_form_windows() needs { Disk, RankEntropy } fails { Issue } {
     assert checked
     // Without one in flight, each request keeps only its window's target.
     let _ = open_form_window(mut b, design, 13)?
-    assert !b.admin.actions.contains(flying.target) && creation_targets(b) == 1
+    assert !b.admin.actions.contains(flying.target) && creation_targets(b) == 2
     // A form whose window lost the admin role asks again and fails.
     b.profile.organizations[0].role = "member"
     bind_form_window(mut b, plan)
-    assert (try window_form_rows(mut b, 12)) is .Err(_)
+    let remaining = window_form_rows(mut b, 12)?
+    assert remaining.len() == 1 && renewed_owner(first.workspace_form.owners, first.target, remaining) == 0
 }
 
 test "two windows each keep their workspace form and the first one saves first" {

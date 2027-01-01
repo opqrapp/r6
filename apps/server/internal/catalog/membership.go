@@ -53,6 +53,17 @@ type MembershipChange struct {
 
 // Only an invitation accepted by the recipient may add a membership.
 func (s *Store) RemoveMember(ctx context.Context, actor, org, removeID string) (MembershipChange, error) {
+	return s.removeMemberAccess(ctx, actor, org, removeID, false, "")
+}
+
+func (s *Store) CommitRemoval(ctx context.Context, actor, org, removeID string, block bool, revision string) (MembershipChange, error) {
+	if revision == "" || actor == removeID {
+		return MembershipChange{}, ErrReadOnly
+	}
+	return s.removeMemberAccess(ctx, actor, org, removeID, block, revision)
+}
+
+func (s *Store) removeMemberAccess(ctx context.Context, actor, org, removeID string, block bool, revision string) (MembershipChange, error) {
 	change := MembershipChange{UserID: removeID}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -62,8 +73,25 @@ func (s *Store) RemoveMember(ctx context.Context, actor, org, removeID string) (
 	if err := authorizeOrganizationChange(ctx, tx, actor, org, actor == removeID); err != nil {
 		return change, err
 	}
+	if revision != "" {
+		review, err := removalReview(ctx, tx, actor, org, removeID, block)
+		if err == sql.ErrNoRows || err == ErrReadOnly {
+			return change, ErrConflict
+		}
+		if err != nil {
+			return change, err
+		}
+		if review.Revision != revision {
+			return change, ErrConflict
+		}
+	}
 	if err := removeMember(ctx, tx, org, removeID); err != nil {
 		return change, err
+	}
+	if block {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO organization_blocks VALUES(?,?)", org, removeID); err != nil {
+			return change, err
+		}
 	}
 	change.Workspaces, err = replaceGrants(ctx, tx, org, removeID, true)
 	if err != nil {
@@ -95,6 +123,10 @@ func addMember(ctx context.Context, tx *sql.Tx, org, user string) error {
 	if err := membershipCapacity(ctx, tx, user); err != nil {
 		return err
 	}
+	// Rejoining takes both a fresh administrator invitation and recipient consent.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM organization_blocks WHERE organization_id=? AND user_id=?", org, user); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'member')", user, org)
 	return err
 }
@@ -112,15 +144,18 @@ func removeMember(ctx context.Context, tx *sql.Tx, org, user string) error {
 	return err
 }
 
-// Supersede direct grants even in the trash. Leaving an organization must not
-// revive a previous invitation, including one to a single document.
+// Only legacy memberships supersede direct grants. Explicit grants remain
+// independent. Wake polls for every workspace reached through this team.
 func replaceGrants(ctx context.Context, tx *sql.Tx, org, user string, removing bool) (map[string][]string, error) {
 	// At most one row per space without a grant plus this account's incoming grants.
-	const limit = 2 * MaxSpaces
-	rows, err := tx.QueryContext(ctx, `SELECT w.id,CASE WHEN g.document<>'' THEN g.id ELSE '' END
-        FROM workspaces w LEFT JOIN grants g ON g.workspace_id=w.id AND g.user_id=?
-        WHERE w.organization_id=? AND (? OR g.id IS NOT NULL)
-          AND NOT EXISTS (SELECT 1 FROM purged_workspaces p WHERE p.id=w.id) LIMIT ?`, user, org, removing, limit+1)
+	const limit = 3 * MaxSpaces
+	rows, err := tx.QueryContext(ctx, `SELECT w.id,CASE WHEN g.document<>'' AND w.organization_id=?2 AND ((NOT ?3 AND a.workspace_id IS NULL) OR b.user_id IS NOT NULL) THEN g.id ELSE '' END
+        FROM workspaces w LEFT JOIN grants g ON g.workspace_id=w.id AND g.user_id=?1
+        LEFT JOIN workspace_access a ON a.workspace_id=w.id
+        LEFT JOIN organization_blocks b ON b.user_id=?1 AND b.organization_id=w.organization_id
+        WHERE ((w.organization_id=?2 AND (?3 OR g.id IS NOT NULL))
+          OR EXISTS (SELECT 1 FROM organization_grants WHERE organization_id=?2 AND workspace_id=w.id))
+          AND NOT EXISTS (SELECT 1 FROM purged_workspaces p WHERE p.id=w.id) LIMIT ?4`, user, org, removing, limit+1)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +178,64 @@ func replaceGrants(ctx context.Context, tx *sql.Tx, org, user string, removing b
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM grants WHERE user_id=? AND workspace_id IN
-        (SELECT id FROM workspaces WHERE organization_id=?)`, user, org)
+	_, err = tx.ExecContext(ctx, `DELETE FROM grants WHERE user_id=?1 AND workspace_id IN
+        (SELECT id FROM workspaces WHERE organization_id=?2 AND ((NOT ?3 AND id NOT IN (SELECT workspace_id FROM workspace_access))
+        OR EXISTS(SELECT 1 FROM organization_blocks WHERE organization_id=?2 AND user_id=?1)))`, user, org, removing)
 	return spaces, err
+}
+
+// Changing a role never consumes grants. The administrator making the change
+// remains in the organization, so even concurrent demotions preserve an admin.
+func (s *Store) ChangeMemberRole(ctx context.Context, actor, org, target, expected, role string) (MembershipChange, error) {
+	change := MembershipChange{UserID: target}
+	if actor == target || !(expected == "member" && role == "admin" || expected == "admin" && role == "member") {
+		return change, ErrReadOnly
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return change, err
+	}
+	defer tx.Rollback()
+	if err := authorizeOrganizationChange(ctx, tx, actor, org, false); err != nil {
+		return change, err
+	}
+	result, err := tx.ExecContext(ctx, "UPDATE memberships SET role=? WHERE organization_id=? AND user_id=? AND role=?", role, org, target, expected)
+	if err != nil {
+		return change, err
+	}
+	if count, err := result.RowsAffected(); err != nil {
+		return change, err
+	} else if count != 1 {
+		return change, ErrConflict
+	}
+	if role == "member" {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM organization_invitations WHERE organization_id=? AND inviter_id=?", org, target); err != nil {
+			return change, err
+		}
+	}
+	change.Members, err = organizationMembers(ctx, tx, actor, org)
+	if err != nil {
+		return change, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM workspaces w WHERE organization_id=?
+        AND NOT EXISTS (SELECT 1 FROM purged_workspaces p WHERE p.id=w.id) LIMIT ?`, org, MaxSpaces+1)
+	if err != nil {
+		return change, err
+	}
+	defer rows.Close()
+	change.Workspaces = make(map[string][]string)
+	for rows.Next() {
+		if len(change.Workspaces) >= MaxSpaces {
+			return change, ErrLimit
+		}
+		var source string
+		if err := rows.Scan(&source); err != nil {
+			return change, err
+		}
+		change.Workspaces[source] = nil
+	}
+	if err := rows.Err(); err != nil {
+		return change, err
+	}
+	return change, tx.Commit()
 }

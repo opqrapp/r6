@@ -82,7 +82,7 @@ func (s *server) listCollaborators(w http.ResponseWriter, r *http.Request) {
 	ws, document, err := s.sharingScope(r)
 	var list collaboratorList
 	if err == nil {
-		list.Collaborators, err = s.catalog.Collaborators(r.Context(), ws.SourceID, document)
+		list.Collaborators, err = s.catalog.SharingCollaborators(r.Context(), ws, document, current(r))
 	}
 	s.workspaceWrites.RUnlock()
 	if err != nil {
@@ -193,7 +193,7 @@ func (s *server) applySharingChange(r *http.Request, member catalog.Collaborator
 		s.collectProjections(r, ws, grant.Removed)
 	}
 	if ws.CanManage {
-		list.Collaborators, err = s.catalog.Collaborators(r.Context(), ws.SourceID, document)
+		list.Collaborators, err = s.catalog.SharingCollaborators(r.Context(), ws, document, current(r))
 	}
 	return list, err
 }

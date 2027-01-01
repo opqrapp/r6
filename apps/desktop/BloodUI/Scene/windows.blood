@@ -182,7 +182,7 @@ priv fn detach(mut app: Editor, tab: u64, copy: bool) -> bool needs { Store } {
     if !copy && app.window != 0 && tab_count(app.shell) == 1 {
         let home = merge_window(app)
         if home == u64.MAX {
-            app.shell.message = "워크스페이스를 연 같은 조직의 창이 없어 탭을 옮길 수 없습니다."
+            app.shell.message = "워크스페이스를 연 다른 창이 없어 탭을 옮길 수 없습니다."
             return false
         }
         return move_between_windows(mut app, id, home, 0, 0)
@@ -210,8 +210,7 @@ priv fn merge_window(app: Editor) -> u64 {
     u64.MAX
 }
 
-// A local edit cannot change another organization's windows. Within the
-// same organization even tabs in different workspaces can share a document.
+// A background window may have this document in a tab under a different active workspace.
 priv fn refresh_peers(app: Editor, op: CommandOp) -> bool {
     match op {
         .Insert | .Mark | .Finish | .DeleteBackward | .DeleteForward | .DeleteTo | .Focus => {}
@@ -221,6 +220,7 @@ priv fn refresh_peers(app: Editor, op: CommandOp) -> bool {
     if org == 0 || !app.ready || app.locked || app.switching || app.catalog_stale || app.unbound { return true }
     for window in app.windows {
         if window_organization(window) == org { return true }
+        if app.shell.catalog.selected != 0 && local_tab(window.shell, app.shell.catalog.selected) != 0 { return true }
     }
     for scope in app.scopes { if scope.stale || scope.unbound { return true } }
     false
@@ -251,6 +251,7 @@ priv fn stop_window_read(mut app: Editor) -> bool needs { Store } {
         let (ok, data) = request(.CloseOrganizationRead, 0, .Panel(panel), "")
         if ok && data == "1" {
             app.panel_pending = false
+            app.panel_space_share = 0
             app.web_request = .None
             app.panel_owner = 0
             assert !app.panel_pending && app.panel_owner == 0

@@ -16,6 +16,9 @@ priv struct Catalog {
     // While workspace access is unverified, return only handles of already open buffers.
     @std.Json(omit_empty)
     heldDocuments: Option<Vec<u64>> = .None
+    // Retained handles from accessible workspaces when the active one was revoked.
+    @std.Json(omit_empty)
+    retainedTabs: Vec<u64> = []
     readOnly: bool = false
     accessRevision: u64 = 0
     // A comparison copy keeps activeSpace 0 for the explorer. Its store key scopes and binds its windows.
@@ -32,6 +35,7 @@ priv struct ExplorerSpace {
     name: str
     canTransfer: bool
     canOrganize: bool = false
+    canShare: bool = false
     personal: bool = false
     shared: bool = false
     primary: bool = false
@@ -53,6 +57,7 @@ priv struct SpacePreview {
 }
 
 priv struct SpaceTree {
+    organizationFilter: u64 = 0
     projection: SpaceProjection = SpaceProjection {}
     restoring: ExplorerRestore = ExplorerRestore {}
     pendingStarter: u64 = 0
@@ -71,14 +76,15 @@ priv struct SpaceTree {
 // An account window that has not chosen an organization, or lost it.
 // Without choices the window keeps the local and file behavior.
 priv fn organization_unchosen(s: Shell) -> bool {
-    !s.catalog.organizationChoices.is_empty() && s.catalog.activeOrganization == 0
+    !s.catalog.organizationChoices.is_empty() && s.catalog.activeOrganization == 0 &&
+        (s.catalog.spaces.is_empty() || s.catalog.activeSpace != 0)
 }
 
 // The chosen organization opened no workspace. Its listed ones stay peers.
 // A comparison copy without documents is still a workspace (see empty_organization).
 priv fn organization_vacant(s: Shell) -> bool {
     s.catalog.activeOrganization != 0 && s.catalog.activeSpace == 0 && s.catalog.recoverySpace == 0 &&
-        s.catalog.entries.is_empty()
+        (s.catalog.entries.is_empty() || !s.catalog.retainedTabs.is_empty())
 }
 
 // Zero is the local workspace only when the service has no account rows.
@@ -99,7 +105,11 @@ priv fn known_space(s: Shell, id: u64) -> bool {
 
 priv fn space_label(s: Shell, index: u64) -> str {
     if s.catalog.spaces.is_empty() { return s.catalog.workspace.clone() }
-    s.catalog.spaces[index].name.clone()
+    let item: view ExplorerSpace = s.catalog.spaces[index]
+    for other in s.catalog.spaces {
+        if other.id != item.id && other.name == item.name { return "${item.name} · ${item.group}" }
+    }
+    item.name.clone()
 }
 
 priv fn space_open(s: Shell, id: u64) -> bool {
@@ -235,7 +245,13 @@ priv fn preview_operation(kind: u64) -> CommandOp {
     if kind == 2 { .PreviewCollection } else if kind == 1 { .PreviewDocument } else { .PreviewFile }
 }
 
+priv fn space_visible(s: Shell, index: u64) -> bool {
+    let filter = organization_filter(s)
+    filter == 0 || s.catalog.spaces.is_empty() || s.catalog.spaces[index].organization == filter
+}
+
 priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space: u64) {
+    if !space_visible(s, index) { return }
     let height = navigation_height(s.theme.style)
     rows.push(ListedEntry { index, depth: 0, op: .SpaceHeader, space, height })
     if !space_open(s, space) { return }
@@ -277,9 +293,8 @@ priv fn space_tree_count(s: Shell) -> u64 {
     space_rows(s).len()
 }
 
-// The organization button sits at the top left of the title bar in either layout.
 priv fn space_tree_hint(s: Shell) -> str {
-    if organization_unchosen(s) { return "왼쪽 위에서 조직을 선택하세요" }
+    if organization_filter(s) != 0 { return "이 조직이 관리하는 공간이 없습니다" }
     let empty = empty_organization_title(s)
     if !empty.is_empty() { return empty }
     if active_organization(s) is .Some(choice) && choice.role == "guest" { return "공유받은 항목이 없습니다" }

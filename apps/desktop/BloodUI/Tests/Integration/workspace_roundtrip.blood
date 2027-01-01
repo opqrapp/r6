@@ -48,31 +48,9 @@ priv fn check_starter_spaces(mut b: Backend)
     let list = read_catalog(backend_catalog(mut b, 0)?)?
     assert list.welcome && list.entries.len() == 6 && list.entries[1].name == "첫 노트"
     assert list.selected == list.entries[1].id && list.workspace == "개인 작업공간"
-    // The starter company is another organization: no implicit link or preview.
     let personal = space_handle(mut b, b.profile.personal)
-    assert list.starterCompany == 0 && list.activeOrganization == personal && list.organizationChoices.len() == 2
-    for item in list.spaces { assert item.organization == personal && item.id != 0 }
-    let company = b.spaces[space_index(b, remote_key(b, b.library.starter_company)?)?].clone()
-    assert company.org != b.profile.personal && company.name == "회사 작업공간"
-    assert company.remote == b.library.starter_company && !company.default_space
-    assert company.root.is_empty() != b.api.local && company.published != b.api.local
-    let .Some(group) = managed_organization(b.profile, company.org) else { fail invalid_account() }
-    assert group.name == "내 회사"
-    let before = b.library.copies.clone()
-    prepare_starter_company(mut b)?
-    assert b.library.copies == before
-    assert (try sidebar_preview(mut b, .StartSpacePreview, company.key, 1)).is_err() && b.library.copies == before
-    // An explicit choice opens the company work note, then returns to the personal workspace.
-    let team = space_handle(mut b, company.org)
-    let chosen = admin_request(mut b, .SwitchOrganization, team, "0")?
-    assert chosen.switched && b.active == company.key && b.organization == company.org
-    let work = read_catalog(backend_catalog(mut b, 0)?)?
-    assert work.activeOrganization == team && work.activeSpace == company.key && work.starterCompany == 0
-    assert work.entries.len() == 2 && work.entries[0].name == "업무" && work.entries[1].name == "첫 업무 노트"
-    assert work.entries[1].parent == work.entries[0].id
-    for item in work.spaces { assert item.organization == team }
-    let back = admin_request(mut b, .SwitchOrganization, personal, "${home.key}")?
-    assert back.switched && b.active == home.key && current_space(b)?.id == home.id
+    assert list.starterCompany == 0 && list.activeOrganization == personal && list.organizationChoices.len() == 1
+    assert list.spaces.len() == 1 && list.spaces[0].id == home.key && list.spaces[0].organization == personal
 }
 
 priv fn verify_preview_after_switch(mut b: Backend, space: u64, original: u64, selected: u64)
@@ -150,7 +128,7 @@ priv fn verify_local_preview_open(mut b: Backend, space: u64, original: u64, sel
     let _ = call_desktop(mut b, .CancelSpacePreview, space, .Value(2))?
     b.spaces[slot].role = "owner"
     let _ = b.library.denied.insert(b.spaces[slot].remote.clone())
-    assert !local_owner_document(b, query)?
+    assert (try local_owner_document(b, query)).is_err()
     let _ = b.library.denied.remove(b.spaces[slot].remote)
     let result = call_desktop(mut b, .Panel, selected, .None, std.json.encode(query))?
     let .Ok(opened) = try std.json.decode<PanelState>(result) else { fail invalid_entry() }

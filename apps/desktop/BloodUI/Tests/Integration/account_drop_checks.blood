@@ -110,6 +110,7 @@ priv fn drop_checks() needs { Workers, SQLite, Disk, RankEntropy, AuthHost, Defa
     target.local_only = true
     source.remote = ACCOUNT_ALICE
     target.remote = ACCOUNT_BOB
+    source.org = ACCOUNT_LINE
     target.org = ACCOUNT_TEAM
     let first = create_entry(source, "folder", "폴더", .None, [], .None)?
     let child = create_entry(source, "document", "하위", .Some(first.id.clone()), [workspace_text("안건")], .None)?
@@ -118,8 +119,11 @@ priv fn drop_checks() needs { Workers, SQLite, Disk, RankEntropy, AuthHost, Defa
     let folder = create_entry(target, "folder", "대상", .Some(parent.id.clone()), [], .None)?
     let suite = "r6.drop.${uuid()}"
     defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
-    let b = Backend { profile: account_test_profile(), phase: "ready", next_id: 10, active: 3,
-                      spaces: [source.clone(), target.clone()], suite: suite.clone() }
+    let b = Backend { profile: account_test_profile(), phase: "ready", next_id: 10,
+                      spaces: [source.clone(), target.clone()], suite: suite.clone(),
+                      available: [scope_drop_remote(source), scope_drop_remote(target)] }
+    b.profile.organizations.push(AccountOrganization { id: ACCOUNT_LINE, name: "운영", role: "admin" })
+    b.api.user = ACCOUNT_ALICE
     let items = load_drop_preview(mut b, source, 51)?
     let _ = load_drop_preview(mut b, target, 52)?
     assert items.len() == 3 && items[0].kind == 2 && items[0].parent == 0

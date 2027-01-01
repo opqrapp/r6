@@ -1,0 +1,115 @@
+namespace outline
+
+priv fn space_edit_back(mut result: OrganizationResult, task: OrganizationTask) {
+    result.rows.push(PanelRow { title: "취소", op: .WorkspaceAccess, a: value_arg(task.document) })
+}
+
+priv fn inspect_grant(task: OrganizationTask, profile: AccountProfile, current: SpaceSharing, edit: SpaceEdit) -> OrganizationResult fails { Issue } {
+    let .Some(entry) = edit.before else { fail invalid_account() }
+    let result = OrganizationResult {}
+    result.rows.push(PanelRow { title: recipient_name(profile, current, entry), detail: task.space_name.clone() })
+    let changed = entry.clone()
+    changed.role = if entry.role == "viewer" { "editor" } else { "viewer" }
+    let role = access_label(changed.role)
+    space_edit_row(mut result, "$role 권한으로 변경…", "", SpaceEdit {
+        revision: edit.revision.clone(), command: .ReviewGrant, before: edit.before.clone(), after: .Some(changed)
+    })
+    space_edit_row(mut result, "대상 바꾸기…", "", SpaceEdit {
+        revision: edit.revision.clone(), command: .ChooseGrant, before: edit.before.clone()
+    })
+    space_edit_row(mut result, "공유 해제…", "", SpaceEdit {
+        revision: edit.revision.clone(), command: .ReviewGrant, before: edit.before.clone()
+    })
+    space_edit_back(mut result, task)
+    result
+}
+
+priv fn choose_share_group(task: OrganizationTask, profile: AccountProfile, current: SpaceSharing,
+                           edit: SpaceEdit) -> OrganizationResult {
+    let result = OrganizationResult {}
+    let transfer = edit.command == .ChooseManager
+    let title = if transfer { "관리를 맡을 조직" } else if edit.before.is_some() { "새 공유 대상" } else { "공유할 조직" }
+    result.rows.push(PanelRow { title, detail: task.space_name.clone() })
+    if !transfer && edit.before.is_some() {
+        for command in [CommandOp.ReplaceWithViewer, CommandOp.ReplaceWithEditor] {
+            let role = if command == .ReplaceWithEditor { "편집" } else { "보기" }
+            space_edit_row(mut result, "이메일로 교체 · $role", "", SpaceEdit {
+                revision: edit.revision.clone(), command, before: edit.before.clone()
+            })
+        }
+    }
+    for group in profile.organizations {
+        if group.role == "guest" { continue }
+        let id = group.id
+        let title = if id == profile.personal { "나" } else { organization_title(profile, group) }
+        if transfer {
+            if id != task.org {
+                space_edit_row(mut result, title, "", SpaceEdit {
+                    revision: edit.revision.clone(), command: .ReviewManager, manager: .Some(group.clone())
+                })
+            }
+            continue
+        }
+        if id == profile.personal { continue }
+        let shared = for item in current.access {
+            if item.organizationID == .Some(id.clone()) { break true }
+        } else { false }
+        if shared { continue }
+        for role in ["viewer", "editor"] {
+            let entry = SpaceRecipient { organizationID: .Some(id.clone()), name: .Some(group.name.clone()), role: role.clone() }
+            space_edit_row(mut result, title, access_label(role), SpaceEdit {
+                command: .ReviewGrant, revision: edit.revision.clone(), before: edit.before.clone(), after: .Some(entry)
+            })
+        }
+    }
+    result.rows.push(PanelRow { title: "조직 관리…", op: .Sidebar, a: .Organizations, b: .ShowTool })
+    space_edit_back(mut result, task)
+    result
+}
+
+priv fn review_space_grant(key: u64, task: OrganizationTask, profile: AccountProfile,
+                           current: SpaceSharing, move edit: SpaceEdit)
+        -> OrganizationResult needs { HTTP, Workers } fails { Issue } {
+    let updated = space_changes(current, edit)?
+    let result = OrganizationResult {}
+    result.rows.push(PanelRow { title: task.space_name.clone(), detail: "공간 전체 · 이전 기록 포함" })
+    if edit.before is .Some(entry) {
+        result.rows.push(PanelRow { title: recipient_name(profile, current, entry), detail: "${access_label(entry.role)} 해제" })
+    }
+    if edit.after is .Some(entry) {
+        let role = access_label(entry.role)
+        let detail = if entry.organizationID.is_some() { "현재와 이후 멤버 전체 · $role" } else { role.clone() }
+        result.rows.push(PanelRow { title: recipient_name(profile, current, entry), detail })
+    }
+    let proposed = SpaceSharing { revision: current.revision.clone(), access: move updated }
+    let preview = read_space_sharing(task.api, task.workspace, std.json.encode(proposed), true)?
+    require_organization(key)?
+    let .Some(token) = preview.preview else { fail invalid_account() }
+    if token.len() != 64 || preview.revision != current.revision { fail invalid_account() }
+    edit.preview = .Some(token.clone())
+    if preview.effects is .Some(effects) {
+        if effects.len() > 256 { fail invalid_account() }
+        for effect in effects {
+            let before = effect_label(effect.before)?
+            let after = effect_label(effect.after)?
+            let detail = if before == after { "$after 유지" } else { "$before → $after" }
+            if edit.before.is_none() && effect.before.is_empty() && edit.after is .Some(next) && next.email.is_some() { continue }
+            result.rows.push(PanelRow { title: grant_label(current, effect.email, effect.grantID), detail })
+        }
+    } else if edit.before.is_some() {
+        result.rows.push(PanelRow { title: "다른 조직과 직접 공유한 권한은 유지됩니다." })
+    }
+    edit.command = .CommitGrant
+    space_edit_row(mut result, "변경 적용", "", move edit)
+    space_edit_back(mut result, task)
+    result
+}
+
+priv fn effect_label(role: str) -> str fails { Issue } {
+    match role {
+        "viewer" | "editor" => access_label(role)
+        "owner" => "관리"
+        "" => "공간 권한 없음"
+        _ => { fail invalid_account() }
+    }
+}

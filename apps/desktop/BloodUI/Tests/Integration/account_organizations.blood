@@ -84,7 +84,14 @@ priv fn organization_fixture()
     assert (try account_workspace(peer, old.id)) is .Err(_)
     let stale_profile = account_me(peer)?
     assert (try choose_binding(peer, stale_profile, old)) is .Err(_)
-    let remaining = organization_remove(owner, team.id, peer.user)?
+    let member = OrganizationMember { userID: peer.user.clone(), email: original.email.clone(), role: "member" }
+    organization_change_role(owner, team.id, member)?
+    assert account_me(peer)?.organizations.contains(team) && account_workspace(peer, remote.id)?.role == .Some("owner")
+    assert (try organization_change_role(owner, team.id, member)).is_err()
+    member.role = "admin"
+    organization_change_role(owner, team.id, member)?
+    verify_inherited_grant(peer, remote.id, team.id)?
+    let remaining = fixture_remove_member(owner, team.id, peer.user)?
     assert remaining == roster && account_me(peer)? == original
     assert account_workspaces(peer, "", false)?.is_empty() && (try account_workspace(peer, remote.id)) is .Err(_)
     join_fixture_team(owner, peer, team.id)?
@@ -101,4 +108,10 @@ test "live account organization invitations, replacement grants, inherited membe
     provide { ServerFixture, HTTP, SQLite, Disk, RankEntropy, AuthHost, Workers } {
         if (try organization_fixture()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
+}
+
+priv fn fixture_remove_member(api: AccountAPI, group: str, member: str)
+        -> Vec<OrganizationMember> needs { HTTP } fails { Issue } {
+    let review = removal_preview(api, group, member, false)?
+    organization_remove(api, group, member, RemovalRequest { block: false, revision: review.revision.clone() })?
 }

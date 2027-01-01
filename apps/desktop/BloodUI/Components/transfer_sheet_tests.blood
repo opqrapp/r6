@@ -5,7 +5,7 @@ test "transfer sheet pins scope and impact, keeps review rows inert and tabs fro
     s.theme.style = .Desk
     s.sidebar = 23
     s.rows = [
-        PanelRow { title: "워크스페이스  ›  공유  ›  기획", detail: "팀 전원이 편집할 수 있어요" },
+        PanelRow { title: "워크스페이스  ›  공유  ›  기획", detail: "도착 공간의 공유 설정 적용" },
         PanelRow { title: "기획안", b: .Value(2) },
         PanelRow { title: "참고.png", b: .Value(3) },
         PanelRow { title: "‘요약’ 페이지 링크가 끊겨요.", b: .Value(4) },
@@ -39,7 +39,7 @@ test "transfer scrolling reaches the last option without moving the approval but
     let s = shell_fixture()
     s.sidebar = 23
     let path = "개인 공간  ›  아주 긴 이름의 상위 폴더  ›  자료 기록을 모아 둔 세부 프로젝트  ›  👩🏽‍💻"
-    s.rows.push(PanelRow { title: path.clone(), detail: "사본은 현재 나만 볼 수 있어요" })
+    s.rows.push(PanelRow { title: path.clone(), detail: "도착 공간의 공유 설정 적용" })
     for i in 0..22 {
         let kind = if i % 3 == 0 { 4u64 } else { 1u64 }
         s.rows.push(PanelRow { title: "자료 $i", b: value_arg(kind) })

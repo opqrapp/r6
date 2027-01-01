@@ -6,6 +6,7 @@ priv struct NavigationButtons {
     forward: str = ""
 }
 
+priv const WINDOW_BUTTONS_END: f64 = 88.0
 priv const NAVIGATION_WIDTH: f64 = 56.0
 
 priv fn is_navigation_button(op: CommandOp) -> bool {
@@ -43,10 +44,15 @@ priv fn navigation_buttons(mut f: ShellFrame, s: Shell, start: f64) {
 }
 
 // Let a narrow right dock share its header space with the first tab.
+priv fn navigation_start(s: Shell, body: Box) -> f64 {
+    if s.catalog.organizationChoices.is_empty() { WINDOW_BUTTONS_END }
+    else { std.f64.max(body.x, WINDOW_BUTTONS_END) }
+}
+
 priv fn separate_right_header(s: Shell, body: Box) -> bool {
     if body.x > 0.0 || s.catalog.organizationChoices.is_empty() { return false }
     let tools = if s.catalog.synced { 101.0 } else { 71.0 }
-    return body.w < organization_end(s, body) + NAVIGATION_WIDTH + MIN_TAB_STRIP + 6.0 + tools
+    return body.w < std.f64.max(body.x, WINDOW_BUTTONS_END) + NAVIGATION_WIDTH + MIN_TAB_STRIP + 6.0 + tools
 }
 
 priv fn titlebar_bounds(s: Shell, body: Box, width: f64) -> Box {
@@ -72,15 +78,14 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     fill_shell(mut f, area(body.x, TITLE_BAR_HEIGHT - 1.0, end - body.x, 1.0), BORDER, 0.0)
     if body.x > 0.0 { fill_shell(mut f, area(body.x - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
     if end < width { fill_shell(mut f, area(end - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
-    let left = if body.x == 0.0 { ORGANIZATION_BUTTON_X } else { body.x }
+    let left = if body.x == 0.0 { WINDOW_BUTTONS_END } else { body.x }
     let share_width = if s.catalog.synced { 26.0f32 } else { 0.0f32 }
     let buttons = shell_cells(area(left, 7.0, end - left, 26.0), false, [
         .Fill, .Fixed(share_width), .Fixed(if s.catalog.synced { 4.0 } else { 0.0 }),
         .Fixed(26.0), .Fixed(6.0), .Fixed(34.0), .Fixed(5.0)
     ])
     let tools = buttons[1].x
-    organization_button(mut f, s, body)
-    let nav = organization_end(s, body)
+    let nav = navigation_start(s, body)
     if s.rename.is_none() { navigation_buttons(mut f, s, nav) }
     let start = std.f64.max(body.x, nav + NAVIGATION_WIDTH)
     if s.catalog.synced {

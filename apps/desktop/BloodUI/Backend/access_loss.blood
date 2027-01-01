@@ -24,7 +24,7 @@ priv fn recovery_copy(library: Library, profile: AccountProfile, space: Workspac
     assert space.recovery
     if space.remote.is_empty() || library.denied.contains(space.remote) { return .None }
     for copy in library.copies {
-        if copy.path != space.root || copy.localID != space.id || copy.isRecovery != .Some(true) { continue }
+        if copy.detached || copy.path != space.root || copy.localID != space.id || copy.isRecovery != .Some(true) { continue }
         if copy.remoteID != .Some(space.remote.clone()) || copy.organizationID != space.org { return .None }
         let .Some(group) = org_member(profile, copy.organizationID) else { return .None }
         if !organization_allows(group, copy.access) { return .None }
@@ -104,6 +104,19 @@ priv fn forfeit_lost_spaces(mut b: Backend) needs { Disk, Workers } {
     // A window bound to an organization without a workspace loses it with its membership.
     if b.active == 0 && !b.organization.is_empty() && org_member(b.profile, b.organization).is_none() {
         b.organization = ""
+    }
+}
+
+priv fn forget_transferred_handles(mut b: Backend, visible: Map<str, AccountWorkspace>) {
+    for space in b.spaces {
+        if space.recovery || space.remote.is_empty() { continue }
+        let .Some(remote) = visible.get_view(space.remote) else { continue }
+        if remote.org == space.org { continue }
+        let slot = "0:${space.remote}"
+        if b.handles.lookup(slot) != .Some(space.key) { continue }
+        let _ = b.handles.remove(slot)
+        let _ = b.uuids.remove(space.key)
+        let _ = b.owners.remove(space.key)
     }
 }
 

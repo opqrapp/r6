@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/url"
@@ -115,9 +117,25 @@ func validWorkspaceName(name string) bool {
 }
 
 func (s *server) register(w http.ResponseWriter, r *http.Request) {
-	var input catalog.Registration
-	if !readRequest(w, r, &input) {
+	var body struct {
+		OrganizationID string         `json:"organizationID"`
+		Name           string         `json:"name"`
+		RequestID      string         `json:"requestID"`
+		Access         jsontext.Value `json:"access"`
+	}
+	if !readAccessRequest(w, r, &body) {
 		return
+	}
+	input := catalog.Registration{OrganizationID: body.OrganizationID, Name: body.Name, RequestID: body.RequestID}
+	if body.Access != nil {
+		if body.Access.Kind() != '[' || json.Unmarshal(body.Access, &input.Access, json.RejectUnknownMembers(true)) != nil || !validAccess(input.Access, false) || (s.localOnly && len(input.Access) != 0) {
+			fail(w, http.StatusBadRequest, catalog.ErrRegistrationRejected.Error())
+			return
+		}
+		if len(input.Access) > 0 && !s.limits.accept("invite:"+current(r), 60) {
+			limited(w)
+			return
+		}
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	if !uuid.MatchString(input.RequestID) || !uuid.MatchString(input.OrganizationID) ||
@@ -133,6 +151,16 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.catalog.Register(r.Context(), current(r), input)
 	s.workspaceWrites.RUnlock()
+	if errors.Is(err, catalog.ErrRegistrationRejected) {
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			fail(w, http.StatusNotFound, catalog.ErrRegistrationRejected.Error())
+			return
+		case errors.Is(err, catalog.ErrConflict):
+			fail(w, http.StatusConflict, catalog.ErrRegistrationRejected.Error())
+			return
+		}
+	}
 	if err != nil {
 		fault(w, err)
 		return
@@ -221,10 +249,38 @@ func (s *server) describePublication(ctx context.Context, ws *catalog.Workspace)
 	return err
 }
 
-// Only used by the change and asset paths. Repeated under the write lock
+const syncOrganizationHeader = "X-R6-Workspace-Organization"
+
+// The caller repeats this check under workspaceWrites at commit. Receiving
+// a grant in the new organization must not publish an old copy's outbox.
+func (s *server) checkSyncOrigin(r *http.Request, ws catalog.Workspace) error {
+	if values := r.Header.Values(syncOrganizationHeader); len(values) != 0 {
+		if len(values) != 1 || values[0] != ws.OrganizationID {
+			return sql.ErrNoRows
+		}
+		return nil
+	}
+	if r.Method != http.MethodPost && r.Method != http.MethodPut {
+		return nil
+	}
+	// Existing clients can continue writing to workspaces that never moved.
+	moved, err := s.catalog.WasTransferred(r.Context(), ws.SourceID)
+	if err != nil {
+		return err
+	}
+	if moved {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// Used by sync, comments and assets. Repeated under the write lock
 // after receiving the body so a newly read-only client cannot commit.
 func (s *server) dataWorkspace(w http.ResponseWriter, r *http.Request) (catalog.Workspace, bool) {
 	ws, err := s.workspace(r, r.PathValue("workspace"), false)
+	if err == nil {
+		err = s.checkSyncOrigin(r, ws)
+	}
 	if err != nil {
 		readFault(w, r, err)
 		return ws, false

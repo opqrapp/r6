@@ -1,0 +1,62 @@
+namespace outline
+
+test "sharing a new workspace keeps multiple groups and a person independent of its manager" {
+    let app = empty_editor()
+    app.shell = tree_shell_fixture()
+    app.shell.catalog.account = "me@example.com"
+    let form = workspace_form_fixture()
+    form.groups = [CreationGroup { id: "a", title: "기획" }, CreationGroup { id: "b", title: "제작" }]
+    assert open_workspace_form(mut app.shell, move form, 0)
+    assert app.shell.target == 82 && app.shell.workspace_form.grants.is_empty()
+    app.shell.query = "봄 전시"
+    for i in [1u64, 2] { assert edit_workspace_grants(mut app, .WorkspaceAudience, .Value(i), .None) }
+    assert !edit_workspace_grants(mut app, .WorkspaceAudience, .Value(1), .None)
+    assert edit_workspace_grants(mut app, .WorkspaceGrant, .Value(2), .None)
+    assert edit_workspace_grants(mut app, .WorkspaceEmail, .None, .None)
+    assert !finish_workspace_email(mut app, "bad", true)
+    assert !finish_workspace_email(mut app, "ME@example.com", true)
+    assert finish_workspace_email(mut app, "  Editor@example.com ", true)
+    assert app.shell.query == "봄 전시" && app.docs[0].input.base.text == app.shell.query
+    assert app.shell.workspace_form.grants.len() == 3
+    assert app.shell.workspace_form.grants[0].organizationID == .Some("a")
+    assert app.shell.workspace_form.grants[1].role == "editor"
+    assert app.shell.workspace_form.grants[2].email == .Some("editor@example.com")
+    let menu = workspace_grant_review(app.shell.workspace_form, app.shell.query)
+    assert menu[1].title == "보기 · 기획 전체 · 새 멤버 포함" && menu[2].title == "편집 · 제작 전체 · 새 멤버 포함"
+    assert menu[3].title == "보기 · editor@example.com" && menu[5].op == .WorkspaceConfirm
+    assert cancel_workspace(mut app.shell, true)
+    assert open_workspace_form(mut app.shell, workspace_form_fixture(), 0)
+    assert app.shell.workspace_form.grants.len() == 3 && app.shell.target == 82
+    assert edit_workspace_grants(mut app, .WorkspaceRemove, .Value(2), .None)
+    assert app.shell.workspace_form.grants.len() == 2 && choose_workspace_owner(mut app, 83)
+    assert app.shell.workspace_form.grants[1].email == .Some("editor@example.com")
+    assert cancel_workspace(mut app.shell, false) && app.shell.workspace_form.grants.is_empty()
+}
+
+test "explicit empty access persists through the copies index and differs from a legacy retry" {
+    let legacy = RegisterWorkspace { organizationID: "team", name: "시안", requestID: "request" }
+    assert !std.json.encode(legacy).contains("access")
+    let copy = WorkspaceCopy { name: "시안", path: "local", localID: "id", organizationID: "team",
+                               requestID: "request", initialAccess: .Some([]) }
+    let assert .Ok(saved) = try std.json.decode<WorkspaceCopy>(std.json.encode(copy))
+    assert saved.initialAccess == .Some([])
+    legacy.access = saved.initialAccess.clone()
+    assert std.json.encode(legacy).contains(r#""access":[]"#)
+    let rejected = std.bytes.of_str(r#"{"error":"registration-rejected"}"#)
+    assert account_http_failure(404, rejected).registrationRejected
+    assert !account_http_failure(404, []).registrationRejected
+    assert !account_http_failure(409, std.bytes.of_str(r#"{"error":"request-conflict"}"#)).registrationRejected
+}
+
+test "local creation rejects external recipients and renewed owners cannot be swapped under the same label" {
+    let app = empty_editor()
+    app.shell = tree_shell_fixture()
+    let form = workspace_form_fixture()
+    form.local = true
+    let prior = form.owners.clone()
+    form.owners[1].detail = "replaced"
+    assert renewed_owner(prior, 83, form.owners) == 0
+    assert open_workspace_form(mut app.shell, move form, 0)
+    assert !edit_workspace_grants(mut app, .WorkspaceEmail, .None, .None)
+    assert !edit_workspace_grants(mut app, .WorkspaceAudience, .None, .None)
+}

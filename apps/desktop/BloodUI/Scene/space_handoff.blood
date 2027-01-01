@@ -1,9 +1,15 @@
 namespace outline
 
 // A pause can change canTransfer without changing what the account can read.
-// Never carry rows between accounts, organizations or access revisions.
+// Never carry rows between accounts or access revisions.
 priv fn same_tree_owner(old: Catalog, next: Catalog) -> bool {
-    old.activeOrganization != 0 && old.activeOrganization == next.activeOrganization &&
+    if old.activeOrganization != next.activeOrganization {
+        let known = for space in next.spaces {
+            if space.id == next.activeSpace && space.organization == next.activeOrganization { break true }
+        } else { false }
+        if !known { return false }
+    }
+    old.activeOrganization != 0 && next.activeOrganization != 0 &&
     next.activeSpace != 0 && old.recoverySpace == 0 && next.recoverySpace == 0 &&
     old.account == next.account && old.badge.key == next.badge.key &&
     old.heldDocuments.is_none() && next.heldDocuments.is_none()

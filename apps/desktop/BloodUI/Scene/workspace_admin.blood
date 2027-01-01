@@ -33,10 +33,10 @@ priv fn begin_workspace(mut app: Editor, owner: u64) -> bool needs { Store } {
         if arg_value(row.a) == owner { listed = true }
     }
     if scoped && (owners.is_empty() || !listed) {
-        app.shell.message = "이 창의 조직에서 워크스페이스를 만들 권한이 없습니다."
+        app.shell.message = "관리 주체를 다시 선택하세요."
         return false
     }
-    let form = WorkspaceForm { owners: move owners, organization: app.shell.catalog.activeOrganization,
+    let form = WorkspaceForm { owners: move owners, groups: result.creationGroups.clone(), local: result.localCreation, organization: app.shell.catalog.activeOrganization,
         document: app.shell.catalog.selected, space: app.shell.catalog.activeSpace }
     open_workspace_form(mut app.shell, move form, owner)
 }
@@ -44,19 +44,29 @@ priv fn begin_workspace(mut app: Editor, owner: u64) -> bool needs { Store } {
 priv fn open_workspace_form(mut s: Shell, move form: WorkspaceForm, owner: u64) -> bool {
     let resume = s.workspace_form.document == form.document && s.workspace_form.space == form.space &&
                  s.workspace_form.organization == form.organization &&
-                 !s.workspace_form.draft.is_empty() && (owner == 0 || s.workspace_form.owner == owner)
+                 ( !s.workspace_form.draft.is_empty() || !s.workspace_form.grants.is_empty() || s.workspace_form.email ) && (owner == 0 || s.workspace_form.owner == owner)
     let name = if resume { s.workspace_form.draft.clone() } else { "" }
-    let preferred = if resume { s.workspace_form.owner } else { owner }
     let target = 0u64
-    for row in form.owners {
-        if arg_value(row.a) == preferred { target = arg_value(row.a); break }
+    if resume {
+        form.grants = s.workspace_form.grants.clone()
+        form.email = s.workspace_form.email
+        form.address = s.workspace_form.address.clone()
+        if s.workspace_form.owner != 0 {
+            target = renewed_owner(s.workspace_form.owners, s.workspace_form.owner, form.owners)
+        }
+    } else {
+        for row in form.owners {
+            if (owner == 0 && row.b == .Value(1)) || row.a == value_arg(owner) {
+                target = arg_value(row.a)
+                break
+            }
+        }
+        if owner == 0 && form.owners.len() == 1 { target = arg_value(form.owners[0].a) }
     }
-    if owner != 0 && target == 0 { s.message = "조직을 다시 선택하세요."; return false }
-    // A scoped form lists only its window's organization, so a draft whose target
-    // another window replaced (op 656) keeps that single owner.
-    let scoped = !s.catalog.organizationChoices.is_empty()
-    if (preferred == 0 || scoped) && target == 0 && form.owners.len() == 1 { target = arg_value(form.owners[0].a) }
-    start_prompt(mut s, .CreateWorkspace, target, "새 워크스페이스", name)
+    if owner != 0 && target == 0 { s.message = "관리 주체를 다시 선택하세요."; return false }
+    form.draft = name.clone()
+    let value = if form.email { form.address.clone() } else { name }
+    start_prompt(mut s, .CreateWorkspace, target, "새 워크스페이스", value)
     s.workspace_form = move form
     s.controls.active = false
     true
@@ -65,12 +75,11 @@ priv fn open_workspace_form(mut s: Shell, move form: WorkspaceForm, owner: u64) 
 priv fn cancel_workspace(mut s: Shell, suspend: bool) -> bool {
     if s.workspace_form.pending { return false }
     let form = WorkspaceForm {}
-    if suspend && !s.query.trim().is_empty() {
-        form.draft = s.query.clone()
+    if suspend {
+        form = s.workspace_form.clone()
+        if form.email { form.address = s.query.clone() }
+        else { form.draft = s.query.clone() }
         form.owner = s.target
-        form.document = s.workspace_form.document
-        form.space = s.workspace_form.space
-        form.organization = s.workspace_form.organization
     }
     dismiss_field(mut s)
     s.workspace_form = move form
@@ -78,7 +87,7 @@ priv fn cancel_workspace(mut s: Shell, suspend: bool) -> bool {
 }
 
 priv fn choose_workspace_owner(mut app: Editor, selection: u64) -> bool {
-    if app.shell.field != .CreateWorkspace || app.shell.workspace_form.pending { return false }
+    if app.shell.field != .CreateWorkspace || app.shell.workspace_form.email || app.shell.workspace_form.pending { return false }
     let choices = Vec.new<SidebarItem>()
     for row in app.shell.workspace_form.owners {
         if selection != 0 {
@@ -94,18 +103,29 @@ priv fn choose_workspace_owner(mut app: Editor, selection: u64) -> bool {
     present_sidebar_menu(mut app, choices, .WorkspaceOwner)
 }
 
-priv fn submit_workspace(mut app: Editor, name: str) -> bool needs { Store } {
+priv fn submit_workspace(mut app: Editor, name: str, confirmed: bool = false) -> bool needs { Store } {
     if app.panel_pending || app.switching { return false }
     if app.shell.workspace_form.document != app.shell.catalog.selected ||
        app.shell.workspace_form.space != app.shell.catalog.activeSpace {
         app.shell.name_error = "작업 위치가 바뀌었습니다. 다시 열어 주세요."
         return false
     }
+    if app.shell.workspace_form.email { return finish_workspace_email(mut app, name, true) }
     if name.is_empty() { app.shell.name_error = "이름을 입력하세요."; return false }
-    if app.shell.target == 0 { app.shell.name_error = "조직을 선택하세요."; return false }
+    if app.shell.target == 0 { app.shell.name_error = "관리할 곳을 선택하세요."; return false }
     let problem = workspace_owner_problem(app.shell)
     if !problem.is_empty() { app.shell.name_error = problem; return false }
     app.shell.name_error = ""
+    if !app.shell.workspace_form.grants.is_empty() {
+        let snapshot = WorkspaceReview { name: name.clone(), owner: app.shell.target, grants: app.shell.workspace_form.grants.clone() }
+        if !confirmed {
+            app.shell.workspace_form.review = .Some(snapshot)
+            let rows = workspace_grant_review(app.shell.workspace_form, name)
+            return present_sidebar_menu(mut app, rows, .Submit)
+        }
+        if app.shell.workspace_form.review != .Some(snapshot) { return false }
+        app.shell.workspace_form.review = .None
+    } else if confirmed { return false }
     let target = renew_workspace_target(mut app)
     if target == 0 {
         if app.shell.name_error.is_empty() { app.shell.name_error = "조직 또는 권한이 바뀌었습니다. 다시 열어 주세요." }
@@ -126,6 +146,15 @@ priv fn renew_workspace_target(mut app: Editor) -> u64 needs { Store } {
     let owners = window_owners(app.shell, result.rows)
     let target = renewed_owner(app.shell.workspace_form.owners, app.shell.target, owners)
     if target == 0 { return 0 }
+    for grant in app.shell.workspace_form.grants {
+        if grant.organizationID is .Some(id) {
+            let old = creation_group_name(app.shell.workspace_form.groups, id)
+            if old.is_empty() || old != creation_group_name(result.creationGroups, id) {
+                app.shell.name_error = "공유할 조직이 바뀌었습니다. 다시 선택하세요."
+                return 0
+            }
+        }
+    }
     app.shell.workspace_form.owners = move owners
     app.shell.target = target
     target
@@ -141,7 +170,7 @@ priv fn renewed_owner(previous: Vec<PanelRow>, chosen: u64, fresh: Vec<PanelRow>
     let .Some(owner) = picked else { return 0 }
     let found = 0u64
     for row in fresh {
-        if row.title != owner.title || row.b != owner.b { continue }
+        if row.detail != owner.detail || row.title != owner.title || row.b != owner.b { continue }
         if found != 0 { return 0 }
         found = arg_value(row.a)
     }

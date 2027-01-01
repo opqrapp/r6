@@ -17,8 +17,8 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     if find.is_some() && app.docs[app.active].input.mark.is_some() { return false }
     if is_editor_op(op) && !(finding && find.is_some()) &&
        (app.shell.field != .Idle || explorer_scope(app) >= 4) { return false }
-    if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || publication_input(app.shell.field)) &&
-       (op == .Submit || op == .Dismiss) && app.docs[0].input.mark.is_some() { return false }
+    if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || publication_input(app.shell.field) || app.shell.space_share.is_some()) &&
+       (op == .Submit || op == .Dismiss || workspace_grant_command(op) || op == .WorkspaceConfirm || op == .WorkspaceOwner) && app.docs[0].input.mark.is_some() { return false }
     if (app.shell.attachment_form.is_some() || editing_account(app.shell)) &&
        (op == .Submit || op == .ImageField) && app.docs[0].input.mark.is_some() {
         let _ = finish_active(mut app)
@@ -242,7 +242,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     }
     if e.op == .OrganizationMenu && app.shell.menu.mode == .OrganizationMenu { cancel_pane_menu(mut app.shell); return true }
     if app.shell.menu.mode != .Idle && pane_menu_event(mut app, e, text) is .Some(done) { return done }
-    if account_key_event(mut app, e) is .Some(done) { return done }
+    if popover_input(mut app, e) is .Some(done) { return done }
     if format_navigation(mut app, e) { return true }
     if e.op == .ControlKey || e.op == .ActivateControl { return control_key(mut app, e, text) }
     if e.op == .MouseDown || e.op == .ContextMenu || e.op == .Focus || e.op == .Mark || e.op == .Insert || is_desktop_op(e.op) {

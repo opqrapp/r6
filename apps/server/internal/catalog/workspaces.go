@@ -11,8 +11,9 @@ import (
 const MaxSpaces = 256
 
 var (
-	ErrLimit    = errors.New("workspace-limit")
-	ErrConflict = errors.New("request-conflict")
+	ErrLimit                = errors.New("workspace-limit")
+	ErrConflict             = errors.New("request-conflict")
+	ErrRegistrationRejected = errors.New("registration-rejected")
 )
 
 type Workspace struct {
@@ -25,6 +26,7 @@ type Workspace struct {
 	Deleted           bool   `json:"deleted"`
 	IsDefault         bool   `json:"isDefault"`
 	CanManage         bool   `json:"canManage"`
+	ExplicitAccess    bool   `json:"explicitAccess,omitzero"`
 	Inherited         bool   `json:"inherited,omitzero"`
 	Role              string `json:"role"`
 	DocumentID        string `json:"documentID,omitempty"`
@@ -36,9 +38,10 @@ type Workspace struct {
 }
 
 type Registration struct {
-	OrganizationID string `json:"organizationID"`
-	Name           string `json:"name"`
-	RequestID      string `json:"requestID"`
+	OrganizationID string        `json:"organizationID"`
+	Name           string        `json:"name"`
+	RequestID      string        `json:"requestID"`
+	Access         []AccessEntry `json:"access,omitzero"`
 }
 
 func (s *Store) Register(ctx context.Context, user string, r Registration) (string, error) {
@@ -51,10 +54,15 @@ func (s *Store) Register(ctx context.Context, user string, r Registration) (stri
 	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM memberships WHERE user_id=? AND organization_id=? AND role='admin'", user, r.OrganizationID).Scan(&count); err != nil {
 		return "", err
 	}
-	var id, org, name string
-	err = tx.QueryRowContext(ctx, "SELECT id,organization_id,name FROM workspaces WHERE registered_by=? AND request_id=?", user, r.RequestID).Scan(&id, &org, &name)
+	receipt, err := accessReceipt(r.Access)
+	if err != nil {
+		return "", err
+	}
+	var id, org, name, previous string
+	err = tx.QueryRowContext(ctx, `SELECT id,organization_id,name,coalesce(a.registration,'') FROM workspaces w
+    LEFT JOIN workspace_access a ON a.workspace_id=w.id WHERE registered_by=? AND request_id=?`, user, r.RequestID).Scan(&id, &org, &name, &previous)
 	if err == nil {
-		if org != r.OrganizationID || name != r.Name {
+		if org != r.OrganizationID || name != r.Name || previous != receipt {
 			return "", ErrConflict
 		}
 		return id, nil
@@ -72,11 +80,16 @@ func (s *Store) Register(ctx context.Context, user string, r Registration) (stri
 	if err != nil {
 		return "", err
 	}
-	// Only the internal personal registration uses this non-UUID request ID.
-	// Replays returned above must never add a company to an existing account.
-	if r.RequestID == defaultRequest {
-		if err := registerStarterCompany(ctx, tx, user, id); err != nil {
-			return "", err
+	if r.Access != nil {
+		if err = writeAccess(ctx, tx, user, id, r.Access, receipt); err != nil {
+			// The insert is rolled back. A lookup or replay error above is
+			// ambiguous and must never invite the client to discard its copy.
+			return "", errors.Join(ErrRegistrationRejected, err)
+		}
+		if len(r.Access) > 0 {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO pending_access VALUES(?)", id); err != nil {
+				return "", err
+			}
 		}
 	}
 	return id, tx.Commit()
@@ -91,22 +104,24 @@ func insertWorkspace(ctx context.Context, tx *sql.Tx, user string, r Registratio
 	return id, err
 }
 
-const membershipAccess = `CASE m.role WHEN 'admin' THEN 'owner' WHEN 'member' THEN 'editor' END`
-
-// A guest only sees grants addressed to their stable account ID. Membership
-// wins over an old grant, including after an administrator is added offline.
-const accessible = `WITH access(id,source,document,role,inherited) AS (
-    SELECT w.id,w.id,'',` + membershipAccess + `,m.role='member' FROM memberships m
-        JOIN workspaces w ON w.organization_id=m.organization_id WHERE m.user_id=?1
+// A viewer of a whole space can retain a separate, stronger document edit
+// grant. Do not expand that exception to the rest of the workspace.
+const accessible = `WITH full_access AS (
+    SELECT workspace_id,CASE WHEN max(role='owner') THEN 'owner'
+        WHEN max(role='editor') THEN 'editor' ELSE 'viewer' END AS role,
+        max(internal) AND NOT max(role='owner') AS inherited
+        FROM workspace_paths WHERE user_id=?1 GROUP BY workspace_id
+), access(id,source,document,role,inherited) AS (
+    SELECT workspace_id,workspace_id,'',role,inherited FROM full_access
     UNION ALL
-    SELECT CASE WHEN g.document='' THEN g.workspace_id ELSE g.id END,g.workspace_id,g.document,g.role,0
-        FROM grants g JOIN workspaces w ON w.id=g.workspace_id
-        WHERE g.user_id=?1 AND NOT EXISTS(SELECT 1 FROM memberships m
-            WHERE m.organization_id=w.organization_id AND m.user_id=?1)
+    SELECT g.id,g.workspace_id,g.document,g.role,0 FROM grants g
+        LEFT JOIN full_access f ON f.workspace_id=g.workspace_id
+        WHERE g.user_id=?1 AND g.document<>'' AND (f.role IS NULL OR (f.role='viewer' AND g.role='editor'))
 ) SELECT a.id,w.id,a.document,w.organization_id,
      CASE WHEN a.document='' THEN coalesce(d.display_name,w.name) ELSE '' END,
      w.registered_by,coalesce(d.revision,0),coalesce(d.deleted,0),a.role,a.inherited,` + publicEmail + `,
-     a.role='owner' AND EXISTS(SELECT 1 FROM legacy_bindings b WHERE b.workspace_id=w.id AND b.user_id=?1),w.rowid
+     a.role='owner' AND EXISTS(SELECT 1 FROM legacy_bindings b WHERE b.workspace_id=w.id AND b.user_id=?1),w.rowid,
+     EXISTS(SELECT 1 FROM workspace_access WHERE workspace_id=w.id)
      FROM access a JOIN workspaces w ON w.id=a.source JOIN users u ON u.id=?1
      LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
      WHERE (a.role='owner' OR coalesce(d.deleted,0)=0)
@@ -115,7 +130,7 @@ const accessible = `WITH access(id,source,document,role,inherited) AS (
 func scanWorkspace(row interface{ Scan(...any) error }) (Workspace, error) {
 	var ws Workspace
 	err := row.Scan(&ws.ID, &ws.SourceID, &ws.DocumentID, &ws.OrganizationID, &ws.Name, &ws.RegisteredBy,
-		&ws.Revision, &ws.Deleted, &ws.Role, &ws.Inherited, &ws.Email, &ws.CanMigrateLocalV2, &ws.RegistrationOrder)
+		&ws.Revision, &ws.Deleted, &ws.Role, &ws.Inherited, &ws.Email, &ws.CanMigrateLocalV2, &ws.RegistrationOrder, &ws.ExplicitAccess)
 	ws.CanManage = ws.Role == "owner"
 	if ws.DocumentID != "" {
 		// This is a lookup key, never a grant. The same document has a
@@ -130,6 +145,14 @@ func (s *Store) Workspace(ctx context.Context, user, id string) (Workspace, erro
 	return scanWorkspace(s.db.QueryRowContext(ctx, accessible+" AND a.id=? AND coalesce(d.deleted,0)=0", user, id))
 }
 
+// The public ID may be a document projection. The transfer record always
+// belongs to the source workspace.
+func (s *Store) WasTransferred(ctx context.Context, source string) (bool, error) {
+	var moved bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM managed_moves WHERE workspace=?)", source).Scan(&moved)
+	return moved, err
+}
+
 const PageSize = 32
 
 type WorkspaceCursor struct {
@@ -142,9 +165,10 @@ func (s *Store) Candidates(ctx context.Context, user, org string, after Workspac
 	if org != "" {
 		var member int
 		if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM memberships WHERE user_id=?1 AND organization_id=?2
-            UNION ALL SELECT 1 FROM grants g JOIN workspaces w ON w.id=g.workspace_id
+            UNION ALL SELECT 1 FROM (SELECT workspace_id FROM grants WHERE user_id=?1
+               UNION SELECT workspace_id FROM workspace_paths WHERE user_id=?1) g JOIN workspaces w ON w.id=g.workspace_id
             LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
-            WHERE g.user_id=?1 AND w.organization_id=?2 AND coalesce(d.deleted,0)=0 LIMIT 1`, user, org).Scan(&member); err != nil {
+            WHERE w.organization_id=?2 AND coalesce(d.deleted,0)=0 LIMIT 1`, user, org).Scan(&member); err != nil {
 			return nil, err
 		}
 	}
@@ -152,8 +176,8 @@ func (s *Store) Candidates(ctx context.Context, user, org string, after Workspac
 	// grants share a registration order and need a second key.
 	rows, err := s.db.QueryContext(ctx, accessible+`
         AND (?2='' OR w.organization_id=?2)
-        AND (w.rowid>?3 OR (w.rowid=?3 AND ?4<>'' AND a.document<>'' AND a.id>?4))
-        ORDER BY w.rowid,a.id LIMIT ?5 OFFSET ?6`,
+        AND (w.rowid>?3 OR (w.rowid=?3 AND a.document<>'' AND a.id>?4))
+        ORDER BY w.rowid,a.document<>'',a.id LIMIT ?5 OFFSET ?6`,
 		user, org, after.RegistrationOrder, after.Alias, PageSize+1, after.LegacyOffset)
 	if err != nil {
 		return nil, err

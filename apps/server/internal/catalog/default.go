@@ -19,9 +19,6 @@ func (s *Store) PersonalWorkspace(ctx context.Context, user string, localOnly bo
 		return "", false, err
 	}
 	id, seed, err = s.DefaultInOrganization(ctx, org, localOnly, published)
-	if err == nil && localOnly && id != "" {
-		err = s.completeLocalStarter(ctx, user, id)
-	}
 	if err != nil || id != "" {
 		return id, seed, err
 	}
@@ -73,29 +70,6 @@ func defaultInOrganization(ctx context.Context, db queryer, org string, localOnl
 // The request ID binds these registrations without relying on mutable display names.
 const starterPrefix = "starter-company/"
 
-func registerStarterCompany(ctx context.Context, tx *sql.Tx, user, personalID string) error {
-	const name = "내 회사"
-	// Even an ordinary member may already belong to a company with this name.
-	var member bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memberships m
-		JOIN organizations o ON o.id=m.organization_id
-		WHERE m.user_id=? AND m.role='member' AND o.name=?)`, user, name).Scan(&member)
-	if err != nil || member {
-		return err
-	}
-	org, err := createOrganization(ctx, tx, user, name)
-	if errors.Is(err, ErrConflict) || errors.Is(err, ErrLimit) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	_, err = insertWorkspace(ctx, tx, user, Registration{
-		OrganizationID: org.ID, Name: "회사 작업공간", RequestID: starterPrefix + personalID,
-	})
-	return err
-}
-
 // StarterCompany may resume a pending seed, never recreate a removed starter.
 func (s *Store) StarterCompany(ctx context.Context, user, personalID string) (string, error) {
 	var id string
@@ -108,32 +82,4 @@ func (s *Store) StarterCompany(ctx context.Context, user, personalID string) (st
 		return "", nil
 	}
 	return id, err
-}
-
-// One local development build registered only the new personal starter.
-// Check the original registration and its full history in the same immediate
-// transaction as creation. Even a trashed workspace rules out this repair.
-func (s *Store) completeLocalStarter(ctx context.Context, user, id string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var incomplete bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM workspaces w
-		JOIN organizations o ON o.id=w.organization_id AND o.personal_for_user_id=?1
-		JOIN memberships m ON m.organization_id=o.id AND m.user_id=?1 AND m.role='admin'
-		WHERE w.registered_by=?1 AND w.id=?2 AND w.request_id=?3 AND w.name='개인 작업공간'
-		AND NOT EXISTS(SELECT 1 FROM workspace_metadata WHERE workspace_id=?2)
-		AND NOT EXISTS(SELECT 1 FROM workspaces WHERE registered_by=?1 AND id<>?2)
-		AND NOT EXISTS(SELECT 1 FROM memberships WHERE user_id=?1 AND organization_id<>o.id)
-	)`, user, id, defaultRequest).Scan(&incomplete)
-	if err != nil || !incomplete {
-		return err
-	}
-	if err := registerStarterCompany(ctx, tx, user, id); err != nil {
-		return err
-	}
-	return tx.Commit()
 }

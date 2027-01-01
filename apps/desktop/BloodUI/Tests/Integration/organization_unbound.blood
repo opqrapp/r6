@@ -98,9 +98,9 @@ priv fn check_unbound_previews(mut b: Backend, k: UnboundKeys, fresh: AccountWor
     assert call_desktop(mut b, .ReloadDocument, k.source, .AllowSection)?.contains("영수증 저장")
     assert unbound_link(call_desktop(mut b, .AttachmentLabels, k.source)?)? == k.linked
     assert (try call_desktop(mut b, .OpenDocument, k.source)) is .Err(_)
-    assert (try call_desktop(mut b, .StartSpacePreview, k.home, .Value(1))) is .Err(issue) && issue.message == "조직을 먼저 선택하세요."
+    assert (try call_desktop(mut b, .StartSpacePreview, k.home, .Value(1))).is_ok()
     assert call_desktop(mut b, .BindWindow, k.vacant, .None, "0")? == "0" && b.active == 0
-    assert (try call_desktop(mut b, .StartSpacePreview, k.plan, .Value(1))) is .Err(issue) && issue.message.starts_with("다른 조직")
+    assert (try call_desktop(mut b, .StartSpacePreview, k.plan, .Value(1))).is_ok()
     window_package(mut b, fresh, "새 문서")?
     b.available.push(fresh.clone())
     rebuild_choices(mut b)?
@@ -234,9 +234,9 @@ priv fn exercise_remote_vacancy()
     vacant = space_handle(mut b, group.id)
     assert b.active == 0 && b.organization == group.id && home != 0 && b.spaces[space_index(b, key)?].root.is_empty()
     let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
-    assert listed.activeOrganization == vacant && listed.spaces.len() == 1 && listed.spaces[0].id == key
-    assert (try call_desktop(mut b, .StartSpacePreview, home, .None)) is .Err(_)
-    assert call_desktop(mut b, .BindWindow, 0, .None, "0")? == "0" && (try call_desktop(mut b, .StartSpacePreview, key, .None)) is .Err(_)
+    assert listed.activeOrganization == vacant && listed.spaces.len() == 2 && listed.spaces[0].id == home
+    assert (try call_desktop(mut b, .StartSpacePreview, home, .None)).is_ok()
+    assert call_desktop(mut b, .BindWindow, 0, .None, "0")? == "0" && (try call_desktop(mut b, .StartSpacePreview, key, .None)).is_ok()
     assert call_desktop(mut b, .BindWindow, vacant, .None, "0")? == "0" && b.organization == group.id
     let doc = 0u64
     for item in unbound_preview(mut b, key)? { if item.kind == 1 && item.name == "원격 문서" { doc = item.id } }

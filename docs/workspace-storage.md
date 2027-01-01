@@ -6,13 +6,13 @@
 
 Google 로그인 후 [개인 조직의 기본 워크스페이스](../apps/desktop/BloodUI/Backend/library_refresh.blood)를 연다. 기본 공간이 아직 없으면 [서버](../apps/server/default.go)가 등록순으로 첫 게시 공간을 선택한다. 게시된 공간도 없으면 ‘개인 작업공간’을 만든다. ‘노트’ 컬렉션에 빈 ‘첫 노트’를, ‘닷빔 가이드’에 안내 문서 세 개를 넣고 ‘첫 노트’를 연다.
 
-개인 기본 공간을 새로 등록할 때 [등록 조건](google-login-organizations.md#기본-워크스페이스)에 따라 ‘내 회사’ 조직과 ‘회사 작업공간’도 함께 만든다. ‘회사 작업공간’에는 ‘업무’ 컬렉션과 빈 ‘첫 업무 노트’를 둔다. 동기화 공간은 서버의 첫 작업으로 초기화한다. 로컬 전용 공간은 [Mac에 새 사본을 만들 때](../apps/desktop/BloodUI/Storage/welcome_documents.blood) 한 트랜잭션으로 초기화한다. 기존 사본에는 기본 항목을 추가하지 않는다.
+새 계정에는 개인 기본 공간을 준비한다. 기존 회사와 공간은 보존한다. 동기화 공간은 서버의 첫 작업으로, 로컬 전용 공간은 [Mac에 새 사본을 만들 때](../apps/desktop/BloodUI/Storage/welcome_documents.blood) 한 트랜잭션으로 초기화한다. 기존 사본에는 기본 항목을 추가하지 않는다.
 
-앱의 **조직** 패널에서 직접 조직을 만들면 그 조직의 ‘회사 작업공간’에 ‘첫 업무 노트’를 만들어 연다. 초대로 참여하면 조직의 기존 공간을 사용한다. **공간 → ＋**에서 [직접 만든 워크스페이스](../apps/desktop/BloodUI/Backend/library_packages.blood)는 소속 조직에 관계없이 빈 목록으로 시작한다.
+조직을 만들거나 가입하면 해당 조직에 공유한 공간을 열 수 있다. **공간 → ＋**에서 [직접 만든 워크스페이스](../apps/desktop/BloodUI/Backend/library_packages.blood)는 빈 목록으로 시작한다. 기본 관리 주체는 개인 조직이다. 조직과 개인에게 준 공유 권한은 별도로 기록한다.
 
 기본 사본을 계정별 [`copies.json`](../apps/desktop/BloodUI/Backend/library_index.blood)의 `isDefault`로 표시한다. 기본 사본과 사본 목록은 `~/Library/Application Support/<번들 ID>/Workspaces/<서버와 계정의 해시>/` 아래에 둔다. [등록된 복구 사본을 직접 열어도](../apps/desktop/BloodUI/Tests/Integration/library_reopen.blood) 다음 실행 때는 기본 사본을 복원한다. 계정이나 로컬 ID를 확인할 수 없는 패키지는 자동 연결하지 않는다.
 
-[탐색기](../apps/desktop/BloodUI/README.md#공간에서-문서-찾기)는 조직별 서버 목록과 이 Mac의 사본을 원격 ID로 합친다. 등록 응답을 받지 못한 사본은 저장해 둔 요청 ID로 등록을 이어간다. `isRecovery`가 참인 비교용 사본은 일반 목록에서 제외한다.
+[탐색기](../apps/desktop/BloodUI/README.md#공간에서-문서-찾기)는 접근할 수 있는 모든 공간의 서버 목록과 이 Mac의 사본을 원격 ID로 합친다. 등록 응답을 받지 못한 사본은 저장해 둔 요청 ID로 등록을 이어간다. `isRecovery`가 참인 비교용 사본은 일반 목록에서 제외한다.
 
 한 창에서 여러 워크스페이스를 펼칠 수 있다. [탐색기 상태](../apps/desktop/BloodUI/Backend/explorer_preferences.blood)는 서버·계정·조직별로 이 Mac에 저장한다. 정상 종료할 때 공간 순서, 펼친 공간과 하위 폴더, 일반·고정 탐색기의 맨 위 행을 기억한다. 다음 실행에서는 현재 접근할 수 있는 공간에만 적용한다. 서버에서 목록이 늦게 도착하면 빠진 공간을 복원하고, 그사이 사용자가 직접 이동한 위치는 유지한다.
 

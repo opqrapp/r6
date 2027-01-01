@@ -12,8 +12,9 @@ priv struct LossKeys { home: u64, plan: u64, notes: u64, agenda: u64, mine: u64,
 priv fn loss_document(mut b: Backend) -> u64
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
-    if listed.entries.len() != 1 { fail invalid_entry() }
-    let id = listed.entries[0].id
+    let id = for entry in listed.entries {
+        if entry.kind == 1 && entry.parent != u64.MAX { break entry.id }
+    } else { fail invalid_entry() }
     let _ = call_desktop(mut b, .OpenDocument, id)?
     id
 }
@@ -49,8 +50,8 @@ priv fn check_trashed(mut b: Backend, k: LossKeys, list: Vec<AccountWorkspace>, 
     assert b.active == 0 && b.organization == team && b.parked_spaces.contains(k.notes)
     let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert listed.activeOrganization == k.ours && listed.activeSpace == 0 && listed.entries.is_empty()
-    assert listed.spaces.len() == 2
-    for item in listed.spaces { assert item.id != k.agenda && item.organization == k.ours }
+    assert listed.spaces.len() == 3
+    for item in listed.spaces { assert item.id != k.agenda && (item.organization == k.ours || item.id == k.home) }
     assert (try call_desktop(mut b, .OpenDocument, doc)) is .Err(_)
     let moved = admin_request_offline(mut b, k.plan)?
     assert moved.switched && b.active == k.plan
@@ -224,12 +225,12 @@ priv fn exercise_link_profile(revoked: bool)
     let version = b.versions.lookup(doc)
     let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"검증 후 저장"}]}"#
     if revoked {
-        // This very window lost its organization. Opening the personal link
-        // cannot implicitly move it there or leave its old document writable.
+        // The personal link remains valid. Its document cannot authorize the revoked tab.
         profile.organizations = [personal.clone()]
         let reply = TransferReply { profile: .Some(profile.clone()), remote: .Some(home.clone()) }
-        assert (try accept_document_link(mut b, link, reply)) is .Err(_)
-        assert org_unselected(b) && b.active == 0 && !b.documents.contains(doc)
+        let changed = accept_document_link(mut b, link, reply)?
+        let .Ok(next) = try std.json.decode<PanelState>(changed) else { fail invalid_entry() }
+        assert next.switched && next.jump == personal_doc && b.active == start && !b.documents.contains(doc)
         assert (try space_index(b, shared)) is .Err(_) && uuid_for(b, doc).is_empty()
         assert (try call_desktop(mut b, .SaveDocument, doc, .None, edit)) is .Err(_)
         assert call_desktop(mut b, .BindWindow, mine, .Value(start), "$personal_doc")? == "1"

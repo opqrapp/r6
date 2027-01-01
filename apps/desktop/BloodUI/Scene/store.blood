@@ -136,7 +136,11 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         app.login_menu = 0
     } else {
         if foreign_catalog(app, catalog) { return keep_organization(mut app) }
-        let was = catalog_unchosen(app.shell.catalog)
+        if no_workspace(catalog) && !catalog.retainedTabs.is_empty() {
+            for entry in app.shell.catalog.entries {
+                if entry.parent == u64.MAX && catalog.retainedTabs.contains(entry.id) { catalog.entries.push(entry.clone()) }
+            }
+        }
         if catalog.badge.key == app.shell.catalog.badge.key {
             catalog.badge.portrait = app.shell.catalog.badge.portrait
         } else {
@@ -164,7 +168,6 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         if forget_lost_organizations(mut app) { collect_documents(mut app) }
         refresh_names(mut app)
         refresh_navigation(mut app)
-        prompt_organization(mut app, was)
         if !select { return true }
     }
     if id == 0 { return true }
@@ -204,9 +207,7 @@ priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {
     }
     // The rebuilt live window gets its unsaved tabs back. See unsaved_tabs.blood.
     let carry = relogin_carry(app)
-    let was = app.ready && catalog_unchosen(app.shell.catalog)
     let loaded = apply_catalog(mut app, result, true, true)
-    if app.shell.catalog.badge.key != carry.account { was = false }
     repair_scopes(mut app)
     let _ = forget_lost_organizations(mut app)
     if !loaded { keep_unsaved_tabs(mut app, carry); return false }
@@ -216,7 +217,6 @@ priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {
         load_shortcuts(mut app)
         keep_unsaved_tabs(mut app, carry)
         collect_documents(mut app)
-        prompt_organization(mut app, was)
         return true
     }
     // A restored layout replaces the panes, so the tabs come back after it.
@@ -296,6 +296,8 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         app.login_focus = FocusScope {}
         app.switching = false
         app.panel_pending = false
+        app.panel_space_share = 0
+        close_space_share(mut app.shell)
         app.web_request = .None
         // Bind the window that was live during the lock before reading its catalog again.
         let scoped = app.shell.catalog.activeOrganization != 0 || catalog_unchosen(app.shell.catalog)

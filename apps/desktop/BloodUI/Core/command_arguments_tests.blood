@@ -115,7 +115,7 @@ test "window organization selection separates menu commands, panel requests and 
     assert command_op(750) == .Some(.OrganizationMenu) && command_arg(.OrganizationMenu, 0) == .None
     assert command_arg(.OrganizationMenu, 1) == .Invalid(1)
     assert command_op(751) == .Some(.ChooseOrganization) && command_arg(.ChooseOrganization, 42) == .Value(42)
-    assert command_arg(.ChooseOrganization, 0) == .Invalid(0) && command_option(.ChooseOrganization, 1) == .Invalid(1)
+    assert command_arg(.ChooseOrganization, 0) == value_arg(0) && command_option(.ChooseOrganization, 1) == .Invalid(1)
     assert command_op(753) == .Some(.SwitchOrganization) && !native_command(.SwitchOrganization)
     assert store_op(752) == .Some(.BindWindow) && store_op(754) == .Some(.ConfirmOrganization)
     assert store_op(755) == .Some(.CloseOrganizationRead)

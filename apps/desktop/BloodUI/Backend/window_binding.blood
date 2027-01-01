@@ -47,7 +47,7 @@ priv fn org_enter(mut b: Backend, org: str) needs { Workers } fails { Issue } {
 // cancel the search it kept until installing an empty organization.
 priv fn org_free_op(op: StoreOp) -> bool {
     match op {
-        .RetainOpen | .Panel | .PollPanel | .Presence | .Logout | .EditingDocuments | .CancelSearch |
+        .FollowTab | .RetainOpen | .Panel | .PollPanel | .Presence | .Logout | .EditingDocuments | .CancelSearch |
         .SetDisplayName | .RefreshPicture | .StartSpacePreview | .PollSpacePreview | .CancelSpacePreview |
         .CancelTransfer | .CreationChoices | .Archive | .PollArchive => true
         _ => false

@@ -34,6 +34,9 @@ func (s *Store) PurgeWorkspace(ctx context.Context, user string, ws Workspace) e
 	if _, err = tx.ExecContext(ctx, "DELETE FROM grants WHERE workspace_id=?", id); err != nil {
 		return err
 	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM organization_grants WHERE workspace_id=?", id); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -42,8 +45,7 @@ func (s *Store) ArchiveAudience(ctx context.Context, id string) (string, error) 
 	var grants string
 	err := s.db.QueryRowContext(ctx, `SELECT json_group_array(json_array(id,role,document,user_id) ORDER BY id)
  FROM (SELECT id,role,document,user_id FROM grants WHERE workspace_id=?1
- UNION ALL SELECT m.user_id,m.role,'member',m.user_id FROM memberships m
- JOIN workspaces w ON w.organization_id=m.organization_id WHERE w.id=?1)`, id).Scan(&grants)
+ UNION ALL SELECT scope||user_id,role,'member',user_id FROM workspace_paths WHERE workspace_id=?1)`, id).Scan(&grants)
 	return grants, err
 }
 
@@ -82,10 +84,11 @@ func (s *Store) VisitRetiredWorkspaces(ctx context.Context, user string, emit fu
 // direct invitations; a document grant also needs its live projection.
 func (s *Store) ArchiveShareCount(ctx context.Context, source, views string) (int, error) {
 	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM grants g
+	err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM organization_grants WHERE workspace_id=?1) + count(*) FROM grants g
  JOIN workspaces w ON w.id=g.workspace_id
  WHERE g.workspace_id=?1 AND NOT EXISTS(
-   SELECT 1 FROM memberships m WHERE m.organization_id=w.organization_id AND m.user_id=g.user_id)
+   SELECT 1 FROM memberships m WHERE m.organization_id=w.organization_id AND m.user_id=g.user_id
+   AND (m.role='admin' OR NOT EXISTS(SELECT 1 FROM workspace_access WHERE workspace_id=?1)))
  AND (g.document='' OR EXISTS(
    SELECT 1 FROM json_each(?2) WHERE value->>0=g.id AND value->>1=g.document))`, source, views).Scan(&count)
 	return count, err

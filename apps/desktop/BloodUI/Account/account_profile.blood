@@ -61,14 +61,17 @@ priv fn collaboration_role(role: str) -> bool {
 
 priv fn workspace_access(workspace: AccountWorkspace) -> Option<CollaborationAccess> {
     let .Some(role) = workspace.role else { return .None }
-    .Some(CollaborationAccess { role: role.clone(), document: workspace.document.clone(), inherited: workspace.inherited })
+    .Some(CollaborationAccess { role: role.clone(), document: workspace.document.clone(), inherited: workspace.inherited,
+                                explicitAccess: workspace.explicitAccess })
 }
 
 priv fn organization_allows(org: AccountOrganization, access: Option<CollaborationAccess>) -> bool {
     let .Some(grant) = access else { return org.role == "admin" }
     match org.role {
         "admin" => grant.role == "owner"
-        "member" => grant.inherited == .Some(true) && grant.role == "editor" && grant.document.is_none()
+        "member" => if grant.inherited == .Some(true) {
+            grant.role == "editor" && grant.document.is_none()
+        } else { grant.explicitAccess == .Some(true) && (grant.role == "viewer" || grant.role == "editor") }
         "guest" => grant.role != "owner" && grant.inherited != .Some(true)
         _ => false
     }

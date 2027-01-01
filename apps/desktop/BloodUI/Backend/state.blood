@@ -64,6 +64,7 @@ priv fn command_sync(mut b: Backend, retry: bool)
     stop_presence_visit(mut b)
     reset_publication(mut b)
     b.paused = !retry && !b.paused
+    b.changed = true
     setting_write(b.suite, pause_key(space)?, if b.paused { "true" } else { "" }, false)?
     if b.paused { sync_stop(mut b, space.key) }
     else {

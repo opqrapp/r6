@@ -144,15 +144,14 @@ priv fn store_layouts(mut app: Editor, writers: Vec<u64>, quitting: bool, front:
     // Before the session is ready enter_window binds nothing, and a write would land elsewhere.
     assert app.ready && !app.locked
     let caller = app.window
-    let saved = Set.new<u64>()
+    let saved = false
     for id in writers {
         // A window that is gone never stores the live window's layout in its place.
         if !enter_window(mut app, id) { continue }
         assert app.window == id
         // A held or recovery window cannot claim the organization's explorer.
-        let org = app.shell.catalog.activeOrganization
-        let tree: Option<ExplorerPreferences> = if saved.contains(org) { .None } else { writer_explorer(mut app, front) }
-        if write_window_preferences(mut app, quitting, move tree) { let _ = saved.insert(org) }
+        let tree: Option<ExplorerPreferences> = if saved { .None } else { writer_explorer(mut app, front) }
+        if write_window_preferences(mut app, quitting, move tree) { saved = true }
     }
     if caller != app.window {
         let returned = enter_window(mut app, caller)

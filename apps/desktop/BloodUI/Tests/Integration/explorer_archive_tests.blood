@@ -212,7 +212,12 @@ test "archive keeps private and identically named organization scopes distinct" 
         let b = Backend {}
         let org = AccountOrganization { id: uuid(), name: "내 개인 자료", role: "admin" }
         let member = AccountOrganization { id: uuid(), name: "멤버만", role: "member" }
+        b.api.user = uuid()
+        b.organization = member.id.clone()
         b.profile.organizations = [org.clone(), member]
+        let _ = b.library.pending_roles.insert(org.id.clone())
+        assert archive_scopes(mut b).len() == 1
+        let _ = b.library.pending_roles.remove(org.id)
         let scopes = archive_scopes(mut b)
         assert scopes.len() == 2 && scopes[0].scope == 0 && scopes[1].group == "조직 · 내 개인 자료"
         b.offline = true
@@ -252,7 +257,7 @@ test "archive honors each inactive workspace pause when clearing private documen
         for paused in [true, false] {
             b.paused = !paused
             setting_write(b.suite, label, if paused { "true" } else { "" }, false)?
-            assert archive_paused(b, space)? == paused
+            assert workspace_paused(b, space)? == paused
             let doc = create_personal(mut space, "보관", .None, [workspace_text("본문")])?
             let saved = archive_for_test(space, doc)?
             let target = ArchiveTarget { record: saved.clone(), active: false, space: 2, user: "", personal: false }
@@ -272,12 +277,13 @@ test "archive honors each inactive workspace pause when clearing private documen
     }
 }
 
-test "archive in an empty organization only lists its own private and managed records" {
+test "archive in an empty workspace separates private records from each managed organization" {
     provide { Disk, SQLite, RankEntropy, Workers, Defaults, AuthHost, Helper, ChannelStorage, DocumentImages, FindText } {
         let team = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
         let other = AccountOrganization { id: uuid(), name: "다른 팀", role: "admin" }
         let b = Backend { phase: "ready", organization: team.id.clone(), api: AccountAPI { user: uuid() } }
-        b.profile.organizations = [team.clone(), other.clone()]
+        let member = AccountOrganization { id: uuid(), name: "참여 조직", role: "member" }
+        b.profile.organizations = [team.clone(), other.clone(), member.clone()]
         let mine = ArchiveRecord { kind: "document", workspace: uuid(), org: team.id.clone(), name: "개인",
                                    id: uuid(), detail: "", count: 1, token: uuid(), parent: "" }
         let foreign = mine.clone()
@@ -285,16 +291,29 @@ test "archive in an empty organization only lists its own private and managed re
         foreign.name = "다른 팀 개인"
         foreign.workspace = uuid()
         let list = ArchiveRequest { action: "list", window: 4 }
-        let remote = LibraryReply { archive: [foreign.clone()], personal: [foreign.clone(), mine.clone()] }
-        let _ = finish_archive(mut b, list, remote)?
-        let result = b.archive.result
-        assert result.scopes.len() == 2 && result.scopes[1].group == "조직 · 팀"
-        assert result.items.len() == 1 && result.items[0].name == mine.name && result.items[0].scope == 0
         let space = Workspace { id: uuid(), root: "", name: "다른 팀", key: 3, db: 0,
                                 remote: foreign.workspace.clone(), org: other.id.clone() }
         b.spaces = [space]
+        b.available = [scope_drop_remote(b.spaces[0])]
+        let managed = foreign.clone()
+        managed.id = uuid()
+        managed.name = "다른 팀 문서"
+        let restricted = mine.clone()
+        restricted.org = member.id.clone()
+        restricted.workspace = uuid()
+        restricted.name = "멤버 문서"
+        let remote = LibraryReply { archive: [managed.clone(), restricted.clone()], personal: [foreign.clone(), mine.clone()] }
+        let _ = finish_archive(mut b, list, remote)?
+        let result = b.archive.result
+        assert result.scopes.len() == 3 && result.scopes[1].group == "조직 · 팀" && result.scopes[2].group == "조직 · 다른 팀"
+        assert result.items.len() == 3 && result.items[0].scope == result.scopes[2].scope && result.items[0].name == managed.name
+        assert result.items[1].scope == 0 && result.items[2].scope == 0 && result.items[1].name != result.items[2].name
+        for i in [1u64, 2u64] { assert result.items[i].name == mine.name || result.items[i].name == foreign.name }
         let preview = ArchiveRequest { action: "preview", space: 3 }
+        assert (try archive_preview_job(mut b, preview)).is_ok()
+        b.profile.organizations[1].role = "member"
         assert (try archive_preview_job(mut b, preview)).is_err()
+        b.profile.organizations[1].role = "admin"
         b.offline = true
         let _ = begin_archive(mut b, 0, std.json.encode(list))?
         assert b.archive.organization == team.id && b.archive.window == list.window
@@ -308,6 +327,12 @@ test "archive in an empty organization only lists its own private and managed re
         b.profile.organizations = [other.clone()]
         assert (try begin_archive(mut b, 0, std.json.encode(list))).is_err()
         b.organization = ""
-        assert (try begin_archive(mut b, 0, std.json.encode(list))).is_err()
+        let _ = begin_archive(mut b, 0, std.json.encode(list))?
+        assert b.archive.organization.is_empty() && b.archive.result.items.is_empty()
+        assert (try archive_preview_job(mut b, preview)).is_ok()
+        b.profile.organizations = []
+        assert (try archive_preview_job(mut b, preview)).is_err()
+        let _ = finish_archive(mut b, list, remote)?
+        assert b.archive.result.items.is_empty() && b.archive.result.scopes.len() == 1
     }
 }

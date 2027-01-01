@@ -36,8 +36,8 @@ func TestPersonalWorkspaceConcurrentCreation(t *testing.T) {
 		t.Fatalf("wrong default: %+v / %+v", first, second)
 	}
 	var count int
-	if err := fixtureDB(t, h).QueryRow("SELECT count(*) FROM workspaces").Scan(&count); err != nil || count != 4 {
-		t.Fatalf("expected two original registrations and two starter workspaces, got %d: %v", count, err)
+	if err := fixtureDB(t, h).QueryRow("SELECT count(*) FROM workspaces").Scan(&count); err != nil || count != 3 {
+		t.Fatalf("expected two original registrations and one personal workspace, got %d: %v", count, err)
 	}
 	path := spaces + "/" + first.ID + "/changes"
 	var events page
@@ -64,7 +64,7 @@ func TestPersonalWorkspaceConcurrentCreation(t *testing.T) {
 	}{
 		{"닷빔 소개", []int{-1, -1, 1, -1, 3}},
 		{"개요 작성하기", []int{-1, 0, 0, -1, -1, -1}},
-		{"회사에서 시작하기", []int{-1, 0, 0, -1, 3, 3}},
+		{"함께 작업하기", []int{-1, 0, 0, -1, 3, 3}},
 	} {
 		doc := op.Changes[i+3]
 		if doc.Kind != "document" || doc.Name != want.name || doc.Parent == nil ||
@@ -169,12 +169,10 @@ func TestLocalDefaultDoesNotPublish(t *testing.T) {
 		t.Fatalf("invalid local default %+v / %+v", first, second)
 	}
 	company := starterID(t, requestAs(local, otherToken, "POST", defaultPath, ""))
-	if !uuid.MatchString(company) || company == first.ID {
+	if company != "" {
 		t.Fatal(company)
 	}
-	for _, id := range []string{first.ID, company} {
-		expect(t, requestAs(local, otherToken, "GET", spaces+"/"+id+"/changes", ""), 404)
-	}
+	expect(t, requestAs(local, otherToken, "GET", spaces+"/"+first.ID+"/changes", ""), 404)
 }
 
 func starterID(t *testing.T, response *httptest.ResponseRecorder) string {
@@ -199,6 +197,11 @@ func TestStarterCompanyLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	org, err := h.catalog.CreateOrganization(t.Context(), user.UserID, "내 회사")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlExec(t, fixtureDB(t, h), "INSERT INTO workspaces VALUES(?,?,?,?,?)", uid(701), org.ID, "회사 작업공간", user.UserID, "starter-company/"+personal)
 	id, err := h.catalog.StarterCompany(t.Context(), user.UserID, personal)
 	if err != nil || !uuid.MatchString(id) {
 		t.Fatal(id, err)

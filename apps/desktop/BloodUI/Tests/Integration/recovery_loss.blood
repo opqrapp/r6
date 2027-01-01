@@ -92,7 +92,7 @@ test "a comparison copy stays while its remote may be opened and closes with it 
 }
 
 // A refresh that lists the shared workspace with this role for the guest.
-priv fn regrant(mut b: Backend, list: Vec<AccountWorkspace>) needs { Disk, SQLite, Workers, AuthHost, Defaults } fails { Issue } {
+priv fn regrant(mut b: Backend, list: Vec<AccountWorkspace>) needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
     apply_library_refresh(mut b, LibraryReply { profile: .Some(b.profile.clone()), list: list.clone(), refreshed: true })?
     b.offline = true
 }

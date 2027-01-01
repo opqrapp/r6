@@ -57,6 +57,12 @@ test "account profile rejects duplicate or downgraded membership and stale guest
     assert !account_profile_valid(profile, ACCOUNT_ALICE)
     let grant = CollaborationAccess { role: "editor", inherited: .Some(true) }
     assert organization_allows(group, .Some(grant.clone()))
+    let direct = CollaborationAccess { role: "viewer" }
+    assert !organization_allows(group, .Some(direct.clone()))
+    direct.explicitAccess = .Some(true)
+    assert organization_allows(group, .Some(direct.clone()))
+    direct.role = "owner"
+    assert !organization_allows(group, .Some(direct))
     group.role = "guest"
     assert !organization_allows(group, .Some(grant.clone()))
     grant.inherited = .None
@@ -85,9 +91,11 @@ test "account organization invitations use distinct targets and reject stale mem
     assert member_label(owner, members) != member_label(other, members)
     let result = OrganizationResult {}
     roster_rows(mut result, members, [invite], group, profile)
-    assert result.rows[0].op == .Idle && result.rows[1].op == .RemoveMember
-    assert result.rows[3].op == .ResendInvite && result.rows[4].op == .RevokeInvite && result.rows[3].a == result.rows[4].a
-    assert result.rows[1].a != result.rows[3].a && result.actions[0].member == .Some(other)
+    assert result.rows[0].op == .Idle && result.rows[1].op == .ReviewRemoval
+    assert result.rows[2].op == .ReviewBlock && result.rows[2].a == result.rows[1].a
+    assert result.rows[3].op == .ChangeMemberRole && result.rows[3].confirmation.is_some()
+    assert result.rows[5].op == .ResendInvite && result.rows[6].op == .RevokeInvite && result.rows[5].a == result.rows[6].a
+    assert result.rows[1].a != result.rows[5].a && result.actions[0].member == .Some(other)
     assert (try verify_organization_action(result.actions[0], .RemoveMember, profile)) is .Ok(_)
     profile.organizations[0].role = "member"
     assert (try verify_organization_action(result.actions[0], .RemoveMember, profile)) is .Err(_)

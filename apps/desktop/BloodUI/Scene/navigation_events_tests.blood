@@ -89,7 +89,7 @@ test "manual window activation is a stop, background bindings and a replay click
     }
 }
 
-test "tab identity follows a split, skips closures and keeps history inside its organization" {
+test "tab identity follows a split, skips closures and keeps history across organizations" {
     provide { GlyphMeasure } {
         let app = navigation_fixture()
         app.shell.catalog.activeOrganization = 8
@@ -106,7 +106,7 @@ test "tab identity follows a split, skips closures and keeps history inside its 
         navigation_arrival(mut app, copy, false)
         assert app.navigation.trails[0].visits.len() == 3
         app.shell.catalog.activeOrganization = 9
-        assert !navigation_enabled(app, true) && navigation_rows(app, true).is_empty()
+        assert navigation_enabled(app, true) && !navigation_rows(app, true).is_empty()
         app.shell.catalog.activeOrganization = 8
         assert close_pane(mut app.shell, split) && !navigation_enabled(app, true)
         assert navigation_rows(app, true).is_empty()

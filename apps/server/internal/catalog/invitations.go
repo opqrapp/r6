@@ -23,7 +23,8 @@ type Invitation struct {
 const invitationQuery = `SELECT i.id,o.id,o.name,i.email,` + publicEmail + `,
         i.message,i.mail_status,i.created_at,i.expires_at,EXISTS(
             SELECT 1 FROM grants g JOIN workspaces w ON w.id=g.workspace_id
-            WHERE g.user_id=?1 AND w.organization_id=i.organization_id)
+            WHERE g.user_id=?1 AND w.organization_id=i.organization_id
+              AND NOT EXISTS(SELECT 1 FROM workspace_access WHERE workspace_id=w.id))
     FROM organization_invitations i JOIN organizations o ON o.id=i.organization_id
     JOIN users u ON u.id=i.inviter_id
     JOIN memberships m ON m.user_id=i.inviter_id AND m.organization_id=i.organization_id

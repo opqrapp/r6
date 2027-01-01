@@ -32,13 +32,22 @@ func (s *server) listOrganizationMembers(w http.ResponseWriter, r *http.Request)
 
 func (s *server) changeOrganization(w http.ResponseWriter, r *http.Request) {
 	org, target := r.PathValue("organization"), r.PathValue("member")
-	if r.URL.RawQuery != "" || (r.Method != "POST" && !uuid.MatchString(org)) ||
+	block := r.Method == "DELETE" && target != "" && r.URL.RawQuery == "block=1"
+	if (!block && r.URL.RawQuery != "") || (r.Method != "POST" && !uuid.MatchString(org)) ||
 		(target != "" && !uuid.MatchString(target)) {
 		fault(w, errInvalid)
 		return
 	}
 	var name string
+	var role struct {
+		Expected string `json:"expected"`
+		Role     string `json:"role"`
+	}
 	switch r.Method {
+	case "PUT":
+		if !readRequest(w, r, &role) {
+			return
+		}
 	case "POST":
 		var in struct {
 			Name string `json:"name"`
@@ -70,10 +79,21 @@ func (s *server) changeOrganization(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST":
 		result, err = s.catalog.CreateOrganization(r.Context(), current(r), name)
 	case r.Method == "DELETE" && target == "":
-		err = s.catalog.DeleteOrganization(r.Context(), current(r), org)
+		err = s.catalog.DeleteOrganizationAndNotify(r.Context(), current(r), org, func(source string) {
+			if uuid.MatchString(source) {
+				s.presence.remove(source, "", "")
+				s.notifyWorkspace(filepath.Join(s.root, source))
+			}
+		})
 	default:
 		var change catalog.MembershipChange
-		change, err = s.catalog.RemoveMember(r.Context(), current(r), org, target)
+		if r.Method == "PUT" {
+			change, err = s.catalog.ChangeMemberRole(r.Context(), current(r), org, target, role.Expected, role.Role)
+		} else if block {
+			err = catalog.ErrReadOnly
+		} else {
+			change, err = s.catalog.RemoveMember(r.Context(), current(r), org, target)
+		}
 		if err == nil {
 			s.applyMembershipChange(r.Context(), org, change)
 			if target != current(r) {
@@ -109,4 +129,79 @@ func (s *server) applyMembershipChange(ctx context.Context, org string, change c
 			log.Printf("discarding superseded document streams: %v", err)
 		}
 	}
+}
+
+func (s *server) listOrganizationSpaces(w http.ResponseWriter, r *http.Request) {
+	org := r.PathValue("organization")
+	if !uuid.MatchString(org) || r.URL.RawQuery != "" || r.ContentLength != 0 {
+		fault(w, errInvalid)
+		return
+	}
+	if !s.reserve(w, r) {
+		return
+	}
+	defer s.release()
+	s.workspaceWrites.RLock()
+	defer s.workspaceWrites.RUnlock()
+	if s.session(w, r) != current(r) {
+		return
+	}
+	list, err := s.catalog.OrganizationSpaces(r.Context(), current(r), org)
+	if err != nil {
+		readFault(w, r, err)
+		return
+	}
+	result := list[:0]
+	ready := s.publication(r)
+	for _, space := range list {
+		ok, err := ready(space.ID)
+		if err != nil {
+			readFault(w, r, err)
+			return
+		}
+		if ok {
+			result = append(result, space)
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Spaces []catalog.OrganizationSpace `json:"spaces"`
+	}{result})
+}
+
+func (s *server) reviewOrRemoveMember(w http.ResponseWriter, r *http.Request) {
+	org, target := r.PathValue("organization"), r.PathValue("member")
+	if !uuid.MatchString(org) || !uuid.MatchString(target) || r.URL.RawQuery != "" {
+		fault(w, errInvalid)
+		return
+	}
+	var in struct {
+		Block    bool   `json:"block"`
+		Revision string `json:"revision"`
+	}
+	if !readRequest(w, r, &in) {
+		return
+	}
+	s.workspaceWrites.Lock()
+	if s.session(w, r) != current(r) {
+		s.workspaceWrites.Unlock()
+		return
+	}
+	var result any
+	var err error
+	if in.Revision == "" {
+		result, err = s.catalog.ReviewRemoval(r.Context(), current(r), org, target, in.Block)
+	} else {
+		var change catalog.MembershipChange
+		change, err = s.catalog.CommitRemoval(r.Context(), current(r), org, target, in.Block, in.Revision)
+		if err == nil {
+			s.applyMembershipChange(r.Context(), org, change)
+			result = organizationRoster{change.Members}
+		}
+	}
+	s.workspaceWrites.Unlock()
+	if err != nil {
+		fault(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }

@@ -30,7 +30,7 @@ test "the active content header ends with an icon-only publication control at ev
             let picker = tree_row(f, .OrganizationMenu, 0)
             let share = tree_row(f, .Sidebar, sidebar_tool(.Sharing))
             let more = tree_row(f, .MoreMenu, 0)
-            assert picker.x + picker.w < share.x && share.x + share.w < more.x
+            assert picker.y > share.y && share.x + share.w < more.x
         }
     }
 }

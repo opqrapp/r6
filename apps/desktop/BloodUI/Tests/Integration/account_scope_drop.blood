@@ -56,7 +56,7 @@ priv fn check_scope_drop_guards(mut b: Backend, source: Workspace, target: Works
     let root = drop.clone()
     root.folder = 0
     assert (try scope_drop_select(mut b, source.key, target.key, drop, scope_drop_query(52, target.key, root))) is .Err(_)
-    // The same root drop is accepted here, but never into or from another organization.
+    // The same root drop is accepted here, but a target absent from the grant list is rejected.
     let _ = scope_drop_select(mut b, source.key, target.key, root, scope_drop_query(52, target.key, root))?
     assert (try scope_drop_select(mut b, source.key, target.key, root, scope_drop_query(52, 3, root))) is .Err(_)
     assert (try scope_drop_select(mut b, source.key, 3, root, scope_drop_query(52, target.key, root))) is .Err(_)

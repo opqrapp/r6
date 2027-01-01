@@ -14,30 +14,77 @@ const publicEmail = `CASE WHEN u.email_verified=1 AND u.email<>'' THEN u.email
     ELSE '사용자 ' || substr(u.id,1,8) END`
 
 type Collaborator struct {
-	UserID    string `json:"userID"`
-	Email     string `json:"email"`
-	Role      string `json:"role"`
-	Inherited bool   `json:"inherited"`
+	UserID        string `json:"userID"`
+	Email         string `json:"email"`
+	Role          string `json:"role"`
+	Inherited     bool   `json:"inherited"`
+	WorkspaceRole string `json:"workspaceRole,omitempty"`
 }
 
 // A document roster includes the people who can open its parent. The scope
 // identifies the membership or invitation that currently grants access.
-const collaboratorRoster = `WITH roster(user_id,role,inherited,scope) AS (
-        SELECT m.user_id,` + membershipAccess + `,m.role='member' OR ?2<>'','org:'||m.organization_id
-        FROM memberships m JOIN workspaces w ON m.organization_id=w.organization_id
-        WHERE w.id=?1
+const rosterPaths = `WITH paths(user_id,role,inherited,scope) AS (
+        SELECT user_id,role,(internal OR ?2<>''),scope
+        FROM workspace_paths WHERE workspace_id=?1
         UNION ALL
-        SELECT g.user_id,g.role,g.document<>?2,'grant:'||g.id
-        FROM grants g JOIN workspaces w ON w.id=g.workspace_id
-        WHERE g.workspace_id=?1 AND (g.document=?2 OR g.document='')
-          AND NOT EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=g.user_id AND m.organization_id=w.organization_id)
-    ) `
+        SELECT user_id,role,0,'grant:'||id FROM grants
+        WHERE workspace_id=?1 AND document=?2 AND document<>''
+    ), `
+
+const rankPaths = ` ranked AS (
+        SELECT *,row_number() OVER(PARTITION BY user_id
+           ORDER BY role='owner' DESC,role='editor' DESC,inherited DESC,scope) AS priority
+        FROM visible
+    ), roster AS (SELECT * FROM ranked WHERE priority=1) `
+
+const collaboratorRoster = rosterPaths + `visible AS (SELECT * FROM paths),` + rankPaths
+
+// Filter before ranking: even the stronger role on an already known direct
+// recipient could otherwise disclose that they belong to a private team.
+const visibleRoster = rosterPaths + `visible AS (
+    SELECT * FROM paths p WHERE p.user_id=?4 OR p.role='owner' OR p.scope LIKE 'grant:%'
+        OR EXISTS (SELECT 1 FROM memberships m WHERE m.user_id=?4
+            AND p.scope IN ('org:'||m.organization_id,'team:'||?1||':'||m.organization_id))
+),` + rankPaths
+
+func (s *Store) VisibleCollaborators(ctx context.Context, source, document, viewer string) ([]Collaborator, error) {
+	return s.collaborators(ctx, source, document, viewer, false)
+}
+
+// The management roster shows the grant being changed even if a broader
+// grant wins. Comment, presence and authorization paths use effective roles.
+func (s *Store) SharingCollaborators(ctx context.Context, ws Workspace, document, viewer string) ([]Collaborator, error) {
+	return s.collaborators(ctx, ws.SourceID, document, viewer, ws.CanManage && document != "")
+}
 
 // Collaborators uses an authorized source workspace, never a client-supplied organization.
 func (s *Store) Collaborators(ctx context.Context, source, document string) ([]Collaborator, error) {
-	rows, err := s.db.QueryContext(ctx, collaboratorRoster+`SELECT u.id,`+publicEmail+`,r.role,r.inherited
-        FROM roster r JOIN users u ON u.id=r.user_id
-        ORDER BY r.role='owner' DESC,r.inherited DESC,2,1 LIMIT ?3`, source, document, MaxGrants+MaxMembers+1)
+	return s.collaborators(ctx, source, document, "", false)
+}
+
+func (s *Store) collaborators(ctx context.Context, source, document, viewer string, manageDocument bool) ([]Collaborator, error) {
+	const maxRoster = MaxMembers*(MaxOrganizations+1) + MaxGrants
+	query := collaboratorRoster
+	args := []any{source, document, maxRoster + 1}
+	if viewer != "" {
+		query = visibleRoster
+		args = append(args, viewer)
+	}
+	fields := "r.role,r.inherited,''"
+	if viewer != "" {
+		fields = "r.role,r.inherited OR r.scope LIKE 'team:%',''"
+	}
+	if manageDocument {
+		query += `, direct AS (SELECT user_id,role FROM visible WHERE NOT inherited),
+            parent AS (SELECT user_id,CASE WHEN max(role='editor') THEN 'editor' ELSE 'viewer' END role
+                FROM visible WHERE inherited GROUP BY user_id) `
+		fields = `coalesce(d.role,r.role),d.role IS NULL,CASE WHEN d.role IS NOT NULL THEN coalesce(p.role,'') ELSE '' END`
+	}
+	query += "SELECT u.id," + publicEmail + "," + fields + " FROM roster r JOIN users u ON u.id=r.user_id "
+	if manageDocument {
+		query += "LEFT JOIN direct d ON d.user_id=r.user_id AND r.role<>'owner' LEFT JOIN parent p ON p.user_id=r.user_id "
+	}
+	rows, err := s.db.QueryContext(ctx, query+`ORDER BY r.role='owner' DESC,4 DESC,2,1 LIMIT ?3`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -45,10 +92,10 @@ func (s *Store) Collaborators(ctx context.Context, source, document string) ([]C
 	var collaborators []Collaborator
 	for rows.Next() {
 		var m Collaborator
-		if err := rows.Scan(&m.UserID, &m.Email, &m.Role, &m.Inherited); err != nil {
+		if err := rows.Scan(&m.UserID, &m.Email, &m.Role, &m.Inherited, &m.WorkspaceRole); err != nil {
 			return nil, err
 		}
-		if len(collaborators) >= MaxGrants+MaxMembers {
+		if len(collaborators) >= maxRoster {
 			return nil, ErrLimit
 		}
 		collaborators = append(collaborators, m)
@@ -90,10 +137,12 @@ func (s *Store) ChangeGrant(ctx context.Context, actor, source, document string,
 	}
 	defer tx.Rollback()
 	var org string
-	err = tx.QueryRowContext(ctx, `SELECT w.organization_id FROM workspaces w
+	var explicit bool
+	err = tx.QueryRowContext(ctx, `SELECT w.organization_id,EXISTS(SELECT 1 FROM workspace_access WHERE workspace_id=w.id)
+        FROM workspaces w
         JOIN memberships m ON m.organization_id=w.organization_id
         LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
-        WHERE w.id=? AND m.user_id=? AND m.role='admin' AND coalesce(d.deleted,0)=0`, source, actor).Scan(&org)
+        WHERE w.id=? AND m.user_id=? AND m.role='admin' AND coalesce(d.deleted,0)=0`, source, actor).Scan(&org, &explicit)
 	if err != nil {
 		return change, err
 	}
@@ -120,29 +169,29 @@ func (s *Store) ChangeGrant(ctx context.Context, actor, source, document string,
 	change.UserID = member.UserID
 	var inOrganization bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memberships
-        WHERE organization_id=? AND user_id=?)`, org, member.UserID).Scan(&inOrganization)
+        WHERE organization_id=? AND user_id=? AND (role='admin'
+            OR NOT EXISTS(SELECT 1 FROM workspace_access WHERE workspace_id=?)))`, org, member.UserID, source).Scan(&inOrganization)
 	if err != nil {
 		return change, err
 	}
 	if inOrganization {
 		return change, ErrConflict
 	}
-	if member.Role == "" {
-		if document != "" {
-			var inherited bool
-			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM grants
-                WHERE workspace_id=? AND user_id=? AND document='')`, source, member.UserID).Scan(&inherited)
-			if err != nil {
-				return change, err
-			}
-			if inherited {
-				return change, ErrConflict
-			}
+	if document != "" && !explicit {
+		var inherited bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM grants WHERE workspace_id=? AND user_id=? AND document='')`, source, member.UserID).Scan(&inherited)
+		if err != nil {
+			return change, err
 		}
+		if inherited {
+			return change, ErrConflict
+		}
+	}
+	if member.Role == "" {
 		err = change.removeGrants(ctx, tx, source, document, false)
 	} else {
-		if document == "" {
-			// A later workspace revocation must not revive a previous document grant.
+		if document == "" && !explicit {
+			// Only legacy workspace grants supersede direct document streams.
 			err = change.removeGrants(ctx, tx, source, document, true)
 		}
 		if err == nil {
@@ -175,13 +224,18 @@ func recipient(ctx context.Context, tx *sql.Tx, email string) (string, error) {
 
 func (change *GrantChange) putGrant(ctx context.Context, tx *sql.Tx, source, document, role string,
 	snapshot func(string) error) error {
-	var id, matching, previous string
-	err := tx.QueryRowContext(ctx, `SELECT id,document,role FROM grants WHERE workspace_id=? AND user_id=?
-        AND (document='' OR document=?)`, source, change.UserID, document).Scan(&id, &matching, &previous)
+	var blocked bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM organization_blocks b JOIN workspaces w ON w.organization_id=b.organization_id
+        WHERE w.id=? AND b.user_id=?)`, source, change.UserID).Scan(&blocked)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return ErrConflict
+	}
+	var id, previous string
+	err = tx.QueryRowContext(ctx, `SELECT id,role FROM grants WHERE workspace_id=? AND user_id=? AND document=?`, source, change.UserID, document).Scan(&id, &previous)
 	if err == nil {
-		if matching != document {
-			return ErrConflict
-		}
 		if previous == role {
 			return nil
 		}

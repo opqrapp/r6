@@ -100,7 +100,7 @@ priv fn is_space_menu_op(op: CommandOp) -> bool {
 priv fn is_space_action_op(op: CommandOp) -> bool {
     match op {
         .SpaceNewDocument | .SpaceNewCollection | .SpaceAddFile | .SpaceImport | .SpaceReplace |
-        .SpaceRename | .SpaceMove => true
+        .SpaceRename | .SpaceMove | .ShareSpace => true
         _ => false
     }
 }
@@ -177,13 +177,16 @@ priv fn is_panel_op(op: CommandOp) -> bool {
         .OpenToken | .AttachFile | .ReloadFile | .ConfirmCopy | .ConfirmMove | .CopySpace | .MoveSpace |
         .Updates | .EditReplacement | .CheckUpdates | .InstallUpdate | .CancelDownload | .SkipUpdate |
         .BetaChannel | .AutomaticUpdates | .AcceptInvite | .RejectInvite | .ResendInvite |
-        .RevokeInvite | .RemoveMember | .LeaveOrganization | .DeleteOrganization | .InviteMessage |
+        .RevokeInvite | .ChangeMemberRole | .RemoveMember | .LeaveOrganization | .DeleteOrganization | .InviteMessage |
         .SendInvite | .AddAgent | .AgentName | .AgentHost | .AgentModel | .AgentInstructions |
         .SaveAgent | .DeleteAgent | .TestAgent | .AgentToken | .Unshare | .ChangeAccess | .OpenLink |
         .CopyDocumentLink | .CopyRowLink | .WorkspaceAccess | .WorkspaceRead | .WorkspaceWrite |
         .FollowLink | .PublicationPassword | .CopyPublicationLink | .PublicationPeriod | .EditPassword |
         .RemovePassword | .ShowPublication | .HidePublication | .ApplyAccess | .NextPublication |
-        .PreviousPublication => true
+        .ReplaceWithViewer | .ReplaceWithEditor |
+        .InspectGrant | .ChooseGrant | .ReviewGrant | .CommitGrant | .ChooseManager |
+        .ReviewManager | .CommitManager | .AcceptManagement | .DeclineManagement | .BlockMember |
+        .ReviewRemoval | .ReviewBlock | .OrganizationSpaces | .PreviousPublication => true
         _ => false
     }
 }

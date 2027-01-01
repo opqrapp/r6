@@ -218,6 +218,17 @@ func (s *server) checkTransfer(ctx context.Context, p *transferPlan) error {
 	if err != nil {
 		return err
 	}
+	p.Result.SourceShared, err = s.catalog.ExternalTeamAccess(ctx, p.Source.ID)
+	if err != nil {
+		return err
+	}
+	shared, err := s.catalog.ExternalTeamAccess(ctx, p.Destination.ID)
+	if err != nil {
+		return err
+	}
+	if shared {
+		return transferBlock("transfer-guest")
+	}
 	for _, member := range source {
 		if member.Role != "owner" && !member.Inherited {
 			p.Result.SourceShared = true

@@ -42,12 +42,12 @@ test "windows of different organizations keep their own catalog, favorites and a
         assert app.shell.catalog.activeOrganization == 8 && app.shell.catalog.entries.len() == 4
         assert app.shell.catalog.selected == 2 && app.shell.favorites == [3] && app.writable
         assert scope_index(app, 9, 13).is_some() && scope_index(app, 8, 11).is_none() && scopes_consistent(app)
-        assert !same_organization(app, window) && !keeps_empty_window(app)
+        assert same_organization(app, window) && !keeps_empty_window(app)
         let tab = current_tab(app.shell)
-        assert !move_between_windows(mut app, tab, window, 0, 0) && tab_location(app.shell, tab).is_some()
+        assert move_between_windows(mut app, tab, window, 0, 0) && tab_location(app.shell, tab).is_none()
         assert show_window(mut app, window)
         assert app.shell.catalog.entries.len() == 1 && app.shell.favorites == [21] && !app.writable
-        assert foreign_tab(app, tab) && !foreign_tab(app, visiting)
+        assert !foreign_tab(app, tab) && !foreign_tab(app, visiting)
         assert merge_window(app) == u64.MAX && keeps_empty_window(app)
     }
 }

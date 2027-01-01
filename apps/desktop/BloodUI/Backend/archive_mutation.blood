@@ -1,18 +1,5 @@
 namespace outline
 
-// The explorer can act on a different workspace from the active editor.
-priv fn archive_paused(b: Backend, space: Workspace) -> bool needs { Defaults, Disk } fails { Issue } {
-    if space.local_only || space.root.is_empty() { return false }
-    if space.key == b.active { return b.paused }
-    setting_read(b.suite, pause_key(space)?) == "true"
-}
-
-priv fn require_archive_sync(b: Backend, space: Workspace) needs { Defaults, Disk } fails { Issue } {
-    if archive_paused(b, space)? {
-        fail Issue { message: "‘${space.name}’의 동기화를 재개한 뒤 다시 시도하세요." }
-    }
-}
-
 priv fn archive_rpc(request: ArchiveRequest, record: ArchiveRecord) -> ArchiveRPC {
     ArchiveRPC { action: request.action.clone(), workspace: record.workspace.clone(), id: record.id.clone(),
                  token: record.token.clone(), name: request.name.clone(), parent: request.parent.clone() }
@@ -28,7 +15,7 @@ priv fn archive_workspace_job(mut b: Backend, request: ArchiveRequest, target: A
     if remote.manage != .Some(true) || remote.primary == .Some(true) || remote.org != record.org ||
        remote.document.is_some() || target.remote != .Some(remote.clone()) { fail revision_conflict() }
     if op == .Archive {
-        require_archive_sync(b, b.spaces[space_index(b, target.space)?])?
+        require_workspace_sync(b, b.spaces[space_index(b, target.space)?])?
         if b.active != 0 && current_space(b)?.remote == remote.id {
             let fallback = trash_fallback(b, remote.id)
             if fallback == b.active || (fallback == 0 && org_bound(b).is_empty()) { fail invalid_entry() }
@@ -63,7 +50,7 @@ priv fn archive_entry_space(mut b: Backend, target: ArchiveTarget)
 
 priv fn archive_entry_job(mut b: Backend, request: ArchiveRequest, target: ArchiveTarget, space: Workspace)
     -> ArchiveJob needs { SQLite, Workers, Disk, Defaults } fails { Issue } {
-    require_archive_sync(b, space)?
+    require_workspace_sync(b, space)?
     let job = ArchiveJob { rpc: archive_rpc(request, target.record) }
     if space.db != 0 && archive_action(request.action)? != .Purge {
         check_uploaded(space)?
@@ -79,7 +66,7 @@ priv fn apply_local_selection(mut b: Backend, request: ArchiveRequest, space: Wo
                               personal: bool, records: Vec<ArchiveRecord>, mut jobs: Vec<ArchiveJob>)
     needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
     if records.is_empty() { fail invalid_entry() }
-    let deferred = personal && (b.offline || archive_paused(b, space)?)
+    let deferred = personal && (b.offline || workspace_paused(b, space)?)
     if personal { private_wake(mut b) }
     if archive_action(request.action)? == .Purge {
         local_archive_purge(space, personal, records)?
@@ -109,7 +96,7 @@ priv fn prepare_archive_mutation(mut b: Backend, request: ArchiveRequest, mut jo
     needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
     let targets = checked_archive_targets(b.archive, request, b.api.user)?
     for target in targets {
-        if !org_allows(b, target.record.org) { fail other_org_issue() }
+        if !archive_access(b, target.record.org) { fail other_org_issue() }
     }
     let local = Map.new<u64, Vec<ArchiveRecord>>()
     let personal = targets[0].personal

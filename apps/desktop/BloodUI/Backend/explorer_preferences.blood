@@ -67,7 +67,7 @@ priv fn explorer_space_ids(b: Backend, active: Workspace) -> Map<u64, str> {
         return ids
     }
     for space in b.spaces {
-        if space.org != active.org || space.recovery || b.library.denied.contains(space.remote) { continue }
+        if space.recovery || !org_matches(b, space) { continue }
         let id = if space.remote.is_empty() { "local:${space.id}" } else { "remote:${space.remote}" }
         ids.insert(space.key, sha_hex(std.bytes.of_str("$id\0${space.grant}")))
     }
@@ -136,14 +136,16 @@ priv fn save_explorer_preferences(b: Backend, active: Workspace, value: std.json
     let data = encode_explorer(b, active, tree, previous)
     if data.is_empty() || data.len() > 0x1000000 { return }
     setting_write(b.suite, key, data, true)?
-    // Only an explicit organization choice may change the startup organization.
+    // Follow the last workspace, independently of the sidebar filter.
     if active.remote.is_empty() || !org_scoped(b) { return }
     if org_saved(b) is .Some(choice) {
-        if choice.organization == active.org && choice.workspace != active.remote {
+        if choice.organization != active.org || choice.workspace != active.remote {
             org_remember(b, active.org, active.remote)?
         }
     } else if active.org == b.profile.personal {
         setting_write(b.suite, personal_workspace_key(b), active.remote, true)?
+    } else {
+        org_remember(b, active.org, active.remote)?
     }
 }
 

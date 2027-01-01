@@ -38,6 +38,9 @@ var invitationsSchema string
 //go:embed invitation_message.sql
 var invitationMessageSchema string
 
+//go:embed access.sql
+var accessSchema string
+
 type Store struct{ db *sql.DB }
 
 func Open(root string) (*Store, error) {
@@ -107,9 +110,17 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(invitationMessageSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 7:
+		if _, err = tx.Exec(accessSchema); err != nil {
+			return err
+		}
+	case 8:
 	default:
 		return errors.New("unsupported catalog version")
+	}
+	if _, err = tx.Exec(managementSchema); err != nil {
+		return err
 	}
 	if _, err = tx.Exec(publicRoutes); err != nil {
 		return err
@@ -117,7 +128,7 @@ func migrate(db *sql.DB) error {
 	if _, err = tx.Exec(archiveSchema); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(documentViews); err != nil {
+	if _, err = tx.Exec(documentViews + teamViews); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -230,11 +241,12 @@ func (s *Store) Profile(ctx context.Context, user string) (Profile, error) {
         WHERE m.user_id=?1
         UNION ALL
         SELECT DISTINCT o.id,'공유받은 공간 · ' || coalesce(`+publicEmail+`,o.name),'guest',0
-        FROM grants g JOIN workspaces w ON w.id=g.workspace_id
+        FROM (SELECT workspace_id FROM grants WHERE user_id=?1 UNION SELECT workspace_id FROM workspace_paths WHERE user_id=?1) g JOIN workspaces w ON w.id=g.workspace_id
         JOIN organizations o ON o.id=w.organization_id
         LEFT JOIN users u ON u.id=o.personal_for_user_id
         LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
-        WHERE g.user_id=?1 AND coalesce(d.deleted,0)=0
+        WHERE coalesce(d.deleted,0)=0
+          AND NOT EXISTS(SELECT 1 FROM pending_access WHERE workspace_id=w.id)
           AND NOT EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=?1 AND m.organization_id=o.id)
         ORDER BY 2,1`, user)
 	if err != nil {

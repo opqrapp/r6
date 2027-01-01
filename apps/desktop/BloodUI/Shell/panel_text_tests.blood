@@ -90,7 +90,7 @@ test "UI3 collaboration uses 24 point controls and keeps the workspace error row
     let frame = shell_frame(s, 960.0, 580.0)
     let .Some(rect) = frame.side else { assert false; return }
     let .Some(field) = frame.field else { assert false; return }
-    let owner = tree_row(frame, .WorkspaceOwner, 0)
+    let owner = tree_row(frame, .WorkspaceAudience, 0)
     let save = tree_row(frame, .Submit, 0)
     assert rect.h == 208.0 && owner.h == 24.0 && save.h == 24.0
     assert field.x == owner.x + 10.0 && owner.y + owner.h < save.y

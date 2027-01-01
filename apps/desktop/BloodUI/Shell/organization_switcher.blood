@@ -1,10 +1,5 @@
 namespace outline
 
-// The title bar shows this window's organization once, right after the traffic
-// lights. It stays at the same place when the left panel closes or moves right.
-priv const ORGANIZATION_BUTTON_X: f64 = 88.0
-priv const ORGANIZATION_BUTTON_WIDTH: f64 = 144.0
-
 priv fn organization_choice(s: Shell, id: u64) -> Option<OrganizationChoice> {
     if id == 0 { return .None }
     for choice in s.catalog.organizationChoices {
@@ -67,81 +62,42 @@ priv fn empty_organization_title(s: Shell) -> str {
     "‘${choice.title}’에 아직 워크스페이스가 없습니다"
 }
 
-priv fn organization_button_rect(s: Shell, body: Box) -> Box {
-    let column = std.f64.max(if body.x > 0.0 { body.x } else { s.side_width }, 180.0)
-    let end = column - 5.0
-    let w = std.f64.min(ORGANIZATION_BUTTON_WIDTH, end - ORGANIZATION_BUTTON_X)
-    assert w > 0.0
-    area(ORGANIZATION_BUTTON_X, 6.0, w, 28.0)
+// A filter belongs to one explorer. It never changes a catalog or a grant.
+priv fn organization_filter(s: Shell) -> u64 {
+    let id = s.spaceTree.organizationFilter
+    if id != 0 && organization_choice(s, id).is_some() { id } else { 0 }
 }
 
-priv fn organization_end(s: Shell, body: Box) -> f64 {
-    if s.catalog.organizationChoices.is_empty() { return ORGANIZATION_BUTTON_X }
-    let rect = organization_button_rect(s, body)
-    std.f64.max(body.x, rect.x + rect.w + 5.0)
+priv fn organization_filter_button(mut f: ShellFrame, s: Shell, rect: Box) {
+    let choice = organization_choice(s, organization_filter(s))
+    let label = if choice is .Some(group) { "공간 필터 · ${group.title}" } else { "관리 조직으로 공간 필터" }
+    let icon = if choice.is_some() { "line.3.horizontal.decrease.circle.fill" } else { "line.3.horizontal.decrease.circle" }
+    panel_button(mut f, Hit { rect, op: .OrganizationMenu }, icon, label, 15.0)
 }
 
-priv fn organization_button(mut f: ShellFrame, s: Shell, body: Box) {
-    if s.catalog.organizationChoices.is_empty() { return }
-    let rect = organization_button_rect(s, body)
-    let open = s.menu.mode == .OrganizationMenu
-    let state: deskui.Interaction = if open { .Pressed } else { contact(f, rect) }
-    draw_face(mut f, control_plate(f.style, rect), deskui.button_face(f.style, .Ghost, state, false))
-    let current = active_organization(s)
-    let title = "조직 선택"
-    let full = "조직 선택"
-    let suffix = ""
-    let icon = ""
-    if current is .Some(choice) {
-        let (name, tail) = organization_name(s, choice)
-        title = name
-        suffix = tail
-        full = choice.title.clone()
-        icon = organization_icon(choice)
-    }
-    let x = rect.x + 6.0
-    if rect.w >= 120.0 && !icon.is_empty() {
-        symbol(mut f, area(x, rect.y, 16.0, rect.h), icon, 14.0, SECONDARY)
-        x += 22.0
-    }
-    let label = area(x, rect.y, rect.x + rect.w - 20.0 - x, rect.h)
-    let ink = if current.is_some() { INK } else { SECONDARY }
-    if suffix.is_empty() { caption(mut f, label, title, navigation_size(f.style), ink, true, false) }
-    else {
-        caption(mut f, Box { y: rect.y + 1.0, h: 16.0, ..label }, title, navigation_size(f.style, 12.0), ink, true, false)
-        caption(mut f, Box { y: rect.y + 16.0, h: 11.0, ..label }, suffix, 10.0, SECONDARY, false, false)
-    }
-    symbol(mut f, area(rect.x + rect.w - 18.0, rect.y, 12.0, rect.h), "chevron.down", 9.0, SECONDARY)
-    part(mut f, Hit { rect, op: .OrganizationMenu }, "이 창의 조직 · $full", BUTTON, open, true)
-}
-
-// Without choices the window keeps the existing local behavior.
 priv fn can_add_workspace(s: Shell) -> bool {
     if s.catalog.organizationChoices.is_empty() { return true }
-    let .Some(choice) = active_organization(s) else { return false }
-    choice.role == "admin"
+    for choice in s.catalog.organizationChoices { if choice.role == "admin" { return true } }
+    false
 }
 
-// A window creates workspaces only in its own organization. The backend owner
-// rows carry organization_title, the same title as the window's choice. An
-// ambiguous match is refused rather than guessed.
 priv fn window_owners(s: Shell, rows: Vec<PanelRow>) -> Vec<PanelRow> {
     if s.catalog.organizationChoices.is_empty() { return rows.clone() }
     let owners = Vec.new<PanelRow>()
-    if !can_add_workspace(s) { return owners }
-    let .Some(choice) = active_organization(s) else { return owners }
     for row in rows {
-        if row.title == choice.title { owners.push(row.clone()) }
+        for choice in s.catalog.organizationChoices {
+            if choice.role == "admin" && choice.title == row.title {
+                owners.push(row.clone())
+                break
+            }
+        }
     }
-    if owners.len() > 1 { owners.clear() }
     owners
 }
 
-// Checked again on save: the window or the member role may change meanwhile.
 priv fn workspace_owner_problem(s: Shell) -> str {
-    if s.catalog.organizationChoices.is_empty() { return "" }
     if s.workspace_form.organization != s.catalog.activeOrganization {
-        return "이 창의 조직이 바뀌었습니다. 다시 열어 주세요."
+        return "작업 위치가 바뀌었습니다. 다시 열어 주세요."
     }
     for row in window_owners(s, s.workspace_form.owners) {
         if row.a == value_arg(s.target) { return "" }

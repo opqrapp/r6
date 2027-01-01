@@ -71,15 +71,14 @@ static void workspacePopoverChecks(uint64_t app) {
     uint64_t document = hg_query(app,HGDocument), tab = hg_query(app,HGCurrentTab);
     uint64_t start = hg_query(app,HGSelectionStart), length = hg_query(app,HGSelectionLength);
     assert(document && tab && !findPart(app,HGNewWorkspace,0));
-    // The window's organization is the only owner, even when the account
-    // manages another one. A name alone enables creation.
+    // The personal owner is the default. Another administrator target enables the picker.
     for (uint64_t count = 1; count <= 2; ++count) {
         assert(test_workspace_account(count));
         assert(hg_action(app,HGPoll,0,0,0,0,0,0,NULL,0));
         clickPart(app,HGNewWorkspace,0);
         assert(hg_query(app,HGField) == HGCreateWorkspace && hg_query(app,HGDocument) == document);
         NSDictionary *picker = findPart(app,HGWorkspaceOwner,-1);
-        assert(!picker || ![picker[@"enabled"] boolValue]);
+        assert([picker[@"enabled"] boolValue] == (count == 2));
         assert([findPart(app,HGDismiss,0)[@"enabled"] boolValue]);
         NSDictionary *create = findPart(app,HGSubmit,0);
         assert(create && ![create[@"enabled"] boolValue]);

@@ -36,7 +36,8 @@ priv fn placeholder_catalog(c: Catalog) -> Catalog {
 // An organization without a workspace has no service target to write to.
 // A comparison copy is a workspace even without documents or a selection.
 priv fn empty_organization(c: Catalog) -> bool {
-    c.activeOrganization != 0 && c.activeSpace == 0 && c.recoverySpace == 0 && c.entries.is_empty()
+    c.activeOrganization != 0 && c.activeSpace == 0 && c.recoverySpace == 0 &&
+        (c.entries.is_empty() || !c.retainedTabs.is_empty())
 }
 
 // An account window that has not chosen an organization, or lost it.
@@ -86,20 +87,29 @@ priv fn holds_tabs(c: Catalog) -> bool {
     !catalog_unchosen(c) && (c.activeOrganization == 0 || scope_space(c) != 0)
 }
 
-// Tabs and drops never cross an organization boundary or reach a window
-// without a workspace.
+// Transfers may cross owners within an account. A stale or foreign
+// destination must be rebound before it can receive a tab.
+priv fn shared_library(a: Catalog, b: Catalog) -> bool {
+    if a.badge.key != b.badge.key || a.account != b.account { return false }
+    if a.activeOrganization == b.activeOrganization { return true }
+    if a.activeOrganization == 0 || b.activeOrganization == 0 { return false }
+    for item in a.spaces {
+        if item.id == b.activeSpace && item.organization == b.activeOrganization { return true }
+    }
+    false
+}
+
 priv fn same_organization(app: Editor, window: u64) -> bool {
     if window == app.window { return true }
     let .Some(i) = window_index(app, window) else { return false }
-    window_organization(app.windows[i]) == app.shell.catalog.activeOrganization && holds_tabs(app.windows[i].shell.catalog)
+    let other: view Catalog = app.windows[i].shell.catalog
+    return shared_library(app.shell.catalog, other) && holds_tabs(other)
 }
 
-// A tab dragged in from another organization's window, or over a window
-// without a workspace, shows no drop target here.
 priv fn foreign_tab(app: Editor, tab: u64) -> bool {
     for w in app.windows {
         if tab_location(w.shell, tab).is_some() {
-            return window_organization(w) != app.shell.catalog.activeOrganization || !holds_tabs(app.shell.catalog)
+            return !shared_library(app.shell.catalog, w.shell.catalog) || !holds_tabs(app.shell.catalog)
         }
     }
     false

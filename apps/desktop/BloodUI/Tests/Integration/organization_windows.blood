@@ -58,7 +58,7 @@ priv fn check_window_choice(mut b: Backend, k: WindowKeys)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let first = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert first.activeOrganization == k.mine && first.activeSpace == k.home && first.starterCompany == 0
-    assert first.spaces.len() == 1 && first.spaces[0].id == k.home && first.entries.len() == 1
+    assert first.spaces.len() == 3 && first.spaces[0].id == k.home && first.entries.len() == 1
     assert first.entries[0].name == "홈 문서" && first.organizationChoices.len() == 4
     for choice in first.organizationChoices {
         let count = if choice.id == k.mine { 1u64 } else if choice.id == k.ours { 2u64 } else { 0u64 }
@@ -67,22 +67,28 @@ priv fn check_window_choice(mut b: Backend, k: WindowKeys)
     }
     let home_doc = first.entries[0].id
     let _ = call_desktop(mut b, .OpenDocument, home_doc)?
-    // Ordinary opens, previews and creation stay in the window's organization.
-    assert (try admin_request(mut b, .OpenWorkspace, k.plan, "")) is .Err(_)
-    assert (try call_desktop(mut b, .StartSpacePreview, k.plan, .Value(1))) is .Err(_) && b.active == k.home
+    // A preview and ordinary open can cross owners without switching the window layout.
+    assert call_desktop(mut b, .StartSpacePreview, k.plan, .Value(1))?.contains("계획 문서")
+    assert b.active == k.home
+    let _ = call_desktop(mut b, .CancelSpacePreview, 0, .Value(1))?
+    assert admin_request(mut b, .OpenWorkspace, k.plan, "")?.switched && b.active == k.plan
+    let plan = read_catalog(call_desktop(mut b, .Catalog)?)?
+    assert plan.entries.len() == 2 && plan.entries[1].id == home_doc && plan.entries[1].parent == u64.MAX
+    let back = read_catalog(call_desktop(mut b, .FollowTab, home_doc)?)?
+    assert back.activeSpace == k.home && back.selected == home_doc
     b.offline = false
     let offer = window_rows(mut b)?
     b.offline = true
-    assert offer.len() == 1 && offer[0].title == "개인" && offer[0].op == .WorkspaceOwner
+    assert offer.len() == 3 && offer[0].title == "개인" && offer[0].op == .WorkspaceOwner
     // Another window keeps its search while this window chooses the team.
     let other = FindSession { window: 9, ticket: 77, revision: b.access_revision, origin: k.home, options: SearchOptions { term: "문서" } }
     begin_find_session(mut b.finding, move other)?
     let chosen = window_choice(mut b, 1, k.ours, k.notes)?
     assert chosen.switched && b.active == k.notes && (try find_session(b.finding, 77, b.access_revision)).is_ok()
     let work = read_catalog(call_desktop(mut b, .Catalog)?)?
-    assert work.activeOrganization == k.ours && work.activeSpace == k.notes && work.spaces.len() == 2
-    assert work.entries.len() == 1 && work.entries[0].name == "기록 문서"
-    for item in work.spaces { assert item.organization == k.ours }
+    assert work.activeOrganization == k.ours && work.activeSpace == k.notes && work.spaces.len() == 3
+    assert work.entries.len() == 2 && work.entries[0].name == "기록 문서"
+    assert work.entries[1].id == home_doc && work.entries[1].parent == u64.MAX
     check_window_retry(mut b, k)?
     // A window previews its own organization's workspaces and closes all of them at once.
     assert call_desktop(mut b, .StartSpacePreview, k.plan, .Value(1))?.contains("계획 문서")
@@ -93,7 +99,7 @@ priv fn check_window_choice(mut b: Backend, k: WindowKeys)
     assert b.active == k.home && b.selected == home_doc && b.parked_spaces.contains(k.notes)
     let _ = call_desktop(mut b, .RetainOpen, 0, .None, "[$home_doc,${k.notes}]")?
     assert b.spaces[space_index(b, k.notes)?].db != 0 && (try find_session(b.finding, 77, b.access_revision)).is_ok()
-    // Find covers only the bound organization's workspaces.
+    // Find covers every authorized workspace.
     let options = std.json.encode(SearchOptions { term: "문서" })
     let ticket = find_number(call_desktop(mut b, .StartSearch, 3, .Value(home_doc), options)?)?
     let deadline = FindText.clock() + 4_000_000_000
@@ -101,7 +107,9 @@ priv fn check_window_choice(mut b: Backend, k: WindowKeys)
     while raw.is_empty() && FindText.clock() < deadline { raw = call_desktop(mut b, .PollSearch, 3, .Value(ticket))? }
     let .Ok(found) = try std.json.decode<SearchPage>(raw) else { fail worker_error() }
     assert !found.rows.is_empty() && !found.pending
-    for row in found.rows { assert row.excerpt.heading == "홈 문서" }
+    let titles = Set.new<str>()
+    for row in found.rows { let _ = titles.insert(row.excerpt.heading.clone()) }
+    assert titles.contains("홈 문서") && titles.contains("계획 문서") && titles.contains("기록 문서")
     let _ = call_desktop(mut b, .CancelSearch, 3, .Cancel(.Clear))?
     // A save started in one window completes after the other window is bound.
     let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"두 창 저장"}]}"#
@@ -126,18 +134,18 @@ priv fn check_window_limits(mut b: Backend, k: WindowKeys, empty: str, guest: st
     assert vacancy.switched && b.active == 0 && b.organization == empty
     let none = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert none.activeOrganization == k.vacant && none.activeSpace == 0 && none.selected == 0 && none.entries.is_empty()
-    assert none.spaces.len() == 1 && none.spaces[0].id == 0 && none.spaces[0].organization == k.vacant
+    assert none.spaces.len() == 3 && none.spaces[0].id == k.home
     assert (try call_desktop(mut b, .CreateDocument, 0, .None, "문서")) is .Err(_) && call_desktop(mut b, .BindWindow, k.vacant, .None, "0")? == "0"
-    assert (try admin_request_offline(mut b, k.home)) is .Err(_) && b.active == 0
+    assert admin_request_offline(mut b, k.home)?.switched && b.active == k.home
     b.offline = false
     let offer = window_rows(mut b)?
     b.offline = true
-    assert offer.len() == 1 && offer[0].title == "빈 조직"
+    assert offer.len() == 3
     // A guest organization is listed and bindable but offers no creation.
     let visit = window_choice(mut b, 1, k.visitor, 0)?
     assert visit.switched && b.active == 0 && b.organization == guest
     b.offline = false
-    assert (try window_rows(mut b)) is .Err(_)
+    assert window_rows(mut b)?.len() == 3
     b.offline = true
 }
 
@@ -193,7 +201,7 @@ priv fn exercise_organization_windows()
     check_choice_memory(app, api, profile, suite, ids)?
 }
 
-test "organization windows bind their own workspace, cross only by explicit choice and restore a confirmed choice" {
+test "organization windows bind their own workspace, navigate and search across owners and restore a confirmed choice" {
     provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
         if (try exercise_organization_windows()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }

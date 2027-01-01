@@ -55,7 +55,7 @@ def files(root):
 
 def check_catalog(db):
     version, = db.execute("PRAGMA user_version").fetchone()
-    require(version in (1, 2, 3, 4, 5, 6, 7), "카탈로그 버전 오류")
+    require(version in (1, 2, 3, 4, 5, 6, 7, 8), "카탈로그 버전 오류")
     if version >= 2:
         db.execute("SELECT workspace_id, display_name, deleted, revision FROM workspace_metadata LIMIT 0")
     if version >= 3:
@@ -71,6 +71,14 @@ def check_catalog(db):
                       FROM organization_invitations LIMIT 0""")
     if version >= 7:
         db.execute("SELECT message FROM organization_invitations LIMIT 0")
+    if version >= 8:
+        db.execute("SELECT workspace_id, registration FROM workspace_access LIMIT 0")
+        db.execute("SELECT workspace_id FROM pending_access LIMIT 0")
+        db.execute("SELECT workspace_id, organization_id, role FROM organization_grants LIMIT 0")
+        db.execute("SELECT organization_id, user_id FROM organization_blocks LIMIT 0")
+        db.execute("SELECT workspace_id, user_id, role, internal, scope FROM workspace_paths LIMIT 0")
+        db.execute("SELECT workspace FROM managed_moves LIMIT 0")
+        db.execute("SELECT workspace, source, destination, access_revision FROM management_requests LIMIT 0")
     return version
 
 
@@ -83,6 +91,9 @@ def revoke_restored_access(db):
     if db.execute("PRAGMA user_version").fetchone()[0] >= 6:
         db.execute("DELETE FROM organization_invitations")
         require(db.execute("SELECT 1 FROM organization_invitations LIMIT 1").fetchone() is None, "초대 폐기 실패")
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 8:
+        db.execute("DELETE FROM management_requests")
+        require(db.execute("SELECT 1 FROM management_requests LIMIT 1").fetchone() is None, "관리 이관 요청 폐기 실패")
     require(db.execute("SELECT 1 FROM sessions LIMIT 1").fetchone() is None, "세션 폐기 실패")
 
 
@@ -202,7 +213,12 @@ def check_space(folder, *, published, sharing=None, minimum_comments=0, restorin
     count = 0
     grants = [] if sharing is None else sharing.execute(
         "SELECT id,document FROM grants WHERE workspace_id=?", (folder.name,)).fetchall()
-    published = published or bool(grants)
+    if sharing is not None and sharing.execute("PRAGMA user_version").fetchone()[0] >= 8:
+        pending = sharing.execute("SELECT 1 FROM pending_access WHERE workspace_id=?", (folder.name,)).fetchone()
+        teams = sharing.execute("SELECT 1 FROM organization_grants WHERE workspace_id=?", (folder.name,)).fetchone()
+        published = published or any(doc for _, doc in grants) or (not pending and bool(grants or teams))
+    else:
+        published = published or bool(grants)
     require(not folder.is_symlink(), "공간이 링크입니다.")
     assets = folder / "assets"
     total = asset_bytes(assets)

@@ -138,3 +138,14 @@ func Remove(ctx context.Context, tx *sql.Tx, author, document string) (int64, er
 	}
 	return size, err
 }
+
+// ActiveVersions omits tokens, passwords and content. Each create, update and
+// settings change rotates the version, even if the public count is unchanged.
+func ActiveVersions(ctx context.Context, db *sql.DB, now int64) (versions string, active, private int, err error) {
+	if ok, e := exists(ctx, db); e != nil || !ok {
+		return "", 0, 0, e
+	}
+	err = db.QueryRowContext(ctx, `SELECT coalesce(group_concat(version,'' ORDER BY version),''),count(*),count(*) FILTER(WHERE author<>'')
+ FROM web_publications WHERE expires_at=0 OR expires_at>?`, now).Scan(&versions, &active, &private)
+	return
+}

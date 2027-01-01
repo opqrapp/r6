@@ -76,7 +76,7 @@ func TestWorkspaceMetadataLifecycle(t *testing.T) {
 	} {
 		expect(t, call(h, request.method, request.path, request.body), 404)
 	}
-	if list := managementList(t, h, ""); len(list) != 2 || list[0].ID != primary.ID || list[1].Name != "회사 작업공간" {
+	if list := managementList(t, h, ""); len(list) != 1 || list[0].ID != primary.ID {
 		t.Fatalf("active: %+v", list)
 	}
 	if list := managementList(t, h, "?trash=1"); len(list) != 1 || list[0].ID != ws || !list[0].Deleted {

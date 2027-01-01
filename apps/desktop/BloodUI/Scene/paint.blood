@@ -49,7 +49,7 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
             }
         }
     }
-    let body_focus = !overlay_mode(app.shell) && !shortcut_has_focus(app.shell)
+    let body_focus = app.shell.space_share.is_none() && !overlay_mode(app.shell) && !shortcut_has_focus(app.shell)
     if editable_area(app) {
         let first = out.len()
         let height = scroll_height(app.layout, app.bounds.h, page_end(app.docs[app.active]))
@@ -61,7 +61,8 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
                   origin_x(app), app.scroll, height, focused, app.blink && !parked, field, show,
                   0.0, hangul_end, app.shell.theme.style, style_hint)
         if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
-        if document_finding(app.shell) || app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) || (overlay_mode(app.shell) && app.active == 0) {
+        if document_finding(app.shell) || app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) ||
+           ((overlay_mode(app.shell) || app.shell.space_share.is_some()) && app.active == 0) {
             for i in first..out.len() {
                 out[i].floating = true
                 if app.active == 0 && !document_finding(app.shell) { out[i].popup_layer = .Field }

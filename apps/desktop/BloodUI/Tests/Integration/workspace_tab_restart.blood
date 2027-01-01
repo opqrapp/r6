@@ -61,7 +61,8 @@ test "workspace tab restoration offline reopens only authorized cached member an
         for role in ["member", "guest"] {
             let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: true }
             let group = AccountOrganization { id: uuid(), name: "팀", role: role.clone() }
-            let profile = AccountProfile { user: api.user.clone(), personal: uuid(), organizations: [group.clone()] }
+            let personal = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+            let profile = AccountProfile { user: api.user.clone(), personal: personal.id.clone(), organizations: [personal.clone(), group.clone()] }
             let b = Backend { suite: suite.clone(), api: api.clone(), profile, phase: "ready", offline: true,
                               library: load_library(app, api, suite)?, next_id: fixture_worker() }
             defer release_spaces(mut b)
@@ -69,6 +70,10 @@ test "workspace tab restoration offline reopens only authorized cached member an
                                           role: .Some(if role == "member" { "editor" } else { "viewer" }),
                                           inherited: .Some(role == "member") }
             let other = home.clone()
+            home.org = personal.id.clone()
+            home.primary = .Some(true)
+            home.role = .Some("owner")
+            home.inherited = .Some(false)
             other.id = uuid()
             other.name = "다른 공간"
             window_package(mut b, home, "기본 문서")?

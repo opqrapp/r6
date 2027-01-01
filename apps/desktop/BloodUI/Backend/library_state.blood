@@ -123,6 +123,19 @@ priv fn pause_key(space: Workspace) -> str needs { Disk } fails { Issue } {
     "r6.sync.paused.$digest"
 }
 
+// The explorer can act on a different workspace from the active editor.
+priv fn workspace_paused(b: Backend, space: Workspace) -> bool needs { Defaults, Disk } fails { Issue } {
+    if space.local_only || space.root.is_empty() { return false }
+    if space.key == b.active { return b.paused }
+    setting_read(b.suite, pause_key(space)?) == "true"
+}
+
+priv fn require_workspace_sync(b: Backend, space: Workspace) needs { Defaults, Disk } fails { Issue } {
+    if workspace_paused(b, space)? {
+        fail Issue { message: "‘${space.name}’의 동기화를 재개한 뒤 다시 시도하세요." }
+    }
+}
+
 // A tab followed into another workspace of the organization (op 60) keeps the
 // organization request a window still polls. That window collects it in its own
 // binding, where it answers or fails its origin check (organization_current).
@@ -156,7 +169,7 @@ priv fn activate_choice(mut b: Backend, key: u64, follow: bool = false)
 
 priv fn account_jump(mut b: Backend, key: u64, doc: str, row: str) -> PanelState
     needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
-    // A document link never moves the window into another organization.
+    // Validate the linked workspace against the current account grants.
     org_check(b, b.spaces[space_index(b, key)?])?
     let space = open_cached_space(mut b, key)?
     let .Some(item) = workspace_index(db_entries(space.db)?).lookup(doc) else { fail invalid_entry() }

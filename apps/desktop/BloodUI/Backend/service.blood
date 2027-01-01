@@ -99,11 +99,10 @@ priv fn check_open_elsewhere(b: Backend, handle: u64) fails { Issue } {
 // Op 755: a window closing during its organization read (panel 4, 8 or 9) stops
 // only that read. The app polls one panel request at a time and sends this only
 // while the closing window owns it, in that window's binding. "1" means no read
-// is left, so a late reply never reaches another window. "0" means a change or
-// a company workspace runs and keeps its reply. Transfers and switches go on.
+// is left, so a late reply never reaches another window. "0" means a change runs and keeps its reply. Transfers and switches go on.
 priv fn close_organization_read(mut b: Backend, panel: PanelKind) -> str needs { Workers } fails { Issue } {
     if panel != .Organizations && panel != .Sharing && panel != .Publishing { fail invalid_account() }
-    if b.auth.remote.changing || !b.auth.remote.company.is_empty() { return "0" }
+    if b.auth.remote.changing { return "0" }
     if b.auth.remote.job == 0 { return "1" }
     if b.auth.remote.panel != .Some(panel) { return "0" }
     worker_cancel(b.auth.remote.job)

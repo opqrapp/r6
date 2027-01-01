@@ -117,6 +117,10 @@ func (s *server) countBytes(ctx context.Context, org string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	return s.countWorkspaceBytes(ctx, ids)
+}
+
+func (s *server) countWorkspaceBytes(ctx context.Context, ids map[string]string) (int64, error) {
 	var used int64
 	for id, aliases := range ids {
 		if !uuid.MatchString(id) {

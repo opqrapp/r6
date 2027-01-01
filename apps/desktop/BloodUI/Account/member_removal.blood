@@ -1,0 +1,72 @@
+namespace outline
+
+@derive(std.Json)
+priv struct RemovalRequest { block: bool, revision: str = "" }
+
+@derive(std.Json)
+priv struct RemovalSpace {
+    id: str
+    name: str
+    archived: bool
+    before: str
+    after: str
+    direct: str
+    editors: u64
+    viewers: u64
+}
+
+@derive(std.Json)
+priv struct RemovalReview { revision: str, member: OrganizationMember, spaces: Vec<RemovalSpace> }
+
+priv fn removal_response(api: AccountAPI, group: str, member: str, request: RemovalRequest)
+        -> Vec<u8> needs { HTTP } fails { Issue } {
+    if !is_uuid(member) || member == api.user { fail invalid_account() }
+    let path = organization_path(group)?
+    organization_request(api, "POST", "$path/members/$member/removal", std.json.encode(request))?
+}
+
+priv fn removal_preview(api: AccountAPI, group: str, member: str, block: bool)
+        -> RemovalReview needs { HTTP } fails { Issue } {
+    let data = removal_response(api, group, member, RemovalRequest { block })?
+    let review = account_decode<RemovalReview>(data)?
+    if review.member.userID != member || review.member.role != "member" || review.revision.len() != 64 ||
+       review.spaces.len() > 768 { fail invalid_account() }
+    review
+}
+
+priv fn organization_remove(api: AccountAPI, group: str, member: str, request: RemovalRequest)
+        -> Vec<OrganizationMember> needs { HTTP } fails { Issue } {
+    if request.revision.len() != 64 { fail invalid_account() }
+    let roster = organization_roster(api.user, removal_response(api, group, member, request)?)?
+    for other in roster { if other.userID == member { fail invalid_account() } }
+    roster
+}
+
+priv fn removal_rows(action: OrganizationAction, review: RemovalReview, block: bool) -> OrganizationResult fails { Issue } {
+    let result = OrganizationResult {}
+    let target = action.clone()
+    target.removal = .Some(RemovalRequest { block, revision: review.revision.clone() })
+    let key = organization_key(mut result, move target)
+    let scope = "조직 · ${action.note}"
+    let impact = if block { "관리 공간 전체 차단 · 직접 공유 삭제" } else { "조직을 통한 접근 종료 · 별도 공유 유지" }
+    result.rows.push(PanelRow { title: action.email.clone(), detail: "$scope · $impact" })
+    for space in review.spaces {
+        if !is_uuid(space.id) || space.name.is_empty() || (block && !space.after.is_empty()) { fail invalid_account() }
+        let before = effect_label(space.before)?
+        let after = effect_label(space.after)?
+        let detail = if space.archived { "아카이브 · 복원 시 $after" } else { "$before → $after" }
+        let effect = if block { "삭제" } else { "유지" }
+        if !space.direct.is_empty() {
+            let role = effect_label(space.direct)?
+            detail.push(" · 직접 공유 $role $effect")
+        }
+        if space.editors != 0 { detail.push(" · 문서 편집 ${space.editors}건 $effect") }
+        if space.viewers != 0 { detail.push(" · 문서 보기 ${space.viewers}건 $effect") }
+        result.rows.push(PanelRow { title: space.name.clone(), detail })
+    }
+    let confirmation = AccessConfirmation { scope, impact, member: action.email.clone() }
+    result.rows.push(PanelRow { title: if block { "내보내고 차단…" } else { "내보내기…" },
+        op: if block { .BlockMember } else { .RemoveMember }, a: value_arg(key), confirmation: .Some(move confirmation) })
+    result.rows.push(PanelRow { title: "취소", op: .Refresh })
+    result
+}

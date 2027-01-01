@@ -88,7 +88,16 @@ func (s *server) probe(w http.ResponseWriter, r *http.Request) {
 }
 
 func readRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+	return readSizedRequest(w, r, dest, 16<<10)
+}
+
+func readAccessRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
+	// Up to 128 verified addresses plus 32 organization grants.
+	return readSizedRequest(w, r, dest, 256<<10)
+}
+
+func readSizedRequest(w http.ResponseWriter, r *http.Request, dest any, size int64) bool {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, size))
 	if err != nil {
 		if r.Pattern == presencePattern && r.Context().Err() == context.Canceled && errors.Is(err, io.ErrUnexpectedEOF) {
 			return false

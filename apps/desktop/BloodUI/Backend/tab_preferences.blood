@@ -24,7 +24,7 @@ priv fn archived_workspace_tab(b: Backend, active: Workspace, handle: u64, slot:
     if owner == active.key || active.recovery || !org_scoped(b) { return .None }
     let .Ok(i) = try space_index(b, owner) else { return .None }
     let space: view Workspace = b.spaces[i]
-    if space.recovery || space.org != active.org || space.id.is_empty() || b.library.denied.contains(space.remote) { return .None }
+    if space.recovery || space.id.is_empty() || b.library.denied.contains(space.remote) { return .None }
     // A tab waiting for a grant has a stable handle but no body or location yet.
     let document = uuid_for(b, handle)
     if document.is_empty() { return .None }
@@ -42,7 +42,7 @@ priv fn resolve_workspace_tabs(mut b: Backend, active: Workspace, mut json: Map<
     if tabs.is_empty() || tabs.len() > opened.len() { return }
     let owners = Map.new<str,u64>()
     for space in b.spaces {
-        if space.key == active.key || space.org != active.org || space.recovery || space.id.is_empty() ||
+        if space.key == active.key || space.recovery || space.id.is_empty() ||
            b.library.denied.contains(space.remote) || b.library.pending_roles.contains(space.org) { continue }
         owners.insert(tab_owner(b, space), space.key)
     }
@@ -65,7 +65,7 @@ priv fn restore_tab_document(mut b: Backend, handle: u64, data: str) -> str
     let choice = b.spaces[space_index(b, key)?].clone()
     org_check(b, choice)?
     if !org_scoped(b) || active.recovery || key == active.key || choice.recovery ||
-       choice.org != active.org || choice.id.is_empty() || tab.owner != tab_owner(b, choice) ||
+       choice.id.is_empty() || tab.owner != tab_owner(b, choice) ||
        tab.document != uuid_for(b, handle) || (!choice.grant.is_empty() && choice.grant != tab.document) {
         fail invalid_entry()
     }

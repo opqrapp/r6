@@ -23,7 +23,7 @@ test "sharing scope switch round trips the document handle only for workspace ac
 priv fn check_access_prompt(move rows: Vec<PanelRow>, op: CommandOp, scope: str, impact: str, email: str) {
     let .Ok(panel) = try std.json.decode<PanelState>(remote_rows(move rows)) else { assert false; return }
     let s = shell_fixture()
-    s.sidebar = if op == .RemoveMember { sidebar_tool(.Organizations) } else { sidebar_tool(.Sharing) }
+    s.sidebar = if op == .RemoveMember || op == .BlockMember || op == .ChangeMemberRole { sidebar_tool(.Organizations) } else { sidebar_tool(.Sharing) }
     s.rows = move panel.rows
     let target = for row in s.rows {
         if row.op == op { break arg_value(row.a) }
@@ -32,7 +32,7 @@ priv fn check_access_prompt(move rows: Vec<PanelRow>, op: CommandOp, scope: str,
     for _ in 0..12 { s.rows.push(PanelRow { title: "다른 멤버" }) }
     cache_tools(mut s)
     start_prompt(mut s, op, target, prompt_title(op), "초안")
-    if op == .RemoveMember { assert scroll_tool(mut s, s.sidebar, true, 12) }
+    if op == .RemoveMember || op == .BlockMember || op == .ChangeMemberRole { assert scroll_tool(mut s, s.sidebar, true, 12) }
     else { s.offset = 12 }
     let f = shell_frame(s, 490.0, 300.0)
     assert s.query == "초안" && s.target == target
@@ -74,6 +74,49 @@ test "member removal keeps organization and device copy warning above a scrolled
     let email = "bob@example.invalid"
     let other = OrganizationMember { userID: ACCOUNT_BOB, email: email.clone(), role: "member" }
     let result = OrganizationResult {}
-    roster_rows(mut result, [other], [], profile.organizations[0], profile)
-    check_access_prompt(move result.rows, .RemoveMember, "조직 · 개발", "접근 제거 · 기기에 사본이 남을 수 있습니다.", email)
+    roster_rows(mut result, [other.clone()], [], profile.organizations[0], profile)
+    let space = RemovalSpace { id: ACCOUNT_SPACE, name: "기획", archived: false, before: "editor",
+                               after: "viewer", direct: "viewer", editors: 1, viewers: 2 }
+    let review = RemovalReview { revision: std.text.repeat("a", 64), member: other, spaces: [space] }
+    for block in [false, true] {
+        if block { review.spaces[0].after = "" }
+        let .Ok(page) = try removal_rows(result.actions[0], review, block) else { assert false; return }
+        let op = if block { CommandOp.BlockMember } else { CommandOp.RemoveMember }
+        let impact = if block { "관리 공간 전체 차단 · 직접 공유 삭제" } else { "조직을 통한 접근 종료 · 별도 공유 유지" }
+        let effect = if block { "삭제" } else { "유지" }
+        assert page.rows[1].detail.contains("직접 공유 보기 $effect") && page.rows[1].detail.contains("문서 편집 1건 $effect")
+        assert page.rows[1].detail.contains("문서 보기 2건 $effect")
+        assert page.actions[0].removal is .Some(request) && request.block == block && request.revision == review.revision
+        check_access_prompt(move page.rows, op, "조직 · 개발", impact, email)
+    }
+}
+
+test "changing another member's role confirms the account, organization and impact" {
+    let profile = account_test_profile()
+    let email = "bob@example.invalid"
+    for role in ["member", "admin"] {
+        let other = OrganizationMember { userID: ACCOUNT_BOB, email: email.clone(), role: role.clone() }
+        let result = OrganizationResult {}
+        roster_rows(mut result, [other], [], profile.organizations[0], profile)
+        let impact = if role == "member" { "관리자 · 관리 공간 전체 접근, 이관 요청 취소" }
+                     else { "멤버 · 공유만 유지, 초대·이관 요청 취소" }
+        check_access_prompt(move result.rows, .ChangeMemberRole, "조직 · 개발", impact, email)
+    }
+}
+
+test "document controls change the direct grant and preserve the inherited role" {
+    let task = OrganizationTask {
+        api: AccountAPI {}, workspace: "space", space_name: "전시", document: 4, org: "org", organize: true,
+        query: PanelRequest { window: 1, panel: .Sharing, command: .Idle, target: 0, text: "", ranges: [] }
+    }
+    let scope = ShareScope { workspace: "space", document: "작품" }
+    let member = ShareMember { userID: "someone", email: "b@example.invalid", role: "viewer", workspaceRole: .Some("editor") }
+    let direct = sharing_rows(task, scope, "작품", [member.clone()])
+    let revoke = direct.rows[direct.rows.len() - 1]
+    assert revoke.op == .Unshare && direct.actions.len() == 1
+    let .Some(confirm) = revoke.confirmation else { assert false; return }
+    assert confirm.impact == "문서 보기 전용 → 공유 해제 · 공간 편집 가능 유지"
+    member.inherited = .Some(true)
+    member.workspaceRole = .None
+    assert sharing_rows(task, scope, "작품", [member]).actions.is_empty()
 }

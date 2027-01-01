@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -117,6 +118,9 @@ func (s *server) appendChange(r *http.Request, ws catalog.Workspace, op operatio
 			size = 0
 		}
 		release(size)
+	}
+	if err == nil && seq == 1 && ws.ExplicitAccess && ws.CanManage {
+		err = s.catalog.ConfirmAccess(context.WithoutCancel(r.Context()), ws.SourceID)
 	}
 	if err == nil && added {
 		s.notifyChange(dir, op)

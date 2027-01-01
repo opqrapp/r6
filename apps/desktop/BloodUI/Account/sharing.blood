@@ -6,6 +6,7 @@ priv struct ShareMember {
     email: str
     role: str
     inherited: Option<bool> = .None
+    workspaceRole: Option<str> = .None
 }
 
 @derive(std.Json)
@@ -43,6 +44,7 @@ priv fn checked_collaborators(bytes: [u8]) -> Vec<ShareMember> fails { Issue } {
     let seen = Set.new<str>()
     if result.members.len() > 4096 { fail invalid_account() }
     for member in result.members {
+        if member.workspaceRole is .Some(role) && role != "viewer" && role != "editor" { fail invalid_account() }
         if !seen.insert(member.userID.clone()) || !valid_member(member.userID, member.email) ||
            !collaboration_role(member.role) { fail invalid_account() }
     }

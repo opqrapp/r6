@@ -13,7 +13,7 @@ test "workspace creation stays anchored without changing the editor or picking a
     let tab = current_tab(app.shell)
     let add = tree_row(shell_frame(app.shell, 980.0, 712.0), .NewWorkspace, 0)
     assert open_workspace_form(mut app.shell, workspace_form_fixture(), 0)
-    assert app.shell.target == 0 && overlay_mode(app.shell)
+    assert app.shell.target == 82 && overlay_mode(app.shell)
     let frame = shell_frame(app.shell, 980.0, 712.0)
     assert frame.field.is_some() && frame.entries.is_empty()
     let .Some(panel) = frame.side else { assert false; return }
@@ -32,7 +32,7 @@ test "workspace creation stays anchored without changing the editor or picking a
     let after = pane_bounds(app.shell, 980.0, 712.0)
     assert after.y == body.y && after.h == body.h
     assert open_workspace_form(mut app.shell, workspace_form_fixture(), 0)
-    assert app.shell.query.is_empty() && app.shell.target == 0
+    assert app.shell.query.is_empty() && app.shell.target == 82
 }
 
 test "single organization is selected and the workspace form fits a narrow window" {

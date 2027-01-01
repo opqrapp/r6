@@ -1,0 +1,19 @@
+namespace outline
+
+test "workspace edits distinguish matching addresses and roles by the grant" {
+    let first = SpaceRecipient { grantID: .Some(ACCOUNT_ALICE), email: .Some("same@example.invalid") }
+    let second = SpaceRecipient { grantID: .Some(ACCOUNT_BOB), email: first.email.clone() }
+    let current = SpaceSharing { revision: "version", access: [first.clone(), second.clone()] }
+    let profile = account_test_profile()
+    assert recipient_name(profile, current, first) != recipient_name(profile, current, second)
+    let edit = SpaceEdit { revision: "version", command: .ReviewGrant, before: .Some(first.clone()) }
+    let .Ok(kept) = try space_changes(current, edit) else { assert false; return }
+    assert kept.len() == 1 && kept[0] == second
+    first.role = "editor"
+    edit.after = .Some(first.clone())
+    let .Ok(updated) = try space_changes(current, edit) else { assert false; return }
+    assert updated.len() == 2 && updated[0] == second && updated[1] == first
+    edit.after = .Some(SpaceRecipient { email: .Some("other@example.invalid") })
+    let .Ok(swapped) = try space_changes(current, edit) else { assert false; return }
+    assert swapped.len() == 2 && swapped[0] == second && swapped[1].grantID.is_none()
+}

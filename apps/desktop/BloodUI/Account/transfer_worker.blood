@@ -34,6 +34,7 @@ priv struct TransferReply {
 
 priv fn may_transfer(profile: AccountProfile, remote: AccountWorkspace) -> bool {
     if remote.document.is_some() || remote.role == .Some("viewer") || remote.deleted == .Some(true) { return false }
+    if remote.role == .Some("editor") && remote.inherited != .Some(true) { return false }
     for group in profile.organizations {
         if group.id == remote.org && group.role != "guest" && organization_allows(group, workspace_access(remote)) {
             return true
