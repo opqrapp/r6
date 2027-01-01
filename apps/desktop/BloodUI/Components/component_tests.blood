@@ -24,13 +24,15 @@ test "group focus skips disabled items, wraps, restores the previous stop and re
     let frame = shell_frame(s, 980.0, 640.0)
     let scope = FocusScope {}
     assert move_stop(mut scope, frame.parts, .ControlNextGroup)
-    assert scope.stop.group == 1 && scope.stop.op == .Sidebar && scope.stop.a == .Sharing
+    assert scope.stop.group == 1 && scope.stop.op == .Account
     assert move_stop(mut scope, frame.parts, .ControlNext)
-    assert scope.stop.op == .MoreMenu
+    assert scope.stop.op == .Sidebar && scope.stop.a == .Sharing
     assert move_stop(mut scope, frame.parts, .ControlNextGroup) && scope.stop.group == 2
-    assert move_stop(mut scope, frame.parts, .ControlPreviousGroup) && scope.stop.op == .MoreMenu
-    assert move_stop(mut scope, frame.parts, .ControlLast) && scope.stop.op == .Account
-    assert move_stop(mut scope, frame.parts, .ControlNext) && scope.stop.op == .Sidebar && scope.stop.a == .Sharing
+    assert move_stop(mut scope, frame.parts, .ControlPreviousGroup)
+    assert scope.stop.op == .Sidebar && scope.stop.a == .Sharing
+    assert move_stop(mut scope, frame.parts, .ControlNext) && scope.stop.op == .Account
+    assert move_stop(mut scope, frame.parts, .ControlLast)
+    assert scope.stop.op == .Sidebar && scope.stop.a == .Sharing
     assert focus_index([], scope.stop).is_none()
     assert !move_stop(mut scope, [], .ControlPreviousGroup)
 }

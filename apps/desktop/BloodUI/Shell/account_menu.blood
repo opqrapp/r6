@@ -5,7 +5,7 @@ priv struct AccountBadge { key: str = "", name: str = "", initial: str = "", slo
 
 priv fn editing_account(s: Shell) -> bool { s.field == .DisplayName }
 
-priv fn account_bounds(s: Shell, editor: Box) -> Box {
+priv fn account_bounds(s: Shell) -> Box {
     let height: f64 = match s.account_menu {
         2 => 149.0
         3 => 145.0
@@ -16,7 +16,7 @@ priv fn account_bounds(s: Shell, editor: Box) -> Box {
         if s.account_menu == 2 { height = 128.0 }
         if s.account_menu == 1 { height = if s.catalog.account.is_empty() { 100.0 } else { 202.0 } }
     }
-    area(editor.x + editor.w - 258.0, 40.0, 248.0, height + if s.account_error.is_empty() { 0.0 } else { 20.0 })
+    area(WINDOW_BUTTONS_END, TITLE_BAR_HEIGHT, 248.0, height + if s.account_error.is_empty() { 0.0 } else { 20.0 })
 }
 
 priv fn account_badge(mut f: ShellFrame, badge: AccountBadge, r: Box) {
@@ -183,12 +183,12 @@ priv fn account_home(mut f: ShellFrame, s: Shell, body: Box) {
     }
 }
 
-priv fn draw_account(mut f: ShellFrame, s: Shell, editor: Box) {
+priv fn draw_account(mut f: ShellFrame, s: Shell) {
     let start = f.draws.len()
     f.parts.clear()
     f.hits.clear()
     f.group = 5
-    let r = account_bounds(s, editor)
+    let r = account_bounds(s)
     let menu = f.style == .Figma && (s.account_menu == 1 || s.account_menu == 2)
     popover_surface(mut f, r, 13.0, if menu { UI3_MENU_SURFACE } else { POPOVER })
     let body = inset_box(r, if menu { 8.0 } else { 6.0 })

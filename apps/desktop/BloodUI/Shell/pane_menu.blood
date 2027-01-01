@@ -4,9 +4,9 @@ namespace outline
 // for every action so updates to the catalog cannot retarget an open menu.
 // A detail line makes a two-line row; badge is a fixed symbol after the icon.
 priv struct PaneItem {
-    title: str, icon: str = "", key: str = "", divider: bool = false
+    title: str, icon: str = "", divider: bool = false
     op: CommandOp = .Idle, a: CommandArg = .None, b: CommandArg = .None, child: bool = false
-    leaf: str = "", visible: str = "", key_width: f64 = 44.0
+    leaf: str = "", visible: str = ""
     detail: str = "", badge: str = ""
     checked: bool = false, text: str = ""
 }
@@ -38,7 +38,7 @@ priv struct PaneMenu {
 
 // Opening these menus keeps a live search or palette and its selection.
 priv fn pane_menu_command(op: CommandOp) -> bool {
-    op == .MoreMenu || op == .TabList || op == .NewTab || op == .PaneChoices || op == .OrganizationMenu
+    op == .TabList || op == .NewTab || op == .PaneChoices || op == .OrganizationMenu
 }
 
 priv fn present_pane_menu(mut s: Shell, op: CommandOp, move rows: Vec<PaneItem>) -> bool {
@@ -121,12 +121,10 @@ priv fn pane_submenu(s: Shell, item: PaneItem) -> Vec<PaneItem> {
     ]
 }
 
-priv fn pane_split_items(mut rows: Vec<PaneItem>, s: Shell, keys: bool) {
-    let right = if keys { binding_label(effective_keys(s), .SplitPane, .Right) } else { "" }
-    let down = if keys { binding_label(effective_keys(s), .SplitPane, .Down) } else { "" }
+priv fn pane_split_items(mut rows: Vec<PaneItem>) {
     let divider = !rows.is_empty()
-    rows.push(PaneItem { title: "오른쪽으로 분할", op: .SplitPane, key: right, divider, a: .Right })
-    rows.push(PaneItem { title: "아래로 분할", op: .SplitPane, a: .Down, key: down })
+    rows.push(PaneItem { title: "오른쪽으로 분할", op: .SplitPane, divider, a: .Right })
+    rows.push(PaneItem { title: "아래로 분할", op: .SplitPane, a: .Down })
 }
 
 priv fn close_tab_item(tab_id: u64) -> PaneItem {
@@ -146,7 +144,7 @@ priv fn show_pane_context(mut s: Shell, source: u64, context: Option<Box>) -> bo
     let tab = s.panes[i].tab
     if tab == 0 { return false }
     let rows = pane_destinations(s, source, true)
-    pane_split_items(mut rows, s, false)
+    pane_split_items(mut rows)
     if s.panes.len() > 1 {
         rows.push(PaneItem { title: if s.zoom && s.active == source { "확대 해제" } else { "확대" }, op: .ZoomPane })
     }
@@ -163,25 +161,13 @@ priv fn pane_path_label(s: Shell, id: u64) -> str {
     tab_document_path(s, id, name)
 }
 
-priv fn show_more_menu(mut s: Shell, context: Option<Box>) -> bool {
-    let rows = Vec.new<PaneItem>()
-    let doc = s.catalog.selected
-    if context.is_some() { rows.push(close_tab_item(current_tab(s))) }
-    else {
-        let title = pane_path_label(s, doc)
-        if !s.path.is_empty() { title.push(" › ${s.path[0].title}") }
-        rows.push(PaneItem { title })
-        let pinned = s.favorites.contains(doc)
-        let label = if pinned { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" }
-        let icon = if pinned { "star.fill" } else { "star" }
-        rows.push(PaneItem { title: label, icon, op: .ToggleFavorite, a: value_arg(doc), divider: true })
-        rows.push(PaneItem { title: "파일 첨부…", icon: "paperclip", op: .AttachFile })
-    }
-    pane_split_items(mut rows, s, context.is_none())
+priv fn show_tab_context(mut s: Shell, point: Box) -> bool {
+    let rows: Vec<PaneItem> = [close_tab_item(current_tab(s))]
+    pane_split_items(mut rows)
     if s.panes.len() > 1 { rows.push(PaneItem { title: "탭을 다른 패널로 이동", child: true }) }
-    if context.is_some() { rows.push(PaneItem { title: "탭을 새 창으로 이동", op: .DetachTab, divider: true }) }
-    if !present_pane_menu(mut s, .MoreMenu, move rows) { return false }
-    s.menu.context = context
+    rows.push(PaneItem { title: "탭을 새 창으로 이동", op: .DetachTab, divider: true })
+    if !present_pane_menu(mut s, .ContextMenu, move rows) { return false }
+    s.menu.context = .Some(point)
     true
 }
 

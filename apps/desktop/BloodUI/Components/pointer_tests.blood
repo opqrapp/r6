@@ -49,9 +49,9 @@ test "moving between adjacent split buttons hides the old hint and rejects its l
 test "pressing a button hides its hint and losing focus cancels a pending reveal" {
     provide { GlyphMeasure } {
         let app = control_hint_fixture()
-        let more = tree_row(shell_frame(app.shell, app.width, app.height), .MoreMenu, 0)
-        let x = more.x + more.w * 0.5
-        let y = more.y + more.h * 0.5
+        let split = tree_row(shell_frame(app.shell, app.width, app.height), .SplitPane, 0)
+        let x = split.x + split.w * 0.5
+        let y = split.y + split.h * 0.5
         assert track_controls(mut app, x, y, false)
         assert reveal_control_hint(mut app, x, y)
         assert track_controls(mut app, x, y, true)
@@ -212,7 +212,7 @@ test "a labeled replacement under a stationary pointer cannot paint an old icon 
     provide { GlyphMeasure } {
         let app = control_hint_fixture()
         let frame = shell_frame(app.shell, app.width, app.height)
-        let r = tree_row(frame, .MoreMenu, 0)
+        let r = tree_row(frame, .SplitPane, 0)
         let x = r.x + r.w * 0.5
         let y = r.y + r.h * 0.5
         assert track_controls(mut app, x, y, false)

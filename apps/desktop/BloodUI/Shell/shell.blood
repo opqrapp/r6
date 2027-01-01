@@ -346,7 +346,6 @@ priv fn shell_command(mut shell: Shell, op: CommandOp, a: CommandArg, b: Command
             if change_setting(mut shell, a) { return true }
             replacement_setting(mut shell, a, b)
         }
-        .MoreMenu => show_more_menu(mut shell, .None)
         .TabList => show_open_tabs(mut shell)
         .PreviousChoice | .NextChoice => {
             let count = if shell.sidebar == 3 { side_count(shell) } else { shell_choices(shell).len() }

@@ -10,13 +10,13 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     let body = frame.panes[0].rect
     assert body.x == 0.0 && body.y == 68.0 && body.w == 888.0 && body.h == 647.0
     let strip = frame.strips[0].rect
-    assert strip.x == 144.0 && strip.y == 0.0 && strip.w == 667.0 && strip.h == 40.0
-    assert shell_hit(frame, 89.0, 20.0).is_none()
-    let .Some(tab) = shell_hit(frame, 156.0, 20.0) else { assert false; return }
-    assert tab.op == .SelectTab && tab.rect.x == 148.0 && tab.rect.y == 3.0 && tab.rect.w == 166.0
-    let .Some(close) = shell_hit(frame, 302.0, 20.0) else { assert false; return }
+    assert strip.x == 184.0 && strip.y == 0.0 && strip.w == 704.0 && strip.h == 40.0
+    assert unclaimed(frame, 87.0, 20.0)
+    let .Some(tab) = shell_hit(frame, 196.0, 20.0) else { assert false; return }
+    assert tab.op == .SelectTab && tab.rect.x == 188.0 && tab.rect.y == 3.0 && tab.rect.w == 166.0
+    let .Some(close) = shell_hit(frame, 342.0, 20.0) else { assert false; return }
     assert close.op == .CloseTab && close.a == tab.a
-    let .Some(split) = shell_hit(frame, 759.0, 20.0) else { assert false; return }
+    let .Some(split) = shell_hit(frame, 845.0, 20.0) else { assert false; return }
     assert split.op == .SplitPane && split.a == .Right && split.b == .Value(1)
     for p in frame.parts { assert p.op != .NewTab && p.op != .TabList }
     let .Some(star) = shell_hit(frame, 818.0, 56.0) else { assert false; return }
@@ -25,8 +25,11 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     assert completed.op == .ToggleCompleted && completed.b == .Value(1)
     let .Some(globe) = shell_hit(frame, 870.0, 56.0) else { assert false; return }
     assert globe.op == .OpenPanePublication && globe.a == value_arg(current_tab(s)) && globe.b == .Value(1)
-    let .Some(account) = shell_hit(frame, 866.0, 20.0) else { assert false; return }
-    assert account.op == .Account && account.rect.x + account.rect.w <= body.w
+    let assert .Some(down) = shell_hit(frame, 871.0, 20.0)
+    assert down.op == .SplitPane && down.a == .Down && down.rect.x + down.rect.w == body.w - 4.0
+    let assert .Some(account) = shell_hit(frame, 88.0, 20.0)
+    assert account.op == .Account && account.a == .AccountMenu
+    assert account.rect.x == 88.0 && account.rect.y == 3.0 && account.rect.w == 34.0 && account.rect.h == 34.0
     let .Some(panel) = shell_hit(frame, 1098.0, 12.0) else { assert false; return }
     assert panel.op == .Sidebar && panel.a == .Spaces && panel.b == .HideTool
     let .Some(tree) = frame.tree_body else { assert false; return }
@@ -37,8 +40,8 @@ test "right dock shares a single strip with its tab, pane tools and account butt
         }
     } else { false }
     assert centered
-    let popup = account_bounds(s, body)
-    assert popup.x + popup.w < body.w && popup.x + popup.w > account.rect.x
+    let popup = account_bounds(s)
+    assert popup.x == account.rect.x && popup.y == 40.0
     let title = for d in frame.draws {
         if d.text == "디자인 회의" { break d.rect.x == 22.0 && d.size == 11.0 && d.face == caption_weight(.Figma, true) }
     } else { false }
@@ -54,15 +57,15 @@ test "title bar keeps three compact tabs in the two-sidebar search layout" {
     assert open_tab(mut s, 2, 1, true)
     assert shell_command(mut s, .Search, .None, .None)
     let frame = shell_frame(s, 1120.0, 744.0)
-    assert frame.strips.len() == 1 && frame.strips[0].rect.w == 579.0
-    let .Some(split) = shell_hit(frame, 790.0, 20.0) else { assert false; return }
+    assert frame.strips.len() == 1 && frame.strips[0].rect.w == 656.0
+    let .Some(split) = shell_hit(frame, 871.0, 20.0) else { assert false; return }
     assert split.op == .SplitPane && split.a == .Down && split.b == .Value(1)
     let body = frame.panes[0].rect
     assert body.x == 232.0 && body.w == 656.0 && body.y == 68.0
     for i in 0..3 {
-        let x = 236.0 + 164.0 * i.to_f64()
+        let x = 236.0 + 166.0 * i.to_f64()
         let .Some(tab) = shell_hit(frame, x + 5.0, 16.0) else { assert false; return }
-        assert tab.op == .SelectTab && tab.rect.x == x && tab.rect.w == 164.0
+        assert tab.op == .SelectTab && tab.rect.x == x && tab.rect.w == 166.0
         let (dest, before, edge) = drop_target(s, 1120.0, 744.0, x + 1.0, 16.0)
         assert dest == 1 && before == arg_value(tab.a) && edge == 4
     }
@@ -75,8 +78,8 @@ test "title bar shares its top row across wide and narrow splits" {
     assert split_pane(mut s, .Right)
     let wide = shell_frame(s, 1380.0, 780.0)
     assert wide.strips.len() == 2 && wide.strips[0].rect.h == 40.0
-    assert wide.strips[0].rect.w == 428.0 && wide.strips[1].rect.x == 577.0
-    assert wide.strips[1].rect.w == 494.0 && wide.panes[1].rect.y == 68.0
+    assert wide.strips[0].rect.w == 388.0 && wide.strips[1].rect.x == 577.0
+    assert wide.strips[1].rect.w == 571.0 && wide.panes[1].rect.y == 68.0
     s.catalog.synced = true
     let small = shell_frame(s, 766.0, 620.0)
     assert small.strips.len() == 2 && small.strips[0].rect.h == TITLE_BAR_HEIGHT
@@ -107,6 +110,7 @@ test "account popup keeps app and appearance actions isolated from editor hits" 
     s.account_menu = 2
     let theme = shell_frame(s, 1120.0, 744.0)
     assert theme.parts.len() == 4 && theme.parts[1].selected
+    assert theme.parts[0].x == home.parts[0].x && theme.parts[0].y == 48.0
     let checks = 0u64
     for d in theme.draws {
         if !d.floating || d.symbol != "checkmark" { continue }
@@ -203,12 +207,12 @@ test "a narrow mirrored tree leaves the account controls and traffic lights acce
     let .Some(panel) = frame.explorer else { assert false; return }
     let share = tree_row(frame, .Sidebar, 8)
     let account = tree_row(frame, .Account, 0)
-    assert share.x >= 88.0 && share.x + share.w <= account.x
+    assert share.x == panel.x - 31.0 && panel.y == 0.0
     assert account.x + account.w < panel.x
     let .Some(hit) = shell_hit(frame, account.x + 17.0, account.y + 17.0) else { assert false; return }
     assert hit.op == .Account
-    let popup = account_bounds(s, pane_bounds(s, 500.0, 540.0))
-    assert popup.x >= 0.0 && popup.x + popup.w <= panel.x
+    let popup = account_bounds(s)
+    assert popup.x == account.x && popup.x + popup.w <= 500.0
 }
 
 test "UI3 tab titles remeasure preview italics without moving close, selection or drag targets" {
@@ -236,5 +240,27 @@ test "UI3 tab titles remeasure preview italics without moving close, selection o
             assert f.draws[0].rect.y == 8.0 && f.draws[0].rect.h == 24.0
             assert f.draws[1].text == title.visible && f.draws[1].face == title.face && f.draws[1].size == title.size
         }
+    }
+}
+
+test "a narrow sidebar divider stops below the title bar before it crosses navigation" {
+    let s = shell_fixture()
+    s.catalog.account = "test@example.com"
+    s.catalog.badge.initial = "김"
+    s.navigation.forward = "다음"
+    for width in [490.0f64, 499.0, 500.0] {
+        let frame = shell_frame(s, width, 540.0)
+        let edge = width - 320.0
+        assert frame.panes[0].rect.x == edge && frame.strips[0].rect.x == 184.0
+        let assert .Some(next) = shell_hit(frame, 175.0, 20.0)
+        assert next.op == .NavigateForward && unclaimed(frame, 181.0, 20.0)
+        let badge = false
+        let line = false
+        for d in frame.draws {
+            let r = d.rect
+            if r.x == 93.0 && r.y == 8.0 && d.radius == 12.0 { badge = r.w == 24.0 && r.h == 24.0 }
+            if r.x == edge - 0.5 && r.y == 0.0 && r.w == 1.0 && r.h == TITLE_BAR_HEIGHT { line = true }
+        }
+        assert badge && line == (edge >= 180.0)
     }
 }

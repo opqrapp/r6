@@ -89,11 +89,10 @@ test "a nested menu handles arrow keys and returns focus to the opener only afte
     let app = empty_editor()
     app.shell = shell_fixture()
     assert split_pane(mut app.shell, .Right)
-    assert show_more_menu(mut app.shell, .None)
-    app.shell.menu.opener = .Some(ControlStop { group: 2, op: .MoreMenu })
+    assert show_pane_choices(mut app.shell)
+    app.shell.menu.opener = .Some(ControlStop { group: 2, op: .PaneChoices })
     assert navigate_pane_menu(mut app, motion_event(.VisualMove, .VisualDown), "")
-    assert app.shell.menu.main.index == 1 && app.shell.menu.main.rows[1].op == .ToggleFavorite
-    assert navigate_pane_menu(mut app, motion_event(.Move, .MoveDocumentEnd), "")
+    assert app.shell.menu.main.index == 0 && app.shell.menu.main.rows[0].child
     let parent = app.shell.menu.main.index
     assert navigate_pane_menu(mut app, motion_event(.Move, .MoveForward), "")
     assert app.shell.menu.child.index == 0
@@ -101,9 +100,9 @@ test "a nested menu handles arrow keys and returns focus to the opener only afte
     assert app.shell.menu.child.rows.is_empty() && app.shell.menu.main.index == parent
     assert navigate_pane_menu(mut app, motion_event(.Move, .MoveForward), "")
     assert navigate_pane_menu(mut app, pane_menu_key(.Cancel, .None), "")
-    assert app.shell.menu.mode == .MoreMenu && !app.shell.controls.active
+    assert app.shell.menu.mode == .PaneChoices && !app.shell.controls.active
     assert navigate_pane_menu(mut app, pane_menu_key(.Cancel, .None), "")
-    assert app.shell.menu.mode == .Idle && app.shell.controls.active && app.shell.controls.stop.op == .MoreMenu
+    assert app.shell.menu.mode == .Idle && app.shell.controls.active && app.shell.controls.stop.op == .PaneChoices
 }
 
 test "open tabs distinguish save state while preserving full accessible paths" {

@@ -181,8 +181,7 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
     }
     if app.shell.account_menu != 0 && (e.op == .MouseDown || e.op == .ContextMenu || e.op == .Scroll) {
         if e.op == .Scroll { return .Some(true) }
-        let editor = titlebar_bounds(app.shell, pane_bounds(app.shell, app.width, app.height), app.width)
-        if !view_contains(displayed_popover(app.shell, 5, account_bounds(app.shell, editor)), e.x, e.y) {
+        if !view_contains(displayed_popover(app.shell, 5, account_bounds(app.shell)), e.x, e.y) {
             close_account(mut app.shell, true)
             reflow(mut app)
             return .Some(true)

@@ -1,24 +1,21 @@
 namespace outline
 
-test "pane menus layer over a live search field without replacing its tool or cursor" {
+test "the tab list layers over a live search field without replacing its tool or cursor" {
     let s = shell_fixture()
     assert shell_command(mut s, .Search, .None, .None)
     s.query = "한글"
     s.cursor = 3
     s.offset = 1
     let body = pane_bounds(s, 1120.0, 744.0)
-    let menus: Vec<CommandOp> = [.MoreMenu, .TabList]
-    for op in menus {
-        assert shell_command(mut s, op, .None, .None)
-        let f = shell_frame(s, 1120.0, 744.0)
-        assert s.menu.mode == op && s.sidebar == 3 && s.field == .Search
-        assert f.field.is_some() && f.parts.len() > 0
-        for hit in f.hits { assert hit.op == .PaneItem && hit.b == .None }
-        close_pane_menu(mut s)
-        let after = pane_bounds(s, 1120.0, 744.0)
-        assert after.x == body.x && after.w == body.w
-        assert s.field == .Search && s.query == "한글" && s.cursor == 3 && s.offset == 1
-    }
+    assert shell_command(mut s, .TabList, .None, .None)
+    let f = shell_frame(s, 1120.0, 744.0)
+    assert s.menu.mode == .TabList && s.sidebar == 3 && s.field == .Search
+    assert f.field.is_some() && f.parts.len() > 0
+    for hit in f.hits { assert hit.op == .PaneItem && hit.b == .None }
+    close_pane_menu(mut s)
+    let after = pane_bounds(s, 1120.0, 744.0)
+    assert after.x == body.x && after.w == body.w
+    assert s.field == .Search && s.query == "한글" && s.cursor == 3 && s.offset == 1
 }
 
 test "narrow menu exposes selected tab, nested pane targets and safe cancellation" {
@@ -29,11 +26,13 @@ test "narrow menu exposes selected tab, nested pane targets and safe cancellatio
     assert s.menu.main.rows.len() == 2 && s.menu.main.rows[1].divider
     for row in s.menu.main.rows { assert row.icon == "checkmark" && row.op == .SelectTab }
     close_pane_menu(mut s)
-    assert show_more_menu(mut s, .None)
+    assert show_tab_context(mut s, area(120.0, 64.0, 0.0, 0.0))
     step_pane_list(mut s.menu.main, false, 300.0)
-    assert s.menu.main.index == 1 && s.menu.main.rows[1].op == .ToggleFavorite
-    let last = s.menu.main.rows.len() - 1
-    assert pane_menu_select(mut s, last, false, true)
+    assert s.menu.main.index == 0 && s.menu.main.rows[0].op == .CloseTab
+    assert s.menu.main.rows.len() == 5 && s.menu.main.rows[4].op == .DetachTab
+    assert s.menu.main.rows[1].op == .SplitPane && s.menu.main.rows[1].a == .Right
+    assert s.menu.main.rows[2].op == .SplitPane && s.menu.main.rows[2].a == .Down
+    assert pane_menu_select(mut s, 3, false, true)
     assert s.menu.child.rows.len() == 1 && s.menu.child.rows[0].b == value_arg(home)
     let frame = shell_frame(s, 490.0, 300.0)
     let targets = 0u64

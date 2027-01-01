@@ -103,11 +103,6 @@ void captureMenus(HGInputView *view, NSString *directory) {
     assert(!hg_query(view.handle, HGMotionEnabled));
     uint64_t tab = hg_query(view.handle, HGCurrentTab);
     uint64_t document = hg_query(view.handle, HGDocument);
-    assert([view send:(HGEvent){.op = HGMoreMenu} text:nil]);
-    assert(hg_pane_menu_state(view.handle));
-    capturePair(view, directory, @"menu");
-    assert([view send:(HGEvent){.op = HGCancel} text:nil]);
-
     assert(([view send:(HGEvent){.op = HGSidebar, .a = HGToolSpaces, .b = HGPanelShow} text:nil]));
     press(view, control(view, HGOpenDocument, nil), YES);
     control(view, HGPaneItem, @"열기");

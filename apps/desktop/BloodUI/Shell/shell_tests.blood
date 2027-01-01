@@ -136,7 +136,7 @@ test "presence opens from the palette and coexists with the title bar" {
     let frame = shell_frame(s, 1000.0, 640.0)
     assert s.sidebar == 17 && s.catalog.selected == 2
     assert side_count(s) == 1
-    let .Some(account) = shell_hit(frame, 978.0, 20.0) else { assert false; return }
+    let .Some(account) = shell_hit(frame, 105.0, 20.0) else { assert false; return }
     assert account.op == .Account
     assert shell_command(mut s, .Sidebar, .Readers, .ToggleTool) && s.sidebar == 0
 }

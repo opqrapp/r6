@@ -43,7 +43,7 @@ test "a 660pt editor keeps two tabs per split beside navigation on the title row
     let width = 1124.0
     let f = shell_frame(s, width, 744.0)
     assert f.strips.len() == 2 && f.panes.len() == 2
-    assert f.strips[0].rect.w == 272.0 && f.strips[1].rect.w == 250.0
+    assert f.strips[0].rect.w == 328.0 && f.strips[1].rect.w == 327.0
     for i in 0..2 {
         let strip = f.strips[i].rect
         let pane = s.panes[i]
@@ -69,11 +69,13 @@ test "a 660pt editor keeps two tabs per split beside navigation on the title row
     assert s.active == s.panes[0].id
     assert_split_buttons(shell_frame(s, width, 744.0), s.active)
 
-    // Below the two-tab threshold, scroll within that pane without moving either strip.
-    let narrow = shell_frame(s, width - 50.0, 744.0)
+    // With sharing visible, only the right pane falls below the two-tab threshold.
+    s.catalog.synced = true
+    let narrow = shell_frame(s, width - 120.0, 744.0)
     let right = narrow.strips[1]
     assert narrow.strips[0].rect.y == 0.0 && right.rect.y == 0.0
     let before = tab_range(s.panes[1], right.rect)
+    assert tab_range(s.panes[0], narrow.strips[0].rect).count == 2
     assert before.count == 1 && before.first == 1
     assert scroll_tabs(mut s, right, 1.0)
     assert tab_range(s.panes[1], right.rect).first == 0 && s.panes[1].tab == s.panes[1].tabs[1].id
@@ -127,13 +129,15 @@ test "compact split tabs scroll independently with trackpad and wheel events" {
     provide { Store, GlyphMeasure } {
         let app = control_hint_fixture()
         app.shell = window_organization_shell(8)
-        app.width = 1000.0
+        app.width = 1020.0
         app.height = 744.0
         app.shell.side_width = 232.0
         app.shell.dock.other.width = 232.0
         assert move_icon(mut app.shell, 3, true, 0)
+        assert open_tab(mut app.shell, 2, app.shell.active, true)
         assert open_tab(mut app.shell, 3, app.shell.active, true)
         assert split_pane(mut app.shell, .Right)
+        assert open_tab(mut app.shell, 3, app.shell.active, true)
         assert open_tab(mut app.shell, 2, app.shell.active, true)
         assert shell_command(mut app.shell, .Search, .None, .None)
         let frame = shell_frame(app.shell, app.width, app.height)
@@ -159,7 +163,7 @@ test "compact split tabs scroll independently with trackpad and wheel events" {
         wheel.y = 12.0
         assert dispatch(mut app, wheel, "")
         assert tab_range(app.shell.panes[0], left).first == 0
-        for pane in app.shell.panes { assert pane.tab == pane.tabs[1].id }
+        for pane in app.shell.panes { assert pane.tab == pane.tabs[2].id }
         wheel.y = -12.0
         assert dispatch(mut app, wheel, "")
         let first = app.shell.panes[0].tabs[0].id

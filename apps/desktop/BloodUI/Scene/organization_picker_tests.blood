@@ -65,7 +65,7 @@ test "the window menu lists every organization in two lines and checks only the 
     assert rows[0].op == .ChooseOrganization && rows[0].title == "모든 공간" && rows[0].detail.is_empty()
     assert s.menu.main.index == 2 && rows[2].a == .Value(9)
     for i in 1..rows.len() {
-        assert rows[i].op == .ChooseOrganization && arg_value(rows[i].a) == s.catalog.organizationChoices[i - 1].id && rows[i].key.is_empty()
+        assert rows[i].op == .ChooseOrganization && arg_value(rows[i].a) == s.catalog.organizationChoices[i - 1].id
         assert (rows[i].icon == "checkmark") == (i == 2)
     }
     assert rows[1].badge == "person.crop.circle" && rows[2].badge == "building.2"
