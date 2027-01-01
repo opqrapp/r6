@@ -1,0 +1,43 @@
+namespace outline
+
+// Only stores the settings on the local fixture server. A private model test
+// would call the configured host and is intentionally outside this check.
+priv fn fixture_agent_creation(mut b: Backend, owner: AccountOrganization)
+        needs { HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let current = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let target = for row in current.rows {
+        if row.op == .AddAgent && row.organization is .Some(node) && node.kind == .NewAgent &&
+           node.id == owner.id { break row.a }
+    } else { fail invalid_account() }
+    let request = AgentCreation {
+        account: "wrong-account", organization: owner.id.clone(),
+        draft: AgentDraft { name: " 교정 ", prompt: "맞춤법\n띄어쓰기", baseURL: "https://api.example.com/v1/", model: "atlas" }
+    }
+    let key = "fixture-only-token"
+    let rejected = fixture_panel(mut b, .Organizations, .AgentToken, target, key, 0, .Some(request.clone()))?
+    assert !rejected.wizardRejected.is_empty() && b.auth.remote.job == 0
+    request.account = account_badge_key(b.api)
+    let invalid = fixture_panel(mut b, .Organizations, .AgentToken, target, "two words", 0, .Some(request.clone()))?
+    assert !invalid.organizationError.is_empty() && invalid.agentCreated.is_empty()
+    assert b.auth.remote.actions.contains(arg_value(target)) && organization_agents(b.api, owner)?.is_empty()
+    let saved = fixture_panel(mut b, .Organizations, .AgentToken, target, key, 0, .Some(request.clone()))?
+    assert is_uuid(saved.agentCreated) && saved.organizationChanged == owner.id && b.auth.remote.actions.is_empty()
+    assert !std.json.encode(saved).contains(key) && !saved.organizationUncertain
+    let fresh = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let edit = for row in fresh.rows {
+        if row.op == .AddAgent && row.organization is .Some(node) && node.kind == .Agent &&
+           node.id == owner.id && node.agentID == saved.agentCreated { break row.a }
+    } else { fail invalid_account() }
+    let mixed = fixture_panel(mut b, .Organizations, .AgentToken, edit, key, 0, .Some(request.clone()))?
+    assert !mixed.wizardRejected.is_empty() && b.auth.remote.job == 0
+    let form = fixture_panel(mut b, .Organizations, .AddAgent, edit, "")?
+    assert fixture_command(form, .AgentName)?.detail == "교정"
+    assert fixture_command(form, .AgentHost)?.detail == "https://api.example.com/v1"
+    assert fixture_command(form, .AgentModel)?.detail == "atlas"
+    assert fixture_command(form, .AgentInstructions)?.detail == request.draft.prompt
+    assert !std.json.encode(form).contains(key)
+    let remove = fixture_command(form, .DeleteAgent)?
+    let done = fixture_panel(mut b, .Organizations, .DeleteAgent, remove.a, "교정")?
+    assert done.rows[0].title == "에이전트를 삭제했습니다." && organization_agents(b.api, owner)?.is_empty()
+}

@@ -1,0 +1,165 @@
+namespace outline
+
+priv fn agent_connection_fixture() -> Editor needs { Store, GlyphMeasure } {
+    let app = directory_editor_fixture()
+    assert click_directory(mut app, .AddAgent, .Value(77))
+    wizard_type(mut app, "교정")
+    assert click_directory(mut app, .Wizard, .Wizard(.Next))
+    wizard_type(mut app, "https://api.example.com/v1/")
+    assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+    wizard_type(mut app, "atlas")
+    assert click_directory(mut app, .Wizard, .Wizard(.AgentKey))
+    assert app.shell.field == .AgentToken && !app.panel_pending
+    app
+}
+
+priv fn expect_agent_creation(app: Editor) needs { StoreScript } {
+    let creation = AgentCreation {
+        account: "account-1", organization: "4c81e2",
+        draft: AgentDraft { name: "교정", model: "atlas", baseURL: "https://api.example.com/v1/" }
+    }
+    let query = PanelRequest {
+        window: app.window, panel: .Organizations, command: .AgentToken, target: 77,
+        text: "test-fixture-key", ranges: [], agentCreation: .Some(move creation)
+    }
+    expect_store(.Panel, app.shell.catalog.selected, .None, std.json.encode(query))
+    reply_store(r#"{"pending":true}"#)
+}
+
+test "agent API key edits stay out of editor, clipboard, history, and effects" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = agent_connection_fixture()
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.shell.field == .AgentToken && !app.shell.orgTree.wizard.error.is_empty()
+        assert dispatch(mut app, body_event(.Paste, 0, 0, 0), "abcd")
+        assert dispatch(mut app, body_event(.Select, 1, 2, 0), "")
+        wizard_type(mut app, "123")
+        assert app.shell.query == "•••••" && app.docs[0].input.base.text == app.shell.query
+        assert dispatch(mut app, body_event(.DeleteBackward, u64.MAX, 0, 0), "")
+        assert dispatch(mut app, body_event(.DeleteForward, u64.MAX, 0, 0), "")
+        assert app.shell.orgTree.wizard.agentSecret == [97u8, 49, 50]
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        for op in [CommandOp.Copy, .Cut, .Undo, .Redo, .Mark] {
+            assert !dispatch(mut app, body_event(op, 0, 0, u64.MAX), "")
+        }
+        assert !dispatch(mut app, body_event(.Paste, 0, 0, 0), "invalid key")
+        assert !dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "한")
+        assert app.docs[0].input.base.text.is_empty() && app.shell.query.is_empty()
+        assert app.shell.orgTree.wizard.agentSecret.is_empty()
+        assert app.payload.is_empty() && app.docs[0].input.mark.is_none()
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.shell.controls.stop.op == .AddAgent && app.shell.controls.stop.a == .Value(77)
+        assert !app.shell.orgTree.expanded.contains("4c81e2/agents")
+        assert !wizard_open(app.shell) && app.active == 1
+        assert app.shell.orgTree.wizard.agentSecret.is_empty() && StoreScript.finish() == 0
+    }
+}
+
+test "agent wizard forgets the API key on endpoint changes and when leaving connection settings" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = agent_connection_fixture()
+        wizard_type(mut app, "test-fixture-key")
+        assert click_directory(mut app, .Wizard, .Wizard(.AgentHost))
+        wizard_type(mut app, "v2")
+        assert app.shell.orgTree.wizard.agentSecret.is_empty()
+        assert click_directory(mut app, .Wizard, .Wizard(.AgentKey))
+        assert app.shell.query.is_empty()
+        wizard_type(mut app, "test-fixture-key")
+        assert click_directory(mut app, .Wizard, .Wizard(.Previous))
+        assert app.shell.orgTree.wizard.agentSecret.is_empty() && StoreScript.finish() == 0
+    }
+}
+
+test "another window's jobs block an agent write without taking ownership" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = agent_connection_fixture()
+        wizard_type(mut app, "discard")
+        app.panel_pending = true
+        app.panel_owner = 3
+        app.requested_panel = .Some(.Organizations)
+        assert !agent_wizard_submit(mut app)
+        assert app.shell.orgTree.wizard.agentSecret.is_empty()
+        assert app.panel_pending && app.panel_owner == 3
+        assert app.requested_panel == .Some(.Organizations)
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "agent creation retries only on confirmation and focuses the returned agent by ID after reread" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = agent_connection_fixture()
+        wizard_type(mut app, "test-fixture-key")
+        expect_agent_creation(app)
+        assert click_directory(mut app, .Wizard, .Wizard(.AgentSubmit)) && app.panel_pending
+        assert !click_directory(mut app, .Wizard, .Wizard(.AgentSubmit))
+        expect_wizard_poll(r#"{"organizationError":"키를 확인하세요."}"#)
+        assert poll_panel(mut app)
+        assert !app.panel_pending && app.shell.orgTree.wizard.error == "키를 확인하세요."
+        assert app.shell.query.is_empty() && app.shell.orgTree.wizard.agent.name == "교정"
+        assert app.shell.field == .AgentToken && app.shell.orgTree.wizard.agentSecret.is_empty()
+        wizard_type(mut app, "test-fixture-key")
+        expect_agent_creation(app)
+        assert click_directory(mut app, .Wizard, .Wizard(.AgentSubmit))
+        expect_wizard_poll(r#"{"organizationChanged":"4c81e2","agentCreated":"39E62FCA-8224-48E4-8D7E-6F79D64DD8AD"}"#)
+        expect_directory_write(app, .Idle, 0, "")
+        assert poll_panel(mut app) && app.panel_pending && !wizard_open(app.shell)
+        let data = OrganizationResult {}
+        let node = OrganizationNode { id: "4c81e2", name: "여백", role: .Admin }
+        directory_row(mut data, OrganizationNode {}, .Create, PanelRow { title: "조직 만들기", op: .NewOrganization, a: .Value(8) })
+        directory_row(mut data, node, .Root, PanelRow { title: "여백" })
+        directory_row(mut data, node, .Agents, PanelRow { title: "에이전트" }, 1)
+        let group = account_test_profile().organizations[0].clone()
+        organization_agent_rows(mut data, group, node, [OrganizationAgent { id: WIZARD_TEST_ORG, name: "교정", revision: "r1" }])
+        assert update_panel(mut app, true, remote_rows(move data.rows)) && !app.panel_pending
+        assert app.shell.orgTree.revealAgent.is_empty() && app.shell.orgTree.expanded.contains("4c81e2/agents")
+        assert app.shell.controls.stop.op == .OrganizationMore && app.shell.controls.stop.a == .Value(4)
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "an uncertain agent reply rereads without replay and stops on permission loss" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = agent_connection_fixture()
+        wizard_type(mut app, "test-fixture-key")
+        expect_agent_creation(app)
+        assert click_directory(mut app, .Wizard, .Wizard(.AgentSubmit))
+        expect_wizard_poll(r#"{"organizationUncertain":true}"#)
+        expect_directory_write(app, .Idle, 0, "")
+        assert poll_panel(mut app) && app.panel_pending
+        let next = directory_frame_fixture()
+        next.organizations[8].a = .Value(88)
+        assert update_panel(mut app, true, remote_rows(move next.organizations)) && !app.panel_pending
+        assert app.shell.orgTree.wizard.target == 88 && app.shell.orgTree.wizard.agent.model == "atlas"
+        assert !click_directory(mut app, .Wizard, .Wizard(.AgentSubmit))
+        assert app.shell.field == .AgentToken && app.shell.orgTree.wizard.agentSecret.is_empty()
+        wizard_type(mut app, "discard")
+        app.shell.organizations[8].a = .None
+        expect_directory_write(app, .Idle, 0, "")
+        assert click_directory(mut app, .Wizard, .Wizard(.AgentSubmit))
+        let lost = directory_frame_fixture()
+        lost.organizations[8].op = .Idle
+        assert update_panel(mut app, true, remote_rows(move lost.organizations)) && !app.panel_pending && app.shell.orgTree.wizard.lost
+        assert !click_directory(mut app, .Wizard, .Wizard(.AgentKey))
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "an existing agent menu opens settings with its original handle" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_subject_fixture()
+        let subject = for line in directory_lines(app.shell) {
+            if line.kind == .Subject && app.shell.organizations[line.index].op == .AddAgent { break line.root }
+        } else { CommandArg.None }
+        assert subject != .None && click_directory(mut app, .OrganizationMore, subject)
+        let target = arg_value(app.shell.menu.main.rows[0].a)
+        expect_directory_write(app, .AddAgent, target, "")
+        assert click_directory(mut app, .PaneItem, .None)
+        assert app.panel_pending && !wizard_open(app.shell) && StoreScript.finish() == 0
+    }
+}

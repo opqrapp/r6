@@ -1,0 +1,147 @@
+namespace outline
+
+test "agent wizard preserves Korean composition, multiline instructions and each selection across steps" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_editor_fixture()
+        assert click_directory(mut app, .AddAgent, .Value(77))
+        assert app.shell.field == .AgentName && app.shell.orgTree.wizard.step == .AgentBasics
+        assert mark_input(mut app.docs[0].input, "봄", caret_at(1), caret_at(u64.MAX))
+        assert !invoke(mut app, .Wizard, .Wizard(.Next), .None, "")
+        assert !invoke(mut app, .Dismiss, .None, .None, "")
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.shell.query == "봄" && app.shell.field == .AgentName
+        wizard_type(mut app, "🌿")
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        assert app.shell.field == .AgentInstructions && !app.shell.controls.active
+        wizard_type(mut app, "첫 줄")
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        let last = std.text.join(Vec.filled<str>(60, "긴 지침 "), "")
+        wizard_type(mut app, last)
+        assert app.layout.lines.len() > 2
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        let selection = app.docs[0].input.saved.selection.span
+        assert dispatch(mut app, motion_event(.Tab, .BackTab, .None), "")
+        assert app.shell.field == .AgentName && app.docs[0].input.saved.selection.span == caret_at(3)
+        assert click_directory(mut app, .Wizard, .Wizard(.Next))
+        assert app.shell.field == .AgentHost
+        wizard_type(mut app, "https://api.example.com/v1/")
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        assert app.shell.field == .AgentModel
+        wizard_type(mut app, "atlas-pro")
+        assert click_directory(mut app, .Wizard, .Wizard(.Previous))
+        assert click_directory(mut app, .Wizard, .Wizard(.AgentInstructions))
+        assert app.shell.query == "첫 줄\n$last" && app.docs[0].input.saved.selection.span == selection
+        assert click_directory(mut app, .Wizard, .Wizard(.Next))
+        assert app.shell.query == "https://api.example.com/v1/"
+        assert click_directory(mut app, .Wizard, .Wizard(.AgentModel))
+        assert app.shell.query == "atlas-pro" && app.docs[0].input.saved.selection.span == caret_at(9)
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        assert app.shell.field == .AgentToken && !app.shell.controls.active
+        wizard_type(mut app, "key")
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        assert app.shell.controls.active && app.shell.controls.stop.a == .Wizard(.Previous)
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        assert app.shell.controls.stop.a == .Wizard(.AgentSubmit)
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        assert app.shell.controls.stop.op == .Dismiss
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        assert !app.shell.controls.active && app.shell.field == .AgentHost
+        assert !app.panel_pending && StoreScript.finish() == 0
+    }
+}
+
+test "agent wizard blocks invalid and stale submissions before a write and selects the bad field" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_editor_fixture()
+        assert click_directory(mut app, .AddAgent, .Value(77))
+        assert !invoke(mut app, .Wizard, .Wizard(.AgentSubmit), .None, "")
+        wizard_type(mut app, "@에디터")
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.shell.field == .AgentName && app.docs[0].input.saved.selection.span.len == 4
+        wizard_type(mut app, "에디터")
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        let invalid = "http://api.example.com/v1"
+        wizard_type(mut app, invalid)
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        wizard_type(mut app, "two words")
+        assert !invoke(mut app, .Wizard, .Wizard(.AgentSubmit), .None, "")
+        assert app.shell.field == .AgentHost && app.docs[0].input.saved.selection.span.len == units(invalid)
+        wizard_type(mut app, "https://api.example.com/v1")
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.shell.field == .AgentModel && app.docs[0].input.saved.selection.span.len == 9
+        wizard_type(mut app, "atlas")
+        assert agent_wizard_valid(app.shell.orgTree.wizard.agent)
+        assert !invoke(mut app, .Wizard, .Wizard(.AgentSubmit), .Value(1), "")
+        assert !invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
+        app.shell.orgTree.wizard.lost = true
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.shell.orgTree.wizard.agentSecret.is_empty() && !app.panel_pending && StoreScript.finish() == 0
+    }
+}
+
+priv fn check_empty_field_origin(app: Editor, placeholder: str) {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let caret = caret_box(app.layout, 0)
+    assert app.active == 0 && app.shell.query.is_empty()
+    for draw in frame.draws {
+        if draw.text == placeholder {
+            assert origin_x(app) + caret.x == draw.rect.x
+            return
+        }
+    }
+    assert false
+}
+
+test "wizard carets align with placeholders and plain URL input has no link button advance" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_editor_fixture()
+        assert click_directory(mut app, .NewOrganization, .Value(7))
+        check_empty_field_origin(app, "예시 조직")
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert click_directory(mut app, .AddAgent, .Value(77))
+        check_empty_field_origin(app, "에이전트 이름")
+        wizard_type(mut app, "봄")
+        assert click_directory(mut app, .Wizard, .Wizard(.Next))
+        check_empty_field_origin(app, "https://api.example.com/v1")
+        let start = origin_x(app)
+        for piece in ["https://", "api", ".", "example", ".com", "/v1"] {
+            wizard_type(mut app, piece)
+            assert app.layout.lines[0].buttons.is_empty()
+            assert app.docs[0].input.saved.selection.span == caret_at(units(app.shell.query))
+            assert origin_x(app) == start
+        }
+        let input = app.docs[0].input
+        let size = app.layout.font
+        layout_region(mut app.layout, input, 1000000.0, size, [], LayoutRequest {})
+        assert !app.layout.lines[0].buttons.is_empty()
+        reflow(mut app)
+        assert app.layout.lines[0].buttons.is_empty()
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "agent instructions start at the top, grow to a limit, scroll and shrink" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_editor_fixture()
+        assert click_directory(mut app, .AddAgent, .Value(77))
+        assert click_directory(mut app, .Wizard, .Wizard(.AgentInstructions))
+        check_empty_field_origin(app, "에이전트가 따를 지침")
+        let small = app.bounds.h
+        assert app.scroll == 0.0 && caret_box(app.layout, 0).y == app.layout.inset
+        wizard_type(mut app, "첫째\n둘째\n셋째")
+        assert app.bounds.h > small && app.scroll == 0.0
+        wizard_type(mut app, std.text.join(Vec.filled<str>(60, "길게 이어지는 지침 "), ""))
+        assert app.bounds.h == 140.0 && app.scroll > 0.0
+        let edge = caret_box(app.layout, app.layout.length)
+        assert edge.y + edge.h - app.scroll <= app.bounds.h
+        let scroll = Event { op: .Scroll, a: 0, b: 0, c: 0, d: 0, x: 0.0, y: 5000.0 }
+        assert dispatch(mut app, scroll, "") && app.scroll == 0.0
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        wizard_type(mut app, "짧은 지침")
+        assert app.bounds.h == small && app.scroll == 0.0 && StoreScript.finish() == 0
+    }
+}

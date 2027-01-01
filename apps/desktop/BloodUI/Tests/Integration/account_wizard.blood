@@ -6,7 +6,7 @@ priv fn fixture_delivery(mut b: Backend, request: WizardDelivery)
     let reply = fixture_panel(mut b, .Organizations, .WizardInvite, .None, std.json.encode(request))?
     let .Some(result) = reply.delivery else { fail invalid_account() }
     assert !reply.pending && !reply.switched && reply.organizationChanged.is_empty()
-    assert result.email == request.email && !b.auth.remote.changing
+    assert result.email == request.email && result.role == request.role && !b.auth.remote.changing
     result.clone()
 }
 
@@ -47,6 +47,7 @@ priv fn fixture_wizard_deliveries(mut b: Backend, group: AccountOrganization)
     assert sent.state == .Disabled && is_uuid(sent.id)
     let invitations = organization_invitations(b.api, group.id)?
     assert invitations.len() == 1 && invitations[0].message == .Some(delivery.message.clone())
+    assert invitations[0].role == "member"
     assert invitations[0].id == sent.id && organization_members(b.api, group.id)?.len() == 1
     assert fixture_delivery(mut b, delivery)?.id == sent.id
 
@@ -57,11 +58,21 @@ priv fn fixture_wizard_deliveries(mut b: Backend, group: AccountOrganization)
     delivery.id = sent.id.clone()
     // A stale retry cannot replace a non-failed invitation.
     assert fixture_delivery(mut b, delivery)?.id == sent.id
+    delivery.role = .Admin
+    let mismatch = fixture_delivery(mut b, delivery)?
+    assert mismatch.state == .Unknown && mismatch.error.contains("권한")
     assert organization_invitations(b.api, group.id)? == invitations
     revoke_invitation(b.api, invitations[0])?
     delivery.op = .Query
     assert fixture_delivery(mut b, delivery)?.state == .Unknown
     delivery.id = ""
+    delivery.op = .Invite
+    let admin = fixture_delivery(mut b, delivery)?
+    assert admin.state == .Disabled && admin.role == .Admin
+    let pending = organization_invitations(b.api, group.id)?
+    assert pending.len() == 1 && pending[0].role == "admin"
+    revoke_invitation(b.api, pending[0])?
+    delivery.op = .Query
     delivery.email = b.profile.email.clone()
     assert fixture_delivery(mut b, delivery)?.state == .Joined
     assert organization_invitations(b.api, group.id)?.is_empty() && b.active == active

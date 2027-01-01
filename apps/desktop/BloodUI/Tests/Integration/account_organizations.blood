@@ -64,6 +64,14 @@ priv fn organization_fixture()
     assert team.name == "공동 연구" && team.role == "admin" && account_me(owner)?.organizations.contains(team)
     assert (try organization_create(owner, team.name)) is .Err(_)
     account_invitation_check(owner, peer, team.id)?
+    let separate = organization_create(owner, "관리자 초대")?
+    let invitation = organization_invite(owner, separate.id, original.email, "", .Admin)?
+    let received = organization_invitations(peer, "")?
+    assert received.len() == 1 && received[0].id == invitation.id && received[0].role == "admin"
+    organization_respond(peer, received[0], true)?
+    assert account_me(peer)?.organizations.contains(separate)
+    organization_delete(owner, separate.id)?
+    assert account_me(peer)? == original
     assert (try organization_leave(owner, team.id)) is .Err(_)
     let remote = account_register(owner, team.id, "연구 노트", uuid())?
     // A pending registration blocks deletion without exposing unpublished names.

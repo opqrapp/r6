@@ -21,8 +21,8 @@ priv fn wizard_add_fixture(mut app: Editor, email: str) needs { Store, GlyphMeas
     assert app.shell.query.is_empty() && app.shell.field == .InviteEmail
 }
 
-priv fn expect_wizard_send(app: Editor, email: str, op: WizardDeliveryOp, id: str = "") needs { StoreScript } {
-    let delivery = WizardDelivery { account: "account-1", organization: WIZARD_TEST_ORG, email: email.clone(), op, id: id.clone() }
+priv fn expect_wizard_send(app: Editor, email: str, op: WizardDeliveryOp, id: str = "", role: InviteRole = .Member) needs { StoreScript } {
+    let delivery = WizardDelivery { account: "account-1", organization: WIZARD_TEST_ORG, email: email.clone(), op, role, id: id.clone() }
     expect_directory_write(app, .WizardInvite, 0, std.json.encode(delivery))
 }
 
@@ -114,10 +114,24 @@ test "organization wizard queues one invite at a time and only resends the faile
         let app = wizard_members_fixture()
         wizard_add_fixture(mut app, "a@example.com")
         wizard_add_fixture(mut app, "b@example.com")
+        assert app.shell.orgTree.wizard.recipients[0].role == .Member
+        assert !invoke(mut app, .Wizard, .Wizard(.InviteAdmin), .Value(3), "")
+        assert click_directory(mut app, .Wizard, .Wizard(.InviteAdmin))
+        assert app.shell.orgTree.wizard.confirm == 1 && app.shell.field == .Idle
+        assert !invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
+        assert !invoke(mut app, .Wizard, .Wizard(.Remove), .Value(1), "")
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.shell.orgTree.wizard.recipients[0].role == .Member && app.shell.field == .InviteEmail
+        assert click_directory(mut app, .Wizard, .Wizard(.InviteAdmin))
+        assert click_directory(mut app, .Wizard, .Wizard(.ConfirmAdmin))
+        assert app.shell.orgTree.wizard.recipients[0].role == .Admin
+        assert app.shell.orgTree.wizard.recipients[1].role == .Member
+        assert click_directory(mut app, .Wizard, .Wizard(.Previous))
+        assert click_directory(mut app, .Wizard, .Wizard(.Next))
         wizard_submit_fixture(mut app)
-        expect_wizard_send(app, "a@example.com", .Invite)
+        expect_wizard_send(app, "a@example.com", .Invite, "", .Admin)
         assert poll_panel(mut app) && app.shell.orgTree.wizard.active == 1
-        let failed = WizardRecipient { email: "a@example.com", state: .Failed, id: "invitation-id" }
+        let failed = WizardRecipient { email: "a@example.com", role: .Admin, state: .Failed, id: "invitation-id" }
         expect_wizard_delivery(failed)
         expect_wizard_send(app, "b@example.com", .Invite)
         assert poll_panel(mut app) && app.shell.orgTree.wizard.active == 2
@@ -129,10 +143,10 @@ test "organization wizard queues one invite at a time and only resends the faile
         assert click_directory(mut app, .Wizard, .Wizard(.Retry))
         assert app.shell.orgTree.wizard.confirm == 1 && !app.panel_pending
         assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
-        expect_wizard_send(app, "a@example.com", .Resend, "invitation-id")
+        expect_wizard_send(app, "a@example.com", .Resend, "invitation-id", .Admin)
         assert click_directory(mut app, .Wizard, .Wizard(.Confirm))
         assert app.shell.orgTree.wizard.active == 1 && !app.shell.orgTree.wizard.batch
-        let sent = WizardRecipient { email: "a@example.com", state: .Sent }
+        let sent = WizardRecipient { email: "a@example.com", role: .Admin, state: .Sent }
         expect_wizard_delivery(sent)
         assert poll_panel(mut app) && !app.panel_pending
         assert app.shell.orgTree.wizard.recipients[0].state == .Sent && StoreScript.finish() == 0
@@ -208,10 +222,12 @@ test "organization wizard confirms a corrected destination and leaves edits unse
         defer { let _ = StoreScript.finish() }
         let app = wizard_members_fixture()
         wizard_add_fixture(mut app, "wrong@example.com")
+        assert click_directory(mut app, .Wizard, .Wizard(.InviteAdmin))
+        assert click_directory(mut app, .Wizard, .Wizard(.ConfirmAdmin))
         wizard_submit_fixture(mut app)
-        expect_wizard_send(app, "wrong@example.com", .Invite)
+        expect_wizard_send(app, "wrong@example.com", .Invite, "", .Admin)
         assert poll_panel(mut app)
-        expect_wizard_delivery(WizardRecipient { email: "wrong@example.com", state: .Missing })
+        expect_wizard_delivery(WizardRecipient { email: "wrong@example.com", role: .Admin, state: .Missing })
         assert poll_panel(mut app)
         reflow(mut app)
         assert click_directory(mut app, .Wizard, .Wizard(.Retry))
@@ -228,7 +244,7 @@ test "organization wizard confirms a corrected destination and leaves edits unse
         wizard_type(mut app, "RIGHT@example.com")
         assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
         assert !app.panel_pending && app.shell.orgTree.wizard.email == "right@example.com"
-        expect_wizard_send(app, "right@example.com", .Invite)
+        expect_wizard_send(app, "right@example.com", .Invite, "", .Admin)
         assert click_directory(mut app, .Wizard, .Wizard(.Confirm)) && StoreScript.finish() == 0
     }
 }
