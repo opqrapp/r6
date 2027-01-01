@@ -9,6 +9,9 @@ priv struct DesktopDocument {
     revision: i64
     session: u64 = 0
     ids: Map<u64, str> = Map.new<u64, str>()
+    history_key: u64 = 0
+    retained_count: u64 = 0
+    retired: Map<u64, str> = Map.new<u64, str>()
     runs: Map<u64, Vec<Run>> = Map.new<u64, Vec<Run>>()
     originals: Map<u64, OriginalParts> = Map.new<u64, OriginalParts>()
     symbols: DocumentSymbols = DocumentSymbols {}
@@ -132,8 +135,8 @@ priv fn export_document_row(doc: DesktopDocument, row: Row, id: str, runs: Vec<R
     WorkspaceRow { id: id.clone(), depth: row.depth, content }
 }
 
-// An undo may rewind the editor's numeric ID allocator. Only inherit UUIDs
-// and retained part boundaries from rows still present in the last save.
+// Only the same undo chain may restore retired UUIDs. The active ID map
+// stays exact so pins and selections cannot resolve deleted rows.
 priv fn document_rows(mut doc: DesktopDocument, tree: Tree, runs: Map<u64, Vec<Run>>) -> Vec<WorkspaceRow>
     needs { RankEntropy } fails { Issue } {
     if tree.rows.is_empty() { fail bad_document() }
@@ -144,7 +147,9 @@ priv fn document_rows(mut doc: DesktopDocument, tree: Tree, runs: Map<u64, Vec<R
     for row in tree.rows {
         if row.id == 0 || row.id == u64.MAX || ids.contains(row.id) || row.depth > next_depth { fail bad_document() }
         next_depth = row.depth + 1
-        let id = if doc.ids.lookup(row.id) is .Some(original) { move original } else { new_row_id() }
+        let id = if doc.ids.lookup(row.id) is .Some(original) { move original }
+                 else if doc.history_key != 0 && doc.retired.lookup(row.id) is .Some(restored) { move restored }
+                 else { new_row_id() }
         let annotations = runs.lookup(row.id) ?? []
         if !annotations.is_empty() { styles += 1 }
         rows.push(export_document_row(doc, row, id, annotations)?)
@@ -153,6 +158,14 @@ priv fn document_rows(mut doc: DesktopDocument, tree: Tree, runs: Map<u64, Vec<R
     if styles != runs.len() { fail bad_document() }
     let previous = doc.originals.keys()
     for id in previous { if !ids.contains(id) { let _ = doc.originals.remove(id) } }
+    if doc.history_key != 0 {
+        for id in doc.ids.keys_view() {
+            if !ids.contains(id) && doc.ids.lookup(id) is .Some(uuid) { doc.retired.insert(id, move uuid) }
+        }
+        if !doc.retired.is_empty() {
+            for row in tree.rows { let _ = doc.retired.remove(row.id) }
+        }
+    }
     doc.ids = move ids
     doc.excerpts = document_excerpts(rows)
     rows

@@ -32,10 +32,9 @@ priv fn join_replica(base: Option<ReplicaRow>, local: Option<ReplicaRow>, peer: 
     if local == base || local == peer { return peer.clone() }
     let .Some(left) = local else { return peer.clone() }
     let .Some(right) = peer else { return local.clone() }
-    let .Some(old) = base else {
-        if left.document != right.document { fail sync_conflict() }
-        return peer.clone()
-    }
+    // Undo can reinsert a saved deletion while another replica edits the
+    // same UUID. Without a shared predecessor neither body can be discarded.
+    let .Some(old) = base else { fail sync_conflict() }
     let use_left = !same_placement(left, old) && (same_placement(right, old) || later_placement(left, right))
     let result = if use_left { left.clone() } else { right.clone() }
     let (content, spans) = merge_body(old.row, left.row, right.row)?

@@ -67,7 +67,7 @@ test "split patch preserves checklist style and consecutive undo after edits" {
     let text = s.base.text.clone()
     let original = document_data(s)
     for _ in 0..2 { assert history_step(mut s, false) }
-    assert s.base.text == "모임\n다음" && s.saved.tree.next_id == 3
+    assert s.base.text == "모임\n다음" && s.saved.tree.next_id == 5
     for _ in 0..2 { assert history_step(mut s, true) }
     assert s.base.text == text && document_data(s) == original
 }

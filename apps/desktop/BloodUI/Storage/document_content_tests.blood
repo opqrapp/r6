@@ -148,3 +148,43 @@ test "workspace content uses preview-specific image keys and suppresses links wi
     let labels = document_token_labels(mut doc, entries, targets)
     assert labels.len() == 1 && labels[0].target == 17 && doc.pictures.is_empty()
 }
+
+test "workspace content keeps retired UUIDs out of live rows until history restores them" {
+    provide { RankEntropy } {
+        let doc = test_document([workspace_text("A"), workspace_text("B")])
+        doc.history_key = 42
+        let original = doc.ids.lookup(2)
+        let tree = doc.tree.clone()
+        let runs = Map.new<u64, Vec<Run>>()
+        let cut = tree.clone()
+        cut.rows.truncate(1)
+        assert (try document_rows(mut doc, cut, runs)).is_ok()
+        assert !doc.ids.contains(2) && doc.retired.lookup(2) == original
+        let invalid = tree.clone()
+        invalid.rows.push(tree.rows[1].clone())
+        assert (try document_rows(mut doc, invalid, runs)).is_err()
+        assert !doc.ids.contains(2) && doc.retired.lookup(2) == original
+        assert (try document_rows(mut doc, tree, runs)).is_ok()
+        assert doc.ids.lookup(2) == original && doc.retired.is_empty()
+    }
+}
+
+test "history trimming keeps reachable undo and redo UUIDs but drops abandoned branches" {
+    let s = ready_input("A")
+    assert new_outline_row(mut s, false)
+    let second = s.saved.tree.rows[1].id
+    assert new_outline_row(mut s, false)
+    let third = s.saved.tree.rows[2].id
+    assert history_step(mut s, false)
+    let doc = test_document([WorkspaceRow { id: "first", depth: 0, content: [StoredPart { kind: "text", text: .Some("A") }] }])
+    doc.history_key = 7
+    doc.retired.insert(third, "third")
+    doc.retired.insert(90, "abandoned")
+    let ids = retained_row_ids(s)
+    assert (try trim_retired_rows(mut doc, 8, ids)).is_err() && doc.retired.len() == 2
+    assert (try trim_retired_rows(mut doc, 7, ids)).is_ok()
+    assert doc.retired.len() == 1 && doc.retired.lookup(third) == .Some("third")
+    assert new_outline_row(mut s, false)
+    assert (try trim_retired_rows(mut doc, 7, retained_row_ids(s))).is_ok()
+    assert doc.retired.is_empty() && s.saved.tree.rows[1].id == second
+}

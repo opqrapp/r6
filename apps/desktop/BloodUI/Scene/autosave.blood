@@ -80,12 +80,12 @@ priv fn save_listed(mut app: Editor, background: bool, only: Option<Vec<u64>>) -
         let id = app.docs[i].id
         let version = app.docs[i].input.version
         let tokens = false
-        let row = 0u64
+        let argument = if app.shell.file { 0u64 } else { app.docs[i].input.history_key }
         let op: StoreOp = if app.shell.file { .SaveFile } else if background { .QueueDocument } else { .SaveDocument }
         let data = ""
         if !app.shell.file && text_save_index(app.docs[i].input, app.docs[i].saved) is .Some(index) {
             let source = app.docs[i].input.saved.tree.rows[index]
-            row = source.id
+            argument = source.id
             op = if background { .QueueRow } else { .SaveRow }
             data = std.json.encode(TextSave { index, text: source.text.clone() })
         } else {
@@ -100,7 +100,7 @@ priv fn save_listed(mut app: Editor, background: bool, only: Option<Vec<u64>>) -
             failed = true
             continue
         }
-        let (ok, reason) = request(op, id, .Value(row), data)
+        let (ok, reason) = request(op, id, .Value(argument), data)
         if !ok {
             app.docs[i].save_failed = true
             app.shell.message = move reason
@@ -108,6 +108,16 @@ priv fn save_listed(mut app: Editor, background: bool, only: Option<Vec<u64>>) -
             if !stranded_save(app, id) { return false }
             failed = true
             continue
+        }
+        // Keep the key on the live input even when redo precedes the receipt.
+        // The backend publishes its matching UUID map only after commit.
+        if (op == .SaveDocument || op == .QueueDocument) && (try std.json.decode<HistoryReceipt>(reason)) is .Ok(info) {
+            app.docs[i].input.history_key = info.key
+            if info.trim {
+                let retained = retained_row_ids(app.docs[i].input)
+                // A failed trim is retried at the next full save. Never retry a committed edit.
+                let _ = request(.TrimHistory, id, .Value(info.key), std.json.encode(retained))
+            }
         }
         if background {
             app.writing = .Some(PendingWrite { id, version, tokens })

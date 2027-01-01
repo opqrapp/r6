@@ -112,7 +112,19 @@ priv fn prepare_save(mut document: DesktopDocument, id: str, value: str, row: u6
     SaveRequest { id: id.clone(), revision: document.revision, rows: [updated], partial: true }
 }
 
-priv fn backend_save(mut b: Backend, handle: u64, value: str, row: u64, background: bool)
+// A cached body may be opened by a new Input with the same numeric row IDs.
+// Its first full save starts a new chain. The key is never part of a .r6 file.
+priv fn save_with_history(mut b: Backend, handle: u64, value: str, key: u64, background: bool)
+    -> str needs { SQLite, Disk, Workers, RankEntropy } fails { Issue } {
+    let session = if key == 0 { issue_id(mut b) } else { key }
+    backend_save(mut b, handle, value, 0, background, session)?
+    let trim = if b.write is .Some(pending) { needs_history_trim(pending.document) }
+               else if b.documents.get_view(handle) is .Some(doc) { needs_history_trim(doc) }
+               else { false }
+    std.json.encode(HistoryReceipt { key: session, trim })
+}
+
+priv fn backend_save(mut b: Backend, handle: u64, value: str, row: u64, background: bool, history_key: u64 = 0)
     needs { SQLite, Disk, Workers, RankEntropy } fails { Issue } {
     if b.saving != 0 { fail revision_conflict() }
     let space = current_space(b)?
@@ -121,6 +133,11 @@ priv fn backend_save(mut b: Backend, handle: u64, value: str, row: u64, backgrou
     let store = repository_for(space, item)?
     let .Some(document) = b.documents.lookup(handle) else { fail invalid_entry() }
     if document.revision != item.revision { fail revision_conflict() }
+    if row == 0 && document.history_key != history_key {
+        document.history_key = history_key
+        document.retained_count = 0
+        document.retired = Map.new<u64, str>()
+    }
     let request = prepare_save(mut document, item.id, value, row)?
     let owner = typing_session(b, handle, document.revision)
     if background {

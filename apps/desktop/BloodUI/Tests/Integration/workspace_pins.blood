@@ -67,3 +67,87 @@ test "workspace pins follow branch moves across documents and isolate copied, mi
         if (try exercise_workspace_pins(mut b)) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }
+
+@derive(Copy, Eq)
+priv enum PinReplay { Direct, Saved, Pending, Reopen }
+
+priv fn save_pin_input(mut b: Backend, handle: u64, mut input: Input, background: bool = false)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let op: StoreOp = if background { .QueueDocument } else { .SaveDocument }
+    let reply = call_desktop(mut b, op, handle, .Value(input.history_key), document_data(input))?
+    let .Ok(info) = try std.json.decode<HistoryReceipt>(reply) else { fail bad_document() }
+    assert info.key != 0
+    input.history_key = info.key
+    if info.trim {
+        let retained = retained_row_ids(input)
+        let _ = call_desktop(mut b, .TrimHistory, handle, .Value(info.key), std.json.encode(retained))?
+    }
+}
+
+priv fn exercise_pin_after_undo(mut b: Backend, mode: PinReplay)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let space = current_space(b)?
+    let folder = create_entry(space, "folder", "자료", .None, [], .None)?
+    let doc = create_entry(space, "document", "개발", .Some(folder.id.clone()), [workspace_text("A")], .None)?
+    let handle = handle_for(mut b, space.key, doc.id)
+    let .Some(input) = document_input(backend_open_document(mut b, handle, false)?) else { fail bad_document() }
+    assert new_outline_row(mut input, true)
+    assert insert_input(mut input, "B", caret_at(u64.MAX))
+    save_pin_input(mut b, handle, mut input)?
+    let old = db_rows(space.db, doc.id)?
+    assert old.len() == 2 && old[1].depth == 1
+    let child = input.saved.tree.rows[1].id
+    let _ = backend_pins(mut b, .ToggleBranchPin, handle, child)?
+    let first = current_pins(mut b)?
+    assert first.len() == 1 && first[0].title == "B"
+    let key = arg_value(first[0].b)
+
+    // A background save can commit the deletion after the editor has replayed it.
+    assert history_step(mut input, false) && history_step(mut input, false)
+    assert input.saved.tree.rows.len() == 1
+    if mode != .Direct { save_pin_input(mut b, handle, mut input, mode == .Pending)? }
+    if mode == .Pending {
+        assert history_step(mut input, true) && history_step(mut input, true)
+        let _ = collect_save(mut b, handle, true)?
+    }
+    if mode != .Direct {
+        assert db_rows(space.db, doc.id)?.len() == 1
+        assert current_pins(mut b)?[0].title == "대상 없음"
+        assert (try backend_pins(mut b, .OpenBranchPin, 0, key)) is .Err(_)
+    }
+    if mode != .Pending { assert history_step(mut input, true) && history_step(mut input, true) }
+    assert input.saved.tree.rows[1].id == child
+    save_pin_input(mut b, handle, mut input)?
+    assert db_rows(space.db, doc.id)?[1].id == old[1].id
+    assert backend_pins(mut b, .OpenBranchPin, 0, key)? == "[$handle,$child]"
+
+    assert history_step(mut input, false) && history_step(mut input, false)
+    assert input.saved.tree.rows.len() == 1
+    if mode != .Direct { save_pin_input(mut b, handle, mut input)? }
+    if mode == .Reopen {
+        let .Some(fresh) = document_input(backend_open_document(mut b, handle, false)?) else { fail bad_document() }
+        assert fresh.history_key == 0 && fresh.saved.tree.next_id == child
+        input = move fresh
+    }
+    assert new_outline_row(mut input, false)
+    assert insert_input(mut input, "C", caret_at(u64.MAX))
+    save_pin_input(mut b, handle, mut input)?
+    let rows = db_rows(space.db, doc.id)?
+    assert rows.len() == 2 && rows[1].depth == 0 && rows[1].content[0].text == .Some("C")
+    assert rows[0].id == old[0].id && rows[1].id != old[1].id
+    let pins = current_pins(mut b)?
+    assert pins.len() == 1 && pins[0].title == "대상 없음"
+    assert (try backend_pins(mut b, .OpenBranchPin, 0, key)) is .Err(_)
+}
+
+test "workspace pins survive redo but never follow a new row after undo with or without autosave" {
+    provide { Disk, SQLite, RankEntropy, Defaults, Workers, AuthHost, Helper, ChannelStorage, DocumentImages, FindText, WorktreeFixture } {
+        let modes: Vec<PinReplay> = [.Direct, .Saved, .Pending, .Reopen]
+        for mode in modes {
+            let b = Backend { next_id: fixture_worker() }
+            assert (try new_desktop_fixture(mut b)) is .Ok(_)
+            defer end_desktop_fixture(mut b)
+            if (try exercise_pin_after_undo(mut b, mode)) is .Err(issue) { std.test.fail_msg(issue.message) }
+        }
+    }
+}

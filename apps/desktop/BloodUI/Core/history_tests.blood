@@ -45,7 +45,7 @@ test "plain row history crosses a split, Korean composition and a formatted edit
     for _ in 0..2 {
         for _ in 0..5 { assert history_step(mut s, false) }
         assert s.base.text == "앞뒤" && s.saved.selection.span == caret_at(1)
-        assert s.saved.tree.rows.len() == 1 && s.saved.tree.next_id == 2
+        assert s.saved.tree.rows.len() == 1 && s.saved.tree.next_id == 3
         assert s.saved.runs.is_empty()
         for _ in 0..5 { assert history_step(mut s, true) }
         assert document_data(s) == edited && s.saved.runs.contains(1)
@@ -102,4 +102,30 @@ test "plain row history matches snapshot edits and inverse steps byte for byte" 
             assert document_data(s) == document_data(reference)
         }
     }
+}
+
+test "new branches after undo never reuse IDs from a split or a multi-row paste" {
+    let s = ready_input("AB")
+    assert select_input(mut s, caret_at(1)) && return_key(mut s)
+    let split = s.saved.tree.rows[1].id
+    assert history_step(mut s, false)
+    assert paste_plain_rows(mut s, "C\nD")
+    assert s.future.is_empty() && s.saved.tree.rows.len() == 3
+    assert s.saved.tree.rows[1].id > split
+    let last = s.saved.tree.rows[2].id
+    assert history_step(mut s, false) && history_step(mut s, true)
+    assert s.saved.tree.rows[2].id == last
+    assert history_step(mut s, false) && return_key(mut s)
+    assert s.saved.tree.rows[1].id > last && s.future.is_empty()
+}
+
+test "a decoded attachment receipt cannot rewind row allocation after undo" {
+    let s = ready_input("A")
+    assert new_outline_row(mut s, true)
+    let child = s.saved.tree.rows[1].id
+    assert history_step(mut s, false)
+    let .Some(receipt) = document_input(document_data(s)) else { assert false; return }
+    assert receipt.saved.tree.next_id == child
+    record_snapshot(mut s, move receipt.saved, move receipt.base)
+    assert new_outline_row(mut s, false) && s.saved.tree.rows[1].id > child
 }

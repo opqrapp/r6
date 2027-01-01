@@ -1,0 +1,32 @@
+namespace outline
+
+priv fn needs_history_trim(doc: DesktopDocument) -> bool {
+    let count = doc.retired.len()
+    count > doc.retained_count && count - doc.retained_count > HISTORY_ROW_LIMIT
+}
+
+priv fn trim_retired_rows(mut doc: DesktopDocument, key: u64, ids: Vec<u64>) fails { Issue } {
+    if key == 0 || key != doc.history_key { fail revision_conflict() }
+    let kept = Map.new<u64, str>()
+    for id in ids {
+        if doc.retired.remove(id) is .Some(uuid) { kept.insert(id, move uuid) }
+    }
+    doc.retained_count = kept.len()
+    doc.retired = move kept
+}
+
+// QueueDocument publishes the staged document only after its worker commits.
+// Trim that copy, leaving the last good revision untouched on failure.
+priv fn trim_saved_history(mut b: Backend, handle: u64, key: u64, data: str) -> str fails { Issue } {
+    let .Ok(ids) = try std.json.decode<Vec<u64>>(data) else { fail invalid_rows() }
+    if b.saving == handle {
+        let .Some(pending) = std.mem.replace(mut b.write, .None) else { fail revision_conflict() }
+        defer { b.write = .Some(move pending) }
+        trim_retired_rows(mut pending.document, key, ids)?
+    } else {
+        let .Some(doc) = b.documents.remove(handle) else { fail revision_conflict() }
+        defer b.documents.insert(handle, move doc)
+        trim_retired_rows(mut doc, key, ids)?
+    }
+    ""
+}

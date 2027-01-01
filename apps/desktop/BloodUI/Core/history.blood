@@ -55,6 +55,7 @@ priv struct Input {
     prior: Vec<HistoryEntry> = []
     future: Vec<HistoryEntry> = []
     ready: bool = false
+    history_key: u64 = 0
     version: u64 = 0
     save_hint: Option<TextSaveHint> = .None
     markdown: bool = false
@@ -119,6 +120,9 @@ priv fn exchange_snapshot(mut s: Input, move entry: HistoryEntry) -> HistoryEntr
         std.mem.swap(mut s.saved.tree, mut entry.snapshot.tree)
         std.mem.swap(mut s.saved.runs, mut entry.snapshot.runs)
     }
+    // History and reloaded attachment receipts can both carry an older
+    // allocator. Only replay may restore a previously allocated row.
+    entry.snapshot.tree.next_id = std.num.max(s.saved.tree.next_id, entry.snapshot.tree.next_id)
     std.mem.swap(mut s.saved, mut entry.snapshot)
     entry
 }
@@ -180,7 +184,7 @@ priv fn push_prior(mut s: Input, move old: HistoryEntry, continues: bool) -> boo
 
 // The oldest index kept beside an entry of cost rows under both limits.
 priv fn first_kept(prior: Vec<HistoryEntry>, cost: u64) -> u64 {
-    let limit = 500000u64
+    let limit = HISTORY_ROW_LIMIT
     let n = prior.len()
     if cost >= limit { return n }
     let remaining = limit - cost
@@ -286,7 +290,7 @@ priv fn replay_entry(mut s: Input, move entry: HistoryEntry, redo: bool, joined:
     s.base = restored_page(s, old)
     if redo { s.prior.push(move old) }
     else { s.future.push(move old) }
-    // An undo may recycle a row ID. A previous click never arms another timer.
+    // Restoring a completed row must not rearm a previous click’s timer.
     let _ = hide_waiting(mut s)
     if hide != s.saved.hide_completed { let _ = set_completed_filter(mut s, hide) }
     advance_input(mut s, row)

@@ -1,0 +1,20 @@
+namespace outline
+
+priv const HISTORY_ROW_LIMIT: u64 = 500000
+
+@derive(Copy, std.Json)
+priv struct HistoryReceipt { key: u64, trim: bool }
+
+// Called only after a large batch of retirements. Live rows are already
+// accounted for by DesktopDocument.ids. A single large undo can exceed the
+// usual row budget, so send exactly the snapshots still reachable either way.
+priv fn retained_row_ids(s: Input) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for entry in s.prior {
+        for row in entry.snapshot.tree.rows { ids.push(row.id) }
+    }
+    for entry in s.future {
+        for row in entry.snapshot.tree.rows { ids.push(row.id) }
+    }
+    ids
+}

@@ -165,7 +165,7 @@ test "an open group past the entry limit folds into its first full state" {
         assert step(mut paste, 31000, false) && typed_rows(paste, 129, 131)
         assert step(mut paste, 31010, false) && typed_rows(paste, 0, 0)
         assert paste.docs[1].input.saved.tree.rows.len() == 2
-        assert paste.docs[1].input.saved.tree.next_id == next_id
+        assert grown > next_id && paste.docs[1].input.saved.tree.next_id == grown
         assert step(mut paste, 31020, true) && typed_rows(paste, 129, 131)
         assert paste.docs[1].input.saved.tree.rows[2].id == id
         assert paste.docs[1].input.saved.tree.next_id == grown

@@ -185,9 +185,11 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
             backend_section(mut b, a, op)?
         .OpenDocument | .ReloadDocument => if arg is .RestoreTab { restore_tab_document(mut b, a, value)? }
             else { backend_open_document(mut b, a, op == .ReloadDocument, arg is .AllowSection)? }
-        .SaveDocument | .SaveRow | .QueueRow | .QueueDocument => {
-            let row = if op == .SaveRow || op == .QueueRow { c } else { 0u64 }
-            backend_save(mut b, a, value, row, op == .QueueRow || op == .QueueDocument)?
+        .SaveDocument | .QueueDocument => save_with_history(mut b, a, value, c, op == .QueueDocument)?
+        .TrimHistory => trim_saved_history(mut b, a, c, value)?
+        .SaveRow | .QueueRow => {
+            if c == 0 { fail invalid_rows() }
+            backend_save(mut b, a, value, c, op == .QueueRow)?
             ""
         }
         .CreateDocument | .CreateCollection | .RenameEntry | .MoveEntry | .CopyDocument |

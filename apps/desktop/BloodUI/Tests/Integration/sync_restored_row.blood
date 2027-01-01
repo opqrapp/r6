@@ -1,0 +1,91 @@
+namespace outline
+
+priv fn restored_row_queue(db: u64) -> Vec<str> needs { SQLite } fails { Issue } {
+    let sql = r#"SELECT o.position||':'||p.entry||':'||p.mergeable,o.payload,b.changes FROM sync_outbox o
+        JOIN sync_previous b ON b.position=o.position JOIN sync_pending p ON p.position=o.position
+        ORDER BY o.position,p.entry"#
+    let result = Vec.new<str>()
+    for row in db_query(db, sql, [])? {
+        result.push(row.string(0)?)
+        result.push(row.string(1)?)
+        result.push(row.string(2)?)
+    }
+    result
+}
+
+priv fn check_restored_row_conflict(local: Workspace, api: AccountAPI, id: str, expected: str, edits: u64)
+    needs { Workers, SQLite, RankEntropy } fails { Issue } {
+    let db = local.db
+    let rows = db_rows(db, id)?
+    assert rows.len() == 2 && rows[1].content == [text_part(expected)]
+    let queue = restored_row_queue(db)?
+    assert queue.len() == edits * 3
+    let cursor = sync_cursor(db)?
+    let revision = db_revision(db, id)?
+    let version = sync_version(db, id)?
+    for _ in 0..2 {
+        assert (try fixture_sync(local, api, true)) is .Err(issue) && issue.code == 409
+        assert db_rows(db, id)? == rows && db_revision(db, id)? == revision
+        assert sync_cursor(db)? == cursor && sync_version(db, id)? == version
+        assert restored_row_queue(db)? == queue
+    }
+}
+
+priv fn sync_restored_row(restore_first: bool)
+    needs { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = fixture_store(f, "A", true)?
+    defer close_package(a)
+    let b = fixture_store(f, "B", true)?
+    defer close_package(b)
+    let owner = fixture_seed(f, f.token, a.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+    let folder = create_entry(a, "folder", "자료", .None, [], .None)?
+    let rows: Vec<WorkspaceRow> = [workspace_text("A"), workspace_text("B")]
+    let doc = create_entry(a, "document", "문서", .Some(folder.id.clone()), rows, .None)?
+    fixture_connect(mut a, binding, true)?
+    fixture_connect(mut b, binding, false)?
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, false)?
+    assert db_rows(b.db, doc.id)? == rows
+
+    let live = desktop_document_from_db(a.db, doc.id, db_revision(a.db, doc.id)?)?
+    live.history_key = 1
+    let .Some(input) = document_input(document_body(live)) else { fail bad_document() }
+    assert select_input(mut input, caret_at(3))
+    assert edit_command(mut input, .DeleteRows, .None, .None, "")
+    let remove = prepare_save(mut live, doc.id, document_data(input), 0)?
+    live.revision = db_save(a, remove)?
+    assert db_rows(a.db, doc.id)?.len() == 1
+    assert history_step(mut input, false)
+    assert insert_input(mut input, " 내 수정", caret_at(3))
+    let restore = prepare_save(mut live, doc.id, document_data(input), 0)?
+    assert restore.rows[1].id == rows[1].id
+    let _ = db_save(a, restore)?
+    fixture_edit(b, doc.id, 1, "B 상대 수정")?
+
+    if restore_first {
+        // Receive the deletion first so the peer's edit becomes a pending
+        // insertion. Snapshot its queue before receiving the restored row.
+        let .Some(payload) = pending_sync(a.db)? else { fail sync_invalid() }
+        let _ = sync_submit(api, binding, payload)?
+        fixture_sync(b, api, false)?
+        fixture_sync(a, api, true)?
+        check_restored_row_conflict(b, api, doc.id, "B 상대 수정", 1)?
+        assert db_rows(a.db, doc.id)?[1].content == [text_part("B 내 수정")]
+    } else {
+        fixture_sync(b, api, true)?
+        check_restored_row_conflict(a, api, doc.id, "B 내 수정", 2)?
+        assert db_rows(b.db, doc.id)?[1].content == [text_part("B 상대 수정")]
+    }
+}
+
+test "sync restored row preserves both offline edits and the complete queue in either delivery order" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } {
+        sync_restored_row(false)?
+        sync_restored_row(true)?
+    }
+}

@@ -28,7 +28,7 @@ priv fn exchange_split(mut live: Snapshot, mut patch: Snapshot, at: u64) {
         let .Ok(_) = try live.tree.rows.insert(at + 1, move second) else { assert false; return }
     }
     // exchange_snapshot swaps the outer snapshots next. Only the tree's
-    // allocation follows the live input. The next ID belongs to its version.
+    // allocation follows the live input. Replay keeps the next ID monotonic.
     std.mem.swap(mut live.tree.rows, mut patch.tree.rows)
     std.mem.swap(mut live.runs, mut patch.runs)
 }

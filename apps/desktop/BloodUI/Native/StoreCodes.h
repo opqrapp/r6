@@ -77,6 +77,7 @@ typedef NS_ENUM(uint64_t, HGStoreOp) {
     HGStoreCollectSave = 654,
     HGStoreQueueDocument = 655,
     HGStoreCreationChoices = 656,
+    HGStoreTrimHistory = 657,
     HGStoreBeginPicture = 700,
     HGStorePollPicture = 701,
     HGStoreCancelPicture = 702,
