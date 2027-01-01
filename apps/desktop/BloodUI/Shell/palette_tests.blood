@@ -63,3 +63,22 @@ test "palette titles select the same direction, paragraph style and sidebar tool
         assert count == 1
     }
 }
+
+test "the palette offers only available navigation directions alongside separate tab history" {
+    let s = shell_fixture()
+    s.sidebar = 11
+    for (op, title) in [(CommandOp.NavigateBack, "뒤로 가기"), (.NavigateForward, "앞으로 가기")] {
+        s.query = title.clone()
+        s.palette = PaletteState {}
+        assert palette_matches(s).is_empty()
+        s.palette.navigate_back = op == .NavigateBack
+        s.palette.navigate_forward = op == .NavigateForward
+        let .Some(hit) = shell_submit(s) else { assert false; return }
+        assert hit.op == op && hit.a == .None && hit.b == .None
+        assert shortcut_category(hit.op, hit.a) == "보기"
+    }
+    s.query = "방문한 탭"
+    let tabs = palette_matches(s)
+    assert tabs.len() == 2 && tabs[0].op == .PreviousTab && tabs[1].op == .NextTab
+    assert tabs[0].a == .VisitOrder && tabs[1].a == .VisitOrder
+}

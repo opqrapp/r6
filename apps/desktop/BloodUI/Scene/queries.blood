@@ -20,7 +20,8 @@ priv fn main_menu_state(app: Editor) -> u64 {
     }
     flag(sidebar) | (flag(tool_visible(s, 5)) << 1) | (flag(s.sidebar == 7) << 2) | (flag(account) << 3) |
         (flag(s.panes.len() > 1) << 4) | (flag(tabs) << 5) | (flag(pinned) << 6) |
-        (flag(can_create_entry(s, .NewDocument, import_folder(s))) << 7) | (flag(can_create_entry(s, .NewCollection, 0)) << 8)
+        (flag(can_create_entry(s, .NewDocument, import_folder(s))) << 7) | (flag(can_create_entry(s, .NewCollection, 0)) << 8) |
+        (flag(navigation_enabled(app, true)) << 9) | (flag(navigation_enabled(app, false)) << 10)
 }
 
 priv fn code_selection(s: Input) -> bool {

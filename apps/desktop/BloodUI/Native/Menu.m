@@ -135,6 +135,9 @@ static void outlineMenu(NSMenu *outline) {
 
 static void viewMenu(NSMenu *view) {
     command(view, @"명령 팔레트…", @"P", HGPalette, HGNoArgument);
+    command(view, @"뒤로 가기", @"", HGNavigateBack, HGNoArgument);
+    command(view, @"앞으로 가기", @"", HGNavigateForward, HGNoArgument);
+    [view addItem:NSMenuItem.separatorItem];
     command(view, @"모든 공간 검색…", @"k", HGSearch, HGNoArgument);
     command(view, @"현재 문서에서 찾기…", @"f", HGFind, HGNoArgument);
     modified(view, @"현재 문서에서 바꾸기…", @"f", HGReplaceInDocument, HGNoArgument,

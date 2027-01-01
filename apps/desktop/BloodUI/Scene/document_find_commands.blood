@@ -39,7 +39,10 @@ priv fn close_document_find(mut app: Editor) -> bool {
     if document_find_owner(app.shell) && !f.after_replace && selected_index(app) is .Some(i) &&
        current_document_match(f, app.docs[i].input) && document_find_hit(f) is .Some(hit) {
         jump = show_document_match(mut app.docs[i].input, hit, f)
-        if jump { commit_find_target(mut app.docs[i]) }
+        if jump {
+            commit_find_target(mut app.docs[i])
+            app.navigation.jump = true
+        }
     }
     dismiss_field(mut app.shell)
     jump
@@ -67,6 +70,7 @@ priv fn repeat_document_find(mut app: Editor, previous: bool) -> bool needs { Gl
     if ordinal == 0 { ordinal = 1 }
     if !show_document_match(mut app.docs[i].input, hits[ordinal - 1], f) { return false }
     commit_find_target(mut app.docs[i])
+    app.navigation.jump = true
     true
 }
 

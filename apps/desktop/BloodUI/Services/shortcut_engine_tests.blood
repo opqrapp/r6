@@ -175,3 +175,23 @@ test "document find shortcuts work in both fields and respect saved assignments"
         assert key_op(reopened, "cmd+y", "") == .Some(.ReplaceInDocument) && key_op(reopened, "alt+cmd+f", "") == .Some(.Search)
     }
 }
+
+test "navigation shortcuts are unassigned by default and restore independently of visited tabs" {
+    provide { Store } {
+        let defaults = shortcut_fixture(false)
+        for id in ["view.navigateBack", "view.navigateForward"] {
+            assert defaults.rows[shortcut_index(defaults, id)].stroke.key.is_empty()
+        }
+        let data = shortcut_archive([
+            saved_rule("view.navigateBack", "ctrl+u", ""), saved_rule("view.navigateForward", "ctrl+y", ""),
+            saved_rule("pane.back", "ctrl+i", ""), saved_rule("pane.forward", "ctrl+o", "")
+        ])
+        let bindings = restore_shortcuts(defaults.commands, data, false)
+        assert !bindings.recovered
+        for (key, op, a) in [("ctrl+u", CommandOp.NavigateBack, CommandArg.None), ("ctrl+y", .NavigateForward, .None),
+                            ("ctrl+i", .PreviousTab, .VisitOrder), ("ctrl+o", .NextTab, .VisitOrder)] {
+            let .Some(action) = resolve_shortcut(bindings, key_event(key, "r6"), false) else { assert false; return }
+            assert action.0 == op && action.1 == a
+        }
+    }
+}

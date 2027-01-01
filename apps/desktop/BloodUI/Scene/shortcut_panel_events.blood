@@ -65,6 +65,7 @@ priv fn shortcut_panel_pointer(mut app: Editor, e: Event) -> Option<bool> needs 
     if !tool_visible(app.shell, SHORTCUT_TOOL) || overlay_mode(app.shell) || app.shell.rename.is_some() ||
        app.shell.attachment_form.is_some() || app.shell.menu.mode != .Idle { return .None }
     if e.op != .MouseDown && e.op != .ContextMenu && e.op != .Scroll { return .None }
+    if e.op != .Scroll && navigation_hit(app.shell, app.width, app.height, e.x, e.y) { return .None }
     let y = if e.op == .Scroll { e.b.to_f64() } else { e.y }
     let panel = shortcut_panel_rect(app.shell, app.width, app.height)
     let in_panel = view_contains(panel, e.x, y)

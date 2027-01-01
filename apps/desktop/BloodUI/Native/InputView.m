@@ -256,6 +256,22 @@ static NSString *plain(id value) {
     [self paint];
 }
 
+// A click on an inactive window's arrows is a single history command.
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    return p.y >= 0 && p.y < 40 && hg_navigation_hit(self.handle, p.x, p.y);
+}
+
+- (void)sendFocus:(BOOL)focused {
+    NSEvent *event = NSApp.currentEvent;
+    NSPoint p = NSMakePoint(-1, -1);
+    if (focused && event.window == self.window &&
+        (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown)) {
+        p = [self convertPoint:event.locationInWindow fromView:nil];
+    }
+    [self send:(HGEvent){.op = HGFocus, .a = focused, .x = p.x, .y = p.y} text:nil];
+}
+
 - (void)refreshFocus {
     BOOL focused = self.window.keyWindow && self.window.firstResponder == self;
     if (!focused && _tabDrag) {
@@ -263,11 +279,11 @@ static NSString *plain(id value) {
         [self previewTabDrag:nil];
         [NSCursor.arrowCursor set];
     }
-    [self send:(HGEvent){.op = HGFocus, .a = focused} text:nil];
+    [self sendFocus:focused];
 }
 
 - (BOOL)becomeFirstResponder {
-    [self send:(HGEvent){.op = HGFocus, .a = self.window.keyWindow} text:nil];
+    [self sendFocus:self.window.keyWindow];
     return YES;
 }
 
@@ -298,7 +314,7 @@ static NSString *plain(id value) {
                       ((event.modifierFlags & NSEventModifierFlagOption) ? HGPointerOption : 0) |
                       ((event.modifierFlags & NSEventModifierFlagCommand) ? HGPointerCommand : 0),
                  .c = UINT64_MAX, .x = p.x, .y = p.y};
-    if (event.clickCount == 2) {
+    if (event.clickCount == 2 && !hg_navigation_hit(self.handle, p.x, p.y)) {
         if (![self prepareWordQuery]) return;
         uint64_t index = hg_hit(self.handle, p.x, p.y);
         NSString *text = [self textForKey:HGTextBody];

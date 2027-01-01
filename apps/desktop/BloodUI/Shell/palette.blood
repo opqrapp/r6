@@ -1,6 +1,8 @@
 namespace outline
 
 priv struct PaletteState {
+    navigate_back: bool = false
+    navigate_forward: bool = false
     image: bool = false
     paste: bool = false
     link: bool = false
@@ -11,7 +13,10 @@ priv struct PaletteState {
 
 // Capture the originating editor before the palette takes the text focus.
 priv fn palette_context(app: Editor) -> PaletteState {
-    let state = PaletteState { image: selected_picture(app).is_some(), attach: can_attach(app) }
+    let state = PaletteState {
+        image: selected_picture(app).is_some(), attach: can_attach(app),
+        navigate_back: navigation_enabled(app, true), navigate_forward: navigation_enabled(app, false)
+    }
     let .Some(i) = selected_index(app) else { return state }
     let input: view Input = app.docs[i].input
     if !app.writable || branch_mode(input) || app.docs[i].conflict { return state }
@@ -64,6 +69,8 @@ priv fn palette_actions() -> Vec<PanelRow> {
         PanelRow { title: "다른 문서로 가지 이동…", op: .MoveBranch },
         PanelRow { title: "다른 문서로 가지 복사…", op: .CopyBranch },
         PanelRow { title: "명령 팔레트…", op: .Palette },
+        PanelRow { title: "뒤로 가기", op: .NavigateBack },
+        PanelRow { title: "앞으로 가기", op: .NavigateForward },
         PanelRow { title: "모든 공간 검색…", op: .Search },
         PanelRow { title: "현재 문서에서 찾기…", op: .Find },
         PanelRow { title: "현재 문서에서 바꾸기…", op: .ReplaceInDocument },
@@ -180,6 +187,8 @@ priv fn palette_matches(s: Shell) -> Vec<PanelRow> {
         if row.op == .Palette || (row.op == .ImageSettings && !s.palette.image) || (row.op == .EditLink && !s.palette.link) { continue }
         if row.op == .PasteImage && (!s.palette.attach || !s.palette.paste) { continue }
         if row.op == .AttachFile && !s.palette.attach { continue }
+        if row.op == .NavigateBack && !s.palette.navigate_back { continue }
+        if row.op == .NavigateForward && !s.palette.navigate_forward { continue }
         if row.op == .ReopenTab && s.closed_tabs.is_empty() && s.closed.is_empty() { continue }
         if !s.catalog.synced && (row.op == .Sync || is_link_op(row.op)) { continue }
         if row.op == .Rename { row.a = value_arg(s.catalog.selected) }

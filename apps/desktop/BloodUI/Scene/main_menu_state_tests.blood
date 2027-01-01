@@ -43,3 +43,15 @@ test "the tab menu can return to a single retained tab from an empty workspace" 
     assert app.shell.catalog.selected == 2
     assert main_menu_state(app) & 32 == 0
 }
+
+test "tab visits alone do not enable document navigation in the menu or palette" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    app.ready = true
+    assert shell_command(mut app.shell, .OpenDocument, .Value(3), .None)
+    assert shell_command(mut app.shell, .PreviousTab, .VisitOrder, .None)
+    assert main_menu_state(app) & ((1u64 << 9) | (1u64 << 10)) == 0
+    let palette = palette_context(app)
+    assert !palette.navigate_back && !palette.navigate_forward
+    assert !file_command(.NavigateBack) && !file_command(.NavigateForward)
+}

@@ -137,4 +137,6 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
     HGBranchPinned = 1 << 6,
     HGCanCreateDocument = 1 << 7,
     HGCanCreateCollection = 1 << 8,
+    HGCanNavigateBack = 1 << 9,
+    HGCanNavigateForward = 1 << 10,
 };

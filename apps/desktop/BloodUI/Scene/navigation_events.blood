@@ -1,0 +1,131 @@
+namespace outline
+
+@export("hg_navigation_hit")
+pub fn native_navigation_hit(h: u64, x: f64, y: f64) -> bool {
+    std.hot.try_with_box<Editor, bool>(h) { app =>
+        navigation_available(app) && navigation_hit(app.shell, app.width, app.height, x, y)
+    } ?? false
+}
+
+// One user event may select a pane, a tab and then a row. Only the final
+// destination belongs to the trail. Ordinary pointer motion and typing
+// never capture selections. A pending search may finish in a later poll.
+priv fn navigation_event(app: Editor, e: Event, text: str) -> bool {
+    if !navigation_available(app) { return false }
+    match e.op {
+        .Insert => text == " " && (app.shell.menu.mode != .Idle || explorer_scope(app) != 0)
+        .Poll => app.shell.find.commit || (app.panel_pending && app.panel_owner == app.window)
+        .Focus | .MouseDown | .MouseUp | .ContextMenu | .KeyStroke | .Newline | .Cancel | .Tab => true
+        .CompletionTick | .Resize | .Blink | .Scroll | .Drag | .Autosave => false
+        _ => is_desktop_op(e.op)
+    }
+}
+
+priv fn navigation_origin(app: Editor) -> Option<NavigationVisit> {
+    if navigation_index(app) is .Some(i) {
+        let trail: view NavigationTrail = app.navigation.trails[i]
+        if trail.visits[trail.cursor].tab != current_tab(app.shell) { return .None }
+    }
+    navigation_snapshot(app)
+}
+
+priv fn navigation_departure(mut app: Editor) {
+    if navigation_origin(app) is .Some(v) { navigation_update(mut app, move v) }
+}
+
+priv fn navigation_arrival(mut app: Editor, previous: u64, focusing: bool) {
+    let .Some(current) = navigation_snapshot(app) else { return }
+    if navigation_index(app) is .Some(i) {
+        let trail: view NavigationTrail = app.navigation.trails[i]
+        let last: view NavigationVisit = trail.visits[trail.cursor]
+        if last.tab == current.tab && last.document == current.document {
+            if !focusing && (last.location.focus != current.location.focus || app.navigation.jump) &&
+               !same_stop(last, current) { navigation_append(mut app, move current) }
+            return
+        }
+        // Ignore events delivered to background windows on behalf of
+        // the store. A real activation is signalled separately by the host.
+        if !focusing && previous == current.tab && !app.navigation.jump { return }
+        if navigation_owner(app, last).is_none() {
+            navigation_after_close(mut app, move current)
+            return
+        }
+    }
+    navigation_append(mut app, move current)
+}
+
+priv fn dispatch_resolving(mut app: Editor, e: Event, text: str,
+                           mut shortcut: Option<(CommandOp, CommandArg)>) -> bool needs { Store, GlyphMeasure } {
+    let focus = e.op == .Focus && e.arg == .Focused
+    let reopened = focus && app.window == 0 && app.navigation.primary_closed
+    if reopened { app.navigation.primary_closed = false }
+    let background_poll = e.op == .Poll && !app.focused
+    let observe = !background_poll && navigation_event(app, e, text)
+    let marked = app.docs[app.active].input.mark.is_some()
+    let before = current_tab(app.shell)
+    let org = app.shell.catalog.activeOrganization
+    let activating = reopened || (focus && !app.focused && !navigation_hit(app.shell, app.width, app.height, e.x, e.y))
+    app.navigation.replay = false
+    app.navigation.jump = false
+    if observe && !focus { navigation_departure(mut app) }
+    let ok = dispatch_input(mut app, e, text, mut shortcut)
+    if app.navigation.replay { return ok }
+    let changed = org != app.shell.catalog.activeOrganization
+    if ok && !background_poll && (observe || changed) && navigation_available(app) && app.window_target == u64.MAX &&
+       (e.op != .Focus || activating) && (e.op != .Poll || changed || app.navigation.jump) {
+        navigation_arrival(mut app, before, activating || changed)
+    }
+    if observe || changed || e.op == .Start || marked != app.docs[app.active].input.mark.is_some() {
+        refresh_navigation(mut app)
+    }
+    ok
+}
+
+// A menu selection identifies a visit, never an array index that a close
+// or another window could have invalidated. Resolve again at commit time.
+priv fn navigate_visit(mut app: Editor, back: bool, requested: u64) -> bool needs { Store, GlyphMeasure } {
+    app.navigation.replay = true
+    if !navigation_ready(app) { return false }
+    let .Some(i) = navigation_index(app) else { return false }
+    let .Some(at) = navigation_destination(app, back, requested) else { return false }
+    let visit = app.navigation.trails[i].visits[at].clone()
+    let .Some((dest, pane)) = navigation_owner(app, visit) else { return false }
+    let source = app.window
+    let org = app.shell.catalog.activeOrganization
+    visit.window = dest
+    visit.pane = pane
+    if source != dest {
+        if !save_all(mut app) || !enter_window(mut app, dest) { return false }
+    }
+    let original = current_tab(app.shell)
+    let ok = app.shell.catalog.activeOrganization == org && navigation_ready(app) &&
+             restore_navigation(mut app, visit)
+    if ok {
+        let tab = current_tab(app.shell)
+        assert app.shell.catalog.selected == visit.document && tab != 0
+        // A replaced preview got a new tab ID. All earlier stops in that
+        // same preview follow it, including other branches of the document.
+        for v in mut app.navigation.trails[i].visits {
+            if v.tab == visit.tab {
+                v.tab = tab
+                v.replaced = false
+                v.window = dest
+                v.pane = pane
+            }
+        }
+        app.navigation.trails[i].cursor = at
+        app.reveal_pending = false
+        if tab != original { preferences(mut app, true) }
+        refresh_navigation(mut app)
+    }
+    if source != dest {
+        let message = app.shell.message.clone()
+        if !enter_window(mut app, source) { return false }
+        if ok {
+            if app.shell.field == .Palette { dismiss_field(mut app.shell); reflow(mut app) }
+            app.window_target = dest
+        } else if !message.is_empty() { app.shell.message = move message }
+        refresh_navigation(mut app)
+    }
+    ok
+}
