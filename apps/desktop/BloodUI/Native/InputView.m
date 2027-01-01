@@ -431,6 +431,8 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     BOOL enter = event.keyCode == 36 || event.keyCode == 76;
     if (enter || event.keyCode == 48 || event.keyCode == 53 || event.keyCode == 125 || event.keyCode == 126) {
         HGAction field = hg_query(self.handle, HGField);
+        // Holding the key that committed an IME composition must not confirm the action.
+        if (fieldIgnoresRepeatedEnter(field, enter, event.isARepeat)) return;
         BOOL documentFind = field == HGFind || field == HGReplaceInDocument;
         if ((documentFind || panelConsumesCompositionKey(field)) && self.hasMarkedText) {
             // The IME can commit and forward a selector in the same key event.
@@ -440,7 +442,6 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
             return;
         }
         if (enter && documentFind) {
-            if (field == HGReplaceInDocument && event.isARepeat) return;
             if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return;
             BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
             [self send:(HGEvent){.op = HGNewline, .a = shift ? HGShiftReturn : HGPlainReturn} text:nil];

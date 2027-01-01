@@ -1,0 +1,127 @@
+namespace outline
+
+// The status indicator deliberately omits preferences and the idle state.
+// Keep a session snapshot only in windows showing the settings popover.
+priv fn update_snapshot(h: u64) -> Option<UpdateSession> {
+    if h == 0 { return .None }
+    std.hot.try_with_box<UpdateSession, UpdateSession>(h) { session => session.clone() }
+}
+
+priv fn focus_update_close(mut s: Shell) {
+    s.controls.active = true
+    s.controls.stop = ControlStop { group: 40 + s.sidebar, op: .Dismiss, b: .CloseOverlay }
+}
+
+priv fn open_update_settings(mut app: Editor) -> bool needs { Store } {
+    if overlay_mode(app.shell) || !tool_visible(app.shell, 6) { return false }
+    blur_field(mut app.shell)
+    let h = Store.update_session(command_code(.Idle), false)
+    if update_snapshot(h) is .Some(session) {
+        app.shell.update_settings = .Some(move session)
+        let _ = present_updates(mut app, h)
+    } else {
+        let host = UpdateHost { product: "", version: "", build: "", beta: false, server: CHANNEL_DEV, address: "" }
+        app.shell.update_settings = .Some(UpdateSession { host, busy: true })
+    }
+    focus_update_close(mut app.shell)
+    true
+}
+
+priv fn close_update_settings(mut s: Shell) {
+    if s.field == .SwitchServer { dismiss_field(mut s) }
+    s.name_error = ""
+    s.update_settings = .None
+    s.held = .None
+    s.pointer = ControlPointer {}
+    s.controls.active = true
+    s.controls.stop = ControlStop { group: 16, op: .Updates, b: .Settings }
+}
+
+priv fn switch_target(s: UpdateSession) -> CommandArg {
+    if !update_can_switch(s) { return .None }
+    match s.host.server {
+        CHANNEL_BETA => .Production
+        CHANNEL_PROD => .Beta
+        _ => .None
+    }
+}
+
+// Do not toggle a preference changed in a different window between polls.
+priv fn current_update_setting(s: Shell, live: UpdateSession, op: CommandOp) -> bool {
+    let .Some(old) = s.update_settings else { return true }
+    match op {
+        .BetaChannel => old.host.beta == live.host.beta && update_can_subscribe(live)
+        .AutomaticUpdates => old.automatic == live.automatic && live.allows_auto
+        .CheckUpdates => live.can_check && !live.busy
+        .CancelDownload => live.cancel
+        .SkipUpdate => update_can_skip(live) && old.prepared == live.prepared
+        .SwitchServer => switch_target(old) == switch_target(live) && switch_target(live) != .None
+        _ => true
+    }
+}
+
+priv fn refresh_update_settings(mut s: Shell, h: u64) -> bool {
+    let .Some(next) = update_snapshot(h) else { return false }
+    if s.update_settings is .Some(previous) && previous == next { return false }
+    if s.held is .Some(p) && !current_update_setting(s, next, p.op) { s.held = .None }
+    if s.field == .Idle && (!s.controls.active || !current_update_setting(s, next, s.controls.stop.op)) {
+        focus_update_close(mut s)
+    }
+    s.update_settings = .Some(move next)
+    true
+}
+
+priv fn cancel_server_change(mut s: Shell, session: UpdateSession) {
+    dismiss_field(mut s)
+    s.held = .None
+    s.pointer = ControlPointer {}
+    let target = switch_target(session)
+    if target == .None { focus_update_close(mut s); return }
+    s.controls.active = true
+    s.controls.stop = ControlStop { group: 40 + s.sidebar, op: .SwitchServer, a: target }
+}
+
+priv fn confirm_server_change(mut app: Editor) -> bool needs { Store } {
+    let target = app.shell.pending_server
+    if app.docs[0].input.base.text != "전환" || target == .None { return false }
+    if app.panel_pending || !save_all(mut app) || dirty(app) || app.writing.is_some() {
+        app.shell.name_error = "변경 사항을 먼저 저장하세요."
+        return false
+    }
+    let h = Store.update_session(command_code(.Idle), false)
+    let valid = if update_snapshot(h) is .Some(live) { switch_target(live) == target } else { false }
+    if !valid {
+        if h != 0 { let _ = present_updates(mut app, h) }
+        if app.shell.update_settings is .Some(session) { cancel_server_change(mut app.shell, session) }
+        app.shell.name_error = "지금은 서버를 전환할 수 없습니다."
+        return false
+    }
+    preferences(mut app, true)
+    close_update_settings(mut app.shell)
+    request_server_restart(mut app, target)
+}
+
+priv fn update_settings_command(mut app: Editor, op: CommandOp, a: CommandArg) -> bool needs { Store } {
+    let .Some(session) = app.shell.update_settings else { return false }
+    if app.shell.field == .SwitchServer {
+        if op == .Dismiss { cancel_server_change(mut app.shell, session); return true }
+        return op == .Submit && confirm_server_change(mut app)
+    }
+    if op == .Dismiss { close_update_settings(mut app.shell); return true }
+    if op == .SwitchServer && a != .None && switch_target(session) == a {
+        let _ = refresh_updates(mut app)
+        let .Some(live) = app.shell.update_settings else { return false }
+        if switch_target(live) != a { focus_update_close(mut app.shell); return true }
+        app.shell.name_error = ""
+        start_prompt(mut app.shell, op, 0, "", "")
+        app.shell.pending_server = a
+        app.shell.controls.active = false
+        return true
+    }
+    if is_update_op(op) {
+        let ok = perform_update(mut app, op)
+        if !app.shell.controls.active { focus_update_close(mut app.shell) }
+        return ok
+    }
+    false
+}

@@ -1,0 +1,82 @@
+namespace outline
+
+test "update settings anchor follows the settings row on either dock, away from the status indicator" {
+    let s = shell_fixture()
+    let session = update_fixture(false)
+    s.update_settings = .Some(session.clone())
+    let f = ShellFrame {}
+    f.hits.push(Hit { rect: area(800.0, 670.0, 110.0, 22.0), op: .Updates, a: .UpdateStatus })
+    for left in [true, false] {
+        s.left = left
+        let row = area(if left { 40.0 } else { 760.0 }, 350.0, 200.0, 30.0)
+        f.hits.push(Hit { rect: row, op: .Updates, b: .Settings })
+        let trigger = overlay_trigger(f, s)
+        let r = overlay_rect(s, 1000.0, 700.0, trigger)
+        assert r.w == 304.0 && r.h == 260.0 && r.y + r.h * 0.5 == 365.0
+        if left { assert r.x == row.x + row.w + 8.0 }
+        else { assert r.x + r.w == row.x - 8.0 }
+        f.hits.truncate(1)
+    }
+    s.left = true
+    for y in [64.0f64, 350.0] {
+        let row = area(40.0, y, 200.0, 30.0)
+        let r = overlay_rect(s, 490.0, 560.0, .Some(row))
+        assert r.x >= 8.0 && r.x + r.w <= 482.0
+        assert r.y >= TITLE_BAR_HEIGHT && r.y + r.h <= 552.0
+        assert r.y + r.h <= y || r.y >= y + row.h
+    }
+}
+
+test "update settings keep decisions, disabled switches and failure details inside a minimum window" {
+    let s = shell_fixture()
+    let session = update_fixture(true)
+    session.version = update_candidate("101", "beta")
+    session.phase = .Blocked
+    session.prepared = true
+    session.decision = true
+    update_pending(mut session, true, true)
+    session.message = "변경 사항을 먼저 저장하세요."
+    s.update = UpdateIndicator { phase: .Blocked, version: session.version.clone(), action: .InstallUpdate, title: "재시작하여 설치" }
+    s.update_settings = .Some(move session)
+    let f = shell_frame(s, 490.0, 300.0)
+    let assert .Some(r) = f.side
+    assert r.y >= TITLE_BAR_HEIGHT && r.y + r.h <= 292.0
+    assert update_test_button(f, .SkipUpdate).label == "설치 취소, 베타 0.1.4 · 빌드 101"
+    assert update_test_button(f, .InstallUpdate).label == "재시작하여 설치, 베타 0.1.4 · 빌드 101"
+    let disabled = 0u64
+    for p in f.parts {
+        assert p.x >= r.x && p.x + p.w <= r.x + r.w && p.y >= r.y && p.y + p.h <= r.y + r.h
+        if p.op == .BetaChannel || p.op == .AutomaticUpdates || p.op == .SwitchServer {
+            assert !p.enabled && shell_hit(f, p.x + 4.0, p.y + 4.0).is_none()
+            disabled += 1
+        }
+    }
+    assert disabled == 3
+    let message = for draw in f.draws {
+        if draw.floating && draw.text == "변경 사항을 먼저 저장하세요." { break true }
+    } else { false }
+    assert message
+}
+
+test "server switch validation keeps the field stationary and accounts for both toggle values" {
+    let s = shell_fixture()
+    let session = update_fixture(true)
+    session.allows_auto = true
+    session.host.server = CHANNEL_BETA
+    s.update_settings = .Some(move session)
+    let frame = shell_frame(s, 1000.0, 680.0)
+    let beta = update_test_button(frame, .BetaChannel)
+    let automatic = update_test_button(frame, .AutomaticUpdates)
+    assert beta.selected && beta.label == "베타 버전 포함, 켬" && beta.role == SWITCH
+    assert !automatic.selected && automatic.label == "자동 설치, 끔" && automatic.role == SWITCH
+    assert update_test_button(frame, .SwitchServer).a == .Production
+    s.field = .SwitchServer
+    s.pending_server = .Production
+    let before = shell_frame(s, 1000.0, 680.0)
+    assert before.field.is_some() && update_test_button(before, .Dismiss).b == .None
+    for hit in before.hits { assert hit.op != .Submit }
+    s.query = "전환"
+    s.name_error = "변경 사항을 먼저 저장하세요."
+    let after = shell_frame(s, 1000.0, 680.0)
+    assert after.field == before.field && update_test_button(after, .Submit).label == "운영 서버로 전환"
+}

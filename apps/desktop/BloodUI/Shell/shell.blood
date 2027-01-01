@@ -30,6 +30,7 @@ priv struct Shell {
     save: SaveIndicator = SaveIndicator {}
     update: UpdateIndicator = UpdateIndicator {}
     update_open: bool = false
+    update_settings: Option<UpdateSession> = .None
     gallery: Gallery = Gallery {}
     palette: PaletteState = PaletteState {}
     menu: PaneMenu = PaneMenu {}

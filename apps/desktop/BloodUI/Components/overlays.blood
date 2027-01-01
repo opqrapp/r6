@@ -1,12 +1,15 @@
 namespace outline
 
 priv fn overlay_mode(s: Shell) -> bool {
-    s.trash.popup != .None || s.update_open || s.field == .CreateWorkspace || publishing(s) || s.sidebar == 11 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
+    s.trash.popup != .None || s.update_open || s.update_settings.is_some() ||
+        s.field == .CreateWorkspace || publishing(s) || s.sidebar == 11 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
 }
 
 priv fn overlay_trigger(f: ShellFrame, s: Shell) -> Option<Box> {
     if s.update_open {
         for hit in f.hits { if hit.op == .Updates && hit.a == .UpdateStatus { return .Some(hit.rect) } }
+    } else if s.update_settings.is_some() {
+        for hit in f.hits { if hit.op == .Updates && hit.b == .Settings { return .Some(hit.rect) } }
     } else if s.field == .CreateWorkspace {
         for hit in f.hits { if hit.op == .NewWorkspace { return .Some(hit.rect) } }
     } else if s.from_settings_row && (s.sidebar == 15 || s.sidebar == 22) {
@@ -19,6 +22,9 @@ priv fn overlay_trigger(f: ShellFrame, s: Shell) -> Option<Box> {
 priv fn overlay_rect(s: Shell, width: f64, height: f64, trigger: Option<Box> = .None) -> Box {
     if s.trash.popup != .None { return s.trash.layout.rect }
     if s.update_open { return update_bounds(width, height, trigger) }
+    if s.update_settings is .Some(session) {
+        return update_settings_bounds(s, session, width, height, trigger)
+    }
     if s.field == .CreateWorkspace { return workspace_bounds(s, width, height, trigger) }
     if s.sidebar == 23 { return transfer_bounds(s, width, height) }
     if s.sidebar == 11 {
@@ -138,7 +144,7 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     f.field = .None
     f.explorer = .None
     f.group = 40 + s.sidebar
-    let publication = !s.update_open && publishing(s) && s.field != .CreateWorkspace
+    let publication = !s.update_open && s.update_settings.is_none() && publishing(s) && s.field != .CreateWorkspace
     let rect = if publication { publication_bounds(s, publication_origin(f, s, width), width, height) }
                else { overlay_rect(s, width, height, trigger) }
     f.side = .Some(rect)
@@ -151,6 +157,7 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     }
     popover_surface(mut f, rect, 12.0)
     if s.update_open { draw_update_popover(mut f, s.update, rect) }
+    else if s.update_settings is .Some(session) { draw_update_settings(mut f, s, session, rect) }
     else if s.field == .CreateWorkspace { draw_workspace_form(mut f, s, rect) }
     else if publication { draw_publication_popover(mut f, s, rect) }
     else {

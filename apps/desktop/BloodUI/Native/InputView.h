@@ -16,7 +16,11 @@ typedef struct {
 
 static inline BOOL panelConsumesCompositionKey(HGAction field) {
     return field == HGFilterShortcuts || field == HGTrashFilter || field == HGTrashWord ||
-           field == HGTrashName || field == HGTrashParent;
+           field == HGTrashName || field == HGTrashParent || field == HGSwitchServer;
+}
+
+static inline BOOL fieldIgnoresRepeatedEnter(HGAction field, BOOL enter, BOOL repeat) {
+    return enter && repeat && (field == HGSwitchServer || field == HGReplaceInDocument);
 }
 
 @interface HGInputView : NSView <NSTextInputClient>
