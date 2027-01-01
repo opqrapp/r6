@@ -6,13 +6,20 @@ priv struct TabRange { first: u64, count: u64, width: f64 }
 // Two split controls and a four-point margin at the trailing edge.
 priv const TAB_ACTION_SPACE: f64 = 56.0
 
-priv fn tab_reserve(strip: Box) -> f64 {
-    TAB_ACTION_SPACE + if strip.y == 0.0 { 30.0 } else { 8.0 }
+priv const MIN_TAB_WIDTH: f64 = 85.0
+priv const MIN_TAB_STRIP: f64 = TAB_ACTION_SPACE + MIN_TAB_WIDTH + 8.0
+
+priv fn split_in_header(strip: Box) -> bool {
+    strip.y == 0.0 && strip.w < MIN_TAB_STRIP
 }
 
 priv fn tab_range(p: Pane, strip: Box) -> TabRange {
-    let space = std.f64.max(0.0, strip.w - tab_reserve(strip))
-    let minimum = if space >= 170.0 { 2u64 } else { 1u64 }
+    let available = strip.w - if split_in_header(strip) { 0.0 } else { TAB_ACTION_SPACE }
+    // Give up only as much window drag space as the first two tabs need.
+    let minimum = if available >= 2.0 * MIN_TAB_WIDTH + 8.0 { 2u64 } else { 1u64 }
+    let needed = std.num.min(minimum, p.tabs.len()).to_f64() * MIN_TAB_WIDTH
+    let margin = if strip.y == 0.0 { std.f64.clamp(available - needed, 8.0, 30.0) } else { 8.0 }
+    let space = std.f64.max(0.0, available - margin)
     let count = std.num.min(p.tabs.len(), std.num.max(minimum, std.f64.floor(space / 110.0).to_u64()))
     let first = 0u64
     if count < p.tabs.len() {
@@ -26,11 +33,21 @@ priv fn tab_range(p: Pane, strip: Box) -> TabRange {
     TabRange { first, count, width }
 }
 
-priv fn scroll_tabs(mut s: Shell, strip: Hit, delta: f64) -> bool {
+priv fn scroll_tabs(mut s: Shell, strip: Hit, delta: f64, mode: CommandArg = .None) -> bool {
     let .Some(i) = pane_index(s, arg_value(strip.a)) else { return false }
     let range = tab_range(s.panes[i], strip.rect)
     let first = range.first
-    if range.count >= s.panes[i].tabs.len() || delta == 0.0 { return true }
+    if delta == 0.0 { return true }
+    let previous = s.panes[i].tab_wheel
+    s.panes[i].tab_wheel = 0.0
+    if range.count >= s.panes[i].tabs.len() { return true }
+    if mode == .PreciseScroll {
+        let distance = if (previous < 0.0) != (delta < 0.0) { delta } else { previous + delta }
+        if std.f64.abs(distance) < 24.0 {
+            s.panes[i].tab_wheel = distance
+            return true
+        }
+    }
     if delta < 0.0 && first + range.count < s.panes[i].tabs.len() { first += 1 }
     if delta > 0.0 && first > 0 { first -= 1 }
     s.panes[i].first_tab = s.panes[i].tabs[first].id
@@ -76,7 +93,7 @@ priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, r: Box, cente
         }
     }
     caption_face(mut f, title, name, size, color, face, false)
-    if r.w >= 85.0 && (current || hover) { tab_close(mut f, tab, r, center) }
+    if r.w >= 52.0 && (current || hover) { tab_close(mut f, tab, r, center) }
 }
 
 priv fn pane_tabs(mut f: ShellFrame, s: Shell, p: Pane, strip: Box) {
@@ -110,5 +127,5 @@ priv fn pane_tabs(mut f: ShellFrame, s: Shell, p: Pane, strip: Box) {
             for j in first..f.draws.len() { f.draws[j].opacity *= 0.65 }
         }
     }
-    tab_buttons(mut f, p.id, strip)
+    if !split_in_header(strip) { tab_buttons(mut f, p.id, strip) }
 }

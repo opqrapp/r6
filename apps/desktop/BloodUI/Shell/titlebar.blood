@@ -1,5 +1,59 @@
 namespace outline
 
+// An empty destination reserves the same hit area but cannot be activated.
+priv struct NavigationButtons {
+    back: str = ""
+    forward: str = ""
+}
+
+priv const NAVIGATION_WIDTH: f64 = 56.0
+
+priv fn is_navigation_button(op: CommandOp) -> bool {
+    op == .NavigateBack || op == .NavigateForward
+}
+
+// Native window activation must distinguish a navigation press even on a
+// disabled arrow. Use the topmost part so an open popover can mask it.
+priv fn navigation_hit(s: Shell, width: f64, height: f64, x: f64, y: f64) -> bool {
+    if y < 7.0 || y >= 33.0 || s.file || s.gallery.active { return false }
+    let frame = shell_frame(s, width, height)
+    let .Some(i) = shell_pick(frame, x, y).part else { return false }
+    is_navigation_button(frame.parts[i].op)
+}
+
+priv fn navigation_button(mut f: ShellFrame, x: f64, op: CommandOp, target: str, open: bool) {
+    assert is_navigation_button(op)
+    let back = op == .NavigateBack
+    let title = if back { "뒤로 가기" } else { "앞으로 가기" }
+    let enabled = !target.is_empty()
+    let rect = area(x, 7.0, 26.0, 26.0)
+    let state: deskui.Interaction = if !enabled { .Disabled } else if open { .Pressed } else { contact(f, rect) }
+    let face = deskui.button_face(f.style, .Ghost, state, false)
+    draw_face(mut f, inset_box(rect, 1.0), face)
+    let icon = f.draws.len()
+    symbol(mut f, rect, if back { "chevron.left" } else { "chevron.right" }, 14.0, view_tone(face.ink))
+    if !enabled { f.draws[icon].opacity = 0.45 }
+    let label = if enabled { "$title — $target" } else { title }
+    part(mut f, Hit { rect, op }, label, BUTTON, false, enabled, .IconOnly)
+}
+
+priv fn navigation_buttons(mut f: ShellFrame, s: Shell, start: f64) {
+    navigation_button(mut f, start, .NavigateBack, s.navigation.back, s.menu.mode == .NavigateBack)
+    navigation_button(mut f, start + 26.0, .NavigateForward, s.navigation.forward, s.menu.mode == .NavigateForward)
+}
+
+// Let a narrow right dock share its header space with the first tab.
+priv fn separate_right_header(s: Shell, body: Box) -> bool {
+    if body.x > 0.0 || s.catalog.organizationChoices.is_empty() { return false }
+    let tools = if s.catalog.synced { 101.0 } else { 71.0 }
+    return body.w < organization_end(s, body) + NAVIGATION_WIDTH + MIN_TAB_STRIP + 6.0 + tools
+}
+
+priv fn titlebar_bounds(s: Shell, body: Box, width: f64) -> Box {
+    if separate_right_header(s, body) { return Box { w: width, ..body } }
+    body
+}
+
 priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f64, on: bool) {
     let rect = hit.rect
     let face = deskui.button_face(f.style, .Ghost, contact(f, rect), on)
@@ -9,7 +63,8 @@ priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
 }
 
 priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
-    let end = body.x + body.w
+    let bar = titlebar_bounds(s, body, width)
+    let end = bar.x + bar.w
     fill_shell(mut f, area(0.0, 0.0, width, TITLE_BAR_HEIGHT), BROWSE_SIDE, 0.0)
     if f.style != .Figma {
         fill_shell(mut f, area(body.x, 0.0, end - body.x, TITLE_BAR_HEIGHT - 1.0), FOOTER, 0.0)
@@ -24,7 +79,10 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
         .Fixed(26.0), .Fixed(6.0), .Fixed(34.0), .Fixed(5.0)
     ])
     let tools = buttons[1].x
-    let start = organization_button(mut f, s, body, tools)
+    organization_button(mut f, s, body)
+    let nav = organization_end(s, body)
+    if s.rename.is_none() { navigation_buttons(mut f, s, nav) }
+    let start = std.f64.max(body.x, nav + NAVIGATION_WIDTH)
     if s.catalog.synced {
         let share = Hit { rect: buttons[1], op: .Sidebar, a: .Sharing, b: .ToggleTool }
         pane_button(mut f, share, "person.2", "공유", 17.0, false)
@@ -42,20 +100,31 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     area(start, 0.0, std.f64.max(0.0, tools - 6.0 - start), TITLE_BAR_HEIGHT)
 }
 
-priv fn title_strip(tabs: Box, column: Box) -> Box {
-    let start = std.f64.max(tabs.x, column.x)
-    let end = std.f64.min(tabs.x + tabs.w, column.x + column.w)
-    area(start, tabs.y, std.f64.max(end - start, 0.0), tabs.h)
+// Align the strips with the dividers until the window controls crowd a column.
+priv fn scale_title_strips(geometry: Vec<PaneRect>, body: Box, tabs: Box) -> bool {
+    if tabs.x + tabs.w > body.x + body.w { return true }
+    for node in geometry {
+        let r = node.rect
+        if r.y != body.y || node.divider.is_some() { continue }
+        let start = std.f64.max(tabs.x, r.x)
+        let end = std.f64.min(tabs.x + tabs.w, r.x + r.w)
+        if end - start < MIN_TAB_STRIP { return true }
+    }
+    false
 }
 
-priv fn use_title_strips(s: Shell, geometry: Vec<PaneRect>, body: Box, tabs: Box) -> bool {
-    for node in geometry {
-        if node.rect.y != body.y || node.divider.is_some() { continue }
-        let .Some(index) = pane_index(s, node.id) else { return false }
-        let minimum = tab_reserve(tabs) + if s.panes[index].tabs.len() > 1 { 170.0 } else { 85.0 }
-        if title_strip(tabs, node.rect).w < minimum { return false }
+priv fn pane_strip(tabs: Box, body: Box, column: Box, scale: bool) -> Box {
+    if column.y != body.y { return Box { h: 34.0, ..column } }
+    if scale {
+        assert body.w > 0.0
+        let ratio = tabs.w / body.w
+        let x = std.f64.floor((column.x - body.x) * ratio)
+        let w = std.f64.floor(column.w * ratio)
+        return area(tabs.x + x, tabs.y, w, tabs.h)
     }
-    true
+    let start = std.f64.max(tabs.x, column.x)
+    let end = std.f64.min(tabs.x + tabs.w, column.x + column.w)
+    area(start, tabs.y, end - start, tabs.h)
 }
 
 priv fn tab_buttons(mut f: ShellFrame, pane: u64, strip: Box) {

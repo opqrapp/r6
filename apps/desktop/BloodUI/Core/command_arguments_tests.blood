@@ -124,3 +124,14 @@ test "window organization selection separates menu commands, panel requests and 
     for code in [752u64, 754, 755] { assert command_op(code).is_none() }
     for code in [750u64, 751, 753] { assert store_op(code).is_none() }
 }
+
+test "desktop navigation accepts only a single step from native commands" {
+    for (op, code) in [(CommandOp.NavigateBack, 760u64), (.NavigateForward, 761u64)] {
+        assert command_op(code) == .Some(op) && command_code(op) == code
+        assert native_command(op) && is_desktop_op(op)
+        assert command_arg(op, 0) == .None && command_option(op, 0) == .None
+        for raw in [1u64, u64.MAX] {
+            assert command_arg(op, raw) == .Invalid(raw) && command_option(op, raw) == .Invalid(raw)
+        }
+    }
+}

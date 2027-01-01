@@ -1,0 +1,198 @@
+namespace outline
+
+// This lives on the editor, outside the shells exchanged for background
+// painting. Visit IDs also identify the exact item of an open history menu.
+priv struct NavigationVisit {
+    id: u64 = 0
+    window: u64
+    pane: u64
+    tab: u64
+    document: u64
+    space: u64
+    location: NavigationLocation
+    replaced: bool = false
+}
+
+priv struct NavigationTrail {
+    organization: u64
+    visits: Vec<NavigationVisit> = []
+    cursor: u64 = 0
+}
+
+priv struct NavigationHistory {
+    trails: Vec<NavigationTrail> = []
+    serial: u64 = 0
+    primary_closed: bool = false
+    replay: bool = false
+    jump: bool = false
+}
+
+priv fn navigation_index(app: Editor) -> Option<u64> {
+    let org = app.shell.catalog.activeOrganization
+    for i in 0..app.navigation.trails.len() {
+        if app.navigation.trails[i].organization == org { return .Some(i) }
+    }
+    .None
+}
+
+priv fn navigation_available(app: Editor) -> bool {
+    (app.window != 0 || !app.navigation.primary_closed) &&
+    app.ready && !app.locked && !app.shell.file && !app.shell.gallery.active && !catalog_unchosen(app.shell.catalog)
+}
+
+// AppKit keeps the primary window alive after Close. Drop only the stops
+// whose tabs still belong to it, including layouts parked in other organizations.
+priv fn forget_primary_visits(mut app: Editor) {
+    app.navigation.primary_closed = true
+    let tabs = Set.new<u64>()
+    if app.window == 0 { collect_view_tabs(app.shell, mut tabs) }
+    else if window_index(app, 0) is .Some(w) { collect_view_tabs(app.windows[w].shell, mut tabs) }
+    for stash in app.stashes {
+        if stash.window == 0 { collect_view_tabs(stash.shell, mut tabs) }
+    }
+    for trail in mut app.navigation.trails {
+        let at = trail.visits.len()
+        while at > 0 {
+            at -= 1
+            let visit: view NavigationVisit = trail.visits[at]
+            if !tabs.contains(visit.tab) && !(visit.replaced && visit.window == 0) { continue }
+            if at == trail.cursor {
+                // Keep the cursor between its neighbors. The next key window
+                // can then resume either one without discarding Forward.
+                trail.visits[at].tab = 0
+                trail.visits[at].replaced = false
+                continue
+            }
+            let _ = trail.visits.try_remove(at)
+            if at < trail.cursor {
+                trail.cursor -= 1
+            }
+        }
+        assert trail.cursor < trail.visits.len()
+    }
+    refresh_navigation(mut app)
+}
+
+@export("hg_navigation_primary_closed")
+pub fn navigation_primary_closed(h: u64) -> bool {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        forget_primary_visits(mut app)
+        true
+    } ?? false
+}
+
+priv fn navigation_snapshot(app: Editor) -> Option<NavigationVisit> {
+    let tab = current_tab(app.shell)
+    if !navigation_available(app) || tab == 0 || app.shell.catalog.selected == 0 { return .None }
+    let i = selected_index(app)?
+    if app.docs[i].input.mark.is_some() { return .None }
+    .Some(NavigationVisit {
+        window: app.window, pane: app.shell.active, tab, document: app.shell.catalog.selected,
+        space: bound_space(app.shell.catalog), location: navigation_location(app)
+    })
+}
+
+priv fn same_stop(a: NavigationVisit, b: NavigationVisit) -> bool {
+    a.tab == b.tab && a.document == b.document && a.location.focus == b.location.focus &&
+    a.location.row == b.location.row && a.location.column == b.location.column &&
+    a.location.end_row == b.location.end_row && a.location.end_column == b.location.end_column
+}
+
+priv fn navigation_append(mut app: Editor, move visit: NavigationVisit) {
+    assert visit.tab != 0 && visit.document != 0
+    if app.navigation.serial == u64.MAX { return }
+    let i = navigation_index(app) ?? app.navigation.trails.len()
+    if i == app.navigation.trails.len() {
+        // A local workspace and the account's organizations. Forget only
+        // session history when the user has since left many organizations.
+        if i == 64 {
+            let _ = app.navigation.trails.try_remove(0)
+            i -= 1
+        }
+        app.navigation.trails.push(NavigationTrail { organization: app.shell.catalog.activeOrganization })
+    }
+    app.navigation.serial += 1
+    visit.id = app.navigation.serial
+    let count = app.navigation.trails[i].visits.len()
+    if count > 0 {
+        let cursor = app.navigation.trails[i].cursor
+        assert cursor < count && count <= 128
+        app.navigation.trails[i].visits.truncate(cursor + 1)
+        if cursor == 127 { let _ = app.navigation.trails[i].visits.try_remove(0) }
+    }
+    app.navigation.trails[i].visits.push(move visit)
+    app.navigation.trails[i].cursor = app.navigation.trails[i].visits.len() - 1
+    assert app.navigation.trails[i].visits.len() <= 128
+}
+
+// Typing, scrolling and placing the caret update the point of departure
+// without creating a stop or invalidating the forward path.
+priv fn navigation_update(mut app: Editor, move visit: NavigationVisit) {
+    if navigation_index(app) is .Some(i) {
+        let cursor = app.navigation.trails[i].cursor
+        let old: view NavigationVisit = app.navigation.trails[i].visits[cursor]
+        if old.tab == visit.tab && old.document == visit.document {
+            visit.id = old.id
+            app.navigation.trails[i].visits[cursor] = move visit
+            return
+        }
+    }
+    navigation_append(mut app, move visit)
+}
+
+// Replacement is the only way a missing tab can be opened by Back. A
+// deliberate close leaves no such permit, even for an unpinned tab.
+priv fn replace_navigation_preview(mut app: Editor, previous: u64, doc: u64) -> bool {
+    if !replace_preview(mut app.shell, previous, doc) { return false }
+    if navigation_index(app) is .Some(i) {
+        for visit in mut app.navigation.trails[i].visits {
+            if visit.tab == previous { visit.replaced = true }
+        }
+    }
+    true
+}
+
+// A tab follows its owner through a rearrangement, including detachment.
+// Do not resolve a window in another organization or consult a stashed layout.
+priv fn navigation_owner(app: Editor, v: NavigationVisit) -> Option<(u64, u64)> {
+    if v.tab == 0 { return .None }
+    if v.replaced {
+        if v.window == 0 && app.navigation.primary_closed { return .None }
+        if !same_organization(app, v.window) { return .None }
+        if v.window == app.window {
+            if pane_index(app.shell, v.pane).is_none() { return .None }
+        } else {
+            let w = window_index(app, v.window)?
+            if pane_index(app.windows[w].shell, v.pane).is_none() { return .None }
+        }
+        return .Some((v.window, v.pane))
+    }
+    if tab_location(app.shell, v.tab) is .Some((i, j)) && app.shell.panes[i].tabs[j].document == v.document {
+        if app.window == 0 && app.navigation.primary_closed { return .None }
+        return .Some((app.window, app.shell.panes[i].id))
+    }
+    for w in app.windows {
+        if w.id == 0 && app.navigation.primary_closed { continue }
+        if window_organization(w) != app.shell.catalog.activeOrganization { continue }
+        if tab_location(w.shell, v.tab) is .Some((i, j)) && w.shell.panes[i].tabs[j].document == v.document {
+            return .Some((w.id, w.shell.panes[i].id))
+        }
+    }
+    .None
+}
+
+// Closing the current tab can select a neighbor automatically. Retain both
+// sides of the trail when that neighbor was already a step away.
+priv fn navigation_after_close(mut app: Editor, move visit: NavigationVisit) {
+    let .Some(i) = navigation_index(app) else { navigation_append(mut app, move visit); return }
+    let trail: view NavigationTrail = app.navigation.trails[i]
+    let cursor = trail.cursor
+    let target = cursor
+    for back in [true, false] {
+        let .Some(at) = navigation_destination(app, back, 0) else { continue }
+        if trail.visits[at].tab == visit.tab { target = at; break }
+    }
+    visit.id = trail.visits[target].id
+    app.navigation.trails[i].cursor = target
+    app.navigation.trails[i].visits[target] = move visit
+}

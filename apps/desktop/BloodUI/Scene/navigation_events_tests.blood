@@ -1,0 +1,216 @@
+namespace outline
+
+priv fn navigation_fixture() -> Editor needs { GlyphMeasure } {
+    let app = undo_editor([""], 0)
+    app.docs[1].input = location_example()
+    assert move_input(mut app.docs[1].input, 4, .MoveCaret)
+    reflow(mut app)
+    app
+}
+
+priv fn navigate_command(mut app: Editor, op: CommandOp, a: CommandArg = .None) -> bool needs { Store, GlyphMeasure } {
+    dispatch(mut app, organization_event(op, a, 0.0, 0.0), "")
+}
+
+test "title arrows, palette and menu follow branch jumps without recording caret changes" {
+    provide { Store, GlyphMeasure } {
+        let app = navigation_fixture()
+        assert !navigation_enabled(app, true) && !navigation_enabled(app, false)
+        assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        assert app.navigation.trails[0].visits.len() == 2
+        assert app.docs[1].input.saved.focus == 2
+        assert main_menu_state(app) & (1u64 << 9) != 0 && palette_context(app).navigate_back
+        assert !app.shell.navigation.back.is_empty() && app.shell.navigation.forward.is_empty()
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            assert dispatch(mut app, organization_event(op, .None, 101.0, 20.0), "")
+        }
+        assert app.docs[1].input.saved.focus == 0 && app.docs[1].input.saved.selection.span == caret_at(4)
+        assert app.navigation.trails[0].cursor == 0 && app.navigation.trails[0].visits.len() == 2
+        assert main_menu_state(app) & (1u64 << 10) != 0 && palette_context(app).navigate_forward
+        assert dispatch(mut app, motion_event(.Move, .MoveForward), "")
+        assert navigate_command(mut app, .Palette)
+        app.shell.query = "앞으로 가기"
+        app.docs[0].input = field_input(app.shell.query)
+        assert navigate_command(mut app, .Submit)
+        assert app.shell.field == .Idle && app.docs[1].input.saved.focus == 2
+        assert navigate_command(mut app, .NavigateBack)
+        assert app.docs[1].input.saved.selection.span == caret_at(5)
+        assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        assert !navigation_enabled(app, false) && app.navigation.trails[0].visits.len() == 2
+    }
+}
+
+test "an explicit menu jump preserves every forward step and refuses an obsolete item" {
+    provide { Store, GlyphMeasure } {
+        let app = navigation_fixture()
+        assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        assert navigate_command(mut app, .NavigatePath, .Value(1))
+        assert navigate_command(mut app, .NavigatePath)
+        let rows = navigation_rows(app, true)
+        assert rows.len() == 3 && rows[0].title.contains("가😀") && rows[1].title.contains("나")
+        let id = rows[2].a
+        assert navigate_command(mut app, .NavigateBack, id)
+        assert app.navigation.trails[0].cursor == 0
+        let forward = navigation_rows(app, false)
+        assert forward.len() == 3 && forward[0].title.contains("나")
+        assert navigate_command(mut app, .NavigateForward)
+        assert navigate_command(mut app, .FocusBranch, .FocusHome)
+        assert !navigate_command(mut app, .NavigateBack, rows[0].a)
+        assert !navigation_enabled(app, false) && app.navigation.trails[0].cursor == 2
+    }
+}
+
+test "manual window activation is a stop, background bindings and a replay click are not" {
+    provide { Store, GlyphMeasure } {
+        let app = navigation_fixture()
+        let other = create_window(mut app)
+        let tab = app.shell.next_id
+        app.shell.next_id += 1
+        assert receive_tab(mut app.windows[0].shell, Tab { id: tab, document: 2 }, 1, 0)
+        navigation_departure(mut app)
+        assert show_window(mut app, other)
+        assert show_window(mut app, 0)
+        assert !navigation_enabled(app, true)
+        assert show_window(mut app, other)
+        assert dispatch(mut app, organization_event(.Focus, .Focused, 0.0, 0.0), "")
+        assert navigation_enabled(app, true)
+        assert navigate_command(mut app, .NavigateBack)
+        assert app.window_target == 0 && current_tab(app.shell) == tab
+        app.window_target = u64.MAX
+        assert show_window(mut app, 0)
+        assert app.navigation.trails[0].cursor == 0 && navigation_enabled(app, false)
+        assert show_window(mut app, other)
+        assert navigation_hit(app.shell, app.width, app.height, 127.0, 20.0)
+        assert dispatch(mut app, organization_event(.Focus, .Focused, 127.0, 20.0), "")
+        assert app.navigation.trails[0].cursor == 0 && navigation_enabled(app, false)
+        assert navigate_command(mut app, .NavigateForward)
+        assert app.window == other && current_tab(app.shell) == tab
+        assert app.navigation.trails[0].cursor == 1 && !navigation_enabled(app, false)
+    }
+}
+
+test "tab identity follows a split, skips closures and keeps history inside its organization" {
+    provide { GlyphMeasure } {
+        let app = navigation_fixture()
+        app.shell.catalog.activeOrganization = 8
+        let initial = current_tab(app.shell)
+        navigation_departure(mut app)
+        assert split_pane(mut app.shell, .Right)
+        let split = app.shell.active
+        let copy = current_tab(app.shell)
+        reflow(mut app)
+        navigation_arrival(mut app, initial, false)
+        assert navigation_enabled(app, true) && navigation_rows(app, true)[0].title.contains("분할 1")
+        assert select_tab(mut app.shell, initial)
+        reflow(mut app)
+        navigation_arrival(mut app, copy, false)
+        assert app.navigation.trails[0].visits.len() == 3
+        app.shell.catalog.activeOrganization = 9
+        assert !navigation_enabled(app, true) && navigation_rows(app, true).is_empty()
+        app.shell.catalog.activeOrganization = 8
+        assert close_pane(mut app.shell, split) && !navigation_enabled(app, true)
+        assert navigation_rows(app, true).is_empty()
+        reset_account_windows(mut app)
+        assert app.navigation.trails.is_empty()
+    }
+}
+
+test "navigation stays bounded and activation cannot restore a tab from a different organization" {
+    provide { GlyphMeasure } {
+        let app = navigation_fixture()
+        for i in 0..160 {
+            let assert .Some(v) = navigation_snapshot(app)
+            v.location.row = i + 1
+            navigation_append(mut app, move v)
+        }
+        let trail = app.navigation.trails[0].clone()
+        assert trail.cursor == 127 && trail.visits.len() == 128 && trail.visits[0].id == 33
+        assert navigation_destination(app, true, 32).is_none()
+        assert navigation_destination(app, true, 33) == .Some(0)
+        let other = create_window(mut app)
+        let tab = current_tab(app.shell)
+        assert move_between_windows(mut app, tab, other, 1, 0)
+        assert navigation_owner(app, trail.visits[0]) == .Some((other, 1))
+        app.windows[0].shell.catalog.activeOrganization = 9
+        assert navigation_owner(app, trail.visits[0]).is_none()
+    }
+}
+
+test "committing a search hit in the same tab differs from moving a caret or previewing a match" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = navigation_fixture()
+        navigation_departure(mut app)
+        assert move_input(mut app.docs[1].input, 0, .MoveCaret)
+        let tab = current_tab(app.shell)
+        navigation_arrival(mut app, tab, false)
+        assert !navigation_enabled(app, true)
+        navigation_departure(mut app)
+        app.requested_panel = .Some(.Search)
+        expect_store(.RetainOpen, 0, .None, "[2]")
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert update_panel(mut app, true, r#"{"jump":2,"line":4,"start":0}"#)
+        reflow(mut app)
+        navigation_arrival(mut app, tab, false)
+        assert current_row(app) == 4 && app.navigation.trails[0].visits.len() == 2
+        assert navigate_command(mut app, .NavigateBack)
+        assert current_row(app) == 1 && app.docs[1].input.saved.selection.span == caret_at(0)
+        assert navigate_command(mut app, .NavigateForward) && current_row(app) == 4
+        assert StoreScript.finish() == 0
+    }
+}
+
+priv fn expect_preview_load(id: u64, input: Input, opening: bool = false) needs { StoreScript } {
+    expect_store(.OpenDocument, id, .AllowSection, "")
+    reply_store(document_data(input))
+    expect_store(.AttachmentLabels, id, .None, "")
+    if opening { expect_store(.LoadPreferences, 0, .None, "") }
+    expect_store(.RetainOpen, 0, .None, "[$id]")
+    expect_store(.LoadPreferences, 0, .None, "")
+}
+
+test "preview replacement preserves both directions after each buffer is released" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["원래 내용"], 3)
+        let first = current_tab(app.shell)
+        app.shell.panes[0].preview = first
+        let original = app.docs[1].input.clone()
+        let next = ready_input("일정")
+        expect_preview_load(3, next, true)
+        assert navigate_command(mut app, .OpenInTab, .Value(3))
+        assert buffer_index(app, 2).is_none() && app.shell.catalog.selected == 3
+        assert !app.shell.navigation.back.is_empty() && app.navigation.trails[0].visits.len() == 2
+        assert app.navigation.trails[0].visits[0].replaced
+        expect_preview_load(2, original)
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            assert dispatch(mut app, organization_event(op, .None, 101.0, 20.0), "")
+        }
+        assert buffer_index(app, 3).is_none() && app.shell.catalog.selected == 2
+        assert app.docs[app.active].input.saved.selection.span == caret_at(3)
+        assert current_tab(app.shell) != first && app.navigation.trails[0].visits[1].replaced
+        expect_preview_load(3, next)
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            assert dispatch(mut app, organization_event(op, .None, 127.0, 20.0), "")
+        }
+        assert app.shell.catalog.selected == 3 && tab_count(app.shell) == 1 && app.navigation.trails[0].cursor == 1
+        assert navigation_enabled(app, true) && !navigation_enabled(app, false)
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a failed replay keeps the active tab, selected range and the forward stop" {
+    provide { Store, GlyphMeasure } {
+        let app = navigation_fixture()
+        assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        assert navigate_command(mut app, .NavigateBack)
+        let selection = Selection { span: Span { start: 1, len: 2 }, anchor: 3 }
+        app.docs[1].input.saved.selection = selection
+        app.docs[1].input.version = 1
+        app.writable = false
+        assert !navigate_command(mut app, .NavigateForward)
+        assert app.navigation.trails[0].cursor == 0 && navigation_enabled(app, false)
+        assert pending(app.docs[1]) && app.docs[1].input.saved.selection == selection
+        assert app.docs[1].input.saved.focus == 0 && app.shell.catalog.selected == 2
+    }
+}

@@ -1,0 +1,163 @@
+namespace outline
+
+test "only navigation arrows without a destination are dimmed" {
+    for targets in [NavigationButtons {}, NavigationButtons { back: "회의록" },
+                    NavigationButtons { forward: "일정" }, NavigationButtons { back: "회의록", forward: "일정" }] {
+        let s = window_organization_shell(8)
+        s.navigation = targets.clone()
+        let f = ShellFrame {}
+        navigation_buttons(mut f, s, 100.0)
+        let left = false
+        let right = false
+        for draw in f.draws {
+            if draw.symbol == "chevron.left" {
+                assert draw.opacity == (if targets.back.is_empty() { 0.45 } else { 1.0 })
+                left = true
+            } else if draw.symbol == "chevron.right" {
+                assert draw.opacity == (if targets.forward.is_empty() { 0.45 } else { 1.0 })
+                right = true
+            }
+        }
+        assert left && right
+    }
+}
+
+test "one pair precedes all split tabs and a disabled arrow still owns its point" {
+    let s = window_organization_shell(8)
+    assert split_pane(mut s, .Right)
+    s.navigation.back = "회의록 › 결정 사항"
+    let frame = shell_frame(s, 1380.0, 744.0)
+    let count = 0u64
+    for p in frame.parts {
+        if !is_navigation_button(p.op) { continue }
+        count += 1
+        assert p.group == 1 && p.role == BUTTON && p.content == .IconOnly
+        assert p.w == 26.0 && p.h == 26.0 && p.y == 7.0
+        assert navigation_hit(s, 1380.0, 744.0, p.x + 13.0, 20.0)
+        let pick = shell_pick(frame, p.x + 13.0, 20.0)
+        if p.op == .NavigateBack {
+            assert p.x == DEFAULT_SPACE_WIDTH && p.enabled
+            assert p.label == "뒤로 가기 — 회의록 › 결정 사항" && control_help(s, p) == p.label
+            let assert .Some(hit) = pick.hit
+            assert hit.op == .NavigateBack && hit.a == .None && hit.b == .None
+        } else {
+            assert p.x == DEFAULT_SPACE_WIDTH + 26.0 && !p.enabled && disabled_scope(pick)
+            assert p.label == "앞으로 가기" && control_help(s, p).is_empty()
+        }
+    }
+    assert count == 2 && frame.strips.len() == 2
+    assert frame.strips[0].rect.x == DEFAULT_SPACE_WIDTH + NAVIGATION_WIDTH
+    assert !navigation_hit(s, 1380.0, 744.0, 100.0, 20.0)
+    s.gallery.active = true
+    assert !navigation_hit(s, 1380.0, 744.0, DEFAULT_SPACE_WIDTH + 13.0, 20.0)
+    s.gallery.active = false
+    s.file = true
+    assert !navigation_hit(s, 1380.0, 744.0, DEFAULT_SPACE_WIDTH + 13.0, 20.0)
+}
+
+test "a narrow right dock yields the full title row to navigation, drag space and account tools" {
+    let s = window_organization_shell(8)
+    s.navigation.forward = "일정 › 출시일"
+    s.left = false
+    s.side_width = 310.0
+    s.catalog.synced = true
+    let layout = shell_layout(s, 630.0, 540.0)
+    assert layout.body.w == 320.0 && layout.main.y == TITLE_BAR_HEIGHT
+    let f = shell_frame(s, 630.0, 540.0)
+    let next = tree_row(f, .NavigateForward, 0)
+    let share = tree_row(f, .Sidebar, 8)
+    let account = tree_row(f, .Account, 0)
+    assert next.x == 263.0 && next.y == 7.0 && next.x + next.w + 30.0 <= share.x
+    assert share.x == 529.0 && account.x + account.w == 625.0
+    assert f.strips[0].rect.y == 0.0 && f.strips[0].rect.x + f.strips[0].rect.w <= share.x
+    let popup = account_bounds(s, titlebar_bounds(s, layout.body, 630.0))
+    assert popup.x < account.x && popup.x + popup.w > account.x
+    let wide = shell_layout(s, 1100.0, 540.0)
+    assert wide.main.y == 0.0 && s.side_width == 310.0
+}
+
+test "a replaced destination cannot activate or keep a stale tooltip" {
+    provide { GlyphMeasure } {
+        let app = control_hint_fixture()
+        app.shell.navigation.forward = "일정 › 출시일"
+        let f = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(first) = button_at(f, 127.0, 20.0)
+        assert track_controls(mut app, 127.0, 20.0, false)
+        assert reveal_control_hint(mut app, 127.0, 20.0)
+        let out = Vec.new<Draw>()
+        draw_control_hint(mut out, app, f.parts)
+        assert out.len() == 2 && out[1].text == "앞으로 가기 — 일정 › 출시일"
+        app.shell.navigation.forward = "예산"
+        let next = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(replacement) = button_at(next, 127.0, 20.0)
+        assert !release_inside(first, replacement)
+        out.clear()
+        draw_control_hint(mut out, app, next.parts)
+        assert out.is_empty()
+    }
+}
+
+test "cancelling the visit menu keeps a live rename and its reversed selection" {
+    let app = empty_editor()
+    app.shell = tree_shell_fixture()
+    assert show_field(mut app.shell, .Rename, 3)
+    app.shell.navigation.forward = "일정 › 출시일"
+    app.shell.query = "2분기 계획"
+    app.docs[0].input = field_input(app.shell.query)
+    let selection = Selection { span: Span { start: 1, len: 2 }, anchor: 3 }
+    app.docs[0].input.saved.selection = selection
+    let rows: Vec<PanelRow> = [PanelRow { title: "일정 › 출시일", op: .NavigateForward, a: .Value(73) },
+                               PanelRow { title: "예산", op: .NavigateForward, a: .Value(89) }]
+    let before = shell_frame(app.shell, app.width, app.height)
+    let assert .Some(field) = before.field
+    assert navigation_hit(app.shell, app.width, app.height, 127.0, 20.0)
+    assert present_navigation_menu(mut app.shell, .NavigateForward, rows)
+    let menu = shell_frame(app.shell, app.width, app.height)
+    assert menu.field.is_some() && menu.parts.len() == 2 && menu.parts[1].label == "예산"
+    assert !navigation_hit(app.shell, app.width, app.height, 127.0, 20.0)
+    assert pane_menu_select(mut app.shell, 1, false, false) && app.shell.menu.main.rows[1].a == .Value(89)
+    assert navigate_pane_menu(mut app, pane_menu_key(.Cancel, .None), "")
+    assert app.shell.field == .Rename && app.shell.query == "2분기 계획" && app.shell.menu.mode == .Idle
+    assert app.docs[0].input.saved.selection == selection
+    let after = shell_frame(app.shell, app.width, app.height)
+    let assert .Some(restored) = after.field
+    assert restored.x == field.x && restored.y == field.y
+    assert navigation_hit(app.shell, app.width, app.height, 127.0, 20.0)
+}
+
+test "a marked field consumes the navigation menu gesture without committing its text" {
+    provide { Store, GlyphMeasure } {
+        let app = control_hint_fixture()
+        app.shell = tree_shell_fixture()
+        assert show_field(mut app.shell, .Rename, 3)
+        app.shell.navigation.back = "회의록"
+        app.docs[0].input = field_input("계획")
+        assert mark_input(mut app.docs[0].input, "ㅎ", caret_at(1), caret_at(0))
+        let e = organization_focus_event(.ContextMenu, 101.0, 20.0)
+        assert shell_pointer(mut app, e) == .Some(true)
+        assert app.shell.menu.mode == .Idle && app.docs[0].input.mark.is_some()
+        assert app.docs[0].input.base.text == "계획" && app.shell.field == .Rename
+    }
+}
+
+test "a context click lists the nearest visit first and an outside click keeps the forward branch" {
+    provide { Store, GlyphMeasure } {
+        let app = control_hint_fixture()
+        let tab = current_tab(app.shell)
+        let pane = app.shell.active
+        for row in [1u64, 2, 3] {
+            navigation_append(mut app, NavigationVisit {
+                window: 0, pane, tab, document: 2, space: 0, location: NavigationLocation { row }
+            })
+        }
+        app.navigation.trails[0].cursor = 0
+        refresh_navigation(mut app)
+        let open = organization_focus_event(.ContextMenu, 127.0, 20.0)
+        assert shell_pointer(mut app, open) == .Some(true)
+        assert app.shell.menu.mode == .NavigateForward && app.shell.menu.main.rows.len() == 2
+        assert app.shell.menu.main.rows[0].a == .Value(2) && app.shell.menu.main.rows[1].a == .Value(3)
+        let close = organization_focus_event(.MouseDown, 700.0, 500.0)
+        assert pane_menu_pointer(mut app, close) && app.shell.menu.mode == .Idle
+        assert app.navigation.trails[0].cursor == 0 && navigation_rows(app, false).len() == 2
+    }
+}

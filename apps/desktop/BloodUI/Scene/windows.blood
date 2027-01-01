@@ -119,6 +119,7 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     app.active = 0
     app.view_tab = 0
     app.preferred = .None
+    refresh_navigation(mut app)
     reflow(mut app)
     true
 }
@@ -281,6 +282,7 @@ pub fn close_window(h: u64, id: u64) -> bool needs { Store, GlyphMeasure } {
             let _ = request(.CancelSpacePreview, 0, .Value(id), "")
         }
         forget_window(mut app, id)
+        refresh_navigation(mut app)
         if app.panel_owner == id { app.panel_owner = 0 }
         collect_documents(mut app)
         reflow(mut app)

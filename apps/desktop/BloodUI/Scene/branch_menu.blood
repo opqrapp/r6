@@ -37,6 +37,7 @@ priv fn open_branch_pin(mut app: Editor, key: u64) -> bool needs { Store } {
     let tab = current_tab(app.shell)
     restore_view(mut app, tab)
     jump_to_row(mut app.docs[i].input, pair[1])
+    app.navigation.jump = true
     true
 }
 

@@ -36,9 +36,11 @@ priv fn shell_layout(s: Shell, width: f64, height: f64) -> ShellLayout {
     ui.engine.place(v.decl, w, h, ui.OutlineText {}, mut layout)
     let origin = area(0.0, 0.0, width, height)
     let a = placed_box(layout, start, origin)
-    let b = stack_bounds(placed_box(layout, start + 2, origin), false)
+    let body = placed_box(layout, start + 1, origin)
+    let right_box = placed_box(layout, start + 2, origin)
+    let b = if separate_right_header(s, body) { right_box } else { stack_bounds(right_box, false) }
     ShellLayout {
-        body: placed_box(layout, start + 1, origin)
+        body,
         main: if s.left { a } else { b }
         other: if s.left { b } else { a }
         rail: placed_box(layout, rail, origin)

@@ -118,6 +118,10 @@ priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeas
     if !p.enabled || app.docs[app.active].input.mark.is_some() { return false }
     app.shell.controls.active = false
     if p.op == .Updates && p.a == .UpdateStatus { return invoke(mut app, p.op, p.a, p.b, "") }
+    if is_navigation_button(p.op) {
+        if app.docs[0].input.mark.is_some() { return false }
+        return invoke(mut app, p.op, p.a, p.b, "")
+    }
     if p.op == .PaneItem { return pane_menu_activate(mut app, arg_value(p.a), p.b == .ChildMenu, true) }
     if p.op == .NewPage { return page_action(mut app, p) }
     if app.shell.gallery.active { return gallery_select(mut app, p) }

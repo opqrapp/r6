@@ -27,6 +27,7 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
         let .Some(hit) = shell_submit(app.shell) else { return false }
         if op == .Search && is_find_recovery_op(hit.op) { return false }
         if op == .Search && !is_find_result_op(hit.op) { remember_query(mut app.shell.find) }
+        if op == .Palette && is_navigation_button(hit.op) { return navigate_visit(mut app, hit.op == .NavigateBack, 0) }
         if op == .Palette || !is_find_result_op(hit.op) { dismiss_field(mut app.shell) }
         return run_command(mut app, hit.op, hit.a, hit.b, "")
     }

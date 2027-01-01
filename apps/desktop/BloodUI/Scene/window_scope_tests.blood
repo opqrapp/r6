@@ -172,7 +172,7 @@ test "at 128 tabs a window still enters any organization and a first visit opens
 test "kept layouts have no fixed limit, one per window and organization with its drafts" {
     provide { GlyphMeasure } {
         let app = organization_app()
-        app.shell.drafts.push(NameDraft { op: .NewCollection, id: 3, name: "회의 준비" })
+        app.shell.drafts.push(NameDraft { space: 11, op: .NewCollection, id: 3, name: "회의 준비" })
         let ids = Vec.new<u64>()
         ids.push(app.window)
         for _ in 0..15u64 {

@@ -339,6 +339,8 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGOrganizationMenu = 750,
     HGChooseOrganization = 751,
     HGSwitchOrganization = 753,
+    HGNavigateBack = 760,
+    HGNavigateForward = 761,
     HGBodyThumb = 980,
     HGSheetThumb = 981,
     HGPreviewThumb = 982,

@@ -13,6 +13,8 @@ priv fn shortcut_id(op: CommandOp, a: CommandArg) -> str {
     if op == .SelectText && a == .ContractSelection { return "selection.contractSelection" }
     if op == .OutlineMode { return "outline.toggleOutlineMode" }
     if op == .FocusOut { return "outline.focusOut" }
+    if op == .NavigateBack { return "view.navigateBack" }
+    if op == .NavigateForward { return "view.navigateForward" }
     if op == .ToggleNavigation { return "view.toggleNavigation" }
     if op == .RevealDocument { return "view.revealCurrentDocument" }
     if op == .ToggleBranchPin { return "outline.toggleBranchPin" }
@@ -108,6 +110,7 @@ priv fn shortcut_category(op: CommandOp, a: CommandArg) -> str {
     if op == .DuplicateWindow || op == .CyclePane || op == .MoveToPane || op == .SwapPane || op == .ClosePane { return "창과 패널" }
     if op == .SetStyle || op == .InlineStyle || op == .ClearStyle || op == .SplitCode || op == .Languages { return "서식" }
     if op == .Search || op == .Find || op == .ReplaceInDocument || op == .Sidebar || op == .Palette || op == .Setting ||
+       op == .NavigateBack || op == .NavigateForward ||
        op == .ResetFont || op == .ToggleCompleted || op == .ToggleNavigation || op == .RevealDocument { return "보기" }
     if is_editor_op(op) || op == .MoveBranch || op == .CopyBranch || op == .OutlineMode || op == .FocusOut ||
         op == .NewRow || op == .ToggleBranchPin { return "개요" }

@@ -520,7 +520,8 @@ uint64_t test_control_events(uint64_t app) {
     entryActions(app);
     uint64_t collection = spaceTreeChecks(app);
     NSDictionary *tab = findPart(app,HGSelectTab,(NSInteger)hg_query(app,HGCurrentTab));
-    assert(tab && hg_title_drag(app, 89, 20) && !hg_title_drag(app, [tab[@"x"] doubleValue] + 12, 20));
+    assert(tab && hg_title_drag(app, 89, 4) && !hg_title_drag(app, [tab[@"x"] doubleValue] + 12, 20));
+    assert(hg_navigation_hit(app, 89, 20) && !hg_title_drag(app, 89, 20));
     assert(!hg_title_drag(app, 89, 40));
     assert(!focused(app) && command(app,HGControlNextGroup));
     assert([focused(app)[@"group"] unsignedLongLongValue] == 1);

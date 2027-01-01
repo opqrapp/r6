@@ -1,6 +1,7 @@
 namespace outline
 
-priv struct NameDraft { op: CommandOp, id: u64, name: str }
+// Every workspace uses parent zero when creating a root collection.
+priv struct NameDraft { space: u64, op: CommandOp, id: u64, name: str }
 
 priv fn import_folder(s: Shell) -> u64 {
     if s.spaceTree.headerOp == .SpaceHeader || s.spaceTree.selectedSpace != 0 { return 0 }
@@ -11,8 +12,10 @@ priv fn import_folder(s: Shell) -> u64 {
 }
 
 priv fn draft_index(s: Shell, op: CommandOp, id: u64) -> Option<u64> {
+    let space = bound_space(s.catalog)
     for i in 0..s.drafts.len() {
-        if s.drafts[i].op == op && s.drafts[i].id == id { return .Some(i) }
+        let draft: view NameDraft = s.drafts[i]
+        if draft.space == space && draft.op == op && draft.id == id { return .Some(i) }
     }
     .None
 }
@@ -23,7 +26,7 @@ priv fn blur_field(mut s: Shell) {
     suspend_attachment(mut s)
     if is_entry_name_op(s.field) && !s.query.trim().is_empty() {
         if s.field != .Rename || s.query != document_name(s, s.target) {
-            let draft = NameDraft { op: s.field, id: s.target, name: s.query.clone() }
+            let draft = NameDraft { space: bound_space(s.catalog), op: s.field, id: s.target, name: s.query.clone() }
             if draft_index(s, s.field, s.target) is .Some(i) { s.drafts[i] = move draft }
             else { s.drafts.push(move draft) }
         }

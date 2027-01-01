@@ -3,6 +3,7 @@ namespace outline
 priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
     if app.shell.file && !file_command(op) { return false }
     if update_invocation(mut app, op, a) is .Some(done) { return done }
+    if is_navigation_button(op) { return navigate_visit(mut app, op == .NavigateBack, arg_value(a)) }
     let finding = document_finding(app.shell)
     let find = decode_document_find(finding, op, a, b)
     if find.is_none() && is_document_find_op(finding, op) { return false }
@@ -47,6 +48,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     let shortcuts = tool_visible(app.shell, SHORTCUT_TOOL)
     take_explorer_navigation(mut app.shell, op)
     let ok = run_command(mut app, op, a, b, text)
+    if app.navigation.replay && op == .Submit { return ok }
     let keep_selection = shortcuts != tool_visible(app.shell, SHORTCUT_TOOL) && document_caret_visible(app)
     if field == .Search && app.shell.field != .Search {
         let _ = request(.CancelSearch, app.window, .Cancel(.ClosePanel), "")
@@ -179,7 +181,7 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
     }
     if app.shell.account_menu != 0 && (e.op == .MouseDown || e.op == .ContextMenu || e.op == .Scroll) {
         if e.op == .Scroll { return .Some(true) }
-        let editor = pane_bounds(app.shell, app.width, app.height)
+        let editor = titlebar_bounds(app.shell, pane_bounds(app.shell, app.width, app.height), app.width)
         if !view_contains(displayed_popover(app.shell, 5, account_bounds(app.shell, editor)), e.x, e.y) {
             close_account(mut app.shell, true)
             reflow(mut app)
@@ -214,9 +216,8 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
     shell_pointer(mut app, e)
 }
 
-priv fn dispatch_resolving(mut app: Editor, e: Event, text: str,
+priv fn dispatch_input(mut app: Editor, e: Event, text: str,
                            mut shortcut: Option<(CommandOp, CommandArg)>) -> bool needs { Store, GlyphMeasure } {
-    if !app.ready || app.locked { return dispatch_entry(mut app, e, text) }
     let before = (app.shell.dock_offsets[1], app.shell.explorer_offset)
     defer {
         respect_explorer_input(mut app.shell, e.op, before)

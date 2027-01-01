@@ -1,6 +1,30 @@
 namespace outline
 
+// Leave the live field and its selection in place. PaneMenu already owns
+// cancellation and validates the tab before invoking the chosen visit ID.
+priv fn present_navigation_menu(mut s: Shell, op: CommandOp, rows: Vec<PanelRow>) -> bool {
+    assert is_navigation_button(op)
+    let items = Vec.with_capacity<PaneItem>(rows.len())
+    for row in rows {
+        if row.op != op || row.a == .None { return false }
+        items.push(PaneItem { title: row.title.clone(), detail: row.detail.clone(), op, a: row.a })
+    }
+    if !present_pane_menu(mut s, op, move items) { return false }
+    s.held = .None
+    true
+}
+
 priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if e.op == .ContextMenu && e.y < TITLE_BAR_HEIGHT {
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let pick = shell_pick(frame, e.x, e.y)
+        if disabled_scope(pick) { return .Some(true) }
+        if pick.hit is .Some(hit) && is_navigation_button(hit.op) {
+            if app.docs[app.active].input.mark.is_some() || app.docs[0].input.mark.is_some() { return .Some(true) }
+            let rows = navigation_rows(app, hit.op == .NavigateBack)
+            return .Some(present_navigation_menu(mut app.shell, hit.op, rows))
+        }
+    }
     if document_finding(app.shell) && (e.op == .MouseDown || e.op == .ContextMenu) && inside(app, e.x, e.y) { return .None }
     if app.shell.rename.is_some() {
         if e.op == .Scroll || e.op == .ContextMenu { return .Some(true) }
@@ -105,8 +129,7 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         app.shell.pointer.y = e.b.to_f64()
         for strip in frame.strips {
             if within(strip.rect, e.x, e.b.to_f64()) {
-                if e.arg == .PreciseScroll { return .Some(true) }
-                return .Some(scroll_tabs(mut app.shell, strip, e.y))
+                return .Some(scroll_tabs(mut app.shell, strip, e.y, e.arg))
             }
         }
         if frame.explorer is .Some(pinned) && within(pinned, e.x, e.b.to_f64()) {

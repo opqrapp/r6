@@ -79,7 +79,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
             if opened { refresh_open_search(mut app) }
             return opened
         }
-        if result.jump == 0 { return true }
+        if result.jump == 0 { app.navigation.jump = true; return true }
     }
     if result.jump != 0 {
         let id = result.jump
@@ -96,7 +96,9 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
             else if app.shell.sidebar != 3 { app.shell.sidebar = 1 }
         }
         if result.switched { refresh_open_search(mut app) }
+        app.navigation.jump = true
         if result.line != 0 && buffer_index(app, id) is .Some(i) {
+            restore_view(mut app, current_tab(app.shell))
             let length = if app.requested_panel == .Some(.Search) { 0u64 } else { result.length }
             select_find_hit(mut app.docs[i].input, result.line, result.start, length)
             app.reveal_pending = true

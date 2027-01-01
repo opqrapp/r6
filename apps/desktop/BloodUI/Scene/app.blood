@@ -45,6 +45,7 @@ priv struct Sheet {
 }
 
 priv struct Editor {
+    navigation: NavigationHistory = NavigationHistory {}
     writing: Option<PendingWrite> = .None
     window: u64 = 0
     window_target: u64 = u64.MAX

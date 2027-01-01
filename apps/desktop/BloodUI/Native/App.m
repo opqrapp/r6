@@ -87,6 +87,11 @@ static void stopApplicationLoop(NSApplication *app) {
 #endif
 }
 
+- (void)windowWillClose:(NSNotification *)notification {
+    if (notification.object == _window && _view.sessionHandle)
+        hg_navigation_primary_closed(_view.sessionHandle);
+}
+
 - (void)windowDidBecomeKey:(NSNotification *)notification { [_view refreshFocus]; }
 - (void)windowDidResignKey:(NSNotification *)notification { [_view refreshFocus]; }
 - (void)windowDidChangeOcclusionState:(NSNotification *)notification { [_view paint]; }

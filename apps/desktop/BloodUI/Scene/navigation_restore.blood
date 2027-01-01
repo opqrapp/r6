@@ -1,0 +1,115 @@
+namespace outline
+
+@derive(Copy)
+priv enum NavigationTarget { Existing(u64), Replace(u64), Append }
+
+priv fn navigation_target(app: Editor, visit: NavigationVisit) -> Option<NavigationTarget> {
+    let i = pane_index(app.shell, visit.pane)?
+    let pane: view Pane = app.shell.panes[i]
+    for tab in pane.tabs {
+        if tab.id == visit.tab && tab.document == visit.document { return .Some(.Existing(tab.id)) }
+    }
+    if !visit.replaced || app.shell.next_id == u64.MAX { return .None }
+    for tab in pane.tabs {
+        if tab.document == visit.document { return .Some(.Existing(tab.id)) }
+    }
+    if pane.preview != 0 {
+        let (p, j) = tab_location(app.shell, pane.preview)?
+        if p != i { return .None }
+        let index = buffer_index(app, pane.tabs[j].document)?
+        let doc: view Buffer = app.docs[index]
+        if doc.input.mark.is_some() || doc.conflict || pending(doc) { return .None }
+        return .Some(.Replace(pane.preview))
+    }
+    if all_tabs(app) >= 128 { return .None }
+    .Some(.Append)
+}
+
+priv fn navigation_document(catalog: Catalog, visit: NavigationVisit) -> bool {
+    let .Some(i) = navigation_entry(catalog, visit) else { return false }
+    bound_space(catalog) == visit.space && catalog.entries[i].parent != u64.MAX
+}
+
+// A replaced preview may no longer have a backend document handle open.
+// Bind its workspace first and validate the full catalog before changing UI.
+priv fn navigation_catalog(mut app: Editor, visit: NavigationVisit) -> Option<Catalog> needs { Store } {
+    let organization = app.shell.catalog.activeOrganization
+    let (ok, status) = request(.BindWindow, organization, .Value(visit.space), std.text.show(visit.document))
+    if !ok { app.shell.message = move status; return .None }
+    if status == "2" { return .None }
+    let (loaded, data) = request(.Catalog, 0, .None, "")
+    if !loaded { app.shell.message = move data; return .None }
+    let .Ok(next) = try std.json.decode<Catalog>(data) else { return .None }
+    if next.activeOrganization != organization || next.badge.key != app.shell.catalog.badge.key ||
+       !navigation_document(next, visit) { return .None }
+    .Some(move next)
+}
+
+priv fn navigation_activate(mut app: Editor, visit: NavigationVisit, target: NavigationTarget) -> bool {
+    match target {
+        .Existing(tab) => select_tab(mut app.shell, tab)
+        .Replace(previous) => replace_navigation_preview(mut app, previous, visit.document)
+        .Append => {
+            let .Some(i) = pane_index(app.shell, visit.pane) else { return false }
+            let tab = Tab { id: app.shell.next_id, document: visit.document }
+            if !receive_tab(mut app.shell, tab, visit.pane, 0) { return false }
+            app.shell.next_id += 1
+            app.shell.panes[i].preview = tab.id
+            true
+        }
+    }
+}
+
+priv fn restore_navigation(mut app: Editor, visit: NavigationVisit) -> bool needs { Store, GlyphMeasure } {
+    if visit.window != app.window || visit.document == 0 || !navigation_ready(app) { return false }
+    let .Some(target) = navigation_target(app, visit) else { return false }
+    if buffer_index(app, visit.document) is .Some(i) && app.docs[i].input.mark.is_some() { return false }
+    let changed = app.shell.catalog.selected != visit.document
+    let switching = bound_space(app.shell.catalog) != visit.space
+    if !switching && !navigation_document(app.shell.catalog, visit) { return false }
+    if !save_all(mut app) { return false }
+
+    // Failed reads leave the source tab, selection, draft and history intact.
+    let next: Option<Catalog> = .None
+    if switching {
+        preferences(mut app, true)
+        next = navigation_catalog(mut app, visit)
+        if next.is_none() { let _ = bind_window(mut app); return false }
+    }
+    if !load_buffer(mut app, visit.document, false) || !navigation_activate(mut app, visit, target) {
+        if switching { let _ = bind_window(mut app) }
+        return false
+    }
+    assert app.shell.catalog.selected == visit.document
+    yield_shortcut_focus(mut app.shell)
+    if app.shell.field == .CreateWorkspace {
+        let suspended = cancel_workspace(mut app.shell, true)
+        assert suspended
+    } else { blur_field(mut app.shell) }
+    release_file_focus(mut app.shell)
+    clear_preview_selection(mut app.shell)
+    app.shell.controls.active = false
+    if next is .Some(catalog) {
+        install_switched_catalog(mut app, move catalog)
+        refresh_open_search(mut app)
+    }
+    set_follow(mut app, Follow {})
+    app.preferred = .None
+    close_undo_groups(mut app)
+    restore_view(mut app, current_tab(app.shell))
+    if selected_index(app) is .Some(i) {
+        navigation_projection(mut app.docs[i].input, visit.location)
+        commit_find_target(mut app.docs[i])
+    }
+    // A read can fail or wait for another panel. Retire the old action
+    // keys before the request, using the restored selection for comments.
+    if changed && !switching && panel_kind(app.shell.sidebar) is .Some(side) && side != .Search {
+        offer_reread(mut app.shell)
+        let _ = panel_action(mut app, .Idle, 0, "")
+    }
+    // Releasing an unreferenced preview invalidates the inactive pane layouts.
+    if visit.replaced { collect_documents(mut app) }
+    reflow(mut app)
+    if visit.location.row != 0 { navigation_scroll(mut app, visit.location) }
+    true
+}

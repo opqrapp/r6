@@ -1,0 +1,149 @@
+namespace outline
+
+test "a 660pt editor keeps two tabs per split beside navigation on the title row" {
+    let s = window_organization_shell(8)
+    s.side_width = 232.0
+    s.dock.other.width = 232.0
+    assert move_icon(mut s, 3, true, 0)
+    assert open_tab(mut s, 3, s.active, true)
+    assert split_pane(mut s, .Right)
+    assert open_tab(mut s, 2, s.active, true)
+    assert shell_command(mut s, .Search, .None, .None)
+    let width = 1124.0
+    let f = shell_frame(s, width, 744.0)
+    assert f.strips.len() == 2 && f.panes.len() == 2
+    assert f.strips[0].rect.w == 272.0 && f.strips[1].rect.w == 250.0
+    for i in 0..2 {
+        let strip = f.strips[i].rect
+        let pane = s.panes[i]
+        assert strip.y == 0.0 && strip.h == TITLE_BAR_HEIGHT && f.panes[i].rect.y == 68.0
+        let range = tab_range(pane, strip)
+        assert range.count == 2 && range.width >= 85.0
+        for j in 0..2 {
+            let id = pane.tabs[j].id
+            let x = strip.x + 4.0 + j.to_f64() * range.width
+            let assert .Some(hit) = shell_hit(f, x + 3.0, 20.0)
+            assert hit.op == .SelectTab && hit.a == .Value(id)
+            let assert .Some(drop) = drop_site(s, width, 744.0, x + 3.0, 20.0)
+            assert drop.strip && drop.pane == pane.id && drop.before == id
+        }
+        let end = strip.x + 4.0 + 2.0 * range.width
+        let assert .Some(close) = shell_hit(f, end - 14.0, 20.0)
+        assert close.op == .CloseTab && close.a == .Value(pane.tab)
+        assert unclaimed(f, end + 10.0, 20.0)
+        let assert .Some(split) = shell_hit(f, strip.x + strip.w - 15.0, 20.0)
+        assert split.op == .SplitPane && split.b == .Value(pane.id)
+    }
+
+    // Below the two-tab threshold, scroll within that pane without moving either strip.
+    let narrow = shell_frame(s, width - 50.0, 744.0)
+    let right = narrow.strips[1]
+    assert narrow.strips[0].rect.y == 0.0 && right.rect.y == 0.0
+    let before = tab_range(s.panes[1], right.rect)
+    assert before.count == 1 && before.first == 1
+    assert scroll_tabs(mut s, right, 1.0)
+    assert tab_range(s.panes[1], right.rect).first == 0 && s.panes[1].tab == s.panes[1].tabs[1].id
+}
+
+test "a vertical split keeps its lower strip local when the top pair is narrow" {
+    let s = window_organization_shell(8)
+    s.side_width = 232.0
+    assert split_pane(mut s, .Right)
+    assert split_pane(mut s, .Down)
+    let f = shell_frame(s, 757.0, 660.0)
+    assert f.strips.len() == 3
+    for hit in f.strips {
+        let r = hit.rect
+        if hit.a == .Value(s.active) { assert r.y > TITLE_BAR_HEIGHT && r.h == 34.0 }
+        else { assert r.y == 0.0 && r.h == TITLE_BAR_HEIGHT }
+        let assert .Some(drop) = drop_site(s, 757.0, 660.0, r.x + 8.0, r.y + 14.0)
+        assert drop.strip && drop.pane == arg_value(hit.a)
+    }
+}
+
+test "a minimum width split shares the title row and keeps both sets of pane actions" {
+    let s = window_organization_shell(8)
+    s.catalog.synced = true
+    s.navigation.forward = "다음 문서"
+    assert shell_command(mut s, .Sidebar, .Spaces, .HideTool)
+    assert split_pane(mut s, .Right)
+    for width in [490.0f64, 525.0, 600.0, 950.0] {
+        let f = shell_frame(s, width, 640.0)
+        let next = tree_row(f, .NavigateForward, 0)
+        let share = tree_row(f, .Sidebar, 8)
+        let end = next.x + next.w
+        assert f.strips.len() == (if width < 525.0 { 1 } else { 2 })
+        for hit in f.strips {
+            let r = hit.rect
+            assert r.x >= end && r.y == 0.0 && r.x + r.w <= share.x
+            end = r.x + r.w
+            let assert .Some(tab) = shell_hit(f, r.x + 6.0, 20.0)
+            assert tab.op == .SelectTab && title_width(tab.rect.w) > 0.0
+            let assert .Some(close) = shell_hit(f, tab.rect.x + tab.rect.w - 15.0, 20.0)
+            assert close.op == .CloseTab && close.a == tab.a
+            let assert .Some(drop) = drop_site(s, width, 640.0, r.x + 6.0, 20.0)
+            assert drop.strip && drop.pane == arg_value(hit.a) && drop.before == arg_value(tab.a)
+        }
+        let actions = 0u64
+        for part in f.parts {
+            if part.op != .SplitPane { continue }
+            let assert .Some(action) = shell_hit(f, part.x + 13.0, part.y + 13.0)
+            assert action.op == .SplitPane && action.a == part.a && action.b == part.b
+            actions += 1
+        }
+        assert actions == 2 * f.strips.len()
+    }
+}
+
+test "compact split tabs scroll independently with trackpad and wheel events" {
+    provide { Store, GlyphMeasure } {
+        let app = control_hint_fixture()
+        app.shell = window_organization_shell(8)
+        app.width = 1000.0
+        app.height = 744.0
+        app.shell.side_width = 232.0
+        app.shell.dock.other.width = 232.0
+        assert move_icon(mut app.shell, 3, true, 0)
+        assert open_tab(mut app.shell, 3, app.shell.active, true)
+        assert split_pane(mut app.shell, .Right)
+        assert open_tab(mut app.shell, 2, app.shell.active, true)
+        assert shell_command(mut app.shell, .Search, .None, .None)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let left = frame.strips[0].rect
+        let right = frame.strips[1].rect
+        assert tab_range(app.shell.panes[0], left).first == 1
+        assert tab_range(app.shell.panes[1], right).first == 1
+        let wheel = Event { op: .Scroll, arg: .PreciseScroll, a: 0, b: 20, c: 0, d: 0, x: left.x + 12.0, y: 12.0 }
+        assert dispatch(mut app, wheel, "")
+        wheel.x = right.x + 12.0
+        assert dispatch(mut app, wheel, "")
+        assert tab_range(app.shell.panes[1], right).first == 1
+        assert dispatch(mut app, wheel, "")
+        assert tab_range(app.shell.panes[1], right).first == 0
+        assert tab_range(app.shell.panes[0], left).first == 1
+        assert dispatch(mut app, wheel, "")
+        wheel.y = -12.0
+        assert dispatch(mut app, wheel, "")
+        assert tab_range(app.shell.panes[1], right).first == 0
+        assert dispatch(mut app, wheel, "")
+        assert tab_range(app.shell.panes[1], right).first == 1
+        wheel.x = left.x + 12.0
+        wheel.y = 12.0
+        assert dispatch(mut app, wheel, "")
+        assert tab_range(app.shell.panes[0], left).first == 0
+        for pane in app.shell.panes { assert pane.tab == pane.tabs[1].id }
+        wheel.y = -12.0
+        assert dispatch(mut app, wheel, "")
+        let first = app.shell.panes[0].tabs[0].id
+        assert select_tab(mut app.shell, first)
+        assert dispatch(mut app, wheel, "")
+        assert tab_range(app.shell.panes[0], left).first == 0
+        wheel.arg = .None
+        wheel.y = -1.0
+        assert dispatch(mut app, wheel, "")
+        assert tab_range(app.shell.panes[0], left).first == 1
+        wheel.y = 1.0
+        assert dispatch(mut app, wheel, "")
+        assert tab_range(app.shell.panes[0], left).first == 0 && app.shell.panes[0].tab == first
+    }
+}

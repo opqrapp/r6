@@ -40,13 +40,16 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
         let button: view Part = parts[i]
         if button.content != .IconOnly || button.op != hit.op || button.a != hit.a || button.b != hit.b ||
            button.x != hit.rect.x || button.y != hit.rect.y || button.w != hit.rect.w || button.h != hit.rect.h { return }
+        if is_navigation_button(button.op) && (!button.enabled || button.label != p.help) { return }
         draw_hint_box(mut out, app, hit.rect, p.help, p.hint_width)
         return
     }
     let focus: view FocusScope = app.shell.controls
-    if !focus.active || focus.stop.group != 11 { return }
+    if !focus.active { return }
     let op = focus.stop.op
-    if op != .NewWorkspace && op != .NewDocument && op != .NewCollection && op != .SpaceNewDocument && op != .SpaceNewCollection { return }
+    let create = focus.stop.group == 11 && (op == .NewWorkspace || op == .NewDocument || op == .NewCollection ||
+                 op == .SpaceNewDocument || op == .SpaceNewCollection)
+    if !create && !is_navigation_button(op) { return }
     let .Some(i) = focus_index(parts, focus.stop) else { return }
     let button: view Part = parts[i]
     if !button.focused || button.content != .IconOnly { return }

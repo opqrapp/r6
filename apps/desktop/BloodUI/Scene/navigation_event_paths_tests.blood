@@ -1,0 +1,246 @@
+namespace outline
+
+priv fn navigation_with_forward() -> Editor needs { Store, GlyphMeasure } {
+    let app = navigation_fixture()
+    app.width = 1120.0
+    app.height = 744.0
+    reflow(mut app)
+    assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+    assert navigate_command(mut app, .NavigateBack)
+    assert navigation_enabled(app, false)
+    app
+}
+
+test "a tab context menu branches history only when it selects a different tab" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = navigation_with_forward()
+        let first = current_tab(app.shell)
+        assert open_tab(mut app.shell, 2, 1, true)
+        let second = current_tab(app.shell)
+        assert select_tab(mut app.shell, first)
+        reflow(mut app)
+        let strip = shell_frame(app.shell, app.width, app.height).strips[0].rect
+        let width = tab_range(app.shell.panes[0], strip).width
+        let y = strip.y + strip.h * 0.5
+        assert dispatch(mut app, organization_event(.ContextMenu, .None, strip.x + width * 0.5, y), "")
+        assert app.shell.menu.mode == .MoreMenu && navigation_enabled(app, false)
+        cancel_pane_menu(mut app.shell)
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert dispatch(mut app, organization_event(.ContextMenu, .None, strip.x + width * 1.5, y), "")
+        assert current_tab(app.shell) == second && !navigation_enabled(app, false)
+        assert app.navigation.trails[0].visits.len() == 2 && app.navigation.trails[0].visits[1].tab == second
+        cancel_pane_menu(mut app.shell)
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert navigate_command(mut app, .NavigateBack) && current_tab(app.shell) == first
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "reordering or rejecting a drop keeps Forward and a new split selects the dragged tab" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = navigation_with_forward()
+        let first = current_tab(app.shell)
+        assert open_tab(mut app.shell, 2, 1, true)
+        let second = current_tab(app.shell)
+        assert select_tab(mut app.shell, first)
+        reflow(mut app)
+        let strip = shell_frame(app.shell, app.width, app.height).strips[0].rect
+        let window = app.window
+        let assert .Some(order) = tab_plan(app.shell, app.width, app.height, second, false, strip.x + 4.0, strip.y + 15.0)
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert apply_tab_drop(mut app, second, window, order)
+        assert current_tab(app.shell) == first && navigation_enabled(app, false)
+        assert !apply_tab_drop(mut app, second, window, DropSite { pane: u64.MAX, rect: strip })
+        assert navigation_enabled(app, false)
+        let body = pane_bounds(app.shell, app.width, app.height)
+        let assert .Some(edge) = tab_plan(app.shell, app.width, app.height, second, false, body.x + 1.0, body.y + 240.0)
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert apply_tab_drop(mut app, second, window, edge)
+        assert app.shell.panes.len() == 2 && current_tab(app.shell) == second
+        assert app.shell.navigation.forward.is_empty() && !navigation_enabled(app, false)
+        assert app.navigation.trails[0].visits.len() == 2 && app.navigation.trails[0].visits[1].tab == second
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert navigate_command(mut app, .NavigateBack) && current_tab(app.shell) == first
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a background search reply updates its own view and branches shared history only on activation" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = navigation_with_forward()
+        let first = current_tab(app.shell)
+        let other = create_window(mut app)
+        assert other != 0 && show_window(mut app, other)
+        assert !app.focused && app.windows[0].focused
+        assert open_tab(mut app.shell, 2, 1, true)
+        let second = current_tab(app.shell)
+        reflow(mut app)
+        app.panel_pending = true
+        app.panel_owner = other
+        app.panel_document = 2
+        app.requested_panel = .Some(.Search)
+        expect_store(.Poll, 0, .None, "")
+        reply_store(r#"{"phase":"ready","message":"","sync":"","writable":true,"changed":false,"stale":[]}"#)
+        expect_store(.Presence, 0, .None, "")
+        expect_store(.PollPanel, 2, .Panel(.Search), "")
+        reply_store(r#"{"jump":2,"line":4,"start":0}"#)
+        expect_store(.RetainOpen, 0, .None, "[2]")
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert dispatch(mut app, body_event(.Poll, 0, 0, 0), "")
+        assert current_row(app) == 4 && app.navigation.jump
+        assert app.navigation.trails[0].cursor == 0 && app.navigation.trails[0].visits[0].tab == first
+        assert navigation_enabled(app, false)
+        assert dispatch(mut app, organization_event(.Focus, .Focused, 0.0, 0.0), "")
+        assert app.navigation.trails[0].cursor == 1 && !navigation_enabled(app, false)
+        assert app.navigation.trails[0].visits[1].tab == second && app.navigation.trails[0].visits[1].location.row == 4
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "Space in the explorer or a menu replaces a preview and branches only on activation" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for menu in [false, true] {
+            let app = navigation_with_forward()
+            let original = app.docs[1].input.clone()
+            let first = current_tab(app.shell)
+            app.shell.panes[0].preview = first
+            let space = body_event(.Insert, 0, 0, u64.MAX)
+            if menu {
+                let row = PaneItem { title: "읽을 책", op: .OpenInTab, a: .Value(3) }
+                assert present_pane_menu(mut app.shell, .MoreMenu, [row])
+                assert dispatch(mut app, space, " ") && navigation_enabled(app, false)
+                app.shell.menu.main.index = 0
+            } else {
+                explorer_select(mut app.shell, 1, 0)
+                assert dispatch(mut app, space, " ") && navigation_enabled(app, false)
+                explorer_select(mut app.shell, 3, 0)
+            }
+            expect_preview_load(3, ready_input("읽을 책"), true)
+            assert dispatch(mut app, space, " ") && app.shell.catalog.selected == 3
+            assert !navigation_enabled(app, false) && navigation_enabled(app, true)
+            assert app.navigation.trails[0].cursor == 1 && app.navigation.trails[0].visits.len() == 2
+            assert app.navigation.trails[0].visits[0].replaced
+            expect_preview_load(2, original)
+            assert navigate_command(mut app, .NavigateBack) && app.shell.catalog.selected == 2
+            assert navigation_enabled(app, false) && StoreScript.finish() == 0
+        }
+    }
+}
+
+test "a typed space in the body does not capture or branch the navigation trail" {
+    provide { Store, GlyphMeasure } {
+        let app = navigation_with_forward()
+        let space = body_event(.Insert, 0, 0, u64.MAX)
+        assert !navigation_event(app, space, " ")
+        assert dispatch(mut app, space, " ")
+        assert pending(app.docs[1]) && app.navigation.trails[0].cursor == 0
+        assert navigation_enabled(app, false)
+    }
+}
+
+test "closing the retained primary window removes only its visits until a real activation" {
+    provide { Store, GlyphMeasure } {
+        let app = navigation_fixture()
+        let moved = current_tab(app.shell)
+        navigation_departure(mut app)
+        assert open_tab(mut app.shell, 2, 1, true)
+        let home = current_tab(app.shell)
+        reflow(mut app)
+        navigation_arrival(mut app, moved, false)
+        let child = create_window(mut app)
+        assert move_between_windows(mut app, moved, child, 1, 0)
+        app.window_target = u64.MAX
+        // A resign (including Hide or Minimize) is not a close.
+        assert dispatch(mut app, organization_event(.Focus, .None, 0.0, 0.0), "")
+        assert show_window(mut app, child)
+        assert move_input(mut app.docs[1].input, 0, .MoveCaret)
+        assert dispatch(mut app, organization_event(.Focus, .Focused, 0.0, 0.0), "")
+        assert app.navigation.trails[0].visits.len() == 3
+        assert app.navigation.trails[0].visits[1].tab == home && navigation_enabled(app, true)
+        // The original visit predates detachment and still names window zero.
+        forget_primary_visits(mut app)
+        assert app.navigation.trails[0].visits.len() == 2 && app.navigation.trails[0].cursor == 1
+        assert app.navigation.trails[0].visits[0].tab == moved
+        assert navigate_command(mut app, .NavigateBack)
+        assert app.window == child && app.window_target == u64.MAX && current_row(app) == 2
+        assert !navigation_enabled(app, true)
+        assert show_window(mut app, 0)
+        assert dispatch(mut app, organization_event(.Focus, .None, 0.0, 0.0), "")
+        navigation_departure(mut app)
+        assert app.navigation.primary_closed && !navigation_available(app) && !navigation_enabled(app, true)
+        assert app.navigation.trails[0].visits.len() == 2 && app.navigation.trails[0].cursor == 0
+        assert dispatch(mut app, organization_event(.Focus, .Focused, 0.0, 0.0), "")
+        assert !app.navigation.primary_closed && app.navigation.trails[0].cursor == 1
+        assert app.navigation.trails[0].visits[1].tab == home && navigation_enabled(app, true)
+    }
+}
+
+test "a reload during another tab visit never turns the next keystroke into a replacement" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for branches in [false, true] {
+            let app = undo_editor(["이전"], 0)
+            app.docs[1].input.saved.selection = Selection { span: Span { start: 0, len: 2 } }
+            if branches { assert enter_branches(mut app.docs[1].input) }
+            let first = current_tab(app.shell)
+            navigation_departure(mut app)
+            app.docs.push(Buffer { id: 3, input: ready_input("참고") })
+            assert open_tab(mut app.shell, 3, 1, false)
+            reflow(mut app)
+            navigation_arrival(mut app, first, false)
+            assert app.views[0].tab == first
+            if branches { assert app.views[0].branches.end == 1 }
+            else { assert app.views[0].selection.span.len == 2 }
+            expect_store(.AttachmentLabels, 2, .None, "")
+            assert install_buffer(mut app, 2, .Some(1), document_data(ready_input("변경")))
+            assert app.navigation.trails[0].visits[0].location.row == 0
+            assert app.views[0].selection.span.len == 0 && app.views[0].branches.ids.is_empty()
+            expect_store(.LoadPreferences, 0, .None, "")
+            assert navigate_command(mut app, .NavigateBack) && current_tab(app.shell) == first
+            assert !branch_mode(app.docs[1].input) && app.docs[1].input.saved.selection.span == caret_at(0)
+            assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "새")
+            assert body(app) == "새변경" && StoreScript.finish() == 0
+        }
+    }
+}
+
+test "automatic activation after closing the current primary visit preserves both directions" {
+    provide { Store, GlyphMeasure } {
+        let app = navigation_fixture()
+        let home = current_tab(app.shell)
+        app.focused = false
+        let child = create_window(mut app)
+        let focus = organization_event(.Focus, .Focused, 0.0, 0.0)
+        let blur = organization_event(.Focus, .None, 0.0, 0.0)
+        // A and C are distinct tabs of the detached window. B is the primary.
+        assert show_window(mut app, child) && open_tab(mut app.shell, 2, 1, true)
+        reflow(mut app)
+        let a = current_tab(app.shell)
+        assert dispatch(mut app, focus, "") && dispatch(mut app, blur, "")
+        assert show_window(mut app, 0) && dispatch(mut app, focus, "") && dispatch(mut app, blur, "")
+        assert show_window(mut app, child) && open_tab(mut app.shell, 2, 1, true)
+        reflow(mut app)
+        let c = current_tab(app.shell)
+        assert c != a && move_input(mut app.docs[1].input, 4, .MoveCaret)
+        assert dispatch(mut app, focus, "")
+        assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+        let trail = app.navigation.trails[0].clone()
+        assert trail.visits.len() == 4 && trail.visits[0].tab == a && trail.visits[1].tab == home
+        assert trail.visits[2].tab == c && trail.visits[3].location.focus == 2
+        assert navigate_command(mut app, .NavigateBack) && navigate_command(mut app, .NavigateBack)
+        assert app.window_target == 0 && app.navigation.trails[0].cursor == 1
+        app.window_target = u64.MAX
+        assert dispatch(mut app, blur, "") && show_window(mut app, 0) && dispatch(mut app, focus, "")
+        forget_primary_visits(mut app)
+        assert dispatch(mut app, blur, "") && show_window(mut app, child) && dispatch(mut app, focus, "")
+        assert current_tab(app.shell) == c && navigation_enabled(app, false)
+        let assert .Some(before) = navigation_destination(app, true, 0)
+        assert app.navigation.trails[0].visits[before].tab == a
+        assert navigate_command(mut app, .NavigateForward) && app.docs[1].input.saved.focus == 2
+        assert app.window_target == u64.MAX
+    }
+}

@@ -136,6 +136,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 
 - (void)performCommand:(NSMenuItem *)item {
     if (!documentCommandReady(self)) return;
+    if ((item.tag == HGNavigateBack || item.tag == HGNavigateForward) && ![self validateMenuItem:item]) return;
     if (item.tag == HGNewDocument && hg_query(self.handle, HGIsFileWindow)) { [self send:(HGEvent){.op = HGNewFile} text:nil]; return; }
     if (item.tag == HGCloseTab && (hg_query(self.handle, HGIsFileWindow) || hg_query(self.handle, HGGalleryActive))) { [self.window performClose:nil]; return; }
     uint64_t a = [item.representedObject unsignedLongLongValue];
@@ -327,6 +328,10 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
                 item.title = hg_query(self.handle, HGMainMenuState) & HGBranchPinned ?
                     @"이 가지를 즐겨찾기에서 제거" : @"이 가지를 즐겨찾기에 추가";
                 return hg_query(self.handle, HGDocument) != 0 && !hg_query(self.handle, HGFilteredEmpty);
+            case HGNavigateBack: case HGNavigateForward: {
+                HGMenuState required = op == HGNavigateBack ? HGCanNavigateBack : HGCanNavigateForward;
+                return !self.hasMarkedText && (hg_query(self.handle, HGMainMenuState) & required) != 0;
+            }
             case HGNextTab: case HGPreviousTab:
                 if (option == HGTabPosition) return (hg_query(self.handle, HGMainMenuState) & HGMultipleTabs) != 0;
                 break;

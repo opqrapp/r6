@@ -1,0 +1,130 @@
+namespace outline
+
+// Only fields that can yield without submitting or losing a draft can
+// participate in history. In particular, replies belong to one document.
+priv fn navigation_field_ready(s: Shell) -> bool {
+    match s.field {
+        .Idle | .Palette | .Search | .FilterShortcuts => true
+        .CreateWorkspace => !s.workspace_form.pending
+        _ => editing_name(s) || document_finding(s)
+    }
+}
+
+priv fn navigation_ready(app: Editor) -> bool {
+    navigation_available(app) && !app.switching && !app.unbound && app.archive_job == .Idle &&
+    navigation_field_ready(app.shell) && app.shell.sidebar != 23 && app.docs[app.active].input.mark.is_none() &&
+    app.docs[0].input.mark.is_none() && app.shell.catalog.heldDocuments.is_none()
+}
+
+priv fn navigation_entry(catalog: Catalog, v: NavigationVisit) -> Option<u64> {
+    let i = entry_index(catalog, v.document)?
+    if catalog.heldDocuments.is_some() || catalog.entries[i].kind != 1 { return .None }
+    .Some(i)
+}
+
+// A parked shell can carry an empty placeholder. Use the scope that
+// actually owns the catalog, never a title cached before access was lost.
+priv fn navigation_visible(app: Editor, v: NavigationVisit) -> bool {
+    if navigation_owner(app, v).is_none() { return false }
+    if v.space == bound_space(app.shell.catalog) { return navigation_entry(app.shell.catalog, v).is_some() }
+    if scope_index(app, app.shell.catalog.activeOrganization, v.space) is .Some(i) {
+        return !app.scopes[i].unbound && navigation_entry(app.scopes[i].catalog, v).is_some()
+    }
+    // A replaced preview can outlive its workspace binding. Its catalog
+    // must be validated again before opening, without disclosing old text.
+    (v.replaced && known_space(app.shell, v.space)) || navigation_entry(app.shell.catalog, v).is_some()
+}
+
+priv fn navigation_step(trail: NavigationTrail, at: u64, back: bool) -> Option<u64> {
+    assert at < trail.visits.len()
+    if back {
+        if at == 0 { return .None }
+        return .Some(at - 1)
+    }
+    if at + 1 == trail.visits.len() { return .None }
+    .Some(at + 1)
+}
+
+// A parked draft blocks this step rather than silently skipping a stop.
+priv fn navigation_destination_ready(app: Editor, visit: NavigationVisit) -> bool {
+    let .Some((window, _)) = navigation_owner(app, visit) else { return false }
+    if window == app.window { return navigation_field_ready(app.shell) }
+    let .Some(i) = window_index(app, window) else { return false }
+    navigation_field_ready(app.windows[i].shell) && app.windows[i].field.input.mark.is_none()
+}
+
+priv fn navigation_destination(app: Editor, back: bool, requested: u64) -> Option<u64> {
+    let i = navigation_index(app)?
+    let trail: view NavigationTrail = app.navigation.trails[i]
+    let at = trail.cursor
+    while navigation_step(trail, at, back) is .Some(next) {
+        at = next
+        let v: view NavigationVisit = trail.visits[at]
+        if requested != 0 && requested != v.id { continue }
+        if requested == 0 && same_stop(v, trail.visits[trail.cursor]) { continue }
+        if !navigation_visible(app, v) { continue }
+        if !navigation_destination_ready(app, v) { return .None }
+        return .Some(at)
+    }
+    .None
+}
+
+priv fn navigation_enabled(app: Editor, back: bool) -> bool {
+    navigation_ready(app) && navigation_destination(app, back, 0).is_some()
+}
+
+priv fn navigation_label(app: Editor, v: NavigationVisit) -> str {
+    let .Some((window, pane)) = navigation_owner(app, v) else { return "" }
+    let name = ""
+    if navigation_entry(app.shell.catalog, v) is .Some(i) {
+        name = pane_excerpt(app.shell.catalog.entries[i].name, 42)
+    } else if scope_index(app, app.shell.catalog.activeOrganization, v.space) is .Some(k) &&
+              navigation_entry(app.scopes[k].catalog, v) is .Some(i) {
+        name = pane_excerpt(app.scopes[k].catalog.entries[i].name, 42)
+    }
+    if name.is_empty() { name = "이전 작업 위치" }
+    let focus = v.location.focus
+    if focus != 0 && buffer_index(app, v.document) is .Some(i) {
+        let tree: view Tree = app.docs[i].input.saved.tree
+        if row_index(tree, focus) is .Some(row) {
+            let part = pane_excerpt(tree.rows[row].text, 28)
+            if !part.is_empty() { name = "$name › $part" }
+        }
+    }
+    if window != app.window { return "$name · 다른 창" }
+    if app.shell.panes.len() > 1 && pane_index(app.shell, pane) is .Some(i) { return "$name · 분할 ${i + 1}" }
+    name
+}
+
+priv fn navigation_hint(app: Editor, back: bool) -> str {
+    let .Some(i) = navigation_index(app) else { return "" }
+    let .Some(at) = navigation_destination(app, back, 0) else { return "" }
+    navigation_label(app, app.navigation.trails[i].visits[at])
+}
+
+priv fn refresh_navigation(mut app: Editor) {
+    if !navigation_ready(app) {
+        app.shell.navigation = NavigationButtons {}
+        return
+    }
+    let back = navigation_hint(app, true)
+    let forward = navigation_hint(app, false)
+    app.shell.navigation = NavigationButtons { back, forward }
+}
+
+priv fn navigation_rows(app: Editor, back: bool) -> Vec<PanelRow> {
+    if !navigation_ready(app) { return [] }
+    let .Some(i) = navigation_index(app) else { return [] }
+    let trail: view NavigationTrail = app.navigation.trails[i]
+    let rows = Vec.new<PanelRow>()
+    let op: CommandOp = if back { .NavigateBack } else { .NavigateForward }
+    let at = trail.cursor
+    while navigation_step(trail, at, back) is .Some(next) {
+        at = next
+        let v: view NavigationVisit = trail.visits[at]
+        if rows.is_empty() && same_stop(v, trail.visits[trail.cursor]) { continue }
+        if !navigation_visible(app, v) || !navigation_destination_ready(app, v) { continue }
+        rows.push(PanelRow { title: navigation_label(app, v), op, a: value_arg(v.id) })
+    }
+    rows
+}

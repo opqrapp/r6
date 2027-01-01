@@ -109,7 +109,7 @@ priv fn pane_menu_valid(s: Shell) -> bool {
 priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: bool) -> bool needs { Store, GlyphMeasure } {
     if !pane_menu_valid(app.shell) || app.locked || app.switching ||
        app.docs[app.active].input.mark.is_some() ||
-       (app.shell.menu.command.is_some() && app.docs[0].input.mark.is_some()) {
+       ((app.shell.menu.command.is_some() || is_navigation_button(app.shell.menu.mode)) && app.docs[0].input.mark.is_some()) {
         dismiss_pane_menu(mut app.shell)
         return false
     }

@@ -1,0 +1,61 @@
+namespace outline
+
+test "a disabled navigation gesture cannot finish a marked rename or activate on release" {
+    provide { Store, GlyphMeasure } {
+        for finish in [false, true] {
+            let app = navigation_fixture()
+            app.shell = tree_shell_fixture()
+            assert navigate_command(mut app, .FocusBranch, .FocusBranch)
+            assert show_field(mut app.shell, .Rename, 3) && app.shell.rename.is_some()
+            app.docs[0].input = field_input("계획")
+            reflow(mut app)
+            assert app.active == 0
+            assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅎ")
+            assert app.docs[0].input.mark.is_some() && navigation_hit(app.shell, app.width, app.height, 101.0, 20.0)
+            assert dispatch(mut app, organization_event(.MouseDown, .None, 101.0, 20.0), "")
+            let assert .Some(held) = app.shell.held
+            assert held.op == .NavigateBack && !held.enabled
+            assert app.docs[0].input.mark.is_some()
+            if finish {
+                assert dispatch(mut app, organization_event(.Drag, .None, 80.0, 46.0), "")
+                assert app.docs[0].input.mark.is_some()
+                assert dispatch(mut app, body_event(.Finish, 0, 0, 0), "")
+                assert navigation_enabled(app, true)
+            }
+            assert dispatch(mut app, organization_event(.MouseUp, .None, 101.0, 20.0), "")
+            assert app.docs[0].input.mark.is_some() == !finish && app.shell.held.is_none()
+            assert app.shell.field == .Rename && app.navigation.trails[0].cursor == 1
+        }
+    }
+}
+
+test "Back between splits retires the parked selection only after a successful jump" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["이전"], 0)
+        app.docs[1].section = true
+        let first = current_tab(app.shell)
+        navigation_departure(mut app)
+        assert split_pane(mut app.shell, .Right)
+        reflow(mut app)
+        navigation_arrival(mut app, first, false)
+        app.docs[1].input.saved.selection = Selection { span: Span { start: 0, len: 2 } }
+        let next = SlideReply { body: document_data(ready_input("현재")), mapped: [0],
+                                first: false, last: true, parked: true }
+        expect_store(.AttachmentLabels, 2, .None, "")
+        assert install_slide(mut app, next, .SlideForward)
+        assert current_tab(app.shell) != first && app.docs[1].parked.is_some()
+        app.docs[1].input.version = 1
+        app.writable = false
+        assert !navigate_command(mut app, .NavigateBack)
+        let assert .Some(old) = app.docs[1].parked
+        assert old.saved.selection.span.len == 2 && old.base.text == "이전"
+        app.docs[1].saved = 1
+        app.writable = true
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert navigate_command(mut app, .NavigateBack) && current_tab(app.shell) == first
+        assert app.docs[1].parked.is_none() && body(app) == "현재"
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "새")
+        assert body(app) == "새현재" && StoreScript.finish() == 0
+    }
+}

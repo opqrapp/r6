@@ -88,6 +88,12 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     let cells = shell_cells(r, true, [.Fixed(tab_height), .Fixed(28.0), .Fill])
     let header = cells[1]
     let rect = cells[2]
+    if split_in_header(strip) {
+        // Keep the document actions anchored to the right edge.
+        tab_buttons(mut f, p.id, Box { x: header.x + 4.0, w: TAB_ACTION_SPACE, ..header })
+        header.x += TAB_ACTION_SPACE
+        header.w -= TAB_ACTION_SPACE
+    }
     if s.field == .Search && s.active == p.id {
         if s.find.peek is .Some(peek) {
             draw_find_tab(mut f, s, p, strip, header, rect, peek)
@@ -130,7 +136,7 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
 priv fn draw_panes(mut f: ShellFrame, s: Shell, body: Box, tabs: Box) {
     let geometry = pane_geometry(s, body)
     f.name_counts = tab_counts(s)
-    let integrated = use_title_strips(s, geometry, body, tabs)
+    let scale = scale_title_strips(geometry, body, tabs)
     for node in geometry {
         if node.divider is .Some(rect) {
             let hover = over_control(f, rect)
@@ -141,8 +147,7 @@ priv fn draw_panes(mut f: ShellFrame, s: Shell, body: Box, tabs: Box) {
             fill_shell(mut f, line, if hover { ACCENT } else { BORDER }, 0.0)
             f.hits.push(Hit { rect, op: .ResizeSplit, a: value_arg(node.id), b: if node.down { .Down } else { .Right } })
         } else if pane_index(s, node.id) is .Some(i) {
-            let strip = if integrated && node.rect.y == body.y { title_strip(tabs, node.rect) }
-                        else { Box { h: 34.0, ..node.rect } }
+            let strip = pane_strip(tabs, body, node.rect, scale)
             f.group = 100 + i
             draw_pane(mut f, s, s.panes[i], node.rect, strip)
         }
