@@ -1,0 +1,151 @@
+namespace outline
+
+priv fn space_share_fixture() -> Editor needs { GlyphMeasure } {
+    let app = undo_editor(["작업 중"], 1)
+    app.shell.catalog.activeSpace = 11
+    app.shell.catalog.spaces = tree_shell_fixture().catalog.spaces.clone()
+    app.shell.catalog.spaces[0].canShare = true
+    app.shell.catalog.spaces[1].canShare = true
+    app.shell.theme.style = .Figma
+    reflow(mut app)
+    app
+}
+
+priv fn expect_share_space(app: Editor, space: u64, command: CommandOp, target: u64, text: str) needs { StoreScript } {
+    let query = PanelRequest { window: app.window, panel: .Sharing, command, target, text: text.clone(), ranges: [], sharingSpace: space }
+    expect_store(.Panel, app.shell.catalog.selected, .None, std.json.encode(query))
+}
+
+test "active and inactive workspace menus offer sharing only for allowed spaces" {
+    provide { GlyphMeasure } {
+        for space in [11u64, 12u64, 13u64] {
+            let app = space_share_fixture()
+            let hit = Hit { op: .SpaceMenu, a: value_arg(space), rect: area(10.0, 100.0, 220.0, 24.0) }
+            let row = space_row_hit(hit)
+            assert row.op == .SpaceHeader && space_menu_at(mut app, row)
+            let count = 0u64
+            for item in app.shell.menu.main.rows {
+                if item.op != .ShareSpace { continue }
+                assert item.b == value_arg(space) && item.title == "공유하기…"
+                count += 1
+            }
+            assert count == (if space == 13 { 0u64 } else { 1u64 })
+        }
+    }
+}
+
+test "sharing an unopened workspace keeps the sidebar, selected tab and document throughout approval" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = space_share_fixture()
+        let selection = publication_selection(app.shell)
+        let sidebar = app.shell.sidebar
+        let caret = app.docs[1].input.saved.selection
+        assert !request_space_action(mut app, .ShareSpace, 0, 13)
+        expect_share_space(app, 12, .Idle, 0, "")
+        reply_store(r#"{"pending":true}"#)
+        assert invoke(mut app, .ShareSpace, .None, .Value(12), "")
+        assert app.panel_pending && app.shell.space_share is .Some(sheet) && sheet.pending
+        expect_store(.PollPanel, 2, .Panel(.Sharing), "")
+        reply_store(r#"{"rows":[{"title":"편집","op":238,"a":2}]}"#)
+        assert poll_panel(mut app) && !app.panel_pending
+        assert invoke(mut app, .WorkspaceWrite, .Value(2), .None, "")
+        assert app.active == 0 && !has_prompt_bar(app.shell) && app.shell.field == .WorkspaceWrite
+        app.docs[0].input = field_input("x@example.invalid")
+        expect_share_space(app, 12, .WorkspaceWrite, 2, "x@example.invalid")
+        reply_store(r#"{"rows":[{"title":"확인","op":773,"a":51}]}"#)
+        assert invoke(mut app, .Submit, .None, .None, "")
+        assert !invoke(mut app, .CommitGrant, .Value(52), .None, "")
+        expect_share_space(app, 12, .CommitGrant, 51, "")
+        reply_store(r#"{"rows":[{"title":"완료"}]}"#)
+        assert invoke(mut app, .CommitGrant, .Value(51), .None, "")
+        expect_share_space(app, 12, .Idle, 0, "")
+        reply_store(r#"{"rows":[{"title":"기록"}]}"#)
+        assert invoke(mut app, .Refresh, .None, .None, "")
+        assert invoke(mut app, .Dismiss, .None, .None, "")
+        assert app.shell.space_share.is_none() && app.shell.sidebar == sidebar && publication_selection(app.shell) == selection
+        assert app.active == 1 && app.docs[1].input.saved.selection == caret && StoreScript.finish() == 0
+    }
+}
+
+test "a late workspace reply cannot replace the underlying document sharing panel" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = space_share_fixture()
+        app.shell.sidebar = panel_code(.Sharing)
+        app.shell.rows = [PanelRow { title: "전체 공유", op: .WorkspaceAccess, a: .Value(2) }]
+        expect_share_space(app, 11, .Idle, 0, "")
+        reply_store(r#"{"pending":true}"#)
+        assert invoke(mut app, .WorkspaceAccess, .Value(2), .None, "")
+        assert app.shell.rows[0].op == .Refresh
+        app.shell.catalog.spaces[0].canShare = false
+        reflow(mut app)
+        assert app.shell.space_share.is_none()
+        expect_store(.PollPanel, 2, .Panel(.Sharing), "")
+        reply_store(r#"{"rows":[{"title":"이전 공간","op":773,"a":51}]}"#)
+        assert poll_panel(mut app) && !app.panel_pending && app.shell.rows[0].op == .Refresh
+        assert app.panel_space_share == 0 && StoreScript.finish() == 0
+    }
+}
+
+priv fn empty_space_share_fixture() -> Editor needs { GlyphMeasure } {
+    let app = empty_editor()
+    app.ready = true
+    let space = ExplorerSpace { id: 11, organization: 8, group: "개인", name: "빈 공간", canTransfer: false, canShare: true }
+    app.shell = new_shell(Catalog { workspace: "빈 공간", selected: 0, entries: [], activeSpace: 11, spaces: [space] })
+    app
+}
+
+test "an empty active space accepts email entry without creating a tab and Escape cancels inline" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_space_share_fixture()
+        expect_share_space(app, 11, .Idle, 0, "")
+        reply_store(r#"{"rows":[{"title":"보기","op":237}]}"#)
+        assert invoke(mut app, .ShareSpace, .None, .Value(11), "")
+        assert invoke(mut app, .WorkspaceRead, .None, .None, "")
+        assert invoke(mut app, .Submit, .None, .None, "")
+        assert app.shell.space_share is .Some(sheet) && !sheet.error.is_empty()
+        assert invoke(mut app, .Dismiss, .None, .None, "")
+        assert app.shell.space_share.is_some() && app.shell.field == .Idle && app.shell.catalog.selected == 0
+        assert invoke(mut app, .Dismiss, .None, .None, "")
+        assert tab_count(app.shell) == 0 && app.shell.space_share.is_none() && StoreScript.finish() == 0
+    }
+}
+
+test "opening sharing without a document uses the popover while restoring the tool only offers a link" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let selected = space_share_fixture()
+        assert space_share_command(mut selected, .Sidebar, .Sharing, .ToggleTool).is_none()
+        let app = empty_space_share_fixture()
+        app.unbound = true
+        let sidebar = app.shell.sidebar
+        for action in [CommandArg.ToggleTool, .ShowTool] {
+            expect_share_space(app, 11, .Idle, 0, "")
+            reply_store("{}")
+            assert invoke(mut app, .Sidebar, .Sharing, action, "")
+            assert app.shell.space_share.is_some() && app.shell.sidebar == sidebar
+            assert invoke(mut app, .Dismiss, .None, .None, "")
+        }
+        for close in [CommandArg.ToggleTool, .HideTool] {
+            app.shell.sidebar = panel_code(.Sharing)
+            assert panel_action(mut app, .Idle, 0, "")
+            assert app.shell.space_share.is_none() && app.shell.rows.len() == 1
+            let row = app.shell.rows[0].clone()
+            assert row.op == .WorkspaceAccess
+            expect_share_space(app, 11, .Idle, 0, "")
+            reply_store("{}")
+            assert invoke(mut app, row.op, row.a, row.b, "")
+            assert app.shell.space_share.is_some() && app.shell.rows[0].op == .WorkspaceAccess
+            assert invoke(mut app, .Dismiss, .None, .None, "")
+            assert invoke(mut app, .Sidebar, .Sharing, close, "")
+            assert app.shell.sidebar == 0 && app.shell.space_share.is_none()
+        }
+        app.shell.catalog.spaces[0].canShare = false
+        assert invoke(mut app, .Sidebar, .Sharing, .ToggleTool, "")
+        assert app.shell.rows.len() == 1 && app.shell.rows[0].op == .Idle
+        assert !invoke(mut app, .WorkspaceAccess, .None, .None, "")
+        assert app.shell.space_share.is_none() && StoreScript.finish() == 0
+    }
+}

@@ -1,9 +1,10 @@
 namespace outline
 
-priv fn fixture_panel(mut b: Backend, panel: PanelKind, op: CommandOp, target: CommandArg, text: str)
+priv fn fixture_panel(mut b: Backend, panel: PanelKind, op: CommandOp, target: CommandArg, text: str, sharing_space: u64 = 0)
         -> PanelState needs { WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
                               ChannelStorage, DocumentImages, FindText } fails { Issue } {
-    let request = PanelRequest { window: 1, panel, command: op, target: arg_value(target), text: text.clone(), ranges: [] }
+    let request = PanelRequest { window: 1, panel, command: op, target: arg_value(target), text: text.clone(),
+                                 ranges: [], sharingSpace: sharing_space }
     let doc = b.selected
     let data = backend_panel(mut b, doc, std.json.encode(request))?
     for _ in 0..1000 {

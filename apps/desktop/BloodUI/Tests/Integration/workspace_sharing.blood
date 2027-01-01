@@ -23,11 +23,15 @@ priv fn space_share_checks()
     fixture_sync(space, api, true)?
     space.key = 1
     space.published = true
-    let b = Backend { api: api.clone(), profile: profile.clone(), active: space.key, spaces: [space.clone()], phase: "ready", next_id: fixture_worker() }
+    let suite = "r6.desktop-tests.space-sharing.${uuid()}"
+    defer WorktreeFixture.clear(std.bytes.of_str(suite))
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), active: space.key,
+                      spaces: [space.clone()], phase: "ready", next_id: fixture_worker() }
     defer organization_cancel(mut b)
     let doc = handle_for(mut b, space.key, item.id)
     b.selected = doc
     let _ = backend_open_document(mut b, doc, false)?
+    check_workspace_popover(mut b, f, remote.id)?
     assert account_workspace(peer, remote.id)?.role == .Some("viewer")
     let linked = organization_spaces(api, team)?
     assert linked.rows.len() == 3 && linked.rows[1].title == remote.name && linked.rows[1].detail == "멤버 보기"
@@ -110,4 +114,84 @@ priv fn replacement_review(mut b: Backend, state: PanelState, old: str, next: st
     let review = fixture_panel(mut b, .Sharing, op, fixture_command(options, op)?.a, next)?
     assert review.rows[1].title == old && review.rows[2].title == next
     review
+}
+
+priv fn check_workspace_popover(mut b: Backend, f: SyncFixture, active_remote: str)
+        needs { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let viewer = fixture_account(f, uuid(), "visitor")?
+    let email = account_me(viewer)?.email
+    let remote = account_register(b.api, b.profile.personal, "빈 공간", uuid(), .Some([]))?
+    let other = fixture_store(f, remote.name, true)?
+    defer close_package(other)
+    fixture_connect(mut other, choose_binding(b.api, b.profile, remote)?, true)?
+    fixture_sync(other, b.api, true)?
+    let active = b.active
+    let doc = b.selected
+    let key = issue_id(mut b)
+    let original = read_space_sharing(b.api, active_remote)?
+    // A published row may only exist in the server catalog on this device.
+    b.spaces.push(Workspace { key, name: remote.name.clone(), id: "", db: 0, root: "", published: true,
+                             remote: remote.id.clone(), org: remote.org.clone(), server: b.api.server.clone() })
+    b.changed = false
+    command_sync(mut b, false)?
+    assert b.paused && b.changed
+    let rows = explorer_spaces(mut b)
+    assert rows.len() == 2 && rows[0].canShare && rows[1].canShare
+    let opened = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+    assert opened.rows[0].title == remote.name && (try fixture_command(opened, .ShareRead)) is .Err(_)
+    let proposal = fixture_panel(mut b, .Sharing, .WorkspaceRead, fixture_command(opened, .WorkspaceRead)?.a, email, key)?
+    let commit = fixture_command(proposal, .CommitGrant)?
+    assert account_workspaces(viewer, "", false)?.is_empty()
+    setting_write(b.suite, pause_key(b.spaces[0])?, "", false)?
+    b.paused = false
+    let wrong = PanelRequest { window: 2, panel: .Sharing, command: .CommitGrant, target: arg_value(commit.a),
+                               text: "", ranges: [], sharingSpace: key }
+    assert (try backend_panel(mut b, doc, std.json.encode(wrong))) is .Err(_)
+    wrong.window = 1
+    wrong.sharingSpace = active
+    assert (try backend_panel(mut b, doc, std.json.encode(wrong))) is .Err(_)
+    // A downloaded but inactive workspace has its own pause setting.
+    b.spaces[1].root = other.root.clone()
+    b.spaces[1].id = other.id.clone()
+    let label = pause_key(other)?
+    let message = "‘${remote.name}’의 동기화를 재개한 뒤 다시 시도하세요."
+    setting_write(b.suite, label, "true", false)?
+    assert explorer_spaces(mut b)[1].canShare
+    let blocked = try fixture_panel(mut b, .Sharing, .CommitGrant, commit.a, "", key)
+    assert blocked is .Err(issue) && issue.message == message
+    assert b.auth.remote.job == 0 && account_workspaces(viewer, "", false)?.is_empty()
+    let paused = try fixture_panel(mut b, .Sharing, .Idle, .None, "", key)
+    assert paused is .Err(issue) && issue.message == message
+    setting_write(b.suite, label, "", false)?
+    let updated = fixture_panel(mut b, .Sharing, .CommitGrant, commit.a, "", key)?
+    assert fixture_command(updated, .InspectGrant)?.title == email
+    assert account_workspace(viewer, remote.id)?.role == .Some("viewer")
+    assert read_space_sharing(b.api, active_remote)?.revision == original.revision
+    assert b.active == active && b.selected == doc && b.spaces[1].db == 0
+    b.active = key
+    b.selected = 0
+    let empty = fixture_panel(mut b, .Sharing, .Idle, .None, "", key)?
+    assert empty.rows[0].title == remote.name && arg_value(fixture_command(empty, .WorkspaceWrite)?.a) == 0
+    b.active = active
+    b.selected = doc
+    // Pausing after dispatch also prevents a late read from installing action keys.
+    let request = PanelRequest { window: 1, panel: .Sharing, command: .Idle, target: 0, text: "", ranges: [], sharingSpace: key }
+    let _ = backend_panel(mut b, doc, std.json.encode(request))?
+    setting_write(b.suite, label, "true", false)?
+    let late = for _ in 0..1000 {
+        WorktreeFixture.pause()
+        let data = backend_poll_panel(mut b, doc, .Sharing)?
+        if !data.is_empty() { break data }
+    } else { fail invalid_account() }
+    let .Ok(reply) = try std.json.decode<PanelState>(late) else { fail invalid_account() }
+    assert reply.rows[0].detail == message && b.auth.remote.actions.is_empty()
+    setting_write(b.suite, label, "", false)?
+    b.spaces[1].role = "editor"
+    assert !explorer_spaces(mut b)[1].canShare
+    assert (try fixture_panel(mut b, .Sharing, .Idle, .None, "", key)) is .Err(_)
+    b.spaces[1].role = "owner"
+    let _ = b.library.denied.insert(remote.id.clone())
+    assert (try fixture_panel(mut b, .Sharing, .Idle, .None, "", key)) is .Err(_)
+    assert explorer_spaces(mut b).len() == 1
 }

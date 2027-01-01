@@ -257,7 +257,7 @@ test "archive honors each inactive workspace pause when clearing private documen
         for paused in [true, false] {
             b.paused = !paused
             setting_write(b.suite, label, if paused { "true" } else { "" }, false)?
-            assert archive_paused(b, space)? == paused
+            assert workspace_paused(b, space)? == paused
             let doc = create_personal(mut space, "보관", .None, [workspace_text("본문")])?
             let saved = archive_for_test(space, doc)?
             let target = ArchiveTarget { record: saved.clone(), active: false, space: 2, user: "", personal: false }

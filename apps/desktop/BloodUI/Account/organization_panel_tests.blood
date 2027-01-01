@@ -20,7 +20,7 @@ priv fn panel_query(panel: PanelKind) -> PanelRequest {
     PanelRequest { window: 1, panel, command: .Idle, target: 0, text: "", ranges: [] }
 }
 
-priv fn check_unchosen_panel() needs { SQLite, Workers, Disk } fails { Issue } {
+priv fn check_unchosen_panel() needs { SQLite, Workers, Disk, Defaults } fails { Issue } {
     let b = unchosen_backend()
     defer organization_cancel(mut b)
     assert org_unselected(b)
@@ -61,7 +61,7 @@ priv fn check_unchosen_panel() needs { SQLite, Workers, Disk } fails { Issue } {
 }
 
 test "organization management opens before a window chooses an organization while document panels wait" {
-    provide { SQLite, Workers, Disk } {
+    provide { SQLite, Workers, Disk, Defaults } {
         if (try check_unchosen_panel()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }
