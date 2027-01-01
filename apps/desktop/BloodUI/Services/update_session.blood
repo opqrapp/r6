@@ -15,7 +15,7 @@ priv struct UpdateVersion {
     channel: str = ""
 }
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 priv struct UpdateHost {
     product: str
     version: str
@@ -27,6 +27,7 @@ priv struct UpdateHost {
 
 // The native driver owns Sparkle's reply blocks. The state machine never invokes
 // a callback while holding a Blood borrow, even when Sparkle answers synchronously.
+@derive(Eq)
 priv struct UpdateSession {
     host: UpdateHost
     phase: UpdatePhase = .Idle

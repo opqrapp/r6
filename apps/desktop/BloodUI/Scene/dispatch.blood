@@ -225,7 +225,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
             app.shell.menu.context = .Some(area(e.x, e.y, 0.0, 0.0))
         }
     }
-    if app.shell.update_open && update_popover_event(mut app, e) is .Some(done) { return done }
+    if update_popover_event(mut app, e) is .Some(done) { return done }
     if trash_event(mut app, e, text) is .Some(done) { return done }
     if e.op == .CompletionTick { return completion_tick(mut app, e) }
     if row_drag_event(mut app, e) is .Some(done) { return done }
@@ -373,7 +373,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
     }
     if i == 0 {
         let current = requested_text(app.docs[0].input, false)
-        if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || publication_input(app.shell.field)) && app.shell.query != current { app.shell.name_error = "" }
+        if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || app.shell.field == .SwitchServer || publication_input(app.shell.field)) && app.shell.query != current { app.shell.name_error = "" }
         app.shell.query = move current
         if app.shell.format.link is .Some(link) {
             app.shell.format.link = .Some(LinkAnchor { error: false, ..link })

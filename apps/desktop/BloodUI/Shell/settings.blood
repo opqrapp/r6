@@ -70,7 +70,7 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
         symbol(mut f, area(r.x + r.w - trailing - 12.0, r.y, 12.0, r.h), "chevron.right", 10.0, BROWSE_META)
         caption(mut f, Box { w: control.w - 16.0, ..control }, row.title, navigation_size(f.style), BROWSE_INK, false, false)
     }
-    let detail = row.a == .FontSettings || row.a == .EditReplacements
+    let detail = row.op == .Updates || row.a == .FontSettings || row.a == .EditReplacements
     let hit = Hit { rect: r, op: row.op, a: row.a, b: if detail { .Settings } else { .None } }
     part(mut f, hit, row.title, if state.is_some() { SWITCH } else { BUTTON }, state ?? false, true)
 }
@@ -85,7 +85,7 @@ priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
     for i in start..start + count {
         let row: view PanelRow = rows[i]
         let rect = cells[i - start]
-        navigation_card(mut f, rect, false)
+        navigation_card(mut f, rect, row.op == .Updates && s.update_settings.is_some())
         if row.op == .Setting && setting_heading_arg(row.a) {
             if i != start {
                 let line = area(rect.x + PANEL_INSET, rect.y, rect.w - 2.0 * PANEL_INSET, 1.0)

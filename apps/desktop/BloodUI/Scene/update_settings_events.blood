@@ -1,0 +1,29 @@
+namespace outline
+
+priv fn update_settings_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if !app.ready || app.locked || app.switching { return .None }
+    let input = app.shell.field == .SwitchServer
+    let marked = app.docs[app.active].input.mark.is_some()
+    if e.op == .Scroll { return .Some(true) }
+    if e.op == .ControlKey && e.arg == .ControlCancel && e.option == .ReleaseFocus {
+        if input { app.shell.controls.active = false }
+        return .Some(true)
+    }
+    if marked { return .None }
+    if e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel) {
+        return .Some(invoke(mut app, .Dismiss, .None, .None, ""))
+    }
+    let tab = e.op == .Tab || (e.op == .ControlKey && (e.arg == .ControlNextGroup || e.arg == .ControlPreviousGroup))
+    if tab || (!input && vertical_move(e)) {
+        let back = e.arg == .BackTab || e.arg == .ControlPreviousGroup || e.arg == .VisualUp
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let direction = if back { CommandArg.ControlPrevious } else { CommandArg.ControlNext }
+        return .Some(move_stop(mut app.shell.controls, frame.parts, direction))
+    }
+    if input { return .None }
+    if e.op == .Newline {
+        return .Some(control_key(mut app, Event { op: .ControlKey, arg: .ControlActivate, ..e }, ""))
+    }
+    if is_text_input_op(e.op) || is_keyboard_edit_op(e.op) { return .Some(false) }
+    .None
+}

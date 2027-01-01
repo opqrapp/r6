@@ -40,6 +40,7 @@ priv fn show_update(mut s: Shell, next: UpdateIndicator, h: u64) -> bool needs {
         if next.phase == .Idle && s.update_open { close_update_popover(mut s) }
         s.update = next.clone()
     }
+    if s.update_settings.is_some() && refresh_update_settings(mut s, h) { changed = true }
     if s.sidebar != UPDATE_PANEL { return changed }
     let .Some(rows) = std.hot.try_with_box<UpdateSession, Vec<PanelRow>>(h) { session => update_rows(session) } else { return changed }
     if std.json.encode(rows) == std.json.encode(s.rows) { return changed }
@@ -67,7 +68,8 @@ priv fn perform_update(mut app: Editor, op: CommandOp) -> bool needs { Store } {
     let h = Store.update_session(command_code(.Idle), false)
     if h == 0 { return false }
     let current = std.hot.try_with_box<UpdateSession, bool>(h) { s =>
-        s.phase == app.shell.update.phase && s.version == app.shell.update.version
+        s.phase == app.shell.update.phase && s.version == app.shell.update.version &&
+            current_update_setting(app.shell, s, op)
     } ?? false
     if !current { return present_updates(mut app, h) }
     let restarting = match app.shell.update.phase {
@@ -82,6 +84,7 @@ priv fn perform_update(mut app: Editor, op: CommandOp) -> bool needs { Store } {
 }
 
 priv fn update_invocation(mut app: Editor, op: CommandOp, a: CommandArg) -> Option<bool> needs { Store } {
+    if app.shell.update_settings.is_some() && app.docs[app.active].input.mark.is_some() { return .Some(false) }
     if op == .Updates && a == .UpdateStatus {
         if app.docs[app.active].input.mark.is_some() || overlay_mode(app.shell) { return .Some(false) }
         let _ = refresh_updates(mut app)
@@ -100,6 +103,8 @@ priv fn update_invocation(mut app: Editor, op: CommandOp, a: CommandArg) -> Opti
 // The popover overlays the current sidebar. An outside click or Escape must
 // not also dismiss the search, prompt or selection underneath it.
 priv fn update_popover_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if app.shell.update_settings.is_some() { return update_settings_event(mut app, e) }
+    if !app.shell.update_open { return .None }
     if !app.ready || app.locked || app.switching || (e.op == .Focus && e.arg != .Focused) {
         close_update_popover(mut app.shell)
         return .None

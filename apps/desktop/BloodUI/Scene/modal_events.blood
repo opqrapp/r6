@@ -1,6 +1,7 @@
 namespace outline
 
 priv fn leave_modal(mut s: Shell) {
+    if s.update_settings.is_some() { close_update_settings(mut s); return }
     if s.update_open { close_update_popover(mut s); return }
     let publication = publishing(s)
     dismiss_field(mut s)
