@@ -1,0 +1,38 @@
+namespace outline
+
+test "panel toolbar keeps visual order, button widths, disabled semantics and both arguments" {
+    let f = ShellFrame {}
+    let tools: Vec<deskui.PanelButton<PanelCommand>> = [
+        .{ command: .{ op: .Sidebar, a: .Sharing, b: .ToggleTool }, label: "공유 열기", style: .Text { title: "공유", width: 60.0 } },
+        .{ command: .{ op: .ToggleFavorite }, label: "즐겨찾기", icon: "star", style: .Plain, enabled: false, selected: true }
+    ]
+    let left = draw_panel_toolbar(mut f, tools, 100.0, 7.0, |command| command)
+    assert left == 16.0 && f.parts.len() == 2 && f.hits.len() == 1
+    assert f.parts[0].x == left && f.parts[0].w == 60.0 && f.parts[0].content == .Standard
+    assert f.hits[0].op == .Sidebar && f.hits[0].a == .Sharing && f.hits[0].b == .ToggleTool
+    assert f.parts[1].x == 76.0 && f.parts[1].label == "즐겨찾기" && f.parts[1].content == .IconOnly
+    assert !f.parts[1].enabled && f.parts[1].selected
+}
+
+test "shortcut panel input switches hints and reserves the clear target while editing" {
+    let s = shell_fixture()
+    let f = ShellFrame {}
+    let box = area(8.0, 10.0, 170.0, 28.0)
+    shortcut_search_box(mut f, s, box)
+    assert f.draws[f.draws.len() - 1].text == "명령·키 검색"
+    assert f.parts.len() == 1 && f.parts[0].op == .FilterShortcuts
+    let wide = ShellFrame {}
+    shortcut_search_box(mut wide, s, Box { w: 171.0, ..box })
+    assert wide.draws[wide.draws.len() - 1].text == "모든 그룹에서 명령·키 검색"
+
+    s.field = .FilterShortcuts
+    s.query = "한글"
+    let editing = ShellFrame {}
+    shortcut_search_box(mut editing, s, box)
+    let assert .Some(field) = editing.field
+    assert editing.hits.len() == 1 && editing.parts.len() == 1
+    let clear = editing.hits[0]
+    assert field.x + field.w == clear.rect.x && clear.op == .ShortcutOptions
+    assert clear.a == value_arg(SHORTCUT_SEARCH_ICON) && clear.b == .AllShortcuts
+    assert editing.parts[0].label == "검색 지우기" && editing.parts[0].content == .IconOnly
+}

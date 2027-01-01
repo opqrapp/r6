@@ -1,0 +1,84 @@
+namespace deskui
+
+/// Positions include headings. A window never contains a partial row.
+@derive(Copy, Eq)
+pub struct PanelWindow {
+    pub total: u64
+    pub start: u64
+    pub count: u64
+    pub height: f64
+}
+
+pub fn panel_start(total: u64, count: u64, offset: u64, reveal: Option<u64>) -> u64 {
+    if count == 0 || count >= total { return 0 }
+    let start = std.num.min(offset, total - count)
+    let .Some(at) = reveal else { return start }
+    if at >= total { return start }
+    if at >= start + count { return at - count + 1 }
+    std.num.min(start, at)
+}
+
+pub fn panel_window(total: u64, viewport: f64, height: f64, offset: u64, reveal: Option<u64> = .None) -> PanelWindow {
+    assert height > 0.0 && std.f64.is_finite(height)
+    let count = 0u64
+    if viewport >= height && std.f64.is_finite(viewport) {
+        let fit = std.f64.floor(viewport / height)
+        count = if fit >= total.to_f64() { total } else { fit.to_u64() }
+    }
+    let start = panel_start(total, count, offset, reveal)
+    assert count <= total && start <= total - count
+    PanelWindow { total, count, start, height }
+}
+
+// Each source contributes an item and at most one heading.
+priv fn panel_positions(n: u64, reveal: Option<u64>, heading: |u64| -> bool) -> (u64, Option<u64>) {
+    assert n <= u64.MAX / 2
+    let total = 0u64
+    let at: Option<u64> = .None
+    for i in 0..n {
+        if heading(i) { total += 1 }
+        if reveal == .Some(i) { at = .Some(total) }
+        total += 1
+    }
+    (total, at)
+}
+
+/// Number of display slots occupied by the first n source rows, including their headings.
+pub fn panel_span(n: u64, heading: |u64| -> bool) -> u64 {
+    let (total, _) = panel_positions(n, .None, heading)
+    total
+}
+
+/// Map a source index to a display position while counting groups. No row data is retained.
+pub fn grouped_panel_window(n: u64, viewport: f64, height: f64, offset: u64,
+                            reveal: Option<u64>, heading: |u64| -> bool) -> PanelWindow {
+    let (total, at) = panel_positions(n, reveal, heading)
+    panel_window(total, viewport, height, offset, at)
+}
+
+@derive(Copy, Eq)
+pub enum PanelLine { Heading, Item }
+
+/// A heading and the item below it share the same source index. Only visible slots call draw.
+pub fn visit_panel_rows<T>(mut target: T, window: PanelWindow, n: u64, heading: |u64| -> bool,
+                           draw: |mut T, u64, PanelLine, u64| -> ()) {
+    assert window.count <= window.total && window.start <= window.total - window.count
+    if window.count == 0 { return }
+    if window.total == n {
+        for slot in 0..window.count { draw(mut target, window.start + slot, .Item, slot) }
+        return
+    }
+    let end = window.start + window.count
+    let at = 0u64
+    for i in 0..n {
+        if heading(i) {
+            if at >= window.start { draw(mut target, i, .Heading, at - window.start) }
+            at += 1
+            if at == end { return }
+        }
+        if at >= window.start { draw(mut target, i, .Item, at - window.start) }
+        at += 1
+        if at == end { return }
+    }
+    assert at == end
+}

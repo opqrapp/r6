@@ -1,0 +1,22 @@
+namespace deskui.panel_tests
+
+@derive(Copy, Eq)
+enum Msg { Start, Clear, Back, Choose }
+
+test "a panel header preserves typed actions and reserves disabled toolbar slots" {
+    let header = deskui.PanelHeader<Msg> {
+        input: .{
+            focus: .Start, label: "이름", active: true, hint: "이름 입력"
+            clear: .{ command: .Clear, label: "지우기", icon: "xmark.circle.fill", style: .Field }
+        }
+        toolbar: [
+            .{ command: .Back, label: "이전", icon: "chevron.up", style: .Navigation(12.0), enabled: false },
+            .{ command: .Choose, label: "그룹 선택", style: .Text { title: "그룹", width: 50.0 } }
+        ]
+    }
+    assert header.input.focus == .Start && header.input.clear.command == .Clear
+    assert header.toolbar[1].command == .Choose && header.toolbar[1].enabled
+    assert deskui.panel_toolbar_width(header.toolbar, 24.0) == 74.0
+    assert deskui.panel_toolbar_width(header.toolbar, 20.0) == 70.0
+    assert deskui.panel_toolbar_width(header.input.trailing, 24.0) == 0.0
+}

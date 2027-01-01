@@ -34,6 +34,7 @@ Apple Silicon Mac에서 Xcode 또는 Command Line Tools와 Blood 0.0.27을 사�
 | [Select](kit/Components/Select/README.md) | 목록을 열고 방향키로 이동한다. 비활성 항목을 건너뛰며 Return은 확정하고 Esc는 취소한다. |
 | [Combobox](kit/Components/Combobox/README.md) | 지역을 검색하고 방향키와 Return으로 고른다. Esc로 취소해 이전 값을 확인한다. |
 | [Chart](kit/Components/Chart/README.md) | 막대·선·영역·원·레이더·방사형 중 하나를 고른 뒤 그래프와 범례로 값을 선택한다. |
+| [Panel](kit/Components/Panel/README.md) · [상태 전이와 목록](kit/Behaviors/Panel/README.md) | Sidebar에서 ‘다음 항목’으로 끝까지 이동해 버튼이 비활성으로 바뀌는지 확인한 뒤 초기화한다. |
 | [Data Table](kit/Components/DataTable/README.md) | 열 제목을 눌러 정렬하고 ‘검토’로 검색한다. 필터를 비워 다음 쪽으로 이동한다. |
 | [Dialog](kit/Components/Dialog/README.md) | 대화상자에서 스위치를 바꾸고 Esc로 닫아 실행 버튼으로 포커스가 돌아오는지 확인한다. |
 | [Scroll Area](gallery/Data/scroll_area.blood) · [Scrollbar](kit/Components/Scrollbar/README.md) | 목록에 포인터를 올리면 손잡이가 나타난다. 스크롤한 뒤 손잡이에 포인터를 올리면 폭이 넓어지는지, 목록을 벗어나면 서서히 사라지는지 확인한다. 초기화를 누르면 맨 위로 돌아간다. |

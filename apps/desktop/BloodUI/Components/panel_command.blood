@@ -1,0 +1,14 @@
+namespace outline
+
+// Views can declare actions before the layout gives them a rectangle.
+// Reuse the same command for pointer targets, keyboard actions and VoiceOver.
+@derive(Copy, Eq)
+priv struct PanelCommand {
+    op: CommandOp
+    a: CommandArg = .None
+    b: CommandArg = .None
+}
+
+priv fn panel_hit(rect: Box, command: PanelCommand) -> Hit {
+    Hit { rect, op: command.op, a: command.a, b: command.b }
+}

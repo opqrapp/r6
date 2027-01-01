@@ -21,6 +21,13 @@
 
 F6로 조작을 시작한다. Tab과 ⇧Tab은 그룹 사이를 이동한다. 방향키와 Home, End는 그룹 안에서 움직인다. Space 또는 Return으로 실행하고 Esc로 입력에 돌아간다. 보조 버튼 활성화를 끄면 키보드 탐색에서 해당 버튼을 건너뛴다. 조합 중인 키는 입력 소스가 먼저 처리한다.
 
+## 패널을 선언할 때
+
+1. 화면이 편집 상태와 메시지 타입을 소유한다. [전체 검색 헤더](../Shell/search_view_header.blood)처럼 상태와 폭에서 [PanelHeader](../../../../packages/desktop-ui/kit/Components/Panel/README.md)를 만든다. 버튼에는 메시지, 접근성 이름과 활성화 조건을 적는다.
+2. [draw_panel_header](panel_header.blood)에 헤더, 현재 텍스트와 화면의 메시지를 [PanelCommand](panel_command.blood)로 바꾸는 함수를 넘긴다. 반환값은 목록이 시작되는 y 좌표다. [단축키 검색](../Shell/shortcut_list.blood)은 입력만 필요해서 `draw_panel_input`을 쓴다.
+3. [panel_list_view](panel_list.blood)에 안내 문구와 행 유무, 대체 목록 유무, 빈 화면 문구를 넘긴다. [draw_panel_rows](panel_rows.blood)가 스크롤바와 가시 영역을 담당한다. [즐겨찾기](../Shell/pin_list.blood)는 일반 목록, [검색 결과](../Shell/find_rows.blood)는 그룹이 있는 목록의 예다.
+4. 상태를 바꾼 뒤 외부 작업이 필요하면 [dispatch_panel](../../../../packages/desktop-ui/kit/Behaviors/Panel/README.md)에 갱신 함수와 효과 실행 함수를 전달한다. [검색 상태 전이](../Scene/search_update.blood)는 독립적으로 검사할 수 있다.
+
 ## 컴포넌트를 추가할 때
 
 - [Desk UI](../../../../packages/desktop-ui/kit)에서 공통 위젯과 스타일을 정의한다. [화면 선언](../Scene/desktop_view.blood)은 실제로 표시할 컨트롤을 `ui.View`에 배치하고, [입력 선언](view_actions.blood)과 [클릭 판정](view_picking.blood)은 접근성에 사용하는 영역을 공유한다. 공통 컨트롤을 그린 직후 `part`로 명령을 연결한다. 누름 상태는 화면에 줄여 표시된 글자와 관계없이 해당 명령을 따라간다.

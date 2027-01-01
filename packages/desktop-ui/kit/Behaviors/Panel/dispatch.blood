@@ -1,0 +1,32 @@
+namespace deskui
+
+/// Immediate replies stay on this stack. A worker's later reply starts a new dispatch.
+/// Accepted records that this event was handled even if the follow-up is ignored.
+pub enum PanelStep<Msg> {
+    Finish(bool)
+    Next(Msg)
+    Accepted(Msg)
+}
+
+/// Apply one owned message at a time. The update must finish before the host runs
+/// its effect. Cycles in a product's immediate replies cannot block the UI thread.
+pub fn dispatch_panel<Host: std.Storable, Msg: std.Storable, Effect: std.Storable>(
+    mut host: Host, move initial: Msg,
+    update: |mut Host, move Msg| -> Effect,
+    run: |mut Host, move Effect| -> PanelStep<Msg>,
+) -> bool {
+    let message = move initial
+    let handled = false
+    for _ in 0..32 {
+        let effect = update(mut host, move message)
+        match run(mut host, move effect) {
+            .Finish(ok) => return handled || ok
+            .Next(reply) => message = move reply
+            .Accepted(reply) => {
+                handled = true
+                message = move reply
+            }
+        }
+    }
+    false
+}

@@ -1,0 +1,55 @@
+namespace deskui
+
+pub enum PanelButtonStyle {
+    Ghost
+    Plain
+    Navigation { size: f64 }
+    Field
+    Text { title: str, width: f64 }
+}
+
+pub struct PanelButton<Msg> {
+    command: Msg
+    label: str
+    icon: str = ""
+    style: PanelButtonStyle = .Ghost
+    enabled: bool = true
+    selected: bool = false
+}
+
+pub struct PanelInput<Msg> {
+    focus: Msg
+    label: str
+    active: bool
+    hint: str
+    compact_hint: str = ""
+    compact_below: f64 = 0.0
+    clear: PanelButton<Msg>
+    status: str = ""
+    highlighted: bool = false
+    trailing: Vec<PanelButton<Msg>> = []
+}
+
+pub struct PanelSummary<Msg> {
+    text: str
+    dismiss: Msg
+    label: str
+}
+
+pub struct PanelHeader<Msg> {
+    input: PanelInput<Msg>
+    caption: str = ""
+    highlighted: bool = false
+    toolbar: Vec<PanelButton<Msg>> = []
+    summary: Option<PanelSummary<Msg>> = .None
+}
+
+pub fn PanelButtonStyle.width(style: PanelButtonStyle, slot: f64) -> f64 {
+    if style is .Text { width, .. } { width } else { slot }
+}
+
+pub fn panel_toolbar_width<Msg>(tools: Vec<PanelButton<Msg>>, slot: f64) -> f64 {
+    let width = 0.0
+    for button in tools { width += button.style.width(slot) }
+    width
+}

@@ -1,0 +1,17 @@
+namespace outline
+
+priv fn draw_panel_rows(mut f: ShellFrame, tool: CommandArg, bounds: Box, window: deskui.PanelWindow,
+                        n: u64, heading: |u64| -> bool, draw: |mut ShellFrame, u64, deskui.PanelLine, Box| -> ()) {
+    let mode = sidebar_tool(tool)
+    assert mode != u64.MAX
+    f.panel_limits[if mode < f.panel_limits.len() { mode } else { 0 }] = window.total - window.count
+    let cells = shell_rows(bounds, window.count, window.height)
+    deskui.visit_panel_rows(mut f, window, n, heading, |mut frame, i, kind, slot| {
+        draw(mut frame, i, kind, cells[slot])
+    })
+    side_scrollbar(mut f, bounds, window.total, window.count, window.start, panel_scrollbar(mode))
+}
+
+priv fn panel_row_hit(row: PanelRow, rect: Box) -> Hit {
+    panel_hit(rect, PanelCommand { op: row.op, a: row.a, b: row.b })
+}

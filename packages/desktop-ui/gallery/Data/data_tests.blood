@@ -159,3 +159,19 @@ test "gallery scrollbar tracks wheel input, pointer movement and reset" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     assert bounds(w, slot).y == start.y && s.data.history_bar.state == .Hidden
 }
+
+test "a declared sidebar action selects the next item, stops at the end and resets" {
+    let s = State { page: .Sidebar }
+    let w = ui.Scene.open<Msg>(768, 980.0, 740.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let next = stage(.Sidebar).child("workspace").child("detail").child("next")
+    for expected in [2u64, 3u64, 3u64] {
+        click(mut w, mut s, mut sh, next)
+        assert s.data.sidebar.selected == expected
+    }
+    assert !next_section(s.data.sidebar.selected).enabled
+    click(mut w, mut s, mut sh, content(.Sidebar).child("preview").child("tools").child("reset"))
+    assert s.data.sidebar.selected == 1 && next_section(s.data.sidebar.selected).enabled
+}

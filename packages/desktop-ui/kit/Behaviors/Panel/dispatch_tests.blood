@@ -1,0 +1,32 @@
+namespace deskui
+
+test "panel dispatch applies every immediate reply in order including an ignored follow-up" {
+    let seen = Vec.new<str>()
+    let ok = dispatch_panel<Vec<str>, str, u64>(mut seen, "start",
+        |mut state, move msg| {
+            state.push(move msg)
+            state.len()
+        },
+        |mut state, move count| {
+            assert state.len() == count
+            match count {
+                1 => .Next("ready")
+                2 => .Accepted("settled")
+                _ => .Finish(false)
+            }
+        })
+    assert ok && seen == ["start", "ready", "settled"]
+}
+
+test "panel dispatch limits cyclic effects and leaves independent models alone" {
+    let a = 0u64
+    let b = 0u64
+    assert !dispatch_panel<u64, u64, u64>(mut a, 1,
+        |mut count, move step| { count += step; count },
+        |mut count, move value| { assert value == count; .Next(1) })
+    assert a == 32 && b == 0
+    assert dispatch_panel<u64, u64, u64>(mut b, 2,
+        |mut count, move step| { count += step; count },
+        |mut count, move value| .Finish(value == count))
+    assert b == 2
+}

@@ -1,0 +1,95 @@
+namespace outline
+
+priv fn draw_panel_button<Msg>(mut f: ShellFrame, r: Box, button: deskui.PanelButton<Msg>,
+                            encode: |Msg| -> PanelCommand) {
+    let hit = panel_hit(r, encode(button.command))
+    match button.style {
+        .Text { title, .. } => {
+            caption(mut f, r, title, PANEL_META_SIZE, if button.enabled { BROWSE_NOTE } else { MUTED }, false, true)
+            part(mut f, hit, button.label, BUTTON, button.selected, button.enabled)
+            return
+        }
+        .Plain => {
+            let ink = if !button.enabled { MUTED } else if button.selected { BROWSE_TINT } else { BROWSE_NOTE }
+            symbol(mut f, r, button.icon, 13.0, ink)
+        }
+        .Navigation { size } => {
+            if button.enabled { selection_surface(mut f, r, button.selected) }
+            symbol(mut f, r, button.icon, size, if button.enabled { SECONDARY } else { MUTED })
+        }
+        .Ghost | .Field => {
+            let field = button.style is .Field
+            let face = deskui.button_face(f.style, .Ghost, contact(f, r), button.selected)
+            if button.enabled { draw_face(mut f, if field { control_plate(f.style, r) } else { inset_box(r, 2.0) }, face) }
+            symbol(mut f, r, button.icon, if field { 14.0 } else { 13.0 }, if button.enabled { view_tone(face.ink) } else { MUTED })
+        }
+    }
+    part(mut f, hit, button.label, BUTTON, button.selected, button.enabled, .IconOnly)
+}
+
+priv fn draw_panel_toolbar<Msg>(mut f: ShellFrame, tools: Vec<deskui.PanelButton<Msg>>, right: f64, top: f64,
+                            encode: |Msg| -> PanelCommand) -> f64 {
+    let start = right - deskui.panel_toolbar_width(tools, PANEL_BUTTON_SIZE)
+    draw_panel_buttons(mut f, tools, start, top, encode)
+    start
+}
+
+priv fn draw_panel_buttons<Msg>(mut f: ShellFrame, tools: Vec<deskui.PanelButton<Msg>>, left: f64, top: f64,
+                            encode: |Msg| -> PanelCommand) {
+    let x = left
+    for button in tools {
+        let width = button.style.width(PANEL_BUTTON_SIZE)
+        draw_panel_button(mut f, area(x, top, width, PANEL_BUTTON_SIZE), button, encode)
+        x += width
+    }
+}
+
+priv fn draw_panel_input<Msg>(mut f: ShellFrame, input: deskui.PanelInput<Msg>, box: Box, text: str,
+                            encode: |Msg| -> PanelCommand) {
+    let hit = panel_hit(box, encode(input.focus))
+    let width = deskui.panel_toolbar_width(input.trailing, PANEL_BUTTON_SIZE)
+    // Leave room for the icon, clear button and 64pt of editable text.
+    let available = std.f64.max(0.0, box.w - 112.0)
+    let reserve = if width == 0.0 && input.status.is_empty() { 0.0 } else {
+        std.f64.min(available, width + 8.0 + input.status.len().to_f64() * 7.0)
+    }
+    let (label, clear) = panel_search_input(mut f, hit, input.label, input.active, text.is_empty(), true, reserve)
+    if reserve >= width + 2.0 {
+        let x = box.x + box.w - reserve
+        let right = box.x + box.w - 2.0
+        let status = area(x, box.y, right - width - x, box.h)
+        let ink = if input.highlighted { BROWSE_TINT } else { BROWSE_NOTE }
+        caption(mut f, status, input.status, PANEL_META_SIZE, ink, true, true)
+        draw_panel_buttons(mut f, input.trailing, right - width, box.y + 2.0, encode)
+    }
+    if text.is_empty() {
+        let size = navigation_size(f.style, PANEL_BODY_SIZE)
+        if label.w < input.compact_below { caption(mut f, label, input.compact_hint, size, BROWSE_META, false, false) }
+        else { caption(mut f, label, input.hint, size, BROWSE_META, false, false) }
+    } else {
+        if !input.active { caption(mut f, label, text, navigation_size(f.style), BROWSE_INK, false, false) }
+        draw_panel_button(mut f, clear, input.clear, encode)
+    }
+}
+
+priv fn draw_panel_header<Msg>(mut f: ShellFrame, header: deskui.PanelHeader<Msg>, term: str, r: Box, y: f64,
+                            encode: |Msg| -> PanelCommand) -> f64 {
+    let field = panel_input_box(r, y)
+    draw_panel_input(mut f, header.input, field, term, encode)
+    let next = y + PANEL_INPUT_HEIGHT
+    let x = r.x + PANEL_TEXT_X
+    let right = field.x + field.w
+    if !header.toolbar.is_empty() || !header.caption.is_empty() {
+        let end = draw_panel_toolbar(mut f, header.toolbar, right, next, encode)
+        let ink = if header.highlighted { BROWSE_TINT } else { BROWSE_NOTE }
+        caption(mut f, area(x, next, end - x, PANEL_BUTTON_SIZE), header.caption, PANEL_META_SIZE, ink, false, false)
+        next += PANEL_BUTTON_SIZE
+    }
+    let .Some(summary) = header.summary else { return next }
+    let clear = area(x, next, right - x, PANEL_BUTTON_SIZE)
+    let text = area(x, next, clear.w - PANEL_BUTTON_SIZE, clear.h)
+    caption(mut f, text, summary.text, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_TINT, false, false)
+    symbol(mut f, area(right - PANEL_BUTTON_SIZE, next, PANEL_BUTTON_SIZE, clear.h), "xmark.circle.fill", 13.0, BROWSE_NOTE)
+    part(mut f, panel_hit(clear, encode(summary.dismiss)), summary.label, BUTTON, false, true)
+    next + PANEL_BUTTON_SIZE
+}

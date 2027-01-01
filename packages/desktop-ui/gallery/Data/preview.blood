@@ -35,6 +35,11 @@ fn chart_picker(mut v: ui.View<Msg>, s: State) {
     })
 }
 
+priv fn next_section(selected: u64) -> deskui.PanelButton<deskui.SidebarAction> {
+    let next = std.num.min(selected + 1, SECTIONS.len())
+    .{ command: .Select { key: SECTIONS[next - 1].key }, label: "다음 항목", enabled: next != selected }
+}
+
 fn data_preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
     match s.page {
         .Calendar => {
@@ -91,7 +96,12 @@ fn data_preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
             v.row("workspace", ui.Box { h: .Fixed { pt: 164.0 }, gap: deskui.SPACE_MD }, |mut v| {
                 deskui.sidebar(mut v, "rail", "여름 호", SECTIONS, s.data.sidebar, s.theme,
                     |event| .Data { action: .Sidebar { event } })
-                panel_label(mut v, SECTIONS_BODY[s.data.sidebar.selected - 1], p)
+                v.col("detail", ui.Box { h: .Fill, gap: deskui.SPACE_SM }, |mut v| {
+                    panel_label(mut v, SECTIONS_BODY[s.data.sidebar.selected - 1], p)
+                    let next = next_section(s.data.sidebar.selected)
+                    deskui.button(mut v, "next", next.label, .{ size: .Sm, disabled: !next.enabled },
+                        s.theme, .Data { action: .Sidebar { event: next.command } })
+                })
             })
         }
         .Table => {

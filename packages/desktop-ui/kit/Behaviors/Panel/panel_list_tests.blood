@@ -1,0 +1,33 @@
+namespace deskui.panel_list_tests
+
+test "panel list limits work to full rows and keeps a manual offset" {
+    let window = deskui.panel_window(500, 59.0, 20.0, u64.MAX)
+    assert window.start == 498 && window.count == 2 && window.total == 500
+    let seen = Vec.new<u64>()
+    deskui.visit_panel_rows(mut seen, window, 500, |_i| { assert false; false },
+        |mut rows, index, kind, slot| {
+            assert slot == rows.len() && kind == .Item
+            rows.push(index)
+        })
+    assert seen == [498, 499]
+    assert deskui.panel_window(1, 19.0, 20.0, 1).count == 0
+    assert deskui.panel_window(0, 20.0, 20.0, 1).start == 0
+    assert deskui.panel_start(500, 2, 100, .Some(20)) == 20
+    assert deskui.panel_start(500, 2, 100, .Some(101)) == 100
+    assert deskui.panel_start(500, 2, 100, .Some(500)) == 100
+}
+
+test "panel list clips both sides of groups without rebasing item indices" {
+    let window = deskui.grouped_panel_window(4, 60.0, 20.0, 1, .None, |i| i == 0 || i == 2)
+    assert window.start == 1 && window.count == 3 && window.total == 6
+    assert deskui.panel_span(3, |i| i == 0 || i == 2) == 5
+    let seen = Vec.new<u64>()
+    deskui.visit_panel_rows(mut seen, window, 4, |i| i == 0 || i == 2,
+        |mut rows, index, kind, slot| {
+            assert slot == rows.len() && (kind == .Heading) == (slot == 2)
+            rows.push(index)
+        })
+    assert seen == [0, 1, 2]
+    let tail = deskui.grouped_panel_window(4, 20.0, 20.0, 0, .Some(2), |i| i == 0 || i == 2)
+    assert tail.start == 4 && tail.count == 1
+}

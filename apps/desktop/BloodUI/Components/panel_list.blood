@@ -1,0 +1,39 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum PanelListBody { Empty, Choices, Hint, Rows }
+
+priv struct PanelListView {
+    notice: str = ""
+    notice_rect: Box
+    rect: Box
+    body: PanelListBody = .Empty
+    hint: str = ""
+}
+
+// An inline notice can coexist with content. It suppresses all empty-state fallbacks.
+priv fn panel_list_view(r: Box, move notice: str, height: f64, has_rows: bool, has_choices: bool, move hint: str) -> PanelListView {
+    let notice_rect = area(r.x + PANEL_TEXT_X, r.y, r.w - 2.0 * PANEL_TEXT_X, height)
+    if r.h < height { return PanelListView { rect: r, notice_rect } }
+    let rect = area(r.x, r.y + height, r.w, r.h - height)
+    let body: PanelListBody = if rect.h <= 0.0 { .Empty }
+        else if has_rows { .Rows }
+        else if !notice.is_empty() { .Empty }
+        else if has_choices { .Choices }
+        else if !hint.is_empty() { .Hint }
+        else { .Empty }
+    PanelListView { notice, notice_rect, rect, body, hint }
+}
+
+priv fn draw_panel_list(mut f: ShellFrame, s: Shell, list: PanelListView, tool: CommandArg,
+                        rows: |mut ShellFrame, Box| -> ()) {
+    if !list.notice.is_empty() {
+        caption(mut f, list.notice_rect, list.notice, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_NOTE, false, false)
+    }
+    match list.body {
+        .Empty => {}
+        .Choices => panel_list(mut f, s, list.rect, shell_choices(s), sidebar_tool(tool))
+        .Hint => side_hint(mut f, list.rect, list.hint)
+        .Rows => rows(mut f, list.rect)
+    }
+}
