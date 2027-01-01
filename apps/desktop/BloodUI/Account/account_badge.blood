@@ -8,6 +8,7 @@ priv fn account_badge_key(api: AccountAPI) -> str {
 priv fn badge_details(api: AccountAPI, profile: AccountProfile, saved: str) -> AccountBadge {
     if api.user.is_empty() || api.user != profile.user { return AccountBadge {} }
     let name = account_clean(saved)
+    if name.is_empty() && api.local { name = "나" }
     if name.is_empty() && api.google is .Some(google) && google.name is .Some(value) { name = account_clean(value) }
     if name.is_empty() {
         let email = profile.email

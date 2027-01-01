@@ -15,6 +15,7 @@ priv fn command_option(op: CommandOp, raw: u64) -> CommandArg {
         }
         .Search => optional_flag(raw, .KeepSearchScope)
         .OrganizationFilter | .OrganizationMore | .OrganizationResume | .OrganizationConfirm | .RenameOrganization | .WizardInvite |
+        .CopyDirectoryEmail | .DirectoryEmailCopied |
         .NavigateBack | .NavigateForward |
         .Updates | .OrganizationMenu | .ChooseOrganization | .SwitchOrganization |
         .Find | .FindNext | .ReplaceInDocument | .ToggleDocumentReplace | .FocusDocumentFind |

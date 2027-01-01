@@ -166,7 +166,7 @@ test "an agent creation handle requires its own visible admin heading and cannot
     assert directory_agent_target(s, .Value(77)).is_none()
 }
 
-test "read-only and interactive organization subjects align and only the whole menu row has hover" {
+test "member subjects align and only the trailing button has hover and accessibility focus" {
     provide { GlyphMeasure } {
         let s = shell_fixture()
         let data = OrganizationResult {}
@@ -187,7 +187,15 @@ test "read-only and interactive organization subjects align and only the whole m
             for i in 0..s.organizations.len() { measure_directory_row(mut s.organizations[i], width) }
             let f = directory_frame(s, width)
             let row = tree_row(f, .OrganizationMore, 4)
-            assert row.h == 40.0 && row.x == 8.0 && row.w == width - 16.0
+            assert row.h == PANEL_BUTTON_SIZE && row.w == PANEL_BUTTON_SIZE
+            assert row.x == width - PANEL_INSET - PANEL_BUTTON_SIZE
+            let named = false
+            for p in f.parts {
+                if p.op == .OrganizationMore && p.a == .Value(4) {
+                    named = p.label.contains(email) && p.label.contains("8d23bc") && p.w == PANEL_BUTTON_SIZE
+                }
+            }
+            assert named
             let x = if width == 180.0 { 56.0 } else { 76.0 }
             let count = 0u64
             for d in f.draws {
@@ -198,17 +206,20 @@ test "read-only and interactive organization subjects align and only the whole m
             }
             assert count == 3
             assert raw_hit_at(f.hits, x, row.y - 16.0).is_none()
-            for y in [row.y + 1.0, row.y + row.h - 1.0] {
-                s.pointer = ControlPointer { x, y }
-                let hovered = directory_frame(s, width)
-                let assert .Some(hit) = shell_hit(hovered, x, y)
-                assert hit.op == .OrganizationMore && hit.a == .Value(4)
-                let filled = false
-                for d in hovered.draws {
-                    if d.color == HOVER && d.rect.y == row.y && d.rect.h == row.h && d.rect.w == row.w { filled = true }
-                }
-                assert filled
+            let y = row.y + 6.0
+            s.pointer = ControlPointer { x, y }
+            let body = directory_frame(s, width)
+            assert shell_hit(body, x, y).is_none()
+            for d in body.draws { assert d.color != HOVER || d.rect.y > y || d.rect.y + d.rect.h <= y }
+            s.pointer = ControlPointer { x: row.x + 6.0, y }
+            let hovered = directory_frame(s, width)
+            let assert .Some(hit) = shell_hit(hovered, row.x + 6.0, y)
+            assert hit.op == .OrganizationMore && hit.a == .Value(4)
+            let filled = false
+            for d in hovered.draws {
+                if d.color == BROWSE_PICK && d.rect.y == row.y + 1.0 && d.rect.w == row.w - 2.0 { filled = true }
             }
+            assert filled
         }
     }
 }

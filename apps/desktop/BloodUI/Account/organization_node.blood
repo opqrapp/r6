@@ -18,6 +18,10 @@ priv struct OrganizationNode {
     role: OrganizationRole = .Personal
     suffix: str = ""
     agentID: str = ""
+    @std.Json(omit_empty)
+    requestID: str = ""
+    accountKey: str = ""
+    personalEmail: str = ""
     kind: OrganizationNodeKind = .Root
     count: u64 = 0
     managedSpaces: bool = false
@@ -61,5 +65,17 @@ priv fn directory_row(mut result: OrganizationResult, node: OrganizationNode, ki
 priv fn directory_children(mut result: OrganizationResult, start: u64, node: OrganizationNode, kind: OrganizationNodeKind) {
     let item = node.clone()
     item.kind = kind
-    for index in start..result.rows.len() { result.rows[index].organization = .Some(item.clone()) }
+    for index in start..result.rows.len() {
+        let child = item.clone()
+        // Incoming requests have no organization root. Bind both decisions to the same request.
+        if (kind == .Invitation || kind == .Transfer) && result.rows[index].a is .Value(key) &&
+           key != 0 && key <= result.actions.len() {
+            let action: view OrganizationAction = result.actions[key - 1]
+            if action.invitation is .Some(invite) { child.requestID = invite.id.clone() }
+            if action.offer is .Some(offer) {
+                child.requestID = "${offer.organizationID}/${offer.workspaceID}/${offer.revision}"
+            }
+        }
+        result.rows[index].organization = .Some(move child)
+    }
 }

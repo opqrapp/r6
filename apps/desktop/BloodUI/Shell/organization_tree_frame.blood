@@ -60,7 +60,9 @@ priv fn directory_heading(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: B
     let button = area(end, r.y + (r.h - PANEL_BUTTON_SIZE) * 0.5, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
     let action = if line.expanded { "접기" } else { "펼치기" }
     let note = if root { row.detail.clone() } else { "${node.count}" }
-    part(mut f, hit, "${row.title} · $note $action", BUTTON, selected, true)
+    let personal = root && node.role == .Personal
+    let title = if personal { directory_viewer_name(s, node) } else { row.title.clone() }
+    part(mut f, hit, "$title · $note $action", BUTTON, selected, true)
     if menu {
         let more = Hit { rect: button, op: .OrganizationMore, a: line.root }
         tree_action(mut f, more, "ellipsis", "${row.title} 더 보기", color, deskui.Icon.More.side().to_f64())
@@ -78,7 +80,7 @@ priv fn directory_heading(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: B
         fill_shell(mut f, tag, if admin { BROWSE_PICK } else { BROWSE_LINE }, 5.0)
         caption(mut f, tag, note, 10.0, if admin { BROWSE_SELECTED } else { BROWSE_NOTE }, false, true)
         end = tag.x - 4.0
-        if !node.suffix.is_empty() {
+        if !personal && !node.suffix.is_empty() {
             let w = std.f64.min(std.f64.max(36.0, end - x - 20.0), node.suffix.len().to_f64() * 7.0 + 6.0)
             end -= w
             let code = if w < node.suffix.len().to_f64() * 7.0 { transfer_label(node.suffix, w, 10.0) } else { node.suffix.clone() }
@@ -90,7 +92,7 @@ priv fn directory_heading(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: B
         end -= 4.0
     }
     let label = area(x, r.y, end - x, r.h)
-    let text = if root { node.name.clone() } else { row.title.clone() }
+    let text = if root && !personal { node.name.clone() } else { title.clone() }
     caption(mut f, label, transfer_label(text, label.w, 11.0), 11.0, color, selected, false)
 }
 
@@ -201,6 +203,12 @@ priv fn draw_directory(mut f: ShellFrame, s: Shell, r: Box) {
         let row: view PanelRow = s.organizations[slice.index]
         match line.kind {
             .Root | .Branch => directory_heading(mut f, s, line, rect)
+            .PersonalDetail => {
+                let inset = PANEL_INSET + (if rect.w >= 200.0 { 36.0 } else { 16.0 })
+                let box = area(rect.x + inset, rect.y, rect.w - inset - PANEL_INSET, rect.h)
+                caption(mut f, box, transfer_label(line.text, box.w, 11.0), 11.0, BROWSE_NOTE, false, false)
+                part(mut f, Hit { rect: box, op: .Idle }, line.text, LIST_ITEM, false, false)
+            }
             .Leaf => {
                 let inset = directory_leaf_inset(row, rect.w)
                 organization_form_row(mut f, row, slice, rect, inset)

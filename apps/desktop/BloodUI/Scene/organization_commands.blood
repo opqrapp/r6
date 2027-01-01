@@ -89,6 +89,7 @@ priv fn submit_organization_edit(mut app: Editor, confirm: bool, a: CommandArg) 
 priv fn directory_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg)
         -> Option<bool> needs { Store } {
     if op == .NewOrganization || op == .Wizard { return .Some(wizard_start(mut app, op, a, b)) }
+    if op == .CopyDirectoryEmail { return .Some(b == .None && copy_directory_email(mut app, a)) }
     if op == .WizardInvite { return .Some(false) }
     if op == .AddAgent { return agent_wizard_start(mut app, a, b) }
     if organization_field(app.shell.field) {

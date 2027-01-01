@@ -12,6 +12,10 @@ pub fn editor_action(h: u64, code: u64, a: u64, b: u64, c: u64, d: u64,
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
         let primary = native_event_arg(app.shell, op, a, arg)
         let event = Event { op, arg: primary, option, a, b, c, d, x, y }
+        if op == .DirectoryEmailCopied {
+            show_directory_notice(mut app, "이메일을 복사했습니다.")
+            return true
+        }
         if app.shell.gallery.active { return gallery_event(mut app, event, text) }
         // Inspect the presented state before normal dispatch can move focus or rebuild a menu.
         if op == .ClearEffect && (app.effect == .InspectUI || app.effect == .InspectPoint) {

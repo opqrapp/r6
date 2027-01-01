@@ -166,3 +166,11 @@ test "desktop navigation accepts only a single step from native commands" {
         }
     }
 }
+
+test "directory copying is local and its native receipt never accepts a row or an option" {
+    assert command_op(797) == .Some(.CopyDirectoryEmail) && !native_command(.CopyDirectoryEmail)
+    assert host_effect_code(.CopyDirectoryEmail) == command_code(.CopyDirectoryEmail)
+    assert command_op(798) == .Some(.DirectoryEmailCopied) && native_command(.DirectoryEmailCopied)
+    assert command_arg(.DirectoryEmailCopied, 0) == .None && command_option(.DirectoryEmailCopied, 0) == .None
+    assert command_arg(.DirectoryEmailCopied, 1) == .Invalid(1) && command_option(.DirectoryEmailCopied, 1) == .Invalid(1)
+}

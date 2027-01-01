@@ -1,0 +1,15 @@
+namespace outline
+
+priv fn show_directory_notice(mut app: Editor, text: str, neutral: bool = false) {
+    app.shell.orgTree.notice = text.clone()
+    app.shell.orgTree.noticeTime = app.motion.now
+    app.shell.orgTree.noticeNeutral = neutral
+}
+
+priv fn expire_directory_notice(mut app: Editor) -> bool {
+    if app.shell.orgTree.notice.is_empty() || slide_age(app.motion.now, app.shell.orgTree.noticeTime) < 2400.0 {
+        return false
+    }
+    app.shell.orgTree.notice = ""
+    true
+}

@@ -137,6 +137,10 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     draw_panes(mut f, shell, body, tabs)
     // Modal surfaces discard the background tracks before declaring their own.
     if modal { f.scrollbars.clear() }
+    else if !shell.orgTree.notice.is_empty() {
+        draw_window_toast(mut f, width, height, deskui.Toast { title: shell.orgTree.notice.clone(),
+                                                            tone: if shell.orgTree.noticeNeutral { .Info } else { .Success } })
+    }
     f.block_hover = false
     if shell.space_share.is_some() { draw_space_share(mut f, shell, width, height); return f }
     if shell.trash.popup != .None {

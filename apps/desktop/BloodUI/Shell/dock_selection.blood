@@ -288,6 +288,7 @@ priv fn forget_inbox(mut s: Shell) {
 // no row or the create button sends a stale key, and the focus stays put.
 priv fn forget_organization_rows(mut s: Shell) {
     forget_organization_edit(mut s)
+    s.orgTree.notice = ""
     if s.organizations.is_empty() { return }
     s.organizations = [PanelRow { title: "다시 읽기", op: .Refresh }]
     if s.sidebar == 4 { s.rows = s.organizations.clone() }

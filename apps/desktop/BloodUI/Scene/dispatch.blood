@@ -11,6 +11,7 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
         return .Some(changed)
     }
     let hide = e.op == .Poll && tick_scrollbars(mut app, e)
+    if e.op == .Poll && expire_directory_notice(mut app) { hide = true }
     if app.shell.file {
         if e.op == .Start { return .Some(true) }
         if e.op == .Poll { return .Some(hide) }

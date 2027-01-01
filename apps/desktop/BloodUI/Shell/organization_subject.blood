@@ -1,7 +1,19 @@
 namespace outline
 
-// Read-only and menu rows share the same text columns. Only menu rows have
-// an action, an ellipsis and an interactive background.
+priv fn directory_account_matches(s: Shell, node: OrganizationNode) -> bool {
+    node.accountKey.is_empty() || node.accountKey == s.catalog.badge.key
+}
+
+priv fn directory_viewer_name(s: Shell, node: OrganizationNode) -> str {
+    if node.accountKey.is_empty() || !directory_account_matches(s, node) || s.catalog.badge.name.is_empty() { return "나" }
+    s.catalog.badge.name.clone()
+}
+
+priv fn member_copy_only(node: OrganizationNode, row: PanelRow, menu: DirectoryMenu) -> bool {
+    node.role == .Member && node.kind == .Member && menu.inviteID.is_empty() && menu.count == 1 &&
+    row.op == .Idle && (menu.viewer || !menu.email.is_empty())
+}
+
 priv fn directory_info(row: PanelRow) -> bool {
     let .Some(node) = row.organization else { return false }
     row.op == .Idle && (node.kind == .Member || node.kind == .Agent || node.kind == .Space)
@@ -54,7 +66,7 @@ priv fn directory_leaf_inset(row: PanelRow, width: f64) -> f64 {
 }
 
 priv fn measure_directory_row(mut row: PanelRow, width: f64) needs { GlyphMeasure } {
-    let menu = row.directoryMenu.is_some()
+    let menu = row.directoryMenu is .Some(item) && (!item.viewer || !item.email.is_empty())
     if !menu && !directory_info(row) {
         let inset = directory_leaf_inset(row, width)
         measure_panel_row(mut row, width - inset - 2.0 * PANEL_TEXT_X, .Some(.Organizations))
@@ -73,15 +85,21 @@ priv fn measure_directory_row(mut row: PanelRow, width: f64) needs { GlyphMeasur
 
 priv fn directory_subject(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: Box) {
     let row: view PanelRow = s.organizations[line.index]
+    let .Some(node) = row.organization else { return }
     let menu = line.kind == .Subject
     let box = area(r.x + PANEL_INSET, r.y, r.w - 2.0 * PANEL_INSET, r.h)
     let selected = menu && directory_highlight(s, line.root)
-    if menu { selection_surface(mut f, box, selected) }
+    if menu && node.kind != .Member { selection_surface(mut f, box, selected) }
     let x = r.x + directory_subject_x(r.w)
     let width = directory_subject_width(r.w, menu)
     let (title, detail) = directory_subject_text(row)
     let measured = row.content.width == width && row.content.lines.len() == 2
-    let name = if measured { row.content.lines[0].value.clone() } else { transfer_label(title, width, 11.0) }
+    let viewer = row.directoryMenu is .Some(item) && item.viewer
+    if viewer {
+        let display = directory_viewer_name(s, node)
+        title = if display == "나" { "나" } else { "$display (나)" }
+    }
+    let name = if measured && !viewer { row.content.lines[0].value.clone() } else { transfer_label(title, width, 11.0) }
     let label = title.clone()
     if detail.is_empty() {
         caption(mut f, area(x, r.y, width, r.h), name, 11.0, BROWSE_INK, false, false)
@@ -91,7 +109,12 @@ priv fn directory_subject(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: B
         caption(mut f, area(x, r.y + 20.0, width, 16.0), note, 10.0, BROWSE_NOTE, false, false)
         label.push(" · $detail")
     }
-    if menu {
+    if menu && node.kind == .Member {
+        let more = directory_subject_more(box)
+        let hit = Hit { rect: more, op: .OrganizationMore, a: line.root }
+        if selected { fill_shell(mut f, inset_box(more, 1.0), BROWSE_PICK, 5.0) }
+        tree_action(mut f, hit, "ellipsis", "$label 더 보기", BROWSE_INK, deskui.Icon.More.side().to_f64())
+    } else if menu {
         symbol(mut f, directory_subject_more(box), "ellipsis", deskui.Icon.More.side().to_f64(), BROWSE_INK)
         part(mut f, Hit { rect: box, op: .OrganizationMore, a: line.root }, "$label 더 보기", BUTTON, selected, true)
     } else {

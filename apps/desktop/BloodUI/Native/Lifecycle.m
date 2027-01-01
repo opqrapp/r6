@@ -331,10 +331,11 @@ static void reportLaunchIfRequested(uint64_t handle) {
         showEditorFonts(self, payload);
     } else if (effect == HGEffectLanguages) {
         showCodeLanguages(self, payload);
-    } else if (effect == HGEffectCopyCode || effect == HGEffectCopyLink) {
+    } else if (effect == HGEffectCopyCode || effect == HGEffectCopyLink || effect == HGEffectCopyDirectoryEmail) {
         NSPasteboard *board = NSPasteboard.generalPasteboard;
         [board clearContents];
         if (![board setString:payload forType:NSPasteboardTypeString]) NSBeep();
+        else if (effect == HGEffectCopyDirectoryEmail) [self send:(HGEvent){.op = HGDirectoryEmailCopied} text:nil];
     } else if (effect == HGEffectAgentToken || effect == HGEffectPublicationPassword) {
         uint64_t target = payload.longLongValue;
         NSSecureTextField *token = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(0, 0, 300, 26)];

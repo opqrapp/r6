@@ -34,7 +34,7 @@ priv fn directory_members(mut result: OrganizationResult, api: AccountAPI, group
             .Err(issue) => directory_failure(mut result, node, .Member, issue)?
         }
     }
-    roster_rows(mut result, members, sent, group, profile)
+    roster_rows(mut result, members, sent, group, profile, api.local)
     directory_children(mut result, start, node, .Member)
 }
 
@@ -69,6 +69,8 @@ priv fn directory_spaces(mut result: OrganizationResult, node: OrganizationNode,
 priv fn directory_group(mut result: OrganizationResult, key: u64, api: AccountAPI,
                         profile: AccountProfile, group: AccountOrganization) needs { HTTP, Workers } fails { Issue } {
     let node = directory_root(profile, group)
+    node.accountKey = account_badge_key(api)
+    if node.role == .Personal && !api.local { node.personalEmail = directory_email(profile.email) }
     let name = organization_title(profile, group)
     let detail = match node.role {
         .Personal => "개인"

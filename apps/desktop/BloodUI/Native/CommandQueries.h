@@ -111,6 +111,7 @@ typedef NS_ENUM(uint64_t, HGHostEffect) {
     HGEffectAgentToken = HGAgentToken,
     HGEffectPublicationPassword = HGPublicationPassword,
     HGEffectCopyLink = HGCopyPublicationLink,
+    HGEffectCopyDirectoryEmail = HGCopyDirectoryEmail,
     HGEffectRestartServer = HGSwitchServer,
     HGEffectSidebarMenu = HGFindOption,
     HGEffectCutFiles = HGCutFiles,

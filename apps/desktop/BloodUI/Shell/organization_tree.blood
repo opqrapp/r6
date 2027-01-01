@@ -3,7 +3,7 @@ namespace outline
 // Keep source indices intact. A filtered row must still invoke its own service
 // action and the disclosure must point to the root, not to the visible index.
 @derive(Copy, Eq)
-priv enum DirectoryLineKind { Root, Branch, Leaf, Info, Subject, InvitationsResume, Hint, Warning, Close, Input, Draft, Error }
+priv enum DirectoryLineKind { Root, PersonalDetail, Branch, Leaf, Info, Subject, InvitationsResume, Hint, Warning, Close, Input, Draft, Error }
 
 priv struct DirectoryLine {
     kind: DirectoryLineKind
@@ -130,7 +130,7 @@ priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
                 root = i + 1
                 id = node.id.clone()
                 admin = node.role == .Admin && !id.is_empty()
-                visible = directory_matches(s.orgTree.filter, node.role)
+                visible = directory_matches(s.orgTree.filter, node.role) && directory_account_matches(s, node)
                 expanded = visible && s.orgTree.expanded.contains(id)
                 children = false
                 if !visible { continue }
@@ -139,9 +139,12 @@ priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
                 if expanded && node.role == .Admin && s.orgTree.savedInvites.contains(id) {
                     lines.push(DirectoryLine { kind: .InvitationsResume, index: i, root: value_arg(root) })
                 }
-                if expanded && (node.role == .Guest || node.role == .Personal) {
-                    let text = if node.role == .Guest { "직접 공유받은 항목만 표시" } else { "개인 조직 · 변경 및 삭제 불가" }
-                    lines.push(DirectoryLine { kind: .Hint, index: i, text })
+                if expanded && node.role == .Personal {
+                    let text = if node.personalEmail.is_empty() { "로컬 계정" } else { node.personalEmail.clone() }
+                    lines.push(DirectoryLine { kind: .PersonalDetail, index: i, text, height: 22.0 })
+                }
+                if expanded && node.role == .Guest {
+                    lines.push(DirectoryLine { kind: .Hint, index: i, text: "직접 공유받은 항목만 표시" })
                 }
             }
             .Members | .Agents | .Spaces | .Invitations | .Transfers => {
@@ -170,8 +173,10 @@ priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
                 if row.directoryMenu is .Some(menu) {
                     if menu.count == 0 || menu.count > s.organizations.len() - i { continue }
                     next = i + menu.count
-                    if node.role != .Admin { continue }
-                    lines.push(DirectoryLine { kind: .Subject, index: i, root: value_arg(i + 1), height: if menu.detail.is_empty() { height } else { 40.0 } })
+                    if !directory_account_matches(s, node) { continue }
+                    if node.role != .Admin && !member_copy_only(node, row, menu) { continue }
+                    let kind = if menu.viewer && menu.email.is_empty() { DirectoryLineKind.Info } else { DirectoryLineKind.Subject }
+                    lines.push(DirectoryLine { kind, index: i, root: value_arg(i + 1), height: if menu.detail.is_empty() { height } else { 40.0 } })
                 } else if directory_info(row) {
                     lines.push(DirectoryLine { kind: .Info, index: i, height: if row.detail.is_empty() { height } else { 40.0 } })
                 } else { lines.push(DirectoryLine { kind: .Leaf, index: i }) }
