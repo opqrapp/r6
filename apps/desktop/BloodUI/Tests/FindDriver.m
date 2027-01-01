@@ -39,18 +39,18 @@ static void waitForFind(uint64_t app) {
         CHECK(!hg_action(app,HGPoll,0,0,0,ticket+1,0,0,NULL,0));
         (void)hg_action(app,HGPoll,0,0,0,ticket,0,0,NULL,0);
     }];
-    while ((!GET(HGFindResultCount) || !GET(HGFindPreviewDocument)) && deadline.timeIntervalSinceNow > 0) {
+    while ((!GET(HGFindResultCount) || !GET(HGSearchResultDocument)) && deadline.timeIntervalSinceNow > 0) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         CHECK(hg_render(app,1));
     }
     [center removeObserver:observer];
-    CHECK(GET(HGFindResultCount) && GET(HGFindPreviewDocument) && GET(HGField) == HGSearch);
+    CHECK(GET(HGFindResultCount) && GET(HGSearchResultDocument) && GET(HGField) == HGSearch);
 }
 
 void test_find_events(uint64_t app, uint64_t first) {
     CHECK(r6_test_find_account_draft());
     KEY(HGFind,HGNoArgument);
-    CHECK(GET(HGField) == HGFind && !GET(HGFindPreviewDocument));
+    CHECK(GET(HGField) == HGFind && !GET(HGSearchResultDocument));
     SEND(HGMark,1,0,"번");
     KEY(HGNewline,HGPlainReturn);
     CHECK(GET(HGField) == HGFind && [readKey(HGTextBody) isEqualToString:@"번"]);
@@ -91,24 +91,27 @@ void test_find_events(uint64_t app, uint64_t first) {
     // Switching to local find hides the preview without borrowing its term.
     KEY(HGFind,HGNoArgument);
     INPUT("한글");
-    CHECK(GET(HGField) == HGFind && !GET(HGFindPreviewDocument) && [readKey(HGTextBody) isEqualToString:@"한글"]);
+    CHECK(GET(HGField) == HGFind && !GET(HGSearchResultDocument) && [readKey(HGTextBody) isEqualToString:@"한글"]);
     KEY(HGSearch,HGNoArgument);
     CHECK(GET(HGField) == HGSearch && [readKey(HGTextBody) isEqualToString:@"번째"]);
-    KEY(HGFindOption,HGFindCurrentDocument);
+    CHECK(!GET(HGSearchResultDocument) && GET(HGCurrentTab) == editedTab);
+    KEY(HGNextChoice,HGNoArgument);
     waitForFind(app);
     CHECK(clearX > 0 && clearY > 0);
     CHECK(hg_action(app,HGMouseDown,1,0,0,0,clearX,clearY,NULL,0));
     CHECK(hg_action(app,HGMouseUp,1,0,0,0,clearX-50,clearY,NULL,0));
-    CHECK([readKey(HGTextBody) isEqualToString:@"번째"] && GET(HGFindPreviewDocument));
+    CHECK([readKey(HGTextBody) isEqualToString:@"번째"] && GET(HGSearchResultDocument));
     CHECK(hg_action(app,HGMouseDown,1,0,0,0,clearX,clearY,NULL,0));
     CHECK(hg_action(app,HGMouseUp,1,0,0,0,clearX,clearY,NULL,0));
-    CHECK(hg_render(app,1) && !GET(HGFindPreviewDocument) && !clearX && GET(HGField) == HGSearch && !readKey(HGTextBody).length);
+    CHECK(hg_render(app,1) && !GET(HGSearchResultDocument) && !clearX && GET(HGField) == HGSearch && !readKey(HGTextBody).length);
     INPUT("번째");
     waitForFind(app);
     SEND(HGKeyStroke,HGKeyCommand,0,"\r");
     CHECK(!GET(HGField) && GET(HGSelectionStart) == 5 && !GET(HGSelectionLength));
     SEND(HGSelect,5,2,"");
     KEY(HGSearch,HGNoArgument);
+    CHECK(!GET(HGSearchResultDocument) && GET(HGSelectionLength) == 2);
+    KEY(HGFindOption,HGFindAllSpaces);
     KEY(HGFindOption,HGFindCaseSensitive);
     KEY(HGFindOption,HGFindCaseSensitive);
     CHECK(GET(HGField) == HGSearch);
@@ -127,7 +130,7 @@ void test_find_events(uint64_t app, uint64_t first) {
     KEY(HGNextChoice,HGNoArgument);
     CHECK(GET(HGDocument) == first && GET(HGCurrentTab) == origin);
     KEY(HGCancel,HGNoArgument);
-    CHECK(hg_render(app,1) && !GET(HGFindPreviewDocument) && GET(HGCurrentTab) == origin && !GET(HGField));
+    CHECK(hg_render(app,1) && !GET(HGSearchResultDocument) && GET(HGCurrentTab) == origin && !GET(HGField));
     CHECK([readKey(HGTextSelection) isEqualToString:@"번째"]);
     KEY(HGSearch,HGNoArgument);
     KEY(HGPreviousChoice,HGNoArgument);

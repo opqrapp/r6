@@ -27,13 +27,14 @@ priv struct SearchPage {
 }
 
 priv struct SearchState {
-    peek: Option<FindPreview> = .None
+    target: Option<SearchTarget> = .None
+    current_title: bool = false
     confirmed: Option<ConfirmedSearch> = .None
     wheel: f64 = 0.0
     manual_scroll: bool = false
     return_tool: u64 = 0
     fetching: Option<u64> = .None
-    preview_slot: u64 = 0
+    requested_slot: u64 = 0
     next: Vec<str> = []
     previous_page: bool = false
     options: SearchOptions = SearchOptions {}
@@ -46,10 +47,14 @@ priv struct SearchState {
     invalid: bool = false
     ticket: u64 = 0
     pending: bool = false
+    activate_result: bool = false
+    queued_move: Option<CommandOp> = .None
+    stale: bool = false
     commit: bool = false
     history: bool = false
     history_active: bool = false
     selection: u64 = 0
+    origin: Option<FindOrigin> = .None
     notice: str = ""
 }
 
@@ -132,11 +137,26 @@ priv fn find_filters(q: SearchOptions) -> str {
     text
 }
 
-priv fn find_input_box(mut f: ShellFrame, s: Shell, box: Box, current: bool) {
+priv fn find_tools_height(s: Shell, width: f64) -> f64 {
+    if width >= 220.0 && !s.find.options.term.trim().is_empty() && find_count(s.find) > 0 { 0.0 } else { FIND_TOOL_HEIGHT }
+}
+
+priv fn find_input_box(mut f: ShellFrame, s: Shell, box: Box, current: bool, total: str) {
     let active = s.field == .Search
     let term = if active { s.query.clone() } else { s.find.options.term.clone() }
     let hit = Hit { rect: box, op: .Search, b: if current { .KeepSearchScope } else { .None } }
-    let (label, clear) = panel_search_input(mut f, hit, "검색어 입력", active, term.is_empty())
+    let reserve = if total.is_empty() { 0.0 } else {
+        // Leave space for the field icon, clear button and at least 64pt of editable text.
+        std.f64.min(box.w - 112.0, 2.0 * PANEL_BUTTON_SIZE + 8.0 + total.len().to_f64() * 7.0)
+    }
+    let (label, clear) = panel_search_input(mut f, hit, "검색어 입력", active, term.is_empty(), reserve)
+    if reserve > 0.0 {
+        let x = box.x + box.w - reserve
+        let right = box.x + box.w - 2.0 * PANEL_BUTTON_SIZE - 2.0
+        let count = area(x, box.y, right - x, box.h)
+        caption(mut f, count, total, PANEL_META_SIZE, if active_find_result(s) { BROWSE_TINT } else { BROWSE_NOTE }, true, true)
+        find_arrows(mut f, s, right, box.y + 2.0)
+    }
     if !active { caption(mut f, label, term, navigation_size(f.style), BROWSE_INK, false, false) }
     if term.is_empty() {
         let hint = if current { "현재 문서에서 찾기" } else { "제목과 본문 검색" }
@@ -146,22 +166,19 @@ priv fn find_input_box(mut f: ShellFrame, s: Shell, box: Box, current: bool) {
     }
 }
 
-priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
+priv fn find_toolbar(mut f: ShellFrame, s: Shell, right: f64, top: f64, inline: bool) -> f64 {
     let q: view SearchOptions = s.find.options
     let current = (q.flags & 1) != 0
-    let field = panel_input_box(r, y)
-    find_input_box(mut f, s, field, current)
-    let top = y + FIND_INPUT_HEIGHT
-    let x = r.x + PANEL_TEXT_X
-    let right = field.x + field.w
-    let scope = area(right - 3.0 * PANEL_BUTTON_SIZE, top, PANEL_BUTTON_SIZE, FIND_TOOL_HEIGHT)
-    let count = area(x, top, scope.x - x, FIND_TOOL_HEIGHT)
     let title = if current { "현재 문서" } else { "모든 공간" }
-    let total = document_search_count(s.find, if s.field == .Search { s.cursor } else { s.find.selection })
-    let summary = if total.is_empty() { title.clone() } else { "$title · $total" }
-    caption(mut f, count, summary, PANEL_META_SIZE, BROWSE_META, false, false)
-    let icon = if current { "doc.text" } else { "globe" }
-    panel_button(mut f, Hit { rect: scope, op: .FindOption, a: .SearchScope }, icon, "검색 범위, $title", 13.0)
+    let width = if inline { 60.0 } else { PANEL_BUTTON_SIZE }
+    let scope = area(right - 2.0 * PANEL_BUTTON_SIZE - width, top, width, FIND_TOOL_HEIGHT)
+    let hit = Hit { rect: scope, op: .FindOption, a: .SearchScope }
+    if inline {
+        caption(mut f, scope, title, PANEL_META_SIZE, BROWSE_NOTE, false, true)
+        part(mut f, hit, "검색 범위, $title", BUTTON, false, true)
+    } else {
+        panel_button(mut f, hit, if current { "doc.text" } else { "globe" }, "검색 범위, $title", 13.0)
+    }
     let pin = area(scope.x + scope.w, top, PANEL_BUTTON_SIZE, FIND_TOOL_HEIGHT)
     if q.term.trim().is_empty() {
         let symbol_name = if s.find.history { "xmark" } else { "clock" }
@@ -176,8 +193,28 @@ priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
     }
     let filters = area(pin.x + pin.w, top, PANEL_BUTTON_SIZE, FIND_TOOL_HEIGHT)
     panel_button(mut f, Hit { rect: filters, op: .FindOption, a: .SearchFilters }, "slider.horizontal.3", "검색 필터", 13.0)
+    scope.x
+}
+
+priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
+    let q: view SearchOptions = s.find.options
+    let current = (q.flags & 1) != 0
+    let field = panel_input_box(r, y)
+    let tools = find_tools_height(s, r.w)
+    let total = document_search_count(s.find, if s.field == .Search { s.cursor } else { s.find.selection })
+    find_input_box(mut f, s, field, current, if tools == 0.0 { total.clone() } else { "" })
+    let top = y + FIND_INPUT_HEIGHT
+    let x = r.x + PANEL_TEXT_X
+    let right = field.x + field.w
+    if tools > 0.0 {
+        let end = find_toolbar(mut f, s, right, top, false)
+        let title = if current { "현재 문서" } else { "모든 공간" }
+        let text = if total.is_empty() { title.clone() } else { total.clone() }
+        let ink = if !total.is_empty() && active_find_result(s) { BROWSE_TINT } else { BROWSE_NOTE }
+        caption(mut f, area(x, top, end - x, tools), text, PANEL_META_SIZE, ink, false, false)
+    }
     let summary = find_filters(q)
-    let next = top + FIND_TOOL_HEIGHT
+    let next = top + tools
     if summary.is_empty() { return next }
     let clear = area(x, next, right - x, FIND_TOOL_HEIGHT)
     caption(mut f, area(x, next, clear.w - PANEL_BUTTON_SIZE, clear.h), summary, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_TINT, false, false)

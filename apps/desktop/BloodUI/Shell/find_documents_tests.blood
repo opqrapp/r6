@@ -1,6 +1,6 @@
 namespace outline
 
-test "global search shows each matching excerpt alone and keeps its accessible source" {
+test "global search groups occurrences by document and keeps each accessible source" {
     let s = shell_fixture()
     let origin = current_tab(s)
     assert show_field(mut s, .Search, 0)
@@ -16,19 +16,20 @@ test "global search shows each matching excerpt alone and keeps its accessible s
     assert document_search_count(s.find) == "1 / 2"
     let frame = shell_frame(s, 1120.0, 744.0)
     let .Some(panel) = tool_rect(frame, 3) else { assert false; return }
-    let .Some(first) = shell_hit(frame, panel.x + 25.0, panel.y + 102.0) else { assert false; return }
-    assert first.op == .FindResult && first.a == .None && first.rect.h == PANEL_ROW_HEIGHT
-    assert first.rect.y == panel.y + PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
-    let .Some(second) = shell_hit(frame, panel.x + 25.0, first.rect.y + first.rect.h + 5.0) else { assert false; return }
-    assert second.op == .FindResult && second.a == .Value(1) && second.rect.y == first.rect.y + first.rect.h
+    let step = navigation_height(frame.style)
+    let top = panel.y + PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT
+    let assert .Some(first) = shell_hit(frame, panel.x + 25.0, top + step + 4.0)
+    assert first.op == .FindResult && first.a == .None && first.rect.h == step
+    assert first.rect.y == top + step
+    let assert .Some(second) = shell_hit(frame, panel.x + 25.0, first.rect.y + 2.0 * step + 5.0)
+    assert second.op == .FindResult && second.a == .Value(1) && second.rect.y == first.rect.y + 2.0 * step
     provide { GlyphMeasure } {
         prepare_find_rows(mut s.find, frame)
         assert s.find.rows[0].excerpt.marks.len() == 2 && s.find.rows[1].excerpt.marks.len() == 2
         let measured = shell_frame(s, 1120.0, 744.0)
         assert frame_draws(measured, "주말 산책 모임") && frame_draws(measured, "오늘 산책")
-        for d in measured.draws {
-            assert !d.text.contains("개인 ›") && d.text != "일지" && d.text != "토요일 아침"
-        }
+        assert frame_draws(measured, "개인 / 운동") && frame_draws(measured, "일지")
+        assert !frame_draws(measured, "토요일 아침")
         let described = for part in measured.parts {
             if part.op == .FindResult && part.a == .Value(1) { break part.label.contains("개인 › 운동") }
         } else { false }
@@ -69,7 +70,7 @@ test "search scroll and focus stay independent of the space tree" {
     assert tool_visible(s, 3)
     for i in 0..9 { s.find.rows.push(PanelRow { title: "결과", op: .FindResult, a: value_arg(i), b: .Value(7) }) }
     assert scroll_search(mut s, 4, true, 12)
-    assert search_start(s, 4) == 5 && s.cursor == 0 && s.collapsed == [1]
+    assert search_start(s, 4, find_display_count(s.find)) == 5 && s.cursor == 0 && s.collapsed == [1]
     blur_field(mut s)
     assert s.field == .Idle && s.sidebar == 3
     assert shell_command(mut s, .Sidebar, .Search, .HideTool)
@@ -103,14 +104,13 @@ test "small docks fit search controls and one result even with active filters an
     s.find.rows = [PanelRow { title: "오늘 산책", detail: "개인 › 운동", op: .FindResult, b: .Value(7) }]
     let frame = ShellFrame {}
     draw_sidebar(mut frame, s, panel, 3)
-    let global = for d in frame.draws { if d.text.starts_with("모든 공간") { break true } } else { false }
-    assert global
+    assert frame_draws(frame, "1 / 1")
     let .Some(field) = frame.field else { assert false; return }
     assert field.y >= panel.y + PANEL_HEADER_HEIGHT && field.w > 90.0
     let .Some(close) = shell_hit(frame, panel.x + panel.w - 18.0, panel.y + 16.0) else { assert false; return }
     assert close.op == .Sidebar && close.a == .Search && close.b == .HideTool
     let .Some(first) = shell_hit(frame, panel.x + PANEL_TEXT_X, panel.y + 146.0) else { assert false; return }
-    assert first.op == .FindResult && first.rect.h == PANEL_ROW_HEIGHT
+    assert first.op == .FindResult && first.rect.h == navigation_height(frame.style)
     assert frame_draws(frame, "오늘 산책") && !frame_draws(frame, "개인 › 운동")
     assert first.rect.y + first.rect.h <= panel.y + panel.h
 }
@@ -199,4 +199,49 @@ test "an access revision purges completed search excerpts without removing a wor
         assert app.shell.find.lost && !submit_field(mut app) && !app.shell.find.commit
         assert StoreScript.finish() == 0
     }
+}
+
+test "repeated matches share one heading and retain selection and scroll positions" {
+    let s = shell_fixture()
+    assert show_field(mut s, .Search, 0)
+    s.find.options.term = "예산"
+    s.query = "예산"
+    s.find.ticket = 7
+    for i in 0..3 {
+        let excerpt = FindExcerpt {
+            slot: if i < 2 { 1 } else { 3 }, heading: if i < 2 { "주간 회의" } else { "봄 워크숍" },
+            matches: [if i == 1 { 8u64 } else { 0u64 }, 2]
+        }
+        s.find.rows.push(PanelRow { title: "예산 검토 후 예산 확정", detail: "개인 › 회의",
+                                   excerpt, op: .FindResult, a: value_arg(i), b: .Value(7) })
+    }
+    assert find_count(s.find) == 3 && find_display_count(s.find) == 5
+    assert find_row_position(s.find, 1) == 2 && find_row_position(s.find, 2) == 4
+    let frame = shell_frame(s, 1120.0, 744.0)
+    let assert .Some(field) = frame.field
+    let first = tree_row(frame, .FindResult, 0)
+    let second = tree_row(frame, .FindResult, 1)
+    assert second.y == first.y + first.h
+    let headings = 0u64
+    let remembered = false
+    let gray = false
+    for d in frame.draws {
+        if d.text == "주간 회의" && d.face == caption_weight(frame.style, true) { headings += 1 }
+        if d.rect.y == first.y && d.color == BROWSE_HOVER { remembered = true }
+        if d.text == "1 / 3" && d.color == BROWSE_NOTE && d.rect.y < field.y + field.h { gray = true }
+    }
+    assert headings == 1 && remembered && gray
+    s.cursor = 1
+    s.find.fetching = .Some(1)
+    let selected = shell_frame(s, 1120.0, 744.0)
+    let stripe = for d in selected.draws {
+        if d.color == BROWSE_STRIPE && d.rect.y == second.y + 8.0 { break true }
+    } else { false }
+    let blue = for d in selected.draws { if d.text == "2 / 3" && d.color == BROWSE_TINT { break true } } else { false }
+    assert stripe && blue
+    assert scroll_search(mut s, 3, true, 10)
+    assert search_start(s, 3, 5) == 2 && s.cursor == 1
+    s.find.manual_scroll = false
+    s.cursor = 2
+    assert search_start(s, 2, 5) == 3
 }

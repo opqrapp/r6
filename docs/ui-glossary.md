@@ -21,7 +21,7 @@
 | 고정, 핀 | **임시 탭 유지**, **문서·가지 즐겨찾기**, **검색어 고정**, **공간 패널 위치 고정**, **변경할 수 없는 단축키**. |
 | 줌, 포커스 | **가지 집중**, **패널 확대**, **글자 크기**, **창 확대/축소**, **입력 초점** 중 어느 범위인지. |
 | 찾기, 검색 | **⌘K 검색 패널**, 그 안의 **현재 문서 필터**, **⌘F 문서 찾기 상자**, **⇧⌘P 명령 팔레트**, **단축키 검색**. |
-| 미리보기 | **탐색기 임시 탭**, **검색 결과 미리보기**, **끌고 있는 탭 축소판**, **첨부 미리보기**, **게시본 미리보기**. |
+| 미리보기 | **탐색기 임시 탭**, **끌고 있는 탭 축소판**, **첨부 미리보기**, **게시본 미리보기**. |
 | 닫기, 삭제 | **패널·탭 닫기**, **즐겨찾기에서 삭제**, **행 삭제**, **휴지통으로 이동**, **영구 삭제**. 원본에 미치는 영향이 다르다. |
 | 공유, 링크 | **공간 공유**, **문서 공유**, **닷빔 내부 링크**, **웹 게시**. 누구에게 어떤 내용이 열리는지 먼저 구별한다. |
 | 개인, 내 것 | **내 계정**, **개인 조직**, **개인 작업공간**, 잠금 표시가 있는 **나만의 문서**, **이 Mac의 사본**. |
@@ -162,8 +162,8 @@
 | **배경 탭 / 비선택 탭** | 같은 탭 줄에서 현재 선택되지 않은 탭 | 열려 있지만 그 패널의 본문으로 나오지 않는 탭. 비활성 패널에 보이는 선택 탭과 다르다. |
 | **임시 탭 / 탐색기 미리보기 탭** | 탐색기에서 한 번 눌러 새로 열린 교체 가능한 탭 | 본문을 바로 편집할 수 있다. 다른 문서를 둘러볼 때 같은 자리를 재사용할 수 있다. |
 | **일반 탭 / 유지된 탭** | 임시 상태가 풀린 탭 | 더블클릭이나 편집으로 탭을 남기는 것을 ‘탭 고정’이라고 한다. 즐겨찾기에 자동 등록되는 뜻은 없다. |
-| **검색 결과 미리보기** <!-- ui:SearchPreview --> | 검색 중 선택한 일치 위치를 강조한 문서 | 현재 창의 영구 탭을 재사용하고 나머지는 임시 탭 하나에서 보여 준다. 편집을 시작하기 전까지 원래 탭의 선택과 내용을 보존한다. |
-| **탭 축소판** | 탭을 창 밖으로 끌 때 보이는 작은 화면 | 드래그 중 따라오는 표시. 탐색기 임시 탭과 검색 결과 미리보기와 구별한다. |
+| **검색 위치 강조** | 편집기 본문에 표시하는 검색어 일치 범위 | 현재 창의 영구 탭을 재사용하고 나머지는 임시 탭 하나에서 보여 준다. 편집을 시작하기 전까지 원래 탭의 선택과 내용을 보존한다. |
+| **탭 축소판** | 탭을 창 밖으로 끌 때 보이는 작은 화면 | 드래그 중 따라오는 표시. 임시 탭과 구별한다. |
 | **탭 닫기 버튼** <!-- ui:TabClose --> | 탭 제목 옆 × | 탭 하나를 닫는다. `패널 닫기`와 `윈도우 닫기`는 더 큰 범위의 명령이다. |
 | **새 탭 메뉴** <!-- ui:NewTab --> | `새 탭…` | 열 문서를 고른다. 조건에 따라 새 문서 만들기도 표시한다. |
 | **탭 및 패널 목록** | `탭 및 패널 목록…` | 패널별로 이미 열린 탭을 보여 준다. 새 문서를 고르는 새 탭 메뉴와 다르다. |
@@ -275,7 +275,7 @@
 | **검색어 입력칸** <!-- ui:SearchField --> | `제목과 본문 검색` 또는 `현재 문서에서 찾기` | 옆 ×로 검색어를 비운다. 패널 제목줄의 ×는 패널 자체를 닫는다. |
 | **검색 필터 / 유형** | `모든 유형`, `본문`, `댓글`, `첨부` | 찾을 내용 종류를 제한한다. 검색어를 해석하는 일치 조건과 구분한다. |
 | **검색 옵션 / 일치 조건** | `대소문자 구분`·`단어 단위 일치`·`정규식` | Aa, 단어, 정규식 등의 표시로 남는다. 일반 검색에서는 한글 초성도 쓸 수 있다. |
-| **검색 결과 행 / 발췌** | 일치한 위치 한 곳과 그 주변 글 | 일치한 구절만 한 줄씩 표시한다. 같은 문장에서 두 번 일치하면 두 행으로 표시한다. |
+| **검색 결과 행 / 발췌** | 일치한 위치 한 곳과 그 주변 글 | 모든 공간 검색은 문서 이름과 경로 아래에 구절을 들여쓴다. 같은 문장에서 두 번 일치하면 두 행으로 표시한다. |
 | **이전 결과 / 다음 결과** | 검색 패널 제목줄의 화살표 | ↑·↓ 또는 ⇧Return·Return으로도 이동한다. 클릭하면 해당 위치를 미리 보고 더블클릭이나 ⌘Return으로 편집을 시작한다. |
 | **검색 기록** | 검색어가 없을 때 보이는 시계 버튼 | 고정한 검색과 최근 검색을 연다. 기록을 닫으면 결과 영역이 다시 비어 있다. |
 | **고정한 검색 / 최근 검색** | 핀으로 남긴 조건 / 최근 입력한 조건 | 검색어와 범위·옵션을 다시 쓰기 위한 기록. 문서 즐겨찾기와 구분한다. |
@@ -291,7 +291,7 @@
 | **고정 / 미지정 / 두 단계** | 단축키 행의 상태 | 변경 불가 / 할당한 조합 없음 / 첫 조합 뒤 다음 키를 기다리는 규칙. |
 | **변경 취소 / 명령 기본값 복원 / 단축키 제거** | 단축키 조작 | 마지막 키 설정 변경 취소, 해당 명령의 사용자 규칙 초기화, 지정 조합 해제를 구별한다. |
 
-근거 파일  ·  [find_panel](../apps/desktop/BloodUI/Shell/find_panel.blood) · [find_documents](../apps/desktop/BloodUI/Shell/find_documents.blood) · [sidebar_menu](../apps/desktop/BloodUI/Shell/sidebar_menu.blood) · [document_find_frame](../apps/desktop/BloodUI/Shell/document_find_frame.blood) · [find_preview](../apps/desktop/BloodUI/Scene/find_preview.blood) · [document_find](../apps/desktop/BloodUI/Scene/document_find.blood) · [palette](../apps/desktop/BloodUI/Shell/palette.blood) · [command_list](../apps/desktop/BloodUI/Components/command_list.blood) · [shortcut_list](../apps/desktop/BloodUI/Shell/shortcut_list.blood) · [shortcut_editor](../apps/desktop/BloodUI/Shell/shortcut_editor.blood)
+근거 파일  ·  [find_panel](../apps/desktop/BloodUI/Shell/find_panel.blood) · [find_documents](../apps/desktop/BloodUI/Shell/find_documents.blood) · [sidebar_menu](../apps/desktop/BloodUI/Shell/sidebar_menu.blood) · [document_find_frame](../apps/desktop/BloodUI/Shell/document_find_frame.blood) · [find_view](../apps/desktop/BloodUI/Scene/find_view.blood) · [document_find](../apps/desktop/BloodUI/Scene/document_find.blood) · [palette](../apps/desktop/BloodUI/Shell/palette.blood) · [command_list](../apps/desktop/BloodUI/Components/command_list.blood) · [shortcut_list](../apps/desktop/BloodUI/Shell/shortcut_list.blood) · [shortcut_editor](../apps/desktop/BloodUI/Shell/shortcut_editor.blood)
 
 <a id="section-8"></a>
 

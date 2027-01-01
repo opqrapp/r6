@@ -21,7 +21,7 @@ priv fn panel_input_box(r: Box, y: f64) -> Box {
     area(r.x + PANEL_INSET, y + 2.0, r.w - 2.0 * PANEL_INSET, FIND_INPUT_HEIGHT - 4.0)
 }
 
-priv fn panel_search_input(mut f: ShellFrame, hit: Hit, name: str, active: bool, empty: bool) -> (Box, Box) {
+priv fn panel_search_input(mut f: ShellFrame, hit: Hit, name: str, active: bool, empty: bool, trailing: f64 = 0.0) -> (Box, Box) {
     let box = hit.rect
     if active && f.style == .Desk {
         fill_shell(mut f, inset_box(box, -2.0), BROWSE_PICK, 7.0)
@@ -29,7 +29,7 @@ priv fn panel_search_input(mut f: ShellFrame, hit: Hit, name: str, active: bool,
         fill_shell(mut f, inset_box(box, 1.0), BROWSE_PAPER, 4.0)
     } else { input_surface(mut f, control_plate(f.style, box), active) }
     search_symbol(mut f, box, area(box.x + 6.0, box.y, 16.0, box.h), 12.0, BROWSE_NOTE)
-    let reserve = if empty { 6.0 } else { PANEL_BUTTON_SIZE + 2.0 }
+    let reserve = trailing + if empty { 6.0 } else { PANEL_BUTTON_SIZE + 2.0 }
     let input = area(box.x + 22.0, box.y + 2.0, box.w - 22.0 - reserve, box.h - 4.0)
     let label = area(input.x + 5.0, input.y, input.w - 5.0, input.h)
     if active { f.field = .Some(input) }
