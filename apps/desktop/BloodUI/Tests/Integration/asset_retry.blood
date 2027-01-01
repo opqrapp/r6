@@ -1,0 +1,78 @@
+namespace outline
+
+priv extern service AssetRetryFixture {
+    fn attempts() -> u64 = "dp_test_asset_attempts"
+}
+
+priv fn check_asset_retry() needs { AssetRetryFixture, SQLite, RankEntropy, Workers, HTTP } fails { Issue } {
+    let db = test_sync_db()?
+    defer { assert sql_close(db) }
+    let server = "http://127.0.0.1:1/retry"
+    db_exec(db, "UPDATE sync_state SET server='$server'")?
+    let .Some(binding) = sync_binding(db)? else { fail sync_invalid() }
+    let key = fixture_worker()
+    worker_submit(key, 2, "{}")?
+    defer worker_cancel(key)
+    let api = AccountAPI { server, token: "transient" }
+    assert private_transfer(key, db, api, binding)? == .Separate
+    assert AssetRetryFixture.attempts() == 2
+    let bytes = std.bytes.of_str("abc")
+    let asset = SyncAsset { size: 3, hash: sha_hex(bytes), format: "application/octet-stream" }
+    let task = SyncTask { api: api.clone(), binding: binding.clone(), id: TEST_SYNC_ID, root: "" }
+    assert fetch_sync_asset(key, db, task, asset)? == [97u8, 98, 99]
+    assert AssetRetryFixture.attempts() == 2
+    let path = "private-tabs/$TEST_SYNC_ID/assets"
+    for op in [AssetOperation.Missing, .Upload] {
+        assert asset_request(key, db, api, binding, op, path, 4096, bytes)?.status == 200
+        assert AssetRetryFixture.attempts() == 2
+    }
+    api.token = "missing"
+    assert asset_request(key, db, api, binding, .Probe, path, 0, [])?.status == 404
+    assert AssetRetryFixture.attempts() == 2
+    assert private_transfer(key, db, api, binding)? == .Inline
+    assert AssetRetryFixture.attempts() == 2
+    api.token = "legacy"
+    assert private_transfer(key, db, api, binding)? == .Inline
+    assert AssetRetryFixture.attempts() == 1
+    api.token = "permanent"
+    assert (try asset_request(key, db, api, binding, .Upload, path, 4096, bytes)) is .Err(busy) && busy.code == 503
+    assert AssetRetryFixture.attempts() == 3
+    api.token = "denied"
+    assert (try asset_request(key, db, api, binding, .Download, path, 4096, [])) is .Err(denied) && denied.code == 403
+    assert AssetRetryFixture.attempts() == 1
+    api.token = "success"
+    assert asset_request(key, db, api, binding, .Download, path, 4096, [])?.status == 200
+    assert AssetRetryFixture.attempts() == 1
+    let expired = sync_request(api, binding, "GET", path, 4096)?
+    expired.deadline = 0.001
+    assert (try http_send(expired, [])) is .Err(timeout) && timeout.code == -1001
+    let stale = binding.clone()
+    stale.workspace = TEST_SYNC_ID
+    assert (try asset_request(key, db, api, stale, .Probe, path, 0, [])) is .Err(changed) && changed == sync_cancelled()
+    assert AssetRetryFixture.attempts() == 0
+    api.token = "cancel-$key"
+    assert (try private_transfer(key, db, api, binding)) is .Err(stopped) && stopped == sync_cancelled()
+    assert AssetRetryFixture.attempts() == 1
+    assert (try asset_request(key, db, api, binding, .Probe, path, 0, [])) is .Err(cancel) && cancel == sync_cancelled()
+    assert AssetRetryFixture.attempts() == 0
+}
+
+test "attachment retries only repeat unavailable responses and honor cancellation" {
+    provide { AssetRetryFixture, SQLite, RankEntropy, Workers, HTTP } {
+        if (try check_asset_retry()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "attachment retries preserve independent private download quota and resource budgets" {
+    let retries = AssetRetries {}
+    for op in [AssetOperation.Download, .Probe, .Upload, .Missing] {
+        assert asset_delay(mut retries, op, 429, 300.0) == 0
+    }
+    assert asset_delay(mut retries, .PrivateDownload, 429, 60.0) == 0
+    assert asset_delay(mut retries, .PrivateDownload, 503, 0.25) == 0
+    assert asset_delay(mut retries, .PrivateDownload, 503, 300.0) == 250
+    assert asset_delay(mut retries, .PrivateDownload, 429, 299.0) == 60000
+    assert asset_delay(mut retries, .PrivateDownload, 503, 238.0) == 1000
+    assert asset_delay(mut retries, .PrivateDownload, 503, 236.0) == 0
+    assert asset_delay(mut retries, .PrivateDownload, 429, 236.0) == 0
+}

@@ -3,6 +3,8 @@ namespace outline
 // HTTP runs on an isolated worker. Receive the result once so resizing
 // a buffer never repeats a non-idempotent operation on the server.
 priv shareable extern service HTTP {
+    fn remaining(deadline: f64) -> f64 = "dp_http_remaining"
+    fn resource_deadline() -> f64 = "dp_http_resource_deadline"
     fn send(metadata: [u8], body: [u8], mut info: [i64], mut mime: [u8]) -> u64 = "dp_http_send"
     fn read(handle: u64, mut bytes: [u8]) -> bool = "dp_http_read"
 }
@@ -18,6 +20,7 @@ priv struct HttpRequest {
     private_assets: bool = false
     max_bytes: u64 = 2097152
     timeout: u64 = 35
+    deadline: f64 = 0.0
     poll: bool = false
     content_type: str = "application/json"
 }

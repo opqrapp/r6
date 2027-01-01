@@ -1,0 +1,52 @@
+namespace outline
+
+// Only the read-only missing-hash query can repeat a POST.
+@derive(Eq, Copy)
+priv enum AssetOperation { Probe, Missing, Upload, Download, PrivateDownload }
+
+@derive(Copy)
+priv struct AssetRetries {
+    unavailable: u64 = 0
+    waited_for_quota: bool = false
+}
+
+// A large private tab can span several one-minute quotas. Keep its verified files
+// in memory while waiting for the current GET, independently of any 503 retries.
+priv fn asset_delay(mut retries: AssetRetries, operation: AssetOperation, status: i64, remaining: f64) -> u64 {
+    if status == 429 && operation == .PrivateDownload && !retries.waited_for_quota && remaining > 60.0 {
+        retries.waited_for_quota = true
+        return 60000
+    }
+    if status != 503 || retries.unavailable >= 2 { return 0 }
+    let delay = if retries.unavailable == 0 { 250u64 } else { 1000u64 }
+    if remaining <= delay.to_f64() / 1000.0 { return 0 }
+    retries.unavailable += 1
+    delay
+}
+
+priv fn asset_request(key: u64, db: u64, api: AccountAPI, binding: SyncBinding,
+                      operation: AssetOperation, path: str, maximum: u64, body: [u8])
+    -> HttpReply needs { Workers, SQLite, HTTP } fails { Issue } {
+    let method = match operation {
+        .Probe => "HEAD"
+        .Missing => "POST"
+        .Upload => "PUT"
+        .Download => "GET"
+        .PrivateDownload => "GET"
+    }
+    let request = sync_request(api, binding, method, path, maximum)?
+    if operation == .Upload { request.content_type = "application/octet-stream" }
+    request.deadline = HTTP.resource_deadline()
+    check_worker(key, db, binding)?
+    let reply = http_send(request, body)?
+    let retries = AssetRetries {}
+    loop {
+        let delay = asset_delay(mut retries, operation, reply.status, HTTP.remaining(request.deadline))
+        if delay == 0 { break }
+        if !worker_delay(key, delay) { fail sync_cancelled() }
+        check_worker(key, db, binding)?
+        reply = http_send(request, body)?
+    }
+    if operation != .Probe { check_sync_status(reply.status)? }
+    reply
+}

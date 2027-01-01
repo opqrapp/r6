@@ -84,7 +84,7 @@ priv fn receive_remote(key: u64, space: Workspace, task: SyncTask, event: SyncEv
             let row = db_one(db, "SELECT id FROM assets WHERE hash=?", [.Some(asset.hash.clone())])?
             files.ids.insert(asset.hash.clone(), row.string(0)?)
         } else {
-            let bytes = fetch_sync_asset(task.api, task.binding, asset)?
+            let bytes = fetch_sync_asset(key, db, task, asset)?
             let id = uuid()
             let path = asset_location(space, id)?
             file_write(path, bytes, false)?
@@ -104,7 +104,7 @@ priv fn send_queued(key: u64, space: Workspace, task: SyncTask, payload: str)
         let .Some(path) = sync_asset_path(space, asset)? else { fail missing_asset() }
         let bytes = file_read(path, SYNC_MAX_ASSET.to_u64())?
         check_worker(key, space.db, task.binding)?
-        upload_sync_asset(task.api, task.binding, asset, bytes)?
+        upload_sync_asset(key, space.db, task, asset, bytes)?
     }
     check_worker(key, space.db, task.binding)?
     sync_submit(task.api, task.binding, payload)?

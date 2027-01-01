@@ -131,7 +131,7 @@ priv fn private_send(peer: PrivatePeer, id: str, local: i64)
 priv fn private_push(key: u64, api: AccountAPI, space: Workspace, id: str, local: i64)
     -> PrivateVersion needs { Workers, Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
     let peer = private_peer(key, api, space)?
-    peer.transfer = private_transfer(api, peer.binding)?
+    peer.transfer = private_transfer(key, peer.primary, api, peer.binding)?
     let version = private_send(peer, id, local)?
     if version.local != local || version.remote <= 0 || private_revision(peer.store.db, id)? != .Some(local) {
         fail sync_conflict()
@@ -161,7 +161,7 @@ priv fn private_fetch(key: u64, api: AccountAPI, space: Workspace, id: str, revi
     let state = private_version(peer.store.db, id)?
     if private_closing(state) { fail sync_conflict() }
     if private_revision(peer.store.db, id)? is .Some(local) && (state.local != local || revision <= state.remote) { return }
-    peer.transfer = private_transfer(api, peer.binding)?
+    peer.transfer = private_transfer(key, peer.primary, api, peer.binding)?
     private_check(peer)?
     let _ = private_pull(peer, id, state)?
 }

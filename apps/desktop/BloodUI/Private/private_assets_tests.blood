@@ -28,6 +28,20 @@ priv fn check_private_manifest() needs { SQLite, Disk, RankEntropy } fails { Iss
     assert legacy.digest == sha_hex(std.bytes.of_str(full))
     let content = decode_private_content(std.bytes.of_str(manifest), 1, .Separate)?
     assert content.digest == sha_hex(std.bytes.of_str(manifest))
+    assert private_inline_fits(content)
+    let large = archive.clone()
+    large.files[0].asset.size = 48 << 20
+    let large_manifest = private_manifest(large)?
+    let remote = decode_private_content(std.bytes.of_str(large_manifest), 1, .Separate)?
+    assert !private_inline_fits(remote)
+    assert remote.size == large_manifest.len()
+    // The original and the manifest count once each. Both sizes have eight digits.
+    large.files[0].asset.size = (SYNC_MAX_BYTES - large_manifest.len()).to_i64()
+    let exact = private_manifest(large)?
+    assert (try decode_private_content(std.bytes.of_str(exact), 1, .Separate)).is_ok()
+    large.files[0].asset.size += 1
+    assert (try private_manifest(large)).is_err()
+    assert (try decode_private_content(std.bytes.of_str(std.json.encode(large)), 1, .Separate)).is_err()
     assert (try private_install(target, tab.id, content, PrivateVersion {})).is_err()
     assert private_revision(target.db, tab.id)?.is_none()
     content.archive.files[0].bytes = "QUJD"
