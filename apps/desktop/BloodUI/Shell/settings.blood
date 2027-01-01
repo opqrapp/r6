@@ -3,22 +3,22 @@ namespace outline
 priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
     let rows = [PanelRow { title: "화면", op: .Setting, a: .DisplaySection }]
     if !s.folded_settings.contains(30) {
-        rows.push(PanelRow { title: "야간 집필 테마", op: .Setting, a: .ToggleWriting })
-        rows.push(PanelRow { title: "편집기 이동 효과", op: .Setting, a: .ToggleMotion })
-        rows.push(PanelRow { title: "macOS 스크롤 막대", op: .Setting, a: .ToggleSystemScroll })
-        rows.push(PanelRow { title: "편집기 폰트", op: .ChooseFont, a: .FontSettings })
+        rows.push(PanelRow { title: "야간 집필 테마", detail: "moon", op: .Setting, a: .ToggleWriting })
+        rows.push(PanelRow { title: "편집기 이동 효과", detail: "square.motion", op: .Setting, a: .ToggleMotion })
+        rows.push(PanelRow { title: "macOS 스크롤 막대", detail: "window.scrollbar", op: .Setting, a: .ToggleSystemScroll })
+        rows.push(PanelRow { title: "편집기 폰트", detail: "textformat.abc", op: .ChooseFont, a: .FontSettings })
     }
     if s.catalog.synced {
         rows.push(PanelRow { title: "워크스페이스", op: .Setting, a: .WorkspaceSection })
         if !s.folded_settings.contains(31) {
-            rows.push(PanelRow { title: "동기화", op: .Setting, a: .SyncMenu })
+            rows.push(PanelRow { title: "동기화", detail: "arrows.sync", op: .Setting, a: .SyncMenu })
         }
     }
     rows.push(PanelRow { title: "앱", op: .Setting, a: .AppSection })
     if !s.folded_settings.contains(32) {
-        rows.push(PanelRow { title: "키보드 단축키", op: .Shortcuts })
-        rows.push(PanelRow { title: "입력 치환", op: .Setting, a: .EditReplacements })
-        rows.push(PanelRow { title: "업데이트 및 서버", op: .Updates })
+        rows.push(PanelRow { title: "키보드 단축키", detail: "keyboard", op: .Shortcuts })
+        rows.push(PanelRow { title: "입력 치환", detail: "text.replace", op: .Setting, a: .EditReplacements })
+        rows.push(PanelRow { title: "업데이트 및 서버", detail: "arrow.down.circle", op: .Updates })
     }
     rows
 }
@@ -55,6 +55,8 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
     }
     let (x, trailing) = setting_columns(r.w)
     let control = area(r.x + x, r.y, r.w - x - trailing, r.h)
+    let icon = area(control.x - 20.0, r.y, 14.0, r.h)
+    symbol(mut f, icon, row.detail, 14.0, if f.contrast { BROWSE_INK } else { BROWSE_NOTE })
     if state is .Some(checked) {
         if f.style == .Figma {
             let widget = ViewWidget.Switch { selected: checked, placement: .Trailing }

@@ -4,7 +4,8 @@
 
 [Hugeicons Stroke Rounded](https://hugeicons.com/) artwork from
 `@hugeicons/core-free-icons` 4.5.2 is rasterized as tintable masks.
-Dotbeam adapts the filled states from the free line drawings.
+Dotbeam adapts the filled states and adds motion lines, a scrollbar thumb,
+and a text replacement arrow to the free line drawings.
 To update the mapping, edit `Hugeicons.json` and run the following from this directory.
 
 ```sh

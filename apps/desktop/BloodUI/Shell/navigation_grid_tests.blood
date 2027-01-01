@@ -82,7 +82,7 @@ test "UI3 settings keep the 32 point row clickable and expose a focused switch a
     }
 }
 
-test "expanded settings reserve leading arrows for headings and trailing arrows for links" {
+test "settings icons share the row action and only links have trailing arrows" {
     let s = shell_fixture()
     s.catalog.synced = true
     s.theme.writing = true
@@ -99,20 +99,27 @@ test "expanded settings reserve leading arrows for headings and trailing arrows 
         assert p.enabled && p.x == 0.0 && p.w == 240.0
         assert action_at(f.parts, 1.0, p.y + 1.0) == .Some(i)
     }
+    let rows = settings_rows(s)
+    let icons = Vec.new<str>()
     let headings = Vec.new<u64>()
     let links = Vec.new<u64>()
     for d in f.draws {
         if d.symbol.is_empty() { continue }
         let assert .Some(i) = action_at(f.parts, d.rect.x, d.rect.y)
-        assert f.parts[i].role == BUTTON
         if d.symbol == "chevron.down" {
-            assert d.rect.x < 36.0
+            assert f.parts[i].role == BUTTON && d.rect.x < 36.0
             headings.push(i)
-        } else {
-            assert d.symbol == "chevron.right" && d.rect.x > 200.0
+        } else if d.symbol == "chevron.right" {
+            assert f.parts[i].role == BUTTON && d.rect.x > 200.0
             links.push(i)
+        } else {
+            assert d.symbol == rows[i].detail && !icons.contains(d.symbol)
+            assert d.rect.x == 24.0 && d.rect.w == 14.0 && d.rect.h == 14.0
+            assert d.control.is_none()
+            icons.push(d.symbol.clone())
         }
     }
+    assert icons.len() == 8
     assert headings == [0, 5, 7]
     assert links == [4, 6, 8, 9, 10]
 }
@@ -130,15 +137,24 @@ priv fn verify_setting_columns(s: Shell, width: f64, heading: f64, name: f64, ri
     let title = for d in f.draws { if d.text == "화면" { break d.rect.x } } else { -1.0 }
     let link = for d in f.draws { if d.text == "편집기 폰트" { break d.rect.x } } else { -1.0 }
     assert title == heading && link == name
+    for i in [3u64, 4] {
+        let x = for d in f.draws { if d.symbol == rows[i].detail { break d.rect.x } } else { -1.0 }
+        assert x + 14.0 + 6.0 == name
+    }
     let scene = ui.Scene.open<u64>(64, width.to_f32(), 100.0)
     let content = prepare_content(s, move f.draws, move f.parts)
     step_desktop(mut scene, mut content, s.pointer, width, 100.0, 0, .Instant)
-    let action = control_id(content.commands[0])
+    let choice = for i in 0..content.commands.len() {
+        let widget = content.commands[i].widget
+        if widget is .Switch || widget is .Check { break i }
+    } else { content.commands.len() }
+    assert choice < content.commands.len()
+    let action = control_id(content.commands[choice])
     let assert .Some(label) = scene.rect_of(action)
     let assert .Some(node) = scene.slab.shown.find(action)
     let pad = scene.slab.shown.style[node].pad
     assert label.x + pad.left == name.to_f32()
-    let slot = ui.key("dotbeam").child("widget").index(content.commands[0].view_key)
+    let slot = ui.key("dotbeam").child("widget").index(content.commands[choice].view_key)
     let track = if figma { slot.child("switch").child("overlay").child("track") }
                 else { slot.child("check").child("indicator").child("box") }
     let assert .Some(box) = scene.rect_of(track)

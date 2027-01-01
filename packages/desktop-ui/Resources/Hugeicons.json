@@ -17,6 +17,7 @@
   "arrow.up.right": "ArrowUpRight01Icon",
   "arrow.up.right.square": "ExternalLinkIcon",
   "arrow.uturn.backward": "Undo02Icon",
+  "arrows.sync": "RefreshCwIcon",
   "aspectratio": "AspectRatioIcon",
   "bell": "Notification03Icon",
   "bold": "TextBoldIcon",
@@ -205,6 +206,7 @@
   "square.and.arrow.down": "Download01Icon",
   "square.and.pencil": "Edit01Icon",
   "square.grid.2x2": "GridViewIcon",
+  "square.motion": "SquareIcon:motion",
   "square.stack": "SquareStackIcon",
   "square.stack.3d.up": "Layers02Icon",
   "square.stack.3d.up.fill": "Layers01Icon",
@@ -221,6 +223,7 @@
   "text.alignleft": "TextAlignLeftIcon",
   "text.magnifyingglass": "TextSearchIcon",
   "text.quote": "TextQuoteIcon",
+  "text.replace": "TextIcon:replace",
   "textformat": "TextIcon",
   "textformat.abc": "TextFontIcon",
   "textformat.size": "ALargeSmallIcon",
@@ -228,6 +231,7 @@
   "tray": "InboxIcon",
   "tray.fill": "InboxIcon:fill",
   "waveform": "AudioWave01Icon",
+  "window.scrollbar": "PanelTopIcon:scrollbar",
   "xmark": "Cancel01Icon",
   "xmark.circle.fill": "CancelCircleIcon:fill"
 }
