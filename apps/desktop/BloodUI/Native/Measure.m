@@ -35,6 +35,25 @@ NSString *HGFontName(NSString *family, uint64_t face) {
     return [name containsString:@"/"] ? nil : name;
 }
 
+CTFontDescriptorRef HGCreateItalicDescriptor(NSString *name) {
+    if (!name.length) return NULL;
+    NSFont *font = [NSFont fontWithName:name size:18];
+    if (!font) return NULL;
+    CTFontRef base = (__bridge CTFontRef)font;
+    CTFontDescriptorRef descriptor = CTFontCopyFontDescriptor(base);
+    if (!descriptor || (CTFontGetSymbolicTraits(base) & kCTFontItalicTrait) || CTFontGetSlantAngle(base) != 0) {
+        return descriptor;
+    }
+    // Match the preview tab shear without changing horizontal advances.
+    CGAffineTransform shear = CGAffineTransformMake(1, 0, 0.22, 1, 0, 0);
+    NSData *matrix = [NSData dataWithBytes:&shear length:sizeof(shear)];
+    CFDictionaryRef attributes = attribute(kCTFontMatrixAttribute, (__bridge CFDataRef)matrix);
+    CTFontDescriptorRef result = CTFontDescriptorCreateCopyWithAttributes(descriptor, attributes);
+    CFRelease(attributes);
+    CFRelease(descriptor);
+    return result;
+}
+
 static NSString *familyName(const uint8_t *bytes, size_t length) {
     if (!bytes || !length || length > 512 || memchr(bytes, 0, length)) return nil;
     return [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];

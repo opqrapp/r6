@@ -49,3 +49,45 @@ test "Command-0 restores actual size without changing the editor font family" {
     let .Some(expand) = shortcut_key(mut s, "0", 5) else { assert false; return }
     assert expand.op == .Fold && expand.a == .ExpandBranch
 }
+
+test "italic Hangul uses a slanted display face without changing fallback metrics or stored marks" {
+    provide { GlyphMeasure } {
+        let input = ready_input("한가A")
+        let selection = Span { start: 0, len: 4 }
+        assert select_input(mut input, selection)
+        let layout = empty_layout()
+        // The test process runs outside the app bundle. Force the Korean fallback path.
+        layout.hangul = true
+        layout_input(mut layout, input, 500.0, 18.0)
+        let end = caret_box(layout, 3).x
+        for enabled in [true, false] {
+            assert edit_command(mut input, .InlineStyle, .Italic, .None, "")
+            assert input.saved.selection.span == selection
+            layout_input(mut layout, input, 500.0, 18.0)
+            assert caret_box(layout, 3).x == end
+            let out = Vec.new<Draw>()
+            let strikes = Vec.new<Draw>()
+            draw_fragment(mut out, mut strikes, layout.lines[0], 500.0, 6.0, false, true)
+            let faces = Vec.new<u64>()
+            for item in out {
+                if item.editor { faces.push(item.face) }
+            }
+            if enabled {
+                assert faces == [HANGUL_ITALIC, 2]
+                let runs = input.saved.runs.lookup(1) ?? []
+                assert runs.len() == 1 && runs[0].marks == inline_bit(.Italic)
+            } else {
+                assert faces == [5, 0] && !input.saved.runs.contains(1)
+            }
+        }
+    }
+}
+
+test "italic fallback respects heading weights, bold and inline code" {
+    let italic = FALLBACK_FACE | inline_bit(.Italic)
+    assert draw_text_face(0, italic | inline_bit(.Bold)) == HANGUL_BOLD_ITALIC
+    assert draw_text_face(style_index(.Heading1), italic) == HANGUL_BOLD_ITALIC
+    assert draw_text_face(style_index(.Heading3), italic) == HANGUL_MEDIUM_ITALIC
+    assert draw_text_face(0, italic | inline_bit(.InlineCode)) == text_face(0, inline_bit(.InlineCode))
+    assert draw_text_face(CODE_STYLE, italic) == text_face(CODE_STYLE, 0)
+}

@@ -9,6 +9,7 @@
 #import <math.h>
 
 extern void clickPart(uint64_t handle, HGAction op, NSInteger arg);
+extern void testEditorItalicFonts(void);
 extern void test_formatted_paste(void);
 extern void testMarkdownCode(void);
 extern void testLocalLinks(void);
@@ -88,7 +89,9 @@ void hg_os_text(uint64_t canvas, double x, double y, double w, double size, uint
                 double opacity, bool body, bool center, uint64_t face, bool floating, bool previewItalic,
                 const uint8_t *data, size_t count) {
     (void)floating;
-    assert(canvas == 1 && isfinite(x + y + w + size) && rgb <= 0xffffff && (face < 16 || HGInterName(face)) && opacity >= 0 && opacity <= 1);
+    bool hangulItalic = face == HGHangulItalic || face == HGHangulMediumItalic || face == HGHangulBoldItalic;
+    assert(canvas == 1 && isfinite(x + y + w + size) && rgb <= 0xffffff && opacity >= 0 && opacity <= 1);
+    assert(face < 16 || HGInterName(face) || hangulItalic);
     if (previewItalic) assert(body && !center && size == 11 && (face == HGInterMedium || face == HGInterSemiBold));
     NSString *label = [[NSString alloc] initWithBytes:data length:count encoding:NSUTF8StringEncoding];
     assert(label);
@@ -548,6 +551,7 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
     KEY(HGStart,HGNoArgument);
     KEY(HGFocus,YES);
     uint64_t collection = test_control_events(app);
+    testEditorItalicFonts();
     test_formatted_paste();
     testMarkdownCode();
     testLocalLinks();

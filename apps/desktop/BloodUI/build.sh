@@ -34,7 +34,7 @@ else
     objects+=("$out/renderer.o")
     binary=.build/r6
     if [[ $mode != dev ]]; then
-        xcrun clang "${flags[@]}" -include "$ui/Metal/HGFontSmoothing.h" -c "$mac/metal_mac.m" -o "$out/renderer.o"
+        xcrun clang "${flags[@]}" -c "$ui/Metal/Renderer/HGRenderer.m" -o "$out/renderer.o"
     fi
     if [[ $mode == --demo ]]; then
         binary=${2:?missing demo executable path}
