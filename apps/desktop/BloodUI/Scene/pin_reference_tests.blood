@@ -1,0 +1,80 @@
+namespace outline
+
+test "pin refresh follows a committed reference even when opening the new page fails" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for (page, open_failed) in [(false, false), (true, false), (true, true)] {
+            let app = pin_save_fixture()
+            app.docs[1].input = ready_input("/page")
+            app.docs[1].input.saved.selection = Selection { span: Span { start: 0, len: 5 } }
+            app.shell.pins[0].title = "/page"
+            app.shell.pins[0].branch = 1
+            let op: StoreOp = if page { .NewPage } else { .InsertLink }
+            let query = std.json.encode(InsertRequest { start: 0, len: 5, value: "link" })
+            expect_store(op, 2, .Value(1), query)
+            reply_store("저장 실패", true)
+            assert !insert_reference(mut app, page, "link")
+            assert app.shell.pins[0].title == "/page" && StoreScript.finish() == 0
+            expect_store(op, 2, .Value(1), query)
+            let selected = if page { 4u64 } else { 2u64 }
+            let catalog = if page {
+                r#"{"workspace":"w","selected":4,"entries":[{"id":2,"parent":0,"kind":1,"name":"x"},{"id":4,"parent":0,"kind":1,"name":"y"}]}"#
+            } else {
+                r#"{"workspace":"w","selected":2,"entries":[{"id":2,"parent":0,"kind":1,"name":"x"}]}"#
+            }
+            let body = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"x"}]}"#
+            reply_store(std.json.encode(InsertResult { body: body.clone(), catalog, selected }))
+            expect_store(.AttachmentLabels, 2, .None, "")
+            expect_store(.ListPins, 2, .None, "")
+            reply_store(r#"[{"title":"링크","op":601,"a":2,"b":42,"branch":1}]"#)
+            if page {
+                expect_store(.OpenDocument, 4, .AllowSection, "")
+                if open_failed { reply_store("열기 실패", true) }
+                else {
+                    reply_store(body)
+                    expect_store(.AttachmentLabels, 4, .None, "")
+                    expect_store(.ListPins, 2, .None, "")
+                    reply_store(r#"[{"title":"링크","op":601,"a":2,"b":42,"branch":1}]"#)
+                }
+            }
+            assert insert_reference(mut app, page, "link") == !open_failed
+            assert app.shell.pins[0].title == "링크" && !dirty(app)
+            if open_failed { assert app.shell.message == "열기 실패" }
+            else { assert app.shell.catalog.selected == selected }
+            assert StoreScript.finish() == 0
+        }
+    }
+}
+
+test "pin refresh follows committed attachment captions and display names" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for caption in [true, false] {
+            let app = pin_save_fixture()
+            app.docs[1].input = ready_input("\u{e000}")
+            app.docs[1].tokens = [Token { scalar: 0xe000, name: "이전", kind: 3, target: 0, session: 7 }]
+            app.shell.pins[0].title = "이전"
+            app.shell.pins[0].branch = 1
+            app.attachment = .Some(AttachmentTarget { document: 2, session: 7, version: app.docs[1].input.version,
+                                                      row: 1, index: 0, start: 0, scalar: 0xe000 })
+            let name = if caption { "이전" } else { "바다" }
+            let description = if caption { "바다" } else { "" }
+            let value = std.json.encode(AttachmentFields { name: name.clone(), caption: description.clone(), width: "" })
+            let edit = AttachmentEdit { session: 7, start: 0, scalar: 0xe000, op: .ImageField, value: value.clone() }
+            expect_store(.EditAttachment, 2, .Value(1), std.json.encode(edit))
+            reply_store("저장 실패", true)
+            assert !commit_attachment(mut app, .ImageField, value)
+            assert app.shell.pins[0].title == "이전" && app.attachment.is_some() && StoreScript.finish() == 0
+            expect_store(.EditAttachment, 2, .Value(1), std.json.encode(edit))
+            reply_store("\u{e001}")
+            expect_store(.AttachmentLabels, 2, .None, "")
+            let labels: Vec<Token> = [Token { scalar: 0xe001, name, caption: description, kind: 3, target: 0, session: 7 }]
+            reply_store(std.json.encode(labels))
+            expect_store(.ListPins, 2, .None, "")
+            reply_store(r#"[{"title":"바다","op":601,"a":2,"b":42,"branch":1}]"#)
+            assert commit_attachment(mut app, .ImageField, value) && !dirty(app)
+            assert app.docs[1].tokens[0].scalar == 0xe001 && app.attachment.is_none()
+            assert app.shell.pins[0].title == "바다" && StoreScript.finish() == 0
+        }
+    }
+}

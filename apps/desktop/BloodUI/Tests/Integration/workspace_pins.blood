@@ -151,3 +151,53 @@ test "workspace pins survive redo but never follow a new row after undo with or 
         }
     }
 }
+
+test "pin refresh follows a parked selection through an automatic slide in 4097 rows" {
+    provide { Disk, SQLite, RankEntropy, Defaults, Workers, AuthHost, Helper, WorktreeFixture, GlyphMeasure, Store, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let b = Backend { next_id: 1 }
+        new_desktop_fixture(mut b)?
+        defer end_desktop_fixture(mut b)
+        let space = current_space(b)?
+        let rows = Vec.new<WorkspaceRow>()
+        for i in 0..4097 { rows.push(workspace_text("행 $i")) }
+        let doc = create_entry(space, "document", "일정", .None, rows, .None)?
+        let id = handle_for(mut b, space.key, doc.id)
+        assert backend_open_document(mut b, id, false, true)?.starts_with("section\n")
+        let first = slide_test(mut b, id, .SlideForward, false)?
+        let assert .Some(input) = document_input(first.body)
+        let _ = backend_pins(mut b, .ToggleBranchPin, id, 3)?
+        let app = empty_editor()
+        app.ready = true
+        app.writable = true
+        app.shell = new_shell(Catalog { workspace: "자료", selected: id, entries: [
+            Entry { id, parent: 0, kind: 1, name: "일정" }
+        ] })
+        app.docs.push(Buffer { id, input, section: true })
+        app.shell.pins = current_pins(mut b)?
+        reflow(mut app)
+        jump_to_row(mut app.docs[1].input, 3)
+        assert main_menu_state(app) & 64 != 0
+
+        // Scrolling evicts the pinned UUID and reuses its local number.
+        let guard = std.json.encode(SlideSelection { first: 2, last: 2, scroll: true })
+        let raw = backend_slide(mut b, id, .SlideForward, false, guard)?
+        let assert .Ok(next) = try std.json.decode<SlideReply>(raw)
+        assert next.parked && next.mapped[2] == 0
+        expect_store(.AttachmentLabels, id, .None, "")
+        expect_store(.ListPins, id, .None, "")
+        reply_store(backend_pins(mut b, .ListPins, id, 0)?)
+        assert install_slide(mut app, next, .SlideForward)
+        jump_to_row(mut app.docs[1].input, 3)
+        assert current_row(app) == 3 && main_menu_state(app) & 64 == 0
+
+        expect_store(.ResumeParked, id, .None, "")
+        reply_store(resume_edits(mut b, id, true)?)
+        expect_store(.AttachmentLabels, id, .None, "")
+        expect_store(.ListPins, id, .None, "")
+        reply_store(backend_pins(mut b, .ListPins, id, 0)?)
+        assert resume_history(mut app, true)
+        assert current_row(app) == 3 && main_menu_state(app) & 64 != 0
+        assert StoreScript.finish() == 0
+    }
+}
