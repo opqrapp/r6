@@ -10,21 +10,112 @@ priv fn branch_pins(mut app: Editor, op: StoreOp, pin: u64) -> bool needs { Stor
     return update_pins(mut app, op, app.shell.catalog.selected, row)
 }
 
-priv fn update_pins(mut app: Editor, op: StoreOp, target: u64, row: u64) -> bool needs { Store } {
+priv fn update_pins(mut app: Editor, op: StoreOp, target: u64, row: u64, quiet: bool = false) -> bool needs { Store } {
     let (ok, data) = request(op, target, .Value(row), "")
-    if !ok { app.shell.message = move data; return false }
+    if !ok {
+        if !quiet { app.shell.message = move data }
+        return false
+    }
     let .Ok(items) = try std.json.decode<Vec<PanelRow>>(data) else { return false }
     app.shell.favorites.clear()
     for item in items {
         if item.op == .OpenPin && arg_value(item.a) != 0 { app.shell.favorites.push(arg_value(item.a)) }
     }
     app.shell.pins = move items
+    let _ = app.deferred_pin_spaces.remove(bound_space(app.shell.catalog))
     if op == .ToggleBranchPin {
         focus_tool(mut app.shell, 2)
         app.shell.dock_offsets[2] = app.shell.pins.len()
     }
     if op != .ListPins { preferences(mut app, true) }
     true
+}
+
+priv fn save_affects_pins(pins: Vec<PanelRow>, write: PendingWrite) -> bool {
+    for pin in pins {
+        // A full save can restore a missing UUID. Reopening a document can
+        // renumber all its rows, so never filter a branch by its cached number.
+        if pin.op == .OpenBranchPin && pin.a == .None && write.text_index.is_none() { return true }
+        if pin.a != value_arg(write.id) { continue }
+        // The first row may also supply a linked document's title.
+        if pin.op == .OpenBranchPin || (write.text_index ?? 0) == 0 { return true }
+    }
+    false
+}
+
+// The window polling a receipt may not own the write. ListPins always
+// reads the bound workspace, so wait until the owner is bound again.
+priv fn refresh_saved_pins(mut app: Editor, write: PendingWrite) needs { Store } {
+    if write.space != bound_space(app.shell.catalog) {
+        for scope in app.scopes {
+            if scope.space == write.space && save_affects_pins(scope.pins, write) {
+                let _ = app.deferred_pin_spaces.insert(write.space)
+                break
+            }
+        }
+        return
+    }
+    if save_affects_pins(app.shell.pins, write) && owns_pin_document(app.shell.catalog, write.id) {
+        refresh_document_pins(mut app)
+    }
+}
+
+priv fn owns_pin_document(catalog: Catalog, id: u64) -> bool {
+    let .Some(i) = entry_index(catalog, id) else { return false }
+    let entry: view Entry = catalog.entries[i]
+    entry.kind == 1 && entry.parent != u64.MAX
+}
+
+priv fn buffer_affects_pins(catalog: Catalog, pins: Vec<PanelRow>, id: u64, reload: bool) -> bool {
+    if pins.is_empty() || !owns_pin_document(catalog, id) { return false }
+    for pin in pins {
+        // Sync can restore a missing UUID or move it from a closed document.
+        if pin.op == .OpenBranchPin { return true }
+        // A reloaded first row may have renamed its linked document.
+        if reload && pin.op == .OpenPin && pin.a == value_arg(id) { return true }
+    }
+    false
+}
+
+priv fn refresh_buffer_pins(mut app: Editor, id: u64, reload: bool = false) needs { Store } {
+    // The menu needs the new UUID-to-row mapping before the first edit.
+    if buffer_affects_pins(app.shell.catalog, app.shell.pins, id, reload) {
+        refresh_document_pins(mut app)
+        return
+    }
+    // A sync poll can reload another workspace's open document.
+    for scope in app.scopes {
+        if buffer_affects_pins(scope.catalog, scope.pins, id, reload) {
+            let _ = app.deferred_pin_spaces.insert(scope.space)
+            break
+        }
+    }
+}
+
+priv fn refresh_document_pins(mut app: Editor) needs { Store } {
+    if app.shell.file || app.unbound || no_workspace(app.shell.catalog) { return }
+    let _ = update_pins(mut app, .ListPins, app.shell.catalog.selected, 0, true)
+}
+
+// A paste can move several roots, including ancestors of pinned documents.
+// Copying returns fresh IDs, so no original path is affected.
+priv fn refresh_pin_paths(mut app: Editor, ids: Vec<u64>) needs { Store } {
+    if app.shell.pins.is_empty() { return }
+    let changed = Set.new<u64>()
+    for id in ids { let _ = changed.insert(id) }
+    let positions = source_positions(app.shell.catalog.entries)
+    let seen = Set.new<u64>()
+    let affected = false
+    for pin in app.shell.pins {
+        let id = arg_value(pin.a)
+        while id != 0 && seen.insert(id) {
+            if changed.contains(id) { affected = true; break }
+            let .Some(i) = positions.lookup(id) else { break }
+            id = app.shell.catalog.entries[i].parent
+        }
+        if affected { break }
+    }
+    if affected { let _ = update_pins(mut app, .ListPins, app.shell.catalog.selected, 0, true) }
 }
 
 priv fn open_branch_pin(mut app: Editor, key: u64) -> bool needs { Store } {

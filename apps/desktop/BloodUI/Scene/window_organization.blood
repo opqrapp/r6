@@ -145,6 +145,9 @@ priv fn bind_window(mut app: Editor) -> bool needs { Store } {
     app.unbound = !ok
     app.writable = ok && data == "1" && !no_workspace(app.shell.catalog) && tab_access_ready(app.shell)
     if ok && data == "2" { app.catalog_stale = true }
+    if ok && data != "2" && app.deferred_pin_spaces.contains(space) {
+        let _ = update_pins(mut app, .ListPins, selected, 0, true)
+    }
     if !ok && !data.is_empty() { app.shell.message = move data }
     ok
 }

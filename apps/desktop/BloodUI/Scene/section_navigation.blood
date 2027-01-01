@@ -32,6 +32,7 @@ priv fn navigate_section(mut app: Editor, op: CommandOp, target: u64) -> bool ne
             app.scroll = 0.0
         }
     } else { app.docs.push(move buffer) }
+    refresh_buffer_pins(mut app, id)
     let j = app.views.len()
     while j > 0 {
         j -= 1

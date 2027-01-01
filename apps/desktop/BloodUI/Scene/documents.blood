@@ -111,8 +111,7 @@ priv fn insert_reference(mut app: Editor, page: bool, value: str) -> bool needs 
     let place = Span { start: span.start + 1, len: 0 }
     if valid_page_span(next.base, place) { next.saved.selection = Selection { span: place } }
     record_snapshot(mut app.docs[i].input, move next.saved, move next.base)
-    app.docs[i].saved = app.docs[i].input.version
-    app.docs[i].tokens = document_tokens(source)
+    acknowledge_token_edit(mut app, i, source, row.index)
     apply_catalog(mut app, result.catalog, false, page)
 }
 

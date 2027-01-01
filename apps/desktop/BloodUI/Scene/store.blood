@@ -72,10 +72,10 @@ priv fn load_buffer(mut app: Editor, id: u64, reload: bool) -> bool needs { Stor
     }
     let (ok, data) = request(if reload { .ReloadDocument } else { .OpenDocument }, id, .AllowSection, "")
     if !ok { app.shell.message = move data; return false }
-    install_buffer(mut app, id, existing, data)
+    install_buffer(mut app, id, existing, data, reload)
 }
 
-priv fn install_buffer(mut app: Editor, id: u64, existing: Option<u64>, data: str) -> bool needs { Store } {
+priv fn install_buffer(mut app: Editor, id: u64, existing: Option<u64>, data: str, reload: bool = false) -> bool needs { Store } {
     let section = data.starts_with("section\n")
     let start = if section { 8u64 } else { 0u64 }
     let .Some(input) = document_input(data[start..data.len()]) else {
@@ -91,6 +91,7 @@ priv fn install_buffer(mut app: Editor, id: u64, existing: Option<u64>, data: st
         app.docs[i] = move buffer
     }
     else { app.docs.push(move buffer) }
+    refresh_buffer_pins(mut app, id, reload)
     true
 }
 
@@ -203,7 +204,10 @@ priv fn catalog_change(mut app: Editor, op: StoreOp, id: u64, parent: u64, data:
     }
     let (ok, value) = request(op, id, .Value(parent), data)
     if !ok { app.shell.message = move value; return false }
-    apply_catalog(mut app, value, false, op == .CreateDocument || op == .CopyDocument || op == .ImportOutline)
+    let select = op == .CreateDocument || op == .CopyDocument || op == .ImportOutline
+    if !apply_catalog(mut app, value, false, select) { return false }
+    if op == .RenameEntry || op == .MoveEntry { refresh_pin_paths(mut app, [id]) }
+    true
 }
 
 priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {

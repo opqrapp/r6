@@ -48,6 +48,7 @@ priv struct Editor {
     navigation: NavigationHistory = NavigationHistory {}
     writing: Option<PendingWrite> = .None
     autosave_after: u64 = 0
+    deferred_pin_spaces: Set<u64> = Set.new<u64>()
     window: u64 = 0
     window_target: u64 = u64.MAX
     windows: Vec<ParkedWindow> = []

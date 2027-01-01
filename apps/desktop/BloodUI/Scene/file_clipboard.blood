@@ -26,6 +26,7 @@ priv fn paste_files(mut app: Editor, service: StoreOp, target: u64, data: str) -
     let (loaded, catalog) = request(.Catalog, 0, .None, "")
     if !loaded { app.shell.message = move catalog; return false }
     if !apply_catalog(mut app, catalog, false, false) { return false }
+    refresh_pin_paths(mut app, ids)
     let first = ids[0]
     app.shell.files = ExplorerSelection { focused: true, items: move ids, anchor: first, lead: first }
     reveal_tree_item(mut app, first)

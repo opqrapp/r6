@@ -142,7 +142,6 @@ priv fn commit_attachment(mut app: Editor, op: CommandOp, text: str) -> bool nee
     if data.is_empty() { return true }
     if !has_tokens(data) || units(data) != 1 { return false }
     replace_attachment(mut app.docs[i].input, target, data)
-    app.docs[i].saved = app.docs[i].input.version
-    app.docs[i].tokens = document_tokens(target.document)
+    acknowledge_token_edit(mut app, i, target.document, target.index)
     true
 }

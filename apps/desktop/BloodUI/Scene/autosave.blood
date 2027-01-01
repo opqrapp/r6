@@ -4,17 +4,31 @@ namespace outline
 priv struct TextSave { index: u64, text: str }
 
 @derive(Copy)
-priv struct PendingWrite { id: u64, version: u64, tokens: bool }
+priv struct PendingWrite {
+    id: u64
+    version: u64
+    tokens: bool
+    space: u64 = 0
+    text_index: Option<u64> = .None
+}
 
-priv fn acknowledge(mut app: Editor, i: u64, version: u64, tokens: bool) needs { Store } {
-    assert version <= app.docs[i].input.version
-    app.docs[i].saved = version
-    if tokens {
+priv fn acknowledge(mut app: Editor, i: u64, write: PendingWrite) needs { Store } {
+    assert write.id == app.docs[i].id && write.version <= app.docs[i].input.version
+    app.docs[i].saved = write.version
+    if write.tokens {
         let id = app.docs[i].id
         app.docs[i].tokens = document_tokens(id)
     }
     app.docs[i].save_failed = false
-    if app.autosave_after == app.docs[i].id { app.autosave_after = 0 }
+    if app.autosave_after == write.id { app.autosave_after = 0 }
+    refresh_saved_pins(mut app, write)
+}
+
+// Reference insertion and attachment edits commit one row in the store.
+priv fn acknowledge_token_edit(mut app: Editor, i: u64, id: u64, index: u64) needs { Store } {
+    let write = PendingWrite { id, version: app.docs[i].input.version, tokens: true,
+                               space: bound_space(app.shell.catalog), text_index: .Some(index) }
+    acknowledge(mut app, i, write)
 }
 
 // A receipt refers to the submitted version. Typing during the commit stays dirty.
@@ -30,7 +44,7 @@ priv fn finish_write(mut app: Editor, wait: bool) -> bool needs { Store } {
         app.shell.message = move reply
         return false
     }
-    acknowledge(mut app, i, write.version, write.tokens)
+    acknowledge(mut app, i, write)
     true
 }
 
@@ -79,18 +93,19 @@ priv fn save_listed(mut app: Editor, background: bool, only: Option<Vec<u64>>) -
         }
         let id = app.docs[i].id
         let version = app.docs[i].input.version
-        let tokens = false
+        let write = PendingWrite { id, version, tokens: false, space: bound_space(app.shell.catalog) }
         let argument = if app.shell.file { 0u64 } else { app.docs[i].input.history_key }
         let op: StoreOp = if app.shell.file { .SaveFile } else if background { .QueueDocument } else { .SaveDocument }
         let data = ""
         if !app.shell.file && text_save_index(app.docs[i].input, app.docs[i].saved) is .Some(index) {
             let source = app.docs[i].input.saved.tree.rows[index]
             argument = source.id
+            write.text_index = .Some(index)
             op = if background { .QueueRow } else { .SaveRow }
             data = std.json.encode(TextSave { index, text: source.text.clone() })
         } else {
             data = document_data(app.docs[i].input)
-            tokens = !app.shell.file && (!app.docs[i].tokens.is_empty() || has_tokens(data))
+            write.tokens = !app.shell.file && (!app.docs[i].tokens.is_empty() || has_tokens(data))
         }
         if data.is_empty() {
             app.docs[i].save_failed = true
@@ -120,10 +135,10 @@ priv fn save_listed(mut app: Editor, background: bool, only: Option<Vec<u64>>) -
             }
         }
         if background {
-            app.writing = .Some(PendingWrite { id, version, tokens })
+            app.writing = .Some(write)
             return !failed
         }
-        acknowledge(mut app, i, version, tokens)
+        acknowledge(mut app, i, write)
         // An earlier stranded buffer's failure stays shown.
         if !failed { app.shell.message = if app.shell.file { "저장됨" } else { "" } }
     }
