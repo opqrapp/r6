@@ -5,6 +5,7 @@ namespace outline
 @derive(Copy)
 priv enum ViewWidget {
     Plain
+    Scrollbar { state: deskui.ScrollbarState, group: u64 }
     Button { kind: ui.kit.ButtonKind, state: deskui.Interaction, selected: bool }
     Select { enabled: bool, placeholder: bool }
     Check { selected: bool, placement: deskui.ChoicePlacement }
@@ -61,6 +62,14 @@ priv fn declare_widget(mut v: ui.View<u64>, request: Draw, index: u64, theme: de
     }
     let slot = v.open_col_at("widget", request.view_key, ui.Box { justify: .Center, align: .Center, ..bounds })
     match request.widget {
+        .Scrollbar { state } => {
+            // UI3 menus keep a dark surface even in a light window.
+            let contrast = theme is .Figma { increase_contrast: true }
+            let local = if request.color == UI3_MENU_INK {
+                deskui.Theme.Figma { dark: true, increase_contrast: contrast }
+            } else { theme }
+            deskui.scrollbar(mut v, "thumb", state, local)
+        }
         .Button { kind, state } => {
             let spec = ui.kit.ButtonStyle {
                 kind, size: if request.rect.h < 24.0 { .Sm } else { .Md }

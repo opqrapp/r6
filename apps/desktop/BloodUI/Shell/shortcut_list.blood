@@ -203,17 +203,11 @@ priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
     // Headings are taller than commands. Use the last page for a stable thumb size.
     let limit = shortcut_begin(lines, body, lines.len())
     let first = std.num.min(s.key_panel.offset, limit)
-    let thumb = side_thumb(body, lines.len(), lines.len() - limit, first)
     let cells = shortcut_cells(lines, body, first)
     for i in first..first + cells.len() {
         let line = cells[i - first]
         if lines[i].pos is .Some(pos) { draw_shortcut_row(mut f, s, line, pos) }
         else { draw_shortcut_group(mut f, s, line, lines[i]) }
     }
-    if thumb is .Some(rect) {
-        fill_shell(mut f, rect, BROWSE_META, 1.5)
-        if s.attachment_form.is_none() {
-            f.hits.push(Hit { rect: area(body.x + body.w - SHORTCUT_GUTTER, rect.y, SHORTCUT_GUTTER, rect.h), op: .ShortcutThumb })
-        }
-    }
+    side_scrollbar(mut f, body, lines.len(), lines.len() - limit, first, s.attachment_form.is_none())
 }

@@ -9,7 +9,7 @@ fn data_summary(page: Page) -> str {
         .DataTable => "문서를 검색하고 열을 정렬하거나 행을 선택합니다."
         .Pagination => "번호로 원하는 페이지를 열고 앞뒤로 이동합니다."
         .Resizable => "구분선을 드래그해 두 영역의 폭을 조절합니다."
-        .ScrollArea => "정해진 높이 안에서 긴 내용을 스크롤합니다."
+        .ScrollArea => "긴 목록에서 스크롤바로 현재 위치를 표시합니다."
         .Sidebar => "목록에서 항목을 선택하고 패널을 접거나 펼칩니다."
         .Table => "열 제목과 행을 맞춰 읽기 전용 표로 표시합니다."
         .Tabs => "탭을 선택해 같은 자리에서 내용을 전환합니다."
@@ -30,7 +30,7 @@ fn data_sample(page: Page) -> str {
         .DataTable => "deskui.data_table(mut v, \"grid\", headers, rows,\n    state, theme, |move event|\n        .Grid { event: move event })"
         .Pagination => "deskui.pagination(mut v, \"pages\", page, count,\n    theme, |page| .Go { page })"
         .Resizable => "deskui.resizable(mut v, \"split\", state, theme,\n    |event| .Resize { event }, left, right)"
-        .ScrollArea => "deskui.scroll_area(mut v, \"history\", 132.0,\n    theme, draw_history)"
+        .ScrollArea => "deskui.scroll_area(mut v, \"history\", 132.0,\n    theme, draw_history)\n// 손잡이 위치에 배치한 슬롯 안에서 호출합니다.\ndeskui.scrollbar(mut v, \"thumb\", state, theme)"
         .Sidebar => "deskui.sidebar(mut v, \"rail\", \"문서\", items,\n    state, theme, |event| .Sidebar { event })"
         .Table => "deskui.table(mut v, \"issues\", headers, rows, theme)"
         .Tabs => "deskui.tabs(mut v, \"tabs\", items, selected,\n    theme, |key| .Tab { key })"
@@ -76,6 +76,7 @@ fn data_properties(mut v: ui.View<Msg>, page: Page, p: deskui.Palette) {
         .ScrollArea => {
             property(mut v, "height", "f32", "스크롤 영역의 높이를 pt로 지정합니다.", p)
             property(mut v, "content", "콜백", "세로로 이어질 내용을 그립니다.", p)
+            property(mut v, "state", "ScrollbarState", "손잡이를 숨기거나 표시하고 폭을 넓힙니다.", p)
         }
         .Sidebar => {
             property(mut v, "items", "[SelectItem]", "이름과 고유 키, 비활성 상태입니다.", p)

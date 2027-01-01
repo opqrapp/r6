@@ -12,11 +12,12 @@ test "the shortcut thumb uses the last page even when a heading costs one visibl
         let f = ShellFrame {}
         shortcut_list(mut f, s, panel)
         let .Some(hit) = shell_hit(f, table.x + table.w - 4.0, table.y + 40.0) else { assert false; return }
-        assert hit.op == .ShortcutThumb && hit.rect.h == table.h * 8.0 / 9.0
+        assert hit.op == .ShortcutThumb && std.f64.abs(hit.rect.h - table.h * 8.0 / 9.0) < 0.000001
         if first == 0 { assert hit.rect.y == table.y }
         else { assert hit.rect.y + hit.rect.h == table.y + table.h }
         let drawn = for d in f.draws {
-            if d.color == BROWSE_META && d.rect.y == hit.rect.y && d.rect.h == hit.rect.h && d.rect.w == 3.0 { break true }
+            if d.widget is .Scrollbar && d.rect.y == hit.rect.y && std.f64.abs(d.rect.h - hit.rect.h) < 0.000001 &&
+               d.rect.w == deskui.SCROLLBAR_WIDTH { break true }
         } else { false }
         assert drawn
     }
@@ -85,6 +86,8 @@ test "dragging the shortcut thumb past the recorder anchor ends capture" {
         let py = popup.y + popup.h * 0.5
         assert pointer_cursor(app, px, py, false) == 0
         let .Some(hit) = shell_hit(frame, x, y) else { assert false; return }
+        assert !grab_shortcut_thumb(mut app, hit, pointer_at(.MouseDown, x, y))
+        let _ = track_controls(mut app, x, y, false)
         assert grab_shortcut_thumb(mut app, hit, pointer_at(.MouseDown, x, y))
         assert app.shell.recording && app.grip.is_some()
         assert pointer_cursor(app, px, py, false) == 8
@@ -96,7 +99,7 @@ test "dragging the shortcut thumb past the recorder anchor ends capture" {
     }
 }
 
-test "the shortcut thumb stays visible but ignores the pointer during attachment settings" {
+test "the shortcut thumb stays mounted but ignores the pointer during attachment settings" {
     let s = shortcut_table_fixture()
     let target = AttachmentTarget { document: 2, session: 0, version: 0, row: 999, index: 0, start: 0, scalar: 0 }
     s.attachment_form = .Some(AttachmentForm {
@@ -109,7 +112,7 @@ test "the shortcut thumb stays visible but ignores the pointer during attachment
     let x = table.x + table.w - 4.0
     let y = table.y + 6.0
     let drawn = for d in f.draws {
-        if d.color == BROWSE_META && d.rect.w == 3.0 && within(d.rect, x, y) { break true }
+        if d.widget is .Scrollbar && d.rect.w == deskui.SCROLLBAR_WIDTH && within(d.rect, x, y) { break true }
     } else { false }
     assert drawn && shell_hit(f, x, y).is_none()
 }

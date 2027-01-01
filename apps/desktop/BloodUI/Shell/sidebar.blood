@@ -33,7 +33,7 @@ priv fn side_count(s: Shell) -> u64 {
         2 => std.num.max(s.favorites.len(), s.pins.len())
         3 => std.num.max(s.find.rows.len(), s.results.len())
         6 => settings_rows(s).len()
-        15 => s.replacements.rules.len()
+        15 => replacement_row_count(s)
         11 => shell_choices(s).len()
         19 => s.choices.len()
         _ => s.rows.len()
@@ -56,19 +56,6 @@ priv fn side_hint(mut f: ShellFrame, r: Box, text: str) {
     if r.h < height { return }
     caption(mut f, area(r.x + PANEL_TEXT_X, r.y, r.w - 2.0 * PANEL_TEXT_X, height),
             text, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_NOTE, false, false)
-}
-
-priv fn side_thumb(r: Box, n: u64, count: u64, start: u64) -> Option<Box> {
-    if n <= count || count == 0 || r.h < PANEL_ROW_HEIGHT { return .None }
-    let h = std.f64.max(24.0, r.h * count.to_f64() / n.to_f64())
-    let y = r.y + (r.h - h) * start.to_f64() / (n - count).to_f64()
-    .Some(area(r.x + r.w - 5.0, y, 3.0, h))
-}
-
-priv fn side_scrollbar(mut f: ShellFrame, r: Box, n: u64, count: u64, start: u64) {
-    if side_thumb(r, n, count, start) is .Some(thumb) {
-        fill_shell(mut f, thumb, BROWSE_META, 1.5)
-    }
 }
 
 priv fn panel_row_height(style: deskui.ThemeStyle, row: PanelRow) -> f64 {

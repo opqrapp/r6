@@ -22,6 +22,7 @@ priv struct ShellFrame {
     peek: Option<Box> = .None
     draws: Vec<Draw> = []
     hits: Vec<Hit> = []
+    scrollbars: Vec<SideBarTrack> = []
     panes: Vec<Viewport> = []
     strips: Vec<Hit> = []
     name_counts: Map<str, u64> = Map.new<str, u64>()
@@ -120,6 +121,9 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     draw_stack(mut f, shell, main, layout.main, false)
     draw_stack(mut f, shell, other, layout.other, true)
     draw_panes(mut f, shell, body, tabs)
+    // Modal surfaces discard the background tracks before declaring their own.
+    if shell.space_share.is_some() || overlay_mode(shell) || shell.menu.mode != .Idle || shell.rename.is_some() ||
+       editing_link(shell) || shell.account_menu != 0 || shell.attachment_form.is_some() { f.scrollbars.clear() }
     if shell.space_share.is_some() { draw_space_share(mut f, shell, width, height); return f }
     if shell.trash.popup != .None {
         draw_trash_popup(mut f, shell)

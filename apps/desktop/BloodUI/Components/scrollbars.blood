@@ -1,0 +1,75 @@
+namespace outline
+
+// The fixed slot includes the widest thumb. The kit animates inside it,
+// independently of the (slightly wider) pointer target.
+priv fn scrollbar_slot(bounds: Box, visible: f64, total: f64, offset: f64) -> Option<Box> {
+    let thumb = deskui.scrollbar_thumb(bounds.h, visible, total, offset)?
+    let width = deskui.SCROLLBAR_WIDTH
+    .Some(area(bounds.x + bounds.w - deskui.SCROLLBAR_INSET - width, bounds.y + thumb.y, width, thumb.h))
+}
+
+priv fn scrollbar_strip(bounds: Box, rows: Box) -> Box {
+    let width = deskui.SCROLLBAR_TRACK
+    widget_clip(area(bounds.x + bounds.w - width, rows.y, width, rows.h), .Some(bounds))
+}
+
+priv fn scrollbar_press(rect: Box, y: f64) -> f64 {
+    let thumb = deskui.ScrollbarThumb { y: rect.y, h: rect.h }
+    thumb.press(y)
+}
+
+priv fn scrollbar_draw(rect: Box, shown: bool, group: u64) -> Draw {
+    let state: deskui.ScrollbarState = if shown { .Visible } else { .Hidden }
+    Draw { rect, color: INK, widget: .Scrollbar { state, group } }
+}
+
+// Keep passive tracks out of the action list so row selection and panel
+// resizing retain their existing priority. Popovers move above their layout.
+@derive(Copy)
+priv struct SideBarTrack {
+    track: Box
+    thumb: deskui.ScrollbarThumb
+    draw: u64
+    shortcut: bool
+}
+
+priv fn side_thumb(r: Box, n: u64, count: u64, start: u64) -> Option<Box> {
+    if r.h < PANEL_ROW_HEIGHT { return .None }
+    scrollbar_slot(r, count.to_f64(), n.to_f64(), start.to_f64())
+}
+
+priv fn side_scrollbar(mut f: ShellFrame, r: Box, n: u64, count: u64, start: u64,
+                       shortcut: bool = false, ink: u64 = INK) {
+    let .Some(rect) = side_thumb(r, n, count, start) else { return }
+    let bounds = Box { y: r.y + f.lift, ..r }
+    let hit = scrollbar_strip(bounds, Box { y: rect.y + f.lift, ..rect })
+    let thumb = deskui.ScrollbarThumb { y: hit.y, h: hit.h }
+    f.scrollbars.push(SideBarTrack { track: scrollbar_strip(bounds, bounds), thumb, draw: f.draws.len(), shortcut })
+    let cmd = scrollbar_draw(rect, false, f.group)
+    cmd.color = ink
+    cmd.clip = .Some(r)
+    f.draws.push(move cmd)
+    if shortcut { f.hits.push(Hit { rect: hit, op: .ShortcutThumb }) }
+}
+
+// Re-evaluate after every scroll. Even a stationary pointer can cross the
+// thumb when the document moves. A grip stays expanded outside its track.
+priv fn present_scrollbars(mut frame: ShellFrame, app: Editor) -> Option<Box> {
+    if !scrollbars_shown(app) { return .None }
+    let pointer: view ControlPointer = app.shell.pointer
+    let side = side_track_at(frame, pointer.x, pointer.y)
+    let hover = hovered_side_thumb(side, pointer.x, pointer.y)
+    for bar in frame.scrollbars {
+        let expanded = if app.grip is .Some(g) { bar.shortcut && g.op == .ShortcutThumb }
+                       else { hover == .Some(bar.draw) }
+        let .Scrollbar { group } = frame.draws[bar.draw].widget else { assert false; continue }
+        let state: deskui.ScrollbarState = if expanded { .Expanded } else { .Visible }
+        frame.draws[bar.draw].widget = .Scrollbar { state, group }
+    }
+    if app.grip is .Some(g) {
+        if g.op == .ShortcutThumb || !thumb_grip(g) { return .None }
+        return .Some(grabbed_thumb(app, g)?.bounds)
+    }
+    if side.is_some() { return .None }
+    .Some(thumb_target(app, pointer.x, pointer.y)?.bounds)
+}

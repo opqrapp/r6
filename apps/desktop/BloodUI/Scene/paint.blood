@@ -19,6 +19,7 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
         return (std.mem.take(mut entry.draws), std.mem.take(mut entry.parts))
     }
     let frame = shell_frame(app.shell, app.width, app.height)
+    let expanded = present_scrollbars(mut frame, app)
     let out = std.mem.take(mut frame.draws)
     let shell_end = out.len()
     let show = scrollbars_shown(app)
@@ -73,6 +74,9 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
     draw_completion_fade(mut out, app)
     if app.active > 0 && body_focus { draw_editor_overlay(mut out, app) }
     for i in shell_end..out.len() {
+        if out[i].widget is .Scrollbar { group } && expanded.is_some() && out[i].clip == expanded {
+            out[i].widget = .Scrollbar { state: .Expanded, group }
+        }
         if out[i].popup_layer != .Field { out[i].popup_layer = .Detached }
     }
     if editor_controls(app) is .Some(tools) {

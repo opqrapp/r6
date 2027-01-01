@@ -1,0 +1,114 @@
+namespace outline
+
+// Check the actual widget slot and renderer state, including the hidden frames
+// that must keep the same spring when the list moves underneath it.
+priv fn list_bar_sample(mut scene: ui.Scene<u64>, app: Editor, start: u64, now: u64)
+    -> (ui.Rect, f32) needs { std.test.Asserts } {
+    let frame = control_frame(app.shell)
+    side_scrollbar(mut frame, area(10.0, 12.0, 200.0, 100.0), 100, 30, start)
+    let _ = present_scrollbars(mut frame, app)
+    assert frame.hits.is_empty() && frame.parts.is_empty()
+    let content = prepare_content(app.shell, move frame.draws, move frame.parts)
+    step_desktop(mut scene, mut content, app.shell.pointer, 240.0, 140.0, now, .Full)
+    let key = content.commands[0].view_key
+    let id = ui.key("dotbeam").child("widget").index(key).child("thumb").child("thumb")
+    let assert .Some(i) = scene.slab.shown.find(id)
+    let assert .Some(bg) = scene.slab.shown.style[i].bg
+    let r = scene.slab.shown.presented[i]
+    assert r.right() == 207.0 && r.h == 30.0
+    (r, bg.a)
+}
+
+test "a list thumb animates under a stationary pointer and fades in place without owning row clicks" {
+    let app = empty_editor()
+    let scene = ui.Scene.open<u64>(32, 240.0, 140.0)
+    let (rest, hidden) = list_bar_sample(mut scene, app, 0, 1_000_000_000)
+    assert hidden == 0.0 && rest.w == 4.0
+    app.scroll_ticks = 2
+    app.shell.pointer = ControlPointer { x: 205.0, y: 22.0 }
+    let _ = list_bar_sample(mut scene, app, 0, 1_010_000_000)
+    let (mid, rising) = list_bar_sample(mut scene, app, 0, 1_040_000_000)
+    assert scene.wants_frame_now() && mid.w > 4.0 && mid.w < 8.0
+    let (wide, full) = list_bar_sample(mut scene, app, 0, 2_000_000_000)
+    assert wide.w == 8.0 && rising > 0.0 && rising < full
+    let _ = list_bar_sample(mut scene, app, 60, 2_010_000_000)
+    let (thin, alpha) = list_bar_sample(mut scene, app, 60, 3_000_000_000)
+    assert thin.y > wide.y && thin.w == 4.0 && alpha == full
+    app.scroll_ticks = 0
+    let _ = list_bar_sample(mut scene, app, 60, 3_010_000_000)
+    let (_, fading) = list_bar_sample(mut scene, app, 60, 3_050_000_000)
+    assert fading > 0.0 && fading < full
+    let (_, gone) = list_bar_sample(mut scene, app, 60, 4_000_000_000)
+    assert gone == 0.0 && !scene.wants_frame_now()
+}
+
+test "a split expands only its own thumb and retains it while dragging outside" {
+    provide { GlyphMeasure } {
+        let app = thumb_page()
+        assert split_pane(mut app.shell, .Right)
+        reflow(mut app)
+        let b = app.others[0].bounds
+        let x = b.x + b.w - 5.0
+        let y = b.y + 6.0
+        assert track_controls(mut app, x, y, false)
+        for held in [false, true] {
+            if held {
+                assert grab_thumb(mut app, pointer_at(.MouseDown, x, y))
+                let _ = track_controls(mut app, -1.0, -1.0, true)
+            }
+            let sheet = false
+            let body = false
+            for cmd in scene_commands(app) {
+                if cmd.widget is .Scrollbar { state } {
+                    if cmd.clip == .Some(b) { sheet = state == .Expanded }
+                    if cmd.clip == .Some(app.bounds) { body = state == .Visible }
+                }
+            }
+            assert sheet && body
+        }
+    }
+}
+
+priv fn rendered_scrollbar_ink(app: Editor, move frame: ShellFrame) -> ui.Color needs { std.test.Asserts } {
+    assert frame.scrollbars.len() == 1
+    let draw = frame.scrollbars[0].draw
+    let _ = present_scrollbars(mut frame, app)
+    let content = prepare_content(app.shell, move frame.draws, move frame.parts)
+    let scene = ui.Scene.open<u64>(64, 260.0, 160.0)
+    step_desktop(mut scene, mut content, app.shell.pointer, 260.0, 160.0, 1_000_000_000, .Instant)
+    let id = ui.key("dotbeam").child("widget").index(content.commands[draw].view_key).child("thumb").child("thumb")
+    let assert .Some(i) = scene.slab.shown.find(id)
+    let assert .Some(bg) = scene.slab.shown.style[i].bg
+    bg
+}
+
+test "scrollbar ink follows dark pane and trash menus in a light UI3 window" {
+    for contrast in [false, true] {
+        let app = empty_editor()
+        app.shell.theme.style = .Figma
+        app.shell.theme.contrast = contrast
+        app.shell.night = false
+        app.scroll_ticks = 2
+        let r = area(8.0, 8.0, 210.0, 88.0)
+        let rows = Vec.new<PaneItem>()
+        for i in 0..6 { rows.push(PaneItem { title: "항목 $i" }) }
+        let menu = control_frame(app.shell)
+        let list = PaneList { rows: rows.clone() }
+        let _ = draw_pane_list(mut menu, list, r, false, 104.0)
+        let pane = rendered_scrollbar_ink(app, move menu)
+        let expected = if contrast { 0.437f32 } else { 0.052f32 }
+        assert view_rgb(pane) == 0xffffff && pane.a == expected
+
+        app.shell.trash.popup = .Scope
+        app.shell.trash.layout = TrashPopupLayout { popup: .Scope, rect: r, limit: 3, menu: move rows }
+        let trash = control_frame(app.shell)
+        draw_trash_popup(mut trash, app.shell)
+        let scope = rendered_scrollbar_ink(app, move trash)
+        assert view_rgb(scope) == 0xffffff && scope.a == expected
+
+        let panel = control_frame(app.shell)
+        side_scrollbar(mut panel, r, 6, 3, 0)
+        let ordinary = rendered_scrollbar_ink(app, move panel)
+        assert view_rgb(ordinary) == 0x1a1a1a && ordinary.a == (if contrast { 0.858f32 } else { 0.265f32 })
+    }
+}

@@ -183,7 +183,7 @@ test "a long two-step binding leaves the command visible and retains the full ac
         if width == 900.0 { assert binding.w >= 100.0 }
         assert title.y == binding.y && title.x + title.w < binding.x
         let edge = for hit in f.hits { if hit.op == .ShortcutThumb { break hit.rect.x } } else { -1.0 }
-        assert binding.x + binding.w == edge && edge == panel.x + panel.w - PANEL_INSET
+        assert binding.x + binding.w == edge && edge + deskui.SCROLLBAR_TRACK == panel.x + panel.w - SHORTCUT_TABLE_INSET
         let full = for p in f.parts { if p.label.contains(key) && p.label.contains(s.key_items[0].title) { break true } } else { false }
         assert full
     }

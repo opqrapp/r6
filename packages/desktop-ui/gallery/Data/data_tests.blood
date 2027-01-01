@@ -122,3 +122,40 @@ test "gallery chart switches all six plots and selects from canvas or accessible
     data_reset(mut s.data, .Chart)
     assert s.data.kind == .Bar && s.data.bar == 4
 }
+
+test "gallery scrollbar tracks wheel input, pointer movement and reset" {
+    let s = State { page: .ScrollArea }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let history = stage(.ScrollArea).child("history")
+    let slot = history.child("track").child("slot")
+    let area = bounds(w, history)
+    let x = area.x + 12.0
+    let y = area.y + 12.0
+    sync_scrollbars(mut s, mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert Page.ScrollArea.matches("scrollbar")
+    assert s.data.history_bar.state == .Hidden
+    let start = bounds(w, slot)
+    w.input_with(mut s, .Wheel { x, y, dy: 120.0 }, draw, on)
+    sync_scrollbars(mut s, mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let moved = bounds(w, slot)
+    assert s.data.history_bar.state == .Visible
+    assert moved.y > start.y && moved.bottom() <= area.bottom()
+    w.input_with(mut s, .Move { x: moved.x + 2.0, y: moved.y + 2.0 }, draw, on)
+    sync_scrollbars(mut s, mut w)
+    assert s.data.history_bar.state == .Expanded
+    w.input_with(mut s, .Wheel { x: moved.x + 2.0, y: moved.y + 2.0, dy: 300.0 }, draw, on)
+    sync_scrollbars(mut s, mut w)
+    assert s.data.history_bar.state == .Visible
+    w.input_with(mut s, .Move { x, y: area.y - 4.0 }, draw, on)
+    sync_scrollbars(mut s, mut w)
+    assert s.data.history_bar.state == .Hidden
+    click(mut w, mut s, mut sh, content(.ScrollArea).child("preview").child("tools").child("reset"))
+    sync_scrollbars(mut s, mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert bounds(w, slot).y == start.y && s.data.history_bar.state == .Hidden
+}

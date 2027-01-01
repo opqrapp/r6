@@ -11,6 +11,8 @@ const INTERVALS: [deskui.SelectItem; 4] = [
 enum CopyStatus { Idle, Requested, Copied, Failed }
 
 struct State {
+    links_bar: GalleryBar = GalleryBar {}
+    page_bar: GalleryBar = GalleryBar {}
     sample_copy: CopyStatus = .Idle
     forms: FormsState = FormsState {}
     overlays: OverlaysState = OverlaysState {}

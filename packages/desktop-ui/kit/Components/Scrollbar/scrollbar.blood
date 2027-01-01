@@ -1,0 +1,74 @@
+namespace deskui
+
+@derive(Copy, Eq)
+pub struct ScrollbarThumb {
+    pub y: f64
+    pub h: f64
+}
+
+/// The track is in points. Visible, total and offset share a unit (rows or points).
+pub fn scrollbar_thumb(track_height: f64, visible: f64, total: f64, offset: f64) -> Option<ScrollbarThumb> {
+    if !std.f64.is_finite(track_height) || !std.f64.is_finite(visible) ||
+       !std.f64.is_finite(total) || !std.f64.is_finite(offset) { return .None }
+    if track_height <= SCROLLBAR_MIN_HEIGHT || visible <= 0.0 || total <= visible { return .None }
+    let h = std.f64.max(SCROLLBAR_MIN_HEIGHT, track_height * (visible / total))
+    if h >= track_height { return .None }
+    let limit = total - visible
+    let fraction = std.f64.clamp(offset, 0.0, limit) / limit
+    let y = (track_height - h) * fraction
+    assert y >= 0.0 && y <= track_height - h
+    .Some(ScrollbarThumb { y, h })
+}
+
+/// The host resolves overlapping controls first. Coordinates are relative to the track.
+pub fn ScrollbarThumb.press(thumb: ScrollbarThumb, pointer_y: f64) -> f64 {
+    assert thumb.h > 0.0
+    std.f64.clamp((pointer_y - thumb.y) / thumb.h, 0.0, 1.0)
+}
+
+/// Preserve the pressed fraction when scrolling changes the thumb length.
+pub fn ScrollbarThumb.drag_fraction(thumb: ScrollbarThumb, track_height: f64, pointer_y: f64, grip: f64) -> f64 {
+    assert thumb.h > 0.0 && grip >= 0.0 && grip <= 1.0
+    if track_height <= thumb.h { return 0.0 }
+    let top = pointer_y - grip * thumb.h
+    std.f64.clamp(top / (track_height - thumb.h), 0.0, 1.0)
+}
+
+priv const FADE: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.10, bounce: 0.0 }
+    exit: motion.Spring { duration: 0.18, bounce: 0.0 }
+}
+
+priv const EXPAND: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.12, bounce: 0.0 }
+    exit: motion.Spring { duration: 0.12, bounce: 0.0 }
+}
+
+@derive(Copy, Eq)
+pub enum ScrollbarState { Hidden, Visible, Expanded }
+
+@derive(Copy, Eq)
+pub enum ScrollbarBlend { Linear, SRGB }
+
+/// Keep the slot mounted while hidden. The owner handles input on a fixed track.
+pub fn scrollbar<Msg>(mut v: ui.View<Msg>, key: str, state: ScrollbarState, theme: Theme,
+                      blend: ScrollbarBlend = .Linear) {
+    let contrast = theme is .Figma { increase_contrast: true }
+    // Metal blends in linear RGB. Match sRGB ink at 14% on white and 16% on
+    // #2c2c2c (64% for increased contrast), keeping the actual surface visible.
+    let alpha: f32 = if blend == .SRGB {
+        if contrast { 0.64 } else if theme.is_dark() { 0.16 } else { 0.14 }
+    } else if theme.is_dark() { if contrast { 0.437 } else { 0.052 } }
+    else { if contrast { 0.858 } else { 0.265 } }
+    v.row(key, ui.Box { h: .Fill, justify: .End, snap: false }) { mut v =>
+        v.decorative()
+        let fade = ui.clamp01(v.spring("fade", if state != .Hidden { 1.0 } else { 0.0 }, FADE))
+        let hover = ui.clamp01(v.spring("width", if state == .Expanded { 1.0 } else { 0.0 }, EXPAND))
+        let width = SCROLLBAR_REST + hover * (SCROLLBAR_WIDTH.to_f32() - SCROLLBAR_REST)
+        let style = v.style(ui.Style {
+            bg: .Some(theme.palette().ink.with_alpha(alpha * fade)), corners: .Capsule
+        })
+        v.rect("thumb", ui.Box { style, w: .Fixed(width), h: .Fill, snap: false })
+        v.decorative()
+    }
+}

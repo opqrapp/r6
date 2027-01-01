@@ -63,3 +63,70 @@ test "a hover-revealed thumb shows the open hand only on its span" {
         assert pointer_cursor(app, x, thumb.y + thumb.h + 40.0, false) != 7
     }
 }
+
+test "crossing the thumb span repaints without changing the editor action" {
+    provide { GlyphMeasure } {
+        let app = thumb_page()
+        let b = app.bounds
+        let .Some(thumb) = thumb_rect(b, scroll_height(app.layout, b.h, true), 0.0) else { assert false; return }
+        let x = b.x + b.w - 5.0
+        let y = thumb.y + thumb.h
+        assert track_controls(mut app, x, y + 2.0, false)
+        assert track_controls(mut app, x, y - 2.0, false)
+        assert !track_controls(mut app, x, y - 3.0, false)
+        assert track_controls(mut app, x, y + 2.0, false)
+        assert app.shell.pointer.target.is_none() && app.grip.is_none()
+    }
+}
+
+test "a shortcut grip keeps its bar when the pointer leaves and ignores wheel momentum" {
+    provide { Store, GlyphMeasure } {
+        let app = thumb_page()
+        app.shell = shortcut_table_fixture()
+        app.width = 980.0
+        app.height = 300.0
+        reflow(mut app)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let found: Option<SideBarTrack> = for bar in frame.scrollbars {
+            if bar.shortcut { break .Some(bar) }
+        } else { .None }
+        let .Some(bar) = found else { assert false; return }
+        let x = bar.track.x + bar.track.w * 0.5
+        let y = bar.thumb.y + bar.thumb.h * 0.5
+        assert track_controls(mut app, x, y, false) && app.scroll_ticks == 2
+        let .Some(hit) = shell_hit(shell_frame(app.shell, app.width, app.height), x, y) else { assert false; return }
+        assert grab_shortcut_thumb(mut app, hit, pointer_at(.MouseDown, x, y))
+        let _ = track_controls(mut app, -1.0, -1.0, true)
+        for _ in 0..3 { let _ = tick_scrollbars(mut app, poll_at(-1.0, -1.0)) }
+        assert app.scroll_ticks == 1
+        assert !dispatch(mut app, pointer_at(.Scroll, x, -35.0), "")
+        assert app.shell.pointer.x == -1.0 && app.scroll_ticks == 1
+        assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y)) == .Some(true)
+        assert tick_scrollbars(mut app, poll_at(x, y)) && app.scroll_ticks == 0
+    }
+}
+
+test "menu wheel and track hover reveal the menu indicator without activating a document" {
+    provide { Store, GlyphMeasure } {
+        let app = thumb_page()
+        app.height = 340.0
+        for id in 11u64..45 {
+            app.shell.catalog.entries.push(Entry { id, kind: 1, parent: 1, name: "기록 $id" })
+        }
+        assert show_tab_choices(mut app.shell, false)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        assert !frame.scrollbars.is_empty()
+        let bar = frame.scrollbars[frame.scrollbars.len() - 1]
+        let x = bar.track.x + bar.track.w - 1.0
+        let y = bar.track.y + 8.0
+        assert track_controls(mut app, x, y, false) && app.scroll_ticks == 2
+        for _ in 0..3 { let _ = tick_scrollbars(mut app, poll_at(-1.0, -1.0)) }
+        assert app.scroll_ticks == 1
+        let _ = track_controls(mut app, -1.0, -1.0, false)
+        assert tick_scrollbars(mut app, poll_at(x, y)) && app.scroll_ticks == 0
+        let wheel = Event { op: .Scroll, a: 0, b: y.to_u64(), c: 0, d: 0, x, y: -32.0 }
+        assert dispatch(mut app, wheel, "") && app.scroll_ticks == 2
+        assert app.shell.pointer.x == x && app.shell.menu.main.offset > 0
+        assert app.shell.catalog.selected == 2 && app.scroll == 0.0
+    }
+}

@@ -16,7 +16,7 @@ priv fn trash_menu_frame(mut f: ShellFrame, t: TrashPanel) {
         pane_menu_item(mut f, row, Hit { rect, op: row.op, a: row.a }, hover)
         y += rect.h
     }
-    side_scrollbar(mut f, r, t.layout.menu.len(), count, start)
+    side_scrollbar(mut f, r, t.layout.menu.len(), count, start, false, UI3_MENU_INK)
 }
 
 priv fn trash_body_frame(mut f: ShellFrame, t: TrashPanel) {

@@ -1,0 +1,89 @@
+namespace gallery
+
+test "gallery scrollbar follows the active viewport and vanishes when filtering removes overflow" {
+    let s = State { page: .ScrollArea }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let root = ui.key("desk")
+    let links = root.child("gallery").child("sidebar").child("links")
+    let page = root.child("gallery").child("browser").child(s.page.title())
+    for (id, key) in [(links, "links-bar"), (page, "page-bar")] {
+        sync_scrollbars(mut s, mut w)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let area = bounds(w, id)
+        let slot = root.child(key).child("slot")
+        let before = bounds(w, slot)
+        assert before.right() <= area.right() && before.x > area.right() - 12.0
+        let x = before.x + 2.0
+        let y = before.y + 2.0
+        w.input_with(mut s, .Move { x, y }, draw, on)
+        sync_scrollbars(mut s, mut w)
+        assert (if id == links { s.links_bar } else { s.page_bar }).state == .Expanded
+        w.input_with(mut s, .Wheel { x, y, dy: 120.0 }, draw, on)
+        sync_scrollbars(mut s, mut w)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        assert bounds(w, slot).y > before.y
+    }
+    s.search.set("scrollbar")
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    sync_scrollbars(mut s, mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.slab.shown.find(root.child("links-bar")).is_none()
+}
+
+test "gallery sidebar demo fits without scrolling in every style" {
+    for style in [deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Figma] {
+        let settings = deskui.ThemeSettings { style }
+        let s = State { page: .Sidebar, settings, theme: settings.resolve(deskui.SystemAppearance {}) }
+        let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let id = stage(.Sidebar).child("workspace").child("rail").child("links")
+        let assert .Some(range) = w.scroll_range_of(id)
+        assert range.most == 0.0
+    }
+}
+
+test "gallery scrollbar follows message rows without covering controls" {
+    let s = State { page: .MessageScroller }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    sync_scrollbars(mut s, mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let parent = stage(.MessageScroller).child("transcript")
+    let slot = parent.child("track").child("slot")
+    let controls = parent.child("chat").child("controls")
+    let latest = bounds(w, slot)
+    assert latest.bottom() < bounds(w, controls).y
+    let x = latest.x + 2.0
+    let y = latest.y + 2.0
+    w.input_with(mut s, .Move { x, y }, draw, on)
+    sync_scrollbars(mut s, mut w)
+    assert s.data.chat_bar.state == .Expanded && s.page_bar.state == .Hidden
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Wheel { x, y, dy: -30.0 }, draw, on)
+    sync_scrollbars(mut s, mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.data.chat.anchor == .Some(2)
+    assert bounds(w, slot).y < latest.y
+    click(mut w, mut s, mut sh, controls.child("older"))
+    assert s.data.chat.anchor == .Some(1)
+    click(mut w, mut s, mut sh, stage(.MessageScroller).child("add"))
+    assert s.data.length == 6
+    sync_scrollbars(mut s, mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.data.chat.anchor == .Some(1) && bounds(w, slot).h < latest.h
+    click(mut w, mut s, mut sh, controls.child("latest"))
+    sync_scrollbars(mut s, mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.data.chat.anchor.is_none() && bounds(w, slot).bottom() <= bounds(w, controls).y
+    click(mut w, mut s, mut sh, content(.MessageScroller).child("preview").child("tools").child("reset"))
+    sync_scrollbars(mut s, mut w)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.data.length == 5 && bounds(w, slot) == latest
+}

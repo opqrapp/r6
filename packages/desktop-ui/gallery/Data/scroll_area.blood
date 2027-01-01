@@ -1,0 +1,15 @@
+namespace gallery
+
+fn scroll_preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
+    v.stack("history", ui.Box { h: .Fixed(132.0) }) { mut v =>
+        deskui.scroll_area(mut v, "versions-${s.data.scroll_key}", 132.0, s.theme, |mut v| {
+            for i in 0..24 {
+                v.row_ix(i, ui.Box { pad: ui.Insets.all(deskui.SPACE_SM) }, |mut v| {
+                    label(mut v, "title", "여름 호 · 수정본 ${24 - i}", 13.0, p.ink, ui.FACE_MEDIUM)
+                })
+            }
+        })
+        draw_scrollbar(mut v, "track", s.data.history_bar, s.theme)
+    }
+    tip(mut v, "목록을 스크롤하고 손잡이에 포인터를 올려 보세요.", p)
+}

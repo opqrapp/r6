@@ -1,7 +1,9 @@
 namespace outline
 
-// The scroll thumb and the dock resize handle share the right panel inset.
-priv const SHORTCUT_GUTTER: f64 = 5.0
+// Leave room for the resize handle and the recorder arrow on either dock.
+// The minimum 170pt panel fits a 150pt row and the full 12pt track.
+priv const SHORTCUT_TABLE_INSET: f64 = 4.0
+priv const SHORTCUT_COLUMN_GAP: f64 = 3.0
 
 // Keep 32pt for a result or empty state in a minimum-height split.
 priv const SHORTCUT_NOTICE_HEIGHT: f64 = 16.0
@@ -14,9 +16,9 @@ priv fn shortcut_table(s: Shell, sheet: Box) -> Box {
     let top = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
     if shortcut_notice(s) { top += SHORTCUT_NOTICE_HEIGHT }
     let height = sheet.h - top - PANEL_INSET
-    let width = sheet.w - 2.0 * PANEL_INSET
-    if width <= 0.0 || height <= 0.0 { return area(sheet.x, sheet.y, 0.0, 0.0) }
-    area(sheet.x + PANEL_INSET, sheet.y + top, width + SHORTCUT_GUTTER, height)
+    let width = sheet.w - 2.0 * SHORTCUT_TABLE_INSET
+    if width <= deskui.SCROLLBAR_TRACK || height <= 0.0 { return area(sheet.x, sheet.y, 0.0, 0.0) }
+    area(sheet.x + SHORTCUT_TABLE_INSET, sheet.y + top, width, height)
 }
 
 priv fn shortcut_error_lines(text: str, width: f64) -> Vec<str> {
@@ -78,7 +80,7 @@ priv fn shortcut_cells(lines: Vec<ShortcutLine>, body: Box, first: u64) -> Vec<B
     let end = shortcut_end(lines, body, first)
     let sizes = Vec.new<ui.Sizing>()
     for i in first..end { sizes.push(.Fixed(shortcut_line_height(lines[i]).to_f32())) }
-    shell_cells(Box { w: body.w - SHORTCUT_GUTTER, ..body }, true, sizes)
+    shell_cells(Box { w: body.w - deskui.SCROLLBAR_TRACK, ..body }, true, sizes)
 }
 
 // Only a fully visible command can anchor a recorder. Scrolling never forces
@@ -113,22 +115,22 @@ priv struct ShortcutTitle { full: str, visible: str, width: f64 }
 
 priv fn shortcut_key_width(s: Shell, label: str, available: f64) -> f64 {
     let measured = if label.is_empty() { 30.0 } else { s.cap_widths.lookup("row:$label") ?? 56.0 }
-    // 45pt for row actions, 64pt minimum title and 5pt between columns.
-    std.f64.min(measured, available - 45.0 - 64.0 - 5.0)
+    // 45pt for row actions and a 64pt minimum title.
+    std.f64.min(measured, available - 45.0 - 64.0 - SHORTCUT_COLUMN_GAP)
 }
 
 // Shape only visible rows and keep the complete name in the accessibility part.
 priv fn prepare_shortcut_titles(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure } {
     if frame.style != .Figma || !tool_visible(s, SHORTCUT_TOOL) { return }
     let .Some(panel) = tool_rect(frame, SHORTCUT_TOOL) else { return }
-    let available = shortcut_table(s, panel).w - SHORTCUT_GUTTER
+    let available = shortcut_table(s, panel).w - deskui.SCROLLBAR_TRACK
     let titles = Map.new<u64, ShortcutTitle>()
     for p in frame.parts {
         if p.op != .ShortcutOptions || p.b != .SelectShortcut { continue }
         let pos = arg_value(p.a)
         let index = s.key_results[pos]
         let row: view ShortcutItem = s.key_items[index]
-        let width = available - 50.0 - shortcut_key_width(s, row.label, available)
+        let width = available - 45.0 - SHORTCUT_COLUMN_GAP - shortcut_key_width(s, row.label, available)
         if s.key_panel.titles.remove(index) is .Some(old) && old.width == width && old.full == row.title {
             titles.insert(index, move old)
             continue
@@ -156,10 +158,9 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
     part(mut f, Hit { rect: line, op: .ShortcutOptions, a: value_arg(pos), b: .SelectShortcut }, name, LIST_ITEM, active, true)
     let left = line.x + 45.0
     let right = line.x + line.w
-    let gap = 5.0
     let width = shortcut_key_width(s, row.label, line.w)
     let key_box = area(right - width, line.y, width, line.h)
-    let title = area(left, line.y, key_box.x - left - gap, line.h)
+    let title = area(left, line.y, key_box.x - left - SHORTCUT_COLUMN_GAP, line.h)
     let visible = if f.style == .Figma && s.key_panel.titles.get_view(index) is .Some(label) &&
                      label.width == title.w && label.full == row.title {
         label.visible.clone()

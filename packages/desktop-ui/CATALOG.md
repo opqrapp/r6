@@ -57,7 +57,7 @@
 | [Direction](kit/Components/Direction/README.md) | [`deskui.direction`](kit/Components/Direction/direction.blood) | [원본](https://ui.shadcn.com/docs/components/base/direction) |
 | [Pagination](kit/Components/Pagination/README.md) | [`deskui.pagination`](kit/Components/Pagination/pagination.blood) | [원본](https://ui.shadcn.com/docs/components/base/pagination) |
 | [Resizable](kit/Components/Resizable/README.md) | [`deskui.resizable`](kit/Components/Resizable/resizable.blood) | [원본](https://ui.shadcn.com/docs/components/base/resizable) |
-| [Scroll Area](kit/Components/ScrollArea/README.md) | [`deskui.scroll_area`](kit/Components/ScrollArea/scroll_area.blood) | [원본](https://ui.shadcn.com/docs/components/base/scroll-area) |
+| [Scroll Area](kit/Components/ScrollArea/README.md) | [`deskui.scroll_area`](kit/Components/ScrollArea/scroll_area.blood) · [`deskui.scrollbar`](kit/Components/Scrollbar/README.md) | [원본](https://ui.shadcn.com/docs/components/base/scroll-area) |
 | [Separator](kit/Components/Separator/README.md) | [`deskui.separator`](kit/Components/Separator/separator.blood) | [원본](https://ui.shadcn.com/docs/components/base/separator) |
 | [Sidebar](kit/Components/Sidebar/README.md) | [`deskui.sidebar`](kit/Components/Sidebar/sidebar.blood) | [원본](https://ui.shadcn.com/docs/components/base/sidebar) |
 | [Tabs](kit/Components/Tabs/README.md) | [`deskui.tabs`](kit/Components/Tabs/tabs.blood) | [원본](https://ui.shadcn.com/docs/components/base/tabs) |

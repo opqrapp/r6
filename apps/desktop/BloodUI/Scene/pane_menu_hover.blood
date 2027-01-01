@@ -28,12 +28,13 @@ priv fn track_pane_menu(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     let frame = shell_frame(app.shell, app.width, app.height)
     let hit = shell_hit(frame, x, y)
     let previous = std.mem.replace(mut app.shell.pointer, ControlPointer { x, y, down })
+    let scrollbar = track_side_scrollbars(mut app, frame, previous.x, previous.y, down)
     app.shell.menu.deferred = false
     if hit is .Some(h) {
         if expanded && h.b == .None && h.a != value_arg(before) && !down &&
            toward_pane_child(frame, previous, x, y) {
             app.shell.menu.deferred = true
-            return false
+            return scrollbar
         }
         let _ = pane_menu_select(mut app.shell, arg_value(h.a), h.b == .ChildMenu, true)
         if h.b == .None { app.shell.menu.child.index = u64.MAX }
@@ -44,7 +45,7 @@ priv fn track_pane_menu(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     let changed = before != app.shell.menu.main.index || old != app.shell.menu.child.index ||
                   expanded != !app.shell.menu.child.rows.is_empty()
     if changed { app.shell.menu.prefix = "" }
-    changed
+    changed || scrollbar
 }
 
 @export("hg_pane_menu_state")
