@@ -20,7 +20,13 @@ static void checkComposition(HGInputView *view) {
     assert(panelConsumesCompositionKey(HGTrashWord));
     assert(panelConsumesCompositionKey(HGTrashName));
     assert(panelConsumesCompositionKey(HGTrashParent));
+    assert(panelConsumesCompositionKey(HGSwitchServer));
     assert(!panelConsumesCompositionKey(HGIdle));
+    assert(fieldIgnoresRepeatedEnter(HGSwitchServer, YES, YES));
+    assert(!fieldIgnoresRepeatedEnter(HGSwitchServer, YES, NO));
+    assert(!fieldIgnoresRepeatedEnter(HGSwitchServer, NO, YES));
+    assert(fieldIgnoresRepeatedEnter(HGReplaceInDocument, YES, YES));
+    assert(!fieldIgnoresRepeatedEnter(HGFind, YES, YES));
     [view insertText:@"목요일 발" replacementRange:here];
     for (NSString *part in @[@"ㅅ", @"소", @"송"]) {
         [view setMarkedText:part selectedRange:NSMakeRange(1, 0) replacementRange:here];
