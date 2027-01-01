@@ -1,5 +1,6 @@
 #import "InputView.h"
 #import "PageWindow.h"
+#import "ProfilerCounters.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 extern uint64_t dp_open_file(const void *url);
@@ -32,6 +33,14 @@ static NSMutableDictionary<NSNumber *, HGFileWindow *> *owners;
     [owners removeObjectForKey:@(_identifier)];
 }
 @end
+
+uint64_t HGFileEditorBytes(void) {
+    uint64_t bytes = pageEditorBytes();
+    for (HGFileWindow *owner in owners.objectEnumerator) {
+        bytes = HGSumProfilerBytes(bytes, hg_editor_buffer_bytes(owner.view.sessionHandle));
+    }
+    return bytes;
+}
 
 BOOL flushFileWindows(void) {
     if (!flushPageWindows()) return NO;

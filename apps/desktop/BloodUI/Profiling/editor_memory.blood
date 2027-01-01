@@ -1,0 +1,41 @@
+namespace outline
+
+// Logical storage, not a second heap total. The flat projection supplies the
+// UTF-8 size without walking every row or following shared string allocations.
+priv fn profile_page(page: Page) -> u64 {
+    let index = std.u64.saturating_mul(page.lines.len(), std.mem.size_of<Line>())
+    std.u64.saturating_add(index, page.text.len())
+}
+
+priv fn profile_history(entries: Vec<HistoryEntry>) -> u64 {
+    let rows = 0u64
+    for entry in entries { rows = std.u64.saturating_add(rows, entry.snapshot.tree.rows.len()) }
+    let storage = std.u64.saturating_mul(entries.len(), std.mem.size_of<HistoryEntry>())
+    std.u64.saturating_add(storage, std.u64.saturating_mul(rows, std.mem.size_of<Row>()))
+}
+
+priv fn profile_input(input: Input) -> u64 {
+    let rows = std.u64.saturating_mul(input.saved.tree.rows.len(), std.mem.size_of<Row>())
+    let bytes = std.u64.saturating_add(rows, profile_page(input.base))
+    if input.mark is .Some(mark) { bytes = std.u64.saturating_add(bytes, profile_page(mark.page)) }
+    bytes = std.u64.saturating_add(bytes, profile_history(input.prior))
+    std.u64.saturating_add(bytes, profile_history(input.future))
+}
+
+// All detached windows and panes in a workspace share these document buffers.
+// Slot zero is the title/search field. It never contains a document body.
+priv fn editor_buffer_bytes(app: Editor) -> u64 {
+    let bytes = 0u64
+    for doc in app.docs {
+        if doc.id == 0 { continue }
+        bytes = std.u64.saturating_add(bytes, profile_input(doc.input))
+        if doc.parked is .Some(parked) { bytes = std.u64.saturating_add(bytes, profile_input(parked)) }
+        if doc.retained is .Some(retained) { bytes = std.u64.saturating_add(bytes, profile_input(retained)) }
+    }
+    bytes
+}
+
+@export("hg_editor_buffer_bytes")
+pub fn profile_editor_buffers(handle: u64) -> u64 {
+    std.hot.try_with_box<Editor, u64>(handle) { app => editor_buffer_bytes(app) } ?? 0
+}

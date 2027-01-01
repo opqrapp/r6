@@ -1,4 +1,5 @@
 #import "Services.h"
+#import "ProfilerCounters.h"
 #import <Network/Network.h>
 
 static const size_t headerLimit = 16 * 1024;
@@ -107,7 +108,10 @@ static const NSUInteger connectionLimit = 8;
             (void)context;
             R6LoginListener *owner = weak;
             if (!owner || ![owner->_connections containsObject:connection]) return;
-            if (data) [header appendData:(NSData *)data];
+            if (data) {
+                HGRecordProfilerTraffic(0, dispatch_data_get_size(data));
+                [header appendData:(NSData *)data];
+            }
             NSData *end = [@"\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding];
             NSRange range = [header rangeOfData:end options:0 range:NSMakeRange(0, header.length)];
             if (range.location != NSNotFound) {
@@ -143,7 +147,7 @@ static const NSUInteger connectionLimit = 8;
     }
     dispatch_data_t data = dispatch_data_create(response, size, dispatch_get_main_queue(), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     nw_connection_send(connection, data, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t error) {
-        (void)error;
+        if (!error) HGRecordProfilerTraffic(size, 0);
         nw_connection_cancel(connection);
     });
     if (status) {

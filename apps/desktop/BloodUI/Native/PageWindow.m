@@ -1,6 +1,7 @@
 #import "PageWindow.h"
 #import "InputView.h"
 #import "TextScrollHost.h"
+#import "ProfilerCounters.h"
 #import "R6Pages.h"
 
 #import "StoreCodes.h"
@@ -41,6 +42,17 @@ static BOOL transferring(NSURL *url) {
         if ([owner.destination isEqual:url]) return YES;
     }
     return NO;
+}
+
+uint64_t pageEditorBytes(void) {
+    uint64_t bytes = 0;
+    for (R6PageWindow *owner in windows.objectEnumerator) {
+        // Use the UTF-16 length of the currently loaded page without encoding it.
+        NSUInteger count = owner.text.textStorage.length;
+        if (count > UINT64_MAX / sizeof(unichar)) return UINT64_MAX;
+        bytes = HGSumProfilerBytes(bytes, count * sizeof(unichar));
+    }
+    return bytes;
 }
 
 BOOL flushPageWindows(void) {

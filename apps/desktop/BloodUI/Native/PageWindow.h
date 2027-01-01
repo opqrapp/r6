@@ -4,6 +4,7 @@
 
 UTType *pageFileType(void);
 void openPageWindow(NSURL *url);
+uint64_t pageEditorBytes(void);
 BOOL flushPageWindows(void);
 void closePageWindows(void);
 void setPageWindowsLocked(BOOL locked);

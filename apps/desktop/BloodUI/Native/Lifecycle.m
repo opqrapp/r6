@@ -1,6 +1,7 @@
 #import "SessionSheets.h"
 #import "InputView.h"
 #import "LocalLinks.h"
+#import "ProfilerCounters.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #ifndef R6_RELEASE
@@ -16,6 +17,7 @@ extern bool dp_outline_path(const uint8_t *path, size_t length);
 extern void *dp_file_choice(uint64_t target);
 extern bool dp_check_file_choice(const void *choice);
 extern HGInputView *autosaveTarget(HGInputView *source);
+extern uint64_t HGFileEditorBytes(void);
 static char pollKey, queueKey, fontKey;
 
 #ifndef R6_RELEASE
@@ -66,6 +68,8 @@ static void reportLaunchIfRequested(uint64_t handle) {
     [self send:(HGEvent){.op = HGPoll, .a = NSScroller.preferredScrollerStyle == NSScrollerStyleLegacy,
                          .b = active, .x = point.x, .y = point.y} text:nil];
     if (!hg_query(self.handle, HGIsFileWindow)) {
+        // One workspace poll covers all detached windows plus standalone files.
+        HGSetProfilerEditorBytes(HGSumProfilerBytes(hg_editor_buffer_bytes(self.sessionHandle), HGFileEditorBytes()));
 #ifndef R6_RELEASE
         reportLaunchIfRequested(self.handle);
 #endif

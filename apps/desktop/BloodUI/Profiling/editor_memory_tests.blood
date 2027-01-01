@@ -1,0 +1,25 @@
+namespace outline
+
+test "editor memory counts projection bytes, composition and undo rows without reading the field" {
+    let app = empty_editor()
+    app.docs[0].input = field_input("검색")
+    assert editor_buffer_bytes(app) == 0
+    app.docs.push(Buffer { id: 1, input: ready_input("회") })
+    let row = std.mem.size_of<Row>()
+    let index = std.mem.size_of<Line>()
+    let base = row + index + 3
+    assert editor_buffer_bytes(app) == base
+    assert mark_input(mut app.docs[1].input, "의", caret_at(1), caret_at(u64.MAX))
+    assert editor_buffer_bytes(app) == base + index + 6
+    assert finish_mark(mut app.docs[1].input)
+    let history = std.mem.size_of<HistoryEntry>() + row
+    assert editor_buffer_bytes(app) == base + 3 + history
+    assert history_step(mut app.docs[1].input, false)
+    assert editor_buffer_bytes(app) == base + history
+    app.docs[1].retained = .Some(ready_input("회"))
+    app.docs[1].parked = .Some(ready_input("회"))
+    assert editor_buffer_bytes(app) == 3 * base + history
+    let handle = std.hot.box_new(move app)
+    assert profile_editor_buffers(handle) == 3 * base + history
+    assert std.hot.try_box_drop<Editor>(handle)
+}

@@ -1,4 +1,8 @@
 #import <Foundation/Foundation.h>
+#import "ProfilerCounters.h"
+
+uint64_t dp_test_traffic_sent(void) { return HGReadProfilerCounters().sent; }
+uint64_t dp_test_traffic_received(void) { return HGReadProfilerCounters().received; }
 
 // Only linked into the headless test executable. Every process is scoped
 // to a fresh test directory and an OS-assigned loopback port.

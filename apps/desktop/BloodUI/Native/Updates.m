@@ -32,6 +32,7 @@ uint64_t dp_update_session(uint64_t op, bool dirty) {
 }
 #else
 #import "InputView.h"
+#import "ProfilerCounters.h"
 #import <Sparkle/Sparkle.h>
 
 extern uint64_t dp_update_server(uint8_t *address, size_t capacity);
@@ -181,7 +182,10 @@ static NSData *versionData(SUAppcastItem *item) {
     [self event:Started];
 }
 - (void)showDownloadDidReceiveExpectedContentLength:(uint64_t)bytes { [self event:Expected value:bytes data:nil]; }
-- (void)showDownloadDidReceiveDataOfLength:(uint64_t)bytes { [self event:Received value:bytes data:nil]; }
+- (void)showDownloadDidReceiveDataOfLength:(uint64_t)bytes {
+    HGRecordProfilerTraffic(0, bytes);
+    [self event:Received value:bytes data:nil];
+}
 - (void)showDownloadDidStartExtractingUpdate { [self sendChoice:[self event:Extracting]]; }
 - (void)showExtractionReceivedProgress:(double)progress {}
 - (void)showReadyToInstallAndRelaunch:(void (^)(SPUUserUpdateChoice))reply {

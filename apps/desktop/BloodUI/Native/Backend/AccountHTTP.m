@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "ProfilerCounters.h"
 
 extern bool dp_worktree_active(const uint8_t *, size_t, const uint8_t *, size_t);
 
@@ -11,9 +12,36 @@ extern bool dp_worktree_active(const uint8_t *, size_t, const uint8_t *, size_t)
 @property(nonatomic) NSInteger status;
 @property(nonatomic) BOOL head;
 @property(nonatomic, copy) NSString *mime;
+@property(nonatomic) uint64_t sent, received;
 @end
 
 @implementation DPHTTPTransfer
+// Count long transfers as data moves. Final task metrics supply the headers
+// and any body bytes missed by progress callbacks, including on cancellation.
+- (void)recordSent:(uint64_t)sent received:(uint64_t)received {
+    HGRecordProfilerTraffic(sent > _sent ? sent - _sent : 0, received > _received ? received - _received : 0);
+    _sent = MAX(_sent, sent);
+    _received = MAX(_received, received);
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+        didSendBodyData:(int64_t)bytesSent totalBytesSent:(int64_t)totalBytesSent
+        totalBytesExpectedToSend:(int64_t)expected {
+    if (totalBytesSent > 0) [self recordSent:(uint64_t)totalBytesSent received:0];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+        didFinishCollectingMetrics:(NSURLSessionTaskMetrics *)metrics {
+    uint64_t sent = 0, received = 0;
+    for (NSURLSessionTaskTransactionMetrics *item in metrics.transactionMetrics) {
+        if (item.resourceFetchType == NSURLSessionTaskMetricsResourceFetchTypeLocalCache) continue;
+        HGRecordProfilerTraffic(MAX(item.countOfRequestHeaderBytesSent, 0), MAX(item.countOfResponseHeaderBytesReceived, 0));
+        sent = HGSumProfilerBytes(sent, MAX(item.countOfRequestBodyBytesSent, 0));
+        received = HGSumProfilerBytes(received, MAX(item.countOfResponseBodyBytesReceived, 0));
+    }
+    [self recordSent:sent received:received];
+}
+
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
         willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
         completionHandler:(void (^)(NSURLRequest *))completion {
@@ -39,6 +67,7 @@ extern bool dp_worktree_active(const uint8_t *, size_t, const uint8_t *, size_t)
 }
 
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+    [self recordSent:0 received:HGSumProfilerBytes(_received, data.length)];
     if (self.head || self.status < 0) return;
     if (data.length > self.maximum - self.data.length) {
         self.status = NSURLErrorDataLengthExceedsMaximum;
@@ -49,6 +78,7 @@ extern bool dp_worktree_active(const uint8_t *, size_t, const uint8_t *, size_t)
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    [self recordSent:MAX(task.countOfBytesSent, 0) received:MAX(task.countOfBytesReceived, 0)];
     if (error && self.status >= 0) self.status = error.code < 0 ? error.code : NSURLErrorUnknown;
     dispatch_semaphore_signal(self.done);
 }

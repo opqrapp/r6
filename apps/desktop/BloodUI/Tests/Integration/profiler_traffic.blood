@@ -1,0 +1,28 @@
+namespace outline
+
+priv extern service TrafficFixture {
+    fn sent() -> u64 = "dp_test_traffic_sent"
+    fn received() -> u64 = "dp_test_traffic_received"
+}
+
+priv fn check_profiler_traffic() needs { TrafficFixture, ServerFixture, HTTP } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let sent = TrafficFixture.sent()
+    let received = TrafficFixture.received()
+    let body = Vec.filled<u8>(32768, 65)
+    let request = HttpRequest { method: "POST", url: "${f.server}/missing-profiler-probe" }
+    let reply = http_send(request, body)?
+    // Count headers even on an HTTP error. The final metrics must not add
+    // another copy of the body already reported by upload progress.
+    let uploaded = TrafficFixture.sent() - sent
+    assert uploaded > body.len() && uploaded < body.len() * 2
+    assert TrafficFixture.received() - received > reply.body.len()
+}
+
+test "profiler traffic counts HTTP headers and body once on a real loopback request" {
+    provide { TrafficFixture, ServerFixture, HTTP } {
+        if (try check_profiler_traffic()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

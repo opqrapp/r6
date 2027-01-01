@@ -42,7 +42,7 @@ if [[ -z ${1:-} ]]; then printf '%s\n' "$key" > "$out/core.key"; fi
 if [[ $mode == --test ]]; then
     cp "$src"/Tests/{*.blood,PaneParity/*.blood,Integration/*.blood,Integration/*.m,Driver/WorktreeFixture.m} .
     cp "$src"/Native/{Measure,ShortcutStorage,FindText,DocumentImages,Updates,ChannelStorage,LoginListener,AccountStorage}.m .
-    cp "$src"/Native/Backend/*.m "$src"/Native/{CaptionFaces,Services,StoreCodes,StoreArguments,R6Pages,PageSync,PageIndex,PageCodec}.h "$out/outline.h" .
+    cp "$src"/Native/Backend/*.m "$src"/Native/{CaptionFaces,Services,ProfilerCounters,StoreCodes,StoreArguments,R6Pages,PageSync,PageIndex,PageCodec}.h "$out/outline.h" .
     stage_desktop_manifest "$src/Tests/package.blood" .
     export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
     export R6_TEST_BIN_DIR="$(dirname "$(dirname "$out")")"
