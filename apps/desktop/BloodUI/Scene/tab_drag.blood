@@ -51,8 +51,8 @@ priv fn drop_site(s: Shell, w: f64, h: f64, x: f64, y: f64) -> Option<DropSite> 
         if within(r, x, y) {
             let i = pane_index(s, node.id)?
             let p: view Pane = s.panes[i]
-            if s.field == .Search && p.id == find_display_pane(s) && s.find.peek is .Some(peek) {
-                let display = find_tab_display(p, peek.document)
+            if s.field == .Search && p.id == find_display_pane(s) && s.find.target is .Some(target) {
+                let display = find_tab_display(p, target.document)
                 return .Some(strip_drop(s, display, r, x))
             }
             return .Some(strip_drop(s, p, r, x))

@@ -3,7 +3,7 @@ namespace outline
 priv struct Hit { rect: Box, op: CommandOp, a: CommandArg = .None, b: CommandArg = .None }
 
 @derive(Copy)
-priv struct Viewport { id: u64, tab: u64, document: u64, rect: Box }
+priv struct Viewport { search: bool = false, id: u64, tab: u64, document: u64, rect: Box }
 
 priv struct ShellFrame {
     style: deskui.ThemeStyle = .Figma
@@ -19,7 +19,6 @@ priv struct ShellFrame {
     block_shortcut_input: bool = false
     pointer: ControlPointer = ControlPointer {}
     key_popup: Option<Box> = .None
-    peek: Option<Box> = .None
     draws: Vec<Draw> = []
     hits: Vec<Hit> = []
     scrollbars: Vec<SideBarTrack> = []

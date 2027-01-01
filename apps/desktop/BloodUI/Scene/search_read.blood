@@ -1,0 +1,187 @@
+namespace outline
+
+@derive(std.Json)
+priv struct SearchDocument {
+    title: str
+    detail: str
+    document: u64 = 0
+    revision: i64 = 0
+    body: str
+    line: u64
+    start: u64
+    length: u64
+    tokens: Vec<Token>
+    marks: Vec<FindMark>
+}
+
+// Validated search data never enters the save queue. The editor owns all
+// geometry, scrolling, drawing and pointer handling for this tab.
+priv struct SearchTarget {
+    title: str
+    document: u64
+    detached: Option<Buffer> = .None
+    version: u64 = 0
+    revision: i64 = 0
+    ticket: u64 = 0
+    matches: Vec<Span>
+    selected: Vec<Span>
+    folded: Map<u64, u64>
+    marks: Vec<FindMark> = []
+    focus: u64 = 0
+    folds: Vec<u64> = []
+    reveal: bool = true
+    initial: Option<f64> = .None
+}
+
+priv fn cancel_search_read(mut s: SearchState) needs { Store } {
+    if s.fetching.is_some() || s.target.is_some() {
+        let _ = request(.CancelPreview, 0, .Value(s.ticket), "")
+    }
+    s.fetching = .None
+    s.requested_slot = 0
+    s.current_title = false
+    s.target = .None
+}
+
+// The field cursor follows the requested hit. Selection tracks the last successful read.
+priv fn displayed_find_result(s: Shell) -> bool {
+    let .Some(target) = s.find.target else { return false }
+    if target.ticket == 0 || target.ticket != s.find.ticket || s.find.selection >= s.find.rows.len() { return false }
+    let row: view PanelRow = s.find.rows[s.find.selection]
+    row.op == .FindResult && row.b == value_arg(target.ticket)
+}
+
+priv fn read_search_choice(mut app: Editor) -> bool needs { Store } {
+    let .Some(hit) = shell_submit(app.shell) else { return false }
+    if hit.op != .FindResult && hit.op != .OpenDocument { cancel_search_read(mut app.shell.find); return true }
+    // The current-document title has no body match. Keep the actual editor
+    // and its active section so clicks address exactly the rows on screen.
+    if hit.op == .OpenDocument && hit.a == value_arg(app.shell.catalog.selected) && selected_index(app).is_some() {
+        cancel_search_read(mut app.shell.find)
+        app.shell.find.current_title = true
+        app.shell.find.selection = app.shell.cursor
+        return true
+    }
+    remember_find_position(mut app.shell)
+    let slot = if hit.op == .FindResult && app.shell.cursor < app.shell.find.rows.len() {
+        app.shell.find.rows[app.shell.cursor].excerpt.slot
+    } else { 0u64 }
+    if slot != 0 && app.shell.find.requested_slot == slot && selected_search_read(app.shell, arg_value(hit.a), arg_value(hit.b)) {
+        if app.shell.find.fetching.is_some() {
+            app.shell.find.fetching = .Some(arg_value(hit.a))
+            return true
+        }
+        if app.shell.find.target.is_some() {
+            if poll_search_read(mut app) { return true }
+            if move_search_mark(mut app, arg_value(hit.a)) {
+                app.shell.find.selection = app.shell.cursor
+                return true
+            }
+        }
+    }
+    if hit.op == .FindResult && hit.b == value_arg(app.shell.find.ticket) && displayed_find_result(app.shell) {
+        // The service replaces just the pending job until a verified document is ready.
+        app.shell.find.fetching = .None
+    } else { cancel_search_read(mut app.shell.find) }
+    app.shell.find.requested_slot = slot
+    let title = if hit.op == .OpenDocument { std.text.show(app.shell.find.ticket) } else { "" }
+    let (ok, data) = request(.PreviewResult, arg_value(hit.a), .Value(arg_value(hit.b)), title)
+    if ok && data.is_empty() {
+        app.shell.find.fetching = .Some(arg_value(hit.a))
+        return true
+    }
+    finish_search_read(mut app, ok, data)
+}
+
+priv fn finish_search_read(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
+    app.shell.find.fetching = .None
+    if ok && accept_search_document(mut app, data) {
+        app.shell.find.selection = app.shell.cursor
+        return true
+    }
+    app.shell.find.commit = false
+    app.shell.find.queued_move = .None
+    app.shell.find.activate_result = false
+    if ok {
+        // The service already replaced the grant and assets. Never reuse the previous body.
+        cancel_search_read(mut app.shell.find)
+        app.shell.find.notice = "문서를 읽을 수 없습니다."
+        return true
+    }
+    app.shell.find.notice = data.clone()
+    if !displayed_find_result(app.shell) { cancel_search_read(mut app.shell.find); return true }
+    let expected = arg_value(app.shell.find.rows[app.shell.find.selection].a)
+    if !validate_search_read(mut app.shell.find, std.text.show(expected)) { return true }
+    app.shell.cursor = app.shell.find.selection
+    app.shell.find.requested_slot = app.shell.find.rows[app.shell.cursor].excerpt.slot
+    remember_find_position(mut app.shell)
+    true
+}
+
+priv fn validate_search_read(mut state: SearchState, expected: str = "") -> bool needs { Store } {
+    let (allowed, reason) = request(.ValidatePreview, 0, .Value(state.ticket), expected)
+    if allowed { return true }
+    state.rows.clear()
+    state.identities.clear()
+    cancel_search_read(mut state)
+    state.ticket = 0
+    state.pending = false
+    state.commit = false
+    state.activate_result = false
+    state.queued_move = .None
+    state.notice = move reason
+    false
+}
+
+priv fn poll_search_read(mut app: Editor) -> bool needs { Store } {
+    let ticket = app.shell.find.ticket
+    if ticket == 0 { return false }
+    if app.shell.field != .Search || app.docs[0].input.mark.is_some() {
+        cancel_search_read(mut app.shell.find)
+        return false
+    }
+    if !validate_search_read(mut app.shell.find) { return true }
+    let .Some(index) = app.shell.find.fetching else { return false }
+    if !selected_search_read(app.shell, index, ticket) {
+        cancel_search_read(mut app.shell.find)
+        return true
+    }
+    let (ok, data) = request(.PollPreview, index, .Value(ticket), "")
+    if ok && data.is_empty() { return false }
+    finish_search_read(mut app, ok, data)
+}
+
+priv fn selected_search_read(s: Shell, index: u64, ticket: u64) -> bool {
+    if s.field != .Search || s.find.ticket != ticket { return false }
+    let .Some(hit) = shell_submit(s) else { return false }
+    hit.op == .FindResult && hit.a == value_arg(index) && hit.b == value_arg(ticket)
+}
+
+priv fn accept_search_document(mut app: Editor, data: str) -> bool {
+    let .Ok(page) = try std.json.decode<SearchDocument>(data) else { return false }
+    let .Some(input) = document_input(page.body) else { return false }
+    let offset = find_view(mut input, app, page.document)
+    let folds = input.saved.folded.clone()
+    let focus = input.saved.focus
+    reveal_find_row(mut input, page.line, page.start, page.length)
+    let (matches, selected, folded) = find_marks(input, page.marks)
+    if selected.is_empty() && input.saved.selection.span.len > 0 {
+        selected.push(input.saved.selection.span)
+    }
+    // Search ranges have their own highlight, independent of the editor selection.
+    let caret = Selection { span: caret_at(input.saved.selection.span.start) }
+    input.saved.selection = search_selection(app, page.document, input.base) ?? caret
+    let detached: Option<Buffer> = .None
+    let version = 0u64
+    if shared_search_source(app, page.document, input, folds, focus) is .Some(i) {
+        version = app.docs[i].input.version
+    } else {
+        detached = .Some(Buffer { id: page.document, input, tokens: move page.tokens })
+    }
+    app.shell.find.target = .Some(SearchTarget {
+        title: move page.title, detached, version, document: page.document, ticket: app.shell.find.ticket,
+        revision: page.revision, folds, focus, marks: move page.marks,
+        matches, selected, folded, initial: .Some(offset)
+    })
+    true
+}

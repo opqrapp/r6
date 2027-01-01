@@ -100,7 +100,7 @@ priv fn prior_sheet(mut app: Editor, tab: u64, index: u64, previous_tab: u64) ->
         return (move layout, app.scroll)
     }
     for sheet in mut app.others {
-        if sheet.tab == tab && sheet.index == index {
+        if !sheet.search && sheet.tab == tab && sheet.index == .Some(index) {
             return (std.mem.replace(mut sheet.layout, empty_layout()), sheet.scroll)
         }
     }

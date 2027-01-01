@@ -38,7 +38,9 @@ priv struct Sheet {
     local: Option<Input> = .None
     tab: u64
     pane: u64
-    index: u64
+    index: Option<u64>
+    search: bool = false
+    document: u64
     bounds: Box
     layout: Layout
     scroll: f64
@@ -115,6 +117,7 @@ priv struct Editor {
     opening_preview: bool = false
     keep_explorer_focus: bool = false
     find_arrival: Option<FindArrival> = .None
+    search_click: Option<SearchClick> = .None
     reveal_pending: bool = false
     presence_tick: u64 = 0
     following: Follow = Follow {}
@@ -219,6 +222,9 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     }
     restore_view(mut app, tab)
     prepare_document_find(mut app)
+    if app.shell.find.target is .Some(target) && target.detached.is_none() && live_search_index(app, target).is_none() {
+        invalidate_search_target(mut app.shell.find)
+    }
     update_path(mut app)
     if editing_link(app.shell) { measure_link(mut app.shell) }
     if app.shell.account_menu == 1 { measure_account_hints(mut app.shell) }
@@ -239,11 +245,14 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     prepare_palette_labels(mut app.shell, frame)
     prepare_find_rows(mut app.shell.find, frame)
     prepare_pin_labels(mut app.shell, frame)
-    if frame.peek is .Some(r) { layout_preview(mut app.shell, r) }
     let panes = Vec.new<Sheet>()
     let current = 0u64
     let bounds = area(0.0, 0.0, 0.0, 0.0)
     for pane in frame.panes {
+        if pane.search {
+            if search_sheet(mut app, pane) is .Some(sheet) { panes.push(move sheet) }
+            continue
+        }
         let .Some(index) = buffer_index(app, pane.document) else { continue }
         if index == 0 { continue }
         if pane.id == app.shell.active && app.shell.field == .Idle {
@@ -265,12 +274,12 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
             layout_sheet(mut layout, app, app.docs[index].input, index, pane.rect, offset)
         }
         let scroll = std.f64.clamp(offset, 0.0, scroll_limit(layout, pane.rect.h, page_end(app.docs[index])))
-        panes.push(Sheet { local, tab: pane.tab, pane: pane.id, index, bounds: pane.rect, layout, scroll })
+        panes.push(Sheet { local, tab: pane.tab, pane: pane.id, index: .Some(index), document: pane.document, bounds: pane.rect, layout, scroll })
     }
     // Move the incoming cache last: the outgoing pane may appear later in the frame.
     if current != 0 && (tab != previous_tab || old == 0) {
         for sheet in mut app.others {
-            if sheet.tab == tab && sheet.index == current {
+            if !sheet.search && sheet.tab == tab && sheet.index == .Some(current) {
                 app.layout = std.mem.replace(mut sheet.layout, empty_layout())
                 break
             }
@@ -282,7 +291,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     // Hit testing and the IME insertion rectangle must use the new anchor together.
     if app.shell.attachment_form is .Some(form) {
         for sheet in app.others {
-            if sheet.pane != app.shell.active || app.docs[sheet.index].id != form.target.document { continue }
+            if sheet.pane != app.shell.active || sheet.document != form.target.document { continue }
             let .Some(anchor) = picture_anchor(sheet.layout, form.target, sheet.scroll) else { break }
             if anchor.x != form.anchor.x || anchor.y != form.anchor.y || anchor.h != form.anchor.h {
                 app.shell.attachment_form = .Some(AttachmentForm { target: form.target, fields: form.fields.clone(), anchor })

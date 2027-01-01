@@ -13,6 +13,13 @@ priv extern service Surface {
     fn present(canvas: u64) -> bool = "hg_os_present";
 }
 
+priv fn draw_sheet(mut out: Vec<Draw>, sheet: Sheet, input: Input, end: bool, show: bool,
+                   top: f64, theme: deskui.ThemeStyle) {
+    let height = scroll_height(sheet.layout, sheet.bounds.h, end)
+    draw_page(mut out, input, sheet.layout, sheet.bounds,
+              sheet.bounds.x, sheet.scroll, height, false, false, false, show, top, 0, theme)
+}
+
 priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>) {
     if !app.ready || app.locked {
         let entry = entry_frame(app)
@@ -23,21 +30,18 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
     let out = std.mem.take(mut frame.draws)
     let shell_end = out.len()
     let show = scrollbars_shown(app)
-    if frame.peek is .Some(rect) {
-        if app.shell.find.peek is .Some(p) {
-            draw_find_page(mut out, p, rect, show, app.shell.theme.style)
-        }
-    }
     for sheet in app.others {
         let top = sheet_scroll_top(app.shell, sheet)
-        let height = scroll_height(sheet.layout, sheet.bounds.h, page_end(app.docs[sheet.index]))
         let first = out.len()
         if sheet.local is .Some(input) {
-            draw_page(mut out, input, sheet.layout, sheet.bounds,
-                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top, 0, app.shell.theme.style)
-        } else {
-            draw_page(mut out, app.docs[sheet.index].input, sheet.layout, sheet.bounds,
-                      sheet.bounds.x, sheet.scroll, height, false, false, false, show, top, 0, app.shell.theme.style)
+            draw_sheet(mut out, sheet, input, sheet_end(app, sheet), show, top, app.shell.theme.style)
+        } else if sheet.index is .Some(i) {
+            draw_sheet(mut out, sheet, app.docs[i].input, page_end(app.docs[i]), show, top, app.shell.theme.style)
+        } else if app.shell.find.target is .Some(target) && target.detached is .Some(doc) {
+            draw_sheet(mut out, sheet, doc.input, true, show, top, app.shell.theme.style)
+        }
+        if sheet.search && app.shell.find.target is .Some(target) {
+            draw_find_marks(mut out, sheet.layout, sheet.bounds, sheet.scroll, target.matches, target.selected, target.folded)
         }
         if sheet.pane == app.shell.active && document_finding(app.shell) {
             let search: view DocumentFind = app.shell.doc_find

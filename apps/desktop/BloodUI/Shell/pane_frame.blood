@@ -85,13 +85,8 @@ priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
 
 priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     let tab_height = if strip.y == 0.0 { 0.0f32 } else { strip.h.to_f32() }
-    let search = s.field == .Search && find_display_pane(s) == p.id
-    let loading = search && s.find.fetching.is_some() && s.cursor < s.find.rows.len()
-    let preview = search && s.find.peek.is_some()
-    let context = preview && has_find_context(s)
-    let buttons = split_in_header(strip) && shows_tab_buttons(f, s, p.id)
-    let header_height = if (preview || loading) && !context && !buttons { 0.0f32 } else { 28.0f32 }
-    let cells = shell_cells(r, true, [.Fixed(tab_height), .Fixed(header_height), .Fill])
+    let search = s.field == .Search && find_display_pane(s) == p.id && s.find.target.is_some()
+    let cells = shell_cells(r, true, [.Fixed(tab_height), .Fixed(28.0), .Fill])
     let header = cells[1]
     let rect = cells[2]
     if split_in_header(strip) {
@@ -100,19 +95,12 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
         header.x += TAB_ACTION_SPACE
         header.w -= TAB_ACTION_SPACE
     }
-    if search {
-        if s.find.peek is .Some(peek) {
-            draw_find_tab(mut f, s, p, strip, rect, peek)
-            if context { draw_find_context(mut f, s.find.rows[s.cursor], header) }
-            return
-        }
-        if loading {
-            let row: view PanelRow = s.find.rows[s.cursor]
-            let display = find_tab_display(p, row.excerpt.knownDocument)
-            pane_tabs(mut f, s, display, strip)
-            caption(mut f, rect, "문서를 여는 중…", navigation_size(f.style), BROWSE_NOTE, false, true)
-            return
-        }
+    if search && s.find.target is .Some(target) {
+        let display = find_tab_display(p, target.document)
+        pane_tabs(mut f, s, display, strip)
+        if has_find_context(s) { draw_find_context(mut f, s.find.rows[s.cursor], header) }
+        f.panes.push(Viewport { id: p.id, tab: display.tab, document: target.document, rect, search: true })
+        return
     }
     pane_tabs(mut f, s, p, strip)
     if p.document == 0 {

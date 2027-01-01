@@ -33,7 +33,7 @@ priv fn editor_menu(mut app: Editor, op: CommandOp, a: CommandArg) -> bool needs
             return shell_action(mut app, .Sidebar, .CloseSidebar, .ToggleTool)
         }
         if !toggle_columns(mut app.shell) { return false }
-        if app.shell.field == .Search { search_catalog(mut app) }
+        if app.shell.field == .Search { focus_search(mut app) }
         return true
     }
     if op == .RevealDocument { return reveal_document(mut app.shell, arg_value(a)) }

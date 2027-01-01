@@ -37,7 +37,7 @@ priv fn find_view(mut input: Input, app: Editor, document: u64) -> f64 {
 
 // The active result has a yellow marker. An existing selection in that
 // same tab stays visible in gray only if the projected text still matches.
-priv fn preview_selection(app: Editor, document: u64, page: Page) -> Option<Selection> {
+priv fn search_selection(app: Editor, document: u64, page: Page) -> Option<Selection> {
     if document == 0 || app.shell.catalog.selected != document { return .None }
     let i = buffer_index(app, document)?
     let input: view Input = app.docs[i].input
@@ -84,25 +84,96 @@ priv fn reveal_find_row(mut input: Input, id: u64, start: u64, length: u64) {
 
 // The worker validated all the occurrences in this snapshot. Reuse its text,
 // glyph layout and scroll position until the selected path actually changes.
-priv fn move_preview_mark(mut state: SearchState, index: u64) -> bool {
-    let .Some(p) = std.mem.replace(mut state.peek, .None) else { return false }
+priv fn move_search_mark(mut app: Editor, index: u64) -> bool {
+    let .Some(p) = std.mem.replace(mut app.shell.find.target, .None) else { return false }
     let target: Option<FindMark> = for mark in p.marks { if mark.index == index { break .Some(mark) } } else { .None }
-    let .Some(hit) = target else { state.peek = .Some(move p); return false }
+    let .Some(hit) = target else { app.shell.find.target = .Some(move p); return false }
     for mark in mut p.marks { mark.selected = mark.index == index }
-    let changed = !p.folds.is_empty() || p.focus != 0 || p.buffer.input.saved.hide_completed
-    if changed {
-        let id = if hit.row < p.buffer.input.saved.tree.rows.len() { p.buffer.input.saved.tree.rows[hit.row].id } else { 0u64 }
-        p.buffer.input.saved.folded = p.folds.clone()
-        p.buffer.input.saved.focus = p.focus
-        reveal_find_row(mut p.buffer.input, id, hit.start, hit.length)
-        p.buffer.input.saved.selection = Selection { span: caret_at(p.buffer.input.saved.selection.span.start) }
-        p.layout = empty_layout()
+    let (matches, selected, folded) = if std.mem.replace(mut p.detached, .None) is .Some(doc) {
+        if !p.folds.is_empty() || p.focus != 0 || doc.input.saved.hide_completed {
+            let id = if hit.row < doc.input.saved.tree.rows.len() { doc.input.saved.tree.rows[hit.row].id } else { 0u64 }
+            doc.input.saved.folded = p.folds.clone()
+            doc.input.saved.focus = p.focus
+            reveal_find_row(mut doc.input, id, hit.start, hit.length)
+            doc.input.saved.selection = Selection { span: caret_at(doc.input.saved.selection.span.start) }
+        }
+        let spans = find_marks(doc.input, p.marks)
+        p.detached = .Some(move doc)
+        move spans
+    } else {
+        let .Some(i) = live_search_index(app, p) else { return false }
+        find_marks(app.docs[i].input, p.marks)
     }
-    let (matches, selected, folded) = find_marks(p.buffer.input, p.marks)
     p.matches = move matches
     p.selected = move selected
     p.folded = move folded
     p.reveal = true
-    state.peek = .Some(move p)
+    app.shell.find.target = .Some(move p)
     true
+}
+
+// The same numeric version can be reused after a buffer is replaced.
+priv fn invalidate_search_target(mut state: SearchState) {
+    state.target = .None
+    state.stale = true
+    if state.fetching.is_some() { return }
+    state.requested_slot = 0
+    state.commit = false
+    state.lost = true
+    state.notice = "문서가 바뀌었습니다. 다시 선택하세요."
+}
+
+// A search only borrows a visible tab. Its scroll must never enter the
+// permanent tab's saved view or be restored as another document's offset.
+priv fn search_sheet(mut app: Editor, pane: Viewport) -> Option<Sheet> needs { GlyphMeasure } {
+    let target = std.mem.replace(mut app.shell.find.target, .None)?
+    let layout = empty_layout()
+    let offset = target.initial ?? 0.0
+    for prior in mut app.others {
+        if prior.tab != pane.tab || prior.pane != pane.id || prior.document != pane.document { continue }
+        if prior.search && target.initial.is_some() { continue }
+        if prior.search { offset = prior.scroll }
+        layout = std.mem.replace(mut prior.layout, empty_layout())
+        break
+    }
+    layout.inset = if app.shell.file { 36.0 } else { 6.0 }
+    layout_family(mut layout, app.shell.family)
+    let through = if target.selected.is_empty() { 0u64 } else { target.selected[0].start }
+    let show = target.reveal && !target.selected.is_empty()
+    let index = live_search_index(app, target)
+    let scroll = if index is .Some(i) {
+        layout_match(mut layout, app.docs[i].input, app.docs[i].tokens, pane.rect, offset,
+                     app.shell.font, 0.0, page_end(app.docs[i]), through, show)
+    } else if target.detached is .Some(doc) {
+        layout_match(mut layout, doc.input, doc.tokens, pane.rect, offset,
+                     app.shell.font, 0.0, true, through, show)
+    } else { return .None }
+    target.initial = .None
+    target.reveal = false
+    app.shell.find.target = .Some(move target)
+    .Some(Sheet { search: true, tab: pane.tab, pane: pane.id, document: pane.document,
+                  index, bounds: pane.rect, layout, scroll })
+}
+
+// Prefer the open editor buffer whenever it has the validated projection.
+// A hidden row or an unopened workspace needs an isolated, read-only source.
+priv fn shared_search_source(app: Editor, document: u64, input: Input, folds: Vec<u64>, focus: u64) -> Option<u64> {
+    if document == 0 || !folds.is_empty() || focus != 0 || input.saved.hide_completed { return .None }
+    let i = buffer_index(app, document)?
+    let doc: view Buffer = app.docs[i]
+    if !plain_search_buffer(doc) || doc.input.base.text != input.base.text ||
+       doc.input.base.lines.len() != input.base.lines.len() { return .None }
+    .Some(i)
+}
+
+priv fn plain_search_buffer(doc: Buffer) -> bool {
+    !doc.section && !pending(doc) && doc.input.mark.is_none() && doc.input.saved.focus == 0 &&
+    doc.input.saved.folded.is_empty() && !doc.input.saved.hide_completed
+}
+
+priv fn live_search_index(app: Editor, target: SearchTarget) -> Option<u64> {
+    if target.detached.is_some() || target.document == 0 { return .None }
+    let i = buffer_index(app, target.document)?
+    if !plain_search_buffer(app.docs[i]) || app.docs[i].input.version != target.version { return .None }
+    .Some(i)
 }

@@ -65,9 +65,9 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
         if key == 86 { return if app.shell.find.pending { 0 } else { find_count(app.shell.find) } }
         if key == 77 {
             if !ready { return 0 }
-            let .Some(preview) = app.shell.find.peek else { return 0 }
-            let frame = shell_frame(app.shell, app.width, app.height)
-            return if frame.peek.is_some() { preview.document } else { 0 }
+            let .Some(preview) = app.shell.find.target else { return 0 }
+            for sheet in app.others { if sheet.search { return preview.document } }
+            return 0
         }
         if key == 74 { return flag(app.shell.gallery.active) }
         if key == 73 {

@@ -71,13 +71,21 @@ priv fn layout_document_find(mut layout: Layout, mut f: DocumentFind, input: Inp
     let y = if reveal && !target { original } else { offset }
     let through = if inserted { active_end(input.saved.selection) }
                   else if !f.selected.is_empty() { f.selected[0].start } else { 0u64 }
+    layout_match(mut layout, input, tokens, bounds, y, font, top, end, through, target && reveal)
+}
+
+// Both find commands reveal through the editor's measured row cache.
+priv fn layout_match(mut layout: Layout, input: Input, tokens: Vec<Token>, bounds: Box,
+                     offset: f64, font: f64, top: f64, end: bool, through: u64, reveal: bool) -> f64
+    needs { GlyphMeasure } {
+    let y = offset
     let request = if input.base.lines.len() < 256 { LayoutRequest {} } else {
         LayoutRequest { bottom: std.f64.max(0.0, y) + 2.0 * bounds.h, through }
     }
     layout_region(mut layout, input, bounds.w, font, tokens, request)
     let limit = scroll_limit(layout, bounds.h, end)
     y = std.f64.clamp(y, -top, limit)
-    if !target || !reveal { return y }
+    if !reveal { return y }
     let box = caret_box(layout, through)
     // The first line can be underneath the floating widget even at scroll 0.
     let space = std.f64.min(top, std.f64.max(0.0, bounds.h - box.h))
@@ -103,7 +111,7 @@ priv fn document_find_sheet(mut app: Editor, move layout: Layout, pane: Viewport
     } else {
         layout_document_find(mut layout, mut app.shell.doc_find, doc.input, doc.tokens, pane.rect, offset, font, top, doc.offset, page_end(doc))
     }
-    Sheet { local, tab: pane.tab, pane: pane.id, index, bounds: pane.rect, layout, scroll }
+    Sheet { local, tab: pane.tab, pane: pane.id, index: .Some(index), document: pane.document, bounds: pane.rect, layout, scroll }
 }
 
 // A click falls through to the normal editor hit test. Preserve the exact

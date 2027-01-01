@@ -43,7 +43,7 @@ typedef NS_ENUM(uint64_t, HGQuery) {
     HGGalleryActive = 74,
     HGCompletionRevision = 75,
     HGFilteredEmpty = 76,
-    HGFindPreviewDocument = 77,
+    HGSearchResultDocument = 77,
     HGLoginActive = 79,
     HGLoginWaiting = 80,
     HGDragStatus = 81,
