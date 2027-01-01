@@ -29,7 +29,7 @@ priv enum CommandArg {
     Right, Down, Left, Up,
     TabOrder, VisitOrder,
     CloseSidebar, Spaces, Favorites, Search, Organizations, Inbox, Settings, Comments, Sharing,
-    Publishing, Workspace, ShortcutsTool, Readers,
+    Publishing, Workspace, ShortcutsTool, TrashTool, Readers,
     ResetSize, ToggleWriting, SmallerText, LargerText, ToggleMotion, ToggleSystemScroll,
     SwapSidebar, ToggleSpacePin, ToggleReplacements, EditReplacements, ToggleRule, EditRuleInput,
     EditRuleOutput, AddRule, ResetRules, SaveRules, DeleteRule, SystemTheme, LightTheme, DarkTheme,

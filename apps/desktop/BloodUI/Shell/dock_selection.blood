@@ -7,6 +7,11 @@ priv fn restore_dock(mut s: Shell, snapshot: Option<DockLayout>) {
         if !saved.main.icons.contains(SHORTCUT_TOOL) && !saved.other.icons.contains(SHORTCUT_TOOL) {
             saved.other.icons.push(SHORTCUT_TOOL)
         }
+        // Add Trash to the physical right, keeping the existing icons in order.
+        if !saved.main.icons.contains(TRASH_TOOL) && !saved.other.icons.contains(TRASH_TOOL) {
+            if s.left { assert (try saved.other.icons.insert(0, TRASH_TOOL)).is_ok() }
+            else { assert (try saved.main.icons.insert(0, TRASH_TOOL)).is_ok() }
+        }
         if valid_dock(saved) {
             s.dock = move saved
             s.dock.main.width = std.f64.min(s.dock.main.width, 400.0)
@@ -26,6 +31,7 @@ priv fn restore_dock(mut s: Shell, snapshot: Option<DockLayout>) {
         let _ = place_tool(mut s, 1, true, 0, false)
         if selected != 1 { s.sidebar = selected }
     }
+    if !s.left { let _ = move_icon(mut s, TRASH_TOOL, false, 0) }
     if s.dock.other.icons.contains(s.sidebar) { s.dock.other.active = s.sidebar }
     s.dock.focus = if s.sidebar == 0 || is_dock_tool(s.sidebar) { s.sidebar } else { s.dock.main.active }
 }
@@ -67,7 +73,6 @@ priv fn stack_mode(s: Shell, other: bool) -> u64 {
 
 priv fn shown_tools(s: Shell, other: bool) -> Vec<ToolPart> {
     let mode = stack_mode(s, other)
-    if s.trash.open && mode == 1 { return [ToolPart { mode }] }
     if other { tool_parts(s.dock.other, mode) } else { tool_parts(s.dock.main, mode) }
 }
 
@@ -121,6 +126,7 @@ priv fn toggle_columns(mut s: Shell) -> bool {
 
 priv fn rail_action(s: Shell, mode: u64, action: CommandArg) -> CommandArg {
     if mode == 6 && action == .ToggleTool && tool_visible(s, 6) { .HideTool }
+    else if mode == TRASH_TOOL && action == .ToggleTool && !s.trash.open && tool_visible(s, mode) { .ShowTool }
     else { action }
 }
 
@@ -214,6 +220,7 @@ priv fn toggle_pin(mut s: Shell) -> bool {
 }
 
 priv fn dock_offset(s: Shell, mode: u64) -> u64 {
+    if dock_tool(mode) == .Trash { return s.trash.offset }
     if dock_tool(mode) == .Shortcuts { return s.key_panel.offset }
     if !is_dock_tool(mode) { return s.offset }
     if mode == 1 && s.pinned { return s.explorer_offset }
@@ -228,7 +235,7 @@ priv fn scroll_tool(mut s: Shell, mode: u64, down: bool, step: u64) -> bool {
         .Organizations => s.organizations.len()
         .Inbox => s.inbox.len()
         .Settings => settings_rows(s).len()
-        .Shortcuts | .Unknown => return false
+        .Shortcuts | .Trash | .Unknown => return false
     }
     scroll_tool_range(mut s, mode, count, down, step)
 }
@@ -237,6 +244,7 @@ priv fn scroll_tool_range(mut s: Shell, mode: u64, limit: u64, down: bool, step:
     let before = std.num.min(dock_offset(s, mode), limit)
     let next = if down { before + std.num.min(limit - before, step) } else { before - std.num.min(step, before) }
     if dock_tool(mode) == .Shortcuts { s.key_panel.offset = next }
+    else if dock_tool(mode) == .Trash { s.trash.offset = next }
     else if !is_dock_tool(mode) { s.offset = next }
     else if mode == 1 && s.pinned { s.explorer_offset = next }
     else { s.dock_offsets[mode] = next }
@@ -296,7 +304,7 @@ priv fn archived_dock(app: Editor) -> Option<DockLayout> {
     } else { app.shell.dock.clone() }
     // Closing Settings or hiding the stock column is a window-local action.
     // Preserve saved widths and any explicitly rearranged or split groups.
-    if dock.main.icons == [1, 2, 3, 4, 5, 6] && dock.other.icons == [SHORTCUT_TOOL] &&
+    if dock.main.icons == [1, 2, 3, 4, 5, 6] && dock.other.icons == [TRASH_TOOL, SHORTCUT_TOOL] &&
        dock.other.active == 0 &&
        dock.main.groups.is_empty() && dock.main.previous.is_none() {
         dock.main.active = 1

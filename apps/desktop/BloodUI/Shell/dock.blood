@@ -2,12 +2,14 @@ namespace outline
 
 // The archive and sidebar hits share these IDs. Auxiliary panels have no rail icon.
 priv const SHORTCUT_TOOL: u64 = 14
+priv const TRASH_TOOL: u64 = 24
 
 @derive(Copy, Eq)
-priv enum DockTool { Explorer, Favorites, Find, Organizations, Inbox, Settings, Shortcuts, Unknown }
+priv enum DockTool { Explorer, Favorites, Find, Organizations, Inbox, Settings, Shortcuts, Trash, Unknown }
 
 priv fn dock_tool(mode: u64) -> DockTool {
     if mode == SHORTCUT_TOOL { return .Shortcuts }
+    if mode == TRASH_TOOL { return .Trash }
     match mode {
         1 => .Explorer
         2 => .Favorites
@@ -43,7 +45,7 @@ priv struct ToolStack {
 @derive(std.Json)
 priv struct DockLayout {
     main: ToolStack = ToolStack { icons: [1, 2, 3, 4, 5, 6], active: 1 }
-    other: ToolStack = ToolStack { icons: [SHORTCUT_TOOL] }
+    other: ToolStack = ToolStack { icons: [TRASH_TOOL, SHORTCUT_TOOL] }
     focus: u64 = 1
 }
 
@@ -111,7 +113,7 @@ priv fn valid_dock(d: DockLayout) -> bool {
     for mode in d.other.icons {
         if !is_dock_tool(mode) || !seen.insert(mode) { return false }
     }
-    if seen.len() != 7 { return false }
+    if seen.len() != 8 { return false }
     if d.focus != 0 && d.main.active != d.focus && d.other.active != d.focus { return false }
     valid_stack(d.main) && valid_stack(d.other)
 }

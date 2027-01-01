@@ -14,6 +14,7 @@ priv fn inspect_tool(arg: CommandArg) -> UITerm {
         .Inbox => .Inbox
         .Settings => .Settings
         .ShortcutsTool => .Shortcuts
+        .TrashTool => .Trash
         .Comments => .Comments
         .Sharing => .Sharing
         .Publishing => .Publish
@@ -118,7 +119,7 @@ priv fn inspect_popup(mut path: Inspection, app: Editor, f: ShellFrame, x: f64, 
     false
 }
 
-priv fn inspect_sidebar(mut path: Inspection, app: Editor, f: ShellFrame, pick: ShellPick,
+priv fn inspect_sidebar(mut path: Inspection, f: ShellFrame, pick: ShellPick,
                         layout: ShellLayout, x: f64, y: f64) -> bool {
     for tool in f.tools {
         if !within(tool.rect, x, y) { continue }
@@ -127,8 +128,7 @@ priv fn inspect_sidebar(mut path: Inspection, app: Editor, f: ShellFrame, pick: 
             inspect_add(mut path, if side.x == 0.0 { .LeftSidebar } else { .RightSidebar }, side)
         }
         let mode = tool_arg(arg_value(tool.a))
-        let trash = mode == .Spaces && app.shell.trash.open
-        inspect_add(mut path, if trash { .Trash } else { inspect_tool(mode) }, tool.rect)
+        inspect_add(mut path, inspect_tool(mode), tool.rect)
         let header = Box { h: PANEL_HEADER_HEIGHT, ..tool.rect }
         if within(header, x, y) {
             inspect_add(mut path, .ToolHeader, header)

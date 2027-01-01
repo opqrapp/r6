@@ -10,16 +10,18 @@ priv struct DockDrop {
 }
 
 priv fn rail_drop(s: Shell, width: f64, height: f64, mode: u64, x: f64) -> DockDrop {
-    let main = rail_width(s.dock.main.icons.len())
-    let second = rail_width(s.dock.other.icons.len())
+    let main = rail_width(rail_icons(s, false).len())
+    let second = rail_width(rail_icons(s, true).len())
     let middle = (width + if s.left { main - second } else { second - main }) * 0.5
     let left = x < middle
     let other = s.left != left
-    let icons = if other { s.dock.other.icons.clone() } else { s.dock.main.icons.clone() }
-    let start = rail_origin(icons.len(), width, left)
+    let icons: view Vec<u64> = if other { s.dock.other.icons } else { s.dock.main.icons }
+    let visible = rail_icons(s, other)
+    let start = rail_origin(visible.len(), width, left)
     let index = 0u64
     let edge = start
     for item in icons {
+        if !visible.contains(item) { index += 1; continue }
         if x < edge + 15.0 { break }
         if item != mode { index += 1 }
         edge += 30.0
@@ -205,7 +207,7 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
         if raw_hit_at(f.tools, e.x, y) is .Some(item) {
             let mode = arg_value(item.a)
             if !is_dock_tool(mode) { return .None }
-            if dock_tool(mode) == .Shortcuts { return .None }
+            if dock_tool(mode) == .Shortcuts || dock_tool(mode) == .Trash { return .None }
             if mode == 3 && !app.shell.find.history {
                 return .Some(wheel_find(mut app, e, item.rect))
             }
@@ -231,7 +233,7 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
     // it too, so a canceled menu returns to the focused tree or preview rows.
     if target is .Some(hit) {
         if hit.op == .NewDocument || hit.op == .SpaceNewDocument || hit.op == .NewWorkspace ||
-           hit.op == .OrganizationMenu || hit.op == .ArchiveList || hit.op == .ExplorerMenu || space_menu_button(hit.op) {
+           hit.op == .OrganizationMenu || hit.op == .ExplorerMenu || space_menu_button(hit.op) {
             return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
         }
     }

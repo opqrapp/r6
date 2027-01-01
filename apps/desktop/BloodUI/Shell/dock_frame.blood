@@ -20,6 +20,14 @@ priv fn dock_widths(s: Shell, width: f64) -> (f64, f64) {
     (first, room - first)
 }
 
+priv fn rail_icons(s: Shell, other: bool) -> Vec<u64> {
+    let icons = if other { s.dock.other.icons.clone() } else { s.dock.main.icons.clone() }
+    if icons.contains(TRASH_TOOL) && (!explorer_library(s) || !trash_context_available(s)) {
+        toggle_id(mut icons, TRASH_TOOL)
+    }
+    icons
+}
+
 priv fn rail_width(count: u64) -> f64 {
     if count == 0 { return 40.0 }
     count.to_f64() * 30.0 + if count >= 6 { 0.0 } else { 18.0 }
@@ -39,6 +47,7 @@ priv fn dock_symbol(mode: u64) -> str {
         .Inbox => "tray"
         .Settings => "gearshape"
         .Shortcuts => "keyboard"
+        .Trash => "trash"
         .Unknown => ""
     }
 }
@@ -50,13 +59,13 @@ priv fn dock_rail(mut f: ShellFrame, s: Shell, icons: Vec<u64>, x: f64, y: f64) 
         let mode = icons[i]
         let rect = cells[i]
         let selected = if f.gallery { tool_visible(s, mode) } else { tool_rect(f, mode).is_some() }
-        rail_button(mut f, rect, s, mode, dock_symbol(mode), selected && !(mode == 1 && s.trash.open))
+        rail_button(mut f, rect, s, mode, dock_symbol(mode), selected)
     }
 }
 
 priv fn dock_strip(mut f: ShellFrame, s: Shell, width: f64, y: f64, other: bool) -> f64 {
     let left = s.left != other
-    let icons = if other { s.dock.other.icons.clone() } else { s.dock.main.icons.clone() }
+    let icons = rail_icons(s, other)
     let x = rail_origin(icons.len(), width, left)
     let strip = rail_width(icons.len())
     let (a, b) = dock_widths(s, width)
@@ -88,14 +97,7 @@ priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
     save_button(mut f, s.save, save)
     symbol(mut f, sync, if s.catalog.synced { "icloud" } else { "desktopcomputer" }, 16.0, SECONDARY)
     part(mut f, Hit { rect: sync, op: .Sync, a: .ConfigureSync }, "동기화", BUTTON, false, true, .IconOnly)
-    let end = save.x
-    if !f.gallery && explorer_library(s) && trash_context_available(s) {
-        // Keep the fixed button between the status text and save, even with both stacks open.
-        end = std.f64.max(left, end - 29.0)
-        let trash = area(end, y + 2.0, 26.0, 26.0)
-        icon_button(mut f, trash, "trash", .ArchiveList, .None, s.trash.open)
-    }
-    area(left + 6.0, y + 1.0, std.f64.max(0.0, end - left - 12.0), 28.0)
+    area(left + 6.0, y + 1.0, std.f64.max(0.0, save.x - left - 12.0), 28.0)
 }
 
 priv fn panel_button(mut f: ShellFrame, hit: Hit, name: str, label: str, size: f64) {
@@ -179,6 +181,7 @@ priv fn tool_minimum(mode: u64) -> f64 {
         .Inbox => 240.0
         .Settings => 270.0
         .Shortcuts => 152.0
+        .Trash => PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + TRASH_EDIT_HEIGHT
         .Unknown => 90.0
     }
 }
@@ -271,10 +274,10 @@ priv fn draw_stack(mut f: ShellFrame, s: Shell, stack: PlacedToolStack, bounds: 
     for i in 0..layout.len() {
         let mode = arg_value(layout[i].a)
         let rect = layout[i].rect
-        if mode == 1 && !s.trash.open { f.explorer = .Some(rect) }
+        if mode == 1 { f.explorer = .Some(rect) }
         if mode == s.sidebar { f.side = .Some(rect) }
         f.group = 10 + mode
-        if mode == 1 && s.trash.open { draw_trash_panel(mut f, s, rect) }
+        if mode == TRASH_TOOL { draw_trash_panel(mut f, s, rect) }
         else if mode == SHORTCUT_TOOL { draw_shortcut_panel(mut f, s, rect) }
         else { draw_sidebar(mut f, s, rect, mode) }
         if i + 1 == layout.len() { continue }

@@ -59,6 +59,9 @@ test "poll flags are independent of modified Return commands" {
 }
 
 test "shortcut dock tools and panel actions have independent argument domains" {
+    assert command_arg(.Sidebar, 24) == .TrashTool && arg_code(.TrashTool) == 24
+    assert command_arg(.DockTool, 24) == .TrashTool
+    assert command_option(.DockBelow, 24) == .TrashTool
     assert command_arg(.Sidebar, 14) == .ShortcutsTool
     assert command_arg(.DockTool, 14) == .ShortcutsTool
     assert command_option(.DockBelow, 14) == .ShortcutsTool
