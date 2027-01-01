@@ -31,3 +31,37 @@ git ls-files -z --cached --others --exclude-standard -- \
   done
   exit "$failed"
 }
+
+# AppKit owns the host and system services. Product controls belong in Blood.
+# Keep a ceiling for the remaining legacy controls until their screens migrate.
+native=apps/desktop/BloodUI/Native
+if [[ -d "$native" ]]; then
+  find "$native" -type f \( -name '*.m' -o -name '*.mm' -o -name '*.h' \) -exec awk '
+    BEGIN {
+      remaining["LocalLinks.m", "NSButton"] = 3
+      remaining["LocalLinks.m", "NSTextField"] = 2
+      remaining["LocalLinks.m", "NSPopover"] = 1
+      remaining["LocalLinks.m", "NSStackView"] = 2
+      remaining["LocalLinks.m", "NSScrollView"] = 1
+      remaining["PageWindow.m", "NSButton"] = 6
+      remaining["PageWindow.m", "NSTextField"] = 1
+      remaining["PageWindow.m", "NSStackView"] = 1
+      remaining["PageImportWindow.m", "NSProgressIndicator"] = 1
+    }
+    {
+      file = FILENAME
+      sub(/^apps\/desktop\/BloodUI\/Native\//, "", file)
+      line = $0
+      while (match(line, /\[[[:space:]]*NS(Button|Popover|TableView|PopUpButton|SearchField|TextField|OutlineView|Switch|ComboBox|Slider|SegmentedControl|StackView|Box|ColorWell|ProgressIndicator|TabView|Form|Matrix|ScrollView|DatePicker)[[:space:]]/)) {
+        name = substr(line, RSTART, RLENGTH)
+        gsub(/[[:space:]\[]/, "", name)
+        if (--remaining[file, name] < 0) {
+          printf "%s:%d: error: %s 대신 Blood Desk UI의 Figma UI3 컴포넌트를 사용하세요.\n", FILENAME, FNR, name
+          failed = 1
+        }
+        line = substr(line, RSTART + RLENGTH)
+      }
+    }
+    END { exit failed }
+  ' {} + >&2
+fi

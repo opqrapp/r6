@@ -52,6 +52,18 @@ grep -Fq 'Legacy.swift: warning: 402줄' result
 write_lines 401 apps/Legacy.swift
 ./script/check_structure.sh 2>result
 
+native=apps/desktop/BloodUI/Native
+mkdir -p "$native"
+printf '%s\n' 'NSPopover *p = [NSPopover new];' > "$native/Review.m"
+if ./script/check_structure.sh 2>result; then
+  echo 'Expected a new AppKit product control to fail' >&2
+  exit 1
+fi
+grep -Fq 'Review.m:1: error: NSPopover' result
+printf '%s\n' 'NSOpenPanel *picker = [NSOpenPanel openPanel];' > "$native/Review.m"
+./script/check_structure.sh 2>result
+echo 'Figma UI3 제품 컨트롤 검사 통과'
+
 write_lines 403 apps/Legacy.swift
 git commit -qam growth
 printf 'no newline' >> packages/Feature/Rule.blood
