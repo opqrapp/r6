@@ -8,6 +8,18 @@ priv struct InsertResult { body: str, catalog: str, selected: u64 }
 // A new revision or section can reuse both Input.version and row IDs.
 // Retire the old positions and command targets in every window sharing it.
 priv fn invalidate_buffer_state(mut app: Editor, id: u64) {
+    // A valid offset can now cover different text. Preserve each tab's
+    // reading position without carrying a replacement range across versions.
+    for state in mut app.views {
+        if state.document != id { continue }
+        state.selection = Selection { span: caret_at(state.selection.span.start) }
+        state.branches = BranchSelection {}
+    }
+    for trail in mut app.navigation.trails {
+        for visit in mut trail.visits {
+            if visit.document == id { visit.location = NavigationLocation {} }
+        }
+    }
     invalidate_window_buffer(mut app.shell, id)
     for window in mut app.windows { invalidate_window_buffer(mut window.shell, id) }
 }

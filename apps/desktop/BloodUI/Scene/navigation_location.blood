@@ -1,0 +1,120 @@
+namespace outline
+
+// Keep coordinates in rows. Absolute UTF-16 offsets change when another
+// pane edits an earlier row or the user folds an unrelated branch.
+priv struct NavigationLocation {
+    focus: u64 = 0
+    trail: Vec<u64> = []
+    row: u64 = 0
+    column: u64 = 0
+    end_row: u64 = 0
+    end_column: u64 = 0
+    selection: Selection = Selection { span: Span { start: 0, len: 0 } }
+    digest: str = ""
+    scroll: f64 = 0.0
+    top: u64 = 0
+    top_column: u64 = 0
+    dy: f64 = 0.0
+}
+
+// A changed range must never become the target of the next keystroke.
+// Keep no copy of the original text. Very large selections return to a
+// caret so selecting all never hashes a whole large document on every click.
+priv fn navigation_digest(page: Page, span: Span) -> str {
+    if span.len == 0 || span.len > 65536 { return "" }
+    let .Some(bounds) = page_bytes(page, span) else { return "" }
+    let hash = std.crypto.Sha256.new()
+    let bytes: [u8] = page.text
+    hash.update(bytes[bounds.0..bounds.1])
+    std.enc.hex_str(hash.finish())
+}
+
+priv fn navigation_location(app: Editor) -> NavigationLocation {
+    let .Some(i) = selected_index(app) else { return NavigationLocation {} }
+    let doc: view Buffer = app.docs[i]
+    let input: view Input = doc.input
+    if input.base.lines.is_empty() { return NavigationLocation {} }
+    let selection = input.saved.selection
+    let span = selection.span
+    let end = span.start + span.len
+    let first = input.base.lines[line_at(input.base, span.start)]
+    let last = input.base.lines[line_at(input.base, end)]
+    let loc = NavigationLocation {
+        focus: input.saved.focus, trail: input.focus_trail.clone(),
+        row: first.id, column: span.start - first.start,
+        end_row: last.id, end_column: end - last.start, selection,
+        digest: navigation_digest(input.base, span),
+        scroll: if app.active == i { app.scroll } else { doc.offset }
+    }
+    // A field, search preview or composition can own a different layout.
+    if app.active == i && input.mark.is_none() && !app.layout.lines.is_empty() {
+        let fragment: view Fragment = app.layout.lines[fragment_at_y(app.layout, app.scroll)]
+        if fragment.range.start >= fragment.row.start {
+            loc.top = fragment.row.id
+            loc.top_column = fragment.range.start - fragment.row.start
+            loc.dy = app.scroll - fragment.y
+        }
+    }
+    move loc
+}
+
+priv fn navigation_offset(input: Input, row: u64, column: u64) -> Option<u64> {
+    let i = drop_line(input.base, row)?
+    let line = input.base.lines[i]
+    let .Ok(at) = try line.start.checked_add(column) else { return .None }
+    if !valid_page_span(input.base, caret_at(at)) || line_at(input.base, at) != i { return .None }
+    .Some(at)
+}
+
+priv fn navigation_selection(input: Input, loc: NavigationLocation) -> Selection {
+    let .Some(start) = navigation_offset(input, loc.row, loc.column) else {
+        let line = drop_line(input.base, loc.row) ?? 0
+        return Selection { span: caret_at(input.base.lines[line].start) }
+    }
+    let caret = Selection { span: caret_at(start), affinity: loc.selection.affinity }
+    if loc.digest.is_empty() { return caret }
+    let .Some(end) = navigation_offset(input, loc.end_row, loc.end_column) else { return caret }
+    if end < start || end - start != loc.selection.span.len { return caret }
+    let span = Span { start, len: end - start }
+    if navigation_digest(input.base, span) != loc.digest { return caret }
+    let anchor = if loc.selection.anchor == u64.MAX { u64.MAX }
+                 else if loc.selection.anchor == loc.selection.span.start { start } else { end }
+    Selection { span, anchor, affinity: loc.selection.affinity }
+}
+
+priv fn navigation_projection(mut input: Input, loc: NavigationLocation) {
+    assert input.mark.is_none()
+    input.branches = BranchSelection {}
+    // A reload discarded this stop's coordinates. Even a new selection
+    // cached by the tab since then is not the range the user visited.
+    if loc.row == 0 {
+        input.saved.selection = Selection { span: caret_at(input.saved.selection.span.start) }
+        return
+    }
+    let focus = loc.focus
+    if focus != 0 && row_index(input.saved.tree, focus).is_none() { focus = 0 }
+    let changed = input.saved.focus != focus
+    input.saved.focus = focus
+    input.focus_trail = if focus == 0 { [] } else { loc.trail.clone() }
+    let folds = input.saved.folded.len()
+    if !input.saved.folded.is_empty() {
+        if row_index(input.saved.tree, loc.row) is .Some(i) { reveal_ancestors(mut input.saved, i) }
+        if loc.end_row != loc.row && row_index(input.saved.tree, loc.end_row) is .Some(j) {
+            reveal_ancestors(mut input.saved, j)
+        }
+    }
+    if changed || folds != input.saved.folded.len() { refresh_folds(mut input, 0) }
+    input.saved.selection = navigation_selection(input, loc)
+}
+
+priv fn navigation_scroll(mut app: Editor, loc: NavigationLocation) needs { GlyphMeasure } {
+    if app.active == 0 { return }
+    if loc.top != 0 && navigation_offset(app.docs[app.active].input, loc.top, loc.top_column) is .Some(at) {
+        ensure_layout(mut app, loc.scroll, at)
+        let y = app.layout.lines[fragment_at(app.layout, at)].y + loc.dy
+        set_scroll(mut app, y)
+    } else {
+        set_scroll(mut app, loc.scroll)
+        if loc.top != 0 { reveal(mut app) }
+    }
+}

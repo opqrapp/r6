@@ -56,6 +56,8 @@ priv fn listed_space_lost(previous: Catalog, next: Catalog) -> bool {
 // The search term, saved searches and a field being composed stay.
 // own: the window's own workspace went too, with its inbox and pinned branches.
 priv fn forget_lost_reads(mut s: Shell, window: u64, own: bool, next: Catalog) needs { Store } {
+    s.navigation = NavigationButtons {}
+    if s.menu.mode == .NavigateBack || s.menu.mode == .NavigateForward { close_pane_menu(mut s) }
     cancel_preview(mut s.find)
     if s.find.ticket != 0 || s.find.pending || !s.find.rows.is_empty() || !s.results.is_empty() {
         if s.find.ticket != 0 || s.find.pending { let _ = request(.CancelSearch, window, .Cancel(.Clear), "") }
