@@ -209,10 +209,21 @@ func (s *server) convertSnapshots(ctx context.Context, db *sql.DB, dir string, k
 			converted, err = splitPrivateEdition(dir, scope, raw, put)
 		} else {
 			converted, err = splitPrivateArchive(raw, put)
-			if err == nil {
+			if err == nil && bytes.Contains(raw, []byte(privateMarker)) {
+				// Already separated tabs can exceed the legacy inline response limit.
+				files, parseErr := privateFiles(converted)
+				if parseErr != nil {
+					return parseErr
+				}
+				for _, f := range files {
+					if _, err = s.privateFilePath(ctx, dir, scope, f.Asset); err != nil {
+						return err
+					}
+				}
+			} else if err == nil {
 				var original []byte
 				original, err = s.expandPrivateArchive(ctx, dir, scope, converted, false)
-				if err == nil && !bytes.Contains(raw, []byte(privateMarker)) && !bytes.Equal(original, raw) {
+				if err == nil && !bytes.Equal(original, raw) {
 					return errConflict
 				}
 			}

@@ -80,6 +80,43 @@ func (f privateFile) body(raw []byte) []byte { return raw[f.Bytes.start:f.Bytes.
 
 func (f privateFile) external(raw []byte) bool { return string(f.body(raw)) == privateMarker }
 
+type privateLayout uint8
+
+const (
+	originalBytes privateLayout = iota
+	inlineBytes
+	storedBytes
+)
+
+// All three layouts share the same JSON outside the file bodies. Count a
+// compact tab by its original bytes, independent of the legacy Base64 wire format.
+func privateArchiveSize(raw []byte, files []privateFile, layout privateLayout) (int, error) {
+	size := len(raw)
+	for _, f := range files {
+		size -= len(f.body(raw))
+	}
+	if size < 0 || size > privatetabs.MaxBytes {
+		return 0, errTooLarge
+	}
+	for _, f := range files {
+		n := int(*f.Asset.Size)
+		switch layout {
+		case originalBytes:
+		case inlineBytes:
+			n = base64.StdEncoding.EncodedLen(n)
+		case storedBytes:
+			n = len(privateMarker)
+		default:
+			return 0, errInvalid
+		}
+		if n > privatetabs.MaxBytes-size {
+			return 0, errTooLarge
+		}
+		size += n
+	}
+	return size, nil
+}
+
 func rewritePrivate(raw []byte, files []privateFile, replace func(asset, []byte) ([]byte, error)) ([]byte, error) {
 	var out []byte
 	offset := 0
@@ -117,12 +154,11 @@ func splitPrivateArchive(raw []byte, put func(asset, []byte) error) ([]byte, err
 }
 
 func separatePrivate(raw []byte, files []privateFile, compact bool, put func(asset, []byte) error) ([]byte, error) {
-	expanded := len(raw)
-	for _, f := range files {
-		expanded += base64.StdEncoding.EncodedLen(int(*f.Asset.Size)) - len(f.body(raw))
-		if expanded > privatetabs.MaxBytes {
-			return nil, errTooLarge
-		}
+	if _, err := privateArchiveSize(raw, files, originalBytes); err != nil {
+		return nil, err
+	}
+	if _, err := privateArchiveSize(raw, files, storedBytes); err != nil {
+		return nil, err
 	}
 	return rewritePrivate(raw, files, func(a asset, encoded []byte) ([]byte, error) {
 		if string(encoded) == privateMarker {
@@ -187,6 +223,15 @@ func (s *server) expandPrivateArchive(ctx context.Context, dir, scope string, ra
 	if err != nil {
 		return nil, err
 	}
+	if !compact {
+		if _, err := privateArchiveSize(raw, files, inlineBytes); err != nil {
+			return nil, err
+		}
+	}
+	return s.renderPrivate(ctx, dir, scope, raw, files, compact)
+}
+
+func (s *server) renderPrivate(ctx context.Context, dir, scope string, raw []byte, files []privateFile, compact bool) ([]byte, error) {
 	return rewritePrivate(raw, files, func(a asset, encoded []byte) ([]byte, error) {
 		if string(encoded) != privateMarker {
 			return nil, nil
@@ -194,17 +239,25 @@ func (s *server) expandPrivateArchive(ctx context.Context, dir, scope string, ra
 		if compact {
 			return []byte{}, nil
 		}
-		path, err := s.privateFilePath(ctx, dir, scope, a)
+		data, err := s.readPrivateFile(ctx, dir, scope, a)
 		if err != nil {
 			return nil, err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		if int64(len(data)) != *a.Size || contentHash(data) != a.Hash {
-			return nil, errMissing
 		}
 		return base64.StdEncoding.AppendEncode([]byte{}, data), nil
 	})
+}
+
+func (s *server) readPrivateFile(ctx context.Context, dir, scope string, a asset) ([]byte, error) {
+	path, err := s.privateFilePath(ctx, dir, scope, a)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) != *a.Size || contentHash(data) != a.Hash {
+		return nil, errMissing
+	}
+	return data, nil
 }
