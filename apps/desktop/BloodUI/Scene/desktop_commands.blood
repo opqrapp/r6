@@ -73,7 +73,8 @@ priv fn refresh_target(s: Shell, source: CommandArg) -> CommandArg {
 }
 
 priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
-    if publishing(app.shell) && publication_blocks_edit(op) { return false }
+    if trash_command(mut app, op, a) is .Some(done) { return done }
+    if (publishing(app.shell) || trash_owns_input(app.shell)) && is_document_edit_op(op) { return false }
     if op == .OpenPanePublication { return open_pane_publication(mut app, a, b) }
     if (op == .SplitPane || op == .ZoomPane || op == .ToggleFavorite || op == .ToggleCompleted || op == .ToggleBranchPin) && b != .None && b != value_arg(app.shell.active) {
         if !shell_action(mut app, .FocusPane, b, .None) { return false }
@@ -119,9 +120,8 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         app.shell.find.options.flags = app.shell.find.options.flags & 14
         app.shell.find.options.occurrence = ""
     }
-    if op == .ArchiveList || op == .ArchivePreview || op == .ArchiveCommit {
-        return archive_command(mut app, op, arg_value(a), arg_value(b), text)
-    }
+    if op == .ArchivePreview { return archive_command(mut app, op, arg_value(a), arg_value(b)) }
+    if op == .ArchiveCommit { return false }
     if op == .NewWorkspace { return begin_workspace(mut app, 0) }
     if op == .WorkspaceOwner { return choose_workspace_owner(mut app, arg_value(a)) }
     if op == .Dismiss && app.shell.field == .CreateWorkspace { return cancel_workspace(mut app.shell, b == .CloseOverlay) }

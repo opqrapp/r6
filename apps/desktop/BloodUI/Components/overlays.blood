@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn overlay_mode(s: Shell) -> bool {
-    s.update_open || s.field == .CreateWorkspace || publishing(s) || s.sidebar == 11 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
+    s.trash.popup != .None || s.update_open || s.field == .CreateWorkspace || publishing(s) || s.sidebar == 11 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
 }
 
 priv fn overlay_trigger(f: ShellFrame, s: Shell) -> Option<Box> {
@@ -17,6 +17,7 @@ priv fn overlay_trigger(f: ShellFrame, s: Shell) -> Option<Box> {
 }
 
 priv fn overlay_rect(s: Shell, width: f64, height: f64, trigger: Option<Box> = .None) -> Box {
+    if s.trash.popup != .None { return s.trash.layout.rect }
     if s.update_open { return update_bounds(width, height, trigger) }
     if s.field == .CreateWorkspace { return workspace_bounds(s, width, height, trigger) }
     if s.sidebar == 23 { return transfer_bounds(s, width, height) }

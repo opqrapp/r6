@@ -1,0 +1,160 @@
+namespace outline
+
+priv fn trash_field(op: CommandOp) -> bool {
+    op == .TrashName || op == .TrashParent || op == .TrashFilter || op == .TrashWord
+}
+
+priv fn trash_action(op: CommandOp) -> bool {
+    match op {
+        .TrashBack | .TrashScope | .TrashMore | .TrashSearch | .TrashClearFilter |
+        .TrashRestore | .TrashToggle | .TrashEdit | .TrashRetry | .TrashCancel |
+        .TrashAccept | .TrashReview | .TrashChoose | .TrashPurgeToggle | .TrashAll |
+        .TrashPurge | .TrashEmpty => true
+        _ => trash_field(op)
+    }
+}
+
+priv fn close_trash(mut s: Shell) {
+    if trash_field(s.field) { dismiss_field(mut s) }
+    s.trash = TrashPanel {}
+    s.controls.active = false
+    s.held = .None
+}
+
+priv fn open_trash(mut app: Editor) -> bool needs { Store } {
+    if app.shell.trash.open { close_trash(mut app.shell); return true }
+    if overlay_mode(app.shell) || organization_unchosen(app.shell) || app.shell.file ||
+       !explorer_library(app.shell) || app.shell.rename.is_some() { return false }
+    if app.shell.field != .Idle && app.shell.field != .Search { return false }
+    if !toggle_tool(mut app.shell, sidebar_tool(.Spaces), .ShowTool) { return false }
+    release_file_focus(mut app.shell)
+    clear_preview_selection(mut app.shell)
+    let scope = app.shell.trash.preferred ?? u64.MAX
+    app.shell.trash = TrashPanel { open: true, list_focus: true, scope, notice: "불러오는 중…" }
+    return archive_command(mut app, .ArchiveList, 0, 0)
+}
+
+priv fn trash_frame(app: Editor) -> Option<Box> {
+    if app.width < 490.0 || app.height < 300.0 { return .None }
+    let s: view Shell = app.shell
+    let other = s.dock.other.icons.contains(sidebar_tool(.Spaces))
+    let stack = stack_layout(s, shell_layout(s, app.width, app.height), other)
+    for item in stack.tools {
+        if dock_tool(arg_value(item.a)) == .Explorer { return .Some(item.rect) }
+    }
+    .None
+}
+
+priv fn reveal_trash_focus(mut app: Editor) {
+    let .Some(r) = trash_frame(app) else { return }
+    let t: view TrashPanel = app.shell.trash
+    if t.focus == 0 { return }
+    for i in 0..t.rows.len() {
+        if t.items[t.rows[i]].key != t.focus { continue }
+        if i < t.offset { app.shell.trash.offset = i }
+        else if i >= t.offset + trash_visible_rows(app.shell, r) {
+            app.shell.trash.offset = std.num.min(i, trash_page_start(app.shell, r, i + 1))
+        }
+        return
+    }
+}
+
+priv fn reconcile_trash(mut app: Editor) needs { GlyphMeasure } {
+    if app.shell.trash.popup == .None && !app.shell.trash.open { return }
+    if !app.ready || app.locked || app.shell.file {
+        close_trash(mut app.shell)
+        return
+    }
+    let active = app.shell.trash.popup != .Message
+    if active && !app.shell.trash.busy {
+        let moving = app.shell.trash.popup == .Move
+        if archive_bounds(app, moving).is_none() {
+            close_trash(mut app.shell)
+            return
+        }
+    }
+    if app.shell.trash.popup != .None {
+        measure_trash_popup(mut app.shell, app.width, app.height)
+    } else if app.shell.field == .TrashName || app.shell.field == .TrashParent {
+        reveal_trash_focus(mut app)
+    }
+}
+
+priv fn refresh_panel_input(mut app: Editor) needs { Store } {
+    if app.shell.field == .FilterShortcuts { let _ = filter_shortcuts(mut app) }
+    if !trash_field(app.shell.field) || app.docs[0].input.mark.is_some() { return }
+    let value = app.shell.query.clone()
+    match app.shell.field {
+        .TrashFilter => if app.shell.trash.filter != value {
+            app.shell.trash.filter = move value
+            trash_filter(mut app.shell.trash)
+        }
+        .TrashName => app.shell.trash.name = move value
+        .TrashParent => app.shell.trash.parent = move value
+        .TrashWord => app.shell.trash.word = move value
+        _ => {}
+    }
+}
+
+priv fn trash_blur(mut app: Editor) needs { Store } {
+    if !trash_field(app.shell.field) { return }
+    app.shell.query = app.docs[0].input.base.text.clone()
+    refresh_panel_input(mut app)
+    dismiss_field(mut app.shell)
+}
+
+priv fn trash_search(mut app: Editor, show: bool, clear: bool) {
+    app.shell.trash.search = show
+    if clear && !app.shell.trash.filter.is_empty() {
+        app.shell.trash.filter = ""
+        trash_filter(mut app.shell.trash)
+    }
+    if !show { return }
+    if app.shell.trash.editing != 0 {
+        let t: view TrashPanel = app.shell.trash
+        let draft = TrashDraft { name: t.name.clone(), parent: t.parent.clone() }
+        app.shell.trash.drafts.insert(t.editing, move draft)
+        app.shell.trash.editing = 0
+    }
+    let value = app.shell.trash.filter.clone()
+    start_prompt(mut app.shell, .TrashFilter, 0, "이름으로 검색", value)
+    if clear { app.docs[0].input = field_input(""); app.docs[0].offset = 0.0 }
+}
+
+priv fn trash_panel_action(mut app: Editor, op: CommandOp, key: u64, shifted: bool) -> bool needs { Store } {
+    if !app.shell.trash.open { return false }
+    app.shell.trash.list_focus = true
+    match op {
+        .TrashBack => close_trash(mut app.shell)
+        .TrashScope | .TrashMore => {
+            let popup: TrashPopup = if op == .TrashScope { .Scope } else { .More }
+            show_trash_popup(mut app, popup, op)
+        }
+        .TrashSearch => {
+            let show = !app.shell.trash.search
+            trash_search(mut app, show, !show)
+        }
+        .TrashFilter | .TrashClearFilter => trash_search(mut app, true, op == .TrashClearFilter)
+        .TrashToggle => {
+            if !trash_toggle(mut app.shell.trash, key, shifted) { return false }
+            reveal_trash_focus(mut app)
+        }
+        .TrashName | .TrashParent | .TrashEdit => {
+            if op == .TrashEdit {
+                if !trash_edit(mut app.shell.trash, key) { return false }
+            } else if key == 0 || key != app.shell.trash.editing { return false }
+            trash_focus(mut app.shell.trash, key)
+            let parent = op == .TrashParent
+            let value = if parent { app.shell.trash.parent.clone() } else { app.shell.trash.name.clone() }
+            start_prompt(mut app.shell, if parent { .TrashParent } else { .TrashName }, key,
+                         if parent { "상위 컬렉션" } else { "새 이름" }, value)
+            app.docs[0].input = field_input(value)
+            app.docs[0].offset = 0.0
+            reveal_trash_focus(mut app)
+        }
+        .TrashRestore | .TrashRetry => return restore_trash(mut app, key)
+        .TrashAll => trash_select_all(mut app.shell.trash, false)
+        _ => return false
+    }
+    true
+}

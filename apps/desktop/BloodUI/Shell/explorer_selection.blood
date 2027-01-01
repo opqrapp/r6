@@ -14,7 +14,7 @@ priv struct ExplorerSelection {
 
 priv fn explorer_scope(app: Editor) -> u64 {
     if !app.ready || app.locked || app.switching || app.shell.file || app.shell.field != .Idle ||
-       overlay_mode(app.shell) || shortcut_has_focus(app.shell) || !tool_visible(app.shell, 1) || app.docs[app.active].input.mark.is_some() {
+       app.shell.trash.open || overlay_mode(app.shell) || shortcut_has_focus(app.shell) || !tool_visible(app.shell, 1) || app.docs[app.active].input.mark.is_some() {
         return 0
     }
     // 4 and 5 own keyboard focus without exposing the editor's clipboard.

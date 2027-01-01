@@ -226,7 +226,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
         }
     }
     if app.shell.update_open && update_popover_event(mut app, e) is .Some(done) { return done }
-    if app.archive_job != .Idle && archive_wait_event(mut app, e) is .Some(done) { return done }
+    if trash_event(mut app, e, text) is .Some(done) { return done }
     if e.op == .CompletionTick { return completion_tick(mut app, e) }
     if row_drag_event(mut app, e) is .Some(done) { return done }
     if thumb_drag_event(mut app, e) is .Some(done) { return done }
@@ -341,7 +341,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
         let _ = finish_active(mut app)
         app.shell.query = requested_text(app.docs[0].input, false)
         if app.shell.field == .Search { search_catalog(mut app) }
-        if app.shell.field == .FilterShortcuts { let _ = filter_shortcuts(mut app) }
+        refresh_panel_input(mut app)
         reflow(mut app)
         return true
     }
@@ -385,7 +385,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
             remember_find_position(mut app.shell)
             search_catalog(mut app)
         }
-        if app.shell.field == .FilterShortcuts { let _ = filter_shortcuts(mut app) }
+        refresh_panel_input(mut app)
         if app.shell.field == .Palette && ok && e.op != .MouseDown && e.op != .Drag && e.op != .VisualMove { app.shell.cursor = 0; app.shell.offset = 0 }
     } else if pending(app.docs[i]) {
         let tab = current_tab(app.shell)

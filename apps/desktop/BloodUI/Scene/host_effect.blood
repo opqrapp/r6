@@ -31,10 +31,6 @@ priv enum HostEffect {
     NewFile,
     ChooseFile,
     Gallery,
-    ArchiveList,
-    ArchivePreview,
-    ArchiveComplete,
-    ArchiveError,
 }
 
 // Only commands that ask the host for more input may be forwarded.
@@ -89,9 +85,5 @@ priv fn host_effect_code(kind: HostEffect) -> u64 {
         .NewFile => command_code(.NewFile)
         .ChooseFile => command_code(.ChooseFile)
         .Gallery => command_code(.Gallery)
-        .ArchiveList => command_code(.ArchiveList)
-        .ArchivePreview => command_code(.ArchivePreview)
-        .ArchiveComplete => command_code(.ArchiveCommit)
-        .ArchiveError => 208
     }
 }

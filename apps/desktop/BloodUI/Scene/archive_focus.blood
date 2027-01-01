@@ -49,9 +49,9 @@ priv fn append_archive_item(mut rows: Vec<SidebarItem>, s: Shell, space: u64, id
     }
     rows.push(SidebarItem {})
     rows.push(SidebarItem {
-        title: if primary { "아카이브로 이동 불가 · 기본 워크스페이스" }
-               else if multiple { "하나만 선택해 아카이브로 이동" } else { "아카이브로 이동…" },
-        symbol: "archivebox", op: .ArchivePreview, a: value_arg(id), b: value_arg(space), enabled: !multiple && !primary
+        title: if primary { "휴지통으로 이동 불가 · 기본 워크스페이스" }
+               else if multiple { "하나만 선택해 휴지통으로 이동" } else { "휴지통으로 이동…" },
+        symbol: "trash", op: .ArchivePreview, a: value_arg(id), b: value_arg(space), enabled: !multiple && !primary
     })
 }
 

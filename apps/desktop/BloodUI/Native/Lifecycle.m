@@ -7,7 +7,6 @@
 #import <notify.h>
 #endif
 
-extern void presentArchive(HGInputView *view, HGHostEffect effect, NSString *payload);
 extern void handleAttachmentEffect(HGInputView *view, HGHostEffect effect, NSString *payload);
 extern void showEditorFonts(HGInputView *view, NSString *current);
 extern void showSidebarMenu(HGInputView *view, NSString *payload);
@@ -278,11 +277,6 @@ static void reportLaunchIfRequested(uint64_t handle) {
     if (hg_query(self.sessionHandle, HGReady) != 1) {
         if ((effect == HGEffectPreview || effect == HGEffectSaveAttachment || effect == HGEffectCopyImage) &&
             payload.isAbsolutePath) finishAttachment([NSURL fileURLWithPath:payload], nil);
-        return;
-    }
-    if (effect == HGEffectArchiveList || effect == HGEffectArchivePreview ||
-        effect == HGEffectArchiveComplete || effect == HGEffectArchiveError) {
-        presentArchive(self, effect, payload);
         return;
     }
     if (effect == HGEffectSidebarMenu) { showSidebarMenu(self, payload); return; }
