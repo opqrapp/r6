@@ -1,28 +1,28 @@
 namespace outline
 
-test "hovering a hidden page track shows the bars until the pointer leaves" {
+test "hovering a hidden page track shows its bar until the pointer leaves" {
     provide { GlyphMeasure } {
         let app = thumb_page()
         let b = app.bounds
         let .Some(thumb) = thumb_rect(b, scroll_height(app.layout, b.h, true), 0.0) else { assert false; return }
         let x = b.x + b.w - 5.0
         let track = thumb.y + thumb.h + 40.0
-        assert track < b.y + b.h && app.scroll_ticks == 0 && drawn_thumb(app, b).is_none()
-        // Off the thumb, anywhere on the track, the hover alone repaints the bars.
+        assert track < b.y + b.h && scrollbar_ticks(app, body_scrollbar(app)) == 0 && drawn_thumb(app, b).is_none()
+        // Off the thumb, anywhere on the track, the hover alone repaints the bar.
         assert track_controls(mut app, x, track, false)
-        assert app.scroll_ticks == 2 && drawn_thumb(app, b).is_some()
+        assert scrollbar_ticks(app, body_scrollbar(app)) == 2 && drawn_thumb(app, b).is_some()
         assert !reveal_track(mut app, x, track, false)
-        // A pointer resting on the track keeps them through any number of polls.
+        // A pointer resting on the track keeps it through any number of polls.
         for _ in 0..4 { let _ = tick_scrollbars(mut app, poll_at(x, track)) }
-        assert app.scroll_ticks == 1 && drawn_thumb(app, b).is_some()
+        assert scrollbar_ticks(app, body_scrollbar(app)) == 1 && drawn_thumb(app, b).is_some()
         // Only the thumb's span takes a press; the rest of the track stays the body's.
         assert grab_thumb(mut app, pointer_at(.MouseDown, x, thumb.y + 4.0))
         assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, thumb.y + 4.0)) == .Some(true) && app.grip.is_none()
         assert !grab_thumb(mut app, pointer_at(.MouseDown, x, track))
         let _ = track_controls(mut app, -1.0, -1.0, false)
-        // The next poll after leaving hides them, even when it reports the old point.
+        // The next poll after leaving hides it, even when it reports the old point.
         assert tick_scrollbars(mut app, poll_at(x, track))
-        assert app.scroll_ticks == 0 && drawn_thumb(app, b).is_none()
+        assert scrollbar_ticks(app, body_scrollbar(app)) == 0 && drawn_thumb(app, b).is_none()
         assert pointer_down(mut app, pointer_at(.MouseDown, x, track)) && app.dragging
     }
 }
@@ -34,20 +34,21 @@ test "a press, a page that fits or an overlay never reveals the bars, while a sp
         let x = b.x + b.w - 5.0
         let y = b.y + b.h - 20.0
         let _ = track_controls(mut app, x, y, true)
-        assert app.scroll_ticks == 0 && drawn_thumb(app, b).is_none()
+        assert scrollbar_ticks(app, body_scrollbar(app)) == 0 && drawn_thumb(app, b).is_none()
         app.shell.field = .CreateWorkspace
         let _ = track_controls(mut app, x, y, false)
-        assert app.scroll_ticks == 0
+        assert scrollbar_ticks(app, body_scrollbar(app)) == 0
         let short = undo_editor(["한 줄"], 0)
         let s = short.bounds
-        assert !track_controls(mut short, s.x + s.w - 5.0, s.y + 20.0, false) && short.scroll_ticks == 0
+        assert !track_controls(mut short, s.x + s.w - 5.0, s.y + 20.0, false) && !scrollbars_shown(short)
         let split = thumb_page()
         assert split_pane(mut split.shell, .Right)
         reflow(mut split)
         assert split.others.len() == 1
         let sheet = split.others[0].bounds
         assert track_controls(mut split, sheet.x + sheet.w - 5.0, sheet.y + sheet.h - 20.0, false)
-        assert split.scroll_ticks == 2 && drawn_thumb(split, sheet).is_some()
+        assert scrollbar_ticks(split, sheet_scrollbar(split, split.others[0])) == 2 && drawn_thumb(split, sheet).is_some()
+        assert drawn_thumb(split, split.bounds).is_none()
     }
 }
 
@@ -79,30 +80,93 @@ test "crossing the thumb span repaints without changing the editor action" {
     }
 }
 
-test "a shortcut grip keeps its bar when the pointer leaves and ignores wheel momentum" {
+priv fn shortcut_scroll_page() -> Editor needs { GlyphMeasure } {
+    let app = thumb_page()
+    app.shell = shortcut_table_fixture()
+    app.width = 980.0
+    app.height = 300.0
+    reflow(mut app)
+    app
+}
+
+priv fn wheel_inside(bounds: Box) -> Event {
+    let x = bounds.x + bounds.w * 0.5
+    let y = bounds.y + bounds.h * 0.5
+    Event { op: .Scroll, a: 0, b: y.to_u64(), c: 0, d: 0, x, y: -32.0 }
+}
+
+test "the shortcut panel and document reveal and expire their own scrollbars" {
+    provide { Store, GlyphMeasure } {
+        let app = shortcut_scroll_page()
+        let panel = shortcut_body(app)
+        let page = app.bounds
+        let poll = poll_at(-1.0, -1.0)
+        assert dispatch(mut app, wheel_inside(panel), "")
+        assert app.shell.key_panel.offset > 0 && app.scroll == 0.0
+        assert drawn_thumb(app, panel).is_some() && drawn_thumb(app, page).is_none()
+        let x = page.x + page.w - 5.0
+        let y = page.y + 6.0
+        assert pointer_cursor(app, x, y, false) != 7
+        assert !grab_thumb(mut app, pointer_at(.MouseDown, x, y))
+        assert !tick_scrollbars(mut app, poll)
+
+        let offset = app.shell.key_panel.offset
+        assert dispatch(mut app, wheel_inside(page), "")
+        assert app.scroll > 0.0 && app.shell.key_panel.offset == offset
+        assert drawn_thumb(app, panel).is_some() && drawn_thumb(app, page).is_some()
+        assert tick_scrollbars(mut app, poll)
+        assert drawn_thumb(app, panel).is_none() && drawn_thumb(app, page).is_some()
+        assert tick_scrollbars(mut app, poll) && !scrollbars_shown(app)
+
+        app.shell.system_scroll = true
+        assert tick_scrollbars(mut app, Event { arg: .ClassicScroll, ..poll })
+        assert drawn_thumb(app, panel).is_some() && drawn_thumb(app, page).is_some()
+        assert tick_scrollbars(mut app, poll)
+        assert drawn_thumb(app, panel).is_none() && drawn_thumb(app, page).is_none()
+    }
+}
+
+test "the wheel reveals only the split under the pointer even for the same document" {
     provide { Store, GlyphMeasure } {
         let app = thumb_page()
-        app.shell = shortcut_table_fixture()
-        app.width = 980.0
-        app.height = 300.0
+        assert split_pane(mut app.shell, .Right)
         reflow(mut app)
+        let sheet = app.others[0].bounds
+        let page = app.bounds
+        assert dispatch(mut app, wheel_inside(sheet), "")
+        assert app.others[0].scroll > 0.0 && app.scroll == 0.0
+        assert drawn_thumb(app, sheet).is_some() && drawn_thumb(app, page).is_none()
+        assert track_controls(mut app, page.x + page.w - 5.0, page.y + 6.0, false)
+        for _ in 0..3 { let _ = tick_scrollbars(mut app, poll_at(-1.0, -1.0)) }
+        assert drawn_thumb(app, sheet).is_none() && drawn_thumb(app, page).is_some()
+    }
+}
+
+test "a shortcut grip keeps its bar when the pointer leaves and ignores wheel momentum" {
+    provide { Store, GlyphMeasure } {
+        let app = shortcut_scroll_page()
         let frame = shell_frame(app.shell, app.width, app.height)
         let found: Option<SideBarTrack> = for bar in frame.scrollbars {
-            if bar.shortcut { break .Some(bar) }
+            if bar.target == .Shortcuts { break .Some(bar.clone()) }
         } else { .None }
         let .Some(bar) = found else { assert false; return }
         let x = bar.track.x + bar.track.w * 0.5
         let y = bar.thumb.y + bar.thumb.h * 0.5
-        assert track_controls(mut app, x, y, false) && app.scroll_ticks == 2
-        let .Some(hit) = shell_hit(shell_frame(app.shell, app.width, app.height), x, y) else { assert false; return }
+        let page = app.bounds
+        assert dispatch(mut app, wheel_inside(page), "")
+        assert drawn_thumb(app, page).is_some() && drawn_thumb(app, shortcut_body(app)).is_none()
+        let .Some(hit) = shell_hit(frame, x, y) else { assert false; return }
+        assert !grab_shortcut_thumb(mut app, hit, pointer_at(.MouseDown, x, y))
+        assert track_controls(mut app, x, y, false) && scrollbar_ticks(app, bar.target) == 2
         assert grab_shortcut_thumb(mut app, hit, pointer_at(.MouseDown, x, y))
         let _ = track_controls(mut app, -1.0, -1.0, true)
         for _ in 0..3 { let _ = tick_scrollbars(mut app, poll_at(-1.0, -1.0)) }
-        assert app.scroll_ticks == 1
+        assert scrollbar_ticks(app, bar.target) == 1
+        assert drawn_thumb(app, page).is_none()
         assert !dispatch(mut app, pointer_at(.Scroll, x, -35.0), "")
-        assert app.shell.pointer.x == -1.0 && app.scroll_ticks == 1
+        assert app.shell.pointer.x == -1.0 && scrollbar_ticks(app, bar.target) == 1
         assert thumb_drag_event(mut app, pointer_at(.MouseUp, x, y)) == .Some(true)
-        assert tick_scrollbars(mut app, poll_at(x, y)) && app.scroll_ticks == 0
+        assert tick_scrollbars(mut app, poll_at(x, y)) && scrollbar_ticks(app, bar.target) == 0
     }
 }
 
@@ -116,17 +180,80 @@ test "menu wheel and track hover reveal the menu indicator without activating a 
         assert show_tab_choices(mut app.shell, false)
         let frame = shell_frame(app.shell, app.width, app.height)
         assert !frame.scrollbars.is_empty()
-        let bar = frame.scrollbars[frame.scrollbars.len() - 1]
+        let bar: view SideBarTrack = frame.scrollbars[frame.scrollbars.len() - 1]
         let x = bar.track.x + bar.track.w - 1.0
         let y = bar.track.y + 8.0
-        assert track_controls(mut app, x, y, false) && app.scroll_ticks == 2
+        assert track_controls(mut app, x, y, false) && scrollbar_ticks(app, bar.target) == 2
         for _ in 0..3 { let _ = tick_scrollbars(mut app, poll_at(-1.0, -1.0)) }
-        assert app.scroll_ticks == 1
+        assert scrollbar_ticks(app, bar.target) == 1
         let _ = track_controls(mut app, -1.0, -1.0, false)
-        assert tick_scrollbars(mut app, poll_at(x, y)) && app.scroll_ticks == 0
+        assert tick_scrollbars(mut app, poll_at(x, y)) && scrollbar_ticks(app, bar.target) == 0
         let wheel = Event { op: .Scroll, a: 0, b: y.to_u64(), c: 0, d: 0, x, y: -32.0 }
-        assert dispatch(mut app, wheel, "") && app.scroll_ticks == 2
+        assert dispatch(mut app, wheel, "") && scrollbar_ticks(app, bar.target) == 2
+        assert drawn_thumb(app, app.bounds).is_none()
         assert app.shell.pointer.x == x && app.shell.menu.main.offset > 0
         assert app.shell.catalog.selected == 2 && app.scroll == 0.0
+    }
+}
+
+test "left and right lists keep independent timers even across a window change" {
+    provide { Store, GlyphMeasure } {
+        let app = shortcut_scroll_page()
+        for id in 11u64..45 {
+            app.shell.catalog.entries.push(Entry { id, kind: 1, parent: 1, name: "문서 $id" })
+        }
+        reflow(mut app)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(tree) = frame.tree_body
+        let shortcuts = shortcut_body(app)
+        assert frame.scrollbars.len() == 2
+        assert dispatch(mut app, wheel_inside(tree), "")
+        assert drawn_thumb(app, tree).is_some() && drawn_thumb(app, shortcuts).is_none()
+        assert drawn_thumb(app, app.bounds).is_none()
+        let window = mirror_window(mut app)
+        assert show_window(mut app, window)
+        assert !scrollbars_shown(app)
+        assert show_window(mut app, 0)
+        assert drawn_thumb(app, tree).is_some()
+        let poll = poll_at(-1.0, -1.0)
+        assert !tick_scrollbars(mut app, poll)
+        assert dispatch(mut app, wheel_inside(shortcuts), "")
+        assert tick_scrollbars(mut app, poll)
+        assert drawn_thumb(app, tree).is_none() && drawn_thumb(app, shortcuts).is_some()
+        assert drawn_thumb(app, app.bounds).is_none()
+    }
+}
+
+test "polling another window expires the page and requests a repaint before the next panel scroll" {
+    provide { Store, GlyphMeasure } {
+        let app = shortcut_scroll_page()
+        let page = app.bounds
+        let panel = shortcut_body(app)
+        let window = mirror_window(mut app)
+        let poll = poll_at(-1.0, -1.0)
+        assert dispatch(mut app, wheel_inside(page), "") && drawn_thumb(app, page).is_some()
+        assert show_window(mut app, window)
+        assert !tick_scrollbars(mut app, poll)
+        assert tick_scrollbars(mut app, poll)
+        assert !tick_scrollbars(mut app, poll)
+        assert show_window(mut app, 0)
+        assert drawn_thumb(app, page).is_none()
+        assert dispatch(mut app, wheel_inside(panel), "")
+        assert drawn_thumb(app, panel).is_some() && drawn_thumb(app, page).is_none()
+    }
+}
+
+test "polling another window keeps the hovered track until the pointer leaves" {
+    provide { GlyphMeasure } {
+        let app = thumb_page()
+        let page = app.bounds
+        let window = mirror_window(mut app)
+        let poll = poll_at(-1.0, -1.0)
+        assert track_controls(mut app, page.x + page.w - 5.0, page.y + 6.0, false)
+        assert show_window(mut app, window)
+        for _ in 0..3 { assert !tick_scrollbars(mut app, poll) }
+        assert show_window(mut app, 0) && drawn_thumb(app, page).is_some()
+        let _ = track_controls(mut app, -1.0, -1.0, false)
+        assert tick_scrollbars(mut app, poll) && drawn_thumb(app, page).is_none()
     }
 }

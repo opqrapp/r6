@@ -26,7 +26,7 @@ F6로 조작을 시작한다. Tab과 ⇧Tab은 그룹 사이를 이동한다. �
 - [Desk UI](../../../../packages/desktop-ui/kit)에서 공통 위젯과 스타일을 정의한다. [화면 선언](../Scene/desktop_view.blood)은 실제로 표시할 컨트롤을 `ui.View`에 배치하고, [입력 선언](view_actions.blood)과 [클릭 판정](view_picking.blood)은 접근성에 사용하는 영역을 공유한다. 공통 컨트롤을 그린 직후 `part`로 명령을 연결한다. 누름 상태는 화면에 줄여 표시된 글자와 관계없이 해당 명령을 따라간다.
 - [view_controls.blood](view_controls.blood)에서 버튼과 설정 선택 행을 구성한다. [frame_colors.blood](frame_colors.blood)에서 편집기와 패널이 쓸 역할별 색상을 계산한다.
 - [controls.blood](controls.blood)에서 표면, 캡션, 심벌, 입력 필드, 세그먼트, 스위치와 키캡을 조합한다. [badge.blood](badge.blood)의 숫자 배지는 99+까지 표시하며 접근성 이름에는 실제 수를 남긴다.
-- 긴 목록에는 [side_scrollbar](scrollbars.blood)에 본문 영역, 전체 행 수, 보이는 행 수와 첫 행 번호를 넘긴다. [Desk UI 스크롤바](../../../../packages/desktop-ui/kit/Components/Scrollbar/README.md)가 표시 위치와 길이, 누른 지점과 드래그 비율을 계산한다. 스크롤할 수 있는 동안 같은 위젯을 유지해 숨길 때도 애니메이션이 끝나게 한다.
+- 긴 목록에는 [side_scrollbar](scrollbars.blood)에 본문 영역, 전체 행 수, 보이는 행 수, 첫 행 번호와 [스크롤 영역](../Scene/scrollbar_activity.blood)을 넘긴다. 휠을 처리할 때 같은 영역으로 `show_scrollbar`를 호출하면 그 영역의 표시 시간만 갱신된다. [Desk UI 스크롤바](../../../../packages/desktop-ui/kit/Components/Scrollbar/README.md)가 표시 위치와 길이, 누른 지점과 드래그 비율을 계산한다. 스크롤할 수 있는 동안 같은 위젯을 유지해 숨길 때도 애니메이션이 끝나게 한다.
 - 일반 목록에서는 행 선택과 패널 크기 조절이 클릭을 받는다. 드래그를 지원하는 화면은 [본문](../Scene/page_scrollbar.blood)이나 [단축키 목록](../Scene/shortcut_navigation.blood)처럼 누른 대상을 유지하고 비율을 각각 문서 위치와 행 번호로 바꾼다.
 - 대용량 문서와 로컬 링크 미리보기는 [텍스트 뷰 연결부](../Native/TextScrollHost.m)에서 표시 범위와 포인터 입력을 [Blood 장면](../Scene/native_scrollbar.blood)에 전달한다. 손잡이 위치와 애니메이션은 같은 Desk UI 컴포넌트가 계산하고 텍스트 선택과 휠 입력은 기존 텍스트 뷰에서 처리한다.
 - [팝오버 위치](../Scene/popover_position.blood)는 각 창에서 마지막으로 표시한 화면을 기준으로 한다. 화면에 그린 위치로 포인터와 접근성 영역을 판정하고, 눌렀다 놓을 때는 애니메이션을 적용하기 전의 위치로 같은 컨트롤인지 확인한다.

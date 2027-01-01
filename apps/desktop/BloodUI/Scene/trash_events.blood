@@ -19,6 +19,7 @@ priv fn trash_popup_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
     }
     if e.op == .Scroll {
         let t: view TrashPanel = app.shell.trash
+        show_scrollbar(mut app, .TrashPopup)
         app.shell.trash.popup_offset = trash_scroll(t.popup_offset, t.layout.limit, e.y)
         return .Some(true)
     }
@@ -160,6 +161,7 @@ priv fn trash_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs 
             if !panel { return .None }
             if app.shell.field == .TrashName || app.shell.field == .TrashParent { return .Some(true) }
             let limit = trash_page_start(app.shell, r, app.shell.trash.rows.len())
+            show_scrollbar(mut app, .Trash)
             app.shell.trash.offset = trash_scroll(app.shell.trash.offset, limit, e.y)
             return .Some(true)
         }

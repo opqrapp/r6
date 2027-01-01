@@ -5,7 +5,7 @@ namespace outline
 priv fn list_bar_sample(mut scene: ui.Scene<u64>, app: Editor, start: u64, now: u64)
     -> (ui.Rect, f32) needs { std.test.Asserts } {
     let frame = control_frame(app.shell)
-    side_scrollbar(mut frame, area(10.0, 12.0, 200.0, 100.0), 100, 30, start)
+    side_scrollbar(mut frame, area(10.0, 12.0, 200.0, 100.0), 100, 30, start, .Tool { tool: .Explorer })
     let _ = present_scrollbars(mut frame, app)
     assert frame.hits.is_empty() && frame.parts.is_empty()
     let content = prepare_content(app.shell, move frame.draws, move frame.parts)
@@ -24,7 +24,8 @@ test "a list thumb animates under a stationary pointer and fades in place withou
     let scene = ui.Scene.open<u64>(32, 240.0, 140.0)
     let (rest, hidden) = list_bar_sample(mut scene, app, 0, 1_000_000_000)
     assert hidden == 0.0 && rest.w == 4.0
-    app.scroll_ticks = 2
+    app.shell.system_scroll = true
+    app.classic_scroll = true
     app.shell.pointer = ControlPointer { x: 205.0, y: 22.0 }
     let _ = list_bar_sample(mut scene, app, 0, 1_010_000_000)
     let (mid, rising) = list_bar_sample(mut scene, app, 0, 1_040_000_000)
@@ -34,7 +35,7 @@ test "a list thumb animates under a stationary pointer and fades in place withou
     let _ = list_bar_sample(mut scene, app, 60, 2_010_000_000)
     let (thin, alpha) = list_bar_sample(mut scene, app, 60, 3_000_000_000)
     assert thin.y > wide.y && thin.w == 4.0 && alpha == full
-    app.scroll_ticks = 0
+    app.classic_scroll = false
     let _ = list_bar_sample(mut scene, app, 60, 3_010_000_000)
     let (_, fading) = list_bar_sample(mut scene, app, 60, 3_050_000_000)
     assert fading > 0.0 && fading < full
@@ -61,7 +62,7 @@ test "a split expands only its own thumb and retains it while dragging outside" 
             for cmd in scene_commands(app) {
                 if cmd.widget is .Scrollbar { state } {
                     if cmd.clip == .Some(b) { sheet = state == .Expanded }
-                    if cmd.clip == .Some(app.bounds) { body = state == .Visible }
+                    if cmd.clip == .Some(app.bounds) { body = state == .Hidden }
                 }
             }
             assert sheet && body
@@ -88,7 +89,8 @@ test "scrollbar ink follows dark pane and trash menus in a light UI3 window" {
         app.shell.theme.style = .Figma
         app.shell.theme.contrast = contrast
         app.shell.night = false
-        app.scroll_ticks = 2
+        app.shell.system_scroll = true
+        app.classic_scroll = true
         let r = area(8.0, 8.0, 210.0, 88.0)
         let rows = Vec.new<PaneItem>()
         for i in 0..6 { rows.push(PaneItem { title: "항목 $i" }) }
@@ -107,7 +109,7 @@ test "scrollbar ink follows dark pane and trash menus in a light UI3 window" {
         assert view_rgb(scope) == 0xffffff && scope.a == expected
 
         let panel = control_frame(app.shell)
-        side_scrollbar(mut panel, r, 6, 3, 0)
+        side_scrollbar(mut panel, r, 6, 3, 0, .Tool { tool: .Explorer })
         let ordinary = rendered_scrollbar_ink(app, move panel)
         assert view_rgb(ordinary) == 0x1a1a1a && ordinary.a == (if contrast { 0.858f32 } else { 0.265f32 })
     }

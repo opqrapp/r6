@@ -27,6 +27,7 @@ priv struct ParkedWindow {
     side_drag: bool = false
     hover: Option<u64> = .None
     grip: Option<Hit> = .None
+    held_bar: Option<ScrollArea> = .None
     dragging: bool = false
     text_drag: Option<TextDrag> = .None
     attachment: Option<AttachmentTarget> = .None
@@ -72,6 +73,8 @@ priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
     // View cleanup must still see the destination window's tabs.
     remember_view(mut app)
     let .Some(other) = app.windows.try_remove(i) else { return false }
+    // Polling another window must preserve the outgoing track or grip.
+    other.held_bar = if app.shell.scroll_activity.is_empty() { .None } else { held_scrollbar(app) }
     std.mem.swap(mut app.window, mut other.id)
     std.mem.swap(mut app.width, mut other.width)
     std.mem.swap(mut app.height, mut other.height)

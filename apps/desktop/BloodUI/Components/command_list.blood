@@ -111,5 +111,5 @@ priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
             part(mut f, Hit { rect: gear, op: .Shortcuts, a: value_arg(j + 1), b: value_arg(i) }, "${row.title} 단축키 설정", BUTTON, false, true, .IconOnly)
         }
     }
-    side_scrollbar(mut f, body, rows.len(), count, start)
+    side_scrollbar(mut f, body, rows.len(), count, start, panel_scrollbar(s.sidebar))
 }

@@ -48,6 +48,7 @@ priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { Store, 
     let down = e.y < 0.0
     let navigate = app.shell.field == .Search && (app.shell.find.options.flags & 1) != 0
     if navigate && find_neighbor(app.shell, down).is_none() { return false }
+    show_scrollbar(mut app, .Tool { tool: .Find })
     let steps = 1u64
     if e.arg == .PreciseScroll {
         let distance = app.shell.find.wheel

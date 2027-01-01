@@ -25,12 +25,11 @@ priv fn scrollbar_draw(rect: Box, shown: bool, group: u64) -> Draw {
 
 // Keep passive tracks out of the action list so row selection and panel
 // resizing retain their existing priority. Popovers move above their layout.
-@derive(Copy)
 priv struct SideBarTrack {
     track: Box
     thumb: deskui.ScrollbarThumb
     draw: u64
-    shortcut: bool
+    target: ScrollArea
 }
 
 priv fn side_thumb(r: Box, n: u64, count: u64, start: u64) -> Option<Box> {
@@ -39,12 +38,12 @@ priv fn side_thumb(r: Box, n: u64, count: u64, start: u64) -> Option<Box> {
 }
 
 priv fn side_scrollbar(mut f: ShellFrame, r: Box, n: u64, count: u64, start: u64,
-                       shortcut: bool = false, ink: u64 = INK) {
+                       target: ScrollArea, shortcut: bool = false, ink: u64 = INK) {
     let .Some(rect) = side_thumb(r, n, count, start) else { return }
     let bounds = Box { y: r.y + f.lift, ..r }
     let hit = scrollbar_strip(bounds, Box { y: rect.y + f.lift, ..rect })
     let thumb = deskui.ScrollbarThumb { y: hit.y, h: hit.h }
-    f.scrollbars.push(SideBarTrack { track: scrollbar_strip(bounds, bounds), thumb, draw: f.draws.len(), shortcut })
+    f.scrollbars.push(SideBarTrack { track: scrollbar_strip(bounds, bounds), thumb, draw: f.draws.len(), target })
     let cmd = scrollbar_draw(rect, false, f.group)
     cmd.color = ink
     cmd.clip = .Some(r)
@@ -60,7 +59,8 @@ priv fn present_scrollbars(mut frame: ShellFrame, app: Editor) -> Option<Box> {
     let side = side_track_at(frame, pointer.x, pointer.y)
     let hover = hovered_side_thumb(side, pointer.x, pointer.y)
     for bar in frame.scrollbars {
-        let expanded = if app.grip is .Some(g) { bar.shortcut && g.op == .ShortcutThumb }
+        if !scrollbar_shown(app, bar.target) { continue }
+        let expanded = if app.grip is .Some(g) { bar.target == .Shortcuts && g.op == .ShortcutThumb }
                        else { hover == .Some(bar.draw) }
         let .Scrollbar { group } = frame.draws[bar.draw].widget else { assert false; continue }
         let state: deskui.ScrollbarState = if expanded { .Expanded } else { .Visible }

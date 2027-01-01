@@ -22,13 +22,14 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
     let expanded = present_scrollbars(mut frame, app)
     let out = std.mem.take(mut frame.draws)
     let shell_end = out.len()
-    let show = scrollbars_shown(app)
     if frame.peek is .Some(rect) {
         if app.shell.find.peek is .Some(p) {
+            let show = scrollbar_shown(app, .Preview { document: p.document })
             draw_find_page(mut out, p, rect, show, app.shell.theme.style)
         }
     }
     for sheet in app.others {
+        let show = scrollbar_shown(app, sheet_scrollbar(app, sheet))
         let top = sheet_scroll_top(app.shell, sheet)
         let height = scroll_height(sheet.layout, sheet.bounds.h, page_end(app.docs[sheet.index]))
         let first = out.len()
@@ -55,6 +56,7 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
         let first = out.len()
         let height = scroll_height(app.layout, app.bounds.h, page_end(app.docs[app.active]))
         let field = app.active == 0
+        let show = !field && scrollbar_shown(app, body_scrollbar(app))
         let focused = app.focused && !app.shell.controls.active && (field || body_focus)
         let parked = app.docs[app.active].parked.is_some()
         let style_hint = app.writable && !parked && app.shell.field == .Idle && explorer_scope(app) == 0

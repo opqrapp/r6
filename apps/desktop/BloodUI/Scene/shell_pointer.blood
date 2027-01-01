@@ -137,25 +137,30 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         }
         if frame.explorer is .Some(pinned) && within(pinned, e.x, e.b.to_f64()) {
             let step = std.f64.clamp(std.f64.abs(e.y) / 15.0, 1.0, 30.0).to_u64()
+            show_scrollbar(mut app, .Tool { tool: .Explorer })
             return .Some(shell_command(mut app.shell, .ScrollList, if e.y < 0.0 { .ExplorerDown } else { .ExplorerUp }, value_arg(step)))
         }
         if frame.side is .Some(side) && within(side, e.x, e.b.to_f64()) {
             let step = std.f64.clamp(std.f64.abs(e.y) / 15.0, 1.0, 30.0).to_u64()
             let mode = app.shell.sidebar
+            show_scrollbar(mut app, panel_scrollbar(mode))
             if mode > 6 { return .Some(scroll_tool_range(mut app.shell, mode, frame.panel_limits[0], e.y < 0.0, step)) }
             return .Some(shell_command(mut app.shell, .ScrollList, if e.y < 0.0 { .ScrollDown } else { .ScrollUp }, value_arg(step)))
         }
         let delta = e.y * if e.arg == .PreciseScroll { 1.0 } else { 30.0 }
         if frame.peek is .Some(rect) && within(rect, e.x, e.b.to_f64()) {
+            if app.shell.find.peek is .Some(p) { show_scrollbar(mut app, .Preview { document: p.document }) }
             return .Some(scroll_preview(mut app.shell.find, rect.h, delta))
         }
         let sheets = Vec.with_capacity<Box>(app.others.len())
         for sheet in app.others { sheets.push(sheet.bounds) }
         if view_pick_index(sheets, e.x, e.b.to_f64()) is .Some(j) {
+            show_scrollbar(mut app, sheet_scrollbar(app, app.others[j]))
             scroll_inactive(mut app, j, delta)
             return .Some(true)
         }
         if app.active == 0 { return .Some(false) }
+        show_scrollbar(mut app, body_scrollbar(app))
         continuous_scroll(mut app, delta)
         sync_format_focus(mut app)
         return .Some(true)

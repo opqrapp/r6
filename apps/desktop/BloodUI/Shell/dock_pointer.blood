@@ -209,6 +209,7 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
             if mode == 3 && !app.shell.find.history {
                 return .Some(wheel_find(mut app, e, item.rect))
             }
+            show_scrollbar(mut app, panel_scrollbar(mode))
             let step = std.f64.clamp(std.f64.abs(e.y) / 15.0, 1.0, 30.0).to_u64()
             if mode == 1 {
                 let .Some(r) = list_bounds(f, 1) else { return .Some(false) }

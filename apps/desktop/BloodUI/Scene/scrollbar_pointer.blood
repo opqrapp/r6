@@ -6,7 +6,7 @@ priv fn side_track_at(frame: ShellFrame, x: f64, y: f64) -> Option<SideBarTrack>
     let i = frame.scrollbars.len()
     while i > 0 {
         i -= 1
-        let bar = frame.scrollbars[i]
+        let bar: view SideBarTrack = frame.scrollbars[i]
         if !within(bar.track, x, y) { continue }
         assert bar.draw < frame.draws.len()
         for j in bar.draw + 1..frame.draws.len() {
@@ -16,7 +16,7 @@ priv fn side_track_at(frame: ShellFrame, x: f64, y: f64) -> Option<SideBarTrack>
                 if within(draw.rect, x, y - lift) { return .None }
             }
         }
-        return .Some(bar)
+        return .Some(frame.scrollbars[i].clone())
     }
     .None
 }
@@ -31,11 +31,11 @@ priv fn track_side_scrollbars(mut app: Editor, frame: ShellFrame, old_x: f64, ol
     let x = app.shell.pointer.x
     let y = app.shell.pointer.y
     let current = side_track_at(frame, x, y)
-    if !scrollbars_shown(app) {
-        if down || current.is_none() { return false }
-        app.scroll_ticks = 2
+    if !down && current is .Some(bar) && !scrollbar_shown(app, bar.target) {
+        show_scrollbar(mut app, bar.target)
         return true
     }
+    if !scrollbars_shown(app) { return false }
     let previous = side_track_at(frame, old_x, old_y)
     hovered_side_thumb(previous, old_x, old_y) != hovered_side_thumb(current, x, y)
 }
@@ -45,6 +45,7 @@ priv fn track_side_scrollbars(mut app: Editor, frame: ShellFrame, old_x: f64, ol
 priv fn page_hover_changed(app: Editor, old_x: f64, old_y: f64, x: f64, y: f64) -> bool {
     if !scrollbars_shown(app) || !thumbs_allowed(app) { return false }
     for t in page_thumbs(app, preview_rect(app)) {
+        if !scrollbar_shown(app, page_scrollbar(t)) { continue }
         let zone = scrollbar_strip(t.bounds, t.rect)
         if within(zone, old_x, old_y) != within(zone, x, y) { return true }
     }

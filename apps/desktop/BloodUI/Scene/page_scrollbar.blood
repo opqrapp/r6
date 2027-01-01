@@ -18,10 +18,6 @@ priv struct PageThumb {
 
 priv fn thumb_grip(g: Hit) -> bool { g.op == .BodyThumb || g.op == .SheetThumb || g.op == .PreviewThumb || g.op == .ShortcutThumb }
 
-priv fn scrollbars_shown(app: Editor) -> bool {
-    app.scroll_ticks > 0 || (app.shell.system_scroll && app.classic_scroll)
-}
-
 // Drawing, hovering and dragging share this geometry.
 priv fn thumb_rect(bounds: Box, height: f64, scroll: f64) -> Option<Box> {
     scrollbar_slot(bounds, bounds.h, height, scroll)
@@ -123,14 +119,19 @@ priv fn strip_page(app: Editor, x: f64, y: f64, span: StripSpan) -> Option<PageT
 // The visible thumb under a point, unless another control is drawn over it.
 priv fn thumb_target(app: Editor, x: f64, y: f64) -> Option<PageThumb> {
     if !thumbs_enabled(app) { return .None }
-    strip_page(app, x, y, .Thumb)
+    let t = strip_page(app, x, y, .Thumb)?
+    if !scrollbar_shown(app, page_scrollbar(t)) { return .None }
+    .Some(move t)
 }
 
-// Hovering a scrollable page's track shows the hidden bars, as the wheel does.
+// Hovering a scrollable page's track reveals just that page's scrollbar.
 // A press never reveals them, so a hidden margin still selects text.
 priv fn reveal_track(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
-    if down || scrollbars_shown(app) || strip_page(app, x, y, .Track).is_none() { return false }
-    app.scroll_ticks = 2
+    if down { return false }
+    let .Some(t) = strip_page(app, x, y, .Track) else { return false }
+    let target = page_scrollbar(t)
+    if scrollbar_shown(app, target) { return false }
+    show_scrollbar(mut app, target)
     true
 }
 
@@ -198,7 +199,7 @@ priv fn drag_thumb(mut app: Editor, g: Hit, e: Event) -> bool needs { GlyphMeasu
         let settled = move_thumb(mut app, t, e.y, grip)
         assert settled == last
     }
-    app.scroll_ticks = 2
+    show_scrollbar(mut app, page_scrollbar(t))
     true
 }
 
@@ -218,28 +219,4 @@ priv fn thumb_drag_event(mut app: Editor, e: Event) -> Option<bool> needs { Glyp
     app.grip = .None
     if e.op == .MouseUp || e.op == .Cancel || e.op == .CancelDrag { return .Some(true) }
     .None
-}
-
-priv fn thumb_kept(app: Editor, x: f64, y: f64) -> bool {
-    if app.grip is .Some(g) && thumb_grip(g) {
-        return g.op == .ShortcutThumb || grabbed_thumb(app, g).is_some()
-    }
-    if x < 0.0 || y < 0.0 { return false }
-    if strip_page(app, x, y, .Track).is_some() { return true }
-    let frame = shell_frame(app.shell, app.width, app.height)
-    side_track_at(frame, x, y).is_some()
-}
-
-// Each poll ages the transient scrollbars. A grabbed thumb, or a track under
-// the tracked pointer, keeps them. Returns whether the bars need a repaint.
-priv fn tick_scrollbars(mut app: Editor, e: Event) -> bool {
-    let classic = e.arg == .ClassicScroll
-    // The polled location can disagree with native events, so hover follows them.
-    let x = app.shell.pointer.x
-    let y = app.shell.pointer.y
-    let keep = app.scroll_ticks == 1 && thumb_kept(app, x, y)
-    let hide = classic != app.classic_scroll || (app.scroll_ticks == 1 && !keep)
-    app.classic_scroll = classic
-    if app.scroll_ticks > 0 && !keep { app.scroll_ticks -= 1 }
-    hide
 }

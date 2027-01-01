@@ -1,0 +1,113 @@
+namespace outline
+
+// A tab keeps its scrollbar when focus moves between the body and a sheet.
+// Two tabs can show the same document, and a preview has its own viewport.
+@derive(Copy, Eq)
+priv enum ScrollArea {
+    Page { tab: u64, document: u64 }
+    Preview { document: u64 }
+    Tool { tool: DockTool }
+    Panel { mode: u64 }
+    Shortcuts
+    Trash
+    TrashPopup
+    SpaceShare
+    Menu
+    ChildMenu
+}
+
+priv fn body_scrollbar(app: Editor) -> ScrollArea {
+    .Page { tab: app.view_tab, document: app.docs[app.active].id }
+}
+
+priv fn sheet_scrollbar(app: Editor, sheet: Sheet) -> ScrollArea {
+    .Page { tab: sheet.tab, document: app.docs[sheet.index].id }
+}
+
+priv fn page_scrollbar(t: PageThumb) -> ScrollArea {
+    if t.op == .PreviewThumb { return .Preview { document: t.document } }
+    .Page { tab: t.tab, document: t.document }
+}
+
+priv fn panel_scrollbar(mode: u64) -> ScrollArea {
+    let tool = dock_tool(mode)
+    if tool == .Shortcuts { return .Shortcuts }
+    if tool == .Unknown { return .Panel { mode } }
+    .Tool { tool }
+}
+
+// Only areas active in the last two polls or held by the pointer need a timer.
+@derive(Copy)
+priv struct ScrollActivity { target: ScrollArea, ticks: u64 = 2 }
+
+priv fn show_scrollbar(mut app: Editor, target: ScrollArea) {
+    for bar in mut app.shell.scroll_activity {
+        if bar.target == target {
+            bar.ticks = 2
+            return
+        }
+    }
+    app.shell.scroll_activity.push(ScrollActivity { target })
+}
+
+priv fn scrollbar_ticks(app: Editor, target: ScrollArea) -> u64 {
+    for bar in app.shell.scroll_activity {
+        if bar.target == target { return bar.ticks }
+    }
+    0
+}
+
+priv fn scrollbars_shown(app: Editor) -> bool {
+    !app.shell.scroll_activity.is_empty() || (app.shell.system_scroll && app.classic_scroll)
+}
+
+priv fn scrollbar_shown(app: Editor, target: ScrollArea) -> bool {
+    (app.shell.system_scroll && app.classic_scroll) || scrollbar_ticks(app, target) > 0
+}
+
+priv fn held_scrollbar(app: Editor) -> Option<ScrollArea> {
+    if app.grip is .Some(g) && thumb_grip(g) {
+        if g.op == .ShortcutThumb { return .Some(.Shortcuts) }
+        return .Some(page_scrollbar(grabbed_thumb(app, g)?))
+    }
+    let x = app.shell.pointer.x
+    let y = app.shell.pointer.y
+    if x < 0.0 || y < 0.0 { return .None }
+    if strip_page(app, x, y, .Track) is .Some(t) { return .Some(page_scrollbar(t)) }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    .Some(side_track_at(frame, x, y)?.target)
+}
+
+priv fn age_scrollbars(mut bars: Vec<ScrollActivity>, held: Option<ScrollArea>) -> bool {
+    let repaint = false
+    let i = bars.len()
+    while i > 0 {
+        i -= 1
+        let ticks = bars[i].ticks
+        assert ticks == 1 || ticks == 2
+        if ticks == 2 { bars[i].ticks = 1 }
+        else if held != .Some(bars[i].target) {
+            let _ = bars.try_remove(i)
+            repaint = true
+        }
+    }
+    repaint
+}
+
+priv fn tick_scrollbars(mut app: Editor, e: Event) -> bool {
+    let classic = e.arg == .ClassicScroll
+    let repaint = classic != app.classic_scroll
+    app.classic_scroll = classic
+    // Resolve the tracked pointer once, only when a timer is about to expire.
+    let expiring = for bar in app.shell.scroll_activity {
+        if bar.ticks == 1 { break true }
+    } else { false }
+    let held: Option<ScrollArea> = if expiring { held_scrollbar(app) } else { .None }
+    if age_scrollbars(mut app.shell.scroll_activity, held) { repaint = true }
+    // The native poll serves all windows sharing this editor.
+    for window in mut app.windows {
+        let kept = window.held_bar
+        if age_scrollbars(mut window.shell.scroll_activity, kept) { repaint = true }
+    }
+    repaint
+}

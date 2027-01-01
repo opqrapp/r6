@@ -146,7 +146,7 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
             part(mut f, hit, name, BUTTON, selected, true)
         }
     }
-    side_scrollbar(mut f, r, slices.len(), cells.len(), start)
+    side_scrollbar(mut f, r, slices.len(), cells.len(), start, panel_scrollbar(mode))
 }
 
 priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {

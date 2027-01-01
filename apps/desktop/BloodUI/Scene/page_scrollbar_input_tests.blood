@@ -11,7 +11,6 @@ test "a page thumb drags beside the attachment settings popover and keeps its dr
         })
         app.docs[0].input = field_input(app.shell.query)
         reflow(mut app)
-        app.scroll_ticks = 2
         let active = app.active
         let typed = app.docs[0].input.saved.selection.span
         assert app.shell.field == .ImageDescription && active == 0 && app.others.len() > 0
@@ -20,6 +19,7 @@ test "a page thumb drags beside the attachment settings popover and keeps its dr
         let .Some(thumb) = thumb_rect(sheet, scroll_height(app.others[0].layout, sheet.h, true), start) else { assert false; return }
         let x = sheet.x + sheet.w - 5.0
         let y = thumb.y + thumb.h * 0.5
+        assert track_controls(mut app, x, y, false)
         let panel = area(0.0, 0.0, 0.0, 0.0)
         let frame = shell_frame(app.shell, app.width, app.height)
         for h in frame.hits { if h.op == .ImageField { panel = h.rect } }
@@ -45,11 +45,11 @@ test "a drag after a cancelled thumb grab finds no owner and keeps the Hangul co
         let doc = app.active
         assert mark_input(mut app.docs[doc].input, "가", caret_at(1), caret_at(u64.MAX))
         reflow(mut app)
-        app.scroll_ticks = 2
         let b = app.bounds
         let .Some(thumb) = thumb_rect(b, scroll_height(app.layout, b.h, true), 0.0) else { assert false; return }
         let x = b.x + b.w - 5.0
         let y = thumb.y + 4.0
+        assert track_controls(mut app, x, y, false)
         assert !app.dragging && grab_thumb(mut app, pointer_at(.MouseDown, x, y)) && drag_status(app) == 1
         let cancel = Event { op: .CancelDrag, a: 0, b: 0, c: 0, d: 0, x, y }
         assert thumb_drag_event(mut app, cancel) == .Some(true) && app.grip.is_none() && !app.dragging

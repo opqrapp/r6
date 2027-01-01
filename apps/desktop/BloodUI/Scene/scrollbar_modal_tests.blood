@@ -4,7 +4,7 @@ priv fn check_modal_scrollbar(mut app: Editor) needs { Store, GlyphMeasure, std.
     let frame = shell_frame(app.shell, app.width, app.height)
     let assert .Some(panel) = frame.side
     assert frame.scrollbars.len() == 1
-    let bar = frame.scrollbars[0]
+    let bar = frame.scrollbars[0].clone()
     assert bar.track.x + bar.track.w == panel.x + panel.w
     assert bar.track.y > panel.y && bar.track.y + bar.track.h < panel.y + panel.h
     assert bar.thumb.y == bar.track.y && bar.thumb.h < bar.track.h
@@ -18,7 +18,7 @@ priv fn check_modal_scrollbar(mut app: Editor) needs { Store, GlyphMeasure, std.
     for _ in 0..2 { let _ = tick_scrollbars(mut app, poll_at(x, y)) }
     assert !scrollbars_shown(app)
     let wheel = Event { op: .Scroll, a: 0, b: y.to_u64(), c: 0, d: 0, x, y: -16.0 }
-    assert dispatch(mut app, wheel, "") && scrollbars_shown(app)
+    assert dispatch(mut app, wheel, "") && scrollbar_shown(app, bar.target)
     let moved = shell_frame(app.shell, app.width, app.height)
     assert app.shell.offset == 1 && moved.scrollbars.len() == 1
     assert moved.scrollbars[0].thumb.y > bar.thumb.y && app.grip.is_none()

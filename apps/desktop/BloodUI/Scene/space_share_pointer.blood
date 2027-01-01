@@ -42,6 +42,7 @@ priv fn space_share_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
     let box = displayed_popover(app.shell, SPACE_SHARE_GROUP, rect)
     if e.op == .Scroll {
         if !input && within(box, e.x, e.b.to_f64()) {
+            show_scrollbar(mut app, .SpaceShare)
             scroll_space_share(mut app.shell, frame.panel_limits[0], e.y)
             reflow(mut app)
         }

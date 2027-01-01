@@ -56,6 +56,7 @@ priv fn transfer_event(mut app: Editor, e: Event) -> Option<bool> needs { Store,
         return .Some(transfer_choice(mut app, op, key))
     }
     if e.op == .Scroll || vertical_move(e) {
+        if e.op == .Scroll { show_scrollbar(mut app, panel_scrollbar(app.shell.sidebar)) }
         let r = transfer_bounds(app.shell, app.width, app.height)
         let limit = transfer_limit(app.shell, r)
         let old = std.num.min(limit, app.shell.offset)

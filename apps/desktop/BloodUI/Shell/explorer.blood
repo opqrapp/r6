@@ -206,5 +206,5 @@ priv fn explorer_rows(mut f: ShellFrame, s: Shell, r: Box, mode: u64, order: Vec
             inline_name(mut f, s, cell.x + indent, y + draft_y, cell.w - indent)
         }
     }
-    side_scrollbar(mut f, r, total, count, start)
+    side_scrollbar(mut f, r, total, count, start, panel_scrollbar(mode))
 }

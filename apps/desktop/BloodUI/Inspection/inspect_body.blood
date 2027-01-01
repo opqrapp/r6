@@ -91,7 +91,7 @@ priv fn inspect_row(mut path: Inspection, layout: Layout, input: Input, bounds: 
 priv fn inspect_body(mut path: Inspection, app: Editor, f: ShellFrame, x: f64, y: f64) {
     if scrollbars_shown(app) {
         for thumb in page_thumbs(app, f.peek) {
-            if within(thumb.rect, x, y) {
+            if within(thumb.rect, x, y) && scrollbar_shown(app, page_scrollbar(thumb)) {
                 inspect_add(mut path, .Scrollbar, thumb.rect)
                 return
             }

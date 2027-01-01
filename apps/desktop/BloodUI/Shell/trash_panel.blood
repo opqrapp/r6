@@ -154,5 +154,5 @@ priv fn draw_trash_panel(mut f: ShellFrame, s: Shell, r: Box) {
         y += height
         count += 1
     }
-    side_scrollbar(mut f, body, t.rows.len(), count, start)
+    side_scrollbar(mut f, body, t.rows.len(), count, start, .Trash)
 }

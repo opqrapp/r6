@@ -187,7 +187,7 @@ priv fn replacement_list(mut f: ShellFrame, s: Shell, r: Box) {
             rule_check(mut f, area(x + 272.0, line, 22.0, 26.0), "$from 사용", s.rule_draft.rules[i].enabled, .ToggleRule, i)
         }
     }
-    side_scrollbar(mut f, body, total, count, start)
+    side_scrollbar(mut f, body, total, count, start, panel_scrollbar(s.sidebar))
     let bottom = r.y + r.h - 44.0
     rule_action(mut f, Hit { rect: area(x - 5.0, bottom, 88.0, 30.0), op: .Setting, a: .AddRule }, "규칙 추가")
     rule_action(mut f, Hit { rect: area(x + 83.0, bottom, 118.0, 30.0), op: .Setting, a: .ResetRules }, "기본 규칙 복원")

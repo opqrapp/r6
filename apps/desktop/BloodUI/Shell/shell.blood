@@ -124,6 +124,7 @@ priv struct Shell {
     family: str = ""
     motion: bool = true
     system_scroll: bool = false
+    scroll_activity: Vec<ScrollActivity> = []
     recording: bool = false
     key_panel: ShortcutPanel = ShortcutPanel {}
     key_row: u64 = 0

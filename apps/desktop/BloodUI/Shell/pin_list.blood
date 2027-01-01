@@ -61,7 +61,7 @@ priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
         }
         if hover { pin_remove_button(mut f, rect, arg_value(pin.b)) }
     }
-    side_scrollbar(mut f, r, n, count, start)
+    side_scrollbar(mut f, r, n, count, start, .Tool { tool: .Favorites })
 }
 
 priv fn pin_drop(items: Vec<PanelRow>, frame: ShellFrame, key: u64, x: f64, y: f64) -> Option<Hit> {

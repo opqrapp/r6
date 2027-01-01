@@ -202,7 +202,7 @@ priv fn find_rows(mut f: ShellFrame, s: Shell, r: Box, documents: bool) {
         if documents { document_search_row(mut f, s.find.rows[i], rect, chosen) }
         else { find_row(mut f, s.find.rows[i], rect, chosen) }
     }
-    side_scrollbar(mut f, r, n, count, start)
+    side_scrollbar(mut f, r, n, count, start, .Tool { tool: .Find })
 }
 
 // Group headings only affect presentation. History commands still address
@@ -243,5 +243,5 @@ priv fn draw_history(mut f: ShellFrame, s: Shell, r: Box) {
         }
         at += 1
     }
-    side_scrollbar(mut f, r, total, count, start)
+    side_scrollbar(mut f, r, total, count, start, .Tool { tool: .Find })
 }

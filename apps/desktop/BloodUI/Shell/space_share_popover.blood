@@ -92,7 +92,7 @@ priv fn draw_space_share_list(mut f: ShellFrame, sheet: SpaceSharePopover, body:
         y += h
         count += 1
     }
-    side_scrollbar(mut f, body, slices.len(), count, start)
+    side_scrollbar(mut f, body, slices.len(), count, start, .SpaceShare)
 }
 
 priv fn draw_space_share(mut f: ShellFrame, s: Shell, width: f64, height: f64) {

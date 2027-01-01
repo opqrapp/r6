@@ -198,7 +198,8 @@ test "wheel and thumb scrolling return to the first match in workspace and stand
             reflow(mut app)
             find_fixture(mut app, "행 0")
             assert app.others[0].tab == current_tab(app.shell)
-            app.scroll_ticks = 2
+            let sheet = sheet_scrollbar(app, app.others[0])
+            show_scrollbar(mut app, sheet)
             let bounds = app.others[0].bounds
             let top = document_find_clearance(app.shell, bounds)
             assert top > 0.0

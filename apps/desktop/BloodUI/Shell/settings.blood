@@ -96,7 +96,7 @@ priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
             setting_item(mut f, s, rect, row)
         }
     }
-    side_scrollbar(mut f, r, rows.len(), count, start)
+    side_scrollbar(mut f, r, rows.len(), count, start, .Tool { tool: .Settings })
 }
 
 priv fn focus_settings(mut s: Shell) {

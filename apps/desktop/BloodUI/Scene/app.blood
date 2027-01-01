@@ -121,7 +121,6 @@ priv struct Editor {
     peers: Vec<PeerSelection> = []
     editing: Vec<u64> = []
     classic_scroll: bool = false
-    scroll_ticks: u64 = 0
     effect: HostEffect = .Idle
     payload: str = ""
     row_source: Option<RowDragSource> = .None
@@ -182,7 +181,7 @@ priv fn set_scroll(mut app: Editor, requested: f64) needs { GlyphMeasure } {
     let limit = scroll_limit(app.layout, app.bounds.h, page_end(app.docs[app.active]))
     let next = std.f64.clamp(requested, 0.0, limit)
     if app.scroll != next {
-        app.scroll_ticks = 2
+        if app.active != 0 { show_scrollbar(mut app, body_scrollbar(app)) }
         app.layout.hover_row = 0
     }
     app.scroll = next

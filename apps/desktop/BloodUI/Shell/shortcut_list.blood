@@ -209,5 +209,5 @@ priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
         if lines[i].pos is .Some(pos) { draw_shortcut_row(mut f, s, line, pos) }
         else { draw_shortcut_group(mut f, s, line, lines[i]) }
     }
-    side_scrollbar(mut f, body, lines.len(), lines.len() - limit, first, s.attachment_form.is_none())
+    side_scrollbar(mut f, body, lines.len(), lines.len() - limit, first, .Shortcuts, s.attachment_form.is_none())
 }

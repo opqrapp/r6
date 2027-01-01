@@ -152,9 +152,11 @@ priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, Glyp
     if e.op == .Scroll {
         let hit = shell_hit(frame, e.x, e.b.to_f64())
         if hit is .Some(h) && h.b == .ChildMenu {
+            show_scrollbar(mut app, .ChildMenu)
             scroll_pane_list(mut app.shell.menu.child, e.y, app.height)
         } else {
             app.shell.menu.child = PaneList {}
+            show_scrollbar(mut app, .Menu)
             scroll_pane_list(mut app.shell.menu.main, e.y, app.height)
         }
         return true

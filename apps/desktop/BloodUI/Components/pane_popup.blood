@@ -167,7 +167,7 @@ priv fn draw_pane_list(mut f: ShellFrame, list: PaneList, rect: Box, nested: boo
         pane_menu_item(mut f, item, Hit { rect: r, op: .PaneItem, a: value_arg(i), b: if nested { .ChildMenu } else { .None } }, i == list.index)
     }
     let ink = if f.style == .Figma { UI3_MENU_INK } else { INK }
-    side_scrollbar(mut f, rect, list.rows.len(), last - list.offset, list.offset, false, ink)
+    side_scrollbar(mut f, rect, list.rows.len(), last - list.offset, list.offset, if nested { .ChildMenu } else { .Menu }, false, ink)
     anchor
 }
 
