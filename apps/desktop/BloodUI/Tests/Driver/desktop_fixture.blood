@@ -135,6 +135,8 @@ pub fn fixture_organizations(h: u64, mut out: [u8]) -> u64 {
 
 @derive(std.Json)
 priv struct FixtureWindow {
+    filter: u64
+    spaces: Vec<ExplorerSpace>
     organization: u64
     space: u64
     documents: Vec<u64>
@@ -150,7 +152,8 @@ pub fn fixture_window(h: u64, mut out: [u8]) -> u64 {
         let documents = Vec.new<u64>()
         for item in app.shell.catalog.entries { if item.kind == 1 { documents.push(item.id) } }
         let tree = app.shell.catalog.spaces.len() + app.shell.catalog.entries.len()
-        std.json.encode(FixtureWindow { organization: app.shell.catalog.activeOrganization, space: app.shell.catalog.activeSpace,
+        std.json.encode(FixtureWindow { filter: organization_filter(app.shell), spaces: app.shell.catalog.spaces.clone(),
+                                        organization: app.shell.catalog.activeOrganization, space: app.shell.catalog.activeSpace,
                                         documents, tree, choices: app.shell.catalog.organizationChoices.clone() })
     } ?? ""
     write(data, mut out)

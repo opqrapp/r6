@@ -55,7 +55,7 @@ priv fn exercise_panel_profile()
     // Paused sync never reports the removal. The next organization list does.
     let _ = call_desktop(mut b, .ToggleSync)?
     assert b.paused
-    let _ = organization_remove(owner, team.id, peer.user)?
+    let _ = fixture_remove_member(owner, team.id, peer.user)?
     let before = b.access_revision
     let reread = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
     assert reread.refreshAccess && !reread.rows.is_empty() && b.access_revision != before && org_member(b.profile, team.id).is_none()
@@ -288,7 +288,7 @@ priv fn exercise_guest_list(index_failure: bool = false, single: bool = false)
     assert b.parked_spaces.contains(k_plan) && b.documents.contains(planned)
     let lost = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert lost.activeOrganization == guest && lost.activeSpace == 0 && lost.entries.is_empty()
-    assert lost.spaces.len() == 1 && lost.spaces[0].id == k_plan
+    assert lost.spaces.len() == 2 && lost.spaces[1].id == k_plan && lost.retainedTabs.contains(planned)
     let .Ok(closed) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
     assert closed.phase == "ready" && !closed.writable
     let edit = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"권한 변경 뒤 편집"}]}"#

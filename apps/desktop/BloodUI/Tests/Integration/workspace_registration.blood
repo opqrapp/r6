@@ -67,10 +67,28 @@ priv fn live_registration() needs { Disk, SQLite, RankEntropy, Workers, AuthHost
     start_library(mut b, app)?
     wait_for_catalog(mut b)?
     exercise_registration(mut b)?
+    reject_unregistered_audience(mut b)?
 }
 
 test "live workspace registration replays lost responses and refuses replaced copies before posting" {
     provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture, ServerFixture, HTTP } {
         if (try live_registration()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
+}
+
+priv fn reject_unregistered_audience(mut b: Backend) needs { Disk, SQLite, RankEntropy, HTTP } fails { Issue } {
+    let grants: Vec<RegistrationGrant> = [RegistrationGrant { email: .Some("missing@example.invalid") }]
+    let item = registration_copy(mut b.library, b.api, b.profile, "대상 수정", b.profile.personal, "", false, .Some(grants))?
+    rebuild_choices(mut b)?
+    let .Err(issue) = try resume_registration(b.api, b.profile, item) else { fail invalid_entry() }
+    assert issue.code == 404 && issue.registrationRejected
+    forget_rejected_creation(mut b, item.requestID)?
+    for copy in b.library.copies { assert copy.requestID != item.requestID }
+    assert file_stat(item.path)?.kind == 1
+    let corrected = registration_copy(mut b.library, b.api, b.profile, "대상 수정", b.profile.personal, "", false, .Some([]))?
+    let store = open_package(corrected.path, false, false)?
+    let _ = create_entry(store, "document", "보존", .None, [workspace_text("미전송")], .None)?
+    close_package(store)
+    forget_rejected_creation(mut b, corrected.requestID)?
+    assert b.library.copies.contains(corrected)
 }

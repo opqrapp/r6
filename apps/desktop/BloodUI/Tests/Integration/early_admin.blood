@@ -6,10 +6,10 @@ priv fn check_creation_during_refresh(mut b: Backend, other: str)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages,
             FindText, WorktreeFixture } fails { Issue } {
     let before = read_catalog(call_desktop(mut b, .Catalog)?)?
-    assert before.spaces.len() == 2
+    assert before.spaces.len() == 3
     let doc = b.selected
     let .Ok(menu) = try std.json.decode<PanelState>(creation_choices(mut b, doc)?) else { fail invalid_entry() }
-    assert menu.rows.len() == 1
+    assert menu.rows.len() == 2
     let query = PanelRequest { window: 1, panel: .Workspace, command: .CreateWorkspace,
                                target: arg_value(menu.rows[0].a), text: "추가 공간", ranges: [] }
     let _ = call_desktop(mut b, .Panel, doc, .None, std.json.encode(query))?
@@ -23,17 +23,17 @@ priv fn check_creation_during_refresh(mut b: Backend, other: str)
             if !reply.refreshAccess { continue }
             let refreshed = read_catalog(call_desktop(mut b, .Catalog)?)?
             assert refreshed.activeSpace == before.activeSpace && refreshed.accessRevision != before.accessRevision
-            assert refreshed.spaces.len() == 3 && remote_key(b, other)? != 0
+            assert refreshed.spaces.len() == 4 && remote_key(b, other)? != 0
             for row in refreshed.spaces { assert row.name != query.text }
             during = .Some(move refreshed)
             continue
         }
         let .Some(previous) = during else { fail invalid_entry() }
         let next = read_catalog(call_desktop(mut b, .Catalog)?)?
-        assert reply.switched && next.spaces.len() == 4 && next.workspace == query.text
+        assert reply.switched && next.spaces.len() == 5 && next.workspace == query.text
         assert align_workspace_rows(previous, mut next)
         for i in 0..previous.spaces.len() { assert next.spaces[i].id == previous.spaces[i].id }
-        assert next.spaces[3].id == next.activeSpace && !b.admin.refresh_after_worker && b.refresh == 0
+        assert next.spaces[4].id == next.activeSpace && !b.admin.refresh_after_worker && b.refresh == 0
         return
     }
     fail worker_error()
@@ -52,8 +52,8 @@ test "early organization selection keeps the launch lookup and creation publishe
         defer { stop_backend(mut b); WorktreeFixture.clear(std.bytes.of_str(suite)) }
         start_library(mut b, app)?
         wait_for_catalog(mut b)?
-        let company = b.library.starter_company.clone()
-        let team = remote_detail(b.available, company)?.org.clone()
+        let team = organization_create(api, "팀")?.id.clone()
+        let company = published_team_space(f, api, team, "팀 공간")?
         stop_backend(mut b)
         b.suite = suite.clone()
         b.phase = "opening"
@@ -70,7 +70,7 @@ test "early organization selection keeps the launch lookup and creation publishe
         wait_for_catalog(mut b)?
         let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
         assert listed.activeOrganization == target && listed.activeSpace == 0
-        assert listed.spaces.len() == 1 && listed.spaces[0].id == remote_key(b, company)?
+        assert listed.spaces.len() == 2 && listed.spaces[1].id == remote_key(b, company)?
 
         // An open verifies just one workspace. A full lookup must still follow.
         let other = published_team_space(f, api, b.profile.personal, "다른 기기")?

@@ -1,6 +1,6 @@
 namespace outline
 
-test "personal workspace memory never confirms or overrides an organization" {
+test "workspace memory resumes the last workspace across owner changes" {
     provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, WorktreeFixture } {
         let b = Backend {}
         new_desktop_fixture(mut b)?
@@ -29,7 +29,7 @@ test "personal workspace memory never confirms or overrides an organization" {
         assert !setting_read(b.suite, "r6.blood.desktop.${current.id}").contains("explorer")
         org_remember(b, "team", "another")?
         save_settings(mut b, current, 0, value)?
-        assert org_saved(b) is .Some(previous) && previous.organization == "team" && previous.workspace == "another"
+        assert org_saved(b) is .Some(previous) && previous.organization == "mine" && previous.workspace == "current"
         org_remember(b, "mine", "first")?
         save_settings(mut b, current, 0, value)?
         assert org_saved(b) is .Some(updated) && updated.organization == "mine" && updated.workspace == "current"
@@ -55,7 +55,7 @@ priv fn save_second_explorer(mut b: Backend) -> str
     let _ = call_desktop(mut b, .OpenDocument, doc)?
     let choices = call_desktop(mut b, .CreationChoices, doc)?
     let .Ok(menu) = try std.json.decode<PanelState>(choices) else { fail invalid_entry() }
-    assert menu.rows.len() == 1 && menu.rows[0].op == .WorkspaceOwner
+    assert !menu.rows.is_empty() && menu.rows[0].op == .WorkspaceOwner && menu.rows[0].detail == b.profile.personal
     let created = admin_request(mut b, .CreateWorkspace, arg_value(menu.rows[0].a), "둘째 공간")?
     let second = current_space(b)?
     assert created.switched && second.key != home && primary_key(b) == home

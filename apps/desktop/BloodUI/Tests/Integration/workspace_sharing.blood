@@ -1,0 +1,113 @@
+namespace outline
+
+priv fn space_share_checks()
+        needs { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let api = fixture_account(f, f.token, "author")?
+    let peer = fixture_account(f, uuid(), "partner")?
+    let team = organization_create(api, "기획팀")?
+    let next = organization_create(api, "제작팀")?
+    join_fixture_team(api, peer, team.id)?
+    join_fixture_team(api, peer, next.id)?
+    let profile = account_me(api)?
+    let _ = account_default_workspace(api, profile.personal)?
+    let start = RegistrationGrant { organizationID: .Some(team.id.clone()) }
+    let remote = account_register(api, profile.personal, "봄 전시", uuid(), .Some([start]))?
+    let space = fixture_store(f, remote.name, true)?
+    defer close_package(space)
+    let item = create_entry(space, "document", "참여 작가", .None, [workspace_text("초대")], .None)?
+    fixture_connect(mut space, choose_binding(api, profile, remote)?, true)?
+    fixture_sync(space, api, true)?
+    space.key = 1
+    space.published = true
+    let b = Backend { api: api.clone(), profile: profile.clone(), active: space.key, spaces: [space.clone()], phase: "ready", next_id: fixture_worker() }
+    defer organization_cancel(mut b)
+    let doc = handle_for(mut b, space.key, item.id)
+    b.selected = doc
+    let _ = backend_open_document(mut b, doc, false)?
+    assert account_workspace(peer, remote.id)?.role == .Some("viewer")
+    let linked = organization_spaces(api, team)?
+    assert linked.rows.len() == 3 && linked.rows[1].title == remote.name && linked.rows[1].detail == "멤버 보기"
+    let initial = fixture_panel(mut b, .Sharing, .Idle, .None, "")?
+    let peer_email = account_me(peer)?.email
+    let document = fixture_panel(mut b, .Sharing, .ShareWrite, fixture_command(initial, .ShareWrite)?.a, peer_email)?
+    assert account_workspace(peer, remote.id)?.role == .Some("viewer")
+    assert account_workspaces(peer, "", false)?.len() == 2
+    let reduced = fixture_panel(mut b, .Sharing, .ChangeAccess, fixture_command(document, .ChangeAccess)?.a, peer_email)?
+    assert account_workspaces(peer, "", false)?.len() == 1
+    initial = fixture_panel(mut b, .Sharing, .Unshare, fixture_command(reduced, .Unshare)?.a, peer_email)?
+    assert (try fixture_command(initial, .Unshare)) is .Err(_)
+    let state = fixture_panel(mut b, .Sharing, .WorkspaceAccess, fixture_command(initial, .WorkspaceAccess)?.a, "")?
+    assert fixture_command(state, .InspectGrant)?.title == "기획팀"
+    let add = fixture_panel(mut b, .Sharing, .WorkspaceWrite, fixture_command(state, .WorkspaceWrite)?.a, account_me(peer)?.email)?
+    let commit = fixture_command(add, .CommitGrant)?
+    assert account_workspace(peer, remote.id)?.role == .Some("viewer")
+    let shared = fixture_panel(mut b, .Sharing, .CommitGrant, commit.a, "")?
+    assert account_workspace(peer, remote.id)?.role == .Some("editor")
+    let replacement = fixture_account(f, uuid(), "replacement")?
+    let replacement_email = account_me(replacement)?.email
+    let proposal = replacement_review(mut b, shared, peer_email, replacement_email, .ReplaceWithViewer)?
+    assert account_workspace(peer, remote.id)?.role == .Some("editor")
+    assert account_workspaces(replacement, "", false)?.is_empty()
+    let applied = fixture_panel(mut b, .Sharing, .CommitGrant, fixture_command(proposal, .CommitGrant)?.a, "")?
+    assert account_workspace(peer, remote.id)?.role == .Some("viewer")
+    assert account_workspace(replacement, remote.id)?.role == .Some("viewer")
+    let restore = replacement_review(mut b, applied, replacement_email, peer_email, .ReplaceWithEditor)?
+    shared = fixture_panel(mut b, .Sharing, .CommitGrant, fixture_command(restore, .CommitGrant)?.a, "")?
+    assert account_workspace(peer, remote.id)?.role == .Some("editor")
+    assert account_workspaces(replacement, "", false)?.is_empty()
+    let selected = for row in shared.rows {
+        if row.op == .InspectGrant && row.title == "기획팀" { break row.a.clone() }
+    } else { fail invalid_account() }
+    let edit = fixture_panel(mut b, .Sharing, .InspectGrant, selected, "")?
+    let choices = fixture_panel(mut b, .Sharing, .ChooseGrant, fixture_command(edit, .ChooseGrant)?.a, "")?
+    let review = fixture_command(choices, .ReviewGrant)?
+    assert review.title == "제작팀" && review.detail == "보기"
+    let swap = fixture_panel(mut b, .Sharing, .ReviewGrant, review.a, "")?
+    assert swap.rows[3].detail == "편집 유지"
+    let updated = fixture_panel(mut b, .Sharing, .CommitGrant, fixture_command(swap, .CommitGrant)?.a, "")?
+    let audience = read_space_sharing(api, remote.id)?
+    assert audience.access.len() == 2
+    let found = for entry in audience.access {
+        if entry.organizationID == .Some(next.id.clone()) { break true }
+    } else { false }
+    assert found
+    assert account_workspaces(peer, "", false)?.len() == 1 && account_workspace(peer, remote.id)?.role == .Some("editor")
+    let manage = fixture_panel(mut b, .Sharing, .ChooseManager, fixture_command(updated, .ChooseManager)?.a, "")?
+    let chosen = fixture_panel(mut b, .Sharing, .ReviewManager, fixture_command(manage, .ReviewManager)?.a, "")?
+    let sent = fixture_panel(mut b, .Sharing, .CommitManager, fixture_command(chosen, .CommitManager)?.a, "")?
+    assert fixture_command(sent, .ReviewManager)?.title == "이관 요청 취소…"
+    assert account_workspace(api, remote.id)?.org == profile.personal
+    let offers = OrganizationResult {}
+    management_offers(mut offers, api, profile)?
+    assert offers.actions.len() == 1
+    let .Some(offer) = offers.actions[0].offer else { fail invalid_account() }
+    assert offer.review.teams == 1 && offer.review.people == 1 && !offer.stale
+    send_management(api, remote.id, ManagementInput {
+        action: "accept", organizationID: offer.organizationID.clone(), revision: offer.revision.clone(), preview: offer.review.preview.clone()
+    })?
+    assert account_workspace(api, remote.id)?.org == offer.organizationID
+}
+
+test "space grant confirmation, team replacement and management acceptance preserve a direct editor" {
+    provide { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+              ChannelStorage, DocumentImages, FindText } {
+        if (try space_share_checks()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+priv fn replacement_review(mut b: Backend, state: PanelState, old: str, next: str, op: CommandOp)
+        -> PanelState needs { WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                              ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let target = for row in state.rows {
+        if row.op == .InspectGrant && row.title == old { break row.a.clone() }
+    } else { fail invalid_account() }
+    let actions = fixture_panel(mut b, .Sharing, .InspectGrant, target, "")?
+    let options = fixture_panel(mut b, .Sharing, .ChooseGrant, fixture_command(actions, .ChooseGrant)?.a, "")?
+    let review = fixture_panel(mut b, .Sharing, op, fixture_command(options, op)?.a, next)?
+    assert review.rows[1].title == old && review.rows[2].title == next
+    review
+}

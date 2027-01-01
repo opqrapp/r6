@@ -1,0 +1,49 @@
+namespace outline
+
+priv fn preserve_previous_manager()
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults, WorktreeFixture } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let owner = AccountOrganization { id: uuid(), name: "개인", role: "admin" }
+    let team = AccountOrganization { id: uuid(), name: "제작", role: "admin" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid() }
+    let profile = AccountProfile { user: api.user.clone(), personal: owner.id.clone(), organizations: [owner.clone(), team.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile, phase: "ready", offline: true,
+                      library: load_library(app, api, suite)?, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let old = AccountWorkspace { id: uuid(), name: "봄 전시", org: owner.id.clone(), published: true,
+                                 migrate: false, role: .Some("owner") }
+    window_package(mut b, old, "미전송")?
+    b.available = [old.clone()]
+    rebuild_choices(mut b)?
+    let key = remote_key(b, old.id)?
+    activate_choice(mut b, key)?
+    let original = b.library.copies[0].clone()
+    let before = pending_sync(current_space(b)?.db)?
+    assert before.is_some()
+    let next = old.clone()
+    next.org = team.id.clone()
+    let reply = LibraryReply { profile: .Some(b.profile.clone()), list: [next.clone()], refreshed: true }
+    apply_library_refresh(mut b, reply)?
+    assert b.active == 0 && (try space_index(b, key)).is_err() && !b.library.denied.contains(old.id)
+    let fresh = remote_key(b, old.id)?
+    assert fresh != key && b.spaces[space_index(b, fresh)?].root.is_empty()
+    let saved = load_library(app, api, suite)?
+    assert saved.copies.len() == 1 && saved.copies[0].detached
+    assert !visible_copy(saved, saved.copies[0], b.profile, true)
+    assert read_registration(original)?.1 == before
+    window_package(mut b, next, "인수한 공간")?
+    rebuild_choices(mut b)?
+    let space = b.spaces[space_index(b, fresh)?].clone()
+    assert space.org == team.id && !space.root.is_empty() && space.root != original.path
+    assert read_registration(original)?.1 == before
+}
+
+test "management transfer detaches the old outbox and gives the new organization a fresh copy" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults, WorktreeFixture } {
+        if (try preserve_previous_manager()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

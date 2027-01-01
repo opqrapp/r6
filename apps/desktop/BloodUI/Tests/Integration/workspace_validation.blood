@@ -100,19 +100,20 @@ priv fn check_bound_workspace_actions() needs { Disk, RankEntropy } fails { Issu
         b.available.push(move remote)
     }
     let .Ok(empty) = try std.json.decode<PanelState>(admin_rows(mut b, 0)) else { fail invalid_entry() }
-    assert empty.rows.len() == 2 && empty.rows[0].op == .RefreshWorkspaces && b.admin.actions.is_empty()
-    assert empty.rows[1].title == choose_org_issue().message && empty.rows[1].op == .Idle
-    assert empty.rows[1].a == .None && empty.rows[1].b == .None
+    assert empty.rows[0].op == .RefreshWorkspaces && b.admin.actions.len() == 6
+    assert empty.rows[1].op == .CreateWorkspace && empty.rows[1].a == .None
     for i in 0..b.spaces.len() {
         b.active = b.spaces[i].key
         let .Ok(menu) = try std.json.decode<PanelState>(admin_rows(mut b, 0)) else { fail invalid_entry() }
         let other = b.profile.organizations[1 - i].name.clone()
         let count = 0u64
-        assert b.admin.actions.len() == 4
+        assert b.admin.actions.len() == 6
+        let listed = false
         for row in menu.rows {
-            assert !row.title.contains(other) && !row.detail.contains(other)
+            assert row.title != other
+            if row.title == "$other 공간" { listed = true }
             let text = match row.op {
-                .CreateWorkspace | .RenameWorkspace => "새 이름"
+                .RenameWorkspace => "새 이름"
                 .TrashWorkspace => "아카이브"
                 .RestoreWorkspace => "복원"
                 _ => ""
@@ -127,11 +128,11 @@ priv fn check_bound_workspace_actions() needs { Disk, RankEntropy } fails { Issu
             assert !validate_workspace_action(b, row.op, key, text, 0)
             b.active = b.spaces[i].key
         }
-        assert count == 4
+        assert listed && count == 6
     }
 }
 
-test "workspace management lists and accepts actions only in the window's organization" {
+test "workspace management lists every managed organization but binds each action to the originating window" {
     provide { Disk, RankEntropy } {
         if (try check_bound_workspace_actions()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }

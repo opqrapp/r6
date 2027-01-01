@@ -15,7 +15,7 @@ priv fn check_welcome_selection() needs { SQLite, Disk, RankEntropy, Defaults } 
     defer close_package(space)
     welcome_document(space)?
     let entries = db_explorer_entries(space)?
-    let names: Vec<str> = ["노트", "첫 노트", "닷빔 가이드", "닷빔 소개", "개요 작성하기", "회사에서 시작하기"]
+    let names: Vec<str> = ["노트", "첫 노트", "닷빔 가이드", "닷빔 소개", "개요 작성하기", "함께 작업하기"]
     assert entries.len() == names.len()
     let reversed = Vec.new<WorkspaceEntry>()
     for i in 0..entries.len() { reversed.push(entries[entries.len() - 1 - i].clone()) }
@@ -87,7 +87,7 @@ priv fn check_welcome_creation() needs { SQLite, Disk, RankEntropy } fails { Iss
     defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
     let space = open_package("$root/업무.r6workspace", true, false)?
     defer close_package(space)
-    let sql = r#"CREATE TEMP TRIGGER stop_guide BEFORE INSERT ON entries WHEN NEW.name='회사에서 시작하기'
+    let sql = r#"CREATE TEMP TRIGGER stop_guide BEFORE INSERT ON entries WHEN NEW.name='함께 작업하기'
                  BEGIN SELECT RAISE(ABORT, 'last document'); END"#
     db_exec(space.db, sql)?
     assert (try welcome_document(space)) is .Err(_)

@@ -11,7 +11,7 @@ priv fn check_unchosen(mut b: Backend)
     assert org_unselected(b) && b.phase == "ready" && primary_key(b) != 0
     let first = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert first.activeOrganization == 0 && first.activeSpace == 0 && first.selected == 0
-    assert first.entries.is_empty() && first.spaces.is_empty()
+    assert first.entries.is_empty() && !first.spaces.is_empty()
     assert first.organizationChoices.len() == b.profile.organizations.len()
     assert call_desktop(mut b, .LoadPreferences)?.is_empty() && call_desktop(mut b, .ListPins)? == "[]"
     assert call_desktop(mut b, .SavePreferences, 0, .None, "{}")?.is_empty()
@@ -63,8 +63,8 @@ priv fn expect_restore(app: AppPaths, api: AccountAPI, profile: AccountProfile, 
     }
 }
 
-// Automatic selection is not a confirmed choice. An unbound window must
-// still choose an organization before it can open, create or search.
+// An unbound window can open an accessible workspace directly. A saved
+// startup selection must still be validated against the current profile.
 priv fn check_first_choice(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
     let b = restart_backend(app, api, profile, suite)?
@@ -80,18 +80,22 @@ priv fn check_first_choice(app: AppPaths, api: AccountAPI, profile: AccountProfi
     org_restore(mut b, home)?
     assert org_unselected(b)
     b.profile.personal = ids.personal.clone()
-    assert (try admin_request_offline(mut b, home)) is .Err(_) && b.active == 0
+    assert admin_request_offline(mut b, home)?.switched && b.active == home
+    assert call_desktop(mut b, .BindWindow, 0, .None, "0")? == "0"
     let query = PanelRequest { window: 1, panel: .Workspace, command: .Idle, target: 0, text: "", ranges: [] }
     let .Ok(menu) = try std.json.decode<PanelState>(call_desktop(mut b, .Panel, 0, .None, std.json.encode(query))?) else {
         fail invalid_entry()
     }
     assert menu.rows.len() > 1
-    for row in menu.rows { assert row.op != .OpenWorkspace && row.op != .CreateWorkspace }
+    let offersHome = false
+    for row in menu.rows {
+        assert row.op != .CreateWorkspace
+        if row.op == .OpenWorkspace && row.a == value_arg(home) { offersHome = true }
+    }
+    assert offersHome
     b.offline = false
-    let refused = try window_rows(mut b)
+    assert window_rows(mut b)?.len() == 3
     b.offline = true
-    let .Err(creation) = refused else { fail invalid_entry() }
-    assert creation.message == "조직을 먼저 선택하세요."
     let options = std.json.encode(SearchOptions { term: "문서" })
     assert (try call_desktop(mut b, .StartSearch, 3, .None, options)) is .Err(_)
     assert call_desktop(mut b, .BindWindow, 0, .None, "0")? == "0" && org_unselected(b)
@@ -167,7 +171,7 @@ priv fn enter_past_broken(app: AppPaths, api: AccountAPI, profile: AccountProfil
     assert state.phase == "ready" && !state.writable && state.sync.starts_with(reason) && state.sync.len() > reason.len()
     let listed = read_catalog(call_desktop(mut b, .Catalog)?)?
     assert listed.activeOrganization == ours && listed.activeSpace == 0 && listed.entries.is_empty()
-    assert listed.spaces.len() == 2
+    assert listed.spaces.len() == 3
     let .Some(saved) = org_saved(b) else { fail invalid_entry() }
     assert saved.organization == ids.team && saved.workspace == ids.plan
     // A session denial still propagates to the login handler instead of appearing as a broken file.
@@ -192,7 +196,7 @@ priv fn enter_past_broken(app: AppPaths, api: AccountAPI, profile: AccountProfil
         let returning = window_choice(mut b, 1, ours, 0)?
         assert returning.switched && b.active == 0 && org_bound(b) == ids.team
         let team = read_catalog(call_desktop(mut b, .Catalog)?)?
-        assert team.activeSpace == 0 && team.spaces.len() == 2 && team.entries.is_empty()
+        assert team.activeSpace == 0 && team.spaces.len() == 3 && team.entries.is_empty()
         assert call_desktop(mut b, .BindWindow, ours, .None, "0")? == "0"
         assert call_desktop(mut b, .BindWindow, mine, .Value(home), "0")? == "1"
         assert !b.sync.status.contains("사본")
