@@ -1,0 +1,25 @@
+namespace outline
+
+// Resolve the pin in the destination before changing the window's binding.
+// An existing buffer can contain a different set of row numbers from a fresh read.
+priv fn prepare_pin_jump(mut b: Backend, space: Workspace, query: PanelRequest)
+    -> PanelState needs { Disk, SQLite, Defaults } fails { Issue } {
+    if space.key != query.target || !is_pin_open(query.command) { fail invalid_entry() }
+    let key = find_number(query.text)?
+    let (owner, uuid) = resolve_space_pin(mut b, space, key, query.command == .OpenBranchPin)?
+    let item = backend_entry(b, space, owner)?
+    if !b.documents.contains(owner) {
+        let _ = backend_open_document(mut b, owner, false, uuid.is_empty(), true)?
+    }
+    let .Some(doc) = b.documents.get_view(owner) else { fail invalid_entry() }
+    if item.revision != doc.revision { fail revision_conflict() }
+    let line = 0u64
+    if !uuid.is_empty() {
+        for pair in doc.ids.entries() {
+            if pair.1 == uuid { line = pair.0; break }
+        }
+        if line == 0 && doc.window.is_some() { fail outside_section() }
+        if line == 0 { fail revision_conflict() }
+    }
+    PanelState { switched: true, pinJump: true, jump: owner, line }
+}

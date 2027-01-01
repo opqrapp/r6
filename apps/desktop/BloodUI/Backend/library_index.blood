@@ -20,6 +20,16 @@ priv struct WorkspaceCopy {
     isRecovery: Option<bool> = .None
     @std.Json(omit_empty)
     access: Option<CollaborationAccess> = .None
+    // A locator for offline search deduplication, never an access grant.
+    @std.Json(omit_empty)
+    documentKey: Option<str> = .None
+}
+
+priv fn shared_copy_locator(remote: AccountWorkspace) -> Option<str> {
+    let id = remote.document?
+    let key = document_locator(remote, id)?
+    if !is_uuid(id) || !publication_digest(key) { return .None }
+    .Some(move key)
 }
 
 priv struct Library {

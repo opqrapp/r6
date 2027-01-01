@@ -1,0 +1,157 @@
+namespace outline
+
+priv fn pin_change(b: Backend, space: Workspace, saved: SavedPins, scope: str)
+    -> PinChange needs { Defaults } {
+    let change = PinChange { stored: [], favorites: [], documents: [], source: "", target: "" }
+    if saved.spaces.lookup(scope) is .Some(stored) {
+        change.stored = move stored
+    } else if !space.id.is_empty() {
+        change.stored = stored_strings(setting_read(b.suite, "r6.pins.${space.id}"))
+        if setting_read(b.suite, "r6.blood.pinMigration.${space.id}") != "true" {
+            let settings = settings_map(setting_read(b.suite, "r6.blood.desktop.${space.id}"))
+            change.favorites = stored_strings((settings.lookup("favorites") ?? .Null).encode())
+        }
+    }
+    change
+}
+
+priv fn update_pin_order(mut saved: SavedPins, scope: str, selection: PinSelection) {
+    let previous = saved.spaces.lookup(scope) ?? []
+    if previous == selection.stored && saved.spaces.contains(scope) { return }
+    let retained = Set.new<str>()
+    for key in selection.stored { let _ = retained.insert(key.clone()) }
+    let existing = Set.new<str>()
+    for key in previous {
+        if retained.contains(key) { let _ = existing.insert(key.clone()); continue }
+        let retired = "$scope:$key"
+        let _ = saved.remoteNames.remove(retired)
+        for i in 0..saved.order.len() {
+            if saved.order[i] != retired { continue }
+            let removed = try saved.order.remove(i)
+            assert removed.is_ok()
+            break
+        }
+    }
+    for key in selection.stored {
+        if !existing.contains(key) { saved.order.push("$scope:$key") }
+    }
+    saved.spaces.insert(scope.clone(), selection.stored.clone())
+}
+
+priv fn checked_pin_change(space: Workspace, index: Map<str, WorkspaceEntry>, move change: PinChange,
+                           op: StoreOp, snapshot: Option<WorkspaceEntry>) -> PinSelection fails { Issue } {
+    for id in change.favorites {
+        if index.get_view(id) is .Some(item) && item.kind == "document" { change.documents.push(id.clone()) }
+    }
+    if op == .ToggleFavorite {
+        let .Some(item) = index.get_view(change.source) else { fail invalid_entry() }
+        if item.kind != "document" || (!space.grant.is_empty() && (item.personal || item.id != space.grant)) { fail invalid_entry() }
+        if snapshot is .Some(old) && !matches_preview(old, item) { fail revision_conflict() }
+    }
+    let .Some(selection) = edited_pins(change, op) else { fail invalid_entry() }
+    selection
+}
+
+priv fn local_pin_selection(space: Workspace, index: Map<str, WorkspaceEntry>, move change: PinChange,
+                            op: StoreOp, snapshot: Option<WorkspaceEntry>)
+    -> (PinSelection, PinCatalog) needs { SQLite } fails { Issue } {
+    let selection = checked_pin_change(space, index, move change, op, snapshot)?
+    let catalog = pin_catalog(space, index, selection.pins)?
+    (selection, catalog)
+}
+
+// Closed copies are read without changing the active workspace or retaining leases.
+priv fn collect_local_pins(mut b: Backend, space: Workspace, move change: PinChange, op: StoreOp,
+                          snapshot: Option<WorkspaceEntry>)
+    -> (PinSelection, PinCatalog) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if space.db != 0 {
+        fresh_catalog_index(mut b, space)?
+        let .Some(cache) = b.catalogs.get_view(space.key) else { fail invalid_entry() }
+        return local_pin_selection(space, cache.index, move change, op, snapshot)?
+    }
+    let reader = preview_reader(space, b.api)?
+    defer close_package(reader)
+    defer db_rollback(reader.db)
+    if space.grant.is_empty() { attach_personal(mut reader, false, true)? }
+    let index = workspace_index(db_explorer_entries(reader)?)
+    local_pin_selection(reader, index, move change, op, snapshot)?
+}
+
+// A remote-only workspace has no package ID yet. Keep just the clicked label
+// until the first download makes the live entry and its path available.
+priv fn collect_remote_pins(space: Workspace, move change: PinChange, op: StoreOp,
+                            scope: str, mut saved: SavedPins)
+    -> PinCatalog fails { Issue } {
+    if op != .ListPins && op != .RemovePin { fail invalid_entry() }
+    let .Some(selection) = edited_pins(change, op) else { fail invalid_entry() }
+    update_pin_order(mut saved, scope, selection)
+    let entries = Map.new<str, PinEntry>()
+    for pin in selection.pins {
+        if pin.branch || (!space.grant.is_empty() && pin.id != space.grant) { continue }
+        let .Some(name) = saved.remoteNames.lookup("$scope:${pin_key(pin)}") else { continue }
+        entries.insert(pin.id.clone(), PinEntry { name, parent: .None, document: true })
+    }
+    PinCatalog { entries, headers: Map.new<str, PinHeader>(), pins: selection.pins.clone() }
+}
+
+priv fn collect_space_pins(mut b: Backend, space: Workspace, op: StoreOp, document: u64, row: u64, window: u64,
+                          mut saved: SavedPins, mut rows: Map<str, PanelRow>)
+    needs { Disk, SQLite, Defaults, RankEntropy } fails { Issue } {
+    let scope = pin_scope(space)
+    let change = pin_change(b, space, saved, scope)
+    if op == .ListPins && change.stored.is_empty() && change.favorites.is_empty() { return }
+    let source = pin_access(b, space)?
+    let snapshot: Option<WorkspaceEntry> = .None
+    if op == .ToggleFavorite && space.key != b.active {
+        snapshot = .Some(preview_snapshot(b, space.key, window, row)?)
+    }
+    if op == .ToggleBranchPin { change.source = branch_key(b, space, document, row)? }
+    else { change.source = uuid_for(b, row) }
+    if space.root.is_empty() {
+        let catalog = collect_remote_pins(space, move change, op, scope, mut saved)?
+        pin_rows(mut b, space, catalog, source, scope, mut rows)
+        return
+    }
+    let (selection, catalog) = collect_local_pins(mut b, space, move change, op, snapshot)?
+    update_pin_order(mut saved, scope, selection)
+    for key in selection.stored { let _ = saved.remoteNames.remove("$scope:$key") }
+    pin_rows(mut b, space, catalog, source, scope, mut rows)
+}
+
+priv fn backend_pins(mut b: Backend, op: StoreOp, document: u64, row: u64, window: u64 = 0)
+    -> str needs { Disk, SQLite, Defaults, RankEntropy } fails { Issue } {
+    if op == .OpenBranchPin {
+        let active = current_space(b)?
+        let (target, source) = resolve_space_pin(mut b, active, row, true)?
+        let _ = backend_open_document(mut b, target, false)?
+        let .Some(doc) = b.documents.get_view(target) else { fail revision_conflict() }
+        for pair in doc.ids.entries() { if pair.1 == source { return "[$target,${pair.0}]" } }
+        if doc.window.is_some() { fail outside_section() }
+        fail revision_conflict()
+    }
+    let saved = read_saved_pins(b)?
+    let previous = std.json.encode(saved)
+    let rows = Map.new<str, PanelRow>()
+    let target = if op == .ToggleBranchPin { b.active } else { space_for(b, row) }
+    let editing = op != .ListPins && op != .MovePin
+    if editing && target == 0 { fail invalid_entry() }
+    if editing { let _ = space_index(b, target)? }
+    for i in 0..b.spaces.len() {
+        let space = b.spaces[i].clone()
+        if editing && target == space.key {
+            collect_space_pins(mut b, space, op, document, row, window, mut saved, mut rows)?
+        } else {
+            // One unavailable or revoked package must not hide other workspaces.
+            if (try collect_space_pins(mut b, space, .ListPins, 0, 0, window, mut saved, mut rows)) is .Err(_) {
+                continue
+            }
+        }
+    }
+    if op == .MovePin { move_visible_pin(mut saved.order, rows, row, document)? }
+    let output = Vec.new<PanelRow>()
+    for key in saved.order {
+        if rows.remove(key) is .Some(item) { output.push(move item) }
+    }
+    if previous != std.json.encode(saved) { write_saved_pins(b, saved)? }
+    std.json.encode(output)
+}

@@ -110,3 +110,62 @@ test "legacy account checks preserve unclaimed edits and reject the wrong owner 
         if (try exercise_legacy_account()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }
+
+priv fn offline_alias_matches(b: Backend, parent: AccountWorkspace, alias: AccountWorkspace) -> bool
+    needs { Disk, SQLite, Defaults } fails { Issue } {
+    assert b.available.is_empty()
+    let batch = FindBatch { options: SearchOptions { term: "기본" }, home: "", selected: "" }
+    for space in b.spaces {
+        batch.reads.push(FindRead { source: authorized_find_source(b, space, false)? })
+    }
+    configure_local_aliases(mut batch, b)
+    let doc = FindDocument { workspace: parent.id.clone(), id: alias.document.clone() ?? "", title: "기본", path: "" }
+    let .Some(key) = find_alias_key(batch.aliases, doc) else { return false }
+    doc.workspace = alias.id.clone()
+    find_alias_key(batch.aliases, doc) == .Some(key)
+}
+
+priv fn exercise_offline_aliases() needs { Disk, SQLite, RankEntropy, Defaults, WorktreeFixture, Workers } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let suite = "r6.tests.${uuid()}"
+    defer { WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    let app = AppPaths { support: root.clone(), bundle: channel_bundle_id(CHANNEL_DEV) }
+    let org = AccountOrganization { id: uuid(), name: "팀", role: "guest" }
+    let api = AccountAPI { server: "https://example.invalid", user: uuid(), local: false }
+    let profile = AccountProfile { user: api.user.clone(), organizations: [org.clone()] }
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile, library: load_library(app, api, suite)?,
+                      phase: "ready", offline: true }
+    defer release_spaces(mut b)
+    let parent = AccountWorkspace { id: uuid(), name: "팀", org: org.id.clone(), published: true,
+                                    migrate: false, role: .Some("viewer") }
+    let id = uuid()
+    let alias = AccountWorkspace { id: uuid(), name: "공유", org: org.id.clone(), published: true, migrate: false,
+                                   role: .Some("editor"), document: .Some(id.clone()), document_key: document_locator(parent, id) }
+    let _ = indexed_package(mut b, parent, false)?
+    let legacy = indexed_package(mut b, alias, false)?
+    b.library = load_library(app, api, suite)?
+    rebuild_choices(mut b)?
+    assert b.spaces.len() == 2 && offline_alias_matches(b, parent, alias)?
+    b.offline = false
+    assert offline_alias_matches(b, parent, alias)?
+    legacy.documentKey = .None
+    remember_copy(mut b.library, legacy)?
+    b.library = load_library(app, api, suite)?
+    assert !offline_alias_matches(b, parent, alias)?
+    cache_remote(mut b, alias)?
+    b.available.clear()
+    b.offline = true
+    b.library = load_library(app, api, suite)?
+    rebuild_choices(mut b)?
+    assert offline_alias_matches(b, parent, alias)?
+    let _ = b.library.denied.insert(alias.id.clone())
+    rebuild_choices(mut b)?
+    assert b.spaces.len() == 1 && !offline_alias_matches(b, parent, alias)?
+}
+
+test "offline search restores verified document aliases only for visible copies after restart" {
+    provide { Disk, SQLite, RankEntropy, Defaults, WorktreeFixture, Workers } {
+        if (try exercise_offline_aliases()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

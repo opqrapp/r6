@@ -7,6 +7,7 @@ priv struct PreviewRead {
     job: u64
     space: u64
     revision: u64
+    pin: Option<RemotePin> = .None
     snapshot: u64 = 0
     verify_after_switch: bool = false
     metadata_only: bool = false
@@ -22,7 +23,7 @@ priv fn preview_download(api: AccountAPI, profile: AccountProfile, remote: Accou
     let binding = choose_binding(api, profile, remote)?
     let result = try sync_read(api, binding, "entries", 33554432)
     if result is .Err(error) {
-        if error.code == 404 { fail Issue { message: "메뉴에서 워크스페이스를 먼저 여세요." } }
+        if error.code == 404 { fail Issue { message: "공간 목록을 읽지 못했습니다. 새로고침 후 다시 시도하세요." } }
         fail error.clone()
     }
     let .Ok(bytes) = result else { fail invalid_account() }
@@ -61,6 +62,7 @@ priv fn preview_local(space: Workspace, api: AccountAPI) -> Vec<WorkspaceEntry>
 
 priv fn reset_backend_previews(mut b: Backend) needs { Workers, SQLite, Disk } {
     for page in b.previews.values_view() { if page.job != 0 { worker_cancel(page.job) } }
+    b.pin_checks.clear()
     b.previews = Map.new<str, PreviewRead>()
     release_unused_previews(mut b)
 }
@@ -81,6 +83,14 @@ priv fn finish_preview_read(mut b: Backend, space: Workspace, mut job: PreviewRe
     job.result = .Some(SpacePreview { snapshotID: issue_id(mut b), entries: result, recheck })
 }
 
+priv fn verify_preview_choice(space: Workspace, reply: LibraryReply) fails { Issue } {
+    let .Some(remote) = reply.choice else { fail invalid_entry() }
+    if remote.org != space.org || remote.id != space.remote || (remote.document.clone() ?? "") != space.grant ||
+       (remote.role.clone() ?? "") != space.role || remote.deleted == .Some(true) {
+        fail revision_conflict()
+    }
+}
+
 priv fn accept_preview_reply(mut b: Backend, space: Workspace, mut job: PreviewRead, reply: LibraryReply, hint: str = "")
     needs { Workers, SQLite, Disk, RankEntropy, Defaults, AuthHost } fails { Issue } {
     let recheck = space.root.is_empty()
@@ -91,11 +101,8 @@ priv fn accept_preview_reply(mut b: Backend, space: Workspace, mut job: PreviewR
         }
         recheck = true
     } else {
-        let .Some(remote) = reply.choice else { fail invalid_entry() }
-        if remote.org != space.org || remote.id != space.remote || (remote.document.clone() ?? "") != space.grant ||
-           (remote.role.clone() ?? "") != space.role || remote.deleted == .Some(true) {
-            fail revision_conflict()
-        }
+        verify_preview_choice(space, reply)?
+        if space.root.is_empty() { refresh_remote_pins(mut b, space, job.job, reply.preview)? }
         if !space.root.is_empty() { recheck = !sync_verified_preview(mut b, space)? }
     }
     if job.metadata_only && b.spaces[space_index(b, space.key)?].db == 0 {
@@ -176,8 +183,8 @@ priv fn sidebar_preview(mut b: Backend, op: StoreOp, key: u64, window: u64, hint
             job.job = start_library_worker(mut b, task)?
         }
     } else if library_reply(job.job)? is .Some(reply) {
-        job.job = 0
         accept_preview_reply(mut b, space, mut job, reply, hint)?
+        job.job = 0
     }
     let data = if (job.job == 0 || op == .StartSpacePreview) && job.result is .Some(result) {
         if job.job == 0 { std.json.encode(result) }

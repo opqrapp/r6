@@ -74,6 +74,7 @@ priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply, keep_local: b
             }
             copies[i].name = current.name.clone()
             copies[i].access = workspace_access(current)
+            copies[i].documentKey = shared_copy_locator(current)
             if copies[i].access != b.library.copies[i].access { let _ = affected.insert(current.org.clone()) }
         } else if copies[i].published || removed.contains(id) || b.library.pending_roles.contains(copies[i].organizationID) ||
                   (copies[i].access is .Some(access) && access.role != "owner") ||

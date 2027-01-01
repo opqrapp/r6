@@ -17,7 +17,7 @@ priv fn admin_pending(mut b: Backend, task: LibraryTask) -> str needs { Workers 
     // A switch can span several workers, including a download or registration.
     if b.admin.query is .Some(query) && query.panel == .Workspace {
         match query.command {
-            .PreviewItem | .OpenWorkspace | .ActivateSpace | .CreateWorkspace => {
+            .PreviewItem | .OpenWorkspace | .OpenPin | .OpenBranchPin | .ActivateSpace | .CreateWorkspace => {
                 Workers.notify_workspace(b.admin.worker, query.window, b.admin.document)
             }
             _ => {}
@@ -71,7 +71,9 @@ priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> st
         return org_chosen(mut b, query, 0, copy_conflict_notice())?
     }
     let .Ok(next) = opened else { fail invalid_entry() }
-    let result = if query.command == .PreviewItem || query.command == .ActivateSpace {
+    let result = if is_pin_open(query.command) {
+        prepare_pin_jump(mut b, next, query)?
+    } else if query.command == .PreviewItem || query.command == .ActivateSpace {
         index_preview_target(mut b, next, query.window)?
         resolve_preview(b, query, next)?
     } else { PanelState { switched: true } }
@@ -79,6 +81,7 @@ priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> st
     activate_choice(mut b, key)?
     // An op 753 window ends its search (op 52) once it installed the choice. One
     // that fails to open there binds back and still opens its results with ⌘G.
+    if result.pinJump { b.selected = result.jump }
     if query.command != .SwitchOrganization { cancel_search(mut b, query.window, .KeepCatalog) }
     std.json.encode(result)
 }
@@ -103,7 +106,7 @@ priv fn begin_admin(mut b: Backend, document: u64, query: PanelRequest) -> str
         task.action = "recover"
         task.id = current_space(b)?.remote
         task.path = recovery_path(b, query.text)?
-    } else if op == .OpenWorkspace || op == .PreviewItem || op == .ActivateSpace || op == .FollowLink || op == .SwitchOrganization {
+    } else if is_pin_open(op) || op == .OpenWorkspace || op == .PreviewItem || op == .ActivateSpace || op == .FollowLink || op == .SwitchOrganization {
         let key = query.target
         if op == .FollowLink {
             key = requested_copy_key(mut b, query.text)?
