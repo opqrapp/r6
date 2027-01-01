@@ -14,13 +14,18 @@ typedef struct {
     double x, y;
 } HGEvent;
 
+static inline BOOL organizationInput(HGAction field) {
+    return field == HGNewOrganization || field == HGInviteEmail || field == HGInviteMessage ||
+           field == HGRenameOrganization || field == HGDeleteOrganization || field == HGLeaveOrganization;
+}
+
 static inline BOOL panelConsumesCompositionKey(HGAction field) {
     return field == HGFilterShortcuts || field == HGTrashFilter || field == HGTrashWord ||
-           field == HGTrashName || field == HGTrashParent || field == HGSwitchServer;
+           field == HGTrashName || field == HGTrashParent || field == HGSwitchServer || organizationInput(field);
 }
 
 static inline BOOL fieldIgnoresRepeatedEnter(HGAction field, BOOL enter, BOOL repeat) {
-    return enter && repeat && (field == HGSwitchServer || field == HGReplaceInDocument);
+    return enter && repeat && (field == HGSwitchServer || field == HGReplaceInDocument || organizationInput(field));
 }
 
 @interface HGInputView : NSView <NSTextInputClient>

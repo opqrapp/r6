@@ -5,6 +5,14 @@ priv struct PublicationContext { name: str, location: str, active: bool }
 
 @derive(std.Json)
 priv struct PanelState {
+    @std.Json(omit_empty)
+    organizationChanged: str = ""
+    @std.Json(omit_empty)
+    organizationError: str = ""
+    @std.Json(omit_empty)
+    wizardRejected: str = ""
+    organizationUncertain: bool = false
+    delivery: Option<WizardRecipient> = .None
     creationGroups: Vec<CreationGroup> = []
     localCreation: bool = false
     publication: Option<PublicationContext> = .None
@@ -31,6 +39,16 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     let tree = std.mem.replace(mut app.tree_request, false)
     app.panel_pending = false
     app.switching = false
+    let directory = app.requested_panel == .Some(.Organizations)
+    if directory && app.shell.orgTree.wizard.busy {
+        app.panel_owner = app.window
+        return wizard_reply(mut app, ok, data)
+    }
+    let writing_org = directory && app.shell.orgTree.pending
+    if !ok && writing_org {
+        organization_input_error(mut app.shell, data)
+        return false
+    }
     let creating = app.shell.field == .CreateWorkspace && app.requested_panel == .Some(.Workspace)
     if !ok && creating {
         app.shell.workspace_form.pending = false
@@ -47,7 +65,10 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
         cache_tools(mut app.shell)
         return false
     }
-    let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
+    let .Ok(result) = try std.json.decode<PanelState>(data) else {
+        if writing_org { organization_input_error(mut app.shell, "조직 목록을 다시 읽어 주세요.") }
+        return false
+    }
     if app.requested_panel == .Some(.Publishing) && result.publication is .Some(context) {
         let selection = publication_selection(app.shell)
         app.shell.web_panel = .Some(PublicationView { selection, context: context.clone() })
@@ -56,6 +77,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     app.panel_pending = result.pending
     app.switching = switching && result.pending
     app.panel_owner = app.window
+    if writing_org { return receive_organization_write(mut app, result) }
     if tree && !result.switched {
         if result.pending { app.tree_request = true; return true }
         app.space_intent = .Idle
@@ -129,6 +151,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     }
     app.shell.rows = move result.rows
     cache_tools(mut app.shell)
+    if directory && !result.pending { install_directory(mut app) }
     app.shell.offset = 0
     if !result.pending { present_transfer_sheet(mut app.shell) }
     true
@@ -226,7 +249,7 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
             content: op == .Publish || op == .PublicationPassword
         })
     }
-    app.switching = app.panel_pending && (opening || review || is_workspace_admin_op(op))
+    app.switching = app.panel_pending && (opening || review || is_workspace_admin_op(op) || app.shell.orgTree.pending)
     status
 }
 
@@ -268,6 +291,9 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
     if app.panel_space_share != 0 { return receive_space_share(mut app, ok, data) }
     if ok { apply_panel_access(mut app, side, data) }
     let moved = document != app.shell.catalog.selected
+    if side == .Organizations && app.shell.orgTree.wizard.busy {
+        return update_panel(mut app, ok, data)
+    }
     if app.switching || (!moved && app.requested_panel == panel_kind(app.shell.sidebar)) { return update_panel(mut app, ok, data) }
     app.panel_pending = false
     if !ok { app.shell.message = data.clone(); return true }
@@ -304,6 +330,16 @@ priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, t
     shell.field = op
     shell.target = target
     shell.prompt = title.clone()
+    if op == .ResendInvite || op == .RevokeInvite || op == .DeleteAgent {
+        for row in shell.rows {
+            if row.op != op || row.a != value_arg(target) { continue }
+            if row.organization is .Some(node) {
+                let impact = if op == .DeleteAgent { " · 호출 중단, 기존 답글 유지" } else { "" }
+                shell.prompt = "${node.name} · ${row.title}$impact · $title"
+            }
+            break
+        }
+    }
     if op == .ChangeAccess || op == .Unshare || op == .RemoveMember || op == .BlockMember || op == .ChangeMemberRole {
         for row in shell.rows {
             if row.op != op || row.a != value_arg(target) { continue }
@@ -322,7 +358,6 @@ priv fn prompt_title(op: CommandOp) -> str {
         .AddComment => "댓글 쓰기"
         .Reply => "답글 쓰기"
         .ShareRead => "이 문서를 읽을 수 있도록 공유할 계정의 이메일"
-        .NewOrganization => "새 조직 이름"
         .InviteEmail => "조직에 초대할 계정의 이메일"
         .NewPage => "새 페이지 제목"
         .MoveDocument => "이동할 컬렉션 이름 · 빈칸이면 최상위"

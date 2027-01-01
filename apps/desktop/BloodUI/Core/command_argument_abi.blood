@@ -10,6 +10,36 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             _ => .Invalid(raw)
         }
         .Poll => optional_flag(raw, .ClassicScroll)
+        .Wizard => match raw {
+            1 => .Wizard(.Name)
+            2 => .Wizard(.Email)
+            3 => .Wizard(.Message)
+            4 => .Wizard(.Next)
+            5 => .Wizard(.Previous)
+            6 => .Wizard(.Add)
+            7 => .Wizard(.Remove)
+            8 => .Wizard(.Create)
+            9 => .Wizard(.Stop)
+            10 => .Wizard(.Retry)
+            11 => .Wizard(.Confirm)
+            12 => .Wizard(.CancelRetry)
+            13 => .Wizard(.Done)
+            14 => .Wizard(.Cancel)
+            15 => .Wizard(.Resume)
+            16 => .Wizard(.Up)
+            17 => .Wizard(.Down)
+            18 => .Wizard(.CopyUnsent)
+            19 => .Wizard(.Review)
+            _ => .Invalid(raw)
+        }
+        .WizardInvite => if raw == 0 { .None } else { .Invalid(raw) }
+        .OrganizationFilter => match raw {
+            0 => .OrgFilter(.All)
+            1 => .OrgFilter(.Admin)
+            2 => .OrgFilter(.Member)
+            3 => .OrgFilter(.Guest)
+            _ => .Invalid(raw)
+        }
         .Refresh => optional_flag(raw, .Spaces)
         .Newline => match raw {
             0 => .None

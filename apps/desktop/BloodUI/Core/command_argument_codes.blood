@@ -6,6 +6,27 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .Value(value) => value
         .Invalid(raw) => raw
         .Field(op) => command_code(op)
+        .Wizard(action) => match action {
+            .Name => 1
+            .Email => 2
+            .Message => 3
+            .Next => 4
+            .Previous => 5
+            .Add => 6
+            .Remove => 7
+            .Create => 8
+            .Stop => 9
+            .Retry => 10
+            .Confirm => 11
+            .CancelRetry => 12
+            .Done => 13
+            .Cancel => 14
+            .Resume => 15
+            .Up => 16
+            .Down => 17
+            .CopyUnsent => 18
+            .Review => 19
+        }
         .MoveCaret => 0
         .ExtendSelection => 1
         .SetAnchor => 2
@@ -193,5 +214,16 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .RecentSearch => 0
         .PinnedSearch => 1
         .ChildMenu => 1
+        .OrgFilter(filter) => match filter {
+            .All => 0
+            .Admin => 1
+            .Member => 2
+            .Guest => 3
+        }
+        .OrgMembers => 1
+        .OrgAgents => 2
+        .OrgSpaces => 3
+        .OrgInvitations => 4
+        .OrgTransfers => 5
     }
 }

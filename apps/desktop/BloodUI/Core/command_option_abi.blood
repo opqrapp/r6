@@ -4,7 +4,17 @@ priv fn command_option(op: CommandOp, raw: u64) -> CommandArg {
     match op {
         .ControlKey => optional_flag(raw, .ReleaseFocus)
         .Poll => optional_flag(raw, .PointerActive)
+        .OrganizationToggle => match raw {
+            0 => .None
+            1 => .OrgMembers
+            2 => .OrgAgents
+            3 => .OrgSpaces
+            4 => .OrgInvitations
+            5 => .OrgTransfers
+            _ => .Invalid(raw)
+        }
         .Search => optional_flag(raw, .KeepSearchScope)
+        .OrganizationFilter | .OrganizationMore | .OrganizationResume | .OrganizationConfirm | .RenameOrganization | .WizardInvite |
         .NavigateBack | .NavigateForward |
         .Updates | .OrganizationMenu | .ChooseOrganization | .SwitchOrganization |
         .Find | .FindNext | .ReplaceInDocument | .ToggleDocumentReplace | .FocusDocumentFind |
