@@ -5,6 +5,7 @@ priv enum OrganizationFilter { All, Admin, Member, Guest }
 
 // Directory actions expire at refresh. Keep view state by organization UUID only.
 priv struct OrganizationTree {
+    revoke: RevokeState = RevokeState {}
     notice: str = ""
     noticeTime: u64 = 0
     noticeNeutral: bool = false

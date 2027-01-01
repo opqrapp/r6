@@ -173,6 +173,7 @@ priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
                 if row.directoryMenu is .Some(menu) {
                     if menu.count == 0 || menu.count > s.organizations.len() - i { continue }
                     next = i + menu.count
+                    if s.orgTree.revoke.cancelled && s.orgTree.revoke.stage == .Reading && invite_feedback(s, row) { continue }
                     if !directory_account_matches(s, node) { continue }
                     if node.role != .Admin && !member_copy_only(node, row, menu) { continue }
                     let kind = if menu.viewer && menu.email.is_empty() { DirectoryLineKind.Info } else { DirectoryLineKind.Subject }

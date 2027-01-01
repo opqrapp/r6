@@ -5,7 +5,6 @@ priv fn organization_prompt(op: CommandOp) -> str {
         .AcceptInvite => "이 조직의 초대를 수락하려면 ‘참여’를 입력하세요"
         .RejectInvite => "초대를 거절하려면 ‘거절’을 입력하세요"
         .ResendInvite => "초대 메일을 다시 보내려면 ‘재전송’을 입력하세요"
-        .RevokeInvite => "보낸 초대를 취소하려면 ‘취소’를 입력하세요"
         .AcceptManagement => "공유와 보관을 맡으려면 ‘인수’를 입력하세요"
         .DeclineManagement => "이관을 거절하려면 ‘거절’을 입력하세요"
         .ChangeMemberRole => "역할을 변경할 계정의 이메일"

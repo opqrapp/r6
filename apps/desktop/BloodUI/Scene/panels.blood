@@ -46,6 +46,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     app.panel_pending = false
     app.switching = false
     let directory = app.requested_panel == .Some(.Organizations)
+    if directory && awaiting_revocation(app.shell) { return receive_revoke(mut app, ok, data) }
     if directory && app.shell.orgTree.wizard.busy {
         app.panel_owner = app.window
         return wizard_reply(mut app, ok, data)
@@ -169,14 +170,17 @@ priv fn refresh_target(s: Shell, source: CommandArg) -> CommandArg {
     source
 }
 
-priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, from_tree: bool = false) -> bool needs { Store } {
+priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, from_tree: bool = false,
+                     destination: Option<PanelKind> = .None) -> bool needs { Store } {
     // One service request at a time. A failed reply would clear the switch's poll.
     if app.relocation.is_some() {
         app.shell.message = "다른 창에서 조직을 바꾸는 중입니다. 잠시 후 다시 시도하세요."
         return false
     }
-    let requested: Option<PanelKind> = if from_tree || op == .CreateWorkspace { .Some(.Workspace) } else { panel_kind(app.shell.sidebar) }
+    let requested: Option<PanelKind> = if from_tree || op == .CreateWorkspace { .Some(.Workspace) }
+                    else if destination.is_some() { destination } else { panel_kind(app.shell.sidebar) }
     let .Some(side) = requested else { return false }
+    if side == .Organizations && op != .Idle && stale_invite_directory(app.shell) { return false }
     if side == .Sharing && op == .Idle && app.shell.catalog.selected == 0 {
         offer_reread(mut app.shell)
         return true
@@ -197,7 +201,7 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
         let asked = app.panel_owner == app.window && app.panel_document == app.shell.catalog.selected &&
                     app.requested_panel == requested
         // A read for another window, document or panel keeps no rows it did not ask for.
-        if op == .Idle && !asked { offer_reread(mut app.shell) }
+        if op == .Idle && !asked && !keep_revoke_directory(mut app, side) { offer_reread(mut app.shell) }
         if op != .Idle { app.shell.message = "진행 중인 요청을 먼저 완료해 주세요." }
         return false
     }
@@ -304,7 +308,7 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
     if app.panel_space_share != 0 { return receive_space_share(mut app, ok, data) }
     if ok { apply_panel_access(mut app, side, data) }
     let moved = document != app.shell.catalog.selected
-    if side == .Organizations && app.shell.orgTree.wizard.busy {
+    if side == .Organizations && (app.shell.orgTree.wizard.busy || awaiting_revocation(app.shell)) {
         return update_panel(mut app, ok, data)
     }
     if app.switching || (!moved && app.requested_panel == panel_kind(app.shell.sidebar)) { return update_panel(mut app, ok, data) }
@@ -344,7 +348,7 @@ priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, t
     shell.target = target
     shell.prompt = title.clone()
     if invitation_field(op) { start_invitation_prompt(mut shell, op, target, title) }
-    if op == .ResendInvite || op == .RevokeInvite || op == .DeleteAgent {
+    if op == .ResendInvite || op == .DeleteAgent {
         for row in shell.rows {
             if row.op != op || row.a != value_arg(target) { continue }
             if row.organization is .Some(node) {

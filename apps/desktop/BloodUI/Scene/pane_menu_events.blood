@@ -123,6 +123,9 @@ priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: 
         return true
     }
     if row.op == .Idle { return false }
+    if row.op == .RevokeInvite && app.shell.menu.mode == .OrganizationMore {
+        return open_revoke_confirmation(mut app, index, row.a)
+    }
     if app.shell.menu.command.is_some() { return apply_menu_command(mut app, row) }
     if app.shell.menu.source is .Some((source, tab)) && source != app.shell.active {
         if row.op == .SplitPane || row.op == .ZoomPane { row.b = value_arg(source) }

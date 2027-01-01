@@ -84,6 +84,7 @@ priv fn measure_directory_row(mut row: PanelRow, width: f64) needs { GlyphMeasur
 }
 
 priv fn directory_subject(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: Box) {
+    if invite_feedback_row(mut f, s, line, r) { return }
     let row: view PanelRow = s.organizations[line.index]
     let .Some(node) = row.organization else { return }
     let menu = line.kind == .Subject

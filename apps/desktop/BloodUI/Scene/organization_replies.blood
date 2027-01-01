@@ -36,6 +36,7 @@ priv fn receive_organization_write(mut app: Editor, reply: PanelState) -> bool n
 }
 
 priv fn install_directory(mut app: Editor) {
+    app.shell.orgTree.revoke = RevokeState {}
     if app.shell.menu.mode == .OrganizationMore { close_pane_menu(mut app.shell) }
     let target = app.shell.orgTree.reveal.clone()
     let mutating = !target.is_empty()

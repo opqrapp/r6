@@ -104,7 +104,7 @@ priv fn restore_navigation(mut app: Editor, visit: NavigationVisit) -> bool need
     // A read can fail or wait for another panel. Retire the old action
     // keys before the request, using the restored selection for comments.
     if changed && !switching && panel_kind(app.shell.sidebar) is .Some(side) && side != .Search {
-        offer_reread(mut app.shell)
+        if !keep_revoke_directory(mut app, side) { offer_reread(mut app.shell) }
         let _ = panel_action(mut app, .Idle, 0, "")
     }
     // Releasing an unreferenced preview invalidates the inactive pane layouts.

@@ -227,6 +227,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     app.shell.sections.clear()
     for doc in app.docs { if doc.section { app.shell.sections.push(doc.id) } }
     prepare_space_projection(mut app.shell)
+    if confirming_invite(app.shell) { prepare_revoke_confirmation(mut app) }
     if app.shell.orgTree.wizard.step == .AgentConnection {
         prepare_agent_address(mut app.shell.orgTree.wizard, app.width, app.height)
     } else if app.shell.orgTree.wizard.step == .AgentBasics && app.shell.field != .AgentInstructions {

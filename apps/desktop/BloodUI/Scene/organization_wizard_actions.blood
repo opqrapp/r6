@@ -1,6 +1,7 @@
 namespace outline
 
 priv fn clear_wizard_session(mut s: Shell) {
+    s.orgTree.revoke = RevokeState {}
     s.orgTree.notice = ""
     if wizard_open(s) {
         s.orgTree.wizard = OrganizationWizard {}

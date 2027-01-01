@@ -86,8 +86,43 @@ priv fn submit_organization_edit(mut app: Editor, confirm: bool, a: CommandArg) 
     ok
 }
 
+priv fn directory_handle_op(op: CommandOp) -> bool {
+    match op {
+        .NewOrganization | .InviteEmail | .AddAgent | .AcceptInvite | .RejectInvite |
+        .AcceptManagement | .DeclineManagement => true
+        _ => false
+    }
+}
+
+priv fn current_directory_handle(s: Shell, op: CommandOp, a: CommandArg) -> bool {
+    if s.sidebar != panel_code(.Organizations) || a == .None { return false }
+    for row in s.organizations {
+        if row.op != op || row.a != a { continue }
+        // Follow-up invitation and agent forms have their own handles and no tree node.
+        let .Some(node) = row.organization else {
+            return op == .DeleteAgent || (op == .InviteEmail && row.confirmation.is_some())
+        }
+        if !directory_account_matches(s, node) { return false }
+        return match op {
+            .InviteEmail => node.kind == .Member && node.role == .Admin
+            .AcceptInvite | .RejectInvite => node.kind == .Invitation
+            .AcceptManagement | .DeclineManagement => node.kind == .Transfer
+            _ => true
+        }
+    }
+    false
+}
+
 priv fn directory_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg)
-        -> Option<bool> needs { Store } {
+        -> Option<bool> needs { Store, GlyphMeasure } {
+    if op == .RevokeInvite { return .Some(b == .None && retry_revoke(mut app, a)) }
+    let blocked = awaiting_revocation(app.shell) || stale_invite_directory(app.shell)
+    if blocked && (op == .Wizard || op == .OrganizationMore || op == .OrganizationResume ||
+       op == .CopyDirectoryEmail || organization_field(op)) { return .Some(false) }
+    if directory_handle_op(op) || op == .ResendInvite || op == .DeleteAgent || op == .ChangeMemberRole ||
+       op == .ReviewRemoval || op == .ReviewBlock {
+        if blocked || app.panel_pending || b != .None || !current_directory_handle(app.shell, op, a) { return .Some(false) }
+    }
     if op == .NewOrganization || op == .Wizard { return .Some(wizard_start(mut app, op, a, b)) }
     if op == .CopyDirectoryEmail { return .Some(b == .None && copy_directory_email(mut app, a)) }
     if op == .WizardInvite { return .Some(false) }

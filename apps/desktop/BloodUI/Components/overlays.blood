@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn overlay_mode(s: Shell) -> bool {
-    wizard_open(s) || s.trash.popup != .None || s.update_open || s.update_settings.is_some() ||
+    confirming_invite(s) || wizard_open(s) || s.trash.popup != .None || s.update_open || s.update_settings.is_some() ||
         s.field == .CreateWorkspace || publishing(s) || s.sidebar == 11 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
 }
 
@@ -145,6 +145,12 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     f.field = .None
     f.explorer = .None
     f.group = 40 + s.sidebar
+    if confirming_invite(s) {
+        draw_revoke_confirmation(mut f, s, width, height)
+        show_focus(mut f, s.controls)
+        for i in start..f.draws.len() { f.draws[i].floating = true }
+        return
+    }
     let wizard = wizard_open(s)
     let publication = !wizard && !s.update_open && s.update_settings.is_none() && publishing(s) && s.field != .CreateWorkspace
     let rect = if publication { publication_bounds(s, publication_origin(f, s, width), width, height) }

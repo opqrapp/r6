@@ -13,3 +13,196 @@ priv fn expire_directory_notice(mut app: Editor) -> bool {
     app.shell.orgTree.notice = ""
     true
 }
+
+priv fn revoke_problem(mut app: Editor, stage: RevokeStage) {
+    app.shell.orgTree.revoke.stage = stage
+    if app.shell.orgTree.revoke.restore && !app.shell.controls.active {
+        let handle = app.shell.orgTree.revoke.handle
+        directory_focus(mut app, .RevokeInvite, handle)
+    }
+}
+
+priv fn start_revoke_read(mut app: Editor) -> bool needs { Store } {
+    if stale_invite_directory(app.shell) {
+        app.shell.orgTree.revoke.restore = true
+        app.shell.controls.active = false
+    }
+    app.shell.orgTree.revoke.stage = .Reading
+    if !panel_action(mut app, .Idle, 0, "", false, .Some(.Organizations)) && app.shell.orgTree.revoke.stage == .Reading {
+        revoke_problem(mut app, .RefreshFailed)
+    }
+    true
+}
+
+// Restore the nearest visible action within this group's member branch only.
+priv fn restore_revoke_focus(mut app: Editor, state: RevokeState, pending: CommandArg) {
+    if !state.restore || app.shell.controls.active { return }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let root = directory_position(app.shell, state.request.organization)
+    let heading: Option<u64> = .None
+    let previous: Option<u64> = .None
+    let following: Option<u64> = .None
+    for i in 0..frame.parts.len() {
+        let p: view Part = frame.parts[i]
+        if !p.enabled { continue }
+        if p.op == .OrganizationToggle && p.a == root && p.b == .OrgMembers { heading = .Some(i) }
+        if p.op != .OrganizationMore || p.a == .None { continue }
+        let at = arg_value(p.a)
+        if at == 0 || at > app.shell.organizations.len() { continue }
+        let .Some(node) = app.shell.organizations[at - 1].organization else { continue }
+        if node.kind != .Member || node.id != state.request.organization { continue }
+        if p.a == pending { remember_stop(mut app.shell.controls, p); return }
+        if at < arg_value(state.opener) { previous = .Some(i) }
+        else if following.is_none() { following = .Some(i) }
+    }
+    for candidate in [following, previous, heading] {
+        if candidate is .Some(i) { remember_stop(mut app.shell.controls, frame.parts[i]); return }
+    }
+}
+
+// A directory row number is not an identity. Only the first row of a subject owns its menu.
+priv fn same_directory_subject(old: PanelRow, fresh: PanelRow) -> bool {
+    let .Some(a) = old.organization else { return false }
+    let .Some(b) = fresh.organization else { return false }
+    if a.id.is_empty() || a.id != b.id || a.kind != b.kind { return false }
+    if a.kind == .Root { return true }
+    let .Some(before) = old.directoryMenu else { return false }
+    let .Some(after) = fresh.directoryMenu else { return false }
+    if a.kind == .Agent { return !a.agentID.is_empty() && a.agentID == b.agentID }
+    if a.kind != .Member { return false }
+    if !before.inviteID.is_empty() { return before.inviteID == after.inviteID }
+    !before.memberID.is_empty() && before.memberID == after.memberID
+}
+
+// The service issues new handles even for unchanged actions.
+priv fn refreshed_directory_handle(key: ControlStop, old: Vec<PanelRow>, fresh: Vec<PanelRow>) -> Option<ControlStop> {
+    if key.a == .None { return .None }
+    let previous = for row in old {
+        if row.op == key.op && row.a == key.a { break row.organization.clone() }
+    } else { return .None }
+    let .Some(source) = previous else { return .None }
+    if source.kind == .Invitation || source.kind == .Transfer {
+        if source.requestID.is_empty() { return .None }
+    } else if source.kind != .Create && source.id.is_empty() { return .None }
+    for row in fresh {
+        if row.op != key.op || row.a == .None { continue }
+        let .Some(node) = row.organization else { continue }
+        if node.kind != source.kind || node.id != source.id || node.requestID != source.requestID ||
+           node.agentID != source.agentID || node.accountKey != source.accountKey { continue }
+        return .Some(ControlStop { group: key.group, op: key.op, a: row.a, b: row.b })
+    }
+    .None
+}
+
+priv fn refreshed_directory_stop(key: ControlStop, old: Vec<PanelRow>, fresh: Vec<PanelRow>) -> Option<ControlStop> {
+    if directory_handle_op(key.op) { return refreshed_directory_handle(key, old, fresh) }
+    let resume = key.op == .Wizard && key.a == .Wizard(.Resume)
+    if !resume && key.op != .OrganizationMore && key.op != .OrganizationToggle && key.op != .OrganizationResume {
+        return .Some(key)
+    }
+    let arg = if resume { key.b } else { key.a }
+    if arg == .None { return .Some(key) }
+    let .Value(at) = arg else { return .None }
+    if at == 0 || at > old.len() { return .None }
+    for i in 0..fresh.len() {
+        if !same_directory_subject(old[at - 1], fresh[i]) { continue }
+        let result = key
+        if resume { result.b = value_arg(i + 1) } else { result.a = value_arg(i + 1) }
+        return .Some(result)
+    }
+    .None
+}
+
+priv fn refresh_directory_focus(mut focus: FocusScope, old: Vec<PanelRow>, fresh: Vec<PanelRow>) {
+    if refreshed_directory_stop(focus.stop, old, fresh) is .Some(stop) {
+        focus.stop = stop
+    } else {
+        focus.active = false
+        focus.stop = ControlStop {}
+    }
+    let remembered = std.mem.take(mut focus.remembered)
+    for key in remembered {
+        if refreshed_directory_stop(key, old, fresh) is .Some(stop) { focus.remembered.push(stop) }
+    }
+}
+
+priv fn receive_invite_list(mut app: Editor, move reply: PanelState) -> bool {
+    let state: view RevokeState = app.shell.orgTree.revoke
+    let complete = false
+    let visible = false
+    let pending = CommandArg.None
+    for i in 0..reply.rows.len() {
+        let row: view PanelRow = reply.rows[i]
+        let .Some(node) = row.organization else { continue }
+        if node.kind == .Create || node.kind == .Root { complete = true }
+        if node.id != state.request.organization { continue }
+        if node.kind == .Members && node.role == .Admin { visible = true }
+        if node.kind != .Member { continue }
+        if row.op == .Refresh { complete = false; break }
+        if row.directoryMenu is .Some(menu) && menu.inviteID == state.request.id { pending = value_arg(i + 1) }
+    }
+    if !complete || (state.cancelled && pending != .None) {
+        revoke_problem(mut app, .RefreshFailed)
+        return true
+    }
+    let saved = std.mem.replace(mut app.shell.orgTree.revoke, RevokeState {})
+    let old = std.mem.take(mut app.shell.organizations)
+    refresh_directory_focus(mut app.shell.controls, old, reply.rows)
+    app.shell.organizations = move reply.rows
+    let mode = panel_code(.Organizations)
+    if app.shell.sidebar == mode { app.shell.rows = app.shell.organizations.clone() }
+    if app.shell.sidebar == mode && tool_visible(app.shell, mode) {
+        install_directory(mut app)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        app.shell.dock_offsets[mode] = std.num.min(dock_offset(app.shell, mode), frame.panel_limits[mode])
+        restore_revoke_focus(mut app, saved, pending)
+    } else {
+        // A hidden directory has no measured scroll limit. Keep its position for the next layout.
+        reconcile_invite_drafts(mut app.shell)
+    }
+    if !saved.cancelled && visible && pending == .None {
+        show_directory_notice(mut app, "대기 중인 초대가 없습니다.", true)
+    }
+    true
+}
+
+priv fn same_revoke_scope(app: Editor) -> bool {
+    let state: view RevokeState = app.shell.orgTree.revoke
+    state.window == app.window && state.request.account == app.shell.catalog.badge.key &&
+        in_scope(app.shell.catalog, state.activeOrganization, state.activeSpace)
+}
+
+// The account directory stays visible across tab changes. Its handles still belong to one document.
+priv fn keep_revoke_directory(mut app: Editor, side: PanelKind) -> bool {
+    if side != .Organizations || app.requested_panel != .Some(side) || app.panel_owner != app.window ||
+       !awaiting_revocation(app.shell) || !same_revoke_scope(app) { return false }
+    app.shell.orgTree.revoke.restore = false
+    true
+}
+
+priv fn receive_revoke(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
+    app.panel_owner = app.window
+    let reply = PanelState {}
+    if ok && (try std.json.decode<PanelState>(data)) is .Ok(result) { reply = move result }
+    app.panel_pending = reply.pending
+    if reply.pending { return true }
+    if !same_revoke_scope(app) {
+        forget_organization_rows(mut app.shell)
+        return true
+    }
+    let moved = app.panel_document != app.shell.catalog.selected
+    if moved || app.shell.sidebar != panel_code(.Organizations) { app.shell.orgTree.revoke.restore = false }
+    if app.shell.orgTree.revoke.stage == .Reading {
+        if moved { return start_revoke_read(mut app) }
+        return receive_invite_list(mut app, move reply)
+    }
+    if reply.revokedInvite == app.shell.orgTree.revoke.request.id {
+        app.shell.orgTree.revoke.cancelled = true
+        show_directory_notice(mut app, "초대를 취소했습니다.")
+        return start_revoke_read(mut app)
+    }
+    // A lost acknowledgement or invalidated handle only permits a new read.
+    let known = !moved && !reply.organizationUncertain && !reply.organizationError.is_empty()
+    revoke_problem(mut app, if known { .Failed } else { .Unknown })
+    true
+}
