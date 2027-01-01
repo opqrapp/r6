@@ -3,6 +3,7 @@ namespace outline
 priv struct OrganizationSession {
     job: u64 = 0
     changing: bool = false
+    directoryEdit: bool = false
     access: u64 = 0
     space: u64 = 0
     // Windows without a workspace all have space 0; the bound organization tells them apart.
@@ -134,19 +135,29 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
             fail stale_share_target()
         }
         if panel == .Publishing && query.window != b.auth.remote.window { fail publication_conflict() }
+        if command == .WizardInvite && (panel != .Organizations || query.window != b.auth.remote.window ||
+           query.target != 0) { fail invalid_account() }
         if !organization_current(b, space, document, panel, target, withdrawing)? {
             if sharing.is_some() { fail stale_share_target() }
             fail publication_conflict()
         }
         task.action = b.auth.remote.actions.lookup(query.target)
+        if panel == .Organizations && command == .NewOrganization {
+            let .Some(action) = task.action else { fail invalid_account() }
+            if query.window != b.auth.remote.window || action.kind != .Create { fail invalid_account() }
+        }
         task.publication = b.auth.remote.publication.clone()
         if b.auth.remote.job != 0 { worker_cancel(b.auth.remote.job) }
     }
     task.key = issue_id(mut b)
     let key = issue_id(mut b)
     worker_submit(key, 6, std.json.encode(task))?
+    // A rejected inline edit keeps this directory's opaque handles available
+    // for corrections. A successful edit or a new read invalidates them all.
+    let directoryEdit = panel == .Organizations && (command == .NewOrganization || organization_field(command))
+    let actions = if directoryEdit { std.mem.take(mut b.auth.remote.actions) } else { Map.new<u64, OrganizationAction>() }
     b.auth.remote = OrganizationSession {
-        job: key, changing: task.query.command != .Idle, access: b.access_revision, space: b.active, org: org_bound(b),
+        directoryEdit, actions, job: key, changing: task.query.command != .Idle, access: b.access_revision, space: b.active, org: org_bound(b),
         document, panel: .Some(panel), item: task.item.clone(), window: query.window, target, withdrawing, sharing
     }
     remote_rows([PanelRow { title: "불러오는 중…" }], true)
@@ -191,12 +202,20 @@ priv fn publication_finish(mut b: Backend, space: Workspace, move reply: Publica
 priv fn organization_accept(mut b: Backend, space: Workspace, move reply: OrganizationResult)
         -> str needs { SQLite, Workers, AuthHost, RankEntropy, Disk, Defaults } fails { Issue } {
     if reply.error is .Some(issue) {
+        if b.auth.remote.directoryEdit && issue.code != 401 {
+            return std.json.encode(PanelState { organizationError: issue.message.clone(), organizationUncertain: reply.uncertain })
+        }
         let error = remote_error(issue)
         if issue.code == 401 {
             stop_jobs(mut b)
             account_expire(mut b, b.selected != 0)
         }
         return error
+    }
+    if reply.delivery.is_some() { return std.json.encode(PanelState { delivery: move reply.delivery }) }
+    if b.auth.remote.directoryEdit {
+        b.auth.remote.actions = Map.new<u64, OrganizationAction>()
+        b.auth.remote.directoryEdit = false
     }
     if reply.publication is .Some(result) { return publication_finish(mut b, space, result.clone())? }
     if reply.invitations is .Some(n) { b.auth.invitations = n }
@@ -213,8 +232,12 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         if reply.library is .Some(list) && list.refreshed && list.profile.is_some() {
             let same = !b.library.refresh_failed && b.library.pending_roles.is_empty() && !fresh &&
                        list.profile == .Some(b.profile.clone()) && list.list == b.available && list.trash == b.trash
-            if !same && (try apply_library_refresh(mut b, list)) is .Err(issue) { return remote_error(issue) }
-        } else if fresh { apply_known_profile(mut b, profile)? }
+            if !same && (try apply_library_refresh(mut b, list)) is .Err(issue) {
+                return directory_refresh_error(reply, issue)
+            }
+        } else if fresh && (try apply_known_profile(mut b, profile)) is .Err(issue) {
+            return directory_refresh_error(reply, issue)
+        }
         b.auth.remote.access = b.access_revision
         if stale {
             let detail = if b.library.pending_roles.is_empty() { "조직 정보가 변경되었습니다." } else { pending_role_issue().message }
@@ -238,7 +261,7 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         if index > handles.len() { fail invalid_account() }
         reply.rows[i].a = value_arg(handles[index - 1])
     }
-    remote_rows(std.mem.take(mut reply.rows))
+    std.json.encode(PanelState { rows: std.mem.take(mut reply.rows), organizationChanged: move reply.changed })
 }
 
 priv fn organization_poll(mut b: Backend, document: u64, panel: PanelKind)

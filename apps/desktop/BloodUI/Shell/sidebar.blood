@@ -159,13 +159,7 @@ priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {
     match mode {
         1 | 2 => explorer_list(mut f, s, r, mode)
         3 => find_list(mut f, s, r, search)
-        4 => {
-            let rows = Vec.new<PanelRow>()
-            for row in s.organizations {
-                if row.op != .NewOrganization { rows.push(row.clone()) }
-            }
-            panel_list(mut f, s, r, rows, mode)
-        }
+        4 => draw_directory(mut f, s, r)
         5 => panel_list(mut f, s, r, s.inbox, mode)
         6 => settings_list(mut f, s, r)
         11 => panel_list(mut f, s, r, shell_choices(s), mode)

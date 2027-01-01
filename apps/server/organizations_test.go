@@ -166,3 +166,56 @@ func TestOrganizationInputAndPersonalProtection(t *testing.T) {
 		t.Fatal("an administrator could remove a peer")
 	}
 }
+
+func TestOrganizationRename(t *testing.T) {
+	h := serve(t, t.TempDir())
+	a := login(t, h, "a", testToken)
+	login(t, h, "b", otherToken)
+	team := createTeam(t, h)
+	path := organizationsPath + "/" + team.ID
+	const rename = `{"expected":"편집팀","name":"  Cafe\u0301  "}`
+	expect(t, call(h, "PATCH", organizationsPath+"/"+a.PersonalOrganizationID, rename), 403)
+	expect(t, requestAs(h, otherToken, "PATCH", path, rename), 404)
+	inviteAndJoin(t, h, team.ID)
+	expect(t, requestAs(h, otherToken, "PATCH", path, rename), 403)
+	expect(t, call(h, "PATCH", path+"?other=1", rename), 400)
+	for _, body := range []string{
+		`{"name":"팀"}`, `{"expected":"편집팀"}`, `{"expected":"편집팀","name":"a:b"}`,
+		`{"expected":"편집팀","name":"팀","role":"admin"}`, `{"expected":"","name":"팀"}`,
+	} {
+		expect(t, call(h, "PATCH", path, body), 400)
+	}
+	expect(t, call(h, "POST", organizationsPath, `{"name":"ABC"}`), 200)
+	expect(t, call(h, "PATCH", path, `{"expected":"편집팀","name":"abc"}`), 409)
+	team.Name = "Café"
+	for range 2 {
+		raw := expect(t, call(h, "PATCH", path, rename), 200)
+		var got catalog.Organization
+		if err := json.Unmarshal([]byte(raw), &got, json.RejectUnknownMembers(true)); err != nil || got != team {
+			t.Fatal("unexpected rename response", raw, err)
+		}
+	}
+	expect(t, call(h, "PATCH", path, `{"expected":"편집팀","name":"덮어쓰기"}`), 409)
+	expect(t, call(h, "PATCH", path, `{"expected":"Café","name":"CAFé"}`), 200)
+	profile, err := h.catalog.Profile(t.Context(), a.UserID)
+	team.Name = "CAFé"
+	if err != nil || !slices.Contains(profile.Organizations, team) {
+		t.Fatal("renamed organization missing", profile, err)
+	}
+}
+
+func TestOrganizationRenameRechecksAdministrator(t *testing.T) {
+	h := serve(t, t.TempDir())
+	b := login(t, h, "b", otherToken)
+	team := createTeam(t, h)
+	path := organizationsPath + "/" + team.ID
+	inviteAndJoin(t, h, team.ID)
+	member := path + "/members/" + b.UserID
+	expect(t, call(h, "PUT", member, `{"expected":"member","role":"admin"}`), 200)
+	const rename = `{"expected":"편집팀","name":"출판팀"}`
+	finish := pendingUpload(t, h, otherToken, "PATCH", path, rename)
+	expect(t, call(h, "PUT", member, `{"expected":"admin","role":"member"}`), 200)
+	finish(403)
+	expect(t, call(h, "PATCH", path, rename), 200)
+	expect(t, requestAs(h, otherToken, "PATCH", path, rename), 403)
+}

@@ -1,0 +1,170 @@
+namespace outline
+
+// Keep source indices intact. A filtered row must still invoke its own service
+// action and the disclosure must point to the root, not to the visible index.
+@derive(Copy, Eq)
+priv enum DirectoryLineKind { Root, Branch, Leaf, Subject, InvitationsResume, Hint, Warning, Close, Input, Draft, Error }
+
+priv struct DirectoryLine {
+    kind: DirectoryLineKind
+    index: u64
+    root: CommandArg = .None
+    branch: CommandArg = .None
+    expanded: bool = false
+    text: str = ""
+    height: f64 = 32.0
+}
+
+priv fn directory_title(s: Shell, title: str) -> str {
+    let count = 0u64
+    for row in s.organizations {
+        if row.organization is .Some(node) && node.kind == .Root { count += 1 }
+    }
+    if count == 0 { title.clone() } else { "$title  $count" }
+}
+
+priv fn directory_matches(filter: OrganizationFilter, role: OrganizationRole) -> bool {
+    match filter {
+        .All => true
+        .Admin => role == .Admin
+        .Member => role == .Member
+        .Guest => role == .Guest
+    }
+}
+
+priv fn directory_branch(kind: OrganizationNodeKind, id: str) -> (CommandArg, str) {
+    match kind {
+        .Members => (.OrgMembers, "$id/members")
+        .Agents => (.OrgAgents, "$id/agents")
+        .Spaces => (.OrgSpaces, "$id/spaces")
+        .Invitations => (.OrgInvitations, "invitations")
+        .Transfers => (.OrgTransfers, "transfers")
+        _ => (.None, "")
+    }
+}
+
+priv fn directory_input(mut lines: Vec<DirectoryLine>, s: Shell, i: u64, node: OrganizationNode) {
+    let id = node.id.clone()
+    if s.orgTree.editing != id {
+        if s.orgTree.drafts.get_view(id) is .Some(text) {
+            let root = value_arg(i + 1)
+            lines.push(DirectoryLine { kind: .Draft, index: i, root, text: text.to_owned() })
+        }
+        return
+    }
+    let deleting = s.field == .DeleteOrganization
+    if deleting || s.field == .LeaveOrganization {
+        let suffix = if node.suffix.is_empty() { short_id(node.id, []) } else { node.suffix.clone() }
+        if deleting && node.managedSpaces {
+            lines.push(DirectoryLine { kind: .Warning, index: i, text: "삭제할 수 없음 · $suffix", height: 22.0 })
+            let notice: Vec<str> = [
+                "관리 중인 공간이 있습니다.", "미게시 공간도 포함됩니다.",
+                "공간 관리를 이관하거나", "휴지통으로 옮겨 주세요."
+            ]
+            for text in notice {
+                lines.push(DirectoryLine { kind: .Hint, index: i, text: text.clone(), height: 16.0 })
+            }
+            lines.push(DirectoryLine { kind: .Close, index: i })
+            return
+        }
+        let count = if node.count == 0 { "모든 멤버" } else { "멤버 ${node.count}명" }
+        let impact: Vec<str> = if deleting {
+            ["$count 및 공유받은 사람의", "접근이 사라집니다.", "조직과 휴지통 자료를", "복원할 수 없습니다."]
+        } else {
+            ["조직을 통한 권한을 잃습니다.", "직접 공유와 이 Mac의", "미전송 편집은 남습니다."]
+        }
+        let verb = if deleting { "조직 삭제" } else { "조직 나가기" }
+        lines.push(DirectoryLine { kind: .Warning, index: i, text: "$verb · $suffix", height: 22.0 })
+        // The name must remain readable for re-entry even if its tree label
+        // was elided. Twelve graphemes fit the narrowest normal dock column.
+        let at = 0u64
+        while at < node.name.len() {
+            let first = at
+            for _ in 0..12 {
+                if at >= node.name.len() { break }
+                at = std.text.next_grapheme(node.name, at)
+            }
+            let text = node.name[first..at].clone()
+            lines.push(DirectoryLine { kind: .Hint, index: i, text, height: 16.0 })
+        }
+        for text in impact {
+            lines.push(DirectoryLine { kind: .Warning, index: i, text: text.clone(), height: 16.0 })
+        }
+        lines.push(DirectoryLine { kind: .Hint, index: i, text: "$suffix · 이름 다시 입력", height: 22.0 })
+    }
+    lines.push(DirectoryLine { kind: .Input, index: i, height: 36.0 })
+    if s.orgTree.pending {
+        lines.push(DirectoryLine { kind: .Hint, index: i, text: "처리 중…", height: 20.0 })
+    } else if !s.orgTree.error.is_empty() {
+        lines.push(DirectoryLine { kind: .Error, index: i, text: s.orgTree.error.clone(), height: 36.0 })
+    }
+}
+
+priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
+    let lines = Vec.new<DirectoryLine>()
+    let root = 0u64
+    let id = ""
+    let visible = false
+    let expanded = false
+    let children = false
+    let next = 0u64
+    for i in 0..s.organizations.len() {
+        if i < next { continue }
+        let row: view PanelRow = s.organizations[i]
+        let .Some(node) = row.organization else {
+            if row.op != .NewOrganization { lines.push(DirectoryLine { kind: .Leaf, index: i }) }
+            continue
+        }
+        match node.kind {
+            .Create | .Menu => {}
+            .Root => {
+                root = i + 1
+                id = node.id.clone()
+                visible = directory_matches(s.orgTree.filter, node.role)
+                expanded = visible && s.orgTree.expanded.contains(id)
+                children = false
+                if !visible { continue }
+                lines.push(DirectoryLine { kind: .Root, index: i, root: value_arg(root), expanded })
+                directory_input(mut lines, s, i, node)
+                if expanded && node.role == .Admin && s.orgTree.savedInvites.contains(id) {
+                    lines.push(DirectoryLine { kind: .InvitationsResume, index: i, root: value_arg(root) })
+                }
+                if expanded && (node.role == .Guest || node.role == .Personal) {
+                    let text = if node.role == .Guest { "직접 공유받은 항목만 표시" } else { "개인 조직 · 변경 및 삭제 불가" }
+                    lines.push(DirectoryLine { kind: .Hint, index: i, text })
+                }
+            }
+            .Members | .Agents | .Spaces | .Invitations | .Transfers => {
+                let account = node.kind == .Invitations || node.kind == .Transfers
+                let show = if account { s.orgTree.filter == .All } else { expanded }
+                let (branch, key) = directory_branch(node.kind, id)
+                children = show && s.orgTree.expanded.contains(key)
+                if !show { continue }
+                let target: CommandArg = if account { .None } else { value_arg(root) }
+                lines.push(DirectoryLine { kind: .Branch, index: i, root: target, branch, expanded: children })
+            }
+            .Member | .Agent | .Space | .Invitation | .Transfer => {
+                if !children { continue }
+                if row.directoryMenu is .Some(menu) {
+                    if menu.count == 0 || menu.count > s.organizations.len() - i { continue }
+                    next = i + menu.count
+                    if node.role != .Admin { continue }
+                    lines.push(DirectoryLine { kind: .Subject, index: i, root: value_arg(i + 1), height: 44.0 })
+                } else { lines.push(DirectoryLine { kind: .Leaf, index: i }) }
+            }
+        }
+    }
+    lines
+}
+
+priv fn reveal_organization(mut s: Shell, id: str) {
+    let mode = sidebar_tool(.Organizations)
+    let lines = directory_lines(s)
+    for i in 0..lines.len() {
+        if lines[i].kind != .Root { continue }
+        if s.organizations[lines[i].index].organization is .Some(node) && node.id == id {
+            s.dock_offsets[mode] = i
+            return
+        }
+    }
+}

@@ -1,0 +1,96 @@
+namespace outline
+
+priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
+    if app.shell.file && !file_command(op) { return false }
+    if wizard_open(app.shell) {
+        if app.docs[0].input.mark.is_some() { return false }
+        let ok = wizard_action(mut app, op, a, b)
+        reflow(mut app)
+        return ok
+    }
+    if update_invocation(mut app, op, a) is .Some(done) { return done }
+    if is_navigation_button(op) { return navigate_visit(mut app, op == .NavigateBack, arg_value(a)) }
+    let finding = document_finding(app.shell)
+    let find = decode_document_find(finding, op, a, b)
+    if find.is_none() && is_document_find_op(finding, op) { return false }
+    let opening = find == .Some(DocumentFindCommand.OpenFind) || find == .Some(DocumentFindCommand.OpenReplace)
+    if opening && !can_open_document_find(app) { return false }
+    if op == .FollowPeer { return toggle_follow(mut app, arg_value(a), arg_value(b)) }
+    if app.following.client != 0 { set_follow(mut app, Follow {}) }
+    let search_tool = op == .Sidebar && a == .Search
+    if app.shell.field == .Search && app.docs[0].input.mark.is_some() &&
+       (field_search_command(op) || search_tool || op == .Dismiss) { return false }
+    if find.is_some() && app.docs[app.active].input.mark.is_some() { return false }
+    if organization_field(app.shell.field) && app.docs[0].input.mark.is_some() &&
+       (op == .Submit || op == .Dismiss || op == .OrganizationConfirm) { return false }
+    if is_editor_op(op) && !(finding && find.is_some()) &&
+       (app.shell.field != .Idle || explorer_scope(app) >= 4) { return false }
+    if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || publication_input(app.shell.field) || app.shell.space_share.is_some()) &&
+       (op == .Submit || op == .Dismiss || workspace_grant_command(op) || op == .WorkspaceConfirm || op == .WorkspaceOwner) && app.docs[0].input.mark.is_some() { return false }
+    if (app.shell.attachment_form.is_some() || editing_account(app.shell)) &&
+       (op == .Submit || op == .ImageField) && app.docs[0].input.mark.is_some() {
+        let _ = finish_active(mut app)
+        app.shell.query = app.docs[0].input.base.text.clone()
+        reflow(mut app)
+        return true
+    }
+    if !finish_active(mut app) { return false }
+    let field = app.shell.field
+    if organization_field(field) { app.shell.query = app.docs[0].input.base.text.clone() }
+    if shortcut_has_focus(app.shell) && !shortcut_command(op) && !(op == .Submit && field == .FilterShortcuts) {
+        commit_shortcut_search(mut app)
+        yield_shortcut_focus(mut app.shell)
+    }
+    let stay = finding && op == .Dismiss && app.shell.doc_find.ordinal == 0 && !app.shell.doc_find.after_replace
+    if finding && find.is_none() && op != .Save && op != .OrganizationMenu && op != .ChooseOrganization {
+        remember_view(mut app)
+        dismiss_field(mut app.shell)
+    }
+    let before = app.shell.catalog.selected
+    let tab = current_tab(app.shell)
+    let returning = returning_layout(app, op, a)
+    let close_search = field == .Search && (op == .Dismiss || (search_tool && (b == .ToggleTool || b == .HideTool)))
+    if close_search {
+        remember_find_position(mut app.shell)
+        if !app.shell.find.pending { remember_query(mut app.shell.find) }
+    }
+    let shortcuts = tool_visible(app.shell, SHORTCUT_TOOL)
+    take_explorer_navigation(mut app.shell, op)
+    let ok = run_command(mut app, op, a, b, text)
+    if app.navigation.replay && op == .Submit { return ok }
+    let keep_selection = shortcuts != tool_visible(app.shell, SHORTCUT_TOOL) && document_caret_visible(app)
+    if field == .Search && app.shell.field != .Search {
+        let _ = request(.CancelSearch, app.window, .Cancel(.ClosePanel), "")
+        app.shell.find.fetching = .None
+    }
+    if tab != 0 && buffer_index(app, before) is .Some(i) && pending(app.docs[i]) {
+        pin_preview(mut app.shell, tab)
+    }
+    if app.shell.field != field || (op == .Submit && field == .EditReplacement) || op == .Rename || op == .NewDocument || op == .NewCollection ||
+       (ok && organization_field(app.shell.field) && (organization_field(op) || op == .OrganizationResume)) ||
+       (op == .Search && app.shell.field == .Search) ||
+       ((opening || find == .Some(DocumentFindCommand.FocusFind) || find == .Some(DocumentFindCommand.FocusReplace)) &&
+        document_finding(app.shell)) {
+        app.docs[0].input = field_input(app.shell.query)
+        if op == .FindExample && app.shell.field == .Search {
+            let _ = move_input(mut app.docs[0].input, units(app.shell.query), .MoveCaret)
+        }
+        app.docs[0].offset = 0.0
+    }
+    if app.ready && before != app.shell.catalog.selected && !follow_tab_store(mut app) {
+        reflow(mut app)
+        return false
+    }
+    if app.ready && (before != app.shell.catalog.selected || op == .CloseTab || op == .ClosePane) {
+        collect_documents(mut app)
+        preferences(mut app, true)
+    }
+    reflow(mut app)
+    // Escape restores the document viewport, even when its caret is offscreen.
+    if returning && app.shell.catalog.activeOrganization == arg_value(a) { return ok }
+    if organization_field(field) && app.shell.field == .Idle { return ok }
+    if stay || ((publication_input(field) || field == .Search || field == .Rename || field == .CreateWorkspace) && op == .Dismiss) { return ok }
+    if keep_selection || field != app.shell.field || before != app.shell.catalog.selected ||
+       op == .Submit || op == .AttachFile || op == .InsertImage || is_editor_reveal_op(op) || is_editor_op(op) { reveal(mut app) }
+    ok
+}

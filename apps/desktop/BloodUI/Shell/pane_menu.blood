@@ -8,7 +8,7 @@ priv struct PaneItem {
     op: CommandOp = .Idle, a: CommandArg = .None, b: CommandArg = .None, child: bool = false
     leaf: str = "", visible: str = ""
     detail: str = "", badge: str = ""
-    checked: bool = false, text: str = ""
+    checked: bool = false, text: str = "", danger: bool = false
 }
 
 priv struct PaneList {

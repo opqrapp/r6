@@ -30,6 +30,14 @@ func (s *server) listOrganizationMembers(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, organizationRoster{members})
 }
 
+func organizationName(raw string) string {
+	name := canonical.NFC(strings.TrimSpace(raw))
+	if !validWorkspaceName(name) || len(name) > 180 || strings.HasPrefix(name, ".") || strings.Contains(name, ":") {
+		return ""
+	}
+	return name
+}
+
 func (s *server) changeOrganization(w http.ResponseWriter, r *http.Request) {
 	org, target := r.PathValue("organization"), r.PathValue("member")
 	block := r.Method == "DELETE" && target != "" && r.URL.RawQuery == "block=1"
@@ -38,7 +46,7 @@ func (s *server) changeOrganization(w http.ResponseWriter, r *http.Request) {
 		fault(w, errInvalid)
 		return
 	}
-	var name string
+	var name, expected string
 	var role struct {
 		Expected string `json:"expected"`
 		Role     string `json:"role"`
@@ -55,8 +63,20 @@ func (s *server) changeOrganization(w http.ResponseWriter, r *http.Request) {
 		if !readRequest(w, r, &in) {
 			return
 		}
-		name = canonical.NFC(strings.TrimSpace(in.Name))
-		if !validWorkspaceName(name) || len(name) > 180 || strings.HasPrefix(name, ".") || strings.Contains(name, ":") {
+		if name = organizationName(in.Name); name == "" {
+			fault(w, errInvalid)
+			return
+		}
+	case "PATCH":
+		var in struct {
+			Expected string `json:"expected"`
+			Name     string `json:"name"`
+		}
+		if !readRequest(w, r, &in) {
+			return
+		}
+		expected, name = organizationName(in.Expected), organizationName(in.Name)
+		if expected == "" || name == "" {
 			fault(w, errInvalid)
 			return
 		}
@@ -78,6 +98,8 @@ func (s *server) changeOrganization(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "POST":
 		result, err = s.catalog.CreateOrganization(r.Context(), current(r), name)
+	case r.Method == "PATCH":
+		result, err = s.catalog.RenameOrganization(r.Context(), current(r), org, expected, name)
 	case r.Method == "DELETE" && target == "":
 		err = s.catalog.DeleteOrganizationAndNotify(r.Context(), current(r), org, func(source string) {
 			if uuid.MatchString(source) {
@@ -152,8 +174,11 @@ func (s *server) listOrganizationSpaces(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	result := list[:0]
+	hasManagedSpaces := false
 	ready := s.publication(r)
 	for _, space := range list {
+		// Unpublished registrations block deletion but their details stay hidden.
+		hasManagedSpaces = hasManagedSpaces || space.Managed
 		ok, err := ready(space.ID)
 		if err != nil {
 			readFault(w, r, err)
@@ -164,8 +189,9 @@ func (s *server) listOrganizationSpaces(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Spaces []catalog.OrganizationSpace `json:"spaces"`
-	}{result})
+		Spaces           []catalog.OrganizationSpace `json:"spaces"`
+		HasManagedSpaces bool                        `json:"hasManagedSpaces"`
+	}{result, hasManagedSpaces})
 }
 
 func (s *server) reviewOrRemoveMember(w http.ResponseWriter, r *http.Request) {

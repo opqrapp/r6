@@ -8,7 +8,7 @@ priv fn account_invitation_check(owner: AccountAPI, member: AccountAPI, group: s
     assert organization_members(owner, group)?.len() == 1
     assert organization_invitations(owner, group)? == [unknown.clone()]
     assert organization_invitations(member, "")?.is_empty()
-    organization_resend(owner, unknown, false)?
+    revoke_invitation(owner, unknown)?
     let text = "${std.text.repeat("한💬", 119)}\n끝"
     let message = " ${text.replace("\n", "\r\n")} "
     let sent = organization_invite(owner, group, account_me(member)?.email, message)?
@@ -66,12 +66,17 @@ priv fn organization_fixture()
     account_invitation_check(owner, peer, team.id)?
     assert (try organization_leave(owner, team.id)) is .Err(_)
     let remote = account_register(owner, team.id, "연구 노트", uuid())?
-    assert (try organization_delete(owner, team.id)) is .Err(_)
+    // A pending registration blocks deletion without exposing unpublished names.
+    let pending = organization_space_rows(owner, team)?
+    assert pending.rows.is_empty() && pending.managed
+    assert (try organization_delete(owner, team.id)) is .Err(blocked) && blocked.code == 409
     let store = fixture_store(f, "연구 노트", true)?
     defer close_package(store)
     let doc = create_entry(store, "document", "공유 확인", .None, [workspace_text("연구")], .None)?
     fixture_connect(mut store, choose_binding(owner, account_me(owner)?, remote)?, true)?
     fixture_sync(store, owner, true)?
+    let linked = organization_space_rows(owner, team)?
+    assert linked.managed && linked.rows.len() == 1 && linked.rows[0].title == "연구 노트"
     assert (try organization_members(peer, team.id)) is .Err(_)
     let scope = ShareScope { workspace: remote.id.clone(), document: doc.id.clone() }
     let _ = account_share(owner, scope, original.email, "viewer", .None)?

@@ -1,5 +1,17 @@
 namespace outline
 
+test "wizard actions are local controls with typed arguments" {
+    for op in [CommandOp.Wizard, .WizardInvite] {
+        assert !native_command(op) && command_op(command_code(op)) == .Some(op)
+    }
+    for action in [WizardAction.Name, .Email, .Message, .Next, .Previous, .Add, .Remove, .Create,
+                   .Stop, .Retry, .Confirm, .CancelRetry, .Done, .Cancel, .Resume, .Up, .Down, .CopyUnsent, .Review] {
+        assert command_arg(.Wizard, arg_code(.Wizard(action))) == .Wizard(action)
+    }
+    assert command_arg(.Wizard, 0) == .Invalid(0) && command_arg(.Wizard, u64.MAX) == .Invalid(u64.MAX)
+    assert command_arg(.WizardInvite, 1) == .Invalid(1) && command_option(.WizardInvite, 1) == .Invalid(1)
+}
+
 test "native zero has command-specific meaning and dynamic IDs keep their full range" {
     assert command_arg(.Move, 0) == .MoveBackward
     assert command_arg(.VisualMove, 0) == .VisualUp
@@ -24,6 +36,17 @@ test "native zero has command-specific meaning and dynamic IDs keep their full r
     assert command_option(.OpenDocument, 0) == .None
     assert arg_value(command_arg(.OpenDocument, u64.MAX)) == u64.MAX
     assert arg_value(command_option(.SplitPane, u64.MAX)) == u64.MAX
+}
+
+test "organization row identifiers are separate from filter and branch choices" {
+    assert command_arg(.OrganizationFilter, 0) == .OrgFilter(.All)
+    assert command_arg(.OrganizationFilter, 3) == .OrgFilter(.Guest)
+    assert command_arg(.OrganizationFilter, 4) == .Invalid(4)
+    assert command_arg(.OrganizationToggle, 3) == .Value(3)
+    assert command_option(.OrganizationToggle, 3) == .OrgSpaces
+    assert command_option(.OrganizationToggle, 6) == .Invalid(6)
+    assert command_option(.OrganizationConfirm, 1) == .Invalid(1)
+    assert !native_command(.OrganizationConfirm)
 }
 
 test "poll flags are independent of modified Return commands" {

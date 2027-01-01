@@ -112,6 +112,9 @@ priv fn pane_menu_item(mut f: ShellFrame, item: PaneItem, hit: Hit, active: bool
         if active && enabled { fill_shell(mut f, r, ui3_menu_active(f.contrast), face.radius.to_f64()) }
         ink = if enabled { UI3_MENU_INK } else { UI3_MENU_DISABLED }
     } else { draw_face(mut f, r, face) }
+    if item.danger && enabled && !active {
+        ink = if f.style == .Figma { SYNTAX_PAIR | 0xff8980ff8980 } else { BROWSE_ALERT }
+    }
     if item.checked || !item.icon.is_empty() {
         let icon = if item.checked { "checkmark" } else { item.icon.clone() }
         symbol(mut f, area(r.x + 3.0, r.y, 20.0, r.h), icon, 14.0, ink)
@@ -176,6 +179,9 @@ priv fn draw_pane_menu(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     let begin = f.draws.len()
     let menu: view PaneMenu = s.menu
     let r = pane_list_bounds(menu.main, anchor, false, width, height)
+    if menu.mode == .OrganizationMore {
+        r.x = std.f64.clamp(anchor.x + anchor.w - r.w, 8.0, width - r.w - 8.0)
+    }
     f.parts.clear()
     f.hits.clear()
     f.group = 81

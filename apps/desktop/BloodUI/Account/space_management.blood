@@ -89,7 +89,7 @@ priv fn management_offers(mut result: OrganizationResult, api: AccountAPI, profi
         let .Some(group) = managed_organization(profile, item.organizationID) else { fail invalid_account() }
         if !is_uuid(item.workspaceID) || !is_uuid(item.revision) { fail invalid_account() }
         let dest = if item.organizationID == profile.personal { "나" } else { organization_title(profile, group) }
-        let id = organization_key(mut result, OrganizationAction { kind: "management", offer: .Some(item.clone()) })
+        let id = organization_key(mut result, OrganizationAction { kind: .Management, offer: .Some(item.clone()) })
         result.rows.push(PanelRow { title: item.workspaceName.clone(), detail: "${item.review.sourceName} → $dest" })
         if item.review.privateCount > 0 {
             result.rows.push(PanelRow { title: "개인 탭 웹 게시 중", detail: "요청자에게 게시 중단을 요청하세요." })

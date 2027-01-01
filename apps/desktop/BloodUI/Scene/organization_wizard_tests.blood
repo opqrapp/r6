@@ -1,0 +1,262 @@
+namespace outline
+
+priv const WIZARD_TEST_ORG: str = "39E62FCA-8224-48E4-8D7E-6F79D64DD8AD"
+
+priv fn wizard_type(mut app: Editor, text: str) needs { Store, GlyphMeasure } {
+    assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), text)
+}
+
+priv fn wizard_members_fixture() -> Editor needs { Store, GlyphMeasure } {
+    let app = directory_editor_fixture()
+    assert click_directory(mut app, .NewOrganization, .Value(7))
+    wizard_type(mut app, " 새 조직 ")
+    assert click_directory(mut app, .Wizard, .Wizard(.Next))
+    assert app.shell.orgTree.wizard.step == .Members && !app.panel_pending && app.shell.field == .InviteEmail
+    app
+}
+
+priv fn wizard_add_fixture(mut app: Editor, email: str) needs { Store, GlyphMeasure } {
+    wizard_type(mut app, email)
+    assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+    assert app.shell.query.is_empty() && app.shell.field == .InviteEmail
+}
+
+priv fn expect_wizard_send(app: Editor, email: str, op: WizardDeliveryOp, id: str = "") needs { StoreScript } {
+    let delivery = WizardDelivery { account: "account-1", organization: WIZARD_TEST_ORG, email: email.clone(), op, id: id.clone() }
+    expect_directory_write(app, .WizardInvite, 0, std.json.encode(delivery))
+}
+
+priv fn expect_wizard_poll(data: str) needs { StoreScript } {
+    expect_store(.PollPanel, 2, .Panel(.Organizations), "")
+    reply_store(data)
+}
+
+priv fn expect_wizard_delivery(item: WizardRecipient) needs { StoreScript } {
+    let data = std.json.encode(item)
+    expect_wizard_poll("{\"delivery\":$data}")
+}
+
+priv fn wizard_submit_fixture(mut app: Editor) needs { Store, GlyphMeasure, StoreScript } {
+    expect_directory_write(app, .NewOrganization, 7, "새 조직")
+    assert click_directory(mut app, .Wizard, .Wizard(.Create))
+    assert app.panel_pending && app.shell.orgTree.wizard.busy && !app.switching
+    assert !invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
+    assert !dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+    expect_wizard_poll(r#"{"organizationChanged":"39E62FCA-8224-48E4-8D7E-6F79D64DD8AD"}"#)
+}
+
+test "organization wizard validates name and addresses and preserves selections on Back without writing" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_editor_fixture()
+        assert click_directory(mut app, .NewOrganization, .Value(7))
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        wizard_type(mut app, "여백")
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.shell.orgTree.wizard.step == .Name && !app.shell.orgTree.wizard.error.is_empty()
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        wizard_type(mut app, "봄🌿")
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        wizard_add_fixture(mut app, "a@example.com")
+        wizard_type(mut app, "A@EXAMPLE.COM")
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.shell.orgTree.wizard.recipients.len() == 1
+        assert !invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
+        assert !app.panel_pending && app.shell.query == "A@EXAMPLE.COM"
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        wizard_type(mut app, "b@")
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        assert app.shell.controls.active && app.shell.controls.stop.a == .Wizard(.Add)
+        assert click_directory(mut app, .Wizard, .Wizard(.Message))
+        wizard_type(mut app, "함께")
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        wizard_type(mut app, "해요")
+        assert app.shell.query == "함께\n해요"
+        assert click_directory(mut app, .Wizard, .Wizard(.Previous))
+        assert app.shell.query == "봄🌿" && app.docs[0].input.saved.selection.span == caret_at(3)
+        assert click_directory(mut app, .Wizard, .Wizard(.Next))
+        assert app.shell.query == "b@" && app.docs[0].input.saved.selection.span == caret_at(2)
+        assert click_directory(mut app, .Wizard, .Wizard(.Message))
+        assert app.shell.query == "함께\n해요" && app.docs[0].input.saved.selection.span == caret_at(5)
+        assert app.docs[0].input.base.lines.len() == 2
+        assert click_directory(mut app, .Wizard, .Wizard(.Remove))
+        assert app.shell.orgTree.wizard.recipients.is_empty()
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert !wizard_open(app.shell) && StoreScript.finish() == 0
+    }
+}
+
+test "organization wizard creates without invites and never edits the document behind results" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = wizard_members_fixture()
+        let before = app.docs[1].input.base.text.clone()
+        wizard_submit_fixture(mut app)
+        assert poll_panel(mut app) && !app.panel_pending
+        reflow(mut app)
+        assert app.shell.orgTree.wizard.step == .Result && !app.shell.orgTree.wizard.busy
+        assert !dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "잘못된 입력")
+        assert !dispatch(mut app, body_event(.Paste, 0, 0, 0), "문서")
+        assert !dispatch(mut app, body_event(.DeleteBackward, 0, 0, 0), "")
+        assert !invoke(mut app, .NewDocument, .None, .None, "")
+        assert app.docs[1].input.base.text == before
+        expect_directory_write(app, .Idle, 0, "")
+        assert click_directory(mut app, .Wizard, .Wizard(.Done))
+        assert !wizard_open(app.shell) && app.shell.orgTree.selected == WIZARD_TEST_ORG
+        assert app.shell.orgTree.savedInvites.is_empty() && StoreScript.finish() == 0
+    }
+}
+
+test "organization wizard queues one invite at a time and only resends the failed mail after confirmation" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = wizard_members_fixture()
+        wizard_add_fixture(mut app, "a@example.com")
+        wizard_add_fixture(mut app, "b@example.com")
+        wizard_submit_fixture(mut app)
+        expect_wizard_send(app, "a@example.com", .Invite)
+        assert poll_panel(mut app) && app.shell.orgTree.wizard.active == 1
+        let failed = WizardRecipient { email: "a@example.com", state: .Failed, id: "invitation-id" }
+        expect_wizard_delivery(failed)
+        expect_wizard_send(app, "b@example.com", .Invite)
+        assert poll_panel(mut app) && app.shell.orgTree.wizard.active == 2
+        let second = WizardRecipient { email: "b@example.com", state: .Sent }
+        expect_wizard_delivery(second)
+        assert poll_panel(mut app) && !app.panel_pending
+        reflow(mut app)
+        assert !invoke(mut app, .Wizard, .Wizard(.Retry), .Value(2), "")
+        assert click_directory(mut app, .Wizard, .Wizard(.Retry))
+        assert app.shell.orgTree.wizard.confirm == 1 && !app.panel_pending
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        expect_wizard_send(app, "a@example.com", .Resend, "invitation-id")
+        assert click_directory(mut app, .Wizard, .Wizard(.Confirm))
+        assert app.shell.orgTree.wizard.active == 1 && !app.shell.orgTree.wizard.batch
+        let sent = WizardRecipient { email: "a@example.com", state: .Sent }
+        expect_wizard_delivery(sent)
+        assert poll_panel(mut app) && !app.panel_pending
+        assert app.shell.orgTree.wizard.recipients[0].state == .Sent && StoreScript.finish() == 0
+    }
+}
+
+test "organization wizard stops remaining recipients and restores them only on the original admin row" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = wizard_members_fixture()
+        wizard_add_fixture(mut app, "a@example.com")
+        wizard_add_fixture(mut app, "b@example.com")
+        wizard_submit_fixture(mut app)
+        expect_wizard_send(app, "a@example.com", .Invite)
+        assert poll_panel(mut app)
+        reflow(mut app)
+        assert click_directory(mut app, .Wizard, .Wizard(.Stop))
+        expect_wizard_delivery(WizardRecipient { email: "a@example.com", state: .Sent })
+        assert poll_panel(mut app) && !app.panel_pending
+        assert app.shell.orgTree.wizard.recipients[1].state == .Waiting
+        expect_directory_write(app, .Idle, 0, "")
+        assert click_directory(mut app, .Wizard, .Wizard(.Done))
+        assert app.shell.orgTree.savedInvites.contains(WIZARD_TEST_ORG)
+        let data = OrganizationResult {}
+        let admin = OrganizationNode { id: WIZARD_TEST_ORG, role: .Admin, name: "변경된 이름" }
+        directory_row(mut data, OrganizationNode {}, .Create, PanelRow { title: "새 조직", op: .NewOrganization, a: .Value(1) })
+        directory_row(mut data, admin, .Root, PanelRow { title: "변경된 이름" })
+        assert update_panel(mut app, true, std.json.encode(PanelState { rows: data.rows.clone() }))
+        reflow(mut app)
+        assert app.shell.controls.stop.op == .OrganizationToggle && app.shell.controls.stop.a == .Value(2)
+        app.shell.catalog.badge.key = "account-2"
+        assert !invoke(mut app, .Wizard, .Wizard(.Resume), .Value(2), "")
+        app.shell.catalog.badge.key = "account-1"
+        assert click_directory(mut app, .Wizard, .Wizard(.Resume))
+        assert app.shell.orgTree.wizard.name == "변경된 이름" && app.shell.orgTree.wizard.step == .Result
+        assert !invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
+        assert invoke(mut app, .Wizard, .Wizard(.Retry), .Value(2), "")
+        assert !app.panel_pending && app.shell.orgTree.wizard.confirm == 2
+        expect_wizard_send(app, "b@example.com", .Invite)
+        assert click_directory(mut app, .Wizard, .Wizard(.Confirm)) && StoreScript.finish() == 0
+    }
+}
+
+test "organization wizard treats lost replies as uncertain and never repeats a write automatically" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = wizard_members_fixture()
+        wizard_add_fixture(mut app, "a@example.com")
+        expect_directory_write(app, .NewOrganization, 7, "새 조직")
+        assert click_directory(mut app, .Wizard, .Wizard(.Create))
+        assert update_panel(mut app, false, "") && !app.panel_pending
+        assert app.shell.orgTree.wizard.step == .Uncertain
+        assert click_directory(mut app, .Wizard, .Wizard(.CopyUnsent))
+        assert app.effect == .CopyPublicationLink && app.payload == "a@example.com"
+        assert !invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
+        assert !invoke(mut app, .Wizard, .Wizard(.Retry), .Value(1), "")
+        app = wizard_members_fixture()
+        wizard_add_fixture(mut app, "a@example.com")
+        wizard_add_fixture(mut app, "b@example.com")
+        wizard_submit_fixture(mut app)
+        expect_wizard_send(app, "a@example.com", .Invite)
+        assert poll_panel(mut app)
+        assert update_panel(mut app, false, "") && !app.panel_pending
+        assert app.shell.orgTree.wizard.recipients[0].state == .Unknown
+        assert app.shell.orgTree.wizard.recipients[1].state == .Waiting
+        expect_wizard_send(app, "a@example.com", .Query)
+        assert invoke(mut app, .Wizard, .Wizard(.Retry), .Value(1), "") && StoreScript.finish() == 0
+    }
+}
+
+test "organization wizard confirms a corrected destination and leaves edits unsent on Escape" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = wizard_members_fixture()
+        wizard_add_fixture(mut app, "wrong@example.com")
+        wizard_submit_fixture(mut app)
+        expect_wizard_send(app, "wrong@example.com", .Invite)
+        assert poll_panel(mut app)
+        expect_wizard_delivery(WizardRecipient { email: "wrong@example.com", state: .Missing })
+        assert poll_panel(mut app)
+        reflow(mut app)
+        assert click_directory(mut app, .Wizard, .Wizard(.Retry))
+        wizard_type(mut app, "incomplete@host")
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert !invoke(mut app, .Wizard, .Wizard(.Confirm), .None, "")
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        wizard_type(mut app, "someone@example.com")
+        assert click_directory(mut app, .Wizard, .Wizard(.Review))
+        assert !app.panel_pending && app.shell.field == .Idle
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.shell.orgTree.wizard.recipients[0].email == "wrong@example.com"
+        assert click_directory(mut app, .Wizard, .Wizard(.Retry))
+        wizard_type(mut app, "RIGHT@example.com")
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert !app.panel_pending && app.shell.orgTree.wizard.email == "right@example.com"
+        expect_wizard_send(app, "right@example.com", .Invite)
+        assert click_directory(mut app, .Wizard, .Wizard(.Confirm)) && StoreScript.finish() == 0
+    }
+}
+
+test "organization wizard keeps the invite list and message after a rejected name and limits text by character" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = wizard_members_fixture()
+        wizard_add_fixture(mut app, "first@example.com")
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        assert app.shell.field == .InviteMessage && !app.shell.controls.active
+        wizard_type(mut app, std.text.join(Vec.filled<str>(241, "봄"), ""))
+        assert !invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
+        assert !app.panel_pending && !app.shell.orgTree.wizard.error.is_empty()
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        wizard_type(mut app, "같이 작업해요")
+        assert dispatch(mut app, motion_event(.Tab, .BackTab, .None), "")
+        assert app.shell.field == .InviteEmail
+        expect_directory_write(app, .NewOrganization, 7, "새 조직")
+        assert click_directory(mut app, .Wizard, .Wizard(.Create))
+        expect_wizard_poll(r#"{"organizationError":"사용 중인 이름입니다."}"#)
+        assert poll_panel(mut app)
+        reflow(mut app)
+        assert app.shell.orgTree.wizard.step == .Name && app.shell.field == .NewOrganization
+        wizard_type(mut app, "두 번째 조직")
+        assert click_directory(mut app, .Wizard, .Wizard(.Next))
+        assert app.shell.orgTree.wizard.message == "같이 작업해요"
+        assert app.shell.orgTree.wizard.recipients[0].email == "first@example.com"
+        assert !app.panel_pending && StoreScript.finish() == 0
+    }
+}

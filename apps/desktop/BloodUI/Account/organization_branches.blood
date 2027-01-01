@@ -1,0 +1,143 @@
+namespace outline
+
+priv fn directory_failure(mut result: OrganizationResult, node: OrganizationNode, kind: OrganizationNodeKind,
+                          issue: Issue) fails { Issue } {
+    // Authentication and cancellation affect the whole directory. A failed
+    // child list must not hide another organization or its management menu.
+    if issue.code == 401 || issue.code == -999 { fail issue.clone() }
+    directory_row(mut result, node, kind, PanelRow { title: "다시 읽기", detail: issue.message.clone(), op: .Refresh })
+}
+
+priv fn directory_menu_rows(mut result: OrganizationResult, node: OrganizationNode, group: AccountOrganization) {
+    if node.role == .Admin {
+        let rename = organization_key(mut result, OrganizationAction { kind: .Rename, group: .Some(group.clone()) })
+        directory_row(mut result, node, .Menu, PanelRow { title: "이름 변경", op: .RenameOrganization, a: value_arg(rename) })
+    }
+    if node.role != .Admin && node.role != .Member { return }
+    let suffix = if node.suffix.is_empty() { short_id(group.id, []) } else { node.suffix.clone() }
+    let action = OrganizationAction { kind: .Exit, group: .Some(group.clone()), note: "${group.name} · $suffix" }
+    let key = organization_key(mut result, move action)
+    let title = if node.role == .Admin { "조직 삭제…" } else { "조직 나가기…" }
+    let op = if node.role == .Admin { CommandOp.DeleteOrganization } else { CommandOp.LeaveOrganization }
+    directory_row(mut result, node, .Menu, PanelRow { title, op, a: value_arg(key) })
+}
+
+priv fn directory_members(mut result: OrganizationResult, api: AccountAPI, group: AccountOrganization,
+                          profile: AccountProfile, node: OrganizationNode, members: Vec<OrganizationMember>)
+        needs { HTTP } fails { Issue } {
+    directory_row(mut result, node, .Members, PanelRow { title: "멤버" }, node.count)
+    let start = result.rows.len()
+    let sent = Vec.new<OrganizationInvitation>()
+    if node.role == .Admin {
+        match try organization_invitations(api, group.id) {
+            .Ok(items) => { sent = move items }
+            .Err(issue) => directory_failure(mut result, node, .Member, issue)?
+        }
+    }
+    roster_rows(mut result, members, sent, group, profile)
+    directory_children(mut result, start, node, .Member)
+}
+
+priv fn directory_agents(mut result: OrganizationResult, api: AccountAPI, group: AccountOrganization,
+                         node: OrganizationNode, name: str) needs { HTTP } fails { Issue } {
+    match try organization_agents(api, group) {
+        .Ok(agents) => {
+            directory_row(mut result, node, .Agents, PanelRow { title: "에이전트" }, agents.len())
+            let start = result.rows.len()
+            organization_agent_rows(mut result, group, name, agents)
+            if agents.is_empty() { result.rows.push(PanelRow { title: "등록된 에이전트 없음" }) }
+            directory_children(mut result, start, node, .Agent)
+        }
+        .Err(issue) => {
+            directory_row(mut result, node, .Agents, PanelRow { title: "에이전트" })
+            directory_failure(mut result, node, .Agent, issue)?
+        }
+    }
+}
+
+priv fn directory_spaces(mut result: OrganizationResult, node: OrganizationNode, move linked: OrganizationSpaceRows)
+        fails { Issue } {
+    directory_row(mut result, node, .Spaces, PanelRow { title: "연결된 공간" }, linked.rows.len())
+    if linked.error is .Some(issue) {
+        directory_failure(mut result, node, .Space, issue)?
+        return
+    }
+    if linked.rows.is_empty() { directory_row(mut result, node, .Space, PanelRow { title: "연결된 공간 없음" }) }
+    for row in move linked.rows { directory_row(mut result, node, .Space, move row) }
+}
+
+priv fn directory_group(mut result: OrganizationResult, key: u64, api: AccountAPI,
+                        profile: AccountProfile, group: AccountOrganization) needs { HTTP, Workers } fails { Issue } {
+    let node = directory_root(profile, group)
+    let name = organization_title(profile, group)
+    let detail = match node.role {
+        .Personal => "개인"
+        .Admin => "관리자"
+        .Member => "멤버"
+        .Guest => "게스트"
+    }
+    let root = PanelRow { title: name.clone(), detail }
+    if node.role == .Personal || node.role == .Guest {
+        directory_row(mut result, node, .Root, move root)
+        return
+    }
+    let show_spaces = node.role == .Admin
+    let linked = OrganizationSpaceRows {}
+    if show_spaces {
+        linked = match try organization_space_rows(api, group) {
+            .Ok(list) => list
+            .Err(issue) => OrganizationSpaceRows { error: .Some(move issue) }
+        }
+        // Only a management relationship blocks deletion. A shared space
+        // alone is not evidence that this organization owns any workspace.
+        node.managedSpaces = linked.managed
+        require_organization(key)?
+    }
+    let roster = try organization_members(api, group.id)
+    if roster is .Ok(members) { node.count = members.len() }
+    directory_row(mut result, node, .Root, move root, node.count)
+    directory_menu_rows(mut result, node, group)
+    match move roster {
+        .Ok(members) => directory_members(mut result, api, group, profile, node, members)?
+        .Err(issue) => {
+            directory_row(mut result, node, .Members, PanelRow { title: "멤버" })
+            directory_failure(mut result, node, .Member, issue)?
+        }
+    }
+    require_organization(key)?
+    directory_agents(mut result, api, group, node, name)?
+    if show_spaces { directory_spaces(mut result, node, move linked)? }
+}
+
+priv fn directory_requests(mut result: OrganizationResult, api: AccountAPI, profile: AccountProfile)
+        needs { HTTP } fails { Issue } {
+    let node = OrganizationNode {}
+    match try organization_invitations(api, "") {
+        .Ok(invites) => {
+            if !invites.is_empty() {
+                directory_row(mut result, node, .Invitations, PanelRow { title: "받은 초대" }, invites.len())
+            }
+            let start = result.rows.len()
+            invitation_rows(mut result, invites)
+            directory_children(mut result, start, node, .Invitation)
+        }
+        .Err(issue) => {
+            directory_row(mut result, node, .Invitations, PanelRow { title: "받은 초대" })
+            directory_failure(mut result, node, .Invitation, issue)?
+        }
+    }
+    if api.local { return }
+    let header = result.rows.len()
+    let actions = result.actions.len()
+    directory_row(mut result, node, .Transfers, PanelRow { title: "관리 이관 요청" })
+    if (try management_offers(mut result, api, profile)) is .Err(issue) {
+        result.actions.truncate(actions)
+        result.rows.truncate(header + 1)
+        directory_failure(mut result, node, .Transfer, issue)?
+    } else if result.actions.len() == actions {
+        result.rows.truncate(header)
+    } else {
+        result.rows[header].organization = .Some(OrganizationNode { kind: .Transfers, count: result.actions.len() - actions })
+        directory_children(mut result, header + 1, node, .Transfer)
+    }
+}

@@ -1,0 +1,122 @@
+namespace outline
+
+test "directory popup leaves tree positions alone and restores the opener on escape and outside clicks" {
+    provide { Store, GlyphMeasure } {
+        let app = directory_editor_fixture()
+        let mode = panel_code(.Organizations)
+        let offset = dock_offset(app.shell, mode)
+        let count = directory_lines(app.shell).len()
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let more = tree_row(frame, .OrganizationMore, 11)
+        let other = tree_row(frame, .OrganizationMore, 3)
+        assert click_directory(mut app, .OrganizationMore, .Value(11))
+        assert app.shell.menu.mode == .OrganizationMore && app.shell.menu.main.index == 0
+        assert app.shell.menu.main.rows.len() == 1 && app.shell.menu.main.rows[0].op == .LeaveOrganization
+        assert app.shell.orgTree.selected == "4c81e2" && directory_lines(app.shell).len() == count
+        assert dock_offset(app.shell, mode) == offset
+        let overlay = shell_frame(app.shell, app.width, app.height)
+        assert !frame_hits(overlay, .OrganizationMore) && frame_hits(overlay, .PaneItem)
+        let item = tree_row(overlay, .PaneItem, 0)
+        assert item.y > more.y + more.h && item.x + item.w <= more.x + more.w
+        assert organization_click(mut app, other.x + 6.0, other.y + 6.0)
+        assert app.shell.menu.mode == .Idle && app.shell.controls.stop.a == .Value(11)
+        assert app.shell.controls.stop.op == .OrganizationMore && app.shell.controls.active
+        let root = tree_row(frame, .OrganizationToggle, 3)
+        assert organization_route(mut app, organization_event(.ContextMenu, .None, root.x + 5.0, root.y + 6.0))
+        assert app.shell.menu.mode == .OrganizationMore && app.shell.menu.main.rows.len() == 2
+        assert organization_route(mut app, pane_menu_key(.ControlKey, .ControlNext))
+        assert app.shell.menu.main.index == 1
+        assert organization_route(mut app, pane_menu_key(.Cancel, .None))
+        assert app.shell.menu.mode == .Idle && app.shell.controls.stop.a == .Value(3)
+        assert organization_route(mut app, pane_menu_key(.ControlKey, .ControlMenu))
+        assert app.shell.menu.mode == .OrganizationMore
+        assert organization_route(mut app, pane_menu_key(.Tab, .None))
+        assert app.shell.menu.mode == .Idle && app.shell.controls.stop.a == .Value(3)
+        assert app.shell.orgTree.selected == "4c81e2" && dock_offset(app.shell, mode) == offset
+        assert tree_row(shell_frame(app.shell, app.width, app.height), .OrganizationMore, 11).y == more.y
+    }
+}
+
+priv fn directory_subject_fixture() -> Editor needs { GlyphMeasure } {
+    let app = directory_editor_fixture()
+    let profile = account_test_profile()
+    let group = profile.organizations[0].clone()
+    let node = directory_root(profile, group)
+    let data = OrganizationResult {}
+    directory_row(mut data, node, .Root, PanelRow { title: group.name.clone(), detail: "관리자" })
+    directory_menu_rows(mut data, node, group)
+    directory_row(mut data, node, .Members, PanelRow { title: "멤버" }, 2)
+    let start = data.rows.len()
+    let other = OrganizationMember { userID: ACCOUNT_BOB, email: "bob@example.invalid", role: "member" }
+    let admin = OrganizationMember { userID: ACCOUNT_DOCUMENT, email: "admin@example.invalid", role: "admin" }
+    let invite = OrganizationInvitation {
+        id: ACCOUNT_DOCUMENT, organizationID: group.id.clone(), organizationName: group.name.clone(),
+        email: "invite@example.invalid", inviterEmail: profile.email.clone(), expiresAt: 100,
+        mailStatus: "sent", replacesShares: false
+    }
+    roster_rows(mut data, [other, admin], [invite], group, profile)
+    directory_children(mut data, start, node, .Member)
+    directory_row(mut data, node, .Agents, PanelRow { title: "에이전트" }, 1)
+    let agents = data.rows.len()
+    let agent = OrganizationAgent { id: "agent", revision: "v1", name: "교정" }
+    organization_agent_rows(mut data, group, group.name, [agent])
+    directory_children(mut data, agents, node, .Agent)
+    let .Ok(reply) = try std.json.decode<PanelState>(remote_rows(move data.rows)) else { assert false; return app }
+    app.shell.organizations = move reply.rows
+    focus_tool(mut app.shell, panel_code(.Organizations))
+    assert directory_toggle(mut app.shell, .Value(1), .None)
+    assert directory_toggle(mut app.shell, .Value(1), .OrgMembers)
+    assert directory_toggle(mut app.shell, .Value(1), .OrgAgents)
+    reflow(mut app)
+    app
+}
+
+test "directory popup groups member invitation and agent actions with the original confirmations" {
+    provide { Store, GlyphMeasure } {
+        let app = directory_subject_fixture()
+        let subjects = Vec.new<CommandArg>()
+        for line in directory_lines(app.shell) {
+            if line.kind == .Subject { subjects.push(line.root) }
+        }
+        assert subjects.len() == 4
+        let frame = shell_frame(app.shell, app.width, app.height)
+        assert frame_hits(frame, .InviteEmail) && frame_hits(frame, .AddAgent)
+        assert !frame_hits(frame, .ReviewRemoval) && !frame_hits(frame, .ChangeMemberRole)
+        assert !frame_hits(frame, .RevokeInvite) && !frame_hits(frame, .DeleteAgent)
+        let other = tree_row(frame, .OrganizationMore, arg_value(subjects[0]))
+        assert organization_route(mut app, organization_event(.ContextMenu, .None, other.x + 6.0, other.y + 6.0))
+        let rows = app.shell.menu.main.rows.clone()
+        assert rows.len() == 3 && rows[0].op == .ChangeMemberRole
+        assert rows[1].op == .ReviewRemoval && rows[2].op == .ReviewBlock && rows[1].a == rows[2].a
+        assert organization_route(mut app, pane_menu_key(.Newline, .None))
+        assert app.shell.field == .ChangeMemberRole && value_arg(app.shell.target) == rows[0].a
+        assert app.shell.access_confirmation is .Some(info) && info.member == "bob@example.invalid"
+        assert invoke(mut app, .Dismiss, .None, .None, "")
+        assert click_directory(mut app, .OrganizationMore, subjects[1])
+        assert app.shell.menu.main.rows.len() == 1 && app.shell.menu.main.rows[0].title == "멤버로 변경…"
+        assert organization_route(mut app, pane_menu_key(.Cancel, .None))
+        assert click_directory(mut app, .OrganizationMore, subjects[2])
+        assert app.shell.menu.main.rows[0].op == .ResendInvite && app.shell.menu.main.rows[1].op == .RevokeInvite
+        assert click_directory(mut app, .PaneItem, .Value(1))
+        assert app.shell.field == .RevokeInvite && app.shell.prompt.contains("invite@example.invalid")
+        assert invoke(mut app, .Dismiss, .None, .None, "")
+        assert click_directory(mut app, .OrganizationMore, subjects[3])
+        assert app.shell.menu.main.rows[0].op == .AddAgent && app.shell.menu.main.rows[1].op == .DeleteAgent
+        assert click_directory(mut app, .PaneItem, .Value(1))
+        assert app.shell.field == .DeleteAgent && app.shell.prompt.contains("교정") && !app.panel_pending
+    }
+}
+
+test "directory popup refuses a stale handle and flips above a low opener" {
+    provide { Store, GlyphMeasure } {
+        let app = directory_editor_fixture()
+        assert click_directory(mut app, .OrganizationMore, .Value(3))
+        app.shell.menu.context = .Some(area(240.0, app.height - 48.0, 24.0, 24.0))
+        let overlay = shell_frame(app.shell, app.width, app.height)
+        let bottom = tree_row(overlay, .PaneItem, 1)
+        assert bottom.y + bottom.h < app.height - 48.0
+        app.shell.organizations[3].a = .Value(99)
+        assert !pane_menu_activate(mut app, 0, false, true)
+        assert app.shell.menu.mode == .Idle && app.shell.field == .Idle && !app.panel_pending
+    }
+}

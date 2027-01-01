@@ -35,7 +35,9 @@ priv fn fixture_organization_panel(mut b: Backend)
     assert created.rows[0].title == "‘디자인’ 조직을 만들었습니다."
     assert !b.auth.remote.changing && b.admin.worker == 0
     let owner = for group in b.profile.organizations { if group.name == "디자인" { break group.clone() } } else { fail invalid_account() }
-    assert owner.role == "admin" && owner.id != original.org
+    assert owner.role == "admin" && owner.id != original.org && created.organizationChanged == owner.id
+    assert !created.organizationUncertain
+    fixture_wizard_deliveries(mut b, owner)?
     for space in b.spaces { assert space.org != owner.id }
     assert b.active == original.key
     let current = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
@@ -59,6 +61,36 @@ priv fn fixture_organization_panel(mut b: Backend)
     let valid = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
     let done = fixture_panel(mut b, .Organizations, .RevokeInvite, fixture_command(valid, .RevokeInvite)?.a, "취소")?
     assert done.rows[0].title == "초대를 취소했습니다." && organization_invitations(b.api, group.id)?.is_empty()
+    fixture_directory_edit(mut b, owner)?
+}
+
+priv fn fixture_directory_edit(mut b: Backend, owner: AccountOrganization)
+        needs { HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let active = b.active
+    let initial = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let rename = for row in initial.rows {
+        if row.op == .RenameOrganization && row.organization is .Some(node) && node.id == owner.id { break row.a }
+    } else { fail invalid_account() }
+    let conflict = fixture_panel(mut b, .Organizations, .RenameOrganization, rename, "개인")?
+    assert !conflict.organizationError.is_empty() && conflict.organizationChanged.is_empty()
+    assert b.auth.remote.actions.contains(arg_value(rename)) && b.active == active
+    let saved = fixture_panel(mut b, .Organizations, .RenameOrganization, rename, "  공동 디자인  ")?
+    assert saved.organizationChanged == owner.id && saved.organizationError.is_empty()
+    assert b.auth.remote.actions.is_empty() && !saved.switched && b.active == active
+    let renamed = organization_rename(b.api, owner, "공동 디자인")?
+    assert renamed.id == owner.id && renamed.name == "공동 디자인" && b.profile.organizations.contains(renamed)
+    assert (try organization_rename(b.api, owner, "덮어쓰기")) is .Err(issue) && issue.code == 409
+    let updated = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let delete = for row in updated.rows {
+        if row.op == .DeleteOrganization && row.organization is .Some(node) && node.id == owner.id { break row.a }
+    } else { fail invalid_account() }
+    let blocked = fixture_panel(mut b, .Organizations, .DeleteOrganization, delete, owner.name)?
+    assert !blocked.organizationError.is_empty() && b.profile.organizations.contains(renamed)
+    let removed = fixture_panel(mut b, .Organizations, .DeleteOrganization, delete, renamed.name)?
+    assert removed.organizationChanged == owner.id && !removed.switched && b.active == active
+    assert !b.profile.organizations.contains(renamed) && b.auth.remote.actions.is_empty()
+    assert removed.rows[0].title.contains(renamed.name) && removed.rows[0].title.contains(short_id(owner.id, []))
 }
 
 priv fn fixture_publication_panel(mut b: Backend, item: WorkspaceEntry)

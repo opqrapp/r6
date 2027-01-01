@@ -1,0 +1,98 @@
+namespace outline
+
+priv fn wizard_rejection(app: Editor, command: CommandOp, target: u64, text: str) needs { StoreScript } {
+    let request = PanelRequest { window: app.window, panel: .Organizations, command, target, text: text.clone(), ranges: [] }
+    expect_store(.Panel, app.shell.catalog.selected, .None, std.json.encode(request))
+    reply_store(r#"{"wizardRejected":"창이 바뀌었습니다."}"#)
+    expect_directory_write(app, .Idle, 0, "")
+}
+
+priv fn wizard_directory_reply(mut app: Editor, role: OrganizationRole) needs { Store } {
+    let data = OrganizationResult {}
+    directory_row(mut data, OrganizationNode {}, .Create, PanelRow { title: "새 조직", op: .NewOrganization, a: .Value(91) })
+    let node = OrganizationNode { id: WIZARD_TEST_ORG, role, name: "편집부" }
+    directory_row(mut data, node, .Root, PanelRow { title: "편집부" })
+    assert update_panel(mut app, true, remote_rows(move data.rows))
+    assert !app.panel_pending
+}
+
+test "organization wizard renews missing and rejected create handles without replaying a write" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for missing in [true, false] {
+            let app = wizard_members_fixture()
+            wizard_add_fixture(mut app, "a@example.com")
+            assert click_directory(mut app, .Wizard, .Wizard(.Message))
+            wizard_type(mut app, "함께")
+            if missing {
+                forget_organization_rows(mut app.shell)
+                expect_directory_write(app, .Idle, 0, "")
+            } else { wizard_rejection(app, .NewOrganization, 7, "새 조직") }
+            assert click_directory(mut app, .Wizard, .Wizard(.Create))
+            assert app.shell.orgTree.wizard.directory == .Reading && app.panel_pending
+            wizard_directory_reply(mut app, .Admin)
+            assert app.shell.orgTree.wizard.step == .Members && app.shell.orgTree.wizard.target == 91
+            assert app.shell.orgTree.wizard.message == "함께" && app.shell.orgTree.wizard.name == " 새 조직 "
+            assert app.shell.orgTree.wizard.recipients[0].email == "a@example.com"
+            expect_directory_write(app, .NewOrganization, 91, "새 조직")
+            assert invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
+            assert app.panel_pending
+        }
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "organization wizard restores an unsubmitted invitation and requires fresh admin confirmation" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for role in [OrganizationRole.Admin, .Member] {
+            let app = wizard_members_fixture()
+            wizard_add_fixture(mut app, "a@example.com")
+            wizard_add_fixture(mut app, "b@example.com")
+            wizard_submit_fixture(mut app)
+            expect_wizard_send(app, "a@example.com", .Invite)
+            assert poll_panel(mut app) && wizard_stop(mut app)
+            expect_wizard_delivery(WizardRecipient { email: "a@example.com", state: .Sent })
+            assert poll_panel(mut app)
+            forget_organization_rows(mut app.shell)
+            assert invoke(mut app, .Wizard, .Wizard(.Retry), .Value(2), "")
+            let delivery = WizardDelivery { account: "account-1", organization: WIZARD_TEST_ORG, email: "b@example.com", op: .Invite }
+            wizard_rejection(app, .WizardInvite, 0, std.json.encode(delivery))
+            assert invoke(mut app, .Wizard, .Wizard(.Confirm), .None, "")
+            assert app.shell.orgTree.wizard.directory == .Reading && app.shell.orgTree.wizard.active == 0
+            wizard_directory_reply(mut app, role)
+            assert app.shell.orgTree.wizard.recipients[0].state == .Sent
+            assert app.shell.orgTree.wizard.recipients[1].state == .Waiting
+            assert !invoke(mut app, .Wizard, .Wizard(.Confirm), .None, "")
+            assert StoreScript.finish() == 0
+            if role == .Member {
+                assert app.shell.orgTree.wizard.lost
+                assert !invoke(mut app, .Wizard, .Wizard(.Retry), .Value(2), "")
+                continue
+            }
+            assert invoke(mut app, .Wizard, .Wizard(.Retry), .Value(2), "") && !app.panel_pending
+            expect_wizard_send(app, "b@example.com", .Invite)
+            assert invoke(mut app, .Wizard, .Wizard(.Confirm), .None, "")
+        }
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "organization wizard keeps drafts through failed refresh but clears them for a different account" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = wizard_members_fixture()
+        wizard_add_fixture(mut app, "a@example.com")
+        wizard_rejection(app, .NewOrganization, 7, "새 조직")
+        assert invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
+        assert update_panel(mut app, false, "") && !app.panel_pending
+        assert app.shell.orgTree.wizard.step == .Members && app.shell.orgTree.wizard.directory == .Stale
+        assert app.shell.orgTree.wizard.recipients[0].email == "a@example.com"
+        expect_directory_write(app, .Idle, 0, "")
+        assert invoke(mut app, .Wizard, .Wizard(.Create), .None, "")
+        app.shell.catalog.badge.key = "account-2"
+        wizard_directory_reply(mut app, .Admin)
+        assert !wizard_open(app.shell) && app.shell.orgTree.wizard.recipients.is_empty()
+        assert StoreScript.finish() == 0
+    }
+}

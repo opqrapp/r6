@@ -250,6 +250,13 @@ priv fn exercise_workspace_service(local: bool)
     wait_for_catalog(mut b)?
     check_starter_spaces(mut b)?
     verify_workspace_isolation(mut b, f)?
+    if local {
+        let team = organization_create(b.api, "로컬 편집부")?
+        let _ = account_register(b.api, team.id, "새 편집실", uuid())?
+        let linked = organization_space_rows(b.api, team)?
+        assert linked.managed && linked.rows.len() == 1
+        assert linked.rows[0].title == "새 편집실" && linked.rows[0].detail == "관리"
+    }
 }
 
 test "live workspace creation keeps the new sidebar empty, restores tabs and keeps identities across trash" {

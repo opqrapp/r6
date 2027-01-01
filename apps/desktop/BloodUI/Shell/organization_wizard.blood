@@ -1,0 +1,61 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum WizardAction {
+    Name, Email, Message, Next, Previous, Add, Remove, Create, Stop, Retry,
+    Confirm, CancelRetry, Done, Cancel, Resume, Up, Down, CopyUnsent, Review
+}
+
+@derive(Copy, Eq)
+priv enum WizardStep { Closed, Name, Members, Result, Uncertain }
+
+@derive(Copy, Eq, std.Json)
+priv enum InviteState { Waiting, Active, Sent, Sending, Failed, Disabled, Missing, Unknown, Lost, Joined }
+
+@derive(std.Json)
+priv struct WizardRecipient {
+    email: str
+    state: InviteState = .Waiting
+    id: str = ""
+    error: str = ""
+    stop: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum WizardDirectory { Ready, Stale, Reading }
+
+// The accepted organization UUID is the only destination for deliveries.
+// The create handle and the positional keys of the tree expire on refresh.
+priv struct OrganizationWizard {
+    step: WizardStep = .Closed
+    account: str = ""
+    organization: str = ""
+    target: u64 = 0
+    directory: WizardDirectory = .Ready
+    name: str = ""
+    email: str = ""
+    message: str = ""
+    error: str = ""
+    recipients: Vec<WizardRecipient> = []
+    nameSelection: Option<Selection> = .None
+    emailSelection: Option<Selection> = .None
+    messageSelection: Option<Selection> = .None
+    offset: u64 = 0
+    confirm: u64 = 0
+    active: u64 = 0
+    busy: bool = false
+    stopping: bool = false
+    lost: bool = false
+    batch: bool = false
+}
+
+priv fn wizard_open(s: Shell) -> bool {
+    s.orgTree.wizard.step != .Closed
+}
+
+priv fn wizard_followup(state: InviteState) -> bool {
+    match state {
+        .Waiting | .Missing | .Unknown | .Failed | .Sending => true
+        _ => false
+    }
+}

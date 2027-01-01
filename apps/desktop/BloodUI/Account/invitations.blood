@@ -127,13 +127,18 @@ priv fn organization_respond(api: AccountAPI, invite: OrganizationInvitation, ac
     }
 }
 
-priv fn organization_resend(api: AccountAPI, invite: OrganizationInvitation, resend: bool) needs { HTTP } fails { Issue } {
+priv fn resend_invitation(api: AccountAPI, invite: OrganizationInvitation)
+        -> OrganizationInvitation needs { HTTP } fails { Issue } {
     check_invitation(invite, "")?
     let path = "${organization_path(invite.organizationID)?}/invitations/${invite.id}"
-    if resend {
-        let bytes = invitation_request(api, "POST", "$path/resend", "")?
-        let _ = sent_invitation(bytes, invite.organizationID, invite.email)?
-    } else {
-        let _ = invitation_request(api, "DELETE", path, "")?
-    }
+    let bytes = invitation_request(api, "POST", "$path/resend", "")?
+    let sent = sent_invitation(bytes, invite.organizationID, invite.email)?
+    if sent.id == invite.id || sent.message != invite.message { fail invalid_account() }
+    sent
+}
+
+priv fn revoke_invitation(api: AccountAPI, invite: OrganizationInvitation) needs { HTTP } fails { Issue } {
+    check_invitation(invite, "")?
+    let path = "${organization_path(invite.organizationID)?}/invitations/${invite.id}"
+    let _ = invitation_request(api, "DELETE", path, "")?
 }

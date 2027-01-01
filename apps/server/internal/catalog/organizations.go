@@ -39,16 +39,23 @@ func (s *Store) CreateOrganization(ctx context.Context, actor, name string) (Org
 	return org, tx.Commit()
 }
 
-func createOrganization(ctx context.Context, tx *sql.Tx, actor, name string) (Organization, error) {
+func checkOrganizationName(ctx context.Context, tx *sql.Tx, actor, name, except string) error {
 	var duplicate bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memberships m
         JOIN organizations o ON o.id=m.organization_id
-        WHERE m.user_id=? AND m.role='admin' AND o.name=? COLLATE NOCASE)`, actor, name).Scan(&duplicate)
+        WHERE m.user_id=? AND m.role='admin' AND o.name=? COLLATE NOCASE AND o.id<>?)`, actor, name, except).Scan(&duplicate)
 	if err != nil {
-		return Organization{}, err
+		return err
 	}
 	if duplicate {
-		return Organization{}, ErrConflict
+		return ErrConflict
+	}
+	return nil
+}
+
+func createOrganization(ctx context.Context, tx *sql.Tx, actor, name string) (Organization, error) {
+	if err := checkOrganizationName(ctx, tx, actor, name, ""); err != nil {
+		return Organization{}, err
 	}
 	if err := membershipCapacity(ctx, tx, actor); err != nil {
 		return Organization{}, err
@@ -82,6 +89,34 @@ func authorizeOrganizationChange(ctx context.Context, tx *sql.Tx, actor, org str
 		return ErrReadOnly
 	}
 	return nil
+}
+
+func (s *Store) RenameOrganization(ctx context.Context, actor, org, expected, name string) (Organization, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Organization{}, err
+	}
+	defer tx.Rollback()
+	if err := authorizeOrganizationChange(ctx, tx, actor, org, false); err != nil {
+		return Organization{}, err
+	}
+	var current string
+	if err := tx.QueryRowContext(ctx, "SELECT name FROM organizations WHERE id=?", org).Scan(&current); err != nil {
+		return Organization{}, err
+	}
+	// A retry after a lost response may already have the requested name.
+	if current != name {
+		if current != expected {
+			return Organization{}, ErrConflict
+		}
+		if err := checkOrganizationName(ctx, tx, actor, name, org); err != nil {
+			return Organization{}, err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE organizations SET name=? WHERE id=?", name, org); err != nil {
+			return Organization{}, err
+		}
+	}
+	return Organization{ID: org, Name: name, Role: "admin"}, tx.Commit()
 }
 
 func (s *Store) DeleteOrganization(ctx context.Context, actor, org string) error {

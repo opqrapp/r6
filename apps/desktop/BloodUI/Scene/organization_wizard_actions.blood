@@ -1,0 +1,165 @@
+namespace outline
+
+priv fn clear_wizard_session(mut s: Shell) {
+    if wizard_open(s) {
+        s.orgTree.wizard = OrganizationWizard {}
+        dismiss_field(mut s)
+    }
+    s.orgTree.savedInvites = Map.new<str, OrganizationWizard>()
+}
+
+priv fn reconcile_invite_drafts(mut s: Shell) {
+    let stale = Vec.new<str>()
+    for id in s.orgTree.savedInvites.keys() {
+        let allowed = for row in s.organizations {
+            if row.organization is .Some(node) && node.kind == .Root && node.id == id && node.role == .Admin { break true }
+        } else { false }
+        if !allowed || (s.orgTree.savedInvites.get_view(id) is .Some(w) && w.account != s.catalog.badge.key) {
+            stale.push(id.clone())
+        }
+    }
+    for key in stale { let _ = s.orgTree.savedInvites.remove(key) }
+}
+
+priv fn wizard_close(mut app: Editor) -> bool needs { Store } {
+    if app.shell.orgTree.wizard.busy { return false }
+    let w = std.mem.replace(mut app.shell.orgTree.wizard, OrganizationWizard {})
+    wizard_field(mut app, .Idle)
+    if w.step == .Name || w.step == .Members {
+        directory_focus(mut app, .NewOrganization, value_arg(w.target))
+        return true
+    }
+    if w.step == .Result && w.account == app.shell.catalog.badge.key {
+        let id = w.organization.clone()
+        let _ = app.shell.orgTree.savedInvites.remove(id)
+        app.shell.orgTree.selected = id.clone()
+        app.shell.orgTree.reveal = id.clone()
+        app.shell.orgTree.filter = .All
+        let _ = app.shell.orgTree.expanded.insert(id.clone())
+        let _ = app.shell.orgTree.expanded.insert("${id}/members")
+        let unfinished = for row in w.recipients {
+            if wizard_followup(row.state) { break true }
+        } else { false }
+        if unfinished && !w.lost {
+            w.confirm = 0
+            w.email = ""
+            w.emailSelection = .None
+            app.shell.orgTree.savedInvites.insert(id, move w)
+        }
+    }
+    offer_reread(mut app.shell)
+    let _ = panel_action(mut app, .Idle, 0, "")
+    true
+}
+
+priv fn wizard_stop(mut app: Editor) -> bool {
+    let w: view OrganizationWizard = app.shell.orgTree.wizard
+    if !w.batch || !w.busy || w.stopping || w.active == 0 || w.active >= w.recipients.len() { return false }
+    app.shell.orgTree.wizard.stopping = true
+    true
+}
+
+priv fn open_wizard_review(mut app: Editor, index: u64) -> bool needs { Store } {
+    let w: view OrganizationWizard = app.shell.orgTree.wizard
+    if w.lost || w.confirm != 0 || index == 0 || index > w.recipients.len() { return false }
+    let item = w.recipients[index - 1].clone()
+    if !wizard_followup(item.state) { return false }
+    if item.state == .Unknown || item.state == .Sending {
+        return wizard_send(mut app, index - 1, .Query)
+    }
+    app.shell.orgTree.wizard.confirm = index
+    app.shell.orgTree.wizard.error = ""
+    if item.state == .Missing {
+        app.shell.orgTree.wizard.email = item.email.clone()
+        app.shell.orgTree.wizard.emailSelection = .None
+        wizard_field(mut app, .InviteEmail)
+    }
+    true
+}
+
+priv fn cancel_wizard_review(mut app: Editor) {
+    app.shell.orgTree.wizard.confirm = 0
+    app.shell.orgTree.wizard.email = ""
+    app.shell.orgTree.wizard.emailSelection = .None
+    app.shell.orgTree.wizard.error = ""
+    wizard_field(mut app, .Idle)
+}
+
+priv fn wizard_review_address(mut app: Editor) -> bool {
+    let index = app.shell.orgTree.wizard.confirm
+    if app.shell.field != .InviteEmail || index == 0 || index > app.shell.orgTree.wizard.recipients.len() ||
+       app.shell.orgTree.wizard.recipients[index - 1].state != .Missing { return false }
+    let .Some(email) = wizard_address(mut app.shell.orgTree.wizard) else { return false }
+    app.shell.orgTree.wizard.email = move email
+    app.shell.orgTree.wizard.error = ""
+    wizard_field(mut app, .Idle)
+    true
+}
+
+priv fn wizard_copy_unsent(mut app: Editor) -> bool {
+    let addresses = Vec.new<str>()
+    for item in app.shell.orgTree.wizard.recipients {
+        if item.state == .Waiting { addresses.push(item.email.clone()) }
+    }
+    if addresses.is_empty() { return false }
+    set_effect(mut app, .CopyPublicationLink, std.text.join(addresses, "\n"))
+}
+
+priv fn wizard_confirm(mut app: Editor) -> bool needs { Store } {
+    let at = app.shell.orgTree.wizard.confirm
+    if app.shell.field != .Idle { return false }
+    if at == 0 || at > app.shell.orgTree.wizard.recipients.len() || app.shell.orgTree.wizard.lost { return false }
+    let state = app.shell.orgTree.wizard.recipients[at - 1].state
+    let op = match state {
+        .Waiting => WizardDeliveryOp.Invite
+        .Failed => WizardDeliveryOp.Resend
+        .Missing => {
+            let .Some(email) = wizard_address(mut app.shell.orgTree.wizard) else { return false }
+            app.shell.orgTree.wizard.recipients[at - 1].email = move email
+            WizardDeliveryOp.Invite
+        }
+        _ => return false
+    }
+    cancel_wizard_review(mut app)
+    wizard_send(mut app, at - 1, op)
+}
+
+priv fn wizard_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg) -> bool needs { Store } {
+    if op == .Wizard && b == .None && (a == .Wizard(.Up) || a == .Wizard(.Down)) {
+        return wizard_move(mut app, a == .Wizard(.Down), 1)
+    }
+    if app.shell.orgTree.wizard.busy {
+        return op == .Wizard && a == .Wizard(.Stop) && b == .None && wizard_stop(mut app)
+    }
+    let step = app.shell.orgTree.wizard.step
+    let confirm = app.shell.orgTree.wizard.confirm != 0
+    if op == .Dismiss {
+        if confirm { cancel_wizard_review(mut app); return true }
+        return wizard_close(mut app)
+    }
+    wizard_remember(mut app)
+    if op == .Submit && a == .None && b == .None {
+        if step == .Name { return wizard_next(mut app) }
+        if step == .Members && app.shell.field == .InviteEmail { return wizard_add(mut app) }
+        if confirm { return wizard_review_address(mut app) }
+        return false
+    }
+    if op != .Wizard { return false }
+    let .Wizard(action) = a else { return false }
+    let row = action == .Remove || action == .Retry
+    if row {
+        if !(b is .Value(_)) { return false }
+    } else if b != .None { return false }
+    if confirm {
+        if action == .CancelRetry { cancel_wizard_review(mut app); return true }
+        if action == .Review { return wizard_review_address(mut app) }
+        return action == .Confirm && wizard_confirm(mut app)
+    }
+    if step == .Uncertain && action == .CopyUnsent { return wizard_copy_unsent(mut app) }
+    if action == .Cancel && (step == .Name || step == .Members) { return wizard_close(mut app) }
+    if action == .Done && (step == .Result || step == .Uncertain) { return wizard_close(mut app) }
+    if step == .Name && action == .Next { return wizard_next(mut app) }
+    if step == .Members { return wizard_members_action(mut app, action, arg_value(b)) }
+    if step == .Result && action == .Retry { return open_wizard_review(mut app, arg_value(b)) }
+    false
+}
