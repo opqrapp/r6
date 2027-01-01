@@ -1,0 +1,60 @@
+namespace outline
+
+test "search view moves controls at the width threshold and respects saved scope" {
+    let state = SearchState {
+        options: SearchOptions { term: "계획", flags: 3 }
+        pins: [SearchOptions { term: "계획", flags: 3 }]
+        rows: [PanelRow { title: "계획", op: .FindResult, b: .Value(9) }]
+    }
+    let ctx = SearchContext {}
+    let narrow = search_header_view(state, ctx, 219.0)
+    let assert .Some(tools) = narrow.toolbar
+    assert narrow.focus == .Focus { keep_scope: true } && narrow.summary == "Aa"
+    assert narrow.arrows.is_none() && tools.scope.intent == .ScopeMenu
+    assert tools.action.intent == .TogglePin && tools.action.selected && !tools.action.enabled
+    ctx.document = 4
+    assert search_toolbar_view(state, true).action.enabled
+    state.pending = true
+    let wide = search_header_view(state, ctx, 220.0)
+    let assert .Some(arrows) = wide.arrows
+    assert wide.toolbar.is_none() && wide.total == "1 / 1+"
+    assert !arrows.previous.enabled && !arrows.next.enabled
+    assert !search_toolbar_view(state, true).action.enabled
+}
+
+test "search view gives notices priority over fallback rows and clips the last group" {
+    let state = SearchState { pending: true, notice: "오류" }
+    let rect = area(0.0, 0.0, 240.0, FIND_TOOL_HEIGHT + FIND_RESULT_HEIGHT)
+    let waiting = search_list_view(state, true, rect)
+    assert waiting.notice == "검색 중…" && waiting.body == .Empty
+    state.pending = false
+    state.rows = [PanelRow {
+        title: "회의", detail: "연구", op: .FindResult, b: .Value(9)
+        excerpt: FindExcerpt { heading: "일정", ordinal: "2", width: 240.0 }
+    }]
+    let list = search_list_view(state, false, rect)
+    assert list.notice == "오류" && list.body == .Rows && list.rect.h == FIND_RESULT_HEIGHT
+    let assert .Some(window) = search_window_view(state, SearchContext { field: .Idle }, list.rect.h, .Figma)
+    assert window.start == 1 && window.total == 2 && window.count == 1
+    let cell = search_row_view(window, state.rows[0], 0, list.rect)
+    assert cell.selected && !cell.active && cell.measured
+    assert cell.spoken == "일정 회의 연구 2" && cell.hit.b == .Value(9)
+    assert search_window_view(state, SearchContext {}, FIND_RESULT_HEIGHT - 1.0, .Figma).is_none()
+}
+
+test "search view history headings leave source indices unchanged" {
+    let state = SearchState { history: true }
+    let rect = area(0.0, 0.0, 240.0, 2.0 * navigation_height(.Figma))
+    assert search_list_view(state, false, rect).body == .HistoryHint
+    assert search_list_view(state, true, rect).body == .Choices
+    state.pins = [SearchOptions { term: "고정" }]
+    state.recent = [SearchOptions { term: "최근" }]
+    search_history(mut state)
+    state.history_active = true
+    let assert .Some(window) = search_window_view(state, SearchContext { cursor: 1 }, rect.h, .Figma)
+    assert window.start == 2 && window.total == 4 && window.count == 2
+    assert search_group_start(window.grouping, state.rows, 1)
+    let cell = search_row_view(window, state.rows[1], 1, rect)
+    assert cell.active && cell.selected && cell.spoken == "최근"
+    assert cell.hit.op == .RecallSearch && cell.hit.a == .None && cell.hit.b == .RecentSearch
+}

@@ -1,0 +1,93 @@
+namespace outline
+
+priv fn search_context(s: Shell) -> SearchContext {
+    SearchContext { field: s.field, cursor: s.cursor, offset: s.dock_offsets[3], document: s.catalog.selected }
+}
+
+priv fn apply_search_position(mut s: Shell, ctx: SearchContext) {
+    s.cursor = ctx.cursor
+    s.dock_offsets[3] = ctx.offset
+}
+
+priv fn reduce_search(mut app: Editor, move msg: SearchMsg) -> SearchEffect {
+    let ctx = search_context(app.shell)
+    ctx.composing = !app.docs.is_empty() && app.docs[0].input.mark.is_some()
+    ctx.opening = app.panel_pending
+    let effect = search_update(mut app.shell.find, mut ctx, move msg)
+    apply_search_position(mut app.shell, ctx)
+    effect
+}
+
+priv fn send_search(mut app: Editor, move msg: SearchMsg) -> bool needs { Store } {
+    let effect = reduce_search(mut app, move msg)
+    match effect {
+        .Ignore => false
+        .Done => true
+        .Recent { tab, document } => open_recent_document(mut app, tab, document)
+        .Menu(choice) => present_sidebar_menu(mut app, find_menu(app.shell, choice == .SearchScope), .FindOption, choice)
+        .Open { index, ticket, row, preview } => {
+            cancel_preview_ticket(preview)
+            blur_field(mut app.shell)
+            focus_tool(mut app.shell, 3)
+            app.shell.cursor = row
+            panel_action(mut app, .FindResult, ticket, std.text.show(index))
+        }
+        .Restart { activate, replace } => {
+            if replace {
+                app.shell.query = app.shell.find.options.term.clone()
+                app.docs[0].input = field_input(app.shell.query)
+            }
+            let term = app.shell.query.clone()
+            begin_find(mut app, term, activate)
+            true
+        }
+        .Cancel { mode, preview } => {
+            cancel_preview_ticket(preview)
+            if mode != .ClosePanel && !app.shell.find.history { app.shell.results.clear() }
+            let _ = request(.CancelSearch, app.window, .Cancel(mode), "")
+            true
+        }
+        .CancelPreview(ticket) => { cancel_preview_ticket(ticket); true }
+        .Save(preview) => {
+            cancel_preview_ticket(preview)
+            app.shell.results.clear()
+            if app.shell.find.options.after.is_empty() {
+                let titles = find_titles(app.shell)
+                if !titles.is_empty() { let _ = send_search(mut app, .Titles(move titles)) }
+            }
+            if !save_all(mut app) {
+                let notice = app.shell.message.clone()
+                return send_search(mut app, .Failed(move notice))
+            }
+            send_search(mut app, .Saved)
+        }
+        .Start => start_search_request(mut app)
+        .Poll(ticket) => poll_search_request(mut app, ticket)
+        .Preview => read_search_choice(mut app)
+        .Submit => {
+            if shell_submit(app.shell) is .Some(hit) { let _ = find_action(mut app, hit.op, hit.a, hit.b) }
+            true
+        }
+    }
+}
+
+priv fn start_search_request(mut app: Editor) -> bool needs { Store } {
+    // The service only needs the current boundary, never the back stack.
+    let pages = std.mem.take(mut app.shell.find.options.pages)
+    let query = std.json.encode(app.shell.find.options)
+    app.shell.find.options.pages = move pages
+    let selected = if no_workspace(app.shell.catalog) { 0u64 } else { app.shell.catalog.selected }
+    let (ok, data) = request(.StartSearch, app.window, .Value(selected), query)
+    if !ok { return send_search(mut app, .Failed(move data)) }
+    let .Ok(ticket) = try std.json.decode<u64>(data) else { return false }
+    send_search(mut app, .Started(ticket))
+}
+
+priv fn poll_search_request(mut app: Editor, ticket: u64) -> bool needs { Store } {
+    let (ok, data) = request(.PollSearch, app.window, .Value(ticket), "")
+    if !ok { return send_search(mut app, .PollFailed { ticket, notice: move data }) }
+    if data.is_empty() { return false }
+    let .Ok(page) = try std.json.decode<SearchPage>(data) else { return send_search(mut app, .Malformed(ticket)) }
+    let _ = send_search(mut app, .Page { ticket, page: move page })
+    true
+}

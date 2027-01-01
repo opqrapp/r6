@@ -1,0 +1,227 @@
+namespace outline
+
+// The shell shares the field cursor and scroll offset across tools. Only
+// these two scalars are written back, before any effect runs.
+@derive(Copy)
+priv struct SearchContext {
+    field: CommandOp = .Search
+    cursor: u64 = 0
+    offset: u64 = 0
+    document: u64 = 0
+    composing: bool = false
+    opening: bool = false
+}
+
+priv enum SearchMsg {
+    Panel(SearchIntent)
+    Begin { term: str, activate: bool }
+    Catalog { term: str, navigate: bool }
+    Refresh
+    RetryAccess
+    OpenFailed { term: str, message: str }
+    Titles(Vec<PanelRow>)
+    Refocus { dirty: bool }
+    Browse(u64)
+    Submit
+    Remember
+    Closing { escape: bool }
+    Closed
+    Saved
+    Failed(str)
+    Started(u64)
+    Poll
+    Page { ticket: u64, page: SearchPage }
+    PollFailed { ticket: u64, notice: str }
+    Malformed(u64)
+}
+
+@derive(Copy, Eq)
+priv enum SearchEffect {
+    Ignore
+    Done
+    Menu(CommandArg)
+    Recent { tab: u64, document: u64 }
+    Open { index: u64, ticket: u64, row: u64, preview: Option<u64> }
+    Restart { activate: bool, replace: bool }
+    Cancel { mode: SearchCancellation, preview: Option<u64> }
+    CancelPreview(Option<u64>)
+    Save(Option<u64>)
+    Start
+    Poll(u64)
+    Preview
+    Submit
+}
+
+priv fn search_update(mut state: SearchState, mut ctx: SearchContext, move msg: SearchMsg) -> SearchEffect {
+    match msg {
+        .Panel(intent) => update_search_panel(mut state, mut ctx, intent)
+        .Begin { term, activate } => update_search_query(mut state, mut ctx, move term, activate)
+        .Catalog { term, navigate } => {
+            let activate = navigate || state.options.term != term
+            if !activate { retain_search_position(mut state, ctx) }
+            update_search_query(mut state, mut ctx, move term, activate)
+        }
+        .Refresh => {
+            retain_search_position(mut state, ctx)
+            let term = state.options.term.clone()
+            update_search_query(mut state, mut ctx, move term, false)
+        }
+        .RetryAccess => {
+            state.options.occurrence = ""
+            let term = state.options.term.clone()
+            let effect = update_search_query(mut state, mut ctx, move term, false)
+            state.lost = true
+            effect
+        }
+        .OpenFailed { term, message } => {
+            state.options.occurrence = ""
+            let effect = update_search_query(mut state, mut ctx, move term, false)
+            state.lost = true
+            state.notice = move message
+            effect
+        }
+        .Titles(rows) => { state.rows = move rows; .Done }
+        .Refocus { dirty } => refocus_search(mut state, ctx, dirty)
+        .Browse(index) => update_search_selection(mut state, mut ctx, index)
+        .Submit => {
+            if ctx.composing || state.lost || (state.history && !state.history_active) { return .Ignore }
+            if state.pending && (state.rows.is_empty() || !state.options.occurrence.is_empty()) {
+                state.commit = true
+                return .Done
+            }
+            .Submit
+        }
+        .Remember => { remember_query(mut state); .Done }
+        .Closing { escape } => {
+            if escape { cancel_search_navigation(mut state, mut ctx) }
+            remember_search_position(mut state, ctx)
+            if !state.pending { remember_query(mut state) }
+            .Done
+        }
+        .Closed => {
+            state.fetching = .None
+            .Cancel { mode: .ClosePanel, preview: .None }
+        }
+        .Saved => .Start
+        .Failed(notice) => {
+            // Keep the original open failure if the replacement query also failed.
+            if !state.lost || state.notice.is_empty() { state.notice = move notice }
+            .Done
+        }
+        .Started(ticket) => {
+            state.ticket = ticket
+            state.stale = false
+            state.pending = true
+            if state.lost && state.notice.is_empty() { state.notice = "권한 변경으로 선택을 해제했습니다." }
+            .Done
+        }
+        .Poll => .Poll(state.ticket)
+        .Page { ticket, page } => {
+            if state.ticket != ticket { return .Ignore }
+            update_search_page(mut state, mut ctx, move page)
+        }
+        .PollFailed { ticket, notice } => {
+            if state.ticket != ticket { return .Ignore }
+            let preview = take_search_read(mut state)
+            state.pending = false
+            state.rows.clear()
+            state.identities.clear()
+            state.ticket = 0
+            state.notice = move notice
+            state.lost = true
+            state.commit = false
+            .CancelPreview(preview)
+        }
+        .Malformed(ticket) => {
+            if state.ticket == ticket { state.pending = false }
+            .Ignore
+        }
+    }
+}
+
+priv fn update_search_query(mut state: SearchState, mut ctx: SearchContext, move term: str, activate: bool) -> SearchEffect {
+    if ctx.composing { retain_search_position(mut state, ctx) }
+    let preview = take_search_read(mut state)
+    state.confirmed = .None
+    state.ticket = 0
+    let empty = term.trim().is_empty()
+    if !ctx.composing && state.options.term != term {
+        reset_find_pages(mut state)
+        state.options.occurrence = ""
+        state.options.term = move term
+    }
+    if state.options.occurrence.is_empty() {
+        state.wheel = 0.0
+        state.manual_scroll = false
+        ctx.offset = 0
+    }
+    state.activate_result = activate && !ctx.composing && !empty
+    state.queued_move = .None
+    state.history = false
+    state.selection = 0
+    state.pending = false
+    state.commit = false
+    state.notice = ""
+    state.rows.clear()
+    state.identities.clear()
+    state.lost = false
+    state.retry_access = false
+    state.invalid = false
+    ctx.cursor = 0
+    // Composition invalidates the old ticket but keeps the validated catalog.
+    if ctx.composing { return .Cancel { mode: .KeepCatalog, preview } }
+    if empty { return .Cancel { mode: .Clear, preview } }
+    if (state.options.flags & 1) != 0 && state.options.document != ctx.document {
+        state.options.occurrence = ""
+        state.options.document = ctx.document
+    }
+    .Save(preview)
+}
+
+priv fn update_search_page(mut state: SearchState, mut ctx: SearchContext, move page: SearchPage) -> SearchEffect {
+    state.pending = page.pending
+    // Keep current-document title rows and replace the provisional local prefix.
+    let count = state.identities.len()
+    if count > 0 {
+        assert count <= state.rows.len()
+        let titles = state.rows.len() - count
+        state.rows.truncate(titles)
+    }
+    if !state.lost || !page.notice.is_empty() { state.notice = move page.notice }
+    state.invalid = page.invalid
+    state.identities = move page.identities
+    for row in move page.rows { state.rows.push(move row) }
+    if page.pending && (state.rows.is_empty() || !state.options.occurrence.is_empty()) { return .Done }
+    if state.rows.is_empty() {
+        if state.notice.is_empty() { state.notice = "일치하는 결과가 없습니다." }
+        let action = find_recovery(state.options, page.invalid)
+        state.rows.push(action)
+        state.commit = false
+        return .Done
+    }
+    let _ = restore_search_position(mut state, mut ctx)
+    if state.previous_page {
+        if page.pending { return .Done }
+        state.previous_page = false
+        ctx.cursor = state.rows.len() - 1
+    }
+    state.next = move page.next
+    if !page.pending && page.more && !state.next.is_empty() {
+        state.rows.push(PanelRow { title: "결과 더 보기", op: .MoreResults, a: .MoreResults })
+    }
+    if state.lost { state.commit = false; return .Done }
+    if ctx.field != .Search { return .Done }
+    if state.commit {
+        state.commit = false
+        return .Submit
+    }
+    if std.mem.replace(mut state.queued_move, .None) is .Some(op) {
+        state.activate_result = false
+        return update_search_step(mut state, mut ctx, op)
+    }
+    if state.activate_result {
+        state.activate_result = false
+        return .Preview
+    }
+    .Done
+}

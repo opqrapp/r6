@@ -1,0 +1,45 @@
+namespace outline
+
+test "search update separates cancellation, saving and a successful start without a store" {
+    let ctx = SearchContext { composing: true, offset: 4 }
+    let state = SearchState { pending: true, ticket: 8, fetching: .Some(1), queued_move: .Some(.PreviousChoice) }
+    state.options.term = "이전"
+    let cancel = search_update(mut state, mut ctx, .Begin { term: "ㅎ", activate: true })
+    assert cancel == (SearchEffect.Cancel { mode: .KeepCatalog, preview: .Some(8) })
+    assert state.options.term == "이전" && state.queued_move.is_none() && !state.pending
+    assert state.ticket == 0 && !state.activate_result && state.fetching.is_none()
+    ctx.composing = false
+    assert search_update(mut state, mut ctx, .Begin { term: "한", activate: true }) == .Save(.None)
+    assert state.options.term == "한" && state.activate_result && ctx.offset == 0
+    assert search_update(mut state, mut ctx, .Failed("저장 실패")) == .Done
+    assert !state.pending && state.ticket == 0 && state.notice == "저장 실패"
+    assert search_update(mut state, mut ctx, .Begin { term: "한", activate: false }) == .Save(.None)
+    assert search_update(mut state, mut ctx, .Saved) == .Start
+    assert search_update(mut state, mut ctx, .Started(9)) == .Done
+    assert state.ticket == 9 && state.pending && state.notice.is_empty()
+    assert search_update(mut state, mut ctx, .Poll) == .Poll(9)
+}
+
+test "search update ignores superseded pages and resolves the last movement after identity restoration" {
+    let ctx = SearchContext {}
+    let state = SearchState { ticket: 9, pending: true, activate_result: true }
+    state.options.occurrence = "second"
+    assert search_update(mut state, mut ctx, .Submit) == .Done && state.commit
+    assert search_update(mut state, mut ctx, .Panel(.Next)) == .Done
+    assert search_update(mut state, mut ctx, .Panel(.Previous)) == .Done
+    assert !state.commit && state.queued_move == .Some(.PreviousChoice)
+    let page = SearchPage { rows: [
+        PanelRow { title: "한", op: .FindResult, b: .Value(9) },
+        PanelRow { title: "한국", op: .FindResult, a: .Value(1), b: .Value(9) }
+    ], identities: ["first", "second"], more: false, invalid: false, notice: "" }
+    assert search_update(mut state, mut ctx, .Page { ticket: 8, page: page.clone() }) == .Ignore
+    assert search_update(mut state, mut ctx, .PollFailed { ticket: 8, notice: "이전" }) == .Ignore
+    assert state.pending && state.rows.is_empty() && state.notice.is_empty()
+    assert search_update(mut state, mut ctx, .Page { ticket: 9, page: move page }) == .Preview
+    assert !state.pending && !state.activate_result && state.queued_move.is_none()
+    assert ctx.cursor == 0 && state.selection == 1 && state.options.occurrence.is_empty()
+    state.fetching = .Some(0)
+    assert search_update(mut state, mut ctx, .Browse(0)) == .Done
+    assert search_update(mut state, mut ctx, .PollFailed { ticket: 9, notice: "권한" }) == .CancelPreview(.Some(9))
+    assert state.lost && state.rows.is_empty() && state.ticket == 0 && state.notice == "권한"
+}

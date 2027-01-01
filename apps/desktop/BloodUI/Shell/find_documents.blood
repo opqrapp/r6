@@ -13,12 +13,16 @@ priv fn document_search_count(state: SearchState, index: u64 = 0) -> str {
 
 // Headings occupy display rows only. Commands and occurrence IDs keep their service indices.
 priv fn find_heading_at(state: SearchState, i: u64) -> bool {
-    let row: view PanelRow = state.rows[i]
-    if (state.options.flags & 1) != 0 || row.op != .FindResult || row.excerpt.heading.is_empty() { return false }
-    if i == 0 || state.rows[i - 1].op != .FindResult { return true }
-    let previous: view FindExcerpt = state.rows[i - 1].excerpt
+    (state.options.flags & 1) == 0 && search_document_start(state.rows, i)
+}
+
+priv fn search_document_start(rows: Vec<PanelRow>, i: u64) -> bool {
+    let row: view PanelRow = rows[i]
+    if row.op != .FindResult || row.excerpt.heading.is_empty() { return false }
+    if i == 0 || rows[i - 1].op != .FindResult { return true }
+    let previous: view FindExcerpt = rows[i - 1].excerpt
     if row.excerpt.slot != 0 { return previous.slot != row.excerpt.slot }
-    previous.heading != row.excerpt.heading || state.rows[i - 1].detail != row.detail
+    previous.heading != row.excerpt.heading || rows[i - 1].detail != row.detail
 }
 
 priv fn find_row_position(state: SearchState, index: u64) -> u64 {
@@ -36,7 +40,11 @@ priv fn find_display_count(state: SearchState) -> u64 {
 }
 
 priv fn active_find_result(s: Shell) -> bool {
-    s.field == .Search && !s.find.lost && (s.find.current_title || s.find.target.is_some() || s.find.fetching.is_some())
+    search_result_active(s.find, s.field)
+}
+
+priv fn search_result_active(state: SearchState, field: CommandOp) -> bool {
+    field == .Search && !state.lost && (state.current_title || state.target.is_some() || state.fetching.is_some())
 }
 
 priv fn find_indent(row: PanelRow) -> f64 {
@@ -57,21 +65,19 @@ priv fn document_search_heading(mut f: ShellFrame, row: PanelRow, r: Box) {
     caption(mut f, path, row.detail.replace(" › ", " / "), 10.0, BROWSE_NOTE, false, false)
 }
 
-priv fn document_search_row(mut f: ShellFrame, row: PanelRow, r: Box, selected: bool, active: bool) {
+priv fn document_search_row(mut f: ShellFrame, row: PanelRow, cell: SearchRowView) {
+    let r = cell.hit.rect
     let e: view FindExcerpt = row.excerpt
-    let measured = e.width == r.w
-    let passage = if measured { e.passage.clone() } else { row.title.clone() }
     let indent = find_indent(row)
     let body = area(r.x + indent, r.y, r.w - indent, r.h)
-    if selected && !active {
+    if cell.selected && !cell.active {
         let card = area(body.x + PANEL_INSET, r.y, body.w - 2.0 * PANEL_INSET, r.h - 2.0)
         fill_shell(mut f, card, BROWSE_HOVER, 5.0)
-    } else { document_card(mut f, body, selected, selected) }
+    } else { document_card(mut f, body, cell.selected, cell.selected) }
     let text = area(body.x + PANEL_TEXT_X, r.y, body.w - 2.0 * PANEL_TEXT_X, r.h)
-    if measured { find_highlights(mut f, text, e.marks) }
-    caption(mut f, text, passage, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_INK, false, false)
-    let hit = Hit { rect: r, op: row.op, a: row.a, b: row.b }
-    // Keep the source available to screen readers when excerpts are identical.
-    let spoken = if row.op == .FindResult { "${e.heading} ${row.title} ${row.detail} ${e.ordinal}" } else { row.title.clone() }
-    part(mut f, hit, spoken, LIST_ITEM, selected, true)
+    let size = navigation_size(f.style, PANEL_BODY_SIZE)
+    if cell.measured {
+        find_highlights(mut f, text, e.marks)
+        caption(mut f, text, e.passage, size, BROWSE_INK, false, false)
+    } else { caption(mut f, text, row.title, size, BROWSE_INK, false, false) }
 }

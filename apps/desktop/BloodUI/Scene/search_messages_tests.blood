@@ -1,0 +1,39 @@
+namespace outline
+
+test "search gestures round trip through hits and native arguments including the first match" {
+    let intents: Vec<SearchIntent> = [
+        .Focus { keep_scope: true }, .Focus { keep_scope: false }, .ScopeMenu, .FiltersMenu,
+        .ToggleHistory, .TogglePin, .More, .Previous, .Next, .Clear, .ResetFilters, .DisableRegex, .Everywhere,
+        .Recall { index: 0, source: .PinnedSearch }, .Recall { index: 4, source: .RecentSearch },
+        .Result { index: 0, ticket: 91 }, .Result { index: 499, ticket: 93 }, .Recent { tab: 6, document: 88 }
+    ]
+    for choice in [CommandArg.CycleSearchKind, .ToggleScope, .AllSpaces, .CurrentDocument, .SearchAll,
+                   .SearchBody, .SearchComments, .SearchAttachments, .MatchCase, .WholeWord, .Regex] {
+        intents.push(.Choose { choice })
+    }
+    for gesture in intents {
+        let hit = search_hit(area(2.0, 3.0, 4.0, 5.0), gesture)
+        assert hit.rect.x == 2.0 && hit.rect.y == 3.0 && hit.rect.w == 4.0 && hit.rect.h == 5.0
+        assert search_intent(hit.op, hit.a, hit.b) == .Some(gesture)
+        let a = command_arg(hit.op, arg_code(hit.a))
+        let b = command_option(hit.op, arg_code(hit.b))
+        assert search_intent(hit.op, a, b) == .Some(gesture)
+    }
+    assert search_intent(.OpenDocument, .Value(11), .None).is_none()
+    assert search_intent(.FindOption, .AllMatches, .None).is_none()
+    assert search_intent(.FindResult, .SearchBody, .Value(42)).is_none()
+    assert search_intent(.RecallSearch, .None, .None).is_none()
+    assert search_intent(.MoreResults, .Invalid(1), .None).is_none()
+    assert search_intent(.ClearSearch, .None, .KeepSearchScope).is_none()
+}
+
+test "global search menu options reach the panel that declared the gesture" {
+    let s = shell_fixture()
+    for scope in [true, false] {
+        for item in find_menu(s, scope) {
+            if item.title.is_empty() { continue }
+            let assert .Some(.Choose { choice }) = search_intent(item.op, item.a, item.b)
+            assert choice == item.a
+        }
+    }
+}

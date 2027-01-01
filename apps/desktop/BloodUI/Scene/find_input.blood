@@ -10,42 +10,8 @@ priv fn search_return(mut app: Editor, e: Event) -> bool needs { Store, GlyphMea
 }
 
 priv fn step_find(mut app: Editor, op: CommandOp) -> bool needs { Store } {
-    if app.docs[0].input.mark.is_some() { return false }
-    // Moving the selection cancels a queued edit, including during a remote read.
-    app.shell.find.manual_scroll = false
-    app.shell.find.commit = false
-    if app.shell.find.pending && !active_find_result(app.shell) &&
-       (app.shell.find.rows.is_empty() || !app.shell.find.options.occurrence.is_empty()) {
-        // Only the last arrow applies, after the saved hit is known.
-        if app.shell.find.options.occurrence.is_empty() && op == .NextChoice {
-            app.shell.find.queued_move = .None
-            app.shell.find.activate_result = true
-        } else { app.shell.find.queued_move = .Some(op) }
-        return true
-    }
-    if app.shell.find.rows.is_empty() { return false }
-    if app.shell.find.history {
-        if !app.shell.find.history_active {
-            if op == .PreviousChoice { return true }
-            app.shell.find.history_active = true
-            app.shell.cursor = 0
-        } else if op == .PreviousChoice {
-            app.shell.cursor -= std.num.min(1, app.shell.cursor)
-        } else {
-            app.shell.cursor = std.num.min(app.shell.cursor + 1, app.shell.find.rows.len() - 1)
-        }
-        app.shell.dock_offsets[3] = 0
-        return true
-    }
-    if op == .PreviousChoice && can_load_previous_find_page(app.shell) { return previous_find_page(mut app) }
-    let .Some(next) = find_neighbor(app.shell, op == .NextChoice) else { return true }
-    if op == .NextChoice && next == 0 && !app.shell.find.lost && !app.shell.find.options.pages.is_empty() {
-        return first_find_page(mut app)
-    }
-    if app.shell.find.rows[next].op == .MoreResults {
-        return find_action(mut app, .MoreResults, .MoreResults, .None)
-    }
-    browse_find_result(mut app, next)
+    let intent: SearchIntent = if op == .PreviousChoice { .Previous } else { .Next }
+    send_search(mut app, .Panel(intent))
 }
 
 priv fn search_title_hit(frame: ShellFrame, e: Event) -> bool {
@@ -81,16 +47,5 @@ priv fn click_find_result(mut app: Editor, h: Hit, clicks: u64) -> bool needs { 
 }
 
 priv fn browse_find_result(mut app: Editor, index: u64) -> bool needs { Store } {
-    assert index < find_count(app.shell.find)
-    let waiting = !app.shell.find.lost && app.shell.cursor == index && app.shell.find.fetching.is_some()
-    if app.shell.find.lost { app.shell.find.notice = "" }
-    app.shell.find.lost = false
-    app.shell.find.activate_result = false
-    app.shell.find.queued_move = .None
-    app.shell.find.commit = false
-    app.shell.find.options.occurrence = ""
-    app.shell.find.previous_page = false
-    app.shell.find.manual_scroll = false
-    app.shell.cursor = index
-    waiting || read_search_choice(mut app)
+    send_search(mut app, .Browse(index))
 }

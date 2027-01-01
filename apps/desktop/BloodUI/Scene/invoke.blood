@@ -55,11 +55,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     let tab = current_tab(app.shell)
     let returning = returning_layout(app, op, a)
     let close_search = field == .Search && (op == .Dismiss || (search_tool && (b == .ToggleTool || b == .HideTool)))
-    if close_search {
-        if op == .Dismiss { cancel_find_navigation(mut app.shell) }
-        remember_find_position(mut app.shell)
-        if !app.shell.find.pending { remember_query(mut app.shell.find) }
-    }
+    if close_search { let _ = send_search(mut app, .Closing { escape: op == .Dismiss }) }
     let shortcuts = tool_visible(app.shell, SHORTCUT_TOOL)
     take_explorer_navigation(mut app.shell, op)
     let ok = run_command(mut app, op, a, b, text)
@@ -69,8 +65,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     if app.navigation.replay && op == .Submit { return ok }
     let keep_selection = shortcuts != tool_visible(app.shell, SHORTCUT_TOOL) && document_caret_visible(app)
     if field == .Search && app.shell.field != .Search {
-        let _ = request(.CancelSearch, app.window, .Cancel(.ClosePanel), "")
-        app.shell.find.fetching = .None
+        let _ = send_search(mut app, .Closed)
     }
     if tab != 0 && buffer_index(app, before) is .Some(i) && pending(app.docs[i]) {
         pin_preview(mut app.shell, tab)

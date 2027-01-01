@@ -1,0 +1,98 @@
+namespace outline
+
+// Search owns the meaning of each gesture. Only the shell boundary speaks
+// CommandOp/CommandArg, shared by keyboard shortcuts, hit testing and menus.
+@derive(Copy, Eq)
+priv enum SearchIntent {
+    Focus { keep_scope: bool }
+    ScopeMenu
+    FiltersMenu
+    ToggleHistory
+    TogglePin
+    Choose { choice: CommandArg }
+    Recall { index: u64, source: CommandArg }
+    More
+    Previous
+    Next
+    Result { index: u64, ticket: u64 }
+    Recent { tab: u64, document: u64 }
+    Clear
+    ResetFilters
+    DisableRegex
+    Everywhere
+}
+
+priv fn search_hit(rect: Box, intent: SearchIntent) -> Hit {
+    match intent {
+        .Focus { keep_scope } => Hit { rect, op: .Search, b: if keep_scope { .KeepSearchScope } else { .None } }
+        .ScopeMenu => Hit { rect, op: .FindOption, a: .SearchScope }
+        .FiltersMenu => Hit { rect, op: .FindOption, a: .SearchFilters }
+        .ToggleHistory => Hit { rect, op: .TogglePreview }
+        .TogglePin => Hit { rect, op: .PinSearch }
+        .Choose { choice } => Hit { rect, op: .FindOption, a: choice }
+        .Recall { index, source } => Hit { rect, op: .RecallSearch, a: value_arg(index), b: source }
+        .More => Hit { rect, op: .MoreResults, a: .MoreResults }
+        .Previous => Hit { rect, op: .MoreResults, a: .PreviousResult }
+        .Next => Hit { rect, op: .MoreResults, a: .NextResult }
+        .Result { index, ticket } => Hit { rect, op: .FindResult, a: value_arg(index), b: value_arg(ticket) }
+        .Recent { tab, document } => Hit { rect, op: .RecentDocument, a: value_arg(tab), b: value_arg(document) }
+        .Clear => Hit { rect, op: .ClearSearch }
+        .ResetFilters => Hit { rect, op: .ResetSearchOptions }
+        .DisableRegex => Hit { rect, op: .DisableRegex }
+        .Everywhere => Hit { rect, op: .FindEverywhere }
+    }
+}
+
+priv fn search_number(arg: CommandArg) -> bool {
+    // Index zero is encoded as .None for both the first hit and the first saved query.
+    arg == .None || arg is .Value(_)
+}
+
+priv fn search_intent(op: CommandOp, a: CommandArg, b: CommandArg) -> Option<SearchIntent> {
+    if op == .Search && a == .None && (b == .None || b == .KeepSearchScope) {
+        return .Some(.Focus { keep_scope: b == .KeepSearchScope })
+    }
+    if op == .RecallSearch && search_number(a) && (b == .PinnedSearch || b == .RecentSearch) {
+        return .Some(.Recall { index: arg_value(a), source: b })
+    }
+    if op == .FindResult && search_number(a) && search_number(b) {
+        return .Some(.Result { index: arg_value(a), ticket: arg_value(b) })
+    }
+    if op == .RecentDocument && search_number(a) && search_number(b) {
+        return .Some(.Recent { tab: arg_value(a), document: arg_value(b) })
+    }
+    if b != .None { return .None }
+    if op == .FindOption {
+        return match a {
+            .SearchScope => .Some(.ScopeMenu)
+            .SearchFilters => .Some(.FiltersMenu)
+            .CycleSearchKind | .AllSpaces | .CurrentDocument | .SearchAll | .SearchBody |
+            .SearchComments | .SearchAttachments | .ToggleScope | .MatchCase | .WholeWord |
+            .Regex => .Some(.Choose { choice: a })
+            _ => .None
+        }
+    }
+    if op == .MoreResults {
+        return match a {
+            .MoreResults => .Some(.More)
+            .PreviousResult => .Some(.Previous)
+            .NextResult => .Some(.Next)
+            _ => .None
+        }
+    }
+    if a != .None { return .None }
+    match op {
+        .TogglePreview => .Some(.ToggleHistory)
+        .PinSearch => .Some(.TogglePin)
+        .ClearSearch => .Some(.Clear)
+        .ResetSearchOptions => .Some(.ResetFilters)
+        .DisableRegex => .Some(.DisableRegex)
+        .FindEverywhere => .Some(.Everywhere)
+        _ => .None
+    }
+}
+
+priv fn find_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg) -> bool needs { Store } {
+    let .Some(intent) = search_intent(op, a, b) else { return false }
+    search_panel_action(mut app, intent)
+}

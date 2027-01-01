@@ -1,27 +1,19 @@
 namespace outline
 
-priv fn find_arrow(mut f: ShellFrame, r: Box, up: bool, enabled: bool) {
-    let icon = if up { "chevron.up" } else { "chevron.down" }
-    let label = if up { "이전 결과" } else { "다음 결과" }
-    let hit = Hit { rect: r, op: .MoreResults, a: if up { .PreviousResult } else { .NextResult } }
-    if enabled { selection_surface(mut f, r, false) }
-    symbol(mut f, r, icon, 12.0, if enabled { SECONDARY } else { MUTED })
-    part(mut f, hit, label, BUTTON, false, enabled, .IconOnly)
-}
-
 priv fn find_arrows(mut f: ShellFrame, s: Shell, x: f64, y: f64) {
-    if s.find.history { return }
-    let previous = can_load_previous_find_page(s) || find_neighbor(s, false).is_some()
-    find_arrow(mut f, area(x, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), true, previous)
-    find_arrow(mut f, area(x + PANEL_BUTTON_SIZE, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), false, find_neighbor(s, true).is_some())
+    draw_search_arrows(mut f, search_arrows_view(s.find, search_context(s)), x, y)
 }
 
 priv fn search_start(s: Shell, count: u64, n: u64) -> u64 {
+    search_window_start(s.find, search_context(s), count, n)
+}
+
+priv fn search_window_start(state: SearchState, ctx: SearchContext, count: u64, n: u64) -> u64 {
     if count == 0 || n <= count { return 0 }
-    let start = std.num.min(dock_offset(s, 3), n - count)
-    if s.find.manual_scroll { return start }
-    let selection = if s.field == .Search { s.cursor } else { s.find.selection }
-    let index = find_row_position(s.find, std.num.min(selection, s.find.rows.len() - 1))
+    let start = std.num.min(ctx.offset, n - count)
+    if state.manual_scroll { return start }
+    let selection = if ctx.field == .Search { ctx.cursor } else { state.selection }
+    let index = find_row_position(state, std.num.min(selection, state.rows.len() - 1))
     if index >= start + count { return index + 1 - count }
     std.num.min(start, index)
 }

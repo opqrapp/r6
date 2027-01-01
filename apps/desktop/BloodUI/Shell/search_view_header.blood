@@ -1,0 +1,166 @@
+namespace outline
+
+priv struct SearchButton {
+    intent: SearchIntent
+    icon: str
+    label: str
+    enabled: bool = true
+    selected: bool = false
+}
+
+priv struct SearchArrows {
+    previous: SearchButton
+    next: SearchButton
+}
+
+priv fn search_arrows_view(state: SearchState, ctx: SearchContext) -> Option<SearchArrows> {
+    if state.history { return .None }
+    let cursor = if ctx.field == .Search { ctx.cursor } else { state.selection }
+    .Some(SearchArrows {
+        previous: SearchButton {
+            intent: .Previous, icon: "chevron.up", label: "이전 결과",
+            enabled: search_previous_page(state, cursor) || search_result_neighbor(state, cursor, false).is_some()
+        }
+        next: SearchButton {
+            intent: .Next, icon: "chevron.down", label: "다음 결과", enabled: search_result_neighbor(state, cursor, true).is_some()
+        }
+    })
+}
+
+priv struct SearchToolbarView {
+    scope: SearchButton
+    title: str
+    action: SearchButton
+    filters: SearchButton
+}
+
+priv fn search_toolbar_view(state: SearchState, has_document: bool) -> SearchToolbarView {
+    let q: view SearchOptions = state.options
+    let current = (q.flags & 1) != 0
+    let title = if current { "현재 문서" } else { "모든 공간" }
+    let action = if q.term.trim().is_empty() {
+        SearchButton {
+            intent: .ToggleHistory, icon: if state.history { "xmark" } else { "clock" }
+            label: if state.history { "검색 기록 닫기" } else { "검색 기록" }
+        }
+    } else {
+        let pinned = search_index(state.pins, q).is_some()
+        SearchButton {
+            intent: .TogglePin, icon: if pinned { "pin.fill" } else { "pin" }, label: "검색어 고정",
+            selected: pinned, enabled: !state.pending && !state.invalid && (!current || has_document)
+        }
+    }
+    SearchToolbarView {
+        scope: SearchButton { intent: .ScopeMenu, icon: if current { "doc.text" } else { "globe" }, label: "검색 범위, $title" }
+        title, action,
+        filters: SearchButton { intent: .FiltersMenu, icon: "slider.horizontal.3", label: "검색 필터" }
+    }
+}
+
+// The dock title owns whichever controls do not fit beside the field.
+priv struct SearchHeaderView {
+    focus: SearchIntent
+    active: bool
+    hint: str
+    total: str
+    highlighted: bool
+    arrows: Option<SearchArrows>
+    toolbar: Option<SearchToolbarView>
+    summary: str
+}
+
+priv fn search_header_view(state: SearchState, ctx: SearchContext, width: f64) -> SearchHeaderView {
+    let active = ctx.field == .Search
+    let current = (state.options.flags & 1) != 0
+    let inline = search_inline_tools(state, width)
+    let total = document_search_count(state, if active { ctx.cursor } else { state.selection })
+    SearchHeaderView {
+        focus: .Focus { keep_scope: current }, active,
+        hint: if current { "현재 문서에서 찾기" } else { "제목과 본문 검색" }
+        highlighted: !total.is_empty() && search_result_active(state, ctx.field), total,
+        arrows: if inline { search_arrows_view(state, ctx) } else { .None }
+        toolbar: if inline { .None } else { .Some(search_toolbar_view(state, ctx.document != 0)) }
+        summary: find_filters(state.options)
+    }
+}
+
+priv fn draw_search_button(mut f: ShellFrame, r: Box, button: SearchButton) {
+    let hit = search_hit(r, button.intent)
+    if button.intent == .TogglePin {
+        let ink = if !button.enabled { MUTED } else if button.selected { BROWSE_TINT } else { BROWSE_NOTE }
+        symbol(mut f, r, button.icon, 13.0, ink)
+    } else if button.intent == .Previous || button.intent == .Next {
+        if button.enabled { selection_surface(mut f, r, false) }
+        symbol(mut f, r, button.icon, 12.0, if button.enabled { SECONDARY } else { MUTED })
+    } else {
+        panel_button(mut f, hit, button.icon, button.label, 13.0)
+        return
+    }
+    part(mut f, hit, button.label, BUTTON, button.selected, button.enabled, .IconOnly)
+}
+
+priv fn draw_search_arrows(mut f: ShellFrame, arrows: Option<SearchArrows>, x: f64, y: f64) {
+    let .Some(pair) = arrows else { return }
+    draw_search_button(mut f, area(x, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), pair.previous)
+    draw_search_button(mut f, area(x + PANEL_BUTTON_SIZE, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), pair.next)
+}
+
+priv fn draw_search_toolbar(mut f: ShellFrame, tools: SearchToolbarView, right: f64, top: f64, inline: bool) -> f64 {
+    let width = if inline { 60.0 } else { PANEL_BUTTON_SIZE }
+    let scope = area(right - 2.0 * PANEL_BUTTON_SIZE - width, top, width, FIND_TOOL_HEIGHT)
+    if inline {
+        caption(mut f, scope, tools.title, PANEL_META_SIZE, BROWSE_NOTE, false, true)
+        part(mut f, search_hit(scope, tools.scope.intent), tools.scope.label, BUTTON, false, true)
+    } else { draw_search_button(mut f, scope, tools.scope) }
+    let pin = area(scope.x + scope.w, top, PANEL_BUTTON_SIZE, FIND_TOOL_HEIGHT)
+    draw_search_button(mut f, pin, tools.action)
+    let filters = area(pin.x + pin.w, top, PANEL_BUTTON_SIZE, FIND_TOOL_HEIGHT)
+    draw_search_button(mut f, filters, tools.filters)
+    scope.x
+}
+
+priv fn draw_search_input(mut f: ShellFrame, header: SearchHeaderView, box: Box, term: str) {
+    let hit = search_hit(box, header.focus)
+    let reserve = if header.toolbar.is_some() || header.total.is_empty() { 0.0 } else {
+        // Leave space for the field icon, clear button and at least 64pt of editable text.
+        std.f64.min(box.w - 112.0, 2.0 * PANEL_BUTTON_SIZE + 8.0 + header.total.len().to_f64() * 7.0)
+    }
+    let (label, clear) = panel_search_input(mut f, hit, "검색어 입력", header.active, term.is_empty(), true, reserve)
+    if reserve > 0.0 {
+        let x = box.x + box.w - reserve
+        let right = box.x + box.w - 2.0 * PANEL_BUTTON_SIZE - 2.0
+        let count = area(x, box.y, right - x, box.h)
+        let ink = if header.highlighted { BROWSE_TINT } else { BROWSE_NOTE }
+        caption(mut f, count, header.total, PANEL_META_SIZE, ink, true, true)
+        draw_search_arrows(mut f, header.arrows, right, box.y + 2.0)
+    }
+    if !header.active { caption(mut f, label, term, navigation_size(f.style), BROWSE_INK, false, false) }
+    if term.is_empty() {
+        caption(mut f, label, header.hint, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_META, false, false)
+    } else {
+        let action = search_hit(clear, .Clear)
+        icon_button(mut f, clear, "xmark.circle.fill", action.op, action.a, false)
+    }
+}
+
+priv fn draw_search_header(mut f: ShellFrame, header: SearchHeaderView, term: str, r: Box, y: f64) -> f64 {
+    let field = panel_input_box(r, y)
+    draw_search_input(mut f, header, field, term)
+    let next = y + FIND_INPUT_HEIGHT
+    let x = r.x + PANEL_TEXT_X
+    let right = field.x + field.w
+    if header.toolbar is .Some(tools) {
+        let end = draw_search_toolbar(mut f, tools, right, next, false)
+        let text = if header.total.is_empty() { tools.title.clone() } else { header.total.clone() }
+        let ink = if header.highlighted { BROWSE_TINT } else { BROWSE_NOTE }
+        caption(mut f, area(x, next, end - x, FIND_TOOL_HEIGHT), text, PANEL_META_SIZE, ink, false, false)
+        next += FIND_TOOL_HEIGHT
+    }
+    if header.summary.is_empty() { return next }
+    let clear = area(x, next, right - x, FIND_TOOL_HEIGHT)
+    let text = area(x, next, clear.w - PANEL_BUTTON_SIZE, clear.h)
+    caption(mut f, text, header.summary, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_TINT, false, false)
+    symbol(mut f, area(right - PANEL_BUTTON_SIZE, next, PANEL_BUTTON_SIZE, clear.h), "xmark.circle.fill", 13.0, BROWSE_NOTE)
+    part(mut f, search_hit(clear, .ResetFilters), "검색 옵션 해제", BUTTON, false, true)
+    next + FIND_TOOL_HEIGHT
+}

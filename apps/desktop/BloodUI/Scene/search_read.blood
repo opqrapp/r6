@@ -34,13 +34,20 @@ priv struct SearchTarget {
 }
 
 priv fn cancel_search_read(mut s: SearchState) needs { Store } {
-    if s.fetching.is_some() || s.target.is_some() {
-        let _ = request(.CancelPreview, 0, .Value(s.ticket), "")
-    }
+    cancel_preview_ticket(take_search_read(mut s))
+}
+
+priv fn cancel_preview_ticket(ticket: Option<u64>) needs { Store } {
+    if ticket is .Some(id) { let _ = request(.CancelPreview, 0, .Value(id), "") }
+}
+
+priv fn take_search_read(mut s: SearchState) -> Option<u64> {
+    let active = s.fetching.is_some() || s.target.is_some()
     s.fetching = .None
     s.requested_slot = 0
     s.current_title = false
     s.target = .None
+    if active { .Some(s.ticket) } else { .None }
 }
 
 // The field cursor follows the requested hit. Selection tracks the last successful read.

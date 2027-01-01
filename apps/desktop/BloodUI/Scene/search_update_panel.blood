@@ -1,0 +1,104 @@
+namespace outline
+
+priv fn update_search_panel(mut state: SearchState, mut ctx: SearchContext, intent: SearchIntent) -> SearchEffect {
+    match intent {
+        .Focus { keep_scope: _ } => return .Ignore
+        .Recent { tab, document } => return .Recent { tab, document }
+        .Previous => return update_search_step(mut state, mut ctx, .PreviousChoice)
+        .Next => return update_search_step(mut state, mut ctx, .NextChoice)
+        .Result { index, ticket } => {
+            if ctx.opening || ctx.composing { return .Ignore }
+            let .Some(row) = search_occurrence(state, index, ticket) else { return .Ignore }
+            let preview = take_search_read(mut state)
+            remember_query(mut state)
+            ctx.cursor = row
+            state.lost = false
+            state.selection = row
+            remember_search_position(mut state, ctx)
+            return .Open { index, ticket, row, preview }
+        }
+        .ScopeMenu => return .Menu(.SearchScope)
+        .FiltersMenu => return .Menu(.SearchFilters)
+        .TogglePin => {
+            if state.pending || state.invalid || ((state.options.flags & 1) != 0 && ctx.document == 0) { return .Ignore }
+            if !toggle_search_pin(mut state) { return .Ignore }
+            remember_search_position(mut state, ctx)
+            if state.history { search_history(mut state) }
+            return .Done
+        }
+        _ => {}
+    }
+    remember_search_position(mut state, ctx)
+    match intent {
+        .ToggleHistory => {
+            if state.history { return .Restart { activate: false, replace: false } }
+            state.pending = false
+            state.target = .None
+            state.current_title = false
+            state.ticket = 0
+            state.fetching = .None
+            ctx.cursor = 0
+            ctx.offset = 0
+            search_history(mut state)
+            .Cancel { mode: .Clear, preview: .None }
+        }
+        .Choose { choice } => choose_search_option(mut state, ctx.document, choice)
+        .Recall { index, source } => {
+            let previous = state.options.term.clone()
+            if source == .PinnedSearch && index < state.pins.len() {
+                state.options = state.pins[index].clone()
+            } else if source == .RecentSearch && index < state.recent.len() {
+                state.options = state.recent[index].clone()
+            } else { return .Ignore }
+            state.previous_page = false
+            state.next.clear()
+            .Restart { activate: previous != state.options.term, replace: true }
+        }
+        .More => more_search_results(mut state)
+        .Clear | .ResetFilters | .DisableRegex | .Everywhere => {
+            reset_find_pages(mut state)
+            state.options.occurrence = ""
+            if intent == .Clear { state.options.term = "" }
+            if intent == .ResetFilters { recover_search_options(mut state, .ResetSearchOptions) }
+            if intent == .DisableRegex { recover_search_options(mut state, .DisableRegex) }
+            if intent == .Everywhere { recover_search_options(mut state, .FindEverywhere) }
+            .Restart { activate: false, replace: intent == .Clear }
+        }
+        _ => .Ignore
+    }
+}
+
+priv fn choose_search_option(mut state: SearchState, document: u64, choice: CommandArg) -> SearchEffect {
+    let flags = state.options.flags
+    let kind = state.options.kind
+    match choice {
+        .CycleSearchKind => state.options.kind = (kind + 1) % 4
+        .AllSpaces => state.options.flags = flags & 14
+        .CurrentDocument => {
+            if document == 0 { return .Ignore }
+            state.options.flags = (flags & 14) | 1
+        }
+        .SearchAll => state.options.kind = 0
+        .SearchBody => state.options.kind = 1
+        .SearchComments => state.options.kind = 2
+        .SearchAttachments => state.options.kind = 3
+        .ToggleScope => state.options.flags = flags ^ 1
+        .MatchCase => state.options.flags = flags ^ 2
+        .WholeWord => state.options.flags = flags ^ 4
+        .Regex => state.options.flags = flags ^ 8
+        _ => return .Ignore
+    }
+    if flags == state.options.flags && kind == state.options.kind { return .Done }
+    reset_find_pages(mut state)
+    state.options.occurrence = ""
+    .Restart { activate: false, replace: false }
+}
+
+priv fn more_search_results(mut state: SearchState) -> SearchEffect {
+    if state.pending || state.next.is_empty() { return .Ignore }
+    state.options.occurrence = ""
+    let after = std.mem.take(mut state.options.after)
+    state.options.pages.push(move after)
+    state.options.after = std.mem.take(mut state.next)
+    .Restart { activate: true, replace: false }
+}

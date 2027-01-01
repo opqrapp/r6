@@ -8,20 +8,24 @@ priv fn mark_find_stale(mut app: Editor) {
 
 // Closing the field keeps its search ticket usable, even while results stream in.
 priv fn focus_search(mut app: Editor) needs { Store } {
-    if app.shell.field != .Search || app.shell.find.history { return }
-    app.shell.find.activate_result = false
-    app.shell.find.queued_move = .None
-    if app.shell.find.target.is_some() || app.shell.find.fetching.is_some() { return }
-    let scoped = (app.shell.find.options.flags & 1) != 0
-    if scoped && app.shell.find.options.document != app.shell.catalog.selected {
-        reset_find_pages(mut app.shell.find)
-        app.shell.find.options.occurrence = ""
-    } else if app.shell.find.ticket != 0 {
-        if !app.shell.find.stale && !dirty(app) { return }
-        retain_find_position(mut app.shell)
+    let changed = dirty(app)
+    let _ = send_search(mut app, .Refocus { dirty: changed })
+}
+
+priv fn refocus_search(mut state: SearchState, ctx: SearchContext, dirty: bool) -> SearchEffect {
+    if ctx.field != .Search || state.history { return .Done }
+    state.activate_result = false
+    state.queued_move = .None
+    if state.target.is_some() || state.fetching.is_some() { return .Done }
+    let scoped = (state.options.flags & 1) != 0
+    if scoped && state.options.document != ctx.document {
+        reset_find_pages(mut state)
+        state.options.occurrence = ""
+    } else if state.ticket != 0 {
+        if !state.stale && !dirty { return .Done }
+        retain_search_position(mut state, ctx)
     }
-    let term = app.shell.query.clone()
-    begin_find(mut app, term)
+    .Restart { activate: false, replace: false }
 }
 
 // A cursor belongs to one query. Keep page boundaries, not prior documents.
@@ -32,20 +36,68 @@ priv fn reset_find_pages(mut state: SearchState) {
     state.previous_page = false
 }
 
-priv fn previous_find_page(mut app: Editor) -> bool needs { Store } {
-    if app.shell.find.pending { return false }
-    let .Some(after) = app.shell.find.options.pages.try_pop() else { return false }
-    app.shell.find.options.after = move after
-    app.shell.find.options.occurrence = ""
-    app.shell.find.previous_page = true
-    search_catalog(mut app, true)
-    true
+priv fn update_search_step(mut state: SearchState, mut ctx: SearchContext, op: CommandOp) -> SearchEffect {
+    if ctx.composing { return .Ignore }
+    // Moving the selection cancels a queued edit, including during a remote read.
+    state.manual_scroll = false
+    state.commit = false
+    let active = ctx.field == .Search && !state.lost && (state.current_title || state.target.is_some() || state.fetching.is_some())
+    if state.pending && !active &&
+       (state.rows.is_empty() || !state.options.occurrence.is_empty()) {
+        // Only the last arrow applies, after the saved hit is known.
+        if state.options.occurrence.is_empty() && op == .NextChoice {
+            state.queued_move = .None
+            state.activate_result = true
+        } else { state.queued_move = .Some(op) }
+        return .Done
+    }
+    if state.rows.is_empty() { return .Ignore }
+    if state.history {
+        if !state.history_active {
+            if op == .PreviousChoice { return .Done }
+            state.history_active = true
+            ctx.cursor = 0
+        } else if op == .PreviousChoice {
+            ctx.cursor -= std.num.min(1, ctx.cursor)
+        } else {
+            ctx.cursor = std.num.min(ctx.cursor + 1, state.rows.len() - 1)
+        }
+        ctx.offset = 0
+        return .Done
+    }
+    let cursor = if ctx.field == .Search { ctx.cursor } else { state.selection }
+    if op == .PreviousChoice && search_previous_page(state, cursor) {
+        let .Some(after) = state.options.pages.try_pop() else { return .Ignore }
+        state.options.after = move after
+        state.options.occurrence = ""
+        state.previous_page = true
+        return .Restart { activate: true, replace: false }
+    }
+    let .Some(next) = search_result_neighbor(state, cursor, op == .NextChoice) else { return .Done }
+    if op == .NextChoice && next == 0 && !state.lost && !state.options.pages.is_empty() {
+        if state.pending { return .Ignore }
+        reset_find_pages(mut state)
+        state.options.occurrence = ""
+        return .Restart { activate: true, replace: false }
+    }
+    if state.rows[next].op == .MoreResults {
+        remember_search_position(mut state, ctx)
+        return more_search_results(mut state)
+    }
+    update_search_selection(mut state, mut ctx, next)
 }
 
-priv fn first_find_page(mut app: Editor) -> bool needs { Store } {
-    if app.shell.find.pending { return false }
-    reset_find_pages(mut app.shell.find)
-    app.shell.find.options.occurrence = ""
-    search_catalog(mut app, true)
-    true
+priv fn update_search_selection(mut state: SearchState, mut ctx: SearchContext, index: u64) -> SearchEffect {
+    assert index < find_count(state)
+    let waiting = !state.lost && ctx.cursor == index && state.fetching.is_some()
+    if state.lost { state.notice = "" }
+    state.lost = false
+    state.activate_result = false
+    state.queued_move = .None
+    state.commit = false
+    state.options.occurrence = ""
+    state.previous_page = false
+    state.manual_scroll = false
+    ctx.cursor = index
+    if waiting { .Done } else { .Preview }
 }
