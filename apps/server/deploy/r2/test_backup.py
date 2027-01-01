@@ -73,6 +73,32 @@ class Backup(unittest.TestCase):
             db.commit()
         self.args = SimpleNamespace(action="backup")
 
+    def test_move_between_syncs_preserves_previous_checkpoint_until_retry(self):
+        self.prepare()
+        source = self.root / "v2" / SECOND / "workspace.sqlite"
+        source.parent.mkdir()
+        with closing(sqlite3.connect(source)) as db:
+            db.executescript("""CREATE TABLE assets(hash,size); CREATE TABLE events(seq);
+                INSERT INTO events VALUES(1);""")
+        with patch.object(backup, "sync", return_value=7):
+            backup.run(self.args)
+        previous = self.s3.objects[self.index]
+
+        def sync(path):
+            if path == source:  # The destination's TXID is already fixed.
+                for database, result in ((self.space, b"{}"), (source, None)):
+                    with closing(sqlite3.connect(database)) as db, db:
+                        db.execute("CREATE TABLE transfer_receipts(id TEXT PRIMARY KEY,digest TEXT,result BLOB)")
+                        db.execute("INSERT INTO transfer_receipts VALUES(?,?,?)", (FIRST, digest(b"move"), result))
+            return 8
+
+        with patch.object(backup, "sync", side_effect=sync), self.assertRaises(ValueError):
+            backup.run(self.args)
+        self.assertEqual(self.s3.objects[self.index], previous)
+        with patch.object(backup, "sync", return_value=9):
+            backup.run(self.args)
+        self.assertEqual(json.loads(self.s3.objects[self.index])["txids"][SECOND], 9)
+
     def test_publish_only_after_sync_and_upload(self):
         self.prepare()
         with patch.object(backup, "sync", side_effect=[7, 8]) as sync:

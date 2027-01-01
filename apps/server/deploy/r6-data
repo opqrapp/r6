@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Offline transition, verified import and restore. No network or service changes."""
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import fcntl
 import hashlib
 import json
@@ -209,7 +209,30 @@ def asset_bytes(folder):
     return total
 
 
-def check_space(folder, *, published, sharing=None, minimum_comments=0, restoring=False):
+@contextmanager
+def transfer_check():
+    # Spill to a temporary DB instead of retaining every receipt or its result in RAM.
+    with closing(sqlite3.connect("")) as index:
+        index.execute("""CREATE TABLE receipts(digest TEXT, removed INTEGER, space TEXT,
+            PRIMARY KEY(digest,removed)) WITHOUT ROWID""")
+        yield index
+        missing = index.execute("""SELECT src.space FROM receipts src WHERE src.removed=1
+            AND NOT EXISTS (SELECT 1 FROM receipts dst WHERE dst.digest=src.digest
+                AND dst.removed=0 AND dst.space<>src.space) LIMIT 1""").fetchone()
+        if missing:
+            raise ValueError(f"공간 이동의 도착 기록 누락 · 출발 공간 {missing[0]}")
+
+
+def collect_transfers(index, db, space, *, removed=None):
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='transfer_receipts'").fetchone():
+        return
+    # The source and destination use different operation IDs but the same request digest.
+    rows = db.execute("""SELECT digest,result IS NULL FROM transfer_receipts
+        WHERE ? IS NULL OR (result IS NULL)=?""", (removed, removed))
+    index.executemany("INSERT INTO receipts VALUES(?,?,?)", ((digest, side, space) for digest, side in rows))
+
+
+def check_space(folder, *, published, sharing=None, minimum_comments=0, transfers=None):
     count = 0
     grants = [] if sharing is None else sharing.execute(
         "SELECT id,document FROM grants WHERE workspace_id=?", (folder.name,)).fetchall()
@@ -232,7 +255,10 @@ def check_space(folder, *, published, sharing=None, minimum_comments=0, restorin
     if not published and not db_path.exists():
         require(not minimum_comments, "댓글 이력 누락")
         return total, 0, 0
+    restoring = transfers is not None
     with closing(database(db_path, write=restoring)) as db, db:
+        if restoring:
+            collect_transfers(transfers, db, folder.name)
         total += sharing_bytes(db, grants)
         if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='archive_roots'").fetchone():
             total += db.execute("SELECT coalesce(sum(length(snapshot)),0) FROM archive_roots").fetchone()[0]
@@ -315,12 +341,12 @@ def restore(target, channel, archive):
         unpack(archive, copy)
         require((copy / ".channel").read_text() == channel, "백업 채널 불일치")
         v2 = copy / "v2"
-        with closing(database(v2 / "catalog.sqlite", write=True)) as db, db:
+        with closing(database(v2 / "catalog.sqlite", write=True)) as db, db, transfer_check() as transfers:
             sharing = db if check_catalog(db) >= 3 else None
             for space, old in db.execute("""SELECT w.id,b.legacy_id FROM workspaces w
                     LEFT JOIN legacy_bindings b ON w.id=b.workspace_id"""):
                 require(ID.fullmatch(space), "공간 ID 오류")
-                check_space(v2 / space, published=old is not None, sharing=sharing, restoring=True)
+                check_space(v2 / space, published=old is not None, sharing=sharing, transfers=transfers)
             revoke_restored_access(db)
         copy.rename(target)
 

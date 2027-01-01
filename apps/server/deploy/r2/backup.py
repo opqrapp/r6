@@ -51,12 +51,13 @@ def sync(path):
     return txid
 
 
-def check_originals(path):
+def check_originals(path, transfers):
     # All references captured by this TXID must have a source for the next upload.
     folder = path.parent / "assets"
     if folder.is_symlink():
         raise ValueError("첨부 폴더가 링크입니다.")
     with closing(restore.live_db(path)) as db:
+        restore.data.collect_transfers(transfers, db, path.parent.name, removed=True)
         restore.data.check_private_originals(db, path.parent)
         for name, size in db.execute("SELECT hash,size FROM assets"):
             if not assets.HASH.fullmatch(name):
@@ -73,11 +74,16 @@ def checkpoint(v2, channel):
     with closing(restore.live_db(v2 / "catalog.sqlite")) as db:
         if index["workspaces"].keys() != {space for space, _ in restore.workspaces(db)}:
             raise ValueError("백업 중 새 공간이 등록됐습니다. 다음 주기에 재시도합니다.")
-    for space, last in index["workspaces"].items():
-        path = v2 / space / "workspace.sqlite"
-        if last or path.exists():
-            positions[space] = sync(path)
-            check_originals(path)
+    # Receipts are append-only. Count only arrivals guaranteed before sync,
+    # but require a match for every departure visible after it, even during a move.
+    with restore.data.transfer_check() as transfers:
+        for space, last in index["workspaces"].items():
+            path = v2 / space / "workspace.sqlite"
+            if last or path.exists():
+                with closing(restore.live_db(path)) as db:
+                    restore.data.collect_transfers(transfers, db, space, removed=False)
+                positions[space] = sync(path)
+                check_originals(path, transfers)
     index["txids"] = positions
     return index
 

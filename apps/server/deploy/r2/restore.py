@@ -140,14 +140,14 @@ def restore(s3, bucket, prefix, target, channel, *, checkpoint=False):
         copy.mkdir(mode=0o700)
         v2 = copy / "v2"
         restore_db(bucket, prefix, copy, "v2/catalog.sqlite", txid=txids.get("catalog"))
-        with closing(data.database(v2 / "catalog.sqlite", write=True)) as catalog, catalog:
+        with closing(data.database(v2 / "catalog.sqlite", write=True)) as catalog, catalog, data.transfer_check() as transfers:
             sharing = catalog if data.check_catalog(catalog) >= 3 else None
             databases = 1 + restore_workspaces(catalog, minimum, txids, bucket, prefix, copy)
             originals = assets.restore(s3, bucket, prefix, v2)
             for space, imported in workspaces(catalog):
                 last = minimum.pop(space, 1)
                 _, count, _ = data.check_space(v2 / space, published=imported or last > 0,
-                                               sharing=sharing, minimum_comments=comments.get(space, 0), restoring=True)
+                                               sharing=sharing, minimum_comments=comments.get(space, 0), transfers=transfers)
                 require(count >= last, f"복제본 작업 누락 · {space}")
             require(not minimum, "카탈로그에 등록된 공간 누락")
             data.revoke_restored_access(catalog)

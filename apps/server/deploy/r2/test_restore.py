@@ -94,6 +94,48 @@ class Recovery(unittest.TestCase):
             self.recover(checkpoint=checkpoint)
         self.assertEqual(list(self.root.iterdir()), [self.v2])
 
+    def test_private_move_requires_a_matching_destination_before_publish(self):
+        # A private-only removal does not advance the source event sequence.
+        destination = self.v2 / EMPTY / "workspace.sqlite"
+        for path in (self.workspace, destination):
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript("""CREATE TABLE transfer_receipts(id TEXT PRIMARY KEY,digest TEXT,result BLOB);
+                    CREATE TABLE private_tabs(workspace,author,id,data);""")
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("INSERT INTO private_tabs VALUES(?,?,?,?)", (SPACE, USER, DOC, b"private"))
+        self.index["txids"] = TXIDS
+
+        def verify(copies):
+            for checkpoint in (False, True):
+                with self.subTest(copies=copies, checkpoint=checkpoint):
+                    self.recover(checkpoint=checkpoint)
+                    count = 0
+                    for space in (SPACE, EMPTY):
+                        with closing(sqlite3.connect(self.target / "v2" / space / "workspace.sqlite")) as db:
+                            count += db.execute("SELECT count(data) FROM private_tabs").fetchone()[0]
+                    self.assertEqual(count, copies)
+                    shutil.rmtree(self.target)
+
+        verify(1)
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("UPDATE private_tabs SET data=NULL")
+            db.execute("INSERT INTO transfer_receipts VALUES(?,?,NULL)", (NEW, ASSET))
+        for checkpoint in (False, True):
+            self.rejected(checkpoint=checkpoint)
+        with closing(sqlite3.connect(destination)) as db, db:
+            raw = json.dumps({"workspace": EMPTY, "operation": ALIAS, "seed": True})
+            db.execute("INSERT INTO events VALUES(1,?,?,?)", (ALIAS, hashlib.sha256(raw.encode()).hexdigest(), raw))
+            db.execute("INSERT INTO transfer_receipts VALUES(?,?,?)", (ALIAS, "0" * 64, b"{}"))
+            db.execute("INSERT INTO private_tabs VALUES(?,?,?,?)", (EMPTY, USER, DOC, b"private"))
+        self.rejected()
+        with closing(sqlite3.connect(destination)) as db, db:
+            db.execute("UPDATE transfer_receipts SET digest=?", (ASSET,))
+        verify(1)
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("DELETE FROM transfer_receipts")
+            db.execute("UPDATE private_tabs SET data=?", (b"private",))
+        verify(2)
+
     def test_private_reference_never_uses_matching_shared_or_other_scope_bytes(self):
         scope = hashlib.sha256(f"{ALIAS}\0{USER}\0{DOC}".encode()).hexdigest()
         entry = {"bytes": "@private-v1", "asset": {"hash": ASSET, "size": 5}}

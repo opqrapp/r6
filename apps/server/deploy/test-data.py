@@ -64,6 +64,17 @@ class Migration(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stderr + result.stdout)
         return result.stdout
 
+    def test_restore_rejects_source_removal_without_other_workspace_receipt(self):
+        self.tool(*self.mapping, "--apply")
+        with closing(sqlite3.connect(self.destination / "workspace.sqlite")) as db, db:
+            db.execute("CREATE TABLE transfer_receipts(id TEXT PRIMARY KEY,digest TEXT,result BLOB)")
+            db.execute("INSERT INTO transfer_receipts VALUES(?,?,NULL)", (SPACE, ASSET))
+            db.execute("INSERT INTO transfer_receipts VALUES(?,?,?)", (OTHER, ASSET, b"{}"))
+        self.backup()
+        target = self.root / "restored"
+        self.tool("restore", self.archive, root=target, success=False)
+        self.assertFalse(target.exists())
+
     def test_import_counts_archives_but_not_purged_workspaces(self):
         ids = [f"A0000000-0000-4000-8000-{number:012}" for number in range(256)]
         with closing(sqlite3.connect(self.catalog)) as db, db:
