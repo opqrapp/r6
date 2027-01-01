@@ -24,7 +24,7 @@ func TestInvitationMessageValidation(t *testing.T) {
 	}
 	s, admin, org, now := invitationFixture(t)
 	for _, input := range []string{limit + "a", strings.Repeat("👩‍💻", 81), "\x00", "\t", "abc\r", "\u0085", "\xff"} {
-		_, created, err := s.CreateInvitationWithMessage(t.Context(), admin, org, testRecipient, input, now)
+		_, created, err := s.CreateInvitationWithMessage(t.Context(), admin, org, testRecipient, input, InviteMember, now)
 		if created || !errors.Is(err, ErrInvalidInvitationMessage) {
 			t.Errorf("accepted invalid invitation message %q (%v)", input, err)
 		}
@@ -38,11 +38,11 @@ func TestInvitationMessageSurvivesRetryAndResend(t *testing.T) {
 	s, admin, org, now := invitationFixture(t)
 	ctx := t.Context()
 	const message = "개발팀에 오신 걸 환영합니다!\n같이 일해요 💬"
-	first, created, err := s.CreateInvitationWithMessage(ctx, admin, org, testRecipient, " "+strings.ReplaceAll(message, "\n", "\r\n")+" ", now)
+	first, created, err := s.CreateInvitationWithMessage(ctx, admin, org, testRecipient, " "+strings.ReplaceAll(message, "\n", "\r\n")+" ", InviteMember, now)
 	if err != nil || !created || first.Message != message {
 		t.Fatal(first, created, err)
 	}
-	retry, created, err := s.CreateInvitationWithMessage(ctx, admin, org, "B@example.invalid", "다른 내용", now.Add(time.Minute))
+	retry, created, err := s.CreateInvitationWithMessage(ctx, admin, org, "B@example.invalid", "다른 내용", InviteMember, now.Add(time.Minute))
 	if err != nil || created || retry != first {
 		t.Fatal("retry replaced original message", retry, created, err)
 	}
@@ -95,7 +95,7 @@ func TestInvitationMessageUpgradePreservesV6Invitation(t *testing.T) {
 	ctx := t.Context()
 	now := time.Unix(1234, 0)
 	got, err := s.ReceivedInvitations(ctx, "b", now)
-	if err != nil || len(got) != 1 || got[0].ID != "i" || got[0].Message != "" || got[0].MailStatus != "sent" {
+	if err != nil || len(got) != 1 || got[0].ID != "i" || got[0].Role != InviteMember || got[0].Message != "" || got[0].MailStatus != "sent" {
 		t.Fatal("migration changed existing invitation", got, err)
 	}
 	if _, _, err := s.AcceptInvitation(ctx, "b", "i", false, now); err != nil {

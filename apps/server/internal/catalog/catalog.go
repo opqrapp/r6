@@ -41,6 +41,9 @@ var invitationMessageSchema string
 //go:embed access.sql
 var accessSchema string
 
+//go:embed invitation_role.sql
+var invitationRoleSchema string
+
 type Store struct{ db *sql.DB }
 
 func Open(root string) (*Store, error) {
@@ -115,7 +118,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(accessSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 8:
+		if _, err = tx.Exec(invitationRoleSchema); err != nil {
+			return err
+		}
+	case 9:
 	default:
 		return errors.New("unsupported catalog version")
 	}

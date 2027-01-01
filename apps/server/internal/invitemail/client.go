@@ -66,7 +66,11 @@ func invitation(i catalog.Invitation) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	textIntro := fmt.Sprintf("%s님이 닷빔 베타 서버의 ‘%s’ 조직에 초대했습니다.", inviter, organization)
+	role := "멤버"
+	if i.Role == catalog.InviteAdmin {
+		role = "관리자"
+	}
+	textIntro := fmt.Sprintf("%s님이 닷빔 베타 서버의 ‘%s’ 조직에 %s로 초대했습니다.", inviter, organization, role)
 	htmlIntro := "<p>" + html.EscapeString(textIntro) + "</p>"
 	if message != "" {
 		textIntro += "\n\n> " + strings.ReplaceAll(message, "\n", "\n> ")

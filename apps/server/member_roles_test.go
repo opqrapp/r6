@@ -35,7 +35,7 @@ func TestOrganizationRoleChanges(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	invite := invitationResult(t, requestAs(h, otherToken, "POST", root+"/invitations", `{"email":"pending@example.invalid"}`))
+	invite := invitationResult(t, requestAs(h, otherToken, "POST", root+"/invitations", `{"email":"pending@example.invalid","role":"admin"}`))
 	expect(t, call(h, "PUT", members+b.UserID, demote), 200)
 	expect(t, requestAs(h, otherToken, "GET", paths[0], ""), 404)
 	expect(t, requestAs(h, otherToken, "PUT", members+owner.UserID, demote), 403)

@@ -12,6 +12,7 @@ import (
 
 const invitationLifetime = 7 * 24 * time.Hour
 
+var ErrInvalidInvitationRole = errors.New("invalid invitation role")
 var ErrInvalidInvitationMessage = errors.New("invalid invitation message")
 
 func NormalizeInvitationMessage(message string) (string, error) {
@@ -29,24 +30,27 @@ func NormalizeInvitationMessage(message string) (string, error) {
 }
 
 func (s *Store) CreateInvitation(ctx context.Context, actor, org, email string, now time.Time) (Invitation, bool, error) {
-	return s.CreateInvitationWithMessage(ctx, actor, org, email, "", now)
+	return s.CreateInvitationWithMessage(ctx, actor, org, email, "", InviteMember, now)
 }
 
 // Retries keep the original message and expiry. Only a new invitation triggers delivery.
-func (s *Store) CreateInvitationWithMessage(ctx context.Context, actor, org, email, message string, now time.Time) (Invitation, bool, error) {
+func (s *Store) CreateInvitationWithMessage(ctx context.Context, actor, org, email, message string, role InvitationRole, now time.Time) (Invitation, bool, error) {
+	if role != InviteMember && role != InviteAdmin {
+		return Invitation{}, false, ErrInvalidInvitationRole
+	}
 	message, err := NormalizeInvitationMessage(message)
 	if err != nil {
 		return Invitation{}, false, err
 	}
-	return s.prepareInvitation(ctx, actor, org, email, message, "", now)
+	return s.prepareInvitation(ctx, actor, org, email, message, "", role, now)
 }
 
 func (s *Store) ResendInvitation(ctx context.Context, actor, org, id string, now time.Time) (Invitation, error) {
-	i, _, err := s.prepareInvitation(ctx, actor, org, "", "", id, now)
+	i, _, err := s.prepareInvitation(ctx, actor, org, "", "", id, "", now)
 	return i, err
 }
 
-func (s *Store) prepareInvitation(ctx context.Context, actor, org, email, message, priorID string, now time.Time) (Invitation, bool, error) {
+func (s *Store) prepareInvitation(ctx context.Context, actor, org, email, message, priorID string, role InvitationRole, now time.Time) (Invitation, bool, error) {
 	if (email == "") == (priorID == "") {
 		return Invitation{}, false, ErrConflict
 	}
@@ -62,8 +66,8 @@ func (s *Store) prepareInvitation(ctx context.Context, actor, org, email, messag
 	var bound string
 	if priorID != "" {
 		err = tx.QueryRowContext(ctx, `DELETE FROM organization_invitations
-            WHERE organization_id=? AND id=? AND expires_at>? RETURNING email,coalesce(recipient_id,''),message`,
-			org, priorID, now.Unix()).Scan(&email, &bound, &message)
+            WHERE organization_id=? AND id=? AND expires_at>? RETURNING email,coalesce(recipient_id,''),message,role`,
+			org, priorID, now.Unix()).Scan(&email, &bound, &message, &role)
 		if err != nil {
 			return Invitation{}, false, err
 		}
@@ -78,6 +82,9 @@ func (s *Store) prepareInvitation(ctx context.Context, actor, org, email, messag
 	if priorID == "" {
 		row := tx.QueryRowContext(ctx, invitationQuery+" AND i.organization_id=?3 AND i.email=?4", "", now.Unix(), org, email)
 		i, err := scanInvitation(row, now)
+		if err == nil && i.Role != role {
+			return Invitation{}, false, ErrConflict
+		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return i, false, err
 		}
@@ -93,9 +100,9 @@ func (s *Store) prepareInvitation(ctx context.Context, actor, org, email, messag
 		return Invitation{}, false, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO organization_invitations
-        (id,organization_id,inviter_id,recipient_id,email,created_at,expires_at,mail_status,message)
-        VALUES(?,?,?,nullif(?,''),?,?,?,'sending',?)`,
-		id, org, actor, user, email, now.Unix(), now.Add(invitationLifetime).Unix(), message)
+        (id,organization_id,inviter_id,recipient_id,email,created_at,expires_at,mail_status,message,role)
+        VALUES(?,?,?,nullif(?,''),?,?,?,'sending',?,?)`,
+		id, org, actor, user, email, now.Unix(), now.Add(invitationLifetime).Unix(), message, role)
 	if err != nil {
 		return Invitation{}, false, err
 	}

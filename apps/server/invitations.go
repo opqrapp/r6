@@ -84,10 +84,12 @@ func (s *server) sendInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Email   string `json:"email"`
-		Message string `json:"message"`
+		Email   string                 `json:"email"`
+		Message string                 `json:"message"`
+		Role    catalog.InvitationRole `json:"role"`
 	}
 	if id == "" {
+		in.Role = catalog.InviteMember
 		if !readRequest(w, r, &in) {
 			return
 		}
@@ -107,12 +109,12 @@ func (s *server) sendInvitation(w http.ResponseWriter, r *http.Request) {
 	var invitation catalog.Invitation
 	var err error
 	if id == "" {
-		invitation, send, err = s.catalog.CreateInvitationWithMessage(r.Context(), current(r), org, in.Email, in.Message, time.Now())
+		invitation, send, err = s.catalog.CreateInvitationWithMessage(r.Context(), current(r), org, in.Email, in.Message, in.Role, time.Now())
 	} else {
 		invitation, err = s.catalog.ResendInvitation(r.Context(), current(r), org, id, time.Now())
 	}
 	s.workspaceWrites.Unlock()
-	if errors.Is(err, catalog.ErrInvalidInvitationMessage) {
+	if errors.Is(err, catalog.ErrInvalidInvitationMessage) || errors.Is(err, catalog.ErrInvalidInvitationRole) {
 		fault(w, errInvalid)
 		return
 	}
