@@ -1,0 +1,70 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum EditorPlane { Body, Floating, Field }
+
+@derive(Copy)
+priv struct PageView {
+    plane: EditorPlane
+    field: bool
+    focused: bool
+    blink: bool
+    style_hint: bool
+    scrollbar: bool
+    animate: bool
+}
+
+@derive(Copy, Eq)
+priv enum WindowAccessory { None, Hint, Inspector }
+
+@derive(Copy)
+priv struct EditorView {
+    page: Option<PageView>
+    tools: bool
+    accessory: WindowAccessory
+}
+
+priv fn active_page_view(app: Editor, body_focus: bool) -> Option<PageView> {
+    if !editable_area(app) { return .None }
+    let s: view Shell = app.shell
+    let field = app.active == 0
+    let parked = app.docs[app.active].parked.is_some()
+    let finding = document_finding(s)
+    let floating = finding || s.rename.is_some() || s.attachment_form.is_some() || editing_link(s) ||
+        editing_account(s) || (field && (overlay_mode(s) || s.space_share.is_some()))
+    let plane: EditorPlane = if !floating { .Body } else if field && !finding { .Field } else { .Floating }
+    .Some(.{
+        plane, field, focused: app.focused && !s.controls.active && (field || body_focus)
+        blink: app.blink && !parked
+        style_hint: app.writable && !parked && s.field == .Idle && explorer_scope(app) == 0
+        scrollbar: !field && scrollbar_shown(app, body_scrollbar(app))
+        animate: !field && motion_active(app.motion)
+    })
+}
+
+priv fn editor_view(app: Editor, target: SceneTarget) -> EditorView {
+    let s: view Shell = app.shell
+    let body_focus = s.space_share.is_none() && !overlay_mode(s) && !shortcut_has_focus(s)
+    let accessory: WindowAccessory = if s.inspector.mode == .Off { .Hint }
+        else if target is .Window { .Inspector } else { .None }
+    .{ page: active_page_view(app, body_focus), tools: app.active > 0 && body_focus, accessory }
+}
+
+priv fn draw_active_page(mut out: Vec<Draw>, app: Editor, v: PageView, hangul_end: u64) {
+    let first = out.len()
+    let doc: view Buffer = app.docs[app.active]
+    let height = scroll_height(app.layout, app.bounds.h, page_end(doc))
+    draw_page(mut out, doc.input, app.layout, app.bounds, origin_x(app), app.scroll, height,
+              v.focused, v.blink, v.field, v.scrollbar, 0.0, hangul_end, app.shell.theme.style, v.style_hint)
+    if !v.field && app.shell.find.confirmed is .Some(hit) && current_tab(app.shell) == hit.tab &&
+       hit.document == doc.id && confirmed_search_valid(hit, doc.input) {
+        draw_find_marks(mut out, app.layout, app.bounds, app.scroll, hit.matches, hit.selected, hit.folded)
+    }
+    if v.animate { present_motion(mut out, first, app) }
+    if v.plane != .Body {
+        for i in first..out.len() {
+            out[i].floating = true
+            if v.plane == .Field { out[i].popup_layer = .Field }
+        }
+    }
+}

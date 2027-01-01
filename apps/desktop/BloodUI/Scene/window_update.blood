@@ -1,0 +1,140 @@
+namespace outline
+
+// Decode the native event at the boundary. Timer events and targeted search
+// wakeups have different owners even though they use the same native opcode.
+@derive(Copy)
+priv enum WindowMsg {
+    Start
+    Stop { position: u64 }
+    Timer
+    SearchReady { ticket: u64 }
+    Autosave { background: bool }
+    Focus { active: bool }
+    Resize { width: f64, height: f64 }
+    Blink
+    ClearEffect
+}
+
+priv fn window_message(e: Event) -> Option<WindowMsg> {
+    match e.op {
+        .Start => .Some(.Start)
+        .Stop => .Some(.Stop { position: e.a })
+        .Poll => if e.d == 0 { .Some(.Timer) } else { .Some(.SearchReady { ticket: e.d }) }
+        .Autosave => .Some(.Autosave { background: e.arg == .BackgroundSave })
+        .Focus => .Some(.Focus { active: e.arg == .Focused })
+        .Resize => .Some(.Resize { width: e.x, height: e.y })
+        .Blink => .Some(.Blink)
+        .ClearEffect => .Some(.ClearEffect)
+        _ => .None
+    }
+}
+
+@derive(Copy)
+priv enum WindowEffect {
+    Finish(bool)
+    Open
+    Save { background: bool }
+    Close { position: u64 }
+    Refresh { repaint: bool }
+    ReadSearch
+    Layout
+    Activate
+    CommitBlur
+}
+
+priv fn release_pointer(mut app: Editor) {
+    app.shell.held = .None
+    app.shell.pointer = ControlPointer {}
+    app.hover = .None
+    app.shell.tab_hint = .None
+    app.shell.pane_hint = .None
+    app.grip = .None
+    app.side_drag = false
+    app.shell.preview = .None
+    app.dragging = false
+}
+
+// Timers need the original event for scrollbar preferences and the sync clock.
+priv fn window_update(mut app: Editor, msg: WindowMsg, e: Event) -> WindowEffect {
+    match msg {
+        .Start => if app.shell.file { .Finish(true) } else { .Open }
+        .Stop { position } => .Close { position }
+        .Autosave { background } => .Save { background: background && !app.shell.file }
+        .SearchReady { ticket } => {
+            if !app.ready || app.locked || app.switching || app.shell.find.ticket != ticket { return .Finish(false) }
+            .ReadSearch
+        }
+        .Timer => {
+            let repaint = tick_scrollbars(mut app, e)
+            if expire_directory_notice(mut app) { repaint = true }
+            if app.shell.file { .Finish(repaint) } else { .Refresh { repaint } }
+        }
+        .Resize { width, height } => {
+            if width <= 0.0 || height <= 0.0 || !std.f64.is_finite(width) || !std.f64.is_finite(height) { return .Finish(false) }
+            app.width = width
+            app.height = height
+            .Layout
+        }
+        .Blink => { app.blink = !app.blink; .Finish(true) }
+        .ClearEffect => { app.effect = .Idle; app.payload = ""; .Finish(true) }
+        .Focus { active } => {
+            app.focused = active
+            app.blink = true
+            if active { return .Activate }
+            if app.shell.account_menu != .Closed { close_account(mut app.shell, true) }
+            release_pointer(mut app)
+            .CommitBlur
+        }
+    }
+}
+
+priv fn run_window_effect(mut app: Editor, effect: WindowEffect, e: Event) -> bool needs { Store, GlyphMeasure } {
+    match effect {
+        .Finish(ok) => ok
+        .Open => {
+            let started = start_store(mut app, false)
+            reflow(mut app)
+            started
+        }
+        .Save { background } => save_documents(mut app, background)
+        .Close { position } => {
+            if !finish_active(mut app) || !save_all(mut app) { return false }
+            if app.shell.file { return true }
+            if app.ready && !app.locked { save_front_layout(mut app, position) }
+            let _ = request(.Stop, 0, .None, "")
+            true
+        }
+        .Refresh { repaint } => {
+            let updates = refresh_updates(mut app)
+            let writing = app.writing.is_some()
+            // A failed write must not hide remote revisions or revoked access.
+            let _ = finish_write(mut app, false)
+            if app.writing.is_some() { return repaint || updates }
+            let changed = poll_store(mut app, e)
+            if changed { reflow(mut app); track_peer(mut app) }
+            if app.reveal_pending { reveal(mut app); app.reveal_pending = false }
+            changed || repaint || writing || updates
+        }
+        .ReadSearch => {
+            let changed = app.shell.find.pending && poll_find(mut app)
+            if app.shell.find.fetching.is_some() { changed = poll_search_read(mut app) || changed }
+            if changed { reflow(mut app) }
+            changed
+        }
+        .Layout => { reflow(mut app); sync_format_focus(mut app); true }
+        .Activate => {
+            focus_publication(mut app)
+            if app.ready && !app.locked { let _ = refresh_shortcuts(mut app) }
+            true
+        }
+        .CommitBlur => {
+            if !finish_on_blur(mut app) { return false }
+            if shortcut_has_focus(app.shell) {
+                commit_shortcut_search(mut app)
+                yield_shortcut_focus(mut app.shell)
+            }
+            reflow(mut app)
+            !dirty(app) || save_all(mut app)
+        }
+    }
+}

@@ -1,8 +1,31 @@
 namespace outline
 
+@derive(Copy, Eq)
+priv enum OverlayPage {
+    None, InviteConfirmation, Wizard, Trash, Update, UpdateSettings, Workspace,
+    Publication, Palette, Replacements, Font, Transfer
+}
+
+// Keep focus routing, geometry and rendering on the same presentation priority.
+priv fn overlay_page(s: Shell) -> OverlayPage {
+    if confirming_invite(s) { return .InviteConfirmation }
+    if wizard_open(s) { return .Wizard }
+    if s.trash.popup != .None { return .Trash }
+    if s.update_open { return .Update }
+    if s.update_settings.is_some() { return .UpdateSettings }
+    if s.field == .CreateWorkspace { return .Workspace }
+    if publishing(s) { return .Publication }
+    match s.sidebar {
+        11 => .Palette
+        15 => .Replacements
+        22 => .Font
+        23 => .Transfer
+        _ => .None
+    }
+}
+
 priv fn overlay_mode(s: Shell) -> bool {
-    confirming_invite(s) || wizard_open(s) || s.trash.popup != .None || s.update_open || s.update_settings.is_some() ||
-        s.field == .CreateWorkspace || publishing(s) || s.sidebar == 11 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
+    overlay_page(s) != .None
 }
 
 priv fn overlay_trigger(f: ShellFrame, s: Shell) -> Option<Box> {
@@ -64,8 +87,9 @@ priv fn popover_surface(mut f: ShellFrame, r: Box, default_radius: f64, color: u
 }
 
 priv fn dialog_button(mut f: ShellFrame, hit: Hit, label: str, raised: bool) {
-    paint_button(mut f, hit.rect, label, if raised { .Secondary } else { .Ghost }, false, true)
-    part(mut f, hit, label, BUTTON, false, true)
+    draw_action_button(mut f, hit.rect, .{
+        command: panel_command(hit), title: label.clone(), kind: if raised { .Secondary } else { .Ghost }
+    })
 }
 
 priv fn detail_header(mut f: ShellFrame, r: Box, title: str) {
@@ -134,7 +158,7 @@ priv fn sheet_color(role: u64) -> u64 {
     SYNTAX_PAIR | (dark << 24) | light
 }
 
-priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
+priv fn draw_modal(mut f: ShellFrame, s: Shell, page: OverlayPage, width: f64, height: f64) {
     let start = f.draws.len()
     let trigger = overlay_trigger(f, s)
     f.parts.clear()
@@ -145,18 +169,16 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
     f.field = .None
     f.explorer = .None
     f.group = 40 + s.sidebar
-    if confirming_invite(s) {
+    if page == .InviteConfirmation {
         draw_revoke_confirmation(mut f, s, width, height)
         show_focus(mut f, s.controls)
         for i in start..f.draws.len() { f.draws[i].floating = true }
         return
     }
-    let wizard = wizard_open(s)
-    let publication = !wizard && !s.update_open && s.update_settings.is_none() && publishing(s) && s.field != .CreateWorkspace
-    let rect = if publication { publication_bounds(s, publication_origin(f, s, width), width, height) }
+    let rect = if page == .Publication { publication_bounds(s, publication_origin(f, s, width), width, height) }
                else { overlay_rect(s, width, height, trigger) }
     f.side = .Some(rect)
-    if wizard || s.sidebar == 11 || s.sidebar == 23 {
+    if page == .Wizard || s.sidebar == 11 || s.sidebar == 23 {
         // Metal blends the shade in linear RGB. A 12% sRGB shade over paper
         // corresponds to roughly a quarter of the linear luminance.
         let opacity = if s.night && s.sidebar == 11 { 0.19 }
@@ -164,18 +186,20 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
         f.draws.push(Draw { rect: area(0.0, 0.0, width, height), color: SHADE, opacity })
     }
     popover_surface(mut f, rect, 12.0)
-    if wizard { draw_organization_wizard(mut f, s, rect) }
-    else if s.update_open { draw_update_popover(mut f, s.update, rect) }
-    else if s.update_settings is .Some(session) { draw_update_settings(mut f, s, session, rect) }
-    else if s.field == .CreateWorkspace { draw_workspace_form(mut f, s, rect) }
-    else if publication { draw_publication_popover(mut f, s, rect) }
-    else {
-        match s.sidebar {
-            15 => replacement_list(mut f, s, rect)
-            23 => draw_transfer_sheet(mut f, s, rect)
-            22 => font_detail(mut f, s, rect)
-            _ => command_list(mut f, s, rect)
+    match page {
+        .Wizard => draw_organization_wizard(mut f, s, rect)
+        .Update => draw_update_popover(mut f, s.update, rect)
+        .UpdateSettings => {
+            let assert .Some(session) = s.update_settings
+            draw_update_settings(mut f, s, session, rect)
         }
+        .Workspace => draw_workspace_form(mut f, s, rect)
+        .Publication => draw_publication_popover(mut f, s, rect)
+        .Replacements => replacement_list(mut f, s, rect)
+        .Transfer => draw_transfer_sheet(mut f, s, rect)
+        .Font => font_detail(mut f, s, rect)
+        .Palette => command_list(mut f, s, rect)
+        .None | .Trash | .InviteConfirmation => assert false
     }
     show_focus(mut f, s.controls)
     let sheet = f.style == .Desk && (s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23) && !s.theme.contrast

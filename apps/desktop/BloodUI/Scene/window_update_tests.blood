@@ -1,0 +1,77 @@
+namespace outline
+
+test "a targeted search wakeup cannot advance another window or run the sync timer" {
+    let first = empty_editor()
+    let other = empty_editor()
+    first.ready = true
+    other.ready = true
+    first.shell.find.ticket = 10
+    other.shell.find.ticket = 12
+    let wake = Event { op: .Poll, a: 0, b: 0, c: 0, d: 10, x: 0.0, y: 0.0 }
+    let assert .Some(msg) = window_message(wake)
+    assert window_update(mut first, msg, wake) is .ReadSearch
+    let assert .Finish(ok) = window_update(mut other, msg, wake)
+    assert !ok && other.shell.find.ticket == 12
+    first.switching = true
+    assert window_update(mut first, msg, wake) is .Finish
+    let timer = Event { d: 0, ..wake }
+    assert window_message(timer) is .Some(.Timer)
+}
+
+test "window resize and loss of focus update the local model before host work" {
+    let app = empty_editor()
+    let e = Event { op: .Resize, a: 0, b: 0, c: 0, d: 0, x: 800.0, y: 600.0 }
+    let assert .Some(resize) = window_message(e)
+    assert window_update(mut app, resize, e) is .Layout
+    assert app.width == 800.0 && app.height == 600.0
+    assert window_update(mut app, .Resize { width: 0.0, height: 1.0 }, e) is .Finish
+    assert app.width == 800.0 && app.height == 600.0
+    app.focused = true
+    app.dragging = true
+    app.shell.pointer.down = true
+    assert window_update(mut app, .Focus { active: false }, e) is .CommitBlur
+    assert !app.focused && !app.dragging && !app.shell.pointer.down
+}
+
+test "failed name edits keep the target and the draft until a successful reply" {
+    let s = shell_fixture()
+    s.field = .Rename
+    s.target = 1
+    s.query = "새 이름"
+    let assert .Change { op, target, parent } = entry_name_update(mut s, .Submit, "새 이름")
+    assert op == .RenameEntry && target == 1 && parent == 0
+    s.message = "이미 있는 이름"
+    let assert .Finish(failed) = entry_name_update(mut s, .Saved(false), "새 이름")
+    assert !failed && s.name_error == "이미 있는 이름" && s.message.is_empty()
+    assert s.field == .Rename && s.target == 1 && s.query == "새 이름"
+    let assert .Finish(saved) = entry_name_update(mut s, .Saved(true), "새 이름")
+    assert saved && s.field == .Idle
+}
+
+test "update settings revalidate a server destination before opening its confirmation" {
+    let s = shell_fixture()
+    let session = update_fixture(false)
+    session.host.server = CHANNEL_PROD
+    s.update_settings = .Some(session.clone())
+    assert update_settings_update(mut s, .Command { op: .SwitchServer, target: .Beta }) == .Refresh(.Beta)
+    session.host.server = CHANNEL_BETA
+    s.update_settings = .Some(move session)
+    assert update_settings_update(mut s, .Refreshed(.Beta)) == .Finish(true)
+    assert s.field == .Idle && s.pending_server == .None && s.controls.stop.op == .Dismiss
+}
+
+test "only the live window can show inspector hints and active page actions" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["문서"], 0)
+        let base = editor_view(app, .Window)
+        let assert .Some(page) = base.page
+        assert base.tools && page.focused && page.plane == .Body
+        app.shell.inspector.mode = .Pinned
+        assert editor_view(app, .Window).accessory == .Inspector
+        assert editor_view(app, .InspectionImage).accessory == .None
+        app.shell.update_open = true
+        let covered = editor_view(app, .Window)
+        let assert .Some(background) = covered.page
+        assert !covered.tools && !background.focused
+    }
+}

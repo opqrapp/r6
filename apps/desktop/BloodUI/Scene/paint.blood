@@ -57,35 +57,11 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0, scene_target: SceneTarge
             }
         }
     }
-    let body_focus = app.shell.space_share.is_none() && !overlay_mode(app.shell) && !shortcut_has_focus(app.shell)
-    if editable_area(app) {
-        let first = out.len()
-        let height = scroll_height(app.layout, app.bounds.h, page_end(app.docs[app.active]))
-        let field = app.active == 0
-        let show = !field && scrollbar_shown(app, body_scrollbar(app))
-        let focused = app.focused && !app.shell.controls.active && (field || body_focus)
-        let parked = app.docs[app.active].parked.is_some()
-        let style_hint = app.writable && !parked && app.shell.field == .Idle && explorer_scope(app) == 0
-        draw_page(mut out, app.docs[app.active].input, app.layout, app.bounds,
-                  origin_x(app), app.scroll, height, focused, app.blink && !parked, field, show,
-                  0.0, hangul_end, app.shell.theme.style, style_hint)
-        if !field && app.shell.find.confirmed is .Some(hit) &&
-           current_tab(app.shell) == hit.tab && hit.document == app.docs[app.active].id &&
-           confirmed_search_valid(hit, app.docs[app.active].input) {
-            draw_find_marks(mut out, app.layout, app.bounds, app.scroll, hit.matches, hit.selected, hit.folded)
-        }
-        if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
-        if document_finding(app.shell) || app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) ||
-           ((overlay_mode(app.shell) || app.shell.space_share.is_some()) && app.active == 0) {
-            for i in first..out.len() {
-                out[i].floating = true
-                if app.active == 0 && !document_finding(app.shell) { out[i].popup_layer = .Field }
-            }
-        }
-    }
+    let v = editor_view(app, scene_target)
+    if v.page is .Some(page) { draw_active_page(mut out, app, page, hangul_end) }
     draw_peers(mut out, app)
     draw_completion_fade(mut out, app)
-    if app.active > 0 && body_focus { draw_editor_overlay(mut out, app) }
+    if v.tools { draw_editor_overlay(mut out, app) }
     for i in shell_end..out.len() {
         if out[i].widget is .Scrollbar { group } && expanded.is_some() && out[i].clip == expanded {
             out[i].widget = .Scrollbar { state: .Expanded, group }
@@ -99,8 +75,11 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0, scene_target: SceneTarge
     let detached = out.len()
     draw_pane_drop(mut out, app)
     draw_list_drag(mut out, app)
-    if app.shell.inspector.mode == .Off { draw_control_hint(mut out, app, frame.parts) }
-    else if scene_target is .Window { draw_inspector(mut out, app) }
+    match v.accessory {
+        .Hint => draw_control_hint(mut out, app, frame.parts)
+        .Inspector => draw_inspector(mut out, app)
+        .None => {}
+    }
     for i in detached..out.len() { out[i].popup_layer = .Detached }
     (move out, std.mem.take(mut frame.parts))
 }

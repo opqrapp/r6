@@ -29,8 +29,10 @@ priv fn profile_label(metric: ProfileMetric, value: f64) -> str {
 priv fn profile_button(mut f: ShellFrame, s: Profile, r: Box, label: str, action: ProfileAction) {
     let on = action == .Range(s.span) || (action == .Live && s.until == 0.0)
     let enabled = profile_allowed(s, action)
-    paint_button(mut f, r, label, if on { .Primary } else { .Ghost }, on, enabled)
-    part(mut f, Hit { rect: r, op: .Profiler, a: .Profile(action) }, label, BUTTON, on, enabled)
+    draw_action_button(mut f, r, .{
+        title: label.clone(), command: .{ op: .Profiler, a: .Profile(action) }
+        kind: if on { .Primary } else { .Ghost }, selected: on, enabled
+    })
 }
 
 priv fn profile_header(mut f: ShellFrame, s: Profile, w: f64) {

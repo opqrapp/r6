@@ -1,82 +1,9 @@
 namespace outline
 
 priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool> needs { Store, GlyphMeasure } {
-    // A search completion wakes only its owner. The regular timer still handles sync and autosave.
-    if e.op == .Poll && e.d != 0 {
-        if !app.ready || app.locked || app.switching || app.shell.find.ticket != e.d { return .Some(false) }
-        let changed = app.shell.find.pending && poll_find(mut app)
-        if app.shell.find.fetching.is_some() { changed = poll_search_read(mut app) || changed }
-        if changed { reflow(mut app) }
-        return .Some(changed)
-    }
-    let hide = e.op == .Poll && tick_scrollbars(mut app, e)
-    if e.op == .Poll && expire_directory_notice(mut app) { hide = true }
-    if app.shell.file {
-        if e.op == .Start { return .Some(true) }
-        if e.op == .Poll { return .Some(hide) }
-        if e.op == .Stop { return .Some(finish_active(mut app) && save_all(mut app)) }
-    }
-    if e.op == .Start {
-        let started = start_store(mut app, false)
-        reflow(mut app)
-        return .Some(started)
-    }
-    if e.op == .Poll {
-        let updates = refresh_updates(mut app)
-        let writing = app.writing.is_some()
-        // A failed write must not hide remote revisions or revoked access.
-        let _ = finish_write(mut app, false)
-        if app.writing.is_some() { return .Some(hide || updates) }
-        let changed = poll_store(mut app, e)
-        if changed {
-            reflow(mut app)
-            track_peer(mut app)
-        }
-        if app.reveal_pending { reveal(mut app); app.reveal_pending = false }
-        return .Some(changed || hide || writing || updates)
-    }
-    if e.op == .Autosave { return .Some(save_documents(mut app, e.arg == .BackgroundSave && !app.shell.file)) }
-    if e.op == .Stop {
-        if !finish_active(mut app) || !save_all(mut app) { return .Some(false) }
-        if app.ready && !app.locked { save_front_layout(mut app, e.a) }
-        let _ = request(.Stop, 0, .None, "")
-        return .Some(true)
-    }
-    if e.op == .ClearEffect { app.effect = .Idle; app.payload = ""; return .Some(true) }
-    if e.op == .Resize {
-        if e.x <= 0.0 || e.y <= 0.0 { return .Some(false) }
-        app.width = e.x
-        app.height = e.y
-        reflow(mut app)
-        sync_format_focus(mut app)
-        return .Some(true)
-    }
-    if e.op == .Blink { app.blink = !app.blink; return .Some(true) }
-    if e.op == .Focus {
-        app.focused = e.arg == .Focused
-        app.blink = true
-        if app.focused { focus_publication(mut app) }
-        if app.focused && app.ready && !app.locked { let _ = refresh_shortcuts(mut app) }
-        if !app.focused {
-            if app.shell.account_menu != .Closed { close_account(mut app.shell, true) }
-            app.shell.held = .None
-            app.shell.pointer = ControlPointer {}
-            app.hover = .None
-            app.shell.tab_hint = .None
-            app.shell.pane_hint = .None
-            app.grip = .None
-            app.side_drag = false
-            app.shell.preview = .None
-            app.dragging = false
-            if !finish_on_blur(mut app) { return .Some(false) }
-            if shortcut_has_focus(app.shell) {
-                commit_shortcut_search(mut app)
-                yield_shortcut_focus(mut app.shell)
-            }
-            reflow(mut app)
-            if dirty(app) { return .Some(save_all(mut app)) }
-        }
-        return .Some(true)
+    if window_message(e) is .Some(msg) {
+        let effect = window_update(mut app, msg, e)
+        return .Some(run_window_effect(mut app, effect, e))
     }
     if !app.ready || app.locked {
         return .Some(login_event(mut app, e))

@@ -60,16 +60,35 @@ priv fn save_file_as(mut app: Editor, id: u64, path: str) -> bool needs { Store 
     true
 }
 
-priv fn draw_file(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
-    let prompt = s.field != .Idle && !document_finding(s)
+priv struct FileView {
+    prompt: bool
+    find: bool
+    viewport: Viewport
+    actions: Vec<ActionSlot>
+}
+
+priv fn file_view(s: Shell, width: f64, height: f64) -> FileView {
+    let find = document_finding(s)
+    let prompt = s.field != .Idle && !find
     let top = if prompt { 132.0 } else { 0.0 }
-    if prompt { prompt_bar(mut f, s, width) }
     let rect = area(0.0, top, width, height - top - 36.0)
-    if document_finding(s) { draw_document_find(mut f, s, rect) }
-    f.panes.push(Viewport { id: 1, tab: current_tab(s), document: s.catalog.selected, rect })
+    .{
+        prompt, find, viewport: .{ id: 1, tab: current_tab(s), document: s.catalog.selected, rect }
+        actions: [
+            .{ width: 54.0, button: .{ title: "저장", command: .{ op: .Save }, kind: .Ghost } },
+            .{ width: 118.0, button: .{ title: "다른 이름으로 저장", command: .{ op: .SaveAs }, kind: .Ghost } },
+            .{ width: 95.0, button: .{ title: "내보내기", command: .{ op: .ExportOutline }, kind: .Ghost } }
+        ]
+    }
+}
+
+priv fn draw_file(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
+    let v = file_view(s, width, height)
+    if v.prompt { prompt_bar(mut f, s, width) }
+    if v.find { draw_document_find(mut f, s, v.viewport.rect) }
+    f.panes.push(v.viewport)
     fill_shell(mut f, area(0.0, height - 36.0, width, 36.0), FOOTER, 0.0)
-    caption(mut f, area(15.0, height - 36.0, width - 312.0, 36.0), s.message, 13.0, SECONDARY, false, false)
-    tool(mut f, area(width - 290.0, height - 32.0, 54.0, 28.0), "저장", .Save, .None, false)
-    tool(mut f, area(width - 232.0, height - 32.0, 118.0, 28.0), "다른 이름으로 저장", .SaveAs, .None, false)
-    tool(mut f, area(width - 110.0, height - 32.0, 95.0, 28.0), "내보내기", .ExportOutline, .None, false)
+    let x = width - 15.0 - action_strip_width(v.actions, 4.0)
+    caption(mut f, area(15.0, height - 36.0, x - 22.0, 36.0), s.message, 13.0, SECONDARY, false, false)
+    draw_action_strip(mut f, v.actions, area(x, height - 32.0, width - x, 28.0), 4.0)
 }

@@ -1,0 +1,122 @@
+namespace outline
+
+// The view is rebuilt from this window only. Menus may cover another surface,
+// so the surface underneath and the last input owner are separate decisions.
+@derive(Copy, Eq)
+priv enum WindowPage { Empty, Gallery, Profile, File, Workspace }
+
+@derive(Copy, Eq)
+priv enum WindowSurface {
+    Canvas
+    Share
+    Trash
+    Overlay(OverlayPage)
+    Rename
+}
+
+@derive(Copy, Eq)
+priv struct WindowView {
+    page: WindowPage
+    surface: WindowSurface = .Canvas
+    menu: bool = false
+    shortcut: bool = false
+    link: bool = false
+    attachment: bool = false
+    account: bool = false
+    prompt: bool = false
+    preview: bool = false
+}
+
+priv fn window_surface(s: Shell) -> WindowSurface {
+    if s.space_share.is_some() { return .Share }
+    if s.trash.popup != .None { return .Trash }
+    let page = overlay_page(s)
+    if page != .None { return .Overlay(page) }
+    if s.rename.is_some() { return .Rename }
+    .Canvas
+}
+
+priv fn window_view(s: Shell, width: f64, height: f64) -> WindowView {
+    if width < 490.0 || height < 300.0 { return .{ page: .Empty } }
+    if s.gallery.active { return .{ page: if s.profile.active { .Profile } else { .Gallery } } }
+    let menu = s.menu.mode != .Idle
+    if s.file { return .{ page: .File, menu } }
+    let surface = window_surface(s)
+    let canvas = surface == .Canvas && !menu
+    let account = s.account_menu != .Closed
+    WindowView {
+        page: .Workspace, surface, menu, prompt: has_prompt_bar(s)
+        shortcut: !menu && !account && (surface == .Canvas || surface == .Rename) && editing_shortcut(s)
+        link: canvas && editing_link(s), attachment: canvas && s.attachment_form.is_some()
+        account: canvas && account, preview: canvas && s.preview.is_some()
+    }
+}
+
+priv fn blocks_canvas(v: WindowView) -> bool {
+    v.menu || v.surface != .Canvas || v.link || v.account || v.attachment
+}
+
+priv fn modal_surface(s: Shell) -> bool {
+    s.menu.mode != .Idle || (!s.file && (window_surface(s) != .Canvas || editing_link(s) ||
+        s.account_menu != .Closed || s.attachment_form.is_some()))
+}
+
+priv fn draw_workspace(mut f: ShellFrame, shell: Shell, v: WindowView, width: f64, height: f64) {
+    let layout = shell_layout(shell, width, height)
+    let tabs = toolbar(mut f, shell, width, layout.body)
+    let main = stack_layout(shell, layout, false)
+    let other = stack_layout(shell, layout, true)
+    for item in main.tools { f.tools.push(item.clone()) }
+    for item in other.tools { f.tools.push(item.clone()) }
+    f.group = 2
+    rail(mut f, shell, width, layout.rail.y)
+    f.group = 3
+    if v.prompt { prompt_bar(mut f, shell, width) }
+    fill_shell(mut f, layout.body, CANVAS, 0.0)
+    draw_stack(mut f, shell, main, layout.main, false)
+    draw_stack(mut f, shell, other, layout.other, true)
+    draw_panes(mut f, shell, layout.body, tabs)
+    if blocks_canvas(v) { f.scrollbars.clear() }
+    else if !shell.orgTree.notice.is_empty() {
+        draw_window_toast(mut f, width, height, deskui.Toast { title: shell.orgTree.notice.clone(),
+                                                            tone: if shell.orgTree.noticeNeutral { .Info } else { .Success } })
+    }
+    f.block_hover = false
+    if v.shortcut && tool_rect(f, SHORTCUT_TOOL) is .Some(panel) {
+        f.group = SHORTCUT_CONTROLS
+        shortcut_popover(mut f, shell, panel, width, height)
+    }
+    // Share and trash own their complete input layer, including focus.
+    match v.surface {
+        .Share => { draw_space_share(mut f, shell, width, height); return }
+        .Trash => { draw_trash_popup(mut f, shell); return }
+        .Overlay(page) => {
+            f.block_hover = v.menu
+            draw_modal(mut f, shell, page, width, height)
+        }
+        .Rename => {
+            f.block_hover = v.menu
+            draw_document_rename(mut f, shell, width, height)
+        }
+        .Canvas => {}
+    }
+    f.block_hover = false
+    if v.menu { draw_pane_menu(mut f, shell, width, height); return }
+    if v.surface != .Canvas { return }
+    if v.link {
+        for pane in f.panes {
+            if pane.id != shell.active { continue }
+            let rect = pane.rect
+            draw_link(mut f, shell, rect)
+            return
+        }
+    }
+    if v.attachment {
+        f.parts.clear()
+        f.group = 4
+        draw_attachment_form(mut f, shell, layout.body)
+    }
+    if v.account { draw_account(mut f, shell) }
+    else { show_focus(mut f, shell.controls) }
+    if v.preview && shell.preview is .Some(rect) { draw_dock_preview(mut f, rect) }
+}

@@ -1,0 +1,46 @@
+namespace outline
+
+test "window composition resolves the visible surface and input owner without materializing a frame" {
+    let s = shell_fixture()
+    assert window_view(s, 489.0, 300.0).page == .Empty
+    let home = window_view(s, 490.0, 300.0)
+    assert home.page == .Workspace && !blocks_canvas(home)
+    s.account_menu = .Home
+    assert window_view(s, 900.0, 600.0).account
+    s.update_open = true
+    s.menu.mode = .PaneChoices
+    let covered = window_view(s, 900.0, 600.0)
+    assert covered.surface == .Overlay(.Update) && covered.menu && !covered.account
+    assert blocks_canvas(covered)
+    s.trash.popup = .Restore
+    assert window_view(s, 900.0, 600.0).surface == .Trash
+    s.file = true
+    assert window_view(s, 900.0, 600.0).page == .File
+    s.gallery.active = true
+    assert window_view(s, 900.0, 600.0).page == .Gallery
+    s.profile.active = true
+    assert window_view(s, 900.0, 600.0).page == .Profile
+}
+
+test "standalone file actions keep the right inset and target only the displayed document" {
+    let s = shell_fixture()
+    s.file = true
+    let v = file_view(s, 820.0, 500.0)
+    assert v.viewport.document == s.catalog.selected && v.viewport.rect.h == 464.0
+    let f = shell_frame(s, 820.0, 500.0)
+    assert f.hits.len() == 3 && f.parts.len() == 3
+    assert f.hits[0].op == .Save && f.hits[1].op == .SaveAs && f.hits[2].op == .ExportOutline
+    assert f.hits[0].rect.x == 530.0 && f.hits[2].rect.x + f.hits[2].rect.w == 805.0
+    assert !v.prompt && !v.find
+}
+
+test "pin menu and drag actions resolve the same key after filtering" {
+    let s = shell_fixture()
+    s.pins = [PanelRow { title: "문서", b: .Value(91) }, PanelRow { title: "가지", b: .Value(7) }]
+    let keyboard = pin_effect(s, .{ op: .PinUp, a: .Value(7) })
+    assert keyboard == .Some(.Move { key: 7, destination: 91 })
+    assert keyboard == pin_effect(s, .{ op: .MovePin, a: .Value(7), b: .Value(91) })
+    assert pin_effect(s, .{ op: .PinDown, a: .Value(7) }) == .Some(.Ignore)
+    assert pin_effect(s, .{ op: .PinUp, a: .Value(13) }) == .Some(.Ignore)
+    assert pin_effect(s, .{ op: .Setting, a: .LargerText }).is_none()
+}
