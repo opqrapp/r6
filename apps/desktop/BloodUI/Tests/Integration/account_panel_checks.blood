@@ -55,14 +55,7 @@ priv fn fixture_organization_panel(mut b: Backend)
     assert send.detail == email && organization_invitations(b.api, group.id)?.is_empty()
     let sent = fixture_panel(mut b, .Organizations, .SendInvite, send.a, "초대")?
     assert sent.rows[0].title == "참여 초대를 만들었습니다."
-    let refreshed = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
-    let cancel = fixture_command(refreshed, .RevokeInvite)?
-    assert fixture_command(refreshed, .ResendInvite)?.a == cancel.a
-    let stale = fixture_panel(mut b, .Organizations, .RevokeInvite, send.a, "취소")?
-    assert stale.rows[0].title == "요청을 완료하지 못했습니다." && organization_invitations(b.api, group.id)?.len() == 1
-    let valid = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
-    let done = fixture_panel(mut b, .Organizations, .RevokeInvite, fixture_command(valid, .RevokeInvite)?.a, "취소")?
-    assert done.rows[0].title == "초대를 취소했습니다." && organization_invitations(b.api, group.id)?.is_empty()
+    fixture_invite_revocation(mut b, group)?
     fixture_directory_edit(mut b, owner)?
 }
 

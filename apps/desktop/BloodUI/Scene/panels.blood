@@ -10,6 +10,8 @@ priv struct PanelState {
     @std.Json(omit_empty)
     agentCreated: str = ""
     @std.Json(omit_empty)
+    revokedInvite: str = ""
+    @std.Json(omit_empty)
     organizationError: str = ""
     @std.Json(omit_empty)
     wizardRejected: str = ""

@@ -1,0 +1,66 @@
+namespace outline
+
+priv fn fixture_invite_revocation(mut b: Backend, group: AccountOrganization)
+        needs { HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let initial = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let resend = fixture_command(initial, .ResendInvite)?
+    let target = fixture_command(initial, .RevokeInvite)?.a
+    assert resend.a == target
+    let .Some(menu) = resend.directoryMenu else { fail invalid_account() }
+    let expected = InviteRevocation {
+        account: account_badge_key(b.api), organization: group.id.clone(), id: menu.inviteID.clone(),
+        email: menu.email.clone(), role: menu.inviteRole.clone()
+    }
+    let pending = organization_invitations(b.api, group.id)?
+    assert pending.len() == 1 && pending[0].id == expected.id && pending[0].email == expected.email && expected.role == "member"
+    let request = PanelRequest { window: 2, panel: .Organizations, command: .RevokeInvite,
+                                 target: arg_value(target), text: std.json.encode(expected), ranges: [] }
+    let doc = b.selected
+    let data = backend_panel(mut b, doc, std.json.encode(request))?
+    let .Ok(other) = try std.json.decode<PanelState>(data) else { fail invalid_account() }
+    assert !other.wizardRejected.is_empty() && b.auth.remote.job == 0
+
+    let invalid = Vec.new<str>()
+    invalid.push("취소")
+    let wrong = expected.clone()
+    wrong.account = "other"
+    invalid.push(std.json.encode(wrong))
+    wrong = expected.clone()
+    wrong.organization = b.profile.personal.clone()
+    invalid.push(std.json.encode(wrong))
+    wrong = expected.clone()
+    wrong.id = group.id.clone()
+    invalid.push(std.json.encode(wrong))
+    wrong = expected.clone()
+    wrong.email = "other@example.invalid"
+    invalid.push(std.json.encode(wrong))
+    wrong = expected.clone()
+    wrong.role = "admin"
+    invalid.push(std.json.encode(wrong))
+    for text in invalid {
+        let rejected = fixture_panel(mut b, .Organizations, .RevokeInvite, target, text)?
+        assert !rejected.wizardRejected.is_empty() && rejected.revokedInvite.is_empty() && b.auth.remote.job == 0
+    }
+    assert organization_invitations(b.api, group.id)? == pending
+
+    // A resend replaces the ID even when address and role are unchanged.
+    let fresh = resend_invitation(b.api, pending[0])?
+    let stale = fixture_panel(mut b, .Organizations, .RevokeInvite, target, request.text)?
+    assert !stale.wizardRejected.is_empty() && stale.revokedInvite.is_empty() && b.auth.remote.actions.is_empty()
+    assert organization_invitations(b.api, group.id)? == [fresh.clone()]
+
+    expected.id = fresh.id.clone()
+    let payload = std.json.encode(expected)
+    let refreshed = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let previous = fixture_command(refreshed, .RevokeInvite)?.a
+    let current = fixture_panel(mut b, .Organizations, .Idle, .None, "")?
+    let valid = fixture_command(current, .RevokeInvite)?.a
+    assert previous != valid
+    let expired = fixture_panel(mut b, .Organizations, .RevokeInvite, previous, payload)?
+    assert !expired.wizardRejected.is_empty() && b.auth.remote.actions.contains(arg_value(valid))
+    let active = b.active
+    let done = fixture_panel(mut b, .Organizations, .RevokeInvite, valid, payload)?
+    assert done.revokedInvite == fresh.id && done.rows.is_empty() && !done.switched && b.active == active
+    assert b.auth.remote.actions.is_empty() && organization_invitations(b.api, group.id)?.is_empty()
+}

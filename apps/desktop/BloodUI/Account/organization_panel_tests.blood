@@ -65,3 +65,24 @@ test "organization management opens before a window chooses an organization whil
         if (try check_unchosen_panel()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }
+
+priv fn check_revocation_failure() needs { SQLite, Workers, AuthHost, RankEntropy, Disk, Defaults } fails { Issue } {
+    let b = unchosen_backend()
+    let space = organization_space_for(b, .Organizations)?
+    b.auth.remote.directoryEdit = .Some(.RevokeInvite)
+    b.auth.remote.actions.insert(17, OrganizationAction { kind: .Outgoing })
+    for uncertain in [false, true] {
+        let issue = Issue { code: -1001, message: "응답 없음" }
+        let reply = OrganizationResult { uncertain, error: .Some(issue.clone()) }
+        let data = organization_accept(mut b, space, move reply)?
+        let .Ok(state) = try std.json.decode<PanelState>(data) else { fail invalid_account() }
+        assert state.rows.is_empty() && state.revokedInvite.is_empty() && state.organizationError == issue.message
+        assert state.organizationUncertain == uncertain && b.auth.remote.actions.contains(17) == !uncertain
+    }
+}
+
+test "a failed invitation read keeps the retry handle while an unknown DELETE outcome retires it" {
+    provide { SQLite, Workers, AuthHost, RankEntropy, Disk, Defaults } {
+        if (try check_revocation_failure()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
