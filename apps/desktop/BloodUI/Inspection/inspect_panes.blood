@@ -1,0 +1,84 @@
+namespace outline
+
+// Use the same pointer as draw_panes. Moving the inspector does not change the painted line.
+priv fn inspect_divider(mut path: Inspection, f: ShellFrame, r: Box, down: bool, x: f64, y: f64) {
+    let hover = over_control(f, r)
+    let size = if hover { 3.0f64 } else { 1.0f64 }
+    let gap = (5.0 - size) * 0.5
+    let line = if down { Box { y: r.y + gap, h: size, ..r } }
+               else { Box { x: r.x + gap, w: size, ..r } }
+    if within(line, x, y) {
+        inspect_add(mut path, .Divider, line)
+        return
+    }
+    let margin = if down { Box { y: if y < line.y { r.y } else { line.y + size }, h: gap, ..r } }
+                 else { Box { x: if x < line.x { r.x } else { line.x + size }, w: gap, ..r } }
+    inspect_add(mut path, .DividerMargin, margin)
+}
+
+priv fn inspect_panes(mut path: Inspection, f: ShellFrame, geometry: Vec<PaneRect>, x: f64, y: f64) -> bool {
+    let term = UITerm.Pane
+    for node in geometry {
+        if !within(node.rect, x, y) { continue }
+        if node.divider.is_none() || term != .Pane { inspect_add(mut path, term, node.rect) }
+        let .Some(r) = node.divider else { return true }
+        if within(r, x, y) {
+            inspect_divider(mut path, f, r, node.down, x, y)
+            return false
+        }
+        if node.down { term = if y < r.y { .TopPane } else { .BottomPane } }
+        else { term = if x < r.x { .LeftPane } else { .RightPane } }
+    }
+    path.detail_missing = true
+    false
+}
+
+priv fn inspect_strip(mut path: Inspection, f: ShellFrame, pick: ShellPick, strip: Box, x: f64, y: f64) {
+    inspect_add(mut path, .TabStrip, strip)
+    let ordinal = 0u64
+    for p in f.parts {
+        if p.role != TAB_ITEM || !within(strip, p.x, p.y) { continue }
+        ordinal += 1
+        let r = part_rect(p)
+        if !within(r, x, y) { continue }
+        inspect_add(mut path, .Tab, r, ordinal)
+        if pick.hit is .Some(hit) && (hit.op == .CloseTab || hit.op == .Dismiss) {
+            inspect_add(mut path, .TabClose, hit.rect)
+        }
+        return
+    }
+    inspect_control(mut path, f, pick)
+}
+
+priv fn inspect_document(mut path: Inspection, app: Editor, f: ShellFrame, pick: ShellPick,
+                        x: f64, y: f64) {
+    for hit in f.hits {
+        if hit.op != .DocumentFindBackground || !within(hit.rect, x, y) { continue }
+        inspect_add(mut path, .DocumentFind, hit.rect)
+        inspect_control(mut path, f, pick)
+        return
+    }
+    if f.peek is .Some(r) && within(r, x, y) {
+        inspect_add(mut path, .SearchPreview, r)
+        path.detail_missing = true
+        return
+    }
+    for pane in f.panes {
+        let rect = pane.rect
+        if !app.shell.file {
+            let bar = area(rect.x, rect.y - 28.0, rect.w, 28.0)
+            if within(bar, x, y) {
+                inspect_add(mut path, .DocumentBar, bar)
+                inspect_control(mut path, f, pick)
+                return
+            }
+        }
+        if within(rect, x, y) {
+            inspect_add(mut path, .EditorBody, rect)
+            if pick.part.is_some() { inspect_control(mut path, f, pick) }
+            else { inspect_body(mut path, app, f, x, y) }
+            return
+        }
+    }
+    inspect_control(mut path, f, pick)
+}

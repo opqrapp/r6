@@ -1,0 +1,129 @@
+namespace outline
+
+priv fn inspect_grip(mut path: Inspection, line: Fragment, focus: u64, hover: u64, bounds: Box,
+                    scroll: f64, x: f64, y: f64) -> bool {
+    let grip = row_grip(line, focus, x - bounds.x, y - bounds.y + scroll)
+    let left = bounds.x + line.gutter.left
+    let top = bounds.y + line.y + line.h * 0.5 - 11.0 - scroll
+    let box = area(left - 29.0, top, 22.0, 22.0)
+    let term = UITerm.Bullet
+    if grip == CHECKBOX_GRIP {
+        term = .Checkbox
+        box.x = left - 2.0
+    } else if grip == DISCLOSURE_GRIP {
+        if hover != line.row.id { return false }
+        term = .Disclosure
+        box.x = left - 39.0
+        box.w = if line.row.id == focus { 32.0 } else { 12.0 }
+    } else if grip != BULLET_GRIP { return false }
+    inspect_add(mut path, term, widget_clip(box, .Some(bounds)))
+    true
+}
+
+priv fn inspect_row(mut path: Inspection, layout: Layout, input: Input, bounds: Box,
+                   scroll: f64, x: f64, y: f64) {
+    path.detail_missing = true
+    if input.base.filtered_empty || layout.lines.is_empty() { return }
+    let i = fragment_at_y(layout, y - bounds.y + scroll)
+    let line: view Fragment = layout.lines[i]
+    let top = bounds.y + line.y - scroll
+    if !line.header.is_empty() && y < top {
+        let width = std.f64.max(1.0, bounds.w - EDITOR_INSET - line.gutter.left)
+        let header = area(bounds.x + line.gutter.left, top - CODE_HEADER, width, CODE_HEADER)
+        if within(header, x, y) {
+            inspect_add(mut path, .CodeHeader, widget_clip(header, .Some(bounds)))
+            path.detail_missing = false
+        }
+        return
+    }
+    if y < top || y >= top + line.h { return }
+    // Count only the visible rows. Wrapped fragments share a single ordinal.
+    let first = fragment_at_y(layout, scroll)
+    let ordinal = 1u64
+    let start = top
+    for j in first..i {
+        let prev: view Fragment = layout.lines[j]
+        if prev.y + prev.h <= scroll { continue }
+        if prev.row.id == line.row.id { start = std.f64.min(start, bounds.y + prev.y - scroll) }
+        else if layout.lines[j + 1].row.id != prev.row.id { ordinal += 1 }
+    }
+    let bottom = top + line.h
+    for j in i + 1..layout.lines.len() {
+        let next: view Fragment = layout.lines[j]
+        if next.row.id != line.row.id || next.y >= scroll + bounds.h { break }
+        bottom = bounds.y + next.y + next.h - scroll
+    }
+    let row = area(bounds.x, start, bounds.w, bottom - start)
+    inspect_add(mut path, .OutlineRow, widget_clip(row, .Some(bounds)), ordinal)
+    if inspect_grip(mut path, line, input.saved.focus, layout.hover_row, bounds, scroll, x, y) {
+        path.detail_missing = false
+        return
+    }
+    if x < bounds.x + line.gutter.left {
+        inspect_add(mut path, .Gutter, widget_clip(Box { w: line.gutter.left, ..row }, .Some(bounds)))
+        path.detail_missing = false
+        return
+    }
+    for run in line.runs {
+        if run.href.is_empty() { continue }
+        let left = line.x + line.positions[run.start]
+        let right = line.x + line.positions[run.start + run.len]
+        let rect = area(bounds.x + left, top, right - left, line.h)
+        if within(rect, x, y) && web_address(run.href) {
+            inspect_add(mut path, .Link, widget_clip(rect, .Some(bounds)))
+            path.detail_missing = false
+            return
+        }
+    }
+    for label in line.labels {
+        let .Some(photo) = label.image else { continue }
+        let left = bounds.x + line.x + line.positions[label.at]
+        let width = line.positions[label.at + 1] - line.positions[label.at]
+        let (_, height) = picture_size(photo, width)
+        let rect = area(left, top + line.h - height - 24.0, width, height)
+        if !within(rect, x, y) { continue }
+        inspect_add(mut path, .Image, widget_clip(rect, .Some(bounds)))
+        path.detail_missing = false
+        return
+    }
+}
+
+priv fn inspect_body(mut path: Inspection, app: Editor, f: ShellFrame, x: f64, y: f64) {
+    if scrollbars_shown(app) {
+        for thumb in page_thumbs(app, f.peek) {
+            if within(thumb.rect, x, y) {
+                inspect_add(mut path, .Scrollbar, thumb.rect)
+                return
+            }
+        }
+    }
+    if app.active > 0 && within(app.bounds, x, y) {
+        if app.motion.rows.is_some() {
+            path.detail_missing = true
+            return
+        }
+        if image_tools(app) is .Some(tools) {
+            if within(tools.grip, x, y) {
+                inspect_add(mut path, .ResizeHandle, tools.grip)
+                return
+            }
+            if within(tools.toolbar, x, y) {
+                inspect_add(mut path, .ImageToolbar, tools.toolbar)
+                path.detail_missing = true
+                return
+            }
+        }
+        inspect_row(mut path, app.layout, app.docs[app.active].input, app.bounds, app.scroll, x, y)
+        return
+    }
+    for sheet in app.others {
+        if !within(sheet.bounds, x, y) { continue }
+        if sheet.local is .Some(input) {
+            inspect_row(mut path, sheet.layout, input, sheet.bounds, sheet.scroll, x, y)
+        } else {
+            inspect_row(mut path, sheet.layout, app.docs[sheet.index].input, sheet.bounds, sheet.scroll, x, y)
+        }
+        return
+    }
+    path.detail_missing = true
+}

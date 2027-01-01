@@ -1,0 +1,168 @@
+namespace outline
+
+priv fn inspect_add(mut path: Inspection, term: UITerm, rect: Box, ordinal: u64 = 0) {
+    assert rect.w > 0.0 && rect.h > 0.0
+    path.items.push(InspectItem { term, rect, ordinal })
+}
+
+priv fn inspect_tool(arg: CommandArg) -> UITerm {
+    match arg {
+        .Spaces => .SpacePanel
+        .Favorites => .FavoritesPanel
+        .Search => .SearchPanel
+        .Organizations => .OrganizationPanel
+        .Inbox => .Inbox
+        .Settings => .Settings
+        .ShortcutsTool => .Shortcuts
+        .Comments => .Comments
+        .Sharing => .Sharing
+        .Publishing => .Publish
+        _ => .ToolPanel
+    }
+}
+
+// Only typed commands cross into the vocabulary. A control label can contain document text.
+priv fn inspect_command(hit: Hit) -> Option<UITerm> {
+    match hit.op {
+        .ToggleFavorite => .Some(.DocumentStar)
+        .ToggleBranchPin => .Some(.BranchStar)
+        .ToggleCompleted => .Some(.CompletedFilter)
+        .OpenPanePublication => .Some(.Publish)
+        .Breadcrumb | .NavigatePath | .PathMenu => .Some(.Breadcrumb)
+        .SplitPane => .Some(if hit.a == .Down { UITerm.SplitDown } else { UITerm.SplitRight })
+        .CloseTab => .Some(.TabClose)
+        .SelectTab => .Some(.Tab)
+        .NavigateBack => .Some(.Back)
+        .NavigateForward => .Some(.Forward)
+        .MoreMenu => .Some(.More)
+        .Account => if hit.a == .AccountMenu { .Some(.Account) } else { .None }
+        .Sidebar => {
+            if hit.a == .Sharing && hit.b == .ToggleTool { return .Some(.Share) }
+            if hit.a == .CloseSidebar || hit.b == .HideTool { return .Some(.PanelClose) }
+            .None
+        }
+        .Sync => .Some(.Sync)
+        .NewWorkspace => .Some(.NewWorkspace)
+        .NewDocument | .SpaceNewDocument => .Some(.NewDocument)
+        .NewCollection | .SpaceNewCollection => .Some(.NewCollection)
+        .DiscloseCollection | .DisclosePreview | .ToggleSpace => .Some(.TreeDisclosure)
+        .ExplorerMenu => .Some(.TreeMenu)
+        .PaneItem => .Some(.MenuItem)
+        .FocusDocumentFind => .Some(.InputField)
+        .DockDivider => .Some(.ToolDivider)
+        .ResizeSidebar => .Some(.SidebarDivider)
+        .Save => .Some(.Save)
+        .ArchiveList => .Some(.Trash)
+        .Updates => .Some(.Update)
+        .NewTab => .Some(.NewTab)
+        .InspectUI => .Some(.InspectUI)
+        .InspectPoint => .Some(.InspectPoint)
+        .ShortcutThumb => .Some(.Scrollbar)
+        _ => if space_menu_button(hit.op) { .Some(.TreeMenu) } else { .None }
+    }
+}
+
+priv fn inspect_part(mut path: Inspection, f: ShellFrame, index: u64, term: UITerm) {
+    let p: view Part = f.parts[index]
+    let ordinal = 0u64
+    if term == .Button { path.detail_missing = true }
+    if term == .ListRow || term == .MenuItem {
+        for i in 0..index {
+            let prev: view Part = f.parts[i]
+            if prev.group == p.group && prev.role == p.role { ordinal += 1 }
+        }
+        ordinal += 1
+        path.detail_missing = true
+    }
+    inspect_add(mut path, term, part_rect(p), ordinal)
+    if !p.enabled && p.role != LIST_ITEM { inspect_add(mut path, .Disabled, part_rect(p)) }
+}
+
+priv fn inspect_control(mut path: Inspection, f: ShellFrame, pick: ShellPick, rail: bool = false) {
+    if pick.part is .Some(i) {
+        let p: view Part = f.parts[i]
+        if rail && p.op == .DockTool {
+            let term: UITerm = if p.a == .Favorites { .FavoritesPanelToggle } else { inspect_tool(p.a) }
+            inspect_part(mut path, f, i, term)
+            return
+        }
+        let hit = Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b }
+        let fallback: UITerm = if p.role == LIST_ITEM { .ListRow } else { .Button }
+        inspect_part(mut path, f, i, inspect_command(hit) ?? fallback)
+        return
+    }
+    if pick.hit is .Some(hit) && inspect_command(hit) is .Some(term) {
+        inspect_add(mut path, term, hit.rect)
+        return
+    }
+    path.detail_missing = true
+}
+
+priv fn inspect_popup(mut path: Inspection, app: Editor, f: ShellFrame, x: f64, y: f64, term: UITerm) -> bool {
+    for offset in 0..f.draws.len() {
+        let d: view Draw = f.draws[f.draws.len() - 1 - offset]
+        let .Popover { group } = d.widget else { continue }
+        let box = displayed_popover(app.shell, group, d.rect)
+        if !within(box, x, y) { continue }
+        inspect_add(mut path, term, box)
+        if app.active == 0 && app.shell.menu.mode == .Idle && app.shell.account_menu == 0 &&
+           within(displayed_input(app), x, y) {
+            inspect_add(mut path, .InputField, displayed_input(app))
+            return true
+        }
+        let pick = shell_pick(f, x, y)
+        if pick.part is .Some(i) && (f.parts[i].group == group || group == PAGE_CHOICE) {
+            inspect_control(mut path, f, pick)
+        } else { path.detail_missing = true }
+        return true
+    }
+    false
+}
+
+priv fn inspect_sidebar(mut path: Inspection, app: Editor, f: ShellFrame, pick: ShellPick,
+                        layout: ShellLayout, x: f64, y: f64) -> bool {
+    for tool in f.tools {
+        if !within(tool.rect, x, y) { continue }
+        let side = if within(layout.main, x, y) { layout.main } else { layout.other }
+        if within(side, x, y) {
+            inspect_add(mut path, if side.x == 0.0 { .LeftSidebar } else { .RightSidebar }, side)
+        }
+        let mode = tool_arg(arg_value(tool.a))
+        let trash = mode == .Spaces && app.shell.trash.open
+        inspect_add(mut path, if trash { .Trash } else { inspect_tool(mode) }, tool.rect)
+        let header = Box { h: PANEL_HEADER_HEIGHT, ..tool.rect }
+        if within(header, x, y) {
+            inspect_add(mut path, .ToolHeader, header)
+            if pick.part is .Some(i) && f.parts[i].op == .DockTool { return true }
+            inspect_control(mut path, f, pick)
+            return true
+        }
+        if f.tree_body is .Some(tree) && within(tree, x, y) {
+            inspect_add(mut path, .SpaceTree, tree)
+            let ordinal = 0u64
+            for entry in f.parts {
+                if entry.role != LIST_ITEM { continue }
+                let r = widget_clip(part_rect(entry), .Some(tree))
+                if r.w <= 0.0 || r.h <= 0.0 { continue }
+                ordinal += 1
+                if !within(r, x, y) { continue }
+                inspect_add(mut path, .TreeRow, r, ordinal)
+                match entry.op {
+                    .SpaceHeader => inspect_add(mut path, .WorkspaceRow, r)
+                    .ToggleCollection | .PreviewCollection => inspect_add(mut path, .Collection, r)
+                    .OpenDocument | .PreviewDocument => inspect_add(mut path, .DocumentRow, r)
+                    _ => {}
+                }
+                if pick.hit is .Some(hit) && hit.op != entry.op && inspect_command(hit) is .Some(term) {
+                    inspect_add(mut path, term, hit.rect)
+                }
+                return true
+            }
+        }
+        if f.field is .Some(field) && within(field, x, y) {
+            inspect_add(mut path, if mode == .Search { .SearchField } else { .InputField }, field)
+        } else { inspect_control(mut path, f, pick) }
+        return true
+    }
+    false
+}

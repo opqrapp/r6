@@ -1,0 +1,93 @@
+namespace outline
+
+priv fn inspection_contains(path: Inspection, term: UITerm) -> bool {
+    for item in path.items { if item.term == term { return true } }
+    false
+}
+
+priv fn inspection_center(app: Editor, r: Box) -> Inspection {
+    inspect_point(app, r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+test "inspection distinguishes two document header stars and the dock star without activating them" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["private body"], 0)
+        app.width = 1360.0
+        assert split_pane(mut app.shell, .Right)
+        let assert .Some(i) = pane_index(app.shell, app.shell.active)
+        app.shell.panes[i].trail = [PanelRow { title: "private branch", op: .NavigatePath, a: value_arg(2) }]
+        let f = shell_frame(app.shell, app.width, app.height)
+        let count = 0u64
+        for p in f.parts {
+            if p.op == .ToggleFavorite || p.op == .ToggleBranchPin {
+                let path = inspection_center(app, part_rect(p))
+                let branch = p.op == .ToggleBranchPin
+                assert inspection_contains(path, if branch { .RightPane } else { .LeftPane })
+                assert inspection_contains(path, .DocumentBar)
+                assert inspection_contains(path, if branch { .BranchStar } else { .DocumentStar })
+                assert !path.detail_missing
+                count += 1
+            } else if p.op == .DockTool && p.a == .Favorites && p.y >= app.height - 29.0 {
+                let path = inspection_center(app, part_rect(p))
+                assert inspection_contains(path, .StatusBar) && inspection_contains(path, .FavoritesPanelToggle)
+                count += 1
+            }
+        }
+        assert count == 3 && app.shell.favorites.is_empty() && app.shell.pins.is_empty()
+    }
+}
+
+test "inspection uses the painted divider thickness and the two adjacent margins" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    app.width = 1400.0
+    assert split_pane(mut app.shell, .Right)
+    let geometry = pane_geometry(app.shell, pane_bounds(app.shell, app.width, app.height))
+    let assert .Some(r) = geometry[0].divider
+    let y = r.y + r.h * 0.5
+    assert inspection_contains(inspect_point(app, r.x + 1.5, y), .DividerMargin)
+    assert inspection_contains(inspect_point(app, r.x + 2.0, y), .Divider)
+    assert inspection_contains(inspect_point(app, r.x + 3.0, y), .DividerMargin)
+    app.shell.pointer = ControlPointer { x: r.x + 1.5, y }
+    assert inspection_contains(inspect_point(app, r.x + 1.5, y), .Divider)
+    assert inspection_contains(inspect_point(app, r.x + 4.0, y), .DividerMargin)
+    assert inspection_contains(inspect_point(app, r.x + 5.0, y), .RightPane)
+    assert inspect_point(app, app.width, y).items.is_empty()
+}
+
+test "inspection counts visible rows and distinguishes checkbox, bullet and unregistered text" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "private one" },
+            Row { id: 2, depth: 0, text: "private two", style: 9 }
+        ], caret_at(0), [])
+        let layout = empty_layout()
+        layout_input(mut layout, doc.input, 640.0, 18.0)
+        let line: view Fragment = layout.lines[1]
+        let bounds = area(75.0, 92.0, 640.0, 480.0)
+        let left = line.gutter.left + bounds.x
+        let y = bounds.y + line.h * 0.5
+        let path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, line.y, left + 9.0, y)
+        assert path.items[0].ordinal == 1 && path.items[1].term == .Checkbox
+        path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, 0.0, left - 18.0, y + line.y)
+        assert path.items[0].ordinal == 2 && path.items[1].term == .Bullet
+        path = Inspection {}
+        inspect_row(mut path, layout, doc.input, bounds, 0.0, left + 60.0, y + line.y)
+        assert path.items.len() == 1 && path.items[0].term == .OutlineRow && path.detail_missing
+    }
+}
+
+test "inspection keeps disabled navigation and a presented slash menu above the underlying editor" {
+    provide { GlyphMeasure } {
+        let app = page_choice_fixture()
+        let back = inspect_point(app, WINDOW_BUTTONS_END + 12.0, 20.0)
+        assert inspection_contains(back, .Back) && inspection_contains(back, .Disabled)
+        let assert .Some(box) = page_button(app)
+        present_popovers(mut app.shell, [PopoverPosition { group: PAGE_CHOICE, rect: box, dy: -3.0 }])
+        let path = inspect_point(app, box.x + 10.0, box.y - 2.0)
+        assert inspection_contains(path, .SlashMenu) && !inspection_contains(path, .EditorBody)
+    }
+}

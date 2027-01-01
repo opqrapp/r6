@@ -389,4 +389,6 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGSheetThumb = 981,
     HGPreviewThumb = 982,
     HGShortcutThumb = 983,
+    HGInspectUI = 984,
+    HGInspectPoint = 985,
 };

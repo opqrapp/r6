@@ -1,0 +1,100 @@
+namespace outline
+
+priv fn inspect_popup_term(s: Shell) -> UITerm {
+    if s.menu.mode != .Idle { return if s.menu.mode == .NewTab { .NewTab } else { .PaneMenu } }
+    if s.space_share.is_some() { return .SpaceShare }
+    if s.trash.popup != .None { return .Trash }
+    if s.account_menu != 0 { return .AccountMenu }
+    if s.rename.is_some() { return .RenamePopup }
+    if s.update_open { return .Update }
+    if s.field == .CreateWorkspace { return .WorkspacePopup }
+    if s.field == .Palette { return .Palette }
+    if publishing(s) { return .Publication }
+    if editing_shortcut(s) { return .ShortcutPopup }
+    .Popover
+}
+
+priv fn inspect_rail(mut path: Inspection, f: ShellFrame, pick: ShellPick, rail: Box, x: f64, y: f64) {
+    inspect_add(mut path, .StatusBar, rail)
+    if pick.part.is_none() && pick.hit.is_none() {
+        for d in f.draws {
+            if !d.text.is_empty() && d.clip is .Some(r) && r.y >= rail.y && within(r, x, y) {
+                inspect_add(mut path, .StatusMessage, r)
+                return
+            }
+        }
+    }
+    if pick.part is .Some(i) && f.parts[i].op == .DockTool {
+        let rect = part_rect(f.parts[i])
+        let left = rect.x < rail.w * 0.5
+        let end = rect.x + rect.w
+        for p in f.parts {
+            if p.op != .DockTool || (p.x < rail.w * 0.5) != left { continue }
+            rect.x = std.f64.min(rect.x, p.x)
+            end = std.f64.max(end, p.x + p.w)
+        }
+        rect.w = end - rect.x
+        inspect_add(mut path, .ToolIcons, rect)
+    }
+    inspect_control(mut path, f, pick, true)
+}
+
+priv fn inspect_point(app: Editor, x: f64, y: f64) -> Inspection {
+    let path = Inspection {}
+    let window = area(0.0, 0.0, app.width, app.height)
+    if !within(window, x, y) || !app.ready || app.locked { return path }
+    inspect_add(mut path, .Window, window)
+    let s: view Shell = app.shell
+    if editor_controls(app) is .Some(tools) {
+        let term: UITerm = if page_button(app).is_some() { .SlashMenu } else { .FormatBar }
+        if inspect_popup(mut path, app, tools, x, y, term) { return path }
+    }
+    let f = shell_frame(s, app.width, app.height)
+    if inspect_popup(mut path, app, f, x, y, inspect_popup_term(s)) { return path }
+    if over_presented_popover(s, x, y) {
+        path.detail_missing = true
+        return path
+    }
+    let pick = shell_pick(f, x, y)
+    if s.file {
+        let bar = area(0.0, app.height - 36.0, app.width, 36.0)
+        if within(bar, x, y) { inspect_rail(mut path, f, pick, bar, x, y) }
+        else { inspect_document(mut path, app, f, pick, x, y) }
+        return path
+    }
+    let layout = shell_layout(s, app.width, app.height)
+    if within(layout.rail, x, y) {
+        inspect_rail(mut path, f, pick, layout.rail, x, y)
+        return path
+    }
+    if pick.hit is .Some(hit) && (hit.op == .ResizeSidebar || hit.op == .DockDivider) {
+        inspect_control(mut path, f, pick)
+        return path
+    }
+    if inspect_sidebar(mut path, app, f, pick, layout, x, y) { return path }
+    for strip in f.strips {
+        if !within(strip.rect, x, y) { continue }
+        let geometry = pane_geometry(s, layout.body)
+        for node in geometry {
+            if node.id != arg_value(strip.a) { continue }
+            let r = node.rect
+            inspect_panes(mut path, f, geometry, r.x + r.w * 0.5, r.y + r.h * 0.5)
+            break
+        }
+        inspect_strip(mut path, f, pick, strip.rect, x, y)
+        return path
+    }
+    if y < TITLE_BAR_HEIGHT {
+        inspect_add(mut path, .Titlebar, area(0.0, 0.0, app.width, TITLE_BAR_HEIGHT))
+        inspect_control(mut path, f, pick)
+    } else if y < layout.body.y {
+        inspect_add(mut path, .PromptBar, area(0.0, TITLE_BAR_HEIGHT, app.width, layout.body.y - TITLE_BAR_HEIGHT))
+        if f.field is .Some(r) && within(r, x, y) { inspect_add(mut path, .InputField, r) }
+        else { inspect_control(mut path, f, pick) }
+    } else if within(layout.body, x, y) {
+        if inspect_panes(mut path, f, pane_geometry(s, layout.body), x, y) {
+            inspect_document(mut path, app, f, pick, x, y)
+        }
+    } else { path.detail_missing = true }
+    path
+}
