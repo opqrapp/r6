@@ -138,13 +138,14 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             else { title = if full { "현재 문서 찾기" } else { "찾기" } }
         }
         if mode == 4 {
+            if end - r.x >= 138.0 { title = directory_title(s, title) }
             let id = for row in s.organizations {
                 if row.op == .NewOrganization { break arg_value(row.a) }
             } else { 0u64 }
             end -= PANEL_BUTTON_SIZE
             let add = area(end, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
             symbol(mut f, add, "plus", 13.0, BROWSE_NOTE)
-            part(mut f, Hit { rect: add, op: .NewOrganization, a: value_arg(id) }, "조직 만들기", BUTTON, false, id != 0, .IconOnly)
+            part(mut f, Hit { rect: add, op: .NewOrganization, a: value_arg(id) }, "조직 만들기", BUTTON, false, id != 0 && !s.orgTree.pending, .IconOnly)
         }
         if mode == 4 || (mode == 1 && explorer_library(s)) {
             end -= slot

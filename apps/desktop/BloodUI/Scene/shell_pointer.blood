@@ -53,6 +53,9 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         let pick = shell_pick(frame, e.x, e.y)
         if disabled_scope(pick) { return .Some(true) }
         if pick.hit is .Some(hit) {
+            if hit.op == .OrganizationMore || (hit.op == .OrganizationToggle && hit.b == .None) {
+                return .Some(directory_context(mut app, hit.a))
+            }
             if hit.op == .SelectTab {
                 if hit.a != value_arg(current_tab(app.shell)) && !invoke(mut app, .SelectTab, hit.a, .None, "") { return .Some(false) }
                 if !show_more_menu(mut app.shell, .Some(area(e.x, e.y, 0.0, 0.0))) { return .Some(false) }

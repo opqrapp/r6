@@ -1,0 +1,100 @@
+namespace outline
+
+// The projected lines can be filtered, scrolled or folded. Only a visible
+// more button can open a menu, and only its original action keys can run.
+priv fn directory_menu_items(s: Shell, a: CommandArg) -> Vec<PaneItem> {
+    let .Value(at) = a else { return [] }
+    if at == 0 || at > s.organizations.len() { return [] }
+    let source: view PanelRow = s.organizations[at - 1]
+    let .Some(node) = source.organization else { return [] }
+    if node.id.is_empty() || !directory_matches(s.orgTree.filter, node.role) { return [] }
+    let rows = Vec.new<PaneItem>()
+    if node.kind == .Root {
+        for i in at..s.organizations.len() {
+            let row: view PanelRow = s.organizations[i]
+            let .Some(action) = row.organization else { break }
+            if action.kind != .Menu { break }
+            if action.id != node.id || action.role != node.role || row.a == .None { return [] }
+            let icon = match row.op {
+                .RenameOrganization => "pencil"
+                .DeleteOrganization => "trash"
+                .LeaveOrganization => "rectangle.portrait.and.arrow.right"
+                _ => return []
+            }
+            let role = if row.op == .LeaveOrganization { OrganizationRole.Member } else { OrganizationRole.Admin }
+            if node.role != role { return [] }
+            rows.push(PaneItem { title: row.title.clone(), icon, op: row.op, a: row.a,
+                                 danger: organization_destructive(row.op) })
+        }
+        return rows
+    }
+    let .Some(menu) = source.directoryMenu else { return [] }
+    if node.role != .Admin || !s.orgTree.expanded.contains(node.id) || menu.count > s.organizations.len() - (at - 1) { return [] }
+    let branch = match node.kind {
+        .Member => "${node.id}/members"
+        .Agent => "${node.id}/agents"
+        _ => return []
+    }
+    if !s.orgTree.expanded.contains(branch) { return [] }
+    for offset in 0..menu.count {
+        let row: view PanelRow = s.organizations[at - 1 + offset]
+        let .Some(action) = row.organization else { return [] }
+        if action.id != node.id || action.kind != node.kind || action.role != .Admin { return [] }
+        if row.op == .Idle { continue }
+        if row.a == .None { return [] }
+        let (title, icon, danger) = match row.op {
+            .ChangeMemberRole => (row.title.clone(), "person", false)
+            .ReviewRemoval => ("내보내기…", "rectangle.portrait.and.arrow.right", true)
+            .ReviewBlock => ("내보내고 관리 공간에서 차단…", "trash", true)
+            .ResendInvite => ("초대 재전송…", "arrow.clockwise", false)
+            .RevokeInvite => ("초대 취소…", "xmark", true)
+            .AddAgent => ("설정 변경…", "gearshape", false)
+            .DeleteAgent => ("에이전트 삭제…", "trash", true)
+            _ => return []
+        }
+        let item = PaneItem { title, icon, danger, op: row.op, a: row.a, b: row.b }
+        if row.op == .ChangeMemberRole { let .Ok(_) = try rows.insert(0, move item) else { return [] } }
+        else { rows.push(move item) }
+    }
+    rows
+}
+
+priv fn open_directory_menu(mut app: Editor, a: CommandArg) -> bool {
+    let rows = directory_menu_items(app.shell, a)
+    if rows.is_empty() { return false }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    for p in frame.parts {
+        if !p.enabled || p.op != .OrganizationMore || p.a != a { continue }
+        if !present_pane_menu(mut app.shell, .OrganizationMore, move rows) { return false }
+        let box = part_rect(p)
+        let source = arg_value(a) - 1
+        let child = app.shell.organizations[source].directoryMenu.is_some()
+        app.shell.menu.context = .Some(if child { directory_subject_more(box) } else { box })
+        app.shell.menu.opener = .Some(stop_for(p))
+        app.shell.menu.main.index = 0
+        return true
+    }
+    false
+}
+
+priv fn directory_menu_valid(s: Shell) -> bool {
+    let .Some(opener) = s.menu.opener else { return false }
+    if s.sidebar != panel_code(.Organizations) || opener.op != .OrganizationMore { return false }
+    let rows = directory_menu_items(s, opener.a)
+    if rows.is_empty() || rows.len() != s.menu.main.rows.len() { return false }
+    for i in 0..rows.len() {
+        let old: view PaneItem = s.menu.main.rows[i]
+        if old.op != rows[i].op || old.a != rows[i].a || old.b != rows[i].b { return false }
+    }
+    true
+}
+
+priv fn directory_context(mut app: Editor, a: CommandArg) -> bool needs { Store, GlyphMeasure } {
+    if app.docs[app.active].input.mark.is_some() || has_prompt_bar(app.shell) { return false }
+    if app.shell.sidebar != panel_code(.Organizations) {
+        if !finish_active(mut app) { return false }
+        blur_field(mut app.shell)
+        focus_tool(mut app.shell, panel_code(.Organizations))
+    }
+    invoke(mut app, .OrganizationMore, a, .None, "")
+}

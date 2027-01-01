@@ -181,6 +181,9 @@ priv fn control_key(mut app: Editor, e: Event, name: str) -> bool needs { Store,
     }
     let p = frame.parts[i].clone()
     if e.arg == .ControlMenu {
+        if p.op == .OrganizationMore || (p.op == .OrganizationToggle && p.b == .None) {
+            return directory_context(mut app, p.a)
+        }
         if p.op == .DockTool { return present_dock_menu(mut app, sidebar_tool(p.a)) }
         if is_space_item_op(p.op) || p.op == .SpaceNewDocument || p.op == .SpaceNewCollection ||
            p.op == .ToggleSpace || p.op == .DisclosePreview || space_menu_button(p.op) {
