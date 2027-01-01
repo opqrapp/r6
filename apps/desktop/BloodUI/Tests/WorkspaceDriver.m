@@ -13,6 +13,7 @@ extern void test_formatted_paste(void);
 extern void testMarkdownCode(void);
 extern void testLocalLinks(void);
 extern void HGCheckProfilerCounters(void);
+extern void testProfiler(void);
 extern void test_pasteboard_text(uint64_t app);
 extern uint64_t test_control_events(uint64_t app);
 extern void test_selection_toolbar(uint64_t app);
@@ -553,6 +554,7 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
     testMarkdownCode();
     testLocalLinks();
     HGCheckProfilerCounters();
+    testProfiler();
     test_pasteboard_text(app);
     editing();
     standalone();

@@ -1,4 +1,5 @@
 #import "InputView.h"
+#import "Profiler.h"
 
 #if defined(R6_BLOOD_DEMO) && !defined(R6_RELEASE)
 extern int dp_demo_prepare(void);
@@ -213,7 +214,9 @@ uint64_t hg_os_run(uint64_t handle, double width, double height, double minW, do
         return EXIT_FAILURE;
     }
     app.delegate = delegate;
+    HGStartProfiler();
     [app run];
+    HGStopProfiler();
 #ifdef R6_RELEASE
     dp_updates_stop();
 #endif
