@@ -15,7 +15,7 @@ priv fn directory_frame_fixture(managed: bool = false) -> Shell {
     directory_row(mut data, admin, .Members, PanelRow { title: "멤버" }, 2)
     directory_row(mut data, admin, .Member, PanelRow { title: "멤버 초대…", op: .InviteEmail, a: .Value(75) })
     directory_row(mut data, admin, .Agents, PanelRow { title: "에이전트" })
-    directory_row(mut data, admin, .Agent, PanelRow { title: "＋ 에이전트 추가", op: .AddAgent, a: .Value(77) })
+    directory_row(mut data, admin, .NewAgent, PanelRow { title: "에이전트 추가…", op: .AddAgent, a: .Value(77) })
     directory_row(mut data, admin, .Spaces, PanelRow { title: "연결된 공간" })
     directory_row(mut data, member, .Root, PanelRow { title: "여백 · 8d23bc", detail: "멤버" })
     directory_row(mut data, member, .Menu, PanelRow { title: "조직 나가기…", op: .LeaveOrganization, a: .Value(82) })
@@ -55,16 +55,29 @@ test "organization tree separates duplicate names and keeps the original root an
     assert !frame_hits(directory_frame(s), .OrganizationMore)
 }
 
-test "organization disclosures retain measured member and agent actions without inserting menu actions" {
+test "organization headings use the original action handles even with collapsed lists" {
     provide { GlyphMeasure } {
         let s = directory_frame_fixture()
         assert directory_toggle(mut s, .Value(3), .None)
+        let collapsed = directory_frame(s, 180.0)
+        let invite = tree_row(collapsed, .InviteEmail, 75)
+        let add = tree_row(collapsed, .AddAgent, 77)
+        assert invite.h == 24.0 && invite.w == 24.0 && invite.x == add.x && add.x == 148.0
+        assert add.h == 24.0 && add.w == 24.0 && add.y == invite.y + 32.0
+        assert directory_agent_target(s, .Value(77)) is .Some(node) && node.id == "4c81e2" && node.kind == .NewAgent
+        assert directory_agent_target(s, .Value(75)).is_none()
+        assert raw_hit_at(collapsed.hits, add.x - 1.0, add.y + 12.0) is .Some(toggle) &&
+               toggle.op == .OrganizationToggle && toggle.b == .OrgAgents
+        assert raw_hit_at(collapsed.hits, add.x + 1.0, add.y + 12.0) is .Some(button) &&
+               button.op == .AddAgent && button.a == .Value(77)
+        let before = directory_lines(s).len()
         assert directory_toggle(mut s, .Value(3), .OrgMembers)
         assert directory_toggle(mut s, .Value(3), .OrgAgents)
-        for i in 0..s.organizations.len() { measure_panel_row(mut s.organizations[i], 208.0, .Some(.Organizations)) }
-        let f = directory_frame(s)
-        assert tree_row(f, .InviteEmail, 75).h == 32.0 && tree_row(f, .AddAgent, 77).h == 32.0
-        assert frame_draws(f, "연결된 공간") && frame_draws(f, "에이전트 추가")
+        assert directory_lines(s).len() == before
+        for i in 0..s.organizations.len() { measure_directory_row(mut s.organizations[i], 180.0) }
+        let f = directory_frame(s, 180.0)
+        assert tree_row(f, .InviteEmail, 75).y == invite.y && tree_row(f, .AddAgent, 77).y == add.y
+        assert frame_draws(f, "연결된 공간") && !frame_draws(f, "에이전트 추가…")
         reveal_organization(mut s, "4c81e2")
         let compact = directory_frame(s, 240.0, 168.0)
         assert compact.panel_limits[sidebar_tool(.Organizations)] > 1
@@ -129,4 +142,143 @@ test "managed spaces replace organization deletion with a dismissible warning ev
     assert frame_hits(frame, .Dismiss) && frame_draws(frame, "닫기")
     s.field = .RenameOrganization
     assert directory_frame(s).field.is_some()
+}
+
+test "an agent creation handle requires its own visible admin heading and cannot be a settings handle" {
+    let s = directory_frame_fixture()
+    assert directory_agent_target(s, .Value(77)).is_none()
+    assert directory_toggle(mut s, .Value(3), .None)
+    s.orgTree.filter = .Member
+    assert directory_agent_target(s, .Value(77)).is_none()
+    assert !frame_hits(directory_frame(s), .AddAgent)
+    s.orgTree.filter = .Admin
+    let assert .Some(node) = directory_agent_target(s, .Value(77))
+    for wrong in [OrganizationNode { kind: .Agent, ..node.clone() },
+                  OrganizationNode { role: .Member, ..node.clone() },
+                  OrganizationNode { id: "8d23bc", ..node.clone() }] {
+        s.organizations[8].organization = .Some(wrong.clone())
+        assert directory_agent_target(s, .Value(77)).is_none()
+        assert !frame_hits(directory_frame(s), .AddAgent)
+    }
+    s.organizations[8].organization = .Some(node.clone())
+    s.organizations[8].op = .Refresh
+    assert !frame_hits(directory_frame(s), .AddAgent)
+    assert directory_agent_target(s, .Value(77)).is_none()
+}
+
+test "read-only and interactive organization subjects align and only the whole menu row has hover" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        let data = OrganizationResult {}
+        let node = OrganizationNode { id: "4c81e2", name: "여백", role: .Admin }
+        directory_row(mut data, node, .Root, PanelRow { title: "여백", detail: "관리자" })
+        directory_row(mut data, node, .Members, PanelRow { title: "멤버" }, 2)
+        let email = "min.very.long.name.for.testing@studio.example.kr"
+        directory_row(mut data, node, .Member, PanelRow { title: "$email · 4c81e2", detail: "관리자" })
+        let menu = DirectoryMenu { title: "$email · 8d23bc", detail: "멤버", count: 1 }
+        directory_row(mut data, node, .Member, PanelRow { title: "변경", directoryMenu: .Some(move menu) })
+        directory_row(mut data, node, .Spaces, PanelRow { title: "연결된 공간" })
+        directory_row(mut data, node, .Space, PanelRow { title: "연결된 공간 없음" })
+        s.organizations = move data.rows
+        assert directory_toggle(mut s, .Value(1), .None)
+        assert directory_toggle(mut s, .Value(1), .OrgMembers)
+        assert directory_toggle(mut s, .Value(1), .OrgSpaces)
+        for width in [180.0f64, 240.0] {
+            for i in 0..s.organizations.len() { measure_directory_row(mut s.organizations[i], width) }
+            let f = directory_frame(s, width)
+            let row = tree_row(f, .OrganizationMore, 4)
+            assert row.h == 40.0 && row.x == 8.0 && row.w == width - 16.0
+            let x = if width == 180.0 { 56.0 } else { 76.0 }
+            let count = 0u64
+            for d in f.draws {
+                if d.text.ends_with(" · 4c81e2") || d.text.ends_with(" · 8d23bc") || d.text == "연결된 공간 없음" {
+                    assert d.rect.x == x
+                    count += 1
+                }
+            }
+            assert count == 3
+            assert raw_hit_at(f.hits, x, row.y - 16.0).is_none()
+            for y in [row.y + 1.0, row.y + row.h - 1.0] {
+                s.pointer = ControlPointer { x, y }
+                let hovered = directory_frame(s, width)
+                let assert .Some(hit) = shell_hit(hovered, x, y)
+                assert hit.op == .OrganizationMore && hit.a == .Value(4)
+                let filled = false
+                for d in hovered.draws {
+                    if d.color == HOVER && d.rect.y == row.y && d.rect.h == row.h && d.rect.w == row.w { filled = true }
+                }
+                assert filled
+            }
+        }
+    }
+}
+
+test "right organization title has a plain label and an enabled icon with hover, cursor and hint" {
+    provide { GlyphMeasure } {
+        let app = control_hint_fixture()
+        app.width = 1120.0
+        app.shell = directory_frame_fixture()
+        app.shell.catalog.badge.key = "account-1"
+        assert place_tool(mut app.shell, sidebar_tool(.Organizations), true, 0, false)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        app.bounds = frame.panes[0].rect
+        assert frame_draws(frame, "조직 관리")
+        let add = tree_row(frame, .NewOrganization, 7)
+        assert add.x > app.width * 0.5 && add.w == PANEL_BUTTON_SIZE && add.h == PANEL_BUTTON_SIZE
+        let x = add.x + 12.0
+        let y = add.y + 12.0
+        assert track_controls(mut app, x, y, false)
+        assert pointer_cursor(app, x, y, false) == 1
+        assert reveal_control_hint(mut app, x, y)
+        let hover = shell_frame(app.shell, app.width, app.height)
+        let face = false
+        let plus = false
+        for d in hover.draws {
+            if d.color == HOVER && d.rect == inset_box(add, 2.0) { face = true }
+            if d.symbol == "plus" && d.rect == inset_box(add, 4.0) { plus = true }
+        }
+        assert face && plus
+        let out = Vec.new<Draw>()
+        draw_control_hint(mut out, app, hover.parts)
+        assert out.len() == 2 && out[1].text == "조직 만들기"
+        app.shell.orgTree.pending = true
+        assert track_controls(mut app, x, y, false)
+        assert app.shell.pointer.target.is_none() && pointer_cursor(app, x, y, false) != 1
+        assert !reveal_control_hint(mut app, x, y)
+    }
+}
+
+test "organization heading actions keep the collection hover plate and win over the enclosing toggle" {
+    let s = directory_frame_fixture()
+    assert directory_toggle(mut s, .Value(3), .None)
+    s.orgTree.selected = ""
+    for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+        s.theme.style = style
+        let frame = directory_frame(s)
+        let more = tree_row(frame, .OrganizationMore, 3)
+        let add = tree_row(frame, .AddAgent, 77)
+        for button in [more, add] {
+            let x = button.x + 12.0
+            let y = button.y + 12.0
+            s.pointer = ControlPointer { x, y }
+            let hover = directory_frame(s)
+            let assert .Some(action) = shell_hit(hover, x, y)
+            let assert .Some(toggle) = shell_hit(hover, 9.0, y)
+            assert toggle.op == .OrganizationToggle && toggle.a == .Value(3)
+            assert toggle.rect.x == 0.0 && toggle.rect.w == 240.0
+            assert toggle.rect.h == navigation_height(style, COLLECTION_ROW_HEIGHT)
+            if button == more {
+                assert action.op == .OrganizationMore && action.a == .Value(3) && toggle.b == .None
+            } else {
+                assert action.op == .AddAgent && action.a == .Value(77) && toggle.b == .OrgAgents
+            }
+            let plate = tree_surface(style, toggle.rect)
+            assert plate.x + plate.w == button.x + button.w
+            let filled = false
+            for d in hover.draws {
+                if d.color == HOVER && d.rect == plate { filled = true }
+            }
+            assert filled
+        }
+    }
 }

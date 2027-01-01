@@ -17,6 +17,7 @@ priv struct OrganizationAction {
     edit: Option<SpaceEdit> = .None
     offer: Option<ManagementOffer> = .None
     agent: Option<AgentDraft> = .None
+    scope: str = ""
     email: str = ""
     note: str = ""
     removal: Option<RemovalRequest> = .None
@@ -44,6 +45,7 @@ priv struct OrganizationTask {
 @derive(std.Json)
 priv struct OrganizationResult {
     changed: str = ""
+    agentCreated: str = ""
     uncertain: bool = false
     delivery: Option<WizardRecipient> = .None
     rows: Vec<PanelRow> = []
@@ -93,12 +95,15 @@ priv fn invitation_form(group: AccountOrganization, action: OrganizationAction, 
     else if query.command == .InviteMessage { edit.note = invitation_message(query.text)? }
     else { fail invalid_account() }
     let result = OrganizationResult {}
+    let scope = if edit.scope.is_empty() { group.name.clone() } else { edit.scope.clone() }
+    let impact = "이 조직과 공유한 공간에 접근할 수 있습니다."
+    let info = AccessConfirmation { scope: scope.clone(), member: edit.email.clone(), impact: impact.clone() }
     let id = organization_key(mut result, edit.clone())
     result.rows = [
-        PanelRow { title: group.name.clone(), detail: "이 조직과 공유한 공간에 접근할 수 있습니다." },
-        PanelRow { title: edit.email.clone(), detail: "초대할 이메일 수정…", op: .InviteEmail, a: value_arg(id) },
-        PanelRow { title: "초대 메시지…", detail: edit.note.clone(), op: .InviteMessage, a: value_arg(id) },
-        PanelRow { title: "초대 보내기…", detail: edit.email.clone(), op: .SendInvite, a: value_arg(id) },
+        PanelRow { title: scope, detail: impact },
+        PanelRow { title: "받는 사람", detail: edit.email.clone(), op: .InviteEmail, a: value_arg(id), confirmation: .Some(info.clone()) },
+        PanelRow { title: "초대 메시지", detail: edit.note.clone(), op: .InviteMessage, a: value_arg(id), confirmation: .Some(info.clone()) },
+        PanelRow { title: "초대 보내기…", detail: edit.email.clone(), op: .SendInvite, a: value_arg(id), confirmation: .Some(move info) },
         PanelRow { title: "취소", op: .Refresh }
     ]
     result

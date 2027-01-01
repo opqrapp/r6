@@ -57,10 +57,8 @@ priv fn directory_subject_fixture() -> Editor needs { GlyphMeasure } {
     roster_rows(mut data, [other, admin], [invite], group, profile)
     directory_children(mut data, start, node, .Member)
     directory_row(mut data, node, .Agents, PanelRow { title: "에이전트" }, 1)
-    let agents = data.rows.len()
     let agent = OrganizationAgent { id: "agent", revision: "v1", name: "교정" }
-    organization_agent_rows(mut data, group, group.name, [agent])
-    directory_children(mut data, agents, node, .Agent)
+    organization_agent_rows(mut data, group, node, [agent])
     let .Ok(reply) = try std.json.decode<PanelState>(remote_rows(move data.rows)) else { assert false; return app }
     app.shell.organizations = move reply.rows
     focus_tool(mut app.shell, panel_code(.Organizations))

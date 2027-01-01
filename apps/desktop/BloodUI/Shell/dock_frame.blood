@@ -100,12 +100,13 @@ priv fn dock_buttons(mut f: ShellFrame, s: Shell, width: f64, y: f64) -> Box {
     area(left + 6.0, y + 1.0, std.f64.max(0.0, save.x - left - 12.0), 28.0)
 }
 
-priv fn panel_button(mut f: ShellFrame, hit: Hit, name: str, label: str, size: f64) {
+priv fn panel_button(mut f: ShellFrame, hit: Hit, name: str, label: str, size: f64, enabled: bool = true) {
     let r = hit.rect
-    let face = deskui.button_face(f.style, .Ghost, contact(f, r), false)
+    let state = deskui.interaction(.{ enabled, inside: over_control(f, r), down: f.pointer.down })
+    let face = deskui.button_face(f.style, .Ghost, state, false)
     draw_face(mut f, inset_box(r, 2.0), face)
     symbol(mut f, r, name, size, view_tone(face.ink))
-    part(mut f, hit, label, BUTTON, false, true, .IconOnly)
+    part(mut f, hit, label, BUTTON, false, enabled, .IconOnly)
 }
 
 priv fn can_restore_tool(s: Shell, mode: u64) -> bool {
@@ -121,13 +122,13 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
     let close = area(end, y, slot, PANEL_BUTTON_SIZE)
     let tool = is_dock_tool(mode)
     let hit = Hit { rect: close, op: .Sidebar, a: if tool { tool_arg(mode) } else { .CloseSidebar }, b: if tool { .HideTool } else { .ToggleTool } }
-    panel_button(mut f, hit, "xmark", if mode == 3 { "검색 닫기" } else { "패널 닫기" }, 12.0)
+    panel_button(mut f, hit, "xmark", if mode == 3 { "검색 닫기" } else { "패널 닫기" }, deskui.Icon.Close.side().to_f64())
     let title = side_title(mode)
     if tool {
         if can_restore_tool(s, mode) {
             end -= slot
             let rect = area(end, y, slot, PANEL_BUTTON_SIZE)
-            panel_button(mut f, Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .RestoreTool }, "rectangle.split.1x2", "복원", 14.0)
+            panel_button(mut f, Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .RestoreTool }, "rectangle.split.1x2", "복원", 16.0)
         }
         if mode == TRASH_TOOL { end = trash_title_actions(mut f, s.trash, end, y) }
         if mode == SHORTCUT_TOOL { end = shortcut_title_actions(mut f, s, r, end, y) }
@@ -141,20 +142,19 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             else { title = if full { "현재 문서 찾기" } else { "찾기" } }
         }
         if mode == 4 {
-            if end - r.x >= 138.0 { title = directory_title(s, title) }
             let id = for row in s.organizations {
                 if row.op == .NewOrganization { break arg_value(row.a) }
             } else { 0u64 }
             end -= PANEL_BUTTON_SIZE
             let add = area(end, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
-            symbol(mut f, add, "plus", 13.0, BROWSE_NOTE)
-            part(mut f, Hit { rect: add, op: .NewOrganization, a: value_arg(id) }, "조직 만들기", BUTTON, false, id != 0 && !s.orgTree.pending, .IconOnly)
+            let create = Hit { rect: add, op: .NewOrganization, a: value_arg(id) }
+            panel_button(mut f, create, "plus", "조직 만들기", deskui.Icon.Plus.side().to_f64(), id != 0 && !s.orgTree.pending)
         }
         if mode == 4 || (mode == 1 && explorer_library(s)) {
             end -= slot
             let rect = area(end, y, slot, PANEL_BUTTON_SIZE)
             let refresh = if mode == 1 { Hit { rect, op: .Refresh, a: .Spaces } } else { Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .ShowTool } }
-            panel_button(mut f, refresh, "arrow.clockwise", "새로고침", 14.0)
+            panel_button(mut f, refresh, "arrow.clockwise", "새로고침", deskui.Icon.Refresh.side().to_f64())
         }
         if mode == 1 && s.catalog.organizationChoices.len() > 1 {
             end -= slot

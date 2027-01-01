@@ -7,6 +7,7 @@ priv struct OrganizationInvitation {
     organizationName: str
     email: str
     inviterEmail: str
+    role: str = "member"
     message: Option<str> = .None
     mailStatus: str
     expiresAt: i64
@@ -19,6 +20,8 @@ priv struct InvitationDirectory { invitations: Vec<OrganizationInvitation> }
 @derive(std.Json)
 priv struct InvitationInput {
     email: str
+    @std.Json(omit_empty)
+    role: Option<str> = .None
     @std.Json(omit_empty)
     message: Option<str> = .None
 }
@@ -47,6 +50,7 @@ priv fn check_invitation(invite: OrganizationInvitation, group: str) fails { Iss
        (!group.is_empty() && group != invite.organizationID) || !account_name_valid(invite.organizationName) ||
        invite.inviterEmail.is_empty() || invite.inviterEmail.len() > 512 || invite.expiresAt <= 0 { fail invalid_account() }
     for c in invite.inviterEmail.chars() { if account_control(c) { fail invalid_account() } }
+    if invite.role != "member" && invite.role != "admin" { fail invalid_account() }
     let status = invite.mailStatus
     if status != "sending" && status != "sent" && status != "failed" && status != "disabled" { fail invalid_account() }
     let message = invite.message.clone() ?? ""
@@ -81,11 +85,11 @@ priv fn invitation_request(api: AccountAPI, method: str, path: str, body: str) -
         .Err(issue) => {
             let sending = path.ends_with("/invitations")
             let reason = match issue.code {
-                400 => "이메일 주소를 확인하세요."
+                400 => "이메일 주소와 서버가 지원하는 초대 권한을 확인하세요."
                 403 => "이 계정으로는 초대를 처리할 수 없습니다."
                 404 => if sending { "이 조직에서 초대할 수 없습니다. 조직과 서버 버전을 확인하세요." }
                        else { "초대가 만료되었거나 취소되었습니다. 초대받은 계정인지 확인하세요." }
-                409 => if sending { "이미 조직에 참여했거나 이메일을 확인할 수 없습니다." }
+                409 => if sending { "기존 초대 권한이나 조직 참여 여부를 확인하세요." }
                        else { "초대나 공유 권한이 바뀌었습니다. 새로 고친 뒤 다시 확인하세요." }
                 507 => "조직, 멤버 또는 대기 중인 초대 수가 한도에 도달했습니다."
                 _ => { fail issue }
@@ -102,14 +106,22 @@ priv fn sent_invitation(bytes: [u8], group: str, email: str) -> OrganizationInvi
     sent
 }
 
-priv fn organization_invite(api: AccountAPI, group: str, email: str, message: str) -> OrganizationInvitation
+priv fn invitation_role(invite: OrganizationInvitation) -> InviteRole {
+    if invite.role == "admin" { .Admin } else { .Member }
+}
+
+priv fn organization_invite(api: AccountAPI, group: str, email: str, message: str, role: InviteRole = .Member) -> OrganizationInvitation
         needs { HTTP } fails { Issue } {
     let path = organization_path(group)?
     let text = invitation_message(message)?
     let request = InvitationInput { email: invitation_email(email)? }
+    if role == .Admin { request.role = .Some("admin") }
     if !text.is_empty() { request.message = .Some(text.clone()) }
     let bytes = invitation_request(api, "POST", "$path/invitations", std.json.encode(request))?
     let result = sent_invitation(bytes, group, request.email)?
+    if invitation_role(result) != role {
+        fail Issue { message: "등록된 초대 권한이 다릅니다. 조직 목록에서 확인하세요." }
+    }
     if (result.message.clone() ?? "") != text {
         fail Issue { message: "이미 보낸 초대가 있습니다. 새 메시지는 전송되지 않았습니다." }
     }
@@ -133,7 +145,7 @@ priv fn resend_invitation(api: AccountAPI, invite: OrganizationInvitation)
     let path = "${organization_path(invite.organizationID)?}/invitations/${invite.id}"
     let bytes = invitation_request(api, "POST", "$path/resend", "")?
     let sent = sent_invitation(bytes, invite.organizationID, invite.email)?
-    if sent.id == invite.id || sent.message != invite.message { fail invalid_account() }
+    if sent.id == invite.id || sent.message != invite.message || sent.role != invite.role { fail invalid_account() }
     sent
 }
 

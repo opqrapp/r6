@@ -5,7 +5,7 @@ priv enum OrganizationRole { Personal, Admin, Member, Guest }
 
 @derive(Copy, Eq, std.Json)
 priv enum OrganizationNodeKind {
-    Create, Root, Menu, Members, Member, Agents, Agent, Spaces, Space,
+    Create, Root, Menu, Members, Member, Agents, Agent, NewAgent, Spaces, Space,
     Invitations, Invitation, Transfers, Transfer
 }
 
@@ -17,6 +17,7 @@ priv struct OrganizationNode {
     name: str = ""
     role: OrganizationRole = .Personal
     suffix: str = ""
+    agentID: str = ""
     kind: OrganizationNodeKind = .Root
     count: u64 = 0
     managedSpaces: bool = false

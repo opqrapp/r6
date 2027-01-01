@@ -67,7 +67,9 @@ priv fn has_prompt_bar(s: Shell) -> bool {
 priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
     let figma = f.style == .Figma
     fill_shell(mut f, area(0.0, 40.0, width, 88.0), if figma { SIDEBAR } else { FOOTER }, 0.0)
-    if s.access_confirmation is .Some(info) {
+    if invitation_field(s.field) && s.access_confirmation is .Some(invite) {
+        invitation_prompt(mut f, s, invite, width)
+    } else if s.access_confirmation is .Some(info) {
         // Keep the effect intact, even when both identifiers need shortening.
         let impact_width = if s.field == .RemoveMember || s.field == .BlockMember || s.field == .ChangeMemberRole { 256.0 } else { 152.0 }
         let scope = area(22.0, 41.0, width - 56.0 - impact_width, 16.0)

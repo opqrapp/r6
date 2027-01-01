@@ -31,6 +31,16 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             17 => .Wizard(.Down)
             18 => .Wizard(.CopyUnsent)
             19 => .Wizard(.Review)
+            20 => .Wizard(.AgentName)
+            21 => .Wizard(.AgentInstructions)
+            22 => .Wizard(.AgentHost)
+            23 => .Wizard(.AgentModel)
+            24 => .Wizard(.AgentKey)
+            29 => .Wizard(.AgentSubmit)
+            25 => .Wizard(.InviteMember)
+            26 => .Wizard(.InviteAdmin)
+            27 => .Wizard(.ConfirmAdmin)
+            28 => .Wizard(.CancelAdmin)
             _ => .Invalid(raw)
         }
         .WizardInvite => if raw == 0 { .None } else { .Invalid(raw) }

@@ -5,12 +5,13 @@ priv fn invitation_rows(mut result: OrganizationResult, invitations: Vec<Organiz
     for invite in invitations {
         let key = organization_key(mut result, OrganizationAction { kind: .Incoming, invitation: .Some(invite.clone()) })
         let name = invite.organizationName
-        result.rows.push(PanelRow { title: name.clone(), detail: "초대자 · ${invite.inviterEmail}" })
+        let role = invite_role_label(invitation_role(invite))
+        result.rows.push(PanelRow { title: name.clone(), detail: "$role · 초대자 · ${invite.inviterEmail}" })
         if invite.message is .Some(note) { result.rows.push(PanelRow { title: "초대 메시지", detail: note.clone() }) }
         if invite.replacesShares {
             result.rows.push(PanelRow { title: "기존 개별 공유가 조직 권한으로 바뀝니다.", detail: "탈퇴해도 복구되지 않습니다." })
         }
-        result.rows.push(PanelRow { title: "$name 참여…", op: .AcceptInvite, a: value_arg(key) })
+        result.rows.push(PanelRow { title: "${role}로 참여…", detail: name.clone(), op: .AcceptInvite, a: value_arg(key) })
         result.rows.push(PanelRow { title: "$name 초대 거절…", detail: "참여하려면 다시 초대받아야 합니다.", op: .RejectInvite, a: value_arg(key) })
     }
 }
@@ -69,14 +70,15 @@ priv fn roster_rows(mut result: OrganizationResult, members: Vec<OrganizationMem
         }
     }
     if !admin { return }
-    let key = organization_key(mut result, OrganizationAction { kind: .Invite, group: .Some(group.clone()) })
+    let key = organization_key(mut result, OrganizationAction { kind: .Invite, group: .Some(group.clone()), scope: name.clone() })
     result.rows.push(PanelRow { title: "멤버 초대…", detail: name.clone(), op: .InviteEmail, a: value_arg(key) })
     for invite in sent {
         let action = OrganizationAction { kind: .Outgoing, group: .Some(group.clone()), invitation: .Some(invite.clone()) }
         let target = organization_key(mut result, move action)
         let start = result.rows.len()
-        let status = "$name · ${invite.mailStatus}"
-        result.rows.push(PanelRow { title: "${invite.email} 재전송…", detail: status, op: .ResendInvite, a: value_arg(target) })
+        let role = invite_role_label(invitation_role(invite))
+        let status = "$role · $name · ${invite.mailStatus}"
+        result.rows.push(PanelRow { title: "${invite.email} · $role 초대 재전송…", detail: status, op: .ResendInvite, a: value_arg(target) })
         result.rows.push(PanelRow { title: "${invite.email} 초대 취소…", detail: "$name 참여 불가", op: .RevokeInvite, a: value_arg(target) })
         let mail = match invitation_state(invite) {
             .Sent => "메일 발송 접수"
@@ -85,30 +87,34 @@ priv fn roster_rows(mut result: OrganizationResult, members: Vec<OrganizationMem
             .Disabled => "메일 사용 불가"
             _ => "메일 확인 필요"
         }
-        group_directory_actions(mut result, start, invite.email, "초대 대기 · $mail")
+        group_directory_actions(mut result, start, invite.email, "$role 초대 대기 · $mail")
     }
 }
 
-priv fn organization_agent_rows(mut result: OrganizationResult, group: AccountOrganization, name: str,
+priv fn organization_agent_rows(mut result: OrganizationResult, group: AccountOrganization, node: OrganizationNode,
                                 agents: Vec<OrganizationAgent>) {
     for agent in agents {
+        let start = result.rows.len()
         if group.role == "admin" {
             let draft = AgentDraft { original: .Some(agent.clone()), name: agent.name.clone(),
                                      model: agent.model.clone() ?? "", baseURL: agent.baseURL.clone() ?? "",
                                      prompt: agent.prompt.clone() ?? "" }
             let action = OrganizationAction { kind: .Agent, group: .Some(group.clone()), agent: .Some(move draft) }
             let id = organization_key(mut result, move action)
-            let start = result.rows.len()
             result.rows.push(PanelRow { title: "${agent.name} 설정…", detail: agent.model.clone() ?? "", op: .AddAgent, a: value_arg(id) })
             result.rows.push(PanelRow { title: "‘${agent.name}’ 삭제…", detail: "호출이 중단되며 기존 답글은 남습니다.",
                                         op: .DeleteAgent, a: value_arg(id) })
             group_directory_actions(mut result, start, agent.name, agent.model.clone() ?? "에이전트")
         } else { result.rows.push(PanelRow { title: agent.name.clone(), detail: "에이전트" }) }
+        let subject = node.clone()
+        subject.agentID = agent.id.clone()
+        directory_children(mut result, start, subject, .Agent)
     }
     if group.role == "admin" {
         let action = OrganizationAction { kind: .Agent, group: .Some(group.clone()), agent: .Some(AgentDraft {}) }
         let id = organization_key(mut result, move action)
-        result.rows.push(PanelRow { title: "＋ 에이전트 추가", detail: name.clone(), op: .AddAgent, a: value_arg(id) })
+        let row = PanelRow { title: "에이전트 추가…", op: .AddAgent, a: value_arg(id) }
+        directory_row(mut result, node, .NewAgent, move row)
     }
 }
 

@@ -5,7 +5,9 @@ test "wizard actions are local controls with typed arguments" {
         assert !native_command(op) && command_op(command_code(op)) == .Some(op)
     }
     for action in [WizardAction.Name, .Email, .Message, .Next, .Previous, .Add, .Remove, .Create,
-                   .Stop, .Retry, .Confirm, .CancelRetry, .Done, .Cancel, .Resume, .Up, .Down, .CopyUnsent, .Review] {
+                   .Stop, .Retry, .Confirm, .CancelRetry, .Done, .Cancel, .Resume, .Up, .Down, .CopyUnsent, .Review,
+                   .InviteMember, .InviteAdmin, .ConfirmAdmin, .CancelAdmin,
+                   .AgentName, .AgentInstructions, .AgentHost, .AgentModel, .AgentKey, .AgentSubmit] {
         assert command_arg(.Wizard, arg_code(.Wizard(action))) == .Wizard(action)
     }
     assert command_arg(.Wizard, 0) == .Invalid(0) && command_arg(.Wizard, u64.MAX) == .Invalid(u64.MAX)

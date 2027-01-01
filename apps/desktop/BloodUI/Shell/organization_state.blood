@@ -19,6 +19,7 @@ priv struct OrganizationTree {
     pending: bool = false
     error: str = ""
     reveal: str = ""
+    revealAgent: str = ""
 }
 
 priv fn organization_field(op: CommandOp) -> bool {

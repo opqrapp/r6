@@ -39,14 +39,14 @@ priv fn directory_members(mut result: OrganizationResult, api: AccountAPI, group
 }
 
 priv fn directory_agents(mut result: OrganizationResult, api: AccountAPI, group: AccountOrganization,
-                         node: OrganizationNode, name: str) needs { HTTP } fails { Issue } {
+                         node: OrganizationNode) needs { HTTP } fails { Issue } {
     match try organization_agents(api, group) {
         .Ok(agents) => {
             directory_row(mut result, node, .Agents, PanelRow { title: "에이전트" }, agents.len())
-            let start = result.rows.len()
-            organization_agent_rows(mut result, group, name, agents)
-            if agents.is_empty() { result.rows.push(PanelRow { title: "등록된 에이전트 없음" }) }
-            directory_children(mut result, start, node, .Agent)
+            organization_agent_rows(mut result, group, node, agents)
+            if agents.is_empty() {
+                directory_row(mut result, node, .Agent, PanelRow { title: "등록된 에이전트 없음" })
+            }
         }
         .Err(issue) => {
             directory_row(mut result, node, .Agents, PanelRow { title: "에이전트" })
@@ -105,7 +105,7 @@ priv fn directory_group(mut result: OrganizationResult, key: u64, api: AccountAP
         }
     }
     require_organization(key)?
-    directory_agents(mut result, api, group, node, name)?
+    directory_agents(mut result, api, group, node)?
     if show_spaces { directory_spaces(mut result, node, move linked)? }
 }
 

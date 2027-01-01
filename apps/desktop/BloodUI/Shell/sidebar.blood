@@ -88,7 +88,8 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
     let cursor = std.num.min(s.cursor, rows.len() - 1)
     let palette = mode == 11
     let keys = if palette { effective_keys(s) } else { [] }
-    let slices = panel_slices(f.style, rows, r)
+    let organization = mode == sidebar_tool(.Organizations)
+    let slices = panel_slices(f.style, rows, r, organization)
     let limit = panel_page_start(slices, slices.len(), r.h)
     f.panel_limits[if mode <= 6 { mode } else { 0 }] = limit
     let start = std.num.min(dock_offset(s, mode), limit)
@@ -106,6 +107,10 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
         let slice = slices[i]
         let row: view PanelRow = rows[slice.index]
         let rect = cells[i - start]
+        if organization {
+            organization_form_row(mut f, row, slice, rect)
+            continue
+        }
         if slice.count > 0 { panel_text_card(mut f, s, row, slice, rect); continue }
         if f.style == .Figma && mode == sidebar_tool(.Readers) && !row.detail.is_empty() && row.title.contains("@") {
             reader_card(mut f, row, rect)

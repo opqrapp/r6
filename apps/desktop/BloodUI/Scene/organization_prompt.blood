@@ -23,3 +23,13 @@ priv fn organization_prompt(op: CommandOp) -> str {
         _ => ""
     }
 }
+
+priv fn start_invitation_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str) {
+    for row in shell.organizations {
+        if row.op != op || row.a != value_arg(target) { continue }
+        let info = row.confirmation.clone() ?? AccessConfirmation { scope: row.detail.clone(), member: "", impact: "" }
+        shell.prompt = if info.member.is_empty() { "${info.scope} · $title" } else { "${info.scope} · ${info.member} · $title" }
+        shell.access_confirmation = .Some(move info)
+        break
+    }
+}
