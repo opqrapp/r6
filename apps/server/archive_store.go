@@ -18,6 +18,9 @@ const archiveSchema = `
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, parent TEXT NOT NULL,
  n INTEGER NOT NULL CHECK(n>0), detail TEXT NOT NULL, digest TEXT NOT NULL, snapshot BLOB NOT NULL
  ) STRICT;
+ CREATE TABLE IF NOT EXISTS archive_paths (id TEXT PRIMARY KEY,path TEXT NOT NULL) STRICT;
+ CREATE TRIGGER IF NOT EXISTS remove_archive_path AFTER DELETE ON archive_roots
+ BEGIN DELETE FROM archive_paths WHERE id=OLD.id; END;
  CREATE TABLE IF NOT EXISTS archive_entries (id TEXT PRIMARY KEY,root TEXT NOT NULL) STRICT;
  CREATE INDEX IF NOT EXISTS archive_by_root ON archive_entries(root);
  CREATE TABLE IF NOT EXISTS archive_rows (id TEXT PRIMARY KEY,root TEXT NOT NULL) STRICT;
@@ -40,23 +43,32 @@ func archiveDetail(space, number int64, detail string) string {
 	return fmt.Sprintf("보관 번호 #%d-%d · %s", space, number, detail)
 }
 
-func (s *server) storedArchiveReview(ctx context.Context, user string, ws catalog.Workspace) (string, error) {
+func (s *server) storedArchiveReview(ctx context.Context, user string, ws catalog.Workspace) (string, catalog.ArchiveAccess, error) {
 	audience, err := s.catalog.RestoreAudience(ctx, ws.ID)
 	if err != nil {
-		return "", err
+		return "", audience, err
 	}
-	return archiveToken(user, ws.ID, ws.Revision, audience)
+	token, err := archiveToken(user, ws.ID, ws.Revision, audience.Roster)
+	return token, audience, err
 }
 
 func (s *server) visitStoredArchive(ctx context.Context, db *sql.DB, user string, ws catalog.Workspace, emit func(archiveItem) error) error {
 	if ok, err := archiveTable(ctx, db, "archive_roots"); err != nil || !ok {
 		return err
 	}
-	review, err := s.storedArchiveReview(ctx, user, ws)
+	review, access, err := s.storedArchiveReview(ctx, user, ws)
 	if err != nil {
 		return err
 	}
-	rows, err := db.QueryContext(ctx, "SELECT id,kind,name,parent,n,detail,digest,rowid FROM archive_roots ORDER BY rowid")
+	// Older workspaces have no path table. Never parse a user-controlled title out of detail.
+	query := "SELECT id,kind,name,parent,n,detail,digest,rowid,'' FROM archive_roots ORDER BY rowid"
+	if ok, err := archiveTable(ctx, db, "archive_paths"); err != nil {
+		return err
+	} else if ok {
+		query = `SELECT r.id,r.kind,r.name,r.parent,r.n,r.detail,r.digest,r.rowid,coalesce(p.path,'')
+ FROM archive_roots r LEFT JOIN archive_paths p ON p.id=r.id ORDER BY r.rowid`
+	}
+	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return err
 	}
@@ -65,11 +77,20 @@ func (s *server) visitStoredArchive(ctx context.Context, db *sql.DB, user string
 		var digest string
 		var number int64
 		item := archiveItem{Workspace: ws.ID, Org: ws.OrganizationID}
-		if err := rows.Scan(&item.ID, &item.Kind, &item.Name, &item.Parent, &item.Count, &item.Detail, &digest, &number); err != nil {
+		if err := rows.Scan(&item.ID, &item.Kind, &item.Name, &item.Parent, &item.Count, &item.Detail, &digest, &number, &item.Path); err != nil {
 			return err
 		}
 		if item.Count <= 0 || item.Count > maxEntries {
 			return errTooLarge
+		}
+		item.Team = access.Team
+		item.External = access.External
+		item.ImpactKnown = true
+		if item.Path == "" {
+			item.Path = ws.Name
+			if item.Parent != "" {
+				item.Path += " › …"
+			}
 		}
 		item.RestoreCount = item.Count
 		item.Detail = archiveDetail(ws.RegistrationOrder, number, item.Detail)
@@ -113,6 +134,9 @@ func (s *server) storeArchive(ctx context.Context, db *sql.DB, ws catalog.Worksp
 	item := p.item
 	if err = requireChange(tx.ExecContext(ctx, `INSERT INTO archive_roots VALUES(?,?,?,?,?,?,?,?)`,
 		item.ID, item.Kind, item.Name, item.Parent, item.Count, item.Detail, contentHash(saved), saved)); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO archive_paths VALUES(?,?)", item.ID, item.Path); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO archive_entries SELECT value,? FROM json_each(?)`, item.ID, p.idsJSON); err != nil {
@@ -172,7 +196,7 @@ func (s *server) consumeArchive(ctx context.Context, db *sql.DB, user string, ws
 	if err := db.QueryRowContext(ctx, "SELECT digest,snapshot FROM archive_roots WHERE id=?", in.ID).Scan(&digest, &saved); err != nil {
 		return err
 	}
-	review, err := s.storedArchiveReview(ctx, user, ws)
+	review, _, err := s.storedArchiveReview(ctx, user, ws)
 	if err != nil {
 		return err
 	}

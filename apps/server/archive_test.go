@@ -61,6 +61,14 @@ func TestArchiveFolderKeepsCommentsAndRetiresGuest(t *testing.T) {
 	alias := spaces + "/" + guestWorkspace(t, h, otherToken).ID
 	path := prefix + "/publications/" + uid(10)
 	webManagement(t, h, path, webCreate(webManagement(t, h, path+"?preview=1", "").Current.Source))
+	folderPreview := archiveCall(t, h, testToken, archiveRequest{Action: archivePreview, Workspace: ws, ID: uid(101)}, 200)[0]
+	if !folderPreview.ImpactKnown || folderPreview.Direct != 1 || folderPreview.Published != 1 || folderPreview.External != 0 {
+		t.Fatal(folderPreview)
+	}
+	workspacePreview := archiveCall(t, h, testToken, archiveRequest{Action: archivePreview, Workspace: ws}, 200)[0]
+	if !workspacePreview.ImpactKnown || workspacePreview.Direct != 0 || workspacePreview.Published != 1 || workspacePreview.Shared != 1 {
+		t.Fatal(workspacePreview)
+	}
 	in := reviewedArchive(t, h, uid(101))
 	archiveCall(t, h, otherToken, in, 404)
 	archiveCall(t, h, testToken, in, 200)

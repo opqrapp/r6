@@ -115,10 +115,15 @@ func (s *server) planArchive(ctx context.Context, db *sql.DB, user string, ws ca
 			return p, err
 		}
 	}
-	audience, err := s.catalog.ArchiveAudience(ctx, ws.ID)
+	audience, err := s.catalog.ArchiveAudience(ctx, ws.ID, p.idsJSON)
 	if err != nil {
 		return p, err
 	}
+	p.item.ImpactKnown = true
+	p.item.Team = audience.Team
+	p.item.External = audience.External
+	p.item.Direct = audience.Direct
+	p.item.Published = published
 	p.item.Count = len(p.ids)
 	p.item.RestoreCount = p.item.Count
 	path := ws.Name
@@ -129,22 +134,31 @@ func (s *server) planArchive(ctx context.Context, db *sql.DB, user string, ws ca
 	if comments > 0 {
 		p.item.Detail += " · 댓글 보관"
 	}
-	if shared > 0 || published > 0 {
+	if audience.Direct > 0 || published > 0 {
 		if !ws.CanManage {
 			return p, errReadOnly
 		}
-		p.item.Detail += fmt.Sprintf(" · 직접 공유 %d건과 웹 게시 링크 %d개가 종료되며 복원되지 않습니다.", shared, published)
+		p.item.Detail += fmt.Sprintf(" · 직접 공유 %d건과 웹 게시 링크 %d개가 종료되며 복원되지 않습니다.", audience.Direct, published)
 	}
-	var ancestors []string
+	var ancestors, foldersInPath []string
 	for parent := root.Parent; parent != nil; {
 		folder, ok := entries[*parent]
 		if !ok || folder.Base == nil || len(ancestors) >= len(entries) {
 			return p, errConflict
 		}
+		if len(foldersInPath) < 4 {
+			foldersInPath = append(foldersInPath, archiveTitle(folder.Name))
+		}
 		ancestors = append(ancestors, *folder.Base)
 		parent = folder.Parent
 	}
-	p.item.Token, err = archiveToken(user, ws.ID, ws.Revision, ws.Role, id, selected, ancestors, commentSeq, audience, publications)
+	if len(ancestors) > len(foldersInPath) {
+		foldersInPath = append(foldersInPath, "…")
+	}
+	foldersInPath = append(foldersInPath, ws.Name)
+	slices.Reverse(foldersInPath)
+	p.item.Path = strings.Join(foldersInPath, " › ")
+	p.item.Token, err = archiveToken(user, ws.ID, ws.Revision, ws.Role, id, selected, ancestors, commentSeq, audience.Roster, publications)
 	if err != nil {
 		return p, err
 	}

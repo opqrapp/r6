@@ -40,6 +40,12 @@ type archiveItem struct {
 	RestoreCount int    `json:"restoreCount"`
 	Nested       int    `json:"nested"`
 	Shared       int    `json:"shared"`
+	Path         string `json:"path,omitzero"`
+	Direct       int    `json:"direct,omitzero"`
+	Published    int    `json:"published,omitzero"`
+	External     int    `json:"external,omitzero"`
+	Team         bool   `json:"team,omitzero"`
+	ImpactKnown  bool   `json:"impactKnown,omitzero"`
 	Detail       string `json:"detail"`
 	Parent       string `json:"parent"`
 }

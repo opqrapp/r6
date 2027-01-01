@@ -37,22 +37,38 @@ func (s *Store) PurgeWorkspace(ctx context.Context, user string, ws Workspace) e
 	return tx.Commit()
 }
 
+type ArchiveAccess struct {
+	Roster   string
+	Team     bool
+	External int
+	Direct   int
+}
+
 // Bind the review to the actual set of recipients, including changes of role.
-func (s *Store) ArchiveAudience(ctx context.Context, id string) (string, error) {
-	var grants string
-	err := s.db.QueryRowContext(ctx, `SELECT json_group_array(json_array(id,role,document,user_id) ORDER BY id)
+// Projections can outlive revoked invitations. Count the grants we will delete.
+func (s *Store) ArchiveAudience(ctx context.Context, id, selected string) (ArchiveAccess, error) {
+	var access ArchiveAccess
+	err := s.db.QueryRowContext(ctx, `WITH members AS (
+ SELECT m.user_id,m.role FROM memberships m JOIN workspaces w ON w.organization_id=m.organization_id WHERE w.id=?1)
+ SELECT json_group_array(json_array(id,role,document,user_id) ORDER BY id),
+ count(*) FILTER(WHERE document='member')>1,
+ count(*) FILTER(WHERE document='' AND user_id NOT IN (SELECT user_id FROM members)),
+ count(*) FILTER(WHERE document IN (SELECT value FROM json_each(?2)))
  FROM (SELECT id,role,document,user_id FROM grants WHERE workspace_id=?1
- UNION ALL SELECT m.user_id,m.role,'member',m.user_id FROM memberships m
- JOIN workspaces w ON w.organization_id=m.organization_id WHERE w.id=?1)`, id).Scan(&grants)
-	return grants, err
+ UNION ALL SELECT user_id,role,'member',user_id FROM members)`, id, selected).
+		Scan(&access.Roster, &access.Team, &access.External, &access.Direct)
+	return access, err
 }
 
 // Restored entries inherit workspace access. Grants to other documents
 // have no effect on who will see the restored content.
-func (s *Store) RestoreAudience(ctx context.Context, id string) (string, error) {
-	var audience string
+func (s *Store) RestoreAudience(ctx context.Context, id string) (ArchiveAccess, error) {
+	var audience ArchiveAccess
 	err := s.db.QueryRowContext(ctx, collaboratorRoster+`
- SELECT json_group_array(json_array(user_id,role,scope) ORDER BY user_id) FROM roster`, id, "").Scan(&audience)
+ SELECT json_group_array(json_array(user_id,role,scope) ORDER BY user_id),
+ count(*) FILTER(WHERE scope LIKE 'org:%')>1,
+ count(*) FILTER(WHERE scope LIKE 'grant:%') FROM roster`, id, "").
+		Scan(&audience.Roster, &audience.Team, &audience.External)
 	return audience, err
 }
 

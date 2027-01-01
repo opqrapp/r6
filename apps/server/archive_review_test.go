@@ -185,9 +185,53 @@ func TestArchiveRestoreAudience(t *testing.T) {
 				expect(t, call(h, "PUT", collaboratorsPath, shareRequest(b.Email, "viewer")), 200)
 			}
 			archiveCall(t, h, testToken, in, 409)
-			in.Token = storedItem(t, h).Token
+			changed := storedItem(t, h)
+			if !changed.ImpactKnown || changed.Team != tc.member || (changed.External == 1) == tc.member {
+				t.Fatal(changed)
+			}
+			in.Token = changed.Token
 			expect(t, call(h, "PUT", documentCollaborators(11), shareRequest(c.Email, "viewer")), 200)
 			archiveCall(t, h, testToken, in, 200)
 		})
 	}
+}
+
+func TestArchiveImpactAndOriginalPath(t *testing.T) {
+	h := serve(t, t.TempDir())
+	guest := login(t, h, "b", otherToken)
+	doc := strings.Replace(underFolder(document(10, 0, line(20, 0, "본문"))), uid(101), uid(102), 1)
+	expect(t, call(h, "POST", changes, op(1, folder(1), underFolder(folder(2)), doc)), 200)
+	query := archiveRequest{Action: archivePreview, Workspace: ws, ID: uid(10)}
+	before := archiveCall(t, h, testToken, query, 200)[0]
+	if !before.ImpactKnown || before.Direct != 0 || before.Published != 0 || before.External != 0 ||
+		before.Team || !strings.HasSuffix(before.Path, " › 새 폴더 1 › 새 폴더 2") {
+		t.Fatal(before)
+	}
+	expect(t, call(h, "PUT", collaboratorsPath, shareRequest(guest.Email, "viewer")), 200)
+	after := archiveCall(t, h, testToken, query, 200)[0]
+	if after.External != 1 || after.Token == before.Token {
+		t.Fatal(after)
+	}
+	query.Action = archiveMove
+	query.Token = before.Token
+	archiveCall(t, h, testToken, query, 409)
+	query.Token = after.Token
+	archiveCall(t, h, testToken, query, 200)
+	item := storedItem(t, h)
+	if !item.ImpactKnown || item.External != 1 || item.Path != before.Path {
+		t.Fatal(item)
+	}
+	db, err := existingDB(t.Context(), filepath.Join(h.root, ws))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sqlExec(t, db, "DROP TRIGGER remove_archive_path; DROP TABLE archive_paths")
+	legacy := storedItem(t, h)
+	if legacy.External != 1 || legacy.Token != item.Token || !strings.HasSuffix(legacy.Path, " › …") {
+		t.Fatal(legacy)
+	}
+	query.Action = archiveRestore
+	query.Token = legacy.Token
+	archiveCall(t, h, testToken, query, 200)
 }
