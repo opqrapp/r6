@@ -58,8 +58,11 @@ priv fn backend_panel(mut b: Backend, document: u64, data: str)
     -> str needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults, ChannelStorage, DocumentImages, FindText }
     fails { Issue } {
     let .Ok(query) = try std.json.decode<PanelRequest>(data) else { fail invalid_entry() }
+    let wizard = query.panel == .Organizations && (query.command == .NewOrganization || query.command == .WizardInvite)
     if b.auth.remote.changing || b.admin.worker != 0 || transfer_active(b) {
-        fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." }
+        let message = "진행 중인 요청을 먼저 완료해 주세요."
+        if wizard { return std.json.encode(PanelState { wizardRejected: message.clone() }) }
+        fail Issue { message }
     }
     if role_pending(b) && query.panel != .Organizations {
         if query.panel != .Workspace || (query.command != .SwitchOrganization &&
@@ -82,7 +85,16 @@ priv fn backend_panel(mut b: Backend, document: u64, data: str)
         return transfer_start(mut b, document, query)?
     }
     if query.panel == .Readers { return presence_panel(b, document, query)? }
-    organization_start(mut b, document, query)?
+    // organization_start has no fallible step after the worker accepts the job.
+    // A poll or a transport error cannot provide this guarantee.
+    match try organization_start(mut b, document, query) {
+        .Ok(response) => response
+        .Err(issue) => {
+            if !wizard { fail issue }
+            let message = if issue.message.is_empty() { "조직 정보를 다시 확인해 주세요." } else { issue.message.clone() }
+            std.json.encode(PanelState { wizardRejected: message })
+        }
+    }
 }
 
 // A window without a workspace reaches only documents another window keeps open,

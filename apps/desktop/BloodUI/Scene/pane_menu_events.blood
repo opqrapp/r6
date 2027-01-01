@@ -98,6 +98,7 @@ priv fn pane_menu_select(mut s: Shell, index: u64, nested: bool, expand: bool) -
 
 priv fn pane_menu_valid(s: Shell) -> bool {
     if s.menu.mode == .Idle || s.menu.owner != s.active || s.menu.tab != current_tab(s) { return false }
+    if s.menu.mode == .OrganizationMore { return directory_menu_valid(s) }
     if s.menu.command is .Some(origin) && !command_menu_valid(s, origin) { return false }
     if s.menu.source is .Some((source, tab)) {
         let .Some(i) = pane_index(s, source) else { return false }
@@ -108,6 +109,7 @@ priv fn pane_menu_valid(s: Shell) -> bool {
 
 priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: bool) -> bool needs { Store, GlyphMeasure } {
     if !pane_menu_valid(app.shell) || app.locked || app.switching ||
+       (app.shell.menu.mode == .OrganizationMore && app.panel_pending) ||
        app.docs[app.active].input.mark.is_some() ||
        ((app.shell.menu.command.is_some() || is_navigation_button(app.shell.menu.mode)) && app.docs[0].input.mark.is_some()) {
         dismiss_pane_menu(mut app.shell)
@@ -141,10 +143,9 @@ priv fn pane_menu_activate(mut app: Editor, index: u64, nested: bool, keyboard: 
     ok
 }
 
-// Outside clicks and refused commits cancel the window organization menu like
-// Esc, so its keyboard opener regains focus. Other menus keep just closing.
+// Outside clicks and refused commits restore the organization menu opener like Esc.
 priv fn dismiss_pane_menu(mut s: Shell) {
-    if s.menu.mode == .OrganizationMenu { cancel_pane_menu(mut s) } else { close_pane_menu(mut s) }
+    if s.menu.mode == .OrganizationMenu || s.menu.mode == .OrganizationMore { cancel_pane_menu(mut s) } else { close_pane_menu(mut s) }
 }
 
 priv fn pane_menu_pointer(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
@@ -201,7 +202,9 @@ priv fn navigate_pane_menu(mut app: Editor, e: Event, text: str) -> bool {
     if e.op == .Cancel || e.op == .Move || is_pointer_or_tab_op(e.op) || e.op == .ControlKey {
         app.shell.menu.prefix = ""
     }
-    if e.op == .Cancel || e.op == .Dismiss || (e.op == .ControlKey && e.arg == .ControlCancel) {
+    let leave_group = e.op == .Tab || (e.op == .ControlKey && (e.arg == .ControlNextGroup || e.arg == .ControlPreviousGroup))
+    if e.op == .Cancel || e.op == .Dismiss || (e.op == .ControlKey && e.arg == .ControlCancel) ||
+       (app.shell.menu.mode == .OrganizationMore && leave_group) {
         cancel_pane_menu(mut app.shell)
         return true
     }
@@ -238,7 +241,8 @@ priv fn navigate_pane_menu(mut app: Editor, e: Event, text: str) -> bool {
 priv fn pane_menu_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
     if navigate_pane_menu(mut app, e, text) { return .Some(true) }
     if e.op == .ContextMenu || (e.op == .Focus && e.arg != .Focused) || e.op == .Resize {
-        close_pane_menu(mut app.shell)
+        if app.shell.menu.mode == .OrganizationMore { cancel_pane_menu(mut app.shell) }
+        else { close_pane_menu(mut app.shell) }
         if e.op == .ContextMenu { return .Some(true) }
         return .None
     }

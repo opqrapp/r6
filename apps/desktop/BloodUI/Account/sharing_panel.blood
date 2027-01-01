@@ -36,7 +36,7 @@ priv fn sharing_rows(task: OrganizationTask, scope: ShareScope, document_name: s
         result.rows.push(PanelRow { title: member.email.clone(), detail: summary })
         if share_read_only(member) || member.userID == task.api.user || !task.organize { continue }
         let grant = ShareGrant { scope: scope.clone(), member: member.clone() }
-        let id = organization_key(mut result, OrganizationAction { kind: "grant", grant: .Some(move grant) })
+        let id = organization_key(mut result, OrganizationAction { kind: .Grant, grant: .Some(move grant) })
         let role = collaboration_title(member.role)
         let next = if member.role == "viewer" { "편집 가능" } else { "보기 전용" }
         for op in [CommandOp.ChangeAccess, CommandOp.Unshare] {

@@ -1,0 +1,64 @@
+namespace outline
+
+@derive(Copy, Eq, std.Json)
+priv enum OrganizationRole { Personal, Admin, Member, Guest }
+
+@derive(Copy, Eq, std.Json)
+priv enum OrganizationNodeKind {
+    Create, Root, Menu, Members, Member, Agents, Agent, Spaces, Space,
+    Invitations, Invitation, Transfers, Transfer
+}
+
+// Expansion and drafts follow the server ID. Mutation commands still use the
+// per-response action handle, never the position or the disambiguated title.
+@derive(std.Json, Eq)
+priv struct OrganizationNode {
+    id: str = ""
+    name: str = ""
+    role: OrganizationRole = .Personal
+    suffix: str = ""
+    kind: OrganizationNodeKind = .Root
+    count: u64 = 0
+    managedSpaces: bool = false
+}
+
+priv fn directory_groups(profile: AccountProfile) -> Vec<AccountOrganization> {
+    let groups = profile.organizations.clone()
+    let personal = profile.personal.clone()
+    groups.sort_by { a, b =>
+        if a.id == b.id { std.Ordering.Equal }
+        else if a.id == personal { std.Ordering.Less }
+        else if b.id == personal { std.Ordering.Greater }
+        else if a.name == b.name { a.id.cmp(b.id) }
+        else { a.name.cmp(b.name) }
+    }
+    groups
+}
+
+priv fn directory_root(profile: AccountProfile, group: AccountOrganization) -> OrganizationNode {
+    let role = if group.id == profile.personal { OrganizationRole.Personal }
+               else if group.role == "admin" { OrganizationRole.Admin }
+               else if group.role == "member" { OrganizationRole.Member }
+               else { OrganizationRole.Guest }
+    let others = Vec.new<str>()
+    for other in profile.organizations {
+        if other.id != group.id && other.name == group.name { others.push(other.id.clone()) }
+    }
+    let suffix = if others.is_empty() { "" } else { short_id(group.id, others) }
+    OrganizationNode { id: group.id.clone(), name: group.name.clone(), role, suffix }
+}
+
+priv fn directory_row(mut result: OrganizationResult, node: OrganizationNode, kind: OrganizationNodeKind,
+                      move row: PanelRow, count: u64 = 0) {
+    let item = node.clone()
+    item.kind = kind
+    item.count = count
+    row.organization = .Some(move item)
+    result.rows.push(move row)
+}
+
+priv fn directory_children(mut result: OrganizationResult, start: u64, node: OrganizationNode, kind: OrganizationNodeKind) {
+    let item = node.clone()
+    item.kind = kind
+    for index in start..result.rows.len() { result.rows[index].organization = .Some(item.clone()) }
+}

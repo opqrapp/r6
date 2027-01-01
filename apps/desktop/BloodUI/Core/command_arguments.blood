@@ -64,7 +64,9 @@ priv enum CommandArg {
     PermanentTab,
     CancelAccount,
     RecentSearch, PinnedSearch,
-    ChildMenu
+    ChildMenu,
+    OrgFilter(OrganizationFilter), OrgMembers, OrgAgents, OrgSpaces, OrgInvitations, OrgTransfers,
+    Wizard(WizardAction)
 }
 
 priv fn value_arg(value: u64) -> CommandArg {

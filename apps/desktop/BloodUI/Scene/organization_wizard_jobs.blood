@@ -1,0 +1,124 @@
+namespace outline
+
+// Only a confirmed creation response can unlock invitations. An interrupted
+// write can already exist on the server, even if no matching row is visible.
+priv fn wizard_create(mut app: Editor) -> bool needs { Store } {
+    let w: view OrganizationWizard = app.shell.orgTree.wizard
+    if w.step != .Members || w.busy || !w.organization.is_empty() || app.panel_pending { return false }
+    if !account_trim(w.email).is_empty() {
+        app.shell.orgTree.wizard.error = "입력한 주소를 추가하거나 지워 주세요."
+        wizard_field(mut app, .InviteEmail)
+        return false
+    }
+    let target = w.target
+    let name = account_trim(w.name)
+    if w.account != app.shell.catalog.badge.key { return false }
+    if w.directory == .Stale || organization_target(app.shell, .NewOrganization, value_arg(target)).is_none() {
+        return wizard_refresh(mut app)
+    }
+    if (try invitation_message(w.message)) is .Err(issue) {
+        app.shell.orgTree.wizard.error = issue.message.clone()
+        wizard_field(mut app, .InviteMessage)
+        return false
+    }
+    if !account_name_valid(name) || w.recipients.len() > 127 { return false }
+    app.shell.orgTree.wizard.error = ""
+    app.shell.orgTree.wizard.busy = true
+    wizard_field(mut app, .Idle)
+    let ok = panel_action(mut app, .NewOrganization, target, name)
+    if !ok && app.shell.orgTree.wizard.busy && !app.panel_pending {
+        app.shell.orgTree.wizard.busy = false
+        app.shell.orgTree.wizard.error = app.shell.message.clone()
+        wizard_field(mut app, .InviteEmail)
+    }
+    ok
+}
+
+priv fn wizard_send(mut app: Editor, index: u64, op: WizardDeliveryOp) -> bool needs { Store } {
+    let w: view OrganizationWizard = app.shell.orgTree.wizard
+    if w.step != .Result || w.lost || w.busy || app.panel_pending || index >= w.recipients.len() { return false }
+    if !is_uuid(w.organization) || w.account != app.shell.catalog.badge.key { return false }
+    if w.directory == .Stale { return wizard_refresh(mut app) }
+    let recipient = w.recipients[index].clone()
+    let delivery = WizardDelivery {
+        account: w.account.clone(), organization: w.organization.clone(), email: recipient.email.clone(),
+        message: w.message.clone(), id: recipient.id.clone(), op
+    }
+    app.shell.orgTree.wizard.active = index + 1
+    app.shell.orgTree.wizard.busy = true
+    app.shell.orgTree.wizard.error = ""
+    let ok = panel_action(mut app, .WizardInvite, 0, std.json.encode(delivery))
+    if !ok && app.shell.orgTree.wizard.busy && !app.panel_pending {
+        app.shell.orgTree.wizard.busy = false
+        app.shell.orgTree.wizard.active = 0
+        app.shell.orgTree.wizard.batch = false
+        app.shell.orgTree.wizard.error = app.shell.message.clone()
+    }
+    ok
+}
+
+priv fn wizard_created(mut app: Editor, reply: PanelState) -> bool needs { Store } {
+    if !is_uuid(reply.organizationChanged) {
+        if reply.organizationUncertain || reply.organizationError.is_empty() {
+            app.shell.orgTree.wizard.step = .Uncertain
+            app.shell.orgTree.wizard.error = "생성 결과를 확인할 수 없어 초대를 보내지 않았습니다."
+            return true
+        }
+        app.shell.orgTree.wizard.step = .Name
+        app.shell.orgTree.wizard.error = reply.organizationError.clone()
+        app.shell.orgTree.wizard.nameSelection = .None
+        wizard_field(mut app, .NewOrganization)
+        return true
+    }
+    let .Ok(message) = try invitation_message(app.shell.orgTree.wizard.message) else { return false }
+    app.shell.orgTree.wizard.message = move message
+    app.shell.orgTree.wizard.messageSelection = .None
+    app.shell.orgTree.wizard.organization = reply.organizationChanged.clone()
+    app.shell.orgTree.wizard.step = .Result
+    app.shell.orgTree.wizard.name = account_trim(app.shell.orgTree.wizard.name)
+    app.shell.orgTree.wizard.offset = 0
+    if !app.shell.orgTree.wizard.recipients.is_empty() {
+        app.shell.orgTree.wizard.batch = true
+        let _ = wizard_send(mut app, 0, .Invite)
+    }
+    true
+}
+
+priv fn wizard_delivered(mut app: Editor, reply: PanelState) -> bool needs { Store } {
+    let active = std.mem.replace(mut app.shell.orgTree.wizard.active, 0)
+    let total = app.shell.orgTree.wizard.recipients.len()
+    if active == 0 || active > total { return false }
+    let address = app.shell.orgTree.wizard.recipients[active - 1].email.clone()
+    let result = WizardRecipient { email: address.clone(), state: .Unknown, stop: true, error: "초대 결과를 확인할 수 없습니다." }
+    if reply.delivery is .Some(item) && item.email == address { result = item.clone() }
+    let more = app.shell.orgTree.wizard.batch && !app.shell.orgTree.wizard.stopping &&
+               !result.stop && result.state != .Lost && active < total
+    app.shell.orgTree.wizard.lost = result.state == .Lost
+    app.shell.orgTree.wizard.recipients[active - 1] = move result
+    if more {
+        let _ = wizard_send(mut app, active, .Invite)
+    } else {
+        app.shell.orgTree.wizard.batch = false
+        app.shell.orgTree.wizard.stopping = false
+    }
+    true
+}
+
+priv fn wizard_reply(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
+    let reply = PanelState {}
+    if ok && (try std.json.decode<PanelState>(data)) is .Ok(result) { reply = move result }
+    app.panel_pending = reply.pending
+    if reply.pending { return true }
+    app.shell.orgTree.wizard.busy = false
+    if app.shell.orgTree.wizard.account != app.shell.catalog.badge.key {
+        clear_wizard_session(mut app.shell)
+        return true
+    }
+    if app.shell.orgTree.wizard.directory == .Reading {
+        wizard_refreshed(mut app, move reply.rows)
+        return true
+    }
+    if !reply.wizardRejected.is_empty() { return wizard_refresh(mut app) }
+    if app.shell.orgTree.wizard.step == .Members { return wizard_created(mut app, reply) }
+    wizard_delivered(mut app, reply)
+}

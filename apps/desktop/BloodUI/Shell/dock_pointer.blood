@@ -216,7 +216,13 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
                 let limit = list_limit(app.shell, 1, r)
                 return .Some(scroll_tool_range(mut app.shell, 1, limit, e.y < 0.0, step))
             }
-            return .Some(scroll_tool_range(mut app.shell, mode, f.panel_limits[mode], e.y < 0.0, step))
+            let before = dock_offset(app.shell, mode)
+            let handled = scroll_tool_range(mut app.shell, mode, f.panel_limits[mode], e.y < 0.0, step)
+            if dock_tool(mode) == .Organizations && organization_field(app.shell.field) &&
+               dock_offset(app.shell, mode) != before {
+                reflow(mut app)
+            }
+            return .Some(handled)
         }
         return .None
     }

@@ -3,7 +3,7 @@ namespace outline
 priv fn agent_form(group: AccountOrganization, draft: AgentDraft, message: str, detail: str) -> OrganizationResult {
     let result = OrganizationResult {}
     if !message.is_empty() { result.rows.push(PanelRow { title: message.clone(), detail: detail.clone() }) }
-    let action = OrganizationAction { kind: "agent", group: .Some(group.clone()), agent: .Some(draft.clone()) }
+    let action = OrganizationAction { kind: .Agent, group: .Some(group.clone()), agent: .Some(draft.clone()) }
     let id = organization_key(mut result, move action)
     result.rows.push(PanelRow { title: group.name.clone(), detail: "조직 구성원이 이 에이전트를 호출할 수 있습니다." })
     result.rows.push(PanelRow { title: "이름…", detail: draft.name.clone(), op: .AgentName, a: value_arg(id) })

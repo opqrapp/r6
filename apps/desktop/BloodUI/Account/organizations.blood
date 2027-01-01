@@ -9,6 +9,9 @@ priv struct OrganizationRoster { members: Vec<OrganizationMember> }
 @derive(std.Json)
 priv struct OrganizationName { name: str }
 
+@derive(std.Json)
+priv struct OrganizationRename { expected: str, name: str }
+
 priv fn organization_path(id: str) -> str fails { Issue } {
     if !is_uuid(id) { fail invalid_account() }
     "organizations/$id"
@@ -23,7 +26,8 @@ priv fn organization_request(api: AccountAPI, method: str, path: str, body: str)
         404 => if method == "POST" && !path.contains("/members/") { "현재 서버에서는 조직을 만들 수 없습니다." }
                else { "조직이나 멤버를 찾을 수 없거나 접근 권한이 없습니다." }
         403 => "이 조직에서 해당 작업을 할 권한이 없습니다."
-        409 => if path.contains("/removal") { "권한이 바뀌었습니다. 영향을 다시 확인하세요." }
+        409 => if method == "PATCH" { "이름이 이미 바뀌었거나 같은 이름의 조직을 관리하고 있습니다. 목록을 새로 고쳐 주세요." }
+               else if path.contains("/removal") { "권한이 바뀌었습니다. 영향을 다시 확인하세요." }
                else if method == "GET" || path.contains("/members/") { "멤버 정보가 바뀌었습니다. 조직 목록을 새로 고쳐 주세요." }
                else if method == "POST" { "이미 같은 이름의 조직을 관리하고 있습니다. 조직 목록을 새로고침해 확인하세요." }
                else { "조직에 남은 항목이 있습니다. 항목을 만든 기기에서 등록과 동기화를 마친 뒤 탐색기에서 모두 휴지통으로 옮겨 주세요." }
@@ -34,12 +38,25 @@ priv fn organization_request(api: AccountAPI, method: str, path: str, body: str)
 }
 
 priv fn organization_create(api: AccountAPI, name: str) -> AccountOrganization needs { HTTP, AuthHost } fails { Issue } {
-    let title = account_name(name, false)?
+    create_named_organization(api, account_name(name, false)?)?
+}
+
+priv fn create_named_organization(api: AccountAPI, title: str) -> AccountOrganization needs { HTTP } fails { Issue } {
     let body = std.json.encode(OrganizationName { name: title.clone() })
     let bytes = organization_request(api, "POST", "organizations", body)?
     let group = account_decode<AccountOrganization>(bytes)?
     if !is_uuid(group.id) || group.name != title || group.role != "admin" { fail invalid_account() }
     group
+}
+
+priv fn organization_rename(api: AccountAPI, group: AccountOrganization, text: str)
+        -> AccountOrganization needs { HTTP, AuthHost } fails { Issue } {
+    let name = account_name(text, false)?
+    let body = std.json.encode(OrganizationRename { expected: group.name.clone(), name: name.clone() })
+    let bytes = organization_request(api, "PATCH", organization_path(group.id)?, body)?
+    let renamed = account_decode<AccountOrganization>(bytes)?
+    if renamed.id != group.id || renamed.name != name || renamed.role != "admin" { fail invalid_account() }
+    renamed
 }
 
 priv fn organization_delete(api: AccountAPI, id: str) needs { HTTP } fails { Issue } {

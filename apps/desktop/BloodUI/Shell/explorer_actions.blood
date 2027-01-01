@@ -23,6 +23,7 @@ priv fn draft_index(s: Shell, op: CommandOp, id: u64) -> Option<u64> {
 // A change of focus suspends an unfinished name. Escape and successful
 // submission dismiss it without leaving an entry in the workspace.
 priv fn blur_field(mut s: Shell) {
+    suspend_organization_edit(mut s)
     suspend_attachment(mut s)
     if is_entry_name_op(s.field) && !s.query.trim().is_empty() {
         if s.field != .Rename || s.query != document_name(s, s.target) {

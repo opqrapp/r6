@@ -1,0 +1,61 @@
+namespace outline
+
+priv fn organization_input_error(mut s: Shell, message: str) {
+    s.orgTree.pending = false
+    s.orgTree.error = if message.is_empty() { "조직 목록을 다시 읽어 주세요." } else { message.clone() }
+    let id = s.orgTree.editing.clone()
+    reveal_organization(mut s, id)
+}
+
+// Keep the input buffer and its selection alive until the worker acknowledges
+// the write. A receipt consumes the old handles even if the next read fails.
+priv fn receive_organization_write(mut app: Editor, reply: PanelState) -> bool needs { Store } {
+    if reply.pending { return true }
+    if reply.organizationChanged.is_empty() {
+        let problem = reply.organizationError.clone()
+        if problem.is_empty() && !reply.rows.is_empty() { problem = reply.rows[0].detail.clone() }
+        organization_input_error(mut app.shell, problem)
+        return true
+    }
+    let id = reply.organizationChanged.clone()
+    let removing = organization_destructive(app.shell.field)
+    let _ = app.shell.orgTree.drafts.remove(id)
+    if removing {
+        app.shell.orgTree.selected = ""
+        app.shell.dock_offsets[panel_code(.Organizations)] = 0
+    } else {
+        app.shell.orgTree.selected = id.clone()
+        app.shell.orgTree.reveal = id.clone()
+    }
+    if !reply.rows.is_empty() { app.shell.message = reply.rows[0].title.clone() }
+    app.shell.orgTree.pending = false
+    dismiss_field(mut app.shell)
+    offer_reread(mut app.shell)
+    let _ = panel_action(mut app, .Idle, 0, "")
+    true
+}
+
+priv fn install_directory(mut app: Editor) {
+    if app.shell.menu.mode == .OrganizationMore { close_pane_menu(mut app.shell) }
+    let target = app.shell.orgTree.reveal.clone()
+    let mutating = !target.is_empty()
+    let ready = false
+    for row in app.shell.organizations {
+        let .Some(node) = row.organization else { continue }
+        if node.kind == .Create { ready = true }
+        if !app.shell.orgTree.initialized && node.kind == .Root && node.role == .Admin {
+            let _ = app.shell.orgTree.expanded.insert(node.id.clone())
+            app.shell.orgTree.initialized = true
+            if !mutating { app.shell.orgTree.selected = node.id.clone() }
+        }
+    }
+    if !ready { return }
+    reconcile_invite_drafts(mut app.shell)
+    app.shell.orgTree.initialized = true
+    if !mutating { return }
+    app.shell.orgTree.reveal = ""
+    let position = directory_position(app.shell, target)
+    if position == .None { return }
+    reveal_organization(mut app.shell, target)
+    directory_focus(mut app, .OrganizationToggle, position)
+}

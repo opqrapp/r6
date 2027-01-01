@@ -1,0 +1,52 @@
+namespace outline
+
+test "a refresh error after creation does not permit a second creation" {
+    let reply = OrganizationResult { changed: ACCOUNT_TEAM }
+    let issue = Issue { message: "새로 고칠 수 없습니다." }
+    let .Ok(state) = try std.json.decode<PanelState>(directory_refresh_error(reply, issue)) else { assert false; return }
+    assert state.organizationChanged == ACCOUNT_TEAM && state.organizationError == issue.message
+    assert !state.organizationUncertain
+}
+
+test "wizard keeps unconfirmed writes separate from rejections and stops on lost permission or limits" {
+    let delivery = WizardDelivery { account: "test", organization: ACCOUNT_TEAM, email: "peer@example.invalid", op: .Invite }
+    assert !creation_uncertain(account_http_failure(409, []))
+    for issue in [invalid_account(), Issue { code: -1001, message: "응답 없음" }, account_http_failure(503, [])] {
+        assert creation_uncertain(issue)
+        let .Ok(before) = try delivery_issue(delivery, issue, false) else { assert false; return }
+        let .Ok(after) = try delivery_issue(delivery, issue, true) else { assert false; return }
+        assert before.state == .Waiting && before.stop && after.state == .Unknown && after.stop
+    }
+    for code in [400i64, 409, 429, 507] {
+        let .Ok(rejected) = try delivery_issue(delivery, account_http_failure(code, []), true) else { assert false; return }
+        assert rejected.state == .Missing && rejected.stop == (code == 429 || code == 507)
+        assert rejected.email == delivery.email && !rejected.error.is_empty()
+    }
+    assert (try delivery_issue(delivery, account_authentication(), true)) is .Err(issue) && issue.code == 401
+    let .Ok(lost) = try delivery_issue(delivery, account_http_failure(403, []), true) else { assert false; return }
+    assert lost.state == .Lost && lost.stop
+    for op in [WizardDeliveryOp.Resend, .Query] {
+        delivery.op = op
+        let .Ok(result) = try delivery_issue(delivery, account_http_failure(404, []), false) else { assert false; return }
+        assert result.state == .Unknown && result.stop
+    }
+}
+
+test "wizard mail failures keep the registered invitation ID and never imply membership" {
+    let request = WizardDelivery { account: "test", organization: ACCOUNT_TEAM, email: "peer@example.invalid", op: .Query }
+    let invite = OrganizationInvitation {
+        id: ACCOUNT_DOCUMENT, organizationID: ACCOUNT_TEAM, organizationName: "개발", email: request.email.clone(),
+        inviterEmail: "alice@example.invalid", expiresAt: 100, mailStatus: "failed", replacesShares: false
+    }
+    let delivery = delivered(request, invite)
+    assert delivery.state == .Failed && delivery.id == invite.id && delivery.email == request.email && !delivery.stop
+    let reply = PanelState { delivery: .Some(delivery) }
+    let .Ok(panel) = try std.json.decode<PanelState>(std.json.encode(reply)) else { assert false; return }
+    assert panel.delivery is .Some(result) && result.state == .Failed && result.id == invite.id
+    invite.mailStatus = "sending"
+    assert invitation_state(invite) == .Sending
+    invite.mailStatus = "disabled"
+    assert invitation_state(invite) == .Disabled
+    invite.mailStatus = "sent"
+    assert invitation_state(invite) == .Sent
+}

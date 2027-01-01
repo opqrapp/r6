@@ -204,6 +204,7 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("GET /v1/me", s.me)
 	s.mux.HandleFunc("DELETE /v1/session", s.logout)
 	s.mux.HandleFunc("POST /v1/organizations", s.changeOrganization)
+	s.mux.HandleFunc("PATCH /v1/organizations/{organization}", s.changeOrganization)
 	s.mux.HandleFunc("DELETE /v1/organizations/{organization}", s.changeOrganization)
 	const directory = "/v1/organizations/{organization}/agents"
 	for _, route := range []string{"GET " + directory, "POST " + directory,

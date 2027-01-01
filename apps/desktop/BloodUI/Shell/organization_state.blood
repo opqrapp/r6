@@ -1,0 +1,100 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum OrganizationFilter { All, Admin, Member, Guest }
+
+// Directory actions expire at refresh. Keep view state by organization UUID only.
+priv struct OrganizationTree {
+    wizard: OrganizationWizard = OrganizationWizard {}
+    savedInvites: Map<str, OrganizationWizard> = Map.new<str, OrganizationWizard>()
+    filter: OrganizationFilter = .All
+    expanded: Set<str> = Set.new<str>()
+    selected: str = ""
+    initialized: bool = false
+    drafts: Map<str, str> = Map.new<str, str>()
+    editing: str = ""
+    previous: OrganizationFilter = .All
+    previous_offset: u64 = 0
+    previous_selection: str = ""
+    pending: bool = false
+    error: str = ""
+    reveal: str = ""
+}
+
+priv fn organization_field(op: CommandOp) -> bool {
+    op == .RenameOrganization || op == .DeleteOrganization || op == .LeaveOrganization
+}
+
+priv fn organization_destructive(op: CommandOp) -> bool {
+    op == .DeleteOrganization || op == .LeaveOrganization
+}
+
+priv fn restore_organization_position(mut s: Shell) {
+    s.orgTree.filter = s.orgTree.previous
+    s.orgTree.selected = s.orgTree.previous_selection.clone()
+    s.dock_offsets[panel_code(.Organizations)] = s.orgTree.previous_offset
+}
+
+priv fn suspend_organization_edit(mut s: Shell) {
+    if !organization_field(s.field) || organization_destructive(s.field) { return }
+    let id = s.orgTree.editing.clone()
+    if id.is_empty() { return }
+    if s.query.trim().is_empty() { return }
+    if s.field == .RenameOrganization {
+        for row in s.organizations {
+            if row.organization is .Some(node) && node.kind == .Root && node.id == id && node.name == s.query { return }
+        }
+    }
+    s.orgTree.drafts.insert(move id, s.query.clone())
+}
+
+priv fn forget_organization_edit(mut s: Shell) {
+    if organization_field(s.field) { blur_field(mut s) }
+    s.orgTree.pending = false
+    if s.menu.mode == .OrganizationMore { close_pane_menu(mut s) }
+}
+
+// A row position is valid for a single frame. Check the kind before using it.
+priv fn organization_root(s: Shell, a: CommandArg) -> Option<OrganizationNode> {
+    let .Value(at) = a else { return .None }
+    if at == 0 || at > s.organizations.len() { return .None }
+    let .Some(node) = s.organizations[at - 1].organization else { return .None }
+    if node.kind != .Root || !directory_matches(s.orgTree.filter, node.role) { return .None }
+    .Some(node.clone())
+}
+
+priv fn organization_target(s: Shell, op: CommandOp, a: CommandArg) -> Option<OrganizationNode> {
+    if a == .None { return .None }
+    for row in s.organizations {
+        if row.op != op || row.a != a { continue }
+        let .Some(node) = row.organization else { return .None }
+        if op == .NewOrganization && node.kind == .Create { return .Some(node.clone()) }
+        if node.kind != .Menu || node.id.is_empty() || !directory_matches(s.orgTree.filter, node.role) { return .None }
+        let required = if op == .LeaveOrganization { OrganizationRole.Member } else { OrganizationRole.Admin }
+        if node.role == required { return .Some(node.clone()) }
+    }
+    .None
+}
+
+priv fn directory_toggle(mut s: Shell, a: CommandArg, b: CommandArg) -> bool {
+    let key = ""
+    if a == .None {
+        if b == .OrgInvitations { key = "invitations" }
+        else if b == .OrgTransfers { key = "transfers" }
+        else { return false }
+    } else {
+        let .Some(node) = organization_root(s, a) else { return false }
+        if b != .None && !s.orgTree.expanded.contains(node.id) { return false }
+        if b != .None && node.role != .Admin && node.role != .Member { return false }
+        key = match b {
+            .None => node.id.clone()
+            .OrgMembers => "${node.id}/members"
+            .OrgAgents => "${node.id}/agents"
+            .OrgSpaces => if node.role == .Admin { "${node.id}/spaces" } else { return false }
+            _ => return false
+        }
+        s.orgTree.selected = node.id.clone()
+    }
+    if !s.orgTree.expanded.insert(key.clone()) { let _ = s.orgTree.expanded.remove(key) }
+    true
+}

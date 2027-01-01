@@ -106,6 +106,7 @@ priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, Gl
     }
     if e.op == .MouseDown || e.op == .ContextMenu {
         if input && within(displayed_input(app), e.x, e.y) { return .None }
+        if wizard_open(app.shell) { return .Some(true) }
         let frame = shell_frame(app.shell, app.width, app.height)
         let .Some(r) = frame.side else { return .Some(true) }
         if !view_contains(displayed_popover(app.shell, 40 + mode, r), e.x, e.y) && !composing {

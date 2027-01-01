@@ -60,7 +60,7 @@ priv fn space_edit_op(op: CommandOp) -> bool {
 priv fn space_edit_row(mut result: OrganizationResult, title: str, detail: str, move edit: SpaceEdit) {
     let op = edit.command
     assert space_edit_op(op)
-    let handle = organization_key(mut result, OrganizationAction { kind: "access", edit: .Some(move edit) })
+    let handle = organization_key(mut result, OrganizationAction { kind: .Access, edit: .Some(move edit) })
     result.rows.push(PanelRow { title: title.clone(), detail: detail.clone(), op, a: value_arg(handle) })
 }
 

@@ -8,6 +8,8 @@ priv struct Entry {
 }
 
 priv struct PanelRow {
+    organization: Option<OrganizationNode> = .None
+    directoryMenu: Option<DirectoryMenu> = .None
     confirmation: Option<AccessConfirmation> = .None
     content: PanelContent = PanelContent {}
     comment: Option<DiscussionLabel> = .None
@@ -73,6 +75,7 @@ priv struct Shell {
     dock_offsets: Vec<u64> = [0, 0, 0, 0, 0, 0, 0]
     inbox: Vec<PanelRow> = []
     organizations: Vec<PanelRow> = []
+    orgTree: OrganizationTree = OrganizationTree {}
     tab_hint: Option<Box> = .None
     pane_hint: Option<PaneHint> = .None
     preview: Option<Box> = .None
@@ -197,6 +200,10 @@ priv fn dismiss_field(mut shell: Shell) {
         return
     }
     if shell.field == .Idle { return }
+    if organization_field(shell.field) {
+        shell.orgTree.editing = ""
+        shell.orgTree.error = ""
+    }
     if shell.field == .Search {
         shell.find.selection = shell.cursor
         shell.find.peek = .None

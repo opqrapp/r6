@@ -1,0 +1,68 @@
+namespace outline
+
+priv fn fixture_delivery(mut b: Backend, request: WizardDelivery)
+        -> WizardRecipient needs { WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                                   ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let reply = fixture_panel(mut b, .Organizations, .WizardInvite, .None, std.json.encode(request))?
+    let .Some(result) = reply.delivery else { fail invalid_account() }
+    assert !reply.pending && !reply.switched && reply.organizationChanged.is_empty()
+    assert result.email == request.email && !b.auth.remote.changing
+    result.clone()
+}
+
+// The isolated test server records invitations but has no mail sender.
+priv fn fixture_wizard_deliveries(mut b: Backend, group: AccountOrganization)
+        needs { HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let active = b.active
+    let delivery = WizardDelivery {
+        account: account_badge_key(b.api), organization: group.id.clone(), email: "wizard@example.invalid",
+        message: "함께 작업해요.", op: .Invite
+    }
+    let request = PanelRequest { window: 2, panel: .Organizations, command: .WizardInvite, target: 0,
+                                 text: std.json.encode(delivery), ranges: [] }
+    let doc = b.selected
+    for command in [CommandOp.WizardInvite, .NewOrganization] {
+        request.command = command
+        let data = backend_panel(mut b, doc, std.json.encode(request))?
+        let .Ok(rejected) = try std.json.decode<PanelState>(data) else { fail invalid_account() }
+        assert !rejected.wizardRejected.is_empty() && !rejected.pending && b.auth.remote.job == 0
+    }
+    request.command = .WizardInvite
+    request.window = 1
+    request.target = 1
+    let invalid = backend_panel(mut b, doc, std.json.encode(request))?
+    let .Ok(rejected) = try std.json.decode<PanelState>(invalid) else { fail invalid_account() }
+    assert !rejected.wizardRejected.is_empty() && b.auth.remote.job == 0
+    let wrong = delivery.clone()
+    wrong.account = "another-account"
+    let lost = fixture_delivery(mut b, wrong)?
+    assert lost.state == .Lost && lost.stop
+    wrong = delivery.clone()
+    wrong.organization = b.profile.personal.clone()
+    assert fixture_delivery(mut b, wrong)?.state == .Lost
+    assert organization_invitations(b.api, group.id)?.is_empty()
+
+    let sent = fixture_delivery(mut b, delivery)?
+    assert sent.state == .Disabled && is_uuid(sent.id)
+    let invitations = organization_invitations(b.api, group.id)?
+    assert invitations.len() == 1 && invitations[0].message == .Some(delivery.message.clone())
+    assert invitations[0].id == sent.id && organization_members(b.api, group.id)?.len() == 1
+    assert fixture_delivery(mut b, delivery)?.id == sent.id
+
+    delivery.op = .Query
+    let fetched = fixture_delivery(mut b, delivery)?
+    assert fetched.id == sent.id && fetched.state == .Disabled
+    delivery.op = .Resend
+    delivery.id = sent.id.clone()
+    // A stale retry cannot replace a non-failed invitation.
+    assert fixture_delivery(mut b, delivery)?.id == sent.id
+    assert organization_invitations(b.api, group.id)? == invitations
+    revoke_invitation(b.api, invitations[0])?
+    delivery.op = .Query
+    assert fixture_delivery(mut b, delivery)?.state == .Unknown
+    delivery.id = ""
+    delivery.email = b.profile.email.clone()
+    assert fixture_delivery(mut b, delivery)?.state == .Joined
+    assert organization_invitations(b.api, group.id)?.is_empty() && b.active == active
+}
