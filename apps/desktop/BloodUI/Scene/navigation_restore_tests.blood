@@ -1,0 +1,244 @@
+namespace outline
+
+test "history restores a reversed selection by row and rejects changed text of the same length" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["앞", "첫😀끝"], 2)
+        let input = app.docs[1].input.clone()
+        app.docs[1].input.saved.selection = Selection { span: Span { start: 3, len: 2 }, anchor: 5 }
+        let loc = navigation_location(app)
+        assert loc.row == 2 && loc.column == 1 && loc.end_column == 3
+        input.saved.tree.rows[0].text = "먼저 쓴 글"
+        refresh_folds(mut input, 0)
+        navigation_projection(mut input, loc)
+        let start = input.base.lines[1].start + 1
+        assert input.saved.selection.span == Span { start, len: 2 } && input.saved.selection.anchor == start + 2
+        input.saved.tree.rows[1].text = "첫대체끝"
+        refresh_folds(mut input, 0)
+        navigation_projection(mut input, loc)
+        assert input.saved.selection.span == caret_at(start)
+        input.saved.tree.rows[1].text = "😀"
+        refresh_folds(mut input, 0)
+        navigation_projection(mut input, loc)
+        assert input.saved.selection.span == caret_at(start - 1)
+    }
+}
+
+test "a history jump in one tab restores branch focus without rolling back the document" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["첫 줄"], 0)
+        app.docs[1].input = location_example()
+        assert move_input(mut app.docs[1].input, 4, .MoveCaret)
+        assert focus_selection(mut app.docs[1].input, .FocusBranch)
+        reflow(mut app)
+        let .Some(visit) = navigation_snapshot(app) else { assert false; return }
+        assert visit.location.focus == 2
+        assert focus_selection(mut app.docs[1].input, .FocusHome)
+        assert toggle_fold(mut app.docs[1].input, 1)
+        reflow(mut app)
+        assert restore_navigation(mut app, visit)
+        assert app.active == 1 && app.docs[1].input.saved.focus == 2
+        assert app.docs[1].input.base.text == "나\n다" && app.docs[1].input.focus_trail == [0]
+        assert app.docs[1].input.prior.is_empty() && app.docs[1].input.version == 0
+    }
+}
+
+test "a replaced preview is restored in its pane without replacing a pinned document" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for pin in [false, true] {
+            let app = undo_editor(["원본"], 1)
+            let .Some(visit) = navigation_snapshot(app) else { assert false; return }
+            app.docs.push(Buffer { id: 3, input: ready_input("참고") })
+            app.shell.panes[0].preview = visit.tab
+            assert replace_preview(mut app.shell, visit.tab, 3)
+            let other = current_tab(app.shell)
+            if pin { pin_preview(mut app.shell, other) }
+            reflow(mut app)
+            assert !restore_navigation(mut app, visit)
+            visit.replaced = true
+            expect_store(.RetainOpen, 0, .None, if pin { "[3,2]" } else { "[2]" })
+            assert restore_navigation(mut app, visit)
+            assert StoreScript.finish() == 0
+            assert app.shell.catalog.selected == 2 && app.shell.active == visit.pane
+            assert app.shell.panes[0].preview == current_tab(app.shell)
+            assert tab_location(app.shell, other).is_some() == pin
+            assert app.docs[app.active].input.saved.selection.span == caret_at(1)
+        }
+    }
+}
+
+test "IME, save refusal and failed preview loading keep the source draft and selection" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["회의록"], 2)
+        let .Some(visit) = navigation_snapshot(app) else { assert false; return }
+        let source = visit.tab
+        visit.document = 3
+        visit.tab = 99
+        visit.replaced = true
+        assert shell_command(mut app.shell, .Rename, .Value(2), .None)
+        app.shell.query = "2분기 계획"
+        app.docs[0].input = field_input("2분기 계획")
+        app.docs[0].input.saved.selection = Selection { span: Span { start: 1, len: 2 } }
+        reflow(mut app)
+        assert app.active == 0 && navigation_location(app).column == 2
+        let before = app.docs[0].input.saved.selection
+        assert mark_input(mut app.docs[0].input, "ㅎ", caret_at(1), caret_at(u64.MAX))
+        assert !restore_navigation(mut app, visit) && app.docs[0].input.mark.is_some()
+        assert history_step(mut app.docs[0].input, false)
+        app.docs[1].input.version = 1
+        app.writable = false
+        assert !restore_navigation(mut app, visit) && pending(app.docs[1])
+        assert app.shell.field == .Rename && app.docs[0].input.saved.selection == before
+        app.docs[1].saved = 1
+        app.writable = true
+        expect_store(.OpenDocument, 3, .AllowSection, "")
+        assert !restore_navigation(mut app, visit)
+        assert app.shell.field == .Rename && app.shell.query == "2분기 계획" && app.active == 0
+        assert app.docs[0].input.saved.selection == before && current_tab(app.shell) == source
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a rejected destination catalog rebinds the original workspace before returning" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = organization_app()
+        app.docs.push(Buffer { id: 2, input: ready_input("원래 위치") })
+        reflow(mut app)
+        let .Some(visit) = navigation_snapshot(app) else { assert false; return }
+        let source = visit.tab
+        visit.document = 31
+        visit.tab = 99
+        visit.space = 14
+        visit.replaced = true
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.BindWindow, 8, .Value(14), "31")
+        reply_store("1")
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"다른 조직","selected":31,"entries":[{"id":31,"parent":0,"kind":1,"name":"일정"}],"activeSpace":14,"activeOrganization":9}"#)
+        expect_store(.BindWindow, 8, .Value(11), "2")
+        reply_store("1")
+        assert !restore_navigation(mut app, visit)
+        assert current_tab(app.shell) == source && app.shell.catalog.activeSpace == 11
+        assert app.shell.catalog.activeOrganization == 8 && app.writable && !app.unbound
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "history restores the reading position when the caret is offscreen" {
+    provide { Store, GlyphMeasure } {
+        let app = org_view_scrolled()
+        let .Some(visit) = navigation_snapshot(app) else { assert false; return }
+        assert visit.location.top != 0 && visit.location.scroll > 0.0
+        set_scroll(mut app, 0.0)
+        assert restore_navigation(mut app, visit)
+        assert app.scroll == visit.location.scroll && app.docs[app.active].input.saved.selection.span == caret_at(0)
+    }
+}
+
+test "history leaves comment prompts intact in both source and destination windows" {
+    provide { Store, GlyphMeasure } {
+        let app = navigation_fixture()
+        navigation_departure(mut app)
+        let first = current_tab(app.shell)
+        let other = create_window(mut app)
+        let tab = app.shell.next_id
+        app.shell.next_id += 1
+        assert receive_tab(mut app.windows[0].shell, Tab { id: tab, document: 2 }, 1, 0)
+        assert show_window(mut app, other)
+        navigation_arrival(mut app, first, true)
+        app.shell.sidebar = panel_code(.Comments)
+        start_prompt(mut app.shell, .Reply, 21, "답글 쓰기", "답글 초안")
+        app.docs[0].input = field_input(app.shell.query)
+        reflow(mut app)
+        let before = app.docs[0].input.saved.selection
+        assert !navigation_enabled(app, true) && !navigate_visit(mut app, true, 0)
+        assert app.shell.field == .Reply && app.shell.query == "답글 초안"
+        assert app.docs[0].input.saved.selection == before && app.navigation.trails[0].cursor == 1
+        assert show_window(mut app, 0)
+        assert move_input(mut app.docs[1].input, 0, .MoveCaret)
+        navigation_arrival(mut app, tab, true)
+        // The first stop is still reachable, but the immediately preceding
+        // window owns a draft. Do not skip it or bind it in the background.
+        assert app.navigation.trails[0].cursor == 2 && !navigation_enabled(app, true)
+        let first_id = app.navigation.trails[0].visits[0].id
+        assert navigation_destination(app, true, first_id) == .Some(0)
+        assert !navigate_visit(mut app, true, 0) && app.window == 0 && app.window_target == u64.MAX
+        assert app.navigation.trails[0].cursor == 2 && app.windows[0].shell.field == .Reply
+        assert app.windows[0].field.input.saved.selection == before
+        start_prompt(mut app.shell, .AddComment, 1, "댓글 쓰기", "댓글 초안")
+        assert !navigation_ready(app)
+    }
+}
+
+test "workspace creation suspends the original draft only on a successful navigation" {
+    provide { Store, GlyphMeasure } {
+        let app = undo_editor(["기획"], 1)
+        let .Some(visit) = navigation_snapshot(app) else { assert false; return }
+        start_prompt(mut app.shell, .CreateWorkspace, 8, "새 워크스페이스", "초안")
+        app.shell.workspace_form = WorkspaceForm { document: 2, space: 11, organization: 8, pending: true }
+        app.docs[0].input = field_input(app.shell.query)
+        assert !restore_navigation(mut app, visit) && app.shell.field == .CreateWorkspace
+        app.shell.workspace_form.pending = false
+        assert restore_navigation(mut app, visit) && app.shell.field == .Idle
+        assert app.shell.workspace_form.draft == "초안" && app.shell.workspace_form.owner == 8
+        assert app.shell.workspace_form.document == 2 && app.shell.workspace_form.space == 11
+    }
+}
+
+test "document navigation retires old panel actions even when the new read waits or fails" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for side in [PanelKind.Comments, .Sharing, .Readers] {
+            let app = undo_editor(["회의록"], 1)
+            let .Some(visit) = navigation_snapshot(app) else { assert false; return }
+            app.docs.push(Buffer { id: 3, input: ready_input("일정") })
+            assert open_tab(mut app.shell, 3, app.shell.active, false)
+            reflow(mut app)
+            app.shell.sidebar = panel_code(side)
+            app.shell.rows = [PanelRow { title: "이전 문서", op: .Reply, a: .Value(22) }]
+            if side == .Sharing {
+                app.panel_pending = true
+                app.panel_document = 3
+                app.requested_panel = .Some(.Sharing)
+            } else {
+                let query = PanelRequest { window: 0, panel: side, command: .Idle, target: 0, text: "", ranges: [] }
+                if side == .Comments {
+                    query.target = 1
+                    query.ranges = [CommentRange { row: 1, start: 1, len: 0 }]
+                }
+                expect_store(.Panel, 2, .None, std.json.encode(query))
+                if side == .Comments { reply_store(r#"{"pending":true}"#) }
+            }
+            assert restore_navigation(mut app, visit) && app.shell.catalog.selected == 2
+            for row in app.shell.rows { assert row.op != .Reply && row.a != .Value(22) }
+            if side == .Sharing { assert app.panel_pending && app.panel_document == 3 }
+            if side == .Comments { assert app.panel_pending && app.panel_document == 2 }
+            assert StoreScript.finish() == 0
+        }
+    }
+}
+
+test "collecting a replaced preview leaves the other split measured and visible" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["원본"], 0)
+        let left = current_tab(app.shell)
+        assert split_pane(mut app.shell, .Right)
+        reflow(mut app)
+        let .Some(visit) = navigation_snapshot(app) else { assert false; return }
+        visit.replaced = true
+        app.shell.panes[1].preview = visit.tab
+        app.docs.push(Buffer { id: 3, input: ready_input("임시 문서") })
+        assert replace_preview(mut app.shell, visit.tab, 3)
+        reflow(mut app)
+        assert app.others.len() == 1 && app.others[0].tab == left
+        expect_store(.RetainOpen, 0, .None, "[2]")
+        assert restore_navigation(mut app, visit)
+        assert buffer_index(app, 3).is_none() && app.shell.active == visit.pane
+        assert app.others.len() == 1 && app.others[0].tab == left && !app.others[0].layout.lines.is_empty()
+        assert app.docs[app.others[0].index].id == 2 && app.docs[app.active].id == 2
+        assert StoreScript.finish() == 0
+    }
+}
