@@ -1,0 +1,49 @@
+namespace outline
+
+test "organization directory orders empty memberships and guest shares by name with personal first" {
+    let profile = account_test_profile()
+    profile.personal = PANEL_PERSONAL
+    profile.organizations.push(AccountOrganization { id: ACCOUNT_DOCUMENT, role: "guest", name: "가족" })
+    profile.organizations.push(AccountOrganization { id: ACCOUNT_SPACE, role: "member", name: "개발" })
+    profile.organizations.push(AccountOrganization { id: PANEL_PERSONAL, role: "admin", name: "개인" })
+    let groups = directory_groups(profile)
+    assert groups.len() == 4 && groups[0].id == PANEL_PERSONAL && groups[1].id == ACCOUNT_DOCUMENT
+    let personal = directory_root(profile, groups[0])
+    let guest = directory_root(profile, groups[1])
+    let admin = directory_root(profile, groups[2])
+    let member = directory_root(profile, groups[3])
+    assert personal.role == .Personal && guest.role == .Guest
+    assert admin.role == .Admin && member.role == .Member && admin.name == member.name
+    assert admin.id == ACCOUNT_TEAM && member.id == ACCOUNT_SPACE && admin.suffix != member.suffix
+    let result = OrganizationResult {}
+    directory_menu_rows(mut result, personal, groups[0])
+    directory_menu_rows(mut result, guest, groups[1])
+    assert result.rows.is_empty() && result.actions.is_empty()
+    directory_menu_rows(mut result, admin, groups[2])
+    directory_menu_rows(mut result, member, groups[3])
+    assert result.actions.len() == 3 && result.rows.len() == 3
+    let .Ok(wire) = try std.json.decode<OrganizationResult>(std.json.encode(result)) else { assert false; return }
+    assert wire.rows[0].op == .RenameOrganization && wire.rows[1].op == .DeleteOrganization
+    assert wire.rows[2].op == .LeaveOrganization && wire.rows[1].a != wire.rows[2].a
+    assert wire.rows[0].organization is .Some(node) && node.kind == .Menu && node.id == admin.id
+    assert wire.rows[2].organization is .Some(peer) && peer.id == member.id && peer.role == .Member
+    assert wire.actions[0].kind == .Rename && wire.actions[0].group == .Some(groups[2].clone())
+}
+
+test "unavailable directory branches are retryable but expired sessions fail the entire read" {
+    let result = OrganizationResult {}
+    let root = OrganizationNode { role: .Admin, id: ACCOUNT_TEAM, name: "개발" }
+    directory_row(mut result, root, .Root, PanelRow { title: "개발" })
+    directory_row(mut result, root, .Members, PanelRow { title: "멤버" })
+    let issue = Issue { code: 503, message: "일시 오류" }
+    assert (try directory_failure(mut result, root, .Member, issue)) is .Ok(_)
+    assert result.rows.len() == 3 && result.rows[2].op == .Refresh && result.rows[2].detail == issue.message
+    assert result.rows[2].organization is .Some(node) && node.kind == .Member && node.id == ACCOUNT_TEAM
+    assert (try directory_failure(mut result, root, .Agent, account_authentication())) is .Err(_)
+    assert result.rows.len() == 3
+}
+
+test "organization workspace lists accept older servers without a deletion hint" {
+    let .Ok(list) = try std.json.decode<OrganizationSpaces>(r#"{"spaces":[]}"#) else { assert false; return }
+    assert list.spaces.is_empty() && !list.hasManagedSpaces
+}

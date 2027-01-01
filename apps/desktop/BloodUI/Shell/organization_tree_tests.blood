@@ -1,0 +1,132 @@
+namespace outline
+
+priv fn directory_frame_fixture(managed: bool = false) -> Shell {
+    let s = shell_fixture()
+    let data = OrganizationResult {}
+    let personal = OrganizationNode { id: "personal", name: "개인" }
+    let admin = OrganizationNode { id: "4c81e2", name: "여백", role: .Admin, suffix: "4c81e2", managedSpaces: managed }
+    let member = OrganizationNode { id: "8d23bc", name: "여백", role: .Member, suffix: "8d23bc" }
+    let guest = OrganizationNode { id: "guest", name: "바다", role: .Guest }
+    directory_row(mut data, OrganizationNode {}, .Create, PanelRow { title: "새 조직", op: .NewOrganization, a: .Value(7) })
+    directory_row(mut data, personal, .Root, PanelRow { title: "개인", detail: "개인" })
+    directory_row(mut data, admin, .Root, PanelRow { title: "여백 · 4c81e2", detail: "관리자" }, 2)
+    directory_row(mut data, admin, .Menu, PanelRow { title: "이름 변경", op: .RenameOrganization, a: .Value(41) })
+    directory_row(mut data, admin, .Menu, PanelRow { title: "조직 삭제…", op: .DeleteOrganization, a: .Value(43) })
+    directory_row(mut data, admin, .Members, PanelRow { title: "멤버" }, 2)
+    directory_row(mut data, admin, .Member, PanelRow { title: "멤버 초대…", op: .InviteEmail, a: .Value(75) })
+    directory_row(mut data, admin, .Agents, PanelRow { title: "에이전트" })
+    directory_row(mut data, admin, .Agent, PanelRow { title: "＋ 에이전트 추가", op: .AddAgent, a: .Value(77) })
+    directory_row(mut data, admin, .Spaces, PanelRow { title: "연결된 공간" })
+    directory_row(mut data, member, .Root, PanelRow { title: "여백 · 8d23bc", detail: "멤버" })
+    directory_row(mut data, member, .Menu, PanelRow { title: "조직 나가기…", op: .LeaveOrganization, a: .Value(82) })
+    directory_row(mut data, guest, .Root, PanelRow { title: "바다", detail: "게스트" })
+    directory_row(mut data, OrganizationNode {}, .Invitations, PanelRow { title: "받은 초대" }, 1)
+    s.organizations = move data.rows
+    s
+}
+
+priv fn directory_frame(s: Shell, width: f64 = 240.0, height: f64 = 540.0) -> ShellFrame {
+    let f = control_frame(s)
+    draw_sidebar(mut f, s, area(0.0, 0.0, width, height), sidebar_tool(.Organizations))
+    f
+}
+
+test "organization tree separates duplicate names and keeps the original root and menu targets across filters" {
+    let s = directory_frame_fixture()
+    let f = directory_frame(s, 170.0)
+    assert frame_draws(f, "4c81e2") && frame_draws(f, "8d23bc") && frame_draws(f, "받은 초대")
+    assert !frame_hits(f, .RenameOrganization) && !frame_hits(f, .InviteEmail)
+    let more = 0u64
+    for hit in f.hits {
+        if hit.op == .OrganizationMore {
+            assert hit.a == .Value(3) || hit.a == .Value(11)
+            more += 1
+        }
+    }
+    assert more == 2
+    s.orgTree.filter = .Member
+    let filtered = directory_frame(s)
+    assert !frame_draws(filtered, "4c81e2") && !frame_draws(filtered, "받은 초대")
+    assert frame_draws(filtered, "8d23bc") && !frame_hits(filtered, .DeleteOrganization)
+    assert tree_row(filtered, .OrganizationMore, 11).w == 24.0
+    let options = directory_menu_items(s, .Value(11))
+    assert options.len() == 1 && options[0].op == .LeaveOrganization && options[0].a == .Value(82)
+    s.orgTree.filter = .Guest
+    assert !frame_hits(directory_frame(s), .OrganizationMore)
+}
+
+test "organization disclosures retain measured member and agent actions without inserting menu actions" {
+    provide { GlyphMeasure } {
+        let s = directory_frame_fixture()
+        assert directory_toggle(mut s, .Value(3), .None)
+        assert directory_toggle(mut s, .Value(3), .OrgMembers)
+        assert directory_toggle(mut s, .Value(3), .OrgAgents)
+        for i in 0..s.organizations.len() { measure_panel_row(mut s.organizations[i], 208.0, .Some(.Organizations)) }
+        let f = directory_frame(s)
+        assert tree_row(f, .InviteEmail, 75).h == 32.0 && tree_row(f, .AddAgent, 77).h == 32.0
+        assert frame_draws(f, "연결된 공간") && frame_draws(f, "에이전트 추가")
+        reveal_organization(mut s, "4c81e2")
+        let compact = directory_frame(s, 240.0, 168.0)
+        assert compact.panel_limits[sidebar_tool(.Organizations)] > 1
+        assert !frame_hits(compact, .RenameOrganization) && !frame_hits(compact, .DeleteOrganization)
+    }
+}
+
+test "organization editor stays in its own row and deletion requires a separate enabled confirmation" {
+    let s = directory_frame_fixture()
+    s.orgTree.drafts.insert("4c81e2", "제목 초안")
+    assert tree_row(directory_frame(s), .OrganizationResume, 3).h == 32.0
+    s.orgTree.editing = "4c81e2"
+    s.field = .DeleteOrganization
+    s.target = 43
+    s.query = "여"
+    let partial = directory_frame(s)
+    assert partial.field.is_some() && frame_draws(partial, "조직 삭제 · 4c81e2")
+    assert !frame_hits(partial, .Submit) && !frame_hits(partial, .OrganizationConfirm)
+    s.query = "여백"
+    let ready = directory_frame(s)
+    assert tree_row(ready, .OrganizationConfirm, 43).w > 0.0
+    s.orgTree.pending = true
+    assert !frame_hits(directory_frame(s), .OrganizationConfirm)
+}
+
+test "a minimum height organization pane can scroll from the impact to the inline confirmation and back" {
+    let s = directory_frame_fixture()
+    let mode = sidebar_tool(.Organizations)
+    s.orgTree.editing = "4c81e2"
+    s.field = .DeleteOrganization
+    s.target = 43
+    s.query = "여백"
+    reveal_organization(mut s, "4c81e2")
+    let first = directory_frame(s, 180.0, 150.0)
+    assert frame_draws(first, "조직 삭제 · 4c81e2") && first.field.is_none()
+    let reachable = false
+    for _ in 0..first.panel_limits[mode] {
+        assert scroll_tool_range(mut s, mode, first.panel_limits[mode], true, 1)
+        let next = directory_frame(s, 180.0, 150.0)
+        if next.field is .Some(field) {
+            assert field.y >= 72.0 && field.y + field.h <= 150.0
+            assert frame_hits(next, .OrganizationConfirm) && frame_hits(next, .Dismiss)
+            reachable = true
+            break
+        }
+    }
+    assert reachable
+    assert scroll_tool_range(mut s, mode, first.panel_limits[mode], false, u64.MAX)
+    assert frame_draws(directory_frame(s, 180.0, 150.0), "4c81e2")
+}
+
+test "managed spaces replace organization deletion with a dismissible warning even when the name matches" {
+    let s = directory_frame_fixture(true)
+    s.orgTree.editing = "4c81e2"
+    s.field = .DeleteOrganization
+    s.target = 43
+    s.query = "여백"
+    let frame = directory_frame(s, 180.0)
+    assert frame.field.is_none() && !frame_hits(frame, .OrganizationConfirm) && !frame_hits(frame, .Submit)
+    assert frame_draws(frame, "삭제할 수 없음 · 4c81e2") && frame_draws(frame, "미게시 공간도 포함됩니다.")
+    assert frame_draws(frame, "공간 관리를 이관하거나") && frame_draws(frame, "휴지통으로 옮겨 주세요.")
+    assert frame_hits(frame, .Dismiss) && frame_draws(frame, "닫기")
+    s.field = .RenameOrganization
+    assert directory_frame(s).field.is_some()
+}
