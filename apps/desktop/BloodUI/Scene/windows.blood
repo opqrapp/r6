@@ -251,6 +251,7 @@ priv fn stop_window_read(mut app: Editor) -> bool needs { Store } {
         let (ok, data) = request(.CloseOrganizationRead, 0, .Panel(panel), "")
         if ok && data == "1" {
             app.panel_pending = false
+            app.panel_space_share = 0
             app.web_request = .None
             app.panel_owner = 0
             assert !app.panel_pending && app.panel_owner == 0

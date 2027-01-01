@@ -296,6 +296,8 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         app.login_focus = FocusScope {}
         app.switching = false
         app.panel_pending = false
+        app.panel_space_share = 0
+        close_space_share(mut app.shell)
         app.web_request = .None
         // Bind the window that was live during the lock before reading its catalog again.
         let scoped = app.shell.catalog.activeOrganization != 0 || catalog_unchosen(app.shell.catalog)

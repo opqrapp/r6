@@ -362,6 +362,7 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGChangeMemberRole = 785,
     HGReviewRemoval = 786,
     HGReviewBlock = 787,
+    HGShareSpace = 788,
     HGBodyThumb = 980,
     HGSheetThumb = 981,
     HGPreviewThumb = 982,

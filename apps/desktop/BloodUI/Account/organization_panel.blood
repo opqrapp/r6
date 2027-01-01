@@ -9,6 +9,7 @@ priv struct OrganizationSession {
     org: str = ""
     document: u64 = 0
     panel: Option<PanelKind> = .None
+    sharing: Option<WorkspaceShareTarget> = .None
     item: Option<WorkspaceEntry> = .None
     publication: str = ""
     target: Option<PublicationTarget> = .None
@@ -55,13 +56,22 @@ priv fn organization_current(b: Backend, space: Workspace, doc: u64, panel: Pane
         if withdrawing { previous.item.revision = current.item.revision }
         return previous == current
     }
+    if state.sharing is .Some(destination) { return destination == workspace_share_target(b, space) }
     if state.item is .Some(entry) { return entry == organization_item(b, space, doc)? }
     true
 }
 
 // The organization list (panel 4) belongs to the account. It also serves a window
 // without a workspace: an empty organization, or none chosen yet (org "" then).
-priv fn organization_space_for(b: Backend, panel: PanelKind) -> Workspace fails { Issue } {
+priv fn organization_space_for(b: Backend, panel: PanelKind, sharing: u64 = 0)
+        -> Workspace needs { Defaults, Disk } fails { Issue } {
+    if sharing != 0 {
+        if panel != .Sharing { fail invalid_account() }
+        let space = b.spaces[space_index(b, sharing)?]
+        if !shareable_workspace(b, space) || managed_organization(b.profile, space.org).is_none() { fail lost_org_issue() }
+        require_workspace_sync(b, space)?
+        return space.clone()
+    }
     let vacant = b.active == 0 && b.phase == "ready" && (!b.organization.is_empty() || org_unselected(b))
     if panel == .Organizations && vacant {
         return Workspace { id: "", name: "", root: "", db: 0, org: b.organization.clone(), writable: false, organize: false }
@@ -70,10 +80,10 @@ priv fn organization_space_for(b: Backend, panel: PanelKind) -> Workspace fails 
 }
 
 priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
-        -> str needs { SQLite, Workers, Disk } fails { Issue } {
+        -> str needs { SQLite, Workers, Disk, Defaults } fails { Issue } {
     if b.auth.remote.changing { fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." } }
     let panel = query.panel
-    let space = organization_space_for(b, panel)?
+    let space = organization_space_for(b, panel, query.sharingSpace)?
     if b.offline || b.api.user.is_empty() || b.api.user != b.profile.user { fail account_authentication() }
     if panel != .Organizations && panel != .Sharing && panel != .Publishing { fail invalid_account() }
     let command = query.command
@@ -81,10 +91,14 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
     let task = OrganizationTask {
         query: query.clone(), api: b.api.clone(), document, workspace: space.remote.clone(), org: space.org.clone(),
         space_name: space.name.clone(), primary: space.default_space,
-        organize: space.organize && managed_organization(b.profile, space.org).is_some() && !b.paused
+        organize: space.organize && managed_organization(b.profile, space.org).is_some() &&
+                  (query.sharingSpace != 0 || !b.paused)
     }
     let target: Option<PublicationTarget> = .None
-    if panel == .Sharing {
+    let sharing: Option<WorkspaceShareTarget> = .None
+    if query.sharingSpace != 0 {
+        sharing = .Some(workspace_share_target(b, space))
+    } else if panel == .Sharing {
         let binding = db_binding(space.db)?
         let synced = binding is .Some(bound) && bound.account is .Some(owner) && !owner.local_only &&
                      owner.user == b.api.user && owner.document.is_empty() && bound.workspace == space.remote &&
@@ -116,8 +130,14 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
     }
     if task.query.command == .Idle { organization_cancel(mut b) }
     else {
+        if sharing != b.auth.remote.sharing || (sharing.is_some() && query.window != b.auth.remote.window) {
+            fail stale_share_target()
+        }
         if panel == .Publishing && query.window != b.auth.remote.window { fail publication_conflict() }
-        if !organization_current(b, space, document, panel, target, withdrawing)? { fail publication_conflict() }
+        if !organization_current(b, space, document, panel, target, withdrawing)? {
+            if sharing.is_some() { fail stale_share_target() }
+            fail publication_conflict()
+        }
         task.action = b.auth.remote.actions.lookup(query.target)
         task.publication = b.auth.remote.publication.clone()
         if b.auth.remote.job != 0 { worker_cancel(b.auth.remote.job) }
@@ -127,7 +147,7 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
     worker_submit(key, 6, std.json.encode(task))?
     b.auth.remote = OrganizationSession {
         job: key, changing: task.query.command != .Idle, access: b.access_revision, space: b.active, org: org_bound(b),
-        document, panel: .Some(panel), item: task.item.clone(), window: query.window, target, withdrawing
+        document, panel: .Some(panel), item: task.item.clone(), window: query.window, target, withdrawing, sharing
     }
     remote_rows([PanelRow { title: "불러오는 중…" }], true)
 }
@@ -239,9 +259,13 @@ priv fn organization_poll(mut b: Backend, document: u64, panel: PanelKind)
     let .Some(payload) = worker_collect(b.auth.remote.job, false)? else { return "" }
     b.auth.remote.job = 0
     b.auth.remote.changing = false
-    let space = organization_space_for(b, panel)?
+    let sharing = if b.auth.remote.sharing is .Some(destination) { destination.key } else { 0u64 }
+    let space = organization_space_for(b, panel, sharing)?
     let target: Option<PublicationTarget> = if panel == .Publishing { .Some(publication_target(b, space, doc)?) } else { .None }
-    if !organization_current(b, space, doc, panel, target, b.auth.remote.withdrawing)? { fail publication_conflict() }
+    if !organization_current(b, space, doc, panel, target, b.auth.remote.withdrawing)? {
+        if sharing != 0 { fail stale_share_target() }
+        fail publication_conflict()
+    }
     let .Ok(reply) = try std.json.decode<OrganizationResult>(payload) else { fail invalid_account() }
     organization_accept(mut b, space, move reply)?
 }

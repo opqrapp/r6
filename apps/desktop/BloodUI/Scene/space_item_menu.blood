@@ -21,6 +21,7 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
     } else if h.op == .PreviewDocument || h.op == .PreviewFile {
         items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: h.op, a: value_arg(id), b: value_arg(space) })
     } else if h.op != .PreviewCollection { return items }
+    if root { append_space_share(mut items, s, space) }
     if !can_organize_space(s, space) { return items }
     if root {
         items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: .SpaceNewCollection, b: value_arg(space) })
@@ -44,10 +45,13 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
 priv fn space_menu_at(mut app: Editor, h: Hit) -> bool {
     if h.op == .SpaceGroup || h.op == .RetrySpace { return false }
     if h.op == .SpaceHeader && arg_value(h.a) == app.shell.catalog.activeSpace {
-        if !app.shell.catalog.spaces.is_empty() && !can_organize_space(app.shell, arg_value(h.a)) { return false }
+        let space = arg_value(h.a)
+        let organize = app.shell.catalog.spaces.is_empty() || can_organize_space(app.shell, space)
+        let rows = if organize { explorer_menu(app.shell, 0) } else { [] }
+        append_space_share(mut rows, app.shell, space)
+        if organize { append_archive_item(mut rows, app.shell, space, 0) }
+        if rows.is_empty() { return false }
         remember_archive_origin(mut app)
-        let rows = explorer_menu(app.shell, 0)
-        append_archive_item(mut rows, app.shell, arg_value(h.a), 0)
         blur_field(mut app.shell)
         select_space_header(mut app.shell, .SpaceHeader, arg_value(h.a))
         return present_sidebar_menu(mut app, rows)
@@ -76,6 +80,7 @@ priv fn valid_space_action(op: CommandOp, id: u64, kind: u64) -> bool {
 }
 
 priv fn request_space_action(mut app: Editor, op: CommandOp, id: u64, space: u64) -> bool needs { Store } {
+    if op == .ShareSpace { return id == 0 && open_space_share(mut app, space) }
     if app.panel_pending || app.switching || space == app.shell.catalog.activeSpace ||
        !can_organize_space(app.shell, space) { return false }
     let kind = 0u64

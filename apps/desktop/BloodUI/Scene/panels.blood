@@ -21,6 +21,7 @@ priv struct PanelRequest {
     window: u64, panel: PanelKind, command: CommandOp, target: u64, text: str, ranges: Vec<CommentRange>
     @std.Json(omit_empty)
     initialAccess: Vec<RegistrationGrant> = []
+    sharingSpace: u64 = 0
 }
 
 priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
@@ -141,6 +142,10 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
     }
     let requested: Option<PanelKind> = if from_tree || op == .CreateWorkspace { .Some(.Workspace) } else { panel_kind(app.shell.sidebar) }
     let .Some(side) = requested else { return false }
+    if side == .Sharing && op == .Idle && app.shell.catalog.selected == 0 {
+        offer_reread(mut app.shell)
+        return true
+    }
     if !prepare_publication_request(mut app, side, op) { return false }
     let review = op == .PasteTransfer || op == .DropTransfer || is_transfer_op(op)
     let creates_space = op == .CreateWorkspace
@@ -254,6 +259,7 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
     let document = app.panel_document
     let (ok, data) = request(.PollPanel, document, .Panel(side), "")
     if ok && data.is_empty() { return false }
+    if app.panel_space_share != 0 { return receive_space_share(mut app, ok, data) }
     if ok { apply_panel_access(mut app, side, data) }
     let moved = document != app.shell.catalog.selected
     if app.switching || (!moved && app.requested_panel == panel_kind(app.shell.sidebar)) { return update_panel(mut app, ok, data) }
@@ -276,7 +282,11 @@ priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
 // Rows and action keys of another document, panel or window never show here.
 // The row reads this panel again (op 146) once the pending request answered.
 priv fn offer_reread(mut s: Shell) {
-    s.rows = [PanelRow { title: "다시 읽기", op: .Refresh }]
+    if panel_kind(s.sidebar) == .Some(.Sharing) && s.catalog.selected == 0 {
+        if can_share_space(s, s.catalog.activeSpace) {
+            s.rows = [PanelRow { title: "공유하기…", op: .WorkspaceAccess }]
+        } else { s.rows = [PanelRow { title: "공유할 문서를 선택하세요." }] }
+    } else { s.rows = [PanelRow { title: "다시 읽기", op: .Refresh }] }
     s.offset = 0
     cache_tools(mut s)
     assert s.sidebar != 4 || (s.organizations.len() == 1 && s.organizations[0].op == .Refresh)

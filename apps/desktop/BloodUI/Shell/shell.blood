@@ -106,6 +106,7 @@ priv struct Shell {
     query: str = ""
     prompt: str = ""
     access_confirmation: Option<AccessConfirmation> = .None
+    space_share: Option<SpaceSharePopover> = .None
     message: str = ""
     name_error: str = ""
     rename: Option<DocumentRename> = .None

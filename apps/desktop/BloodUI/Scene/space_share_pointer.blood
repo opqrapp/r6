@@ -1,0 +1,62 @@
+namespace outline
+
+priv fn scroll_space_share(mut s: Shell, last: u64, dy: f64) {
+    let .Some(sheet) = std.mem.replace(mut s.space_share, .None) else { return }
+    let step = std.f64.clamp(std.f64.abs(dy) / 16.0, 1.0, 30.0)
+    let start = std.f64.min(sheet.offset, last.to_f64())
+    if dy != 0.0 { sheet.offset = std.f64.clamp(start + if dy < 0.0 { step } else { -step }, 0.0, last.to_f64()) }
+    s.space_share = .Some(move sheet)
+    s.held = .None
+    s.controls.active = false
+}
+
+priv fn space_share_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if app.shell.space_share.is_none() { return .None }
+    let input = space_share_input(app.shell.field)
+    if !input && e.op == .Move && (e.arg == .MovePageUp || e.arg == .MovePageDown) {
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let count = std.num.max(frame.parts.len(), 2) - 1
+        let step = count.to_f64() * 16.0
+        scroll_space_share(mut app.shell, frame.panel_limits[0], if e.arg == .MovePageDown { -step } else { step })
+        reflow(mut app)
+        return .Some(true)
+    }
+    if e.op == .Drag {
+        if app.shell.held.is_none() && input { return .None }
+        let _ = track_controls(mut app, e.x, e.y, true)
+        return .Some(true)
+    }
+    if e.op == .MouseUp {
+        let .Some(held) = std.mem.replace(mut app.shell.held, .None) else {
+            if input { return .None }
+            return .Some(true)
+        }
+        let f = shell_frame(app.shell, app.width, app.height)
+        let .Some(p) = button_at(f, e.x, e.y) else { return .Some(true) }
+        if !release_inside(held, p) || app.docs[app.active].input.mark.is_some() { return .Some(true) }
+        return .Some(invoke(mut app, p.op, p.a, p.b, ""))
+    }
+    if e.op != .MouseDown && e.op != .ContextMenu && e.op != .Scroll { return .None }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let .Some(rect) = frame.side else { return .Some(true) }
+    let box = displayed_popover(app.shell, SPACE_SHARE_GROUP, rect)
+    if e.op == .Scroll {
+        if !input && within(box, e.x, e.b.to_f64()) {
+            scroll_space_share(mut app.shell, frame.panel_limits[0], e.y)
+            reflow(mut app)
+        }
+        return .Some(true)
+    }
+    app.shell.held = .None
+    if !within(box, e.x, e.y) {
+        if !app.docs[app.active].input.mark.is_some() {
+            close_space_share(mut app.shell)
+            reflow(mut app)
+        }
+        return .Some(true)
+    }
+    if e.op == .ContextMenu { return .Some(true) }
+    if input && within(displayed_input(app), e.x, e.y) { return .None }
+    app.shell.held = button_at(frame, e.x, e.y)
+    .Some(true)
+}

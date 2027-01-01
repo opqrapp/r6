@@ -159,10 +159,40 @@ priv fn space_changes(current: SpaceSharing, edit: SpaceEdit) -> Vec<SpaceRecipi
     entries
 }
 
+// A space menu targets a library entry, even when the editor is showing
+// another space or the selected workspace has not been downloaded.
+@derive(Eq)
+priv struct WorkspaceShareTarget { key: u64, remote: str, org: str, user: str, server: str }
+
+priv fn workspace_share_target(b: Backend, space: Workspace) -> WorkspaceShareTarget {
+    WorkspaceShareTarget { key: space.key, remote: space.remote.clone(), org: space.org.clone(),
+                           user: b.api.user.clone(), server: b.api.server.clone() }
+}
+
+priv fn stale_share_target() -> Issue {
+    Issue { message: "공유할 공간이 바뀌었습니다. 다시 열어 주세요." }
+}
+
+priv fn shareable_workspace(b: Backend, space: Workspace) -> bool {
+    b.phase == "ready" && !b.offline && !b.api.local && !b.api.user.is_empty() &&
+        b.profile.user == b.api.user && !space.recovery && !space.local_only && space.organize &&
+        space.grant.is_empty() && !space.shared && (space.role.is_empty() || space.role == "owner") &&
+        space.server == b.api.server &&
+        !space.remote.is_empty() && (space.published || !space.root.is_empty()) &&
+        !b.library.denied.contains(space.remote) && !b.library.pending_roles.contains(space.org)
+}
+
 priv fn edit_space_access(key: u64, task: OrganizationTask) -> OrganizationResult needs { Workers, HTTP } fails { Issue } {
     let op = task.query.command
     let profile = account_me(task.api)?
     if managed_organization(profile, task.org).is_none() { fail invalid_account() }
+    if task.query.sharingSpace != 0 && op == .Idle {
+        let live = account_workspace(task.api, task.workspace)?
+        if !live.published { fail Issue { message: "첫 동기화가 끝나면 공유할 수 있습니다." } }
+        if live.org != task.org || live.manage != .Some(true) || live.document.is_some() ||
+           live.name != task.space_name { fail stale_share_target() }
+        require_organization(key)?
+    }
     let current = read_space_sharing(task.api, task.workspace)?
     require_organization(key)?
     if op == .WorkspaceAccess || op == .Idle { return space_access_rows(task, profile, current) }
