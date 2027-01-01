@@ -16,35 +16,36 @@ priv fn find_arrows(mut f: ShellFrame, s: Shell, x: f64, y: f64) {
     find_arrow(mut f, area(x + PANEL_BUTTON_SIZE, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), false, find_neighbor(s, true).is_some())
 }
 
-priv fn search_start(s: Shell, count: u64) -> u64 {
-    let n = s.find.rows.len()
+priv fn search_start(s: Shell, count: u64, n: u64) -> u64 {
     if count == 0 || n <= count { return 0 }
     let start = std.num.min(dock_offset(s, 3), n - count)
     if s.find.manual_scroll { return start }
-    let index = std.num.min(if s.field == .Search { s.cursor } else { s.find.selection }, n - 1)
+    let selection = if s.field == .Search { s.cursor } else { s.find.selection }
+    let index = find_row_position(s.find, std.num.min(selection, s.find.rows.len() - 1))
     if index >= start + count { return index + 1 - count }
     std.num.min(start, index)
 }
 
 priv fn scroll_search(mut s: Shell, count: u64, down: bool, steps: u64) -> bool {
-    if count == 0 || s.find.rows.len() <= count { return false }
-    let start = search_start(s, count)
+    let n = find_display_count(s.find)
+    if count == 0 || n <= count { return false }
+    let start = search_start(s, count, n)
     s.dock_offsets[3] = start
     s.find.manual_scroll = true
-    let limit = s.find.rows.len() - count
+    let limit = n - count
     scroll_tool_range(mut s, 3, limit, down, steps)
 }
 
 priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { GlyphMeasure } {
     if app.docs[0].input.mark.is_some() || e.y == 0.0 { return false }
-    let step = PANEL_ROW_HEIGHT
-    let header = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
+    let step = navigation_height(app.shell.theme.style)
+    let header = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + find_tools_height(app.shell, rect.w)
     let extra = if find_filters(app.shell.find.options).is_empty() { 0.0 } else { FIND_TOOL_HEIGHT }
     let top = rect.y + header + extra + find_notice_height(app.shell.find)
     let bottom = rect.y + rect.h
     if e.b.to_f64() < top || e.b.to_f64() >= bottom { return false }
     let count = std.f64.floor((bottom - top) / step).to_u64()
-    if count == 0 || app.shell.find.rows.len() <= count { return false }
+    if count == 0 || find_display_count(app.shell.find) <= count { return false }
     let down = e.y < 0.0
     let steps = 1u64
     if e.arg == .PreciseScroll {

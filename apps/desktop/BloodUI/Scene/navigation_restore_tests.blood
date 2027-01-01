@@ -238,7 +238,7 @@ test "collecting a replaced preview leaves the other split measured and visible"
         assert restore_navigation(mut app, visit)
         assert buffer_index(app, 3).is_none() && app.shell.active == visit.pane
         assert app.others.len() == 1 && app.others[0].tab == left && !app.others[0].layout.lines.is_empty()
-        assert app.docs[app.others[0].index].id == 2 && app.docs[app.active].id == 2
+        assert app.others[0].document == 2 && app.docs[app.active].id == 2
         assert StoreScript.finish() == 0
     }
 }

@@ -275,7 +275,7 @@ priv fn adopt_organization(mut app: Editor, organization: u64) -> bool needs { S
         app.shell.message = if access.is_empty() { "선택한 조직에 연결하지 못했습니다." } else { move access }
         return false
     }
-    cancel_preview(mut app.shell.find)
+    cancel_search_read(mut app.shell.find)
     if app.shell.find.ticket != 0 || app.shell.find.pending { let _ = request(.CancelSearch, app.window, .Cancel(.Clear), "") }
     if !app.shell.catalog.spaces.is_empty() { let _ = request(.CancelSpacePreview, 0, .Value(app.window), "") }
     let unread = preferences_unread(app)

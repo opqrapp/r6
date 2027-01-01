@@ -203,7 +203,12 @@ priv fn dismiss_field(mut shell: Shell) {
     if shell.field == .Idle { return }
     if shell.field == .Search {
         shell.find.selection = shell.cursor
-        shell.find.peek = .None
+        shell.find.activate_result = false
+        shell.find.queued_move = .None
+        shell.find.target = .None
+        shell.find.current_title = false
+        shell.find.fetching = .None
+        shell.find.requested_slot = 0
         shell.find.previous_page = false
         shell.find.commit = false
     }
@@ -228,6 +233,7 @@ priv fn dismiss_field(mut shell: Shell) {
 }
 
 priv fn show_field(mut shell: Shell, op: CommandOp, id: u64) -> bool {
+    if op == .Search && shell.field == .Search { return true }
     let name = ""
     let document = false
     if op == .Rename {
@@ -256,6 +262,7 @@ priv fn show_field(mut shell: Shell, op: CommandOp, id: u64) -> bool {
         shell.offset = 0
     }
     if op == .Search {
+        remember_find_origin(mut shell)
         let prior = stack_mode(shell, shell.dock.other.icons.contains(3))
         if prior != 3 { shell.find.return_tool = prior }
         focus_tool(mut shell, 3)

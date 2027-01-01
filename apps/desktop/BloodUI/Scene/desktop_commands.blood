@@ -47,7 +47,7 @@ priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandAr
         focus_settings(mut app.shell)
     }
     if op == .Sidebar && app.shell.sidebar == 2 && !has_prompt_bar(app.shell) { let _ = branch_pins(mut app, .ListPins, 0) }
-    if op == .Search || (op == .Sidebar && app.shell.field == .Search) { search_catalog(mut app) }
+    if op == .Search || (op == .Sidebar && app.shell.field == .Search) { focus_search(mut app) }
     if is_binding_change_op(op) {
         preferences(mut app, true)
         app.menu_revision += 1
@@ -113,11 +113,6 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
     if is_space_op(op) { return space_command(mut app, op, arg_value(a), arg_value(b)) }
     if op == .Gallery { return set_effect(mut app, .Gallery, "") }
     if op == .FindExample { return start_example(mut app) }
-    if op == .Search && b == .None && (app.shell.find.options.flags & 1) != 0 {
-        remember_find_position(mut app.shell)
-        app.shell.find.options.flags = app.shell.find.options.flags & 14
-        app.shell.find.options.occurrence = ""
-    }
     if op == .ArchivePreview { return archive_command(mut app, op, arg_value(a), arg_value(b)) }
     if op == .ArchiveCommit { return false }
     if op == .NewWorkspace { return begin_workspace(mut app, 0) }
