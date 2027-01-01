@@ -12,7 +12,7 @@ priv fn cut_for(s: Shell, id: u64) -> Option<PaneSplit> {
 // If a resize leaves no room for every child, temporarily show the focused
 // pane. Keep the complete split tree and the ratios for the next resize.
 priv fn pane_geometry(s: Shell, body: Box) -> Vec<PaneRect> {
-    if s.zoom { return [PaneRect { id: s.active, rect: body }] }
+    if s.zoom { return [PaneRect { id: find_display_pane(s), rect: body }] }
     split_geometry(s, body)
 }
 
@@ -22,7 +22,7 @@ priv fn split_geometry(s: Shell, body: Box) -> Vec<PaneRect> {
 }
 
 priv fn split_frames(s: Shell, body: Box, limits: Map<u64, PaneLimits>) -> Vec<PaneRect> {
-    let single = PaneRect { id: s.active, rect: body }
+    let single = PaneRect { id: find_display_pane(s), rect: body }
     let root = limits.lookup(s.root) ?? PaneLimits {}
     if body.w < root.width || body.h < root.height { return [single] }
     let items: Vec<PaneRect> = [PaneRect { id: s.root, rect: body }]
@@ -85,7 +85,13 @@ priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
 
 priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     let tab_height = if strip.y == 0.0 { 0.0f32 } else { strip.h.to_f32() }
-    let cells = shell_cells(r, true, [.Fixed(tab_height), .Fixed(28.0), .Fill])
+    let search = s.field == .Search && find_display_pane(s) == p.id
+    let loading = search && s.find.fetching.is_some() && s.cursor < s.find.rows.len()
+    let preview = search && s.find.peek.is_some()
+    let context = preview && has_find_context(s)
+    let buttons = split_in_header(strip) && shows_tab_buttons(f, s, p.id)
+    let header_height = if (preview || loading) && !context && !buttons { 0.0f32 } else { 28.0f32 }
+    let cells = shell_cells(r, true, [.Fixed(tab_height), .Fixed(header_height), .Fill])
     let header = cells[1]
     let rect = cells[2]
     if split_in_header(strip) {
@@ -94,9 +100,17 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
         header.x += TAB_ACTION_SPACE
         header.w -= TAB_ACTION_SPACE
     }
-    if s.field == .Search && s.active == p.id {
+    if search {
         if s.find.peek is .Some(peek) {
-            draw_find_tab(mut f, s, p, strip, header, rect, peek)
+            draw_find_tab(mut f, s, p, strip, rect, peek)
+            if context { draw_find_context(mut f, s.find.rows[s.cursor], header) }
+            return
+        }
+        if loading {
+            let row: view PanelRow = s.find.rows[s.cursor]
+            let display = find_tab_display(p, row.excerpt.knownDocument)
+            pane_tabs(mut f, s, display, strip)
+            caption(mut f, rect, "문서를 여는 중…", navigation_size(f.style), BROWSE_NOTE, false, true)
             return
         }
     }

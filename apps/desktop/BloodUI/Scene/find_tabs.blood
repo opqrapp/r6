@@ -1,0 +1,116 @@
+namespace outline
+
+// Explorer previews are replaceable. A permanent tab in another split wins
+// over a preview of that document in the pane where the search began.
+priv fn permanent_find_slot(pane: Pane, document: u64) -> u64 {
+    if document == 0 { return 0 }
+    if pane.document == document && pane.tab != pane.preview { return pane.tab }
+    for tab in pane.tabs {
+        if tab.document == document && tab.id != pane.preview { return tab.id }
+    }
+    0
+}
+
+priv fn permanent_find_tab(s: Shell, document: u64) -> u64 {
+    let found = 0u64
+    for pane in s.panes {
+        let tab = permanent_find_slot(pane, document)
+        if tab == 0 { continue }
+        if pane.id == s.active { return tab }
+        if found == 0 { found = tab }
+    }
+    found
+}
+
+priv fn find_display_pane(s: Shell) -> u64 {
+    if s.field != .Search { return s.active }
+    let document = if s.find.peek is .Some(peek) { peek.document }
+                   else if s.find.fetching.is_some() && s.cursor < s.find.rows.len() { s.find.rows[s.cursor].excerpt.knownDocument }
+                   else { return s.active }
+    let tab = permanent_find_tab(s, document)
+    if tab != 0 && tab_location(s, tab) is .Some((i, _)) { return s.panes[i].id }
+    s.active
+}
+
+// A search request belongs to its source window. Only a verified result may
+// transfer focus, and the destination must bind its own workspace first.
+priv struct FindArrival {
+    window: u64
+    tab: u64
+    result: PanelState
+}
+
+priv fn find_other_window(app: Editor, document: u64) -> Option<(u64, u64)> {
+    if permanent_find_tab(app.shell, document) != 0 { return .None }
+    for i in 0..app.windows.len() {
+        let w: view ParkedWindow = app.windows[i]
+        if w.id == 0 && app.navigation.primary_closed { continue }
+        if !shared_library(app.shell.catalog, w.shell.catalog) { continue }
+        let tab = permanent_find_tab(w.shell, document)
+        if tab != 0 { return .Some((i, tab)) }
+    }
+    .None
+}
+
+priv fn route_find_tab(mut app: Editor, result: PanelState) -> Option<bool> needs { Store } {
+    assert result.jump != 0
+    if find_other_window(app, result.jump) is .Some((i, tab)) {
+        // The service may have switched to the destination while reading the
+        // result. Keep the original window's catalog, workspace and tabs.
+        if result.switched && !bind_window(mut app) { return .Some(false) }
+        if !navigation_field_ready(app.windows[i].shell) || app.windows[i].field.input.mark.is_some() {
+            fail_find_open(mut app, "대상 창에서 입력을 마친 뒤 다시 시도하세요.")
+            return .Some(false)
+        }
+        // Opening the hit rebound this ticket to the destination workspace.
+        // Reissue it at the origin, restoring the selected occurrence by identity.
+        if result.switched {
+            reset_find_space(mut app.shell)
+            refresh_open_search(mut app)
+        }
+        let window = app.windows[i].id
+        app.find_arrival = .Some(FindArrival { window, tab, result: result.clone() })
+        app.window_target = window
+        return .Some(true)
+    }
+    if local_tab(app.shell, result.jump) == 0 && all_tabs(app) >= 128 {
+        if result.switched && !bind_window(mut app) { return .Some(false) }
+        fail_find_open(mut app, "열린 탭을 하나 닫아 주세요.")
+        return .Some(false)
+    }
+    .None
+}
+
+priv fn finish_find_arrival(mut app: Editor, arrival: FindArrival) -> bool needs { Store, GlyphMeasure } {
+    assert arrival.window == app.window
+    let result: view PanelState = arrival.result
+    let id = result.jump
+    if !navigation_ready(app) || permanent_find_tab(app.shell, id) != arrival.tab { return false }
+    if buffer_index(app, id) is .Some(i) && app.docs[i].input.mark.is_some() { return false }
+    let old = current_tab(app.shell)
+    if !select_tab(mut app.shell, arrival.tab) { return false }
+    if !follow_tab_store(mut app) || !tab_access_ready(app.shell) || !load_panel_buffer(mut app, result) {
+        let _ = select_tab(mut app.shell, old)
+        let _ = follow_tab_store(mut app)
+        return false
+    }
+    yield_shortcut_focus(mut app.shell)
+    if app.shell.field == .CreateWorkspace { let _ = cancel_workspace(mut app.shell, true) }
+    else { blur_field(mut app.shell) }
+    release_file_focus(mut app.shell)
+    clear_preview_selection(mut app.shell)
+    app.shell.controls.active = false
+    if !commit_find_tab(mut app, id) { return false }
+    if result.line != 0 && buffer_index(app, id) is .Some(i) {
+        select_find_hit(mut app.docs[i].input, result.line, result.start, 0)
+    }
+    remember_search_marks(mut app, id, result.searchMarks)
+    reflow(mut app)
+    reveal(mut app)
+    if old != arrival.tab { preferences(mut app, true) }
+    if result.thread != 0 {
+        app.shell.sidebar = 7
+        return panel_action(mut app, .OpenThread, result.thread, "")
+    }
+    true
+}

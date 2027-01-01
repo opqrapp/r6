@@ -114,6 +114,7 @@ priv struct Editor {
     permanent_tree_open: bool = false
     opening_preview: bool = false
     keep_explorer_focus: bool = false
+    find_arrival: Option<FindArrival> = .None
     reveal_pending: bool = false
     presence_tick: u64 = 0
     following: Follow = Follow {}
@@ -237,6 +238,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     prepare_shortcut_titles(mut app.shell, frame)
     prepare_palette_labels(mut app.shell, frame)
     prepare_find_rows(mut app.shell.find, frame)
+    prepare_pin_labels(mut app.shell, frame)
     if frame.peek is .Some(r) { layout_preview(mut app.shell, r) }
     let panes = Vec.new<Sheet>()
     let current = 0u64

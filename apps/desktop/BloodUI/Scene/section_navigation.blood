@@ -20,7 +20,33 @@ priv fn navigate_section(mut app: Editor, op: CommandOp, target: u64) -> bool ne
         .WholeDocument => .WholeDocument
         _ => return false
     }
-    let (ok, data) = request(service, id, .None, "")
+    if !replace_section(mut app, id, service, "") { return false }
+    blur_field(mut app.shell)
+    if app.shell.catalog.selected != id && !shell_action(mut app, .OpenDocument, value_arg(id), .None) { return false }
+    app.shell.message = if op == .WholeDocument { "전체 문서를 열었습니다." }
+                        else { "구간 편집 중 · 추가 → 행 및 가지에서 이전·다음 구간으로 이동할 수 있습니다." }
+    true
+}
+
+priv fn load_panel_buffer(mut app: Editor, result: PanelState) -> bool needs { Store } {
+    let id = result.jump
+    let .Some(hit) = result.findSection else { return load_buffer(mut app, id, false) }
+    if app.locked || app.switching || app.dragging || app.writing.is_some() ||
+       app.shell.catalog.heldDocuments.is_some() || other_space(app.shell, id) { return false }
+    let .Some(entry) = entry_index(app.shell.catalog, id) else { return false }
+    if app.shell.catalog.entries[entry].kind != 1 || hit.line != result.line { return false }
+    if buffer_index(app, id) is .Some(i) {
+        let doc: view Buffer = app.docs[i]
+        if !doc.section || doc.save_failed || doc.conflict || pending(doc) || doc.input.mark.is_some() {
+            app.shell.message = "입력을 마치고 저장한 뒤 다시 시도하세요."
+            return false
+        }
+    }
+    replace_section(mut app, id, .WholeDocument, std.json.encode(hit))
+}
+
+priv fn replace_section(mut app: Editor, id: u64, op: StoreOp, value: str) -> bool needs { Store } {
+    let (ok, data) = request(op, id, .None, value)
     if !ok { app.shell.message = move data; return false }
     let .Some(input) = document_input(data) else { return false }
     let buffer = Buffer { id, input, section: op != .WholeDocument, at_first: op == .FirstSection, at_last: op == .LastSection, tokens: document_tokens(id) }
@@ -39,9 +65,5 @@ priv fn navigate_section(mut app: Editor, op: CommandOp, target: u64) -> bool ne
         if app.views[j].document == id { let _ = app.views.try_remove(j) }
     }
     app.others.clear()
-    blur_field(mut app.shell)
-    if app.shell.catalog.selected != id && !shell_action(mut app, .OpenDocument, value_arg(id), .None) { return false }
-    app.shell.message = if op == .WholeDocument { "전체 문서를 열었습니다." }
-                        else { "구간 편집 중 · 추가 → 행 및 가지에서 이전·다음 구간으로 이동할 수 있습니다." }
     true
 }

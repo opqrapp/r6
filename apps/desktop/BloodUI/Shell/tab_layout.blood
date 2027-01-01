@@ -48,7 +48,7 @@ priv fn tab_range(p: Pane, strip: Box) -> TabRange {
 priv fn remember_tab_start(mut s: Shell, strip: Hit) {
     let .Some(i) = pane_index(s, arg_value(strip.a)) else { return }
     if s.panes[i].tabs.is_empty() { return }
-    if s.field == .Search && s.active == s.panes[i].id && s.find.peek.is_some() { return }
+    if s.field == .Search && find_display_pane(s) == s.panes[i].id && s.find.peek.is_some() { return }
     let first = tab_range(s.panes[i], strip.rect).first
     s.panes[i].first_tab = s.panes[i].tabs[first].id
 }
