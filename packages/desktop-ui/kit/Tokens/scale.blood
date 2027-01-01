@@ -11,3 +11,9 @@ pub const RADIUS_MD: f32 = 10.0
 pub const TYPE_CAPTION: f32 = 11.0
 pub const TYPE_BODY: f32 = 13.0
 pub const TYPE_TITLE: f32 = 18.0
+
+pub const SCROLLBAR_TRACK: f64 = 12.0
+pub const SCROLLBAR_INSET: f64 = 3.0
+pub const SCROLLBAR_WIDTH: f64 = 8.0
+const SCROLLBAR_REST: f32 = 4.0
+const SCROLLBAR_MIN_HEIGHT: f64 = 24.0

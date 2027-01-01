@@ -1,0 +1,82 @@
+namespace deskui.scrollbar_tests
+
+test "scrollbar geometry clamps rows and points to the same track" {
+    assert deskui.scrollbar_thumb(100.0, 10.0, 10.0, 0.0).is_none()
+    assert deskui.scrollbar_thumb(100.0, 0.0, 10.0, 0.0).is_none()
+    assert deskui.scrollbar_thumb(24.0, 10.0, 100.0, 0.0).is_none()
+    let assert .Some(top) = deskui.scrollbar_thumb(100.0, 1.0, 200.0, -1.0)
+    let assert .Some(bottom) = deskui.scrollbar_thumb(100.0, 1.0, 200.0, 201.0)
+    assert top.h == 24.0 && top.y == 0.0 && bottom.y + bottom.h == 100.0
+    let assert .Some(mid) = deskui.scrollbar_thumb(100.0, 100.0, 200.0, 50.0)
+    assert mid.y == 25.0 && mid.h == 50.0
+    let grip = mid.press(37.5)
+    assert grip == 0.25 && mid.press(20.0) == 0.0 && mid.press(76.0) == 1.0
+    assert mid.drag_fraction(100.0, 37.5, grip) == 0.5
+    assert top.drag_fraction(100.0, 44.0, grip) == 0.5
+    assert top.drag_fraction(100.0, -1.0, grip) == 0.0
+    assert top.drag_fraction(100.0, 120.0, grip) == 1.0
+    assert top.drag_fraction(24.0, 22.0, grip) == 0.0
+}
+
+@derive(Copy)
+priv struct State {
+    state: deskui.ScrollbarState = .Hidden
+    theme: deskui.Theme = .Figma { dark: false }
+}
+
+priv fn draw(s: State, mut v: ui.View<u64>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.col("slot", ui.Box.fixed(8.0, 30.0)) { mut v =>
+            deskui.scrollbar(mut v, "bar", s.state, s.theme)
+        }
+    }
+}
+
+priv fn sample(mut w: ui.Scene<u64>, s: State, now: u64) -> (ui.Rect, f32) needs { std.test.Asserts } {
+    let sh = ui.FakeShell {}
+    w.now_ns = now
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let id = ui.key("window").child("slot").child("bar").child("thumb")
+    let assert .Some(i) = w.slab.shown.find(id)
+    let assert .Some(fill) = w.slab.shown.style[i].bg
+    let r = w.slab.shown.presented[i]
+    assert r.x + r.w == 8.0 && r.h == 30.0
+    assert w.a11y.node(id).is_none()
+    (r, fill.a)
+}
+
+test "scrollbar fades and reverses width without shifting its outer edge" {
+    let w = ui.Scene.open<u64>(32, 160.0, 100.0)
+    let idle = State {}
+    let shown = State { state: .Visible }
+    let hot = State { state: .Expanded }
+    let (start, zero) = sample(mut w, idle, 1_000_000_000)
+    assert start.w == 4.0 && zero == 0.0
+    let _ = sample(mut w, shown, 1_010_000_000)
+    let (thin, rising) = sample(mut w, shown, 1_040_000_000)
+    assert thin == start && rising > 0.0 && rising < 0.265
+    let _ = sample(mut w, hot, 2_000_000_000)
+    let (mid, full) = sample(mut w, hot, 2_030_000_000)
+    assert mid.w > 4.0 && mid.w < 8.0 && full == 0.265
+    let (reverse, _) = sample(mut w, shown, 2_030_000_000)
+    assert reverse == mid
+    let (end, _) = sample(mut w, idle, 3_000_000_000)
+    let (_, fading) = sample(mut w, idle, 3_040_000_000)
+    assert end == start && fading > 0.0 && fading < full
+    let (_, restart) = sample(mut w, shown, 3_040_000_000)
+    assert restart == fading
+}
+
+test "scrollbar snaps for reduced motion and respects dark and high contrast themes" {
+    let w = ui.Scene.open<u64>(32, 160.0, 100.0)
+    w.prefer(.Reduced)
+    let dark = State { state: .Expanded, theme: .Figma { dark: true } }
+    let (wide, alpha) = sample(mut w, dark, 1_000_000_000)
+    assert wide.w == 8.0 && alpha == 0.052
+    let contrast = State { state: .Visible, theme: .Figma { dark: true, increase_contrast: true } }
+    let (thin, bright) = sample(mut w, contrast, 1_010_000_000)
+    assert thin.w == 4.0 && bright > alpha
+    let (_, hidden) = sample(mut w, State {}, 1_020_000_000)
+    assert hidden == 0.0
+}
