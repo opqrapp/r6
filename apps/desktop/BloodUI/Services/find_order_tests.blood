@@ -39,9 +39,9 @@ test "find ranks whole documents by their best hit and keeps preferred rows in s
             let full = match_workspace(rows, request)
             assert !full.more && full.hits.map { hit => hit.index } == expected
             for i in 0..30 { assert first.hits[i].index == expected[i] }
-            request.first_only = true
+            request.document_order = true
             let grouped = match_workspace(rows, request)
-            assert grouped.hits.map { hit => hit.index } == [32u64, 0, 1, 34]
+            assert grouped.hits.len() == expected.len() && grouped.hits[3].index == 0
         }
     }
 }

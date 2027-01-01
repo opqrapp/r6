@@ -1,0 +1,124 @@
+namespace outline
+
+test "global search resumes a single row beyond ten thousand literal and regex hits" {
+    provide { FindText } {
+        let doc = FindDocument { workspace: "팀", id: "장문", title: "장문", path: "팀 › 장문",
+            parts: [FindPiece { kind: FIND_BODY, row: "행", text: std.text.repeat("😀한 ", 10003) }] }
+        for flags in [0u64, 8] {
+            let term = if flags == 0 { "한" } else { "(?<=😀)한" }
+            let options = SearchOptions { term, flags, limit: 10000 }
+            let first = search_test_results([doc.clone()], options)
+            assert first.hits.len() == 10000 && first.more
+            let .Ok(next) = try next_find_page(first, []) else { assert false; return }
+            options.after = next
+            let last = search_test_results([doc.clone()], options)
+            assert last.hits.len() == 3 && !last.more
+            assert last.hits[0].occurrence == 10000 && last.hits[2].ranges == [Span { start: 40010, len: 1 }]
+            let page = results_page(last, 8, true, false)
+            assert page.identities[0] != page.identities[2] && page.rows[2].excerpt.matches == [25, 1]
+        }
+    }
+}
+
+test "paged search resumes interleaved comments and body in both workspaces" {
+    provide { FindText } {
+        let doc = FindDocument { workspace: "팀", id: "기록", title: "기록", path: "팀 › 기록",
+            parts: [
+                FindPiece { kind: FIND_BODY, row: "행", text: std.text.repeat("한 ", 70) },
+                FindPiece { kind: FIND_COMMENT, row: "행", offset: 95, text: "한 한 한 한", thread: "질문", message: "답" }
+            ] }
+        let second = doc.clone()
+        second.workspace = "집"
+        let options = SearchOptions { term: "한", limit: 100 }
+        let seen = Set.new<str>()
+        for number in 0..2 {
+            let session = FindSession { window: 1, ticket: 42, revision: 0, origin: 1, options: options.clone() }
+            let local = search_test_results([doc.clone()], options)
+            let remote = search_test_results([second.clone()], options)
+            assert (try append_find_batch(mut session, move local)).is_ok()
+            assert (try append_find_batch(mut session, move remote)).is_ok()
+            let sessions = FindSessions { windows: [session] }
+            let .Ok(raw) = try poll_find_session(mut sessions, 1, 42, 0) else { assert false; return }
+            let .Ok(page) = try std.json.decode<SearchPage>(raw) else { assert false; return }
+            assert page.more == (number == 0) && page.rows.len() == (if number == 0 { 100u64 } else { 48u64 })
+            assert page.rows[0].excerpt.slot != 0 && page.rows[0].excerpt.slot != page.rows[page.rows.len()-1].excerpt.slot
+            if number == 1 {
+                assert page.rows[0].excerpt.kind == 2 && page.rows[0].excerpt.matches == [4, 1]
+                assert page.rows[2].excerpt.kind == 1
+            }
+            for identity in page.identities { assert seen.insert(identity.clone()) }
+            options.after = move page.next
+        }
+        assert seen.len() == 148
+    }
+}
+
+test "comment-only pages resume the last thread even when a row appears again" {
+    provide { FindText } {
+        let docs: Vec<FindDocument> = [FindDocument { workspace: "팀", id: "문서", title: "문서", path: "팀 › 문서",
+            parts: [
+                FindPiece { kind: FIND_COMMENT, row: "A", thread: "1", message: "1", text: "한" },
+                FindPiece { kind: FIND_COMMENT, row: "B", thread: "2", message: "2", text: "한" },
+                FindPiece { kind: FIND_COMMENT, row: "A", thread: "3", message: "3", text: std.text.repeat("한", 99) }
+            ] }]
+        let options = SearchOptions { term: "한", kind: 2, limit: 100 }
+        let first = search_test_results(docs, options)
+        assert first.more && first.hits.len() == 100
+        let .Ok(after) = try next_find_page(first, []) else { assert false; return }
+        options.after = after
+        let last = search_test_results(docs, options)
+        assert !last.more && last.hits.len() == 1 && last.hits[0].occurrence == 98
+        docs[0].parts[2].message = "바뀜"
+        let changed = FindResults {}
+        assert (try match_documents(mut changed, docs, options, "", "")).is_err()
+    }
+}
+
+test "search pages keep document and file order when preview installs a remote workspace" {
+    provide { FindText } {
+        let a = FindDocument { workspace: "팀", id: "A", title: "회의", path: "팀 › 회의",
+            parts: [FindPiece { kind: FIND_BODY, row: "행", text: std.text.repeat("건 ", 500) }] }
+        let b = FindDocument { workspace: "팀", id: "B", title: "안건.txt", path: "팀 › 안건.txt", file: true,
+            parts: [FindPiece { kind: FIND_TITLE, text: "안건.txt" }] }
+        let c = FindDocument { workspace: "팀", id: "C", title: "자료", path: "팀 › 자료",
+            parts: [FindPiece { kind: FIND_BODY, row: "행", text: "건수" }] }
+        let remote = FindSnapshot { seq: 7, documents: [a.clone(), c.clone(), b.clone()] }
+        let local = FindSnapshot { seq: 7, documents: [b, c, a] }
+        let before = Vec.new<FindDocument>()
+        merge_find_documents(mut before, FindSnapshot {}, remote)
+        let options = SearchOptions { term: "건" }
+        let first = search_test_results(before, options)
+        assert first.more && first.hits.len() == 500 && first.documents[0].id == "A"
+        let .Ok(after) = try next_find_page(first, []) else { assert false; return }
+        options.after = after
+        let installed = Vec.new<FindDocument>()
+        merge_find_documents(mut installed, local, FindSnapshot {})
+        let last = search_test_results(installed, options)
+        assert !last.more && last.hits.len() == 2 && last.documents[0].id == "C"
+        assert last.documents[1].file && last.documents[1].id == "B"
+        assert results_page(last, 1, true, false).identities ==
+               results_page(search_test_results(before, options), 1, true, false).identities
+    }
+}
+
+test "comment search pages keep message order across a switch from server IDs to local sequence" {
+    provide { FindText } {
+        let first = FindPiece { kind: FIND_COMMENT, row: "행 Z", thread: "1", message: "A",
+                                text: std.text.repeat("건 ", 100) }
+        let second = FindPiece { kind: FIND_COMMENT, row: "행 A", thread: "2", message: "B", text: "안건" }
+        let doc = FindDocument { workspace: "팀", id: "문서", title: "문서", path: "팀 › 문서",
+                                 parts: [first.clone(), second.clone()] }
+        let before = Vec.new<FindDocument>()
+        merge_find_documents(mut before, FindSnapshot {}, FindSnapshot { seq: 7, comments: 5, documents: [doc.clone()] })
+        let options = SearchOptions { term: "건", kind: 2, limit: 100 }
+        let page = search_test_results(before, options)
+        assert page.more && page.hits.len() == 100 && page.documents[0].parts[0].message == "A"
+        let .Ok(after) = try next_find_page(page, []) else { assert false; return }
+        options.after = after
+        doc.parts = [second, first]
+        let installed = Vec.new<FindDocument>()
+        merge_find_documents(mut installed, FindSnapshot { seq: 7, comments: 5, documents: [doc] }, FindSnapshot {})
+        let last = search_test_results(installed, options)
+        assert !last.more && last.hits.len() == 1 && last.documents[0].parts[0].message == "B"
+    }
+}

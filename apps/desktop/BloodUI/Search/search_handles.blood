@@ -1,0 +1,45 @@
+namespace outline
+
+priv fn find_grant_allows(grant: str, doc: FindDocument) -> bool {
+    grant.is_empty() || (grant == doc.id && !doc.personal && !doc.file)
+}
+
+// A handle is only a hint for placing the loading tab. Never open a store,
+// allocate a handle or use this hint to authorize reading a document.
+priv fn visible_find_space(b: Backend, session: FindSession, workspace: str) -> u64 fails { Issue } {
+    let i = if workspace == session.home { space_index(b, session.origin)? }
+            else { find_primary_index(b, workspace)? }
+    let space: view Workspace = b.spaces[i]
+    if find_source_id(space) != workspace { fail find_revoked() }
+    check_find_membership(b, space)?
+    i
+}
+
+priv fn known_find_documents(b: Backend, session: FindSession) -> Vec<u64> {
+    let known = Vec.filled<u64>(session.results.documents.len(), 0)
+    let spaces = Map.new<str, Option<u64>>()
+    for i in 0..session.results.documents.len() {
+        let doc: view FindDocument = session.results.documents[i]
+        if doc.file { continue }
+        if !spaces.contains(doc.workspace) {
+            let found: Option<u64> = if (try visible_find_space(b, session, doc.workspace)) is .Ok(j) { .Some(j) } else { .None }
+            spaces.insert(doc.workspace.clone(), found)
+        }
+        let .Some(.Some(j)) = spaces.lookup(doc.workspace) else { continue }
+        let space: view Workspace = b.spaces[j]
+        if !find_grant_allows(space.grant, doc) { continue }
+        let .Some(handle) = b.handles.lookup("${space.key}:${doc.id}") else { continue }
+        if space_for(b, handle) == space.key && uuid_for(b, handle) == doc.id { known[i] = handle }
+    }
+    known
+}
+
+// Moving within a ready preview bypasses the fetch, so recheck the grant
+// even when the selected result still has the same ticket and document.
+priv fn validate_find_view(b: Backend, session: FindSession) fails { Issue } {
+    let .Some(index) = session.viewing else { return }
+    if index >= session.results.hits.len() { fail find_changed() }
+    let doc: view FindDocument = session.results.documents[session.results.hits[index].document]
+    let space: view Workspace = b.spaces[visible_find_space(b, session, doc.workspace)?]
+    if session.asset_space != space.key || !find_grant_allows(space.grant, doc) { fail find_revoked() }
+}

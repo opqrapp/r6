@@ -1,0 +1,76 @@
+namespace outline
+
+// A page may end inside a body followed by an anchored comment, then resume
+// inside that same body. Keep the counters for just the boundary row.
+@derive(std.Json)
+priv struct FindCursor {
+    workspace: str
+    document: str
+    row: str
+    part: str
+    counts: Map<str, u64> = Map.new<str, u64>()
+    shared: Map<str, bool> = Map.new<str, bool>()
+}
+
+priv fn find_cursors(after: Vec<str>) -> Map<str, FindCursor> fails { Issue } {
+    let cursors = Map.new<str, FindCursor>()
+    for encoded in after {
+        let .Ok(cursor) = try std.json.decode<FindCursor>(encoded) else { fail find_changed() }
+        if cursors.contains(cursor.workspace) || !cursor.counts.contains(cursor.part) { fail find_changed() }
+        cursors.insert(cursor.workspace.clone(), move cursor)
+    }
+    cursors
+}
+
+priv fn next_find_page(results: FindResults, after: Vec<str>) -> Vec<str> fails { Issue } {
+    let cursors = find_cursors(after)?
+    for hit in results.hits {
+        let doc: view FindDocument = results.documents[hit.document]
+        let piece: view FindPiece = doc.parts[hit.part]
+        let part = search_part_key(piece)
+        let cursor = cursors.remove(doc.workspace) ?? FindCursor {
+            workspace: doc.workspace.clone(), document: doc.id.clone(), row: piece.row.clone(), part: part.clone()
+        }
+        if doc.id != cursor.document || piece.row.is_empty() || piece.row != cursor.row {
+            cursor.document = doc.id.clone()
+            cursor.row = piece.row.clone()
+            cursor.counts.clear()
+        }
+        if doc.aliased { cursor.shared.insert(doc.id.clone(), true) }
+        cursor.part = part.clone()
+        cursor.counts.insert(move part, hit.occurrence + 1)
+        cursors.insert(doc.workspace.clone(), move cursor)
+    }
+    let next = Vec.new<str>()
+    for cursor in cursors.values_view() { next.push(std.json.encode(cursor)) }
+    next
+}
+
+// Rebuild the ordered row from the newly authorized source. A missing cursor
+// is a changed search, never permission to reopen the previous snapshot.
+priv fn resume_find_source(cursor: FindCursor, doc: FindDocument, mut parts: Vec<SearchPart>,
+                           index: Vec<(u64, u64)>) needs { FindText } fails { Issue } {
+    let groups = search_groups(parts, 0, u64.MAX)
+    if groups.len() != 1 { fail find_changed() }
+    // Comments without a matching body can arrive in A, B, A order. Only
+    // rewind the contiguous run that contains the page boundary.
+    let order: view Vec<u64> = groups[0].indices
+    let begin = order.len()
+    let found = 0u64
+    for position in 0..order.len() {
+        let i = order[position]
+        let piece: view FindPiece = doc.parts[index[i].1]
+        if cursor.counts.lookup(search_part_key(piece)) is .Some(n) {
+            if piece.row != cursor.row { fail find_changed() }
+            begin = std.num.min(begin, position)
+            if n == 0 || n > piece.text.len() { fail find_changed() }
+            parts[i].skip = n
+            found += 1
+        }
+    }
+    if begin == order.len() || found != cursor.counts.len() { fail find_changed() }
+    while begin > 0 && !cursor.row.is_empty() && doc.parts[index[order[begin - 1]].1].row == cursor.row {
+        begin -= 1
+    }
+    for position in 0..begin { parts[order[position]].consumed = true }
+}

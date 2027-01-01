@@ -76,15 +76,15 @@ priv fn find_candidate(text: str, mut field: FindField, literal: FindLiteral, fi
     .Some((score, [span]))
 }
 
-priv fn literal_hits(mut page: MatchPage, rows: Vec<SearchPart>, index: u64, literal: FindLiteral, first_only: bool)
-    -> bool needs { FindText } {
+priv fn literal_hits(mut page: MatchPage, rows: Vec<SearchPart>, index: u64, literal: FindLiteral) needs { FindText } {
     let text: view str = rows[index].text
     let field = find_text_field(text, literal)
     let first = find_first(field.key, literal, 0)
     let .Some(pos) = first else {
-        let .Some(result) = find_candidate(text, mut field, literal, first) else { return false }
+        if rows[index].skip != 0 { return }
+        let .Some(result) = find_candidate(text, mut field, literal, first) else { return }
         append_search_hit(mut page, rows, SearchOccurrence { index, occurrence: 0, ranges: result.1.clone() })
-        return true
+        return
     }
     search_mapping(text, mut field, literal.lower)
     let cursor = 0u64
@@ -97,15 +97,16 @@ priv fn literal_hits(mut page: MatchPage, rows: Vec<SearchPart>, index: u64, lit
         end = offset + literal.length
         let span = search_highlight(field, offset, literal.length)
         if span.start >= previous {
-            append_search_hit(mut page, rows, SearchOccurrence { index, occurrence, ranges: [span] })
-            if first_only || !search_needs(page, rows, index) { break }
+            if occurrence >= rows[index].skip {
+                append_search_hit(mut page, rows, SearchOccurrence { index, occurrence, ranges: [span] })
+            }
+            if !search_needs(page, rows, index) { break }
             previous = span.start + span.len
             occurrence += 1
         }
         let .Some(next) = find_first(field.key, literal, cursor) else { break }
         pos = next
     }
-    true
 }
 
 @derive(Copy)

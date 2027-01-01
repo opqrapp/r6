@@ -15,7 +15,7 @@ test "search backend disambiguates equal document IDs, title samples, captions, 
     provide { FindText } {
         let docs = search_scope_docs()
         for query in [SearchOptions { term: "회의록" }, SearchOptions { term: "ㅎㅇㄹ" },
-                      SearchOptions { term: "한글|회의록", flags: 8 }] {
+                      SearchOptions { term: "회.록", flags: 8 }] {
             let grouped = search_test_results(docs, query)
             let page = results_page(grouped, 26, true, false)
             assert page.rows.len() == 2 && page.identities[0] != page.identities[1]
@@ -33,7 +33,7 @@ test "search backend disambiguates equal document IDs, title samples, captions, 
         assert hits.hits.len() == 2 && hits.hits[1].ranges == [Span { start: 6, len: 2 }]
         let missing = FindResults {}
         assert (try match_documents(mut missing, docs, current, "팀", "")).is_ok() && missing.hits.is_empty()
-        let all = search_test_results(docs, SearchOptions { term: "한글", kind: 1, allHits: true })
+        let all = search_test_results(docs, SearchOptions { term: "한글", kind: 1 })
         let page = results_page(all, 27, false, false)
         assert all.hits.len() == 4 && page.rows[0].excerpt.ordinal == "1/2" && page.rows[2].excerpt.ordinal == "1/2"
         let files = search_test_results(docs, SearchOptions { term: "첨부", kind: 3, flags: 1 })
@@ -57,17 +57,196 @@ test "search backend appends remote batches without moving the selected local hi
         let other = search_test_results([docs[1].clone()], options)
         assert (try append_find_batch(mut session, move local)).is_ok() && session.pending
         let first = results_page(session.results, 7, true, session.pending)
-        assert first.pending && first.rows.len() == 1
+        assert first.pending && first.rows.len() == 3
         session.online.clear()
         assert (try append_find_batch(mut session, move other)).is_ok() && !session.pending
         let combined = results_page(session.results, 7, true, session.pending)
-        assert combined.rows.len() == 2 && combined.rows[1].a == .Value(1) && combined.identities[0] == first.identities[0]
+        assert combined.rows.len() == 5 && combined.rows[3].a == .Value(3) && combined.identities[0] == first.identities[0]
         let full = docs[1].clone()
         full.parts = [FindPiece { kind: FIND_BODY, row: "행", text: std.text.repeat("한글 ", 101) }]
-        session.options.allHits = true
         let next = search_test_results([full], session.options)
         assert next.hits.len() == 100 && next.more
         assert (try append_find_batch(mut session, move next)).is_ok()
         assert session.results.hits.len() == 100 && session.results.more
+    }
+}
+
+test "full local pages still search online spaces without moving a published result" {
+    provide { FindText } {
+        let options = SearchOptions { term: "정리" }
+        let docs = Vec.new<FindDocument>()
+        for i in 0..501 {
+            docs.push(FindDocument { workspace: "개인", id: "$i", title: "회의록", path: "개인 › 회의록",
+                                     parts: [FindPiece { kind: FIND_BODY, text: "주간 정리" }] })
+        }
+        let local = FindResults {}
+        assert (try match_documents(mut local, docs, options, "개인", "499")).is_ok()
+        assert local.hits.len() == 500 && local.more && local.documents[0].id == "0"
+        let session = FindSession { window: 3, ticket: 8, revision: 0, origin: 1, options: options.clone() }
+        session.online.push(FindSource { id: "팀", title: "디자인" })
+        assert (try append_find_batch(mut session, move local)).is_ok() && session.pending
+        let initial = results_page(session.results, 8, true, true)
+        assert initial.rows.len() == FIND_PREFIX
+        let file = FindDocument { workspace: "팀", id: "0", title: "정리.txt", file: true, path: "디자인 › 자료 › 정리.txt",
+                                  parts: [FindPiece { kind: FIND_TITLE, text: "정리.txt" }] }
+        let online = search_test_results([file.clone()], options)
+        session.online.clear()
+        assert (try append_find_batch(mut session, move online)).is_ok() && !session.pending
+        let final = results_page(session.results, 8, true, false)
+        assert final.rows.len() == 500 && final.more
+        for i in 0..initial.rows.len() { assert final.identities[i] == initial.identities[i] }
+        let row = final.rows[FIND_PREFIX]
+        assert row.title == "정리.txt" && row.detail == "디자인 › 자료" && row.excerpt.icon == "paperclip"
+        assert row.op == .FindResult && row.b == .Value(8)
+        assert search_test_results([file.clone()], SearchOptions { term: "정리", kind: 1 }).hits.is_empty()
+    }
+}
+
+test "large documents share the page without splitting occurrences around other spaces" {
+    provide { FindText } {
+        let options = SearchOptions { term: "정리" }
+        let short = FindDocument { workspace: "개인", id: "준비", title: "준비", path: "개인 › 준비",
+                                   parts: [FindPiece { kind: FIND_BODY, text: "정리 정리" }] }
+        let long = FindDocument { workspace: "개인", id: "기록", title: "기록", path: "개인 › 기록",
+                                  parts: [FindPiece { kind: FIND_BODY, text: std.text.repeat("정리 ", 501) }] }
+        let local = search_test_results([short, long.clone()], options)
+        let session = FindSession { window: 3, ticket: 7, revision: 0, origin: 1, options: options.clone() }
+        session.online.push(FindSource { id: "팀", title: "디자인" })
+        assert (try append_find_batch(mut session, move local)).is_ok() && session.pending
+        let first = results_page(session.results, 7, true, true)
+        assert first.rows.len() == 2
+        long.workspace = "팀"
+        let online = search_test_results([long], options)
+        session.online.clear()
+        assert (try append_find_batch(mut session, move online)).is_ok() && !session.pending
+        let page = results_page(session.results, 7, true, false)
+        assert page.more && page.rows.len() == 500 && first.identities[1] == page.identities[1]
+        for i in 0..249 {
+            assert session.results.hits[2+i].document == 1 && session.results.hits[2+i].occurrence == i
+            assert session.results.hits[251+i].document == 2 && session.results.hits[251+i].occurrence == i
+        }
+    }
+}
+
+test "shared document aliases collapse only matched origins and preserve unrelated copies and all hits" {
+    provide { FindText } {
+        let parent = account_test_space()
+        parent.role = .Some("viewer")
+        let alias = parent.clone()
+        alias.id = ACCOUNT_ALICE
+        alias.role = .Some("editor")
+        alias.document = .Some(ACCOUNT_DOCUMENT)
+        alias.document_key = document_locator(parent, ACCOUNT_DOCUMENT)
+        let copy = parent.clone()
+        copy.id = ACCOUNT_LINE
+        let spaces: Vec<AccountWorkspace> = [parent.clone(), alias.clone(), copy.clone()]
+        let doc = FindDocument { workspace: parent.id.clone(), id: ACCOUNT_DOCUMENT, title: "회의", path: "기록 › 회의",
+                                 parts: [FindPiece { kind: FIND_BODY, row: ACCOUNT_LINE, text: "회의 정리, 일정 정리" }] }
+        let direct = doc.clone()
+        direct.workspace = alias.id.clone()
+        let separate = doc.clone()
+        separate.workspace = copy.id.clone()
+        for flags in [0u64, 8] {
+            let options = SearchOptions { term: "정리", flags }
+            let n = 2u64
+            let batch = FindBatch { options: options.clone(), home: parent.id.clone(), selected: "" }
+            configure_find_aliases(mut batch, spaces, FindResults {})
+            let first = search_test_results([doc.clone()], options)
+            let matched = Set.new<str>()
+            remember_find_aliases(mut matched, batch.aliases, mut first)
+            let next: Vec<FindDocument> = [direct.clone(), separate.clone()]
+            omit_matched_aliases(mut next, batch.aliases, matched)
+            let extra = search_test_results(next, options)
+            assert first.hits.len() == n && extra.hits.len() == n && extra.documents[0].workspace == copy.id
+            // If the parent failed or did not match, the direct invitation still contributes.
+            let alternate: Vec<FindDocument> = [direct.clone()]
+            omit_matched_aliases(mut alternate, batch.aliases, Set.new<str>())
+            let page = search_test_results(alternate, options)
+            assert page.hits.len() == n
+            let .Ok(after) = try next_find_page(first, []) else { assert false; return }
+            assert (try resume_find_aliases(mut batch.aliases, after)).is_ok()
+            let continued: Vec<FindDocument> = [doc.clone(), direct.clone(), separate.clone()]
+            omit_matched_aliases(mut continued, batch.aliases, Set.new<str>())
+            assert !continued[0].parts.is_empty() && continued[1].parts.is_empty() && !continued[2].parts.is_empty()
+            // In the reverse order a published local alias also wins against a later online result.
+            let network = FindBatch { options: options.clone(), home: alias.id.clone(), selected: "" }
+            configure_find_aliases(mut network, spaces, page)
+            let .Ok(wire) = try std.json.decode<FindBatch>(std.json.encode(network)) else { assert false; return }
+            assert wire.aliases.prior.len() == 1
+            let local = Set.new<str>()
+            let _ = local.insert(wire.aliases.prior[0].clone())
+            let candidates: Vec<FindDocument> = [doc.clone()]
+            omit_matched_aliases(mut candidates, wire.aliases, local)
+            assert search_test_results(candidates, options).hits.is_empty()
+        }
+    }
+}
+
+test "the first local document is browsable while a slow remote page is pending" {
+    provide { FindText } {
+        let options = SearchOptions { term: "건", limit: 100 }
+        for (count, incoming, boundary) in [(4u64, 150u64, 4u64), (150, 150, 50), (150, 1, 99)] {
+            let doc = FindDocument { workspace: "집", id: "기록", title: "기록", path: "집 › 기록",
+                parts: [FindPiece { kind: FIND_BODY, row: "행", text: std.text.repeat("건 ", count) }] }
+            let session = FindSession { window: 7, ticket: 9, revision: 0, origin: 1, options: options.clone(),
+                                        online: [FindSource { id: "팀", title: "팀" }] }
+            let local = search_test_results([doc.clone()], options)
+            assert (try append_find_batch(mut session, move local)).is_ok()
+            let state = FindSessions { windows: [session] }
+            let .Ok(raw) = try poll_find_session(mut state, 7, 9, 0) else { assert false; return }
+            let .Ok(first) = try std.json.decode<SearchPage>(raw) else { assert false; return }
+            assert first.pending && first.rows.len() == std.num.min(count, 50u64)
+            let .Ok(waiting) = try poll_find_session(mut state, 7, 9, 0) else { assert false; return }
+            assert waiting.is_empty()
+            doc.workspace = "팀"
+            doc.parts[0].text = std.text.repeat("건 ", incoming)
+            state.windows[0].online.clear()
+            let remote = search_test_results([doc], options)
+            assert (try append_find_batch(mut state.windows[0], move remote)).is_ok()
+            let .Ok(final) = try poll_find_session(mut state, 7, 9, 0) else { assert false; return }
+            let .Ok(page) = try std.json.decode<SearchPage>(final) else { assert false; return }
+            assert !page.pending && page.rows.len() == 100 && page.more
+            for i in 0..first.rows.len() {
+                assert first.identities[i] == page.identities[i] && first.rows[i].a == page.rows[i].a
+                assert first.rows[i].excerpt.slot == page.rows[i].excerpt.slot
+            }
+            assert page.rows[boundary - 1].excerpt.slot == page.rows[0].excerpt.slot
+            assert page.rows[boundary].excerpt.slot != page.rows[0].excerpt.slot
+        }
+    }
+}
+
+test "zero-width regex matches are reported only after every space and batch has no visible hit" {
+    provide { FindText } {
+        let options = SearchOptions { term: r#"\d*"#, flags: 8 }
+        let empty = FindDocument { workspace: "집", id: "기록", title: "기록", path: "집 › 기록",
+            parts: [FindPiece { kind: FIND_BODY, row: "행", text: "숫자 없음" }] }
+        let numbers = FindDocument { workspace: "팀", id: "기록", title: "기록", path: "팀 › 기록",
+            parts: [FindPiece { kind: FIND_BODY, row: "행", text: "12와 345" }] }
+        let zero = search_test_results([empty], options)
+        let visible = search_test_results([numbers], options)
+        assert zero.empty_match && zero.error == 0 && zero.notice.is_empty()
+        for reverse in [false, true] {
+            let batch = if reverse { visible.clone() } else { zero.clone() }
+            let next = if reverse { zero.clone() } else { visible.clone() }
+            merge_find_page(mut batch, move next, options.limit)
+            assert batch.hits.len() == 2 && batch.error == 0 && batch.notice.is_empty()
+        }
+        for all_empty in [false, true] {
+            let session = FindSession { window: 7, ticket: 9, revision: 0, origin: 1, options: options.clone(),
+                                        online: [FindSource { id: "팀", title: "팀" }] }
+            assert (try append_find_batch(mut session, zero.clone())).is_ok()
+            assert session.pending && !session.ready && session.results.notice.is_empty()
+            session.online.clear()
+            let remote = if all_empty { zero.clone() } else { visible.clone() }
+            assert (try append_find_batch(mut session, move remote)).is_ok()
+            assert session.ready && !session.pending
+            if all_empty {
+                assert session.results.error == FIND_EMPTY && !session.results.notice.is_empty()
+            } else {
+                assert session.results.error == 0 && session.results.notice.is_empty()
+                assert session.results.hits.len() == 2 && session.results.hits[1].ranges == [Span { start: 4, len: 3 }]
+            }
+        }
     }
 }

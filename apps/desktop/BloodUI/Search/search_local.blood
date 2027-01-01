@@ -52,9 +52,18 @@ priv fn search_documents(mut snapshot: FindSnapshot, space: Workspace, source: F
         grouped.insert(move id, move messages)
     }
     for entry in entries {
-        if entry.personal != personal || entry.kind != "document" || snapshot.closing.contains(entry.id) { continue }
+        if entry.personal != personal || snapshot.closing.contains(entry.id) { continue }
         let .Some(path) = paths.lookup(entry.id) else { continue }
         if FindText.cancelled() { fail find_changed() }
+        if entry.kind == "file" {
+            if source.titles && !personal {
+                snapshot.documents.push(FindDocument {
+                    workspace: source.id.clone(), id: entry.id.clone(), title: entry.name.clone(), path, file: true,
+                    parts: [FindPiece { kind: FIND_TITLE, text: entry.name.clone() }]
+                })
+            }
+            continue
+        }
         let version = versions.lookup(entry.id) ?? PrivateVersion {}
         let messages = grouped.remove(entry.id) ?? []
         let rows = db_rows(db, entry.id)?

@@ -13,7 +13,9 @@ priv struct FindResults {
     // Retain one copy of each matched segment, even if it has 10,000 occurrences.
     documents: Vec<FindDocument> = []
     hits: Vec<FindHit> = []
+    front: u64 = 0
     more: bool = false
+    empty_match: bool = false
     notice: str = ""
     error: u64 = 0
 }
@@ -23,7 +25,7 @@ priv fn search_request(options: SearchOptions) -> FindRequest fails { Issue } {
     FindRequest {
         term: options.term.clone(), limit: std.num.clamp(options.limit, 100u64, 10000u64),
         exact: options.flags & 2 != 0, whole: options.flags & 4 != 0, regex: options.flags & 8 != 0,
-        document_order: true, first_only: options.flags & 1 == 0 && !options.allHits
+        document_order: true
     }
 }
 
@@ -46,18 +48,19 @@ priv fn find_sample(doc: FindDocument) -> str {
 priv fn search_metadata(doc: FindDocument) -> FindDocument {
     FindDocument {
         workspace: doc.workspace.clone(), id: doc.id.clone(), path: doc.path.clone(), title: doc.title.clone(),
-        personal: doc.personal, private_revision: doc.private_revision
+        file: doc.file, personal: doc.personal, private_revision: doc.private_revision, aliased: doc.aliased
     }
 }
 
 priv fn find_collect(mut results: FindResults, docs: Vec<FindDocument>, index: Vec<(u64,u64)>, move page: MatchPage) {
     results.more = page.more
+    // A zero-width match is diagnostic only if every source lacks a visible hit.
+    if page.error == FIND_EMPTY { results.empty_match = true; return }
     if page.error != 0 {
         results.error = page.error
         results.notice = match page.error {
             FIND_INVALID => "정규식을 확인해 주세요"
-            FIND_TIMEOUT => "정규식 검색 시간이 초과되었습니다. 패턴을 더 구체적으로 입력하세요."
-            _ => "일치한 위치에 표시할 텍스트가 없습니다."
+            _ => "정규식 검색 시간이 초과되었습니다. 패턴을 더 구체적으로 입력하세요."
         }
         return
     }
@@ -82,20 +85,24 @@ priv fn find_collect(mut results: FindResults, docs: Vec<FindDocument>, index: V
     }
 }
 
-// Only authorized sources enter a batch. A remote batch always appends after
-// the local prefix so a selected index never changes when it arrives.
+// Match one authorized source at a time so no earlier source consumes its limit.
 priv fn match_documents(mut results: FindResults, docs: Vec<FindDocument>, options: SearchOptions,
-                        home: str, selected: str, previous: u64 = 0) needs { FindText } fails { Issue } {
+                        home: str, selected: str, deadline: u64 = u64.MAX) needs { FindText } fails { Issue } {
     let query = search_request(options)?
     if results.more || results.error != 0 { return }
-    query.limit = std.num.max(1u64, query.limit - std.num.min(query.limit, results.hits.len() + previous))
+    query.deadline = deadline
     let parts = Vec.new<SearchPart>()
     let index = Vec.new<(u64, u64)>()
     let current = options.flags & 1 != 0
+    let resume: Option<FindCursor> = .None
+    if !options.after.is_empty() && !docs.is_empty() {
+        let cursors = find_cursors(options.after)?
+        resume = cursors.remove(docs[0].workspace)
+    }
     for i in 0..docs.len() {
         let doc: view FindDocument = docs[i]
-        if doc.workspace == home && doc.id == selected { query.preferred = i + 1 }
-        else if current { continue }
+        if current && (doc.workspace != home || doc.id != selected || doc.file) { continue }
+        if resume is .Some(cursor) && cursor.document != doc.id { continue }
         let lines = Map.new<str, u64>()
         for j in 0..doc.parts.len() {
             let piece: view FindPiece = doc.parts[j]
@@ -106,9 +113,20 @@ priv fn match_documents(mut results: FindResults, docs: Vec<FindDocument>, optio
             parts.push(SearchPart { document: i + 1, row, kind: piece.kind, offset: piece.offset, text: piece.text.clone() })
             index.push((i, j))
         }
+        if resume is .Some(cursor) {
+            resume_find_source(cursor, doc, mut parts, index)?
+            resume = .None
+        }
     }
+    if resume.is_some() { fail find_changed() }
     let page = match_workspace(parts, query)
     find_collect(mut results, docs, index, move page)
+    results.front = std.num.min(FIND_PREFIX, results.hits.len())
+    // Only whole documents may be inserted ahead of another workspace’s tail.
+    while results.front > 0 && results.front < results.hits.len() &&
+          results.hits[results.front - 1].document == results.hits[results.front].document {
+        results.front -= 1
+    }
 }
 
 priv fn result_line_key(doc: FindDocument, piece: FindPiece) -> str {
@@ -116,30 +134,37 @@ priv fn result_line_key(doc: FindDocument, piece: FindPiece) -> str {
     search_item_key(doc, piece)
 }
 
-priv fn find_excerpt_span(text: str, start: u64, maximum: u64) -> (str, Span) {
-    let first = 0u64
-    let end = 0u64
-    let offset = 0u64
-    let base = 0u64
+// Reuse the last grapheme boundary for repeated matches in a long segment.
+@derive(Copy)
+priv struct ExcerptCursor {
+    byte: u64 = 0
+    base: u64 = 0
+}
+
+priv fn find_excerpt_span(text: str, start: u64, maximum: u64, mut cursor: ExcerptCursor) -> (str, Span) {
+    if cursor.base > start { cursor = ExcerptCursor {} }
+    let end = cursor.byte
+    let offset = cursor.base
     while end < text.len() && offset < start + maximum {
         let next = std.text.next_grapheme(text, end)
         offset += units(text[end..next])
         end = next
-        if offset <= start { first = next; base = offset }
+        if offset <= start { cursor.byte = next; cursor.base = offset }
     }
-    (text[first..end].clone(), Span { start: base, len: offset - base })
+    (text[cursor.byte..end].clone(), Span { start: cursor.base, len: offset - cursor.base })
 }
 
-priv fn result_row(doc: FindDocument, hit: FindHit, ordinal: str, global: bool, index: u64, ticket: u64) -> PanelRow {
+priv fn result_row(doc: FindDocument, hit: FindHit, ordinal: str, global: bool, index: u64, ticket: u64,
+                   slot: u64, mut cursor: ExcerptCursor) -> PanelRow {
     let piece: view FindPiece = doc.parts[hit.part]
     let start = hit.ranges[0].start
-    let (text, span) = find_excerpt_span(piece.text, start - std.num.min(start, 24), 180)
+    let (text, span) = find_excerpt_span(piece.text, start - std.num.min(start, 24), 180, mut cursor)
     let prefix = if span.start > 0 { "…" } else { "" }
     let path = search_display_path(doc, piece, global)
     let excerpt = FindExcerpt {
-        kind: search_piece_kind(piece.kind), heading: doc.title.clone(), ordinal: ordinal.clone(),
+        slot, kind: search_piece_kind(piece.kind), heading: doc.title.clone(), ordinal: ordinal.clone(),
         sample: if piece.kind == FIND_TITLE { doc.sample.clone() } else { "" },
-        icon: if doc.personal { "lock" } else if path == "공유받은 문서" { "person.2" } else { "" }
+        icon: if doc.file { "paperclip" } else if doc.personal { "lock" } else if path == "공유받은 문서" { "person.2" } else { "" }
     }
     for range in hit.ranges {
         let begin = std.num.max(range.start, span.start)
@@ -156,22 +181,33 @@ priv fn results_page(results: FindResults, ticket: u64, global: bool, pending: b
     let page = SearchPage {
         rows: [], identities: [], more: results.more, notice: results.notice.clone(), invalid: results.error == FIND_INVALID, pending
     }
+    let visible = if pending { results.front } else { results.hits.len() }
     let totals = Map.new<str, u64>()
     let positions = Vec.new<u64>()
-    for hit in results.hits {
+    for i in 0..visible {
+        let hit: view FindHit = results.hits[i]
         let doc: view FindDocument = results.documents[hit.document]
         let key = result_line_key(doc, doc.parts[hit.part])
         let count = (totals.lookup(key) ?? 0) + 1
         totals.insert(move key, count)
         positions.push(count)
     }
-    for i in 0..results.hits.len() {
+    // A merge can renumber documents, but the published hit prefix is stable.
+    let slot = 0u64
+    let excerpts = Map.new<u64, ExcerptCursor>()
+    for i in 0..visible {
         let hit: view FindHit = results.hits[i]
+        if i == 0 || results.hits[i - 1].document != hit.document {
+            slot = i + 1
+            excerpts.clear()
+        }
         let doc: view FindDocument = results.documents[hit.document]
         let piece: view FindPiece = doc.parts[hit.part]
         let total = totals.lookup(result_line_key(doc, piece)) ?? 0
         let ordinal = if total > 1 { "${positions[i]}/$total" } else { "" }
-        page.rows.push(result_row(doc, hit, ordinal, global, i, ticket))
+        let cursor = excerpts.remove(hit.part) ?? ExcerptCursor {}
+        page.rows.push(result_row(doc, hit, ordinal, global, i, ticket, slot, mut cursor))
+        excerpts.insert(hit.part, cursor)
         page.identities.push("${search_item_key(doc, piece)}/${hit.occurrence}")
     }
     page

@@ -1,0 +1,91 @@
+namespace outline
+
+// A workspace grant and a direct invitation can both authorize the same document.
+// UUID alone cannot distinguish copies in unrelated workspaces.
+@derive(std.Json)
+priv struct FindAliases {
+    documents: Map<str, bool> = Map.new<str, bool>()
+    spaces: Map<str, AccountWorkspace> = Map.new<str, AccountWorkspace>()
+    prior: Vec<str> = []
+    owners: Map<str, str> = Map.new<str, str>()
+}
+
+priv fn find_alias_key(aliases: FindAliases, doc: FindDocument) -> Option<str> {
+    if doc.personal || doc.file || !aliases.documents.contains(doc.id) { return .None }
+    let space = aliases.spaces.get_view(doc.workspace)?
+    let locator = document_locator(space, doc.id)?
+    if !publication_digest(locator) { return .None }
+    .Some("${doc.id}/$locator")
+}
+
+// On offline restart the server list may be empty. Only restore identity
+// metadata for already authorized reads. A live grant always takes precedence.
+priv fn configure_local_aliases(mut batch: FindBatch, b: Backend) needs { Disk } {
+    if !b.offline && !b.available.is_empty() {
+        configure_find_aliases(mut batch, b.available, FindResults {})
+        return
+    }
+    let available = b.available.clone()
+    let paths = Map.new<str, str>()
+    for read in batch.reads { paths.insert(read.source.id.clone(), read.source.root.clone()) }
+    for remote in b.available { let _ = paths.remove(remote.id) }
+    for copy in b.library.copies {
+        let .Some(id) = copy.remoteID else { continue }
+        let .Some(access) = copy.access else { continue }
+        if !copy.published || paths.lookup(id) != .Some(copy.path.clone()) ||
+           !visible_copy(b.library, copy, b.profile) { continue }
+        available.push(AccountWorkspace {
+            id: id.clone(), org: copy.organizationID.clone(), name: copy.name.clone(), published: true, migrate: false,
+            role: .Some(access.role.clone()), document: access.document.clone(), document_key: copy.documentKey.clone()
+        })
+    }
+    configure_find_aliases(mut batch, available, FindResults {})
+}
+
+priv fn configure_find_aliases(mut batch: FindBatch, available: Vec<AccountWorkspace>, previous: FindResults) {
+    for item in available {
+        if item.document is .Some(id) && document_locator(item, id).is_some() {
+            batch.aliases.documents.insert(id.clone(), true)
+        }
+    }
+    if batch.aliases.documents.is_empty() { return }
+    for item in available { batch.aliases.spaces.insert(item.id.clone(), item.clone()) }
+    for doc in previous.documents {
+        if find_alias_key(batch.aliases, doc) is .Some(key) { batch.aliases.prior.push(move key) }
+    }
+}
+
+// The first successful match wins. A missing or unreadable source must
+// never prevent the other grant from contributing its matches.
+priv fn omit_matched_aliases(mut docs: Vec<FindDocument>, aliases: FindAliases, matched: Set<str>) {
+    if matched.is_empty() && aliases.owners.is_empty() { return }
+    for doc in mut docs {
+        let .Some(key) = find_alias_key(aliases, doc) else { continue }
+        if matched.contains(key) || (aliases.owners.lookup(key) is .Some(owner) && owner != doc.workspace) {
+            doc.parts.clear()
+        }
+    }
+}
+
+priv fn remember_find_aliases(mut matched: Set<str>, aliases: FindAliases, mut page: FindResults) {
+    if aliases.documents.is_empty() { return }
+    for doc in mut page.documents {
+        if find_alias_key(aliases, doc) is .Some(key) {
+            doc.aliased = true
+            let _ = matched.insert(move key)
+        }
+    }
+}
+
+// A grant that supplied a hit on an earlier page still owns its continuation.
+// Resolve the locator again from the current grants. Cursors carry no links.
+priv fn resume_find_aliases(mut aliases: FindAliases, after: Vec<str>) fails { Issue } {
+    if aliases.documents.is_empty() || after.is_empty() { return }
+    let cursors = find_cursors(after)?
+    for cursor in cursors.values_view() {
+        for id in cursor.shared.keys_view() {
+            let doc = FindDocument { id: id.clone(), workspace: cursor.workspace.clone(), title: "", path: "" }
+            if find_alias_key(aliases, doc) is .Some(key) { aliases.owners.insert(move key, cursor.workspace.clone()) }
+        }
+    }
+}

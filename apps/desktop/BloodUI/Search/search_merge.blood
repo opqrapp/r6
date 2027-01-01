@@ -12,6 +12,7 @@ priv fn local_find_part(local: FindSnapshot, remote: FindSnapshot, document: str
 }
 
 priv fn merge_find_documents(mut output: Vec<FindDocument>, local: FindSnapshot, remote: FindSnapshot) {
+    assert output.is_empty()
     let by_id = Map.new<str, u64>()
     let personal = Map.new<str, u64>()
     for pass in 0..2 {
@@ -36,6 +37,15 @@ priv fn merge_find_documents(mut output: Vec<FindDocument>, local: FindSnapshot,
             }
         }
     }
+    // A preview can install a local copy between pages. SQLite rowid and
+    // the server's first row are different orders for the same snapshot.
+    let synced = local.seq >= 0 || remote.seq >= 0
+    if synced {
+        output.sort_by { a, b =>
+            if a.file != b.file { return if a.file { .Greater } else { .Less } }
+            std.text.cmp(a.id, b.id)
+        }
+    }
     let ids = personal.keys()
     ids.sort_by { a, b => std.text.cmp(a, b) }
     for id in ids {
@@ -44,5 +54,22 @@ priv fn merge_find_documents(mut output: Vec<FindDocument>, local: FindSnapshot,
         let .Some(i) = personal.lookup(id) else { continue }
         if i < local.documents.len() { output.push(local.documents[i].clone()) }
         else { output.push(remote.documents[i - local.documents.len()].clone()) }
+    }
+    if synced {
+        for doc in mut output { order_find_messages(mut doc.parts) }
+    }
+}
+
+// The server streams comments by message ID, the local log by sequence.
+// Stable sorting keeps the outline and attachment ties in their original order.
+priv fn order_find_messages(mut parts: Vec<FindPiece>) {
+    let previous = ""
+    for part in parts {
+        if part.kind != FIND_COMMENT { continue }
+        if std.text.cmp(previous, part.message) == .Greater {
+            parts.sort_by { a, b => std.text.cmp(a.message, b.message) }
+            return
+        }
+        previous = part.message.clone()
     }
 }
