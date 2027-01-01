@@ -86,39 +86,59 @@ priv fn confirm_link(mut app: Editor, remove: bool) -> bool {
     true
 }
 
-priv fn draw_link(mut f: ShellFrame, s: Shell, bounds: Box) {
-    let .Some(link) = s.format.link else { return }
+priv struct LinkView {
+    panel: Box
+    back: Box
+    apply: Box
+    remove: Option<Box>
+    input: Box
+    error: Option<Box>
+}
+
+priv fn link_view(link: LinkAnchor, bounds: Box) -> LinkView {
     let width = std.f64.min(bounds.w - 12.0, link.width)
     let x = std.f64.clamp(link.rect.x + (link.rect.w - width) * 0.5, bounds.x + 6.0, bounds.x + bounds.w - width - 6.0)
     let y = std.f64.clamp(link.rect.y, bounds.y, bounds.y + bounds.h - 44.0)
     let r = area(std.f64.floor(x + 0.5), y, width, 44.0)
+    let side = if width < 260.0 { 28.0 } else { 36.0 }
+    let left = area(r.x + 4.0, r.y + 4.0, side, 36.0)
+    let right = area(r.x + r.w - 4.0 - side, r.y + 4.0, side, 36.0)
+    let w = if !link.removable { 0.0 } else if width < 260.0 { 44.0 } else { 76.0 }
+    let end = right.x - w
+    let top = if y + 70.0 <= bounds.y + bounds.h { y + 46.0 } else { y - 26.0 }
+    .{
+        panel: r, back: left, apply: right
+        remove: if link.removable { .Some(area(end, left.y, w, left.h)) } else { .None }
+        input: area(left.x + side + 4.0, r.y + 10.0, end - left.x - side - 8.0, 24.0)
+        error: if link.error { .Some(area(r.x, top, r.w, 24.0)) } else { .None }
+    }
+}
+
+priv fn draw_link(mut f: ShellFrame, s: Shell, bounds: Box) {
+    let .Some(link) = s.format.link else { return }
+    let v = link_view(link, bounds)
+    let r = v.panel
     let first = f.draws.len()
     f.hits.clear()
     f.parts.clear()
     f.group = 91
     popover_surface(mut f, r, 14.0)
     if f.style != .Figma { fill_shell(mut f, inset_box(r, 0.5), MATERIAL_POPUP, 13.5) }
-    let side = if width < 260.0 { 28.0 } else { 36.0 }
-    let left = area(r.x + 4.0, r.y + 4.0, side, 36.0)
-    let right = area(r.x + r.w - 4.0 - side, r.y + 4.0, side, 36.0)
-    pane_button(mut f, Hit { rect: left, op: .Dismiss }, "chevron.left", "돌아가기", 16.0, false)
-    pane_button(mut f, Hit { rect: right, op: .Submit }, "checkmark", "링크 적용", 16.0, false)
-    let end = right.x
-    if link.removable {
-        let w = if width < 260.0 { 44.0 } else { 76.0 }
-        end -= w
-        let disconnect = Hit { rect: area(end, left.y, w, left.h), op: .Submit, a: .DisconnectLink }
-        dialog_button(mut f, disconnect, if width < 260.0 { "해제" } else { "링크 해제" }, false)
+    pane_button(mut f, Hit { rect: v.back, op: .Dismiss }, "chevron.left", "돌아가기", 16.0, false)
+    pane_button(mut f, Hit { rect: v.apply, op: .Submit }, "checkmark", "링크 적용", 16.0, false)
+    if v.remove is .Some(rect) {
+        draw_action_button(mut f, rect, .{
+            command: .{ op: .Submit, a: .DisconnectLink }, kind: .Ghost
+            title: if r.w < 260.0 { "해제" } else { "링크 해제" }
+        })
     }
-    let input = area(left.x + side + 4.0, r.y + 10.0, end - left.x - side - 8.0, 24.0)
+    let input = v.input
     input_surface(mut f, input, true)
     f.field = .Some(input)
     if s.query.is_empty() {
         caption(mut f, area(input.x + 8.0, input.y, input.w - 16.0, input.h), "https://", navigation_size(f.style, 15.0), MUTED, false, false)
     }
-    if link.error {
-        let top = if y + 70.0 <= bounds.y + bounds.h { y + 46.0 } else { y - 26.0 }
-        let error = area(r.x, top, r.w, 24.0)
+    if v.error is .Some(error) {
         fill_shell(mut f, error, MATERIAL_POPUP, 6.0)
         let ink = if f.style == .Figma { BROWSE_ERROR } else { INK }
         caption(mut f, error, "올바른 웹 주소를 입력하세요.", navigation_size(f.style, 12.0), ink, false, true)

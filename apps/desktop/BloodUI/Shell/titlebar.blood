@@ -28,28 +28,34 @@ priv fn navigation_hit(s: Shell, width: f64, height: f64, x: f64, y: f64) -> boo
     is_navigation_button(frame.parts[i].op)
 }
 
-priv fn navigation_button(mut f: ShellFrame, x: f64, op: CommandOp, target: str, open: bool) {
+priv fn navigation_view(op: CommandOp, target: str, open: bool) -> deskui.PanelButton<PanelCommand> {
     assert is_navigation_button(op)
     let back = op == .NavigateBack
     let title = if back { "뒤로 가기" } else { "앞으로 가기" }
     let enabled = !target.is_empty()
+    deskui.PanelButton<PanelCommand> {
+        command: .{ op }, icon: if back { "chevron.left" } else { "chevron.right" }
+        label: if enabled { "$title — $target" } else { title }, enabled, selected: open
+    }
+}
+
+priv fn navigation_button(mut f: ShellFrame, x: f64, button: deskui.PanelButton<PanelCommand>) {
     let rect = area(x, 7.0, NAVIGATION_SIZE, NAVIGATION_SIZE)
-    let state: deskui.Interaction = if !enabled { .Disabled } else if open { .Pressed } else { contact(f, rect) }
+    let state: deskui.Interaction = if !button.enabled { .Disabled } else if button.selected { .Pressed } else { contact(f, rect) }
     let face = deskui.button_face(f.style, .Ghost, state, false)
     draw_face(mut f, inset_box(rect, 1.0), face)
     let icon = f.draws.len()
-    symbol(mut f, rect, if back { "chevron.left" } else { "chevron.right" }, 14.0, view_tone(face.ink))
-    if !enabled { f.draws[icon].opacity = 0.45 }
-    let label = if enabled { "$title — $target" } else { title }
-    part(mut f, Hit { rect, op }, label, BUTTON, false, enabled, .IconOnly)
+    symbol(mut f, rect, button.icon, 14.0, view_tone(face.ink))
+    if !button.enabled { f.draws[icon].opacity = 0.45 }
+    part(mut f, panel_hit(rect, button.command), button.label, BUTTON, false, button.enabled, .IconOnly)
 }
 
 priv fn navigation_buttons(mut f: ShellFrame, s: Shell) {
     let group = area(NAVIGATION_START, 7.0, NAVIGATION_END - NAVIGATION_START, NAVIGATION_SIZE)
     fill_shell(mut f, group, NAVIGATION_SURFACE, 6.0)
     let middle = NAVIGATION_START + NAVIGATION_SIZE
-    navigation_button(mut f, NAVIGATION_START, .NavigateBack, s.navigation.back, s.menu.mode == .NavigateBack)
-    navigation_button(mut f, middle, .NavigateForward, s.navigation.forward, s.menu.mode == .NavigateForward)
+    navigation_button(mut f, NAVIGATION_START, navigation_view(.NavigateBack, s.navigation.back, s.menu.mode == .NavigateBack))
+    navigation_button(mut f, middle, navigation_view(.NavigateForward, s.navigation.forward, s.menu.mode == .NavigateForward))
     let divider = area(middle - 0.5, 14.0, 1.0, 12.0)
     fill_shell(mut f, divider, if f.contrast { BORDER } else { NAVIGATION_DIVIDER }, 0.0)
 }
@@ -74,8 +80,12 @@ priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
     part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true, .IconOnly)
 }
 
+priv fn draw_pane_action(mut f: ShellFrame, rect: Box, button: deskui.PanelButton<PanelCommand>, size: f64) {
+    pane_button(mut f, panel_hit(rect, button.command), button.icon, button.label, size, button.selected)
+}
+
 priv fn account_button(mut f: ShellFrame, s: Shell) {
-    let account = Hit { rect: area(WINDOW_BUTTONS_END, 3.0, ACCOUNT_SIZE, ACCOUNT_SIZE), op: .Account, a: .AccountMenu }
+    let account = panel_hit(area(WINDOW_BUTTONS_END, 3.0, ACCOUNT_SIZE, ACCOUNT_SIZE), .{ op: .Account, a: .AccountMenu })
     let icon = inset_box(account.rect, 5.0)
     if s.account_menu != .Closed || over_control(f, account.rect) {
         fill_shell(mut f, inset_box(icon, -3.25), SECONDARY, 15.25)
@@ -102,8 +112,9 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     let start = std.f64.max(body.x, TITLE_TABS_START)
     if s.catalog.synced {
         let rect = area(end - TITLE_SHARE_SPACE, 7.0, 26.0, 26.0)
-        let share = Hit { rect, op: .Sidebar, a: .Sharing, b: .ToggleTool }
-        pane_button(mut f, share, "person.2", "공유", 17.0, false)
+        draw_pane_action(mut f, rect, .{
+            command: .{ op: .Sidebar, a: .Sharing, b: .ToggleTool }, icon: "person.2", label: "공유"
+        }, 17.0)
     }
     area(start, 0.0, std.f64.max(0.0, title_tabs_end(s, end) - start), TITLE_BAR_HEIGHT)
 }
@@ -143,8 +154,12 @@ priv fn tab_buttons(mut f: ShellFrame, s: Shell, pane: u64, strip: Box) {
     if !shows_tab_buttons(f, s, pane) { return }
     let y = strip.y + (strip.h - 26.0) * 0.5
     let cells = shell_cells(area(strip.x, y, strip.w, 26.0), false, [.Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(4.0)])
-    let right = Hit { rect: cells[1], op: .SplitPane, b: value_arg(pane), a: .Right }
-    let down = Hit { rect: cells[2], op: .SplitPane, a: .Down, b: value_arg(pane) }
-    pane_button(mut f, right, "rectangle.split.2x1", "오른쪽으로 분할", 17.0, false)
-    pane_button(mut f, down, "rectangle.split.1x2", "아래로 분할", 17.0, false)
+    draw_pane_action(mut f, cells[1], .{
+        command: .{ op: .SplitPane, a: .Right, b: value_arg(pane) }
+        icon: "rectangle.split.2x1", label: "오른쪽으로 분할"
+    }, 17.0)
+    draw_pane_action(mut f, cells[2], .{
+        command: .{ op: .SplitPane, a: .Down, b: value_arg(pane) }
+        icon: "rectangle.split.1x2", label: "아래로 분할"
+    }, 17.0)
 }

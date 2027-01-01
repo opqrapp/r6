@@ -12,49 +12,72 @@ priv fn scroll_tabs(mut s: Shell, strip: Hit, delta: f64, mode: CommandArg = .No
         length = display.tabs.len()
         selected = display.tab
     }
+    update_tab_scroll(mut s.panes[i], range, length, selected, delta, mode)
+    true
+}
+
+priv fn update_tab_scroll(mut pane: Pane, range: TabRange, length: u64, selected: u64,
+                          delta: f64, mode: CommandArg) {
+    assert range.count <= length && range.first <= length - range.count
     let first = range.first
-    let previous = s.panes[i].tab_wheel
-    s.panes[i].tab_wheel = 0.0
-    if range.count >= length { return true }
+    let previous = pane.tab_wheel
+    pane.tab_wheel = 0.0
+    if range.count >= length { return }
     if mode == .PreciseScroll {
         let distance = if (previous < 0.0) != (delta < 0.0) { delta } else { previous + delta }
         if std.f64.abs(distance) < 24.0 {
-            s.panes[i].tab_wheel = distance
-            return true
+            pane.tab_wheel = distance
+            return
         }
     }
     if delta < 0.0 && first + range.count < length { first += 1 }
     if delta > 0.0 && first > 0 { first -= 1 }
-    if first == range.first { return true }
-    s.panes[i].first_tab = if first < s.panes[i].tabs.len() { s.panes[i].tabs[first].id } else { 0u64 }
-    s.panes[i].scroll_tab = .Some(selected)
-    true
+    if first == range.first { return }
+    pane.first_tab = if first < pane.tabs.len() { pane.tabs[first].id } else { 0u64 }
+    pane.scroll_tab = .Some(selected)
 }
 
-priv fn tab_close(mut f: ShellFrame, tab: Tab, r: Box, center: f64) {
+priv struct TabHeaderView {
+    title: str
+    state: deskui.TabState
+    select: PanelCommand
+    close: Option<PanelCommand>
+    italic: bool
+}
+
+priv fn tab_header_view(s: Shell, p: Pane, tab: Tab, counts: Map<str, u64>, slot: TabSlot, hover: bool) -> TabHeaderView {
+    let current = tab.id == p.tab
+    let temporary = tab.id == 0
+    let name = if temporary && s.find.target is .Some(target) { target.title.clone() }
+               else { pane_tab_name(s, tab.document, counts) }
+    let closable = slot.hit.w >= slot.rect.w && slot.rect.w >= 52.0 && (current || hover)
+    TabHeaderView {
+        title: name
+        state: if !current { .Unselected } else if p.id == find_display_pane(s) { .Active } else { .Inactive }
+        select: .{ op: if temporary { .Submit } else { .SelectTab }, a: value_arg(tab.id) }
+        close: if closable { .Some(.{ op: if temporary { .Dismiss } else { .CloseTab }, a: value_arg(tab.id) }) } else { .None }
+        italic: temporary || tab.id == p.preview
+    }
+}
+
+priv fn tab_close(mut f: ShellFrame, command: PanelCommand, r: Box, center: f64) {
     let rect = area(r.x + r.w - 27.0, center - 11.5, 23.0, 23.0)
     let hover = over_control(f, rect)
     if hover { fill_shell(mut f, inset_box(rect, 2.5), TAB_CLOSE_HOVER, 4.0) }
     symbol(mut f, rect, "xmark", 12.0, if hover { INK } else { SECONDARY })
-    let op: CommandOp = if tab.id == 0 { .Dismiss } else { .CloseTab }
-    part(mut f, Hit { rect, op, a: value_arg(tab.id) }, "탭 닫기", BUTTON, false, true, .IconOnly)
+    part(mut f, panel_hit(rect, command), "탭 닫기", BUTTON, false, true, .IconOnly)
 }
 
 priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, slot: TabSlot, center: f64) {
     let r = slot.rect
-    let current = tab.id == p.tab
-    let hover = over_control(f, slot.hit)
+    let item = tab_header_view(s, p, tab, f.name_counts, slot, over_control(f, slot.hit))
+    let current = item.state != .Unselected
     let h = if f.style == .Figma { 24.0 } else { 28.0 }
     let plate = area(r.x + 2.0, center - h * 0.5, r.w - 4.0, h)
-    let state: deskui.TabState = if !current { .Unselected } else if p.id == find_display_pane(s) { .Active } else { .Inactive }
-    let tab_face = deskui.tab_face(f.style, state, contact(f, slot.hit))
+    let tab_face = deskui.tab_face(f.style, item.state, contact(f, slot.hit))
     if !current || f.style != .MacOS { draw_face(mut f, widget_clip(plate, .Some(slot.hit)), tab_face) }
-    let name = pane_tab_name(s, tab.document, f.name_counts)
-    if tab.id == 0 {
-        if s.find.target is .Some(target) { name = target.title.clone() }
-    }
-    let op: CommandOp = if tab.id == 0 { .Submit } else { .SelectTab }
-    part(mut f, Hit { rect: slot.hit, op, a: value_arg(tab.id) }, name, TAB_ITEM, current, true)
+    let name = move item.title
+    part(mut f, panel_hit(slot.hit, item.select), name, TAB_ITEM, current, true)
     let color = view_tone(tab_face.ink)
     let height = if f.style == .Figma { 16.0 } else { 18.0 }
     let title = area(r.x + 10.0, center - height * 0.5, title_width(r.w), height)
@@ -65,16 +88,15 @@ priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, slot: TabSlot
             name = label.visible.clone()
         }
     }
-    let preview_italic = tab.id == 0 || tab.id == p.preview
     let clipped = slot.hit.w < r.w
     let index = f.draws.len()
-    caption_face(mut f, title, name, size, color, face, false, preview_italic)
+    caption_face(mut f, title, name, size, color, face, false, item.italic)
     if clipped && index < f.draws.len() {
         let clip = widget_clip(slot.hit, f.draws[index].clip)
         if clip.w <= 0.0 { f.draws.truncate(index) }
         else { f.draws[index].clip = .Some(clip) }
     }
-    if !clipped && r.w >= 52.0 && (current || hover) { tab_close(mut f, tab, r, center) }
+    if item.close is .Some(command) { tab_close(mut f, command, r, center) }
 }
 
 priv fn pane_tabs(mut f: ShellFrame, s: Shell, p: Pane, strip: Box) {

@@ -1,0 +1,27 @@
+namespace outline
+
+test "pane actions and preview tabs retain their owner without mutating live tabs" {
+    let s = shell_fixture()
+    let pane: view Pane = s.panes[0]
+    let header = pane_header_view(s, pane)
+    assert header.favorite.command == PanelCommand { op: .ToggleFavorite, a: value_arg(pane.document), b: value_arg(pane.id) }
+    let display = find_tab_display(pane, 3)
+    let slot = TabSlot { index: 0, rect: area(0.0, 0.0, 100.0, 28.0), hit: area(0.0, 0.0, 100.0, 28.0) }
+    let tab = display.tabs[display.tabs.len() - 1]
+    let item = tab_header_view(s, display, tab, tab_counts(s), slot, false)
+    assert item.select.op == .Submit && item.italic
+    let assert .Some(close) = item.close
+    assert close.op == .Dismiss && pane.document == 2
+    slot.hit.w = 48.0
+    assert tab_header_view(s, display, tab, tab_counts(s), slot, true).close.is_none()
+}
+
+test "save and navigation declarations retain disabled labels and targets" {
+    let assert .Some(save) = save_view(SaveIndicator { writable: false })
+    assert !save.enabled && save.label == "보기 전용" && save.command.op == .Save
+    assert save_view(SaveIndicator { visible: false }).is_none()
+    let back = navigation_view(.NavigateBack, "", false)
+    assert back.command.op == .NavigateBack && !back.enabled && back.label == "뒤로 가기"
+    let forward = navigation_view(.NavigateForward, "기록", true)
+    assert forward.selected && forward.enabled && forward.label == "앞으로 가기 — 기록"
+}

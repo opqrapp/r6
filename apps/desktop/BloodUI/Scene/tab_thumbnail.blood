@@ -74,20 +74,33 @@ priv fn thumbnail_start(layout: Layout, scroll: f64, page: Page) -> u64 {
     line_at(page, layout.lines[line].range.start)
 }
 
+priv struct ThumbnailView {
+    height: f64
+    hint: str
+    title: str
+}
+
+priv fn thumbnail_view(app: Editor, doc: u64, style: deskui.ThemeStyle) -> ThumbnailView needs { GlyphMeasure } {
+    ThumbnailView {
+        height: thumbnail_height(app)
+        hint: if app.window != 0 && tab_count(app.shell) == 1 { "창 이동" } else { "새 창으로 분리" }
+        title: fitted_tab_name(document_name(app.shell, doc), 244.0, caption_weight(style, true), false, 11.0)
+    }
+}
+
 priv fn tab_thumbnail(app: Editor, tab: u64) -> Vec<Draw> needs { GlyphMeasure } {
     let .Some((i, j)) = tab_location(app.shell, tab) else { return [] }
     let doc = app.shell.panes[i].tabs[j].document
     let .Some(index) = buffer_index(app, doc) else { return [] }
-    let height = thumbnail_height(app)
     let f = control_frame(app.shell)
+    let card = thumbnail_view(app, doc, f.style)
+    let height = card.height
     fill_shell(mut f, area(0.0, 0.0, 272.0, height), FOOTER, 0.0)
-    let hint = if app.window != 0 && tab_count(app.shell) == 1 { "창 이동" } else { "새 창으로 분리" }
-    caption(mut f, area(0.0, 7.0, 272.0, 18.0), hint, 12.0, INK, true, true)
+    caption(mut f, area(0.0, 7.0, 272.0, 18.0), card.hint, 12.0, INK, true, true)
     let box = area(5.0, 33.0, 262.0, height - 38.0)
     fill_shell(mut f, box, ACCENT, 7.0)
     fill_shell(mut f, inset_box(box, 1.5), CANVAS, 5.5)
-    let name = fitted_tab_name(document_name(app.shell, doc), 244.0, caption_weight(f.style, true), false, 11.0)
-    caption(mut f, area(14.0, 40.0, 244.0, 18.0), name, 11.0, INK, true, false)
+    caption(mut f, area(14.0, 40.0, 244.0, 18.0), card.title, 11.0, INK, true, false)
     let input: view Input = app.docs[index].input
     if tab == app.view_tab {
         let start = thumbnail_start(app.layout, app.scroll, input.base)

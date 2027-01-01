@@ -66,8 +66,35 @@ priv fn crumb_separator(mut f: ShellFrame, x: f64, rect: Box, gap: f64) {
     symbol(mut f, area(x, rect.y, gap, rect.h), "chevron.right", 12.0, SECONDARY)
 }
 
+@derive(Copy)
+priv struct BreadcrumbView {
+    owner: CommandArg
+    hidden: bool
+    compact: bool
+    collapse: bool
+    gap: f64
+    title_width: f64
+}
+
+priv fn breadcrumb_view(pane: Pane, width: f64) -> BreadcrumbView {
+    let path: view Vec<PanelRow> = pane.trail
+    let compact = width < 132.0
+    let gap = if compact { 6.0 } else { 12.0 }
+    let title_width = if path.is_empty() { 0.0 } else { arg_value(path[0].b).to_f64() + 12.0 }
+    let full = title_width
+    for i in 0..path.len() {
+        if i > 0 { full += arg_value(path[i].b).to_f64() + 10.0 + gap }
+    }
+    let collapse = full > width - 26.0 - gap
+    BreadcrumbView {
+        owner: value_arg(pane.id), hidden: collapse && path.len() > 2
+        compact, collapse, gap, title_width
+    }
+}
+
 priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
-    f.hits.push(Hit { rect, op: .Breadcrumb, a: value_arg(pane.document), b: value_arg(pane.id) })
+    let bar = breadcrumb_view(pane, rect.w)
+    f.hits.push(panel_hit(rect, .{ op: .Breadcrumb, a: value_arg(pane.document), b: bar.owner }))
     let path: view Vec<PanelRow> = pane.trail
     if path.is_empty() {
         if entry_index(shell.catalog, pane.document) is .Some(i) {
@@ -81,27 +108,22 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
         }
         return
     }
-    let compact = rect.w < 132.0
-    let gap = if compact { 6.0 } else { 12.0 }
+    let compact = bar.compact
+    let gap = bar.gap
     let home = Box { w: 26.0, ..rect }
     symbol(mut f, home, "smallcircle.filled.circle", 16.0, SECONDARY)
-    f.hits.push(Hit { rect: home, op: .NavigatePath, b: value_arg(pane.id) })
+    f.hits.push(panel_hit(home, .{ op: .NavigatePath, b: bar.owner }))
     let x = home.x + home.w
     let end = rect.x + rect.w
-    let title_width = arg_value(path[0].b).to_f64() + 12.0
-    let full = title_width
-    for i in 1..path.len() { full += arg_value(path[i].b).to_f64() + 10.0 + gap }
-    let collapse = full > end - x - gap
-    let hidden = collapse && path.len() > 2
-    if !hidden || !compact {
+    if !bar.hidden || !compact {
         crumb_separator(mut f, x, rect, gap)
         x += gap
     }
     let n = path.len()
-    if hidden {
+    if bar.hidden {
         let more = area(x, rect.y, if compact { 18.0 } else { 24.0 }, rect.h)
         symbol(mut f, more, "ellipsis", 14.0, SECONDARY)
-        f.hits.push(Hit { rect: more, op: .PathMenu, b: value_arg(pane.id) })
+        f.hits.push(panel_hit(more, .{ op: .PathMenu, b: bar.owner }))
         x += more.w
         if !compact {
             crumb_separator(mut f, x, rect, gap)
@@ -112,13 +134,13 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
     while n > 1 {
         n -= 1
         let w = arg_value(path[n].b).to_f64() + 10.0
-        if collapse {
+        if bar.collapse {
             let room = std.f64.max(0.0, end - x - gap)
-            w = std.f64.min(w, std.f64.floor(std.f64.max(room * 0.5, room - title_width)))
+            w = std.f64.min(w, std.f64.floor(std.f64.max(room * 0.5, room - bar.title_width)))
         }
         let link = area(x, rect.y, w, rect.h)
         caption(mut f, link, path[n].title, navigation_size(f.style), SECONDARY, false, true)
-        f.hits.push(Hit { rect: link, op: .NavigatePath, a: path[n].a, b: value_arg(pane.id) })
+        f.hits.push(panel_hit(link, .{ op: .NavigatePath, a: path[n].a, b: bar.owner }))
         crumb_separator(mut f, x + w, rect, gap)
         x += w + gap
     }

@@ -61,25 +61,44 @@ priv fn split_ratio(shell: Shell, width: f64, height: f64, id: u64, x: f64, y: f
     0
 }
 
-priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
-    let publish = shows_publication_button(s, p)
-    let actions = shell_cells(area(r.x, r.y + 6.0, r.w, 22.0), false, [
-        .Fixed(20.0), .Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(if publish { 26.0 } else { 0.0 }), .Fixed(6.0)
-    ])
+priv struct PaneHeaderView {
+    favorite: deskui.PanelButton<PanelCommand>
+    completed: deskui.PanelButton<PanelCommand>
+    publish: bool
+}
+
+priv fn pane_header_view(s: Shell, p: Pane) -> PaneHeaderView {
     let focused = !p.trail.is_empty()
     let pinned = if focused {
         for pin in s.pins {
             if pin.op == .OpenBranchPin && arg_value(pin.a) == p.document && pin.branch == arg_value(p.trail[0].a) { break true }
         } else { false }
     } else { s.favorites.contains(p.document) }
-    let star = Hit { rect: actions[2], op: if focused { .ToggleBranchPin } else { .ToggleFavorite }, a: value_arg(p.document), b: value_arg(p.id) }
-    pane_button(mut f, star, if pinned { "star.fill" } else { "star" },
-                if pinned { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" }, 17.0, pinned)
     let hidden = p.hide_completed
-    let completed = Hit { rect: actions[3], op: .ToggleCompleted, b: value_arg(p.id) }
-    pane_button(mut f, completed, if hidden { "checkmark.circle.fill" } else { "checkmark.circle" },
-                if hidden { "완료된 항목 보기" } else { "완료된 항목 숨기기" }, 15.0, hidden)
-    if publish { publication_button(mut f, s, p, actions[4]) }
+    PaneHeaderView {
+        favorite: .{
+            command: .{ op: if focused { .ToggleBranchPin } else { .ToggleFavorite },
+                        a: value_arg(p.document), b: value_arg(p.id) }
+            icon: if pinned { "star.fill" } else { "star" }, selected: pinned
+            label: if pinned { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" }
+        }
+        completed: .{
+            command: .{ op: .ToggleCompleted, b: value_arg(p.id) }
+            icon: if hidden { "checkmark.circle.fill" } else { "checkmark.circle" }, selected: hidden
+            label: if hidden { "완료된 항목 보기" } else { "완료된 항목 숨기기" }
+        }
+        publish: shows_publication_button(s, p)
+    }
+}
+
+priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
+    let header = pane_header_view(s, p)
+    let actions = shell_cells(area(r.x, r.y + 6.0, r.w, 22.0), false, [
+        .Fixed(20.0), .Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(if header.publish { 26.0 } else { 0.0 }), .Fixed(6.0)
+    ])
+    draw_pane_action(mut f, actions[2], header.favorite, 17.0)
+    draw_pane_action(mut f, actions[3], header.completed, 15.0)
+    if header.publish { publication_button(mut f, s, p, actions[4]) }
     draw_path(mut f, s, p, actions[1])
 }
 
@@ -98,7 +117,7 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     if search && s.find.target is .Some(target) {
         let display = find_tab_display(p, target.document)
         pane_tabs(mut f, s, display, strip)
-        if has_find_context(s) { draw_find_context(mut f, s.find.rows[s.cursor], header) }
+        draw_find_context(mut f, s.find, s.cursor, header)
         f.panes.push(Viewport { id: p.id, tab: display.tab, document: target.document, rect, search: true })
         return
     }

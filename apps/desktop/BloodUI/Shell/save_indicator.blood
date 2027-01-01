@@ -15,16 +15,20 @@ priv fn save_indicator(app: Editor) -> SaveIndicator {
                     dirty: pending(doc) }
 }
 
-priv fn save_button(mut f: ShellFrame, state: SaveIndicator, rect: Box) {
-    if !state.visible { return }
+priv fn save_view(state: SaveIndicator) -> Option<deskui.PanelButton<PanelCommand>> {
+    if !state.visible { return .None }
     let title = if state.failed { "저장 실패 · 다시 시도" }
                 else if !state.writable { "보기 전용" }
                 else if state.dirty { "저장 대기 중 · 지금 저장" }
                 else { "이 Mac에 저장됨 · 지금 저장" }
     let icon = if state.failed { "exclamationmark.circle" }
                else if state.writable { "internaldrive" } else { "lock" }
-    let red = BROWSE_ERROR
-    let color = if state.failed { red } else if over_control(f, rect) { INK } else { SECONDARY }
-    symbol(mut f, rect, icon, 16.0, color)
-    part(mut f, Hit { rect, op: .Save }, title, BUTTON, false, state.writable, .IconOnly)
+    .Some(.{ command: .{ op: .Save }, label: title, icon, enabled: state.writable })
+}
+
+priv fn save_button(mut f: ShellFrame, state: SaveIndicator, rect: Box) {
+    let .Some(button) = save_view(state) else { return }
+    let color = if state.failed { BROWSE_ERROR } else if over_control(f, rect) { INK } else { SECONDARY }
+    symbol(mut f, rect, button.icon, 16.0, color)
+    part(mut f, panel_hit(rect, button.command), button.label, BUTTON, false, button.enabled, .IconOnly)
 }

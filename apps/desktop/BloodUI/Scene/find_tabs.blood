@@ -136,19 +136,27 @@ priv fn find_tab_display(p: Pane, document: u64) -> Pane {
 
 // Metadata hits may have no text range in the document itself. Keep their
 // matched excerpt visible above the document, including detached comments.
-priv fn has_find_context(s: Shell) -> bool {
-    if s.find.fetching.is_some() || s.cursor >= s.find.rows.len() { return false }
-    let row: view PanelRow = s.find.rows[s.cursor]
-    let e: view FindExcerpt = row.excerpt
-    row.op == .FindResult && (e.kind == 2 || e.kind == 3 || e.kind == 4) && e.icon != "paperclip"
+priv struct FindContextView {
+    index: u64
+    icon: str
+    text: str
+    highlighted: bool
 }
 
-priv fn draw_find_context(mut f: ShellFrame, row: PanelRow, header: Box) {
-    let line = area(header.x + PANEL_TEXT_X, header.y, std.f64.max(0.0, header.w - 2.0 * PANEL_TEXT_X), header.h)
+priv fn find_context_view(state: SearchState, index: u64) -> Option<FindContextView> {
+    if state.fetching.is_some() || index >= state.rows.len() { return .None }
+    let row: view PanelRow = state.rows[index]
     let e: view FindExcerpt = row.excerpt
+    if row.op != .FindResult || (e.kind != 2 && e.kind != 3 && e.kind != 4) || e.icon == "paperclip" { return .None }
+    .Some(.{ index, icon: find_icon(row), highlighted: e.width > 0.0,
+             text: if e.width > 0.0 { e.passage.clone() } else { row.title.clone() } })
+}
+
+priv fn draw_find_context(mut f: ShellFrame, state: SearchState, cursor: u64, header: Box) {
+    let .Some(item) = find_context_view(state, cursor) else { return }
+    let line = area(header.x + PANEL_TEXT_X, header.y, std.f64.max(0.0, header.w - 2.0 * PANEL_TEXT_X), header.h)
     let r = Box { x: line.x + PANEL_ICON_WIDTH, w: std.f64.max(0.0, line.w - PANEL_ICON_WIDTH), ..line }
-    symbol(mut f, area(line.x, line.y, 16.0, line.h), find_icon(row), 13.0, BROWSE_NOTE)
-    if e.width > 0.0 { find_highlights(mut f, r, e.marks) }
-    let text = if e.width > 0.0 { e.passage.clone() } else { row.title.clone() }
-    caption(mut f, r, text, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_INK, false, false)
+    symbol(mut f, area(line.x, line.y, 16.0, line.h), item.icon, 13.0, BROWSE_NOTE)
+    if item.highlighted { find_highlights(mut f, r, state.rows[item.index].excerpt.marks) }
+    caption(mut f, r, item.text, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_INK, false, false)
 }
