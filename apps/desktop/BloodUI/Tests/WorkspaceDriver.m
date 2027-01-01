@@ -32,6 +32,7 @@ static size_t labels, quads;
 static BOOL hasExplorer, hasSearchLabel, renderingThumbnail;
 static double pageDownWidth;
 extern void test_file_find(uint64_t app);
+extern void test_startup_events(void);
 extern void test_find_events(uint64_t app, uint64_t first);
 extern void record_find_clear(double x, double y);
 extern void test_window_events(uint64_t app);
@@ -594,6 +595,7 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
 int main(void) {
     @autoreleasepool {
         assert(blood_thread_enter() == 0);
+        test_startup_events();
         // The Blood service suite runs before this driver in core.sh.
         uint64_t code = hg_main();
         if (blood_last_trap_code()) fprintf(stderr,"%s\n",blood_last_trap_msg());

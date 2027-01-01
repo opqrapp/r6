@@ -2,27 +2,11 @@ namespace outline
 
 priv const LOGIN_CONTROLS: u64 = 95
 
-priv fn entry_frame(app: Editor) -> ShellFrame {
-    if app.login is .Some(prompt) { return login_frame(app, prompt) }
-    let x = app.width * 0.5
-    let y = app.height * 0.5
-    let f = control_frame(app.shell)
-    f.group = LOGIN_CONTROLS
-    fill_shell(mut f, area(0.0, 0.0, app.width, app.height), if f.style == .Figma { SIDEBAR } else { MATERIAL }, 0.0)
-    symbol(mut f, area(x - 32.0, y - 138.0, 64.0, 60.0), "square.stack.3d.up", 52.0, ACCENT)
-    caption(mut f, area(0.0, y - 72.0, app.width, 40.0), "닷빔", if f.style == .Figma { 18.0 } else { 26.0 }, INK, true, true)
-    caption(mut f, area(28.0, y - 24.0, app.width - 56.0, 31.0), app.shell.message, navigation_size(f.style, 14.0), if app.waiting { SECONDARY } else { BROWSE_ERROR }, false, true)
-    if !app.waiting {
-        let name = "다시 시도"
-        tool(mut f, control_plate(f.style, area(x - 110.0, y + 24.0, 220.0, 40.0)), name, .Submit, .None, false)
-    }
-    f
-}
-
 @derive(std.Json)
 priv struct LoginPrompt {
     subtitle: str
     busy: bool = false
+    automatic: bool = false
     failed: bool = false
     cancellable: bool = true
     local: bool = false
@@ -115,13 +99,10 @@ priv fn login_options(mut f: ShellFrame, p: LoginPrompt, x: f64, y: f64, confirm
     }
 }
 
-priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
-    let f = control_frame(app.shell)
-    f.group = LOGIN_CONTROLS
+priv fn login_frame(mut f: ShellFrame, app: Editor, p: LoginPrompt) {
     let x = app.width * 0.5
     let y = (app.height - 262.0) * 0.5
     let figma = f.style == .Figma
-    fill_shell(mut f, area(0.0, 0.0, app.width, app.height), if figma { SIDEBAR } else { FOOTER }, 0.0)
     caption(mut f, area(x - 192.0, y + 44.0, 384.0, 26.0), "워크스페이스에 로그인", if figma { 18.0 } else { 21.0 }, INK, true, true)
     let picker = p.server == CHANNEL_BETA || p.server == CHANNEL_PROD
     if picker {
@@ -149,18 +130,22 @@ priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
         login_options(mut f, p, x, y, app.login_menu == 2)
         for i in first..f.draws.len() { f.draws[i].floating = true }
     }
-    f
 }
 
 priv fn login_action(mut app: Editor, op: CommandOp) -> bool needs { Store } {
-    if op == .Submit && !app.waiting && app.login_menu == 0 { return start_store(mut app, true) }
+    if op == .Submit && !app.waiting && app.login_menu == 0 && !automatic_entry(app) {
+        app.login_focus = FocusScope {}
+        return start_store(mut app, true)
+    }
     let .Some(p) = app.login else { return false }
     if p.busy {
         if op != .Cancel || !p.cancellable { return false }
+        app.login_focus = FocusScope {}
         let (ok, _) = request(.CancelLogin, 0, .None, "")
         return ok
     }
     if p.server != CHANNEL_BETA && p.server != CHANNEL_PROD { return false }
+    app.login_focus = FocusScope {}
     if op == .LoginMenu && app.login_menu == 0 { app.login_menu = 1; return true }
     if op == .LoginServer && app.login_menu == 1 { app.login_menu = 2; return true }
     if op == .SwitchServer && app.login_menu == 2 {
@@ -171,9 +156,50 @@ priv fn login_action(mut app: Editor, op: CommandOp) -> bool needs { Store } {
     false
 }
 
+// Keep lifecycle events running without routing input through a locked workspace's menus.
+priv fn dispatch_entry(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
+    if e.op == .ControlKey || e.op == .ActivateControl { return control_key(mut app, e, text) }
+    control(mut app, e, false) ?? false
+}
+
 priv fn login_event(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    if automatic_entry(app) { return e.op == .Cancel && login_action(mut app, .Cancel) }
+    if app.shell.held is .Some(held) && held.group != LOGIN_CONTROLS { app.shell.held = .None }
     if button_event(mut app, e, true) is .Some(result) { return result }
     if e.op == .Cancel { return login_action(mut app, .Cancel) }
-    if e.op == .Newline && !app.waiting { return login_action(mut app, .Submit) }
+    if e.op == .Newline && !app.waiting { return login_key(mut app, .ControlActivate) }
     e.op == .MouseDown && login_action(mut app, .Dismiss)
+}
+
+// Keep keyboard navigation separate from the workspace focus saved under a lock.
+priv fn login_selection(app: Editor, parts: Vec<Part>) -> FocusScope {
+    let focus = FocusScope {}
+    if app.login_focus.active && focus_index(parts, app.login_focus.stop).is_some() {
+        focus.active = true
+        focus.stop = app.login_focus.stop
+        return focus
+    }
+    for p in parts {
+        if p.enabled && (p.op == .Submit || p.op == .Dismiss) { return FocusScope { active: true, stop: stop_for(p) } }
+    }
+    focus
+}
+
+priv fn login_key(mut app: Editor, arg: CommandArg) -> bool needs { Store } {
+    if app.waiting || automatic_entry(app) { return false }
+    if arg == .ControlCancel { return login_action(mut app, .Cancel) }
+    let frame = entry_frame(app)
+    let focus = login_selection(app, frame.parts)
+    if arg == .ControlActivate {
+        let .Some(i) = focus_index(frame.parts, focus.stop) else { return false }
+        return login_action(mut app, frame.parts[i].op)
+    }
+    let direction = match arg {
+        .ControlNextGroup => CommandArg.ControlNext
+        .ControlPreviousGroup => CommandArg.ControlPrevious
+        _ => arg
+    }
+    if !move_stop(mut focus, frame.parts, direction) { return false }
+    app.login_focus = move focus
+    true
 }

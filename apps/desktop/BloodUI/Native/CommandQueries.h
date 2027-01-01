@@ -60,6 +60,7 @@ typedef NS_ENUM(uint64_t, HGQuery) {
     HGWordSelectionStart = 94,
     HGWordSelectionEnd = 95,
     HGCodeSelection = 96,
+    HGOpening = 97,
 };
 
 typedef NS_ENUM(uint64_t, HGQuitState) {

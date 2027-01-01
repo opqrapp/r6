@@ -45,7 +45,11 @@ priv fn command_sync(mut b: Backend, retry: bool)
         else {
             b.phase = "opening"
             let app = b.library.app.clone()
-            start_library(mut b, app)?
+            if (try start_library(mut b, app)) is .Err(issue) {
+                // A synchronous failure has no worker left to report it on the next poll.
+                handle_backend_issue(mut b, issue)?
+                fail issue.clone()
+            }
         }
         return
     }
@@ -136,18 +140,23 @@ priv fn stale_documents(mut b: Backend, selected: u64) -> (Vec<u64>, Option<bool
     (move result, personal)
 }
 
+priv fn handle_backend_issue(mut b: Backend, issue: Issue)
+    needs { AuthHost, Workers, Disk, Defaults, SQLite } fails { Issue } {
+    if issue.code == 401 {
+        stop_jobs(mut b)
+        account_expire(mut b, b.selected != 0)
+    } else if issue.code == 403 || issue.code == 404 || b.revoked != 0 {
+        deny_access(mut b)
+    } else if b.phase == "opening" {
+        b.phase = "failed"
+        b.message = issue.message.clone()
+    } else { fail issue.clone() }
+}
+
 priv fn backend_state(mut b: Backend, selected: u64) -> str
     needs { AuthHost, Workers, Disk, Defaults, RankEntropy, SQLite } fails { Issue } {
     if (try poll_backend(mut b)) is .Err(issue) {
-        if issue.code == 401 {
-            stop_jobs(mut b)
-            account_expire(mut b, b.selected != 0)
-        } else if issue.code == 403 || issue.code == 404 || b.revoked != 0 {
-            deny_access(mut b)
-        } else if b.phase == "opening" {
-            b.phase = "failed"
-            b.message = issue.message.clone()
-        } else { fail issue.clone() }
+        handle_backend_issue(mut b, issue)?
     }
     let ready = b.phase == "ready"
     let (stale, personal): (Vec<u64>, Option<bool>) = if ready { stale_documents(mut b, selected)? } else { (Vec.new<u64>(), .None) }

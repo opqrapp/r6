@@ -213,6 +213,31 @@ priv fn enter_past_broken(app: AppPaths, api: AccountAPI, profile: AccountProfil
     assert chosen.switched && b.active == home && call_desktop(mut b, .ConfirmOrganization, mine, .Value(home))? == "1"
 }
 
+priv fn check_index_retry(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
+    needs { Disk, SQLite, RankEntropy, Workers, Defaults, AuthHost, Helper, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let library = load_library(app, api, suite)?
+    let path = library_index(library)?
+    let saved = file_read(path, 0x1000000)?
+    file_write(path, std.bytes.of_str("{"), true)?
+    let b = Backend { suite: suite.clone(), api: api.clone(), profile: profile.clone(), offline: true, phase: "opening",
+                      library: Library { app: app.clone() }, next_id: fixture_worker() }
+    defer release_spaces(mut b)
+    let .Err(first) = try start_library(mut b, app) else { fail invalid_entry() }
+    handle_backend_issue(mut b, first)?
+    assert first.message == corrupt_data().message && b.phase == "failed"
+    for _ in 0..2 {
+        let .Err(issue) = try call_desktop(mut b, .Catalog, 0, .RetryStartup) else { fail invalid_entry() }
+        assert issue.message == first.message && b.startup == 0 && b.active == 0
+        let .Ok(state) = try std.json.decode<State>(backend_state(mut b, 0)?) else { fail invalid_entry() }
+        assert state.phase == "failed" && state.message == first.message && !state.writable
+        assert b.api.user == api.user && b.auth.prompt.is_none()
+    }
+    file_write(path, saved, true)?
+    assert call_desktop(mut b, .Catalog, 0, .RetryStartup)?.is_empty()
+    assert b.phase == "ready" && b.message.is_empty() && org_bound(b) == ids.team
+    assert current_space(b)?.remote == ids.plan
+}
+
 // File loss, a different local ID and a different account binding all leave
 // the copy closed. Repairing each in place makes it usable again.
 priv fn check_broken_copy(app: AppPaths, api: AccountAPI, profile: AccountProfile, suite: str, ids: ChoiceIds)
@@ -282,4 +307,5 @@ priv fn check_choice_memory(app: AppPaths, api: AccountAPI, profile: AccountProf
     expect_restore(app, api, profile, suite, ids.guest, "")?
     // A last copy that cannot be opened no longer blocks every launch.
     check_broken_copy(app, api, profile, suite, ids)?
+    check_index_retry(app, api, profile, suite, ids)?
 }

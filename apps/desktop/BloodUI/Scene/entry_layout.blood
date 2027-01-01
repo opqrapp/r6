@@ -1,0 +1,55 @@
+namespace outline
+
+// This is the only layout read before login. No catalog, tab IDs or text.
+@derive(std.Json, Copy)
+priv struct EntryLayout {
+    left: f64 = 0.0
+    right: f64 = 0.0
+    explorerLeft: Option<bool> = .None
+}
+
+priv fn entry_layout_key() -> str needs { ChannelStorage } {
+    let bundle = channel_value(0, []) ?? ""
+    if bundle.is_empty() { return "" }
+    let channel = channel_number(bundle, worktree_mode(bundle) != 0)
+    if channel == CHANNEL_UNKNOWN { return "" }
+    let selection = channel_selection(channel, channel_value(2, []) ?? "")
+    "r6.window.entry.${selection}"
+}
+
+priv fn valid_entry_width(width: f64) -> bool {
+    width == 0.0 || (width >= 180.0 && width <= 400.0)
+}
+
+priv fn restore_entry_layout(mut app: Editor, data: str) {
+    let .Ok(layout) = try std.json.decode<EntryLayout>(data) else { return }
+    if !valid_entry_width(layout.left) || !valid_entry_width(layout.right) { return }
+    app.entry = layout
+}
+
+priv fn entry_layout(s: Shell, width: f64) -> EntryLayout {
+    let (main, other) = dock_widths(s, width)
+    let layout = EntryLayout { left: if s.left { main } else { other }, right: if s.left { other } else { main } }
+    for secondary in [false, true] {
+        if (if secondary { other } else { main }) == 0.0 { continue }
+        for part in shown_tools(s, secondary) {
+            if dock_tool(part.mode) == .Explorer { layout.explorerLeft = .Some(s.left != secondary) }
+        }
+    }
+    layout
+}
+
+priv fn capture_entry_layout(mut app: Editor, front: u64) {
+    app.entry = if window_index(app, front) is .Some(i) {
+        entry_layout(app.windows[i].shell, app.windows[i].width)
+    } else { entry_layout(app.shell, app.width) }
+}
+
+priv fn save_entry_layout(h: u64, key: str) needs { Defaults } {
+    let value = std.hot.try_with_box<Editor, str>(h) { app =>
+        if !app.ready || app.locked || app.shell.file { return "" }
+        std.json.encode(app.entry)
+    } ?? ""
+    // A failed layout hint must never block quitting or the next login.
+    if !value.is_empty() { let _ = Defaults.save([], std.bytes.of_str(key), std.bytes.of_str(value), true) }
+}

@@ -122,11 +122,17 @@ priv fn backend_call(mut b: Backend, op: StoreOp, a: u64, arg: StoreArg, value: 
         return ""
     }
     if op == .Catalog {
+        let retry = arg is .RetryStartup
+        if retry && (a != 0 || !value.is_empty()) { fail invalid_entry() }
         if b.phase == "idle" {
             initialize_host(mut b)?
             if b.example { start_example_host(mut b)? }
             else { let _ = account_panel(mut b, .Catalog, a, c, value)? }
+        } else if retry && (b.phase == "failed" || b.phase == "locked") {
+            command_sync(mut b, true)?
         }
+        // A ready backend may still reject an open copy on the next poll.
+        if retry { return "" }
         return backend_catalog(mut b, 0, value)?
     }
     if op == .BindWindow { return rebind_window(mut b, a, c, value)? }

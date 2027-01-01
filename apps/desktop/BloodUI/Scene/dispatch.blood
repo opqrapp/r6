@@ -216,6 +216,7 @@ priv fn control(mut app: Editor, e: Event, returning_click: bool) -> Option<bool
 
 priv fn dispatch_resolving(mut app: Editor, e: Event, text: str,
                            mut shortcut: Option<(CommandOp, CommandArg)>) -> bool needs { Store, GlyphMeasure } {
+    if !app.ready || app.locked { return dispatch_entry(mut app, e, text) }
     let before = (app.shell.dock_offsets[1], app.shell.explorer_offset)
     defer {
         respect_explorer_input(mut app.shell, e.op, before)

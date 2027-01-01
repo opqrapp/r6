@@ -24,8 +24,11 @@ priv fn login_progress(mut f: ShellFrame, x: f64, y: f64, tick: u64, dark: bool)
 }
 
 priv fn progress_tick(mut app: Editor, millis: u64) -> bool {
-    let .Some(prompt) = app.login else { return false }
-    if !prompt.busy || !app.waiting || !app.shell.motion { return false }
+    if !app.waiting || (app.ready && !app.locked) { return false }
+    if automatic_entry(app) {
+        if !app.entry_delayed { app.entry_delayed = true; return true }
+    } else if app.login is .Some(prompt) && !prompt.busy { return false }
+    if !app.shell.motion { return false }
     let tick = (millis / 100) % 8
     if tick == app.login_tick { return false }
     app.login_tick = tick

@@ -74,9 +74,18 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
 - (void)connectKeys {
     __weak HGInputView *weak = self;
     __block HGShortcutPress held = {0};
+    __block BOOL entryPress = NO;
     id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
         HGInputView *view = weak;
         if (!view || e.window != view.window || view.window.firstResponder != view || view.window.attachedSheet) return e;
+        BOOL stale = [view predatesInputTarget:e];
+        BOOL ready = hg_query(view.handle, HGReady) == 1;
+        if (!e.isARepeat) entryPress = stale || !ready;
+        if (e.isARepeat && entryPress) return nil;
+        // AppKit keeps Quit and Hide. Document actions validate the original key timestamp.
+        if ((!ready || stale) && (e.modifierFlags & NSEventModifierFlagCommand)) return e;
+        if (stale) return nil;
+        if (!ready) return [view navigateControls:e] ? nil : e;
         if (shortcutRepeat(&held, e.keyCode, e.isARepeat, view.handle)) return nil;
         if (view.hasMarkedText) return e;
         NSEventModifierFlags f = e.modifierFlags;
@@ -115,6 +124,7 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
+    if ([self predatesInputTarget:event] || !hg_query(self.handle, HGReady)) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     if ([self send:(HGEvent){.op = HGContextMenu, .x = p.x, .y = p.y} text:nil]) return;
     if (hg_hit(self.handle, p.x, p.y) == UINT64_MAX) return;

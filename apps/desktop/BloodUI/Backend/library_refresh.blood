@@ -216,6 +216,7 @@ priv fn start_library(mut b: Backend, app: AppPaths) needs { Disk, Defaults, Wor
     }
     b.startup = start_library_worker(mut b, task)?
     b.startup_stage = "initial"
+    Workers.notify_startup(b.startup)
 }
 
 priv fn refresh_catalog(mut b: Backend) needs { Workers } fails { Issue } {
@@ -302,6 +303,7 @@ priv fn finish_library_start(mut b: Backend, reply: LibraryReply, resumed: bool)
         } else {
             b.startup_stage = "download"
             b.startup = start_library_worker(mut b, task)?
+            Workers.notify_startup(b.startup)
         }
         return
     }

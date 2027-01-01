@@ -33,6 +33,27 @@ priv fn window_rows(mut b: Backend) -> Vec<PanelRow>
     state.rows
 }
 
+// A poll checks the live workspace and any other workspace with a retained document.
+priv fn check_window_retry(mut b: Backend, k: WindowKeys)
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    assert b.active == k.notes && b.parked_spaces.contains(k.home)
+    for key in [k.notes, k.home] {
+        let db = b.spaces[space_index(b, key)?].db
+        let user = b.api.user.clone()
+        let _ = db_apply(db, "UPDATE account_binding SET user_id=?", [.Some(uuid())])?
+        for _ in 0..2 {
+            let .Err(issue) = try call_desktop(mut b, .Poll) else { fail invalid_entry() }
+            assert issue.code == 409 && b.phase == "ready"
+            assert call_desktop(mut b, .Catalog, 0, .RetryStartup)?.is_empty()
+            assert b.active == k.notes && b.startup == 0 && b.refresh == 0
+        }
+        let _ = db_apply(db, "UPDATE account_binding SET user_id=?", [.Some(user)])?
+        assert call_desktop(mut b, .Catalog, 0, .RetryStartup)?.is_empty()
+        let .Ok(state) = try std.json.decode<State>(call_desktop(mut b, .Poll)?) else { fail invalid_entry() }
+        assert state.phase == "ready" && state.writable && b.active == k.notes
+    }
+}
+
 priv fn check_window_choice(mut b: Backend, k: WindowKeys)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let first = read_catalog(call_desktop(mut b, .Catalog)?)?
@@ -62,6 +83,7 @@ priv fn check_window_choice(mut b: Backend, k: WindowKeys)
     assert work.activeOrganization == k.ours && work.activeSpace == k.notes && work.spaces.len() == 2
     assert work.entries.len() == 1 && work.entries[0].name == "기록 문서"
     for item in work.spaces { assert item.organization == k.ours }
+    check_window_retry(mut b, k)?
     // A window previews its own organization's workspaces and closes all of them at once.
     assert call_desktop(mut b, .StartSpacePreview, k.plan, .Value(1))?.contains("계획 문서")
     let _ = call_desktop(mut b, .CancelSpacePreview, 0, .Value(1))?

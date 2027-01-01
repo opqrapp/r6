@@ -1,3 +1,4 @@
+#import "SessionSheets.h"
 #import "InputView.h"
 #import <Quartz/Quartz.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -8,7 +9,7 @@ static char previewKey;
 
 void finishAttachment(NSURL *file, NSURL *target) {
     NSError *error = CFBridgingRelease(dp_finish_preview((__bridge void *)file, (__bridge void *)target));
-    if (error) [NSApp presentError:error];
+    if (target && error) [NSApp presentError:error];
 }
 
 void saveAttachment(HGInputView *view, NSURL *file) {
@@ -18,13 +19,13 @@ void saveAttachment(HGInputView *view, NSURL *file) {
     }
     NSSavePanel *panel = NSSavePanel.savePanel;
     panel.nameFieldStringValue = file.lastPathComponent;
-    [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse result) {
+    HGPresentSessionSheet(view, panel, ^(NSModalResponse result) {
         finishAttachment(file, result == NSModalResponseOK ? panel.URL : nil);
-    }];
+    });
 }
 
 void previewAttachment(HGInputView *view, NSURL *url) {
-    if (!view.window || objc_getAssociatedObject(view, &previewKey)) {
+    if (!view.window || hg_query(view.sessionHandle, HGReady) != 1 || objc_getAssociatedObject(view, &previewKey)) {
         finishAttachment(url, nil);
         return;
     }
@@ -44,12 +45,13 @@ void previewAttachment(HGInputView *view, NSURL *url) {
 #endif
     [alert addButtonWithTitle:@"사본 저장…"];
     objc_setAssociatedObject(view, &previewKey, alert, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [alert beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse result) {
+    HGPresentSessionSheet(view, alert, ^(NSModalResponse result) {
         [preview close];
-        objc_setAssociatedObject(view, &previewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (objc_getAssociatedObject(view, &previewKey) == alert)
+            objc_setAssociatedObject(view, &previewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (result == NSAlertSecondButtonReturn) saveAttachment(view, url);
         else finishAttachment(url, nil);
-    }];
+    });
 }
 
 void clearPreview(HGInputView *view) {

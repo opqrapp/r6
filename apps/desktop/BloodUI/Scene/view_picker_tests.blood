@@ -91,12 +91,12 @@ test "the visible top edge of a moving picker presses its spring" {
 test "the login server picker opens on release inside and cancels if it becomes disabled" {
     provide { Store, GlyphMeasure } {
         let app = empty_editor()
-        app.width = 424.0
-        app.height = 262.0
+        app.width = 1000.0
+        app.height = 700.0
         app.shell.theme.style = .MacOS
         let prompt = LoginPrompt { subtitle: "운영 서버", server: CHANNEL_PROD }
         app.login = .Some(prompt.clone())
-        let down = Event { op: .MouseDown, a: 1, b: 0, c: u64.MAX, d: 0, x: 212.0, y: 86.0 }
+        let down = Event { op: .MouseDown, a: 1, b: 0, c: u64.MAX, d: 0, x: 500.0, y: 305.0 }
         let up = Event { op: .MouseUp, ..down }
         assert login_event(mut app, down) && app.login_menu == 0
         assert login_event(mut app, Event { x: 10.0, ..up }) && app.login_menu == 0

@@ -74,7 +74,7 @@ priv fn logout_account(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     app.width = width
     app.height = height
     app.waiting = true
-    app.shell.message = "로그아웃 중입니다."
+    app.entry_message = "로그아웃 중입니다."
     true
 }
 

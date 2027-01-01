@@ -4,6 +4,13 @@
 
 static NSPasteboardType const outlineType = @"com.opqrapp.pado.rich-text";
 
+// A key queued during restore may reach the responder chain after the editor is ready.
+static BOOL documentCommandReady(HGInputView *view) {
+    NSEvent *event = NSApp.currentEvent;
+    return hg_query(view.handle, HGReady) == 1 &&
+        (event.type != NSEventTypeKeyDown || ![view predatesInputTarget:event]);
+}
+
 static BOOL shortcutOwnsClipboard(uint64_t handle) {
     return hg_query(handle, HGShortcutFocus) && hg_query(handle, HGField) == HGIdle;
 }
@@ -128,6 +135,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 }
 
 - (void)performCommand:(NSMenuItem *)item {
+    if (!documentCommandReady(self)) return;
     if (item.tag == HGNewDocument && hg_query(self.handle, HGIsFileWindow)) { [self send:(HGEvent){.op = HGNewFile} text:nil]; return; }
     if (item.tag == HGCloseTab && (hg_query(self.handle, HGIsFileWindow) || hg_query(self.handle, HGGalleryActive))) { [self.window performClose:nil]; return; }
     uint64_t a = [item.representedObject unsignedLongLongValue];
@@ -144,7 +152,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 }
 
 - (void)rowClipboard:(NSMenuItem *)item {
-    if (shortcutOwnsClipboard(self.handle)) return;
+    if (!documentCommandReady(self) || shortcutOwnsClipboard(self.handle)) return;
     if (hg_query(self.handle, HGField) || ![self send:(HGEvent){.op = HGCopy} text:nil]) return;
     if (item.tag == HGPasteRows) {
         NSPasteboard *board = NSPasteboard.generalPasteboard;
@@ -201,7 +209,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 }
 
 - (void)performEdit:(NSMenuItem *)item {
-    if (shortcutOwnsClipboard(self.handle)) return;
+    if (!documentCommandReady(self) || shortcutOwnsClipboard(self.handle)) return;
     HGAction action = item.tag;
     if ([self performExplorerEdit:action]) return;
     NSPasteboard *board = NSPasteboard.generalPasteboard;
@@ -265,6 +273,9 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     HGAction op = item.tag;
+    if ((item.action == @selector(performCommand:) || item.action == @selector(performEdit:) ||
+         item.action == @selector(rowClipboard:) || item.action == @selector(chooseOutline:)) &&
+        !documentCommandReady(self)) return NO;
     if ((item.action == @selector(performEdit:) || item.action == @selector(rowClipboard:) ||
          (item.action == @selector(performCommand:) && op == HGPasteImage)) &&
         shortcutOwnsClipboard(self.handle)) return NO;
@@ -279,9 +290,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 #endif
     if (hg_query(self.handle, HGGalleryActive) && item.action != @selector(performEdit:))
         return item.action == @selector(performCommand:) && op == HGCloseTab;
-    if (item.action == @selector(chooseOutline:)) return hg_query(self.handle, HGReady) != 0;
     if (item.action == @selector(performCommand:)) {
-        if (!hg_query(self.handle, HGReady)) return NO;
         if (op == HGToggleCompleted) {
             item.title = hg_query(self.handle, HGCompletedHidden) ? @"완료된 항목 보기" : @"완료된 항목 숨기기";
         }

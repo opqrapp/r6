@@ -104,8 +104,8 @@ test "UI3 collaboration login feedback bounds long provider errors and preserves
         assert feedback.len() == 4 && feedback[3].ends_with("…")
         for line in feedback { assert search_width(line, 11.0, caption_weight(.Figma, false)) <= 352.0 }
         let app = empty_editor()
-        app.width = 424.0
-        app.height = 262.0
+        app.width = 630.0
+        app.height = 340.0
         app.login = .Some(LoginPrompt { subtitle: "로그인", branded: true, failed: true, feedback })
         let frame = entry_frame(app)
         assert frame.parts[0].h == 44.0 && frame.parts[0].w == 188.0

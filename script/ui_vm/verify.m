@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #import <libproc.h>
+#import <notify.h>
 #import <time.h>
 #import <unistd.h>
 
@@ -36,7 +37,7 @@ static pid_t serverPID(pid_t app, NSString *path) {
     return 0;
 }
 
-static BOOL visibleWindow(pid_t pid, BOOL sync) {
+static BOOL visibleWindow(pid_t pid) {
     CGWindowListOption options = kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements;
     NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(options, kCGNullWindowID));
     for (NSDictionary *window in windows) {
@@ -45,16 +46,15 @@ static BOOL visibleWindow(pid_t pid, BOOL sync) {
             [window[(__bridge id)kCGWindowAlpha] doubleValue] <= 0) continue;
         NSDictionary *bounds = window[(__bridge id)kCGWindowBounds];
         double width = [bounds[@"Width"] doubleValue], height = [bounds[@"Height"] doubleValue];
-        // A normal workspace must never satisfy the login-window check.
-        if (sync ? (400 <= width && width < 630 && 250 <= height && height < 340)
-                 : (width >= 630 && height >= 340)) return YES;
+        if (width >= 630 && height >= 340) return YES;
     }
     return NO;
 }
 
 static NSRunningApplication *openApp(NSURL *bundle) {
     NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
-    config.environment = @{@"CFFIXED_USER_HOME": bundle.URLByDeletingLastPathComponent.path};
+    config.environment = @{@"CFFIXED_USER_HOME": bundle.URLByDeletingLastPathComponent.path,
+                           @"R6_VERIFY_STARTUP": @"1"};
     config.createsNewApplicationInstance = YES;
     config.activates = YES;
     config.promptsUserIfNeeded = NO;
@@ -93,6 +93,13 @@ static void verifyApp(NSRunningApplication *previous, BOOL shared) {
         [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier].count)
         fail(@"사용 중이지 않은 검증용 앱 식별자가 필요합니다.");
 
+    // A blank opening frame has the same bounds as the login prompt and the editor.
+    NSString *event = [identifier stringByAppendingString:sync ? @".login" : @".document"];
+    __block BOOL reached = NO;
+    int token;
+    if (notify_register_dispatch(event.UTF8String, &token, dispatch_get_main_queue(), ^(int unused) {
+        reached = YES;
+    }) != NOTIFY_STATUS_OK) fail(@"시작 상태를 확인할 수 없습니다.");
     NSRunningApplication *app = openApp(bundle);
     pid_t pid = app.processIdentifier;
     if (pid <= 0 || ![app.bundleIdentifier isEqualToString:identifier] ||
@@ -107,8 +114,9 @@ static void verifyApp(NSRunningApplication *previous, BOOL shared) {
     BOOL ready = waitUntil(15, ^BOOL{
         if (app.terminated) return YES;
         server = serverPID(pid, helper);
-        return server && app.finishedLaunching && foreground() && visibleWindow(pid, sync);
+        return reached && server && app.finishedLaunching && foreground() && visibleWindow(pid);
     });
+    notify_cancel(token);
     BOOL exited = app.terminated;
     BOOL active = foreground();
     if (native && active && !previous.terminated) [previous activateWithOptions:0];
@@ -118,7 +126,8 @@ static void verifyApp(NSRunningApplication *previous, BOOL shared) {
     if (exited) fail(@"창을 확인하기 전에 앱이 종료되었습니다.");
     if (!server) fail(@"앱의 자식 프로세스에서 전용 서버를 찾지 못했습니다.");
     if (!active) fail(@"앱이 전면에 표시되지 않았습니다.");
-    if (!ready) fail(@"앱이 15초 안에 첫 창을 표시하지 않았습니다.");
+    if (!reached) fail(sync ? @"로그인 화면을 확인하지 못했습니다." : @"편집할 문서가 준비되지 않았습니다.");
+    if (!ready) fail(@"앱이 15초 안에 메인 창을 표시하지 않았습니다.");
     printf("Dev.app(%d) 전면 창과 전용 서버(%d) 실행·종료 확인\n", pid, server);
 }
 

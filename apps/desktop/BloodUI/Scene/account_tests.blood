@@ -69,14 +69,14 @@ test "profile portrait replaces initials in the title bar and the floating accou
 
 test "login buttons follow local, browser, cancellation and logout states" {
     let app = empty_editor()
-    app.width = 424.0
-    app.height = 262.0
+    app.width = 630.0
+    app.height = 340.0
     let prompt = LoginPrompt { subtitle: "테스트", branded: true }
     app.login = .Some(prompt.clone())
     let initial = entry_frame(app)
     assert initial.parts.len() == 1 && initial.parts[0].label == "Google로 계속하기"
     assert initial.parts[0].w == 188.0 && initial.parts[0].h == 44.0
-    assert initial.parts[0].x == 118.0 && initial.parts[0].op == .Submit
+    assert initial.parts[0].x == 221.0 && initial.parts[0].y == 156.0 && initial.parts[0].op == .Submit
     prompt.busy = true
     app.login = .Some(prompt.clone())
     let busy = entry_frame(app)
@@ -108,9 +108,9 @@ test "server change requires a separate confirmation after choosing a different 
 
 test "login progress stops on cancellation, reduced motion and transition to workspace" {
     let app = empty_editor()
-    app.waiting = true
     app.shell.motion = true
     assert !progress_tick(mut app, 100)
+    app.waiting = true
     app.login = .Some(LoginPrompt { subtitle: "로그인", busy: true })
     assert progress_tick(mut app, 100) && app.login_tick == 1
     assert !progress_tick(mut app, 199)

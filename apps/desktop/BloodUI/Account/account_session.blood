@@ -19,24 +19,26 @@ priv struct AuthState {
     transfer: TransferSession = TransferSession {}
 }
 
-priv fn show_account_prompt(mut b: Backend, message: str, failed: bool = false) {
+priv fn show_account_prompt(mut b: Backend, message: str, failed: bool = false, automatic: bool = false) {
     let busy = b.auth.pending != 0
     let cancellable = b.auth.stage != "logout" && b.auth.stage != "save"
     b.auth.prompt = .Some(LoginPrompt {
         subtitle: b.auth.subtitle.clone(), branded: b.auth.branded, server: b.auth.server,
-        local: b.api.local, busy, cancellable, failed
+        local: b.api.local, busy, cancellable, failed, automatic
     })
     b.phase = if busy { "opening" } else if !b.auth.locked.is_empty() { "locked" } else { "failed" }
     b.message = if message.is_empty() { "처음 로그인하면 ‘개인’과 ‘내 회사’ 조직이 만들어집니다." } else { message.clone() }
 }
 
-priv fn start_account_task(mut b: Backend, move task: AccountTask, message: str) needs { Workers } fails { Issue } {
+priv fn start_account_task(mut b: Backend, move task: AccountTask, message: str, automatic: bool = false)
+        needs { Workers } fails { Issue } {
     if b.auth.pending != 0 { fail Issue { message: "진행 중인 요청을 먼저 완료해 주세요." } }
     let key = issue_id(mut b)
     worker_submit(key, 1, std.json.encode(task))?
     b.auth.pending = key
     b.auth.stage = task.action.clone()
-    show_account_prompt(mut b, message)
+    show_account_prompt(mut b, message, false, automatic)
+    if b.auth.stage != "logout" { Workers.notify_startup(key) }
 }
 
 priv fn start_account_login(mut b: Backend, restore: bool) needs { Workers, AuthHost } fails { Issue } {
@@ -49,13 +51,13 @@ priv fn start_account_login(mut b: Backend, restore: bool) needs { Workers, Auth
         if !recent.is_empty() {
             api.user = recent
             api.local = false
-            start_account_task(mut b, AccountTask { action: "restore", api }, "로그인 정보를 확인하고 있습니다.")?
+            start_account_task(mut b, AccountTask { action: "restore", api }, "로그인 정보를 확인하고 있습니다.", true)?
             return
         }
         if !api.local { show_account_prompt(mut b, ""); return }
     }
     let title = if api.local { "로컬 개발 계정을 열고 있습니다." } else { "브라우저에서 Google 계정을 선택하세요." }
-    start_account_task(mut b, AccountTask { action: "login", api }, title)?
+    start_account_task(mut b, AccountTask { action: "login", api }, title, restore)?
 }
 
 priv fn start_account_picture(mut b: Backend) needs { Workers, AuthHost } {
@@ -155,7 +157,7 @@ priv fn finish_account_login(mut b: Backend, stage: str, move result: AccountRes
         // cancelled login persist its session after a different login starts.
         let task = AccountTask { action: "save", api, label: b.auth.subtitle.clone(), data: std.json.encode(saved) }
         remember_user(b.api, "")
-        start_account_task(mut b, move task, "로그인 정보를 확인하고 있습니다.")?
+        start_account_task(mut b, move task, "로그인 정보를 확인하고 있습니다.", stage == "restore")?
         return false
     }
     b.api = move api

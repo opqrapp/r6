@@ -62,7 +62,7 @@
 | 입력 치환과 글꼴 | 각각 396×384pt, 292×168pt의 상세 창. 치환 규칙은 저장할 때 적용하며 본문 크기와 서체가 기본값일 때 초기화 버튼을 비활성화한다. |
 | 탐색기 이름 편집 | 28pt 임시 행과 24pt 입력칸에 확인과 취소 버튼을 배치한다. 메뉴와 단축키는 현재 선택을 따르고 빈 공간의 메뉴는 최상위에 만든다. 오류는 그 행에서 수정한다. [행 조작 검사](Shell/entry_name_tests.blood) |
 | 탭과 패널 | [팝업](Components/pane_popup.blood)에서 새 탭, 열린 탭, 더 보기, 탭 우클릭, 패널 재배치와 하위 메뉴를 표시한다. 방향키·Return으로 선택하고 Esc와 바깥 클릭으로 취소한다. [조작 검사](Shell/pane_menu_tests.blood) |
-| 로그인 | 424×262pt의 [로그인 화면](Scene/login.blood)에서 계정 선택, 취소, 재시도와 로그아웃 대기를 표시한다. [진행 표시기](Scene/login_progress.blood)는 동작 줄이기를 반영한다. [프로필 사진](Account/account_session.blood)을 읽는 동안은 이름 첫 글자를 사용한다. |
+| 로그인 | [메인 창](Scene/entry_frame.blood)에서 계정과 공간을 확인하고, 0.3초 이상 걸리면 제목줄에 **여는 중…**을 표시한다. 사용자가 [로그인](Scene/login.blood)하거나 취소·재시도할 때도 창 크기를 유지한다. [진행 표시기](Scene/login_progress.blood)는 동작 줄이기를 반영한다. [프로필 사진](Account/account_session.blood)을 읽는 동안은 이름 첫 글자를 사용한다. |
 
 ## 애니메이션과 드래그
 

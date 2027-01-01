@@ -23,7 +23,7 @@ test "logout stores each open workspace's layout from its own window, then signs
         expect_store(.Logout, 0, .None, "logout")
         assert logout_account(mut app)
         assert StoreScript.finish() == 0 && app.waiting && app.windows.is_empty()
-        assert app.shell.message == "로그아웃 중입니다."
+        assert app.entry_message == "로그아웃 중입니다."
     }
 }
 
