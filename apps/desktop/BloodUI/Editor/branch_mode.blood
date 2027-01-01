@@ -157,7 +157,9 @@ priv fn branch_input(mut s: Input, e: Event, text: str, writable: bool) -> Optio
         if s.branches.ids.len() == 1 { return .Some(new_outline_row(mut s, false)) }
         return .Some(branch_newline(mut s))
     }
-    if e.op == .DeleteBackward || e.op == .DeleteForward || e.op == .Cut { return .Some(edit_branches(mut s, .DeleteRows)) }
+    if e.op == .DeleteBackward || e.op == .DeleteForward || e.op == .Cut {
+        return .Some(edit_branches(mut s, .DeleteRows, if e.op == .Cut { .Cut } else { .Command }))
+    }
     if e.op == .Tab { return .Some(edit_branches(mut s, if e.arg == .BackTab { .Outdent } else { .Indent })) }
     if e.op == .Paste { return .Some(paste_plain_rows(mut s, text)) }
     .None

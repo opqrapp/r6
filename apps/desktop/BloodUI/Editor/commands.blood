@@ -28,7 +28,7 @@ priv fn edit_command(mut s: Input, op: CommandOp, a: CommandArg, b: CommandArg, 
         .SplitCode => split_code(mut s)
         .Indent | .Outdent => tab_key(mut s, op == .Outdent)
         .PasteRich => paste_clipboard(mut s, text)
-        .DeleteRows => row_edit(mut s, .DeleteRows)
+        .DeleteRows => row_edit(mut s, .DeleteRows, .Cut)
         .PasteRows => paste_plain_rows(mut s, text)
         _ => false
     }

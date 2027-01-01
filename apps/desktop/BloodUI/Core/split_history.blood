@@ -90,6 +90,7 @@ priv fn split_visible_row(mut s: Input, at: u64, range: Span) -> bool {
     if id == 0 { return false }
     assert tree.rows.len() == 2 && tree.rows[1].id == id
     if id != line.id { continue_style(mut tree.rows[1], s.saved.tree.rows[at]) }
+    else if s.saved.tree.rows[at].text.is_empty() { continue_style(mut tree.rows[0], s.saved.tree.rows[at]) }
     let cursor = Selection { span: caret_at(range.start + 1) }
     let patch = Snapshot { tree, folded: [], selection: cursor }
     split_row_runs(mut patch, s.saved, line.id, column, range.len)

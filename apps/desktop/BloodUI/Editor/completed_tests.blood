@@ -10,7 +10,7 @@ test "completed filter preserves hidden branches through IME, undo and clipboard
     assert !insert_input(mut doc.input, "수정", Span { start: 1, len: 3 })
     assert enter_branches(mut doc.input)
     assert plain_rows(doc) == "회의"
-    assert !edit_branches(mut doc.input, .DeleteRows)
+    assert !edit_command(mut doc.input, .DeleteRows, .None, .None, "")
     assert leave_branches(mut doc.input, false)
     assert mark_input(mut doc.input, "설", caret_at(1), caret_at(u64.MAX))
     assert !set_completed_filter(mut doc.input, false)

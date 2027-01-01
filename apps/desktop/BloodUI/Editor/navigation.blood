@@ -78,22 +78,29 @@ priv fn select_relative(mut s: Input, mode: CommandArg) -> bool {
         return move_input(mut s, s.base.lines[at + 1].start, .MoveCaret)
     }
     if mode != .PreviousSibling && mode != .NextSibling && mode != .Parent { return false }
+    let .Some(target) = visible_relative(s, at, mode) else { return false }
+    move_input(mut s, target.start, .MoveCaret)
+}
+
+priv fn visible_relative(s: Input, at: u64, mode: CommandArg) -> Option<Line> {
+    assert mode == .PreviousSibling || mode == .NextSibling || mode == .Parent
+    let depth = s.saved.tree.rows[s.base.lines[at].index].depth
     let i = at
     while true {
         if mode == .NextSibling {
             i += 1
-            if i == s.base.lines.len() { return false }
+            if i == s.base.lines.len() { return .None }
         } else {
-            if i == 0 { return false }
+            if i == 0 { return .None }
             i -= 1
         }
         let other = s.saved.tree.rows[s.base.lines[i].index].depth
-        if mode != .Parent && other < depth { return false }
+        if mode != .Parent && other < depth { return .None }
         if (mode == .Parent && other < depth) || (mode != .Parent && other == depth) {
-            return move_input(mut s, s.base.lines[i].start, .MoveCaret)
+            return .Some(s.base.lines[i])
         }
     }
-    false
+    .None
 }
 
 // Search a fully expanded projection, then reveal only ancestors of the match.

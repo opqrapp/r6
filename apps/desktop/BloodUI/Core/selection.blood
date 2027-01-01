@@ -78,6 +78,10 @@ priv fn editable(mut s: Input, range: Span) -> bool {
 priv fn change_indent(mut s: Input, inward: bool) -> bool {
     // Indentation stays its own undo step, apart from typing on either side.
     s.clock = 0
+    let (lo, hi) = selected_lines(s)
+    if lo == hi {
+        return edit_visible_branch(mut s, lo, if inward { .Indent } else { .Outdent })
+    }
     let tree = s.saved.tree.clone()
     let range = s.saved.selection.span
     if s.saved.focus != 0 {
@@ -92,7 +96,6 @@ priv fn change_indent(mut s: Input, inward: bool) -> bool {
         }
     }
     if s.saved.hide_completed {
-        let (lo, hi) = selected_lines(s)
         let start = s.base.lines[lo].index
         let last = s.base.lines[hi].index
         if protected_branch(s, start, last) { return false }
