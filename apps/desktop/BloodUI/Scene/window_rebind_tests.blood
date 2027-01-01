@@ -44,6 +44,7 @@ test "a window whose shared workspace was revoked drops the closed document befo
             expect_store(.Catalog, 0, .None, "")
             reply_store(r#"{"workspace":"","selected":0,"entries":[],"spaces":[{"id":14,"organization":9,"group":"","name":"Y","shared":true,"canTransfer":false}],"activeOrganization":9,"organizationChoices":[{"id":8,"title":"P","role":"admin"},{"id":9,"title":"T","role":"guest"}]}"#)
             if !unsaved { expect_store(.RetainOpen, 0, .None, std.json.encode(kept)) }
+            expect_account_pins(if unsaved { 21 } else { 0 })
             assert enter_window(mut app, 0) && StoreScript.finish() == 0
             assert app.window == 0 && no_workspace(app.shell.catalog) && !app.writable && !app.catalog_stale
             assert buffer_index(app, 21) == .Some(d) && scopes_consistent(app)
@@ -120,6 +121,7 @@ test "an organization reply invalidates sibling catalogs even when the revoked w
         expect_store(.CancelSpacePreview, 0, .None, "")
         expect_search_cancel(0)
         expect_store(.RetainOpen, 0, .None, "[21,13]")
+        expect_account_pins(21)
         assert enter_window(mut app, 0) && StoreScript.finish() == 0
         assert !app.catalog_stale && app.shell.catalog.selected == 21 && app.writable
         assert local_tab(app.shell, 31) == 0 && buffer_index(app, 31).is_none()

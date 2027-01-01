@@ -1,5 +1,11 @@
 namespace outline
 
+priv fn document_favorite_item(s: Shell, id: u64) -> SidebarItem {
+    let pin = s.favorites.contains(id)
+    SidebarItem { title: if pin { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" },
+                  symbol: if pin { "star.slash" } else { "star" }, op: .ToggleFavorite, a: value_arg(id) }
+}
+
 priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
     let items = Vec.new<SidebarItem>()
     // The root menu only creates or pastes, so a window without a writable workspace has none.
@@ -22,10 +28,8 @@ priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
         items.push(SidebarItem { title: "현재 문서에 첨부", symbol: "paperclip", op: .InsertFile, a: value_arg(id), enabled })
         items.push(SidebarItem { title: "최신 파일 링크 삽입", symbol: "link", op: .InsertFileLink, a: value_arg(id), enabled })
     } else {
-        let pin = s.favorites.contains(id)
         items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: .OpenDocument, a: value_arg(id) })
-        items.push(SidebarItem { title: if pin { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" },
-                                 symbol: if pin { "star.slash" } else { "star" }, op: .ToggleFavorite, a: value_arg(id) })
+        items.push(document_favorite_item(s, id))
     }
     items.push(SidebarItem {})
     if id != 0 {

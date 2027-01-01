@@ -175,7 +175,7 @@ priv fn list_release(mut app: Editor, g: Hit, e: Event) -> bool needs { Store, G
         if (g.op == .OpenDocument || g.op == .PreviewDocument) && e.a < 2 {
             return activate_tree(mut app, TreeTarget { op: g.op, id: arg_value(g.a), space: arg_value(g.b) }, false)
         }
-        if g.op == .PreviewDocument {
+        if g.op == .PreviewDocument || (is_pin_open(g.op) && e.a >= 2) {
             // A local result can open its tab before invoke returns.
             app.permanent_tree_open = true
             defer { app.permanent_tree_open = false }

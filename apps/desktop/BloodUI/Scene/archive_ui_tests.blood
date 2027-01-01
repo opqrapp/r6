@@ -22,10 +22,12 @@ test "archive menu distinguishes roots, empty space, files and equal IDs in anot
         assert last.op == .ArchivePreview && last.a == item.a && last.b == .Value(12)
     }
     let root = space_item_menu(s, Hit { op: .SpaceHeader, a: .Value(12), rect })
-    assert root[3].op == .ArchivePreview && root[3].a == .None && root[3].b == .Value(12)
+    let action = root[root.len() - 1]
+    assert action.op == .ArchivePreview && action.a == .None && action.b == .Value(12)
     s.catalog.spaces[1].primary = true
     let protected = space_item_menu(s, Hit { op: .SpaceHeader, a: .Value(12), rect })
-    assert !protected[3].enabled && protected[3].title.contains("기본")
+    let disabled = protected[protected.len() - 1]
+    assert disabled.op == .ArchivePreview && !disabled.enabled && disabled.title.contains("기본")
     explorer_select(mut s, 2, 0)
     explorer_select(mut s, 3, 4)
     let multiple = explorer_menu(s, 3)

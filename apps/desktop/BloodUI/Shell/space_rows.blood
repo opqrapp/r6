@@ -36,7 +36,7 @@ priv fn space_row_hit(hit: Hit) -> Hit {
 priv fn space_has_menu(s: Shell, h: Hit) -> bool {
     if h.op == .SpaceHeader {
         let space = arg_value(h.a)
-        return space == 0 || space != s.catalog.activeSpace || can_organize_space(s, space) || can_share_space(s, space)
+        return space == 0 || can_organize_space(s, space) || can_share_space(s, space)
     }
     if h.op == .PreviewCollection { return can_organize_space(s, arg_value(h.b)) }
     if h.op == .ToggleCollection || h.op == .OpenDocument || h.op == .OpenFile { return true }

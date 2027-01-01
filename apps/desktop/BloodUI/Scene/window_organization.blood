@@ -202,6 +202,18 @@ priv fn rebinds(c: Catalog, organization: u64, space: u64, selected: u64) -> boo
 // Windows in the same workspace share access, except that a suspended tab
 // leaves the workspace read-only. Ask again when returning to a normal tab.
 priv fn enter_window(mut app: Editor, id: u64) -> bool needs { Store, GlyphMeasure } {
+    if !enter_bound_window(mut app, id) { return false }
+    if app.find_arrival is .Some(target) && target.window == id {
+        let .Some(arrival) = std.mem.replace(mut app.find_arrival, .None) else { return false }
+        if !finish_find_arrival(mut app, arrival) {
+            app.shell.message = "문서를 열 수 없습니다. 검색 결과와 접근 권한을 확인하세요."
+            reflow(mut app)
+        }
+    }
+    true
+}
+
+priv fn enter_bound_window(mut app: Editor, id: u64) -> bool needs { Store, GlyphMeasure } {
     if id == app.window { return true }
     let organization = app.shell.catalog.activeOrganization
     let space = scope_space(app.shell.catalog)
@@ -280,7 +292,7 @@ priv fn adopt_organization(mut app: Editor, organization: u64) -> bool needs { S
     for id in documents { let _ = load_buffer(mut app, id, false) }
     prune_missing(mut app)
     let _ = refresh_shortcuts(mut app)
-    let pinned = !no_workspace(app.shell.catalog) && branch_pins(mut app, .ListPins, 0)
+    let pinned = can_list_pins(app.shell.catalog) && branch_pins(mut app, .ListPins, 0)
     collect_documents(mut app)
     // The first workspace since launch reads the stored settings instead of overwriting them.
     settle_preferences(mut app, unread, pinned)

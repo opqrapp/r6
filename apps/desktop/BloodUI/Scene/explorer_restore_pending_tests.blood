@@ -21,6 +21,7 @@ test "a late authorized workspace restores only new folds then waits for its pre
         reply_store(r#"{"explorer":{"spaces":[{"id":14,"open":true,"folders":[30]},{"id":13,"open":true,"folders":[]}],"normal":{"offset":7,"primary":{"space":14,"item":32,"distance":0}},"pinned":{"offset":7,"primary":{"space":14,"item":32,"distance":0}}}}"#)
         expect_store(.StartSpacePreview, 14, .None, "")
         reply_store(r#"{"pending":true}"#)
+        expect_account_pins(21)
         assert apply_catalog(mut app, std.json.encode(full), false, false, true)
         assert !space_open(app.shell, 13) && space_open(app.shell, 14) && space_folder_open(app.shell, 14, 30)
         assert app.shell.spaceTree.restoring.normal.is_some() && app.shell.spaceTree.restoring.pinned.is_none()

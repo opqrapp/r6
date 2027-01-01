@@ -44,6 +44,7 @@ test "logout sends no op 29 when binding this window again brings another accoun
         reply_store("2")
         expect_store(.Catalog, 0, .None, "")
         reply_store(r#"{"workspace":"개인","selected":2,"entries":[{"id":2,"parent":0,"kind":1,"name":"오늘 할 일"}],"activeSpace":11,"activeOrganization":8,"account":"other@example.invalid","badge":{"key":"other"}}"#)
+        expect_account_pins(2)
         assert !logout_account(mut app)
         assert StoreScript.finish() == 0 && app.ready && !app.waiting && app.window == 0
         assert app.shell.catalog.badge.key == "other" && app.shell.account_menu == 0 && !current_account(app.shell)

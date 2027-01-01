@@ -11,17 +11,50 @@ priv fn branch_pins(mut app: Editor, op: StoreOp, pin: u64) -> bool needs { Stor
 }
 
 priv fn update_pins(mut app: Editor, op: StoreOp, target: u64, row: u64, quiet: bool = false) -> bool needs { Store } {
-    let (ok, data) = request(op, target, .Value(row), "")
+    let preview = op == .ToggleFavorite && !owns_pin_document(app.shell.catalog, row)
+    if preview && app.shell.pendingPin != 0 {
+        app.shell.message = "이전 즐겨찾기 변경을 확인 중입니다. 잠시 후 다시 시도해 주세요."
+        return false
+    }
+    if preview && !visible_preview_item(app.shell, app.shell.spaceTree.selectedSpace, row) { return false }
+    let (ok, data) = request(op, target, .Value(row), if preview { std.text.show(app.window) } else { "" })
     if !ok {
         if !quiet { app.shell.message = move data }
         return false
     }
+    if preview && (try std.json.decode<u64>(data)) is .Ok(ticket) {
+        app.shell.pendingPin = ticket
+        return true
+    }
+    install_pin_list(mut app, op, data)
+}
+
+priv fn poll_remote_favorite(mut app: Editor) -> bool needs { Store } {
+    let ticket = app.shell.pendingPin
+    if ticket == 0 { return false }
+    let (ok, data) = request(.ListPins, ticket, .None, std.text.show(app.window))
+    if ok && data.is_empty() { return false }
+    app.shell.pendingPin = 0
+    if !ok {
+        reconcile_pins(mut app, true)
+        app.shell.message = move data
+        return true
+    }
+    install_pin_list(mut app, .ToggleFavorite, data)
+}
+
+priv fn install_pin_list(mut app: Editor, op: StoreOp, data: str) -> bool needs { Store } {
     let .Ok(items) = try std.json.decode<Vec<PanelRow>>(data) else { return false }
     app.shell.favorites.clear()
     for item in items {
         if item.op == .OpenPin && arg_value(item.a) != 0 { app.shell.favorites.push(arg_value(item.a)) }
     }
     app.shell.pins = move items
+    if op != .ListPins {
+        for scope in app.scopes {
+            if shared_library(app.shell.catalog, scope.catalog) { let _ = app.deferred_pin_spaces.insert(scope.space) }
+        }
+    }
     let _ = app.deferred_pin_spaces.remove(bound_space(app.shell.catalog))
     if op == .ToggleBranchPin {
         focus_tool(mut app.shell, 2)
@@ -47,6 +80,9 @@ priv fn save_affects_pins(pins: Vec<PanelRow>, write: PendingWrite) -> bool {
 // reads the bound workspace, so wait until the owner is bound again.
 priv fn refresh_saved_pins(mut app: Editor, write: PendingWrite) needs { Store } {
     if write.space != bound_space(app.shell.catalog) {
+        if account_pin_for(app.shell, write.space) && save_affects_pins(app.shell.pins, write) {
+            refresh_document_pins(mut app)
+        }
         for scope in app.scopes {
             if scope.space == write.space && save_affects_pins(scope.pins, write) {
                 let _ = app.deferred_pin_spaces.insert(write.space)
@@ -84,6 +120,14 @@ priv fn refresh_buffer_pins(mut app: Editor, id: u64, reload: bool = false) need
         return
     }
     // A sync poll can reload another workspace's open document.
+    if reload && !app.shell.pins.is_empty() {
+        for item in app.shell.pins {
+            if item.pinSpace != 0 && item.a == value_arg(id) {
+                refresh_document_pins(mut app)
+                break
+            }
+        }
+    }
     for scope in app.scopes {
         if buffer_affects_pins(scope.catalog, scope.pins, id, reload) {
             let _ = app.deferred_pin_spaces.insert(scope.space)
@@ -123,7 +167,7 @@ priv fn open_branch_pin(mut app: Editor, key: u64) -> bool needs { Store } {
     let (ok, data) = request(.OpenBranchPin, 0, .Value(key), "")
     if !ok { app.shell.message = move data; return false }
     let .Ok(pair) = try std.json.decode<Vec<u64>>(data) else { return false }
-    if pair.len() != 2 || !shell_action(mut app, .OpenDocument, value_arg(pair[0]), .None) { return false }
+    if pair.len() != 2 || !preview_document(mut app, pair[0], app.permanent_tree_open, true) { return false }
     let .Some(i) = selected_index(app) else { return false }
     let tab = current_tab(app.shell)
     restore_view(mut app, tab)

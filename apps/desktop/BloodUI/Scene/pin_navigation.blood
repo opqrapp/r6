@@ -1,0 +1,68 @@
+namespace outline
+
+priv fn is_pin_open(op: CommandOp) -> bool {
+    op == .OpenPin || op == .OpenBranchPin
+}
+
+priv fn can_list_pins(catalog: Catalog) -> bool {
+    !no_workspace(catalog) || !catalog.spaces.is_empty()
+}
+
+priv fn account_pin_for(s: Shell, space: u64) -> bool {
+    if space == 0 { return false }
+    for row in s.pins { if row.pinSpace == space { return true } }
+    false
+}
+
+priv fn refresh_changed_pins(mut app: Editor, spaces: Vec<u64>) -> bool needs { Store } {
+    for space in spaces {
+        if !account_pin_for(app.shell, space) { continue }
+        reconcile_pins(mut app, false)
+        return true
+    }
+    false
+}
+
+// A grant change must not leave stale titles on screen if reloading fails.
+priv fn reconcile_pins(mut app: Editor, revoke: bool) needs { Store } {
+    if revoke {
+        app.shell.pins.clear()
+        app.shell.favorites.clear()
+    }
+    if app.shell.file || app.unbound || app.shell.catalog.heldDocuments.is_some() ||
+       !can_list_pins(app.shell.catalog) { return }
+    let _ = update_pins(mut app, .ListPins, app.shell.catalog.selected, 0, true)
+}
+
+priv fn other_pin_space(s: Shell, space: u64) -> bool {
+    space != 0 && !s.catalog.spaces.is_empty() && space != bound_space(s.catalog)
+}
+
+priv fn open_pin(mut app: Editor, op: CommandOp, owner: CommandArg, key: CommandArg) -> bool needs { Store } {
+    if app.shell.file || app.switching || app.panel_pending || owner == .None { return false }
+    let .Some(i) = pin_index(app.shell.pins, arg_value(key)) else { return false }
+    let pin: view PanelRow = app.shell.pins[i]
+    if pin.op != op || pin.a != owner { return false }
+    let space = pin.pinSpace
+    if other_pin_space(app.shell, space) {
+        if !known_space(app.shell, space) { return false }
+        return space_panel(mut app, op, space, std.text.show(arg_value(key)))
+    }
+    if op == .OpenBranchPin { return open_branch_pin(mut app, arg_value(key)) }
+    if !owns_pin_document(app.shell.catalog, arg_value(owner)) { return false }
+    return preview_document(mut app, arg_value(owner), app.permanent_tree_open, true)
+}
+
+// Reveal uses the explorer preview, even for a closed space. It never opens a tab.
+priv fn reveal_pin_owner(mut app: Editor, id: u64, key: u64) -> bool needs { Store } {
+    let .Some(i) = pin_index(app.shell.pins, key) else { return false }
+    if id == 0 || app.shell.pins[i].a != value_arg(id) { return false }
+    let space = app.shell.pins[i].pinSpace
+    if !other_pin_space(app.shell, space) { return reveal_document(mut app.shell, id) }
+    if !known_space(app.shell, space) || !toggle_tool(mut app.shell, 1, .ShowTool) { return false }
+    if !reveal_space(mut app.shell, space) { return false }
+    preview_select(mut app.shell, space, id, 0)
+    if app.shell.spaceTree.previews.contains(space) { reveal_transferred(mut app.shell, space) }
+    else { let _ = refresh_preview(mut app, space, .StartSpacePreview) }
+    true
+}

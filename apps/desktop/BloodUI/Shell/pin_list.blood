@@ -15,7 +15,7 @@ priv fn pin_menu(s: Shell, key: u64) -> Vec<SidebarItem> {
     let rows = Vec.new<SidebarItem>()
     if pin.a != .None {
         rows.push(SidebarItem { title: "열기", op: pin.op, a: pin.a, b: value_arg(key) })
-        rows.push(SidebarItem { title: "컬렉션에서 보기", op: .RevealDocument, a: pin.a })
+        rows.push(SidebarItem { title: "컬렉션에서 보기", op: .RevealDocument, a: pin.a, b: value_arg(key) })
         rows.push(SidebarItem {})
     }
     rows.push(SidebarItem { title: "위로 이동", op: .PinUp, a: value_arg(key), enabled: i > 0 })
@@ -30,6 +30,50 @@ priv fn pin_remove_button(mut f: ShellFrame, row: Box, key: u64) {
     let y = row.y + (row.h - PANEL_BUTTON_SIZE) * 0.5
     let rect = area(x, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
     panel_button(mut f, Hit { rect, op: .RemovePin, a: value_arg(key) }, "minus", "즐겨찾기에서 삭제", 11.0)
+}
+
+priv struct PinLabel {
+    width: f64
+    text: str
+    extent: f64
+}
+
+priv fn full_pin_path(pin: PanelRow) -> str {
+    if pin.pinSource.is_empty() { return pin.detail.clone() }
+    if pin.detail.is_empty() { return pin.pinSource.clone() }
+    "${pin.pinSource} › ${pin.detail}"
+}
+
+priv fn short_pin_path(pin: PanelRow, limit: f64, face: u64) -> str needs { GlyphMeasure } {
+    let source = if pin.pinSource.is_empty() { pin.detail.clone() } else { pin.pinSource.clone() }
+    if pin.pinOwner.is_empty() { return fitted_tab_name(source, limit, face, true, PANEL_META_SIZE) }
+    let room = limit - search_width(" / ", PANEL_META_SIZE, face)
+    if room < 4.0 * PANEL_META_SIZE { return fitted_tab_name(source, limit, face, true, PANEL_META_SIZE) }
+    let owner = search_width(pin.pinOwner, PANEL_META_SIZE, face)
+    let width = room - std.f64.min(room * 0.45, owner)
+    let name = fitted_tab_name(source, width, face, true, PANEL_META_SIZE)
+    let rest = room - search_width(name, PANEL_META_SIZE, face)
+    let document = fitted_tab_name(pin.pinOwner, rest, face, true, PANEL_META_SIZE)
+    "$name / $document"
+}
+
+// Reserve the remove button before measuring so a hover cannot hide the source.
+priv fn prepare_pin_labels(mut s: Shell, f: ShellFrame) needs { GlyphMeasure } {
+    if s.pins.is_empty() { return }
+    let .Some(rect) = list_bounds(f, 2) else { return }
+    let room = rect.w - PANEL_TEXT_X - PANEL_ICON_WIDTH - PANEL_INSET - PANEL_BUTTON_SIZE
+    if room <= 0.0 { return }
+    let visible = std.f64.floor(rect.h / navigation_height(f.style)).to_u64()
+    let count = std.num.min(visible, s.pins.len())
+    let start = std.num.min(dock_offset(s, 2), s.pins.len() - count)
+    let face = caption_weight(f.style, false)
+    for i in start..start + count {
+        let pin: view PanelRow = s.pins[i]
+        if pin.pinLabel is .Some(label) && label.width == rect.w { continue }
+        let text = short_pin_path(pin, room * 0.52, face)
+        let extent = search_width(text, PANEL_META_SIZE, face)
+        s.pins[i].pinLabel = .Some(PinLabel { width: rect.w, text, extent })
+    }
 }
 
 priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
@@ -50,13 +94,18 @@ priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
         let hover = over_control(f, rect)
         let right = if hover { PANEL_INSET + PANEL_BUTTON_SIZE } else { PANEL_TEXT_X }
         let w = r.w - PANEL_TEXT_X - PANEL_ICON_WIDTH - right
-        let extra = if pin.detail.is_empty() { 0.0 } else { std.f64.min(w * 0.4, units(pin.detail).to_f64() * PANEL_META_SIZE + 6.0) }
+        let path = full_pin_path(pin)
+        let extra = if path.is_empty() { 0.0 } else if pin.pinLabel is .Some(label) && label.width == r.w {
+            label.extent + 6.0
+        } else { std.f64.min(w * 0.52, units(path).to_f64() * PANEL_META_SIZE + 6.0) }
         let title = area(r.x + PANEL_TEXT_X + PANEL_ICON_WIDTH, y, w - extra, rect.h)
         caption(mut f, title, pin.title, navigation_size(f.style), if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false)
-        part(mut f, Hit { rect, op: pin.op, a: pin.a, b: pin.b }, pin.title, LIST_ITEM, chosen, true)
+        let name = if path.is_empty() { pin.title.clone() } else { "${pin.title} · $path" }
+        part(mut f, Hit { rect, op: pin.op, a: pin.a, b: pin.b }, name, LIST_ITEM, chosen, true)
         let x = title.x + title.w + 3.0
-        if !pin.detail.is_empty() {
-            caption(mut f, area(x, y, extra - 3.0, rect.h), pin.detail, PANEL_META_SIZE,
+        if !path.is_empty() {
+            let note = if pin.pinLabel is .Some(label) && label.width == r.w { label.text.clone() } else { move path }
+            caption(mut f, area(x, y, extra - 3.0, rect.h), note, PANEL_META_SIZE,
                     if f.style == .Figma && chosen { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }, false, false)
         }
         if hover { pin_remove_button(mut f, rect, arg_value(pin.b)) }

@@ -58,9 +58,5 @@ priv fn find_menu(s: Shell, scope: bool) -> Vec<SidebarItem> {
     rows.push(SidebarItem { title: "대소문자 구분", op: .FindOption, a: .MatchCase, checked: (q.flags & 2) != 0 })
     rows.push(SidebarItem { title: "단어 단위 일치", op: .FindOption, a: .WholeWord, checked: (q.flags & 4) != 0 })
     rows.push(SidebarItem { title: "정규식", op: .FindOption, a: .Regex, checked: (q.flags & 8) != 0 })
-    if (q.flags & 1) == 0 {
-        rows.push(SidebarItem {})
-        rows.push(SidebarItem { title: "모든 일치 위치 보기", op: .FindOption, a: .AllMatches, checked: q.allHits })
-    }
     rows
 }
