@@ -39,7 +39,7 @@ priv fn hover_grip(app: Editor, x: f64, y: f64) -> u64 {
 }
 
 priv fn shell_pointer_cursor(app: Editor, x: f64, y: f64) -> u64 {
-    if !app.ready || app.locked || app.shell.menu.mode != .Idle || overlay_mode(app.shell) { return 0 }
+    if !app.ready || app.locked || app.shell.menu.mode != .Idle { return 0 }
     if app.grip is .Some(g) {
         if thumb_grip(g) { return 8 }
         if g.op == .ResizeSidebar || (g.op == .ResizeSplit && g.b == .Right) { return 2 }
@@ -49,6 +49,9 @@ priv fn shell_pointer_cursor(app: Editor, x: f64, y: f64) -> u64 {
     }
     let .Some(hit) = app.shell.pointer.target else { return 0 }
     if !view_contains(hit.rect, x, y) { return 0 }
+    // Only an enabled IconOnly part supplies pointer help, including inside overlays.
+    if !app.shell.pointer.help.is_empty() { return 1 }
+    if overlay_mode(app.shell) { return 0 }
     if space_menu_button(hit.op) || is_disclosure_command(hit.op) { return 1 }
     match hit.op {
         .OpenDocument | .ToggleCollection | .NewCollection | .OpenFile | .FindResult | .RecallSearch | .OpenBranchPin | .OpenPin | .SpaceGroup | .SpaceHeader | .PreviewCollection | .PreviewDocument | .PreviewFile | .RetrySpace | .OpenSpace | .SpaceNewDocument | .SpaceNewCollection => 1
@@ -70,7 +73,7 @@ priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
     if app.resizing.is_some() { return 2 }
     if app.dragging { return 0 }
     if app.grip is .Some(g) && g.op == .ShortcutThumb { return shell_pointer_cursor(app, x, y) }
-    if inside_shortcut_popup(app, x, y) { return 0 }
+    if app.shell.pointer.help.is_empty() && inside_shortcut_popup(app, x, y) { return 0 }
     let chrome = shell_pointer_cursor(app, x, y)
     if chrome != 0 { return chrome }
     if format_hit(app, x, y).is_some() { return 1 }

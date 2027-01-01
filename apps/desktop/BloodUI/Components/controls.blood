@@ -138,18 +138,20 @@ priv fn toggle_switch(mut f: ShellFrame, r: Box, label: str, on: bool) {
 
 // A single track sits below all labels. Its plate can travel across cells
 // without clipping to the selected button or moving any hit target.
-priv fn segment_track(mut f: ShellFrame, track: Box, count: u64, selected: u64) {
+priv fn segment_track(mut f: ShellFrame, track: Box, count: u64, selected: u64, row: u64 = 0) {
     if f.style != .MacOS || selected >= count { return }
-    let group = ui.Id.root().child("segments").index(f.group).bits
+    let group = ui.Id.root().child("segments").index(f.group).index(row).bits
     f.draws.push(Draw { rect: inset_box(track, 1.0), color: RAISED,
                         widget: .Indicator { group, count, selected, gap: 2.0 } })
 }
 
-priv fn segment(mut f: ShellFrame, rect: Box, text: str, hit: Hit, selected: bool) {
+priv fn segment(mut f: ShellFrame, rect: Box, text: str, hit: Hit, selected: bool,
+                name: str = "", enabled: bool = true) {
     let face = deskui.segment_face(f.style, selected, contact(f, rect))
     if !selected || f.style != .MacOS { draw_face(mut f, inset_box(rect, 1.0), face) }
     caption(mut f, rect, text, navigation_size(f.style, 12.0), view_tone(face.ink), selected, true)
-    part(mut f, hit, text, if hit.op == .Setting || hit.op == .SpaceHeader { RADIO } else { SWITCH }, selected, true)
+    let role = if hit.op == .Setting || hit.op == .SpaceHeader || hit.op == .Wizard { RADIO } else { SWITCH }
+    part(mut f, hit, if name.is_empty() { text } else { name }, role, selected, enabled)
 }
 
 priv fn theme_picker(mut f: ShellFrame, r: Box, mode: u64) {

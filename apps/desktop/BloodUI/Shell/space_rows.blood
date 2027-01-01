@@ -61,10 +61,10 @@ priv fn disclosure_button(mut f: ShellFrame, hit: Hit, x: f64, label: str, expan
     part(mut f, action, if expanded { "$label 접기" } else { "$label 펼치기" }, BUTTON, false, true, .IconOnly)
 }
 
-priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u64) {
+priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u64, size: f64 = 12.0) {
     let hover = over_control(f, hit.rect)
     if hover { fill_shell(mut f, inset_box(hit.rect, 1.0), BROWSE_PICK, 5.0) }
-    symbol(mut f, hit.rect, icon, 12.0, if hover { BROWSE_SELECTED } else { tint })
+    symbol(mut f, hit.rect, icon, size, if hover { BROWSE_SELECTED } else { tint })
     part(mut f, hit, label, BUTTON, false, true, .IconOnly)
 }
 

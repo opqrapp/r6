@@ -321,8 +321,12 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
 priv fn origin_x(app: Editor) -> f64 {
     if app.active != 0 { return app.bounds.x }
     let box = caret_box(app.layout, active_end(current_selection(app.docs[0].input)))
-    let inset = if editing_name(app.shell) { 4.0 } else if app.shell.field == .Search || app.shell.attachment_form.is_some() { 6.0 } else { 8.0 }
-    app.bounds.x + inset - std.f64.max(51.0, box.x - app.bounds.w + 18.0)
+    // field_box already returns the content bounds used by the placeholder.
+    let inset = if editing_name(app.shell) { 4.0 }
+                else if document_finding(app.shell) || app.shell.attachment_form.is_some() { 6.0 }
+                else if editing_link(app.shell) || app.shell.field == .Palette || app.shell.field == .EditReplacement { 8.0 }
+                else { 0.0 }
+    app.bounds.x + inset - std.f64.max(EDITOR_INSET, box.x - app.bounds.w + 2.0 * inset + 2.0)
 }
 
 @export("hg_main")

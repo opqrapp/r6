@@ -16,7 +16,8 @@ typedef struct {
 
 static inline BOOL organizationInput(HGAction field) {
     return field == HGNewOrganization || field == HGInviteEmail || field == HGInviteMessage ||
-           field == HGRenameOrganization || field == HGDeleteOrganization || field == HGLeaveOrganization;
+           field == HGAgentName || field == HGAgentInstructions || field == HGAgentHost || field == HGAgentModel ||
+           field == HGAgentToken || field == HGRenameOrganization || field == HGDeleteOrganization || field == HGLeaveOrganization;
 }
 
 static inline BOOL panelConsumesCompositionKey(HGAction field) {
