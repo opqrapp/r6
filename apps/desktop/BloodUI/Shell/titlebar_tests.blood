@@ -24,7 +24,7 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     let .Some(completed) = shell_hit(frame, 844.0, 56.0) else { assert false; return }
     assert completed.op == .ToggleCompleted && completed.b == .Value(1)
     let .Some(globe) = shell_hit(frame, 870.0, 56.0) else { assert false; return }
-    assert globe.op == .Sidebar && globe.a == .Publishing && globe.b == .ShowTool
+    assert globe.op == .OpenPanePublication && globe.a == value_arg(current_tab(s)) && globe.b == .Value(1)
     let .Some(account) = shell_hit(frame, 866.0, 20.0) else { assert false; return }
     assert account.op == .Account && account.rect.x + account.rect.w <= body.w
     let .Some(panel) = shell_hit(frame, 1098.0, 12.0) else { assert false; return }

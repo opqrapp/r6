@@ -15,10 +15,16 @@ priv fn publication_document(s: Shell) -> u64 {
     s.catalog.selected
 }
 
-priv fn publication_button(mut f: ShellFrame, s: Shell, rect: Box) {
-    let active = s.catalog.synced && s.publication.document == s.catalog.selected && s.publication.active
+priv fn shows_publication_button(s: Shell, p: Pane) -> bool {
+    if s.file || p.tab == 0 || p.document == 0 { return false }
+    p.id != s.active || p.document == publication_document(s)
+}
+
+priv fn publication_button(mut f: ShellFrame, s: Shell, p: Pane, rect: Box) {
+    let active = s.catalog.synced && s.publication.document == p.document && s.publication.active &&
+                 !other_space(s, p.document)
     let label = if active { "게시 중" } else { "웹 게시" }
-    let hit = Hit { rect, op: .Sidebar, a: .Publishing, b: .ShowTool }
-    f.publication_anchor = .Some(rect)
+    let hit = Hit { rect, op: .OpenPanePublication, a: value_arg(p.tab), b: value_arg(p.id) }
+    if p.id == s.active { f.publication_anchor = .Some(rect) }
     pane_button(mut f, hit, "globe", label, 16.0, active)
 }

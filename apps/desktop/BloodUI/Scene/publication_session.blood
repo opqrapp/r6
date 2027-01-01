@@ -33,6 +33,21 @@ priv fn dock_sidebar(s: Shell) -> u64 {
     if publishing(s) { s.web_return } else { s.sidebar }
 }
 
+priv fn open_pane_publication(mut app: Editor, tab: CommandArg, pane: CommandArg) -> bool needs { Store } {
+    let .Value(id) = pane else { return false }
+    let .Some(i) = pane_index(app.shell, id) else { return false }
+    let document = app.shell.panes[i].document
+    if tab != value_arg(app.shell.panes[i].tab) || !shows_publication_button(app.shell, app.shell.panes[i]) { return false }
+    if app.shell.active != id {
+        // The publication read replaces the previous panel's refresh.
+        if !shell_action(mut app, .FocusPane, pane, .None, false) { return false }
+        restore_view(mut app, current_tab(app.shell))
+    }
+    if app.shell.active != id || value_arg(current_tab(app.shell)) != tab ||
+       publication_document(app.shell) != document || !tab_access_ready(app.shell) { return false }
+    shell_action(mut app, .Sidebar, .Publishing, .ShowTool)
+}
+
 priv fn open_publication(mut s: Shell) {
     if !publishing(s) {
         if overlay_mode(s) { leave_modal(mut s) }

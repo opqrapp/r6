@@ -13,7 +13,7 @@ test "the active content header ends with an icon-only publication control at ev
             let body = f.panes[0].rect
             assert anchor.x + anchor.w == body.x + body.w - 6.0 && anchor.y + anchor.h == body.y
             let .Some(button) = button_at(f, anchor.x + 13.0, anchor.y + 11.0) else { assert false; return }
-            assert button.op == .Sidebar && button.a == .Publishing && button.b == .ShowTool
+            assert button.op == .OpenPanePublication && button.a == value_arg(current_tab(s)) && button.b == value_arg(s.active)
             assert button.label == (if live { "게시 중" } else { "웹 게시" }) && button.selected == live
             assert button.role == BUTTON && button.w == 26.0
             let .Some(done) = shell_hit(f, anchor.x - 13.0, anchor.y + 11.0) else { assert false; return }
@@ -44,27 +44,27 @@ test "local documents and new tabs show a neutral globe before their own status 
         let f = shell_frame(s, 1120.0, 744.0)
         let .Some(anchor) = f.publication_anchor else { assert false; return }
         let .Some(button) = button_at(f, anchor.x + 13.0, anchor.y + 11.0) else { assert false; return }
-        assert button.a == .Publishing && button.label == "웹 게시" && !button.selected
+        assert button.op == .OpenPanePublication && button.label == "웹 게시" && !button.selected
     }
 }
 
-test "publication belongs only to the selected workspace document in the active pane" {
+test "both views of a published document show its status and only the focused one anchors the popover" {
     let s = shell_fixture()
     s.catalog.synced = true
     s.file = true
     assert publication_document(s) == 0 && shell_frame(s, 1120.0, 744.0).publication_anchor.is_none()
     s.file = false
     assert split_pane(mut s, .Right)
+    s.publication = PublicationIndicator { document: 2, active: true, confirmed: true }
     for pane in [s.active, 1u64] {
         assert focus_pane(mut s, pane)
         let frame = shell_frame(s, 1120.0, 744.0)
         let .Some(anchor) = frame.publication_anchor else { assert false; return }
-        let count = 0u64
-        for part in frame.parts {
-            if part.op == .Sidebar && part.a == .Publishing { count += 1 }
-        }
-        assert count == 1 && frame.panes.len() == 2
+        assert frame.panes.len() == 2
         for view in frame.panes {
+            let assert .Some(button) = button_at(frame, view.rect.x + view.rect.w - 19.0, view.rect.y - 11.0)
+            assert button.op == .OpenPanePublication && button.b == value_arg(view.id) && button.a == value_arg(view.tab)
+            assert button.selected && button.label == "게시 중"
             if view.id == pane { assert anchor.x + anchor.w == view.rect.x + view.rect.w - 6.0 }
         }
     }

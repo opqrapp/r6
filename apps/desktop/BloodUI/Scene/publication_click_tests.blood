@@ -70,3 +70,78 @@ test "local publication from the globe, palette and refresh explains sync withou
         assert StoreScript.finish() == 0
     }
 }
+
+test "an inactive globe opens publication for its own pane, tab and document" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["회의 준비"], 1)
+        app.unbound = true
+        app.width = 1120.0
+        app.shell.catalog.synced = true
+        app.docs.push(Buffer { id: 3, input: ready_input("읽을 책") })
+        let target = publication_selection(app.shell)
+        assert split_pane(mut app.shell, .Right)
+        let stale = publication_selection(app.shell)
+        assert open_tab(mut app.shell, 3, stale.pane, false)
+        app.shell.publication = PublicationIndicator { document: 3, active: true, confirmed: true }
+        reflow(mut app)
+        assert !native_command(.OpenPanePublication)
+        assert !invoke(mut app, .OpenPanePublication, value_arg(stale.tab), value_arg(stale.pane), "")
+        assert !publishing(app.shell) && app.shell.catalog.selected == 3
+
+        let before = shell_frame(app.shell, app.width, app.height)
+        assert before.panes.len() == 2 && before.panes[0].id == target.pane
+        let left = before.panes[0].rect
+        let click = pointer_at(.MouseDown, left.x + left.w - 19.0, left.y - 11.0)
+        let assert .Some(button) = button_at(before, click.x, click.y)
+        assert button.op == .OpenPanePublication && !button.selected
+        assert dispatch(mut app, click, "") && app.shell.catalog.selected == 3
+        let query = PanelRequest { window: app.window, panel: .Publishing, command: .Idle, target: 0, text: "", ranges: [] }
+        expect_store(.Panel, target.document, .None, std.json.encode(query))
+        reply_store(r#"{"publication":{"name":"오늘 할 일","location":"개인","active":false}}"#)
+        expect_store(.RetainOpen, 0, .None, "[2,3]")
+        assert dispatch(mut app, Event { op: .MouseUp, ..click }, "")
+        assert StoreScript.finish() == 0 && publishing(app.shell)
+        let assert .Some(view) = app.shell.web_panel
+        assert view.selection == target && publication_selected(app.shell, target)
+        let opened = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(anchor) = opened.publication_anchor
+        let assert .Some(popup) = opened.side
+        assert within(anchor, click.x, click.y) && popup.y > anchor.y + anchor.h
+        assert within(popup, click.x, popup.y + 1.0)
+    }
+}
+
+test "activating another pane's globe via accessibility reads only its publication while sharing is open" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["회의 준비"], 1)
+        app.width = 1200.0
+        app.unbound = true
+        app.shell.catalog.synced = true
+        let target = publication_selection(app.shell)
+        app.docs.push(Buffer { id: 3, input: ready_input("읽을 책") })
+        assert split_pane(mut app.shell, .Down)
+        assert open_tab(mut app.shell, 3, app.shell.active, false)
+        assert shell_command(mut app.shell, .Sidebar, .Sharing, .ShowTool)
+        reflow(mut app)
+        assert app.shell.active != target.pane && app.shell.catalog.selected == 3
+
+        let frame = interactive_frame(app)
+        let i = for index in 0..frame.parts.len() {
+            let p: view Part = frame.parts[index]
+            if p.op == .OpenPanePublication && p.b == value_arg(target.pane) { break index }
+        } else { assert false; return }
+        let p: view Part = frame.parts[i]
+        let event = Event { op: .ActivateControl, a: i, b: command_code(p.op), c: arg_code(p.a),
+                            d: arg_code(p.b), x: 0.0, y: 0.0 }
+        let query = PanelRequest { window: app.window, panel: .Publishing, command: .Idle, target: 0, text: "", ranges: [] }
+        expect_store(.Panel, target.document, .None, std.json.encode(query))
+        reply_store(r#"{"pending":true}"#)
+        expect_store(.RetainOpen, 0, .None, "[2,3]")
+        assert dispatch(mut app, event, p.label)
+        assert StoreScript.finish() == 0 && publishing(app.shell) && panel_kind(app.shell.web_return) == .Some(.Sharing)
+        assert publication_selection(app.shell) == target
+        assert app.web_request is .Some(owner) && owner.selection == target && !owner.content
+    }
+}

@@ -12,7 +12,8 @@ priv fn set_effect(mut app: Editor, kind: HostEffect, text: str) -> bool {
     true
 }
 
-priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg) -> bool needs { Store } {
+priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg,
+                     refresh_panel: bool = true) -> bool needs { Store } {
     if (op == .SplitPane || op == .NewTab || (op == .OpenDocument && local_tab(app.shell, arg_value(a)) == 0)) && all_tabs(app) >= 128 {
         app.shell.message = "열린 탭을 하나 닫아 주세요."
         return false
@@ -54,7 +55,7 @@ priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandAr
     let changed = old != app.shell.catalog.selected
     if changed && !follow_tab_store(mut app) { return false }
     let reload = dismissing && !publishing(app.shell) && !is_dock_tool(app.shell.sidebar)
-    if changed || reload || (op == .Sidebar && !has_prompt_bar(app.shell)) {
+    if (changed && refresh_panel) || reload || (op == .Sidebar && !has_prompt_bar(app.shell)) {
         if panel_kind(app.shell.sidebar) is .Some(side) && side != .Search {
             let _ = panel_action(mut app, .Idle, 0, "")
         }
@@ -73,6 +74,7 @@ priv fn refresh_target(s: Shell, source: CommandArg) -> CommandArg {
 
 priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
     if publishing(app.shell) && publication_blocks_edit(op) { return false }
+    if op == .OpenPanePublication { return open_pane_publication(mut app, a, b) }
     if (op == .SplitPane || op == .ZoomPane || op == .ToggleFavorite || op == .ToggleCompleted || op == .ToggleBranchPin) && b != .None && b != value_arg(app.shell.active) {
         if !shell_action(mut app, .FocusPane, b, .None) { return false }
         restore_view(mut app, current_tab(app.shell))
