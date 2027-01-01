@@ -40,6 +40,7 @@
 
 ## 데스크톱 UI
 - 앱 화면과 팝오버, 사이드 패널은 Blood에서 [Desk UI](packages/desktop-ui/README.md)의 Figma UI3 컴포넌트와 [공통 화면 도구](apps/desktop/BloodUI/Components/README.md)를 사용한다. 새 공통 위젯은 라이브러리에 추가한다.
+- 네이티브 메뉴를 포함한 모든 제품 UI 아이콘은 Hugeicons Free(Stroke Rounded)를 사용한다. [공통 아이콘 목록](packages/desktop-ui/Resources/Hugeicons.json)을 재사용하고, 새 아이콘을 추가할 때는 [생성 절차](packages/desktop-ui/Resources/UI3.md#hugeicons-free)를 따른다.
 - AppKit은 창, 시스템 메뉴, 파일 선택기, 입력기, 접근성 등 운영체제 연동에 쓴다. 제품 컨트롤을 AppKit으로 별도 구현하지 않는다. 구조 검사에서 새 AppKit 컨트롤 사용을 확인한다.
 
 ## 사이드 패널과 공간 탐색
