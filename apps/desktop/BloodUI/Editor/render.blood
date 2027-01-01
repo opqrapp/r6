@@ -31,7 +31,7 @@ priv fn text_face(style: u64, marks: u64) -> u64 {
     0
 }
 
-priv fn draw_text_part(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64,
+priv fn draw_text_part(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment, width: f64, y: f64,
                  style: u64, start: u64, end: u64, marks: u64, linked: bool, ink: u64) {
     if start >= end { return }
     let x = line.x + line.positions[start]
@@ -58,17 +58,17 @@ priv fn draw_text_part(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64,
         column += units(part) + 1
     }
     if (marks & 4) != 0 || style == 10 {
-        out.push(Draw { rect: area(x, y + line.h * 0.52, w, 1.0), color, body: true })
+        strikes.push(Draw { rect: area(x, y + line.h * 0.52, w, 1.0), color, body: true })
     }
 }
 
-priv fn draw_run(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64,
+priv fn draw_run(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment, width: f64, y: f64,
                  style: u64, start: u64, end: u64, marks: u64, linked: bool, ink: u64) {
     let cursor = start
     for label in line.labels {
         if label.at < start { continue }
         if label.at >= end { break }
-        draw_text_part(mut out, line, width, y, style, cursor, label.at, marks, linked, ink)
+        draw_text_part(mut out, mut strikes, line, width, y, style, cursor, label.at, marks, linked, ink)
         cursor = label.at + 1
         let x = line.x + line.positions[label.at]
         let w = std.f64.abs(line.positions[cursor] - line.positions[label.at])
@@ -88,10 +88,10 @@ priv fn draw_run(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64,
             })
         }
     }
-    draw_text_part(mut out, line, width, y, style, cursor, end, marks, linked, ink)
+    draw_text_part(mut out, mut strikes, line, width, y, style, cursor, end, marks, linked, ink)
 }
 
-priv fn draw_fragment(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64, hovered: bool, last: bool,
+priv fn draw_fragment(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment, width: f64, y: f64, hovered: bool, last: bool,
                       theme: deskui.ThemeStyle = .Desk) {
     let style = line.style
     if style == CODE_STYLE {
@@ -117,14 +117,14 @@ priv fn draw_fragment(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64, ho
     draw_link_buttons(mut out, line, y)
     let start = 0u64
     for token in line.syntax {
-        draw_run(mut out, line, width, y, style, start, token.start, 0, false, INK)
+        draw_run(mut out, mut strikes, line, width, y, style, start, token.start, 0, false, INK)
         start = token.start + token.len
-        draw_run(mut out, line, width, y, style, token.start, start, 0, false, token.color)
+        draw_run(mut out, mut strikes, line, width, y, style, token.start, start, 0, false, token.color)
     }
     for run in line.runs {
-        draw_run(mut out, line, width, y, style, start, run.start, 0, false, INK)
+        draw_run(mut out, mut strikes, line, width, y, style, start, run.start, 0, false, INK)
         start = run.start + run.len
-        draw_run(mut out, line, width, y, style, run.start, start, run.marks, !run.href.is_empty(), INK)
+        draw_run(mut out, mut strikes, line, width, y, style, run.start, start, run.marks, !run.href.is_empty(), INK)
     }
-    draw_run(mut out, line, width, y, style, start, line.range.len, 0, false, INK)
+    draw_run(mut out, mut strikes, line, width, y, style, start, line.range.len, 0, false, INK)
 }

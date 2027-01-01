@@ -124,3 +124,37 @@ test "successive Korean inserts and marked updates keep the blink phase until a 
         assert app.docs[1].input.mark.is_none()
     }
 }
+
+test "strikethrough stays visible above the selection until toggled off" {
+    provide { GlyphMeasure } {
+        let input = ready_input("앞한글뒤")
+        let span = Span { start: 1, len: 2 }
+        let layout = empty_layout()
+        let bounds = area(24.0, 68.0, 600.0, 360.0)
+        for enabled in [true, false] {
+            assert select_input(mut input, span)
+            assert edit_command(mut input, .InlineStyle, .Strikethrough, .None, "")
+            assert current_selection(input).span == span
+            layout_input(mut layout, input, bounds.w, 18.0)
+            let box = range_boxes(layout, span)[0]
+            for (selected, focused) in [(true, true), (true, false), (false, true)] {
+                if !selected { assert select_input(mut input, caret_at(3)) }
+                let out = Vec.new<Draw>()
+                draw_page(mut out, input, layout, bounds, bounds.x, 0.0, layout.height, focused, true, false, false)
+                let background = if focused { SELECTION } else { INACTIVE_SELECTION }
+                let highlight = false
+                let strike = false
+                for item in out {
+                    if item.color == background { highlight = true }
+                    if item.color != INK || item.rect.h != 1.0 { continue }
+                    assert !strike && highlight == selected
+                    assert item.clip == .Some(bounds) && item.row_id == layout.lines[0].row.id
+                    assert item.rect.x == bounds.x + box.x && std.f64.abs(item.rect.w - box.w) < 0.001
+                    assert item.rect.y > bounds.y + box.y && item.rect.y < bounds.y + box.y + box.h
+                    strike = true
+                }
+                assert highlight == selected && strike == enabled
+            }
+        }
+    }
+}

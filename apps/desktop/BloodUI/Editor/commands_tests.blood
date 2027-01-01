@@ -92,7 +92,8 @@ test "drawing and measuring track mixed faces, headings, font scaling and live c
         layout_input(mut layout, s, 500.0, 18.0)
         assert layout.lines[0].h > 30.0 && caret_box(layout, 5).x != before
         let draws = Vec.new<Draw>()
-        draw_fragment(mut draws, layout.lines[0], 500.0, 6.0, false, true)
+        let strikes = Vec.new<Draw>()
+        draw_fragment(mut draws, mut strikes, layout.lines[0], 500.0, 6.0, false, true)
         assert draws.len() == 4 && draws[2].face == 4 && draws[3].face == 12
         assert draws[2].text == "hello" && draws[3].rect.x == caret_box(layout, 5).x
         assert mark_input(mut s, "가", caret_at(1), caret_at(2))

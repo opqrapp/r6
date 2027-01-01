@@ -17,7 +17,8 @@ test "inline image width comes from the typesetter and a composed replacement re
         assert left.h == 24.0 && left.y == layout.lines[0].y + 120.0
         assert label_hit(layout.lines[0], left.x + 20.0) == .Some(0xe005)
         let out = Vec.new<Draw>()
-        draw_fragment(mut out, layout.lines[0], 620.0, 6.0, false, true)
+        let strikes = Vec.new<Draw>()
+        draw_fragment(mut out, mut strikes, layout.lines[0], 620.0, 6.0, false, true)
         let count = 0u64
         let symbol = false
         let caption = false

@@ -129,7 +129,8 @@ test "code tabs occupy four monospace characters and the next glyph shares its c
         assert layout.lines.len() == 2
         assert std.f64.abs(layout.lines[0].positions[1] - layout.lines[1].positions[4]) < 0.1
         let out = Vec.new<Draw>()
-        draw_fragment(mut out, layout.lines[0], 500.0, 38.0, false, false)
+        let strikes = Vec.new<Draw>()
+        draw_fragment(mut out, mut strikes, layout.lines[0], 500.0, 38.0, false, false)
         let label: view Draw = out[out.len() - 1]
         assert label.text == "let" && label.rect.x == caret_box(layout, 1).x
     }

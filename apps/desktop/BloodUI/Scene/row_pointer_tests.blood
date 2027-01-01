@@ -81,7 +81,8 @@ test "caption width affects wrapping and clicking while each stored token remain
         let width = caret_box(wide, 2).x - caret_box(wide, 1).x
         assert std.f64.abs(width - measured) < 0.1
         let out = Vec.new<Draw>()
-        draw_fragment(mut out, wide.lines[0], 720.0, 6.0, false, true)
+        let strikes = Vec.new<Draw>()
+        draw_fragment(mut out, mut strikes, wide.lines[0], 720.0, 6.0, false, true)
         let captions = 0u64
         for draw in out {
             assert !has_tokens(draw.text)

@@ -72,7 +72,8 @@ test "wrapped code reuses syntax while language changes and active IME invalidat
                 assert line.syntax.len() == 1 && line.syntax[0].color == COMMENT_INK
                 assert line.syntax[0].start == 0 && line.syntax[0].len == line.range.len
                 let draws = Vec.new<Draw>()
-                draw_fragment(mut draws, line, 150.0, 6.0, false, true)
+                let strikes = Vec.new<Draw>()
+                draw_fragment(mut draws, mut strikes, line, 150.0, 6.0, false, true)
                 let last = draws.len() - 1
                 assert draws[last].color == COMMENT_INK && draws[last].text == line.text
             }

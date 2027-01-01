@@ -75,6 +75,13 @@ priv fn draw_style_hint(mut out: Vec<Draw>, line: Fragment, font: f64, width: f6
     })
 }
 
+priv fn apply_row_appearance(mut draws: Vec<Draw>, start: u64, line: Fragment) {
+    for j in start..draws.len() {
+        draws[j].row_id = line.row.id
+        if line.gutter.completed { draws[j].opacity *= 0.72 }
+    }
+}
+
 priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box, origin: f64,
                   scroll: f64, height: f64, focused: bool, blink: bool, field: bool, show_scroll: bool, scroll_top: f64 = 0.0,
                   hangul_end: u64 = 0, theme: deskui.ThemeStyle = .Desk, style_hint: bool = true) {
@@ -93,22 +100,22 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
     if branch_mode(input) {
         draw_branches(mut out, input, layout, first, last, bounds.w, dy)
     }
+    let strikes = Vec.new<Draw>()
     if !field {
         let hint = style_hint && focused && selected.span.len == 0 && input.mark.is_none() && !branch_mode(input)
         for i in first..=last {
             let line: view Fragment = layout.lines[i]
             let tail = i + 1 == layout.lines.len() || layout.lines[i + 1].first
             let start = out.len()
+            let strike_start = strikes.len()
             draw_guides(mut out, line, tail, layout.font, dy)
-            draw_fragment(mut out, line, bounds.w, line.y + dy, layout.hover_row == line.row.id, tail, theme)
+            draw_fragment(mut out, mut strikes, line, bounds.w, line.y + dy, layout.hover_row == line.row.id, tail, theme)
             // An empty paragraph inside a multiline code row is only one of its fragments.
             if hint && line.first && tail && line.range == selected.span {
                 draw_style_hint(mut out, line, layout.font, bounds.w, dy)
             }
-            for j in start..out.len() {
-                out[j].row_id = line.row.id
-                if line.gutter.completed { out[j].opacity *= 0.72 }
-            }
+            apply_row_appearance(mut out, start, line)
+            apply_row_appearance(mut strikes, strike_start, line)
         }
     }
     let start = layout.lines[first].range.start
@@ -122,6 +129,8 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
         highlights(mut out, layout, range, visible, dy, MARKED_BACKGROUND, false)
         for j in index..out.len() { out[j].radius = 0.0 }
     }
+    // Metal draws fills in submission order, including selection backgrounds and strikes.
+    for strike in move strikes { out.push(move strike) }
     // Floating fields preserve submission order across Metal draw bands.
     // Their selection and composition backgrounds must precede every glyph.
     if field {
