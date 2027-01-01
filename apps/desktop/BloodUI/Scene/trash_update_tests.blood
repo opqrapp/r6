@@ -1,0 +1,17 @@
+namespace outline
+
+test "trash update rejects stale edits and preserves retry drafts before search" {
+    let s = trash_panel_shell()
+    assert trash_update(mut s.trash, .Toggle { key: 2, shift: false }) == .Reveal
+    let _ = s.trash.failed.insert(2)
+    assert trash_update(mut s.trash, .Edit(2)) == .Edit { key: 2, parent: false }
+    trash_input_update(mut s.trash, .TrashName, "다시 열기")
+    assert trash_update(mut s.trash, .Focus { key: 5, parent: true }) == .Ignore
+    assert trash_update(mut s.trash, .Filter { clear: false }) == .Filter { clear: false }
+    assert s.trash.editing == 0 && s.trash.search
+    let assert .Some(draft) = s.trash.drafts.get_view(2)
+    assert draft.name == "다시 열기"
+    s.trash.busy = true
+    assert trash_update(mut s.trash, .Restore(2)) == .Ignore
+    assert trash_message(.TrashAccept, 2, false).is_none()
+}

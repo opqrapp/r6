@@ -1,0 +1,14 @@
+namespace outline
+
+test "shortcut panel update rejects stale groups before yielding the active draft" {
+    let s = shortcut_table_fixture()
+    s.key_panel.list_focus = true
+    assert shortcut_panel_update(mut s, .Group, u64.MAX) == .Ignore
+    assert s.key_panel.list_focus
+    s.key_filter = "검색"
+    assert shortcut_panel_update(mut s, .Assigned, 0) == .Ignore
+    assert s.key_panel.list_focus && !s.key_panel.assigned
+    s.key_filter = ""
+    assert shortcut_panel_update(mut s, .Assigned, 0) == .ClampOffset
+    assert !s.key_panel.list_focus && s.key_panel.assigned
+}

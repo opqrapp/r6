@@ -102,13 +102,11 @@ priv fn trash_footer(mut f: ShellFrame, s: Shell) {
     let w = if purge { 180.0 } else { 64.0 }
     let cancel = area(right - 64.0 - if close { 0.0 } else { w + 8.0 }, y, 64.0, 24.0)
     let title = if close { "닫기" } else if moving { "아니요" } else { "취소" }
-    paint_button(mut f, cancel, title, .Secondary, false, !t.busy)
-    part(mut f, Hit { rect: cancel, op: .TrashCancel }, title, BUTTON, false, !t.busy)
+    draw_action_button(mut f, cancel, .{ command: .{ op: .TrashCancel }, title, enabled: !t.busy })
     if close { return }
     let label = if purge { "선택한 ${t.purge.len()}개 영구 삭제" } else if moving { "예" } else { "복원" }
     let accept = area(right - w, y, w, 24.0)
-    paint_button(mut f, accept, label, if purge { .Danger } else { .Primary }, false, enabled)
-    part(mut f, Hit { rect: accept, op: .TrashAccept }, label, BUTTON, false, enabled)
+    draw_action_button(mut f, accept, .{ command: .{ op: .TrashAccept }, title: label, kind: if purge { .Danger } else { .Primary }, enabled })
 }
 
 priv fn draw_trash_popup(mut f: ShellFrame, s: Shell) {

@@ -47,23 +47,11 @@ priv fn shortcut_line_height(line: ShortcutLine) -> f64 {
 }
 
 priv fn shortcut_end(lines: Vec<ShortcutLine>, body: Box, first: u64) -> u64 {
-    let room = body.h
-    for i in first..lines.len() {
-        room -= shortcut_line_height(lines[i])
-        if room < 0.0 { return i }
-    }
-    lines.len()
+    deskui.panel_page_end(first, lines.len(), body.h, |i| shortcut_line_height(lines[i]))
 }
 
 priv fn shortcut_begin(lines: Vec<ShortcutLine>, body: Box, end: u64) -> u64 {
-    let first = std.num.min(end, lines.len())
-    let room = body.h
-    while first > 0 {
-        room -= shortcut_line_height(lines[first - 1])
-        if room < 0.0 { break }
-        first -= 1
-    }
-    first
+    deskui.panel_page_begin(std.num.min(end, lines.len()), body.h, |i| shortcut_line_height(lines[i]))
 }
 
 priv fn shortcut_start(s: Shell, body: Box, reveal: bool) -> u64 {
@@ -77,10 +65,8 @@ priv fn shortcut_start(s: Shell, body: Box, reveal: bool) -> u64 {
 }
 
 priv fn shortcut_cells(lines: Vec<ShortcutLine>, body: Box, first: u64) -> Vec<Box> {
-    let end = shortcut_end(lines, body, first)
-    let sizes = Vec.new<ui.Sizing>()
-    for i in first..end { sizes.push(.Fixed(shortcut_line_height(lines[i]).to_f32())) }
-    shell_cells(Box { w: body.w - deskui.SCROLLBAR_TRACK, ..body }, true, sizes)
+    let rect = Box { w: body.w - deskui.SCROLLBAR_TRACK, ..body }
+    variable_panel_cells(rect, first, lines.len(), |i| shortcut_line_height(lines[i]))
 }
 
 // Only a fully visible command can anchor a recorder. Scrolling never forces

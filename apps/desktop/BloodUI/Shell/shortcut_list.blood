@@ -9,9 +9,10 @@ priv fn fixed_label(op: CommandOp) -> str {
 }
 
 priv fn shortcut_icon(mut f: ShellFrame, r: Box, name: str, symbol_name: str, op: CommandOp, a: CommandArg) {
-    selection_surface(mut f, r, false)
-    symbol(mut f, r, symbol_name, 16.0, SECONDARY)
-    part(mut f, Hit { rect: r, op, a, b: default_option(op) }, name, BUTTON, false, true, .IconOnly)
+    let button = deskui.PanelButton<PanelCommand> {
+        command: .{ op, a, b: default_option(op) }, label: name.clone(), icon: symbol_name.clone(), style: .Navigation(16.0)
+    }
+    draw_panel_button(mut f, r, button, |command| command)
 }
 
 priv fn shortcut_symbols(value: str) -> Vec<str> {
@@ -106,9 +107,8 @@ priv fn shortcut_tool(mut f: ShellFrame, hit: Hit, title: str, selected: bool) {
 // The search icons share actions with other controls. Keep their F6 stops distinct.
 priv const SHORTCUT_SEARCH_ICON: u64 = 1
 
-priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
-    let editing = s.field == .FilterShortcuts
-    let input = deskui.PanelInput<PanelCommand> {
+priv fn shortcut_search_view(editing: bool) -> deskui.PanelInput<PanelCommand> {
+    deskui.PanelInput<PanelCommand> {
         focus: PanelCommand { op: .FilterShortcuts }, label: "명령 검색", active: editing
         hint: "모든 그룹에서 명령·키 검색", compact_hint: "명령·키 검색", compact_below: 138.0
         clear: .{
@@ -116,7 +116,11 @@ priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
             label: "검색 지우기", icon: "xmark.circle.fill", style: .Navigation(16.0)
         }
     }
-    if editing { draw_panel_input(mut f, input, r, s.query, |command| command); return }
+}
+
+priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
+    let input = shortcut_search_view(s.field == .FilterShortcuts)
+    if input.active { draw_panel_input(mut f, input, r, s.query, |command| command); return }
     let title = if s.key_filter == "@source:user" { "내 변경" }
                 else if s.key_filter.starts_with("@command:") && !s.key_results.is_empty() {
                     s.key_items[s.key_results[0]].title.clone()
@@ -125,7 +129,7 @@ priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
 }
 
 priv fn shortcut_title_actions(mut f: ShellFrame, s: Shell, r: Box, end: f64, y: f64) -> f64 {
-    let body = s.key_panel.list_focus || s.field == .FilterShortcuts || s.recording
+    let body = shortcut_has_focus(s)
     let undo = s.key_undo.is_some()
     let room = end - r.x - 76.0
     let wide = if body && undo { room >= 114.0 } else { room >= 58.0 }

@@ -78,9 +78,13 @@ priv fn shortcut_editor(mut f: ShellFrame, s: Shell, r: Box) {
     if item.reset {
         shortcut_icon(mut f, area(left + 28.0, y, 26.0, 28.0), "기본값 복원", "arrow.counterclockwise", .RestoreShortcut, value_arg(s.key_row))
     }
-    dialog_button(mut f, Hit { rect: area(right - 114.0, y, 54.0, 28.0), op: .CancelShortcut }, "취소", true)
-    let save = Hit { rect: area(right - 54.0, y, 54.0, 28.0), op: .ShortcutOptions, a: value_arg(s.key_row), b: .SaveShortcut }
-    font_button(mut f, save, "저장", shortcut_save_enabled(s))
+    let cancel = area(right - 114.0, y, 54.0, 28.0)
+    let save = control_plate(f.style, area(right - 54.0, y, 54.0, 28.0))
+    draw_action_button(mut f, cancel, .{ command: .{ op: .CancelShortcut }, title: "취소" })
+    draw_action_button(mut f, save, .{
+        command: .{ op: .ShortcutOptions, a: value_arg(s.key_row), b: .SaveShortcut }
+        title: "저장", enabled: shortcut_save_enabled(s)
+    })
 }
 
 priv const SHORTCUT_POPUP_HEIGHT: f64 = 192.0

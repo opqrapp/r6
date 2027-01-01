@@ -4,43 +4,36 @@ priv fn trash_list_enabled(t: TrashPanel) -> bool {
     !t.busy && t.popup == .None
 }
 
-priv fn trash_icon(mut f: ShellFrame, hit: Hit, icon: str, label: str, enabled: bool, selected: bool = false) {
-    let r = hit.rect
-    let state = deskui.interaction(.{ enabled, inside: over_control(f, r), down: f.pointer.down })
-    let face = deskui.button_face(f.style, .Ghost, state, selected)
-    draw_face(mut f, r, face)
-    symbol(mut f, r, icon, 14.0, if selected { BROWSE_TINT } else { view_tone(face.ink) })
-    part(mut f, hit, label, BUTTON, selected, enabled, .IconOnly)
-}
-
 priv fn trash_title_actions(mut f: ShellFrame, t: TrashPanel, end: f64, y: f64) -> f64 {
     if !t.open { return end }
-    let button = PANEL_BUTTON_SIZE
-    let more = area(end - button, y, button, button)
-    trash_icon(mut f, Hit { rect: more, op: .TrashMore }, "ellipsis", "휴지통 작업", trash_list_enabled(t), t.popup == .More)
+    let more = area(end - PANEL_BUTTON_SIZE, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
+    let action = deskui.PanelButton<PanelCommand> {
+        command: .{ op: .TrashMore }, icon: "ellipsis", label: "휴지통 작업", style: .Icon { size: 14.0, inset: 0.0 }
+        enabled: trash_list_enabled(t), selected: t.popup == .More
+    }
+    draw_panel_button(mut f, more, action, |command| command)
     more.x
 }
 
-priv fn trash_restore_button(mut f: ShellFrame, t: TrashPanel, r: Box) {
+priv fn trash_restore_view(t: TrashPanel) -> ActionButton {
     assert !t.checked.is_empty()
     let label = if trash_edit_checked(t) { "수정한 1개 복원" } else { "${t.checked.len()}개 복원" }
-    let enabled = trash_list_enabled(t)
-    paint_button(mut f, r, label, .Primary, false, enabled)
-    part(mut f, Hit { rect: r, op: .TrashRestore }, label, BUTTON, false, enabled)
+    ActionButton { command: .{ op: .TrashRestore }, title: label, kind: .Primary, enabled: trash_list_enabled(t) }
+}
+
+priv fn trash_filter_view(s: Shell) -> deskui.PanelInput<PanelCommand> {
+    let enabled = trash_list_enabled(s.trash)
+    .{
+        focus: .{ op: .TrashFilter }, label: "이름으로 검색", hint: "이름으로 검색"
+        enabled, active: enabled && s.field == .TrashFilter
+        clear: .{ command: .{ op: .TrashClearFilter }, label: "검색어 지우기", icon: "xmark.circle.fill", style: .Icon { size: 14.0, inset: 0.0 } }
+    }
 }
 
 priv fn trash_filter_input(mut f: ShellFrame, s: Shell, r: Box) {
-    let enabled = trash_list_enabled(s.trash)
-    let active = enabled && s.field == .TrashFilter
-    let text = if active { s.query.clone() } else { s.trash.filter.clone() }
-    let hit = Hit { rect: r, op: .TrashFilter }
-    let hint = "이름으로 검색"
-    let (label, clear) = panel_search_input(mut f, hit, hint, active, text.is_empty(), enabled)
-    if text.is_empty() { caption(mut f, label, hint, navigation_size(f.style), BROWSE_META, false, false) }
-    else {
-        if !active { caption(mut f, label, text, navigation_size(f.style), BROWSE_INK, false, false) }
-        trash_icon(mut f, Hit { rect: clear, op: .TrashClearFilter }, "xmark.circle.fill", "검색어 지우기", enabled)
-    }
+    let input = trash_filter_view(s)
+    if input.active { draw_panel_input(mut f, input, r, s.query, |command| command, PANEL_TITLE_SIZE) }
+    else { draw_panel_input(mut f, input, r, s.trash.filter, |command| command, PANEL_TITLE_SIZE) }
 }
 
 priv struct TrashLayout {
@@ -81,26 +74,15 @@ priv fn trash_layout(t: TrashPanel, r: Box) -> TrashLayout {
 
 priv fn trash_page_start(s: Shell, r: Box, end: u64) -> u64 {
     let t: view TrashPanel = s.trash
-    let room = trash_layout(t, r).body.h
-    let i = std.num.min(end, t.rows.len())
-    while i > 0 {
-        let h = trash_row_height(t, t.items[t.rows[i - 1]])
-        if room < h { break }
-        room -= h
-        i -= 1
-    }
-    i
+    deskui.panel_page_begin(std.num.min(end, t.rows.len()), trash_layout(t, r).body.h,
+        |i| trash_row_height(t, t.items[t.rows[i]]))
 }
 
 priv fn trash_visible_rows(s: Shell, r: Box) -> u64 {
     let t: view TrashPanel = s.trash
-    let room = trash_layout(t, r).body.h
     let first = std.num.min(t.offset, t.rows.len())
-    for i in first..t.rows.len() {
-        room -= trash_row_height(t, t.items[t.rows[i]])
-        if room < 0.0 { return i - first }
-    }
-    t.rows.len() - first
+    deskui.panel_page_end(first, t.rows.len(), trash_layout(t, r).body.h,
+        |i| trash_row_height(t, t.items[t.rows[i]])) - first
 }
 
 priv fn draw_trash_panel(mut f: ShellFrame, s: Shell, r: Box) {
@@ -114,7 +96,7 @@ priv fn draw_trash_panel(mut f: ShellFrame, s: Shell, r: Box) {
             tool(mut f, slot, "휴지통 다시 읽기", .ArchiveList, .None, false)
         } else { side_hint(mut f, slot, "휴지통을 열 수 없습니다.") }
     }
-    if layout.restore is .Some(button) { trash_restore_button(mut f, t, button) }
+    if layout.restore is .Some(button) { draw_action_button(mut f, button, trash_restore_view(t)) }
     let body = layout.body
     if !layout.notice.is_empty() {
         let h = 16.0 * layout.notice.len().to_f64()
@@ -133,15 +115,9 @@ priv fn draw_trash_panel(mut f: ShellFrame, s: Shell, r: Box) {
         return
     }
     let start = std.num.min(t.offset, t.rows.len())
-    let y = body.y
-    let count = 0u64
-    for i in start..t.rows.len() {
-        let item: view ArchiveItem = t.items[t.rows[i]]
-        let height = trash_row_height(t, item)
-        if y + height > body.y + body.h { break }
-        draw_trash_row(mut f, s, item, area(body.x, y, body.w, height))
-        y += height
-        count += 1
+    let cells = variable_panel_cells(body, start, t.rows.len(), |i| trash_row_height(t, t.items[t.rows[i]]))
+    for i in 0..cells.len() {
+        draw_trash_row(mut f, s, t.items[t.rows[start + i]], cells[i])
     }
-    side_scrollbar(mut f, body, t.rows.len(), count, start, .Trash)
+    side_scrollbar(mut f, body, t.rows.len(), cells.len(), start, .Trash)
 }

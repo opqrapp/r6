@@ -70,17 +70,9 @@ priv fn finish_shortcut_scroll(mut app: Editor, before: u64) -> bool needs { Gly
 
 priv fn shortcut_panel_command(mut app: Editor, action: ShortcutPanelAction, index: u64) -> bool needs { Store, GlyphMeasure } {
     if !tool_visible(app.shell, SHORTCUT_TOOL) || app.docs[app.active].input.mark.is_some() { return false }
-    if action == .Group && shortcut_group_at(index).is_none() { return false }
-    if action == .Assigned && !app.shell.key_filter.is_empty() { return false }
-    release_shortcut_explorer_focus(mut app.shell)
-    yield_shortcut_focus(mut app.shell)
-    match action {
-        .Body => {}
-        .Group => { let _ = toggle_shortcut_group(mut app.shell, index) }
-        .AllGroups => { toggle_all_shortcut_groups(mut app.shell) }
-        .Assigned => { app.shell.key_panel.assigned = !app.shell.key_panel.assigned }
-    }
-    if action != .Body {
+    let effect = shortcut_panel_update(mut app.shell, action, index)
+    if effect == .Ignore { return false }
+    if effect == .ClampOffset {
         app.shell.key_panel.offset = shortcut_start(app.shell, shortcut_body(app), false)
     }
     true

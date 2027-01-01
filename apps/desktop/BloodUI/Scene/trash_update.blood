@@ -1,0 +1,120 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum TrashMsg {
+    Back
+    More
+    Search
+    Filter { clear: bool }
+    Toggle { key: u64, shift: bool }
+    Step { down: bool, shift: bool }
+    Edit(u64)
+    Focus { key: u64, parent: bool }
+    Restore(u64)
+    All
+}
+
+@derive(Copy, Eq)
+priv enum TrashEffect {
+    Ignore
+    Done
+    Close
+    More
+    Reveal
+    Filter { clear: bool }
+    Edit { key: u64, parent: bool }
+    Restore(u64)
+}
+
+priv fn trash_message(op: CommandOp, key: u64, shifted: bool) -> Option<TrashMsg> {
+    match op {
+        .TrashBack => .Some(.Back)
+        .TrashMore => .Some(.More)
+        .TrashSearch => .Some(.Search)
+        .TrashFilter | .TrashClearFilter => .Some(.Filter { clear: op == .TrashClearFilter })
+        .TrashToggle => .Some(.Toggle { key, shift: shifted })
+        .TrashName | .TrashParent => .Some(.Focus { key, parent: op == .TrashParent })
+        .TrashEdit => .Some(.Edit(key))
+        .TrashRestore | .TrashRetry => .Some(.Restore(key))
+        .TrashAll => .Some(.All)
+        _ => .None
+    }
+}
+
+priv fn trash_update(mut t: TrashPanel, msg: TrashMsg) -> TrashEffect {
+    if !t.open || t.busy || t.popup != .None { return .Ignore }
+    if !(msg is .Step { .. }) { t.list_focus = true }
+    match msg {
+        .Back => .Close
+        .More => .More
+        .Search => update_trash_search(mut t, !t.search, t.search)
+        .Filter { clear } => update_trash_search(mut t, true, clear)
+        .Toggle { key, shift } => {
+            if trash_toggle(mut t, key, shift) { return .Reveal }
+            if t.notice.is_empty() { .Ignore } else { .Done }
+        }
+        .Edit(key) => {
+            if !trash_edit(mut t, key) { return .Ignore }
+            .Edit { key, parent: false }
+        }
+        .Focus { key, parent } => {
+            if key == 0 || key != t.editing { return .Ignore }
+            trash_focus(mut t, key)
+            .Edit { key, parent }
+        }
+        .Restore(key) => .Restore(key)
+        .All => { trash_select_all(mut t, false); .Done }
+        .Step { down, shift } => trash_list_step(mut t, down, shift)
+    }
+}
+
+priv fn trash_input_update(mut t: TrashPanel, field: CommandOp, move value: str) {
+    match field {
+        .TrashFilter => if t.filter != value {
+            t.filter = move value
+            trash_filter(mut t)
+        }
+        .TrashName => t.name = move value
+        .TrashParent => t.parent = move value
+        .TrashWord => t.word = move value
+        _ => {}
+    }
+}
+
+priv fn update_trash_search(mut t: TrashPanel, show: bool, clear: bool) -> TrashEffect {
+    t.search = show
+    if clear && !t.filter.is_empty() {
+        t.filter = ""
+        trash_filter(mut t)
+    }
+    if !show { return .Done }
+    if t.editing != 0 {
+        let draft = TrashDraft { name: t.name.clone(), parent: t.parent.clone() }
+        t.drafts.insert(t.editing, move draft)
+        t.editing = 0
+    }
+    .Filter { clear }
+}
+
+priv fn trash_list_step(mut t: TrashPanel, down: bool, shift: bool) -> TrashEffect {
+    let n = t.rows.len()
+    let scope: Option<u64> = if shift && !t.checked.is_empty() { trash_action_scope(t) } else { .None }
+    let at = if down { 0u64 } else { n }
+    for i in 0..n {
+        if t.items[t.rows[i]].key == t.focus {
+            at = if down { i + 1 } else { i }
+            break
+        }
+    }
+    while (down && at < n) || (!down && at > 0) {
+        if !down { at -= 1 }
+        let item: view ArchiveItem = t.items[t.rows[at]]
+        if down { at += 1 }
+        if !item.canPurge || (scope.is_some() && scope != .Some(item.scope)) { continue }
+        let key = item.key
+        if shift { let _ = trash_toggle(mut t, key, true) }
+        else { trash_focus(mut t, key) }
+        return .Reveal
+    }
+    .Done
+}

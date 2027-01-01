@@ -37,6 +37,24 @@ priv fn shortcut_panel_action(code: CommandArg) -> Option<ShortcutPanelAction> {
     }
 }
 
+@derive(Copy, Eq)
+priv enum ShortcutPanelEffect { Ignore, Done, ClampOffset }
+
+// Commit the local draft before changing the visible groups. The host owns panel dimensions.
+priv fn shortcut_panel_update(mut s: Shell, action: ShortcutPanelAction, index: u64) -> ShortcutPanelEffect {
+    if action == .Group && shortcut_group_at(index).is_none() { return .Ignore }
+    if action == .Assigned && !s.key_filter.is_empty() { return .Ignore }
+    release_shortcut_explorer_focus(mut s)
+    yield_shortcut_focus(mut s)
+    match action {
+        .Body => return .Done
+        .Group => { let _ = toggle_shortcut_group(mut s, index) }
+        .AllGroups => toggle_all_shortcut_groups(mut s)
+        .Assigned => s.key_panel.assigned = !s.key_panel.assigned
+    }
+    .ClampOffset
+}
+
 priv fn shortcut_has_focus(s: Shell) -> bool {
     s.recording || s.key_panel.list_focus || s.field == .FilterShortcuts
 }

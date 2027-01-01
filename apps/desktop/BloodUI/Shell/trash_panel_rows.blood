@@ -73,11 +73,9 @@ priv fn trash_retry_row(mut f: ShellFrame, item: ArchiveItem, r: Box, enabled: b
     }
     let width = 88.0f64
     let action = area(line.x + line.w - width, line.y, width, line.h)
-    let label = "이름·위치 변경"
-    let hit = Hit { rect: action, op: .TrashEdit, a: value_arg(item.key) }
+    let edit = ActionButton { command: .{ op: .TrashEdit, a: value_arg(item.key) }, title: "이름·위치 변경", enabled }
     caption(mut f, Box { w: line.w - width, ..line }, "복원 실패", PANEL_META_SIZE, BROWSE_ERROR, false, false)
-    paint_button(mut f, action, label, .Secondary, false, enabled)
-    part(mut f, hit, label, BUTTON, false, enabled)
+    draw_action_button(mut f, action, edit)
 }
 
 priv fn draw_trash_row(mut f: ShellFrame, s: Shell, item: ArchiveItem, r: Box) {

@@ -2,7 +2,8 @@ namespace outline
 
 priv fn trash_scroll(offset: u64, limit: u64, delta: f64) -> u64 {
     let step = std.f64.clamp(std.f64.abs(delta) / 15.0, 1.0, 30.0).to_u64()
-    if delta < 0.0 { std.num.min(limit, offset + step) } else { offset - std.num.min(step, offset) }
+    let start = std.num.min(offset, limit)
+    if delta < 0.0 { start + std.num.min(step, limit - start) } else { offset - std.num.min(step, offset) }
 }
 
 priv fn trash_popup_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
@@ -65,31 +66,6 @@ priv fn trash_popup_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
     .None
 }
 
-priv fn trash_list_step(mut app: Editor, down: bool, shift: bool) -> bool {
-    let t: view TrashPanel = app.shell.trash
-    let n = t.rows.len()
-    let scope: Option<u64> = if shift && !t.checked.is_empty() { trash_action_scope(t) } else { .None }
-    let at = if down { 0u64 } else { n }
-    for i in 0..n {
-        if t.items[t.rows[i]].key == t.focus {
-            at = if down { i + 1 } else { i }
-            break
-        }
-    }
-    while (down && at < n) || (!down && at > 0) {
-        if !down { at -= 1 }
-        let item: view ArchiveItem = t.items[t.rows[at]]
-        if down { at += 1 }
-        if !item.canPurge || (scope.is_some() && scope != .Some(item.scope)) { continue }
-        let key = item.key
-        if shift { let _ = trash_toggle(mut app.shell.trash, key, true) }
-        else { trash_focus(mut app.shell.trash, key) }
-        reveal_trash_focus(mut app)
-        break
-    }
-    true
-}
-
 priv fn trash_list_key(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
     if app.docs[app.active].input.mark.is_some() { return .None }
     let field = app.shell.field
@@ -114,10 +90,10 @@ priv fn trash_list_key(mut app: Editor, e: Event, text: str) -> Option<bool> nee
         if e.op != .Newline && e.op != .Tab && !(vertical_move(e) && e.arg == .VisualDown) { return .None }
         trash_blur(mut app)
         reflow(mut app)
-        return .Some(trash_list_step(mut app, true, false))
+        return .Some(send_trash(mut app, .Step { down: true, shift: false }))
     }
     if field != .Idle { return .None }
-    if vertical_move(e) { return .Some(trash_list_step(mut app, e.arg == .VisualDown, e.option == .ExtendSelection)) }
+    if vertical_move(e) { return .Some(send_trash(mut app, .Step { down: e.arg == .VisualDown, shift: e.option == .ExtendSelection })) }
     if e.op == .SelectAll || (e.op == .KeyStroke && e.a == 1 && text == "a") {
         return .Some(invoke(mut app, .TrashAll, .None, .None, ""))
     }

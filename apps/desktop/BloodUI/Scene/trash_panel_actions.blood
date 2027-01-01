@@ -116,17 +116,7 @@ priv fn reconcile_trash(mut app: Editor) needs { GlyphMeasure } {
 priv fn refresh_panel_input(mut app: Editor) needs { Store } {
     if app.shell.field == .FilterShortcuts { let _ = filter_shortcuts(mut app) }
     if !trash_field(app.shell.field) || app.docs[0].input.mark.is_some() { return }
-    let value = app.shell.query.clone()
-    match app.shell.field {
-        .TrashFilter => if app.shell.trash.filter != value {
-            app.shell.trash.filter = move value
-            trash_filter(mut app.shell.trash)
-        }
-        .TrashName => app.shell.trash.name = move value
-        .TrashParent => app.shell.trash.parent = move value
-        .TrashWord => app.shell.trash.word = move value
-        _ => {}
-    }
+    trash_input_update(mut app.shell.trash, app.shell.field, app.shell.query.clone())
 }
 
 priv fn trash_blur(mut app: Editor) needs { Store } {
@@ -136,45 +126,20 @@ priv fn trash_blur(mut app: Editor) needs { Store } {
     dismiss_field(mut app.shell)
 }
 
-priv fn trash_search(mut app: Editor, show: bool, clear: bool) {
-    app.shell.trash.search = show
-    if clear && !app.shell.trash.filter.is_empty() {
-        app.shell.trash.filter = ""
-        trash_filter(mut app.shell.trash)
-    }
-    if !show { return }
-    if app.shell.trash.editing != 0 {
-        let t: view TrashPanel = app.shell.trash
-        let draft = TrashDraft { name: t.name.clone(), parent: t.parent.clone() }
-        app.shell.trash.drafts.insert(t.editing, move draft)
-        app.shell.trash.editing = 0
-    }
-    let value = app.shell.trash.filter.clone()
-    start_prompt(mut app.shell, .TrashFilter, 0, "이름으로 검색", value)
-    if clear { app.docs[0].input = field_input(""); app.docs[0].offset = 0.0 }
-}
-
-priv fn trash_panel_action(mut app: Editor, op: CommandOp, key: u64, shifted: bool) -> bool needs { Store } {
-    if !app.shell.trash.open { return false }
-    app.shell.trash.list_focus = true
-    match op {
-        .TrashBack => return open_trash(mut app, .HideTool)
-        .TrashMore => show_trash_popup(mut app, .More, op)
-        .TrashSearch => {
-            let show = !app.shell.trash.search
-            trash_search(mut app, show, !show)
+priv fn run_trash_effect(mut app: Editor, effect: TrashEffect) -> deskui.PanelStep<TrashMsg> needs { Store } {
+    match effect {
+        .Ignore => return .Finish(false)
+        .Done => {}
+        .Close => return .Finish(open_trash(mut app, .HideTool))
+        .More => show_trash_popup(mut app, .More, .TrashMore)
+        .Reveal => reveal_trash_focus(mut app)
+        .Restore(key) => return .Finish(restore_trash(mut app, key))
+        .Filter { clear } => {
+            let value = app.shell.trash.filter.clone()
+            start_prompt(mut app.shell, .TrashFilter, 0, "이름으로 검색", value)
+            if clear { app.docs[0].input = field_input(""); app.docs[0].offset = 0.0 }
         }
-        .TrashFilter | .TrashClearFilter => trash_search(mut app, true, op == .TrashClearFilter)
-        .TrashToggle => {
-            if !trash_toggle(mut app.shell.trash, key, shifted) { return !app.shell.trash.notice.is_empty() }
-            reveal_trash_focus(mut app)
-        }
-        .TrashName | .TrashParent | .TrashEdit => {
-            if op == .TrashEdit {
-                if !trash_edit(mut app.shell.trash, key) { return false }
-            } else if key == 0 || key != app.shell.trash.editing { return false }
-            trash_focus(mut app.shell.trash, key)
-            let parent = op == .TrashParent
+        .Edit { key, parent } => {
             let value = if parent { app.shell.trash.parent.clone() } else { app.shell.trash.name.clone() }
             start_prompt(mut app.shell, if parent { .TrashParent } else { .TrashName }, key,
                          if parent { "상위 컬렉션" } else { "새 이름" }, value)
@@ -182,9 +147,17 @@ priv fn trash_panel_action(mut app: Editor, op: CommandOp, key: u64, shifted: bo
             app.docs[0].offset = 0.0
             reveal_trash_focus(mut app)
         }
-        .TrashRestore | .TrashRetry => return restore_trash(mut app, key)
-        .TrashAll => trash_select_all(mut app.shell.trash, false)
-        _ => return false
     }
-    true
+    .Finish(true)
+}
+
+priv fn send_trash(mut app: Editor, msg: TrashMsg) -> bool needs { Store } {
+    deskui.dispatch_panel<Editor, TrashMsg, TrashEffect>(mut app, msg,
+        |mut host, move intent| trash_update(mut host.shell.trash, intent),
+        |mut host, move effect| run_trash_effect(mut host, effect))
+}
+
+priv fn trash_panel_action(mut app: Editor, op: CommandOp, key: u64, shifted: bool) -> bool needs { Store } {
+    let .Some(msg) = trash_message(op, key, shifted) else { return false }
+    send_trash(mut app, msg)
 }
