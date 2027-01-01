@@ -79,11 +79,20 @@ priv fn change_indent(mut s: Input, inward: bool) -> bool {
     // Indentation stays its own undo step, apart from typing on either side.
     s.clock = 0
     let (lo, hi) = selected_lines(s)
-    if lo == hi {
-        return edit_visible_branch(mut s, lo, if inward { .Indent } else { .Outdent })
+    let action = if inward { CommandArg.Indent } else { CommandArg.Outdent }
+    let range = s.saved.selection.span
+    if lo == hi && s.saved.hide_completed {
+        if touches_hidden_rows(s, lo, action) { return edit_visible_branch(mut s, lo, action) }
+        // A trailing newline includes the next row in indent_input, even when selected_lines excludes it.
+        let .Some((_, end)) = input_rows(s.saved.tree, s.base, range) else { return false }
+        if end > hi {
+            let stop = after(s.saved.tree.rows, s.base.lines[end].index)
+            if protected_rows(s, s.base.lines[lo].index, stop) || (!inward && touches_hidden_rows(s, end, .Outdent)) {
+                return edit_visible_branch(mut s, lo, action)
+            }
+        }
     }
     let tree = s.saved.tree.clone()
-    let range = s.saved.selection.span
     if s.saved.focus != 0 {
         let root = s.base.lines[0].index
         let first = line_at(s.base, range.start)

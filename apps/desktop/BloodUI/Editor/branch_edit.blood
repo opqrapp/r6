@@ -49,9 +49,10 @@ priv fn edit_branches(mut s: Input, action: CommandArg, source: RowEditSource = 
     if source == .Command && s.branches.ids.len() == 1 && (action == .Indent || action == .Outdent ||
        action == .MoveRowsUp || action == .MoveRowsDown || action == .DeleteRows) {
         for at in 0..s.base.lines.len() {
-            if s.base.lines[at].id == s.branches.ids[0] { return edit_visible_branch(mut s, at, action) }
+            if s.base.lines[at].id != s.branches.ids[0] { continue }
+            if touches_hidden_rows(s, at, action) { return edit_visible_branch(mut s, at, action) }
+            break
         }
-        return false
     }
     let groups = branch_groups(s)
     if groups.is_empty() { return false }

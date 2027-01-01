@@ -3,6 +3,53 @@ namespace outline
 @derive(Copy, Eq)
 priv enum RowEditSource { Command, Cut }
 
+// Keep ordinary row edits unless a hidden task changes the source, destination
+// or deletion fallback. Never expand a text deletion for an unrelated neighbor.
+priv fn touches_hidden_rows(s: Input, at: u64, action: CommandArg) -> bool {
+    if !s.saved.hide_completed || s.base.filtered_empty { return false }
+    let rows: view Vec<Row> = s.saved.tree.rows
+    let line = s.base.lines[at]
+    let start = line.index
+    let stop = after(rows, start)
+    if protected_rows(s, start, stop) { return true }
+    // Removing just the parent would attach its children to the preceding sibling.
+    let expanded = line.parent && !line.folded && !branch_mode(s)
+    if expanded && (action == .MoveRowsDown || action == .DeleteRows) && previous_sibling_hidden(s, start) {
+        return true
+    }
+    match action {
+        .Indent | .MoveRowsUp => {
+            if visible_relative(s, at, .PreviousSibling) is .Some(prev) {
+                return protected_rows(s, prev.index, start)
+            }
+            let first = if at == 0 { 0u64 } else { s.base.lines[at - 1].index + 1 }
+            return protected_rows(s, first, start)
+        }
+        .MoveRowsDown => {
+            if visible_relative(s, at, .NextSibling) is .Some(next) {
+                return protected_rows(s, stop, after(rows, next.index))
+            }
+            return stop < rows.len() && rows[stop].depth == rows[start].depth && protected_rows(s, stop, stop + 1)
+        }
+        .Outdent => {
+            if rows[start].depth <= editable_depth_limit(s) { return false }
+            let end = stop
+            while end < rows.len() && rows[end].depth >= rows[start].depth { end += 1 }
+            return protected_rows(s, stop, end)
+        }
+        .DeleteRows => {
+            if expanded { return false }
+            // A row outside the zoom root cannot receive the caret.
+            if stop < rows.len() && (s.saved.focus == 0 || rows[stop].depth > rows[s.base.lines[0].index].depth) {
+                return protected_rows(s, stop, stop + 1)
+            }
+            let first = if at == 0 { 0u64 } else { s.base.lines[at - 1].index + 1 }
+            return protected_rows(s, first, start)
+        }
+        _ => return false
+    }
+}
+
 // Resolve the destination in the projection, then move the full preorder interval.
 // The previous visible sibling's last child can itself be folded or filtered out.
 priv fn move_visible_branch(mut tree: Tree, s: Input, at: u64, action: CommandArg) -> bool {
