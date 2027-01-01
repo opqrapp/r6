@@ -1,0 +1,158 @@
+namespace outline
+
+priv fn update_settings_test_app() -> Editor needs { Store, GlyphMeasure } {
+    let app = organization_app()
+    app.width = 1000.0
+    app.height = 680.0
+    assert shell_command(mut app.shell, .Sidebar, .Settings, .ShowTool)
+    app.shell.folded_settings = [30]
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let row = ControlStop { group: 16, op: .Updates, b: .Settings }
+    let assert .Some(i) = focus_index(frame.parts, row)
+    let p: view Part = frame.parts[i]
+    assert organization_click(mut app, p.x + p.w * 0.5, p.y + p.h * 0.5)
+    assert app.shell.update_settings.is_some() && !app.shell.update_open
+    assert app.shell.sidebar == 6 && app.shell.folded_settings.contains(30)
+    assert app.shell.controls.active && app.shell.controls.stop.op == .Dismiss
+    app
+}
+
+test "update settings keep Tab inside the popover and restore its row on each exit" {
+    provide { Store, GlyphMeasure, UpdateFixture } {
+        let h = std.hot.box_new(update_fixture(false))
+        assert UpdateFixture.attach(h) == 0
+        defer { let _ = UpdateFixture.attach(0); assert update_close(h) }
+        let app = update_settings_test_app()
+        assert dispatch(mut app, body_event(.Tab, 0, 0, 0), "")
+        assert app.shell.controls.stop.op == .CheckUpdates
+        assert dispatch(mut app, motion_event(.Tab, .BackTab), "")
+        assert app.shell.controls.stop.op == .Dismiss
+        let outside = organization_event(.MouseDown, .None, 940.0, 120.0)
+        for exit in [body_event(.Cancel, 0, 0, 0), outside] {
+            assert dispatch(mut app, exit, "")
+            assert app.shell.update_settings.is_none() && app.shell.sidebar == 6
+            assert app.shell.controls.active && app.shell.controls.stop.op == .Updates
+            assert app.shell.controls.stop.b == .Settings && app.shell.folded_settings.contains(30)
+            assert dispatch(mut app, motion_event(.ControlKey, .ControlActivate), "")
+            assert app.shell.update_settings.is_some() && app.shell.controls.stop.op == .Dismiss
+        }
+        assert click_update(mut app, .Dismiss) && app.shell.update_settings.is_none()
+        assert app.shell.controls.active && app.shell.controls.stop.op == .Updates
+        assert UpdateFixture.attach(h) == 0
+    }
+}
+
+test "server cancellation returns to update settings and clears the confirmation text" {
+    provide { Store, GlyphMeasure, UpdateFixture } {
+        let h = std.hot.box_new(update_fixture(false))
+        assert UpdateFixture.attach(h) == 0
+        defer { let _ = UpdateFixture.attach(0); assert update_close(h) }
+        let app = update_settings_test_app()
+        let outside = organization_event(.MouseDown, .None, 940.0, 120.0)
+        for exit in [body_event(.Cancel, 0, 0, 0), outside] {
+            assert click_update(mut app, .SwitchServer) && app.shell.field == .SwitchServer
+            assert app.shell.pending_server == .Beta && app.docs[0].input.base.text.is_empty()
+            assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "전환 ")
+            let _ = dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+            assert app.shell.field == .SwitchServer && app.effect == .Idle
+            assert dispatch(mut app, exit, "")
+            assert app.shell.field == .Idle && app.shell.pending_server == .None
+            assert app.shell.update_settings.is_some() && app.shell.controls.active
+            assert app.shell.controls.stop.op == .SwitchServer
+        }
+        assert click_update(mut app, .SwitchServer) && click_update(mut app, .Dismiss)
+        assert app.shell.field == .Idle && app.shell.update_settings.is_some() && app.effect == .Idle
+    }
+}
+
+test "server confirmation checks the live session even when the update indicator is unchanged" {
+    provide { Store, GlyphMeasure, UpdateFixture, StoreScript } {
+        let h = std.hot.box_new(update_fixture(false))
+        assert UpdateFixture.attach(h) == 0
+        defer { let _ = UpdateFixture.attach(0); assert update_close(h) }
+        let app = update_settings_test_app()
+        assert click_update(mut app, .SwitchServer)
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "전환")
+        // Sparkle became busy after typing and before the next poll.
+        assert on_update_event(h, 0, 0, [], 1) == 0
+        let _ = dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.effect == .Idle && app.shell.pending_server == .None
+        assert app.shell.update_settings.is_some() && app.shell.field == .Idle
+        assert on_update_event(h, 0, 0, [], 2) == 0 && refresh_updates(mut app)
+        assert click_update(mut app, .SwitchServer)
+        assert dispatch(mut app, body_event(.Mark, 2, 0, u64.MAX), "전환")
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.effect == .Idle && app.shell.field == .SwitchServer
+        assert app.docs[0].input.mark.is_none() && app.docs[0].input.base.text == "전환"
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert click_update(mut app, .Submit) && StoreScript.finish() == 0
+        assert app.effect == .SwitchServer && app.payload == std.text.show(arg_code(.Beta))
+    }
+}
+
+test "update settings forward switches and require a fresh download decision after a callback" {
+    provide { Store, GlyphMeasure, UpdateFixture } {
+        let session = update_fixture(false)
+        session.allows_auto = true
+        let h = std.hot.box_new(move session)
+        assert UpdateFixture.attach(h) == 0
+        defer { let _ = UpdateFixture.attach(0); assert update_close(h) }
+        let app = update_settings_test_app()
+        for op in [CommandOp.BetaChannel, .AutomaticUpdates, .CheckUpdates] {
+            assert click_update(mut app, op) && UpdateFixture.attach(h) == command_code(op)
+            assert app.shell.update_settings.is_some()
+        }
+        let first = std.json.encode(update_candidate("101", ""))
+        let second = std.json.encode(update_candidate("102", ""))
+        assert on_update_event(h, 2, 0, std.bytes.of_str(first), 2) == UPDATE_DISMISS
+        assert refresh_updates(mut app)
+        assert on_update_event(h, 2, 0, std.bytes.of_str(second), 2) == UPDATE_DISMISS
+        assert click_update(mut app, .InstallUpdate) && UpdateFixture.attach(h) == 0
+        let assert .Some(shown) = app.shell.update_settings
+        assert shown.version.build == "102"
+        assert click_update(mut app, .InstallUpdate) && UpdateFixture.attach(h) == command_code(.InstallUpdate)
+        assert on_update_event(h, 7, 0, [], 1) == 0 && refresh_updates(mut app)
+        assert click_update(mut app, .CancelDownload) && UpdateFixture.attach(h) == command_code(.CancelDownload)
+        assert app.shell.sidebar == 6 && app.shell.update_settings.is_some()
+    }
+}
+
+test "update settings without an updater still open and only allow closing" {
+    provide { Store, GlyphMeasure, UpdateFixture } {
+        let _ = UpdateFixture.attach(0)
+        let app = update_settings_test_app()
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let enabled = 0u64
+        for p in frame.parts {
+            if !p.enabled { continue }
+            assert p.op == .Dismiss
+            enabled += 1
+        }
+        assert enabled == 1 && inspect_popup_term(app.shell) == .Popover
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlCancel), "")
+        assert app.shell.update_settings.is_none() && app.shell.controls.stop.op == .Updates
+    }
+}
+
+test "update settings never invert a new preference or change actions during a press" {
+    provide { Store, GlyphMeasure, UpdateFixture } {
+        let h = std.hot.box_new(update_fixture(false))
+        assert UpdateFixture.attach(h) == 0
+        defer { let _ = UpdateFixture.attach(0); assert update_close(h) }
+        let app = update_settings_test_app()
+        assert on_update_event(h, command_code(.BetaChannel), 0, [], 2) == UPDATE_CHANNEL
+        assert click_update(mut app, .BetaChannel) && UpdateFixture.attach(h) == 0
+        let assert .Some(shown) = app.shell.update_settings
+        assert shown.host.beta
+        let version = std.json.encode(update_candidate("101", "beta"))
+        assert on_update_event(h, 2, 0, std.bytes.of_str(version), 2) == UPDATE_DISMISS
+        assert refresh_updates(mut app)
+        let p = update_test_button(shell_frame(app.shell, app.width, app.height), .InstallUpdate)
+        let x = p.x + p.w * 0.5
+        let y = p.y + p.h * 0.5
+        assert dispatch(mut app, organization_event(.MouseDown, .None, x, y), "")
+        assert on_update_event(h, 5, 0, std.bytes.of_str(version), 2) == 0 && refresh_updates(mut app)
+        assert dispatch(mut app, organization_event(.MouseUp, .None, x, y), "")
+        assert app.shell.update.phase == .Scheduled && UpdateFixture.attach(h) == 0
+    }
+}
