@@ -16,6 +16,7 @@ priv struct SyncTask {
 @derive(std.Json)
 priv struct SyncReport {
     received: bool = false
+    blocked_tail: str = ""
     error: Option<Issue> = .None
 }
 
@@ -109,6 +110,20 @@ priv fn send_queued(key: u64, space: Workspace, task: SyncTask, payload: str)
     sync_submit(task.api, task.binding, payload)?
 }
 
+// Called only after the last page of receipts. A repaired head requires
+// a fresh pull before choosing the next request, just like a rejected POST.
+priv fn legacy_payload(key: u64, db: u64, binding: SyncBinding, through: i64, first: str,
+                       mut report: SyncReport) -> Option<str> needs { SQLite, RankEntropy, Workers } fails { Issue } {
+    if binding.account is .Some(account) && !account.document.is_empty() { fail sync_invalid() }
+    if (try validate_outgoing_content(decode_sync(first)?)) is .Err(issue) {
+        if repair_rejected_content(key, db, binding, through, first, issue.code, mut report)? { return .None }
+        fail issue
+    }
+    if !prepare_legacy_queue(db)? { return .Some(first.clone()) }
+    let .Some(next) = pending_sync(db)? else { fail sync_invalid() }
+    .Some(move next)
+}
+
 priv fn transfer_sync(key: u64, space: Workspace, task: SyncTask, mut report: SyncReport)
     needs { SQLite, Disk, RankEntropy, Workers, HTTP } fails { Issue } {
     if space.id != task.id { fail sync_cancelled() }
@@ -142,11 +157,8 @@ priv fn transfer_sync(key: u64, space: Workspace, task: SyncTask, mut report: Sy
         }
         let payload = first.clone()
         if !page.supports_crdt {
-            if task.binding.account is .Some(account) && !account.document.is_empty() { fail sync_invalid() }
-            if prepare_legacy_queue(db)? {
-                let .Some(next) = pending_sync(db)? else { fail sync_invalid() }
-                payload = next.clone()
-            }
+            let .Some(next) = legacy_payload(key, db, task.binding, through, first, mut report)? else { continue }
+            payload = move next
         }
         rejected = -1
         match try send_queued(key, space, task, payload) {
@@ -156,9 +168,10 @@ priv fn transfer_sync(key: u64, space: Workspace, task: SyncTask, mut report: Sy
             }
             .Err(issue) => {
                 if issue.code == 409 { rejected = through; rejected_payload = move payload }
-                else if issue.code == 400 {
+                else if issue.code == 400 || issue.code == 413 {
                     check_worker(key, db, task.binding)?
-                    if !repair_rejected_names(db, payload, false)? { fail issue }
+                    if repair_rejected_content(key, db, task.binding, through, payload, issue.code, mut report)? { continue }
+                    if issue.code != 400 || !repair_rejected_names(db, payload, false)? { fail issue }
                 } else { fail issue }
             }
         }

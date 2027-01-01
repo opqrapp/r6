@@ -102,3 +102,40 @@ test "a bad predecessor or disconnected tree rolls back the document, cursor and
         assert pending_sync(db)? == pending && sync_version(db, TEST_SYNC_DOC)? == version && sync_cursor(db)? == 1
     }
 }
+
+test "legacy rebase keeps a newer queued predecessor aligned after a disjoint remote edit" {
+    provide { SQLite, RankEntropy } {
+        let db = test_sync_db()?
+        defer { assert sql_close(db) }
+        let seed = sample_sync_operation()
+        seed.changes[0].rows[0] = sample_sync_row("원본")
+        let other = sample_sync_row("다른 행")
+        other.id = uuid()
+        other.rank = "c"
+        seed.changes[0].rows.push(other.clone())
+        receive_sync(db, event_for(seed, 1)?, SyncFiles {})?
+        let rows = db_rows(db, TEST_SYNC_DOC)?
+        rows[0].content = [text_part("첫 수정")]
+        test_save_rows(db, rows)?
+        assert prepare_legacy_queue(db)?
+        rows[0].content = [text_part("둘째 수정")]
+        test_save_rows(db, rows)?
+        let old = queue_tail(db)?
+
+        let remote = seed.clone()
+        remote.seed = false
+        remote.operation = uuid()
+        remote.changes[0].base = .Some(seed.operation.clone())
+        other.content = [text_part("원격 수정")]
+        remote.changes[0].rows = [other]
+        receive_sync(db, event_for(remote, 2)?, SyncFiles {})?
+        let .Some(raw) = pending_sync(db)? else { assert false; return }
+        let first = decode_sync(raw)?
+        assert first.changes[0].base == .Some(remote.operation.clone())
+        let .Some(second) = queued_entry(db, TEST_SYNC_DOC, 1)? else { assert false; return }
+        assert second.op.operation != old && second.prior[0].base == .Some(first.operation.clone())
+        assert second.prior[0].rows[0].content == [text_part("첫 수정")]
+        rows[1].content = [text_part("원격 수정")]
+        assert db_rows(db, TEST_SYNC_DOC)? == rows
+    }
+}

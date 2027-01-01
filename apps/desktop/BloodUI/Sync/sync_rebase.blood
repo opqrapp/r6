@@ -92,6 +92,7 @@ priv fn replay_pending(db: u64, plan: RebasePlan, incoming: SyncOperation, move 
         let next = outgoing(db, changes, local.workspace, false)?
         install_document_changes(db, changes)?
         for change in changes { check_sync_edges(db, change)? }
+        preserve_rejected(db, local)?
         replace_pending(db, position, next)?
         let _ = db_apply(db, "DELETE FROM sync_pending WHERE position=?", [.Some("$position")])?
         for change in changes {
@@ -106,12 +107,35 @@ priv fn replay_pending(db: u64, plan: RebasePlan, incoming: SyncOperation, move 
 priv fn prepare_legacy_queue(db: u64) -> bool needs { SQLite } fails { Issue } {
     db_exec(db, "BEGIN IMMEDIATE")?
     errdefer db_rollback(db)
-    let positions = db_query(db, "SELECT position FROM sync_previous ORDER BY position", [])?
-    if positions.is_empty() { db_rollback(db); return false }
+    // A correction folded into a creation or seed can carry spans even
+    // though that operation has no predecessor.
+    let targets = "SELECT position FROM sync_previous"
+    if db_table(db, "sync_folded")? { targets.push(" UNION ALL SELECT target FROM sync_folded") }
+    let query = "WITH targets AS ($targets)
+        SELECT o.position,b.position IS NOT NULL,o.position IN (SELECT position FROM targets)
+        FROM sync_outbox o LEFT JOIN sync_previous b ON b.position=o.position
+        WHERE EXISTS(SELECT 1 FROM targets) ORDER BY o.position"
+    let positions = db_query(db, query, [])?
+    let converted = false
     for record in positions {
         let pos = record.number(0)?
         let raw = db_one(db, "SELECT payload FROM sync_outbox WHERE position=?", [.Some("$pos")])?.string(0)?
         let op = decode_sync(raw)?
+        // Only the sendable prefix can lose its before-images. The rest
+        // may still need to fold corrections, including edits made later.
+        if (try validate_outgoing_content(op)) is .Err(issue) {
+            if pos == positions[0].number(0)? { fail issue }
+            if !converted { db_rollback(db); return false }
+            let _ = db_apply(db, "DELETE FROM sync_previous WHERE position<?", [.Some("$pos")])?
+            let clear = r#"DELETE FROM sync_crdt WHERE row NOT IN (
+                SELECT r.id FROM rows r JOIN sync_pending p ON p.entry=r.document_id WHERE p.position>=?
+            )"#
+            let _ = db_apply(db, clear, [.Some("$pos")])?
+            db_exec(db, "COMMIT")?
+            return true
+        }
+        if record.number(2)? == 0 { continue }
+        if record.number(1)? != 0 { converted = true }
         let changed = false
         for i in 0..op.changes.len() {
             for j in 0..op.changes[i].rows.len() {
@@ -120,8 +144,12 @@ priv fn prepare_legacy_queue(db: u64) -> bool needs { SQLite } fails { Issue } {
                 changed = true
             }
         }
-        if changed { replace_pending(db, pos, op)? }
+        if changed {
+            replace_pending(db, pos, op)?
+            converted = true
+        }
     }
+    if !converted { db_rollback(db); return false }
     db_exec(db, "DELETE FROM sync_previous; DELETE FROM sync_crdt; COMMIT")?
     true
 }
@@ -146,8 +174,9 @@ priv fn rebase_legacy(db: u64, change: SyncChange, op: SyncOperation) -> str nee
     let position = 0i64
     let changed = Set.new<str>()
     for row in change.rows { let _ = changed.insert(row.id.clone()) }
-    let sql = r#"SELECT p.position,p.mergeable,q.payload FROM sync_pending p
-        JOIN sync_outbox q ON p.position=q.position WHERE p.entry=? AND p.position>? ORDER BY p.position LIMIT 1"#
+    let sql = r#"SELECT p.position,p.mergeable,q.payload,b.changes FROM sync_pending p
+        JOIN sync_outbox q ON p.position=q.position LEFT JOIN sync_previous b ON b.position=p.position
+        WHERE p.entry=? AND p.position>? ORDER BY p.position LIMIT 1"#
     loop {
         let rows = db_query(db, sql, [.Some(change.id.clone()), .Some("$position")])?
         if rows.is_empty() { break }
@@ -155,10 +184,20 @@ priv fn rebase_legacy(db: u64, change: SyncChange, op: SyncOperation) -> str nee
             changed.is_empty() || !change.removed.is_empty() || !preserves_ranks(db, change)?) { fail sync_conflict() }
         position = rows[0].number(0)?
         let local = decode_sync(rows[0].string(2)?)?
-        if rows[0].number(1)? != 1 || local.changes.len() != 1 || local.changes[0].id != change.id ||
+        if rows[0].number(1)? != 1 || local.changes.len() != 1 || local.changes[0].kind != "document" ||
+           local.changes[0].id != change.id ||
            local.changes[0].base != expected || local.changes[0].parent != change.parent ||
            local.changes[0].name != change.name { fail sync_conflict() }
         for row in local.changes[0].rows { if changed.contains(row.id) { fail sync_conflict() } }
+        preserve_rejected(db, local)?
+        // A legacy prefix can be followed by newer edits with before-images.
+        if rows[0].optional(3)? is .Some(raw) {
+            let .Ok(prior) = try std.json.decode<Vec<SyncChange>>(raw) else { fail corrupt_data() }
+            if prior.len() != 1 || prior[0].kind != "document" || prior[0].id != change.id ||
+               prior[0].base != expected { fail corrupt_data() }
+            prior[0].base = .Some(next.clone())
+            record_previous(db, prior, position, [])?
+        }
         expected = .Some(local.operation.clone())
         local.changes[0].base = .Some(next.clone())
         local.operation = uuid()

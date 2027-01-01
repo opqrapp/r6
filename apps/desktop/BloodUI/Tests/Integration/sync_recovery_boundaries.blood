@@ -1,0 +1,77 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum RepairedBoundary { Split, Join, ChangedTail }
+
+priv fn check_repaired_boundary(kind: RepairedBoundary)
+    needs { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = fixture_store(f, "A", true)?
+    defer close_package(a)
+    let owner = fixture_seed(f, f.token, a.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+    // UUID order puts both unrelated edits before the boundary and the tail before its head.
+    let rows: Vec<WorkspaceRow> = [workspace_text("링크"), workspace_text("둘째"), workspace_text("가나다")]
+    rows[0].id = "11111111-1111-4111-8111-111111111111"
+    rows[1].id = "22222222-2222-4222-8222-222222222222"
+    rows[2].id = "44444444-4444-4444-8444-444444444444"
+    let tail = workspace_text("나다")
+    tail.id = "33333333-3333-4333-8333-333333333333"
+    if kind == .Join {
+        rows[2].content = [text_part("가")]
+        rows.push(tail.clone())
+    }
+    let doc = create_entry(a, "document", "경계", .None, rows.clone(), .None)?
+    fixture_connect(mut a, binding, true)?
+    fixture_sync(a, api, true)?
+    let b = fixture_store(f, "B", true)?
+    defer close_package(b)
+    fixture_connect(mut b, binding, false)?
+    fixture_sync(b, api, false)?
+    let rejected = queue_rejected_edit(a, doc.id, .EscapedHost)?
+    assert (try fixture_sync(a, api, true)) is .Err(issue) && issue.code == 400
+    rows[1].content = [text_part("함께 저장한 수정")]
+    if kind == .Join {
+        rows.truncate(3)
+        rows[2].content = [text_part("가나다")]
+        fixture_edit(b, doc.id, 3, "나다라")?
+    } else {
+        rows[2].content = [text_part("가")]
+        rows.push(tail.clone())
+        fixture_edit(b, doc.id, 2, "가나다라")?
+    }
+    if kind == .ChangedTail {
+        rows[0].content[0].href = .Some("https://%65xample.org/")
+        fixture_save(a, doc.id, rows.clone())?
+        rows[0].content[0].href = .None
+        rows[3].content = [text_part("새 꼬리")]
+        fixture_save(a, doc.id, rows.clone())?
+        assert (try fixture_sync(a, api, true)) is .Err(issue) && issue.code == 400
+        assert sync_cursor(a.db)? == 1 && pending_sync(a.db)? == .Some(rejected.clone())
+        assert db_rows(a.db, doc.id)? == rows && queue_tail(a.db)? != decode_sync(rejected)?.operation
+        return
+    }
+    fixture_save(a, doc.id, rows.clone())?
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, true)?
+    fixture_sync(a, api, true)?
+    if kind == .Join { rows[2].content = [text_part("가나다라")] }
+    else { rows[3].content = [text_part("나다라")] }
+    assert db_rows(a.db, doc.id)? == rows && db_rows(b.db, doc.id)? == rows
+    assert pending_sync(a.db)?.is_none() && pending_sync(b.db)?.is_none()
+}
+
+test "repaired boundary keeps a concurrent suffix on the split tail" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } { check_repaired_boundary(.Split)? }
+}
+
+test "repaired boundary includes a concurrent tail edit in the joined row" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } { check_repaired_boundary(.Join)? }
+}
+
+test "repaired boundary keeps the queue intact if a later edit hides the split" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } { check_repaired_boundary(.ChangedTail)? }
+}

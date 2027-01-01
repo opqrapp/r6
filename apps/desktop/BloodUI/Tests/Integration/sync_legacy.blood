@@ -103,3 +103,148 @@ test "legacy sync repairs only the rejected bytes after a separator or normalize
         }
     }
 }
+
+priv fn legacy_recovery(late: bool)
+    needs { ServerFixture, SQLite, Disk, HTTP, Workers, RankEntropy } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let space = fixture_store(f, "이전 서버", true)?
+    defer close_package(space)
+    let db = space.db
+    let owner = fixture_seed(f, f.token, space.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: space.id.clone() }
+    let a = create_entry(space, "document", "A", .None, [workspace_text("원본")], .None)?
+    let b = create_entry(space, "document", "B", .None, [workspace_text("둘째")], .None)?
+    fixture_connect(mut space, binding, true)?
+    fixture_sync(space, api, true)?
+    fixture_edit(space, b.id, 0, "먼저 전송")?
+    let .Some(first) = pending_sync(db)? else { fail sync_invalid() }
+    let rows = db_rows(db, a.id)?
+    rows[0].content = [text_part("링크")]
+    rows[0].content[0].href = .Some("https://example.org/")
+    fixture_save(space, a.id, rows.clone())?
+    let last = db_one(db, "SELECT payload FROM sync_outbox ORDER BY position DESC LIMIT 1", [])?.string(0)?
+    let rejected = decode_sync(last)?
+    rows[0].content[0].href = .Some("https://%65xample.org/")
+    rejected.changes[0].rows[0].content = rows[0].content.clone()
+    let bad = std.json.encode(rejected)
+    assert db_apply(db, "UPDATE rows SET content=? WHERE id=?",
+                    [.Some(std.json.encode(rows[0].content)), .Some(rows[0].id.clone())])? == 1
+    assert db_apply(db, "UPDATE sync_outbox SET payload=? WHERE payload=?", [.Some(bad.clone()), .Some(last)])? == 1
+    if !late { fixture_edit(space, a.id, 0, "고침")? }
+    let current = db_rows(db, a.id)?[0]
+    let spans = read_spans(db, current.id, current.content)?
+    let previous = "SELECT changes FROM sync_previous ORDER BY position"
+    let before = db_query(db, previous, [])?
+    assert spans.is_some() && before.len() >= 2
+
+    // Reserve a cancellation handle without starting a second sync of this store.
+    let key = fixture_worker()
+    worker_submit(key, 2, "{}")?
+    defer worker_cancel(key)
+    let task = SyncTask { api: api.clone(), binding: binding.clone(), id: space.id.clone(), root: space.root.clone() }
+    let report = SyncReport {}
+    let .Some(prefix) = legacy_payload(key, db, binding, 1, first, mut report)? else { fail sync_invalid() }
+    assert decode_sync(prefix)?.changes[0].rows[0].crdt.is_none()
+    assert send_queued(key, space, task, prefix)? == 2
+    fixture_sync(space, api, false)?
+    assert sync_cursor(db)? == 2 && pending_sync(db)? == .Some(bad.clone())
+    let after = db_query(db, previous, [])?
+    assert after.len() + 1 == before.len() && read_spans(db, current.id, current.content)? == spans
+    for i in 0..after.len() { assert after[i].string(0)? == before[i + 1].string(0)? }
+    if late {
+        assert (try legacy_payload(key, db, binding, 2, bad, mut report)) is .Err(issue) && issue.code == 400
+        assert report.blocked_tail == rejected.operation && pending_sync(db)? == .Some(bad.clone())
+        fixture_edit(space, a.id, 0, "고침")?
+        report = SyncReport {}
+    }
+    assert legacy_payload(key, db, binding, 2, bad, mut report)?.is_none()
+    fixture_sync(space, api, false)?
+    let .Some(fixed) = pending_sync(db)? else { fail sync_invalid() }
+    let .Some(payload) = legacy_payload(key, db, binding, 2, fixed, mut report)? else { fail sync_invalid() }
+    assert decode_sync(payload)?.changes[0].rows[0].crdt.is_none()
+    assert send_queued(key, space, task, payload)? == 3
+    fixture_sync(space, api, false)?
+    assert sync_cursor(db)? == 3 && pending_sync(db)?.is_none()
+    let copy = fixture_store(f, "수신", true)?
+    defer close_package(copy)
+    fixture_connect(mut copy, binding, false)?
+    fixture_sync(copy, api, false)?
+    assert db_rows(copy.db, b.id)?[0].content == [text_part("먼저 전송")]
+    assert db_rows(copy.db, a.id)?[0].content == [text_part("고침")]
+}
+
+test "legacy sync sends the valid prefix and recovers a queued or delayed correction" {
+    provide { ServerFixture, SQLite, Disk, HTTP, Workers, RankEntropy } {
+        legacy_recovery(false)?
+        legacy_recovery(true)?
+    }
+}
+
+priv fn legacy_creation(seed: bool, follow: bool)
+    needs { SQLite, Disk, Workers, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/a.r6workspace", true, false)?
+    defer close_package(space)
+    let copy = open_package("$temp/b.r6workspace", true, false)?
+    defer close_package(copy)
+    let db = space.db
+    let binding = SyncBinding { server: "https://example.invalid", workspace: space.id.clone() }
+    fixture_connect(mut copy, binding, false)?
+    if !seed {
+        fixture_connect(mut space, binding, true)?
+        test_broadcast(db, [db, copy.db], 1)?
+    }
+    let row = workspace_text("링크")
+    row.content[0].href = .Some("https://example.org/")
+    let a = create_entry(space, "document", "A", .None, [row.clone()], .None)?
+    if seed { fixture_connect(mut space, binding, true)? }
+    let .Some(raw) = pending_sync(db)? else { fail sync_invalid() }
+    let rejected = decode_sync(raw)?
+    row.content[0].href = .Some("https://%65xample.org/")
+    rejected.changes[0].rows[0].content = row.content.clone()
+    let bad = std.json.encode(rejected)
+    assert db_apply(db, "UPDATE rows SET content=? WHERE id=?",
+                    [.Some(std.json.encode(row.content)), .Some(row.id.clone())])? == 1
+    assert db_apply(db, "UPDATE sync_outbox SET payload=?", [.Some(bad.clone())])? == 1
+    fixture_edit(space, a.id, 0, "고침")?
+    if follow {
+        let b = create_entry(space, "document", "B", .None, [workspace_text("둘째")], .None)?
+        fixture_edit(space, b.id, 0, "후속")?
+    }
+    let key = fixture_worker()
+    worker_submit(key, 2, "{}")?
+    defer worker_cancel(key)
+    let report = SyncReport {}
+    let cursor = sync_cursor(db)?
+    assert legacy_payload(key, db, binding, cursor, bad, mut report)?.is_none()
+    let .Some(folded) = pending_sync(db)? else { fail sync_invalid() }
+    let creation = decode_sync(folded)?
+    assert creation.seed == seed && creation.changes[0].base.is_none()
+    assert creation.changes[0].rows[0].crdt.is_some()
+    let .Some(payload) = legacy_payload(key, db, binding, cursor, folded, mut report)? else { fail sync_invalid() }
+    assert !prepare_legacy_queue(db)? && pending_sync(db)? == .Some(payload.clone())
+    assert db_one(db, "SELECT count(*) FROM sync_folded", [])?.number(0)? == 2
+    let count = if follow { 3u64 } else { 1u64 }
+    for _ in 0..count {
+        let .Some(next) = pending_sync(db)? else { fail sync_invalid() }
+        assert !next.contains(r#""crdt":"#)
+        test_broadcast(db, [db, copy.db], sync_cursor(db)? + 1)?
+    }
+    assert pending_sync(db)?.is_none() && db_rows(copy.db, a.id)?[0].content == [text_part("고침")]
+    let entries = db_entries(copy.db)?
+    assert entries.len() == db_entries(db)?.len()
+    if follow { assert db_rows(copy.db, entries[1].id)?[0].content == [text_part("후속")] }
+    assert db_one(db, "SELECT count(*) FROM sync_folded", [])?.number(0)? == 0
+}
+
+test "legacy sync strips spans on folded seeds and creations with or without later edits" {
+    provide { SQLite, Disk, Workers, RankEntropy } {
+        for seed in [true, false] {
+            for follow in [true, false] { legacy_creation(seed, follow)? }
+        }
+    }
+}

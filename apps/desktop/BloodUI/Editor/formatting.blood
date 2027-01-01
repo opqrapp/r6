@@ -141,7 +141,7 @@ priv fn inline_bit(mark: CommandArg) -> u64 {
 priv fn inline_command(mut s: Input, mark: CommandArg, href: str) -> bool {
     let bit = inline_bit(mark)
     if bit == 0 { return false }
-    if mark == .WebLink && !href.is_empty() && !web_address(href) { return false }
+    if mark == .WebLink && !href.is_empty() && !web_address(href, .Explicit) { return false }
     let (first, last) = selected_lines(s)
     let at_link = mark == .WebLink && s.saved.selection.span.len == 0
     let clear = true

@@ -1,0 +1,260 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum RejectedEdit { OversizedFile, EscapedHost }
+
+priv fn queue_rejected_edit(space: Workspace, doc: str, kind: RejectedEdit)
+    -> str needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let db = space.db
+    let rows = db_rows(db, doc)?
+    rows[1].content = [text_part("함께 저장한 수정")]
+    if kind == .OversizedFile {
+        let asset = import_bytes(space, "application/pdf", std.bytes.of_str("첨부"))?
+        rows[0].content.push(StoredPart { kind: "file", asset_id: .Some(asset) })
+    } else {
+        rows[0].content[0].href = .Some("https://example.org/")
+    }
+    fixture_save(space, doc, move rows)?
+    let .Some(raw) = pending_sync(db)? else { fail sync_invalid() }
+    let op = decode_sync(raw)?
+    assert op.changes.len() == 1 && op.changes[0].rows.len() == 2
+
+    // Recreate the old writer's invalid values without changing row IDs, spans or receipts.
+    if kind == .OversizedFile {
+        // The size limit must reject metadata before any attempt to read the small test file.
+        assert op.assets.len() == 1
+        let size = SYNC_MAX_ASSET + 1
+        op.assets[0].size = size
+        assert db_apply(db, "UPDATE assets SET size=? WHERE hash=?",
+                        [.Some("$size"), .Some(op.assets[0].hash.clone())])? == 1
+    } else {
+        op.changes[0].rows[0].content[0].href = .Some("https://%65xample.org/")
+        let row: view SyncRow = op.changes[0].rows[0]
+        assert db_apply(db, "UPDATE rows SET content=? WHERE id=?",
+                        [.Some(std.json.encode(row.content)), .Some(row.id.clone())])? == 1
+    }
+    let payload = std.json.encode(op)
+    assert db_apply(db, "UPDATE sync_outbox SET payload=? WHERE payload=?",
+                    [.Some(payload.clone()), .Some(raw.clone())])? == 1
+    payload
+}
+
+priv fn check_rejected_edit(kind: RejectedEdit)
+    needs { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = fixture_store(f, "A", true)?
+    let owner = fixture_seed(f, f.token, a.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+    let initial: Vec<WorkspaceRow> = [workspace_text("처음"), workspace_text("둘째")]
+    let doc = create_entry(a, "document", "회의록", .None, initial.clone(), .None)?
+    let other = create_entry(a, "document", "다른 문서", .None, [workspace_text("원본")], .None)?
+    fixture_connect(mut a, binding, true)?
+    fixture_sync(a, api, true)?
+    assert sync_cursor(a.db)? == 1 && pending_sync(a.db)?.is_none()
+
+    let head = queue_rejected_edit(a, doc.id, kind)?
+    let blocked = db_rows(a.db, doc.id)?
+    let status = if kind == .OversizedFile { 413i64 } else { 400i64 }
+    assert (try fixture_sync(a, api, true)) is .Err(issue) && issue.code == status
+    fixture_edit(a, other.id, 0, "다른 문서 수정")?
+    let sql = "SELECT payload FROM sync_outbox ORDER BY position"
+    let queued = db_query(a.db, sql, [])?
+    assert queued.len() == 2 && queued[0].string(0)? == head
+    assert (try fixture_sync(a, api, true)) is .Err(issue) && issue.code == status
+    assert pending_sync(a.db)? == .Some(head.clone()) && sync_cursor(a.db)? == 1
+    assert db_rows(a.db, doc.id)? == blocked && sync_changes(api, binding, 1, false)?.events.is_empty()
+
+    fixture_edit(a, doc.id, 0, "처음")?
+    let corrected = db_query(a.db, sql, [])?
+    assert corrected.len() == 3 && corrected[0].string(0)? == head
+    let correction = decode_sync(corrected[2].string(0)?)?
+    close_package(a)
+    let reopened = fixture_store(f, "A", false)?
+    defer close_package(reopened)
+    fixture_connect(mut reopened, binding, false)?
+    fixture_sync(reopened, api, true)?
+    assert sync_cursor(reopened.db)? == 3 && pending_sync(reopened.db)?.is_none()
+    let page = sync_changes(api, binding, 1, false)?
+    assert page.events.len() == 2 && page.events[0].payload == queued[1].string(0)?
+    assert page.events[1].operation.operation == correction.operation
+
+    let b = fixture_store(f, "B", true)?
+    defer close_package(b)
+    fixture_connect(mut b, binding, false)?
+    fixture_sync(b, api, false)?
+    initial[1].content = [text_part("함께 저장한 수정")]
+    assert db_rows(reopened.db, doc.id)? == initial && db_rows(b.db, doc.id)? == initial
+    let edited = db_rows(reopened.db, other.id)?
+    assert edited[0].content == [text_part("다른 문서 수정")] && db_rows(b.db, other.id)? == edited
+    assert sync_cursor(b.db)? == 3 && pending_sync(b.db)?.is_none()
+
+    // Lose the next receipt. A stale base or duplicate replay must not survive recovery.
+    fixture_edit(reopened, doc.id, 0, "복구 후 편집")?
+    let .Some(next) = pending_sync(reopened.db)? else { fail sync_invalid() }
+    assert sync_submit(api, binding, next)? == 4
+    fixture_sync(reopened, api, true)?
+    fixture_sync(b, api, false)?
+    initial[0].content = [text_part("복구 후 편집")]
+    assert db_rows(reopened.db, doc.id)? == initial && db_rows(b.db, doc.id)? == initial
+    assert sync_cursor(reopened.db)? == 4 && sync_cursor(b.db)? == 4 && pending_sync(reopened.db)?.is_none()
+}
+
+test "live sync preserves a rejected oversized attachment until removal and resumes after reopening" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } { check_rejected_edit(.OversizedFile)? }
+}
+
+test "live sync preserves a rejected explicit link until removal and resumes after reopening" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } { check_rejected_edit(.EscapedHost)? }
+}
+
+test "live sync wakes for a correction and rolls back incomplete repairs across multiple saves" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        let a = fixture_store(f, "A", true)?
+        defer close_package(a)
+        let owner = fixture_seed(f, f.token, a.id, "A")?
+        fixture_start(mut f)?
+        let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+        let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+        let rows: Vec<WorkspaceRow> = [workspace_text("링크"), workspace_text("내용")]
+        let doc = create_entry(a, "document", "회의록", .None, rows, .None)?
+        fixture_connect(mut a, binding, true)?
+        fixture_sync(a, api, true)?
+        let head = queue_rejected_edit(a, doc.id, .EscapedHost)?
+        fixture_edit(a, doc.id, 1, "두 번째 수정")?
+        let tail = queue_tail(a.db)?
+        let b = Backend { api: api.clone(), next_id: fixture_worker() }
+        a.writable = true
+        let job = SyncJob {}
+        schedule_sync(mut b, a, mut job, Set.new<str>())?
+        let .Ok(stop) = try std.json.decode<SyncReport>(fixture_report(job.key)?) else { fail sync_invalid() }
+        sync_result(mut job, stop)
+        assert job.blocked && job.blocked_tail == tail && job.status.contains("회의록")
+        advance_sync(mut b, a, mut job)?
+        assert job.key == 0 && pending_sync(a.db)? == .Some(head) && !db_table(a.db, "sync_folded")?
+        fixture_edit(a, doc.id, 0, "고친 내용")?
+        advance_sync(mut b, a, mut job)?
+        assert job.key != 0 && !job.blocked
+        let .Ok(done) = try std.json.decode<SyncReport>(fixture_report(job.key)?) else { fail sync_invalid() }
+        assert done.error.is_none() && pending_sync(a.db)?.is_none() && sync_cursor(a.db)? == 2
+        assert db_one(a.db, "SELECT count(*) FROM sync_folded", [])?.number(0)? == 0
+        let page = sync_changes(api, binding, 1, false)?
+        assert page.events.len() == 1
+        let received = page.events[0].operation.changes[0].rows
+        let local = db_rows(a.db, doc.id)?
+        assert received.len() == 2 && local[0].content == [text_part("고친 내용")]
+        assert local[1].content == [text_part("두 번째 수정")]
+        for row in received {
+            let index = if row.id == local[0].id { 0u64 } else { 1u64 }
+            assert row.id == local[index].id && row.content == local[index].content
+        }
+    }
+}
+
+test "live sync keeps both original file requests through a failed upload until receipt" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        let a = fixture_store(f, "A", true)?
+        defer close_package(a)
+        let owner = fixture_seed(f, f.token, a.id, "A")?
+        fixture_start(mut f)?
+        let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+        let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+        let first = import_bytes(a, "application/pdf", std.bytes.of_str("원본"))?
+        let file = create_entry(a, "file", "자료", .None, [], .Some(first))?
+        fixture_connect(mut a, binding, true)?
+        fixture_sync(a, api, true)?
+        let large = import_bytes(a, "application/pdf", std.bytes.of_str("이전 파일"))?
+        replace_file(a, file.id, large)?
+        let .Some(raw) = pending_sync(a.db)? else { fail sync_invalid() }
+        let op = decode_sync(raw)?
+        op.assets[0].size = SYNC_MAX_ASSET + 1
+        let rejected = std.json.encode(op)
+        assert db_apply(a.db, "UPDATE sync_outbox SET payload=?", [.Some(rejected.clone())])? == 1
+        let next = import_bytes(a, "application/pdf", std.bytes.of_str("수정한 파일"))?
+        replace_file(a, file.id, next)?
+        let correct = db_one(a.db, "SELECT payload FROM sync_outbox ORDER BY position DESC LIMIT 1", [])?.string(0)?
+        // Make the replacement temporarily unavailable after both requests are durable.
+        assert db_apply(a.db, "UPDATE assets SET size=size+1 WHERE id=?", [.Some(next.clone())])? == 1
+        assert (try fixture_sync(a, api, true)) is .Err(issue) && issue.message == missing_asset().message
+        let sql = "SELECT payload FROM sync_folded WHERE operation=?"
+        assert db_one(a.db, sql, [.Some(op.operation.clone())])?.string(0)? == rejected
+        let ticket = decode_sync(correct)?.operation
+        assert db_one(a.db, sql, [.Some(ticket.clone())])?.string(0)? == correct
+        assert sync_cursor(a.db)? == 1 && pending_sync(a.db)?.is_some()
+        assert db_apply(a.db, "UPDATE assets SET size=size-1 WHERE id=?", [.Some(next.clone())])? == 1
+        fixture_sync(a, api, true)?
+        assert pending_sync(a.db)?.is_none() && db_one(a.db, "SELECT count(*) FROM sync_folded", [])?.number(0)? == 0
+        let page = sync_changes(api, binding, 1, false)?
+        assert page.events.len() == 1 && page.events[0].operation.operation == ticket
+        assert page.events[0].operation.assets[0].hash == sha_hex(std.bytes.of_str("수정한 파일"))
+    }
+}
+
+test "live sync keeps the rejected link and its predecessor through a remote edit until correction receipt" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        let a = fixture_store(f, "A", true)?
+        defer close_package(a)
+        let owner = fixture_seed(f, f.token, a.id, "A")?
+        fixture_start(mut f)?
+        let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+        let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+        let rows: Vec<WorkspaceRow> = [workspace_text("링크"), workspace_text("둘째"), workspace_text("셋째")]
+        let doc = create_entry(a, "document", "회의록", .None, rows.clone(), .None)?
+        fixture_connect(mut a, binding, true)?
+        fixture_sync(a, api, true)?
+        let b = fixture_store(f, "B", true)?
+        defer close_package(b)
+        fixture_connect(mut b, binding, false)?
+        fixture_sync(b, api, false)?
+
+        let head = queue_rejected_edit(a, doc.id, .EscapedHost)?
+        let sql = r#"SELECT o.operation,o.payload,p.changes FROM sync_outbox o
+                     JOIN sync_previous p ON p.position=o.position"#
+        let original = db_one(a.db, sql, [])?
+        assert original.string(1)? == head
+        assert (try fixture_sync(a, api, true)) is .Err(issue) && issue.code == 400
+        fixture_edit(a, doc.id, 1, "후속 로컬 편집")?
+        let later = db_one(a.db, "$sql ORDER BY o.position DESC LIMIT 1", [])?
+        assert (try prepare_legacy_queue(a.db)) is .Err(issue) && issue.code == 400
+        assert pending_sync(a.db)? == .Some(head.clone()) && !db_table(a.db, "sync_folded")?
+        fixture_edit(b, doc.id, 2, "원격 편집")?
+        fixture_sync(b, api, true)?
+
+        // Pulling the other writer's row rebases the queue before the next rejected POST.
+        assert (try fixture_sync(a, api, true)) is .Err(issue) && issue.code == 400
+        assert sync_cursor(a.db)? == 2 && pending_sync(a.db)?.is_some()
+        assert db_table(a.db, "sync_folded")?
+        let kept = "SELECT payload,previous FROM sync_folded WHERE operation=?"
+        let saved = db_one(a.db, kept, [.Some(original.string(0)?)])?
+        assert saved.string(0)? == original.string(1)? && saved.string(1)? == original.string(2)?
+        let follow = db_one(a.db, kept, [.Some(later.string(0)?)])?
+        assert follow.string(0)? == later.string(1)? && follow.string(1)? == later.string(2)?
+        rows[1].content = [text_part("후속 로컬 편집")]
+        rows[2].content = [text_part("원격 편집")]
+        rows[0].content[0].href = .Some("https://%65xample.org/")
+        assert db_rows(a.db, doc.id)? == rows
+
+        fixture_edit(b, doc.id, 2, "원격 재수정")?
+        fixture_sync(b, api, true)?
+        assert (try fixture_sync(a, api, true)) is .Err(issue) && issue.code == 400
+        assert db_one(a.db, "SELECT count(*) FROM sync_folded", [])?.number(0)? == 2
+        assert db_one(a.db, kept, [.Some(original.string(0)?)])?.string(0)? == head
+        rows[2].content = [text_part("원격 재수정")]
+        fixture_edit(a, doc.id, 0, "링크")?
+        fixture_sync(a, api, true)?
+        fixture_sync(b, api, false)?
+        rows[0].content[0].href = .None
+        assert db_rows(a.db, doc.id)? == rows && db_rows(b.db, doc.id)? == rows
+        assert sync_cursor(a.db)? == 4 && sync_cursor(b.db)? == 4
+        assert pending_sync(a.db)?.is_none() && pending_sync(b.db)?.is_none()
+        assert db_one(a.db, "SELECT count(*) FROM sync_folded", [])?.number(0)? == 0
+    }
+}

@@ -13,6 +13,7 @@ priv struct SyncJob {
     editing: Set<str> = Set.new<str>()
     poll: bool = false
     blocked: bool = false
+    blocked_tail: str = ""
     delay: u64 = 0
     retry: u64 = 1000
     status: str = "동기화 중"
@@ -26,6 +27,7 @@ priv fn sync_result(mut job: SyncJob, report: SyncReport) {
     job.key = 0
     job.delay = 0
     job.poll = false
+    job.blocked_tail = report.blocked_tail.clone()
     let .Some(issue) = report.error else {
         job.status = "동기화됨"
         job.poll = true
@@ -128,7 +130,11 @@ priv fn advance_sync(mut b: Backend, space: Workspace, mut job: SyncJob)
     if job.user != b.api.user { worker_cancel(job.key); fail sync_cancelled() }
     let editing = edited_documents(b, space.key)
     let stale = job.revision != b.access_revision
-    if job.blocked && !stale { return }
+    if job.blocked && !stale {
+        // A new local correction can unblock a rejected payload without a restart.
+        if job.blocked_tail.is_empty() || job.blocked_tail == queue_tail(space.db)? { return }
+        stale = true
+    }
     if stale || edits_changed(job.editing, editing) || (job.poll && space.writable && queued_edit(space.db)?) {
         if job.key != 0 { worker_cancel(job.key) }
         job = SyncJob {}

@@ -46,10 +46,18 @@ priv fn publish_asset(space: Workspace, id: str, path: str, mime: str, digest: F
     stored
 }
 
+priv fn check_attachment_size(db: u64, size: i64) needs { SQLite } fails { Issue } {
+    if size < 0 { fail missing_asset() }
+    if size > SYNC_MAX_ASSET && sync_binding(db)?.is_some() {
+        fail Issue { message: "동기화하는 워크스페이스에는 128 MiB 이하 파일만 첨부할 수 있습니다.", code: 413 }
+    }
+}
+
 priv fn import_bytes(space: Workspace, mime: str, data: [u8]) -> str
     needs { Disk, SQLite, RankEntropy } fails { Issue } {
     let id = uuid()
     let path = asset_location(space, id)?
+    check_attachment_size(space.db, data.len().to_i64())?
     file_write(path, data, false)?
     errdefer file_remove(path)
     let digest = FileDigest { size: data.len().to_i64(), hash: sha_hex(data) }
@@ -61,6 +69,7 @@ priv fn import_asset(space: Workspace, path: str) -> str
     let stat = file_stat(path)?
     if stat.kind != 2 || stat.links != 1 { fail missing_asset() }
     let id = uuid()
+    check_attachment_size(space.db, stat.size)?
     let target = asset_location(space, id)?
     let fd = Disk.open(std.bytes.of_str(target), 1)
     if fd < 0 { fail file_error() }

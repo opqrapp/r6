@@ -26,7 +26,8 @@ priv fn submitted_names(db: u64, entries: Vec<WorkspaceEntry>, changes: Vec<Sync
 }
 
 priv fn repair_previous_name(db: u64, change: SyncChange, base: str) needs { SQLite } fails { Issue } {
-    let sql = r#"SELECT position,changes FROM sync_previous WHERE position=(
+    let sql = r#"SELECT b.position,b.changes,o.payload FROM sync_previous b
+        JOIN sync_outbox o ON b.position=o.position WHERE b.position=(
         SELECT position FROM sync_pending WHERE entry=? ORDER BY position LIMIT 1 OFFSET 1)"#
     let rows = db_query(db, sql, [.Some(change.id.clone())])?
     if rows.is_empty() { return }
@@ -35,6 +36,7 @@ priv fn repair_previous_name(db: u64, change: SyncChange, base: str) needs { SQL
     decode_sync_rows(mut prior)?
     for i in 0..prior.len() {
         if prior[i].id == change.id && prior[i].base == .Some(base.clone()) {
+            preserve_rejected(db, decode_sync(rows[0].string(2)?)?)?
             prior[i].name = change.name.clone()
             let update = "UPDATE sync_previous SET changes=? WHERE position=?"
             let _ = db_apply(db, update, [.Some(std.json.encode(prior)), .Some("$position")])?
@@ -76,6 +78,7 @@ priv fn repair_rejected_names(db: u64, payload: str, conflict: bool)
             if db_one(db, sql, [.Some(op.changes[i].id.clone())])?.number(0)? <= 1 { fail sync_conflict() }
             op.changes[i].name = "이름 변경 중 · ${uuid()}"
         } else { op.changes[i].name = name.clone() }
+        if !changed { preserve_rejected(db, op)? }
         repair_previous_name(db, op.changes[i], op.operation)?
         changed = true
     }

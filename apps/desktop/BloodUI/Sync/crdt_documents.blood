@@ -191,6 +191,22 @@ priv fn document_order(documents: Map<str, ReplicaDocument>, allowed: Set<str>) 
     ids
 }
 
+// remote_boundary reads only the first two rows of a split or the first
+// row of a join. Keep the remaining rows in deterministic UUID order.
+priv fn order_boundary(previous: Vec<SyncRow>, mut rows: Vec<SyncRow>)
+    -> Option<SyncBoundary> needs { RankEntropy } fails { Issue } {
+    let .Some(boundary) = recorded_boundary(previous, rows)? else { return .None }
+    let head = boundary.head.id
+    let tail = boundary.tail.id
+    rows.sort_by { a, b =>
+        if a.id == b.id { .Equal }
+        else if a.id == head || (a.id == tail && b.id != head) { .Less }
+        else if b.id == head || b.id == tail { .Greater }
+        else { a.id.cmp(b.id) }
+    }
+    .Some(boundary.clone())
+}
+
 priv fn merge_documents(db: u64, previous: Vec<SyncChange>, local: Vec<SyncChange>, allowed: Set<str>,
                         mut state: ReplayState) -> (Vec<SyncChange>, Vec<SyncChange>)
     needs { SQLite, RankEntropy } fails { Issue } {
@@ -220,13 +236,7 @@ priv fn merge_documents(db: u64, previous: Vec<SyncChange>, local: Vec<SyncChang
                (local[i].parent ?? "") > (prior.parent ?? "")) { next.parent = local[i].parent.clone() }
             break
         }
-        if ids.len() == 1 && recorded_boundary(prior.rows, next.rows)? is .Some(boundary) {
-            next.rows = []
-            for key in [boundary.head.id.clone(), boundary.tail.id.clone()] {
-                if doc.updated.remove(key) is .Some(row) { next.rows.push(row.clone()) }
-            }
-            for row in move sorted_replica(doc.updated) { next.rows.push(move row) }
-        }
+        if ids.len() == 1 { let _ = order_boundary(prior.rows, mut next.rows)? }
         before.push(move prior)
         after.push(move next)
     }

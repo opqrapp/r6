@@ -2,8 +2,7 @@ namespace outline
 
 // The window is bound and writable and shows documents 2, 3 and 5, all with
 // unsaved text and in that order in app.docs. Access to 2 was revoked, so the
-// catalog no longer lists it. Unit builds abort on any service call, so each
-// save below is refused by a remote change (conflict) before a request is sent.
+// catalog no longer lists it.
 priv fn revoked_first_app() -> Editor {
     let app = empty_editor()
     app.ready = true
@@ -23,7 +22,8 @@ priv fn revoked_first_app() -> Editor {
 }
 
 test "a revoked buffer's refused save no longer holds back the documents after it" {
-    provide { Store, GlyphMeasure } {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
         let app = revoked_first_app()
         // 3 is listed and refused too. It used to be left unchecked behind 2.
         app.docs[2].conflict = true
@@ -31,10 +31,13 @@ test "a revoked buffer's refused save no longer holds back the documents after i
         // A listed document's refusal still stops the save before 5.
         assert !app.docs[3].save_failed
         assert pending(app.docs[1]) && app.docs[1].input.base.text == "오늘 할 일"
-        // The autosave timer passes over 2 the same way.
+        // The timer passes over both the revoked and the listed conflict.
         app.docs[1].save_failed = false
         app.docs[2].save_failed = false
-        assert !save_documents(mut app, true) && app.writing.is_none()
+        note_text_save(mut app.docs[3].input, 0)
+        expect_store(.QueueRow, 5, .Value(1), std.json.encode(TextSave { index: 0, text: "회의록" }))
+        assert !save_documents(mut app, true) && app.writing is .Some(write) && write.id == 5
+        assert StoreScript.finish() == 0
         assert app.docs[1].save_failed && app.docs[2].save_failed && !app.docs[3].save_failed
     }
 }
@@ -51,5 +54,64 @@ test "a revoked buffer left alone still fails the save, so closing and quitting 
         assert stranded_save(app, 2) && !stranded_save(app, 3) && !stranded_save(app, 0) && !stranded_save(app, 99)
         app.shell.file = true
         assert !stranded_save(app, 2)
+    }
+}
+
+priv fn listed_conflict_app(conflict_first: bool) -> Editor needs { Store } {
+    let app = empty_editor()
+    app.ready = true
+    app.writable = true
+    app.shell = shell_fixture()
+    assert open_tab(mut app.shell, 3, 1, false)
+    let conflict = Buffer { id: 2, input: ready_input("첫 문서") }
+    if conflict_first { app.docs.push(conflict.clone()) }
+    app.docs.push(Buffer { id: 3, input: ready_input("다른 문서") })
+    if !conflict_first { app.docs.push(conflict.clone()) }
+    for i in 1..app.docs.len() {
+        app.docs[i].input.version = 1
+        note_text_save(mut app.docs[i].input, 0)
+        assert !stranded(app, app.docs[i]) && !foreign_document(app, app.docs[i].id)
+    }
+    assert !load_buffer(mut app, 2, true)
+    app
+}
+
+test "autosave commits the other listed document in either order and retains the conflict" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for conflict_first in [true, false] {
+            let app = listed_conflict_app(conflict_first)
+            let .Some(a) = buffer_index(app, 2) else { assert false; return }
+            let .Some(b) = buffer_index(app, 3) else { assert false; return }
+            expect_store(.QueueRow, 3, .Value(1), std.json.encode(TextSave { index: 0, text: "다른 문서" }))
+            assert save_documents(mut app, true) == !conflict_first
+            assert app.writing is .Some(write) && write.id == 3
+            expect_store(.CollectSave, 3, .None, "")
+            reply_store("pending")
+            assert save_documents(mut app, true) && pending(app.docs[b])
+            expect_store(.CollectSave, 3, .None, "")
+            assert !save_documents(mut app, true) && app.writing.is_none()
+            assert StoreScript.finish() == 0
+            assert !pending(app.docs[b]) && app.docs[b].saved == 1 && !app.docs[b].save_failed
+            assert app.docs[a].conflict && app.docs[a].save_failed && pending(app.docs[a])
+            assert app.docs[a].input.base.text == "첫 문서" && dirty(app) && quit_blocker(app) == 2
+            assert app.shell.message == "변경을 저장할 수 없습니다. 사본으로 내보내세요."
+            assert !save_documents(mut app, true) && !save_all(mut app)
+        }
+    }
+}
+
+test "a workspace lock, lost write access or standalone file still stops autosave at the conflict" {
+    provide { Store, GlyphMeasure } {
+        let app = listed_conflict_app(true)
+        app.locked = true
+        assert !save_documents(mut app, true) && !app.docs[2].save_failed
+        app.locked = false
+        app.writable = false
+        assert !save_documents(mut app, true) && !app.docs[2].save_failed
+        app.writable = true
+        app.shell.file = true
+        assert !save_documents(mut app, true) && app.writing.is_none()
+        assert pending(app.docs[1]) && pending(app.docs[2])
     }
 }
