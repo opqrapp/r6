@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	maxSize = 128 << 20
-	timeout = 90 * time.Second
-	uuid    = `[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}`
+	MaxConcurrentTransfers = 8
+	maxSize                = 128 << 20
+	timeout                = 90 * time.Second
+	uuid                   = `[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}`
 )
 
 var (
@@ -71,7 +72,7 @@ func Open(report func(method string, sent, received int64, elapsed time.Duration
 		RetryMaxAttempts:           3,
 		Logger:                     logging.Nop{},
 	})
-	return &Store{bucket: bucket, client: client, transport: transport, slots: make(chan struct{}, 8), report: report}, nil
+	return &Store{bucket: bucket, client: client, transport: transport, slots: make(chan struct{}, MaxConcurrentTransfers), report: report}, nil
 }
 
 func valid(key string, size int64, digest string) bool {

@@ -60,6 +60,7 @@ type server struct {
 	mux                   *http.ServeMux
 	publicReader          http.ServeMux
 	readerSlots           chan struct{}
+	privateAssetSlots     chan struct{}
 	requests              chan struct{}
 	slots                 chan struct{}
 	stopping              chan struct{}
@@ -194,7 +195,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 		traffic:   attachmentTraffic{since: time.Now().UTC()},
 		localOnly: localOnly, root: filepath.Join(root, "v2"), mux: http.NewServeMux(),
 		requests: make(chan struct{}, 128), slots: make(chan struct{}, 4),
-		agentWork: make(chan string, 128), agentScan: make(chan struct{}, 1),
+		privateAssetSlots: make(chan struct{}, r2store.MaxConcurrentTransfers),
+		agentWork:         make(chan string, 128), agentScan: make(chan struct{}, 1),
 		stopping: make(chan struct{}), waiters: make(map[string]*watch),
 	}
 	s.mux.HandleFunc("POST /v1/auth/google/start", s.start)

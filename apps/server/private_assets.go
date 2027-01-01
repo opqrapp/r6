@@ -40,10 +40,10 @@ func (s *server) privateAsset(w http.ResponseWriter, r *http.Request) {
 		fault(w, sql.ErrNoRows)
 		return
 	}
-	if !s.reserve(w, r) {
+	if !reserveSlot(w, r, s.privateAssetSlots) {
 		return
 	}
-	defer s.release()
+	defer func() { <-s.privateAssetSlots }()
 	if r.Method != http.MethodHead {
 		s.transfers.Add(1)
 		defer s.transfers.Add(-1)

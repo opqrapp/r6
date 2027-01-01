@@ -27,10 +27,10 @@ func (s *server) privateBatch(w http.ResponseWriter, r *http.Request) {
 		fault(w, sql.ErrNoRows)
 		return
 	}
-	if !s.reserve(w, r) {
+	if !reserveSlot(w, r, s.privateAssetSlots) {
 		return
 	}
-	defer s.release()
+	defer func() { <-s.privateAssetSlots }()
 	s.transfers.Add(1)
 	defer s.transfers.Add(-1)
 	var items []asset
