@@ -145,6 +145,8 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
         }
     }
     if wizard_open(app.shell) && wizard_key(mut app, e) is .Some(done) { return done }
+    if app.shell.field == .AgentToken && agent_wizard(app.shell.orgTree.wizard) &&
+       agent_secret_event(mut app, e, text) is .Some(done) { return done }
     if update_popover_event(mut app, e) is .Some(done) { return done }
     if trash_event(mut app, e, text) is .Some(done) { return done }
     if e.op == .CompletionTick { return completion_tick(mut app, e) }

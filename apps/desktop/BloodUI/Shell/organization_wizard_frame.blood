@@ -3,7 +3,9 @@ namespace outline
 priv fn wizard_bounds(w: OrganizationWizard, width: f64, height: f64) -> Box {
     let rows = std.num.min(w.recipients.len(), 7).to_f64()
     let natural = match w.step {
-        .Members => 460.0 + rows * 35.0
+        .AgentBasics => 310.0 + w.promptHeight
+        .AgentConnection => 468.0
+        .Members => if w.confirm != 0 { 334.0 } else { 460.0 + rows * 35.0 }
         .Result | .Uncertain => if w.confirm != 0 { 334.0 } else { 310.0 + rows * 48.0 }
         _ => 315.0
     }
@@ -13,6 +15,8 @@ priv fn wizard_bounds(w: OrganizationWizard, width: f64, height: f64) -> Box {
 }
 
 priv fn wizard_compact(w: OrganizationWizard, r: Box) -> bool {
+    if w.step == .AgentBasics { return r.h < 350.0 }
+    if w.step == .AgentConnection { return r.h < 450.0 }
     if w.step == .Name { return false }
     let rows = !w.recipients.is_empty()
     if w.step == .Members { return r.h < (if rows { 479.0 } else { 444.0 }) }
@@ -31,7 +35,14 @@ priv fn wizard_list(w: OrganizationWizard, r: Box) -> Box {
 }
 
 priv fn wizard_scroll_limit(w: OrganizationWizard, r: Box) -> u64 {
-    if w.step == .Name || w.step == .Closed || w.confirm != 0 { return 0 }
+    if agent_wizard(w) {
+        if w.step == .AgentBasics { return 0 }
+        let address = w.agentLines.len() - std.num.min(w.agentLines.len(), agent_address_capacity(r))
+        let error = w.agentNotice.len() - std.num.min(w.agentNotice.len(), 2)
+        return std.num.max(address, error)
+    }
+    if w.confirm != 0 { return w.reviewLines.len() - std.num.min(w.reviewLines.len(), 3) }
+    if w.step == .Name || w.step == .Closed { return 0 }
     let row = if w.step == .Members { 35.0 } else { 48.0 }
     let visible = std.f64.floor(wizard_list(w, r).h / row).to_u64()
     let n = w.recipients.len()
@@ -55,24 +66,32 @@ priv fn wizard_icon(mut f: ShellFrame, hit: Hit, icon: str, label: str, enabled:
     part(mut f, hit, label, BUTTON, false, enabled, .IconOnly)
 }
 
-priv fn wizard_stage(mut f: ShellFrame, rect: Box, number: str, label: str, current: bool, passed: bool) {
+priv fn wizard_stage(mut f: ShellFrame, rect: Box, number: str, label: str, current: bool, passed: bool, title: str = "조직 만들기") {
     let dot = area(rect.x, rect.y, 19.0, 19.0)
     fill_shell(mut f, dot, if current { PRIMARY } else { KEYCAP }, 9.5)
     if passed { symbol(mut f, dot, "checkmark", 13.0, SECONDARY) }
     else { caption(mut f, dot, number, 11.0, if current { ON_ACCENT } else { SECONDARY }, true, true) }
     caption(mut f, area(rect.x + 25.0, rect.y, rect.w - 25.0, rect.h), label, 12.0,
             if current { ACCENT } else { SECONDARY }, current, false)
-    if current { part(mut f, Hit { rect, op: .Idle }, "조직 만들기 · $label", LIST_ITEM, true, false) }
+    if current { part(mut f, Hit { rect, op: .Idle }, "$title · $label", LIST_ITEM, true, false) }
 }
 
 priv fn wizard_header(mut f: ShellFrame, w: OrganizationWizard, r: Box, compact: bool) {
     let h = if compact { 34.0 } else { 50.0 }
     let y = r.y + h + (if compact { 7.0 } else { 18.0 })
     let x = r.x + 22.0
-    caption(mut f, area(r.x + 18.0, r.y, 180.0, h), "조직 만들기", 13.0, INK, true, false)
+    let heading = if agent_wizard(w) { "에이전트 추가" } else { "조직 만들기" }
+    caption(mut f, area(r.x + 18.0, r.y, 180.0, h), heading, 13.0, INK, true, false)
     let close = area(r.x + r.w - 44.0, r.y + (h - 28.0) * 0.5, 28.0, 28.0)
     wizard_icon(mut f, Hit { rect: close, op: .Dismiss, b: .CloseOverlay }, "xmark", "닫기", !w.busy)
     fill_shell(mut f, area(r.x, r.y + h, r.w, 1.0), BORDER, 0.0)
+    if agent_wizard(w) {
+        let first = w.step == .AgentBasics
+        wizard_stage(mut f, area(x, y, 84.0, 19.0), "1", "기본 정보", first, !first, heading)
+        fill_shell(mut f, area(x + 87.0, y + 9.0, r.w - 222.0, 1.0), BORDER, 0.0)
+        wizard_stage(mut f, area(r.x + r.w - 106.0, y, 84.0, 19.0), "2", "연결 설정", !first, false, heading)
+        return
+    }
     let last = w.step == .Result || w.step == .Uncertain
     let title = if w.step == .Uncertain { "결과 확인 필요" } else if last && w.busy { "처리 중" } else { "완료" }
     let end = if w.step == .Uncertain { 272.0 } else if last && w.busy { 307.0 } else { 322.0 }
@@ -83,23 +102,30 @@ priv fn wizard_header(mut f: ShellFrame, w: OrganizationWizard, r: Box, compact:
     wizard_stage(mut f, area(x + end, y, 376.0 - end, 19.0), "3", title, last, false)
 }
 
+priv fn wizard_input_bounds(rect: Box) -> Box {
+    area(rect.x + 10.0, rect.y + 2.0, rect.w - 20.0, rect.h - 4.0)
+}
+
 priv fn wizard_input(mut f: ShellFrame, s: Shell, rect: Box, op: CommandOp, action: WizardAction,
                      prompt: str, value: str) {
     let active = s.field == op
-    let multiline = rect.h > 36.0
+    let multiline = op == .AgentInstructions || rect.h > 36.0
     if multiline {
         input_surface(mut f, rect, active)
-        if active { f.field = .Some(area(rect.x + 10.0, rect.y + 2.0, rect.w - 20.0, rect.h - 4.0)) }
+        if active { f.field = .Some(wizard_input_bounds(rect)) }
     } else if active { field_box(mut f, rect) }
     else { input_surface(mut f, control_plate(f.style, rect), false) }
     if !active {
-        part(mut f, Hit { rect, op: .Wizard, a: .Wizard(action) }, prompt, BUTTON, false, !s.orgTree.wizard.busy)
+        let w: view OrganizationWizard = s.orgTree.wizard
+        let enabled = !w.busy && !(agent_wizard(w) && w.lost)
+        part(mut f, Hit { rect, op: .Wizard, a: .Wizard(action) }, prompt, BUTTON, false, enabled)
     }
     let empty = if active { s.query.is_empty() } else { value.is_empty() }
     let label = area(rect.x + 10.0, rect.y, rect.w - 20.0, 36.0)
     if multiline && !active && !empty {
         let y = rect.y + 6.0
-        for line in value.split("\n") {
+        let lines = if op == .AgentInstructions { s.orgTree.wizard.agentLines.clone() } else { value.split("\n") }
+        for line in lines {
             caption(mut f, area(label.x, y, label.w, 21.0), transfer_label(line, label.w, 12.0), 12.0, INK, false, false)
             y += 21.0
             if y + 21.0 > rect.y + rect.h { break }
@@ -128,6 +154,13 @@ priv fn wizard_admin(mut f: ShellFrame, x: f64, y: f64, label: str) {
 priv fn wizard_members(mut f: ShellFrame, s: Shell, r: Box, footer: Box, compact: bool) {
     let w: view OrganizationWizard = s.orgTree.wizard
     let x = r.x + 22.0
+    if w.confirm > 0 && w.confirm <= w.recipients.len() {
+        let y = r.y + 76.0
+        let name = transfer_label(w.name, 240.0, 14.0)
+        caption(mut f, area(x, y, 376.0, 24.0), "$name · 관리자 지정", 14.0, INK, true, false)
+        wizard_review_frame(mut f, s, w.recipients[w.confirm - 1], r, y + 28.0, footer)
+        return
+    }
     let title = transfer_label(w.name, 260.0, 15.0)
     if compact {
         caption(mut f, area(x, r.y + 67.0, 264.0, 23.0), title, 14.0, INK, true, false)
@@ -136,7 +169,7 @@ priv fn wizard_members(mut f: ShellFrame, s: Shell, r: Box, footer: Box, compact
         caption(mut f, area(x, r.y + 105.0, 376.0, 28.0), title, 16.0, INK, true, false)
         wizard_admin(mut f, x, r.y + 141.0, "나")
         caption(mut f, area(x, r.y + 186.0, 376.0, 22.0), "조직원 초대 · 선택", 12.0, INK, true, false)
-        caption(mut f, area(x, r.y + 210.0, 376.0, 22.0), "초대를 수락하면 멤버로 참여합니다.", 12.0, SECONDARY, false, false)
+        caption(mut f, area(x, r.y + 210.0, 376.0, 22.0), "주소를 추가한 뒤 각 사람의 권한을 선택하세요.", 12.0, SECONDARY, false, false)
     }
     let y = r.y + (if compact { 92.0 } else { 238.0 })
     wizard_input(mut f, s, area(x, y, 320.0, 36.0), .InviteEmail, .Email, "이메일 주소", w.email)
@@ -150,11 +183,9 @@ priv fn wizard_members(mut f: ShellFrame, s: Shell, r: Box, footer: Box, compact
     if !compact { caption(mut f, area(x, message - 23.0, 376.0, 20.0), label, 12.0, INK, true, false) }
     let box = area(x, message, 376.0, if compact { 36.0 } else { 56.0 })
     wizard_input(mut f, s, box, .InviteMessage, .Message, if compact { label } else { "초대받는 분께 전할 말" }, w.message)
-    let count = w.recipients.len()
-    let create = if w.directory == .Reading { "조직 확인 중…" } else if w.busy { "조직 만드는 중…" } else if count == 0 { "조직 만들기" } else { "조직 만들고 ${count}명 초대" }
     wizard_button(mut f, footer, "취소", .Cancel, .Secondary, !w.busy)
-    wizard_button(mut f, area(x + 150.0, footer.y, 52.0, 30.0), "이전", .Previous, .Secondary, !w.busy)
-    wizard_button(mut f, area(x + 210.0, footer.y, 166.0, 30.0), create, .Create, .Primary, !draft && !w.busy)
+    wizard_button(mut f, area(x + 208.0, footer.y, 52.0, 30.0), "이전", .Previous, .Secondary, !w.busy)
+    wizard_button(mut f, area(x + 268.0, footer.y, 108.0, 30.0), "조직 만들기", .Create, .Primary, !draft && !w.busy)
 }
 
 priv fn draw_organization_wizard(mut f: ShellFrame, s: Shell, r: Box) {
@@ -166,6 +197,7 @@ priv fn draw_organization_wizard(mut f: ShellFrame, s: Shell, r: Box) {
     wizard_header(mut f, w, r, compact)
     fill_shell(mut f, area(r.x, bottom, r.w, 1.0), BORDER, 0.0)
     f.panel_limits[0] = wizard_scroll_limit(w, r)
+    if agent_wizard(w) { draw_agent_wizard(mut f, s, r, footer, compact); return }
     if w.step == .Members { wizard_members(mut f, s, r, footer, compact); return }
     if w.step != .Name { wizard_results(mut f, s, r, footer, compact); return }
     let y = r.y + std.f64.min(105.0, r.h - 201.0)

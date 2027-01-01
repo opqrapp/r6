@@ -1,0 +1,87 @@
+namespace outline
+
+priv fn agent_organization_label(node: OrganizationNode) -> str {
+    if node.suffix.is_empty() { node.name.clone() } else { "${node.name} · ${node.suffix}" }
+}
+
+// Editing and creating share the historical AddAgent command. Only a visible
+// administrator heading, never a member of its menu, can start creation.
+priv fn agent_wizard_start(mut app: Editor, a: CommandArg, b: CommandArg) -> Option<bool> {
+    let s = app.shell
+    if s.sidebar != sidebar_tool(.Organizations) || app.panel_pending || overlay_mode(s) ||
+       s.orgTree.pending || a == .None || b != .None { return .Some(false) }
+    let .Some(node) = directory_agent_target(s, a) else {
+        for row in s.organizations {
+            if row.op == .AddAgent && row.a == a && row.organization is .Some(item) &&
+               item.kind == .Agent && item.role == .Admin && row.directoryMenu.is_some() {
+                return .None
+            }
+        }
+        return .Some(false)
+    }
+    let account = s.catalog.badge.key.clone()
+    if account.is_empty() { return .Some(false) }
+    blur_field(mut app.shell)
+    app.shell.orgTree.wizard = OrganizationWizard {
+        step: .AgentBasics, account, organization: node.id.clone(), target: arg_value(a),
+        name: agent_organization_label(node)
+    }
+    wizard_field(mut app, .AgentName)
+    .Some(true)
+}
+
+priv fn agent_wizard_cancel(mut app: Editor) -> bool needs { Store } {
+    if app.shell.orgTree.wizard.busy { return false }
+    let w = std.mem.replace(mut app.shell.orgTree.wizard, OrganizationWizard {})
+    wizard_field(mut app, .Idle)
+    if w.account == app.shell.catalog.badge.key {
+        directory_focus(mut app, .AddAgent, value_arg(w.target))
+    }
+    true
+}
+
+priv fn agent_wizard_current(s: Shell) -> bool {
+    let w: view OrganizationWizard = s.orgTree.wizard
+    if w.directory != .Ready || w.account != s.catalog.badge.key || w.lost ||
+       s.sidebar != sidebar_tool(.Organizations) { return false }
+    let .Some(node) = directory_agent_target(s, value_arg(w.target)) else { return false }
+    node.id == w.organization && agent_organization_label(node) == w.name
+}
+
+priv fn agent_wizard_submit(mut app: Editor) -> bool needs { Store } {
+    let w: view OrganizationWizard = app.shell.orgTree.wizard
+    if w.step != .AgentConnection || w.busy || w.lost { return false }
+    let handle = w.target
+    let sameAccount = w.account == app.shell.catalog.badge.key
+    app.shell.orgTree.wizard.offset = 0
+    if !sameAccount {
+        clear_wizard_session(mut app.shell)
+        wizard_field(mut app, .Idle)
+        return false
+    }
+    if app.switching || app.panel_pending || app.archive_job != .Idle || app.relocation.is_some() {
+        forget_agent_key(mut app.shell.orgTree.wizard)
+        app.shell.orgTree.wizard.error = "진행 중인 요청을 완료한 뒤 API 키를 다시 입력하세요."
+        wizard_field(mut app, .AgentToken)
+        return false
+    }
+    if !agent_wizard_current(app.shell) { return wizard_refresh(mut app) }
+    let bytes = std.mem.take(mut app.shell.orgTree.wizard.agentSecret)
+    app.shell.orgTree.wizard.keySelection = .None
+    if !login_token(bytes) {
+        app.shell.orgTree.wizard.error = "API 키를 입력하세요."
+        wizard_field(mut app, .AgentToken)
+        return false
+    }
+    let .Ok(key) = try std.text.from_utf8(bytes) else { return false }
+    app.shell.orgTree.wizard.error = ""
+    app.shell.orgTree.wizard.busy = true
+    wizard_field(mut app, .Idle)
+    let ok = panel_action(mut app, .AgentToken, handle, key)
+    if !ok && app.shell.orgTree.wizard.busy && !app.panel_pending {
+        app.shell.orgTree.wizard.busy = false
+        app.shell.orgTree.wizard.error = app.shell.message.clone()
+        wizard_field(mut app, .AgentToken)
+    }
+    ok
+}

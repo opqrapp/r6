@@ -7,6 +7,18 @@ priv fn wizard_tab(mut app: Editor, back: bool) -> bool needs { GlyphMeasure } {
     let stops = Vec.new<ControlStop>()
     let field = app.shell.field
     let current = ControlStop { op: field }
+    let w: view OrganizationWizard = app.shell.orgTree.wizard
+    if agent_wizard(w) && w.busy { return true }
+    if agent_wizard(w) && !w.lost {
+        if w.step == .AgentBasics {
+            stops.push(ControlStop { op: .AgentName })
+            stops.push(ControlStop { op: .AgentInstructions })
+        } else {
+            stops.push(ControlStop { op: .AgentHost })
+            stops.push(ControlStop { op: .AgentModel })
+            stops.push(ControlStop { op: .AgentToken })
+        }
+    }
     if field == .NewOrganization { stops.push(current) }
     if field == .InviteEmail || field == .InviteMessage {
         stops.push(ControlStop { op: .InviteEmail })
@@ -17,7 +29,9 @@ priv fn wizard_tab(mut app: Editor, back: bool) -> bool needs { GlyphMeasure } {
     }
     for p in frame.parts {
         if !p.enabled || p.op != .Wizard || p.a == .Wizard(.Add) ||
-           p.a == .Wizard(.Email) || p.a == .Wizard(.Message) { continue }
+           p.a == .Wizard(.Email) || p.a == .Wizard(.Message) ||
+           p.a == .Wizard(.AgentName) || p.a == .Wizard(.AgentInstructions) ||
+           p.a == .Wizard(.AgentHost) || p.a == .Wizard(.AgentModel) || p.a == .Wizard(.AgentKey) { continue }
         stops.push(stop_for(p))
     }
     for p in frame.parts {
@@ -49,6 +63,10 @@ priv fn wizard_tab(mut app: Editor, back: bool) -> bool needs { GlyphMeasure } {
 priv fn wizard_key(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     if e.op == .KeyStroke { return .Some(false) }
     if e.op == .Scroll {
+        if app.shell.field == .AgentInstructions {
+            scroll_agent_instructions(mut app, app.scroll - e.y)
+            return .Some(true)
+        }
         let rows = std.f64.clamp(std.f64.abs(e.y) / 16.0, 1.0, 30.0).to_u64()
         return .Some(wizard_move(mut app, e.y < 0.0, rows))
     }

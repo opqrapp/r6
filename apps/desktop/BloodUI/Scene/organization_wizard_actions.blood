@@ -79,6 +79,8 @@ priv fn open_wizard_review(mut app: Editor, index: u64) -> bool needs { Store } 
 
 priv fn cancel_wizard_review(mut app: Editor) {
     app.shell.orgTree.wizard.confirm = 0
+    app.shell.orgTree.wizard.reviewOffset = 0
+    app.shell.orgTree.wizard.reviewLines.clear()
     app.shell.orgTree.wizard.email = ""
     app.shell.orgTree.wizard.emailSelection = .None
     app.shell.orgTree.wizard.error = ""
@@ -131,8 +133,24 @@ priv fn wizard_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandA
     if app.shell.orgTree.wizard.busy {
         return op == .Wizard && a == .Wizard(.Stop) && b == .None && wizard_stop(mut app)
     }
+    if agent_wizard(app.shell.orgTree.wizard) { return agent_wizard_action(mut app, op, a, b) }
     let step = app.shell.orgTree.wizard.step
     let confirm = app.shell.orgTree.wizard.confirm != 0
+    if step == .Members && confirm {
+        let index = app.shell.orgTree.wizard.confirm
+        if op == .Wizard && b == .None && a == .Wizard(.ConfirmAdmin) {
+            if index > app.shell.orgTree.wizard.recipients.len() { return false }
+            app.shell.orgTree.wizard.recipients[index - 1].role = .Admin
+        } else if op != .Dismiss && !(op == .Wizard && b == .None && a == .Wizard(.CancelAdmin)) {
+            return false
+        }
+        app.shell.orgTree.wizard.confirm = 0
+        app.shell.orgTree.wizard.reviewOffset = 0
+        app.shell.orgTree.wizard.reviewLines.clear()
+        let field = app.shell.orgTree.wizard.adminReturn
+        wizard_field(mut app, field)
+        return true
+    }
     if op == .Dismiss {
         if confirm { cancel_wizard_review(mut app); return true }
         return wizard_close(mut app)
@@ -146,7 +164,7 @@ priv fn wizard_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandA
     }
     if op != .Wizard { return false }
     let .Wizard(action) = a else { return false }
-    let row = action == .Remove || action == .Retry
+    let row = action == .Remove || action == .Retry || action == .InviteMember || action == .InviteAdmin
     if row {
         if !(b is .Value(_)) { return false }
     } else if b != .None { return false }

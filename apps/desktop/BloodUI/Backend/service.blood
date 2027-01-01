@@ -58,7 +58,8 @@ priv fn backend_panel(mut b: Backend, document: u64, data: str)
     -> str needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults, ChannelStorage, DocumentImages, FindText }
     fails { Issue } {
     let .Ok(query) = try std.json.decode<PanelRequest>(data) else { fail invalid_entry() }
-    let wizard = query.panel == .Organizations && (query.command == .NewOrganization || query.command == .WizardInvite)
+    let wizard = query.panel == .Organizations && (query.command == .NewOrganization ||
+                 query.command == .WizardInvite || query.agentCreation.is_some())
     if b.auth.remote.changing || b.admin.worker != 0 || transfer_active(b) {
         let message = "진행 중인 요청을 먼저 완료해 주세요."
         if wizard { return std.json.encode(PanelState { wizardRejected: message.clone() }) }

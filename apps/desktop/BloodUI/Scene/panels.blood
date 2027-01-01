@@ -8,6 +8,8 @@ priv struct PanelState {
     @std.Json(omit_empty)
     organizationChanged: str = ""
     @std.Json(omit_empty)
+    agentCreated: str = ""
+    @std.Json(omit_empty)
     organizationError: str = ""
     @std.Json(omit_empty)
     wizardRejected: str = ""
@@ -30,6 +32,8 @@ priv struct PanelRequest {
     @std.Json(omit_empty)
     initialAccess: Vec<RegistrationGrant> = []
     sharingSpace: u64 = 0
+    @std.Json(omit_empty)
+    agentCreation: Option<AgentCreation> = .None
 }
 
 priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
@@ -225,8 +229,15 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
     }
     let document = app.shell.catalog.selected
     let initialAccess = if op == .CreateWorkspace { app.shell.workspace_form.grants.clone() } else { [] }
-    let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item,
-                                               text: text.clone(), ranges, initialAccess })
+    let input = PanelRequest { window: app.window, panel: side, command: op, target: item,
+                               text: text.clone(), ranges, initialAccess }
+    if side == .Organizations && op == .AgentToken && agent_wizard(app.shell.orgTree.wizard) {
+        let w: view OrganizationWizard = app.shell.orgTree.wizard
+        input.agentCreation = .Some(AgentCreation {
+            account: w.account.clone(), organization: w.organization.clone(), draft: w.agent.clone()
+        })
+    }
+    let query = std.json.encode(input)
     let (ok, data) = request(.Panel, document, .None, query)
     if !ok && side == .Publishing && op == .PublicationPeriod {
         app.shell.name_error = data
@@ -330,6 +341,7 @@ priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, t
     shell.field = op
     shell.target = target
     shell.prompt = title.clone()
+    if invitation_field(op) { start_invitation_prompt(mut shell, op, target, title) }
     if op == .ResendInvite || op == .RevokeInvite || op == .DeleteAgent {
         for row in shell.rows {
             if row.op != op || row.a != value_arg(target) { continue }

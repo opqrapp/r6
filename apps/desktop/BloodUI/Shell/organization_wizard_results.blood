@@ -1,13 +1,25 @@
 namespace outline
 
-priv fn wizard_scroll_buttons(mut f: ShellFrame, r: Box, first: u64, count: u64, total: u64, compact: bool) {
+priv fn wizard_scroll_buttons(mut f: ShellFrame, r: Box, first: u64, count: u64, total: u64, compact: bool, subject: str = "주소") {
     let y = r.y + (if compact { 4.0 } else { 12.0 })
     let x = r.x + r.w - 110.0
     caption(mut f, area(x - 100.0, y, 96.0, 26.0), "${first + 1}–${first + count} / $total", 11.0, SECONDARY, false, true)
     let up = Hit { rect: area(x, y, 26.0, 26.0), op: .Wizard, a: .Wizard(.Up) }
     let down = Hit { rect: area(x + 28.0, y, 26.0, 26.0), op: .Wizard, a: .Wizard(.Down) }
-    wizard_icon(mut f, up, "chevron.up", "이전 주소", first > 0)
-    wizard_icon(mut f, down, "chevron.down", "다음 주소", first < f.panel_limits[0])
+    wizard_icon(mut f, up, "chevron.up", "이전 $subject", first > 0)
+    wizard_icon(mut f, down, "chevron.down", "다음 $subject", first < f.panel_limits[0])
+}
+
+priv fn wizard_roles(mut f: ShellFrame, row: Box, item: WizardRecipient, index: u64, enabled: bool) {
+    let track = area(row.x + row.w - 143.0, row.y + 5.0, 110.0, 24.0)
+    fill_shell(mut f, track, BROWSE_LINE, 5.0)
+    let admin = item.role == .Admin
+    segment_track(mut f, track, 2, if admin { 1 } else { 0 }, index)
+    let cells = shell_cells(track, false, [.Fill, .Fill])
+    let memberHit = Hit { rect: cells[0], op: .Wizard, a: .Wizard(.InviteMember), b: value_arg(index) }
+    let adminHit = Hit { rect: cells[1], op: .Wizard, a: .Wizard(.InviteAdmin), b: value_arg(index) }
+    segment(mut f, cells[0], "멤버", memberHit, !admin, "${item.email} · 멤버", enabled)
+    segment(mut f, cells[1], "관리자", adminHit, admin, "${item.email} · 관리자", enabled)
 }
 
 priv fn wizard_rows(mut f: ShellFrame, w: OrganizationWizard, r: Box) {
@@ -25,8 +37,9 @@ priv fn wizard_rows(mut f: ShellFrame, w: OrganizationWizard, r: Box) {
         let row = area(list.x, list.y + (i - first).to_f64() * h, list.w, h)
         if members {
             symbol(mut f, area(row.x, row.y, 16.0, h), "person", 15.0, SECONDARY)
-            let text = area(row.x + 24.0, row.y, row.w - 56.0, h)
+            let text = area(row.x + 24.0, row.y, row.w - 173.0, h)
             caption(mut f, text, transfer_label(item.email, text.w, 12.0), 12.0, INK, false, false)
+            wizard_roles(mut f, row, item, i + 1, !w.busy)
             let remove = area(row.x + row.w - 26.0, row.y + 4.0, 26.0, 26.0)
             let hit = Hit { rect: remove, op: .Wizard, a: .Wizard(.Remove), b: value_arg(i + 1) }
             wizard_icon(mut f, hit, "xmark", "${item.email} 제거", !w.busy)
@@ -49,7 +62,7 @@ priv fn wizard_result_row(mut f: ShellFrame, w: OrganizationWizard, item: Wizard
         .Unknown => "등록 여부 확인 필요"
         .Missing => "초대 미등록"
         .Lost => "권한 변경 · 초대 중단"
-        .Joined => "이미 참여한 멤버"
+        .Joined => "이미 참여함"
     }
     let action = match state {
         .Waiting => "초대…"
@@ -60,8 +73,10 @@ priv fn wizard_result_row(mut f: ShellFrame, w: OrganizationWizard, item: Wizard
     }
     let retry = w.step == .Result && !w.busy && !w.lost && wizard_followup(state)
     let width = r.w - (if retry { 110.0 } else { 0.0 })
-    let address = area(r.x, r.y + 3.0, width, 21.0)
-    caption(mut f, address, transfer_label(item.email, width, 12.0), 12.0, INK, false, false)
+    let role = invite_role_label(item.role)
+    let address = area(r.x, r.y + 3.0, width - 54.0, 21.0)
+    caption(mut f, address, transfer_label(item.email, address.w, 12.0), 12.0, INK, false, false)
+    caption(mut f, area(r.x + width - 52.0, address.y, 52.0, 21.0), role, 11.0, SECONDARY, false, true)
     let color = match state {
         .Joined | .Sent => ACCENT
         .Waiting | .Sending | .Active => SECONDARY
@@ -69,32 +84,57 @@ priv fn wizard_result_row(mut f: ShellFrame, w: OrganizationWizard, item: Wizard
     }
     let detail = if item.error.is_empty() { status.clone() } else { "$status · ${item.error}" }
     caption(mut f, area(r.x, r.y + 23.0, width, 20.0), transfer_label(detail, width, 11.0), 11.0, color, false, false)
-    part(mut f, Hit { rect: area(r.x, r.y, width, r.h), op: .Idle }, "${item.email} · $detail", LIST_ITEM, false, false)
+    part(mut f, Hit { rect: area(r.x, r.y, width, r.h), op: .Idle }, "${item.email} · $role · $detail", LIST_ITEM, false, false)
     if retry {
         let rect = area(r.x + r.w - 104.0, r.y + 10.0, 104.0, 28.0)
         wizard_button(mut f, rect, action, .Retry, .Ghost, true, value_arg(index), "${item.email} · $action")
     }
 }
 
-priv fn wizard_review_frame(mut f: ShellFrame, s: Shell, item: WizardRecipient, x: f64, y: f64, footer: Box) {
+priv fn prepare_invite_address(mut w: OrganizationWizard, width: f64) needs { GlyphMeasure } {
+    if w.confirm == 0 || w.confirm > w.recipients.len() { return }
+    let item: view WizardRecipient = w.recipients[w.confirm - 1]
+    let email = if item.state == .Missing { w.email.clone() } else { item.email.clone() }
+    let room = std.f64.min(420.0, width - 16.0) - 44.0
+    w.reviewLines = panel_wrap(email, room, 12.0, caption_weight(.Figma, false), email.len())
+}
+
+priv fn wizard_review_frame(mut f: ShellFrame, s: Shell, item: WizardRecipient, r: Box, y: f64, footer: Box) {
     let w: view OrganizationWizard = s.orgTree.wizard
+    let x = r.x + 22.0
+    let assign = w.step == .Members
     let edit = item.state == .Missing && s.field == .InviteEmail
     let resend = item.state == .Failed
-    let question = if resend { "등록된 초대 메일을 다시 보낼까요?" }
-                   else if edit { "주소를 확인한 뒤 이 조직에 초대하세요." }
-                   else { "이 주소로 초대 메일을 보낼까요?" }
+    let role = if assign { "관리자" } else { invite_role_label(item.role) }
+    let question = if assign { "이 사람을 관리자로 초대할까요?" }
+                   else if resend { "$role 초대 메일을 다시 보낼까요?" }
+                   else if edit { "$role 초대 주소를 확인하세요." }
+                   else { "이 주소를 ${role}로 초대할까요?" }
     caption(mut f, area(x, y, 376.0, 22.0), question, 13.0, INK, true, false)
     if edit {
         wizard_input(mut f, s, area(x, y + 26.0, 376.0, 36.0), .InviteEmail, .Email, "이메일 주소", w.email)
+        wizard_error(mut f, x, y + 64.0, w.error)
     } else {
         let email = if item.state == .Missing { w.email.clone() } else { item.email.clone() }
-        caption(mut f, area(x, y + 26.0, 376.0, 36.0), transfer_label(email, 376.0, 13.0), 13.0, INK, false, false)
+        let first = std.num.min(w.reviewOffset, f.panel_limits[0])
+        let count = w.reviewLines.len() - f.panel_limits[0]
+        if f.panel_limits[0] > 0 {
+            wizard_scroll_buttons(mut f, r, first, count, w.reviewLines.len(), wizard_compact(w, r))
+        }
+        for i in first..first + count {
+            let line = area(x, y + 24.0 + (i - first).to_f64() * 18.0, 376.0, 18.0)
+            caption(mut f, line, w.reviewLines[i], 12.0, INK, false, false)
+        }
+        let impact = if assign || item.role == .Admin { "관리자는 모든 관리 공간에 접근하고 조직원 권한을 바꿀 수 있습니다." }
+                     else { "멤버는 조직과 공유한 공간에 접근할 수 있습니다." }
+        caption(mut f, area(x, y + 80.0, 376.0, 20.0), impact, 11.0, SECONDARY, false, false)
+        part(mut f, Hit { rect: area(x, y, 376.0, 100.0), op: .Idle }, "$question · $email · $impact", LIST_ITEM, false, false)
     }
-    wizard_error(mut f, x, y + 64.0, w.error)
     let enabled = !w.busy && !w.lost && (!edit || !s.query.trim().is_empty())
-    wizard_button(mut f, footer, "취소", .CancelRetry, .Secondary, !w.busy)
-    let label = if edit { "주소 확인" } else if resend { "메일 재전송" } else { "초대 보내기" }
-    wizard_button(mut f, area(x + 264.0, footer.y, 112.0, 30.0), label, if edit { .Review } else { .Confirm }, .Primary, enabled)
+    wizard_button(mut f, footer, "취소", if assign { .CancelAdmin } else { .CancelRetry }, .Secondary, !w.busy)
+    let label = if assign { "관리자로 지정" } else if edit { "주소 확인" } else if resend { "메일 재전송" } else { "초대 보내기" }
+    let action: WizardAction = if assign { WizardAction.ConfirmAdmin } else if edit { .Review } else { .Confirm }
+    wizard_button(mut f, area(x + 264.0, footer.y, 112.0, 30.0), label, action, .Primary, enabled)
 }
 
 priv fn wizard_results(mut f: ShellFrame, s: Shell, r: Box, footer: Box, compact: bool) {
@@ -106,7 +146,7 @@ priv fn wizard_results(mut f: ShellFrame, s: Shell, r: Box, footer: Box, compact
     let title = if uncertain { name.clone() } else { "$name · 조직 생성 완료" }
     caption(mut f, area(x, y, 376.0, 26.0), title, 16.0, INK, true, false)
     if w.confirm > 0 && w.confirm <= w.recipients.len() && !uncertain && !w.lost {
-        wizard_review_frame(mut f, s, w.recipients[w.confirm - 1], x, y + 32.0, footer)
+        wizard_review_frame(mut f, s, w.recipients[w.confirm - 1], r, y + 32.0, footer)
         return
     }
     let n = w.recipients.len()
@@ -120,7 +160,7 @@ priv fn wizard_results(mut f: ShellFrame, s: Shell, r: Box, footer: Box, compact
                   else if w.busy { "초대를 처리하고 있습니다. 이미 등록된 초대는 유지됩니다." }
                   else if waiting > 0 { "남은 초대를 중단했습니다. 이미 등록된 초대는 유지됩니다." }
                   else if n == 0 { "나중에 멤버를 초대할 수 있습니다." }
-                  else { "초대받은 사람이 수락하면 멤버가 됩니다." }
+                  else { "초대를 수락하면 지정한 권한으로 참여합니다." }
     caption(mut f, area(x, y + 27.0, 376.0, 20.0), summary, 11.0, if uncertain || w.lost { BROWSE_ALERT } else { SECONDARY }, false, false)
     if !w.error.is_empty() { wizard_error(mut f, x, y + 47.0, w.error) }
     else if !compact && !uncertain && !w.lost { wizard_admin(mut f, x, y + 53.0, "나") }

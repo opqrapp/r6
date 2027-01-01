@@ -1,0 +1,62 @@
+namespace outline
+
+// A sibling window can replace the directory while the wizard is open.
+// Resolve the same organization, discard the key and require fresh confirmation.
+priv fn agent_wizard_refreshed(mut app: Editor) {
+    let org = app.shell.orgTree.wizard.organization.clone()
+    let name = account_trim(app.shell.orgTree.wizard.agent.name)
+    let exists = for row in app.shell.organizations {
+        if row.organization is .Some(node) && node.id == org && node.kind == .Agent &&
+           row.directoryMenu is .Some(menu) && menu.title == name { break true }
+    } else { false }
+    for line in directory_lines(app.shell) {
+        let .Some(i) = line.add else { continue }
+        let row: view PanelRow = app.shell.organizations[i]
+        let .Some(node) = row.organization else { continue }
+        if node.kind != .NewAgent || node.id != org || row.op != .AddAgent { continue }
+        app.shell.orgTree.wizard.target = arg_value(row.a)
+        app.shell.orgTree.wizard.name = agent_organization_label(node)
+        app.shell.orgTree.wizard.error = if exists { "같은 이름이 있습니다. 닫고 목록을 확인하거나 이전으로 돌아가 이름을 바꾸세요." }
+                                        else { "조직 목록을 갱신했습니다. 대상을 확인하고 API 키를 다시 입력하세요." }
+        return
+    }
+    app.shell.orgTree.wizard.lost = true
+    wizard_field(mut app, .Idle)
+    app.shell.orgTree.wizard.error = "에이전트를 추가할 수 없습니다. 조직과 관리 권한을 확인하세요."
+}
+
+priv fn agent_wizard_result(mut app: Editor, reply: PanelState) -> bool needs { Store } {
+    let org = app.shell.orgTree.wizard.organization.clone()
+    if reply.organizationChanged == org && is_uuid(reply.agentCreated) {
+        app.shell.orgTree.wizard = OrganizationWizard {}
+        wizard_field(mut app, .Idle)
+        app.shell.orgTree.selected = org.clone()
+        app.shell.orgTree.reveal = org.clone()
+        app.shell.orgTree.revealAgent = reply.agentCreated.clone()
+        let _ = app.shell.orgTree.expanded.insert(org.clone())
+        let _ = app.shell.orgTree.expanded.insert("$org/agents")
+        offer_reread(mut app.shell)
+        let _ = panel_action(mut app, .Idle, 0, "")
+        return true
+    }
+    if !reply.wizardRejected.is_empty() || reply.organizationUncertain || reply.organizationError.is_empty() {
+        return wizard_refresh(mut app)
+    }
+    app.shell.orgTree.wizard.error = reply.organizationError.clone()
+    wizard_field(mut app, .AgentToken)
+    true
+}
+
+priv fn focus_created_agent(mut app: Editor, org: str, id: str) -> bool {
+    let lines = directory_lines(app.shell)
+    for i in 0..lines.len() {
+        let line: view DirectoryLine = lines[i]
+        if line.kind != .Subject { continue }
+        let .Some(node) = app.shell.organizations[line.index].organization else { continue }
+        if node.kind != .Agent || node.id != org || node.agentID != id { continue }
+        app.shell.dock_offsets[sidebar_tool(.Organizations)] = i
+        directory_focus(mut app, .OrganizationMore, line.root)
+        return true
+    }
+    false
+}

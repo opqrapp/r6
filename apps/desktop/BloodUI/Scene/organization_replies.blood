@@ -54,6 +54,8 @@ priv fn install_directory(mut app: Editor) {
     app.shell.orgTree.initialized = true
     if !mutating { return }
     app.shell.orgTree.reveal = ""
+    let agent = std.mem.take(mut app.shell.orgTree.revealAgent)
+    if !agent.is_empty() && focus_created_agent(mut app, target, agent) { return }
     let position = directory_position(app.shell, target)
     if position == .None { return }
     reveal_organization(mut app.shell, target)

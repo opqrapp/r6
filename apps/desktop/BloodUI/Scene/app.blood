@@ -227,6 +227,13 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     app.shell.sections.clear()
     for doc in app.docs { if doc.section { app.shell.sections.push(doc.id) } }
     prepare_space_projection(mut app.shell)
+    if app.shell.orgTree.wizard.step == .AgentConnection {
+        prepare_agent_address(mut app.shell.orgTree.wizard, app.width, app.height)
+    } else if app.shell.orgTree.wizard.step == .AgentBasics && app.shell.field != .AgentInstructions {
+        prepare_agent_instructions(mut app.shell.orgTree.wizard, app.width, app.height)
+    } else if app.shell.orgTree.wizard.confirm != 0 && app.shell.field == .Idle {
+        prepare_invite_address(mut app.shell.orgTree.wizard, app.width)
+    }
     let frame = shell_frame(app.shell, app.width, app.height)
     prepare_tab_titles(mut app.shell, frame)
     prepare_publication_path(mut app.shell, frame)
@@ -303,13 +310,17 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     app.scroll = app.docs[current].offset
     let standard = if app.shell.field == .Palette || editing_link(app.shell) { 15.0 } else { 13.0 }
     let size = if current != 0 { app.shell.font } else { navigation_size(app.shell.theme.style, standard) }
-    let width = if current == 0 { 1000000.0 } else { std.f64.max(bounds.w, 96.0) }
+    let instructions = current == 0 && app.shell.field == .AgentInstructions && agent_wizard(app.shell.orgTree.wizard)
+    let width = if instructions { bounds.w + 2.0 * EDITOR_INSET - 3.0 }
+                else if current == 0 { 1000000.0 } else { std.f64.max(bounds.w, 96.0) }
     layout_family(mut app.layout, if current == 0 { "" } else { app.shell.family.clone() })
     app.layout.inset = if current > 0 && app.shell.file { 36.0 } else { 6.0 }
     app.layout.resize = app.resizing.clone()
     let request = initial_layout(app)
     layout_region(mut app.layout, app.docs[current].input, width, size, app.docs[current].tokens, request)
-    if current == 0 {
+    if instructions {
+        resize_agent_instructions(mut app)
+    } else if current == 0 {
         let caret = caret_box(app.layout, active_end(current_selection(app.docs[0].input)))
         app.scroll = caret.y - (bounds.h - caret.h) * 0.5
     } else {

@@ -4,7 +4,7 @@ namespace outline
 // write can already exist on the server, even if no matching row is visible.
 priv fn wizard_create(mut app: Editor) -> bool needs { Store } {
     let w: view OrganizationWizard = app.shell.orgTree.wizard
-    if w.step != .Members || w.busy || !w.organization.is_empty() || app.panel_pending { return false }
+    if w.step != .Members || w.confirm != 0 || w.busy || !w.organization.is_empty() || app.panel_pending { return false }
     if !account_trim(w.email).is_empty() {
         app.shell.orgTree.wizard.error = "입력한 주소를 추가하거나 지워 주세요."
         wizard_field(mut app, .InviteEmail)
@@ -42,7 +42,7 @@ priv fn wizard_send(mut app: Editor, index: u64, op: WizardDeliveryOp) -> bool n
     let recipient = w.recipients[index].clone()
     let delivery = WizardDelivery {
         account: w.account.clone(), organization: w.organization.clone(), email: recipient.email.clone(),
-        message: w.message.clone(), id: recipient.id.clone(), op
+        message: w.message.clone(), role: recipient.role, id: recipient.id.clone(), op
     }
     app.shell.orgTree.wizard.active = index + 1
     app.shell.orgTree.wizard.busy = true
@@ -89,8 +89,9 @@ priv fn wizard_delivered(mut app: Editor, reply: PanelState) -> bool needs { Sto
     let total = app.shell.orgTree.wizard.recipients.len()
     if active == 0 || active > total { return false }
     let address = app.shell.orgTree.wizard.recipients[active - 1].email.clone()
-    let result = WizardRecipient { email: address.clone(), state: .Unknown, stop: true, error: "초대 결과를 확인할 수 없습니다." }
-    if reply.delivery is .Some(item) && item.email == address { result = item.clone() }
+    let role = app.shell.orgTree.wizard.recipients[active - 1].role
+    let result = WizardRecipient { role, email: address.clone(), state: .Unknown, stop: true, error: "초대 결과를 확인할 수 없습니다." }
+    if reply.delivery is .Some(item) && item.email == address && item.role == role { result = item.clone() }
     let more = app.shell.orgTree.wizard.batch && !app.shell.orgTree.wizard.stopping &&
                !result.stop && result.state != .Lost && active < total
     app.shell.orgTree.wizard.lost = result.state == .Lost
@@ -118,6 +119,7 @@ priv fn wizard_reply(mut app: Editor, ok: bool, data: str) -> bool needs { Store
         wizard_refreshed(mut app, move reply.rows)
         return true
     }
+    if agent_wizard(app.shell.orgTree.wizard) { return agent_wizard_result(mut app, reply) }
     if !reply.wizardRejected.is_empty() { return wizard_refresh(mut app) }
     if app.shell.orgTree.wizard.step == .Members { return wizard_created(mut app, reply) }
     wizard_delivered(mut app, reply)
