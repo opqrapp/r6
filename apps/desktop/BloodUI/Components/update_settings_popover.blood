@@ -57,9 +57,8 @@ priv fn update_settings_action(mut f: ShellFrame, session: UpdateSession, u: Upd
     }
     let button = control_plate(f.style, area(r.x + r.w - 110.0, r.y, 110.0, r.h))
     caption(mut f, Box { w: r.w - button.w - 4.0, ..r }, status, 12.0, INK, false, false)
-    paint_button(mut f, button, title, if u.cancel { .Secondary } else { .Primary }, false, enabled)
-    let name = update_action_label(op, title, u.version) ?? title
-    part(mut f, Hit { rect: button, op }, name, BUTTON, false, enabled)
+    let kind: ui.kit.ButtonKind = if u.cancel { .Secondary } else { .Primary }
+    draw_action_button(mut f, button, update_action_view(op, move title, u.version, kind, enabled))
 }
 
 priv fn update_settings_status(mut f: ShellFrame, session: UpdateSession, s: Shell, r: Box, compact: bool) {
@@ -87,9 +86,7 @@ priv fn update_settings_status(mut f: ShellFrame, session: UpdateSession, s: She
             let title = if session.prepared { "설치 취소" } else { "이 버전 건너뛰기" }
             let rect = area(x + w - 110.0, y, 110.0, 24.0)
             let enabled = session.decision || (session.can_check && !session.busy)
-            paint_button(mut f, rect, title, .Ghost, false, enabled)
-            let name = update_action_label(.SkipUpdate, title, session.version) ?? title
-            part(mut f, Hit { rect, op: .SkipUpdate }, name, BUTTON, false, enabled)
+            draw_action_button(mut f, rect, update_action_view(.SkipUpdate, move title, session.version, .Ghost, enabled))
         }
         y += 24.0
     }
@@ -152,8 +149,9 @@ priv fn update_settings_confirm(mut f: ShellFrame, s: Shell, session: UpdateSess
     dialog_button(mut f, Hit { rect: cancel, op: .Dismiss }, "취소", false)
     let submit = area(x + w - 80.0, cancel.y, 80.0, 28.0)
     let enabled = s.pending_server != .None && switch_target(session) == s.pending_server && s.query == "전환"
-    paint_button(mut f, submit, "서버 전환", .Primary, false, enabled)
-    part(mut f, Hit { rect: submit, op: .Submit }, "$target 서버로 전환", BUTTON, false, enabled)
+    draw_action_button(mut f, submit, .{
+        title: "서버 전환", label: "$target 서버로 전환", command: .{ op: .Submit }, kind: .Primary, enabled
+    })
 }
 
 priv fn draw_update_settings(mut f: ShellFrame, s: Shell, session: UpdateSession, r: Box) {

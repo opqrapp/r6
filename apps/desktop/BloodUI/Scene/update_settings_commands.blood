@@ -101,27 +101,56 @@ priv fn confirm_server_change(mut app: Editor) -> bool needs { Store } {
     request_server_restart(mut app, target)
 }
 
+@derive(Copy)
+priv enum UpdateSettingsMsg {
+    Command { op: CommandOp, target: CommandArg }
+    Refreshed(CommandArg)
+    Performed(bool)
+}
+
+@derive(Copy, Eq)
+priv enum UpdateSettingsEffect {
+    Finish(bool)
+    ConfirmServer
+    Refresh(CommandArg)
+    Perform(CommandOp)
+}
+
+priv fn update_settings_update(mut s: Shell, msg: UpdateSettingsMsg) -> UpdateSettingsEffect {
+    if msg is .Performed(ok) {
+        if !s.controls.active { focus_update_close(mut s) }
+        return .Finish(ok)
+    }
+    let .Some(session) = s.update_settings else { return .Finish(false) }
+    if msg is .Refreshed(target) {
+        if switch_target(session) != target { focus_update_close(mut s); return .Finish(true) }
+        s.name_error = ""
+        start_prompt(mut s, .SwitchServer, 0, "", "")
+        s.pending_server = target
+        s.controls.active = false
+        return .Finish(true)
+    }
+    let assert .Command { op, target } = msg
+    if s.field == .SwitchServer {
+        if op == .Dismiss { cancel_server_change(mut s, session); return .Finish(true) }
+        return if op == .Submit { .ConfirmServer } else { .Finish(false) }
+    }
+    if op == .Dismiss { close_update_settings(mut s); return .Finish(true) }
+    if op == .SwitchServer && target != .None && switch_target(session) == target { return .Refresh(target) }
+    if is_update_op(op) { .Perform(op) } else { .Finish(false) }
+}
+
 priv fn update_settings_command(mut app: Editor, op: CommandOp, a: CommandArg) -> bool needs { Store } {
-    let .Some(session) = app.shell.update_settings else { return false }
-    if app.shell.field == .SwitchServer {
-        if op == .Dismiss { cancel_server_change(mut app.shell, session); return true }
-        return op == .Submit && confirm_server_change(mut app)
-    }
-    if op == .Dismiss { close_update_settings(mut app.shell); return true }
-    if op == .SwitchServer && a != .None && switch_target(session) == a {
-        let _ = refresh_updates(mut app)
-        let .Some(live) = app.shell.update_settings else { return false }
-        if switch_target(live) != a { focus_update_close(mut app.shell); return true }
-        app.shell.name_error = ""
-        start_prompt(mut app.shell, op, 0, "", "")
-        app.shell.pending_server = a
-        app.shell.controls.active = false
-        return true
-    }
-    if is_update_op(op) {
-        let ok = perform_update(mut app, op)
-        if !app.shell.controls.active { focus_update_close(mut app.shell) }
-        return ok
-    }
-    false
+    let msg = UpdateSettingsMsg.Command { op, target: a }
+    deskui.dispatch_panel(mut app, msg,
+        |mut host, move event| update_settings_update(mut host.shell, event),
+        |mut host, move effect| match effect {
+            .Finish(ok) => .Finish(ok)
+            .ConfirmServer => .Finish(confirm_server_change(mut host))
+            .Refresh(target) => {
+                let _ = refresh_updates(mut host)
+                .Next(.Refreshed(target))
+            }
+            .Perform(action) => .Next(.Performed(perform_update(mut host, action)))
+        })
 }

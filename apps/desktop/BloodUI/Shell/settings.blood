@@ -2,23 +2,23 @@ namespace outline
 
 priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
     let rows = [PanelRow { title: "화면", op: .Setting, a: .DisplaySection }]
-    if !s.folded_settings.contains(30) {
+    if !s.folded_settings.contains(setting_section(.DisplaySection)) {
         rows.push(PanelRow { title: "야간 집필 테마", detail: "moon", op: .Setting, a: .ToggleWriting })
         rows.push(PanelRow { title: "편집기 이동 효과", detail: "square.motion", op: .Setting, a: .ToggleMotion })
         rows.push(PanelRow { title: "macOS 스크롤 막대", detail: "window.scrollbar", op: .Setting, a: .ToggleSystemScroll })
-        rows.push(PanelRow { title: "편집기 폰트", detail: "textformat.abc", op: .ChooseFont, a: .FontSettings })
+        rows.push(PanelRow { title: "편집기 폰트", detail: "textformat.abc", op: .ChooseFont, a: .FontSettings, b: .Settings })
     }
     if s.catalog.synced {
         rows.push(PanelRow { title: "워크스페이스", op: .Setting, a: .WorkspaceSection })
-        if !s.folded_settings.contains(31) {
+        if !s.folded_settings.contains(setting_section(.WorkspaceSection)) {
             rows.push(PanelRow { title: "동기화", detail: "arrows.sync", op: .Setting, a: .SyncMenu })
         }
     }
     rows.push(PanelRow { title: "앱", op: .Setting, a: .AppSection })
-    if !s.folded_settings.contains(32) {
+    if !s.folded_settings.contains(setting_section(.AppSection)) {
         rows.push(PanelRow { title: "키보드 단축키", detail: "keyboard", op: .Shortcuts })
-        rows.push(PanelRow { title: "입력 치환", detail: "text.replace", op: .Setting, a: .EditReplacements })
-        rows.push(PanelRow { title: "업데이트 및 서버", detail: "arrow.down.circle", op: .Updates })
+        rows.push(PanelRow { title: "입력 치환", detail: "text.replace", op: .Setting, a: .EditReplacements, b: .Settings })
+        rows.push(PanelRow { title: "업데이트 및 서버", detail: "arrow.down.circle", op: .Updates, b: .Settings })
     }
     rows
 }
@@ -43,7 +43,7 @@ priv fn setting_heading(mut f: ShellFrame, r: Box, row: PanelRow, open: bool) {
     let arrow = std.f64.max(10.0, x - 16.0)
     symbol(mut f, area(r.x + arrow - 5.0, r.y, 10.0, r.h), icon, 10.0, BROWSE_NOTE)
     caption(mut f, area(r.x + x, r.y, r.w - x - PANEL_TEXT_X, r.h), row.title, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_INK, true, false)
-    part(mut f, Hit { rect: r, op: row.op, a: row.a }, row.title, BUTTON, open, true)
+    part(mut f, panel_row_hit(row, r), row.title, BUTTON, open, true)
 }
 
 priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
@@ -70,39 +70,33 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
         symbol(mut f, area(r.x + r.w - trailing - 12.0, r.y, 12.0, r.h), "chevron.right", 10.0, BROWSE_META)
         caption(mut f, Box { w: control.w - 16.0, ..control }, row.title, navigation_size(f.style), BROWSE_INK, false, false)
     }
-    let detail = row.op == .Updates || row.a == .FontSettings || row.a == .EditReplacements
-    let hit = Hit { rect: r, op: row.op, a: row.a, b: if detail { .Settings } else { .None } }
+    let hit = panel_row_hit(row, r)
     part(mut f, hit, row.title, if state.is_some() { SWITCH } else { BUTTON }, state ?? false, true)
 }
 
 priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
     let rows = settings_rows(s)
     let height = navigation_height(f.style)
-    let count = std.num.min(rows.len(), std.f64.floor(r.h / height).to_u64())
-    f.panel_limits[6] = rows.len() - count
-    let start = std.num.min(dock_offset(s, 6), f.panel_limits[6])
-    let cells = shell_rows(r, count, height)
-    for i in start..start + count {
+    let window = deskui.panel_window(rows.len(), r.h, height, dock_offset(s, sidebar_tool(.Settings)))
+    draw_panel_rows(mut f, .Settings, r, window, rows.len(), |_| false, |mut frame, i, _, rect| {
         let row: view PanelRow = rows[i]
-        let rect = cells[i - start]
-        navigation_card(mut f, rect, row.op == .Updates && s.update_settings.is_some())
+        navigation_card(mut frame, rect, row.op == .Updates && s.update_settings.is_some())
         if row.op == .Setting && setting_heading_arg(row.a) {
-            if i != start {
+            if i != window.start {
                 let line = area(rect.x + PANEL_INSET, rect.y, rect.w - 2.0 * PANEL_INSET, 1.0)
-                fill_shell(mut f, line, if f.contrast { BORDER } else { BROWSE_LINE }, 0.0)
+                fill_shell(mut frame, line, if frame.contrast { BORDER } else { BROWSE_LINE }, 0.0)
             }
-            setting_heading(mut f, rect, row, !s.folded_settings.contains(setting_section(row.a)))
+            setting_heading(mut frame, rect, row, !s.folded_settings.contains(setting_section(row.a)))
         } else {
-            setting_item(mut f, s, rect, row)
+            setting_item(mut frame, s, rect, row)
         }
-    }
-    side_scrollbar(mut f, r, rows.len(), count, start, .Tool { tool: .Settings })
+    })
 }
 
 priv fn focus_settings(mut s: Shell) {
     s.dock_offsets[6] = 0
     s.controls.active = true
-    s.controls.stop = ControlStop { group: 16, op: .Setting, a: if s.folded_settings.contains(30) { .DisplaySection } else { .ToggleWriting } }
+    s.controls.stop = ControlStop { group: 16, op: .Setting, a: if s.folded_settings.contains(setting_section(.DisplaySection)) { .DisplaySection } else { .ToggleWriting } }
 }
 
 // An offscreen row is absent from the accessibility list. Scroll just far
@@ -137,4 +131,36 @@ priv fn step_settings(mut focus: FocusScope, parts: Vec<Part>, index: u64, back:
         }
     }
     true
+}
+
+@derive(Copy, Eq)
+priv enum SettingsEffect {
+    Done
+    TogglePin
+    Replacement { action: CommandArg, target: CommandArg }
+}
+
+priv fn settings_update(mut shell: Shell, key: CommandArg, target: CommandArg) -> SettingsEffect {
+    match key {
+        .DisplaySection | .WorkspaceSection | .AppSection => toggle_id(mut shell.folded_settings, setting_section(key))
+        .SystemTheme | .LightTheme | .DarkTheme => choose_theme(mut shell, theme_mode(key))
+        .ResetSize => shell.font = FONT_SIZE
+        .ToggleWriting => toggle_writing(mut shell)
+        .SmallerText => shell.font = std.f64.max(12.0, shell.font - 1.0)
+        .LargerText => shell.font = std.f64.min(24.0, shell.font + 1.0)
+        .ToggleMotion => shell.motion = !shell.motion
+        .ToggleSystemScroll => shell.system_scroll = !shell.system_scroll
+        .SwapSidebar => shell.left = !shell.left
+        .ToggleSpacePin => return .TogglePin
+        _ => return .Replacement { action: key, target }
+    }
+    .Done
+}
+
+priv fn send_setting(mut shell: Shell, key: CommandArg, argument: CommandArg) -> bool {
+    match settings_update(mut shell, key, argument) {
+        .Done => true
+        .TogglePin => toggle_pin(mut shell)
+        .Replacement { action, target } => replacement_setting(mut shell, action, target)
+    }
 }

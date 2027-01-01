@@ -49,6 +49,28 @@ priv fn command_header(mut f: ShellFrame, r: Box, value: str) {
     part(mut f, Hit { rect: cancel, op: .Dismiss, b: .CloseOverlay }, "명령 팔레트 닫기", BUTTON, false, true)
 }
 
+priv struct CommandRowView {
+    submit: PanelCommand
+    active: bool
+    category: str
+    label: str
+    shortcut: Option<PanelCommand> = .None
+}
+
+priv fn command_row_view(s: Shell, row: PanelRow, index: u64) -> CommandRowView {
+    let tab = s.sidebar == 13
+    let key: Option<u64> = if tab { .None } else { command_binding(s, row) }
+    let category = if tab { row.detail.clone() } else { palette_category(s, row) }
+    CommandRowView {
+        submit: .{ op: .Submit, a: value_arg(index + 1) }, active: index == s.cursor
+        label: if tab { category.clone() } else if key is .Some(i) { s.key_items[i].label.clone() } else { "" }
+        category
+        shortcut: if s.sidebar == 11 && key is .Some(i) && !s.key_items[i].fixed {
+            .Some(.{ op: .Shortcuts, a: value_arg(i + 1), b: value_arg(index) })
+        } else { .None }
+    }
+}
+
 priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
     let palette = s.sidebar == 11
     let rows = shell_choices(s)
@@ -62,9 +84,9 @@ priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
     }
     let body = sections[3]
     let step = if palette { 32.0 } else { 26.0 }
-    let visible = std.f64.floor(body.h / step).to_u64()
-    let count = std.num.min(rows.len(), visible)
-    let start = std.num.min(s.offset, rows.len() - count)
+    let window = deskui.panel_window(rows.len(), body.h, step, s.offset)
+    let count = window.count
+    let start = window.start
     if count == 0 {
         let label = if palette { "일치하는 명령이 없습니다." } else { "열린 탭이 없습니다." }
         caption(mut f, Box { h: step, ..body }, label, f.style.font_size().to_f64(), SECONDARY, false, true)
@@ -73,20 +95,18 @@ priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
     for i in start..start + count {
         let row: view PanelRow = rows[i]
         let box = cells[i - start]
-        let active = i == s.cursor
+        let item = command_row_view(s, row, i)
+        let active = item.active
         let hover = over_control(f, box)
         let selected = active || hover
         let state = contact(f, box)
         let face = deskui.selection_face(f.style, active && state != .Pressed, state)
         draw_face(mut f, control_plate(f.style, inset_box(box, 1.0)), face)
         let note = if f.style == .Figma && selected { BROWSE_SELECTED_NOTE } else { SECONDARY }
-        part(mut f, Hit { rect: box, op: .Submit, a: value_arg(i + 1) }, row.title, BUTTON, active, true)
+        part(mut f, panel_hit(box, item.submit), row.title, BUTTON, active, true)
         let tab = s.sidebar == 13
-        let category = if tab { row.detail.clone() } else { palette_category(s, row) }
-        let key = command_binding(s, row)
-        let shortcut = if key is .Some(j) { s.key_items[j].label.clone() } else { "" }
         let reserve: f32 = if tab { 8.0 } else { 38.0 }
-        let label = if tab { category.clone() } else { shortcut.clone() }
+        let label = move item.label
         let key_size = command_key_size(f.style)
         let estimate = units(label).to_f64() * key_size
         let key_w = if tab { std.f64.min(115.0, estimate) }
@@ -101,14 +121,14 @@ priv fn command_list(mut f: ShellFrame, s: Shell, r: Box) {
         let weight = if f.style != .Figma && palette && active { 14 } else { caption_weight(f.style, false) }
         caption_face(mut f, title, row.title, f.style.font_size().to_f64(), INK, weight, false)
         if palette {
-            caption(mut f, area(box.x + 20.0 + w, box.y + 1.0, room - w - 8.0, step), category, 11.0, note, false, false)
+            caption(mut f, area(box.x + 20.0 + w, box.y + 1.0, room - w - 8.0, step), item.category, 11.0, note, false, false)
         }
         caption(mut f, columns[3], label, key_size, note, false, tab)
-        if palette && selected && key is .Some(j) && !s.key_items[j].fixed {
+        if selected && item.shortcut is .Some(command) {
             let gear = area(columns[4].x + 6.0, box.y + 2.0, 28.0, 28.0)
             selection_surface(mut f, gear, false)
             symbol(mut f, gear, "gearshape", 15.0, note)
-            part(mut f, Hit { rect: gear, op: .Shortcuts, a: value_arg(j + 1), b: value_arg(i) }, "${row.title} 단축키 설정", BUTTON, false, true, .IconOnly)
+            part(mut f, panel_hit(gear, command), "${row.title} 단축키 설정", BUTTON, false, true, .IconOnly)
         }
     }
     side_scrollbar(mut f, body, rows.len(), count, start, panel_scrollbar(s.sidebar))

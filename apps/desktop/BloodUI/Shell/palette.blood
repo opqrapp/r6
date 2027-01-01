@@ -230,14 +230,31 @@ priv fn shell_choices(s: Shell) -> Vec<PanelRow> {
     rows
 }
 
+@derive(Copy, Eq)
+priv enum ChoiceMsg { Previous, Next }
+
+priv fn step_choice(mut shell: Shell, msg: ChoiceMsg) -> bool {
+    let count = if shell.sidebar == 3 { side_count(shell) } else { shell_choices(shell).len() }
+    if count == 0 { return false }
+    let bounded = overlay_mode(shell)
+    let cursor = std.num.min(shell.cursor, count - 1)
+    shell.cursor = match msg {
+        .Previous => if cursor > 0 { cursor - 1 } else if bounded { 0 } else { count - 1 }
+        .Next => if cursor < count - 1 { cursor + 1 } else if bounded { count - 1 } else { 0 }
+    }
+    if bounded { reveal_command(mut shell, 9) } else { shell.offset = 0 }
+    true
+}
+
+priv fn selected_choice(choices: Vec<PanelRow>, cursor: u64) -> Option<Hit> {
+    if choices.is_empty() { return .None }
+    let i = std.num.min(cursor, choices.len() - 1)
+    .Some(panel_row_hit(choices[i], area(0.0, 0.0, 0.0, 0.0)))
+}
+
 priv fn shell_submit(shell: Shell) -> Option<Hit> {
     if shell.sidebar == 3 && !shell.find.rows.is_empty() {
-        let i = std.num.min(shell.cursor, shell.find.rows.len() - 1)
-        let row: view PanelRow = shell.find.rows[i]
-        return .Some(Hit { rect: area(0.0, 0.0, 0.0, 0.0), op: row.op, a: row.a, b: row.b })
+        return selected_choice(shell.find.rows, shell.cursor)
     }
-    let choices = shell_choices(shell)
-    if choices.is_empty() { return .None }
-    let i = std.num.min(shell.cursor, choices.len() - 1)
-    .Some(Hit { rect: area(0.0, 0.0, 0.0, 0.0), op: choices[i].op, a: choices[i].a, b: choices[i].b })
+    selected_choice(shell_choices(shell), shell.cursor)
 }

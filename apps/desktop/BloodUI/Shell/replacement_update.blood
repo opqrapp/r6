@@ -1,0 +1,119 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum RulePart { Idle, Input, Output, NewInput, NewOutput }
+
+priv enum RuleMsg {
+    Open { from_settings: bool }
+    Toggle
+    Reset
+    Save
+    Add
+    Delete(u64)
+    ToggleRule(u64)
+    EditInput(u64)
+    EditOutput(u64)
+    Submit(str)
+}
+
+priv enum RuleEffect {
+    Ignore
+    Done
+    Error(str)
+    Open { from_settings: bool }
+    ToggleSaved
+    Save
+    Edit { index: u64, part: RulePart }
+    Next(str)
+    Dismiss
+}
+
+priv fn preset_input(rules: Replacements, index: u64) -> bool {
+    let presets = default_replacements()
+    index < presets.rules.len() && index < rules.rules.len() && presets.rules[index].from == rules.rules[index].from
+}
+
+priv fn replace_rules(mut draft: Replacements, move value: Replacements, move success: RuleEffect) -> RuleEffect {
+    if !valid_replacements(value) {
+        return .Error("입력은 2~16글자, 결과는 한 글자입니다. 공백이나 다른 규칙과의 중복을 확인하세요.")
+    }
+    draft = move value
+    success
+}
+
+priv fn replacement_update(mut draft: Replacements, open: bool, field: CommandOp, target: u64,
+                           part: RulePart, source: str, move msg: RuleMsg) -> RuleEffect {
+    let n = draft.rules.len()
+    if msg is .Open { from_settings } { return .Open { from_settings } }
+    if !open { return if msg is .Toggle { .ToggleSaved } else { .Ignore } }
+    match msg {
+        .Open { .. } => .Ignore
+        .Toggle => { draft.enabled = !draft.enabled; .Done }
+        .Save => if field == .Idle && valid_replacements(draft) { .Save } else { .Ignore }
+        .Reset => {
+            let reset = default_replacements()
+            reset.enabled = draft.enabled
+            replace_rules(mut draft, move reset, .Done)
+        }
+        .Delete(i) => {
+            if i > n || preset_input(draft, i) { return .Ignore }
+            if field == .EditReplacement && target != i { return .Ignore }
+            if i == n && field != .EditReplacement { return .Ignore }
+            if i < n {
+                let _ = draft.rules.try_remove(i)
+                assert draft.rules.len() == n - 1
+            }
+            if field == .EditReplacement { .Dismiss } else { .Done }
+        }
+        .ToggleRule(i) => {
+            if i >= n { return .Ignore }
+            let next = draft.clone()
+            next.rules[i].enabled = !next.rules[i].enabled
+            replace_rules(mut draft, move next, .Done)
+        }
+        .EditInput(i) => {
+            if i >= n || preset_input(draft, i) { return .Ignore }
+            .Edit { index: i, part: .Input }
+        }
+        .EditOutput(i) => {
+            if i >= n { return .Ignore }
+            .Edit { index: i, part: .Output }
+        }
+        .Add => {
+            if n >= 64 { return .Error("입력 치환 규칙은 64개까지 만들 수 있습니다.") }
+            .Edit { index: n, part: .NewInput }
+        }
+        .Submit(text) => {
+            if field != .EditReplacement { return .Ignore }
+            submit_rule(mut draft, target, part, source, move text)
+        }
+    }
+}
+
+// Validate both halves before adding a new row to the draft.
+priv fn submit_rule(mut draft: Replacements, i: u64, part: RulePart, source: str, move text: str) -> RuleEffect {
+    let next = draft.clone()
+    let n = next.rules.len()
+    match part {
+        .Idle => { return .Ignore }
+        .NewInput => {
+            if i != n { return .Ignore }
+            next.rules.push(ReplacementRule { from: text.clone(), to: "→" })
+            if !valid_replacements(next) { return .Error("입력이 짧거나 다른 규칙과 겹칩니다.") }
+            return .Next(text)
+        }
+        .NewOutput => {
+            if i != n || source.is_empty() { return .Ignore }
+            next.rules.push(ReplacementRule { from: source.clone(), to: text })
+        }
+        .Input => {
+            if i >= n || preset_input(next, i) { return .Ignore }
+            next.rules[i].from = move text
+        }
+        .Output => {
+            if i >= n { return .Ignore }
+            next.rules[i].to = move text
+        }
+    }
+    replace_rules(mut draft, move next, .Dismiss)
+}

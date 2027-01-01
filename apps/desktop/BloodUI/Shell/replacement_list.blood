@@ -1,112 +1,5 @@
 namespace outline
 
-priv fn replace_rules(mut s: Shell, move value: Replacements) -> bool {
-    if !valid_replacements(value) {
-        s.message = "입력은 2~16글자, 결과는 한 글자입니다. 공백이나 다른 규칙과의 중복을 확인하세요."
-        return false
-    }
-    s.rule_draft = move value
-    s.message = ""
-    true
-}
-
-priv fn preset_input(rules: Replacements, index: u64) -> bool {
-    let presets = default_replacements()
-    index < presets.rules.len() && index < rules.rules.len() && presets.rules[index].from == rules.rules[index].from
-}
-
-// A new pair reaches the saved settings only after both strings validate.
-priv fn replacement_setting(mut s: Shell, op: CommandArg, target: CommandArg) -> bool {
-    if op == .ToggleReplacements {
-        if s.sidebar == 15 { s.rule_draft.enabled = !s.rule_draft.enabled }
-        else { s.replacements.enabled = !s.replacements.enabled }
-        return true
-    }
-    if op == .EditReplacements {
-        blur_field(mut s)
-        if !overlay_mode(s) { s.previous = s.sidebar }
-        s.rule_draft = s.replacements.clone()
-        s.message = ""
-        s.from_settings_row = target == .Settings
-        s.sidebar = 15
-        s.offset = 0
-        return true
-    }
-    if s.sidebar != 15 { return false }
-    let index = arg_value(target)
-    let n = s.rule_draft.rules.len()
-    if op == .SaveRules {
-        if s.field != .Idle || !valid_replacements(s.rule_draft) { return false }
-        s.replacements = s.rule_draft.clone()
-        leave_modal(mut s)
-        s.message = "입력 치환 규칙을 저장했습니다."
-        return true
-    }
-    if op == .ResetRules {
-        let reset = default_replacements()
-        reset.enabled = s.rule_draft.enabled
-        return replace_rules(mut s, move reset)
-    }
-    if op == .DeleteRule {
-        if preset_input(s.rule_draft, index) || index > n { return false }
-        if s.field == .EditReplacement && s.target != index { return false }
-        if index == n && s.field != .EditReplacement { return false }
-        if s.field == .EditReplacement { dismiss_field(mut s) }
-        if index < n { let _ = s.rule_draft.rules.try_remove(index) }
-        s.message = ""
-        return true
-    }
-    if op == .EditRuleInput && preset_input(s.rule_draft, index) { return false }
-    if op == .AddRule && n >= 64 { s.message = "입력 치환 규칙은 64개까지 만들 수 있습니다."; return false }
-    if op != .AddRule && index >= n { return false }
-    if op == .ToggleRule {
-        let next = s.rule_draft.clone()
-        next.rules[index].enabled = !next.rules[index].enabled
-        return replace_rules(mut s, move next)
-    }
-    if op != .EditRuleInput && op != .EditRuleOutput && op != .AddRule { return false }
-    blur_field(mut s)
-    s.message = ""
-    s.field = .EditReplacement
-    s.target = if op == .AddRule { n } else { index }
-    s.rule_part = if op == .EditRuleInput { 11 } else if op == .EditRuleOutput { 12 } else { 13 }
-    s.rule_source = ""
-    if op == .EditRuleInput { s.query = s.rule_draft.rules[index].from.clone() }
-    if op == .EditRuleOutput { s.query = s.rule_draft.rules[index].to.clone() }
-    s.prompt = if op == .EditRuleOutput { "치환할 결과 한 글자" } else { "치환할 입력 · 공백 없이 2~16글자" }
-    true
-}
-
-priv fn submit_replacement(mut shell: Shell, text: str) -> bool {
-    if shell.field != .EditReplacement || shell.sidebar != 15 { return false }
-    let i = shell.target
-    let next = shell.rule_draft.clone()
-    if shell.rule_part == 13 {
-        if i != next.rules.len() { return false }
-        next.rules.push(ReplacementRule { from: text.clone(), to: "→" })
-        if !valid_replacements(next) {
-            shell.message = "입력이 짧거나 다른 규칙과 겹칩니다."
-            return false
-        }
-        shell.rule_source = text.clone()
-        shell.rule_part = 14
-        shell.query = ""
-        shell.prompt = "‘$text’ 대신 입력할 한 글자"
-        return true
-    }
-    if shell.rule_part == 14 {
-        if i != next.rules.len() || shell.rule_source.is_empty() { return false }
-        next.rules.push(ReplacementRule { from: shell.rule_source.clone(), to: text.clone() })
-    } else if i < next.rules.len() && shell.rule_part == 11 && !preset_input(next, i) {
-        next.rules[i].from = text.clone()
-    } else if i < next.rules.len() && shell.rule_part == 12 {
-        next.rules[i].to = text.clone()
-    } else { return false }
-    if !replace_rules(mut shell, move next) { return false }
-    dismiss_field(mut shell)
-    true
-}
-
 priv fn rule_check(mut f: ShellFrame, r: Box, label: str, selected: bool, op: CommandArg, index: u64) {
     let inset = if f.style == .Figma && op == .ToggleRule { (r.w - 16.0) * 0.5 } else { 0.0 }
     setting_check(mut f, Box { x: r.x + inset, w: 16.0, ..r }, "", selected, false)
@@ -125,7 +18,24 @@ priv fn rule_box(mut f: ShellFrame, r: Box, value: str, op: CommandArg, i: u64, 
     part(mut f, Hit { rect: r, op: .Setting, a: op, b: value_arg(i) }, label, BUTTON, false, editable)
 }
 
-priv fn draft_source(s: Shell) -> str { s.rule_source.clone() }
+priv struct RuleRowView {
+    source: str
+    output: str
+    editable: bool
+    editing: RulePart
+    enabled: Option<bool>
+}
+
+priv fn rule_row_view(s: Shell, i: u64) -> RuleRowView {
+    let draft = i == s.rule_draft.rules.len()
+    RuleRowView {
+        source: if draft { s.rule_source.clone() } else { s.rule_draft.rules[i].from.clone() }
+        output: if draft { "" } else { s.rule_draft.rules[i].to.clone() }
+        editable: !preset_input(s.rule_draft, i)
+        editing: if s.field == .EditReplacement && s.target == i { s.rule_part } else { .Idle }
+        enabled: if draft { .None } else { .Some(s.rule_draft.rules[i].enabled) }
+    }
+}
 
 priv fn rule_action(mut f: ShellFrame, hit: Hit, label: str) {
     if f.style != .Figma { dialog_button(mut f, hit, label, true); return }
@@ -158,36 +68,29 @@ priv fn replacement_list(mut f: ShellFrame, s: Shell, r: Box) {
     caption(mut f, area(x + 12.0, y + 68.0, 122.0, 20.0), "입력", size, INK, true, false)
     caption(mut f, area(x + 186.0, y + 68.0, 68.0, 20.0), "결과", size, INK, true, false)
     caption(mut f, area(x + 271.0, y + 68.0, 63.0, 20.0), "사용", size, INK, true, false)
-    let n = s.rule_draft.rules.len()
     let total = replacement_row_count(s)
     let body = area(r.x, y + 92.0, r.w, r.h - 224.0)
-    let count = std.num.min(total, std.f64.floor(body.h / 32.0).to_u64())
-    let start = std.num.min(s.offset, total - count)
-    if s.field == .EditReplacement {
-        if s.target < start { start = s.target }
-        if s.target >= start + count { start = s.target + 1 - count }
-    }
-    let cells = shell_rows(body, count, 32.0)
-    for i in start..start + count {
-        let line = cells[i - start].y
-        let edit = s.field == .EditReplacement && s.target == i
-        let from = if i == n { draft_source(s) } else { s.rule_draft.rules[i].from.clone() }
-        let to = if i == n { "" } else { s.rule_draft.rules[i].to.clone() }
-        let first = s.rule_part == 11 || s.rule_part == 13
-        let editable = !preset_input(s.rule_draft, i)
-        rule_box(mut f, area(x + 3.0, line, 166.0, 26.0), from, .EditRuleInput, i, edit && first, editable)
-        rule_box(mut f, area(x + 177.0, line, 74.0, 26.0), to, .EditRuleOutput, i, edit && !first, true)
-        if editable {
+    let reveal: Option<u64> = if s.field == .EditReplacement { .Some(s.target) } else { .None }
+    let window = deskui.panel_window(total, body.h, 32.0, s.offset, reveal)
+    let cells = shell_rows(body, window.count, window.height)
+    for i in window.start..window.start + window.count {
+        let line = cells[i - window.start].y
+        let row = rule_row_view(s, i)
+        let source = row.editing == .Input || row.editing == .NewInput
+        let output = row.editing == .Output || row.editing == .NewOutput
+        rule_box(mut f, area(x + 3.0, line, 166.0, 26.0), row.source, .EditRuleInput, i, source, row.editable)
+        rule_box(mut f, area(x + 177.0, line, 74.0, 26.0), row.output, .EditRuleOutput, i, output, true)
+        if row.editable {
             let remove = area(x + 306.0, line, 28.0, 26.0)
             selection_surface(mut f, remove, false)
             symbol(mut f, remove, "trash", 14.0, SECONDARY)
             part(mut f, Hit { rect: remove, op: .Setting, a: .DeleteRule, b: value_arg(i) }, "규칙 ${i + 1} 삭제", BUTTON, false, true, .IconOnly)
         }
-        if i < n {
-            rule_check(mut f, area(x + 272.0, line, 22.0, 26.0), "$from 사용", s.rule_draft.rules[i].enabled, .ToggleRule, i)
+        if row.enabled is .Some(enabled) {
+            rule_check(mut f, area(x + 272.0, line, 22.0, 26.0), "${row.source} 사용", enabled, .ToggleRule, i)
         }
     }
-    side_scrollbar(mut f, body, total, count, start, panel_scrollbar(s.sidebar))
+    side_scrollbar(mut f, body, total, window.count, window.start, panel_scrollbar(s.sidebar))
     let bottom = r.y + r.h - 44.0
     rule_action(mut f, Hit { rect: area(x - 5.0, bottom, 88.0, 30.0), op: .Setting, a: .AddRule }, "규칙 추가")
     rule_action(mut f, Hit { rect: area(x + 83.0, bottom, 118.0, 30.0), op: .Setting, a: .ResetRules }, "기본 규칙 복원")

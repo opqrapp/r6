@@ -55,6 +55,19 @@ priv fn update_action_label(op: CommandOp, title: str, version: UpdateVersion) -
     .Some("$title, ${update_version_label(version)}")
 }
 
+priv fn update_action_view(op: CommandOp, move title: str, version: UpdateVersion,
+                           kind: ui.kit.ButtonKind, enabled: bool) -> ActionButton {
+    let label = update_action_label(op, title, version) ?? ""
+    .{ command: .{ op }, title: move title, label, kind, enabled }
+}
+
+priv fn update_popover_action(u: UpdateIndicator) -> Option<ActionButton> {
+    let op = if u.cancel { CommandOp.CancelDownload } else { u.action }
+    if op == .Idle { return .None }
+    let title = if u.cancel { "다운로드 취소" } else { u.title.clone() }
+    .Some(update_action_view(op, move title, u.version, if u.cancel { .Secondary } else { .Primary }, true))
+}
+
 priv fn draw_update_popover(mut f: ShellFrame, u: UpdateIndicator, r: Box) {
     let title = match u.phase {
         .Available => "새 버전이 있습니다"
@@ -77,15 +90,10 @@ priv fn draw_update_popover(mut f: ShellFrame, u: UpdateIndicator, r: Box) {
             y += 19.0
         }
     }
-    let action = if u.cancel { CommandOp.CancelDownload } else { u.action }
-    let right = x + w
-    let y = r.y + r.h - 44.0
-    let close = area(right - (if action == .Idle { 64.0 } else { 206.0 }), y, 64.0, 30.0)
-    dialog_button(mut f, Hit { rect: close, op: .Dismiss, b: .CloseOverlay }, "닫기", true)
-    if action == .Idle { return }
-    let button = area(right - 134.0, y, 134.0, 30.0)
-    let label = if u.cancel { "다운로드 취소" } else { u.title.clone() }
-    paint_button(mut f, button, label, if u.cancel { .Secondary } else { .Primary }, false, true)
-    let name = update_action_label(action, label, u.version) ?? label
-    part(mut f, Hit { rect: button, op: action }, name, BUTTON, false, true)
+    let slots: Vec<ActionSlot> = [
+        .{ width: 64.0, button: .{ title: "닫기", command: .{ op: .Dismiss, b: .CloseOverlay } } }
+    ]
+    if update_popover_action(u) is .Some(button) { slots.push(.{ width: 134.0, button: move button }) }
+    let width = action_strip_width(slots, 8.0)
+    draw_action_strip(mut f, slots, area(x + w - width, r.y + r.h - 44.0, width, 30.0), 8.0)
 }

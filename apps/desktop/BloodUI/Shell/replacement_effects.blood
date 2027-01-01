@@ -1,0 +1,75 @@
+namespace outline
+
+priv fn replacement_setting(mut s: Shell, op: CommandArg, target: CommandArg) -> bool {
+    if op == .EditReplacements {
+        if target != .None && target != .Settings { return false }
+        return send_rule(mut s, .Open { from_settings: target == .Settings })
+    }
+    if target != .None && !(target is .Value(_)) { return false }
+    let i = arg_value(target)
+    let msg: RuleMsg = match op {
+        .ToggleReplacements => .Toggle
+        .SaveRules => .Save
+        .ResetRules => .Reset
+        .DeleteRule => .Delete(i)
+        .ToggleRule => .ToggleRule(i)
+        .EditRuleInput => .EditInput(i)
+        .EditRuleOutput => .EditOutput(i)
+        .AddRule => .Add
+        _ => { return false }
+    }
+    send_rule(mut s, move msg)
+}
+
+priv fn submit_replacement(mut s: Shell, text: str) -> bool {
+    send_rule(mut s, .Submit(text.clone()))
+}
+
+priv fn send_rule(mut s: Shell, move msg: RuleMsg) -> bool {
+    deskui.dispatch_panel<Shell, RuleMsg, RuleEffect>(mut s, move msg,
+        |mut host, move event| replacement_update(mut host.rule_draft, host.sidebar == 15,
+            host.field, host.target, host.rule_part, host.rule_source, move event),
+        |mut host, move effect| .Finish(run_rule_effect(mut host, move effect)))
+}
+
+priv fn run_rule_effect(mut s: Shell, move effect: RuleEffect) -> bool {
+    match effect {
+        .Ignore => { return false }
+        .Error(message) => { s.message = move message; return false }
+        .Done => s.message = ""
+        .Dismiss => { dismiss_field(mut s); s.message = "" }
+        .ToggleSaved => s.replacements.enabled = !s.replacements.enabled
+        .Save => {
+            s.replacements = s.rule_draft.clone()
+            leave_modal(mut s)
+            s.message = "입력 치환 규칙을 저장했습니다."
+        }
+        .Open { from_settings } => {
+            blur_field(mut s)
+            if !overlay_mode(s) { s.previous = s.sidebar }
+            s.rule_draft = s.replacements.clone()
+            s.message = ""
+            s.from_settings_row = from_settings
+            s.sidebar = 15
+            s.offset = 0
+        }
+        .Edit { index, part } => {
+            blur_field(mut s)
+            s.message = ""
+            s.field = .EditReplacement
+            s.target = index
+            s.rule_part = part
+            s.rule_source = ""
+            if part == .Input { s.query = s.rule_draft.rules[index].from.clone() }
+            if part == .Output { s.query = s.rule_draft.rules[index].to.clone() }
+            s.prompt = if part == .Output { "치환할 결과 한 글자" } else { "치환할 입력 · 공백 없이 2~16글자" }
+        }
+        .Next(text) => {
+            s.rule_part = .NewOutput
+            s.query = ""
+            s.prompt = "‘$text’ 대신 입력할 한 글자"
+            s.rule_source = move text
+        }
+    }
+    true
+}

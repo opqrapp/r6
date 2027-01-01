@@ -77,3 +77,20 @@ test "UI3 replacement sources stay literal and only Save is a primary action" {
     let hit = for h in f.hits { if h.a == .SaveRules { break h.rect.h == 30.0 } } else { false }
     assert hit
 }
+
+test "settings route replacement actions to a validated draft and preserve saved rules" {
+    let s = shell_fixture()
+    let saved = s.replacements.clone()
+    assert send_setting(mut s, .EditReplacements, .Settings)
+    assert s.from_settings_row && !send_setting(mut s, .DeleteRule, .Settings)
+    assert send_rule(mut s, .Add)
+    let i = s.target
+    assert rule_row_view(s, i).editing == .NewInput
+    assert submit_replacement(mut s, "::")
+    let row = rule_row_view(s, i)
+    assert row.editing == .NewOutput && row.source == "::" && row.enabled.is_none()
+    assert !send_rule(mut s, .Save) && !submit_replacement(mut s, "두글자")
+    assert s.rule_draft == saved && s.replacements == saved
+    assert send_rule(mut s, .Delete(i)) && s.rule_part == .Idle
+    assert s.rule_draft == saved && s.replacements == saved
+}

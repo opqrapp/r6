@@ -36,7 +36,7 @@ priv fn dismiss_field(mut shell: Shell) {
     if creating { shell.workspace_form = WorkspaceForm {}; shell.controls.active = false }
     shell.field = .Idle
     shell.rule_source = ""
-    shell.rule_part = 0
+    shell.rule_part = .Idle
     shell.target = 0
     shell.pending_server = .None
     shell.query = ""
