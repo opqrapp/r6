@@ -83,7 +83,6 @@ static void reportLaunchIfRequested(uint64_t handle) {
         }
     }
     if (!hg_query(self.handle, HGReady)) {
-        self.window.title = hg_query(self.handle, HGLoginActive) ? @"닷빔 로그인" : @"닷빔";
         clearPreview(self);
         return;
     }
@@ -92,21 +91,22 @@ static void reportLaunchIfRequested(uint64_t handle) {
     for (NSURL *url in queue) [self openWhenReady:url];
     if (autosaveTarget(self) == self) [self autosaveEdits];
     if (hg_query(self.handle, HGIsFileWindow)) self.window.documentEdited = hg_query(self.handle, HGDirty) != 0;
-    if (hg_query(self.handle, HGIsFileWindow)) {
-        NSString *name = [self textForKey:HGTextDocumentName];
-        self.window.title = name.length ? [name stringByAppendingString:@" — 닷빔"] : @"닷빔";
-        return;
-    }
-    [self updateWorkspaceTitle];
 }
 
-- (void)updateWorkspaceTitle {
-    NSString *workspace = [self textForKey:HGTextWorkspace];
-#ifndef R6_RELEASE
-    NSString *channel = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
-    if (channel.length && workspace.length) workspace = [NSString stringWithFormat:@"%@ · %@", channel, workspace];
-#endif
-    self.window.title = workspace.length ? workspace : @"닷빔";
+- (void)updateWindowTitleAfter:(HGAction)op {
+    uint64_t handle = self.handle;
+    BOOL ready = hg_query(handle, HGReady);
+    uint64_t document = ready ? hg_query(handle, HGDocument) : 0;
+    // The name lookup scans the catalog. Recheck the same document on rename,
+    // file save, focus changes and periodic refreshes for remote changes.
+    if (document && self.titledDocument == document && op != HGPoll && op != HGStart &&
+        op != HGFocus && op != HGNewline && op != HGSubmit && op != HGActivateControl &&
+        op != HGMouseUp && op != HGSaveFileAs) return;
+    self.titledDocument = document;
+    NSString *name = document ? [self textForKey:HGTextDocumentName] : nil;
+    if (!ready && hg_query(handle, HGLoginActive)) name = @"로그인";
+    NSString *title = HGDocumentWindowTitle(name);
+    if (![self.window.title isEqualToString:title]) self.window.title = title;
 }
 
 - (BOOL)flushEdits {

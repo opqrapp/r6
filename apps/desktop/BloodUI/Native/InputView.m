@@ -111,6 +111,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     }
     HGCheckSessionSheets(self.sessionHandle);
     if (!self.handle) { syncWorkspaceWindows(self, e.op); return NO; }
+    [self updateWindowTitleAfter:e.op];
     if (ok && openingMenu && hg_pane_menu_state(self.handle)) {
         if (![self canEditExplorer:HGCopy]) hg_disable_menu_edit(self.handle, HGCopy);
         if (![self canEditExplorer:HGCut]) hg_disable_menu_edit(self.handle, HGCut);

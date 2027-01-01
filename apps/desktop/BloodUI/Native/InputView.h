@@ -3,6 +3,10 @@
 #import "CommandArguments.h"
 #import "CommandQueries.h"
 
+static inline NSString *HGDocumentWindowTitle(NSString *name) {
+    return name.length ? [@"dotbeam - " stringByAppendingString:name] : @"dotbeam";
+}
+
 // hg_action uses UTF-16 offsets and flipped content coordinates in points.
 typedef struct {
     HGAction op;
@@ -14,6 +18,7 @@ typedef struct {
 @property (nonatomic, readonly) uint64_t handle;
 @property (nonatomic, readonly) uint64_t sessionHandle;
 @property (nonatomic) uint64_t workspaceID;
+@property (nonatomic) uint64_t titledDocument;
 @property (nonatomic, strong) NSValue *tabDropPoint;
 - (instancetype)initWithFrame:(NSRect)frame handle:(uint64_t)handle;
 - (BOOL)send:(HGEvent)event text:(NSString *)text;
@@ -52,7 +57,7 @@ typedef struct {
 - (void)openWhenReady:(NSURL *)url;
 - (BOOL)flushEdits;
 - (void)poll;
-- (void)updateWorkspaceTitle;
+- (void)updateWindowTitleAfter:(HGAction)op;
 - (void)start;
 - (void)stop;
 @end

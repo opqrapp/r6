@@ -148,10 +148,9 @@ static HGInputView *showTarget(HGInputView *source, uint64_t target) {
     return view;
 }
 
-static void refreshView(HGInputView *view) {
-    if (!view.window.visible) return;
-    [view updateWorkspaceTitle];
-    [view paint];
+static void refreshView(HGInputView *view, HGAction op) {
+    [view updateWindowTitleAfter:op];
+    if (view.window.visible) [view paint];
 }
 
 void syncWorkspaceWindows(HGInputView *source, HGAction op) {
@@ -181,10 +180,10 @@ void syncWorkspaceWindows(HGInputView *source, HGAction op) {
             // A window that chose its organization stays open, even for an empty one.
             [child.window performClose:nil];
         } else if (child.view != source) {
-            refreshView(child.view);
+            refreshView(child.view, op);
         }
     }
-    if (source != primary) refreshView(primary);
+    if (source != primary) refreshView(primary, op);
     hg_use_window(handle, source.workspaceID);
     refreshing = NO;
 }
@@ -252,7 +251,10 @@ void syncWorkspaceWindows(HGInputView *source, HGAction op) {
     }
     BOOL moved = hg_drop_tab(self.handle, tab, view.workspaceID, p.x, p.y);
     [self paint];
-    if (moved) syncWorkspaceWindows(self, HGDetachTab);
+    if (moved) {
+        if (self.handle) [self updateWindowTitleAfter:HGDetachTab];
+        syncWorkspaceWindows(self, HGDetachTab);
+    }
     // An invalid drop is still a completed gesture, never a second mouse-up.
     return YES;
 }

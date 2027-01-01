@@ -216,7 +216,7 @@ void setPageWindowsLocked(BOOL value) {
     if (![self flush:NO]) return;
     NSSavePanel *panel = [NSSavePanel savePanel];
     panel.allowedContentTypes = @[pageFileType()];
-    panel.nameFieldStringValue = [self.window.title.stringByDeletingPathExtension
+    panel.nameFieldStringValue = [self.window.representedURL.lastPathComponent.stringByDeletingPathExtension
                                     stringByAppendingString:@" 사본.r6pages"];
     [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
         if (response == NSModalResponseOK) [self transfer:panel.URL.URLByStandardizingPath copy:YES];
@@ -353,7 +353,7 @@ void openPageWindow(NSURL *url) {
     window.delegate = owner;
     window.restorable = NO;
     window.releasedWhenClosed = NO;
-    window.title = url.lastPathComponent;
+    window.title = HGDocumentWindowTitle(url.lastPathComponent);
     window.representedURL = url;
     [owner prepareEditor];
     [window center];

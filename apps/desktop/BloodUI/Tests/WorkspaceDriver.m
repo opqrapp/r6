@@ -4,8 +4,7 @@
 #import "../Metal/HGOverlay.h"
 #import "CaptionFaces.h"
 #import "ShortcutInput.h"
-#import "CommandArguments.h"
-#import "CommandQueries.h"
+#import "InputView.h"
 #import <assert.h>
 #import <math.h>
 
@@ -206,6 +205,8 @@ static void workspace(uint64_t collection) {
     INPUT("주간 회의");
     KEY(HGNewline,HGNoArgument);
     CHECK([readKey(HGTextDocumentName) isEqualToString:@"주간 회의"]);
+    CHECK([HGDocumentWindowTitle(readKey(HGTextDocumentName)) isEqualToString:@"dotbeam - 주간 회의"]);
+    CHECK([HGDocumentWindowTitle(@"") isEqualToString:@"dotbeam"]);
     KEY(HGNewDocument,HGNoArgument);
     INPUT("취소 제목");
     KEY(HGCancel,HGNoArgument);

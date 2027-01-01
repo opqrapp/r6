@@ -59,6 +59,7 @@ static NSArray *createWorkspace(HGInputView *view, NSString *name) {
         fprintf(stderr, "워크스페이스 %s 생성 실패 %s\n", name.UTF8String, [view textForKey:HGTextMessage].UTF8String);
     }
     assert(!hg_query(view.handle, HGField) && !hg_query(view.handle, HGDocument));
+    assert([view.window.title isEqualToString:@"dotbeam"]);
     NSArray *rows = explorerRows(view);
     requireRow(rows, HGSpaceHeader, name);
     return rows;
@@ -197,6 +198,7 @@ void checkWorkspaceCreation(HGInputView *view) {
     NSDictionary *folder = requireRow(explorerRows(view), HGToggleCollection, @"회의");
     assert(([view send:(HGEvent){.op = HGNewDocument, .a = [folder[@"a"] unsignedLongLongValue]} text:nil]));
     submitName(view, @"둘째 노트");
+    assert([view.window.title isEqualToString:@"dotbeam - 둘째 노트"]);
     rows = explorerRows(view);
     NSDictionary *second = requireRow(rows, HGOpenDocument, @"둘째 노트");
     checkPosition(rows, HGPreviewDocument, first);
@@ -209,6 +211,7 @@ void checkWorkspaceCreation(HGInputView *view) {
     clickRow(view, requireRow(rows, HGPreviewDocument, @"첫 노트"));
     for (unsigned i = 0; i < 1000 && hg_query(view.handle, HGDocument) != original; ++i) pollWorkspace(view);
     assert(hg_query(view.handle, HGDocument) == original && [[view textForKey:HGTextBody] isEqualToString:body]);
+    assert([view.window.title isEqualToString:@"dotbeam - 첫 노트"]);
     rows = explorerRows(view);
     checkPosition(rows, HGOpenDocument, first);
     checkPosition(rows, HGPreviewDocument, second);
