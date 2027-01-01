@@ -58,10 +58,12 @@ struct DataState {
     page: u64 = 1
     divider: deskui.ResizeState = deskui.ResizeState { width: 350.0, left: 132.0, minimum: 86.0 }
     scroll_key: u64 = 0
+    history_bar: GalleryBar = GalleryBar {}
     sidebar: deskui.SidebarState = deskui.SidebarState { selected: 1 }
     more: bool = false
     tab: u64 = 1
     depth: u64 = 3
+    chat_bar: GalleryBar = GalleryBar {}
     chat: deskui.TranscriptState = deskui.TranscriptState { visible: 3 }
     length: u64 = 5
     opened: Option<u64> = .Some(10)
@@ -122,12 +124,16 @@ fn data_reset(mut s: DataState, page: Page) {
         .DataTable => s.grid = deskui.DataTableState { size: 3 }
         .Pagination => s.page = defaults.page
         .Resizable => s.divider = defaults.divider
-        .ScrollArea => { if s.scroll_key < u64.MAX { s.scroll_key += 1 } }
+        .ScrollArea => {
+            if s.scroll_key < u64.MAX { s.scroll_key += 1 }
+            s.history_bar = GalleryBar {}
+        }
         .Sidebar => s.sidebar = defaults.sidebar
         .Table => s.more = false
         .Tabs => s.tab = defaults.tab
         .Breadcrumb => s.depth = defaults.depth
         .MessageScroller => {
+            s.chat_bar = GalleryBar {}
             s.chat = defaults.chat
             s.length = defaults.length
         }

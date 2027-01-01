@@ -1,0 +1,87 @@
+namespace gallery
+
+@derive(Copy, Eq)
+struct GalleryBar {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    height: f32 = 0.0
+    state: deskui.ScrollbarState = .Hidden
+}
+
+// Position each slot in its enclosing stack so that inner lists keep the page clip.
+fn gallery_bar(scene: ui.Scene<Msg>, parent: ui.Id, id: ui.Id) -> GalleryBar {
+    let .Some(range) = scene.scroll_range_of(id) else { return GalleryBar {} }
+    let height = range.height.to_f64()
+    let total = height + range.most.to_f64()
+    let .Some(t) = deskui.scrollbar_thumb(height, height, total, scene.scroll_of(id).to_f64())
+        else { return GalleryBar {} }
+    let .Some(area) = scene.rect_of(id) else { return GalleryBar {} }
+    let .Some(origin) = scene.rect_of(parent) else { return GalleryBar {} }
+    let top = area.y + (area.h - range.height) * 0.5
+    let active = scene.scroll_range(scene.eph.pointer_x, scene.eph.pointer_y) is .Some(hit) && hit.key == id.bits
+    place_bar(scene, origin, area, top, t, active)
+}
+
+fn chat_bar(scene: ui.Scene<Msg>, data: DataState, page: ui.Id) -> GalleryBar {
+    let parent = stage(.MessageScroller).child("transcript")
+    let id = parent.child("chat")
+    let .Some(area) = scene.rect_of(id) else { return GalleryBar {} }
+    let .Some(controls) = scene.rect_of(id.child("controls")) else { return GalleryBar {} }
+    let top = area.y + deskui.SPACE_MD
+    let bottom = controls.y - deskui.SPACE_MD
+    let first = data.chat.first(CHAT[0..data.length])
+    let .Some(t) = deskui.scrollbar_thumb((bottom - top).to_f64(), data.chat.visible.to_f64(),
+        data.length.to_f64(), first.to_f64()) else { return GalleryBar {} }
+    let y = scene.eph.pointer_y
+    let x = scene.eph.pointer_x
+    let active = area.contains(x, y) && y >= top && y < bottom &&
+        scene.scroll_range(x, y) is .Some(hit) && hit.key == page.bits
+    place_bar(scene, area, area, top, t, active)
+}
+
+fn place_bar(scene: ui.Scene<Msg>, origin: ui.Rect, area: ui.Rect, start: f32,
+    t: deskui.ScrollbarThumb, active: bool) -> GalleryBar {
+    let top = start + t.y.to_f32()
+    let x = scene.eph.pointer_x
+    let y = scene.eph.pointer_y
+    let state = deskui.ScrollbarState.Hidden
+    if active {
+        let over = x >= area.right() - deskui.SCROLLBAR_TRACK.to_f32() && y >= top && y < top + t.h.to_f32()
+        state = if over { .Expanded } else { .Visible }
+    }
+    GalleryBar {
+        x: area.right() - origin.x - (deskui.SCROLLBAR_WIDTH + deskui.SCROLLBAR_INSET).to_f32()
+        y: top - origin.y, height: t.h.to_f32(), state
+    }
+}
+
+fn sync_scrollbars(mut s: State, mut scene: ui.Scene<Msg>) {
+    let root = ui.key("desk")
+    let gallery = root.child("gallery")
+    let links = gallery_bar(scene, root, gallery.child("sidebar").child("links"))
+    let page_id = gallery.child("browser").child(s.page.title())
+    let page = gallery_bar(scene, root, page_id)
+    let chat = if s.page == .MessageScroller { chat_bar(scene, s.data, page_id) } else { GalleryBar {} }
+    if chat.state != .Hidden { page.state = .Hidden }
+    let history = if s.page == .ScrollArea {
+        let parent = stage(.ScrollArea).child("history")
+        gallery_bar(scene, parent, parent.child("versions-${s.data.scroll_key}"))
+    } else { GalleryBar {} }
+    if links == s.links_bar && page == s.page_bar && history == s.data.history_bar && chat == s.data.chat_bar { return }
+    s.data.chat_bar = chat
+    s.links_bar = links
+    s.page_bar = page
+    s.data.history_bar = history
+    scene.invalidate()
+}
+
+fn draw_scrollbar(mut v: ui.View<Msg>, key: str, bar: GalleryBar, theme: deskui.Theme) {
+    if bar.height <= 0.0 { return }
+    let pad = ui.Insets { top: bar.y, left: bar.x }
+    v.col(key, ui.Box { h: .Fill, pad }) { mut v =>
+        let slot = ui.Box.fixed(deskui.SCROLLBAR_WIDTH.to_f32(), bar.height)
+        v.col("slot", slot) { mut v =>
+            deskui.scrollbar(mut v, "thumb", bar.state, theme)
+        }
+    }
+}

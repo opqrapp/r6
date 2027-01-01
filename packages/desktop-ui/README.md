@@ -36,6 +36,7 @@ Apple Silicon Mac에서 Xcode 또는 Command Line Tools와 Blood 0.0.27을 사�
 | [Chart](kit/Components/Chart/README.md) | 막대·선·영역·원·레이더·방사형 중 하나를 고른 뒤 그래프와 범례로 값을 선택한다. |
 | [Data Table](kit/Components/DataTable/README.md) | 열 제목을 눌러 정렬하고 ‘검토’로 검색한다. 필터를 비워 다음 쪽으로 이동한다. |
 | [Dialog](kit/Components/Dialog/README.md) | 대화상자에서 스위치를 바꾸고 Esc로 닫아 실행 버튼으로 포커스가 돌아오는지 확인한다. |
+| [Scroll Area](gallery/Data/scroll_area.blood) · [Scrollbar](kit/Components/Scrollbar/README.md) | 목록에 포인터를 올리면 손잡이가 나타난다. 스크롤한 뒤 손잡이에 포인터를 올리면 폭이 넓어지는지, 목록을 벗어나면 서서히 사라지는지 확인한다. 초기화를 누르면 맨 위로 돌아간다. |
 | [Message Scroller](kit/Components/MessageScroller/README.md) | 이전 대화로 이동하고 메시지를 추가한다. 읽던 위치가 유지되는지 확인한 뒤 최신 대화로 이동한다. |
 | [Questionnaire](kit/Components/Questionnaire/README.md) | 선택과 직접 입력을 번갈아 사용하고 이전 단계의 답을 수정한다. |
 

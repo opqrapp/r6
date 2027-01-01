@@ -180,7 +180,7 @@ fn name_separator(c: u8) -> bool {
 
 fn Page.matches(page: Page, query: str) -> bool {
     if query.is_empty() { return true }
-    let title = page.title()
+    let title = if page == .ScrollArea { "Scroll Area Scrollbar" } else { page.title() }
     if page.summary().contains(query) { return true }
     for start in 0..title.len() {
         let i = start

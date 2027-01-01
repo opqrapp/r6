@@ -76,6 +76,7 @@ fn run_gallery(
             state.theme = bind_ui3_assets(state.theme, inter, registered)
             scene.invalidate()
         }
+        sync_scrollbars(mut state, mut scene)
         state.theme.sync_press(mut scene)
         let kind = scene.step_host_with(state, mut window, draw)
         AppearanceHost.cursor(host, gallery_cursor(state, scene).raw())

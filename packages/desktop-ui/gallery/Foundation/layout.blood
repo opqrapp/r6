@@ -86,6 +86,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 }
             }
         }
+        draw_scrollbar(mut v, "links-bar", s.links_bar, s.theme)
+        draw_scrollbar(mut v, "page-bar", s.page_bar, s.theme)
         overlays_layer(mut v, s, p)
         if s.page == .DatePicker {
             deskui.popover_backdrop(mut v, "dismiss", s.data.picker.open,

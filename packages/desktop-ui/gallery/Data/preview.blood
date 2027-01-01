@@ -86,16 +86,7 @@ fn data_preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
             })
             tip(mut v, "구분선을 드래그하거나 ← → 키로 폭을 바꾸세요.", p)
         }
-        .ScrollArea => {
-            deskui.scroll_area(mut v, "versions-${s.data.scroll_key}", 132.0, s.theme, |mut v| {
-                for i in 0..24 {
-                    v.row_ix(i, ui.Box { pad: ui.Insets.all(deskui.SPACE_SM) }, |mut v| {
-                        label(mut v, "title", "여름 호 · 수정본 ${24 - i}", 13.0, p.ink, ui.FACE_MEDIUM)
-                    })
-                }
-            })
-            tip(mut v, "목록 위에서 스크롤해 이전 수정본을 살펴보세요.", p)
-        }
+        .ScrollArea => scroll_preview(mut v, s, p)
         .Sidebar => {
             v.row("workspace", ui.Box { h: .Fixed { pt: 164.0 }, gap: deskui.SPACE_MD }, |mut v| {
                 deskui.sidebar(mut v, "rail", "여름 호", SECTIONS, s.data.sidebar, s.theme,
@@ -124,8 +115,22 @@ fn data_preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
             } else { tip(mut v, "상위 경로를 눌러 해당 위치로 이동하세요.", p) }
         }
         .MessageScroller => {
-            deskui.message_scroller(mut v, "chat", CHAT[0..s.data.length], s.data.chat, s.theme,
-                |event| .Data { action: .Read { event } })
+            v.stack("transcript", ui.Box {}) { mut v =>
+                // Blood skips the container wheel handler here. Keep this target behind the buttons.
+                let first = s.data.chat.first(CHAT[0..s.data.length])
+                v.rect("wheel", ui.Box.fill())
+                v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
+                    if ev.kind is .Wheel { dy, .. } {
+                        if (dy < 0.0 && first > 0) || (dy > 0.0 && s.data.length - first > s.data.chat.visible) {
+                            return .Send(.Data { action: .Read { event: .Scroll { dy } } })
+                        }
+                    }
+                    .Pass
+                }
+                deskui.message_scroller(mut v, "chat", CHAT[0..s.data.length], s.data.chat, s.theme,
+                    |event| .Data { action: .Read { event } })
+                draw_scrollbar(mut v, "track", s.data.chat_bar, s.theme)
+            }
             deskui.button(mut v, "add", "메시지 추가", .{ size: .Sm, disabled: s.data.length == CHAT.len() },
                 s.theme, .Data { action: .Add })
         }
