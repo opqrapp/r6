@@ -9,6 +9,7 @@ priv struct ArchiveRequest {
     space: u64 = 0
     entry: u64 = 0
     keys: Vec<u64> = []
+    emptying: bool = false
     word: str = ""
     name: str = ""
     parent: str = ""
@@ -41,12 +42,16 @@ priv struct ArchiveItem {
 priv struct ArchiveScope {
     scope: u64
     group: str
+    canEmpty: bool = true
 }
 
 @derive(std.Json)
 priv struct ArchiveResult {
+    pending: bool = false
     scopes: Vec<ArchiveScope> = []
     items: Vec<ArchiveItem> = []
+    movedKey: u64 = 0
+    incomplete: bool = false
     failed: Vec<u64> = []
     removed: Vec<u64> = []
     switched: bool = false
@@ -103,6 +108,18 @@ priv struct ArchiveTarget {
     remote: Option<AccountWorkspace> = .None
 }
 
+// The archive token changes on a move. Use the storage identity only to reveal
+// the newly listed row, never to authorize an action or reconnect a selection.
+priv struct ArchiveSource {
+    server: str
+    user: str
+    personal: bool
+    org: str
+    workspace: str
+    kind: str
+    id: str
+}
+
 priv struct ArchiveSession {
     window: u64 = 0
     organization: str = ""
@@ -111,8 +128,10 @@ priv struct ArchiveSession {
     pending: Option<ArchiveRequest> = .None
     completed: u64 = 0
     stagedPersonal: bool = false
+    missingWorkspaces: bool = false
     stopped: Set<u64> = Set.new<u64>()
     original: Option<WorkspaceEntry> = .None
+    moved: Option<ArchiveSource> = .None
     result: ArchiveResult = ArchiveResult {}
 }
 
@@ -121,6 +140,7 @@ priv struct ArchiveSession {
 priv fn checked_archive_targets(session: ArchiveSession, request: ArchiveRequest, user: str)
     -> Vec<ArchiveTarget> fails { Issue } {
     let action = archive_action(request.action)?
+    if request.emptying && action != .Purge { fail invalid_entry() }
     let singleRestore = action == .Restore && request.keys.len() == 1
     if request.keys.is_empty() || request.keys.len() > session.targets.len() ||
        (action == .Archive && request.keys.len() != 1) ||

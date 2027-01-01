@@ -99,6 +99,9 @@ priv fn prepare_archive_mutation(mut b: Backend, request: ArchiveRequest, mut jo
         if !archive_access(b, target.record.org) { fail other_org_issue() }
     }
     let personal = targets[0].personal
+    if request.emptying && !personal && (b.offline || b.archive.missingWorkspaces || b.library.refresh_failed) {
+        fail Issue { message: "워크스페이스 목록을 다시 확인한 뒤 조직 자료를 비워 주세요." }
+    }
     if !personal && !targets[0].active && managed_organization(b.profile, targets[0].record.org).is_none() {
         fail Issue { message: "조직 관리자만 휴지통을 관리할 수 있습니다." }
     }
@@ -155,5 +158,40 @@ priv fn prepare_archive_selection(mut b: Backend, request: ArchiveRequest, targe
         let space = b.spaces[space_index(b, key)?].clone()
         let .Some(records) = local.get_view(key) else { fail invalid_entry() }
         apply_local_selection(mut b, request, space, personal, records, mut jobs)?
+    }
+}
+
+// A fresh private listing proves the server still has the reviewed copies.
+// Validate every workspace before allowing even the first local close.
+priv fn verify_private_trash(mut b: Backend, query: ArchiveRequest, remote: Vec<ArchiveRecord>)
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    if !query.emptying || b.api.local || b.offline || b.auth.remote.changing ||
+       b.archive.window != query.window || b.archive.organization != org_bound(b) ||
+       b.archive.revision != b.access_revision { fail revision_conflict() }
+    let targets = checked_archive_targets(b.archive, query, b.api.user)?
+    let saved = Map.new<str, u64>()
+    for i in 0..remote.len() {
+        let row: view ArchiveRecord = remote[i]
+        let key = "${row.workspace}:${row.id}"
+        if saved.contains(key) || row.kind != "document" || row.token.is_empty() { fail invalid_account() }
+        saved.insert(key, i)
+    }
+    let opened = Set.new<u64>()
+    let tokens = Map.new<str, str>()
+    for target in targets {
+        let record = target.record
+        if !target.personal || !archive_access(b, record.org) { fail revision_conflict() }
+        let key = "${record.workspace}:${record.id}"
+        let .Some(i) = saved.remove(key) else { fail revision_conflict() }
+        if remote[i].org != record.org { fail revision_conflict() }
+        if opened.insert(target.space) {
+            let space = archive_entry_space(mut b, target)?
+            for local in local_archive(space, true, LocalArchive { op: .List })? {
+                tokens.insert("${local.workspace}:${local.id}", local.token.clone())
+            }
+        }
+        let db = b.spaces[space_index(b, target.space)?].personal_db
+        if tokens.remove(key) != .Some(record.token.clone()) ||
+           archive_stamp(db, record.id)? != .Some(remote[i].token.clone()) { fail revision_conflict() }
     }
 }
