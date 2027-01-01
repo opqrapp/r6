@@ -73,6 +73,13 @@ priv fn multiline_code(row: Row) -> bool {
     row.style == CODE_STYLE && row.text.contains("\u{2028}")
 }
 
+// Projection skips entire completed branches. A visible child can therefore
+// have an earlier hidden sibling in the stored tree.
+priv fn has_visible_child(tree: Tree, base: Page, at: u64) -> bool {
+    let .Ok(next) = try at.checked_add(1) else { return false }
+    next < base.lines.len() && tree.rows[base.lines[next].index].depth > tree.rows[base.lines[at].index].depth
+}
+
 priv fn split_input(mut tree: Tree, base: Page, selection: Span) -> u64 {
     let .Some((lo, hi)) = input_rows(tree, base, selection) else { return 0 }
     let line = base.lines[lo]
@@ -80,7 +87,7 @@ priv fn split_input(mut tree: Tree, base: Page, selection: Span) -> u64 {
     if lo != hi || multiline_code(tree.rows[index]) { return 0 }
     let .Ok(column) = try selection.start.checked_sub(line.start) else { return 0 }
     let local = Span { start: column, len: selection.len }
-    let child = line.parent && !line.folded && (column > 0 || selection.len > 0 || tree.rows[index].text.is_empty())
+    let child = has_visible_child(tree, base, lo) && (column > 0 || selection.len > 0 || tree.rows[index].text.is_empty())
     let body = splice(tree.rows[index].text, local, "\n")
     edit(mut tree, if child { .SplitChild } else { .Split }, index, index, body)
 }

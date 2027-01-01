@@ -1,0 +1,80 @@
+namespace outline
+
+test "Return inserts at the chosen edge of completed siblings whether shown or hidden" {
+    for hide in [false, true] {
+        for before in [false, true] {
+            let doc = sample("", "", [
+                Row { id: 1, depth: 0, text: "A" },
+                Row { id: 2, depth: 0, text: "B", style: style_index(.CompletedTask) },
+                Row { id: 3, depth: 0, text: "C", style: style_index(.CompletedTask) },
+                Row { id: 4, depth: 0, text: "D" }
+            ], caret_at(if before { 6 } else { 1 }), [])
+            let s = move doc.input
+            if hide { assert set_completed_filter(mut s, true) }
+            let original = document_data(s)
+            assert return_key(mut s)
+            let expected = if before { "1.0 2.0 3.0 5.0 4.0 " } else { "1.0 5.0 2.0 3.0 4.0 " }
+            assert shape(s.saved.tree) == expected
+            assert history_step(mut s, false) && document_data(s) == original
+            assert history_step(mut s, true) && shape(s.saved.tree) == expected
+        }
+    }
+}
+
+test "Return places a new first child before hidden children only when a child is visible" {
+    for visible in [false, true] {
+        for command in [false, true] {
+            let doc = sample("", "", [
+                Row { id: 1, depth: 0, text: "A" },
+                Row { id: 2, depth: 1, text: "B", style: style_index(.CompletedTask) },
+                Row { id: 3, depth: 2, text: "C" },
+                Row { id: 4, depth: if visible { 1 } else { 0 }, text: "D" }
+            ], caret_at(1), [])
+            let s = move doc.input
+            assert set_completed_filter(mut s, true)
+            if command { assert new_outline_row(mut s, false) }
+            else { assert return_key(mut s) }
+            let expected = if visible { "1.0 5.1 2.1 3.2 4.1 " } else { "1.0 2.1 3.2 5.0 4.0 " }
+            assert shape(s.saved.tree) == expected && s.saved.selection.span == caret_at(2)
+            assert s.base.text == "A\n\nD"
+        }
+    }
+}
+
+test "a second Return on a task outdents past trailing hidden siblings but stays before visible ones" {
+    for hide in [false, true] {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "A" },
+            Row { id: 2, depth: 1, text: "B", style: style_index(.Task) },
+            Row { id: 3, depth: 1, text: "C", style: style_index(.CompletedTask) },
+            Row { id: 4, depth: 2, text: "D" },
+            Row { id: 5, depth: 0, text: "E" }
+        ], caret_at(3), [])
+        let s = move doc.input
+        if hide { assert set_completed_filter(mut s, true) }
+        assert return_key(mut s) && shape(s.saved.tree) == "1.0 2.1 6.1 3.1 4.2 5.0 "
+        assert style_arg(s.saved.tree.rows[2].style) == .Task
+        let before = document_data(s)
+        assert return_key(mut s)
+        if hide {
+            assert shape(s.saved.tree) == "1.0 2.1 3.1 4.2 6.0 5.0 "
+            assert s.saved.selection.span == caret_at(4)
+        } else {
+            assert shape(s.saved.tree) == "1.0 2.1 7.1 6.1 3.1 4.2 5.0 "
+            assert style_arg(s.saved.tree.rows[2].style) == .Task && s.saved.selection.span == caret_at(5)
+        }
+        assert history_step(mut s, false) && document_data(s) == before
+    }
+}
+
+test "Return at the last blank child of a zoom title stays inside the branch" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "A" },
+        Row { id: 2, depth: 1, text: "" },
+        Row { id: 3, depth: 0, text: "B" }
+    ], caret_at(0), [])
+    let s = move doc.input
+    assert focus_selection(mut s, .FocusBranch) && move_input(mut s, 2, .MoveCaret)
+    assert return_key(mut s) && s.saved.focus == 1
+    assert shape(s.saved.tree) == "1.0 4.1 2.1 3.0 "
+}

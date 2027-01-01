@@ -1,0 +1,62 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum RowEditSource { Command, Cut }
+
+// Resolve the destination in the projection, then move the full preorder interval.
+// The previous visible sibling's last child can itself be folded or filtered out.
+priv fn move_visible_branch(mut tree: Tree, s: Input, at: u64, action: CommandArg) -> bool {
+    let start = s.base.lines[at].index
+    if action == .Outdent {
+        if tree.rows[start].depth <= editable_depth_limit(s) { return false }
+        return edit(mut tree, .OutdentBranches, start, start, "") != 0
+    }
+    let direction = if action == .MoveRowsDown { CommandArg.NextSibling } else { CommandArg.PreviousSibling }
+    let .Some(target) = visible_relative(s, at, direction) else { return false }
+    if action == .Indent {
+        let dest = after(tree.rows, target.index)
+        assert dest <= start
+        if dest < start {
+            let stop = after(tree.rows, start)
+            rotate(mut tree.rows, dest, start, stop)
+        }
+        return edit(mut tree, .IndentBranches, dest, dest, "") != 0
+    }
+    let side = if action == .MoveRowsDown { BranchPlacement.After } else { BranchPlacement.Before }
+    place_branch(mut tree, start, target.index, side, false) != 0
+}
+
+priv fn delete_visible_branch(s: Input, mut next: Snapshot, start: u64) -> u64 {
+    let rows: view Vec<Row> = s.saved.tree.rows
+    let stop = after(rows, start)
+    let fallback = edit(mut next.tree, .DeleteRows, start, stop - 1, "")
+    if fallback == 0 { return 0 }
+    for i in start..stop {
+        let _ = next.runs.remove(rows[i].id)
+        let _ = unfold(mut next.folded, rows[i].id)
+    }
+    if visible_neighbor(s.base, rows, start, stop) is .Some(line) { return line.id }
+    // Only filtered roots remain, or the engine kept one blank document row.
+    next.tree.rows[0].id
+}
+
+priv fn edit_visible_branch(mut s: Input, at: u64, action: CommandArg) -> bool {
+    if s.base.filtered_empty || s.mark.is_some() || at >= s.base.lines.len() { return false }
+    let line = s.base.lines[at]
+    if line.id == s.saved.focus { return false }
+    let next = s.saved.clone()
+    let id = line.id
+    if action == .DeleteRows {
+        id = delete_visible_branch(s, mut next, line.index)
+        if id == 0 { return false }
+    } else if !move_visible_branch(mut next.tree, s, at, action) { return false }
+
+    let branch = branch_mode(s)
+    s.clock = 0
+    if !publish_row(mut s, move next, id, !branch && action != .DeleteRows) { return false }
+    if branch {
+        s.branches = if s.base.filtered_empty { BranchSelection {} }
+                     else { BranchSelection { anchor: id, end: id, ids: [id] } }
+    }
+    true
+}

@@ -1,0 +1,77 @@
+namespace outline
+
+priv fn completed_join_input() -> Input {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "봄🌷" },
+        Row { id: 2, depth: 0, text: "B", style: style_index(.CompletedTask) },
+        Row { id: 3, depth: 1, text: "숨김" },
+        Row { id: 4, depth: 0, text: "C", style: style_index(.CompletedTask) },
+        Row { id: 5, depth: 0, text: "D" },
+        Row { id: 6, depth: 1, text: "자식" }
+    ], caret_at(3), [])
+    move doc.input
+}
+
+test "both delete directions keep the later sibling, its children and both styles across completed branches" {
+    for backward in [true, false] {
+        let s = completed_join_input()
+        assert set_completed_filter(mut s, true) && s.base.text == "봄🌷\nD\n자식"
+        assert select_input(mut s, Span { start: 0, len: 3 })
+        assert edit_command(mut s, .InlineStyle, .Bold, .None, "")
+        assert select_input(mut s, Span { start: 4, len: 1 })
+        assert edit_command(mut s, .InlineStyle, .Italic, .None, "")
+        let cursor = if backward { 4u64 } else { 3u64 }
+        assert move_input(mut s, cursor, .MoveCaret)
+        let before = document_data(s)
+        assert delete_input(mut s, caret_at(u64.MAX), backward)
+        assert s.base.text == "봄🌷D\n자식" && s.saved.selection.span == caret_at(3)
+        assert shape(s.saved.tree) == "2.0 3.1 4.0 5.0 6.1 "
+        assert !s.saved.runs.contains(1)
+        let .Some(runs) = s.saved.runs.lookup(5) else { assert false; return }
+        assert runs.len() == 2 && runs[0].start == 0 && runs[0].len == 3
+        assert runs[1].start == 3 && runs[1].len == 1 && runs[0].marks != runs[1].marks
+        assert history_step(mut s, false) && document_data(s) == before && s.saved.selection.span == caret_at(cursor)
+        assert history_step(mut s, true) && set_completed_filter(mut s, false)
+        assert s.base.text == "B\n숨김\nC\n봄🌷D\n자식"
+    }
+}
+
+test "visible completed rows block Backspace from below and retain completion on forward Delete from above" {
+    let s = completed_join_input()
+    let before = document_data(s)
+    assert move_input(mut s, s.base.lines[4].start, .MoveCaret)
+    assert !press_backspace(mut s) && document_data(s) == before && s.prior.is_empty()
+    assert move_input(mut s, 3, .MoveCaret)
+    assert delete_input(mut s, caret_at(u64.MAX), false)
+    assert shape(s.saved.tree) == "2.0 3.1 4.0 5.0 6.1 " && s.saved.selection.span == caret_at(3)
+    assert s.saved.tree.rows[0].text == "봄🌷B" && style_arg(s.saved.tree.rows[0].style) == .CompletedTask
+    assert history_step(mut s, false) && document_data(s) == before
+}
+
+test "hidden children block joining below their parent but survive prepending a leaf" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "A" },
+        Row { id: 2, depth: 0, text: "P" },
+        Row { id: 3, depth: 1, text: "C", style: style_index(.CompletedTask) },
+        Row { id: 4, depth: 0, text: "D" }
+    ], caret_at(3), [])
+    let s = move doc.input
+    let before = document_data(s)
+    assert set_completed_filter(mut s, true) && s.base.text == "A\nP\nD"
+    assert !delete_input(mut s, caret_at(u64.MAX), false)
+    assert move_input(mut s, 4, .MoveCaret) && !press_backspace(mut s)
+    assert document_data(s) == before && s.prior.is_empty()
+    assert move_input(mut s, 2, .MoveCaret) && press_backspace(mut s)
+    assert s.base.text == "AP\nD" && shape(s.saved.tree) == "2.0 3.1 4.0 "
+    assert history_step(mut s, false) && document_data(s) == before
+}
+
+test "Backspace across hidden completed siblings keeps the next unchecked task" {
+    let s = completed_join_input()
+    s.saved.tree.rows[4].style = style_index(.Task)
+    assert move_input(mut s, s.base.lines[4].start, .MoveCaret)
+    assert !press_backspace(mut s) && s.prior.is_empty()
+    assert set_completed_filter(mut s, true) && press_backspace(mut s)
+    assert s.base.text == "봄🌷D\n자식" && style_arg(s.saved.tree.rows[3].style) == .Task
+    assert history_step(mut s, false) && s.base.text == "봄🌷\nD\n자식"
+}

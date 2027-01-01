@@ -13,11 +13,18 @@ priv fn continue_style(mut next: Row, previous: Row) {
     }
 }
 
+// A zoom title's direct children are already at the highest editable level.
+priv fn editable_depth_limit(s: Input) -> u64 {
+    if s.saved.focus == 0 { return 0 }
+    let .Ok(limit) = try s.saved.tree.rows[s.base.lines[0].index].depth.checked_add(1) else { return u64.MAX }
+    limit
+}
+
 // Option-Return moves the right half to the highest editable level. Reattach
 // children only when keeping their old depths would leave a gap in the tree.
 priv fn lift_split(s: Input, mut tree: Tree, id: u64, index: u64) -> bool {
     let .Some(at) = row_index(tree, id) else { return false }
-    let limit = if s.saved.focus == 0 { 0u64 } else { s.saved.tree.rows[s.base.lines[0].index].depth + 1 }
+    let limit = editable_depth_limit(s)
     if tree.rows[at].depth <= limit { return true }
     if s.saved.hide_completed {
         let stop = index + 1
@@ -52,8 +59,20 @@ priv fn return_key(mut s: Input, direction: CommandArg = .None) -> bool {
     let lift = direction == .OptionReturn
     if lift { s.clock = 0 }
     let blank = range.len == 0 && s.saved.tree.rows[index].text.is_empty()
-    if blank && style_arg(s.saved.tree.rows[index].style) != .Body {
-        return style_selection(mut s, style_index(.Body), false)
+    if blank {
+        let style = style_arg(s.saved.tree.rows[index].style)
+        let task = style == .Task || style == .CompletedTask
+        let depth = s.saved.tree.rows[index].depth
+        let nested = !lift && depth > editable_depth_limit(s)
+        if style != .Body && !(nested && task) {
+            return style_selection(mut s, style_index(.Body), false)
+        }
+        if nested && !s.base.lines[first].parent {
+            let .Ok(next) = try first.checked_add(1) else { return false }
+            if next == s.base.lines.len() || s.saved.tree.rows[s.base.lines[next].index].depth < depth {
+                return change_indent(mut s, false)
+            }
+        }
     }
     if range.len == 0 && column == 0 && s.base.lines[first].id == s.saved.focus {
         // Keep the zoom title and place the blank inside the focused branch.
@@ -67,6 +86,7 @@ priv fn return_key(mut s: Input, direction: CommandArg = .None) -> bool {
     if blank {
         let next = s.saved.clone()
         if insert_empty(mut next.tree, index, s.saved.tree.rows[index].depth) == 0 { return false }
+        continue_style(mut next.tree.rows[index], s.saved.tree.rows[index])
         let id = s.base.lines[first].id
         if lift && !lift_split(s, mut next.tree, id, index) { return false }
         return publish_row(mut s, move next, id, false)

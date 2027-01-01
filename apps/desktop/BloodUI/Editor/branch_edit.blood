@@ -44,7 +44,15 @@ priv fn branch_newline(mut s: Input) -> bool {
 
 // Evaluate each group on a private snapshot and publish exactly one undo step.
 // Resolve by ID after earlier rotations, never by an obsolete row index.
-priv fn edit_branches(mut s: Input, action: CommandArg) -> bool {
+priv fn edit_branches(mut s: Input, action: CommandArg, source: RowEditSource = .Command) -> bool {
+    // Cut only transfers visible rows. It must keep the checked-branch guard below.
+    if source == .Command && s.branches.ids.len() == 1 && (action == .Indent || action == .Outdent ||
+       action == .MoveRowsUp || action == .MoveRowsDown || action == .DeleteRows) {
+        for at in 0..s.base.lines.len() {
+            if s.base.lines[at].id == s.branches.ids[0] { return edit_visible_branch(mut s, at, action) }
+        }
+        return false
+    }
     let groups = branch_groups(s)
     if groups.is_empty() { return false }
     let .Some(operation) = tree_operation(action, true) else { return false }
@@ -101,7 +109,7 @@ priv fn branch_command(mut s: Input, op: CommandOp, a: CommandArg) -> Option<boo
     match op {
         .Indent => return .Some(edit_branches(mut s, .Indent))
         .Outdent => return .Some(edit_branches(mut s, .Outdent))
-        .DeleteRows => return .Some(edit_branches(mut s, .DeleteRows))
+        .DeleteRows => return .Some(edit_branches(mut s, .DeleteRows, .Cut))
         .Fold => {
             let recursive = a == .CollapseBranch || a == .ExpandBranch
             if recursive || a == .Collapse || a == .Expand {
