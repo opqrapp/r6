@@ -1,0 +1,35 @@
+namespace outline
+
+@derive(Eq, std.Json)
+priv struct InviteRevocation {
+    account: str = ""
+    organization: str = ""
+    id: str = ""
+    email: str = ""
+    role: str = ""
+}
+
+// Match the displayed confirmation against the opaque action before scheduling any work.
+priv fn verify_revocation(b: Backend, task: OrganizationTask) fails { Issue } {
+    let query = task.query
+    let stale = Issue { message: "초대 정보를 다시 읽고 취소할 대상을 확인하세요." }
+    if query.panel != .Organizations || query.window != b.auth.remote.window { fail stale }
+    let .Some(action) = task.action else { fail stale }
+    let .Some(group) = action.group else { fail stale }
+    let .Some(invite) = action.invitation else { fail stale }
+    let .Ok(req) = try std.json.decode<InviteRevocation>(query.text) else { fail stale }
+    if action.kind != .Outgoing || req.account != account_badge_key(b.api) ||
+       req.organization != group.id || invite.organizationID != group.id ||
+       req.id != invite.id || req.email != invite.email || req.role != invite.role { fail stale }
+    verify_organization_action(action, .RevokeInvite, b.profile)?
+}
+
+// Only a failed DELETE can leave the outcome unknown. A failed preflight read is safe to retry.
+priv fn revoke_confirmed_invite(api: AccountAPI, invite: OrganizationInvitation)
+        -> OrganizationResult needs { HTTP } fails { Issue } {
+    if (try revoke_invitation(api, invite)) is .Err(issue) {
+        if !creation_uncertain(issue) { fail issue.clone() }
+        return OrganizationResult { uncertain: true, error: .Some(issue.clone()) }
+    }
+    OrganizationResult { revokedInvite: invite.id.clone() }
+}

@@ -6,10 +6,10 @@ priv fn agent_form(group: AccountOrganization, draft: AgentDraft, message: str, 
     let action = OrganizationAction { kind: .Agent, group: .Some(group.clone()), agent: .Some(draft.clone()) }
     let id = organization_key(mut result, move action)
     result.rows.push(PanelRow { title: group.name.clone(), detail: "조직 구성원이 이 에이전트를 호출할 수 있습니다." })
-    result.rows.push(PanelRow { title: "이름…", detail: draft.name.clone(), op: .AgentName, a: value_arg(id) })
-    result.rows.push(PanelRow { title: "API 기본 주소…", detail: draft.baseURL.clone(), op: .AgentHost, a: value_arg(id) })
-    result.rows.push(PanelRow { title: "모델 ID…", detail: draft.model.clone(), op: .AgentModel, a: value_arg(id) })
-    result.rows.push(PanelRow { title: "지침…", detail: draft.prompt.clone(), op: .AgentInstructions, a: value_arg(id) })
+    result.rows.push(PanelRow { title: "이름", detail: draft.name.clone(), op: .AgentName, a: value_arg(id) })
+    result.rows.push(PanelRow { title: "API 기본 주소", detail: draft.baseURL.clone(), op: .AgentHost, a: value_arg(id) })
+    result.rows.push(PanelRow { title: "모델 ID", detail: draft.model.clone(), op: .AgentModel, a: value_arg(id) })
+    result.rows.push(PanelRow { title: "지침", detail: draft.prompt.clone(), op: .AgentInstructions, a: value_arg(id) })
     if !draft.name.is_empty() && !draft.baseURL.is_empty() && !draft.model.is_empty() {
         if draft.original is .Some(old) && old.baseURL == .Some(draft.baseURL.clone()) {
             result.rows.push(PanelRow { title: "기존 토큰으로 설정 저장…", detail: draft.name.clone(), op: .SaveAgent, a: value_arg(id) })
@@ -17,7 +17,8 @@ priv fn agent_form(group: AccountOrganization, draft: AgentDraft, message: str, 
         result.rows.push(PanelRow { title: "새 토큰 입력 후 저장…", detail: draft.baseURL.clone(), op: .AgentToken, a: value_arg(id) })
     }
     if draft.original is .Some(old) {
-        let address = old.baseURL.clone() ?? ""
+        let saved = old.baseURL.clone() ?? ""
+        let address = if saved == draft.baseURL { "" } else { saved.clone() }
         result.rows.push(PanelRow { title: "저장된 설정으로 비공개 테스트…", detail: address, op: .TestAgent, a: value_arg(id) })
         let warning = "호출이 중단되며 기존 답글은 남습니다."
         result.rows.push(PanelRow { title: "‘${old.name}’ 삭제…", detail: warning, op: .DeleteAgent, a: value_arg(id) })
@@ -42,6 +43,30 @@ priv fn agent_action(key: u64, task: OrganizationTask, group: AccountOrganizatio
         -> OrganizationResult needs { Workers, HTTP, AuthHost } fails { Issue } {
     let op = task.query.command
     let text = task.query.text
+    if draft.original.is_none() {
+        let .Some(creation) = task.query.agentCreation else { fail invalid_account() }
+        if op != .AgentToken || creation.organization != group.id || creation.draft.original.is_some() {
+            fail invalid_account()
+        }
+        let input = agent_input(creation.draft, text)?
+        require_organization(key)?
+        let saved = match try organization_change_agent(task.api, group, .None, .Some(input.clone())) {
+            .Ok(agents) => agents
+            .Err(issue) => {
+                if !creation_uncertain(issue) || issue.code == 413 || issue.code == 503 { fail issue }
+                return OrganizationResult { uncertain: true, error: .Some(issue.clone()) }
+            }
+        }
+        // The server returns the directory after committing a unique name. Only
+        // a confirmed POST can supply the ID used to focus the refreshed tree.
+        for item in saved {
+            if item.name == input.name {
+                return OrganizationResult { changed: group.id.clone(), agentCreated: item.id.clone() }
+            }
+        }
+        return OrganizationResult { uncertain: true, error: .Some(invalid_account()) }
+    }
+    if task.query.agentCreation.is_some() { fail invalid_account() }
     if is_agent_form_op(op) { return agent_edit(group, draft, op, text) }
     let agents = organization_agents(task.api, group)?
     require_organization(key)?

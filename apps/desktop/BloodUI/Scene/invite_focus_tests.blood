@@ -1,0 +1,172 @@
+namespace outline
+
+// Each invitation occupies two source rows. A disappearing invitation makes
+// the next button inherit its predecessor's numeric command argument.
+priv fn focus_invite_rows(account: str, initial: bool, keep_b: bool) -> Vec<PanelRow> {
+    let profile = account_test_profile()
+    let group = profile.organizations[0].clone()
+    let node = directory_root(profile, group)
+    node.accountKey = account.clone()
+    let data = OrganizationResult {}
+    let create = organization_key(mut data, OrganizationAction { kind: .Create })
+    directory_row(mut data, OrganizationNode {}, .Create, PanelRow { title: "조직 만들기", op: .NewOrganization, a: value_arg(create) })
+    directory_row(mut data, node, .Root, PanelRow { title: group.name.clone(), detail: "관리자" })
+    directory_menu_rows(mut data, node, group)
+    directory_row(mut data, node, .Members, PanelRow { title: "멤버" }, 1)
+    let start = data.rows.len()
+    let viewer = OrganizationMember { userID: profile.user.clone(), email: profile.email.clone(), role: "admin" }
+    let sent = Vec.new<OrganizationInvitation>()
+    for (id, address) in [(ACCOUNT_DOCUMENT, "invite"), (ACCOUNT_LINE, "b"), (ACCOUNT_SPACE, "c"), (ACCOUNT_BOB, "d")] {
+        if id == ACCOUNT_DOCUMENT && !initial { continue }
+        if id == ACCOUNT_LINE && !keep_b { continue }
+        if id == ACCOUNT_BOB && keep_b { continue }
+        sent.push(OrganizationInvitation {
+            id: id.clone(), organizationID: group.id.clone(), organizationName: group.name.clone(),
+            email: "$address@example.invalid", inviterEmail: profile.email.clone(), expiresAt: 100,
+            mailStatus: "sent", replacesShares: false
+        })
+    }
+    roster_rows(mut data, [viewer], sent, group, profile)
+    directory_children(mut data, start, node, .Member)
+    directory_row(mut data, node, .Agents, PanelRow { title: "에이전트" }, 1)
+    let agent = OrganizationAgent { id: "agent", revision: "v1", name: "교정" }
+    organization_agent_rows(mut data, group, node, [agent])
+    // The backend issues a new handle for each action on every read.
+    let base = if initial { 100u64 } else { 200u64 }
+    for i in 0..data.rows.len() {
+        if data.rows[i].a is .Value(key) { data.rows[i].a = value_arg(base + key) }
+    }
+    std.mem.take(mut data.rows)
+}
+
+priv fn invite_button_arg(rows: Vec<PanelRow>, id: str) -> CommandArg {
+    for i in 0..rows.len() {
+        if rows[i].directoryMenu is .Some(menu) && menu.inviteID == id { return value_arg(i + 1) }
+    }
+    .None
+}
+
+priv fn begin_focus_refresh(mut app: Editor) needs { Store, GlyphMeasure, StoreScript } {
+    app.shell.organizations = focus_invite_rows(app.shell.catalog.badge.key, true, true)
+    app.shell.rows = app.shell.organizations.clone()
+    reflow(mut app)
+    let _ = send_sample_revocation(mut app)
+    expect_wizard_poll("{\"revokedInvite\":\"$ACCOUNT_DOCUMENT\"}")
+    expect_directory_write(app, .Idle, 0, "")
+    assert poll_panel(mut app) && app.panel_pending && app.shell.orgTree.revoke.stage == .Reading
+}
+
+priv fn focus_refresh_button(mut app: Editor, op: CommandOp, target: CommandArg) -> ControlStop needs { Store, GlyphMeasure } {
+    let frame = interactive_frame(app)
+    let group = for p in frame.parts {
+        if p.enabled && p.op == op && p.a == target { break p.group }
+    } else { assert false; return ControlStop {} }
+    for _ in 0..frame.parts.len() {
+        let stop = app.shell.controls.stop
+        let inside = app.shell.controls.active && stop.group == group
+        if inside && stop.op == op && stop.a == target {
+            assert !app.shell.orgTree.revoke.restore
+            return stop
+        }
+        let key = if inside { CommandArg.ControlNext } else { CommandArg.ControlNextGroup }
+        assert dispatch(mut app, motion_event(.ControlKey, key), "")
+    }
+    assert false
+    ControlStop {}
+}
+
+priv fn focus_second_invite(mut app: Editor) -> ControlStop needs { Store, GlyphMeasure, StoreScript } {
+    begin_focus_refresh(mut app)
+    let target = invite_button_arg(app.shell.organizations, ACCOUNT_LINE)
+    focus_refresh_button(mut app, .OrganizationMore, target)
+}
+
+test "after cancelling A a keyboard move to B still opens and copies B when C takes its old position" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_subject_fixture()
+        let old = focus_second_invite(mut app)
+        let rows = focus_invite_rows(app.shell.catalog.badge.key, false, true)
+        let target = invite_button_arg(rows, ACCOUNT_LINE)
+        assert target != .None && target != old.a && invite_button_arg(rows, ACCOUNT_SPACE) == old.a
+        let fresh = remote_rows(move rows)
+        assert update_panel(mut app, true, fresh) && !app.panel_pending
+        let stop = app.shell.controls.stop
+        assert app.shell.controls.active && stop.op == .OrganizationMore && stop.a == target
+        let frame = interactive_frame(app)
+        let assert .Some(i) = group_stop(frame.parts, app.shell.controls, old.group)
+        assert matches_part(frame.parts[i], stop)
+        assert organization_route(mut app, pane_menu_key(.ControlKey, .ControlActivate))
+        assert app.shell.menu.mode == .OrganizationMore && app.shell.menu.main.rows[0].op == .CopyDirectoryEmail
+        assert organization_route(mut app, pane_menu_key(.Newline, .None))
+        assert app.effect == .CopyDirectoryEmail && app.payload == "b@example.invalid"
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "when both A and B disappear neither active nor remembered focus can activate the replacement invitation" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_subject_fixture()
+        let old = focus_second_invite(mut app)
+        let rows = focus_invite_rows(app.shell.catalog.badge.key, false, false)
+        assert invite_button_arg(rows, ACCOUNT_LINE) == .None && invite_button_arg(rows, ACCOUNT_BOB) == old.a
+        let fresh = remote_rows(move rows)
+        assert update_panel(mut app, true, fresh) && !app.panel_pending
+        assert !app.shell.controls.active && app.shell.controls.stop.op == .Idle
+        for key in app.shell.controls.remembered {
+            assert key.group != old.group || key.op != old.op || key.a != old.a
+        }
+        let _ = organization_route(mut app, pane_menu_key(.ControlKey, .ControlActivate))
+        assert app.shell.menu.mode == .Idle && app.effect != .CopyDirectoryEmail
+        assert !app.panel_pending && StoreScript.finish() == 0
+    }
+}
+
+priv fn refresh_button_handle(rows: Vec<PanelRow>, op: CommandOp) -> CommandArg {
+    for row in rows {
+        if row.op != op { continue }
+        let .Some(node) = row.organization else { continue }
+        if op == .AddAgent && node.kind != .NewAgent { continue }
+        return row.a
+    }
+    assert false
+    .None
+}
+
+test "directory creation buttons follow fresh action handles and cannot open stale invitation input" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for op in [CommandOp.InviteEmail, .AddAgent, .NewOrganization] {
+            let app = directory_subject_fixture()
+            begin_focus_refresh(mut app)
+            let old = refresh_button_handle(app.shell.organizations, op)
+            if op == .InviteEmail {
+                let frame = interactive_frame(app)
+                let box = tree_row(frame, op, arg_value(old))
+                let _ = organization_click(mut app, box.x + box.w * 0.5, box.y + box.h * 0.5)
+                assert app.shell.field == .Idle && app.panel_pending && app.shell.orgTree.revoke.stage == .Reading
+            }
+            let before = focus_refresh_button(mut app, op, old)
+            let rows = focus_invite_rows(app.shell.catalog.badge.key, false, true)
+            let target = refresh_button_handle(rows, op)
+            assert target != old && target != .None
+            let fresh = remote_rows(move rows)
+            assert update_panel(mut app, true, fresh) && !app.panel_pending
+            let stop = app.shell.controls.stop
+            assert app.shell.controls.active && stop.group == before.group && stop.op == op && stop.a == target
+            let remembered = for key in app.shell.controls.remembered {
+                if key.group == before.group { break key.op == op && key.a == target }
+            } else { false }
+            assert remembered
+            assert organization_route(mut app, pane_menu_key(.ControlKey, .ControlActivate))
+            if op == .InviteEmail {
+                assert app.shell.field == .InviteEmail && app.shell.target == arg_value(target)
+            } else {
+                let expected = if op == .AddAgent { CommandOp.AgentName } else { CommandOp.NewOrganization }
+                assert app.shell.field == expected && app.shell.orgTree.wizard.target == arg_value(target)
+            }
+        }
+        assert StoreScript.finish() == 0
+    }
+}

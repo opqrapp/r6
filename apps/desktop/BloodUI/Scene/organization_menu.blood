@@ -7,7 +7,7 @@ priv fn directory_menu_items(s: Shell, a: CommandArg) -> Vec<PaneItem> {
     if at == 0 || at > s.organizations.len() { return [] }
     let source: view PanelRow = s.organizations[at - 1]
     let .Some(node) = source.organization else { return [] }
-    if node.id.is_empty() || !directory_matches(s.orgTree.filter, node.role) { return [] }
+    if !directory_account_matches(s, node) || node.id.is_empty() || !directory_matches(s.orgTree.filter, node.role) { return [] }
     let rows = Vec.new<PaneItem>()
     if node.kind == .Root {
         for i in at..s.organizations.len() {
@@ -29,7 +29,8 @@ priv fn directory_menu_items(s: Shell, a: CommandArg) -> Vec<PaneItem> {
         return rows
     }
     let .Some(menu) = source.directoryMenu else { return [] }
-    if node.role != .Admin || !s.orgTree.expanded.contains(node.id) || menu.count > s.organizations.len() - (at - 1) { return [] }
+    if node.role != .Admin && !member_copy_only(node, source, menu) { return [] }
+    if !s.orgTree.expanded.contains(node.id) || menu.count == 0 || menu.count > s.organizations.len() - (at - 1) { return [] }
     let branch = match node.kind {
         .Member => "${node.id}/members"
         .Agent => "${node.id}/agents"
@@ -39,7 +40,7 @@ priv fn directory_menu_items(s: Shell, a: CommandArg) -> Vec<PaneItem> {
     for offset in 0..menu.count {
         let row: view PanelRow = s.organizations[at - 1 + offset]
         let .Some(action) = row.organization else { return [] }
-        if action.id != node.id || action.kind != node.kind || action.role != .Admin { return [] }
+        if action.id != node.id || action.kind != node.kind || action.role != node.role { return [] }
         if row.op == .Idle { continue }
         if row.a == .None { return [] }
         let (title, icon, danger) = match row.op {
@@ -56,7 +57,24 @@ priv fn directory_menu_items(s: Shell, a: CommandArg) -> Vec<PaneItem> {
         if row.op == .ChangeMemberRole { let .Ok(_) = try rows.insert(0, move item) else { return [] } }
         else { rows.push(move item) }
     }
+    if node.kind == .Member && !directory_email(menu.email).is_empty() {
+        let copy = PaneItem { title: "이메일 복사", icon: "doc.on.doc", op: .CopyDirectoryEmail, a, text: menu.email.clone() }
+        let .Ok(_) = try rows.insert(0, move copy) else { return [] }
+        if rows.len() > 1 { rows[1].divider = true }
+    }
+    if rows.is_empty() { return [] }
+    for i in 1..rows.len() {
+        if rows[i].danger && !rows[i - 1].danger { rows[i].divider = true }
+    }
     rows
+}
+
+priv fn copy_directory_email(mut app: Editor, a: CommandArg) -> bool {
+    if app.panel_pending || app.shell.sidebar != panel_code(.Organizations) { return false }
+    let rows = directory_menu_items(app.shell, a)
+    if rows.is_empty() || rows[0].op != .CopyDirectoryEmail { return false }
+    directory_focus(mut app, .OrganizationMore, a)
+    set_effect(mut app, .CopyDirectoryEmail, rows[0].text)
 }
 
 priv fn open_directory_menu(mut app: Editor, a: CommandArg) -> bool {
@@ -84,7 +102,7 @@ priv fn directory_menu_valid(s: Shell) -> bool {
     if rows.is_empty() || rows.len() != s.menu.main.rows.len() { return false }
     for i in 0..rows.len() {
         let old: view PaneItem = s.menu.main.rows[i]
-        if old.op != rows[i].op || old.a != rows[i].a || old.b != rows[i].b { return false }
+        if old.op != rows[i].op || old.a != rows[i].a || old.b != rows[i].b || old.text != rows[i].text { return false }
     }
     true
 }

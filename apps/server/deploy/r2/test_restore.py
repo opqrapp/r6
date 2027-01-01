@@ -252,6 +252,9 @@ class Recovery(unittest.TestCase):
     def test_v8_keeps_grants_but_discards_pending_management(self):
         self.check_discarded_invitation(8)
 
+    def test_v9_discards_pending_admin_invitations(self):
+        self.check_discarded_invitation(9)
+
     def check_discarded_invitation(self, version):
         folder = HERE.parents[1] / "internal/catalog"
         with closing(sqlite3.connect(self.catalog)) as db, db:
@@ -275,6 +278,9 @@ class Recovery(unittest.TestCase):
                 db.execute("INSERT INTO pending_access VALUES(?)", (NEW,))
                 db.execute("INSERT INTO users VALUES(?, 'former', '', 1)", (ALIAS,))
                 db.execute("INSERT INTO organization_blocks VALUES(?,?)", (ORG, ALIAS))
+            if version >= 9:
+                db.executescript((folder / "invitation_role.sql").read_text())
+                db.execute("UPDATE organization_invitations SET role='admin'")
         self.assertEqual(self.recover(), (3, 1))
         with closing(sqlite3.connect(self.target / "v2/catalog.sqlite")) as db:
             self.assertIsNone(db.execute("SELECT 1 FROM organization_invitations").fetchone())
@@ -376,7 +382,7 @@ class Recovery(unittest.TestCase):
                              [("failed", ""), ("failed", ""), *original[2:]])
 
     def test_unknown_catalog_version_cannot_publish(self):
-        for version in (0, 9):
+        for version in (0, 10):
             with closing(sqlite3.connect(self.catalog)) as db:
                 db.execute(f"PRAGMA user_version={version}")
             self.rejected()

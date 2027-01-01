@@ -1,0 +1,133 @@
+namespace outline
+
+priv fn prepare_revoke_confirmation(mut app: Editor) needs { GlyphMeasure } {
+    let state: view RevokeState = app.shell.orgTree.revoke
+    let role = if state.request.role == "admin" { "관리자" } else { "멤버" }
+    let lines = confirmation_lines(app.width, "${state.organization} · $role", state.request.email, REVOKE_IMPACT)
+    lines.offset = std.num.min(state.lines.offset, confirmation_limit(lines, app.height))
+    app.shell.orgTree.revoke.lines = move lines
+}
+
+priv fn begin_revoke(mut app: Editor, opener: CommandArg, handle: CommandArg, anchor: Box, avoid: Box)
+        -> bool needs { GlyphMeasure } {
+    if app.panel_pending || app.switching || app.locked || stale_invite_directory(app.shell) ||
+       app.shell.sidebar != sidebar_tool(.Organizations) || app.shell.field != .Idle { return false }
+    let .Some(request) = revoke_target(app.shell, opener, handle) else { return false }
+    let .Some(node) = app.shell.organizations[arg_value(opener) - 1].organization else { return false }
+    app.shell.orgTree.revoke = RevokeState {
+        stage: .Confirm, request, organization: agent_organization_label(node), opener, handle, anchor, avoid,
+        window: app.window, activeOrganization: app.shell.catalog.activeOrganization,
+        activeSpace: scope_space(app.shell.catalog), document: app.shell.catalog.selected
+    }
+    app.shell.held = .None
+    app.shell.pointer = ControlPointer {}
+    reflow(mut app)
+    directory_focus(mut app, .Dismiss, .None)
+    true
+}
+
+priv fn open_revoke_confirmation(mut app: Editor, index: u64, handle: CommandArg) -> bool needs { GlyphMeasure } {
+    let .Some(stop) = app.shell.menu.opener else { return false }
+    let .Some(anchor) = app.shell.menu.context else { return false }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let avoid = anchor
+    for hit in frame.hits {
+        if hit.op == .PaneItem && hit.a == value_arg(index) && hit.b == .None { avoid = hit.rect }
+    }
+    dismiss_pane_menu(mut app.shell)
+    begin_revoke(mut app, stop.a, handle, anchor, avoid)
+}
+
+priv fn retry_revoke(mut app: Editor, a: CommandArg) -> bool needs { Store, GlyphMeasure } {
+    let state = app.shell.orgTree.revoke.clone()
+    if a == .None || a != state.handle || app.panel_pending || app.shell.sidebar != sidebar_tool(.Organizations) ||
+       !same_revoke_scope(app) { return false }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    for part in frame.parts {
+        if !part.enabled || part.op != .RevokeInvite || part.a != a { continue }
+        if stale_invite_directory(app.shell) || state.document != app.shell.catalog.selected {
+            return start_revoke_read(mut app)
+        }
+        if state.stage != .Failed || revoke_target(app.shell, state.opener, a) != .Some(state.request.clone()) { return false }
+        let box = part_rect(part)
+        let opener = state.opener
+        return begin_revoke(mut app, opener, a, box, box)
+    }
+    false
+}
+
+priv fn revoke_decision(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg) -> bool needs { Store } {
+    let opener = app.shell.orgTree.revoke.opener
+    if op == .Dismiss {
+        app.shell.orgTree.revoke = RevokeState {}
+        app.shell.held = .None
+        app.shell.controls.active = false
+        directory_focus(mut app, .OrganizationMore, opener)
+        return true
+    }
+    let state: view RevokeState = app.shell.orgTree.revoke
+    if op != .OrganizationConfirm || a != state.handle || b != .None || state.lines.body.is_empty() ||
+       app.panel_pending || app.switching || app.locked || app.relocation.is_some() ||
+       app.docs[app.active].input.mark.is_some() || app.docs[0].input.mark.is_some() { return false }
+    let target = state.request.clone()
+    app.shell.held = .None
+    app.shell.controls.active = false
+    if app.shell.sidebar != sidebar_tool(.Organizations) || !same_revoke_scope(app) ||
+       app.shell.orgTree.revoke.document != app.shell.catalog.selected ||
+       revoke_target(app.shell, opener, a) != .Some(target.clone()) {
+        app.shell.orgTree.revoke = RevokeState {}
+        return false
+    }
+    let request = std.json.encode(target)
+    app.shell.orgTree.revoke.stage = .Sending
+    app.shell.orgTree.revoke.restore = true
+    let ok = panel_action(mut app, .RevokeInvite, arg_value(a), request)
+    if !ok && app.shell.orgTree.revoke.stage == .Sending { revoke_problem(mut app, .Failed) }
+    true
+}
+
+priv fn confirmation_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
+    match e.op {
+        .Poll | .Resize | .Focus | .Blink | .ClearEffect | .Stop | .Autosave | .ExpireChord | .CancelDrag => return .None
+        _ => {}
+    }
+    if e.op == .MouseDown || e.op == .MouseUp || e.op == .Drag {
+        if e.op != .Drag && e.a > 1 { app.shell.held = .None; return .Some(true) }
+        if button_event(mut app, e) is .Some(done) { return .Some(done) }
+        if e.op == .MouseDown {
+            let frame = shell_frame(app.shell, app.width, app.height)
+            if frame.side is .Some(r) && !within(displayed_popover(app.shell, 40 + app.shell.sidebar, r), e.x, e.y) {
+                return .Some(invoke(mut app, .Dismiss, .None, .None, ""))
+            }
+        }
+        return .Some(true)
+    }
+    let key = e.op == .ControlKey
+    if e.op == .Cancel || (key && e.arg == .ControlCancel && e.option != .ReleaseFocus) {
+        return .Some(invoke(mut app, .Dismiss, .None, .None, ""))
+    }
+    if e.op == .ActivateControl { return .Some(control_key(mut app, e, text)) }
+    let confirm = app.shell.controls.active && app.shell.controls.stop.op == .OrganizationConfirm
+    if e.op == .Tab || (key && (e.arg == .ControlNext || e.arg == .ControlPrevious ||
+       e.arg == .ControlNextGroup || e.arg == .ControlPreviousGroup)) {
+        if deskui.confirmation_next(if confirm { .Confirm } else { .Cancel }) == .Confirm {
+            let handle = app.shell.orgTree.revoke.handle
+            directory_focus(mut app, .OrganizationConfirm, handle)
+        } else { directory_focus(mut app, .Dismiss, .None) }
+        return .Some(true)
+    }
+    if (key && e.arg == .ControlActivate) || e.op == .Newline || (e.op == .Insert && text == " ") {
+        let handle = app.shell.controls.stop.a
+        if confirm { return .Some(invoke(mut app, .OrganizationConfirm, handle, .None, "")) }
+        return .Some(invoke(mut app, .Dismiss, .None, .None, ""))
+    }
+    if e.op == .Scroll || vertical_move(e) {
+        let lines: view ConfirmationLines = app.shell.orgTree.revoke.lines
+        let down = if e.op == .Scroll { e.y < 0.0 } else { e.arg == .VisualDown }
+        let offset = if down { std.num.min(lines.offset + 1, confirmation_limit(lines, app.height)) }
+                     else { lines.offset - std.num.min(lines.offset, 1) }
+        app.shell.orgTree.revoke.lines.offset = offset
+        return .Some(true)
+    }
+    .Some(false)
+}

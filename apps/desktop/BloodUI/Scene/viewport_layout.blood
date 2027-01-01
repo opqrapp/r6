@@ -7,6 +7,7 @@ priv struct LayoutRequest {
     bottom: f64 = 0.0
     through: u64 = 0
     extend: bool = false
+    field: bool = false
 }
 
 // A scroll may continue from this boundary. Any edit or resize starts a new
@@ -26,7 +27,7 @@ priv fn pane_request(app: Editor, input: Input, offset: f64, height: f64, throug
 }
 
 priv fn initial_layout(app: Editor) -> LayoutRequest {
-    if app.active == 0 { return LayoutRequest {} }
+    if app.active == 0 { return LayoutRequest { field: true } }
     let input: view Input = app.docs[app.active].input
     let span = current_selection(input).span
     pane_request(app, input, app.scroll, app.bounds.h, span.start + span.len)

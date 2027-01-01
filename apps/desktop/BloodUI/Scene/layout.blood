@@ -56,6 +56,7 @@ priv struct CachedRow {
 }
 
 priv struct Layout {
+    field: bool = false
     resume: LayoutResume = LayoutResume {}
     lines: Vec<Fragment>
     height: f64
@@ -129,7 +130,7 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
     } else {
         Layout {
             lines: Vec.with_capacity<Fragment>(capacity), height: layout.inset, width,
-            inset: layout.inset, hover_row: layout.hover_row,
+            field: request.field, inset: layout.inset, hover_row: layout.hover_row,
             languages: std.mem.take(mut layout.languages),
             syntax: std.mem.replace(mut layout.syntax, SyntaxCache {}),
             family: layout.family.clone(), font_ready: layout.font_ready, hangul: layout.hangul,
@@ -148,7 +149,8 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
         counts.push(list_start(tree, first_index))
         if completed_ancestor(tree.rows, first_index) { completed_end = after(tree.rows, first_index) }
     }
-    let keep_neighbor = !request.extend && layout.width == width && layout.font == font
+    let same_geometry = layout.width == width && layout.font == font && layout.field == request.field
+    let keep_neighbor = !request.extend && same_geometry
     let fonts = GlyphMeasure.open_fonts(std.bytes.of_str(next.family))
     assert fonts != 0
     defer GlyphMeasure.close_fonts(fonts)
@@ -178,9 +180,9 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
         }
         let first = next.lines.len()
         let runs = formatting.lookup(row.id) ?? []
-        if width != layout.width || font != layout.font ||
+        if !same_geometry ||
            !reuse_row(mut next, mut layout, row, x, text, style, runs, labels, language) {
-            let shown = if style == CODE_STYLE { runs.clone() } else { automatic_links(text, runs) }
+            let shown = if request.field || style == CODE_STYLE { runs.clone() } else { automatic_links(text, runs) }
             if style != CODE_STYLE && next.hangul { shown = font_runs(text, shown) }
             shape_row(mut next, fonts, row, x, text, style, shown, labels)
             if !language.is_empty() && runs.is_empty() { highlight_row(mut next, first, text, language) }

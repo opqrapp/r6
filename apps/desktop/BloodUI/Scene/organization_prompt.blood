@@ -5,7 +5,6 @@ priv fn organization_prompt(op: CommandOp) -> str {
         .AcceptInvite => "이 조직의 초대를 수락하려면 ‘참여’를 입력하세요"
         .RejectInvite => "초대를 거절하려면 ‘거절’을 입력하세요"
         .ResendInvite => "초대 메일을 다시 보내려면 ‘재전송’을 입력하세요"
-        .RevokeInvite => "보낸 초대를 취소하려면 ‘취소’를 입력하세요"
         .AcceptManagement => "공유와 보관을 맡으려면 ‘인수’를 입력하세요"
         .DeclineManagement => "이관을 거절하려면 ‘거절’을 입력하세요"
         .ChangeMemberRole => "역할을 변경할 계정의 이메일"
@@ -21,5 +20,15 @@ priv fn organization_prompt(op: CommandOp) -> str {
         .DeleteAgent => "에이전트를 삭제하려면 에이전트 이름을 입력하세요"
         .TestAgent => "모델 제공자에게 전송할 비공개 테스트 메시지"
         _ => ""
+    }
+}
+
+priv fn start_invitation_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str) {
+    for row in shell.organizations {
+        if row.op != op || row.a != value_arg(target) { continue }
+        let info = row.confirmation.clone() ?? AccessConfirmation { scope: row.detail.clone(), member: "", impact: "" }
+        shell.prompt = if info.member.is_empty() { "${info.scope} · $title" } else { "${info.scope} · ${info.member} · $title" }
+        shell.access_confirmation = .Some(move info)
+        break
     }
 }

@@ -2,7 +2,7 @@
 
 Blood로 만든 데스크톱 앱에서 쓰는 공통 컴포넌트 모음이다. [라이브러리](kit/package.blood)의 패키지 이름은 `deskui`다. [갤러리](gallery/main.blood)는 같은 워크스페이스에서 이 패키지를 사용하는 예제 앱이다. 닷빔 계정이나 문서, 동기화 서버를 사용하지 않는다.
 
-[전체 컴포넌트 68종](CATALOG.md)에서 사용법과 소스를 찾을 수 있다. [shadcn/ui의 All Components](https://ui.shadcn.com/docs/components) 66종에 Form과 Sonner를 더했다. 컴포넌트의 역할과 조작을 Blood로 구현했으며 React, CSS, 브라우저 런타임을 사용하지 않는다. Blocks와 AI Elements는 공식 사이트에서 별도로 관리하는 목록이다.
+[전체 컴포넌트 69종](CATALOG.md)에서 사용법과 소스를 찾을 수 있다. [shadcn/ui의 All Components](https://ui.shadcn.com/docs/components) 66종에 Form, Sonner, Confirmation Popover를 더했다. 컴포넌트의 역할과 조작을 Blood로 구현했으며 React, CSS, 브라우저 런타임을 사용하지 않는다. Blocks와 AI Elements는 공식 사이트에서 별도로 관리하는 목록이다.
 
 ## 닷빔에서 사용하기
 

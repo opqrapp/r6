@@ -106,7 +106,7 @@ func (s *Store) removeMemberAccess(ctx context.Context, actor, org, removeID str
 	return change, tx.Commit()
 }
 
-func addMember(ctx context.Context, tx *sql.Tx, org, user string) error {
+func addMember(ctx context.Context, tx *sql.Tx, org, user string, role InvitationRole) error {
 	var count int
 	var duplicate bool
 	err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE user_id=?)
@@ -127,7 +127,7 @@ func addMember(ctx context.Context, tx *sql.Tx, org, user string) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM organization_blocks WHERE organization_id=? AND user_id=?", org, user); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'member')", user, org)
+	_, err = tx.ExecContext(ctx, "INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,?)", user, org, role)
 	return err
 }
 

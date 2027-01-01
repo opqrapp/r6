@@ -5,6 +5,10 @@ priv enum OrganizationFilter { All, Admin, Member, Guest }
 
 // Directory actions expire at refresh. Keep view state by organization UUID only.
 priv struct OrganizationTree {
+    revoke: RevokeState = RevokeState {}
+    notice: str = ""
+    noticeTime: u64 = 0
+    noticeNeutral: bool = false
     wizard: OrganizationWizard = OrganizationWizard {}
     savedInvites: Map<str, OrganizationWizard> = Map.new<str, OrganizationWizard>()
     filter: OrganizationFilter = .All
@@ -19,6 +23,7 @@ priv struct OrganizationTree {
     pending: bool = false
     error: str = ""
     reveal: str = ""
+    revealAgent: str = ""
 }
 
 priv fn organization_field(op: CommandOp) -> bool {

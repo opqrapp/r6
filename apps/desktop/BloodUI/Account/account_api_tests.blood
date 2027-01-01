@@ -81,9 +81,18 @@ test "account organization invitations use distinct targets and reject stale mem
         replacesShares: true
     }
     assert (try check_invitation(invite, ACCOUNT_TEAM)) is .Ok(_)
+    assert invitation_role(invite) == .Member
+    let legacy = std.json.encode(invite).replace("\"role\":\"member\",", "")
+    assert !legacy.contains("\"role\"")
+    assert (try std.json.decode<OrganizationInvitation>(legacy)) is .Ok(old) && old == invite
+    assert !std.json.encode(InvitationInput { email: invite.email.clone() }).contains("\"role\"")
+    invite.role = "owner"
+    assert (try check_invitation(invite, ACCOUNT_TEAM)) is .Err(_)
+    invite.role = "admin"
     assert (try check_invitation(invite, ACCOUNT_SPACE)) is .Err(_)
     let incoming = OrganizationResult {}
     invitation_rows(mut incoming, [invite.clone()])
+    assert incoming.rows[2].title == "관리자로 참여…"
     assert incoming.rows.len() == 4 && incoming.rows[2].op == .AcceptInvite && incoming.rows[3].op == .RejectInvite
     let owner = OrganizationMember { userID: ACCOUNT_ALICE, email: profile.email.clone(), role: "admin" }
     let other = OrganizationMember { userID: ACCOUNT_BOB, email: profile.email.clone(), role: "member" }
@@ -94,6 +103,7 @@ test "account organization invitations use distinct targets and reject stale mem
     assert result.rows[0].op == .Idle && result.rows[1].op == .ReviewRemoval
     assert result.rows[2].op == .ReviewBlock && result.rows[2].a == result.rows[1].a
     assert result.rows[3].op == .ChangeMemberRole && result.rows[3].confirmation.is_some()
+    assert result.rows[5].directoryMenu is .Some(menu) && menu.detail.contains("관리자")
     assert result.rows[5].op == .ResendInvite && result.rows[6].op == .RevokeInvite && result.rows[5].a == result.rows[6].a
     assert result.rows[1].a != result.rows[5].a && result.actions[0].member == .Some(other)
     assert (try verify_organization_action(result.actions[0], .RemoveMember, profile)) is .Ok(_)

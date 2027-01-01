@@ -67,8 +67,7 @@ priv fn panel_paragraph(mut content: PanelContent, text: str, role: PanelTextRol
 // Only creation actions use a leading plus as a mark. Preserve literal names
 // including an existing agent whose name happens to start with the same text.
 priv fn panel_add_mark(row: PanelRow) -> bool {
-    (row.op == .CreateWorkspace && row.title.starts_with("＋ ")) ||
-        (row.op == .AddAgent && row.title == "＋ 에이전트 추가")
+    row.op == .CreateWorkspace && row.title.starts_with("＋ ")
 }
 
 priv fn measure_panel_row(mut row: PanelRow, width: f64, kind: Option<PanelKind>) needs { GlyphMeasure } {
@@ -103,7 +102,9 @@ priv fn measure_panel_row(mut row: PanelRow, width: f64, kind: Option<PanelKind>
     } else if share_choice(row.op) {
         panel_paragraph(mut content, row.title, .Heading, 1)
         panel_paragraph(mut content, row.detail, .Note, 1)
-    } else if kind == .Some(.Sharing) || kind == .Some(.Organizations) || kind.is_none() {
+    } else if kind == .Some(.Organizations) {
+        measure_organization_form(mut content, row)
+    } else if kind == .Some(.Sharing) || kind.is_none() {
         let danger = row.op == .Unshare || row.op == .BlockMember || row.op == .RemoveMember || row.op == .DeleteOrganization ||
                      row.op == .DeleteAgent || row.op == .RevokeInvite
         let action = row.op == .ChangeAccess || row.op == .Unshare
@@ -128,7 +129,7 @@ priv fn prepare_panel_text(mut s: Shell, f: ShellFrame) needs { GlyphMeasure } {
         if kind == .Some(.Inbox) {
             for i in 0..s.inbox.len() { measure_panel_row(mut s.inbox[i], width, kind) }
         } else if kind == .Some(.Organizations) {
-            for i in 0..s.organizations.len() { measure_panel_row(mut s.organizations[i], width, kind) }
+            for i in 0..s.organizations.len() { measure_directory_row(mut s.organizations[i], r.w) }
         } else if s.sidebar == mode {
             for i in 0..s.rows.len() { measure_panel_row(mut s.rows[i], width, kind) }
         }
@@ -145,19 +146,24 @@ priv struct PanelSlice {
 
 // Continue long messages on the next scroll step. No command gets a second
 // action target and there is no change to the underlying row or its key.
-priv fn panel_slices(style: deskui.ThemeStyle, rows: Vec<PanelRow>, r: Box) -> Vec<PanelSlice> {
+priv fn panel_slices(style: deskui.ThemeStyle, rows: Vec<PanelRow>, r: Box, organization: bool) -> Vec<PanelSlice> {
     let result = Vec.new<PanelSlice>()
-    let capacity = std.f64.max(1.0, std.f64.floor((r.h - 16.0) / 16.0)).to_u64()
+    let padding = if organization { 12.0 } else { 16.0 }
+    let capacity = std.f64.max(1.0, std.f64.floor((r.h - padding) / 16.0)).to_u64()
     for i in 0..rows.len() {
         let row: view PanelRow = rows[i]
         if style != .Figma || row.content.lines.is_empty() || row.content.width != r.w - 2.0 * PANEL_TEXT_X {
-            result.push(PanelSlice { index: i, height: panel_row_height(style, row) })
+            let height = if organization && organization_editable(row.op) { PANEL_DETAIL_HEIGHT }
+                         else if organization && row.op == .SendInvite { navigation_height(style) }
+                         else { panel_row_height(style, row) }
+            result.push(PanelSlice { index: i, height })
             continue
         }
         let first = 0u64
         while first < row.content.lines.len() {
             let count = std.num.min(capacity, row.content.lines.len() - first)
-            result.push(PanelSlice { index: i, first, count, height: 16.0 + 16.0 * count.to_f64() })
+            let height = if count == 1 { 32.0 } else { padding + 16.0 * count.to_f64() }
+            result.push(PanelSlice { index: i, first, count, height })
             if row.op != .Idle { break }
             first += count
         }

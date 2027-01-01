@@ -5,16 +5,16 @@ test "only creation rows turn a leading plus into an icon in measured and compac
         let s = shell_fixture()
         let body = area(0.0, 40.0, 260.0, 160.0)
         let rows: Vec<PanelRow> = [
-            PanelRow { title: "＋ 에이전트 추가", op: .AddAgent, a: .Value(1) },
+            PanelRow { title: "＋ 워크스페이스 만들기", op: .CreateWorkspace, a: .Value(1) },
             PanelRow { title: "＋ 샘플 설정…", op: .AddAgent, a: .Value(2) }
         ]
-        for i in 0..rows.len() { measure_panel_row(mut rows[i], body.w - 32.0, .Some(.Organizations)) }
+        for i in 0..rows.len() { measure_panel_row(mut rows[i], body.w - 32.0, .None) }
         for style in [deskui.ThemeStyle.Figma, .Desk, .MacOS] {
             let f = ShellFrame { style }
-            panel_list(mut f, s, body, rows, sidebar_tool(.Organizations))
+            panel_list(mut f, s, body, rows, UPDATE_PANEL)
             let marks = 0u64
             for d in f.draws { if d.symbol == "plus" { marks += 1 } }
-            assert marks == 1 && frame_draws(f, "에이전트 추가") && frame_draws(f, "＋ 샘플 설정…")
+            assert marks == 1 && frame_draws(f, "워크스페이스 만들기") && frame_draws(f, "＋ 샘플 설정…")
             assert f.parts.len() == 2 && f.parts[0].a == .Value(1) && f.parts[1].a == .Value(2)
         }
     }

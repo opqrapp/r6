@@ -3,7 +3,7 @@ namespace outline
 priv struct OrganizationSession {
     job: u64 = 0
     changing: bool = false
-    directoryEdit: bool = false
+    directoryEdit: Option<CommandOp> = .None
     access: u64 = 0
     space: u64 = 0
     // Windows without a workspace all have space 0; the bound organization tells them apart.
@@ -142,6 +142,16 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
             fail publication_conflict()
         }
         task.action = b.auth.remote.actions.lookup(query.target)
+        if command == .RevokeInvite { verify_revocation(b, task)? }
+        if query.agentCreation is .Some(creation) {
+            let .Some(action) = task.action else { fail invalid_account() }
+            let .Some(group) = action.group else { fail invalid_account() }
+            let .Some(agent) = action.agent else { fail invalid_account() }
+            if panel != .Organizations || command != .AgentToken || query.window != b.auth.remote.window ||
+               creation.account != account_badge_key(b.api) || creation.organization != group.id ||
+               action.kind != .Agent || group.role != "admin" || group.id == b.profile.personal ||
+               agent.original.is_some() || creation.draft.original.is_some() { fail invalid_account() }
+        }
         if panel == .Organizations && command == .NewOrganization {
             let .Some(action) = task.action else { fail invalid_account() }
             if query.window != b.auth.remote.window || action.kind != .Create { fail invalid_account() }
@@ -154,8 +164,9 @@ priv fn organization_start(mut b: Backend, document: u64, query: PanelRequest)
     worker_submit(key, 6, std.json.encode(task))?
     // A rejected inline edit keeps this directory's opaque handles available
     // for corrections. A successful edit or a new read invalidates them all.
-    let directoryEdit = panel == .Organizations && (command == .NewOrganization || organization_field(command))
-    let actions = if directoryEdit { std.mem.take(mut b.auth.remote.actions) } else { Map.new<u64, OrganizationAction>() }
+    let directoryEdit: Option<CommandOp> = if panel == .Organizations && (command == .NewOrganization ||
+       command == .RevokeInvite || query.agentCreation.is_some() || organization_field(command)) { .Some(command) } else { .None }
+    let actions = if directoryEdit.is_some() { std.mem.take(mut b.auth.remote.actions) } else { Map.new<u64, OrganizationAction>() }
     b.auth.remote = OrganizationSession {
         directoryEdit, actions, job: key, changing: task.query.command != .Idle, access: b.access_revision, space: b.active, org: org_bound(b),
         document, panel: .Some(panel), item: task.item.clone(), window: query.window, target, withdrawing, sharing
@@ -202,7 +213,16 @@ priv fn publication_finish(mut b: Backend, space: Workspace, move reply: Publica
 priv fn organization_accept(mut b: Backend, space: Workspace, move reply: OrganizationResult)
         -> str needs { SQLite, Workers, AuthHost, RankEntropy, Disk, Defaults } fails { Issue } {
     if reply.error is .Some(issue) {
-        if b.auth.remote.directoryEdit && issue.code != 401 {
+        if b.auth.remote.directoryEdit == .Some(.RevokeInvite) {
+            let stale = issue.code == 403 || issue.code == 404 || issue.code == 409
+            if stale || reply.uncertain { b.auth.remote.actions = Map.new<u64, OrganizationAction>() }
+            if stale { return std.json.encode(PanelState { wizardRejected: issue.message.clone() }) }
+        }
+        if b.auth.remote.directoryEdit == .Some(.AgentToken) && (issue.code == 403 || issue.code == 404) {
+            // The group or the administrator grant may have changed since the sheet opened.
+            return std.json.encode(PanelState { wizardRejected: issue.message.clone() })
+        }
+        if b.auth.remote.directoryEdit.is_some() && issue.code != 401 {
             return std.json.encode(PanelState { organizationError: issue.message.clone(), organizationUncertain: reply.uncertain })
         }
         let error = remote_error(issue)
@@ -213,10 +233,11 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         return error
     }
     if reply.delivery.is_some() { return std.json.encode(PanelState { delivery: move reply.delivery }) }
-    if b.auth.remote.directoryEdit {
+    if b.auth.remote.directoryEdit.is_some() {
         b.auth.remote.actions = Map.new<u64, OrganizationAction>()
-        b.auth.remote.directoryEdit = false
+        b.auth.remote.directoryEdit = .None
     }
+    if !reply.revokedInvite.is_empty() { return std.json.encode(PanelState { revokedInvite: move reply.revokedInvite }) }
     if reply.publication is .Some(result) { return publication_finish(mut b, space, result.clone())? }
     if reply.invitations is .Some(n) { b.auth.invitations = n }
     // Directory rows and their action keys were built under the first profile.
@@ -261,7 +282,9 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
         if index > handles.len() { fail invalid_account() }
         reply.rows[i].a = value_arg(handles[index - 1])
     }
-    std.json.encode(PanelState { rows: std.mem.take(mut reply.rows), organizationChanged: move reply.changed })
+    std.json.encode(PanelState {
+        rows: std.mem.take(mut reply.rows), organizationChanged: move reply.changed, agentCreated: move reply.agentCreated
+    })
 }
 
 priv fn organization_poll(mut b: Backend, document: u64, panel: PanelKind)

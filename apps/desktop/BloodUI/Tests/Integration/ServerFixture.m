@@ -10,6 +10,7 @@ uint64_t dp_test_traffic_received(void) { return HGReadProfilerCounters().receiv
 @property(nonatomic) NSURL *root;
 @property(nonatomic) NSTask *server;
 @property(nonatomic) NSString *address;
+@property(nonatomic) NSString *agentKey;
 @end
 @implementation DPServerFixture
 @end
@@ -26,7 +27,7 @@ static NSTask *spawnFixture(DPServerFixture *fixture, NSString *name, NSArray *a
     if (!bin.isAbsolutePath) return nil;
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = [NSURL fileURLWithPath:[bin stringByAppendingPathComponent:name]];
-    task.environment = @{@"HOME": fixture.root.path};
+    task.environment = @{@"HOME": fixture.root.path, @"R6_AGENT_ENCRYPTION_KEY": fixture.agentKey};
     task.arguments = arguments;
     task.standardOutput = [NSPipe pipe];
     if (![task launchAndReturnError:NULL]) return nil;
@@ -65,6 +66,10 @@ static NSData *createFixture(void) {
     DPServerFixture *fixture = [DPServerFixture new];
     fixture.root = root.URLByResolvingSymlinksInPath;
     fixture.address = @"127.0.0.1:0";
+    // Keep this disposable key across restarts of the same isolated test server.
+    uint8_t bytes[32];
+    arc4random_buf(bytes, sizeof bytes);
+    fixture.agentKey = [[NSData dataWithBytes:bytes length:sizeof bytes] base64EncodedStringWithOptions:0];
     @synchronized (fixtures()) { fixtures()[token] = fixture; }
     NSDictionary *info = @{@"directory": fixture.root.path, @"token": token};
     return [NSJSONSerialization dataWithJSONObject:info options:0 error:NULL];

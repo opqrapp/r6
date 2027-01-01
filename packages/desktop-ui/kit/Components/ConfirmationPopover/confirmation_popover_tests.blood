@@ -1,0 +1,30 @@
+namespace deskui.confirmation_tests
+
+test "confirmation keeps actions visible and avoids the opening menu item" {
+    for w in [264.0f32, 490.0, 1000.0] {
+        let size = ui.Size { w, h: 300.0 }
+        for y in [0.0f32, 128.0, 170.0, 214.0, 252.0] {
+            let anchor = ui.Rect.new(w - 38.0, y, 28.0, 28.0)
+            let item = ui.Rect.new(w - 240.0, y, 230.0, 32.0)
+            for count in [3u64, 48] {
+                let layout = deskui.confirmation_layout(size, anchor, item, count)
+                assert layout.panel.x >= 0.0 && layout.panel.right() <= size.w
+                assert layout.panel.y >= 0.0 && layout.panel.bottom() <= size.h
+                assert layout.cancel.x >= layout.panel.x && layout.cancel.right() < layout.confirm.x
+                assert layout.confirm.bottom() <= item.y || layout.confirm.y >= item.bottom()
+                assert layout.body.bottom() < layout.confirm.y
+                assert layout.body.h == deskui.confirmation_visible(size.h, count).to_f32() * deskui.CONFIRMATION_LINE
+            }
+        }
+    }
+}
+
+test "confirmation keeps cancellation distinct from a destructive action" {
+    let prompt = deskui.AlertPrompt {
+        title: "초대를 취소할까요?", description: "이 초대로는 더 이상 참여할 수 없습니다."
+        cancel: "아니요, 유지", confirm: "예, 초대 취소", destructive: true
+    }
+    assert prompt.button_kind(.Cancel) == .Secondary && prompt.button_kind(.Confirm) == .Danger
+    assert prompt.button_label(.Cancel) == "아니요, 유지"
+    assert deskui.confirmation_next(.Cancel) == .Confirm && deskui.confirmation_next(.Confirm) == .Cancel
+}

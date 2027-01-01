@@ -206,3 +206,64 @@ func TestInvitationMailRequiresBetaChannel(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminInvitationSurvivesRetryAndResend(t *testing.T) {
+	root := t.TempDir()
+	h := serve(t, root)
+	team := createTeam(t, h)
+	path := organizationsPath + "/" + team.ID + "/invitations"
+	const admin = `{"email":"b@example.invalid","role":"admin","message":"함께해요"}`
+	first := invitationResult(t, call(h, "POST", path, admin))
+	if first.Role != catalog.InviteAdmin || invitationResult(t, call(h, "POST", path, admin)) != first {
+		t.Fatal("retry failed to preserve admin invitation", first)
+	}
+	expect(t, call(h, "POST", path, inviteB), 409)
+	local, err := newHandler(root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := local.open(); err != nil {
+		t.Fatal(err)
+	}
+	defer local.catalog.Close()
+	h = local
+	login(t, h, "b", otherToken)
+	login(t, h, "c", thirdToken)
+	expect(t, requestAs(h, otherToken, "GET", path, ""), 404)
+	next := invitationResult(t, call(h, "POST", path+"/"+first.ID+"/resend", ""))
+	if next.ID == first.ID || next.Role != catalog.InviteAdmin || next.Message != first.Message {
+		t.Fatal("invalid resent invitation", next)
+	}
+	if got := incoming(t, h, otherToken); len(got) != 1 || got[0] != next {
+		t.Fatal("recipient did not see admin role", got)
+	}
+	const accept = `{"replaceShares":false}`
+	join := receivedInvitations + "/" + next.ID + "/accept"
+	expect(t, requestAs(h, otherToken, "POST", receivedInvitations+"/"+first.ID+"/accept", accept), 404)
+	expect(t, requestAs(h, thirdToken, "POST", join, accept), 404)
+	expect(t, requestAs(h, otherToken, "POST", join, accept), 204)
+	if got := organizationRole(t, h, otherToken, team.ID, true, true); got != "admin" {
+		t.Fatal("wrong role after accepting", got)
+	}
+	expect(t, requestAs(h, otherToken, "POST", path, `{"email":"c@example.invalid","role":"member"}`), 200)
+}
+
+func TestInvitationRejectsUnapprovedRoles(t *testing.T) {
+	h := serve(t, t.TempDir())
+	login(t, h, "b", otherToken)
+	team := createTeam(t, h)
+	path := organizationsPath + "/" + team.ID + "/invitations"
+	for _, role := range []string{`"Admin"`, `"admin "`, `""`, `true`, `null`, `1`} {
+		expect(t, call(h, "POST", path, `{"email":"b@example.invalid","role":`+role+`}`), 400)
+	}
+	i := invitationResult(t, call(h, "POST", path, inviteB))
+	if i.Role != catalog.InviteMember {
+		t.Fatal("legacy invitation must default to member", i)
+	}
+	expect(t, call(h, "POST", path, `{"email":"b@example.invalid","role":"admin"}`), 409)
+	expect(t, call(h, "POST", path+"/"+i.ID+"/resend", `{"role":"admin"}`), 400)
+	join := receivedInvitations + "/" + i.ID + "/accept"
+	expect(t, requestAs(h, otherToken, "POST", join, `{"replaceShares":false,"role":"admin"}`), 400)
+	expect(t, requestAs(h, otherToken, "POST", join, `{"replaceShares":false}`), 204)
+	expect(t, requestAs(h, otherToken, "POST", path, `{"email":"c@example.invalid","role":"admin"}`), 403)
+}

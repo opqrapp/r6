@@ -2,11 +2,13 @@ namespace gallery
 
 fn confirm_draft(decision: deskui.AlertDecision) -> Msg { overlay(.Decide { decision }) }
 
+fn confirm_invitation(decision: deskui.AlertDecision) -> Msg { overlay(.Invitation { decision }) }
+
 fn overlays_layer(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
     let page = s.page
     let open = s.overlays.open
     match page {
-        .Popover => deskui.popover_backdrop(mut v, "outside", open, overlay(.Close { page }))
+        .Popover | .ConfirmationPopover => deskui.popover_backdrop(mut v, "outside", open, overlay(.Close { page }))
         .AlertDialog => {
             let prompt = deskui.AlertPrompt {
                 title: "초안을 삭제할까요?"

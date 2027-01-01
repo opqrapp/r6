@@ -32,6 +32,14 @@ priv struct AgentDraft {
     prompt: str = ""
 }
 
+// Sent with the secure field's one-shot request. The draft never contains a key.
+@derive(std.Json)
+priv struct AgentCreation {
+    account: str
+    organization: str
+    draft: AgentDraft
+}
+
 @derive(std.Json)
 priv struct AgentDirectory { agents: Vec<OrganizationAgent> }
 

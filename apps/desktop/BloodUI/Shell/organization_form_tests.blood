@@ -1,0 +1,89 @@
+namespace outline
+
+test "organization review keeps the original scope and recipient through both invitation prompts" {
+    let profile = account_test_profile()
+    let group = profile.organizations[0].clone()
+    profile.organizations.push(AccountOrganization { id: ACCOUNT_SPACE, name: group.name.clone(), role: "member" })
+    let source = OrganizationResult {}
+    roster_rows(mut source, [], [], group, profile)
+    let scope = "개발 · 22442B"
+    let s = shell_fixture()
+    s.organizations = source.rows.clone()
+    start_prompt(mut s, .InviteEmail, 1, prompt_title(.InviteEmail), "")
+    assert s.prompt.contains(scope)
+    let query = PanelRequest { window: 1, panel: .Organizations, command: .InviteEmail, target: 1,
+                               text: "so@example.kr", ranges: [] }
+    let .Ok(draft) = try invitation_form(group, source.actions[0], query) else { assert false; return }
+    query.command = .InviteMessage
+    query.text = "환영합니다"
+    let .Ok(review) = try invitation_form(group, draft.actions[0], query) else { assert false; return }
+    assert review.actions[0].email == "so@example.kr" && review.actions[0].note == "환영합니다"
+    s.organizations = move review.rows
+    assert s.organizations[0].title == scope
+    start_prompt(mut s, .SendInvite, 1, prompt_title(.SendInvite), "")
+    assert s.prompt.contains(scope) && s.prompt.contains("so@example.kr") && s.query.is_empty()
+    let f = ShellFrame {}
+    prompt_bar(mut f, s, 490.0)
+    assert frame_draws(f, "받는 사람 · so@example.kr")
+    assert frame_draws(f, "$scope · ${prompt_title(.SendInvite)}")
+}
+
+test "organization form separates information, edits and actions and hovers through the last point" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        let body = area(0.0, 0.0, 180.0, 240.0)
+        let rows: Vec<PanelRow> = [
+            PanelRow { title: "여백", detail: "관리자" },
+            PanelRow { title: "모델 ID", detail: "atlas-mini", op: .AgentModel, a: .Value(5) },
+            PanelRow { title: "저장된 설정으로 비공개 테스트…", op: .TestAgent, a: .Value(5) }
+        ]
+        for i in 0..rows.len() { measure_directory_row(mut rows[i], body.w) }
+        let f = ShellFrame { pointer: ControlPointer { x: 9.0, y: 131.0 } }
+        panel_list(mut f, s, body, rows, sidebar_tool(.Organizations))
+        assert f.hits.len() == 2 && f.parts.len() == 3 && !f.parts[0].enabled
+        assert f.hits[0].op == .AgentModel && f.hits[1].op == .TestAgent
+        let box = f.hits[1].rect
+        assert box.x == 8.0 && box.w == 164.0 && box.y == 88.0 && box.h == 44.0
+        let assert .Some(hit) = shell_hit(f, 9.0, 131.0)
+        assert hit.op == .TestAgent && hit.a == .Value(5)
+        assert shell_hit(f, 7.0, 131.0).is_none() && shell_hit(f, 9.0, 132.0).is_none()
+        let pencil = false
+        let play = false
+        let hovered = false
+        for d in f.draws {
+            if d.symbol == "pencil" { pencil = d.rect.x > 140.0 }
+            if d.symbol == "play.circle" { play = d.rect.x < 32.0 }
+            if d.color == HOVER { hovered = d.rect == box }
+        }
+        assert hovered && pencil && play
+    }
+}
+
+test "inbox actions keep the same text column as their organization and cover both lines" {
+    provide { GlyphMeasure } {
+        let data = OrganizationResult {}
+        let node = OrganizationNode {}
+        directory_row(mut data, node, .Invitations, PanelRow { title: "받은 초대" }, 1)
+        directory_row(mut data, node, .Invitation, PanelRow { title: "여백", detail: "초대자" })
+        directory_row(mut data, node, .Invitation, PanelRow { title: "초대 거절…", detail: "다시 초대 필요", op: .RejectInvite, a: .Value(9) })
+        let s = shell_fixture()
+        s.organizations = move data.rows
+        let _ = s.orgTree.expanded.insert("invitations")
+        for width in [180.0f64, 240.0] {
+            for i in 0..s.organizations.len() { measure_directory_row(mut s.organizations[i], width) }
+            let frame = directory_frame(s, width)
+            let box = tree_row(frame, .RejectInvite, 9)
+            assert box.h == 40.0 && box.x == PANEL_INSET && box.w == width - 2.0 * PANEL_INSET
+            let labels = 0u64
+            for d in frame.draws {
+                if d.text == "여백" || d.text == "초대 거절…" {
+                    assert d.rect.x == directory_subject_x(width) - 16.0
+                    labels += 1
+                }
+            }
+            assert labels == 2
+            let assert .Some(hit) = shell_hit(frame, box.x + 1.0, box.y + box.h - 1.0)
+            assert hit.op == .RejectInvite && hit.a == .Value(9)
+        }
+    }
+}

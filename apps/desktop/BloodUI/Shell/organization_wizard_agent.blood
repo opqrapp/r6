@@ -1,0 +1,154 @@
+namespace outline
+
+// Use the same boundaries for pagination and painting at the compact breakpoint.
+priv fn agent_model_top(r: Box) -> f64 {
+    let reserve = if r.h < 306.0 { 126.0 } else if r.h < 450.0 { 144.0 } else { 224.0 }
+    r.y + r.h - reserve
+}
+
+priv fn agent_host_top(r: Box) -> f64 {
+    r.y + (if r.h < 320.0 { 82.0 } else if r.h < 450.0 { 100.0 } else { 152.0 })
+}
+
+priv fn agent_address_capacity(r: Box) -> u64 {
+    let room = agent_model_top(r) - agent_host_top(r) - 54.0
+    std.f64.max(1.0, std.f64.floor(room / 16.0)).to_u64()
+}
+
+priv fn agent_instruction_box(r: Box, compact: bool) -> Box {
+    let y = r.y + (if compact { 188.0 } else { 240.0 })
+    let bottom = r.y + r.h - (if compact { 56.0 } else { 70.0 })
+    area(r.x + 22.0, y, r.w - 44.0, std.f64.min(144.0, bottom - y))
+}
+
+priv fn prepare_agent_instructions(mut w: OrganizationWizard, width: f64, height: f64) needs { GlyphMeasure } {
+    let r = wizard_bounds(w, width, height)
+    let box = agent_instruction_box(r, wizard_compact(w, r))
+    let limit = std.f64.max(1.0, std.f64.floor((box.h - 6.0) / 21.0)).to_u64()
+    w.agentLines = panel_wrap(w.agent.prompt, box.w - 20.0, 12.0, caption_weight(.Figma, false), limit)
+}
+
+priv fn prepare_agent_address(mut w: OrganizationWizard, width: f64, height: f64) needs { GlyphMeasure } {
+    let r = wizard_bounds(w, width, height)
+    let face = caption_weight(.Figma, false)
+    let url = agent_address(account_trim(w.agent.baseURL)) ?? ""
+    w.agentLines = panel_wrap(url, r.w - 44.0, 11.0, face, url.len())
+    w.agentNotice = panel_wrap(w.error, r.w - 44.0, 11.0, face, w.error.len())
+    w.offset = std.num.min(w.offset, wizard_scroll_limit(w, r))
+}
+
+priv fn agent_wizard_target(mut f: ShellFrame, w: OrganizationWizard, box: Box) {
+    let x = box.x + 22.0
+    let room = box.w - 22.0
+    let basics = w.step == .AgentBasics
+    let name = account_trim(w.agent.name)
+    let target = if basics { w.name.clone() } else { "${w.name} / $name" }
+    symbol(mut f, area(box.x, box.y, 16.0, 20.0), "building.2", 15.0, INK)
+    caption(mut f, area(x, box.y, room, 20.0), transfer_label(target, room, 12.0), 12.0, INK, true, false)
+    let scope = "조직원이 공유 문서의 댓글에서 이 에이전트를 호출할 수 있습니다."
+    if box.h >= 38.0 {
+        caption(mut f, area(box.x, box.y + 20.0, box.w, 18.0), scope, 11.0, SECONDARY, false, false)
+    }
+    part(mut f, Hit { rect: box, op: .Idle }, "$target · $scope", LIST_ITEM, false, false)
+}
+
+priv fn agent_wizard_note(mut f: ShellFrame, box: Box, error: str) {
+    if error.is_empty() { return }
+    let y = box.y
+    for line in shortcut_error_lines(error, box.w) {
+        caption(mut f, area(box.x, y, box.w, 16.0), line, 11.0, BROWSE_ALERT, false, false)
+        y += 16.0
+    }
+    part(mut f, Hit { rect: box, op: .Idle }, error, LIST_ITEM, false, false)
+}
+
+priv fn agent_wizard_preview(mut f: ShellFrame, w: OrganizationWizard, r: Box, y: f64, compact: bool) {
+    let count = std.num.min(w.agentLines.len(), agent_address_capacity(r))
+    let last = w.agentLines.len() - count
+    let first = std.num.min(w.offset, last)
+    if f.panel_limits[0] > last {
+        let at = std.num.min(w.offset, f.panel_limits[0])
+        wizard_scroll_buttons(mut f, r, at, 2, w.agentNotice.len(), compact, "오류 줄")
+    } else if last > 0 {
+        wizard_scroll_buttons(mut f, r, first, count, w.agentLines.len(), compact)
+    }
+    if count == 0 { return }
+    let box = area(r.x + 22.0, y, r.w - 44.0, count.to_f64() * 16.0)
+    for i in first..first + count {
+        let line = area(box.x, y + (i - first).to_f64() * 16.0, box.w, 16.0)
+        caption(mut f, line, w.agentLines[i], 11.0, SECONDARY, false, false)
+    }
+    let full = std.text.join(w.agentLines, "")
+    part(mut f, Hit { rect: box, op: .Idle }, "연결할 주소 · $full", LIST_ITEM, false, false)
+}
+
+priv fn draw_agent_wizard(mut f: ShellFrame, s: Shell, r: Box, footer: Box, compact: bool) {
+    let w: view OrganizationWizard = s.orgTree.wizard
+    let basics = w.step == .AgentBasics
+    let x = r.x + 22.0
+    let width = r.w - 44.0
+    let end = x + width
+    let target = area(x, r.y + (if compact { 62.0 } else { 101.0 }), width, if !basics && r.h < 320.0 { 20.0 } else { 38.0 })
+    agent_wizard_target(mut f, w, target)
+    let y = if basics { r.y + (if compact { 100.0 } else { 152.0 }) } else { agent_host_top(r) }
+    let top = area(x, y, width, 18.0)
+    let first = area(x, y + 18.0, width, 36.0)
+    let note = area(x, y + 54.0, width, 16.0)
+    let enabled = !w.busy && !w.lost
+    if basics {
+        caption(mut f, top, "이름", 12.0, INK, true, false)
+        wizard_input(mut f, s, first, .AgentName, .AgentName, "에이전트 이름", w.agent.name)
+        let label = area(x, note.y + 16.0, width, 18.0)
+        caption(mut f, label, "지침 · 선택", 12.0, INK, true, false)
+        let body = agent_instruction_box(r, compact)
+        wizard_input(mut f, s, body, .AgentInstructions, .AgentInstructions, "에이전트가 따를 지침", w.agent.prompt)
+        let nameError = agent_wizard_error(w.agent, .AgentName)
+        let promptError = agent_wizard_error(w.agent, .AgentInstructions)
+        let error = if !w.error.is_empty() { w.error.clone() }
+                    else if !w.agent.name.is_empty() && !nameError.is_empty() { nameError.clone() }
+                    else { promptError.clone() }
+        agent_wizard_note(mut f, note, error)
+        wizard_button(mut f, area(end - 108.0, footer.y, 52.0, 30.0), "취소", .Cancel, .Secondary, !w.busy)
+        wizard_button(mut f, area(end - 48.0, footer.y, 48.0, 30.0), "다음", .Next, .Primary,
+                      enabled && nameError.is_empty() && promptError.is_empty())
+        return
+    }
+    caption(mut f, top, "API 기본 주소 · 공개 HTTPS", 12.0, INK, true, false)
+    wizard_input(mut f, s, first, .AgentHost, .AgentHost, "https://api.example.com/v1", w.agent.baseURL)
+    let hostError = agent_wizard_error(w.agent, .AgentHost)
+    if !hostError.is_empty() && (!w.agent.baseURL.is_empty() || w.error == hostError) {
+        agent_wizard_note(mut f, note, hostError)
+    }
+    agent_wizard_preview(mut f, w, r, note.y, compact)
+    let modelY = agent_model_top(r)
+    let half = (width - 10.0) * 0.5
+    let column = if compact { half } else { width }
+    let keyX = if compact { x + half + 10.0 } else { x }
+    let keyY = if compact { modelY } else { modelY + 62.0 }
+    let labelHeight: f64 = if r.h < 306.0 { 0.0 } else { 18.0 }
+    if labelHeight > 0.0 {
+        caption(mut f, area(x, modelY, column, labelHeight), "모델 ID", 12.0, INK, true, false)
+        caption(mut f, area(keyX, keyY, column, labelHeight), "API 키", 12.0, INK, true, false)
+    }
+    let modelBox = area(x, modelY + labelHeight, column, 36.0)
+    let keyBox = area(keyX, keyY + labelHeight, column, 36.0)
+    wizard_input(mut f, s, modelBox, .AgentModel, .AgentModel, "모델 ID", w.agent.model)
+    wizard_input(mut f, s, keyBox, .AgentToken, .AgentKey, "API 키", agent_mask(w.agentSecret.len()))
+    let modelError = agent_wizard_error(w.agent, .AgentModel)
+    let error = if !w.error.is_empty() && w.error != hostError { w.error.clone() }
+                else if !w.agent.model.is_empty() { modelError.clone() } else { "" }
+    let alert = area(x, keyBox.y + 38.0, width, 32.0)
+    if !w.agentNotice.is_empty() && error == w.error {
+        let count = std.num.min(w.agentNotice.len(), 2)
+        let start = std.num.min(w.offset, w.agentNotice.len() - count)
+        for i in 0..count {
+            let line = area(x, alert.y + i.to_f64() * 16.0, width, 16.0)
+            caption(mut f, line, w.agentNotice[start + i], 11.0, BROWSE_ALERT, false, false)
+        }
+        part(mut f, Hit { rect: alert, op: .Idle }, error, LIST_ITEM, false, false)
+    } else { agent_wizard_note(mut f, alert, error) }
+    wizard_button(mut f, area(end - 164.0, footer.y, 52.0, 30.0), "이전", .Previous, .Secondary, enabled)
+    let button = if w.busy { "처리 중…" } else { "에이전트 추가" }
+    wizard_button(mut f, area(end - 104.0, footer.y, 104.0, 30.0), button, .AgentSubmit, .Primary,
+                  enabled && agent_wizard_valid(w.agent) && !w.agentSecret.is_empty())
+}

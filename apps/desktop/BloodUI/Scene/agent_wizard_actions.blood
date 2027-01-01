@@ -1,0 +1,78 @@
+namespace outline
+
+priv fn agent_wizard_focus_error(mut app: Editor, field: CommandOp) -> bool {
+    let error = agent_wizard_error(app.shell.orgTree.wizard.agent, field)
+    if error.is_empty() { return false }
+    app.shell.orgTree.wizard.error = move error
+    wizard_field(mut app, field)
+    let span = Span { start: 0, len: units(app.shell.query) }
+    app.docs[0].input.saved.selection = Selection { span, anchor: 0 }
+    true
+}
+
+priv fn agent_wizard_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg) -> bool needs { Store } {
+    if op == .Dismiss && a == .None && (b == .None || b == .CloseOverlay) { return agent_wizard_cancel(mut app) }
+    if b != .None || app.docs[0].input.mark.is_some() { return false }
+    let basics = app.shell.orgTree.wizard.step == .AgentBasics
+    let action = if op == .Submit && a == .None {
+        if basics { WizardAction.Next } else { WizardAction.AgentSubmit }
+    } else if op == .Wizard && a is .Wizard(choice) { choice } else { return false }
+    if action == .Cancel { return agent_wizard_cancel(mut app) }
+    if app.shell.orgTree.wizard.lost { return false }
+    wizard_remember(mut app)
+    if basics {
+        match action {
+            .AgentName => wizard_field(mut app, .AgentName)
+            .AgentInstructions => wizard_field(mut app, .AgentInstructions)
+            .Next => {
+                if agent_wizard_focus_error(mut app, .AgentName) ||
+                   agent_wizard_focus_error(mut app, .AgentInstructions) { return false }
+                app.shell.orgTree.wizard.step = .AgentConnection
+                app.shell.orgTree.wizard.error = ""
+                wizard_field(mut app, .AgentHost)
+            }
+            _ => return false
+        }
+        return true
+    }
+    match action {
+        .AgentHost => wizard_field(mut app, .AgentHost)
+        .AgentModel => wizard_field(mut app, .AgentModel)
+        .AgentKey => wizard_field(mut app, .AgentToken)
+        .Previous => {
+            forget_agent_key(mut app.shell.orgTree.wizard)
+            app.shell.orgTree.wizard.step = .AgentBasics
+            app.shell.orgTree.wizard.error = ""
+            wizard_field(mut app, .AgentName)
+        }
+        .AgentSubmit => {
+            if agent_wizard_focus_error(mut app, .AgentHost) ||
+               agent_wizard_focus_error(mut app, .AgentModel) { return false }
+            if !agent_wizard_valid(app.shell.orgTree.wizard.agent) { return false }
+            return agent_wizard_submit(mut app)
+        }
+        _ => return false
+    }
+    true
+}
+
+priv fn scroll_agent_instructions(mut app: Editor, offset: f64) {
+    let limit = std.f64.max(0.0, app.layout.height - app.bounds.h)
+    app.scroll = std.f64.clamp(offset, 0.0, limit)
+    app.docs[0].offset = app.scroll
+}
+
+priv fn resize_agent_instructions(mut app: Editor) {
+    let height = std.f64.clamp(app.layout.height + 4.0, 48.0, 144.0)
+    if height != app.shell.orgTree.wizard.promptHeight {
+        app.shell.orgTree.wizard.promptHeight = height
+        let r = wizard_bounds(app.shell.orgTree.wizard, app.width, app.height)
+        let box = agent_instruction_box(r, wizard_compact(app.shell.orgTree.wizard, r))
+        app.bounds = wizard_input_bounds(box)
+    }
+    let selection = current_selection(app.docs[0].input)
+    let caret = caret_box(app.layout, active_end(selection), selection.affinity)
+    let limit = std.f64.max(0.0, app.layout.height - app.bounds.h)
+    let offset = reveal_offset(app.scroll, caret, app.bounds.h, limit, 4.0)
+    scroll_agent_instructions(mut app, offset)
+}

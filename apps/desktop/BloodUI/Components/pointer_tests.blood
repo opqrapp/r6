@@ -96,6 +96,7 @@ test "workspace icons show hints while labeled buttons and rows keep their actio
                 rows += 1
                 continue
             }
+            assert pointer_cursor(app, x, y, false) == 1
             assert reveal_control_hint(mut app, x, y)
             let out = Vec.new<Draw>()
             draw_control_hint(mut out, app, frame.parts)

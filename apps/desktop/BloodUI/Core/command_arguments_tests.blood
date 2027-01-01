@@ -5,7 +5,9 @@ test "wizard actions are local controls with typed arguments" {
         assert !native_command(op) && command_op(command_code(op)) == .Some(op)
     }
     for action in [WizardAction.Name, .Email, .Message, .Next, .Previous, .Add, .Remove, .Create,
-                   .Stop, .Retry, .Confirm, .CancelRetry, .Done, .Cancel, .Resume, .Up, .Down, .CopyUnsent, .Review] {
+                   .Stop, .Retry, .Confirm, .CancelRetry, .Done, .Cancel, .Resume, .Up, .Down, .CopyUnsent, .Review,
+                   .InviteMember, .InviteAdmin, .ConfirmAdmin, .CancelAdmin,
+                   .AgentName, .AgentInstructions, .AgentHost, .AgentModel, .AgentKey, .AgentSubmit] {
         assert command_arg(.Wizard, arg_code(.Wizard(action))) == .Wizard(action)
     }
     assert command_arg(.Wizard, 0) == .Invalid(0) && command_arg(.Wizard, u64.MAX) == .Invalid(u64.MAX)
@@ -163,4 +165,12 @@ test "desktop navigation accepts only a single step from native commands" {
             assert command_arg(op, raw) == .Invalid(raw) && command_option(op, raw) == .Invalid(raw)
         }
     }
+}
+
+test "directory copying is local and its native receipt never accepts a row or an option" {
+    assert command_op(797) == .Some(.CopyDirectoryEmail) && !native_command(.CopyDirectoryEmail)
+    assert host_effect_code(.CopyDirectoryEmail) == command_code(.CopyDirectoryEmail)
+    assert command_op(798) == .Some(.DirectoryEmailCopied) && native_command(.DirectoryEmailCopied)
+    assert command_arg(.DirectoryEmailCopied, 0) == .None && command_option(.DirectoryEmailCopied, 0) == .None
+    assert command_arg(.DirectoryEmailCopied, 1) == .Invalid(1) && command_option(.DirectoryEmailCopied, 1) == .Invalid(1)
 }

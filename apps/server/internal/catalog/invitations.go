@@ -6,22 +6,30 @@ import (
 	"time"
 )
 
+type InvitationRole string
+
+const (
+	InviteMember InvitationRole = "member"
+	InviteAdmin  InvitationRole = "admin"
+)
+
 type Invitation struct {
-	ID               string `json:"id"`
-	OrganizationID   string `json:"organizationID"`
-	OrganizationName string `json:"organizationName"`
-	Email            string `json:"email"`
-	InviterEmail     string `json:"inviterEmail"`
-	Message          string `json:"message,omitempty"`
-	MailStatus       string `json:"mailStatus"`
-	ExpiresAt        int64  `json:"expiresAt"`
-	ReplacesShares   bool   `json:"replacesShares"`
+	Role             InvitationRole `json:"role"`
+	ID               string         `json:"id"`
+	OrganizationID   string         `json:"organizationID"`
+	OrganizationName string         `json:"organizationName"`
+	Email            string         `json:"email"`
+	InviterEmail     string         `json:"inviterEmail"`
+	Message          string         `json:"message,omitempty"`
+	MailStatus       string         `json:"mailStatus"`
+	ExpiresAt        int64          `json:"expiresAt"`
+	ReplacesShares   bool           `json:"replacesShares"`
 }
 
 // Parameter 1 is the recipient's authenticated ID, or empty for admin views.
 // Only the recipient sees whether accepting would replace direct grants.
 const invitationQuery = `SELECT i.id,o.id,o.name,i.email,` + publicEmail + `,
-        i.message,i.mail_status,i.created_at,i.expires_at,EXISTS(
+        i.role,i.message,i.mail_status,i.created_at,i.expires_at,EXISTS(
             SELECT 1 FROM grants g JOIN workspaces w ON w.id=g.workspace_id
             WHERE g.user_id=?1 AND w.organization_id=i.organization_id
               AND NOT EXISTS(SELECT 1 FROM workspace_access WHERE workspace_id=w.id))
@@ -41,7 +49,7 @@ func scanInvitation(row interface{ Scan(...any) error }, now time.Time) (Invitat
 	var i Invitation
 	var createdAt int64
 	err := row.Scan(&i.ID, &i.OrganizationID, &i.OrganizationName, &i.Email, &i.InviterEmail,
-		&i.Message, &i.MailStatus, &createdAt, &i.ExpiresAt, &i.ReplacesShares)
+		&i.Role, &i.Message, &i.MailStatus, &createdAt, &i.ExpiresAt, &i.ReplacesShares)
 	// A process interruption after committing the invite must not leave the
 	// UI permanently waiting for a delivery callback.
 	if i.MailStatus == "sending" && createdAt <= now.Add(-2*time.Minute).Unix() {
@@ -101,7 +109,7 @@ func (s *Store) AcceptInvitation(ctx context.Context, actor, id string, replaceS
 		return "", change, ErrConflict
 	}
 	org := i.OrganizationID
-	if err = addMember(ctx, tx, org, actor); err != nil {
+	if err = addMember(ctx, tx, org, actor, i.Role); err != nil {
 		return "", change, err
 	}
 	// A previous address may also have received an invitation to this

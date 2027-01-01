@@ -147,7 +147,7 @@ func TestOrganizationInputAndPersonalProtection(t *testing.T) {
 	expect(t, call(h, "DELETE", members+"/invalid", ""), 400)
 	expect(t, call(h, "DELETE", path, "{}"), 400)
 	for _, body := range []string{"{}", `{"email":"a b@x"}`, `{"email":"b@@x"}`, `{"email":"no-address"}`,
-		`{"role":"admin","email":"b@example.invalid"}`, `{"userID":"member","email":"b@example.invalid"}`} {
+		`{"role":"owner","email":"b@example.invalid"}`, `{"userID":"member","email":"b@example.invalid"}`} {
 		expect(t, call(h, "POST", path+"/invitations", body), 400)
 	}
 	expect(t, call(h, "POST", path+"/invitations", `{"email":"nobody@example.invalid"}`), 200)

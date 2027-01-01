@@ -5,6 +5,7 @@ fn overlays_summary(page: Page) -> str {
         .Accordion => "한 번에 한 항목을 펼치고 같은 제목을 다시 누르면 접습니다."
         .Collapsible => "제목을 눌러 관련 내용을 한꺼번에 펼치거나 접습니다."
         .Dialog => "작업에 집중하도록 배경 입력을 막는 대화상자를 엽니다."
+        .ConfirmationPopover => "작업을 시작한 곳에서 대상과 영향을 확인하고 실행 여부를 정합니다."
         .AlertDialog => "결과를 알려 주고 중요한 동작을 실행하기 전에 다시 묻습니다."
         .Drawer => "아래에서 열린 패널의 손잡이를 아래로 끌면 닫힙니다."
         .Sheet => "창 가장자리에서 작업 패널을 열어 설정을 조정합니다."
@@ -26,6 +27,7 @@ fn overlays_sample(page: Page) -> str {
         .Accordion => "deskui.accordion(mut v, \"faq\", sections, active, theme,\n    |key| .Pick { key }, answer)"
         .Collapsible => "deskui.collapsible(mut v, \"more\", \"파일\", open,\n    theme, .Toggle, files)"
         .Dialog => "deskui.dialog(mut v, \"dialog\", open, \"알림 설정\",\n    theme, || .Close, settings)"
+        .ConfirmationPopover => "deskui.confirmation_popover(mut v, \"panel\", open, prompt,\n    context, target, theme, decide)"
         .AlertDialog => "deskui.alert_dialog(mut v, \"alert\", open, prompt,\n    theme, decide)"
         .Drawer => "deskui.drawer(mut v, \"goal\", open, \"독서 목표\",\n    theme, || .Close, goal)"
         .Sheet => "deskui.sheet(mut v, \"view\", open, \"목록 설정\",\n    .Right, theme, || .Close, settings)"
@@ -55,6 +57,10 @@ fn overlays_properties(mut v: ui.View<Msg>, page: Page, p: deskui.Palette) {
         .Dialog => {
             property(mut v, "open", "bool", "창 전체 스택의 마지막에 그립니다.", p)
             property(mut v, "close", "() → Msg", "닫기, 배경 클릭, Esc에 반응합니다.", p)
+        }
+        .ConfirmationPopover => {
+            property(mut v, "prompt", "AlertPrompt", "제목과 영향, 두 선택지의 문구입니다.", p)
+            property(mut v, "target", "str", "이메일 등 동작의 대상을 강조합니다.", p)
         }
         .AlertDialog => {
             property(mut v, "prompt", "AlertPrompt", "제목, 영향과 확인 버튼 이름입니다.", p)

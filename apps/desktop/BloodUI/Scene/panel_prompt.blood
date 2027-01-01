@@ -6,7 +6,8 @@ priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, t
     shell.field = op
     shell.target = target
     shell.prompt = title.clone()
-    if op == .ResendInvite || op == .RevokeInvite || op == .DeleteAgent {
+    if invitation_field(op) { start_invitation_prompt(mut shell, op, target, title) }
+    if op == .ResendInvite || op == .DeleteAgent {
         for row in shell.rows {
             if row.op != op || row.a != value_arg(target) { continue }
             if row.organization is .Some(node) {

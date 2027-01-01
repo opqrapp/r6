@@ -111,3 +111,35 @@ test "wizard distinguishes delivery from registration and gates pending work" {
     assert wizard_has_button(unknown, .CopyUnsent)
     assert frame_draws(unknown, "조직 목록에서 확인") && !wizard_has_button(unknown, .Retry, .Value(4))
 }
+
+test "wizard labels each role, fixes the create label and shows the full admin destination before assignment" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        let address = "${std.text.repeat("long", 80)}@example.com"
+        s.orgTree.wizard = OrganizationWizard { step: .Members, name: "여백",
+            recipients: [WizardRecipient { email: address.clone() }] }
+        s.field = .InviteEmail
+        for busy in [false, true] {
+            s.orgTree.wizard.busy = busy
+            let f = check_wizard_frame(s, 720.0)
+            let found = false
+            for p in f.parts {
+                if p.a == .Wizard(.Create) { found = p.label == "조직 만들기" && p.enabled != busy }
+            }
+            assert found
+            assert wizard_has_button(f, .InviteMember, .Value(1)) != busy
+            assert wizard_has_button(f, .InviteAdmin, .Value(1)) != busy
+        }
+        s.field = .Idle
+        s.orgTree.wizard.busy = false
+        s.orgTree.wizard.confirm = 1
+        prepare_invite_address(mut s.orgTree.wizard, 790.0)
+        assert std.text.join(s.orgTree.wizard.reviewLines, "") == address
+        let review = check_wizard_frame(s, 300.0)
+        assert wizard_has_button(review, .ConfirmAdmin) && wizard_has_button(review, .CancelAdmin)
+        assert !wizard_has_button(review, .Create) && wizard_has_button(review, .Down)
+        s.orgTree.wizard.reviewOffset = u64.MAX
+        let end = check_wizard_frame(s, 720.0)
+        assert wizard_has_button(end, .Up) && !wizard_has_button(end, .Down)
+    }
+}

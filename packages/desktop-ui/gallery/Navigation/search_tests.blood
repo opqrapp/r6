@@ -4,6 +4,7 @@ test "gallery search accepts mixed case slugs compact imports and Korean descrip
     assert Page.InputOTP.matches("InPut-otp")
     assert Page.DataTable.matches("data_table")
     assert Page.DatePicker.matches("datepick")
+    assert Page.ConfirmationPopover.matches("confirmation_popover")
     assert Page.Direction.matches("방향")
     assert result_count("MessageScroller") == 1
     assert result_count("not-a-component") == 0
@@ -35,7 +36,7 @@ test "gallery filters to a distant page and clears without resetting the chosen 
 }
 
 test "gallery has unique links, examples and descriptions for the entire catalog" {
-    assert PAGES.len() == 68
+    assert PAGES.len() == 69
     for i in 0..PAGES.len() {
         let page = PAGES[i]
         assert !page.summary().is_empty() && page.sample().contains("deskui.")

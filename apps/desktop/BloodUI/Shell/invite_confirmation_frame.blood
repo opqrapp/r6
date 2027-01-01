@@ -1,0 +1,103 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum RevokeStage { Idle, Confirm, Sending, Failed, Unknown, Reading, RefreshFailed }
+
+priv struct RevokeState {
+    stage: RevokeStage = .Idle
+    request: InviteRevocation = InviteRevocation {}
+    window: u64 = 0
+    activeOrganization: u64 = 0
+    activeSpace: u64 = 0
+    document: u64 = 0
+    organization: str = ""
+    handle: CommandArg = .None
+    opener: CommandArg = .None
+    anchor: Box = Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    avoid: Box = Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    lines: ConfirmationLines = ConfirmationLines {}
+    cancelled: bool = false
+    restore: bool = false
+}
+
+priv fn confirming_invite(s: Shell) -> bool {
+    s.orgTree.revoke.stage == .Confirm
+}
+
+priv fn awaiting_revocation(s: Shell) -> bool {
+    s.orgTree.revoke.stage == .Sending || s.orgTree.revoke.stage == .Reading
+}
+
+priv fn stale_invite_directory(s: Shell) -> bool {
+    s.orgTree.revoke.stage == .Unknown || s.orgTree.revoke.stage == .RefreshFailed
+}
+
+priv fn revoke_target(s: Shell, opener: CommandArg, handle: CommandArg) -> Option<InviteRevocation> {
+    let .Value(at) = opener else { return .None }
+    if at == 0 || at > s.organizations.len() || handle == .None || s.catalog.badge.key.is_empty() { return .None }
+    let row: view PanelRow = s.organizations[at - 1]
+    let .Some(menu) = row.directoryMenu else { return .None }
+    let .Some(node) = row.organization else { return .None }
+    if node.role != .Admin || node.kind != .Member || node.id.is_empty() || menu.inviteID.is_empty() ||
+       menu.email.is_empty() || (menu.inviteRole != "member" && menu.inviteRole != "admin") { return .None }
+    for item in directory_menu_items(s, opener) {
+        if item.op == .RevokeInvite && item.a == handle {
+            return .Some(InviteRevocation { account: s.catalog.badge.key.clone(), organization: node.id.clone(),
+                                          id: menu.inviteID.clone(), email: menu.email.clone(), role: menu.inviteRole.clone() })
+        }
+    }
+    .None
+}
+
+priv const REVOKE_IMPACT: str = "이 초대로는 더 이상 참여할 수 없습니다."
+
+priv fn draw_revoke_confirmation(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
+    let state: view RevokeState = s.orgTree.revoke
+    let prompt = deskui.AlertPrompt {
+        title: "초대를 취소할까요?", description: REVOKE_IMPACT,
+        cancel: "아니요, 유지", confirm: "예, 초대 취소", destructive: true
+    }
+    let cancel = Hit { rect: state.anchor, op: .Dismiss }
+    let confirm = Hit { rect: state.anchor, op: .OrganizationConfirm, a: state.handle }
+    f.side = .Some(draw_confirmation_popover(mut f, state.anchor, width, height, prompt, state.lines,
+                                             cancel, confirm, state.avoid))
+}
+
+priv fn invite_feedback(s: Shell, row: PanelRow) -> bool {
+    let state: view RevokeState = s.orgTree.revoke
+    if state.stage == .Idle || state.stage == .Confirm { return false }
+    let .Some(menu) = row.directoryMenu else { return false }
+    let .Some(node) = row.organization else { return false }
+    node.id == state.request.organization && menu.inviteID == state.request.id &&
+        state.request.account == s.catalog.badge.key
+}
+
+priv fn invite_feedback_row(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: Box) -> bool {
+    if !invite_feedback(s, s.organizations[line.index]) { return false }
+    let state: view RevokeState = s.orgTree.revoke
+    let (status, action) = match state.stage {
+        .Sending => ("취소 중…", "")
+        .Reading => ("확인 중…", "")
+        .Failed => ("초대 취소 실패", "다시 시도")
+        .Unknown => ("취소 여부 확인 필요", "다시 확인")
+        .RefreshFailed => ("목록 갱신 실패", "다시 읽기")
+        _ => return false
+    }
+    let room = r.w - PANEL_INSET * 2.0
+    let left = std.f64.min(directory_subject_x(r.w), std.f64.max(PANEL_INSET, r.w - 170.0))
+    let label = if state.cancelled { "초대를 취소했습니다." } else { state.request.email.clone() }
+    let name = area(r.x + left, r.y + 4.0, r.w - left - PANEL_INSET, 16.0)
+    caption(mut f, name, transfer_label(label, name.w, 11.0), 11.0, BROWSE_INK, false, false)
+    if action.is_empty() {
+        caption(mut f, Box { y: name.y + 16.0, ..name }, status, 10.0, BROWSE_NOTE, false, false)
+    } else {
+        let retry = area(r.x + r.w - PANEL_INSET - 64.0, r.y + 24.0, 64.0, 26.0)
+        let note = area(r.x + PANEL_INSET, retry.y, room - retry.w - 2.0, retry.h)
+        caption(mut f, note, status, 10.0, BROWSE_ALERT, false, false)
+        paint_button(mut f, retry, action, .Secondary, false, true)
+        let hit = Hit { rect: retry, op: .RevokeInvite, a: state.handle }
+        part(mut f, hit, "$label · $status · $action", BUTTON, false, true)
+    }
+    part(mut f, Hit { rect: name, op: .Idle }, "$label · $status", LIST_ITEM, false, false)
+    true
+}

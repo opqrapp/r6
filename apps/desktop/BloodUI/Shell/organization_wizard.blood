@@ -3,17 +3,27 @@ namespace outline
 @derive(Copy, Eq)
 priv enum WizardAction {
     Name, Email, Message, Next, Previous, Add, Remove, Create, Stop, Retry,
-    Confirm, CancelRetry, Done, Cancel, Resume, Up, Down, CopyUnsent, Review
+    Confirm, CancelRetry, Done, Cancel, Resume, Up, Down, CopyUnsent, Review,
+    InviteMember, InviteAdmin, ConfirmAdmin, CancelAdmin,
+    AgentName, AgentInstructions, AgentHost, AgentModel, AgentKey, AgentSubmit
 }
 
 @derive(Copy, Eq)
-priv enum WizardStep { Closed, Name, Members, Result, Uncertain }
+priv enum WizardStep { Closed, Name, Members, Result, Uncertain, AgentBasics, AgentConnection }
 
 @derive(Copy, Eq, std.Json)
 priv enum InviteState { Waiting, Active, Sent, Sending, Failed, Disabled, Missing, Unknown, Lost, Joined }
 
+@derive(Copy, Eq, std.Json)
+priv enum InviteRole { Member, Admin }
+
+priv fn invite_role_label(role: InviteRole) -> str {
+    if role == .Admin { "관리자" } else { "멤버" }
+}
+
 @derive(std.Json)
 priv struct WizardRecipient {
+    role: InviteRole = .Member
     email: str
     state: InviteState = .Waiting
     id: str = ""
@@ -36,13 +46,24 @@ priv struct OrganizationWizard {
     email: str = ""
     message: str = ""
     error: str = ""
+    agent: AgentDraft = AgentDraft {}
+    agentLines: Vec<str> = []
+    agentNotice: Vec<str> = []
+    hostSelection: Option<Selection> = .None
+    modelSelection: Option<Selection> = .None
     recipients: Vec<WizardRecipient> = []
     nameSelection: Option<Selection> = .None
     emailSelection: Option<Selection> = .None
     messageSelection: Option<Selection> = .None
     offset: u64 = 0
     confirm: u64 = 0
+    adminReturn: CommandOp = .InviteEmail
+    reviewLines: Vec<str> = []
+    reviewOffset: u64 = 0
     active: u64 = 0
+    promptHeight: f64 = 48.0
+    keySelection: Option<Selection> = .None
+    agentSecret: Vec<u8> = []
     busy: bool = false
     stopping: bool = false
     lost: bool = false
@@ -58,4 +79,44 @@ priv fn wizard_followup(state: InviteState) -> bool {
         .Waiting | .Missing | .Unknown | .Failed | .Sending => true
         _ => false
     }
+}
+
+priv fn agent_wizard(w: OrganizationWizard) -> bool {
+    w.step == .AgentBasics || w.step == .AgentConnection
+}
+
+priv fn agent_wizard_error(agent: AgentDraft, field: CommandOp) -> str {
+    match field {
+        .AgentName => {
+            if account_trim(agent.name).is_empty() { return "이름을 입력하세요." }
+            if agent.name.len() > 180 { return "이름은 180바이트 이내로 입력하세요." }
+            if !account_name_valid(agent.name) || agent.name.contains("@") {
+                return "첫 점, @, /, 역슬래시, 콜론은 쓸 수 없습니다."
+            }
+        }
+        .AgentInstructions => {
+            if agent.prompt.len() > 8192 { return "지침은 8,192바이트 이내로 입력하세요." }
+        }
+        .AgentHost => {
+            if agent_address(account_trim(agent.baseURL)).is_none() { return "공개 HTTPS 주소를 입력하세요." }
+        }
+        .AgentModel => {
+            let model = account_trim(agent.model)
+            if model.is_empty() { return "모델 ID를 입력하세요." }
+            if model.len() > 256 { return "모델 ID는 256바이트 이내로 입력하세요." }
+            for c in model.chars() {
+                if account_space(c) || account_control(c) { return "모델 ID에는 공백이나 제어 문자를 쓸 수 없습니다." }
+            }
+        }
+        _ => return "입력 항목을 확인하세요."
+    }
+    ""
+}
+
+priv fn agent_wizard_valid(agent: AgentDraft) -> bool {
+    if agent.original.is_some() { return false }
+    for op in [CommandOp.AgentName, .AgentInstructions, .AgentHost, .AgentModel] {
+        if !agent_wizard_error(agent, op).is_empty() { return false }
+    }
+    true
 }

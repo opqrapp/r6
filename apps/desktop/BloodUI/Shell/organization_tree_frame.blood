@@ -34,13 +34,16 @@ priv fn directory_heading(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: B
     let menu = root && (node.role == .Admin || node.role == .Member)
     let child = !root && line.root != .None
     let inset = if child { 16.0 } else { 0.0 }
-    let body = area(r.x + inset, r.y, r.w - inset, r.h)
-    navigation_card(mut f, body, selected)
-    if child { fill_shell(mut f, area(r.x + 15.0, r.y, 1.0, r.h), BROWSE_LINE, 0.0) }
+    let trailing = menu || line.add.is_some()
+    let end = r.x + r.w - PANEL_INSET
+    if trailing { end -= PANEL_BUTTON_SIZE }
+    let hit = Hit { rect: r, op: .OrganizationToggle, a: line.root, b: line.branch }
+    let face = deskui.selection_face(f.style, selected, contact(f, r))
+    draw_face(mut f, tree_surface(f.style, r), face)
     let color = if selected { BROWSE_SELECTED } else { BROWSE_INK }
-    let x = body.x + PANEL_INSET
+    let x = r.x + PANEL_INSET + inset
     let arrow = if line.expanded { "chevron.down" } else { "chevron.right" }
-    symbol(mut f, area(x, r.y, 14.0, r.h), arrow, 10.0, color)
+    symbol(mut f, area(x, r.y, 16.0, r.h), arrow, deskui.Icon.DownSmall.side().to_f64(), color)
     x += 16.0
     let icon = match node.kind {
         .Root => if node.role == .Personal { "person" } else { "building.2" }
@@ -50,66 +53,51 @@ priv fn directory_heading(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: B
         .Transfers => "arrow.left.arrow.right"
         _ => "tray"
     }
-    if !root || r.w >= 200.0 {
-        symbol(mut f, area(x, r.y, 16.0, r.h), icon, 14.0, color)
+    if r.w >= 200.0 {
+        symbol(mut f, area(x, r.y, 16.0, r.h), icon, 16.0, color)
         x += 20.0
     }
-    let end = r.x + r.w - PANEL_INSET
-    if menu {
-        end -= 24.0
-        let more = area(end, r.y + 4.0, 24.0, 24.0)
-        let hit = Hit { rect: more, op: .OrganizationMore, a: line.root }
-        tree_action(mut f, hit, "ellipsis", "${row.title} 더 보기", color)
-    }
-    let hit = Hit { rect: area(body.x, r.y, end - body.x, r.h), op: .OrganizationToggle, a: line.root, b: line.branch }
+    let button = area(end, r.y + (r.h - PANEL_BUTTON_SIZE) * 0.5, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
     let action = if line.expanded { "접기" } else { "펼치기" }
     let note = if root { row.detail.clone() } else { "${node.count}" }
-    part(mut f, hit, "${row.title} · $note $action", BUTTON, selected, true)
+    let personal = root && node.role == .Personal
+    let title = if personal { directory_viewer_name(s, node) } else { row.title.clone() }
+    part(mut f, hit, "$title · $note $action", BUTTON, selected, true)
+    if menu {
+        let more = Hit { rect: button, op: .OrganizationMore, a: line.root }
+        tree_action(mut f, more, "ellipsis", "${row.title} 더 보기", color, deskui.Icon.More.side().to_f64())
+    } else if line.add is .Some(index) {
+        let add: view PanelRow = s.organizations[index]
+        let mark = if add.op == .InviteEmail { "person.badge.plus" } else { "plus" }
+        let target = if node.suffix.is_empty() { node.name.clone() } else { "${node.name} · ${node.suffix}" }
+        let command = Hit { rect: button, op: add.op, a: add.a, b: add.b }
+        tree_action(mut f, command, mark, "$target · ${add.title}", color, deskui.Icon.Plus.side().to_f64())
+    }
+    if !trailing && (child || (root && r.w >= 200.0)) { end -= PANEL_BUTTON_SIZE }
     if root {
-        if !menu && r.w >= 200.0 { end -= 24.0 }
-        let tag = area(end - 40.0, r.y + 8.0, 40.0, 16.0)
+        let tag = area(end - 40.0, r.y + (r.h - 16.0) * 0.5, 40.0, 16.0)
         let admin = node.role == .Admin
         fill_shell(mut f, tag, if admin { BROWSE_PICK } else { BROWSE_LINE }, 5.0)
         caption(mut f, tag, note, 10.0, if admin { BROWSE_SELECTED } else { BROWSE_NOTE }, false, true)
         end = tag.x - 4.0
-        if !node.suffix.is_empty() {
+        if !personal && !node.suffix.is_empty() {
             let w = std.f64.min(std.f64.max(36.0, end - x - 20.0), node.suffix.len().to_f64() * 7.0 + 6.0)
             end -= w
             let code = if w < node.suffix.len().to_f64() * 7.0 { transfer_label(node.suffix, w, 10.0) } else { node.suffix.clone() }
             caption(mut f, area(end, r.y, w, r.h), code, 10.0, BROWSE_NOTE, false, true)
         }
     } else {
-        end -= 36.0
-        caption(mut f, area(end, r.y, 36.0, r.h), note, 11.0, BROWSE_NOTE, false, true)
+        end -= 28.0
+        caption(mut f, area(end, r.y, 28.0, r.h), note, 11.0, BROWSE_NOTE, false, true)
+        end -= 4.0
     }
     let label = area(x, r.y, end - x, r.h)
-    let text = if root { node.name.clone() } else { row.title.clone() }
+    let text = if root && !personal { node.name.clone() } else { title.clone() }
     caption(mut f, label, transfer_label(text, label.w, 11.0), 11.0, color, selected, false)
 }
 
 priv fn directory_highlight(s: Shell, a: CommandArg) -> bool {
     s.menu.mode == .OrganizationMore && s.menu.opener is .Some(opener) && opener.a == a
-}
-
-priv fn directory_subject_more(box: Box) -> Box {
-    area(box.x + box.w - PANEL_INSET - 24.0, box.y + (box.h - 24.0) * 0.5, 24.0, 24.0)
-}
-
-priv fn directory_subject(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: Box) {
-    let .Some(menu) = s.organizations[line.index].directoryMenu else { return }
-    let box = area(r.x + 24.0, r.y, r.w - 24.0, r.h)
-    let selected = directory_highlight(s, line.root)
-    navigation_card(mut f, box, selected)
-    let x = box.x + PANEL_INSET
-    let more = directory_subject_more(box)
-    let end = more.x
-    let title = transfer_label(menu.title, end - x - 4.0, 11.0)
-    let detail = transfer_label(menu.detail, end - x - 4.0, 10.0)
-    caption(mut f, area(x, r.y + 5.0, end - x, 17.0), title, 11.0, BROWSE_INK, false, false)
-    caption(mut f, area(x, r.y + 22.0, end - x, 16.0), detail, 10.0, BROWSE_NOTE, false, false)
-    let label = "${menu.title} · ${menu.detail} 더 보기"
-    symbol(mut f, more, "ellipsis", 12.0, BROWSE_INK)
-    part(mut f, Hit { rect: box, op: .OrganizationMore, a: line.root }, label, BUTTON, selected, true)
 }
 
 priv fn directory_editor(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: Box) {
@@ -167,30 +155,21 @@ priv fn directory_slices(s: Shell, lines: Vec<DirectoryLine>, body: Box) -> Vec<
     let capacity = std.f64.max(1.0, std.f64.floor((body.h - 16.0) / 16.0)).to_u64()
     for line in lines {
         let slice = PanelSlice { index: line.index, height: line.height }
+        if line.kind == .Subject && invite_feedback(s, s.organizations[line.index]) && !awaiting_revocation(s) {
+            slice.height = 54.0
+        }
         if line.kind == .Leaf {
             let row: view PanelRow = s.organizations[line.index]
-            if row.content.width == body.w - 2.0 * PANEL_TEXT_X {
+            if row.content.width == body.w - directory_leaf_inset(row, body.w) - 2.0 * PANEL_TEXT_X {
                 slice.count = std.num.min(capacity, row.content.lines.len())
             }
-            slice.height = if slice.count > 0 { 16.0 + slice.count.to_f64() * 16.0 }
-                           else { panel_row_height(s.theme.style, row) }
+            let count = if slice.count > 0 { slice.count } else if row.detail.is_empty() { 1u64 } else { 2u64 }
+            slice.height = if count == 1 { navigation_height(s.theme.style, COLLECTION_ROW_HEIGHT) }
+                           else { 8.0 + count.to_f64() * 16.0 }
         }
         slices.push(slice)
     }
     slices
-}
-
-priv fn directory_leaf(mut f: ShellFrame, s: Shell, row: PanelRow, slice: PanelSlice, r: Box) {
-    if slice.count > 0 {
-        panel_text_card(mut f, s, row, slice, r)
-        return
-    }
-    let hit = Hit { rect: r, op: row.op, a: row.a, b: row.b }
-    if row.op != .Idle { navigation_card(mut f, r, false) }
-    let label = if row.detail.is_empty() { area(r.x + 16.0, r.y, r.w - 32.0, r.h) } else { document_title_box(r) }
-    caption(mut f, label, row.title, 11.0, BROWSE_INK, false, false)
-    if !row.detail.is_empty() { caption(mut f, document_body_box(r), row.detail, 11.0, BROWSE_NOTE, false, false) }
-    part(mut f, hit, row.title, if row.op == .Idle { LIST_ITEM } else { BUTTON }, false, row.op != .Idle)
 }
 
 priv fn draw_directory(mut f: ShellFrame, s: Shell, r: Box) {
@@ -227,10 +206,19 @@ priv fn draw_directory(mut f: ShellFrame, s: Shell, r: Box) {
         let row: view PanelRow = s.organizations[slice.index]
         match line.kind {
             .Root | .Branch => directory_heading(mut f, s, line, rect)
-            .Leaf => directory_leaf(mut f, s, row, slice, rect)
-            .Subject => directory_subject(mut f, s, line, rect)
+            .PersonalDetail => {
+                let inset = PANEL_INSET + (if rect.w >= 200.0 { 36.0 } else { 16.0 })
+                let box = area(rect.x + inset, rect.y, rect.w - inset - PANEL_INSET, rect.h)
+                caption(mut f, box, transfer_label(line.text, box.w, 11.0), 11.0, BROWSE_NOTE, false, false)
+                part(mut f, Hit { rect: box, op: .Idle }, line.text, LIST_ITEM, false, false)
+            }
+            .Leaf => {
+                let inset = directory_leaf_inset(row, rect.w)
+                organization_form_row(mut f, row, slice, rect, inset)
+            }
+            .Info | .Subject => directory_subject(mut f, s, line, rect)
             .InvitationsResume => {
-                let box = area(rect.x + 24.0, rect.y, rect.w - 32.0, rect.h)
+                let box = area(rect.x + PANEL_INSET, rect.y, rect.w - 2.0 * PANEL_INSET, rect.h)
                 let hit = Hit { rect: box, op: .Wizard, a: .Wizard(.Resume), b: line.root }
                 navigation_card(mut f, box, false)
                 caption(mut f, box, "남은 초대 검토", 11.0, BROWSE_TINT, false, true)

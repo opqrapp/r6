@@ -1,7 +1,8 @@
 namespace outline
 
 priv fn wizard_message(s: Shell) -> bool {
-    s.orgTree.wizard.step == .Members && s.field == .InviteMessage
+    (s.orgTree.wizard.step == .Members && s.field == .InviteMessage) ||
+        (s.orgTree.wizard.step == .AgentBasics && s.field == .AgentInstructions)
 }
 
 // Each field owns its own text and UTF-16 selection. IME preedit stays in
@@ -24,6 +25,27 @@ priv fn wizard_remember(mut app: Editor) {
             app.shell.orgTree.wizard.message = move current
             app.shell.orgTree.wizard.messageSelection = .Some(selection)
         }
+        .AgentName => {
+            app.shell.orgTree.wizard.agent.name = move current
+            app.shell.orgTree.wizard.nameSelection = .Some(selection)
+        }
+        .AgentInstructions => {
+            app.shell.orgTree.wizard.agent.prompt = move current
+            app.shell.orgTree.wizard.messageSelection = .Some(selection)
+        }
+        .AgentHost => {
+            if app.shell.orgTree.wizard.agent.baseURL != current {
+                app.shell.orgTree.wizard.offset = 0
+                forget_agent_key(mut app.shell.orgTree.wizard)
+            }
+            app.shell.orgTree.wizard.agent.baseURL = move current
+            app.shell.orgTree.wizard.hostSelection = .Some(selection)
+        }
+        .AgentToken => app.shell.orgTree.wizard.keySelection = .Some(selection)
+        .AgentModel => {
+            app.shell.orgTree.wizard.agent.model = move current
+            app.shell.orgTree.wizard.modelSelection = .Some(selection)
+        }
         _ => {}
     }
 }
@@ -34,12 +56,22 @@ priv fn wizard_field(mut app: Editor, op: CommandOp) {
         .NewOrganization => w.name.clone()
         .InviteEmail => w.email.clone()
         .InviteMessage => w.message.clone()
+        .AgentName => w.agent.name.clone()
+        .AgentInstructions => w.agent.prompt.clone()
+        .AgentHost => w.agent.baseURL.clone()
+        .AgentToken => agent_mask(w.agentSecret.len())
+        .AgentModel => w.agent.model.clone()
         _ => ""
     }
     let selection: Option<Selection> = match op {
         .NewOrganization => w.nameSelection
         .InviteEmail => w.emailSelection
         .InviteMessage => w.messageSelection
+        .AgentName => w.nameSelection
+        .AgentInstructions => w.messageSelection
+        .AgentHost => w.hostSelection
+        .AgentToken => w.keySelection
+        .AgentModel => w.modelSelection
         _ => .None
     }
     app.shell.field = op
@@ -48,6 +80,7 @@ priv fn wizard_field(mut app: Editor, op: CommandOp) {
     if selection is .Some(saved) && valid_page_span(app.docs[0].input.base, saved.span) {
         app.docs[0].input.saved.selection = saved
     }
+    if app.active == 0 { app.scroll = 0.0 }
     app.docs[0].offset = 0.0
     app.shell.query = move value
     app.blink = true
@@ -142,7 +175,7 @@ priv fn wizard_address(mut w: OrganizationWizard) -> Option<str> {
 
 priv fn wizard_add(mut app: Editor) -> bool {
     if app.shell.orgTree.wizard.recipients.len() >= 127 {
-        app.shell.orgTree.wizard.error = "관리자를 제외하고 최대 127명까지 초대할 수 있습니다."
+        app.shell.orgTree.wizard.error = "나를 제외하고 최대 127명까지 초대할 수 있습니다."
         return false
     }
     let .Some(email) = wizard_address(mut app.shell.orgTree.wizard) else {
@@ -160,8 +193,12 @@ priv fn wizard_add(mut app: Editor) -> bool {
 
 priv fn wizard_move(mut app: Editor, down: bool, count: u64) -> bool {
     let limit = wizard_limit(app.shell.orgTree.wizard, app.height)
-    let at = std.num.min(limit, app.shell.orgTree.wizard.offset)
-    app.shell.orgTree.wizard.offset = if down { at + std.num.min(limit - at, count) } else { at - std.num.min(at, count) }
+    let review = app.shell.orgTree.wizard.confirm != 0
+    let current = if review { app.shell.orgTree.wizard.reviewOffset } else { app.shell.orgTree.wizard.offset }
+    let at = std.num.min(limit, current)
+    let next = if down { at + std.num.min(limit - at, count) } else { at - std.num.min(at, count) }
+    if review { app.shell.orgTree.wizard.reviewOffset = next }
+    else { app.shell.orgTree.wizard.offset = next }
     true
 }
 
@@ -175,6 +212,16 @@ priv fn wizard_members_action(mut app: Editor, action: WizardAction, index: u64)
             wizard_field(mut app, .NewOrganization)
         }
         .Add => return wizard_add(mut app)
+        .InviteMember | .InviteAdmin => {
+            if index == 0 || index > app.shell.orgTree.wizard.recipients.len() { return false }
+            if action == .InviteMember {
+                app.shell.orgTree.wizard.recipients[index - 1].role = .Member
+            } else if app.shell.orgTree.wizard.recipients[index - 1].role != .Admin {
+                app.shell.orgTree.wizard.confirm = index
+                app.shell.orgTree.wizard.adminReturn = app.shell.field
+                wizard_field(mut app, .Idle)
+            }
+        }
         .Remove => {
             if index == 0 || index > app.shell.orgTree.wizard.recipients.len() { return false }
             if (try app.shell.orgTree.wizard.recipients.remove(index - 1)).is_err() { return false }

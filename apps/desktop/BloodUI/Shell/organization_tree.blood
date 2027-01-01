@@ -3,24 +3,17 @@ namespace outline
 // Keep source indices intact. A filtered row must still invoke its own service
 // action and the disclosure must point to the root, not to the visible index.
 @derive(Copy, Eq)
-priv enum DirectoryLineKind { Root, Branch, Leaf, Subject, InvitationsResume, Hint, Warning, Close, Input, Draft, Error }
+priv enum DirectoryLineKind { Root, PersonalDetail, Branch, Leaf, Info, Subject, InvitationsResume, Hint, Warning, Close, Input, Draft, Error }
 
 priv struct DirectoryLine {
     kind: DirectoryLineKind
     index: u64
     root: CommandArg = .None
     branch: CommandArg = .None
+    add: Option<u64> = .None
     expanded: bool = false
     text: str = ""
     height: f64 = 32.0
-}
-
-priv fn directory_title(s: Shell, title: str) -> str {
-    let count = 0u64
-    for row in s.organizations {
-        if row.organization is .Some(node) && node.kind == .Root { count += 1 }
-    }
-    if count == 0 { title.clone() } else { "$title  $count" }
 }
 
 priv fn directory_matches(filter: OrganizationFilter, role: OrganizationRole) -> bool {
@@ -100,13 +93,28 @@ priv fn directory_input(mut lines: Vec<DirectoryLine>, s: Shell, i: u64, node: O
     }
 }
 
+// Only visible headings carry an action index. The worker handle lives in the
+// source row, including when the branch containing that row is collapsed.
+priv fn directory_agent_target(s: Shell, a: CommandArg) -> Option<OrganizationNode> {
+    if a == .None { return .None }
+    for line in directory_lines(s) {
+        let .Some(index) = line.add else { continue }
+        let row: view PanelRow = s.organizations[index]
+        if row.op == .AddAgent && row.a == a { return row.organization.clone() }
+    }
+    .None
+}
+
 priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
     let lines = Vec.new<DirectoryLine>()
+    let height = navigation_height(s.theme.style, COLLECTION_ROW_HEIGHT)
     let root = 0u64
     let id = ""
+    let admin = false
     let visible = false
     let expanded = false
     let children = false
+    let heading: Option<u64> = .None
     let next = 0u64
     for i in 0..s.organizations.len() {
         if i < next { continue }
@@ -118,38 +126,60 @@ priv fn directory_lines(s: Shell) -> Vec<DirectoryLine> {
         match node.kind {
             .Create | .Menu => {}
             .Root => {
+                heading = .None
                 root = i + 1
                 id = node.id.clone()
-                visible = directory_matches(s.orgTree.filter, node.role)
+                admin = node.role == .Admin && !id.is_empty()
+                visible = directory_matches(s.orgTree.filter, node.role) && directory_account_matches(s, node)
                 expanded = visible && s.orgTree.expanded.contains(id)
                 children = false
                 if !visible { continue }
-                lines.push(DirectoryLine { kind: .Root, index: i, root: value_arg(root), expanded })
+                lines.push(DirectoryLine { kind: .Root, index: i, root: value_arg(root), expanded, height })
                 directory_input(mut lines, s, i, node)
                 if expanded && node.role == .Admin && s.orgTree.savedInvites.contains(id) {
                     lines.push(DirectoryLine { kind: .InvitationsResume, index: i, root: value_arg(root) })
                 }
-                if expanded && (node.role == .Guest || node.role == .Personal) {
-                    let text = if node.role == .Guest { "직접 공유받은 항목만 표시" } else { "개인 조직 · 변경 및 삭제 불가" }
-                    lines.push(DirectoryLine { kind: .Hint, index: i, text })
+                if expanded && node.role == .Personal {
+                    let text = if node.personalEmail.is_empty() { "로컬 계정" } else { node.personalEmail.clone() }
+                    lines.push(DirectoryLine { kind: .PersonalDetail, index: i, text, height: 22.0 })
+                }
+                if expanded && node.role == .Guest {
+                    lines.push(DirectoryLine { kind: .Hint, index: i, text: "직접 공유받은 항목만 표시" })
                 }
             }
             .Members | .Agents | .Spaces | .Invitations | .Transfers => {
+                heading = .None
                 let account = node.kind == .Invitations || node.kind == .Transfers
                 let show = if account { s.orgTree.filter == .All } else { expanded }
                 let (branch, key) = directory_branch(node.kind, id)
                 children = show && s.orgTree.expanded.contains(key)
                 if !show { continue }
                 let target: CommandArg = if account { .None } else { value_arg(root) }
-                lines.push(DirectoryLine { kind: .Branch, index: i, root: target, branch, expanded: children })
+                if !account && admin && node.role == .Admin && node.id == id {
+                    heading = .Some(lines.len())
+                }
+                lines.push(DirectoryLine { kind: .Branch, index: i, root: target, branch, expanded: children, height })
             }
-            .Member | .Agent | .Space | .Invitation | .Transfer => {
+            .Member | .Agent | .NewAgent | .Space | .Invitation | .Transfer => {
+                if node.kind == .NewAgent || row.op == .InviteEmail {
+                    let .Some(index) = heading else { continue }
+                    if node.role != .Admin || node.id != id || row.a == .None { continue }
+                    let invite = node.kind == .Member && row.op == .InviteEmail && lines[index].branch == .OrgMembers
+                    let add = node.kind == .NewAgent && row.op == .AddAgent && lines[index].branch == .OrgAgents
+                    if invite || add { lines[index].add = .Some(i) }
+                    continue
+                }
                 if !children { continue }
                 if row.directoryMenu is .Some(menu) {
                     if menu.count == 0 || menu.count > s.organizations.len() - i { continue }
                     next = i + menu.count
-                    if node.role != .Admin { continue }
-                    lines.push(DirectoryLine { kind: .Subject, index: i, root: value_arg(i + 1), height: 44.0 })
+                    if s.orgTree.revoke.cancelled && s.orgTree.revoke.stage == .Reading && invite_feedback(s, row) { continue }
+                    if !directory_account_matches(s, node) { continue }
+                    if node.role != .Admin && !member_copy_only(node, row, menu) { continue }
+                    let kind = if menu.viewer && menu.email.is_empty() { DirectoryLineKind.Info } else { DirectoryLineKind.Subject }
+                    lines.push(DirectoryLine { kind, index: i, root: value_arg(i + 1), height: if menu.detail.is_empty() { height } else { 40.0 } })
+                } else if directory_info(row) {
+                    lines.push(DirectoryLine { kind: .Info, index: i, height: if row.detail.is_empty() { height } else { 40.0 } })
                 } else { lines.push(DirectoryLine { kind: .Leaf, index: i }) }
             }
         }

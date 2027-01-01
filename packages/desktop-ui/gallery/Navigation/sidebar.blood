@@ -4,7 +4,7 @@ fn Page.icon(page: Page) -> str {
     match page {
         .Accordion => "chevron.down"
         .Alert => "exclamationmark.circle"
-        .AlertDialog => "exclamationmark.bubble"
+        .AlertDialog | .ConfirmationPopover => "exclamationmark.bubble"
         .AspectRatio => "aspectratio"
         .Attachment => "paperclip"
         .Avatar => "person.crop.circle"
@@ -180,7 +180,11 @@ fn name_separator(c: u8) -> bool {
 
 fn Page.matches(page: Page, query: str) -> bool {
     if query.is_empty() { return true }
-    let title = if page == .ScrollArea { "Scroll Area Scrollbar" } else { page.title() }
+    let title = match page {
+        .ScrollArea => "Scroll Area Scrollbar"
+        .ConfirmationPopover => "Confirm Popover Confirmation Popover"
+        _ => page.title()
+    }
     if page.summary().contains(query) { return true }
     for start in 0..title.len() {
         let i = start

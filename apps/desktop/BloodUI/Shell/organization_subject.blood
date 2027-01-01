@@ -1,0 +1,124 @@
+namespace outline
+
+priv fn directory_account_matches(s: Shell, node: OrganizationNode) -> bool {
+    node.accountKey.is_empty() || node.accountKey == s.catalog.badge.key
+}
+
+priv fn directory_viewer_name(s: Shell, node: OrganizationNode) -> str {
+    if node.accountKey.is_empty() || !directory_account_matches(s, node) || s.catalog.badge.name.is_empty() { return "나" }
+    s.catalog.badge.name.clone()
+}
+
+priv fn member_copy_only(node: OrganizationNode, row: PanelRow, menu: DirectoryMenu) -> bool {
+    node.role == .Member && node.kind == .Member && menu.inviteID.is_empty() && menu.count == 1 &&
+    row.op == .Idle && (menu.viewer || !menu.email.is_empty())
+}
+
+priv fn directory_info(row: PanelRow) -> bool {
+    let .Some(node) = row.organization else { return false }
+    row.op == .Idle && (node.kind == .Member || node.kind == .Agent || node.kind == .Space)
+}
+
+priv fn directory_subject_x(width: f64) -> f64 {
+    if width >= 200.0 { 76.0 } else { 56.0 }
+}
+
+priv fn directory_subject_width(width: f64, menu: bool) -> f64 {
+    let reserve = if menu { PANEL_BUTTON_SIZE } else { 0.0 }
+    std.f64.max(0.0, width - directory_subject_x(width) - PANEL_INSET - reserve - 4.0)
+}
+
+priv fn directory_subject_more(box: Box) -> Box {
+    area(box.x + box.w - PANEL_BUTTON_SIZE, box.y + (box.h - PANEL_BUTTON_SIZE) * 0.5,
+         PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
+}
+
+priv fn directory_subject_text(row: PanelRow) -> (str, str) {
+    if row.directoryMenu is .Some(menu) { return (menu.title.clone(), menu.detail.clone()) }
+    (row.title.clone(), row.detail.clone())
+}
+
+priv fn directory_subject_title(row: PanelRow, title: str, width: f64) -> str needs { GlyphMeasure } {
+    let face = caption_weight(.Figma, false)
+    if row.organization is .Some(node) && (node.kind == .Member || node.kind == .Space) {
+        let split: Option<u64> = try std.text.rfind(title, " · ")
+        if split is .Some(i) {
+            let suffix = title[i..title.len()]
+            let room = width - search_width(suffix, 11.0, face)
+            if room >= 11.0 {
+                let name = find_middle(title[0..i], room, 11.0, face)
+                name.push(suffix)
+                return name.clone()
+            }
+        }
+    }
+    find_middle(title, width, 11.0, face)
+}
+
+// Invitations and transfers sit one level below their account heading.
+// Align the text, leaving the preceding column for the action icon.
+priv fn directory_leaf_inset(row: PanelRow, width: f64) -> f64 {
+    let .Some(node) = row.organization else { return 0.0 }
+    let account = node.kind == .Invitation || node.kind == .Transfer
+    let column = directory_subject_x(width) - (if account { 16.0 } else { 0.0 })
+    let icon = if organization_form_icon(row.op).is_empty() { 0.0 } else { PANEL_ICON_WIDTH }
+    std.f64.max(0.0, column - PANEL_TEXT_X - icon)
+}
+
+priv fn measure_directory_row(mut row: PanelRow, width: f64) needs { GlyphMeasure } {
+    let menu = row.directoryMenu is .Some(item) && (!item.viewer || !item.email.is_empty())
+    if !menu && !directory_info(row) {
+        let inset = directory_leaf_inset(row, width)
+        measure_panel_row(mut row, width - inset - 2.0 * PANEL_TEXT_X, .Some(.Organizations))
+        return
+    }
+    let room = directory_subject_width(width, menu)
+    if row.content.width == room { return }
+    let (title, detail) = directory_subject_text(row)
+    let name = directory_subject_title(row, title, room)
+    let note = find_middle(detail, room, 10.0, caption_weight(.Figma, false))
+    row.content = PanelContent { width: room, lines: [
+        PanelText { value: name.clone(), role: .Body },
+        PanelText { value: note.clone(), role: .Note }
+    ] }
+}
+
+priv fn directory_subject(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: Box) {
+    if invite_feedback_row(mut f, s, line, r) { return }
+    let row: view PanelRow = s.organizations[line.index]
+    let .Some(node) = row.organization else { return }
+    let menu = line.kind == .Subject
+    let box = area(r.x + PANEL_INSET, r.y, r.w - 2.0 * PANEL_INSET, r.h)
+    let selected = menu && directory_highlight(s, line.root)
+    if menu && node.kind != .Member { selection_surface(mut f, box, selected) }
+    let x = r.x + directory_subject_x(r.w)
+    let width = directory_subject_width(r.w, menu)
+    let (title, detail) = directory_subject_text(row)
+    let measured = row.content.width == width && row.content.lines.len() == 2
+    let viewer = row.directoryMenu is .Some(item) && item.viewer
+    if viewer {
+        let display = directory_viewer_name(s, node)
+        title = if display == "나" { "나" } else { "$display (나)" }
+    }
+    let name = if measured && !viewer { row.content.lines[0].value.clone() } else { transfer_label(title, width, 11.0) }
+    let label = title.clone()
+    if detail.is_empty() {
+        caption(mut f, area(x, r.y, width, r.h), name, 11.0, BROWSE_INK, false, false)
+    } else {
+        let note = if measured { row.content.lines[1].value.clone() } else { transfer_label(detail, width, 10.0) }
+        caption(mut f, area(x, r.y + 4.0, width, 16.0), name, 11.0, BROWSE_INK, false, false)
+        caption(mut f, area(x, r.y + 20.0, width, 16.0), note, 10.0, BROWSE_NOTE, false, false)
+        label.push(" · $detail")
+    }
+    if menu && node.kind == .Member {
+        let more = directory_subject_more(box)
+        let hit = Hit { rect: more, op: .OrganizationMore, a: line.root }
+        if selected { fill_shell(mut f, inset_box(more, 1.0), BROWSE_PICK, 5.0) }
+        tree_action(mut f, hit, "ellipsis", "$label 더 보기", BROWSE_INK, deskui.Icon.More.side().to_f64())
+    } else if menu {
+        symbol(mut f, directory_subject_more(box), "ellipsis", deskui.Icon.More.side().to_f64(), BROWSE_INK)
+        part(mut f, Hit { rect: box, op: .OrganizationMore, a: line.root }, "$label 더 보기", BUTTON, selected, true)
+    } else {
+        part(mut f, Hit { rect: box, op: .Idle }, label, LIST_ITEM, false, false)
+    }
+}

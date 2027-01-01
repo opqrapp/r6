@@ -1,0 +1,95 @@
+namespace outline
+
+priv fn invitation_field(op: CommandOp) -> bool {
+    op == .InviteEmail || op == .InviteMessage || op == .SendInvite
+}
+
+priv fn invitation_prompt(mut f: ShellFrame, s: Shell, info: AccessConfirmation, width: f64) {
+    let line = area(22.0, 41.0, width - 44.0, 16.0)
+    let scope = transfer_label(info.scope, line.w - 250.0, 11.0)
+    caption(mut f, line, "$scope · ${prompt_title(s.field)}", 11.0, INK, true, false)
+    if !info.member.is_empty() {
+        let address = transfer_label(info.member, line.w - 60.0, 11.0)
+        caption(mut f, Box { y: 57.0, ..line }, "받는 사람 · $address", 11.0, INK, false, false)
+    }
+    part(mut f, Hit { rect: Box { h: 32.0, ..line }, op: .Idle }, s.prompt, LIST_ITEM, false, false)
+}
+
+priv fn organization_editable(op: CommandOp) -> bool {
+    match op {
+        .InviteEmail | .InviteMessage | .AgentName | .AgentHost | .AgentModel | .AgentInstructions => true
+        _ => false
+    }
+}
+
+priv fn organization_form_icon(op: CommandOp) -> str {
+    match op {
+        .Idle | .Refresh => ""
+        .SendInvite => "mail.send"
+        .TestAgent => "play.circle"
+        .SaveAgent => "checkmark"
+        .AgentToken => "lock"
+        .DeleteAgent => "trash"
+        .BlockMember | .RemoveMember => "rectangle.portrait.and.arrow.right"
+        _ => if organization_editable(op) { "pencil" } else { "chevron.right" }
+    }
+}
+
+priv fn organization_form_detail(row: PanelRow) -> str {
+    if row.op == .SendInvite { return "" }
+    if organization_editable(row.op) && row.detail.is_empty() { return "없음" }
+    row.detail.clone()
+}
+
+priv fn measure_organization_form(mut content: PanelContent, row: PanelRow) needs { GlyphMeasure } {
+    let width = content.width
+    if !organization_form_icon(row.op).is_empty() {
+        content.width = std.f64.max(0.0, width - PANEL_ICON_WIDTH)
+    }
+    let edit = organization_editable(row.op)
+    panel_paragraph(mut content, row.title, if edit { .Note } else { .Heading }, 3)
+    panel_paragraph(mut content, organization_form_detail(row), if edit { .Body } else { .Note }, 3)
+    content.width = width
+}
+
+priv fn organization_form_row(mut f: ShellFrame, row: PanelRow, slice: PanelSlice, rect: Box, inset: f64 = 0.0) {
+    let box = area(rect.x + PANEL_INSET, rect.y, rect.w - 2.0 * PANEL_INSET, rect.h)
+    let hit = Hit { rect: box, op: row.op, a: row.a, b: row.b }
+    if row.op == .Refresh && row.detail.is_empty() {
+        paint_button(mut f, box, row.title, .Secondary, false, true)
+        part(mut f, hit, row.title, BUTTON, false, true)
+        return
+    }
+    let edit = organization_editable(row.op)
+    let action = !edit && row.op != .Idle
+    let danger = row.op == .BlockMember || row.op == .RemoveMember || row.op == .DeleteAgent
+    let ink = if danger { BROWSE_ERROR } else if action { BROWSE_TINT } else { BROWSE_INK }
+    if row.op != .Idle { selection_surface(mut f, box, false) }
+    let icon = organization_form_icon(row.op)
+    let text = area(rect.x + inset + PANEL_TEXT_X, rect.y, rect.w - inset - 2.0 * PANEL_TEXT_X, 16.0)
+    if !icon.is_empty() {
+        let x = if edit { text.x + text.w - 16.0 } else { text.x }
+        symbol(mut f, area(x, box.y, 16.0, box.h), icon, 16.0, if edit { BROWSE_NOTE } else { ink })
+        if !edit { text.x += PANEL_ICON_WIDTH }
+        text.w -= PANEL_ICON_WIDTH
+    }
+    if slice.count == 0 {
+        let detail = organization_form_detail(row)
+        text.y += (box.h - (if detail.is_empty() { 16.0 } else { 32.0 })) * 0.5
+        caption(mut f, text, transfer_label(row.title, text.w, 11.0), 11.0, if edit { BROWSE_NOTE } else { ink }, !edit, false)
+        if !detail.is_empty() {
+            text.y += 16.0
+            caption(mut f, text, transfer_label(detail, text.w, 11.0), 11.0, if edit { ink } else { BROWSE_NOTE }, false, false)
+        }
+    } else {
+        text.y += (box.h - 16.0 * slice.count.to_f64()) * 0.5
+        for i in slice.first..slice.first + slice.count {
+            let line = row.content.lines[i]
+            caption(mut f, text, line.value, 11.0, if line.role == .Note { BROWSE_NOTE } else { ink }, line.role == .Heading, false)
+            text.y += 16.0
+        }
+    }
+    let label = if row.detail.is_empty() { row.title.clone() } else { "${row.title} · ${row.detail}" }
+    if edit { label.push(" 수정") }
+    part(mut f, hit, label, if row.op == .Idle { LIST_ITEM } else { BUTTON }, false, row.op != .Idle)
+}

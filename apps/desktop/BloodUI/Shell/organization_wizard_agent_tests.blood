@@ -1,0 +1,76 @@
+namespace outline
+
+test "agent wizard keeps every line of the normalized endpoint reachable and requires a key to submit" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        let path = std.text.join(Vec.filled<str>(90, "long-path/"), "")
+        let url = "https://api.example.com/${path}v1"
+        let agent = AgentDraft { name: "봄", model: "atlas", baseURL: "$url/" }
+        s.orgTree.wizard = OrganizationWizard { step: .AgentConnection, name: "여백 · 4c81e2", agent }
+        s.field = .AgentModel
+        s.query = "atlas"
+        for height in [300.0f64, 340.0, 405.0, 406.0, 720.0] {
+            s.orgTree.wizard.offset = 0
+            prepare_agent_address(mut s.orgTree.wizard, 790.0, height)
+            assert std.text.join(s.orgTree.wizard.agentLines, "") == url
+            let start = check_wizard_frame(s, height)
+            assert start.field.is_some() && frame_draws(start, "에이전트 추가")
+            assert wizard_has_button(start, .AgentKey) && wizard_has_button(start, .Down)
+            assert !wizard_has_button(start, .AgentSubmit)
+            assert !wizard_has_button(start, .Up) && !wizard_has_button(start, .Create)
+            s.orgTree.wizard.offset = u64.MAX
+            let end = check_wizard_frame(s, height)
+            assert wizard_has_button(end, .Up) && !wizard_has_button(end, .Down)
+        }
+        s.orgTree.wizard.error = "다시 확인하세요."
+        s.orgTree.wizard.lost = true
+        s.field = .Idle
+        let denied = check_wizard_frame(s, 340.0)
+        assert !wizard_has_button(denied, .AgentHost) && !wizard_has_button(denied, .AgentModel)
+        assert !wizard_has_button(denied, .AgentKey) && frame_hits(denied, .Dismiss)
+        assert frame_draws(denied, "다시 확인하세요.")
+        s.orgTree.wizard.lost = false
+        s.orgTree.wizard.error = ""
+        s.field = .AgentModel
+        s.orgTree.wizard.agent.baseURL = "http://api.example.com"
+        prepare_agent_address(mut s.orgTree.wizard, 790.0, 340.0)
+        assert s.orgTree.wizard.agentLines.is_empty()
+        let bad = check_wizard_frame(s, 340.0)
+        assert !wizard_has_button(bad, .AgentSubmit) && frame_draws(bad, "공개 HTTPS 주소를 입력하세요.")
+        s.orgTree.wizard.step = .AgentBasics
+        s.field = .AgentInstructions
+        s.query = ""
+        assert wizard_has_button(check_wizard_frame(s, 300.0), .Next)
+        s.orgTree.wizard.agent.prompt = std.text.join(Vec.filled<str>(2731, "봄"), "")
+        assert !wizard_has_button(check_wizard_frame(s, 300.0), .Next)
+    }
+}
+
+test "agent connection error lines stay below fields and above the footer with paging" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        let detail = std.text.join(Vec.filled<str>(12, "조직 권한과 API 주소를 다시 확인하세요. "), "")
+        let agent = AgentDraft { name: "봄", baseURL: "https://api.example.com/v1", model: "atlas" }
+        s.orgTree.wizard = OrganizationWizard { step: .AgentConnection, name: "여백", agent, error: detail.clone() }
+        s.field = .AgentToken
+        for height in [300.0f64, 340.0, 466.0, 720.0] {
+            s.orgTree.wizard.offset = 0
+            prepare_agent_address(mut s.orgTree.wizard, 790.0, height)
+            assert std.text.join(s.orgTree.wizard.agentNotice, "") == detail
+            let start = check_wizard_frame(s, height)
+            assert frame_draws(start, "여백 / 봄") && wizard_has_button(start, .Down)
+            assert frame_draws(start, s.orgTree.wizard.agentNotice[0])
+            s.orgTree.wizard.offset = u64.MAX
+            let end = check_wizard_frame(s, height)
+            let lines = s.orgTree.wizard.agentNotice
+            assert frame_draws(end, lines[lines.len() - 1]) && wizard_has_button(end, .Up)
+            let assert .Some(field) = end.field
+            let assert .Some(popover) = end.side
+            for draw in end.draws {
+                if draw.color != BROWSE_ALERT || draw.text.is_empty() { continue }
+                let assert .Some(clip) = draw.clip
+                assert clip.y >= field.y + field.h && clip.y + clip.h <= popover.y + popover.h - 52.0
+            }
+        }
+    }
+}

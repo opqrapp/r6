@@ -5,7 +5,7 @@ enum Page {
     Button, Badge, Input, Switch, Select, Accordion,
     Alert, AlertDialog, AspectRatio, Attachment, Avatar, Breadcrumb,
     Bubble, ButtonGroup, Calendar, Card, Carousel, Chart,
-    Checkbox, CodeBlock, Collapsible, Combobox, Command, ContextMenu,
+    Checkbox, CodeBlock, Collapsible, Combobox, Command, ConfirmationPopover, ContextMenu,
     DataTable, DatePicker, Dialog, Direction, Drawer, DropdownMenu,
     Empty, Field, Form, HoverCard, InputGroup, InputOTP,
     Item, Kbd, Label, Marker, Menubar, Message,
@@ -16,11 +16,11 @@ enum Page {
     Trace, Typography,
 }
 
-const PAGES: [Page; 68] = [
+const PAGES: [Page; 69] = [
     .Button, .Badge, .Input, .Switch, .Select, .Accordion,
     .Alert, .AlertDialog, .AspectRatio, .Attachment, .Avatar, .Breadcrumb,
     .Bubble, .ButtonGroup, .Calendar, .Card, .Carousel, .Chart,
-    .Checkbox, .CodeBlock, .Collapsible, .Combobox, .Command, .ContextMenu,
+    .Checkbox, .CodeBlock, .Collapsible, .Combobox, .Command, .ConfirmationPopover, .ContextMenu,
     .DataTable, .DatePicker, .Dialog, .Direction, .Drawer, .DropdownMenu,
     .Empty, .Field, .Form, .HoverCard, .InputGroup, .InputOTP,
     .Item, .Kbd, .Label, .Marker, .Menubar, .Message,
@@ -57,7 +57,7 @@ fn Page.group(page: Page) -> Group {
         .Command => .Forms
         .Form => .Forms
         .Questionnaire => .Forms
-        .AlertDialog => .Overlays
+        .AlertDialog | .ConfirmationPopover => .Overlays
         .ContextMenu => .Overlays
         .Dialog => .Overlays
         .Drawer => .Overlays
@@ -117,6 +117,7 @@ fn Page.title(page: Page) -> str {
         .Accordion => "Accordion"
         .Alert => "Alert"
         .AlertDialog => "Alert Dialog"
+        .ConfirmationPopover => "Confirm Popover"
         .AspectRatio => "Aspect Ratio"
         .Attachment => "Attachment"
         .Avatar => "Avatar"

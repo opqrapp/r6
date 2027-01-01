@@ -370,6 +370,8 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGOrganizationConfirm = 794,
     HGWizard = 795,
     HGWizardInvite = 796,
+    HGCopyDirectoryEmail = 797,
+    HGDirectoryEmailCopied = 798,
     HGTrashBack = 800,
     HGTrashScope = 801,
     HGTrashMore = 802,

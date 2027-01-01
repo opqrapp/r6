@@ -22,6 +22,7 @@ priv enum HostEffect {
     AgentToken,
     PublicationPassword,
     CopyPublicationLink,
+    CopyDirectoryEmail,
     SwitchServer,
     SidebarMenu,
     CutFiles, CopyFiles, PasteFiles,
@@ -75,6 +76,7 @@ priv fn host_effect_code(kind: HostEffect) -> u64 {
         .AgentToken => command_code(.AgentToken)
         .PublicationPassword => command_code(.PublicationPassword)
         .CopyPublicationLink => command_code(.CopyPublicationLink)
+        .CopyDirectoryEmail => command_code(.CopyDirectoryEmail)
         .SwitchServer => command_code(.SwitchServer)
         .SidebarMenu => command_code(.FindOption)
         .CutFiles => command_code(.CutFiles)

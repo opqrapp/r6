@@ -57,10 +57,8 @@ priv fn directory_subject_fixture() -> Editor needs { GlyphMeasure } {
     roster_rows(mut data, [other, admin], [invite], group, profile)
     directory_children(mut data, start, node, .Member)
     directory_row(mut data, node, .Agents, PanelRow { title: "에이전트" }, 1)
-    let agents = data.rows.len()
     let agent = OrganizationAgent { id: "agent", revision: "v1", name: "교정" }
-    organization_agent_rows(mut data, group, group.name, [agent])
-    directory_children(mut data, agents, node, .Agent)
+    organization_agent_rows(mut data, group, node, [agent])
     let .Ok(reply) = try std.json.decode<PanelState>(remote_rows(move data.rows)) else { assert false; return app }
     app.shell.organizations = move reply.rows
     focus_tool(mut app.shell, panel_code(.Organizations))
@@ -84,22 +82,29 @@ test "directory popup groups member invitation and agent actions with the origin
         assert !frame_hits(frame, .ReviewRemoval) && !frame_hits(frame, .ChangeMemberRole)
         assert !frame_hits(frame, .RevokeInvite) && !frame_hits(frame, .DeleteAgent)
         let other = tree_row(frame, .OrganizationMore, arg_value(subjects[0]))
+        let _ = organization_route(mut app, organization_event(.ContextMenu, .None, other.x - 32.0, other.y + 6.0))
+        assert app.shell.menu.mode == .Idle
+        let _ = organization_click(mut app, other.x - 32.0, other.y + 6.0)
+        assert app.shell.menu.mode == .Idle
         assert organization_route(mut app, organization_event(.ContextMenu, .None, other.x + 6.0, other.y + 6.0))
         let rows = app.shell.menu.main.rows.clone()
-        assert rows.len() == 3 && rows[0].op == .ChangeMemberRole
-        assert rows[1].op == .ReviewRemoval && rows[2].op == .ReviewBlock && rows[1].a == rows[2].a
+        assert rows.len() == 4 && rows[0].op == .CopyDirectoryEmail && rows[1].op == .ChangeMemberRole
+        assert rows[2].op == .ReviewRemoval && rows[3].op == .ReviewBlock && rows[2].a == rows[3].a
+        assert organization_route(mut app, pane_menu_key(.ControlKey, .ControlNext))
         assert organization_route(mut app, pane_menu_key(.Newline, .None))
-        assert app.shell.field == .ChangeMemberRole && value_arg(app.shell.target) == rows[0].a
+        assert app.shell.field == .ChangeMemberRole && value_arg(app.shell.target) == rows[1].a
         assert app.shell.access_confirmation is .Some(info) && info.member == "bob@example.invalid"
         assert invoke(mut app, .Dismiss, .None, .None, "")
         assert click_directory(mut app, .OrganizationMore, subjects[1])
-        assert app.shell.menu.main.rows.len() == 1 && app.shell.menu.main.rows[0].title == "멤버로 변경…"
+        assert app.shell.menu.main.rows.len() == 2 && app.shell.menu.main.rows[1].title == "멤버로 변경…"
         assert organization_route(mut app, pane_menu_key(.Cancel, .None))
         assert click_directory(mut app, .OrganizationMore, subjects[2])
-        assert app.shell.menu.main.rows[0].op == .ResendInvite && app.shell.menu.main.rows[1].op == .RevokeInvite
-        assert click_directory(mut app, .PaneItem, .Value(1))
-        assert app.shell.field == .RevokeInvite && app.shell.prompt.contains("invite@example.invalid")
-        assert invoke(mut app, .Dismiss, .None, .None, "")
+        assert app.shell.menu.main.rows[0].op == .CopyDirectoryEmail
+        assert app.shell.menu.main.rows[1].op == .ResendInvite && app.shell.menu.main.rows[2].op == .RevokeInvite
+        assert organization_route(mut app, pane_menu_key(.Newline, .None))
+        assert app.effect == .CopyDirectoryEmail && app.payload == "invite@example.invalid"
+        assert app.shell.controls.active && app.shell.controls.stop.op == .OrganizationMore
+        assert app.shell.controls.stop.a == subjects[2]
         assert click_directory(mut app, .OrganizationMore, subjects[3])
         assert app.shell.menu.main.rows[0].op == .AddAgent && app.shell.menu.main.rows[1].op == .DeleteAgent
         assert click_directory(mut app, .PaneItem, .Value(1))
@@ -119,4 +124,79 @@ test "directory popup refuses a stale handle and flips above a low opener" {
         assert !pane_menu_activate(mut app, 0, false, true)
         assert app.shell.menu.mode == .Idle && app.shell.field == .Idle && !app.panel_pending
     }
+}
+
+test "member menus copy public addresses only and follow the signed in user's current badge" {
+    provide { Store, GlyphMeasure } {
+        let app = directory_editor_fixture()
+        let profile = account_test_profile()
+        let api = AccountAPI { user: profile.user.clone(), server: "https://example.invalid" }
+        app.shell.catalog.badge = badge_details(api, profile, "김하늘")
+        let group = profile.organizations[0].clone()
+        group.role = "member"
+        let data = OrganizationResult {}
+        let node = directory_root(profile, group)
+        node.accountKey = account_badge_key(api)
+        let personal = OrganizationNode { id: PANEL_PERSONAL, accountKey: node.accountKey.clone(), personalEmail: profile.email.clone() }
+        directory_row(mut data, personal, .Root, PanelRow { title: "개인", detail: "개인" })
+        directory_row(mut data, node, .Root, PanelRow { title: group.name.clone(), detail: "멤버" })
+        directory_row(mut data, node, .Members, PanelRow { title: "멤버" }, 3)
+        let viewer = OrganizationMember { userID: profile.user.clone(), email: "사용자 11111111", role: "member" }
+        let peer = OrganizationMember { userID: ACCOUNT_BOB, email: profile.email.clone(), role: "admin" }
+        let hidden = OrganizationMember { userID: ACCOUNT_DOCUMENT, email: "사용자 22222222", role: "member" }
+        roster_rows(mut data, [viewer, peer, hidden], [], group, profile)
+        directory_children(mut data, 3, node, .Member)
+        app.shell.organizations = move data.rows
+        assert directory_toggle(mut app.shell, .Value(1), .None)
+        assert directory_toggle(mut app.shell, .Value(2), .None)
+        assert directory_toggle(mut app.shell, .Value(2), .OrgMembers)
+        reflow(mut app)
+        let frame = directory_frame(app.shell, 360.0)
+        assert frame_draws(frame, "김하늘") && frame_draws(frame, "김하늘 (나)") && frame_draws(frame, profile.email)
+        assert frame_draws(frame, "멤버 · ${profile.email}") && frame_draws(frame, "사용자 22222222")
+        assert directory_menu_items(app.shell, .Value(6)).is_empty()
+        assert !invoke(mut app, .CopyDirectoryEmail, .Value(6), .None, "")
+        for target in [CommandArg.Value(4), .Value(5)] {
+            assert click_directory(mut app, .OrganizationMore, target)
+            assert app.shell.menu.main.rows.len() == 1 && app.shell.menu.main.rows[0].op == .CopyDirectoryEmail
+            assert click_directory(mut app, .PaneItem, .None)
+            assert app.effect == .CopyDirectoryEmail && app.payload == profile.email
+            assert app.shell.controls.active && app.shell.controls.stop.a == target
+        }
+        app.shell.catalog.badge.name = "새 이름"
+        assert frame_draws(directory_frame(app.shell), "새 이름 (나)")
+        assert click_directory(mut app, .OrganizationMore, .Value(4))
+        let other = AccountAPI { user: profile.user.clone(), server: "https://other.invalid" }
+        app.shell.catalog.badge = badge_details(other, profile, "다른 계정")
+        assert !pane_menu_activate(mut app, 0, false, true)
+        assert !frame_draws(directory_frame(app.shell), "다른 계정 (나)")
+        assert !invoke(mut app, .CopyDirectoryEmail, .Value(4), .None, "")
+    }
+}
+
+test "a local account prefers a saved name and offers no synthetic address" {
+    let s = shell_fixture()
+    let profile = account_test_profile()
+    profile.email = "worktree@example.invalid"
+    let api = AccountAPI { user: profile.user.clone(), local: true }
+    s.catalog.badge = badge_details(api, profile, "")
+    assert s.catalog.badge.name == "나"
+    let group = profile.organizations[0].clone()
+    let node = directory_root(profile, group)
+    node.accountKey = account_badge_key(api)
+    let data = OrganizationResult {}
+    directory_row(mut data, node, .Root, PanelRow { title: group.name.clone(), detail: "관리자" })
+    directory_row(mut data, node, .Members, PanelRow { title: "멤버" }, 1)
+    let viewer = OrganizationMember { userID: profile.user.clone(), email: profile.email.clone(), role: "admin" }
+    roster_rows(mut data, [viewer], [], group, profile, api.local)
+    directory_children(mut data, 2, node, .Member)
+    s.organizations = move data.rows
+    assert directory_toggle(mut s, .Value(1), .None)
+    assert directory_toggle(mut s, .Value(1), .OrgMembers)
+    let frame = directory_frame(s, 320.0)
+    assert frame_draws(frame, "나") && frame_draws(frame, "관리자 · 로컬 계정")
+    assert !frame_draws(frame, "나 (나)") && !std.json.encode(s.organizations).contains(profile.email)
+    assert directory_menu_items(s, .Value(3)).is_empty()
+    s.catalog.badge = badge_details(api, profile, "김하늘")
+    assert frame_draws(directory_frame(s), "김하늘 (나)")
 }
