@@ -33,11 +33,21 @@ priv fn tab_range(p: Pane, strip: Box) -> TabRange {
     TabRange { first, count, width }
 }
 
-priv fn scroll_tabs(mut s: Shell, strip: Hit, delta: f64) -> bool {
+priv fn scroll_tabs(mut s: Shell, strip: Hit, delta: f64, mode: CommandArg = .None) -> bool {
     let .Some(i) = pane_index(s, arg_value(strip.a)) else { return false }
     let range = tab_range(s.panes[i], strip.rect)
     let first = range.first
-    if range.count >= s.panes[i].tabs.len() || delta == 0.0 { return true }
+    if delta == 0.0 { return true }
+    let previous = s.panes[i].tab_wheel
+    s.panes[i].tab_wheel = 0.0
+    if range.count >= s.panes[i].tabs.len() { return true }
+    if mode == .PreciseScroll {
+        let distance = if (previous < 0.0) != (delta < 0.0) { delta } else { previous + delta }
+        if std.f64.abs(distance) < 24.0 {
+            s.panes[i].tab_wheel = distance
+            return true
+        }
+    }
     if delta < 0.0 && first + range.count < s.panes[i].tabs.len() { first += 1 }
     if delta > 0.0 && first > 0 { first -= 1 }
     s.panes[i].first_tab = s.panes[i].tabs[first].id
