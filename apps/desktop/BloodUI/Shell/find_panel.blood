@@ -152,13 +152,13 @@ priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
     let icon = if current { "doc.text" } else { "globe" }
     panel_button(mut f, Hit { rect: scope, op: .FindOption, a: .SearchScope }, icon, "검색 범위, $title", 13.0)
     let pin = area(scope.x + scope.w, top, PANEL_BUTTON_SIZE, FIND_TOOL_HEIGHT)
-    if q.term.trim().is_empty() && !current {
-        let symbol_name = if s.find.history { "doc.text" } else { "clock" }
-        let label = if s.find.history { "최근 문서" } else { "검색 기록" }
+    if q.term.trim().is_empty() {
+        let symbol_name = if s.find.history { "xmark" } else { "clock" }
+        let label = if s.find.history { "검색 기록 닫기" } else { "검색 기록" }
         panel_button(mut f, Hit { rect: pin, op: .TogglePreview }, symbol_name, label, 13.0)
     } else {
         let pinned = search_index(s.find.pins, q).is_some()
-        let enabled = !q.term.trim().is_empty() && !s.find.pending && !s.find.invalid && (!current || s.catalog.selected != 0)
+        let enabled = !s.find.pending && !s.find.invalid && (!current || s.catalog.selected != 0)
         let ink = if !enabled { MUTED } else if pinned { BROWSE_TINT } else { BROWSE_NOTE }
         symbol(mut f, pin, if pinned { "pin.fill" } else { "pin" }, 13.0, ink)
         part(mut f, Hit { rect: pin, op: .PinSearch }, "검색어 고정", BUTTON, pinned, enabled, .IconOnly)
