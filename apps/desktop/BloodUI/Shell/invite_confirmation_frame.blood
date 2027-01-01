@@ -94,9 +94,9 @@ priv fn invite_feedback_row(mut f: ShellFrame, s: Shell, line: DirectoryLine, r:
         let retry = area(r.x + r.w - PANEL_INSET - 64.0, r.y + 24.0, 64.0, 26.0)
         let note = area(r.x + PANEL_INSET, retry.y, room - retry.w - 2.0, retry.h)
         caption(mut f, note, status, 10.0, BROWSE_ALERT, false, false)
-        paint_button(mut f, retry, action, .Secondary, false, true)
-        let hit = Hit { rect: retry, op: .RevokeInvite, a: state.handle }
-        part(mut f, hit, "$label · $status · $action", BUTTON, false, true)
+        draw_action_button(mut f, retry, .{
+            command: .{ op: .RevokeInvite, a: state.handle }, title: action, label: "$label · $status · $action"
+        })
     }
     part(mut f, Hit { rect: name, op: .Idle }, "$label · $status", LIST_ITEM, false, false)
     true

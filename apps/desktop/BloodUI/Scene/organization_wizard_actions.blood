@@ -139,19 +139,10 @@ priv fn wizard_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandA
     let step = app.shell.orgTree.wizard.step
     let confirm = app.shell.orgTree.wizard.confirm != 0
     if step == .Members && confirm {
-        let index = app.shell.orgTree.wizard.confirm
-        if op == .Wizard && b == .None && a == .Wizard(.ConfirmAdmin) {
-            if index > app.shell.orgTree.wizard.recipients.len() { return false }
-            app.shell.orgTree.wizard.recipients[index - 1].role = .Admin
-        } else if op != .Dismiss && !(op == .Wizard && b == .None && a == .Wizard(.CancelAdmin)) {
-            return false
-        }
-        app.shell.orgTree.wizard.confirm = 0
-        app.shell.orgTree.wizard.reviewOffset = 0
-        app.shell.orgTree.wizard.reviewLines.clear()
-        let field = app.shell.orgTree.wizard.adminReturn
-        wizard_field(mut app, field)
-        return true
+        if op == .Dismiss { return send_wizard_step(mut app, .CancelAdmin) }
+        if op != .Wizard || b != .None { return false }
+        let .Wizard(action) = a else { return false }
+        return send_wizard_step(mut app, action)
     }
     if op == .Dismiss {
         if confirm { cancel_wizard_review(mut app); return true }
@@ -159,8 +150,8 @@ priv fn wizard_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandA
     }
     wizard_remember(mut app)
     if op == .Submit && a == .None && b == .None {
-        if step == .Name { return wizard_next(mut app) }
-        if step == .Members && app.shell.field == .InviteEmail { return wizard_add(mut app) }
+        if step == .Name { return send_wizard_step(mut app, .Next) }
+        if step == .Members && app.shell.field == .InviteEmail { return send_wizard_step(mut app, .Add) }
         if confirm { return wizard_review_address(mut app) }
         return false
     }
@@ -178,8 +169,8 @@ priv fn wizard_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandA
     if step == .Uncertain && action == .CopyUnsent { return wizard_copy_unsent(mut app) }
     if action == .Cancel && (step == .Name || step == .Members) { return wizard_close(mut app) }
     if action == .Done && (step == .Result || step == .Uncertain) { return wizard_close(mut app) }
-    if step == .Name && action == .Next { return wizard_next(mut app) }
-    if step == .Members { return wizard_members_action(mut app, action, arg_value(b)) }
+    if step == .Name && action == .Next { return send_wizard_step(mut app, .Next) }
+    if step == .Members { return send_wizard_step(mut app, action, arg_value(b)) }
     if step == .Result && action == .Retry { return open_wizard_review(mut app, arg_value(b)) }
     false
 }

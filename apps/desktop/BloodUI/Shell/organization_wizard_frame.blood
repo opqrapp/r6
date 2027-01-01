@@ -44,9 +44,8 @@ priv fn wizard_scroll_limit(w: OrganizationWizard, r: Box) -> u64 {
     if w.confirm != 0 { return w.reviewLines.len() - std.num.min(w.reviewLines.len(), 3) }
     if w.step == .Name || w.step == .Closed { return 0 }
     let row = if w.step == .Members { 35.0 } else { 48.0 }
-    let visible = std.f64.floor(wizard_list(w, r).h / row).to_u64()
-    let n = w.recipients.len()
-    n - std.num.min(n, visible)
+    let window = deskui.panel_window(w.recipients.len(), wizard_list(w, r).h, row, w.offset)
+    window.total - window.count
 }
 
 priv fn wizard_limit(w: OrganizationWizard, height: f64) -> u64 {
@@ -55,9 +54,9 @@ priv fn wizard_limit(w: OrganizationWizard, height: f64) -> u64 {
 
 priv fn wizard_button(mut f: ShellFrame, rect: Box, label: str, action: WizardAction,
                       kind: ui.kit.ButtonKind, enabled: bool, b: CommandArg = .None, name: str = "") {
-    paint_button(mut f, rect, label, kind, false, enabled)
-    let hit = Hit { rect, op: .Wizard, a: .Wizard(action), b }
-    part(mut f, hit, if name.is_empty() { label } else { name }, BUTTON, false, enabled)
+    draw_action_button(mut f, rect, .{
+        command: .{ op: .Wizard, a: .Wizard(action), b }, title: label.clone(), label: name.clone(), kind, enabled
+    })
 }
 
 priv fn wizard_icon(mut f: ShellFrame, hit: Hit, icon: str, label: str, enabled: bool) {

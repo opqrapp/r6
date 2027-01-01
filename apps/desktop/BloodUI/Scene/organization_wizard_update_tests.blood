@@ -1,0 +1,15 @@
+namespace outline
+
+test "organization members request confirmation before promotion and restore the original field" {
+    let w = OrganizationWizard { step: .Members, email: "member@example.com" }
+    let add = WizardMsg { action: .Add }
+    assert update_wizard_members(mut w, add, .InviteEmail, 500.0) == .Focus { field: .InviteEmail, handled: true }
+    let promote = WizardMsg { action: .InviteAdmin, index: 1 }
+    assert update_wizard_members(mut w, promote, .InviteMessage, 500.0) == .Focus { field: .Idle, handled: true }
+    assert w.confirm == 1 && w.recipients[0].role == .Member
+    assert update_wizard_members(mut w, .{ action: .Create }, .Idle, 500.0) == .Finish(false)
+    assert update_wizard_members(mut w, .{ action: .ConfirmAdmin }, .Idle, 500.0) ==
+        .Focus { field: .InviteMessage, handled: true }
+    assert w.confirm == 0 && w.recipients[0].role == .Admin
+    assert update_wizard_members(mut w, .{ action: .ConfirmAdmin }, .Idle, 500.0) == .Finish(false)
+}

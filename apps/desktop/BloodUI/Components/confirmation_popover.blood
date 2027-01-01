@@ -64,11 +64,11 @@ priv fn draw_confirmation_popover(mut f: ShellFrame, anchor: Box, width: f64, he
     draw_confirmation_body(mut f, panel, confirmation_box(layout.body), lines, height)
     for decision in [deskui.AlertDecision.Cancel, .Confirm] {
         let rect = confirmation_box(if decision == .Cancel { layout.cancel } else { layout.confirm })
-        let hit = if decision == .Cancel { Hit { rect, ..cancel } } else { Hit { rect, ..confirm } }
-        let label = prompt.button_label(decision)
-        let enabled = decision == .Cancel || !lines.body.is_empty()
-        paint_button(mut f, rect, label, prompt.button_kind(decision), false, enabled)
-        part(mut f, hit, label, BUTTON, false, enabled)
+        draw_action_button(mut f, rect, .{
+            command: if decision == .Cancel { panel_command(cancel) } else { panel_command(confirm) }
+            title: prompt.button_label(decision), kind: prompt.button_kind(decision)
+            enabled: decision == .Cancel || !lines.body.is_empty()
+        })
     }
     let details = Hit { rect: confirmation_box(layout.body), op: .Idle }
     part(mut f, details, "${prompt.title} ${lines.summary}", LIST_ITEM, false, false)

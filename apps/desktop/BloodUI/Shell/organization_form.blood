@@ -54,10 +54,9 @@ priv fn measure_organization_form(mut content: PanelContent, row: PanelRow) need
 
 priv fn organization_form_row(mut f: ShellFrame, row: PanelRow, slice: PanelSlice, rect: Box, inset: f64 = 0.0) {
     let box = area(rect.x + PANEL_INSET, rect.y, rect.w - 2.0 * PANEL_INSET, rect.h)
-    let hit = Hit { rect: box, op: row.op, a: row.a, b: row.b }
+    let hit = panel_row_hit(row, box)
     if row.op == .Refresh && row.detail.is_empty() {
-        paint_button(mut f, box, row.title, .Secondary, false, true)
-        part(mut f, hit, row.title, BUTTON, false, true)
+        draw_action_button(mut f, box, .{ command: panel_command(hit), title: row.title.clone() })
         return
     }
     let edit = organization_editable(row.op)

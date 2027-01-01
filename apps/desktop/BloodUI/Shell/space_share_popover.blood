@@ -76,23 +76,19 @@ priv fn draw_space_share_row(mut f: ShellFrame, row: PanelRow, r: Box) {
         symbol(mut f, area(r.x + r.w - 20.0, r.y, 12.0, r.h), "chevron.right", 11.0, SECONDARY)
     }
     let name = if row.detail.is_empty() { row.title.clone() } else { "${row.title}, ${row.detail}" }
-    part(mut f, Hit { rect: r, op: row.op, a: row.a, b: row.b }, name, if button { BUTTON } else { LIST_ITEM }, false, button)
+    part(mut f, panel_row_hit(row, r), name, if button { BUTTON } else { LIST_ITEM }, false, button)
 }
 
 priv fn draw_space_share_list(mut f: ShellFrame, sheet: SpaceSharePopover, body: Box, slices: Vec<PanelSlice>) {
     let limit = panel_page_start(slices, slices.len(), body.h)
     f.panel_limits[0] = limit
     let start = std.num.min(sheet.offset.to_u64(), limit)
-    let y = body.y
-    let count = 0u64
-    for i in start..slices.len() {
-        let h = slices[i].height
-        if y + h > body.y + body.h { break }
-        draw_space_share_row(mut f, sheet.rows[i], area(body.x + 8.0, y, body.w - 16.0, h))
-        y += h
-        count += 1
+    let cells = variable_panel_cells(body, start, slices.len(), |i| slices[i].height)
+    for slot in 0..cells.len() {
+        let r = cells[slot]
+        draw_space_share_row(mut f, sheet.rows[start + slot], area(r.x + 8.0, r.y, r.w - 16.0, r.h))
     }
-    side_scrollbar(mut f, body, slices.len(), count, start, .SpaceShare)
+    side_scrollbar(mut f, body, slices.len(), cells.len(), start, .SpaceShare)
 }
 
 priv fn draw_space_share(mut f: ShellFrame, s: Shell, width: f64, height: f64) {

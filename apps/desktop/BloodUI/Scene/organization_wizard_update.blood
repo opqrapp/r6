@@ -1,0 +1,123 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum WizardEffect {
+    Finish(bool)
+    Focus { field: CommandOp, handled: bool }
+    Create
+}
+
+@derive(Copy)
+priv struct WizardMsg {
+    action: WizardAction
+    index: u64 = 0
+}
+
+priv fn wizard_address(mut w: OrganizationWizard) -> Option<str> {
+    let address = try invitation_email(w.email)
+    let .Ok(email) = address else {
+        w.error = "이메일 주소 하나를 입력하세요."
+        return .None
+    }
+    let key = std.text.lower(email)
+    let host = key.split("@")[1]
+    if key.contains(",") || key.contains(";") || host.starts_with(".") || host.ends_with(".") ||
+       host.contains("..") || !host.contains(".") {
+        w.error = "이메일 주소 하나를 입력하세요."
+        return .None
+    }
+    for i in 0..w.recipients.len() {
+        if w.confirm == i + 1 { continue }
+        if std.text.lower(w.recipients[i].email) == key {
+            w.error = "이미 추가한 주소입니다."
+            return .None
+        }
+    }
+    .Some(key)
+}
+
+priv fn update_wizard_address(mut w: OrganizationWizard, height: f64) -> WizardEffect {
+    if w.recipients.len() >= 127 {
+        w.error = "나를 제외하고 최대 127명까지 초대할 수 있습니다."
+        return .Finish(false)
+    }
+    let .Some(email) = wizard_address(mut w) else {
+        return .Focus { field: .InviteEmail, handled: false }
+    }
+    w.recipients.push(WizardRecipient { email })
+    w.email = ""
+    w.emailSelection = .None
+    w.error = ""
+    w.offset = wizard_limit(w, height)
+    .Focus { field: .InviteEmail, handled: true }
+}
+
+priv fn update_wizard_members(mut w: OrganizationWizard, msg: WizardMsg, field: CommandOp, height: f64) -> WizardEffect {
+    if w.busy || w.step != .Members { return .Finish(false) }
+    let index = msg.index
+    if w.confirm != 0 {
+        if msg.action == .ConfirmAdmin {
+            if w.confirm > w.recipients.len() { return .Finish(false) }
+            w.recipients[w.confirm - 1].role = .Admin
+        } else if msg.action != .CancelAdmin { return .Finish(false) }
+        w.confirm = 0
+        w.reviewOffset = 0
+        w.reviewLines.clear()
+        return .Focus { field: w.adminReturn, handled: true }
+    }
+    match msg.action {
+        .Email => .Focus { field: .InviteEmail, handled: true }
+        .Message => .Focus { field: .InviteMessage, handled: true }
+        .Previous => {
+            w.step = .Name
+            w.error = ""
+            .Focus { field: .NewOrganization, handled: true }
+        }
+        .Add => update_wizard_address(mut w, height)
+        .InviteMember | .InviteAdmin => {
+            if index == 0 || index > w.recipients.len() { return .Finish(false) }
+            if msg.action == .InviteMember {
+                w.recipients[index - 1].role = .Member
+            } else if w.recipients[index - 1].role != .Admin {
+                w.confirm = index
+                w.adminReturn = field
+                return .Focus { field: .Idle, handled: true }
+            }
+            .Finish(true)
+        }
+        .Remove => {
+            if index == 0 || index > w.recipients.len() { return .Finish(false) }
+            if (try w.recipients.remove(index - 1)).is_err() { return .Finish(false) }
+            w.error = ""
+            w.offset = std.num.min(w.offset, wizard_limit(w, height))
+            .Finish(true)
+        }
+        .Create => .Create
+        _ => .Finish(false)
+    }
+}
+
+priv fn reduce_wizard(mut app: Editor, move msg: WizardMsg) -> WizardEffect {
+    if app.shell.orgTree.wizard.step == .Name && msg.action == .Next {
+        let error = wizard_name_error(app.shell)
+        app.shell.orgTree.wizard.error = move error
+        if !app.shell.orgTree.wizard.error.is_empty() { return .Finish(false) }
+        app.shell.orgTree.wizard.step = .Members
+        return .Focus { field: .InviteEmail, handled: true }
+    }
+    update_wizard_members(mut app.shell.orgTree.wizard, msg, app.shell.field, app.height)
+}
+
+priv fn send_wizard_step(mut app: Editor, action: WizardAction, index: u64 = 0) -> bool needs { Store } {
+    deskui.dispatch_panel(mut app, WizardMsg { action, index }, reduce_wizard,
+        |mut host, move effect| {
+            match effect {
+                .Finish(ok) => .Finish(ok)
+                .Focus { field, handled } => {
+                    wizard_field(mut host, field)
+                    .Finish(handled)
+                }
+                .Create => .Finish(wizard_create(mut host))
+            }
+        })
+}

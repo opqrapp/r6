@@ -103,7 +103,7 @@ priv fn receive_space_share(mut app: Editor, ok: bool, data: str) -> bool {
 
 priv fn space_share_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg)
         -> Option<bool> needs { Store } {
-    let .Some(page) = app.shell.space_share else {
+    if app.shell.space_share.is_none() {
         let sharing = panel_kind(app.shell.sidebar) == .Some(.Sharing)
         let document = app.shell.catalog.selected
         let space = app.shell.catalog.activeSpace
@@ -131,29 +131,62 @@ priv fn space_share_command(mut app: Editor, op: CommandOp, a: CommandArg, b: Co
         close_space_share(mut app.shell)
         return .None
     }
-    if page.pending { return .Some(false) }
-    if op == .Submit && space_share_input(app.shell.field) {
-        let text = std.text.trim(app.docs[0].input.base.text)
-        if (try invitation_email(text)) is .Err(issue) {
-            space_share_error(mut app.shell, issue.message)
-            return .Some(true)
+    let msg: SpaceShareMsg = if op == .Submit && space_share_input(app.shell.field) {
+        .Submit(std.text.trim(app.docs[0].input.base.text))
+    } else if op == .Refresh { .Refresh } else { .Row(PanelCommand { op, a, b }) }
+    let handled = deskui.dispatch_panel<Editor, SpaceShareMsg, SpaceShareEffect>(mut app, move msg,
+        |mut host, move action| update_space_share(mut host.shell, move action),
+        |mut host, move effect| {
+            match effect {
+                .Finish(done) => .Finish(done)
+                .Request { command, target, text } => .Finish(request_space_share(mut host, command, target, text))
+            }
+        })
+    .Some(handled)
+}
+
+priv enum SpaceShareMsg {
+    Submit(str)
+    Refresh
+    Row(PanelCommand)
+}
+
+priv enum SpaceShareEffect {
+    Finish(bool)
+    Request { command: CommandOp, target: u64, text: str }
+}
+
+priv fn update_space_share(mut s: Shell, move msg: SpaceShareMsg) -> SpaceShareEffect {
+    let .Some(page) = s.space_share else { return .Finish(false) }
+    if page.pending { return .Finish(false) }
+    match msg {
+        .Submit(text) => {
+            if !space_share_input(s.field) { return .Finish(false) }
+            if (try invitation_email(text)) is .Err(issue) {
+                space_share_error(mut s, issue.message)
+                return .Finish(true)
+            }
+            let command = s.field
+            let target = s.target
+            dismiss_field(mut s)
+            .Request { command, target, text }
         }
-        let action = app.shell.field
-        let target = app.shell.target
-        dismiss_field(mut app.shell)
-        return .Some(request_space_share(mut app, action, target, text))
-    }
-    if op == .Refresh { return .Some(request_space_share(mut app, .Idle, 0, "")) }
-    if !space_edit_op(op) && !space_share_input(op) && op != .WorkspaceAccess { return .Some(false) }
-    for row in page.rows {
-        if row.op != op || row.a != a { continue }
-        if space_share_input(op) {
-            start_prompt(mut app.shell, op, arg_value(a), prompt_title(op), "")
-            return .Some(true)
+        .Refresh => .Request { command: .Idle, target: 0, text: "" }
+        .Row(hit) => {
+            let op = hit.op
+            if !space_edit_op(op) && !space_share_input(op) && op != .WorkspaceAccess { return .Finish(false) }
+            for row in page.rows {
+                if row.op != op || row.a != hit.a { continue }
+                let target = arg_value(hit.a)
+                if space_share_input(op) {
+                    start_prompt(mut s, op, target, prompt_title(op), "")
+                    return .Finish(true)
+                }
+                return .Request { command: op, target, text: "" }
+            }
+            .Finish(false)
         }
-        return .Some(request_space_share(mut app, op, arg_value(a), ""))
     }
-    .Some(false)
 }
 
 priv fn popover_input(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {

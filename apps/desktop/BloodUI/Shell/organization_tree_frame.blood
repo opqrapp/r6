@@ -141,9 +141,9 @@ priv fn directory_editor(mut f: ShellFrame, s: Shell, line: DirectoryLine, r: Bo
         let .Some(node) = s.organizations[line.index].organization else { return }
         let enabled = ready && !s.query.is_empty() && s.query == node.name
         let title = if s.field == .DeleteOrganization { "삭제" } else { "나가기" }
-        let hit = Hit { rect: accept, op: .OrganizationConfirm, a: value_arg(s.target) }
-        paint_button(mut f, accept, title, .Danger, false, enabled)
-        part(mut f, hit, title, BUTTON, false, enabled)
+        draw_action_button(mut f, accept, .{
+            command: .{ op: .OrganizationConfirm, a: value_arg(s.target) }, title, kind: .Danger, enabled
+        })
     } else {
         name_action(mut f, accept, true, ready && !s.query.trim().is_empty())
     }
@@ -196,12 +196,11 @@ priv fn draw_directory(mut f: ShellFrame, s: Shell, r: Box) {
     let limit = panel_page_start(slices, slices.len(), body.h)
     f.panel_limits[mode] = limit
     let start = std.num.min(dock_offset(s, mode), limit)
-    let y = body.y
-    let count = 0u64
-    for i in start..lines.len() {
+    let cells = variable_panel_cells(body, start, lines.len(), |i| slices[i].height)
+    for slot in 0..cells.len() {
+        let i = start + slot
         let slice = slices[i]
-        if y + slice.height > body.y + body.h { break }
-        let rect = area(body.x, y, body.w, slice.height)
+        let rect = cells[slot]
         let line: view DirectoryLine = lines[i]
         let row: view PanelRow = s.organizations[slice.index]
         match line.kind {
@@ -226,8 +225,6 @@ priv fn draw_directory(mut f: ShellFrame, s: Shell, r: Box) {
             }
             _ => directory_editor(mut f, s, line, rect)
         }
-        y += slice.height
-        count += 1
     }
-    side_scrollbar(mut f, body, lines.len(), count, start, panel_scrollbar(mode))
+    side_scrollbar(mut f, body, lines.len(), cells.len(), start, panel_scrollbar(mode))
 }

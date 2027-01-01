@@ -143,14 +143,44 @@ priv fn directory_action(mut app: Editor, op: CommandOp, a: CommandArg, b: Comma
     if app.shell.sidebar != panel_code(.Organizations) || app.panel_pending || (op != .OrganizationToggle && b != .None) {
         return .Some(false)
     }
-    if organization_field(op) { return .Some(begin_organization_edit(mut app.shell, op, a)) }
-    if op == .OrganizationResume { return .Some(resume_organization_edit(mut app.shell, a)) }
-    if op == .OrganizationFilter {
-        let .OrgFilter(filter) = a else { return .Some(false) }
-        app.shell.orgTree.filter = filter
-        app.shell.dock_offsets[panel_code(.Organizations)] = 0
-        return .Some(true)
+    let msg: DirectoryMsg = match op {
+        .OrganizationResume => .Resume(a)
+        .OrganizationFilter => {
+            let .OrgFilter(filter) = a else { return .Some(false) }
+            .Filter(filter)
+        }
+        .OrganizationToggle => .Toggle { root: a, branch: b }
+        .OrganizationMore => .Menu(a)
+        _ => .Edit { op, target: a }
     }
-    if op == .OrganizationToggle { return .Some(directory_toggle(mut app.shell, a, b)) }
-    .Some(open_directory_menu(mut app, a))
+    match directory_update(mut app.shell, msg) {
+        .Finish(ok) => .Some(ok)
+        .Menu(root) => .Some(open_directory_menu(mut app, root))
+    }
+}
+
+@derive(Copy, Eq)
+priv enum DirectoryMsg {
+    Resume(CommandArg)
+    Filter(OrganizationFilter)
+    Toggle { root: CommandArg, branch: CommandArg }
+    Menu(CommandArg)
+    Edit { op: CommandOp, target: CommandArg }
+}
+
+@derive(Copy, Eq)
+priv enum DirectoryEffect { Finish(bool), Menu(CommandArg) }
+
+priv fn directory_update(mut s: Shell, msg: DirectoryMsg) -> DirectoryEffect {
+    match msg {
+        .Edit { op, target } => .Finish(organization_field(op) && begin_organization_edit(mut s, op, target))
+        .Resume(root) => .Finish(resume_organization_edit(mut s, root))
+        .Filter(filter) => {
+            s.orgTree.filter = filter
+            s.dock_offsets[panel_code(.Organizations)] = 0
+            .Finish(true)
+        }
+        .Toggle { root, branch } => .Finish(directory_toggle(mut s, root, branch))
+        .Menu(root) => .Menu(root)
+    }
 }

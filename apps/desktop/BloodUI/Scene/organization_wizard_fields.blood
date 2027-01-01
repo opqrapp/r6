@@ -138,59 +138,6 @@ priv fn wizard_name_error(s: Shell) -> str {
     ""
 }
 
-priv fn wizard_next(mut app: Editor) -> bool {
-    let error = wizard_name_error(app.shell)
-    if !error.is_empty() {
-        app.shell.orgTree.wizard.error = move error
-        return false
-    }
-    app.shell.orgTree.wizard.step = .Members
-    app.shell.orgTree.wizard.error = ""
-    wizard_field(mut app, .InviteEmail)
-    true
-}
-
-priv fn wizard_address(mut w: OrganizationWizard) -> Option<str> {
-    let address = try invitation_email(w.email)
-    let .Ok(email) = address else {
-        w.error = "이메일 주소 하나를 입력하세요."
-        return .None
-    }
-    let key = std.text.lower(email)
-    let host = key.split("@")[1]
-    if key.contains(",") || key.contains(";") || host.starts_with(".") || host.ends_with(".") ||
-       host.contains("..") || !host.contains(".") {
-        w.error = "이메일 주소 하나를 입력하세요."
-        return .None
-    }
-    for i in 0..w.recipients.len() {
-        if w.confirm == i + 1 { continue }
-        if std.text.lower(w.recipients[i].email) == key {
-            w.error = "이미 추가한 주소입니다."
-            return .None
-        }
-    }
-    .Some(key)
-}
-
-priv fn wizard_add(mut app: Editor) -> bool {
-    if app.shell.orgTree.wizard.recipients.len() >= 127 {
-        app.shell.orgTree.wizard.error = "나를 제외하고 최대 127명까지 초대할 수 있습니다."
-        return false
-    }
-    let .Some(email) = wizard_address(mut app.shell.orgTree.wizard) else {
-        wizard_field(mut app, .InviteEmail)
-        return false
-    }
-    app.shell.orgTree.wizard.recipients.push(WizardRecipient { email })
-    app.shell.orgTree.wizard.email = ""
-    app.shell.orgTree.wizard.emailSelection = .None
-    app.shell.orgTree.wizard.error = ""
-    app.shell.orgTree.wizard.offset = wizard_limit(app.shell.orgTree.wizard, app.height)
-    wizard_field(mut app, .InviteEmail)
-    true
-}
-
 priv fn wizard_move(mut app: Editor, down: bool, count: u64) -> bool {
     let limit = wizard_limit(app.shell.orgTree.wizard, app.height)
     let review = app.shell.orgTree.wizard.confirm != 0
@@ -199,37 +146,5 @@ priv fn wizard_move(mut app: Editor, down: bool, count: u64) -> bool {
     let next = if down { at + std.num.min(limit - at, count) } else { at - std.num.min(at, count) }
     if review { app.shell.orgTree.wizard.reviewOffset = next }
     else { app.shell.orgTree.wizard.offset = next }
-    true
-}
-
-priv fn wizard_members_action(mut app: Editor, action: WizardAction, index: u64) -> bool needs { Store } {
-    match action {
-        .Email => wizard_field(mut app, .InviteEmail)
-        .Message => wizard_field(mut app, .InviteMessage)
-        .Previous => {
-            app.shell.orgTree.wizard.step = .Name
-            app.shell.orgTree.wizard.error = ""
-            wizard_field(mut app, .NewOrganization)
-        }
-        .Add => return wizard_add(mut app)
-        .InviteMember | .InviteAdmin => {
-            if index == 0 || index > app.shell.orgTree.wizard.recipients.len() { return false }
-            if action == .InviteMember {
-                app.shell.orgTree.wizard.recipients[index - 1].role = .Member
-            } else if app.shell.orgTree.wizard.recipients[index - 1].role != .Admin {
-                app.shell.orgTree.wizard.confirm = index
-                app.shell.orgTree.wizard.adminReturn = app.shell.field
-                wizard_field(mut app, .Idle)
-            }
-        }
-        .Remove => {
-            if index == 0 || index > app.shell.orgTree.wizard.recipients.len() { return false }
-            if (try app.shell.orgTree.wizard.recipients.remove(index - 1)).is_err() { return false }
-            app.shell.orgTree.wizard.error = ""
-            return wizard_move(mut app, false, 0)
-        }
-        .Create => return wizard_create(mut app)
-        _ => return false
-    }
     true
 }
