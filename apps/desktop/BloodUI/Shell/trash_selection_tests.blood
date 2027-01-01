@@ -51,6 +51,20 @@ test "trash unavailable items also prevent scope actions when search hides them"
     assert trash_purge_query(t).is_none() && trash_restore_query(mut t, 0).is_none()
 }
 
+test "an unsent private copy blocks only emptying personal trash, including an open confirmation" {
+    let t = trash_list_fixture()
+    assert trash_toggle(mut t, 1, false) && trash_begin_purge(mut t, true)
+    t.word = "영구 삭제"
+    t.scopes[0].canEmpty = false
+    assert trash_purge_query(t).is_none() && !trash_begin_purge(mut t, true)
+    assert trash_restore_query(mut t, 0).is_some()
+    assert trash_begin_purge(mut t, false) && trash_purge_query(t).is_some()
+    assert trash_toggle(mut t, 1, false) && trash_toggle(mut t, 5, false)
+    assert trash_can_empty(t) && trash_begin_purge(mut t, true)
+    let assert .Some(purge) = trash_purge_query(t)
+    assert purge.keys == [5]
+}
+
 test "trash purge guards the reviewed keys, exact phrase, workspace and nested counts" {
     let t = trash_list_fixture()
     assert trash_toggle(mut t, 1, false)
@@ -60,11 +74,12 @@ test "trash purge guards the reviewed keys, exact phrase, workspace and nested c
     assert trash_purge_query(t).is_none()
     t.word = "영구 삭제"
     let .Some(query) = trash_purge_query(t) else { assert false; return }
-    assert query.keys == [1, 2, 3, 4]
+    assert query.emptying && query.keys == [1, 2, 3, 4]
     let _ = t.purge.insert(5)
     assert trash_purge_query(t).is_none()
     assert trash_begin_purge(mut t, false) && t.word.is_empty() && !trash_needs_word(t)
-    assert trash_purge_query(t).is_some()
+    let assert .Some(single) = trash_purge_query(t)
+    assert !single.emptying && single.keys == [1]
     t.items[0].kind = "workspace"
     assert trash_needs_word(t) && trash_purge_query(t).is_none()
     t.items[0].kind = "folder"
@@ -107,8 +122,7 @@ test "trash reload matches only failed identities and keeps the edited draft thr
     t.name = " 새 이름 "
     t.parent = " / "
     assert trash_toggle(mut t, 18, false)
-    assert trash_restore_query(mut t, 0).is_none()
-    let .Some(query) = trash_restore_query(mut t, 23) else { assert false; return }
+    let .Some(query) = trash_restore_query(mut t, 0) else { assert false; return }
     assert query.keys == [23] && query.name == "새 이름" && query.parent == "/"
     t.pending = .Some(move query)
     trash_finish(mut t, ArchiveResult { failed: [23] })
@@ -139,8 +153,75 @@ test "trash list shows every authorized scope and restricts mixed operations" {
     assert trash_purge_query(t).is_none() && !trash_begin_purge(mut t, false)
 }
 
+test "trash shift and select all skip interleaved entries of other scopes" {
+    let t = trash_list_fixture()
+    t.items.push(trash_sample(6, "다른 범위"))
+    trash_filter(mut t)
+    assert t.names.lookup("다른 범위") == .Some(2)
+    assert trash_toggle(mut t, 3, false) && trash_toggle(mut t, 6, true)
+    assert t.checked.len() == 3 && !t.checked.contains(5)
+    trash_select_all(mut t, false)
+    assert t.checked.len() == 5 && !t.checked.contains(5) && trash_all_checked(t)
+    trash_select_all(mut t, true)
+    assert t.checked.is_empty()
+    t.filter = "다른 범위"
+    trash_filter(mut t)
+    assert t.rows == [4, 5] && !trash_can_empty(t)
+}
+
+test "a single organization permits select all and empty only within a complete list" {
+    let t = TrashPanel { open: true }
+    trash_load(mut t, ArchiveResult {
+        scopes: [ArchiveScope { scope: 0, group: "개인" }, ArchiveScope { scope: 9, group: "팀" }],
+        items: [trash_sample(5, "팀 자료", 9)]
+    })
+    assert trash_action_scope(t) == .Some(9) && trash_can_empty(t)
+    trash_select_all(mut t, false)
+    assert t.checked.contains(5) && trash_begin_purge(mut t, true)
+    t.incomplete = true
+    assert trash_purge_query(t).is_none() && !trash_begin_purge(mut t, true)
+    assert trash_begin_purge(mut t, false)
+    t.scopes = [ArchiveScope { scope: 0, group: "개인" }]
+    assert trash_purge_query(t).is_none() && trash_restore_query(mut t, 0).is_none()
+    trash_filter(mut t)
+    assert t.rows.is_empty() && t.checked.is_empty()
+}
+
+test "a move rebinds existing checks, Korean draft, focus and viewport to fresh keys only" {
+    let t = trash_list_fixture()
+    assert trash_toggle(mut t, 1, false) && trash_toggle(mut t, 3, false)
+    t.pending = trash_restore_query(mut t, 0)
+    t.busy = true
+    trash_failure(mut t, "이미 있는 이름")
+    assert !t.busy && t.notice == "이미 있는 이름" && trash_edit(mut t, 1)
+    t.name = "회의록 수정"
+    t.parent = "기록"
+    t.offset = 1
+    trash_focus(mut t, 2)
+    trash_finish(mut t, ArchiveResult {})
+    assert t.busy && t.checked.len() == 2 && t.rows.len() == 5
+    assert !trash_toggle(mut t, 1, false) && trash_restore_query(mut t, 0).is_none()
+    assert !trash_begin_purge(mut t, true)
+    let saved = trash_sample(1, "ABC")
+    saved.key = 41
+    let top = trash_sample(2, "문서")
+    top.key = 42
+    let changed = trash_sample(3, "ABC")
+    changed.identity = "new-token"
+    trash_load(mut t, ArchiveResult {
+        scopes: t.scopes.clone(), items: [trash_sample(43, "변설"), saved, top, changed]
+    })
+    assert !t.busy && t.rows.len() == 4 && !t.checked.contains(43)
+    assert t.checked.len() == 1 && t.checked.contains(41) && t.failed.len() == 1
+    assert t.editing == 41 && t.name == "회의록 수정" && t.parent == "기록"
+    assert t.focus == 42 && t.pivot == 42 && t.offset == 2
+    let assert .Some(query) = trash_restore_query(mut t, 41)
+    assert query.keys == [41] && query.name == "회의록 수정"
+}
+
 test "trash saved drafts stay attached to their own failed item until explicitly retried" {
     let t = trash_list_fixture()
+    assert trash_toggle(mut t, 1, false)
     trash_select_all(mut t, false)
     t.pending = trash_restore_query(mut t, 0)
     trash_failure(mut t, "이름 충돌")
@@ -153,4 +234,27 @@ test "trash saved drafts stay attached to their own failed item until explicitly
     let .Some(query) = trash_restore_query(mut t, 1) else { assert false; return }
     assert query.name == "다른 이름" && query.keys == [1]
     assert trash_edit(mut t, 3) && t.parent == "/" && t.name == "ABC"
+}
+
+test "restoring the active draft keeps other checks and drafts under their new keys" {
+    let t = trash_list_fixture()
+    for key in [1u64, 2, 3] {
+        assert trash_toggle(mut t, key, false)
+        let _ = t.failed.insert(key)
+    }
+    assert trash_edit(mut t, 1)
+    t.name = "다음 초안"
+    assert trash_edit(mut t, 2)
+    t.name = "지금 복원"
+    let assert .Some(query) = trash_restore_query(mut t, 0)
+    assert query.keys == [2] && query.name == "지금 복원"
+    t.pending = .Some(move query)
+    trash_finish(mut t, ArchiveResult {})
+    let first = trash_sample(1, "ABC")
+    first.key = 11
+    let third = trash_sample(3, "ABC")
+    third.key = 13
+    trash_load(mut t, ArchiveResult { items: [first, third], scopes: t.scopes.clone() })
+    assert t.checked.len() == 2 && t.checked.contains(11) && t.checked.contains(13)
+    assert trash_edit(mut t, 11) && t.name == "다음 초안"
 }

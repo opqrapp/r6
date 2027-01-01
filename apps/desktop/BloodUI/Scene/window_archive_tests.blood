@@ -51,17 +51,17 @@ test "a scope without a binding, a workspace or its record stores nothing at qui
 test "a window of another workspace archives its own tool layout" {
     provide { GlyphMeasure } {
         let (app, same, other) = quitting_scopes()
-        assert place_tool(mut app.shell, 2, true, 0, false) && app.shell.dock.other.icons == [SHORTCUT_TOOL, 2]
+        assert place_tool(mut app.shell, 2, true, 0, false) && app.shell.dock.other.icons == [TRASH_TOOL, SHORTCUT_TOOL, 2]
         // Organization 9, workspace 13: its own column, kept for its own archive.
         assert show_window(mut app, other)
-        assert place_tool(mut app.shell, 4, true, 0, false) && app.shell.dock.other.icons == [SHORTCUT_TOOL, 4]
+        assert place_tool(mut app.shell, 4, true, 0, false) && app.shell.dock.other.icons == [TRASH_TOOL, SHORTCUT_TOOL, 4]
         let .Some(moved) = archived_dock(app) else { assert false; return }
-        assert moved.other.icons == [SHORTCUT_TOOL, 4]
+        assert moved.other.icons == [TRASH_TOOL, SHORTCUT_TOOL, 4]
         // The other window of workspace 11 stores the layout the primary shows there.
         assert show_window(mut app, same)
-        assert app.shell.dock.other.icons == [SHORTCUT_TOOL]
+        assert app.shell.dock.other.icons == [TRASH_TOOL, SHORTCUT_TOOL]
         let .Some(shared) = archived_dock(app) else { assert false; return }
-        assert shared.other.icons == [SHORTCUT_TOOL, 2]
+        assert shared.other.icons == [TRASH_TOOL, SHORTCUT_TOOL, 2]
         assert show_window(mut app, 0) && scopes_consistent(app)
     }
 }

@@ -102,3 +102,109 @@ test "UI3 empty trash keeps excluded rows and requires the exact word for multip
         assert checks == 2
     }
 }
+
+test "trash menu distinguishes selected deletion from emptying a single complete source" {
+    provide { GlyphMeasure } {
+        let s = trash_popup_fixture()
+        s.trash.items[1].name = "변설"
+        s.trash.scopes.push(ArchiveScope { scope: 7, group: "조직 · 한빛" })
+        s.trash.items.push(ArchiveItem { key: 10, scope: 7, group: "조직 · 한빛", name: "기획서",
+            kind: "document", count: 1, restoreCount: 1, detail: "조직의 기획서" })
+        trash_filter(mut s.trash)
+        s.trash.popup = .More
+        measure_trash_popup(mut s, 490.0, 300.0)
+        let mixed = ShellFrame {}
+        draw_trash_popup(mut mixed, s)
+        assert !frame_hits(mixed, .TrashAll) && !frame_hits(mixed, .TrashEmpty)
+        s.trash.popup = .None
+        assert trash_toggle(mut s.trash, 3, false)
+        s.trash.popup = .More
+        measure_trash_popup(mut s, 490.0, 300.0)
+        let menu = ShellFrame {}
+        draw_trash_popup(mut menu, s)
+        assert frame_hits(menu, .TrashPurge) && frame_draws(menu, "선택한 1개 영구 삭제…")
+        assert frame_hits(menu, .TrashEmpty) && frame_draws(menu, "개인 자료 전체 2개 비우기…")
+        s.trash.popup = .None
+        assert trash_begin_purge(mut s.trash, true)
+        measure_trash_popup(mut s, 800.0, 600.0)
+        let confirmation = ShellFrame {}
+        draw_trash_popup(mut confirmation, s)
+        assert frame_draws(confirmation, "목록에서 체크하지 않은 ‘변설’도 삭제됩니다.")
+        for p in confirmation.parts {
+            if p.op == .TrashPurgeToggle { assert p.a != .Value(10) }
+        }
+        let _ = s.trash.purge.remove(9)
+        measure_trash_popup(mut s, 800.0, 600.0)
+        let excluded = ShellFrame {}
+        draw_trash_popup(mut excluded, s)
+        assert !frame_draws(excluded, "목록에서 체크하지 않은 ‘변설’도 삭제됩니다.")
+    }
+}
+
+test "emptying trash is unavailable while filtered, offline or waiting for sync" {
+    provide { GlyphMeasure } {
+        let s = trash_popup_fixture()
+        s.trash.filter = "노트"
+        trash_filter(mut s.trash)
+        s.trash.popup = .More
+        measure_trash_popup(mut s, 490.0, 300.0)
+        let menu = ShellFrame {}
+        draw_trash_popup(mut menu, s)
+        assert frame_hits(menu, .TrashAll) && !frame_hits(menu, .TrashEmpty) && !frame_hits(menu, .TrashPurge)
+        s.trash.filter = ""
+        trash_filter(mut s.trash)
+        for offline in [true, false] {
+            s.trash.incomplete = offline
+            s.trash.items[0].canPurge = offline
+            measure_trash_popup(mut s, 490.0, 300.0)
+            let disabled = ShellFrame {}
+            draw_trash_popup(mut disabled, s)
+            assert !frame_hits(disabled, .TrashEmpty)
+        }
+    }
+}
+
+test "compact purge rows omit paths but keep duplicate names distinct in both modes" {
+    provide { GlyphMeasure } {
+        for emptying in [true, false] {
+            let s = trash_popup_fixture()
+            for item in mut s.trash.items {
+                item.name = "변설"
+                item.kind = "document"
+                item.detail = "자료 / 원고 · 휴지통 번호 #${item.key}"
+            }
+            trash_filter(mut s.trash)
+            trash_select_all(mut s.trash, false)
+            assert trash_begin_purge(mut s.trash, emptying)
+            measure_trash_popup(mut s, 860.0, 660.0)
+            assert s.trash.layout.rect.w <= 412.0 && s.trash.layout.limit == 0
+            let frame = ShellFrame {}
+            draw_trash_popup(mut frame, s)
+            assert frame_draws(frame, "변설 · 문서 · #3") && frame_draws(frame, "변설 · 문서 · #9")
+            for line in s.trash.layout.lines { assert !line.text.contains("자료 / 원고") }
+            for p in frame.parts {
+                assert !p.label.contains("자료 / 원고")
+                if p.op == .TrashPurgeToggle { assert p.h == TRASH_LINE }
+            }
+            assert frame_hits(frame, .TrashPurgeToggle) == emptying
+        }
+    }
+}
+
+test "moving a simple document with a stored path needs only the question and two actions" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        s.trash.popup = .Move
+        s.trash.preview = .Some(ArchiveItem {
+            key: 81, scope: 0, group: "개인", name: "변설", kind: "document", count: 1, restoreCount: 1,
+            path: "연구 › 문서 › 원고", detail: "연구 · 문서 / 원고", impactKnown: true
+        })
+        measure_trash_popup(mut s, 800.0, 600.0)
+        assert s.trash.layout.lines.len() == 1 && s.trash.layout.rect.w < 412.0
+        assert s.trash.layout.lines[0].text == "“변설”을 휴지통으로 옮길까요?"
+        let frame = ShellFrame {}
+        draw_trash_popup(mut frame, s)
+        assert frame_draws(frame, "아니요") && frame_hits(frame, .TrashCancel)
+        assert frame_draws(frame, "예") && frame_hits(frame, .TrashAccept)
+    }
+}

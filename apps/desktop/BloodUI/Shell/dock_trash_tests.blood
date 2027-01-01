@@ -1,0 +1,40 @@
+namespace outline
+
+test "an existing mirrored dock gains Trash once on the physical right without moving other tools" {
+    let s = tree_shell_fixture()
+    s.left = false
+    let old = s.dock.clone()
+    old.other.icons = [SHORTCUT_TOOL, 2]
+    old.main.icons = [3, 1, 4, 5, 6]
+    old.other.active = SHORTCUT_TOOL
+    restore_dock(mut s, .Some(old))
+    assert valid_dock(s.dock) && s.dock.other.icons == [SHORTCUT_TOOL, 2]
+    assert s.dock.main.icons == [TRASH_TOOL, 3, 1, 4, 5, 6]
+    assert tool_visible(s, SHORTCUT_TOOL) && !tool_visible(s, TRASH_TOOL)
+    assert place_tool(mut s, TRASH_TOOL, true, SHORTCUT_TOOL, true)
+    let saved = s.dock.clone()
+    restore_dock(mut s, .Some(saved.clone()))
+    assert std.json.encode(s.dock) == std.json.encode(saved)
+    assert tool_visible(s, TRASH_TOOL) && tool_visible(s, SHORTCUT_TOOL)
+}
+
+test "the local rail without an archive context has no Trash action" {
+    let s = shell_fixture()
+    let f = shell_frame(s, 1000.0, 690.0)
+    for p in f.parts { assert p.op != .ArchiveList && p.a != .TrashTool }
+}
+
+test "a hidden trash icon takes no space in the rail, its drop locations or reorder menu" {
+    let s = shell_fixture()
+    assert move_icon(mut s, 3, true, 0)
+    assert rail_icons(s, true) == [3u64, SHORTCUT_TOOL]
+    let drop = rail_drop(s, 1120.0, 744.0, SHORTCUT_TOOL, 1055.0)
+    assert drop.other && drop.icon == .Some(0)
+    let items = dock_menu(s, SHORTCUT_TOOL, pane_bounds(s, 1120.0, 744.0))
+    let left = for item in items {
+        if item.op == .ReorderDock { break item.b == value_arg(0) }
+    } else { false }
+    assert left
+    assert move_icon(mut s, SHORTCUT_TOOL, true, 0)
+    assert rail_icons(s, true) == [SHORTCUT_TOOL, 3] && valid_dock(s.dock)
+}

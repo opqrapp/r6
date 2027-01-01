@@ -19,10 +19,12 @@ priv fn trash_editor_fixture() -> Editor needs { GlyphMeasure } {
 
 priv fn trash_test_list(mut app: Editor) needs { Store, GlyphMeasure, StoreScript } {
     let list = ArchiveRequest { action: "list" }
+    expect_store(.LoadPreferences, 0, .None, "")
     expect_store(.Archive, 2, .None, std.json.encode(list))
-    trash_press(mut app, .ArchiveList)
+    trash_press(mut app, .DockTool, TRASH_TOOL)
     assert app.shell.trash.open && app.archive_job == .ArchiveList
     let sample = trash_panel_shell()
+    for row in mut sample.trash.items { row.identity = "retained-${row.key}" }
     let result = ArchiveResult { items: move sample.trash.items, scopes: move sample.trash.scopes }
     assert archive_response(mut app, true, std.json.encode(result))
     reflow(mut app)
@@ -38,11 +40,12 @@ test "trash bottom button opens a UI3 panel with the explorer closed and submits
             assert toggle_tool(mut app.shell, sidebar_tool(.Spaces), .HideTool)
             let closed = shell_frame(app.shell, app.width, app.height)
             assert closed.explorer.is_none()
-            assert tree_row(closed, .ArchiveList, 0).y >= app.height - 29.0
+            assert tree_row(closed, .DockTool, TRASH_TOOL).y >= app.height - 29.0
             trash_test_list(mut app)
             let panel = shell_frame(app.shell, app.width, app.height)
             assert panel.explorer.is_none() && panel.style == .Figma
-            assert !frame_hits(panel, .NewWorkspace) && frame_hits(panel, .TrashBack)
+            assert !frame_hits(panel, .NewWorkspace) && !frame_hits(panel, .TrashBack)
+            assert tool_rect(panel, TRASH_TOOL) == trash_frame(app) && app.shell.sidebar == TRASH_TOOL
             trash_press(mut app, .TrashToggle, 2)
             trash_press(mut app, .TrashToggle, 4, true)
             assert app.shell.trash.checked.len() == 3 && app.shell.trash.checked.contains(3)
@@ -105,6 +108,7 @@ test "F6 keeps undo and forwarded delete in the trash list until Escape" {
         assert dispatch(mut app, body_event(.DeleteBackward, 0, 0, 0), "")
         assert app.shell.trash.open && app.docs[1].input.base.text == before
         assert dispatch(mut app, motion_event(.ControlKey, .ControlNextGroup), "")
+        expect_store(.LoadPreferences, 0, .None, "")
         assert dispatch(mut app, motion_event(.ControlKey, .ControlCancel, .None), "")
         assert !app.shell.trash.open && StoreScript.finish() == 0
     }
@@ -168,7 +172,7 @@ test "trash search and conflict drafts use the Blood text field while keeping th
         let app = trash_editor_fixture()
         trash_test_list(mut app)
         trash_press(mut app, .TrashToggle, 2)
-        trash_press(mut app, .TrashSearch)
+        trash_press(mut app, .TrashFilter)
         assert app.shell.field == .TrashFilter && app.active == 0 && app.bounds.w > 0.0
         assert dispatch(mut app, body_event(.Paste, 0, 0, 0), "없는 제목")
         assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
@@ -184,7 +188,8 @@ test "trash search and conflict drafts use the Blood text field while keeping th
         assert dispatch(mut app, body_event(.Tab, 0, 0, 0), "")
         assert app.shell.field == .TrashParent && app.shell.trash.name == "새 이름"
         assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
-        trash_press(mut app, .TrashBack)
+        expect_store(.LoadPreferences, 0, .None, "")
+        trash_press(mut app, .Sidebar, TRASH_TOOL)
         assert !app.shell.trash.open && app.active == 1 && app.docs[1].input.base.text == "편집 중인 문서"
         assert StoreScript.finish() == 0
     }
@@ -207,14 +212,14 @@ test "trash menu confirms the typed purge over the panel and never submits the u
         assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
         assert app.archive_job == .Idle && app.shell.field == .TrashWord
         assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), " 삭제")
-        let request = ArchiveRequest { action: "purge", keys: [2, 3, 4, 5, 6], word: "영구 삭제" }
+        let request = ArchiveRequest { action: "purge", emptying: true, keys: [2, 3, 4, 5, 6], word: "영구 삭제" }
         expect_store(.Archive, 2, .None, std.json.encode(request))
         trash_press(mut app, .TrashAccept)
         assert app.archive_job == .ArchiveCommit && StoreScript.finish() == 0
     }
 }
 
-test "trash scope changes and external restore confirmation stay in the same panel" {
+test "trash shows all scopes and keeps an external restore in its own scope" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
         let app = trash_editor_fixture()
@@ -222,10 +227,15 @@ test "trash scope changes and external restore confirmation stay in the same pan
         app.shell.trash.scopes.push(ArchiveScope { scope: 89, group: "팀" })
         app.shell.trash.items.push(ArchiveItem { key: 17, scope: 89, group: "팀", name: "공간", kind: "workspace",
             count: 3, restoreCount: 2, detail: "이전 자료", shared: 1, impactKnown: true })
+        trash_filter(mut app.shell.trash)
+        assert app.shell.trash.rows.len() == 7
+        let frame = shell_frame(app.shell, app.width, app.height)
+        assert !frame_hits(frame, .TrashScope) && frame_hits(frame, .TrashFilter)
         trash_press(mut app, .TrashToggle, 3)
-        trash_press(mut app, .TrashScope)
-        trash_press(mut app, .TrashChoose, 89)
-        assert app.shell.trash.checked.is_empty() && app.shell.trash.rows.len() == 1
+        trash_press(mut app, .TrashToggle, 17)
+        assert app.shell.trash.checked.len() == 1 && app.shell.trash.checked.contains(3)
+        assert !app.shell.trash.notice.is_empty()
+        trash_press(mut app, .TrashToggle, 3)
         trash_press(mut app, .TrashToggle, 17)
         trash_press(mut app, .TrashRestore)
         assert app.shell.trash.popup == .Restore && app.archive_job == .Idle
@@ -249,8 +259,46 @@ test "the account can open trash after its last workspace leaves the explorer" {
         assert organization_unchosen(app.shell)
         let list = ArchiveRequest { action: "list" }
         expect_store(.Archive, 0, .None, std.json.encode(list))
-        trash_press(mut app, .ArchiveList)
+        trash_press(mut app, .DockTool, TRASH_TOOL)
         assert app.shell.trash.open && app.archive_job == .ArchiveList
         assert archive_bounds(app, false).is_some() && StoreScript.finish() == 0
+    }
+}
+
+test "the footer reveals an offscreen draft and confirms only the edited item's sharing risk" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_editor_fixture()
+        trash_test_list(mut app)
+        app.shell.trash.items[0].name = "수정 대상"
+        app.shell.trash.items[0].external = 2
+        app.shell.trash.items[1].name = "나중에 복원"
+        app.shell.trash.items[1].external = 3
+        trash_press(mut app, .TrashToggle, 1)
+        trash_press(mut app, .TrashToggle, 2)
+        let _ = app.shell.trash.failed.insert(1)
+        assert trash_edit(mut app.shell.trash, 1)
+        app.shell.trash.name = "새 이름"
+        app.shell.trash.parent = "/"
+        app.shell.trash.offset = 1
+        let frame = shell_frame(app.shell, app.width, app.height)
+        assert frame_draws(frame, "수정한 1개 복원")
+        trash_press(mut app, .TrashRestore)
+        assert app.archive_job == .Idle && app.shell.trash.popup == .None && app.shell.trash.offset == 0
+        trash_press(mut app, .TrashRestore)
+        assert app.shell.trash.popup == .Restore
+        let assert .Some(request) = app.shell.trash.pending.clone()
+        assert request.keys == [1] && request.name == "새 이름" && request.parent == "/"
+        let confirm = shell_frame(app.shell, app.width, app.height)
+        assert frame_draws(confirm, trash_risk(app.shell.trash.items[0]))
+        assert !frame_draws(confirm, trash_risk(app.shell.trash.items[1]))
+        trash_press(mut app, .TrashCancel)
+        assert app.shell.trash.checked.len() == 2 && app.shell.trash.name == "새 이름"
+        app.shell.trash.items[0].external = 0
+        trash_press(mut app, .TrashName, 1)
+        let submit = ArchiveRequest { action: "restore", keys: [1], name: "새 이름", parent: "/" }
+        expect_store(.Archive, 2, .None, std.json.encode(submit))
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.archive_job == .ArchiveCommit && StoreScript.finish() == 0
     }
 }

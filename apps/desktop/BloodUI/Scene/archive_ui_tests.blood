@@ -205,14 +205,17 @@ test "archive preview, recheck and failure retain stashed and unsaved documents 
     }
 }
 
-test "trash follows the explorer slot and anchors a move in the right workspace" {
+test "trash follows its own dock slot and anchors a move in the right workspace" {
     let app = space_drag_fixture()
     assert toggle_space_folder(mut app.shell, 12, 1)
+    focus_tool(mut app.shell, TRASH_TOOL)
     for left in [true, false] {
         app.shell.left = left
         let frame = shell_frame(app.shell, app.width, app.height)
         app.archive_surface = .Some(archive_surface(app, .ArchiveList, 0, 0))
-        assert archive_bounds(app, false) == frame.explorer && frame.explorer.is_some()
+        let assert .Some(trash) = tool_rect(frame, TRASH_TOOL)
+        assert archive_bounds(app, false) == .Some(trash) && frame.explorer.is_some()
+        assert frame.explorer != .Some(trash)
         assert archive_bounds(app, true).is_none()
         assert archive_row(app, 11, 2) == tree_row(frame, .OpenDocument, 2)
         assert archive_row(app, 12, 2) == tree_row(frame, .PreviewDocument, 2)
@@ -225,6 +228,7 @@ test "trash follows the explorer slot and anchors a move in the right workspace"
 
 test "a trash panel cannot outlive its window, account or access revision" {
     let app = space_drag_fixture()
+    focus_tool(mut app.shell, TRASH_TOOL)
     app.archive_surface = .Some(archive_surface(app, .ArchiveList, 0, 0))
     assert archive_bounds(app, false).is_some()
     app.locked = true
