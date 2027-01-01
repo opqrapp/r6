@@ -64,11 +64,6 @@ priv fn tab_close(mut f: ShellFrame, tab: Tab, r: Box, center: f64) {
     part(mut f, Hit { rect, op, a: value_arg(tab.id) }, "탭 닫기", BUTTON, false, true, .IconOnly)
 }
 
-priv fn tab_caption_face(style: deskui.ThemeStyle, tab: u64, preview: u64, current: bool) -> u64 {
-    if tab == 0 || tab == preview { return 16 + flag(current) }
-    caption_weight(style, current)
-}
-
 priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, r: Box, center: f64) {
     let current = tab.id == p.tab
     let hover = over_control(f, r)
@@ -85,14 +80,15 @@ priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, r: Box, cente
     let lead = if r.w < 130.0 { 6.0 } else { 11.0 }
     let height = if f.style == .Figma { 16.0 } else { 18.0 }
     let title = area(r.x + lead + 2.0, center - height * 0.5, title_width(r.w), height)
-    let face = tab_caption_face(f.style, tab.id, p.preview, current)
+    let face = caption_weight(f.style, current)
     let size = f.style.font_size().to_f64()
     if s.tab_titles.get_view(tab.id) is .Some(label) {
         if label.full == name && label.width == title.w && label.face == face && label.size == size {
             name = label.visible.clone()
         }
     }
-    caption_face(mut f, title, name, size, color, face, false)
+    let preview_italic = tab.id == 0 || tab.id == p.preview
+    caption_face(mut f, title, name, size, color, face, false, preview_italic)
     if r.w >= 52.0 && (current || hover) { tab_close(mut f, tab, r, center) }
 }
 

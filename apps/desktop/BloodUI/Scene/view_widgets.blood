@@ -99,10 +99,10 @@ priv fn widget_caption(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: Fram
     if required > width + 0.01 {
         let label = shortened_widget_label(canvas, bytes, size, face, width)
         Surface.text(canvas, r.x + left, baseline, width, size, rgb, opacity * ink.a.to_f64(), true,
-                     center, face, cmd.floating, std.bytes.of_str(label))
+                     center, face, cmd.floating, false, std.bytes.of_str(label))
     } else {
         Surface.text(canvas, r.x + left, baseline, width, size, rgb, opacity * ink.a.to_f64(), true,
-                     center, face, cmd.floating, bytes)
+                     center, face, cmd.floating, false, bytes)
     }
 }
 

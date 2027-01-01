@@ -8,7 +8,7 @@ priv extern service Surface {
     fn fill(canvas: u64, x: f64, y: f64, w: f64, h: f64, radius: f64, rgb: u64, opacity: f64, body: bool, floating: bool) = "hg_os_fill";
     fn label_width(canvas: u64, size: f64, face: u64, bytes: [u8]) -> f64 = "hg_os_label_width";
     fn text(canvas: u64, x: f64, y: f64, width: f64, size: f64, rgb: u64, opacity: f64, body: bool,
-            center: bool, face: u64, floating: bool, bytes: [u8]) = "hg_os_text";
+            center: bool, face: u64, floating: bool, preview_italic: bool, bytes: [u8]) = "hg_os_text";
     fn image(canvas: u64, document: u64, key: u64, x: f64, y: f64, w: f64, h: f64, opacity: f64, floating: bool) = "hg_os_image";
     fn present(canvas: u64) -> bool = "hg_os_present";
 }

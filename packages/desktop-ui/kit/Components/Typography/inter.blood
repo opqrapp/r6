@@ -1,6 +1,6 @@
 namespace deskui
 
-// The desktop host reserves 16 and 17 for tab preview masks.
+// Keep these slots in sync with the desktop host's CaptionFaces.h.
 const INTER_REGULAR: u8 = 18u8
 const INTER_MEDIUM: u8 = 19u8
 const INTER_SEMIBOLD: u8 = 20u8

@@ -211,13 +211,14 @@ test "a narrow mirrored tree leaves the account controls and traffic lights acce
     assert popup.x >= 0.0 && popup.x + popup.w <= panel.x
 }
 
-test "UI3 tab titles remeasure preview italics without moving close, selection or drag targets" {
+test "UI3 preview and pinned tabs share title metrics and hit targets" {
     provide { GlyphMeasure } {
         let s = shell_fixture()
-        let name = "작업과 조사 👨‍👩‍👧‍👦 이번 회의의 긴 한글 문서 제목"
+        let name = "작업 Research 👨‍👩‍👧‍👦 이번 회의의 긴 한글 문서 제목"
         s.catalog.entries[0].name = name.clone()
         let tab = current_tab(s)
         let strip = area(10.0, 0.0, 480.0, 40.0)
+        let visible = fitted_tab_name(name, title_width(166.0), caption_weight(.Figma, true), false, 11.0)
         for preview in [true, false] {
             s.panes[0].preview = if preview { tab } else { 0 }
             let before = control_frame(s)
@@ -225,7 +226,7 @@ test "UI3 tab titles remeasure preview italics without moving close, selection o
             prepare_tab_titles(mut s, before)
             let assert .Some(title) = s.tab_titles.lookup(tab)
             assert title.size == 11.0 && title.visible.ends_with("…")
-            assert title.face == (if preview { 17 } else { caption_weight(.Figma, true) })
+            assert title.face == caption_weight(.Figma, true) && title.visible == visible
             assert GlyphMeasure.caption(std.bytes.of_str(title.visible), title.size, title.face) <= title.width
             let f = control_frame(s)
             pane_tabs(mut f, s, s.panes[0], strip)
@@ -234,7 +235,42 @@ test "UI3 tab titles remeasure preview italics without moving close, selection o
             assert select.op == .SelectTab && close.op == .CloseTab && close.a == select.a
             assert f.parts[0].label == name && f.parts[0].w == select.rect.w
             assert f.draws[0].rect.y == 8.0 && f.draws[0].rect.h == 24.0
-            assert f.draws[1].text == title.visible && f.draws[1].face == title.face && f.draws[1].size == title.size
+            let label = f.draws[1].clone()
+            assert label.text == title.visible && label.face == title.face && label.size == title.size
+            assert label.rect.y == 23.0 && label.preview_italic == preview
+            let assert .Some(clip) = label.clip
+            assert clip.w == if preview { title.width + 5.0 } else { title.width }
+        }
+    }
+}
+
+test "a search preview and an unselected temporary tab use their own selection weights" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        let id = current_tab(s)
+        let display = s.panes[0].clone()
+        display.preview = id
+        display.tab = 0
+        display.tabs.push(Tab { id: 0, document: 3 })
+        let strip = area(10.0, 0.0, 480.0, 40.0)
+        for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+            s.theme.style = style
+            let before = control_frame(s)
+            pane_tabs(mut before, s, display, strip)
+            prepare_tab_titles(mut s, before)
+            let f = control_frame(s)
+            pane_tabs(mut f, s, display, strip)
+            for tab in [id, 0] {
+                let assert .Some(title) = s.tab_titles.lookup(tab)
+                assert title.face == caption_weight(style, tab == 0)
+                assert title.size == style.font_size().to_f64()
+                let found = for d in f.draws {
+                    if d.text == title.visible {
+                        break d.preview_italic && d.face == title.face && d.size == title.size
+                    }
+                } else { false }
+                assert found
+            }
         }
     }
 }

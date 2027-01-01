@@ -2,7 +2,7 @@
 #import "../../../../packages/desktop-ui/Resources/DeskUIIconMask.h"
 #import <CoreText/CoreText.h>
 
-extern NSFont *HGCaptionFont(double size, uint64_t face);
+#import "CaptionFaces.h"
 
 @implementation HGSymbols {
     UiMetal *_renderer;
@@ -38,7 +38,7 @@ extern NSFont *HGCaptionFont(double size, uint64_t face);
 
 // Unlike a Latin italic face, the same shear on every Core Text run
 // also inclines Hangul. Blood supplies the fitted title and the clip.
-// Cache only visible 13pt tab masks. Each is at most 52 KiB at 2x.
+// Cache only visible preview tab masks. Each is at most 52 KiB at 2x.
 - (void)beginTitles { [_used removeAllObjects]; }
 
 - (void)trimTitles {
@@ -49,15 +49,15 @@ extern NSFont *HGCaptionFont(double size, uint64_t face);
     }
 }
 
-- (uint32_t)preview:(NSString *)text selected:(BOOL)selected {
+- (uint32_t)preview:(NSString *)text size:(double)size face:(uint64_t)face {
     if (!text.length || text.length > 1024) return 0;
-    NSString *key = [selected ? @"1" : @"0" stringByAppendingString:text];
+    NSString *key = [NSString stringWithFormat:@"%llu:%a:%@", face, size, text];
     if (_titles[key]) {
         [_used addObject:key];
         return _titles[key].unsignedIntValue;
     }
     if (_titles.count >= 128) return 0;
-    enum { Width = 332, Height = 40 };
+    enum { Width = 2 * HGTitleWidth, Height = 2 * HGTitleHeight };
     NSMutableData *mask = [NSMutableData dataWithLength:Width * Height * 4];
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef context = CGBitmapContextCreate(mask.mutableBytes, Width, Height, 8, Width * 4, space,
@@ -65,10 +65,10 @@ extern NSFont *HGCaptionFont(double size, uint64_t face);
     CGColorSpaceRelease(space);
     if (!context) return 0;
     CGContextScaleCTM(context, 2, 2);
-    CGContextTranslateCTM(context, 0, 6);
+    CGContextTranslateCTM(context, HGTitleLeft, HGTitleDescent);
     CGContextConcatCTM(context, CGAffineTransformMake(1, 0, 0.22, 1, 0, 0));
     NSAttributedString *title = [[NSAttributedString alloc] initWithString:text
-        attributes:@{NSFontAttributeName: HGCaptionFont(13, selected)}];
+        attributes:@{NSFontAttributeName: HGCaptionFont(size, face)}];
     CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)title);
     if (!line) { CGContextRelease(context); return 0; }
     CTLineDraw(line, context);

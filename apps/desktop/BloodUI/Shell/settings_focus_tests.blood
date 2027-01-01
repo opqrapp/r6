@@ -24,17 +24,21 @@ test "settings opens on the first switch and arrow keys stop at both boundaries"
     assert s.controls.stop.a == .DisplaySection
 }
 
-test "preview tabs have a separate caption face until the tab is pinned" {
+test "pinning a preview clears the title slant" {
     let s = shell_fixture()
     let id = current_tab(s)
     s.panes[0].preview = id
     let frame = shell_frame(s, 1000.0, 690.0)
     let temporary = false
-    for d in frame.draws { if d.face == 17 { temporary = true } }
+    for d in frame.draws {
+        if !d.preview_italic { continue }
+        assert d.text == "오늘 할 일" && d.face == caption_weight(frame.style, true)
+        temporary = true
+    }
     assert temporary
     pin_preview(mut s, id)
     let pinned = shell_frame(s, 1000.0, 690.0)
-    for d in pinned.draws { assert d.face != 16 && d.face != 17 }
+    for d in pinned.draws { assert !d.preview_italic }
 }
 
 test "the settings command keeps an open panel while pressing its gear toggles it" {

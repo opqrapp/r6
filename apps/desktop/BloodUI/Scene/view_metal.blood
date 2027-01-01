@@ -23,7 +23,7 @@ priv fn submit_layer(canvas: u64, frame: ui.engine.Frame<u64>, layer: ViewLayer,
             let rgb = (t.rgb[0].to_u64() << 16) | (t.rgb[1].to_u64() << 8) | t.rgb[2].to_u64()
             let start = t.byte_off.to_u64()
             Surface.text(canvas, t.x.to_f64(), t.y.to_f64() + dy, t.w.to_f64(), t.size_pt.to_f64(), rgb,
-                         t.color_a.to_f64(), clipped, t.align == 1, t.face.to_u64(), cmd.floating,
+                         t.color_a.to_f64(), clipped, t.align == 1, t.face.to_u64(), cmd.floating, cmd.preview_italic,
                          d.bytes.items.slice_u8(start, start + t.byte_len.to_u64()))
         }
         .Symbol { node } => {

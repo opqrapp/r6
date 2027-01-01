@@ -85,11 +85,11 @@ double hg_os_label_width(uint64_t canvas, double size, uint64_t face, const uint
     return hg_os_caption_width(bytes, count, size, face);
 }
 void hg_os_text(uint64_t canvas, double x, double y, double w, double size, uint64_t rgb,
-                double opacity, bool body, bool center, uint64_t face, bool floating, const uint8_t *data, size_t count) {
+                double opacity, bool body, bool center, uint64_t face, bool floating, bool previewItalic,
+                const uint8_t *data, size_t count) {
     (void)floating;
-    assert(canvas == 1 && isfinite(x + y + w + size) && rgb <= 0xffffff && (face < 18 || HGInterName(face)) && opacity >= 0 && opacity <= 1);
-    (void)body;
-    (void)center;
+    assert(canvas == 1 && isfinite(x + y + w + size) && rgb <= 0xffffff && (face < 16 || HGInterName(face)) && opacity >= 0 && opacity <= 1);
+    if (previewItalic) assert(body && !center && size == 11 && (face == HGInterMedium || face == HGInterSemiBold));
     NSString *label = [[NSString alloc] initWithBytes:data length:count encoding:NSUTF8StringEncoding];
     assert(label);
     if ([label isEqualToString:@"공간"]) hasExplorer = YES;

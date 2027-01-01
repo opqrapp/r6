@@ -245,23 +245,24 @@ double hg_os_label_width(uint64_t handle, double size, uint64_t face, const uint
 }
 
 void hg_os_text(uint64_t handle, double x, double y, double width, double size, uint64_t rgb, double opacity,
-                bool body, bool center, uint64_t face, bool floating, const uint8_t *data, size_t length) {
+                bool body, bool center, uint64_t face, bool floating, bool previewItalic,
+                const uint8_t *data, size_t length) {
     if (!data || !length || length > MaxTextBytes || !(size >= 1 && size <= UINT16_MAX / TextUnitsPerPoint)) return;
-    if (face == 16 || face == 17) {
+    if (previewItalic) {
         HGCanvas *c = canvas(handle);
         if (!c->ready || width <= 0) return;
         NSString *name = [[NSString alloc] initWithBytes:data length:length encoding:NSUTF8StringEncoding];
-        uint32_t mask = [c->symbols preview:name selected:face == 17];
+        uint32_t mask = [c->symbols preview:name size:size face:face];
         if (mask && c->pictures.instances.length < 512 * sizeof(ImageInst)) {
             ImageInst title = {
                 .flags = floating ? HGOverlayFlags(&c->overlay, HGImage) : 0,
-                .image = mask, .rect = {x, y - 14, 166, 20}, .clip = c->clip,
+                .image = mask, .clip = c->clip,
+                .rect = {x - HGTitleLeft, y - HGTitleHeight + HGTitleDescent, HGTitleWidth, HGTitleHeight},
                 .uv = {0, 0, 1, 1}, .tint = {linear(rgb >> 16), linear(rgb >> 8), linear(rgb), (float)opacity}
             };
             [c->pictures.instances appendBytes:&title length:sizeof(title)];
             return;
         }
-        face -= 16;
     }
     if (captionRuns(size, face, data, length, ^(double lineWidth, double origin, uint64_t slot, NSData *part) {
         double left = origin + (center ? MAX(0, (width - lineWidth) / 2) : 0);
