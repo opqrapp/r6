@@ -34,7 +34,7 @@ priv fn entry_chrome(mut f: ShellFrame, app: Editor, automatic: bool) {
     fill_shell(mut f, area(left, TITLE_BAR_HEIGHT - 1.0, width, 1.0), BORDER, 0.0)
     entry_panel(mut f, 0.0, left, app.height, true, app.entry.explorerLeft == .Some(true))
     entry_panel(mut f, app.width - right, right, app.height, false, app.entry.explorerLeft == .Some(false))
-    let x = std.f64.max(left + 12.0, ORGANIZATION_BUTTON_X)
+    let x = std.f64.max(left + 12.0, WINDOW_BUTTONS_END)
     let delayed = automatic && app.waiting && app.entry_delayed
     let end = app.width - right
     if delayed {

@@ -121,8 +121,16 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         return archive_command(mut app, op, arg_value(a), arg_value(b), text)
     }
     if op == .NewWorkspace { return begin_workspace(mut app, 0) }
+    if op == .WorkspaceConfirm {
+        if a != .None || b != .None || app.shell.field != .CreateWorkspace || app.shell.workspace_form.email { return false }
+        return submit_workspace(mut app, app.shell.query.trim(), true)
+    }
+    if workspace_grant_command(op) { return edit_workspace_grants(mut app, op, a, b) }
     if op == .WorkspaceOwner { return choose_workspace_owner(mut app, arg_value(a)) }
-    if op == .Dismiss && app.shell.field == .CreateWorkspace { return cancel_workspace(mut app.shell, b == .CloseOverlay) }
+    if op == .Dismiss && app.shell.field == .CreateWorkspace {
+        if app.shell.workspace_form.email && b != .CloseOverlay { return finish_workspace_email(mut app, "", false) }
+        return cancel_workspace(mut app.shell, b == .CloseOverlay)
+    }
     if op == .NewTab {
         if a != .None && value_arg(app.shell.active) != a && !shell_action(mut app, .FocusPane, a, .None) { return false }
         if b == .NewDocument { return false }

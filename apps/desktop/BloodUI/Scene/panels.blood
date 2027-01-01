@@ -5,6 +5,8 @@ priv struct PublicationContext { name: str, location: str, active: bool }
 
 @derive(std.Json)
 priv struct PanelState {
+    creationGroups: Vec<CreationGroup> = []
+    localCreation: bool = false
     publication: Option<PublicationContext> = .None
     publication_receipt: str = ""
     rows: Vec<PanelRow> = [], pending: bool = false, switched: bool = false, jump: u64 = 0, line: u64 = 0,
@@ -15,7 +17,11 @@ priv struct PanelState {
 }
 
 @derive(std.Json)
-priv struct PanelRequest { window: u64, panel: PanelKind, command: CommandOp, target: u64, text: str, ranges: Vec<CommentRange> }
+priv struct PanelRequest {
+    window: u64, panel: PanelKind, command: CommandOp, target: u64, text: str, ranges: Vec<CommentRange>
+    @std.Json(omit_empty)
+    initialAccess: Vec<RegistrationGrant> = []
+}
 
 priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
     // Registration and download may each yield a pending reply. Keep the
@@ -137,7 +143,7 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
     let .Some(side) = requested else { return false }
     if !prepare_publication_request(mut app, side, op) { return false }
     let review = op == .PasteTransfer || op == .DropTransfer || is_transfer_op(op)
-    let creates_space = op == .CreateWorkspace || op == .NewOrganization
+    let creates_space = op == .CreateWorkspace
     for parked in app.windows {
         if parked.shell.sidebar == 23 && (review || creates_space) {
             app.shell.message = "다른 창의 전송 확인을 마친 뒤 다시 시도하세요."
@@ -184,7 +190,9 @@ priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, fro
         ranges = move parts
     }
     let document = app.shell.catalog.selected
-    let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item, text: text.clone(), ranges })
+    let initialAccess = if op == .CreateWorkspace { app.shell.workspace_form.grants.clone() } else { [] }
+    let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item,
+                                               text: text.clone(), ranges, initialAccess })
     let (ok, data) = request(.Panel, document, .None, query)
     if !ok && side == .Publishing && op == .PublicationPeriod {
         app.shell.name_error = data
@@ -280,7 +288,7 @@ priv fn start_prompt(mut shell: Shell, op: CommandOp, target: u64, title: str, t
     shell.field = op
     shell.target = target
     shell.prompt = title.clone()
-    if op == .ChangeAccess || op == .Unshare || op == .RemoveMember {
+    if op == .ChangeAccess || op == .Unshare || op == .RemoveMember || op == .BlockMember || op == .ChangeMemberRole {
         for row in shell.rows {
             if row.op != op || row.a != value_arg(target) { continue }
             let .Some(info) = row.confirmation else { continue }
@@ -308,8 +316,10 @@ priv fn prompt_title(op: CommandOp) -> str {
         .ReloadFile => "이 문서의 저장하지 않은 변경을 버리려면 ‘다시 읽기’를 입력하세요"
 
         .OpenLink => "권한이 있는 닷빔 문서 링크"
-        .WorkspaceRead => "워크스페이스 전체에 보기 권한을 부여할 계정의 이메일"
-        .WorkspaceWrite => "워크스페이스 전체에 편집 권한을 부여할 계정의 이메일"
+        .WorkspaceRead => "이메일 · 공간 보기"
+        .WorkspaceWrite => "이메일 · 공간 편집"
+        .ReplaceWithViewer => "새 대상 이메일 · 공간 보기"
+        .ReplaceWithEditor => "새 대상 이메일 · 공간 편집"
         .Unshare => "선택한 범위의 공유를 해제하려면 대상 이메일을 다시 입력하세요"
         .ChangeAccess => "선택한 범위의 편집 권한을 변경하려면 대상 이메일을 다시 입력하세요"
         .ConfirmCopy => "선택한 워크스페이스에 복사하려면 ‘복사’를 입력하세요"

@@ -50,7 +50,7 @@ priv fn cache_remote(mut b: Backend, remote: AccountWorkspace)
         break
     }
     let different_scope = for copy in b.library.copies {
-        if copy.remoteID != .Some(remote.id.clone()) || copy.organizationID != remote.org { continue }
+        if copy.detached || copy.remoteID != .Some(remote.id.clone()) || copy.organizationID != remote.org { continue }
         let scope: Option<str> = if copy.access is .Some(old) { old.document.clone() } else { .None }
         if scope != remote.document { break true }
         if copy.access != grant { changed = true }
@@ -93,7 +93,8 @@ priv fn install_remote_choice(mut b: Backend, remote: AccountWorkspace) needs { 
     let copies = b.library.copies.clone()
     let selected = copies.len()
     for i in 0..copies.len() {
-        if copies[i].remoteID == .Some(remote.id.clone()) && copies[i].organizationID == remote.org {
+        if !copies[i].detached && copies[i].remoteID == .Some(remote.id.clone()) && copies[i].organizationID == remote.org {
+            copies[i].published = remote.published
             copies[i].name = remote.name.clone()
             copies[i].access = workspace_access(remote)
             if primary && (selected == copies.len() || copies[i].isDefault == .Some(true)) &&

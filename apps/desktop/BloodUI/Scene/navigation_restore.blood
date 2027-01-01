@@ -33,7 +33,7 @@ priv fn navigation_document(catalog: Catalog, visit: NavigationVisit) -> bool {
 // A replaced preview may no longer have a backend document handle open.
 // Bind its workspace first and validate the full catalog before changing UI.
 priv fn navigation_catalog(mut app: Editor, visit: NavigationVisit) -> Option<Catalog> needs { Store } {
-    let organization = app.shell.catalog.activeOrganization
+    let organization = navigation_organization(app.shell.catalog, visit.space)
     let (ok, status) = request(.BindWindow, organization, .Value(visit.space), std.text.show(visit.document))
     if !ok { app.shell.message = move status; return .None }
     if status == "2" { return .None }

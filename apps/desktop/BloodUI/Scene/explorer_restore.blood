@@ -13,7 +13,7 @@ priv fn archive_explorer(s: Shell) -> Option<ExplorerPreferences> {
     let spaces = Vec.new<ExplorerPreferenceSpace>()
     if local_root(s) { spaces.push(archived_space(s, s.catalog.activeSpace)) }
     for space in s.catalog.spaces {
-        if space.id != 0 && space.organization == s.catalog.activeOrganization {
+        if space.id != 0 {
             spaces.push(archived_space(s, space.id))
         }
     }
@@ -50,7 +50,7 @@ priv fn restore_disclosures(mut s: Shell, move spaces: Vec<ExplorerPreferenceSpa
             return
         }
         let .Some(i) = positions.remove(saved.id) else { continue }
-        if saved.id == 0 || s.catalog.spaces[i].organization != s.catalog.activeOrganization { continue }
+        if saved.id == 0 { continue }
         ordered.push(s.catalog.spaces[i].clone())
         if additions && s.spaceTree.restoring.known.contains(saved.id) { continue }
         install_disclosure(mut s, move saved)

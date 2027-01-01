@@ -92,14 +92,14 @@ priv fn navigate_visit(mut app: Editor, back: bool, requested: u64) -> bool need
     let visit = app.navigation.trails[i].visits[at].clone()
     let .Some((dest, pane)) = navigation_owner(app, visit) else { return false }
     let source = app.window
-    let org = app.shell.catalog.activeOrganization
+    let account = app.shell.catalog.badge.key.clone()
     visit.window = dest
     visit.pane = pane
     if source != dest {
         if !save_all(mut app) || !enter_window(mut app, dest) { return false }
     }
     let original = current_tab(app.shell)
-    let ok = app.shell.catalog.activeOrganization == org && navigation_ready(app) &&
+    let ok = app.shell.catalog.badge.key == account && navigation_ready(app) &&
              restore_navigation(mut app, visit)
     if ok {
         let tab = current_tab(app.shell)

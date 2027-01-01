@@ -108,7 +108,7 @@ priv fn start_search(mut b: Backend, window: u64, preferred: u64, value: str)
         let _ = seen.insert(session.home.clone())
         for other in b.spaces {
             if other.key == space.key || (!space.id.is_empty() && other.id == space.id) { continue }
-            // Find covers only the window's organization.
+            // The explorer filter never limits a full-account search.
             if !org_matches(b, other) { continue }
             let .Ok(source) = try authorized_find_source(b, other, false) else { continue }
             if !seen.insert(source.id.clone()) { continue }

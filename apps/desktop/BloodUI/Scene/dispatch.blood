@@ -18,7 +18,7 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     if is_editor_op(op) && !(finding && find.is_some()) &&
        (app.shell.field != .Idle || explorer_scope(app) >= 4) { return false }
     if (editing_name(app.shell) || app.shell.field == .CreateWorkspace || publication_input(app.shell.field)) &&
-       (op == .Submit || op == .Dismiss) && app.docs[0].input.mark.is_some() { return false }
+       (op == .Submit || op == .Dismiss || workspace_grant_command(op) || op == .WorkspaceConfirm || op == .WorkspaceOwner) && app.docs[0].input.mark.is_some() { return false }
     if (app.shell.attachment_form.is_some() || editing_account(app.shell)) &&
        (op == .Submit || op == .ImageField) && app.docs[0].input.mark.is_some() {
         let _ = finish_active(mut app)

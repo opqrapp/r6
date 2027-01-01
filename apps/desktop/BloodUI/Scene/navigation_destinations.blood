@@ -27,7 +27,7 @@ priv fn navigation_entry(catalog: Catalog, v: NavigationVisit) -> Option<u64> {
 priv fn navigation_visible(app: Editor, v: NavigationVisit) -> bool {
     if navigation_owner(app, v).is_none() { return false }
     if v.space == bound_space(app.shell.catalog) { return navigation_entry(app.shell.catalog, v).is_some() }
-    if scope_index(app, app.shell.catalog.activeOrganization, v.space) is .Some(i) {
+    if scope_index(app, navigation_organization(app.shell.catalog, v.space), v.space) is .Some(i) {
         return !app.scopes[i].unbound && navigation_entry(app.scopes[i].catalog, v).is_some()
     }
     // A replaced preview can outlive its workspace binding. Its catalog
@@ -78,7 +78,7 @@ priv fn navigation_label(app: Editor, v: NavigationVisit) -> str {
     let name = ""
     if navigation_entry(app.shell.catalog, v) is .Some(i) {
         name = pane_excerpt(app.shell.catalog.entries[i].name, 42)
-    } else if scope_index(app, app.shell.catalog.activeOrganization, v.space) is .Some(k) &&
+    } else if scope_index(app, navigation_organization(app.shell.catalog, v.space), v.space) is .Some(k) &&
               navigation_entry(app.scopes[k].catalog, v) is .Some(i) {
         name = pane_excerpt(app.scopes[k].catalog.entries[i].name, 42)
     }

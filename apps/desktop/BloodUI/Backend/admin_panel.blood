@@ -49,9 +49,6 @@ priv fn recovery_path(b: Backend, path: str) -> str needs { Disk } fails { Issue
     path.clone()
 }
 
-// Only op 753 crosses an organization boundary, and op 754 remembers it once the
-// window installed it. A new organization's company workspace is registered
-// without moving the window that created it.
 priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> str
     needs { SQLite, Disk, Workers, Defaults, RankEntropy } fails { Issue } {
     if b.active == key || b.saving != 0 { fail invalid_entry() }
@@ -60,10 +57,6 @@ priv fn switch_admin_target(mut b: Backend, query: PanelRequest, key: u64) -> st
         let .Some(group) = org_for_handle(b, query.target) else { fail lost_org_issue() }
         if group.id != found.org { fail other_org_issue() }
     } else if !org_matches(b, found) {
-        if query.panel == .Organizations && query.command == .NewOrganization {
-            organization_cancel(mut b)
-            return company_created(query.text)
-        }
         fail other_org_issue()
     }
     // Selecting an organization may implicitly open a conflicting default.
@@ -135,6 +128,9 @@ priv fn begin_admin(mut b: Backend, document: u64, query: PanelRequest) -> str
             let .Some(item) = found else { fail invalid_entry() }
             task.action = "register"
             task.item = .Some(item)
+            let pending = admin_pending(mut b, task)?
+            b.admin.creating_request = space.request_id.clone()
+            return pending
         } else {
             task.action = "open"
             task.id = space.remote.clone()
@@ -151,7 +147,7 @@ priv fn admin_after_refresh(mut b: Backend, query: PanelRequest, document: u64) 
     let title = query.text.trim().clone()
     let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), name: title.clone(), action: "register" }
     if query.command == .CreateWorkspace {
-        let copy = registration_copy(mut b.library, b.api, b.profile, title, target.group.id, "")?
+        let copy = registration_copy(mut b.library, b.api, b.profile, title, target.group.id, "", false, .Some(query.initialAccess.clone()))?
         let request = copy.requestID.clone()
         task.item = .Some(copy)
         rebuild_choices(mut b)?
@@ -291,12 +287,15 @@ priv fn admin_poll(mut b: Backend, document: u64) -> str
     if b.admin.worker == 0 || b.admin.document != document { fail invalid_entry() }
     let .Some(reply) = library_reply(b.admin.worker)? else { return std.json.encode(PanelState { pending: true }) }
     b.admin.worker = 0
+    defer { if b.admin.worker == 0 { release_admin_leases(mut b.admin) } }
     if !b.admin.creating_request.is_empty() {
-        // A failed registration is now visible for retry with the same ID.
-        b.admin.creating_request = ""
+        // A lost response keeps the original ID and audience for exact retry.
+        let id = std.mem.replace(mut b.admin.creating_request, "")
+        if reply.error is .Some(problem) && problem.registrationRejected {
+            forget_rejected_creation(mut b, id)?
+        }
         b.changed = true
     }
-    defer { if b.admin.worker == 0 { release_admin_leases(mut b.admin) } }
     // The reply belongs to the window that asked. Another bound window drops it instead of switching.
     if b.admin.active != b.active || b.admin.organization != org_bound(b) || b.admin.revision != b.access_revision {
         fail revision_conflict()

@@ -5,13 +5,24 @@ priv fn save_denied(b: Backend) needs { Defaults } fails { Issue } {
     for id in b.library.denied.items_view() { values.push(id.clone()) }
     // An offline restart must not resurrect cached grants from the previous role.
     for copy in b.library.copies {
-        if b.library.pending_roles.contains(copy.organizationID) && copy.remoteID is .Some(id) { values.push(id.clone()) }
+        if !copy.detached && b.library.pending_roles.contains(copy.organizationID) && copy.remoteID is .Some(id) { values.push(id.clone()) }
     }
     setting_write(b.suite, b.library.denied_key, std.json.encode(values), false)?
 }
 
+// Older indexes did not record publication. An absent owner workspace
+// is resumable only while this package still owes the initial sync.
+priv fn pending_first_publication(b: Backend, copy: WorkspaceCopy) -> bool
+    needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let _ = check_path(b.library.app, copy.path, "Workspaces")?
+    let reader = preview_reader(local_choice(copy, b.api), b.api)?
+    defer close_package(reader)
+    defer db_rollback(reader.db)
+    sync_cursor(reader.db)? == 0 && pending_sync(reader.db)?.is_some()
+}
+
 priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply, keep_local: bool = false)
-    needs { Disk, SQLite, Workers, AuthHost, Defaults } fails { Issue } {
+    needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
     let .Some(profile) = reply.profile else { fail invalid_account() }
     if !reply.refreshed || profile.user != b.api.user { fail account_authentication() }
     if !account_profile_valid(profile, b.api.user) { fail account_authentication() }
@@ -41,8 +52,20 @@ priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply, keep_local: b
     }
     let copies = b.library.copies.clone()
     for i in 0..copies.len() {
+        if copies[i].detached { continue }
         let .Some(id) = copies[i].remoteID else { continue }
-        if visible.get_view(id) is .Some(current) && current.org == copies[i].organizationID {
+        if visible.get_view(id) is .Some(current) {
+            if current.org != copies[i].organizationID {
+                copies[i].detached = true
+                copies[i].isDefault = .None
+                // A failed index save must not reuse the previous open handle
+                // for a remote choice under the new organization.
+                let _ = affected.insert(copies[i].organizationID.clone())
+                let _ = affected.insert(current.org.clone())
+                changed = true
+                continue
+            }
+            copies[i].published = current.published
             // A different document scope cannot reuse the existing package binding.
             let previous: Option<str> = if copies[i].access is .Some(old) { old.document.clone() } else { .None }
             if previous != current.document {
@@ -52,9 +75,10 @@ priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply, keep_local: b
             copies[i].name = current.name.clone()
             copies[i].access = workspace_access(current)
             if copies[i].access != b.library.copies[i].access { let _ = affected.insert(current.org.clone()) }
-        } else if removed.contains(id) || b.library.pending_roles.contains(copies[i].organizationID) ||
-                  (copies[i].access is .Some(access) && access.role != "owner") {
-            let _ = b.library.denied.insert(id.clone())
+        } else if copies[i].published || removed.contains(id) || b.library.pending_roles.contains(copies[i].organizationID) ||
+                  (copies[i].access is .Some(access) && access.role != "owner") ||
+                  (!b.api.local && !((try pending_first_publication(b, copies[i])) is .Ok(true))) {
+            if b.library.denied.insert(id.clone()) { changed = true }
         }
     }
     if changed { b.access_revision += 1 }
@@ -78,6 +102,9 @@ priv fn apply_library_refresh(mut b: Backend, reply: LibraryReply, keep_local: b
     b.auth.invitations = reply.invites
     // Workspaces this account lost close where they are open before the choices drop them.
     forfeit_lost_spaces(mut b)
+    // A moved workspace keeps its public ID. Its old handle must not resolve
+    // to the replacement package, including in another window or a past tab.
+    forget_transferred_handles(mut b, visible)
     if (try rebuild_choices(mut b)) is .Err(issue) {
         suspend_failed_refresh(mut b, move affected)?
         fail issue.clone()

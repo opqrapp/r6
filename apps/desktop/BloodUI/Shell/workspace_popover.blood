@@ -1,7 +1,16 @@
 namespace outline
 
+@derive(Eq)
+priv struct WorkspaceReview { name: str, owner: u64, grants: Vec<RegistrationGrant> }
+
 priv struct WorkspaceForm {
     owners: Vec<PanelRow> = []
+    groups: Vec<CreationGroup> = []
+    grants: Vec<RegistrationGrant> = []
+    local: bool = false
+    email: bool = false
+    address: str = ""
+    review: Option<WorkspaceReview> = .None
     pending: bool = false
     draft: str = ""
     owner: u64 = 0
@@ -14,8 +23,10 @@ priv struct WorkspaceForm {
 priv fn workspace_bounds(s: Shell, width: f64, height: f64, trigger: Option<Box>) -> Box {
     let on_left = s.left != s.dock.other.icons.contains(1)
     let anchor = trigger ?? area(if on_left { 12.0 } else { width - 32.0 }, 40.0, 20.0, 24.0)
-    let w = 336.0
-    let h = if s.name_error.is_empty() { 184.0 } else { 208.0 }
+    let w = 368.0
+    let h: f64 = if s.workspace_form.email { 146.0 } else { 184.0 }
+    if !s.name_error.is_empty() { h += 24.0 }
+    if !s.workspace_form.email && (team_managed(s) || s.target == 0) { h += 60.0 }
     let left = if on_left { anchor.x - 10.0 } else { anchor.x + anchor.w - w + 10.0 }
     let x = std.f64.clamp(left, 10.0, width - w - 10.0)
     let y = std.f64.clamp(anchor.y + anchor.h + 5.0, 10.0, height - h - 10.0)
@@ -28,21 +39,37 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
     let x = r.x + inset
     let w = r.w - 2.0 * inset
     let size = navigation_size(f.style)
+    if s.workspace_form.email {
+        workspace_email_field(mut f, s, r, x, w)
+        return
+    }
     let lead = if figma { 48.0 } else { 44.0 }
     caption(mut f, area(x, r.y + 13.0, w, 22.0), "새 워크스페이스", if figma { 13.0 } else { 14.0 }, INK, true, false)
     caption(mut f, area(x, r.y + 45.0, 46.0, 36.0), "이름", size, SECONDARY, false, false)
     field_box(mut f, area(x + lead, r.y + 45.0, w - lead, 36.0))
     let picker = if figma { area(x + lead, r.y + 91.0, w - lead, 24.0) }
                  else { area(x + 46.0, r.y + 89.0, w - 48.0, 30.0) }
-    caption(mut f, area(x, picker.y, 46.0, picker.h), "조직", size, SECONDARY, false, false)
-    let label = "조직 선택"
-    for row in s.workspace_form.owners {
-        if arg_value(row.a) == s.target { label = row.title.clone(); break }
-    }
     let choose = (s.workspace_form.owners.len() > 1 || s.target == 0) && !s.workspace_form.pending
-    picker_trigger(mut f, Hit { rect: picker, op: .WorkspaceOwner }, label, "조직 · $label", choose, s.target == 0)
+    if team_managed(s) || s.target == 0 {
+        let manager = area(picker.x, picker.y + 36.0, picker.w, picker.h)
+        caption(mut f, area(x, manager.y, 46.0, manager.h), "관리", size, SECONDARY, false, false)
+        let label = "관리 주체 선택"
+        for row in s.workspace_form.owners {
+            if row.a == value_arg(s.target) { label = row.title.clone(); break }
+        }
+        picker_trigger(mut f, Hit { rect: manager, op: .WorkspaceOwner }, label, "관리 · $label", choose, s.target == 0)
+    } else if choose {
+        tool(mut f, area(x + w - 86.0, r.y + 12.0, 86.0, 24.0), "관리 변경…", .WorkspaceOwner, .None, false)
+    }
+    caption(mut f, area(x, picker.y, 46.0, picker.h), "공유", size, SECONDARY, false, false)
+    let summary = creation_summary(s.workspace_form)
+    let enabled = !s.workspace_form.pending && !s.workspace_form.local
+    picker_trigger(mut f, Hit { rect: picker, op: .WorkspaceAudience }, summary, "공유 · $summary", enabled, false)
+    if team_managed(s) {
+        caption(mut f, area(x, r.y + 158.0, w, 22.0), "이 조직의 관리자도 공간을 열고 관리합니다.", 12.0, SECONDARY, false, false)
+    }
     if !s.name_error.is_empty() {
-        caption(mut f, area(x, r.y + 122.0, w, 22.0), s.name_error, navigation_size(f.style, 12.0), BROWSE_ALERT, false, false)
+        caption(mut f, area(x, r.y + r.h - 72.0, w, 22.0), s.name_error, navigation_size(f.style, 12.0), BROWSE_ALERT, false, false)
     }
     let h = if figma { 24.0 } else { 30.0 }
     let y = r.y + r.h - 16.0 - h
@@ -53,9 +80,21 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
     }
     tool(mut f, area(save.x - 70.0, y, 62.0, h), "취소", .Dismiss, .None, false)
     if s.target != 0 && !s.query.trim().is_empty() {
-        tool(mut f, save, "만들기", .Submit, .None, true)
+        let label = if s.workspace_form.grants.is_empty() { "만들기" } else { "확인…" }
+        tool(mut f, save, label, .Submit, .None, true)
     } else {
         paint_button(mut f, save, "만들기", .Secondary, false, false)
         part(mut f, Hit { rect: save, op: .Submit }, "만들기", BUTTON, false, false)
     }
+}
+
+priv fn workspace_email_field(mut f: ShellFrame, s: Shell, r: Box, x: f64, w: f64) {
+    caption(mut f, area(x, r.y + 13.0, w, 22.0), "이메일로 추가 · 보기", 14.0, INK, true, false)
+    field_box(mut f, area(x, r.y + 45.0, w, 36.0))
+    if !s.name_error.is_empty() {
+        caption(mut f, area(x, r.y + 84.0, w, 22.0), s.name_error, 12.0, BROWSE_ALERT, false, false)
+    }
+    let y = r.y + r.h - 44.0
+    tool(mut f, area(x + w - 142.0, y, 62.0, 28.0), "취소", .Dismiss, .None, false)
+    tool(mut f, area(x + w - 72.0, y, 72.0, 28.0), "추가", .Submit, .None, true)
 }

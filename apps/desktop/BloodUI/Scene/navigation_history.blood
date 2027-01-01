@@ -14,7 +14,6 @@ priv struct NavigationVisit {
 }
 
 priv struct NavigationTrail {
-    organization: u64
     visits: Vec<NavigationVisit> = []
     cursor: u64 = 0
 }
@@ -28,11 +27,15 @@ priv struct NavigationHistory {
 }
 
 priv fn navigation_index(app: Editor) -> Option<u64> {
-    let org = app.shell.catalog.activeOrganization
-    for i in 0..app.navigation.trails.len() {
-        if app.navigation.trails[i].organization == org { return .Some(i) }
+    if app.navigation.trails.is_empty() { .None } else { .Some(0) }
+}
+
+// Resolve a visit from the current grant, never the owner of the source tab.
+priv fn navigation_organization(c: Catalog, space: u64) -> u64 {
+    for item in c.spaces {
+        if item.id == space && item.id != 0 { return item.organization }
     }
-    .None
+    c.activeOrganization
 }
 
 priv fn navigation_available(app: Editor) -> bool {
@@ -103,13 +106,8 @@ priv fn navigation_append(mut app: Editor, move visit: NavigationVisit) {
     if app.navigation.serial == u64.MAX { return }
     let i = navigation_index(app) ?? app.navigation.trails.len()
     if i == app.navigation.trails.len() {
-        // A local workspace and the account's organizations. Forget only
-        // session history when the user has since left many organizations.
-        if i == 64 {
-            let _ = app.navigation.trails.try_remove(0)
-            i -= 1
-        }
-        app.navigation.trails.push(NavigationTrail { organization: app.shell.catalog.activeOrganization })
+        assert i == 0
+        app.navigation.trails.push(NavigationTrail {})
     }
     app.navigation.serial += 1
     visit.id = app.navigation.serial
@@ -153,7 +151,7 @@ priv fn replace_navigation_preview(mut app: Editor, previous: u64, doc: u64) -> 
 }
 
 // A tab follows its owner through a rearrangement, including detachment.
-// Do not resolve a window in another organization or consult a stashed layout.
+// Only live windows in this account can own a visit.
 priv fn navigation_owner(app: Editor, v: NavigationVisit) -> Option<(u64, u64)> {
     if v.tab == 0 { return .None }
     if v.replaced {
@@ -173,7 +171,7 @@ priv fn navigation_owner(app: Editor, v: NavigationVisit) -> Option<(u64, u64)> 
     }
     for w in app.windows {
         if w.id == 0 && app.navigation.primary_closed { continue }
-        if window_organization(w) != app.shell.catalog.activeOrganization { continue }
+        if !shared_library(app.shell.catalog, w.shell.catalog) { continue }
         if tab_location(w.shell, v.tab) is .Some((i, j)) && w.shell.panes[i].tabs[j].document == v.document {
             return .Some((w.id, w.shell.panes[i].id))
         }

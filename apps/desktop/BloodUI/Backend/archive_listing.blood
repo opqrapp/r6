@@ -1,5 +1,12 @@
 namespace outline
 
+// Personal records can come from a member workspace. Organization records
+// have an additional admin check at registration and again before mutation.
+priv fn archive_access(b: Backend, org: str) -> bool {
+    if b.library.pending_roles.contains(org) { return false }
+    b.api.user.is_empty() || org_member(b.profile, org).is_some()
+}
+
 priv fn archive_organization(mut b: Backend, org: AccountOrganization) -> ArchiveScope {
     let title = organization_title(b.profile, org)
     ArchiveScope { scope: space_handle(mut b, org.id), group: "조직 · $title" }
@@ -10,14 +17,14 @@ priv fn archive_scopes(mut b: Backend) -> Vec<ArchiveScope> {
     let scopes: Vec<ArchiveScope> = [ArchiveScope { scope: 0, group: "내 개인 자료" }]
     if b.offline && !b.api.local { return scopes }
     for org in b.profile.organizations.clone() {
-        if org_allows(b, org.id) && org.role == "admin" { scopes.push(archive_organization(mut b, org)) }
+        if archive_access(b, org.id) && org.role == "admin" { scopes.push(archive_organization(mut b, org)) }
     }
     scopes
 }
 
 priv fn register_archive_item(mut b: Backend, move target: ArchiveTarget) fails { Issue } {
     let record = target.record
-    if !org_allows(b, record.org) { fail other_org_issue() }
+    if !archive_access(b, record.org) { fail other_org_issue() }
     if record.count == 0 || record.restoreCount > record.count || record.nested > record.count - record.restoreCount || record.token.is_empty() ||
        record.name.is_empty() || b.archive.result.items.len() >= ARCHIVE_MAX_ROWS { fail invalid_account() }
     if record.kind == "workspace" {
@@ -146,14 +153,14 @@ priv fn local_archive_list(mut b: Backend, personal: Vec<ArchiveRecord>) needs {
     b.archive.result.scopes = move scopes
     let pending = Map.new<str, ArchiveRecord>()
     for item in personal {
-        if !org_allows(b, item.org) || b.library.denied.contains(item.workspace) { continue }
+        if !archive_access(b, item.org) || b.library.denied.contains(item.workspace) { continue }
         let id = "${item.workspace}:${item.id}"
         if item.kind != "document" || pending.contains(id) { fail invalid_account() }
         pending.insert(id, item.clone())
     }
     for i in 0..b.spaces.len() {
         let space = b.spaces[i].clone()
-        if !org_matches(b, space) || b.library.denied.contains(space.remote) { continue }
+        if !archive_access(b, space.org) || b.library.denied.contains(space.remote) { continue }
         local_archive_rows(mut b, space, mut pending)?
     }
     for id in pending.keys_view() {
@@ -170,6 +177,7 @@ priv fn archive_preview_job(mut b: Backend, request: ArchiveRequest)
     -> Option<ArchiveJob> needs { SQLite, Disk, RankEntropy } fails { Issue } {
     let id = request.entry
     let space = b.spaces[space_index(b, request.space)?].clone()
+    if !archive_access(b, space.org) { fail other_org_issue() }
     org_check(b, space)?
     if space.recovery || space.remote.is_empty() || !space.grant.is_empty() { fail invalid_entry() }
     if id == 0 {

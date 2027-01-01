@@ -8,6 +8,11 @@ priv struct WorkspaceCopy {
     organizationID: str
     requestID: str
     @std.Json(omit_empty)
+    initialAccess: Option<Vec<RegistrationGrant>> = .None
+    // Never bind a pre-transfer package to the same UUID under a new manager.
+    detached: bool = false
+    published: bool = false
+    @std.Json(omit_empty)
     remoteID: Option<str> = .None
     @std.Json(omit_empty)
     isDefault: Option<bool> = .None
@@ -104,7 +109,7 @@ priv fn remember_copy(mut library: Library, copy: WorkspaceCopy) needs { Disk } 
 
 priv fn visible_copy(library: Library, item: WorkspaceCopy, profile: AccountProfile, include_recovery: bool = false)
     -> bool needs { Disk } {
-    if library.pending_roles.contains(item.organizationID) { return false }
+    if item.detached || library.pending_roles.contains(item.organizationID) { return false }
     if !include_recovery && item.isRecovery == .Some(true) { return false }
     if library.denied.contains(item.remoteID.clone() ?? "") { return false }
     if (try check_path(library.app, item.path, "Workspaces")) is .Err(_) { return false }

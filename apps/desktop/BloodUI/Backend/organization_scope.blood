@@ -1,22 +1,17 @@
 namespace outline
 
-// A window works inside one organization. Ordinary opens stay inside the bound
-// organization; only an explicit choice (panel 10, op 753) crosses a boundary.
+// The active organization identifies the workspace owner for binding and management.
 // Organization handles share the owner-0 handle table with workspace keys.
 
 @derive(std.Json)
 priv struct SavedOrgChoice { organization: str, workspace: str = "" }
 
 priv fn other_org_issue() -> Issue {
-    Issue { code: 403, message: "다른 조직의 워크스페이스입니다. 조직을 먼저 전환하세요." }
+    Issue { code: 403, message: "워크스페이스의 관리 조직 또는 접근 권한이 바뀌었습니다." }
 }
 
 priv fn lost_org_issue() -> Issue {
-    Issue { code: 403, message: "조직 권한이 바뀌었습니다. 조직을 다시 선택하세요." }
-}
-
-priv fn choose_org_issue() -> Issue {
-    Issue { code: 403, message: "조직을 먼저 선택하세요." }
+    Issue { code: 403, message: "조직 권한이 바뀌었습니다. 다른 워크스페이스를 여세요." }
 }
 
 // Local example and file windows have no organization to choose.
@@ -24,7 +19,7 @@ priv fn org_scoped(b: Backend) -> bool {
     !b.example && !b.api.user.is_empty() && !b.profile.organizations.is_empty()
 }
 
-// An account window that has not chosen an organization opens, creates and searches nothing.
+// An account window may be between workspaces after losing access.
 priv fn org_unselected(b: Backend) -> bool {
     org_scoped(b) && b.active == 0 && b.organization.is_empty()
 }
@@ -57,11 +52,16 @@ priv fn org_allows(b: Backend, org: str) -> bool {
     if bound.is_empty() { !org_unselected(b) } else { org == bound }
 }
 
-priv fn org_matches(b: Backend, space: Workspace) -> bool { org_allows(b, space.org) }
+// The library has already resolved individual workspace grants. A retained
+// copy awaiting role validation is not an additional route to its contents.
+priv fn org_matches(b: Backend, space: Workspace) -> bool {
+    if !org_scoped(b) { return org_allows(b, space.org) }
+    if b.library.denied.contains(space.remote) || b.library.pending_roles.contains(space.org) { return false }
+    return org_member(b.profile, space.org).is_some()
+}
 
 priv fn org_check(b: Backend, space: Workspace) fails { Issue } {
-    if org_unselected(b) { fail choose_org_issue() }
-    if !org_matches(b, space) { fail other_org_issue() }
+    if !org_matches(b, space) { fail lost_org_issue() }
 }
 
 // Personal, member, guest and empty organizations, in profile order.
@@ -206,18 +206,23 @@ priv fn org_restore(mut b: Backend, fallback: u64)
     activate_choice(mut b, key)?
 }
 
-// No workspace is open: list only the bound organization's workspaces. A
-// removed membership reports no organization so the window must choose again.
+// No workspace is open. Keep tabs whose own workspace is still authorized.
 priv fn org_catalog(mut b: Backend) -> str {
     let group = org_member(b.profile, b.organization)
     let org = if group is .Some(found) { found.id.clone() } else { "" }
-    let title = if group is .Some(found) { organization_title(b.profile, found) } else { "조직을 선택하세요" }
+    let title = if group is .Some(found) { organization_title(b.profile, found) } else { "공간" }
     let active = if org.is_empty() { 0u64 } else { space_handle(mut b, org) }
-    let spaces = if org.is_empty() { Vec.new<ExplorerSpace>() } else { explorer_spaces(mut b, org) }
+    let spaces = explorer_spaces(mut b)
     let choices = org_choices(mut b)
+    let retainedTabs = Vec.new<u64>()
+    for id in b.documents.keys_view() {
+        let .Ok(i) = try space_index(b, space_for(b, id)) else { continue }
+        let space: view Workspace = b.spaces[i]
+        if !space.recovery && org_matches(b, space) { retainedTabs.push(id) }
+    }
     b.selected = 0
     b.changed = false
-    std.json.encode(Catalog { workspace: title, selected: 0, entries: [], activeSpace: 0, spaces,
+    std.json.encode(Catalog { workspace: title, selected: 0, entries: [], activeSpace: 0, spaces, retainedTabs,
                               accessRevision: b.access_revision,
                               activeOrganization: active, organizationChoices: choices,
                               account: b.profile.email.clone(), badge: b.auth.badge.clone() })

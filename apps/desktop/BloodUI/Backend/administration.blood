@@ -2,6 +2,7 @@ namespace outline
 
 priv struct AdminTarget {
     command: CommandOp
+    origin: str = ""
     document: u64
     group: AccountOrganization
     remote: Option<AccountWorkspace> = .None
@@ -25,63 +26,68 @@ priv struct Administration {
 priv fn admin_target(mut b: Backend, command: CommandOp, document: u64, group: AccountOrganization,
                      remote: Option<AccountWorkspace>) -> u64 {
     let key = issue_id(mut b)
-    let item = AdminTarget { command, document, group: group.clone(), remote: remote.clone() }
+    let item = AdminTarget { command, document, origin: org_bound(b), group: group.clone(), remote: remote.clone() }
     b.admin.actions.insert(key, move item)
     key
 }
 
-// Each row carries a one-time target. A window creates only in its own organization.
+// Each row carries a one-time target.
 // Another window's request replaces this window's targets, so a form asks again
 // on save (renew_workspace_target). A creation in flight keeps its target for
 // admin_after_refresh, which checks it again.
 priv fn creation_choices(mut b: Backend, document: u64) -> str fails { Issue } {
     if b.offline { fail Issue { message: "인터넷에 연결한 뒤 다시 시도하세요." } }
-    if org_unselected(b) { fail choose_org_issue() }
-    let scope = org_bound(b)
     let flight = if b.admin.worker != 0 && b.admin.query is .Some(sent) && sent.command == .CreateWorkspace { sent.target } else { 0u64 }
     let reusable = Map.new<str, u64>()
     for key in b.admin.actions.keys() {
         let .Some(item) = b.admin.actions.lookup(key) else { continue }
         if item.command != .CreateWorkspace { continue }
-        if item.document == document && managed_organization(b.profile, item.group.id) == .Some(item.group.clone()) &&
-           org_allows(b, item.group.id) {
+        if item.document == document && item.origin == org_bound(b) && managed_organization(b.profile, item.group.id) == .Some(item.group.clone()) {
             reusable.insert(item.group.id.clone(), key)
         } else if key != flight { let _ = b.admin.actions.remove(key) }
     }
     let rows = Vec.new<PanelRow>()
+    let groups = Vec.new<CreationGroup>()
     for group in b.profile.organizations.clone() {
-        if group.role != "admin" || !org_allows(b, group.id) || b.library.pending_roles.contains(group.id) { continue }
+        if group.role == "guest" || b.library.pending_roles.contains(group.id) { continue }
+        if !b.api.local && group.id != b.profile.personal {
+            groups.push(CreationGroup { id: group.id.clone(), title: organization_title(b.profile, group) })
+        }
+        if group.role != "admin" { continue }
         let key = if reusable.lookup(group.id) is .Some(old) { old } else { admin_target(mut b, .CreateWorkspace, document, group, .None) }
         let position = if group.id == b.profile.personal { 1u64 } else { 2u64 }
-        rows.push(PanelRow { title: organization_title(b.profile, group), op: .WorkspaceOwner, a: value_arg(key), b: value_arg(position) })
+        rows.push(PanelRow { title: organization_title(b.profile, group), detail: group.id.clone(), op: .WorkspaceOwner, a: value_arg(key), b: value_arg(position) })
     }
-    if rows.is_empty() {
-        fail Issue { message: if scope.is_empty() { "워크스페이스를 만들 수 있는 조직이 없습니다." }
-                              else { "이 조직에서 워크스페이스를 만들 권한이 없습니다." } }
-    }
-    std.json.encode(PanelState { rows })
+    if rows.is_empty() { fail Issue { message: "워크스페이스를 만들 권한이 없습니다." } }
+    std.json.encode(PanelState { rows, creationGroups: move groups, localCreation: b.api.local })
 }
 
 priv fn admin_rows(mut b: Backend, document: u64) -> str {
     b.admin.actions = Map.new<u64, AdminTarget>()
     let detail = if b.offline { "오프라인 · 저장된 사본" } else { "" }
     let rows: Vec<PanelRow> = [PanelRow { title: "워크스페이스 새로 고침", detail, op: .RefreshWorkspaces }]
-    if org_unselected(b) { rows.push(PanelRow { title: choose_org_issue().message }) }
+    if !b.offline {
+        for group in b.profile.organizations {
+            if group.role != "admin" || b.library.pending_roles.contains(group.id) { continue }
+            rows.push(PanelRow { title: "＋ 새 워크스페이스", op: .CreateWorkspace })
+            break
+        }
+    }
+    let listed = Set.new<str>()
+    let duplicates = Set.new<str>()
+    for space in b.spaces {
+        if space.recovery || b.library.denied.contains(space.remote) || b.library.pending_roles.contains(space.org) { continue }
+        if !listed.insert(space.name.clone()) { let _ = duplicates.insert(space.name.clone()) }
+    }
     for group in b.profile.organizations.clone() {
-        if !org_allows(b, group.id) { continue }
         let title = organization_title(b.profile, group)
         if b.library.pending_roles.contains(group.id) {
             rows.push(PanelRow { title, detail: pending_role_issue().message })
             continue
         }
         let manage = !b.offline && group.role == "admin"
-        rows.push(PanelRow { title: title.clone() })
-        if manage {
-            let key = admin_target(mut b, .CreateWorkspace, document, group, .None)
-            rows.push(PanelRow { title: "＋ $title에 새 공간", op: .CreateWorkspace, a: value_arg(key) })
-        }
         for i in 0..b.spaces.len() {
-            if b.spaces[i].org != group.id || b.spaces[i].recovery { continue }
+            if b.spaces[i].org != group.id || b.spaces[i].recovery || b.library.denied.contains(b.spaces[i].remote) { continue }
             let space = b.spaces[i].clone()
             let current = space.key == b.active
             let pending = space.remote.is_empty()
@@ -90,15 +96,16 @@ priv fn admin_rows(mut b: Backend, document: u64) -> str {
             let status = if space.default_space { "기본 · " } else { "" }
             status.push(if available { action } else { "오프라인" })
             let open = !current && available
-            rows.push(PanelRow { title: space.name.clone(), detail: status, op: if open { .OpenWorkspace } else { .Idle }, a: value_arg(space.key) })
+            let label = if duplicates.contains(space.name) { "${space.name} · $title" } else { space.name.clone() }
+            rows.push(PanelRow { title: label.clone(), detail: status, op: if open { .OpenWorkspace } else { .Idle }, a: value_arg(space.key) })
             if !manage { continue }
             let .Ok(remote) = try remote_detail(b.available, space.remote) else { continue }
             if remote.manage != .Some(true) || remote.revision.is_none() || remote.document.is_some() { continue }
             let rename = admin_target(mut b, .RenameWorkspace, document, group, .Some(remote.clone()))
-            rows.push(PanelRow { title: "이름 변경…", detail: space.name.clone(), op: .RenameWorkspace, a: value_arg(rename) })
+            rows.push(PanelRow { title: "이름 변경…", detail: label.clone(), op: .RenameWorkspace, a: value_arg(rename) })
             if !space.default_space && remote.primary != .Some(true) {
                 let trash = admin_target(mut b, .TrashWorkspace, document, group, .Some(remote.clone()))
-                rows.push(PanelRow { title: "‘${space.name}’ 아카이브로 이동…", detail: "모든 멤버의 문서와 첨부 이동", op: .TrashWorkspace,
+                rows.push(PanelRow { title: "‘$label’ 아카이브로 이동…", detail: "모든 멤버의 문서와 첨부 이동", op: .TrashWorkspace,
                                      a: value_arg(trash), b: value_arg(space.key) })
             }
         }
@@ -106,7 +113,7 @@ priv fn admin_rows(mut b: Backend, document: u64) -> str {
         for remote in b.trash.clone() {
             if remote.org != group.id || remote.manage != .Some(true) || remote.revision.is_none() { continue }
             let key = admin_target(mut b, .RestoreWorkspace, document, group, .Some(remote.clone()))
-            rows.push(PanelRow { title: "‘${remote.name}’ · 아카이브 열기…", detail: "조직과 복원할 공간을 선택하세요", op: .RestoreWorkspace, a: value_arg(key) })
+            rows.push(PanelRow { title: "‘${remote.name}’ · 아카이브 열기…", detail: title.clone(), op: .RestoreWorkspace, a: value_arg(key) })
         }
     }
     std.json.encode(PanelState { rows })
@@ -118,11 +125,11 @@ priv fn admin_validate(b: Backend, document: u64, query: PanelRequest) -> AdminT
     }
     let op = query.command
     // A different window may now be bound with the same selected document.
-    if b.library.pending_roles.contains(target.group.id) || target.command != op || target.document != document ||
-       managed_organization(b.profile, target.group.id) != .Some(target.group.clone()) ||
-       !org_allows(b, target.group.id) {
+    if b.library.pending_roles.contains(target.group.id) || target.command != op || target.document != document || target.origin != org_bound(b) ||
+       managed_organization(b.profile, target.group.id) != .Some(target.group.clone()) {
         fail Issue { message: "조직 또는 권한이 바뀌었습니다. 목록을 새로 고쳐 주세요." }
     }
+    if op == .CreateWorkspace { check_creation_grants(b, query.initialAccess)? }
     let title = query.text.trim()
     if op == .CreateWorkspace || op == .RenameWorkspace {
         if !valid_space_name(title) { fail Issue { message: "워크스페이스 이름을 확인하세요." } }
@@ -173,7 +180,7 @@ priv fn prepare_trash(mut b: Backend, remote: AccountWorkspace)
     if b.saving != 0 { fail revision_conflict() }
     let expected = choose_binding(b.api, b.profile, remote)?
     for item in b.library.copies {
-        if item.remoteID != .Some(remote.id.clone()) { continue }
+        if item.detached || item.remoteID != .Some(remote.id.clone()) { continue }
         if item.isDefault == .Some(true) { fail invalid_entry() }
         let _ = check_path(b.library.app, item.path, "Workspaces")?
         if file_stat(item.path)?.kind == 0 { continue }

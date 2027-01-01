@@ -66,7 +66,7 @@ priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
     fill_shell(mut f, area(0.0, 40.0, width, 88.0), if figma { SIDEBAR } else { FOOTER }, 0.0)
     if s.access_confirmation is .Some(info) {
         // Keep the effect intact, even when both identifiers need shortening.
-        let impact_width = if s.field == .RemoveMember { 256.0 } else { 152.0 }
+        let impact_width = if s.field == .RemoveMember || s.field == .BlockMember || s.field == .ChangeMemberRole { 256.0 } else { 152.0 }
         let scope = area(22.0, 41.0, width - 56.0 - impact_width, 16.0)
         let impact = area(scope.x + scope.w + 12.0, scope.y, impact_width, scope.h)
         let member = area(scope.x, 57.0, width - 44.0, 16.0)

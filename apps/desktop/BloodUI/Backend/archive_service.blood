@@ -94,7 +94,7 @@ priv fn finish_archive(mut b: Backend, request: ArchiveRequest, reply: LibraryRe
         b.archive.result.refreshAccess = b.archive.revision != b.access_revision
         b.archive.revision = b.access_revision
         for record in reply.archive {
-            if op == .List && !org_allows(b, record.org) { continue }
+            if op == .List && (!archive_access(b, record.org) || managed_organization(b.profile, record.org).is_none()) { continue }
             add_remote_archive(mut b, record.clone(), op == .Preview)?
         }
         if op == .List { local_archive_list(mut b, reply.personal)? }
@@ -109,9 +109,8 @@ priv fn begin_archive(mut b: Backend, document: u64, data: str)
        b.archive.pending.is_some() { fail Issue { message: "진행 중인 작업을 마친 뒤 다시 시도하세요." } }
     let .Ok(query) = try std.json.decode<ArchiveRequest>(data) else { fail invalid_entry() }
     let op = archive_action(query.action)?
-    if org_unselected(b) { fail choose_org_issue() }
     let organization = org_bound(b)
-    if !b.api.user.is_empty() && org_member(b.profile, organization).is_none() { fail lost_org_issue() }
+    if !organization.is_empty() && !archive_access(b, organization) { fail lost_org_issue() }
     if op != .List && op != .Preview && (b.archive.window != query.window ||
        b.archive.organization != organization || b.archive.revision != b.access_revision) {
         fail revision_conflict()

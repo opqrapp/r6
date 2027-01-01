@@ -22,7 +22,8 @@ priv fn prepare_starter_company(mut b: Backend) needs { SQLite, Disk, RankEntrop
 }
 
 priv fn registration_copy(mut library: Library, api: AccountAPI, profile: AccountProfile, name: str,
-                          group: str, source: str, work_note: bool = false)
+                          group: str, source: str, work_note: bool = false,
+                          initial: Option<Vec<RegistrationGrant>> = .None)
     -> WorkspaceCopy needs { SQLite, Disk, RankEntropy } fails { Issue } {
     if work_note && (!source.is_empty() || group == profile.personal) { fail invalid_entry() }
     let title = name.trim()
@@ -47,7 +48,7 @@ priv fn registration_copy(mut library: Library, api: AccountAPI, profile: Accoun
     if work_note { create_work_note(store)? }
     if !api.local { check_seed_size(store.db)? }
     let item = WorkspaceCopy { name: title.clone(), path: store.root.clone(), localID: store.id.clone(),
-                               organizationID: group.clone(), requestID: uuid(), isRecovery: .Some(false) }
+                               organizationID: group.clone(), requestID: uuid(), initialAccess: initial.clone(), isRecovery: .Some(false) }
     // A lost HTTP response must be retried with the same request ID.
     remember_copy(mut library, item)?
     item
@@ -55,7 +56,7 @@ priv fn registration_copy(mut library: Library, api: AccountAPI, profile: Accoun
 
 priv fn resume_registration(api: AccountAPI, profile: AccountProfile, item: WorkspaceCopy) -> AccountWorkspace
     needs { HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
-    if item.remoteID.is_some() || managed_organization(profile, item.organizationID).is_none() { fail invalid_entry() }
+    if item.detached || item.remoteID.is_some() || managed_organization(profile, item.organizationID).is_none() { fail invalid_entry() }
     let lease = lease_package(item.path)?
     defer { let _ = Disk.close(lease, false) }
     let store = open_package(item.path, false, false)?
@@ -66,7 +67,7 @@ priv fn resume_registration(api: AccountAPI, profile: AccountProfile, item: Work
     if existing is .Some(prior) && (prior.server != api.server || prior.account != .Some(owner)) {
         fail revision_conflict()
     }
-    let remote = account_register(api, item.organizationID, item.name, item.requestID)?
+    let remote = account_register(api, item.organizationID, item.name, item.requestID, item.initialAccess)?
     let binding = choose_binding(api, profile, remote)?
     if existing != .Some(binding.clone()) && (existing.is_some() || remote.published) { fail revision_conflict() }
     enable_sync(store.db, binding, true)?
@@ -114,7 +115,7 @@ priv fn verified_copy(profile: AccountProfile, api: AccountAPI, remote: AccountW
     if db_binding(space.db)? != .Some(choose_binding(api, profile, remote)?) { fail revision_conflict() }
     WorkspaceCopy { name: remote.name.clone(), path: space.root.clone(), localID: space.id.clone(),
                     requestID: uuid(), remoteID: .Some(remote.id.clone()), organizationID: remote.org.clone(),
-                    isDefault: remote.primary, isRecovery: .Some(false), access: workspace_access(remote) }
+                    published: remote.published, isDefault: remote.primary, isRecovery: .Some(false), access: workspace_access(remote) }
 }
 
 priv fn check_copy(space: Workspace, user: str) needs { SQLite } fails { Issue } {
@@ -183,4 +184,24 @@ priv fn open_choice(app: AppPaths, api: AccountAPI, mut space: Workspace)
 priv fn release_choice(space: Workspace) needs { SQLite, Disk } {
     close_package(space)
     if space.lease >= 0 { let _ = Disk.close(space.lease, false) }
+}
+
+// Only a server-confirmed rollback may release a name for correction. Never
+// delete a package, remove an existing binding, or drop an edited local copy.
+priv fn forget_rejected_creation(mut b: Backend, id: str) needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let copies = b.library.copies.clone()
+    for i in 0..copies.len() {
+        if copies[i].requestID != id || copies[i].remoteID.is_some() || copies[i].initialAccess.is_none() { continue }
+        let path = copies[i].path.clone()
+        let _ = check_path(b.library.app, path, "Workspaces")?
+        let lease = lease_package(path)?
+        defer { let _ = Disk.close(lease, false) }
+        let store = open_package(path, false, true)?
+        defer close_package(store)
+        if store.id != copies[i].localID || db_binding(store.db)?.is_some() || !db_entries(store.db, true)?.is_empty() { return }
+        let _ = copies.try_remove(i)
+        save_copies(mut b.library, move copies)?
+        rebuild_choices(mut b)?
+        return
+    }
 }

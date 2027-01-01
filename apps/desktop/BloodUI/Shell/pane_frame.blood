@@ -109,7 +109,6 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
         let empty = empty_organization_title(s)
         if !empty.is_empty() {
             caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), empty, size, ink, figma, true)
-            caption(mut f, area(r.x, mid - 16.0, r.w, 20.0), "다른 조직의 문서는 여기에 표시되지 않습니다.", navigation_size(f.style, 12.0), SECONDARY, false, true)
             return
         }
         caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), "공간이나 컬렉션에서 문서를 여세요", size, ink, figma, true)

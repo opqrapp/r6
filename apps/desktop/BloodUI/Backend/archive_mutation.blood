@@ -109,7 +109,7 @@ priv fn prepare_archive_mutation(mut b: Backend, request: ArchiveRequest, mut jo
     needs { SQLite, Disk, RankEntropy, Workers, Defaults } fails { Issue } {
     let targets = checked_archive_targets(b.archive, request, b.api.user)?
     for target in targets {
-        if !org_allows(b, target.record.org) { fail other_org_issue() }
+        if !archive_access(b, target.record.org) { fail other_org_issue() }
     }
     let local = Map.new<u64, Vec<ArchiveRecord>>()
     let personal = targets[0].personal

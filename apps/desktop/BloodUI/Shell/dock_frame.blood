@@ -106,7 +106,7 @@ priv fn can_restore_tool(s: Shell, mode: u64) -> bool {
 
 priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
     let y = r.y + (PANEL_HEADER_HEIGHT - PANEL_BUTTON_SIZE) * 0.5
-    let compact = mode == 1 && r.w < 192.0 && can_restore_tool(s, mode)
+    let compact = mode == 1 && r.w < 192.0 && (can_restore_tool(s, mode) || s.catalog.organizationChoices.len() > 1)
     let slot = if compact { 20.0 } else { PANEL_BUTTON_SIZE }
     let end = r.x + r.w - PANEL_INSET - slot
     let close = area(end, y, slot, PANEL_BUTTON_SIZE)
@@ -145,7 +145,11 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             let refresh = if mode == 1 { Hit { rect, op: .Refresh, a: .Spaces } } else { Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .ShowTool } }
             panel_button(mut f, refresh, "arrow.clockwise", "새로고침", 14.0)
         }
-        if mode == 1 && explorer_library(s) && !organization_unchosen(s) {
+        if mode == 1 && s.catalog.organizationChoices.len() > 1 {
+            end -= slot
+            organization_filter_button(mut f, s, area(end, y, slot, PANEL_BUTTON_SIZE))
+        }
+        if mode == 1 && explorer_library(s) {
             end -= slot
             let rect = area(end, y, slot, PANEL_BUTTON_SIZE)
             panel_button(mut f, Hit { rect, op: .ArchiveList }, "archivebox", "아카이브", 15.0)

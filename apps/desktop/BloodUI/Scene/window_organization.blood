@@ -162,12 +162,17 @@ priv fn show_unchosen(mut app: Editor) needs { Store } {
     assert !app.writable || !catalog_unchosen(app.shell.catalog)
 }
 
-// Only an explicit choice moves a window to an organization, also one that
-// has not chosen any yet.
+// A normal workspace change can cross owners. Reject replies from another
+// account, or a destination not listed by the new account catalog.
 priv fn foreign_catalog(app: Editor, next: Catalog) -> bool {
-    let current = app.shell.catalog.activeOrganization
-    let chosen = current != 0 || catalog_unchosen(app.shell.catalog)
-    chosen && next.activeOrganization != 0 && next.activeOrganization != current
+    let old: view Catalog = app.shell.catalog
+    if old.activeOrganization == next.activeOrganization || next.activeOrganization == 0 { return false }
+    if old.activeOrganization == 0 && !catalog_unchosen(old) { return false }
+    if old.badge.key != next.badge.key || old.account != next.account { return true }
+    for space in next.spaces {
+        if space.id != 0 && space.id == next.activeSpace && space.organization == next.activeOrganization { return false }
+    }
+    true
 }
 
 // Keep the window's catalog and bind the service back to it.
@@ -175,10 +180,10 @@ priv fn keep_organization(mut app: Editor) -> bool needs { Store } {
     app.catalog_stale = true
     if !bind_window(mut app) {
         show_unchosen(mut app)
-        app.shell.message = "이 창의 조직에 접근할 수 없습니다. 조직을 다시 선택하세요."
+        app.shell.message = "이 창의 공간에 접근할 수 없습니다."
         return false
     }
-    app.shell.message = "다른 조직의 항목은 조직을 바꾼 뒤 여세요."
+    app.shell.message = "접근할 수 있는 공간 목록이 바뀌었습니다. 다시 시도하세요."
     false
 }
 
@@ -279,12 +284,4 @@ priv fn adopt_organization(mut app: Editor, organization: u64) -> bool needs { S
     refresh_open_search(mut app)
     remember_organization(mut app, organization, space)
     true
-}
-
-// An account window without an organization opens the menu once when it
-// gets there: at launch, or when its organization is gone. After Esc the
-// empty window keeps only its button.
-priv fn prompt_organization(mut app: Editor, was: bool) {
-    if was || !catalog_unchosen(app.shell.catalog) || app.shell.menu.mode == .OrganizationMenu { return }
-    let _ = toggle_organization_menu(mut app.shell, app.height)
 }

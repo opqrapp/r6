@@ -156,7 +156,7 @@ priv fn activate_choice(mut b: Backend, key: u64, follow: bool = false)
 
 priv fn account_jump(mut b: Backend, key: u64, doc: str, row: str) -> PanelState
     needs { SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
-    // A document link never moves the window into another organization.
+    // Validate the linked workspace against the current account grants.
     org_check(b, b.spaces[space_index(b, key)?])?
     let space = open_cached_space(mut b, key)?
     let .Some(item) = workspace_index(db_entries(space.db)?).lookup(doc) else { fail invalid_entry() }
