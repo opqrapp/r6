@@ -15,6 +15,7 @@ static void checkCaret(HGInputView *view) {
 }
 
 static void checkComposition(HGInputView *view) {
+    assert(panelConsumesCompositionKey(HGSearch));
     assert(panelConsumesCompositionKey(HGFilterShortcuts));
     assert(panelConsumesCompositionKey(HGTrashFilter));
     assert(panelConsumesCompositionKey(HGTrashWord));

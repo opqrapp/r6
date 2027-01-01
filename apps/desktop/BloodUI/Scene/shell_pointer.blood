@@ -165,6 +165,9 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
     if disabled_scope(pick) { return .Some(true) }
     if pick.hit is .Some(h) {
         if h.op == .ImageField && inside(app, e.x, e.y) { return .None }
+        if h.op == .FindResult || (h.op == .OpenDocument && search_title_hit(frame, e)) {
+            return .Some(click_find_result(mut app, h, e.a))
+        }
         if explorer_at(frame, e.x, e.y) != 0 && (h.op == .OpenDocument || h.op == .ToggleCollection || h.op == .OpenFile) {
             begin_list_press(mut app, h, e)
             return .Some(true)

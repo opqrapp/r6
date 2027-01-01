@@ -1,0 +1,27 @@
+namespace outline
+
+// A cursor belongs to one query. Keep page boundaries, not prior documents.
+priv fn reset_find_pages(mut state: SearchState) {
+    state.options.after.clear()
+    state.options.pages.clear()
+    state.next.clear()
+    state.previous_page = false
+}
+
+priv fn previous_find_page(mut app: Editor) -> bool needs { Store } {
+    if app.shell.find.pending { return false }
+    let .Some(after) = app.shell.find.options.pages.try_pop() else { return false }
+    app.shell.find.options.after = move after
+    app.shell.find.options.occurrence = ""
+    app.shell.find.previous_page = true
+    search_catalog(mut app)
+    true
+}
+
+priv fn first_find_page(mut app: Editor) -> bool needs { Store } {
+    if app.shell.find.pending { return false }
+    reset_find_pages(mut app.shell.find)
+    app.shell.find.options.occurrence = ""
+    search_catalog(mut app)
+    true
+}

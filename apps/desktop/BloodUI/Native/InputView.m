@@ -441,7 +441,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
             _fieldCompositionKey = NO;
             return;
         }
-        if (enter && documentFind) {
+        if (enter && (documentFind || field == HGSearch)) {
             if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return;
             BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
             [self send:(HGEvent){.op = HGNewline, .a = shift ? HGShiftReturn : HGPlainReturn} text:nil];

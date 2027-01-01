@@ -14,10 +14,9 @@ priv struct PreviewPage {
 }
 
 // The temporary tab is window local. The saved split tree, editing buffer,
-// selection and explorer preview are untouched until Return opens the hit.
+// selection and explorer preview are untouched until editing is confirmed.
 priv struct FindPreview {
     title: str
-    detail: str
     document: u64
     buffer: Buffer
     matches: Vec<Span>
@@ -25,11 +24,15 @@ priv struct FindPreview {
     folded: Map<u64, u64>
     layout: Layout = empty_layout()
     scroll: f64 = 0.0
+    marks: Vec<FindMark> = []
+    focus: u64 = 0
+    folds: Vec<u64> = []
+    reveal: bool = true
 }
 
 priv fn step_find(mut app: Editor, op: CommandOp) -> bool needs { Store } {
     if app.docs[0].input.mark.is_some() { return false }
-    // Moving the selection cancels a queued Return, including during a remote read.
+    // Moving the selection cancels a queued edit, including during a remote read.
     app.shell.find.manual_scroll = false
     app.shell.find.commit = false
     if app.shell.find.rows.is_empty() {
@@ -48,40 +51,50 @@ priv fn step_find(mut app: Editor, op: CommandOp) -> bool needs { Store } {
         app.shell.dock_offsets[3] = 0
         return true
     }
+    if op == .PreviousChoice && can_load_previous_find_page(app.shell) { return previous_find_page(mut app) }
     let .Some(next) = find_neighbor(app.shell, op == .NextChoice) else { return true }
-    if app.shell.find.rows[next].op == .MoreResults {
-        if !find_action(mut app, .MoreResults, .MoreResults, .None) { return false }
-        if app.shell.find.pending { app.shell.find.advance_after_load = true }
-        return true
+    if op == .NextChoice && next == 0 && !app.shell.find.lost && !app.shell.find.options.pages.is_empty() {
+        return first_find_page(mut app)
     }
-    if app.shell.find.lost { app.shell.find.notice = "" }
-    app.shell.find.lost = false
-    app.shell.cursor = next
-    preview_choice(mut app)
+    if app.shell.find.rows[next].op == .MoreResults {
+        return find_action(mut app, .MoreResults, .MoreResults, .None)
+    }
+    browse_find_result(mut app, next)
 }
 
 priv fn cancel_preview(mut s: SearchState) needs { Store } {
     if s.fetching.is_some() || s.peek.is_some() {
         let _ = request(.CancelPreview, 0, .Value(s.ticket), "")
-        if s.fetching.is_some() { s.notice = "" }
     }
     s.fetching = .None
+    s.preview_slot = 0
     s.peek = .None
 }
 
 priv fn preview_choice(mut app: Editor) -> bool needs { Store } {
-    cancel_preview(mut app.shell.find)
     let .Some(hit) = shell_submit(app.shell) else { return false }
-    if hit.op != .FindResult && hit.op != .OpenDocument { return true }
+    if hit.op != .FindResult && hit.op != .OpenDocument { cancel_preview(mut app.shell.find); return true }
     remember_find_position(mut app.shell)
-    // Browsing other spaces never replaces the writing surface until Return.
-    if (app.shell.find.options.flags & 1) == 0 { return true }
+    let slot = if hit.op == .FindResult && app.shell.cursor < app.shell.find.rows.len() {
+        app.shell.find.rows[app.shell.cursor].excerpt.slot
+    } else { 0u64 }
+    if slot != 0 && app.shell.find.preview_slot == slot && selected_preview(app.shell, arg_value(hit.a), arg_value(hit.b)) {
+        if app.shell.find.fetching.is_some() {
+            app.shell.find.fetching = .Some(arg_value(hit.a))
+            return true
+        }
+        if app.shell.find.peek.is_some() {
+            if poll_find_preview(mut app) { return true }
+            if move_preview_mark(mut app.shell.find, arg_value(hit.a)) { return true }
+        }
+    }
+    cancel_preview(mut app.shell.find)
+    app.shell.find.preview_slot = slot
     let title = if hit.op == .OpenDocument { std.text.show(app.shell.find.ticket) } else { "" }
     let (ok, data) = request(.PreviewResult, arg_value(hit.a), .Value(arg_value(hit.b)), title)
     if !ok { app.shell.find.notice = move data; return true }
     if data.is_empty() {
         app.shell.find.fetching = .Some(arg_value(hit.a))
-        app.shell.find.notice = "미리보기 읽는 중…"
         return true
     }
     show_find_page(mut app, data)
@@ -113,7 +126,6 @@ priv fn poll_find_preview(mut app: Editor) -> bool needs { Store } {
     if ok && data.is_empty() { return false }
     app.shell.find.fetching = .None
     if !ok { app.shell.find.notice = move data; return true }
-    app.shell.find.notice = ""
     show_find_page(mut app, data)
 }
 
@@ -127,7 +139,9 @@ priv fn show_find_page(mut app: Editor, data: str) -> bool {
     let .Ok(page) = try std.json.decode<PreviewPage>(data) else { return false }
     let .Some(input) = document_input(page.body) else { return false }
     let offset = find_view(mut input, app, page.document)
-    let hidden = reveal_find_row(mut input, page)
+    let folds = input.saved.folded.clone()
+    let focus = input.saved.focus
+    reveal_find_row(mut input, page.line, page.start, page.length)
     let (matches, selected, folded) = find_marks(input, page.marks)
     if selected.is_empty() && input.saved.selection.span.len > 0 {
         selected.push(input.saved.selection.span)
@@ -136,9 +150,9 @@ priv fn show_find_page(mut app: Editor, data: str) -> bool {
     let caret = Selection { span: caret_at(input.saved.selection.span.start) }
     input.saved.selection = preview_selection(app, page.document, input.base) ?? caret
     let buffer = Buffer { id: 0, input, tokens: move page.tokens }
-    let detail = if hidden { "완료 항목 숨김 · ${page.detail}" } else { move page.detail }
     app.shell.find.peek = .Some(FindPreview {
-        title: move page.title, detail, buffer, document: page.document,
+        title: move page.title, buffer, document: page.document,
+        folds, focus, marks: move page.marks,
         matches, selected, folded, scroll: offset
     })
     true
@@ -156,6 +170,10 @@ priv fn layout_preview(mut s: Shell, r: Box) needs { GlyphMeasure } {
     if p.layout.lines.is_empty() || p.layout.width != r.w || p.layout.font != s.font || p.layout.family != s.family {
         layout_family(mut p.layout, s.family)
         layout_buffer(mut p.layout, p.buffer, r.w, s.font)
+        p.reveal = true
+    }
+    if p.reveal {
+        p.reveal = false
         if !p.selected.is_empty() {
             let rect = caret_box(p.layout, p.selected[0].start)
             if rect.y < p.scroll || rect.y + rect.h > p.scroll + r.h {
@@ -172,18 +190,43 @@ priv fn find_tab_display(p: Pane, document: u64) -> Pane {
     let display = p.clone()
     if p.document != document { display.trail.clear() }
     display.document = document
-    display.tab = 0
-    for tab in p.tabs {
-        if tab.document == document { display.tab = tab.id; break }
+    display.tab = permanent_find_slot(p, document)
+    // Borrow the preview slot in this drawing only. Esc restores it for free.
+    if display.tab == 0 {
+        let temporary = Tab { id: 0, document }
+        for i in 0..display.tabs.len() {
+            if display.tabs[i].id == p.preview {
+                display.tabs[i] = temporary
+                return display
+            }
+        }
+        display.tabs.push(temporary)
     }
-    if display.tab == 0 { display.tabs.push(Tab { id: 0, document }) }
     display
 }
 
-priv fn draw_find_tab(mut f: ShellFrame, s: Shell, p: Pane, strip: Box, header: Box, rect: Box, peek: FindPreview) {
+priv fn draw_find_tab(mut f: ShellFrame, s: Shell, p: Pane, strip: Box, rect: Box, peek: FindPreview) {
     let display = find_tab_display(p, peek.document)
     pane_tabs(mut f, s, display, strip)
-    pane_header(mut f, s, display, header)
     f.peek = .Some(rect)
     f.hits.push(Hit { rect, op: .Submit })
+}
+
+// Metadata hits may have no text range in the document itself. Keep their
+// matched excerpt visible above the document, including detached comments.
+priv fn has_find_context(s: Shell) -> bool {
+    if s.cursor >= s.find.rows.len() { return false }
+    let row: view PanelRow = s.find.rows[s.cursor]
+    let e: view FindExcerpt = row.excerpt
+    row.op == .FindResult && (e.kind == 2 || e.kind == 3 || e.kind == 4) && e.icon != "paperclip"
+}
+
+priv fn draw_find_context(mut f: ShellFrame, row: PanelRow, header: Box) {
+    let line = area(header.x + PANEL_TEXT_X, header.y, std.f64.max(0.0, header.w - 2.0 * PANEL_TEXT_X), header.h)
+    let e: view FindExcerpt = row.excerpt
+    let r = Box { x: line.x + PANEL_ICON_WIDTH, w: std.f64.max(0.0, line.w - PANEL_ICON_WIDTH), ..line }
+    symbol(mut f, area(line.x, line.y, 16.0, line.h), find_icon(row), 13.0, BROWSE_NOTE)
+    if e.width > 0.0 { find_highlights(mut f, r, e.marks) }
+    let text = if e.width > 0.0 { e.passage.clone() } else { row.title.clone() }
+    caption(mut f, r, text, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_INK, false, false)
 }

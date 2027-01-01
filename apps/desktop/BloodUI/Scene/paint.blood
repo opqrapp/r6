@@ -61,6 +61,11 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
         draw_page(mut out, app.docs[app.active].input, app.layout, app.bounds,
                   origin_x(app), app.scroll, height, focused, app.blink && !parked, field, show,
                   0.0, hangul_end, app.shell.theme.style, style_hint)
+        if !field && app.shell.find.confirmed is .Some(hit) &&
+           current_tab(app.shell) == hit.tab && hit.document == app.docs[app.active].id &&
+           confirmed_search_valid(hit, app.docs[app.active].input) {
+            draw_find_marks(mut out, app.layout, app.bounds, app.scroll, hit.matches, hit.selected, hit.folded)
+        }
         if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
         if document_finding(app.shell) || app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) ||
            ((overlay_mode(app.shell) || app.shell.space_share.is_some()) && app.active == 0) {

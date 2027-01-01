@@ -1,7 +1,7 @@
 namespace outline
 
 @derive(std.Json, Copy)
-priv struct FindMark { row: u64, start: u64, length: u64, selected: bool }
+priv struct FindMark { row: u64, start: u64, length: u64, selected: bool, index: u64 = 0 }
 
 // Resolve offsets only after folding and filtering the preview. Hidden
 // descendants count on their visible parent and never paint another row.

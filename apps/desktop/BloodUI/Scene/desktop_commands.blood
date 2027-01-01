@@ -155,6 +155,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         return true
     }
     if op == .Sidebar && a == .CloseSidebar && close_chooser(mut app.shell) { return true }
+    if op == .RevealDocument && b != .None { return reveal_pin_owner(mut app, arg_value(a), arg_value(b)) }
     if is_editor_menu_op(op) { return editor_menu(mut app, op, a) }
     if is_clipboard_op(op) { return file_clipboard(mut app, op, text) }
     if app.shell.field == .Search && (op == .PreviousChoice || op == .NextChoice) { return step_find(mut app, op) }
@@ -297,7 +298,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         let target = if a != .None { arg_value(a) } else { app.shell.catalog.selected }
         return target != 0 && branch_pins(mut app, .ToggleFavorite, target)
     }
-    if op == .OpenPin { return a != .None && shell_action(mut app, .OpenDocument, a, .None) }
+    if is_pin_open(op) { return open_pin(mut app, op, a, b) }
     if op == .PinUp || op == .PinDown {
         let .Some(index) = pin_index(app.shell.pins, arg_value(a)) else { return false }
         if (op == .PinUp && index == 0) || (op == .PinDown && index + 1 == app.shell.pins.len()) { return false }
@@ -307,7 +308,6 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
     }
     if op == .MovePin { return update_pins(mut app, .MovePin, arg_value(b), arg_value(a)) }
     if op == .ToggleBranchPin { return branch_pins(mut app, .ToggleBranchPin, 0) }
-    if op == .OpenBranchPin { return open_branch_pin(mut app, arg_value(b)) }
     if op == .RemovePin { return branch_pins(mut app, .RemovePin, arg_value(a)) }
     if op == .OpenToken { return open_token(mut app, arg_value(a)) }
     if op == .AttachFile {

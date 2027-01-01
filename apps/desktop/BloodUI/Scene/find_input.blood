@@ -1,0 +1,55 @@
+namespace outline
+
+priv fn search_return(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    if (e.arg != .None && e.arg != .ShiftReturn) || e.option != .None { return false }
+    if app.shell.find.history || (!app.shell.find.rows.is_empty() && app.shell.find.rows[0].op == .RecentDocument) {
+        return invoke(mut app, .Submit, .None, .None, "")
+    }
+    let op: CommandOp = if e.arg == .ShiftReturn { .PreviousChoice } else { .NextChoice }
+    invoke(mut app, op, .None, .None, "")
+}
+
+priv fn search_title_hit(frame: ShellFrame, e: Event) -> bool {
+    let .Some(item) = raw_hit_at(frame.tools, e.x, e.y) else { return false }
+    arg_value(item.a) == sidebar_tool(.Search)
+}
+
+priv fn search_result_index(s: Shell, h: Hit) -> Option<u64> {
+    if h.op == .FindResult { return find_occurrence(s, arg_value(h.a), arg_value(h.b)) }
+    if h.op != .OpenDocument { return .None }
+    for i in 0..s.find.rows.len() {
+        let row: view PanelRow = s.find.rows[i]
+        if row.op == h.op && row.a == h.a && row.b == h.b { return .Some(i) }
+    }
+    .None
+}
+
+priv fn click_find_result(mut app: Editor, h: Hit, clicks: u64) -> bool needs { Store, GlyphMeasure } {
+    if app.docs[app.active].input.mark.is_some() || app.panel_pending { return false }
+    let .Some(index) = search_result_index(app.shell, h) else { return false }
+    if app.shell.field != .Search {
+        if !finish_active(mut app) || !show_field(mut app.shell, .Search, 0) { return false }
+        app.docs[0].input = field_input(app.shell.query)
+        app.docs[0].offset = 0.0
+    }
+    // Only confirm a second click if it still targets the active result.
+    if clicks == 2 && !app.shell.find.lost && app.shell.cursor == index {
+        return invoke(mut app, .Submit, .None, .None, "")
+    }
+    let ok = browse_find_result(mut app, index)
+    reflow(mut app)
+    ok
+}
+
+priv fn browse_find_result(mut app: Editor, index: u64) -> bool needs { Store } {
+    assert index < find_count(app.shell.find)
+    let waiting = !app.shell.find.lost && app.shell.cursor == index && app.shell.find.fetching.is_some()
+    if app.shell.find.lost { app.shell.find.notice = "" }
+    app.shell.find.lost = false
+    app.shell.find.commit = false
+    app.shell.find.options.occurrence = ""
+    app.shell.find.previous_page = false
+    app.shell.find.manual_scroll = false
+    app.shell.cursor = index
+    waiting || preview_choice(mut app)
+}

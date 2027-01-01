@@ -1,0 +1,86 @@
+namespace outline
+
+priv fn search_input_fixture() -> Editor needs { GlyphMeasure } {
+    let app = undo_editor(["예산 검토 후 예산 확정"], 3)
+    app.shell.find.options.term = "예산"
+    assert show_field(mut app.shell, .Search, 0)
+    app.docs[0].input = field_input(app.shell.query)
+    app.shell.find.ticket = 42
+    app.shell.find.identities = ["first", "second"]
+    app.shell.find.rows = [
+        PanelRow { title: "첫 예산", op: .FindResult, b: .Value(42) },
+        PanelRow { title: "다음 예산", op: .FindResult, a: .Value(1), b: .Value(42) }
+    ]
+    reflow(mut app)
+    assert app.active == 0
+    app
+}
+
+test "search Return and Shift Return move the occurrence without yielding the field" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        let selection = app.docs[0].input.saved.selection
+        app.shell.find.commit = true
+        expect_store(.PreviewResult, 1, .Value(42), "")
+        assert dispatch(mut app, motion_event(.Newline, .None, .None), "")
+        assert !app.shell.find.commit && app.shell.cursor == 1
+        expect_store(.CancelPreview, 0, .Value(42), "")
+        expect_store(.PreviewResult, 0, .Value(42), "")
+        assert dispatch(mut app, motion_event(.Newline, .ShiftReturn, .None), "")
+        assert app.shell.cursor == 0 && app.shell.field == .Search
+        assert app.docs[0].input.saved.selection == selection
+        assert app.docs[1].input.saved.selection.span == caret_at(3)
+        let assert .Some(edit) = shortcut_input(mut app, "\r", shortcut_modifier("command"))
+        assert edit.op == .Submit && StoreScript.finish() == 0
+    }
+}
+
+test "a click cancels queued editing and a second click only confirms the active occurrence" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = search_input_fixture()
+        let rect = area(0.0, 0.0, 10.0, 10.0)
+        let other = Hit { rect, op: .FindResult, a: .Value(1), b: .Value(42) }
+        let stale = Hit { rect, op: .FindResult, b: .Value(41) }
+        assert !click_find_result(mut app, stale, 2)
+        app.shell.find.commit = true
+        expect_store(.PreviewResult, 1, .Value(42), "")
+        assert click_find_result(mut app, other, 1)
+        assert !app.shell.find.commit && app.shell.cursor == 1 && app.shell.field == .Search
+        app.shell.find.pending = true
+        app.shell.find.options.occurrence = "second"
+        assert click_find_result(mut app, other, 2) && app.shell.find.commit
+        expect_store(.CancelPreview, 0, .Value(42), "")
+        expect_store(.PreviewResult, 0, .Value(42), "")
+        assert step_find(mut app, .PreviousChoice)
+        assert !app.shell.find.commit && app.shell.cursor == 0 && app.shell.find.options.occurrence.is_empty()
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "composition owns search arrows, confirmation and result clicks" {
+    provide { Store, GlyphMeasure } {
+        let app = search_input_fixture()
+        let assert .Some(hit) = shell_submit(app.shell)
+        assert mark_input(mut app.docs[0].input, "ㅎ", caret_at(1), caret_at(u64.MAX))
+        assert !step_find(mut app, .NextChoice)
+        assert !click_find_result(mut app, hit, 2)
+        assert !invoke(mut app, .Submit, .None, .None, "")
+        assert !invoke(mut app, .Dismiss, .None, .None, "")
+        assert app.docs[0].input.mark.is_some() && app.shell.field == .Search && app.shell.cursor == 0
+    }
+}
+
+test "wheel scrolling within filtered results leaves the active occurrence unchanged" {
+    provide { GlyphMeasure } {
+        let app = search_input_fixture()
+        app.shell.find.options.flags = 1
+        for i in 2..30 {
+            app.shell.find.rows.push(PanelRow { title: "예산", op: .FindResult, a: value_arg(i), b: .Value(42) })
+        }
+        let wheel = Event { op: .Scroll, a: 0, b: 250, c: 0, d: 0, x: 40.0, y: -10.0 }
+        assert wheel_find(mut app, wheel, area(0.0, 0.0, 260.0, 350.0))
+        assert app.shell.find.manual_scroll && app.shell.cursor == 0 && app.shell.field == .Search
+    }
+}

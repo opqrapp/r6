@@ -330,6 +330,7 @@ priv fn dispatch_input(mut app: Editor, e: Event, text: str,
             let next = next_attachment_field(app.shell.field, e.arg == .BackTab)
             return invoke(mut app, .ImageField, .Field(next), .None, "")
         }
+        if e.op == .Newline && app.shell.field == .Search { return search_return(mut app, e) }
         if e.op == .Newline { return invoke(mut app, .Submit, .None, .None, "") }
         if e.op == .Cancel { return invoke(mut app, .Dismiss, .None, .None, "") }
         if vertical_move(e) {

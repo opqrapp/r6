@@ -4,7 +4,7 @@ namespace outline
 // by preorder only when the open tab and the snapshot share a saved revision.
 priv fn find_view(mut input: Input, app: Editor, document: u64) -> f64 {
     if document == 0 { return 0.0 }
-    let tab = local_tab(app.shell, document)
+    let tab = permanent_find_tab(app.shell, document)
     let .Some(i) = buffer_index(app, document) else { return 0.0 }
     if tab == 0 || pending(app.docs[i]) { return 0.0 }
     let source: view Snapshot = app.docs[i].input.saved
@@ -47,29 +47,62 @@ priv fn preview_selection(app: Editor, document: u64, page: Page) -> Option<Sele
     .Some(selected)
 }
 
-// Keep unrelated branches and completed rows hidden until a committed navigation.
-priv fn reveal_find_row(mut input: Input, page: PreviewPage) -> bool {
-    let row = row_index(input.saved.tree, page.line)
-    let hidden = false
+// Reveal only the selected branch in this disposable projection. In particular,
+// a completed ancestor must not hide the hit when completed rows are filtered.
+priv fn reveal_find_row(mut input: Input, id: u64, start: u64, length: u64) {
+    let row = row_index(input.saved.tree, id)
+    input.saved.waiting_rows.clear()
     if row is .Some(at) {
-        hidden = input.saved.hide_completed &&
-                 (input.saved.tree.rows[at].style == 10 || completed_ancestor(input.saved.tree.rows, at))
-        if !hidden {
-            if input.saved.focus != 0 && row_index(input.saved.tree, input.saved.focus) is .Some(root) {
-                if at < root || at >= after(input.saved.tree.rows, root) { input.saved.focus = 0 }
+        if input.saved.focus != 0 && row_index(input.saved.tree, input.saved.focus) is .Some(root) {
+            if at < root || at >= after(input.saved.tree.rows, root) ||
+               (input.saved.hide_completed && completed_ancestor(input.saved.tree.rows, root)) { input.saved.focus = 0 }
+        }
+        reveal_ancestors(mut input.saved, at)
+        if input.saved.hide_completed {
+            let cursor = at
+            let depth = input.saved.tree.rows[at].depth
+            loop {
+                let item: view Row = input.saved.tree.rows[cursor]
+                if item.depth <= depth {
+                    if item.style == 10 { input.saved.waiting_rows.push(item.id) }
+                    if item.depth == 0 { break }
+                    depth = item.depth - 1
+                }
+                if cursor == 0 { break }
+                cursor -= 1
             }
-            reveal_ancestors(mut input.saved, at)
         }
     }
     refresh_folds(mut input, 0)
-    if hidden || row.is_none() { return hidden }
-    for line in input.base.lines {
-        if line.id != page.line { continue }
-        let count = units(input.saved.tree.rows[line.index].text)
-        if page.start <= count && page.length <= count - page.start {
-            input.saved.selection = Selection { span: Span { start: line.start + page.start, len: page.length } }
-        }
-        break
+    let .Some(at) = row else { return }
+    let .Some(i) = drop_line(input.base, id) else { return }
+    let count = units(input.saved.tree.rows[at].text)
+    if start <= count && length <= count - start {
+        input.saved.selection = Selection { span: Span { start: input.base.lines[i].start + start, len: length } }
     }
-    false
+}
+
+// The worker validated all the occurrences in this snapshot. Reuse its text,
+// glyph layout and scroll position until the selected path actually changes.
+priv fn move_preview_mark(mut state: SearchState, index: u64) -> bool {
+    let .Some(p) = std.mem.replace(mut state.peek, .None) else { return false }
+    let target: Option<FindMark> = for mark in p.marks { if mark.index == index { break .Some(mark) } } else { .None }
+    let .Some(hit) = target else { state.peek = .Some(move p); return false }
+    for mark in mut p.marks { mark.selected = mark.index == index }
+    let changed = !p.folds.is_empty() || p.focus != 0 || p.buffer.input.saved.hide_completed
+    if changed {
+        let id = if hit.row < p.buffer.input.saved.tree.rows.len() { p.buffer.input.saved.tree.rows[hit.row].id } else { 0u64 }
+        p.buffer.input.saved.folded = p.folds.clone()
+        p.buffer.input.saved.focus = p.focus
+        reveal_find_row(mut p.buffer.input, id, hit.start, hit.length)
+        p.buffer.input.saved.selection = Selection { span: caret_at(p.buffer.input.saved.selection.span.start) }
+        p.layout = empty_layout()
+    }
+    let (matches, selected, folded) = find_marks(p.buffer.input, p.marks)
+    p.matches = move matches
+    p.selected = move selected
+    p.folded = move folded
+    p.reveal = true
+    state.peek = .Some(move p)
+    true
 }

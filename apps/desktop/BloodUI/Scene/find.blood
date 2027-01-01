@@ -21,12 +21,12 @@ priv fn refresh_open_search(mut app: Editor) needs { Store } {
 
 priv fn begin_find(mut app: Editor, term: str) needs { Store } {
     cancel_preview(mut app.shell.find)
+    app.shell.find.confirmed = .None
     app.shell.find.ticket = 0
-    app.shell.find.advance_after_load = false
     app.shell.find.wheel = 0.0
     app.shell.find.manual_scroll = false
     if app.shell.find.options.term != term {
-        app.shell.find.options.limit = 500
+        reset_find_pages(mut app.shell.find)
         app.shell.find.options.occurrence = ""
     }
     app.shell.find.options.term = term.clone()
@@ -38,6 +38,7 @@ priv fn begin_find(mut app: Editor, term: str) needs { Store } {
     app.shell.find.rows.clear()
     app.shell.find.identities.clear()
     app.shell.find.lost = false
+    app.shell.find.retry_access = false
     app.shell.find.invalid = false
     app.shell.results.clear()
     app.shell.dock_offsets[3] = 0
@@ -52,15 +53,47 @@ priv fn begin_find(mut app: Editor, term: str) needs { Store } {
         let _ = request(.CancelSearch, app.window, .Cancel(.Clear), "")
         return
     }
-    let titles = find_titles(app.shell)
+    let titles = if app.shell.find.options.after.is_empty() { find_titles(app.shell) } else { [] }
     app.shell.find.rows = move titles
     if !save_all(mut app) { app.shell.find.notice = app.shell.message.clone(); return }
+    // The service only needs the current boundary, never the back stack.
+    let pages = std.mem.take(mut app.shell.find.options.pages)
     let query = std.json.encode(app.shell.find.options)
-    let (ok, data) = request(.StartSearch, app.window, .Value(app.shell.catalog.selected), query)
+    app.shell.find.options.pages = move pages
+    let selected = if no_workspace(app.shell.catalog) { 0u64 } else { app.shell.catalog.selected }
+    let (ok, data) = request(.StartSearch, app.window, .Value(selected), query)
     if !ok { app.shell.find.notice = move data; return }
     let .Ok(ticket) = try std.json.decode<u64>(data) else { return }
     app.shell.find.ticket = ticket
     app.shell.find.pending = true
+}
+
+// Wait for the replacement catalog and its binding before repeating a visible query.
+priv fn retry_revoked_search(mut app: Editor) -> bool needs { Store } {
+    if !app.shell.find.retry_access || app.shell.catalog.heldDocuments.is_some() ||
+       (no_workspace(app.shell.catalog) && app.shell.catalog.spaces.is_empty()) || app.docs[0].input.mark.is_some() { return false }
+    if !tool_visible(app.shell, 3) || (app.shell.field != .Search && app.shell.field != .Idle) { return false }
+    let term = app.shell.find.options.term.clone()
+    app.shell.find.options.occurrence = ""
+    begin_find(mut app, term)
+    app.shell.find.lost = true
+    if app.shell.find.pending { app.shell.find.notice = "권한 변경으로 선택을 해제했습니다." }
+    true
+}
+
+// A failed open must never let Return commit whichever result moves into its place.
+priv fn fail_find_open(mut app: Editor, message: str) needs { Store } {
+    if app.shell.field != .Idle && app.shell.field != .Search { return }
+    if !tool_visible(app.shell, 3) || app.shell.find.options.term.is_empty() { return }
+    if app.shell.field == .Idle {
+        if !show_field(mut app.shell, .Search, 0) { return }
+        app.docs[0].input = field_input(app.shell.query)
+    }
+    if app.docs[0].input.mark.is_some() { return }
+    app.shell.find.options.occurrence = ""
+    search_catalog(mut app)
+    app.shell.find.lost = true
+    app.shell.find.notice = message.clone()
 }
 
 priv fn poll_find(mut app: Editor) -> bool needs { Store } {
@@ -73,19 +106,20 @@ priv fn poll_find(mut app: Editor) -> bool needs { Store } {
         app.shell.find.identities.clear()
         app.shell.find.ticket = 0
         app.shell.find.notice = move data
+        app.shell.find.lost = true
+        app.shell.find.commit = false
         return true
     }
     let .Ok(page) = try std.json.decode<SearchPage>(data) else { return false }
     app.shell.find.pending = page.pending
-    // Keep title rows and replace the provisional local prefix. The service
-    // preserves hit indexes while adding authorized online workspaces.
+    // Keep current-document title rows and replace the provisional local prefix.
     let count = app.shell.find.identities.len()
     if count > 0 {
         assert count <= app.shell.find.rows.len()
         let titles = app.shell.find.rows.len() - count
         app.shell.find.rows.truncate(titles)
     }
-    app.shell.find.notice = move page.notice
+    if !app.shell.find.lost || !page.notice.is_empty() { app.shell.find.notice = move page.notice }
     app.shell.find.invalid = page.invalid
     app.shell.find.identities = move page.identities
     for row in move page.rows { app.shell.find.rows.push(move row) }
@@ -97,13 +131,17 @@ priv fn poll_find(mut app: Editor) -> bool needs { Store } {
         app.shell.find.commit = false
         return true
     }
-    let advance = app.shell.find.advance_after_load && !app.shell.find.options.occurrence.is_empty()
-    app.shell.find.advance_after_load = false
     if !restore_find_position(mut app.shell) { return true }
-    if advance && app.shell.cursor + 1 < app.shell.find.rows.len() { app.shell.cursor += 1 }
-    if page.more && app.shell.find.options.limit < 10000 {
+    if app.shell.find.previous_page {
+        if page.pending { return true }
+        app.shell.find.previous_page = false
+        app.shell.cursor = app.shell.find.rows.len() - 1
+    }
+    app.shell.find.next = move page.next
+    if !page.pending && page.more && !app.shell.find.next.is_empty() {
         app.shell.find.rows.push(PanelRow { title: "결과 더 보기", op: .MoreResults, a: .MoreResults })
     }
+    if app.shell.find.lost { app.shell.find.commit = false; return true }
     if app.shell.field == .Search && !app.shell.find.rows.is_empty() && !app.shell.find.commit &&
        app.shell.find.peek.is_none() && app.shell.find.fetching.is_none() {
         let _ = preview_choice(mut app)
@@ -174,19 +212,16 @@ priv fn find_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
             .SearchBody => app.shell.find.options.kind = 1
             .SearchComments => app.shell.find.options.kind = 2
             .SearchAttachments => app.shell.find.options.kind = 3
-            .AllMatches => {
-                if (flags & 1) != 0 { return false }
-                app.shell.find.options.allHits = !app.shell.find.options.allHits
-            }
             .ToggleScope => app.shell.find.options.flags = flags ^ 1
             .MatchCase => app.shell.find.options.flags = flags ^ 2
             .WholeWord => app.shell.find.options.flags = flags ^ 4
             .Regex => app.shell.find.options.flags = flags ^ 8
             _ => return false
         }
-        app.shell.find.options.limit = 500
+        reset_find_pages(mut app.shell.find)
         app.shell.find.options.occurrence = ""
     } else if op == .RecallSearch {
+        reset_find_pages(mut app.shell.find)
         let index = arg_value(a)
         if b == .PinnedSearch && index < app.shell.find.pins.len() {
             app.shell.find.options = app.shell.find.pins[index].clone()
@@ -196,10 +231,13 @@ priv fn find_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         app.shell.query = app.shell.find.options.term.clone()
         app.docs[0].input = field_input(app.shell.query)
     } else if op == .MoreResults {
-        if app.shell.find.pending || app.shell.find.options.limit >= 10000 { return false }
-        let _ = continue_find_page(mut app.shell)
-        app.shell.find.options.limit = std.num.min(10000u64, app.shell.find.options.limit * 2)
+        if app.shell.find.pending || app.shell.find.next.is_empty() { return false }
+        app.shell.find.options.occurrence = ""
+        let after = std.mem.take(mut app.shell.find.options.after)
+        app.shell.find.options.pages.push(move after)
+        app.shell.find.options.after = std.mem.take(mut app.shell.find.next)
     } else if is_find_recovery_op(op) {
+        reset_find_pages(mut app.shell.find)
         app.shell.find.options.occurrence = ""
         recover_find(mut app.shell, op)
         if op == .ClearSearch { app.docs[0].input = field_input("") }
@@ -221,7 +259,7 @@ priv fn select_find_hit(mut s: Input, id: u64, start: u64, length: u64) {
 // Apply the destination tab's own folds before revealing the occurrence.
 // Restoring those settings after the jump would overwrite the search caret.
 priv fn commit_find_tab(mut app: Editor, id: u64) -> bool {
-    let existing = local_tab(app.shell, id)
+    let existing = permanent_find_tab(app.shell, id)
     if existing != 0 {
         if !select_tab(mut app.shell, existing) { return false }
     } else if !shell_command(mut app.shell, .OpenDocument, value_arg(id), .None) { return false }
