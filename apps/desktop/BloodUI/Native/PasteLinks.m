@@ -220,13 +220,23 @@ NSString *HGPreparePasteLinks(NSString *source, BOOL explicitMarkdown, BOOL *con
         BOOL image = match.image;
         if (!image && !escaped && HGPasteWebLink(target)) return;
         NSURL *file = image ? nil : HGPasteFileURL(target);
-        if (!escaped && file) return;
         [result appendString:[source substringWithRange:NSMakeRange(cursor, match.range.location - cursor)]];
         NSString *token = [source substringWithRange:match.range];
-        if (file && !explicitMarkdown) {
-            *confirm = YES;
-            NSRange slash = NSMakeRange(NSMaxRange(match.label) + 1 - match.range.location, 1);
-            [result appendString:[token stringByReplacingCharactersInRange:slash withString:@""]];
+        if (file && (!escaped || !explicitMarkdown)) {
+            // Foundation may escape an existing %20 again when the destination also contains Unicode.
+            NSString *raw = [source substringWithRange:match.rawTarget];
+            NSCharacterSet *ascii = [NSCharacterSet characterSetWithRange:NSMakeRange(0, 128)];
+            NSString *encoded = [raw stringByAddingPercentEncodingWithAllowedCharacters:ascii];
+            // The visible-token guard must still recognize a percent-encoded home directory.
+            if ([raw hasPrefix:@"/"] && encoded) encoded = [@"file://" stringByAppendingString:encoded];
+            NSRange range = NSMakeRange(match.rawTarget.location - match.range.location, match.rawTarget.length);
+            token = [token stringByReplacingCharactersInRange:range withString:encoded ?: raw];
+            if (escaped) {
+                *confirm = YES;
+                NSRange slash = NSMakeRange(NSMaxRange(match.label) + 1 - match.range.location, 1);
+                token = [token stringByReplacingCharactersInRange:slash withString:@""];
+            }
+            [result appendString:token];
         } else {
             [literals addObject:token];
             [result appendString:@"\ue000"];

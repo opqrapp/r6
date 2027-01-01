@@ -4,6 +4,7 @@
 typedef struct {
     NSRange range;
     NSRange label;
+    NSRange rawTarget;
     BOOL escaped;
     BOOL image;
 } HGPasteLink;

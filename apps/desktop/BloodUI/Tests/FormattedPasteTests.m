@@ -238,13 +238,13 @@ static void testPasteLinks(void) {
     HGExternalPaste *combined = readItem(example, NSPasteboardTypeString, nil);
     assert([combined.rendered isEqual:@"웹 문서 · 개발 앱 열기 · [설명](../guide)"]);
     assert(combined.localLinks.count == 1 && !combined.needsConfirmation);
-    NSString *mixed = @"🌱 [웹](https://example.org) [**앱**](file:///tmp/a%2520b) [기타](mailto:a@b.org)";
+    NSString *mixed = @"🌱 [웹](https://example.org) [**앱**](file:///tmp/앱%20a%2520b) [기타](mailto:a@b.org)";
     HGFormattedPaste *paste = HGMarkdownPaste(mixed, NO);
     assert([paste.plainText isEqual:@"🌱 웹 앱 [기타](mailto:a@b.org)"]);
     NSArray *runs = document(paste)[@"formatting"][@"1"];
     assert(runs.count == 2 && [runs[0][@"style"][@"href"] isEqual:@"https://example.org"]);
     assert([runs[1][@"style"][@"marks"] isEqual:@(HGStyleBold)]);
-    assert([paste.localLinks[runs[1][@"style"][@"href"]].path isEqual:@"/tmp/a%20b"]);
+    assert([paste.localLinks[runs[1][@"style"][@"href"]].path.precomposedStringWithCanonicalMapping isEqual:@"/tmp/앱 a%20b"]);
     paste = HGMarkdownPaste(@"![그림](file:///foo) [문서](file:///tmp/a) [설명](../guide \"설명\")", NO);
     assert([paste.plainText isEqual:@"![그림](file:///foo) 문서 [설명](../guide \"설명\")"] && paste.localLinks.count == 1);
     for (NSString *bad in @[@"file://host/tmp/x", @"/Users/admin", @"file:///tmp/%ZZ", @"file:///tmp/%00",

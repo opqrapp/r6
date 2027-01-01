@@ -36,7 +36,7 @@ static NSUInteger spaces(NSString *s, NSUInteger i, NSUInteger end) {
 }
 
 // A failed destination must not scan an unbounded suffix for every label.
-static NSUInteger destination(NSString *s, NSUInteger start, NSString **target) {
+static NSUInteger destination(NSString *s, NSUInteger start, NSRange *rawTarget, NSString **target) {
     NSUInteger end = MIN(start + 16384, s.length);
     NSUInteger i = spaces(s, start, end);
     BOOL angle = i < end && [s characterAtIndex:i] == '<';
@@ -58,7 +58,8 @@ static NSUInteger destination(NSString *s, NSUInteger start, NSString **target) 
         }
     }
     if (i == first || i >= end || depth) return 0;
-    NSString *raw = [s substringWithRange:NSMakeRange(first, i - first)];
+    *rawTarget = NSMakeRange(first, i - first);
+    NSString *raw = [s substringWithRange:*rawTarget];
     if (angle) i++;
     NSUInteger after = spaces(s, i, end);
     if (after >= end) return 0;
@@ -98,11 +99,13 @@ void HGScanPasteLinks(NSString *source, void (^visit)(HGPasteLink token, NSStrin
         NSUInteger paren = i + 1 + escaped;
         if (paren >= source.length || [source characterAtIndex:paren] != '(') continue;
         NSString *target = nil;
-        NSUInteger end = destination(source, paren + 1, &target);
+        NSRange rawTarget;
+        NSUInteger end = destination(source, paren + 1, &rawTarget, &target);
         if (!end) continue;
         BOOL image = open && [source characterAtIndex:open - 1] == '!';
         NSUInteger start = open - image;
-        visit((HGPasteLink){NSMakeRange(start, end - start), NSMakeRange(open + 1, i - open - 1), escaped, image}, target);
+        visit((HGPasteLink){NSMakeRange(start, end - start), NSMakeRange(open + 1, i - open - 1),
+                            rawTarget, escaped, image}, target);
         depth = 0;
         i = end - 1;
     }

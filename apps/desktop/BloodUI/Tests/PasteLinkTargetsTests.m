@@ -40,6 +40,28 @@ static void testOverlappingTargets(void) {
     }
 }
 
+static void testMixedTargetEncoding(void) {
+    NSString *source = @"[문서]( file:///tmp/앱%20a%2520b\\(1\\) '제목' )";
+    BOOL confirm = NO;
+    NSString *prepared = HGPreparePasteLinks(source, NO, &confirm, [NSMutableArray array]);
+    assert(!confirm && [prepared isEqual:@"[문서]( file:///tmp/%EC%95%B1%20a%2520b\\(1\\) '제목' )"]);
+}
+
+static void testEncodedHomeWithMalformedTitle(void) {
+    NSString *home = [NSHomeDirectory() stringByAddingPercentEncodingWithAllowedCharacters:
+        [NSCharacterSet characterSetWithCharactersInString:@"/"]];
+    NSDictionary *names = @{@"개발%20앱": @"개발 앱", @"part%2520name": @"part%20name"};
+    for (NSString *name in names) {
+        NSString *text = [NSString stringWithFormat:@"[웹](https://example.org/) [바뀐 이름](%@/%@ (제(목))", home, name];
+        HGExternalPaste *paste = readTarget([text dataUsingEncoding:NSUTF8StringEncoding], NSPasteboardTypeString, nil);
+        assert([paste.rendered isEqual:@"웹 바뀐 이름"] && paste.localLinks.count == 1);
+        NSString *expected = [NSHomeDirectory() stringByAppendingPathComponent:names[name]];
+        NSString *actual = paste.localLinks.allValues.firstObject.path;
+        assert([actual.precomposedStringWithCanonicalMapping isEqual:expected.precomposedStringWithCanonicalMapping]);
+        assert(paste.clip && ![paste.clip containsString:home] && ![paste.clip containsString:NSHomeDirectory()]);
+    }
+}
+
 static void testAngleTargets(void) {
     NSString *path = [NSHomeDirectory() stringByAppendingString:@"/개발 앱/dotbeam Dev.app"];
     NSString *angle = [NSString stringWithFormat:@"<%@>", path];
@@ -291,5 +313,7 @@ void testPasteLinkTargets(void) {
     testPlainPasteGuard();
     testBalancedTargets();
     testOverlappingTargets();
+    testMixedTargetEncoding();
+    testEncodedHomeWithMalformedTitle();
     testAngleTargets();
 }
