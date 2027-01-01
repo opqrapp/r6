@@ -33,11 +33,15 @@ priv fn can_create_entry(s: Shell, op: CommandOp, parent: u64) -> bool {
 }
 
 priv fn name_action(mut f: ShellFrame, r: Box, save: bool, enabled: bool) {
+    let button: deskui.PanelButton<PanelCommand> = if save {
+        .{ command: .{ op: .Submit }, label: "이름 확인", icon: "checkmark", enabled }
+    } else {
+        .{ command: .{ op: .Dismiss }, label: "취소", icon: "xmark", enabled }
+    }
     let color = if !enabled { MUTED } else if save { ACCENT } else { SECONDARY }
     if enabled { selection_surface(mut f, r, false) }
-    symbol(mut f, r, if save { "checkmark" } else { "xmark" }, 13.0, color)
-    let hit = Hit { rect: r, op: if save { .Submit } else { .Dismiss } }
-    part(mut f, hit, if save { "이름 확인" } else { "취소" }, BUTTON, false, enabled, .IconOnly)
+    symbol(mut f, r, button.icon, 13.0, color)
+    part(mut f, panel_hit(r, button.command), button.label, BUTTON, false, button.enabled, .IconOnly)
 }
 
 priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {

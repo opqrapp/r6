@@ -1,0 +1,58 @@
+namespace outline
+
+priv fn start_publication_field(mut s: Shell, op: CommandOp, a: CommandArg) -> bool {
+    publication_update(mut s, .Begin { op, key: a }) == .Finish(true)
+}
+
+priv fn publication_field_text(op: CommandOp, input: str) -> str {
+    if op == .PublicationPeriod || op == .RemovePassword { return std.text.trim(input) }
+    input.clone()
+}
+
+priv enum PublicationMsg {
+    Begin { op: CommandOp, key: CommandArg }
+    Submit { text: str, composing: bool }
+}
+
+@derive(Copy, Eq)
+priv enum PublicationEffect {
+    Finish(bool)
+    Send { op: CommandOp, target: u64 }
+}
+
+priv fn publication_update(mut s: Shell, msg: PublicationMsg) -> PublicationEffect {
+    match msg {
+        .Begin { op, key } => {
+            if !publication_input(op) || !publication_action_valid(s, op, key) { return .Finish(false) }
+            for row in s.rows {
+                if row.op != op || row.a != key { continue }
+                let detail = row.detail.clone()
+                start_prompt(mut s, op, arg_value(key), detail, "")
+                return .Finish(true)
+            }
+            .Finish(false)
+        }
+        .Submit { text, composing } => {
+            let op = s.field
+            let target = s.target
+            if composing || !publication_input(op) || !publication_action_valid(s, op, value_arg(target)) {
+                return .Finish(false)
+            }
+            let .Some(view) = s.web_panel else { return .Finish(false) }
+            let error = match op {
+                .PublicationPeriod => if text.is_empty() { "기간을 입력하세요." } else { "" }
+                .RemovePassword => if text != "해제" { "‘해제’를 입력하세요." } else { "" }
+                _ => if text != view.context.name { "문서 이름을 확인하세요." } else { "" }
+            }
+            if !error.is_empty() { s.name_error = error; return .Finish(false) }
+            .Send { op, target }
+        }
+    }
+}
+
+priv fn submit_publication(mut app: Editor, text: str) -> bool needs { Store } {
+    let composing = app.docs[0].input.mark.is_some()
+    let msg = PublicationMsg.Submit { text: text.clone(), composing }
+    let .Send { op, target } = publication_update(mut app.shell, msg) else { return false }
+    panel_action(mut app, op, target, text)
+}

@@ -1,0 +1,46 @@
+namespace outline
+
+@derive(Copy)
+priv enum EntryNameMsg { Submit, Saved(bool) }
+
+@derive(Copy)
+priv enum EntryNameEffect {
+    Finish(bool)
+    Change { op: StoreOp, target: u64, parent: u64 }
+}
+
+priv fn entry_name_update(mut s: Shell, msg: EntryNameMsg, text: str) -> EntryNameEffect {
+    if msg is .Saved(ok) {
+        if ok { dismiss_field(mut s) }
+        else { s.name_error = std.mem.take(mut s.message) }
+        return .Finish(ok)
+    }
+    let target = s.target
+    let op = s.field
+    if !editing_name(s) { return .Finish(false) }
+    if text.is_empty() { s.name_error = "이름을 입력하세요."; return .Finish(false) }
+    if (op == .NewDocument || op == .NewCollection) && !can_create_entry(s, op, target) {
+        s.name_error = "생성 위치와 권한을 확인하세요."
+        return .Finish(false)
+    }
+    if s.rename.is_some() && !valid_document_rename(s) {
+        s.name_error = "문서나 권한이 바뀌었습니다. 다시 열어 주세요."
+        return .Finish(false)
+    }
+    let action: StoreOp = match op {
+        .NewDocument => .CreateDocument
+        .NewCollection => .CreateCollection
+        _ => .RenameEntry
+    }
+    .Change { op: action, target, parent: if op == .Rename { 0 } else { target } }
+}
+
+priv fn submit_entry_name(mut app: Editor, text: str) -> bool needs { Store } {
+    if app.docs[0].input.mark.is_some() { return false }
+    deskui.dispatch_panel(mut app, EntryNameMsg.Submit,
+        |mut host, move msg| entry_name_update(mut host.shell, msg, text),
+        |mut host, move effect| match effect {
+            .Finish(ok) => .Finish(ok)
+            .Change { op, target, parent } => .Next(.Saved(catalog_change(mut host, op, target, parent, text)))
+        })
+}

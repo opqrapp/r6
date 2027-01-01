@@ -155,36 +155,6 @@ priv fn publication_action_valid(s: Shell, op: CommandOp, a: CommandArg) -> bool
     false
 }
 
-priv fn start_publication_field(mut s: Shell, op: CommandOp, a: CommandArg) -> bool {
-    if !publication_action_valid(s, op, a) { return false }
-    for row in s.rows {
-        if row.op != op || row.a != a { continue }
-        let detail = row.detail.clone()
-        start_prompt(mut s, op, arg_value(a), detail, "")
-        return true
-    }
-    false
-}
-
-priv fn publication_field_text(op: CommandOp, input: str) -> str {
-    if op == .PublicationPeriod || op == .RemovePassword { return std.text.trim(input) }
-    input.clone()
-}
-
-priv fn valid_publication_input(mut app: Editor, text: str) -> bool {
-    let op = app.shell.field
-    let key = app.shell.target
-    if app.docs[0].input.mark.is_some() || !publication_action_valid(app.shell, op, value_arg(key)) { return false }
-    let .Some(view) = app.shell.web_panel else { return false }
-    let error = match op {
-        .PublicationPeriod => if text.is_empty() { "기간을 입력하세요." } else { "" }
-        .RemovePassword => if text != "해제" { "‘해제’를 입력하세요." } else { "" }
-        _ => if text != view.context.name { "문서 이름을 확인하세요." } else { "" }
-    }
-    if !error.is_empty() { app.shell.name_error = error; return false }
-    true
-}
-
 priv fn publication_can_send(app: Editor, owner: PublicationOwner) -> bool {
     if owner.detached || owner.window != app.window || !publication_selected(app.shell, owner.selection) { return false }
     if !owner.content { return true }

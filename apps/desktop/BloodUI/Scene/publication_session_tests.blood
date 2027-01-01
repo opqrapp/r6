@@ -1,5 +1,11 @@
 namespace outline
 
+priv fn valid_publication_input(mut app: Editor, text: str) -> bool {
+    let composing = app.docs[0].input.mark.is_some()
+    let msg = PublicationMsg.Submit { text: text.clone(), composing }
+    publication_update(mut app.shell, msg) == .Send { op: app.shell.field, target: app.shell.target }
+}
+
 priv fn publication_editor() -> Editor needs { GlyphMeasure } {
     let app = undo_editor(["토요일 오후 2시"], 0)
     app.docs[1].input.saved.selection = Selection { span: Span { start: 4, len: 5 }, anchor: 4 }

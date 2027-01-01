@@ -34,8 +34,10 @@ priv fn publication_row(mut f: ShellFrame, s: Shell, row: PanelRow, rect: Box) -
     let stop = row.op == .Unpublish
     let card = if f.style == .Figma { control_plate(f.style, Box { x: rect.x + 8.0, w: rect.w - 16.0, ..rect }) }
                else { inset_box(rect, PANEL_INSET) }
-    paint_button(mut f, card, row.title, if stop { .Danger } else if f.style == .Figma { .Primary } else { .Secondary }, !stop, true)
-    part(mut f, Hit { rect: card, op: row.op, a: row.a }, row.title, BUTTON, false, true)
+    draw_action_button(mut f, card, .{
+        command: .{ op: row.op, a: row.a }, title: row.title.clone(), selected: !stop,
+        kind: if stop { .Danger } else if f.style == .Figma { .Primary } else { .Secondary }
+    })
     true
 }
 
@@ -49,34 +51,48 @@ priv fn publication_confirm_label(op: CommandOp) -> str {
     }
 }
 
-priv fn publication_form(mut f: ShellFrame, s: Shell, rect: Box) {
-    let .Some(view) = s.web_panel else { return }
-    let x = rect.x + 12.0
-    let y = rect.y + 4.0
-    let w = rect.w - 24.0
+priv struct PublicationForm {
+    lines: Vec<str>
+    message: str
+    ink: u64
+    confirm: ActionButton
+}
+
+priv fn publication_form_view(s: Shell) -> PublicationForm {
     let op = s.field
-    let label = publication_confirm_label(op)
-    caption(mut f, area(x, y, w, 18.0), publication_location(view), 11.0, BROWSE_NOTE, false, false)
-    caption(mut f, area(x, y + 19.0, w, 23.0), view.context.name, if f.style == .Figma { 13.0 } else { 14.0 }, BROWSE_INK, true, false)
-    y += 42.0
     let lines: Vec<str> = match op {
         .PublicationPeriod => ["1시간, 하루, 7일, 무기한", "또는 yyyy-MM-dd HH:mm"]
         .RemovePassword => ["링크로 누구나 열람합니다.", "‘해제’를 입력하세요."]
         .Unpublish => ["기존 주소에서 문서와 첨부를", "더는 볼 수 없습니다."]
         _ => s.prompt.split(" · ")
     }
-    for line in lines {
-        caption(mut f, area(x, y, w, 16.0), line, navigation_size(f.style, 12.0), BROWSE_INK, false, false)
-        y += 16.0
-    }
     let hint = if op == .PublicationPeriod { "게시 기간 입력" }
                else if op == .RemovePassword { "암호 해제 확인" } else { "문서 이름을 입력하세요." }
     let message = if s.name_error.is_empty() { hint } else { s.name_error.clone() }
     let ink = if s.name_error.is_empty() { BROWSE_NOTE } else { BROWSE_ERROR }
+    PublicationForm {
+        lines, message, ink,
+        confirm: .{ command: .{ op: .Submit }, title: publication_confirm_label(op), kind: .Primary, selected: true }
+    }
+}
+
+priv fn publication_form(mut f: ShellFrame, s: Shell, rect: Box) {
+    let .Some(view) = s.web_panel else { return }
+    let x = rect.x + 12.0
+    let y = rect.y + 4.0
+    let w = rect.w - 24.0
+    let form = publication_form_view(s)
+    caption(mut f, area(x, y, w, 18.0), publication_location(view), 11.0, BROWSE_NOTE, false, false)
+    caption(mut f, area(x, y + 19.0, w, 23.0), view.context.name, if f.style == .Figma { 13.0 } else { 14.0 }, BROWSE_INK, true, false)
+    y += 42.0
+    for line in form.lines {
+        caption(mut f, area(x, y, w, 16.0), line, navigation_size(f.style, 12.0), BROWSE_INK, false, false)
+        y += 16.0
+    }
     let buttons = rect.y + rect.h - 38.0
-    caption(mut f, area(x, buttons - 62.0, w, 20.0), message, navigation_size(f.style, 12.0), ink, false, false)
+    caption(mut f, area(x, buttons - 62.0, w, 20.0), form.message, navigation_size(f.style, 12.0), form.ink, false, false)
     field_box(mut f, area(x, buttons - 42.0, w, 36.0))
     let right = x + w
     tool(mut f, control_plate(f.style, area(right - 146.0, buttons, 58.0, 30.0)), "취소", .Dismiss, .None, false)
-    tool(mut f, control_plate(f.style, area(right - 80.0, buttons, 80.0, 30.0)), label, .Submit, .None, true)
+    draw_action_button(mut f, control_plate(f.style, area(right - 80.0, buttons, 80.0, 30.0)), form.confirm)
 }

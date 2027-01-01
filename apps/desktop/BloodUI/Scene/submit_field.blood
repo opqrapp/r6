@@ -8,7 +8,7 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     }
     if publication_input(op) {
         let text = publication_field_text(op, app.docs[0].input.base.text)
-        return valid_publication_input(mut app, text) && panel_action(mut app, op, target, text)
+        return submit_publication(mut app, text)
     }
     let text = std.text.trim(app.docs[0].input.base.text)
     if op == .FilterShortcuts {
@@ -32,29 +32,7 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
         if op == .Palette || !is_find_result_op(hit.op) { dismiss_field(mut app.shell) }
         return run_command(mut app, hit.op, hit.a, hit.b, "")
     }
-    if editing_name(app.shell) {
-        if text.is_empty() { app.shell.name_error = "이름을 입력하세요."; return false }
-        if (op == .NewDocument || op == .NewCollection) && !can_create_entry(app.shell, op, target) {
-            app.shell.name_error = "생성 위치와 권한을 확인하세요."
-            return false
-        }
-        if app.shell.rename.is_some() && !valid_document_rename(app.shell) {
-            app.shell.name_error = "문서나 권한이 바뀌었습니다. 다시 열어 주세요."
-            return false
-        }
-        let action: StoreOp = match op {
-            .NewDocument => .CreateDocument
-            .NewCollection => .CreateCollection
-            _ => .RenameEntry
-        }
-        let ok = catalog_change(mut app, action, target, if op == .Rename { 0 } else { target }, text)
-        if ok { dismiss_field(mut app.shell) }
-        else {
-            app.shell.name_error = app.shell.message.clone()
-            app.shell.message = ""
-        }
-        return ok
-    }
+    if editing_name(app.shell) { return submit_entry_name(mut app, text) }
     let ok = false
     if op == .SwitchServer {
         if text != "전환" || app.panel_pending || !save_all(mut app) { return false }

@@ -113,17 +113,45 @@ priv fn suspend_attachment(mut s: Shell) {
     s.attachment_drafts.push(move form)
 }
 
-priv fn submit_attachment_form(mut app: Editor) -> bool needs { Store } {
-    let .Some(form) = app.shell.attachment_form else { return false }
-    if app.attachment != .Some(form.target) || app.docs[0].input.mark.is_some() { return false }
+priv enum AttachmentSubmit {
+    Ignore
+    MissingName
+    Commit(AttachmentFields)
+}
+
+priv fn attachment_submission(s: Shell, target: Option<AttachmentTarget>, marked: bool, value: str) -> AttachmentSubmit {
+    let .Some(form) = s.attachment_form else { return .Ignore }
+    if target != .Some(form.target) || marked { return .Ignore }
     let fields = form.fields.clone()
-    record_field(mut fields, app.shell.field, app.docs[0].input.base.text)
-    if fields.name.trim().is_empty() {
-        app.shell.message = "표시 이름을 입력하세요."
-        let _ = focus_attachment_field(mut app, .ImageDescription)
-        return false
+    record_field(mut fields, s.field, value)
+    if fields.name.trim().is_empty() { .MissingName } else { .Commit(move fields) }
+}
+
+priv fn submit_attachment_form(mut app: Editor) -> bool needs { Store } {
+    let effect = attachment_submission(app.shell, app.attachment, app.docs[0].input.mark.is_some(), app.docs[0].input.base.text)
+    match effect {
+        .Ignore => false
+        .MissingName => {
+            app.shell.message = "표시 이름을 입력하세요."
+            let _ = focus_attachment_field(mut app, .ImageDescription)
+            false
+        }
+        .Commit(fields) => commit_attachment(mut app, .ImageField, std.json.encode(fields))
     }
-    commit_attachment(mut app, .ImageField, std.json.encode(fields))
+}
+
+priv struct AttachmentField {
+    op: CommandOp
+    label: str
+    hint: str = ""
+}
+
+priv fn attachment_fields() -> Vec<AttachmentField> {
+    [
+        .{ op: .ImageDescription, label: "표시 이름" },
+        .{ op: .ImageWidth, label: "너비", hint: "자동 · 48~480pt" },
+        .{ op: .ImageCaption, label: "설명" }
+    ]
 }
 
 priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
@@ -148,16 +176,16 @@ priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
     let panel = area(x, y, w, h)
     popover_surface(mut f, panel, 10.0)
     f.hits.push(Hit { rect: Box { y: panel.y + f.lift, ..panel }, op: .ImageField, a: .Field(s.field) })
-    let ops: Vec<CommandOp> = [.ImageDescription, .ImageWidth, .ImageCaption]
-    let labels: Vec<str> = ["표시 이름", "너비", "설명"]
-    for i in 0..3 {
-        let op = ops[i]
+    let fields = attachment_fields()
+    for i in 0..fields.len() {
+        let field: view AttachmentField = fields[i]
+        let op = field.op
         let row = y + 8.0 + 27.0 * i.to_f64()
-        caption(mut f, area(x + 10.0, row + 3.0, 54.0, 19.0), labels[i], navigation_size(f.style, 12.0), INK, false, false)
+        caption(mut f, area(x + 10.0, row + 3.0, 54.0, 19.0), field.label, navigation_size(f.style, 12.0), INK, false, false)
         let box = area(x + 68.0, row, w - 76.0, 24.0)
         let active = s.field == op
         let value = if active { "" } else { field_value(form.fields, op) }
-        let hint = if op == .ImageWidth { "자동 · 48~480pt" } else { labels[i].clone() }
+        let hint = if field.hint.is_empty() { field.label.clone() } else { field.hint.clone() }
         input_surface(mut f, if f.style == .Figma { box } else { inset_box(box, -1.0) }, active)
         if active { f.field = .Some(box) }
         if !active || s.query.is_empty() {
@@ -165,7 +193,7 @@ priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
             let ink = if value.is_empty() { MUTED } else { INK }
             caption(mut f, area(box.x + 6.0, row, box.w - 12.0, box.h), text, navigation_size(f.style), ink, false, false)
         }
-        part(mut f, Hit { rect: box, op: .ImageField, a: .Field(op) }, labels[i], BUTTON, active, true)
+        part(mut f, Hit { rect: box, op: .ImageField, a: .Field(op) }, field.label, BUTTON, active, true)
     }
     let status = if s.message.is_empty() { "이 위치에만 적용" } else { s.message.clone() }
     let red = BROWSE_ERROR
