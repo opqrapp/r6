@@ -116,9 +116,9 @@ priv fn search_width(text: str, size: f64, face: u64) -> f64 needs { GlyphMeasur
 
 priv fn measure_find_row(mut row: PanelRow, panel: f64, style: deskui.ThemeStyle) needs { GlyphMeasure } {
     let available = panel - 2.0 * PANEL_TEXT_X - find_indent(row)
-    row.excerpt.heading_width = search_width(row.excerpt.heading, PANEL_TITLE_SIZE, caption_weight(style, true))
     let face = caption_weight(style, false)
     let size = navigation_size(style, PANEL_BODY_SIZE)
+    row.excerpt.heading_width = search_width(row.excerpt.heading, size, caption_weight(style, true))
     let (skip, passage) = find_prefix(row, available, size, face)
     let text = find_passage(passage, available, size, face)
     let spans: view Vec<u64> = row.excerpt.matches

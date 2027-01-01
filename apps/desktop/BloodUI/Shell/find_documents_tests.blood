@@ -45,6 +45,45 @@ test "global search groups occurrences by document and keeps each accessible sou
     assert s.query == "산책"
 }
 
+test "document headings use the result size and one document icon regardless of match kind" {
+    let panel = area(10.0, 40.0, 170.0, 120.0)
+    provide { GlyphMeasure } {
+        for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+            let size = navigation_size(style, PANEL_BODY_SIZE)
+            for (icon, kind) in [("", 1u64), ("lock", 2u64), ("person.2", 1u64), ("paperclip", 3u64)] {
+                let s = shell_fixture()
+                let excerpt = FindExcerpt { slot: 1, heading: "예산 회의 기록", icon: icon.clone(), kind }
+                let row = PanelRow { title: "검토", detail: "팀 › 회의", excerpt, op: .FindResult }
+                measure_find_row(mut row, panel.w, style)
+                assert row.excerpt.heading_width == search_width("예산 회의 기록", size, caption_weight(style, true))
+                s.find.rows = [row.clone(), row]
+                let f = ShellFrame { style }
+                find_rows(mut f, s, panel)
+                let icons = Vec.new<str>()
+                let title = area(0.0, 0.0, 0.0, 0.0)
+                let path = area(0.0, 0.0, 0.0, 0.0)
+                let body = area(0.0, 0.0, 0.0, 0.0)
+                for d in f.draws {
+                    if !d.symbol.is_empty() {
+                        icons.push(d.symbol.clone())
+                        assert d.rect.x + d.rect.w <= panel.x + PANEL_INSET + PANEL_ICON_WIDTH
+                    }
+                    if d.text == "예산 회의 기록" {
+                        assert d.size == size && d.face == caption_weight(style, true)
+                        title = d.rect
+                    }
+                    if d.text == "팀 / 회의" { path = d.rect }
+                    if d.text == "검토" { assert d.size == size; body = d.rect }
+                }
+                assert icons == [if icon.is_empty() { "doc.text" } else { icon.clone() }]
+                assert title.x == panel.x + PANEL_INSET + PANEL_ICON_WIDTH && title.x <= body.x
+                assert title.w > 0.0 && title.x + title.w < path.x
+                assert path.w > 0.0 && path.x + path.w <= panel.x + panel.w - PANEL_TEXT_X
+            }
+        }
+    }
+}
+
 test "blank searches offer history without listing it in either scope" {
     for flags in [0u64, 1u64] {
         let s = shell_fixture()
