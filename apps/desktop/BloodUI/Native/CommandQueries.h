@@ -86,6 +86,8 @@ typedef NS_ENUM(uint64_t, HGTextKey) {
     HGTextRichRows = 7,
     HGTextPlainRows = 8,
     HGTextPasteTarget = 9,
+    HGTextMarkdownSelection = 10,
+    HGTextMarkdownRows = 11,
     HGTextPointerHelp = 70,
     HGTextControls = 71,
     HGTextWorkspace = 85,

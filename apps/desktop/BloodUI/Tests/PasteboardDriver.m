@@ -225,6 +225,7 @@ static void testLocalLinkActions(uint64_t app) {
     assert(sendPasteAction(app, HGRedo, @"") && sendPasteAction(app, HGSelectAll, @""));
     assert([readText(app, HGTextSelection) isEqual:labels]);
     NSString *internal = readText(app, HGTextRichSelection);
+    assert([readText(app, HGTextMarkdownSelection) isEqual:labels]);
     assert([internal containsString:@"dotbeam-local:"] && ![internal containsString:@"Dev.app"]);
     assert(sendPasteAction(app, HGUndo, @"") && sendPasteAction(app, HGUndo, @""));
     assert(!readText(app, HGTextBody).length);
@@ -258,6 +259,29 @@ void test_pasteboard_text(uint64_t app) {
     assert(runs.count == 2 && ([runs[0][@"range"] isEqual:@[@3, @2]]));
     assert([runs[0][@"style"][@"marks"] isEqual:@(HGStyleBold)] && [runs[0][@"style"][@"href"] isEqual:@"https://example.org"]);
     assert([runs[1][@"style"][@"marks"] isEqual:@(HGStyleItalic)]);
+    assert(sendPasteAction(app, HGSelectAll, @"") && sendPasteAction(app, HGCopy, @""));
+    NSString *source = @"## 제목\n- 🌱 [**자료**](https://example.org) *확인*\n1. 순서\n   - `값`";
+    assert([readText(app, HGTextSelection) isEqual:plain]);
+    assert([readText(app, HGTextMarkdownSelection) isEqual:source]);
+    assert([readText(app, HGTextMarkdownRows) isEqual:source]);
+    NSString *rich = readText(app, HGTextRichSelection);
+    NSPasteboardItem *copy = HGCopiedTextItem(plain, rich, source);
+    assert([[copy stringForType:NSPasteboardTypeString] isEqual:source]);
+    assert([[copy stringForType:@"net.daringfireball.markdown"] isEqual:source]);
+    assert(rich.length && [[copy stringForType:HGOutlineType] isEqual:rich]);
+    assert([HGOutlinePlainText(@[copy]) isEqual:plain]);
+    assert(!HGOutlinePlainText(@[copy, item]) && !HGOutlinePlainText(@[item]));
+    assert(!HGHasFormattedText(HGCopiedTextItem(plain, rich, nil).types));
+    NSString *tabbed = readText(app, HGTextPlainRows);
+    assert([tabbed isEqual:@"제목\n\t🌱 자료 확인\n\t순서\n\t\t값"]);
+    NSPasteboardItem *rowCopy = HGCopiedTextItem(tabbed, readText(app, HGTextRichRows), source);
+    NSString *rowText = HGOutlinePlainText(@[rowCopy]);
+    assert([rowText isEqual:tabbed] && !HGGuardPlainPaste(@[rowCopy], rowText));
+    assert(sendPasteAction(app, HGUndo, @"") && !readText(app, HGTextBody).length);
+    assert(sendPasteAction(app, HGPasteRows, rowText));
+    assert([readText(app, HGTextBody) isEqual:plain]);
+    rows = decode(readText(app, HGTextDocumentData))[@"rows"];
+    assert(rows.count == 4 && [rows[3][@"parent"] isEqual:rows[2][@"id"]]);
     assert(sendPasteAction(app, HGUndo, @"") && !readText(app, HGTextBody).length);
 
     assert([item setString:@"제목 🌱 자료 확인 순서 값" forType:NSPasteboardTypeString]);

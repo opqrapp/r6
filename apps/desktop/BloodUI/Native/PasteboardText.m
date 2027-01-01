@@ -8,6 +8,28 @@ static NSArray<NSPasteboardType> *markdownTypes(void) {
     return @[@"net.daringfireball.markdown", @"public.markdown", @"text/markdown"];
 }
 
+NSPasteboardType const HGOutlineType = @"com.opqrapp.pado.rich-text";
+
+static NSPasteboardType const HGOutlinePlainType = @"com.opqrapp.pado.outline-plain";
+
+NSPasteboardItem *HGCopiedTextItem(NSString *text, NSString *rich, NSString *markdown) {
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    if (!text || ![item setString:markdown ?: text forType:NSPasteboardTypeString]) return nil;
+    if (markdown && ![item setString:markdown forType:markdownTypes().firstObject]) return nil;
+    if (rich.length && markdown && ![markdown isEqual:text] && ![item setString:text forType:HGOutlinePlainType]) return nil;
+    if (rich.length && ![item setString:rich forType:HGOutlineType]) return nil;
+    return item;
+}
+
+// Row paste needs tab indentation and code paste needs the original characters.
+NSString *HGOutlinePlainText(NSArray<NSPasteboardItem *> *items) {
+    if (items.count != 1) return nil;
+    NSPasteboardItem *item = items.firstObject;
+    if (![item.types containsObject:HGOutlineType] || [item.types containsObject:NSPasteboardTypeFileURL] ||
+        ![item.types containsObject:markdownTypes().firstObject]) return nil;
+    return [item stringForType:HGOutlinePlainType];
+}
+
 BOOL HGHasFormattedText(NSArray<NSPasteboardType> *types) {
     for (NSPasteboardType type in markdownTypes()) {
         if ([types containsObject:type]) return YES;

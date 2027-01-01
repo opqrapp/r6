@@ -45,7 +45,7 @@ typedef NS_ENUM(uint64_t, HGInspectionResult) {
         result = hg_inspection(self.handle, copied ? InspectCopied : InspectFailed, 0, 0);
     } else if (result == InspectWriteClipboard) {
         NSString *path = [self textForKey:HGTextInspection];
-        BOOL copied = path.length && [self copyText:path rich:nil];
+        BOOL copied = path.length && [self copyText:path rich:nil markdown:nil];
         result = hg_inspection(self.handle, copied ? InspectCopied : InspectFailed, 0, 0);
     }
     self.inspecting = result != InspectOff;

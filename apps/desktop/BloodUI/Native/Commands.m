@@ -2,8 +2,6 @@
 #import "LocalLinks.h"
 #import "PasteboardText.h"
 
-static NSPasteboardType const outlineType = @"com.opqrapp.pado.rich-text";
-
 // A key queued during restore may reach the responder chain after the editor is ready.
 static BOOL documentCommandReady(HGInputView *view) {
     if (view.inspecting) return NO;
@@ -145,10 +143,9 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
     if (![self send:(HGEvent){.op = item.tag, .a = a} text:nil]) NSBeep();
 }
 
-- (BOOL)copyText:(NSString *)text rich:(NSString *)rich {
-    NSPasteboardItem *item = [NSPasteboardItem new];
-    if (![item setString:text forType:NSPasteboardTypeString]) return NO;
-    if (rich.length && ![item setString:rich forType:outlineType]) return NO;
+- (BOOL)copyText:(NSString *)text rich:(NSString *)rich markdown:(NSString *)markdown {
+    NSPasteboardItem *item = HGCopiedTextItem(text, rich, markdown);
+    if (!item) return NO;
     NSPasteboard *board = NSPasteboard.generalPasteboard;
     [board clearContents];
     return [board writeObjects:@[item]];
@@ -160,15 +157,18 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
     if (item.tag == HGPasteRows) {
         NSPasteboard *board = NSPasteboard.generalPasteboard;
         NSInteger change = board.changeCount;
-        NSString *text = [board stringForType:NSPasteboardTypeString];
-        HGExternalPaste *guard = HGGuardPlainPaste(board.pasteboardItems, text);
+        NSArray<NSPasteboardItem *> *items = board.pasteboardItems;
+        NSString *text = HGOutlinePlainText(items) ?: [board stringForType:NSPasteboardTypeString];
+        HGExternalPaste *guard = HGGuardPlainPaste(items, text);
         if (board.changeCount != change) return;
         if (guard) [self pasteLocalLinks:guard plainAction:HGPasteRows];
         else if (text) [self send:(HGEvent){.op = HGPasteRows} text:text];
         return;
     }
     NSString *rich = [self textForKey:HGTextRichRows];
-    if (!rich.length || ![self copyText:[self textForKey:HGTextPlainRows] rich:rich]) { NSBeep(); return; }
+    NSString *markdown = item.tag == HGTextRichRows ? [self textForKey:HGTextMarkdownRows] : nil;
+    NSString *text = [self textForKey:HGTextPlainRows];
+    if (!rich.length || ![self copyText:text rich:rich markdown:markdown]) { NSBeep(); return; }
     if (item.tag == HGDeleteRows) [self send:(HGEvent){.op = HGDeleteRows} text:nil];
 }
 
@@ -220,7 +220,9 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
         if (![self send:(HGEvent){.op = HGCopy} text:nil]) return;
         NSString *selection = [self textForKey:HGTextSelection];
         if (!selection.length && !hg_query(self.handle, HGBranchMode)) return;
-        if (![self copyText:selection rich:[self textForKey:HGTextRichSelection]]) {
+        NSString *markdown = action == HGCopy && hg_query(self.handle, HGField) == HGIdle
+            ? [self textForKey:HGTextMarkdownSelection] : nil;
+        if (![self copyText:selection rich:[self textForKey:HGTextRichSelection] markdown:markdown]) {
             NSBeep();
             return;
         }
@@ -236,7 +238,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
             NSInteger change = board.changeCount;
             NSArray<NSPasteboardItem *> *items = board.pasteboardItems;
             // One outline fragment cannot represent its neighboring items.
-            NSString *rich = items.count == 1 ? [board stringForType:outlineType] : nil;
+            NSString *rich = items.count == 1 ? [board stringForType:HGOutlineType] : nil;
             if (board.changeCount != change) return;
             if (rich.length && [self send:(HGEvent){.op = HGPasteRich} text:rich]) return;
             if (!rich.length && items.count == 1 && hg_query(self.handle, HGWritable)) {
@@ -259,7 +261,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
                 if (![self send:(HGEvent){.op = HGPasteImage} text:nil]) NSBeep();
                 return;
             }
-            if (!text) text = [board stringForType:NSPasteboardTypeString];
+            if (!text) text = HGOutlinePlainText(items) ?: [board stringForType:NSPasteboardTypeString];
             HGExternalPaste *guard = HGGuardPlainPaste(items, text);
             if (board.changeCount != change) return;
             if (guard) {
@@ -267,7 +269,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
                 return;
             }
         } else {
-            text = [board stringForType:NSPasteboardTypeString];
+            text = HGOutlinePlainText(board.pasteboardItems) ?: [board stringForType:NSPasteboardTypeString];
         }
         if (!text.length) return;
     }

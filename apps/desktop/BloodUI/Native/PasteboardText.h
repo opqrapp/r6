@@ -11,6 +11,9 @@
 @property(nonatomic) BOOL blockedLocalPaste;
 @end
 
+extern NSPasteboardType const HGOutlineType;
+NSPasteboardItem *HGCopiedTextItem(NSString *text, NSString *rich, NSString *markdown);
+NSString *HGOutlinePlainText(NSArray<NSPasteboardItem *> *items);
 BOOL HGHasFormattedText(NSArray<NSPasteboardType> *types);
 HGExternalPaste *HGReadExternalPaste(NSPasteboardItem *item);
 NSString *HGExternalClip(NSPasteboardItem *item, NSString **plain);

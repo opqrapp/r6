@@ -70,7 +70,7 @@ static inline BOOL fieldIgnoresRepeatedEnter(HGAction field, BOOL enter, BOOL re
 @interface HGInputView (Commands) <NSMenuItemValidation>
 - (NSString *)textForKey:(HGTextKey)key;
 - (BOOL)prepareWordQuery;
-- (BOOL)copyText:(NSString *)text rich:(NSString *)rich;
+- (BOOL)copyText:(NSString *)text rich:(NSString *)rich markdown:(NSString *)markdown;
 - (BOOL)handleCommand:(SEL)selector;
 - (void)rowClipboard:(NSMenuItem *)item;
 - (void)performEdit:(NSMenuItem *)sender;
