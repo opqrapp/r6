@@ -31,6 +31,7 @@ type Workspace struct {
 	Role              string `json:"role"`
 	DocumentID        string `json:"documentID,omitempty"`
 	DocumentKey       string `json:"documentKey,omitempty"`
+	PendingAccess     bool   `json:"-"`
 	RegisteredBy      string `json:"-"`
 	SourceID          string `json:"-"`
 	RegistrationOrder int64  `json:"-"`
@@ -121,7 +122,8 @@ const accessible = `WITH full_access AS (
      CASE WHEN a.document='' THEN coalesce(d.display_name,w.name) ELSE '' END,
      w.registered_by,coalesce(d.revision,0),coalesce(d.deleted,0),a.role,a.inherited,` + publicEmail + `,
      a.role='owner' AND EXISTS(SELECT 1 FROM legacy_bindings b WHERE b.workspace_id=w.id AND b.user_id=?1),w.rowid,
-     EXISTS(SELECT 1 FROM workspace_access WHERE workspace_id=w.id)
+     EXISTS(SELECT 1 FROM workspace_access WHERE workspace_id=w.id),
+     EXISTS(SELECT 1 FROM pending_access WHERE workspace_id=w.id)
      FROM access a JOIN workspaces w ON w.id=a.source JOIN users u ON u.id=?1
      LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
      WHERE (a.role='owner' OR coalesce(d.deleted,0)=0)
@@ -130,7 +132,8 @@ const accessible = `WITH full_access AS (
 func scanWorkspace(row interface{ Scan(...any) error }) (Workspace, error) {
 	var ws Workspace
 	err := row.Scan(&ws.ID, &ws.SourceID, &ws.DocumentID, &ws.OrganizationID, &ws.Name, &ws.RegisteredBy,
-		&ws.Revision, &ws.Deleted, &ws.Role, &ws.Inherited, &ws.Email, &ws.CanMigrateLocalV2, &ws.RegistrationOrder, &ws.ExplicitAccess)
+		&ws.Revision, &ws.Deleted, &ws.Role, &ws.Inherited, &ws.Email, &ws.CanMigrateLocalV2, &ws.RegistrationOrder,
+		&ws.ExplicitAccess, &ws.PendingAccess)
 	ws.CanManage = ws.Role == "owner"
 	if ws.DocumentID != "" {
 		// This is a lookup key, never a grant. The same document has a

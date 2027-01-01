@@ -226,6 +226,10 @@ func (s *server) describePublication(ctx context.Context, ws *catalog.Workspace)
 	if ws.DocumentID == "" {
 		var err error
 		ws.Published, err = published(ctx, dir)
+		// The first event may have committed before the catalog was confirmed.
+		if err == nil && ws.Published && ws.PendingAccess {
+			return s.catalog.ConfirmAccess(ctx, ws.SourceID)
+		}
 		return err
 	}
 	ws.Revision = 0

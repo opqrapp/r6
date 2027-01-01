@@ -259,3 +259,51 @@ func TestExplicitMemberDocumentProjectionAndOrganizationDeletion(t *testing.T) {
 		t.Fatal("lost the original document stream", got)
 	}
 }
+
+func TestPublishedAccessRecovery(t *testing.T) {
+	for _, lookup := range []string{"list", "details"} {
+		t.Run(lookup, func(t *testing.T) {
+			h := serve(t, t.TempDir())
+			guest := login(t, h, "b", otherToken)
+			team := createTeam(t, h)
+			create := fmt.Sprintf(`{"organizationID":%q,"requestID":%q,"name":"협업","access":[%s]}`,
+				team.ID, uid(306), shareRequest(guest.Email, "viewer"))
+			space := defaultResult(t, call(h, "POST", spaces, create))
+			path := spaces + "/" + space.ID
+			expect(t, requestAs(h, otherToken, "GET", path, ""), 404)
+			if raw := expect(t, requestAs(h, otherToken, "GET", spaces, ""), 200); raw != `{"workspaces":[]}` {
+				t.Fatal("unpublished workspace visible", raw)
+			}
+			if role := organizationRole(t, h, otherToken, team.ID, true, true); role != "" {
+				t.Fatal("unpublished organization visible", role)
+			}
+
+			db := fixtureDB(t, h)
+			sqlExec(t, db, `CREATE TRIGGER fail_confirmation BEFORE DELETE ON pending_access
+				BEGIN SELECT RAISE(ABORT,'confirmation failed'); END`)
+			expect(t, call(h, "POST", path+"/changes", strings.ReplaceAll(seed, ws, space.ID)), 500)
+			sqlExec(t, db, "DROP TRIGGER fail_confirmation")
+			if raw := expect(t, call(h, "GET", path+"/changes", ""), 200); !strings.Contains(raw, `"seq":1`) {
+				t.Fatal("missing first event", raw)
+			}
+			if role := organizationRole(t, h, otherToken, team.ID, true, true); role != "" {
+				t.Fatal("expected pending access", role)
+			}
+
+			for range 2 {
+				var got catalog.Workspace
+				if lookup == "list" {
+					got = guestWorkspace(t, h, otherToken)
+				} else {
+					got = defaultResult(t, requestAs(h, otherToken, "GET", path, ""))
+				}
+				if got.ID != space.ID || !got.Published || got.Role != "viewer" || got.CanManage {
+					t.Fatal(got)
+				}
+				if role := organizationRole(t, h, otherToken, team.ID, true, true); role != "guest" {
+					t.Fatal("missing guest organization", role)
+				}
+			}
+		})
+	}
+}
