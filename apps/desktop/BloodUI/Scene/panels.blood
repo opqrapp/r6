@@ -134,6 +134,12 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     true
 }
 
+// The explorer header can be visible across from an unrelated panel.
+priv fn refresh_target(s: Shell, source: CommandArg) -> CommandArg {
+    if source == .None && publishing(s) { return .Publishing }
+    source
+}
+
 priv fn panel_action(mut app: Editor, op: CommandOp, target: u64, text: str, from_tree: bool = false) -> bool needs { Store } {
     // One service request at a time. A failed reply would clear the switch's poll.
     if app.relocation.is_some() {

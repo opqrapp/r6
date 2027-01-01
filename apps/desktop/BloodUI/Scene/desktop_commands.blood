@@ -65,12 +65,6 @@ priv fn shell_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandAr
     true
 }
 
-// The explorer header can be visible across from an unrelated panel.
-priv fn refresh_target(s: Shell, source: CommandArg) -> CommandArg {
-    if source == .None && publishing(s) { return .Publishing }
-    source
-}
-
 priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, text: str) -> bool needs { Store, GlyphMeasure } {
     if space_share_command(mut app, op, a, b) is .Some(done) { return done }
     if publishing(app.shell) && publication_blocks_edit(op) { return false }
