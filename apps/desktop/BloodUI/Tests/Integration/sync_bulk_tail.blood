@@ -1,0 +1,108 @@
+namespace outline
+
+// Stage an old, indivisible replacement behind a repairable paste. This
+// bypasses only the new enqueue guard, using real before-images and versions.
+priv fn legacy_replacement(db: u64, workspace: str, doc: str, rows: Vec<WorkspaceRow>) -> str
+    needs { SQLite, RankEntropy } fails { Issue } {
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    let edit = db_write_rows(db, doc, rows)?
+    let _ = db_bump(db, doc)?
+    let (changes, previous) = prepare_edits(db, [edit])?
+    let op = outgoing(db, changes, workspace, false)?
+    assert op.changes[0].removed.len() == 250001 && previous[0].removed.len() == 1
+    let raw = std.json.encode(op)
+    assert raw.len() < SYNC_MAX_BYTES
+    let insert = "INSERT INTO sync_outbox(operation,payload) VALUES(?,?) RETURNING position"
+    let position = db_one(db, insert, [.Some(op.operation.clone()), .Some(raw.clone())])?.number(0)?
+    record_previous(db, previous, position, changes)?
+    let _ = db_apply(db, "INSERT INTO sync_pending VALUES(?,?,0)", [.Some(doc.clone()), .Some("$position")])?
+    set_sync_version(db, doc, op.operation)?
+    db_exec(db, "COMMIT")?
+    raw
+}
+
+test "bulk queue preserves a later indivisible replacement but sends earlier edits" {
+    provide { ServerFixture, Workers, SQLite, Disk, RankEntropy } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        let a = fixture_store(f, "A", true)?
+        defer close_package(a)
+        let owner = fixture_seed(f, f.token, a.id, "A")?
+        fixture_start(mut f)?
+        let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+        let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+        let keep = workspace_text("첫 행")
+        let doc = create_entry(a, "document", "개발", .None, [keep.clone()], .None)?
+        let other = create_entry(a, "document", "별건", .None, [workspace_text("기존")], .None)?
+        fixture_connect(mut a, binding, true)?
+        fixture_sync(a, api, true)?
+        bulk_paste(a, doc, false)?
+        let _ = legacy_bulk_fixture(a.db, false, false)?
+        fixture_edit(a, other.id, 0, "별건 수정")?
+        let rows: Vec<WorkspaceRow> = [keep, workspace_text("대체")]
+        let raw = legacy_replacement(a.db, a.id, doc.id, rows)?
+        let cursor = sync_cursor(a.db)?
+        for _ in 0..2 {
+            assert (try fixture_sync(a, api, true)) is .Err(issue) && issue.code == 413
+            assert sync_cursor(a.db)? == cursor + 3 && pending_sync(a.db)? == .Some(raw.clone())
+            assert db_rows(a.db, doc.id)? == rows
+            assert db_one(a.db, "SELECT count(*) FROM sync_previous", [])?.number(0)? == 1
+            assert db_query(a.db, "PRAGMA foreign_key_check", [])?.is_empty()
+        }
+        let b = fixture_store(f, "B", true)?
+        defer close_package(b)
+        fixture_connect(mut b, binding, false)?
+        fixture_sync(b, api, false)?
+        assert sync_row_count(b.db, doc.id)? == 250002
+        assert db_rows(b.db, other.id)?[0].content[0].text == .Some("별건 수정")
+    }
+}
+
+test "bulk queue sends a corrected legacy name and another document before a blocked replacement" {
+    provide { ServerFixture, Workers, SQLite, Disk, RankEntropy } {
+        let f = fixture_new()?
+        defer fixture_cleanup(f)
+        let a = fixture_store(f, "A", true)?
+        defer close_package(a)
+        let owner = fixture_seed(f, f.token, a.id, "A")?
+        fixture_start(mut f)?
+        let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+        let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+        let keep = workspace_text("첫 행")
+        let doc = create_entry(a, "document", "개발", .None, [keep.clone()], .None)?
+        let other = create_entry(a, "document", "별건", .None, [workspace_text("기존")], .None)?
+        fixture_connect(mut a, binding, true)?
+        fixture_sync(a, api, true)?
+        bulk_paste(a, doc, false)?
+        fixture_sync(a, api, true)?
+        update_entry(a, doc.id, "입력 중", .None)?
+        let .Some(bad) = pending_sync(a.db)? else { fail sync_invalid() }
+        let rename = decode_sync(bad)?
+        rename.changes[0].name = "개발 👩‍💻"
+        let _ = db_apply(a.db, "UPDATE sync_outbox SET payload=?", [.Some(std.json.encode(rename))])?
+        fixture_edit(a, other.id, 0, "별건 수정")?
+        let rows: Vec<WorkspaceRow> = [keep, workspace_text("대체")]
+        let raw = legacy_replacement(a.db, a.id, doc.id, rows)?
+        update_entry(a, doc.id, "정정", .None)?
+        // A legacy server can downgrade the prefix without decoding the
+        // replacement as a sendable request or dropping its before-image.
+        assert prepare_legacy_queue(a.db)? && !prepare_legacy_queue(a.db)?
+        assert db_one(a.db, "SELECT count(*) FROM sync_previous", [])?.number(0)? == 2
+        let cursor = sync_cursor(a.db)?
+        for _ in 0..2 {
+            assert (try fixture_sync(a, api, true)) is .Err(issue) && issue.code == 413
+            assert sync_cursor(a.db)? == cursor + 2 && pending_sync(a.db)? == .Some(raw.clone())
+            assert db_rows(a.db, doc.id)? == rows
+            assert db_one(a.db, "SELECT count(*) FROM sync_previous", [])?.number(0)? == 2
+            assert db_query(a.db, "PRAGMA foreign_key_check", [])?.is_empty()
+        }
+        let b = fixture_store(f, "B", true)?
+        defer close_package(b)
+        fixture_connect(mut b, binding, false)?
+        fixture_sync(b, api, false)?
+        let .Some(received) = workspace_index(db_entries(b.db)?).lookup(doc.id) else { fail invalid_entry() }
+        assert received.name == "정정" && sync_row_count(b.db, doc.id)? == 250002
+        assert db_rows(b.db, other.id)?[0].content[0].text == .Some("별건 수정")
+    }
+}

@@ -47,5 +47,12 @@ if [[ $mode == --test ]]; then
     export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
     export R6_TEST_BIN_DIR="$(dirname "$(dirname "$out")")"
     shift
+    # These integration cases each send a quarter-million rows to a real
+    # server. Leave the default deadline in place for ordinary tests.
+    if [[ $# == 0 ]]; then
+        while IFS= read -r name; do
+            set -- "$@" "--timeout=outline.$name=120"
+        done < <(awk -F'"' '/^test "bulk queue / { print $2 }' sync_bulk*.blood)
+    fi
     PATH="$(dirname "$(xcrun --find clang)"):$PATH" blood test outline --release "$@"
 fi

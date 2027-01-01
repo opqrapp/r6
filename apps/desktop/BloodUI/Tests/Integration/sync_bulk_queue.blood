@@ -1,0 +1,150 @@
+namespace outline
+
+// Verify today's two valid requests, then put the same edit back on disk as
+// one old-client request. The document and its saved version stay unchanged.
+priv fn legacy_bulk_fixture(db: u64, deleting: bool, edited: bool) -> str needs { SQLite } fails { Issue } {
+    let positions = db_query(db, "SELECT position FROM sync_outbox ORDER BY position", [])?
+    assert positions.len() == 2
+    let first = positions[0].number(0)?
+    let last = positions[1].number(0)?
+    let (op, prior) = pending_change(db, first)?
+    let (tail, before) = pending_change(db, last)?
+    assert tail.changes[0].base == .Some(op.operation.clone()) && before[0].base == tail.changes[0].base
+    assert sync_version(db, op.changes[0].id)? == .Some(tail.operation.clone())
+    let retained = if edited { 1u64 } else { 0u64 }
+    if deleting {
+        assert op.changes[0].removed.len() + tail.changes[0].removed.len() == 250001
+        assert op.changes[0].rows.len() + tail.changes[0].rows.len() == retained
+    } else {
+        assert op.changes[0].rows.len() == 250000 && tail.changes[0].rows.len() == 1
+        assert prior[0].rows.len() + before[0].rows.len() == retained
+    }
+    for row in tail.changes[0].rows { op.changes[0].rows.push(row.clone()) }
+    for id in tail.changes[0].removed { op.changes[0].removed.push(id.clone()) }
+    for row in before[0].rows { prior[0].rows.push(row.clone()) }
+    for id in before[0].removed { prior[0].removed.push(id.clone()) }
+    op.operation = tail.operation.clone()
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    let _ = db_apply(db, "DELETE FROM sync_outbox WHERE position=?", [.Some("$last")])?
+    replace_pending(db, first, op)?
+    record_previous(db, prior, first, [])?
+    db_exec(db, "COMMIT")?
+    let .Some(raw) = pending_sync(db)? else { fail sync_invalid() }
+    assert raw.len() < SYNC_MAX_BYTES
+    assert (try decode_sync(raw)) is .Err(issue) && issue.code == 413
+    raw
+}
+
+priv fn bulk_paste(a: Workspace, doc: WorkspaceEntry, edited: bool) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let live = desktop_document_from_db(a.db, doc.id, doc.revision)?
+    let .Some(input) = document_input(document_body(live)) else { fail bad_document() }
+    let paste = if edited { "x" } else { "" }
+    let count = if edited { 250000u64 } else { 250001u64 }
+    for _ in 0..count { paste.push("\nx") }
+    let existing = if edited { "" } else { "첫 행" }
+    assert insert_input(mut input, paste, caret_at(units(existing)))
+    let data = document_data(input)
+    assert !data.is_empty() && data.len() < SYNC_MAX_BYTES
+    let request = prepare_save(mut live, doc.id, data, 0)?
+    assert request.rows.len() == count + 1
+    assert db_save(a, request)? == 2
+}
+
+priv fn check_bulk_queue(deleting: bool, edited: bool = false) needs { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = fixture_store(f, "A", true)?
+    defer close_package(a)
+    let owner = fixture_seed(f, f.token, a.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+    let folder = create_entry(a, "folder", "자료", .None, [], .None)?
+    let other = create_entry(a, "document", "별건", .Some(folder.id.clone()), [workspace_text("기존")], .None)?
+    let keep = workspace_text(if edited && !deleting { "" } else { "첫 행" })
+    let rows: Vec<WorkspaceRow> = [keep.clone()]
+    if deleting { for _ in 0..250001 { rows.push(workspace_text("x")) } }
+    let doc = create_entry(a, "document", "개발", .Some(folder.id.clone()), rows, .None)?
+    fixture_connect(mut a, binding, true)?
+    fixture_sync(a, api, true)?
+    let cursor = sync_cursor(a.db)?
+    assert pending_sync(a.db)?.is_none()
+    if deleting {
+        assert cursor > 1
+        if edited { keep.content = [text_part("마지막 수정")] }
+        fixture_save(a, doc.id, [keep.clone()])?
+    } else { bulk_paste(a, doc, edited)? }
+    let raw = legacy_bulk_fixture(a.db, deleting, edited)?
+    if deleting {
+        assert (try sync_submit(api, binding, raw)) is .Err(issue) && issue.code == 413
+    }
+    update_entry(a, doc.id, "수정한 이름", .Some(folder.id.clone()))?
+    fixture_edit(a, other.id, 0, "별건 수정")?
+    let reopened = fixture_store(f, "A", false)?
+    defer close_package(reopened)
+    fixture_sync(reopened, api, true)?
+    assert pending_sync(a.db)?.is_none() && sync_cursor(a.db)? == cursor + 4
+    assert db_one(a.db, "SELECT count(*) FROM sync_folded", [])?.number(0)? == 0
+    assert db_query(a.db, "PRAGMA foreign_key_check", [])?.is_empty()
+    let b = fixture_store(f, "B", true)?
+    defer close_package(b)
+    fixture_connect(mut b, binding, false)?
+    fixture_sync(b, api, false)?
+    assert sync_cursor(a.db)? == sync_cursor(b.db)?
+    assert sync_version(a.db, doc.id)? == sync_version(b.db, doc.id)?
+    assert db_rows(b.db, other.id)?[0].content[0].text == .Some("별건 수정")
+    assert db_rows(a.db, doc.id)? == db_rows(b.db, doc.id)?
+    let .Some(received) = workspace_index(db_entries(b.db)?).lookup(doc.id) else { fail invalid_entry() }
+    assert received.name == "수정한 이름"
+    if deleting { assert db_rows(b.db, doc.id)? == [keep] }
+    else if edited {
+        assert sync_row_count(b.db, doc.id)? == 250001
+        assert sync_first_row(b.db, doc.id)?.content == [text_part("x")]
+    } else { assert sync_row_count(b.db, doc.id)? == 250002 }
+}
+
+test "bulk queue splits a 250001 row paste and recovers an old outbox after restart" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } {
+        if (try check_bulk_queue(false)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "bulk queue deletes 250001 streamed rows and recovers an old outbox after restart" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } {
+        if (try check_bulk_queue(true)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "bulk queue pastes 250001 lines into an empty row and recovers the changed first row" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } {
+        if (try check_bulk_queue(false, true)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "bulk queue deletes 250001 rows and recovers an edit of the surviving row" {
+    provide { ServerFixture, Workers, HTTP, SQLite, Disk, RankEntropy } {
+        if (try check_bulk_queue(true, true)) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "bulk queue orders descendants, rejects mismatched predecessors and selects only referenced hashes" {
+    let parent = sample_sync_row("parent")
+    let child = sample_sync_row("child")
+    child.id = TEST_SYNC_DOC
+    child.parent = .Some(parent.id.clone())
+    let ids: Vec<str> = [child.id.clone(), parent.id.clone()]
+    let (order, _) = bulk_order([child.clone(), parent.clone()], ids, [])?
+    assert order[0].index == 1 && order[1].index == 0
+    assert (try bulk_order([child.clone(), parent.clone()], [child.id.clone(), child.id.clone()], [])).is_err()
+    let moved = parent.clone()
+    moved.rank = "c"
+    assert (try bulk_order([child.clone(), parent.clone()], [child.id.clone()], [moved])).is_err()
+    parent.parent = .Some(child.id.clone())
+    assert (try bulk_order([child.clone(), parent.clone()], ids, [])).is_err()
+    let used = SyncAsset { format: "image/png", hash: sha_hex([1]), size: 1 }
+    let other = SyncAsset { format: "image/png", hash: sha_hex([2]), size: 1 }
+    child.content = [StoredPart { kind: "file", asset_id: .Some(used.hash.clone()) }]
+    assert bulk_assets([other.clone(), used.clone()], [child.clone()])? == [used]
+    assert (try bulk_assets([other], [child])).is_err()
+}

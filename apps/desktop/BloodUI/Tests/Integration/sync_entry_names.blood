@@ -1,0 +1,136 @@
+namespace outline
+
+priv fn check_sync_entry_names() needs { ServerFixture, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = fixture_store(f, "A", true)?
+    defer close_package(a)
+    let owner = fixture_seed(f, f.token, a.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+    let folder = create_entry(a, "folder", "자료", .None, [], .None)?
+    let parent: Option<str> = .Some(folder.id.clone())
+    let joined = "개발 👩‍💻"
+    let doc = create_entry(a, "document", joined, parent, [workspace_text("첫 행")], .None)?
+    let link = workspace_text("")
+    link.content = [StoredPart { kind: "link", file_id: .Some(doc.id.clone()), name: .Some("개발") }]
+    let other = create_entry(a, "document", "별건", parent, [link], .None)?
+
+    // A local title is allowed, but publishing it must roll back the binding.
+    assert (try fixture_connect(mut a, binding, true)) is .Err(issue) && issue.code == 400
+    assert sync_binding(a.db)?.is_none()
+    update_entry(a, doc.id, "개발", parent)?
+    fixture_connect(mut a, binding, true)?
+    fixture_sync(a, api, true)?
+    assert (try update_entry(a, doc.id, joined, parent)) is .Err(issue) && issue.code == 400
+    assert (try create_entry(a, "folder", joined, .None, [], .None)) is .Err(issue) && issue.code == 400
+    assert pending_sync(a.db)?.is_none() && db_entries(a.db)?.len() == 3
+    fixture_edit(a, doc.id, 0, joined)?
+    let .Some(body) = pending_sync(a.db)? else { fail sync_invalid() }
+    assert decode_sync(body)?.changes[0].name == "개발"
+    fixture_sync(a, api, true)?
+
+    // Reproduce an old client's durable rename, including its previous version.
+    update_entry(a, doc.id, "임시", parent)?
+    let .Some(raw) = pending_sync(a.db)? else { fail sync_invalid() }
+    let unrelated = SyncReport {}
+    assert !repair_rejected_names(a.db, raw, false, mut unrelated)? && unrelated.blocked_tail.is_empty()
+    let op = decode_sync(raw)?
+    op.changes[0].name = joined.clone()
+    let rejected = std.json.encode(op)
+    assert db_apply(a.db, "UPDATE entries SET name=? WHERE id=?", [.Some(joined.clone()), .Some(doc.id.clone())])? == 1
+    assert db_apply(a.db, "UPDATE sync_outbox SET payload=?", [.Some(rejected.clone())])? == 1
+    let backend = Backend { api: api.clone(), next_id: fixture_worker() }
+    a.writable = true
+    let job = SyncJob {}
+    schedule_sync(mut backend, a, mut job, Set.new<str>())?
+    let .Ok(stop) = try std.json.decode<SyncReport>(fixture_report(job.key)?) else { fail sync_invalid() }
+    sync_result(mut job, stop)
+    assert job.blocked && job.blocked_tail == op.operation && job.status.contains(joined)
+    advance_sync(mut backend, a, mut job)?
+    assert job.key == 0 && pending_sync(a.db)? == .Some(rejected.clone())
+    update_entry(a, doc.id, "수정한 이름", parent)?
+    fixture_edit(a, other.id, 0, "별건 수정")?
+    let reopened = fixture_store(f, "A", false)?
+    defer close_package(reopened)
+    reopened.writable = true
+    advance_sync(mut backend, reopened, mut job)?
+    assert job.key != 0 && !job.blocked
+    let .Ok(done) = try std.json.decode<SyncReport>(fixture_report(job.key)?) else { fail sync_invalid() }
+    assert done.error.is_none() && pending_sync(a.db)?.is_none()
+    let b = fixture_store(f, "B", true)?
+    defer close_package(b)
+    fixture_connect(mut b, binding, false)?
+    fixture_sync(b, api, false)?
+    let .Some(received) = workspace_index(db_entries(b.db)?).lookup(doc.id) else { fail invalid_entry() }
+    assert received.name == "수정한 이름"
+    assert db_rows(b.db, doc.id)?[0].content[0].text == .Some(joined)
+    assert db_rows(b.db, other.id)?[0].content[0].text == .Some("별건 수정")
+    assert sync_cursor(b.db)? == sync_cursor(a.db)?
+}
+
+test "sync rejects format characters in new names, keeps linked text and recovers old names after restart" {
+    provide { ServerFixture, Workers, SQLite, Disk, RankEntropy } { check_sync_entry_names()? }
+}
+
+priv fn check_rename_collision(folders: bool) needs { ServerFixture, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = fixture_store(f, "A", true)?
+    defer close_package(a)
+    let owner = fixture_seed(f, f.token, a.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+    let kind = if folders { "folder" } else { "document" }
+    let one = create_entry(a, kind, "개발", .None, [], .None)?
+    let two = create_entry(a, kind, "정정", .None, [], .None)?
+    let other = create_entry(a, "document", "별건", .None, [workspace_text("x")], .None)?
+    fixture_connect(mut a, binding, true)?
+    fixture_sync(a, api, true)?
+    update_entry(a, one.id, "임시", .None)?
+    let .Some(raw) = pending_sync(a.db)? else { fail sync_invalid() }
+    let op = decode_sync(raw)?
+    op.changes[0].name = "개발 👩‍💻"
+    let bad = std.json.encode(op)
+    let _ = db_apply(a.db, "UPDATE sync_outbox SET payload=?", [.Some(bad.clone())])?
+    let _ = db_apply(a.db, "UPDATE entries SET name=? WHERE id=?", [.Some(op.changes[0].name.clone()), .Some(one.id.clone())])?
+    update_entry(a, two.id, "비움", .None)?
+    update_entry(a, one.id, "정정", .None)?
+    fixture_edit(a, other.id, 0, "별건 수정")?
+    if !folders {
+        let previous = "SELECT changes FROM sync_previous ORDER BY position LIMIT 1"
+        let original = db_one(a.db, previous, [])?.string(0)?
+        assert prepare_legacy_queue(a.db)?
+        assert db_one(a.db, "SELECT count(*) FROM sync_previous", [])?.number(0)? == 0
+        let kept = "SELECT payload,previous FROM sync_folded WHERE operation=?"
+        let record = db_one(a.db, kept, [.Some(op.operation.clone())])?
+        assert record.string(0)? == bad && record.string(1)? == original
+    }
+    assert correction_follows(a.db, op, op.changes[0], "정정")?
+    assert !correction_follows(a.db, op, op.changes[0], "비움")?
+    op.operation = uuid()
+    assert !correction_follows(a.db, op, op.changes[0], "정정")?
+
+    let reopened = fixture_store(f, "A", false)?
+    defer close_package(reopened)
+    fixture_sync(reopened, api, true)?
+    assert pending_sync(a.db)?.is_none() && sync_cursor(a.db)? == 5
+    assert db_one(a.db, "SELECT count(*) FROM sync_folded", [])?.number(0)? == 0
+    let b = fixture_store(f, "B", true)?
+    defer close_package(b)
+    fixture_connect(mut b, binding, false)?
+    fixture_sync(b, api, false)?
+    let received = workspace_index(db_entries(b.db)?)
+    assert received.lookup(one.id) is .Some(first) && first.name == "정정"
+    assert received.lookup(two.id) is .Some(second) && second.name == "비움"
+    assert db_rows(b.db, other.id)?[0].content == [text_part("별건 수정")]
+}
+
+test "sync recovers a corrected name held by a sibling after downgrade and for folders" {
+    provide { ServerFixture, Workers, SQLite, Disk, RankEntropy } {
+        check_rename_collision(true)?
+        check_rename_collision(false)?
+    }
+}
