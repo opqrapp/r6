@@ -163,14 +163,18 @@ func TestOrganizationSpaceRolesAreIndependentOfPersonalGrants(t *testing.T) {
 	member := login(t, h, "b", otherToken)
 	inviteAndJoin(t, h, team.ID)
 	path := "/v1/organizations/" + team.ID + "/spaces"
-	check := func(token string, expected ...catalog.OrganizationSpace) {
+	check := func(token string, hasManaged bool, expected ...catalog.OrganizationSpace) {
 		t.Helper()
 		var result struct {
-			Spaces []catalog.OrganizationSpace `json:"spaces"`
+			Spaces           []catalog.OrganizationSpace `json:"spaces"`
+			HasManagedSpaces *bool                       `json:"hasManagedSpaces"`
 		}
 		data := expect(t, requestAs(h, token, "GET", path, ""), 200)
 		if err := json.Unmarshal([]byte(data), &result); err != nil || len(result.Spaces) != len(expected) {
 			t.Fatal(err, data)
+		}
+		if result.HasManagedSpaces == nil || *result.HasManagedSpaces != hasManaged {
+			t.Fatalf("want hasManagedSpaces=%t, got %s", hasManaged, data)
 		}
 		for i, space := range expected {
 			if space != result.Spaces[i] {
@@ -181,16 +185,20 @@ func TestOrganizationSpaceRolesAreIndependentOfPersonalGrants(t *testing.T) {
 	owner := login(t, h, "a", testToken)
 	data := fmt.Sprintf(`{"organizationID":%q,"name":"A","requestID":%q,"access":[{"organizationID":%q,"role":"viewer"},%s]}`, owner.PersonalOrganizationID, uid(945), team.ID, shareRequest(member.Email, "editor"))
 	space := defaultResult(t, call(h, "POST", spaces, data))
-	check(testToken)
+	check(testToken, false)
 	publish := func(id string) {
 		expect(t, call(h, "POST", spaces+"/"+id+"/changes", strings.ReplaceAll(seed, ws, id)), 200)
 	}
 	publish(space.ID)
-	check(otherToken)
+	check(otherToken, false)
 	sharing := catalog.OrganizationSpace{ID: space.ID, Name: "A", Role: "viewer"}
-	check(testToken, sharing)
+	check(testToken, false, sharing)
 	data = fmt.Sprintf(`{"organizationID":%q,"name":"B","requestID":%q,"access":[]}`, team.ID, uid(946))
 	managed := defaultResult(t, call(h, "POST", spaces, data))
+	check(testToken, true, sharing)
+	check(otherToken, false)
 	publish(managed.ID)
-	check(testToken, sharing, catalog.OrganizationSpace{ID: managed.ID, Name: "B", Managed: true})
+	check(testToken, true, sharing, catalog.OrganizationSpace{ID: managed.ID, Name: "B", Managed: true})
+	expect(t, call(h, "PATCH", spaces+"/"+managed.ID, `{"revision":0,"deleted":true}`), 200)
+	check(testToken, false, sharing)
 }

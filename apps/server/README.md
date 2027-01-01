@@ -75,7 +75,7 @@ R2 백업 목록의 `comments`에는 댓글이 있는 공간별로 마지막 댓
 | `GET /v1/workspaces/{id}/access` | 관리자가 공간 전체의 조직별·개인별 권한 `access`, 변경 검사용 `revision` 및 이관 요청이 있으면 `transferOrganizationID`와 `transferID`를 조회합니다. |
 | `POST /v1/workspaces/{id}/access` | 관리자가 현재 `revision`과 변경하려는 전체 `access` 배열을 보내면 저장이나 알림 없이 현재 공유 목록과 확인용 `preview`, 변경 영향 `effects`를 받습니다. |
 | `PUT /v1/workspaces/{id}/access` | 미리 본 `revision`, `access`와 64자리 `preview`를 함께 보냅니다. 기존 접근 권한이나 추가할 계정·조직 명단이 바뀌면 409로 거절합니다. `preview`를 생략하거나 형식이 잘못되면 400을 반환합니다. 성공 시 한 번에 적용한 뒤 새 목록을 반환합니다. |
-| `GET /v1/organizations/{id}/spaces` | 관리자에게 해당 조직이 관리하거나 공유받은 공간의 이름·ID, 관리 여부, 조직에 부여한 권한을 반환합니다. |
+| `GET /v1/organizations/{id}/spaces` | 관리자에게 해당 조직이 관리하거나 공유받은 게시 공간의 이름·ID, 관리 여부, 조직에 부여한 권한을 `spaces`로 반환합니다. 휴지통 밖에 조직이 관리하는 공간이 하나라도 있으면 미게시 상태여도 `hasManagedSpaces`가 `true`입니다. 미게시 공간의 이름과 ID는 숨기며, 공유받은 공간만 있으면 `false`입니다. |
 | `GET /v1/management` | 내가 관리하는 조직에 도착한 이관 요청과 권한·공유·웹 게시 검토 결과를 `transfers`로 받습니다. `stale`이면 새 요청이 필요합니다. |
 | `POST /v1/workspaces/{id}/management` | `action`, 이관받을 `organizationID`, `revision`을 보냅니다. 현재 관리자는 공유 조회의 `revision`으로 `review`를 호출하고 응답의 `preview`를 추가해 `request`를 보냅니다. 취소(`cancel`)에는 공유 조회의 `transferID`를 씁니다. 인수(`accept`)와 거절(`decline`)은 받은 요청의 판을 쓰고, 인수에는 `review.preview`를 `preview`로 함께 보냅니다. 개인 기본 공간과 개인 탭 웹 게시가 진행 중인 공간은 이관할 수 없습니다. |
 | `GET /v1/workspaces/{id}` | 관리 조직, 게시 상태와 현재 사용자의 기존 사본 이관 가능 여부를 확인합니다. |
@@ -97,6 +97,7 @@ R2 백업 목록의 `comments`에는 댓글이 있는 공간별로 마지막 댓
 | 메서드와 경로 | 동작 |
 | --- | --- |
 | `POST /v1/organizations` | 로그인한 사람이 `name`으로 조직을 만들면 `id`, `name`, `role`을 반환합니다. 생성자가 관리자가 됩니다. |
+| `PATCH /v1/organizations/{id}` | 일반 조직의 관리자가 `{"expected":"편집팀","name":"출판팀"}`으로 이름을 변경합니다. 현재 이름이 `expected`와 다르면 409를 반환합니다. 이미 요청한 새 이름이면 재시도로 처리합니다. 성공하면 200과 함께 `id`, 정규화한 `name`, `role`을 반환합니다. |
 | `GET /v1/organizations/{id}/members` | 관리자와 일반 멤버가 해당 조직의 사람을 조회합니다. 응답의 `members` 배열에 `userID`, `email`, `role`이 들어갑니다. |
 | `POST /v1/organizations/{id}/invitations` | 관리자가 `{"email":"member@example.com","message":"워크숍을 함께 준비해요."}`를 보내면 수락 대기 중인 초대 한 건을 반환합니다. `message`는 생략할 수 있습니다. 같은 주소에 대한 재시도는 기존 초대를 반환합니다. |
 | `GET /v1/organizations/{id}/invitations` | 관리자가 해당 조직의 대기 초대 목록을 조회합니다. |
