@@ -150,7 +150,7 @@ priv fn find_highlights(mut f: ShellFrame, line: Box, marks: Vec<f64>) {
 }
 
 priv fn find_rows(mut f: ShellFrame, s: Shell, r: Box) {
-    let step = navigation_height(f.style)
+    let step = FIND_RESULT_HEIGHT
     let n = find_display_count(s.find)
     let count = std.num.min(n, std.f64.floor(r.h / step).to_u64())
     if count == 0 { return }

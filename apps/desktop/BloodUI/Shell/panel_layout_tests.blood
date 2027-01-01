@@ -29,7 +29,7 @@ test "space and search panels leave the entire middle column for writing" {
     let dismiss = tree_row(frame, .Sidebar, 3)
     assert dismiss.y + dismiss.h * 0.5 == search.y + TITLE_BAR_HEIGHT * 0.5
     let row = tree_row(frame, .FindResult, 0)
-    assert row.h == navigation_height(frame.style) && frame_draws(frame, "개인 / 기록")
+    assert row.h == FIND_RESULT_HEIGHT && frame_draws(frame, "개인 / 기록")
     assert_panel_line(frame, row, "오전 산책", 11.0)
 }
 
