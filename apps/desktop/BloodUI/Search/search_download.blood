@@ -118,8 +118,9 @@ priv fn assemble_find_download(move buffer: FindDownload, source: FindSource) ->
     let headings = Map.new<str, (u64, str)>()
     for item in buffer.entries {
         let .Some(path) = paths.lookup(item.id) else { continue }
-        indices.insert(item.id.clone(), result.documents.len())
-        result.documents.push(FindDocument { workspace: source.id.clone(), id: item.id.clone(), title: item.name.clone(), path })
+        if item.kind == "document" { indices.insert(item.id.clone(), result.documents.len()) }
+        result.documents.push(FindDocument { workspace: source.id.clone(), id: item.id.clone(), title: item.name.clone(),
+                                             file: item.kind == "file", path })
     }
     let order = find_remote_order(buffer.rows)?
     let sequence = Vec.new<u64>()

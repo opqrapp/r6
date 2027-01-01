@@ -14,8 +14,8 @@ priv struct FindBatch {
     options: SearchOptions
     home: str
     selected: str
-    previous: u64 = 0
     delay: u64 = 0
+    aliases: FindAliases = FindAliases {}
 }
 
 @derive(std.Json)
@@ -50,16 +50,28 @@ priv fn read_find_batch(key: u64, batch: FindBatch)
     -> FindBatchResult needs { Workers, HTTP, Disk, SQLite, RankEntropy, FindText } fails { Issue } {
     if !worker_delay(key, batch.delay) { fail find_changed() }
     let result = FindBatchResult {}
-    let docs = Vec.new<FindDocument>()
+    let limit = search_request(batch.options)?.limit
+    let remaining = 1_000_000_000u64
+    let matched = Set.new<str>()
+    for alias in batch.aliases.prior { let _ = matched.insert(alias.clone()) }
     let partial = false
     for read in batch.reads {
         if worker_cancelled(key) { fail find_changed() }
+        let docs = Vec.new<FindDocument>()
         if (try search_read_source(mut docs, mut result.cache, read, batch.api)) is .Err(error) {
             if error.code == 401 { fail error.clone() }
             partial = true
+            continue
         }
+        omit_matched_aliases(mut docs, batch.aliases, matched)
+        let page = FindResults {}
+        let start = FindText.clock()
+        match_documents(mut page, docs, batch.options, batch.home, batch.selected, start + remaining)?
+        remaining -= std.num.min(remaining, FindText.clock() - start)
+        remember_find_aliases(mut matched, batch.aliases, mut page)
+        merge_find_page(mut result.results, move page, limit)
+        if result.results.error != 0 { break }
     }
-    match_documents(mut result.results, docs, batch.options, batch.home, batch.selected, batch.previous)?
     if partial && result.results.notice.is_empty() { result.results.notice = "일부 공간의 검색 결과를 읽지 못했습니다." }
     result
 }
@@ -74,20 +86,110 @@ priv fn search_work(key: u64, payload: str) -> str needs { Workers, HTTP, Disk, 
     std.json.encode(page)
 }
 
-// On the network page the local prefix is immutable. A pending preview and
-// the next/previous controls refer to indices issued with that first page.
-priv fn append_find_batch(mut session: FindSession, move next: FindResults) fails { Issue } {
-    let previous = session.results.documents.len()
-    let limit = search_request(session.options)?.limit
-    session.results.more = next.more
-    session.results.error = next.error
-    if !next.notice.is_empty() { session.results.notice = move next.notice }
-    for doc in move next.documents { session.results.documents.push(move doc) }
-    for hit in move next.hits {
-        if session.results.hits.len() == limit { session.results.more = true; break }
-        hit.document += previous
-        session.results.hits.push(move hit)
+// Publish a short prefix per space first. Later pages may fill the tail but
+// must never move a result already exposed by poll_find_session.
+priv const FIND_PREFIX: u64 = 3
+
+priv fn merge_find_page(mut results: FindResults, move next: FindResults, limit: u64) {
+    assert results.front <= results.hits.len() && results.hits.len() <= limit
+    assert next.front <= next.hits.len()
+    results.more = results.more || next.more || next.hits.len() > limit - results.hits.len()
+    results.empty_match = results.empty_match || next.empty_match
+    results.error = next.error
+    if !next.notice.is_empty() { results.notice = next.notice.clone() }
+    if next.hits.is_empty() { return }
+    if results.hits.is_empty() && results.notice.is_empty() {
+        results = move next
+        return
     }
-    session.pending = !session.online.is_empty() && !session.results.more && session.results.error == 0
-    session.ready = !session.pending || !session.results.hits.is_empty()
+    let previous = results.documents.len()
+    for doc in move next.documents { results.documents.push(move doc) }
+    let lead = next.front
+    for hit in move next.hits {
+        hit.document += previous
+        if lead == 0 { results.hits.push(move hit); continue }
+        let .Ok(_) = try results.hits.insert(results.front, move hit) else { assert false; return }
+        results.front += 1
+        lead -= 1
+    }
+    if results.hits.len() > limit { trim_find_page(mut results, limit) }
+}
+
+// Reserve room for each workspace even when two documents alone exceed a
+// page. Keep the published prefix, then give unused slots to earlier results.
+priv fn trim_find_page(mut results: FindResults, limit: u64) {
+    results.front = std.num.min(limit, results.front)
+    let tail = limit - results.front
+    let counts = Map.new<str, u64>()
+    for i in results.front..results.hits.len() {
+        let id: view str = results.documents[results.hits[i].document].workspace
+        let count = counts.lookup(id) ?? 0
+        counts.insert(id.to_owned(), count + 1)
+    }
+    let share = tail / std.num.max(1u64, counts.len())
+    let spare = tail
+    for count in counts.values_view() { spare -= std.num.min(share, count) }
+    let consumed = Map.new<str, u64>()
+    let hits = std.mem.take(mut results.hits)
+    let docs = std.mem.take(mut results.documents)
+    let prior: Option<u64> = .None
+    for hit in move hits {
+        if results.hits.len() == limit { break }
+        if results.hits.len() >= results.front {
+            let id: view str = docs[hit.document].workspace
+            let count = consumed.lookup(id) ?? 0
+            if count >= share {
+                if spare == 0 { continue }
+                spare -= 1
+            }
+            consumed.insert(id.to_owned(), count + 1)
+        }
+        if prior != .Some(hit.document) {
+            prior = .Some(hit.document)
+            let doc = search_metadata(docs[hit.document])
+            doc.sample = std.mem.take(mut docs[hit.document].sample)
+            doc.parts = std.mem.take(mut docs[hit.document].parts)
+            results.documents.push(move doc)
+        }
+        hit.document = results.documents.len() - 1
+        results.hits.push(move hit)
+    }
+    assert results.hits.len() == limit
+}
+
+// The first local document can be longer than FIND_PREFIX. Expose its hits
+// immediately, up to the share guaranteed even if every remote space matches.
+priv fn publish_first_document(mut results: FindResults, online: u64, limit: u64) {
+    if results.front != 0 || results.hits.is_empty() { return }
+    assert online > 0
+    let local = Set.new<str>()
+    for doc in results.documents { let _ = local.insert(doc.workspace.clone()) }
+    let share = std.num.max(1u64, limit / (local.len() + online))
+    let first = results.hits[0].document
+    while results.front < results.hits.len() && results.front < share &&
+          results.hits[results.front].document == first {
+        results.front += 1
+    }
+}
+
+priv fn append_find_batch(mut session: FindSession, move next: FindResults) fails { Issue } {
+    let limit = search_request(session.options)?.limit
+    let front = session.results.front
+    if front > 0 && front < session.results.hits.len() &&
+       session.results.hits[front - 1].document == session.results.hits[front].document {
+        // Inserting the remote prefix here would split one document. Append
+        // instead and let the normal workspace allocation trim both tails.
+        session.results.front = 0
+        next.front = 0
+    }
+    merge_find_page(mut session.results, move next, limit)
+    session.pending = !session.online.is_empty() && session.results.error == 0
+    if session.pending {
+        publish_first_document(mut session.results, session.online.len(), limit)
+    } else if session.results.empty_match && session.results.hits.is_empty() &&
+              session.results.error == 0 && session.results.notice.is_empty() {
+        session.results.error = FIND_EMPTY
+        session.results.notice = "일치한 위치에 표시할 텍스트가 없습니다."
+    }
+    session.ready = !session.pending || session.results.front != 0
 }

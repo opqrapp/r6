@@ -97,7 +97,8 @@ priv fn check_first_choice(app: AppPaths, api: AccountAPI, profile: AccountProfi
     assert window_rows(mut b)?.len() == 3
     b.offline = true
     let options = std.json.encode(SearchOptions { term: "문서" })
-    assert (try call_desktop(mut b, .StartSearch, 3, .None, options)) is .Err(_)
+    assert find_number(call_desktop(mut b, .StartSearch, 3, .None, options)?)? != 0 && org_unselected(b)
+    let _ = call_desktop(mut b, .CancelSearch, 3, .Cancel(.Clear))?
     assert call_desktop(mut b, .BindWindow, 0, .None, "0")? == "0" && org_unselected(b)
     assert (try call_desktop(mut b, .ConfirmOrganization, mine, .None)) is .Err(_)
     let chosen = window_choice(mut b, 1, mine, 0)?

@@ -18,7 +18,7 @@ priv fn exercise_find_example() needs { Disk, SQLite, RankEntropy, FindText } fa
     let rejected = source.clone()
     rejected.grant = sample.home.clone()
     assert (try search_local(rejected)).is_err() && cached_find(state, rejected, before).is_none()
-    let options = SearchOptions { term: "검색", allHits: true }
+    let options = SearchOptions { term: "검색" }
     let result = FindResults {}
     match_documents(mut result, snapshot.documents, options, space.id, sample.home)?
     assert result.hits.len() == 10 && result.hits[4].document == 3

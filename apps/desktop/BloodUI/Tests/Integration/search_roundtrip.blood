@@ -72,6 +72,8 @@ priv fn verify_paged_search(other: Workspace, reader: AccountAPI, profile: Accou
     let rows = Vec.new<WorkspaceRow>()
     for i in 0..1000 { rows.push(workspace_text("자료 $i")) }
     let other_doc = create_entry(space, "document", "기록", .None, rows, .None)?
+    let asset = import_bytes(space, "text/plain", std.bytes.of_str("파일 내용"))?
+    let file = create_entry(space, "file", "안건.txt", .None, [], .Some(asset))?
     let binding = publish_for_search(mut space, reader, profile)?
     let choice = remote_detail(account_workspaces(reader, "", false)?, space.id)?
     let source = FindSource { id: choice.id.clone(), title: choice.name.clone(), titles: false, online: true, binding: .Some(binding) }
@@ -88,9 +90,15 @@ priv fn verify_paged_search(other: Workspace, reader: AccountAPI, profile: Accou
     }
     verify_search_sync(count == 1000, "검색 페이지 수")?
     let result = FindResults {}
-    match_documents(mut result, snapshot.documents, SearchOptions { term: "예산", allHits: true }, "", "")?
+    match_documents(mut result, snapshot.documents, SearchOptions { term: "예산" }, "", "")?
     verify_search_sync(result.hits.len() == 2 && result.hits[1].occurrence == 1 &&
                        result.documents[result.hits[1].document].id == document.id, "반복 검색어")?
+    source.titles = true
+    let filenames = search_download(reader, source, FindSnapshot {})?
+    let named = FindResults {}
+    match_documents(mut named, filenames.documents, SearchOptions { term: "안건.txt" }, "", "")?
+    verify_search_sync(named.hits.len() == 1 && named.documents[0].file && named.documents[0].id == file.id, "원격 파일명")?
+    source.titles = false
     source.root = path.clone()
     let request = FindFetch { api: reader.clone(), source: source.clone(), profile: profile.clone(), remote: .Some(choice),
                               document: document.id.clone(), personal: false, revision: 0, opening: true }

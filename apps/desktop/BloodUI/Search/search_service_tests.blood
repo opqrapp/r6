@@ -16,7 +16,7 @@ priv fn check_search_service() needs { Disk, SQLite, RankEntropy, FindText, Work
     let .Ok(settings) = try std.json.decode<ExampleSearch>(seed) else { fail invalid_entry() }
     assert settings.pins[1].term == "API" && settings.pins[1].flags == 2 && settings.recent[2].term == "회의"
     for pass in 0..2 {
-        let query = SearchOptions { term: settings.query.clone(), allHits: true }
+        let query = SearchOptions { term: settings.query.clone() }
         let receipt = search_service(mut b, .StartSearch, 10, preferred, std.json.encode(query))?
         let ticket = find_number(receipt)?
         let deadline = FindText.clock() + 4_000_000_000
@@ -102,5 +102,54 @@ test "a search destination accepts other organizations but rejects ambiguous pri
         place.key = 3
         b.spaces.push(move place)
         assert (try find_destination(mut b, doc)).is_err()
+    }
+}
+
+test "search backend defers a hit outside the open section until its exact UUID and revision can be installed" {
+    provide { Disk, SQLite, RankEntropy, FindText, Workers, DocumentImages, Defaults } {
+        let directory = scratch_folder()?
+        defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+        let space = open_package("$directory/large.r6workspace", true, false)?
+        defer close_package(space)
+        let b = Backend { phase: "ready", next_id: 1 }
+        space.key = issue_id(mut b)
+        b.active = space.key
+        b.spaces.push(space.clone())
+        let rows = Vec.new<WorkspaceRow>()
+        for i in 0..4097 { rows.push(workspace_text(if i == 3999 || i == 1 { "본문 일치" } else { "행 $i" })) }
+        let item = create_entry(space, "document", "기록", .None, rows, .None)?
+        let id = handle_for(mut b, space.key, item.id)
+        let before = backend_open_document(mut b, id, false, true)?
+        assert before.starts_with("section\n")
+        let source = authorized_find_source(b, space, false)?
+        let doc = search_local_document(source, item, "기록", rows, [], PrivateVersion {})?
+        let options = SearchOptions { term: "일치" }
+        let results = FindResults {}
+        match_documents(mut results, [doc], options, space.id, item.id)?
+        assert results.hits.len() == 2
+        let ticket = issue_id(mut b)
+        b.finding.windows.push(FindSession { window: 1, ticket, origin: space.key, home: space.id.clone(),
+                                             revision: b.access_revision, options, results })
+        let near = search_select(mut b, .FindResult, ticket, 0)?
+        let assert .Ok(local) = try std.json.decode<PanelState>(near)
+        assert local.findSection.is_none() && local.line == 2
+        let preview = search_select(mut b, .PreviewResult, ticket, 1)?
+        let assert .Ok(page) = try std.json.decode<PreviewPage>(preview)
+        let far = search_select(mut b, .FindResult, ticket, 1)?
+        let assert .Ok(result) = try std.json.decode<PanelState>(far)
+        let assert .Some(hit) = result.findSection
+        assert result.jump == id && result.line == 4000 && result.line == page.line && hit.row == rows[3999].id
+        assert result.searchMarks.len() == 2 && result.searchMarks[1].row == 3999
+        let invalid = hit.clone()
+        invalid.row = rows[1].id.clone()
+        assert (try backend_section(mut b, id, .WholeDocument, std.json.encode(invalid))).is_err()
+        invalid = hit.clone()
+        invalid.revision = 0
+        assert (try backend_section(mut b, id, .WholeDocument, std.json.encode(invalid))).is_err()
+        assert backend_open_document(mut b, id, false, true)? == before
+        let body = backend_section(mut b, id, .WholeDocument, std.json.encode(hit))?
+        assert body == page.body
+        let assert .Some(open) = b.documents.get_view(id)
+        assert open.window.is_none() && open.ids.lookup(result.line) == .Some(rows[3999].id.clone())
     }
 }

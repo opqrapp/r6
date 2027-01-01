@@ -49,6 +49,7 @@ priv fn locate_result(results: FindResults, selection: u64, now: FindDocument, l
     let .Some(i) = checked_find_piece(now, lookup, piece) else { fail find_changed() }
     let live: view FindPiece = now.parts[i]
     let .Some(row) = lookup.lines.lookup(live.row) else {
+        if doc.window.is_some() && !live.row.is_empty() { fail outside_section() }
         if live.kind == FIND_COMMENT { return FindLocation { thread: live.thread.clone() } }
         fail find_changed()
     }
@@ -67,25 +68,39 @@ priv fn locate_result(results: FindResults, selection: u64, now: FindDocument, l
 
 priv fn result_marks(results: FindResults, selection: u64, now: FindDocument, lookup: FindLookup) -> Vec<FindMark> {
     let marks = Vec.new<FindMark>()
-    let checked = Map.new<u64, bool>()
+    let checked = Map.new<u64, u64>()
     if selection >= results.hits.len() { return move marks }
     let origin = results.hits[selection].document
     for i in 0..results.hits.len() {
         let hit: view FindHit = results.hits[i]
         if hit.document != origin { continue }
         let piece: view FindPiece = results.documents[origin].parts[hit.part]
-        if piece.kind != FIND_BODY && piece.kind != FIND_ATTACHMENT { continue }
-        let .Some(row) = lookup.lines.lookup(piece.row) else { continue }
-        if !checked.contains(hit.part) {
-            checked.insert(hit.part, checked_find_piece(now, lookup, piece).is_some())
+        let mark = FindMark { index: i, row: u64.MAX, start: 0, length: 0, selected: i == selection }
+        if piece.kind == FIND_TITLE {
+            if piece.text == now.title { marks.push(mark) }
+            continue
         }
-        if checked.lookup(hit.part) != .Some(true) { continue }
-        if piece.kind == FIND_ATTACHMENT {
-            marks.push(FindMark { row, start: piece.offset, length: 1, selected: i == selection })
-        } else {
+        if !checked.contains(hit.part) {
+            checked.insert(hit.part, checked_find_piece(now, lookup, piece) ?? u64.MAX)
+        }
+        let .Some(index) = checked.lookup(hit.part) else { continue }
+        if index >= now.parts.len() { continue }
+        let live: view FindPiece = now.parts[index]
+        mark.row = lookup.lines.lookup(live.row) ?? u64.MAX
+        if mark.row == u64.MAX {
+            if live.kind == FIND_COMMENT { marks.push(mark) }
+            continue
+        }
+        if live.kind == FIND_BODY {
             for span in hit.ranges {
-                marks.push(FindMark { row, start: piece.offset + span.start, length: span.len, selected: i == selection })
+                mark.start = live.offset + span.start
+                mark.length = span.len
+                marks.push(mark)
             }
+        } else {
+            mark.start = live.offset
+            mark.length = if live.kind == FIND_ATTACHMENT { 1 } else { live.anchor_length }
+            marks.push(mark)
         }
     }
     marks
@@ -106,7 +121,8 @@ priv fn find_preview_result(session: FindSession, selection: Option<u64>, now: F
         detail = search_display_path(origin, part, false)
         if part.kind == FIND_COMMENT {
             let offset = hit.ranges[0].start
-            let (body, _) = find_excerpt_span(part.text, offset - std.num.min(offset, 8), 180)
+            let cursor = ExcerptCursor {}
+            let (body, _) = find_excerpt_span(part.text, offset - std.num.min(offset, 8), 180, mut cursor)
             detail = if spot.line == 0 { "원문 위치가 없는 댓글 · $body" } else { "댓글 · $body" }
         }
     }
@@ -116,4 +132,29 @@ priv fn find_preview_result(session: FindSession, selection: Option<u64>, now: F
         title: now.title.clone(), detail: search_prefix(detail, 220), document: handle, body,
         line: spot.line, start: spot.start, length: spot.length, tokens: labels, marks
     }
+}
+
+// Browsing a file result shows only the verified name. No asset is exported.
+priv fn preview_file_name(session: FindSession, index: u64, handle: u64, item: WorkspaceEntry)
+    -> str fails { Issue } {
+    let results: view FindResults = session.results
+    let hit: view FindHit = results.hits[index]
+    let file: view FindDocument = results.documents[hit.document]
+    let row = WorkspaceRow { id: item.id.clone(), depth: 0, content: [text_part(item.name)] }
+    let doc = desktop_document([row], item.revision)?
+    let marks = Vec.new<FindMark>()
+    for i in 0..results.hits.len() {
+        let match_hit: view FindHit = results.hits[i]
+        if match_hit.document != hit.document { continue }
+        let piece: view FindPiece = file.parts[match_hit.part]
+        if piece.kind != FIND_TITLE || piece.text != item.name { fail find_changed() }
+        for span in match_hit.ranges {
+            marks.push(FindMark { index: i, row: 0, start: span.start, length: span.len, selected: i == index })
+        }
+    }
+    let span = hit.ranges[0]
+    std.json.encode(PreviewPage {
+        title: item.name.clone(), detail: file.path.clone(), document: handle, body: document_body(doc),
+        line: doc.tree.rows[0].id, start: span.start, length: span.len, tokens: [], marks
+    })
 }
