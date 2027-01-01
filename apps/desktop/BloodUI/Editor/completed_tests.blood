@@ -152,3 +152,54 @@ test "independent completion deadlines keep the next checked branch visible" {
         assert completion_revision(app) == 0
     }
 }
+
+test "completion prefers visible siblings over descendants and preserves child state" {
+    for hide in [false, true] {
+        let s = branch_sample()
+        s.saved.tree.rows[0].style = style_index(.Task)
+        s.saved.tree.rows[1].style = style_index(.Task)
+        s.saved.tree.rows[2].style = style_index(.CompletedTask)
+        if hide { assert set_completed_filter(mut s, true) }
+        assert edit_command(mut s, .ToggleTask, .None, .None, "")
+        let target = s.base.lines[line_at(s.base, s.saved.selection.span.start)]
+        assert target.id == (if hide { 4u64 } else { 3u64 })
+        assert s.saved.selection.span == caret_at(target.start)
+        assert s.base.text.contains("참석자") == !hide
+        assert style_arg(s.saved.tree.rows[1].style) == .Task
+        assert history_step(mut s, false) && s.saved.selection.span == caret_at(0)
+        assert history_step(mut s, true) && s.saved.selection.span == caret_at(target.start)
+    }
+}
+
+test "completion goes back to a sibling root or parent before crossing into another branch" {
+    for hide in [false, true] {
+        let s = branch_sample()
+        s.saved.tree.rows[1].style = style_index(.Task)
+        s.saved.tree.rows[2].style = style_index(.Task)
+        s.saved.tree.rows[3].style = style_index(.Task)
+        if hide { assert set_completed_filter(mut s, true) }
+        assert move_input(mut s, s.base.lines[1].start, .MoveCaret)
+        assert edit_command(mut s, .ToggleTask, .None, .None, "")
+        assert s.saved.selection.span == caret_at(0)
+        assert move_input(mut s, s.base.lines[s.base.lines.len() - 2].start, .MoveCaret)
+        assert edit_command(mut s, .ToggleTask, .None, .None, "")
+        assert s.base.lines[line_at(s.base, s.saved.selection.span.start)].id == 3
+        assert edit_command(mut s, .ToggleTask, .None, .None, "")
+        assert s.base.lines[line_at(s.base, s.saved.selection.span.start)].id == (if hide { 1u64 } else { 4u64 })
+    }
+}
+
+test "deferred completion follows the hidden ancestor and keeps unrelated reverse selections" {
+    let s = branch_sample()
+    s.saved.tree.rows[0].style = style_index(.Task)
+    s.saved.tree.rows[3].style = style_index(.Task)
+    assert set_completed_filter(mut s, true)
+    assert move_input(mut s, s.base.lines[4].start, .MoveCaret)
+    assert toggle_task(mut s, 4) && hide_waiting(mut s)
+    assert s.saved.selection.span == caret_at(s.base.lines[2].start)
+    assert move_input(mut s, units(s.base.text), .MoveCaret)
+    assert move_input(mut s, s.base.lines[2].start, .ExtendSelection)
+    assert toggle_task(mut s, 1) && hide_waiting(mut s)
+    assert s.base.text == "기록" && s.saved.selection.anchor == units(s.base.text)
+    assert active_end(s.saved.selection) == 0
+}

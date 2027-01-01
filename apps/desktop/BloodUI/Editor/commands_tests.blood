@@ -64,6 +64,8 @@ test "Markdown conversion is atomic and a checked task continues as unchecked" {
     assert insert_input(mut s, "전송", caret_at(0)) && return_key(mut s)
     assert s.saved.tree.rows[1].style == 9
     assert edit_command(mut s, .ToggleTask, .None, .None, "") && s.saved.tree.rows[1].style == 10
+    assert s.saved.selection.span == caret_at(0)
+    assert move_input(mut s, s.base.lines[1].start, .MoveCaret)
     assert return_key(mut s) && s.saved.tree.rows[1].style == 0 && s.saved.tree.rows.len() == 2
     assert insert_input(mut s, "# ", caret_at(u64.MAX)) && s.saved.tree.rows[1].style == 0
     assert mark_input(mut s, "가", caret_at(1), caret_at(u64.MAX))

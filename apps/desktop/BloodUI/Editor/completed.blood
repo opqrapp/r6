@@ -32,6 +32,55 @@ priv fn protected_branch(s: Input, first: u64, last: u64) -> bool {
     protected_rows(s, first, stop)
 }
 
+// Preorder keeps siblings between the parent and the next shallower row.
+// Read the projection so folded descendants and filtered siblings never win.
+priv fn visible_neighbor(page: Page, rows: Vec<Row>, first: u64, stop: u64) -> Option<Line> {
+    assert first < stop && stop <= rows.len()
+    if page.filtered_empty { return .None }
+    let depth = rows[first].depth
+    let previous: Option<Line> = .None
+    for line in page.lines {
+        let level = rows[line.index].depth
+        if line.index < first {
+            if level <= depth { previous = .Some(line) }
+            continue
+        }
+        if line.index < stop || level > depth { continue }
+        if level == depth { return .Some(line) }
+        break
+    }
+    previous
+}
+
+priv fn filtered_selection(next: Snapshot, page: Page, old: Page, current: Selection) -> Selection {
+    if page.filtered_empty { return Selection { span: caret_at(0) } }
+    if mapped(page, old, next.tree, current.span, 1) is .Some(span) {
+        let anchor = current.anchor
+        if anchor != u64.MAX {
+            anchor = if anchor == current.span.start { span.start } else { span.start + span.len }
+        }
+        return Selection { span, anchor, ..current }
+    }
+    if current.span.len > 0 && mapped(page, old, next.tree, caret_at(active_end(current)), 1) is .Some(caret) {
+        return Selection { span: caret }
+    }
+    // A parent may disappear while the caret is still in an unchecked child.
+    let rows: view Vec<Row> = next.tree.rows
+    let root = old.lines[line_at(old, active_end(current))].index
+    let depth = rows[root].depth
+    let i = root
+    while depth > 0 && i > 0 {
+        i -= 1
+        if rows[i].depth >= depth { continue }
+        depth = rows[i].depth
+        if style_arg(rows[i].style) == .CompletedTask && !next.waiting_rows.contains(rows[i].id) {
+            root = i
+        }
+    }
+    let target = visible_neighbor(page, rows, root, after(rows, root)) ?? page.lines[0]
+    Selection { span: caret_at(target.start) }
+}
+
 priv fn set_completed_filter(mut s: Input, hide: bool) -> bool {
     if s.mark.is_some() || s.base.lines.is_empty() || s.saved.hide_completed == hide { return false }
     s.saved.waiting_rows.clear()
@@ -42,21 +91,15 @@ priv fn set_completed_filter(mut s: Input, hide: bool) -> bool {
 priv fn refresh_filter(mut s: Input, hide: bool) -> bool {
     let current = s.saved.selection
     let end = active_end(current)
-    let line = s.base.lines[line_at(s.base, end)]
     let range = current.span
     if !hide && range.len != 0 {
         let first = s.base.lines[line_at(s.base, range.start)].index
         let last = s.base.lines[line_at(s.base, range.start + range.len)].index
-        if protected_rows(s, first, last + 1) { range = caret_at(end) }
+        if protected_rows(s, first, last + 1) { current = Selection { span: caret_at(end) } }
     }
     s.saved.hide_completed = hide
     let page = project_waiting(s.saved.tree, s.saved.folded, s.saved.focus, hide, s.saved.waiting_rows)
-    let fallback = page.lines[page.lines.len() - 1].start
-    for row in page.lines {
-        if row.index >= line.index { fallback = row.start; break }
-    }
-    let span = mapped(page, s.base, s.saved.tree, range, 1) ?? caret_at(fallback)
-    s.saved.selection = Selection { span }
+    s.saved.selection = filtered_selection(s.saved, page, s.base, current)
     s.branches = BranchSelection {}
     s.expansion.clear()
     s.base = move page
