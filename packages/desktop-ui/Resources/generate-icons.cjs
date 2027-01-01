@@ -45,17 +45,37 @@ function selected(name, shapes) {
     }
 }
 
-function png(key, source) {
+function artwork(source) {
     const [name, variant] = source.split(':')
     const shapes = icons[name]
-    assert(shapes && (!variant || variant === 'fill'), source)
+    assert(shapes, source)
+    if (!variant) return shapes.map(shape => element(shape)).join('')
+    if (variant === 'fill') {
+        return '<mask id="selected">' + selected(name, shapes) + '</mask>' +
+            '<rect width="24" height="24" mask="url(#selected)"/>'
+    }
+    // Compose the small details once, keeping each settings icon a single tintable mask.
+    const stroke = (d, strokeWidth = 1.5) =>
+        element(['path', { d, stroke: 'currentColor', strokeWidth, strokeLinecap: 'round', strokeLinejoin: 'round' }])
+    const scaled = transform => shapes.map(([tag, attrs]) =>
+        element([tag, { ...attrs, transform, strokeWidth: 2.2 }])).join('')
+    switch (source) {
+        case 'SquareIcon:motion':
+            return scaled('translate(8 3.6) scale(.65 .7)') + stroke('M3.5 7.5H6 M1.5 12H6 M3.5 16.5H6')
+        case 'PanelTopIcon:scrollbar':
+            return shapes.map(shape => element(shape)).join('') + stroke('M17.5 12.5V17', 2.4)
+        case 'TextIcon:replace':
+            return scaled('translate(-1 2) scale(.85 .58)') + stroke('M6 14H12 M3 19H21 M17 15L21 19L17 23')
+        default:
+            throw Error('Unknown icon variant: ' + source)
+    }
+}
+
+function png(key, source) {
     const side = key.startsWith('icon.16.') ? 32 : 48
     // Desk UI reserves a full 24pt cell for small controls.
     const pad = key.startsWith('icon.24.') && key.endsWith('.small') ? 4 : 0
-    const body = variant
-        ? '<mask id="selected">' + selected(name, shapes) + '</mask>' +
-          '<rect width="24" height="24" mask="url(#selected)"/>'
-        : shapes.map(shape => element(shape)).join('')
+    const body = artwork(source)
     const box = [-pad, -pad, 24 + 2 * pad, 24 + 2 * pad].join(' ')
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}" viewBox="${box}">${body}</svg>`
     const image = new Resvg(svg, { font: { loadSystemFonts: false } }).render()

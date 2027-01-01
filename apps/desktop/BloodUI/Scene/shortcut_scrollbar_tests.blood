@@ -4,7 +4,7 @@ test "the shortcut thumb uses the last page even when a heading costs one visibl
     let s = shortcut_table_fixture()
     assert !s.system_scroll
     let panel = area(0.0, 0.0, 170.0, 280.0)
-    let table = shortcut_table(panel)
+    let table = shortcut_table(s, panel)
     let lines = shortcut_lines(s)
     assert shortcut_end(lines, table, 0) == 7 && shortcut_begin(lines, table, lines.len()) == 1
     for first in [0u64, 1] {
@@ -103,7 +103,7 @@ test "the shortcut thumb stays visible but ignores the pointer during attachment
         target, fields: AttachmentFields { name: "초안", width: "", caption: "" }, anchor: area(8.0, 40.0, 40.0, 20.0)
     })
     let panel = area(0.0, 0.0, 170.0, 280.0)
-    let table = shortcut_table(panel)
+    let table = shortcut_table(s, panel)
     let f = ShellFrame {}
     shortcut_list(mut f, s, panel)
     let x = table.x + table.w - 4.0

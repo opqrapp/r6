@@ -7,12 +7,13 @@ test "panel pagination counts only actual detail rows and stops at the last full
         PanelRow { title: "답글", op: .ShareRead }
     ]
     let s = shell_fixture()
-    let body = area(0.0, PANEL_HEADER_HEIGHT, 220.0, PANEL_ROW_HEIGHT + PANEL_DETAIL_HEIGHT)
+    let height = navigation_height(s.theme.style)
+    let body = area(0.0, PANEL_HEADER_HEIGHT, 220.0, height + PANEL_DETAIL_HEIGHT)
     let f = ShellFrame {}
     panel_list(mut f, s, body, rows, 5)
     assert f.hits.len() == 2 && f.panel_limits[5] == 1
-    assert f.hits[0].rect.h == PANEL_ROW_HEIGHT && f.hits[1].rect.h == PANEL_DETAIL_HEIGHT
-    assert f.hits[1].rect.y == body.y + PANEL_ROW_HEIGHT
+    assert f.hits[0].rect.h == height && f.hits[1].rect.h == PANEL_DETAIL_HEIGHT
+    assert f.hits[1].rect.y == body.y + height
     assert scroll_tool_range(mut s, 5, f.panel_limits[5], true, 40)
     let last = ShellFrame {}
     panel_list(mut last, s, body, rows, 5)

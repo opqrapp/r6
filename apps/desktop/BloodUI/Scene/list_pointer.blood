@@ -3,7 +3,7 @@ namespace outline
 // Scrolling must stop at the last full row, even if the saved offset is
 // larger after collapsing a folder or resizing a stacked sidebar.
 priv fn list_limit(s: Shell, mode: u64, r: Box) -> u64 {
-    if mode == 1 { return tree_limit(s.theme.style, space_rows(s), r.h) }
+    if mode == 1 { return tree_limit(space_rows(s), r.h) }
     let total = s.pins.len()
     let visible = std.f64.floor(r.h / navigation_height(s.theme.style)).to_u64()
     total - std.num.min(total, visible)

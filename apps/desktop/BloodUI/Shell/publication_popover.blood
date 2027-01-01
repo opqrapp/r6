@@ -20,10 +20,10 @@ priv fn publication_bounds(s: Shell, anchor: Box, width: f64, height: f64) -> Bo
     if !publication_input(s.field) {
         desired = 46.0
         for row in s.rows {
-            desired += panel_row_height(row)
+            desired += panel_row_height(s.theme.style, row)
             if desired >= 560.0 { break }
         }
-        desired = std.f64.clamp(desired, 46.0 + PANEL_ROW_HEIGHT, 560.0)
+        desired = std.f64.clamp(desired, 46.0 + navigation_height(s.theme.style), 560.0)
         minimum = std.f64.min(desired, 46.0 + 2.0 * PANEL_DETAIL_HEIGHT)
     }
     if bottom - below >= minimum {

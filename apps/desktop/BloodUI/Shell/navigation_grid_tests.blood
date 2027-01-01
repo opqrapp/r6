@@ -40,7 +40,7 @@ test "UI3 navigation keeps a fixed pitch while a keyboard selection scrolls to t
         assert last.y + last.h <= r.h
         assert dock_offset(s, 1) == list_limit(s, 1, r)
         let plate = tree_surface(style, last)
-        assert plate.x == if figma { 8.0 } else { 6.0 }
+        assert plate.x == PANEL_INSET
         assert plate.h == 24.0
         let assert .Some(hit) = shell_hit(f, 80.0, last.y + last.h - 1.0)
         assert hit.op == .SpaceHeader && hit.a == .Value(13)
@@ -55,15 +55,22 @@ test "UI3 settings keep the 32 point row clickable and expose a focused switch a
         s.theme.style = style
         let f = control_frame(s)
         f.group = 16
-        settings_list(mut f, s, area(0.0, 0.0, 170.0, 270.0 - navigation_header_height(style, 6, 40.0)))
+        settings_list(mut f, s, area(0.0, 0.0, 170.0, 270.0 - PANEL_HEADER_HEIGHT))
         show_focus(mut f, s.controls)
         let figma = style == .Figma
-        assert f.panel_limits[6] == if figma { 4 } else { 2 }
+        assert f.panel_limits[6] == if figma { 4 } else { 3 }
         let p = f.parts[1]
         assert p.a == .ToggleWriting && p.role == SWITCH && p.focused
         assert p.h == if figma { 32.0 } else { 26.0 }
         let assert .Some(i) = action_at(f.parts, p.x + 1.0, p.y + p.h - 1.0)
         assert i == 1
+        assert action_at(f.parts, 154.0, p.y + p.h * 0.5) == .Some(1)
+        if !figma {
+            let ring = for d in f.draws {
+                if d.color == FOCUS && d.rect.w == 22.0 { break d.rect.x }
+            } else { -1.0 }
+            assert ring == 143.0
+        }
         let toggles = 0u64
         for draw in f.draws {
             if !(draw.widget is .Switch || draw.widget is .Check) { continue }
@@ -75,29 +82,108 @@ test "UI3 settings keep the 32 point row clickable and expose a focused switch a
     }
 }
 
-test "UI3 settings track and thumb keep their geometry with a visible high contrast edge" {
+test "settings icons share the row action and only links have trailing arrows" {
     let s = shell_fixture()
-    let row = settings_rows(s)[1]
+    s.catalog.synced = true
+    s.theme.writing = true
+    s.motion = false
+    s.system_scroll = true
+    let f = control_frame(s)
+    settings_list(mut f, s, area(0.0, 0.0, 240.0, 352.0))
+    assert f.parts.len() == 11
+    assert f.parts[1].role == SWITCH && f.parts[1].selected
+    assert f.parts[2].role == SWITCH && !f.parts[2].selected
+    assert f.parts[3].role == SWITCH && f.parts[3].selected
+    for i in 0..f.parts.len() {
+        let p = f.parts[i]
+        assert p.enabled && p.x == 0.0 && p.w == 240.0
+        assert action_at(f.parts, 1.0, p.y + 1.0) == .Some(i)
+    }
+    let rows = settings_rows(s)
+    let icons = Vec.new<str>()
+    let headings = Vec.new<u64>()
+    let links = Vec.new<u64>()
+    for d in f.draws {
+        if d.symbol.is_empty() { continue }
+        let assert .Some(i) = action_at(f.parts, d.rect.x, d.rect.y)
+        if d.symbol == "chevron.down" {
+            assert f.parts[i].role == BUTTON && d.rect.x < 36.0
+            headings.push(i)
+        } else if d.symbol == "chevron.right" {
+            assert f.parts[i].role == BUTTON && d.rect.x > 200.0
+            links.push(i)
+        } else {
+            assert d.symbol == rows[i].detail && !icons.contains(d.symbol)
+            assert d.rect.x == 24.0 && d.rect.w == 14.0 && d.rect.h == 14.0
+            assert d.control.is_none()
+            icons.push(d.symbol.clone())
+        }
+    }
+    assert icons.len() == 8
+    assert headings == [0, 5, 7]
+    assert links == [4, 6, 8, 9, 10]
+}
+
+priv fn verify_setting_columns(s: Shell, width: f64, heading: f64, name: f64, right: f64)
+    needs { std.test.Asserts } {
+    let figma = s.theme.style == .Figma
+    let height = if figma { 32.0f64 } else { 26.0 }
+    let f = control_frame(s)
+    f.group = 16
+    let rows = settings_rows(s)
+    setting_item(mut f, s, area(0.0, 0.0, width, height), rows[3])
+    setting_item(mut f, s, area(0.0, height, width, height), rows[4])
+    setting_heading(mut f, area(0.0, height * 2.0, width, height), rows[0], true)
+    let title = for d in f.draws { if d.text == "화면" { break d.rect.x } } else { -1.0 }
+    let link = for d in f.draws { if d.text == "편집기 폰트" { break d.rect.x } } else { -1.0 }
+    assert title == heading && link == name
+    for i in [3u64, 4] {
+        let x = for d in f.draws { if d.symbol == rows[i].detail { break d.rect.x } } else { -1.0 }
+        assert x + 14.0 + 6.0 == name
+    }
+    let scene = ui.Scene.open<u64>(64, width.to_f32(), 100.0)
+    let content = prepare_content(s, move f.draws, move f.parts)
+    step_desktop(mut scene, mut content, s.pointer, width, 100.0, 0, .Instant)
+    let choice = for i in 0..content.commands.len() {
+        let widget = content.commands[i].widget
+        if widget is .Switch || widget is .Check { break i }
+    } else { content.commands.len() }
+    assert choice < content.commands.len()
+    let action = control_id(content.commands[choice])
+    let assert .Some(label) = scene.rect_of(action)
+    let assert .Some(node) = scene.slab.shown.find(action)
+    let pad = scene.slab.shown.style[node].pad
+    assert label.x + pad.left == name.to_f32()
+    let slot = ui.key("dotbeam").child("widget").index(content.commands[choice].view_key)
+    let track = if figma { slot.child("switch").child("overlay").child("track") }
+                else { slot.child("check").child("indicator").child("box") }
+    let assert .Some(box) = scene.rect_of(track)
+    assert box.x + box.w == (width - right).to_f32()
+    assert box.h == 16.0 && label.x + label.w - pad.right == box.x - 4.0
+    if !figma { assert box.w == 16.0; return }
+    let assert .Some(thumb) = scene.rect_of(track.child("thumb"))
+    assert box.w == 32.0 && box.y == 8.0
+    assert thumb.w == 14.0 && thumb.h == 14.0
+    let assert .Some(i) = scene.slab.shown.find(track)
+    let style = scene.slab.shown.style[i]
+    assert style.border_w == if s.theme.contrast { 1.0 } else { 0.0 }
+    if s.theme.contrast { assert style.border == .Some(content.theme.palette().ink) }
+}
+
+test "settings names share a column and trailing choices preserve the label gap and contrast" {
+    let s = shell_fixture()
+    for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+        s.theme.style = style
+        verify_setting_columns(s, 240.0, 36.0, 44.0, 16.0)
+        verify_setting_columns(s, 180.0, 30.0, 38.0, 8.0)
+        verify_setting_columns(s, 170.0, 20.0, 28.0, 8.0)
+    }
+    s.theme.style = .Figma
     for dark in [false, true] {
         s.night = dark
         for contrast in [false, true] {
             s.theme.contrast = contrast
-            let f = control_frame(s)
-            f.group = 16
-            setting_item(mut f, s, area(0.0, 0.0, 170.0, 32.0), row)
-            let scene = ui.Scene.open<u64>(64, 170.0, 80.0)
-            let content = prepare_content(s, move f.draws, move f.parts)
-            step_desktop(mut scene, mut content, s.pointer, 170.0, 80.0, 0, .Instant)
-            let slot = ui.key("dotbeam").child("widget").index(content.commands[0].view_key)
-            let track = slot.child("switch").child("overlay").child("track")
-            let assert .Some(box) = scene.rect_of(track)
-            let assert .Some(thumb) = scene.rect_of(track.child("thumb"))
-            assert box.w == 32.0 && box.h == 16.0 && box.y == 8.0
-            assert thumb.w == 14.0 && thumb.h == 14.0
-            let assert .Some(i) = scene.slab.shown.find(track)
-            let style = scene.slab.shown.style[i]
-            assert style.border_w == if contrast { 1.0 } else { 0.0 }
-            if contrast { assert style.border == .Some(content.theme.palette().ink) }
+            verify_setting_columns(s, 170.0, 20.0, 28.0, 8.0)
         }
     }
 }
@@ -136,4 +222,32 @@ test "fitting the wider row preserves splits in the narrower row after column ro
     assert resize_split(mut s, divider, 666)
     assert dock_widths(s, 1269.0) == (239.0, 239.0)
     assert can_split(s, pane_bounds(s, 1269.0, 744.0), .Right)
+}
+
+test "workspace children share the disclosure column and keep room for both hover actions" {
+    let s = tree_shell_fixture()
+    assert toggle_space(mut s, 12)
+    s.spaceTree.previews.insert(12, SpacePreview { entries: s.catalog.entries.clone() })
+    s.pointer = ControlPointer { x: 90.0, y: 48.0 }
+    for width in [170.0f64, 180.0, 186.0, 192.0, 240.0] {
+        let step = if width <= 180.0 { 0.0 } else if width == 186.0 { 6.0 } else { 12.0 }
+        let f = control_frame(s)
+        explorer_list(mut f, s, area(0.0, 0.0, width, 420.0), 1)
+        assert tree_row(f, .ToggleSpace, 11).x == 8.0
+        for op in [CommandOp.DiscloseCollection, .DisclosePreview] {
+            let arrow = tree_row(f, op, 1)
+            assert arrow.x == 8.0 + step && arrow.w == 24.0
+            let assert .Some(hit) = shell_hit(f, arrow.x + 23.0, arrow.y + 16.0)
+            assert hit.op == op && hit.a == .Value(1)
+        }
+        let folder = row_hit(f, 1)
+        let label = for d in f.draws {
+            if d.text == "기록" && within(folder, d.rect.x, d.rect.y) { break d.rect }
+        } else { area(0.0, 0.0, 0.0, 0.0) }
+        assert label.x == 53.0 + step
+        assert label.x + label.w + 3.0 == tree_row(f, .ExplorerMenu, 1).x
+        if width == 180.0 { assert label.w == 68.0 }
+    }
+    assert collection_indent(2, 170.0) == 14.0
+    assert collection_indent(3, 170.0) == 21.0
 }

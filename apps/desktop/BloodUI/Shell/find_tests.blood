@@ -226,12 +226,13 @@ test "scope and filters occupy one compact toolbar above the measured results" {
     s.find.rows = [PanelRow { title: "😀 검색 범위", detail: "매우 긴 문서 이름입니다", excerpt, op: .FindResult, b: .Value(7) }]
     let f = shell_frame(s, 1120.0, 744.0)
     let .Some(panel) = tool_rect(f, 3) else { assert false; return }
-    let .Some(scope) = shell_hit(f, panel.x + panel.w - PANEL_INSET - 60.0, panel.y + 76.0) else { assert false; return }
-    let .Some(filters) = shell_hit(f, panel.x + panel.w - 23.0, panel.y + 76.0) else { assert false; return }
+    let tools = panel.y + PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT
+    let .Some(scope) = shell_hit(f, panel.x + panel.w - PANEL_INSET - 60.0, tools + 12.0) else { assert false; return }
+    let .Some(filters) = shell_hit(f, panel.x + panel.w - 23.0, tools + 12.0) else { assert false; return }
     assert scope.op == .FindOption && scope.a == .SearchScope && scope.rect.w == 24.0
     assert filters.op == .FindOption && filters.a == .SearchFilters
-    let .Some(result) = shell_hit(f, panel.x + 55.0, panel.y + 100.0) else { assert false; return }
-    assert result.op == .FindResult && result.rect.y == panel.y + 88.0 && result.rect.h == PANEL_DETAIL_HEIGHT
+    let .Some(result) = shell_hit(f, panel.x + 55.0, tools + FIND_TOOL_HEIGHT + 4.0) else { assert false; return }
+    assert result.op == .FindResult && result.rect.y == tools + FIND_TOOL_HEIGHT && result.rect.h == PANEL_DETAIL_HEIGHT
     provide { GlyphMeasure } {
         prepare_find_rows(mut s.find, f)
         let item: view FindExcerpt = s.find.rows[0].excerpt
@@ -244,7 +245,7 @@ test "scope and filters occupy one compact toolbar above the measured results" {
     let menu = find_menu(s, false)
     assert menu.len() == 8 && menu[2].checked && menu[5].checked
     let filtered = shell_frame(s, 1120.0, 744.0)
-    let .Some(reset) = shell_hit(filtered, panel.x + 55.0, panel.y + 95.0) else { assert false; return }
+    let .Some(reset) = shell_hit(filtered, panel.x + 55.0, result.rect.y + 4.0) else { assert false; return }
     assert reset.op == .ResetSearchOptions
     recover_find(mut s, reset.op)
     assert s.find.options.kind == 0 && s.find.options.flags == 1 && s.query == "검색"

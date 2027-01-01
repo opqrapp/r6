@@ -21,7 +21,7 @@ priv fn choice_highlight(mac: bool, p: Palette, color: ui.Color) -> Option<ui.Gr
 
 pub fn checkbox<Msg>(
     mut v: ui.View<Msg>, key: str, label: str, state: ui.kit.CheckState,
-    disabled: bool, theme: Theme, move msg: Msg,
+    disabled: bool, theme: Theme, move msg: Msg, placement: ChoicePlacement = .Standard,
 ) {
     let p = theme.palette()
     let figma = theme.is_figma()
@@ -36,7 +36,8 @@ pub fn checkbox<Msg>(
             bg: .Some(ui.Color.clear())
             hover_bg: if figma && !disabled { .Some(p.bg) } else { .None }
             radius: if figma { FIGMA_RADIUS } else { 0.0 }
-            pad: theme.label_insets(side + SPACE_SM, 0.0)
+            pad: if placement == .Trailing { theme.label_insets(0.0, side + SPACE_XS) }
+                 else { theme.label_insets(side + SPACE_SM, 0.0) }
         })
         if disabled {
             v.text_box("action", label, .Fill, .Fill, st)
@@ -48,6 +49,7 @@ pub fn checkbox<Msg>(
         if state is .Indeterminate { v.describe(0u8, "mixed") }
         v.row("indicator", ui.Box { h: .Fill, align: .Center }, |mut v| {
             v.decorative()
+            if placement == .Trailing { v.spacer("lead", .Fill, .Fill) }
             let fill = if figma && disabled { theme.figma_disabled() }
                 else if disabled { p.muted } else { theme.focus_color() }
             let mac = theme.is_mac()

@@ -4,40 +4,46 @@ namespace outline
 // hit testing and pagination in the same coordinate system.
 priv const DEFAULT_SPACE_WIDTH: f64 = 240.0
 priv const TITLE_BAR_HEIGHT: f64 = 40.0
-priv const PANEL_HEADER_HEIGHT: f64 = 32.0
+priv const PANEL_HEADER_HEIGHT: f64 = TITLE_BAR_HEIGHT
+priv const PANEL_BUTTON_SIZE: f64 = 24.0
+priv const FIND_INPUT_HEIGHT: f64 = 32.0
+priv const FIND_TOOL_HEIGHT: f64 = PANEL_BUTTON_SIZE
 priv const PANEL_ROW_HEIGHT: f64 = 26.0
 priv const PANEL_DETAIL_HEIGHT: f64 = 44.0
 priv const DOCUMENT_ROW_HEIGHT: f64 = 62.0
-priv const PANEL_INSET: f64 = 6.0
-priv const PANEL_TEXT_X: f64 = 14.0
+priv const PANEL_INSET: f64 = 8.0
+priv const PANEL_TEXT_X: f64 = 16.0
+priv const PANEL_ICON_WIDTH: f64 = 22.0
 priv const PANEL_TITLE_SIZE: f64 = 13.0
 priv const PANEL_BODY_SIZE: f64 = 12.0
 priv const PANEL_META_SIZE: f64 = 11.0
 
-// Only the top right panel shares the tab strip. Prompts push both columns down.
-priv fn panel_header_height(y: f64) -> f64 {
-    if y == 0.0 { TITLE_BAR_HEIGHT } else { PANEL_HEADER_HEIGHT }
+priv fn panel_input_box(r: Box, y: f64) -> Box {
+    area(r.x + PANEL_INSET, y + 2.0, r.w - 2.0 * PANEL_INSET, FIND_INPUT_HEIGHT - 4.0)
 }
 
-// The UI3 navigation grid is independent of search notices and multi-line cards.
-priv fn ui3_navigation(style: deskui.ThemeStyle, mode: u64) -> bool {
-    if style != .Figma { return false }
-    match dock_tool(mode) {
-        .Explorer | .Favorites | .Settings => true
-        _ => false
+priv fn panel_search_input(mut f: ShellFrame, hit: Hit, name: str, active: bool, empty: bool) -> (Box, Box) {
+    let box = hit.rect
+    if active && f.style == .Desk {
+        fill_shell(mut f, inset_box(box, -2.0), BROWSE_PICK, 7.0)
+        fill_shell(mut f, box, BROWSE_STRIPE, 5.0)
+        fill_shell(mut f, inset_box(box, 1.0), BROWSE_PAPER, 4.0)
+    } else { input_surface(mut f, control_plate(f.style, box), active) }
+    search_symbol(mut f, box, area(box.x + 6.0, box.y, 16.0, box.h), 12.0, BROWSE_NOTE)
+    let reserve = if empty { 6.0 } else { PANEL_BUTTON_SIZE + 2.0 }
+    let input = area(box.x + 22.0, box.y + 2.0, box.w - 22.0 - reserve, box.h - 4.0)
+    let label = area(input.x + 5.0, input.y, input.w - 5.0, input.h)
+    if active { f.field = .Some(input) }
+    else {
+        let target = Box { w: box.w - reserve, ..box }
+        part(mut f, Hit { rect: target, ..hit }, name, BUTTON, false, true)
     }
-}
-
-priv fn navigation_header_height(style: deskui.ThemeStyle, mode: u64, y: f64) -> f64 {
-    if ui3_navigation(style, mode) { TITLE_BAR_HEIGHT } else { panel_header_height(y) }
+    let clear = area(box.x + box.w - reserve, input.y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
+    (label, clear)
 }
 
 priv fn navigation_height(style: deskui.ThemeStyle, standard: f64 = PANEL_ROW_HEIGHT) -> f64 {
     if style == .Figma { 32.0 } else { standard }
-}
-
-priv fn navigation_inset(style: deskui.ThemeStyle) -> f64 {
-    if style == .Figma { 8.0 } else { PANEL_INSET }
 }
 
 priv fn navigation_size(style: deskui.ThemeStyle, standard: f64 = PANEL_TITLE_SIZE) -> f64 {
@@ -103,20 +109,5 @@ priv fn document_card(mut f: ShellFrame, r: Box, selected: bool, current: bool) 
     else { draw_face(mut f, card, face) }
     if current {
         fill_shell(mut f, area(card.x, card.y + 8.0, 2.0, card.h - 16.0), BROWSE_STRIPE, 1.0)
-    }
-}
-
-priv fn panel_heading(mut f: ShellFrame, r: Box, end: f64, icon: str, title: str, navigation: bool) {
-    let y = r.y + (r.h - 24.0) * 0.5
-    let inset = if navigation { navigation_inset(f.style) } else { PANEL_INSET }
-    let box = area(r.x + inset, y, 24.0, 24.0)
-    let x = r.x + PANEL_TEXT_X
-    if !icon.is_empty() {
-        symbol(mut f, box, icon, 14.0, BROWSE_NOTE)
-        x = box.x + box.w + 4.0
-    }
-    if !title.is_empty() && end > x + 4.0 {
-        let size = if navigation { navigation_size(f.style) } else { PANEL_TITLE_SIZE }
-        caption(mut f, area(x, y, end - x - 4.0, box.h), title, size, BROWSE_INK, true, false)
     }
 }

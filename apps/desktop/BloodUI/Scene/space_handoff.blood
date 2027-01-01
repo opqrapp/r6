@@ -47,7 +47,7 @@ priv fn explorer_height(app: Editor) -> f64 {
     let other = app.shell.dock.other.icons.contains(1)
     let layout = shell_layout(app.shell, app.width, app.height)
     for tool in stack_layout(app.shell, layout, other).tools {
-        if arg_value(tool.a) == 1 { return tool.rect.h - panel_header_height(tool.rect.y) }
+        if arg_value(tool.a) == 1 { return tool.rect.h - PANEL_HEADER_HEIGHT }
     }
     0.0
 }

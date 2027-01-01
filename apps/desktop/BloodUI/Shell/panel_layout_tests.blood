@@ -34,3 +34,45 @@ test "space and search panels leave the entire middle column for writing" {
     assert_panel_line(frame, row, "오전 산책", document_body_box(row), 11.0)
     assert_panel_line(frame, row, "개인 › 기록", document_meta_box(row), PANEL_META_SIZE)
 }
+
+test "all dock titles and first rows stay aligned in either column and below a split" {
+    let s = tree_shell_fixture()
+    s.pins = [PanelRow { title: "기록", op: .OpenPin, a: .Value(2) }]
+    s.organizations = [PanelRow { title: "개인", op: .OpenDocument, a: .Value(2) }]
+    s.inbox = [PanelRow { title: "새 알림", op: .OpenThread, a: .Value(1) }]
+    s.key_hint = "먼저 입력을 마쳐 주세요."
+    for style in [deskui.ThemeStyle.Figma, .MacOS, .Desk] {
+        s.theme.style = style
+        for panel in [area(320.0, 0.0, 170.0, 271.0), area(0.0, 40.0, 240.0, 420.0), area(0.0, 334.0, 180.0, 280.0)] {
+            for mode in [1u64, 2, 3, 4, 5, 6, SHORTCUT_TOOL] {
+                let f = control_frame(s)
+                let tool = dock_tool(mode)
+                if tool == .Shortcuts { draw_shortcut_panel(mut f, s, panel) }
+                else { draw_sidebar(mut f, s, panel, mode) }
+                let assert .Some(drag) = shell_hit(f, panel.x + 16.0, panel.y + 20.0)
+                assert drag.op == .DockTool && drag.a == tool_arg(mode)
+                let assert .Some(close) = shell_hit(f, panel.x + panel.w - 20.0, panel.y + 20.0)
+                assert close.op == .Sidebar && close.b == .HideTool
+                assert close.rect.y == panel.y + 8.0 && close.rect.x + close.rect.w == panel.x + panel.w - 8.0
+                let title = for d in f.draws {
+                    if d.text.is_empty() || d.clip is .None { continue }
+                    let assert .Some(box) = d.clip
+                    if box.y >= panel.y + 40.0 { continue }
+                    assert box.x == panel.x + 16.0 && box.y == close.rect.y && box.h == close.rect.h
+                    assert box.x + box.w <= drag.rect.x + drag.rect.w
+                    assert d.size == 13.0 && d.face == caption_weight(style, true)
+                    break true
+                } else { false }
+                assert title
+                if tool == .Find || tool == .Shortcuts {
+                    let assert .Some(input) = shell_hit(f, panel.x + 10.0, panel.y + 56.0)
+                    assert input.op == if tool == .Find { .Search } else { .FilterShortcuts }
+                    assert input.rect.x == panel.x + 8.0 && input.rect.y == panel.y + 42.0
+                    continue
+                }
+                let assert .Some(row) = shell_hit(f, panel.x + 64.0, panel.y + 40.0)
+                assert row.rect.y == panel.y + 40.0 && row.rect.h == navigation_height(style)
+            }
+        }
+    }
+}

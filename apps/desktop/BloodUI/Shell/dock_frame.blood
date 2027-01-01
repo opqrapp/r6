@@ -105,13 +105,11 @@ priv fn can_restore_tool(s: Shell, mode: u64) -> bool {
 }
 
 priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
-    let y = r.y + (r.h - 24.0) * 0.5
+    let y = r.y + (PANEL_HEADER_HEIGHT - PANEL_BUTTON_SIZE) * 0.5
     let compact = mode == 1 && r.w < 192.0 && can_restore_tool(s, mode)
-    let slot = if compact { 20.0 } else { 24.0 }
-    let navigation = ui3_navigation(f.style, mode)
-    let inset = if navigation { navigation_inset(f.style) } else { PANEL_INSET }
-    let end = r.x + r.w - inset - slot
-    let close = area(end, y, slot, 24.0)
+    let slot = if compact { 20.0 } else { PANEL_BUTTON_SIZE }
+    let end = r.x + r.w - PANEL_INSET - slot
+    let close = area(end, y, slot, PANEL_BUTTON_SIZE)
     let tool = is_dock_tool(mode)
     let hit = Hit { rect: close, op: .Sidebar, a: if tool { tool_arg(mode) } else { .CloseSidebar }, b: if tool { .HideTool } else { .ToggleTool } }
     panel_button(mut f, hit, "xmark", if mode == 3 { "검색 닫기" } else { "패널 닫기" }, 12.0)
@@ -119,13 +117,13 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
     if tool {
         if can_restore_tool(s, mode) {
             end -= slot
-            let rect = area(end, y, slot, 24.0)
+            let rect = area(end, y, slot, PANEL_BUTTON_SIZE)
             panel_button(mut f, Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .RestoreTool }, "rectangle.split.1x2", "복원", 14.0)
         }
         if mode == SHORTCUT_TOOL { end = shortcut_title_actions(mut f, s, r, end, y) }
         if mode == 3 {
             if !s.find.history {
-                end -= 48.0
+                end -= 2.0 * PANEL_BUTTON_SIZE
                 find_arrows(mut f, s, end, y)
             }
             let full = end - r.x >= 128.0
@@ -136,32 +134,33 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             let id = for row in s.organizations {
                 if row.op == .NewOrganization { break arg_value(row.a) }
             } else { 0u64 }
-            end -= 24.0
-            let add = area(end, y, 24.0, 24.0)
+            end -= PANEL_BUTTON_SIZE
+            let add = area(end, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
             symbol(mut f, add, "plus", 13.0, BROWSE_NOTE)
             part(mut f, Hit { rect: add, op: .NewOrganization, a: value_arg(id) }, "조직 만들기", BUTTON, false, id != 0, .IconOnly)
         }
         if mode == 4 || (mode == 1 && explorer_library(s)) {
             end -= slot
-            let rect = area(end, y, slot, 24.0)
+            let rect = area(end, y, slot, PANEL_BUTTON_SIZE)
             let refresh = if mode == 1 { Hit { rect, op: .Refresh, a: .Spaces } } else { Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .ShowTool } }
             panel_button(mut f, refresh, "arrow.clockwise", "새로고침", 14.0)
         }
         if mode == 1 && explorer_library(s) && !organization_unchosen(s) {
             end -= slot
-            let rect = area(end, y, slot, 24.0)
+            let rect = area(end, y, slot, PANEL_BUTTON_SIZE)
             panel_button(mut f, Hit { rect, op: .ArchiveList }, "archivebox", "아카이브", 15.0)
             if can_add_workspace(s) {
                 end -= slot
-                let add = area(end, y, slot, 24.0)
+                let add = area(end, y, slot, PANEL_BUTTON_SIZE)
                 panel_button(mut f, Hit { rect: add, op: .NewWorkspace }, "macwindow.badge.plus", "새 워크스페이스", 15.0)
             }
         }
-        let rect = area(r.x + inset, y, end - r.x - inset, 24.0)
+        let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, PANEL_BUTTON_SIZE)
         part(mut f, Hit { rect, op: .DockTool, a: tool_arg(mode), b: .ShowTool }, title, BUTTON, true, true)
     }
-    let icon = if mode == 1 { "" } else { dock_symbol(mode) }
-    panel_heading(mut f, r, end, icon, title, navigation)
+    let x = r.x + PANEL_TEXT_X
+    let label = area(x, y, end - x - 4.0, PANEL_BUTTON_SIZE)
+    caption(mut f, label, title, PANEL_TITLE_SIZE, BROWSE_INK, true, false)
 }
 
 priv fn tool_minimum(mode: u64) -> f64 {
@@ -190,7 +189,6 @@ priv fn stack_heights(parts: Vec<ToolPart>, bounds: Box) -> Vec<f64> {
         for i in 0..parts.len() {
             if h[i] > 0.0 { continue }
             let minimum = tool_minimum(parts[i].mode)
-            if i == 0 { minimum += panel_header_height(bounds.y) - PANEL_HEADER_HEIGHT }
             if room * parts[i].weight >= minimum * weight { continue }
             h[i] = minimum
             room -= minimum
@@ -205,9 +203,9 @@ priv fn stack_heights(parts: Vec<ToolPart>, bounds: Box) -> Vec<f64> {
     h
 }
 
-priv fn stack_minimum(parts: Vec<ToolPart>, bounds: Box) -> f64 {
+priv fn stack_minimum(parts: Vec<ToolPart>) -> f64 {
     if parts.is_empty() { return 0.0 }
-    let minimum = panel_header_height(bounds.y) - PANEL_HEADER_HEIGHT
+    let minimum = 0.0
     for p in parts { minimum += tool_minimum(p.mode) + 7.0 }
     minimum - 7.0
 }
@@ -228,7 +226,7 @@ priv fn stack_layout(s: Shell, window: ShellLayout, other: bool) -> PlacedToolSt
     let bounds = if other { window.other } else { window.main }
     if bounds.w == 0.0 { return PlacedToolStack {} }
     let parts = shown_tools(s, other)
-    if stack_minimum(parts, bounds) > bounds.h {
+    if stack_minimum(parts) > bounds.h {
         parts = [ToolPart { mode: stack_mode(s, other) }]
     }
     let heights = stack_heights(parts, bounds)

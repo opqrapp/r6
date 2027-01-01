@@ -100,3 +100,32 @@ test "small docks fit search controls and one result even with active filters an
     assert first.op == .FindResult && first.rect.h == PANEL_DETAIL_HEIGHT
     assert first.rect.y + first.rect.h <= panel.y + panel.h
 }
+
+test "search history wheel reaches the last recent entry across both group headings" {
+    provide { Store, GlyphMeasure } {
+        for style in [deskui.ThemeStyle.Figma, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Desk] {
+            let app = empty_editor()
+            app.shell = shell_fixture()
+            app.shell.theme.style = style
+            app.width = 1120.0
+            app.height = 320.0
+            assert show_field(mut app.shell, .Search, 0)
+            for i in 0..12 { app.shell.find.pins.push(SearchOptions { term: "고정 $i" }) }
+            app.shell.find.recent = [SearchOptions { term: "마지막" }]
+            search_history(mut app.shell.find)
+            let frame = shell_frame(app.shell, app.width, app.height)
+            let assert .Some(panel) = tool_rect(frame, 3)
+            let height = navigation_height(style)
+            let top = panel.y + PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
+            let count = std.f64.floor((panel.y + panel.h - top) / height).to_u64()
+            assert count >= 2 && count < 15 && frame.panel_limits[3] == 15 - count
+            let x = panel.x + PANEL_TEXT_X
+            let wheel = Event { op: .Scroll, a: 0, b: (top + height).to_u64(), c: 0, d: 0, x, y: -450.0 }
+            assert dock_pointer(mut app, wheel) == .Some(true)
+            assert dock_offset(app.shell, 3) == frame.panel_limits[3]
+            let last = shell_frame(app.shell, app.width, app.height)
+            let assert .Some(hit) = shell_hit(last, x, top + (count.to_f64() - 0.5) * height)
+            assert hit.op == .RecallSearch && hit.b == .RecentSearch && hit.rect.h == height
+        }
+    }
+}

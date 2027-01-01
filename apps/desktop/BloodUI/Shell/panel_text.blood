@@ -122,7 +122,7 @@ priv fn prepare_panel_text(mut s: Shell, f: ShellFrame) needs { GlyphMeasure } {
     if f.style != .Figma { return }
     for mode in [sidebar_tool(.Inbox), sidebar_tool(.Comments), sidebar_tool(.Sharing), sidebar_tool(.Organizations), UPDATE_PANEL] {
         let .Some(r) = tool_rect(f, mode) else { continue }
-        let width = r.w - 32.0
+        let width = r.w - 2.0 * PANEL_TEXT_X
         if width <= 0.0 { continue }
         let kind = panel_kind(mode)
         if kind == .Some(.Inbox) {
@@ -150,8 +150,8 @@ priv fn panel_slices(style: deskui.ThemeStyle, rows: Vec<PanelRow>, r: Box) -> V
     let capacity = std.f64.max(1.0, std.f64.floor((r.h - 16.0) / 16.0)).to_u64()
     for i in 0..rows.len() {
         let row: view PanelRow = rows[i]
-        if style != .Figma || row.content.lines.is_empty() || row.content.width != r.w - 32.0 {
-            result.push(PanelSlice { index: i, height: panel_row_height(row) })
+        if style != .Figma || row.content.lines.is_empty() || row.content.width != r.w - 2.0 * PANEL_TEXT_X {
+            result.push(PanelSlice { index: i, height: panel_row_height(style, row) })
             continue
         }
         let first = 0u64
@@ -176,7 +176,7 @@ priv fn panel_text_card(mut f: ShellFrame, s: Shell, row: PanelRow, slice: Panel
     let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
     if share_choice(row.op) {
         let selected = s.field == row.op
-        let radio = area(rect.x + 16.0, rect.y + 4.0, rect.w - 32.0, 24.0)
+        let radio = area(rect.x + PANEL_TEXT_X, rect.y + 4.0, rect.w - 2.0 * PANEL_TEXT_X, 24.0)
         f.draws.push(Draw { rect: radio, text: row.title.clone(), color: BROWSE_INK, widget: .Radio { selected } })
         part(mut f, hit, "${row.title} · ${row.detail}", RADIO, selected, true)
         if rect.h >= 48.0 {
@@ -188,8 +188,8 @@ priv fn panel_text_card(mut f: ShellFrame, s: Shell, row: PanelRow, slice: Panel
     if row.op != .Idle { document_card(mut f, rect, false, false) }
     let y = rect.y + 8.0
     let add = panel_add_mark(row)
-    if add { symbol(mut f, area(rect.x + 16.0, y, 14.0, 16.0), "plus", 14.0, BROWSE_INK) }
-    if row.content.unread { fill_shell(mut f, area(rect.x + 14.0, y + 5.0, 6.0, 6.0), ACCENT, 3.0) }
+    if add { symbol(mut f, area(rect.x + PANEL_TEXT_X, y, 14.0, 16.0), "plus", 14.0, BROWSE_INK) }
+    if row.content.unread { fill_shell(mut f, area(rect.x + PANEL_TEXT_X, y + 5.0, 6.0, 6.0), ACCENT, 3.0) }
     for i in slice.first..slice.first + slice.count {
         let line = row.content.lines[i]
         let lead = if row.content.unread { 12.0 } else if add && line.role == .Heading { 16.0 } else { 0.0 }
@@ -198,8 +198,8 @@ priv fn panel_text_card(mut f: ShellFrame, s: Shell, row: PanelRow, slice: Panel
             .Failure => BROWSE_ERROR
             _ => BROWSE_INK
         }
-        if line.role == .Quote { fill_shell(mut f, area(rect.x + 10.0 + lead, y, 2.0, 16.0), BORDER, 0.0) }
-        caption(mut f, area(rect.x + 16.0 + lead, y, rect.w - 32.0 - lead, 16.0), line.value, 11.0, ink, line.role == .Heading, false)
+        if line.role == .Quote { fill_shell(mut f, area(rect.x + PANEL_TEXT_X - 6.0 + lead, y, 2.0, 16.0), BORDER, 0.0) }
+        caption(mut f, area(rect.x + PANEL_TEXT_X + lead, y, rect.w - 2.0 * PANEL_TEXT_X - lead, 16.0), line.value, 11.0, ink, line.role == .Heading, false)
         y += 16.0
     }
     let name = update_action_label(row.op, row.title, s.update.version) ??
@@ -218,10 +218,10 @@ priv fn panel_text_card(mut f: ShellFrame, s: Shell, row: PanelRow, slice: Panel
 priv fn reader_card(mut f: ShellFrame, row: PanelRow, rect: Box) {
     let active = row.content.following
     if row.op == .FollowPeer { document_card(mut f, rect, active, false) }
-    let avatar = area(rect.x + 12.0, rect.y + (rect.h - 24.0) * 0.5, 24.0, 24.0)
+    let avatar = area(rect.x + PANEL_TEXT_X, rect.y + (rect.h - 24.0) * 0.5, 24.0, 24.0)
     let initial = row.title[0..std.text.next_grapheme(row.title, 0)].clone()
     account_badge(mut f, AccountBadge { initial, slot: arg_value(row.a) }, avatar)
-    let label = area(rect.x + 44.0, rect.y + 6.0, rect.w - 56.0, 16.0)
+    let label = area(avatar.x + avatar.w + 8.0, rect.y + 6.0, rect.w - 2.0 * PANEL_TEXT_X - 32.0, 16.0)
     let ink = if active { BROWSE_SELECTED } else { BROWSE_INK }
     caption(mut f, label, transfer_label(row.title, label.w, 11.0), 11.0, ink, true, false)
     let detail = row.detail.clone()

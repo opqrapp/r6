@@ -92,7 +92,7 @@ priv fn shortcut_popover_fits(r: Box, width: f64, height: f64) -> bool {
 
 priv fn shortcut_popover(mut f: ShellFrame, s: Shell, r: Box, width: f64, height: f64) {
     if !editing_shortcut(s) || !shortcut_popover_fits(r, width, height) { return }
-    let .Some(line) = shortcut_anchor(s, shortcut_table(r), s.key_row) else { return }
+    let .Some(line) = shortcut_anchor(s, shortcut_table(s, r), s.key_row) else { return }
     let left = r.x == 0.0
     let room = if left { width - r.w } else { r.x }
     let w = std.f64.min(230.0, room - 14.0)

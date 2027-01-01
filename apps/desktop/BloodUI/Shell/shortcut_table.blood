@@ -1,8 +1,22 @@
 namespace outline
 
-priv fn shortcut_table(sheet: Box) -> Box {
-    if sheet.w <= 10.0 || sheet.h <= 104.0 { return area(sheet.x, sheet.y, 0.0, 0.0) }
-    area(sheet.x + 5.0, sheet.y + 100.0, sheet.w - 10.0, sheet.h - 104.0)
+// The scroll thumb and the dock resize handle share the right panel inset.
+priv const SHORTCUT_GUTTER: f64 = 5.0
+
+// Keep 32pt for a result or empty state in a minimum-height split.
+priv const SHORTCUT_NOTICE_HEIGHT: f64 = 16.0
+
+priv fn shortcut_notice(s: Shell) -> bool {
+    !s.recording && (has_prompt_bar(s) || !s.key_hint.is_empty())
+}
+
+priv fn shortcut_table(s: Shell, sheet: Box) -> Box {
+    let top = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
+    if shortcut_notice(s) { top += SHORTCUT_NOTICE_HEIGHT }
+    let height = sheet.h - top - PANEL_INSET
+    let width = sheet.w - 2.0 * PANEL_INSET
+    if width <= 0.0 || height <= 0.0 { return area(sheet.x, sheet.y, 0.0, 0.0) }
+    area(sheet.x + PANEL_INSET, sheet.y + top, width + SHORTCUT_GUTTER, height)
 }
 
 priv fn shortcut_error_lines(text: str, width: f64) -> Vec<str> {
@@ -64,7 +78,7 @@ priv fn shortcut_cells(lines: Vec<ShortcutLine>, body: Box, first: u64) -> Vec<B
     let end = shortcut_end(lines, body, first)
     let sizes = Vec.new<ui.Sizing>()
     for i in first..end { sizes.push(.Fixed(shortcut_line_height(lines[i]).to_f32())) }
-    shell_cells(body, true, sizes)
+    shell_cells(Box { w: body.w - SHORTCUT_GUTTER, ..body }, true, sizes)
 }
 
 // Only a fully visible command can anchor a recorder. Scrolling never forces
@@ -107,7 +121,7 @@ priv fn shortcut_key_width(s: Shell, label: str, available: f64) -> f64 {
 priv fn prepare_shortcut_titles(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure } {
     if frame.style != .Figma || !tool_visible(s, SHORTCUT_TOOL) { return }
     let .Some(panel) = tool_rect(frame, SHORTCUT_TOOL) else { return }
-    let available = shortcut_table(panel).w - SHORTCUT_GUTTER
+    let available = shortcut_table(s, panel).w - SHORTCUT_GUTTER
     let titles = Map.new<u64, ShortcutTitle>()
     for p in frame.parts {
         if p.op != .ShortcutOptions || p.b != .SelectShortcut { continue }
@@ -125,7 +139,7 @@ priv fn prepare_shortcut_titles(mut s: Shell, frame: ShellFrame) needs { GlyphMe
     s.key_panel.titles = move titles
 }
 
-priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64, right_inset: f64 = 8.0) {
+priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64) {
     let index = s.key_results[pos]
     let row: view ShortcutItem = s.key_items[index]
     let active = s.key_selected && pos == s.key_panel.cursor
@@ -141,9 +155,9 @@ priv fn draw_shortcut_row(mut f: ShellFrame, s: Shell, line: Box, pos: u64, righ
     let name = "${row.title} · $scope · $key"
     part(mut f, Hit { rect: line, op: .ShortcutOptions, a: value_arg(pos), b: .SelectShortcut }, name, LIST_ITEM, active, true)
     let left = line.x + 45.0
-    let right = line.x + line.w - right_inset
+    let right = line.x + line.w
     let gap = 5.0
-    let width = shortcut_key_width(s, row.label, line.w - right_inset)
+    let width = shortcut_key_width(s, row.label, line.w)
     let key_box = area(right - width, line.y, width, line.h)
     let title = area(left, line.y, key_box.x - left - gap, line.h)
     let visible = if f.style == .Figma && s.key_panel.titles.get_view(index) is .Some(label) &&

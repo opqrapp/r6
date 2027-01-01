@@ -26,7 +26,9 @@ priv fn pin_menu(s: Shell, key: u64) -> Vec<SidebarItem> {
 }
 
 priv fn pin_remove_button(mut f: ShellFrame, row: Box, key: u64) {
-    let rect = area(row.x + row.w - 30.0, row.y, 23.0, row.h - 2.0)
+    let x = row.x + row.w - PANEL_INSET - PANEL_BUTTON_SIZE
+    let y = row.y + (row.h - PANEL_BUTTON_SIZE) * 0.5
+    let rect = area(x, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
     panel_button(mut f, Hit { rect, op: .RemovePin, a: value_arg(key) }, "minus", "즐겨찾기에서 삭제", 11.0)
 }
 
@@ -46,10 +48,10 @@ priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
         let icon = if pin.op == .OpenBranchPin { "arrow.triangle.branch" } else { "doc.text" }
         symbol(mut f, area(r.x + PANEL_TEXT_X, y, 16.0, rect.h), icon, 14.0, if chosen { BROWSE_TINT } else { BROWSE_NOTE })
         let hover = over_control(f, rect)
-        let right = if hover { 30.0 } else { PANEL_TEXT_X }
-        let w = r.w - PANEL_TEXT_X - 22.0 - right
+        let right = if hover { PANEL_INSET + PANEL_BUTTON_SIZE } else { PANEL_TEXT_X }
+        let w = r.w - PANEL_TEXT_X - PANEL_ICON_WIDTH - right
         let extra = if pin.detail.is_empty() { 0.0 } else { std.f64.min(w * 0.4, units(pin.detail).to_f64() * PANEL_META_SIZE + 6.0) }
-        let title = area(r.x + PANEL_TEXT_X + 22.0, y, w - extra, rect.h)
+        let title = area(r.x + PANEL_TEXT_X + PANEL_ICON_WIDTH, y, w - extra, rect.h)
         caption(mut f, title, pin.title, navigation_size(f.style), if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false)
         part(mut f, Hit { rect, op: pin.op, a: pin.a, b: pin.b }, pin.title, LIST_ITEM, chosen, true)
         let x = title.x + title.w + 3.0
@@ -75,8 +77,7 @@ priv fn pin_drop(items: Vec<PanelRow>, frame: ShellFrame, key: u64, x: f64, y: f
         let insert = pin_index(items, arg_value(hit.b))? + if top { 0 } else { 1 }
         let index = if insert > source { insert - 1 } else { insert }
         if source == index || index >= items.len() { return .None }
-        let inset = navigation_inset(frame.style)
-        let line = area(r.x + inset, if top { r.y } else { r.y + r.h - 2.0 }, r.w - 2.0 * inset, 2.0)
+        let line = area(r.x + PANEL_INSET, if top { r.y } else { r.y + r.h - 2.0 }, r.w - 2.0 * PANEL_INSET, 2.0)
         return .Some(Hit { rect: line, op: .MovePin, a: value_arg(key), b: items[index].b })
     }
     .None

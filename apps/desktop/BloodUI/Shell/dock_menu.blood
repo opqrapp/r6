@@ -19,7 +19,7 @@ priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
         }
         let extra = if part_index(parts, mode).is_some() { 0.0 } else { 7.0 + tool_minimum(mode) }
         let bounds = stack_bounds(body, left)
-        if stack_minimum(parts, bounds) + extra > bounds.h { continue }
+        if stack_minimum(parts) + extra > bounds.h { continue }
         for part in parts {
             if part.mode == mode || !is_dock_tool(part.mode) { continue }
             let label = side_title(part.mode)

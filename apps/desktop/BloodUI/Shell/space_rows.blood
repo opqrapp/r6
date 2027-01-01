@@ -72,7 +72,7 @@ priv fn new_document_symbol(style: deskui.ThemeStyle) -> str {
 // Use the same scoped actions as the context menu. A preview's local ID
 // cannot be passed to the active workspace's inline editor.
 priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str, current: bool, focused: bool) -> f64 {
-    let right = h.rect.x + h.rect.w - navigation_inset(f.style)
+    let right = h.rect.x + h.rect.w - PANEL_INSET
     let root = h.op == .SpaceHeader
     let collection = h.op == .ToggleCollection || h.op == .PreviewCollection
     let hover = over_control(f, h.rect)
@@ -104,7 +104,7 @@ priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str,
 }
 
 priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent: u64) {
-    let x = r.x + navigation_inset(f.style) + collection_indent(item.depth, r.w)
+    let x = r.x + PANEL_INSET + collection_indent(item.depth, r.w)
     if item.op == .RetrySpace { space_notice(mut f, s, item, r, x); return }
     let root = item.op == .SpaceHeader
     let id = item.space
