@@ -21,13 +21,14 @@ test "a tab context menu branches history only when it selects a different tab" 
         assert select_tab(mut app.shell, first)
         reflow(mut app)
         let strip = shell_frame(app.shell, app.width, app.height).strips[0].rect
-        let width = tab_range(app.shell.panes[0], strip).width
+        let slots = tab_slots(app.shell, app.shell.panes[0], strip)
+        assert slots.len() == 2
         let y = strip.y + strip.h * 0.5
-        assert dispatch(mut app, organization_event(.ContextMenu, .None, strip.x + width * 0.5, y), "")
+        assert dispatch(mut app, organization_event(.ContextMenu, .None, slots[0].hit.x + slots[0].hit.w * 0.5, y), "")
         assert app.shell.menu.mode == .MoreMenu && navigation_enabled(app, false)
         cancel_pane_menu(mut app.shell)
         expect_store(.LoadPreferences, 0, .None, "")
-        assert dispatch(mut app, organization_event(.ContextMenu, .None, strip.x + width * 1.5, y), "")
+        assert dispatch(mut app, organization_event(.ContextMenu, .None, slots[1].hit.x + slots[1].hit.w * 0.5, y), "")
         assert current_tab(app.shell) == second && !navigation_enabled(app, false)
         assert app.navigation.trails[0].visits.len() == 2 && app.navigation.trails[0].visits[1].tab == second
         cancel_pane_menu(mut app.shell)

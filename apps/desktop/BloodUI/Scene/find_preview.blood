@@ -168,15 +168,20 @@ priv fn layout_preview(mut s: Shell, r: Box) needs { GlyphMeasure } {
     s.find.peek = .Some(move p)
 }
 
-priv fn draw_find_tab(mut f: ShellFrame, s: Shell, p: Pane, strip: Box, header: Box, rect: Box, peek: FindPreview) {
+priv fn find_tab_display(p: Pane, document: u64) -> Pane {
     let display = p.clone()
-    if p.document != peek.document { display.trail.clear() }
-    display.document = peek.document
+    if p.document != document { display.trail.clear() }
+    display.document = document
     display.tab = 0
     for tab in p.tabs {
-        if tab.document == peek.document { display.tab = tab.id; break }
+        if tab.document == document { display.tab = tab.id; break }
     }
-    if display.tab == 0 { display.tabs.push(Tab { id: 0, document: peek.document }) }
+    if display.tab == 0 { display.tabs.push(Tab { id: 0, document }) }
+    display
+}
+
+priv fn draw_find_tab(mut f: ShellFrame, s: Shell, p: Pane, strip: Box, header: Box, rect: Box, peek: FindPreview) {
+    let display = find_tab_display(p, peek.document)
     pane_tabs(mut f, s, display, strip)
     pane_header(mut f, s, display, header)
     f.peek = .Some(rect)

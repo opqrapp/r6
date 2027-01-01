@@ -7,10 +7,12 @@ test "tab reordering ignores both halves of its own slot and the tolerance below
     let second = current_tab(s)
     let strips = shell_frame(s, 1120.0, 744.0).strips
     let r = strips[0].rect
-    let x = r.x + 4.0
+    let slots = tab_slots(s, s.panes[0], r)
+    let x = slots[0].hit.x
+    let midpoint = slots[1].hit.x + slots[1].hit.w * 0.5
     assert tab_plan(s, 1120.0, 744.0, first, false, x, 15.0).is_none()
-    assert tab_plan(s, 1120.0, 744.0, first, false, x + 249.0, 15.0).is_none()
-    let line = tab_plan(s, 1120.0, 744.0, first, false, x + 250.0, 15.0)
+    assert tab_plan(s, 1120.0, 744.0, first, false, midpoint, 15.0).is_none()
+    let line = tab_plan(s, 1120.0, 744.0, first, false, midpoint + 1.0, 15.0)
     let .Some(d) = line else { assert false; return }
     assert d.strip && d.before == 0 && d.rect.w == 4.0 && d.rect.y == 1.0 && d.rect.h == 38.0
     assert current_tab(s) == second
@@ -26,17 +28,46 @@ test "tab reordering ignores both halves of its own slot and the tolerance below
     assert s.panes[0].tabs[1].id == first && current_tab(s) == second && s.panes[0].preview == first
 }
 
-test "trailing strip margin inserts before the next hidden tab" {
+test "a clipped tab uses its visible midpoint and leaves the next hidden tab in place" {
     let s = shell_fixture()
-    for _ in 0..8 { assert open_tab(mut s, 3, 1, true) }
+    for _ in 0..12 { assert open_tab(mut s, 3, 1, true) }
     let f = shell_frame(s, 1120.0, 744.0)
-    assert scroll_tabs(mut s, f.strips[0], 1.0)
+    for _ in 0..2 { assert scroll_tabs(mut s, f.strips[0], 1.0) }
     let r = f.strips[0].rect
     let range = tab_range(s.panes[0], r)
-    let hidden = s.panes[0].tabs[range.first + range.count].id
-    let x = r.x + 4.0 + range.width * range.count.to_f64()
-    let .Some(d) = drop_site(s, 1120.0, 744.0, x + 18.0, 20.0) else { assert false; return }
-    assert d.before == hidden && d.rect.x == x - 2.0
+    let slots = tab_slots(s, s.panes[0], r)
+    assert range.first > 0 && slots.len() == range.count + 1
+    let last: view TabSlot = slots[range.count]
+    assert last.hit.w > 0.0 && last.hit.w < last.rect.w
+    let middle = last.hit.x + last.hit.w * 0.5
+    let assert .Some(left) = drop_site(s, 1120.0, 744.0, middle, 20.0)
+    assert left.before == s.panes[0].tabs[last.index].id && left.rect.x == last.hit.x - 2.0
+    let hidden = s.panes[0].tabs[last.index + 1].id
+    for x in [middle + 1.0, last.hit.x + last.hit.w + 2.0] {
+        let assert .Some(right) = drop_site(s, 1120.0, 744.0, x, 20.0)
+        assert right.before == hidden && right.rect.x == last.hit.x + last.hit.w - 2.0
+    }
+}
+
+test "a search result scrolls the strip without creating a drop position after the temporary tab" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    for _ in 0..10 { assert open_tab(mut app.shell, 2, 1, true) }
+    assert show_field(mut app.shell, .Search, 0)
+    let page = PreviewPage {
+        title: "책", detail: "", document: 3, body: encode(Tree { rows: [Row { id: 1, depth: 0, text: "책" }], next_id: 2 }),
+        line: 1, start: 0, length: 3, tokens: [], marks: []
+    }
+    assert show_find_page(mut app, std.json.encode(page))
+    let frame = shell_frame(app.shell, 1120.0, 744.0)
+    let found = false
+    for part in frame.parts {
+        if part.role != TAB_ITEM || part.op != .Submit { continue }
+        let assert .Some(d) = drop_site(app.shell, 1120.0, 744.0, part.x + part.w - 1.0, 20.0)
+        assert d.strip && d.before == 0 && d.rect.x == part.x - 2.0
+        found = true
+    }
+    assert found && tab_count(app.shell) == 11
 }
 
 test "edge plans reject impossible splits without changing ownership and keep tab identity at capacity" {

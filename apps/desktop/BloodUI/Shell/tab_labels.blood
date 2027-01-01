@@ -1,6 +1,17 @@
 namespace outline
 
-priv struct TabTitle { full: str, visible: str, width: f64, face: u64, size: f64, middle: bool }
+priv struct TabTitle {
+    full: str
+    style: deskui.ThemeStyle
+    size: f64
+    regular: f64
+    selected: f64
+    ideal: f64
+    visible: str = ""
+    width: f64 = -1.0
+    face: u64 = 0
+    middle: bool = false
+}
 
 priv fn tab_counts(s: Shell) -> Map<str, u64> {
     let counts = Map.new<str, u64>()
@@ -34,17 +45,32 @@ priv fn tab_document_path(s: Shell, doc: u64, leaf: str) -> str {
     name
 }
 
+priv const TAB_TITLE_SPACE: f64 = 43.0
+
 priv fn title_width(w: f64) -> f64 {
-    // In a very narrow strip leave 8pt before the text and 30pt for close.
-    if w < MIN_TAB_WIDTH { return std.f64.clamp(w - 38.0, 0.0, 30.0) }
-    let lead = if w < 130.0 { 6.0 } else { 11.0 }
-    w - lead - 49.0
+    std.f64.max(0.0, w - TAB_TITLE_SPACE)
+}
+
+priv fn measure_tab_title(mut cache: Map<u64, TabTitle>, p: Part, style: deskui.ThemeStyle) -> TabTitle needs { GlyphMeasure } {
+    let size = style.font_size().to_f64()
+    if cache.remove(arg_value(p.a)) is .Some(old) {
+        if old.full == p.label && old.style == style && old.size == size { return old }
+    }
+    let regular = GlyphMeasure.caption(std.bytes.of_str(p.label), size, caption_weight(style, false))
+    let selected = GlyphMeasure.caption(std.bytes.of_str(p.label), size, caption_weight(style, true))
+    let natural = std.f64.ceil(std.f64.max(regular, selected)) + TAB_TITLE_SPACE
+    let ideal = std.f64.clamp(natural, MIN_TAB_WIDTH, MAX_TAB_WIDTH)
+    TabTitle { full: p.label.clone(), style, size, regular, selected, ideal }
 }
 
 // Walk whole graphemes. A filename containing decomposed Hangul or emoji
 // must remain valid when the central path or the tail is elided.
 priv fn fitted_tab_name(name: str, width: f64, face: u64, middle: bool, size: f64) -> str needs { GlyphMeasure } {
     if GlyphMeasure.caption(std.bytes.of_str(name), size, face) <= width { return name.clone() }
+    elided_tab_name(name, width, face, middle, size)
+}
+
+priv fn elided_tab_name(name: str, width: f64, face: u64, middle: bool, size: f64) -> str needs { GlyphMeasure } {
     let head = 0u64
     let tail = name.len()
     let count = 0u64
@@ -64,32 +90,52 @@ priv fn fitted_tab_name(name: str, width: f64, face: u64, middle: bool, size: f6
     best
 }
 
-// Measure on layout changes. Hover, drawing and accessibility all use the
-// same clipped title, while VoiceOver receives the complete document name.
+priv fn tab_has_path(s: Shell, counts: Map<str, u64>, p: Part) -> bool {
+    if p.op != .SelectTab { return false }
+    let .Some((i, j)) = tab_location(s, arg_value(p.a)) else { return false }
+    let .Some(index) = entry_index(s.catalog, s.panes[i].tabs[j].document) else { return false }
+    (counts.lookup(s.catalog.entries[index].name) ?? 0) > 1
+}
+
+priv fn fit_tab_title(mut title: TabTitle, width: f64, selected: bool, middle: bool) needs { GlyphMeasure } {
+    let face = caption_weight(title.style, selected)
+    if title.width == width && title.face == face && title.middle == middle { return }
+    let measured = if selected { title.selected } else { title.regular }
+    title.visible = if measured <= width { title.full.clone() }
+                    else { elided_tab_name(title.full, width, face, middle, title.size) }
+    title.width = width
+    title.face = face
+    title.middle = middle
+}
+
+// The hit target of a partially visible tab is clipped. Fit the complete
+// titles against the strip budget before clipping any of the drawings.
 priv fn prepare_tab_titles(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure } {
     if frame.strips.is_empty() || s.gallery.active || s.menu.mode != .Idle { return }
     let labels = Map.new<u64, TabTitle>()
-    for p in frame.parts {
-        if p.role != TAB_ITEM { continue }
-        let middle = false
-        if p.op == .SelectTab {
-            let .Some((i, j)) = tab_location(s, arg_value(p.a)) else { continue }
-            let doc = s.panes[i].tabs[j].document
-            let .Some(index) = entry_index(s.catalog, doc) else { continue }
-            let entry: view Entry = s.catalog.entries[index]
-            middle = (frame.name_counts.lookup(entry.name) ?? 0) > 1
-        } else if p.op != .Submit { continue }
-        let width = title_width(p.w)
-        let face = caption_weight(frame.style, p.selected)
-        let size = frame.style.font_size().to_f64()
-        if s.tab_titles.remove(arg_value(p.a)) is .Some(old) {
-            if old.full == p.label && old.width == width && old.face == face && old.size == size && old.middle == middle {
-                labels.insert(arg_value(p.a), move old)
-                continue
-            }
+    for strip in frame.strips {
+        remember_tab_start(mut s, strip)
+        let indices = Vec.new<u64>()
+        let titles = Vec.new<TabTitle>()
+        let ideal = Vec.new<f64>()
+        for i in 0..frame.parts.len() {
+            let p: view Part = frame.parts[i]
+            if p.role != TAB_ITEM || !within(strip.rect, p.x, p.y) { continue }
+            if p.op != .SelectTab && p.op != .Submit { continue }
+            let title = measure_tab_title(mut s.tab_titles, p, frame.style)
+            indices.push(i)
+            ideal.push(title.ideal)
+            titles.push(move title)
         }
-        let visible = fitted_tab_name(p.label, width, face, middle, size)
-        labels.insert(arg_value(p.a), TabTitle { full: p.label.clone(), visible, width, face, size, middle })
+        let widths = fit_tab_widths(ideal, tab_strip_space(strip.rect))
+        let i = 0u64
+        for title in move titles {
+            let p: view Part = frame.parts[indices[i]]
+            let middle = tab_has_path(s, frame.name_counts, p)
+            fit_tab_title(mut title, title_width(widths[i]), p.selected, middle)
+            labels.insert(arg_value(p.a), move title)
+            i += 1
+        }
     }
     s.tab_titles = move labels
 }

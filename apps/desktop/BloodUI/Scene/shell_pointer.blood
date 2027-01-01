@@ -129,7 +129,14 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         app.shell.pointer.y = e.b.to_f64()
         for strip in frame.strips {
             if within(strip.rect, e.x, e.b.to_f64()) {
-                return .Some(scroll_tabs(mut app.shell, strip, e.y, e.arg))
+                let .Some(i) = pane_index(app.shell, arg_value(strip.a)) else { return .Some(false) }
+                let first = app.shell.panes[i].first_tab
+                let handled = scroll_tabs(mut app.shell, strip, e.y, e.arg)
+                if app.shell.panes[i].first_tab != first {
+                    let updated = shell_frame(app.shell, app.width, app.height)
+                    prepare_tab_titles(mut app.shell, updated)
+                }
+                return .Some(handled)
             }
         }
         if frame.explorer is .Some(pinned) && within(pinned, e.x, e.b.to_f64()) {

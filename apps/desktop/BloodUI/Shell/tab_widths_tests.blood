@@ -1,0 +1,91 @@
+namespace outline
+
+test "tab widths preserve short labels and award whole-point remainders from the right" {
+    let ideal: Vec<f64> = [110.0, 119.0, 133.0, 166.0]
+    assert fit_tab_widths(ideal, 640.0) == ideal
+    assert fit_tab_widths(ideal, 528.0) == ideal
+    assert fit_tab_widths(ideal, 510.0) == [110.0, 119.0, 133.0, 148.0]
+    assert fit_tab_widths(ideal, 460.5) == [110.0, 116.0, 117.0, 117.0]
+    assert fit_tab_widths([166.0, 110.0, 166.0, 110.0], 461.0) == [120.0, 110.0, 121.0, 110.0]
+}
+
+test "overflow clips at 110 points even when a single tab cannot fit" {
+    assert fit_tab_widths([], 0.0).is_empty()
+    assert fit_tab_widths([166.0, 130.0], 220.0) == [110.0, 110.0]
+    assert fit_tab_widths([166.0, 130.0], 190.0) == [110.0, 110.0]
+    assert fit_tab_widths([166.0], 109.5) == [110.0]
+    let s = shell_fixture()
+    let slots = tab_slots(s, s.panes[0], area(0.0, 0.0, 108.0, 40.0))
+    assert slots.len() == 1 && slots[0].rect.w == 110.0 && slots[0].hit.w == 100.0
+    assert title_width(110.0) == 67.0 && title_width(166.0) == 123.0
+    assert title_width(42.0) == 0.0
+}
+
+test "tab measurement uses both weights independently of selection and clipped hit width" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        let id = current_tab(s)
+        let name = "주간 Meeting notes"
+        s.catalog.entries[0].name = name.clone()
+        let frame = control_frame(s)
+        pane_tabs(mut frame, s, s.panes[0], area(10.0, 0.0, 480.0, 40.0))
+        assert frame.parts[0].role == TAB_ITEM
+        frame.parts[0].w = 28.0
+        let size = frame.style.font_size().to_f64()
+        let regular = GlyphMeasure.caption(std.bytes.of_str(name), size, caption_weight(frame.style, false))
+        let selected = GlyphMeasure.caption(std.bytes.of_str(name), size, caption_weight(frame.style, true))
+        let ideal = std.f64.clamp(std.f64.ceil(std.f64.max(regular, selected)) + 43.0, 110.0, 166.0)
+        for current in [true, false, true] {
+            frame.parts[0].selected = current
+            prepare_tab_titles(mut s, frame)
+            let assert .Some(title) = s.tab_titles.lookup(id)
+            assert title.ideal == ideal && title.width == ideal - 43.0
+            assert title.face == caption_weight(frame.style, current)
+        }
+        frame.parts[0].label = "A"
+        prepare_tab_titles(mut s, frame)
+        let assert .Some(short) = s.tab_titles.lookup(id)
+        assert short.ideal == 110.0 && short.visible == "A"
+    }
+}
+
+test "selecting a fully visible tab keeps its position at the end of an overflowing strip" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        for _ in 0..3 { assert open_tab(mut s, 3, 1, true) }
+        let strip = area(40.0, 0.0, 356.0, 40.0)
+        let frame = control_frame(s)
+        pane_tabs(mut frame, s, s.panes[0], strip)
+        prepare_tab_titles(mut s, frame)
+        let before = tab_slots(s, s.panes[0], strip)
+        assert before.len() == 3 && before[0].hit.w == 50.0
+        let previous = s.panes[0].tabs[2].id
+        assert select_tab(mut s, previous)
+        let after = tab_slots(s, s.panes[0], strip)
+        assert after.len() == before.len()
+        for i in 0..after.len() {
+            assert after[i].index == before[i].index && after[i].hit.x == before[i].hit.x
+        }
+    }
+}
+
+test "scrolling an overflowing tab strip immediately fits newly revealed titles" {
+    provide { Store, GlyphMeasure } {
+        let app = control_hint_fixture()
+        app.shell = shell_fixture()
+        app.width = 1120.0
+        app.height = 744.0
+        for _ in 0..12 { assert open_tab(mut app.shell, 3, 1, true) }
+        let frame = shell_frame(app.shell, app.width, app.height)
+        prepare_tab_titles(mut app.shell, frame)
+        let strip = frame.strips[0].rect
+        let range = tab_range(app.shell.panes[0], strip)
+        assert range.first > 1
+        let reveal = app.shell.panes[0].tabs[range.first - 2].id
+        assert app.shell.tab_titles.lookup(reveal).is_none()
+        let wheel = Event { op: .Scroll, a: 0, b: 20, c: 0, d: 0, x: strip.x + 12.0, y: 1.0 }
+        for _ in 0..2 { assert dispatch(mut app, wheel, "") }
+        let assert .Some(title) = app.shell.tab_titles.lookup(reveal)
+        assert title.width == 67.0
+    }
+}

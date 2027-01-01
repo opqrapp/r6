@@ -13,8 +13,8 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     assert strip.x == 144.0 && strip.y == 0.0 && strip.w == 667.0 && strip.h == 40.0
     assert shell_hit(frame, 89.0, 20.0).is_none()
     let .Some(tab) = shell_hit(frame, 156.0, 20.0) else { assert false; return }
-    assert tab.op == .SelectTab && tab.rect.x == 148.0 && tab.rect.y == 3.0 && tab.rect.w == 166.0
-    let .Some(close) = shell_hit(frame, 302.0, 20.0) else { assert false; return }
+    assert tab.op == .SelectTab && tab.rect.x == 148.0 && tab.rect.y == 3.0 && tab.rect.w == 110.0
+    let .Some(close) = shell_hit(frame, 244.0, 20.0) else { assert false; return }
     assert close.op == .CloseTab && close.a == tab.a
     let .Some(split) = shell_hit(frame, 759.0, 20.0) else { assert false; return }
     assert split.op == .SplitPane && split.a == .Right && split.b == .Value(1)
@@ -60,9 +60,9 @@ test "title bar keeps three compact tabs in the two-sidebar search layout" {
     let body = frame.panes[0].rect
     assert body.x == 232.0 && body.w == 656.0 && body.y == 68.0
     for i in 0..3 {
-        let x = 236.0 + 164.0 * i.to_f64()
+        let x = 236.0 + 110.0 * i.to_f64()
         let .Some(tab) = shell_hit(frame, x + 5.0, 16.0) else { assert false; return }
-        assert tab.op == .SelectTab && tab.rect.x == x && tab.rect.w == 164.0
+        assert tab.op == .SelectTab && tab.rect.x == x && tab.rect.w == 110.0
         let (dest, before, edge) = drop_target(s, 1120.0, 744.0, x + 1.0, 16.0)
         assert dest == 1 && before == arg_value(tab.a) && edge == 4
     }
@@ -233,12 +233,16 @@ test "UI3 preview and pinned tabs share title metrics and hit targets" {
             let assert .Some(select) = shell_hit(f, 20.0, 20.0)
             let assert .Some(close) = shell_hit(f, 165.0, 20.0)
             assert select.op == .SelectTab && close.op == .CloseTab && close.a == select.a
+            assert select.rect.w == 166.0 && title.width == 123.0
+            assert close.rect.w == 23.0 && close.rect.x == 153.0
             assert f.parts[0].label == name && f.parts[0].w == select.rect.w
             assert f.draws[0].rect.y == 8.0 && f.draws[0].rect.h == 24.0
             let label = f.draws[1].clone()
             assert label.text == title.visible && label.face == title.face && label.size == title.size
             assert label.rect.y == 23.0 && label.preview_italic == preview
+            assert label.rect.x == 24.0 && label.rect.w == title.width
             let assert .Some(clip) = label.clip
+            assert clip.x == if preview { 22.0 } else { 24.0 }
             assert clip.w == if preview { title.width + 5.0 } else { title.width }
         }
     }

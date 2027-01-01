@@ -10,7 +10,7 @@ priv struct Pane {
     tabs: Vec<Tab> = []
     preview: u64 = 0
     first_tab: u64 = 0
-    scroll_tab: u64 = 0
+    scroll_tab: Option<u64> = .None
     tab_wheel: f64 = 0.0
     trail: Vec<PanelRow> = []
     hide_completed: bool = false
@@ -54,7 +54,7 @@ priv fn focus_pane(mut shell: Shell, id: u64) -> bool {
 priv fn select_tab(mut shell: Shell, id: u64) -> bool {
     let .Some((i, j)) = tab_location(shell, id) else { return false }
     let pane = shell.panes[i].id
-    shell.panes[i].scroll_tab = 0
+    shell.panes[i].scroll_tab = .None
     shell.panes[i].tab_wheel = 0.0
     shell.panes[i].tab = id
     shell.panes[i].document = shell.panes[i].tabs[j].document

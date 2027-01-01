@@ -1,0 +1,97 @@
+namespace outline
+
+priv const MIN_TAB_WIDTH: f64 = 110.0
+priv const MAX_TAB_WIDTH: f64 = 166.0
+
+// Reserve two split buttons and the trailing margin, or move them to the
+// header if there isn't enough room for one whole tab beside them.
+priv const TAB_ACTION_SPACE: f64 = 56.0
+priv const MIN_TAB_STRIP: f64 = TAB_ACTION_SPACE + MIN_TAB_WIDTH + 8.0
+
+priv fn split_in_header(strip: Box) -> bool {
+    strip.y == 0.0 && strip.w < MIN_TAB_STRIP
+}
+
+priv fn tab_strip_space(strip: Box) -> f64 {
+    let available = strip.w - if split_in_header(strip) { 0.0 } else { TAB_ACTION_SPACE }
+    // Give up window drag space when that makes room for one or two full tabs.
+    let needed = if available >= 2.0 * MIN_TAB_WIDTH + 8.0 { 2.0 * MIN_TAB_WIDTH } else { MIN_TAB_WIDTH }
+    let margin = if strip.y == 0.0 { std.f64.clamp(available - needed, 8.0, 30.0) } else { 8.0 }
+    std.f64.max(0.0, std.f64.floor(available - margin))
+}
+
+// first and count describe only whole tabs. A clipped neighbor is still
+// selectable but never owns a close button.
+@derive(Copy)
+priv struct TabRange { first: u64, count: u64 }
+
+priv fn tab_range(p: Pane, strip: Box) -> TabRange {
+    let capacity = std.f64.floor(tab_strip_space(strip) / MIN_TAB_WIDTH).to_u64()
+    let count = std.num.min(p.tabs.len(), std.num.max(1u64, capacity))
+    if count == p.tabs.len() { return TabRange { first: 0, count } }
+    let first = 0u64
+    let selected = 0u64
+    for i in 0..p.tabs.len() {
+        if p.tabs[i].id == p.first_tab { first = i }
+        if p.tabs[i].id == p.tab { selected = i }
+    }
+    // An explicit wheel scroll may look away from the selected tab.
+    if p.scroll_tab != .Some(p.tab) {
+        if selected < first { first = selected }
+        if selected >= first + count { first = selected + 1 - count }
+    }
+    TabRange { first: std.num.min(first, p.tabs.len() - count), count }
+}
+
+// Keep the viewport still when another fully visible tab is selected.
+// The temporary search display must not move the saved pane's viewport.
+priv fn remember_tab_start(mut s: Shell, strip: Hit) {
+    let .Some(i) = pane_index(s, arg_value(strip.a)) else { return }
+    if s.panes[i].tabs.is_empty() { return }
+    if s.field == .Search && s.active == s.panes[i].id && s.find.peek.is_some() { return }
+    let first = tab_range(s.panes[i], strip.rect).first
+    s.panes[i].first_tab = s.panes[i].tabs[first].id
+}
+
+priv struct TabSlot { index: u64, rect: Box, hit: Box }
+
+priv fn tab_slots(s: Shell, p: Pane, strip: Box) -> Vec<TabSlot> {
+    let space = tab_strip_space(strip)
+    if space <= 0.0 || p.tabs.is_empty() { return [] }
+    let range = tab_range(p, strip)
+    let start = strip.x + 4.0
+    let x = start
+    let first = range.first
+    let end = first + range.count
+    let widths = Vec.new<f64>()
+    if range.count < p.tabs.len() {
+        let width = MIN_TAB_WIDTH
+        let extra = space - width * range.count.to_f64()
+        if extra > 0.0 {
+            if end < p.tabs.len() { end += 1 }
+            else {
+                first -= 1
+                x -= width - extra
+            }
+        }
+        widths = Vec.filled<f64>(end - first, width)
+    } else {
+        let ideal = Vec.with_capacity<f64>(p.tabs.len())
+        for tab in p.tabs {
+            if s.tab_titles.get_view(tab.id) is .Some(label) { ideal.push(label.ideal) }
+            else { ideal.push(MIN_TAB_WIDTH) }
+        }
+        widths = fit_tab_widths(ideal, space)
+    }
+    let slots = Vec.with_capacity<TabSlot>(widths.len())
+    for i in first..end {
+        let w = widths[i - first]
+        let rect = area(x, strip.y + 3.0, w, strip.h - 3.0)
+        let left = std.f64.max(x, start)
+        let right = std.f64.min(x + w, start + space)
+        let hit = Box { x: left, w: right - left, ..rect }
+        slots.push(TabSlot { index: i, rect, hit })
+        x += w
+    }
+    move slots
+}

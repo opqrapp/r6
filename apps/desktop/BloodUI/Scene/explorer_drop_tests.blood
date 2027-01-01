@@ -31,3 +31,26 @@ test "explorer drag uses the same four split zones and preview as a tab" {
         assert s.splits[0].down == (edge % 2 == 1) && (s.splits[0].first == 1) == (edge < 2)
     }
 }
+
+test "explorer drop follows the measured widths of adjacent short and long tabs" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        s.catalog.entries[0].name = "A"
+        s.catalog.entries[2].name = "긴 문서 제목 때문에 최대 너비로 표시되는 탭입니다"
+        assert open_tab(mut s, 3, 1, false)
+        let second = current_tab(s)
+        let frame = shell_frame(s, 1120.0, 744.0)
+        prepare_tab_titles(mut s, frame)
+        let slots = tab_slots(s, s.panes[0], frame.strips[0].rect)
+        assert slots.len() == 2 && slots[0].hit.w == 110.0 && slots[1].hit.w == 166.0
+        let long = slots[1].hit
+        let middle = long.x + long.w * 0.5
+        let (pane, before, edge) = drop_target(s, 1120.0, 744.0, middle, 20.0)
+        let assert .Some(hint) = tab_indicator(s, 1120.0, 744.0, middle, 20.0)
+        assert before == second && hint.x == long.x - 2.0
+        let assert .Some(end) = drop_site(s, 1120.0, 744.0, middle + 1.0, 20.0)
+        assert end.before == 0 && end.rect.x == long.x + long.w - 2.0
+        assert insert_explorer_tab(mut s, 3, pane, before, edge)
+        assert s.panes[0].tabs[1].id == current_tab(s) && s.panes[0].tabs[2].id == second
+    }
+}

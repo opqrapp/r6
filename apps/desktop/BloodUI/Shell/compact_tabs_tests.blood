@@ -31,7 +31,7 @@ test "closing the last tab removes split buttons from the empty pane" {
     for hit in f.hits { assert hit.op != .SplitPane }
 }
 
-test "a 660pt editor keeps two tabs per split beside navigation on the title row" {
+test "a 660pt editor exposes the previous tab beside each selected tab on the title row" {
     let s = window_organization_shell(8)
     s.side_width = 232.0
     s.dock.other.width = 232.0
@@ -49,16 +49,18 @@ test "a 660pt editor keeps two tabs per split beside navigation on the title row
         let pane = s.panes[i]
         assert strip.y == 0.0 && strip.h == TITLE_BAR_HEIGHT && f.panes[i].rect.y == 68.0
         let range = tab_range(pane, strip)
-        assert range.count == 2 && range.width >= 85.0
+        assert range.count == 1 && range.first == 1
+        let exposed: f64 = if i == 0 { 76.0 } else { 54.0 }
         for j in 0..2 {
             let id = pane.tabs[j].id
-            let x = strip.x + 4.0 + j.to_f64() * range.width
+            let x = strip.x + 4.0 + if j == 0 { 0.0 } else { exposed }
             let assert .Some(hit) = shell_hit(f, x + 3.0, 20.0)
             assert hit.op == .SelectTab && hit.a == .Value(id)
+            assert hit.rect.x == x && hit.rect.w == if j == 0 { exposed } else { 110.0 }
             let assert .Some(drop) = drop_site(s, width, 744.0, x + 3.0, 20.0)
             assert drop.strip && drop.pane == pane.id && drop.before == id
         }
-        let end = strip.x + 4.0 + 2.0 * range.width
+        let end = strip.x + 4.0 + exposed + 110.0
         let assert .Some(close) = shell_hit(f, end - 14.0, 20.0)
         assert close.op == .CloseTab && close.a == .Value(pane.tab)
         assert unclaimed(f, end + 10.0, 20.0)
@@ -69,7 +71,7 @@ test "a 660pt editor keeps two tabs per split beside navigation on the title row
     assert s.active == s.panes[0].id
     assert_split_buttons(shell_frame(s, width, 744.0), s.active)
 
-    // Below the two-tab threshold, scroll within that pane without moving either strip.
+    // Scroll within the narrower pane without moving either strip.
     let narrow = shell_frame(s, width - 50.0, 744.0)
     let right = narrow.strips[1]
     assert narrow.strips[0].rect.y == 0.0 && right.rect.y == 0.0
@@ -173,5 +175,84 @@ test "compact split tabs scroll independently with trackpad and wheel events" {
         wheel.y = 1.0
         assert dispatch(mut app, wheel, "")
         assert tab_range(app.shell.panes[0], left).first == 0 && app.shell.panes[0].tab == first
+    }
+}
+
+test "190pt of tab space reveals either clipped neighbor on selection without a close action" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        let left = current_tab(s)
+        assert open_tab(mut s, 3, 1, false)
+        let right = current_tab(s)
+        let strip = area(40.0, 0.0, 276.0, 40.0)
+        assert tab_strip_space(strip) == 190.0
+        for next in [left, right, left] {
+            let selected = current_tab(s)
+            let x: f64 = if next == left { 44.0 } else { 154.0 }
+            let full: f64 = if next == left { 124.0 } else { 44.0 }
+            s.pointer = ControlPointer { x: x + 65.0, y: 20.0 }
+            let before = control_frame(s)
+            pane_tabs(mut before, s, s.panes[0], strip)
+            prepare_tab_titles(mut s, before)
+            let f = control_frame(s)
+            pane_tabs(mut f, s, s.panes[0], strip)
+            let assert .Some(clipped) = shell_hit(f, s.pointer.x, s.pointer.y)
+            assert clipped.op == .SelectTab && clipped.a == value_arg(next)
+            assert clipped.rect.x == x && clipped.rect.w == 80.0
+            let assert .Some(title) = s.tab_titles.lookup(next)
+            assert title.width == 67.0
+            let assert .Some(active) = shell_hit(f, full + 5.0, 20.0)
+            assert active.op == .SelectTab && active.a == value_arg(selected)
+            assert active.rect.x == full && active.rect.w == 110.0
+            let assert .Some(close) = shell_hit(f, full + 95.0, 20.0)
+            assert close.op == .CloseTab && close.a == active.a
+            for part in f.parts {
+                if part.op == .CloseTab { assert part.a == active.a }
+            }
+            for draw in f.draws {
+                if draw.symbol == "xmark" { assert within(close.rect, draw.rect.x, draw.rect.y) }
+                if draw.text == title.visible {
+                    let assert .Some(clip) = draw.clip
+                    assert clip.x >= x && clip.x + clip.w <= x + 80.0
+                }
+            }
+            assert unclaimed(f, 43.0, 20.0) && unclaimed(f, 235.0, 20.0)
+            assert shell_command(mut s, clipped.op, clipped.a, clipped.b)
+            assert current_tab(s) == next
+        }
+    }
+}
+
+test "measured tab boundaries stay put through selection, hover and pinning a preview" {
+    provide { GlyphMeasure } {
+        let s = shell_fixture()
+        s.catalog.entries[0].name = "1234567890123"
+        let medium = current_tab(s)
+        assert open_tab(mut s, 3, 1, false)
+        let short = current_tab(s)
+        let strip = area(10.0, 0.0, 480.0, 40.0)
+        s.panes[0].preview = medium
+        let initial = control_frame(s)
+        pane_tabs(mut initial, s, s.panes[0], strip)
+        prepare_tab_titles(mut s, initial)
+        let assert .Some(title) = s.tab_titles.lookup(medium)
+        let w = std.f64.ceil(std.f64.max(title.regular, title.selected)) + 43.0
+        assert w > 110.0 && w < 166.0
+        for selected in [short, medium] {
+            assert select_tab(mut s, selected)
+            for hover in [false, true] {
+                s.pointer = if hover { ControlPointer { x: 20.0, y: 20.0 } } else { ControlPointer {} }
+                let f = control_frame(s)
+                pane_tabs(mut f, s, s.panes[0], strip)
+                prepare_tab_titles(mut s, f)
+                let assert .Some(first) = shell_hit(f, 20.0, 20.0)
+                assert first.a == value_arg(medium) && first.rect.w == w
+                let assert .Some(second) = shell_hit(f, 14.0 + w, 20.0)
+                assert second.a == value_arg(short) && second.rect.w == 110.0
+                let assert .Some(end) = shell_hit(f, 14.0 + w - 15.0, 20.0)
+                assert end.op == if hover || selected == medium { .CloseTab } else { .SelectTab }
+            }
+            pin_preview(mut s, medium)
+        }
     }
 }
