@@ -107,10 +107,10 @@ priv fn check_spans(spans: Vec<RankSpan>, content: Vec<StoredPart>) -> () fails 
 
 // Normalise old positions in memory. SyncEvent.payload must remain the exact
 // original string, including escapes, field order and pre-rank coordinates.
-priv fn decode_sync_rows(mut changes: Vec<SyncChange>) -> () fails { Issue } {
+priv fn decode_sync_rows(mut changes: Vec<SyncChange>, limit: u64 = SYNC_MAX_ROWS) -> () fails { Issue } {
     if changes.len() > SYNC_MAX_ENTRIES { fail sync_too_large() }
     for i in 0..changes.len() {
-        if changes[i].rows.len() > SYNC_MAX_ROWS { fail sync_too_large() }
+        if changes[i].rows.len() > limit || changes[i].removed.len() > limit { fail sync_too_large() }
         for j in 0..changes[i].rows.len() {
             if changes[i].rows[j].position is .Some(value) {
                 if value < 0 || changes[i].rows[j].crdt.is_some() || !changes[i].rows[j].rank.is_empty() {

@@ -115,3 +115,27 @@ test "a workspace lock, lost write access or standalone file still stops autosav
         assert pending(app.docs[1]) && pending(app.docs[2])
     }
 }
+
+test "autosave keeps the refused draft and writes the next document before retrying" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for poll in [false, true] {
+            let app = listed_conflict_app(true)
+            app.docs[1].conflict = false
+            expect_store(.QueueRow, 2, .Value(1), std.json.encode(TextSave { index: 0, text: "첫 문서" }))
+            assert save_documents(mut app, true)
+            expect_store(.CollectSave, 2, .None, "")
+            reply_store(sync_too_large().message, true)
+            if poll { assert !finish_write(mut app, false) }
+            else { assert !save_documents(mut app, true) }
+            expect_store(.QueueRow, 3, .Value(1), std.json.encode(TextSave { index: 0, text: "다른 문서" }))
+            assert save_documents(mut app, true)
+            expect_store(.CollectSave, 3, .None, "")
+            assert finish_write(mut app, false) && !pending(app.docs[2])
+            assert app.docs[1].save_failed && pending(app.docs[1]) && app.docs[1].input.base.text == "첫 문서"
+            assert dirty(app) && quit_blocker(app) == 2
+            expect_store(.QueueRow, 2, .Value(1), std.json.encode(TextSave { index: 0, text: "첫 문서" }))
+            assert save_documents(mut app, true) && StoreScript.finish() == 0
+        }
+    }
+}

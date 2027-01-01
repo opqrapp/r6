@@ -126,6 +126,15 @@ priv fn legacy_payload(key: u64, db: u64, binding: SyncBinding, through: i64, fi
 
 priv fn transfer_sync(key: u64, space: Workspace, task: SyncTask, mut report: SyncReport)
     needs { SQLite, Disk, RankEntropy, Workers, HTTP } fails { Issue } {
+    if (try transfer_queue(key, space, task, mut report)) is .Err(issue) {
+        // An oversized legacy record can also block a pull during rebase.
+        if issue.code != 413 || !repair_bulk_queue(key, space.db, task.binding)? { fail issue }
+        transfer_queue(key, space, task, mut report)?
+    }
+}
+
+priv fn transfer_queue(key: u64, space: Workspace, task: SyncTask, mut report: SyncReport)
+    needs { SQLite, Disk, RankEntropy, Workers, HTTP } fails { Issue } {
     if space.id != task.id { fail sync_cancelled() }
     let db = space.db
     let poll = task.poll
@@ -146,7 +155,7 @@ priv fn transfer_sync(key: u64, space: Workspace, task: SyncTask, mut report: Sy
         if page.more { continue }
         let through = sync_cursor(db)?
         if through < receipt { fail sync_invalid() }
-        if rejected == through && !repair_rejected_names(db, rejected_payload, true)? { fail sync_conflict() }
+        if rejected == through && !repair_rejected_names(db, rejected_payload, true, mut report)? { fail sync_conflict() }
         let .Some(first) = pending_sync(db)? else {
             if through == 0 { fail sync_conflict() }
             return
@@ -171,7 +180,7 @@ priv fn transfer_sync(key: u64, space: Workspace, task: SyncTask, mut report: Sy
                 else if issue.code == 400 || issue.code == 413 {
                     check_worker(key, db, task.binding)?
                     if repair_rejected_content(key, db, task.binding, through, payload, issue.code, mut report)? { continue }
-                    if issue.code != 400 || !repair_rejected_names(db, payload, false)? { fail issue }
+                    if issue.code != 400 || !repair_rejected_names(db, payload, false, mut report)? { fail issue }
                 } else { fail issue }
             }
         }

@@ -1,7 +1,16 @@
 namespace outline
 
 @derive(std.Json)
-priv struct SubmittedName { id: str, name: str, parent: Option<str> = .None }
+priv struct SubmittedName {
+    id: str
+    kind: str
+    name: str
+    parent: Option<str> = .None
+    base: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct SubmittedTitles { workspace: str, operation: str, changes: Vec<SubmittedName> }
 
 priv fn submitted_name(name: str, parent: Option<str>) -> str needs { Disk } fails { Issue } {
     let key = disk_value(5, name)?
@@ -26,17 +35,16 @@ priv fn submitted_names(db: u64, entries: Vec<WorkspaceEntry>, changes: Vec<Sync
 }
 
 priv fn repair_previous_name(db: u64, change: SyncChange, base: str) needs { SQLite } fails { Issue } {
-    let sql = r#"SELECT b.position,b.changes,o.payload FROM sync_previous b
-        JOIN sync_outbox o ON b.position=o.position WHERE b.position=(
+    let sql = r#"SELECT position,changes FROM sync_previous WHERE position=(
         SELECT position FROM sync_pending WHERE entry=? ORDER BY position LIMIT 1 OFFSET 1)"#
     let rows = db_query(db, sql, [.Some(change.id.clone())])?
     if rows.is_empty() { return }
     let position = rows[0].number(0)?
     let .Ok(prior) = try std.json.decode<Vec<SyncChange>>(rows[0].string(1)?) else { fail corrupt_data() }
-    decode_sync_rows(mut prior)?
+    // The next local edit may still need splitting before it can go on the wire.
+    decode_sync_rows(mut prior, SYNC_DOCUMENT_LIMIT)?
     for i in 0..prior.len() {
         if prior[i].id == change.id && prior[i].base == .Some(base.clone()) {
-            preserve_rejected(db, decode_sync(rows[0].string(2)?)?)?
             prior[i].name = change.name.clone()
             let update = "UPDATE sync_previous SET changes=? WHERE position=?"
             let _ = db_apply(db, update, [.Some(std.json.encode(prior)), .Some("$position")])?
@@ -45,11 +53,61 @@ priv fn repair_previous_name(db: u64, change: SyncChange, base: str) needs { SQL
     }
 }
 
-priv fn name_separator(text: str) -> bool { text.contains("/") || text.contains("\\") }
+// The server excludes Unicode format characters even when they join an
+// emoji in a title. Body text and local-only names may still contain them.
+priv fn sync_entry_name(name: str) -> bool {
+    if !workspace_valid_name(name) { return false }
+    for c in name.chars() { if account_control(c) { return false } }
+    true
+}
+
+// A folder or a downgraded queue may lack the sibling's previous name.
+// Only a rejected replacement of an invalid title may retry a hidden collision.
+priv fn rejected_titles(db: u64, workspace: str) -> Set<str> needs { SQLite } fails { Issue } {
+    let ids = Set.new<str>()
+    if !db_table(db, "sync_folded")? { return ids }
+    let sql = "SELECT payload FROM sync_folded WHERE target=(SELECT min(position) FROM sync_outbox)"
+    for row in db_query(db, sql, [])? {
+        let .Ok(saved) = try std.json.decode<SubmittedTitles>(row.string(0)?) else { fail corrupt_data() }
+        if saved.workspace != workspace { fail corrupt_data() }
+        for item in saved.changes {
+            if !sync_entry_name(item.name) { let _ = ids.insert(item.id.clone()) }
+        }
+    }
+    ids
+}
+
+// Read only metadata, including for a later edit too large to send as-is.
+// Each local version must depend on the one immediately before it.
+priv fn correction_follows(db: u64, op: SyncOperation, item: SyncChange, name: str)
+    -> bool needs { SQLite } fails { Issue } {
+    let sql = r#"SELECT o.operation,o.payload FROM sync_pending p JOIN sync_outbox o ON o.position=p.position
+        WHERE p.entry=? ORDER BY p.position LIMIT -1 OFFSET 1"#
+    let stmt = db_statement(db, sql)?
+    defer { let _ = sql_finalize(stmt) }
+    db_bind(db, stmt, [.Some(item.id.clone())])?
+    let base = op.operation.clone()
+    loop {
+        let step = sql_step(stmt)
+        if step == 0 { return false }
+        if step != 1 { fail db_error(db) }
+        let .Ok(next) = try std.json.decode<SubmittedTitles>(db_text(stmt, 1)?) else { fail corrupt_data() }
+        if next.workspace != op.workspace || next.operation != db_text(stmt, 0)? { fail corrupt_data() }
+        let linked = false
+        for value in next.changes {
+            if value.id != item.id { continue }
+            if value.kind != item.kind || value.base != .Some(base.clone()) { return false }
+            if value.name == name { return true }
+            linked = true
+        }
+        if !linked { return false }
+        base = next.operation.clone()
+    }
+}
 
 // A request may be rewritten only after rejection and a fresh pull, when
 // there can be no unseen receipt for this exact payload.
-priv fn repair_rejected_names(db: u64, payload: str, conflict: bool)
+priv fn repair_rejected_names(db: u64, payload: str, conflict: bool, mut report: SyncReport)
     -> bool needs { SQLite, RankEntropy, Disk } fails { Issue } {
     db_exec(db, "BEGIN IMMEDIATE")?
     errdefer db_rollback(db)
@@ -60,30 +118,36 @@ priv fn repair_rejected_names(db: u64, payload: str, conflict: bool)
     let siblings = submitted_names(db, entries, op.changes)?
     let titles = Map.new<str, str>()
     for item in entries { titles.insert(item.id.clone(), item.name.clone()) }
+    let rejected = if conflict { rejected_titles(db, op.workspace)? } else { Set.new<str>() }
     let changed = false
     let unresolved: Option<str> = .None
     for i in 0..op.changes.len() {
         let original = submitted_name(op.changes[i].name, op.changes[i].parent)?
         if conflict {
-            if (siblings.lookup(original) ?? 0) <= 1 { continue }
-        } else if !name_separator(op.changes[i].name) { continue }
+            if (siblings.lookup(original) ?? 0) <= 1 && !rejected.contains(op.changes[i].id) { continue }
+        } else if sync_entry_name(op.changes[i].name) { continue }
         let .Some(name) = titles.lookup(op.changes[i].id) else { fail corrupt_data() }
         let replacement = submitted_name(name, op.changes[i].parent)?
-        if name_separator(name) || replacement == original {
+        // A temporary title differs from the actual correction, so a second
+        // conflict cannot cycle back to the title that was already rejected.
+        let retry = rejected.contains(op.changes[i].id) && name == op.changes[i].name && sync_entry_name(name)
+        if conflict && !retry && (siblings.lookup(original) ?? 0) <= 1 { continue }
+        if !sync_entry_name(name) || (replacement == original && !retry) {
             unresolved = .Some(op.changes[i].name.clone())
             continue
         }
         if siblings.contains(replacement) {
-            let sql = "SELECT count(*) FROM sync_pending WHERE entry=?"
-            if db_one(db, sql, [.Some(op.changes[i].id.clone())])?.number(0)? <= 1 { fail sync_conflict() }
+            if !correction_follows(db, op, op.changes[i], name)? { fail sync_conflict() }
             op.changes[i].name = "이름 변경 중 · ${uuid()}"
         } else { op.changes[i].name = name.clone() }
-        if !changed { preserve_rejected(db, op)? }
+        if !changed { preserve_pending_edits(db, op.operation)? }
         repair_previous_name(db, op.changes[i], op.operation)?
         changed = true
     }
     if unresolved is .Some(name) && (!changed || !conflict) {
-        fail Issue { message: "‘$name’ 이름을 바꾼 뒤 동기화를 다시 시도하세요." }
+        // Capture the tail under the same lock as the unresolved local name.
+        report.blocked_tail = queue_tail(db)?
+        fail Issue { message: "‘$name’ 이름을 바꾸면 동기화를 다시 시도합니다." }
     }
     if changed {
         let repaired = std.json.encode(op)

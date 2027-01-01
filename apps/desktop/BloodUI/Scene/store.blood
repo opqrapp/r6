@@ -176,8 +176,27 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
     true
 }
 
+// Older clients allowed names that prevent even a body-only save. Leave
+// those buffers dirty until their names are corrected, including failed receipts.
+priv fn save_before_rename(mut app: Editor, id: u64) -> bool needs { Store } {
+    let .Some(target) = entry_index(app.shell.catalog, id) else { return save_all(mut app) }
+    // A valid sibling may have to release the replacement name first.
+    if app.shell.catalog.entries[target].personal { return save_all(mut app) }
+    let saving = Vec.with_capacity<u64>(app.docs.len())
+    for doc in app.docs {
+        if entry_index(app.shell.catalog, doc.id) is .Some(i) {
+            let entry: view Entry = app.shell.catalog.entries[i]
+            if !entry.personal && !sync_entry_name(entry.name) { continue }
+        }
+        saving.push(doc.id)
+    }
+    save_listed(mut app, false, .Some(move saving))
+}
+
 priv fn catalog_change(mut app: Editor, op: StoreOp, id: u64, parent: u64, data: str) -> bool needs { Store } {
-    if !save_all(mut app) { return false }
+    if op == .RenameEntry && app.shell.catalog.synced && sync_entry_name(data) {
+        if !save_before_rename(mut app, id) { return false }
+    } else if !save_all(mut app) { return false }
     if (op == .CreateDocument || op == .CopyDocument || op == .ImportOutline) && all_tabs(app) >= 128 {
         app.shell.message = "열린 탭을 하나 닫아 주세요."
         return false

@@ -30,7 +30,7 @@ priv fn queued_entry(db: u64, entry: str, after: i64) -> Option<QueuedEdit> need
         let .Ok(prior) = try std.json.decode<Vec<SyncChange>>(json) else { fail corrupt_data() }
         if prior.len() != 1 || prior[0].id != entry || prior[0].base != change.base ||
            prior[0].kind != change.kind { fail corrupt_data() }
-        decode_sync_rows(mut prior)?
+        decode_sync_rows(mut prior, 2 * SYNC_MAX_ROWS)?
         edit.prior = move prior
     }
     .Some(move edit)
@@ -133,7 +133,12 @@ priv fn ensure_folded(db: u64) needs { SQLite } fails { Issue } {
 }
 
 priv fn preserve_rejected(db: u64, op: SyncOperation) needs { SQLite } fails { Issue } {
-    if (try validate_outgoing_content(op)) is .Ok(_) { return }
+    let invalid_name = for item in op.changes { if !sync_entry_name(item.name) { break true } } else { false }
+    if !invalid_name && (try validate_outgoing_content(op)) is .Ok(_) { return }
+    preserve_pending_edits(db, op.operation)?
+}
+
+priv fn preserve_pending_edits(db: u64, operation: str) needs { SQLite } fails { Issue } {
     ensure_folded(db)?
     // Later edits of these entries may contain the correction. Copy them
     // before any rebase can replace their original base or predecessor.
@@ -146,7 +151,7 @@ priv fn preserve_rejected(db: u64, op: SyncOperation) needs { SQLite } fails { I
             JOIN sync_pending later ON later.entry=first.entry AND later.position>=first.position
             WHERE head.operation=?
         ) AND NOT EXISTS(SELECT 1 FROM sync_folded WHERE target=o.position)"#
-    let _ = db_apply(db, keep, [.Some(op.operation.clone())])?
+    let _ = db_apply(db, keep, [.Some(operation.clone())])?
 }
 
 priv fn store_fold(db: u64, first: i64, last: QueuedEdit) needs { SQLite } fails { Issue } {

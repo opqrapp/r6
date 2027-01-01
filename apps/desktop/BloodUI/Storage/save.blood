@@ -43,6 +43,7 @@ priv fn update_page_title(db: u64, mut edit: LocalEdit) needs { SQLite, Disk } f
         if !touched { return }
     }
     let base = linked_title(db_decode_parts(root.string(1)?)?)
+    if !sync_entry_name(base) && sync_binding(db)?.is_some() { return }
     let entries = db_entries(db)?
     let .Some(old) = workspace_index(entries).lookup(edit.id) else { fail invalid_entry() }
     if old.name == base { return }

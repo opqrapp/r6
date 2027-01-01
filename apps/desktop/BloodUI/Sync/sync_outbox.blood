@@ -58,6 +58,7 @@ priv fn prepare_edits(db: u64, edits: Vec<LocalEdit>) -> (Vec<SyncChange>, Vec<S
     let original = Map.new<str, SyncRow>()
     let changes = Vec.new<SyncChange>()
     let owner = empty_owner()
+    let checked_entries = false
     for edit in edits {
         let base = sync_version(db, edit.id)?
         let sql = "SELECT kind,parent,name,asset_id FROM entries WHERE id=?"
@@ -65,7 +66,21 @@ priv fn prepare_edits(db: u64, edits: Vec<LocalEdit>) -> (Vec<SyncChange>, Vec<S
         let kind = entry.string(0)?
         let parent = entry.optional(1)?
         let name = entry.string(2)?
+        if !sync_entry_name(name) {
+            fail Issue { message: "‘$name’ 이름에 동기화할 수 없는 문자가 있습니다. 이름을 바꿔 주세요.", code: 400 }
+        }
+        if base.is_none() && !checked_entries {
+            let count = db_one(db, "SELECT count(*) FROM entries", [])?.number(0)?
+            if count > SYNC_MAX_ENTRIES.to_i64() && db_table(db, "entry_archive")? {
+                count -= db_one(db, "SELECT count(*) FROM entry_archive", [])?.number(0)?
+            }
+            if count > SYNC_MAX_ENTRIES.to_i64() { fail sync_too_large() }
+            checked_entries = true
+        }
         if kind == "document" && base.is_some() {
+            // The before-image includes deleted rows. Only growth can cross
+            // the cumulative limit after the initial seed or creation.
+            if edit.rows.len() > edit.previous.len() { check_sync_size(db, edit.id)? }
             let prior = SyncChange { id: edit.id.clone(), base: base.clone(), kind: kind.clone(), parent: parent.clone(),
                                      name: name.clone(), rows: [], removed: [] }
             if edit.previous_entry is .Some(old) { prior.name = old.name.clone(); prior.parent = old.parent.clone() }
@@ -157,6 +172,12 @@ priv fn enqueue_sync(db: u64, edits: Vec<LocalEdit>, workspace: str, seed: bool)
     let (changes, previous) = prepare_edits(db, edits)?
     let op = outgoing(db, changes, workspace, seed)?
     validate_outgoing_content(op)?
+    if exceeds_row_limit(op) {
+        queue_bulk(db, op, previous, .None)?
+        record_spans(db, changes)?
+        set_sync_version(db, changes[0].id, op.operation)?
+        return
+    }
     let payload = std.json.encode(op)
     if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
     let insert = "INSERT INTO sync_outbox(operation,payload) VALUES(?,?) RETURNING position"

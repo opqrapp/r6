@@ -1,0 +1,195 @@
+namespace outline
+
+priv fn exceeds_row_limit(op: SyncOperation) -> bool {
+    for item in op.changes {
+        if item.rows.len() > SYNC_MAX_ROWS || item.removed.len() > SYNC_MAX_ROWS { return true }
+    }
+    false
+}
+
+// Walk the larger tree. A nonzero match identifies the one-based index
+// of an edited row on the other side. New or deleted IDs have no match.
+priv fn bulk_order(rows: Vec<SyncRow>, removed: Vec<str>, retained: Vec<SyncRow>)
+    -> (Vec<ReadRow>, Vec<u64>) fails { Issue } {
+    let size = rows.len()
+    if size > SYNC_DOCUMENT_LIMIT || size < removed.len() || size - removed.len() != retained.len() {
+        fail sync_too_large()
+    }
+    let index = Map.with_capacity<str, u64>(size)
+    for i in 0..size { index.insert(rows[i].id.clone(), i + 1) }
+    let parents = Vec.with_capacity<u64>(size)
+    for row in rows {
+        if row.parent is .Some(id) { parents.push(index.lookup(id) ?? 0) }
+        else { parents.push(0) }
+    }
+    for id in removed { if index.remove(id).is_none() { fail corrupt_data() } }
+    let matches = Vec.filled<u64>(size, 0)
+    for i in 0..retained.len() {
+        let row: view SyncRow = retained[i]
+        let .Some(offset) = index.remove(row.id) else { fail corrupt_data() }
+        let j = offset - 1
+        if row.rank != rows[j].rank || row.parent != rows[j].parent { fail sync_too_large() }
+        matches[j] = i + 1
+    }
+    for i in 0..size {
+        if matches[i] != 0 && parents[i] != 0 && matches[parents[i] - 1] == 0 { fail corrupt_data() }
+    }
+    let order = Vec.filled<ReadRow>(size, ReadRow { index: 0, depth: 0 })
+    if !row_preorder(parents, mut order) { fail corrupt_data() }
+    (move order, move matches)
+}
+
+// Shift later requests as a unit. Negative positions exist only inside
+// this writer transaction so UNIQUE keys cannot collide during the shift.
+priv fn reserve_bulk(db: u64, original: Option<i64>, extra: i64) -> i64 needs { SQLite } fails { Issue } {
+    let limits = db_one(db, "SELECT coalesce(min(position),1),coalesce(max(position),0) FROM sync_outbox", [])?
+    let last = limits.number(1)?
+    if limits.number(0)? < 1 || last >= i64.MAX - extra { fail corrupt_data() }
+    let .Some(first) = original else { return last + 1 }
+    if first <= 0 || first > last { fail corrupt_data() }
+    ensure_folded(db)?
+    let keep = r#"INSERT INTO sync_folded SELECT o.operation,o.payload,b.changes,o.position
+        FROM sync_outbox o JOIN sync_previous b ON b.position=o.position
+        WHERE o.position=? AND NOT EXISTS(SELECT 1 FROM sync_folded WHERE target=o.position)"#
+    let _ = db_apply(db, keep, [.Some("$first")])?
+    db_exec(db, "PRAGMA defer_foreign_keys=ON")?
+    for table in ["sync_outbox", "sync_pending", "sync_previous", "sync_folded"] {
+        let col = if table == "sync_folded" { "target" } else { "position" }
+        let _ = db_apply(db, "UPDATE $table SET $col=-$col WHERE $col>=?", [.Some("$first")])?
+        let _ = db_apply(db, "UPDATE $table SET $col=?-$col WHERE $col<0", [.Some("$extra")])?
+    }
+    first
+}
+
+priv fn bulk_part(item: SyncChange, base: str) -> SyncChange {
+    SyncChange { kind: item.kind.clone(), id: item.id.clone(), name: item.name.clone(),
+                 parent: item.parent.clone(), base: .Some(base.clone()), rows: [], removed: [] }
+}
+
+priv fn bulk_assets(assets: Vec<SyncAsset>, rows: Vec<SyncRow>) -> Vec<SyncAsset> fails { Issue } {
+    let result = Vec.new<SyncAsset>()
+    let hashes = Set.new<str>()
+    for row in rows {
+        for part in row.content {
+            if part.asset_id is .Some(hash) { let _ = hashes.insert(hash.clone()) }
+        }
+    }
+    for asset in assets { if hashes.remove(asset.hash) { result.push(asset.clone()) } }
+    if !hashes.is_empty() { fail corrupt_data() }
+    result
+}
+
+priv fn store_bulk_part(db: u64, position: i64, op: SyncOperation, prior: SyncChange, replace: bool)
+    needs { SQLite } fails { Issue } {
+    if replace {
+        replace_pending(db, position, op)?
+        let _ = db_apply(db, "UPDATE sync_pending SET mergeable=0 WHERE position=?", [.Some("$position")])?
+    } else {
+        let payload = std.json.encode(op)
+        if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
+        let insert = "INSERT INTO sync_outbox(position,operation,payload) VALUES(?,?,?)"
+        let _ = db_apply(db, insert, [.Some("$position"), .Some(op.operation.clone()), .Some(payload)])?
+        let _ = db_apply(db, "INSERT INTO sync_pending VALUES(?,?,0)", [.Some(prior.id.clone()), .Some("$position")])?
+    }
+    record_previous(db, [prior.clone()], position, [])?
+}
+
+// The final UUID is the base of any later edits. Keep it and the local
+// spans intact. A cross-document move or rank exchange must stay atomic.
+priv fn queue_bulk(db: u64, op: SyncOperation, prior: Vec<SyncChange>, original: Option<i64>)
+    needs { SQLite, RankEntropy } fails { Issue } {
+    if op.seed || op.archived.is_some() || op.changes.len() != 1 || prior.len() != 1 { fail sync_too_large() }
+    let item: view SyncChange = op.changes[0]
+    let old: view SyncChange = prior[0]
+    let .Some(base) = item.base.clone() else { fail sync_too_large() }
+    if item.kind != "document" || item.asset.is_some() || old.asset.is_some() || item.kind != old.kind ||
+       item.id != old.id || item.base != old.base || item.parent != old.parent {
+        fail sync_too_large()
+    }
+    let deleting = !item.removed.is_empty()
+    if deleting && !old.removed.is_empty() { fail sync_too_large() }
+    let (order, matches) = if deleting { bulk_order(old.rows, item.removed, item.rows)? }
+                           else { bulk_order(item.rows, old.removed, old.rows)? }
+    let size = order.len()
+    if size <= SYNC_MAX_ROWS { fail corrupt_data() }
+    let extra = (size - 1) / SYNC_MAX_ROWS
+    let first = reserve_bulk(db, original, extra.to_i64())?
+    for part in 0..(extra + 1) {
+        let next = bulk_part(item, base)
+        let before = bulk_part(item, base)
+        if part == 0 { before.name = old.name.clone() }
+        let start = part * SYNC_MAX_ROWS
+        let end = std.num.min(start + SYNC_MAX_ROWS, size)
+        for i in start..end {
+            let j = if deleting { order[size - 1 - i].index } else { order[i].index }
+            let paired = matches[j]
+            if deleting {
+                before.rows.push(old.rows[j].clone())
+                if paired == 0 { next.removed.push(old.rows[j].id.clone()) }
+                else { next.rows.push(item.rows[paired - 1].clone()) }
+            } else {
+                next.rows.push(item.rows[j].clone())
+                if paired == 0 { before.removed.push(item.rows[j].id.clone()) }
+                else { before.rows.push(old.rows[paired - 1].clone()) }
+            }
+        }
+        let last = part == extra
+        let operation = if last { op.operation.clone() } else { uuid() }
+        let assets = bulk_assets(op.assets, next.rows)?
+        let piece = SyncOperation { workspace: op.workspace.clone(), operation: operation.clone(),
+                                    seed: false, changes: [next], assets }
+        store_bulk_part(db, first + part.to_i64(), piece, before, last && original.is_some())?
+        base = move operation
+    }
+}
+
+// Run only after a size failure. A UUID alone occupies 36 bytes. Read one
+// candidate at a time, from the tail, so earlier positions remain stable.
+priv fn repair_bulk_queue(key: u64, db: u64, binding: SyncBinding) -> bool
+    needs { SQLite, RankEntropy, Workers } fails { Issue } {
+    db_exec(db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(db)
+    check_worker(key, db, binding)?
+    let query = r#"SELECT o.position FROM sync_outbox o JOIN sync_previous b ON b.position=o.position
+        WHERE length(CAST(o.payload AS BLOB))>CAST(? AS INTEGER) ORDER BY o.position DESC"#
+    let fixed = false
+    let failure: Option<Issue> = .None
+    let minimum = SYNC_MAX_ROWS * 36
+    for row in db_query(db, query, [.Some("$minimum")])? {
+        let position = row.number(0)?
+        db_exec(db, "SAVEPOINT bulk_candidate")?
+        match try repair_bulk_candidate(db, binding, position) {
+            .Ok(changed) => { if changed { fixed = true } }
+            .Err(issue) => {
+                db_exec(db, "ROLLBACK TO bulk_candidate")?
+                failure = .Some(issue.clone())
+            }
+        }
+        db_exec(db, "RELEASE bulk_candidate")?
+    }
+    check_worker(key, db, binding)?
+    if !fixed && failure is .Some(issue) { fail issue }
+    db_exec(db, "COMMIT")?
+    fixed
+}
+
+
+// Keep unsupported later edits byte-for-byte without blocking earlier repairs.
+priv fn repair_bulk_candidate(db: u64, binding: SyncBinding, position: i64) -> bool
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let request = r#"SELECT o.operation,o.payload,b.changes,p.entry FROM sync_outbox o
+        JOIN sync_previous b ON o.position=b.position JOIN sync_pending p ON p.position=o.position
+        WHERE o.position=?"#
+    let records = db_query(db, request, [.Some("$position")])?
+    if records.len() != 1 { return false }
+    let raw = records[0].string(1)?
+    let .Ok(op) = try std.json.decode<SyncOperation>(raw) else { fail corrupt_data() }
+    if !exceeds_row_limit(op) || op.changes.len() != 1 { return false }
+    if op.operation != records[0].string(0)? || op.changes[0].id != records[0].string(3)? { fail corrupt_data() }
+    validate_sync(op, binding)?
+    let .Ok(previous) = try std.json.decode<Vec<SyncChange>>(records[0].string(2)?) else { fail corrupt_data() }
+    decode_sync_rows(mut op.changes, SYNC_DOCUMENT_LIMIT)?
+    decode_sync_rows(mut previous, SYNC_DOCUMENT_LIMIT)?
+    queue_bulk(db, op, previous, .Some(position))?
+    true
+}

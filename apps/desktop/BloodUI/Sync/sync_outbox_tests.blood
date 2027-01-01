@@ -117,3 +117,22 @@ test "ordinary outgoing attachments use the seed limit and older rejected payloa
     assert large.code == 413
     assert decode_sync(std.json.encode(op))? == op
 }
+
+test "a new row past the cumulative sync limit rolls back with the outbox" {
+    provide { SQLite, RankEntropy } {
+        let db = test_sync_db()?
+        defer { assert sql_close(db) }
+        let seed = sample_sync_operation()
+        seed.changes[0].rows[0] = sample_sync_row("기존")
+        receive_sync(db, event_for(seed, 1)?, SyncFiles {})?
+        // Exercise the real insert trigger without creating two million rows.
+        let limit = SYNC_DOCUMENT_LIMIT
+        assert db_apply(db, "UPDATE sync_row_counts SET n=?", [.Some("$limit")])? == 1
+        let original = db_rows(db, TEST_SYNC_DOC)?
+        let expanded = original.clone()
+        expanded.push(workspace_text("추가"))
+        assert (try test_save_rows(db, expanded)) is .Err(issue) && issue.code == 413
+        assert db_rows(db, TEST_SYNC_DOC)? == original && pending_sync(db)?.is_none()
+        assert db_one(db, "SELECT n FROM sync_row_counts", [])?.number(0)? == limit.to_i64()
+    }
+}

@@ -38,19 +38,22 @@ priv fn legacy_siblings(f: SyncFixture, conflict: bool, seed: bool)
     let second = create_entry(space, "document", "원래 이름", .None, [], .None)?
     let old = if conflict { "한\u{0F71}\u{0F74}\u{301}" } else { "이전/\u{301}문서" }
     assert (try update_entry(space, second.id, old, .None)) is .Err(_)
-    let _ = db_apply(db, "UPDATE entries SET name=? WHERE id=?", [.Some(old.clone()), .Some(second.id.clone())])?
     if seed { fixture_connect(mut space, binding, true)? }
-    else {
-        let .Some(raw) = pending_sync(db)? else { fail sync_invalid() }
-        let creation = decode_sync(raw)?
-        creation.changes[0].name = old.clone()
-        let _ = db_apply(db, "UPDATE sync_outbox SET payload=?", [.Some(std.json.encode(creation))])?
+    // Inject a legacy payload after publication, bypassing current name checks.
+    let _ = db_apply(db, "UPDATE entries SET name=? WHERE id=?", [.Some(old.clone()), .Some(second.id.clone())])?
+    let .Some(raw) = pending_sync(db)? else { fail sync_invalid() }
+    let creation = decode_sync(raw)?
+    for i in 0..creation.changes.len() {
+        if creation.changes[i].id == second.id { creation.changes[i].name = old.clone() }
     }
+    let _ = db_apply(db, "UPDATE sync_outbox SET payload=?", [.Some(std.json.encode(creation))])?
     let copy = fixture_store(f, name, false)?
     defer close_package(copy)
     fixture_connect(mut copy, binding, false)?
     let .Some(rejected) = pending_sync(copy.db)? else { fail sync_invalid() }
-    assert (try repair_rejected_names(copy.db, rejected, conflict)) is .Err(_)
+    let report = SyncReport {}
+    assert (try repair_rejected_names(copy.db, rejected, conflict, mut report)) is .Err(_)
+    assert report.blocked_tail == queue_tail(db)?
     let target = if seed || conflict { "정정" } else { first.name.clone() }
     if seed {
         update_entry(copy, second.id, target, .None)?
@@ -62,7 +65,11 @@ priv fn legacy_siblings(f: SyncFixture, conflict: bool, seed: bool)
     let sql = "SELECT payload FROM sync_outbox ORDER BY position"
     let before = db_query(db, sql, [])?
     assert before[0].string(0)? == rejected
-    assert repair_rejected_names(db, rejected, conflict)? && !repair_rejected_names(db, rejected, conflict)?
+    report = SyncReport {}
+    assert repair_rejected_names(db, rejected, conflict, mut report)?
+    assert !repair_rejected_names(db, rejected, conflict, mut report)? && report.blocked_tail.is_empty()
+    let kept = "SELECT payload FROM sync_folded WHERE operation=?"
+    assert db_one(db, kept, [.Some(creation.operation.clone())])?.string(0)? == rejected
     let after = db_query(db, sql, [])?
     assert after.len() == 3
     for j in 1..after.len() { assert before[j].string(0)? == after[j].string(0)? }
@@ -77,7 +84,7 @@ priv fn legacy_siblings(f: SyncFixture, conflict: bool, seed: bool)
     for _ in 0..after.len() { test_broadcast(db, [db], sync_cursor(db)? + 1)? }
     let entries = db_entries(db)?
     assert entries[0].name == "다른 문서" && entries[1].name == target
-    assert pending_sync(db)?.is_none()
+    assert pending_sync(db)?.is_none() && db_one(db, "SELECT count(*) FROM sync_folded", [])?.number(0)? == 0
 }
 
 test "legacy sync downgrades an offline queue once and resumes atom edits after the server upgrades" {

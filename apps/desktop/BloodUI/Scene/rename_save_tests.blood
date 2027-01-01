@@ -1,0 +1,71 @@
+namespace outline
+
+test "correcting a legacy sync name keeps a refused body edit until the next save" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.writable = true
+        app.shell = new_shell(Catalog { workspace: "자료", selected: 2, synced: true, entries: [
+            Entry { id: 2, parent: 0, kind: 1, name: "개발 👩‍💻" }
+        ] })
+        app.docs.push(Buffer { id: 2, input: ready_input("저장할 본문") })
+        app.docs[1].input.version = 1
+        note_text_save(mut app.docs[1].input, 0)
+        let body = std.json.encode(TextSave { index: 0, text: "저장할 본문" })
+        expect_store(.QueueRow, 2, .Value(1), body)
+        assert save_documents(mut app, true)
+        expect_store(.CollectSave, 2, .WaitForSave, "")
+        reply_store("이름에 동기화할 수 없는 문자가 있습니다.", true)
+        assert shell_command(mut app.shell, .Rename, .Value(2), .None)
+        app.docs[0].input = field_input("개발")
+        expect_store(.RenameEntry, 2, .Value(0), "개발")
+        reply_store(r#"{"workspace":"자료","selected":2,"synced":true,"entries":[{"id":2,"parent":0,"kind":1,"name":"개발"}]}"#)
+        assert submit_field(mut app) && app.shell.catalog.entries[0].name == "개발"
+        assert app.docs[1].save_failed && pending(app.docs[1]) && app.docs[1].input.base.text == "저장할 본문"
+        expect_store(.SaveRow, 2, .Value(1), body)
+        assert save_all(mut app) && !pending(app.docs[1]) && !app.docs[1].save_failed
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "renaming a sibling first saves its body and keeps a legacy draft until its own rename" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.ready = true
+        app.writable = true
+        app.shell = new_shell(Catalog { workspace: "자료", selected: 2, synced: true, entries: [
+            Entry { id: 2, parent: 0, kind: 1, name: "개발 👩‍💻" },
+            Entry { id: 3, parent: 0, kind: 1, name: "정정" }
+        ] })
+        assert open_tab(mut app.shell, 3, 1, false)
+        app.docs.push(Buffer { id: 2, input: ready_input("저장할 본문") })
+        app.docs.push(Buffer { id: 3, input: ready_input("다른 본문") })
+        for i in 1..app.docs.len() {
+            app.docs[i].input.version = 1
+            note_text_save(mut app.docs[i].input, 0)
+        }
+        let body = std.json.encode(TextSave { index: 0, text: "저장할 본문" })
+        expect_store(.QueueRow, 2, .Value(1), body)
+        assert save_documents(mut app, true)
+        expect_store(.CollectSave, 2, .WaitForSave, "")
+        reply_store("이름에 동기화할 수 없는 문자가 있습니다.", true)
+        assert shell_command(mut app.shell, .Rename, .Value(3), .None)
+        app.docs[0].input = field_input("비움")
+        expect_store(.SaveRow, 3, .Value(1), std.json.encode(TextSave { index: 0, text: "다른 본문" }))
+        expect_store(.RenameEntry, 3, .Value(0), "비움")
+        reply_store(r#"{"workspace":"자료","selected":3,"synced":true,"entries":[{"id":2,"parent":0,"kind":1,"name":"개발 👩‍💻"},{"id":3,"parent":0,"kind":1,"name":"비움"}]}"#)
+        assert submit_field(mut app) && app.shell.catalog.entries[1].name == "비움"
+        assert !pending(app.docs[2]) && pending(app.docs[1]) && app.docs[1].save_failed
+        assert shell_command(mut app.shell, .Rename, .Value(2), .None)
+        app.docs[0].input = field_input("정정")
+        expect_store(.RenameEntry, 2, .Value(0), "정정")
+        reply_store(r#"{"workspace":"자료","selected":3,"synced":true,"entries":[{"id":2,"parent":0,"kind":1,"name":"정정"},{"id":3,"parent":0,"kind":1,"name":"비움"}]}"#)
+        assert submit_field(mut app) && app.shell.catalog.entries[0].name == "정정"
+        assert pending(app.docs[1]) && app.docs[1].input.base.text == "저장할 본문"
+        expect_store(.SaveRow, 2, .Value(1), body)
+        assert save_all(mut app) && !dirty(app) && !app.docs[1].save_failed
+        assert StoreScript.finish() == 0
+    }
+}
