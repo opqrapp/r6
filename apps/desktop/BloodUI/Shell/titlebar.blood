@@ -30,7 +30,9 @@ priv fn navigation_button(mut f: ShellFrame, x: f64, op: CommandOp, target: str,
     let state: deskui.Interaction = if !enabled { .Disabled } else if open { .Pressed } else { contact(f, rect) }
     let face = deskui.button_face(f.style, .Ghost, state, false)
     draw_face(mut f, inset_box(rect, 1.0), face)
+    let icon = f.draws.len()
     symbol(mut f, rect, if back { "chevron.left" } else { "chevron.right" }, 14.0, view_tone(face.ink))
+    if !enabled { f.draws[icon].opacity = 0.45 }
     let label = if enabled { "$title — $target" } else { title }
     part(mut f, Hit { rect, op }, label, BUTTON, false, enabled, .IconOnly)
 }
@@ -40,12 +42,11 @@ priv fn navigation_buttons(mut f: ShellFrame, s: Shell, start: f64) {
     navigation_button(mut f, start + 26.0, .NavigateForward, s.navigation.forward, s.menu.mode == .NavigateForward)
 }
 
-// A narrow right dock yields the title row before the account tools would
-// overlap navigation or consume the last 30pt of window drag space.
+// Let a narrow right dock share its header space with the first tab.
 priv fn separate_right_header(s: Shell, body: Box) -> bool {
     if body.x > 0.0 || s.catalog.organizationChoices.is_empty() { return false }
     let tools = if s.catalog.synced { 101.0 } else { 71.0 }
-    return body.w < organization_end(s, body) + NAVIGATION_WIDTH + 30.0 + tools
+    return body.w < organization_end(s, body) + NAVIGATION_WIDTH + MIN_TAB_STRIP + 6.0 + tools
 }
 
 priv fn titlebar_bounds(s: Shell, body: Box, width: f64) -> Box {
@@ -96,24 +97,34 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     if s.catalog.account.is_empty() { symbol(mut f, icon, "person.crop.circle", 24.0, SECONDARY) }
     else { account_badge(mut f, s.catalog.badge, icon) }
     part(mut f, account, "계정 메뉴", BUTTON, false, true, .IconOnly)
-    let stop = if bar.w == body.w { tools - 6.0 } else { start }
-    area(start, 0.0, std.f64.max(0.0, stop - start), TITLE_BAR_HEIGHT)
+    area(start, 0.0, std.f64.max(0.0, tools - 6.0 - start), TITLE_BAR_HEIGHT)
 }
 
-priv fn title_strip(tabs: Box, column: Box) -> Box {
+// Align the strips with the dividers until the window controls crowd a column.
+priv fn scale_title_strips(geometry: Vec<PaneRect>, body: Box, tabs: Box) -> bool {
+    if tabs.x + tabs.w > body.x + body.w { return true }
+    for node in geometry {
+        let r = node.rect
+        if r.y != body.y || node.divider.is_some() { continue }
+        let start = std.f64.max(tabs.x, r.x)
+        let end = std.f64.min(tabs.x + tabs.w, r.x + r.w)
+        if end - start < MIN_TAB_STRIP { return true }
+    }
+    false
+}
+
+priv fn pane_strip(tabs: Box, body: Box, column: Box, scale: bool) -> Box {
+    if column.y != body.y { return Box { h: 34.0, ..column } }
+    if scale {
+        assert body.w > 0.0
+        let ratio = tabs.w / body.w
+        let x = std.f64.floor((column.x - body.x) * ratio)
+        let w = std.f64.floor(column.w * ratio)
+        return area(tabs.x + x, tabs.y, w, tabs.h)
+    }
     let start = std.f64.max(tabs.x, column.x)
     let end = std.f64.min(tabs.x + tabs.w, column.x + column.w)
-    area(start, tabs.y, std.f64.max(end - start, 0.0), tabs.h)
-}
-
-priv fn use_title_strips(s: Shell, geometry: Vec<PaneRect>, body: Box, tabs: Box) -> bool {
-    for node in geometry {
-        if node.rect.y != body.y || node.divider.is_some() { continue }
-        let .Some(index) = pane_index(s, node.id) else { return false }
-        let minimum = tab_reserve(tabs) + if s.panes[index].tabs.len() > 1 { 170.0 } else { 85.0 }
-        if title_strip(tabs, node.rect).w < minimum { return false }
-    }
-    true
+    area(start, tabs.y, end - start, tabs.h)
 }
 
 priv fn tab_buttons(mut f: ShellFrame, pane: u64, strip: Box) {

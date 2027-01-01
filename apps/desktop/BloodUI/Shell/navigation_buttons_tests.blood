@@ -1,5 +1,27 @@
 namespace outline
 
+test "only navigation arrows without a destination are dimmed" {
+    for targets in [NavigationButtons {}, NavigationButtons { back: "회의록" },
+                    NavigationButtons { forward: "일정" }, NavigationButtons { back: "회의록", forward: "일정" }] {
+        let s = window_organization_shell(8)
+        s.navigation = targets.clone()
+        let f = ShellFrame {}
+        navigation_buttons(mut f, s, 100.0)
+        let left = false
+        let right = false
+        for draw in f.draws {
+            if draw.symbol == "chevron.left" {
+                assert draw.opacity == (if targets.back.is_empty() { 0.45 } else { 1.0 })
+                left = true
+            } else if draw.symbol == "chevron.right" {
+                assert draw.opacity == (if targets.forward.is_empty() { 0.45 } else { 1.0 })
+                right = true
+            }
+        }
+        assert left && right
+    }
+}
+
 test "one pair precedes all split tabs and a disabled arrow still owns its point" {
     let s = window_organization_shell(8)
     assert split_pane(mut s, .Right)
@@ -47,7 +69,7 @@ test "a narrow right dock yields the full title row to navigation, drag space an
     let account = tree_row(f, .Account, 0)
     assert next.x == 263.0 && next.y == 7.0 && next.x + next.w + 30.0 <= share.x
     assert share.x == 529.0 && account.x + account.w == 625.0
-    assert f.strips[0].rect.y == TITLE_BAR_HEIGHT
+    assert f.strips[0].rect.y == 0.0 && f.strips[0].rect.x + f.strips[0].rect.w <= share.x
     let popup = account_bounds(s, titlebar_bounds(s, layout.body, 630.0))
     assert popup.x < account.x && popup.x + popup.w > account.x
     let wide = shell_layout(s, 1100.0, 540.0)

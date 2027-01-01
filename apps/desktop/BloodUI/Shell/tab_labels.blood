@@ -35,6 +35,8 @@ priv fn tab_document_path(s: Shell, doc: u64, leaf: str) -> str {
 }
 
 priv fn title_width(w: f64) -> f64 {
+    // In a very narrow strip leave 8pt before the text and 30pt for close.
+    if w < MIN_TAB_WIDTH { return std.f64.clamp(w - 38.0, 0.0, 30.0) }
     let lead = if w < 130.0 { 6.0 } else { 11.0 }
     w - lead - 49.0
 }

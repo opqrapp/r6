@@ -68,7 +68,7 @@ test "title bar keeps three compact tabs in the two-sidebar search layout" {
     }
 }
 
-test "title bar shares its top row across wide splits and yields to local strips when narrow" {
+test "title bar shares its top row across wide and narrow splits" {
     let s = shell_fixture()
     s.side_width = 232.0
     s.left = false
@@ -79,8 +79,8 @@ test "title bar shares its top row across wide splits and yields to local strips
     assert wide.strips[1].rect.w == 494.0 && wide.panes[1].rect.y == 68.0
     s.catalog.synced = true
     let small = shell_frame(s, 766.0, 620.0)
-    assert small.strips.len() == 2 && small.strips[0].rect.h == 34.0
-    assert small.strips[1].rect.y == 40.0 && small.panes[0].rect.y == 102.0
+    assert small.strips.len() == 2 && small.strips[0].rect.h == TITLE_BAR_HEIGHT
+    assert small.strips[1].rect.y == 0.0 && small.panes[0].rect.y == 68.0
 }
 
 test "title bar scrolling reveals overflow without changing the active tab" {

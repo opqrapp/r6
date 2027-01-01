@@ -61,7 +61,7 @@ test "the organization button stays fixed when the panel moves right or closes a
     assert fixed.x == button.x && fixed.w == button.w && frame.strips[0].rect.x == 293.0
 }
 
-test "a narrow window keeps the organization and navigation buttons and moves the tabs to the next row" {
+test "a narrow window keeps the organization, navigation and tabs on the same row" {
     let legacy = tree_shell_fixture()
     legacy.left = false
     let before = shell_frame(legacy, 650.0, 744.0)
@@ -72,7 +72,7 @@ test "a narrow window keeps the organization and navigation buttons and moves th
     let frame = shell_frame(s, 650.0, 744.0)
     let button = tree_row(frame, .OrganizationMenu, 0)
     assert button.x == 88.0 && button.y == 6.0
-    assert frame.strips.len() == 1 && frame.strips[0].rect.y == 40.0 && frame.strips[0].rect.h == 34.0
+    assert frame.strips.len() == 1 && frame.strips[0].rect.y == 0.0 && frame.strips[0].rect.h == TITLE_BAR_HEIGHT
     let account = tree_row(frame, .Account, 0)
     assert account.x > button.x + button.w
 }
@@ -107,7 +107,7 @@ test "a narrow synced window ends the organization button before its first tool 
             if d.text == "AB1203" && d.clip is .Some(r) { suffix = r.x >= button.x && r.x + r.w <= button.x + button.w }
         }
         assert name && suffix
-        if !left { assert frame.strips.len() == 1 && frame.strips[0].rect.y == 40.0 }
+        assert frame.strips.len() == 1 && frame.strips[0].rect.y == 0.0
     }
 }
 
