@@ -31,6 +31,20 @@ priv fn text_face(style: u64, marks: u64) -> u64 {
     0
 }
 
+// Shear changes the ink only. Keep the original faces for shaping and caret offsets.
+priv const HANGUL_ITALIC: u64 = 21
+priv const HANGUL_MEDIUM_ITALIC: u64 = 22
+priv const HANGUL_BOLD_ITALIC: u64 = 23
+
+priv fn draw_text_face(style: u64, marks: u64) -> u64 {
+    let face = text_face(style, marks)
+    if (marks & 2) == 0 { return face }
+    if face == 5 { return HANGUL_ITALIC }
+    if face == 6 { return HANGUL_MEDIUM_ITALIC }
+    if face == 7 { return HANGUL_BOLD_ITALIC }
+    face
+}
+
 priv fn draw_text_part(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment, width: f64, y: f64,
                  style: u64, start: u64, end: u64, marks: u64, linked: bool, ink: u64) {
     if start >= end { return }
@@ -52,7 +66,7 @@ priv fn draw_text_part(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragmen
             let left = line.x + line.positions[column]
             out.push(Draw {
                 rect: area(left, y + line.baseline, std.f64.max(1.0, width - left - 4.0), 0.0),
-                color, size, text: part.clone(), body: true, editor: true, face: text_face(style, marks)
+                color, size, text: part.clone(), body: true, editor: true, face: draw_text_face(style, marks)
             })
         }
         column += units(part) + 1
@@ -83,7 +97,7 @@ priv fn draw_run(mut out: Vec<Draw>, mut strikes: Vec<Draw>, line: Fragment, wid
         } else {
             out.push(Draw {
                 rect: area(x, y + line.baseline, std.f64.max(1.0, w), 0.0),
-                color: INK, size: line.size, editor: true, face: text_face(style, marks),
+                color: INK, size: line.size, editor: true, face: draw_text_face(style, marks),
                 text: label.title.clone(), body: true
             })
         }

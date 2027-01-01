@@ -1,5 +1,5 @@
 #import "HGCanvas.h"
-#import "ui_abi.h"
+#import "Renderer/HGRenderer.h"
 #import "HGOverlay.h"
 #import "HGPictures.h"
 #import "HGSymbols.h"
@@ -28,7 +28,7 @@ enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
     NSString *selectedFamily;
     HGPictures *pictures;
     HGSymbols *symbols;
-    uint8_t faces[HGInterSemiBold + 1];
+    uint8_t faces[HGHangulBoldItalic + 1];
 }
 
 - (nullable instancetype)initWithLayer:(CAMetalLayer *)layer {
@@ -72,6 +72,14 @@ enum { MaxRuns = 16384, MaxQuads = 65536, MaxTextBytes = 4 * 1024 * 1024 };
         NSData *name = [font dataUsingEncoding:NSUTF8StringEncoding];
         if (ui_metal_register_face(renderer, 14 + i, name.bytes, name.length, 0)) faces[i] = 14 + i;
         else if (i < 4) return nil;
+    }
+    const struct { HGHangulItalicFace face; uint8_t base, slot; } italics[] = {
+        {HGHangulItalic, 5, 30}, {HGHangulMediumItalic, 6, 31}, {HGHangulBoldItalic, 7, 32}
+    };
+    for (size_t i = 0; i < sizeof(italics) / sizeof(italics[0]); ++i) {
+        uint8_t base = italics[i].base, slot = italics[i].slot;
+        faces[italics[i].face] = HGRegisterItalicFace(renderer, slot, HGFontName(nil, base))
+            ? slot : faces[base];
     }
     symbols = [[HGSymbols alloc] initWithRenderer:renderer];
     pictures = [[HGPictures alloc] initWithRenderer:renderer];
@@ -125,9 +133,15 @@ static void selectFamily(HGCanvas *c, const uint8_t *bytes, size_t count) {
     c->selectedFamily = family;
     for (uint32_t i = 0; i < 5; ++i) {
         uint32_t face = i == 4 ? 12 : i;
-        NSData *name = [HGFontName(family, face) dataUsingEncoding:NSUTF8StringEncoding];
-        uint32_t slot = 22 + i;
-        bool registered = name.length && ui_metal_register_face(c->renderer, slot, name.bytes, name.length, 0);
+        NSString *font = HGFontName(family, face);
+        uint8_t slot = 22 + i;
+        bool registered;
+        if (face == 2 || face == 3) {
+            registered = HGRegisterItalicFace(c->renderer, slot, font);
+        } else {
+            NSData *name = [font dataUsingEncoding:NSUTF8StringEncoding];
+            registered = name.length && ui_metal_register_face(c->renderer, slot, name.bytes, name.length, 0);
+        }
         c->faces[i == 4 ? 15 : 8 + i] = registered ? slot : c->faces[face];
     }
 }
