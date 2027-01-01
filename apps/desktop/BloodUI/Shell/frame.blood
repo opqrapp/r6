@@ -126,9 +126,9 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
         shortcut_popover(mut f, shell, panel, width, height)
     }
     if overlay_mode(shell) { draw_modal(mut f, shell, width, height) }
+    if shell.rename.is_some() && !overlay_mode(shell) { draw_document_rename(mut f, shell, width, height) }
     if shell.menu.mode != .Idle { draw_pane_menu(mut f, shell, width, height); return f }
-    if overlay_mode(shell) { return f }
-    if shell.rename.is_some() { draw_document_rename(mut f, shell, width, height); return f }
+    if overlay_mode(shell) || shell.rename.is_some() { return f }
     if editing_link(shell) {
         for pane in f.panes {
             if pane.id != shell.active { continue }
@@ -142,7 +142,7 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
         f.group = 4
         draw_attachment_form(mut f, shell, body)
     }
-    if shell.account_menu != 0 { draw_account(mut f, shell, body) }
+    if shell.account_menu != 0 { draw_account(mut f, shell, titlebar_bounds(shell, body, width)) }
     else { show_focus(mut f, shell.controls) }
     if shell.preview is .Some(rect) { draw_dock_preview(mut f, rect) }
     f

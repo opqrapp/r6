@@ -10,11 +10,11 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     let body = frame.panes[0].rect
     assert body.x == 0.0 && body.y == 68.0 && body.w == 888.0 && body.h == 647.0
     let strip = frame.strips[0].rect
-    assert strip.x == 88.0 && strip.y == 0.0 && strip.w == 723.0 && strip.h == 40.0
+    assert strip.x == 144.0 && strip.y == 0.0 && strip.w == 667.0 && strip.h == 40.0
     assert shell_hit(frame, 89.0, 20.0).is_none()
-    let .Some(tab) = shell_hit(frame, 100.0, 20.0) else { assert false; return }
-    assert tab.op == .SelectTab && tab.rect.x == 92.0 && tab.rect.y == 3.0 && tab.rect.w == 166.0
-    let .Some(close) = shell_hit(frame, 246.0, 20.0) else { assert false; return }
+    let .Some(tab) = shell_hit(frame, 156.0, 20.0) else { assert false; return }
+    assert tab.op == .SelectTab && tab.rect.x == 148.0 && tab.rect.y == 3.0 && tab.rect.w == 166.0
+    let .Some(close) = shell_hit(frame, 302.0, 20.0) else { assert false; return }
     assert close.op == .CloseTab && close.a == tab.a
     let .Some(split) = shell_hit(frame, 759.0, 20.0) else { assert false; return }
     assert split.op == .SplitPane && split.a == .Right && split.b == .Value(1)
@@ -75,7 +75,7 @@ test "title bar shares its top row across wide splits and yields to local strips
     assert split_pane(mut s, .Right)
     let wide = shell_frame(s, 1380.0, 780.0)
     assert wide.strips.len() == 2 && wide.strips[0].rect.h == 40.0
-    assert wide.strips[0].rect.w == 484.0 && wide.strips[1].rect.x == 577.0
+    assert wide.strips[0].rect.w == 428.0 && wide.strips[1].rect.x == 577.0
     assert wide.strips[1].rect.w == 494.0 && wide.panes[1].rect.y == 68.0
     s.catalog.synced = true
     let small = shell_frame(s, 766.0, 620.0)

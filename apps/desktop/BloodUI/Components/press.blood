@@ -36,7 +36,13 @@ priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<b
            !overlay_mode(app.shell) && app.shell.attachment_form.is_none() { return .None }
         let f = if entry { entry_frame(app) } else { shell_frame(app.shell, app.width, app.height) }
         let pick = shell_pick(f, e.x, e.y)
-        if disabled_scope(pick) { return .Some(true) }
+        if disabled_scope(pick) {
+            // Own the whole gesture so release cannot commit a marked name.
+            if pick.part is .Some(i) && is_navigation_button(f.parts[i].op) {
+                app.shell.held = .Some(logical_part(f, i))
+            }
+            return .Some(true)
+        }
         let .Some(p) = picked_button(f, pick) else { return .None }
         app.shell.held = .Some(move p)
         return .Some(true)
@@ -53,6 +59,7 @@ priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<b
     }
     if e.op != .MouseUp { return .None }
     let .Some(held) = std.mem.replace(mut app.shell.held, .None) else { return .Some(false) }
+    if !held.enabled { return .Some(true) }
     if held.op == .NewPage {
         let .Some(page) = page_frame(app) else { return .Some(true) }
         let .Some(p) = button_at(page, e.x, e.y) else { return .Some(true) }
@@ -64,7 +71,7 @@ priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<b
     if !release_inside(held, p) { return .Some(true) }
     if entry { return .Some(login_action(mut app, p.op)) }
     let shortcut = p.group == SHORTCUT_CONTROLS && p.op != .Sidebar
-    if p.a == .UpdateStatus || shortcut || app.shell.gallery.active || app.shell.account_menu != 0 || editing_link(app.shell) || overlay_mode(app.shell) {
+    if p.a == .UpdateStatus || shortcut || is_navigation_button(p.op) || app.shell.gallery.active || app.shell.account_menu != 0 || editing_link(app.shell) || overlay_mode(app.shell) {
         return .Some(activate_part(mut app, p))
     }
     shell_pointer(mut app, Event { op: .MouseDown, ..e })

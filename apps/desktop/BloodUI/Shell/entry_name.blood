@@ -104,6 +104,8 @@ priv fn draw_document_rename(mut f: ShellFrame, s: Shell, width: f64, height: f6
     f.rename_box = .Some(displayed_popover(s, 4, box))
     f.parts.clear()
     f.hits.clear()
+    f.group = 1
+    navigation_buttons(mut f, s, organization_end(s, pane_bounds(s, width, height)))
     f.group = 4
     let first = f.draws.len()
     popover_surface(mut f, box, 10.0)

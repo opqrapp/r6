@@ -18,7 +18,7 @@ priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
             rows.push(SidebarItem { title: "$side 전체 높이로 열기", op: .ExpandDock, a: tool_arg(mode), b: if other { .OtherDock } else { .None } })
         }
         let extra = if part_index(parts, mode).is_some() { 0.0 } else { 7.0 + tool_minimum(mode) }
-        let bounds = stack_bounds(body, left)
+        let bounds = if separate_right_header(s, body) { body } else { stack_bounds(body, left) }
         if stack_minimum(parts) + extra > bounds.h { continue }
         for part in parts {
             if part.mode == mode || !is_dock_tool(part.mode) { continue }

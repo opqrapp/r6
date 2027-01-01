@@ -21,6 +21,7 @@ priv struct PanelRow {
 }
 
 priv struct Shell {
+    navigation: NavigationButtons = NavigationButtons {}
     sections: Vec<u64> = []
     file: bool = false
     publication: PublicationIndicator = PublicationIndicator {}

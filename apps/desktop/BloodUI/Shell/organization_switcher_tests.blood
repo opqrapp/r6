@@ -21,7 +21,7 @@ test "the window organization sits after the traffic lights above a wide or narr
         let frame = shell_frame(s, 1120.0, 744.0)
         let button = tree_row(frame, .OrganizationMenu, 0)
         assert button.x == 88.0 && button.y == 6.0 && button.h == 28.0 && button.w == std.f64.min(144.0, side - 93.0)
-        assert frame.strips.len() == 1 && frame.strips[0].rect.x == side && frame.strips[0].rect.y == 0.0
+        assert frame.strips.len() == 1 && frame.strips[0].rect.x == side + NAVIGATION_WIDTH && frame.strips[0].rect.y == 0.0
         let .Some(hit) = shell_hit(frame, 90.0, 20.0) else { assert false; return }
         assert hit.op == .OrganizationMenu
         let count = 0u64
@@ -48,9 +48,9 @@ test "the organization button stays fixed when the panel moves right or closes a
     let right = shell_frame(s, 1120.0, 744.0)
     let button = tree_row(right, .OrganizationMenu, 0)
     assert button.x == 88.0 && button.w == 144.0
-    assert right.strips.len() == 1 && right.strips[0].rect.x == 237.0 && right.strips[0].rect.y == 0.0
-    let .Some(tab) = shell_hit(right, 245.0, 20.0) else { assert false; return }
-    assert tab.op == .SelectTab && tab.rect.x == 241.0
+    assert right.strips.len() == 1 && right.strips[0].rect.x == 293.0 && right.strips[0].rect.y == 0.0
+    let .Some(tab) = shell_hit(right, 301.0, 20.0) else { assert false; return }
+    assert tab.op == .SelectTab && tab.rect.x == 297.0
     let .Some(edge) = shell_hit(right, 226.0, 20.0) else { assert false; return }
     assert edge.op == .OrganizationMenu
     let closed = window_organization_shell(9)
@@ -58,18 +58,18 @@ test "the organization button stays fixed when the panel moves right or closes a
     assert pane_bounds(closed, 1120.0, 744.0).x == 0.0
     let frame = shell_frame(closed, 1120.0, 744.0)
     let fixed = tree_row(frame, .OrganizationMenu, 0)
-    assert fixed.x == button.x && fixed.w == button.w && frame.strips[0].rect.x == 237.0
+    assert fixed.x == button.x && fixed.w == button.w && frame.strips[0].rect.x == 293.0
 }
 
-test "a narrow window keeps the organization button and moves only the tabs to the next row" {
+test "a narrow window keeps the organization and navigation buttons and moves the tabs to the next row" {
     let legacy = tree_shell_fixture()
     legacy.left = false
-    let before = shell_frame(legacy, 600.0, 744.0)
+    let before = shell_frame(legacy, 650.0, 744.0)
     assert before.strips.len() == 1 && before.strips[0].rect.y == 0.0
     for h in before.hits { assert h.op != .OrganizationMenu }
     let s = window_organization_shell(9)
     s.left = false
-    let frame = shell_frame(s, 600.0, 744.0)
+    let frame = shell_frame(s, 650.0, 744.0)
     let button = tree_row(frame, .OrganizationMenu, 0)
     assert button.x == 88.0 && button.y == 6.0
     assert frame.strips.len() == 1 && frame.strips[0].rect.y == 40.0 && frame.strips[0].rect.h == 34.0
@@ -77,8 +77,8 @@ test "a narrow window keeps the organization button and moves only the tabs to t
     assert account.x > button.x + button.w
 }
 
-// A 500pt window clamps the right panel to 180pt, so the column would reach
-// x=227 under the share tool at x=219 if it ignored the tools.
+// A 500pt window clamps the right panel to 180pt. Its header moves down
+// so the tools can use the full title bar without covering the arrows.
 test "a narrow synced window ends the organization button before its first tool and keeps every edge" {
     let s = window_organization_shell(21)
     let long = "한빛 미디어 디자인 연구소 서울 본사"
@@ -91,8 +91,8 @@ test "a narrow synced window ends the organization button before its first tool 
         let frame = shell_frame(s, 500.0, 744.0)
         let button = tree_row(frame, .OrganizationMenu, 0)
         let share = tree_row(frame, .Sidebar, 8)
-        assert s.side_width == DEFAULT_SPACE_WIDTH && body.w == 320.0 && share.x == body.x + 219.0
-        let end = if left { body.x } else { share.x }
+        assert s.side_width == DEFAULT_SPACE_WIDTH && body.w == 320.0 && share.x == 399.0
+        let end = if left { body.x } else { 237.0 }
         assert button.x == 88.0 && button.y == 6.0 && button.x + button.w == end - 5.0
         let .Some(first) = shell_hit(frame, button.x + 0.5, 20.0) else { assert false; return }
         let .Some(last) = shell_hit(frame, button.x + button.w - 0.5, 20.0) else { assert false; return }
