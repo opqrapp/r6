@@ -8,18 +8,30 @@ test "search view moves controls at the width threshold and respects saved scope
     }
     let ctx = SearchContext {}
     let narrow = search_header_view(state, ctx, 219.0)
-    let assert .Some(tools) = narrow.toolbar
-    assert narrow.focus == .Focus { keep_scope: true } && narrow.summary == "Aa"
-    assert narrow.arrows.is_none() && tools.scope.intent == .ScopeMenu
-    assert tools.action.intent == .TogglePin && tools.action.selected && !tools.action.enabled
+    let assert .Some(summary) = narrow.summary
+    assert narrow.input.focus == .Focus { keep_scope: true } && summary.text == "Aa"
+    assert summary.dismiss == .ResetFilters
+    assert narrow.input.trailing.is_empty() && narrow.toolbar.len() == 3
+    assert narrow.toolbar[0].command == .ScopeMenu
+    let pin: view deskui.PanelButton<SearchIntent> = narrow.toolbar[1]
+    assert pin.command == .TogglePin && pin.selected && !pin.enabled
+    let idle = search_header_view(state, SearchContext { field: .Idle }, 219.0)
+    let frame = ShellFrame {}
+    let _ = draw_panel_header(mut frame, idle, state.options.term, area(0.0, 0.0, 219.0, 200.0), 0.0, search_command)
+    assert frame.hits.len() == 5 && frame.parts.len() == 6
+    assert frame.hits[0].op == .Search && frame.hits[0].b == .KeepSearchScope
+    assert frame.hits[1].op == .ClearSearch && frame.hits[2].a == .SearchScope
+    assert frame.parts[3].op == .PinSearch && frame.parts[3].selected && !frame.parts[3].enabled
+    assert frame.hits[3].a == .SearchFilters && frame.hits[4].op == .ResetSearchOptions
     ctx.document = 4
-    assert search_toolbar_view(state, true).action.enabled
+    assert search_toolbar_view(state, true, false)[1].enabled
     state.pending = true
     let wide = search_header_view(state, ctx, 220.0)
-    let assert .Some(arrows) = wide.arrows
-    assert wide.toolbar.is_none() && wide.total == "1 / 1+"
-    assert !arrows.previous.enabled && !arrows.next.enabled
-    assert !search_toolbar_view(state, true).action.enabled
+    assert wide.toolbar.is_empty() && wide.input.status == "1 / 1+"
+    let arrows: view Vec<deskui.PanelButton<SearchIntent>> = wide.input.trailing
+    assert arrows.len() == 2 && !arrows[0].enabled && !arrows[1].enabled
+    assert arrows[0].command == .Previous && arrows[1].command == .Next
+    assert !search_toolbar_view(state, true, true)[1].enabled
 }
 
 test "search view gives notices priority over fallback rows and clips the last group" {
@@ -36,7 +48,7 @@ test "search view gives notices priority over fallback rows and clips the last g
     assert list.notice == "오류" && list.body == .Rows && list.rect.h == FIND_RESULT_HEIGHT
     let assert .Some(window) = search_window_view(state, SearchContext { field: .Idle }, list.rect.h, .Figma)
     assert window.start == 1 && window.total == 2 && window.count == 1
-    let cell = search_row_view(window, state.rows[0], 0, list.rect)
+    let cell = search_row_view(state, SearchContext { field: .Idle }, 0, list.rect)
     assert cell.selected && !cell.active && cell.measured
     assert cell.spoken == "일정 회의 연구 2" && cell.hit.b == .Value(9)
     assert search_window_view(state, SearchContext {}, FIND_RESULT_HEIGHT - 1.0, .Figma).is_none()
@@ -45,7 +57,7 @@ test "search view gives notices priority over fallback rows and clips the last g
 test "search view history headings leave source indices unchanged" {
     let state = SearchState { history: true }
     let rect = area(0.0, 0.0, 240.0, 2.0 * navigation_height(.Figma))
-    assert search_list_view(state, false, rect).body == .HistoryHint
+    assert search_list_view(state, false, rect).body == .Hint
     assert search_list_view(state, true, rect).body == .Choices
     state.pins = [SearchOptions { term: "고정" }]
     state.recent = [SearchOptions { term: "최근" }]
@@ -53,8 +65,27 @@ test "search view history headings leave source indices unchanged" {
     state.history_active = true
     let assert .Some(window) = search_window_view(state, SearchContext { cursor: 1 }, rect.h, .Figma)
     assert window.start == 2 && window.total == 4 && window.count == 2
-    assert search_group_start(window.grouping, state.rows, 1)
-    let cell = search_row_view(window, state.rows[1], 1, rect)
+    assert search_group_start(state, 1)
+    let cell = search_row_view(state, SearchContext { cursor: 1 }, 1, rect)
     assert cell.active && cell.selected && cell.spoken == "최근"
     assert cell.hit.op == .RecallSearch && cell.hit.a == .None && cell.hit.b == .RecentSearch
+}
+
+test "search view keeps a manually scrolled history item below the notice" {
+    let s = shell_fixture()
+    s.find.pins = [SearchOptions { term: "고정" }]
+    s.find.recent = [SearchOptions { term: "최근" }]
+    search_history(mut s.find)
+    s.find.history_active = true
+    s.find.notice = "안내"
+    s.cursor = 1
+    s.dock_offsets[3] = 1
+    let f = ShellFrame {}
+    let step = navigation_height(f.style)
+    let rect = area(10.0, 12.0, 240.0, FIND_TOOL_HEIGHT + 2.0 * step)
+    find_list(mut f, s, rect)
+    assert frame_draws(f, "안내") && frame_draws(f, "최근 검색")
+    assert f.panel_limits[3] == 2 && f.parts.len() == 1 && f.hits.len() == 1
+    assert f.parts[0].label == "고정" && !f.parts[0].selected
+    assert f.hits[0].rect.y == rect.y + FIND_TOOL_HEIGHT && f.hits[0].b == .PinnedSearch
 }

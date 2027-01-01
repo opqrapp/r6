@@ -153,3 +153,15 @@ test "after switching workspaces a split targets the visible explorer instead of
     assert parts.len() == 2 && parts[0].mode == SHORTCUT_TOOL && parts[1].mode == 1
     assert valid_dock(s.dock)
 }
+
+test "shortcut filter keeps its query and selected row until the revision is validated" {
+    let s = shell_fixture()
+    s.key_filter = "기존"
+    s.key_revision = 7
+    s.key_results = [0]
+    s.key_selected = true
+    assert update_shortcut_filter(mut s, .Request, "다음", .None) == .ReadRevision
+    assert s.message.is_empty() && s.key_filter == "기존"
+    assert update_shortcut_filter(mut s, .Revision(8), "다음", .None) == .Finish(false)
+    assert !s.message.is_empty() && s.key_filter == "기존" && s.key_results == [0] && s.key_selected
+}

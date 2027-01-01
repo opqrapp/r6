@@ -146,13 +146,13 @@ priv fn search_inline_tools(state: SearchState, width: f64) -> bool {
 }
 
 priv fn find_toolbar(mut f: ShellFrame, s: Shell, right: f64, top: f64, inline: bool) -> f64 {
-    draw_search_toolbar(mut f, search_toolbar_view(s.find, s.catalog.selected != 0), right, top, inline)
+    draw_panel_toolbar(mut f, search_toolbar_view(s.find, s.catalog.selected != 0, inline), right, top, search_command)
 }
 
 priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
     let header = search_header_view(s.find, search_context(s), r.w)
-    if header.active { draw_search_header(mut f, header, s.query, r, y) }
-    else { draw_search_header(mut f, header, s.find.options.term, r, y) }
+    if header.input.active { draw_panel_header(mut f, header, s.query, r, y, search_command) }
+    else { draw_panel_header(mut f, header, s.find.options.term, r, y, search_command) }
 }
 
 priv fn find_notice_height(state: SearchState) -> f64 {
@@ -161,16 +161,7 @@ priv fn find_notice_height(state: SearchState) -> f64 {
 
 priv fn find_list(mut f: ShellFrame, s: Shell, r: Box) {
     let list = search_list_view(s.find, !s.results.is_empty(), r)
-    if !list.notice.is_empty() {
-        let notice = area(r.x + PANEL_TEXT_X, r.y, r.w - 2.0 * PANEL_TEXT_X, FIND_TOOL_HEIGHT)
-        caption(mut f, notice, list.notice, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_NOTE, false, false)
-    }
-    match list.body {
-        .Empty => {}
-        .Choices => panel_list(mut f, s, list.rect, shell_choices(s), 3)
-        .HistoryHint => side_hint(mut f, list.rect, "검색 기록이 없습니다")
-        .Rows => find_rows(mut f, s, list.rect)
-    }
+    draw_panel_list(mut f, s, list, .Search, |mut frame, rect| find_rows(mut frame, s, rect))
 }
 
 // Only current-document lookups use the catalog. The service resolves all global hits.

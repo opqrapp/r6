@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn find_arrows(mut f: ShellFrame, s: Shell, x: f64, y: f64) {
-    draw_search_arrows(mut f, search_arrows_view(s.find, search_context(s)), x, y)
+    draw_panel_buttons(mut f, search_arrows_view(s.find, search_context(s)), x, y, search_command)
 }
 
 priv fn search_start(s: Shell, count: u64, n: u64) -> u64 {
@@ -9,13 +9,8 @@ priv fn search_start(s: Shell, count: u64, n: u64) -> u64 {
 }
 
 priv fn search_window_start(state: SearchState, ctx: SearchContext, count: u64, n: u64) -> u64 {
-    if count == 0 || n <= count { return 0 }
-    let start = std.num.min(ctx.offset, n - count)
-    if state.manual_scroll { return start }
-    let selection = if ctx.field == .Search { ctx.cursor } else { state.selection }
-    let index = find_row_position(state, std.num.min(selection, state.rows.len() - 1))
-    if index >= start + count { return index + 1 - count }
-    std.num.min(start, index)
+    let reveal: Option<u64> = if search_result_reveal(state, ctx) is .Some(i) { .Some(find_row_position(state, i)) } else { .None }
+    deskui.panel_start(n, count, ctx.offset, reveal)
 }
 
 priv fn scroll_search(mut s: Shell, count: u64, down: bool, steps: u64) -> bool {

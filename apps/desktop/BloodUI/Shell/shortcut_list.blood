@@ -108,21 +108,20 @@ priv const SHORTCUT_SEARCH_ICON: u64 = 1
 
 priv fn shortcut_search_box(mut f: ShellFrame, s: Shell, r: Box) {
     let editing = s.field == .FilterShortcuts
-    let empty = if editing { s.query.is_empty() } else { s.key_filter.is_empty() }
-    let hit = Hit { rect: r, op: .FilterShortcuts }
-    let (field, clear) = panel_search_input(mut f, hit, "명령 검색", editing, empty)
-    if !empty {
-        shortcut_icon(mut f, clear, "검색 지우기", "xmark.circle.fill", .ShortcutOptions, value_arg(SHORTCUT_SEARCH_ICON))
+    let input = deskui.PanelInput<PanelCommand> {
+        focus: PanelCommand { op: .FilterShortcuts }, label: "명령 검색", active: editing
+        hint: "모든 그룹에서 명령·키 검색", compact_hint: "명령·키 검색", compact_below: 138.0
+        clear: .{
+            command: PanelCommand { op: .ShortcutOptions, a: value_arg(SHORTCUT_SEARCH_ICON), b: default_option(.ShortcutOptions) }
+            label: "검색 지우기", icon: "xmark.circle.fill", style: .Navigation(16.0)
+        }
     }
-    if editing && !empty { return }
-    let title = if empty && field.w < 138.0 { "명령·키 검색" }
-                else if empty { "모든 그룹에서 명령·키 검색" }
-                else if s.key_filter == "@source:user" { "내 변경" }
+    if editing { draw_panel_input(mut f, input, r, s.query, |command| command); return }
+    let title = if s.key_filter == "@source:user" { "내 변경" }
                 else if s.key_filter.starts_with("@command:") && !s.key_results.is_empty() {
                     s.key_items[s.key_results[0]].title.clone()
                 } else { s.key_filter.clone() }
-    let size = if empty { navigation_size(f.style, PANEL_BODY_SIZE) } else { navigation_size(f.style) }
-    caption(mut f, field, title, size, if empty { BROWSE_META } else { BROWSE_INK }, false, false)
+    draw_panel_input(mut f, input, r, title, |command| command)
 }
 
 priv fn shortcut_title_actions(mut f: ShellFrame, s: Shell, r: Box, end: f64, y: f64) -> f64 {

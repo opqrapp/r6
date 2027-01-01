@@ -1,0 +1,19 @@
+namespace outline
+
+test "pin list clamps stale offsets and preserves accessible source paths" {
+    let s = shell_fixture()
+    s.pins = [
+        PanelRow { title: "하나", op: .OpenPin, a: .Value(2), b: .Value(3) },
+        PanelRow { title: "둘", op: .OpenBranchPin, a: .Value(2), b: .Value(4), pinSource: "기록", detail: "오늘" },
+        PanelRow { title: "셋", op: .OpenPin, a: .Value(3), b: .Value(5) }
+    ]
+    s.dock_offsets[2] = 50
+    let f = ShellFrame {}
+    let step = navigation_height(f.style)
+    let rect = area(10.0, 40.0, 220.0, step * 2.5)
+    pin_list(mut f, s, rect)
+    assert f.panel_limits[2] == 1 && f.parts.len() == 2 && f.hits.len() == 2
+    assert f.parts[0].label == "둘 · 기록 › 오늘" && f.hits[0].b == .Value(4)
+    assert f.hits[1].b == .Value(5) && f.hits[1].rect.y == rect.y + step
+    assert f.scrollbars.len() == 1 && f.scrollbars[0].target == .Tool { tool: .Favorites }
+}

@@ -12,7 +12,7 @@ test "search gestures round trip through hits and native arguments including the
         intents.push(.Choose { choice })
     }
     for gesture in intents {
-        let hit = search_hit(area(2.0, 3.0, 4.0, 5.0), gesture)
+        let hit = panel_hit(area(2.0, 3.0, 4.0, 5.0), search_command(gesture))
         assert hit.rect.x == 2.0 && hit.rect.y == 3.0 && hit.rect.w == 4.0 && hit.rect.h == 5.0
         assert search_intent(hit.op, hit.a, hit.b) == .Some(gesture)
         let a = command_arg(hit.op, arg_code(hit.a))

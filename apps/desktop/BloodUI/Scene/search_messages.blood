@@ -22,24 +22,24 @@ priv enum SearchIntent {
     Everywhere
 }
 
-priv fn search_hit(rect: Box, intent: SearchIntent) -> Hit {
+priv fn search_command(intent: SearchIntent) -> PanelCommand {
     match intent {
-        .Focus { keep_scope } => Hit { rect, op: .Search, b: if keep_scope { .KeepSearchScope } else { .None } }
-        .ScopeMenu => Hit { rect, op: .FindOption, a: .SearchScope }
-        .FiltersMenu => Hit { rect, op: .FindOption, a: .SearchFilters }
-        .ToggleHistory => Hit { rect, op: .TogglePreview }
-        .TogglePin => Hit { rect, op: .PinSearch }
-        .Choose { choice } => Hit { rect, op: .FindOption, a: choice }
-        .Recall { index, source } => Hit { rect, op: .RecallSearch, a: value_arg(index), b: source }
-        .More => Hit { rect, op: .MoreResults, a: .MoreResults }
-        .Previous => Hit { rect, op: .MoreResults, a: .PreviousResult }
-        .Next => Hit { rect, op: .MoreResults, a: .NextResult }
-        .Result { index, ticket } => Hit { rect, op: .FindResult, a: value_arg(index), b: value_arg(ticket) }
-        .Recent { tab, document } => Hit { rect, op: .RecentDocument, a: value_arg(tab), b: value_arg(document) }
-        .Clear => Hit { rect, op: .ClearSearch }
-        .ResetFilters => Hit { rect, op: .ResetSearchOptions }
-        .DisableRegex => Hit { rect, op: .DisableRegex }
-        .Everywhere => Hit { rect, op: .FindEverywhere }
+        .Focus { keep_scope } => PanelCommand { op: .Search, b: if keep_scope { .KeepSearchScope } else { .None } }
+        .ScopeMenu => PanelCommand { op: .FindOption, a: .SearchScope }
+        .FiltersMenu => PanelCommand { op: .FindOption, a: .SearchFilters }
+        .ToggleHistory => PanelCommand { op: .TogglePreview }
+        .TogglePin => PanelCommand { op: .PinSearch }
+        .Choose { choice } => PanelCommand { op: .FindOption, a: choice }
+        .Recall { index, source } => PanelCommand { op: .RecallSearch, a: value_arg(index), b: source }
+        .More => PanelCommand { op: .MoreResults, a: .MoreResults }
+        .Previous => PanelCommand { op: .MoreResults, a: .PreviousResult }
+        .Next => PanelCommand { op: .MoreResults, a: .NextResult }
+        .Result { index, ticket } => PanelCommand { op: .FindResult, a: value_arg(index), b: value_arg(ticket) }
+        .Recent { tab, document } => PanelCommand { op: .RecentDocument, a: value_arg(tab), b: value_arg(document) }
+        .Clear => PanelCommand { op: .ClearSearch }
+        .ResetFilters => PanelCommand { op: .ResetSearchOptions }
+        .DisableRegex => PanelCommand { op: .DisableRegex }
+        .Everywhere => PanelCommand { op: .FindEverywhere }
     }
 }
 

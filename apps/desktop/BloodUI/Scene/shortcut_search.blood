@@ -57,13 +57,30 @@ priv fn apply_shortcut_search(mut s: Shell, value: str, rows: Vec<u64>, previous
     true
 }
 
-priv fn request_shortcut_search(mut s: Shell, value: str, previous: Option<ShortcutItem>) -> bool needs { Store } {
-    if s.key_revision != Store.shortcut_revision() {
+@derive(Copy, Eq)
+priv enum ShortcutFilterMsg { Request, Revision(u64) }
+
+@derive(Copy, Eq)
+priv enum ShortcutFilterEffect { ReadRevision, Finish(bool) }
+
+priv fn update_shortcut_filter(mut s: Shell, msg: ShortcutFilterMsg,
+                               value: str, previous: Option<ShortcutItem>) -> ShortcutFilterEffect {
+    let .Revision(current) = msg else { return .ReadRevision }
+    if s.key_revision != current {
         s.message = "단축키 목록이 바뀌었습니다. 다시 검색하세요."
-        return false
+        return .Finish(false)
     }
     let rows = shortcut_results(s.shortcuts, value)
-    apply_shortcut_search(mut s, value, rows, previous)
+    .Finish(apply_shortcut_search(mut s, value, rows, previous))
+}
+
+priv fn request_shortcut_search(mut s: Shell, value: str, previous: Option<ShortcutItem>) -> bool needs { Store } {
+    deskui.dispatch_panel(mut s, ShortcutFilterMsg.Request,
+        |mut model, move msg| update_shortcut_filter(mut model, msg, value, previous),
+        |mut _model, move effect| match effect {
+            .ReadRevision => .Next(.Revision(Store.shortcut_revision()))
+            .Finish(ok) => .Finish(ok)
+        })
 }
 
 priv fn search_shortcuts(mut s: Shell, value: str) -> bool needs { Store } {

@@ -1,86 +1,29 @@
 namespace outline
 
-@derive(Copy, Eq)
-priv enum SearchBody { Empty, Choices, HistoryHint, Rows }
-
-priv struct SearchListView {
-    notice: str = ""
-    body: SearchBody = .Empty
-    rect: Box
-}
-
-priv fn search_list_view(state: SearchState, has_choices: bool, r: Box) -> SearchListView {
-    let rect = r
-    let height = find_notice_height(state)
-    if rect.h < height { return SearchListView { rect } }
+priv fn search_list_view(state: SearchState, has_choices: bool, r: Box) -> PanelListView {
     let notice = if state.pending { "검색 중…" } else { state.notice.clone() }
-    rect.y += height
-    rect.h -= height
-    let body: SearchBody = if rect.h <= 0.0 { .Empty }
-        else if !state.rows.is_empty() { .Rows }
-        else if height > 0.0 { .Empty }
-        else if has_choices { .Choices }
-        else if state.history { .HistoryHint }
-        else { .Empty }
-    SearchListView { notice, rect, body }
+    let hint = if state.history { "검색 기록이 없습니다" } else { "" }
+    panel_list_view(r, move notice, find_notice_height(state), !state.rows.is_empty(), has_choices, move hint)
 }
 
-@derive(Copy, Eq)
-priv enum SearchGrouping {
-    History { pinned: u64 }
-    Documents { current: bool }
+priv fn search_group_start(state: SearchState, index: u64) -> bool {
+    if state.history { index == 0 || index == state.pins.len() }
+    else { find_heading_at(state, index) }
 }
 
-@derive(Copy, Eq)
-priv enum SearchSelection { None, Remembered(u64), Active(u64) }
-
-// Display offsets include headings. Selection and actions always index source rows.
-@derive(Copy)
-priv struct SearchWindow {
-    grouping: SearchGrouping
-    total: u64
-    count: u64
-    start: u64
-    height: f64
-    selection: SearchSelection
-}
-
-priv fn search_window_view(state: SearchState, ctx: SearchContext, height: f64, style: deskui.ThemeStyle) -> Option<SearchWindow> {
-    let n = state.rows.len()
-    if n == 0 || height <= 0.0 { return .None }
-    let history = state.history
-    let pinned = state.pins.len()
-    let step = if history { navigation_height(style) } else { FIND_RESULT_HEIGHT }
-    let total = if history { n + flag(pinned > 0) + flag(pinned < n) } else { find_display_count(state) }
-    let count = std.num.min(total, std.f64.floor(height / step).to_u64())
-    if count == 0 { return .None }
-    if history {
-        let start = std.num.min(ctx.offset, total - count)
-        let selected = state.history_active && ctx.cursor < n
-        if selected && start == 0 {
-            let pos = ctx.cursor + 1 + flag(pinned > 0 && ctx.cursor >= pinned)
-            if pos >= count { start = std.num.min(pos + 1 - count, total - count) }
-        }
-        return .Some(SearchWindow {
-            grouping: .History { pinned }, total, count, start, height: step,
-            selection: if selected { .Active(ctx.cursor) } else { .None }
-        })
-    }
+priv fn search_result_reveal(state: SearchState, ctx: SearchContext) -> Option<u64> {
+    if state.manual_scroll || state.rows.is_empty() { return .None }
     let index = if ctx.field == .Search { ctx.cursor } else { state.selection }
-    .Some(SearchWindow {
-        grouping: .Documents { current: (state.options.flags & 1) != 0 }
-        total, count, start: search_window_start(state, ctx, count, total), height: step,
-        selection: if state.lost || index >= n { .None }
-            else if search_result_active(state, ctx.field) { .Active(index) }
-            else { .Remembered(index) }
-    })
+    .Some(std.num.min(index, state.rows.len() - 1))
 }
 
-priv fn search_group_start(grouping: SearchGrouping, rows: Vec<PanelRow>, index: u64) -> bool {
-    match grouping {
-        .History { pinned } => index == 0 || index == pinned
-        .Documents { current } => !current && search_document_start(rows, index)
-    }
+priv fn search_window_view(state: SearchState, ctx: SearchContext, height: f64, style: deskui.ThemeStyle) -> Option<deskui.PanelWindow> {
+    let step = if state.history { navigation_height(style) } else { FIND_RESULT_HEIGHT }
+    if state.rows.is_empty() || height < step { return .None }
+    let reveal: Option<u64> = if !state.history { search_result_reveal(state, ctx) }
+        else if state.history_active && ctx.offset == 0 { .Some(ctx.cursor) }
+        else { .None }
+    .Some(deskui.grouped_panel_window(state.rows.len(), height, step, ctx.offset, reveal, |i| search_group_start(state, i)))
 }
 
 priv struct SearchRowView {
@@ -91,13 +34,13 @@ priv struct SearchRowView {
     spoken: str
 }
 
-// Construct one visible cell at a time. The source still owns the measured marks and text.
-priv fn search_row_view(window: SearchWindow, row: PanelRow, index: u64, rect: Box) -> SearchRowView {
-    let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
-    let active = window.selection == .Active(index)
-    let selected = active || window.selection == .Remembered(index)
+priv fn search_row_view(state: SearchState, ctx: SearchContext, index: u64, rect: Box) -> SearchRowView {
+    let row: view PanelRow = state.rows[index]
+    let cursor = if ctx.field == .Search { ctx.cursor } else { state.selection }
+    let selected = if state.history { state.history_active && ctx.cursor == index } else { !state.lost && cursor == index }
+    let active = selected && (state.history || search_result_active(state, ctx.field))
     let e: view FindExcerpt = row.excerpt
     // Preserve the source and occurrence even when two visible excerpts are identical.
     let spoken = if row.op == .FindResult { "${e.heading} ${row.title} ${row.detail} ${e.ordinal}" } else { row.title.clone() }
-    SearchRowView { hit, selected, active, measured: e.width == rect.w, spoken }
+    SearchRowView { hit: panel_row_hit(row, rect), selected, active, measured: e.width == rect.w, spoken }
 }

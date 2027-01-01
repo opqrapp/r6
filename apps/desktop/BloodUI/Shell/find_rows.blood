@@ -150,39 +150,24 @@ priv fn find_highlights(mut f: ShellFrame, line: Box, marks: Vec<f64>) {
 }
 
 priv fn find_rows(mut f: ShellFrame, s: Shell, r: Box) {
-    let .Some(window) = search_window_view(s.find, search_context(s), r.h, f.style) else { return }
-    draw_search_rows(mut f, s.find.rows, r, window)
-}
-
-priv fn draw_search_rows(mut f: ShellFrame, rows: Vec<PanelRow>, r: Box, window: SearchWindow) {
-    assert window.count <= window.total && window.start <= window.total - window.count
-    f.panel_limits[3] = window.total - window.count
-    let cells = shell_rows(r, window.count, window.height)
-    let end = window.start + window.count
-    let at = 0u64
-    for i in 0..rows.len() {
-        let row: view PanelRow = rows[i]
-        if search_group_start(window.grouping, rows, i) {
-            if at >= window.start {
-                draw_search_heading(mut f, window.grouping, row, cells[at - window.start])
+    let state: view SearchState = s.find
+    let ctx = search_context(s)
+    let .Some(window) = search_window_view(state, ctx, r.h, f.style) else { return }
+    draw_panel_rows(mut f, .Search, r, window, state.rows.len(), |i| search_group_start(state, i),
+        |mut frame, i, kind, rect| {
+            let row: view PanelRow = state.rows[i]
+            if kind == .Heading { draw_search_heading(mut frame, state.history, row, rect) }
+            else {
+                let cell = search_row_view(state, ctx, i, rect)
+                if state.history { history_row(mut frame, row, rect, cell.selected) }
+                else { document_search_row(mut frame, row, cell) }
+                part(mut frame, cell.hit, cell.spoken, LIST_ITEM, cell.selected, true)
             }
-            at += 1
-        }
-        if at >= end { break }
-        if at >= window.start {
-            let cell = search_row_view(window, row, i, cells[at - window.start])
-            if window.grouping is .History { history_row(mut f, row, cell.hit.rect, cell.selected) }
-            else { document_search_row(mut f, row, cell) }
-            part(mut f, cell.hit, cell.spoken, LIST_ITEM, cell.selected, true)
-        }
-        at += 1
-        if at >= end { break }
-    }
-    side_scrollbar(mut f, r, window.total, window.count, window.start, .Tool { tool: .Find })
+        })
 }
 
-priv fn draw_search_heading(mut f: ShellFrame, grouping: SearchGrouping, row: PanelRow, r: Box) {
-    if grouping is .Documents {
+priv fn draw_search_heading(mut f: ShellFrame, history: bool, row: PanelRow, r: Box) {
+    if !history {
         document_search_heading(mut f, row, r)
         return
     }

@@ -27,16 +27,11 @@ priv fn search_document_start(rows: Vec<PanelRow>, i: u64) -> bool {
 
 priv fn find_row_position(state: SearchState, index: u64) -> u64 {
     assert index < state.rows.len()
-    let position = index
-    for i in 0..index + 1 {
-        if find_heading_at(state, i) { position += 1 }
-    }
-    position
+    deskui.panel_span(index + 1, |i| find_heading_at(state, i)) - 1
 }
 
 priv fn find_display_count(state: SearchState) -> u64 {
-    if state.rows.is_empty() { return 0 }
-    find_row_position(state, state.rows.len() - 1) + 1
+    deskui.panel_span(state.rows.len(), |i| find_heading_at(state, i))
 }
 
 priv fn active_find_result(s: Shell) -> bool {

@@ -63,11 +63,9 @@ priv fn prepare_pin_labels(mut s: Shell, f: ShellFrame) needs { GlyphMeasure } {
     let .Some(rect) = list_bounds(f, 2) else { return }
     let room = rect.w - PANEL_TEXT_X - PANEL_ICON_WIDTH - PANEL_INSET - PANEL_BUTTON_SIZE
     if room <= 0.0 { return }
-    let visible = std.f64.floor(rect.h / navigation_height(f.style)).to_u64()
-    let count = std.num.min(visible, s.pins.len())
-    let start = std.num.min(dock_offset(s, 2), s.pins.len() - count)
+    let window = pin_window(s, rect, f.style)
     let face = caption_weight(f.style, false)
-    for i in start..start + count {
+    for i in window.start..window.start + window.count {
         let pin: view PanelRow = s.pins[i]
         if pin.pinLabel is .Some(label) && label.width == rect.w { continue }
         let text = short_pin_path(pin, room * 0.52, face)
@@ -76,41 +74,40 @@ priv fn prepare_pin_labels(mut s: Shell, f: ShellFrame) needs { GlyphMeasure } {
     }
 }
 
+priv fn pin_window(s: Shell, r: Box, style: deskui.ThemeStyle) -> deskui.PanelWindow {
+    deskui.panel_window(s.pins.len(), r.h, navigation_height(style), dock_offset(s, sidebar_tool(.Favorites)))
+}
+
 priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
-    let n = s.pins.len()
-    let height = navigation_height(f.style)
-    let count = std.num.min(n, std.f64.floor(r.h / height).to_u64())
-    f.panel_limits[2] = n - count
-    let start = std.num.min(dock_offset(s, 2), n - count)
-    let cells = shell_rows(r, count, height)
-    for i in start..start + count {
-        let pin: view PanelRow = s.pins[i]
-        let rect = cells[i - start]
-        let y = rect.y
-        let chosen = pin.op == .OpenPin && pin.a != .None && value_arg(displayed_document(s)) == pin.a
-        navigation_card(mut f, rect, chosen)
-        let icon = if pin.op == .OpenBranchPin { "arrow.triangle.branch" } else { "doc.text" }
-        symbol(mut f, area(r.x + PANEL_TEXT_X, y, 16.0, rect.h), icon, 14.0, if chosen { BROWSE_TINT } else { BROWSE_NOTE })
-        let hover = over_control(f, rect)
-        let right = if hover { PANEL_INSET + PANEL_BUTTON_SIZE } else { PANEL_TEXT_X }
-        let w = r.w - PANEL_TEXT_X - PANEL_ICON_WIDTH - right
-        let path = full_pin_path(pin)
-        let extra = if path.is_empty() { 0.0 } else if pin.pinLabel is .Some(label) && label.width == r.w {
-            label.extent + 6.0
-        } else { std.f64.min(w * 0.52, units(path).to_f64() * PANEL_META_SIZE + 6.0) }
-        let title = area(r.x + PANEL_TEXT_X + PANEL_ICON_WIDTH, y, w - extra, rect.h)
-        caption(mut f, title, pin.title, navigation_size(f.style), if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false)
-        let name = if path.is_empty() { pin.title.clone() } else { "${pin.title} · $path" }
-        part(mut f, Hit { rect, op: pin.op, a: pin.a, b: pin.b }, name, LIST_ITEM, chosen, true)
-        let x = title.x + title.w + 3.0
-        if !path.is_empty() {
-            let note = if pin.pinLabel is .Some(label) && label.width == r.w { label.text.clone() } else { move path }
-            caption(mut f, area(x, y, extra - 3.0, rect.h), note, PANEL_META_SIZE,
-                    if f.style == .Figma && chosen { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }, false, false)
-        }
-        if hover { pin_remove_button(mut f, rect, arg_value(pin.b)) }
+    let window = pin_window(s, r, f.style)
+    draw_panel_rows(mut f, .Favorites, r, window, s.pins.len(), |_i| false,
+        |mut frame, i, _kind, rect| draw_pin_row(mut frame, s, s.pins[i], rect))
+}
+
+priv fn draw_pin_row(mut f: ShellFrame, s: Shell, pin: PanelRow, rect: Box) {
+    let y = rect.y
+    let chosen = pin.op == .OpenPin && pin.a != .None && value_arg(displayed_document(s)) == pin.a
+    navigation_card(mut f, rect, chosen)
+    let icon = if pin.op == .OpenBranchPin { "arrow.triangle.branch" } else { "doc.text" }
+    symbol(mut f, area(rect.x + PANEL_TEXT_X, y, 16.0, rect.h), icon, 14.0, if chosen { BROWSE_TINT } else { BROWSE_NOTE })
+    let hover = over_control(f, rect)
+    let right = if hover { PANEL_INSET + PANEL_BUTTON_SIZE } else { PANEL_TEXT_X }
+    let w = rect.w - PANEL_TEXT_X - PANEL_ICON_WIDTH - right
+    let path = full_pin_path(pin)
+    let extra = if path.is_empty() { 0.0 } else if pin.pinLabel is .Some(label) && label.width == rect.w {
+        label.extent + 6.0
+    } else { std.f64.min(w * 0.52, units(path).to_f64() * PANEL_META_SIZE + 6.0) }
+    let title = area(rect.x + PANEL_TEXT_X + PANEL_ICON_WIDTH, y, w - extra, rect.h)
+    caption(mut f, title, pin.title, navigation_size(f.style), if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false)
+    let name = if path.is_empty() { pin.title.clone() } else { "${pin.title} · $path" }
+    part(mut f, panel_row_hit(pin, rect), name, LIST_ITEM, chosen, true)
+    let x = title.x + title.w + 3.0
+    if !path.is_empty() {
+        let note = if pin.pinLabel is .Some(label) && label.width == rect.w { label.text.clone() } else { move path }
+        caption(mut f, area(x, y, extra - 3.0, rect.h), note, PANEL_META_SIZE,
+                if f.style == .Figma && chosen { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }, false, false)
     }
-    side_scrollbar(mut f, r, n, count, start, .Tool { tool: .Favorites })
+    if hover { pin_remove_button(mut f, rect, arg_value(pin.b)) }
 }
 
 priv fn pin_drop(items: Vec<PanelRow>, frame: ShellFrame, key: u64, x: f64, y: f64) -> Option<Hit> {

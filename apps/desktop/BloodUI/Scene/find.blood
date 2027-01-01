@@ -18,10 +18,6 @@ priv fn refresh_open_search(mut app: Editor) needs { Store } {
     let _ = send_search(mut app, .Refresh)
 }
 
-priv fn begin_find(mut app: Editor, term: str, activate: bool = false) needs { Store } {
-    let _ = send_search(mut app, .Begin { term: term.clone(), activate })
-}
-
 // Wait for the replacement catalog and its binding before repeating a visible query.
 priv fn retry_revoked_search(mut app: Editor) -> bool needs { Store } {
     if !app.shell.find.retry_access || app.shell.catalog.heldDocuments.is_some() ||
