@@ -15,6 +15,8 @@ let header = deskui.PanelHeader<Msg> {
 ```
 
 - 입력만 필요하면 `PanelInput<Msg>`를 쓴다. `compact_below`는 입력 아이콘과 지우기 영역을 뺀 라벨 폭 기준이다. `status`와 `trailing`은 입력 안의 오른쪽에 놓인다.
+- `PanelInput.enabled`의 기본값은 true다. false이면 입력 포커스와 지우기, 입력 안의 모든 버튼을 비활성화한다. `active`가 true여도 비활성 필드는 입력기를 받지 않는다.
+- `.Icon { size, inset }`은 아이콘 크기와 버튼 배경의 안쪽 여백을 지정한다. 클릭과 접근성 영역은 전체 칸을 유지한다.
 - `caption`과 `toolbar`는 입력 아래 한 줄에 놓인다. `panel_toolbar_width`는 각 아이콘 칸과 텍스트 버튼의 지정 폭을 합한다. 비활성 버튼도 자리를 유지한다.
 - 버튼의 `label`에는 접근성 이름을 쓴다. [닷빔 렌더러](../../../../../apps/desktop/BloodUI/Components/panel_header.blood)는 같은 영역과 명령으로 클릭과 키보드 탐색, 접근성을 연결한다. 비활성 버튼은 선택 상태를 알리면서 클릭과 키보드 탐색에서 제외한다.
 

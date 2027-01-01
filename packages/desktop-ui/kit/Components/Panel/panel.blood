@@ -4,6 +4,7 @@ pub enum PanelButtonStyle {
     Ghost
     Plain
     Navigation { size: f64 }
+    Icon { size: f64, inset: f64 }
     Field
     Text { title: str, width: f64 }
 }
@@ -21,6 +22,7 @@ pub struct PanelInput<Msg> {
     focus: Msg
     label: str
     active: bool
+    enabled: bool = true
     hint: str
     compact_hint: str = ""
     compact_below: f64 = 0.0

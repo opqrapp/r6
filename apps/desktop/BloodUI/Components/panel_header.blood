@@ -1,30 +1,37 @@
 namespace outline
 
 priv fn draw_panel_button<Msg>(mut f: ShellFrame, r: Box, button: deskui.PanelButton<Msg>,
-                            encode: |Msg| -> PanelCommand) {
+                            encode: |Msg| -> PanelCommand, parent_enabled: bool = true) {
+    let enabled = parent_enabled && button.enabled
     let hit = panel_hit(r, encode(button.command))
     match button.style {
         .Text { title, .. } => {
-            caption(mut f, r, title, PANEL_META_SIZE, if button.enabled { BROWSE_NOTE } else { MUTED }, false, true)
-            part(mut f, hit, button.label, BUTTON, button.selected, button.enabled)
+            caption(mut f, r, title, PANEL_META_SIZE, if enabled { BROWSE_NOTE } else { MUTED }, false, true)
+            part(mut f, hit, button.label, BUTTON, button.selected, enabled)
             return
         }
         .Plain => {
-            let ink = if !button.enabled { MUTED } else if button.selected { BROWSE_TINT } else { BROWSE_NOTE }
+            let ink = if !enabled { MUTED } else if button.selected { BROWSE_TINT } else { BROWSE_NOTE }
             symbol(mut f, r, button.icon, 13.0, ink)
         }
+        .Icon { size, inset } => {
+            let state = deskui.interaction(.{ enabled, inside: over_control(f, r), down: f.pointer.down })
+            let face = deskui.button_face(f.style, .Ghost, state, button.selected)
+            draw_face(mut f, inset_box(r, inset), face)
+            symbol(mut f, r, button.icon, size, if button.selected { BROWSE_TINT } else { view_tone(face.ink) })
+        }
         .Navigation { size } => {
-            if button.enabled { selection_surface(mut f, r, button.selected) }
-            symbol(mut f, r, button.icon, size, if button.enabled { SECONDARY } else { MUTED })
+            if enabled { selection_surface(mut f, r, button.selected) }
+            symbol(mut f, r, button.icon, size, if enabled { SECONDARY } else { MUTED })
         }
         .Ghost | .Field => {
             let field = button.style is .Field
             let face = deskui.button_face(f.style, .Ghost, contact(f, r), button.selected)
-            if button.enabled { draw_face(mut f, if field { control_plate(f.style, r) } else { inset_box(r, 2.0) }, face) }
-            symbol(mut f, r, button.icon, if field { 14.0 } else { 13.0 }, if button.enabled { view_tone(face.ink) } else { MUTED })
+            if enabled { draw_face(mut f, if field { control_plate(f.style, r) } else { inset_box(r, 2.0) }, face) }
+            symbol(mut f, r, button.icon, if field { 14.0 } else { 13.0 }, if enabled { view_tone(face.ink) } else { MUTED })
         }
     }
-    part(mut f, hit, button.label, BUTTON, button.selected, button.enabled, .IconOnly)
+    part(mut f, hit, button.label, BUTTON, button.selected, enabled, .IconOnly)
 }
 
 priv fn draw_panel_toolbar<Msg>(mut f: ShellFrame, tools: Vec<deskui.PanelButton<Msg>>, right: f64, top: f64,
@@ -35,17 +42,17 @@ priv fn draw_panel_toolbar<Msg>(mut f: ShellFrame, tools: Vec<deskui.PanelButton
 }
 
 priv fn draw_panel_buttons<Msg>(mut f: ShellFrame, tools: Vec<deskui.PanelButton<Msg>>, left: f64, top: f64,
-                            encode: |Msg| -> PanelCommand) {
+                            encode: |Msg| -> PanelCommand, enabled: bool = true) {
     let x = left
     for button in tools {
         let width = button.style.width(PANEL_BUTTON_SIZE)
-        draw_panel_button(mut f, area(x, top, width, PANEL_BUTTON_SIZE), button, encode)
+        draw_panel_button(mut f, area(x, top, width, PANEL_BUTTON_SIZE), button, encode, enabled)
         x += width
     }
 }
 
 priv fn draw_panel_input<Msg>(mut f: ShellFrame, input: deskui.PanelInput<Msg>, box: Box, text: str,
-                            encode: |Msg| -> PanelCommand) {
+                            encode: |Msg| -> PanelCommand, hint_size: f64 = PANEL_BODY_SIZE) {
     let hit = panel_hit(box, encode(input.focus))
     let width = deskui.panel_toolbar_width(input.trailing, PANEL_BUTTON_SIZE)
     // Leave room for the icon, clear button and 64pt of editable text.
@@ -53,22 +60,23 @@ priv fn draw_panel_input<Msg>(mut f: ShellFrame, input: deskui.PanelInput<Msg>, 
     let reserve = if width == 0.0 && input.status.is_empty() { 0.0 } else {
         std.f64.min(available, width + 8.0 + input.status.len().to_f64() * 7.0)
     }
-    let (label, clear) = panel_search_input(mut f, hit, input.label, input.active, text.is_empty(), true, reserve)
+    let active = input.enabled && input.active
+    let (label, clear) = panel_search_input(mut f, hit, input.label, active, text.is_empty(), input.enabled, reserve)
     if reserve >= width + 2.0 {
         let x = box.x + box.w - reserve
         let right = box.x + box.w - 2.0
         let status = area(x, box.y, right - width - x, box.h)
         let ink = if input.highlighted { BROWSE_TINT } else { BROWSE_NOTE }
         caption(mut f, status, input.status, PANEL_META_SIZE, ink, true, true)
-        draw_panel_buttons(mut f, input.trailing, right - width, box.y + 2.0, encode)
+        draw_panel_buttons(mut f, input.trailing, right - width, box.y + 2.0, encode, input.enabled)
     }
     if text.is_empty() {
-        let size = navigation_size(f.style, PANEL_BODY_SIZE)
+        let size = navigation_size(f.style, hint_size)
         if label.w < input.compact_below { caption(mut f, label, input.compact_hint, size, BROWSE_META, false, false) }
         else { caption(mut f, label, input.hint, size, BROWSE_META, false, false) }
     } else {
-        if !input.active { caption(mut f, label, text, navigation_size(f.style), BROWSE_INK, false, false) }
-        draw_panel_button(mut f, clear, input.clear, encode)
+        if !active { caption(mut f, label, text, navigation_size(f.style), BROWSE_INK, false, false) }
+        draw_panel_button(mut f, clear, input.clear, encode, input.enabled)
     }
 }
 

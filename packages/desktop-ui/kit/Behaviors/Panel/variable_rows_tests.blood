@@ -1,0 +1,10 @@
+namespace deskui
+
+test "variable panel pages include complete rows at both boundaries" {
+    let lines: [f64; 4] = [22.0, 24.0, 22.0, 92.0]
+    assert panel_page_begin(lines.len(), 114.0, |i| lines[i]) == 2
+    assert panel_page_end(2, lines.len(), 114.0, |i| lines[i]) == 4
+    assert panel_page_end(1, lines.len(), 45.0, |i| lines[i]) == 2
+    assert panel_page_begin(4, 91.0, |i| lines[i]) == 4
+    assert panel_page_end(4, 4, 0.0, |i| lines[i]) == 4
+}

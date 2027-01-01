@@ -12,3 +12,7 @@ priv struct PanelCommand {
 priv fn panel_hit(rect: Box, command: PanelCommand) -> Hit {
     Hit { rect, op: command.op, a: command.a, b: command.b }
 }
+
+priv fn panel_command(hit: Hit) -> PanelCommand {
+    PanelCommand { op: hit.op, a: hit.a, b: hit.b }
+}

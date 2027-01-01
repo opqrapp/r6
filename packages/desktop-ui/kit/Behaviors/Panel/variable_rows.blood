@@ -1,0 +1,27 @@
+namespace deskui
+
+/// Measure from either edge without retaining heights or visiting offscreen rows.
+pub fn panel_page_begin(end: u64, viewport: f64, height: |u64| -> f64) -> u64 {
+    let start = end
+    let room = viewport
+    while start > 0 {
+        let line = height(start - 1)
+        assert line > 0.0 && std.f64.is_finite(line)
+        if room < line { break }
+        room -= line
+        start -= 1
+    }
+    start
+}
+
+pub fn panel_page_end(first: u64, total: u64, viewport: f64, height: |u64| -> f64) -> u64 {
+    assert first <= total
+    let room = viewport
+    for i in first..total {
+        let line = height(i)
+        assert line > 0.0 && std.f64.is_finite(line)
+        if room < line { return i }
+        room -= line
+    }
+    total
+}

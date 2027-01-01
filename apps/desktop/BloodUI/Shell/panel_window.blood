@@ -1,0 +1,9 @@
+namespace outline
+
+// Layout, hit testing and popover anchors share the same complete cells.
+priv fn variable_panel_cells(body: Box, first: u64, total: u64, height: |u64| -> f64) -> Vec<Box> {
+    let end = deskui.panel_page_end(first, total, body.h, height)
+    let sizes = Vec.new<ui.Sizing>()
+    for i in first..end { sizes.push(.Fixed(height(i).to_f32())) }
+    shell_cells(body, true, sizes)
+}

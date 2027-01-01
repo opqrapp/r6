@@ -35,4 +35,6 @@ deskui.dispatch_panel(mut s, ShortcutFilterMsg.Request,
 - 제목이 있으면 `grouped_panel_window`에 각 항목 앞에 제목이 있는지 판정하는 함수를 추가한다. 오프셋은 제목을 포함한 표시 위치이고 `reveal`은 원본 인덱스다. 제목 수를 세기 위해 전체 항목을 한 번 살핀다.
 - 같은 항목 수와 같은 판정 함수를 `visit_panel_rows`에 넘긴다. 그리기 함수는 보이는 칸마다 원본 인덱스, `.Heading` 또는 `.Item`, 창 안의 칸 번호를 받는다. 제목과 그 아래 첫 항목은 원본 인덱스가 같다. 행 높이는 양의 유한한 값이어야 한다.
 
-[메시지 순서와 순환 방지 검사](dispatch_tests.blood) · [오프셋과 그룹 검사](panel_list_tests.blood)
+- [행 높이가 다른 목록](variable_rows.blood)은 `panel_page_begin(end, viewport, height)`으로 마지막 페이지나 선택 행이 들어가는 첫 위치를 구한다. `end`는 페이지 다음 위치다. `panel_page_end(first, total, viewport, height)`는 첫 위치부터 완전히 들어가는 행의 다음 위치를 반환한다. 두 함수의 `height`는 같은 표시 인덱스에서 같은 양의 유한한 높이를 돌려줘야 한다.
+
+[가변 높이 검사](variable_rows_tests.blood) · [메시지 순서와 순환 방지 검사](dispatch_tests.blood) · [오프셋과 그룹 검사](panel_list_tests.blood)

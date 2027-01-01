@@ -36,3 +36,15 @@ test "shortcut panel input switches hints and reserves the clear target while ed
     assert clear.a == value_arg(SHORTCUT_SEARCH_ICON) && clear.b == .AllShortcuts
     assert editing.parts[0].label == "검색 지우기" && editing.parts[0].content == .IconOnly
 }
+
+test "disabling a panel input suppresses the editor and every nested action" {
+    let input = deskui.PanelInput<PanelCommand> {
+        focus: .{ op: .TrashFilter }, label: "검색", hint: "검색", enabled: false, active: true
+        clear: .{ command: .{ op: .TrashClearFilter }, label: "지우기", icon: "xmark.circle.fill", style: .Icon { size: 14.0, inset: 0.0 } }
+        trailing: [.{ command: .{ op: .TrashMore }, label: "더 보기", icon: "ellipsis" }]
+    }
+    let f = ShellFrame {}
+    draw_panel_input(mut f, input, area(8.0, 10.0, 300.0, 28.0), "회의록", |command| command)
+    assert f.field.is_none() && f.hits.is_empty() && f.parts.len() == 3
+    for p in f.parts { assert !p.enabled }
+}
