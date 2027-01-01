@@ -1,0 +1,321 @@
+namespace outline
+
+priv fn open_sample_revocation(mut app: Editor) -> CommandArg needs { Store, GlyphMeasure } {
+    for i in 0..app.shell.organizations.len() {
+        if app.shell.organizations[i].op != .ResendInvite { continue }
+        let handle = app.shell.organizations[i].a
+        assert !invoke(mut app, .RevokeInvite, handle, .None, "")
+        assert click_directory(mut app, .OrganizationMore, value_arg(i + 1))
+        assert click_directory(mut app, .RevokeInvite, handle)
+        assert confirming_invite(app.shell) && app.shell.menu.mode == .Idle
+        assert app.shell.controls.active && app.shell.controls.stop.op == .Dismiss
+        assert app.shell.orgTree.revoke.request.id == ACCOUNT_DOCUMENT
+        assert app.shell.orgTree.revoke.lines.summary.contains("invite@example.invalid")
+        assert app.shell.orgTree.revoke.lines.summary.contains("멤버")
+        return handle
+    }
+    assert false
+    .None
+}
+
+priv fn send_sample_revocation(mut app: Editor) -> CommandArg needs { Store, GlyphMeasure, StoreScript } {
+    let handle = open_sample_revocation(mut app)
+    expect_directory_write(app, .RevokeInvite, arg_value(handle), std.json.encode(app.shell.orgTree.revoke.request))
+    assert click_directory(mut app, .OrganizationConfirm, handle)
+    assert app.panel_pending && app.shell.orgTree.revoke.stage == .Sending
+    assert app.shell.orgTree.notice.is_empty()
+    assert !invoke(mut app, .OrganizationConfirm, handle, .None, "")
+    handle
+}
+
+priv fn refreshed_roster(app: Editor) -> str {
+    let rows = Vec.new<PanelRow>()
+    for row in app.shell.organizations {
+        if row.op != .RevokeInvite && row.op != .ResendInvite { rows.push(row.clone()) }
+    }
+    remote_rows(move rows)
+}
+
+test "invite confirmation isolates input, defaults to keep and restores the menu button" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_subject_fixture()
+        for action in [CommandOp.Cancel, .Newline, .MouseDown, .Dismiss] {
+            let _ = open_sample_revocation(mut app)
+            let opener = app.shell.orgTree.revoke.opener
+            if action == .MouseDown {
+                let _ = organization_click(mut app, 3.0, 3.0)
+            } else if action == .Dismiss {
+                assert click_directory(mut app, .Dismiss, .None)
+            } else {
+                assert dispatch(mut app, motion_event(action, .None, .None), "")
+            }
+            assert !confirming_invite(app.shell) && !app.panel_pending
+            assert app.shell.controls.active && app.shell.controls.stop.op == .OrganizationMore
+            assert app.shell.controls.stop.a == opener && app.shell.orgTree.notice.is_empty()
+        }
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "invite confirmation rejects a changed account and a repeated menu click" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_subject_fixture()
+        let handle = open_sample_revocation(mut app)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let rect = tree_row(frame, .OrganizationConfirm, arg_value(handle))
+        for op in [CommandOp.MouseDown, .MouseUp] {
+            let e = organization_event(op, .None, rect.x + 2.0, rect.y + 4.0)
+            e.a = 2
+            assert dispatch(mut app, e, "")
+        }
+        assert confirming_invite(app.shell) && !app.panel_pending
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        assert app.shell.controls.stop.op == .OrganizationConfirm
+        app.shell.catalog.badge.key = "changed"
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert !app.panel_pending && !confirming_invite(app.shell) && StoreScript.finish() == 0
+    }
+}
+
+test "invite revocation keeps the expanded directory and returns focus without a receipt page" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_subject_fixture()
+        app.shell.orgTree.filter = .Admin
+        let selected = app.shell.orgTree.selected.clone()
+        let count = directory_lines(app.shell).len()
+        let _ = send_sample_revocation(mut app)
+        assert directory_lines(app.shell).len() == count
+        expect_wizard_poll("{\"revokedInvite\":\"$ACCOUNT_DOCUMENT\"}")
+        expect_directory_write(app, .Idle, 0, "")
+        assert poll_panel(mut app) && app.panel_pending
+        assert app.shell.orgTree.notice == "초대를 취소했습니다."
+        assert directory_lines(app.shell).len() + 1 == count
+        let fresh = refreshed_roster(app)
+        assert update_panel(mut app, true, fresh) && !app.panel_pending
+        assert directory_lines(app.shell).len() + 1 == count
+        assert app.shell.orgTree.selected == selected && app.shell.orgTree.filter == .Admin
+        assert app.shell.controls.active && app.shell.controls.stop.op == .OrganizationMore
+        assert app.shell.orgTree.revoke.stage == .Idle
+        app.motion.now += 3000
+        assert expire_directory_notice(mut app) && app.shell.orgTree.notice.is_empty()
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "invite revocation asks again on confirmed failure and only reads after a lost receipt" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_subject_fixture()
+        let handle = send_sample_revocation(mut app)
+        expect_wizard_poll(r#"{"organizationError":"실패"}"#)
+        assert poll_panel(mut app) && app.shell.orgTree.revoke.stage == .Failed
+        assert click_directory(mut app, .RevokeInvite, handle)
+        assert confirming_invite(app.shell) && !app.panel_pending
+        assert dispatch(mut app, motion_event(.Tab, .None, .None), "")
+        expect_directory_write(app, .RevokeInvite, arg_value(handle), std.json.encode(app.shell.orgTree.revoke.request))
+        assert dispatch(mut app, motion_event(.Newline, .None, .None), "")
+        expect_wizard_poll(r#"{"organizationError":"끊김","organizationUncertain":true}"#)
+        assert poll_panel(mut app) && app.shell.orgTree.revoke.stage == .Unknown
+        expect_directory_write(app, .Idle, 0, "")
+        assert click_directory(mut app, .RevokeInvite, handle)
+        let fresh = refreshed_roster(app)
+        assert update_panel(mut app, true, fresh) && !app.panel_pending
+        assert app.shell.orgTree.notice == "대기 중인 초대가 없습니다." && app.shell.orgTree.noticeNeutral
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "invite revocation refresh failure never resends the cancellation or steals focus" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = directory_subject_fixture()
+        let handle = send_sample_revocation(mut app)
+        expect_wizard_poll("{\"revokedInvite\":\"$ACCOUNT_DOCUMENT\"}")
+        expect_directory_write(app, .Idle, 0, "")
+        assert poll_panel(mut app)
+        expect_wizard_poll(r#"{"rows":[{"title":"다시 읽기"}]}"#)
+        assert poll_panel(mut app) && app.shell.orgTree.revoke.stage == .RefreshFailed
+        assert app.shell.orgTree.revoke.cancelled && !app.panel_pending
+        expect_directory_write(app, .Idle, 0, "")
+        assert click_directory(mut app, .RevokeInvite, handle)
+        let _ = dispatch(mut app, organization_event(.Scroll, .None, 32.0, -5.0), "")
+        let fresh = refreshed_roster(app)
+        assert update_panel(mut app, true, fresh) && !app.panel_pending
+        assert !app.shell.controls.active && StoreScript.finish() == 0
+    }
+}
+
+priv fn focus_search_during_revoke(mut app: Editor, opposite: bool) {
+    let search = sidebar_tool(.Search)
+    if opposite { assert place_tool(mut app.shell, search, true, 0, false) }
+    focus_tool(mut app.shell, search)
+    assert tool_visible(app.shell, sidebar_tool(.Organizations)) == opposite
+    app.shell.rows = [PanelRow { title: "검색 결과" }]
+    app.shell.dock_offsets[panel_code(.Organizations)] = 2
+    app.shell.controls.active = false
+}
+
+priv fn check_revoke_search_focus(app: Editor) {
+    assert app.shell.sidebar == sidebar_tool(.Search) && app.shell.dock.focus == sidebar_tool(.Search)
+    assert !app.shell.controls.active && app.shell.rows.len() == 1 && app.shell.rows[0].title == "검색 결과"
+    assert dock_offset(app.shell, panel_code(.Organizations)) == 2
+}
+
+test "switching tools before revocation or during its read updates only the directory cache" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for before in [true, false] {
+            let app = directory_subject_fixture()
+            let count = directory_lines(app.shell).len()
+            let fresh = refreshed_roster(app)
+            let _ = send_sample_revocation(mut app)
+            if before { focus_search_during_revoke(mut app, true) }
+            expect_wizard_poll("{\"revokedInvite\":\"$ACCOUNT_DOCUMENT\"}")
+            expect_directory_write(app, .Idle, 0, "")
+            assert poll_panel(mut app) && app.panel_pending && app.requested_panel == .Some(.Organizations)
+            if !before { focus_search_during_revoke(mut app, false) }
+            check_revoke_search_focus(app)
+            // The full roster exceeds the 256-byte scripted reply limit.
+            assert update_panel(mut app, true, fresh) && !app.panel_pending
+            check_revoke_search_focus(app)
+            assert app.shell.orgTree.revoke.stage == .Idle && app.shell.orgTree.notice == "초대를 취소했습니다."
+            assert directory_lines(app.shell).len() + 1 == count
+            focus_tool(mut app.shell, sidebar_tool(.Organizations))
+            assert app.shell.rows.len() == app.shell.organizations.len()
+            for row in app.shell.rows { assert row.op != .RevokeInvite }
+        }
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a failed cancellation or refresh retains its row action when search owns focus" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for reading in [false, true] {
+            let app = directory_subject_fixture()
+            let handle = send_sample_revocation(mut app)
+            if reading {
+                expect_wizard_poll("{\"revokedInvite\":\"$ACCOUNT_DOCUMENT\"}")
+                expect_directory_write(app, .Idle, 0, "")
+                assert poll_panel(mut app) && app.panel_pending
+            }
+            focus_search_during_revoke(mut app, true)
+            expect_wizard_poll(r#"{"organizationError":"요청 실패"}"#)
+            assert poll_panel(mut app) && !app.panel_pending
+            check_revoke_search_focus(app)
+            let expected = if reading { RevokeStage.RefreshFailed } else { RevokeStage.Failed }
+            assert app.shell.orgTree.revoke.stage == expected && app.shell.orgTree.revoke.handle == handle
+            assert app.shell.orgTree.revoke.cancelled == reading
+            focus_tool(mut app.shell, sidebar_tool(.Organizations))
+            assert frame_hits(shell_frame(app.shell, app.width, app.height), .RevokeInvite)
+        }
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "changing the account, active organization or workspace invalidates the previous cancellation" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for (account, organization, space) in [("other", 8u64, 11u64), ("account-1", 9u64, 11u64), ("account-1", 8u64, 12u64)] {
+            let app = directory_subject_fixture()
+            app.shell.catalog.activeOrganization = 8
+            app.shell.catalog.activeSpace = 11
+            let _ = send_sample_revocation(mut app)
+            focus_search_during_revoke(mut app, true)
+            app.shell.catalog.badge.key = account.clone()
+            app.shell.catalog.activeOrganization = organization
+            app.shell.catalog.activeSpace = space
+            expect_wizard_poll("{\"revokedInvite\":\"$ACCOUNT_DOCUMENT\"}")
+            assert poll_panel(mut app) && !app.panel_pending
+            assert app.shell.orgTree.revoke.stage == .Idle && app.shell.orgTree.notice.is_empty()
+            assert app.shell.organizations.len() == 1 && app.shell.organizations[0].op == .Refresh
+            assert app.shell.rows[0].title == "검색 결과" && StoreScript.finish() == 0
+        }
+    }
+}
+
+priv fn switch_revoke_tab(mut app: Editor) needs { Store, GlyphMeasure } {
+    let count = app.shell.organizations.len()
+    let doc = sample("", "", [Row { id: 1, depth: 0, text: "다른 문서" }], caret_at(0), [])
+    app.docs.push(Buffer { id: 3, input: move doc.input })
+    assert open_tab(mut app.shell, 3, app.shell.active, false)
+    app.active = 2
+    assert app.shell.catalog.selected == 3 && app.shell.sidebar == panel_code(.Organizations)
+    // The ordinary tab switch asks the selected tool to reload immediately.
+    let _ = panel_action(mut app, .Idle, 0, "")
+    assert app.panel_pending && app.panel_document == 2 && app.requested_panel == .Some(.Organizations)
+    assert app.shell.organizations.len() == count && app.shell.rows.len() == count
+    assert invite_button_arg(app.shell.organizations, ACCOUNT_DOCUMENT) != .None
+}
+
+test "a tab change during cancellation or its read drains the original document and reloads only the new tab" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for reading in [false, true] {
+            let app = directory_subject_fixture()
+            app.shell.catalog.activeOrganization = 8
+            app.shell.catalog.activeSpace = 11
+            app.shell.orgTree.filter = .Admin
+            app.shell.organizations = focus_invite_rows(app.shell.catalog.badge.key, true, true)
+            app.shell.rows = app.shell.organizations.clone()
+            reflow(mut app)
+            let old = refresh_button_handle(app.shell.organizations, .InviteEmail)
+            let _ = send_sample_revocation(mut app)
+            let receipt = "{\"revokedInvite\":\"$ACCOUNT_DOCUMENT\"}"
+            if reading {
+                expect_wizard_poll(receipt)
+                expect_directory_write(app, .Idle, 0, "")
+                assert poll_panel(mut app) && app.shell.orgTree.revoke.stage == .Reading
+            }
+            let mode = panel_code(.Organizations)
+            app.height = 300.0
+            app.shell.dock_offsets[mode] = 1
+            let selected = app.shell.orgTree.selected.clone()
+            switch_revoke_tab(mut app)
+            assert dock_offset(app.shell, mode) == 1
+            let tab = current_tab(app.shell)
+            let _ = focus_refresh_button(mut app, .InviteEmail, old)
+            if reading { expect_wizard_poll(r#"{"rows":[{"title":"이전 문서"}]}"#) }
+            else { expect_wizard_poll(receipt) }
+            expect_directory_write(app, .Idle, 0, "")
+            assert poll_panel(mut app) && app.panel_pending && app.panel_document == 3
+            assert app.shell.orgTree.revoke.stage == .Reading && app.shell.orgTree.notice == "초대를 취소했습니다."
+            assert invite_button_arg(app.shell.organizations, ACCOUNT_LINE) != .None
+            let rows = focus_invite_rows(app.shell.catalog.badge.key, false, true)
+            let target = refresh_button_handle(rows, .InviteEmail)
+            assert target != old
+            let fresh = remote_rows(move rows)
+            assert update_panel(mut app, true, fresh) && !app.panel_pending
+            assert app.shell.orgTree.revoke.stage == .Idle && app.shell.orgTree.notice == "초대를 취소했습니다."
+            assert invite_button_arg(app.shell.organizations, ACCOUNT_DOCUMENT) == .None
+            assert current_tab(app.shell) == tab && app.shell.catalog.selected == 3
+            assert app.shell.orgTree.selected == selected && app.shell.orgTree.filter == .Admin
+            assert app.shell.orgTree.expanded.contains("$ACCOUNT_TEAM/members") && dock_offset(app.shell, mode) == 1
+            assert app.shell.controls.active && app.shell.controls.stop.op == .InviteEmail && app.shell.controls.stop.a == target
+            assert !invoke(mut app, .InviteEmail, old, .None, "")
+            assert app.shell.field == .Idle && StoreScript.finish() == 0
+        }
+    }
+}
+
+test "a failed cancellation after a tab change requires a manual read and never retries the old handle" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        for failure in [r#"{"organizationError":"실패"}"#, r#"{"organizationError":"끊김","organizationUncertain":true}"#] {
+            let app = directory_subject_fixture()
+            let handle = send_sample_revocation(mut app)
+            switch_revoke_tab(mut app)
+            expect_wizard_poll(failure)
+            assert poll_panel(mut app) && !app.panel_pending
+            assert app.shell.orgTree.revoke.stage == .Unknown && app.shell.orgTree.notice.is_empty()
+            assert StoreScript.finish() == 0
+            expect_directory_write(app, .Idle, 0, "")
+            assert click_directory(mut app, .RevokeInvite, handle)
+            assert app.panel_pending && app.panel_document == 3 && app.shell.orgTree.revoke.stage == .Reading
+            assert StoreScript.finish() == 0
+        }
+    }
+}
