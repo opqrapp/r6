@@ -57,6 +57,7 @@ def check_originals(path):
     if folder.is_symlink():
         raise ValueError("첨부 폴더가 링크입니다.")
     with closing(restore.live_db(path)) as db:
+        restore.data.check_private_originals(db, path.parent)
         for name, size in db.execute("SELECT hash,size FROM assets"):
             if not assets.HASH.fullmatch(name):
                 raise ValueError("첨부 해시 형식 오류")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"errors"
 	"math"
@@ -20,7 +21,7 @@ type tabRequest struct {
 }
 
 func (in *tabRequest) read(w http.ResponseWriter, r *http.Request) bool {
-	if r.URL.RawQuery != "" {
+	if r.URL.RawQuery != "" && (r.URL.RawQuery != "assets=1" || r.PathValue("tab") == "") {
 		fault(w, errInvalid)
 		return false
 	}
@@ -89,14 +90,20 @@ func (s *server) privateTabs(w http.ResponseWriter, r *http.Request) {
 	if !in.read(w, r) {
 		return
 	}
-	s.workspaceWrites.RLock()
-	if s.session(w, r) != current(r) {
-		s.workspaceWrites.RUnlock()
-		return
-	}
-	result, err := s.accessPrivateTabs(r, in)
-	s.workspaceWrites.RUnlock()
+	var result any
+	err := s.withRepairs(r.Context(), func() error {
+		s.workspaceWrites.RLock()
+		defer s.workspaceWrites.RUnlock()
+		if s.session(w, r) != current(r) {
+			return errResponded
+		}
+		var err error
+		result, err = s.accessPrivateTabs(w, r, in)
+		return err
+	})
 	switch {
+	case errors.Is(err, errResponded):
+		return
 	case errors.Is(err, privatetabs.ErrGone):
 		fail(w, http.StatusGone, err.Error())
 	case errors.Is(err, privatetabs.ErrLocked):
@@ -113,7 +120,7 @@ func (s *server) privateTabs(w http.ResponseWriter, r *http.Request) {
 }
 
 // A viewer can write private notes, but cannot promote one into the shared root.
-func (s *server) accessPrivateTabs(r *http.Request, in tabRequest) (any, error) {
+func (s *server) accessPrivateTabs(w http.ResponseWriter, r *http.Request, in tabRequest) (any, error) {
 	ws, err := s.workspace(r, r.PathValue("workspace"), true)
 	if err != nil {
 		return nil, err
@@ -132,10 +139,34 @@ func (s *server) accessPrivateTabs(r *http.Request, in tabRequest) (any, error) 
 	defer db.Close()
 	scope := privatetabs.Scope{Workspace: ws.ID, Author: current(r)}
 	if in.id == "" {
-		return scope.List(ctx, db, in.views, time.Now())
+		index, err := scope.List(ctx, db, in.views, time.Now())
+		index.PrivateAssets = s.objects != nil && r.Header.Get("X-Private-Assets") == "1"
+		return index, err
 	}
+	compact := r.URL.RawQuery == "assets=1"
+	if compact && s.objects == nil {
+		return nil, errConflict
+	}
+	owner := privateScope(ws.ID, current(r), in.id)
 	if r.Method != http.MethodPost {
-		return scope.Read(ctx, db, in.id)
+		snapshot, err := scope.Read(ctx, db, in.id)
+		if err == nil {
+			snapshot.Data, err = s.expandPrivateArchive(ctx, filepath.Join(s.root, ws.SourceID), owner, snapshot.Data, compact)
+		}
+		return snapshot, err
+	}
+	if in.change.Action == "write" {
+		raw := in.change.Data
+		in.change.Data, err = s.storePrivateArchive(w, r, ws, owner, raw, compact)
+		if err != nil {
+			return nil, err
+		}
+		if s.objects != nil {
+			in.change.Original = raw
+		} else if bytes.Contains(raw, []byte(`"files"`)) {
+			// After disabling R2 a replay may still match an externalized receipt.
+			in.change.Original, _ = splitPrivateArchive(raw, func(asset, []byte) error { return nil })
+		}
 	}
 	size := int64(len(in.change.Data))
 	if *in.change.Base == 0 {

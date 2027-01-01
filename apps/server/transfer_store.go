@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -98,7 +99,8 @@ func (p *transferPlan) prepareRemoval(ctx context.Context, tx *sql.Tx, body []by
 	return p.retirePrivate(ctx, tx)
 }
 
-func (s *server) saveTransfer(ctx context.Context, p *transferPlan) error {
+func (s *server) saveTransfer(r *http.Request, p *transferPlan) error {
+	ctx := r.Context()
 	add, err := encodeOperation(p.incoming)
 	if err != nil {
 		return err
@@ -149,6 +151,11 @@ func (s *server) saveTransfer(ctx context.Context, p *transferPlan) error {
 		return err
 	}
 	defer func() { files.finish(charged != 0) }()
+	if s.objects != nil && len(files) > 0 {
+		if err := s.persistTransfer(r, p, files); err != nil {
+			return err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

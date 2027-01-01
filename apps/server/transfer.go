@@ -82,17 +82,22 @@ func (s *server) transfer(w http.ResponseWriter, r *http.Request) {
 	if request.Preview {
 		gate = s.workspaceWrites.RLocker()
 	}
-	gate.Lock()
-	if s.session(w, r) != current(r) {
-		gate.Unlock()
+	var p *transferPlan
+	err := s.withRepairs(r.Context(), func() error {
+		gate.Lock()
+		defer gate.Unlock()
+		if s.session(w, r) != current(r) {
+			return errResponded
+		}
+		p = &transferPlan{
+			User: current(r), Request: request,
+			Result: transferResult{Names: map[string]string{}, IDs: map[string]string{}},
+		}
+		return s.runTransfer(r, p)
+	})
+	if errors.Is(err, errResponded) {
 		return
 	}
-	p := &transferPlan{
-		User: current(r), Request: request,
-		Result: transferResult{Names: map[string]string{}, IDs: map[string]string{}},
-	}
-	err := s.runTransfer(r, p)
-	gate.Unlock()
 	if blocked, ok := errors.AsType[transferBlock](err); ok {
 		fail(w, http.StatusConflict, blocked.Error())
 	} else if errors.Is(err, errConflict) {
@@ -127,10 +132,9 @@ func (in transferRequest) valid(source string) bool {
 	return true
 }
 
-func (s *server) runTransfer(r *http.Request, p *transferPlan) error {
+func (s *server) transferAccess(r *http.Request, p *transferPlan) error {
 	ctx := r.Context()
 	in := p.Request
-	var err error
 	for _, pair := range []struct {
 		id     string
 		target *catalog.Workspace
@@ -155,6 +159,15 @@ func (s *server) runTransfer(r *http.Request, p *transferPlan) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func (s *server) runTransfer(r *http.Request, p *transferPlan) error {
+	if err := s.transferAccess(r, p); err != nil {
+		return err
+	}
+	ctx, in := r.Context(), p.Request
+	var err error
 	p.SourceDB, err = existingDB(ctx, filepath.Join(s.root, p.Source.ID))
 	if err != nil {
 		return err
@@ -177,6 +190,11 @@ func (s *server) runTransfer(r *http.Request, p *transferPlan) error {
 		return errConflict
 	}
 	if p.needsApproval {
+		if s.objects != nil && !in.Preview && in.Approval == "" {
+			if err := s.requireTransferSources(p); err != nil {
+				return err
+			}
+		}
 		if err := s.approveTransfer(ctx, p); err != nil {
 			return err
 		}
@@ -186,7 +204,7 @@ func (s *server) runTransfer(r *http.Request, p *transferPlan) error {
 	if in.Preview || in.Approval != "" {
 		return nil
 	}
-	return s.saveTransfer(ctx, p)
+	return s.saveTransfer(r, p)
 }
 
 // The membership check must also catch a guest who can edit an entire space.
@@ -233,7 +251,7 @@ func (s *server) checkTransfer(ctx context.Context, p *transferPlan) error {
 			return err
 		}
 	}
-	if err := p.build(ctx); err != nil {
+	if err := p.build(ctx, s); err != nil {
 		return err
 	}
 	// A new request UUID after approval does not change what was approved.

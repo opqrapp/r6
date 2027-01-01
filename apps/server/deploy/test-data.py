@@ -134,6 +134,28 @@ class Migration(unittest.TestCase):
             for name in ("workspace.sqlite", "assets/" + ASSET):
                 self.assertEqual((self.source / name).read_bytes(), (root / "v2" / SPACE / name).read_bytes())
 
+    def test_restore_checks_external_private_files_and_preserves_inline_snapshots(self):
+        self.tool(*self.mapping, "--apply")
+        scope = hashlib.sha256(f"{SPACE}\0{USER}\0{OTHER}".encode()).hexdigest()
+        path = self.destination / "private-assets" / scope / ASSET
+        entry = {"bytes": "@private-v1", "asset": {"hash": ASSET, "size": 5}}
+        with closing(sqlite3.connect(self.destination / "workspace.sqlite")) as db, db:
+            db.execute("CREATE TABLE private_tabs(workspace,author,id,data)")
+            for data in (None, b"opaque @private-v1", b'{"files":[{"bytes":"YQ=="}]}',
+                         json.dumps({"files": [entry]}).encode()):
+                db.execute("INSERT INTO private_tabs VALUES(?,?,?,?)", (SPACE, USER, OTHER, data))
+        target = self.root / "restored"
+        self.backup()
+        self.tool("restore", self.archive, root=target, success=False)
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"wrong")
+        self.backup()
+        self.tool("restore", self.archive, root=target, success=False)
+        path.write_bytes(b"asset")
+        self.backup()
+        self.tool("restore", self.archive, root=target)
+        self.assertEqual((target / path.relative_to(self.data)).read_bytes(), b"asset")
+
     def test_restore_retires_web_links(self):
         self.tool(*self.mapping, "--apply")
         for path, table in ((self.catalog, "public_routes"), (self.destination / "workspace.sqlite", "web_publications")):

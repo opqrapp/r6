@@ -134,9 +134,13 @@ func (s *server) notifyChange(dir string, op operation) {
 }
 
 func (s *server) reserve(w http.ResponseWriter, r *http.Request) bool {
+	return reserveSlot(w, r, s.slots)
+}
+
+func reserveSlot(w http.ResponseWriter, r *http.Request, slots chan struct{}) bool {
 	// Reconnecting polls can arrive together. Bound the wait before reading a POST body.
 	select {
-	case s.slots <- struct{}{}:
+	case slots <- struct{}{}:
 		return true
 	case <-r.Context().Done():
 		return false

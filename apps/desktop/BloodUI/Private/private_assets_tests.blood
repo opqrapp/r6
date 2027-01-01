@@ -1,0 +1,99 @@
+namespace outline
+
+priv fn check_private_manifest() needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let directory = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(directory), []) }
+    let first = open_package("$directory/one", true, false)?
+    defer close_package(first)
+    let second = open_package("$directory/two", true, false)?
+    defer close_package(second)
+    attach_personal(mut first, true, false)?
+    attach_personal(mut second, true, false)?
+    let origin = personal_store(first)?
+    let target = personal_store(second)?
+    let bytes = Vec.filled<u8>(4096, 255)
+    let asset = import_bytes(origin, "application/octet-stream", bytes)?
+    let row = WorkspaceRow { id: uuid(), depth: 0, content: [
+        StoredPart { kind: "file", name: .Some("원본"), asset_id: .Some(asset.clone()) }
+    ] }
+    let tab = create_personal(mut first, "별도 전송", .None, [row])?
+    let full = private_payload(origin, tab.id, tab.revision)?
+    let archive = private_snapshot(origin, tab.id, tab.revision)?
+    let manifest = private_manifest(archive)?
+    let encoded = std.enc.base64_str(bytes, .Standard)
+    assert full.len() == manifest.len() + encoded.len() && full.contains(encoded)
+    assert !manifest.contains(encoded) && archive.files[0].bytes.is_empty()
+    assert (try decode_private_content(std.bytes.of_str(manifest), 1)).is_err()
+    let legacy = decode_private_content(std.bytes.of_str(full), 1, .Separate)?
+    assert legacy.digest == sha_hex(std.bytes.of_str(full))
+    let content = decode_private_content(std.bytes.of_str(manifest), 1, .Separate)?
+    assert content.digest == sha_hex(std.bytes.of_str(manifest))
+    assert private_inline_fits(content)
+    let large = archive.clone()
+    large.files[0].asset.size = 48 << 20
+    let large_manifest = private_manifest(large)?
+    let remote = decode_private_content(std.bytes.of_str(large_manifest), 1, .Separate)?
+    assert !private_inline_fits(remote)
+    assert remote.size == large_manifest.len()
+    // The original and the manifest count once each. Both sizes have eight digits.
+    large.files[0].asset.size = (SYNC_MAX_BYTES - large_manifest.len()).to_i64()
+    let exact = private_manifest(large)?
+    assert (try decode_private_content(std.bytes.of_str(exact), 1, .Separate)).is_ok()
+    large.files[0].asset.size += 1
+    assert (try private_manifest(large)).is_err()
+    assert (try decode_private_content(std.bytes.of_str(std.json.encode(large)), 1, .Separate)).is_err()
+    assert (try private_install(target, tab.id, content, PrivateVersion {})).is_err()
+    assert private_revision(target.db, tab.id)?.is_none()
+    content.archive.files[0].bytes = "QUJD"
+    assert (try private_install(target, tab.id, content, PrivateVersion {})).is_err()
+    assert private_revision(target.db, tab.id)?.is_none()
+    legacy.revision = 2
+    assert (try private_fill(mut content, legacy.clone())).is_err()
+    legacy.revision = 1
+    let substituted = legacy.clone()
+    substituted.archive.files[0].id = uuid()
+    assert (try private_fill(mut content, move substituted)).is_err()
+    assert content.archive.files[0].bytes == "QUJD"
+    private_fill(mut content, move legacy)?
+    assert content.archive.files[0].bytes == encoded
+    assert content.digest == sha_hex(std.bytes.of_str(manifest))
+    let _ = private_install(target, tab.id, content, PrivateVersion {})?
+    let version = private_version(target.db, tab.id)?
+    let next = decode_private_content(std.bytes.of_str(manifest), 2, .Separate)?
+    let _ = private_install(target, tab.id, next, version)?
+    assert private_version(target.db, tab.id)?.remote == 2
+    let .Some(path) = sync_asset_path(target, archive.files[0].asset)? else { fail missing_asset() }
+    assert file_digest(path)?.hash == sha_hex(bytes)
+    let pending = PrivateVersion { local: 2, remote: 2, sent: .Some(3), digest: .Some(next.digest.clone()) }
+    let _ = db_bump(target.db, tab.id)?
+    record_private(target.db, tab.id, .Some(pending.clone()))?
+    content.revision = 3
+    let _ = private_install(target, tab.id, content, pending)?
+    assert db_entries(target.db)?.len() == 1 && private_version(target.db, tab.id)?.local == 3
+    archive.files[0].asset.size = 0
+    assert (try decode_private_content(std.bytes.of_str(std.json.encode(archive)), 4, .Separate)).is_err()
+    archive.files[0].asset.hash = sha_hex([])
+    assert (try decode_private_content(std.bytes.of_str(std.json.encode(archive)), 4, .Separate)).is_ok()
+    archive.files[0].asset.size = SYNC_MAX_ASSET
+    assert (try private_manifest(archive)).is_err()
+    assert (try decode_private_content(std.bytes.of_str(std.json.encode(archive)), 4, .Separate)).is_err()
+    archive.files[0].asset.hash = "../invalid"
+    archive.files[0].asset.size = 1
+    assert (try decode_private_content(std.bytes.of_str(std.json.encode(archive)), 4, .Separate)).is_err()
+}
+
+test "private manifests preserve wire digests and install only verified or reused originals" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try check_private_manifest()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+test "private manifests require the server capability" {
+    let .Ok(old) = try decode_private_index(std.bytes.of_str(r#"{"tabs":[]}"#)) else { assert false; return }
+    let .Ok(new) = try decode_private_index(std.bytes.of_str(r#"{"tabs":[],"privateAssets":true}"#)) else {
+        assert false
+        return
+    }
+    assert old.transfer == .Inline && private_tab_path("id", old.transfer) == "private-tabs/id"
+    assert new.transfer == .Separate && private_tab_path("id", new.transfer) == "private-tabs/id?assets=1"
+}

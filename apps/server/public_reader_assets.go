@@ -6,7 +6,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -64,15 +63,38 @@ func (s *server) publicAttachment(w http.ResponseWriter, r *http.Request, page p
 		}
 		content = bytes.NewReader(item.Bytes)
 	} else {
-		file, err := os.Open(filepath.Join(page.Dir, "assets", *p.Asset))
+		digest := *p.Asset
+		if !hash.MatchString(digest) || item.PrivateScope != "" && !hash.MatchString(item.PrivateScope) {
+			readerFault(w, r, errInvalid)
+			return
+		}
+		key, path := workspaceKey(filepath.Base(page.Dir), digest), filepath.Join(page.Dir, "assets", digest)
+		if item.PrivateScope != "" {
+			key, path = privateAssetPaths(page.Dir, item.PrivateScope, digest)
+		}
+		file, err := s.openCommitted(key, path, item.Size)
+		if handled, repairErr := s.repairPending(r.Context(), err); handled {
+			if repairErr != nil {
+				readerFault(w, r, repairErr)
+				return
+			}
+			file, err = openVerified(path, item.Size)
+		}
 		if err != nil {
 			readerFault(w, r, err)
 			return
 		}
 		defer file.Close()
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() || info.Size() != item.Size {
-			readerFault(w, r, errMissing)
+		// A slow repair may outlive the link, the password or this edition.
+		token := r.PathValue("token")
+		latest, err := s.publicPage(r.Context(), token, false)
+		if err != nil {
+			readerFault(w, r, err)
+			return
+		}
+		if latest.Version != page.Version || latest.Dir != page.Dir || !readerAuthorized(r, token, latest.Password) ||
+			latest.ExpiresAt != 0 && latest.ExpiresAt <= time.Now().Unix() {
+			readerFault(w, r, sql.ErrNoRows)
 			return
 		}
 		content = file

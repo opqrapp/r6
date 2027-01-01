@@ -109,7 +109,15 @@ func linkAsset(temp, path string, size int64) (int64, error) {
 		if !errors.Is(err, os.ErrExist) {
 			return 0, err
 		}
-		return 0, checkAssetFile(path, size)
+		existing, checkErr := openVerified(path, size)
+		if checkErr == nil {
+			return 0, existing.Close()
+		}
+		if !errors.Is(checkErr, errMissing) {
+			return 0, checkErr
+		}
+		// The caller has already verified the supplied bytes at this digest.
+		return 0, os.Rename(temp, path)
 	}
 	return size, nil
 }
@@ -120,6 +128,9 @@ func (s *server) storeAsset(w http.ResponseWriter, r *http.Request, ws catalog.W
 		return 0, err
 	}
 	defer os.Remove(temp)
+	if err := s.persistObject(r.Context(), workspaceKey(ws.SourceID, filepath.Base(path)), temp, size); err != nil {
+		return 0, err
+	}
 	s.workspaceWrites.RLock()
 	defer s.workspaceWrites.RUnlock()
 	if !s.recheck(w, r) {
@@ -146,14 +157,24 @@ func (s *server) storeAsset(w http.ResponseWriter, r *http.Request, ws catalog.W
 
 func (s *server) download(w http.ResponseWriter, r *http.Request) {
 	// A transfer may be rolling back an attachment whose event failed.
-	s.workspaceWrites.RLock()
-	_, path := s.assetPath(w, r)
-	if path == "" {
-		s.workspaceWrites.RUnlock()
+	var f *os.File
+	err := s.withRepairs(r.Context(), func() error {
+		s.workspaceWrites.RLock()
+		defer s.workspaceWrites.RUnlock()
+		if s.session(w, r) != current(r) {
+			return errResponded
+		}
+		_, path := s.assetPath(w, r)
+		if path == "" {
+			return errResponded
+		}
+		var err error
+		f, err = s.workspaceFile(r.Context(), path)
+		return err
+	})
+	if errors.Is(err, errResponded) {
 		return
 	}
-	f, err := os.Open(path)
-	s.workspaceWrites.RUnlock()
 	if errors.Is(err, os.ErrNotExist) {
 		fail(w, http.StatusNotFound, "missing-asset")
 		return

@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -33,7 +34,7 @@ type transferArchive struct {
 	} `json:"files"`
 }
 
-func (p *transferPlan) loadPrivate(ctx context.Context) error {
+func (p *transferPlan) loadPrivate(ctx context.Context, s *server) error {
 	if len(p.Request.Private) == 0 {
 		return nil
 	}
@@ -72,10 +73,17 @@ func (p *transferPlan) loadPrivate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if len(raw) > remaining {
+		dir := filepath.Join(s.root, p.Source.ID)
+		scope := privateScope(p.Source.ID, p.User, id)
+		files, err := privateFiles(raw)
+		if err != nil {
+			return err
+		}
+		size, err := privateArchiveSize(raw, files, originalBytes)
+		if err != nil || size > remaining {
 			return errTooLarge
 		}
-		remaining -= len(raw)
+		remaining -= size
 		web, err := publications.Current(ctx, tx, p.User, id, false)
 		if err != nil {
 			return err
@@ -83,12 +91,26 @@ func (p *transferPlan) loadPrivate(ctx context.Context) error {
 		if p.Request.Move && web.Token != "" && (web.ExpiresAt == 0 || web.ExpiresAt > time.Now().Unix()) {
 			return transferBlock("transfer-published")
 		}
+		// Keep separated originals out of Base64, even during a cross-space move.
+		compact, err := s.renderPrivate(ctx, dir, scope, raw, files, true)
+		if err != nil {
+			return err
+		}
 		var archive transferArchive
-		if err := json.Unmarshal(raw, &archive, json.RejectUnknownMembers(true)); err != nil || !archive.Saved || archive.Archived != "" {
+		if err := json.Unmarshal(compact, &archive, json.RejectUnknownMembers(true)); err != nil || len(archive.Files) != len(files) || !archive.Saved || archive.Archived != "" {
 			return errInvalid
 		}
 		if p.Request.Move && len(archive.Comments) > 0 {
 			return transferBlock("transfer-comments")
+		}
+		for i, f := range files {
+			if !f.external(raw) {
+				continue
+			}
+			archive.Files[i].Bytes, err = s.readPrivateFile(ctx, dir, scope, f.Asset)
+			if err != nil {
+				return err
+			}
 		}
 		doc, err := archive.read(p, id)
 		if err != nil {

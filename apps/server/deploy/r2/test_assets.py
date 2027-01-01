@@ -126,6 +126,40 @@ class Attachments(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.restore()
 
+    def test_private_scopes_stay_separate_across_incremental_backup_and_restore(self):
+        body = b"private"
+        name = digest(body)
+        scopes = [digest(b"user"), digest(b"other")]
+        for space in (FIRST, SECOND):
+            for scope in scopes:
+                folder = self.v2 / space / "private-assets" / scope
+                folder.mkdir(parents=True)
+                (folder / name).write_bytes(body)
+        (folder.parent / digest(b"link")).symlink_to(folder)
+        (folder / ".upload-test").write_bytes(b"temporary")
+        self.assertEqual(self.backup(), 4)
+        self.assertEqual(self.backup(), 0)
+        self.assertEqual(self.restore(), 4)
+        for space in (FIRST, SECOND):
+            self.assertFalse((self.target / space / "assets").exists())
+            for scope in scopes:
+                self.assertIn(f"{PREFIX}/private-assets/{space}/{scope}/{name}", self.s3.objects)
+                self.assertEqual((self.target / space / "private-assets" / scope / name).read_bytes(), body)
+
+    def test_private_restore_rejects_unscoped_keys_and_existing_symlinks(self):
+        name = digest(b"data")
+        root = f"{PREFIX}/private-assets/{FIRST}"
+        for suffix in (name, f"../{name}", f"{name}/{name}/extra"):
+            self.s3.objects = {f"{root}/{suffix}": b"data"}
+            with self.assertRaises(ValueError):
+                self.restore()
+        self.s3.objects = {f"{root}/{name}/{name}": b"data"}
+        (self.target / FIRST).mkdir()
+        (self.target / FIRST / "private-assets").symlink_to(self.root)
+        with self.assertRaises(FileExistsError):
+            self.restore()
+        self.assertFalse((self.root / name).exists())
+
     def test_ignore_temporary_legacy_unknown_and_links(self):
         original = self.add(FIRST, b"good")
         folder = original.parent

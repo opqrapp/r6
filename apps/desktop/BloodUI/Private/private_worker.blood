@@ -41,7 +41,7 @@ priv fn run_private(key: u64, task: PrivateTask, mut report: PrivateReport)
     check_worker(key, space.db, task.binding)?
     attach_personal(mut space, true, false)?
     let peer = private_peer(key, task.api, space)?
-    synchronize_private(peer, task, mut report)?
+    synchronize_private(mut peer, task, mut report)?
 }
 
 priv fn private_work(key: u64, payload: str) -> str needs { Workers, Disk, SQLite, RankEntropy, HTTP } {

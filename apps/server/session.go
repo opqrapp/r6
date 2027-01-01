@@ -69,6 +69,10 @@ func (s *server) probe(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
+	if r.Method == http.MethodGet && r.URL.RawQuery == "attachments=1" {
+		writeJSON(w, http.StatusOK, s.trafficReport())
+		return
+	}
 	wait, ok := number(r, "wait")
 	if r.Method != "GET" || !ok || wait > 20 {
 		fault(w, errInvalid)

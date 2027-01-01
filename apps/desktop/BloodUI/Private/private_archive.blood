@@ -32,7 +32,7 @@ priv fn private_bytes(data: str) -> Vec<u8> fails { Issue } {
     bytes
 }
 
-priv fn decode_private_content(data: [u8], revision: i64) -> PrivateContent fails { Issue } {
+priv fn decode_private_content(data: [u8], revision: i64, transfer: PrivateTransfer = .Inline) -> PrivateContent fails { Issue } {
     if data.len() > SYNC_MAX_BYTES { fail sync_too_large() }
     let .Ok(archive) = try std.json.decode_bytes<PrivateArchive>(data) else { fail sync_invalid() }
     if archive.rows.is_empty() || archive.rows.len() > SYNC_MAX_ROWS || archive.name.len() > 1024 ||
@@ -48,10 +48,15 @@ priv fn decode_private_content(data: [u8], revision: i64) -> PrivateContent fail
             if part.asset_id is .Some(id) { let _ = references.insert(id.clone()) }
         }
     }
+    let remaining = SYNC_MAX_BYTES - data.len()
     let hashes = Set.new<str>()
     for file in archive.files {
         if (try std.Uuid.parse(file.id)).is_err() || !references.remove(file.id) ||
            !hashes.insert(file.asset.hash.clone()) { fail sync_invalid() }
+        if transfer == .Separate && file.bytes.is_empty() && file.asset.size != 0 {
+            reserve_private_bytes(file.asset, mut remaining)?
+            continue
+        }
         let bytes = private_bytes(file.bytes)?
         verify_sync_asset(file.asset, bytes)?
     }

@@ -109,6 +109,7 @@ func (scope Scope) Read(ctx context.Context, db *sql.DB, id string) (Snapshot, e
 }
 
 type Mutation struct {
+	Original []byte `json:"-"` // A pre-migration receipt may still hold the inline archive.
 	ClientID string `json:"clientID"`
 	Base     *int64 `json:"base"`
 	Action   string `json:"action"`
@@ -210,7 +211,7 @@ func (scope Scope) change(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Muta
 	// A peer can seal and release the revision without owning its write receipt.
 	if m.Action == "write" && *m.Base == tab.Revision-1 && writer == m.ClientID {
 		var equal bool
-		if err := tx.QueryRowContext(ctx, "SELECT data=? FROM private_tabs WHERE "+key, m.Data,
+		if err := tx.QueryRowContext(ctx, "SELECT data=? OR data=coalesce(?,X'') FROM private_tabs WHERE "+key, m.Data, m.Original,
 			scope.Workspace, scope.Author, tab.ID).Scan(&equal); err != nil {
 			return 0, err
 		}

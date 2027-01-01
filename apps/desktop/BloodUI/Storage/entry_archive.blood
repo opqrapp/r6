@@ -79,7 +79,9 @@ priv fn archive_selection_write(store: Workspace, selection: ArchiveSelection)
         let name = db_one(db, "SELECT name FROM entries WHERE id=?", [.Some(root.id.clone())])?.string(0)?
         archive_private(db, root.id, name, root.parent, stamp)?
         if version.remote > 0 || version.sent.is_some() {
-            let _ = private_payload_locked(store, root.id, revision)?
+            let snapshot = private_snapshot_locked(store, root.id, revision)?
+            let _ = private_manifest(snapshot)?
+            for file in snapshot.files { let _ = private_original(store, file)? }
         }
         return
     }

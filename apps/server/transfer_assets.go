@@ -8,8 +8,10 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 type transferFile struct {
@@ -20,6 +22,21 @@ type transferFile struct {
 }
 
 type transferFiles []transferFile
+
+// Repair committed sources before consuming a one-time approval. A repair
+// restarts the request from the permission and snapshot checks.
+func (s *server) requireTransferSources(p *transferPlan) error {
+	dir := filepath.Join(s.root, p.Source.ID)
+	for _, item := range p.incoming.Assets {
+		if _, private := p.PrivateAssets[item.Hash]; private {
+			continue
+		}
+		if err := s.requireLocal(dir, item.Hash, *item.Size); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // Stage verified bytes outside the download route. An aborted plan must not
 // leave a readable object or remove an earlier upload at the destination.
@@ -60,6 +77,12 @@ func (s *server) stageTransfer(ctx context.Context, p *transferPlan, stage strin
 		}
 		files = append(files, f)
 		if err := p.stageFile(s.root, f.staged, item); err != nil {
+			_, private := p.PrivateAssets[item.Hash]
+			if !private && s.objects != nil && (errors.Is(err, errMissing) || errors.Is(err, errInvalid) || errors.Is(err, os.ErrNotExist)) {
+				if repair := s.requireLocal(filepath.Join(s.root, p.Source.ID), item.Hash, f.size); repair != nil {
+					return files, repair
+				}
+			}
 			return files, err
 		}
 	}
@@ -101,9 +124,12 @@ func (p *transferPlan) stageFile(root, path string, item asset) error {
 		defer file.Close()
 		reader = file
 	}
-	temp, _, err := stageAsset(path, reader)
+	temp, size, err := stageAsset(path, reader)
 	if err != nil {
 		return err
+	}
+	if size != *item.Size {
+		return errMissing
 	}
 	return os.Rename(temp, path)
 }
@@ -137,4 +163,37 @@ func (files transferFiles) finish(committed bool) {
 			f.release(0)
 		}
 	}
+}
+
+// Release the exclusive workspace gate during network I/O. Only private
+// staging files exist at this point. Repeat the preview and permission checks
+// before a destination can see the objects or a move can retire its source.
+func (s *server) persistTransfer(r *http.Request, p *transferPlan, files transferFiles) error {
+	ctx := r.Context()
+	done := s.transferUploads.progress(p.Destination.ID, files)
+	s.workspaceWrites.Unlock()
+	uploadErr := s.uploadTransfer(ctx, p.Destination.ID, files, done)
+	s.workspaceWrites.Lock()
+	if uploadErr != nil {
+		return uploadErr
+	}
+	user, err := s.catalog.Authenticate(ctx, bearer(r), time.Now())
+	if err != nil {
+		return err
+	}
+	if user != p.User {
+		return errReadOnly
+	}
+	fresh := &transferPlan{User: user, Request: p.Request, SourceDB: p.SourceDB, DestinationDB: p.DestinationDB,
+		Result: transferResult{Names: map[string]string{}, IDs: map[string]string{}}}
+	if err := s.transferAccess(r, fresh); err != nil {
+		return err
+	}
+	if err := s.checkTransfer(ctx, fresh); err != nil {
+		return err
+	}
+	if fresh.Result.Token != p.Result.Token || fresh.needsApproval != p.needsApproval {
+		return errConflict
+	}
+	return nil
 }

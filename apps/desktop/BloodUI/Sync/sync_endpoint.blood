@@ -83,21 +83,20 @@ priv fn verify_sync_asset(asset: SyncAsset, bytes: [u8]) fails { Issue } {
     if bytes.len() != asset.size.to_u64() || sha_hex(bytes) != asset.hash { fail sync_invalid() }
 }
 
-priv fn upload_sync_asset(api: AccountAPI, binding: SyncBinding, asset: SyncAsset, bytes: [u8])
-    needs { HTTP } fails { Issue } {
+priv fn upload_sync_asset(key: u64, db: u64, task: SyncTask, asset: SyncAsset, bytes: [u8])
+    needs { Workers, SQLite, HTTP } fails { Issue } {
     verify_sync_asset(asset, bytes)?
     let path = "assets/${asset.hash}"
-    let reply = http_send(sync_request(api, binding, "HEAD", path, 0)?, [])?
+    let reply = asset_request(key, db, task.api, task.binding, .Probe, path, 0, [])?
     if reply.status != 404 { check_sync_status(reply.status)?; return }
-    let request = sync_request(api, binding, "PUT", path, 4096)?
-    request.content_type = "application/octet-stream"
-    let _ = sync_send(request, bytes)?
+    let _ = asset_request(key, db, task.api, task.binding, .Upload, path, 4096, bytes)?
 }
 
-priv fn fetch_sync_asset(api: AccountAPI, binding: SyncBinding, asset: SyncAsset)
-    -> Vec<u8> needs { HTTP } fails { Issue } {
+priv fn fetch_sync_asset(key: u64, db: u64, task: SyncTask, asset: SyncAsset)
+    -> Vec<u8> needs { Workers, SQLite, HTTP } fails { Issue } {
     validate_sync_asset(asset)?
-    let bytes = sync_read(api, binding, "assets/${asset.hash}", std.num.max(4096u64, asset.size.to_u64()))?
-    verify_sync_asset(asset, bytes)?
-    bytes
+    let maximum = std.num.max(4096u64, asset.size.to_u64())
+    let reply = asset_request(key, db, task.api, task.binding, .Download, "assets/${asset.hash}", maximum, [])?
+    verify_sync_asset(asset, reply.body)?
+    move reply.body
 }

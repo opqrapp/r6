@@ -203,6 +203,9 @@ func (s *server) countBytes(ctx context.Context, org string) (int64, error) {
 		if err := countAssets(ctx, filepath.Join(dir, "assets"), &used); err != nil {
 			return 0, err
 		}
+		if err := countPersonalAssets(ctx, filepath.Join(dir, "private-assets"), &used); err != nil {
+			return 0, err
+		}
 	}
 	return used, nil
 }
@@ -232,6 +235,34 @@ func countAssets(ctx context.Context, dir string, used *int64) error {
 				return errStorage
 			}
 			*used += file.Size()
+		}
+	}
+}
+
+func countPersonalAssets(ctx context.Context, root string, used *int64) error {
+	dir, err := os.Open(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	for {
+		entries, err := dir.ReadDir(128)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, scope := range entries {
+			if !scope.IsDir() || !hash.MatchString(scope.Name()) {
+				return errStorage
+			}
+			if err := countAssets(ctx, filepath.Join(root, scope.Name()), used); err != nil {
+				return err
+			}
 		}
 	}
 }

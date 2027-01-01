@@ -54,18 +54,31 @@ extern bool dp_worktree_active(const uint8_t *, size_t, const uint8_t *, size_t)
 }
 @end
 
+static const NSTimeInterval resourceTimeout = 300;
+
+double dp_http_resource_deadline(void) {
+    return NSProcessInfo.processInfo.systemUptime + resourceTimeout;
+}
+
+double dp_http_remaining(double deadline) {
+    return deadline - NSProcessInfo.processInfo.systemUptime;
+}
+
 // Polls must not exhaust the connection pool used for saves or authentication.
 static NSURLSession *httpSession(BOOL poll) {
     static NSURLSession *normal, *waiting;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+#if defined(R6_BLOOD_TESTS) && defined(R6_BLOOD_UNIT)
+        config.protocolClasses = [@[NSClassFromString(@"DPAssetRetryFixture")] arrayByAddingObjectsFromArray:config.protocolClasses];
+#endif
         config.URLCache = nil;
         config.HTTPShouldSetCookies = NO;
         config.HTTPCookieStorage = nil;
         config.URLCredentialStorage = nil;
         config.HTTPMaximumConnectionsPerHost = 16;
-        config.timeoutIntervalForResource = 300;
+        config.timeoutIntervalForResource = resourceTimeout;
         normal = [NSURLSession sessionWithConfiguration:config];
         waiting = [NSURLSession sessionWithConfiguration:config];
     });
@@ -106,6 +119,7 @@ static NSMutableURLRequest *httpRequest(NSDictionary *fields, const uint8_t *bod
     NSString *view = fields[@"view"];
     if (view.length) [request setValue:view forHTTPHeaderField:@"X-R6-View"];
     if ([fields[@"roles"] boolValue]) [request setValue:@"1" forHTTPHeaderField:@"X-R6-Organization-Roles"];
+    if ([fields[@"private_assets"] boolValue]) [request setValue:@"1" forHTTPHeaderField:@"X-Private-Assets"];
     if (length || [request.HTTPMethod isEqualToString:@"PUT"]) {
         [request setValue:fields[@"content_type"] forHTTPHeaderField:@"Content-Type"];
         request.HTTPBody = [NSData dataWithBytes:body length:length];
@@ -132,8 +146,24 @@ uint64_t dp_http_send(const uint8_t *header, size_t size, const uint8_t *body, s
         NSURLSession *session = httpSession([spec[@"poll"] boolValue]);
         NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
         task.delegate = transfer;
+        // Attachment retries share one resource budget, including backoff.
+        dispatch_time_t end = DISPATCH_TIME_FOREVER;
+        double deadline = [spec[@"deadline"] doubleValue];
+        if (deadline > 0) {
+            double remaining = dp_http_remaining(deadline);
+            if (remaining <= 0) {
+                [task cancel];
+                info[0] = NSURLErrorTimedOut;
+                return 0;
+            }
+            end = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MIN(remaining, resourceTimeout) * NSEC_PER_SEC));
+        }
         [task resume];
-        dispatch_semaphore_wait(transfer.done, DISPATCH_TIME_FOREVER);
+        if (dispatch_semaphore_wait(transfer.done, end)) {
+            [task cancel];
+            info[0] = NSURLErrorTimedOut;
+            return 0;
+        }
         info[0] = transfer.status;
         if (transfer.status == NSURLErrorDataLengthExceedsMaximum) info[0] = 413;
         if (transfer.status <= 0) return 0;

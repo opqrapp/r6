@@ -20,7 +20,7 @@ func (s *server) registerPublicReader() {
 	s.readerSlots = make(chan struct{}, 4)
 	s.publicReader.HandleFunc("GET /p/{token}", s.readPublication)
 	s.publicReader.Handle("POST /p/{token}", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.readPublication)))
-	s.publicReader.HandleFunc("GET /p/{token}/assets/{source}/{row}/{part}", s.readPublication)
+	s.publicReader.HandleFunc("GET /p/{token}/assets/{source}/{row}/{part}", s.measureTraffic(publishedFile, s.readPublication))
 }
 
 func (s *server) readPublication(w http.ResponseWriter, r *http.Request) {
