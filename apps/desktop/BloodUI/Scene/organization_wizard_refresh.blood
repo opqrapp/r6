@@ -1,0 +1,58 @@
+namespace outline
+
+// A sibling window can replace the backend's directory session. Restore the
+// unsubmitted draft, read fresh handles, and never replay the write here.
+priv fn wizard_refresh(mut app: Editor) -> bool needs { Store } {
+    app.shell.orgTree.wizard.active = 0
+    app.shell.orgTree.wizard.batch = false
+    app.shell.orgTree.wizard.stopping = false
+    app.shell.orgTree.wizard.directory = .Reading
+    app.shell.orgTree.wizard.busy = true
+    app.shell.orgTree.wizard.error = ""
+    wizard_field(mut app, .Idle)
+    let ok = panel_action(mut app, .Idle, 0, "")
+    if !ok && app.shell.orgTree.wizard.directory == .Reading && !app.panel_pending {
+        app.shell.orgTree.wizard.busy = false
+        wizard_refreshed(mut app, [])
+    }
+    ok
+}
+
+priv fn wizard_refreshed(mut app: Editor, move rows: Vec<PanelRow>) {
+    let creating = app.shell.orgTree.wizard.step == .Members
+    if creating { wizard_field(mut app, .InviteEmail) }
+    app.shell.orgTree.wizard.directory = .Stale
+    app.shell.orgTree.wizard.error = "조직 목록을 읽지 못했습니다. 다시 시도하면 목록을 확인합니다."
+    let target = for row in rows {
+        if row.op == .NewOrganization && row.organization is .Some(node) && node.kind == .Create {
+            break arg_value(row.a)
+        }
+    } else { 0u64 }
+    if target == 0 { return }
+    app.shell.rows = move rows
+    cache_tools(mut app.shell)
+    install_directory(mut app)
+    app.shell.orgTree.wizard.directory = .Ready
+    if creating {
+        app.shell.orgTree.wizard.target = target
+        let error = wizard_name_error(app.shell)
+        if !error.is_empty() {
+            app.shell.orgTree.wizard.step = .Name
+            app.shell.orgTree.wizard.error = move error
+            wizard_field(mut app, .NewOrganization)
+            return
+        }
+        app.shell.orgTree.wizard.error = "목록을 갱신했습니다. 내용을 확인하고 다시 만들어 주세요."
+        return
+    }
+    for row in app.shell.organizations {
+        if row.organization is .Some(node) && node.kind == .Root && node.role == .Admin &&
+           node.id == app.shell.orgTree.wizard.organization {
+            app.shell.orgTree.wizard.name = node.name.clone()
+            app.shell.orgTree.wizard.error = "조직을 확인했습니다. 남은 주소를 다시 선택해 주세요."
+            return
+        }
+    }
+    app.shell.orgTree.wizard.lost = true
+    app.shell.orgTree.wizard.error = "이 조직을 관리할 수 없어 초대를 중단했습니다."
+}
