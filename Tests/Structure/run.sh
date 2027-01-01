@@ -22,6 +22,20 @@ if find apps/desktop packages Tests script -type f -iname '*.swift' ! -path '*/.
 fi
 echo 'Blood 데스크톱 빌드 목록 검사 통과'
 
+# Only the canonical name of a tagged row should reach the app.
+terms="$ui/Inspection/terms.awk"
+row='| **이름 / 별칭** <!-- ui:Example --> | 위치 | 설명 |'
+printf '%s\n' "$row" '| **동작** | 위치 | 설명 |' | awk -f "$terms" > "$fixture/terms"
+grep -Fq '.Example => "이름"' "$fixture/terms"
+for bad in "$row" "${row/Example/Other}" "${row/이름/중복}" \
+    '| **별도** <!-- ui:not-valid --> | | |' '| **$code** <!-- ui:Unsafe --> | | |'; do
+  if printf '%s\n' "$row" "$bad" | awk -f "$terms" > /dev/null 2>&1; then
+    echo "잘못된 UI 용어 행을 허용했습니다. $bad" >&2
+    exit 1
+  fi
+done
+echo 'UI 용어 사전 표시명과 중복 검사 통과'
+
 # Isolate the baseline and feature history from the developer's repository.
 cd "$fixture"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR

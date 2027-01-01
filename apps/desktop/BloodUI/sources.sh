@@ -3,7 +3,7 @@
 desktop_sources() {
     local src=$1
     sources=(packages/outline/*.blood
-             "$src"/{Core,Scene,Shell,Editor,Components,Services,Storage,Backend,Sync,Private,Account,Search,Transfer}/*.blood
+             "$src"/{Core,Scene,Shell,Editor,Inspection,Components,Services,Storage,Backend,Sync,Private,Account,Search,Transfer}/*.blood
              "$src"/Tests/fixtures.blood)
 }
 
@@ -40,6 +40,7 @@ stage_desktop_workspace() {
     mkdir "$stage/outline"
     cp "${sources[@]}" "$@" "$stage/outline/"
     stage_command_codes "$src" "$stage/outline"
+    awk -f "$src/Inspection/terms.awk" "$src/../../../docs/ui-glossary.md" > "$stage/outline/ui_terms.generated.blood"
     stage_desktop_manifest "$src/Core/package.blood" "$stage/outline"
     source "$src/renderer.sh"
     stage_ui_packages "$stage"
