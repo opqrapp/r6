@@ -75,13 +75,14 @@ func (s *Store) DocumentViewers(ctx context.Context, ws Workspace, document, use
 	if ws.Role != "owner" && ws.Role != "editor" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, collaboratorRoster+`
+	rows, err := s.db.QueryContext(ctx, visibleRoster+`
         SELECT u.id,`+publicEmail+`,v.opened_at
         FROM document_views v JOIN users u ON u.id=v.user_id JOIN roster r ON r.user_id=v.user_id
-        WHERE v.workspace_id=?1 AND v.document=?2 AND v.user_id<>?3 AND v.opened_at>`+viewCutoff+`
+        WHERE v.workspace_id=?1 AND v.document=?2 AND v.user_id<>?3
+          AND v.opened_at>`+viewCutoff+`
           AND v.seq>(SELECT coalesce(s.after_seq,0) FROM roster me LEFT JOIN view_starts s
               ON s.scope=me.scope AND s.user_id=me.user_id WHERE me.user_id=?3 AND me.role IN ('owner','editor'))
-        ORDER BY v.opened_at DESC,v.user_id LIMIT 128`, ws.SourceID, document, user)
+        ORDER BY v.opened_at DESC,v.user_id LIMIT 128`, ws.SourceID, document, user, user)
 	if err != nil {
 		return nil, err
 	}

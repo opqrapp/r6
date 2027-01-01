@@ -20,25 +20,22 @@ func starterAccount(t *testing.T) (*Store, string) {
 	return s, user
 }
 
-func TestStarterCompanyAtomicRegistration(t *testing.T) {
+func TestPersonalDefaultDoesNotCreateCompany(t *testing.T) {
 	s, user := starterAccount(t)
 	ctx := t.Context()
-	if _, err := s.db.Exec(`CREATE TRIGGER fail_company BEFORE INSERT ON workspaces
-		WHEN NEW.name='회사 작업공간' BEGIN SELECT RAISE(ABORT,'blocked'); END`); err != nil {
+	id, _, err := s.PersonalWorkspace(ctx, user, true, nil)
+	if err != nil {
 		t.Fatal(err)
-	}
-	if _, _, err := s.PersonalWorkspace(ctx, user, true, nil); err == nil {
-		t.Fatal("unexpected partial registration")
 	}
 	profile, err := s.Profile(ctx, user)
 	if err != nil || len(profile.Organizations) != 1 {
-		t.Fatal("company escaped rollback", profile, err)
+		t.Fatal(profile, err)
 	}
-	if _, err := s.db.Exec("DROP TRIGGER fail_company"); err != nil {
+	org, err := s.CreateOrganization(ctx, user, "내 회사")
+	if err != nil {
 		t.Fatal(err)
 	}
-	id, _, err := s.PersonalWorkspace(ctx, user, true, nil)
-	if err != nil {
+	if _, err := s.Register(ctx, user, Registration{OrganizationID: org.ID, Name: "회사 작업공간", RequestID: starterPrefix + id}); err != nil {
 		t.Fatal(err)
 	}
 	company, err := s.StarterCompany(ctx, user, id)
@@ -108,17 +105,17 @@ func TestStarterCompanyDoesNotAdoptExistingOrganization(t *testing.T) {
 	}
 }
 
-func TestCompleteLocalStarter(t *testing.T) {
+func TestNoCompanyRepairOnExistingAccounts(t *testing.T) {
 	for _, tc := range []struct {
 		name, original, request string
-		local, recover          bool
+		local                   bool
 	}{
-		{"intermediate", "개인 작업공간", defaultRequest, true, true},
-		{"sync", "개인 작업공간", defaultRequest, false, false},
-		{"legacy", "내 작업 공간", defaultRequest, true, false},
-		{"ordinary", "개인 작업공간", "ordinary", true, false},
-		{"other space", "개인 작업공간", defaultRequest, true, false},
-		{"other membership", "개인 작업공간", defaultRequest, true, false},
+		{"intermediate", "개인 작업공간", defaultRequest, true},
+		{"sync", "개인 작업공간", defaultRequest, false},
+		{"legacy", "내 작업 공간", defaultRequest, true},
+		{"ordinary", "개인 작업공간", "ordinary", true},
+		{"other space", "개인 작업공간", defaultRequest, true},
+		{"other membership", "개인 작업공간", defaultRequest, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -147,7 +144,7 @@ func TestCompleteLocalStarter(t *testing.T) {
 					t.Fatal(id, err)
 				}
 				company, err := s.StarterCompany(ctx, user, id)
-				if err != nil || (company != "") != tc.recover || (attempt > 0 && company != first) {
+				if err != nil || company != "" || (attempt > 0 && company != first) {
 					t.Fatal(company, err)
 				}
 				first = company
