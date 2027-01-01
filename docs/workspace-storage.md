@@ -132,7 +132,7 @@ Google 로그인 후 [개인 조직의 기본 워크스페이스](../apps/deskto
 
 [개인 탭 저장소](../apps/desktop/BloodUI/Storage/personal.blood)는 로컬 워크스페이스 ID와 서버·사용자·원격 공간 ID를 조합해 구분한다. 워크스페이스 패키지 옆의 숨김 폴더에 별도 SQLite 파일과 첨부를 둔다. 이 저장소에는 일반 동기화를 연결할 수 없다. 워크스페이스 패키지를 복사하거나 내보내도 개인 탭이 따라가지 않는다. [검색](../apps/desktop/BloodUI/Search/search_private.blood)은 작성자의 사본과 편집 중인 행을 함께 읽는다.
 
-- 서버에 연결한 경우 작성자와 워크스페이스별로 [별도 경로](../apps/server/private_tabs.go)에서 최신 판을 교환한다. 일반 변경 이력, 협업 상태와 검색 색인에는 등록하지 않는다. [R2 저장을 켠 서버](r2-attachments.md)에는 개인 탭의 첨부 원본을 먼저 한 번만 보내고 스냅샷에는 참조만 넣는다. 한 사람당 공간별 256개까지 열 수 있고 서버에 보내는 한 문서의 본문과 인코딩한 첨부는 합쳐서 64 MiB까지다. 한도를 넘으면 입력 내용은 이 Mac에 남는다.
+- 서버에 연결한 경우 작성자와 워크스페이스별로 [별도 경로](../apps/server/private_tabs.go)에서 최신 판을 교환한다. 일반 변경 이력, 협업 상태와 검색 색인에는 등록하지 않는다. [R2 저장을 켠 서버](r2-attachments.md)에는 개인 탭의 첨부 원본을 먼저 한 번만 보내고 스냅샷에는 참조만 넣는다. 한 사람당 공간별 256개까지 열 수 있고 개인 문서 한 건의 본문과 첨부 원본은 합쳐서 64 MiB까지다. 분리 전송을 지원하지 않는 앱이나 서버에서는 인라인으로 인코딩한 첨부 크기를 적용한다. 한도를 넘으면 입력 내용은 이 Mac에 남는다.
 - [새 탭 메뉴](../apps/desktop/BloodUI/Shell/pane_menu.blood)는 현재 공간의 문서를 보여 준다. 문서를 만들 수 있는 컬렉션이 있으면 **새 문서…**도 표시한다. 탭 메뉴를 여는 동작만으로 문서나 초안 폴더를 만들지 않는다.
 - [개인 문서](../apps/desktop/BloodUI/Storage/personal.blood)는 `saved_private_documents`에 저장 상태를, `draft_locations`에 위치를 기록한다. 탐색기에는 일반 목록과 합쳐 표시한다. 이전 앱에서 남긴 임시 문서는 해당 저장소를 열 때 저장된 개인 문서로 보존한다. 탭을 닫아도 문서가 남는다.
 - [개인 문서 동기화](../apps/desktop/BloodUI/Private/private_reconcile.blood)는 댓글과 첨부도 작성자 범위에서 처리한다. [이전 초안 폴더](../apps/desktop/BloodUI/Storage/draft_folder.blood)의 위치 정보를 읽되 새 공간에는 그 폴더를 미리 만들지 않는다.
