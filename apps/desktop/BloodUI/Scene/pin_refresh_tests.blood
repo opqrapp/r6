@@ -1,0 +1,349 @@
+namespace outline
+
+priv fn pin_save_fixture() -> Editor needs { GlyphMeasure } {
+    let app = empty_editor()
+    app.ready = true
+    app.writable = true
+    app.shell = new_shell(Catalog { workspace: "자료", selected: 2, entries: [
+        Entry { id: 2, parent: 0, kind: 1, name: "일정" }
+    ] })
+    app.docs.push(Buffer { id: 2, input: ready_input("제목") })
+    app.docs[1].input.version = 1
+    app.shell.pins = [PanelRow { title: "바다 231 🌕", op: .OpenBranchPin, a: .Value(2), b: .Value(42), branch: 3 }]
+    app
+}
+
+test "pin refresh follows deletion and undo only after the corresponding commits" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pin_save_fixture()
+        focus_tool(mut app.shell, 2)
+        expect_store(.SaveDocument, 2, .Value(0), document_data(app.docs[1].input))
+        expect_store(.ListPins, 2, .None, "")
+        reply_store(r#"[{"title":"대상 없음","op":601,"b":42}]"#)
+        assert save_all(mut app) && !dirty(app)
+        assert app.shell.pins[0].title == "대상 없음" && app.shell.pins[0].a == .None
+        let .Some(restored) = document_input(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"제목"},{"id":2,"parent":1,"text":"중간"},{"id":3,"parent":2,"text":"바다 231 🌕"}]}"#)
+            else { assert false; return }
+        app.docs[1].input = move restored
+        app.docs[1].input.version = 2
+        expect_store(.QueueDocument, 2, .Value(0), document_data(app.docs[1].input))
+        assert save_documents(mut app, true) && dirty(app)
+        expect_store(.CollectSave, 2, .None, "")
+        reply_store("pending")
+        assert finish_write(mut app, false) && app.shell.pins[0].a == .None
+        expect_store(.CollectSave, 2, .None, "")
+        expect_store(.ListPins, 2, .None, "")
+        reply_store(r#"[{"title":"바다 231 🌕","op":601,"a":2,"b":42,"branch":3}]"#)
+        assert finish_write(mut app, false) && !dirty(app)
+        let pin = app.shell.pins[0]
+        assert pin.title == "바다 231 🌕" && pin.a == .Value(2) && pin.b == .Value(42) && pin.branch == 3
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "pin refresh keeps the save receipt and existing message on a failed lookup" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pin_save_fixture()
+        app.shell.message = "앞선 오류"
+        app.shell.pins[0].branch = 1
+        note_text_save(mut app.docs[1].input, 0)
+        expect_store(.QueueRow, 2, .Value(1), std.json.encode(TextSave { index: 0, text: "제목" }))
+        assert save_documents(mut app, true)
+        expect_store(.CollectSave, 2, .WaitForSave, "")
+        expect_store(.ListPins, 2, .None, "")
+        reply_store("목록 조회 실패", true)
+        assert finish_write(mut app, true) && !dirty(app) && !app.docs[1].save_failed
+        assert app.shell.message == "앞선 오류" && app.shell.pins[0].title == "바다 231 🌕"
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "pin refresh updates the saved row and renamed path but skips other documents" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pin_save_fixture()
+        let .Some(input) = document_input(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"제목"},{"id":2,"parent":1,"text":"중간"},{"id":3,"parent":2,"text":"바다"}]}"#)
+            else { assert false; return }
+        app.docs[1].input = move input
+        app.docs[1].input.version = 1
+        app.docs[1].saved = 1
+        app.shell.catalog.entries.push(Entry { id: 4, parent: 0, kind: 1, name: "별도" })
+        app.docs.push(Buffer { id: 4, input: ready_input("본문") })
+        app.docs[2].input.version = 1
+        note_text_save(mut app.docs[2].input, 0)
+        expect_store(.SaveRow, 4, .Value(1), std.json.encode(TextSave { index: 0, text: "본문" }))
+        assert save_all(mut app) && StoreScript.finish() == 0
+        app.docs[1].input.version = 2
+        note_text_save(mut app.docs[1].input, 2)
+        expect_store(.SaveRow, 2, .Value(3), std.json.encode(TextSave { index: 2, text: "바다" }))
+        expect_store(.ListPins, 2, .None, "")
+        reply_store(r#"[{"title":"바다","op":601,"a":2,"b":42,"branch":3,"detail":"일정"}]"#)
+        assert save_all(mut app) && app.shell.pins[0].title == "바다"
+        expect_store(.RenameEntry, 2, .None, "여행")
+        reply_store(r#"{"workspace":"자료","selected":2,"entries":[{"id":2,"parent":0,"kind":1,"name":"여행"}]}"#)
+        expect_store(.ListPins, 2, .None, "")
+        reply_store(r#"[{"title":"바다","op":601,"a":2,"b":42,"branch":3,"detail":"여행"}]"#)
+        assert catalog_change(mut app, .RenameEntry, 2, 0, "여행")
+        assert app.shell.pins[0].detail == "여행" && StoreScript.finish() == 0
+    }
+}
+
+test "pin refresh follows a dragged document and a cut parent once per move" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pin_save_fixture()
+        app.docs[1].saved = 1
+        app.shell.catalog.entries.push(Entry { id: 4, parent: 0, kind: 2, name: "여행" })
+        expect_store(.MoveFiles, 4, .None, "[2]")
+        reply_store("[2]")
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"자료","selected":2,"entries":[{"id":2,"parent":4,"kind":1,"name":"일정"},{"id":4,"parent":0,"kind":2,"name":"여행"}]}"#)
+        expect_store(.ListPins, 2, .None, "")
+        reply_store(r#"[{"title":"바다","op":601,"a":2,"b":42,"branch":3,"detail":"여행  ›  일정"}]"#)
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert move_explorer_item(mut app, 2, 4)
+        assert app.shell.pins[0].detail == "여행  ›  일정"
+        expect_store(.PasteFiles, 5, .None, "잘라내기")
+        reply_store("[4,6]")
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"자료","selected":2,"entries":[{"id":2,"parent":4,"kind":1,"name":"일정"},{"id":4,"parent":5,"kind":2,"name":"여행"},{"id":5,"parent":0,"kind":2,"name":"새"},{"id":6,"parent":5,"kind":1,"name":"글"}]}"#)
+        expect_store(.ListPins, 2, .None, "")
+        reply_store(r#"[{"title":"바다","op":601,"a":2,"b":42,"branch":3,"detail":"새  ›  여행  ›  일정"}]"#)
+        expect_store(.LoadPreferences, 0, .None, "")
+        assert paste_files(mut app, .PasteFiles, 5, "잘라내기")
+        assert app.shell.pins[0].detail == "새  ›  여행  ›  일정"
+        assert app.shell.files.items == [4, 6] && StoreScript.finish() == 0
+    }
+}
+
+test "pin refresh waits for the saving workspace when another window collects the receipt" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = logout_fixture()
+        let window = app.windows[0].id
+        let .Some(i) = buffer_index(app, 21) else { assert false; return }
+        assert show_window(mut app, window)
+        app.writable = true
+        app.shell.pins = [PanelRow { title: "이전", op: .OpenBranchPin, a: .Value(21), b: .Value(42), branch: 1 }]
+        app.docs[i].input.version = 1
+        note_text_save(mut app.docs[i].input, 0)
+        expect_store(.QueueRow, 21, .Value(1), std.json.encode(TextSave { index: 0, text: "회의록" }))
+        assert save_documents(mut app, true) && app.writing.is_some()
+        expect_store(.BindWindow, 8, .Value(11), "2")
+        reply_store("1")
+        assert enter_window(mut app, 0)
+        expect_store(.CollectSave, 21, .None, "")
+        assert finish_write(mut app, false) && !pending(app.docs[i])
+        assert app.shell.pins.is_empty() && app.shell.favorites == [3]
+        expect_store(.BindWindow, 9, .Value(13), "21")
+        reply_store("1")
+        expect_store(.ListPins, 21, .None, "")
+        reply_store(r#"[{"title":"회의록","op":601,"a":21,"b":42,"branch":1}]"#)
+        assert enter_window(mut app, window)
+        assert app.shell.pins[0].title == "회의록" && StoreScript.finish() == 0
+    }
+}
+
+test "pin refresh resolves the menu on reopen and retries a failed lookup at save" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for background in [false, true] {
+            let app = pin_save_fixture()
+            let _ = app.docs.try_pop()
+            // Row 3 survives a deletion above it. Reopening assigns 2 to the
+            // same UUID and reuses 3 for a different row.
+            expect_store(.OpenDocument, 2, .AllowSection, "")
+            reply_store(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"제목"},{"id":2,"parent":0,"text":"바다"},{"id":3,"parent":0,"text":"다른 행"}]}"#)
+            expect_store(.AttachmentLabels, 2, .None, "")
+            app.shell.pins[0].title = "바다"
+            app.shell.message = "앞선 오류"
+            expect_store(.ListPins, 2, .None, "")
+            if background { reply_store("목록 조회 실패", true) }
+            else { reply_store(r#"[{"title":"바다","op":601,"a":2,"b":42,"branch":2}]"#) }
+            assert load_buffer(mut app, 2, false) && app.shell.message == "앞선 오류"
+            jump_to_row(mut app.docs[1].input, 2)
+            if !background {
+                assert main_menu_state(app) & 64 != 0
+                jump_to_row(mut app.docs[1].input, 3)
+                assert main_menu_state(app) & 64 == 0
+                jump_to_row(mut app.docs[1].input, 2)
+            }
+            assert insert_input(mut app.docs[1].input, "푸른 ", caret_at(u64.MAX))
+            let body = std.json.encode(TextSave { index: 1, text: "푸른 바다" })
+            expect_store(if background { .QueueRow } else { .SaveRow }, 2, .Value(2), body)
+            if background { expect_store(.CollectSave, 2, .None, "") }
+            expect_store(.ListPins, 2, .None, "")
+            reply_store(r#"[{"title":"푸른 바다","op":601,"a":2,"b":42,"branch":2}]"#)
+            assert save_documents(mut app, background)
+            if background { assert finish_write(mut app, false) }
+            assert app.shell.pins[0].title == "푸른 바다" && app.shell.pins[0].b == .Value(42)
+            assert app.shell.pins[0].branch == 2 && main_menu_state(app) & 64 != 0
+            jump_to_row(mut app.docs[1].input, 3)
+            assert main_menu_state(app) & 64 == 0 && StoreScript.finish() == 0
+        }
+    }
+}
+
+test "pin refresh skips buffer installs without a branch in the bound workspace" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pin_save_fixture()
+        app.shell.catalog.entries.push(Entry { id: 4, parent: 0, kind: 1, name: "별도" })
+        app.shell.catalog.entries[0].parent = u64.MAX
+        expect_store(.AttachmentLabels, 2, .None, "")
+        expect_store(.AttachmentLabels, 4, .None, "")
+        assert install_buffer(mut app, 2, .Some(1), document_data(ready_input("다른 공간")))
+        app.shell.pins = [PanelRow { title: "별도", op: .OpenPin, a: .Value(4), b: .Value(4) }]
+        assert install_buffer(mut app, 4, .None, document_data(ready_input("별도")))
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "pin refresh follows the UUID when reloading or choosing another section" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for reload in [true, false] {
+            let app = pin_save_fixture()
+            app.docs[1].saved = 1
+            app.docs[1].section = !reload
+            if reload { expect_store(.ReloadDocument, 2, .AllowSection, "") }
+            else { expect_store(.NextSection, 2, .None, "") }
+            reply_store(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"제목"},{"id":2,"parent":0,"text":"바다"},{"id":3,"parent":0,"text":"다른 행"}]}"#)
+            expect_store(.AttachmentLabels, 2, .None, "")
+            expect_store(.ListPins, 2, .None, "")
+            if reload {
+                reply_store(r#"[{"title":"바다","op":601,"a":2,"b":42,"branch":2}]"#)
+                assert recover_document(mut app, 2)
+            } else {
+                reply_store(r#"[{"title":"바다","op":601,"a":2,"b":42,"branch":0}]"#)
+                assert navigate_section(mut app, .NextSection, 2)
+            }
+            jump_to_row(mut app.docs[1].input, 2)
+            assert (main_menu_state(app) & 64 != 0) == reload
+            jump_to_row(mut app.docs[1].input, 3)
+            assert main_menu_state(app) & 64 == 0 && StoreScript.finish() == 0
+        }
+    }
+}
+
+test "pin refresh waits for the owner when another window reloads its buffer" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let cases: Vec<Vec<PanelRow>> = [
+            [PanelRow { title: "바다", op: .OpenBranchPin, a: .Value(21), b: .Value(42), branch: 3 }],
+            [PanelRow { title: "대상 없음", op: .OpenBranchPin, b: .Value(42) }],
+            [PanelRow { title: "옮기기 전", op: .OpenBranchPin, a: .Value(22), b: .Value(42), branch: 1 }],
+            []
+        ]
+        for pins in cases {
+            let pinned = !pins.is_empty()
+            let app = logout_fixture()
+            let window = app.windows[0].id
+            let .Some(i) = buffer_index(app, 21) else { assert false; return }
+            let .Some(k) = scope_index(app, 9, 13) else { assert false; return }
+            app.shell.pins = [PanelRow { title: "현재", op: .OpenBranchPin, a: .Value(2), b: .Value(43), branch: 3 }]
+            app.shell.catalog.entries.push(Entry { id: 21, parent: u64.MAX, kind: 1, name: "회의록" })
+            app.shell.pins.push(PanelRow { title: "대상 없음", op: .OpenBranchPin, b: .Value(44) })
+            app.scopes[k].pins = pins.clone()
+            expect_store(.ReloadDocument, 21, .AllowSection, "")
+            reply_store(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"제목"},{"id":2,"parent":0,"text":"바다"},{"id":3,"parent":0,"text":"다른 행"}]}"#)
+            expect_store(.AttachmentLabels, 21, .None, "")
+            assert load_buffer(mut app, 21, true)
+            assert app.shell.pins[0].title == "현재" && app.shell.favorites == [3] && StoreScript.finish() == 0
+            expect_store(.BindWindow, 9, .Value(13), "21")
+            reply_store("1")
+            if pinned {
+                expect_store(.ListPins, 21, .None, "")
+                reply_store(r#"[{"title":"바다","op":601,"a":21,"b":42,"branch":2}]"#)
+            }
+            assert enter_window(mut app, window)
+            jump_to_row(mut app.docs[i].input, 2)
+            assert (main_menu_state(app) & 64 != 0) == pinned
+            jump_to_row(mut app.docs[i].input, 3)
+            assert main_menu_state(app) & 64 == 0 && StoreScript.finish() == 0
+        }
+    }
+}
+
+test "pin refresh recovers a missing branch restored by a synced reload" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pin_save_fixture()
+        app.docs[1].saved = app.docs[1].input.version
+        app.shell.pins = [PanelRow { title: "대상 없음", op: .OpenBranchPin, b: .Value(42) }]
+        expect_store(.ReloadDocument, 2, .AllowSection, "")
+        reply_store(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"바다"}]}"#)
+        expect_store(.AttachmentLabels, 2, .None, "")
+        expect_store(.ListPins, 2, .None, "")
+        reply_store(r#"[{"title":"바다","op":601,"a":2,"b":42,"branch":1}]"#)
+        assert load_buffer(mut app, 2, true)
+        assert app.shell.pins[0].title == "바다" && main_menu_state(app) & 64 != 0
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "pin refresh follows a synced branch from a closed document into a reopened one" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pin_save_fixture()
+        app.shell.catalog.entries.push(Entry { id: 4, parent: 0, kind: 1, name: "이전" })
+        app.shell.pins[0].a = .Value(4)
+        let _ = app.docs.try_pop()
+        expect_store(.OpenDocument, 2, .AllowSection, "")
+        reply_store(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"바다"}]}"#)
+        expect_store(.AttachmentLabels, 2, .None, "")
+        expect_store(.ListPins, 2, .None, "")
+        reply_store(r#"[{"title":"바다","op":601,"a":2,"b":42,"branch":1}]"#)
+        assert load_buffer(mut app, 2, false)
+        assert app.shell.pins[0].a == .Value(2) && main_menu_state(app) & 64 != 0
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "pin refresh updates only a reloaded document pin after a synced title change" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = pin_save_fixture()
+        app.docs[1].saved = app.docs[1].input.version
+        app.shell.pins = [PanelRow { title: "기존", op: .OpenPin, a: .Value(2), b: .Value(2) }]
+        app.shell.catalog.entries.push(Entry { id: 4, parent: 0, kind: 1, name: "별도" })
+        app.docs.push(Buffer { id: 4, input: ready_input("본문") })
+        for id in [4u64, 2u64] {
+            expect_store(.ReloadDocument, id, .AllowSection, "")
+            reply_store(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"새 제목"}]}"#)
+            expect_store(.AttachmentLabels, id, .None, "")
+            if id == 2 {
+                expect_store(.ListPins, 2, .None, "")
+                reply_store(r#"[{"title":"새 제목","op":607,"a":2,"b":2}]"#)
+            }
+            assert load_buffer(mut app, id, true)
+        }
+        assert app.shell.pins[0].title == "새 제목" && app.shell.favorites == [2]
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "pin refresh defers a reloaded document title until its own workspace is bound" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = logout_fixture()
+        let window = app.windows[0].id
+        let .Some(k) = scope_index(app, 9, 13) else { assert false; return }
+        app.scopes[k].pins = [PanelRow { title: "기존", op: .OpenPin, a: .Value(21), b: .Value(21) }]
+        app.scopes[k].favorites = [21]
+        expect_store(.ReloadDocument, 21, .AllowSection, "")
+        reply_store(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"새 제목"}]}"#)
+        expect_store(.AttachmentLabels, 21, .None, "")
+        assert load_buffer(mut app, 21, true)
+        assert app.shell.pins.is_empty() && app.shell.favorites == [3] && StoreScript.finish() == 0
+        expect_store(.BindWindow, 9, .Value(13), "21")
+        reply_store("1")
+        expect_store(.ListPins, 21, .None, "")
+        reply_store(r#"[{"title":"새 제목","op":607,"a":21,"b":21}]"#)
+        assert enter_window(mut app, window)
+        assert app.shell.pins[0].title == "새 제목" && app.shell.favorites == [21]
+        assert StoreScript.finish() == 0
+    }
+}
