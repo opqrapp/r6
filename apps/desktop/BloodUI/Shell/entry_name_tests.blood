@@ -10,7 +10,7 @@ test "name commands use the selection or an explicit root without changing the c
     let f = shell_frame(s, 1120.0, 744.0)
     let .Some(box) = f.field else { assert false; return }
     let parent = row_hit(f, 1)
-    assert box.h == 24.0 && box.w == parent.w - 118.0 && box.x == parent.x + 67.0
+    assert box.h == 24.0 && box.x == parent.x + 79.0 && box.x + box.w == parent.x + parent.w - 51.0
     assert shell_hit(f, box.x + box.w + 12.0, box.y + 8.0).is_none()
     let .Some(cancel) = shell_hit(f, box.x + box.w + 34.0, box.y + 8.0) else { assert false; return }
     assert cancel.op == .Dismiss

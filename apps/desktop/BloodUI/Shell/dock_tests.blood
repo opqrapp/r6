@@ -258,7 +258,7 @@ test "all tools use the same full-height right panel and respect a shared prompt
         assert panel.y == 0.0 && panel.h == 715.0
         let .Some(close) = shell_hit(frame, panel.x + panel.w - 18.0, panel.y + 16.0) else { assert false; return }
         assert close.op == .Sidebar && close.a == tool_arg(mode) && close.b == .HideTool
-        assert close.rect.x + close.rect.w == panel.x + panel.w - (if ui3_navigation(frame.style, mode) { 8.0 } else { 6.0 })
+        assert close.rect.x + close.rect.w == panel.x + panel.w - PANEL_INSET
         assert close.rect.y + close.rect.h * 0.5 == TITLE_BAR_HEIGHT * 0.5
         assert close.rect.h == 24.0 && close.rect.w == 24.0
         let background = for d in frame.draws {

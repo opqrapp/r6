@@ -171,7 +171,8 @@ static void shortcutDockChecks(uint64_t app) {
     clickControl(app,icon);
     assert([findPart(app,HGDockTool,HGToolShortcuts)[@"selected"] boolValue] && findPart(app,HGFilterShortcuts,0));
     NSDictionary *search = findPart(app,HGFilterShortcuts,0);
-    double border = [search[@"x"] doubleValue] - 10;
+    const double inset = 8;
+    double border = [search[@"x"] doubleValue] - inset;
     clickControl(app,search);
     // One point inside the document still belongs to the panel's resize grip.
     dragDock(app,border - 1,200,border - 32,200);
@@ -202,11 +203,12 @@ static void shortcutDockChecks(uint64_t app) {
     // Resize both separators.
     NSDictionary *field = findPart(app,HGFilterShortcuts,0);
     assert(field && [field[@"x"] doubleValue] < 50 && findPart(app,HGSidebar,HGToolSpaces));
-    double top = [field[@"y"] doubleValue] - 45;
+    NSDictionary *close = findPart(app,HGSidebar,HGToolShortcuts);
+    assert(close && [field[@"x"] doubleValue] == inset);
+    double top = [close[@"y"] doubleValue] - inset;
     dragDock(app,30,top - 4,30,top - 45);
     assert([findPart(app,HGFilterShortcuts,0)[@"y"] doubleValue] < top + 20);
-    NSDictionary *close = findPart(app,HGSidebar,HGToolShortcuts);
-    double edge = [close[@"x"] doubleValue] + [close[@"w"] doubleValue] + 6;
+    double edge = [close[@"x"] doubleValue] + [close[@"w"] doubleValue] + inset;
     dragDock(app,edge - 2,top + 40,edge + 32,top + 40);
     assert([findPart(app,HGFilterShortcuts,0)[@"w"] doubleValue] > [field[@"w"] doubleValue]);
     dragDock(app,edge + 30,top + 40,edge,top + 40);

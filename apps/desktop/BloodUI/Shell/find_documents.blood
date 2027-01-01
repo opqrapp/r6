@@ -2,7 +2,7 @@ namespace outline
 
 // Reserve space for a filter summary, a notice and a complete document row.
 priv fn document_search(state: SearchState, rect: Box) -> bool {
-    let minimum = panel_header_height(rect.y) + FIND_INPUT_HEIGHT + 2.0 * FIND_TOOL_HEIGHT + PANEL_ROW_HEIGHT + DOCUMENT_ROW_HEIGHT
+    let minimum = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + 3.0 * FIND_TOOL_HEIGHT + DOCUMENT_ROW_HEIGHT
     (state.options.flags & 1) == 0 && rect.h >= minimum
 }
 

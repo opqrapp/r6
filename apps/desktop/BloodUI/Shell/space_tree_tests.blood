@@ -199,7 +199,7 @@ test "collections keep their order and display shared and private indicators" {
     for d in f.draws {
         if d.symbol == "lock" && within(personal, d.rect.x, d.rect.y) { lock = true }
         if d.symbol == "person.2" && within(tree_row(f, .SpaceHeader, 13), d.rect.x, d.rect.y) { shared = true }
-        if d.text == "초안" && d.rect.x == nested.x + 67.0 { nested_label = true }
+        if d.text == "초안" && d.rect.x == nested.x + 79.0 { nested_label = true }
         if d.symbol == "lock" { assert !within(nested, d.rect.x, d.rect.y) }
     }
     assert lock && shared && nested_label
@@ -209,16 +209,31 @@ test "section spacing never becomes a keyboard target or hides the last row afte
     let s = tree_shell_fixture()
     let rows = space_rows(s)
     let r = area(0.0, 0.0, 218.0, 74.0)
-    assert tree_limit(s.theme.style, rows, r.h) == 5
+    assert tree_limit(rows, r.h) == 5
     assert list_page_end(rows, 0, 53.0) == 1
     assert list_page_end(rows, 0, 64.0) == 2
     assert list_page_end(rows, 1, 64.0) == 3
     scroll_tree_row(mut s, r, rows, 6)
     assert dock_offset(s, 1) == 5
-    let f = ShellFrame {}
-    explorer_list(mut f, s, r, 1)
-    assert tree_row(f, .SpaceHeader, 12).y == 0.0 && tree_row(f, .SpaceHeader, 13).y == 42.0
-    assert shell_hit(f, 40.0, 37.0).is_none()
+    for contrast in [false, true] {
+        s.theme.contrast = contrast
+        let f = control_frame(s)
+        f.tree_body = .Some(r)
+        explorer_list(mut f, s, r, 1)
+        assert tree_row(f, .SpaceHeader, 12).y == 0.0 && tree_row(f, .SpaceHeader, 13).y == 42.0
+        let lines = 0u64
+        for d in f.draws {
+            if d.rect.h != 1.0 { continue }
+            assert d.rect.x == PANEL_INSET && d.rect.w == r.w - 2.0 * PANEL_INSET
+            assert d.rect.y == 36.0
+            assert d.color == if contrast { BORDER } else { BROWSE_LINE }
+            lines += 1
+        }
+        assert lines == 1
+        for y in [32.0f64, 36.5, 41.5] {
+            assert shell_hit(f, 40.0, y).is_none() && space_drop(s, f, 40.0, y).is_none()
+        }
+    }
     scroll_tree_row(mut s, r, rows, 1)
     assert dock_offset(s, 1) == 1
 }
@@ -236,7 +251,7 @@ test "the workspace add button starts a collection name editor rather than a row
         let inline = shell_frame(app.shell, 1100.0, 740.0)
         let root = tree_row(inline, .SpaceHeader, 11)
         let .Some(box) = inline.field else { assert false; return }
-        assert box.x > root.x && box.y == root.y + root.h + 4.0
+        assert box.x == root.x + 65.0 && box.y == root.y + root.h + 4.0
         assert box.x + box.w == root.x + root.w - PANEL_INSET
         let collection = row_hit(f, 1)
         assert box.h + 8.0 == collection.h

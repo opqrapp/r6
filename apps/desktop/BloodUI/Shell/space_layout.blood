@@ -4,21 +4,17 @@ priv const COLLECTION_ROW_HEIGHT: f64 = 28.0
 priv const SPACE_GAP: f64 = 10.0
 
 priv fn tree_surface(style: deskui.ThemeStyle, r: Box) -> Box {
-    if style == .Figma {
-        let inset = navigation_inset(style)
-        return control_plate(style, area(r.x + inset, r.y, r.w - 2.0 * inset, r.h))
-    }
-    area(r.x + PANEL_INSET, r.y + 1.0, r.w - 2.0 * PANEL_INSET, r.h - 2.0)
+    let box = area(r.x + PANEL_INSET, r.y, r.w - 2.0 * PANEL_INSET, r.h)
+    if style == .Figma { return control_plate(style, box) }
+    Box { y: box.y + 1.0, h: box.h - 2.0, ..box }
 }
 
 priv fn collection_indent(depth: u64, width: f64) -> f64 {
-    let nested = depth - std.num.min(depth, 1u64)
-    std.f64.min(nested.to_f64() * 14.0, std.f64.max(0.0, width - 149.0))
-}
-
-priv fn tree_padding(style: deskui.ThemeStyle, height: f64) -> f64 {
-    if style == .Figma { return 0.0 }
-    std.f64.clamp(height - COLLECTION_ROW_HEIGHT, 0.0, PANEL_INSET)
+    if depth == 0 { return 0.0 }
+    // Preserve the name column in narrow panels even when both actions appear.
+    let first = std.f64.clamp(width - 180.0, 0.0, 12.0)
+    let nested = (depth - 1).to_f64() * 14.0
+    std.f64.min(first + nested, std.f64.max(0.0, width - 149.0))
 }
 
 priv fn space_gap(row: ListedEntry) -> f64 {
@@ -49,6 +45,6 @@ priv fn list_page_end(rows: Vec<ListedEntry>, start: u64, available: f64) -> u64
     end
 }
 
-priv fn tree_limit(style: deskui.ThemeStyle, rows: Vec<ListedEntry>, height: f64) -> u64 {
-    list_page_start(rows, rows.len(), height - tree_padding(style, height))
+priv fn tree_limit(rows: Vec<ListedEntry>, height: f64) -> u64 {
+    list_page_start(rows, rows.len(), height)
 }

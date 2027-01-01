@@ -1,7 +1,5 @@
 namespace outline
 
-priv const FIND_ICON_WIDTH: f64 = 19.0
-
 @derive(std.Json)
 priv struct FindExcerpt {
     kind: u64 = 0
@@ -118,7 +116,7 @@ priv fn search_width(text: str, size: f64, face: u64) -> f64 needs { GlyphMeasur
 }
 
 priv fn measure_find_row(mut row: PanelRow, panel: f64, docs: bool, style: deskui.ThemeStyle) needs { GlyphMeasure } {
-    let width = panel - 2.0 * PANEL_TEXT_X - if docs { 0.0 } else { FIND_ICON_WIDTH }
+    let width = panel - 2.0 * PANEL_TEXT_X - if docs { 0.0 } else { PANEL_ICON_WIDTH }
     let heading = docs && (row.excerpt.kind == 4 || row.excerpt.heading.is_empty())
     let face = caption_weight(style, heading)
     let meta = caption_weight(style, false)
@@ -166,25 +164,25 @@ priv fn find_row(mut f: ShellFrame, row: PanelRow, r: Box, chosen: bool) {
     document_card(mut f, r, chosen, chosen)
     let meta = if f.style == .Figma && chosen { BROWSE_SELECTED_NOTE } else { BROWSE_META }
     let stacked = r.h == PANEL_DETAIL_HEIGHT
-    let line = if stacked { 22.0 } else { r.h }
+    let line = if stacked { document_title_box(r) } else { r }
     let icon_ink = if row.op == .RecallSearch && row.b == .PinnedSearch { BROWSE_TINT } else { BROWSE_META }
-    symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 14.0, line), find_icon(row), 13.0, icon_ink)
+    symbol(mut f, area(r.x + PANEL_TEXT_X, line.y, 16.0, line.h), find_icon(row), 13.0, icon_ink)
     let e: view FindExcerpt = row.excerpt
     let measured = !e.documents && e.width == r.w
     let detail = if stacked || row.detail.is_empty() { 0.0 } else { r.w * 0.26 }
-    let x = r.x + PANEL_TEXT_X + FIND_ICON_WIDTH
-    let width = r.w - 2.0 * PANEL_TEXT_X - FIND_ICON_WIDTH
+    let x = r.x + PANEL_TEXT_X + PANEL_ICON_WIDTH
+    let width = r.w - 2.0 * PANEL_TEXT_X - PANEL_ICON_WIDTH
     let number = if measured { e.number } else { 0.0 }
     if number > 0.0 {
-        caption(mut f, area(x, r.y, number, line), e.ordinal, PANEL_META_SIZE, meta, false, false)
+        caption(mut f, area(x, line.y, number, line.h), e.ordinal, PANEL_META_SIZE, meta, false, false)
     }
-    let label = area(x + number, r.y, width - number - detail, line)
+    let label = area(x + number, line.y, width - number - detail, line.h)
     if measured { find_highlights(mut f, label, e.marks) }
     let text = if measured { e.passage.clone() } else { row.title.clone() }
     caption(mut f, label, text, navigation_size(f.style, PANEL_BODY_SIZE), if chosen { BROWSE_SELECTED } else { BROWSE_INK }, false, false)
     let path = if measured { e.path.clone() } else { row.detail.clone() }
-    let location = if stacked { area(x, r.y + 21.0, width, 17.0) }
-                   else { area(x + width - detail, r.y, detail, line) }
+    let location = if stacked { Box { x, w: width, ..document_body_box(r) } }
+                   else { area(x + width - detail, line.y, detail, line.h) }
     caption(mut f, location, path, PANEL_META_SIZE, meta, false, false)
     let hit = Hit { rect: r, op: row.op, a: row.a, b: row.b }
     part(mut f, hit, row.title, LIST_ITEM, chosen, true)
@@ -212,23 +210,28 @@ priv fn find_rows(mut f: ShellFrame, s: Shell, r: Box, documents: bool) {
 priv fn draw_history(mut f: ShellFrame, s: Shell, r: Box) {
     let pinned = s.find.pins.len()
     let n = s.find.rows.len()
-    if n == 0 { return }
+    if n == 0 {
+        side_hint(mut f, r, "검색 기록이 없습니다")
+        return
+    }
+    let height = navigation_height(f.style)
     let total = n + flag(pinned > 0) + flag(pinned < n)
-    let count = std.num.min(total, std.f64.floor(r.h / PANEL_ROW_HEIGHT).to_u64())
+    let count = std.num.min(total, std.f64.floor(r.h / height).to_u64())
     if count == 0 { return }
-    let start = std.num.min(dock_offset(s, 3), total - count)
+    f.panel_limits[3] = total - count
+    let start = std.num.min(dock_offset(s, 3), f.panel_limits[3])
     if s.find.history_active && start == 0 {
         let pos = s.cursor + 1 + flag(pinned > 0 && s.cursor >= pinned)
         if pos >= count { start = std.num.min(pos + 1 - count, total - count) }
     }
-    let cells = shell_rows(r, count, PANEL_ROW_HEIGHT)
+    let cells = shell_rows(r, count, height)
     let at = 0u64
     for i in 0..n {
         let row: view PanelRow = s.find.rows[i]
         if i == 0 || i == pinned {
             if at >= start && at < start + count {
                 let title = if row.b == .PinnedSearch { "고정한 검색" } else { "최근 검색" }
-                let label = area(r.x + PANEL_TEXT_X, cells[at - start].y, r.w - 2.0 * PANEL_TEXT_X, PANEL_ROW_HEIGHT)
+                let label = area(r.x + PANEL_TEXT_X, cells[at - start].y, r.w - 2.0 * PANEL_TEXT_X, height)
                 caption(mut f, label, title, PANEL_META_SIZE, BROWSE_NOTE, true, false)
             }
             at += 1

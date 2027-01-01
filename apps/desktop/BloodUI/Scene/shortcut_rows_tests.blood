@@ -183,7 +183,7 @@ test "shortcut table conflict preview blocks save and links to the matching comm
 
 test "the shortcut table draws a one point accent border only while the list has focus" {
     let s = shortcut_table_fixture()
-    let t = shortcut_table(area(0.0, 0.0, 800.0, 540.0))
+    let t = shortcut_table(s, area(0.0, 0.0, 800.0, 540.0))
     let line = area(t.x, t.y, t.w, 22.0)
     s.key_panel.list_focus = true
     s.key_selected = true

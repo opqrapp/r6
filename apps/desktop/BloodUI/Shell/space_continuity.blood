@@ -48,11 +48,11 @@ priv fn tree_scroll_row(s: Shell, row: ListedEntry, distance: u64) -> Option<Tre
 }
 
 priv fn tree_scroll_point(s: Shell, rows: Vec<ListedEntry>, offset: u64, height: f64, focus: Option<u64>) -> TreeScrollPoint {
-    let start = if height > 0.0 { std.num.min(offset, tree_limit(s.theme.style, rows, height)) } else { offset }
+    let start = if height > 0.0 { std.num.min(offset, tree_limit(rows, height)) } else { offset }
     let point = TreeScrollPoint { offset: start }
     if start >= rows.len() { return point }
     point.primary = tree_scroll_row(s, rows[start], 0)
-    let end = if height > 0.0 { list_page_end(rows, start, height - tree_padding(s.theme.style, height)) } else { rows.len() }
+    let end = if height > 0.0 { list_page_end(rows, start, height) } else { rows.len() }
     if focus is .Some(i) && i > start && i < end {
         point.fallback = point.primary
         point.primary = tree_scroll_row(s, rows[i], i - start)
@@ -109,7 +109,7 @@ priv fn restore_tree_scroll(mut s: Shell, anchor: TreeScroll) {
 }
 
 priv fn tree_offsets(s: Shell, rows: Vec<ListedEntry>, anchor: TreeScroll) -> (u64, u64) {
-    let limit = if anchor.height > 0.0 { tree_limit(s.theme.style, rows, anchor.height) } else { rows.len() }
+    let limit = if anchor.height > 0.0 { tree_limit(rows, anchor.height) } else { rows.len() }
     let normal = restored_tree_offset(s, rows, anchor.normal)
     let pinned = restored_tree_offset(s, rows, anchor.pinned)
     (std.num.min(limit, normal), std.num.min(limit, pinned))

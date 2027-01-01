@@ -9,7 +9,7 @@ pub fn shortcut_table_focused(h: u64) -> bool {
 }
 
 priv fn shortcut_body(app: Editor) -> Box {
-    shortcut_table(shortcut_panel_rect(app.shell, app.width, app.height))
+    shortcut_table(app.shell, shortcut_panel_rect(app.shell, app.width, app.height))
 }
 
 priv fn reveal_shortcut_selection(mut app: Editor) {
@@ -22,7 +22,7 @@ priv fn reveal_shortcut_selection(mut app: Editor) {
 priv fn check_shortcut_anchor(mut app: Editor) {
     if !editing_shortcut(app.shell) { return }
     let panel = shortcut_panel_rect(app.shell, app.width, app.height)
-    if !shortcut_popover_fits(panel, app.width, app.height) || shortcut_anchor(app.shell, shortcut_table(panel), app.shell.key_row).is_none() {
+    if !shortcut_popover_fits(panel, app.width, app.height) || shortcut_anchor(app.shell, shortcut_table(app.shell, panel), app.shell.key_row).is_none() {
         yield_shortcut_focus(mut app.shell)
     }
 }

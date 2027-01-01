@@ -46,7 +46,7 @@ priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x
         if ratio > 0.32 && ratio < 0.68 { break }
         let parts = shown_tools(s, other)
         let extra = if part_index(parts, mode).is_none() { tool_minimum(mode) + 7.0 } else { 0.0 }
-        if stack_minimum(parts, body) + extra > body.h { return .None }
+        if stack_minimum(parts) + extra > body.h { return .None }
         let above = ratio <= 0.32
         let half = rect.h * 0.5
         let preview = area(rect.x, if above { rect.y } else { rect.y + half }, rect.w, half)
@@ -114,8 +114,7 @@ priv fn resize_group(mut stack: ToolStack, f: ShellFrame, grip: Hit, y: f64) -> 
         total += rect.h
     }
     let both = parts[first].weight + parts[first + 1].weight
-    let minimum = tool_minimum(upper) + panel_header_height(top) - PANEL_HEADER_HEIGHT
-    let above = std.f64.clamp(y - top - 3.5, minimum, both - tool_minimum(lower))
+    let above = std.f64.clamp(y - top - 3.5, tool_minimum(upper), both - tool_minimum(lower))
     parts[first].weight = above
     parts[first + 1].weight = both - above
     for p in mut parts { p.weight /= total }
@@ -216,7 +215,6 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
                 let limit = list_limit(app.shell, 1, r)
                 return .Some(scroll_tool_range(mut app.shell, 1, limit, e.y < 0.0, step))
             }
-            if mode == 3 { return .Some(scroll_tool(mut app.shell, mode, e.y < 0.0, step)) }
             return .Some(scroll_tool_range(mut app.shell, mode, f.panel_limits[mode], e.y < 0.0, step))
         }
         return .None

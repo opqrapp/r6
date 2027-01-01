@@ -109,8 +109,8 @@ priv fn favorite_entry(mut f: ShellFrame, s: Shell, item: ListedEntry, rect: Box
     let icon = area(rect.x + PANEL_TEXT_X, rect.y, 16.0, rect.h)
     symbol(mut f, icon, entry_symbol(entry, current), 14.0, if current { BROWSE_TINT } else { BROWSE_NOTE })
     let hover = over_control(f, rect)
-    let right = rect.x + rect.w - if hover { 30.0 } else { PANEL_TEXT_X }
-    let x = icon.x + 22.0
+    let right = rect.x + rect.w - if hover { PANEL_INSET + PANEL_BUTTON_SIZE } else { PANEL_TEXT_X }
+    let x = icon.x + PANEL_ICON_WIDTH
     caption(mut f, area(x, rect.y, right - x, rect.h), entry.name, navigation_size(f.style), ink, current, false)
     let op: CommandOp = if entry.kind == 2 { .ToggleCollection } else if entry.kind == 3 { .OpenFile } else { .OpenDocument }
     let hit = Hit { rect, op, a: value_arg(entry.id) }
@@ -144,19 +144,17 @@ priv fn explorer_rows(mut f: ShellFrame, s: Shell, r: Box, mode: u64, order: Vec
     } else { order.len() }
     let draft_height = navigation_height(f.style, COLLECTION_ROW_HEIGHT)
     let error_height = if s.name_error.is_empty() { 0.0 } else { 20.0 }
-    let padding = if mode == 1 { tree_padding(f.style, r.h) } else { 0.0 }
     let replace = s.field == .Rename && at < total
     if editing {
         let parent_height = if at < total && !replace { order[at].height } else { 0.0 }
         // Keep the parent visible even in an 80pt panel with a validation error.
         let room = r.h - parent_height - error_height
         draft_height = std.f64.clamp(room, COLLECTION_ROW_HEIGHT, draft_height)
-        padding = std.f64.min(padding, std.f64.max(0.0, room - draft_height))
     }
     let draft_y = (draft_height - COLLECTION_ROW_HEIGHT) * 0.5
     let height = draft_height + error_height
     let reserve = if !editing { 0.0 } else if replace { height - order[at].height } else { height }
-    let available = std.f64.max(0.0, r.h - padding - reserve)
+    let available = std.f64.max(0.0, r.h - reserve)
     let limit = list_page_start(order, total, available)
     if mode == 2 { f.panel_limits[mode] = limit }
     let start = std.num.min(dock_offset(s, mode), limit)
@@ -172,7 +170,7 @@ priv fn explorer_rows(mut f: ShellFrame, s: Shell, r: Box, mode: u64, order: Vec
         else { side_hint(mut f, r, space_tree_hint(s)) }
         return
     }
-    let sizes: Vec<ui.Sizing> = [.Fixed(padding.to_f32())]
+    let sizes = Vec.new<ui.Sizing>()
     if leading_draft { sizes.push(.Fixed(height.to_f32())) }
     for i in start..end {
         let gap = if i == start { 0.0 } else { space_gap(order[i]) }
@@ -181,21 +179,26 @@ priv fn explorer_rows(mut f: ShellFrame, s: Shell, r: Box, mode: u64, order: Vec
         sizes.push(.Fixed((gap + row + draft).to_f32()))
     }
     let cells = shell_cells(r, true, sizes)
-    if leading_draft { inline_name(mut f, s, r.x, cells[1].y + draft_y, r.w) }
-    let first = 1 + flag(leading_draft)
+    if leading_draft { inline_name(mut f, s, r.x, cells[0].y + draft_y, r.w) }
+    let first = flag(leading_draft)
     let parent = displayed_collection(s)
     for i in start..end {
         let item = order[i]
         let cell = cells[first + (i - start)]
         if i != at || !replace {
             let gap = if i == start { 0.0 } else { space_gap(item) }
+            if gap > 0.0 {
+                let y = cell.y + std.f64.floor((gap - 1.0) * 0.5)
+                let line = area(cell.x + PANEL_INSET, y, cell.w - 2.0 * PANEL_INSET, 1.0)
+                fill_shell(mut f, line, if f.contrast { BORDER } else { BROWSE_LINE }, 0.0)
+            }
             let rect = area(cell.x, cell.y + gap, cell.w, item.height)
             if mode == 1 { space_row(mut f, s, projected_item(s, item), rect, parent) }
             else { favorite_entry(mut f, s, item, rect) }
         }
         if editing && i == at {
             let depth = if replace { item.depth } else { item.depth + 1 }
-            let indent = if mode == 1 { navigation_inset(f.style) + collection_indent(depth, cell.w) } else { 0.0 }
+            let indent = if mode == 1 { PANEL_INSET + collection_indent(depth, cell.w) } else { 0.0 }
             let y = cell.y + cell.h - height
             if replace {
                 fill_shell(mut f, tree_surface(f.style, area(cell.x, y, cell.w, draft_height)), BROWSE_PICK, 5.0)

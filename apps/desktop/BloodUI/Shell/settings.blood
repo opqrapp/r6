@@ -29,8 +29,8 @@ priv fn setting_heading_arg(arg: CommandArg) -> bool {
 
 priv fn setting_heading(mut f: ShellFrame, r: Box, row: PanelRow, open: bool) {
     let icon = if open { "chevron.down" } else { "chevron.right" }
-    symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 14.0, r.h), icon, 10.0, BROWSE_NOTE)
-    let x = PANEL_TEXT_X + 22.0
+    symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 16.0, r.h), icon, 10.0, BROWSE_NOTE)
+    let x = PANEL_TEXT_X + PANEL_ICON_WIDTH
     caption(mut f, area(r.x + x, r.y, r.w - x - PANEL_TEXT_X, r.h), row.title, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_NOTE, true, false)
     part(mut f, Hit { rect: r, op: row.op, a: row.a }, row.title, BUTTON, open, true)
 }
@@ -51,7 +51,7 @@ priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
     } else {
         symbol(mut f, icon, row.detail, 14.0, BROWSE_NOTE)
         symbol(mut f, area(r.x + r.w - PANEL_TEXT_X - 12.0, r.y, 12.0, r.h), "chevron.right", 10.0, BROWSE_META)
-        let x = PANEL_TEXT_X + 22.0
+        let x = PANEL_TEXT_X + PANEL_ICON_WIDTH
         let right = PANEL_TEXT_X + 16.0
         caption(mut f, area(r.x + x, r.y, r.w - x - right, r.h), row.title, navigation_size(f.style), BROWSE_INK, false, false)
     }

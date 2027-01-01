@@ -48,7 +48,7 @@ test "shortcut groups keep related commands adjacent without reordering the bind
 test "shortcut popup follows the last visible row and keeps all controls on the left" {
     let s = shortcut_table_fixture()
     let panel = shortcut_panel_rect(s, 490.0, 300.0)
-    let table = shortcut_table(panel)
+    let table = shortcut_table(s, panel)
     s.key_selected = true
     s.key_panel.cursor = 7
     s.key_panel.offset = shortcut_start(s, table, true)
@@ -86,7 +86,7 @@ test "the smallest panel fits three headings and four format commands without sc
     let panel = shortcut_panel_rect(s, 490.0, 300.0)
     let lines = shortcut_lines(s)
     assert panel.w == 170.0 && panel.h == 271.0
-    assert shortcut_end(lines, shortcut_table(panel), 0) == 7
+    assert shortcut_end(lines, shortcut_table(s, panel), 0) == 7
     assert lines[0].group == .Outline && lines[1].group == .Edit && lines[2].group == .Format
     let .Some(pos) = lines[3].pos else { assert false; return }
     assert s.key_items[s.key_results[pos]].title == "굵게"
@@ -116,7 +116,7 @@ test "assignment filter keeps one accessible checkbox and its full target in bot
         let assert .Some(i) = action_at(f.parts, rect.x + 7.0, rect.y + 7.0)
         let p = f.parts[i]
         assert p.b == .AssignedShortcuts && p.label == "지정됨" && p.selected == checked
-        assert p.role == SWITCH && p.w == 56.0 && p.h == 22.0
+        assert p.role == SWITCH && p.w == 56.0 && p.h == FIND_TOOL_HEIGHT
     }
 }
 
@@ -128,11 +128,20 @@ test "persistent shortcut notices leave group and assignment controls available"
     for text in ["일부 설정을 기본값으로 복구했습니다.", "단축키 설정은 256 KB까지 저장할 수 있습니다."] {
         s.key_hint = text.clone()
         let f = ShellFrame {}
-        shortcut_toolbar(mut f, s, panel)
+        shortcut_list(mut f, s, panel)
         let notice = for p in f.parts { if p.label == text { break p.y } } else { -1.0 }
-        assert notice == panel.y + 24.0
+        let table = shortcut_table(s, panel)
+        assert notice == panel.y + PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
+        assert table.y == notice + SHORTCUT_NOTICE_HEIGHT
+        assert table.y + table.h == panel.y + panel.h - PANEL_INSET
+        let close = for p in f.parts { if p.op == .Sidebar && p.b == .HideTool { break p.y } } else { -1.0 }
+        assert close == panel.y + PANEL_INSET
+        let search = for p in f.parts { if p.op == .FilterShortcuts { break p.y } } else { -1.0 }
+        assert search == panel.y + PANEL_HEADER_HEIGHT + 2.0
+        let group = for p in f.parts { if p.b == .ShortcutGroup { break p.y } } else { -1.0 }
+        assert group == table.y
         for p in f.parts {
-            if p.enabled { assert p.y + p.h <= notice || p.y >= panel.y + 40.0 }
+            if p.enabled { assert p.y + p.h <= notice || p.y >= table.y }
         }
         for action in [ShortcutPanelAction.AllGroups, ShortcutPanelAction.Assigned] {
             let hit = shortcut_panel_hit(panel, action, 0)
@@ -147,8 +156,10 @@ test "persistent shortcut notices leave group and assignment controls available"
     s.key_hint = "키 기록 중 · Esc로 종료"
     let f = ShellFrame {}
     shortcut_toolbar(mut f, s, panel)
-    let y = for draw in f.draws { if draw.text == s.key_hint { break draw.rect.y } } else { -1.0 }
-    assert y >= panel.y + 76.0 && y < shortcut_table(panel).y
+    let y = for draw in f.draws {
+        if draw.text == s.key_hint && draw.clip is .Some(rect) { break rect.y }
+    } else { -1.0 }
+    assert y == panel.y + PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT && y + FIND_TOOL_HEIGHT == shortcut_table(s, panel).y
 }
 
 test "a long two-step binding leaves the command visible and retains the full accessibility label" {
@@ -172,7 +183,7 @@ test "a long two-step binding leaves the command visible and retains the full ac
         if width == 900.0 { assert binding.w >= 100.0 }
         assert title.y == binding.y && title.x + title.w < binding.x
         let edge = for hit in f.hits { if hit.op == .ShortcutThumb { break hit.rect.x } } else { -1.0 }
-        assert binding.x + binding.w <= edge
+        assert binding.x + binding.w == edge && edge == panel.x + panel.w - PANEL_INSET
         let full = for p in f.parts { if p.label.contains(key) && p.label.contains(s.key_items[0].title) { break true } } else { false }
         assert full
     }
@@ -224,7 +235,7 @@ test "a left split anchors the recorder on its right and uses the actual stack h
     assert shortcut_panel_rect(s, 780.0, 300.0).w == 0.0
 }
 
-test "the narrow shortcut title keeps a drag target between the icon and all action buttons" {
+test "the narrow shortcut title keeps a drag target beside all action buttons" {
     let s = shortcut_table_fixture()
     assert place_tool(mut s, SHORTCUT_TOOL, false, 1, true)
     assert place_tool(mut s, SHORTCUT_TOOL, false, 0, false)
@@ -237,7 +248,7 @@ test "the narrow shortcut title keeps a drag target between the icon and all act
     for i in 0..f.hits.len() {
         let r = f.hits[i].rect
         assert r.w > 0.0 && r.x >= panel.x && r.x + r.w <= panel.x + panel.w
-        if r.y < panel.y + 32.0 { count += 1 }
+        if r.y < panel.y + PANEL_HEADER_HEIGHT { count += 1 }
         for j in 0..i {
             let p = f.hits[j].rect
             assert r.y >= p.y + p.h || p.y >= r.y + r.h || r.x >= p.x + p.w || p.x >= r.x + r.w

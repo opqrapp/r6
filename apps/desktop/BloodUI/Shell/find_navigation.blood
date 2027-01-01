@@ -11,8 +11,8 @@ priv fn find_arrow(mut f: ShellFrame, r: Box, up: bool, enabled: bool) {
 
 priv fn find_arrows(mut f: ShellFrame, s: Shell, x: f64, y: f64) {
     if s.find.history { return }
-    find_arrow(mut f, area(x, y, 24.0, 24.0), true, find_neighbor(s, false).is_some())
-    find_arrow(mut f, area(x + 24.0, y, 24.0, 24.0), false, find_neighbor(s, true).is_some())
+    find_arrow(mut f, area(x, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), true, find_neighbor(s, false).is_some())
+    find_arrow(mut f, area(x + PANEL_BUTTON_SIZE, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), false, find_neighbor(s, true).is_some())
 }
 
 priv fn search_start(s: Shell, count: u64) -> u64 {
@@ -38,10 +38,9 @@ priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { Store, 
     if app.docs[0].input.mark.is_some() || e.y == 0.0 { return false }
     let docs = document_search(app.shell.find, rect)
     let step = if docs { DOCUMENT_ROW_HEIGHT } else { PANEL_DETAIL_HEIGHT }
-    let header = panel_header_height(rect.y) + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
+    let header = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
     let extra = if find_filters(app.shell.find.options).is_empty() { 0.0 } else { FIND_TOOL_HEIGHT }
-    let notice = !app.shell.find.notice.is_empty() || app.shell.find.pending
-    let top = rect.y + header + extra + if notice { PANEL_ROW_HEIGHT } else { 0.0 }
+    let top = rect.y + header + extra + find_notice_height(app.shell.find)
     let bottom = rect.y + rect.h
     if e.b.to_f64() < top || e.b.to_f64() >= bottom { return false }
     let count = std.f64.floor((bottom - top) / step).to_u64()
