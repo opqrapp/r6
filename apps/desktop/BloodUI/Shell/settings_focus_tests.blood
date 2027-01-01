@@ -45,3 +45,32 @@ test "the settings command keeps an open panel while pressing its gear toggles i
     assert close == .HideTool && shell_command(mut s, .Sidebar, .Settings, close)
     assert !tool_visible(s, 6)
 }
+
+priv fn setting_dividers(s: Shell, height: f64) -> Vec<f64> needs { std.test.Asserts } {
+    let f = control_frame(s)
+    settings_list(mut f, s, area(10.0, 0.0, 180.0, height))
+    let lines = Vec.new<f64>()
+    for d in f.draws {
+        if d.rect.h != 1.0 { continue }
+        assert d.rect.x == 18.0 && d.rect.w == 164.0
+        assert d.color == if s.theme.contrast { BORDER } else { BROWSE_LINE }
+        lines.push(d.rect.y)
+    }
+    lines
+}
+
+test "settings dividers follow visible section boundaries without adding rows" {
+    let s = shell_fixture()
+    s.catalog.synced = true
+    assert setting_dividers(s, 352.0) == [160.0, 224.0]
+    s.dock_offsets[6] = 5
+    assert setting_dividers(s, 192.0) == [64.0]
+    s.dock_offsets[6] = 0
+    s.folded_settings.push(30)
+    s.theme.contrast = true
+    assert setting_dividers(s, 224.0) == [32.0, 96.0]
+    s.catalog.synced = false
+    assert setting_dividers(s, 224.0) == [32.0]
+    s.theme.style = .MacOS
+    assert setting_dividers(s, 224.0) == [26.0]
+}

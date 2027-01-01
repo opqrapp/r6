@@ -7,9 +7,9 @@ priv enum ViewWidget {
     Plain
     Button { kind: ui.kit.ButtonKind, state: deskui.Interaction, selected: bool }
     Select { enabled: bool, placeholder: bool }
-    Check { selected: bool }
+    Check { selected: bool, placement: deskui.ChoicePlacement }
     Radio { selected: bool }
-    Switch { selected: bool }
+    Switch { selected: bool, placement: deskui.ChoicePlacement }
     Keycap
     Count { count: u64 }
     Popover { group: u64 }
@@ -76,16 +76,16 @@ priv fn declare_widget(mut v: ui.View<u64>, request: Draw, index: u64, theme: de
             let state = deskui.SelectState { selected: if placeholder { .None } else { .Some(item.key) } }
             deskui.select(mut v, "select", request.text, [item], state, theme, |_action| index)
         }
-        .Check { selected } => {
+        .Check { selected, placement } => {
             let state: ui.kit.CheckState = if selected { .Checked } else { .Unchecked }
-            deskui.checkbox(mut v, "check", request.text, state, false, theme, index)
+            deskui.checkbox(mut v, "check", request.text, state, false, theme, index, placement)
         }
         .Radio { selected } => {
             let item = deskui.SelectItem { key: request.view_key, label: request.text.clone() }
             let value: Option<u64> = if selected { .Some(request.view_key) } else { .None }
             deskui.radio_group(mut v, "radio", [item], value, theme, |_choice| index)
         }
-        .Switch { selected } => deskui.switch(mut v, "switch", request.text, selected, theme, index)
+        .Switch { selected, placement } => deskui.switch(mut v, "switch", request.text, selected, theme, index, placement)
         .Keycap => deskui.kbd(mut v, "key", request.text, request.text, theme, true)
         .Count { count } => deskui.count_badge(mut v, "count", "알림", count, theme, true)
         .Indicator { count, selected, gap } => {

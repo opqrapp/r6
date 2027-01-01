@@ -6,19 +6,19 @@ priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
         rows.push(PanelRow { title: "야간 집필 테마", op: .Setting, a: .ToggleWriting })
         rows.push(PanelRow { title: "편집기 이동 효과", op: .Setting, a: .ToggleMotion })
         rows.push(PanelRow { title: "macOS 스크롤 막대", op: .Setting, a: .ToggleSystemScroll })
-        rows.push(PanelRow { title: "편집기 폰트", detail: "textformat", op: .ChooseFont, a: .FontSettings })
+        rows.push(PanelRow { title: "편집기 폰트", op: .ChooseFont, a: .FontSettings })
     }
     if s.catalog.synced {
         rows.push(PanelRow { title: "워크스페이스", op: .Setting, a: .WorkspaceSection })
         if !s.folded_settings.contains(31) {
-            rows.push(PanelRow { title: "동기화", detail: "arrow.triangle.2.circlepath", op: .Setting, a: .SyncMenu })
+            rows.push(PanelRow { title: "동기화", op: .Setting, a: .SyncMenu })
         }
     }
     rows.push(PanelRow { title: "앱", op: .Setting, a: .AppSection })
     if !s.folded_settings.contains(32) {
-        rows.push(PanelRow { title: "키보드 단축키", detail: "keyboard", op: .Shortcuts })
-        rows.push(PanelRow { title: "입력 치환", detail: "character.cursor.ibeam", op: .Setting, a: .EditReplacements })
-        rows.push(PanelRow { title: "업데이트 및 서버", detail: "arrow.down.circle", op: .Updates })
+        rows.push(PanelRow { title: "키보드 단축키", op: .Shortcuts })
+        rows.push(PanelRow { title: "입력 치환", op: .Setting, a: .EditReplacements })
+        rows.push(PanelRow { title: "업데이트 및 서버", op: .Updates })
     }
     rows
 }
@@ -27,37 +27,50 @@ priv fn setting_heading_arg(arg: CommandArg) -> bool {
     arg == .DisplaySection || arg == .WorkspaceSection || arg == .AppSection
 }
 
+// Reserve 98pt for “macOS 스크롤 막대” beside the switch. The smaller
+// checkbox leaves 114pt for the same label in the 13pt themes.
+priv fn setting_columns(width: f64) -> (f64, f64) {
+    let control = 98.0 + deskui.SPACE_XS.to_f64() + deskui.switch_size(.Figma).w.to_f64()
+    let label = std.f64.clamp(width - PANEL_INSET - control, 28.0, 44.0)
+    let trailing = std.f64.clamp(width - label - control, PANEL_INSET, PANEL_TEXT_X)
+    (label, trailing)
+}
+
 priv fn setting_heading(mut f: ShellFrame, r: Box, row: PanelRow, open: bool) {
     let icon = if open { "chevron.down" } else { "chevron.right" }
-    symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 16.0, r.h), icon, 10.0, BROWSE_NOTE)
-    let x = PANEL_TEXT_X + PANEL_ICON_WIDTH
-    caption(mut f, area(r.x + x, r.y, r.w - x - PANEL_TEXT_X, r.h), row.title, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_NOTE, true, false)
+    let (label, _) = setting_columns(r.w)
+    let x = label - PANEL_INSET
+    let arrow = std.f64.max(10.0, x - 16.0)
+    symbol(mut f, area(r.x + arrow - 5.0, r.y, 10.0, r.h), icon, 10.0, BROWSE_NOTE)
+    caption(mut f, area(r.x + x, r.y, r.w - x - PANEL_TEXT_X, r.h), row.title, navigation_size(f.style, PANEL_BODY_SIZE), BROWSE_INK, true, false)
     part(mut f, Hit { rect: r, op: row.op, a: row.a }, row.title, BUTTON, open, true)
 }
 
 priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
-    let check = row.detail.is_empty()
-    let checked = check && if row.a == .ToggleWriting { s.theme.writing } else if row.a == .ToggleMotion { s.motion } else { s.system_scroll }
-    let icon = area(r.x + PANEL_TEXT_X, r.y, 16.0, r.h)
-    if check {
-        let control = area(icon.x, r.y, r.w - 2.0 * PANEL_TEXT_X, r.h)
+    let state: Option<bool> = match row.a {
+        .ToggleWriting => .Some(s.theme.writing)
+        .ToggleMotion => .Some(s.motion)
+        .ToggleSystemScroll => .Some(s.system_scroll)
+        _ => .None
+    }
+    let (x, trailing) = setting_columns(r.w)
+    let control = area(r.x + x, r.y, r.w - x - trailing, r.h)
+    if state is .Some(checked) {
         if f.style == .Figma {
-            f.draws.push(Draw { rect: control, text: row.title.clone(), color: BROWSE_INK, widget: .Switch { selected: checked } })
+            let widget = ViewWidget.Switch { selected: checked, placement: .Trailing }
+            f.draws.push(Draw { rect: control, text: row.title.clone(), color: BROWSE_INK, widget })
         } else {
             let focus = s.controls.stop
             let focused = s.controls.active && focus.group == 16 && focus.op == row.op && focus.a == row.a
-            setting_check(mut f, control, row.title, checked, focused)
+            setting_check(mut f, control, row.title, checked, focused, .Trailing)
         }
     } else {
-        symbol(mut f, icon, row.detail, 14.0, BROWSE_NOTE)
-        symbol(mut f, area(r.x + r.w - PANEL_TEXT_X - 12.0, r.y, 12.0, r.h), "chevron.right", 10.0, BROWSE_META)
-        let x = PANEL_TEXT_X + PANEL_ICON_WIDTH
-        let right = PANEL_TEXT_X + 16.0
-        caption(mut f, area(r.x + x, r.y, r.w - x - right, r.h), row.title, navigation_size(f.style), BROWSE_INK, false, false)
+        symbol(mut f, area(r.x + r.w - trailing - 12.0, r.y, 12.0, r.h), "chevron.right", 10.0, BROWSE_META)
+        caption(mut f, Box { w: control.w - 16.0, ..control }, row.title, navigation_size(f.style), BROWSE_INK, false, false)
     }
     let detail = row.a == .FontSettings || row.a == .EditReplacements
     let hit = Hit { rect: r, op: row.op, a: row.a, b: if detail { .Settings } else { .None } }
-    part(mut f, hit, row.title, if check { SWITCH } else { BUTTON }, checked, true)
+    part(mut f, hit, row.title, if state.is_some() { SWITCH } else { BUTTON }, state ?? false, true)
 }
 
 priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
@@ -72,6 +85,10 @@ priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
         let rect = cells[i - start]
         navigation_card(mut f, rect, false)
         if row.op == .Setting && setting_heading_arg(row.a) {
+            if i != start {
+                let line = area(rect.x + PANEL_INSET, rect.y, rect.w - 2.0 * PANEL_INSET, 1.0)
+                fill_shell(mut f, line, if f.contrast { BORDER } else { BROWSE_LINE }, 0.0)
+            }
             setting_heading(mut f, rect, row, !s.folded_settings.contains(setting_section(row.a)))
         } else {
             setting_item(mut f, s, rect, row)

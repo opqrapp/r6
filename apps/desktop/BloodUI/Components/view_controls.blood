@@ -52,12 +52,14 @@ priv fn paint_button(mut f: ShellFrame, r: Box, title: str, kind: ui.kit.ButtonK
     })
 }
 
-priv fn setting_check(mut f: ShellFrame, rect: Box, label: str, checked: bool, focused: bool) {
+priv fn setting_check(mut f: ShellFrame, rect: Box, label: str, checked: bool, focused: bool,
+                      placement: deskui.ChoicePlacement = .Standard) {
     if focused {
         let choice = deskui.checkbox_size(f.style)
         let side = choice.side.to_f64()
-        let box = area(rect.x, rect.y + (rect.h - side) * 0.5, side, side)
+        let x = if placement == .Trailing { rect.x + rect.w - side } else { rect.x }
+        let box = area(x, rect.y + (rect.h - side) * 0.5, side, side)
         fill_shell(mut f, inset_box(box, -3.0), FOCUS, choice.radius.to_f64() + 3.0)
     }
-    f.draws.push(Draw { rect, text: label.clone(), color: BROWSE_INK, widget: .Check { selected: checked } })
+    f.draws.push(Draw { rect, text: label.clone(), color: BROWSE_INK, widget: .Check { selected: checked, placement } })
 }

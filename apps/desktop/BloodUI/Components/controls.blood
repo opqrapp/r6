@@ -130,7 +130,7 @@ priv fn keycap(mut f: ShellFrame, r: Box, text: str) {
 
 priv fn toggle_switch(mut f: ShellFrame, r: Box, label: str, on: bool) {
     let rect = area(r.x + 4.0, r.y, r.w - 13.0, r.h)
-    f.draws.push(Draw { rect, color: INK, text: label.clone(), widget: .Switch { selected: on } })
+    f.draws.push(Draw { rect, color: INK, text: label.clone(), widget: .Switch { selected: on, placement: .Standard } })
 }
 
 // A single track sits below all labels. Its plate can travel across cells

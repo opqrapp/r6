@@ -1,5 +1,8 @@
 namespace deskui
 
+@derive(Copy, Eq)
+pub enum ChoicePlacement { Standard, Trailing }
+
 @derive(Copy)
 pub struct Choice {
     pub side: f32
