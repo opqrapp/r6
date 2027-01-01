@@ -36,6 +36,7 @@ priv fn widget_scope(widget: ViewWidget) -> str {
         .Popover => "popover"
         .Indicator => "indicator"
         .Count => "badge"
+        .StatusBadge => "status"
         .Keycap => "keycap"
         .Plain => "media"
     }

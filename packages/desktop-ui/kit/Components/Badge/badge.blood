@@ -37,11 +37,12 @@ priv fn chip<Msg>(
     }
 }
 
-pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: ui.kit.BadgeTone, theme: Theme) {
+pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: ui.kit.BadgeTone, theme: Theme,
+                  fill: bool = false) {
     let p = theme.palette()
     let (bg, fg) = badge_colors(p, tone)
-    let fill = if theme.is_figma() && tone is .Neutral { p.border } else { bg }
-    chip(mut v, key, label, label, fill, fg, theme)
+    let background = if theme.is_figma() && tone is .Neutral { p.border } else { bg }
+    chip(mut v, key, label, label, background, fg, theme, fill)
 }
 
 pub fn count_badge<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: u64, theme: Theme, fill: bool = false) {

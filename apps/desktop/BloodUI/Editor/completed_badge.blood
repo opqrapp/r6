@@ -1,0 +1,35 @@
+namespace outline
+
+priv fn completed_badge_text(count: u64) -> str { "완료 ${count}개" }
+
+// Keep the text fragments and their caret stops intact, even when the badge wraps.
+priv fn place_completed_badge(mut line: Fragment, width: f64, font: f64) needs { GlyphMeasure } {
+    let count = line.row.hidden_children
+    assert count > 0 && !line.row.folded && line.completed_badge.is_none()
+    let text = completed_badge_text(count)
+    let face = caption_weight(.Figma, false)
+    let measured = GlyphMeasure.caption(std.bytes.of_str(text), deskui.TYPE_CAPTION.to_f64(), face)
+    let w = std.f64.ceil(measured) + 2.0 * deskui.SPACE_XS.to_f64()
+    let h = deskui.badge_size(.Figma, count, false).height.to_f64()
+    let right = width - if line.style == CODE_STYLE { EDITOR_INSET + 14.0 } else { deskui.SCROLLBAR_TRACK }
+    let end = line.x
+    for offset in line.positions { end = std.f64.max(end, line.x + offset) }
+    for button in line.buttons {
+        let box = link_box(line, button, line.y)
+        end = std.f64.max(end, box.x + box.w)
+    }
+    // Keep room for the focus-only style hint without moving the row on focus changes.
+    if line.first && line.range.len == 0 && style_arg(line.style) != .Body {
+        let name = row_style_name(style_arg(line.style))
+        let hint = line.x + 6.0 + units(name).to_f64() * std.f64.min(font, line.size)
+        if hint <= width - EDITOR_INSET { end = hint }
+    }
+    let x = end + 8.0
+    let y = line.y + line.h - (row_height(font, line.size, line.style) + h) * 0.5
+    if x + w > right {
+        x = std.f64.max(0.0, right - w)
+        y = line.y + line.h + 2.0
+        line.badge_height = h + 4.0
+    }
+    line.completed_badge = .Some(area(x, y, w, h))
+}

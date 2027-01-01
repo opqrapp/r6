@@ -74,7 +74,7 @@ priv fn row_edges(line: Fragment, last: bool, font: f64) -> (f64, f64) {
     let pad = std.f64.max(0.0, (line_height(font) + paragraph_gap(font) - line.h) * 0.5)
     let top = if line.first { if code { CODE_HEADER } else { pad } } else { 0.0 }
     let bottom = if last { if code { 8.0 } else { pad } } else { 0.0 }
-    (line.y - top, line.y + line.h + bottom)
+    (line.y - top, line.y + line.h + line.badge_height + bottom)
 }
 
 priv fn draw_guides(mut out: Vec<Draw>, line: Fragment, last: bool, font: f64, dy: f64) {
@@ -101,11 +101,6 @@ priv fn draw_marker(mut out: Vec<Draw>, line: Fragment, y: f64, hovered: bool) {
         let inner = 7.0
         out.push(Draw {
             rect: area(x - inner, mid - inner, inner * 2.0, inner * 2.0), color: CANVAS, radius: inner, body: true
-        })
-    } else if line.row.hidden_children > 0 {
-        out.push(Draw {
-            rect: area(x - 9.0, mid - 9.0, 18.0, 18.0), symbol: "circle.dashed",
-            color: EDITOR_SECONDARY, body: true
         })
     }
     if hovered {

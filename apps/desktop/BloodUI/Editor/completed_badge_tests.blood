@@ -1,0 +1,115 @@
+namespace outline
+
+priv fn check_badge_widget(item: Draw) {
+    let shell = shell_fixture()
+    let scene = ui.Scene.open<u64>(32, 600.0, 400.0)
+    let content = prepare_content(shell, [item.clone()], [])
+    step_desktop(mut scene, mut content, shell.pointer, 600.0, 400.0, 0, .Instant)
+    let layers = desktop_layers(content.commands, scene.slab.v.decl)
+    let assert .Widget { root } = layers[0]
+    let d: view ui.engine.Decl = scene.slab.v.decl
+    let found = false
+    for i in root + 1..d.end[root].to_u64() {
+        if d.kind[i] is .Text {
+            let box = scene.slab.laid.target[i]
+            assert box.w > 0.0 && box.h > 0.0 && d.text_len[i] > 0
+            found = true
+        }
+    }
+    assert found
+}
+
+priv fn check_completed_badge(input: Input, layout: Layout, expected: str) -> Box {
+    let out = Vec.new<Draw>()
+    let bounds = area(0.0, 0.0, layout.width, layout.height)
+    draw_page(mut out, input, layout, bounds, 0.0, 0.0, layout.height, true, true, false, false)
+    let badge = area(0.0, 0.0, 0.0, 0.0)
+    let ring = false
+    for item in out {
+        assert item.symbol != "circle.dashed"
+        if item.row_id == 1 && item.radius == 9.0 && item.color == EDITOR_SECONDARY { ring = true }
+        if item.widget is .StatusBadge {
+            assert badge.w == 0.0 && item.rect.w > 0.0 && item.rect.h > 0.0
+            assert item.text == expected && item.row_id == 1 && item.control.is_none()
+            badge = item.rect
+            if expected == "완료 2개" { check_badge_widget(item) }
+        }
+    }
+    assert ring == input.base.lines[0].folded
+    assert (badge.w == 0.0) == expected.is_empty()
+    badge
+}
+
+test "a cached parent shows only filtered direct children after its trailing link button" {
+    provide { GlyphMeasure } {
+        let done = style_index(.CompletedTask)
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "회의" },
+            Row { id: 2, depth: 1, text: "예약", style: done },
+            Row { id: 3, depth: 2, text: "장소", style: done },
+            Row { id: 4, depth: 1, text: "안건" },
+            Row { id: 5, depth: 1, text: "공유", style: done }
+        ], Span { start: 0, len: 2 }, [])
+        let buffer = Buffer { id: 10, input: move doc.input }
+        assert edit_command(mut buffer.input, .InlineStyle, .WebLink, .None, "https://example.org")
+        let layout = empty_layout()
+        layout_input(mut layout, buffer.input, 600.0, FONT_SIZE)
+        let caret = caret_box(layout, 2)
+        assert set_completed_filter(mut buffer.input, true)
+        layout_input(mut layout, buffer.input, 600.0, FONT_SIZE)
+        let badge = check_completed_badge(buffer.input, layout, "완료 2개")
+        let buttons = link_anchors(layout.lines[0], caret.y)
+        assert buttons.len() == 1 && badge.x == buttons[0].x + buttons[0].w + 8.0
+        assert badge.y >= caret.y && badge.y + badge.h <= caret.y + caret.h
+        assert caret_box(layout, 2) == caret && plain_selection(buffer) == "회의"
+        assert hit(layout, badge.x, badge.y + badge.h * 0.5) == 2
+        assert toggle_fold(mut buffer.input, 1)
+        layout_input(mut layout, buffer.input, 600.0, FONT_SIZE)
+        assert check_completed_badge(buffer.input, layout, "").w == 0.0
+        assert toggle_fold(mut buffer.input, 1)
+        layout_input(mut layout, buffer.input, 600.0, FONT_SIZE)
+        assert check_completed_badge(buffer.input, layout, "완료 2개") == badge
+        assert set_completed_filter(mut buffer.input, false)
+        layout_input(mut layout, buffer.input, 600.0, FONT_SIZE)
+        assert check_completed_badge(buffer.input, layout, "").w == 0.0
+    }
+}
+
+test "a badge below a wrapped parent owns no text line and clicks return to the parent end" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "가가가가가가가가가가가가" },
+            Row { id: 2, depth: 1, text: "예약", style: style_index(.CompletedTask) },
+            Row { id: 3, depth: 0, text: "다음" }
+        ], caret_at(0), [])
+        let app = empty_editor()
+        app.docs.push(Buffer { id: 10, input: move doc.input })
+        app.active = 1
+        app.ready = true
+        app.writable = true
+        layout_input(mut app.layout, app.docs[1].input, 600.0, FONT_SIZE)
+        // Fit exactly six glyphs per line with the current font.
+        let width = caret_box(app.layout, 6).x + EDITOR_INSET + 1.0
+        app.bounds = area(0.0, 0.0, width, 360.0)
+        layout_input(mut app.layout, app.docs[1].input, width, FONT_SIZE)
+        let caret = caret_box(app.layout, 12)
+        assert fragment_at(app.layout, 12) == 1
+        assert set_completed_filter(mut app.docs[1].input, true)
+        layout_input(mut app.layout, app.docs[1].input, width, FONT_SIZE)
+        assert app.layout.lines.len() == 3 && caret_box(app.layout, 12) == caret
+        let badge = check_completed_badge(app.docs[1].input, app.layout, "완료 1개")
+        assert badge.y >= caret.y + caret.h && badge.y + badge.h <= app.layout.lines[2].y
+        assert badge.x + badge.w == width - deskui.SCROLLBAR_TRACK
+        let x = badge.x + 1.0
+        let y = badge.y + badge.h * 0.5
+        assert x < caret.x && hit(app.layout, x, y) == 12
+        assert fragment_at_y(app.layout, badge.y + badge.h - 1.0) == 1
+        assert pointer_down(mut app, marker_event(.MouseDown, 0, x, y))
+        assert app.docs[1].input.saved.selection.span == caret_at(12)
+        let down = Event { op: .VisualMove, arg: .VisualDown, a: 0, b: 0, c: 0, d: 0, x: 0.0, y: 0.0 }
+        assert visual_destination(mut app, 12, down).offset == 15
+        assert mark_input(mut app.docs[1].input, "한", caret_at(1), caret_at(12))
+        layout_input(mut app.layout, app.docs[1].input, width, FONT_SIZE)
+        assert check_completed_badge(app.docs[1].input, app.layout, "완료 1개").x == caret_box(app.layout, 13).x + 8.0
+    }
+}
