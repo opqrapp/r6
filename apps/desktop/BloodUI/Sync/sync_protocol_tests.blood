@@ -65,3 +65,15 @@ test "sync scope and receipt sequence reject another document, missing events an
     asset.size = SYNC_MAX_ASSET + 1
     assert (try validate_sync_asset(asset)) is .Err(_)
 }
+
+test "account sync sends the package manager for workspace and document outboxes" {
+    let api = AccountAPI { server: "https://example.invalid", user: "viewer", token: "token" }
+    let binding = SyncBinding { server: api.server.clone(), workspace: TEST_SYNC_DOC }
+    assert sync_request(api, binding, "POST", "changes", 4096)?.organization.is_empty()
+    for document in ["", TEST_SYNC_DOC] {
+        binding.account = .Some(WorkspaceAccount { user: api.user.clone(), org: TEST_SYNC_ID, local_only: false, document: document.clone() })
+        for path in ["changes", "comments", "private-tabs"] {
+            assert sync_request(api, binding, "POST", path, 4096)?.organization == TEST_SYNC_ID
+        }
+    }
+}

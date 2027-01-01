@@ -16,21 +16,31 @@ priv fn handoff_fixture() -> Editor needs { GlyphMeasure } {
 test "workspace handoff cancels just the destination and keeps the third workspace visible" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
-        let app = handoff_fixture()
-        let next = company_catalog(14, 31)
-        next.spaces = app.shell.catalog.spaces.clone()
-        next.spaces[1].canTransfer = false
-        next.entries.push(Entry { id: 21, parent: u64.MAX, kind: 1, name: "회의록 · 일정" })
-        expect_store(.CancelSpacePreview, 14, .None, "")
-        expect_store(.StartSpacePreview, 13, .None, "")
-        reply_store(r#"{"entries":[{"id":21,"parent":0,"kind":1,"name":"회의록"}]}"#)
-        expect_store(.ListPins, 21, .None, "")
-        reply_store("[]")
-        expect_store(.Poll, 0, .None, "")
-        adopt_space(mut app, next)
-        assert preview_order(app.shell, 13) == [21] && preview_order(app.shell, 15) == [32]
-        assert collection_ids(app.shell, 14) == [31] && !app.shell.spaceTree.previews.contains(14)
-        assert !poll_space_previews(mut app) && StoreScript.finish() == 0
+        for owner in [9u64, 8u64] {
+            let app = handoff_fixture()
+            assert split_pane(mut app.shell, .Right)
+            let count = tab_count(app.shell)
+            let stashes = app.stashes.len()
+            app.shell.catalog.spaces[1].organization = owner
+            let next = company_catalog(14, 31)
+            next.activeOrganization = owner
+            next.spaces = app.shell.catalog.spaces.clone()
+            next.spaces[1].canTransfer = false
+            next.entries.push(Entry { id: 21, parent: u64.MAX, kind: 1, name: "회의록 · 일정" })
+            expect_store(.CancelSpacePreview, 14, .None, "")
+            expect_store(.StartSpacePreview, 13, .None, "")
+            reply_store(r#"{"entries":[{"id":21,"parent":0,"kind":1,"name":"회의록"}]}"#)
+            expect_store(.ListPins, 21, .None, "")
+            reply_store("[]")
+            expect_store(.Poll, 0, .None, "")
+            assert !foreign_catalog(app, next)
+            adopt_space(mut app, next)
+            assert app.shell.panes.len() == 2 && tab_count(app.shell) == count && local_tab(app.shell, 21) != 0
+            assert app.stashes.len() == stashes && navigation_organization(app.shell.catalog, 13) == 9
+            assert preview_order(app.shell, 13) == [21] && preview_order(app.shell, 15) == [32]
+            assert collection_ids(app.shell, 14) == [31] && !app.shell.spaceTree.previews.contains(14)
+            assert !poll_space_previews(mut app) && StoreScript.finish() == 0
+        }
     }
 }
 

@@ -32,10 +32,11 @@ test "font and organization pickers use the gallery trigger and keep its spring 
     let s = shell_fixture()
     s.theme.style = .MacOS
     s.workspace_form = workspace_form_fixture()
+    s.target = 82
     for workspace in [false, true] {
         let scene = ui.Scene.open<u64>(64, 400.0, 220.0)
         let content = picker_scene(s, workspace)
-        let op: CommandOp = if workspace { .WorkspaceOwner } else { .ChooseFont }
+        let op: CommandOp = if workspace { .WorkspaceAudience } else { .ChooseFont }
         let index = for i in 0..content.commands.len() {
             if content.commands[i].widget is .Select { break i }
         } else { content.commands.len() }
@@ -55,7 +56,7 @@ test "font and organization pickers use the gallery trigger and keep its spring 
         step_desktop(mut scene, mut content, pointer, 400.0, 220.0, 1_010_000_000, .Full)
         step_desktop(mut scene, mut content, pointer, 400.0, 220.0, 1_200_000_000, .Full)
         assert scene.slab.shown.style[node].shadow_alpha == 0.0
-        if workspace { s.target = 83 } else { s.family = "서체 변경" }
+        if workspace { s.workspace_form.grants.push(RegistrationGrant { email: .Some("me@example.com") }) } else { s.family = "서체 변경" }
         let changed = picker_scene(s, workspace)
         pointer.down = false
         assert desktop_contact(changed, pointer) == .Some((trigger, 0.0))
@@ -109,11 +110,12 @@ test "the login server picker opens on release inside and cancels if it becomes 
     }
 }
 
-test "a fixed workspace organization has no clickable trigger in any theme" {
+test "a local workspace has no clickable sharing trigger in any theme" {
     let s = shell_fixture()
     s.workspace_form = workspace_form_fixture()
     let _ = s.workspace_form.owners.try_remove(1)
     s.target = 82
+    s.workspace_form.local = true
     for style in [deskui.ThemeStyle.Desk, deskui.ThemeStyle.MacOS, deskui.ThemeStyle.Figma] {
         s.theme.style = style
         let content = picker_scene(s, true)

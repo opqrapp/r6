@@ -55,7 +55,7 @@ priv fn transfer_review_example() needs { Disk, RankEntropy, SQLite } fails { Is
                       spaces: [source.clone(), target.clone()] }
     let pasted = reviewed_rows(mut b, source, target, selection)?
     assert pasted[0].title == "개발  ›  과제  ›  자료"
-    assert pasted[0].detail == "원본 개인  ›  기록 · 팀 전원이 사본을 편집할 수 있어요"
+    assert pasted[0].detail == "원본 개인  ›  기록 · 도착 공간의 공유 설정 적용"
     assert review_has(pasted, "‘가격표’ 함께 복사", "연결 유지") && !review_has(pasted, "급여", "전송할 항목에 추가")
     assert pasted.len() == 5 && b.auth.transfer.options.len() == 1
     for option in b.auth.transfer.options.values_view() {
@@ -77,7 +77,7 @@ priv fn transfer_review_example() needs { Disk, RankEntropy, SQLite } fails { Is
     b.spaces[1].org = TRANSFER_PERSONAL_ORG
     b.active = target.key
     let same = reviewed_rows(mut b, source, target, selection)?
-    assert same[0].title == "개인  ›  과제  ›  자료" && same[0].detail == "공유 범위가 같아요"
+    assert same[0].title == "개인  ›  과제  ›  자료" && same[0].detail == "도착 공간의 공유 설정 적용"
     assert review_has(same, "급여", "전송할 항목에 추가") && same.len() == 6
     check_review_confirm(b, same, "1개 복사")
 }

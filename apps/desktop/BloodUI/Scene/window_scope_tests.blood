@@ -205,18 +205,13 @@ test "kept layouts have no fixed limit, one per window and organization with its
     }
 }
 
-test "a window without an organization asks once and its first choice keeps nothing from before" {
+test "a window without an organization does not prompt and its first choice keeps nothing from before" {
     let app = organization_app()
     app.shell = new_shell(Catalog { workspace: "조직을 선택하세요", selected: 0, entries: [],
                                     organizationChoices: organization_choices() })
     app.writable = false
     assert catalog_unchosen(app.shell.catalog) && no_workspace(app.shell.catalog) && keeps_empty_window(app)
     assert foreign_catalog(app, organization_catalog(9, 13, 21))
-    prompt_organization(mut app, false)
-    assert app.shell.menu.mode == .OrganizationMenu
-    // Esc leaves the window empty, and the same screen never asks again.
-    cancel_pane_menu(mut app.shell)
-    prompt_organization(mut app, true)
     assert app.shell.menu.mode == .Idle
     let other = create_window(mut app)
     assert other != 0 && relocation_problem(app, 8).is_empty() && preferred_space(app, 8) == 0
@@ -228,7 +223,6 @@ test "a window without an organization asks once and its first choice keeps noth
     // A local window has no organization to choose and never asks.
     let local = empty_editor()
     local.shell = tree_shell_fixture()
-    prompt_organization(mut local, false)
     assert local.shell.menu.mode == .Idle && !no_workspace(local.shell.catalog) && !foreign_catalog(local, organization_catalog(9, 13, 21))
 }
 

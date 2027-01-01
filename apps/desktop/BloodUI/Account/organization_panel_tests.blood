@@ -27,7 +27,7 @@ priv fn check_unchosen_panel() needs { SQLite, Workers, Disk } fails { Issue } {
     for panel in [PanelKind.Sharing, PanelKind.Publishing] {
         let refused = try organization_start(mut b, 1, panel_query(panel))
         let .Err(issue) = refused else { fail invalid_entry() }
-        assert issue.message == "조직을 먼저 선택하세요." && b.auth.remote.job == 0
+        assert issue.message == "워크스페이스를 먼저 여세요." && b.auth.remote.job == 0
     }
     // Only an account window gets the list without a choice; a signed-out or example one does not.
     b.example = true

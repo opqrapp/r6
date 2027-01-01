@@ -57,7 +57,7 @@ test "a transfer accepts only its own current decision, and cancellation retains
     explorer_select(mut s, 3, 4)
     s.sidebar = 10
     s.rows = [
-        PanelRow { title: "기록 › 2026", detail: "공유 범위가 같아요" },
+        PanelRow { title: "기록 › 2026", detail: "도착 공간의 공유 설정 적용" },
         PanelRow { title: "오늘 할 일" },
         PanelRow { title: "연결 문서 함께 이동", op: .MoveSpace, a: .Value(101) },
         PanelRow { title: "2개 이동", detail: "원본이 제거됩니다.", op: .ConfirmMove, a: .Value(102) }

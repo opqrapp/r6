@@ -67,7 +67,7 @@ test "a narrow right dock yields the full title row to navigation, drag space an
     let next = tree_row(f, .NavigateForward, 0)
     let share = tree_row(f, .Sidebar, 8)
     let account = tree_row(f, .Account, 0)
-    assert next.x == 263.0 && next.y == 7.0 && next.x + next.w + 30.0 <= share.x
+    assert next.x == 114.0 && next.y == 7.0 && next.x + next.w + 30.0 <= share.x
     assert share.x == 529.0 && account.x + account.w == 625.0
     assert f.strips[0].rect.y == 0.0 && f.strips[0].rect.x + f.strips[0].rect.w <= share.x
     let popup = account_bounds(s, titlebar_bounds(s, layout.body, 630.0))

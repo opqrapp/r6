@@ -28,7 +28,7 @@ test "a window that has not opened a workspace of its organization takes no tab 
         assert !move_between_windows(mut app, tab, 0, 0, 0) && merge_window(app) == u64.MAX
         // Moving the single tab out has no window to rejoin and keeps it here.
         assert !detach(mut app, tab, false)
-        assert app.shell.message == "워크스페이스를 연 같은 조직의 창이 없어 탭을 옮길 수 없습니다."
+        assert app.shell.message == "워크스페이스를 연 다른 창이 없어 탭을 옮길 수 없습니다."
         assert tab_location(app.shell, tab).is_some() && tab_count(app.shell) == 1 && app.window_target == target
         assert tab_count(app.windows[0].shell) == 0 && in_scope(app.windows[0].shell.catalog, 10, 0)
         // Dragged over the primary, the tab shows no drop target there.

@@ -85,7 +85,7 @@ priv fn check_comparison_result(mut b: Backend, preferred: u64, expected: u64, t
     fail worker_error()
 }
 
-test "a search destination rejects ambiguous primary copies and other organizations" {
+test "a search destination accepts other organizations but rejects ambiguous primary copies" {
     provide { Disk, SQLite, RankEntropy, Defaults } {
         let group = AccountOrganization { id: "A", name: "개인", role: "admin" }
         let other = AccountOrganization { id: "B", name: "회사", role: "admin" }
@@ -94,12 +94,11 @@ test "a search destination rejects ambiguous primary copies and other organizati
         let doc = FindDocument { workspace: "remote", id: "document", title: "회의록", path: "기록" }
         let place = Workspace { id: "", remote: "remote", org: "B", key: 1, db: 0, name: "기록", root: "" }
         b.spaces.push(place.clone())
-        assert (try find_destination(mut b, doc)).is_err()
+        assert (try find_destination(mut b, doc)) is .Ok(target) && target.key == 1
         place.org = "A"
         place.key = 2
         b.spaces.push(place.clone())
-        let .Ok(found) = try find_destination(mut b, doc) else { assert false; return }
-        assert found.key == 2
+        assert (try find_destination(mut b, doc)).is_err()
         place.key = 3
         b.spaces.push(move place)
         assert (try find_destination(mut b, doc)).is_err()
