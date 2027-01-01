@@ -1,6 +1,8 @@
 # Google 로그인과 조직별 워크스페이스 구현 계획
 
-macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
+macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e` · 초기 설계 기록
+
+현재는 [공간별 공유와 관리 이관](collaboration.md#관리-이관)을 적용한다. 아래의 창별 조직 선택, 회사 자동 생성, 조직별 일괄 편집 규칙은 이전 설계를 설명한다.
 
 개발용 앱·서버와 이관 도구의 동작은 [앱 사용법](../apps/desktop/BloodUI/README.md), [서버 API](../apps/server/README.md), [채널별 운영 절차](sync-environments.md)를 참고한다. 실제 Google 계정으로 브라우저에서 승인하는 과정과 베타·운영 전환은 별도 검증 대상이다.
 
