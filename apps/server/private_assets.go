@@ -59,6 +59,9 @@ func (s *server) privateAsset(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if err := s.checkSyncOrigin(r, ws); err != nil {
+			return err
+		}
 		if !ws.Published {
 			return errConflict
 		}

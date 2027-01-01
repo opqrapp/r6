@@ -75,6 +75,9 @@ func (s *server) missingPrivateAssets(r *http.Request, tab string, items []asset
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkSyncOrigin(r, ws); err != nil {
+		return nil, err
+	}
 	if !ws.Published {
 		return nil, errConflict
 	}
