@@ -57,7 +57,7 @@ priv fn rail(mut f: ShellFrame, s: Shell, width: f64, y: f64) {
 }
 
 priv fn has_prompt_bar(s: Shell) -> bool {
-    s.space_share.is_none() && is_prompt_field(s.field) && !publication_input(s.field) && s.field != .FilterShortcuts && !document_finding(s) && !overlay_mode(s) && !editing_link(s) &&
+    s.space_share.is_none() && is_prompt_field(s.field) && !trash_field(s.field) && !publication_input(s.field) && s.field != .FilterShortcuts && !document_finding(s) && !overlay_mode(s) && !editing_link(s) &&
         !editing_account(s) && s.attachment_form.is_none()
 }
 
@@ -121,6 +121,10 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     draw_stack(mut f, shell, other, layout.other, true)
     draw_panes(mut f, shell, body, tabs)
     if shell.space_share.is_some() { draw_space_share(mut f, shell, width, height); return f }
+    if shell.trash.popup != .None {
+        draw_trash_popup(mut f, shell)
+        return f
+    }
     if editing_shortcut(shell) && !overlay_mode(shell) && shell.menu.mode == .Idle && shell.account_menu == 0 &&
        tool_rect(f, SHORTCUT_TOOL) is .Some(panel) {
         f.group = SHORTCUT_CONTROLS

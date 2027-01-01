@@ -132,7 +132,7 @@ func (s *server) spaceArchiveItem(ctx context.Context, db *sql.DB, user string, 
 		if exists, err := archiveTable(ctx, db, "web_publications"); err != nil {
 			return item, err
 		} else if exists {
-			if err = db.QueryRowContext(ctx, "SELECT json_group_array(json_array(token,version) ORDER BY token) FROM web_publications").Scan(&publications); err != nil {
+			if err = db.QueryRowContext(ctx, "SELECT count(*),json_group_array(json_array(token,version) ORDER BY token) FROM web_publications").Scan(&item.Published, &publications); err != nil {
 				return item, err
 			}
 		}
@@ -156,11 +156,13 @@ func (s *server) spaceArchiveItem(ctx context.Context, db *sql.DB, user string, 
 	if ws.Deleted {
 		item.Detail = fmt.Sprintf("보관 번호 #%d · %s", ws.RegistrationOrder, item.Detail)
 	}
-	audience, err := s.catalog.ArchiveAudience(ctx, ws.ID)
+	audience, err := s.catalog.ArchiveAudience(ctx, ws.ID, "[]")
 	if err != nil {
 		return item, err
 	}
-	item.Token, err = archiveToken(user, ws.ID, ws.Revision, ws.Deleted, seq, comments, publications, stored, audience, views)
+	item.ImpactKnown = true
+	item.Team = audience.Team
+	item.Token, err = archiveToken(user, ws.ID, ws.Revision, ws.Deleted, seq, comments, publications, stored, audience.Roster, views)
 	return item, err
 }
 

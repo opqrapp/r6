@@ -6,11 +6,13 @@ priv fn workspace_admin(mut app: Editor, op: CommandOp, id: u64) -> bool needs {
     if op == .RefreshWorkspaces { return panel_action(mut app, op, 0, "") }
     for row in app.shell.rows {
         if row.op != op || arg_value(row.a) != id { continue }
-        if op == .RestoreWorkspace { return archive_command(mut app, .ArchiveList, 0, 0, "") }
+        if op == .RestoreWorkspace {
+            return open_trash(mut app)
+        }
         if op == .TrashWorkspace {
             let space = arg_value(row.b)
             app.archive_origin = .None
-            return archive_command(mut app, .ArchivePreview, 0, space, "")
+            return archive_command(mut app, .ArchivePreview, 0, space)
         }
         if op != .RenameWorkspace { return false }
         let initial = row.detail.clone()

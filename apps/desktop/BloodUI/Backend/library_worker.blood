@@ -20,6 +20,7 @@ priv struct LibraryReply {
     recheck: bool = false
     uncertain: bool = false
     committed: u64 = 0
+    failed: Vec<u64> = []
     retired: Vec<str> = []
     error: Option<Issue> = .None
     denied_remote: str = ""

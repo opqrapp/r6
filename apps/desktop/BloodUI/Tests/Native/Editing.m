@@ -15,6 +15,12 @@ static void checkCaret(HGInputView *view) {
 }
 
 static void checkComposition(HGInputView *view) {
+    assert(panelConsumesCompositionKey(HGFilterShortcuts));
+    assert(panelConsumesCompositionKey(HGTrashFilter));
+    assert(panelConsumesCompositionKey(HGTrashWord));
+    assert(panelConsumesCompositionKey(HGTrashName));
+    assert(panelConsumesCompositionKey(HGTrashParent));
+    assert(!panelConsumesCompositionKey(HGIdle));
     [view insertText:@"목요일 발" replacementRange:here];
     for (NSString *part in @[@"ㅅ", @"소", @"송"]) {
         [view setMarkedText:part selectedRange:NSMakeRange(1, 0) replacementRange:here];

@@ -43,18 +43,18 @@ priv fn check_workspace_actions() needs { Disk, RankEntropy } fails { Issue } {
     let rename = menu_action(mut b, .RenameWorkspace, remote.id)?
     assert !validate_workspace_action(b, .RenameWorkspace, rename, "../이름")
     assert validate_workspace_action(b, .RenameWorkspace, rename, "변경")
-    assert !validate_workspace_action(b, .TrashWorkspace, rename, "아카이브")
+    assert !validate_workspace_action(b, .TrashWorkspace, rename, "휴지통")
     b.available[0].revision = .Some(4)
     assert !validate_workspace_action(b, .RenameWorkspace, rename, "변경")
     b.available = [remote.clone()]
     let trash = menu_action(mut b, .TrashWorkspace, remote.id)?
-    assert validate_workspace_action(b, .TrashWorkspace, trash, "아카이브")
+    assert validate_workspace_action(b, .TrashWorkspace, trash, "휴지통")
     assert !validate_workspace_action(b, .TrashWorkspace, trash, "삭제")
     b.spaces[0].default_space = true
-    assert !validate_workspace_action(b, .TrashWorkspace, trash, "아카이브")
+    assert !validate_workspace_action(b, .TrashWorkspace, trash, "휴지통")
     b.spaces[0].default_space = false
     b.available[0].revision = .Some(4)
-    assert !validate_workspace_action(b, .TrashWorkspace, trash, "아카이브")
+    assert !validate_workspace_action(b, .TrashWorkspace, trash, "휴지통")
 
     remote.deleted = .Some(true)
     b.trash = [remote.clone()]
@@ -114,7 +114,7 @@ priv fn check_bound_workspace_actions() needs { Disk, RankEntropy } fails { Issu
             if row.title == "$other 공간" { listed = true }
             let text = match row.op {
                 .RenameWorkspace => "새 이름"
-                .TrashWorkspace => "아카이브"
+                .TrashWorkspace => "휴지통"
                 .RestoreWorkspace => "복원"
                 _ => ""
             }

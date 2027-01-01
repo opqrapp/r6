@@ -65,7 +65,7 @@ priv fn modal_activate(mut app: Editor, p: Part) -> bool needs { Store, GlyphMea
 
 // Native shortcuts and palette choices can target the selected document
 // directly, even when the popover has no text field.
-priv fn publication_blocks_edit(op: CommandOp) -> bool {
+priv fn is_document_edit_op(op: CommandOp) -> bool {
     if is_editor_op(op) || is_file_editor_op(op) || is_attachment_op(op) { return true }
     match op {
         .NewRow | .NewPage | .MoveBranch | .CopyBranch | .EditLink | .Languages | .ChooseLanguage |

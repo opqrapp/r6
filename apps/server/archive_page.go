@@ -39,6 +39,16 @@ func (s *server) archivePage(ctx context.Context, user string, in archiveRequest
 		if err != nil {
 			return err
 		}
+		// A legacy title may have used the entire row budget before impact
+		// metadata existed. Preserve the title and permission information.
+		if len(raw)+1 > archivePageBudget && item.ImpactKnown {
+			item.Path = ""
+			item.Detail = archiveTitle(item.Detail)
+			raw, err = json.Marshal(item)
+			if err != nil {
+				return err
+			}
+		}
 		h.Write(raw)
 		seen++
 		if seen <= offset || more {
@@ -98,7 +108,7 @@ func visitPrivateArchive(ctx context.Context, db *sql.DB, user string, ws catalo
 			continue
 		}
 		item := archiveItem{Workspace: ws.ID, Org: ws.OrganizationID, Kind: "document", ID: id,
-			Name: meta.Name, Token: meta.Archived, Detail: ws.Name, Count: 1, RestoreCount: 1}
+			Name: meta.Name, Token: meta.Archived, Path: ws.Name, Detail: ws.Name, Count: 1, RestoreCount: 1}
 		if err := emit(item); err != nil {
 			return err
 		}

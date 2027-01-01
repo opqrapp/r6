@@ -21,6 +21,7 @@ priv struct PanelRow {
 }
 
 priv struct Shell {
+    trash: TrashPanel = TrashPanel {}
     navigation: NavigationButtons = NavigationButtons {}
     sections: Vec<u64> = []
     file: bool = false

@@ -1,6 +1,6 @@
 namespace outline
 
-// The scene and native sheet carry short-lived keys. Storage identifiers and
+// The scene and trash panel carry short-lived keys. Storage identifiers and
 // server tokens never come back from a menu or a user-editable field.
 @derive(std.Json)
 priv struct ArchiveRequest {
@@ -25,7 +25,15 @@ priv struct ArchiveItem {
     restoreCount: u64
     nested: u64 = 0
     shared: u64 = 0
+    path: str = ""
+    direct: u64 = 0
+    published: u64 = 0
+    external: u64 = 0
+    impactKnown: bool = false
+    team: bool = false
     detail: str
+    identity: str = ""
+    admin: bool = false
     canPurge: bool = true
 }
 
@@ -39,6 +47,7 @@ priv struct ArchiveScope {
 priv struct ArchiveResult {
     scopes: Vec<ArchiveScope> = []
     items: Vec<ArchiveItem> = []
+    failed: Vec<u64> = []
     removed: Vec<u64> = []
     switched: bool = false
     refreshAccess: bool = false
@@ -61,6 +70,12 @@ priv struct ArchiveRecord {
     restoreCount: u64 = 0
     nested: u64 = 0
     shared: u64 = 0
+    path: str = ""
+    direct: u64 = 0
+    published: u64 = 0
+    external: u64 = 0
+    impactKnown: bool = false
+    team: bool = false
 }
 
 @derive(Copy, Eq)
@@ -96,7 +111,7 @@ priv struct ArchiveSession {
     pending: Option<ArchiveRequest> = .None
     completed: u64 = 0
     stagedPersonal: bool = false
-    stopped: u64 = 0
+    stopped: Set<u64> = Set.new<u64>()
     original: Option<WorkspaceEntry> = .None
     result: ArchiveResult = ArchiveResult {}
 }
@@ -106,8 +121,10 @@ priv struct ArchiveSession {
 priv fn checked_archive_targets(session: ArchiveSession, request: ArchiveRequest, user: str)
     -> Vec<ArchiveTarget> fails { Issue } {
     let action = archive_action(request.action)?
-    if request.keys.is_empty() || (action != .Purge && request.keys.len() != 1) ||
-       (action != .Restore && (!request.name.is_empty() || !request.parent.is_empty())) ||
+    let singleRestore = action == .Restore && request.keys.len() == 1
+    if request.keys.is_empty() || request.keys.len() > session.targets.len() ||
+       (action == .Archive && request.keys.len() != 1) ||
+       (!singleRestore && (!request.name.is_empty() || !request.parent.is_empty())) ||
        request.space != 0 || request.entry != 0 { fail invalid_entry() }
     let seen = Set.new<u64>()
     let result = Vec.new<ArchiveTarget>()
@@ -121,8 +138,7 @@ priv fn checked_archive_targets(session: ArchiveSession, request: ArchiveRequest
             (!target.personal && target.record.org != result[0].record.org)) { fail invalid_entry() }
         let space = target.record.kind == "workspace"
         match action {
-            .Archive => if space { word = "아카이브" }
-            .Restore => if space { word = "복원" }
+            .Archive | .Restore => {}
             .Purge => if space || target.record.count > 1 || request.keys.len() > 1 { word = "영구 삭제" }
             _ => fail invalid_entry()
         }

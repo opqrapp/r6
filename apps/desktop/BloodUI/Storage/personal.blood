@@ -113,7 +113,7 @@ priv fn set_draft_parent(db: u64, id: str, parent: Option<str>) needs { SQLite }
 priv fn check_private_capacity(db: u64) needs { SQLite } fails { Issue } {
     // Archived private snapshots still count toward the server's tab limit.
     if db_entries(db, true)?.len() >= PRIVATE_TAB_LIMIT {
-        fail Issue { message: "개인 문서 수 한도에 도달했습니다. 아카이브를 비우거나 자료를 옮겨 주세요." }
+        fail Issue { message: "개인 문서 수 한도에 도달했습니다. 휴지통을 비우거나 자료를 옮겨 주세요." }
     }
 }
 

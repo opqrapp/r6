@@ -1,0 +1,106 @@
+namespace outline
+
+priv const TRASH_FAILURE_HEIGHT: f64 = 76.0
+priv const TRASH_EDIT_HEIGHT: f64 = 120.0
+
+priv fn trash_kind(item: ArchiveItem) -> str {
+    match item.kind {
+        "workspace" => "워크스페이스"
+        "folder" => "컬렉션"
+        _ => "문서"
+    }
+}
+
+// The archive number is display text only. All actions keep the issued key.
+priv fn trash_number(item: ArchiveItem) -> str {
+    let detail: view str = item.detail
+    if detail.starts_with("보관 번호 #") {
+        let split: Option<u64> = try std.text.find(detail, " · ")
+        if split is .Some(i) { return detail["보관 번호 ".len()..i].clone() }
+    }
+    let prefix = " · 휴지통 번호 "
+    let start: Option<u64> = try std.text.rfind(detail, prefix)
+    if start is .Some(i) {
+        let number = detail[i + prefix.len()..].clone()
+        let marker = " · 공간 "
+        let space: Option<u64> = try std.text.find(number, marker)
+        if space is .Some(j) { return "${number[j + marker.len()..]} · ${number[0..j]}" }
+        return number
+    }
+    "#${item.key}"
+}
+
+priv fn trash_path(item: ArchiveItem, duplicate: bool) -> str {
+    let path = if item.path.is_empty() { item.detail.clone() } else { item.path.clone() }
+    if item.kind == "workspace" || item.kind == "folder" {
+        let n = if item.restoreCount > 0 { item.restoreCount - 1 } else { 0u64 }
+        let summary = "${trash_kind(item)} · 하위 ${n}개"
+        path = if item.kind == "workspace" { summary.clone() } else { "$summary · $path" }
+    }
+    if duplicate { path.push(" · ${trash_number(item)}") }
+    path
+}
+
+priv fn trash_row_height(t: TrashPanel, item: ArchiveItem) -> f64 {
+    if t.editing == item.key { return TRASH_EDIT_HEIGHT }
+    if t.failed.contains(item.key) { return TRASH_FAILURE_HEIGHT }
+    PANEL_DETAIL_HEIGHT
+}
+
+priv fn trash_draft_input(mut f: ShellFrame, s: Shell, r: Box, op: CommandOp, value: str, hint: str) {
+    if s.field == op { field_box(mut f, r); return }
+    input_surface(mut f, control_plate(f.style, r), false)
+    let label = area(r.x + 8.0, r.y, r.w - 16.0, r.h)
+    let text = if value.is_empty() { hint.clone() } else { transfer_label(value, label.w, navigation_size(f.style)) }
+    let color = if value.is_empty() { BROWSE_META } else { BROWSE_INK }
+    caption(mut f, label, text, navigation_size(f.style), color, false, false)
+    let hit = Hit { rect: r, op, a: value_arg(s.trash.editing) }
+    part(mut f, hit, "$hint · $value", BUTTON, false, !s.trash.busy)
+}
+
+priv fn trash_retry_row(mut f: ShellFrame, s: Shell, item: ArchiveItem, r: Box, enabled: bool) {
+    let edit = s.trash.editing == item.key
+    let line = area(r.x + PANEL_TEXT_X, r.y + r.h - 30.0, r.w - 2.0 * PANEL_TEXT_X, 24.0)
+    if item.kind == "workspace" {
+        caption(mut f, line, "복원하지 못했습니다.", PANEL_META_SIZE, BROWSE_ERROR, false, false)
+        return
+    }
+    let width = if edit { 48.0 } else { 88.0 }
+    let action = area(line.x + line.w - width, line.y, width, line.h)
+    let label = if edit { "복원" } else { "이름·위치 변경" }
+    let hit = Hit { rect: action, op: if edit { .TrashRetry } else { .TrashEdit }, a: value_arg(item.key) }
+    let available = enabled && (!edit || s.trash.checked.contains(item.key))
+    caption(mut f, Box { w: line.w - width, ..line }, "복원 실패", PANEL_META_SIZE, BROWSE_ERROR, false, false)
+    paint_button(mut f, action, label, if edit { .Primary } else { .Secondary }, false, available)
+    part(mut f, hit, label, BUTTON, false, available)
+}
+
+priv fn draw_trash_row(mut f: ShellFrame, s: Shell, item: ArchiveItem, r: Box) {
+    let t: view TrashPanel = s.trash
+    let enabled = item.canPurge && !t.busy
+    let selected = t.checked.contains(item.key)
+    let editing = t.editing == item.key
+    let failed = t.failed.contains(item.key)
+    let duplicate = (t.names.lookup(item.name) ?? 0) > 1
+    let path = trash_path(item, duplicate)
+    document_card(mut f, r, selected, false)
+    let x = r.x + PANEL_TEXT_X
+    let text = area(x + PANEL_ICON_WIDTH, r.y + 4.0, r.w - 2.0 * PANEL_TEXT_X - PANEL_ICON_WIDTH, 18.0)
+    let check = area(x, r.y + if editing { 6.0 } else { 1.0 }, 16.0, PANEL_BUTTON_SIZE)
+    let target = area(r.x + PANEL_INSET, r.y, if editing { text.x - r.x - PANEL_INSET } else { r.w - 2.0 * PANEL_INSET }, PANEL_DETAIL_HEIGHT)
+    let name = if failed { "${item.name} · $path · 복원 실패" } else { "${item.name} · $path" }
+    setting_check(mut f, check, "", selected, t.focus == item.key && enabled)
+    part(mut f, Hit { rect: target, op: .TrashToggle, a: value_arg(item.key) }, name, SWITCH, selected, enabled)
+    if editing {
+        trash_draft_input(mut f, s, Box { y: r.y, h: 36.0, ..text }, .TrashName, t.name, "새 이름")
+        trash_draft_input(mut f, s, Box { y: r.y + 52.0, h: 36.0, ..text }, .TrashParent, t.parent, "상위 컬렉션 · 루트 /")
+    } else {
+        let size = navigation_size(f.style)
+        let tone = if !enabled { MUTED } else if selected { BROWSE_SELECTED } else { BROWSE_INK }
+        caption(mut f, text, transfer_label(item.name, text.w, size), size, tone, false, false)
+    }
+    let detail = Box { y: r.y + if editing { 35.0 } else { 22.0 }, h: 17.0, ..text }
+    let tone = if selected { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }
+    caption(mut f, detail, transfer_label(path, detail.w, PANEL_META_SIZE), PANEL_META_SIZE, tone, false, false)
+    if failed || editing { trash_retry_row(mut f, s, item, r, enabled) }
+}

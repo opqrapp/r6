@@ -1,0 +1,158 @@
+namespace outline
+
+priv fn trash_scope_name(t: TrashPanel) -> str {
+    for choice in t.scopes {
+        if choice.scope == t.scope {
+            return if choice.scope == 0 { "내 개인 자료" } else { choice.group.clone() }
+        }
+    }
+    "범위 다시 선택"
+}
+
+priv fn trash_icon(mut f: ShellFrame, hit: Hit, icon: str, label: str, enabled: bool, selected: bool = false) {
+    let r = hit.rect
+    let state = deskui.interaction(.{ enabled, inside: over_control(f, r), down: f.pointer.down })
+    let face = deskui.button_face(f.style, .Ghost, state, selected)
+    draw_face(mut f, r, face)
+    symbol(mut f, r, icon, 14.0, if selected { BROWSE_TINT } else { view_tone(face.ink) })
+    part(mut f, hit, label, BUTTON, selected, enabled, .IconOnly)
+}
+
+priv fn trash_title(mut f: ShellFrame, t: TrashPanel, r: Box) {
+    let button = PANEL_BUTTON_SIZE
+    let y = r.y + (PANEL_HEADER_HEIGHT - button) * 0.5
+    let back = area(r.x + PANEL_INSET, y, button, button)
+    let more = area(r.x + r.w - PANEL_INSET - button, y, button, button)
+    let count = t.checked.len()
+    let label = if count == 0 { "복원" } else { "${count}개 복원" }
+    let width = if count == 0 { 48.0 } else { 55.0 + "$count".len().to_f64() * 7.0 }
+    let restore = area(more.x - width - 2.0, y, width, button)
+    let title = area(back.x + button, y, restore.x - back.x - button, button)
+    trash_icon(mut f, Hit { rect: back, op: .TrashBack }, "chevron.left", "공간으로 돌아가기", !t.busy)
+    if title.w >= 38.0 { caption(mut f, title, "휴지통", PANEL_TITLE_SIZE, BROWSE_INK, true, false) }
+    else { symbol(mut f, title, "trash", 14.0, BROWSE_NOTE) }
+    let enabled = count > 0 && !t.busy
+    paint_button(mut f, restore, label, .Primary, false, enabled)
+    part(mut f, Hit { rect: restore, op: .TrashRestore }, label, BUTTON, false, enabled)
+    trash_icon(mut f, Hit { rect: more, op: .TrashMore }, "ellipsis", "휴지통 작업", !t.busy, t.popup == .More)
+}
+
+priv fn trash_filter_input(mut f: ShellFrame, s: Shell, r: Box) {
+    let active = s.field == .TrashFilter
+    let text = if active { s.query.clone() } else { s.trash.filter.clone() }
+    let hit = Hit { rect: r, op: .TrashFilter }
+    let hint = "이름으로 검색"
+    let (label, clear) = panel_search_input(mut f, hit, hint, active, text.is_empty())
+    if text.is_empty() { caption(mut f, label, hint, navigation_size(f.style), BROWSE_META, false, false) }
+    else {
+        if !active { caption(mut f, label, text, navigation_size(f.style), BROWSE_INK, false, false) }
+        trash_icon(mut f, Hit { rect: clear, op: .TrashClearFilter }, "xmark.circle.fill", "검색어 지우기", !s.trash.busy)
+    }
+}
+
+priv struct TrashLayout {
+    scope: Option<Box> = .None
+    filter: Option<Box> = .None
+    notice: Vec<str> = []
+    body: Box
+}
+
+// Keep room for the whole retry editor in a short split. When only one
+// toolbar fits, the search field temporarily replaces the scope picker.
+priv fn trash_layout(t: TrashPanel, r: Box) -> TrashLayout {
+    let layout = TrashLayout { body: r }
+    let y = r.y + PANEL_HEADER_HEIGHT
+    let reserve = if t.editing != 0 { TRASH_EDIT_HEIGHT }
+                  else if t.failed.len() > 0 { TRASH_FAILURE_HEIGHT } else { PANEL_DETAIL_HEIGHT }
+    let end = r.y + r.h - reserve
+    if y + FIND_INPUT_HEIGHT <= end && (!t.search || y + 2.0 * FIND_INPUT_HEIGHT <= end) {
+        layout.scope = .Some(panel_input_box(r, y))
+        y += FIND_INPUT_HEIGHT
+    }
+    if t.search && y + FIND_INPUT_HEIGHT <= end {
+        layout.filter = .Some(panel_input_box(r, y))
+        y += FIND_INPUT_HEIGHT
+    }
+    if !t.notice.is_empty() && y + 16.0 <= end {
+        layout.notice = shortcut_error_lines(t.notice, r.w - 2.0 * PANEL_TEXT_X)
+        if y + 32.0 > end { layout.notice.truncate(1) }
+        y += 16.0 * layout.notice.len().to_f64()
+    }
+    layout.body = area(r.x, y, r.w, std.f64.max(0.0, r.y + r.h - y))
+    move layout
+}
+
+priv fn trash_page_start(s: Shell, r: Box, end: u64) -> u64 {
+    let t: view TrashPanel = s.trash
+    let room = trash_layout(t, r).body.h
+    let i = std.num.min(end, t.rows.len())
+    while i > 0 {
+        let h = trash_row_height(t, t.items[t.rows[i - 1]])
+        if room < h { break }
+        room -= h
+        i -= 1
+    }
+    i
+}
+
+priv fn trash_visible_rows(s: Shell, r: Box) -> u64 {
+    let t: view TrashPanel = s.trash
+    let room = trash_layout(t, r).body.h
+    let first = std.num.min(t.offset, t.rows.len())
+    for i in first..t.rows.len() {
+        room -= trash_row_height(t, t.items[t.rows[i]])
+        if room < 0.0 { return i - first }
+    }
+    t.rows.len() - first
+}
+
+priv fn draw_trash_panel(mut f: ShellFrame, s: Shell, r: Box) {
+    fill_shell(mut f, r, BROWSE_SIDE, 0.0)
+    let t: view TrashPanel = s.trash
+    trash_title(mut f, t, r)
+    let layout = trash_layout(t, r)
+    if layout.scope is .Some(slot) {
+        let picker = Box { w: slot.w - PANEL_BUTTON_SIZE - 4.0, ..slot }
+        let label = trash_scope_name(t)
+        let short = transfer_label(label, picker.w - 32.0, navigation_size(f.style))
+        picker_trigger(mut f, Hit { rect: picker, op: .TrashScope }, short, "휴지통 범위 · $label",
+                       !t.busy && !t.scopes.is_empty(), !trash_has_scope(t))
+        let search = area(slot.x + slot.w - PANEL_BUTTON_SIZE, slot.y + 2.0, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
+        trash_icon(mut f, Hit { rect: search, op: .TrashSearch }, "magnifyingglass", "휴지통 검색", !t.busy, t.search)
+    }
+    if layout.filter is .Some(slot) {
+        if layout.scope.is_none() {
+            let close = area(slot.x + slot.w - PANEL_BUTTON_SIZE, slot.y + 2.0, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE)
+            trash_filter_input(mut f, s, Box { w: slot.w - PANEL_BUTTON_SIZE - 4.0, ..slot })
+            trash_icon(mut f, Hit { rect: close, op: .TrashSearch }, "xmark", "검색 닫기", !t.busy)
+        } else { trash_filter_input(mut f, s, slot) }
+    }
+    let body = layout.body
+    if !layout.notice.is_empty() {
+        let h = 16.0 * layout.notice.len().to_f64()
+        let note = area(r.x + PANEL_TEXT_X, body.y - h, r.w - 2.0 * PANEL_TEXT_X, h)
+        let y = note.y
+        for line in layout.notice {
+            caption(mut f, Box { y, h: 16.0, ..note }, line, PANEL_META_SIZE, BROWSE_NOTE, false, false)
+            y += 16.0
+        }
+        part(mut f, Hit { rect: note, op: .Idle }, t.notice, LIST_ITEM, false, false)
+    }
+    if t.rows.is_empty() {
+        if !t.notice.is_empty() || t.busy { return }
+        side_hint(mut f, body, if t.filter.is_empty() { "휴지통이 비어 있습니다." } else { "검색 결과가 없습니다." })
+        return
+    }
+    let start = std.num.min(t.offset, t.rows.len())
+    let y = body.y
+    let count = 0u64
+    for i in start..t.rows.len() {
+        let item: view ArchiveItem = t.items[t.rows[i]]
+        let height = trash_row_height(t, item)
+        if y + height > body.y + body.h { break }
+        draw_trash_row(mut f, s, item, area(body.x, y, body.w, height))
+        y += height
+        count += 1
+    }
+    side_scrollbar(mut f, body, t.rows.len(), count, start)
+}

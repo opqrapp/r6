@@ -54,7 +54,7 @@ priv fn removal_rows(action: OrganizationAction, review: RemovalReview, block: b
         if !is_uuid(space.id) || space.name.is_empty() || (block && !space.after.is_empty()) { fail invalid_account() }
         let before = effect_label(space.before)?
         let after = effect_label(space.after)?
-        let detail = if space.archived { "아카이브 · 복원 시 $after" } else { "$before → $after" }
+        let detail = if space.archived { "휴지통 · 복원 시 $after" } else { "$before → $after" }
         let effect = if block { "삭제" } else { "유지" }
         if !space.direct.is_empty() {
             let role = effect_label(space.direct)?

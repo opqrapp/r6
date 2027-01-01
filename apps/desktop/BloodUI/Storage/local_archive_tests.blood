@@ -33,6 +33,7 @@ priv fn exercise_local_archive() needs { SQLite, Disk, RankEntropy } fails { Iss
     assert (try local_archive(space, false, LocalArchive { op: .Archive, id: folder.id.clone(), token: stale[0].token.clone() })).is_err()
     let separate = archive_for_test(space, extra)?
     let saved = archive_for_test(space, folder)?
+    assert separate.path == "${space.name} › 자료" && separate.impactKnown
     assert saved.count == 2 && db_entries(space.db)?.is_empty()
     let all = db_entries(space.db, true)?
     assert all.len() == 3 && all[0].name == folder.name && all[1].parent == parent

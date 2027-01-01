@@ -40,21 +40,45 @@ func (s *Store) PurgeWorkspace(ctx context.Context, user string, ws Workspace) e
 	return tx.Commit()
 }
 
-// Bind the review to the actual set of recipients, including changes of role.
-func (s *Store) ArchiveAudience(ctx context.Context, id string) (string, error) {
-	var grants string
-	err := s.db.QueryRowContext(ctx, `SELECT json_group_array(json_array(id,role,document,user_id) ORDER BY id)
+type ArchiveAccess struct {
+	Roster   string
+	Team     bool
+	External int
+	Direct   int
+}
+
+// Count each external sharing route once, even for multi-member teams.
+// The managing team's explicit viewer grant also reaches the whole team.
+const archivePaths = `WITH paths AS (
+ SELECT p.user_id,p.role,p.scope,
+ p.scope IN ('org:'||w.organization_id,'team:'||w.id||':'||w.organization_id) AS local_team
+ FROM workspace_paths p JOIN workspaces w ON w.id=p.workspace_id WHERE p.workspace_id=?1)`
+
+const archiveImpact = `
+ (SELECT count(DISTINCT user_id)>1 FROM paths WHERE local_team),
+ (SELECT count(DISTINCT scope) FROM paths WHERE NOT local_team
+  AND user_id NOT IN (SELECT user_id FROM paths WHERE local_team))`
+
+// Bind the review to all access paths and grants. Projections can outlive
+// revoked invitations, so count the actual document grants we will delete.
+func (s *Store) ArchiveAudience(ctx context.Context, id, selected string) (ArchiveAccess, error) {
+	var access ArchiveAccess
+	err := s.db.QueryRowContext(ctx, archivePaths+`
+ SELECT json_group_array(json_array(id,role,document,user_id) ORDER BY id),`+archiveImpact+`,
+ count(*) FILTER(WHERE document IN (SELECT value FROM json_each(?2)))
  FROM (SELECT id,role,document,user_id FROM grants WHERE workspace_id=?1
- UNION ALL SELECT scope||user_id,role,'member',user_id FROM workspace_paths WHERE workspace_id=?1)`, id).Scan(&grants)
-	return grants, err
+ UNION ALL SELECT scope||user_id,role,'member',user_id FROM paths)`, id, selected).
+		Scan(&access.Roster, &access.Team, &access.External, &access.Direct)
+	return access, err
 }
 
 // Restored entries inherit workspace access. Grants to other documents
 // have no effect on who will see the restored content.
-func (s *Store) RestoreAudience(ctx context.Context, id string) (string, error) {
-	var audience string
-	err := s.db.QueryRowContext(ctx, collaboratorRoster+`
- SELECT json_group_array(json_array(user_id,role,scope) ORDER BY user_id) FROM roster`, id, "").Scan(&audience)
+func (s *Store) RestoreAudience(ctx context.Context, id string) (ArchiveAccess, error) {
+	var audience ArchiveAccess
+	err := s.db.QueryRowContext(ctx, archivePaths+`
+ SELECT json_group_array(json_array(user_id,role,scope) ORDER BY user_id,scope),`+archiveImpact+`
+ FROM paths`, id).Scan(&audience.Roster, &audience.Team, &audience.External)
 	return audience, err
 }
 

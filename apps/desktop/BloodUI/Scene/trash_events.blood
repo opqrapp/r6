@@ -1,0 +1,182 @@
+namespace outline
+
+priv fn trash_scroll(offset: u64, limit: u64, delta: f64) -> u64 {
+    let step = std.f64.clamp(std.f64.abs(delta) / 15.0, 1.0, 30.0).to_u64()
+    if delta < 0.0 { std.num.min(limit, offset + step) } else { offset - std.num.min(step, offset) }
+}
+
+priv fn trash_popup_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    let input = app.shell.field == .TrashWord
+    let marked = app.docs[app.active].input.mark.is_some()
+    if e.op == .Focus && e.arg != .Focused && !marked {
+        close_trash_popup(mut app.shell)
+        app.archive_next = .None
+        reflow(mut app)
+        return .None
+    }
+    if (e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel)) && !marked {
+        return .Some(invoke(mut app, .TrashCancel, .None, .None, ""))
+    }
+    if e.op == .Scroll {
+        let t: view TrashPanel = app.shell.trash
+        app.shell.trash.popup_offset = trash_scroll(t.popup_offset, t.layout.limit, e.y)
+        return .Some(true)
+    }
+    if is_pointer_op(e.op) || e.op == .ContextMenu {
+        if input && ((e.op == .MouseDown && inside(app, e.x, e.y)) || app.dragging) { return .None }
+        if e.op == .MouseDown || e.op == .ContextMenu {
+            let rect = displayed_popover(app.shell, 85, app.shell.trash.layout.rect)
+            if !view_contains(rect, e.x, e.y) && !marked {
+                return .Some(invoke(mut app, .TrashCancel, .None, .None, ""))
+            }
+        }
+        if button_event(mut app, e) is .Some(ok) { return .Some(ok) }
+        return .Some(true)
+    }
+    if marked { return .None }
+    if e.op == .Tab {
+        let command: CommandArg = if e.arg == .BackTab { .ControlPrevious } else { .ControlNext }
+        let frame = shell_frame(app.shell, app.width, app.height)
+        return .Some(move_stop(mut app.shell.controls, frame.parts, command))
+    }
+    if e.op == .Newline {
+        if input {
+            if app.shell.trash.word != "영구 삭제" { return .Some(true) }
+            return .Some(invoke(mut app, .TrashAccept, .None, .None, ""))
+        }
+        if app.shell.controls.active {
+            let frame = shell_frame(app.shell, app.width, app.height)
+            if focus_index(frame.parts, app.shell.controls.stop) is .Some(i) {
+                return .Some(activate_part(mut app, frame.parts[i]))
+            }
+        }
+        return .Some(true)
+    }
+    if !input {
+        if vertical_move(e) {
+            let t: view TrashPanel = app.shell.trash
+            let delta = if e.arg == .VisualDown { -1.0 } else { 1.0 }
+            app.shell.trash.popup_offset = trash_scroll(t.popup_offset, t.layout.limit, delta)
+            return .Some(true)
+        }
+        if is_text_input_op(e.op) || is_keyboard_edit_op(e.op) { return .Some(true) }
+    }
+    if e.op == .KeyStroke { return .Some(false) }
+    .None
+}
+
+priv fn trash_list_step(mut app: Editor, down: bool, shift: bool) -> bool {
+    let t: view TrashPanel = app.shell.trash
+    let n = t.rows.len()
+    let at = if down { 0u64 } else { n }
+    for i in 0..n {
+        if t.items[t.rows[i]].key == t.focus {
+            at = if down { i + 1 } else { i }
+            break
+        }
+    }
+    while (down && at < n) || (!down && at > 0) {
+        if !down { at -= 1 }
+        let item: view ArchiveItem = t.items[t.rows[at]]
+        if down { at += 1 }
+        if !item.canPurge { continue }
+        let key = item.key
+        if shift { let _ = trash_toggle(mut app.shell.trash, key, true) }
+        else { trash_focus(mut app.shell.trash, key) }
+        reveal_trash_focus(mut app)
+        break
+    }
+    true
+}
+
+priv fn trash_list_key(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
+    if app.docs[app.active].input.mark.is_some() { return .None }
+    let field = app.shell.field
+    if e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel) {
+        if field == .TrashParent || field == .TrashName {
+            dismiss_field(mut app.shell)
+            app.shell.trash.editing = 0
+            reflow(mut app)
+            return .Some(true)
+        }
+        let op: CommandOp = if app.shell.trash.search { .TrashSearch } else { .TrashBack }
+        return .Some(invoke(mut app, op, .None, .None, ""))
+    }
+    if field == .TrashParent || field == .TrashName {
+        let key = value_arg(app.shell.trash.editing)
+        if e.op == .Newline { return .Some(invoke(mut app, .TrashRetry, key, .None, "")) }
+        if e.op != .Tab { return .None }
+        let next: CommandOp = if field == .TrashName { .TrashParent } else { .TrashName }
+        return .Some(invoke(mut app, next, key, .None, ""))
+    }
+    if field == .TrashFilter {
+        if e.op != .Newline && e.op != .Tab && !(vertical_move(e) && e.arg == .VisualDown) { return .None }
+        trash_blur(mut app)
+        reflow(mut app)
+        return .Some(trash_list_step(mut app, true, false))
+    }
+    if field != .Idle || app.shell.controls.active { return .None }
+    if vertical_move(e) { return .Some(trash_list_step(mut app, e.arg == .VisualDown, e.option == .ExtendSelection)) }
+    if e.op == .SelectAll || (e.op == .KeyStroke && e.a == 1 && text == "a") {
+        return .Some(invoke(mut app, .TrashAll, .None, .None, ""))
+    }
+    if e.op == .Newline { return .Some(invoke(mut app, .TrashRestore, .None, .None, "")) }
+    if e.op == .Insert && text == " " {
+        let key = value_arg(app.shell.trash.focus)
+        return .Some(invoke(mut app, .TrashToggle, key, .None, ""))
+    }
+    if e.op == .Tab { return .Some(invoke(mut app, .TrashFilter, .None, .None, "")) }
+    if is_text_input_op(e.op) || is_keyboard_edit_op(e.op) { return .Some(true) }
+    .None
+}
+
+priv fn trash_owns_input(s: Shell) -> bool {
+    s.trash.popup != .None || (s.trash.open && (s.trash.list_focus || trash_field(s.field)))
+}
+
+priv fn trash_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
+    if app.archive_job != .Idle { return archive_wait_event(mut app, e) }
+    if !app.ready || app.locked || app.switching { return .None }
+    // Native copy, cut and paste read the document selection after a successful Copy.
+    let popup = app.shell.trash.popup != .None
+    let input = if popup { app.shell.field == .TrashWord } else { app.shell.field != .Idle }
+    if !input && is_clipboard_edit_op(e.op) && trash_owns_input(app.shell) {
+        return .Some(false)
+    }
+    if popup { return trash_popup_event(mut app, e) }
+    if !app.shell.trash.open || app.shell.menu.mode != .Idle || app.shell.account_menu != 0 || overlay_mode(app.shell) {
+        return .None
+    }
+    if e.op == .MouseDown || e.op == .ContextMenu || e.op == .Scroll {
+        let .Some(r) = trash_frame(app) else { return .None }
+        let y = if e.op == .Scroll { e.b.to_f64() } else { e.y }
+        let panel = within(r, e.x, y)
+        if e.op == .Scroll {
+            if !panel { return .None }
+            if app.shell.field == .TrashName || app.shell.field == .TrashParent { return .Some(true) }
+            let limit = trash_page_start(app.shell, r, app.shell.trash.rows.len())
+            app.shell.trash.offset = trash_scroll(app.shell.trash.offset, limit, e.y)
+            return .Some(true)
+        }
+        app.shell.trash.list_focus = panel
+        app.shell.trash.shifted = panel && (e.b & 1) != 0
+        if !panel {
+            if trash_field(app.shell.field) {
+                if app.docs[0].input.mark.is_some() { return .Some(true) }
+                trash_blur(mut app)
+                reflow(mut app)
+            }
+            return .None
+        }
+        if e.op == .ContextMenu { return .Some(true) }
+        if trash_field(app.shell.field) && inside(app, e.x, e.y) { return .None }
+        if button_event(mut app, e) is .Some(done) { return .Some(done) }
+        let f = shell_frame(app.shell, app.width, app.height)
+        if shell_hit(f, e.x, y) is .Some(hit) && hit.op == .ResizeSidebar { return .None }
+        return .Some(true)
+    }
+    if app.shell.trash.list_focus || trash_field(app.shell.field) {
+        return trash_list_key(mut app, e, text)
+    }
+    .None
+}

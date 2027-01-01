@@ -1,0 +1,64 @@
+namespace outline
+
+// One backend selection is live per session, even if two windows share a space.
+priv struct ArchiveSurface {
+    window: u64
+    organization: u64
+    revision: u64
+    account: str
+    user: str
+    anchor: Option<Box>
+}
+
+priv fn archive_row(app: Editor, space: u64, entry: u64) -> Box {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    for hit in frame.hits {
+        if hit.op == .TrashWorkspace && entry == 0 && arg_value(hit.b) == space { return hit.rect }
+        let .Some(panel) = frame.explorer else { continue }
+        if !within(panel, hit.rect.x, hit.rect.y) { continue }
+        match hit.op {
+            .SpaceHeader => if entry == 0 && arg_value(hit.a) == space { return hit.rect }
+            .ToggleCollection | .OpenDocument => {
+                if space == app.shell.catalog.activeSpace && arg_value(hit.a) == entry { return hit.rect }
+            }
+            .PreviewCollection | .PreviewDocument => {
+                if arg_value(hit.a) == entry && arg_value(hit.b) == space { return hit.rect }
+            }
+            _ => {}
+        }
+    }
+    // The row can have scrolled away while its context menu was up.
+    let r = frame.explorer ?? frame.side ?? area(0.0, 0.0, app.width, app.height)
+    area(r.x + r.w * 0.5, r.y + PANEL_HEADER_HEIGHT * 0.5, 1.0, 1.0)
+}
+
+priv fn archive_surface(app: Editor, op: CommandOp, space: u64, entry: u64) -> ArchiveSurface {
+    let c: view Catalog = app.shell.catalog
+    let anchor: Option<Box> = if op == .ArchivePreview { .Some(archive_row(app, space, entry)) } else { .None }
+    ArchiveSurface { window: app.window, organization: c.activeOrganization, revision: c.accessRevision,
+                     account: c.account.clone(), user: c.badge.key.clone(), anchor }
+}
+
+priv fn owns_archive_surface(app: Editor, source: ArchiveSurface) -> bool {
+    let c: view Catalog = app.shell.catalog
+    app.ready && !app.locked && app.window == source.window && c.activeOrganization == source.organization &&
+        c.account == source.account && c.badge.key == source.user && trash_context_available(app.shell)
+}
+
+priv fn update_archive_surface(mut app: Editor) {
+    let .Some(source) = app.archive_surface else { return }
+    if !owns_archive_surface(app, source) { app.archive_surface = .None; return }
+    app.archive_surface = .Some(ArchiveSurface { revision: app.shell.catalog.accessRevision, ..source.clone() })
+}
+
+// Mirror the actual dock slot, including split columns and right-hand explorers.
+priv fn archive_bounds(app: Editor, moving: bool) -> Option<Box> {
+    let .Some(source) = app.archive_surface else { return .None }
+    if !owns_archive_surface(app, source) || source.revision != app.shell.catalog.accessRevision ||
+       app.shell.gallery.active || app.shell.file || app.switching || app.unbound { return .None }
+    if moving { return source.anchor }
+    let s: view Shell = app.shell
+    if source.anchor.is_some() || s.space_share.is_some() || (s.trash.popup == .None && overlay_mode(s)) ||
+       s.rename.is_some() || app.width < 490.0 || app.height < 300.0 { return .None }
+    trash_frame(app)
+}

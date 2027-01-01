@@ -121,10 +121,6 @@ typedef NS_ENUM(uint64_t, HGHostEffect) {
     HGEffectNewFile = HGNewFile,
     HGEffectChooseFile = HGChooseFile,
     HGEffectGallery = HGGallery,
-    HGEffectArchiveList = HGArchiveList,
-    HGEffectArchivePreview = HGArchivePreview,
-    HGEffectArchiveComplete = HGArchiveCommit,
-    HGEffectArchiveError = 208,
 };
 
 // Shared with main_menu_state in Scene/queries.blood.

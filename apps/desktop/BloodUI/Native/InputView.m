@@ -29,7 +29,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     BOOL _retryPending;
     NSPoint _startPoint;
     BOOL _tabDrag;
-    BOOL _findCompositionKey;
+    BOOL _fieldCompositionKey;
     BOOL _koreanKey;
     NSUInteger _hangulEnd;
     __weak HGInputView *_explorerTarget;
@@ -411,11 +411,11 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     if (enter || event.keyCode == 48 || event.keyCode == 53 || event.keyCode == 125 || event.keyCode == 126) {
         HGAction field = hg_query(self.handle, HGField);
         BOOL documentFind = field == HGFind || field == HGReplaceInDocument;
-        if ((documentFind || field == HGFilterShortcuts) && self.hasMarkedText) {
+        if ((documentFind || panelConsumesCompositionKey(field)) && self.hasMarkedText) {
             // The IME can commit and forward a selector in the same key event.
-            _findCompositionKey = YES;
+            _fieldCompositionKey = YES;
             [self interpretKeyEvents:@[event]];
-            _findCompositionKey = NO;
+            _fieldCompositionKey = NO;
             return;
         }
         if (enter && documentFind) {
@@ -447,7 +447,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 }
 
 - (void)doCommandBySelector:(SEL)selector {
-    if (_findCompositionKey && !self.hasMarkedText) return;
+    if (_fieldCompositionKey && !self.hasMarkedText) return;
     if (![self handleCommand:selector]) [super doCommandBySelector:selector];
 }
 

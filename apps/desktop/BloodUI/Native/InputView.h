@@ -14,6 +14,11 @@ typedef struct {
     double x, y;
 } HGEvent;
 
+static inline BOOL panelConsumesCompositionKey(HGAction field) {
+    return field == HGFilterShortcuts || field == HGTrashFilter || field == HGTrashWord ||
+           field == HGTrashName || field == HGTrashParent;
+}
+
 @interface HGInputView : NSView <NSTextInputClient>
 @property (nonatomic, readonly) uint64_t handle;
 @property (nonatomic, readonly) uint64_t sessionHandle;

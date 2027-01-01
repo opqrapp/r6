@@ -103,6 +103,7 @@ priv struct Editor {
     panel_document: u64 = 0
     panel_space_share: u64 = 0
     archive_job: CommandOp = .Idle
+    archive_surface: Option<ArchiveSurface> = .None
     archive_origin: Option<ArchiveOrigin> = .None
     archive_next: Option<TreeTarget> = .None
     requested_panel: Option<PanelKind> = .None
@@ -201,6 +202,7 @@ priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
 priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     reconcile_space_share(mut app.shell)
     prepare_space_share_rows(mut app.shell)
+    reconcile_trash(mut app)
     reconcile_publication(mut app)
     layout_shortcut_panel(mut app)
     let old = app.active

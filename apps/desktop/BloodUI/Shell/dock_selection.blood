@@ -67,6 +67,7 @@ priv fn stack_mode(s: Shell, other: bool) -> u64 {
 
 priv fn shown_tools(s: Shell, other: bool) -> Vec<ToolPart> {
     let mode = stack_mode(s, other)
+    if s.trash.open && mode == 1 { return [ToolPart { mode }] }
     if other { tool_parts(s.dock.other, mode) } else { tool_parts(s.dock.main, mode) }
 }
 

@@ -1,0 +1,103 @@
+namespace outline
+
+test "trash restore keeps unchecked and conflicting items and restores independent selections" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults } {
+        let temp = scratch_folder()?
+        defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+        let space = open_package("$temp/local", true, false)?
+        defer close_package(space)
+        space.local_only = true
+        space.remote = uuid()
+        space.key = 1
+        space.org = uuid()
+        let b = Backend { active: 1, next_id: 2, api: AccountAPI { local: true }, spaces: [space.clone()] }
+        b.profile.organizations = [AccountOrganization { name: "팀", id: space.org.clone(), role: "admin" }]
+        let keys = Vec.new<u64>()
+        for name in ["유지", "충돌", "복원"] {
+            let doc = create_entry(space, "document", name, .None, [], .None)?
+            let record = archive_for_test(space, doc)?
+            let key = issue_id(mut b)
+            keys.push(key)
+            let target = ArchiveTarget { record, user: "", personal: false, active: false, space: 1 }
+            b.archive.targets.insert(key, move target)
+        }
+        let _ = create_entry(space, "document", "충돌", .None, [], .None)?
+        let query = ArchiveRequest { action: "restore", keys: [keys[2], keys[1]] }
+        query.parent = "/"
+        assert (try checked_archive_targets(b.archive, query, "")).is_err()
+        query.parent = ""
+        let jobs = Vec.new<ArchiveJob>()
+        prepare_archive_mutation(mut b, query, mut jobs)?
+        let _ = finish_archive(mut b, query, LibraryReply {})?
+        assert jobs.is_empty() && b.archive.targets.is_empty()
+        assert b.archive.result.failed == [keys[1]] && b.archive.result.message.contains("충돌")
+        let rows = local_archive(space, false, LocalArchive { op: .List })?
+        assert rows.len() == 2 && rows[0].name == "충돌" && rows[1].name == "유지"
+    }
+}
+
+test "trash preview never assumes a syncable private document stays unpublished" {
+    provide { Disk, SQLite, RankEntropy } {
+        let temp = scratch_folder()?
+        defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+        let space = open_package("$temp/private", true, false)?
+        defer close_package(space)
+        space.remote = uuid()
+        space.key = 1
+        let doc = create_personal(mut space, "비공개", .None, [workspace_text("내용")])?
+        let b = Backend { active: 1, next_id: 2, spaces: [space.clone()] }
+        let handle = handle_for(mut b, 1, doc.id)
+        let query = ArchiveRequest { action: "preview", space: 1, entry: handle }
+        for remote in [0i64, 1i64] {
+            if remote != 0 {
+                record_private(space.personal_db, doc.id, .Some(PrivateVersion { local: 1, remote }))?
+            }
+            b.archive = ArchiveSession {}
+            assert archive_preview_job(mut b, query)?.is_none()
+            assert b.archive.result.items.len() == 1 && !b.archive.result.items[0].impactKnown
+        }
+        space.local_only = true
+        assert local_archive(space, true, LocalArchive { op: .Preview, id: doc.id.clone() })?[0].impactKnown
+    }
+}
+
+test "trash private restore retains local conflicts when a different push fails or waits" {
+    provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults } {
+        for paused in [true, false] {
+            let temp = scratch_folder()?
+            defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+            let space = open_package("$temp/private", true, false)?
+            defer close_package(space)
+            space.remote = uuid()
+            space.key = 1
+            let b = Backend { active: 1, next_id: 2, paused }
+            let keys = Vec.new<u64>()
+            for name in ["이름 충돌", "로컬 복원"] {
+                let doc = create_personal(mut space, name, .None, [workspace_text("글")])?
+                let record = archive_for_test(space, doc)?
+                let key = issue_id(mut b)
+                keys.push(key)
+                b.archive.targets.insert(key, ArchiveTarget { record, user: "", personal: true, active: false, space: 1 })
+            }
+            let _ = create_entry(space, "document", "이름 충돌", .None, [], .None)?
+            b.spaces = [space.clone()]
+            let query = ArchiveRequest { action: "restore", keys: keys.clone() }
+            let jobs = Vec.new<ArchiveJob>()
+            prepare_archive_mutation(mut b, query, mut jobs)?
+            let reply = LibraryReply {}
+            if paused { assert jobs.is_empty() }
+            else {
+                assert jobs.len() == 1 && jobs[0].key == keys[1]
+                reply.failed = [keys[1]]
+                reply.error = .Some(Issue { code: 507, message: "공간 부족" })
+            }
+            let _ = finish_archive(mut b, query, reply)?
+            let result = b.archive.result
+            assert !result.locked && result.failed == [keys[0]]
+            assert result.message.contains("이 Mac에서 1개 복원 · 서버 확인 0개 · 동기화 대기 1개")
+            assert result.message.contains("이름 충돌") && result.message.contains("공간 부족") != paused
+            let remaining = local_archive(space, true, LocalArchive { op: .List })?
+            assert remaining.len() == 1 && remaining[0].name == "이름 충돌"
+        }
+    }
+}

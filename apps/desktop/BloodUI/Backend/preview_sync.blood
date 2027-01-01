@@ -48,7 +48,7 @@ priv fn sync_verified_preview(mut b: Backend, space: Workspace) -> bool
     needs { Disk, SQLite, RankEntropy, Workers, Defaults } fails { Issue } {
     if space.local_only || b.sync.jobs.contains(space.key) { return true }
     if b.offline || b.phase != "ready" || b.api.token.is_empty() || b.library.refresh_failed ||
-       b.archive.pending.is_some() || b.archive.stopped == space.key || (b.admin.stage == "trash" && b.admin.worker != 0) {
+       b.archive.pending.is_some() || b.archive.stopped.contains(space.key) || (b.admin.stage == "trash" && b.admin.worker != 0) {
         return false
     }
     if setting_read(b.suite, pause_key(space)?) == "true" { return true }
