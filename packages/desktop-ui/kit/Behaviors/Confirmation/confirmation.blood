@@ -1,0 +1,17 @@
+namespace deskui
+
+pub fn confirmation_next(current: AlertDecision) -> AlertDecision {
+    match current {
+        .Cancel => .Confirm
+        .Confirm => .Cancel
+    }
+}
+
+pub fn AlertPrompt.button_kind(prompt: AlertPrompt, decision: AlertDecision) -> ui.kit.ButtonKind {
+    if decision == .Cancel { return .Secondary }
+    if prompt.destructive { .Danger } else { .Primary }
+}
+
+pub fn AlertPrompt.button_label(prompt: AlertPrompt, decision: AlertDecision) -> str {
+    if decision == .Cancel { prompt.cancel.clone() } else { prompt.confirm.clone() }
+}

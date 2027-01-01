@@ -5,7 +5,7 @@ fn Page.ui3_icon(page: Page) -> Option<deskui.Icon> {
     match page {
         .Accordion | .DropdownMenu | .NativeSelect | .Select => .Some(.DownSmall)
         .Alert => .Some(.Info)
-        .AlertDialog => .Some(.Warning)
+        .AlertDialog | .ConfirmationPopover => .Some(.Warning)
         .AspectRatio => .Some(.Frame)
         .Attachment | .Form => .Some(.Page)
         .Avatar => .Some(.Person)

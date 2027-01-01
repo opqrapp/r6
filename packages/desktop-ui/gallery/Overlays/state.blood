@@ -2,6 +2,7 @@ namespace gallery
 
 struct OverlaysState {
     open: bool = false
+    revoked: bool = false
     deleted: bool = false
     daily: bool = false
     target: u64 = 5
@@ -26,6 +27,7 @@ struct OverlaysState {
 enum OverlaysMsg {
     Open { page: Page }
     Close { page: Page }
+    Invitation { decision: deskui.AlertDecision }
     Decide { decision: deskui.AlertDecision }
     Daily
     Compact
@@ -60,6 +62,7 @@ fn overlays_close(mut s: OverlaysState) {
 fn overlays_reset(mut s: OverlaysState, page: Page) {
     overlays_close(mut s)
     match page {
+        .ConfirmationPopover => s.revoked = false
         .AlertDialog => s.deleted = false
         .Dialog => s.daily = false
         .Drawer => s.target = 5
@@ -80,6 +83,7 @@ fn overlays_reset(mut s: OverlaysState, page: Page) {
 
 fn overlay_trigger(page: Page) -> ui.Id {
     let root = stage(page)
+    if page == .ConfirmationPopover { return root.child("invitation").child("open") }
     if page == .Popover { return root.child("options").child("view").child("trigger") }
     root.child("open")
 }
@@ -93,13 +97,20 @@ fn overlays_update(mut s: OverlaysState, move action: OverlaysMsg, mut cmds: ui.
     match action {
         .Open { page } => {
             s.open = true
-            if page != .Popover {
+            if page == .ConfirmationPopover {
+                cmds.focus(stage(page).child("invitation").child("panel").child("actions").child("cancel"))
+            } else if page != .Popover {
                 let panel = ui.key("desk").child("modal").child("frame").child("panel")
                 if page == .AlertDialog { cmds.focus(panel.child("actions").child("cancel")) }
                 else { cmds.focus(panel.child("heading").child("close")) }
             }
         }
         .Close { page } => close_modal(mut s, page, mut cmds)
+        .Invitation { decision } => {
+            if !s.open { return }
+            if decision == .Confirm { s.revoked = true }
+            close_modal(mut s, .ConfirmationPopover, mut cmds)
+        }
         .Decide { decision } => {
             if !s.open { return }
             if decision == .Confirm { s.deleted = true }

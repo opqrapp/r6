@@ -89,3 +89,33 @@ test "overlay gallery popover keeps inner switches interactive and returns focus
     click(mut w, mut s, mut sh, view.child("panel").child("close"))
     assert !s.overlays.open && w.focused() == trigger
 }
+
+test "confirmation popover defaults to keep, restores focus, confirms explicitly and resets" {
+    let page = Page.ConfirmationPopover
+    let s = State { page }
+    let w = ui.Scene.open<Msg>(768, MIN_WIDTH, MIN_HEIGHT)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let root = stage(page).child("invitation")
+    let trigger = root.child("open")
+    let actions = root.child("panel").child("actions")
+    click(mut w, mut s, mut sh, trigger)
+    assert s.overlays.open && w.focused() == actions.child("cancel")
+    let assert .Some(action) = w.a11y.node(actions.child("confirm"))
+    assert action.label_len.to_u64() == "예, 초대 취소".len()
+    w.input_with(mut s, .Key { key: .Tab }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.focused() == actions.child("confirm")
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !s.overlays.open && !s.overlays.revoked && w.focused() == trigger
+    click(mut w, mut s, mut sh, trigger)
+    click(mut w, mut s, mut sh, toolbar().child("mode").child("options").child("다크"))
+    assert !s.overlays.open && !s.overlays.revoked && s.theme == .Light
+    click(mut w, mut s, mut sh, trigger)
+    click(mut w, mut s, mut sh, actions.child("confirm"))
+    assert !s.overlays.open && s.overlays.revoked
+    ui.dispatch_with(mut w, mut s, .Reset, draw, on)
+    assert !s.overlays.revoked
+}

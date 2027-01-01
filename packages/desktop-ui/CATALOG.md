@@ -1,6 +1,6 @@
 # Desk UI 컴포넌트 목록
 
-[shadcn/ui의 All Components](https://ui.shadcn.com/docs/components) 66종과 Form, Sonner를 포함한다. 첫 열은 사용 설명서, 둘째 열은 Blood 구현으로 연결된다. 원본 링크에서 웹 사용 예를 비교할 수 있다.
+[shadcn/ui의 All Components](https://ui.shadcn.com/docs/components) 66종과 Form, Sonner, Confirmation Popover를 포함한다. 첫 열은 사용 설명서, 둘째 열은 Blood 구현으로 연결된다. 원본 링크에서 웹 사용 예를 비교할 수 있다.
 
 소스의 공개 함수는 `deskui` 패키지로 호출한다. 예제의 `theme`, 상태와 메시지는 사용하는 앱에서 공급한다. [갤러리](gallery/main.blood)에서 상태 초기화, 명령 처리, 팝업 레이어를 연결하는 방법을 확인할 수 있다.
 
@@ -33,6 +33,7 @@
 
 | 컴포넌트 | Blood API | shadcn/ui |
 | --- | --- | --- |
+| [Confirmation Popover](kit/Components/ConfirmationPopover/README.md) | [`deskui.confirmation_popover`](kit/Components/ConfirmationPopover/confirmation_popover.blood) | 추가 제공 |
 | [Alert Dialog](kit/Components/AlertDialog/README.md) | [`deskui.alert_dialog`](kit/Components/AlertDialog/alert_dialog.blood) | [원본](https://ui.shadcn.com/docs/components/base/alert-dialog) |
 | [Dialog](kit/Components/Dialog/README.md) | [`deskui.dialog`](kit/Components/Dialog/dialog.blood) | [원본](https://ui.shadcn.com/docs/components/base/dialog) |
 | [Drawer](kit/Components/Drawer/README.md) | [`deskui.drawer`](kit/Components/Drawer/drawer.blood) | [원본](https://ui.shadcn.com/docs/components/base/drawer) |

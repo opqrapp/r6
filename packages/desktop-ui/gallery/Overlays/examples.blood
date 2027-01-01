@@ -55,6 +55,19 @@ fn overlays_preview(mut v: ui.View<Msg>, s: State, p: deskui.Palette) {
             }
             tip(mut v, if s.overlays.grid { "격자 켜짐" } else { "격자 꺼짐" }, p)
         }
+        .ConfirmationPopover => {
+            v.col("invitation", ui.Box { w: .Fixed(deskui.CONFIRMATION_WIDTH), align: .Center, gap: deskui.SPACE_SM }) { mut v =>
+                let pending = !s.overlays.revoked
+                deskui.button(mut v, "open", "초대 취소…", .{ disabled: !pending }, s.theme, overlay(.Open { page }))
+                let prompt = deskui.AlertPrompt {
+                    title: "초대를 취소할까요?", description: "이 초대로는 더 이상 참여할 수 없습니다."
+                    cancel: "아니요, 유지", confirm: "예, 초대 취소", destructive: true
+                }
+                deskui.confirmation_popover(mut v, "panel", s.overlays.open, prompt, "여백 · 멤버",
+                    "jun@example.com", s.theme, confirm_invitation)
+            }
+            tip(mut v, if s.overlays.revoked { "초대를 취소했습니다." } else { "초대 대기 중" }, p)
+        }
         .Toast => {
             deskui.button(mut v, "save", "변경 사항 저장", .{}, s.theme, overlay(.Notify { page, tone: .Success }))
             tip(mut v, if s.overlays.saved { "저장 완료" } else { "저장 전" }, p)

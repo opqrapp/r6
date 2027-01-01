@@ -1,0 +1,79 @@
+namespace deskui
+
+/// Hosts with a measured text layer use the same prompt, actions and spacing as the View.
+pub struct ConfirmationPopover {
+    pub panel: ui.Rect
+    pub title: ui.Rect
+    pub body: ui.Rect
+    pub cancel: ui.Rect
+    pub confirm: ui.Rect
+}
+
+pub fn confirmation_width(width: f32) -> f32 {
+    std.f32.clamp(width - 2.0 * SPACE_SM, 0.0, CONFIRMATION_WIDTH)
+}
+
+pub fn confirmation_visible(height: f32, count: u64) -> u64 {
+    // Leave enough travel to move the action row past a previous menu item.
+    let room = std.f32.max(0.0, height - 88.0 - CONFIRMATION_FIXED)
+    std.num.min(count, std.f32.floor(room / CONFIRMATION_LINE).to_u64())
+}
+
+pub fn confirmation_layout(window: ui.Size, anchor: ui.Rect, avoid: ui.Rect, count: u64) -> ConfirmationPopover {
+    let w = confirmation_width(window.w)
+    let visible = confirmation_visible(window.h, count)
+    let h = CONFIRMATION_FIXED + CONFIRMATION_LINE * visible.to_f32()
+    let x = std.f32.clamp(anchor.right() - w, SPACE_SM, std.f32.max(SPACE_SM, window.w - w - SPACE_SM))
+    let bottom = std.f32.max(SPACE_SM, window.h - h - SPACE_SM)
+    let above = anchor.y - h - 32.0
+    let below = anchor.bottom() + SPACE_SM
+    let y = std.f32.clamp(if above >= SPACE_SM { above } else { below }, SPACE_SM, bottom)
+    let inset = SPACE_LG
+    let action_y = h - inset - CONFIRMATION_ACTION
+    let action_w = std.f32.min(98.0, std.f32.max(0.0, (w - 2.0 * inset - SPACE_SM) * 0.5))
+    let right = x + w - inset
+    if right > avoid.x && right - action_w < avoid.right() &&
+       y + action_y < avoid.bottom() + SPACE_XS && y + h - inset > avoid.y - SPACE_XS {
+        let up = avoid.y - SPACE_XS - h + inset
+        let down = avoid.bottom() + SPACE_XS - action_y
+        y = if up >= SPACE_SM { up } else { std.f32.min(down, bottom) }
+    }
+    let text_w = std.f32.max(0.0, w - inset * 2.0)
+    ConfirmationPopover {
+        panel: ui.Rect.new(x, y, w, h)
+        title: ui.Rect.new(x + inset, y + inset, text_w, CONFIRMATION_LINE)
+        body: ui.Rect.new(x + inset, y + 44.0, text_w, h - CONFIRMATION_FIXED)
+        cancel: ui.Rect.new(right - 2.0 * action_w - SPACE_SM, y + action_y, action_w, CONFIRMATION_ACTION)
+        confirm: ui.Rect.new(right - action_w, y + action_y, action_w, CONFIRMATION_ACTION)
+    }
+}
+
+priv fn confirmation_text<Msg>(mut v: ui.View<Msg>, key: str, text: str, theme: Theme, emphasis: bool) {
+    let p = theme.palette()
+    let font = if emphasis { theme.label_font(TYPE_BODY, ui.FACE_SEMIBOLD) }
+               else { theme.label_font(TYPE_CAPTION, ui.FACE_REGULAR) }
+    let style = v.style(ui.Style { font, color: .Some(if emphasis { p.ink } else { p.muted }) })
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+/// Place after the trigger in its column. The host owns open state and focus restoration.
+pub fn confirmation_popover<Msg: std.Storable>(
+    mut v: ui.View<Msg>, key: str, open: bool, prompt: AlertPrompt, context: str, target: str,
+    theme: Theme, decide: fn(AlertDecision) -> Msg,
+) {
+    if !open { return }
+    let style = v.style(ui.Style { pad: ui.Insets.all(SPACE_LG), ..popover_style(theme) })
+    v.col(key, ui.Box { style, gap: SPACE_SM, max_w: CONFIRMATION_WIDTH }) { mut v =>
+        v.describe_dialog()
+        v.describe_label(prompt.title)
+        v.key(.Escape, ui.Mods {}, decide(.Cancel))
+        confirmation_text(mut v, "title", prompt.title, theme, true)
+        confirmation_text(mut v, "context", context, theme, false)
+        confirmation_text(mut v, "target", target, theme, true)
+        confirmation_text(mut v, "description", prompt.description, theme, false)
+        v.row("actions", ui.Box { justify: .End, gap: SPACE_SM }) { mut v =>
+            button(mut v, "cancel", prompt.cancel, .{ kind: prompt.button_kind(.Cancel) }, theme, decide(.Cancel))
+            button(mut v, "confirm", prompt.confirm, .{ kind: prompt.button_kind(.Confirm) }, theme, decide(.Confirm))
+        }
+    }
+}
