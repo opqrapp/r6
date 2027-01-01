@@ -1,0 +1,136 @@
+namespace outline
+
+// Share the production request and JSON paths. Only the storage worker is replaced.
+priv extern service BenchPage {
+    fn install(data: [u8]) = "dp_bench_page";
+    fn snapshot(data: [u8]) = "dp_bench_snapshot";
+    fn requested() = "dp_bench_requested";
+    fn received() = "dp_bench_received";
+    fn laid_out() = "dp_bench_laid_out";
+}
+
+@export("r6_search_setup")
+pub fn bench_search_setup(count: u64, width: f64, tail: bool, history: bool) -> u64 {
+    if count < 2 || count > 500 { return 0 }
+    provide { GlyphMeasure, BenchPage } {
+        let app = empty_editor()
+        app.ready = true
+        app.writable = true
+        app.focused = true
+        app.shell = new_shell(Catalog { workspace: "개인", selected: 2, entries: [
+            Entry { id: 2, parent: 0, name: "회의록", kind: 1 }
+        ] })
+        let doc = sample("", "", [Row { id: 1, depth: 0, text: "예산 검토 후 예산 확정" }], caret_at(3), [])
+        app.docs.push(Buffer { id: 2, input: move doc.input })
+        app.width = 1240.0
+        app.height = 780.0
+        app.shell.side_width = width
+        app.shell.find.options.term = "예산"
+        assert show_field(mut app.shell, .Search, 0)
+        app.docs[0].input = field_input(app.shell.query)
+        app.shell.find.ticket = 42
+        for i in 0..count {
+            let slot = i / 5 + 1
+            let excerpt = FindExcerpt { slot, heading: "주간 회의 $slot", matches: [3, 2], kind: 1 }
+            let row = PanelRow { title: "연간 예산 검토 및 집행 계획 $i", detail: "개인 › 회의록",
+                                 excerpt, op: .FindResult, a: value_arg(i), b: .Value(42) }
+            app.shell.find.rows.push(move row)
+            app.shell.find.identities.push("result-$i")
+        }
+        if history {
+            for i in 0..20 { app.shell.find.pins.push(SearchOptions { term: "예산 $i" }) }
+            remember_query(mut app.shell.find)
+            app.shell.query = ""
+            app.shell.find.options.term = ""
+            app.docs[0].input = field_input("")
+            search_history(mut app.shell.find)
+        } else {
+            let page = SearchPage { rows: app.shell.find.rows.clone(), identities: app.shell.find.identities.clone(),
+                                    notice: "", more: false, invalid: false }
+            BenchPage.install(std.bytes.of_str(std.json.encode(page)))
+        }
+        app.shell.cursor = if tail { count - 1 } else { 0 }
+        reflow(mut app)
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(panel) = tool_rect(frame, 3)
+        assert panel.w == width && app.active == 0
+        prepare_find_rows(mut app.shell.find, frame)
+        if !history { assert app.shell.find.rows[app.shell.cursor].excerpt.width == width }
+        // Capture live control labels, geometry and bindings outside the timed section.
+        let visible = shell_frame(app.shell, app.width, app.height)
+        BenchPage.snapshot(std.bytes.of_str(std.json.encode(visible.parts)))
+        app.motion.scenes.push(ui.Scene.open_in<u64>(1, 128, app.width.to_f32(), app.height.to_f32()))
+        std.hot.box_new(move app)
+    }
+}
+
+@export("r6_search_frame")
+pub fn bench_search_frame(h: u64) -> u64 {
+    std.hot.try_with_box_mut<Editor, u64>(h) { mut app =>
+        let frame = shell_frame(app.shell, app.width, app.height)
+        assert frame.field.is_some() && !frame.parts.is_empty()
+        frame.draws.len() * 1000000 + frame.hits.len() * 1000 + frame.parts.len()
+    } ?? 0
+}
+
+priv fn bench_search_scene(mut app: Editor, stamp: u64) -> u64 {
+    let (commands, parts) = scene_content(app)
+    let content = prepare_content(app.shell, move commands, move parts)
+    step_desktop(mut app.motion.scenes[0], mut content, app.shell.pointer, app.width, app.height, stamp, .Full)
+    let layers = desktop_layers(content.commands, app.motion.scenes[0].slab.v.decl)
+    assert layers.len() == content.commands.len()
+    layers.len()
+}
+
+@export("r6_search_scene")
+pub fn bench_search_scene_step(h: u64, stamp: u64) -> u64 {
+    std.hot.try_with_box_mut<Editor, u64>(h) { mut app =>
+        bench_search_scene(mut app, stamp)
+    } ?? 0
+}
+
+// Two adjacent hits share a preview job. Alternate through the actual toolbar bindings.
+@export("r6_search_move")
+pub fn bench_search_move(h: u64) -> u64 {
+    std.hot.try_with_box_mut<Editor, u64>(h) { mut app =>
+        provide { Store } {
+            let first = app.shell.cursor == 0
+            let direction: CommandArg = if first { .NextResult } else { .PreviousResult }
+            assert find_action(mut app, .MoreResults, direction, .None)
+            assert app.shell.cursor == flag(first) && app.shell.find.fetching == .Some(app.shell.cursor)
+            1 + app.shell.cursor
+        }
+    } ?? 0
+}
+
+// Repeated edits supersede the previous ticket before its page arrives.
+@export("r6_search_query")
+pub fn bench_search_query(h: u64) -> u64 {
+    std.hot.try_with_box_mut<Editor, u64>(h) { mut app =>
+        provide { Store } {
+            app.shell.query = if app.shell.query == "예산" { "예" } else { "예산" }
+            search_catalog(mut app)
+            assert app.shell.find.pending && app.shell.find.options.term == app.shell.query
+            app.shell.find.ticket
+        }
+    } ?? 0
+}
+
+@export("r6_search_refresh")
+pub fn bench_search_refresh(h: u64, stamp: u64) -> u64 {
+    std.hot.try_with_box_mut<Editor, u64>(h) { mut app =>
+        provide { Store, GlyphMeasure, BenchPage } {
+            let count = app.shell.find.rows.len()
+            let exact = app.shell.find.options.flags
+            assert find_action(mut app, .FindOption, .MatchCase, .None)
+            assert app.shell.find.options.flags == (exact ^ 2) && app.shell.find.pending
+            BenchPage.requested()
+            assert poll_find(mut app)
+            BenchPage.received()
+            assert app.shell.find.rows.len() == count && !app.shell.find.pending
+            reflow(mut app)
+            BenchPage.laid_out()
+            bench_search_scene(mut app, stamp)
+        }
+    } ?? 0
+}
