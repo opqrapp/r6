@@ -173,3 +173,65 @@ test "updates release pending download and refuse old, unsigned or unselected ca
     let _ = update_event(mut s, 15, 0, "", false)
     assert s.phase == .Idle && !s.decision
 }
+
+test "updates keep background discoveries through dismissal and refresh without approving a download" {
+    for beta in [false, true] {
+        let s = update_fixture(beta)
+        let text = std.json.encode(update_candidate("101", if beta { "beta" } else { "" }))
+        assert update_event(mut s, 2, 0, text, false) == UPDATE_DISMISS
+        assert update_event(mut s, 17, 0, "", false) == 0
+        assert update_event(mut s, 0, 0, "", false) == 0
+        assert s.phase == .Available && !s.decision && !s.pending
+        assert primary_update(mut s, false) == UPDATE_CHECK
+        assert update_event(mut s, 13, 0, "네트워크 오류", false) == 0
+        assert s.phase == .Failed && s.retry_download
+        assert update_event(mut s, 2, 0, text, false) == UPDATE_DISMISS
+        assert s.phase == .Available && s.request == .Check
+        assert update_event(mut s, 13, 0, "연결 끊김", false) == 0 && s.phase == .Available
+        assert update_event(mut s, 13, 1, "", false) == 0 && s.phase == .Idle
+        assert s.version.build.is_empty() && !s.pending
+    }
+}
+
+test "updates track automatic transfers without offering a fake cancel action or progress" {
+    let s = update_fixture(true)
+    let text = std.json.encode(update_candidate("101", "beta"))
+    assert update_event(mut s, 18, 0, text, false) == 0 && s.phase == .Idle
+    s.automatic = true
+    assert update_event(mut s, 18, 0, text, false) == 0
+    assert s.phase == .Downloading && s.version.channel == "beta" && update_progress(s).is_none()
+    assert update_command(mut s, .CancelDownload, false) == 0 && !s.cancel
+    assert update_event(mut s, 6, 1, "", false) == 0 && s.phase == .Preparing && s.beta_pending
+    assert update_event(mut s, 5, 0, text, false) == 0 && s.phase == .Scheduled
+    assert update_event(mut s, 17, 0, "", false) == 0 && s.phase == .Scheduled
+    assert !s.decision && s.pending && !update_can_subscribe(s)
+    assert primary_update(mut s, true) == 0 && s.phase == .Scheduled && !s.message.is_empty()
+    assert primary_update(mut s, false) == UPDATE_CHECK
+    assert update_event(mut s, 4, 0, text, true) == UPDATE_HOLD && s.phase == .Blocked
+    assert primary_update(mut s, false) == UPDATE_INSTALL
+    assert update_event(mut s, 19, 1, "", false) == 0 && s.phase == .RetryRestart
+    assert !update_can_skip(s) && primary_update(mut s, true) == 0
+    assert primary_update(mut s, false) == UPDATE_RETRY_QUIT
+    assert update_event(mut s, 19, 0, "", false) == 0 && primary_update(mut s, false) == 0
+    assert update_event(mut s, 16, 0, "", false) == 0 && s.phase == .Idle
+}
+
+test "updates recover from silent automatic transfer failures and reject unselected builds" {
+    let s = update_fixture(false)
+    s.automatic = true
+    for rejected in [update_candidate("101", "beta"), update_candidate("100", "")] {
+        let text = std.json.encode(rejected)
+        assert update_event(mut s, 18, 0, text, false) == 0 && s.phase == .Idle
+        assert update_event(mut s, 5, 0, text, false) == 0 && !s.pending && s.phase == .Idle
+    }
+    let text = std.json.encode(update_candidate("101", ""))
+    for preparing in [false, true] {
+        assert update_event(mut s, 18, 0, text, false) == 0 && s.phase == .Downloading
+        if preparing { assert update_event(mut s, 6, 0, "", false) == 0 && s.phase == .Preparing }
+        assert update_event(mut s, 13, 0, "중단", false) == 0
+        assert s.phase == .Failed && !s.pending && s.message == "중단"
+        assert primary_update(mut s, false) == UPDATE_CHECK
+        assert update_event(mut s, 2, 0, text, false) == UPDATE_INSTALL
+        assert update_event(mut s, 17, 0, "", false) == 0 && s.phase == .Idle
+    }
+}

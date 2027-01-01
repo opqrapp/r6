@@ -25,10 +25,11 @@ static NSString *const betaKey = @"r6.updates.includesBeta";
 // action, progress and pending state. Only the native callbacks stay here.
 typedef NS_ENUM(uint64_t, UpdateEvent) {
     Refresh = 0, Checking, Available, Downloaded, Installing, Scheduled, Recorded,
-    Started, Expected, Received, Extracting, Ready, Failed, Aborted, NotFound, Rejected, Installed, Dismissed
+    Started, Expected, Received, Extracting, Ready, Failed, Aborted, NotFound, Rejected, Installed, Dismissed,
+    Transfer, RetryTermination
 };
 typedef NS_ENUM(uint64_t, UpdateReply) {
-    NoAction, Check, Install, Dismiss, Skip, Cancel, Channel, Automatic, Hold, Alert
+    NoAction, Check, Install, Dismiss, Skip, Cancel, Channel, Automatic, Hold, Alert, RetryQuit
 };
 
 @interface HGUpdateDriver : NSObject <SPUUserDriver, SPUUpdaterDelegate>
@@ -39,6 +40,7 @@ typedef NS_ENUM(uint64_t, UpdateReply) {
 @property(nonatomic, strong) SPUUpdater *updater;
 @property(nonatomic, copy) void (^reply)(SPUUserUpdateChoice);
 @property(nonatomic, copy) void (^cancel)(void);
+@property(nonatomic, copy) void (^retryQuit)(void);
 @end
 
 static HGUpdateDriver *driver;
@@ -67,6 +69,7 @@ static HGUpdateDriver *driver;
         case Dismiss: if (reply) reply(SPUUserUpdateChoiceDismiss); break;
         case Skip: if (reply) reply(SPUUserUpdateChoiceSkip); break;
         case Cancel: if (cancel) cancel(); break;
+        case RetryQuit: if (self.retryQuit) self.retryQuit(); break;
         case Channel:
             [NSUserDefaults.standardUserDefaults setBool:hg_update_flag(self.session, 1) forKey:betaKey];
             [self.updater resetUpdateCycleAfterShortDelay];
@@ -91,6 +94,13 @@ static HGUpdateDriver *driver;
 static NSData *versionData(SUAppcastItem *item) {
     return [NSJSONSerialization dataWithJSONObject:@{@"number":item.displayVersionString, @"build":item.versionString,
                                                        @"channel":item.channel ?: @""} options:0 error:nil];
+}
+
+// Automatic downloads bypass SPUUserDriver's progress and cancellation callbacks.
+- (void)updater:(SPUUpdater *)updater willDownloadUpdate:(SUAppcastItem *)item withRequest:(NSMutableURLRequest *)request {
+    if (!item.isInformationOnlyUpdate && item.signingValidationStatus != SPUAppcastSigningValidationStatusFailed) {
+        [self event:Transfer value:0 data:versionData(item)];
+    }
 }
 
 - (void)updater:(SPUUpdater *)updater didDownloadUpdate:(SUAppcastItem *)item {
@@ -161,12 +171,19 @@ static NSData *versionData(SUAppcastItem *item) {
 - (void)showReadyToInstallAndRelaunch:(void (^)(SPUUserUpdateChoice))reply {
     if ([self event:Ready] == Hold) self.reply = reply;
 }
-- (void)showInstallingUpdateWithApplicationTerminated:(BOOL)terminated retryTerminatingApplication:(void (^)(void))retry {}
+- (void)showInstallingUpdateWithApplicationTerminated:(BOOL)terminated retryTerminatingApplication:(void (^)(void))retry {
+    self.retryQuit = retry;
+    if (terminated) self.retryQuit = nil;
+    [self event:RetryTermination value:!terminated data:nil];
+}
 - (void)showUpdateInstalledAndRelaunched:(BOOL)relaunched acknowledgement:(void (^)(void))acknowledge {
     [self sendChoice:[self event:Installed]];
     acknowledge();
 }
-- (void)dismissUpdateInstallation { [self sendChoice:[self event:Dismissed]]; }
+- (void)dismissUpdateInstallation {
+    self.retryQuit = nil;
+    [self sendChoice:[self event:Dismissed]];
+}
 @end
 
 void dp_updates_start(uint64_t editor) {
@@ -189,6 +206,9 @@ void dp_updates_start(uint64_t editor) {
     NSError *error = nil;
     if (![driver.updater startUpdater:&error]) {
         [driver event:Failed value:0 data:[error.localizedDescription dataUsingEncoding:NSUTF8StringEncoding]];
+    } else if (driver.updater.automaticallyChecksForUpdates && !driver.updater.sessionInProgress) {
+        // Sparkle schedules its first cycle on the next run loop if still idle.
+        [driver.updater checkForUpdatesInBackground];
     }
 }
 

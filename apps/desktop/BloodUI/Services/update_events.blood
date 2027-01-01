@@ -4,22 +4,6 @@ namespace outline
 // carry a one-shot reply or a command, never a closure into borrowed Blood data.
 priv fn update_event(mut s: UpdateSession, event: u64, value: u64, text: str, dirty: bool) -> u64 {
     if command_op(event) is .Some(op) && is_update_op(op) { return update_command(mut s, op, dirty) }
-    if event >= 2 && event <= 5 {
-        let .Ok(item) = try std.json.decode<UpdateVersion>(text) else { return UPDATE_DISMISS }
-        if event == 5 {
-            clear_update_actions(mut s)
-            s.phase = .Scheduled
-            update_pending(mut s, true, item.channel == "beta")
-            s.version = move item
-            return 0
-        }
-        let stage = match event {
-            2 => UpdatePhase.Available
-            3 => UpdatePhase.Downloaded
-            _ => UpdatePhase.Scheduled
-        }
-        return found_update(mut s, item, stage, dirty)
-    }
     match event {
         1 => {
             if s.phase == .Idle || s.phase == .Available || s.phase == .Failed {
@@ -27,7 +11,27 @@ priv fn update_event(mut s: UpdateSession, event: u64, value: u64, text: str, di
                 s.phase = .Checking
             }
         }
-        6 => update_pending(mut s, true, value == 1)
+        2 | 3 | 4 => {
+            let .Ok(item) = try std.json.decode<UpdateVersion>(text) else { return UPDATE_DISMISS }
+            let stage = match event {
+                2 => UpdatePhase.Available
+                3 => UpdatePhase.Downloaded
+                _ => UpdatePhase.Scheduled
+            }
+            return found_update(mut s, item, stage, dirty)
+        }
+        5 => {
+            let .Ok(item) = try std.json.decode<UpdateVersion>(text) else { return 0 }
+            if !eligible_update(item, s.host) { return 0 }
+            clear_update_actions(mut s)
+            s.phase = .Scheduled
+            update_pending(mut s, true, item.channel == "beta")
+            s.version = move item
+        }
+        6 => {
+            update_pending(mut s, true, value == 1)
+            if s.phase == .Downloading && !s.cancel { s.phase = .Preparing }
+        }
         7 => {
             s.cancel = true
             s.expected = 0
@@ -54,7 +58,10 @@ priv fn update_event(mut s: UpdateSession, event: u64, value: u64, text: str, di
         13 => {
             update_pending(mut s, false, false)
             if value == 1 { reset_update(mut s) }
-            else if s.phase == .Checking || s.phase == .Restarting { update_failure(mut s, text) }
+            else if s.phase == .Checking || s.phase == .Restarting || s.phase == .RetryRestart ||
+                    s.phase == .Downloading || s.phase == .Preparing {
+                update_failure(mut s, text)
+            }
         }
         14 => {
             let manual = s.phase == .Checking && s.version.build.is_empty()
@@ -63,10 +70,21 @@ priv fn update_event(mut s: UpdateSession, event: u64, value: u64, text: str, di
         }
         15 => reset_update(mut s)
         16 | 17 => {
-            if event == 16 || s.phase == .Downloading || s.phase == .Preparing || s.phase == .Restarting {
+            if event == 16 || s.phase == .Downloading || s.phase == .Preparing ||
+               s.phase == .Restarting || s.phase == .RetryRestart {
                 update_pending(mut s, false, false)
                 reset_update(mut s)
             }
+        }
+        18 => if s.automatic && s.phase != .Downloading {
+            let .Ok(item) = try std.json.decode<UpdateVersion>(text) else { return 0 }
+            if !eligible_update(item, s.host) { return 0 }
+            clear_update_actions(mut s)
+            s.phase = .Downloading
+            s.version = move item
+        }
+        19 => if s.phase == .Restarting || s.phase == .RetryRestart {
+            s.phase = if value == 1 { .RetryRestart } else { .Restarting }
         }
         _ => {}
     }
