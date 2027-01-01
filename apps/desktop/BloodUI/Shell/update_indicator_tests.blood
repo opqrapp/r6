@@ -1,0 +1,75 @@
+namespace outline
+
+priv fn update_test_button(f: ShellFrame, op: CommandOp) -> Part {
+    for p in f.parts {
+        if p.op != op || (op == .Updates && p.a != .UpdateStatus) { continue }
+        let assert .Some(button) = button_at(f, p.x + p.w * 0.5, p.y + p.h * 0.5)
+        assert button.op == op && button.a == p.a && button.b == p.b
+        return button
+    }
+    assert false
+    f.parts[0].clone()
+}
+
+test "update notice stays left of save and clear of dock tools at minimum size" {
+    let s = shell_fixture()
+    for p in shell_frame(s, 490.0, 300.0).parts { assert p.a != .UpdateStatus }
+    s.update = UpdateIndicator { phase: .Available, title: "다운로드", action: .InstallUpdate }
+    s.message = "저장 실패"
+    for left in [true, false] {
+        s.left = left
+        for width in [490.0f64, 1120.0] {
+            let f = shell_frame(s, width, 300.0)
+            let notice = update_test_button(f, .Updates)
+            let save = update_test_button(f, .Save)
+            assert notice.label == "업데이트" && notice.x + notice.w < save.x && notice.y == save.y
+            for p in f.parts {
+                if p.op == .DockTool { assert p.x + p.w <= notice.x || p.x >= notice.x + notice.w }
+            }
+            for d in f.draws {
+                if d.text == s.message {
+                    let assert .Some(clip) = d.clip
+                    assert clip.x + clip.w <= notice.x
+                }
+            }
+            s.update_open = true
+            let opened = shell_frame(s, width, 300.0)
+            let assert .Some(r) = opened.side
+            assert r.x > 0.0 && r.x + r.w < width && r.y + r.h < notice.y && r.y > TITLE_BAR_HEIGHT
+            assert opened.parts.len() == 2 && update_test_button(opened, .Dismiss).b == .CloseOverlay
+            assert update_test_button(opened, .InstallUpdate).label == "다운로드"
+            s.update_open = false
+        }
+    }
+}
+
+test "update popover keeps closing separate from cancellation, retries and restart" {
+    let s = shell_fixture()
+    let beta = UpdateVersion { number: "0.1.4", build: "101", channel: "beta" }
+    s.update = UpdateIndicator { phase: .Downloading, version: beta,
+                                 percent: .Some(42), title: "다운로드 42%", cancel: true }
+    assert update_test_button(shell_frame(s, 1100.0, 700.0), .Updates).label == "다운로드 42%"
+    s.update_open = true
+    let running = shell_frame(s, 1100.0, 700.0)
+    assert update_test_button(running, .CancelDownload).label == "다운로드 취소, 베타 0.1.4 · 빌드 101"
+    assert update_test_button(running, .Dismiss).label == "닫기"
+    let version = false
+    let progress = false
+    for d in running.draws {
+        if d.floating && d.text == "베타 0.1.4 · 빌드 101" { version = true }
+        if d.floating && d.color == ACCENT && d.rect.h == 5.0 && d.rect.w == 288.0 * 42.0 / 100.0 { progress = true }
+    }
+    assert version && progress
+    s.update.percent = .None
+    s.update.cancel = false
+    assert update_caption(s.update) == "다운로드 중"
+    let automatic = shell_frame(s, 1100.0, 700.0)
+    assert automatic.parts.len() == 1 && automatic.parts[0].op == .Dismiss
+    for phase in [UpdatePhase.Ready, UpdatePhase.Blocked, UpdatePhase.Failed, UpdatePhase.RetryRestart] {
+        let label = if phase == .Failed { "다시 시도" } else if phase == .RetryRestart { "재시작 다시 시도" } else { "재시작하여 설치" }
+        s.update = UpdateIndicator { phase, title: label.clone(), action: .InstallUpdate }
+        let f = shell_frame(s, 490.0, 300.0)
+        assert update_test_button(f, .InstallUpdate).label == label
+        assert update_test_button(f, .Dismiss).label == "닫기"
+    }
+}

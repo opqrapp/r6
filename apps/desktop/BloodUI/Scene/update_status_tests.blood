@@ -1,0 +1,121 @@
+namespace outline
+
+priv extern service UpdateFixture {
+    fn attach(h: u64) -> u64 = "dp_update_fixture";
+}
+
+priv fn click_update(mut app: Editor, op: CommandOp) -> bool needs { Store, GlyphMeasure } {
+    let button = update_test_button(shell_frame(app.shell, app.width, app.height), op)
+    let x = button.x + button.w * 0.5
+    let y = button.y + button.h * 0.5
+    dispatch(mut app, organization_event(.MouseDown, .None, x, y), "") &&
+        dispatch(mut app, organization_event(.MouseUp, .None, x, y), "")
+}
+
+test "a background result reaches every status bar on the ordinary poll without opening settings" {
+    provide { Store, GlyphMeasure, StoreScript, UpdateFixture } {
+        let app = organization_app()
+        app.width = 1000.0
+        app.height = 680.0
+        assert create_window(mut app) != 0
+        app.shell.rows = [PanelRow { title: "다른 패널" }]
+        app.shell.message = "저장 실패"
+        let h = update_open(std.bytes.of_str(std.json.encode(update_fixture(true).host)))
+        assert h != 0 && UpdateFixture.attach(h) == 0
+        defer { let _ = UpdateFixture.attach(0); assert update_close(h) }
+        let beta = std.json.encode(update_candidate("101", "beta"))
+        assert on_update_event(h, 2, 0, std.bytes.of_str(beta), 2) == UPDATE_DISMISS
+        assert on_update_event(h, 17, 0, [], 2) == 0
+        expect_store(.Poll, 0, .None, "")
+        reply_store(r#"{"phase":"ready","message":"","sync":"","writable":true,"changed":false,"stale":[]}"#)
+        expect_store(.Presence, 0, .None, "")
+        assert dispatch(mut app, body_event(.Poll, 0, 0, 0), "") && StoreScript.finish() == 0
+        assert app.shell.update.phase == .Available && app.shell.update == app.windows[0].shell.update
+        assert !app.shell.update_open && !app.windows[0].shell.update_open && !refresh_updates(mut app)
+        assert app.shell.rows[0].title == "다른 패널" && app.shell.message == "저장 실패"
+        assert click_update(mut app, .Updates) && app.shell.update_open && app.shell.sidebar == 1
+        assert !app.windows[0].shell.update_open && UpdateFixture.attach(h) == 0
+        assert click_update(mut app, .InstallUpdate)
+        assert UpdateFixture.attach(h) == command_code(.InstallUpdate)
+        assert on_update_event(h, 7, 0, [], 0) == 0
+        assert on_update_event(h, 8, 100, [], 0) == 0 && on_update_event(h, 9, 42, [], 0) == 0
+        assert refresh_updates(mut app) && app.shell.update.percent == .Some(42)
+        assert click_update(mut app, .Dismiss) && !app.shell.update_open && UpdateFixture.attach(h) == 0
+        assert on_update_event(h, 9, 15, [], 0) == 0 && refresh_updates(mut app)
+        assert app.shell.update.percent == .Some(57) && app.shell.update == app.windows[0].shell.update
+        assert click_update(mut app, .Updates) && click_update(mut app, .CancelDownload)
+        assert UpdateFixture.attach(h) == command_code(.CancelDownload)
+    }
+}
+
+test "an update popover preserves the search and refuses a stale version or a changed action" {
+    provide { Store, GlyphMeasure, UpdateFixture } {
+        let app = searching_organization_app()
+        let h = std.hot.box_new(update_fixture(false))
+        assert UpdateFixture.attach(h) == 0
+        defer { let _ = UpdateFixture.attach(0); assert update_close(h) }
+        let first = std.json.encode(update_candidate("101", ""))
+        let second = std.json.encode(update_candidate("102", ""))
+        assert on_update_event(h, 2, 0, std.bytes.of_str(first), 2) == UPDATE_DISMISS
+        assert refresh_updates(mut app) && kept_search(app)
+        assert click_update(mut app, .Updates) && app.shell.update_open && kept_search(app)
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "") && !app.shell.update_open && kept_search(app)
+        assert click_update(mut app, .Updates)
+        assert dispatch(mut app, organization_event(.MouseDown, .None, 400.0, 120.0), "")
+        assert !app.shell.update_open && kept_search(app)
+        assert click_update(mut app, .Updates)
+        assert on_update_event(h, 2, 0, std.bytes.of_str(second), 2) == UPDATE_DISMISS
+        assert click_update(mut app, .InstallUpdate) && UpdateFixture.attach(h) == 0
+        assert app.shell.update.version.build == "102" && app.shell.update_open
+        assert on_update_event(h, 5, 0, std.bytes.of_str(second), 2) == 0
+        assert click_update(mut app, .InstallUpdate) && UpdateFixture.attach(h) == 0
+        assert app.shell.update.phase == .Scheduled && app.shell.update.title == "재시작하여 설치"
+        assert click_update(mut app, .InstallUpdate) && UpdateFixture.attach(h) == command_code(.InstallUpdate)
+        assert on_update_event(h, 16, 0, [], 2) == 0 && refresh_updates(mut app)
+        assert !app.shell.update_open && app.shell.update.phase == .Idle && kept_search(app)
+    }
+}
+
+priv fn download_control(app: Editor) -> (Event, str) {
+    let frame = interactive_frame(app)
+    let group = if app.shell.update_open { 40 + app.shell.sidebar } else { 10 + UPDATE_PANEL }
+    let stop = ControlStop { group, op: .InstallUpdate }
+    let assert .Some(i) = focus_index(frame.parts, stop)
+    let p: view Part = frame.parts[i]
+    let event = Event { op: .ActivateControl, a: i, b: command_code(p.op), c: arg_code(p.a),
+                        d: arg_code(p.b), x: 0.0, y: 0.0 }
+    (event, p.label.clone())
+}
+
+test "retained download controls cannot approve a different build or channel after a poll" {
+    provide { Store, GlyphMeasure, UpdateFixture } {
+        for style in [deskui.ThemeStyle.Figma, .MacOS] {
+            for popover in [true, false] {
+                for next in [update_candidate("102", "beta"), update_candidate("101", "")] {
+                    let app = organization_app()
+                    app.width = 1000.0
+                    app.height = 680.0
+                    app.shell.theme.style = style
+                    let h = std.hot.box_new(update_fixture(true))
+                    assert UpdateFixture.attach(h) == 0
+                    defer { let _ = UpdateFixture.attach(0); assert update_close(h) }
+                    let first = std.json.encode(update_candidate("101", "beta"))
+                    assert on_update_event(h, 2, 0, std.bytes.of_str(first), 2) == UPDATE_DISMISS
+                    assert refresh_updates(mut app)
+                    if popover { assert click_update(mut app, .Updates) }
+                    else { assert updates_panel(mut app, .Updates) }
+                    reflow(mut app)
+                    let (old, label) = download_control(app)
+                    assert label == "다운로드, 베타 0.1.4 · 빌드 101"
+                    assert on_update_event(h, 2, 0, std.bytes.of_str(std.json.encode(next)), 2) == UPDATE_DISMISS
+                    assert refresh_updates(mut app)
+                    reflow(mut app)
+                    let (current, name) = download_control(app)
+                    assert current.a == old.a && name == "다운로드, ${update_version_label(next)}"
+                    assert !dispatch(mut app, old, label) && UpdateFixture.attach(h) == 0
+                    assert dispatch(mut app, current, name) && UpdateFixture.attach(h) == command_code(.InstallUpdate)
+                }
+            }
+        }
+    }
+}

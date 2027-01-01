@@ -8,7 +8,23 @@ uint64_t dp_update_bytes(uint64_t amount, uint8_t *out, size_t capacity) {
     return data.length;
 }
 
-#ifndef R6_RELEASE
+#if defined(R6_BLOOD_UNIT)
+// Drive the real poll and pointer paths without a live updater or a window.
+static _Thread_local uint64_t fixtureSession, fixtureCommand;
+
+uint64_t dp_update_fixture(uint64_t session) {
+    uint64_t last = fixtureCommand;
+    fixtureSession = session;
+    fixtureCommand = 0;
+    return last;
+}
+
+uint64_t dp_update_session(uint64_t op, bool dirty) {
+    (void)dirty;
+    if (fixtureSession && op) fixtureCommand = op;
+    return fixtureSession;
+}
+#elif !defined(R6_RELEASE)
 uint64_t dp_update_session(uint64_t op, bool dirty) {
     (void)op;
     (void)dirty;
