@@ -414,11 +414,6 @@ static void paneMenuChecks(uint64_t app) {
     assert(findPart(app,HGPaneItem,0));
     assert(hg_action(app,HGMouseDown,1,0,0,0,3,3,NULL,0));
     assert(!findPart(app,HGPaneItem,0) && hg_query(app,HGCurrentTab) == tab);
-    clickPart(app,HGMoreMenu,0);
-    assert(![findPart(app,HGPaneItem,0)[@"enabled"] boolValue]);
-    assert(hg_action(app,HGVisualMove,HGVisualDown,0,0,0,0,0,NULL,0));
-    assert([findPart(app,HGPaneItem,1)[@"selected"] boolValue]);
-    assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
     NSDictionary *activeTab = findPart(app,HGSelectTab,(NSInteger)tab);
     assert(activeTab);
     double x = [activeTab[@"x"] doubleValue] + 12;
@@ -445,6 +440,21 @@ static void entryActions(uint64_t app) {
     assert(hg_action(app,HGCancel,0,0,0,0,0,0,NULL,0));
     assert(!hg_query(app,HGField) && !findPart(app,HGToggleCollection,-1));
     assert(hg_query(app,HGDocument) == doc && hg_query(app,HGCurrentTab) == tab);
+}
+
+static void blankSearchChecks(uint64_t app, const char *body) {
+    assert(!findPart(app,HGRecentDocument,-1) && !findPart(app,HGRecallSearch,-1));
+    assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)body,strlen(body)));
+    clickPart(app,HGClearSearch,0);
+    assert(!hg_query(app,HGFindResultCount) && !findPart(app,HGRecentDocument,-1) && !findPart(app,HGRecallSearch,-1));
+    assert(hg_action(app,HGInsert,0,0,UINT64_MAX,0,0,0,(const uint8_t *)"   ",3));
+    assert(!hg_query(app,HGFindResultCount) && !findPart(app,HGRecentDocument,-1) && !findPart(app,HGRecallSearch,-1));
+    clickPart(app,HGTogglePreview,0);
+    assert([findPart(app,HGTogglePreview,0)[@"label"] isEqualToString:@"검색 기록 닫기"]);
+    clickPart(app,HGTogglePreview,0);
+    assert([findPart(app,HGTogglePreview,0)[@"label"] isEqualToString:@"검색 기록"]);
+    assert(!findPart(app,HGRecentDocument,-1) && !findPart(app,HGRecallSearch,-1));
+    clickPart(app,HGClearSearch,0);
 }
 
 static uint64_t spaceTreeChecks(uint64_t app) {
@@ -498,12 +508,11 @@ static uint64_t spaceTreeChecks(uint64_t app) {
     clickPart(app,HGDockTool,HGToolSearch);
     assert(hg_query(app,HGField) == HGSearch);
     if (findPart(app,HGClearSearch,0)) clickPart(app,HGClearSearch,0);
-    assert(findPart(app,HGRecentDocument,tab));
-    clickPart(app,HGTogglePreview,0);
-    assert(!findPart(app,HGRecentDocument,tab));
-    clickPart(app,HGTogglePreview,0);
-    clickPart(app,HGRecentDocument,tab);
-    assert(!hg_query(app,HGField) && hg_query(app,HGCurrentTab) == tab && hg_query(app,HGDocument) == document);
+    blankSearchChecks(app,body);
+    assert(hg_action(app,HGFindOption,HGFindCurrentDocument,0,0,0,0,0,NULL,0));
+    blankSearchChecks(app,body);
+    assert(hg_action(app,HGSearch,0,0,0,0,0,0,NULL,0));
+    assert(hg_query(app,HGCurrentTab) == tab && hg_query(app,HGDocument) == document);
     clickPart(app,HGSidebar,HGToolSearch);
     assert(findPart(app,HGOpenDocument,document) && hg_query(app,HGDocument) == document);
     return (uint64_t)folder;
@@ -519,12 +528,14 @@ uint64_t test_control_events(uint64_t app) {
     entryActions(app);
     uint64_t collection = spaceTreeChecks(app);
     NSDictionary *tab = findPart(app,HGSelectTab,(NSInteger)hg_query(app,HGCurrentTab));
-    assert(tab && hg_title_drag(app, 89, 4) && !hg_title_drag(app, [tab[@"x"] doubleValue] + 12, 20));
-    assert(hg_navigation_hit(app, 89, 20) && !hg_title_drag(app, 89, 20));
-    assert(!hg_title_drag(app, 89, 40));
+    assert(tab && hg_title_drag(app, 180, 20) && !hg_title_drag(app, [tab[@"x"] doubleValue] + 12, 20));
+    assert(!hg_navigation_hit(app, 105, 20) && !hg_title_drag(app, 105, 20));
+    assert(hg_navigation_hit(app, 137, 20) && !hg_title_drag(app, 137, 20));
+    assert(hg_navigation_hit(app, 163, 20) && !hg_title_drag(app, 163, 20));
+    assert(!hg_title_drag(app, 180, 40));
     assert(!focused(app) && command(app,HGControlNextGroup));
     assert([focused(app)[@"group"] unsignedLongLongValue] == 1);
-    assert(command(app,HGControlLast));
+    assert(command(app,HGControlFirst));
     assert([focused(app)[@"op"] unsignedLongLongValue] == HGAccount);
     assert(command(app,HGControlNextGroup));
     assert([focused(app)[@"group"] unsignedLongLongValue] == 2);

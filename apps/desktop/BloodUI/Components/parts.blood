@@ -67,7 +67,6 @@ priv fn icon_label(icon: str, op: CommandOp, a: CommandArg) -> str {
         .ToggleFavorite => "즐겨찾기 전환"
         .Palette => "명령 팔레트"
         .NewDocument => "새 문서"
-        .MoreMenu => "더 보기"
         .TabList => "탭 및 패널"
         .ExplorerMenu => "항목 메뉴"
         .PinSearch => "검색어 고정 전환"

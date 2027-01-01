@@ -4,7 +4,7 @@ priv fn is_shell_op(op: CommandOp) -> bool {
     match op {
         .OpenDocument | .CloseTab | .FocusPane | .SplitPane | .ZoomPane | .ClosePane | .NewTab |
         .NextTab | .PreviousTab | .Sidebar | .ToggleFavorite | .ToggleCollection | .Search | .Palette |
-        .Dismiss | .NewDocument | .NewCollection | .Rename | .Setting | .MoreMenu | .TabList |
+        .Dismiss | .NewDocument | .NewCollection | .Rename | .Setting | .TabList |
         .PreviousChoice | .NextChoice | .ScrollList | .ResizeSplit | .ResizeSidebar | .SelectTab |
         .MoveTab | .Submit | .ResetFont | .Shortcuts | .RecordShortcut | .CancelShortcut |
         .ShortcutCondition | .ClearBinding | .ResetBindings | .ExplorerMenu | .MoveEntry |

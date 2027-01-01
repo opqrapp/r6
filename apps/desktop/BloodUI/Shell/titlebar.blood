@@ -7,7 +7,13 @@ priv struct NavigationButtons {
 }
 
 priv const WINDOW_BUTTONS_END: f64 = 88.0
-priv const NAVIGATION_WIDTH: f64 = 56.0
+priv const ACCOUNT_SIZE: f64 = 34.0
+priv const NAVIGATION_START: f64 = WINDOW_BUTTONS_END + ACCOUNT_SIZE + 2.0
+priv const NAVIGATION_SIZE: f64 = 26.0
+priv const NAVIGATION_END: f64 = NAVIGATION_START + 2.0 * NAVIGATION_SIZE
+priv const TITLE_TABS_START: f64 = NAVIGATION_END + 8.0
+priv const NAVIGATION_SURFACE: u64 = SYNTAX_PAIR | (0x39393bu64 << 24) | 0xededee
+priv const NAVIGATION_DIVIDER: u64 = SYNTAX_PAIR | (0x545456u64 << 24) | 0xd1d1d3
 
 priv fn is_navigation_button(op: CommandOp) -> bool {
     op == .NavigateBack || op == .NavigateForward
@@ -27,7 +33,7 @@ priv fn navigation_button(mut f: ShellFrame, x: f64, op: CommandOp, target: str,
     let back = op == .NavigateBack
     let title = if back { "뒤로 가기" } else { "앞으로 가기" }
     let enabled = !target.is_empty()
-    let rect = area(x, 7.0, 26.0, 26.0)
+    let rect = area(x, 7.0, NAVIGATION_SIZE, NAVIGATION_SIZE)
     let state: deskui.Interaction = if !enabled { .Disabled } else if open { .Pressed } else { contact(f, rect) }
     let face = deskui.button_face(f.style, .Ghost, state, false)
     draw_face(mut f, inset_box(rect, 1.0), face)
@@ -38,26 +44,26 @@ priv fn navigation_button(mut f: ShellFrame, x: f64, op: CommandOp, target: str,
     part(mut f, Hit { rect, op }, label, BUTTON, false, enabled, .IconOnly)
 }
 
-priv fn navigation_buttons(mut f: ShellFrame, s: Shell, start: f64) {
-    navigation_button(mut f, start, .NavigateBack, s.navigation.back, s.menu.mode == .NavigateBack)
-    navigation_button(mut f, start + 26.0, .NavigateForward, s.navigation.forward, s.menu.mode == .NavigateForward)
+priv fn navigation_buttons(mut f: ShellFrame, s: Shell) {
+    let group = area(NAVIGATION_START, 7.0, NAVIGATION_END - NAVIGATION_START, NAVIGATION_SIZE)
+    fill_shell(mut f, group, NAVIGATION_SURFACE, 6.0)
+    let middle = NAVIGATION_START + NAVIGATION_SIZE
+    navigation_button(mut f, NAVIGATION_START, .NavigateBack, s.navigation.back, s.menu.mode == .NavigateBack)
+    navigation_button(mut f, middle, .NavigateForward, s.navigation.forward, s.menu.mode == .NavigateForward)
+    let divider = area(middle - 0.5, 14.0, 1.0, 12.0)
+    fill_shell(mut f, divider, if f.contrast { BORDER } else { NAVIGATION_DIVIDER }, 0.0)
 }
 
-// Let a narrow right dock share its header space with the first tab.
-priv fn navigation_start(s: Shell, body: Box) -> f64 {
-    if s.catalog.organizationChoices.is_empty() { WINDOW_BUTTONS_END }
-    else { std.f64.max(body.x, WINDOW_BUTTONS_END) }
+priv const TITLE_SHARE_SPACE: f64 = 26.0 + 5.0
+
+priv fn title_tabs_end(s: Shell, end: f64) -> f64 {
+    if s.catalog.synced { end - TITLE_SHARE_SPACE - 6.0 } else { end }
 }
 
+// Move the right dock's header below the title row if the first tab would be crowded.
 priv fn separate_right_header(s: Shell, body: Box) -> bool {
     if body.x > 0.0 || s.catalog.organizationChoices.is_empty() { return false }
-    let tools = if s.catalog.synced { 101.0 } else { 71.0 }
-    return body.w < std.f64.max(body.x, WINDOW_BUTTONS_END) + NAVIGATION_WIDTH + MIN_TAB_STRIP + 6.0 + tools
-}
-
-priv fn titlebar_bounds(s: Shell, body: Box, width: f64) -> Box {
-    if separate_right_header(s, body) { return Box { w: width, ..body } }
-    body
+    title_tabs_end(s, body.w) < TITLE_TABS_START + MIN_TAB_STRIP
 }
 
 priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f64, on: bool) {
@@ -68,32 +74,8 @@ priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
     part(mut f, hit, label, if hit.op == .ToggleFavorite || hit.op == .ToggleCompleted { SWITCH } else { BUTTON }, on, true, .IconOnly)
 }
 
-priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
-    let bar = titlebar_bounds(s, body, width)
-    let end = bar.x + bar.w
-    fill_shell(mut f, area(0.0, 0.0, width, TITLE_BAR_HEIGHT), BROWSE_SIDE, 0.0)
-    if f.style != .Figma {
-        fill_shell(mut f, area(body.x, 0.0, end - body.x, TITLE_BAR_HEIGHT - 1.0), FOOTER, 0.0)
-    }
-    fill_shell(mut f, area(body.x, TITLE_BAR_HEIGHT - 1.0, end - body.x, 1.0), BORDER, 0.0)
-    if body.x > 0.0 { fill_shell(mut f, area(body.x - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
-    if end < width { fill_shell(mut f, area(end - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
-    let left = if body.x == 0.0 { WINDOW_BUTTONS_END } else { body.x }
-    let share_width = if s.catalog.synced { 26.0f32 } else { 0.0f32 }
-    let buttons = shell_cells(area(left, 7.0, end - left, 26.0), false, [
-        .Fill, .Fixed(share_width), .Fixed(if s.catalog.synced { 4.0 } else { 0.0 }),
-        .Fixed(26.0), .Fixed(6.0), .Fixed(34.0), .Fixed(5.0)
-    ])
-    let tools = buttons[1].x
-    let nav = navigation_start(s, body)
-    if s.rename.is_none() { navigation_buttons(mut f, s, nav) }
-    let start = std.f64.max(body.x, nav + NAVIGATION_WIDTH)
-    if s.catalog.synced {
-        let share = Hit { rect: buttons[1], op: .Sidebar, a: .Sharing, b: .ToggleTool }
-        pane_button(mut f, share, "person.2", "공유", 17.0, false)
-    }
-    pane_button(mut f, Hit { rect: buttons[3], op: .MoreMenu }, "ellipsis", "더 보기", 13.0, false)
-    let account = Hit { rect: Box { y: 3.0, h: 34.0, ..buttons[5] }, op: .Account, a: .AccountMenu }
+priv fn account_button(mut f: ShellFrame, s: Shell) {
+    let account = Hit { rect: area(WINDOW_BUTTONS_END, 3.0, ACCOUNT_SIZE, ACCOUNT_SIZE), op: .Account, a: .AccountMenu }
     let icon = inset_box(account.rect, 5.0)
     if s.account_menu != 0 || over_control(f, account.rect) {
         fill_shell(mut f, inset_box(icon, -3.25), SECONDARY, 15.25)
@@ -102,7 +84,28 @@ priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
     if s.catalog.account.is_empty() { symbol(mut f, icon, "person.crop.circle", 24.0, SECONDARY) }
     else { account_badge(mut f, s.catalog.badge, icon) }
     part(mut f, account, "계정 메뉴", BUTTON, false, true, .IconOnly)
-    area(start, 0.0, std.f64.max(0.0, tools - 6.0 - start), TITLE_BAR_HEIGHT)
+}
+
+priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
+    let end = if separate_right_header(s, body) { width } else { body.x + body.w }
+    fill_shell(mut f, area(0.0, 0.0, width, TITLE_BAR_HEIGHT), BROWSE_SIDE, 0.0)
+    if f.style != .Figma {
+        fill_shell(mut f, area(body.x, 0.0, end - body.x, TITLE_BAR_HEIGHT - 1.0), FOOTER, 0.0)
+    }
+    fill_shell(mut f, area(body.x, TITLE_BAR_HEIGHT - 1.0, end - body.x, 1.0), BORDER, 0.0)
+    if body.x >= NAVIGATION_END + 4.0 {
+        fill_shell(mut f, area(body.x - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0)
+    }
+    if end < width { fill_shell(mut f, area(end - 0.5, 0.0, 1.0, TITLE_BAR_HEIGHT), BROWSE_LINE, 0.0) }
+    account_button(mut f, s)
+    if s.rename.is_none() { navigation_buttons(mut f, s) }
+    let start = std.f64.max(body.x, TITLE_TABS_START)
+    if s.catalog.synced {
+        let rect = area(end - TITLE_SHARE_SPACE, 7.0, 26.0, 26.0)
+        let share = Hit { rect, op: .Sidebar, a: .Sharing, b: .ToggleTool }
+        pane_button(mut f, share, "person.2", "공유", 17.0, false)
+    }
+    area(start, 0.0, std.f64.max(0.0, title_tabs_end(s, end) - start), TITLE_BAR_HEIGHT)
 }
 
 // Align the strips with the dividers until the window controls crowd a column.

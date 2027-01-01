@@ -55,7 +55,7 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         if pick.hit is .Some(hit) {
             if hit.op == .SelectTab {
                 if hit.a != value_arg(current_tab(app.shell)) && !invoke(mut app, .SelectTab, hit.a, .None, "") { return .Some(false) }
-                if !show_more_menu(mut app.shell, .Some(area(e.x, e.y, 0.0, 0.0))) { return .Some(false) }
+                if !show_tab_context(mut app.shell, area(e.x, e.y, 0.0, 0.0)) { return .Some(false) }
                 if app.window != 0 && tab_count(app.shell) == 1 {
                     let last = app.shell.menu.main.rows.len() - 1
                     app.shell.menu.main.rows[last].title = "기본 창으로 이동"

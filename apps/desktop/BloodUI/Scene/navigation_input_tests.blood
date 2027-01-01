@@ -11,8 +11,8 @@ test "a disabled navigation gesture cannot finish a marked rename or activate on
             reflow(mut app)
             assert app.active == 0
             assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅎ")
-            assert app.docs[0].input.mark.is_some() && navigation_hit(app.shell, app.width, app.height, 101.0, 20.0)
-            assert dispatch(mut app, organization_event(.MouseDown, .None, 101.0, 20.0), "")
+            assert app.docs[0].input.mark.is_some() && navigation_hit(app.shell, app.width, app.height, NAVIGATION_START + 13.0, 20.0)
+            assert dispatch(mut app, organization_event(.MouseDown, .None, NAVIGATION_START + 13.0, 20.0), "")
             let assert .Some(held) = app.shell.held
             assert held.op == .NavigateBack && !held.enabled
             assert app.docs[0].input.mark.is_some()
@@ -22,7 +22,7 @@ test "a disabled navigation gesture cannot finish a marked rename or activate on
                 assert dispatch(mut app, body_event(.Finish, 0, 0, 0), "")
                 assert navigation_enabled(app, true)
             }
-            assert dispatch(mut app, organization_event(.MouseUp, .None, 101.0, 20.0), "")
+            assert dispatch(mut app, organization_event(.MouseUp, .None, NAVIGATION_START + 13.0, 20.0), "")
             assert app.docs[0].input.mark.is_some() == !finish && app.shell.held.is_none()
             assert app.shell.field == .Rename && app.navigation.trails[0].cursor == 1
         }

@@ -80,7 +80,6 @@ typedef NS_ENUM(uint64_t, HGAction) {
     HGNewCollection = 116,
     HGRename = 117,
     HGSetting = 118,
-    HGMoreMenu = 119,
     HGTabList = 120,
     HGPreviousChoice = 121,
     HGNextChoice = 122,

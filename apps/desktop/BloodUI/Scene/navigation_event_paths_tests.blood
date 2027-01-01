@@ -25,7 +25,7 @@ test "a tab context menu branches history only when it selects a different tab" 
         assert slots.len() == 2
         let y = strip.y + strip.h * 0.5
         assert dispatch(mut app, organization_event(.ContextMenu, .None, slots[0].hit.x + slots[0].hit.w * 0.5, y), "")
-        assert app.shell.menu.mode == .MoreMenu && navigation_enabled(app, false)
+        assert app.shell.menu.mode == .ContextMenu && navigation_enabled(app, false)
         cancel_pane_menu(mut app.shell)
         expect_store(.LoadPreferences, 0, .None, "")
         assert dispatch(mut app, organization_event(.ContextMenu, .None, slots[1].hit.x + slots[1].hit.w * 0.5, y), "")
@@ -112,7 +112,7 @@ test "Space in the explorer or a menu replaces a preview and branches only on ac
             let space = body_event(.Insert, 0, 0, u64.MAX)
             if menu {
                 let row = PaneItem { title: "읽을 책", op: .OpenInTab, a: .Value(3) }
-                assert present_pane_menu(mut app.shell, .MoreMenu, [row])
+                assert present_pane_menu(mut app.shell, .PaneItem, [row])
                 assert dispatch(mut app, space, " ") && navigation_enabled(app, false)
                 app.shell.menu.main.index = 0
             } else {

@@ -83,7 +83,9 @@ test "inspection counts visible rows and distinguishes checkbox, bullet and unre
 test "inspection keeps disabled navigation and a presented slash menu above the underlying editor" {
     provide { GlyphMeasure } {
         let app = page_choice_fixture()
-        let back = inspect_point(app, WINDOW_BUTTONS_END + 12.0, 20.0)
+        let account = inspect_point(app, WINDOW_BUTTONS_END + 17.0, 20.0)
+        assert inspection_contains(account, .Account)
+        let back = inspect_point(app, NAVIGATION_START + 13.0, 20.0)
         assert inspection_contains(back, .Back) && inspection_contains(back, .Disabled)
         let assert .Some(box) = page_button(app)
         present_popovers(mut app.shell, [PopoverPosition { group: PAGE_CHOICE, rect: box, dy: -3.0 }])

@@ -50,11 +50,6 @@ priv fn begin_find(mut app: Editor, term: str) needs { Store } {
     }
     if term.trim().is_empty() {
         let _ = request(.CancelSearch, app.window, .Cancel(.Clear), "")
-        if (app.shell.find.options.flags & 1) == 0 {
-            let rows = recent_documents(mut app)
-            if !rows.is_empty() { app.shell.find.rows = move rows; return }
-        }
-        search_history(mut app.shell.find)
         return
     }
     let titles = find_titles(app.shell)

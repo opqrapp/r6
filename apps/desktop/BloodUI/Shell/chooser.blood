@@ -23,7 +23,7 @@ priv fn close_chooser(mut s: Shell) -> bool {
 
 priv fn choose_pane(mut s: Shell, action: CommandArg, dest: u64, bounds: Box) -> bool {
     if s.menu.owner != s.active || s.menu.tab != current_tab(s) || dest == s.active { return false }
-    if (action == .RelocateTab && s.menu.mode != .MoreMenu) || (action != .RelocateTab && s.menu.mode != .PaneChoices) { return false }
+    if (action == .RelocateTab && s.menu.mode != .ContextMenu) || (action != .RelocateTab && s.menu.mode != .PaneChoices) { return false }
     let .Some(i) = pane_index(s, s.active) else { return false }
     let .Some(j) = pane_index(s, dest) else { return false }
     let zoom = s.zoom

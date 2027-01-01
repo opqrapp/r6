@@ -43,10 +43,6 @@ priv fn measure_pane_list(mut list: PaneList, nested: bool, width: f64, height: 
     let reserve = nested
     let natural = pane_default_width(list.style, nested)
     for i in list.offset..end {
-        if !list.rows[i].key.is_empty() {
-            let key = GlyphMeasure.caption(std.bytes.of_str(list.rows[i].key), size, face)
-            list.rows[i].key_width = std.f64.ceil(key) + 2.0
-        }
         let row: view PaneItem = list.rows[i]
         reserve = reserve || row.child
         if !scrolling {

@@ -53,7 +53,7 @@ test "menu view rows exclude dividers, keep child anchors and omit a leading sep
 test "UI3 menus keep a four point gap on either side, clear divider hits and leave forms unchanged" {
     let s = shell_fixture()
     let list = PaneList { rows: [
-        PaneItem { title: "문서", op: .OpenDocument, key: "⌘O" },
+        PaneItem { title: "문서", op: .OpenDocument },
         PaneItem { title: "닫기", op: .CloseTab, divider: true }
     ], index: 0 }
     for dark in [false, true] {

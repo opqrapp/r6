@@ -38,20 +38,22 @@ test "global search shows the title, excerpt and location without moving the doc
     assert !s.find.options.allHits && s.query == "산책"
 }
 
-test "an empty global search shows each recently visited live document once" {
-    let app = empty_editor()
-    app.shell = shell_fixture()
-    let first = current_tab(app.shell)
-    assert open_tab(mut app.shell, 3, 1, true)
-    let book = current_tab(app.shell)
-    assert select_tab(mut app.shell, first)
-    let rows = recent_documents(mut app)
-    assert rows.len() == 2 && rows[0].op == .RecentDocument && rows[0].a == value_arg(first) && rows[0].b == .Value(2)
-    assert rows[0].detail == "개인 › 기록" && rows[1].a == value_arg(book) && rows[1].b == .Value(3)
-    app.shell.find.rows = move rows
-    assert document_search_count(app.shell.find) == "최근 문서"
-    assert current_tab(app.shell) == first
-    assert find_neighbor(app.shell, true) == .Some(1)
+test "blank searches offer history without listing it in either scope" {
+    for flags in [0u64, 1u64] {
+        let s = shell_fixture()
+        assert show_field(mut s, .Search, 0)
+        s.find.options.flags = flags
+        s.find.recent = [SearchOptions { term: "산책" }]
+        let frame = shell_frame(s, 1120.0, 744.0)
+        let clock = false
+        for p in frame.parts {
+            assert p.op != .RecallSearch && p.op != .RecentDocument
+            if p.op == .TogglePreview { clock = p.enabled && p.label == "검색 기록" }
+        }
+        assert clock && document_search_count(s.find).is_empty()
+        search_history(mut s.find)
+        assert s.find.rows.len() == 1 && s.find.rows[0].op == .RecallSearch
+    }
 }
 
 test "search scroll and focus stay independent of the space tree" {

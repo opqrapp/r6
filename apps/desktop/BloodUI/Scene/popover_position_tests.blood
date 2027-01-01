@@ -20,7 +20,7 @@ test "presented menu edges route hover, press, release and accessibility across 
     let empty = prepare_content(s, [], [])
     step_desktop(mut scene, mut empty, s.pointer, 640.0, 480.0, 1_000_000_000, .Full)
     let rows: Vec<PaneItem> = [PaneItem { title: "첫째", op: .Submit }, PaneItem { title: "둘째", op: .Dismiss }]
-    s.menu = PaneMenu { mode: .MoreMenu, context: .Some(area(60.0, 80.0, 0.0, 0.0)),
+    s.menu = PaneMenu { mode: .ContextMenu, context: .Some(area(60.0, 80.0, 0.0, 0.0)),
                         main: PaneList { rows: rows.clone(), index: 0 } }
     let target = shell_frame(s, 640.0, 480.0)
     let x = target.parts[1].x + 12.0

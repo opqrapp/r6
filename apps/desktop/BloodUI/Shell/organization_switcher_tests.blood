@@ -23,8 +23,7 @@ test "the explorer filter leaves the title bar free for navigation and tabs" {
             let filter = tree_row(frame, .OrganizationMenu, 0)
             assert filter.w > 0.0 && (filter.y >= TITLE_BAR_HEIGHT || (!left && filter.x >= pane_bounds(s, width, 744.0).w))
             let body = pane_bounds(s, width, 744.0)
-            let start = std.f64.max(body.x, WINDOW_BUTTONS_END)
-            assert frame.strips[0].rect.x == start + NAVIGATION_WIDTH
+            assert frame.strips[0].rect.x == std.f64.max(body.x, 184.0)
             for d in frame.draws {
                 if d.rect.y < TITLE_BAR_HEIGHT { assert d.text != "내 회사" }
             }

@@ -31,7 +31,7 @@ test "closing the last tab removes split buttons from the empty pane" {
     for hit in f.hits { assert hit.op != .SplitPane }
 }
 
-test "a 660pt editor exposes the previous tab beside each selected tab on the title row" {
+test "a 660pt editor keeps two whole tabs per split on the title row" {
     let s = window_organization_shell(8)
     s.side_width = 232.0
     s.dock.other.width = 232.0
@@ -43,24 +43,23 @@ test "a 660pt editor exposes the previous tab beside each selected tab on the ti
     let width = 1124.0
     let f = shell_frame(s, width, 744.0)
     assert f.strips.len() == 2 && f.panes.len() == 2
-    assert f.strips[0].rect.w == 272.0 && f.strips[1].rect.w == 250.0
+    assert f.strips[0].rect.w == 328.0 && f.strips[1].rect.w == 327.0
     for i in 0..2 {
         let strip = f.strips[i].rect
         let pane = s.panes[i]
         assert strip.y == 0.0 && strip.h == TITLE_BAR_HEIGHT && f.panes[i].rect.y == 68.0
         let range = tab_range(pane, strip)
-        assert range.count == 1 && range.first == 1
-        let exposed: f64 = if i == 0 { 76.0 } else { 54.0 }
+        assert range.count == 2 && range.first == 0
         for j in 0..2 {
             let id = pane.tabs[j].id
-            let x = strip.x + 4.0 + if j == 0 { 0.0 } else { exposed }
+            let x = strip.x + 4.0 + j.to_f64() * 110.0
             let assert .Some(hit) = shell_hit(f, x + 3.0, 20.0)
             assert hit.op == .SelectTab && hit.a == .Value(id)
-            assert hit.rect.x == x && hit.rect.w == if j == 0 { exposed } else { 110.0 }
+            assert hit.rect.x == x && hit.rect.w == 110.0
             let assert .Some(drop) = drop_site(s, width, 744.0, x + 3.0, 20.0)
             assert drop.strip && drop.pane == pane.id && drop.before == id
         }
-        let end = strip.x + 4.0 + exposed + 110.0
+        let end = strip.x + 4.0 + 2.0 * 110.0
         let assert .Some(close) = shell_hit(f, end - 14.0, 20.0)
         assert close.op == .CloseTab && close.a == .Value(pane.tab)
         assert unclaimed(f, end + 10.0, 20.0)
@@ -71,11 +70,13 @@ test "a 660pt editor exposes the previous tab beside each selected tab on the ti
     assert s.active == s.panes[0].id
     assert_split_buttons(shell_frame(s, width, 744.0), s.active)
 
-    // Scroll within the narrower pane without moving either strip.
+    // With sharing visible, only the right pane falls below the two-tab threshold.
+    s.catalog.synced = true
     let narrow = shell_frame(s, width - 50.0, 744.0)
     let right = narrow.strips[1]
     assert narrow.strips[0].rect.y == 0.0 && right.rect.y == 0.0
     let before = tab_range(s.panes[1], right.rect)
+    assert tab_range(s.panes[0], narrow.strips[0].rect).count == 2
     assert before.count == 1 && before.first == 1
     assert scroll_tabs(mut s, right, 1.0)
     assert tab_range(s.panes[1], right.rect).first == 0 && s.panes[1].tab == s.panes[1].tabs[1].id

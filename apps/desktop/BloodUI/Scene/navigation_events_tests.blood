@@ -22,7 +22,7 @@ test "title arrows, palette and menu follow branch jumps without recording caret
         assert main_menu_state(app) & (1u64 << 9) != 0 && palette_context(app).navigate_back
         assert !app.shell.navigation.back.is_empty() && app.shell.navigation.forward.is_empty()
         for op in [CommandOp.MouseDown, .MouseUp] {
-            assert dispatch(mut app, organization_event(op, .None, 101.0, 20.0), "")
+            assert dispatch(mut app, organization_event(op, .None, NAVIGATION_START + 13.0, 20.0), "")
         }
         assert app.docs[1].input.saved.focus == 0 && app.docs[1].input.saved.selection.span == caret_at(4)
         assert app.navigation.trails[0].cursor == 0 && app.navigation.trails[0].visits.len() == 2
@@ -80,8 +80,8 @@ test "manual window activation is a stop, background bindings and a replay click
         assert show_window(mut app, 0)
         assert app.navigation.trails[0].cursor == 0 && navigation_enabled(app, false)
         assert show_window(mut app, other)
-        assert navigation_hit(app.shell, app.width, app.height, 127.0, 20.0)
-        assert dispatch(mut app, organization_event(.Focus, .Focused, 127.0, 20.0), "")
+        assert navigation_hit(app.shell, app.width, app.height, NAVIGATION_START + 39.0, 20.0)
+        assert dispatch(mut app, organization_event(.Focus, .Focused, NAVIGATION_START + 39.0, 20.0), "")
         assert app.navigation.trails[0].cursor == 0 && navigation_enabled(app, false)
         assert navigate_command(mut app, .NavigateForward)
         assert app.window == other && current_tab(app.shell) == tab
@@ -184,14 +184,14 @@ test "preview replacement preserves both directions after each buffer is release
         assert app.navigation.trails[0].visits[0].replaced
         expect_preview_load(2, original)
         for op in [CommandOp.MouseDown, .MouseUp] {
-            assert dispatch(mut app, organization_event(op, .None, 101.0, 20.0), "")
+            assert dispatch(mut app, organization_event(op, .None, NAVIGATION_START + 13.0, 20.0), "")
         }
         assert buffer_index(app, 3).is_none() && app.shell.catalog.selected == 2
         assert app.docs[app.active].input.saved.selection.span == caret_at(3)
         assert current_tab(app.shell) != first && app.navigation.trails[0].visits[1].replaced
         expect_preview_load(3, next)
         for op in [CommandOp.MouseDown, .MouseUp] {
-            assert dispatch(mut app, organization_event(op, .None, 127.0, 20.0), "")
+            assert dispatch(mut app, organization_event(op, .None, NAVIGATION_START + 39.0, 20.0), "")
         }
         assert app.shell.catalog.selected == 3 && tab_count(app.shell) == 1 && app.navigation.trails[0].cursor == 1
         assert navigation_enabled(app, true) && !navigation_enabled(app, false)
