@@ -1,0 +1,33 @@
+namespace outline
+
+// Prepare only a disposable server and an in-memory saved account. HGStart
+// will start its own helper and restore the session through the real workers.
+priv fn seed_launch()
+    needs { Disk, ChannelStorage, RankEntropy, Helper, WorktreeFixture, AuthHost } fails { Issue } {
+    let app = app_paths()?
+    if !WorktreeFixture.isolated(std.bytes.of_str(app.support)) || worktree_mode(app.bundle) != 2 {
+        fail invalid_account()
+    }
+    let b = Backend {}
+    initialize_host(mut b)?
+    defer { Helper.stop() }
+    let path = app_folder(app, "Server")?
+    worktree_identity(mut b, path, "startup")?
+    let credentials = AccountCredentials {
+        userID: b.api.user.clone(), sessionToken: b.api.token.clone(),
+        expiresAt: AuthHost.now() + 300.0 - ACCOUNT_EPOCH
+    }
+    account_save(b.api, SavedAccount { credentials, profile: b.profile.clone() }, "시작 측정")?
+    remember_user(b.api, b.api.user)
+}
+
+@export("r6_seed_launch")
+pub fn launch_fixture() -> bool {
+    provide { Disk, ChannelStorage, RankEntropy, Helper, WorktreeFixture, AuthHost } {
+        if (try seed_launch()) is .Err(issue) {
+            WorktreeFixture.report(std.bytes.of_str(issue.message))
+            return false
+        }
+        true
+    }
+}

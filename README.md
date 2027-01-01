@@ -91,7 +91,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 ./script/build_and_run.sh --verify --with-sync
 ```
 
-`--verify`는 일회용 식별자로 임시 앱을 만들어 전면 창과 전용 서버를 확인하고 둘 다 종료합니다. 실행 중인 개발 앱과 기존 서버는 그대로 둡니다. `--verify --with-sync`는 실제 Google 로그인 없이 동기화 앱의 로그인 창을 확인합니다.
+`--verify`는 일회용 식별자로 임시 앱을 만들어 전면 창에서 문서를 편집할 수 있는지 확인하고 앱과 전용 서버를 종료합니다. 실행 중인 개발 앱과 기존 서버는 그대로 둡니다. `--verify --with-sync`는 실제 Google 로그인 없이 메인 창에 로그인 안내가 나타나는지 확인합니다. 창을 열지 않고 첫 입력까지 걸리는 시간을 비교하는 방법은 [시작 속도 측정](docs/performance/startup.md)을 참고하세요.
 
 같은 워크트리에서 빌드한 검사 파일을 다시 사용할 때는 아래처럼 실행하세요. 소스를 바꿨다면 위의 해당 검사 스크립트로 다시 빌드하세요.
 
