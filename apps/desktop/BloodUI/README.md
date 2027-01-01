@@ -116,7 +116,7 @@
 새 창의 기본 배치에서는 왼쪽에 계정에서 접근할 수 있는 워크스페이스와 그 안의 컬렉션을 표시한다. 사용자가 저장한 도구 위치와 너비는 유지한다.
 
 - **공간**에서 워크스페이스와 컬렉션 이름이나 화살표를 눌러 하위 항목을 펼치고 접는다. 문서를 한 번 누르면 바로 본문을 편집할 수 있다. 더블클릭하면 탭이 고정된다.
-- ⌘K로 계정에서 접근할 수 있는 모든 공간의 제목과 본문을 검색한다. 검색어가 없거나 공백뿐이면 결과 영역을 비운다. 시계 버튼으로 고정한 검색과 최근 검색을 볼 수 있다. 검색 결과는 문서별로 한 번씩 표시하며 필터에서 모든 일치 위치를 확인할 수 있다. 방향키로 결과를 고르는 동안 편집 중인 글은 그대로 남는다. Return 또는 클릭으로 결과를 열고 Esc로 검색을 닫는다.
+- ⌘K로 계정에서 접근할 수 있는 모든 공간의 문서 제목과 본문, 독립 파일 이름을 검색한다. 검색어가 없거나 공백뿐이면 결과 영역을 비운다. 시계 버튼으로 고정한 검색과 최근 검색을 볼 수 있다. 일치한 위치마다 해당 구절만 한 줄씩 표시한다. 첫 결과부터 현재 창의 영구 탭을 재사용하고 나머지는 임시 탭 하나에서 보여 준다. ↑·↓, ⇧Return·Return 또는 클릭으로 이동하면 해당 구절을 화면에 표시하고 강조한다. 더블클릭, ⌘Return 또는 본문 클릭으로 편집에 들어가고 Esc로 검색을 닫는다.
 - ⌘F로 활성 패널의 본문을 실시간으로 찾는다. Return과 ⇧Return으로 결과를 순회하고 ⌥⌘F로 바꾸기 칸을 펼친다. [문서 찾기](Scene/document_find.blood)는 사이드 패널과 검색어를 따로 보관한다. [한 건 바꾸기](Editor/document_replace.blood)는 원문과 서식 경계를 확인하고 실행 취소 한 단계로 기록한다.
 - 새 **개인 작업공간**을 처음 열면 **노트**와 **닷빔 가이드**가 펼쳐진다. **첫 노트**에 바로 글을 쓸 수 있다. 가이드에는 **닷빔 소개**, **개요 작성하기**, **함께 작업하기**가 있다. 문서를 수정하거나 삭제해도 다음 실행 때 원래대로 되돌리지 않는다.
 - 새 계정은 개인 작업공간으로 시작한다. 조직을 만들어도 워크스페이스가 자동으로 생기지는 않는다.
@@ -186,7 +186,7 @@ fnox exec -- ./script/build_and_run.sh --with-sync --build
 | 창과 탭 | 탭을 창 밖으로 끌고 다시 합친다. 같은 문서의 변경과 실행 취소는 공유하고 선택과 접기는 따로 유지한다. | [창 전환](Scene/windows.blood) · [분할과 복원 검사](Scene/window_tests.blood) · [공간 탐색 검사](Tests/OrganizationDriver.m) |
 | 탐색기와 도구 | 양쪽 도구의 배치와 높이를 바꾼다. 여러 문서나 파일을 선택해 복사하거나 옮기고 잘못된 컬렉션 이동이 거부되는지 확인한다. | [도구 배치](Shell/dock.blood) · [붙여넣기](Tests/Integration/clipboard_store_tests.blood) |
 | 개요 모드 | Esc를 누른 뒤 ⌘클릭으로 떨어진 가지를 고른다. 복제·삭제 후 한 번의 ⌘Z로 자식 행까지 복원한다. | [가지 편집](Editor/branch_edit.blood) · [회귀 검사](Editor/branch_tests.blood) |
-| 검색 | 초성·단어·정규식으로 찾는다. ⌘K에서 방향키로 결과를 골라 Esc로 돌아가거나 Return으로 해당 위치에 이동한다. | [검색 서비스](Search/search_service.blood) · [일치 범위 검사](Services/find_match_tests.blood) · [순서 검사](Services/find_order_tests.blood) · [통합 검사](Tests/WorkspaceDriver.m) |
+| 검색 | 초성·단어·정규식으로 찾는다. ⌘K에서 방향키나 Return으로 일치 위치를 탐색하고 Esc로 돌아가거나 ⌘Return으로 편집을 시작한다. | [검색 서비스](Search/search_service.blood) · [일치 범위 검사](Services/find_match_tests.blood) · [순서 검사](Services/find_order_tests.blood) · [통합 검사](Tests/WorkspaceDriver.m) |
 | 단축키와 코드 | 키 조합을 지정하고 변경을 취소한다. 코드 언어를 바꿔 강조와 복사 결과를 확인한다. | [단축키 복원](Scene/shortcut_restore_tests.blood) · [문법 분석](Editor/syntax_reference_tests.blood) |
 | 첨부 | 이미지를 선택하고 표시 설정에서 이름, 너비와 한글 설명을 변경한다. Tab으로 입력칸을 옮긴 뒤 확인하거나 Esc로 취소한다. 오디오는 Quick Look으로 연다. | [이미지 조작 검사](Tests/InlinePictureDriver.m) |
 | 공간과 전송 | 공간을 바꿔도 열어 둔 탭을 유지한다. 다른 공간에 붙여넣을 때 대상 컬렉션, 이름 충돌, 링크와 원본 제거 여부를 검토한다. | [원본 저장소](Backend/state.blood) · [검토 검사](Account/account_transfer_tests.blood) · [서버 전송 검사](Tests/Integration/account_transfer_roundtrip.blood) |

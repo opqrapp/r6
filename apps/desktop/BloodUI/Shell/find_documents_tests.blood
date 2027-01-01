@@ -1,6 +1,6 @@
 namespace outline
 
-test "global search shows the title, excerpt and location without moving the document" {
+test "global search shows each matching excerpt alone and keeps its accessible source" {
     let s = shell_fixture()
     let origin = current_tab(s)
     assert show_field(mut s, .Search, 0)
@@ -13,29 +13,35 @@ test "global search shows the title, excerpt and location without moving the doc
         PanelRow { title: "주말 산책 모임", detail: "개인 › 초안", excerpt: title, op: .FindResult, b: .Value(7) },
         PanelRow { title: "오늘 산책", detail: "개인 › 운동", excerpt: body, op: .FindResult, a: .Value(1), b: .Value(7) }
     ]
-    assert document_search_count(s.find) == "문서 2개"
+    assert document_search_count(s.find) == "1 / 2"
     let frame = shell_frame(s, 1120.0, 744.0)
     let .Some(panel) = tool_rect(frame, 3) else { assert false; return }
-    assert document_search(s.find, panel)
     let .Some(first) = shell_hit(frame, panel.x + 25.0, panel.y + 102.0) else { assert false; return }
-    assert first.op == .FindResult && first.a == .None && first.rect.h == DOCUMENT_ROW_HEIGHT
+    assert first.op == .FindResult && first.a == .None && first.rect.h == PANEL_ROW_HEIGHT
     assert first.rect.y == panel.y + PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
     let .Some(second) = shell_hit(frame, panel.x + 25.0, first.rect.y + first.rect.h + 5.0) else { assert false; return }
     assert second.op == .FindResult && second.a == .Value(1) && second.rect.y == first.rect.y + first.rect.h
     provide { GlyphMeasure } {
         prepare_find_rows(mut s.find, frame)
         assert s.find.rows[0].excerpt.marks.len() == 2 && s.find.rows[1].excerpt.marks.len() == 2
-        assert s.find.rows[0].excerpt.path == "개인 › 초안"
+        let measured = shell_frame(s, 1120.0, 744.0)
+        assert frame_draws(measured, "주말 산책 모임") && frame_draws(measured, "오늘 산책")
+        for d in measured.draws {
+            assert !d.text.contains("개인 ›") && d.text != "일지" && d.text != "토요일 아침"
+        }
+        let described = for part in measured.parts {
+            if part.op == .FindResult && part.a == .Value(1) { break part.label.contains("개인 › 운동") }
+        } else { false }
+        assert described
     }
     assert shell_command(mut s, .NextChoice, .None, .None)
     assert s.cursor == 1 && current_tab(s) == origin
     let menu = find_menu(s, false)
-    assert menu[9].a == .AllMatches && !menu[9].checked
-    s.find.options.allHits = true
-    assert document_search_count(s.find) == "일치 2개"
-    assert !same_search(s.find.options, SearchOptions { term: "산책" })
+    assert menu.len() == 8
+    assert document_search_count(s.find, s.cursor) == "2 / 2"
+    assert same_search(s.find.options, SearchOptions { term: "산책" })
     recover_find(mut s, .ResetSearchOptions)
-    assert !s.find.options.allHits && s.query == "산책"
+    assert s.query == "산책"
 }
 
 test "blank searches offer history without listing it in either scope" {
@@ -77,7 +83,10 @@ test "workspace changes restore search selection only by fresh identity" {
     s.find.ticket = 7
     s.find.rows = [PanelRow { title: "기록", op: .FindResult, a: .None, b: .Value(7) }]
     s.find.identities = ["A/문서/행"]
+    s.find.options.after = ["A"]
+    s.find.options.pages.push([])
     reset_find_space(mut s)
+    assert s.find.options.after == ["A"] && s.find.options.pages.len() == 1
     assert s.find.ticket == 0 && s.find.rows.is_empty() && s.find.identities.is_empty()
     s.find.rows = [PanelRow { title: "기록", op: .FindResult, a: .None, b: .Value(8) }]
     s.find.identities = ["B/문서/행"]
@@ -91,15 +100,18 @@ test "small docks fit search controls and one result even with active filters an
     s.query = "산책"
     s.find.options = SearchOptions { term: "산책", kind: 1 }
     s.find.notice = "일부 공간을 읽지 못했습니다."
-    s.find.rows = [PanelRow { title: "오늘 산책", op: .FindResult, b: .Value(7) }]
+    s.find.rows = [PanelRow { title: "오늘 산책", detail: "개인 › 운동", op: .FindResult, b: .Value(7) }]
     let frame = ShellFrame {}
     draw_sidebar(mut frame, s, panel, 3)
+    let global = for d in frame.draws { if d.text.starts_with("모든 공간") { break true } } else { false }
+    assert global
     let .Some(field) = frame.field else { assert false; return }
     assert field.y >= panel.y + PANEL_HEADER_HEIGHT && field.w > 90.0
     let .Some(close) = shell_hit(frame, panel.x + panel.w - 18.0, panel.y + 16.0) else { assert false; return }
     assert close.op == .Sidebar && close.a == .Search && close.b == .HideTool
     let .Some(first) = shell_hit(frame, panel.x + PANEL_TEXT_X, panel.y + 146.0) else { assert false; return }
-    assert first.op == .FindResult && first.rect.h == PANEL_DETAIL_HEIGHT
+    assert first.op == .FindResult && first.rect.h == PANEL_ROW_HEIGHT
+    assert frame_draws(frame, "오늘 산책") && !frame_draws(frame, "개인 › 운동")
     assert first.rect.y + first.rect.h <= panel.y + panel.h
 }
 
@@ -129,5 +141,62 @@ test "search history wheel reaches the last recent entry across both group headi
             let assert .Some(hit) = shell_hit(last, x, top + (count.to_f64() - 0.5) * height)
             assert hit.op == .RecallSearch && hit.b == .RecentSearch && hit.rect.h == height
         }
+    }
+}
+
+test "losing a selected workspace leaves search focused and Return cannot open its replacement" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = organization_app()
+        let original = current_tab(app.shell)
+        app.shell.find.options.term = "정리"
+        assert show_field(mut app.shell, .Search, 0)
+        app.docs[0].input = field_input("정리")
+        app.shell.find.ticket = 7
+        app.shell.find.rows = [PanelRow { title: "개인 정리", op: .FindResult, b: .Value(7) },
+                               PanelRow { title: "팀 정리", op: .FindResult, a: .Value(1), b: .Value(7) }]
+        app.shell.find.identities = ["개인/1", "팀/1"]
+        app.shell.cursor = 1
+        let next = app.shell.catalog.clone()
+        expect_store(.CancelSearch, app.window, .Cancel(.Clear), "")
+        forget_lost_reads(mut app.shell, app.window, false, next)
+        assert app.shell.find.lost && app.shell.find.retry_access && app.shell.find.options.occurrence == "팀/1"
+        assert app.shell.field == .Search && app.shell.query == "정리"
+        app.shell.find.rows = [PanelRow { title: "개인 정리", op: .FindResult, b: .Value(8) }]
+        assert !submit_field(mut app) && current_tab(app.shell) == original
+        app.shell.find.ticket = 8
+        expect_store(.PreviewResult, 0, .Value(8), "")
+        assert step_find(mut app, .NextChoice) && !app.shell.find.lost && app.shell.cursor == 0
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "an access revision purges completed search excerpts without removing a workspace row" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = organization_app()
+        app.shell.find.options.term = "정리"
+        assert show_field(mut app.shell, .Search, 0)
+        app.docs[0].input = field_input("정리")
+        app.shell.find.ticket = 31
+        app.shell.find.rows = [PanelRow { title: "비공개 발췌", detail: "팀 자료", excerpt: FindExcerpt { heading: "회의록" },
+                                          op: .FindResult, b: .Value(31) }]
+        app.shell.find.identities = ["팀/회의록/1"]
+        let next = app.shell.catalog.clone()
+        assert !catalog_access_changed(app.shell.catalog, next)
+        next.accessRevision += 1
+        assert !listed_space_lost(app.shell.catalog, next) && catalog_access_changed(app.shell.catalog, next)
+        expect_store(.CancelSearch, app.window, .Cancel(.Clear), "")
+        forget_lost_access(mut app, next)
+        assert app.shell.find.rows.is_empty() && app.shell.find.identities.is_empty() && app.shell.find.ticket == 0
+        assert app.shell.find.lost && app.shell.find.retry_access && app.shell.field == .Search && app.shell.query == "정리"
+        assert !submit_field(mut app)
+        app.shell.catalog = move next
+        app.shell.find.options.occurrence = ""
+        expect_store(.StartSearch, app.window, .Value(app.shell.catalog.selected), std.json.encode(app.shell.find.options))
+        reply_store("32")
+        assert retry_revoked_search(mut app) && app.shell.find.pending && app.shell.find.ticket == 32
+        assert app.shell.find.lost && !submit_field(mut app) && !app.shell.find.commit
+        assert StoreScript.finish() == 0
     }
 }

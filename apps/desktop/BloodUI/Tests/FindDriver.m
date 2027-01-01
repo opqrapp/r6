@@ -27,7 +27,7 @@ static NSString *findText(uint64_t app, HGTextKey key) {
 #define INPUT(text) SEND(HGInsert,0,0,text)
 #define GET(id) hg_query(app,id)
 
-static void waitForFind(uint64_t app, BOOL preview) {
+static void waitForFind(uint64_t app) {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
     CHECK(hg_render(app,1));
     // Deliver the ticket exactly as the host does, without a periodic store poll.
@@ -39,12 +39,12 @@ static void waitForFind(uint64_t app, BOOL preview) {
         CHECK(!hg_action(app,HGPoll,0,0,0,ticket+1,0,0,NULL,0));
         (void)hg_action(app,HGPoll,0,0,0,ticket,0,0,NULL,0);
     }];
-    while ((!GET(HGFindResultCount) || (preview && !GET(HGFindPreviewDocument))) && deadline.timeIntervalSinceNow > 0) {
+    while ((!GET(HGFindResultCount) || !GET(HGFindPreviewDocument)) && deadline.timeIntervalSinceNow > 0) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         CHECK(hg_render(app,1));
     }
     [center removeObserver:observer];
-    CHECK(GET(HGFindResultCount) && (GET(HGFindPreviewDocument) != 0) == preview && GET(HGField) == HGSearch);
+    CHECK(GET(HGFindResultCount) && GET(HGFindPreviewDocument) && GET(HGField) == HGSearch);
 }
 
 void test_find_events(uint64_t app, uint64_t first) {
@@ -87,7 +87,7 @@ void test_find_events(uint64_t app, uint64_t first) {
     KEY(HGFindOption,HGFindCurrentDocument);
     CHECK(GET(HGField) == HGSearch);
     INPUT("번째");
-    waitForFind(app, YES);
+    waitForFind(app);
     // Switching to local find hides the preview without borrowing its term.
     KEY(HGFind,HGNoArgument);
     INPUT("한글");
@@ -95,7 +95,7 @@ void test_find_events(uint64_t app, uint64_t first) {
     KEY(HGSearch,HGNoArgument);
     CHECK(GET(HGField) == HGSearch && [readKey(HGTextBody) isEqualToString:@"번째"]);
     KEY(HGFindOption,HGFindCurrentDocument);
-    waitForFind(app, YES);
+    waitForFind(app);
     CHECK(clearX > 0 && clearY > 0);
     CHECK(hg_action(app,HGMouseDown,1,0,0,0,clearX,clearY,NULL,0));
     CHECK(hg_action(app,HGMouseUp,1,0,0,0,clearX-50,clearY,NULL,0));
@@ -104,8 +104,8 @@ void test_find_events(uint64_t app, uint64_t first) {
     CHECK(hg_action(app,HGMouseUp,1,0,0,0,clearX,clearY,NULL,0));
     CHECK(hg_render(app,1) && !GET(HGFindPreviewDocument) && !clearX && GET(HGField) == HGSearch && !readKey(HGTextBody).length);
     INPUT("번째");
-    waitForFind(app, YES);
-    KEY(HGNewline,HGNoArgument);
+    waitForFind(app);
+    SEND(HGKeyStroke,HGKeyCommand,0,"\r");
     CHECK(!GET(HGField) && GET(HGSelectionStart) == 5 && !GET(HGSelectionLength));
     SEND(HGSelect,5,2,"");
     KEY(HGSearch,HGNoArgument);
@@ -116,9 +116,14 @@ void test_find_events(uint64_t app, uint64_t first) {
     CHECK(!hg_action(app,520,0,0,0,0,0,0,NULL,0));
     INPUT("회의 기록");
     uint64_t origin = GET(HGCurrentTab);
-    // A title match never replaces the writing surface before Return.
-    waitForFind(app, NO);
+    // Browsing a title match leaves the original edit selection untouched.
+    waitForFind(app);
     CHECK(GET(HGFindResultCount) == 1);
+    clickPart(app, HGFindResult, 0);
+    CHECK(GET(HGField) == HGSearch && GET(HGCurrentTab) == origin);
+    KEY(HGNewline,HGPlainReturn);
+    KEY(HGNewline,HGShiftReturn);
+    CHECK(GET(HGField) == HGSearch && [readKey(HGTextBody) isEqualToString:@"회의 기록"]);
     KEY(HGNextChoice,HGNoArgument);
     CHECK(GET(HGDocument) == first && GET(HGCurrentTab) == origin);
     KEY(HGCancel,HGNoArgument);
@@ -126,16 +131,16 @@ void test_find_events(uint64_t app, uint64_t first) {
     CHECK([readKey(HGTextSelection) isEqualToString:@"번째"]);
     KEY(HGSearch,HGNoArgument);
     KEY(HGPreviousChoice,HGNoArgument);
-    waitForFind(app, NO);
-    KEY(HGNewline,HGNoArgument);
+    waitForFind(app);
+    SEND(HGKeyStroke,HGKeyCommand,0,"\r");
     CHECK([readKey(HGTextBody) isEqualToString:@"본문"]);
     KEY(HGSearch,HGNoArgument);
     INPUT("본");
     INPUT("문");
     KEY(HGNextChoice,HGNoArgument);
     // Let the worker read the SQLite fixture and deliver the latest occurrence.
-    waitForFind(app, NO);
-    KEY(HGNewline,HGNoArgument);
+    waitForFind(app);
+    SEND(HGKeyStroke,HGKeyCommand,0,"\r");
     CHECK(!GET(HGField) && GET(HGSelectionStart) == 0 && !GET(HGSelectionLength) && [readKey(HGTextBody) isEqualToString:@"본문"]);
     KEY(HGCancel,HGNoArgument);
     CHECK([readKey(HGTextBody) isEqualToString:@"본문"]);

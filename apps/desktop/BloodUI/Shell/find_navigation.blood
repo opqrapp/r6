@@ -11,7 +11,8 @@ priv fn find_arrow(mut f: ShellFrame, r: Box, up: bool, enabled: bool) {
 
 priv fn find_arrows(mut f: ShellFrame, s: Shell, x: f64, y: f64) {
     if s.find.history { return }
-    find_arrow(mut f, area(x, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), true, find_neighbor(s, false).is_some())
+    let previous = can_load_previous_find_page(s) || find_neighbor(s, false).is_some()
+    find_arrow(mut f, area(x, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), true, previous)
     find_arrow(mut f, area(x + PANEL_BUTTON_SIZE, y, PANEL_BUTTON_SIZE, PANEL_BUTTON_SIZE), false, find_neighbor(s, true).is_some())
 }
 
@@ -34,10 +35,9 @@ priv fn scroll_search(mut s: Shell, count: u64, down: bool, steps: u64) -> bool 
     scroll_tool_range(mut s, 3, limit, down, steps)
 }
 
-priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { Store, GlyphMeasure } {
+priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { GlyphMeasure } {
     if app.docs[0].input.mark.is_some() || e.y == 0.0 { return false }
-    let docs = document_search(app.shell.find, rect)
-    let step = if docs { DOCUMENT_ROW_HEIGHT } else { PANEL_DETAIL_HEIGHT }
+    let step = PANEL_ROW_HEIGHT
     let header = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
     let extra = if find_filters(app.shell.find.options).is_empty() { 0.0 } else { FIND_TOOL_HEIGHT }
     let top = rect.y + header + extra + find_notice_height(app.shell.find)
@@ -46,8 +46,6 @@ priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { Store, 
     let count = std.f64.floor((bottom - top) / step).to_u64()
     if count == 0 || app.shell.find.rows.len() <= count { return false }
     let down = e.y < 0.0
-    let navigate = app.shell.field == .Search && (app.shell.find.options.flags & 1) != 0
-    if navigate && find_neighbor(app.shell, down).is_none() { return false }
     let steps = 1u64
     if e.arg == .PreciseScroll {
         let distance = app.shell.find.wheel
@@ -58,8 +56,7 @@ priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { Store, 
         steps = std.f64.min(amount, 30.0).to_u64()
         app.shell.find.wheel = distance - amount * if down { -step } else { step }
     }
-    let changed = if navigate { step_find(mut app, if down { .NextChoice } else { .PreviousChoice }) }
-                  else { scroll_search(mut app.shell, count, down, steps) }
+    let changed = scroll_search(mut app.shell, count, down, steps)
     if changed { reflow(mut app) }
     changed
 }

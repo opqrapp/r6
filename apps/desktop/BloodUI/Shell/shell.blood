@@ -17,6 +17,10 @@ priv struct PanelRow {
     a: CommandArg = .None
     b: CommandArg = .None
     branch: u64 = 0
+    pinSpace: u64 = 0
+    pinSource: str = ""
+    pinOwner: str = ""
+    pinLabel: Option<PinLabel> = .None
     excerpt: FindExcerpt = FindExcerpt {}
 }
 
@@ -86,6 +90,7 @@ priv struct Shell {
     cursor: u64 = 0
     drafts: Vec<NameDraft> = []
     favorites: Vec<u64> = []
+    pendingPin: u64 = 0
     pins: Vec<PanelRow> = []
     transfer_row: u64 = 0
     choices: Vec<PanelRow> = []
@@ -199,7 +204,7 @@ priv fn dismiss_field(mut shell: Shell) {
     if shell.field == .Search {
         shell.find.selection = shell.cursor
         shell.find.peek = .None
-        shell.find.advance_after_load = false
+        shell.find.previous_page = false
         shell.find.commit = false
     }
     if !is_prompt_field(shell.field) && shell.field != .Search { shell.sidebar = shell.previous }

@@ -8,6 +8,10 @@ priv fn remember_find_position(mut s: Shell) {
     let row: view PanelRow = s.find.rows[s.cursor]
     if row.op != .FindResult || arg_value(row.a) >= s.find.identities.len() { return }
     s.find.pins[pin].occurrence = s.find.identities[arg_value(row.a)].clone()
+    if s.find.pins[pin].after != s.find.options.after {
+        s.find.pins[pin].after = s.find.options.after.clone()
+        s.find.pins[pin].pages = s.find.options.pages.clone()
+    }
     s.find.pins[pin].offset = s.dock_offsets[3]
     s.find.pins[pin].document = s.catalog.selected
 }
@@ -44,7 +48,6 @@ priv fn recover_find(mut s: Shell, op: CommandOp) {
     if op == .ResetSearchOptions {
         s.find.options.flags = s.find.options.flags & 1
         s.find.options.kind = 0
-        s.find.options.allHits = false
     }
     if op == .FindEverywhere { s.find.options.flags = s.find.options.flags & 14 }
     if op == .ClearSearch { s.query = "" }
@@ -55,8 +58,10 @@ priv fn recover_find(mut s: Shell, op: CommandOp) {
 priv fn reset_find_space(mut s: Shell) {
     let state = std.mem.replace(mut s.find, SearchState {})
     state.options.occurrence = ""
-    if (state.options.flags & 1) == 0 && !state.lost && !state.pending && state.selection < state.rows.len() {
-        let row: view PanelRow = state.rows[state.selection]
+    if (state.options.flags & 1) != 0 { reset_find_pages(mut state) }
+    let selected = if s.field == .Search { s.cursor } else { state.selection }
+    if (state.options.flags & 1) == 0 && !state.lost && selected < state.rows.len() {
+        let row: view PanelRow = state.rows[selected]
         if row.op == .FindResult && arg_value(row.a) < state.identities.len() {
             state.options.occurrence = state.identities[arg_value(row.a)].clone()
             state.options.offset = s.dock_offsets[3]
@@ -75,6 +80,11 @@ priv fn find_count(state: SearchState) -> u64 {
     n - flag(state.rows[n - 1].op == .MoreResults)
 }
 
+priv fn can_load_previous_find_page(s: Shell) -> bool {
+    let cursor = if s.field == .Search { s.cursor } else { s.find.selection }
+    cursor == 0 && !s.find.options.pages.is_empty() && !s.find.pending && !s.find.lost && find_count(s.find) > 0
+}
+
 priv fn find_neighbor(s: Shell, down: bool) -> Option<u64> {
     let n = find_count(s.find)
     if n == 0 { return .None }
@@ -84,7 +94,9 @@ priv fn find_neighbor(s: Shell, down: bool) -> Option<u64> {
     if down {
         if cursor + 1 < s.find.rows.len() { return .Some(cursor + 1) }
     } else if cursor > 0 { return .Some(cursor - 1) }
-    .None
+    // A provisional prefix is not the end of the result set.
+    if s.find.pending || n < s.find.rows.len() || (!down && !s.find.options.pages.is_empty()) { return .None }
+    .Some(if down { 0 } else { n - 1 })
 }
 
 priv fn find_occurrence(s: Shell, index: u64, ticket: u64) -> Option<u64> {
@@ -94,14 +106,4 @@ priv fn find_occurrence(s: Shell, index: u64, ticket: u64) -> Option<u64> {
         if row.op == .FindResult && row.a == value_arg(index) && row.b == value_arg(ticket) { return .Some(i) }
     }
     .None
-}
-
-priv fn continue_find_page(mut s: Shell) -> bool {
-    if s.find.pending || s.find.lost || s.cursor >= find_count(s.find) { return false }
-    let row: view PanelRow = s.find.rows[s.cursor]
-    if row.op != .FindResult || arg_value(row.a) >= s.find.identities.len() { return false }
-    s.find.options.occurrence = s.find.identities[arg_value(row.a)].clone()
-    s.find.options.document = s.catalog.selected
-    s.find.options.offset = s.dock_offsets[3]
-    true
 }

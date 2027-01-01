@@ -1,58 +1,26 @@
 namespace outline
 
-// Reserve space for a filter summary, a notice and a complete document row.
-priv fn document_search(state: SearchState, rect: Box) -> bool {
-    let minimum = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + 3.0 * FIND_TOOL_HEIGHT + DOCUMENT_ROW_HEIGHT
-    (state.options.flags & 1) == 0 && rect.h >= minimum
-}
-
-priv fn document_search_count(state: SearchState) -> str {
+priv fn document_search_count(state: SearchState, index: u64 = 0) -> str {
     if !state.rows.is_empty() && state.rows[0].op == .RecentDocument { return "최근 문서" }
-    if state.history || state.pending || state.options.term.trim().is_empty() { return "" }
+    if state.history || state.options.term.trim().is_empty() { return "" }
     let count = find_count(state)
-    let files = 0u64
-    for row in state.rows {
-        if row.op != .OpenFile { break }
-        files += 1
-    }
-    let n = count - std.num.min(count, files)
-    let more = if n > 0 && state.rows.len() > count { "+" } else { "" }
-    let title = if state.options.allHits || (state.options.flags & 1) != 0 { "일치 ${n}${more}개" } else { "문서 ${n}${more}개" }
-    if files > 0 { title.push(" · 파일 ${files}개") }
-    title
+    if count == 0 { return "" }
+    let more = if state.pending || state.rows.len() > count { "+" } else { "" }
+    let before = state.options.pages.len() * state.options.limit
+    let current = if state.lost || index >= count { "–" } else { std.text.show(before + index + 1) }
+    "$current / ${before + count}$more"
 }
 
 priv fn document_search_row(mut f: ShellFrame, row: PanelRow, r: Box, selected: bool) {
-    document_card(mut f, r, selected, selected)
-    let label = document_title_box(r)
-    let body = document_body_box(r)
     let e: view FindExcerpt = row.excerpt
-    let measured = e.documents && e.width == r.w
+    let measured = e.width == r.w
     let passage = if measured { e.passage.clone() } else { row.title.clone() }
-    let path = if measured { e.path.clone() } else { row.detail.clone() }
-    let title_hit = e.kind == 4 || e.heading.is_empty()
-    let heading = if title_hit { passage.clone() } else { e.heading.clone() }
-    let sample = if title_hit { e.sample.clone() } else { passage.clone() }
-    let meta = if sample.is_empty() { body } else { document_meta_box(r) }
-    let meta_ink = if f.style == .Figma && selected { BROWSE_SELECTED_NOTE } else { BROWSE_META }
-    let note = if f.style == .Figma && selected { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }
-    let ink = if selected { BROWSE_SELECTED } else { BROWSE_INK }
-    if measured {
-        let line = if title_hit { label } else { body }
-        find_highlights(mut f, line, e.marks)
-    }
-    caption(mut f, label, heading, navigation_size(f.style), ink, true, false)
-    caption(mut f, body, sample, navigation_size(f.style, PANEL_BODY_SIZE), note, false, false)
-    let icon = if row.op == .OpenFile || e.kind == 2 || e.kind == 3 { find_icon(row) } else { e.icon.clone() }
-    let offset = if icon.is_empty() { 0.0 } else { 16.0 }
-    if !icon.is_empty() { symbol(mut f, area(meta.x, meta.y, 12.0, meta.h), icon, 11.0, BROWSE_META) }
-    let number = if measured { e.number } else { 0.0 }
-    let path_box = area(meta.x + offset, meta.y, meta.w - offset - number, meta.h)
-    caption(mut f, path_box, path, PANEL_META_SIZE, meta_ink, false, false)
-    if number > 0.0 {
-        let counter = area(meta.x + meta.w - number, meta.y, number, meta.h)
-        caption(mut f, counter, e.ordinal, PANEL_META_SIZE, meta_ink, false, false)
-    }
+    document_card(mut f, r, selected, selected)
+    let text = area(r.x + PANEL_TEXT_X, r.y, r.w - 2.0 * PANEL_TEXT_X, r.h)
+    if measured { find_highlights(mut f, text, e.marks) }
+    caption(mut f, text, passage, navigation_size(f.style, PANEL_BODY_SIZE), if selected { BROWSE_SELECTED } else { BROWSE_INK }, false, false)
     let hit = Hit { rect: r, op: row.op, a: row.a, b: row.b }
-    part(mut f, hit, "$heading $sample $path", LIST_ITEM, selected, true)
+    // Keep the source available to screen readers when excerpts are identical.
+    let spoken = if row.op == .FindResult { "${e.heading} ${row.title} ${row.detail} ${e.ordinal}" } else { row.title.clone() }
+    part(mut f, hit, spoken, LIST_ITEM, selected, true)
 }

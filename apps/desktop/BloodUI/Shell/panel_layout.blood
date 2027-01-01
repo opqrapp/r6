@@ -10,7 +10,6 @@ priv const FIND_INPUT_HEIGHT: f64 = 32.0
 priv const FIND_TOOL_HEIGHT: f64 = PANEL_BUTTON_SIZE
 priv const PANEL_ROW_HEIGHT: f64 = 26.0
 priv const PANEL_DETAIL_HEIGHT: f64 = 44.0
-priv const DOCUMENT_ROW_HEIGHT: f64 = 62.0
 priv const PANEL_INSET: f64 = 8.0
 priv const PANEL_TEXT_X: f64 = 16.0
 priv const PANEL_ICON_WIDTH: f64 = 22.0
