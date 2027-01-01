@@ -56,11 +56,12 @@ static void check(uint64_t value) {
     }
 }
 
-typedef enum { Frame, Scene, Move, Query, Refresh } Action;
+typedef enum { Frame, Panel, Scene, Move, Query, Refresh } Action;
 typedef struct { const char *name; Action action; uint64_t handle; } Scenario;
 
 static uint64_t sample(Scenario test, uint64_t stamp) {
     switch (test.action) {
+        case Panel: return r6_panel_frame(test.handle);
         case Frame: return r6_search_frame(test.handle);
         case Scene: return r6_search_scene(test.handle, stamp);
         case Move: return r6_search_move(test.handle);
@@ -95,12 +96,21 @@ int main(int argc, char **argv) {
         // The last setup installs the replay page for the refresh scenario.
         const uint64_t refresh = r6_search_setup(20, 300, false, false);
         check(refresh);
-        const Scenario tests[] = {
+        Scenario tests[] = {
             {"first", Frame, first}, {"last", Frame, last}, {"narrow", Frame, narrow},
             {"history", Frame, history}, {"scene", Scene, first}, {"move", Move, move},
-            {"query", Query, query}, {"refresh", Refresh, refresh}
+            {"query", Query, query}, {"refresh", Refresh, refresh},
+            {"explorer", Panel, 0}, {"inbox", Panel, 0}, {"settings", Panel, 0},
+            {"trash", Panel, 0}, {"shortcuts", Panel, 0}, {"organizations", Panel, 0},
+            {"palette", Panel, 0}, {"update", Panel, 0}, {"file", Panel, 0}
         };
         const int length = sizeof(tests) / sizeof(tests[0]);
+        for (int j = 0; j < length; j++) {
+            if (tests[j].action != Panel) continue;
+            const char *name = tests[j].name;
+            tests[j].handle = r6_panel_setup((const uint8_t *)name, strlen(name));
+            check(tests[j].handle);
+        }
         uint64_t stamp = 0;
         puts("scenario,iteration,ns,output");
         for (int i = 0; i < 330; i++) {

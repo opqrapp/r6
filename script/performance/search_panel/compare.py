@@ -12,7 +12,8 @@ ROOT = HERE.parents[2]
 FONTS = ROOT / "apps/desktop/Vendor/NanumSquareNeo"
 ROUNDS = 6
 CASES = ("first", "last", "narrow", "history", "scene", "move", "query", "refresh",
-         "request", "receive", "reflow")
+         "request", "receive", "reflow", "explorer", "inbox", "settings", "trash", "shortcuts",
+         "organizations", "palette", "update", "file")
 
 
 def build(ref, out):

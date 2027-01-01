@@ -134,3 +134,49 @@ pub fn bench_search_refresh(h: u64, stamp: u64) -> u64 {
         }
     } ?? 0
 }
+
+// Fixed desktop fixtures share the same snapshot and timer as the search cases.
+// Prepare text outside the measured path, just as the window does on reflow.
+@export("r6_panel_setup")
+pub fn bench_panel_setup(name: [u8]) -> u64 {
+    let .Ok(screen) = try std.text.from_utf8_slice(name) else { return 0 }
+    provide { BenchPage, GlyphMeasure } {
+        let entries = Vec.new<Entry>()
+        for i in 1..101 {
+            entries.push(Entry { id: i, parent: 0, name: "작업 노트 $i", kind: 1 })
+        }
+        let s = new_shell(Catalog { workspace: "개인", selected: 2, entries: move entries })
+        match screen {
+            "explorer" => focus_tool(mut s, sidebar_tool(.Spaces))
+            "settings" => focus_tool(mut s, sidebar_tool(.Settings))
+            "trash" => focus_tool(mut s, TRASH_TOOL)
+            "shortcuts" => focus_tool(mut s, SHORTCUT_TOOL)
+            "organizations" => focus_tool(mut s, sidebar_tool(.Organizations))
+            "inbox" => {
+                for i in 0..50 {
+                    s.inbox.push(PanelRow { title: "댓글 $i", detail: "본문", op: .OpenThread, a: value_arg(i + 1),
+                                             comment: .Some(DiscussionLabel { author: "작성자", unread: true }) })
+                }
+                focus_tool(mut s, sidebar_tool(.Inbox))
+            }
+            "palette" => { assert show_field(mut s, .Palette, 0) }
+            "update" => s.update_open = true
+            "file" => { s.file = true; s.sidebar = 0 }
+            _ => return 0
+        }
+        let first = shell_frame(s, 1240.0, 780.0)
+        prepare_panel_text(mut s, first)
+        let visible = shell_frame(s, 1240.0, 780.0)
+        assert !visible.parts.is_empty()
+        BenchPage.snapshot(std.bytes.of_str(std.json.encode(visible.parts)))
+        std.hot.box_new(move s)
+    }
+}
+
+@export("r6_panel_frame")
+pub fn bench_panel_frame(h: u64) -> u64 {
+    std.hot.try_with_box_mut<Shell, u64>(h) { mut s =>
+        let frame = shell_frame(s, 1240.0, 780.0)
+        frame.draws.len() * 1000000 + frame.hits.len() * 1000 + frame.parts.len()
+    } ?? 0
+}
