@@ -33,6 +33,26 @@ test "folder actions open inline without creating a record and preserve each ori
     assert rename.entries.len() == 4 && rename.field.is_some()
 }
 
+test "canceling a root collection in one workspace leaves the other workspace draft intact" {
+    let s = tree_shell_fixture()
+    s.catalog.activeSpace = 12
+    assert show_field(mut s, .NewCollection, 0)
+    s.query = "기록 초안"
+    blur_field(mut s)
+    s.catalog.activeSpace = 11
+    assert show_field(mut s, .NewCollection, 0) && s.query.is_empty()
+    assert shell_command(mut s, .Dismiss, .None, .None) && s.drafts.len() == 1
+    assert show_field(mut s, .NewCollection, 0) && s.query.is_empty()
+    s.query = "기본 초안"
+    blur_field(mut s)
+    assert s.drafts.len() == 2
+    s.catalog.activeSpace = 12
+    assert show_field(mut s, .NewCollection, 0) && s.query == "기록 초안"
+    assert shell_command(mut s, .Dismiss, .None, .None)
+    s.catalog.activeSpace = 11
+    assert show_field(mut s, .NewCollection, 0) && s.query == "기본 초안" && s.drafts.is_empty()
+}
+
 test "workspace and collection menus have scoped creation and import actions" {
     let s = shell_fixture()
     let root = explorer_menu(s, 0)
