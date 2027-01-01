@@ -1,0 +1,96 @@
+namespace outline
+
+priv fn trash_risk(item: ArchiveItem) -> str {
+    let shared = if item.kind == "workspace" { item.shared } else { item.external }
+    if shared != 0 { return "‘${item.name}’ 외부 공유 ${shared}건이 재개돼요." }
+    if item.scope != 0 && !item.impactKnown {
+        return "‘${item.name}’에 기존 외부 공유 사용자가 다시 접근할 수 있어요."
+    }
+    ""
+}
+
+priv fn trash_restore_query(mut t: TrashPanel, key: u64) -> Option<ArchiveRequest> {
+    if t.busy || !trash_has_scope(t) { return .None }
+    if key != 0 && !t.checked.contains(key) {
+        t.notice = "복원할 항목을 체크하세요."
+        return .None
+    }
+    let single = key != 0 || t.checked.len() == 1
+    let query = ArchiveRequest { action: "restore" }
+    let total = 0u64
+    for i in t.rows {
+        let item: view ArchiveItem = t.items[i]
+        if !t.checked.contains(item.key) || (key != 0 && item.key != key) { continue }
+        if !item.canPurge || item.scope != t.scope { return .None }
+        if item.restoreCount == 0 || item.restoreCount > u64.MAX - total {
+            t.notice = "복원할 항목 수를 확인하지 못했습니다."
+            return .None
+        }
+        total += item.restoreCount
+        if t.drafts.contains(item.key) || (item.key == t.editing && !single) {
+            t.notice = "이름이나 위치를 수정한 항목은 해당 행의 복원 버튼으로 먼저 복원하세요."
+            t.focus = item.key
+            return .None
+        }
+        if item.key == t.editing {
+            if !t.failed.contains(item.key) || item.kind == "workspace" { return .None }
+            let name = t.name.trim()
+            if name.is_empty() {
+                t.notice = "복원할 이름을 입력하세요."
+                return .None
+            }
+            if name != item.name { query.name = name.clone() }
+            query.parent = t.parent.trim().clone()
+        }
+        query.keys.push(item.key)
+    }
+    if query.keys.is_empty() || (key == 0 && query.keys.len() != t.checked.len()) { return .None }
+    .Some(move query)
+}
+
+priv fn trash_needs_word(t: TrashPanel) -> bool {
+    if t.purge.len() > 1 { return true }
+    for i in t.rows {
+        let item: view ArchiveItem = t.items[i]
+        if t.purge.contains(item.key) { return item.kind == "workspace" || item.count > 1 }
+    }
+    false
+}
+
+priv fn trash_begin_purge(mut t: TrashPanel, emptying: bool) -> bool {
+    if t.busy || t.rows.is_empty() || !trash_has_scope(t) { return false }
+    if emptying && (!t.filter.is_empty() || !trash_scope_complete(t)) { return false }
+    let keys = Set.new<u64>()
+    for i in t.rows {
+        let item: view ArchiveItem = t.items[i]
+        if !emptying && !t.checked.contains(item.key) { continue }
+        if !item.canPurge || item.scope != t.scope || !keys.insert(item.key) { return false }
+    }
+    if keys.is_empty() || (!emptying && keys.len() != t.checked.len()) { return false }
+    t.purge = move keys
+    t.emptying = emptying
+    t.word = ""
+    t.popup_offset = 0
+    t.popup = .Purge
+    true
+}
+
+priv fn trash_purge_query(t: TrashPanel) -> Option<ArchiveRequest> {
+    if t.busy || t.popup != .Purge || t.purge.is_empty() || !trash_has_scope(t) { return .None }
+    if t.emptying && (!t.filter.is_empty() || !trash_scope_complete(t)) { return .None }
+    if !t.emptying && t.checked.len() != t.purge.len() { return .None }
+    if trash_needs_word(t) && t.word != "영구 삭제" { return .None }
+    let query = ArchiveRequest { action: "purge", word: t.word.clone() }
+    let total = 0u64
+    for i in t.rows {
+        let item: view ArchiveItem = t.items[i]
+        if !t.purge.contains(item.key) { continue }
+        if !item.canPurge || item.scope != t.scope || (!t.emptying && !t.checked.contains(item.key)) ||
+           item.count == 0 { return .None }
+        let .Ok(next) = try total.checked_add(item.count) else { return .None }
+        total = next
+        query.keys.push(item.key)
+    }
+    if query.keys.len() != t.purge.len() { return .None }
+    .Some(move query)
+}

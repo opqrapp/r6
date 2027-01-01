@@ -1,0 +1,45 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum TrashPopup { None, Move, Restore, Purge, Scope, More, Message }
+
+// Each window draws its own side panel. Only the backend that issued a key can consume it.
+priv struct TrashPanel {
+    open: bool = false
+    busy: bool = false
+    list_focus: bool = false
+    shifted: bool = false
+    preferred: Option<u64> = .None
+    scope: u64 = 0
+    scopes: Vec<ArchiveScope> = []
+    items: Vec<ArchiveItem> = []
+    rows: Vec<u64> = []
+    names: Map<str, u64> = Map.new<str, u64>()
+    checked: Set<u64> = Set.new<u64>()
+    failed: Set<u64> = Set.new<u64>()
+    filter: str = ""
+    search: bool = false
+    offset: u64 = 0
+    notice: str = ""
+    focus: u64 = 0
+    editing: u64 = 0
+    name: str = ""
+    parent: str = ""
+    popup: TrashPopup = .None
+    anchor: Option<Box> = .None
+    preview: Option<ArchiveItem> = .None
+    recheck: bool = false
+    reviewed: bool = false
+    purge: Set<u64> = Set.new<u64>()
+    emptying: bool = false
+    word: str = ""
+    pending: Option<ArchiveRequest> = .None
+    popup_offset: u64 = 0
+    layout: TrashPopupLayout = TrashPopupLayout {}
+    pivot: u64 = 0
+    ranging: bool = false
+    baseline: Set<u64> = Set.new<u64>()
+    drafts: Map<u64, TrashDraft> = Map.new<u64, TrashDraft>()
+    carry: Map<str, TrashCarry> = Map.new<str, TrashCarry>()
+    receipt: str = ""
+}
