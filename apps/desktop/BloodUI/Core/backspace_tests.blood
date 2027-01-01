@@ -171,7 +171,7 @@ test "Bike Backspace joins the previous visible line and preserves folded childr
     }
 }
 
-test "Backspace never crosses a hidden sibling or a focus boundary to remove an empty leaf" {
+test "Backspace removes only the empty leaf across hidden siblings and respects focus" {
     let doc = sample("", "", [
         Row { id: 1, depth: 0, text: "a" },
         Row { id: 2, depth: 1, text: "b" },
@@ -181,7 +181,9 @@ test "Backspace never crosses a hidden sibling or a focus boundary to remove an 
     let s = move doc.input
     let original = document_data(s)
     assert set_completed_filter(mut s, true) && s.base.text == "a\nb\n"
-    assert !press_backspace(mut s) && document_data(s) == original
+    assert press_backspace(mut s) && s.base.text == "a\nb" && s.saved.selection.span == caret_at(3)
+    assert shape(s.saved.tree) == "1.0 2.1 3.1 " && s.saved.tree.rows[2].text == "숨김"
+    assert history_step(mut s, false) && document_data(s) == original
     assert set_completed_filter(mut s, false) && focus_selection(mut s, .FocusBranch)
     assert s.saved.focus == 4 && !press_backspace(mut s) && document_data(s) == original
 }

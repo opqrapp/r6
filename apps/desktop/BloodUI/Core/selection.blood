@@ -127,10 +127,17 @@ priv enum BackspaceAction { Delete, ResetStyle, Keep }
 priv fn backspace_action(s: Input) -> BackspaceAction {
     let selected = s.saved.selection.span
     if selected.len > 0 || branch_mode(s) || s.base.filtered_empty || s.base.lines.is_empty() { return .Delete }
-    let line = s.base.lines[line_at(s.base, selected.start)]
+    let at = line_at(s.base, selected.start)
+    let line = s.base.lines[at]
     if selected.start != line.start { return .Delete }
     let row: view Row = s.saved.tree.rows[line.index]
     if multiline_code(row) { return .Keep }
+    // At a completed boundary, a task joins like a plain row without losing its checkbox.
+    if at > 0 && style_arg(row.style) == .Task && !row.text.is_empty() {
+        let prior = s.base.lines[at - 1]
+        if style_arg(s.saved.tree.rows[prior.index].style) == .CompletedTask { return .Keep }
+        if protected_rows(s, prior.index, line.index) || line.hidden_children > 0 { return .Delete }
+    }
     if style_arg(row.style) != .Body { return .ResetStyle }
     if line.id == s.saved.focus { return .Keep }
     .Delete
@@ -143,7 +150,7 @@ priv fn join_leaf(mut s: Input, at: u64) -> bool {
     let prior = s.base.lines[at - 1]
     let rows: view Vec<Row> = s.saved.tree.rows
     let .Ok(gap) = try line.index.checked_sub(prior.index) else { return false }
-    if gap != 1 && after(rows, prior.index) != line.index { return false }
+    if !rows[line.index].text.is_empty() && gap != 1 && after(rows, prior.index) != line.index { return false }
     let .Ok(end) = try line.start.checked_sub(1) else { return false }
     let tree = s.saved.tree.clone()
     if !rows[line.index].text.is_empty() {
@@ -155,6 +162,35 @@ priv fn join_leaf(mut s: Input, at: u64) -> bool {
     let page = project_waiting(tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
     s.clock = 0
     record_replacement(mut s, move tree, move page, caret_at(end), Span { start: end, len: 1 }, end)
+    true
+}
+
+// Keep the destination and its entire branch in place, even across filtered siblings.
+priv fn prepend_leaf(mut s: Input, left: Line, right: Line, cursor: u64) -> bool {
+    assert !left.parent && left.index < right.index
+    let rows: view Vec<Row> = s.saved.tree.rows
+    let first: view Row = rows[left.index]
+    let last: view Row = rows[right.index]
+    if left.id == s.saved.focus || first.depth != last.depth || multiline_code(first) { return false }
+    for i in left.index..right.index {
+        if rows[i].depth < first.depth { return false }
+    }
+    let next = s.saved.clone()
+    if !first.text.is_empty() {
+        let joined = "${first.text}${last.text}"
+        if edit(mut next.tree, .Replace, right.index, right.index, joined) == 0 { return false }
+    }
+    if edit(mut next.tree, .DeleteRows, left.index, left.index, "") == 0 { return false }
+    let runs = next.runs.remove(left.id) ?? []
+    if next.runs.remove(right.id) is .Some(suffix) {
+        copy_runs(mut runs, suffix, 0, units(last.text), units(first.text))
+    }
+    set_runs(mut next.runs, right.id, move runs)
+    let page = project_waiting(next.tree, next.folded, next.focus, next.hide_completed, next.waiting_rows)
+    if !valid_page_span(page, caret_at(cursor)) || page.lines[line_at(page, cursor)].id != right.id { return false }
+    next.selection = Selection { span: caret_at(cursor) }
+    s.clock = 0
+    record_snapshot(mut s, move next, move page)
     true
 }
 
@@ -179,11 +215,17 @@ priv fn delete_input(mut s: Input, proposed: Span, backward: bool) -> bool {
         let stop = std.num.max(selected.start, end)
         let at = line_at(s.base, stop)
         let line = s.base.lines[at]
-        if at > 0 && line.start == stop && !line.parent {
+        if at > 0 && line.start == stop {
+            let prior = s.base.lines[at - 1]
             let row: view Row = s.saved.tree.rows[line.index]
-            if (backward && row.text.is_empty()) || (s.base.lines[at - 1].folded && !multiline_code(row)) {
-                return join_leaf(mut s, at)
+            if backward && !line.parent && row.text.is_empty() { return join_leaf(mut s, at) }
+            if backward && style_arg(s.saved.tree.rows[prior.index].style) == .CompletedTask { return false }
+            if prior.folded && protected_rows(s, prior.index, line.index) { return false }
+            if !prior.parent && (!backward && style_arg(row.style) == .CompletedTask ||
+               protected_rows(s, prior.index, line.index) || line.hidden_children > 0) {
+                return prepend_leaf(mut s, prior, line, start)
             }
+            if !line.parent && prior.folded && !multiline_code(row) { return join_leaf(mut s, at) }
         }
         return insert_input(mut s, "", Span { start, len: stop - start })
     }
