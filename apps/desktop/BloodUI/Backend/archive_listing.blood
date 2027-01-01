@@ -9,10 +9,10 @@ priv fn archive_access(b: Backend, org: str) -> bool {
 
 priv fn archive_organization(mut b: Backend, org: AccountOrganization) -> ArchiveScope {
     let title = organization_title(b.profile, org)
-    ArchiveScope { scope: space_handle(mut b, org.id), group: "조직 · $title" }
+    ArchiveScope { scope: space_handle(mut b, org.id), group: "조직 · $title", canEmpty: !b.offline }
 }
 
-// Empty archives must remain selectable. Only show scopes we could actually read.
+// Report only scopes we could actually read, including empty ones.
 priv fn archive_scopes(mut b: Backend) -> Vec<ArchiveScope> {
     let scopes: Vec<ArchiveScope> = [ArchiveScope { scope: 0, group: "내 개인 자료" }]
     if b.offline && !b.api.local { return scopes }
@@ -47,6 +47,12 @@ priv fn register_archive_item(mut b: Backend, move target: ArchiveTarget) fails 
         scope = info.scope
     }
     let key = issue_id(mut b)
+    if !target.active && b.archive.moved is .Some(source) &&
+       source.server == b.api.server && source.user == target.user && source.personal == target.personal &&
+       source.org == record.org && source.workspace == record.workspace &&
+       source.kind == record.kind && source.id == record.id {
+        b.archive.result.movedKey = key
+    }
     let restoreCount = if record.restoreCount == 0 { record.count } else { record.restoreCount }
     let fingerprint: Vec<str> = [b.api.server.clone(), target.user.clone(), record.org.clone(),
                                  record.workspace.clone(), record.id.clone(), record.token.clone()]
@@ -58,7 +64,7 @@ priv fn register_archive_item(mut b: Backend, move target: ArchiveTarget) fails 
         impactKnown: record.impactKnown, name: record.name.clone(),
         kind: record.kind.clone(), count: record.count, detail: record.detail.clone(), restoreCount, nested: record.nested,
         shared: record.shared, canPurge: target.available })
-    b.archive.targets.insert(key, move target)
+    if !b.archive.result.pending { b.archive.targets.insert(key, move target) }
 }
 
 priv fn local_archive_rows(mut b: Backend, space: Workspace, mut pending: Map<str, ArchiveRecord>)
@@ -79,17 +85,21 @@ priv fn local_archive_rows(mut b: Backend, space: Workspace, mut pending: Map<st
         let records = local_archive(reader, personal, LocalArchive { op: .List })?
         for record in move records {
             let target = ArchiveTarget { record, personal, user: b.api.user.clone(), active: false, space: space.key }
-            if personal && !space.local_only {
+            if personal && !space.local_only && !b.archive.result.pending {
                 let key = "${space.remote}:${target.record.id}"
-                if pending.remove(key) is .Some(remote) {
+                let saved = pending.remove(key)
+                if saved is .Some(remote) {
                     if remote.org != space.org || archive_stamp(reader.personal_db, target.record.id)? != .Some(remote.token.clone()) {
                         target.available = false
                     }
                 } else if b.offline || private_version(reader.personal_db, target.record.id)?.remote > 0 {
                     target.available = false
                 }
-                if !target.available {
-                    target.record.detail.push(" · 이 공간에서 동기화 후 다시 확인하세요.")
+                if !target.available { target.record.detail.push(" · 이 공간에서 동기화 후 다시 확인하세요.") }
+                // A never-uploaded copy still supports individual restore and deletion.
+                if !target.available || saved.is_none() {
+                    assert b.archive.result.scopes[0].scope == 0
+                    b.archive.result.scopes[0].canEmpty = false
                     b.archive.result.message = "개인 자료를 동기화한 뒤 전체를 비울 수 있습니다."
                 }
             }
@@ -157,6 +167,30 @@ priv fn add_remote_archive(mut b: Backend, move record: ArchiveRecord, preview: 
     register_archive_item(mut b, move target)?
 }
 
+// The local helper owns workspace tombstones only. Its startup inventory
+// must have completed before an empty workspace list can be trusted.
+priv fn archive_needs_worker(b: Backend) -> bool {
+    if b.offline { return false }
+    !b.api.local || !b.trash.is_empty() || b.available.is_empty() || b.startup != 0 ||
+        b.refresh != 0 || b.admin.refresh_after_worker || b.library.refresh_failed ||
+        !b.library.pending_roles.is_empty() || b.archive.result.locked
+}
+
+// Issue display keys only. The final reply rechecks access and creates
+// actionable keys from the merged list, including any moved item.
+priv fn archive_local_preview(mut b: Backend) -> str needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    assert b.archive.targets.is_empty()
+    b.archive.result.pending = true
+    local_archive_list(mut b, [])?
+    let result = std.mem.replace(mut b.archive.result, ArchiveResult {})
+    assert b.archive.targets.is_empty()
+    if result.items.is_empty() { return "" }
+    let data = std.json.encode(result)
+    // An oversized first reply would stop the scene from polling the worker.
+    if !store_response_fits(data.len()) { return "" }
+    data
+}
+
 priv fn local_archive_list(mut b: Backend, personal: Vec<ArchiveRecord>) needs { SQLite, Disk, RankEntropy } fails { Issue } {
     let scopes = archive_scopes(mut b)
     b.archive.result.scopes = move scopes
@@ -179,7 +213,13 @@ priv fn local_archive_list(mut b: Backend, personal: Vec<ArchiveRecord>) needs {
         register_archive_item(mut b, move target)?
         b.archive.result.message = "미동기화 개인 자료가 있습니다. 표시된 공간을 열어 동기화하세요."
     }
-    if b.offline && !b.api.local { b.archive.result.message = "오프라인 · 이 Mac에 있는 자료만 표시합니다. 온라인에서 다시 확인하세요." }
+    if b.offline && b.api.local {
+        b.archive.missingWorkspaces = true
+        b.archive.result.message = "오프라인 · 이 Mac의 자료만 표시합니다. 워크스페이스를 확인한 뒤 조직 자료를 비울 수 있습니다."
+    } else if b.offline {
+        b.archive.result.incomplete = true
+        b.archive.result.message = "오프라인 · 이 Mac에 있는 자료만 표시합니다. 온라인에서 다시 확인하세요."
+    }
 }
 
 priv fn archive_preview_job(mut b: Backend, request: ArchiveRequest)

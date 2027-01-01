@@ -269,7 +269,7 @@ priv fn show_field(mut shell: Shell, op: CommandOp, id: u64) -> bool {
     else if op == .Palette { shell.sidebar = 11 }
     shell.field = op
     shell.target = id
-    if is_entry_name_op(op) && shell.rename.is_none() && (!tool_visible(shell, 1) || shell.sidebar == SHORTCUT_TOOL) {
+    if is_entry_name_op(op) && shell.rename.is_none() && (!tool_visible(shell, 1) || shell.sidebar == SHORTCUT_TOOL || shell.sidebar == TRASH_TOOL) {
         shell.sidebar = 1
     }
     shell.query = move name

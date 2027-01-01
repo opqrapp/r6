@@ -93,3 +93,28 @@ test "inspection keeps disabled navigation and a presented slash menu above the 
         assert inspection_contains(path, .SlashMenu) && !inspection_contains(path, .EditorBody)
     }
 }
+
+test "Trash belongs to the status tool icons and opens beside the explorer in the right sidebar" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = tree_shell_fixture()
+    app.width = 1120.0
+    app.height = 744.0
+    let x = app.width - 51.0
+    let y = app.height - 14.0
+    let rail = inspect_point(app, x, y)
+    assert inspection_contains(rail, .StatusBar) && inspection_contains(rail, .ToolIcons)
+    assert inspection_contains(rail, .Trash)
+    let f = shell_frame(app.shell, app.width, app.height)
+    let assert .Some(icon) = shell_hit(f, x, y)
+    assert icon.op == .DockTool && icon.a == .TrashTool && icon.b == .ToggleTool
+    assert shell_command(mut app.shell, .Sidebar, icon.a, icon.b)
+    app.shell.trash.open = true
+    let opened = shell_frame(app.shell, app.width, app.height)
+    let assert .Some(panel) = tool_rect(opened, TRASH_TOOL)
+    assert opened.explorer.is_some() && opened.tree_body.is_some()
+    let path = inspection_center(app, panel)
+    assert inspection_contains(path, .RightSidebar) && inspection_contains(path, .Trash)
+    assert shell_command(mut app.shell, .Sidebar, icon.a, icon.b)
+    assert tool_visible(app.shell, 1) && !tool_visible(app.shell, TRASH_TOOL)
+}

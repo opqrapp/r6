@@ -9,26 +9,31 @@ priv fn trash_risk(item: ArchiveItem) -> str {
     ""
 }
 
-priv fn trash_restore_query(mut t: TrashPanel, key: u64) -> Option<ArchiveRequest> {
-    if t.busy || !trash_has_scope(t) { return .None }
+priv fn trash_edit_checked(t: TrashPanel) -> bool {
+    t.editing != 0 && t.checked.contains(t.editing)
+}
+
+priv fn trash_restore_query(mut t: TrashPanel, requested: u64) -> Option<ArchiveRequest> {
+    if t.busy { return .None }
+    let .Some(scope) = trash_action_scope(t) else { return .None }
+    let key = if requested == 0 && trash_edit_checked(t) { t.editing } else { requested }
     if key != 0 && !t.checked.contains(key) {
         t.notice = "복원할 항목을 체크하세요."
         return .None
     }
-    let single = key != 0 || t.checked.len() == 1
     let query = ArchiveRequest { action: "restore" }
     let total = 0u64
     for i in t.rows {
         let item: view ArchiveItem = t.items[i]
         if !t.checked.contains(item.key) || (key != 0 && item.key != key) { continue }
-        if !item.canPurge || item.scope != t.scope { return .None }
+        if !item.canPurge || item.scope != scope { return .None }
         if item.restoreCount == 0 || item.restoreCount > u64.MAX - total {
             t.notice = "복원할 항목 수를 확인하지 못했습니다."
             return .None
         }
         total += item.restoreCount
-        if t.drafts.contains(item.key) || (item.key == t.editing && !single) {
-            t.notice = "이름이나 위치를 수정한 항목은 해당 행의 복원 버튼으로 먼저 복원하세요."
+        if t.drafts.contains(item.key) {
+            t.notice = "‘이름·위치 변경’을 눌러 초안을 확인한 뒤 복원하세요."
             t.focus = item.key
             return .None
         }
@@ -58,13 +63,15 @@ priv fn trash_needs_word(t: TrashPanel) -> bool {
 }
 
 priv fn trash_begin_purge(mut t: TrashPanel, emptying: bool) -> bool {
-    if t.busy || t.rows.is_empty() || !trash_has_scope(t) { return false }
-    if emptying && (!t.filter.is_empty() || !trash_scope_complete(t)) { return false }
+    if t.busy || t.rows.is_empty() { return false }
+    let .Some(scope) = trash_action_scope(t) else { return false }
+    if emptying && !trash_can_empty(t) { return false }
     let keys = Set.new<u64>()
     for i in t.rows {
         let item: view ArchiveItem = t.items[i]
+        if emptying && item.scope != scope { continue }
         if !emptying && !t.checked.contains(item.key) { continue }
-        if !item.canPurge || item.scope != t.scope || !keys.insert(item.key) { return false }
+        if !item.canPurge || item.scope != scope || !keys.insert(item.key) { return false }
     }
     if keys.is_empty() || (!emptying && keys.len() != t.checked.len()) { return false }
     t.purge = move keys
@@ -76,16 +83,17 @@ priv fn trash_begin_purge(mut t: TrashPanel, emptying: bool) -> bool {
 }
 
 priv fn trash_purge_query(t: TrashPanel) -> Option<ArchiveRequest> {
-    if t.busy || t.popup != .Purge || t.purge.is_empty() || !trash_has_scope(t) { return .None }
-    if t.emptying && (!t.filter.is_empty() || !trash_scope_complete(t)) { return .None }
+    if t.busy || t.popup != .Purge || t.purge.is_empty() { return .None }
+    let .Some(scope) = trash_action_scope(t) else { return .None }
+    if t.emptying && !trash_can_empty(t) { return .None }
     if !t.emptying && t.checked.len() != t.purge.len() { return .None }
     if trash_needs_word(t) && t.word != "영구 삭제" { return .None }
-    let query = ArchiveRequest { action: "purge", word: t.word.clone() }
+    let query = ArchiveRequest { action: "purge", emptying: t.emptying, word: t.word.clone() }
     let total = 0u64
     for i in t.rows {
         let item: view ArchiveItem = t.items[i]
         if !t.purge.contains(item.key) { continue }
-        if !item.canPurge || item.scope != t.scope || (!t.emptying && !t.checked.contains(item.key)) ||
+        if !item.canPurge || item.scope != scope || (!t.emptying && !t.checked.contains(item.key)) ||
            item.count == 0 { return .None }
         let .Ok(next) = try total.checked_add(item.count) else { return .None }
         total = next

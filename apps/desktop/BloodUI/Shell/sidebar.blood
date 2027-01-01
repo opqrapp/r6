@@ -2,6 +2,7 @@ namespace outline
 
 priv fn side_title(mode: u64) -> str {
     if dock_tool(mode) == .Shortcuts { return "단축키" }
+    if dock_tool(mode) == .Trash { return "휴지통" }
     match mode {
         1 => "공간"
         2 => "즐겨찾기"

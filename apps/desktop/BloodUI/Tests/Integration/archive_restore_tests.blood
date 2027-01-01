@@ -1,5 +1,71 @@
 namespace outline
 
+priv fn archive_test_result(mut b: Backend, query: ArchiveRequest, expectPersonal: bool = false)
+    -> ArchiveResult needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture }
+    fails { Issue } {
+    let selected = b.selected
+    let value = call_desktop(mut b, .Archive, selected, .None, std.json.encode(query))?
+    let first: Option<ArchiveItem> = .None
+    if expectPersonal {
+        let .Ok(initial) = try std.json.decode<ArchiveResult>(value) else { fail invalid_account() }
+        assert initial.items.len() == 1 && initial.items[0].name == "나만의 글"
+        assert initial.items[0].scope == 0 && initial.message.is_empty()
+        assert initial.pending != b.api.local
+        assert initial.pending == b.archive.pending.is_some() && initial.pending == (b.admin.worker != 0)
+        first = .Some(initial.items[0].clone())
+    }
+    for _ in 0..1000 {
+        if !value.is_empty() {
+            let .Ok(result) = try std.json.decode<ArchiveResult>(value) else { fail invalid_account() }
+            if !result.pending {
+                if first is .Some(item) {
+                    assert result.items.len() == 1 && result.items[0].identity == item.identity
+                    assert (result.items[0].key == item.key) == b.api.local
+                    assert b.archive.targets.contains(result.items[0].key)
+                    if !b.api.local { assert !b.archive.targets.contains(item.key) }
+                }
+                return result
+            }
+            assert query.action == "list" && b.archive.targets.is_empty()
+            assert result.message.is_empty() && !result.items.is_empty()
+            if b.archive.moved is .Some(source) && source.personal {
+                assert result.movedKey == result.items[0].key
+            }
+        }
+        WorktreeFixture.pause()
+        value = call_desktop(mut b, .PollArchive, query.window)?
+    }
+    fail worker_error()
+}
+
+test "trash reveal requires an authorized match even when the same name and id exist elsewhere" {
+    provide { RankEntropy } {
+        let org = AccountOrganization { id: uuid(), name: "팀", role: "admin" }
+        let user = uuid()
+        let b = Backend { api: AccountAPI { user: user.clone() } }
+        b.profile.organizations = [org.clone()]
+        let record = ArchiveRecord { workspace: uuid(), org: org.id.clone(), id: uuid(), kind: "document",
+                                     name: "변설", token: uuid(), count: 1, detail: "", parent: "" }
+        b.archive.moved = .Some(ArchiveSource { server: b.api.server.clone(), user: user.clone(),
+            personal: false, org: org.id.clone(), workspace: record.workspace.clone(),
+            kind: record.kind.clone(), id: record.id.clone() })
+        let other = record.clone()
+        other.workspace = uuid()
+        register_archive_item(mut b, ArchiveTarget { record: other, personal: false, active: false,
+                                                    user: user.clone(), space: 1 })?
+        register_archive_item(mut b, ArchiveTarget { record: record.clone(), personal: true, active: false,
+                                                    user: user.clone(), space: 2 })?
+        b.profile.organizations[0].role = "member"
+        let denied = ArchiveTarget { record: record.clone(), personal: false, active: false, user: user.clone(), space: 2 }
+        assert (try register_archive_item(mut b, move denied)).is_err()
+        assert b.archive.result.movedKey == 0 && b.archive.result.items.len() == 2
+        b.profile.organizations[0].role = "admin"
+        let target = ArchiveTarget { record, personal: false, active: false, user, space: 2 }
+        register_archive_item(mut b, move target)?
+        assert b.archive.result.movedKey == b.archive.result.items[2].key
+    }
+}
+
 test "trash restore keeps unchecked and conflicting items and restores independent selections" {
     provide { Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults } {
         let temp = scratch_folder()?
@@ -100,4 +166,59 @@ test "trash private restore retains local conflicts when a different push fails 
             assert remaining.len() == 1 && remaining[0].name == "이름 충돌"
         }
     }
+}
+
+test "a pending archive preview must fit the same byte limit as the store" {
+    assert store_response_fits(268435455)
+    assert store_response_fits(268435456)
+    assert !store_response_fits(268435457)
+    assert !store_response_fits(u64.MAX)
+}
+
+// Keep the helper's PATCH but drop the inventory request that normally follows it.
+priv fn verify_local_workspace_refresh(mut b: Backend, request: ArchiveRequest)
+    needs { HTTP, Disk, SQLite, RankEntropy, Workers, AuthHost, Defaults } fails { Issue } {
+    assert b.api.local && b.trash.is_empty() && !b.available.is_empty()
+    let jobs = Vec.new<ArchiveJob>()
+    defer { archive_cleanup(mut b) }
+    b.archive.result = ArchiveResult {}
+    prepare_archive_mutation(mut b, request, mut jobs)?
+    assert jobs.len() == 1
+    let .Some(remote) = jobs[0].space else { fail invalid_entry() }
+    let _ = account_update_workspace(b.api, remote, .None, .Some(true), .Some(jobs[0].rpc.token.clone()))?
+    let failure = Issue { message: "목록 확인 실패", code: -1001 }
+    let reply = LibraryReply { committed: 1, error: .Some(failure.clone()) }
+    let _ = finish_archive(mut b, request, reply)?
+    assert b.archive.result.switched && !b.archive.result.locked && b.trash.is_empty()
+    assert b.library.refresh_failed && archive_needs_worker(b)
+    b.archive = ArchiveSession {}
+    let list = ArchiveRequest { action: "list" }
+    assert (try finish_archive(mut b, list, LibraryReply { error: .Some(failure) })).is_err()
+    assert archive_needs_worker(b)
+}
+
+priv fn verify_offline_workspace_trash(mut b: Backend, document: u64)
+    -> ArchiveResult needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage,
+                             DocumentImages, FindText, WorktreeFixture } fails { Issue } {
+    let list = ArchiveRequest { action: "list" }
+    let empty = ArchiveRequest { action: "purge", emptying: true, keys: [document] }
+    b.offline = true
+    // Confirmation opened online, then the helper became unavailable.
+    assert (try archive_test_result(mut b, empty)).is_err()
+    let local = archive_test_result(mut b, list)?
+    assert !local.incomplete && !local.message.is_empty() && local.items.len() == 1
+    assert local.items[0].kind == "document" && local.items[0].canPurge
+    assert local.scopes[0].canEmpty && local.items[0].scope != 0
+    let blocked = for group in local.scopes {
+        if group.scope == local.items[0].scope { break !group.canEmpty }
+    } else { false }
+    assert blocked
+    empty.keys = [local.items[0].key]
+    b.offline = false
+    // Regaining connectivity cannot add an unseen workspace to the confirmation.
+    assert (try archive_test_result(mut b, empty)).is_err()
+    let refreshed = archive_test_request(mut b, list)?
+    assert refreshed.items.len() == 2 && !b.archive.missingWorkspaces
+    for group in refreshed.scopes { assert group.canEmpty }
+    refreshed
 }

@@ -1,17 +1,48 @@
 namespace outline
 
-priv fn trash_has_scope(t: TrashPanel) -> bool {
+// Listing is account-wide, but one request may touch only personal items or one organization.
+priv fn trash_action_scope(t: TrashPanel) -> Option<u64> {
+    let scope: Option<u64> = .None
+    let found = 0u64
+    for i in t.rows {
+        let item: view ArchiveItem = t.items[i]
+        if !t.checked.is_empty() && !t.checked.contains(item.key) { continue }
+        if scope is .Some(previous) && previous != item.scope { return .None }
+        scope = .Some(item.scope)
+        found += 1
+    }
+    if !t.checked.is_empty() && found != t.checked.len() { return .None }
     for group in t.scopes {
-        if group.scope == t.scope { return true }
+        if scope == .Some(group.scope) { return scope }
+    }
+    .None
+}
+
+priv fn trash_scope_complete(t: TrashPanel) -> bool {
+    let .Some(scope) = trash_action_scope(t) else { return false }
+    for item in t.items {
+        if item.scope == scope && !item.canPurge { return false }
+    }
+    true
+}
+
+priv fn trash_can_empty(t: TrashPanel) -> bool {
+    if t.busy || t.incomplete || !t.filter.is_empty() || !trash_scope_complete(t) { return false }
+    let .Some(scope) = trash_action_scope(t) else { return false }
+    for group in t.scopes {
+        if group.scope == scope { return group.canEmpty }
     }
     false
 }
 
-priv fn trash_scope_complete(t: TrashPanel) -> bool {
-    for item in t.items {
-        if item.scope == t.scope && !item.canPurge { return false }
+priv fn trash_all_checked(t: TrashPanel) -> bool {
+    if t.checked.is_empty() { return false }
+    let .Some(scope) = trash_action_scope(t) else { return false }
+    for i in t.rows {
+        let item: view ArchiveItem = t.items[i]
+        if item.scope == scope && item.canPurge && !t.checked.contains(item.key) { return false }
     }
-    trash_has_scope(t)
+    true
 }
 
 priv fn trash_focus(mut t: TrashPanel, key: u64) {
@@ -29,25 +60,28 @@ priv fn trash_filter(mut t: TrashPanel) {
     t.offset = 0
     t.names = Map.new<str, u64>()
     t.rows.clear()
-    if !trash_has_scope(t) {
-        t.notice = "이전 범위를 확인할 수 없습니다. 범위를 다시 선택하세요."
-        return
-    }
+    let allowed = Set.new<u64>()
+    for group in t.scopes { let _ = allowed.insert(group.scope) }
+    let unavailable = false
     let needle = std.text.ascii_lower_str(t.filter)
     for i in 0..t.items.len() {
         let item: view ArchiveItem = t.items[i]
-        if item.scope != t.scope { continue }
+        if !allowed.contains(item.scope) { continue }
+        if !item.canPurge { unavailable = true }
         if !needle.is_empty() && !std.text.ascii_lower_str(item.name).contains(needle) { continue }
         t.rows.push(i)
         let count = t.names.lookup(item.name) ?? 0
         t.names.insert(item.name.clone(), count + 1)
     }
-    t.notice = if !trash_scope_complete(t) {
+    t.notice = if unavailable {
         "일부 항목은 해당 워크스페이스를 열어 동기화한 후 복원하거나 삭제할 수 있습니다."
     } else if !t.rows.is_empty() { "" }
       else if t.filter.is_empty() { "휴지통이 비어 있습니다." }
       else { "검색 결과가 없습니다." }
 }
+
+priv const TRASH_FIRST_CHECK: str = "먼저 한 소속의 항목을 체크하세요."
+priv const TRASH_SCOPE_WARNING: str = "다른 소속의 항목을 선택하려면 기존 체크를 해제하세요."
 
 priv fn trash_toggle(mut t: TrashPanel, key: u64, shift: bool) -> bool {
     if t.busy || key == 0 { return false }
@@ -60,7 +94,13 @@ priv fn trash_toggle(mut t: TrashPanel, key: u64, shift: bool) -> bool {
         if item.key == t.pivot { pivot = i }
     }
     if target == t.rows.len() { return false }
-    if !shift || pivot == t.rows.len() {
+    let scope = t.items[t.rows[target]].scope
+    if !t.checked.is_empty() && trash_action_scope(t) != .Some(scope) {
+        t.notice = TRASH_SCOPE_WARNING
+        return false
+    }
+    if t.notice == TRASH_SCOPE_WARNING || t.notice == TRASH_FIRST_CHECK { t.notice = "" }
+    if !shift || pivot == t.rows.len() || t.items[t.rows[pivot]].scope != scope {
         trash_focus(mut t, key)
         if !t.checked.insert(key) { let _ = t.checked.remove(key) }
         return true
@@ -72,7 +112,7 @@ priv fn trash_toggle(mut t: TrashPanel, key: u64, shift: bool) -> bool {
     t.checked = t.baseline.clone()
     for i in std.num.min(target, pivot)..=std.num.max(target, pivot) {
         let item: view ArchiveItem = t.items[t.rows[i]]
-        if item.canPurge { let _ = t.checked.insert(item.key) }
+        if item.canPurge && item.scope == scope { let _ = t.checked.insert(item.key) }
     }
     t.focus = key
     true
@@ -80,13 +120,20 @@ priv fn trash_toggle(mut t: TrashPanel, key: u64, shift: bool) -> bool {
 
 priv fn trash_select_all(mut t: TrashPanel, toggle: bool) {
     if t.busy || t.rows.is_empty() { return }
-    let clear = toggle && t.checked.len() == t.rows.len()
+    let .Some(scope) = trash_action_scope(t) else {
+        t.notice = TRASH_FIRST_CHECK
+        return
+    }
+    let clear = toggle && trash_all_checked(t)
     if !clear && !trash_scope_complete(t) { return }
     trash_focus(mut t, 0)
     t.checked = Set.new<u64>()
     if clear { return }
-    for i in t.rows { let _ = t.checked.insert(t.items[i].key) }
-    assert t.checked.len() == t.rows.len()
+    for i in t.rows {
+        let item: view ArchiveItem = t.items[i]
+        if item.scope == scope { let _ = t.checked.insert(item.key) }
+    }
+    assert trash_all_checked(t)
 }
 
 priv struct TrashDraft { name: str, parent: str }

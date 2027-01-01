@@ -1,0 +1,229 @@
+namespace outline
+
+priv fn trash_move_fixture(filter: str = "") -> Editor needs { Store, StoreScript, GlyphMeasure } {
+    let app = trash_editor_fixture()
+    app.width = 1120.0
+    app.writable = true
+    app.shell = tree_shell_fixture()
+    app.shell.catalog.entries[2].name = "변설"
+    reflow(mut app)
+    trash_test_list(mut app)
+    if !filter.is_empty() {
+        trash_press(mut app, .TrashFilter)
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), filter)
+    }
+    trash_press(mut app, .TrashToggle, 2)
+    let request = ArchiveRequest { action: "preview", space: 11, entry: 3 }
+    expect_store(.Archive, 2, .None, std.json.encode(request))
+    assert invoke(mut app, .ArchivePreview, .Value(3), .Value(11), "")
+    let item = ArchiveItem { key: 81, scope: 0, group: "내 개인 자료", name: "변설", kind: "document",
+                             count: 1, restoreCount: 1, detail: "", impactKnown: true }
+    expect_store(.RetainOpen, 0, .None, "[2,11]")
+    assert archive_response(mut app, true, std.json.encode(ArchiveResult { items: [item] }))
+    reflow(mut app)
+    assert app.shell.trash.popup == .Move && app.shell.trash.open && app.shell.trash.checked.contains(2)
+    assert StoreScript.finish() == 0
+    app
+}
+
+priv fn trash_move_commit(mut app: Editor) needs { Store, StoreScript, GlyphMeasure } {
+    expect_store(.Archive, 2, .None, std.json.encode(ArchiveRequest { action: "archive", keys: [81] }))
+    trash_press(mut app, .TrashAccept)
+    assert app.archive_job == .ArchiveCommit
+    expect_store(.Catalog, 0, .None, "")
+    reply_store(r#"{"workspace":"개인","selected":2,"entries":[{"id":2,"parent":0,"name":"오늘 할 일","kind":1}],"activeSpace":11,"spaces":[{"id":11,"organization":8,"group":"개인","personal":true,"canTransfer":true,"name":"기본"}]}"#)
+    expect_store(.CancelSpacePreview, 0, .None, "")
+    expect_store(.CancelSpacePreview, 0, .None, "")
+    expect_store(.LoadPreferences, 0, .None, "")
+    expect_store(.Archive, 2, .None, std.json.encode(ArchiveRequest { action: "list" }))
+    expect_store(.RetainOpen, 0, .None, "[2,11]")
+    assert archive_response(mut app, true, std.json.encode(ArchiveResult { removed: [3] }))
+    reflow(mut app)
+    assert app.archive_job == .ArchiveList && app.shell.trash.busy && !trash_owns_input(app.shell)
+    assert app.shell.trash.popup == .None && app.shell.trash.checked.contains(2)
+    assert StoreScript.finish() == 0
+}
+
+priv fn refreshed_trash_rows() -> ArchiveResult {
+    let scopes: Vec<ArchiveScope> = [
+        ArchiveScope { scope: 0, group: "내 개인 자료" }, ArchiveScope { scope: 89, group: "조직 · 한빛" }
+    ]
+    let items: Vec<ArchiveItem> = [trash_sample(71, "회의록", 89)]
+    for key in 101u64..123u64 { items.push(trash_sample(key, "문서 $key")) }
+    items.push(ArchiveItem { identity: "retained-2", ..trash_sample(72, "회의록") })
+    items.push(trash_sample(82, "변설"))
+    ArchiveResult { scopes, items, movedKey: 82 }
+}
+
+test "trash reloads once after a move and the reply preserves a live Korean composition and old checks" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_move_fixture()
+        trash_move_commit(mut app)
+        assert !dispatch(mut app, body_event(.TrashRestore, 0, 0, 0), "")
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅎ")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "하")
+        assert app.docs[1].input.mark.is_some()
+        assert archive_response(mut app, true, std.json.encode(refreshed_trash_rows()))
+        reflow(mut app)
+        assert app.docs[1].input.mark.is_some() && !trash_owns_input(app.shell)
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "한")
+        assert app.docs[1].input.base.text == "한" && app.docs[1].input.mark.is_none()
+        let t: view TrashPanel = app.shell.trash
+        assert t.open && !t.busy && t.rows.len() == 25 && app.archive_job == .Idle
+        assert t.checked.len() == 1 && t.checked.contains(72) && !t.checked.contains(82)
+        let f = shell_frame(app.shell, app.width, app.height)
+        assert f.explorer.is_some() && !frame_hits(f, .ArchiveList)
+        assert tree_row(f, .TrashToggle, 82).w > 0.0 && StoreScript.finish() == 0
+    }
+}
+
+test "canceling a trash move refreshes expired keys without moving keyboard focus to the list" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        for op in [CommandOp.TrashCancel, .Cancel, .Focus, .MouseDown] {
+            let app = trash_move_fixture()
+            expect_store(.Archive, 2, .None, std.json.encode(ArchiveRequest { action: "list" }))
+            if op == .TrashCancel { trash_press(mut app, .TrashCancel) }
+            else { let _ = dispatch(mut app, body_event(op, 0, 0, 0), "") }
+            assert app.archive_job == .ArchiveList && app.shell.trash.open && !trash_owns_input(app.shell)
+            let result = refreshed_trash_rows()
+            result.movedKey = 0
+            let _ = result.items.try_remove(result.items.len() - 1)
+            assert archive_response(mut app, true, std.json.encode(result))
+            reflow(mut app)
+            assert app.shell.trash.checked.len() == 1 && app.shell.trash.checked.contains(72)
+            assert app.shell.catalog.entries[2].name == "변설" && !trash_owns_input(app.shell)
+            assert StoreScript.finish() == 0
+        }
+    }
+}
+
+test "trash reload failure offers a read-only retry and keeps checked identities through the retry" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_move_fixture()
+        trash_move_commit(mut app)
+        assert archive_response(mut app, true, "invalid json")
+        reflow(mut app)
+        assert !app.shell.trash.open && app.shell.trash.items.is_empty() && app.shell.trash.checked.is_empty()
+        assert frame_mentions(app.shell, "목록을 불러오지 못했습니다")
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.Archive, 2, .None, std.json.encode(ArchiveRequest { action: "list" }))
+        trash_press(mut app, .ArchiveList)
+        assert app.archive_job == .ArchiveList
+        assert archive_response(mut app, true, std.json.encode(refreshed_trash_rows()))
+        reflow(mut app)
+        assert app.shell.trash.checked.len() == 1 && app.shell.trash.checked.contains(72)
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "trash keeps a search across a move and finds the same name across owners" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_move_fixture("회의록")
+        trash_move_commit(mut app)
+        assert archive_response(mut app, true, std.json.encode(refreshed_trash_rows()))
+        reflow(mut app)
+        let t: view TrashPanel = app.shell.trash
+        assert t.filter == "회의록" && t.rows.len() == 2 && t.checked.len() == 1 && t.checked.contains(72)
+        assert t.items[t.rows[0]].scope != t.items[t.rows[1]].scope && t.notice.contains("검색어")
+        trash_press(mut app, .TrashClearFilter)
+        assert app.shell.trash.rows.len() == 25 && app.shell.trash.filter.is_empty()
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "trash discards a stale list without disturbing unsaved Korean text or composition" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_move_fixture()
+        trash_move_commit(mut app)
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "남겨 둔 ")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㄱ")
+        app.shell.catalog.accessRevision += 1
+        assert archive_response(mut app, true, std.json.encode(refreshed_trash_rows()))
+        reflow(mut app)
+        assert !app.shell.trash.open && app.shell.trash.items.is_empty() && app.shell.trash.checked.is_empty()
+        assert app.docs[1].input.mark.is_some() && pending(app.docs[1])
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "글")
+        assert app.docs[1].input.base.text == "남겨 둔 글" && StoreScript.finish() == 0
+    }
+}
+
+test "trash does not reload during a changed confirmation or when a move was started with no panel" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_move_fixture()
+        let second = ArchiveResult { items: [trash_sample(91, "변설")], recheck: true }
+        expect_store(.Archive, 2, .None, std.json.encode(ArchiveRequest { action: "archive", keys: [81] }))
+        trash_press(mut app, .TrashAccept)
+        expect_store(.RetainOpen, 0, .None, "[2,11]")
+        assert archive_response(mut app, true, std.json.encode(second))
+        reflow(mut app)
+        assert app.archive_job == .Idle && app.shell.trash.popup == .Move && app.shell.trash.recheck
+        assert app.shell.trash.checked.contains(2) && !app.shell.trash.reviewed
+        let closed = trash_editor_fixture()
+        closed.archive_surface = .Some(archive_surface(closed, .ArchivePreview, 11, 3))
+        closed.archive_job = .ArchivePreview
+        expect_store(.RetainOpen, 0, .None, "[2,11]")
+        assert archive_response(mut closed, true, std.json.encode(second))
+        reflow(mut closed)
+        trash_press(mut closed, .TrashCancel)
+        assert closed.archive_job == .Idle && !closed.shell.trash.open && trash_frame(closed).is_none()
+        assert StoreScript.finish() == 0
+    }
+}
+
+// StoreScript replies fit in 256 bytes. Exercise the actual request / poll
+// path with only the fields needed for this document.
+priv fn trash_list_reply() -> str {
+    r#"{"scopes":[{"scope":0,"group":"개인"}],"items":[{"key":72,"scope":0,"group":"개인","name":"회의록","kind":"document","count":1,"restoreCount":1,"detail":"","identity":"retained-2"}]}"#
+}
+
+test "trash displays the SQLite reply on the opening click without waiting for a poll" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_editor_fixture()
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.Archive, 2, .None, std.json.encode(ArchiveRequest { action: "list" }))
+        reply_store(trash_list_reply())
+        trash_press(mut app, .DockTool, TRASH_TOOL)
+        assert app.shell.trash.open && !app.shell.trash.busy && app.archive_job == .Idle
+        let frame = shell_frame(app.shell, app.width, app.height)
+        assert frame_hits(frame, .TrashToggle) && !frame_hits(frame, .TrashRestore)
+        assert !frame_mentions(app.shell, "불러오는 중") && !frame_hits(frame, .ArchiveList)
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "trash shows local rows before the server responds and preserves the check and composition twice" {
+    provide { Store, StoreScript, GlyphMeasure } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_move_fixture()
+        trash_move_commit(mut app)
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅎ")
+        let local = ArchiveResult { pending: true, movedKey: 34, scopes: [ArchiveScope { scope: 0, group: "개인" }],
+            items: [ArchiveItem { identity: "retained-2", ..trash_sample(33, "기존 문서") }, trash_sample(34, "변설")] }
+        assert archive_response(mut app, true, std.json.encode(local))
+        reflow(mut app)
+        let f = shell_frame(app.shell, app.width, app.height)
+        assert app.archive_job == .ArchiveList && app.shell.trash.busy && app.shell.trash.notice.is_empty()
+        assert frame_mentions(app.shell, "변설") && app.shell.trash.checked.contains(33)
+        assert !frame_hits(f, .TrashToggle) && !frame_hits(f, .TrashRestore) && !frame_hits(f, .TrashMore)
+        assert app.docs[1].input.mark.is_some() && !trash_owns_input(app.shell)
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "하")
+        expect_store(.PollArchive, app.window, .None, "")
+        reply_store(trash_list_reply())
+        assert dispatch(mut app, body_event(.Poll, 0, 0, 0), "")
+        assert app.archive_job == .Idle && !app.shell.trash.busy && app.shell.trash.rows.len() == 1
+        assert app.shell.trash.checked.len() == 1 && app.shell.trash.checked.contains(72)
+        assert app.shell.trash.carry.is_empty() && app.shell.trash.preview.is_none()
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "한")
+        assert app.docs[1].input.base.text == "한" && StoreScript.finish() == 0
+    }
+}

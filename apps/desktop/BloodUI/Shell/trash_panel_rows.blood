@@ -1,7 +1,7 @@
 namespace outline
 
 priv const TRASH_FAILURE_HEIGHT: f64 = 76.0
-priv const TRASH_EDIT_HEIGHT: f64 = 120.0
+priv const TRASH_EDIT_HEIGHT: f64 = 92.0
 
 priv fn trash_kind(item: ArchiveItem) -> str {
     match item.kind {
@@ -30,6 +30,13 @@ priv fn trash_number(item: ArchiveItem) -> str {
     "#${item.key}"
 }
 
+priv fn trash_source(item: ArchiveItem) -> str {
+    if item.scope == 0 { return "개인" }
+    let prefix = "조직 · "
+    if item.group.starts_with(prefix) { return "조직 ${item.group[prefix.len()..]}" }
+    item.group.clone()
+}
+
 priv fn trash_path(item: ArchiveItem, duplicate: bool) -> str {
     let path = if item.path.is_empty() { item.detail.clone() } else { item.path.clone() }
     if item.kind == "workspace" || item.kind == "folder" {
@@ -38,7 +45,7 @@ priv fn trash_path(item: ArchiveItem, duplicate: bool) -> str {
         path = if item.kind == "workspace" { summary.clone() } else { "$summary · $path" }
     }
     if duplicate { path.push(" · ${trash_number(item)}") }
-    path
+    "${trash_source(item)} · $path"
 }
 
 priv fn trash_row_height(t: TrashPanel, item: ArchiveItem) -> f64 {
@@ -55,35 +62,33 @@ priv fn trash_draft_input(mut f: ShellFrame, s: Shell, r: Box, op: CommandOp, va
     let color = if value.is_empty() { BROWSE_META } else { BROWSE_INK }
     caption(mut f, label, text, navigation_size(f.style), color, false, false)
     let hit = Hit { rect: r, op, a: value_arg(s.trash.editing) }
-    part(mut f, hit, "$hint · $value", BUTTON, false, !s.trash.busy)
+    part(mut f, hit, "$hint · $value", BUTTON, false, trash_list_enabled(s.trash))
 }
 
-priv fn trash_retry_row(mut f: ShellFrame, s: Shell, item: ArchiveItem, r: Box, enabled: bool) {
-    let edit = s.trash.editing == item.key
+priv fn trash_retry_row(mut f: ShellFrame, item: ArchiveItem, r: Box, enabled: bool) {
     let line = area(r.x + PANEL_TEXT_X, r.y + r.h - 30.0, r.w - 2.0 * PANEL_TEXT_X, 24.0)
     if item.kind == "workspace" {
         caption(mut f, line, "복원하지 못했습니다.", PANEL_META_SIZE, BROWSE_ERROR, false, false)
         return
     }
-    let width = if edit { 48.0 } else { 88.0 }
+    let width = 88.0f64
     let action = area(line.x + line.w - width, line.y, width, line.h)
-    let label = if edit { "복원" } else { "이름·위치 변경" }
-    let hit = Hit { rect: action, op: if edit { .TrashRetry } else { .TrashEdit }, a: value_arg(item.key) }
-    let available = enabled && (!edit || s.trash.checked.contains(item.key))
+    let label = "이름·위치 변경"
+    let hit = Hit { rect: action, op: .TrashEdit, a: value_arg(item.key) }
     caption(mut f, Box { w: line.w - width, ..line }, "복원 실패", PANEL_META_SIZE, BROWSE_ERROR, false, false)
-    paint_button(mut f, action, label, if edit { .Primary } else { .Secondary }, false, available)
-    part(mut f, hit, label, BUTTON, false, available)
+    paint_button(mut f, action, label, .Secondary, false, enabled)
+    part(mut f, hit, label, BUTTON, false, enabled)
 }
 
 priv fn draw_trash_row(mut f: ShellFrame, s: Shell, item: ArchiveItem, r: Box) {
     let t: view TrashPanel = s.trash
-    let enabled = item.canPurge && !t.busy
+    let enabled = item.canPurge && trash_list_enabled(t)
     let selected = t.checked.contains(item.key)
     let editing = t.editing == item.key
     let failed = t.failed.contains(item.key)
     let duplicate = (t.names.lookup(item.name) ?? 0) > 1
     let path = trash_path(item, duplicate)
-    document_card(mut f, r, selected, false)
+    document_card(mut f, r, selected && enabled, false)
     let x = r.x + PANEL_TEXT_X
     let text = area(x + PANEL_ICON_WIDTH, r.y + 4.0, r.w - 2.0 * PANEL_TEXT_X - PANEL_ICON_WIDTH, 18.0)
     let check = area(x, r.y + if editing { 6.0 } else { 1.0 }, 16.0, PANEL_BUTTON_SIZE)
@@ -100,7 +105,7 @@ priv fn draw_trash_row(mut f: ShellFrame, s: Shell, item: ArchiveItem, r: Box) {
         caption(mut f, text, transfer_label(item.name, text.w, size), size, tone, false, false)
     }
     let detail = Box { y: r.y + if editing { 35.0 } else { 22.0 }, h: 17.0, ..text }
-    let tone = if selected { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }
+    let tone = if !enabled { MUTED } else if selected { BROWSE_SELECTED_NOTE } else { BROWSE_NOTE }
     caption(mut f, detail, transfer_label(path, detail.w, PANEL_META_SIZE), PANEL_META_SIZE, tone, false, false)
-    if failed || editing { trash_retry_row(mut f, s, item, r, enabled) }
+    if failed && !editing { trash_retry_row(mut f, item, r, enabled) }
 }

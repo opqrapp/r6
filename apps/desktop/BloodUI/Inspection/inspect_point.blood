@@ -71,7 +71,7 @@ priv fn inspect_point(app: Editor, x: f64, y: f64) -> Inspection {
         inspect_control(mut path, f, pick)
         return path
     }
-    if inspect_sidebar(mut path, app, f, pick, layout, x, y) { return path }
+    if inspect_sidebar(mut path, f, pick, layout, x, y) { return path }
     for strip in f.strips {
         if !within(strip.rect, x, y) { continue }
         let geometry = pane_geometry(s, layout.body)

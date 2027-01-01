@@ -103,7 +103,7 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .TabOrder => 0
         .VisitOrder => 1
         .CloseSidebar | .Spaces | .Favorites | .Search | .Organizations | .Inbox |
-        .Settings | .Comments | .Sharing | .Publishing | .Workspace | .ShortcutsTool | .Readers => sidebar_tool(arg)
+        .Settings | .Comments | .Sharing | .Publishing | .Workspace | .ShortcutsTool | .TrashTool | .Readers => sidebar_tool(arg)
         .ResetSize => 0
         .ToggleWriting => 1
         .SmallerText => 2

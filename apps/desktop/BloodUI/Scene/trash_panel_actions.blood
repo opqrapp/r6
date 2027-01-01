@@ -6,9 +6,9 @@ priv fn trash_field(op: CommandOp) -> bool {
 
 priv fn trash_action(op: CommandOp) -> bool {
     match op {
-        .TrashBack | .TrashScope | .TrashMore | .TrashSearch | .TrashClearFilter |
+        .TrashBack | .TrashMore | .TrashSearch | .TrashClearFilter |
         .TrashRestore | .TrashToggle | .TrashEdit | .TrashRetry | .TrashCancel |
-        .TrashAccept | .TrashReview | .TrashChoose | .TrashPurgeToggle | .TrashAll |
+        .TrashAccept | .TrashReview | .TrashPurgeToggle | .TrashAll |
         .TrashPurge | .TrashEmpty => true
         _ => trash_field(op)
     }
@@ -21,36 +21,64 @@ priv fn close_trash(mut s: Shell) {
     s.held = .None
 }
 
-priv fn open_trash(mut app: Editor) -> bool needs { Store } {
-    if app.shell.trash.open { close_trash(mut app.shell); return true }
-    if app.shell.space_share.is_some() || overlay_mode(app.shell) || !trash_context_available(app.shell) || app.shell.file ||
-       !explorer_library(app.shell) || app.shell.rename.is_some() { return false }
-    if app.shell.field != .Idle && app.shell.field != .Search { return false }
-    if !toggle_tool(mut app.shell, sidebar_tool(.Spaces), .ShowTool) { return false }
+priv fn open_trash(mut app: Editor, action: CommandArg = .ShowTool) -> bool needs { Store } {
+    let closing = action == .HideTool || (action == .ToggleTool && tool_visible(app.shell, TRASH_TOOL))
+    if !closing && (app.shell.space_share.is_some() || overlay_mode(app.shell) || !trash_context_available(app.shell) ||
+       app.shell.file || !explorer_library(app.shell) || app.shell.rename.is_some() || has_prompt_bar(app.shell)) { return false }
+    if !toggle_tool(mut app.shell, TRASH_TOOL, action) { return false }
+    preferences(mut app, true)
+    if closing { close_trash(mut app.shell); return true }
+    if !tool_visible(app.shell, TRASH_TOOL) { return true }
     release_file_focus(mut app.shell)
     clear_preview_selection(mut app.shell)
-    let scope = app.shell.trash.preferred ?? u64.MAX
-    app.shell.trash = TrashPanel { open: true, list_focus: true, scope, notice: "불러오는 중…" }
-    return archive_command(mut app, .ArchiveList, 0, 0)
+    if app.shell.trash.open { app.shell.trash.list_focus = true; return true }
+    // Only a retry in the same session can recover the previous search and check marks.
+    if !can_keep_trash_list(app) { app.shell.trash = TrashPanel {} }
+    app.shell.trash.open = true
+    app.shell.trash.list_focus = true
+    app.shell.trash.notice = ""
+    archive_command(mut app, .ArchiveList, 0, 0)
+}
+
+// Restoring a saved layout or creating a split can expose Trash without a
+// rail click. Read it once without moving focus or saving another document.
+priv fn load_docked_trash(mut app: Editor) needs { Store } {
+    let t: view TrashPanel = app.shell.trash
+    if t.open || !t.notice.is_empty() || t.popup != .None || !tool_visible(app.shell, TRASH_TOOL) { return }
+    if !app.ready || app.locked || app.unbound || app.switching || app.shell.file ||
+       !explorer_library(app.shell) || !trash_context_available(app.shell) || app.panel_pending ||
+       app.relocation.is_some() || app.archive_job != .Idle || app.writing.is_some() ||
+       app.shell.field != .Idle || overlay_mode(app.shell) || app.shell.rename.is_some() ||
+       app.shell.space_share.is_some() || app.shell.menu.mode != .Idle { return }
+    if app.archive_surface is .Some(owner) && owner.window != app.window { return }
+    app.shell.trash.open = true
+    app.archive_surface = .Some(archive_surface(app, .ArchiveList, 0, 0))
+    let query = ArchiveRequest { action: "list", window: app.window }
+    let _ = send_archive_request(mut app, .ArchiveList, std.json.encode(query))
 }
 
 priv fn trash_frame(app: Editor) -> Option<Box> {
     if app.width < 490.0 || app.height < 300.0 { return .None }
     let s: view Shell = app.shell
-    let other = s.dock.other.icons.contains(sidebar_tool(.Spaces))
+    let other = s.dock.other.icons.contains(TRASH_TOOL)
     let stack = stack_layout(s, shell_layout(s, app.width, app.height), other)
     for item in stack.tools {
-        if dock_tool(arg_value(item.a)) == .Explorer { return .Some(item.rect) }
+        if dock_tool(arg_value(item.a)) == .Trash { return .Some(item.rect) }
     }
     .None
 }
 
 priv fn reveal_trash_focus(mut app: Editor) {
+    let key = app.shell.trash.focus
+    reveal_trash_item(mut app, key)
+}
+
+priv fn reveal_trash_item(mut app: Editor, key: u64) {
+    if key == 0 { return }
     let .Some(r) = trash_frame(app) else { return }
     let t: view TrashPanel = app.shell.trash
-    if t.focus == 0 { return }
     for i in 0..t.rows.len() {
-        if t.items[t.rows[i]].key != t.focus { continue }
+        if t.items[t.rows[i]].key != key { continue }
         if i < t.offset { app.shell.trash.offset = i }
         else if i >= t.offset + trash_visible_rows(app.shell, r) {
             app.shell.trash.offset = std.num.min(i, trash_page_start(app.shell, r, i + 1))
@@ -69,6 +97,11 @@ priv fn reconcile_trash(mut app: Editor) needs { GlyphMeasure } {
     if active && !app.shell.trash.busy {
         let moving = app.shell.trash.popup == .Move
         if archive_bounds(app, moving).is_none() {
+            if app.shell.trash.popup == .None && can_keep_trash_list(app) {
+                app.shell.trash.list_focus = false
+                if trash_field(app.shell.field) { dismiss_field(mut app.shell) }
+                return
+            }
             close_trash(mut app.shell)
             return
         }
@@ -125,18 +158,15 @@ priv fn trash_panel_action(mut app: Editor, op: CommandOp, key: u64, shifted: bo
     if !app.shell.trash.open { return false }
     app.shell.trash.list_focus = true
     match op {
-        .TrashBack => close_trash(mut app.shell)
-        .TrashScope | .TrashMore => {
-            let popup: TrashPopup = if op == .TrashScope { .Scope } else { .More }
-            show_trash_popup(mut app, popup, op)
-        }
+        .TrashBack => return open_trash(mut app, .HideTool)
+        .TrashMore => show_trash_popup(mut app, .More, op)
         .TrashSearch => {
             let show = !app.shell.trash.search
             trash_search(mut app, show, !show)
         }
         .TrashFilter | .TrashClearFilter => trash_search(mut app, true, op == .TrashClearFilter)
         .TrashToggle => {
-            if !trash_toggle(mut app.shell.trash, key, shifted) { return false }
+            if !trash_toggle(mut app.shell.trash, key, shifted) { return !app.shell.trash.notice.is_empty() }
             reveal_trash_focus(mut app)
         }
         .TrashName | .TrashParent | .TrashEdit => {

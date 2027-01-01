@@ -16,7 +16,7 @@ test "the sidebar shortcut hides and restores both columns including split group
 
 test "a new window adds Shortcuts on the right and restores the explorer after search" {
     let s = tree_shell_fixture()
-    assert s.dock.main.icons == [1, 2, 3, 4, 5, 6] && s.dock.other.icons == [SHORTCUT_TOOL]
+    assert s.dock.main.icons == [1, 2, 3, 4, 5, 6] && s.dock.other.icons == [TRASH_TOOL, SHORTCUT_TOOL]
     let f = shell_frame(s, 1000.0, 690.0)
     let .Some(shortcuts) = shell_hit(f, 979.0, 675.0) else { assert false; return }
     assert shortcuts.op == .DockTool && shortcuts.a == .ShortcutsTool
@@ -143,7 +143,7 @@ test "tool content, offsets and compact fallback are isolated by panel" {
     assert !valid_dock(broken)
     let clean = shell_fixture()
     restore_dock(mut clean, .Some(broken))
-    assert valid_dock(clean.dock) && clean.sidebar == 1 && clean.dock.other.icons == [SHORTCUT_TOOL]
+    assert valid_dock(clean.dock) && clean.sidebar == 1 && clean.dock.other.icons == [TRASH_TOOL, SHORTCUT_TOOL]
 }
 
 test "switching windows retains the visible tools, service rows and scrolling for each window" {
@@ -249,9 +249,9 @@ test "a detached window inherits hidden columns but a fresh session opens the de
 }
 
 test "all tools use the same full-height right panel and respect a shared prompt" {
-    for mode in [1u64, 2, 3, 4, 5, 6, SHORTCUT_TOOL] {
-        let s = shell_fixture()
-        s.left = mode == SHORTCUT_TOOL
+    for mode in [1u64, 2, 3, 4, 5, 6, SHORTCUT_TOOL, TRASH_TOOL] {
+        let s = tree_shell_fixture()
+        s.left = s.dock.other.icons.contains(mode)
         if mode != 1 { assert shell_command(mut s, .Sidebar, tool_arg(mode), .ToggleTool) }
         let frame = shell_frame(s, 1120.0, 744.0)
         let .Some(panel) = tool_rect(frame, mode) else { assert false; return }
@@ -299,7 +299,7 @@ test "legacy rails keep icon order, widths, splits and focus when adding Shortcu
     let encoded = std.json.encode(legacy)
     let .Ok(saved) = try std.json.decode<DockLayout>(encoded) else { assert false; return }
     restore_dock(mut s, .Some(saved))
-    legacy.other.icons.push(SHORTCUT_TOOL)
+    legacy.other.icons = [TRASH_TOOL, 3, 6, SHORTCUT_TOOL]
     assert std.json.encode(s.dock) == std.json.encode(legacy)
     assert s.sidebar == 3 && s.side_width == 231.0 && !tool_visible(s, SHORTCUT_TOOL)
     assert valid_dock(s.dock) && dock_tool(14) == .Shortcuts
@@ -338,7 +338,7 @@ test "Shortcuts can split, resize, maximize, restore and change rails" {
     assert layout == std.json.encode(restored.dock)
     assert move_icon(mut restored, mode, true, 0)
     assert tool_visible(restored, mode) && tool_visible(restored, 1)
-    assert valid_dock(restored.dock) && restored.dock.other.icons == [mode]
+    assert valid_dock(restored.dock) && restored.dock.other.icons == [mode, TRASH_TOOL]
 }
 
 test "a prompt keeps its submitting sidebar as Shortcuts moves across both columns" {

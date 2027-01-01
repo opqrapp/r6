@@ -60,34 +60,44 @@ priv fn archive_response(mut app: Editor, ok: bool, data: str) -> bool needs { S
     if !ok {
         // A failed worker can have learned of a revocation or sign-out.
         refresh_window_access(mut app, true)
-        return archive_error(mut app, data)
+        return archive_request_error(mut app, op, data)
     }
     let result = match try std.json.decode<ArchiveResult>(data) {
         .Ok(value) => value
         .Err(_) => {
             let message = "휴지통 응답을 읽지 못했습니다. 새로고침해 결과를 확인하세요."
-            if op != .ArchiveCommit { return archive_error(mut app, message) }
+            if op != .ArchiveCommit { return archive_request_error(mut app, op, message) }
             ArchiveResult { locked: true, message }
         }
     }
     app.shell.message = ""
+    // A local snapshot is part of the same list request. Keep polling its owner
+    // even if the window can no longer display the rows.
+    if op == .ArchiveList && result.pending {
+        app.archive_job = .ArchiveList
+        receive_trash_list(mut app, move result)
+        return true
+    }
     if result.refreshAccess {
+        let requested_here = app.archive_surface is .Some(source) && current_archive_surface(app, source)
         refresh_window_access(mut app, true)
+        if op == .ArchiveList && requested_here && !app.catalog_stale {
+            // The response was filtered using the new grants. An unrelated
+            // revision change while waiting must never validate an old list.
+            update_archive_surface(mut app)
+        }
         forget_organization_rows(mut app.shell)
         for w in mut app.windows { forget_organization_rows(mut w.shell) }
     }
     let effect = archive_effect(op, result)
-    if effect == .ArchiveError { return archive_error(mut app, "대상을 다시 선택하세요.") }
+    if effect == .ArchiveError { return archive_request_error(mut app, op, "대상을 다시 선택하세요.") }
     if effect != .ArchiveComplete {
-        update_archive_surface(mut app)
         if effect == .ArchiveList {
-            trash_load(mut app.shell.trash, move result)
-            app.shell.trash.list_focus = true
-            reveal_trash_focus(mut app)
+            receive_trash_list(mut app, move result)
         } else {
+            update_archive_surface(mut app)
             let anchor = archive_bounds(app, true)
-            app.shell.trash = TrashPanel { popup: .Move, anchor, preview: .Some(result.items[0].clone()),
-                recheck: result.recheck, notice: result.message.clone() }
+            show_trash_move(mut app.shell.trash, anchor, result)
         }
         return true
     }
@@ -103,14 +113,11 @@ priv fn archive_response(mut app: Editor, ok: bool, data: str) -> bool needs { S
     // Preserve per-item failures even after a successful catalog refresh.
     update_archive_surface(mut app)
     if app.shell.trash.open {
+        if app.shell.trash.popup == .Move { return reload_after_move(mut app, result) }
         trash_finish(mut app.shell.trash, result)
         return archive_command(mut app, .ArchiveList, 0, 0)
     }
-    let preferred: Option<u64> = .None
-    if app.shell.trash.preview is .Some(item) && (item.scope == 0 || item.admin) {
-        preferred = .Some(item.scope)
-    }
-    app.shell.trash = TrashPanel { preferred }
+    app.shell.trash = TrashPanel {}
     if !result.message.is_empty() {
         app.shell.trash.popup = .Message
         app.shell.trash.notice = result.message.clone()
@@ -129,6 +136,7 @@ priv fn archive_wait_event(mut app: Editor, e: Event) -> Option<bool> needs { St
         reflow(mut app)
         return .Some(true)
     }
+    if trash_wait_input(mut app, e) { return .None }
     match e.op {
         .ClearEffect | .Focus | .Resize | .Blink => .None
         _ => .Some(false)
@@ -153,6 +161,7 @@ priv fn archive_command(mut app: Editor, op: CommandOp, entry: u64, space: u64) 
         value.window = app.window
         query = std.json.encode(value)
     } else { return false }
+    if op == .ArchiveList { app.archive_surface = .Some(archive_surface(app, op, space, entry)) }
     if app.panel_pending || app.switching || app.relocation.is_some() {
         return archive_error(mut app, "진행 중인 작업을 마친 뒤 다시 시도하세요.")
     }
@@ -164,15 +173,22 @@ priv fn archive_command(mut app: Editor, op: CommandOp, entry: u64, space: u64) 
     if !save_all(mut app) || dirty(app) {
         return archive_error(mut app, "문서를 모두 저장한 뒤 다시 시도하세요.")
     }
-    if op != .ArchiveCommit {
+    if op == .ArchivePreview {
+        trash_blur(mut app)
+        app.shell.trash.list_focus = false
         app.archive_surface = .Some(archive_surface(app, op, space, entry))
+        if trash_frame(app).is_some() { app.shell.trash.open = true }
     }
+    send_archive_request(mut app, op, query)
+}
+
+priv fn send_archive_request(mut app: Editor, op: CommandOp, query: str) -> bool needs { Store } {
     app.shell.trash.busy = true
     app.panel_owner = app.window
     app.archive_job = op
     let (ok, data) = request(.Archive, app.shell.catalog.selected, .None, query)
     if ok && data.is_empty() {
-        app.shell.message = "휴지통 처리 중…"
+        if op != .ArchiveList { app.shell.message = "휴지통 처리 중…" }
         return true
     }
     archive_response(mut app, ok, data)

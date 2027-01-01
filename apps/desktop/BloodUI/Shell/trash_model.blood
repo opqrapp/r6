@@ -7,7 +7,7 @@ priv fn trash_context_available(s: Shell) -> bool {
 }
 
 @derive(Copy, Eq)
-priv enum TrashPopup { None, Move, Restore, Purge, Scope, More, Message }
+priv enum TrashPopup { None, Move, Restore, Purge, More, Message }
 
 // Each window draws its own side panel. Only the backend that issued a key can consume it.
 priv struct TrashPanel {
@@ -15,8 +15,7 @@ priv struct TrashPanel {
     busy: bool = false
     list_focus: bool = false
     shifted: bool = false
-    preferred: Option<u64> = .None
-    scope: u64 = 0
+    incomplete: bool = false
     scopes: Vec<ArchiveScope> = []
     items: Vec<ArchiveItem> = []
     rows: Vec<u64> = []

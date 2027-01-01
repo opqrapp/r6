@@ -31,13 +31,17 @@ priv struct State {
     invitations: u64 = 0
 }
 
+priv fn store_response_fits(size: u64) -> bool {
+    size <= 268435456
+}
+
 priv fn request(op: StoreOp, id: u64, arg: StoreArg, data: str) -> (bool, str) needs { Store } {
     let .Some(raw) = store_argument_code(arg) else { return (false, invalid_entry().message) }
     let ok = Store.call(store_code(op), id, raw, std.bytes.of_str(data)) == 1
     let bytes = Vec.new<u8>()
     let size = Store.result(mut bytes)
     if size == 0 { return (ok, "") }
-    if size > 268435456 { return (false, "응답이 256MB를 초과했습니다.") }
+    if !store_response_fits(size) { return (false, "응답이 256MB를 초과했습니다.") }
     bytes = Vec.filled<u8>(size, 0)
     if Store.result(mut bytes) != size { return (false, "응답 길이가 다릅니다.") }
     let .Ok(value) = try std.text.from_utf8_slice(bytes) else { return (false, "텍스트를 읽을 수 없습니다.") }

@@ -9,8 +9,7 @@ priv fn trash_popup_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
     let input = app.shell.field == .TrashWord
     let marked = app.docs[app.active].input.mark.is_some()
     if e.op == .Focus && e.arg != .Focused && !marked {
-        close_trash_popup(mut app.shell)
-        app.archive_next = .None
+        let _ = cancel_trash_popup(mut app)
         reflow(mut app)
         return .None
     }
@@ -69,6 +68,7 @@ priv fn trash_popup_event(mut app: Editor, e: Event) -> Option<bool> needs { Sto
 priv fn trash_list_step(mut app: Editor, down: bool, shift: bool) -> bool {
     let t: view TrashPanel = app.shell.trash
     let n = t.rows.len()
+    let scope: Option<u64> = if shift && !t.checked.is_empty() { trash_action_scope(t) } else { .None }
     let at = if down { 0u64 } else { n }
     for i in 0..n {
         if t.items[t.rows[i]].key == t.focus {
@@ -80,7 +80,7 @@ priv fn trash_list_step(mut app: Editor, down: bool, shift: bool) -> bool {
         if !down { at -= 1 }
         let item: view ArchiveItem = t.items[t.rows[at]]
         if down { at += 1 }
-        if !item.canPurge { continue }
+        if !item.canPurge || (scope.is_some() && scope != .Some(item.scope)) { continue }
         let key = item.key
         if shift { let _ = trash_toggle(mut app.shell.trash, key, true) }
         else { trash_focus(mut app.shell.trash, key) }
@@ -150,7 +150,8 @@ priv fn trash_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs 
         return .Some(false)
     }
     if popup { return trash_popup_event(mut app, e) }
-    if !app.shell.trash.open || app.shell.menu.mode != .Idle || app.shell.account_menu != 0 || overlay_mode(app.shell) {
+    if !app.shell.trash.open || app.shell.menu.mode != .Idle || app.shell.account_menu != 0 ||
+       app.shell.rename.is_some() || app.shell.space_share.is_some() || overlay_mode(app.shell) {
         return .None
     }
     if e.op == .MouseDown || e.op == .ContextMenu || e.op == .Scroll {
@@ -175,11 +176,14 @@ priv fn trash_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs 
             }
             return .None
         }
-        if e.op == .ContextMenu { return .Some(true) }
+        let f = shell_frame(app.shell, app.width, app.height)
+        if shell_hit(f, e.x, y) is .Some(hit) &&
+           (hit.op == .DockTool || hit.op == .Sidebar || hit.op == .ResizeSidebar) { return .None }
+        if e.op == .ContextMenu || has_prompt_bar(app.shell) { return .Some(true) }
+        release_file_focus(mut app.shell)
+        clear_preview_selection(mut app.shell)
         if trash_field(app.shell.field) && inside(app, e.x, e.y) { return .None }
         if button_event(mut app, e) is .Some(done) { return .Some(done) }
-        let f = shell_frame(app.shell, app.width, app.height)
-        if shell_hit(f, e.x, y) is .Some(hit) && hit.op == .ResizeSidebar { return .None }
         return .Some(true)
     }
     if app.shell.trash.list_focus || trash_field(app.shell.field) {

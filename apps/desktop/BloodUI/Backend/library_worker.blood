@@ -68,6 +68,10 @@ priv fn run_library_task(key: u64, task: LibraryTask, mut reply: LibraryReply)
     needs { HTTP, Workers, SQLite, Disk, RankEntropy } fails { Issue } {
     if !task.archive.is_empty() { run_archive_batch(key, task, mut reply)?; return }
     let action = task.action
+    if action == "verify-private-trash" {
+        reply.personal = archive_http(task.api, ArchiveRPC { action: "private" })?
+        return
+    }
     if action == "initial" {
         let remote = account_default_workspace(task.api, task.profile.personal)?
         remote.primary = .Some(true)

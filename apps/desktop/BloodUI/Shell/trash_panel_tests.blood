@@ -37,7 +37,8 @@ test "narrow trash uses UI3 parts and identifies same-named rows even after clip
         if d.widget is .Select { picker = true }
         if d.text.contains("…") && d.text.ends_with("#8-2") { number = true }
     }
-    assert toggle && restore && picker && number
+    assert toggle && restore && !picker && number
+    assert frame_hits(f, .TrashFilter)
 }
 
 test "trash counts complete variable-height rows in both scroll directions" {
@@ -60,7 +61,14 @@ test "trash counts complete variable-height rows in both scroll directions" {
     draw_trash_panel(mut f, s, small)
     let assert .Some(field) = f.field
     assert field.x >= small.x && field.x + field.w <= small.x + small.w
-    assert frame_hits(f, .TrashParent) && frame_hits(f, .TrashRetry)
+    assert frame_hits(f, .TrashParent) && frame_hits(f, .TrashRestore)
+    assert frame_draws(f, "수정한 1개 복원")
+    for p in f.parts { assert p.op != .TrashRetry }
+    assert trash_toggle(mut s.trash, 5, false)
+    let unchecked = ShellFrame {}
+    draw_trash_panel(mut unchecked, s, small)
+    assert frame_hits(unchecked, .TrashParent)
+    for p in unchecked.parts { assert p.op != .TrashRetry && p.op != .TrashRestore }
     for hit in f.hits { assert hit.rect.y + hit.rect.h <= small.y + small.h }
 }
 
@@ -93,4 +101,75 @@ test "local trash numbers stay visible for duplicate names from the same workspa
         if d.text.ends_with("#124") { second = true }
     }
     assert first && second
+}
+
+test "trash shows personal and organization names together without a picker" {
+    let s = trash_panel_shell()
+    s.trash.scopes.push(ArchiveScope { scope: 7, group: "조직 · 한빛" })
+    s.trash.items[1].scope = 7
+    s.trash.items[1].group = "조직 · 한빛"
+    trash_filter(mut s.trash)
+    let f = ShellFrame {}
+    draw_trash_panel(mut f, s, area(0.0, 0.0, 170.0, 300.0))
+    let personal = false
+    let team = false
+    for p in f.parts {
+        if p.op != .TrashToggle { continue }
+        if p.a == .Value(1) { personal = p.label.contains("개인 · ") && p.label.contains("#8-1") }
+        if p.a == .Value(2) { team = p.label.contains("조직 한빛 · ") && p.label.contains("#8-2") }
+    }
+    assert personal && team
+}
+
+test "old trash rows remain visible but disabled until the list is confirmed" {
+    let s = trash_panel_shell()
+    assert trash_toggle(mut s.trash, 2, false)
+    let panel = area(0.0, 0.0, 240.0, 300.0)
+    for moving in [true, false] {
+        s.trash.busy = !moving
+        s.trash.popup = if moving { .Move } else { .None }
+        let f = ShellFrame {}
+        draw_trash_panel(mut f, s, panel)
+        assert !frame_hits(f, .TrashToggle) && !frame_hits(f, .TrashFilter)
+        assert !frame_hits(f, .TrashMore) && !frame_hits(f, .TrashRestore)
+        let retained = for p in f.parts {
+            if p.op == .TrashToggle && p.a == .Value(2) { break p.selected && !p.enabled }
+        } else { false }
+        assert retained
+    }
+    s.catalog.account = "me@example.com"
+    s.trash = TrashPanel { notice: "목록을 읽지 못했어요." }
+    let retry = ShellFrame {}
+    draw_trash_panel(mut retry, s, panel)
+    assert frame_hits(retry, .ArchiveList) && frame_draws(retry, s.trash.notice)
+    assert !frame_hits(retry, .TrashToggle)
+}
+
+test "trash reserves a bottom restore button only for a selection and keeps it clear of scrolled rows" {
+    let s = trash_panel_shell()
+    for r in [area(0.0, 38.0, 180.0, 192.0), area(710.0, 55.0, 312.0, 520.0)] {
+        let first = trash_layout(s.trash, r)
+        assert first.restore.is_none() && first.body.y + first.body.h == r.y + r.h
+        let initial = ShellFrame {}
+        draw_trash_panel(mut initial, s, r)
+        for p in initial.parts { assert p.op != .TrashRestore }
+        assert trash_toggle(mut s.trash, 1, false) && trash_toggle(mut s.trash, 2, false)
+        let selected = trash_layout(s.trash, r)
+        let assert .Some(action) = selected.restore
+        assert action.y + action.h == r.y + r.h - PANEL_INSET
+        assert selected.body.y + selected.body.h <= action.y
+        for start in [0u64, trash_page_start(s, r, s.trash.rows.len())] {
+            s.trash.offset = start
+            let frame = ShellFrame {}
+            draw_trash_panel(mut frame, s, r)
+            assert tree_row(frame, .TrashRestore, 0) == action && frame_draws(frame, "2개 복원")
+            assert tree_row(frame, .TrashMore, 0).y < r.y + PANEL_HEADER_HEIGHT
+            for hit in frame.hits {
+                if hit.op == .TrashToggle { assert hit.rect.y + hit.rect.h <= action.y }
+            }
+        }
+        assert trash_toggle(mut s.trash, 1, false) && trash_toggle(mut s.trash, 2, false)
+        assert trash_layout(s.trash, r).restore.is_none()
+        s.trash.offset = 0
+    }
 }

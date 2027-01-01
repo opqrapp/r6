@@ -59,6 +59,11 @@ priv fn finish_archive(mut b: Backend, request: ArchiveRequest, reply: LibraryRe
         b.archive.revision = b.access_revision
         return recheck_archive(mut b, request, reply.archive)?
     }
+    // Only workspace changes are committed by the local helper. The write
+    // can succeed even when the subsequent inventory request fails.
+    if b.api.local && (reply.committed != 0 || reply.uncertain) {
+        b.library.refresh_failed = true
+    }
     if reply.uncertain { b.archive.result.locked = true }
     if total != 0 || b.archive.stagedPersonal {
         reset_search(mut b)
@@ -69,6 +74,12 @@ priv fn finish_archive(mut b: Backend, request: ArchiveRequest, reply: LibraryRe
             let .Some(target) = b.archive.targets.lookup(request.keys[0]) else { fail invalid_entry() }
             if target.record.kind == "workspace" { close_archive_space(mut b, target.record.workspace)? }
             else { close_archive_entries(mut b, target)? }
+            if !reply.uncertain && reply.error.is_none() {
+                let record = target.record
+                b.archive.moved = .Some(ArchiveSource { server: b.api.server.clone(), user: target.user.clone(),
+                    personal: target.personal, org: record.org.clone(), workspace: record.workspace.clone(),
+                    kind: record.kind.clone(), id: record.id.clone() })
+            }
         }
         b.archive.targets = Map.new<u64, ArchiveTarget>()
     }
@@ -120,7 +131,10 @@ priv fn finish_archive(mut b: Backend, request: ArchiveRequest, reply: LibraryRe
             if op == .List && (!archive_access(b, record.org) || managed_organization(b.profile, record.org).is_none()) { continue }
             add_remote_archive(mut b, record.clone(), op == .Preview)?
         }
-        if op == .List { local_archive_list(mut b, reply.personal)? }
+        if op == .List {
+            local_archive_list(mut b, reply.personal)?
+            b.archive.moved = .None
+        }
         if op == .Preview && b.archive.result.items.len() != 1 { fail invalid_entry() }
     }
     std.json.encode(b.archive.result)
@@ -132,26 +146,49 @@ priv fn begin_archive(mut b: Backend, document: u64, data: str)
        b.archive.pending.is_some() { fail Issue { message: "진행 중인 작업을 마친 뒤 다시 시도하세요." } }
     let .Ok(query) = try std.json.decode<ArchiveRequest>(data) else { fail invalid_entry() }
     let op = archive_action(query.action)?
+    if query.emptying && op != .Purge { fail invalid_entry() }
     let organization = org_bound(b)
     if !organization.is_empty() && !archive_access(b, organization) { fail lost_org_issue() }
     if op != .List && op != .Preview && (b.archive.window != query.window ||
        b.archive.organization != organization || b.archive.revision != b.access_revision) {
         fail revision_conflict()
     }
-    errdefer archive_cleanup(mut b)
+    errdefer {
+        b.archive.moved = .None
+        archive_cleanup(mut b)
+    }
     let jobs = Vec.new<ArchiveJob>()
+    let remote = op == .List && archive_needs_worker(b)
+    let moved = std.mem.replace(mut b.archive.moved, .None)
     if op == .List || op == .Preview {
+        let reveal = op == .List && b.archive.window == query.window && b.archive.organization == organization
         b.archive = ArchiveSession { organization, window: query.window, revision: b.access_revision }
+        if reveal { b.archive.moved = move moved }
         if !query.keys.is_empty() || !query.word.is_empty() || !query.name.is_empty() ||
            !query.parent.is_empty() { fail invalid_entry() }
         if op == .List {
             if query.space != 0 || query.entry != 0 { fail invalid_entry() }
-            if !b.offline { jobs.push(ArchiveJob { rpc: ArchiveRPC { action: "list" } }) }
+            if remote { jobs.push(ArchiveJob { rpc: ArchiveRPC { action: "list" } }) }
         } else if archive_preview_job(mut b, query)? is .Some(job) {
             if b.offline { fail Issue { message: "온라인에서 다시 시도하세요." } }
             jobs.push(move job)
         }
-    } else {
+    } else if query.emptying && !b.api.local && checked_archive_targets(b.archive, query, b.api.user)?[0].personal {
+        if b.offline { fail Issue { message: "온라인에서 개인 자료를 비울 수 있습니다." } }
+        let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "verify-private-trash" }
+        b.admin.document = document
+        b.admin.query = .None
+        let _ = admin_pending(mut b, task)?
+        b.archive.pending = .Some(move query)
+        return ""
+    }
+    submit_archive(mut b, document, move query, move jobs)?
+}
+
+priv fn submit_archive(mut b: Backend, document: u64, move query: ArchiveRequest, move jobs: Vec<ArchiveJob>)
+    -> str needs { Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost } fails { Issue } {
+    let op = archive_action(query.action)?
+    if op != .List && op != .Preview {
         b.archive.completed = 0
         b.archive.stagedPersonal = false
         b.archive.result = ArchiveResult {}
@@ -171,12 +208,13 @@ priv fn begin_archive(mut b: Backend, document: u64, data: str)
         archive_cleanup(mut b)
         return result
     }
+    let initial = if op == .List { archive_local_preview(mut b)? } else { "" }
     let task = LibraryTask { api: b.api.clone(), profile: b.profile.clone(), action: "archive", archive: move jobs }
     b.admin.document = document
     b.admin.query = .None
     let _ = admin_pending(mut b, task)?
     b.archive.pending = .Some(move query)
-    ""
+    initial
 }
 
 priv fn poll_archive(mut b: Backend, window: u64)
@@ -184,7 +222,10 @@ priv fn poll_archive(mut b: Backend, window: u64)
     let .Some(query) = b.archive.pending.clone() else { fail invalid_entry() }
     if b.admin.worker == 0 { fail invalid_entry() }
     if query.window != window { fail revision_conflict() }
-    errdefer archive_cleanup(mut b)
+    errdefer {
+        b.archive.moved = .None
+        archive_cleanup(mut b)
+    }
     let .Some(reply) = library_reply(b.admin.worker)? else { return "" }
     if reply.error is .Some(error) && error.code == 401 {
         stop_jobs(mut b)
@@ -194,6 +235,14 @@ priv fn poll_archive(mut b: Backend, window: u64)
     if role_pending(b) { fail pending_role_issue() }
     if b.admin.organization != org_bound(b) || b.admin.revision != b.access_revision {
         fail revision_conflict()
+    }
+    if b.admin.stage == "verify-private-trash" {
+        if reply.error is .Some(issue) { fail issue.clone() }
+        verify_private_trash(mut b, query, reply.personal)?
+        let document = b.admin.document
+        b.admin.worker = 0
+        b.archive.pending = .None
+        return submit_archive(mut b, document, move query, [])?
     }
     let result = finish_archive(mut b, query, reply)?
     archive_cleanup(mut b)

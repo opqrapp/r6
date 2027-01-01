@@ -57,7 +57,6 @@ priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, 
 }
 
 priv fn icon_label(icon: str, op: CommandOp, a: CommandArg) -> str {
-    if op == .ArchiveList { return "휴지통" }
     if op == .DockTool { return side_title(sidebar_tool(a)) }
     if op == .Sidebar && a != .CloseSidebar { return side_title(sidebar_tool(a)) }
     match op {

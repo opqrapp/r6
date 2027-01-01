@@ -36,10 +36,20 @@ priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
             rows.push(SidebarItem { title: "아이콘을 ${side}으로 이동", op: .MoveDock, a: tool_arg(mode), b: if other { .OtherDock } else { .None } })
             continue
         }
+        let visible = rail_icons(s, other)
+        let previous: Option<u64> = .None
+        let found = false
         for i in 0..icons.len() {
-            if icons[i] != mode { continue }
-            if i > 0 { rows.push(SidebarItem { title: "아이콘 한 칸 왼쪽으로", op: .ReorderDock, a: tool_arg(mode), b: value_arg(i - 1) }) }
-            if i + 1 < icons.len() { rows.push(SidebarItem { title: "아이콘 한 칸 오른쪽으로", op: .ReorderDock, a: tool_arg(mode), b: value_arg(i + 1) }) }
+            if !visible.contains(icons[i]) { continue }
+            if found {
+                rows.push(SidebarItem { title: "아이콘 한 칸 오른쪽으로", op: .ReorderDock, a: tool_arg(mode), b: value_arg(i) })
+                break
+            }
+            if icons[i] != mode { previous = .Some(i); continue }
+            found = true
+            if previous is .Some(index) {
+                rows.push(SidebarItem { title: "아이콘 한 칸 왼쪽으로", op: .ReorderDock, a: tool_arg(mode), b: value_arg(index) })
+            }
         }
     }
     rows

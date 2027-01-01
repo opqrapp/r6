@@ -4,6 +4,8 @@ namespace outline
 priv struct TrashCarry {
     checked: bool
     failed: bool
+    focused: bool
+    top: bool
     editing: bool
     draft: Option<TrashDraft>
 }
@@ -18,22 +20,28 @@ priv fn trash_finish(mut t: TrashPanel, result: ArchiveResult) {
         }
     }
     t.carry = Map.new<str, TrashCarry>()
+    let top = if t.offset < t.rows.len() { t.items[t.rows[t.offset]].key } else { 0u64 }
     for item in t.items {
         if item.identity.is_empty() { continue }
         let sent = submitted.contains(item.key)
         if sent && !failures.contains(item.key) { continue }
         let checked = sent || t.checked.contains(item.key)
         let failed = sent || t.failed.contains(item.key)
-        if !checked && !failed { continue }
+        let focused = t.focus == item.key
+        if !checked && !failed && !focused && top != item.key { continue }
         let editing = t.editing == item.key
         let draft: Option<TrashDraft> = if editing { .Some(TrashDraft { name: t.name.clone(), parent: t.parent.clone() }) }
-                    else { t.drafts.remove(item.key) }
-        t.carry.insert(item.identity.clone(), TrashCarry { checked, failed, editing, draft })
+                    else { t.drafts.lookup(item.key) }
+        t.carry.insert(item.identity.clone(), TrashCarry { checked, failed, focused, top: top == item.key, editing, draft })
     }
     t.busy = true
     t.popup = .None
     t.pending = .None
     t.receipt = result.message.clone()
+    // A move invalidates the list keys but has not submitted any of its rows.
+    // Keep the previous view disabled until the new list arrives.
+    t.notice = ""
+    if submitted.is_empty() { return }
     t.items.clear()
     t.failed = Set.new<u64>()
     t.drafts = Map.new<u64, TrashDraft>()
@@ -41,7 +49,7 @@ priv fn trash_finish(mut t: TrashPanel, result: ArchiveResult) {
     t.name = ""
     t.parent = ""
     trash_filter(mut t)
-    t.notice = "처리 결과를 확인하고 있습니다…"
+    t.notice = ""
 }
 
 priv fn trash_feedback(mut t: TrashPanel, message: str) {
@@ -56,43 +64,46 @@ priv fn trash_feedback(mut t: TrashPanel, message: str) {
     t.popup = .None
 }
 
-priv fn trash_initial_scope(t: TrashPanel) -> u64 {
-    let occupied = Set.new<u64>()
-    for item in t.items { let _ = occupied.insert(item.scope) }
-    for group in t.scopes {
-        if occupied.contains(group.scope) { return group.scope }
-    }
-    if t.scopes.is_empty() { u64.MAX } else { t.scopes[0].scope }
-}
-
 priv fn trash_load(mut t: TrashPanel, move result: ArchiveResult) {
+    let offset = t.offset
+    t.incomplete = result.incomplete
     t.items = move result.items
     t.scopes = move result.scopes
-    if t.scope == u64.MAX { t.scope = trash_initial_scope(t) }
     trash_filter(mut t)
     t.failed = Set.new<u64>()
     t.drafts = Map.new<u64, TrashDraft>()
     t.editing = 0
-    let keep = Set.new<u64>()
+    t.name = ""
+    t.parent = ""
+    if !t.rows.is_empty() { t.offset = std.num.min(offset, t.rows.len() - 1) }
+    let visible = Map.new<u64, u64>()
+    for i in 0..t.rows.len() { visible.insert(t.items[t.rows[i]].key, i) }
     for item in t.items {
-        if !item.canPurge { continue }
-        let .Some(old) = t.carry.remove(item.identity) else { continue }
-        if old.checked { let _ = keep.insert(item.key) }
-        if old.failed { let _ = t.failed.insert(item.key) }
+        // A local snapshot and the final merged result use different keys.
+        let carry = if result.pending { t.carry.lookup(item.identity) } else { t.carry.remove(item.identity) }
+        let .Some(old) = carry else { continue }
+        if visible.lookup(item.key) is .Some(i) {
+            if old.top { t.offset = i }
+            if item.canPurge {
+                if old.checked { let _ = t.checked.insert(item.key) }
+                if old.focused || (t.focus == 0 && old.failed && old.checked) { t.focus = item.key }
+            }
+        }
+        if !item.canPurge || !old.failed { continue }
+        let _ = t.failed.insert(item.key)
         let .Some(draft) = old.draft else { continue }
-        if old.editing {
+        if old.editing && visible.contains(item.key) {
             t.editing = item.key
             t.name = draft.name.clone()
             t.parent = draft.parent.clone()
         } else { t.drafts.insert(item.key, draft.clone()) }
     }
-    for i in t.rows {
-        let key = t.items[i].key
-        if !keep.contains(key) { continue }
-        let _ = t.checked.insert(key)
-        if t.focus == 0 || t.editing == key { t.focus = key }
-    }
     t.pivot = t.focus
+    if result.pending {
+        t.busy = true
+        t.notice = ""
+        return
+    }
     trash_feedback(mut t, result.message)
 }
 
