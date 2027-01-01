@@ -105,7 +105,7 @@ priv fn inspect_popup(mut path: Inspection, app: Editor, f: ShellFrame, x: f64, 
         let box = displayed_popover(app.shell, group, d.rect)
         if !within(box, x, y) { continue }
         inspect_add(mut path, term, box)
-        if app.active == 0 && app.shell.menu.mode == .Idle && app.shell.account_menu == 0 &&
+        if app.active == 0 && app.shell.menu.mode == .Idle && app.shell.account_menu == .Closed &&
            within(displayed_input(app), x, y) {
             inspect_add(mut path, .InputField, displayed_input(app))
             return true

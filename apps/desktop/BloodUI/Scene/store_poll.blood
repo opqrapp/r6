@@ -25,7 +25,7 @@ priv fn unavailable_store(mut app: Editor, move reason: str) -> bool {
     app.locked = app.ready
     app.waiting = false
     app.login = .None
-    app.login_menu = 0
+    app.login_menu = .Closed
     app.writable = false
     if reason.is_empty() { reason = "워크스페이스 상태를 확인할 수 없습니다." }
     app.entry_message = move reason
@@ -68,7 +68,7 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
             prompt.feedback = login_feedback(state.message, app.shell.theme.style)
             app.login = .Some(move prompt)
         } else { app.login = .None }
-        if app.waiting || app.login.is_none() { app.login_menu = 0 }
+        if app.waiting || app.login.is_none() { app.login_menu = .Closed }
         if !opening_entry(app) { app.entry_delayed = false }
         if app.waiting { app.login_focus = FocusScope {} }
         app.writable = false

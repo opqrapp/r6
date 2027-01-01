@@ -18,7 +18,7 @@ priv fn resume_session(mut app: Editor, data: str) -> Option<bool> needs { Store
     app.locked = false
     app.waiting = false
     app.login = .None
-    app.login_menu = 0
+    app.login_menu = .Closed
     app.shell.message = ""
     let tabs = all_tabs(app)
     // A grant that arrived with this login can also release saved tabs.

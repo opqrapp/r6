@@ -47,7 +47,7 @@ test "logout sends no op 29 when binding this window again brings another accoun
         expect_account_pins(2)
         assert !logout_account(mut app)
         assert StoreScript.finish() == 0 && app.ready && !app.waiting && app.window == 0
-        assert app.shell.catalog.badge.key == "other" && app.shell.account_menu == 0 && !current_account(app.shell)
+        assert app.shell.catalog.badge.key == "other" && app.shell.account_menu == .Closed && !current_account(app.shell)
         assert app.windows.len() == 1 && window_index(app, window).is_some()
     }
 }

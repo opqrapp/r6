@@ -99,14 +99,14 @@ test "the login server picker opens on release inside and cancels if it becomes 
         app.login = .Some(prompt.clone())
         let down = Event { op: .MouseDown, a: 1, b: 0, c: u64.MAX, d: 0, x: 500.0, y: 305.0 }
         let up = Event { op: .MouseUp, ..down }
-        assert login_event(mut app, down) && app.login_menu == 0
-        assert login_event(mut app, Event { x: 10.0, ..up }) && app.login_menu == 0
+        assert login_event(mut app, down) && app.login_menu == .Closed
+        assert login_event(mut app, Event { x: 10.0, ..up }) && app.login_menu == .Closed
         assert login_event(mut app, down)
         app.login = .Some(LoginPrompt { busy: true, ..prompt.clone() })
-        assert login_event(mut app, up) && app.login_menu == 0
+        assert login_event(mut app, up) && app.login_menu == .Closed
         app.login = .Some(prompt.clone())
-        assert login_event(mut app, down) && app.login_menu == 0
-        assert login_event(mut app, up) && app.login_menu == 1
+        assert login_event(mut app, down) && app.login_menu == .Closed
+        assert login_event(mut app, up) && app.login_menu == .Servers
     }
 }
 

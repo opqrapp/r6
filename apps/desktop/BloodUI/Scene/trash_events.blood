@@ -150,7 +150,7 @@ priv fn trash_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs 
         return .Some(false)
     }
     if popup { return trash_popup_event(mut app, e) }
-    if !app.shell.trash.open || app.shell.menu.mode != .Idle || app.shell.account_menu != 0 ||
+    if !app.shell.trash.open || app.shell.menu.mode != .Idle || app.shell.account_menu != .Closed ||
        app.shell.rename.is_some() || app.shell.space_share.is_some() || overlay_mode(app.shell) {
         return .None
     }

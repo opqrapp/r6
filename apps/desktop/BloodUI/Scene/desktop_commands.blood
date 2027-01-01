@@ -95,7 +95,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         if op == .Submit { return save_display_name(mut app) }
         if op == .Dismiss { return account_action(mut app, .AccountBack) }
     }
-    if op != .Setting && app.shell.account_menu != 0 { close_account(mut app.shell, true) }
+    if op != .Setting && app.shell.account_menu != .Closed { close_account(mut app.shell, true) }
     if op == .OrganizationMenu || op == .ChooseOrganization { return organization_command(mut app, op, arg_value(a)) }
     if decode_document_find(document_finding(app.shell), op, a, b) is .Some(command) {
         return document_find_action(mut app, command)

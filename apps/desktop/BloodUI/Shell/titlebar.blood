@@ -77,7 +77,7 @@ priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f6
 priv fn account_button(mut f: ShellFrame, s: Shell) {
     let account = Hit { rect: area(WINDOW_BUTTONS_END, 3.0, ACCOUNT_SIZE, ACCOUNT_SIZE), op: .Account, a: .AccountMenu }
     let icon = inset_box(account.rect, 5.0)
-    if s.account_menu != 0 || over_control(f, account.rect) {
+    if s.account_menu != .Closed || over_control(f, account.rect) {
         fill_shell(mut f, inset_box(icon, -3.25), SECONDARY, 15.25)
         fill_shell(mut f, inset_box(icon, -1.75), FOOTER, 13.75)
     }

@@ -18,7 +18,7 @@ priv fn pinch_header(app: Editor, x: f64, y: f64) -> u64 {
 // has both begin and end, while a change within a gesture has neither.
 priv fn pane_pinch(mut app: Editor, x: f64, y: f64, delta: f64, phase: u64) -> u64 {
     if phase >= 4 || !app.ready || app.locked || app.switching || app.shell.panes.len() < 2 ||
-       app.shell.menu.mode != .Idle || app.shell.account_menu != 0 || app.shell.gallery.active ||
+       app.shell.menu.mode != .Idle || app.shell.account_menu != .Closed || app.shell.gallery.active ||
        overlay_mode(app.shell) || app.docs[app.active].input.mark.is_some() ||
        !std.f64.is_finite(x) || !std.f64.is_finite(y) || !std.f64.is_finite(delta) {
         app.pinch = PanePinch {}

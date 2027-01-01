@@ -4,7 +4,7 @@ priv fn inspect_popup_term(s: Shell) -> UITerm {
     if s.menu.mode != .Idle { return if s.menu.mode == .NewTab { .NewTab } else { .PaneMenu } }
     if s.space_share.is_some() { return .SpaceShare }
     if s.trash.popup != .None { return .Trash }
-    if s.account_menu != 0 { return .AccountMenu }
+    if s.account_menu != .Closed { return .AccountMenu }
     if s.rename.is_some() { return .RenamePopup }
     if s.update_open { return .Update }
     if s.field == .CreateWorkspace { return .WorkspacePopup }

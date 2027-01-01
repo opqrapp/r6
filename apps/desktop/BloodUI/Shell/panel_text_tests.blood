@@ -72,7 +72,7 @@ test "UI3 collaboration keeps account commands dark and profile confirmation on 
     for page in [CommandArg.AccountMenu, .AccountAppearance, .AccountBack, .EditProfile, .AccountBack, .ConfirmLogout] {
         assert account_page(mut s, page)
         let frame = shell_frame(s, 960.0, 580.0)
-        let menu = s.account_menu == 1 || s.account_menu == 2
+        let menu = s.account_menu == .Home || s.account_menu == .Appearance
         let surface = for d in frame.draws {
             if d.floating && d.widget is .Popover { break d.color }
         } else { 0u64 }

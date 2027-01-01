@@ -36,7 +36,7 @@ priv fn thumbs_allowed(app: Editor) -> bool {
     let s: view Shell = app.shell
     app.ready && !app.locked && !app.switching && !s.gallery.active &&
         !editing_link(s) && s.rename.is_none() && s.menu.mode == .Idle &&
-        s.account_menu == 0 && !overlay_mode(s)
+        s.account_menu == .Closed && !overlay_mode(s)
 }
 
 priv fn thumbs_enabled(app: Editor) -> bool { scrollbars_shown(app) && thumbs_allowed(app) }

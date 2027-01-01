@@ -66,7 +66,7 @@ priv fn selection_style(s: Input) -> Option<SelectionStyle> {
 priv fn format_bar(app: Editor) -> Option<FormatBar> {
     if app.active == 0 || !app.writable || !app.focused || app.dragging || app.row_drag.is_some() ||
        app.layout.lines.is_empty() || app.shell.field != .Idle || app.shell.gallery.active ||
-       app.shell.menu.mode != .Idle || app.shell.account_menu != 0 || app.shell.attachment_form.is_some() || overlay_mode(app.shell) || shortcut_has_focus(app.shell) { return .None }
+       app.shell.menu.mode != .Idle || app.shell.account_menu != .Closed || app.shell.attachment_form.is_some() || overlay_mode(app.shell) || shortcut_has_focus(app.shell) { return .None }
     let s: view Input = app.docs[app.active].input
     let span = s.saved.selection.span
     if span.len == 0 || s.mark.is_some() || branch_mode(s) || s.base.filtered_empty ||

@@ -32,7 +32,7 @@ priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<b
             app.shell.held = .Some(move p)
             return .Some(true)
         }
-        if !entry && within(displayed_input(app), e.x, e.y) && app.shell.account_menu == 0 &&
+        if !entry && within(displayed_input(app), e.x, e.y) && app.shell.account_menu == .Closed &&
            !overlay_mode(app.shell) && app.shell.attachment_form.is_none() { return .None }
         let f = if entry { entry_frame(app) } else { shell_frame(app.shell, app.width, app.height) }
         let pick = shell_pick(f, e.x, e.y)
@@ -72,7 +72,7 @@ priv fn button_event(mut app: Editor, e: Event, entry: bool = false) -> Option<b
     if entry { return .Some(login_action(mut app, p.op)) }
     if trash_action(p.op) || p.op == .ArchiveList { return .Some(activate_part(mut app, p)) }
     let shortcut = p.group == SHORTCUT_CONTROLS && p.op != .Sidebar
-    if p.a == .UpdateStatus || shortcut || is_navigation_button(p.op) || app.shell.gallery.active || app.shell.account_menu != 0 || editing_link(app.shell) || overlay_mode(app.shell) {
+    if p.a == .UpdateStatus || shortcut || is_navigation_button(p.op) || app.shell.gallery.active || app.shell.account_menu != .Closed || editing_link(app.shell) || overlay_mode(app.shell) {
         return .Some(activate_part(mut app, p))
     }
     shell_pointer(mut app, Event { op: .MouseDown, ..e })

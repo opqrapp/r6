@@ -100,7 +100,7 @@ test "automatic entry and browser login use separate native progress modes" {
         let app = empty_editor()
         app.waiting = true
         app.login = .Some(LoginPrompt { subtitle: "계정", automatic, busy: true })
-        app.shell.account_menu = 1
+        app.shell.account_menu = .Home
         let h = std.hot.box_new(move app)
         assert title_drag(h, 120.0, 20.0) && !title_drag(h, 120.0, TITLE_BAR_HEIGHT)
         assert editor_query(h, 79) == flag(!automatic) && editor_query(h, 80) == flag(!automatic)
@@ -113,7 +113,7 @@ test "locked startup skips old menus, ignores typing and preserves a marked draf
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
         let app = undo_editor(["비공개"], 0)
-        app.shell.account_menu = 1
+        app.shell.account_menu = .Home
         app.locked = true
         app.waiting = true
         app.writable = false
@@ -128,7 +128,7 @@ test "locked startup skips old menus, ignores typing and preserves a marked draf
         assert !dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅏ")
         expect_store(.CancelLogin, 0, .None, "")
         assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
-        assert app.shell.account_menu == 1 && app.docs[1].input.mark.is_some()
+        assert app.shell.account_menu == .Home && app.docs[1].input.mark.is_some()
         assert app.docs[1].input.base.text == "비공개" && StoreScript.finish() == 0
     }
 }
@@ -142,8 +142,8 @@ test "login keyboard navigation uses only visible controls and refocuses the def
         assert entry_frame(app).parts[1].focused
         assert dispatch(mut app, motion_event(.ControlKey, .ControlNextGroup), "")
         assert entry_frame(app).parts[0].focused
-        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "") && app.login_menu == 1
-        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "") && app.login_menu == 0
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "") && app.login_menu == .Servers
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "") && app.login_menu == .Closed
         expect_store(.Catalog, 0, .RetryStartup, "")
         assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
         assert app.waiting && !automatic_entry(app) && !app.ready

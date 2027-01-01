@@ -18,13 +18,13 @@ priv fn logout_fixture() -> Editor needs { GlyphMeasure } {
     app.shell.catalog.account = "logout@example.invalid"
     app.shell.catalog.badge = AccountBadge { key: "logout", name: "파도", initial: "파" }
     assert account_page(mut app.shell, .AccountMenu) && account_page(mut app.shell, .ConfirmLogout)
-    assert app.shell.account_menu == 4 && current_account(app.shell)
+    assert app.shell.account_menu == .Logout && current_account(app.shell)
     assert foreign_document(app, 21) && local_tab(app.windows[0].shell, 21) != 0
     app
 }
 
 priv fn logout_refused(app: Editor) -> bool {
-    app.ready && !app.waiting && app.shell.account_menu == 4 && !app.shell.account_error.is_empty() &&
+    app.ready && !app.waiting && app.shell.account_menu == .Logout && !app.shell.account_error.is_empty() &&
         app.windows.len() == 1 && app.shell.catalog.activeOrganization == 8
 }
 

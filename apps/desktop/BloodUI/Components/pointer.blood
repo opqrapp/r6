@@ -35,7 +35,7 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     if entry {
         let frame = entry_frame(app)
         target = shell_hit(frame, x, y)
-    } else if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != 0 || (overlay_mode(app.shell) || editing_shortcut(app.shell) || !within(displayed_input(app), x, y))) {
+    } else if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != .Closed || (overlay_mode(app.shell) || editing_shortcut(app.shell) || !within(displayed_input(app), x, y))) {
         let frame = shell_frame(app.shell, app.width, app.height)
         scrollbar_changed = track_side_scrollbars(mut app, frame, old_x, old_y, down) || scrollbar_changed
         let pick = shell_pick(frame, x, y)
@@ -81,7 +81,7 @@ pub fn title_drag(h: u64, x: f64, y: f64) -> bool {
     std.hot.try_with_box<Editor, bool>(h) { app =>
         if !app.ready || app.locked { return unclaimed(entry_frame(app), x, y) }
         if view_contains(shortcut_panel_rect(app.shell, app.width, app.height), x, y) { return false }
-        !app.shell.file && app.shell.menu.mode == .Idle && app.shell.account_menu == 0 && !overlay_mode(app.shell) &&
+        !app.shell.file && app.shell.menu.mode == .Idle && app.shell.account_menu == .Closed && !overlay_mode(app.shell) &&
             unclaimed(shell_frame(app.shell, app.width, app.height), x, y)
     } ?? false
 }
@@ -91,7 +91,7 @@ pub fn title_drag(h: u64, x: f64, y: f64) -> bool {
 pub fn tab_space(h: u64, x: f64, y: f64) -> u64 {
     std.hot.try_with_box<Editor, u64>(h) { app =>
         if !app.ready || app.locked || app.shell.file || app.shell.gallery.active ||
-           app.shell.menu.mode != .Idle || app.shell.account_menu != 0 || app.shell.attachment_form.is_some() || overlay_mode(app.shell) ||
+           app.shell.menu.mode != .Idle || app.shell.account_menu != .Closed || app.shell.attachment_form.is_some() || overlay_mode(app.shell) ||
            within(app.bounds, x, y) { return 0 }
         let frame = shell_frame(app.shell, app.width, app.height)
         if !unclaimed(frame, x, y) { return 0 }

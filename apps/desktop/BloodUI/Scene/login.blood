@@ -44,25 +44,31 @@ priv fn login_feedback(text: str, style: deskui.ThemeStyle) -> Vec<str> needs { 
     lines
 }
 
-priv fn login_button(mut f: ShellFrame, p: LoginPrompt, r: Box) {
+priv fn login_button_view(p: LoginPrompt) -> deskui.PanelButton<LoginMsg> {
     let cancel = p.busy && p.cancellable
     let name = if cancel { "로그인 취소" }
                else if p.local { "로컬 개발 계정으로 계속하기" }
                else { "Google로 계속하기" }
-    let enabled = !p.busy || cancel
-    let branded = p.branded && !p.local && !cancel
+    deskui.PanelButton<LoginMsg> {
+        command: if cancel { .Cancel } else { .Submit }, label: name, enabled: !p.busy || cancel
+    }
+}
+
+priv fn login_button(mut f: ShellFrame, p: LoginPrompt, r: Box) {
+    let button = login_button_view(p)
+    let branded = p.branded && !p.local && button.command == .Submit
     let rect = if branded { r } else { control_plate(f.style, r) }
     if branded {
         f.draws.push(Draw { rect: r, color: INK, clip: .Some(r), picture: u64.MAX })
     } else {
-        paint_button(mut f, rect, name, if cancel { .Secondary } else { .Primary }, false, enabled)
+        paint_button(mut f, rect, button.label, if button.command == .Cancel { .Secondary } else { .Primary }, false, button.enabled)
     }
-    if !enabled && p.branded && !p.local {
+    if !button.enabled && branded {
         // Metal blends the disabled button with premultiplied chrome in linear RGB.
         let dim = SYNTAX_PAIR | (0x201d1du64 << 24) | 0x9e9a92
         f.draws.push(Draw { rect: r, color: dim, opacity: 0.4, floating: true })
     }
-    part(mut f, Hit { rect: r, op: if cancel { .Cancel } else { .Submit } }, name, BUTTON, false, enabled)
+    part(mut f, panel_hit(r, login_command(button.command)), button.label, BUTTON, false, button.enabled)
 }
 
 priv fn login_options(mut f: ShellFrame, p: LoginPrompt, x: f64, y: f64, confirm: bool) {
@@ -77,8 +83,8 @@ priv fn login_options(mut f: ShellFrame, p: LoginPrompt, x: f64, y: f64, confirm
         caption(mut f, area(r.x, r.y + 14.0, r.w, 23.0), "$next 서버로 전환할까요?", if figma { 13.0 } else { 14.0 }, INK, true, true)
         caption(mut f, area(r.x, r.y + 45.0, r.w, 18.0), "닷빔을 다시 엽니다.", size, SECONDARY, false, true)
         caption(mut f, area(r.x, r.y + 64.0, r.w, 18.0), "서버마다 계정과 워크스페이스가 따로 관리됩니다.", size, SECONDARY, false, true)
-        dialog_button(mut f, Hit { rect: control_plate(f.style, area(x - 91.0, r.y + 98.0, 86.0, 32.0)), op: .Dismiss }, "취소", true)
-        dialog_button(mut f, Hit { rect: control_plate(f.style, area(x + 5.0, r.y + 98.0, 86.0, 32.0)), op: .SwitchServer }, "전환", true)
+        dialog_button(mut f, panel_hit(control_plate(f.style, area(x - 91.0, r.y + 98.0, 86.0, 32.0)), login_command(.Dismiss)), "취소", true)
+        dialog_button(mut f, panel_hit(control_plate(f.style, area(x + 5.0, r.y + 98.0, 86.0, 32.0)), login_command(.Confirm)), "전환", true)
         return
     }
     let h = if figma { 24.0 } else { 30.0 }
@@ -95,7 +101,7 @@ priv fn login_options(mut f: ShellFrame, p: LoginPrompt, x: f64, y: f64, confirm
         if current { symbol(mut f, area(r.x, r.y, 24.0, h), "checkmark", 13.0, ink) }
         let name = if production { "운영 서버" } else { "베타 서버" }
         caption(mut f, r, name, size, ink, false, true)
-        part(mut f, Hit { rect: r, op: if current { .Dismiss } else { .LoginServer } }, name, RADIO, current, true)
+        part(mut f, panel_hit(r, login_command(if current { .Dismiss } else { .Choose })), name, RADIO, current, true)
     }
 }
 
@@ -105,11 +111,11 @@ priv fn login_frame(mut f: ShellFrame, app: Editor, p: LoginPrompt) {
     let figma = f.style == .Figma
     caption(mut f, area(x - 192.0, y + 44.0, 384.0, 26.0), "워크스페이스에 로그인", if figma { 18.0 } else { 21.0 }, INK, true, true)
     let picker = p.server == CHANNEL_BETA || p.server == CHANNEL_PROD
-    let options = picker && !p.busy && app.login_menu > 0
+    let options = picker && !p.busy && app.login_menu != .Closed
     f.block_hover = options
     if picker {
         let r = area(x - 60.0, y + 76.0, 120.0, 24.0)
-        picker_trigger(mut f, Hit { rect: r, op: .LoginMenu }, p.subtitle, "계정 및 동기화 서버", !p.busy, false)
+        picker_trigger(mut f, panel_hit(r, login_command(.Open)), p.subtitle, "계정 및 동기화 서버", !p.busy, false)
     } else {
         caption(mut f, area(x - 177.5, y + 77.0, 355.0, 16.0), p.subtitle, navigation_size(f.style), SECONDARY, false, true)
     }
@@ -130,33 +136,9 @@ priv fn login_frame(mut f: ShellFrame, app: Editor, p: LoginPrompt) {
     if options {
         f.block_hover = false
         let first = f.draws.len()
-        login_options(mut f, p, x, y, app.login_menu == 2)
+        login_options(mut f, p, x, y, app.login_menu == .Confirm)
         for i in first..f.draws.len() { f.draws[i].floating = true }
     }
-}
-
-priv fn login_action(mut app: Editor, op: CommandOp) -> bool needs { Store } {
-    if op == .Submit && !app.waiting && app.login_menu == 0 && !automatic_entry(app) {
-        app.login_focus = FocusScope {}
-        return start_store(mut app, true)
-    }
-    let .Some(p) = app.login else { return false }
-    if p.busy {
-        if op != .Cancel || !p.cancellable { return false }
-        app.login_focus = FocusScope {}
-        let (ok, _) = request(.CancelLogin, 0, .None, "")
-        return ok
-    }
-    if p.server != CHANNEL_BETA && p.server != CHANNEL_PROD { return false }
-    app.login_focus = FocusScope {}
-    if op == .LoginMenu && app.login_menu == 0 { app.login_menu = 1; return true }
-    if op == .LoginServer && app.login_menu == 1 { app.login_menu = 2; return true }
-    if op == .SwitchServer && app.login_menu == 2 {
-        app.login_menu = 0
-        return request_server_restart(mut app, if p.server == CHANNEL_BETA { .Production } else { .Beta })
-    }
-    if (op == .Dismiss || op == .Cancel) && app.login_menu > 0 { app.login_menu = 0; return true }
-    false
 }
 
 // Keep lifecycle events running without routing input through a locked workspace's menus.

@@ -9,7 +9,7 @@ priv fn close_account(mut s: Shell, keep: bool) {
         s.account_draft = if keep && name != s.catalog.badge.name { name.clone() } else { "" }
         dismiss_field(mut s)
     }
-    s.account_menu = 0
+    s.account_menu = .Closed
     s.account_error = ""
     s.held = .None
     s.controls.active = false
@@ -26,7 +26,7 @@ priv fn account_failure(mut s: Shell, message: str) -> bool {
 
 priv fn save_display_name(mut app: Editor) -> bool needs { Store } {
     if !current_account(app.shell) || !editing_account(app.shell) ||
-       app.shell.account_menu != 3 || app.docs[0].input.mark.is_some() { return false }
+       app.shell.account_menu != .Profile || app.docs[0].input.mark.is_some() { return false }
     let name = app.docs[0].input.base.text.trim()
     if name.is_empty() { return account_failure(mut app.shell, "표시 이름을 입력하세요.") }
     if name != app.shell.catalog.badge.name {
@@ -39,7 +39,7 @@ priv fn save_display_name(mut app: Editor) -> bool needs { Store } {
         app.shell.catalog.badge = move badge
     }
     close_account(mut app.shell, false)
-    app.shell.account_menu = 1
+    app.shell.account_menu = .Home
     true
 }
 
@@ -47,7 +47,7 @@ priv fn save_display_name(mut app: Editor) -> bool needs { Store } {
 // scope, so an edit, a composition or a write left anywhere refuses it.
 // Another window's composition is never committed from here.
 priv fn logout_account(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
-    if app.shell.account_menu != 4 || !current_account(app.shell) || !app.ready || app.locked { return false }
+    if app.shell.account_menu != .Logout || !current_account(app.shell) || !app.ready || app.locked { return false }
     if app.panel_pending || !save_all(mut app) {
         return account_failure(mut app.shell, "열린 문서를 저장한 뒤 다시 시도해 주세요.")
     }
@@ -62,7 +62,7 @@ priv fn logout_account(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     // Binding this window again may read its list anew. Sign out only the
     // account this window confirmed, with nothing left to save anywhere.
     assert app.window == caller
-    if app.shell.account_menu != 4 || !current_account(app.shell) || app.panel_pending ||
+    if app.shell.account_menu != .Logout || !current_account(app.shell) || app.panel_pending ||
        app.writing.is_some() || dirty(app) {
         return account_failure(mut app.shell, "창의 상태가 바뀌었습니다. 확인한 뒤 다시 시도해 주세요.")
     }
@@ -78,32 +78,46 @@ priv fn logout_account(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     true
 }
 
-priv fn account_action(mut app: Editor, action: CommandArg) -> bool needs { Store, GlyphMeasure } {
-    if action == .Logout { return logout_account(mut app) }
-    let opened = account_page(mut app.shell, action)
-    if opened && action == .AccountMenu && current_account(app.shell) && app.shell.catalog.badge.portrait == 0 {
-        let _ = request(.RefreshPicture, 0, .None, app.shell.account_key)
+@derive(Copy, Eq)
+priv enum AccountEffect { Finish(bool), RefreshPicture, Logout }
+
+priv fn account_update(mut s: Shell, action: CommandArg) -> AccountEffect {
+    if action == .Logout { return .Logout }
+    if !account_page(mut s, action) { return .Finish(false) }
+    if action == .AccountMenu && current_account(s) && s.catalog.badge.portrait == 0 {
+        return .RefreshPicture
     }
-    opened
+    .Finish(true)
+}
+
+priv fn account_action(mut app: Editor, action: CommandArg) -> bool needs { Store, GlyphMeasure } {
+    match account_update(mut app.shell, action) {
+        .Finish(ok) => ok
+        .Logout => logout_account(mut app)
+        .RefreshPicture => {
+            let _ = request(.RefreshPicture, 0, .None, app.shell.account_key)
+            true
+        }
+    }
 }
 
 priv fn account_page(mut s: Shell, action: CommandArg) -> bool {
-    let page = match action {
-        .AccountMenu | .AccountBack => 1u64
-        .AccountAppearance => 2u64
-        .EditProfile => 3u64
-        .ConfirmLogout => 4u64
+    let page: AccountPage = match action {
+        .AccountMenu | .AccountBack => .Home
+        .AccountAppearance => .Appearance
+        .EditProfile => .Profile
+        .ConfirmLogout => .Logout
         _ => return false
     }
-    if action == .AccountBack && s.account_menu == 0 { return false }
+    if action == .AccountBack && s.account_menu == .Closed { return false }
     if action == .ConfirmLogout && s.catalog.account.is_empty() { return false }
-    if action == .AccountMenu || (action == .ConfirmLogout && s.account_menu == 0) {
+    if action == .AccountMenu || (action == .ConfirmLogout && s.account_menu == .Closed) {
         blur_field(mut s)
         if s.account_key != s.catalog.badge.key {
             s.account_key = s.catalog.badge.key.clone()
             s.account_draft = ""
         }
-    } else if action != .AccountBack && s.account_menu != 1 { return false }
+    } else if action != .AccountBack && s.account_menu != .Home { return false }
     if (action == .EditProfile || action == .ConfirmLogout) && !current_account(s) { return false }
     close_account(mut s, false)
     if action == .EditProfile {
@@ -117,9 +131,9 @@ priv fn account_page(mut s: Shell, action: CommandArg) -> bool {
 }
 
 priv fn account_key_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
-    if app.shell.account_menu == 0 || app.docs[app.active].input.mark.is_some() { return .None }
+    if app.shell.account_menu == .Closed || app.docs[app.active].input.mark.is_some() { return .None }
     if e.op == .Cancel || (e.op == .ControlKey && e.arg == .ControlCancel) {
-        if app.shell.account_menu > 1 { return .Some(invoke(mut app, .Account, .AccountBack, .None, "")) }
+        if app.shell.account_menu != .Home { return .Some(invoke(mut app, .Account, .AccountBack, .None, "")) }
         close_account(mut app.shell, true)
         return .Some(true)
     }

@@ -52,9 +52,9 @@ test "selection toolbar stays inside a narrow pane and yields to editing, overla
     app.scroll = 300.0
     let .Some(bar) = format_bar(app) else { assert false; return }
     assert bar.rect.x >= 6.0 && bar.rect.x + bar.rect.w <= 254.0 && bar.rect.y > 100.0
-    app.shell.account_menu = 1
+    app.shell.account_menu = .Home
     assert format_bar(app).is_none()
-    app.shell.account_menu = 0
+    app.shell.account_menu = .Closed
     app.shell.sidebar = 11
     assert format_bar(app).is_none()
     app.shell.sidebar = 1

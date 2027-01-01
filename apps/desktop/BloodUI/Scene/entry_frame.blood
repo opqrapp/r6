@@ -21,24 +21,43 @@ priv fn entry_panel(mut f: ShellFrame, x: f64, w: f64, height: f64, left: bool, 
 }
 
 // Only geometry may cross the account boundary. Never build the previous shell's controls here.
-priv fn entry_chrome(mut f: ShellFrame, app: Editor, automatic: bool) {
+@derive(Copy)
+priv struct EntryChrome {
+    width: f64
+    height: f64
+    layout: EntryLayout
+    delayed: bool
+    tick: u64
+    night: bool
+}
+
+priv fn entry_chrome_view(app: Editor, automatic: bool) -> EntryChrome {
     let available = std.f64.max(0.0, app.width - 320.0)
     let total = app.entry.left + app.entry.right
     let scale = if total > available { available / total } else { 1.0 }
     let left = if automatic { app.entry.left * scale } else { 0.0 }
     let right = if automatic { app.entry.right * scale } else { 0.0 }
-    let width = app.width - left - right
-    fill_shell(mut f, area(0.0, 0.0, app.width, app.height), CANVAS, 0.0)
+    EntryChrome {
+        width: app.width, height: app.height,
+        layout: EntryLayout { left, right, explorerLeft: app.entry.explorerLeft },
+        delayed: automatic && app.waiting && app.entry_delayed, tick: app.login_tick, night: app.shell.night
+    }
+}
+
+priv fn entry_chrome(mut f: ShellFrame, chrome: EntryChrome) {
+    let left = chrome.layout.left
+    let right = chrome.layout.right
+    let width = chrome.width - left - right
+    fill_shell(mut f, area(0.0, 0.0, chrome.width, chrome.height), CANVAS, 0.0)
     let color = if f.style == .Figma { BROWSE_SIDE } else { FOOTER }
     fill_shell(mut f, area(left, 0.0, width, TITLE_BAR_HEIGHT), color, 0.0)
     fill_shell(mut f, area(left, TITLE_BAR_HEIGHT - 1.0, width, 1.0), BORDER, 0.0)
-    entry_panel(mut f, 0.0, left, app.height, true, app.entry.explorerLeft == .Some(true))
-    entry_panel(mut f, app.width - right, right, app.height, false, app.entry.explorerLeft == .Some(false))
+    entry_panel(mut f, 0.0, left, chrome.height, true, chrome.layout.explorerLeft == .Some(true))
+    entry_panel(mut f, chrome.width - right, right, chrome.height, false, chrome.layout.explorerLeft == .Some(false))
     let x = std.f64.max(left + 12.0, WINDOW_BUTTONS_END)
-    let delayed = automatic && app.waiting && app.entry_delayed
-    let end = app.width - right
-    if delayed {
-        login_progress(mut f, end - 86.0, TITLE_BAR_HEIGHT * 0.5, app.login_tick, app.shell.night)
+    let end = chrome.width - right
+    if chrome.delayed {
+        login_progress(mut f, end - 86.0, TITLE_BAR_HEIGHT * 0.5, chrome.tick, chrome.night)
         caption(mut f, area(end - 72.0, 0.0, 64.0, TITLE_BAR_HEIGHT), "여는 중…", navigation_size(f.style), SECONDARY, false, false)
         if left > 0.0 || right > 0.0 { end -= 100.0 }
     }
@@ -53,7 +72,7 @@ priv fn entry_frame(app: Editor) -> ShellFrame {
     let f = control_frame(app.shell)
     f.group = LOGIN_CONTROLS
     let automatic = automatic_entry(app)
-    entry_chrome(mut f, app, automatic)
+    entry_chrome(mut f, entry_chrome_view(app, automatic))
     if automatic { return f }
     if app.login is .Some(prompt) {
         login_frame(mut f, app, prompt)
@@ -62,7 +81,8 @@ priv fn entry_frame(app: Editor) -> ShellFrame {
         let y = app.height * 0.5
         caption(mut f, area(28.0, y - 24.0, app.width - 56.0, 31.0), app.entry_message,
                 navigation_size(f.style, 14.0), BROWSE_ERROR, false, true)
-        tool(mut f, control_plate(f.style, area(x - 110.0, y + 24.0, 220.0, 40.0)), "다시 시도", .Submit, .None, false)
+        let retry = control_plate(f.style, area(x - 110.0, y + 24.0, 220.0, 40.0))
+        draw_action_button(mut f, retry, .{ command: login_command(.Submit), title: "다시 시도", kind: .Primary })
     }
     if !app.waiting {
         let focus = login_selection(app, f.parts)

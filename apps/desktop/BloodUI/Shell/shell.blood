@@ -41,7 +41,7 @@ priv struct Shell {
     gallery: Gallery = Gallery {}
     palette: PaletteState = PaletteState {}
     menu: PaneMenu = PaneMenu {}
-    account_menu: u64 = 0
+    account_menu: AccountPage = .Closed
     account_key: str = ""
     account_draft: str = ""
     account_error: str = ""

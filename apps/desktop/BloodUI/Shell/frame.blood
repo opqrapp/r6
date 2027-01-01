@@ -95,7 +95,7 @@ priv fn control_frame(shell: Shell) -> ShellFrame {
 
 priv fn modal_surface(s: Shell) -> bool {
     s.menu.mode != .Idle || (!s.file && (s.space_share.is_some() || overlay_mode(s) || s.rename.is_some() ||
-        editing_link(s) || s.account_menu != 0 || s.attachment_form.is_some()))
+        editing_link(s) || s.account_menu != .Closed || s.attachment_form.is_some()))
 }
 
 priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
@@ -146,7 +146,7 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
         draw_trash_popup(mut f, shell)
         return f
     }
-    if editing_shortcut(shell) && !overlay_mode(shell) && shell.menu.mode == .Idle && shell.account_menu == 0 &&
+    if editing_shortcut(shell) && !overlay_mode(shell) && shell.menu.mode == .Idle && shell.account_menu == .Closed &&
        tool_rect(f, SHORTCUT_TOOL) is .Some(panel) {
         f.group = SHORTCUT_CONTROLS
         shortcut_popover(mut f, shell, panel, width, height)
@@ -171,7 +171,7 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
         f.group = 4
         draw_attachment_form(mut f, shell, body)
     }
-    if shell.account_menu != 0 { draw_account(mut f, shell) }
+    if shell.account_menu != .Closed { draw_account(mut f, shell) }
     else { show_focus(mut f, shell.controls) }
     if shell.preview is .Some(rect) { draw_dock_preview(mut f, rect) }
     f

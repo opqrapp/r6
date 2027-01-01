@@ -120,7 +120,7 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         app.locked = false
         app.waiting = false
         app.login = .None
-        app.login_menu = 0
+        app.login_menu = .Closed
         if no_workspace(app.shell.catalog) { reconcile_pins(mut app, false) }
     } else {
         if foreign_catalog(app, catalog) { return keep_organization(mut app) }

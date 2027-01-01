@@ -58,7 +58,7 @@ priv fn can_receive_drag(app: Editor, index: u64) -> bool {
     let s: view Shell = window.shell
     if window.id == app.window || !shared_library(app.shell.catalog, window.shell.catalog) ||
        !receiving_catalog_ready(app, index) || window.grip.is_some() || s.field != .Idle || s.file ||
-       s.menu.mode != .Idle || s.account_menu != 0 || s.gallery.active || overlay_mode(s) ||
+       s.menu.mode != .Idle || s.account_menu != .Closed || s.gallery.active || overlay_mode(s) ||
        !tool_visible(s, 1) || app.panel_pending || app.switching { return false }
     if s.files.drag.mode != 0 && s.files.drag.origin != app.window { return false }
     let drag: view ListDrag = app.shell.files.drag

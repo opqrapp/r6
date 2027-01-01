@@ -159,7 +159,7 @@ test "popup hover selects the menu without revealing explorer actions and restor
 
 test "popup hover highlights an account action above the explorer" {
     let s = tree_shell_fixture()
-    s.account_menu = 1
+    s.account_menu = .Home
     let account = shell_frame(s, 1100.0, 740.0)
     let rect = part_rect(account.parts[0])
     let x = rect.x + 24.0
@@ -170,7 +170,7 @@ test "popup hover highlights an account action above the explorer" {
         if d.rect == rect && d.color == ui3_menu_active(s.theme.contrast) { break true }
     } else { false }
     assert highlighted
-    s.account_menu = 0
+    s.account_menu = .Closed
     let background = shell_frame(s, 1100.0, 740.0)
     let assert .Some(hit) = shell_hit(background, x, y)
     assert row_ellipsis(background, hit.rect) && !row_ellipsis(menu, hit.rect)

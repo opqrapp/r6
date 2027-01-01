@@ -95,7 +95,7 @@ priv struct Editor {
     entry_delayed: bool = false
     login_focus: FocusScope = FocusScope {}
     login: Option<LoginPrompt> = .None
-    login_menu: u64 = 0
+    login_menu: LoginMenu = .Closed
     login_tick: u64 = 0
     switching: bool = false
     menu_revision: u64 = 1
@@ -226,7 +226,7 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     }
     update_path(mut app)
     if editing_link(app.shell) { measure_link(mut app.shell) }
-    if app.shell.account_menu == 1 { measure_account_hints(mut app.shell) }
+    if app.shell.account_menu == .Home { measure_account_hints(mut app.shell) }
     if selected_index(app) is .Some(i) {
         app.shell.completed_off = app.docs[i].input.saved.hide_completed
         app.shell.completed_empty = app.docs[i].input.base.filtered_empty

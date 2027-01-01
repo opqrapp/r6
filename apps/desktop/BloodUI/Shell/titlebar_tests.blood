@@ -100,14 +100,14 @@ test "title bar scrolling reveals overflow without changing the active tab" {
 
 test "account popup keeps app and appearance actions isolated from editor hits" {
     let s = shell_fixture()
-    s.account_menu = 1
+    s.account_menu = .Home
     let home = shell_frame(s, 1120.0, 744.0)
     assert home.parts.len() == 2 && home.parts[0].op == .Sidebar && home.parts[0].a == .Settings
     assert home.parts[1].op == .Account && home.parts[1].a == .AccountAppearance
     let arrow = for d in home.draws { if d.floating && d.symbol == "chevron.right" { break true } } else { false }
     assert arrow
     assert shell_hit(home, 96.0, 20.0).is_none()
-    s.account_menu = 2
+    s.account_menu = .Appearance
     let theme = shell_frame(s, 1120.0, 744.0)
     assert theme.parts.len() == 4 && theme.parts[1].selected
     assert theme.parts[0].x == home.parts[0].x && theme.parts[0].y == 48.0

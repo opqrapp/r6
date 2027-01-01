@@ -9,7 +9,7 @@ priv fn page_button(app: Editor) -> Option<Box> {
        app.docs[app.active].input.slash.is_none() || app.docs[app.active].conflict ||
        app.layout.lines.is_empty() || app.row_drag.is_some() || app.row_target.is_some() ||
        app.shell.file || app.shell.field != .Idle || app.shell.gallery.active ||
-       app.shell.menu.mode != .Idle || app.shell.account_menu != 0 ||
+       app.shell.menu.mode != .Idle || app.shell.account_menu != .Closed ||
        overlay_mode(app.shell) || shortcut_has_focus(app.shell) { return .None }
     let span = slash_span(app.docs[app.active].input)?
     let caret = caret_box(app.layout, span.start)

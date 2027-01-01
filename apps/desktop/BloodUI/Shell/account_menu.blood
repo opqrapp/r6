@@ -1,5 +1,8 @@
 namespace outline
 
+@derive(Copy, Eq)
+priv enum AccountPage { Closed, Home, Appearance, Profile, Logout }
+
 @derive(std.Json)
 priv struct AccountBadge { key: str = "", name: str = "", initial: str = "", slot: u64 = 0, portrait: u64 = 0 }
 
@@ -7,14 +10,14 @@ priv fn editing_account(s: Shell) -> bool { s.field == .DisplayName }
 
 priv fn account_bounds(s: Shell) -> Box {
     let height: f64 = match s.account_menu {
-        2 => 149.0
-        3 => 145.0
-        4 => 186.0
+        .Appearance => 149.0
+        .Profile => 145.0
+        .Logout => 186.0
         _ => if s.catalog.account.is_empty() { 105.0 } else { 216.0 }
     }
     if s.theme.style == .Figma {
-        if s.account_menu == 2 { height = 128.0 }
-        if s.account_menu == 1 { height = if s.catalog.account.is_empty() { 100.0 } else { 202.0 } }
+        if s.account_menu == .Appearance { height = 128.0 }
+        if s.account_menu == .Home { height = if s.catalog.account.is_empty() { 100.0 } else { 202.0 } }
     }
     area(WINDOW_BUTTONS_END, TITLE_BAR_HEIGHT, 248.0, height + if s.account_error.is_empty() { 0.0 } else { 20.0 })
 }
@@ -138,17 +141,39 @@ priv fn account_logout(mut f: ShellFrame, s: Shell, body: Box) {
     account_row(mut f, confirm, "이 Mac에서 로그아웃", "rectangle.portrait.and.arrow.right", "", 0.0)
 }
 
+priv struct AccountItem {
+    command: PanelCommand
+    label: str
+    icon: str
+    hint: str = ""
+    width: f64 = 0.0
+    divider: bool = false
+}
+
+priv fn account_home_view(s: Shell) -> Vec<AccountItem> {
+    let actions: Vec<AccountItem> = [
+        .{ command: .{ op: .Sidebar, a: .Settings, b: .ToggleTool }, label: "설정…", icon: "gearshape",
+           hint: binding_label(effective_keys(s), .Sidebar, .Settings), width: s.settings_hint_width },
+        .{ command: .{ op: .Account, a: .AccountAppearance }, label: "화면 모드", icon: "circle.lefthalf.filled",
+           hint: account_mode_hint(s), width: s.mode_hint_width }
+    ]
+    if !s.catalog.account.is_empty() {
+        actions.push(.{ command: .{ op: .Sidebar, a: .Organizations, b: .ToggleTool }, label: "조직 관리", icon: "building.2" })
+        actions.push(.{ command: .{ op: .Account, a: .ConfirmLogout }, label: "로그아웃…",
+                        icon: "rectangle.portrait.and.arrow.right", divider: true })
+    }
+    actions
+}
+
 priv fn account_home(mut f: ShellFrame, s: Shell, body: Box) {
     let signed_in = !s.catalog.account.is_empty()
     let metrics = pane_menu_metrics(f.style)
     let line = if f.style == .Figma { metrics.row.to_f32() } else { 32.0 }
     let divider = metrics.divider.to_f32()
-    let sizes: Vec<ui.Sizing> = [
-        .Fixed(if signed_in { 58.0 } else { 20.0 }), .Fixed(divider), .Fixed(line), .Fixed(line)
-    ]
-    if signed_in {
-        sizes.push(.Fixed(line))
-        sizes.push(.Fixed(divider))
+    let actions = account_home_view(s)
+    let sizes: Vec<ui.Sizing> = [.Fixed(if signed_in { 58.0 } else { 20.0 }), .Fixed(divider)]
+    for action in actions {
+        if action.divider { sizes.push(.Fixed(divider)) }
         sizes.push(.Fixed(line))
     }
     let rows = shell_cells(body, true, sizes)
@@ -170,17 +195,17 @@ priv fn account_home(mut f: ShellFrame, s: Shell, body: Box) {
         caption(mut f, area(body.x + 10.0, y, body.w - 20.0, 20.0), "이 Mac에서 사용 중", navigation_size(f.style, 12.0), note, false, false)
     }
     account_divider(mut f, rows[1], true)
-    let settings = Hit { rect: rows[2], op: .Sidebar, a: .Settings, b: .ToggleTool }
-    account_row(mut f, settings, "설정…", "gearshape", binding_label(effective_keys(s), .Sidebar, .Settings), s.settings_hint_width, true)
-    let theme = Hit { rect: rows[3], op: .Account, a: .AccountAppearance }
-    account_row(mut f, theme, "화면 모드", "circle.lefthalf.filled", account_mode_hint(s), s.mode_hint_width, true)
-    if signed_in {
-        let orgs = Hit { rect: rows[4], op: .Sidebar, a: .Organizations, b: .ToggleTool }
-        account_row(mut f, orgs, "조직 관리", "building.2", "", 0.0, true)
-        account_divider(mut f, rows[5], true)
-        let logout = Hit { rect: rows[6], op: .Account, a: .ConfirmLogout }
-        account_row(mut f, logout, "로그아웃…", "rectangle.portrait.and.arrow.right", "", 0.0, true)
+    let i = 2u64
+    for action in actions {
+        if action.divider {
+            account_divider(mut f, rows[i], true)
+            i += 1
+        }
+        let hit = panel_hit(rows[i], action.command)
+        account_row(mut f, hit, action.label, action.icon, action.hint, action.width, true)
+        i += 1
     }
+    assert i == rows.len()
 }
 
 priv fn draw_account(mut f: ShellFrame, s: Shell) {
@@ -189,12 +214,12 @@ priv fn draw_account(mut f: ShellFrame, s: Shell) {
     f.hits.clear()
     f.group = 5
     let r = account_bounds(s)
-    let menu = f.style == .Figma && (s.account_menu == 1 || s.account_menu == 2)
+    let menu = f.style == .Figma && (s.account_menu == .Home || s.account_menu == .Appearance)
     popover_surface(mut f, r, 13.0, if menu { UI3_MENU_SURFACE } else { POPOVER })
     let body = inset_box(r, if menu { 8.0 } else { 6.0 })
-    if s.account_menu == 2 { account_appearance(mut f, s, body) }
-    else if s.account_menu == 3 { account_profile(mut f, s, body) }
-    else if s.account_menu == 4 { account_logout(mut f, s, body) }
+    if s.account_menu == .Appearance { account_appearance(mut f, s, body) }
+    else if s.account_menu == .Profile { account_profile(mut f, s, body) }
+    else if s.account_menu == .Logout { account_logout(mut f, s, body) }
     else { account_home(mut f, s, body) }
     if !s.account_error.is_empty() {
         let error = area(body.x + 10.0, body.y + body.h - 20.0, body.w - 20.0, 20.0)

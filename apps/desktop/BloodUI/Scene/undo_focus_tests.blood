@@ -124,7 +124,7 @@ test "control, settings, overlay and menu focus end the group" {
             if focus == 2 { app.shell.sidebar = 11 }
             if focus == 3 { app.shell.field = .CreateWorkspace }
             if focus == 4 { app.shell.menu.mode = .Select }
-            if focus == 5 { app.shell.account_menu = 1 }
+            if focus == 5 { app.shell.account_menu = .Home }
             assert focus > 1 || app.shell.controls.active
             assert current_tab(app.shell) == tab && app.active == 1 && app.docs[1].input.group != 0
             close_on_shell_focus(mut app)
@@ -134,7 +134,7 @@ test "control, settings, overlay and menu focus end the group" {
             app.shell.sidebar = sidebar
             app.shell.field = field
             app.shell.menu.mode = .Idle
-            app.shell.account_menu = 0
+            app.shell.account_menu = .Closed
             focus_key(mut app, 1100, "b")
             assert body(app) == "ab" && step(mut app, 1200, false) && body(app) == "a"
             assert step(mut app, 1210, false) && body(app) == ""

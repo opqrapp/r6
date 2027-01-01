@@ -1,0 +1,74 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum LoginMenu { Closed, Servers, Confirm }
+
+@derive(Copy, Eq)
+priv enum LoginMsg { Submit, Cancel, Open, Choose, Confirm, Dismiss }
+
+@derive(Copy, Eq)
+priv enum LoginEffect { Ignore, ResetFocus(bool), Start, Cancel, Restart(CommandArg) }
+
+priv fn login_command(msg: LoginMsg) -> PanelCommand {
+    let op: CommandOp = match msg {
+        .Submit => .Submit
+        .Cancel => .Cancel
+        .Open => .LoginMenu
+        .Choose => .LoginServer
+        .Confirm => .SwitchServer
+        .Dismiss => .Dismiss
+    }
+    PanelCommand { op }
+}
+
+priv fn login_update(mut menu: LoginMenu, prompt: Option<LoginPrompt>, ready: bool, msg: LoginMsg) -> LoginEffect {
+    if msg == .Submit && ready && menu == .Closed { return .Start }
+    let .Some(p) = prompt else { return .Ignore }
+    if p.busy {
+        if msg == .Cancel && p.cancellable { return .Cancel }
+        return .Ignore
+    }
+    if p.server != CHANNEL_BETA && p.server != CHANNEL_PROD { return .Ignore }
+    if msg == .Open && menu == .Closed { menu = .Servers }
+    else if msg == .Choose && menu == .Servers { menu = .Confirm }
+    else if msg == .Confirm && menu == .Confirm {
+        menu = .Closed
+        return .Restart(if p.server == CHANNEL_BETA { .Production } else { .Beta })
+    } else if (msg == .Dismiss || msg == .Cancel) && menu != .Closed {
+        menu = .Closed
+    } else { return .ResetFocus(false) }
+    .ResetFocus(true)
+}
+
+priv fn reduce_login(mut app: Editor, move msg: LoginMsg) -> LoginEffect {
+    let ready = !app.waiting && !automatic_entry(app)
+    login_update(mut app.login_menu, app.login, ready, msg)
+}
+
+priv fn run_login_effect(mut app: Editor, effect: LoginEffect) -> deskui.PanelStep<LoginMsg> needs { Store } {
+    if effect != .Ignore { app.login_focus = FocusScope {} }
+    match effect {
+        .Ignore => .Finish(false)
+        .ResetFocus(handled) => .Finish(handled)
+        .Start => .Finish(start_store(mut app, true))
+        .Cancel => {
+            let (ok, _) = request(.CancelLogin, 0, .None, "")
+            .Finish(ok)
+        }
+        .Restart(channel) => .Finish(request_server_restart(mut app, channel))
+    }
+}
+
+priv fn login_action(mut app: Editor, op: CommandOp) -> bool needs { Store } {
+    let msg: LoginMsg = match op {
+        .Submit => .Submit
+        .Cancel => .Cancel
+        .LoginMenu => .Open
+        .LoginServer => .Choose
+        .SwitchServer => .Confirm
+        .Dismiss => .Dismiss
+        _ => return false
+    }
+    deskui.dispatch_panel(mut app, msg, reduce_login,
+        |mut host, move effect| run_login_effect(mut host, effect))
+}

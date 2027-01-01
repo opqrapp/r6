@@ -16,7 +16,7 @@ test "account profile drafts survive blur but never cancel or an account change"
     assert !shell_frame(s, 1120.0, 744.0).parts[1].enabled
     s.query = "  한글  "
     close_account(mut s, true)
-    assert s.field == .Idle && s.account_menu == 0
+    assert s.field == .Idle && s.account_menu == .Closed
     assert account_page(mut s, .AccountMenu) && account_page(mut s, .EditProfile)
     assert s.query == "한글" && account_page(mut s, .AccountBack)
     assert s.account_draft.is_empty() && s.catalog.badge.name == "파도"
@@ -39,7 +39,7 @@ test "sign out is a separate confirmation and the back and cancel rows have inde
     let f = shell_frame(s, 1120.0, 744.0)
     assert f.parts.len() == 3 && f.parts[1].label == "취소" && f.parts[2].a == .Logout
     assert focus_index(f.parts, stop_for(f.parts[1])) == .Some(1)
-    assert account_page(mut s, .AccountBack) && s.account_menu == 1 && current_account(s)
+    assert account_page(mut s, .AccountBack) && s.account_menu == .Home && current_account(s)
     assert account_page(mut s, .AccountAppearance)
     s.theme.writing = true
     let themes = shell_frame(s, 1120.0, 744.0)
@@ -98,10 +98,10 @@ test "server change requires a separate confirmation after choosing a different 
     app.login = .Some(LoginPrompt { subtitle: "운영 서버", server: 2 })
     let ready = entry_frame(app)
     assert ready.parts.len() == 2 && ready.parts[0].op == .LoginMenu
-    app.login_menu = 1
+    app.login_menu = .Servers
     let options = entry_frame(app)
     assert options.parts.len() == 2 && options.parts[0].selected && options.parts[1].op == .LoginServer
-    app.login_menu = 2
+    app.login_menu = .Confirm
     let confirm = entry_frame(app)
     assert confirm.parts.len() == 2 && confirm.parts[0].op == .Dismiss && confirm.parts[1].op == .SwitchServer
 }
@@ -122,4 +122,17 @@ test "login progress stops on cancellation, reduced motion and transition to wor
     assert !progress_tick(mut app, 900)
     app.login = .None
     assert !progress_tick(mut app, 900)
+}
+
+test "login effects require an explicit server choice and consume its confirmation once" {
+    let menu = LoginMenu.Closed
+    let prompt: Option<LoginPrompt> = .Some(LoginPrompt { subtitle: "운영 서버", server: CHANNEL_PROD })
+    assert login_update(mut menu, prompt, true, .Confirm) == .ResetFocus(false)
+    assert login_update(mut menu, prompt, true, .Open) == .ResetFocus(true)
+    assert login_update(mut menu, prompt, true, .Submit) == .ResetFocus(false)
+    assert login_update(mut menu, prompt, true, .Choose) == .ResetFocus(true)
+    assert login_update(mut menu, prompt, true, .Confirm) == .Restart(.Beta)
+    assert menu == .Closed
+    assert login_update(mut menu, prompt, true, .Confirm) == .ResetFocus(false)
+    assert login_update(mut menu, .None, true, .Submit) == .Start
 }
