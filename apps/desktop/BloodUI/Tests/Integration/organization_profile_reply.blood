@@ -172,7 +172,7 @@ priv fn check_role_retry(mut b: Backend, doc: u64, personal: AccountOrganization
             // then the list failed. Never issue the earlier admin's action.
             partial.profile = .Some(b.profile.clone())
             partial.library = .Some(LibraryReply { profile: .Some(profile.clone()) })
-            let key = organization_key(mut partial, OrganizationAction { kind: "invite", group: .Some(team.clone()) })
+            let key = organization_key(mut partial, OrganizationAction { kind: .Invite, group: .Some(team.clone()) })
             partial.rows.push(PanelRow { title: "멤버 초대", op: .InviteEmail, a: value_arg(key) })
         }
         let rows = organization_accept(mut b, space, move partial)?

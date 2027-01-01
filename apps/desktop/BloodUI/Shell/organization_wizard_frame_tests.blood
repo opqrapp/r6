@@ -1,0 +1,113 @@
+namespace outline
+
+priv fn wizard_has_button(f: ShellFrame, action: WizardAction, b: CommandArg = .None) -> bool {
+    for hit in f.hits {
+        if hit.op == .Wizard && hit.a == .Wizard(action) && hit.b == b { return true }
+    }
+    false
+}
+
+priv fn check_wizard_frame(s: Shell, height: f64) -> ShellFrame {
+    let f = shell_frame(s, 790.0, height)
+    let .Some(r) = f.side else { assert false; return f }
+    assert r.w == 420.0 && r.x == 185.0 && r.y >= 8.0 && r.y + r.h <= height - 8.0
+    assert f.panel_limits[0] == wizard_limit(s.orgTree.wizard, height)
+    for hit in f.hits {
+        let box = hit.rect
+        assert hit.op == .Wizard || hit.op == .Dismiss
+        assert box.x >= r.x && box.x + box.w <= r.x + r.w
+        assert box.y >= r.y && box.y + box.h <= r.y + r.h
+        let .Some(picked) = shell_hit(f, box.x + box.w * 0.5, box.y + box.h * 0.5) else { assert false; return f }
+        assert hit.op == picked.op && hit.a == picked.a && hit.b == picked.b
+        if f.field is .Some(input) {
+            assert input.y + input.h <= box.y || box.y + box.h <= input.y ||
+                   input.x + input.w <= box.x || box.x + box.w <= input.x
+        }
+    }
+    f
+}
+
+test "wizard modal isolates underlying controls and uncommitted addresses block creation" {
+    let s = shell_fixture()
+    s.orgTree.wizard = OrganizationWizard { step: .Name, error: "이름 중복" }
+    s.field = .NewOrganization
+    s.query = "여백"
+    let name = check_wizard_frame(s, 300.0)
+    assert name.field.is_some() && frame_draws(name, "이름 중복") && wizard_has_button(name, .Next)
+    assert !wizard_has_button(name, .Create)
+    s.orgTree.wizard = OrganizationWizard { step: .Members, name: "여백" }
+    s.field = .InviteEmail
+    s.query = "draft@example.com"
+    let draft = check_wizard_frame(s, 720.0)
+    assert draft.field.is_some() && wizard_has_button(draft, .Message) && !wizard_has_button(draft, .Email)
+    assert wizard_has_button(draft, .Add) && !wizard_has_button(draft, .Create)
+    s.orgTree.wizard.email = s.query.clone()
+    s.query = ""
+    s.field = .InviteMessage
+    let message = check_wizard_frame(s, 300.0)
+    assert wizard_has_button(message, .Email) && !wizard_has_button(message, .Message)
+    assert !wizard_has_button(message, .Create)
+    let tall = check_wizard_frame(s, 720.0)
+    let .Some(field) = tall.field else { assert false; return }
+    assert field.h == 52.0
+    s.orgTree.wizard.email = ""
+    assert wizard_has_button(check_wizard_frame(s, 720.0), .Create)
+}
+
+test "wizard scroll reaches the last full row at every layout breakpoint" {
+    let s = shell_fixture()
+    s.orgTree.wizard = OrganizationWizard { step: .Members, name: "여백" }
+    for i in 0..12 { s.orgTree.wizard.recipients.push(WizardRecipient { email: "mail$i@example.com" }) }
+    for height in [300.0f64, 373.0, 374.0, 494.0, 495.0, 720.0] {
+        s.field = .InviteEmail
+        s.orgTree.wizard.step = .Members
+        s.orgTree.wizard.offset = 0
+        let start = check_wizard_frame(s, height)
+        assert wizard_has_button(start, .Down) && !wizard_has_button(start, .Up)
+        assert wizard_has_button(start, .Remove, .Value(1)) && !wizard_has_button(start, .Remove, .Value(12))
+        s.orgTree.wizard.offset = u64.MAX
+        let end = check_wizard_frame(s, height)
+        assert !wizard_has_button(end, .Down) && wizard_has_button(end, .Up)
+        assert wizard_has_button(end, .Remove, .Value(12))
+        s.field = .Idle
+        s.orgTree.wizard.step = .Result
+        let result = check_wizard_frame(s, height)
+        assert wizard_has_button(result, .Retry, .Value(12)) && wizard_has_button(result, .Done)
+    }
+}
+
+test "wizard distinguishes delivery from registration and gates pending work" {
+    let s = shell_fixture()
+    s.orgTree.wizard = OrganizationWizard { step: .Result, name: "여백", recipients: [
+        WizardRecipient { email: "first@example.com", state: .Failed },
+        WizardRecipient { email: "second@example.com", state: .Missing },
+        WizardRecipient { email: "third@example.com", state: .Unknown },
+        WizardRecipient { email: "fourth@example.com", state: .Waiting }
+    ] }
+    let result = check_wizard_frame(s, 720.0)
+    assert frame_draws(result, "초대 등록 · 메일 실패") && frame_draws(result, "초대 미등록")
+    assert frame_draws(result, "결과 조회") && frame_draws(result, "메일 재전송…")
+    s.orgTree.wizard.confirm = 2
+    s.field = .InviteEmail
+    s.query = "edit@example.com"
+    let edit = check_wizard_frame(s, 300.0)
+    assert edit.field.is_some() && wizard_has_button(edit, .Review) && wizard_has_button(edit, .CancelRetry)
+    assert !wizard_has_button(edit, .Confirm)
+    assert !wizard_has_button(edit, .Done)
+    s.field = .Idle
+    s.orgTree.wizard.confirm = 0
+    s.orgTree.wizard.busy = true
+    s.orgTree.wizard.batch = true
+    let busy = check_wizard_frame(s, 720.0)
+    assert wizard_has_button(busy, .Stop) && !wizard_has_button(busy, .Done) && !frame_hits(busy, .Dismiss)
+    s.orgTree.wizard.stopping = true
+    assert !wizard_has_button(check_wizard_frame(s, 720.0), .Stop)
+    s.orgTree.wizard.busy = false
+    s.orgTree.wizard.lost = true
+    assert !wizard_has_button(check_wizard_frame(s, 720.0), .Retry, .Value(1))
+    s.orgTree.wizard.lost = false
+    s.orgTree.wizard.step = .Uncertain
+    let unknown = check_wizard_frame(s, 720.0)
+    assert wizard_has_button(unknown, .CopyUnsent)
+    assert frame_draws(unknown, "조직 목록에서 확인") && !wizard_has_button(unknown, .Retry, .Value(4))
+}

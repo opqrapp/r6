@@ -33,8 +33,8 @@ priv fn space_share_checks()
     let _ = backend_open_document(mut b, doc, false)?
     check_workspace_popover(mut b, f, remote.id)?
     assert account_workspace(peer, remote.id)?.role == .Some("viewer")
-    let linked = organization_spaces(api, team)?
-    assert linked.rows.len() == 3 && linked.rows[1].title == remote.name && linked.rows[1].detail == "멤버 보기"
+    let linked = organization_space_rows(api, team)?
+    assert !linked.managed && linked.rows.len() == 1 && linked.rows[0].title == remote.name && linked.rows[0].detail == "멤버 보기"
     let initial = fixture_panel(mut b, .Sharing, .Idle, .None, "")?
     let peer_email = account_me(peer)?.email
     let document = fixture_panel(mut b, .Sharing, .ShareWrite, fixture_command(initial, .ShareWrite)?.a, peer_email)?
