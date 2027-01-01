@@ -1,0 +1,32 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum FontEffect { Finish(bool), SelectFamily, Persist }
+
+priv fn font_update(mut s: Shell, cmd: PanelCommand, text: str) -> Option<FontEffect> {
+    if cmd.op == .ChooseFont {
+        if cmd.a != .FontSettings || s.file { return .Some(.SelectFamily) }
+        blur_field(mut s)
+        if !overlay_mode(s) { s.previous = s.sidebar }
+        s.from_settings_row = cmd.b == .Settings
+        s.sidebar = 22
+        return .Some(.Finish(true))
+    }
+    if cmd.op == .ApplyFont {
+        let size = s.font
+        if !font_setting(mut s, size, text) { return .Some(.Finish(false)) }
+        return .Some(.Persist)
+    }
+    if cmd.op == .FontSize && s.file {
+        return .Some(.Finish(font_setting(mut s, arg_value(cmd.a).to_f64(), text)))
+    }
+    .None
+}
+
+priv fn run_font_effect(mut app: Editor, effect: FontEffect) -> bool needs { Store } {
+    match effect {
+        .Finish(ok) => ok
+        .SelectFamily => set_effect(mut app, .Fonts, app.shell.family.clone())
+        .Persist => { preferences(mut app, true); true }
+    }
+}

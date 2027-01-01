@@ -58,3 +58,17 @@ test "a kept draft finds its single scoped owner after another window replaced i
     assert open_workspace_form(mut local, move left, 0)
     assert local.target == 0 && local.query == "기록"
 }
+
+test "workspace confirmation consumes only the reviewed owner, name and audience" {
+    let app = renewal_form_app()
+    app.shell.workspace_form.grants = [RegistrationGrant { email: .Some("member@example.com") }]
+    assert workspace_submit_view(app.shell).title == "확인…"
+    assert workspace_update(mut app.shell, "세미나", .Confirm) == .Ignore
+    assert workspace_update(mut app.shell, "세미나", .Submit) == .Review
+    assert workspace_update(mut app.shell, "다른 이름", .Confirm) == .Ignore
+    app.shell.workspace_form.grants[0].role = "editor"
+    assert workspace_update(mut app.shell, "세미나", .Confirm) == .Ignore
+    assert workspace_update(mut app.shell, "세미나", .Submit) == .Review
+    assert workspace_update(mut app.shell, "세미나", .Confirm) == .Create
+    assert workspace_update(mut app.shell, "세미나", .Confirm) == .Ignore
+}

@@ -120,7 +120,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
     if op == .NewWorkspace { return begin_workspace(mut app, 0) }
     if op == .WorkspaceConfirm {
         if a != .None || b != .None || app.shell.field != .CreateWorkspace || app.shell.workspace_form.email { return false }
-        return submit_workspace(mut app, app.shell.query.trim(), true)
+        return submit_workspace(mut app, app.shell.query.trim(), .Confirm)
     }
     if workspace_grant_command(op) { return edit_workspace_grants(mut app, op, a, b) }
     if op == .WorkspaceOwner { return choose_workspace_owner(mut app, arg_value(a)) }
@@ -213,20 +213,8 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         return attachment_action(mut app, .ImageDescription, .None)
     }
     if is_attachment_op(op) { return attachment_action(mut app, op, a) }
-    if op == .ChooseFont && a == .FontSettings && !app.shell.file {
-        blur_field(mut app.shell)
-        if !overlay_mode(app.shell) { app.shell.previous = app.shell.sidebar }
-        app.shell.from_settings_row = b == .Settings
-        app.shell.sidebar = 22
-        return true
-    }
-    if op == .ChooseFont { return set_effect(mut app, .Fonts, app.shell.family.clone()) }
-    if op == .ApplyFont || (op == .FontSize && app.shell.file) {
-        let size = if op == .FontSize { arg_value(a).to_f64() } else { app.shell.font }
-        if !font_setting(mut app.shell, size, text) { return false }
-        if op == .ApplyFont { preferences(mut app, true) }
-        return true
-    }
+    let command = PanelCommand { op, a, b }
+    if font_update(mut app.shell, command, text) is .Some(effect) { return run_font_effect(mut app, effect) }
     if op == .Languages { return show_languages(mut app, current_row(app)) }
     if op == .ChooseLanguage { return choose_language(mut app, arg_value(a), arg_value(b), text) }
     if is_window_op(op) {
@@ -291,21 +279,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
     }
     if op == .MoveEntry { return move_explorer_item(mut app, arg_value(a), arg_value(b)) }
     if op == .MoveBranch || op == .CopyBranch { return choose_branch_destination(mut app, op, arg_value(a), arg_value(b)) }
-    if op == .ToggleFavorite {
-        let target = if a != .None { arg_value(a) } else { app.shell.catalog.selected }
-        return target != 0 && branch_pins(mut app, .ToggleFavorite, target)
-    }
-    if is_pin_open(op) { return open_pin(mut app, op, a, b) }
-    if op == .PinUp || op == .PinDown {
-        let .Some(index) = pin_index(app.shell.pins, arg_value(a)) else { return false }
-        if (op == .PinUp && index == 0) || (op == .PinDown && index + 1 == app.shell.pins.len()) { return false }
-        let at = if op == .PinUp { index - 1 } else { index + 1 }
-        let target = app.shell.pins[at].b
-        return update_pins(mut app, .MovePin, arg_value(target), arg_value(a))
-    }
-    if op == .MovePin { return update_pins(mut app, .MovePin, arg_value(b), arg_value(a)) }
-    if op == .ToggleBranchPin { return branch_pins(mut app, .ToggleBranchPin, 0) }
-    if op == .RemovePin { return branch_pins(mut app, .RemovePin, arg_value(a)) }
+    if pin_effect(app.shell, command) is .Some(effect) { return run_pin_effect(mut app, effect) }
     if op == .OpenToken { return open_token(mut app, arg_value(a)) }
     if op == .AttachFile {
         if !can_attach(app) { return false }

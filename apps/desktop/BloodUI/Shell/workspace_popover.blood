@@ -33,6 +33,15 @@ priv fn workspace_bounds(s: Shell, width: f64, height: f64, trigger: Option<Box>
     area(x, y, w, h)
 }
 
+priv fn workspace_submit_view(s: Shell) -> ActionButton {
+    let enabled = s.target != 0 && !s.query.trim().is_empty() && !s.workspace_form.pending
+    let title = if enabled && !s.workspace_form.grants.is_empty() { "확인…" } else { "만들기" }
+    ActionButton {
+        command: .{ op: .Submit }, title, enabled, selected: enabled,
+        kind: if enabled { .Primary } else { .Secondary }
+    }
+}
+
 priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
     let figma = f.style == .Figma
     let inset = if figma { 16.0 } else { 18.0 }
@@ -79,13 +88,7 @@ priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
         return
     }
     tool(mut f, area(save.x - 70.0, y, 62.0, h), "취소", .Dismiss, .None, false)
-    if s.target != 0 && !s.query.trim().is_empty() {
-        let label = if s.workspace_form.grants.is_empty() { "만들기" } else { "확인…" }
-        tool(mut f, save, label, .Submit, .None, true)
-    } else {
-        paint_button(mut f, save, "만들기", .Secondary, false, false)
-        part(mut f, Hit { rect: save, op: .Submit }, "만들기", BUTTON, false, false)
-    }
+    draw_action_button(mut f, save, workspace_submit_view(s))
 }
 
 priv fn workspace_email_field(mut f: ShellFrame, s: Shell, r: Box, x: f64, w: f64) {

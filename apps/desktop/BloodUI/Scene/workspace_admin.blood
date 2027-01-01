@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn workspace_admin(mut app: Editor, op: CommandOp, id: u64) -> bool needs { Store } {
-    if app.shell.sidebar != 10 || app.panel_pending { return false }
+    if app.shell.sidebar != panel_code(.Workspace) || app.panel_pending { return false }
     if op == .CreateWorkspace { return begin_workspace(mut app, id) }
     if op == .RefreshWorkspaces { return panel_action(mut app, op, 0, "") }
     for row in app.shell.rows {
@@ -105,29 +105,47 @@ priv fn choose_workspace_owner(mut app: Editor, selection: u64) -> bool {
     present_sidebar_menu(mut app, choices, .WorkspaceOwner)
 }
 
-priv fn submit_workspace(mut app: Editor, name: str, confirmed: bool = false) -> bool needs { Store } {
-    if app.panel_pending || app.switching { return false }
-    if app.shell.workspace_form.document != app.shell.catalog.selected ||
-       app.shell.workspace_form.space != app.shell.catalog.activeSpace {
-        app.shell.name_error = "작업 위치가 바뀌었습니다. 다시 열어 주세요."
-        return false
+@derive(Copy, Eq)
+priv enum WorkspaceMsg { Submit, Confirm }
+
+@derive(Copy, Eq)
+priv enum WorkspaceEffect { Ignore, Email, Review, Create }
+
+priv fn workspace_update(mut s: Shell, name: str, msg: WorkspaceMsg) -> WorkspaceEffect {
+    if s.workspace_form.document != s.catalog.selected ||
+       s.workspace_form.space != s.catalog.activeSpace {
+        s.name_error = "작업 위치가 바뀌었습니다. 다시 열어 주세요."
+        return .Ignore
     }
-    if app.shell.workspace_form.email { return finish_workspace_email(mut app, name, true) }
-    if name.is_empty() { app.shell.name_error = "이름을 입력하세요."; return false }
-    if app.shell.target == 0 { app.shell.name_error = "관리할 곳을 선택하세요."; return false }
-    let problem = workspace_owner_problem(app.shell)
-    if !problem.is_empty() { app.shell.name_error = problem; return false }
-    app.shell.name_error = ""
-    if !app.shell.workspace_form.grants.is_empty() {
-        let snapshot = WorkspaceReview { name: name.clone(), owner: app.shell.target, grants: app.shell.workspace_form.grants.clone() }
-        if !confirmed {
-            app.shell.workspace_form.review = .Some(snapshot)
+    if s.workspace_form.email { return .Email }
+    if name.is_empty() { s.name_error = "이름을 입력하세요."; return .Ignore }
+    if s.target == 0 { s.name_error = "관리할 곳을 선택하세요."; return .Ignore }
+    let problem = workspace_owner_problem(s)
+    if !problem.is_empty() { s.name_error = problem; return .Ignore }
+    s.name_error = ""
+    if !s.workspace_form.grants.is_empty() {
+        let snapshot = WorkspaceReview { name: name.clone(), owner: s.target, grants: s.workspace_form.grants.clone() }
+        if msg == .Submit {
+            s.workspace_form.review = .Some(snapshot)
+            return .Review
+        }
+        if s.workspace_form.review != .Some(snapshot) { return .Ignore }
+        s.workspace_form.review = .None
+    } else if msg == .Confirm { return .Ignore }
+    .Create
+}
+
+priv fn submit_workspace(mut app: Editor, name: str, msg: WorkspaceMsg = .Submit) -> bool needs { Store } {
+    if app.panel_pending || app.switching { return false }
+    match workspace_update(mut app.shell, name, msg) {
+        .Ignore => return false
+        .Email => return finish_workspace_email(mut app, name, true)
+        .Review => {
             let rows = workspace_grant_review(app.shell.workspace_form, name)
             return present_sidebar_menu(mut app, rows, .Submit)
         }
-        if app.shell.workspace_form.review != .Some(snapshot) { return false }
-        app.shell.workspace_form.review = .None
-    } else if confirmed { return false }
+        .Create => {}
+    }
     let target = renew_workspace_target(mut app)
     if target == 0 {
         if app.shell.name_error.is_empty() { app.shell.name_error = "조직 또는 권한이 바뀌었습니다. 다시 열어 주세요." }

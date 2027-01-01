@@ -1,0 +1,48 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv enum PinEffect {
+    Ignore
+    ToggleDocument(u64)
+    ToggleBranch
+    Open { op: CommandOp, owner: CommandArg, key: CommandArg }
+    Move { key: u64, destination: u64 }
+    Remove(u64)
+}
+
+// Resolve the destination by stable key using the current list, not the
+// position seen when the menu opened. Drag and keyboard use the same effect.
+priv fn pin_effect(s: Shell, command: PanelCommand) -> Option<PinEffect> {
+    let op = command.op
+    if is_pin_open(op) { return .Some(.Open { op, owner: command.a, key: command.b }) }
+    match op {
+        .ToggleFavorite => {
+            let id = if command.a == .None { s.catalog.selected } else { arg_value(command.a) }
+            if id == 0 { .Some(.Ignore) } else { .Some(.ToggleDocument(id)) }
+        }
+        .ToggleBranchPin => .Some(.ToggleBranch)
+        .RemovePin => .Some(.Remove(arg_value(command.a)))
+        .MovePin => .Some(.Move { key: arg_value(command.a), destination: arg_value(command.b) })
+        .PinUp | .PinDown => {
+            let key = arg_value(command.a)
+            let .Some(index) = pin_index(s.pins, key) else { return .Some(.Ignore) }
+            if (op == .PinUp && index == 0) || (op == .PinDown && index + 1 == s.pins.len()) {
+                return .Some(.Ignore)
+            }
+            let at = if op == .PinUp { index - 1 } else { index + 1 }
+            .Some(.Move { key, destination: arg_value(s.pins[at].b) })
+        }
+        _ => .None
+    }
+}
+
+priv fn run_pin_effect(mut app: Editor, effect: PinEffect) -> bool needs { Store } {
+    match effect {
+        .Ignore => false
+        .ToggleDocument(id) => branch_pins(mut app, .ToggleFavorite, id)
+        .ToggleBranch => branch_pins(mut app, .ToggleBranchPin, 0)
+        .Open { op, owner, key } => open_pin(mut app, op, owner, key)
+        .Move { key, destination } => update_pins(mut app, .MovePin, destination, key)
+        .Remove(key) => branch_pins(mut app, .RemovePin, key)
+    }
+}
