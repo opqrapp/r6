@@ -23,6 +23,8 @@ F6로 조작을 시작한다. Tab과 ⇧Tab은 그룹 사이를 이동한다. �
 
 ## 패널을 선언할 때
 
+[데스크톱 제품 화면 작성하기](screens.md)에서 화면별 상태, 메시지, 효과와 적용 예제를 확인할 수 있다.
+
 1. 화면이 편집 상태와 메시지 타입을 소유한다. [전체 검색 헤더](../Shell/search_view_header.blood)처럼 상태와 폭에서 [PanelHeader](../../../../packages/desktop-ui/kit/Components/Panel/README.md)를 만든다. 버튼에는 메시지, 접근성 이름과 활성화 조건을 적는다.
 2. [draw_panel_header](panel_header.blood)에 헤더, 현재 텍스트와 화면의 메시지를 [PanelCommand](panel_command.blood)로 바꾸는 함수를 넘긴다. 반환값은 목록이 시작되는 y 좌표다. [단축키 검색](../Shell/shortcut_list.blood)은 입력만 필요해서 `draw_panel_input`을 쓴다.
 3. [panel_list_view](panel_list.blood)에 안내 문구와 행 유무, 대체 목록 유무, 빈 화면 문구를 넘긴다. [draw_panel_rows](panel_rows.blood)가 스크롤바와 가시 영역을 담당한다. [즐겨찾기](../Shell/pin_list.blood)는 일반 목록, [검색 결과](../Shell/find_rows.blood)는 그룹이 있는 목록의 예다.

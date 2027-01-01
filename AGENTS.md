@@ -39,6 +39,7 @@
 - 같은 데스크톱 버전을 다시 시험할 때는 베타 순번만 올린다. 정식 발행 시에는 검증한 버전에서 베타 접미사만 뺀다. 예를 들어 `desktop-v1.2.4-beta.1` → `desktop-v1.2.4-beta.2` → `desktop-v1.2.4` 순이다.
 
 ## 데스크톱 UI
+- 데스크톱 제품 UI는 [기능별 상태 소유와 선언형 View](apps/desktop/BloodUI/Components/screens.md)를 기본으로 한다. 각 기능의 View는 해당 모델을 읽어 표시할 항목과 사용자 동작에 연결할 메시지를 선언한다.
 - 앱 화면과 팝오버, 사이드 패널은 Blood에서 [Desk UI](packages/desktop-ui/README.md)의 Figma UI3 컴포넌트와 [공통 화면 도구](apps/desktop/BloodUI/Components/README.md)를 사용한다. 새 공통 위젯은 라이브러리에 추가한다.
 - 네이티브 메뉴를 포함한 모든 제품 UI 아이콘은 Hugeicons Free(Stroke Rounded)를 사용한다. [공통 아이콘 목록](packages/desktop-ui/Resources/Hugeicons.json)을 재사용하고, 새 아이콘을 추가할 때는 [생성 절차](packages/desktop-ui/Resources/UI3.md#hugeicons-free)를 따른다.
 - AppKit은 창, 시스템 메뉴, 파일 선택기, 입력기, 접근성 등 운영체제 연동에 쓴다. 제품 컨트롤을 AppKit으로 별도 구현하지 않는다. 구조 검사에서 새 AppKit 컨트롤 사용을 확인한다.
