@@ -1,0 +1,234 @@
+namespace outline
+
+test "the front window restores only visible panel geometry before the next login" {
+    let app = empty_editor()
+    app.shell.side_width = 232.0
+    let other = create_window(mut app)
+    assert other != 0
+    app.windows[0].shell.left = false
+    app.windows[0].shell.side_width = 270.0
+    app.windows[0].shell.dock.other.active = SHORTCUT_TOOL
+    app.windows[0].shell.dock.other.width = 192.0
+    app.windows[0].shell.catalog.workspace = "private"
+    capture_entry_layout(mut app, other)
+    let value = std.json.encode(app.entry)
+    assert !value.contains("private")
+    let next = empty_editor()
+    restore_entry_layout(mut next, value)
+    assert next.entry.left == 192.0 && next.entry.right == 270.0 && next.entry.explorerLeft == .Some(false)
+    assert frame_draws(entry_frame(next), "공간") && !frame_draws(entry_frame(next), "private")
+    capture_entry_layout(mut app, 0)
+    assert app.entry.left == 232.0 && app.entry.right == 0.0 && app.entry.explorerLeft == .Some(true)
+    assert toggle_columns(mut app.shell)
+    capture_entry_layout(mut app, 0)
+    assert app.entry.left == 0.0 && app.entry.right == 0.0 && app.entry.explorerLeft.is_none()
+}
+
+test "malformed or out-of-bounds geometry falls back to a neutral window" {
+    let app = empty_editor()
+    restore_entry_layout(mut app, "{")
+    for width in [-1.0f64, 1.0, 179.0, 401.0] {
+        restore_entry_layout(mut app, std.json.encode(EntryLayout { left: width, right: 200.0 }))
+        restore_entry_layout(mut app, std.json.encode(EntryLayout { left: 200.0, right: width }))
+        assert app.entry.left == 0.0 && app.entry.right == 0.0
+    }
+}
+
+test "automatic entry has no document controls or prompt and delays even reduced motion feedback" {
+    let app = empty_editor()
+    let first = entry_frame(app)
+    assert first.hits.is_empty() && first.parts.is_empty() && frame_draws(first, "닷빔")
+    assert !frame_draws(first, "공간") && !opening_entry(app)
+    app.waiting = true
+    app.entry = EntryLayout { right: 240.0, explorerLeft: .Some(false) }
+    app.shell.motion = false
+    app.shell.message = "private"
+    app.login = .Some(LoginPrompt { subtitle: "private", automatic: true, busy: true, feedback: ["private"] })
+    let frame = entry_frame(app)
+    assert opening_entry(app) && frame.hits.is_empty() && frame.parts.is_empty()
+    assert frame_draws(frame, "공간") && !frame_draws(frame, "private") && !frame_draws(frame, "여는 중…")
+    for d in frame.draws { if d.text == "공간" { assert d.rect.x >= app.width - 240.0 } }
+    assert progress_tick(mut app, 100) && !progress_tick(mut app, 200)
+    app.login = .None
+    let delayed = entry_frame(app)
+    assert frame_draws(delayed, "여는 중…") && !frame_draws(delayed, "private")
+    for d in delayed.draws { if d.text == "여는 중…" { assert d.rect.y < TITLE_BAR_HEIGHT } }
+    app.entry.left = 400.0
+    app.width = 640.0
+    let small = entry_frame(app)
+    for d in small.draws {
+        if d.color == BORDER { assert d.rect.w == 320.0 }
+        if d.text == "공간" { assert d.rect.x > 320.0 }
+    }
+    app.ready = true
+    assert !opening_entry(app) && !progress_tick(mut app, 300)
+}
+
+test "early startup failures keep a retry action even if the host never reached login" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        app.waiting = true
+        app.entry_message = "전용 서버를 시작하지 못했습니다."
+        app.shell.message = "private"
+        for _ in 0..2 {
+            expect_store(.Poll, 0, .None, "")
+            reply_store(r#"{"phase":"idle","message":"","sync":"","writable":false,"changed":false,"stale":[]}"#)
+            assert poll_store(mut app, body_event(.Poll, 0, 0, 0))
+            let frame = entry_frame(app)
+            assert !automatic_entry(app) && !app.waiting && !app.writable
+            assert frame_draws(frame, "전용 서버를 시작하지 못했습니다.") && frame.parts[0].op == .Submit
+        }
+        expect_store(.Catalog, 0, .RetryStartup, "")
+        reply_store("서버를 다시 시작하지 못했습니다.", true)
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "") && opening_entry(app)
+        expect_store(.Poll, 0, .None, "")
+        reply_store(r#"{"phase":"idle","message":"","sync":"","writable":false,"changed":false,"stale":[]}"#)
+        assert poll_store(mut app, body_event(.Poll, 0, 0, 0))
+        assert !app.waiting && app.entry_message == "서버를 다시 시작하지 못했습니다."
+        app.waiting = true
+        expect_store(.Poll, 0, .None, "")
+        reply_store("{")
+        assert poll_store(mut app, body_event(.Poll, 0, 0, 0))
+        assert !app.waiting && entry_frame(app).parts[0].focused
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "automatic entry and browser login use separate native progress modes" {
+    for automatic in [false, true] {
+        let app = empty_editor()
+        app.waiting = true
+        app.login = .Some(LoginPrompt { subtitle: "계정", automatic, busy: true })
+        app.shell.account_menu = 1
+        let h = std.hot.box_new(move app)
+        assert title_drag(h, 120.0, 20.0) && !title_drag(h, 120.0, TITLE_BAR_HEIGHT)
+        assert editor_query(h, 79) == flag(!automatic) && editor_query(h, 80) == flag(!automatic)
+        assert editor_query(h, 97) == flag(automatic)
+        assert std.hot.try_box_drop<Editor>(h)
+    }
+}
+
+test "locked startup skips old menus, ignores typing and preserves a marked draft" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["비공개"], 0)
+        app.shell.account_menu = 1
+        app.locked = true
+        app.waiting = true
+        app.writable = false
+        app.login = .Some(LoginPrompt { subtitle: "계정", automatic: true, busy: true })
+        let (draws, parts) = scene_content(app)
+        assert parts.is_empty() && !editable_area(app)
+        for d in draws { assert d.picture == 0 && (d.text.is_empty() || d.text == "닷빔") }
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert !dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "lost")
+        assert !dispatch(mut app, body_event(.NewDocument, 0, 0, 0), "")
+        assert mark_input(mut app.docs[1].input, "ㅎ", caret_at(1), caret_at(u64.MAX))
+        assert !dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅏ")
+        expect_store(.CancelLogin, 0, .None, "")
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        assert app.shell.account_menu == 1 && app.docs[1].input.mark.is_some()
+        assert app.docs[1].input.base.text == "비공개" && StoreScript.finish() == 0
+    }
+}
+
+test "login keyboard navigation uses only visible controls and refocuses the default on cancellation" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = empty_editor()
+        let prompt = LoginPrompt { subtitle: "베타 서버", server: CHANNEL_BETA }
+        app.login = .Some(prompt.clone())
+        assert entry_frame(app).parts[1].focused
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlNextGroup), "")
+        assert entry_frame(app).parts[0].focused
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "") && app.login_menu == 1
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "") && app.login_menu == 0
+        expect_store(.Catalog, 0, .RetryStartup, "")
+        assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        assert app.waiting && !automatic_entry(app) && !app.ready
+        app.login = .Some(LoginPrompt { busy: true, ..prompt.clone() })
+        assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        expect_store(.CancelLogin, 0, .None, "")
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        app.login = .Some(move prompt)
+        app.waiting = false
+        let frame = entry_frame(app)
+        assert frame.parts[1].focused && frame.parts[1].op == .Submit && frame_draws(frame, "베타 서버")
+        app.login = .None
+        app.entry_message = "열 수 없습니다"
+        let failed = entry_frame(app)
+        assert failed.parts.len() == 1 && failed.parts[0].label == "다시 시도" && failed.parts[0].focused
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "locked windows share one retry diagnostic regardless of their own publication messages" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let (app, current) = resume_fixture()
+        let receipt = "개인 › 전시 › 작가 노트"
+        let reason = "접근 권한이 없습니다."
+        app.windows[0].shell.message = receipt.clone()
+        app.shell.message = ""
+        assert unavailable_store(mut app, reason.clone())
+        for id in [current, 0, current] {
+            assert show_window(mut app, id)
+            let frame = entry_frame(app)
+            assert !automatic_entry(app) && frame_draws(frame, reason) && !frame_draws(frame, receipt)
+            assert frame.parts.len() == 1 && frame.parts[0].focused && frame.parts[0].op == .Submit
+        }
+        let catalog = std.json.encode(app.shell.catalog.clone())
+        assert resume_session(mut app, catalog) == .Some(true)
+        assert app.entry_message.is_empty() && app.ready && !app.locked
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "the native message query never returns a parked window's document title while locked" {
+    provide { GlyphMeasure } {
+        let (app, _) = resume_fixture()
+        app.windows[0].shell.message = "개인 › 전시 › 작가 노트"
+        let message = "연결 오류"
+        assert unavailable_store(mut app, message.clone()) && show_window(mut app, 0)
+        let h = std.hot.box_new(move app)
+        let bytes = Vec.filled<u8>(message.len(), 0)
+        assert editor_text(h, 4, mut bytes) == message.len()
+        assert std.hot.try_box_drop<Editor>(h)
+        let .Ok(text) = try std.text.from_utf8(bytes) else { assert false; return }
+        assert text == message
+    }
+}
+
+test "retry keeps an unsaved document locked until a successful poll and window binding" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = undo_editor(["초안"], 1)
+        app.shell.catalog = organization_catalog(8, 11, 2)
+        app.shell.catalog.badge.key = "same"
+        app.docs[1].input.version = 1
+        let poll = body_event(.Poll, 0, 0, 0)
+        for _ in 0..2 {
+            expect_store(.Poll, 0, .None, "")
+            reply_store("사본 오류", true)
+            assert poll_store(mut app, poll) && app.locked && !app.waiting
+            assert app.entry_message == "사본 오류" && !editable_area(app)
+            expect_store(.Catalog, 0, .RetryStartup, "")
+            assert dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+            assert opening_entry(app) && app.locked && !app.writable && !editable_area(app)
+            assert !dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "lost")
+            assert !dispatch(mut app, body_event(.Newline, 0, 0, 0), "")
+        }
+        expect_store(.Poll, 0, .None, "")
+        reply_store(r#"{"phase":"ready","message":"","sync":"","writable":true,"changed":false,"stale":[],"accountKey":"same"}"#)
+        expect_store(.BindWindow, 8, .Value(11), "2")
+        reply_store("1")
+        expect_store(.Catalog, 0, .None, "")
+        reply_store(r#"{"workspace":"팀","selected":2,"entries":[{"id":2,"parent":0,"name":"회의록","kind":1}],"activeSpace":11,"activeOrganization":8,"badge":{"key":"same"},"organizationChoices":[{"id":8,"title":"개인","role":"admin"}]}"#)
+        expect_store(.RetainOpen, 0, .None, "[2,11]")
+        assert poll_store(mut app, poll) && StoreScript.finish() == 0
+        assert !app.locked && !app.waiting && app.writable && editable_area(app)
+        assert pending(app.docs[1]) && app.docs[1].input.saved.selection.span == caret_at(1)
+        assert app.docs[1].input.base.text == "초안"
+    }
+}

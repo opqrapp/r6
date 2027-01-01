@@ -144,15 +144,15 @@ test "explorer creation hints identify the destination on hover and keyboard foc
 
 test "entry View tracks hover and press while locked and never targets the document underneath" {
     let app = empty_editor()
-    app.width = 424.0
-    app.height = 262.0
+    app.width = 1000.0
+    app.height = 700.0
     app.login = .Some(LoginPrompt { subtitle: "계정", local: true })
-    assert track_controls(mut app, 212.0, 128.0, false)
+    assert track_controls(mut app, 500.0, 350.0, false)
     let .Some(hover) = app.shell.pointer.target else { assert false; return }
     assert hover.op == .Submit && !app.shell.pointer.down
     app.ready = true
     app.locked = true
-    assert track_controls(mut app, 212.0, 128.0, true)
+    assert track_controls(mut app, 500.0, 350.0, true)
     let pressed = entry_frame(app)
     assert pressed.pointer.down && pressed.pointer.target.is_some()
     let active = for draw in pressed.draws {
@@ -160,7 +160,7 @@ test "entry View tracks hover and press while locked and never targets the docum
     } else { false }
     assert active
     app.login = .Some(LoginPrompt { subtitle: "로그인 중", local: true, busy: true, cancellable: false })
-    assert track_controls(mut app, 212.0, 128.0, true)
+    assert track_controls(mut app, 500.0, 350.0, true)
     assert app.shell.pointer.target.is_none() && !entry_frame(app).parts[0].enabled
     assert track_controls(mut app, -1.0, -1.0, false)
     assert !app.shell.pointer.down && app.shell.pointer.target.is_none()

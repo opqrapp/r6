@@ -10,13 +10,14 @@
 // the real dispatcher, which links Store.call and Store.result. No backend
 // exists here, so a call aborts unless the test listed it first with
 // dp_store_expect: the same op, arguments and bytes, in order. A listed call
-// succeeds with an empty reply, or with the bytes dp_store_reply gave it.
+// succeeds with an empty reply unless dp_store_reply sets a result.
 // The desktop and service-test builds link Bridge.m.
 enum { SCRIPT_CALLS = 16, SCRIPT_BYTES = 1024, SCRIPT_REPLY = 256 };
 
 typedef struct {
     uint64_t op, document, argument;
     size_t size, reply_size;
+    bool failed;
     uint8_t data[SCRIPT_BYTES];
     uint8_t reply[SCRIPT_REPLY];
 } ScriptedCall;
@@ -36,11 +37,12 @@ bool dp_store_expect(uint64_t op, uint64_t document, uint64_t argument, const ui
 }
 
 // The call listed last replies with these bytes instead of nothing.
-bool dp_store_reply(const uint8_t *data, size_t size) {
+bool dp_store_reply(const uint8_t *data, size_t size, bool failed) {
     if (script_count <= script_next || size > SCRIPT_REPLY || (size > 0 && !data)) return false;
     ScriptedCall *call = &script[script_count - 1];
     if (size > 0) memcpy(call->reply, data, size);
     call->reply_size = size;
+    call->failed = failed;
     return true;
 }
 
@@ -64,7 +66,7 @@ uint64_t dp_service(uint64_t op, uint64_t document, uint64_t argument, const uin
             (size == 0 || memcmp(call->data, data, size) == 0)) {
             script_next++;
             script_replied = true;
-            return 1;
+            return call->failed ? 0 : 1;
         }
         fprintf(stderr, "예상한 저장소 호출 %zu번: op=%" PRIu64 ", document=%" PRIu64 ", argument=%" PRIu64
                 ", \"%.*s\"\n", script_next, call->op, call->document, call->argument, (int)call->size, call->data);

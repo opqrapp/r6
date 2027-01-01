@@ -4,6 +4,9 @@ priv fn worktree_wait_login(mut b: Backend)
         needs { WorktreeFixture, Workers, SQLite, Disk, Defaults, RankEntropy, AuthHost } fails { Issue } {
     let _ = account_panel(mut b, .Catalog, 0, 0, "")?
     for _ in 0..1000 {
+        if b.auth.pending != 0 {
+            assert b.auth.prompt is .Some(prompt) && prompt.busy && prompt.automatic
+        }
         poll_backend(mut b)?
         if b.phase == "ready" { return }
         if b.phase == "failed" || b.phase == "locked" { fail Issue { message: b.message.clone() } }

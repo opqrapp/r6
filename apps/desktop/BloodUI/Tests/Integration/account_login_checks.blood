@@ -79,11 +79,11 @@ test "account login distinguishes browser cancellation, local errors and noncanc
     b.auth.pending = 1
     b.auth.stage = "login"
     show_account_prompt(mut b, "브라우저 대기")
-    assert b.auth.prompt is .Some(waiting) && waiting.cancellable && waiting.busy
+    assert b.auth.prompt is .Some(waiting) && waiting.cancellable && waiting.busy && !waiting.automatic
     b.api.local = true
     b.auth.pending = 0
     show_account_prompt(mut b, "로컬 오류")
-    assert b.auth.prompt is .Some(local) && local.local && !local.busy && b.message == "로컬 오류"
+    assert b.auth.prompt is .Some(local) && local.local && !local.busy && !local.automatic && b.message == "로컬 오류"
     b.auth.pending = 2
     b.auth.stage = "logout"
     show_account_prompt(mut b, "로그아웃 중")

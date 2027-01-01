@@ -32,7 +32,7 @@ test "a kept layout of an organization the account lost is dropped unless it hol
 priv extern service StoreScript {
     fn expect(op: u64, id: u64, parent: u64, data: [u8]) -> bool = "dp_store_expect";
     fn finish() -> u64 = "dp_store_finish";
-    fn reply(data: [u8]) -> bool = "dp_store_reply";
+    fn reply(data: [u8], failed: bool) -> bool = "dp_store_reply";
 }
 
 priv fn expect_store(op: StoreOp, id: u64, arg: StoreArg, data: str) needs { StoreScript } {
@@ -41,8 +41,8 @@ priv fn expect_store(op: StoreOp, id: u64, arg: StoreArg, data: str) needs { Sto
 }
 
 // The call listed last answers with data, at most 256 bytes, instead of nothing.
-priv fn reply_store(data: str) needs { StoreScript } {
-    assert StoreScript.reply(std.bytes.of_str(data))
+priv fn reply_store(data: str, failed: bool = false) needs { StoreScript } {
+    assert StoreScript.reply(std.bytes.of_str(data), failed)
 }
 
 // Each window drops its search preview (641) and the ticket of its search (52).
