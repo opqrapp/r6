@@ -55,6 +55,9 @@ priv fn visible_neighbor(page: Page, rows: Vec<Row>, first: u64, stop: u64) -> O
 priv fn filtered_selection(next: Snapshot, page: Page, old: Page, current: Selection) -> Selection {
     if page.filtered_empty { return Selection { span: caret_at(0) } }
     if mapped(page, old, next.tree, current.span, 1) is .Some(span) {
+        // Ordinary formatting and filter toggles that hide nothing keep the
+        // original span mapping. A pending click still needs its active end.
+        if page.lines.len() == old.lines.len() && next.waiting_rows.is_empty() { return Selection { span } }
         let anchor = current.anchor
         if anchor != u64.MAX {
             anchor = if anchor == current.span.start { span.start } else { span.start + span.len }
@@ -99,7 +102,13 @@ priv fn refresh_filter(mut s: Input, hide: bool) -> bool {
     }
     s.saved.hide_completed = hide
     let page = project_waiting(s.saved.tree, s.saved.folded, s.saved.focus, hide, s.saved.waiting_rows)
-    s.saved.selection = filtered_selection(s.saved, page, s.base, current)
+    if hide {
+        s.saved.selection = filtered_selection(s.saved, page, s.base, current)
+    } else {
+        // Revealing completed rows keeps every previously visible row.
+        let span = mapped(page, s.base, s.saved.tree, current.span, 1) ?? caret_at(0)
+        s.saved.selection = Selection { span }
+    }
     s.branches = BranchSelection {}
     s.expansion.clear()
     s.base = move page

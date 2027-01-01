@@ -76,6 +76,8 @@ priv fn multiline_code(row: Row) -> bool {
 // Projection skips entire completed branches. A visible child can therefore
 // have an earlier hidden sibling in the stored tree.
 priv fn has_visible_child(tree: Tree, base: Page, at: u64) -> bool {
+    let line = base.lines[at]
+    if line.hidden_children == 0 { return line.parent && !line.folded }
     let .Ok(next) = try at.checked_add(1) else { return false }
     next < base.lines.len() && tree.rows[base.lines[next].index].depth > tree.rows[base.lines[at].index].depth
 }

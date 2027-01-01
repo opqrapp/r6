@@ -87,7 +87,8 @@ priv fn row_edit(mut s: Input, action: CommandArg, source: RowEditSource = .Comm
     if action == .Indent || action == .Outdent { return change_indent(mut s, action == .Indent) }
     let .Some(operation) = tree_operation(action, false) else { return false }
     let (lo, hi) = selected_lines(s)
-    if lo == hi && source == .Command && (action == .MoveRowsUp || action == .MoveRowsDown || action == .DeleteRows) {
+    if lo == hi && source == .Command && (action == .MoveRowsUp || action == .MoveRowsDown ||
+        action == .DeleteRows) && touches_hidden_rows(s, lo, action) {
         return edit_visible_branch(mut s, lo, action)
     }
     let start = s.base.lines[lo].index

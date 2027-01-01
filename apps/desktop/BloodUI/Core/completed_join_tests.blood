@@ -36,15 +36,21 @@ test "both delete directions keep the later sibling, its children and both style
     }
 }
 
-test "visible completed rows block Backspace from below and retain completion on forward Delete from above" {
-    let s = completed_join_input()
+test "visible completed rows join in both directions with the earlier row's ID and style" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "A" },
+        Row { id: 2, depth: 0, text: "B", style: style_index(.CompletedTask) },
+        Row { id: 3, depth: 0, text: "C" }
+    ], caret_at(4), [])
+    let s = move doc.input
     let before = document_data(s)
-    assert move_input(mut s, s.base.lines[4].start, .MoveCaret)
-    assert !press_backspace(mut s) && document_data(s) == before && s.prior.is_empty()
-    assert move_input(mut s, 3, .MoveCaret)
+    assert press_backspace(mut s) && shape(s.saved.tree) == "1.0 2.0 "
+    assert s.saved.tree.rows[1].text == "BC" && style_arg(s.saved.tree.rows[1].style) == .CompletedTask
+    assert history_step(mut s, false) && document_data(s) == before
+    assert move_input(mut s, 1, .MoveCaret)
     assert delete_input(mut s, caret_at(u64.MAX), false)
-    assert shape(s.saved.tree) == "2.0 3.1 4.0 5.0 6.1 " && s.saved.selection.span == caret_at(3)
-    assert s.saved.tree.rows[0].text == "봄🌷B" && style_arg(s.saved.tree.rows[0].style) == .CompletedTask
+    assert shape(s.saved.tree) == "1.0 3.0 " && s.saved.selection.span == caret_at(1)
+    assert s.saved.tree.rows[0].text == "AB" && style_arg(s.saved.tree.rows[0].style) == .Body
     assert history_step(mut s, false) && document_data(s) == before
 }
 
@@ -70,8 +76,23 @@ test "Backspace across hidden completed siblings keeps the next unchecked task" 
     let s = completed_join_input()
     s.saved.tree.rows[4].style = style_index(.Task)
     assert move_input(mut s, s.base.lines[4].start, .MoveCaret)
-    assert !press_backspace(mut s) && s.prior.is_empty()
+    let before = document_data(s)
+    assert press_backspace(mut s) && style_arg(s.saved.tree.rows[4].style) == .Body
+    assert history_step(mut s, false) && document_data(s) == before
     assert set_completed_filter(mut s, true) && press_backspace(mut s)
     assert s.base.text == "봄🌷D\n자식" && style_arg(s.saved.tree.rows[3].style) == .Task
     assert history_step(mut s, false) && s.base.text == "봄🌷\nD\n자식"
+}
+
+test "an unrelated hidden task leaves Backspace style reset and ordinary join unchanged" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "done", style: style_index(.CompletedTask) },
+        Row { id: 2, depth: 0, text: "A" },
+        Row { id: 3, depth: 0, text: "B", style: style_index(.Task) }
+    ], caret_at(7), [])
+    let s = move doc.input
+    assert set_completed_filter(mut s, true) && s.base.text == "A\nB"
+    assert press_backspace(mut s) && style_arg(s.saved.tree.rows[2].style) == .Body
+    assert press_backspace(mut s) && shape(s.saved.tree) == "1.0 2.0 "
+    assert s.base.text == "AB" && s.saved.selection.span == caret_at(1)
 }

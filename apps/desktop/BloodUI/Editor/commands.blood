@@ -87,13 +87,6 @@ priv fn toggle_task(mut s: Input, id: u64) -> bool {
         }
         if !valid_text(next.tree.rows[line.index].text, 9) { return false }
         next.tree.rows[line.index].language = ""
-        if !next.hide_completed && style_arg(style) == .Task && next.selection.span.len == 0 &&
-           s.base.lines[line_at(s.base, next.selection.span.start)].id == target {
-            let stop = after(next.tree.rows, line.index)
-            if visible_neighbor(s.base, next.tree.rows, line.index, stop) is .Some(neighbor) {
-                next.selection = Selection { span: caret_at(neighbor.start) }
-            }
-        }
         return publish_styles(mut s, move next)
     }
     false

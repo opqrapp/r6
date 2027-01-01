@@ -20,6 +20,30 @@ priv fn editable_depth_limit(s: Input) -> u64 {
     limit
 }
 
+// Only a gap beside this blank row changes how Return ends a list.
+priv fn beside_hidden_sibling(s: Input, index: u64) -> bool {
+    if !s.saved.hide_completed { return false }
+    let rows: view Vec<Row> = s.saved.tree.rows
+    let depth = rows[index].depth
+    let next = after(rows, index)
+    if next < rows.len() && rows[next].depth == depth && protected_rows(s, next, next + 1) { return true }
+    previous_sibling_hidden(s, index)
+}
+
+// Skip descendants when looking for the immediate preceding sibling.
+priv fn previous_sibling_hidden(s: Input, index: u64) -> bool {
+    let rows: view Vec<Row> = s.saved.tree.rows
+    let depth = rows[index].depth
+    let prior = index
+    while prior > 0 {
+        prior -= 1
+        if rows[prior].depth <= depth {
+            return rows[prior].depth == depth && protected_rows(s, prior, prior + 1)
+        }
+    }
+    false
+}
+
 // Option-Return moves the right half to the highest editable level. Reattach
 // children only when keeping their old depths would leave a gap in the tree.
 priv fn lift_split(s: Input, mut tree: Tree, id: u64, index: u64) -> bool {
@@ -63,7 +87,7 @@ priv fn return_key(mut s: Input, direction: CommandArg = .None) -> bool {
         let style = style_arg(s.saved.tree.rows[index].style)
         let task = style == .Task || style == .CompletedTask
         let depth = s.saved.tree.rows[index].depth
-        let nested = !lift && depth > editable_depth_limit(s)
+        let nested = !lift && depth > editable_depth_limit(s) && beside_hidden_sibling(s, index)
         if style != .Body && !(nested && task) {
             return style_selection(mut s, style_index(.Body), false)
         }
