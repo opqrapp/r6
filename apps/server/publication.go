@@ -87,21 +87,40 @@ func (s *server) managePublication(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.workspaceWrites.RLock()
-	if s.session(w, r) != current(r) {
-		s.workspaceWrites.RUnlock()
+	// An inline edition may first need to upload its immutable attachments.
+	// Always re-authorize the request and re-read the version after any I/O.
+	var state publicationState
+	for range 2 {
+		err := s.withRepairs(r.Context(), func() error {
+			s.workspaceWrites.RLock()
+			defer s.workspaceWrites.RUnlock()
+			if s.session(w, r) != current(r) {
+				return errResponded
+			}
+			var err error
+			state, err = s.publicationAccess(r, change, password, preview)
+			return err
+		})
+		if err == errResponded {
+			return
+		}
+		if copies, ok := err.(*publicationCopies); ok {
+			if err = copies.upload(r.Context(), s); err == nil {
+				continue
+			}
+		}
+		if err != nil {
+			readFault(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, state)
 		return
 	}
-	state, err := s.publicationAccess(r, change, password, preview)
-	s.workspaceWrites.RUnlock()
-	if err != nil {
-		readFault(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, state)
+	fault(w, errConflict)
 }
 
 type publicationTarget struct {
+	server                                  *server
 	workspace, dir, author, document, route string
 }
 
@@ -117,7 +136,7 @@ func (s *server) publicationAccess(r *http.Request, in publicationChange, passwo
 		return publicationState{}, errConflict
 	}
 	ctx := r.Context()
-	t := publicationTarget{workspace: ws.ID, dir: filepath.Join(s.root, ws.ID), document: r.PathValue("document")}
+	t := publicationTarget{server: s, workspace: ws.ID, dir: filepath.Join(s.root, ws.ID), document: r.PathValue("document")}
 	if strings.Contains(r.Pattern, "/private-publications/") {
 		t.author = current(r)
 		if err := s.catalog.CheckPersonalOrganization(ctx, t.author, ws.OrganizationID); err != nil {
@@ -147,14 +166,18 @@ func (s *server) publicationAccess(r *http.Request, in publicationChange, passwo
 		}
 	}
 	var delta, budget int64
+	var release func(int64)
 	switch in.Action {
 	case "create", "update":
-		var release func(int64)
 		budget, release, err = s.reserveRange(ctx, ws.OrganizationID, 0, maxPayload)
 		if err != nil {
 			return publicationState{}, err
 		}
-		defer func() { release(delta) }()
+		defer func() {
+			if release != nil {
+				release(delta)
+			}
+		}()
 	case "stop":
 		// Withdrawal must work even when another workspace cannot be read for a quota check.
 		s.quota.mu.Lock()
@@ -190,7 +213,11 @@ func (s *server) publicationAccess(r *http.Request, in publicationChange, passwo
 		_, err = publications.Remove(ctx, tx, t.author, t.document)
 		record = publications.Record{}
 	} else {
-		err = t.prepare(ctx, tx, &record, in, password)
+		err = t.prepare(ctx, tx, &record, in, password, budget)
+		if copies, ok := err.(*publicationCopies); ok {
+			// Transfer the reservation to the upload. It outlives this transaction.
+			copies.release, release = release, nil
+		}
 		if err != nil {
 			return publicationState{}, err
 		}

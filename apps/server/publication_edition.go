@@ -21,6 +21,7 @@ func publicationSummary(record publications.Record) publicationState {
 func previewCopy(p publicationSnapshot) *publicationSnapshot {
 	for id, file := range p.Files {
 		file.Bytes = nil
+		file.PrivateScope = ""
 		p.Files[id] = file
 	}
 	return &p
@@ -31,7 +32,7 @@ func (t publicationTarget) status(ctx context.Context, tx *sql.Tx, record public
 	if !preview {
 		return state, nil
 	}
-	source, err := publicationSource(ctx, tx, t.dir, t.workspace, t.author, t.document)
+	source, err := t.publicationSource(ctx, tx)
 	if err != nil {
 		return publicationState{}, err
 	}
@@ -52,14 +53,19 @@ func publicationID() string {
 	return hex.EncodeToString(key[:])
 }
 
-func (t publicationTarget) prepare(ctx context.Context, tx *sql.Tx, record *publications.Record, in publicationChange, password []byte) error {
+func (t *publicationTarget) prepare(ctx context.Context, tx *sql.Tx, record *publications.Record, in publicationChange, password []byte, budget int64) error {
 	if in.Action == "create" || in.Action == "update" {
-		source, err := publicationSource(ctx, tx, t.dir, t.workspace, t.author, t.document)
+		source, err := t.publicationSource(ctx, tx)
 		if err != nil {
 			return err
 		}
 		if source.Source != in.Source {
 			return errConflict
+		}
+		if t.author != "" && t.server.objects != nil {
+			if err := t.detachCopies(source.Files, budget); err != nil {
+				return err
+			}
 		}
 		raw, err := json.Marshal(source)
 		if err != nil {

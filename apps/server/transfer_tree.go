@@ -76,13 +76,13 @@ func transferName(item change, used map[string]bool) string {
 	return ""
 }
 
-func (p *transferPlan) build(ctx context.Context) error {
+func (p *transferPlan) build(ctx context.Context, s *server) error {
 	var err error
 	p.Entries, err = transferEntries(ctx, p.SourceDB)
 	if err != nil {
 		return err
 	}
-	if err := p.loadPrivate(ctx); err != nil {
+	if err := p.loadPrivate(ctx, s); err != nil {
 		return err
 	}
 	destination, err := transferEntries(ctx, p.DestinationDB)

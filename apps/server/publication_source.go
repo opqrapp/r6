@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -21,8 +20,9 @@ type publicationSnapshot struct {
 }
 
 type publicationFile struct {
-	Size  int64  `json:"size"`
-	Bytes []byte `json:"bytes,omitzero"`
+	Size         int64  `json:"size"`
+	Bytes        []byte `json:"bytes,omitzero"`
+	PrivateScope string `json:"privateScope,omitzero"`
 }
 
 type publicationRow struct {
@@ -38,13 +38,13 @@ func (parts publicationContent) MarshalJSONTo(out *jsontext.Encoder) error {
 	return json.MarshalEncode(out, []part(parts), json.OmitZeroStructFields(true))
 }
 
-func publicationSource(ctx context.Context, tx *sql.Tx, dir, workspace, author, document string) (publicationSnapshot, error) {
+func (t publicationTarget) publicationSource(ctx context.Context, tx *sql.Tx) (publicationSnapshot, error) {
 	p := publicationSnapshot{Files: make(map[string]publicationFile)}
 	var err error
-	if author == "" {
-		err = p.readWorkspace(ctx, tx, dir, document)
+	if t.author == "" {
+		err = p.readWorkspace(ctx, tx, t)
 	} else {
-		err = p.readPersonal(ctx, tx, workspace, author, document)
+		err = p.readPersonal(ctx, tx, t)
 	}
 	if err != nil {
 		return publicationSnapshot{}, err
@@ -66,7 +66,8 @@ func publicationSource(ctx context.Context, tx *sql.Tx, dir, workspace, author, 
 	return p, nil
 }
 
-func (p *publicationSnapshot) readWorkspace(ctx context.Context, tx *sql.Tx, dir, document string) error {
+func (p *publicationSnapshot) readWorkspace(ctx context.Context, tx *sql.Tx, t publicationTarget) error {
+	document := t.document
 	if err := tx.QueryRowContext(ctx, "SELECT name,version FROM entries WHERE id=? AND kind='document'",
 		document).Scan(&p.Title, &p.Revision); err != nil {
 		return err
@@ -127,13 +128,13 @@ func (p *publicationSnapshot) readWorkspace(ctx context.Context, tx *sql.Tx, dir
 		if err := tx.QueryRowContext(ctx, "SELECT size FROM assets WHERE hash=?", key).Scan(&file.Size); err != nil {
 			return "", file, err
 		}
-		return key, file, checkAssetFile(filepath.Join(dir, "assets", key), file.Size)
+		return key, file, t.server.requireLocal(t.dir, key, file.Size)
 	})
 }
 
 // The private store holds an opaque archive. Read only public fields, verify
 // saved status and resolve attachments exclusively inside this author's archive.
-func (p *publicationSnapshot) readPersonal(ctx context.Context, tx *sql.Tx, workspace, author, document string) error {
+func (p *publicationSnapshot) readPersonal(ctx context.Context, tx *sql.Tx, t publicationTarget) error {
 	var exists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema
 		WHERE type='table' AND name='private_tabs')`).Scan(&exists); err != nil {
@@ -145,7 +146,7 @@ func (p *publicationSnapshot) readPersonal(ctx context.Context, tx *sql.Tx, work
 	var revision int64
 	var data []byte
 	if err := tx.QueryRowContext(ctx, `SELECT revision,data FROM private_tabs
-		WHERE workspace=? AND author=? AND id=? AND state='write'`, workspace, author, document).Scan(&revision, &data); err != nil {
+		WHERE workspace=? AND author=? AND id=? AND state='write'`, t.workspace, t.author, t.document).Scan(&revision, &data); err != nil {
 		return err
 	}
 	var archive struct {
@@ -154,9 +155,9 @@ func (p *publicationSnapshot) readPersonal(ctx context.Context, tx *sql.Tx, work
 		Saved    bool             `json:"isSaved"`
 		Rows     []publicationRow `json:"rows"`
 		Files    []struct {
-			ID    string `json:"id"`
-			Asset asset  `json:"asset"`
-			Bytes []byte `json:"bytes"`
+			ID    string         `json:"id"`
+			Asset asset          `json:"asset"`
+			Bytes jsontext.Value `json:"bytes"`
 		} `json:"files"`
 	}
 	if json.Unmarshal(data, &archive) != nil || !archive.Saved || archive.Archived != "" || strings.TrimSpace(archive.Name) == "" ||
@@ -165,23 +166,35 @@ func (p *publicationSnapshot) readPersonal(ctx context.Context, tx *sql.Tx, work
 	}
 	p.Title, p.Rows, p.Revision = archive.Name, archive.Rows, strconv.FormatInt(revision, 10)
 	index := make(map[string]int, len(archive.Files))
+	files := make([]publicationFile, len(archive.Files))
 	for i, f := range archive.Files {
-		if !uuid.MatchString(f.ID) || f.Asset.Size == nil || *f.Asset.Size != int64(len(f.Bytes)) ||
-			f.Asset.Hash != contentHash(f.Bytes) {
+		if !uuid.MatchString(f.ID) || f.Asset.Size == nil || *f.Asset.Size < 0 || *f.Asset.Size > maxPayload || !hash.MatchString(f.Asset.Hash) {
 			return errInvalid
 		}
 		if _, duplicate := index[f.ID]; duplicate {
 			return errInvalid
 		}
 		index[f.ID] = i
+		file := publicationFile{Size: *f.Asset.Size}
+		if string(f.Bytes) == `"`+privateMarker+`"` {
+			file.PrivateScope = privateScope(t.workspace, t.author, t.document)
+		} else if json.Unmarshal(f.Bytes, &file.Bytes) != nil || int64(len(file.Bytes)) != file.Size || contentHash(file.Bytes) != f.Asset.Hash {
+			return errInvalid
+		}
+		files[i] = file
 	}
 	return p.prepare(func(key string) (string, publicationFile, error) {
 		i, ok := index[key]
 		if !ok {
 			return "", publicationFile{}, errMissing
 		}
-		f := archive.Files[i]
-		return f.Asset.Hash, publicationFile{Size: *f.Asset.Size, Bytes: f.Bytes}, nil
+		a, file := archive.Files[i].Asset, files[i]
+		if file.PrivateScope != "" {
+			if _, err := t.server.privateFilePath(ctx, t.dir, file.PrivateScope, a); err != nil {
+				return "", publicationFile{}, err
+			}
+		}
+		return a.Hash, file, nil
 	})
 }
 

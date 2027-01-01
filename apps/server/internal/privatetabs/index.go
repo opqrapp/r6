@@ -27,8 +27,9 @@ type Header struct {
 }
 
 type Index struct {
-	Tabs   []Header `json:"tabs"`
-	Folder *Folder  `json:"folder,omitzero"`
+	PrivateAssets bool     `json:"privateAssets,omitzero"`
+	Tabs          []Header `json:"tabs"`
+	Folder        *Folder  `json:"folder,omitzero"`
 }
 
 func ensureLeasePrecision(ctx context.Context, tx *sql.Tx) error {

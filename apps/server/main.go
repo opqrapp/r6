@@ -21,6 +21,7 @@ import (
 	"r6/server/internal/auth"
 	"r6/server/internal/catalog"
 	"r6/server/internal/comments"
+	"r6/server/internal/r2store"
 )
 
 const (
@@ -53,6 +54,9 @@ type server struct {
 	limits                admission
 	presence              presenceRegistry
 	quota                 quota
+	objects               objectStore
+	traffic               attachmentTraffic
+	transferUploads       transferUploadCache
 	mux                   *http.ServeMux
 	publicReader          http.ServeMux
 	readerSlots           chan struct{}
@@ -71,7 +75,11 @@ func main() {
 	worktree := flag.Bool("worktree", false, "serve a private loopback address until stdin closes")
 	localOnly := flag.Bool("local-only", false, "disable changes and assets in the local worktree app")
 	config := flag.String("google-oauth", "", "path to a Google Desktop OAuth JSON file")
+	migrate := flag.Bool("sync-attachments", false, "offline upload of existing attachments to R2")
 	flag.Parse()
+	if *migrate && (*worktree || *activated || *localOnly) {
+		log.Fatal("-sync-attachments requires offline access")
+	}
 	if *worktree && *activated {
 		log.Fatal("-worktree and -systemd-socket cannot be combined")
 	}
@@ -81,6 +89,22 @@ func main() {
 	handler, err := newHandler(*data, *localOnly)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if !*worktree {
+		store, err := r2store.Open(handler.traffic.remote)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if store != nil {
+			handler.objects = store
+		}
+		if *migrate {
+			if err := handler.syncAttachments(context.Background()); err != nil {
+				log.Fatal(err)
+			}
+			writeTrafficSummary(handler.trafficReport())
+			return
+		}
 	}
 	if *worktree {
 		handler.worktreeKey = os.Getenv("R6_SYNC_TOKEN")
@@ -110,10 +134,19 @@ func main() {
 		}
 		return
 	}
+	// The systemd unit already holds .writer.lock through flock.
+	if !*activated {
+		lock, err := handler.lockWriter()
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer lock.Close()
+	}
 	if err := handler.open(); err != nil {
 		log.Fatal(err)
 	}
 	defer handler.catalog.Close()
+	defer handler.journalTraffic()()
 	defer handler.startAgents()()
 	if err := handler.run(httpServer, *addr, *activated); err != nil {
 		log.Fatal(err)
@@ -158,6 +191,7 @@ func newHandler(root string, localOnly bool) (*server, error) {
 		return nil, err
 	}
 	s := &server{
+		traffic:   attachmentTraffic{since: time.Now().UTC()},
 		localOnly: localOnly, root: filepath.Join(root, "v2"), mux: http.NewServeMux(),
 		requests: make(chan struct{}, 128), slots: make(chan struct{}, 4),
 		agentWork: make(chan string, 128), agentScan: make(chan struct{}, 1),
@@ -191,9 +225,10 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	const prefix = "/v1/workspaces/{workspace}/"
 	s.mux.HandleFunc("GET "+prefix+"transfer-approvals", s.transferApprovals)
 	s.mux.HandleFunc("POST "+prefix+"transfer-approvals", s.transferApprovals)
-	s.mux.HandleFunc("POST "+prefix+"private-tabs", s.privateTabs)
-	s.mux.HandleFunc("GET "+prefix+"private-tabs/{tab}", s.privateTabs)
-	s.mux.HandleFunc("POST "+prefix+"private-tabs/{tab}", s.privateTabs)
+	s.registerPrivateAssets(prefix)
+	s.mux.HandleFunc("POST "+prefix+"private-tabs", s.measureTraffic(personalSnapshot, s.privateTabs))
+	s.mux.HandleFunc("GET "+prefix+"private-tabs/{tab}", s.measureTraffic(personalSnapshot, s.privateTabs))
+	s.mux.HandleFunc("POST "+prefix+"private-tabs/{tab}", s.measureTraffic(personalSnapshot, s.privateTabs))
 	s.mux.HandleFunc(presencePattern, s.exchangePresence)
 	s.mux.HandleFunc(leavePresencePattern, s.leavePresence)
 	s.registerPublications(prefix)
@@ -210,8 +245,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("HEAD "+prefix+"changes", s.head)
 	s.mux.HandleFunc("GET "+prefix+"changes", s.pull)
 	s.mux.HandleFunc("POST "+prefix+"changes", s.push)
-	s.mux.HandleFunc("GET "+prefix+"assets/{hash}", s.download)
-	s.mux.HandleFunc("PUT "+prefix+"assets/{hash}", s.upload)
+	s.mux.HandleFunc("GET "+prefix+"assets/{hash}", s.measureTraffic(workspaceFile, s.download))
+	s.mux.HandleFunc("PUT "+prefix+"assets/{hash}", s.measureTraffic(workspaceFile, s.upload))
 	for _, path := range []string{prefix + "collaborators", prefix + "documents/{document}/collaborators"} {
 		s.mux.HandleFunc("GET "+path, s.listCollaborators)
 		s.mux.HandleFunc("PUT "+path, s.changeCollaborator)
@@ -300,6 +335,8 @@ func readFault(w http.ResponseWriter, r *http.Request, err error) {
 func fault(w http.ResponseWriter, err error) {
 	var tooLarge *http.MaxBytesError
 	switch {
+	case errors.Is(err, errObjectUnavailable):
+		fail(w, http.StatusServiceUnavailable, "attachment-store-unavailable")
 	case errors.Is(err, errReadOnly):
 		fail(w, http.StatusForbidden, "read-only")
 	case errors.Is(err, sql.ErrNoRows):

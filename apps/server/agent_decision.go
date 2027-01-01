@@ -51,40 +51,62 @@ func (s *server) decideAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
-	s.workspaceWrites.RLock()
-	defer s.workspaceWrites.RUnlock()
-	if s.session(w, r) != current(r) {
+	var uploaded *agentUpload
+	if strings.HasSuffix(r.Pattern, "/apply") {
+		s.transfers.Add(1)
+		defer s.transfers.Add(-1)
+	}
+	for range 2 {
+		s.workspaceWrites.RLock()
+		err := s.agentDecision(w, r, id, uploaded)
+		s.workspaceWrites.RUnlock()
+		if err == errResponded {
+			return
+		}
+		if pending, ok := err.(*agentUpload); ok {
+			if err = pending.upload(r.Context(), s); err == nil {
+				uploaded = pending
+				continue
+			}
+		}
+		if err != nil {
+			fault(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
+	}
+	fault(w, errConflict)
+}
+
+func (s *server) agentDecision(w http.ResponseWriter, r *http.Request, id string, uploaded *agentUpload) error {
+	if s.session(w, r) != current(r) {
+		return errResponded
 	}
 	ws, ok := s.runWorkspace(w, r)
 	if !ok {
-		return
+		return errResponded
 	}
 	db, err := existingDB(r.Context(), filepath.Join(s.root, ws.SourceID))
 	if err != nil {
-		fault(w, err)
-		return
+		return err
 	}
 	defer db.Close()
 	revisions, err := s.runRevisions(r, ws.OrganizationID)
 	if err != nil {
-		fault(w, err)
-		return
+		return err
 	}
 	p, err := comments.Pending(r.Context(), db, current(r), id, revisions)
-	approve := strings.HasSuffix(r.Pattern, "/apply")
-	if err == nil && approve {
-		s.transfers.Add(1)
-		defer s.transfers.Add(-1)
-		err = s.applyProposal(r.Context(), db, ws, p)
-	} else if err == nil {
-		err = rejectProposal(r.Context(), db, p)
-	}
 	if err != nil {
-		fault(w, err)
-		return
+		return err
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if !strings.HasSuffix(r.Pattern, "/apply") {
+		return rejectProposal(r.Context(), db, p)
+	}
+	if uploaded != nil && !uploaded.matches(ws, p) {
+		return errConflict
+	}
+	return s.applyProposal(r.Context(), db, ws, p, uploaded != nil)
 }
 
 func rejectProposal(ctx context.Context, db *sql.DB, p comments.Proposal) error {
@@ -99,7 +121,7 @@ func rejectProposal(ctx context.Context, db *sql.DB, p comments.Proposal) error 
 	return tx.Commit()
 }
 
-func (s *server) applyProposal(ctx context.Context, db *sql.DB, ws catalog.Workspace, p comments.Proposal) error {
+func (s *server) applyProposal(ctx context.Context, db *sql.DB, ws catalog.Workspace, p comments.Proposal, uploaded bool) error {
 	var plan agentPlan
 	if err := json.Unmarshal(p.Data, &plan, json.RejectUnknownMembers(true)); err != nil {
 		return errInvalid
@@ -128,6 +150,9 @@ func (s *server) applyProposal(ctx context.Context, db *sql.DB, ws catalog.Works
 	}
 	var written int64
 	defer func() { release(written) }()
+	if s.objects != nil && !uploaded && len(plan.Files) > 0 {
+		return &agentUpload{source: ws.SourceID, organization: ws.OrganizationID, proposal: p, assets: op.Assets, files: plan.Files}
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

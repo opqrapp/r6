@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -33,7 +34,7 @@ type transferArchive struct {
 	} `json:"files"`
 }
 
-func (p *transferPlan) loadPrivate(ctx context.Context) error {
+func (p *transferPlan) loadPrivate(ctx context.Context, s *server) error {
 	if len(p.Request.Private) == 0 {
 		return nil
 	}
@@ -69,6 +70,10 @@ func (p *transferPlan) loadPrivate(ctx context.Context) error {
 		if errors.Is(err, sql.ErrNoRows) {
 			return errConflict
 		}
+		if err != nil {
+			return err
+		}
+		raw, err = s.expandPrivateArchive(ctx, filepath.Join(s.root, p.Source.ID), privateScope(p.Source.ID, p.User, id), raw, false)
 		if err != nil {
 			return err
 		}

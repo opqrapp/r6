@@ -90,7 +90,16 @@ func TestAgentAppliesSelectionAndFilesOnce(t *testing.T) {
 
 	// Reopen before approval. No model call or in-memory state is needed.
 	h = serve(t, filepath.Dir(h.root))
+	remote := newMemoryObjects()
+	h.objects = remote
+	remote.unavailable = true
+	expect(t, requestAs(h, otherToken, "POST", decision+"/apply", ""), 503)
+	expect(t, requestAs(h, otherToken, "GET", prefix+"/assets/"+checksum(file), ""), 404)
+	remote.unavailable = false
 	expect(t, requestAs(h, otherToken, "POST", decision+"/apply", ""), 204)
+	if string(remote.data[workspaceKey(ws, checksum(file))]) != file {
+		t.Fatal("missing agent object")
+	}
 	expect(t, requestAs(h, otherToken, "POST", decision+"/apply", ""), 409)
 	expect(t, requestAs(h, otherToken, "POST", decision+"/reject", ""), 409)
 	processAgent(t, h)
