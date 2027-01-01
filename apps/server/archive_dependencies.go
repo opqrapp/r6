@@ -143,14 +143,13 @@ func (s *server) checkArchivePrivate(ctx context.Context, db *sql.DB, source str
 	}
 	var live bool
 	err := db.QueryRowContext(ctx, `WITH members AS (
-  SELECT m.user_id FROM directory.memberships m JOIN directory.workspaces w
-    ON m.organization_id=w.organization_id WHERE w.id=?1
+  SELECT user_id FROM directory.workspace_paths WHERE workspace_id=?1
  ), scopes(workspace,author) AS (
   SELECT ?1,user_id FROM members
   UNION ALL
   SELECT CASE WHEN g.document='' THEN ?1 ELSE g.id END,g.user_id
   FROM directory.grants g WHERE g.workspace_id=?1
-    AND NOT EXISTS (SELECT 1 FROM members m WHERE m.user_id=g.user_id)
+    AND g.document<>''
     AND (g.document='' OR EXISTS (SELECT 1 FROM projections p JOIN entries e ON e.id=p.document
           WHERE p.id=g.id AND p.document=g.document AND e.kind='document'))
  ) SELECT EXISTS(SELECT 1 FROM scopes s JOIN private_tabs t

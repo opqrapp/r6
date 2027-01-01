@@ -97,8 +97,8 @@ func (s *server) seedStarter(r *http.Request, id string, company bool) error {
 		{change{ID: guide, Kind: "folder", Name: "닷빔 가이드"}, nil},
 		{change{ID: derive("intro"), Kind: "document", Parent: &guide, Name: "닷빔 소개"}, []welcomeLine{
 			{-1, "닷빔에 오신 것을 환영합니다."},
-			{-1, "조직은 함께 일하는 사람과 작업공간을 묶습니다."},
-			{1, "개인 조직의 ‘개인 작업공간’에서 시작합니다."},
+			{-1, "왼쪽에서 작업공간을 펼쳐 보세요."},
+			{1, "문서를 누르면 바로 쓸 수 있습니다."},
 			{-1, "워크스페이스 안에는 컬렉션이 있고, 컬렉션 안에는 문서가 있습니다."},
 			{3, "‘노트’에서 ‘첫 노트’를 열어 생각을 적어 보세요."},
 		}},
@@ -110,13 +110,13 @@ func (s *server) seedStarter(r *http.Request, id string, company bool) error {
 			{-1, "Tab으로 들여쓰고 Shift + Tab으로 한 단계 위로 옮겨 보세요."},
 			{-1, "첫 항목 옆의 화살표를 눌러 목록을 접고 펼쳐 보세요."},
 		}},
-		{change{ID: derive("company"), Kind: "document", Parent: &guide, Name: "회사에서 시작하기"}, []welcomeLine{
-			{-1, "초대를 받았다면"},
-			{0, "조직 관리에서 회사 이름을 확인하고 참여하세요."},
-			{0, "회사의 워크스페이스를 열어 업무를 기록하세요."},
-			{-1, "내 회사에서 시작하려면"},
-			{3, "처음 만들어진 ‘내 회사’는 내가 관리하는 별도 조직입니다."},
-			{3, "‘회사 작업공간’의 ‘업무’ 컬렉션에서 ‘첫 업무 노트’를 열어 보세요."},
+		{change{ID: derive("company"), Kind: "document", Parent: &guide, Name: "함께 작업하기"}, []welcomeLine{
+			{-1, "문서를 함께 쓰려면"},
+			{0, "‘공유하기’에서 상대방의 이메일을 입력하세요."},
+			{0, "보기와 편집 중 하나를 고르세요."},
+			{-1, "여러 사람이 함께 쓴다면"},
+			{3, "조직을 만들고 멤버를 초대하세요."},
+			{3, "워크스페이스를 공유할 때 조직을 선택할 수 있습니다."},
 		}},
 	}
 	if company {

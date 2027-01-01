@@ -176,7 +176,10 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	}
 	const members = "/v1/organizations/{organization}/members"
 	s.mux.HandleFunc("GET "+members, s.listOrganizationMembers)
+	s.mux.HandleFunc("GET /v1/organizations/{organization}/spaces", s.listOrganizationSpaces)
 	s.registerInvitations()
+	s.mux.HandleFunc("POST "+members+"/{member}/removal", s.reviewOrRemoveMember)
+	s.mux.HandleFunc("PUT "+members+"/{member}", s.changeOrganization)
 	s.mux.HandleFunc("DELETE "+members+"/{member}", s.changeOrganization)
 	s.mux.HandleFunc("POST /v1/archive", s.archive)
 	s.mux.HandleFunc("GET /v1/workspaces", s.list)
@@ -189,6 +192,11 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	}
 	s.registerPublicReader()
 	const prefix = "/v1/workspaces/{workspace}/"
+	s.mux.HandleFunc("GET "+prefix+"access", s.workspaceAccess)
+	s.mux.HandleFunc("POST "+prefix+"access", s.workspaceAccess)
+	s.mux.HandleFunc("PUT "+prefix+"access", s.workspaceAccess)
+	s.mux.HandleFunc("GET /v1/management", s.managementInbox)
+	s.mux.HandleFunc("POST /v1/workspaces/{workspace}/management", s.manageWorkspace)
 	s.mux.HandleFunc("GET "+prefix+"transfer-approvals", s.transferApprovals)
 	s.mux.HandleFunc("POST "+prefix+"transfer-approvals", s.transferApprovals)
 	s.mux.HandleFunc("POST "+prefix+"private-tabs", s.privateTabs)

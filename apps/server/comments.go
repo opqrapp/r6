@@ -36,7 +36,7 @@ func (s *server) members(w http.ResponseWriter, r *http.Request) {
 	}
 	// A draft may not be published yet. Only inherited workspace members
 	// can be present before the first grant for this document.
-	list, err := s.catalog.Collaborators(r.Context(), ws.SourceID, document)
+	list, err := s.catalog.VisibleCollaborators(r.Context(), ws.SourceID, document, current(r))
 	if err != nil {
 		readFault(w, r, err)
 		return
@@ -161,7 +161,7 @@ func commentProjection(ws catalog.Workspace) string {
 }
 
 func (s *server) appendComment(r *http.Request, ws catalog.Workspace, post comments.Post) (int64, error) {
-	members, err := s.catalog.Collaborators(r.Context(), ws.SourceID, post.DocumentID)
+	members, err := s.catalog.VisibleCollaborators(r.Context(), ws.SourceID, post.DocumentID, current(r))
 	if err != nil {
 		return 0, err
 	}

@@ -118,6 +118,9 @@ func (s *server) accessPrivateTabs(r *http.Request, in tabRequest) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkSyncOrigin(r, ws); err != nil {
+		return nil, err
+	}
 	if !ws.Published {
 		return nil, errConflict
 	}
