@@ -1,0 +1,104 @@
+namespace outline
+
+priv struct InspectCell {
+    rect: Box
+    button: InspectButton
+    label: str
+}
+
+priv struct InspectPanel {
+    rect: Box
+    cells: Vec<InspectCell> = []
+}
+
+// Keep the preview out of the way of the pointer. Only a pinned panel owns
+// controls, and its position is based on the original point, not live hover.
+priv fn inspect_panel(app: Editor) -> InspectPanel {
+    let s: view InspectOverlay = app.shell.inspector
+    let pinned = s.mode == .Pinned
+    let w = std.f64.min(720.0, app.width - 24.0)
+    let left = std.f64.floor((app.width - w) * 0.5)
+    let compact = app.height < 400.0
+    let row_h = if compact { 21.0f64 } else { 28.0f64 }
+    let x: f64 = 10.0
+    let y = if compact { 26.0f64 } else { 32.0f64 }
+    let cells = Vec.new<InspectCell>()
+    for i in 0..s.pick.items.len() {
+        let name = inspect_name(s.pick.items[i])
+        let width = std.f64.min(w - 20.0, 14.0 + units(name).to_f64() * 12.0)
+        if x + width > w - 10.0 { y += row_h + 2.0; x = 10.0 }
+        cells.push(InspectCell { rect: area(x, y, width, row_h), button: .Level(i + 1), label: move name })
+        x += width + 16.0
+    }
+    if !cells.is_empty() { y += row_h + 4.0 }
+    if pinned {
+        cells.push(InspectCell { rect: area(w - 268.0, y, 84.0, 28.0), button: .Again, label: "다시 찍기" })
+        cells.push(InspectCell { rect: area(w - 180.0, y, 74.0, 28.0), button: .Close, label: "닫기 Esc" })
+        cells.push(InspectCell { rect: area(w - 98.0, y, 88.0, 28.0), button: .Copy, label: "경로 복사" })
+        y += 32.0
+    }
+    let height = y + 6.0
+    let top = if s.y < app.height * 0.5 { app.height - height - 12.0 } else { 12.0 }
+    for cell in mut cells {
+        cell.rect.x += left
+        cell.rect.y += top
+    }
+    InspectPanel { rect: area(left, top, w, height), cells: move cells }
+}
+
+priv fn inspect_button_at(app: Editor, x: f64, y: f64) -> InspectButton {
+    let panel = inspect_panel(app)
+    for cell in panel.cells {
+        if within(cell.rect, x, y) { return cell.button }
+    }
+    .None
+}
+
+priv fn inspect_outline(mut f: ShellFrame, r: Box, x: f64, y: f64) {
+    let w = std.f64.min(2.0, r.w)
+    let h = std.f64.min(2.0, r.h)
+    fill_shell(mut f, area(r.x, r.y, r.w, h), ACCENT, 0.0)
+    fill_shell(mut f, area(r.x, r.y + r.h - h, r.w, h), ACCENT, 0.0)
+    fill_shell(mut f, area(r.x, r.y, w, r.h), ACCENT, 0.0)
+    fill_shell(mut f, area(r.x + r.w - w, r.y, w, r.h), ACCENT, 0.0)
+    fill_shell(mut f, area(x - 4.0, y - 4.0, 8.0, 8.0), ON_ACCENT, 4.0)
+    fill_shell(mut f, area(x - 3.0, y - 3.0, 6.0, 6.0), ACCENT, 3.0)
+}
+
+priv fn draw_inspector(mut out: Vec<Draw>, app: Editor) {
+    let s: view InspectOverlay = app.shell.inspector
+    if s.mode == .Off || !inspect_enabled(app) { return }
+    let f = control_frame(app.shell)
+    let panel = inspect_panel(app)
+    let r = panel.rect
+    if s.count > 0 { inspect_outline(mut f, s.pick.items[s.count - 1].rect, s.x, s.y) }
+    raised_surface(mut f, r, 10.0, POPOVER)
+    let pinned = s.mode == .Pinned
+    let title = ui_term_name(.InspectUI)
+    let message = if pinned { "고정됨   ·   복사 범위 선택  ← →" } else { "${title}   ·   클릭으로 고정   ·   Esc 취소" }
+    if s.pick.detail_missing { message = "${message}   ·   세부 항목 미등록" }
+    caption(mut f, area(r.x + 14.0, r.y + 4.0, r.w - 28.0, 26.0), message, 12.0, SECONDARY, true, false)
+    for cell in panel.cells {
+        let b = cell.button
+        let box = cell.rect
+        if b is .Level(n) {
+            if box.x > r.x + 10.0 {
+                caption(mut f, area(box.x - 16.0, box.y, 16.0, box.h), "→", 12.0, SECONDARY, false, true)
+            }
+            if pinned && n <= s.count { selection_surface(mut f, box, true) }
+            let color = if n <= s.count { INK } else { MUTED }
+            caption(mut f, box, cell.label, 12.0, color, n == s.count, true)
+        } else {
+            paint_button(mut f, box, cell.label, if b == .Copy { .Primary } else { .Secondary }, false, true)
+        }
+    }
+    if pinned {
+        let help = if s.feedback.is_empty() { "선택한 범위만 복사  ⌘C" } else { s.feedback.clone() }
+        caption(mut f, area(r.x + 14.0, r.y + r.h - 38.0, r.w - 290.0, 28.0), help, 12.0, SECONDARY, false, false)
+    }
+    for draw in f.draws {
+        let item = draw.clone()
+        item.floating = true
+        out.push(move item)
+    }
+}

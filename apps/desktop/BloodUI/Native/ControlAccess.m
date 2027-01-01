@@ -10,7 +10,7 @@
 @implementation HGControlElement
 - (BOOL)accessibilityPerformPress {
     HGInputView *view = self.owner;
-    if (!view.window.visible || view.window.attachedSheet || !self.accessibilityEnabled ||
+    if (view.inspecting || !view.window.visible || view.window.attachedSheet || !self.accessibilityEnabled ||
         view.hasMarkedText) return NO;
     return [view send:self.activation text:self.accessibilityLabel];
 }

@@ -31,6 +31,7 @@ priv enum HostEffect {
     NewFile,
     ChooseFile,
     Gallery,
+    InspectUI, InspectPoint,
 }
 
 // Only commands that ask the host for more input may be forwarded.
@@ -85,5 +86,7 @@ priv fn host_effect_code(kind: HostEffect) -> u64 {
         .NewFile => command_code(.NewFile)
         .ChooseFile => command_code(.ChooseFile)
         .Gallery => command_code(.Gallery)
+        .InspectUI => command_code(.InspectUI)
+        .InspectPoint => command_code(.InspectPoint)
     }
 }

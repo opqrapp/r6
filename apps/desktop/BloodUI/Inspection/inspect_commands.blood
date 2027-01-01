@@ -1,0 +1,37 @@
+namespace outline
+
+priv fn inspection_command(op: CommandOp) -> bool {
+    op == .InspectUI || op == .InspectPoint
+}
+
+// Only unambiguous menu shortcuts bypass ordinary dispatch. It would close
+// the menu under the pointer and commit the active field before we can pick it.
+priv fn inspection_request(s: Shell, e: Event, text: str) -> Option<CommandOp> {
+    if inspection_command(e.op) { return .Some(e.op) }
+    if e.op != .KeyStroke || s.recording || s.waiting_key.is_some() { return .None }
+    let stroke = normalized_stroke(ShortcutStroke { key: text.clone(), mods: e.a })?
+    let code = shortcut_code(stroke)
+    if code == 0 { return .None }
+    for op in [CommandOp.InspectUI, .InspectPoint] {
+        if menu_key(s, op, .None) == code { return .Some(op) }
+    }
+    .None
+}
+
+priv fn request_inspection(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg) -> bool {
+    if !inspect_enabled(app) || a != .None || b != .None || app.effect != .Idle { return false }
+    match op {
+        .InspectUI => set_effect(mut app, .InspectUI, "")
+        .InspectPoint => set_effect(mut app, .InspectPoint, "")
+        _ => false
+    }
+}
+
+@export("hg_inspection_title")
+pub fn inspection_title(code: u64, mut out: [u8]) -> u64 {
+    match command_op(code) {
+        .Some(.InspectUI) => write(ui_term_name(.InspectUI), mut out)
+        .Some(.InspectPoint) => write(ui_term_name(.InspectPoint), mut out)
+        _ => 0
+    }
+}

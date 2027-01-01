@@ -30,7 +30,7 @@ pub fn file_close(handle: u64) -> bool {
 }
 
 priv fn file_command(op: CommandOp) -> bool {
-    (!is_desktop_op(op) || is_editor_op(op)) || is_file_editor_op(op) || op == .NewRow || is_document_find_op(true, op) || op == .Setting || op == .Save ||
+    (!is_desktop_op(op) || is_editor_op(op) || inspection_command(op)) || is_file_editor_op(op) || op == .NewRow || is_document_find_op(true, op) || op == .Setting || op == .Save ||
     op == .SaveAs || op == .ExportOutline || op == .EditLink || op == .Languages || op == .ReloadFile || op == .ChooseLanguage || op == .FontSize ||
     op == .SaveFileAs || op == .DiscardFile || op == .NewFile || op == .ChooseFile
 }

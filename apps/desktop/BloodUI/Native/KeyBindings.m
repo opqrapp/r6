@@ -78,6 +78,13 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
     id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
         HGInputView *view = weak;
         if (!view || e.window != view.window || view.window.firstResponder != view || view.window.attachedSheet) return e;
+        if (view.inspecting) {
+            // Keep system Quit and Hide available while document keys are gated.
+            if ((e.modifierFlags & NSEventModifierFlagCommand) &&
+                (e.keyCode == 12 || e.keyCode == 4)) return e;
+            [view inspectionKey:e];
+            return nil;
+        }
         BOOL stale = [view predatesInputTarget:e];
         BOOL ready = hg_query(view.handle, HGReady) == 1;
         if (!e.isARepeat) entryPress = stale || !ready;
@@ -124,6 +131,7 @@ static BOOL tableKey(HGInputView *view, NSEvent *event, NSEventModifierFlags fla
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
+    if (self.inspecting) return;
     if ([self predatesInputTarget:event] || !hg_query(self.handle, HGReady)) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     if ([self send:(HGEvent){.op = HGContextMenu, .x = p.x, .y = p.y} text:nil]) return;

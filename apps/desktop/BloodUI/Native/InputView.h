@@ -33,6 +33,16 @@ static inline BOOL panelConsumesCompositionKey(HGAction field) {
 @property(nonatomic, strong) CADisplayLink *motionDisplay;
 @property(nonatomic, strong) NSTimer *dragTimer;
 @property(nonatomic) BOOL trackingControlHint;
+@property(nonatomic) BOOL inspecting;
+@property(nonatomic) BOOL inspectionPinned;
+@end
+
+@interface HGInputView (Inspection)
+- (BOOL)canInspect;
+- (void)beginInspection:(BOOL)pin;
+- (void)cancelInspection;
+- (void)inspectionPointer:(NSEvent *)event;
+- (void)inspectionKey:(NSEvent *)event;
 @end
 
 @interface HGInputView (Motion)
@@ -51,6 +61,7 @@ static inline BOOL panelConsumesCompositionKey(HGAction field) {
 @interface HGInputView (Commands) <NSMenuItemValidation>
 - (NSString *)textForKey:(HGTextKey)key;
 - (BOOL)prepareWordQuery;
+- (BOOL)copyText:(NSString *)text rich:(NSString *)rich;
 - (BOOL)handleCommand:(SEL)selector;
 - (void)rowClipboard:(NSMenuItem *)item;
 - (void)performEdit:(NSMenuItem *)sender;

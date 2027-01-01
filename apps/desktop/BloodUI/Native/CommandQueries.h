@@ -90,6 +90,7 @@ typedef NS_ENUM(uint64_t, HGTextKey) {
     HGTextControls = 71,
     HGTextWorkspace = 85,
     HGTextWordBody = 93,
+    HGTextInspection = 98,
 };
 
 typedef NS_ENUM(uint64_t, HGHostEffect) {
@@ -121,6 +122,8 @@ typedef NS_ENUM(uint64_t, HGHostEffect) {
     HGEffectNewFile = HGNewFile,
     HGEffectChooseFile = HGChooseFile,
     HGEffectGallery = HGGallery,
+    HGEffectInspectUI = HGInspectUI,
+    HGEffectInspectPoint = HGInspectPoint,
 };
 
 // Shared with main_menu_state in Scene/queries.blood.

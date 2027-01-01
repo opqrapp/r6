@@ -2,6 +2,8 @@ namespace outline
 
 // Stable command IDs are part of the saved settings and @command: searches.
 priv fn shortcut_id(op: CommandOp, a: CommandArg) -> str {
+    if op == .InspectUI { return "view.inspectUI" }
+    if op == .InspectPoint { return "view.inspectPoint" }
     if op == .ChooseFile { return "file.chooseFile" }
     if op == .Save { return "save:" }
     if op == .SaveAs { return "saveAs:" }
@@ -109,7 +111,7 @@ priv fn shortcut_category(op: CommandOp, a: CommandArg) -> str {
     }
     if op == .DuplicateWindow || op == .CyclePane || op == .MoveToPane || op == .SwapPane || op == .ClosePane { return "창과 패널" }
     if op == .SetStyle || op == .InlineStyle || op == .ClearStyle || op == .SplitCode || op == .Languages { return "서식" }
-    if op == .Search || op == .Find || op == .ReplaceInDocument || op == .Sidebar || op == .Palette || op == .Setting ||
+    if inspection_command(op) || op == .Search || op == .Find || op == .ReplaceInDocument || op == .Sidebar || op == .Palette || op == .Setting ||
        op == .NavigateBack || op == .NavigateForward ||
        op == .ResetFont || op == .ToggleCompleted || op == .ToggleNavigation || op == .RevealDocument { return "보기" }
     if is_editor_op(op) || op == .MoveBranch || op == .CopyBranch || op == .OutlineMode || op == .FocusOut ||

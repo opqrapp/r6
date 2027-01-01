@@ -76,7 +76,7 @@ priv fn binding_items(bindings: ShortcutBindings) -> Vec<ShortcutItem> {
 
 // A shortcut added after the user assigned its key must yield to that saved rule.
 priv fn suppress_new_default(old: ShortcutBindings, cmd: ShortcutCommand, rules: Vec<ShortcutRule>, restoring: bool) -> bool {
-    if cmd.id != "app.keyboardShortcuts" && cmd.id != "search.replaceCurrentDocument" { return false }
+    if !inspection_command(cmd.op) && cmd.id != "app.keyboardShortcuts" && cmd.id != "search.replaceCurrentDocument" { return false }
     for edit in old.rules { if edit.id == cmd.id && edit.removal { return false } }
     for rule in rules {
         if !rule.removal && rule.expression.is_empty() && overlapping_keys(cmd.stroke, rule.stroke) &&

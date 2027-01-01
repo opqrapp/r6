@@ -82,7 +82,8 @@ priv fn scene_content(app: Editor, hangul_end: u64 = 0) -> (Vec<Draw>, Vec<Part>
     let detached = out.len()
     draw_pane_drop(mut out, app)
     draw_list_drag(mut out, app)
-    draw_control_hint(mut out, app, frame.parts)
+    if app.shell.inspector.mode == .Off { draw_control_hint(mut out, app, frame.parts) }
+    else { draw_inspector(mut out, app) }
     for i in detached..out.len() { out[i].popup_layer = .Detached }
     (move out, std.mem.take(mut frame.parts))
 }

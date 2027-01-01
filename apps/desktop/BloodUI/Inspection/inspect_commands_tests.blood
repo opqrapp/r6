@@ -1,0 +1,64 @@
+namespace outline
+
+test "inspection wins before popover dismissal and preserves the original field selection" {
+    provide { Store, GlyphMeasure } {
+        let app = searching_organization_app()
+        assert find_action(mut app, .FindOption, .SearchScope, .None)
+        prepare_pane_menu(mut app)
+        let mode = app.shell.menu.mode
+        assert mode != .Idle && kept_search(app)
+        let handle = std.hot.box_new(move app)
+        assert editor_action(handle, command_code(.KeyStroke), 7, 0, 0, 0, 0.0, 0.0, std.bytes.of_str("i"))
+        assert editor_query(handle, 12) == command_code(.InspectPoint)
+        assert editor_action(handle, command_code(.ClearEffect), 0, 0, 0, 0, 0.0, 0.0, [])
+        assert editor_action(handle, command_code(.InspectUI), 0, 0, 0, 0, 0.0, 0.0, [])
+        assert editor_query(handle, 12) == command_code(.InspectUI)
+        assert editor_action(handle, command_code(.ClearEffect), 0, 0, 0, 0, 0.0, 0.0, [])
+        assert !editor_action(handle, command_code(.InspectPoint), 1, 0, 0, 0, 0.0, 0.0, [])
+        let kept = std.hot.try_with_box_mut<Editor, bool>(handle) { mut editor =>
+            kept_search(editor) && editor.shell.menu.mode == mode &&
+                mark_input(mut editor.docs[0].input, "글", caret_at(1), caret_at(1))
+        } ?? false
+        assert kept
+        assert !editor_action(handle, command_code(.KeyStroke), 3, 0, 0, 0, 0.0, 0.0, std.bytes.of_str("i"))
+        assert !editor_action(handle, command_code(.InspectUI), 0, 0, 0, 0, 0.0, 0.0, [])
+        let composing = std.hot.try_with_box<Editor, bool>(handle) { editor =>
+            editor.docs[0].input.mark.is_some() && editor.effect == .Idle && editor.shell.menu.mode == mode
+        } ?? false
+        assert composing && std.hot.try_box_drop<Editor>(handle)
+    }
+}
+
+test "inspection actions use their glossary names in the command palette and host ABI" {
+    provide { Store, GlyphMeasure } {
+        for op in [CommandOp.InspectUI, .InspectPoint] {
+            let app = window_organization_app()
+            let title = ui_term_name(if op == .InspectUI { UITerm.InspectUI } else { UITerm.InspectPoint })
+            assert shell_command(mut app.shell, .Palette, .None, .None)
+            app.shell.query = title.clone()
+            let assert .Some(hit) = shell_submit(app.shell)
+            assert hit.op == op
+            assert submit_field(mut app)
+            assert app.shell.field == .Idle && host_effect_code(app.effect) == command_code(op)
+            assert command_op(command_code(op)) == .Some(op)
+        }
+    }
+}
+
+test "new inspection defaults yield to existing personal bindings, including menu dispatch" {
+    provide { Store } {
+        let defaults = shortcut_fixture(false)
+        assert key_op(defaults, "cmd+shift+i", "") == .Some(.InspectUI)
+        assert key_op(defaults, "alt+cmd+shift+i", "") == .Some(.InspectPoint)
+        for key in ["cmd+shift+i", "alt+cmd+shift+i"] {
+            let saved = shortcut_archive([saved_rule("search.open", key, "")])
+            let loaded = restore_shortcuts(defaults.commands, saved, false)
+            assert !loaded.recovered && key_op(loaded, key, "") == .Some(.Search)
+            let s = shell_fixture()
+            s.key_items = binding_items(loaded)
+            s.key_revision = 1
+            let stroke = key_event(key, "").stroke
+            assert inspection_request(s, body_event(.KeyStroke, stroke.mods, 0, 0), stroke.key).is_none()
+        }
+    }
+}

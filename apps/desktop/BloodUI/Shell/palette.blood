@@ -107,6 +107,8 @@ priv fn palette_actions() -> Vec<PanelRow> {
         PanelRow { title: "다른 이름으로 저장…", op: .SaveAs },
         PanelRow { title: "다른 컬렉션으로 이동…", op: .MoveDocument },
         PanelRow { title: "내보내기", op: .ExportOutline },
+        PanelRow { title: ui_term_name(.InspectUI), op: .InspectUI },
+        PanelRow { title: ui_term_name(.InspectPoint), op: .InspectPoint },
         PanelRow { title: "UI 컴포넌트 둘러보기", op: .Gallery },
         PanelRow { title: "즐겨찾기 전환", op: .ToggleFavorite },
         PanelRow { title: "패널 닫기", op: .ClosePane },

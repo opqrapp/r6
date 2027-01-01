@@ -20,6 +20,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
     HGInputTarget _inputTarget;
     NSTimeInterval _inputSince;
     BOOL _ignoreMouseSequence;
+    BOOL _inspectionPress;
     HGCanvas *_canvas;
     NSTimer *_timer;
     NSTimer *_completionTimer;
@@ -78,6 +79,9 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 
 - (BOOL)send:(HGEvent)e text:(NSString *)text {
     NSAssert(NSThread.isMainThread, @"Only the AppKit thread may dispatch editor events");
+    if (self.inspecting && (e.op == HGActivateControl || e.op == HGControlKey || e.op == HGKeyStroke ||
+        e.op == HGSelect || e.op == HGMark || e.op == HGInsert || e.op == HGFinish)) return NO;
+    if (self.inspecting && (self.window.attachedSheet || !hg_query(self.handle, HGReady))) [self cancelInspection];
     BOOL fromIME = e.op == HGInsert || e.op == HGMark || e.op == HGFinish;
     BOOL viewOnly = e.op == HGDragTick || e.op == HGCompletionTick || e.op == HGBlink || e.op == HGScroll || e.op == HGResize || e.op == HGPoll || e.op == HGAutosave;
     // Modeless Korean input commits each edit, including replacements of the preceding syllable.
@@ -249,6 +253,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 }
 
 - (void)resize {
+    [self cancelInspection];
     NSSize size = self.bounds.size;
     if (!_canvas || !self.window || size.width < 1 || size.height < 1) return;
     [self send:(HGEvent){.op = HGResize, .x = size.width, .y = size.height} text:nil];
@@ -288,6 +293,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 }
 
 - (void)sendFocus:(BOOL)focused {
+    if (!focused) [self cancelInspection];
     NSEvent *event = NSApp.currentEvent;
     NSPoint p = NSMakePoint(-1, -1);
     if (focused && event.window == self.window &&
@@ -313,6 +319,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 }
 
 - (BOOL)resignFirstResponder {
+    [self cancelInspection];
     [self send:(HGEvent){.op = HGFocus} text:nil];
     return YES;
 }
@@ -323,6 +330,12 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 }
 
 - (void)mouseDown:(NSEvent *)event {
+    _inspectionPress = self.inspecting;
+    if (_inspectionPress) {
+        _ignoreMouseSequence = YES;
+        if (![self predatesInputTarget:event]) [self inspectionPointer:event];
+        return;
+    }
     _ignoreMouseSequence = [self predatesInputTarget:event];
     if (_ignoreMouseSequence) return;
     [self dismissControlHint];
@@ -361,6 +374,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+    if (self.inspecting) return;
     if (_ignoreMouseSequence) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     if (hg_query(self.handle, HGReady) && hg_query(self.handle, HGDraggedTab) &&
@@ -377,6 +391,12 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 }
 
 - (void)mouseUp:(NSEvent *)event {
+    // Escape or a focus change can end inspection before the release arrives.
+    if (_inspectionPress || self.inspecting) {
+        if (_inspectionPress && self.inspecting) [self inspectionPointer:event];
+        _inspectionPress = NO;
+        return;
+    }
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     hg_control_pointer(self.handle, p.x, p.y, false);
     if (_ignoreMouseSequence) {
@@ -399,6 +419,7 @@ typedef NS_ENUM(NSUInteger, HGInputTarget) {
 }
 
 - (void)keyDown:(NSEvent *)event {
+    if (self.inspecting) { [self inspectionKey:event]; return; }
     if ([self predatesInputTarget:event]) return;
     if (!hg_query(self.handle, HGReady)) {
         // Never start an input-method session on behalf of a future document.

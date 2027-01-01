@@ -9,7 +9,7 @@
 
 닷빔(dotbeam)은 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS 아웃라이너입니다. 워크스페이스마다 폴더와 개요 문서, 일반 파일을 모아 관리합니다. 개인 작업과 공유받은 자료를 [한 창에서 함께 열 수 있습니다](apps/desktop/BloodUI/README.md#한-창에서-여러-공간-쓰기).
 
-[브랜드 가이드와 원본](docs/brand/README.md) · [데스크톱 앱 사용법과 단축키](apps/desktop/BloodUI/README.md) · [문서 공유와 공동 편집](docs/collaboration.md) · [워크스페이스 저장 설계](docs/workspace-storage.md) · [코드 구성 원칙](docs/engineering.md) · [MVP 기획 문서](output/pdf/r6-mvp.pdf)
+[브랜드 가이드와 원본](docs/brand/README.md) · [데스크톱 앱 사용법과 단축키](apps/desktop/BloodUI/README.md) · [UI 용어 사전과 살펴보기](docs/ui-glossary.md) · [문서 공유와 공동 편집](docs/collaboration.md) · [워크스페이스 저장 설계](docs/workspace-storage.md) · [코드 구성 원칙](docs/engineering.md) · [MVP 기획 문서](output/pdf/r6-mvp.pdf)
 
 ## 저장소 구조
 

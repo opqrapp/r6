@@ -6,6 +6,7 @@ static NSPasteboardType const outlineType = @"com.opqrapp.pado.rich-text";
 
 // A key queued during restore may reach the responder chain after the editor is ready.
 static BOOL documentCommandReady(HGInputView *view) {
+    if (view.inspecting) return NO;
     NSEvent *event = NSApp.currentEvent;
     return hg_query(view.handle, HGReady) == 1 &&
         (event.type != NSEventTypeKeyDown || ![view predatesInputTarget:event]);
@@ -135,6 +136,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 }
 
 - (void)performCommand:(NSMenuItem *)item {
+    if ((item.tag == HGInspectUI || item.tag == HGInspectPoint) && !self.canInspect) return;
     if (!documentCommandReady(self)) return;
     if ((item.tag == HGNavigateBack || item.tag == HGNavigateForward) && ![self validateMenuItem:item]) return;
     if (item.tag == HGNewDocument && hg_query(self.handle, HGIsFileWindow)) { [self send:(HGEvent){.op = HGNewFile} text:nil]; return; }
@@ -273,6 +275,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (self.inspecting) return NO;
     HGAction op = item.tag;
     if ((item.action == @selector(performCommand:) || item.action == @selector(performEdit:) ||
          item.action == @selector(rowClipboard:) || item.action == @selector(chooseOutline:)) &&
@@ -292,6 +295,7 @@ static void updateAppearanceState(NSMenuItem *item, uint64_t handle, HGSettingOp
     if (hg_query(self.handle, HGGalleryActive) && item.action != @selector(performEdit:))
         return item.action == @selector(performCommand:) && op == HGCloseTab;
     if (item.action == @selector(performCommand:)) {
+        if (op == HGInspectUI || op == HGInspectPoint) return self.canInspect;
         if (op == HGToggleCompleted) {
             item.title = hg_query(self.handle, HGCompletedHidden) ? @"완료된 항목 보기" : @"완료된 항목 숨기기";
         }

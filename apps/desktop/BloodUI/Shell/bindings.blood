@@ -42,6 +42,8 @@ priv fn default_keys() -> Vec<KeyBinding> {
         KeyBinding { op: .Find, a: .None, key: "f", mods: 1 },
         KeyBinding { op: .ReplaceInDocument, a: .None, key: "f", mods: 5 },
         KeyBinding { op: .Search, a: .None, key: "k", mods: 1 },
+        KeyBinding { op: .InspectUI, a: .None, key: "i", mods: 3 },
+        KeyBinding { op: .InspectPoint, a: .None, key: "i", mods: 7 },
         KeyBinding { op: .Palette, a: .None, key: "p", mods: 3 },
         KeyBinding { op: .Sidebar, a: .Settings, key: ",", mods: 1 },
         KeyBinding { op: .Shortcuts, a: .None, key: "/", mods: 1 },

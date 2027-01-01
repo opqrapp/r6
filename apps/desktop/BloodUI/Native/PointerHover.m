@@ -4,6 +4,7 @@
 @implementation HGInputView (PointerHover)
 
 - (void)magnifyWithEvent:(NSEvent *)event {
+    if (self.inspecting) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSEventPhase phase = event.phase;
     uint64_t flags = phase == NSEventPhaseNone ? 3 : 0;
@@ -31,6 +32,7 @@
 }
 
 - (void)cursorAt:(NSPoint)p flags:(NSEventModifierFlags)flags {
+    if (self.inspecting) { [self showPointer:self.inspectionPinned ? NSCursor.arrowCursor : NSCursor.crosshairCursor]; return; }
     if (hg_pane_menu_state(self.handle)) { [self showPointer:NSCursor.arrowCursor]; return; }
     uint64_t kind = hg_editor_cursor(self.handle, p.x, p.y, (flags & NSEventModifierFlagCommand) != 0);
     NSCursor *cursor = kind == 6 ? NSCursor.resizeUpDownCursor : kind == 7 ? NSCursor.openHandCursor :
@@ -52,6 +54,7 @@
 }
 
 - (void)showControlHint {
+    if (self.inspecting) return;
     if (!self.window.keyWindow || !self.handle || NSEvent.pressedMouseButtons) {
         self.trackingControlHint = NO;
         return;
@@ -66,6 +69,7 @@
 }
 
 - (void)mouseMoved:(NSEvent *)event {
+    if (self.inspecting) { [self inspectionPointer:event]; return; }
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     BOOL changed = hg_control_pointer(self.handle, p.x, p.y, false);
     uint64_t menu = hg_pane_menu_state(self.handle);
@@ -84,18 +88,21 @@
 }
 
 - (void)settleMenuHover {
+    if (self.inspecting) return;
     if (!self.window.keyWindow || !self.handle || hg_pane_menu_state(self.handle) != 2) return;
     NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
     if (hg_control_pointer(self.handle, p.x, p.y, false)) [self paint];
 }
 
 - (void)mouseExited:(NSEvent *)event {
+    if (self.inspecting) return;
     [self dismissControlHint];
     BOOL changed = hg_control_pointer(self.handle, -1, -1, false);
     if (hg_hover_image(self.handle, -1, -1) || changed) [self paint];
 }
 
 - (void)scrollWheel:(NSEvent *)event {
+    if (self.inspecting) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     double delta = event.scrollingDeltaY;
     if (fabs(event.scrollingDeltaX) > fabs(delta) &&

@@ -4,6 +4,7 @@
 
 extern uint64_t test_init(void);
 extern void captureMenus(HGInputView *view, NSString *directory);
+extern void checkInspection(HGInputView *view);
 extern void checkWorkspaceCreation(HGInputView *view);
 extern void checkBloodEditing(HGInputView *view, NSArray<NSString *> *arguments);
 
@@ -109,6 +110,7 @@ uint64_t hg_os_run(uint64_t h, double width, double height, double minW, double 
         benchmarkBlood(view, args);
     } else {
         checkPanes(view);
+        checkInspection(view);
         NSString *directory = NSProcessInfo.processInfo.environment[@"R6_UI3_CAPTURE"];
         if (directory.length && [args containsObject:@"--panes"]) captureMenus(view, directory);
         if (![args containsObject:@"--panes"] && ![[args.firstObject lastPathComponent] isEqualToString:@"editing-audit"]) {

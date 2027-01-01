@@ -163,6 +163,7 @@ pub fn editor_text(h: u64, key: u64, mut out: [u8]) -> u64 {
         }
         if key == 5 { return app.payload.clone() }
         if app.locked || !app.ready { return "" }
+        if key == 98 { return inspect_copy_text(app.shell.inspector) }
         if key == 9 { return paste_target(app) }
         if app.active != 0 && key == 8 { return plain_rows(app.docs[app.active]) }
         if app.active != 0 && (key == 6 || key == 7) {

@@ -133,8 +133,18 @@ static void outlineMenu(NSMenu *outline) {
     command(outline, @"다른 문서로 가지 복사…", @"", HGCopyBranch, HGNoArgument);
 }
 
+static NSString *inspectionTitle(HGAction op) {
+    uint8_t bytes[256];
+    uint64_t length = hg_inspection_title(op, bytes, sizeof(bytes));
+    if (!length || length > sizeof(bytes)) return @"";
+    return [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+}
+
 static void viewMenu(NSMenu *view) {
     command(view, @"명령 팔레트…", @"P", HGPalette, HGNoArgument);
+    command(view, inspectionTitle(HGInspectUI), @"I", HGInspectUI, HGNoArgument);
+    modified(view, inspectionTitle(HGInspectPoint), @"i", HGInspectPoint, HGNoArgument,
+             NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption);
     command(view, @"뒤로 가기", @"", HGNavigateBack, HGNoArgument);
     command(view, @"앞으로 가기", @"", HGNavigateForward, HGNoArgument);
     [view addItem:NSMenuItem.separatorItem];
