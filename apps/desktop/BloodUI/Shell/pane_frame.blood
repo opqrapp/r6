@@ -90,7 +90,7 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     let rect = cells[2]
     if split_in_header(strip) {
         // Keep the document actions anchored to the right edge.
-        tab_buttons(mut f, p.id, Box { x: header.x + 4.0, w: TAB_ACTION_SPACE, ..header })
+        tab_buttons(mut f, s, p.id, Box { x: header.x + 4.0, w: TAB_ACTION_SPACE, ..header })
         header.x += TAB_ACTION_SPACE
         header.w -= TAB_ACTION_SPACE
     }

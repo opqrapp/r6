@@ -1,5 +1,36 @@
 namespace outline
 
+priv fn assert_split_buttons(f: ShellFrame, active: u64) {
+    let right = false
+    let down = false
+    for part in f.parts {
+        if part.op != .SplitPane { continue }
+        assert part.b == .Value(active)
+        let assert .Some(action) = shell_hit(f, part.x + 13.0, part.y + 13.0)
+        assert action.op == .SplitPane && action.a == part.a && action.b == part.b
+        if part.a == .Right {
+            assert !right
+            right = true
+        } else {
+            assert part.a == .Down && !down
+            down = true
+        }
+    }
+    assert right && down
+    for hit in f.hits {
+        if hit.op == .SplitPane { assert hit.b == .Value(active) }
+    }
+}
+
+test "closing the last tab removes split buttons from the empty pane" {
+    let s = shell_fixture()
+    assert close_tab(mut s, 0)
+    let f = shell_frame(s, 1120.0, 744.0)
+    assert f.strips.len() == 1 && current_tab(s) == 0
+    for part in f.parts { assert part.op != .SplitPane }
+    for hit in f.hits { assert hit.op != .SplitPane }
+}
+
 test "a 660pt editor keeps two tabs per split beside navigation on the title row" {
     let s = window_organization_shell(8)
     s.side_width = 232.0
@@ -31,9 +62,12 @@ test "a 660pt editor keeps two tabs per split beside navigation on the title row
         let assert .Some(close) = shell_hit(f, end - 14.0, 20.0)
         assert close.op == .CloseTab && close.a == .Value(pane.tab)
         assert unclaimed(f, end + 10.0, 20.0)
-        let assert .Some(split) = shell_hit(f, strip.x + strip.w - 15.0, 20.0)
-        assert split.op == .SplitPane && split.b == .Value(pane.id)
     }
+    assert_split_buttons(f, s.active)
+    let left_tab = s.panes[0].tab
+    assert select_tab(mut s, left_tab)
+    assert s.active == s.panes[0].id
+    assert_split_buttons(shell_frame(s, width, 744.0), s.active)
 
     // Below the two-tab threshold, scroll within that pane without moving either strip.
     let narrow = shell_frame(s, width - 50.0, 744.0)
@@ -52,6 +86,7 @@ test "a vertical split keeps its lower strip local when the top pair is narrow" 
     assert split_pane(mut s, .Down)
     let f = shell_frame(s, 757.0, 660.0)
     assert f.strips.len() == 3
+    assert_split_buttons(f, s.active)
     for hit in f.strips {
         let r = hit.rect
         if hit.a == .Value(s.active) { assert r.y > TITLE_BAR_HEIGHT && r.h == 34.0 }
@@ -61,7 +96,7 @@ test "a vertical split keeps its lower strip local when the top pair is narrow" 
     }
 }
 
-test "a minimum width split shares the title row and keeps both sets of pane actions" {
+test "a minimum width split keeps split actions in the active pane" {
     let s = window_organization_shell(8)
     s.catalog.synced = true
     s.navigation.forward = "다음 문서"
@@ -84,14 +119,7 @@ test "a minimum width split shares the title row and keeps both sets of pane act
             let assert .Some(drop) = drop_site(s, width, 640.0, r.x + 6.0, 20.0)
             assert drop.strip && drop.pane == arg_value(hit.a) && drop.before == arg_value(tab.a)
         }
-        let actions = 0u64
-        for part in f.parts {
-            if part.op != .SplitPane { continue }
-            let assert .Some(action) = shell_hit(f, part.x + 13.0, part.y + 13.0)
-            assert action.op == .SplitPane && action.a == part.a && action.b == part.b
-            actions += 1
-        }
-        assert actions == 2 * f.strips.len()
+        assert_split_buttons(f, s.active)
     }
 }
 

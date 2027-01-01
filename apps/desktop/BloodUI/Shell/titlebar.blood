@@ -127,8 +127,8 @@ priv fn pane_strip(tabs: Box, body: Box, column: Box, scale: bool) -> Box {
     area(start, tabs.y, end - start, tabs.h)
 }
 
-priv fn tab_buttons(mut f: ShellFrame, pane: u64, strip: Box) {
-    if f.gallery { return }
+priv fn tab_buttons(mut f: ShellFrame, s: Shell, pane: u64, strip: Box) {
+    if f.gallery || pane != s.active || current_tab(s) == 0 { return }
     let y = strip.y + (strip.h - 26.0) * 0.5
     let cells = shell_cells(area(strip.x, y, strip.w, 26.0), false, [.Fill, .Fixed(26.0), .Fixed(26.0), .Fixed(4.0)])
     let right = Hit { rect: cells[1], op: .SplitPane, b: value_arg(pane), a: .Right }

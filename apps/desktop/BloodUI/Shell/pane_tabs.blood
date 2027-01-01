@@ -127,5 +127,5 @@ priv fn pane_tabs(mut f: ShellFrame, s: Shell, p: Pane, strip: Box) {
             for j in first..f.draws.len() { f.draws[j].opacity *= 0.65 }
         }
     }
-    if !split_in_header(strip) { tab_buttons(mut f, p.id, strip) }
+    if !split_in_header(strip) { tab_buttons(mut f, s, p.id, strip) }
 }
