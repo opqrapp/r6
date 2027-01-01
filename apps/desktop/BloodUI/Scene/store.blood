@@ -319,6 +319,9 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         app.login_focus = FocusScope {}
         app.switching = false
         app.panel_pending = false
+        clear_wizard_session(mut app.shell)
+        for window in mut app.windows { clear_wizard_session(mut window.shell) }
+        if app.shell.orgTree.pending { forget_organization_rows(mut app.shell) }
         app.panel_space_share = 0
         close_space_share(mut app.shell)
         app.web_request = .None

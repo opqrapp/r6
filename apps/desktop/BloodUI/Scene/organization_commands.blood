@@ -1,0 +1,119 @@
+namespace outline
+
+priv fn directory_focus(mut app: Editor, op: CommandOp, a: CommandArg) {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    for part in frame.parts {
+        if part.enabled && part.op == op && part.a == a && part.b == .None {
+            remember_stop(mut app.shell.controls, part)
+            return
+        }
+    }
+}
+
+priv fn directory_position(s: Shell, id: str) -> CommandArg {
+    for i in 0..s.organizations.len() {
+        if s.organizations[i].organization is .Some(node) && node.kind == .Root && node.id == id {
+            return value_arg(i + 1)
+        }
+    }
+    .None
+}
+
+priv fn begin_organization_edit(mut s: Shell, op: CommandOp, a: CommandArg) -> bool {
+    let .Some(node) = organization_target(s, op, a) else { return false }
+    let id = node.id.clone()
+    blur_field(mut s)
+    s.orgTree.previous = s.orgTree.filter
+    s.orgTree.previous_offset = dock_offset(s, panel_code(.Organizations))
+    s.orgTree.previous_selection = s.orgTree.selected.clone()
+    s.orgTree.selected = id.clone()
+    s.orgTree.editing = id.clone()
+    s.orgTree.error = ""
+    s.field = op
+    s.target = arg_value(a)
+    s.query = if organization_destructive(op) { "" } else { s.orgTree.drafts.remove(id) ?? node.name.clone() }
+    s.controls.active = false
+    reveal_organization(mut s, id)
+    true
+}
+
+priv fn resume_organization_edit(mut s: Shell, a: CommandArg) -> bool {
+    let .Some(root) = organization_root(s, a) else { return false }
+    let id = root.id.clone()
+    if s.orgTree.drafts.get_view(id).is_none() { return false }
+    let op = CommandOp.RenameOrganization
+    for row in s.organizations {
+        if row.op != op { continue }
+        if row.organization is .Some(node) && node.id == id {
+            let target = row.a
+            return begin_organization_edit(mut s, op, target)
+        }
+    }
+    false
+}
+
+priv fn cancel_organization_edit(mut app: Editor) -> bool {
+    let id = app.shell.orgTree.editing.clone()
+    restore_organization_position(mut app.shell)
+    dismiss_field(mut app.shell)
+    let position = directory_position(app.shell, id)
+    directory_focus(mut app, .OrganizationMore, position)
+    true
+}
+
+priv fn submit_organization_edit(mut app: Editor, confirm: bool, a: CommandArg) -> bool needs { Store } {
+    let op = app.shell.field
+    if app.panel_pending || app.docs[0].input.mark.is_some() || !organization_field(op) { return false }
+    if confirm != organization_destructive(op) || (confirm && a != value_arg(app.shell.target)) { return false }
+    let target = app.shell.target
+    let id = app.shell.orgTree.editing.clone()
+    let .Some(node) = organization_target(app.shell, op, value_arg(target)) else { return false }
+    if node.id != id { return false }
+    if op == .DeleteOrganization && node.managedSpaces { return false }
+    let text = app.docs[0].input.base.text.trim()
+    if text.is_empty() || (confirm && text != node.name) {
+        app.shell.orgTree.error = if confirm { "조직 이름을 정확히 입력하세요." } else { "조직 이름을 입력하세요." }
+        return false
+    }
+    if op == .RenameOrganization && text == node.name { return cancel_organization_edit(mut app) }
+    app.shell.orgTree.error = ""
+    app.shell.orgTree.pending = true
+    let ok = panel_action(mut app, op, target, text)
+    if !ok && app.shell.orgTree.pending {
+        app.shell.orgTree.pending = false
+        app.shell.orgTree.error = app.shell.message.clone()
+    }
+    ok
+}
+
+priv fn directory_action(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg)
+        -> Option<bool> needs { Store } {
+    if op == .NewOrganization || op == .Wizard { return .Some(wizard_start(mut app, op, a, b)) }
+    if op == .WizardInvite { return .Some(false) }
+    if organization_field(app.shell.field) {
+        if app.shell.orgTree.pending { return .Some(false) }
+        if op == .Dismiss { return .Some(cancel_organization_edit(mut app)) }
+        if op == .PreviousChoice || op == .NextChoice { return .Some(false) }
+        if op == .Submit || op == .OrganizationConfirm {
+            if b != .None || app.shell.sidebar != panel_code(.Organizations) { return .Some(false) }
+            return .Some(submit_organization_edit(mut app, op == .OrganizationConfirm, a))
+        }
+        if op != .ResizeSidebar && op != .ScrollList && op != .ResizeSplit { blur_field(mut app.shell) }
+    }
+    if op == .OrganizationConfirm { return .Some(false) }
+    if !organization_field(op) && op != .OrganizationFilter && op != .OrganizationToggle &&
+       op != .OrganizationMore && op != .OrganizationResume { return .None }
+    if app.shell.sidebar != panel_code(.Organizations) || app.panel_pending || (op != .OrganizationToggle && b != .None) {
+        return .Some(false)
+    }
+    if organization_field(op) { return .Some(begin_organization_edit(mut app.shell, op, a)) }
+    if op == .OrganizationResume { return .Some(resume_organization_edit(mut app.shell, a)) }
+    if op == .OrganizationFilter {
+        let .OrgFilter(filter) = a else { return .Some(false) }
+        app.shell.orgTree.filter = filter
+        app.shell.dock_offsets[panel_code(.Organizations)] = 0
+        return .Some(true)
+    }
+    if op == .OrganizationToggle { return .Some(directory_toggle(mut app.shell, a, b)) }
+    .Some(open_directory_menu(mut app, a))
+}

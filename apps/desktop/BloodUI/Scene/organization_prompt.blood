@@ -11,8 +11,6 @@ priv fn organization_prompt(op: CommandOp) -> str {
         .ChangeMemberRole => "역할을 변경할 계정의 이메일"
         .BlockMember => "내보내고 관리 공간에서 차단할 계정의 이메일"
         .RemoveMember => "멤버를 내보내려면 해당 이메일 주소를 입력하세요"
-        .LeaveOrganization => "조직에서 나가려면 조직 이름을 입력하세요"
-        .DeleteOrganization => "조직을 삭제하려면 조직 이름을 입력하세요"
         .InviteMessage => "초대 메시지 · 최대 240자"
         .SendInvite => "이메일 초대를 발송하려면 ‘초대’를 입력하세요"
         .AgentName => "에이전트 이름"

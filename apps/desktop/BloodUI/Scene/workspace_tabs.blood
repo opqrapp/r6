@@ -63,6 +63,7 @@ priv fn install_switched_catalog(mut app: Editor, move next: Catalog) needs { St
     app.shell.results.clear()
     app.shell.rows.clear()
     app.shell.inbox.clear()
+    forget_organization_edit(mut app.shell)
     app.shell.organizations.clear()
     app.shell.offset = 0
     let other = app.shell.dock.other.icons.contains(3)
