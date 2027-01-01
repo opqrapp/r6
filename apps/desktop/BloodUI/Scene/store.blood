@@ -330,7 +330,6 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
     if app.shell.find.fetching.is_some() || app.shell.find.peek.is_some() {
         changed = poll_find_preview(mut app) || changed
     }
-    if app.shell.sidebar == 16 && !app.panel_pending { changed = updates_panel(mut app, .Idle) || changed }
     if app.panel_pending { changed = poll_panel(mut app) || changed }
     if app.shell.message.is_empty() && !state.sync.is_empty() {
         app.shell.message = state.sync.clone()

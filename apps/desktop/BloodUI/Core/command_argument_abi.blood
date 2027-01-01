@@ -167,6 +167,7 @@ priv fn command_arg(op: CommandOp, raw: u64) -> CommandArg {
             3 => .RecoverWorkspace
             _ => .Invalid(raw)
         }
+        .Updates => optional_flag(raw, .UpdateStatus)
         .SwitchServer => match raw {
             0 => .None
             1 => .Beta

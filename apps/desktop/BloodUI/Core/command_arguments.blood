@@ -35,7 +35,7 @@ priv enum CommandArg {
     DisplaySection, WorkspaceSection, AppSection, SyncMenu,
     ScrollUp, ScrollDown, ExplorerUp, ExplorerDown,
     ToggleSync, SyncNow, ConfigureSync, RecoverWorkspace,
-    Beta, Production,
+    UpdateStatus, Beta, Production,
     Previous, Next,
     AccountMenu, AccountBack, AccountAppearance, EditProfile, ConfirmLogout, Logout,
     FontSettings, FontPicker,

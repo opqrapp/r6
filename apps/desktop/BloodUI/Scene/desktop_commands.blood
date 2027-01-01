@@ -234,19 +234,14 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
         if is_paste_or_delete_op(op) && !resume_edit_target(mut app, i) { return false }
         return timed_edit_command(mut app, i, op, a, b, text)
     }
-    if op == .SwitchServer && app.shell.sidebar == 16 && (a == .Beta || a == .Production) {
+    if op == .SwitchServer && app.shell.sidebar == UPDATE_PANEL && (a == .Beta || a == .Production) {
         let name = if a == .Beta { "베타" } else { "운영" }
         let title = "$name 서버로 재시작 · 미전송 변경은 이 Mac에 남습니다. ‘전환’ 입력"
         start_prompt(mut app.shell, op, 0, title, "")
         app.shell.pending_server = a
         return true
     }
-    if op == .Updates || is_update_op(op) {
-        if app.panel_pending || !save_all(mut app) { return false }
-        blur_field(mut app.shell)
-        app.shell.sidebar = 16
-        return updates_panel(mut app, op)
-    }
+    if op == .Updates || is_update_op(op) { return updates_panel(mut app, op) }
     if is_publication_action(op) && !publication_action_valid(app.shell, op, a) { return false }
     if (op == .AgentToken || op == .PublicationPassword) && text.is_empty() { return set_effect(mut app, command_effect(op), std.text.show(arg_value(a))) }
     if op == .CopyPublicationLink {

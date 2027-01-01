@@ -10,15 +10,22 @@ priv fn update_byte_label(count: u64) -> str needs { Store } {
     text.clone()
 }
 
+priv fn update_percent(s: UpdateSession) -> Option<u64> {
+    let .Some(progress) = update_progress(s) else { return .None }
+    // Keep exact whole percentages (e.g. 57 of 100) when the product fits.
+    if s.received <= u64.MAX / 100 { return .Some(s.received * 100 / s.expected) }
+    .Some(std.f64.floor(progress * 100.0).to_u64())
+}
+
 priv fn update_title(s: UpdateSession) -> (str, CommandOp) needs { Store } {
     match s.phase {
         .Idle => ("업데이트 확인", if s.can_check { .CheckUpdates } else { .Idle })
         .Checking => ("업데이트 확인 중…", .Idle)
         .Available => ("다운로드", .InstallUpdate)
         .Downloading => {
+            if !s.cancel && s.received == 0 && s.expected == 0 { return ("다운로드 중…", .Idle) }
             let bytes = update_byte_label(s.received)
-            if update_progress(s) is .Some(progress) {
-                let percent = std.f64.floor(progress * 100.0).to_u64()
+            if update_percent(s) is .Some(percent) {
                 return ("다운로드 $percent% · $bytes / ${update_byte_label(s.expected)}", .Idle)
             }
             ("다운로드 중 · $bytes", .Idle)
@@ -27,6 +34,7 @@ priv fn update_title(s: UpdateSession) -> (str, CommandOp) needs { Store } {
         .Downloaded => ("설치 준비", .InstallUpdate)
         .Ready | .Scheduled | .Blocked => ("재시작하여 설치", .InstallUpdate)
         .Restarting => ("재시작 중…", .Idle)
+        .RetryRestart => ("재시작 다시 시도", .InstallUpdate)
         .Failed => ("다시 시도", .InstallUpdate)
     }
 }
@@ -60,10 +68,15 @@ priv fn update_rows(s: UpdateSession) -> Vec<PanelRow> needs { Store } {
 }
 
 priv fn updates_panel(mut app: Editor, op: CommandOp) -> bool needs { Store } {
-    let h = Store.update_session(command_code(op), dirty(app))
+    if app.panel_pending { return false }
+    if op != .Updates { return perform_update(mut app, op) }
+    if !save_all(mut app) { return false }
+    let h = Store.update_session(command_code(.Idle), false)
     if h == 0 { return false }
-    let .Some(rows) = std.hot.try_with_box<UpdateSession, Vec<PanelRow>>(h) { s => update_rows(s) } else { return false }
-    if op == .Idle && std.json.encode(rows) == std.json.encode(app.shell.rows) { return false }
-    app.shell.rows = move rows
+    blur_field(mut app.shell)
+    app.shell.sidebar = UPDATE_PANEL
+    app.shell.hidden_columns &= 2
+    app.shell.offset = 0
+    let _ = present_updates(mut app, h)
     true
 }

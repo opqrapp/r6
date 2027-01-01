@@ -1,6 +1,7 @@
 namespace outline
 
 priv fn leave_modal(mut s: Shell) {
+    if s.update_open { close_update_popover(mut s); return }
     let publication = publishing(s)
     dismiss_field(mut s)
     if publication { close_publication(mut s) }
@@ -75,7 +76,7 @@ priv fn publication_blocks_edit(op: CommandOp) -> bool {
 
 priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
     let mode = app.shell.sidebar
-    let input = app.shell.field != .Idle
+    let input = !app.shell.update_open && app.shell.field != .Idle
     let composing = app.docs[app.active].input.mark.is_some()
     if e.op == .Cancel && !composing {
         if app.shell.recording { return .Some(invoke(mut app, .CancelShortcut, .None, .None, "")) }

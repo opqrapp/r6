@@ -117,6 +117,7 @@ priv fn show_focus(mut f: ShellFrame, focus: FocusScope) {
 priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
     if !p.enabled || app.docs[app.active].input.mark.is_some() { return false }
     app.shell.controls.active = false
+    if p.op == .Updates && p.a == .UpdateStatus { return invoke(mut app, p.op, p.a, p.b, "") }
     if p.op == .PaneItem { return pane_menu_activate(mut app, arg_value(p.a), p.b == .ChildMenu, true) }
     if p.op == .NewPage { return page_action(mut app, p) }
     if app.shell.gallery.active { return gallery_select(mut app, p) }

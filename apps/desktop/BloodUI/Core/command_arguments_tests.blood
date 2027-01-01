@@ -12,6 +12,8 @@ test "native zero has command-specific meaning and dynamic IDs keep their full r
     assert command_arg(.SplitPane, 0) == .Right
     assert command_arg(.SelectText, 0) == .Word
     assert command_arg(.Sync, 0) == .ToggleSync
+    assert command_arg(.Updates, 0) == .None && command_arg(.Updates, 1) == .UpdateStatus
+    assert command_arg(.Updates, 2) == .Invalid(2) && command_option(.Updates, 1) == .Invalid(1)
     assert command_arg(.SwitchServer, 0) == .None
     assert command_arg(.OpenDocument, 0) == .None
     assert command_option(.DockDivider, 0) == .CloseSidebar

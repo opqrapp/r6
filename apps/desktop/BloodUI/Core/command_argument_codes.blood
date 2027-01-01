@@ -110,6 +110,7 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .SyncNow => 1
         .ConfigureSync => 2
         .RecoverWorkspace => 3
+        .UpdateStatus => 1
         .Beta => 1
         .Production => 2
         .Previous => 0

@@ -153,7 +153,8 @@ priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mod
         }
         if row.op != .Idle {
             let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
-            part(mut f, hit, row.title, BUTTON, selected, true)
+            let name = update_action_label(row.op, row.title, s.update.version) ?? row.title.clone()
+            part(mut f, hit, name, BUTTON, selected, true)
         }
     }
     side_scrollbar(mut f, r, slices.len(), cells.len(), start)
