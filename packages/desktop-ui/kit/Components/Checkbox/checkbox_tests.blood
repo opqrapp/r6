@@ -92,3 +92,20 @@ test "figma mixed checkbox fits its mark inside a full height keyboard action" {
     w.input_with(mut s, .Key { key: .Space }, draw_figma, update)
     assert s == .Checked
 }
+
+priv fn draw_row(s: ui.kit.CheckState, mut v: ui.View<Msg>) {
+    deskui.checkbox(mut v, "row", "", s, false, .Figma { dark: true }, .Toggle)
+}
+
+test "a standalone indicator leaves hover to its row and keeps its full action" {
+    let s = ui.kit.CheckState.Checked
+    let w = ui.Scene.open<Msg>(32, 16.0, 24.0)
+    let sh = ui.FakeShell {}
+    let id = ui.key("row").child("action")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_row)
+    let assert .Some(i) = w.slab.shown.find(id)
+    assert w.slab.shown.style[i].hover_bg.is_none()
+    assert w.slab.shown.presented[i].h == 24.0
+    w.input_with(mut s, .Activate { id }, draw_row, update)
+    assert s == .Unchecked
+}

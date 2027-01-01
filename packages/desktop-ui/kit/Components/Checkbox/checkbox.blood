@@ -34,7 +34,8 @@ pub fn checkbox<Msg>(
             font: theme.control_font(ui.Font.sized(theme.control_type(), theme.control_face()))
             color: .Some(if disabled { p.muted } else { p.ink })
             bg: .Some(ui.Color.clear())
-            hover_bg: if figma && !disabled { .Some(p.bg) } else { .None }
+            // An indicator without a label sits inside a row that owns its hover background.
+            hover_bg: if figma && !disabled && !label.is_empty() { .Some(p.bg) } else { .None }
             radius: if figma { FIGMA_RADIUS } else { 0.0 }
             pad: if placement == .Trailing { theme.label_insets(0.0, side + SPACE_XS) }
                  else { theme.label_insets(side + SPACE_SM, 0.0) }
