@@ -70,7 +70,7 @@ priv fn run_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg
     if inspection_command(op) { return request_inspection(mut app, op, a, b) }
     if op == .Updates && b == .Settings { return open_update_settings(mut app) }
     if app.shell.update_settings.is_some() { return update_settings_command(mut app, op, a) }
-    if trash_command(mut app, op, a) is .Some(done) { return done }
+    if trash_command(mut app, op, a, b) is .Some(done) { return done }
     if space_share_command(mut app, op, a, b) is .Some(done) { return done }
     if directory_action(mut app, op, a, b) is .Some(done) { return done }
     if (publishing(app.shell) || trash_owns_input(app.shell)) && is_document_edit_op(op) { return false }

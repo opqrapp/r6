@@ -26,7 +26,7 @@ priv fn close_trash_popup(mut s: Shell) {
 }
 
 priv fn restore_trash(mut app: Editor, key: u64) -> bool needs { Store } {
-    if key == 0 && app.shell.trash.editing != 0 && app.shell.trash.checked.contains(app.shell.trash.editing) {
+    if trash_edit_checked(app.shell.trash) {
         let .Some(r) = trash_frame(app) else { return false }
         let start = app.shell.trash.offset
         let shown = trash_visible_rows(app.shell, r)
@@ -46,7 +46,7 @@ priv fn restore_trash(mut app: Editor, key: u64) -> bool needs { Store } {
     }
     let risky = for i in app.shell.trash.rows {
         let item: view ArchiveItem = app.shell.trash.items[i]
-        if (key == 0 || key == item.key) && app.shell.trash.checked.contains(item.key) &&
+        if (query.keys.len() != 1 || query.keys[0] == item.key) && app.shell.trash.checked.contains(item.key) &&
            !trash_risk(item).is_empty() { break true }
     } else { false }
     app.shell.trash.pending = .Some(move query)
@@ -85,27 +85,10 @@ priv fn confirm_trash(mut app: Editor) -> bool needs { Store } {
 
 priv fn trash_popup_action(mut app: Editor, op: CommandOp, key: u64) -> bool needs { Store } {
     let kind = app.shell.trash.popup
-    if op == .TrashCancel {
-        close_trash_popup(mut app.shell)
-        app.archive_next = .None
-        return true
-    }
+    if op == .TrashCancel { return cancel_trash_popup(mut app) }
     if op == .TrashAccept { return confirm_trash(mut app) }
     if kind == .Move && op == .TrashReview && app.shell.trash.recheck {
         app.shell.trash.reviewed = !app.shell.trash.reviewed
-        return true
-    }
-    if kind == .Scope && op == .TrashChoose {
-        let listed = for scope in app.shell.trash.scopes {
-            if scope.scope == key { break true }
-        } else { false }
-        if !listed { return false }
-        close_trash_popup(mut app.shell)
-        if app.shell.trash.scope != key {
-            app.shell.trash.scope = key
-            app.shell.trash.filter = ""
-            trash_filter(mut app.shell.trash)
-        }
         return true
     }
     if kind == .More {
@@ -121,8 +104,12 @@ priv fn trash_popup_action(mut app: Editor, op: CommandOp, key: u64) -> bool nee
         return true
     }
     if op == .TrashPurgeToggle && app.shell.trash.emptying {
+        let .Some(scope) = trash_action_scope(app.shell.trash) else { return false }
+        if !trash_can_empty(app.shell.trash) { return false }
         for i in app.shell.trash.rows {
-            if app.shell.trash.items[i].key != key { continue }
+            let item: view ArchiveItem = app.shell.trash.items[i]
+            if item.key != key { continue }
+            if item.scope != scope || !item.canPurge { return false }
             if !app.shell.trash.purge.insert(key) { let _ = app.shell.trash.purge.remove(key) }
             app.shell.trash.word = ""
             return true
@@ -131,13 +118,13 @@ priv fn trash_popup_action(mut app: Editor, op: CommandOp, key: u64) -> bool nee
     false
 }
 
-priv fn trash_command(mut app: Editor, op: CommandOp, a: CommandArg) -> Option<bool> needs { Store } {
+priv fn trash_command(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg) -> Option<bool> needs { Store } {
     let popup = app.shell.trash.popup
-    if !trash_action(op) && op != .ArchiveList {
+    let tool = op == .Sidebar && a == .TrashTool
+    if !trash_action(op) && op != .ArchiveList && !tool {
         if popup != .None { return .Some(false) }
-        if app.shell.trash.open && op == .Sidebar && a == .Spaces {
-            close_trash(mut app.shell)
-            return .Some(true)
+        if op == .Sidebar || op == .Search || op == .Shortcuts || op == .RevealDocument {
+            app.shell.trash.list_focus = false
         }
         return .None
     }
@@ -146,7 +133,9 @@ priv fn trash_command(mut app: Editor, op: CommandOp, a: CommandArg) -> Option<b
     }
     let shifted = std.mem.replace(mut app.shell.trash.shifted, false)
     trash_blur(mut app)
-    if op == .ArchiveList && popup == .None { return .Some(open_trash(mut app)) }
+    if (op == .ArchiveList || tool) && popup == .None {
+        return .Some(open_trash(mut app, if tool { b } else { .ShowTool }))
+    }
     if popup != .Message && archive_bounds(app, popup == .Move).is_none() {
         close_trash(mut app.shell)
         return .Some(false)

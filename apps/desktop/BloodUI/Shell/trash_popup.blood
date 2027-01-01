@@ -78,14 +78,14 @@ priv fn measure_trash_popup(mut s: Shell, width: f64, height: f64) needs { Glyph
     if s.trash.popup == .None || width < 490.0 || height < 300.0 { return }
     let t: view TrashPanel = s.trash
     let layout = TrashPopupLayout { popup: t.popup }
-    let menu = t.popup == .Scope || t.popup == .More
-    let w = std.f64.min(width - 16.0, if t.popup == .Purge { 520.0 } else { 412.0 })
+    let menu = t.popup == .More
+    let w = std.f64.min(width - 16.0, 412.0)
     let fixed = 68.0f64
     let line = TRASH_LINE
     if menu {
-        w = if t.popup == .Scope { 304.0 } else { 224.0 }
+        w = 304.0
         trash_popup_menu(mut layout, t, w)
-        fixed = if t.popup == .More { 32.0 } else { 16.0 }
+        fixed = 32.0
         line = 24.0
     } else {
         layout.rect.w = w
@@ -116,6 +116,7 @@ priv fn measure_trash_popup(mut s: Shell, width: f64, height: f64) needs { Glyph
 }
 
 priv fn trash_restore_text(mut layout: TrashPopupLayout, t: TrashPanel) needs { GlyphMeasure } {
+    let .Some(scope) = trash_action_scope(t) else { layout.valid = false; return }
     let .Some(query) = t.pending else { layout.valid = false; return }
     let keys = Set.new<u64>()
     for key in query.keys { let _ = keys.insert(key) }
@@ -124,7 +125,7 @@ priv fn trash_restore_text(mut layout: TrashPopupLayout, t: TrashPanel) needs { 
     for item in t.items {
         if !keys.remove(item.key) { continue }
         let .Ok(next) = try total.checked_add(item.restoreCount) else { layout.valid = false; break }
-        if item.restoreCount == 0 || item.scope != t.scope || !t.checked.contains(item.key) { layout.valid = false; break }
+        if item.restoreCount == 0 || item.scope != scope || !item.canPurge || !t.checked.contains(item.key) { layout.valid = false; break }
         total = next
         let risk = trash_risk(item)
         if !risk.is_empty() { warnings.push(move risk) }
@@ -134,23 +135,36 @@ priv fn trash_restore_text(mut layout: TrashPopupLayout, t: TrashPanel) needs { 
         trash_text(mut layout, "복원할 항목 수를 확인하지 못했습니다.", .Failure)
         return
     }
-    trash_text(mut layout, "선택한 ${query.keys.len()}개를 복원할까요?", .Heading)
+    trash_text(mut layout, "${trash_scope_name(t, scope)} · 선택한 ${query.keys.len()}개를 복원할까요?", .Heading)
     trash_text(mut layout, "하위 포함 총 ${total}개", .Body)
     for warning in warnings { trash_text(mut layout, warning, .Failure) }
 }
 
+priv fn trash_purge_label(t: TrashPanel, item: ArchiveItem) -> str {
+    let label = "${item.name} · ${trash_kind(item)}"
+    if (t.names.lookup(item.name) ?? 0) > 1 { label.push(" · ${trash_number(item)}") }
+    label
+}
+
 priv fn trash_purge_text(mut layout: TrashPopupLayout, t: TrashPanel) needs { GlyphMeasure } {
-    trash_text(mut layout, "${trash_scope_name(t)} · 영구 삭제 확인", .Heading)
+    let .Some(scope) = trash_action_scope(t) else { layout.valid = false; return }
+    trash_text(mut layout, "${trash_scope_name(t, scope)} · 영구 삭제 확인", .Heading)
+    let extras = 0u64
+    let example = ""
     let total = 0u64
     let selected = 0u64
     let count = 0u64
     let space = false
     for item in t.items {
-        if item.scope != t.scope { continue }
+        if item.scope != scope { continue }
         total += 1
         if !t.purge.contains(item.key) { continue }
         let .Ok(next) = try count.checked_add(item.count) else { layout.valid = false; break }
-        if item.count == 0 { layout.valid = false; break }
+        if item.count == 0 || !item.canPurge { layout.valid = false; break }
+        if t.emptying && !t.checked.is_empty() && !t.checked.contains(item.key) {
+            if extras == 0 { example = item.name.clone() }
+            extras += 1
+        }
         count = next
         selected += 1
         if item.kind == "workspace" { space = true }
@@ -163,35 +177,52 @@ priv fn trash_purge_text(mut layout: TrashPopupLayout, t: TrashPanel) needs { Gl
     layout.word = trash_needs_word(t)
     trash_text(mut layout, "하위 포함 ${count}개 · 이 범위에 ${total - t.purge.len()}개 남음", .Body)
     if space { trash_text(mut layout, "별도 보관한 하위 자료도 포함됩니다.", .Body) }
-    let scope = if t.scope == 0 { "내 개인 자료만 삭제됩니다." } else { "조직 전체에 적용됩니다." }
-    trash_text(mut layout, "$scope 댓글과 첨부도 삭제되며 앱에서 복원할 수 없습니다.", .Failure)
-    trash_text(mut layout, "기기 사본과 백업의 즉시 삭제는 보장하지 않습니다. 경로에는 보관 당시 이름이 표시될 수 있습니다.", .Note)
+    if extras > 0 {
+        let extra = if extras == 1 { "‘$example’" } else { "‘$example’ 등 ${extras}개" }
+        trash_text(mut layout, "목록에서 체크하지 않은 ${extra}도 삭제됩니다.", .Failure)
+    }
+    let impact = if scope == 0 { "내 개인 자료만 삭제됩니다." } else { "조직 전체에 적용됩니다." }
+    trash_text(mut layout, "$impact 댓글과 첨부도 삭제되며 앱에서 복원할 수 없습니다.", .Failure)
+    trash_text(mut layout, "기기 사본과 백업은 바로 삭제되지 않을 수 있습니다.", .Note)
     if t.emptying { trash_text(mut layout, "남길 항목은 체크를 해제하세요.", .Body) }
     for i in t.rows {
         let item: view ArchiveItem = t.items[i]
-        if !t.emptying && !t.purge.contains(item.key) { continue }
+        if item.scope != scope || (!t.emptying && !t.purge.contains(item.key)) { continue }
         let toggle: Option<u64> = if t.emptying { .Some(i) } else { .None }
-        trash_text(mut layout, item.name, .Heading, toggle)
-        trash_text(mut layout, "${trash_kind(item)} · ${item.detail}", .Note, toggle)
+        trash_text(mut layout, trash_purge_label(t, item), .Body, toggle)
     }
 }
 
-priv fn trash_popup_menu(mut layout: TrashPopupLayout, t: TrashPanel, width: f64) needs { GlyphMeasure } {
-    if t.popup == .Scope {
-        let face = caption_weight(.Figma, false)
-        for scope in t.scopes {
-            let label = find_middle(scope.group, width - 56.0, 11.0, face)
-            layout.menu.push(PaneItem { title: scope.group.clone(), visible: label.clone(), checked: t.scope == scope.scope,
-                                        op: if t.busy { .Idle } else { .TrashChoose }, a: value_arg(scope.scope) })
-        }
-        return
+priv fn trash_scope_name(t: TrashPanel, scope: u64) -> str {
+    if scope == 0 { return "개인 자료" }
+    for group in t.scopes {
+        if group.scope == scope { return group.group.clone() }
     }
-    let clear = !t.rows.is_empty() && t.checked.len() == t.rows.len()
-    let complete = !t.busy && !t.rows.is_empty() && trash_scope_complete(t)
+    ""
+}
+
+priv fn trash_popup_menu(mut layout: TrashPopupLayout, t: TrashPanel, width: f64) needs { GlyphMeasure } {
+    let clear = trash_all_checked(t)
+    let selection_label = "항목 하나를 먼저 체크하세요"
+    let empty = "소속 전체 비우기…"
+    if trash_action_scope(t) is .Some(scope) {
+        let name = trash_scope_name(t, scope)
+        let total = 0u64
+        for item in t.items {
+            if item.scope == scope { total += 1 }
+        }
+        selection_label = "$name 결과 전체 선택"
+        empty = "$name 전체 ${total}개 비우기…"
+    }
+    if clear { selection_label = "선택 해제" }
+    let purge = if t.checked.is_empty() { "선택 항목 영구 삭제…" } else { "선택한 ${t.checked.len()}개 영구 삭제…" }
+    let face = caption_weight(.Figma, false)
+    let room = width - 56.0
     layout.menu = [
-        PaneItem { title: if clear { "선택 해제" } else { "현재 결과 전체 선택" },
-                   op: if (!t.busy && clear) || complete { .TrashAll } else { .Idle } },
-        PaneItem { title: "선택 항목 영구 삭제…", op: if t.busy || t.checked.is_empty() { .Idle } else { .TrashPurge }, divider: true },
-        PaneItem { title: "이 휴지통 비우기…", op: if complete && t.filter.is_empty() { .TrashEmpty } else { .Idle } }
+        PaneItem { title: selection_label.clone(), visible: find_middle(selection_label, room, 13.0, face).clone(),
+                   op: if !t.busy && (clear || trash_scope_complete(t)) { .TrashAll } else { .Idle } },
+        PaneItem { title: purge, op: if t.busy || t.checked.is_empty() { .Idle } else { .TrashPurge }, divider: true },
+        PaneItem { title: empty.clone(), visible: find_middle(empty, room, 13.0, face).clone(),
+                   op: if trash_can_empty(t) { .TrashEmpty } else { .Idle } }
     ]
 }

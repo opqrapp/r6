@@ -88,6 +88,7 @@ priv fn preferences(mut app: Editor, save: bool) needs { Store } {
     }
     restore_dock(mut app.shell, p.dock)
     restore_explorer(mut app, move p.explorer)
+    load_docked_trash(mut app)
 }
 
 priv fn archive_windows(app: Editor) -> (Vec<u64>, Option<PaneArchive>) {

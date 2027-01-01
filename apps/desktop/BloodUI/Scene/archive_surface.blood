@@ -51,11 +51,24 @@ priv fn update_archive_surface(mut app: Editor) {
     app.archive_surface = .Some(ArchiveSurface { revision: app.shell.catalog.accessRevision, ..source.clone() })
 }
 
-// Mirror the actual dock slot, including split columns and right-hand explorers.
+priv fn current_archive_surface(app: Editor, source: ArchiveSurface) -> bool {
+    owns_archive_surface(app, source) && source.revision == app.shell.catalog.accessRevision &&
+        !app.shell.gallery.active && !app.shell.file && !app.switching && !app.unbound
+}
+
+// A temporarily hidden list may keep its keys, but commands still require visible bounds.
+priv fn can_keep_trash_list(app: Editor) -> bool {
+    let .Some(source) = app.archive_surface else { return false }
+    if source.anchor.is_some() || !current_archive_surface(app, source) { return false }
+    let d: view DockLayout = app.shell.dock
+    let stack: view ToolStack = if d.other.icons.contains(TRASH_TOOL) { d.other } else { d.main }
+    part_index(tool_parts(stack, stack.active), TRASH_TOOL).is_some()
+}
+
+// Mirror the actual dock slot, including a moved or vertically split Trash panel.
 priv fn archive_bounds(app: Editor, moving: bool) -> Option<Box> {
     let .Some(source) = app.archive_surface else { return .None }
-    if !owns_archive_surface(app, source) || source.revision != app.shell.catalog.accessRevision ||
-       app.shell.gallery.active || app.shell.file || app.switching || app.unbound { return .None }
+    if !current_archive_surface(app, source) { return .None }
     if moving { return source.anchor }
     let s: view Shell = app.shell
     if source.anchor.is_some() || s.space_share.is_some() || (s.trash.popup == .None && overlay_mode(s)) ||

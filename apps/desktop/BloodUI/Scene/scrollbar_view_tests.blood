@@ -101,12 +101,12 @@ test "scrollbar ink follows dark pane and trash menus in a light UI3 window" {
         let expected = if contrast { 0.437f32 } else { 0.052f32 }
         assert view_rgb(pane) == 0xffffff && pane.a == expected
 
-        app.shell.trash.popup = .Scope
-        app.shell.trash.layout = TrashPopupLayout { popup: .Scope, rect: r, limit: 3, menu: move rows }
+        app.shell.trash.popup = .More
+        app.shell.trash.layout = TrashPopupLayout { popup: .More, rect: r, limit: 3, menu: move rows }
         let trash = control_frame(app.shell)
         draw_trash_popup(mut trash, app.shell)
-        let scope = rendered_scrollbar_ink(app, move trash)
-        assert view_rgb(scope) == 0xffffff && scope.a == expected
+        let more = rendered_scrollbar_ink(app, move trash)
+        assert view_rgb(more) == 0xffffff && more.a == expected
 
         let panel = control_frame(app.shell)
         side_scrollbar(mut panel, r, 6, 3, 0, .Tool { tool: .Explorer })

@@ -129,6 +129,7 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             let rect = area(end, y, slot, PANEL_BUTTON_SIZE)
             panel_button(mut f, Hit { rect, op: .Sidebar, a: tool_arg(mode), b: .RestoreTool }, "rectangle.split.1x2", "복원", 14.0)
         }
+        if mode == TRASH_TOOL { end = trash_title_actions(mut f, s.trash, end, y) }
         if mode == SHORTCUT_TOOL { end = shortcut_title_actions(mut f, s, r, end, y) }
         if mode == 3 {
             if !s.find.history {

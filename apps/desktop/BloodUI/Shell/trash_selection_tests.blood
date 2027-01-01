@@ -121,32 +121,22 @@ test "trash reload matches only failed identities and keeps the edited draft thr
     assert t.editing == 0 && t.checked.is_empty() && t.failed.is_empty()
 }
 
-test "trash request errors allow inline edits and a lost scope never silently switches" {
+test "trash list shows every authorized scope and restricts mixed operations" {
     let t = trash_list_fixture()
-    assert trash_toggle(mut t, 1, false)
-    t.pending = trash_restore_query(mut t, 0)
-    t.busy = true
-    trash_failure(mut t, "이미 있는 이름")
-    assert !t.busy && t.notice == "이미 있는 이름" && trash_edit(mut t, 1)
-    t.scope = 9
-    trash_filter(mut t)
-    assert t.rows == [4] && t.checked.is_empty()
-    trash_load(mut t, ArchiveResult { scopes: [ArchiveScope { scope: 0, group: "개인" }],
-                                     items: [trash_sample(1, "ABC")] })
-    assert t.rows.is_empty() && t.scope == 9 && !trash_scope_complete(t)
-}
-
-test "trash starts on an occupied scope only when no scope is preferred" {
-    let result = ArchiveResult {
-        scopes: [ArchiveScope { scope: 0, group: "개인" }, ArchiveScope { scope: 9, group: "팀" }],
-        items: [trash_sample(5, "팀 자료", 9)]
-    }
-    let t = TrashPanel { scope: u64.MAX }
-    trash_load(mut t, result.clone())
-    assert t.scope == 9 && t.rows.len() == 1
-    t.scope = 0
-    trash_load(mut t, move result)
-    assert t.scope == 0 && t.rows.is_empty()
+    assert t.rows == [0, 1, 2, 3, 4] && trash_action_scope(t).is_none()
+    trash_select_all(mut t, false)
+    assert t.checked.is_empty() && !trash_can_empty(t) && !trash_begin_purge(mut t, true)
+    assert trash_toggle(mut t, 5, false) && trash_action_scope(t) == .Some(9)
+    assert !trash_toggle(mut t, 1, false) && !trash_toggle(mut t, 2, true)
+    assert t.checked.len() == 1 && t.checked.contains(5) && trash_all_checked(t)
+    let assert .Some(restore) = trash_restore_query(mut t, 0)
+    assert restore.keys == [5]
+    assert trash_begin_purge(mut t, true)
+    let assert .Some(purge) = trash_purge_query(t)
+    assert purge.keys == [5]
+    let _ = t.checked.insert(1)
+    assert trash_action_scope(t).is_none() && trash_restore_query(mut t, 0).is_none()
+    assert trash_purge_query(t).is_none() && !trash_begin_purge(mut t, false)
 }
 
 test "trash saved drafts stay attached to their own failed item until explicitly retried" {

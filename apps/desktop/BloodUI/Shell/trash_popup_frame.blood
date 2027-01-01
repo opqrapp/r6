@@ -54,7 +54,7 @@ priv fn trash_body_frame(mut f: ShellFrame, t: TrashPanel) {
             let checked = t.purge.contains(item.key)
             setting_check(mut f, area(rect.x, top, 16.0, TRASH_LINE), "", checked, false)
             let hit = Hit { rect, op: .TrashPurgeToggle, a: value_arg(item.key) }
-            part(mut f, hit, "${item.name} · ${item.detail}", SWITCH, checked, !t.busy)
+            part(mut f, hit, trash_purge_label(t, item), SWITCH, checked, !t.busy && t.layout.valid)
         } else {
             part(mut f, Hit { rect, op: .Idle }, name, LIST_ITEM, false, false)
         }
@@ -125,7 +125,7 @@ priv fn draw_trash_popup(mut f: ShellFrame, s: Shell) {
     f.field = .None
     f.side = .Some(t.layout.rect)
     if t.layout.popup != t.popup || t.layout.rect.w <= 0.0 { return }
-    let menu = t.popup == .Scope || t.popup == .More
+    let menu = t.popup == .More
     popover_surface(mut f, t.layout.rect, 12.0, if menu { UI3_MENU_SURFACE } else { POPOVER })
     if menu { trash_menu_frame(mut f, t) }
     else {

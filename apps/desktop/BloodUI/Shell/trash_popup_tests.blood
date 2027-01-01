@@ -102,27 +102,3 @@ test "UI3 empty trash keeps excluded rows and requires the exact word for multip
         assert checks == 2
     }
 }
-
-test "trash UI3 menus retain scope identities when scrolled and prevent filtered emptying" {
-    provide { GlyphMeasure } {
-        let s = trash_popup_fixture()
-        for i in 1u64..18u64 {
-            s.trash.scopes.push(ArchiveScope { scope: i, group: "조직 · 회사 $i" })
-        }
-        s.trash.popup = .Scope
-        measure_trash_popup(mut s, 490.0, 300.0)
-        assert s.trash.layout.limit > 0
-        s.trash.popup_offset = s.trash.layout.limit
-        let f = ShellFrame {}
-        draw_trash_popup(mut f, s)
-        assert f.hits[f.hits.len() - 1].a == .Value(17) && frame_draws(f, "조직 · 회사 17")
-        s.trash.filter = "노트"
-        trash_filter(mut s.trash)
-        s.trash.popup = .More
-        measure_trash_popup(mut s, 490.0, 300.0)
-        let menu = ShellFrame {}
-        draw_trash_popup(mut menu, s)
-        assert frame_hits(menu, .TrashAll) && !frame_hits(menu, .TrashEmpty) && !frame_hits(menu, .TrashPurge)
-        assert frame_draws(menu, "이 휴지통 비우기…")
-    }
-}

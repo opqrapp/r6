@@ -57,6 +57,9 @@ priv fn invoke(mut app: Editor, op: CommandOp, a: CommandArg, b: CommandArg, tex
     let shortcuts = tool_visible(app.shell, SHORTCUT_TOOL)
     take_explorer_navigation(mut app.shell, op)
     let ok = run_command(mut app, op, a, b, text)
+    if ok && (is_dock_op(op) || (op == .Sidebar && a != .TrashTool) || op == .ToggleNavigation) {
+        load_docked_trash(mut app)
+    }
     if app.navigation.replay && op == .Submit { return ok }
     let keep_selection = shortcuts != tool_visible(app.shell, SHORTCUT_TOOL) && document_caret_visible(app)
     if field == .Search && app.shell.field != .Search {

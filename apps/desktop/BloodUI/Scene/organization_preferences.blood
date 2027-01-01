@@ -87,6 +87,7 @@ priv fn read_arrival_preferences(mut app: Editor, pinned: bool) needs { Store } 
     app.shell.next_id = std.num.max(app.shell.next_id, next)
     restore_dock(mut app.shell, p.dock)
     restore_explorer(mut app, move p.explorer)
+    load_docked_trash(mut app)
 }
 
 // A later arrival stores nothing, so the stored layout where it arrives stays.
