@@ -1,5 +1,6 @@
 #import "PageWindow.h"
 #import "InputView.h"
+#import "TextScrollHost.h"
 #import "R6Pages.h"
 
 #import "StoreCodes.h"
@@ -294,6 +295,7 @@ void setPageWindowsLocked(BOOL value) {
         [NSButton buttonWithTitle:@"사본과 동기화…" target:self action:@selector(syncPageFile:)]
     ]];
     NSScrollView *scroll = [NSTextView scrollableTextView];
+    HGInstallTextScrollHost(scroll);
     _text = (NSTextView *)scroll.documentView;
     _text.richText = NO;
     _text.importsGraphics = NO;

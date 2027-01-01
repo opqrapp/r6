@@ -1,0 +1,143 @@
+namespace outline
+
+// Each native text viewport owns one scene. AppKit supplies flipped points
+// and paints the capsule, while Blood retains the springs and pressed fraction.
+priv struct TextScrollbar {
+    scene: ui.Scene<u64>
+    bounds: Box = area(0.0, 0.0, 0.0, 0.0)
+    slot: Option<Box> = .None
+    limit: f64 = 0.0
+    grip: Option<f64> = .None
+    activity: Option<u64> = .None
+    held: bool = false
+    visible: bool = false
+}
+
+priv struct TextThumb {
+    state: deskui.ScrollbarState
+    theme: deskui.Theme
+}
+
+priv fn declare_text_thumb(content: TextThumb, mut v: ui.View<u64>) {
+    let root = v.open_col("text", ui.Box { h: .Fill, snap: false })
+    deskui.scrollbar(mut v, "bar", content.state, content.theme, .SRGB)
+    v.end(move root)
+}
+
+@export("hg_scroll_open")
+pub fn native_scroll_open() -> u64 {
+    std.hot.box_new(TextScrollbar { scene: ui.Scene.open<u64>(8, 8.0, 32.0) })
+}
+
+@export("hg_scroll_close")
+pub fn native_scroll_close(h: u64) -> bool {
+    std.hot.try_box_drop<TextScrollbar>(h)
+}
+
+priv fn text_thumb_hit(bar: TextScrollbar, x: f64, y: f64) -> bool {
+    let .Some(rect) = bar.slot else { return false }
+    contains_point(scrollbar_strip(bar.bounds, rect), x, y)
+}
+
+@export("hg_scroll_hit")
+pub fn native_scroll_hit(h: u64, x: f64, y: f64) -> bool {
+    std.hot.try_with_box<TextScrollbar, bool>(h) { bar => bar.visible && text_thumb_hit(bar, x, y) } ?? false
+}
+
+@export("hg_scroll_press")
+pub fn native_scroll_press(h: u64, x: f64, y: f64) -> bool {
+    std.hot.try_with_box_mut<TextScrollbar, bool>(h) { mut bar =>
+        let .Some(slot) = bar.slot else { return false }
+        if !bar.visible || !text_thumb_hit(bar, x, y) { return false }
+        bar.grip = .Some(scrollbar_press(slot, y))
+        true
+    } ?? false
+}
+
+@export("hg_scroll_drag")
+pub fn native_scroll_drag(h: u64, y: f64) -> f64 {
+    std.hot.try_with_box<TextScrollbar, f64>(h) { bar =>
+        let .Some(grip) = bar.grip else { return -1.0 }
+        let .Some(slot) = bar.slot else { return -1.0 }
+        if !std.f64.is_finite(y) { return -1.0 }
+        let thumb = deskui.ScrollbarThumb { y: slot.y, h: slot.h }
+        thumb.drag_fraction(bar.bounds.h, y, grip) * bar.limit
+    } ?? -1.0
+}
+
+@export("hg_scroll_release")
+pub fn native_scroll_release(h: u64) {
+    let _ = std.hot.try_with_box_mut<TextScrollbar, bool>(h) { mut bar =>
+        bar.grip = .None
+        true
+    }
+}
+
+@derive(Copy)
+priv struct TextThumbFrame {
+    rect: Box
+    color: ui.Color
+    again: bool
+}
+
+priv fn text_thumb_frame(mut bar: TextScrollbar, bounds: Box, total: f64, offset: f64,
+                         x: f64, y: f64, scrolled: bool, theme: deskui.Theme,
+                         reduced: bool, now: u64) -> Option<TextThumbFrame> {
+    bar.visible = false
+    bar.bounds = bounds
+    bar.slot = scrollbar_slot(bounds, bounds.h, total, offset)
+    let .Some(slot) = bar.slot else {
+        bar.grip = .None
+        bar.held = false
+        bar.activity = .None
+        return .None
+    }
+    bar.limit = total - bounds.h
+    let held = bar.grip.is_some() || contains_point(scrollbar_strip(bounds, bounds), x, y)
+    if scrolled || (bar.held && !held) { bar.activity = .Some(now) }
+    bar.held = held
+    let idle = if bar.activity is .Some(start) { now >= start && now - start < 700_000_000 } else { false }
+    let state: deskui.ScrollbarState = if bar.grip.is_some() || text_thumb_hit(bar, x, y) { .Expanded }
+                                      else if held || idle { .Visible } else { .Hidden }
+    let content = TextThumb { state, theme }
+    bar.scene.prefer(if reduced { .Instant } else { .Full })
+    bar.scene.now_ns = now
+    bar.scene.slab.v.vw = slot.w.to_f32()
+    bar.scene.slab.v.vh = slot.h.to_f32()
+    bar.scene.invalidate()
+    let host = DesktopHost {}
+    let _ = bar.scene.step_with(content, mut host, ui.OutlineText {}, declare_text_thumb)
+    let id = ui.key("text").child("bar").child("thumb")
+    let i = bar.scene.slab.shown.find(id)?
+    let color = bar.scene.slab.shown.style[i].bg?
+    bar.visible = state != .Hidden && color.a > 0.0
+    let r = bar.scene.slab.shown.presented[i]
+    let rect = area(slot.x + r.x.to_f64(), slot.y, r.w.to_f64(), slot.h)
+    .Some(TextThumbFrame { rect, color, again: (!held && idle) || bar.scene.wants_frame_now() })
+}
+
+@export("hg_scroll_frame")
+pub fn native_scroll_frame(h: u64, width: f64, height: f64, total: f64, offset: f64,
+                           pointer_x: f64, pointer_y: f64, scrolled: bool, dark: bool,
+                           contrast: bool, reduced_motion: bool, now_ns: u64, mut out: [f64]) -> bool {
+    if out.len() < 8 { return false }
+    let bounds = area(0.0, 0.0, width, height)
+    let theme = deskui.Theme.Figma { dark, increase_contrast: contrast }
+    let result = std.hot.try_with_box_mut<TextScrollbar, Option<TextThumbFrame>>(h) { mut bar =>
+        text_thumb_frame(mut bar, bounds, total, offset, pointer_x, pointer_y, scrolled,
+                         theme, reduced_motion, std.num.max(now_ns, bar.scene.now_ns))
+    } ?? .None
+    let .Some(frame) = result else {
+        for i in 0..8 { out[i] = 0.0 }
+        return false
+    }
+    out[0] = frame.rect.x
+    out[1] = frame.rect.y
+    out[2] = frame.rect.w
+    out[3] = frame.rect.h
+    out[4] = frame.color.r.to_f64()
+    out[5] = frame.color.g.to_f64()
+    out[6] = frame.color.b.to_f64()
+    out[7] = frame.color.a.to_f64()
+    frame.again
+}

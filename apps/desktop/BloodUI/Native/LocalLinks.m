@@ -1,13 +1,12 @@
 #import "SessionSheets.h"
 #import "LocalLinksStore.h"
 #import "InputView.h"
+#import "TextScrollHost.h"
 #import <objc/runtime.h>
 
 // Keep the entire path inspectable even when it exceeds the width of a sheet.
 static NSScrollView *textPreview(NSAttributedString *text, CGFloat width, CGFloat maxHeight) {
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, width, maxHeight)];
-    scroll.hasVerticalScroller = YES;
-    scroll.autohidesScrollers = YES;
     scroll.drawsBackground = NO;
     NSTextView *body = [[NSTextView alloc] initWithFrame:scroll.contentView.bounds];
     body.editable = NO;
@@ -27,6 +26,7 @@ static NSScrollView *textPreview(NSAttributedString *text, CGFloat width, CGFloa
     CGFloat contentHeight = ceil(height) + 8;
     [scroll setFrameSize:NSMakeSize(width, MIN(maxHeight, contentHeight))];
     [body setFrameSize:NSMakeSize(scroll.contentSize.width, contentHeight)];
+    HGInstallTextScrollHost(scroll);
     return scroll;
 }
 

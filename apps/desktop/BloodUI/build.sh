@@ -22,7 +22,7 @@ if [[ ${1:-} == --test ]]; then
     files=("$ui"/Native/{Measure,ShortcutStorage,FindText,DocumentImages,Updates,ChannelStorage,AccountStorage,LoginListener}.m
            "$ui"/Native/{FormattedPaste,MarkdownPaste,MarkdownCode,HTMLPaste,PasteboardText}.m
            "$ui"/Native/{PasteLinks,PasteLinkScanner,PasteParagraphs}.m
-           "$ui"/Native/{LocalLinksStore,LocalLinks,SessionSheets}.m
+           "$ui"/Native/{LocalLinksStore,LocalLinks,SessionSheets,TextScrollHost}.m
            "$ui"/Tests/*.m)
     # Keep the standalone test process and its working directory isolated
     # from the development app, bundled resources and local workspace.
