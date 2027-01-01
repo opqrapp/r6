@@ -1,0 +1,96 @@
+namespace outline
+
+priv fn trash_panel_shell() -> Shell {
+    let s = shell_fixture()
+    let name = "오래된 회의록 · 워크스페이스 공유 회의 기록 🧑‍💻"
+    s.trash.open = true
+    s.trash.scopes = [ArchiveScope { scope: 0, group: "내 개인 자료" }]
+    for key in 1u64..7u64 {
+        s.trash.items.push(ArchiveItem {
+            key, scope: 0, group: "내 개인 자료", name: name.clone(), kind: "document", count: 1, restoreCount: 1
+            path: "오래된 워크스페이스 › 여러 부서 회의록 › 주간 회의 기록", detail: "보관 번호 #8-$key · 주간 회의 기록"
+        })
+    }
+    trash_filter(mut s.trash)
+    move s
+}
+
+test "narrow trash uses UI3 parts and identifies same-named rows even after clipping" {
+    let s = trash_panel_shell()
+    assert trash_toggle(mut s.trash, 2, false)
+    let f = ShellFrame {}
+    let r = area(73.0, 15.0, 170.0, 300.0)
+    draw_trash_panel(mut f, s, r)
+    let toggle = false
+    let restore = false
+    let picker = false
+    let number = false
+    for p in f.parts {
+        assert p.x >= r.x && p.x + p.w <= r.x + r.w
+        assert p.y >= r.y && p.y + p.h <= r.y + r.h
+        if p.op == .TrashToggle && arg_value(p.a) == 2 {
+            toggle = p.role == SWITCH && p.selected && p.label.contains("#8-2") && p.label.contains("주간 회의 기록")
+        }
+        if p.op == .TrashRestore { restore = p.enabled && p.label == "1개 복원" }
+    }
+    for d in f.draws {
+        if d.widget is .Select { picker = true }
+        if d.text.contains("…") && d.text.ends_with("#8-2") { number = true }
+    }
+    assert toggle && restore && picker && number
+}
+
+test "trash counts complete variable-height rows in both scroll directions" {
+    let s = trash_panel_shell()
+    let _ = s.trash.failed.insert(5)
+    let r = area(0.0, 0.0, 240.0, 192.0)
+    assert trash_visible_rows(s, r) == 2
+    assert trash_page_start(s, r, s.trash.rows.len()) == 4
+    s.trash.offset = 4
+    assert trash_visible_rows(s, r) == 2
+    assert trash_toggle(mut s.trash, 5, false)
+    assert trash_edit(mut s.trash, 5)
+    assert trash_visible_rows(s, r) == 1
+    assert trash_page_start(s, r, s.trash.rows.len()) == 5
+    s.field = .TrashName
+    s.trash.search = true
+    s.trash.notice = "해당 이름으로 복원하지 못했습니다."
+    let f = ShellFrame {}
+    let small = area(20.0, 32.0, 170.0, 160.0)
+    draw_trash_panel(mut f, s, small)
+    let assert .Some(field) = f.field
+    assert field.x >= small.x && field.x + field.w <= small.x + small.w
+    assert frame_hits(f, .TrashParent) && frame_hits(f, .TrashRetry)
+    for hit in f.hits { assert hit.rect.y + hit.rect.h <= small.y + small.h }
+}
+
+test "trash search keeps the input and clear action above an empty result" {
+    let s = trash_panel_shell()
+    s.trash.search = true
+    s.trash.filter = "없는 문서"
+    s.field = .TrashFilter
+    s.query = s.trash.filter.clone()
+    trash_filter(mut s.trash)
+    let f = ShellFrame {}
+    draw_trash_panel(mut f, s, area(0.0, 40.0, 180.0, 228.0))
+    assert f.field.is_some() && frame_hits(f, .TrashClearFilter)
+    assert !frame_hits(f, .TrashRestore) && !frame_hits(f, .TrashToggle)
+    let empty = false
+    for p in f.parts { if p.label == "검색 결과가 없습니다." { empty = true } }
+    assert empty
+}
+
+test "local trash numbers stay visible for duplicate names from the same workspace" {
+    let s = trash_panel_shell()
+    s.trash.items[0].detail = "경로 · 휴지통 번호 #123 · 공간 1d82af66"
+    s.trash.items[1].detail = "경로 · 휴지통 번호 #124 · 공간 1d82af66"
+    let f = ShellFrame {}
+    draw_trash_panel(mut f, s, area(0.0, 0.0, 170.0, 300.0))
+    let first = false
+    let second = false
+    for d in f.draws {
+        if d.text.ends_with("#123") { first = true }
+        if d.text.ends_with("#124") { second = true }
+    }
+    assert first && second
+}

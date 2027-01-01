@@ -1,13 +1,10 @@
 namespace outline
 
-test "archive commands and effects round trip through the typed host boundary" {
-    for op in [CommandOp.ArchiveList, .ArchivePreview, .ArchiveCommit] {
+test "only list and preview cross the native command boundary" {
+    for op in [CommandOp.ArchiveList, .ArchivePreview] {
         assert command_op(command_code(op)) == .Some(op) && native_command(op) && is_desktop_op(op)
     }
-    assert host_effect_code(.ArchivePreview) == command_code(.ArchivePreview)
-    assert host_effect_code(.ArchiveList) == command_code(.ArchiveList)
-    assert host_effect_code(.ArchiveComplete) == command_code(.ArchiveCommit)
-    assert host_effect_code(.ArchiveError) != host_effect_code(.ArchiveComplete)
+    assert !native_command(.ArchiveCommit) && !native_command(.TrashAccept)
 }
 
 test "archive menu distinguishes roots, empty space, files and equal IDs in another workspace" {
@@ -171,7 +168,7 @@ test "archive restore collects cached spaces even without removed tabs and after
         expect_store(.LoadPreferences, 0, .None, "")
         expect_store(.RetainOpen, 0, .None, "[11]")
         assert archive_response(mut app, true, std.json.encode(ArchiveResult {}))
-        assert app.effect == .ArchiveComplete && StoreScript.finish() == 0
+        assert app.shell.trash.popup == .None && StoreScript.finish() == 0
 
         app.shell = new_shell(organization_catalog(8, 11, 2))
         app.archive_job = .ArchiveCommit
@@ -198,12 +195,50 @@ test "archive preview, recheck and failure retain stashed and unsaved documents 
             assert !archive_response(mut app, true, "") && app.archive_job == op
             expect_store(.RetainOpen, 0, .None, "[2,3,5,11,13]")
             assert archive_response(mut app, true, std.json.encode(ArchiveResult { recheck: true, items: [item.clone()] }))
-            assert app.effect == .ArchivePreview && StoreScript.finish() == 0
+            assert app.shell.trash.popup == .Move && StoreScript.finish() == 0
             app.archive_job = op
             expect_store(.Catalog, 0, .None, "")
             expect_store(.RetainOpen, 0, .None, "[2,3,5,11,13]")
             assert archive_response(mut app, false, "요청 실패")
-            assert app.effect == .ArchiveError && StoreScript.finish() == 0
+            assert app.shell.trash.popup == .Message && StoreScript.finish() == 0
         }
     }
+}
+
+test "trash follows the explorer slot and anchors a move in the right workspace" {
+    let app = space_drag_fixture()
+    assert toggle_space_folder(mut app.shell, 12, 1)
+    for left in [true, false] {
+        app.shell.left = left
+        let frame = shell_frame(app.shell, app.width, app.height)
+        app.archive_surface = .Some(archive_surface(app, .ArchiveList, 0, 0))
+        assert archive_bounds(app, false) == frame.explorer && frame.explorer.is_some()
+        assert archive_bounds(app, true).is_none()
+        assert archive_row(app, 11, 2) == tree_row(frame, .OpenDocument, 2)
+        assert archive_row(app, 12, 2) == tree_row(frame, .PreviewDocument, 2)
+        assert archive_row(app, 12, 0) == tree_row(frame, .SpaceHeader, 12)
+        app.archive_surface = .Some(archive_surface(app, .ArchivePreview, 12, 2))
+        assert archive_bounds(app, true) == .Some(tree_row(frame, .PreviewDocument, 2))
+        assert archive_bounds(app, false).is_none()
+    }
+}
+
+test "a trash panel cannot outlive its window, account or access revision" {
+    let app = space_drag_fixture()
+    app.archive_surface = .Some(archive_surface(app, .ArchiveList, 0, 0))
+    assert archive_bounds(app, false).is_some()
+    app.locked = true
+    assert archive_bounds(app, false).is_none()
+    app.locked = false
+    app.shell.catalog.accessRevision = 888
+    assert archive_bounds(app, false).is_none()
+    update_archive_surface(mut app)
+    assert archive_bounds(app, false).is_some()
+    app.window = 99
+    assert archive_bounds(app, false).is_none()
+    app.window = 0
+    app.shell.catalog.account = "다른 계정"
+    assert archive_bounds(app, false).is_none()
+    update_archive_surface(mut app)
+    assert app.archive_surface.is_none()
 }
