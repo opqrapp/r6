@@ -1,3 +1,4 @@
+#import "SessionSheets.h"
 #import "LocalLinksStore.h"
 #import "InputView.h"
 #import <objc/runtime.h>
@@ -36,33 +37,34 @@ static void reportFailure(NSWindow *window, NSString *message) {
     [alert beginSheetModalForWindow:window completionHandler:nil];
 }
 
-static void reconnect(NSWindow *window, NSString *href, NSURL *previous) {
+static void reconnect(HGInputView *view, NSString *href, NSURL *previous) {
+    NSWindow *window = view.window;
     NSOpenPanel *picker = NSOpenPanel.openPanel;
     picker.message = @"이 Mac에서만 연결할 대상을 선택하세요.";
     picker.prompt = @"다시 연결";
     picker.canChooseDirectories = YES;
     picker.canChooseFiles = YES;
-    [picker beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+    HGPresentSessionSheet(view, picker, ^(NSModalResponse response) {
         if (response == NSModalResponseOK && !HGReconnectLocalLink(href, previous, picker.URL))
             reportFailure(window, @"연결을 저장하지 못했습니다. 기존 연결은 유지됩니다.");
-    }];
+    });
 }
 
-static void missingLink(NSWindow *window, NSString *href, NSURL *url) {
+static void missingLink(HGInputView *view, NSString *href, NSURL *url) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = url ? @"연결한 대상을 찾을 수 없습니다." : @"이 Mac에 연결되지 않은 링크입니다.";
     if (url) alert.accessoryView = textPreview([[NSAttributedString alloc] initWithString:url.path], 400, 160);
     [alert addButtonWithTitle:@"취소"].keyEquivalent = @"\e";
     [alert addButtonWithTitle:@"다시 연결…"];
     if (url) [alert addButtonWithTitle:@"경로 복사"];
-    [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
-        if (response == NSAlertSecondButtonReturn) reconnect(window, href, url);
+    HGPresentSessionSheet(view, alert, ^(NSModalResponse response) {
+        if (response == NSAlertSecondButtonReturn) reconnect(view, href, url);
         if (url && response == NSAlertThirdButtonReturn) {
             NSPasteboard *board = NSPasteboard.generalPasteboard;
             [board clearContents];
             if (![board setString:url.path forType:NSPasteboardTypeString]) NSBeep();
         }
-    }];
+    });
 }
 
 static NSDictionary *targetInfo(NSURL *url) {
@@ -83,7 +85,7 @@ static NSString *openTitle(NSURL *url, NSDictionary *info) {
 
 void HGOpenLocalLink(HGInputView *view, NSString *href) {
     NSWindow *window = view.window;
-    if (!window || window.attachedSheet) return;
+    if (!window || window.attachedSheet || hg_query(view.sessionHandle, HGReady) != 1) return;
     NSURL *stored = nil;
     if (!HGReadLocalLink(href, &stored)) {
         reportFailure(window, @"이 Mac의 링크 정보를 읽지 못했습니다.");
@@ -92,7 +94,7 @@ void HGOpenLocalLink(HGInputView *view, NSString *href) {
     NSURL *target = stored.URLByResolvingSymlinksInPath;
     NSDictionary *info = targetInfo(target);
     if (!info) {
-        missingLink(window, href, stored);
+        missingLink(view, href, stored);
         return;
     }
     NSAlert *alert = [NSAlert new];
@@ -102,7 +104,7 @@ void HGOpenLocalLink(HGInputView *view, NSString *href) {
     [alert addButtonWithTitle:@"Finder에서 보기"];
     NSString *title = openTitle(target, info);
     if (title) [alert addButtonWithTitle:title];
-    [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+    HGPresentSessionSheet(view, alert, ^(NSModalResponse response) {
         BOOL reveal = response == NSAlertSecondButtonReturn;
         if (!reveal && !(title && response == NSAlertThirdButtonReturn)) return;
         // A link, symlink or bundle may have changed while the sheet was open.
@@ -116,7 +118,7 @@ void HGOpenLocalLink(HGInputView *view, NSString *href) {
         if (reveal) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[target]];
         else if (![NSWorkspace.sharedWorkspace openURL:target])
             reportFailure(window, @"대상을 열 수 없습니다.");
-    }];
+    });
 }
 
 static char previewKey;
@@ -124,6 +126,7 @@ static char previewKey;
 @interface HGLocalPreview : NSViewController <NSPopoverDelegate>
 @property(nonatomic, weak) HGInputView *editor;
 @property(nonatomic, weak) NSPopover *popover;
+@property(nonatomic, strong) NSUUID *registration;
 @property(nonatomic, copy) void (^confirm)(BOOL);
 @property(nonatomic, strong) NSButton *apply;
 @end
@@ -131,13 +134,14 @@ static char previewKey;
 @implementation HGLocalPreview
 - (void)closeWithChoice:(NSButton *)sender {
     HGInputView *editor = self.editor;
+    if (!HGFinishPresentation(editor.sessionHandle, self.registration)) return;
     NSWindow *window = editor.window;
     void (^confirm)(BOOL) = self.confirm;
     BOOL useLinks = sender == self.apply;
     [self.popover close];
-    if (!window.visible || window.attachedSheet) return;
+    if (!confirm || !window.visible || window.attachedSheet || hg_query(editor.sessionHandle, HGReady) != 1) return;
     [window makeKeyWindow];
-    if ([window makeFirstResponder:editor] && window.firstResponder == editor && sender && confirm)
+    if ([window makeFirstResponder:editor] && window.firstResponder == editor && sender)
         confirm(useLinks);
 }
 
@@ -148,13 +152,15 @@ static char previewKey;
 
 - (void)popoverDidClose:(NSNotification *)notification {
     HGInputView *editor = self.editor;
+    HGFinishPresentation(editor.sessionHandle, self.registration);
+    self.confirm = nil;
     if (editor && objc_getAssociatedObject(editor, &previewKey) == notification.object)
         objc_setAssociatedObject(editor, &previewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 @end
 
 void HGPreviewLocalPaste(HGInputView *view, NSAttributedString *rendered, void (^confirm)(BOOL useLinks)) {
-    if (!view.window || view.window.attachedSheet || view.hasMarkedText) return;
+    if (!view.window || view.window.attachedSheet || view.hasMarkedText || hg_query(view.sessionHandle, HGReady) != 1) return;
     NSPopover *previous = objc_getAssociatedObject(view, &previewKey);
     [previous close];
     NSRect screen = [view firstRectForCharacterRange:view.selectedRange actualRange:NULL];
@@ -196,6 +202,10 @@ void HGPreviewLocalPaste(HGInputView *view, NSAttributedString *rendered, void (
     popover.contentSize = stack.fittingSize;
     popover.delegate = preview;
     preview.popover = popover;
+    preview.registration = HGTrackPresentation(view.sessionHandle, ^{
+        preview.confirm = nil;
+        [popover close];
+    });
     objc_setAssociatedObject(view, &previewKey, popover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [popover showRelativeToRect:anchor ofView:view preferredEdge:NSMaxYEdge];
     [stack.window makeKeyWindow];

@@ -7,7 +7,7 @@ priv enum SearchCancellation { Clear, KeepCatalog, ClosePanel }
 
 @derive(Copy)
 priv enum StoreArg {
-    None, Value(u64), AllowSection, RestoreTab, WaitForSave, KeepHistory,
+    None, Value(u64), RetryStartup, AllowSection, RestoreTab, WaitForSave, KeepHistory,
     Cancel(SearchCancellation), Panel(PanelKind), Path(PathKind), Picture(PictureKind)
 }
 
@@ -15,6 +15,11 @@ priv enum StoreArg {
 // originate in native file pickers and never need encoding by the scene.
 priv fn store_argument(op: StoreOp, id: u64, raw: u64) -> StoreArg fails { Issue } {
     match op {
+        .Catalog => match raw {
+            0 => .None
+            1 => if id == 0 { .RetryStartup } else { fail invalid_entry() }
+            _ => fail invalid_entry()
+        }
         .Archive | .PollArchive => if raw == 0 { .None } else { fail invalid_entry() }
         .PollPanel | .CloseOrganizationRead => {
             let .Some(kind) = panel_kind(raw) else { fail invalid_entry() }
@@ -51,7 +56,7 @@ priv fn store_argument_code(arg: StoreArg) -> Option<u64> {
         .None | .Cancel(.Clear) => .Some(0)
         .Value(value) => .Some(value)
         .Panel(kind) => .Some(panel_code(kind))
-        .AllowSection | .WaitForSave | .KeepHistory | .Cancel(.KeepCatalog) => .Some(1)
+        .RetryStartup | .AllowSection | .WaitForSave | .KeepHistory | .Cancel(.KeepCatalog) => .Some(1)
         .RestoreTab | .Cancel(.ClosePanel) => .Some(2)
         .Path(_) | .Picture(_) => .None
     }

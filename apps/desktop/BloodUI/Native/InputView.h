@@ -17,6 +17,7 @@ typedef struct {
 @property (nonatomic, strong) NSValue *tabDropPoint;
 - (instancetype)initWithFrame:(NSRect)frame handle:(uint64_t)handle;
 - (BOOL)send:(HGEvent)event text:(NSString *)text;
+- (BOOL)predatesInputTarget:(NSEvent *)event;
 - (void)refreshFocus;
 - (void)paint;
 @property(nonatomic, strong) CADisplayLink *motionDisplay;
@@ -91,7 +92,6 @@ void finishAttachment(NSURL *file, NSURL *target);
 - (BOOL)finishTabDrag:(NSEvent *)event;
 @end
 
-void adjustLoginWindow(HGInputView *view);
 void updateLoginProgress(HGInputView *view, BOOL running);
 void registerWorkspace(HGInputView *view);
 HGInputView *explorerDestination(HGInputView *source, HGEvent *event, NSPoint press);

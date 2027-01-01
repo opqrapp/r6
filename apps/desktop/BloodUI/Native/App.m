@@ -33,9 +33,6 @@ static void stopApplicationLoop(NSApplication *app) {
 @interface HGApplication : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic) NSSize minimum;
-@property (nonatomic) NSRect workspaceFrame;
-@property (nonatomic) BOOL loginWindow;
-@property (nonatomic, copy) NSString *savedFrameName;
 @property (nonatomic, strong) HGInputView *view;
 @end
 
@@ -195,31 +192,6 @@ static void stopApplicationLoop(NSApplication *app) {
     return NSTerminateCancel;
 }
 @end
-
-// Preserve the user's workspace frame while presenting the login prompt.
-void adjustLoginWindow(HGInputView *view) {
-    HGApplication *app = (HGApplication *)NSApp.delegate;
-    if (![app isKindOfClass:HGApplication.class] || app.view != view) return;
-    NSWindow *window = app.window;
-    BOOL login = hg_query(view.handle, HGLoginActive) != 0;
-    if (app.loginWindow == login || (window.styleMask & NSWindowStyleMaskFullScreen)) return;
-    app.loginWindow = login;
-    if (login) {
-        app.workspaceFrame = window.frame;
-        app.savedFrameName = window.frameAutosaveName;
-        [window setFrameAutosaveName:@""];
-        window.contentMinSize = NSMakeSize(424, 262);
-        window.styleMask &= ~NSWindowStyleMaskResizable;
-        [window setContentSize:NSMakeSize(424, 262)];
-        [window center];
-    } else {
-        window.styleMask |= NSWindowStyleMaskResizable;
-        window.contentMinSize = app.minimum;
-        [window setFrame:app.workspaceFrame display:YES];
-        if (app.savedFrameName.length) [window setFrameAutosaveName:app.savedFrameName];
-    }
-    [window makeFirstResponder:view];
-}
 
 #ifndef R6_NATIVE_CHECKS
 uint64_t hg_os_run(uint64_t handle, double width, double height, double minW, double minH) {

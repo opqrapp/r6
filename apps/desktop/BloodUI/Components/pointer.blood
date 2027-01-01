@@ -26,7 +26,7 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     // Hover-only actions must participate in the very first hit test.
     app.shell.pointer.x = x
     app.shell.pointer.y = y
-    let revealed = reveal_track(mut app, x, y, down)
+    let revealed = !entry && reveal_track(mut app, x, y, down)
     let target: Option<Hit> = .None
     let help = ""
     if entry {
@@ -68,8 +68,9 @@ pub fn control_pointer(h: u64, x: f64, y: f64, down: bool) -> bool needs { Glyph
 
 @export("hg_title_drag")
 pub fn title_drag(h: u64, x: f64, y: f64) -> bool {
-    if y < 0.0 || y >= 40.0 { return false }
+    if y < 0.0 || y >= TITLE_BAR_HEIGHT { return false }
     std.hot.try_with_box<Editor, bool>(h) { app =>
+        if !app.ready || app.locked { return unclaimed(entry_frame(app), x, y) }
         if view_contains(shortcut_panel_rect(app.shell, app.width, app.height), x, y) { return false }
         !app.shell.file && app.shell.menu.mode == .Idle && app.shell.account_menu == 0 && !overlay_mode(app.shell) &&
             unclaimed(shell_frame(app.shell, app.width, app.height), x, y)

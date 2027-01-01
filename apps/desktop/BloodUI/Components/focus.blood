@@ -138,6 +138,7 @@ priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeas
 
 priv fn control_key(mut app: Editor, e: Event, name: str) -> bool needs { Store, GlyphMeasure } {
     if !app.ready || app.locked {
+        if e.op == .ControlKey { return login_key(mut app, e.arg) }
         if e.op != .ActivateControl { return false }
         let frame = entry_frame(app)
         if e.a >= frame.parts.len() { return false }

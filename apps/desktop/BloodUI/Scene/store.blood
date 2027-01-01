@@ -98,7 +98,9 @@ priv fn install_buffer(mut app: Editor, id: u64, existing: Option<u64>, data: st
 // stale. Every other caller applies a change that other workspaces may list.
 priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, refresh: bool = false) -> bool needs { Store } {
     let .Ok(catalog) = try std.json.decode<Catalog>(data) else {
-        app.shell.message = "문서 목록을 읽지 못했습니다."
+        let message = "문서 목록을 읽지 못했습니다."
+        if first { let _ = unavailable_store(mut app, move message) }
+        else { app.shell.message = move message }
         return false
     }
     if first && app.ready && app.shell.catalog.badge.key != catalog.badge.key {
@@ -127,6 +129,7 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool, ref
         app.shell.theme = theme
         app.shell.night = night
         app.ready = true
+        app.entry_message = ""
         app.locked = false
         app.waiting = false
         app.login = .None
@@ -181,11 +184,11 @@ priv fn catalog_change(mut app: Editor, op: StoreOp, id: u64, parent: u64, data:
 }
 
 priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {
-    if retry { let _ = request(.SyncNow, 0, .None, "") }
-    let (ok, result) = request(.Catalog, 0, .None, "")
-    if !ok {
+    let (ok, result) = request(.Catalog, 0, if retry { .RetryStartup } else { .None }, "")
+    // Only poll_store checks all open copies and rebinds the live window before resuming.
+    if retry || !ok {
         app.waiting = true
-        app.shell.message = move result
+        app.entry_message = move result
         return true
     }
     app.writable = true
@@ -229,6 +232,20 @@ priv fn reload_catalog(mut app: Editor) needs { Store } {
     if loaded && apply_catalog(mut app, catalog, false, false, true) { app.catalog_stale = false }
 }
 
+priv fn unavailable_store(mut app: Editor, move reason: str) -> bool {
+    app.shell.publication = PublicationIndicator {}
+    app.entry_delayed = false
+    app.login_focus = FocusScope {}
+    app.locked = app.ready
+    app.waiting = false
+    app.login = .None
+    app.login_menu = 0
+    app.writable = false
+    if reason.is_empty() { reason = "워크스페이스 상태를 확인할 수 없습니다." }
+    app.entry_message = move reason
+    true
+}
+
 priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
     // A pending panel may receive the timer on behalf of a different key window.
     let selected = publication_document(app.shell)
@@ -242,21 +259,21 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
     }
     if !app.ready || app.locked || app.switching || app.unbound || !app.shell.catalog.synced { selected = 0 }
     let (ok, data) = request(.Poll, selected, .None, "")
-    if !ok {
-        app.shell.publication = PublicationIndicator {}
-        app.locked = app.ready
-        app.waiting = false
-        app.login = .None
-        app.login_menu = 0
-        app.writable = false
-        app.shell.message = move data
-        return true
-    }
+    if !ok { return unavailable_store(mut app, move data) }
     let .Ok(state) = try std.json.decode<State>(data) else {
+        if !app.ready || app.locked { return unavailable_store(mut app, "") }
         app.shell.message = "워크스페이스 상태를 확인할 수 없습니다."
         return true
     }
     if state.phase != "ready" {
+        if state.phase != "opening" && state.login.is_none() {
+            // Host setup can fail before the backend leaves idle. The Catalog
+            // request then carries the only diagnostic, including on later polls.
+            let reason = if !app.ready && state.phase == "idle" && state.message.is_empty() {
+                app.entry_message.clone()
+            } else { state.message.clone() }
+            return unavailable_store(mut app, move reason)
+        }
         app.shell.publication = PublicationIndicator {}
         app.locked = app.ready
         app.waiting = state.phase == "opening"
@@ -266,12 +283,16 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
             app.login = .Some(move prompt)
         } else { app.login = .None }
         if app.waiting || app.login.is_none() { app.login_menu = 0 }
+        if !opening_entry(app) { app.entry_delayed = false }
+        if app.waiting { app.login_focus = FocusScope {} }
         app.writable = false
-        app.shell.message = state.message.clone()
+        app.entry_message = state.message.clone()
         return true
     }
     let changed = false
     if !app.ready || app.locked {
+        app.entry_delayed = false
+        app.login_focus = FocusScope {}
         app.switching = false
         app.panel_pending = false
         app.web_request = .None
@@ -284,6 +305,10 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         if rebound { let _ = bind_window(mut app) }
         let access = app.writable
         let started = start_store(mut app, false)
+        if (!app.ready || app.locked) && app.waiting {
+            let reason = app.entry_message.clone()
+            return unavailable_store(mut app, move reason)
+        }
         // This state predates the bind. The next poll reads the window's own.
         if rebound { settle_rebound(mut app, access, space) }
         if !started || rebound || replacing { return true }

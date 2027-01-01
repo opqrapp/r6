@@ -35,6 +35,16 @@ static BOOL refreshing;
 @end
 
 @implementation HGInputView (FindResults)
+- (void)startupReady:(NSNotification *)notification {
+    // Startup belongs to the shared backend. Use the timer's current window,
+    // even if the user switched windows while logging in again.
+    if (self != primary || refreshing || !self.sessionHandle || NSApp.modalWindow) return;
+    HGInputView *target = pollTarget(self);
+    if (!target.window || target.sessionHandle != self.sessionHandle || detached[@(target.workspaceID)].removing) return;
+    if (target.window.attachedSheet || target.hasMarkedText) return;
+    [target poll];
+}
+
 - (void)findResultsReady:(NSNotification *)notification {
     if (self != primary) return;
     NSNumber *window = notification.userInfo[@"window"];
@@ -58,6 +68,8 @@ static BOOL refreshing;
 @end
 
 void registerWorkspace(HGInputView *view) {
+    [NSNotificationCenter.defaultCenter addObserver:view selector:@selector(startupReady:)
+                                              name:@"R6DesktopStartupReady" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:view selector:@selector(workspaceRequestReady:)
                                               name:@"R6DesktopWorkspaceReady" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:view selector:@selector(findResultsReady:)

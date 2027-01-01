@@ -3,6 +3,7 @@ namespace outline
 priv shareable extern service Workers {
     fn submit(key: u64, kind: u64, input: [u8]) -> bool = "dp_worker_submit"
     fn finish(key: u64, output: [u8]) = "dp_worker_finish"
+    fn notify_startup(key: u64) = "dp_worker_notify_startup"
     fn notify_find(key: u64, window: u64, ticket: u64) = "dp_worker_notify_find"
     fn cancel(key: u64) = "dp_worker_cancel"
     fn notify_workspace(key: u64, window: u64, document: u64) = "dp_worker_notify_workspace"

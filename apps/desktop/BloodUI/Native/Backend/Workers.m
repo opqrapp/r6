@@ -111,6 +111,10 @@ static void notifyWhenReady(uint64_t key, NSNotificationName name, NSDictionary 
     });
 }
 
+void dp_worker_notify_startup(uint64_t key) {
+    notifyWhenReady(key, @"R6DesktopStartupReady", @{@"key": @(key)});
+}
+
 void dp_worker_notify_find(uint64_t key, uint64_t window, uint64_t ticket) {
     notifyWhenReady(key, @"R6DesktopFindReady", @{@"window": @(window), @"ticket": @(ticket)});
 }

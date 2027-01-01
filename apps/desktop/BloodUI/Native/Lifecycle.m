@@ -1,7 +1,11 @@
+#import "SessionSheets.h"
 #import "InputView.h"
 #import "LocalLinks.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
+#ifndef R6_RELEASE
+#import <notify.h>
+#endif
 
 extern void presentArchive(HGInputView *view, HGHostEffect effect, NSString *payload);
 extern void handleAttachmentEffect(HGInputView *view, HGHostEffect effect, NSString *payload);
@@ -14,6 +18,21 @@ extern void *dp_file_choice(uint64_t target);
 extern bool dp_check_file_choice(const void *choice);
 extern HGInputView *autosaveTarget(HGInputView *source);
 static char pollKey, queueKey, fontKey;
+
+#ifndef R6_RELEASE
+// The disposable smoke test can no longer infer login from a smaller window.
+static void reportLaunchIfRequested(uint64_t handle) {
+    static BOOL finished;
+    if (finished) return;
+    if (!NSProcessInfo.processInfo.environment[@"R6_VERIFY_STARTUP"]) { finished = YES; return; }
+    NSString *state = nil;
+    if (hg_query(handle, HGLoginActive) && !hg_query(handle, HGLoginWaiting)) state = @".login";
+    if (hg_query(handle, HGReady) && hg_query(handle, HGDocument) && hg_query(handle, HGWritable)) state = @".document";
+    if (!state) return;
+    NSString *name = [NSBundle.mainBundle.bundleIdentifier stringByAppendingString:state];
+    finished = notify_post(name.UTF8String) == NOTIFY_STATUS_OK;
+}
+#endif
 
 @implementation HGInputView (Lifecycle)
 
@@ -48,7 +67,9 @@ static char pollKey, queueKey, fontKey;
     [self send:(HGEvent){.op = HGPoll, .a = NSScroller.preferredScrollerStyle == NSScrollerStyleLegacy,
                          .b = active, .x = point.x, .y = point.y} text:nil];
     if (!hg_query(self.handle, HGIsFileWindow)) {
-        adjustLoginWindow(self);
+#ifndef R6_RELEASE
+        reportLaunchIfRequested(self.handle);
+#endif
         updateLoginProgress(self, YES);
         setFilesLocked(!hg_query(self.handle, HGReady));
     }
@@ -197,7 +218,7 @@ static char pollKey, queueKey, fontKey;
         panel.prompt = @"교체";
         panel.message = @"이 파일을 참조하는 링크에도 교체한 내용이 표시됩니다. 본문에 직접 첨부한 사본은 유지됩니다.";
     }
-    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+    HGPresentSessionSheet(self, panel, ^(NSModalResponse response) {
         if (response != NSModalResponseOK) return;
         for (NSURL *url in panel.URLs) {
             BOOL valid = dp_check_file_choice((__bridge const void *)choice);
@@ -210,7 +231,7 @@ static char pollKey, queueKey, fontKey;
             [alert runModal];
             break;
         }
-    }];
+    });
 }
 
 - (void)chooseRecoveryDestination:(NSString *)folder {
@@ -224,15 +245,15 @@ static char pollKey, queueKey, fontKey;
     if (folder.isAbsolutePath) panel.directoryURL = [NSURL fileURLWithPath:folder isDirectory:YES];
     UTType *workspace = [UTType typeWithFilenameExtension:@"r6workspace"];
     if (workspace) panel.allowedContentTypes = @[workspace];
-    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+    HGPresentSessionSheet(self, panel, ^(NSModalResponse response) {
         if (response != NSModalResponseOK || !self.window || !panel.URL.isFileURL || !panel.URL.path.length) return;
         BOOL valid = hg_query(self.handle, HGReady) && dp_check_file_choice((__bridge const void *)choice);
         if (valid && [self send:(HGEvent){.op = HGSync, .a = HGSyncRecover} text:panel.URL.path]) return;
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"서버 사본을 가져올 수 없습니다.";
         alert.informativeText = valid ? [self textForKey:HGTextMessage] : @"작업 공간이 변경되었습니다. 다시 선택하세요.";
-        [alert beginSheetModalForWindow:self.window completionHandler:nil];
-    }];
+        HGPresentSessionSheet(self, alert, nil);
+    });
 }
 
 - (void)runEffect {
@@ -254,6 +275,11 @@ static char pollKey, queueKey, fontKey;
         return;
     }
 #endif
+    if (hg_query(self.sessionHandle, HGReady) != 1) {
+        if ((effect == HGEffectPreview || effect == HGEffectSaveAttachment || effect == HGEffectCopyImage) &&
+            payload.isAbsolutePath) finishAttachment([NSURL fileURLWithPath:payload], nil);
+        return;
+    }
     if (effect == HGEffectArchiveList || effect == HGEffectArchivePreview ||
         effect == HGEffectArchiveComplete || effect == HGEffectArchiveError) {
         presentArchive(self, effect, payload);
@@ -282,7 +308,7 @@ static char pollKey, queueKey, fontKey;
         }
         panel.nameFieldStringValue = [name stringByAppendingPathExtension:@"r6"];
         panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"r6"]];
-        [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        HGPresentSessionSheet(self, panel, ^(NSModalResponse response) {
             if (response != NSModalResponseOK) return;
             if (effect == HGEffectSaveAs) { [self saveOutlineTo:panel.URL document:document]; return; }
             if (![self validOutlineURL:panel.URL]) return;
@@ -290,7 +316,7 @@ static char pollKey, queueKey, fontKey;
             NSData *data = [payload dataUsingEncoding:NSUTF8StringEncoding];
             if (![data writeToURL:panel.URL options:NSDataWritingWithoutOverwriting error:&error])
                 [NSApp presentError:error];
-        }];
+        });
     } else if (effect == HGEffectPreview && payload.isAbsolutePath) {
         NSURL *url = [NSURL fileURLWithPath:payload];
         previewAttachment(self, url);
@@ -315,11 +341,11 @@ static char pollKey, queueKey, fontKey;
         [prompt addButtonWithTitle:@"확인"];
         [prompt addButtonWithTitle:@"취소"];
         prompt.window.initialFirstResponder = token;
-        [prompt beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        HGPresentSessionSheet(self, prompt, ^(NSModalResponse response) {
             if (response == NSAlertFirstButtonReturn && token.stringValue.length)
                 [self send:(HGEvent){.op = (HGAction)effect, .a = target} text:token.stringValue];
             token.stringValue = @"";
-        }];
+        });
     } else if (effect == HGEffectOpenToken) {
         [self send:(HGEvent){.op = HGOpenToken, .a = payload.longLongValue} text:nil];
     } else if (effect == HGEffectOpenURL) {

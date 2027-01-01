@@ -1,3 +1,4 @@
+#import "SessionSheets.h"
 #import <QuartzCore/QuartzCore.h>
 #import "InputView.h"
 #import "../Metal/HGCanvas.h"
@@ -11,7 +12,14 @@ static NSString *plain(id value) {
     return [value isKindOfClass:NSString.class] ? value : nil;
 }
 
+typedef NS_ENUM(NSUInteger, HGInputTarget) {
+    HGWorkspaceTarget, HGOpeningTarget, HGLoginTarget
+};
+
 @implementation HGInputView {
+    HGInputTarget _inputTarget;
+    NSTimeInterval _inputSince;
+    BOOL _ignoreMouseSequence;
     HGCanvas *_canvas;
     NSTimer *_timer;
     NSTimer *_completionTimer;
@@ -98,8 +106,10 @@ static NSString *plain(id value) {
     BOOL ok = hg_action(self.handle, e.op, e.a, e.b, e.c, e.d, e.x, e.y, data, bytes.length);
     if (blood_last_trap_code()) {
         NSLog(@"Blood input error: %s", blood_last_trap_msg());
+        HGCheckSessionSheets(self.sessionHandle);
         return NO;
     }
+    HGCheckSessionSheets(self.sessionHandle);
     if (!self.handle) { syncWorkspaceWindows(self, e.op); return NO; }
     if (ok && openingMenu && hg_pane_menu_state(self.handle)) {
         if (![self canEditExplorer:HGCopy]) hg_disable_menu_edit(self.handle, HGCopy);
@@ -144,6 +154,11 @@ static NSString *plain(id value) {
             NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
         }
     }
+    // A cancelled worker sends no completion. Also show the browser cancel
+    // button immediately when a login action has just started the worker.
+    if (ok && (e.op == HGCancel || e.op == HGControlKey || e.op == HGActivateControl ||
+               e.op == HGMouseUp || e.op == HGNewline) &&
+        (hg_query(self.handle, HGLoginWaiting) || hg_query(self.handle, HGOpening))) [self poll];
     return ok;
 }
 
@@ -199,6 +214,15 @@ static NSString *plain(id value) {
     [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
         ok = hg_render_with_hangul(self.handle, (uintptr_t)(__bridge void *)self->_canvas, self->_hangulEnd);
     }];
+    if (ok) {
+        HGInputTarget target = hg_query(handle, HGReady) ? HGWorkspaceTarget :
+            hg_query(handle, HGControlsActive) ? HGLoginTarget : HGOpeningTarget;
+        if (_inputTarget != target) {
+            _inputTarget = target;
+            _inputSince = NSProcessInfo.processInfo.systemUptime;
+            _ignoreMouseSequence = YES;
+        }
+    }
     if (ok && !_tabDrag && hg_popover_cursor_changed(handle)) [self refreshPopoverCursor];
     [self scheduleMotion];
     return ok;
@@ -276,7 +300,14 @@ static NSString *plain(id value) {
     return YES;
 }
 
+// AppKit can deliver presses queued while the main thread was restoring a document.
+- (BOOL)predatesInputTarget:(NSEvent *)event {
+    return event.timestamp > 0 && event.timestamp < _inputSince;
+}
+
 - (void)mouseDown:(NSEvent *)event {
+    _ignoreMouseSequence = [self predatesInputTarget:event];
+    if (_ignoreMouseSequence) return;
     [self dismissControlHint];
     [self.window makeFirstResponder:self];
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
@@ -298,7 +329,7 @@ static NSString *plain(id value) {
                       ((event.modifierFlags & NSEventModifierFlagOption) ? HGPointerOption : 0) |
                       ((event.modifierFlags & NSEventModifierFlagCommand) ? HGPointerCommand : 0),
                  .c = UINT64_MAX, .x = p.x, .y = p.y};
-    if (event.clickCount == 2) {
+    if (event.clickCount == 2 && hg_query(self.handle, HGReady)) {
         if (![self prepareWordQuery]) return;
         uint64_t index = hg_hit(self.handle, p.x, p.y);
         NSString *text = [self textForKey:HGTextBody];
@@ -313,8 +344,10 @@ static NSString *plain(id value) {
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+    if (_ignoreMouseSequence) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    if (hg_query(self.handle,HGDraggedTab) && (_tabDrag || hypot(p.x - _startPoint.x, p.y - _startPoint.y) >= 4.0)) {
+    if (hg_query(self.handle, HGReady) && hg_query(self.handle, HGDraggedTab) &&
+        (_tabDrag || hypot(p.x - _startPoint.x, p.y - _startPoint.y) >= 4.0)) {
         _tabDrag = YES;
         [self previewTabDrag:event];
         [self showPointer:NSCursor.closedHandCursor];
@@ -329,6 +362,14 @@ static NSString *plain(id value) {
 - (void)mouseUp:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     hg_control_pointer(self.handle, p.x, p.y, false);
+    if (_ignoreMouseSequence) {
+        if (_tabDrag) {
+            _tabDrag = NO;
+            [self previewTabDrag:nil];
+            [NSCursor.arrowCursor set];
+        }
+        return;
+    }
     if (_tabDrag) {
         _tabDrag = NO;
         [NSCursor.arrowCursor set];
@@ -341,6 +382,14 @@ static NSString *plain(id value) {
 }
 
 - (void)keyDown:(NSEvent *)event {
+    if ([self predatesInputTarget:event]) return;
+    if (!hg_query(self.handle, HGReady)) {
+        // Never start an input-method session on behalf of a future document.
+        if (event.isARepeat) return;
+        if (event.keyCode == 53) [self send:(HGEvent){.op = HGCancel} text:nil];
+        else if (hg_query(self.handle, HGControlsActive)) [self navigateControls:event];
+        return;
+    }
     BOOL enter = event.keyCode == 36 || event.keyCode == 76;
     if (enter || event.keyCode == 48 || event.keyCode == 53 || event.keyCode == 125 || event.keyCode == 126) {
         HGAction field = hg_query(self.handle, HGField);

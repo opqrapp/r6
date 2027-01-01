@@ -1,3 +1,4 @@
+#import "SessionSheets.h"
 #import "ArchiveSheet.h"
 #import "../../../../packages/desktop-ui/Resources/DeskUIIconMask.h"
 #import <objc/runtime.h>
@@ -6,6 +7,7 @@ static char archiveSheetKey;
 static NSString *const sharedAccess = @"워크스페이스 전체 공유는 유지되어 복원 시 해당 외부인도 접근할 수 있습니다.";
 
 void presentArchive(HGInputView *view, HGHostEffect effect, NSString *payload) {
+    if (hg_query(view.sessionHandle, HGReady) != 1) return;
     HGArchiveSheet *sheet = objc_getAssociatedObject(view, &archiveSheetKey);
     if (!sheet) {
         if (effect == HGEffectArchiveError || effect == HGEffectArchiveComplete) {
@@ -13,17 +15,19 @@ void presentArchive(HGInputView *view, HGHostEffect effect, NSString *payload) {
             NSAlert *alert = [NSAlert new];
             alert.messageText = @"아카이브";
             alert.informativeText = payload;
-            [alert beginSheetModalForWindow:view.window completionHandler:nil];
+            HGPresentSessionSheet(view, alert, nil);
             return;
         }
         if (!view.window || view.window.attachedSheet) return;
         sheet = [[HGArchiveSheet alloc] init];
         sheet.editor = view;
         objc_setAssociatedObject(view, &archiveSheetKey, sheet, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [view.window beginSheet:sheet completionHandler:^(__unused NSModalResponse result) {
+        HGPresentSessionSheet(view, sheet, ^(NSModalResponse result) {
+            sheet.editor = nil;
+            if (objc_getAssociatedObject(view, &archiveSheetKey) != sheet) return;
             objc_setAssociatedObject(view, &archiveSheetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [view.window makeFirstResponder:view];
-        }];
+            if (result != NSModalResponseAbort) [view.window makeFirstResponder:view];
+        });
     }
     [sheet receive:effect payload:payload];
 }

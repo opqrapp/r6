@@ -1,0 +1,72 @@
+namespace outline
+
+// Before Start there is neither a prompt nor an error to act on.
+priv fn automatic_entry(app: Editor) -> bool {
+    if app.login is .Some(p) { return p.busy && p.automatic }
+    app.waiting || app.entry_message.is_empty()
+}
+
+priv fn opening_entry(app: Editor) -> bool {
+    (!app.ready || app.locked) && app.waiting && automatic_entry(app)
+}
+
+priv fn entry_panel(mut f: ShellFrame, x: f64, w: f64, height: f64, left: bool, explorer: bool) {
+    if w <= 0.0 { return }
+    fill_shell(mut f, area(x, 0.0, w, height), BROWSE_SIDE, 0.0)
+    let edge = if left { x + w } else { x }
+    fill_shell(mut f, area(edge - 0.5, 0.0, 1.0, height), BROWSE_LINE, 0.0)
+    if explorer && w >= 96.0 {
+        caption(mut f, area(x + 12.0, TITLE_BAR_HEIGHT, w - 24.0, 30.0), "공간", navigation_size(f.style), INK, true, false)
+    }
+}
+
+// Only geometry may cross the account boundary. Never build the previous shell's controls here.
+priv fn entry_chrome(mut f: ShellFrame, app: Editor, automatic: bool) {
+    let available = std.f64.max(0.0, app.width - 320.0)
+    let total = app.entry.left + app.entry.right
+    let scale = if total > available { available / total } else { 1.0 }
+    let left = if automatic { app.entry.left * scale } else { 0.0 }
+    let right = if automatic { app.entry.right * scale } else { 0.0 }
+    let width = app.width - left - right
+    fill_shell(mut f, area(0.0, 0.0, app.width, app.height), CANVAS, 0.0)
+    let color = if f.style == .Figma { BROWSE_SIDE } else { FOOTER }
+    fill_shell(mut f, area(left, 0.0, width, TITLE_BAR_HEIGHT), color, 0.0)
+    fill_shell(mut f, area(left, TITLE_BAR_HEIGHT - 1.0, width, 1.0), BORDER, 0.0)
+    entry_panel(mut f, 0.0, left, app.height, true, app.entry.explorerLeft == .Some(true))
+    entry_panel(mut f, app.width - right, right, app.height, false, app.entry.explorerLeft == .Some(false))
+    let x = std.f64.max(left + 12.0, ORGANIZATION_BUTTON_X)
+    let delayed = automatic && app.waiting && app.entry_delayed
+    let end = app.width - right
+    if delayed {
+        login_progress(mut f, end - 86.0, TITLE_BAR_HEIGHT * 0.5, app.login_tick, app.shell.night)
+        caption(mut f, area(end - 72.0, 0.0, 64.0, TITLE_BAR_HEIGHT), "여는 중…", navigation_size(f.style), SECONDARY, false, false)
+        if left > 0.0 || right > 0.0 { end -= 100.0 }
+    }
+    if end - x >= 48.0 {
+        let centered = left == 0.0 && right == 0.0
+        let start = if centered { 0.0 } else { x }
+        caption(mut f, area(start, 0.0, end - start, TITLE_BAR_HEIGHT), "닷빔", navigation_size(f.style), INK, true, centered)
+    }
+}
+
+priv fn entry_frame(app: Editor) -> ShellFrame {
+    let f = control_frame(app.shell)
+    f.group = LOGIN_CONTROLS
+    let automatic = automatic_entry(app)
+    entry_chrome(mut f, app, automatic)
+    if automatic { return f }
+    if app.login is .Some(prompt) {
+        login_frame(mut f, app, prompt)
+    } else {
+        let x = app.width * 0.5
+        let y = app.height * 0.5
+        caption(mut f, area(28.0, y - 24.0, app.width - 56.0, 31.0), app.entry_message,
+                navigation_size(f.style, 14.0), BROWSE_ERROR, false, true)
+        tool(mut f, control_plate(f.style, area(x - 110.0, y + 24.0, 220.0, 40.0)), "다시 시도", .Submit, .None, false)
+    }
+    if !app.waiting {
+        let focus = login_selection(app, f.parts)
+        show_focus(mut f, focus)
+    }
+    f
+}

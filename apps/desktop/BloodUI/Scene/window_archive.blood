@@ -121,6 +121,7 @@ priv fn archive_windows(app: Editor) -> (Vec<u64>, Option<PaneArchive>) {
 // was frontmost. Every workspace an open window shows stores its layout once,
 // so the one the next launch opens is current.
 priv fn save_front_layout(mut app: Editor, front: u64) needs { Store, GlyphMeasure } {
+    capture_entry_layout(mut app, front)
     store_layouts(mut app, layout_writers(app, front), true, .Some(front))
 }
 
