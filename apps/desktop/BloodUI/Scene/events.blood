@@ -86,7 +86,7 @@ priv fn pointer_down(mut app: Editor, e: Event) -> bool {
             }
         }
     }
-    let stop = nearest_stop(app.layout.lines[index], e.x - origin_x(app), app.layout.length)
+    let stop = pointer_stop(app.layout.lines[index], e.x - origin_x(app), y, app.layout.length)
     let range = caret_at(stop.offset)
     if e.a >= 3 { range = paragraph(app.layout, index) }
     if e.a == 2 && e.c != u64.MAX {

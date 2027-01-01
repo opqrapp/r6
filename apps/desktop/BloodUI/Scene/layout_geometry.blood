@@ -35,7 +35,7 @@ priv fn fragment_at_y(layout: Layout, y: f64) -> u64 {
         let mid = lo + (hi - lo) / 2
         let header = if layout.lines[mid].header.is_empty() { 0.0 } else { CODE_HEADER }
         let previous: view Fragment = layout.lines[mid - 1]
-        let bottom = previous.y + previous.h + if previous.style == CODE_STYLE && layout.lines[mid].first {
+        let bottom = previous.y + previous.h + previous.badge_height + if previous.style == CODE_STYLE && layout.lines[mid].first {
             8.0
         } else { 0.0 }
         if (layout.lines[mid].y - header + bottom) * 0.5 > y { hi = mid }
@@ -91,8 +91,18 @@ priv fn nearest_stop(line: Fragment, x: f64, length: u64) -> VisualStop {
     visual_stop(line, nearest, length)
 }
 
+priv fn pointer_stop(line: Fragment, x: f64, y: f64, length: u64) -> VisualStop {
+    if line.badge_height > 0.0 && y >= line.y + line.h {
+        return visual_stop(line, line.range.len, length)
+    }
+    if line.completed_badge is .Some(box) && within(box, x, y) {
+        return visual_stop(line, line.range.len, length)
+    }
+    nearest_stop(line, x, length)
+}
+
 priv fn hit(layout: Layout, x: f64, y: f64) -> u64 {
-    nearest_stop(layout.lines[fragment_at_y(layout, y)], x, layout.length).offset
+    pointer_stop(layout.lines[fragment_at_y(layout, y)], x, y, layout.length).offset
 }
 
 priv fn range_boxes(layout: Layout, range: Span) -> Vec<Box> {

@@ -36,6 +36,8 @@ priv struct Fragment {
     labels: Vec<InlineLabel> = []
     syntax: Vec<CodeInk> = []
     buttons: Vec<LinkButton> = []
+    completed_badge: Option<Box> = .None
+    badge_height: f64 = 0.0
     header: str = ""
     header_width: f64 = 0.0
     positions: Vec<f64>
@@ -195,6 +197,10 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
         for j in first..stop {
             next.lines[j].gutter = gutter
             next.lines[j].style = style
+        }
+        if row.hidden_children > 0 {
+            place_completed_badge(mut next.lines[stop - 1], width, font)
+            next.height += next.lines[stop - 1].badge_height
         }
         next.cache.insert(row.id, CachedRow { text: text.clone(), x, first, stop, style, runs, labels, language })
         // Finish a whole row beyond the caret so a visual down-arrow is always precise.

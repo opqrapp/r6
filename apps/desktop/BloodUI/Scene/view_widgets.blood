@@ -68,7 +68,7 @@ priv fn widget_caption(canvas: u64, r: Box, s: ui.Style, cmd: Draw, colors: Fram
                        opacity: f64, bytes: [u8]) needs { Surface } {
     let ink = s.color ?? ui.Color.clear()
     let rgb = view_rgb(ink)
-    let center = cmd.widget is .Button || cmd.widget is .Keycap || cmd.widget is .Count
+    let center = cmd.widget is .Button || cmd.widget is .Keycap || cmd.widget is .Count || cmd.widget is .StatusBadge
     if cmd.widget is .Button { kind, selected } {
         if selected && colors.figma && (kind == .Ghost || kind == .Secondary) {
             rgb = frame_rgb(colors, BROWSE_SELECTED)

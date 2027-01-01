@@ -97,11 +97,11 @@ priv fn draw_fragment(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64, ho
     if style == CODE_STYLE {
         if line.first { draw_code_header(mut out, line, width, y, theme) }
         let w = std.f64.max(1.0, width - line.gutter.left - EDITOR_INSET)
-        let rect = area(line.gutter.left, y, w, line.h + if last { 1.0 } else { 0.0 })
+        let rect = area(line.gutter.left, y, w, line.h + line.badge_height + if last { 1.0 } else { 0.0 })
         out.push(Draw { rect, color: BLOCK_SURFACE, body: true })
         if last {
             out.push(Draw {
-                rect: area(rect.x, y + line.h - 7.0, w, 15.0), radius: 7.0, color: BLOCK_SURFACE, body: true
+                rect: area(rect.x, y + line.h + line.badge_height - 7.0, w, 15.0), radius: 7.0, color: BLOCK_SURFACE, body: true
             })
         }
     }
@@ -109,12 +109,18 @@ priv fn draw_fragment(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64, ho
         let top = if line.first { 0.0 } else { 1.5 }
         let extra = if last { 0.0 } else { 1.5 }
         out.push(Draw {
-            rect: area(line.gutter.left + 1.0, y - top, 3.0, line.h + top + extra),
+            rect: area(line.gutter.left + 1.0, y - top, 3.0, line.h + line.badge_height + top + extra),
             color: SECONDARY, radius: 1.5, body: true
         })
     }
     if line.first { draw_marker(mut out, line, y, hovered) }
     draw_link_buttons(mut out, line, y)
+    if line.completed_badge is .Some(box) {
+        out.push(Draw {
+            rect: Box { y: y + (box.y - line.y), ..box }, widget: .StatusBadge,
+            color: INK, text: completed_badge_text(line.row.hidden_children), body: true
+        })
+    }
     let start = 0u64
     for token in line.syntax {
         draw_run(mut out, line, width, y, style, start, token.start, 0, false, INK)

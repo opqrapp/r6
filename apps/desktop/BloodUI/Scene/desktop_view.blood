@@ -13,6 +13,7 @@ priv enum ViewWidget {
     Switch { selected: bool, placement: deskui.ChoicePlacement }
     Keycap
     Count { count: u64 }
+    StatusBadge
     Popover { group: u64 }
     Indicator { group: u64, count: u64, selected: u64, gap: f32 }
     Panel { face: deskui.Face }
@@ -96,6 +97,7 @@ priv fn declare_widget(mut v: ui.View<u64>, request: Draw, index: u64, theme: de
         }
         .Switch { selected, placement } => deskui.switch(mut v, "switch", request.text, selected, theme, index, placement)
         .Keycap => deskui.kbd(mut v, "key", request.text, request.text, theme, true)
+        .StatusBadge => deskui.badge(mut v, "status", request.text, .Neutral, theme, true)
         .Count { count } => deskui.count_badge(mut v, "count", "알림", count, theme, true)
         .Indicator { count, selected, gap } => {
             deskui.segment_indicator(mut v, "indicator", count, selected, gap, theme)
