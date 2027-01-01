@@ -1,0 +1,81 @@
+namespace outline
+
+test "the trash rail toggles only its own column and leaves the explorer usable" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_editor_fixture()
+        app.width = 1120.0
+        let before = shell_frame(app.shell, app.width, app.height)
+        trash_test_list(mut app)
+        let opened = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(panel) = trash_frame(app)
+        assert before.explorer == opened.explorer && opened.explorer.is_some()
+        assert panel.x + panel.w == app.width && tool_rect(opened, TRASH_TOOL) == .Some(panel)
+        assert frame_hits(opened, .NewWorkspace) && !frame_hits(opened, .ArchiveList)
+        let selected = for p in opened.parts {
+            if p.op == .DockTool && p.a == .TrashTool && p.b == .ToggleTool { break p.selected }
+        } else { false }
+        assert selected
+        let down = list_event(.MouseDown, tree_row(opened, .OpenDocument, 2))
+        assert dispatch(mut app, down, "")
+        assert explorer_scope(app) == 2 && !trash_owns_input(app.shell)
+        assert dispatch(mut app, body_event(.CancelDrag, 0, 0, 0), "")
+        trash_press(mut app, .TrashToggle, 2)
+        assert explorer_scope(app) == 0 && app.shell.trash.checked.contains(2)
+        expect_store(.LoadPreferences, 0, .None, "")
+        trash_press(mut app, .DockTool, TRASH_TOOL)
+        assert !app.shell.trash.open && trash_frame(app).is_none() && tool_visible(app.shell, 1)
+        assert StoreScript.finish() == 0
+    }
+}
+
+test "a split trash panel keeps its list without locking input when the columns return" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_editor_fixture()
+        app.writable = true
+        expect_store(.LoadPreferences, 0, .None, "")
+        expect_store(.Archive, 2, .None, std.json.encode(ArchiveRequest { action: "list" }))
+        reply_store(trash_list_reply())
+        assert dispatch(mut app, motion_event(.DockBelow, .TrashTool, .Spaces), "")
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let assert .Some(tree) = frame.explorer
+        let assert .Some(panel) = trash_frame(app)
+        assert panel.y > tree.y && panel.x == tree.x && !frame_hits(frame, .ArchiveList)
+        assert app.archive_job == .Idle && app.shell.trash.open && !trash_owns_input(app.shell)
+        assert frame_hits(frame, .TrashToggle) && !frame_hits(frame, .TrashRestore)
+        trash_press(mut app, .TrashToggle, 72)
+        let restore = tree_row(shell_frame(app.shell, app.width, app.height), .TrashRestore, 0)
+        assert restore.y + restore.h == panel.y + panel.h - PANEL_INSET
+        let toggle = body_event(.ToggleNavigation, 0, 0, 0)
+        assert dispatch(mut app, toggle, "") && trash_frame(app).is_none()
+        assert !trash_owns_input(app.shell) && archive_bounds(app, false).is_none()
+        assert dispatch(mut app, toggle, "") && trash_frame(app) == .Some(panel)
+        assert app.archive_job == .Idle && app.shell.trash.checked.contains(72)
+        assert !trash_owns_input(app.shell)
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "정상")
+        assert app.docs[1].input.base.text == "정상" && StoreScript.finish() == 0
+    }
+}
+
+test "closing the palette beside trash leaves composition available across the next poll" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_editor_fixture()
+        app.writable = true
+        trash_test_list(mut app)
+        assert invoke(mut app, .Palette, .None, .None, "")
+        assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "")
+        expect_store(.Poll, 0, .None, "")
+        reply_store(r#"{"phase":"ready","message":"","sync":"","writable":true,"changed":false,"stale":[]}"#)
+        expect_store(.Presence, 0, .None, "")
+        let _ = dispatch(mut app, body_event(.Poll, 0, 0, 0), "")
+        assert app.shell.trash.open && !trash_owns_input(app.shell) && app.archive_job == .Idle
+        assert dispatch(mut app, body_event(.SelectAll, 0, 0, 0), "")
+        assert dispatch(mut app, body_event(.Mark, 1, 0, u64.MAX), "ㅎ")
+        assert app.docs[1].input.mark.is_some()
+        assert dispatch(mut app, body_event(.Insert, 0, 0, u64.MAX), "한")
+        assert app.docs[1].input.base.text == "한" && StoreScript.finish() == 0
+    }
+}
