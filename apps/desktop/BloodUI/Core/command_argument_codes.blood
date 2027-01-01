@@ -35,6 +35,7 @@ priv fn arg_code(arg: CommandArg) -> u64 {
         .ControlActivate => 7
         .ControlCancel => 8
         .ControlMenu => 9
+        .ReleaseFocus => 1
         .DecreaseIndent => 0
         .DisconnectLink | .BackTab | .IncreaseIndent | .BackgroundSave |
         .ModifiersChanged | .Focused | .PreciseScroll | .ClassicScroll | .PointerActive | .ShiftReturn => 1

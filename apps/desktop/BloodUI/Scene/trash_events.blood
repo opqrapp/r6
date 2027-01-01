@@ -115,7 +115,7 @@ priv fn trash_list_key(mut app: Editor, e: Event, text: str) -> Option<bool> nee
         reflow(mut app)
         return .Some(trash_list_step(mut app, true, false))
     }
-    if field != .Idle || app.shell.controls.active { return .None }
+    if field != .Idle { return .None }
     if vertical_move(e) { return .Some(trash_list_step(mut app, e.arg == .VisualDown, e.option == .ExtendSelection)) }
     if e.op == .SelectAll || (e.op == .KeyStroke && e.a == 1 && text == "a") {
         return .Some(invoke(mut app, .TrashAll, .None, .None, ""))
@@ -137,6 +137,11 @@ priv fn trash_owns_input(s: Shell) -> bool {
 priv fn trash_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs { Store, GlyphMeasure } {
     if app.archive_job != .Idle { return archive_wait_event(mut app, e) }
     if !app.ready || app.locked || app.switching { return .None }
+    // The native view releases control focus before forwarding an ordinary key.
+    if e.op == .ControlKey && e.arg == .ControlCancel && e.option == .ReleaseFocus && trash_owns_input(app.shell) {
+        app.shell.controls.active = false
+        return .Some(true)
+    }
     // Native copy, cut and paste read the document selection after a successful Copy.
     let popup = app.shell.trash.popup != .None
     let input = if popup { app.shell.field == .TrashWord } else { app.shell.field != .Idle }

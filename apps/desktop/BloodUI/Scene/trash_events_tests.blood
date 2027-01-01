@@ -87,13 +87,37 @@ test "trash owns clipboard and document shortcuts until a body click" {
     }
 }
 
+test "F6 keeps undo and forwarded delete in the trash list until Escape" {
+    provide { Store, GlyphMeasure, StoreScript } {
+        defer { let _ = StoreScript.finish() }
+        let app = trash_editor_fixture()
+        app.writable = true
+        key(mut app, 100, "x")
+        app.docs[1].saved = app.docs[1].input.version
+        let before = app.docs[1].input.base.text.clone()
+        trash_test_list(mut app)
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlNextGroup), "")
+        assert app.shell.controls.active
+        assert dispatch(mut app, body_event(.Undo, 0, 0, 0), "")
+        assert app.shell.controls.active && app.docs[1].input.base.text == before
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlCancel, .ReleaseFocus), "")
+        assert !app.shell.controls.active && app.shell.trash.list_focus
+        assert dispatch(mut app, body_event(.DeleteBackward, 0, 0, 0), "")
+        assert app.shell.trash.open && app.docs[1].input.base.text == before
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlNextGroup), "")
+        assert dispatch(mut app, motion_event(.ControlKey, .ControlCancel, .None), "")
+        assert !app.shell.trash.open && StoreScript.finish() == 0
+    }
+}
+
 test "trash popover takes input above a document and cancels without changing the selection" {
     provide { Store, GlyphMeasure, StoreScript } {
         defer { let _ = StoreScript.finish() }
         let app = trash_editor_fixture()
         app.docs[1].input.saved.selection = Selection { span: Span { start: 1, len: 2 }, anchor: 1 }
         let anchor = archive_row(app, 11, 2)
-        for attempt in 0..4 {
+        app.writable = true
+        for attempt in 0..5 {
             app.archive_surface = .Some(archive_surface(app, .ArchivePreview, 11, 2))
             app.archive_job = .ArchivePreview
             let item = ArchiveItem { key: 81, scope: 0, group: "", name: "회의 초안", kind: "document",
@@ -112,6 +136,18 @@ test "trash popover takes input above a document and cancels without changing th
             if attempt == 1 { assert dispatch(mut app, body_event(.Cancel, 0, 0, 0), "") }
             if attempt == 2 { assert dispatch(mut app, body_event(.MouseDown, 1, 0, 0), "") }
             if attempt == 3 {
+                for op in [CommandOp.Insert, .DeleteBackward] {
+                    assert dispatch(mut app, body_event(.Tab, 0, 0, 0), "")
+                    assert app.shell.controls.active
+                    assert dispatch(mut app, motion_event(.ControlKey, .ControlCancel, .ReleaseFocus), "")
+                    assert !app.shell.controls.active && app.shell.trash.popup == .Move
+                    assert dispatch(mut app, body_event(op, 0, 0, u64.MAX), "x")
+                    assert app.shell.trash.popup == .Move && app.docs[1].input.base.text == "편집 중인 문서"
+                }
+                assert dispatch(mut app, body_event(.Tab, 0, 0, 0), "")
+                assert dispatch(mut app, motion_event(.ControlKey, .ControlCancel, .None), "")
+            }
+            if attempt == 4 {
                 let request = ArchiveRequest { action: "archive", keys: [81] }
                 expect_store(.Archive, 2, .None, std.json.encode(request))
                 trash_press(mut app, .TrashAccept)

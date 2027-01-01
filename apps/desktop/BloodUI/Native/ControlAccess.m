@@ -102,7 +102,7 @@ static NSAccessibilityRole nativeRole(uint64_t role) {
         case 53: key = HGControlCancel; break;
         default:
             if (!hg_query(self.handle, HGReady)) return NO;
-            [self send:(HGEvent){.op = HGControlKey, .a = HGControlCancel} text:nil];
+            [self send:(HGEvent){.op = HGControlKey, .a = HGControlCancel, .b = HGReleaseFocus} text:nil];
             return NO;
     }
     if (key == HGControlActivate && event.isARepeat) return YES;

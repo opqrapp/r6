@@ -5,6 +5,9 @@ test "native zero has command-specific meaning and dynamic IDs keep their full r
     assert command_arg(.VisualMove, 0) == .VisualUp
     assert command_arg(.DeleteTo, 4) == .VisualWordBackward
     assert command_arg(.ControlKey, 7) == .ControlActivate
+    assert command_option(.ControlKey, 0) == .None
+    assert command_option(.ControlKey, 1) == .ReleaseFocus && arg_code(.ReleaseFocus) == 1
+    assert command_option(.ControlKey, 2) == .Invalid(2)
     assert command_arg(.DragTick, 1) == .ModifiersChanged
     assert command_arg(.Tab, 1) == .BackTab
     assert command_arg(.Autosave, 1) == .BackgroundSave

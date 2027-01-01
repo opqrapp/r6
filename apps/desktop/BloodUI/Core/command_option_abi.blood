@@ -2,6 +2,7 @@ namespace outline
 
 priv fn command_option(op: CommandOp, raw: u64) -> CommandArg {
     match op {
+        .ControlKey => optional_flag(raw, .ReleaseFocus)
         .Poll => optional_flag(raw, .PointerActive)
         .Search => optional_flag(raw, .KeepSearchScope)
         .NavigateBack | .NavigateForward |

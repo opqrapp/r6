@@ -12,7 +12,7 @@ priv enum CommandArg {
     VisualWordBackward, VisualWordForward,
     ControlNextGroup, ControlPreviousGroup, ControlNext, ControlPrevious,
     ControlFirst, ControlLast, ControlActivate, ControlCancel,
-    ControlMenu,
+    ControlMenu, ReleaseFocus,
     DisconnectLink, BackTab, IncreaseIndent, DecreaseIndent, BackgroundSave,
     ModifiersChanged, Focused, PreciseScroll, ClassicScroll, PointerActive, ShiftReturn, OptionReturn,
     NewChild, DuplicateRows, DeleteRows, NewRowBelow, Indent, Outdent, MoveRowsUp, MoveRowsDown,

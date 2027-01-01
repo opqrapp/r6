@@ -221,6 +221,10 @@ typedef NS_ENUM(uint64_t, HGControlNavigation) {
     HGControlMenu = 9,
 };
 
+typedef NS_ENUM(uint64_t, HGControlOption) {
+    HGReleaseFocus = 1,
+};
+
 typedef NS_ENUM(uint64_t, HGCreateMode) {
     HGCreateNumbered = 1,
 };
