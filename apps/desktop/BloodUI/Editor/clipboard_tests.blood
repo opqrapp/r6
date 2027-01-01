@@ -49,6 +49,7 @@ test "clipboard exports captions only and rejects forged private symbols" {
     let rich = rich_clipboard(doc, false)
     assert !has_tokens(rich) && !rich.contains("123456789") && !rich.is_empty()
     assert plain_selection(doc) == "가비고🌱끝"
+    assert markdown_clipboard(doc, false) == "가비고🌱*끝*"
     let s = ready_input("")
     assert edit_command(mut s, .PasteRich, .None, .None, rich) && s.base.text == "가비고🌱끝"
     let .Some(runs) = s.saved.runs.lookup(1) else { assert false; return }

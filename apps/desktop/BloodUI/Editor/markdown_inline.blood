@@ -1,0 +1,117 @@
+namespace outline
+
+priv fn markdown_ticks(text: str, minimum: u64) -> str {
+    let width = minimum
+    let count = 0u64
+    for byte in std.bytes.of_str(text) {
+        if byte == 96 {
+            count += 1
+            width = std.num.max(width, count + 1)
+        } else { count = 0 }
+    }
+    let ticks = std.text.with_capacity(width)
+    for _ in 0..width { ticks.push("`") }
+    ticks
+}
+
+priv fn markdown_code(text: str) -> str {
+    let ticks = markdown_ticks(text, 1)
+    // Markdown strips one surrounding space pair unless the span is all spaces.
+    let pad = text.starts_with("`") || text.ends_with("`") ||
+              (text.starts_with(" ") && text.ends_with(" ") && !text.trim().is_empty())
+    if pad { "${ticks} ${text} ${ticks}" } else { "${ticks}${text}${ticks}" }
+}
+
+priv fn markdown_inline_marker(mark: CommandArg) -> str {
+    match mark {
+        .Bold => "**"
+        .Italic => "*"
+        .Strikethrough => "~~"
+        _ => ""
+    }
+}
+
+// Keep common outer marks open across adjacent runs, including nested emphasis.
+priv fn markdown_marks(mut out: str, mut stack: Vec<CommandArg>, marks: u64) {
+    let keep = 0u64
+    while keep < stack.len() && (marks & inline_bit(stack[keep])) != 0 { keep += 1 }
+    while stack.len() > keep {
+        let .Ok(mark) = try stack.pop() else { assert false; return }
+        out.push(markdown_inline_marker(mark))
+    }
+    let choices: Vec<CommandArg> = [.Bold, .Italic, .Strikethrough]
+    for mark in choices {
+        if (marks & inline_bit(mark)) == 0 || stack.contains(mark) { continue }
+        out.push(markdown_inline_marker(mark))
+        stack.push(mark)
+    }
+}
+
+priv fn markdown_run(mut out: str, mut stack: Vec<CommandArg>, text: str, run: Run) {
+    if (run.marks & inline_bit(.InlineCode)) != 0 {
+        markdown_marks(mut out, mut stack, run.marks)
+        out.push(markdown_code(text))
+        return
+    }
+    let body = text.trim()
+    if body.is_empty() {
+        markdown_marks(mut out, mut stack, 0)
+        out.push(text)
+        return
+    }
+    let .Ok(start) = try text.find(body) else { assert false; return }
+    if start > 0 {
+        markdown_marks(mut out, mut stack, 0)
+        out.push(text[0..start])
+    }
+    markdown_marks(mut out, mut stack, run.marks)
+    for c in body.chars() {
+        if c == 92 || c == 42 || c == 96 || c == 126 || c == 91 || c == 93 { out.push("\\") }
+        out.push_char(c)
+    }
+    let end = start + body.len()
+    if end < text.len() {
+        markdown_marks(mut out, mut stack, 0)
+        out.push(text[end..text.len()])
+    }
+}
+
+priv fn markdown_inline(text: str, runs: [Run]) -> str {
+    if runs.is_empty() { return text.clone() }
+    let out = std.text.with_capacity(text.len())
+    let stack = Vec.new<CommandArg>()
+    let index = 0u64
+    let offset = 0u64
+    let part = ""
+    let linked = false
+    for c in text.chars() {
+        let at = offset
+        offset += if c > 0xffff { 2 } else { 1 }
+        if index >= runs.len() || at < runs[index].start {
+            out.push_char(c)
+            continue
+        }
+        let run: view Run = runs[index]
+        part.push_char(c)
+        if offset - run.start < run.len { continue }
+        if !linked && web_address(run.href) {
+            markdown_marks(mut out, mut stack, 0)
+            out.push("[")
+            linked = true
+        }
+        markdown_run(mut out, mut stack, part, run)
+        part = ""
+        index += 1
+        let adjacent = index < runs.len() && runs[index].start == offset
+        if !adjacent || (linked && runs[index].href != run.href) {
+            markdown_marks(mut out, mut stack, 0)
+            if linked {
+                let url = std.text.replace(std.text.replace(run.href, "(", "\\("), ")", "\\)")
+                out.push("](${url})")
+                linked = false
+            }
+        }
+    }
+    if index != runs.len() { return text.clone() }
+    out
+}

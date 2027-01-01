@@ -1,0 +1,82 @@
+namespace outline
+
+@derive(Copy)
+priv struct MarkdownLevel {
+    indent: u64 = 0
+    number: u64 = 0
+}
+
+priv fn markdown_block_marker(style: CommandArg, number: u64, list: bool) -> str {
+    match style {
+        .Body => if list { "- " } else { "" }
+        .Heading1 => "# "
+        .Heading2 => "## "
+        .Heading3 => "### "
+        .Heading4 => "#### "
+        .Heading5 => "##### "
+        .Heading6 => "###### "
+        .Quote => "> "
+        .NumberedList => "${number}. "
+        .Task => "- [ ] "
+        .CompletedTask => "- [x] "
+        _ => ""
+    }
+}
+
+// Children continue under the text of a list item. Headings open sections
+// without indenting their content into a Markdown code block.
+priv fn markdown_level(mut path: Vec<MarkdownLevel>, depth: u64, style: CommandArg,
+                       list: bool) -> (str, str) {
+    assert depth <= path.len()
+    let indent = if depth == 0 { 0u64 } else { path[depth - 1].indent }
+    let number = 0u64
+    if style == .NumberedList {
+        number = if depth < path.len() { path[depth].number + 1 } else { 1 }
+    }
+    let marker = markdown_block_marker(style, number, list)
+    let width = if marker.starts_with("- ") { 2u64 } else if number > 0 { marker.len() } else { 0 }
+    path.truncate(depth)
+    // Bound whitespace expansion on deeply nested imported outlines.
+    path.push(MarkdownLevel { indent: std.num.min(128u64, indent + width), number })
+    let spaces = ""
+    for _ in 0..indent { spaces.push(" ") }
+    (move spaces, move marker)
+}
+
+priv fn markdown_clipboard(doc: Buffer, rows: bool) -> str {
+    let .Some(clip) = copied_input(doc, rows) else { return "" }
+    let s: view Input = doc.input
+    let (first, last) = selected_lines(s)
+    let selection = s.saved.selection.span
+    let start = s.base.lines[first].start
+    let end = s.base.lines[last]
+    let partial_start = !rows && selection.start > start
+    let partial_end = !rows && selection.start + selection.len < end.start + units(s.saved.tree.rows[end.index].text)
+    let path = Vec.new<MarkdownLevel>()
+    let out = ""
+    for row in clip.saved.tree.rows {
+        if row.id > 1 { out.push("\n") }
+        let partial = (partial_start && row.id == 1) || (partial_end && row.id == clip.saved.tree.rows.len())
+        let style = if partial { CommandArg.Body } else { style_arg(row.style) }
+        let list = !partial && (rows || first != last)
+        let (indent, marker) = markdown_level(mut path, row.depth, style, list)
+        // The empty last row of a selection ending after a newline contributes no marker.
+        if row.text.is_empty() && !rows { continue }
+        if !partial {
+            out.push(indent)
+            out.push(marker)
+        }
+        if partial && style_arg(row.style) == .CodeBlock {
+            out.push(std.text.replace(row.text, "\u{2028}", "\n"))
+        } else if style == .CodeBlock {
+            let fence = markdown_ticks(row.text, 3)
+            let body = std.text.replace(row.text, "\u{2028}", "\n$indent")
+            out.push("${fence}${row.language}\n${indent}${body}\n${indent}${fence}")
+        } else if clip.saved.runs.get_view(row.id) is .Some(runs) {
+            out.push(markdown_inline(row.text, runs.view_of()))
+        } else {
+            out.push(row.text)
+        }
+    }
+    out
+}

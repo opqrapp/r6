@@ -1,0 +1,49 @@
+namespace outline
+
+test "Markdown copies outline levels, numbered siblings, tasks and fenced code" {
+    let data = sample("", "", [
+        Row { id: 1, depth: 0, text: "계획", style: style_index(.Heading2) },
+        Row { id: 2, depth: 1, text: "준비", style: style_index(.NumberedList) },
+        Row { id: 3, depth: 2, text: "초안", style: style_index(.CompletedTask) },
+        Row { id: 4, depth: 2, text: "검토", style: style_index(.Task) },
+        Row { id: 5, depth: 1, text: "구현", style: style_index(.NumberedList) },
+        Row { id: 6, depth: 2, text: code_lines("a\n\n```"), style: CODE_STYLE, language: "swift" },
+        Row { id: 7, depth: 1, text: "참고", style: style_index(.Quote) }
+    ], caret_at(0), [])
+    let doc = Buffer { id: 1, input: move data.input }
+    assert select_input(mut doc.input, Span { start: 0, len: units(doc.input.base.text) })
+    let expected = "## 계획\n1. 준비\n   - [x] 초안\n   - [ ] 검토\n2. 구현\n   ````swift\n   a\n   \n   ```\n   ````\n> 참고"
+    assert markdown_clipboard(doc, false) == expected
+    assert select_input(mut doc.input, Span { start: doc.input.base.lines[5].start, len: 3 })
+    assert markdown_clipboard(doc, false) == "a\n\n"
+}
+
+test "Markdown omits unselected block markers and preserves a selected line break" {
+    let data = sample("", "", [
+        Row { id: 1, depth: 0, text: "가나다", style: style_index(.Heading1) },
+        Row { id: 2, depth: 0, text: "완료", style: style_index(.CompletedTask) }
+    ], Span { start: 1, len: 1 }, [])
+    let doc = Buffer { id: 1, input: move data.input }
+    assert edit_command(mut doc.input, .InlineStyle, .Bold, .None, "")
+    assert markdown_clipboard(doc, false) == "**나**"
+    assert select_input(mut doc.input, Span { start: 0, len: 4 })
+    assert markdown_clipboard(doc, false) == "# 가**나**다\n"
+    assert select_input(mut doc.input, Span { start: 3, len: 1 })
+    assert markdown_clipboard(doc, false) == "\n"
+    assert select_input(mut doc.input, caret_at(4))
+    assert markdown_clipboard(doc, false).is_empty()
+    assert markdown_clipboard(doc, true) == "- [x] 완료"
+}
+
+test "Markdown branch copy includes folded children but respects hidden completed rows" {
+    let doc = Buffer { id: 2, input: branch_sample() }
+    doc.input.saved.tree.rows[1].style = style_index(.CompletedTask)
+    assert toggle_fold(mut doc.input, 1)
+    assert enter_branches(mut doc.input)
+    assert choose_branch(mut doc.input, 2, false, true)
+    assert markdown_clipboard(doc, true) == "- 회의\n  - [x] 참석자\n- 결정\n  - 금요일"
+    assert leave_branches(mut doc.input, false)
+    assert set_completed_filter(mut doc.input, true)
+    assert select_input(mut doc.input, caret_at(0))
+    assert markdown_clipboard(doc, true) == "- 회의"
+}

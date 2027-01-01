@@ -1,0 +1,32 @@
+namespace outline
+
+test "Markdown keeps nested styles at UTF-16 boundaries" {
+    let bold = inline_bit(.Bold)
+    let both = bold | inline_bit(.Italic)
+    let runs = Vec.new<Run>()
+    append_run(mut runs, 2, 3, bold, "")
+    append_run(mut runs, 3, 5, both, "")
+    append_run(mut runs, 5, 6, bold, "")
+    append_run(mut runs, 7, 10, inline_bit(.Strikethrough), "")
+    assert markdown_inline("🌱가🌿다  끝 ", runs) == "🌱**가*🌿*다**  ~~끝~~ "
+    assert markdown_inline("a * b [c]", []) == "a * b [c]"
+}
+
+test "Markdown preserves code delimiters and whitespace" {
+    let code = inline_bit(.InlineCode)
+    let runs = Vec.new<Run>()
+    append_run(mut runs, 0, 4, code, "")
+    assert markdown_inline("`a``", runs) == "``` `a`` ```"
+    assert markdown_inline(" ab ", runs) == "`  ab  `"
+    assert markdown_inline("    ", runs) == "`    `"
+    assert markdown_ticks("abc````d", 3) == "`````"
+}
+
+test "Markdown keeps one web link across styles and omits local references" {
+    let url = "https://example.org/a(b)"
+    let runs = Vec.new<Run>()
+    append_run(mut runs, 0, 3, 0, url)
+    append_run(mut runs, 3, 4, inline_bit(.Bold), url)
+    append_run(mut runs, 5, 7, 0, "dotbeam-local:00000000-0000-4000-8000-000000000000")
+    assert markdown_inline("[가]나 파일", runs) == "[\\[가\\]**나**](https://example.org/a\\(b\\)) 파일"
+}
